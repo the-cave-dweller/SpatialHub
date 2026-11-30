@@ -1,7 +1,7 @@
-/* prueba_dlss_interruptor.cpp — el interruptor de la profundidad de DLSS al momento y el modo rendimiento sin DLSS
-   (v1.18). Sin ventana ni tarjeta: la red en la CPU (ODYSSEYVK_GPU=-1) y la capa de mentira (tools/simula-capa.py) con
-   su propia memoria compartida, asi que se puede correr con una sesion 3D abierta. Lo que dice el lector (si late o
-   no), en el registro de simula-capa: «el visor lee» / «el visor dejo de leer».
+/* prueba_dlss_interruptor.cpp — the live switch of DLSS's depth and performance mode without DLSS (v1.18). Without a window
+   or a card: the network on the CPU (ODYSSEYVK_GPU=-1) and the fake layer (tools/simula-capa.py) with its own shared
+   memory, so it can be run with a 3D session open. What the reader says (whether its heart beats), in simula-capa's log:
+   «el visor lee» / «el visor dejo de leer».
      g++ -O2 -std=gnu++17 -fopenmp -DHAVE_ORT=1 -DHAVE_OPENCV=1 -Isrc -Icapa -I/usr/include/onnxruntime \
          -isystem /usr/include/opencv5 tools/prueba_dlss_interruptor.cpp build/CMakeFiles/odysseyvk.dir/src/{depth,profjuego,util}.cpp.o \
          /usr/lib/libonnxruntime.so -lopencv_dnn -lopencv_imgproc -lopencv_core -lopencv_photo -ldl -lpthread -o /tmp/interruptor
@@ -28,7 +28,7 @@ static double ahora() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-/* unas pasadas seguidas (la red en la CPU tarda): lo que quede en usandoJuego() es lo del ultimo cuadro */
+/* a few passes in a row (the network on the CPU is slow): what usandoJuego() says is the last frame's */
 static bool pasadas(DepthNet &net, const std::vector<uint8_t> &img, int W, int H, int n, std::vector<uint8_t> &mapa) {
   std::string err;
   for (int i = 0; i < n; i++)
@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
     mira(!net.mascaraHud(otra, hw, hh), "sin la del juego tampoco se toma la mascara del HUD");
     std::printf("[prueba] %.1f  esperando 3 s sin leer: la capa tiene que ver que el visor dejo de leer\n", ahora());
     std::this_thread::sleep_for(std::chrono::seconds(3));
-    pasadas(net, img, W, H, 1, red);   /* otra pasada con la red: tampoco late */
+    pasadas(net, img, W, H, 1, red);   /* another pass with the network: no heartbeat either */
     std::this_thread::sleep_for(std::chrono::seconds(3));
 
     std::printf("[prueba] %.1f  3. orden profundidad_dlss = si\n", ahora());
@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
       return 1;
     }
     net.setPermitirJuego(true);
-    net.setUsarJuego(true);   /* aunque el interruptor diga que si */
+    net.setUsarJuego(true);   /* even if the switch says yes */
     std::vector<uint8_t> sinRed;
     pasadas(net, img, W, H, 3, sinRed);
     mira(net.sinRed() != 0, "es el modo rendimiento");

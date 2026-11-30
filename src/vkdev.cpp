@@ -1,4 +1,4 @@
-/* vkdev.cpp — implementación de VkDev (ver vkdev.h). */
+/* vkdev.cpp — implementation of VkDev (see vkdev.h). */
 #include "vkdev.h"
 
 #include <linux/capability.h>
@@ -62,7 +62,7 @@ bool VkDev::init(const std::vector<const char *> &extraInstExts, std::string *er
   ci.pApplicationInfo = &app;
   ci.enabledExtensionCount = static_cast<uint32_t>(extraInstExts.size());
   ci.ppEnabledExtensionNames = extraInstExts.data();
-  /* Sin capas: no las necesitamos (y si el entorno fuerza una inexistente, avisamos abajo). */
+  /* No layers: they are not needed (and if the environment forces a missing one, it is reported below). */
   VkResult r = vkCreateInstance(&ci, nullptr, &inst_);
   if (r == VK_ERROR_LAYER_NOT_PRESENT) {
     setErr("hay una capa Vulkan forzada en el entorno (por ejemplo VK_LAYER_*) que no está instalada", err);
@@ -77,11 +77,11 @@ bool VkDev::init(const std::vector<const char *> &extraInstExts, std::string *er
 
 VkFormat VkDev::vkFormatFor(uint32_t fourcc) {
   switch (fourcc) {
-    case fourccOf('X', 'R', '2', '4'): return VK_FORMAT_B8G8R8A8_UNORM; /* memoria B,G,R,X */
-    case fourccOf('X', 'B', '2', '4'): return VK_FORMAT_R8G8B8A8_UNORM; /* memoria R,G,B,X */
+    case fourccOf('X', 'R', '2', '4'): return VK_FORMAT_B8G8R8A8_UNORM; /* memory B,G,R,X */
+    case fourccOf('X', 'B', '2', '4'): return VK_FORMAT_R8G8B8A8_UNORM; /* memory R,G,B,X */
     case fourccOf('A', 'B', '2', '4'): return VK_FORMAT_B8G8R8A8_UNORM;
     case fourccOf('A', 'R', '2', '4'): return VK_FORMAT_R8G8B8A8_UNORM;
-    default: return VK_FORMAT_UNDEFINED; /* NV12 y demás formatos de 2 planos no se usan aquí */
+    default: return VK_FORMAT_UNDEFINED; /* NV12 and the other 2-plane formats are not used here */
   }
 }
 
@@ -164,7 +164,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
       }
     }
     int score = 0;
-    /* (v1.18) la del monitor 3D, por su direccion PCI (VK_EXT_pci_bus_info) */
+    /* (v1.18) the 3D monitor's one, by its PCI address (VK_EXT_pci_bus_info) */
     std::string pci;
     if (has(VK_EXT_PCI_BUS_INFO_EXTENSION_NAME)) {
       VkPhysicalDevicePCIBusInfoPropertiesEXT bus{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT};
@@ -234,7 +234,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
                has("VK_KHR_external_memory_fd");
 
   std::vector<const char *> names = extraDevExts;
-  /* (v1.18) VK_KHR_external_semaphore_fd: la linea de tiempo que se comparte con mako-fg-host (fgvideo.h) */
+  /* (v1.18) VK_KHR_external_semaphore_fd: the timeline shared with mako-fg-host (fgvideo.h) */
   const char *opt[] = {"VK_EXT_external_memory_dma_buf", "VK_EXT_image_drm_format_modifier",
                        "VK_KHR_external_memory_fd", "VK_EXT_queue_family_foreign", "VK_KHR_external_semaphore_fd"};
   for (const char *o : opt)
@@ -246,13 +246,13 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
   qci.queueCount = 1;
   qci.pQueuePriorities = &prio;
 
-  /* Necesitamos la representación dinámica (dibujar sin render pass), que en Vulkan 1.3
-     es una función opcional y hay que pedirla explícitamente. */
+  /* Dynamic rendering is needed (drawing without a render pass), which in Vulkan 1.3 is an optional feature that has to be
+     requested explicitly. */
   VkPhysicalDeviceVulkan13Features f13{};
   f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
   f13.dynamicRendering = VK_TRUE;
   f13.synchronization2 = VK_TRUE;
-  /* (v1.18) los semaforos de linea de tiempo (Vulkan 1.2): los de la generacion de cuadros de los videos */
+  /* (v1.18) timeline semaphores (Vulkan 1.2): those of the video frame generation */
   VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
   {
     VkPhysicalDeviceVulkan12Features hay{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
@@ -263,11 +263,10 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
   }
   f13.pNext = &f12;
 
-  /* Prioridad de la cola (rama experimental, tirones en Cyberpunk 26-nov): con el juego llenando la
-     tarjeta, nuestros cuadros esperaban en la fila detras de los suyos 15-23 ms al presentar. Con
-     prioridad alta la tarjeta pasa el cuadro del visor por delante, como hacen los compositores de
-     realidad virtual; el juego pierde un poco. Si el controlador no la da (VK_ERROR_NOT_PERMITTED),
-     se crea el dispositivo con la prioridad de siempre. */
+  /* Queue priority (experimental branch, stutters in Cyberpunk 26 Nov): with the game filling the card, our frames waited
+     in line behind its own for 15-23 ms when presenting. With high priority the card puts the viewer's frame first, as
+     virtual reality compositors do; the game loses a little. If the driver does not grant it (VK_ERROR_NOT_PERMITTED), the
+     device is created with the usual priority. */
   VkDeviceQueueGlobalPriorityCreateInfoKHR gp{VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR};
   std::string pedida;
   if (const char *e = std::getenv("ODYSSEYVK_PRIORIDAD")) pedida = e;
@@ -303,8 +302,8 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     prioridadNota_ = "la tarjeta no ofrece VK_KHR_global_priority";
   }
   if (rDev == VK_SUCCESS) {
-    /* Ya tenemos la cola con su prioridad: el permiso (CAP_SYS_NICE de `setcap`) no hace falta para
-       nada mas. Se suelta, y el proceso vuelve a dejarse leer (/proc, depurador) como cualquier otro. */
+    /* The queue already has its priority: the permission (CAP_SYS_NICE from `setcap`) is not needed for anything else. It
+       is dropped, and the process becomes readable again (/proc, debugger) like any other. */
     __user_cap_header_struct cab{_LINUX_CAPABILITY_VERSION_3, 0};
     __user_cap_data_struct datos[2]{};
     if (syscall(SYS_capset, &cab, datos) == 0) prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
@@ -395,7 +394,7 @@ std::string VkDev::describeModifiers(VkFormat f) const {
   return out;
 }
 
-/* Qué handles externos admite esta GPU para un formato normal (sin modificador DRM). */
+/* Which external handles this GPU supports for a normal format (without a DRM modifier). */
 std::string VkDev::describeExternal(VkFormat f) const {
   if (device_ == VK_NULL_HANDLE) return "sin dispositivo";
   VkPhysicalDeviceExternalImageFormatInfo extInfo{};
@@ -423,8 +422,8 @@ std::string VkDev::describeExternal(VkFormat f) const {
   return std::string(vkFormatName(f)) + ": " + buf;
 }
 
-/* Un fd de DRM PRIME se importa con DMA_BUF_BIT_EXT; OPAQUE_FD es el tipo que Vulkan usa
-   para sus propios fds. Probamos los dos: el driver se queda con el fd en todo caso. */
+/* A DRM PRIME fd is imported with DMA_BUF_BIT_EXT; OPAQUE_FD is the type Vulkan uses for its own fds. Both are tried: the
+   driver keeps the fd in any case. */
 static VkResult allocImportFd(VkDevice dev, VkImg &out, VkDeviceSize size, uint32_t memType, int srcFd, bool dedicada,
                               std::string *probados) {
   const VkExternalMemoryHandleTypeFlagBits tipos[] = {VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
@@ -467,7 +466,7 @@ std::vector<uint64_t> VkDev::modificadoresDe(VkFormat fmt) const {
   std::vector<VkDrmFormatModifierPropertiesEXT> ms(ml.drmFormatModifierCount);
   ml.pDrmFormatModifierProperties = ms.data();
   vkGetPhysicalDeviceFormatProperties2(phys_, fmt, &fp);
-  for (int lineal = 0; lineal < 2; lineal++)   /* los propios primero; el lineal (0), al final */
+  for (int lineal = 0; lineal < 2; lineal++)   /* its own first; the linear one (0), last */
     for (const VkDrmFormatModifierPropertiesEXT &m : ms) {
       if ((m.drmFormatModifier == 0) != (lineal == 1)) continue;
       if (m.drmFormatModifierPlaneCount != 1 || !(m.drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) continue;
@@ -485,10 +484,9 @@ bool VkDev::canImport(const GpuFrame &f, VkFormat *fmt, std::string *err) const 
   std::string motivo;
   for (VkFormat cand : tryFmt) {
     if (cand == VK_FORMAT_UNDEFINED) continue;
-    /* Para PREGUNTAR por capacidades van otras estructuras (lo dice la capa de
-       validación): VkPhysicalDeviceExternalImageFormatInfo y
-       VkPhysicalDeviceImageDrmFormatModifierInfoEXT. Las de VkExternalMemoryImageCreateInfo
-       y la lista de modificadores son sólo para crear la imagen. */
+    /* To ASK for capabilities other structures are used (the validation layer says so):
+       VkPhysicalDeviceExternalImageFormatInfo and VkPhysicalDeviceImageDrmFormatModifierInfoEXT. The ones of
+       VkExternalMemoryImageCreateInfo and the modifier list are only for creating the image. */
     VkPhysicalDeviceExternalImageFormatInfo extInfo{};
     extInfo.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO;
     extInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
@@ -582,13 +580,13 @@ bool VkDev::importImage(const GpuFrame &f, VkImg &out, std::string *err, bool ex
   out.h = f.h;
   out.imported = true;
 
-  /* El tamaño real del búfer DMA-BUF sale del propio fd (los PRIME traen st_size). */
+  /* The real size of the DMA-BUF buffer comes from the fd itself (PRIME ones carry st_size). */
   VkDeviceSize size = (VkDeviceSize)f.stride * (VkDeviceSize)f.h + (VkDeviceSize)f.offset;
   struct stat st;
   if (::fstat(f.fd, &st) == 0 && st.st_size > 0) size = (VkDeviceSize)st.st_size;
 
-  /* Requisitos de la imagen: con tiling por modificador hay que usar la variante "2",
-     y la memoria de un DMA-BUF casi siempre tiene que ser una asignación dedicada. */
+  /* Image requirements: with modifier tiling the "2" variant has to be used, and a DMA-BUF's memory almost always has to be
+     a dedicated allocation. */
   VkImageMemoryRequirementsInfo2 mri{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2};
   mri.image = out.img;
   VkMemoryDedicatedRequirements ded{};
@@ -632,9 +630,8 @@ bool VkDev::importImage(const GpuFrame &f, VkImg &out, std::string *err, bool ex
   return true;
 }
 
-/* Segundo intento: importar el DMA-BUF sin decirle al driver el modificador (tiling
-   ÓPTIMO). Los drivers de NVIDIA no reconocen el modificador que publica KWin, pero a
-   veces aceptan el fd por esta vía. */
+/* Second attempt: import the DMA-BUF without telling the driver the modifier (OPTIMAL tiling). NVIDIA's drivers do not
+   recognise the modifier KWin publishes, but sometimes accept the fd this way. */
 bool VkDev::importImageImplicit(const GpuFrame &f, VkImg &out, std::string *info, std::string *err) {
   if (!ok() || f.fd < 0) {
     setErr("no hay DMA-BUF que importar", err);

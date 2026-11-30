@@ -1,14 +1,13 @@
-/* prueba_hoyos.cpp — medir el relleno de huecos sin mirar el panel.
-   Monta un mapa sinteticos con un canto duro (un objeto cercano delante de un fondo), lo pasa por
-   el relleno de vistas y compara cuanto se cruza de banda el shader al ir a buscar el color.
+/* prueba_hoyos.cpp — measures the hole filling without looking at the panel.
+   Sets up a synthetic map with a hard edge (a near object in front of a background), passes it through the view filling and
+   compares how often the shader crosses sides when fetching the colour.
 
-   El color siempre se lee de la imagen en crudo; lo que cambia es DESDE DONDE se lee. Si el punto
-   de destino esta en el objeto pero la lectura cae del lado del fondo, ahi sale un fantasma: el
-   canto babbeado. Eso es lo que cuenta esta herramienta.
+   The colour is always read from the raw image; what changes is WHERE FROM it is read. If the destination point is on the
+   object but the read falls on the background side, a ghost comes out there: the smeared edge. That is what this tool counts.
 
-   compilation y uso (fuera del panel):
+   build and use (off the panel):
      g++ -O2 -fopenmp -Isrc tools/prueba_hoyos.cpp src/hoyos.cpp -o /tmp/hoyos
-     /tmp/hoyos [ancho] [ganancia] [plano]
+     /tmp/hoyos [width] [gain] [plane]
 */
 #include "hoyos.h"
 
@@ -20,25 +19,25 @@
 
 namespace {
 
-/* escena sintetica: fondo a 120, un patron de barras (para tener varios cantos) a 220,
-   y un circulo cercano a 255. Todos los cantos son duros, que es donde se ven los problemas. */
+/* synthetic scene: background at 120, a pattern of bars (to have several edges) at 220, and a near circle at 255. All the
+   edges are hard, which is where the problems show. */
 void escena(std::vector<uint8_t> *m, int n) {
   m->assign((size_t)n * (size_t)n, 0);
   for (int y = 0; y < n; y++) {
     for (int x = 0; x < n; x++) {
       uint8_t v = 120;
-      if ((x / (n / 8)) % 2 == 1) v = 220;                       /* barras verticales */
+      if ((x / (n / 8)) % 2 == 1) v = 220;                       /* vertical bars */
       const float dx = (float)x - 0.5f * (float)n, dy = (float)y - 0.5f * (float)n;
-      if (dx * dx + dy * dy < (0.12f * (float)n) * (0.12f * (float)n)) v = 255;  /* esfera */
+      if (dx * dx + dy * dy < (0.12f * (float)n) * (0.12f * (float)n)) v = 255;  /* sphere */
       (*m)[(size_t)y * (size_t)n + (size_t)x] = v;
     }
   }
 }
 
-/* Cuantos puntos de destino leen al otro lado de un salto de profundidad.
-   ojo = 0 izquierdo (la lectura va hacia la izquierda), 1 derecho.
-   mapaLectura: el mapa del que sale el COLOR (siempre el crudo).
-   mapaDestino: el mapa que usa el shader para decidir cuanto moverse. */
+/* How many destination points read on the other side of a depth jump.
+   ojo = 0 left (the read goes to the left), 1 right.
+   mapaLectura: the map the COLOUR comes from (always the raw one).
+   mapaDestino: the map the shader uses to decide how much to move. */
 int cruces(const std::vector<uint8_t> &mapaLectura, const std::vector<uint8_t> &mapaDestino, int n,
            float gan, float plano, int ojo, double umbral) {
   int malos = 0;
@@ -58,9 +57,8 @@ int cruces(const std::vector<uint8_t> &mapaLectura, const std::vector<uint8_t> &
   return malos;
 }
 
-/* El punto de destino que si tiene algo detras: esparcir el mapa con la regla del mas cercano y
-   quedarse solo con las casillas cubiertas. Eso es lo que tendria que salir (referencia), huecos
-   aparte. */
+/* The destination point that does have something behind: spread the map with the nearest-wins rule and keep only the
+   covered cells. That is what should come out (reference), holes aside. */
 void esparcir(const std::vector<uint8_t> &mapa, int n, float gan, float plano, int ojo,
               std::vector<uint8_t> *val, std::vector<uint8_t> *cubierta) {
   val->assign((size_t)n * n, 0);
@@ -84,8 +82,8 @@ void esparcir(const std::vector<uint8_t> &mapa, int n, float gan, float plano, i
   }
 }
 
-/* Cuanto se equivoca el shader yendo a buscar el color al destino (mapa) que le damos, comparado
-   con la referencia de arriba. Solo cuentan las casillas que si tienen referencia. */
+/* How wrong the shader is when fetching the colour at the destination (map) it is given, compared with the reference
+   above. Only the cells that do have a reference count. */
 void errorContraReferencia(const std::vector<uint8_t> &color, const std::vector<uint8_t> &mapaShader,
                            const std::vector<uint8_t> &ref, const std::vector<uint8_t> &cubierta,
                            int n, float gan, float plano, int ojo, long *suma, int *gruesos, long *tot) {
@@ -113,7 +111,7 @@ void errorContraReferencia(const std::vector<uint8_t> &color, const std::vector<
 
 int main(int argc, char **argv) {
   const int n = argc > 1 ? std::atoi(argv[1]) : 518;
-  const float gan = argc > 2 ? (float)std::atof(argv[2]) : 3.06f;   /* convGain_ x ancho del mapa */
+  const float gan = argc > 2 ? (float)std::atof(argv[2]) : 3.06f;   /* convGain_ x map width */
   const float plano = argc > 3 ? (float)std::atof(argv[3]) : 0.5f;
   const double umbral = argc > 4 ? std::atof(argv[4]) : 40.0;
 
@@ -122,7 +120,7 @@ int main(int argc, char **argv) {
   for (size_t i = 0; i < mapa.size(); i++) planoViejo[i] = mapa[i];
 
   const int puntos = n * n;
-  const std::vector<uint8_t> color = mapa;   /* el color del cuadro sinteticos es el propio mapa */
+  const std::vector<uint8_t> color = mapa;   /* the colour of the synthetic frame is the map itself */
   const auto t0 = std::chrono::steady_clock::now();
   int huecos = 0;
   for (int p = 0; p < 20; p++) huecos = rellenarVistas(mapa.data(), n, gan, plano, rg.data(), nullptr);
@@ -149,7 +147,7 @@ int main(int argc, char **argv) {
                           cruces(mapa, der, n, gan, plano, 1, umbral);
   std::printf("lecturas al otro lado de un salto: %d -> %d\n", crucesViejo, crucesNuevo);
 
-  /* una fila por la mitad, alrededor de un canto, para ver la forma con los ojos */
+  /* one row through the middle, around an edge, to see the shape by eye */
   const int y = n / 2;
   int x0 = 0;
   while (x0 < n && mapa[(size_t)y * (size_t)n + (size_t)x0] == 120) x0++;

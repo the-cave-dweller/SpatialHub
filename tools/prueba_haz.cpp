@@ -1,15 +1,15 @@
-/* prueba_haz.cpp — (v1.18) ShaderBeam sin tarjeta: las cuentas de src/haz.h y la de haz() de shaders/weave.frag, pasadas
-   a C++ tal cual, para muchos refrescos por cuadro y muchos grises. Mide:
-     - que la luz de un ciclo entero del CRT (en lineal) es la ganancia por la de siempre, para cada gris y cada altura
-       de la pantalla: si no, salen franjas (lo que el original llama «seamless»);
-     - cuanto se enciende cada refresco como mucho (el pico) y en cuantos refrescos se reparte un blanco;
-     - cuando se toma el cuadro nuevo del juego (fase().cicloNuevo) y el desliz del LCD con un numero par.
-   MEDIDO (27-nov): desde el gris 32/255 se aparta menos de un 1 %; por debajo del 16/255 se pierde luz (el 8/255 a gamma 2,2
-   da un 27 % menos de muy poco). Es del original: su paso a sRGB con clamp (pensado para gamma 2,4) aplasta los casi negros.
-   No se toca: es lo de ShaderBeam, y son sombras que apenas se ven.
-   La medida con el sombreador de verdad es la del volcado (vkview.cpp, medirHaz).
+/* prueba_haz.cpp — (v1.18) ShaderBeam without a card: the maths of src/haz.h and of haz() in shaders/weave.frag, ported to
+   C++ as they are, for many refreshes per frame and many greys. It measures:
+     - that the light of a whole CRT cycle (in linear) is the gain times the usual one, for each grey and each height of the
+       screen: otherwise bands come out (what the original calls "seamless");
+     - how much each refresh lights at most (the peak) and over how many refreshes a white is spread;
+     - when the game's new frame is taken (fase().cicloNuevo) and the LCD slip with an even number.
+   MEASURED (27 Nov): from grey 32/255 up it deviates less than 1 %; below 16/255 light is lost (8/255 at gamma 2.2 gives
+   27 % less of very little). It comes from the original: its conversion to sRGB with clamp (meant for gamma 2.4) crushes the
+   near blacks. It is left alone: it is ShaderBeam's, and they are barely visible shadows.
+   The measurement with the real shader is the dump's (vkview.cpp, medirHaz).
 
-   compilacion y uso (fuera del panel):
+   build and use (off the panel):
      g++ -O2 -std=c++17 -Isrc tools/prueba_haz.cpp -o /tmp/prueba_haz && /tmp/prueba_haz
 */
 #include "haz.h"
@@ -20,7 +20,7 @@
 
 static double aLineal(double c, double g) { return c > 0.04045 ? std::pow(c / 1.055 + 0.055 / 1.055, g) : c / 12.92; }
 static double aSrgb(double c, double g) { return std::min(std::max(0.0031308 * 12.92, c * 12.92), std::pow(c, 1.0 / g) * 1.055 - 0.055); }
-/* haz() de weave.frag, un canal */
+/* haz() of weave.frag, one channel */
 static double haz1(double c, double tubo, double N, double raster, double ganancia, double g) {
   const double L = aLineal(c, g) * N * ganancia;
   if (L <= 0.0) return 0.0;
@@ -39,7 +39,7 @@ int main() {
   std::printf("refrescos por cuadro · la luz media de un ciclo / la de siempre (tiene que dar %.2f) · lo que mas se aparta · pico\n", ganancia);
   for (double hzCrt : {55.0, 60.0, 72.0, 82.5, 100.0}) {
     const float N = haz::refrescosPorCrt(165.0, hzCrt);
-    /* ciclos que acaban justo en un refresco (con el desliz no hay: se toman muchos) */
+    /* cycles that end exactly on a refresh (with the slip there are none: many are taken) */
     int ciclos = 1;
     double mejor = 1e9;
     for (int c = 1; c <= 4000; c++) {
@@ -61,7 +61,7 @@ int main() {
         const double rel = suma / K / aLineal(c, g);
         peor = std::max(peor, std::fabs(rel - ganancia));
       }
-    /* el cuadro nuevo: al empezar cada ciclo del CRT */
+    /* the new frame: at the start of each CRT cycle */
     int nuevos = 0;
     for (int k = 0; k < K; k++) nuevos += haz::fase((uint64_t)k, N).cicloNuevo ? 1 : 0;
     const bool bien = peor < 0.01 && nuevos == ciclos;
@@ -70,7 +70,7 @@ int main() {
                 (double)N, std::fabs(165.0 / hzCrt - N) > 1e-6 ? " (con el desliz del LCD)" : "", K, ciclos, nuevos, peor, pico,
                 bien ? "bien" : "MAL");
   }
-  /* los casi negros, solo para verlos: lo que se aparta a 60 Hz */
+  /* the near blacks, just to see them: how far they deviate at 60 Hz */
   {
     const float N = haz::refrescosPorCrt(165.0, 60.0);
     std::printf("los casi negros a 60 Hz (del original, no cuenta como fallo):");
@@ -86,16 +86,16 @@ int main() {
     }
     std::printf("\n");
   }
-  /* un blanco a 60: en cuantos refrescos seguidos se enciende un mismo punto (lo que reparte el fosforo) */
+  /* a white at 60: over how many consecutive refreshes the same point is lit (what the phosphor spreads) */
   {
     const float N = haz::refrescosPorCrt(165.0, 60.0);
     int encendidos = 0;
     for (int k = 0; k < 11; k++) encendidos += haz1(1.0, 0.5, N, haz::fase((uint64_t)k, N).raster, ganancia, g) > 0.0 ? 1 : 0;
     std::printf("un blanco a media altura, a 60 Hz: encendido en %d de 11 refrescos (4 ciclos)\n", encendidos);
   }
-  /* (v1.18) el veredicto de la vista de depuracion y las barras de prueba */
+  /* (v1.18) the debug view's verdict and the test bars */
   {
-    /* (v1.25) con los refrescos perdidos, el «a medias» de 1 a 2 refrescos por cuadro y los Hz del CRT hasta los del monitor */
+    /* (v1.25) with the lost refreshes, the "half way" from 1 to 2 refreshes per frame and the CRT's Hz up to the monitor's */
     struct Caso { const char *que; int modo; double hzPanel, hzCrt, pintados, fuente, perdidos; int espera; };
     const Caso casos[] = {
         {"165 Hz, CRT 60, el visor pinta 164 y llegan 60: bien", haz::Crt, 165, 60, 164, 60, 0, haz::Bien},
@@ -120,8 +120,8 @@ int main() {
                   haz::hzReales(c.hzPanel, n));
       if (v != c.espera) fallos++;
     }
-    /* el BFI simple: siempre un numero entero de refrescos (con el desliz del LCD si es par), y en 2000 refrescos nunca
-       dos encendidos seguidos (que es el destello que se veia a 84 Hz sobre 165) */
+    /* the simple BFI: always an integer number of refreshes (with the LCD slip if it is even), and over 2000 refreshes never
+       two lit in a row (which is the flash seen at 84 Hz on 165) */
     for (double hzCrt : {30.0, 41.0, 55.0, 60.0, 84.0, 90.0, 120.0, 165.0}) {
       const float n = haz::refrescosDe(haz::BfiSimple, 165.0, hzCrt);
       int seguidos = 0, encendidos = 0;
@@ -136,12 +136,12 @@ int main() {
                   bien ? "bien " : "FALLA", hzCrt, (double)n, encendidos, seguidos);
       if (!bien) fallos++;
     }
-    {   /* el tope del deslizador: los Hz del monitor */
+    {   /* the slider's limit: the monitor's Hz */
       const bool bien = haz::hzTope(165.0) == 165.0f && haz::hzTope(74.97) == 75.0f && haz::hzTope(0.0) == 120.0f && haz::hzTope(239.76) == 240.0f;
       std::printf("%s el tope de los Hz del CRT: 165 a 165 Hz, 75 a 74,97, 240 a 239,76 y 120 sin saber el monitor\n", bien ? "bien " : "FALLA");
       if (!bien) fallos++;
     }
-    /* las barras avanzan un paso por ciclo y dan la vuelta sin salto (8 barras a lo ancho: 1/8 de pantalla es una vuelta) */
+    /* the bars advance one step per cycle and wrap around without a jump (8 bars across: 1/8 of the screen is one wrap) */
     const float a = haz::corrimientoBarras(249.0), b2 = haz::corrimientoBarras(250.0);
     const bool bien = a > 0.99f && b2 < 0.001f && std::fabs(haz::corrimientoBarras(10.0) - 0.04f) < 1e-5f;
     std::printf("%s las barras: %.4f en el ciclo 249 y %.4f en el 250 (una vuelta entera)\n", bien ? "bien " : "FALLA", (double)a, (double)b2);

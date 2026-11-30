@@ -1,17 +1,17 @@
-/* prueba_tipo.cpp — (v1.18) el detector del tipo de video (src/tipovideo.h) sin visor ni video: cuadros de mentira
-   (una textura con detalle; el dividido, la misma en las dos mitades con unos puntos de paralaje; el normal, dos
-   mitades que no tienen que ver) pasados como los pasaria el visor, seis por segundo, con el reloj a mano. Mira que:
-     - un video dividido desde el principio se cambia con la primera ventana (3 s), como siempre;
-     - si empieza normal (un anuncio, una entrada en 2D) y luego es dividido, se cambia solo;
-     - una ventana dudosa suelta no cambia nada, y dos seguidas si;
-     - un video normal de una hora no se cambia nunca, ni uno en negro;
-     - arriba y abajo se distingue de lado a lado;
-     - las bandas negras no engañan: un video normal en 4:3 (franjas a los lados) no sale «arriba y abajo», ni una
-       pelicula con franjas arriba y abajo sale «lado a lado»; y un dividido con franjas sigue saliendo dividido;
-     - despues de parar() (el usuario cambio el modo) no se mira mas.
-   Y cuanto cuesta una muestra.
+/* prueba_tipo.cpp — (v1.18) the detector of the kind of video (src/tipovideo.h) without viewer or video: fake frames (a
+   texture with detail; the split one, the same in both halves with some points of parallax; the normal one, two unrelated
+   halves) passed as the viewer would, six per second, with a hand-set clock. It checks that:
+     - a video split from the beginning is switched with the first window (3 s), as always;
+     - if it starts normal (an ad, a 2D opening) and is then split, it is switched by itself;
+     - a single doubtful window changes nothing, and two in a row do;
+     - an hour-long normal video is never switched, nor a black one;
+     - top and bottom is told apart from side by side;
+     - black bars do not fool it: a normal 4:3 video (bars on the sides) does not come out as "top and bottom", nor does a
+       film with bars above and below come out as "side by side"; and a split one with bars still comes out as split;
+     - after parar() (the user changed the mode) it is not looked at any more.
+   And how much one sample costs.
 
-   compilacion y uso:
+   build and use:
      g++ -O2 -std=c++17 -Isrc tools/prueba_tipo.cpp -o /tmp/prueba_tipo && /tmp/prueba_tipo
 */
 #include "tipovideo.h"
@@ -23,7 +23,7 @@
 
 static const int S = 518;
 
-/* una textura de ancho x alto con manchas grandes y detalle fino, de una semilla */
+/* a width x height texture with large blobs and fine detail, from a seed */
 static std::vector<float> textura(int ancho, int alto, unsigned semilla) {
   std::mt19937 g(semilla);
   std::uniform_real_distribution<float> u(0.0f, 1.0f);
@@ -51,9 +51,9 @@ static void pon(std::vector<uint8_t> &rgba, int x, int y, float v) {
   uint8_t *p = &rgba[((size_t)y * S + x) * 4];
   p[0] = p[1] = p[2] = b, p[3] = 255;
 }
-/* tipo: 0 normal (dos mitades distintas) · 2 lado a lado · 4 arriba y abajo · -1 negro. `ruido`: cuanto de otra
-   textura se mezcla en la segunda mitad (0 = la misma imagen corrida; con mas, una escena cada vez mas dificil) */
-/* las franjas negras de un cuadro: `lados` puntos a cada lado y `arribaAbajo` arriba y abajo */
+/* tipo: 0 normal (two different halves) · 2 side by side · 4 top and bottom · -1 black. `ruido`: how much of another
+   texture is mixed into the second half (0 = the same image shifted; with more, an ever harder scene) */
+/* a frame's black bars: `lados` points on each side and `arribaAbajo` above and below */
 static std::vector<uint8_t> conFranjas(std::vector<uint8_t> rgba, int lados, int arribaAbajo) {
   for (int y = 0; y < S; y++)
     for (int x = 0; x < S; x++)
@@ -87,15 +87,15 @@ static std::vector<uint8_t> cuadro(int tipo, unsigned semilla, float ruido = 0.0
   return rgba;
 }
 
-/* pasa `tramos` (tipo, segundos, ruido) a seis cuadros por segundo; devuelve el tipo al que se cambio (0 = a ninguno) y
-   en `cuando` el segundo */
+/* passes `tramos` (kind, seconds, noise) at six frames per second; returns the kind it switched to (0 = none) and, in
+   `cuando`, the second */
 struct Tramo { int tipo; double seg; float ruido; };
 static int corre(DetectorTipo &d, const std::vector<Tramo> &tramos, double &cuando, double t0 = 0.0) {
   double t = t0;
   unsigned k = 1;
   d.activo = true;
   for (const Tramo &tr : tramos) {
-    /* tres cuadros distintos por tramo, por turnos: basta para que la ventana no sea un solo cuadro */
+    /* three different frames per stretch, in turns: enough so that the window is not a single frame */
     std::vector<std::vector<uint8_t>> cs;
     for (int j = 0; j < 3; j++) cs.push_back(cuadro(tr.tipo, 1000 * (unsigned)(&tr - &tramos[0]) + 17 * (unsigned)j + 3, tr.ruido));
     for (double fin = t + tr.seg; t < fin; t += 1.0 / 6.0, k++) {
@@ -117,14 +117,14 @@ static void mira(bool bien, const char *que) {
 }
 
 int main() {
-  std::freopen("/dev/null", "w", stdout);   /* lo que dice el detector no hace falta aqui */
+  std::freopen("/dev/null", "w", stdout);   /* what the detector says is not needed here */
   FILE *sal = stderr;
   auto dice = [&](bool bien, const char *que) {
     std::fprintf(sal, "%s %s\n", bien ? "bien" : "MAL ", que);
     if (!bien) fallos++;
   };
   (void)mira;
-  /* lo que miden los cuadros de mentira */
+  /* what the fake frames measure */
   {
     float a, b, c, e;
     const std::vector<uint8_t> s = cuadro(2, 5), n = cuadro(0, 5), tb = cuadro(4, 5), du = cuadro(2, 5, 0.45f);
@@ -197,7 +197,7 @@ int main() {
     const int t = corre(d, {{2, 30.0, 0.0f}}, cuando, 6.0);
     dice(t == 0, "tras parar() (el modo lo cambio el usuario) no se mira mas");
   }
-  /* lo que cuesta una muestra */
+  /* what one sample costs */
   {
     const std::vector<uint8_t> s = cuadro(2, 9);
     float a, b, c, e;

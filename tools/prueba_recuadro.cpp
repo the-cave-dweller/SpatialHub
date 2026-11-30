@@ -1,11 +1,11 @@
-/* prueba_recuadro.cpp — (v1.18) el detector del recuadro del reproductor (src/recuadro.h) sin visor ni video: cuadros
-   de mentira de 518 x 518 (un video dividido con paralaje, la barra del reproductor abajo de lado a lado, y una
-   miniatura encima de ella). Mira que la miniatura se encuentra en la mitad izquierda, en la derecha y a caballo del
-   centro; que sin miniatura no se encuentra nada (ni con la barra puesta, ni con un objeto de mucho paralaje); que
-   tras limpiar() las dos mitades vuelven a casar ahi; y cuanto cuesta. Con cuadros crudos (RGBA de 518 x 518, la copia
-   chica de una captura de verdad) como argumentos, dice que encuentra en cada uno.
+/* prueba_recuadro.cpp — (v1.18) the detector of the player's preview box (src/recuadro.h) without viewer or video: fake
+   518 x 518 frames (a split video with parallax, the player's bar at the bottom from side to side, and a thumbnail above
+   it). It checks that the thumbnail is found in the left half, in the right one and across the centre; that without a
+   thumbnail nothing is found (neither with the bar on, nor with an object of large parallax); that after limpiar() both
+   halves match there again; and how much it costs. With raw frames (518 x 518 RGBA, the small copy of a real capture) as
+   arguments, it says what it finds in each one.
 
-   compilacion y uso:
+   build and use:
      g++ -O2 -std=c++17 -Isrc tools/prueba_recuadro.cpp -o /tmp/prueba_recuadro && /tmp/prueba_recuadro
 */
 #include "recuadro.h"
@@ -41,27 +41,27 @@ struct Cuadro {
     uint8_t *p = &px[((size_t)y * S + x) * 4];
     p[0] = p[1] = p[2] = b;
   }
-  /* el video dividido: la misma textura en las dos mitades, la derecha corrida `paralaje` puntos */
+  /* the split video: the same texture in both halves, the right one shifted `paralaje` points */
   Cuadro(unsigned semilla, int paralaje = 3) {
     const std::vector<float> t = textura(M + 64, S, semilla, 14);
     for (int y = 0; y < S; y++)
       for (int x = 0; x < M; x++) pon(x, y, t[(size_t)y * (M + 64) + x + 32]), pon(x + M, y, t[(size_t)y * (M + 64) + x + 32 + paralaje]);
   }
-  /* la barra del reproductor: de lado a lado de la ventana, distinta en cada mitad */
+  /* the player's bar: from side to side of the window, different in each half */
   Cuadro &barra(float desde) {
     const std::vector<float> t = textura(S, S, 777, 5);
     for (int y = (int)(desde * S); y < S; y++)
       for (int x = 0; x < S; x++) pon(x, y, (x * 7 + y * 3) % 23 < 4 ? 250.0f : 0.25f * t[(size_t)y * S + x]);
     return *this;
   }
-  /* una miniatura (otra imagen) en la ventana, de x0 a x1 y de y0 a y1 (de 0 a 1) */
+  /* a thumbnail (another image) in the window, from x0 to x1 and from y0 to y1 (0 to 1) */
   Cuadro &miniatura(float x0, float y0, float x1, float y1, unsigned semilla = 99) {
     const std::vector<float> t = textura(S, S, semilla, 7);
     const int xa = (int)(x0 * S), xb = (int)(x1 * S), ya = (int)(y0 * S), yb = (int)(y1 * S);
     for (int y = ya; y < yb; y++)
       for (int x = xa; x < xb; x++) {
-        const bool borde = x == xa || x == xb - 1 || y == ya || y == yb - 1;   /* el reborde claro de la miniatura */
-        /* (segunda vuelta) la miniatura de un video dividido es ella misma un dividido: sus dos mitades, iguales */
+        const bool borde = x == xa || x == xb - 1 || y == ya || y == yb - 1;   /* the thumbnail's light border */
+        /* (second pass) the thumbnail of a split video is itself a split one: its two halves, equal */
         const int medio = (xb - xa) / 2, xt = xa + (x - xa) % std::max(1, medio);
         pon(x, y, borde ? 250.0f : 0.6f * t[(size_t)y * S + xt]);
       }
@@ -79,7 +79,7 @@ static bool cerca(const Recuadro &r, float x0, float y0, float x1, float y1, flo
 }
 
 int main(int argc, char **argv) {
-  if (argc > 1) {   /* cuadros crudos de capturas de verdad */
+  if (argc > 1) {   /* raw frames of real captures */
     for (int k = 1; k < argc; k++) {
       FILE *f = std::fopen(argv[k], "rb");
       if (!f) continue;
@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
     const Recuadro r = DetectorRecuadro::buscar(c.px.data(), S);
     std::printf("     en la izquierda: %s %.3f..%.3f x %.3f..%.3f\n", r.hay ? "hay" : "no hay", r.x0, r.x1, r.y0, r.y1);
     dice(cerca(r, 0.24f, 0.75f, 0.365f, 0.875f), "la miniatura en la mitad izquierda: se encuentra, en su sitio");
-    /* tras limpiar, las dos mitades casan ahi: no se vuelve a encontrar */
+    /* after cleaning, both halves match there: it is not found again */
     std::vector<uint8_t> limpio = c.px;
     DetectorRecuadro::limpiar(limpio, S, r);
     dice(!DetectorRecuadro::buscar(limpio.data(), S).hay, "tras limpiar(), ahi las dos mitades vuelven a casar");
@@ -127,7 +127,7 @@ int main(int argc, char **argv) {
     dice(!DetectorRecuadro::buscar(c.px.data(), S).hay, "con el video solo no hay recuadro");
   }
   {
-    /* un objeto con mucho paralaje (25 puntos de 259: un 10 % de la mitad) delante del fondo: esta en las DOS mitades */
+    /* an object with a lot of parallax (25 points out of 259: 10 % of the half) in front of the background: it is in BOTH halves */
     Cuadro c(6);
     const std::vector<float> t = textura(S, S, 55, 6);
     for (int y = (int)(0.60f * S); y < (int)(0.80f * S); y++)
@@ -135,7 +135,7 @@ int main(int argc, char **argv) {
     dice(!DetectorRecuadro::buscar(c.px.data(), S).hay, "un objeto con mucho paralaje no pasa por recuadro");
   }
   {
-    /* con memoria: aparece a la primera y aguanta tres faltas (se mueve con el raton y alguna se escapa); a la cuarta, fuera */
+    /* with memory: it appears at once and withstands three misses (it moves with the mouse and some slip by); at the fourth, out */
     DetectorRecuadro d;
     Cuadro con(7), sin(7);
     con.barra(0.90f).miniatura(0.24f, 0.75f, 0.365f, 0.875f), sin.barra(0.90f);

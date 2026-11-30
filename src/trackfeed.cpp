@@ -1,4 +1,4 @@
-/* trackfeed.cpp — el hilo del rastreo. Ver trackfeed.h. */
+/* trackfeed.cpp — the tracking thread. See trackfeed.h. */
 #include "trackfeed.h"
 
 #include "calib.h"
@@ -30,8 +30,8 @@ bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
     return false;
   }
   st_.camera = opts_.device;
-  /* Que camara es queda apuntado para la pastilla y para la ventana de ajustes:
-     la integrada del monitor es "3D Studio", cualquiera otra es la de reserva. */
+  /* Which camera it is gets noted for the pill and for the settings window: the monitor's built-in one is "3D Studio", any
+     other is the fallback. */
   {
     Camera::Info info;
     if (Camera::describe(opts_.device, &info)) {
@@ -39,11 +39,10 @@ bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
       st_.esMonitor = info.esMonitor;
     }
   }
-  /* Que clase de camara es decide todo lo demas. La del monitor (04e8:20d7)
-     entrega un cuadro de 1280x480 con las dos vistas pegadas y viene calibrada
-     de fabrica: ahi se triangulan los dos ojos. Cualquier otra webcam que se
-     enchufe es una sola vista sin calibrar, y ahi el rastreo va por el ancho de
-     la cara; es menos fino en la distancia, pero sigue moviendo la trama. */
+  /* The kind of camera decides everything else. The monitor's (04e8:20d7) delivers a 1280x480 frame with the two views side
+     by side and is factory calibrated: there both eyes are triangulated. Any other webcam plugged in is a single
+     uncalibrated view, and there the tracking goes by the width of the face; it is less fine in distance, but still moves
+     the weave. */
   mono_ = opts_.fuerzaMono >= 0 ? opts_.fuerzaMono == 1 : !Camera::esEstereoDelMonitor(opts_.device);
   opts_.set.mono = mono_;
   st_.mono = mono_;
@@ -51,7 +50,7 @@ bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
     if (err) *err = "abrir " + opts_.device + ": " + local;
     return false;
   }
-  /* como StereoCamera.swift: 1280x480 MJPG a la tasa mas alta que se pueda */
+  /* like StereoCamera.swift: 1280x480 MJPG at the highest rate possible */
   struct Intento {
     int w, h, fps;
     const char *fourcc;
@@ -59,9 +58,8 @@ bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
   Intento listaEstereo[] = {{1280, 480, 60, "MJPG"}, {1280, 480, 30, "MJPG"},
                             {1280, 480, 15, "YUYV"}, {640, 480, 60, "MJPG"},
                             {640, 480, 30, "YUYV"}};
-  /* Una webcam normal: primero lo que casi todas aceptan sin quejas. El MJPG
-     deja subir de resolucion sin partir el USB; la YUYV de 640x480 es el suelo
-     seguro. Mas pixeles = la caja de la cara se mide mejor = distancia mas finos. */
+  /* A normal webcam: first what almost all accept without complaint. MJPG lets the resolution go up without splitting the
+     USB; 640x480 YUYV is the safe floor. More pixels = the face box is measured better = finer distances. */
   Intento listaMono[] = {{1280, 720, 30, "MJPG"}, {640, 480, 30, "MJPG"}, {640, 480, 60, "MJPG"},
                          {1280, 720, 15, "MJPG"}, {640, 480, 30, "YUYV"}, {320, 240, 30, "YUYV"}};
   const Intento *intentos = mono_ ? listaMono : listaEstereo;
@@ -125,9 +123,9 @@ void TrackFeed::run() {
   std::string err;
   if (!mono_ && !loadFactoryCalib(opts_.calibDir, &calib, &xform, &err)) {
     note("calibracion: " + err);
-    /* Importante: si nos vamos sin leer, la camara se queda con el flujo montado y nadie se lo
-       come. La 04e8:20d7 no lo lleva bien (deja de responder al S_FMT y hay que apagar el
-       monitor para levantarla), asi que soltamos el flujo antes de salir. */
+    /* Important: if we leave without reading, the camera is left with the stream set up and nobody consuming it. The
+       04e8:20d7 does not take it well (it stops answering S_FMT and the monitor has to be turned off to revive it), so the
+       stream is released before leaving. */
     cam_.stop();
     cam_.close();
     return;
@@ -149,10 +147,9 @@ void TrackFeed::run() {
     size_t bytes = 0;
     if (!cam_.read(&datos, &bytes, 250, &err)) {
       if (++sinCuadro % 20 == 1) note("camara: " + err);
-      /* Tres segundos sin un solo cuadro: la camara se colgo del flujo. La unica recuperacion
-         limpia es cerrar el dispositivo y volver a montarlo; no tocar el bus USB (un reset de
-         control deja la camara del monitor muerta hasta apagar y encender el monitor). Despues
-         del primer intento, se reintenta cada 40 cuadros de espera. */
+      /* Three seconds without a single frame: the camera hung on the stream. The only clean recovery is to close the device
+         and set it up again; do not touch the USB bus (a control reset leaves the monitor's camera dead until the monitor
+         is power cycled). After the first attempt, it is retried every 40 waiting frames. */
       if (sinCuadro == 12 || (sinCuadro > 12 && sinCuadro % 40 == 0)) {
         std::string rerr;
         if (reabrirCamara(&rerr)) {
@@ -176,10 +173,9 @@ void TrackFeed::run() {
       decodificado = HeadTracker::decodeFrame(datos, bytes, cam_.width(), cam_.height(), cam_.mjpeg(),
                                               izquierda, derecha, vw, vh, &err);
     }
-    /* Cada 20 cuadros (3 o 4 por segundo) nos quedamos con el cuadro crudo tal como lo
-       solto la camara: es un memcpy de unos 100 KB y solo lo pide el bucle de dibujado,
-       que lo vuelca a ~/.local/state/odysseyvk/camara.jpg. Asi la ventana de ajustes
-       ensena lo que se esta viendo sin abrir ella el dispositivo, que estaria ocupado. */
+    /* Every 20 frames (3 or 4 per second) the raw frame is kept as the camera delivered it: it is a memcpy of some 100 KB
+       and only the drawing loop asks for it, to dump it to ~/.local/state/odysseyvk/camara.jpg. That way the settings
+       window shows what is being seen without opening the device itself, which would be busy. */
     if (cam_.mjpeg() && ++contados % 20 == 0) {
       std::lock_guard<std::mutex> guard(mu_);
       ultimo_.assign(datos, datos + bytes);
@@ -211,10 +207,9 @@ void TrackFeed::run() {
       st_.note.clear();
     } else if (!muestra.reason.empty()) {
       st_.note = muestra.reason;
-      /* Cinco segundos de camara y ni una cara: casi siempre es que la cara no entra en el
-         campo, no que la camara este mal. Las dos vistas del monitor miran rectas al frente, asi
-         que hay que estar centrado bajo ellas. Se comprueba sin montar una sesion con
-         `ctl track`, y la foto que ve la camara sale con
+      /* Five seconds of camera and not one face: it is almost always that the face is out of the field, not that the camera
+         is wrong. The monitor's two views look straight ahead, so one has to be centred below them. It is checked without
+         setting up a session with `ctl track`, and the picture the camera sees comes out with
          `ffmpeg -f v4l2 -input_format mjpeg -video_size 1280x480 -i /dev/video0 -frames:v 1 /tmp/ir.png`. */
       if (st_.good == 0 && st_.frames > 240)
         st_.note += " (la cara no entra en el campo de la camara: date un centro bajo la camara del monitor)";

@@ -1,17 +1,15 @@
-/* prueba_euro.cpp — el filtro del rastreo sin camara (v0.60).
-   Simula una cabeza a 60 cm con el ruido de la deteccion y la pasa por lo mismo que hace
-   HeadTracker::publish: mediana de tres y luego el filtro (el exponencial de antes, alfa 0,35 por
-   cuadro, o el One-Euro de ahora). Mide dos cosas:
-     - quieto: cuanto tiembla la pose filtrada, y eso traducido a ciclos de fase de la trama
-       (a 60 cm: 5,239/60 = 0,087 ciclos por cm de x en el centro; 5,239*30/60^2 = 0,044 ciclos por cm
-       de z en el borde, a 30 cm del centro). El ojo que debe ver negro tiene +-0,04 de margen.
-     - en marcha: cuanto se queda atras la pose filtrada al mover la cabeza a 20 cm/s.
-   El ruido: medido en el panel el 25-nov con la cara quieta a 60 cm, la camara da z con +-30 mm de
-   dispersion cuadro a cuadro; x tiembla menos, pero la transformada al panel le pasa parte de z.
-   Aqui x con 0,8 cm y z con 3 cm de desviacion (gaussiano), mas un 3 % de cuadros con un tiron de
-   hasta 6 cm.
+/* prueba_euro.cpp — the tracking filter without a camera (v0.60).
+   Simulates a head at 60 cm with the detection's noise and passes it through what HeadTracker::publish does: median of
+   three and then the filter (the earlier exponential, alpha 0.35 per frame, or today's One-Euro). It measures two things:
+     - at rest: how much the filtered pose jitters, and that translated into cycles of the weave's phase
+       (at 60 cm: 5.239/60 = 0.087 cycles per cm of x at the centre; 5.239*30/60^2 = 0.044 cycles per cm of z at the edge,
+       30 cm from the centre). The eye that must see black has +-0.04 of margin.
+     - in motion: how far the filtered pose lags when the head moves at 20 cm/s.
+   The noise: measured on the panel on 25 Nov with the face still at 60 cm, the camera gives z with +-30 mm of spread from
+   frame to frame; x jitters less, but the transform to the panel passes part of z to it. Here x with 0.8 cm and z with 3 cm
+   of deviation (Gaussian), plus 3 % of frames with a jerk of up to 6 cm.
 
-   compilacion y uso (fuera del panel):
+   build and use (off the panel):
      g++ -O2 -std=c++17 -Isrc tools/prueba_euro.cpp -o /tmp/euro && /tmp/euro [minCorte] [beta]
 */
 #include "track.h"
@@ -28,7 +26,7 @@ struct Resultado {
 };
 
 static Resultado correr(bool euro, double minCorte, double beta) {
-  std::mt19937 gen(12345);   /* la misma secuencia para los dos filtros */
+  std::mt19937 gen(12345);   /* the same sequence for both filters */
   std::normal_distribution<double> rx(0.0, 0.8), rz(0.0, 3.0);
   std::uniform_real_distribution<double> u(0.0, 1.0);
   const double fps = 60.0, dt = 1.0 / fps;
@@ -39,7 +37,7 @@ static Resultado correr(bool euro, double minCorte, double beta) {
   bool listo = false;
   std::vector<double> qx, qz;
   double retraso = 0;
-  /* 0-5 s quieto en (0, 60); 5-6 s se mueve en x a 20 cm/s; 6-8 s quieto en (20, 60) */
+  /* 0-5 s still at (0, 60); 5-6 s moving in x at 20 cm/s; 6-8 s still at (20, 60) */
   for (int n = 0; n < (int)(8 * fps); n++) {
     const double t = n * dt;
     const double verdadX = t < 5 ? 0 : (t < 6 ? 20 * (t - 5) : 20);

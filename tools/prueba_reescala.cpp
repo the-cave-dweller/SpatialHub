@@ -1,16 +1,16 @@
-/* prueba_reescala.cpp — (v1.18) la medida del paso de un video estirado (src/reescala.h), sin tarjeta: de una imagen
-   cruda (RGB de 8 bits, ANCHO x ALTO) saca los recortes como los traeria el visor y dice el paso que sale.
+/* prueba_reescala.cpp — (v1.18) measuring the step of a stretched video (src/reescala.h), without a card: from a raw image
+   (8-bit RGB, WIDTH x HEIGHT) it takes the crops the viewer would bring and says which step comes out.
 
-   compilacion y uso:
+   build and use:
      g++ -O2 -std=c++17 -Isrc tools/prueba_reescala.cpp -o /tmp/prueba_reescala
-     /tmp/prueba_reescala ANCHO ALTO imagen.rgb [PASO_ESPERADO]     (0 = sin estirar; con el, sale 1 si no coincide)
+     /tmp/prueba_reescala WIDTH HEIGHT image.rgb [EXPECTED_STEP]     (0 = not stretched; with it, exits 1 if it does not match)
 */
 #include "reescala.h"
 
 #include <cstdio>
 #include <cstring>
 
-/* sin argumentos: la historia. Los votos se suman de medida en medida: un video de verdad da 0, 1 o 2 por medida */
+/* without arguments: the history. Votes add up from one measurement to the next: a real video gives 0, 1 or 2 each time */
 static reescala::Votos votos(std::initializer_list<std::pair<double, int>> v, int sinRejilla = 0) {
   reescala::Votos r;
   r.porPaso.assign(v.begin(), v.end());
@@ -35,23 +35,23 @@ static int pruebaHistoria() {
   std::printf("%s estable con la ultima a favor\n", h.estable() ? "bien " : "FALLA"), fallos += h.estable() ? 0 : 1;
   h.apunta(votos({}));
   mira("una medida sin votos no cambia nada", 3.0);
-  /* el reproductor pasa a 360p: los votos nuevos, de uno en uno o de dos en dos */
+  /* the player drops to 360p: the new votes, one or two at a time */
   h.apunta(votos({{6.0, 2}}));
   mira("dos votos a 360p: todavia no", 3.0);
   std::printf("%s deja de ser estable (el visor vuelve a medir cada segundo)\n", !h.estable() ? "bien " : "FALLA"), fallos += !h.estable() ? 0 : 1;
   h.apunta(votos({{6.0, 1}}));
   mira("tres en las dos ultimas medidas: el video paso a 360p", 6.0);
-  /* votos repartidos (su registro: «9.00:2 6.00:3»): sin mayoria en esa medida, pero el recuento la tiene */
+  /* split votes (its log: «9.00:2 6.00:3»): no majority in that measurement, but the tally has one */
   h.nueva();
   h.apunta(votos({{9.0, 2}, {6.0, 3}}));
   mira("9.00:2 6.00:3: sin mayoria todavia", -1.0);
   h.apunta(votos({{6.0, 3}}));
   mira("y con 6.00:3 mas, 360p", 6.0);
-  /* a la resolucion de la pantalla: los nitidos no caben en ninguna */
+  /* at the screen's resolution: the sharp ones fit in none */
   h.apunta(votos({}, 5));
   h.apunta(votos({}, 6));
   mira("dos medidas con los nitidos sin rejilla: sin estirar", 0.0);
-  /* 854 y 853,33 de ancho: dos pasos casi iguales son el mismo */
+  /* 854 and 853.33 wide: two almost equal steps are the same one */
   h.nueva();
   h.apunta(votos({{4.5, 2}, {4.4965, 2}}));
   std::printf("%s 4.50:2 y 4.4965:2 cuentan juntos: paso %.4f\n", h.paso() > 4.4 ? "bien " : "FALLA", h.paso()), fallos += h.paso() > 4.4 ? 0 : 1;

@@ -1,11 +1,11 @@
-/* prueba_paso.cpp — (v1.18) src/paso.h sin visor ni video: una pelicula de 23,976 cuadros por segundo cuyos cuadros
-   llegan a saltos (cada uno hasta `temblor` ms antes o despues de su hora, y alguno muy tarde), vista por un visor que da
-   vueltas cada 1,5 ms. Compara lo que dura en pantalla cada cuadro enseñandolo al llegar (como siempre) y a paso fijo:
-   la desviacion de esas duraciones y la peor. Mira que a paso fijo las duraciones salen parejas, que no se pierde ni se
-   repite ningun cuadro con saltos de menos de medio cuadro, que el retraso medio es de medio cuadro, que el reloj
-   sigue a un video que va un 0,1 % mas rapido o mas lento de lo dicho, y que con un cuadro muy tarde no se descoloca.
+/* prueba_paso.cpp — (v1.18) src/paso.h without viewer or video: a 23.976 fps film whose frames arrive in jumps (each one up
+   to `temblor` ms before or after its time, and some very late), seen by a viewer that loops every 1.5 ms. It compares how
+   long each frame lasts on screen showing it on arrival (as always) and at a fixed pace: the deviation of those durations
+   and the worst one. It checks that at a fixed pace the durations come out even, that no frame is lost or repeated with
+   jumps of less than half a frame, that the average delay is half a frame, that the clock follows a video running 0.1 %
+   faster or slower than stated, and that a very late frame does not throw it off.
 
-   compilacion y uso:
+   build and use:
      g++ -O2 -std=c++17 -Isrc tools/prueba_paso.cpp -o /tmp/prueba_paso && /tmp/prueba_paso
 */
 #include "paso.h"
@@ -23,14 +23,14 @@ struct Medida {
   double desvLlegada = 0, desvPaso = 0, peorPaso = 0, retraso = 0;
   int perdidos = 0, mostrados = 0, cuadros = 0;
 };
-/* `seg` segundos de video a `fpsReal`, dicho al reloj como `fpsDicho`; cada cuadro llega con hasta ±temblor s de error
-   y uno de cada `tardones` llega `tarde` s despues */
+/* `seg` seconds of video at `fpsReal`, told to the clock as `fpsDicho`; each frame arrives with up to ±temblor s of error
+   and one in every `tardones` arrives `tarde` s later */
 static Medida corre(double seg, double fpsReal, double fpsDicho, double temblor, int tardones, double tarde, unsigned semilla) {
   std::mt19937 g(semilla);
   std::uniform_real_distribution<double> u(-1.0, 1.0);
   std::vector<double> llegadas;
   for (int k = 0; k / fpsReal < seg; k++) llegadas.push_back(1.0 + k / fpsReal + temblor * u(g) + ((tardones > 0 && k % tardones == tardones - 1) ? tarde : 0.0));
-  for (size_t k = 1; k < llegadas.size(); k++) llegadas[k] = std::max(llegadas[k], llegadas[k - 1] + 0.002);   /* en orden */
+  for (size_t k = 1; k < llegadas.size(); k++) llegadas[k] = std::max(llegadas[k], llegadas[k - 1] + 0.002);   /* in order */
   PasoFijo p;
   p.poner(1.0, fpsDicho);
   std::vector<double> mostrado;
@@ -56,7 +56,7 @@ static Medida corre(double seg, double fpsReal, double fpsDicho, double temblor,
     }
     return n ? std::sqrt(std::max(0.0, ss / n - med * med)) : 0.0;
   };
-  const size_t salto = 72;   /* los tres primeros segundos, mientras el reloj se coloca, no cuentan */
+  const size_t salto = 72;   /* the first three seconds, while the clock settles, do not count */
   m.desvLlegada = desv(llegadas, salto, nullptr);
   m.desvPaso = desv(mostrado, std::min(mostrado.size() ? mostrado.size() - 1 : 0, salto), &m.peorPaso);
   double r = 0;
@@ -90,13 +90,13 @@ int main() {
     dice(a.perdidos <= 1 && b.perdidos <= 1 && a.desvPaso < 0.004 && b.desvPaso < 0.004, "y a 24 dicho como 23,976, y a 25 dicho como 24,6 (hasta un 2 %)");
   }
   {
-    /* uno de cada 48 cuadros llega 60 ms tarde (un cuadro y medio) */
+    /* one in every 48 frames arrives 60 ms late (a frame and a half) */
     const Medida m = corre(60.0, 23.976, 23.976, 0.006, 48, 0.060, 7);
     std::printf("     con un cuadro de cada 48 llegando 60 ms tarde: %.2f ms de baile, %d perdidos de %d\n", 1000 * m.desvPaso, m.perdidos, m.cuadros);
     dice(m.perdidos <= m.cuadros / 48 + 1 && m.desvPaso < 0.008, "un cuadro muy tarde cuesta ese cuadro, y el reloj no se descoloca");
   }
   {
-    PasoFijo p;   /* sin poner: deja pasar cada cuadro en cuanto llega */
+    PasoFijo p;   /* off: it lets each frame through as soon as it arrives */
     const bool z = p.toca(0.9);
     p.llegada(1.0);
     const bool a = p.toca(1.0), b = p.toca(1.001);
@@ -105,7 +105,7 @@ int main() {
     dice(!z && a && !b && c, "quitado, cada cuadro pasa en cuanto llega");
   }
   {
-    /* una pausa de dos segundos: al volver, el primer cuadro espera su medio cuadro y los demas salen a paso */
+    /* a two-second pause: on coming back, the first frame waits its half frame and the rest come out on pace */
     PasoFijo p;
     p.poner(0.0, 23.976);
     std::vector<double> mostrado;
@@ -138,8 +138,8 @@ int main() {
     dice(paso::modoParaPelicula(modos, "3840x2160@164.98", 25.0) == -1 && paso::modoParaPelicula(modos, "2048x1536@60.00", 24.0) == -1, "para 25 cuadros, o en otra resolucion, ninguno");
   }
   {
-    /* anclado: el visor da una vuelta por refresco (119,88 Hz, con +-1 ms de baile) y el video va a 23,976 con su reloj
-       50 partes por millon mas rapido; cada cuadro llega hasta 6 ms antes o despues */
+    /* anchored: the viewer loops once per refresh (119.88 Hz, with +-1 ms of jitter) and the video runs at 23.976 with its
+       clock 50 parts per million faster; each frame arrives up to 6 ms before or after */
     std::mt19937 g(11);
     std::uniform_real_distribution<double> u(-1.0, 1.0);
     const double P = 1.0 / 119.88, fps = 23.976 * 1.00005;

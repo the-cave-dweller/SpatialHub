@@ -1,10 +1,8 @@
-/* hoyos.cpp — ver hoyos.h. El relleno es en el mapa de destino de cada ojo, no en el color.
-   Sale barato porque el desplazamiento de la lente va por columnas: los huecos son horizontales,
-   asi que esparcir es una fila a la vez y rellenar tambien. Con eso no hace falta una piramide
-   push-pull de dos dimensiones (que es lo que hace el inpaint.push/pull de Samsung) ni dos
-   texturas mas en la grafica. */
+/* hoyos.cpp — see hoyos.h. The filling is done in each eye's destination map, not in the colour. It is cheap because the
+   lens's shift goes by columns: the holes are horizontal, so spreading is one row at a time and so is filling. That avoids
+   a two-dimensional push-pull pyramid (which is what Samsung's inpaint.push/pull does) and two more textures on the card. */
 #include "hoyos.h"
-#include "util.h"   /* entornoOdyssey: la variable de entorno vale con el nombre nuevo y con el viejo */
+#include "util.h"   /* entornoOdyssey: the environment variable is valid with the new name and with the old one */
 
 #include <algorithm>
 #include <cmath>
@@ -27,16 +25,16 @@ uint8_t aByte(float v) {
   return (uint8_t)(v + 0.5f);
 }
 
-/* Rellenar los huecos de una fila: entre dos puntos validos se interpola pesando por la distancia
-   (un hueco de dos puntos se queda casi en el valor del vecino mas cercano), y donde solo hay un
-   lado valido se replica. Es el equivalente, recortado a una dimension, de inpaint.push/pull. */
+/* Fills the holes of a row: between two valid points it interpolates weighting by distance (a two-point hole stays almost
+   at the nearest neighbour's value), and where only one side is valid it replicates. It is the equivalent, cut down to one
+   dimension, of inpaint.push/pull. */
 void rellenarFila(float *v, uint8_t *ok, int n) {
   int i = 0;
   while (i < n) {
     if (ok[i]) { i++; continue; }
     int b = i;
-    while (b < n && !ok[b]) b++;           /* primer valido a la derecha */
-    const int a = i - 1;                   /* ultimo valido a la izquierda */
+    while (b < n && !ok[b]) b++;           /* first valid one to the right */
+    const int a = i - 1;                   /* last valid one to the left */
     if (a >= 0 && b < n) {
       const float va = v[a], vb = v[b];
       const float span = (float)(b - a);
@@ -50,7 +48,7 @@ void rellenarFila(float *v, uint8_t *ok, int n) {
     } else if (b < n) {
       for (int k = i; k < b; k++) { v[k] = v[b]; ok[k] = 2; }
     }
-    /* la fila entera sin ningun punto valido se queda como estaba: no hay nada que inventar */
+    /* a whole row without any valid point stays as it was: there is nothing to make up */
     i = b > i ? b : i + 1;
   }
 }
@@ -60,25 +58,23 @@ void rellenarFila(float *v, uint8_t *ok, int n) {
 int rellenarVistas(const uint8_t *mapa, int n, float ganMapPx, float plano, uint8_t *rg, int *hoyos) {
   if (!mapa || !rg || n < 2) return 0;
   const size_t plane = (size_t)n * (size_t)n;
-  /* El desplazamiento de un ojo no pasa del tope oficial (+12,67 puntos de pantalla sobre 3840),
-     que en un mapa de 518 son 1,7 puntos: con dos celdas por punto esparcido sobra. El +1 de
-     holgura es para mapas de otro tamano. */
+  /* An eye's shift does not exceed the official limit (+12.67 screen points out of 3840), which on a 518 map is 1.7 points:
+     two cells per spread point are plenty. The +1 of slack is for maps of another size. */
   const float tope = 0.0035f * (float)n + 1.0f;
-  /* Los tres tampones se quedan entre cuadros: separarlos cada cuadro costaba un reparto de
-     megabyte y medio por subida de mapa. Si cambia el tamano del mapa, se vuelven a tomar. */
+  /* The three buffers stay between frames: allocating them every frame cost a megabyte and a half per map upload. If the
+     map's size changes, they are taken again. */
   static std::vector<float> val;
   static std::vector<uint8_t> ok, salida;
   if (val.size() != plane) { val.resize(plane); ok.resize(plane); salida.resize(plane); }
   int rellenos = 0;
 
   for (int ojo = 0; ojo < 2; ojo++) {
-    const float signo = ojo ? -1.0f : 1.0f;   /* ojo izquierdo: el contenido va hacia la derecha */
+    const float signo = ojo ? -1.0f : 1.0f;   /* left eye: the content goes to the right */
     std::fill(val.begin(), val.end(), 0.0f);
     std::fill(ok.begin(), ok.end(), (uint8_t)0);
 
-    /* Esparcir el mapa en su sitio de destino. Como el desplazamiento es solo horizontal, cada
-       punto escribe en su propia fila: se puede ir en hebras por filas sin que dos hebras se
-       pisen la misma casilla. */
+    /* Spread the map at its destination. As the shift is only horizontal, each point writes in its own row: it can go in
+       threads by rows without two threads stepping on the same cell. */
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
 #endif
@@ -94,9 +90,8 @@ int rellenarVistas(const uint8_t *mapa, int n, float ganMapPx, float plano, uint
           const int xx = x0 + k;
           if (xx < 0 || xx >= n) continue;
           const size_t idx = (size_t)y * (size_t)n + (size_t)xx;
-          /* Gana la superficie mas cercana: si el canto de un objeto y el fondo caen en el mismo
-             sitio del destino, el objeto manda. Ahi es donde sin esta guarda el fondo se subia
-             por encima del canto y el borde salia babbeado. */
+          /* The nearest surface wins: if an object's edge and the background fall on the same destination spot, the object rules.
+             Without this guard the background climbed over the edge there and the border came out smeared. */
           if (!ok[idx] || d > val[idx]) { val[idx] = d; ok[idx] = 1; }
         }
       }

@@ -35,13 +35,13 @@ bool Panel::available() {
 }
 
 const char *Panel::rotationWord(int r) {
-  /* tabla verificada contra kscreen-doctor (ver panel.h): 1 none, 2 left, 4 inverted, 8 right */
+  /* table checked against kscreen-doctor (see panel.h): 1 none, 2 left, 4 inverted, 8 right */
   switch (r) {
     case RotLeft: return "left";
     case RotInverted: return "inverted";
     case RotRight: return "right";
     case RotNone: return "none";
-    default: return nullptr; /* valor desconocido: mejor no tocar la rotacion */
+    default: return nullptr; /* unknown value: better not to touch the rotation */
   }
 }
 
@@ -67,7 +67,7 @@ static std::vector<PanelState> parseAll(const std::string &text) {
       /* "Output: 1 DP-4 <uuid>" */
       std::istringstream ss(line.substr(7));
       std::string tok;
-      ss >> tok; /* número */
+      ss >> tok; /* number */
       ss >> cur->name;
       continue;
     }
@@ -94,7 +94,7 @@ static std::vector<PanelState> parseAll(const std::string &text) {
     } else if (line.rfind("Scale:", 0) == 0) {
       cur->scale = atof(line.c_str() + 6);
     } else if (line.rfind("Geometry:", 0) == 0) {
-      /* "Geometry: 2560,624 2048x1536" -> sitio logico y tamano logico de la salida. */
+      /* "Geometry: 2560,624 2048x1536" -> logical position and logical size of the output. */
       int gx = 0, gy = 0, gw = 0, gh = 0;
       char coma = 0, equis = 0;
       std::istringstream ss(line.substr(9));
@@ -179,19 +179,18 @@ std::vector<Placement> Panel::despejar(const std::vector<PanelState> &todos, con
     if (s.name == panel) p = &s;
   if (!p || !p->geom || panelW <= 0 || panelH <= 0) return movidas;
   const int px = p->x, py = p->y;
-  /* El ancla de kscreen es la esquina superior izquierda: al pasar de escala 1,5 a 1 el panel
-     crece hacia la derecha y hacia abajo, que es justo donde tenemos el otro monitor. Medido en
-     esta maquina: DP-4 en 0,0 de 2560x1440 y DP-7 en 2560,624 de 2048x1536; al quedar DP-4 en
-     3840x2160 las dos areas se montan 1280 px logicos y la franja derecha del panel aparece
-     tambien en el monitor de al lado. */
+  /* kscreen's anchor is the top left corner: going from scale 1.5 to 1 the panel grows to the right and downwards, which is
+     exactly where the other monitor is. Measured on this machine: DP-4 at 0,0 of 2560x1440 and DP-7 at 2560,624 of
+     2048x1536; with DP-4 at 3840x2160 both areas overlap by 1280 logical px and the panel's right strip also shows up on
+     the monitor next to it. */
   auto seSolapa = [](int x, int y, int w, int h, int px, int py, int pw, int ph) {
     return x < px + pw && x + w > px && y < py + ph && y + h > py;
   };
   for (const auto &s : todos) {
     if (s.name == panel || !s.geom || s.w <= 0 || s.h <= 0) continue;
-    if (!seSolapa(s.x, s.y, s.w, s.h, px, py, panelW, panelH)) continue;  /* ya esta despejada */
-    /* La mandamos al lado por donde ya estaba: si su centro cae a la derecha del panel, al borde
-       derecho nuevo; si no, al izquierdo. La Y se conserva, asi el monitor sigue a la misma altura. */
+    if (!seSolapa(s.x, s.y, s.w, s.h, px, py, panelW, panelH)) continue;  /* it is already clear */
+    /* It is sent to the side it was already on: if its centre falls to the right of the panel, to the new right edge;
+       otherwise, to the left one. Y is kept, so the monitor stays at the same height. */
     Placement q{s.name, s.x, s.y};
     const bool aLaDerecha = (s.x + s.w / 2) >= (px + panelW / 2);
     q.x = aLaDerecha ? px + panelW : px - s.w;
@@ -199,24 +198,24 @@ std::vector<Placement> Panel::despejar(const std::vector<PanelState> &todos, con
       movidas.push_back(q);
       continue;
     }
-    /* Si con eso no alcanza (el otro monitor esta encima o debajo), lo bajamos por completo. */
+    /* If that is not enough (the other monitor is above or below), it is moved fully below. */
     q.x = s.x;
     q.y = (s.y + s.h / 2) >= (py + panelH / 2) ? py + panelH : py - s.h;
     if (!seSolapa(q.x, q.y, s.w, s.h, px, py, panelW, panelH)) movidas.push_back(q);
-    else movidas.push_back(Placement{s.name, px + panelW, py});  /* ultimo recurso: a la derecha, arriba */
+    else movidas.push_back(Placement{s.name, px + panelW, py});  /* last resort: to the right, at the top */
   }
   return movidas;
 }
 
 int Panel::pickMode(const PanelState &st, double preferHz) {
-  int best = -1;            /* -1 = este monitor no tiene el modo nativo del Odyssey */
+  int best = -1;            /* -1 = this monitor does not have the Odyssey's native mode */
   double bestDiff = 1e9;
   for (const auto &m : st.modes) {
     double hz = hzOf(m.second);
     if (hz <= 0) continue;
-    if (m.second.rfind("3840x2160@", 0) != 0) continue; /* solo el modo nativo del panel */
+    if (m.second.rfind("3840x2160@", 0) != 0) continue; /* only the panel's native mode */
     double diff = preferHz > 0 ? std::abs(hz - preferHz) : std::abs(hz - 120.0);
-    if (hz > preferHz + 0.5 && preferHz > 0) diff += 100.0; /* penaliza pasarse de la tasa pedida */
+    if (hz > preferHz + 0.5 && preferHz > 0) diff += 100.0; /* penalises exceeding the requested rate */
     if (diff < bestDiff) {
       bestDiff = diff;
       best = m.first;
@@ -239,13 +238,13 @@ bool Panel::apply(const std::string &out, int modeIndex, double scale, int rotat
     return true;
   }
   std::string r = sinGeometria ? std::string() : ksd(args.str());
-  /* VRR y HDR se intentan aparte: si la opción no existe en esta versión de KDE, no debe tumbar lo demás. */
-  /* Sincronizacion adaptativa (v0.72). Estas dos ordenes viejas eran `vrr.never` y `vrr.disable`, que
-     kscreen-doctor no conoce (la palabra es `vrrpolicy`): nunca hicieron nada, y TODAS las sesiones 3D
-     han corrido con la que tuviera el escritorio (Always en el equipo de Rodolfo), tambien las que se
-     dieron por buenas. Asi que se deja como este, que es lo probado y lo que el pide; solo con
-     `vrr_en_3d = no` (ODYSSEYVK_VRR_3D=0) se apaga durante la sesion, ahora con la orden que si existe. */
-  /* v1.11: de fabrica se apaga (ver main.cpp); solo ODYSSEYVK_VRR_3D=1 (`vrr_en_3d = si`) lo deja */
+  /* VRR and HDR are tried separately: if the option does not exist in this version of KDE, it must not bring the rest down. */
+  /* Adaptive sync (v0.72). These two old orders were `vrr.never` and `vrr.disable`, which kscreen-doctor does not know (the
+     word is `vrrpolicy`): they never did anything, and ALL the 3D sessions have run with whatever the desktop had (Always on
+     Rodolfo's machine), including those taken as good. So it is left as it is, which is what was tested and what they ask
+     for; only with `vrr_en_3d = no` (ODYSSEYVK_VRR_3D=0) is it turned off during the session, now with the order that does
+     exist. */
+  /* v1.11: off by default (see main.cpp); only ODYSSEYVK_VRR_3D=1 (`vrr_en_3d = si`) leaves it */
   {
     const char *e = entornoOdyssey("ODYSSEYVK_VRR_3D");
     if (!(e && (e[0] == '1' || e[0] == 's'))) ksd("output." + out + ".vrrpolicy.never");
@@ -286,7 +285,7 @@ bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Pl
   return r.find("Unable to parse") == std::string::npos;
 }
 
-/* ------------- instantanea en disco (por si el programa muere a mitad) ------------- */
+/* ------------- snapshot on disk (in case the program dies half way) ------------- */
 
 static std::string stateDir() {
   const char *xdg = std::getenv("XDG_STATE_HOME");
@@ -321,8 +320,8 @@ bool Panel::saveSnapshot(const PanelState &st, std::string *path, std::string *e
     std::snprintf(sitio, sizeof(sitio), "%d,%d %dx%d", st.x, st.y, st.w, st.h);
     os << "geometry=" << sitio << "\n";
   }
-  /* Los sitios originales de las demas salidas: si las movimos para que no se monten con el
-     panel agrandado, al salir tienen que volver exactamente a donde estaban. */
+  /* The original positions of the other outputs: if they were moved so as not to overlap the enlarged panel, on leaving
+     they have to go back exactly where they were. */
   if (otras)
     for (const Placement &q : *otras)
       os << "otra=" << q.name << " " << q.x << "," << q.y << "\n";
@@ -395,9 +394,9 @@ bool Panel::clearSnapshot(std::string *path) {
 
 std::string Panel::resolveOutput(const std::string &want) {
   if (!want.empty()) return want;
-  /* Solo vale un monitor con el modo nativo del Odyssey (3840x2160): antes se devolvia el
-     primero de la lista aunque no lo tuviera, y con dos monitores conectados el visor acababa
-     en el monitor normal, donde la trama de puntos se ve como una imagen borrosa. */
+  /* Only a monitor with the Odyssey's native mode (3840x2160) is valid: the first one in the list used to be returned even
+     without it, and with two monitors connected the viewer ended up on the normal one, where the weave's dots look like a
+     blurry image. */
   std::string porNombre, porModo;
   for (const std::string &o : outputs()) {
     PanelState st{};

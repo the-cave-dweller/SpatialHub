@@ -1,15 +1,16 @@
-/* prueba_proporcion.cpp — (v1.18) el detector del video dividido «completo» (src/proporcion.h) sin visor ni video:
-   cuadros de mentira de 518 x 518 (el cuadro entero de una ventana de 16:9 aplastado a cuadrado), cinco por segundo,
-   con el reloj a mano. Mira que:
-     - un dividido completo (la imagen en la mitad del alto, entre franjas negras) se reconoce a los 3 s y se agranda 2;
-     - una pelicula ancha en completo (la imagen en el 37 % del alto) tambien, con el tope de 2;
-     - el medio de siempre (la imagen en todo el alto) no se toca, ni el medio de una pelicula con franjas (74 % del alto);
-     - un rotulo centrado sobre negro (la entrada de muchos videos) no pasa por franjas, ni una escena oscura por
-       arriba y por abajo con el borde irregular, ni unas franjas desiguales;
-     - lo que el reproductor pinta en el borde de fuera de las franjas (titulo, mandos) no estorba;
-     - puesto el completo, se quita cuando las franjas se llenan de imagen, y no por un rato de mandos del reproductor.
+/* prueba_proporcion.cpp — (v1.18) the detector of the "full" split video (src/proporcion.h) without viewer or video: fake
+   518 x 518 frames (the whole frame of a 16:9 window squashed to a square), five per second, with a hand-set clock. It
+   checks that:
+     - a full split one (the image in half of the height, between black bars) is recognised after 3 s and enlarged by 2;
+     - a wide film in full (the image in 37 % of the height) too, with the limit of 2;
+     - the usual half kind (the image in the whole height) is left alone, and so is the half kind of a film with bars (74 %
+       of the height);
+     - a centred title on black (the opening of many videos) does not pass for bars, nor does a scene dark above and below
+       with an irregular edge, nor unequal bars;
+     - what the player paints on the outer edge of the bars (title, controls) does not get in the way;
+     - once the full kind is set, it is removed when the bars fill with image, and not because of a while of player controls.
 
-   compilacion y uso:
+   build and use:
      g++ -O2 -std=c++17 -Isrc tools/prueba_proporcion.cpp -o /tmp/prueba_proporcion && /tmp/prueba_proporcion
 */
 #include "proporcion.h"
@@ -26,7 +27,7 @@ struct Cuadro {
   Cuadro() {
     for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
   }
-  /* imagen (ruido claro) en las filas [y0, y1) y las columnas [x0, x1), en partes de 0 a 1 */
+  /* image (light noise) in rows [y0, y1) and columns [x0, x1), in parts from 0 to 1 */
   Cuadro &imagen(float y0, float y1, unsigned semilla, float x0 = 0.0f, float x1 = 1.0f) {
     std::mt19937 g(semilla);
     for (int y = (int)(y0 * S); y < (int)(y1 * S); y++)
@@ -39,7 +40,7 @@ struct Cuadro {
   }
 };
 
-/* `seg` segundos del cuadro que da `hace(k)`; devuelve si cambio alguna vez y deja el ultimo cambio en `cuando` */
+/* `seg` seconds of the frame given by `hace(k)`; returns whether it ever changed and leaves the last change in `cuando` */
 template <class F> static bool corre(DetectorProporcion &d, double &t, double seg, F hace, double *cuando = nullptr) {
   bool cambio = false;
   unsigned k = 0;
@@ -66,10 +67,10 @@ int main() {
     corre(d, t, 10.0, [](unsigned k) { return Cuadro().imagen(0.25f, 0.75f, k); }, &cuando);
     std::printf("     completo de 32:9: a los %.1f s, se agranda %.2f\n", cuando, d.cuanto);
     dice(d.completo && cuando >= 2.6 && cuando <= 3.4 && d.cuanto > 1.95f && d.cuanto <= 2.0f, "un dividido completo se reconoce a los 3 s y se agranda 2");
-    /* los mandos del reproductor un rato, en el borde de fuera de las franjas: no se quita */
+    /* the player's controls for a while, on the outer edge of the bars: not removed */
     const bool c2 = corre(d, t, 8.0, [](unsigned k) { return Cuadro().imagen(0.25f, 0.75f, k).imagen(0.90f, 0.97f, k + 9, 0.02f, 0.98f).imagen(0.02f, 0.06f, k + 5, 0.02f, 0.4f); });
     dice(d.completo && !c2, "los mandos del reproductor en el borde de las franjas no lo quitan");
-    /* otro video, que llena el cuadro: se quita */
+    /* another video, which fills the frame: removed */
     cuando = -1.0;
     const double t0 = t;
     corre(d, t, 6.0, [](unsigned k) { return Cuadro().imagen(0.0f, 1.0f, k); }, &cuando);
@@ -96,14 +97,14 @@ int main() {
   {
     DetectorProporcion d;
     double t = 0.0;
-    /* dos rotulos, uno en cada mitad, sobre negro */
+    /* two titles, one in each half, on black */
     dice(!corre(d, t, 30.0, [](unsigned k) { return Cuadro().imagen(0.32f, 0.68f, k, 0.19f, 0.31f).imagen(0.32f, 0.68f, k, 0.69f, 0.81f); }) && !d.completo,
          "un rotulo centrado sobre negro: no pasa por franjas");
   }
   {
     DetectorProporcion d;
     double t = 0.0;
-    /* una escena oscura por arriba y por abajo, con el borde irregular (media fila encendida en la zona de paso) */
+    /* a scene dark above and below, with an irregular edge (half a row lit in the transition zone) */
     dice(!corre(d, t, 30.0, [](unsigned k) { return Cuadro().imagen(0.30f, 0.70f, k).imagen(0.18f, 0.30f, k + 3, 0.0f, 0.3f).imagen(0.70f, 0.82f, k + 4, 0.6f, 1.0f); }) && !d.completo,
          "una escena oscura con el borde irregular: no pasa por franjas");
   }
@@ -115,14 +116,14 @@ int main() {
   {
     DetectorProporcion d;
     double t = 0.0;
-    /* el titulo y los mandos puestos desde el principio, y luego se van */
+    /* the title and the controls shown from the beginning, and then they go away */
     corre(d, t, 4.0, [](unsigned k) { return Cuadro().imagen(0.25f, 0.75f, k).imagen(0.90f, 0.97f, k + 9, 0.02f, 0.98f).imagen(0.02f, 0.06f, k + 5, 0.02f, 0.4f); });
     dice(d.completo, "con el titulo y los mandos del reproductor puestos desde el principio: se reconoce igual");
   }
   {
     DetectorProporcion d;
     double t = 0.0, cuando = -1.0;
-    /* empieza con un rotulo sobre negro (4 s) y luego llega la imagen entre franjas */
+    /* it starts with a title on black (4 s) and then the image arrives between bars */
     corre(d, t, 4.0, [](unsigned k) { return Cuadro().imagen(0.40f, 0.60f, k, 0.19f, 0.31f).imagen(0.40f, 0.60f, k, 0.69f, 0.81f); });
     const bool antes = d.completo;
     corre(d, t, 8.0, [](unsigned k) { return Cuadro().imagen(0.25f, 0.75f, k); }, &cuando);

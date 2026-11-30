@@ -1,4 +1,4 @@
-/* fgvideo.cpp — ver fgvideo.h */
+/* fgvideo.cpp — see fgvideo.h */
 #include "fgvideo.h"
 
 #include "mako.h"
@@ -20,7 +20,7 @@
 extern char **environ;
 
 namespace {
-/* el protocolo de mako-fg-host (engine/mako-backend/src/mako_fg_protocol.hpp, hostProtocol = 3) */
+/* mako-fg-host's protocol (engine/mako-backend/src/mako_fg_protocol.hpp, hostProtocol = 3) */
 constexpr uint32_t kProtocolo = 3, kMaxSalidas = 32;
 enum Op : uint32_t { Hello = 1, Devices, Supports, Open, Schedule, Ready, EnableProfiling, ReadProfile };
 struct alignas(8) Peticion {
@@ -57,7 +57,7 @@ void plazo(int s, int segundos) {
   setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
 }
 
-/* el programa: el de MAKO, el que instalo OdysseyVK o $MAKO_FG_HOST */
+/* the program: MAKO's, the one OdysseyVK installed or $MAKO_FG_HOST */
 std::string programaHost() {
   if (const char *h = std::getenv("MAKO_FG_HOST"); h && *h) return h;
   const std::string s = mako::hostSistema();
@@ -116,8 +116,8 @@ bool FgVideo::crearExportada(Img &im, VkImageUsageFlags uso, int *fd, std::strin
 }
 
 bool FgVideo::crearAnillo(Img &im, std::string *err) {
-  /* donde se copia cada generado para dibujarlo: B8G8R8A8 como la captura (los bytes viajan tal cual por las imagenes
-     RGBA8 del host, asi que el orden de los colores es el de la captura) y en GENERAL, como la fuente de la trama */
+  /* where each generated one is copied to draw it: B8G8R8A8 like the capture (the bytes travel as they are through the
+     host's RGBA8 images, so the colour order is the capture's) and in GENERAL, like the weave's source */
   const VkDevice d = dev_->device();
   VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ci.imageType = VK_IMAGE_TYPE_2D, ci.format = formato_;
@@ -153,7 +153,7 @@ void FgVideo::destruir(Img &im) {
 
 void FgVideo::cerrar() {
   if (ctx_ >= 0) {
-    /* el host cierra su lado cuando acaba lo que tenia en la tarjeta (mako_fg.cpp, ~FGContext) */
+    /* the host closes its side when it finishes what it had on the card (mako_fg.cpp, ~FGContext) */
     shutdown(ctx_, SHUT_WR);
     plazo(ctx_, 2);
     char c;
@@ -162,8 +162,8 @@ void FgVideo::cerrar() {
     ctx_ = -1;
   }
   if (control_ >= 0) close(control_), control_ = -1;
-  /* el destructor vuelve a cerrar al salir del visor, cuando el dispositivo ya no esta: solo se toca si sigue vivo, y
-     despues se olvida (MEDIDO: vkDeviceWaitIdle con el dispositivo destruido abortaba al cerrar) */
+  /* the destructor closes again on leaving the viewer, when the device is no longer there: it is only touched if still
+     alive, and then forgotten (MEASURED: vkDeviceWaitIdle with the device destroyed aborted on closing) */
   if (dev_ && dev_->ok()) {
     vkDeviceWaitIdle(dev_->device());
     for (Img &i : fuente_) destruir(i);
@@ -176,8 +176,8 @@ void FgVideo::cerrar() {
   fuente_.clear(), destino_.clear(), anillo_.clear(), cbs_.clear(), vallas_.clear(), plan_.clear();
   pool_ = VK_NULL_HANDLE, tl_ = VK_NULL_HANDLE, ultimaVista_ = VK_NULL_HANDLE;
   valor_ = 1, ultimoFin_ = 0, lote_ = 0, w_ = h_ = 0, n_ = 0;
-  /* las posiciones del anillo y de los buffers, a cero: al cambiar de multiplicador el anillo cambia de tamano. MEDIDO el
-     27-nov: de x4 (10 imagenes) a x2 (4) se seguia escribiendo en la 7 y el visor se caia */
+  /* the positions of the ring and the buffers, to zero: on changing the multiplier the ring changes size. MEASURED on
+     27 Nov: from x4 (10 images) to x2 (4) it kept writing on the 7th and the viewer crashed */
   anilloSig_ = 0, cbSig_ = 0;
   dev_ = nullptr;
 }
@@ -192,7 +192,7 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
     if (err) *err = "MAKO FG no esta instalado (pestana FG)";
     return false;
   }
-  /* el host, con su socket en el fd 3 (mako_fg.cpp: startHost). Su primer proceso sale enseguida */
+  /* the host, with its socket on fd 3 (mako_fg.cpp: startHost). Its first process exits right away */
   int sk[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sk) != 0) return (err && (*err = "socketpair", true)), false;
   std::vector<std::string> entorno;
@@ -230,7 +230,7 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
   q.op = Hello;
   if (!pedir(control_, q, r) || r.failed) return falla("mako-fg-host no contesta");
   if (r.first != kProtocolo || r.second != sizeof(Peticion)) return falla("mako-fg-host habla otro protocolo");
-  /* la tarjeta del visor, por su deviceUUID */
+  /* the viewer's card, by its deviceUUID */
   VkPhysicalDeviceIDProperties idp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
   VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
   p2.pNext = &idp;
@@ -245,7 +245,7 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
     if (std::memcmp(g.deviceUuid, idp.deviceUUID, 16) == 0) indice = g.index;
   }
   if (indice < 0) return falla("mako-fg-host no ve la tarjeta del visor");
-  /* las imagenes y el semaforo, exportados */
+  /* the images and the semaphore, exported */
   const VkDevice d = dev.device();
   std::vector<int> fds;
   fuente_.resize(2), destino_.resize(n_);
@@ -271,13 +271,13 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
   sgi.semaphore = tl_, sgi.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
   int tlFd = -1;
   if (!getSemFd || getSemFd(d, &sgi, &tlFd) != VK_SUCCESS) return falla("no se pudo exportar el semaforo");
-  /* Open, con los descriptores: [el socket del contexto, entrada A, entrada B, semaforo, salidas...] */
+  /* Open, with the descriptors: [the context's socket, input A, input B, semaphore, outputs...] */
   int cs[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, cs) != 0) return falla("socketpair (contexto)");
   std::vector<int> todos = {cs[1], fds[0], fds[1], tlFd};
   for (size_t i = 2; i < fds.size(); i++) todos.push_back(fds[i]);
   Peticion op{};
-  op.op = Open, op.count = n_, op.device = indice, op.encoding = 0 /* SDR 8 bits */, op.period = 2, op.half = 1;
+  op.op = Open, op.count = n_, op.device = indice, op.encoding = 0 /* 8-bit SDR */, op.period = 2, op.half = 1;
   op.width = (uint32_t)w_, op.height = (uint32_t)h_, op.flow = 0.85f;
   alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int) * (kMaxSalidas + 4))> espacio{};
   iovec parte{&op, sizeof op};
@@ -287,7 +287,7 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
   cm->cmsg_level = SOL_SOCKET, cm->cmsg_type = SCM_RIGHTS, cm->cmsg_len = CMSG_LEN(sizeof(int) * todos.size());
   std::memcpy(CMSG_DATA(cm), todos.data(), sizeof(int) * todos.size());
   const bool salio = sendmsg(control_, &m, MSG_NOSIGNAL) == (ssize_t)sizeof op;
-  for (int fd : todos) close(fd);   /* el host se queda con los suyos */
+  for (int fd : todos) close(fd);   /* the host keeps its own */
   if (!salio) {
     close(cs[0]);
     return falla("Open no llego a mako-fg-host");
@@ -297,7 +297,7 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
   if (!recibir(ctx_, r)) return falla("mako-fg-host no abrio el contexto");
   if (r.failed) return falla(std::string("mako-fg-host: ") + r.text);
   plazo(ctx_, 3);
-  /* el anillo: lo que puede estar en vuelo (tres cuadros del visor) por cada generado, y uno de holgura */
+  /* the ring: what may be in flight (three viewer frames) for each generated one, and one to spare */
   anillo_.resize((size_t)n_ * 3 + 1);
   for (Img &i : anillo_)
     if (!crearAnillo(i, err)) return falla(err ? *err : "");
@@ -311,7 +311,7 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
   VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
   for (VkFence &f : vallas_) vkCreateFence(d, &fci, nullptr, &f);
-  /* el anillo, a GENERAL una vez */
+  /* the ring, to GENERAL once */
   {
     VkCommandBuffer cb = cbs_[0];
     vkWaitForFences(d, 1, &vallas_[0], VK_TRUE, UINT64_MAX);
@@ -361,20 +361,20 @@ bool FgVideo::enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err
 
 bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
   if (ctx_ < 0 || !src.valid()) return false;
-  if (src.w != w_ || src.h != h_) return true;   /* otro tamano: quien llama prepara otra vez */
+  if (src.w != w_ || src.h != h_) return true;   /* another size: whoever calls prepares again */
   const VkDevice d = dev_->device();
-  /* el ritmo del video: la media de los intervalos entre reales (entre 1/60 y 1/12 s) */
+  /* the video's pace: the average of the intervals between real ones (between 1/60 and 1/12 s) */
   if (ultimoReal_ > 0.0) {
     const double dt = ahora - ultimoReal_;
     if (dt > 1.0 / 90.0 && dt < 0.2) intervalo_ = intervalo_ * 0.8 + dt * 0.2;
   }
   ultimoReal_ = ahora;
   reales_++;
-  /* 1) el real a la entrada b%2, cuando el host acabo de leerla (el final del lote anterior) */
+  /* 1) the real one to input b%2, once the host has finished reading it (the end of the previous batch) */
   const size_t k = cbSig_;
   cbSig_ = (cbSig_ + 1) % cbs_.size();
   VkCommandBuffer &cb = cbs_[k];
-  /* con plazo: un host colgado apaga la generacion en vez de colgar el visor */
+  /* with a deadline: a hung host turns the generation off instead of hanging the viewer */
   if (vkWaitForFences(d, 1, &vallas_[k], VK_TRUE, 1000000000ull) != VK_SUCCESS) {
     if (err) *err = "mako-fg-host no acabo a tiempo";
     return false;
@@ -401,7 +401,7 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
   vkEndCommandBuffer(cb);
   const uint64_t v = valor_;
   if (!enviar(k, ultimoFin_, v, err)) return false;
-  /* 2) Schedule: el primero solo arranca la historia; los demas piden los N entre el real anterior y este */
+  /* 2) Schedule: the first one only starts the history; the others request the N between the previous real one and this */
   Peticion s{};
   s.op = Schedule, s.interval = (float)intervalo_;
   const bool genera = lote_ > 0;
@@ -419,7 +419,8 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
   valor_ = ultimoFin_ + 1;
   plan_.clear();
   if (!genera) return true;
-  /* 3) los generados al anillo, en cuanto el host los señale; y el plan: uno cada intervalo/(N+1), luego el real */
+  /* 3) the generated ones to the ring, as soon as the host signals them; and the plan: one every interval/(N+1), then the
+     real one */
   const size_t k2 = cbSig_;
   cbSig_ = (cbSig_ + 1) % cbs_.size();
   VkCommandBuffer &cb2 = cbs_[k2];
@@ -447,17 +448,17 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
                        (uint32_t)adq.size(), adq.data());
   for (uint32_t i = 0; i < n_; i++)
     vkCmdCopyImage(cb2, destino_[i].img, VK_IMAGE_LAYOUT_GENERAL, anillo_[destinos[i]].img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-  /* lo que dibuje despues en esta cola (la trama) espera a la copia */
+  /* whatever is drawn later on this queue (the weave) waits for the copy */
   vkCmdPipelineBarrier(cb2, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr,
                        (uint32_t)sue.size(), sue.data());
   vkEndCommandBuffer(cb2);
-  /* espera al ultimo generado del lote y no señala nada: la cuenta del semaforo la lleva el host (el siguiente real tiene
-     que ser v+N+1). El siguiente real va despues en esta misma cola, asi que su señal llega cuando esta copia acabo y el
-     host ya puede escribir encima de sus salidas */
+  /* it waits for the last generated one of the batch and signals nothing: the semaphore's count is kept by the host (the
+     next real one has to be v+N+1). The next real one goes later on this same queue, so its signal arrives when this copy
+     is done and the host can already write over its outputs */
   if (!enviar(k2, ultimoFin_, 0, err)) return false;
   const double paso = intervalo_ / (double)(n_ + 1);
   for (uint32_t i = 0; i < n_; i++) plan_.push_back({ahora + paso * (double)i, anillo_[destinos[i]].view});
-  plan_.push_back({ahora + paso * (double)n_, VK_NULL_HANDLE});   /* y el real */
+  plan_.push_back({ahora + paso * (double)n_, VK_NULL_HANDLE});   /* and the real one */
   return true;
 }
 
