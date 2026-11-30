@@ -29,6 +29,40 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.48: el modo OEM, la profundidad recordada por juego y la imagen que se congelaba (v1.48)
+
+- **El modo OEM** (Rodolfo: «imitate the samsung mode now just as you told me»): sobre un juego que da su profundidad, las reglas
+  del programa de Samsung en Windows. Son sus cifras, leídas en sus ajustes y vistas allí; de su código no hay nada.
+  - **La geometría del juego tal cual**: el infinito cae en el tope de dentro (9,98 px por ojo), una sola distancia queda en la
+    pantalla y casi todo va detrás (96 % de la escena). Auto reescala cada mapa con sus percentiles: con algo cerca entrando en
+    cuadro, el resto perdía relieve. MEDIDO con una escena simulada: el mapa sigue la regla a 0,25 niveles de 255; SIMULADO, con
+    algo a 1,2 m en el 8 % del cuadro, una cosa a 20 m se mueve 0,4 px y nunca más de 0,1 de un mapa al siguiente.
+  - **Por lo que hay en pantalla**: jugando, la separación entera; con la interfaz del juego abierta (25 % de la pantalla), x0,2;
+    en los menús (60 %, sin escena o sin profundidad), plano. En 0,3 s.
+  - Con él, el filtro de la trama a 10 y el paralaje de la cabeza con la geometría real (zona muerta de 2,5 mm). Sus dos barras,
+    Profundidad (0 a 20; de fábrica 10) y Salida (−50 a 50; de fábrica −45), en el menú «Relieve» de la pastilla.
+  - **Su píldora morada**, a la derecha de Neural | Rendimiento. **Antes de ponerse pregunta**, cada vez y también al abrir un juego
+    que quedó en él: puede disparar un antitrampas. Con «No», Esc o un clic fuera, todo sigue como estaba.
+  - Ajustes → 3D → «Píldora OEM» la quita del todo (`pildora_oem = no`).
+  - **Lo que no imita**: allí el juego dibuja dos vistas de verdad; aquí sigue siendo una imagen con su profundidad, así que lo que
+    queda detrás de un borde se sigue inventando. La capa dentro del juego es la misma de Nativa y DLSS.
+- **Cada juego recuerda su modo de profundidad** (Rodolfo): por su número de Steam o su ejecutable, en
+  `~/.local/state/odysseyvk/profundidad-juegos`. `fuente_profundidad` y `profundidad_dlss` de serve.conf ya no mandan.
+- **El orden, Nativa, DLSS, Neural y Rendimiento** (Rodolfo), en la cápsula, la tesela y la fila; y la **nativa por defecto** en un
+  juego nuevo.
+- **La imagen congelada con franjas transparentes moviéndose** (Rodolfo: «al regresar al juego la imagen tiene un stutter, se ve
+  congelada pero unas franjas transparentes con el contorno de las columnas»). En su registro, el compositor deja de mandar cuadros
+  varios segundos mientras el juego y su capa siguen a 60 por segundo; por qué, no se sabe (no se pudo reproducir en un KWin aparte).
+  - Las franjas eran el mapa, que desde la 1.47 sigue a la profundidad: con la imagen idéntica más de 0,12 s, su profundidad se queda.
+  - El flujo se «empuja» (pausar y reanudar, menos de 1 ms) a los 0,12 s y cada 34 ms mientras no vuelva. MEDIDO en un KWin aparte:
+    con la ventana sin cuadros, uno por empujón; con 60 por segundo, 25 empujones por segundo no pierden más de 2 o 3. Antes se
+    pedía el flujo entero a los 2 s, y cada vez costaba medio segundo. `ODYSSEYVK_CAPTURE_NUDGE=0` lo quita.
+- **La generación de cuadros, a mano otra vez** (Rodolfo: «el test de framegen tarda mucho, trae de vuelta las opciones manuales»):
+  Flujo (50 a 100 %) y Modo rendimiento en el menú del cuadro de FPS. La prueba automática solo con `ODYSSEYVK_FG_AUTO=1`.
+- **El suavizado de bordes y el modo rendimiento** (Rodolfo: «check if the smoothening benefits performance mode»): sobre un juego
+  que da su profundidad ya lo lleva, es el mismo camino. Con la profundidad de la imagen no cambia nada. MEDIDO con esa imagen 0, 4,
+  8, 16 y 32 px por delante del mapa, con y sin él: los mismos números, 0 % de puntos a más del 10 % junto a los bordes.
+
 ## Versión 1.47: los bordes de los juegos en movimiento (v1.47)
 
 - **Los bordes al moverse** (Rodolfo, en Raji: «DLSS in movement looks terrible», «mi nativa es mejor que el DLSS, pero peor que la

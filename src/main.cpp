@@ -4600,7 +4600,8 @@ struct ServeCfg {
   std::string expTope;            /* si = cap on the drag in the smoothing over time */
   /* (v1.13) the games with DLSS: `no` turns each thing off (the settings window, JUEGOS CON DLSS section) */
   std::string profDlss, hudPlano, fpsJuego;
-  std::string depthSource;   /* (v1.45) `fuente_profundidad`: dlss (by default) | neural | nativa */
+  std::string depthSource;   /* (v1.45) `fuente_profundidad`: no longer used since each game remembers its own (v1.48) */
+  std::string oemPill;       /* (v1.48) `pildora_oem = no`: without the OEM mode's pill */
   int capaTope = 0;   /* (v1.14) `capa_fps_tope`: the layer's FPS cap, 0 = no cap */
   double expAnticipacion = -1.0;  /* ms of anticipation of the head; < 0 = not set (0) */
   std::string expPrioridad;       /* normal | alta | tiempo_real: the viewer's queue on the card */
@@ -4770,6 +4771,7 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "exp_tope_arrastre") cfg.expTope = strLower(v);
     else if (k == "profundidad_dlss") cfg.profDlss = strLower(v);
     else if (k == "fuente_profundidad") cfg.depthSource = strLower(v);
+    else if (k == "pildora_oem") cfg.oemPill = strLower(v);
     else if (k == "hud_plano") cfg.hudPlano = strLower(v);
     else if (k == "fps_juego") cfg.fpsJuego = strLower(v);
     else if (k == "capa_fps_tope") cfg.capaTope = std::max(0, std::min(240, std::atoi(v.c_str())));
@@ -5178,12 +5180,11 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       else ::unsetenv("ODYSSEYVK_TOPE_ARRASTRE");
       /* (v1.13) the games with DLSS: what was turned off in the settings */
       auto apagado = [](const std::string &v) { return v == "no" || v == "0"; };
-      /* (v1.45) `fuente_profundidad` commands (dlss, neural or nativa; by default DLSS's). The old `profundidad_dlss` no longer
-         does: its «no», left over from the native switch, took DLSS's away too (Rodolfo: «que DLSS pase a ser la por
-         defecto, yo no puse ninguna opcion que lo quite») */
-      if (pila->depthSource == "neural") ::setenv("ODYSSEYVK_PROFUNDIDAD_JUEGO", "0", 1);
-      else ::unsetenv("ODYSSEYVK_PROFUNDIDAD_JUEGO");
-      ::setenv("ODYSSEYVK_FUENTE_PROF", pila->depthSource == "nativa" ? "nativa" : "dlss", 1);
+      /* (v1.48) neither `fuente_profundidad` nor the old `profundidad_dlss` command any more: each game remembers its own mode
+         (depth_memory.h) */
+      ::unsetenv("ODYSSEYVK_PROFUNDIDAD_JUEGO"), ::unsetenv("ODYSSEYVK_FUENTE_PROF");
+      if (apagado(pila->oemPill)) ::setenv("ODYSSEYVK_PILDORA_OEM", "0", 1);
+      else ::unsetenv("ODYSSEYVK_PILDORA_OEM");
       if (apagado(pila->hudPlano)) ::setenv("ODYSSEYVK_HUD_PLANO", "0", 1);
       else ::unsetenv("ODYSSEYVK_HUD_PLANO");
       if (apagado(pila->fpsJuego)) ::setenv("ODYSSEYVK_FPS_JUEGO", "0", 1);
@@ -7349,6 +7350,7 @@ static int cmdServe(int argc, char **argv) {
           }
           cfg.expRed = nuevo.expRed, cfg.expMapa = nuevo.expMapa, cfg.expTope = nuevo.expTope;
           cfg.profDlss = nuevo.profDlss, cfg.depthSource = nuevo.depthSource, cfg.hudPlano = nuevo.hudPlano, cfg.fpsJuego = nuevo.fpsJuego;
+          cfg.oemPill = nuevo.oemPill;
           cfg.capaTope = nuevo.capaTope;
           cfg.expAnticipacion = nuevo.expAnticipacion;
           cfg.expPrioridad = nuevo.expPrioridad;

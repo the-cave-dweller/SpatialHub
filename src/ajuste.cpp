@@ -76,6 +76,7 @@ static bool esOrdenTexto(const std::string &nombre) {
          nombre == "ver_mezcla" ||        /* (v1.18) `ver_mezcla = 0..100`: in that view, the image over the map */
          nombre == "monitor" ||   /* (v1.17) `monitor = a,b,...|no`: what the FPS box watches */
          nombre == "profundidad_dlss" || nombre == "fuente_profundidad" || nombre == "hud_plano" ||   /* (v1.18) those of «Juegos con DLSS», at once */
+         nombre == "pildora_oem" ||   /* (v1.48) the OEM mode's pill, from the 3D tab */
          nombre == "idioma" ||        /* `idioma = fr` (v1.07): the panel changed the language; the pill too */
          nombre == "atajos" ||        /* `atajos = recargar` (v1.09): a shortcut was changed in the panel */
          nombre == "preajuste" ||     /* `preajuste = 0|1|2`: the performance mode */

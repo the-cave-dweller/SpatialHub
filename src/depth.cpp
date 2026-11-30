@@ -1325,6 +1325,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     if (guiaAntes_.size() == guia_.size())
       for (size_t i = 0; i < guia_.size(); i += 5) changed += std::fabs(guia_[i] - guiaAntes_[i]) > 0.06f, seen++;
     const float share = seen ? (float)changed / (float)seen : 1.0f;
+    oemCut_ = oemCut_ || share > 0.55f;   /* (v1.48) the whole image is another: for the OEM mode's plane */
     /* and it has to hold for 0.4 s: going from one map to the other remakes its image on the card */
     const double tNow = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (share >= 0.015f) stillSince_ = tNow;
@@ -1366,8 +1367,11 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   /* (v1.13, phase 2) the game's depth, the one DLSS gets, if the viewer is over a game and the layer is writing it (see
      profjuego.h): exact, without flicker and without spending the network */
   bool delJuego = false;
+  const bool oemAsked = oem_.load();
   if (quiereJuego() && permitirJuego_.load()) {
     if (!juego_) juego_ = new ProfundidadJuego;
+    juego_->setEngineScale(oemAsked, oemBehind_.load(), oemCut_);
+    oemCut_ = false;
     /* (v1.43) the finer map only with a still image (fineMap): in motion the map arrives late, and one point of a finer map
        is less distance to find the edge in */
     static const bool kFine = [] {
@@ -1380,6 +1384,27 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     const bool nativeAsBefore = gameDepthMode() != GameDepth::kNew;
     delJuego = juego_->leer(dJuego, sz_, kFine && still && !nativeAsBefore ? &fineDepth : nullptr, nativeAsBefore ? nullptr : &guia_);
     if (!delJuego) fineDepth = FineDepth{};
+  }
+  /* (v1.48) THE SAME IMAGE, THE SAME DEPTH. With the capture stopped (or a picture sent again), the map went on with the game's
+     depth over a still image, and the edges of what moved crossed it like transparent strips (Rodolfo). Where the image has
+     been exactly the same for 0.12 s, its depth stays too; with the game paused it also takes the antialiasing's shimmer off */
+  if (delJuego) {
+    const double tH = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (guiaAntes_.size() != guia_.size() || std::memcmp(guiaAntes_.data(), guia_.data(), guia_.size() * sizeof(float)) != 0) imageChangedAt_ = tH;
+    const int source = fuenteJuego() + (oemAsked ? 10 + (int)std::lround(1000.0f * oemBehind_.load()) : 0);
+    if (tH - imageChangedAt_ > 0.12 && heldSource_ == source && heldGame_.size() == dJuego.size() && usandoJuego_.load() && !juego_->flat() && fineDepth.w == 0) {
+      dJuego = heldGame_;
+    } else {
+      heldGame_ = dJuego, heldSource_ = source;
+    }
+  }
+  const bool oemMap = delJuego && oemAsked, oemChanged = oemMap != oemMap_.load();
+  oemMap_.store(oemMap);
+  gameFlat_.store(delJuego && juego_->flat());
+  if (oemChanged) {   /* (v1.48) another scale and another plane: they are taken at once */
+    focoListo_ = false;
+    std::printf("[oem] the map goes %s\n", oemMap ? "in the engine's scale" : "back to each map's scale");
+    std::fflush(stdout);
   }
   /* (v1.13) what the pill and the settings window show */
   {
@@ -1503,7 +1528,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       if (d[i] > hi) hi = d[i];
     }
   }
-  if (!(hi >= lo)) lo = 0.0f, hi = 1.0f;   /* not one finite value */
+  if (oemMap || !(hi >= lo)) lo = 0.0f, hi = 1.0f;   /* (v1.48) the engine's scale, or not one finite value */
   if (hi - lo < 1e-4f) hi = lo + 1e-4f;
   const float invCrudo = 1.0f / (hi - lo);
 
@@ -1538,7 +1563,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     if (tomadas) dif /= (float)tomadas * 255.0f;
   }
   /* (v1.16) with the video network the shot change by the image rules (above, before passing the network) */
-  corte_ = cambioFuente || (im->ventana ? corteImagen : (tomadas > 0 && dif > 0.12f && cuadrosDesdeCorte_ >= 15));
+  corte_ = cambioFuente || oemChanged || (im->ventana ? corteImagen : (tomadas > 0 && dif > 0.12f && cuadrosDesdeCorte_ >= 15));
   if (corte_) {
     cuadrosDesdeCorte_ = 0;
     cortes_++;
@@ -1548,7 +1573,10 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     cuadrosDesdeCorte_++;
   }
 
-  if (!haveScale_) {
+  if (oemMap) {   /* (v1.48) it already comes in its scale: dc and what is behind it do not move with each map */
+    loS_ = 0.0f, hiS_ = 1.0f;
+    haveScale_ = true;
+  } else if (!haveScale_) {
     loS_ = lo, hiS_ = hi;
     haveScale_ = true;
   } else {
@@ -1670,7 +1698,10 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
      usually is). With the rest there the subject stays on the screen plane and the relief opens behind, which is how it
      tires the eyes least. As a floor the median is used, so that there is never more than half the image in front of the
      screen: that is where it bothers the eyes. */
-  {
+  if (oemMap) {   /* (v1.48) the plane is the rule's: it is the map that moves with dc */
+    focus_ = oem::kPlane, pivote_ = 0.0f, focoListo_ = true;
+    salRejilla_.clear(), salLado_ = 0;
+  } else {
     float hist[32] = {0.0f};
     float total = 0.0f;
     /* The Hub's saliency chooses the subject. ON by default since v0.66: Rodolfo compared on the panel `saliencia = no`
@@ -1830,7 +1861,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     const char *e = entornoOdyssey("ODYSSEYVK_PLANES_GAME");
     return e && e[0] == '1';
   }();
-  if (dureza_ > 0.0f && (!delJuego || kPlanesGame || gameDepthMode() != GameDepth::kNew)) {
+  if (dureza_ > 0.0f && !oemMap && (!delJuego || kPlanesGame || gameDepthMode() != GameDepth::kNew)) {
     static char bufPl[96];
     char bufMd[40];
     const Planos visto = buscarPlanos(salida.data(), sz_ * sz_);

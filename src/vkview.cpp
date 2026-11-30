@@ -30,6 +30,8 @@
 #include "util.h"
 #include "capasajenas.h"
 #include "profjuego.h"   /* (v1.16) DLSS's layer does not depend on the network: without ONNX Runtime too */
+#include "depth_memory.h"
+#include "oem.h"
 #ifdef HAVE_ORT
 #include "depth.h"
 #include "tipovideo.h"   /* (v1.18) the kind of video: it is no longer looked at only once */
@@ -205,6 +207,17 @@ struct VkUi {
   int modoRedPedido = 0;
   /* (v1.45) the capsule over a game: 1 = DLSS's depth, 2 = the network, 3 = the game's buffer; 0 = nothing pending */
   int depthSourceAsked = 0;
+  /* (v1.48) which game this is (its SteamAppId or its executable), for remembering the depth mode it was left in, and whether
+     what is asked comes from that memory (it is not written again, and serve.conf neither) */
+  std::string gameKey;
+  bool fromMemory = false;
+  /* (v1.48) the OEM mode (oem.h): on; what it goes back to (the source and whether the game's depth was wanted); what its
+     notice was answered (1 yes, 2 no); what is asked of it (1 = turn it on, with its notice first; 2 = off); and whether the
+     notice came from the game's memory */
+  bool oemOn = false, oemBaseWanted = true, oemFromMemory = false;
+  int oemBaseSource = 2, oemAnswer = 0, oemAsked = 0;
+  oem::SceneState oemScene;
+  bool layerPresent = false;   /* a game with the layer, alive (once per second) */
   std::string rutaRed[3];    /* [1] and [2]: .onnx path of each network; empty = that network is not available */
   double extraHasta = 0.0;   /* the extra sentence goes away by itself after a few seconds */
   /* The settings window (a SEPARATE process) and `odysseyvk ctl ajuste` write numbers and an .onnx path in
@@ -387,6 +400,12 @@ static int estiloFpsDe(const std::string &t) {
   const std::string v = strLower(t);
   return v == "pastilla" ? 1 : v == "cuadrado" ? 2 : v == "compacto" ? 3 : v == "basico" ? 4 : 0;
 }
+/* (v1.48) the OEM mode's pill: `pildora_oem = no` in serve.conf (ODYSSEYVK_PILDORA_OEM=0) takes it away; live, the order of the
+   same name (the 3D tab's switch) */
+static bool g_oemPill = [] {
+  const char *e = entornoOdyssey("ODYSSEYVK_PILDORA_OEM");
+  return !(e && e[0] == '0');
+}();
 static int g_fpsEstilo = [] {
   const auto conf = ajuste::leerServeConf();
   const auto it = conf.find("fps_estilo");
@@ -876,6 +895,19 @@ static bool sobreJuego(VkUi &ui) {
   return false;
 #endif
 }
+/* (v1.48) the game under the 3D, as it goes in the memory of depth modes: the Steam appid of its window, the one in the
+   environment of the process that writes the depth or of the one with the window (gamescope's), or the executable's name */
+static std::string gameKeyOf(VkUi &ui) {
+  if (!ui.appJuego.empty()) return ui.appJuego;
+  if (const std::string k = depthmem::keyOf(depthmem::layerPid()); !k.empty()) return k;
+#ifdef HAVE_WAYLAND_WM
+  if (ui.opts && !ui.opts->captureUuid.empty() && monitorVentanas(ui)) {
+    WindowInfo w{};
+    if (ui.wm.find(ui.opts->captureUuid, w) && w.pid != 0) return depthmem::keyOf((long)w.pid);
+  }
+#endif
+  return {};
+}
 /* (v1.18) the card the game goes on if it was sent to one by its Steam line (Integraciones, «Tarjeta del juego»:
    DXVK_FILTER_DEVICE_NAME, VKD3D_FILTER_DEVICE_NAME or MESA_VK_DEVICE_SELECT), read from the environment of its window's
    process: its name («RTX 4090»), or empty (it goes where the 3D monitor does) */
@@ -1023,6 +1055,7 @@ static bool clicFuera(VkUi &ui, Hud::Hit hit, double x, double y) {
      pill in sight the viewer hears the whole window's clicks (oyeClicFuera) and one outside it hides it. Rodolfo: «que dar
      click directo al juego o video esconda directamente el pill» */
   if ((!ui.robando && !ui.oyeClicFuera) || hit != Hud::HitNone) return false;
+  if (ui.hud.state().oemAsk) ui.oemAnswer = 2;   /* (v1.48) outside the OEM mode's notice: its no */
   if (ui.mouseForHub && !ui.hud.overlayVisible() && !ui.hud.state().menuFg) {   /* (v1.45) the mouse was for the corner: back to the game */
     ui.mouseForHub = false;
     devolverCursor(ui, "clic en el juego");
@@ -1088,6 +1121,12 @@ struct FgAuto {
   fgauto::Candidato antes;   /* what there was in the profile, in case it is interrupted */
 };
 static FgAuto g_fgAuto;
+/* (v1.48) the flow and the performance mode are chosen by hand in the menu (Rodolfo: «el test de framegen tarda mucho, trae de
+   vuelta las opciones manuales»): the test no longer starts by itself. ODYSSEYVK_FG_AUTO=1 brings it back */
+static const bool g_fgAutoOn = [] {
+  const char *e = std::getenv("ODYSSEYVK_FG_AUTO");
+  return e && e[0] == '1';
+}();
 static std::string rutaFgAuto() { return rutaAjusteOdyssey("fg-auto.conf"); }
 /* (v1.27) what was tested as fixed is not valid in adaptive: there the game was held back to refresh / multiplier (41 real
    frames with x4 at 165 Hz) and 100 % flow came for free; in adaptive the game gives 100 or more and each one has its
@@ -1173,7 +1212,9 @@ static void leerFg(Hud::State::Fg &g) {
   g.modelo = p.existe ? (p.modelo == "lossless-scaling" ? 0 : 1) : (g.generador || !g.lsfg ? 1 : 0);
   /* the menu's «Automático» line: what there is in the profile and, if it came from a test, that it is tested (while one
      lasts, the test keeps saying it) */
-  if (!g_fgAuto.prueba.activa) {
+  if (!g_fgAutoOn) {
+    g.automatico.clear();   /* (v1.48) the menu's rows say it */
+  } else if (!g_fgAuto.prueba.activa) {
     fgauto::Candidato c;
     const bool probado = fgauto::leer(rutaFgAuto(), claveFgAuto(g.exe, g.modelo, g.multiplicador, g.adaptativa), &c) && c.flujo == g.flujo &&
                          c.rendimiento == g.rendimiento;
@@ -1474,7 +1515,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   /* (v1.18) and the flow and the performance mode, by themselves (fgauto.h): on choosing a multiplier or turning the
      generation on */
   /* (changing the model is valid on opening the game again: there is nothing to measure there now) */
-  if (err.empty() && ((fila == 0 && k == 1) || fila == 2)) fgAutoTrasElegir(ui, fila == 2 && multAntes == k + 2);
+  if (g_fgAutoOn && err.empty() && ((fila == 0 && k == 1) || fila == 2)) fgAutoTrasElegir(ui, fila == 2 && multAntes == k + 2);
   ui.inputChanged = true;
 }
 
@@ -1529,12 +1570,20 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       std::fflush(stdout);
       break;
     case Hud::HitModoRed:
-      /* (v1.45) over a game with the layer, each click goes to the next: DLSS → Neural → Native → Performance → DLSS
-         (Rodolfo: «haz por defecto la profundidad DLSS, luego la Neural y al final la nativa, que cada click la cambie») */
-      if (st.depthSource > 0 && !st.rendimiento && st.depthSource < 3) ui.depthSourceAsked = st.depthSource + 1;
-      else if (st.depthSource > 0 && st.rendimiento) ui.modoRedPedido = 2, ui.depthSourceAsked = 1;
+      /* (v1.45) over a game with the layer, each click goes to the next. (v1.48) Native → DLSS → Neural → Performance → Native
+         (Rodolfo: «que sea en orden nativa, dlss y neural»); with the OEM mode on, the first one only takes it off */
+      ui.fromMemory = false;
+      if (st.depthSource == depthmem::kOem) ui.oemAsked = 2;
+      else if (st.depthSource > 0 && !st.rendimiento && st.depthSource != depthmem::kNeural) ui.depthSourceAsked = depthmem::nextSource(st.depthSource);
+      else if (st.depthSource > 0 && st.rendimiento) ui.modoRedPedido = 2, ui.depthSourceAsked = depthmem::kNative;
       else ui.modoRedPedido = st.rendimiento ? 2 : 1;   /* the Neural | Rendimiento switch goes to the other end */
       break;
+    case Hud::HitOemPill:   /* (v1.48) the OEM mode: its notice first; clicked again, off */
+      ui.fromMemory = false;
+      ui.oemAsked = st.depthSource == depthmem::kOem ? 2 : 1;
+      break;
+    case Hud::HitOemYes: ui.oemAnswer = 1; break;
+    case Hud::HitOemNo: ui.oemAnswer = 2; break;
     case Hud::HitRed:
       ui.redPedida = (st.red == 1) ? 2 : 1;   /* the button goes from one network to the other */
       break;
@@ -1946,6 +1995,7 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
     if (sobreJuego(*ui)) {
       Hud::State &st = ui->hud.state();
       st.menuFg = st.menuNormal = st.menuRendimiento = false;
+      if (st.oemAsk) ui->oemAnswer = 2;   /* (v1.48) the OEM mode's notice: its no */
       devolverCursor(*ui, "Esc");
       std::printf("[tecla] ESC sobre un juego: el 3D sigue y el teclado vuelve al juego\n");
       std::fflush(stdout);
@@ -2166,7 +2216,7 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
   const bool pleno = !dejarPasar || ui->dragging != Hud::HitNone;
   float kx = 1.0f, ky = 1.0f;
   pointerScale(win, ui, kx, ky);
-  int cajas[4][4];
+  int cajas[5][4];
   int n = 0;
   const Hud::State &st = ui->hud.state();
   float px = 0.0f, py = 0.0f, pw = 0.0f, ph = 0.0f;
@@ -2198,13 +2248,17 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
     re->hogar[0] = px, re->hogar[1] = py, re->hogar[2] = pw, re->hogar[3] = ph;
     re->hayHogar = true;
   }
-  /* (v1.18) after the hidden pill's corner (which only goes without other boxes): the FPS box (its right click) and, open,
-     the frame generation menu */
-  if (!pleno && n < 4 && ui->hud.cuadroFpsBounds(&px, &py, &pw, &ph)) {
+  if (!pleno && n < 4 && ui->hud.oemAskBounds(&px, &py, &pw, &ph)) {   /* (v1.48) the OEM mode's notice */
     cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
     n++;
   }
-  if (!pleno && n < 4 && ui->hud.menuFgBounds(&px, &py, &pw, &ph)) {
+  /* (v1.18) after the hidden pill's corner (which only goes without other boxes): the FPS box (its right click) and, open,
+     the frame generation menu */
+  if (!pleno && n < 5 && ui->hud.cuadroFpsBounds(&px, &py, &pw, &ph)) {
+    cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
+    n++;
+  }
+  if (!pleno && n < 5 && ui->hud.menuFgBounds(&px, &py, &pw, &ph)) {
     cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
     n++;
   }
@@ -2299,13 +2353,14 @@ void onButtonVK(GLFWwindow *win, int button, int action, int) {
     const Hud::Hit h = ui->hud.hit((float)ui->mx, (float)ui->my);
     if (h == Hud::HitFgCuadro || h == Hud::HitFgFondo || (h >= Hud::HitFgOpcion0 && h <= Hud::HitFgOpcionFin))
       applyHit(*ui, Hud::HitFgCuadro);
-    /* (v1.45) on the depth capsule, over a game: DLSS → Neural → Native → DLSS (Rodolfo: «que click derecho cambia el Depth
-       mode»); from the performance mode, back to DLSS */
-    if (h == Hud::HitModoRed && ui->hud.state().depthSource > 0) {
+    /* (v1.45) on the depth capsule, over a game (Rodolfo: «que click derecho cambia el Depth mode»): (v1.48) Native → DLSS →
+       Neural → Native; from the performance mode or the OEM one, to Native */
+    if (h == Hud::HitModoRed && ui->hud.state().depthSource > 0 && !ui->hud.state().oemAsk) {
+      ui->fromMemory = false;
       const Hud::State &stR = ui->hud.state();
       ui->inputChanged = true;
-      if (stR.rendimiento) ui->modoRedPedido = 2, ui->depthSourceAsked = 1;
-      else ui->depthSourceAsked = stR.depthSource % 3 + 1;
+      if (stR.rendimiento) ui->modoRedPedido = 2, ui->depthSourceAsked = depthmem::kNative;
+      else ui->depthSourceAsked = depthmem::nextSource(stR.depthSource);
     }
     return;
   }
@@ -3919,6 +3974,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (tok == "rayo") hit = Hud::HitRendimientoMenu, tiene = true;   /* the bolt's button (experimental branch) */
         if (tok == "peli") hit = Hud::HitPeli, tiene = true;   /* (v1.18) «Movie Mode» */
         if (tok == "modo") hit = Hud::HitModoRed, tiene = true;   /* (v1.12) the Neural | Rendimiento switch */
+        if (tok == "oem") hit = Hud::HitOemPill, tiene = true;    /* (v1.48) the OEM mode's pill, and its notice's yes and no */
+        if (tok == "oemyes") hit = Hud::HitOemYes, tiene = true;
+        if (tok == "oemno") hit = Hud::HitOemNo, tiene = true;
         float ax = 0, ay = 0, aw = 0, ah = 0;
         ui.hud.pillBounds(&ax, &ay, &aw, &ah);
         std::printf("[golpe] %s -> lienzo (%.0f,%.0f) -> golpe %d · pastilla %.0f,%.0f %.0fx%.0f escala %.2f\n",
@@ -4173,13 +4231,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
 #ifdef HAVE_ORT
     if (ui.alternarModelo) {
       ui.alternarModelo = false;
-      const auto sc = ajuste::leerServeConf();
-      const auto it = sc.find("fuente_profundidad");
-      const bool antes = it == sc.end() || it->second != "neural";
-      std::string e;
-      ajuste::fijarEnServeConf("profundidad_dlss", antes ? "no" : "si", &e);
-      ajuste::fijarEnServeConf("fuente_profundidad", antes ? "neural" : "dlss", &e);
-      ponerFuenteJuego(1);
+      const bool antes = red.gameDepthWanted();
+      ui.fromMemory = false;
+      if (ui.oemOn) ui.oemOn = false, ponerFuenteJuego(ui.oemBaseSource);   /* (v1.48) */
+      depthmem::store(ui.gameKey, antes ? "neural" : fuenteJuego() == 1 ? "dlss" : "nativa");
       red.setUsarJuego(!antes);
       ui.extraInfo = antes ? idioma::trf("Profundidad: {}", {nombreCorto(g_modeloEnUso)}) : std::string(idioma::tr("Profundidad: nativa"));
       ui.extraHasta = glfwGetTime() + 3.0;
@@ -4325,12 +4380,26 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               std::printf("[ajustes] %s: %s\n", clave, si ? "si" : "no");
               std::fflush(stdout);
             }
-          /* (v1.46) `fuente_profundidad = dlss|neural|nativa`: the settings window's depth mode, the same as the capsule */
+          /* (v1.46) `fuente_profundidad = nativa|dlss|neural`: the settings window's depth mode, the same as the capsule */
           /* not what the file brought from before this viewer: serve.conf says it, and an old order of the panel's would undo
              a click on the pill */
           if (const auto of = palabras.find("fuente_profundidad"); of != palabras.end() && !vistazoInicial) {
             const std::string v = strLower(of->second);
-            ui.depthSourceAsked = v == "neural" ? 2 : v == "nativa" ? 3 : 1;
+            ui.fromMemory = false;
+            if (const int src = depthmem::sourceOf(v); src > 0 && src != depthmem::kOem) {
+              ui.depthSourceAsked = src;
+              if (red.sinRed() != 0 && sobreJuego(ui)) ui.modoRedPedido = 2;
+            }
+          }
+          /* (v1.48) `pildora_oem = si|no`: the 3D tab's switch, the OEM mode's pill (with it off, the mode too) */
+          if (const auto op = palabras.find("pildora_oem"); op != palabras.end()) {
+            const std::string v = strLower(op->second);
+            g_oemPill = !(v == "no" || v == "0" || v == "apagar");
+            if (!g_oemPill) {
+              if (ui.oemOn) ui.fromMemory = false, ui.oemAsked = 2;
+              ui.hud.state().oemAsk = false;
+            }
+            ui.inputChanged = true;
           }
           /* `fps_juego = si|no` (v1.13): the settings window's switch, the pill's FPS box */
           if (const auto of = palabras.find("fps_juego"); of != palabras.end()) {
@@ -4567,27 +4636,68 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
        works would break the frame in progress. Is the new network opened before the old one is released? No:
        DepthNet::cambiar releases the old one first to give the card its memory back, and if the new one does not open it
        loads the previous one again. */
-    /* (v1.12) Neural | Rendimiento from the pill, live: the converter is reopened with the same path and
-       `ODYSSEYVK_SIN_RED` set or removed (DepthNet::init reads it). It is noted in serve.conf (`exp_sin_red`), so that the
-       panel and the next session say the same. If the network does not open, it goes back to how it was. */
+    /* (v1.48) the OEM mode (oem.h). Asked for, its notice; its yes loads it: the game's depth, whichever the layer has (its
+       buffer or, without it, DLSS's), with the rules of oem.h. Its no leaves everything as it was. Off, the mode it was in */
+    if (ui.oemAsked || ui.oemAnswer) {
+      const int asked = ui.oemAsked, answer = ui.hud.state().oemAsk ? ui.oemAnswer : 0;
+      ui.oemAsked = ui.oemAnswer = 0;
+      Hud::State &so = ui.hud.state();
+      ui.inputChanged = true;
+      auto baseName = [&] { return red.sinRed() ? "rendimiento" : !red.gameDepthWanted() ? "neural" : fuenteJuego() == 1 ? "dlss" : "nativa"; };
+      if (asked == 1 && !ui.oemOn && !so.oemAsk && g_oemPill) {
+        so.oemAsk = true;
+        std::printf("[oem] asked for%s: its notice is up (the mode now: %s)\n", ui.oemFromMemory ? " by the memory of this game" : "", baseName());
+      } else if (asked == 2 && ui.oemOn) {
+        ui.oemOn = false;
+        ponerFuenteJuego(ui.oemBaseSource), red.setUsarJuego(ui.oemBaseWanted);
+        if (!ui.fromMemory) depthmem::store(ui.gameKey, baseName());
+        std::printf("[oem] off: back to %s\n", baseName());
+      }
+      if (answer) {
+        so.oemAsk = false;
+        if (answer == 1) {
+          ui.oemBaseSource = fuenteJuego(), ui.oemBaseWanted = red.gameDepthWanted();
+          ui.oemOn = true, ui.oemScene = oem::SceneState{};
+          ponerFuenteJuego(0), red.setUsarJuego(true);
+          depthmem::store(ui.gameKey, "oem");
+          ui.extraInfo = idioma::tr("Profundidad: OEM"), ui.extraHasta = glfwGetTime() + 3.0;
+        } else if (ui.oemFromMemory) {
+          depthmem::store(ui.gameKey, baseName());   /* what it is left in */
+        }
+        ui.oemFromMemory = false;
+        std::printf("[oem] the notice was answered: %s\n", answer == 1 ? "yes, on" : (std::string("no, it stays in ") + baseName()).c_str());
+        /* the mouse taken only to answer goes back to the game */
+        if (ui.mouseForHub && !ui.hud.overlayVisible() && !so.menuFg) ui.mouseForHub = false, devolverCursor(ui, "el aviso del modo OEM");
+      }
+      std::fflush(stdout);
+    }
+    red.setOem(ui.oemOn, oem::behind(ui.hud.state().popout));
     if (ui.depthSourceAsked) {
       const int src = ui.depthSourceAsked;
       ui.depthSourceAsked = 0;
-      std::string e;
-      ajuste::fijarEnServeConf("fuente_profundidad", src == 2 ? "neural" : src == 3 ? "nativa" : "dlss", &e);
-      ajuste::fijarEnServeConf("profundidad_dlss", src == 2 ? "no" : "si", &e);
+      ui.oemOn = false;   /* (v1.48) choosing a mode takes the OEM one off, and its notice */
+      if (!ui.fromMemory) ui.hud.state().oemAsk = false;
+      /* (v1.48) the choice is the game's: nothing in serve.conf */
+      if (!ui.fromMemory) depthmem::store(ui.gameKey, depthmem::nameOf(src));
       ponerFuenteJuego(src == 3 ? 2 : 1);
       red.setUsarJuego(src != 2);
-      ui.extraInfo = src == 2 ? idioma::trf("Profundidad: {}", {nombreCorto(g_modeloEnUso)})
-                              : std::string(src == 3 ? idioma::tr("Profundidad: nativa") : idioma::tr("Profundidad: DLSS"));
-      ui.extraHasta = glfwGetTime() + 3.0;
+      if (!ui.fromMemory) {
+        ui.extraInfo = src == 2 ? idioma::trf("Profundidad: {}", {nombreCorto(g_modeloEnUso)})
+                                : std::string(src == 3 ? idioma::tr("Profundidad: nativa") : idioma::tr("Profundidad: DLSS"));
+        ui.extraHasta = glfwGetTime() + 3.0;
+      }
       ui.inputChanged = true;
-      std::printf("[depth] source: %s\n", src == 1 ? "DLSS" : src == 2 ? "the network" : "native (the game's buffer)");
+      std::printf("[depth] source: %s%s\n", src == 1 ? "DLSS" : src == 2 ? "the network" : "native (the game's buffer)",
+                  ui.fromMemory ? " (what this game was left in)" : "");
       std::fflush(stdout);
     }
+    /* (v1.12) Neural | Rendimiento from the pill, live: the converter is reopened with the same path and
+       `ODYSSEYVK_SIN_RED` set or removed (DepthNet::init reads it). It is noted in serve.conf (`exp_sin_red`), so that the
+       panel and the next session say the same. If the network does not open, it goes back to how it was. */
     if (ui.modoRedPedido && !hiloRed.ocupado) {
       const bool aSinRed = ui.modoRedPedido == 1;
       ui.modoRedPedido = 0;
+      if (ui.oemOn) ui.oemOn = false, ponerFuenteJuego(ui.oemBaseSource), red.setUsarJuego(ui.oemBaseWanted);   /* (v1.48) */
       std::string e2;
       if (!red.ready()) {
         ajuste::fijarEnServeConf("exp_sin_red", aSinRed ? "si" : "no", &e2);
@@ -4606,7 +4716,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (red.cambiar(ruta, &cerr1, true)) {
           if (wv.converterSize() != red.size() && !wv.prepareConverter(red.size(), &cerr1))
             std::fprintf(stderr, "[conversor] %s\n", cerr1.c_str());
-          ajuste::fijarEnServeConf("exp_sin_red", aSinRed ? "si" : "no", &e2);
+          /* (v1.48) over a game it comes after Neural: the game's depth, when it gives it, is the performance mode's too */
+          if (aSinRed && ui.layerPresent) ponerFuenteJuego(2), red.setUsarJuego(true);
+          if (!ui.fromMemory) {
+            ajuste::fijarEnServeConf("exp_sin_red", aSinRed ? "si" : "no", &e2);
+            /* (v1.48) and over a game it is its mode; on leaving it, the source it had */
+            if (aSinRed) depthmem::store(ui.gameKey, "rendimiento");
+            else if (!ui.depthSourceAsked)
+              depthmem::store(ui.gameKey, !red.gameDepthWanted() ? "neural" : fuenteJuego() == 2 ? "nativa" : "dlss");
+          }
           std::printf("[conversor] desde la pastilla: %s en %.0f ms (%s)\n",
                       aSinRed ? "modo rendimiento, sin red" : "Neural, con la red",
                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
@@ -5411,6 +5529,49 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           std::fflush(stdout);
         }
       }
+      /* (v1.48) THE IMAGE STOPS AND THE GAME GOES ON. Rodolfo: «al regresar al juego la imagen tiene un stutter, se ve congelada pero
+         unas franjas transparentes con el contorno de las columnas moviendose». In the log of 30 Nov, 09:20 to 09:23: the
+         compositor sends 0 to 3 frames in seconds while the game and its layer go on at 60 per second; asking for the stream
+         again, 3 s later, brings it back for a while or not at all. Why it stops is not known. The depth says that the game
+         is drawing: with it advancing and 0.12 s without an image, the stream is nudged (paused and resumed, which makes the
+         compositor send one of now), and again every 34 ms while it does not come back by itself. The transparent strips
+         were the map going on over the still image: DepthNet holds it now. ODYSSEYVK_CAPTURE_NUDGE=0 turns the nudges off */
+      {
+        static const bool kNudge = [] {
+          const char *e = std::getenv("ODYSSEYVK_CAPTURE_NUDGE");
+          return !(e && e[0] == '0');
+        }();
+        static uint64_t seqSeen = 0, framesAtNudge = 0;
+        static double seqAt = -10.0, seqLook = 0.0, stoppedAt = -1.0, nudgeAt = 0.0, aloneFrom = -1.0;
+        static int nudges = 0;
+        if (kNudge && now - seqLook >= 0.02) {
+          seqLook = now;
+          if (const uint64_t s = sobreJuego(ui) ? gameDepthSeq() : 0; s != seqSeen) seqSeen = s, seqAt = now;
+        }
+        const bool gameDraws = kNudge && now - seqAt < 0.10, live = cap.streamCreated() && ultimoNuevo > 0.0;
+        if (stoppedAt < 0.0) {
+          if (gameDraws && live && now - ultimoNuevo > 0.12) {
+            stoppedAt = ultimoNuevo, nudges = 0, aloneFrom = -1.0;
+            std::printf("[captura] the image stopped with the game drawing (%s%s%s): the stream is nudged\n", cap.stateText().substr(0, 12).c_str(),
+                        ui.robando ? ", the mouse is the pill's" : "", ui.hud.state().fg.puesta ? ", frame generation on" : ", frame generation off");
+            std::fflush(stdout);
+          }
+        }
+        if (stoppedAt >= 0.0) {
+          if (gameDraws && live && now - ultimoNuevo > 0.034 && now - nudgeAt > 0.030) {
+            nudgeAt = now, aloneFrom = -1.0;
+            if (cap.nudge()) nudges++;
+            framesAtNudge = cap.frameCount();
+          } else if (newSource && cap.frameCount() > framesAtNudge + 1) {   /* more than the nudge's own: it is coming by itself */
+            if (aloneFrom < 0.0) aloneFrom = now;
+          }
+          if ((aloneFrom >= 0.0 && now - aloneFrom > 0.5) || !gameDraws) {
+            std::printf("[captura] the image %s after %.1f s (%d nudges)\n", gameDraws ? "is back by itself" : "stopped along with the game", now - stoppedAt, nudges);
+            std::fflush(stdout);
+            stoppedAt = -1.0;
+          }
+        }
+      }
       if (now - lastPoll > 1.0) {
         lastPoll = now;
         if (!cap.streamCreated()) {
@@ -5684,7 +5845,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     t.weave = ui.tune.weave && ui.hud.state().weaveOn && !caraPerdida;
     t.swapLR = ui.tune.swapLR;
     t.topBottom = ui.tune.topBottom;
-    t.filterSlope = ui.tune.filterSlope;
+    t.filterSlope = ui.oemOn ? 10.0f : ui.tune.filterSlope;   /* (v1.48) the OEM mode's, Samsung's: the other eye does not come through */
     t.align = ui.tune.align;
     t.pitch = ui.tune.pitch;
     t.xtalkDyn = ui.tune.xtalkDyn;
@@ -6458,7 +6619,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          px and 31 %). It varies 1.2 % with the noise and jumps at most 2.6 % in a sweep; it is smoothed (below) and jumps
          at the cuts. Cap: what Pop-out 50 would give with `relieve = 2,00` and the same reach, so that an almost flat scene
          does not inflate the network's noise. */
-      if (!red.sinRed() && st.focoVisible && apoyoAuto) {
+      if (!red.sinRed() && (st.focoVisible || ui.oemOn) && apoyoAuto) {
         static float gAuto = -1.0f;
         static double tAuto = -1.0;
         /* the reach (above): half a degree of parallax at the eyes' distance */
@@ -6500,14 +6661,37 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          on again (C key) gives it back to the automatic one. */
       if (st.depth != profundidadVista) {
         profundidadVista = st.depth;
-        if (apoyoAuto) {
+        if (apoyoAuto && !ui.oemOn) {   /* (v1.48) there Depth is its bar, not the plane */
           apoyoAuto = false;
           std::printf("[conversor] plano de referencia manual %d (tecla C dos veces lo devuelve a automatico)\n",
                       st.depth);
           std::fflush(stdout);
         }
       }
-      const float planoTrama = (apoyoAuto || red.sinRed()) ? red.focusPlane() : (float)st.depth / 100.0f;
+      float planoTrama = (apoyoAuto || red.sinRed()) ? red.focusPlane() : (float)st.depth / 100.0f;
+      /* (v1.48) the OEM mode: the plane and the gain of its rule, and the separation by what is on screen (playing x1, the
+         game's interface open x0.2, menus x0). Without the game's depth: a menu or a loading screen if it was giving it (flat);
+         if it never did, the network, as in Auto */
+      if (ui.oemOn) {
+        static double tScene = -1.0;
+        static bool seen = false;
+        const bool mapNow = red.oemMap();
+        seen = seen || mapNow;
+        if (mapNow) {
+          const float separation = oem::separation(st.depth);
+          ganancia = oem::kGain * separation;
+          planoTrama = oem::kPlane;
+          wv.setTopeEscala(std::max(1.0f, separation));
+        }
+        const oem::SceneState::What before = ui.oemScene.what;
+        ganancia *= ui.oemScene.step(red.gameFlat() || (seen && !mapNow && ui.layerPresent), red.hudFrac(), tScene < 0.0 ? 0.0 : now - tScene);
+        tScene = now;
+        if (ui.oemScene.what != before) {
+          static const char *kWhat[] = {"playing (separation x1)", "the game's interface open (x0.2)", "a menu or no scene (x0)"};
+          std::printf("[oem] %s · HUD %.0f %%\n", kWhat[ui.oemScene.what], 100.0 * std::max(0.0f, red.hudFrac()));
+          std::fflush(stdout);
+        }
+      }
       red.setPlanoPantalla(planoTrama);   /* films' black bands are left there */
       wv.setConverter(ganancia, planoTrama, wv.hasDepthMap());
       wv.setSujeto(red.sujeto());   /* the detail enhancement goes to the subject, wherever the plane is (v0.68) */
@@ -6669,7 +6853,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             static int multVisto = 0;
             static bool puestaVista = false;
             if (fg.exe != exeVisto) exeVisto = fg.exe;   /* another game: nothing to compare yet */
-            else if (!fg.exe.empty() && !g_fgAuto.prueba.activa && fg.enJuego && fg.puesta && (fg.multiplicador != multVisto || !puestaVista))
+            else if (g_fgAutoOn && !fg.exe.empty() && !g_fgAuto.prueba.activa && fg.enJuego && fg.puesta && (fg.multiplicador != multVisto || !puestaVista))
               fgAutoTrasElegir(ui, false), ui.inputChanged = true;
             multVisto = fg.multiplicador, puestaVista = fg.puesta;
           }
@@ -6685,7 +6869,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               if (tGenerando < 0.0) tGenerando = ahoraA;
               const std::string k = claveFgAuto(fgT.exe, fgT.modelo, fgT.multiplicador, true);
               fgauto::Candidato c;
-              if (ahoraA - tGenerando > 30.0 && !g_fgAuto.prueba.activa && intentadas.insert(k).second && !fgauto::leer(rutaFgAuto(), k, &c)) {
+              if (g_fgAutoOn && ahoraA - tGenerando > 30.0 && !g_fgAuto.prueba.activa && intentadas.insert(k).second && !fgauto::leer(rutaFgAuto(), k, &c)) {
                 std::printf("[fg-auto] %s x%d en adaptativo: no hay nada probado, la prueba arranca sola\n", fgT.exe.c_str(), fgT.multiplicador);
                 std::fflush(stdout);
                 fgAutoTrasElegir(ui, true);
@@ -6799,8 +6983,36 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       {
         static double tLayer = -10.0;
         static bool layer = false;
-        if (ahoraT - tLayer > 1.0) tLayer = ahoraT, layer = sobreJuego(ui) && gameLayerPresent();
-        const int src = !layer ? 0 : !red.gameDepthWanted() ? 2 : fuenteJuego() == 2 ? 3 : 1;
+        if (ahoraT - tLayer > 1.0) {
+          tLayer = ahoraT, layer = sobreJuego(ui) && gameLayerPresent();
+          ui.layerPresent = layer;
+          /* (v1.48) WHICH GAME THIS IS, and the mode it was left in. Rodolfo: «que cada juego recuerde su ultima profundidad». Without
+             a line of its own it goes with the one of `*` and, without that one, with the native depth; none of the two takes
+             the performance mode off. The OEM mode asks again each time (its notice), in the native depth meanwhile */
+          if (sobreJuego(ui)) {
+            const std::string key = gameKeyOf(ui);
+            if (!key.empty() && key != ui.gameKey && red.ready()) {
+              ui.gameKey = key;
+              const std::string own = depthmem::modeOf(key), mode = own.empty() ? depthmem::modeOf("*") : own;
+              const int src = depthmem::sourceOf(mode);
+              ui.fromMemory = true;
+              if (mode == "rendimiento") {
+                if (red.sinRed() == 0 && !own.empty()) ui.modoRedPedido = 1;
+              } else {
+                if (red.sinRed() != 0 && src > 0 && src != depthmem::kOem && !own.empty()) ui.modoRedPedido = 2;
+                ui.depthSourceAsked = src > 0 && src != depthmem::kOem ? src : depthmem::kNative;
+                if (src == depthmem::kOem) ui.oemAsked = 1, ui.oemFromMemory = true;
+              }
+              std::printf("[depth] game %s: %s%s\n", key.c_str(), mode.empty() ? "native" : mode.c_str(),
+                          own.empty() ? " (no memory of it)" : "");
+              std::fflush(stdout);
+            }
+          }
+        }
+        const int src = !layer ? 0 : ui.oemOn ? (int)depthmem::kOem : !red.gameDepthWanted() ? 2 : fuenteJuego() == 1 ? 1 : 3;
+        hs.oemPill = layer && g_oemPill;
+        hs.oemBase = red.sinRed() ? 5 : !ui.oemBaseWanted ? 2 : ui.oemBaseSource == 1 ? 1 : 3;
+        if (hs.oemAsk && !layer) hs.oemAsk = false;   /* the game left with the notice up */
         const bool live = dlss && src == 1;
         if (src != hs.depthSource || live != hs.dlssLive) ui.inputChanged = true;
         hs.depthSource = src, hs.dlssLive = live;
@@ -6980,7 +7192,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     ui.hud.state().modo3d = ui.convInfo ? (wv.mediaFuente() ? 3 : 1) : 2;
     /* the performance pill: with the converter on and without a network */
 #ifdef HAVE_ORT
-    ui.hud.state().rendimiento = convActivo && red.sinRed();
+    ui.hud.state().rendimiento = convActivo && red.sinRed() && !ui.oemOn;   /* (v1.48) with the OEM mode on, its own controls */
 #else
     ui.hud.state().rendimiento = false;   /* without ONNX Runtime there is no converter */
 #endif
@@ -7037,7 +7249,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             cambioCapa(ui, false, "el contador de FPS esta puesto: la pastilla sale al acercar el raton");
           }
         }
-        if (fija || !ui.hud.overlayVisible() || cerca || hsP.menuRendimiento || hsP.menuNormal || hsP.panel || panelVivo) usada = now;
+        if (fija || !ui.hud.overlayVisible() || cerca || hsP.menuRendimiento || hsP.menuNormal || hsP.panel || panelVivo || hsP.oemAsk) usada = now;
         else if (now - usada >= 5.0) cambioCapa(ui, false, "se oculto sola a los 5 s sin usarla");
       }
       (void)desde;
@@ -7127,9 +7339,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       static double cambioDepth = -1.0, cambioPop = -1.0;
       static std::map<std::string, std::string> conf = ajuste::leerServeConf();
       Hud::State &hs = ui.hud.state();
-      const int modo = hs.modo3d;
-      static const char *kSufijo[] = {"", "conv", "sbs", "suave"};
-      const std::string suf = (modo >= 1 && modo <= 3) ? kSufijo[modo] : "";
+      const int modo = ui.oemOn && hs.modo3d != 2 ? 4 : hs.modo3d;   /* (v1.48) the OEM mode's two bars, `profundidad_oem` and `salida_oem` */
+      static const char *kSufijo[] = {"", "conv", "sbs", "suave", "oem"};
+      const std::string suf = (modo >= 1 && modo <= 4) ? kSufijo[modo] : "";
       if (!suf.empty() && modo != modoValores) {
         modoValores = modo;
         const bool conConversor = modo != 2;
@@ -7138,14 +7350,17 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           return it == conf.end() ? std::string() : it->second;
         };
         const std::string vd = valor("profundidad_" + suf), vp = valor("salida_" + suf);
-        if (conConversor && (vd == "auto" || vd == "automatico")) {
+        if (modo == 4) {
+          apoyoAuto = true;
+          hs.depth = vd.empty() ? oem::kDepthBar : std::max(0, std::min(oem::kDepthBarMax, std::atoi(vd.c_str())));
+        } else if (conConversor && (vd == "auto" || vd == "automatico")) {
           apoyoAuto = true;
           hs.depth = 55;
         } else {
           hs.depth = vd.empty() ? (conConversor ? 75 : 50) : std::max(0, std::min(100, std::atoi(vd.c_str())));
           if (conConversor) apoyoAuto = false;
         }
-        hs.popout = vp.empty() ? (conConversor ? 50 : 0) : std::max(-50, std::min(50, std::atoi(vp.c_str())));
+        hs.popout = vp.empty() ? (modo == 4 ? oem::kPopoutBar : conConversor ? 50 : 0) : std::max(-50, std::min(50, std::atoi(vp.c_str())));
         profundidadVista = hs.depth;
         baseDepth = hs.depth, basePop = hs.popout;
         cambioDepth = cambioPop = -1.0;
@@ -7384,7 +7599,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         }();
         static double xReposo = 0.0, hSuave = 0.0, tParalaje = 0.0;
         static bool paralajeListo = false;
-        if (kParalaje != 0.0) {
+        const double paralaje = ui.oemOn ? 1.0 : kParalaje, zona = ui.oemOn ? 0.25 : 0.6;   /* (v1.48) the OEM mode: the real geometry */
+        if (paralaje != 0.0) {
           double dtp = paralajeListo ? now - tParalaje : 0.0;
           dtp = dtp < 0.0 ? 0.0 : (dtp > 0.25 ? 0.25 : dtp);
           tParalaje = now;
@@ -7398,12 +7614,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                moved what is near up to half a pixel against the background, without rhythm: «una sacudida leve de lado a
                lado, no pareja» (Rodolfo, 25 Nov). The factor d^2 / (d^2 + z^2) leaves millimetres at nothing (0.3 cm -> 20
                %) and a real movement almost whole (3 cm -> 96 %), without a step. */
-            const double d = x - xReposo, zona = 0.6;
+            const double d = x - xReposo;
             /* performance mode without a network (experimental branch): the head's parallax, exaggerated by
                ODYSSEYVK_SIN_RED_PARALAJE (x1..x4); the cap of one view rises with it, up to two */
-            const double ex = (convActivo && red.sinRed()) ? exParalaje : 1.0;
+            const double ex = (convActivo && red.sinRed() && !ui.oemOn) ? exParalaje : 1.0;
             const double topeVistas = std::min(2.0, ex);
-            objetivo = d * (d * d / (d * d + zona * zona)) / 3.25 * kParalaje * ex;
+            objetivo = d * (d * d / (d * d + zona * zona)) / 3.25 * paralaje * ex;
             objetivo = objetivo < -topeVistas ? -topeVistas : (objetivo > topeVistas ? topeVistas : objetivo);
           }
           paralajeListo = true;

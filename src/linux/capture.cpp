@@ -542,6 +542,14 @@ uint64_t WindowCapture::frameCount() const {
   return d->frameCount;
 }
 
+bool WindowCapture::nudge() {
+  if (!d->pwStarted || !d->pwStream || !d->loop) return false;
+  pw_thread_loop_lock(d->loop);
+  const bool ok = pw_stream_set_active(d->pwStream, false) >= 0 && pw_stream_set_active(d->pwStream, true) >= 0;
+  pw_thread_loop_unlock(d->loop);
+  return ok;
+}
+
 bool WindowCapture::dmabufOnly() const {
   std::lock_guard<std::mutex> g(d->mtx);
   return d->dmabufSeen && !d->shmSeen;

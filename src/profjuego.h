@@ -12,13 +12,16 @@
 #include <string>
 #include <vector>
 
+#include "oem.h"
+
 /* (v1.14, protocol v6) the layer's FPS cap requested by the viewer (Settings → Smoothness, `capa_fps_tope`): it is written
    to the layer with the heartbeat. 0 = no cap. From any thread */
 void ponerTopeCapa(unsigned fps);
 /* (v1.18) «El HUD al plano de la pantalla» (`hud_plano`), live: initially ODYSSEYVK_HUD_PLANO=0 turns it off, and the
    settings window's `hud_plano` command changes it while running. Off, the layer does not even copy the HUD mask */
 void ponerHudPlano(bool si);
-/* (v1.45) where the game's depth comes from: 0 = the layer decides · 1 = DLSS's (by default) · 2 = the most used buffer */
+/* (v1.45) where the game's depth comes from: 0 = the layer decides (its most used buffer and, without it, DLSS's) · 1 = DLSS's ·
+   2 = the most used buffer (v1.48: by default) */
 void ponerFuenteJuego(int source);
 int fuenteJuego();
 /* (v1.47) how the game's depth (DLSS's and the native one) is treated. By default, kNow: the last depth, the 518 map, the two
@@ -59,6 +62,13 @@ public:
   const std::string &descripcion() const { return desc_; }
   /* (v1.43) the last thing read has no scene (a menu, a loading screen): it goes flat */
   bool flat() const { return flat_; }
+  /* (v1.48) the OEM mode (oem.h): from the next leer(), the nearness in the engine's own scale (d / (2.5 dc)) instead of each
+     map's percentiles. `behind` = the share of the scene behind the screen; `cut` = a shot change: dc, at once */
+  void setEngineScale(bool on, float behind, bool cut) {
+    if (!on) conv_ = oem::Convergence{};
+    engine_ = on, engineBehind_ = behind, engineCut_ = on && (engineCut_ || cut);
+  }
+  float convergence() const { return conv_.dc; }
   /* (v1.18) the last thing read is not what the game gives DLSS, but its most used depth buffer (the layer, without DLSS:
      with FSR, with another card...). It arrives one frame late */
   bool porUso() const { return porUso_; }
@@ -82,6 +92,10 @@ private:
   uint64_t inodo_ = 0;
   uint64_t ultimoSeq_ = 0;
   bool porUso_ = false, flat_ = false;
+  bool engine_ = false, engineCut_ = false;   /* (v1.48) */
+  float engineBehind_ = 0.96f;
+  double engineAt_ = 0.0;
+  oem::Convergence conv_;
   double cuandoCambio_ = 0.0, ultimoIntento_ = -10.0, avisoDescarte_ = -10.0;
   uint64_t descartados_ = 0;   /* frames discarded for not being a depth (see leer) */
   uint64_t hudSeq_ = 0;

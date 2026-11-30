@@ -157,6 +157,21 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   redirections, `$(...)`) is left alone until you choose "Use OdysseyVK's".
 - Stored in `~/.config/odysseyvk/integraciones.conf`: `[todos]` for every game, `[appid]` for each game's own.
 
+## Depth modes over a game (since 1.48)
+
+- Over a game with `ODYSSEYVK=1`, the pill's capsule picks where the depth comes from: **Native** (the game's most used depth
+  buffer, the default), **DLSS** (the one the game gives DLSS), **Neural** (the network) and **Performance** (no network). A left
+  click goes to the next one; a right click, among the first three. Without the chosen one, the network.
+- Each game keeps the mode it was left in (`~/.local/state/odysseyvk/profundidad-juegos`, by its Steam appid or its executable; a
+  line for `*` is the one for new games). The *Depth mode* tile changes that of the game that is open.
+- **OEM**, the purple pill to its right, does what Samsung's program does with games on Windows: the engine's own geometry, almost
+  everything behind the screen, the separation at a fifth with the game's interface open and at zero in its menus, the weave's
+  sharpest filter and the head's real parallax. It is still one image and its depth: the two real views of Samsung's are not there.
+  It asks first, each time, because it can trigger an anticheat. Its two bars are in the pill's *Relief* menu. The *OEM pill*
+  switch (Settings → 3D) takes it away.
+- **A game with an anticheat**: the layer inside the game is the same one for Native, DLSS and OEM. OdysseyVK does not put it in
+  the games where it recognises an anticheat.
+
 ## With MAKO, vkDaedalus and MangoHud (since 1.15)
 
 - MAKO's frame generation works alongside the OdysseyVK layer when it is enabled with `ENABLE_MAKO=1` or through
@@ -164,7 +179,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   `mako-launch`**: it sets `VK_IMPLICIT_LAYER_PATH` to MAKO's own folder, which leaves out the OdysseyVK layer (and
   Neural Forge).
 - Since 1.18, a right-click on the FPS box opens MAKO's frame generation for the game underneath: on/off, model (LSFG,
-  Lossless Scaling's, or MAKO FG, MAKO's own), x2 to x4, flow and performance mode, written into the game's
+  Lossless Scaling's, or MAKO FG, MAKO's own), x2 to x4, flow and performance mode (by hand again since 1.48), written into the game's
   `[[profile]]` in MAKO's `conf.toml` (backed up, checked with `mako-cli validate`). Changes apply on the fly; a model
   switch applies when the game is reopened. MAKO generates below the OdysseyVK layer, in the game: the layer still
   sees only real frames. There is no card choice: MAKO doesn't generate on another card than the game's.
@@ -234,7 +249,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `filtro` | 10 | weave filter slope between the views (Samsung's); the panel's "Smooth between the views" shows it as 1/slope (10–100 %) |
 | `hz` | 120 | panel refresh in 3D |
 | `vrr_en_3d` | `no` | `si` keeps variable refresh (VRR) during 3D; off by default since 1.11 |
-| `fuente_profundidad` | `dlss` | over a game with `ODYSSEYVK=1` (since 1.45, the pill's capsule cycles through them): `dlss` = the depth the game gives DLSS, `neural` = the network, `nativa` = its most used depth buffer. Without DLSS's, the network |
+| `pildora_oem` | `si` | the OEM mode's purple pill over a game with `ODYSSEYVK=1` (since 1.48, Settings → 3D); `no` takes it away. `profundidad_oem` (0–20, 10) and `salida_oem` (−50–50, −45) keep its two bars |
 | `hud_plano` / `fps_juego` | `si` / `si` | games with `ODYSSEYVK=1` in their launch options (since 1.14, Settings → Games with DLSS): keep the game's HUD flat on the screen (`no` also stops the layer from touching the HUD in the game); the small FPS box next to the pill |
 | `capa_fps_tope` | 0 | the DLSS layer's FPS cap (Settings → Smoothness): at most this many depth and HUD copies per second inside the game; 0 = no cap. The viewer makes 6 maps per second by default |
 | `profundidad_conv` / `salida_conv` | 75 / 50 | starting Depth (fixed screen plane; `auto` = saliency) and Pop-out for normal video; `_suave` 75/50, `_sbs` 50/0; written when the sliders move |

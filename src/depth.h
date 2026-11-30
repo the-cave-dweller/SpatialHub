@@ -261,6 +261,13 @@ public:
   bool usandoJuego() const { return usandoJuego_.load(); }
   float motionSoft() const { return motionSoft_.load(); }   /* (v1.47) 0 = still or slow, 1 = fast: the game's edges are softened */
   bool gameDepthWanted() const { return quiereJuego(); }   /* (v1.45) for the pill's button */
+  /* (v1.48) the OEM mode (oem.h): the game's depth in the engine's scale, with the plane and the gain of its rule, and with
+     nothing that flattens it (two planes, saliency's plane). `behind` = the share of the scene behind the screen. With the
+     network (no game depth) it changes nothing. `oemMap` = the last map is one of those; `gameFlat` = the game gives a depth
+     without a scene */
+  void setOem(bool on, float behind) { oemBehind_.store(behind), oem_.store(on); }
+  bool oemMap() const { return oemMap_.load(); }
+  bool gameFlat() const { return gameFlat_.load(); }
   /* (v1.13, phase 3c) the mask of the game's HUD, from the layer (see ProfundidadJuego::leerHud); in the map's thread,
      after estimate. `fuenteW/H`: the size of the game's HUD image, for the log */
   bool mascaraHud(std::vector<uint8_t> &alfa, int &w, int &h, int *fuenteW = nullptr, int *fuenteH = nullptr);
@@ -301,6 +308,13 @@ private:
   ProfundidadJuego *juego_ = nullptr;   /* created on first use and deleted in ~DepthNet (depth.cpp) */
   std::atomic<bool> permitirJuego_{false}, usandoJuego_{false};
   std::atomic<int> usarJuego_{-1};   /* -1 = what the environment says at start-up; 0/1, the order `profundidad_dlss` */
+  std::atomic<bool> oem_{false}, oemMap_{false}, gameFlat_{false};   /* (v1.48) */
+  std::atomic<float> oemBehind_{0.96f};
+  bool oemCut_ = false;
+  /* (v1.48) the game's nearness the last time the image changed, what it was made with, and when that was */
+  std::vector<float> heldGame_;
+  int heldSource_ = -1;
+  double imageChangedAt_ = 0.0;
   bool quiereJuego() const;          /* the switch, and that it is not the performance mode */
   std::atomic<float> fpsJuego_{0.0f}, fpsCapa_{0.0f}, hudFrac_{-1.0f};
   mutable std::mutex infoMx_;

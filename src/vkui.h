@@ -302,8 +302,16 @@ public:
     bool rendimiento = false;
     /* (v1.45) over a game with the layer, where its depth comes from: 1 = DLSS, 2 = Neural (the network), 3 = native (its
        buffer), and a click on the capsule goes to the next; 0 = there is no such choice and the capsule is Neural |
-       Rendimiento. `dlssLive` = DLSS's depth is really arriving now: the accent goes green */
+       Rendimiento. `dlssLive` = DLSS's depth is really arriving now: the accent goes green. (v1.48) 4 = the OEM mode (oem.h):
+       the accent goes purple and Depth is its own bar, 0 to 20 */
     int depthSource = 0;
+    /* (v1.48) the OEM mode's notice, in the middle of the screen (Rodolfo: «before each SAMSUNG pill turn on give the user a
+       message to acknowledge that SAMSUNG mode can trigger anticheat, if agreed load it, if declined rollback to the mode that
+       was active and close the message»): HitOemYes and HitOemNo. `oemPill` = its purple pill, to the right of the capsule
+       (Rodolfo: «que la pildora morada sea a la derecha de Performance mejor»); `oemBase` = the mode it goes back to, for the
+       capsule while it is on (1 to 3, as above; 5 = the performance mode) */
+    bool oemAsk = false, oemPill = false;
+    int oemBase = 0;
     bool dlssLive = false;
     int preajuste = -1;
     bool menuRendimiento = false;
@@ -480,6 +488,10 @@ public:
     HitPanelModoRed,      /* el interruptor AI | Rendimiento: `sub` 0 = AI (con la red), 1 = Rendimiento (sin red) */
     HitModoRed,           /* (v1.12) el mismo interruptor, en la pastilla del video: pasa al otro extremo en marcha */
     HitPeli,              /* (v1.18) el boton «Movie Mode» de la pastilla */
+    HitOemPill,           /* (v1.48) the OEM mode's pill, and its notice: yes, no, and the rest of its box */
+    HitOemYes,
+    HitOemNo,
+    HitOemBox,
     HitPanelPestana,   /* `sub` = cual */
     HitPanelTitulo,    /* la cabecera: arrastrandola se mueve el panel (v0.86) */
     HitPanelItem,      /* `item` = que fila; `sub` = que opcion (o 1 = el aspa de quitar); `frac` = deslizador */
@@ -537,7 +549,8 @@ public:
   void nudgePopout(int delta);
   /* the mouse arrives in the window's real pixels and is taken to the virtual space */
   void setMouse(float x, float y) { mx_ = x / sc_, my_ = y / sc_; }
-  bool interactive() const { return st_.overlayOn || st_.ask; }
+  bool interactive() const { return st_.overlayOn || st_.ask || st_.oemAsk; }
+  bool oemAskBounds(float *x, float *y, float *w, float *h) const;   /* (v1.48) for the input region */
 
   /* Useful area of the window: what is under the pill keeps drawing video. */
   bool overlayVisible() const { return st_.overlayOn; }
@@ -819,7 +832,10 @@ private:
   void dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
                        const float dim[4], float y0 = 0.0f);
   void drawFpsHint(bool edge);   /* (v1.39; v1.45: «DLSS» while its depth is the one in use) */
-  void drawCenterHint(int vw, int vh);   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */
+  void drawCenterHint(int vw, int vh);
+  void drawOemAsk(int vw, int vh);   /* (v1.48) */
+  Rect btnOem_{-10.0f, -10.0f, 0.0f, 0.0f}, oemBox_{-10.0f, -10.0f, 0.0f, 0.0f}, oemYes_{-10.0f, -10.0f, 0.0f, 0.0f},
+      oemNo_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */
   void drawFpsPreview(const Rect &menu);   /* (v1.38) */
   void pillAccent(float out[3]) const;     /* (v1.40) */
   std::vector<Rect> panelIdiomaOpc_;   /* the language list's rows, if it is open */

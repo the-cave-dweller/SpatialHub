@@ -45,6 +45,9 @@ public:
   bool framesFlowing() const;   /* at least one frame arrived */
   uint64_t frameCount() const;  /* how many frames have arrived */
   bool dmabufOnly() const;      /* the stream comes as dmabuf (we do not know how to use it yet) */
+  /* (v1.48) pauses and resumes our side of the stream: the compositor starts sending again, with a frame of now, over the same
+     buffers (under a millisecond; asking for the stream again takes half a second). False if there is no stream */
+  bool nudge();
   /* (v1.18) Ask for the frames in normal memory and not in DMA-BUF (before `start`): the compositor is offered the format
      without a modifier, which is how PipeWire says "no DMA-BUF". For a card that cannot import what the compositor
      delivers: MEASURED on 28 Nov, NVIDIA announces no modifier in Vulkan («B8G8R8A8_UNORM: sin modificadores DRM») and the

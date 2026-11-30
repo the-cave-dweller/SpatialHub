@@ -25,7 +25,15 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.47
+## New in 1.48
+
+- **OEM mode**: over a game, the rules of Samsung's program. Its purple pill, to the right of Neural | Performance, first warns that
+  it can trigger an anticheat. Settings → 3D takes it away.
+- **Each game remembers its depth mode**, in the order Native, DLSS, Neural and Performance; native by default.
+- **The image no longer stays frozen** for seconds with outlines moving over it.
+- **Frame generation**: the flow and the performance mode are picked by hand again.
+
+### New in 1.47
 
 - **Game edges in motion**: the depth follows the game's pace, with the colours of the image of now, and softens when it runs.
 

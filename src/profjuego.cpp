@@ -48,7 +48,7 @@ const char *nombreFormato(uint32_t f) {
 namespace {
 std::atomic<unsigned> g_topeCapa{0};
 }  // namespace
-std::atomic<int> g_depthSource{1};
+std::atomic<int> g_depthSource{2};   /* (v1.48) the native one by default: Rodolfo, «que sea en orden nativa, dlss y neural» */
 GameDepth gameDepthMode() {
   static const GameDepth kMode = [] {
     const char *e = std::getenv("ODYSSEYVK_GAME_DEPTH");
@@ -56,7 +56,7 @@ GameDepth gameDepthMode() {
   }();
   return kMode;
 }
-void ponerFuenteJuego(int source) { g_depthSource.store(source < 0 || source > 2 ? 1 : source); }
+void ponerFuenteJuego(int source) { g_depthSource.store(source < 0 || source > 2 ? 2 : source); }
 int fuenteJuego() { return g_depthSource.load(); }
 uint64_t gameDepthSeq() {
   const int fd = shm_open(nombreShm().c_str(), O_RDONLY, 0);
@@ -411,14 +411,24 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   if (flat_) {
     std::fill(cercania.begin(), cercania.end(), 0.0f);
     desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", sin escena";
+    engineCut_ = engine_;   /* (v1.48) when the menu closes, the screen's plane is the scene's at once */
     return true;
   }
   if (muestra.size() < 64) return false;
-  const size_t k1 = muestra.size() / 100, k99 = muestra.size() - 1 - muestra.size() / 100;
-  std::nth_element(muestra.begin(), muestra.begin() + (long)k1, muestra.end());
-  const float lo = muestra[k1];
-  std::nth_element(muestra.begin(), muestra.begin() + (long)k99, muestra.end());
-  const float hi = std::max(muestra[k99], lo + 1e-9f);
+  const auto nearnessAt = [&muestra](size_t k) {
+    std::nth_element(muestra.begin(), muestra.begin() + (long)k, muestra.end());
+    return muestra[k];
+  };
+  float lo, hi;
+  if (engine_) {   /* (v1.48) the OEM mode: the engine's scale, that of what is left on the screen (oem.h) */
+    const float median = nearnessAt(muestra.size() / 2), near = nearnessAt((size_t)((float)(muestra.size() - 1) * engineBehind_));
+    conv_.follow(oem::wantedConvergence(near, median), engineAt_ > 0.0 ? t - engineAt_ : 0.0, engineCut_);
+    engineAt_ = t, engineCut_ = false;
+    lo = 0.0f, hi = std::max(oem::kSpan * conv_.dc, 1e-9f);
+  } else {
+    lo = nearnessAt(muestra.size() / 100);
+    hi = std::max(nearnessAt(muestra.size() - 1 - muestra.size() / 100), lo + 1e-9f);
+  }
   const float inv = 1.0f / (hi - lo);
   for (size_t k = 0; k < m; k++) {
     const float v = invertida ? cercania[k] : 1.0f - cercania[k];

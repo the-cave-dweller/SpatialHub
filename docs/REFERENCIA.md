@@ -26,7 +26,15 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.47
+## Lo nuevo de la 1.48
+
+- **Modo OEM**: sobre un juego, las reglas del programa de Samsung. Su píldora morada, a la derecha de Neural | Rendimiento, avisa
+  antes de que puede disparar un antitrampas. Se quita en Ajustes → 3D.
+- **Cada juego recuerda su modo de profundidad**, en el orden Nativa, DLSS, Neural y Rendimiento; la nativa por defecto.
+- **La imagen ya no se queda congelada** varios segundos con los contornos moviéndose encima.
+- **Generación de cuadros**: el flujo y el modo rendimiento se eligen a mano otra vez.
+
+### Lo nuevo de la 1.47
 
 - **Bordes de los juegos en movimiento**: la profundidad va al ritmo del juego, con los colores de la imagen de ahora, y se suaviza al correr.
 

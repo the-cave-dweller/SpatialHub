@@ -1,5 +1,7 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
 #include "vkui.h"
+#include "depth_memory.h"
+#include "oem.h"
 #include "marca.h"
 
 #include <thread>
@@ -1055,7 +1057,9 @@ float Hud::textoCabe(const std::string &s, float x, float y, float size, float m
 
 void Hud::toggle3D() { st_.weaveOn = !st_.weaveOn; }
 void Hud::toggleOverlay() { st_.overlayOn = !st_.overlayOn; }
-void Hud::nudgeDepth(int d) { st_.depth = std::max(0, std::min(100, st_.depth + d)); }
+void Hud::nudgeDepth(int d) {   /* (v1.48) in the OEM mode, its bar: 5 points at a time too, up to 20 */
+  st_.depth = std::max(0, std::min(st_.depthSource == depthmem::kOem ? oem::kDepthBarMax : 100, st_.depth + d));
+}
 void Hud::nudgePopout(int d) { st_.popout = std::max(-50, std::min(50, st_.popout + d)); }
 
 /* (v1.13) the game's FPS box, with its right edge at `xDer`. (v1.17) With the pill hidden too, in the top right corner and
@@ -1202,6 +1206,48 @@ void Hud::drawCenterHint(int vw, int vh) {
   const float x = 0.5f * ((float)vw - w), y = 0.5f * ((float)vh - h);
   mask9({x, y, w, h}, 0, 10.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.88f * a);
   text(hint, x + 20.0f, y + 0.5f * (h - size) - 1.0f, size, 0.95f, 0.96f, 0.98f, a);
+  fuente_ = font;
+}
+
+static const float kOemPurple[3] = {0xA8 / 255.0f, 0x5C / 255.0f, 0xF6 / 255.0f};   /* (v1.48) the OEM mode's */
+
+/* (v1.48) the OEM mode's notice: a title, what it can do and the two buttons. Where the mouse is still the game's, the shortcut
+   that takes it */
+void Hud::drawOemAsk(int vw, int vh) {
+  if (!st_.oemAsk) return;
+  const int font = fuente_;
+  fuente_ = hayBarlow_ ? 1 : 0;
+  const float pad = 26.0f, w = std::min(580.0f, (float)vw - 48.0f), size = 15.0f, pitch = 22.0f;
+  std::vector<std::string> lines = renglones(
+      idioma::tr("El modo SAMSUNG trabaja desde dentro del juego y puede disparar su antitrampas: expulsarte de la partida o bloquear la cuenta."), size, w - 2.0f * pad);
+  for (const std::string &l : renglones(idioma::tr("Úsalo solo en juegos sin antitrampas o sin conexión."), size, w - 2.0f * pad)) lines.push_back(l);
+  const std::string hint = !st_.overlayOn && !st_.mouseKey.empty() ? idioma::trf("{}: reclamar el foco del cursor", {st_.mouseKey}) : std::string();
+  const float h = 74.0f + pitch * (float)lines.size() + 60.0f + (hint.empty() ? 0.0f : 26.0f);
+  const float x = 0.5f * ((float)vw - w), y = 0.5f * ((float)vh - h);
+  oemBox_ = {x, y, w, h};
+  mask9(oemBox_, 0, 10.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.97f);
+  mask9({x, y, 5.0f, h}, 0, 2.0f, kOemPurple[0], kOemPurple[1], kOemPurple[2], 1.0f);
+  fuente_ = hayBarlow_ ? 2 : 0;
+  text(idioma::tr("Modo SAMSUNG (OEM)"), x + pad, y + 24.0f, 20.0f, kOemPurple[0], kOemPurple[1], kOemPurple[2], 1.0f);
+  fuente_ = hayBarlow_ ? 1 : 0;
+  float ly = y + 62.0f;
+  for (const std::string &l : lines) {
+    text(l, x + pad, ly, size, 0.95f, 0.96f, 0.98f, 1.0f);
+    ly += pitch;
+  }
+  if (!hint.empty()) {
+    text(hint, x + pad, ly + 2.0f, 13.0f, 0.68f, 0.70f, 0.74f, 1.0f);
+    ly += 26.0f;
+  }
+  const char *yes = idioma::tr("Sí, activarlo"), *no = idioma::tr("No, volver");
+  const float by = y + h - 52.0f, wy = textWidth(yes, 14.0f) + 36.0f, wn = textWidth(no, 14.0f) + 36.0f;
+  oemYes_ = {x + pad, by, wy, 32.0f};
+  oemNo_ = {x + pad + wy + 12.0f, by, wn, 32.0f};
+  const bool hy = oemYes_.inside(mx_, my_), hn = oemNo_.inside(mx_, my_);
+  mask9(oemYes_, 0, 4.0f, kOemPurple[0], kOemPurple[1], kOemPurple[2], hy ? 1.0f : 0.88f);
+  text(yes, oemYes_.x + 0.5f * wy, by + 7.5f, 14.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
+  mask9(oemNo_, 0, 4.0f, 1.0f, 1.0f, 1.0f, hn ? 0.20f : 0.11f);
+  text(no, oemNo_.x + 0.5f * wn, by + 7.5f, 14.0f, 0.95f, 0.96f, 0.98f, hn ? 1.0f : 0.88f, true);
   fuente_ = font;
 }
 
@@ -1416,12 +1462,14 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   flechaDelCuadroFps(orilla, ink);
 }
 
-/* the accent of the viewer's pill and FPS box: the network's blue, the performance mode's amber, DLSS's green or ShaderHub's
-   red */
+/* the accent of the viewer's pill and FPS box: the network's blue, the performance mode's amber, DLSS's green, the OEM mode's
+   purple or ShaderHub's red */
 void Hud::pillAccent(float out[3]) const {
   const bool amber = st_.rendimiento || (st_.panel && st_.sinRedPanel);
   out[0] = amber ? 0xDE / 255.0f : 0.40f, out[1] = amber ? 0xAA / 255.0f : 0.72f, out[2] = amber ? 0x7C / 255.0f : 1.0f;
   if (st_.dlssLive && !amber) out[0] = 0x76 / 255.0f, out[1] = 0xB9 / 255.0f, out[2] = 0.0f;   /* (v1.45) DLSS, in green */
+  if (st_.depthSource == depthmem::kOem)
+    for (int k = 0; k < 3; k++) out[k] = kOemPurple[k];   /* (v1.48) the OEM mode, in purple */
   if (st_.pastilla2D || (st_.panel && st_.sin3D))
     for (int k = 0; k < 3; k++) out[k] = marca::rojo()[k];   /* (v1.18) ShaderHub, in red */
 }
@@ -1579,9 +1627,8 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
   };
   /* (v1.18) without a card row: MAKO does not generate on one other than the game's («Cross-GPU Frame Generation is
      unsupported», its documents). The model's only comes out if there is something to choose: with Lossless Scaling in
-     Steam (Rodolfo: «que no se muestre lsfg salvo que este instalado»); without it, the model is MAKO FG. And without the
-     flow and performance mode rows: the multiplier is chosen and the viewer tries those two by itself (fgauto.h); what was
-     left goes in a line below */
+     Steam (Rodolfo: «que no se muestre lsfg salvo que este instalado»); without it, the model is MAKO FG. The flow and
+     performance mode rows went (the viewer tried those two by itself, fgauto.h) and came back in 1.48 */
   std::vector<Fila> filas;
   if (deVideo) {
     filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
@@ -1596,6 +1643,16 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
     filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0});
     if (g.lsfg) filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo});
     filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.multiplicador - 2});
+    /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
+       framegen tarda mucho, trae de vuelta las opciones manuales») */
+    {
+      static const int kFlow[4] = {50, 75, 85, 100};   /* aplicarFg's */
+      int flow = 0;
+      for (int k = 1; k < 4; k++)
+        if (std::abs(g.flujo - kFlow[k]) < std::abs(g.flujo - kFlow[flow])) flow = k;
+      filas.push_back({3, idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flow});
+      filas.push_back({4, idioma::tr("Modo rendimiento"), {idioma::tr("No"), idioma::tr("Sí")}, g.rendimiento ? 1 : 0});
+    }
     /* (v1.27) MAKO's pacing, always adaptive (Rodolfo, with x4 in Stray and in Raji: «estoy teniendo tirones de raton /
        cursor en el juego, afecta a la camara», «recuerdo que framegen solia servir»). MEASURED with vkcube inside gamescope
        and the counter: fixed x4, 19 real + 56 generated at 75 Hz and 41 + 124 at 165 Hz (the game, held back to refresh /
@@ -1635,9 +1692,9 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
                         {std::to_string(g.multiplicador), std::to_string((int)std::lround(g.hzPantalla / (float)g.multiplicador)),
                          std::to_string((int)std::lround(g.hzPantalla)), std::to_string(g.multiplicador)});
     else if (g.puesta && g.adaptativa)
-      pie = idioma::trf("Adaptativo: el juego da los cuadros que puede y MAKO genera los que faltan hasta el refresco de la pantalla, como mucho x{}. El flujo y el modo rendimiento los prueba el visor solo.",
+      pie = idioma::trf("Adaptativo: el juego da los cuadros que puede y MAKO genera los que faltan hasta el refresco de la pantalla, como mucho x{}.",
                         {std::to_string(g.multiplicador)});
-    else pie = idioma::tr("Elige el multiplicador: el flujo y el modo rendimiento los prueba el visor solo, buscando la mayor calidad que no cueste cuadros, y quedan en el perfil de MAKO de este juego. Un clic en el multiplicador ya elegido los vuelve a probar.");
+    else pie = idioma::tr("Elige el multiplicador, el flujo (más flujo, más calidad y más coste) y el modo rendimiento: quedan en el perfil de MAKO de este juego.");
     if (botonInstalar && !g.instalando)
       pie += std::string(" ") + idioma::tr("MAKO FG V1.24 es de uso no comercial (licencia CC BY-NC 4.0).");
   }
@@ -1874,7 +1931,8 @@ void Hud::begin(int w, int h, float altoLogico) {
         : relacion > 0.25f ? std::max(1.0f, std::min(2.0f, relacion))
                            : std::max(1.0f, std::min(2.0f, (float)h / 1080.0f));
   const int vw = (int)std::lround((float)w / sc_), vh = (int)std::lround((float)h / sc_);
-  if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && st_.hazDepura.filas.empty()) return;
+  btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
+  if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty()) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
 
   /* v0.79: the accent is the purple of the card's landscape (before, green) and the pill's background is the card's almost
@@ -1938,7 +1996,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     const bool hubNormal = !leg && !st_.rendimiento;
     const bool conAuto = st_.focoVisible;
     const bool autoPuesto = st_.focoAuto && conAuto;
-    const std::string nombreFoco = idioma::tr(autoPuesto ? "Auto" : "Manual");
+    const std::string nombreFoco = idioma::tr(st_.depthSource == depthmem::kOem ? "Relieve" : autoPuesto ? "Auto" : "Manual");   /* (v1.48) the OEM mode's two bars */
     const bool hayModo = st_.modoVisible && !leg && !st_.rendimiento && !hubNormal;
     /* the performance mode: a button with the bolt, the set preset and its menu's arrow */
     const char *nombrePre[3] = {idioma::tr("Suave"), idioma::tr("Medio"), idioma::tr("Intenso")};
@@ -1959,11 +2017,15 @@ void Hud::begin(int w, int h, float altoLogico) {
     const float anchoEnc = 32.0f;
     const char *nNeural = idioma::tr("Neural"), *nRendModo = idioma::tr("Rendimiento");
     /* (v1.45) over a game with the layer, the capsule says where the depth comes from */
-    const char *nFuente = st_.depthSource == 1 ? "DLSS" : st_.depthSource == 3 ? idioma::tr("Nativa") : nNeural;
+    const bool oemMode = st_.depthSource == depthmem::kOem;   /* (v1.48) on: the capsule says what it goes back to */
+    const int shownSource = oemMode ? st_.oemBase : st_.depthSource;
+    const char *nFuente = shownSource == 1 ? "DLSS" : shownSource == 3 ? idioma::tr("Nativa") : shownSource == 5 ? nRendModo : nNeural;
     const float wModo = std::max({28.0f, textWidth(nNeural, 13.0f), textWidth(nRendModo, 13.0f),
                                   st_.depthSource > 0 ? std::max(textWidth(idioma::tr("Nativa"), 13.0f), textWidth("DLSS", 13.0f)) : 0.0f});
     const float anchoModo = hubConv ? 4.0f + 26.0f + 10.0f + wModo + 14.0f : 0.0f;
-    const float anchoSw = anchoEnc + (hubConv ? 12.0f + anchoModo : 0.0f);
+    const bool conOem = hubConv && st_.oemPill;
+    const float anchoOem = conOem ? textWidth("OEM", 13.0f) + 30.0f : 0.0f;
+    const float anchoSw = anchoEnc + (hubConv ? 12.0f + anchoModo : 0.0f) + (conOem ? 8.0f + anchoOem : 0.0f);
     /* in the performance mode and in the normal hub there are no sliders in the pill: the button goes next to the switch */
     float pw = (st_.rendimiento || hubNormal) ? aire + anchoSw + aire
                                               : aire + anchoSw + 26.0f + anchoDes + 24.0f + anchoDes + aire;
@@ -2035,8 +2097,9 @@ void Hud::begin(int w, int h, float altoLogico) {
     pillModo_ = {-10.0f, -10.0f, 0.0f, 0.0f};
     if (hubConv) {
       pillModo_ = {sw3D_.x + sw3D_.w + 12.0f, y0 + 17.0f + dy, anchoModo, 32.0f};
-      const bool rend = st_.rendimiento, hovM = pillModo_.inside(mx_, my_);
-      const float c[3] = {accent[0], accent[1], accent[2]};   /* (v1.16) the soft palette's purple or amber */
+      const bool rend = st_.rendimiento || (oemMode && st_.oemBase == 5), hovM = pillModo_.inside(mx_, my_);
+      /* (v1.16) the soft palette's purple or amber. (v1.48) With the OEM mode on it is off: grey */
+      const float c[3] = {oemMode ? 0.46f : accent[0], oemMode ? 0.48f : accent[1], oemMode ? 0.52f : accent[2]};
       const float t = 1.0f + 0.08f * realce(clv(62), hovM);
       mask9(pillModo_, 0, 4.0f, std::min(1.0f, c[0] * t), std::min(1.0f, c[1] * t), std::min(1.0f, c[2] * t), 0.95f);
       /* (v1.18) the knob slides from one end to the other */
@@ -2048,6 +2111,14 @@ void Hud::begin(int w, int h, float altoLogico) {
       const float huecoM = wModo - textWidth(nombreModo, 13.0f);
       const float xtM = (rend ? pillModo_.x + 14.0f : pillModo_.x + 4.0f + 26.0f + 10.0f) + 0.5f * huecoM;
       text(nombreModo, xtM, pillModo_.y + 8.0f, 13.0f, 0.08f, 0.09f, 0.11f, 1.0f);
+    }
+    /* (v1.48) the OEM mode's pill, to the right of it: purple when on, and dark with purple letters when off */
+    if (conOem) {
+      btnOem_ = {pillModo_.x + pillModo_.w + 8.0f, pillModo_.y, anchoOem, 32.0f};
+      const bool hovO = btnOem_.inside(mx_, my_);
+      const float on = anima(clv(90), oemMode || st_.oemAsk ? 1.0f : 0.0f, 0.070f), ro = realce(clv(91), hovO);
+      mask9(btnOem_, 0, 4.0f, kOemPurple[0], kOemPurple[1], kOemPurple[2], mezcla(0.24f + 0.16f * ro, 0.95f, on));
+      text("OEM", btnOem_.x + 0.5f * anchoOem, btnOem_.y + 8.0f, 13.0f, mezcla(0.82f, 0.06f, on), mezcla(0.68f, 0.03f, on), mezcla(1.0f, 0.10f, on), 1.0f, true);
     }
 
     auto slider = [&](Rect *track, Rect *knob, const char *label, float frac, const std::string &value) {
@@ -2202,7 +2273,7 @@ void Hud::begin(int w, int h, float altoLogico) {
        it and not on top (Rodolfo, with a photo of the two overlapping: «correct this overlap») */
     const float bajoAviso = !info_.empty() && st_.overlayOn ? 30.0f : 0.0f;
     if (compacta && pillPanel_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento &&
-        !(pillModo_.w > 0.0f && pillModo_.inside(mx_, my_))) {
+        !(pillModo_.w > 0.0f && pillModo_.inside(mx_, my_)) && !btnOem_.inside(mx_, my_)) {
       const std::vector<std::string> lineas = {teclas};
       const float wT = textWidth(teclas, 12.5f) + 24.0f;
       cajaAyuda(lineas, std::max(8.0f, x0 + pw - 8.0f - wT), y0 + ph + 8.0f + bajoAviso, 12.5f);
@@ -2210,14 +2281,18 @@ void Hud::begin(int w, int h, float altoLogico) {
     /* (v1.12) the help of the pill's Neural | Rendimiento switch, like the panel's */
     if (pillModo_.w > 0.0f && pillModo_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento) {
       std::vector<std::string> lineas;
-      if (st_.rendimiento || st_.depthSource != 1) lineas = renglones(
+      if (st_.rendimiento || (st_.depthSource != 1 && !oemMode)) lineas = renglones(
           idioma::tr(st_.rendimiento ? "La profundidad sale de la propia imagen en el procesador (~9 ms por mapa), sin tocar la tarjeta: más basta, pero más estable. La pastilla lleva un rayo con su menú (los preajustes y los ajustes finos), y la frecuencia variable queda como en el escritorio."
                                      : "La red Depth Anything: la forma de verdad de cada objeto. Ocupa la tarjeta: ~1,1 GB y 14-18 ms por mapa."),
           12.5f, 420.0f);
       if (st_.depthSource == 3 && !st_.rendimiento) lineas.clear();   /* (v1.45) the network's help only for the network */
-      if (st_.depthSource > 0) lineas.push_back(idioma::tr("Clic derecho: cambia el modo de profundidad"));   /* (v1.45) Rodolfo */
+      if (oemMode) lineas = {idioma::tr("El modo OEM está puesto: un clic aquí vuelve a este modo.")};   /* (v1.48) */
+      if (st_.depthSource > 0 && !oemMode) lineas.push_back(idioma::tr("Clic derecho: cambia el modo de profundidad"));   /* (v1.45) Rodolfo */
       cajaAyuda(lineas, std::min(pillModo_.x, (float)vw - 24.0f - 440.0f), pillPanel_.y + pillPanel_.h + 8.0f + bajoAviso, 12.5f);
     }
+    if (conOem && btnOem_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento && !st_.oemAsk)   /* (v1.48) */
+      cajaAyuda(renglones(idioma::tr("Modo SAMSUNG: como su programa con los juegos. La geometría tal cual, casi todo detrás de la pantalla, y plano en los menús. Antes de ponerse pregunta: puede disparar un antitrampas."), 12.5f, 420.0f),
+                std::min(btnOem_.x, (float)vw - 24.0f - 440.0f), pillPanel_.y + pillPanel_.h + 8.0f + bajoAviso, 12.5f);
 
     /* ---- the bolt's menu (experimental branch) ---- It hangs below the pill, against its right edge: the three presets
        and the performance mode's four fine sliders, which take effect as they are moved. On hovering a preset or a row, the
@@ -2353,7 +2428,7 @@ void Hud::begin(int w, int h, float altoLogico) {
           solid(kx - kr, t.y + 2.0f - kr, 2.0f * kr, 2.0f * kr, 0.95f, 0.96f, 0.98f, 1.0f);
           y += filaAlto;
         };
-        fila(&depTrack_, idioma::tr("Profundidad"), (float)st_.depth / 100.0f, std::to_string(st_.depth));
+        fila(&depTrack_, idioma::tr("Profundidad"), (float)st_.depth / (oemMode ? (float)oem::kDepthBarMax : 100.0f), std::to_string(st_.depth));
         fila(&popTrack_, idioma::tr("Salida"), (float)(st_.popout + 50) / 100.0f, std::to_string(st_.popout));
       } else {
         for (size_t k = 0; k < nota.size(); k++)
@@ -2388,6 +2463,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
   }
   alfaGlobal_ = 1.0f;
+  drawOemAsk(vw, vh);   /* (v1.48) on top of the pill and its menus */
 
   accent[0] = 0.46f, accent[1] = 0.37f, accent[2] = 0.92f;   /* the card, in its purple */
   /* (v1.16) the cards, vkDaedalus-style like the panel (Rodolfo: «Yes, the cards too»): its soft palette, Barlow, corners
@@ -4434,6 +4510,12 @@ bool Hud::askBounds(float *x, float *y, float *w, float *h) const {
   return true;
 }
 
+bool Hud::oemAskBounds(float *x, float *y, float *w, float *h) const {
+  if (!st_.oemAsk || oemBox_.w <= 0.0f) return false;
+  *x = oemBox_.x * sc_, *y = oemBox_.y * sc_, *w = oemBox_.w * sc_, *h = oemBox_.h * sc_;
+  return true;
+}
+
 bool Hud::pillBounds(float *x, float *y, float *w, float *h) const {
   if (!st_.overlayOn || pillPanel_.w <= 0.0f) return false;
   /* with the bolt's menu open, the box that covers it all: the input region needs it */
@@ -4478,6 +4560,8 @@ bool Hud::huecoDeLaPastilla(float *x, float *y, float *w, float *h) const {
 Hud::Hit Hud::hit(float mxa, float mya) const {
   const float mx = mxa / sc_, my = mya / sc_;
   if (st_.panel) return hitDetalle(mxa, mya, nullptr, nullptr, nullptr);
+  if (st_.oemAsk && oemBox_.w > 0.0f && oemBox_.inside(mx, my))   /* (v1.48) on top of everything else */
+    return oemYes_.inside(mx, my) ? HitOemYes : oemNo_.inside(mx, my) ? HitOemNo : HitOemBox;
   if (st_.ask) {
     if (askClose_.inside(mx, my)) return HitAskClose;
     if (askActualizar_.inside(mx, my)) return HitAskActualizar;
@@ -4501,6 +4585,7 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
   if (!st_.overlayOn) return HitNone;
   if (sw3D_.inside(mx, my)) return Hit3D;   /* the power button */
   if (pillModo_.w > 0.0f && pillModo_.inside(mx, my)) return HitModoRed;   /* Neural | Rendimiento, live */
+  if (btnOem_.w > 0.0f && btnOem_.inside(mx, my)) return HitOemPill;   /* (v1.48) */
   if (btnPeli_.w > 0.0f && btnPeli_.inside(mx, my)) return HitPeli;   /* (v1.18) «Movie Mode» */
   float pad = 10.0f;
   /* the performance mode: the bolt's button and, open, its menu (the presets and four sliders) */
@@ -4554,7 +4639,8 @@ void Hud::dragTo(Hit which, float mxa) {
   const float mx = mxa / sc_;
   if (which == HitDepth) {
     float f = (mx - depTrack_.x) / std::max(1.0f, depTrack_.w);
-    st_.depth = std::max(0, std::min(100, (int)std::lround(f * 100.0f)));
+    const int most = st_.depthSource == depthmem::kOem ? oem::kDepthBarMax : 100;   /* (v1.48) */
+    st_.depth = std::max(0, std::min(most, (int)std::lround(f * (float)most)));
   } else if (which == HitPopout) {
     float f = (mx - popTrack_.x) / std::max(1.0f, popTrack_.w);
     /* the slider goes from -50 to +50 (it is painted at (salida + 50) / 100): before, f * 100 was taken and half of the

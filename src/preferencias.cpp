@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include "bususuario.h"
+#include "depth_memory.h"
 
 extern char **environ;
 
@@ -52,6 +53,10 @@ extern char **environ;
 #endif
 
 namespace prefs {
+
+/* (v1.48) the game whose depth mode the settings show and change: the one the panel was opened over or, under gamescope, the one
+   writing its depth. Empty = none (what new games get) */
+static std::string depthGameKey();
 static bool pantallaElegida43();   /* (v1.37) the monitor the hub is on is 4:3 (or squarer); further down */
 namespace {
 
@@ -482,8 +487,16 @@ Valores leer() {
     v.expSinRed = (antes == "si" || antes == "suelo" || antes == "imagen") ? "si" : "no";
   }
   v.vrrEn3d = si(de("vrr_en_3d"), false);
-  v.depthSource = de("fuente_profundidad") == "neural" ? 1 : de("fuente_profundidad") == "nativa" ? 2 : 0;   /* (v1.45) it commands: see main.cpp */
-  v.profDlss = v.depthSource != 1;
+  /* (v1.48) the mode of the game that is open, or the one new ones get (`*`): see depth_memory.h */
+  {
+    const std::string mode = [] {
+      const std::string own = depthmem::modeOf(depthGameKey());
+      return own.empty() ? depthmem::modeOf("*") : own;
+    }();
+    v.depthSource = mode == "dlss" ? 1 : mode == "neural" ? 2 : mode == "oem" ? 3 : 0;
+  }
+  v.profDlss = v.depthSource != 2;
+  v.oemPill = si(de("pildora_oem"), true);
   v.hudPlano = si(de("hud_plano"), true);
   v.fpsJuego = si(de("fps_juego"), true);
   v.capaTope = std::max(0, std::min(240, std::atoi(de("capa_fps_tope").c_str())));
@@ -3868,6 +3881,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
 }
 
 void juegoDelPanel(const std::string &appid) { g_juegoDelPanel = appid; }
+static std::string depthGameKey() { return !g_juegoDelPanel.empty() ? g_juegoDelPanel : depthmem::keyOf(depthmem::layerPid()); }
 void sobreVideo(bool si) { g_sobreVideo = si; }
 
 /* (v1.18) The screens, to the panel (see pantallas.h). The chosen one is the 3D one if there is one (it goes first) until
@@ -4143,7 +4157,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     }
     st.teselas = {
         {"profundidad_dlss", idioma::tr("Modo de profundidad"),   /* (v1.46) a click goes to the next of the three, like the pill */
-         v.depthSource == 0 ? std::string("DLSS") : std::string(idioma::tr(v.depthSource == 1 ? "Neural" : "Nativa")), true, 1},
+         v.depthSource == 1 ? std::string("DLSS") : v.depthSource == 3 ? std::string("OEM") : std::string(idioma::tr(v.depthSource == 2 ? "Neural" : "Nativa")),
+         true, 1},
         {"hud_plano", idioma::tr("HUD del juego"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
         {"rastreo", idioma::tr("Seguir la cabeza"), onOff(v.rastreo), v.rastreo, 3},
         {"fps_juego", idioma::tr("FPS monitor"), onOff(v.fpsJuego), v.fpsJuego, 4},
@@ -4203,7 +4218,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       pon(sd, "");
       Hud::ItemPanel pd;
       pd.tipo = Hud::ItemPanel::Opciones, pd.rotulo = idioma::tr("Modo de profundidad");
-      pd.opciones = {"DLSS", idioma::tr("Neural"), idioma::tr("Nativa")};
+      pd.opciones = {idioma::tr("Nativa"), "DLSS", idioma::tr("Neural")};
       pd.elegido = v.depthSource;
       pd.ayuda = idioma::tr("Con ODYSSEYVK=1 en las opciones de lanzamiento del juego, el 3D toma la profundidad exacta del propio juego (su búfer de profundidad) en vez de calcularla con la red. No hace falta DLSS ni una tarjeta NVIDIA. Se aplica al momento.");
       if (con3D) pon(pd, "fuente_profundidad");
@@ -4382,6 +4397,15 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     d.elegido = v.suavizar == 1 ? 0 : (v.suavizar == 2 ? 1 : 2);
     d.ayuda = idioma::tr("Al ponerse a pantalla completa, el visor mira qué vídeo es (normal, lado a lado o arriba y abajo) y sigue mirando por si empieza normal y luego es dividido; en la pastilla se puede cambiar a mano, y entonces deja de mirar.");
     pon(d, "dividido_suavizado");
+
+    /* (v1.48) Rodolfo: «y que se pueda activar y quitar la pildora morada desde el menu 3d, osea, la pildora por completo» */
+    s.rotulo = idioma::tr("EN LOS JUEGOS");
+    pon(s, "");
+    Hud::ItemPanel op;
+    op.tipo = Hud::ItemPanel::Interruptor, op.rotulo = idioma::tr("Píldora OEM (modo SAMSUNG)");
+    op.ayuda = idioma::tr("La píldora morada junto a Neural | Rendimiento, sobre un juego con ODYSSEYVK=1: pone el modo OEM, que hace lo que el programa de Samsung con los juegos. Cada vez pregunta antes, porque puede disparar un antitrampas.");
+    op.valor = v.oemPill;
+    pon(op, "pildora_oem");
 
     s.rotulo = idioma::tr("PANTALLA");
     pon(s, "");
@@ -4736,14 +4760,19 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   /* (v1.13) the games with DLSS */
-  /* (v1.46) DLSS, Neural and Native, as in the pill (Rodolfo: «remember to set the 3 depth options there»): the tile goes to the
-     next one, the row picks it */
+  /* (v1.46) the three modes, as in the pill (Rodolfo: «remember to set the 3 depth options there»): the tile goes to the next
+     one, the row picks it. (v1.48) In the order native, DLSS, neural; from the OEM mode, to native */
   if (id == "profundidad_dlss" || id == "fuente_profundidad") {
-    static const char *kVal[] = {"dlss", "neural", "nativa"};
-    const int next = id == "fuente_profundidad" ? sub : (v.depthSource + 1) % 3;
-    if (next < 0 || next > 2 || !fija("fuente_profundidad", kVal[next])) return false;
-    if (!fija("profundidad_dlss", next == 1 ? "no" : "si")) return false;   /* older versions read this one */
+    static const char *kVal[] = {"nativa", "dlss", "neural"};
+    const int next = id == "fuente_profundidad" ? sub : v.depthSource >= 2 ? 0 : v.depthSource + 1;
+    const std::string key = depthGameKey();
+    if (next < 0 || next > 2 || !depthmem::store(key.empty() ? "*" : key, kVal[next])) return false;
     avisarVisor({}, {{"fuente_profundidad", kVal[next]}});   /* at once */
+    return true;
+  }
+  if (id == "pildora_oem") {   /* (v1.48) */
+    if (!fija(id, v.oemPill ? "no" : "si")) return false;
+    avisarVisor({}, {{id, v.oemPill ? "no" : "si"}});   /* at once */
     return true;
   }
   if (id == "hud_plano") {
