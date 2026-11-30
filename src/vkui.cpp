@@ -1,4 +1,4 @@
-/* vkui.cpp — atlas (fuentes + máscaras), disposición de la interfaz y manejo del ratón. */
+/* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
 #include "vkui.h"
 #include "marca.h"
 
@@ -20,7 +20,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #endif
-/* (v1.16) Barlow, dentro del programa (cmake/embed.cmake, desde assets/fuentes) */
+/* (v1.16) Barlow, inside the program (cmake/embed.cmake, from assets/fuentes) */
 #include "kBarlowNormal.h"
 #include "kBarlowSemi.h"
 
@@ -30,9 +30,9 @@ const char *kFontPaths[] = {
     "/usr/share/fonts/TTF/LiberationSans-Regular.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 };
-constexpr int kFontPx = 26;   /* tamaño horneado del atlas; luego se escala el cuadro */
-/* el tipo de los idiomas chino y japones (v1.07): DejaVu no trae esas letras. Es una coleccion
-   (.ttc) con una cara por idioma; se escoge la que diga JP o SC en su nombre. */
+constexpr int kFontPx = 26;   /* baked size of the atlas; the square is scaled afterwards */
+/* the typeface of the Chinese and Japanese languages (v1.07): DejaVu does not bring those letters. It is a collection
+   (.ttc) with one face per language; the one with JP or SC in its name is chosen. */
 const char *kCjkPaths[] = {
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -50,28 +50,27 @@ unsigned nextCp(const std::string &s, size_t &i) {
   if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
     unsigned v = ((unsigned)(c & 0x1F) << 6) | (unsigned)(s[i + 1] & 0x3F);
     i += 2;
-    return v;   /* si el atlas no lo tiene, abajo se dibuja como un espacio */
+    return v;   /* if the atlas does not have it, it is drawn below as a space */
   }
   if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
     unsigned v = ((unsigned)(c & 0x0F) << 12) | ((unsigned)(s[i + 1] & 0x3F) << 6) | (unsigned)(s[i + 2] & 0x3F);
     i += 3;
-    return v;   /* antes esto saltaba a "?" el euro, la raya y las comillas bonitas */
+    return v;   /* before, the euro, the dash and the pretty quotes jumped to "?" here */
   }
   i++;
   return '?';
 }
 
-/* cobertura de un cuadrado redondeado: 1 dentro, 0 fuera, banda de 1 píxel */
+/* coverage of a rounded square: 1 inside, 0 outside, 1-pixel band */
 uint8_t roundedCover(int px, int py, int size, float radius) {
   float c = (float)size * 0.5f;
   float inner = c - radius;
   float dx = std::fabs(px + 0.5f - c) - inner;
   float dy = std::fabs(py + 0.5f - c) - inner;
   float ox = std::max(dx, 0.0f), oy = std::max(dy, 0.0f);
-  /* distancia con signo del rectangulo redondeado: dentro es negativo. Faltaba restar el
-     radio, asi que la zona opaca quedaba encogida un radio por cada lado y la caja dibujada
-     salia mas pequena que la caja de verdad: la letra de las opciones se veia fuera de su
-     recuadro (y la pastilla y las tarjetas del visor tambien salian recortadas). */
+  /* signed distance of the rounded rectangle: inside is negative. Subtracting the radius was missing, so the opaque area
+     was shrunk by a radius on each side and the drawn box came out smaller than the real one: the options' letters were
+     seen outside their frame (and the viewer's pill and cards also came out trimmed). */
   float dist = std::hypot(ox, oy) + std::min(std::max(dx, dy), 0.0f) - radius;
   float a = 0.5f - dist;
   if (a <= 0.0f) return 0;
@@ -79,7 +78,7 @@ uint8_t roundedCover(int px, int py, int size, float radius) {
   return (uint8_t)(a * 255.0f);
 }
 
-/* de una distancia con signo (negativa dentro) a cobertura, con banda de 1 pixel */
+/* from a signed distance (negative inside) to coverage, with a 1-pixel band */
 uint8_t cubre(float dist) {
   float a = 0.5f - dist;
   if (a <= 0.0f) return 0;
@@ -87,8 +86,8 @@ uint8_t cubre(float dist) {
   return (uint8_t)(a * 255.0f);
 }
 
-/* (v1.16) un rotulo de seccion en MAYUSCULAS, en frase («TARJETAS GRÁFICAS» → «Tarjetas gráficas»), como los grupos de
-   vkDaedalus. Quedan como estan las siglas y lo que lleva cifras (DLSS, HUD, 3D...); Steam y gamescope, con su nombre */
+/* (v1.16) a section label in CAPITALS, in sentence case («TARJETAS GRÁFICAS» → «Tarjetas gráficas»), like vkDaedalus's
+   groups. Acronyms and what carries figures (DLSS, HUD, 3D...) stay as they are; Steam and gamescope, with their name */
 std::string enFrase(const std::string &t) {
   static const char *kSiglas[] = {"DLSS", "HUD", "FPS", "GPU", "VRR", "IA", "AI", "LUT", "SBS", "MAKO", "NVIDIA", "AMD", "CPU", "RAM"};
   static const std::pair<const char *, const char *> kNombres[] = {{"STEAM", "Steam"}, {"GAMESCOPE", "Gamescope"}, {"ODYSSEYVK", "OdysseyVK"}};
@@ -97,7 +96,7 @@ std::string enFrase(const std::string &t) {
   bool primera = true;
   char sep = 0;
   while (i < t.size()) {
-    size_t j = t.find_first_of(" -", i);   /* el guion tambien separa: «3D-ПРОСМОТРЩИК» */
+    size_t j = t.find_first_of(" -", i);   /* the hyphen separates too: «3D-ПРОСМОТРЩИК» */
     if (j == std::string::npos) j = t.size();
     const char este = j < t.size() ? t[j] : 0;
     std::string p = t.substr(i, j - i);
@@ -117,12 +116,12 @@ std::string enFrase(const std::string &t) {
         if (c < 0x80) {
           q += deja ? (char)c : (char)std::tolower(c);
           k++;
-        } else if (c == 0xC3 && k + 1 < p.size()) {   /* latino-1: À..Þ → à..þ (menos ×) */
+        } else if (c == 0xC3 && k + 1 < p.size()) {   /* latin-1: À..Þ → à..þ (except ×) */
           const unsigned char d = (unsigned char)p[k + 1];
           q += (char)c;
           q += (char)(!deja && d >= 0x80 && d <= 0x9E && d != 0x97 ? d + 0x20 : d);
           k += 2;
-        } else if (c == 0xD0 && k + 1 < p.size() && !deja) {   /* cirilico: А..П → а..п, Р..Я → р..я, Ё → ё */
+        } else if (c == 0xD0 && k + 1 < p.size() && !deja) {   /* Cyrillic: А..П → а..п, Р..Я → р..я, Ё → ё */
           const unsigned char d = (unsigned char)p[k + 1];
           if (d >= 0x90 && d <= 0x9F) q += (char)0xD0, q += (char)(d + 0x20);
           else if (d >= 0xA0 && d <= 0xAF) q += (char)0xD1, q += (char)(d - 0x20);
@@ -156,10 +155,11 @@ float distSegmento(float px, float py, float ax, float ay, float bx, float by) {
 }  // namespace
 
 bool Hud::buildAtlas(std::string *err) {
-  /* con chino o japones entran ~300 letras mas de 26 px: el atlas crece al doble de alto */
+  /* with Chinese or Japanese ~300 more letters of 26 px go in: the atlas grows to double height */
   const int lengua = idioma::actual();
-  /* (v1.16) el doble de alto: entra Barlow en sus dos pesos (MEDIDO: el latino-1 de DejaVu y las mascaras
-     llenaban hasta 313 de 512; con ruso 340, con japones 582 de 1024) */
+  /* (v1.16) double height: Barlow goes in with its two weights (MEASURED: DejaVu's latin-1 and the masks filled up to 313
+     of 512; with Russian 340, with Japanese 582 of
+     1024) */
   aw_ = 1024;
   ah_ = idioma::esCjk(lengua) ? 1536 : 1024;
   extra_.clear();
@@ -190,7 +190,7 @@ bool Hud::buildAtlas(std::string *err) {
     for (int j = 0; j < h; j++)
       for (int i = 0; i < w; i++) atlas_[(size_t)(y + j) * (size_t)aw_ + (size_t)(x + i)] = src[(size_t)j * (size_t)w + (size_t)i];
   };
-  /* deja una mascara en el atlas y apunta su caja EN PIXELES del atlas (mask9 e icono los convierten) */
+  /* leaves a mask in the atlas and notes its box IN atlas PIXELS (mask9 and icono convert them) */
   auto subir = [&](int w, int h, const std::vector<uint8_t> &m, Rect *dst) -> bool {
     int x, y;
     if (!place(w, h, &x, &y)) return false;
@@ -199,19 +199,18 @@ bool Hud::buildAtlas(std::string *err) {
     return true;
   };
 
-  /* 1) píxel blanco: cualquier relleno liso sale de aquí */
+  /* 1) white pixel: any plain fill comes from here */
   {
-    /* 4x4 y no 2x2: el relleno liso se muestrea ENTRE los dos pixeles del centro. Con el bloque de
-       2x2 la muestra caia a caballo con el borde negro del atlas y cada relleno salia degradado
-       (75 % arriba a la izquierda, 100 % abajo a la derecha): se veia en las cabecitas de los
-       deslizadores y en el fondo de la pastilla. */
+    /* 4x4 and not 2x2: the plain fill is sampled BETWEEN the two centre pixels. With the 2x2 block the sample straddled the
+       atlas's black border and each fill came out graded (75 % top left, 100 % bottom right): it was seen in the sliders'
+       heads and in the pill's background. */
     const std::vector<uint8_t> w4(16, 255);
     if (!subir(4, 4, w4, &white_)) { if (err) *err = "atlas sin sitio para el píxel blanco"; return false; }
   }
 
-  /* 2) máscaras. La de píldora (radio = mitad del lado) hace el interruptor, la bola y cualquier
-     circulo; la de tarjeta trae un radio de 24 sobre 96 para que las esquinas de la tarjeta de la
-     orilla salgan limpias aunque se estiren al 200 % (con la de 8 sobre 48 de antes se emborronaban). */
+  /* 2) masks. The lozenge one (radius = half the side) makes the switch, the knob and any circle; the card one brings a
+     radius of 24 over 96 so that the corners of the card at the edge come out clean even when stretched to 200 % (with the
+     earlier 8 over 48 they blurred). */
   bool cupo = true;
   for (int which = 0; which < 2; which++) {
     const int size = 96;
@@ -222,10 +221,10 @@ bool Hud::buildAtlas(std::string *err) {
     maskRad_[which] = radius;
     cupo = subir(size, size, m, which == 0 ? &pill_ : &card_) && cupo;
   }
-  /* 2b) los dibujos de la tarjeta (v0.78). Con cuadros alineados no sale una diagonal limpia: el aspa
-     de cerrar se hacia con ocho cuadritos en escalera. Ahora cada signo es una mascara con su borde
-     suavizado: el aspa, la palomita de la casilla, el anillo del "?" y el `hueco` (todo lo que queda
-     FUERA de un circulo: cada cuarto sirve para redondear una esquina de un dibujo ya pintado). */
+  /* 2b) the card's drawings (v0.78). With aligned squares a clean diagonal does not come out: the close cross was made with
+     eight stepped little squares. Now each sign is a mask with its smoothed edge: the cross, the checkbox's tick, the ring
+     of the "?" and the `hueco` (everything left OUTSIDE a circle: each quarter serves to round a corner of an already
+     painted drawing). */
   {
     const int n = 64;
     std::vector<uint8_t> cerrar((size_t)n * n), palomita((size_t)n * n), anillo((size_t)n * n), hueco((size_t)n * n),
@@ -235,7 +234,7 @@ bool Hud::buildAtlas(std::string *err) {
         const float x = (float)i + 0.5f, y = (float)j + 0.5f;
         const size_t p = (size_t)j * (size_t)n + (size_t)i;
         cerrar[p] = cubre(std::min(distSegmento(x, y, 17, 17, 47, 47), distSegmento(x, y, 17, 47, 47, 17)) - 3.4f);
-        /* la flecha hacia arriba del boton de actualizar (v0.95): el palo y las dos alas */
+        /* the upwards arrow of the update button (v0.95): the stroke and the two wings */
         flecha[p] = cubre(std::min(distSegmento(x, y, 32, 14, 32, 50),
                                    std::min(distSegmento(x, y, 32, 14, 15, 31), distSegmento(x, y, 32, 14, 49, 31))) - 3.6f);
         palomita[p] = cubre(std::min(distSegmento(x, y, 13, 34, 26, 47), distSegmento(x, y, 26, 47, 51, 19)) - 4.4f);
@@ -248,7 +247,7 @@ bool Hud::buildAtlas(std::string *err) {
     cupo = subir(n, n, palomita, &icoPalomita_) && cupo;
     cupo = subir(n, n, anillo, &icoAnillo_) && cupo;
     cupo = subir(n, n, hueco, &hueco_) && cupo;
-    /* el engranaje (v0.84): un disco de ocho dientes con su agujero, para abrir los ajustes */
+    /* the gear (v0.84): an eight-tooth disc with its hole, to open the settings */
     std::vector<uint8_t> engranaje((size_t)n * n);
     for (int j = 0; j < n; j++)
       for (int i = 0; i < n; i++) {
@@ -258,7 +257,7 @@ bool Hud::buildAtlas(std::string *err) {
         engranaje[(size_t)j * (size_t)n + (size_t)i] = cubre(std::max(r - borde, 9.5f - r));
       }
     cupo = subir(n, n, engranaje, &icoEngranaje_) && cupo;
-    /* el globo del boton del idioma (v1.07): el contorno, el ecuador, dos paralelos y un meridiano */
+    /* the globe of the language button (v1.07): the outline, the equator, two parallels and a meridian */
     std::vector<uint8_t> globo((size_t)n * n);
     for (int j = 0; j < n; j++)
       for (int i = 0; i < n; i++) {
@@ -269,15 +268,14 @@ bool Hud::buildAtlas(std::string *err) {
           d = std::min(d, std::fabs(y) - 2.0f);
           d = std::min(d, std::fabs(std::fabs(y) - 13.0f) - 1.8f);
           d = std::min(d, std::fabs(x) - 2.0f);
-          const float e = std::hypot(x / 12.0f, y / 26.0f);   /* el meridiano de canto */
+          const float e = std::hypot(x / 12.0f, y / 26.0f);   /* the meridian edge on */
           d = std::min(d, std::fabs(e - 1.0f) * 12.0f - 2.0f);
         }
         globo[(size_t)j * (size_t)n + (size_t)i] = cubre(d);
       }
     cupo = subir(n, n, globo, &icoGlobo_) && cupo;
-    /* el rayo del modo rendimiento (rama experimental): un poligono relleno, con 4x4 muestras por
-       punto para el borde suave */
-    /* y la flechita que dice que el boton del rayo despliega un menu: una V gruesa, igual de rellena */
+    /* the performance mode's bolt (experimental branch): a filled polygon, with 4x4 samples per point for the smooth edge */
+    /* and the arrow that says the bolt's button drops down a menu: a thick V, filled the same way */
     auto poligono = [&](const float (*P)[2], int np, Rect *dest) {
       auto dentro = [&](float x, float y) {
         bool c = false;
@@ -303,29 +301,29 @@ bool Hud::buildAtlas(std::string *err) {
     static const float kDerecha[][2] = {{22, 8}, {46, 32}, {22, 56}, {14, 48}, {30, 32}, {14, 16}};
     cupo = poligono(kRayo, 7, &icoRayo_) && cupo;
     cupo = poligono(kBajar, 6, &icoBajar_) && cupo;
-    static const float kSubir[][2] = {{8, 42}, {16, 50}, {32, 34}, {48, 50}, {56, 42}, {32, 18}};   /* (v1.25) la de bajar, del reves */
+    static const float kSubir[][2] = {{8, 42}, {16, 50}, {32, 34}, {48, 50}, {56, 42}, {32, 18}};   /* (v1.25) the down one, upside down */
     cupo = poligono(kSubir, 6, &icoSubir_) && cupo;
     cupo = poligono(kDerecha, 6, &icoDerecha_) && cupo;
-    /* el pin del panel: cabeza, collar y aguja */
+    /* the panel's pin: head, collar and needle */
     static const float kPin[][2] = {{22, 6}, {42, 6}, {42, 30}, {50, 30}, {50, 37}, {35, 37}, {32, 60}, {29, 37}, {14, 37}, {14, 30}, {22, 30}};
     cupo = poligono(kPin, 11, &icoPin_) && cupo;
-    /* el chip «AI» del Foco automatico (rama experimental): minimalista, de trazos redondos */
+    /* the automatic Focus's «AI» chip (experimental branch): minimalist, with round strokes */
     {
       std::vector<uint8_t> chip((size_t)n * n);
       for (int j = 0; j < n; j++)
         for (int i = 0; i < n; i++) {
           const float x = (float)i + 0.5f, y = (float)j + 0.5f;
-          /* el contorno: un cuadrado redondeado de 12 a 52 */
+          /* the outline: a rounded square from 12 to 52 */
           const float qx = std::fabs(x - 32.0f) - (20.0f - 9.0f), qy = std::fabs(y - 32.0f) - (20.0f - 9.0f);
           const float caja = std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f) - 9.0f;
           float d = std::fabs(caja) - 2.6f;
-          for (float k : {22.0f, 32.0f, 42.0f}) {   /* las patitas */
+          for (float k : {22.0f, 32.0f, 42.0f}) {   /* the little legs */
             d = std::min(d, distSegmento(x, y, k, 11.0f, k, 4.5f) - 2.4f);
             d = std::min(d, distSegmento(x, y, k, 53.0f, k, 59.5f) - 2.4f);
             d = std::min(d, distSegmento(x, y, 11.0f, k, 4.5f, k) - 2.4f);
             d = std::min(d, distSegmento(x, y, 53.0f, k, 59.5f, k) - 2.4f);
           }
-          /* la A y la I */
+          /* the A and the I */
           d = std::min(d, distSegmento(x, y, 22.5f, 42.0f, 28.0f, 22.5f) - 2.4f);
           d = std::min(d, distSegmento(x, y, 28.0f, 22.5f, 33.5f, 42.0f) - 2.4f);
           d = std::min(d, distSegmento(x, y, 24.8f, 35.0f, 31.2f, 35.0f) - 2.2f);
@@ -334,12 +332,12 @@ bool Hud::buildAtlas(std::string *err) {
         }
       cupo = subir(n, n, chip, &icoChip_) && cupo;
     }
-    /* el logo del programa (rama experimental): sus puntos, de assets/ (logo_mascara.inc) */
+    /* the program's logo (experimental branch): its dots, from assets/ (logo_mascara.inc) */
     {
       std::vector<uint8_t> logo(kLogoMascara, kLogoMascara + kLogoLado * kLogoLado);
       cupo = subir(kLogoLado, kLogoLado, logo, &icoLogo_) && cupo;
     }
-    /* la llave del Manual (rama experimental): el mango en diagonal y la cabeza abierta arriba a la derecha */
+    /* Manual's spanner (experimental branch): the handle diagonally and the head open at the top right */
     {
       std::vector<uint8_t> llave((size_t)n * n);
       const float cx = 42.0f, cy = 22.0f, ux = 0.7071f, uy = -0.7071f;
@@ -350,13 +348,13 @@ bool Hud::buildAtlas(std::string *err) {
           const float qx = x - cx, qy = y - cy;
           const float disco = std::hypot(qx, qy) - 13.0f;
           const float largo = qx * ux + qy * uy, ancho = std::fabs(qx * -uy + qy * ux);
-          const float ranura = std::max(-largo - 2.0f, ancho - 4.8f);   /* negativa dentro de la boca */
+          const float ranura = std::max(-largo - 2.0f, ancho - 4.8f);   /* negative inside the mouth */
           const float cabeza = std::max(disco, -ranura);
           llave[(size_t)j * n + i] = cubre(std::min(mango, cabeza));
         }
       cupo = subir(n, n, llave, &icoLlave_) && cupo;
     }
-    /* el encendido del 3D (v1.12): el aro abierto por arriba y su raya, el simbolo de siempre */
+    /* the 3D's power sign (v1.12): the ring open at the top and its line, the usual symbol */
     {
       std::vector<uint8_t> enc((size_t)n * n);
       for (int j = 0; j < n; j++)
@@ -364,15 +362,15 @@ bool Hud::buildAtlas(std::string *err) {
           const float x = (float)i + 0.5f, y = (float)j + 0.5f;
           const float dx = x - 32.0f, dy = y - 34.0f;
           float d = std::fabs(std::hypot(dx, dy) - 19.0f) - 3.2f;
-          /* la abertura de arriba: fuera del aro lo que cae a menos de ~40 grados de la vertical */
-          const float ang = std::atan2(dx, -dy);   /* 0 arriba */
+          /* the opening at the top: what falls less than ~40 degrees from the vertical is off the ring */
+          const float ang = std::atan2(dx, -dy);   /* 0 at the top */
           if (std::fabs(ang) < 0.70f) d = std::max(d, 3.0f);
           d = std::min(d, distSegmento(x, y, 32.0f, 8.0f, 32.0f, 30.0f) - 3.2f);
           enc[(size_t)j * n + i] = cubre(d);
         }
       cupo = subir(n, n, enc, &icoEncender_) && cupo;
     }
-    /* (v1.16) los de las teselas al estilo de vkDaedalus, de trazo fino y redondo como los suyos */
+    /* (v1.16) those of the vkDaedalus-style tiles, with thin round strokes like its own */
     auto dibujo = [&](auto distancia, Rect *dst) {
       std::vector<uint8_t> m((size_t)n * n);
       for (int j = 0; j < n; j++)
@@ -383,7 +381,7 @@ bool Hud::buildAtlas(std::string *err) {
       const float qx = std::fabs(x - cx) - (mx - r), qy = std::fabs(y - cy) - (my - r);
       return std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f) - r;
     };
-    /* el cubo del 3D: el hexagono y la Y de dentro */
+    /* the 3D's cube: the hexagon and the Y inside */
     dibujo([&](float x, float y) {
       static const float v[6][2] = {{32, 7}, {54, 19.5f}, {54, 44.5f}, {32, 57}, {10, 44.5f}, {10, 19.5f}};
       float d = 1e9f;
@@ -393,7 +391,7 @@ bool Hud::buildAtlas(std::string *err) {
       d = std::min(d, distSegmento(x, y, 32, 32, 54, 19.5f));
       return d - 2.4f;
     }, &icoCubo_);
-    /* el mando de Juegos: el cuerpo, la cruz y dos botones */
+    /* Juegos' gamepad: the body, the cross and two buttons */
     dibujo([&](float x, float y) {
       float d = std::fabs(cajaRedonda(x, y, 32, 34, 24, 13, 11)) - 2.4f;
       d = std::min(d, distSegmento(x, y, 20, 28, 20, 40) - 2.2f);
@@ -402,7 +400,7 @@ bool Hud::buildAtlas(std::string *err) {
       d = std::min(d, std::hypot(x - 47, y - 37) - 3.2f);
       return d;
     }, &icoMando_);
-    /* el enchufe de Integraciones: las dos patas, el cuerpo y el cable */
+    /* Integraciones' plug: the two prongs, the body and the cable */
     dibujo([&](float x, float y) {
       float d = std::fabs(cajaRedonda(x, y, 32, 32, 13, 10, 5)) - 2.4f;
       d = std::min(d, distSegmento(x, y, 26, 8, 26, 22) - 2.4f);
@@ -410,7 +408,7 @@ bool Hud::buildAtlas(std::string *err) {
       d = std::min(d, distSegmento(x, y, 32, 42, 32, 57) - 2.4f);
       return d;
     }, &icoEnchufe_);
-    /* los deslizadores de Ajustes: tres rayas con su bola, como el de Effects de vkDaedalus */
+    /* Ajustes' sliders: three lines with their knob, like vkDaedalus's Effects */
     dibujo([&](float x, float y) {
       float d = 1e9f;
       const float fila[3] = {17, 32, 47}, bola[3] = {42, 24, 46};
@@ -420,7 +418,7 @@ bool Hud::buildAtlas(std::string *err) {
       }
       return d;
     }, &icoDeslizadores_);
-    /* (v1.18) el de FG: un cuadro de verdad, otro generado detras (a trazos) y la flecha entre los dos */
+    /* (v1.18) FG's: a real frame, another generated one behind (dashed) and the arrow between the two */
     dibujo([&](float x, float y) {
       float d = std::fabs(cajaRedonda(x, y, 22, 34, 12, 14, 3)) - 2.4f;
       const float atras = std::fabs(cajaRedonda(x, y, 44, 30, 12, 14, 3)) - 2.4f;
@@ -430,8 +428,8 @@ bool Hud::buildAtlas(std::string *err) {
       d = std::min(d, distSegmento(x, y, 30, 34, 25, 39) - 2.2f);
       return d;
     }, &icoFg_);
-    /* (v1.18) el de los efectos de ReShade: dos destellos de cuatro puntas, uno grande y uno chico. La forma es la de
-       sqrt|x| + sqrt|y| = sqrt(R) (un astroide); su distancia, la del valor partido por su pendiente */
+    /* (v1.18) the ReShade effects': two four-pointed sparkles, a large one and a small one. The shape is sqrt|x| + sqrt|y|
+       = sqrt(R) (an astroid); its distance, the value's over its slope */
     dibujo([&](float x, float y) {
       auto destello = [](float px, float py, float r) {
         auto f = [&](float a, float b) { return std::sqrt(std::fabs(a)) + std::sqrt(std::fabs(b)) - std::sqrt(r); };
@@ -440,14 +438,14 @@ bool Hud::buildAtlas(std::string *err) {
       };
       return std::min(destello(x - 27.0f, y - 37.0f, 22.0f), destello(x - 48.0f, y - 15.0f, 10.0f));
     }, &icoEfectos_);
-    /* la cabeza del seguimiento: la cabeza y los hombros */
+    /* the tracking's head: the head and the shoulders */
     dibujo([&](float x, float y) {
       float d = std::fabs(std::hypot(x - 32, y - 22) - 10.0f) - 2.4f;
       const float hombros = std::fabs(std::hypot((x - 32) * 0.82f, y - 58) - 20.0f) - 2.4f;
       d = std::min(d, y > 56.0f ? 1e9f : hombros);
       return d;
     }, &icoCabeza_);
-    /* las barras de los FPS (el de Performance): el eje y tres barras */
+    /* the FPS bars (Performance's): the axis and three bars */
     dibujo([&](float x, float y) {
       float d = std::min(distSegmento(x, y, 10, 10, 10, 54), distSegmento(x, y, 10, 54, 54, 54)) - 2.2f;
       d = std::min(d, distSegmento(x, y, 22, 44, 22, 34) - 3.0f);
@@ -455,7 +453,7 @@ bool Hud::buildAtlas(std::string *err) {
       d = std::min(d, distSegmento(x, y, 46, 44, 46, 28) - 3.0f);
       return d;
     }, &icoBarras_);
-    /* las capas del HUD (el de Shaders): un rombo y dos medios rombos debajo */
+    /* the HUD's layers (Shaders'): a rhombus and two half rhombuses below */
     dibujo([&](float x, float y) {
       float d = 1e9f;
       d = std::min(d, distSegmento(x, y, 32, 10, 54, 22));
@@ -466,14 +464,14 @@ bool Hud::buildAtlas(std::string *err) {
       d = std::min(d, std::min(distSegmento(x, y, 10, 42, 32, 54), distSegmento(x, y, 32, 54, 54, 42)));
       return d - 2.3f;
     }, &icoCapas_);
-    /* la flecha de volver: hacia la izquierda, con el palo y las dos alas de la de actualizar */
+    /* the back arrow: to the left, with the update one's stroke and two wings */
     dibujo([&](float x, float y) {
       return std::min(distSegmento(x, y, 14, 32, 50, 32), std::min(distSegmento(x, y, 14, 32, 31, 15), distSegmento(x, y, 14, 32, 31, 49))) - 3.6f;
     }, &icoAtras_);
   }
-  /* 2c) el paisaje de las dos teselas: dos siluetas (la sierra del fondo, de picos, y las lomas de
-     delante, redondas). Cada mascara cubre el dibujo entero, asi que se pinta encima del cielo con
-     la misma caja y basta cambiarle el color. */
+  /* 2c) the landscape of the two tiles: two silhouettes (the mountains behind, with peaks, and the hills in front, round).
+     Each mask covers the whole drawing, so it is painted over the sky with the same box and changing its colour is
+     enough. */
   {
     const int mw = 240, mh = 136;
     std::vector<uint8_t> lejos((size_t)mw * mh), cerca((size_t)mw * mh);
@@ -501,7 +499,7 @@ bool Hud::buildAtlas(std::string *err) {
   }
   if (!cupo) { if (err) *err = "atlas sin sitio para las máscaras"; return false; }
 
-  /* 3) fuentes */
+  /* 3) fonts */
 #ifdef HAVE_FREETYPE
   FT_Library lib = nullptr;
   FT_Face face = nullptr;
@@ -516,14 +514,14 @@ bool Hud::buildAtlas(std::string *err) {
     FT_Set_Pixel_Sizes(face, 0, kFontPx);
     asc_ = (float)face->size->metrics.ascender / 64.0f;
     bool okAll = true;
-    /* 0 = glifo puesto, 1 = el tipo no lo tiene, -1 = el atlas se llenó */
+    /* 0 = glyph put, 1 = the typeface does not have it, -1 = the atlas is full */
     auto cargarDe = [&](FT_Face cara, unsigned cp, Glyph &gl) -> int {
       if (FT_Get_Char_Index(cara, cp) == 0) return 1;
       if (FT_Load_Char(cara, cp, FT_LOAD_RENDER) != 0) return 1;
       FT_GlyphSlot g = cara->glyph;
       int w = (int)g->bitmap.width, h = (int)g->bitmap.rows;
-      /* el espacio no trae dibujo pero si su avance: sin apuntarlo, cada espacio media medio
-         cuadratin (13 px de 26) y las frases salian con las palabras separadas de mas */
+      /* the space brings no drawing but it does its advance: without noting it, each space measured half an em (13 px of
+         26) and sentences came out with the words too far apart */
       gl.adv = (int)(g->advance.x / 64);
       if (!w || !h) return 1;
       int x, y;
@@ -546,16 +544,16 @@ bool Hud::buildAtlas(std::string *err) {
                 [](const std::pair<unsigned, Glyph> &a, const std::pair<unsigned, Glyph> &b) { return a.first < b.first; });
     };
     for (unsigned cp = 32; cp < 256; cp++) {
-      if (cargar(cp, glyphs_[cp]) < 0) { okAll = false; break; }   /* atlas lleno */
+      if (cargar(cp, glyphs_[cp]) < 0) { okAll = false; break; }   /* atlas full */
     }
-    /* fuera del rango latino-1: los signos que mas salen en titulos de videos */
+    /* outside the latin-1 range: the signs that come out most in video titles */
     for (unsigned cp : {0x2014u, 0x2013u, 0x2026u, 0x2018u, 0x2019u, 0x201Cu, 0x201Du, 0x20ACu, 0x00A9u, 0x2122u, 0x21BAu}) {
       Glyph gl;
       if (cargar(cp, gl) != 0) continue;
       extra_.emplace_back(cp, gl);
     }
-    /* los del idioma puesto (v1.07): la ligadura francesa, las letras chinas y japonesas y los
-       nombres de los siete idiomas del selector. Lo que DejaVu no tenga sale del tipo CJK. */
+    /* those of the set language (v1.07): the French ligature, the Chinese and Japanese letters and the names of the
+       selector's seven languages. What DejaVu does not have comes from the CJK typeface. */
     {
       FT_Face cjk = nullptr;
       bool cjkBuscada = false;
@@ -606,7 +604,8 @@ bool Hud::buildAtlas(std::string *err) {
         std::fprintf(stderr, "[aviso] faltan %d letras de %s: instala el tipo Noto Sans CJK (noto-fonts-cjk)\n", faltan,
                      idioma::nombre(lengua));
     }
-    /* (v1.16) Barlow en sus dos pesos, del programa mismo: solo el latino-1 (lo que no traiga sale de la de antes) */
+    /* (v1.16) Barlow in its two weights, from the program itself: only latin-1 (what it does not bring comes from the
+       earlier one) */
     {
       const unsigned char *datos[2] = {kBarlowNormal, kBarlowSemi};
       const unsigned largos[2] = {kBarlowNormal_len, kBarlowSemi_len};
@@ -640,11 +639,12 @@ bool Hud::buildAtlas(std::string *err) {
   return true;
 }
 
-/* ------------------------------------------------------------ dibujado ------------------------------------------------------------ */
+/* ------------------------------------------------------------ drawing
+   ------------------------------------------------------------ */
 
 void Hud::quad(Rect r, Rect uv, float cr, float cg, float cb, float ca) {
-  /* con el recorte puesto (la lista del panel, que corre) el cuadro se corta contra su caja y las
-     coordenadas del atlas se cortan en la misma proporcion */
+  /* with the clipping on (the panel's list, which scrolls) the square is cut against its box and the atlas coordinates are
+     cut in the same proportion */
   if (hayRecorte_) {
     const float x0 = std::max(r.x, recorte_.x), y0 = std::max(r.y, recorte_.y);
     const float x1 = std::min(r.x + r.w, recorte_.x + recorte_.w), y1 = std::min(r.y + r.h, recorte_.y + recorte_.h);
@@ -653,11 +653,11 @@ void Hud::quad(Rect r, Rect uv, float cr, float cg, float cb, float ca) {
     uv = {uv.x + uv.w * fx0, uv.y + uv.h * fy0, uv.w * (fx1 - fx0), uv.h * (fy1 - fy0)};
     r = {x0, y0, x1 - x0, y1 - y0};
   }
-  /* (v1.16) la interfaz que sube y se hace opaca al abrirse (dibujaPanel lo pone y lo quita) */
+  /* (v1.16) the interface that rises and becomes opaque on opening (dibujaPanel sets and removes it) */
   r.y += desplazY_;
   ca *= alfaGlobal_;
-  if (ca <= 0.001f) return;   /* invisible: el primer cuadro de la aparicion (todo a 0) no recorre la pantalla entera */
-  /* dos triángulos en forma de tira: 6 vértices */
+  if (ca <= 0.001f) return;   /* invisible: the appearance's first frame (everything at 0) does not walk the whole screen */
+  /* two triangles as a strip: 6 vertices */
   const float X[6] = {r.x, r.x + r.w, r.x, r.x + r.w, r.x, r.x + r.w};
   const float Y[6] = {r.y, r.y, r.y + r.h, r.y + r.h, r.y + r.h, r.y};
   const float U[6] = {uv.x, uv.x + uv.w, uv.x, uv.x + uv.w, uv.x, uv.x + uv.w};
@@ -668,7 +668,7 @@ void Hud::quad(Rect r, Rect uv, float cr, float cg, float cb, float ca) {
 void Hud::solid(float x, float y, float w, float h, float cr, float cg, float cb, float ca) {
   Rect r{x, y, w, h};
   Rect uv{white_.x, white_.y, white_.w, white_.h};
-  /* solo el centro del bloque blanco, para no interpolar con el borde ni con el vecino */
+  /* only the white block's centre, so as not to interpolate with the border or the neighbour */
   uv.x = (white_.x + 1.5f) / (float)aw_;
   uv.y = (white_.y + 1.5f) / (float)ah_;
   uv.w = 1.0f / (float)aw_;
@@ -676,15 +676,15 @@ void Hud::solid(float x, float y, float w, float h, float cr, float cg, float cb
   quad(r, uv, cr, cg, cb, ca);
 }
 
-/* 9 porciones: las esquinas conservan el radio y el centro se estira. */
+/* 9 portions: the corners keep the radius and the centre is stretched. */
 void Hud::mask9(Rect r, int which, float radius, float cr, float cg, float cb, float ca) {
   const Rect &m = which == 0 ? pill_ : card_;
   float msz = m.w;
   float rad = std::min(radius, std::min(r.w, r.h) * 0.5f);
-  /* la esquina se recorta de la mascara con el radio PROPIO de la mascara (un cuarto de circulo
-     completo en la píldora) y se estira hasta `rad` de pantalla; si se recortara con `rad / msz`
-     se sacaria una cuña del arco y la forma saldria puntiaguda */
-  float fr = std::min(maskRad_[which] / msz, 0.5f);   /* radio en unidades de la máscara */
+  /* the corner is cropped from the mask with the mask's OWN radius (a whole quarter circle in the lozenge) and stretched up
+     to `rad` on screen; if it were cropped with `rad / msz` a wedge of the arc would be taken and the shape would come out
+     pointed */
+  float fr = std::min(maskRad_[which] / msz, 0.5f);   /* radius in mask units */
   float u0 = m.x / (float)aw_, v0 = m.y / (float)ah_;
   float du = msz / (float)aw_, dv = msz / (float)ah_;
   float l = u0, m0 = u0 + fr * du, r1 = u0 + (1.0f - fr) * du;
@@ -706,8 +706,8 @@ void Hud::mask9(Rect r, int which, float radius, float cr, float cg, float cb, f
     }
 }
 
-/* Una mascara entera (o un trozo: fx0..fx1, fy0..fy1 en fracciones de la mascara) estirada sobre
-   la caja. Media celda hacia dentro para no mezclar con la mascara vecina del atlas. */
+/* A whole mask (or a piece: fx0..fx1, fy0..fy1 in fractions of the mask) stretched over the box. Half a cell inwards so as
+   not to mix with the neighbouring mask of the atlas. */
 void Hud::icono(Rect r, const Rect &m, float cr, float cg, float cb, float ca, float fx0, float fy0, float fx1,
                 float fy1) {
   const float x0 = m.x + 0.5f + fx0 * (m.w - 1.0f), x1 = m.x + 0.5f + fx1 * (m.w - 1.0f);
@@ -715,12 +715,11 @@ void Hud::icono(Rect r, const Rect &m, float cr, float cg, float cb, float ca, f
   quad(r, {x0 / (float)aw_, y0 / (float)ah_, (x1 - x0) / (float)aw_, (y1 - y0) / (float)ah_}, cr, cg, cb, ca);
 }
 
-/* Cielo, sol, sierra y lomas. En el video dividido cada mitad lleva la imagen entera aplastada a la
-   mitad, como llega de verdad. Las esquinas se redondean tapandolas con el color de lo que hay
-   detras (por eso se le pasa). */
+/* Sky, sun, mountains and hills. In the split video each half carries the whole image squashed to half, as it really
+   arrives. The corners are rounded covering them with the colour of what is behind (that is why it is passed). */
 void Hud::paisaje(Rect r, float apretado, float luz, float radio, const float *fondo, const float *tinte) {
-  /* (v1.16) con `tinte`, del color del modo (los dos botones del tipo de video en la pastilla: el azul de Neural o el
-     ambar del rendimiento; Rodolfo: «can the desktop buttons also have the yellow and blue colors?»); sin el, morado */
+  /* (v1.16) with `tinte`, in the mode's colour (the two video kind buttons of the pill: Neural's blue or the performance's
+     amber; Rodolfo: «can the desktop buttons also have the yellow and blue colors?»); without it, purple */
   float cielo[3] = {0.42f, 0.33f, 0.88f}, sol[3] = {0.82f, 0.76f, 1.0f}, lejos[3] = {0.31f, 0.23f, 0.70f}, cerca[3] = {0.21f, 0.15f, 0.50f};
   if (tinte)
     for (int k = 0; k < 3; k++)
@@ -757,17 +756,17 @@ float Hud::muestra(float u, float v) const {
   return (a00 * (1.0f - tx) + a10 * tx) * (1.0f - ty) + (a01 * (1.0f - tx) + a11 * tx) * ty;
 }
 
-/* Lo mismo que hace Vulkan con los vertices, pero en la CPU: lo usa la tarjeta de la orilla (que
-   vive en una capa de Wayland y no tiene GPU) y `ctl hud --png`, que deja la interfaz en un archivo
-   para mirarla sin el panel. `acum` sale en RGBA de coma flotante con el color YA multiplicado por
-   su opacidad. Un color por cuadro y sin espejos: la interfaz no usa otra cosa. */
+/* The same Vulkan does with the vertices, but on the CPU: used by the card at the edge (which lives in a Wayland layer and
+   has no GPU) and `ctl hud --png`, which leaves the interface in a file to look at it without the panel. `acum` comes out
+   in floating point RGBA with the colour ALREADY multiplied by its opacity. One colour per square and no mirrors: the
+   interface uses nothing else. */
 void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> &acum) const {
-  /* (v1.16) en varios hilos, por franjas de filas: cada hilo pone a cero su franja y pinta en ella todo, en el mismo
-     orden, asi que cada punto sale igual. MEDIDO en 4K a pantalla completa: 20 ms por cuadro en un hilo */
+  /* (v1.16) in several threads, by strips of rows: each thread zeroes its strip and paints everything in it, in the same
+     order, so each point comes out the same. MEASURED on 4K full screen: 20 ms per frame in one thread */
   acum.resize((size_t)ancho * (size_t)alto * 4u);
-  /* (v1.14) cada caratula se pinta en su turno: despues de lo que se dibujo antes que ella y debajo de lo que vino
-     despues. Antes iban todas al final, encima de todo, y tapaban la ayuda que sale al pasar el raton (MEDIDO por
-     Rodolfo: la caratula de Red Dead Redemption 2 sobre la ayuda del boton Copiar del pie de Juegos) */
+  /* (v1.14) each cover is painted in its turn: after what was drawn before it and under what came after. Before, they all
+     went at the end, on top of everything, and covered the help that comes out on hovering (MEASURED by Rodolfo: Red Dead
+     Redemption 2's cover over the help of the Copiar button of Juegos' footer) */
   auto pintaCuadros = [&](size_t desde, size_t hasta, int banda0, int banda1) {
   for (size_t i = desde; i + 5 < hasta; i += 6) {
     float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
@@ -790,16 +789,15 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     if (x1 <= x0 || y1 <= y0) continue;
     const float du = u1 - u0, dv = v1 - v0;
     const float w = x1 - x0, h = y1 - y0;
-    /* La regla de la GPU: se pinta el pixel cuyo CENTRO cae dentro del cuadro. Antes se pintaban
-       tambien los que el cuadro solo rozaba, y en esos la coordenada del atlas se salia medio pixel
-       de la mascara y traia a la vecina: una raya a la derecha del interruptor y un marco tenue
-       alrededor de cada letra. */
+    /* The GPU's rule: the pixel whose CENTRE falls inside the square is painted. Before, those the square only grazed were
+       painted too, and in those the atlas coordinate left the mask by half a pixel and brought the neighbour in: a line to
+       the right of the switch and a faint frame around each letter. */
     const int px0 = std::max(0, (int)std::ceil(ax0 - 0.5f)), py0 = std::max(0, (int)std::ceil(ay0 - 0.5f));
     const int px1 = std::min(ancho, (int)std::ceil(ax1 - 0.5f)), py1 = std::min(alto, (int)std::ceil(ay1 - 0.5f));
-    if (std::max(py0, banda0) >= std::min(py1, banda1)) continue;   /* fuera de esta franja */
-    /* cuadro liso (el pixel blanco, o el centro de una mascara: sus cuatro esquinas del todo
-       opacas): una sola muestra para todo el cuadro. El fondo del panel de ajustes son dos millones
-       de pixeles y muestrearlos uno a uno costaba la mitad del pintado. */
+    if (std::max(py0, banda0) >= std::min(py1, banda1)) continue;   /* outside this strip */
+    /* plain square (the white pixel, or a mask's centre: its four corners fully opaque): a single sample for the whole
+       square. The settings panel's background is two million pixels and sampling them one by one cost half of the
+       painting. */
     const float c00 = muestra(u0, v0), c10 = muestra(u1, v0), c01 = muestra(u0, v1), c11 = muestra(u1, v1);
     const bool liso = (du * (float)aw_ <= 1.01f && dv * (float)ah_ <= 1.01f) ||
                       (c00 >= 0.999f && c10 >= 0.999f && c01 >= 0.999f && c11 >= 0.999f);
@@ -822,14 +820,14 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     }
   }
   };
-  /* (v1.18) una carta inclinada hacia el raton (ImagenCpu::incX...): por cada punto de la pantalla, el rayo que sale de
-     quien mira (enfrente del centro de la carta) y pasa por el da en el plano de la carta en un punto suyo; de ahi, el
-     color de la caratula, el marco y el reflejo. Las mismas cuentas que Hud::proyecta, al reves */
+  /* (v1.18) a card tilted towards the mouse (ImagenCpu::incX...): for each point of the screen, the ray that leaves the
+     onlooker (in front of the card's centre) and goes through it hits the card's plane at one of its points; from there,
+     the cover's colour, the frame and the reflection. The same computations as Hud::proyecta, the other way round */
   auto pintaCarta = [&](const ImagenCpu &im, int banda0, int banda1) {
     const float cw = im.caja.w * sc_, ch = im.caja.h * sc_, esc = std::max(0.05f, im.escala);
     const float ccx = (im.caja.x + im.caja.w * 0.5f) * sc_, ccy = (im.caja.y + im.caja.h * 0.5f) * sc_;
     const float f = std::max(0.0f, im.filo) * sc_, rad = im.radio * sc_;
-    /* la caja de la pantalla que ocupa: sus cuatro esquinas (con el marco), proyectadas */
+    /* the box of the screen it takes: its four corners (with the frame), projected */
     float bx0 = 1e30f, by0 = 1e30f, bx1 = -1e30f, by1 = -1e30f;
     for (int k = 0; k < 4; k++) {
       float sx = 0.0f, sy = 0.0f;
@@ -842,7 +840,7 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     const int px0 = std::max(0, (int)std::ceil(rx0 - ox - 0.5f)), py0 = std::max(0, (int)std::ceil(ry0 - oy - 0.5f));
     const int px1 = std::min(ancho, (int)std::ceil(rx1 - ox - 0.5f)), py1 = std::min(alto, (int)std::ceil(ry1 - oy - 0.5f));
     const float cY = std::cos(im.incY), sY = std::sin(im.incY), cX = std::cos(im.incX), sX = std::sin(im.incX);
-    /* los ejes de la carta ya girada (u a su derecha, v hacia abajo) y su normal */
+    /* the axes of the already turned card (u to its right, v downwards) and its normal */
     const float ux = cY, uy = sY * sX, uz = -sY * cX, vy = cX, vz = sX, nx = sY, ny = -cY * sX, nz = cY * cX;
     const float D = 2.4f * std::max(cw, ch);
     const bool conImagen = im.px && im.w > 0 && im.h > 0;
@@ -855,15 +853,15 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
         if (den <= 1e-3f) continue;
         const float t = nz * D / den;
         const float hx = t * X, hy = t * Y, hz = D - t * D;
-        /* el punto de la carta, medido desde su esquina de arriba a la izquierda, en pixeles */
+        /* the card's point, measured from its top left corner, in pixels */
         const float x = (hx * ux + hy * uy + hz * uz) / esc + cw * 0.5f, y = (hy * vy + hz * vz) / esc + ch * 0.5f;
         if (x < -f - 1.0f || y < -f - 1.0f || x > cw + f + 1.0f || y > ch + f + 1.0f) continue;
-        /* cuanto cubre la carta este punto: entero por dentro; solo junto al borde hay que medir (y la raiz, solo en las
-           esquinas) */
+        /* how much the card covers this point: whole inside; it only has to be measured next to the edge (and the root,
+           only at the corners) */
         const float dx = std::max(0.0f, std::max(rad - x, x - (cw - rad))), dy = std::max(0.0f, std::max(rad - y, y - (ch - rad)));
         const float lejos = dx > 0.0f && dy > 0.0f ? std::sqrt(dx * dx + dy * dy) : std::max(dx, dy);
         const float cubre = std::max(0.0f, std::min(1.0f, (rad - lejos) * esc + 0.5f));
-        if (cubre < 1.0f && f > 0.0f && im.filoAlfa > 0.0f) {   /* el marco, debajo: solo se ve fuera de la carta */
+        if (cubre < 1.0f && f > 0.0f && im.filoAlfa > 0.0f) {   /* the frame, underneath: it is only seen outside the card */
           const float xo = x + f, yo = y + f, ro = rad + f;
           const float ex = std::max(0.0f, std::max(ro - xo, xo - (cw + 2.0f * f - ro))), ey = std::max(0.0f, std::max(ro - yo, yo - (ch + 2.0f * f - ro)));
           const float le = ex > 0.0f && ey > 0.0f ? std::sqrt(ex * ex + ey * ey) : std::max(ex, ey);
@@ -890,7 +888,7 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
           col[0] = col[1] = col[2] = l;
         }
         if (im.brillo > 0.0f) {
-          /* el reflejo: una mancha clara y ancha (media carta) donde esta el raton, que se apaga hacia fuera */
+          /* the reflection: a light wide blob (half a card) where the mouse is, which fades outwards */
           const float qx = x / cw - im.brilloX, qy = (y / ch - im.brilloY) * (ch / std::max(1.0f, cw));
           const float g = std::max(0.0f, 1.0f - (qx * qx + qy * qy) / 0.42f);
           const float luz = im.brillo * g * g;
@@ -901,10 +899,10 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
       }
     }
   };
-  /* una caratula, con las esquinas redondeadas por cuenta propia */
+  /* a cover, with its corners rounded on its own */
   auto pintaImagen = [&](const ImagenCpu &im, int banda0, int banda1) {
     if (im.lisa || im.incX != 0.0f || im.incY != 0.0f || im.escala != 1.0f || im.filoAlfa > 0.0f || im.brillo > 0.0f) {
-      pintaCarta(im, banda0, banda1);   /* (v1.18) inclinada, agrandada, con marco o lisa */
+      pintaCarta(im, banda0, banda1);   /* (v1.18) tilted, enlarged, with a frame or plain */
       return;
     }
     if (!im.px || im.w <= 0 || im.h <= 0) return;
@@ -922,7 +920,7 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
       const float ty = fy - (float)iy;
       for (int px = px0; px < px1; px++) {
         const float x = (float)px + 0.5f + ox - cx0;
-        /* cobertura del rectangulo redondeado */
+        /* coverage of the rounded rectangle */
         const float dx = std::max(0.0f, std::max(rad - x, x - (cw - rad))), dy = std::max(0.0f, std::max(rad - y, y - (ch - rad)));
         const float a = std::max(0.0f, std::min(1.0f, rad + 0.5f - std::hypot(dx, dy))) * im.alfa;
         if (a <= 0.0f) continue;
@@ -934,7 +932,7 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
         float col[3];
         for (int c = 0; c < 3; c++)
           col[c] = ((p00[c] * (1 - tx) + p10[c] * tx) * (1 - ty) + (p01[c] * (1 - tx) + p11[c] * tx) * ty) / 255.0f;
-        if (im.gris) {   /* (v1.16) su luminancia, oscurecida */
+        if (im.gris) {   /* (v1.16) its luminance, darkened */
           const float l = (0.299f * col[0] + 0.587f * col[1] + 0.114f * col[2]) * 0.5f;
           col[0] = col[1] = col[2] = l;
         }
@@ -953,9 +951,9 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     }
     pintaCuadros(hecho, v_.size(), banda0, banda1);
   };
-  static const bool unHilo = std::getenv("ODYSSEYVK_PINTA_HILOS") && std::getenv("ODYSSEYVK_PINTA_HILOS")[0] == '1';   /* pruebas */
-  /* (v1.18) y un trozo mediano (la zona que cambio: una carta que se inclina en 4K son ~300 000 puntos), en los hilos que
-     le toquen: uno por cada 60 000 puntos */
+  static const bool unHilo = std::getenv("ODYSSEYVK_PINTA_HILOS") && std::getenv("ODYSSEYVK_PINTA_HILOS")[0] == '1';   /* tests */
+  /* (v1.18) and a medium piece (the area that changed: a tilting card on 4K is ~300,000 points), in the threads it is due:
+     one for every 60,000 points */
   const size_t puntos = (size_t)ancho * (size_t)alto;
   const unsigned hilos = unHilo ? 1u : puntos >= 120000u ? std::max(1u, std::min({8u, std::thread::hardware_concurrency(), (unsigned)(puntos / 60000u)})) : 1u;
   if (hilos <= 1 || alto < 64) {
@@ -973,21 +971,22 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
 }
 
 const Hud::Glyph *Hud::glifo(unsigned cp) const {
-  /* (v1.16) con Barlow puesta, la suya si la tiene */
+  /* (v1.16) with Barlow on, its own if it has it */
   if (fuente_ > 0 && hayBarlow_ && cp < 256) {
     const Glyph &b = glyphsB_[fuente_ - 1][cp];
     if (b.ok || b.adv > 0) return &b;
   }
   if (cp < 256) return &glyphs_[cp];
-  /* `extra_` va ordenado (el atlas lo ordena al final): con ~300 letras chinas ya no vale mirar una a una */
+  /* `extra_` goes sorted (the atlas sorts it at the end): with ~300 Chinese letters looking one by one is no longer any
+     use */
   auto it = std::lower_bound(extra_.begin(), extra_.end(), cp,
                              [](const std::pair<unsigned, Glyph> &e, unsigned c) { return e.first < c; });
   if (it != extra_.end() && it->first == cp) return &it->second;
-  return nullptr;   /* fuera de la tabla: se dibuja como un espacio */
+  return nullptr;   /* outside the table: it is drawn as a space */
 }
 
 float Hud::textWidth(const std::string &s, float size) const {
-  /* (v1.18) el nombre de ahora (SpatialHub o ShaderHub) donde el texto dice «OdysseyVK»: ver marca.h */
+  /* (v1.18) the current name (SpatialHub or ShaderHub) where the text says «OdysseyVK»: see marca.h */
   if (s.find("OdysseyVK") != std::string::npos) return textWidth(marca::pon(s, st_.sin3D || st_.pastilla2D), size);
   float sc = size / (float)kFontPx;
   float wsum = 0.0f;
@@ -1006,22 +1005,22 @@ float Hud::text(const std::string &s, float x, float y, float size, float cr, fl
   float sc = size / (float)kFontPx;
   float pen = center ? x - textWidth(s, size) * 0.5f : x;
   float top0 = y;
-  const float asc = fuente_ > 0 && hayBarlow_ ? ascB_[fuente_ - 1] : asc_;   /* (v1.16) la linea base de la que escribe */
+  const float asc = fuente_ > 0 && hayBarlow_ ? ascB_[fuente_ - 1] : asc_;   /* (v1.16) the base line of whoever writes */
   size_t i = 0;
   while (i < s.size()) {
     unsigned cp = nextCp(s, i);
     const Glyph *gp = glifo(cp);
     if (!gp || !gp->ok) { pen += (gp && gp->adv > 0 ? (float)gp->adv : (float)kFontPx * 0.5f) * sc; continue; }
     const Glyph &g = *gp;
-    /* el glifo cuelga de la línea base: su borde superior está a asc_-bearingY */
+    /* the glyph hangs from the base line: its top edge is at asc_-bearingY */
     Rect r{pen + (float)g.bx * sc, top0 + (asc - (float)g.by) * sc, (float)g.w * sc, (float)g.h * sc};
-    /* el guion y el guion bajo miden 2 px en el atlas: en letra chica la caja quedaba de menos de un
-       punto y no tocaba ningun centro de pixel (salia «the cave dweller» sin guiones) */
+    /* the hyphen and the underscore measure 2 px in the atlas: in small letters the box was less than a point and touched
+       no pixel centre («the cave dweller» came out without hyphens) */
     if (r.h < 1.3f) {
       r.y -= (1.3f - r.h) * 0.5f;
       r.h = 1.3f;
     }
-    /* (v1.16) lo mismo de ancho: la «l» de Barlow mide 2 px en el atlas y a 11,5 puntos se perdia («No insta ada») */
+    /* (v1.16) the same in width: Barlow's «l» measures 2 px in the atlas and at 11.5 points it was lost («No insta ada») */
     if (r.w < 1.3f) {
       r.x -= (1.3f - r.w) * 0.5f;
       r.w = 1.3f;
@@ -1039,7 +1038,7 @@ float Hud::textoCabe(const std::string &s, float x, float y, float size, float m
   const float chico = size * 0.80f;
   if (w * 0.80f <= maxAncho) {
     const float t = size * maxAncho / w;
-    /* bajada a la misma linea base: la letra mas chica se baja lo que encoge */
+    /* lowered to the same base line: the smaller letter goes down what it shrinks */
     return text(s, x, y + (size - t) * 0.55f, t, cr, cg, cb, ca, center);
   }
   std::string corto;
@@ -1059,13 +1058,13 @@ void Hud::toggleOverlay() { st_.overlayOn = !st_.overlayOn; }
 void Hud::nudgeDepth(int d) { st_.depth = std::max(0, std::min(100, st_.depth + d)); }
 void Hud::nudgePopout(int d) { st_.popout = std::max(-50, std::min(50, st_.popout + d)); }
 
-/* (v1.13) el cuadrito de los FPS del juego, con su orilla derecha en `xDer`. (v1.17) Tambien con la pastilla oculta,
-   en la esquina de arriba a la derecha y pegado a las dos orillas (`orilla`), hasta que se apague en los ajustes
-   (Rodolfo: «no quiero que se esconda, sino que se quede al frente y se mueva a la orilla de la pantalla») */
-/* (v1.18) La pastilla de una pantalla sin 3D (ver State::pastilla2D): del alto y del color de la barra del panel, arriba
-   a la derecha como la del 3D. De izquierda a derecha: el aspa (cierra la pastilla y el visor: el juego se queda como
-   estaba), el interruptor de los Efectos (en el acento, encendidos), la generacion de cuadros de MAKO (‹ menos · «FG x2»
-   o «FG» apagada, que al picarla se enciende o se apaga · mas ›; en gris sin MAKO o sin juego) y el engranaje */
+/* (v1.13) the game's FPS box, with its right edge at `xDer`. (v1.17) With the pill hidden too, in the top right corner and
+   against both edges (`orilla`), until it is turned off in the settings (Rodolfo: «no quiero que se esconda, sino que se
+   quede al frente y se mueva a la orilla de la pantalla») */
+/* (v1.18) The pill of a screen without 3D (see State::pastilla2D): of the height and colour of the panel's bar, at the top
+   right like the 3D's. From left to right: the cross (closes the pill and the viewer: the game stays as it was), the
+   Efectos switch (in the accent, when on), MAKO's frame generation (‹ fewer · «FG x2» or «FG» off, which on clicking turns
+   it on or off · more ›; grey without MAKO or without a game) and the gear */
 void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], const float dim[4]) {
   const Rect fuera{-10.0f, -10.0f, 0.0f, 0.0f};
   sw3D_ = swKnob_ = pillModo_ = depTrack_ = popTrack_ = depKnob_ = popKnob_ = fuera;
@@ -1077,7 +1076,7 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   const std::string tFg = hayFg && g.puesta ? "FG x" + std::to_string(g.multiplicador) : std::string("FG");
   const float wEfx = 10.0f + 18.0f + 8.0f + textWidth(tEfx, tam) + 12.0f;
   /* Rodolfo: «que el rendimiento ahi tambien sea del volor que es en el otro modo, y que abajo diga (no depth) o sin
-     profundidad»: el boton, en el ambar del modo rendimiento del 3D (el de la paleta), y debajo de su nombre lo que hace */
+     profundidad»: the button, in the amber of the 3D's performance mode (the palette's), and what it does below its name */
   const std::string tRend = idioma::tr("Rendimiento"), tRend2 = idioma::tr("sin profundidad");
   const float tam2 = 9.5f;
   const float wRend = 10.0f + 18.0f + 8.0f + std::max(textWidth(tRend, tam), textWidth(tRend2, tam2)) + 12.0f;
@@ -1092,14 +1091,14 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
     const float v = hov ? 0.32f : 0.24f;
     mask9(r, 0, 4.0f, v, v + 0.02f, v + 0.05f, 0.95f);
   };
-  /* (v1.18) un boton que se enciende: del gris a su color poco a poco, y un poco mas claro con el raton */
+  /* (v1.18) a button that lights up: from grey to its colour little by little, and a little lighter with the mouse */
   auto enciende = [&](const Rect &r, int cual, bool on, bool h, const float *color) {
     const float en = anima(clv(71, (uint64_t)cual), on ? 1.0f : 0.0f, 0.070f), rh = realce(clv(72, (uint64_t)cual), h);
     const float t = 1.0f + 0.10f * rh, v = 0.24f + 0.08f * rh;
     mask9(r, 0, 4.0f, mezcla(v, std::min(1.0f, color[0] * t), en), mezcla(v + 0.02f, std::min(1.0f, color[1] * t), en),
           mezcla(v + 0.05f, std::min(1.0f, color[2] * t), en), 0.95f);
   };
-  /* el aspa */
+  /* the cross */
   p2dCerrar_ = {x0 + aire, y, alto, alto};
   {
     const bool h = p2dCerrar_.inside(mx_, my_);
@@ -1107,7 +1106,7 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
     enciende(p2dCerrar_, 0, false, h, gr);
     icono({p2dCerrar_.x + 8.0f, p2dCerrar_.y + 8.0f, 16.0f, 16.0f}, icoCerrar_, ink[0], ink[1], ink[2], h ? 1.0f : 0.80f);
   }
-  /* los efectos */
+  /* the effects */
   p2dEfectos_ = {p2dCerrar_.x + alto + 12.0f, y, wEfx, alto};
   {
     const bool h = p2dEfectos_.inside(mx_, my_), on = st_.efectosPuestos;
@@ -1116,11 +1115,11 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
     icono({p2dEfectos_.x + 10.0f, p2dEfectos_.y + 7.0f, 18.0f, 18.0f}, icoEfectos_, c, c1, c2, on || h ? 1.0f : 0.80f);
     text(tEfx, p2dEfectos_.x + 36.0f, p2dEfectos_.y + (alto - tam) * 0.5f - 1.0f, tam, c, c1, c2, on || h ? 1.0f : 0.85f);
   }
-  /* (v1.18) el modo rendimiento: sin profundidad (shaderhub.h). Encendido, del color de la pastilla, como los efectos */
+  /* (v1.18) the performance mode: without depth (shaderhub.h). Lit, in the pill's colour, like the effects */
   p2dRend_ = {p2dEfectos_.x + wEfx + 12.0f, y, wRend, alto};
   {
     const bool h = p2dRend_.inside(mx_, my_), on = st_.p2dRendimiento;
-    const float ambar[3] = {0xDE / 255.0f, 0xAA / 255.0f, 0x7C / 255.0f};   /* el acento de la paleta del rendimiento (vkui.h) */
+    const float ambar[3] = {0xDE / 255.0f, 0xAA / 255.0f, 0x7C / 255.0f};   /* the accent of the performance's palette (vkui.h) */
     enciende(p2dRend_, 2, on, h, ambar);
     const float c = on ? 0.08f : ink[0], c1 = on ? 0.09f : ink[1], c2 = on ? 0.11f : ink[2];
     icono({p2dRend_.x + 10.0f, p2dRend_.y + 7.0f, 18.0f, 18.0f}, icoRayo_, on ? c : ambar[0], on ? c1 : ambar[1], on ? c2 : ambar[2],
@@ -1128,7 +1127,7 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
     text(tRend, p2dRend_.x + 36.0f, p2dRend_.y + 3.0f, tam, c, c1, c2, on || h ? 1.0f : 0.85f);
     text(tRend2, p2dRend_.x + 36.0f, p2dRend_.y + 18.5f, tam2, c, c1, c2, on ? 0.80f : h ? 0.75f : 0.60f);
   }
-  /* la generacion de cuadros */
+  /* the frame generation */
   const Rect fg{p2dRend_.x + wRend + 12.0f, y, wFg, alto};
   gris(fg, false);
   if (hayFg) {
@@ -1146,7 +1145,7 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
     icono({cx + 10.0f, y + 7.0f, 18.0f, 18.0f}, icoFg_, c[0], c[1], c[2], hayFg ? 1.0f : 0.55f);
     text(tFg, cx + 36.0f, y + (alto - tam) * 0.5f - 1.0f, tam, c[0], c[1], c[2], hayFg ? 1.0f : 0.55f);
   }
-  /* el engranaje */
+  /* the gear */
   if (st_.engranaje) {
     btnEngranaje_ = {x0 + pw - aire - 30.0f, y0 + (ph - 30.0f) * 0.5f, 30.0f, 30.0f};
     const bool hov = btnEngranaje_.inside(mx_, my_);
@@ -1155,14 +1154,15 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   }
 }
 
-/* (v1.23) la flechita del cuadrito de los FPS: una lengueta debajo de su esquina derecha, para que se vea que se pica y
-   abre su menu (Rodolfo: «en el fps viewer muestra una flecha para indicar que se puede dar click para los otros
-   menus»). Entra en la zona que se pica (cuadroFps_) y el menu cuelga de debajo de ella */
+/* (v1.23) the FPS box's arrow: a tab below its right corner, so that it is seen that it is clickable and opens its menu
+   (Rodolfo: «en el fps viewer muestra una flecha para indicar que se puede dar click para los otros menus»). It goes into
+   the clickable area (cuadroFps_) and the menu hangs from below it */
 void Hud::flechaDelCuadroFps(bool orilla, const float ink[4]) {
   Rect &c = cuadroFps_;
   if (c.w <= 0.0f) return;
-  /* (v1.25) con el menu abierto la lengueta no va aqui: baja al pie del menu y apunta hacia arriba (Rodolfo: «que la
-     flechita se mueva hacia arriba y hacia abajo dependiendo del submenu»); la pinta dibujaMenuFg, que sabe lo que mide */
+  /* (v1.25) with the menu open the tab does not go here: it goes down to the foot of the menu and points upwards (Rodolfo:
+     «que la flechita se mueva hacia arriba y hacia abajo dependiendo del submenu»); dibujaMenuFg paints it, as it knows
+     what it measures */
   if (st_.menuFg) return;
   const float tw = 30.0f, th = 14.0f, der = c.x + c.w - (orilla ? 8.0f : 0.0f);
   const Rect leng{der - tw - 8.0f, c.y + c.h - 3.0f, tw, th};
@@ -1189,8 +1189,8 @@ void Hud::drawFpsHint(bool edge, const float dim[4]) {
 void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
                           const float dim[4], float y0) {
   const float top = st_.previewFps ? 0.0f : 8.0f;   /* on the screen it hangs from the edge; the preview floats (v1.38) */
-  /* (v1.17) filas: las de los FPS (si hay un juego) y luego lo que se eligio vigilar en la tesela del cuadrito; cada una
-     con su rotulo y sus valores en columnas (el numero en blanco, la unidad chica y gris, como siempre) */
+  /* (v1.17) rows: the FPS ones (if there is a game) and then what was chosen to be watched in the box's tile; each one with
+     its label and its values in columns (the number in white, the unit small and grey, as always) */
   struct Seg { std::string num, uni; };
   struct Fila { std::string rot; std::vector<Seg> segs; };
   std::vector<Fila> filas;
@@ -1198,20 +1198,20 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   char nj[16], nc[16];
   std::snprintf(nj, sizeof nj, "%d", (int)std::lround(st_.fpsJuego));
   std::snprintf(nc, sizeof nc, "%d", (int)std::lround(st_.fpsCapa));
-  /* (v1.18) con el contador de MAKO, sus tres filas en lugar de Juego y Capa, que son los mismos reales (Rodolfo: «pon reales
-     generados y en pantalla») */
-  /* (v1.18) con el contador, lo medido; sin DLSS y con el tiempo por cuadro elegido, lo que llega a la pantalla repartido con
-     el multiplicador del perfil de MAKO del juego (sin generacion, todos reales) */
+  /* (v1.18) with MAKO's counter, its three rows instead of Juego and Capa, which are the same real ones (Rodolfo: «pon
+     reales generados y en pantalla») */
+  /* (v1.18) with the counter, what was measured; without DLSS and with the frame time chosen, what reaches the screen split
+     with the multiplier of the game's MAKO profile (without generation, all real) */
   /* (v1.27) Rodolfo: «cualquier modo debe mostrarlos si se activa framegen, solo debe mostrarse el del juego si se
-     desactiva». La cuenta ya no pide tener elegido el tiempo por cuadro ni el 3D: con MAKO generando en el juego sale
-     en todos los modos (con DLSS, los de verdad son los de la capa y los generados el resto de los que llegan; sin ella,
-     lo que llega repartido con el multiplicador), y sin generacion, los del juego solos */
+     desactiva». The count no longer asks for the frame time or the 3D to be chosen: with MAKO generating in the game it
+     comes out in all the modes (with DLSS, the real ones are the layer's and the generated ones the rest of those that
+     arrive; without it, what arrives split with the multiplier), and without generation, the game's alone */
   /* (v1.38) and with the game paused (at 0 frames) too: the rows came and went once per second. MEASURED in Rodolfo's log of
      30 Nov, 02:09: 0 to 1 frames arriving and the box going from 132 to 154 points high and back */
   const bool cuentaMedida = st_.fg.medida || st_.fg.reales > 0.5f;
   const bool genera = st_.fg.enJuego && st_.fg.puesta && st_.fg.multiplicador > 1;
-  /* sin la cuenta del juego (abierto con una capa anterior a la 1.27) y en adaptativo, lo que llega no se puede repartir con
-     el multiplicador: salen los que llegan, sin mas */
+  /* without the game's count (opened with a layer earlier than 1.27) and in adaptive mode, what arrives cannot be split
+     with the multiplier: those that arrive come out, nothing more */
   const bool cuentaEstimada = !cuentaMedida && genera && (dlss || (st_.fpsModo == 2 && !st_.fg.adaptativa));
   const bool cuenta = cuentaMedida || cuentaEstimada;
   float cReales = st_.fg.reales, cGenerados = st_.fg.generados;
@@ -1219,9 +1219,9 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     if (dlss) cReales = st_.fpsJuego, cGenerados = std::max(0.0f, st_.fg.enPantalla - st_.fpsJuego);
     else cReales = st_.fpsJuego / (float)st_.fg.multiplicador, cGenerados = st_.fpsJuego - cReales;
   }
-  /* (v1.18) los estilos (State::fpsEstilo). La pastilla, el cuadrado y el compacto son solo de los FPS: una cifra principal
-     (lo que llega a la pantalla) y, al lado, de donde sale (reales + generados, o los de la capa con DLSS) */
-  /* (v1.18) el de los videos (fpsModo 3) es siempre el basico y sin lo vigilado: sus dos filas, abajo */
+  /* (v1.18) the styles (State::fpsEstilo). The pill, the square and the compact ones are only for the FPS: a main figure
+     (what reaches the screen) and, next to it, where it comes from (real + generated, or the layer's with DLSS) */
+  /* (v1.18) the videos' (fpsModo 3) is always the basic one and without what is watched: its two rows, below */
   const bool deVideo = st_.fpsModo == 3;
   const int estilo = deVideo ? 4 : st_.fpsEstilo;
   const bool generando = cuenta && cGenerados > 0.5f;
@@ -1233,7 +1233,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     std::snprintf(nG, sizeof nG, "%d", (int)std::lround(cGenerados));
     const float fr = Hud::canal(pal_.barra, 0), fg = Hud::canal(pal_.barra, 1), fb = Hud::canal(pal_.barra, 2);
     const float extra = orilla ? 8.0f : 0.0f;
-    if (estilo == 3) {   /* compacto: un renglon pegado arriba */
+    if (estilo == 3) {   /* compact: one line against the top */
       const std::string det = generando ? std::string(nR) + " + " + nG : (dlss ? std::string(idioma::tr("Capa")) + " " + nc : std::string());
       const float tam = 13.0f, chico = 10.5f, alto = 26.0f;
       const float w = 10.0f + textWidth(nP, tam) + 4.0f + textWidth("fps", chico) + (det.empty() ? 0.0f : 10.0f + textWidth(det, chico)) + 10.0f;
@@ -1251,7 +1251,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       flechaDelCuadroFps(orilla, ink);
       return;
     }
-    if (estilo == 2) {   /* cuadrado: la cifra grande, «fps» debajo y, si se generan cuadros, de donde salen */
+    if (estilo == 2) {   /* square: the large figure, «fps» below and, if frames are generated, where they come from */
       const std::string det = generando ? std::string(nR) + " + " + nG : std::string();
       const float lado = 80.0f, bx = xDer - lado, cx = bx + lado * 0.5f;
       if (bx < 8.0f) return;
@@ -1264,8 +1264,8 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       flechaDelCuadroFps(orilla, ink);
       return;
     }
-    /* como la pastilla: una barra de su alto, la cifra principal en una tesela del azul del acento (como la del modo) y
-       las demas en teselas oscuras (como la del desplegable) */
+    /* like the pill: a bar of its height, the main figure in a tile of the accent's blue (like the mode's) and the others
+       in dark tiles (like the drop-down's) */
     struct Tesela { std::string num, rot; bool acento; };
     std::vector<Tesela> ts;
     ts.push_back({nP, "fps", true});
@@ -1299,9 +1299,9 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     return;
   }
   const bool basico = estilo == 4;
-  /* (v1.18) el basico: con cuadros generados, las tres cifras; sin ellos, solo los del juego */
+  /* (v1.18) the basic one: with generated frames, the three figures; without them, only the game's */
   if (deVideo) {
-    /* los cuadros del video (en `fpsJuego`) y, con la generacion puesta, los generados que se ensenan (en `fpsCapa`) */
+    /* the video's frames (in `fpsJuego`) and, with the generation on, the generated ones shown (in `fpsCapa`) */
     filas.push_back({idioma::tr("Vídeo"), {{nj, "fps"}}});
     if (st_.fpsCapa > 0.5f) {
       filas.push_back({idioma::tr("Generados"), {{nc, "fps"}}});
@@ -1317,25 +1317,25 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   } else if (st_.fpsModo != 0 && !cuenta) {
     filas.push_back({idioma::tr("Juego"), {{nj, "fps"}}});
     if (dlss && !basico) filas.push_back({idioma::tr("Capa"), {{nc, "fps"}}});
-    /* (v1.18) con la generacion de cuadros de MAKO en el juego: lo que llega a la pantalla. MEDIDO con el cargador de
-       Vulkan: MAKO va por debajo de la capa de OdysseyVK, asi que «Juego» (los cuadros que ve la capa) son los de verdad y
-       los generados solo se ven aqui, en los que llegan al visor por la captura */
+    /* (v1.18) with MAKO's frame generation in the game: what reaches the screen. MEASURED with the Vulkan loader: MAKO goes
+       below OdysseyVK's layer, so «Juego» (the frames the layer sees) are the real ones and the generated ones are only
+       seen here, in those that reach the viewer through the capture */
     if (dlss && st_.fg.enJuego && st_.fg.puesta && st_.fg.enPantalla > 0.5f && st_.fg.reales <= 0.5f) {
       char np[16];
       std::snprintf(np, sizeof np, "%d", (int)std::lround(st_.fg.enPantalla));
       filas.push_back({idioma::tr("En pantalla"), {{np, "fps"}}});
     }
   }
-  /* (v1.18) con el contador de MAKO (la capa encima de MAKO y el contador debajo, como el de vkDaedalus): los cuadros del
-     juego y los que MAKO genera, cada segundo */
+  /* (v1.18) with MAKO's counter (the layer above MAKO and the counter below, like vkDaedalus's): the game's frames and
+     those MAKO generates, each second */
   if (!deVideo && cuenta && !(basico && !generando)) {
     char nr[16], ng[16];
     std::snprintf(nr, sizeof nr, "%d", (int)std::lround(cReales));
     std::snprintf(ng, sizeof ng, "%d", (int)std::lround(cGenerados));
     filas.push_back({idioma::tr("Reales"), {{nr, "fps"}}});
     filas.push_back({idioma::tr("Generados"), {{ng, "fps"}}});
-    /* y la suma, lo que sale de MAKO (Rodolfo: «no me da la cuenta»): con x3, cada real son tres en pantalla, uno real y dos
-       generados */
+    /* and the sum, what comes out of MAKO (Rodolfo: «no me da la cuenta»): with x3, each real one is three on screen, one
+       real and two generated */
     char nt[16];
     std::snprintf(nt, sizeof nt, "%d", (int)std::lround(cReales + cGenerados));
     filas.push_back({idioma::tr("En pantalla"), {{nt, "fps"}}});
@@ -1347,11 +1347,11 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       filas.push_back(f);
     }
   if (filas.empty()) return;
-  /* (v1.18) «Nativa»: la profundidad del propio juego (su bufer, o la que le da a DLSS). Antes decia «DLSS» */
+  /* (v1.18) «Nativa»: the game's own depth (its buffer, or the one it gives DLSS). Before, it said «DLSS» */
   const std::string titulo = dlss ? std::string(idioma::tr("Nativa"))
                              : (st_.fpsModo == 0 && cuenta ? std::string("MAKO")
                                                            : st_.fpsModo == 2 && st_.pastilla2D
-                                                                 ? std::string("ShaderHub")   /* (v1.27) alli no hay modelo */
+                                                                 ? std::string("ShaderHub")   /* (v1.27) there is no model there */
                                                                  : std::string(idioma::tr(st_.fpsModo == 2 ? "Modelo de serie" : "Monitor")));
   const float tamR = 12.0f, tamN = 14.0f, tamF = 10.5f, borde = 14.0f, hueco = 10.0f;
   float wRot = 0.0f;
@@ -1364,19 +1364,19 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   float wCols = 0.0f;
   for (size_t j = 0; j < nCol; j++) wCols += wNum[j] + 4.0f + wUni[j] + (j + 1 < nCol ? hueco : 0.0f);
   const float bw = std::max(borde + wRot + 14.0f + wCols + borde, basico ? 0.0f : borde + textWidth(titulo, 10.0f) + borde);
-  /* (v1.18) el basico, sin titulo: las filas empiezan arriba y el alto es el suyo, no el de la pastilla */
+  /* (v1.18) the basic one, without a title: the rows start at the top and the height is its own, not the pill's */
   const float paso = compacta ? 16.0f : 22.0f, y1 = basico ? 7.0f : (compacta ? 20.0f : 28.0f);
   if (basico) ph = 0.0f;
   const float alto = std::max(ph, y1 + paso * (float)filas.size() + (compacta ? 4.0f : 6.0f));
   const float bx = xDer - bw;
   if (bx < 8.0f) return;
-  /* (v1.16) del mismo alto y color que la pastilla, pegado arriba (v1.17: mas alto si hay mas filas) */
+  /* (v1.16) of the same height and colour as the pill, against the top (v1.17: taller if there are more rows) */
   mask9({bx, y0 - top, bw + (orilla ? 8.0f : 0.0f), alto + top}, 1, 8.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1),
         Hud::canal(pal_.barra, 2), 0.94f);
-  cuadroFps_ = {bx, y0, bw + (orilla ? 8.0f : 0.0f), alto};   /* (v1.18) su clic derecho: la generacion de cuadros */
+  cuadroFps_ = {bx, y0, bw + (orilla ? 8.0f : 0.0f), alto};   /* (v1.18) its right click: the frame generation */
   if (!basico) text(titulo, bx + borde, y0 + (compacta ? 5.0f : 9.0f), 10.0f, accent[0], accent[1], accent[2], 1.0f);
   for (size_t i = 0; i < filas.size(); i++) {
-    /* una sola fila (los FPS sin DLSS), a media altura como antes */
+    /* a single row (the FPS without DLSS), half way up as before */
     const float y = filas.size() == 1 && !basico ? y0 + (compacta ? 27.0f : 39.0f) : y0 + y1 + paso * (float)i;
     text(filas[i].rot, bx + borde, y + 1.5f, tamR, dim[0], dim[1], dim[2], dim[3]);
     float x = bx + bw - borde - wCols;
@@ -1426,11 +1426,11 @@ void Hud::drawFpsPreview(const Rect &menu, const float accent[3], const float in
   st_.fpsJuego = fj, st_.fpsCapa = fc, st_.fpsModo = mode, st_.fpsEstilo = style;
 }
 
-/* (v1.18) la vista de depuracion de ShaderBeam: el cuadro con las cuentas y el veredicto, y a cada lado de la raya, que
-   parte es cual. La interfaz se pinta despues del haz: esto no parpadea */
-/* (v1.25) Rodolfo: «la vista de depuracion en shaderbeam se ve mal». Rehecha: el cuadro en dos columnas (a la izquierda
-   las cuentas, a la derecha el veredicto con su titular en grande y en su color), con la letra mas grande, y todo dentro
-   de lo que deja ver el panel (`zona`) y siguiendo a la raya, que ahora se arrastra */
+/* (v1.18) ShaderBeam's debug view: the box with the figures and the verdict, and on each side of the line, which part is
+   which. The interface is painted after the beam: this does not flicker */
+/* (v1.25) Rodolfo: «la vista de depuracion en shaderbeam se ve mal». Remade: the box in two columns (the figures on the
+   left, the verdict on the right with its headline large and in its colour), with larger letters, and everything inside
+   what the panel leaves visible (`zona`) and following the line, which is now dragged */
 void Hud::dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]) {
   const State::HazDepura &d = st_.hazDepura;
   const float fr = Hud::canal(pal_.barra, 0), fg = Hud::canal(pal_.barra, 1), fb = Hud::canal(pal_.barra, 2);
@@ -1442,7 +1442,7 @@ void Hud::dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]
   float wRot = 0.0f, wVal = 0.0f;
   for (const auto &f : d.filas) wRot = std::max(wRot, textWidth(f.first, tamR)), wVal = std::max(wVal, textWidth(f.second, tamN));
   const float anchoIzq = std::max(wRot + 22.0f + wVal, textWidth(titulo, tamT));
-  /* el veredicto, partido en renglones que quepan en su columna */
+  /* the verdict, split in lines that fit its column */
   const float anchoDer = std::max(260.0f, std::min(360.0f, zw - 32.0f - anchoIzq - 3.0f * borde));
   std::vector<std::string> ver;
   {
@@ -1467,7 +1467,7 @@ void Hud::dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]
   const float bw = borde + anchoIzq + borde + borde + anchoDer + borde, alto = 12.0f + std::max(altoIzq, altoDer) + 12.0f;
   const float bx = zx + 16.0f, by = zy + zh - alto - 16.0f;
   mask9({bx, by, bw, alto}, 1, 10.0f, fr, fg, fb, 0.95f);
-  /* a la izquierda, las cuentas */
+  /* on the left, the figures */
   text(titulo, bx + borde, by + 14.0f, tamT, 1.0f, 0.62f, 0.20f, 1.0f);
   float y = by + 12.0f + 30.0f;
   for (const auto &f : d.filas) {
@@ -1475,7 +1475,7 @@ void Hud::dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]
     text(f.second, bx + borde + anchoIzq - textWidth(f.second, tamN), y, tamN, ink[0], ink[1], ink[2], ink[3]);
     y += paso;
   }
-  /* a la derecha, el veredicto: su titular en una pastilla de su color y debajo lo que pasa y que hacer */
+  /* on the right, the verdict: its headline in a lozenge of its colour and below what happens and what to do */
   const float dx = bx + borde + anchoIzq + borde;
   mask9({dx, by + 12.0f, 1.0f, alto - 24.0f}, 1, 0.0f, dim[0], dim[1], dim[2], 0.25f);
   const float tx = dx + borde;
@@ -1489,7 +1489,7 @@ void Hud::dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]
     text(r, tx, y, tamV, ink[0], ink[1], ink[2], 0.92f);
     y += pasoV;
   }
-  /* los letreros de cada lado de la raya, debajo de la banda de las barras: si no caben en su lado, no salen */
+  /* the signs on each side of the line, below the bars' band: if they do not fit on their side, they do not come out */
   const std::string sin = idioma::tr("sin ShaderBeam"), con = idioma::tr("con ShaderBeam");
   const float tamL = 14.0f, hl = 28.0f, ly = d.banda[1] * (float)vh + 8.0f, cx = d.raya * (float)vw;
   const float ws = textWidth(sin, tamL) + 24.0f, wc = textWidth(con, tamL) + 24.0f;
@@ -1503,55 +1503,58 @@ void Hud::dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]
   }
 }
 
-/* (v1.18) el menu de la generacion de cuadros, debajo del cuadrito de los FPS y con su orilla derecha: como el de vkDaedalus,
-   el perfil de MAKO de este juego (ver mako.h). Cinco filas de botones; con algo que no deja (sin MAKO, sin juego), en gris
-   y el pie dice por que */
+/* (v1.18) the frame generation menu, below the FPS box and with its right edge: like vkDaedalus's, this game's MAKO profile
+   (see mako.h). Five rows of buttons; with something that does not allow it (no MAKO, no game), in grey and the footer says
+   why */
 void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float dim[4]) {
   for (auto &fila : fgOpc_)
     for (Rect &r : fila) r = {-10.0f, -10.0f, 0.0f, 0.0f};
   menuFg_ = fgLengua_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   if (!st_.menuFg || cuadroFps_.w <= 0.0f) return;
   const State::Fg &g = st_.fg;
-  /* (v1.18) sobre un video: la generacion de los videos, que es del visor y no de MAKO */
+  /* (v1.18) over a video: the videos' generation, which is the viewer's and not MAKO's */
   const bool deVideo = g.video;
   const bool vale = deVideo || (g.mako && !g.exe.empty());
   struct Fila {
-    int id;                    /* su fila en fgOpc_ (la de aplicarFg): 0 generacion, 1 modelo, 2 multiplicador */
+    int id;                    /* its row in fgOpc_ (aplicarFg's): 0 generation, 1 model, 2 multiplier */
     std::string rot;
     std::vector<std::string> opc;
     int elegida;
   };
-  /* (v1.18) sin fila de tarjeta: MAKO no genera en otra que la del juego («Cross-GPU Frame Generation is unsupported», sus
-     documentos). La del modelo solo sale si hay donde elegir: con Lossless Scaling en Steam (Rodolfo: «que no se muestre lsfg
-     salvo que este instalado»); sin el, el modelo es MAKO FG. Y sin las filas del flujo y del modo rendimiento: se elige el
-     multiplicador y esos dos los prueba el visor solo (fgauto.h); lo que quedo va en un renglon debajo */
+  /* (v1.18) without a card row: MAKO does not generate on one other than the game's («Cross-GPU Frame Generation is
+     unsupported», its documents). The model's only comes out if there is something to choose: with Lossless Scaling in
+     Steam (Rodolfo: «que no se muestre lsfg salvo que este instalado»); without it, the model is MAKO FG. And without the
+     flow and performance mode rows: the multiplier is chosen and the viewer tries those two by itself (fgauto.h); what was
+     left goes in a line below */
   std::vector<Fila> filas;
   if (deVideo) {
     filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
     filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.videoMult - 2});
-    /* (v1.18) y su reescalado (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde aqui») */
+    /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
+       aqui») */
     filas.push_back({3, idioma::tr("Reescalado"), {idioma::tr("Apagado"), idioma::tr("Encendido")}, g.reescala ? 1 : 0});
-    /* (v1.23) y a que resolucion (Rodolfo, con este menu delante: «mete la opcion de reescalado a otras resoluciones
-       aqui tambien en los videos»): la de la pestana Reescalado. Solo con el reescalado encendido */
+    /* (v1.23) and to which resolution (Rodolfo, with this menu in front: «mete la opcion de reescalado a otras resoluciones
+       aqui tambien en los videos»): the Reescalado tab's. Only with the upscaling on */
     if (g.reescala) filas.push_back({4, idioma::tr("Resolución final"), {idioma::tr("Pantalla"), "1080p", "1440p", "4K", "6K", "8K"}, g.reescalaFinal});
   } else {
     filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0});
     if (g.lsfg) filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo});
     filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.multiplicador - 2});
-    /* (v1.27) el ritmo de MAKO, siempre adaptativo (Rodolfo, con x4 en Stray y en Raji: «estoy teniendo tirones de raton / cursor en el juego, afecta
-       a la camara», «recuerdo que framegen solia servir»). MEDIDO con vkcube dentro de gamescope y el contador: fijo x4, 19
-       reales + 56 generados a 75 Hz y 41 + 124 a 165 Hz (el juego, frenado a refresco / 4); adaptativo, 50 + 25 y 60 + 105
-       con un juego de 50 y de 60. Sin fila que elegir (Rodolfo: «haz lo que consideres para hacerlo mas simple»): lo que
-       se enciende o se elige aqui queda adaptativo, y un perfil fijo de otro sitio lo dice el pie */
+    /* (v1.27) MAKO's pacing, always adaptive (Rodolfo, with x4 in Stray and in Raji: «estoy teniendo tirones de raton /
+       cursor en el juego, afecta a la camara», «recuerdo que framegen solia servir»). MEASURED with vkcube inside gamescope
+       and the counter: fixed x4, 19 real + 56 generated at 75 Hz and 41 + 124 at 165 Hz (the game, held back to refresh /
+       4); adaptive, 50 + 25 and 60 + 105 with a game of 50 and of 60. Without a row to choose (Rodolfo: «haz lo que
+       consideres para hacerlo mas simple»): what is turned on or chosen here is left adaptive, and a fixed profile from
+       elsewhere is said in the footer */
   }
   auto disponible = [&](int id, size_t k) { return id != 1 || (k == 0 ? g.lsfg : g.generador); };
-  /* el renglon de debajo de las filas: con un juego, lo que se ajusto solo; con un video, lo que hace su reescalado */
+  /* the line below the rows: with a game, what was adjusted by itself; with a video, what its upscaling does */
   const std::string renglon = deVideo ? (g.reescala ? g.reescalaDicho : std::string()) : g.automatico;
   const bool renglonAuto = vale && !renglon.empty();
-  /* (v1.23) sobre un video, mas ancho: su fila de la resolucion final lleva seis botones */
+  /* (v1.23) over a video, wider: its final resolution row carries six buttons */
   const float mw = deVideo ? 560.0f : 440.0f, pad = 16.0f, filaAlto = 38.0f, rotW = 150.0f, tam = 12.0f;
-  /* (v1.18) sin MAKO FG, su boton debajo de las opciones (Rodolfo: «offer an install button»): lo baja y lo instala sin root
-     (ver mako.h); mientras baja, el mismo boton es la barra de lo que lleva */
+  /* (v1.18) without MAKO FG, its button below the options (Rodolfo: «offer an install button»): it downloads and installs
+     it without root (see mako.h); while downloading, the same button is the progress bar */
   const bool botonInstalar = !deVideo && g.mako && (!g.generador || g.instalando);
   const size_t nFilas = filas.size() + (botonInstalar ? 1 : 0);
   const float altoAuto = renglonAuto ? 22.0f : 0.0f;
@@ -1584,11 +1587,11 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
   }
   const std::vector<std::string> lineasPie = renglones(pie, 11.5f, mw - 2.0f * pad);
   const float alto = 40.0f + filaAlto * (float)nFilas + altoAuto + 6.0f + 16.0f * (float)lineasPie.size() + 12.0f;
-  /* con el cuadrito pegado a la orilla (la pastilla oculta), el menu se queda a 8 de ella: se ven sus esquinas */
+  /* with the box against the edge (the pill hidden), the menu stays 8 from it: its corners are seen */
   const float der = std::min(cuadroFps_.x + cuadroFps_.w, (float)W_ / sc_ - 8.0f);
   const float mx0 = std::max(8.0f, der - mw), my0 = cuadroFps_.y + cuadroFps_.h + 6.0f;
   menuFg_ = {mx0, my0, mw, alto};
-  {   /* (v1.25) la lengueta de la flechita, al pie del submenu que haya abierto (cada uno mide lo suyo) y hacia arriba */
+  {   /* (v1.25) the arrow's tab, at the foot of whichever submenu is open (each measures its own) and upwards */
     const float tw = 30.0f, th = 14.0f;
     fgLengua_ = {mx0 + mw - tw - 8.0f, my0 + alto - 3.0f, tw, th};
     const bool hov = fgLengua_.inside(mx_, my_);
@@ -1637,7 +1640,7 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
       textoCabe(rotulo, r.x + r.w * 0.5f, r.y + 7.0f, 12.0f, r.w - 10.0f, 0.06f, 0.10f, 0.16f, 1.0f, true);
     }
   }
-  if (renglonAuto) {   /* (v1.18) lo que se ajusto solo, o como va la prueba */
+  if (renglonAuto) {   /* (v1.18) what was adjusted by itself, or how the test is going */
     const float y = my0 + 38.0f + filaAlto * (float)nFilas + 3.0f;
     textoCabe(idioma::tr(deVideo ? "Resolución" : "Automático"), mx0 + pad, y, tam, rotW - 8.0f, dim[0], dim[1], dim[2], dim[3]);
     textoCabe(renglon, mx0 + pad + rotW, y, tam, mw - 2.0f * pad - rotW, accent[0], accent[1], accent[2], 1.0f);
@@ -1657,13 +1660,13 @@ bool Hud::cuadroFpsBounds(float *x, float *y, float *w, float *h) const {
 
 bool Hud::menuFgBounds(float *x, float *y, float *w, float *h) const {
   if (!st_.menuFg || menuFg_.w <= 0.0f) return false;
-  /* (v1.25) con la lengueta de la flechita, que cuelga de su pie */
+  /* (v1.25) with the arrow's tab, which hangs from its foot */
   *x = menuFg_.x * sc_, *y = menuFg_.y * sc_, *w = menuFg_.w * sc_, *h = (menuFg_.h + (fgLengua_.w > 0.0f ? fgLengua_.h : 0.0f)) * sc_;
   return true;
 }
 
 /* ---------------------------------------------------------------------------------------------
-   (v1.18) Las animaciones: ver vkui.h
+   (v1.18) The animations: see vkui.h
    --------------------------------------------------------------------------------------------- */
 float Hud::anima(uint64_t clave, float objetivo, float tau, float rango, float desde) {
   auto it = anims_.find(clave);
@@ -1679,7 +1682,7 @@ float Hud::anima(uint64_t clave, float objetivo, float tau, float rango, float d
   const float falta = objetivo - a.v;
   if (falta == 0.0f) return a.v;
   tau = std::max(0.001f, tau);
-  /* lo que le toca: su parte de lo que falta, o el paso minimo (el rango entero en cuatro tau) si esa ya es menor */
+  /* what it is due: its part of what is left, or the minimum step (the whole range in four tau) if that one is smaller */
   const float paso = std::max(std::fabs(falta) * (1.0f - std::exp(-dtAnim_ / tau)), rango * dtAnim_ / (4.0f * tau));
   if (paso >= std::fabs(falta) || std::fabs(falta) < 0.002f * rango) return a.v = objetivo;
   a.v += falta > 0.0f ? paso : -paso;
@@ -1699,7 +1702,7 @@ bool Hud::ratonVivo(float mx, float my) const {
 void Hud::proyecta(const ImagenCpu &im, float x, float y, float *sx, float *sy) {
   const float cx = im.caja.x + im.caja.w * 0.5f, cy = im.caja.y + im.caja.h * 0.5f;
   const float lx = (x - cx) * im.escala, ly = (y - cy) * im.escala;
-  /* primero en torno al eje vertical y luego al horizontal; z, hacia quien mira */
+  /* first about the vertical axis and then about the horizontal one; z, towards the onlooker */
   const float cY = std::cos(im.incY), sY = std::sin(im.incY), cX = std::cos(im.incX), sX = std::sin(im.incX);
   const float x1 = lx * cY, z1 = -lx * sY;
   const float y2 = ly * cX - z1 * sX, z2 = ly * sX + z1 * cX;
@@ -1709,7 +1712,7 @@ void Hud::proyecta(const ImagenCpu &im, float x, float y, float *sx, float *sy) 
 }
 
 bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
-  /* la huella de un trozo de memoria, de ocho en ocho bytes */
+  /* the fingerprint of a piece of memory, eight bytes at a time */
   auto huella = [](const void *p, size_t n, uint64_t h0) {
     const unsigned char *b = static_cast<const unsigned char *>(p);
     uint64_t hh = h0;
@@ -1734,7 +1737,7 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
     ahora.push_back(q);
   }
   for (const ImagenCpu &im : imagenes_) {
-    /* lo que la define (sin su turno, que cambia con cualquier cuadro de antes) y la caja de su proyeccion, holgada */
+    /* what defines it (without its turn, which changes with any earlier square) and the box of its projection, with slack */
     float d[24] = {im.caja.x, im.caja.y, im.caja.w, im.caja.h, im.recorte.x, im.recorte.y, im.recorte.w, im.recorte.h,
                    (float)im.w, (float)im.h, im.radio, im.alfa, im.gris ? 1.0f : 0.0f, im.incX, im.incY, im.escala,
                    im.filo, im.filoAlfa, im.brilloX, im.brilloY, im.brillo, im.color[0] + 2.0f * im.color[1] + 4.0f * im.color[2],
@@ -1759,8 +1762,8 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
   if (!hayPintado_ || pintadoW_ != W_ || pintadoH_ != H_) {
     x0 = 0.0f, y0 = 0.0f, x1 = (float)W_, y1 = (float)H_;
   } else {
-    /* lo de ahora que no estaba y lo de antes que ya no esta. Sin mirar el orden: dos cuadros iguales que solo cambien
-       de turno no se dan (cada fila pinta lo suyo siempre en el mismo orden) */
+    /* what is there now and was not, and what was there before and no longer is. Without looking at the order: two equal
+       squares that only change turn do not occur (each row always paints its own in the same order) */
     auto faltan = [&](const std::vector<Huella> &estos, const std::vector<Huella> &enEsos) {
       std::unordered_map<uint64_t, int> cuenta;
       cuenta.reserve(enEsos.size() * 2u);
@@ -1794,8 +1797,8 @@ void Hud::begin(int w, int h, float altoLogico) {
   v_.clear();
   imagenes_.clear();
   {
-    /* (v1.18) el reloj de las animaciones: lo que paso desde el `begin` anterior (como mucho un cuadro a 30 por segundo:
-       tras un rato quieta, la interfaz no da un salto) y fuera lo que el `begin` anterior ya no uso */
+    /* (v1.18) the animations' clock: what went by since the previous `begin` (at most one frame at 30 per second: after a
+       while still, the interface does not jump) and out with what the previous `begin` no longer used */
     const double ahora = relojPrueba_ >= 0.0 ? relojPrueba_
                                              : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     dtAnim_ = tAnim_ < 0.0 ? 0.0f : (float)std::max(0.0, std::min(1.0 / 30.0, ahora - tAnim_));
@@ -1806,44 +1809,41 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   W_ = w;
   H_ = h;
-  /* La interfaz se dibuja en un lienzo virtual y luego se escala al pixel real del panel.
-     Con tamano automatico: la tarjeta del hub usa el alto logico del escritorio (aqui 1440, o
-     sea x1,5) y el visor usa el alto fisico (2160, o sea x2), porque en el modo 3D el panel se
-     queda con escala 1 y si el visor siguiera el tamano logico la pastilla saldria a media altura.
-     Con --ui-escala o Ctrl+Shift+7 / 8 el tamano se fija a mano y manda sobre lo demas. */
+  /* The interface is drawn on a virtual canvas and then scaled to the panel's real pixel. With automatic size: the hub's
+     card uses the desktop's logical height (here 1440, that is x1.5) and the viewer uses the physical height (2160, that is
+     x2), because in 3D mode the panel stays at scale 1 and if the viewer followed the logical size the pill would come out
+     at half height. With --ui-escala or Ctrl+Shift+7 / 8 the size is fixed by hand and rules over the rest. */
   const float relacion = altoLogico > 0.0f ? (float)h / altoLogico : 0.0f;
   sc_ = scUser_ > 0.25f ? std::max(0.5f, std::min(3.0f, scUser_))
         : relacion > 0.25f ? std::max(1.0f, std::min(2.0f, relacion))
                            : std::max(1.0f, std::min(2.0f, (float)h / 1080.0f));
   const int vw = (int)std::lround((float)w / sc_), vh = (int)std::lround((float)h / sc_);
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && st_.hazDepura.filas.empty()) return;
-  pal_ = paleta();   /* (v1.16) la del modo, para todo lo de este cuadro */
+  pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
 
-  /* v0.79: el acento es el morado del paisaje de la tarjeta (antes verde) y el fondo de la pastilla
-     es el gris casi negro de la tarjeta: las dos piezas se ven de la misma familia. */
-  /* rama experimental: la pastilla va en azul claro (el del chip «AI») y en ambar la de rendimiento (el
-     color del rayo). La tarjeta de la orilla sigue en morado: se vuelve a poner antes de pintarla. */
-  /* (v1.16) la pastilla con la paleta soft de vkDaedalus, como el resto (Rodolfo: «adapta el estilo cuadrado al del
-     resto de la aplicacion»): su morado con la red y su ambar en el modo rendimiento */
-  /* el azul de la cápsula Neural para la red (Rodolfo: «el boton de encendido no tiene el azul de neural»: el encendido y
-     la capsula van del mismo) y el ambar de vkDaedalus en el modo rendimiento */
+  /* v0.79: the accent is the purple of the card's landscape (before, green) and the pill's background is the card's almost
+     black grey: the two pieces look like one family. */
+  /* experimental branch: the pill goes in light blue (the «AI» chip's) and the performance one in amber (the bolt's
+     colour). The card at the edge stays purple: it is set again before painting it. */
+  /* (v1.16) the pill with vkDaedalus's soft palette, like the rest (Rodolfo: «adapta el estilo cuadrado al del
+     resto de la aplicacion»): its purple with the network and its amber in the performance mode */
+  /* the Neural capsule's blue for the network (Rodolfo: «el boton de encendido no tiene el azul de neural»: the power sign
+     and the capsule go in the same one) and vkDaedalus's amber in the performance mode */
   float accent[3] = {st_.rendimiento ? 0xDE / 255.0f : 0.40f, st_.rendimiento ? 0xAA / 255.0f : 0.72f,
                      st_.rendimiento ? 0x7C / 255.0f : 1.0f};
-  if (st_.pastilla2D) accent[0] = marca::rojo()[0], accent[1] = marca::rojo()[1], accent[2] = marca::rojo()[2];   /* (v1.18) ShaderHub, en rojo */
+  if (st_.pastilla2D) accent[0] = marca::rojo()[0], accent[1] = marca::rojo()[1], accent[2] = marca::rojo()[2];   /* (v1.18) ShaderHub, in red */
   float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f};
   float dim[4] = {0.68f, 0.70f, 0.74f, 0.90f};
-  if (!st_.hazDepura.filas.empty() && !st_.panel) {   /* (v1.18) lo de la vista de depuracion de ShaderBeam, con o sin pastilla */
+  if (!st_.hazDepura.filas.empty() && !st_.panel) {   /* (v1.18) the part of ShaderBeam's debug view, with or without a pill */
     fuente_ = hayBarlow_ ? 1 : 0;
     dibujaDepuraHaz(vw, vh, ink, dim);
   }
 
-  /* ---- pastilla superior derecha (v0.78: una sola fila) ----
-     Lo que se toca de verdad mientras se ve un video: el interruptor del 3D, los dos deslizadores y,
-     si el video entro por la tarjeta de la orilla, la casilla de «no volver a preguntar». Salieron
-     el boton de la red (se usa siempre la de Samsung, que es la que mejor mide; las teclas 1 / 2 la
-     siguen cambiando), la fila de Facetracking (informaba, no mandaba: si la camara falla lo dice
-     la linea de abajo a la izquierda), el letrero de la lente encima de la pastilla y los avisos
-     de teclas repartidos, que ahora caben en un renglon. Sigue RECTA, como la pidio Rodolfo. */
+  /* ---- top right pill (v0.78: a single row) ---- What is really touched while watching a video: the 3D switch, the two
+     sliders and, if the video came in through the card at the edge, the «do not ask again» checkbox. The network button
+     went (Samsung's is always used, as it is the one that measures best; keys 1 / 2 still change it), the face tracking row
+     (it informed, it did not command: if the camera fails the line at the bottom left says so), the lens's sign above the
+     pill and the scattered key notices, which now fit in one line. It is still STRAIGHT, as Rodolfo asked for it. */
   chkRecordar_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnEngranaje_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnPeli_ = {-10.0f, -10.0f, 0.0f, 0.0f};
@@ -1851,31 +1851,31 @@ void Hud::begin(int w, int h, float altoLogico) {
   for (Rect &b : btnPre_) b = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnRayo_ = menuRend_ = btnFoco_ = btnAM_[0] = btnAM_[1] = {-10.0f, -10.0f, 0.0f, 0.0f};
   for (int k = 0; k < 4; k++) rendTrack_[k] = rendFila_[k] = {-10.0f, -10.0f, 0.0f, 0.0f};
-  btnRed_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* ya no hay boton de red */
+  btnRed_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* there is no network button any more */
   cuadroFps_ = menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) */
   p2dCerrar_ = p2dEfectos_ = p2dRend_ = p2dFg_ = p2dFgMenos_ = p2dFgMas_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) */
-  /* (v1.17) la pastilla oculta: el cuadrito de los FPS se queda, en la esquina */
+  /* (v1.17) the pill hidden: the FPS box stays, in the corner */
   if (!st_.overlayOn && !st_.panel && cuadroFps()) {
     fuente_ = hayBarlow_ ? 1 : 0;
     dibujaCuadroFps((float)vw, st_.legado ? 76.0f : 56.0f, !st_.legado, true, accent, ink, dim);
     dibujaMenuFg(accent, ink, dim);
   }
-  /* (v1.18) la pastilla, al volver a ensenarse, se hace opaca poco a poco (lo que deja de pintarse se olvida: cada vez
-     que sale, parte de cero) */
+  /* (v1.18) the pill, on being shown again, becomes opaque little by little (what is no longer painted is forgotten: each
+     time it comes out, it starts from zero) */
   if (st_.overlayOn) alfaGlobal_ = anima(clv(70), 1.0f, 0.065f, 1.0f, 0.0f);
   if (st_.overlayOn && st_.pastilla2D) {
-    dibujaPastilla2D(vw, accent, ink, dim);   /* (v1.18) en una pantalla sin 3D: efectos y generacion de cuadros */
+    dibujaPastilla2D(vw, accent, ink, dim);   /* (v1.18) on a screen without 3D: effects and frame generation */
   } else if (st_.overlayOn) {
     const bool leg = st_.legado;
-    fuente_ = hayBarlow_ ? 1 : 0;   /* (v1.16) la letra del resto de la aplicacion */
+    fuente_ = hayBarlow_ ? 1 : 0;   /* (v1.16) the letters of the rest of the application */
     const float aire = 16.0f, anchoDes = 140.0f;
     const char *rotRec = idioma::tr("No volver a preguntar");
     const float anchoRec = 18.0f + 8.0f + textWidth(rotRec, 12.5f);
-    /* el bloque de la derecha: arriba los dos botones de icono (que tipo de 3D), debajo la casilla.
-       Mide lo que la casilla con su letra; sin casilla, lo justo para los dos botones. */
-    /* el hub del modo normal (rama experimental): conversor con la red. Como el de rendimiento: el
-       interruptor, un boton con el chip «AI» que dice Auto o Manual y su menu, y el engranaje. Los
-       deslizadores, el tipo de video y la casilla pasan al menu. */
+    /* the block on the right: the two icon buttons at the top (which kind of 3D), the checkbox below. It measures what the
+       checkbox with its letters does; without a checkbox, just enough for the two buttons. */
+    /* the normal mode's hub (experimental branch): converter with the network. Like the performance one: the switch, a
+       button with the «AI» chip that says Auto or Manual and its menu, and the gear. The sliders, the kind of video and the
+       checkbox go to the menu. */
     /* (v1.12) la pastilla de Profundidad y Salida se fue («el tercero ya no», Rodolfo: los deslizadores
        ya estan en el menu de Manual): fuera del modo de legado, la pastilla es siempre esta. Sin conversor
        (video dividido tal cual, o sin red) no hay Auto que valga: el boton dice Manual y su menu va directo
@@ -2749,9 +2749,10 @@ void Hud::dibujaPanel(int vw, int vh) {
       relleno({col.x + 1.0f, col.y + 1.0f, col.w - 2.0f, col.h - 2.0f}, 7.0f * s, pal_.tarjeta, 0.95f);
       panelCuerpo_ = {col.x + 6.0f * s, col.y + 8.0f * s, col.w - 12.0f * s, col.h - 8.0f * s - 44.0f};
       pieCaja = {col.x, col.y + col.h - 44.0f, col.w, 44.0f};
-      /* (v1.18) la vista previa de los efectos: el visor pinta el juego en toda la pantalla con sus efectos, entero (Rodolfo:
-         «on the preview tab dont split it in half, just show it full now»: sin raya, corte 0). Con el interruptor general
-         apagado sale sin ellos, y abajo, en medio de lo que se ve, lo dice (arriba estan la pastilla y el cuadrito de FPS) */
+      /* (v1.18) la vista previa de los efectos: el visor pinta el juego en toda la pantalla con sus efectos, entero
+         (Rodolfo: «on the preview tab dont split it in half, just show it full now»: sin raya, corte 0). Con el interruptor
+         general apagado sale sin ellos, y abajo, en medio de lo que se ve, lo dice (arriba estan la pastilla y el cuadrito
+         de FPS) */
       /* (v1.23) con raya en las tres (la de los efectos, la de profundidad y la del reescalado), y la raya se arrastra
          (Rodolfo: «si dejas linea divisoria dejame arrastrarla para acomodarla a mi gusto», «hazlo con todas las vistas
          previas»): a su izquierda lo que llega y a su derecha lo que hace la vista. Un agarre a media altura dice que se
@@ -2875,7 +2876,8 @@ void Hud::dibujaPanel(int vw, int vh) {
        ocupan sitio); a los lados las chicas, tres y tres */
     const float izqC = F.x + std::floor((F.w - anchoC * s) * 0.5f), arriba = F.y + arribaT * s;
     std::vector<int> vistas;
-    /* (v1.18) en el orden de `ordenPestanas` si lo hay: Efectos (la 5) junto a Juegos sin cambiar los numeros de las demas */
+    /* (v1.18) en el orden de `ordenPestanas` si lo hay: Efectos (la 5) junto a Juegos sin cambiar los numeros de las
+       demas */
     std::vector<int> orden = st_.ordenPestanas;
     if (orden.empty())
       for (size_t i = 0; i < st_.pestanas.size(); i++) orden.push_back((int)i);
@@ -2975,7 +2977,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         ha = hov && !st_.menuIdioma;
         anclaActualizar = t;
       }
-      /* (v1.18) la del modo rendimiento de ShaderHub, encendida, en el ambar del rendimiento, como su boton de la pastilla */
+      /* (v1.18) la del modo rendimiento de ShaderHub, encendida, en el ambar del rendimiento, como su boton de la
+         pastilla */
       const bool ambarT = nueva || (te.id == "shaderhub_rendimiento" && te.puesta);
       icono({t.x + 16.0f * s, t.y + 22.0f * s, 20.0f * s, 20.0f * s}, iconoTesela(te.icono), ambarT ? hex(0xDEAA7Cu, 0) : hex(0xC9D0D7u, 0),
             ambarT ? hex(0xDEAA7Cu, 1) : hex(0xC9D0D7u, 1), ambarT ? hex(0xDEAA7Cu, 2) : hex(0xC9D0D7u, 2), ambarT ? 1.0f : 0.85f + 0.15f * rt);
@@ -3295,7 +3298,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         const Rect b{der - wb, y + (h - 30.0f) * 0.5f, wb, 30.0f};
         z.subs.push_back(b);
         const bool hb = dentro && b.inside(mx_, my_);
-        /* (v1.18) `borrable`: un aspita a la izquierda del boton (quitar lo de una fuente de efectos); `peligro`, ya armada */
+        /* (v1.18) `borrable`: un aspita a la izquierda del boton (quitar lo de una fuente de efectos); `peligro`, ya
+           armada */
         if (it.borrable) {
           z.aspa = {b.x - 8.0f - 24.0f, y + (h - 24.0f) * 0.5f, 24.0f, 24.0f};
           const bool hx = (dentro && z.aspa.inside(mx_, my_)) || it.peligro;
@@ -3324,8 +3328,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         /* (v1.16) al estilo de vkDaedalus, una casilla a la izquierda del rotulo en vez del interruptor */
         /* (v1.16) `centrado`: la casilla y su rotulo, juntos en medio de la fila */
         float izqI = it.centrado ? std::floor(sitio[i].x + (sitio[i].w - 30.0f - textWidth(it.rotulo, 15.0f)) * 0.5f) : izq;
-        /* (v1.18) un efecto de la lista: el agarre de seis puntos antes de la flechita (se arrastra) y el aspita a la derecha
-           del interruptor (lo quita) */
+        /* (v1.18) un efecto de la lista: el agarre de seis puntos antes de la flechita (se arrastra) y el aspita a la
+           derecha del interruptor (lo quita) */
         if (it.arrastrable) {
           z.agarre = {izqI - 6.0f, y, 22.0f, h};
           const bool ha = (dentro && z.agarre.inside(mx_, my_)) || st_.moviendoFila == (int)i;
@@ -3337,7 +3341,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         const float derSw = it.borrable || it.sitioAspa ? der - 30.0f : der;
         if (it.borrable) {
           z.aspa = {der - 24.0f, y + (h - 24.0f) * 0.5f, 24.0f, 24.0f};
-          /* (v1.18) `peligro`: el aspa ya armada (la segunda picada borra el archivo del efecto), en rojo sin pasar el raton */
+          /* (v1.18) `peligro`: el aspa ya armada (la segunda picada borra el archivo del efecto), en rojo sin pasar el
+             raton */
           const bool hx = (dentro && z.aspa.inside(mx_, my_)) || it.peligro;
           if (hx) mask9(z.aspa, 0, R(12.0f), 0.86f, 0.33f, 0.33f, it.peligro ? 0.45f : 0.22f);
           icono({z.aspa.x + 6.0f, z.aspa.y + 6.0f, 12.0f, 12.0f}, icoCerrar_, hx ? 1.0f : ink[0], hx ? 0.55f : ink[1], hx ? 0.55f : ink[2],
@@ -3358,7 +3363,8 @@ void Hud::dibujaPanel(int vw, int vh) {
           }
           derTexto = pa.x - 12.0f;
         }
-        /* (v1.18) plegable: la flechita delante del rotulo; la flechita y el rotulo pliegan (el sub 1), la pastilla enciende */
+        /* (v1.18) plegable: la flechita delante del rotulo; la flechita y el rotulo pliegan (el sub 1), la pastilla
+           enciende */
         if (it.plegable) {
           const Rect zona{izqI - 4.0f, y, derTexto - izqI + 4.0f, h};
           z.subs.push_back(zona);
@@ -3586,9 +3592,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool hov = hovFila && !it.gris;
         const float tenue = it.gris ? 0.40f : 1.0f;
         /* (v1.18) la carta se inclina hacia el raton (Rodolfo: «una inclinacion de las tarjetas de juego hacia la posicion
-           del mouse»): el lado que tiene el raton se aleja, como si se apretara ahi, hasta 7 grados a los lados y 5 arriba y
-           abajo; crece (un 2 %; desde la v1.19, un 5 %), le sale el marco del acento y un reflejo suave donde esta el raton. Todo va y vuelve poco a
-           poco (y la inclinacion sigue al raton con un poco de retraso). Sin animaciones, lo de antes: solo el marco */
+           del mouse»): el lado que tiene el raton se aleja, como si se apretara ahi, hasta 7 grados a los lados y 5 arriba
+           y abajo; crece (un 2 %; desde la v1.19, un 5 %), le sale el marco del acento y un reflejo suave donde esta el
+           raton. Todo va y vuelve poco a poco (y la inclinacion sigue al raton con un poco de retraso). Sin animaciones, lo
+           de antes: solo el marco */
         const float rc = realce(clv(20, kf), hov);
         const float haciaX = hov ? std::max(-1.0f, std::min(1.0f, (mx_ - (cara.x + cara.w * 0.5f)) / (cara.w * 0.5f))) : 0.0f;
         const float haciaY = hov ? std::max(-1.0f, std::min(1.0f, (my_ - (cara.y + cara.h * 0.5f)) / (cara.h * 0.5f))) : 0.0f;
@@ -3677,9 +3684,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
         /* (v1.15) al pasar el raton, arriba a la derecha de la caratula, el engranaje de sus integraciones (Rodolfo:
            «un engranaje que aparezca al pasar el mouse donde te puse en la foto»). Es el sub 2 */
-        /* (v1.18) y a su izquierda el de sus efectos de ReShade (Rodolfo: «Add a shaders icon to each game on the games tab»),
-           el sub 3. Cada uno sale si tiene su ayuda: dentro de un juego, el engranaje no (Integraciones va en gris) y los
-           efectos si, en el de ese juego */
+        /* (v1.18) y a su izquierda el de sus efectos de ReShade (Rodolfo: «Add a shaders icon to each game on the games
+           tab»), el sub 3. Cada uno sale si tiene su ayuda: dentro de un juego, el engranaje no (Integraciones va en gris)
+           y los efectos si, en el de ese juego */
         /* (v1.18) salen y se van con el realce de la carta, y van donde cae su sitio en la carta inclinada */
         if ((hov || rc > 0.004f) && !it.ayudas.empty()) {
           auto boton = [&](const Rect &b0, const Rect &ico, int cual) {
@@ -3709,7 +3716,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
   }
   alfaGlobal_ = alfaFilas;
-  /* (v1.18) arrastrando un efecto por su agarre: su bloque (la cabecera y sus ajustes) en el acento y una raya donde caeria */
+  /* (v1.18) arrastrando un efecto por su agarre: su bloque (la cabecera y sus ajustes) en el acento y una raya donde
+     caeria */
   if (st_.moviendoFila >= 0 && (size_t)st_.moviendoFila < st_.items.size()) {
     const int bl = st_.items[(size_t)st_.moviendoFila].bloque;
     std::vector<size_t> cabezas;
