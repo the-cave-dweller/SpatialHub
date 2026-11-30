@@ -4664,14 +4664,19 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
        DepthNet::cambiar releases the old one first to give the card its memory back, and if the new one does not open it
        loads the previous one again. */
     /* (v1.48) the OEM mode (oem.h). Asked for, its notice; its yes loads it: the game's depth, whichever the layer has (its
-       buffer or, without it, DLSS's), with the rules of oem.h. Its no leaves everything as it was. Off, the mode it was in */
-    if (ui.oemAsked || ui.oemAnswer) {
-      const int asked = ui.oemAsked, answer = ui.hud.state().oemAsk ? ui.oemAnswer : 0;
+       buffer or, without it, DLSS's), with the rules of oem.h. Its no leaves everything as it was. Off, the mode it was in.
+       (v1.51) The notice comes up until it is accepted once (depthmem::oemAccepted); then it goes straight in. Asked for along
+       with a source (the memory of the game), the source goes first: choosing one takes the OEM mode off */
+    if ((ui.oemAsked || ui.oemAnswer) && !(ui.oemAsked == 1 && ui.depthSourceAsked)) {
+      const int asked = ui.oemAsked;
+      int answer = ui.hud.state().oemAsk ? ui.oemAnswer : 0;
       ui.oemAsked = ui.oemAnswer = 0;
       Hud::State &so = ui.hud.state();
       ui.inputChanged = true;
       auto baseName = [&] { return red.sinRed() ? "rendimiento" : !red.gameDepthWanted() ? "neural" : fuenteJuego() == 1 ? "dlss" : "nativa"; };
-      if (asked == 1 && !ui.oemOn && !so.oemAsk && g_oemPill) {
+      if (asked == 1 && !ui.oemOn && !so.oemAsk && g_oemPill && depthmem::oemAccepted()) {
+        answer = 1;
+      } else if (asked == 1 && !ui.oemOn && !so.oemAsk && g_oemPill) {
         so.oemAsk = true;
         std::printf("[oem] asked for%s: its notice is up (the mode now: %s)\n", ui.oemFromMemory ? " by the memory of this game" : "", baseName());
       } else if (asked == 2 && ui.oemOn) {
@@ -4681,8 +4686,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         std::printf("[oem] off: back to %s\n", baseName());
       }
       if (answer) {
+        const bool shown = so.oemAsk;
         so.oemAsk = false;
         if (answer == 1) {
+          if (shown) depthmem::acceptOem();
           ui.oemBaseSource = fuenteJuego(), ui.oemBaseWanted = red.gameDepthWanted();
           ui.oemOn = true, ui.oemScene = oem::SceneState{};
           ponerFuenteJuego(0), red.setUsarJuego(true);
@@ -4691,8 +4698,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         } else if (ui.oemFromMemory) {
           depthmem::store(ui.gameKey, baseName());   /* what it is left in */
         }
+        if (shown) std::printf("[oem] the notice was answered: %s\n", answer == 1 ? "yes, on" : (std::string("no, it stays in ") + baseName()).c_str());
+        else std::printf("[oem] on%s (its notice was accepted before)\n", ui.oemFromMemory ? ", by the memory of this game" : "");
         ui.oemFromMemory = false;
-        std::printf("[oem] the notice was answered: %s\n", answer == 1 ? "yes, on" : (std::string("no, it stays in ") + baseName()).c_str());
         /* the mouse taken only to answer goes back to the game */
         if (ui.mouseForHub && !ui.hud.overlayVisible() && !so.menuFg) ui.mouseForHub = false, devolverCursor(ui, "el aviso del modo OEM");
       }
@@ -7085,7 +7093,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           ui.layerPresent = layer;
           /* (v1.48) WHICH GAME THIS IS, and the mode it was left in. Rodolfo: «que cada juego recuerde su ultima profundidad». Without
              a line of its own it goes with the one of `*` and, without that one, with the native depth; none of the two takes
-             the performance mode off. The OEM mode asks again each time (its notice), in the native depth meanwhile */
+             the performance mode off. The OEM mode goes in once its notice was accepted; until then it asks, in the native depth meanwhile */
           if (sobreJuego(ui)) {
             const std::string key = gameKeyOf(ui);
             /* (v1.49) a viewer is of one window: once its Steam appid is known it does not change. On closing Stray its process

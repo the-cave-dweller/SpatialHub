@@ -2292,7 +2292,7 @@ void Hud::begin(int w, int h, float altoLogico) {
       cajaAyuda(lineas, std::min(pillModo_.x, (float)vw - 24.0f - 440.0f), pillPanel_.y + pillPanel_.h + 8.0f + bajoAviso, 12.5f);
     }
     if (conOem && btnOem_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento && !st_.oemAsk)   /* (v1.48) */
-      cajaAyuda(renglones(idioma::tr("Modo SAMSUNG: como su programa con los juegos. La geometría tal cual, casi todo detrás de la pantalla, y plano en los menús. Antes de ponerse pregunta: puede disparar un antitrampas."), 12.5f, 420.0f),
+      cajaAyuda(renglones(idioma::tr("Modo SAMSUNG: como su programa con los juegos. La geometría tal cual, casi todo detrás de la pantalla, y plano en los menús. La primera vez avisa: puede disparar un antitrampas."), 12.5f, 420.0f),
                 std::min(btnOem_.x, (float)vw - 24.0f - 440.0f), pillPanel_.y + pillPanel_.h + 8.0f + bajoAviso, 12.5f);
 
     /* ---- the bolt's menu (experimental branch) ---- It hangs below the pill, against its right edge: the three presets

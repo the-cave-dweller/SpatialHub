@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.51: el aviso del modo OEM, una sola vez (v1.51)
+
+- **El aviso del modo OEM sale una vez** (Rodolfo: «solo la advertencia de samsung una vez, las demas ya no»). Aceptado, no vuelve a
+  salir en ningún juego, ni al picar la píldora morada ni al abrir uno que quedó en él: se pone directo. Con «No» sigue preguntando la
+  siguiente vez. Queda apuntado en `~/.local/state/odysseyvk/oem-aceptado` (borrarlo lo trae de vuelta); quien ya tenía un juego en
+  ese modo lo había aceptado y no lo ve más.
+
 ## Versión 1.50: un margen ligero de alcance en los vídeos y su paralaje de la cabeza (v1.50)
 
 - **El margen de alcance** (Rodolfo: «puedes volver a probar un margen ligero de alcance?, quiero un poco de parallax en mis videos»,

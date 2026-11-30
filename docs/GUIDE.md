@@ -167,7 +167,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 - **OEM**, the purple pill to its right, does what Samsung's program does with games on Windows: the engine's own geometry, almost
   everything behind the screen, the separation at a fifth with the game's interface open and at zero in its menus, the weave's
   sharpest filter and the head's real parallax. It is still one image and its depth: the two real views of Samsung's are not there.
-  It asks first, each time, because it can trigger an anticheat. Its two bars are in the pill's *Relief* menu. The *OEM pill*
+  The first time it warns that it can trigger an anticheat (until 1.50, each time). Its two bars are in the pill's *Relief* menu. The *OEM pill*
   switch (Settings → 3D) takes it away.
 - **A game with an anticheat**: the layer inside the game is the same one for Native, DLSS and OEM. OdysseyVK does not put it in
   the games where it recognises an anticheat.

@@ -4406,7 +4406,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     pon(s, "");
     Hud::ItemPanel op;
     op.tipo = Hud::ItemPanel::Interruptor, op.rotulo = idioma::tr("Píldora OEM (modo SAMSUNG)");
-    op.ayuda = idioma::tr("La píldora morada junto a Neural | Rendimiento, sobre un juego con ODYSSEYVK=1: pone el modo OEM, que hace lo que el programa de Samsung con los juegos. Cada vez pregunta antes, porque puede disparar un antitrampas.");
+    op.ayuda = idioma::tr("La píldora morada junto a Neural | Rendimiento, sobre un juego con ODYSSEYVK=1: pone el modo OEM, que hace lo que el programa de Samsung con los juegos. La primera vez avisa de que puede disparar un antitrampas.");
     op.valor = v.oemPill;
     pon(op, "pildora_oem");
 

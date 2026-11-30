@@ -115,4 +115,20 @@ inline bool store(const std::string &key, const std::string &mode) {
   return f.good() && std::rename(tmp.c_str(), to.c_str()) == 0;
 }
 
+/* (v1.51) the OEM mode's notice, once. Rodolfo: «solo la advertencia de samsung una vez, las demas ya no». Accepted, it does not
+   come up again in any game (deleting the file brings it back); a game left in the OEM mode accepted it before 1.51 */
+inline std::string oemNoticePath() { return rutaEstadoOdyssey("oem-aceptado"); }
+inline bool acceptOem() {
+  std::ofstream f(oemNoticePath(), std::ios::trunc);
+  f << "# the OEM mode's notice was accepted: it does not come up again (deleting this file brings it back)\n";
+  f.close();
+  return f.good();
+}
+inline bool oemAccepted() {
+  if (::access(oemNoticePath().c_str(), F_OK) == 0) return true;
+  for (const auto &kv : load())
+    if (kv.second == "oem") return acceptOem(), true;
+  return false;
+}
+
 }  // namespace depthmem
