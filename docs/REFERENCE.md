@@ -25,7 +25,11 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.45
+## New in 1.46
+
+- The capsule's icon stays in its place, and “FPS monitor” off also removes the videos' box.
+
+### New in 1.45
 
 - **Game edges in motion** are cleaner: each depth is paired with its frame.
 - **DLSS's depth by default**, in green, and a click on the capsule goes to Neural, Native and Performance.

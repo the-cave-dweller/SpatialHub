@@ -6741,10 +6741,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                             : (dlss ? 1 : (sobreJuego(ui) && (wv.converterOn() || ui.hud.state().pastilla2D) ? 2 : 0));
       /* (v1.18) over a video, the videos' basic one (mode 3), with its own switch: the video's frames and, with the
          generation on, the generated ones shown */
-      const bool deVideo = modoJ == 0 && g_fpsVideo && ui.esJuego == 0 && !g_ajenas.hayFpsAjeno();
+      /* (v1.46) the settings' FPS monitor, off, takes the videos' box too (Rodolfo: «el fps monitor en el settings no apaga el
+         monitor de cuadros en el modo de video»); on, the videos' has its own switch, `fps_video` */
+      const bool deVideo = modoJ == 0 && g_fpsVideo && g_fpsCuadro && ui.esJuego == 0 && !g_ajenas.hayFpsAjeno();
       const int modo = deVideo ? 3 : modoJ;
       const float vj = deVideo ? fuenteFps : (dlss ? fj : fuenteFps), vs = deVideo ? g_genVideoPorSeg : (dlss ? fc : 0.0f);
-      const bool cuadroPuesto = deVideo ? true : g_fpsCuadro;
+      const bool cuadroPuesto = g_fpsCuadro;
       if ((int)std::lround(vj) != (int)std::lround(hs.fpsJuego) || (int)std::lround(vs) != (int)std::lround(hs.fpsCapa) ||
           hs.fpsCuadro != cuadroPuesto || hs.fpsModo != modo)
         ui.inputChanged = true;

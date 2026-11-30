@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.46: el icono de la cápsula en su sitio, y el monitor de FPS apaga los vídeos (v1.46)
+
+- **El icono de la cápsula** (el del chip o el rayo) se queda a la izquierda en todos los modos: con los cuatro de la 1.45, en
+  Rendimiento saltaba al lado opuesto (Rodolfo).
+- **«FPS monitor»** apagado en Ajustes quita también el cuadro de los vídeos (Rodolfo: «el fps monitor en el settings no apaga el
+  monitor de cuadros en el modo de video»). Encendido, los vídeos siguen con su interruptor, `fps_video`.
+
 ## Versión 1.45: los bordes en movimiento, y la profundidad de DLSS por defecto (v1.45)
 
 - **Los bordes de los juegos en movimiento** (Rodolfo, con Raji: «en movimiento no es tan limpia», y mejoraba al apagar la

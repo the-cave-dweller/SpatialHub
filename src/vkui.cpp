@@ -2039,14 +2039,14 @@ void Hud::begin(int w, int h, float altoLogico) {
       const float c[3] = {accent[0], accent[1], accent[2]};   /* (v1.16) the soft palette's purple or amber */
       const float t = 1.0f + 0.08f * realce(clv(62), hovM);
       mask9(pillModo_, 0, 4.0f, std::min(1.0f, c[0] * t), std::min(1.0f, c[1] * t), std::min(1.0f, c[2] * t), 0.95f);
-      /* (v1.18) the knob slides from one end to the other */
-      const float pm = anima(clv(63), rend ? 1.0f : 0.0f, 0.070f);
-      const Rect bolaM{pillModo_.x + 4.0f + pm * (pillModo_.w - 8.0f - 26.0f), pillModo_.y + 3.0f, 26.0f, 26.0f};
+      /* the icon's little square stays on the left in every mode: since 1.45 the capsule goes through four, and in the
+         performance one it jumped to the other end (Rodolfo) */
+      const Rect bolaM{pillModo_.x + 4.0f, pillModo_.y + 3.0f, 26.0f, 26.0f};
       mask9(bolaM, 0, 4.0f, 0.97f, 0.97f, 0.99f, 1.0f);
       icono({bolaM.x + 4.0f, bolaM.y + 4.0f, 18.0f, 18.0f}, rend ? icoRayo_ : icoChip_, c[0] * 0.85f, c[1] * 0.85f, c[2] * 0.85f, 1.0f);
       const char *nombreModo = rend ? nRendModo : nFuente;
       const float huecoM = wModo - textWidth(nombreModo, 13.0f);
-      const float xtM = (rend ? pillModo_.x + 14.0f : pillModo_.x + 4.0f + 26.0f + 10.0f) + 0.5f * huecoM;
+      const float xtM = pillModo_.x + 4.0f + 26.0f + 10.0f + 0.5f * huecoM;
       text(nombreModo, xtM, pillModo_.y + 8.0f, 13.0f, 0.08f, 0.09f, 0.11f, 1.0f);
     }
 

@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.45
+## Lo nuevo de la 1.46
+
+- El icono de la cápsula se queda en su sitio, y «FPS monitor» apagado quita también el cuadro de los vídeos.
+
+### Lo nuevo de la 1.45
 
 - **Bordes de los juegos en movimiento** más limpios: cada profundidad se empareja con su cuadro.
 - **Profundidad de DLSS por defecto**, en verde, y un clic en la cápsula pasa a Neural, Nativa y Rendimiento.
