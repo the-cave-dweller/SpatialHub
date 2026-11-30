@@ -26,7 +26,13 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.28
+## Lo nuevo de la 1.29
+
+- **El modo rendimiento ya no curva tanto la imagen.** Los textos y los menús no salen con un bulto de relieve encima
+  (las letras se veían dobladas e inclinadas), y en las escenas el relieve es más liso: la curvatura del mapa baja a
+  menos de la mitad y el sujeto sigue en su sitio.
+
+### Lo nuevo de la 1.28
 
 - **La calidad de la generación se ajusta sola también en adaptativo**: la primera vez que un juego genera así, el
   visor prueba el flujo y el modo rendimiento mirando los cuadros de verdad del juego, y lo deja apuntado.

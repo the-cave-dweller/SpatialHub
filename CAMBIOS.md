@@ -29,6 +29,37 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.29: el modo rendimiento, sin tanta curvatura (v1.29)
+
+Rodolfo, con una captura del menú de Stray en 3D (cada rótulo doblado y las letras inclinadas): «alguna idea de mejora
+en el modo rendimiento?», «no son los frame, el tema es la imagen», «lo absurdo es la cantidad de curvatura».
+
+- **De dónde salía.** En modo rendimiento el relieve sale de la propia imagen: la altura y tres pistas (nitidez, color,
+  centro). La de la nitidez sumaba lo fuerte que era cada canto, y un trazo blanco sobre negro (un canto de 0,5 a 1)
+  pesaba como diez veces una textura (0,02 a 0,10): cada texto era «lo más enfocado del cuadro» y salía hacia delante en
+  una mancha del tamaño de la caja. MEDIDO con su captura (`odysseyvk mapa --sueltas`, en la CPU): el mapa de esa
+  pantalla plana tenía un bulto encima de cada rótulo, y la fila de «SLOT 1 · SLOT 2 · SLOT 3» iba de 55 a 201 (de 255).
+  Lo que cae en la ladera de un bulto se inclina y se dobla.
+- **Lo que cambia** (`DepthNet::profundidadSinRed`): la nitidez cuenta cuánto detalle hay y no lo fuerte que es (cada
+  punto aporta como mucho 0,06: un texto pesa lo que ocupa); las manchas pasan dos veces por una caja algo más ancha
+  (una rampa suave en vez de una meseta con esquinas); y las pistas valen según cuánto del cuadro tiene detalle: en un
+  menú (menos del 6 %) se apagan y queda la rampa de la altura, que inclina pero no curva.
+- **MEDIDO** (unidades del mapa; pendiente y curvatura en horizontal, que es lo que inclina y dobla; «parecido» es la
+  correlación con el mapa de antes):
+
+  | imagen | curvatura p99 | pendiente máxima | parecido |
+  |---|---|---|---|
+  | el menú de Stray | 25,0 → 5,6 | 5,3 → 0,8 | 0,71 |
+  | pez | 19,4 → 8,3 | 4,3 → 2,2 | 0,98 |
+  | tren | 25,0 → 8,3 | 4,2 → 2,0 | 0,97 |
+  | ciudad | 27,8 → 11,1 | 4,2 → 2,5 | 0,91 |
+
+  La fila de los rótulos del menú queda de 57 a 80. En las escenas el sujeto sigue donde estaba, más liso. Cuesta de 1 a
+  2 ms más por mapa en la CPU (de 10,5 a 12,7 ms; el visor hace 6 por segundo).
+- **Sin probar** en su pantalla: lo medido es el mapa, no lo que se ve a través de la lente. `ODYSSEYVK_SIN_RED_PISTAS=
+  viejo` deja lo de antes para comparar, y `ODYSSEYVK_SIN_RED_CAJA=<divisor>` cambia el ancho de la mancha (de fábrica
+  20; más bajo, más liso).
+
 ## Versión 1.28: lo primero que se vio de la 1.27 con Stray (v1.28)
 
 Rodolfo, con la 1.27 recién instalada: «stray inicio con muy poco, pero con stutter, luego apague y prendi el framegen y

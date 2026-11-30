@@ -1123,16 +1123,54 @@ void DepthNet::profundidadSinRed(std::vector<float> &d) {
       }
     }
   };
+  /* (v1.29) LA CURVATURA. Rodolfo, con el menu de Stray en modo rendimiento (cada rotulo doblado y las letras
+     inclinadas): «lo absurdo es la cantidad de curvatura». MEDIDO con esa captura: el mapa de una pantalla plana iba de
+     51 a 253, con un bulto encima de cada rotulo. La pista de la nitidez sumaba el tamano del canto, y un trazo blanco
+     sobre negro (un canto de 0,5 a 1) pesaba como diez veces una textura (0,02 a 0,10): cada texto era «lo mas enfocado
+     del cuadro» y salia hacia delante en una mancha del tamano de la caja. Ahora:
+       - la nitidez cuenta CUANTO detalle hay, no lo fuerte que es: cada punto aporta como mucho kTopeCanto, asi que un
+         texto (pocos puntos, muy fuertes) pesa lo que ocupa y una textura (casi todos sus puntos) pesa entera;
+       - las manchas pasan dos veces por una caja algo mas ancha (1/20 del mapa: una rampa suave en vez de una meseta
+         con esquinas, que es lo que curvaba lo que caia en su borde). MEDIDO con 1/34, 1/24, 1/18 y 1/12: la curvatura
+         baja con el ancho (en tres escenas, de 19-28 a 17-19, 11-14, 8 y 6) y a 1/12 el sujeto ya es un bulto sin forma;
+       - y las pistas valen segun cuanto del cuadro tiene detalle: en un menu (casi todo liso) se apagan y queda la
+         rampa de la altura, que inclina pero no curva.
+     ODYSSEYVK_SIN_RED_PISTAS=viejo deja lo de antes, para comparar */
+  static const bool pistasViejas = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_SIN_RED_PISTAS");
+    return e && std::strcmp(e, "viejo") == 0;
+  }();
+  const float kTopeCanto = 0.06f, kHayDetalle = 0.012f;
   std::vector<float> nit(plane, 0.0f), sat(plane, 0.0f), nitB, satB;
+  size_t conDetalle = 0;
   for (int y = 1; y < n - 1; y++)
     for (int x = 1; x < n - 1; x++) {
       const size_t o = (size_t)y * n + x;
       nit[o] = std::fabs(guia_[o + 1] - guia_[o - 1]) + std::fabs(guia_[o + n] - guia_[o - n]);
+      if (nit[o] > kHayDetalle) conDetalle++;
+      if (!pistasViejas) nit[o] = std::min(nit[o], kTopeCanto);
       sat[o] = std::sqrt(opRG_[o] * opRG_[o] + opBY_[o] * opBY_[o]);
     }
-  const int r = std::max(4, n / 24);
+  /* (el taller) ODYSSEYVK_SIN_RED_CAJA=<divisor>: el radio de la caja es el mapa entre ese numero */
+  static const int divisorCaja = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_SIN_RED_CAJA");
+    const int d = e ? std::atoi(e) : 0;
+    return d >= 4 && d <= 64 ? d : 20;
+  }();
+  const int r = pistasViejas ? std::max(4, n / 24) : std::max(3, n / divisorCaja);
   caja(nit, r, nitB);
   caja(sat, r, satB);
+  if (!pistasViejas) {
+    std::vector<float> t;
+    caja(nitB, r, t), nitB.swap(t);
+    caja(satB, r, t), satB.swap(t);
+  }
+  /* cuanto del cuadro tiene detalle: por debajo del 6 % (un menu, un rotulo sobre negro) las pistas no valen; del 20 %
+     en adelante (una escena), enteras */
+  const float cobertura = (float)conDetalle / (float)plane;
+  float fiar = pistasViejas ? 1.0f : (cobertura - 0.06f) / (0.20f - 0.06f);
+  fiar = fiar < 0.0f ? 0.0f : (fiar > 1.0f ? 1.0f : fiar);
+  fiar = fiar * fiar * (3.0f - 2.0f * fiar);
   /* a 0..1 con el percentil 95 de cada pista, para que un punto raro no mande */
   auto normaliza = [&](std::vector<float> &v) {
     std::vector<float> m;
@@ -1154,7 +1192,8 @@ void DepthNet::profundidadSinRed(std::vector<float> &d) {
       const float centro = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);   /* smootherstep, como la saliencia */
       /* las pistas de la imagen, en su propio 0..1 (antes iban 0,25 / 0,10 / 0,15 junto a 0,50 de altura) */
       const float pistas = 0.50f * nitB[o] + 0.20f * satB[o] + 0.30f * centro;
-      d[o] = (1.0f - mezcla) * alt[o] + mezcla * pistas;
+      /* (v1.29) con poco detalle en el cuadro, las pistas dejan su sitio a la altura */
+      d[o] = (1.0f - mezcla * fiar) * alt[o] + mezcla * fiar * pistas;
     }
 }
 

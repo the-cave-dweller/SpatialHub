@@ -25,7 +25,13 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.28
+## New in 1.29
+
+- **Performance mode no longer bends the image so much.** Text and menus no longer get a bump of depth on top of them
+  (letters looked doubled and slanted), and in scenes the depth is smoother: the curvature of the map drops to less than
+  half while the subject stays where it was.
+
+### New in 1.28
 
 - **Frame generation quality tunes itself in adaptive mode too**: the first time a game generates that way, the viewer
   tests the flow scale and the performance mode against the game's real frames and keeps the result.
