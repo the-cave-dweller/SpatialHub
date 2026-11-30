@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.36
+## Lo nuevo de la 1.37
+
+- **La proporción 16:9 / 16:10 de gamescope** sale solo con el hub en un monitor de 4:3.
+
+### Lo nuevo de la 1.36
 
 - **«Superposición de Steam» en Integraciones → Gamescope**: se enciende junto con gamescope (sin ella Steam no activa el
   mando) y dice cómo está en Steam.

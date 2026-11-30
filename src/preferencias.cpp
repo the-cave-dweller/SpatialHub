@@ -52,6 +52,7 @@ extern char **environ;
 #endif
 
 namespace prefs {
+static bool pantallaElegida43();   /* (v1.37) el monitor en el que esta el hub es de 4:3 (o mas cuadrado); mas abajo */
 namespace {
 
 bool leeTexto(const std::string &ruta, std::string &sal) {
@@ -1970,12 +1971,11 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     };
     resolucion("render", idioma::tr("Resolución de renderizado"), "-w -h");
     resolucion("salida", idioma::tr("Resolución de salida"), "-W -H");
-    /* (v1.18) 16:9 o 16:10, con un monitor de 4:3 conectado (o si ya esta en 16:10): ver medidaA */
+    /* (v1.18) 16:9 o 16:10: ver medidaA. (v1.37) Solo con el hub en un monitor de 4:3 (Rodolfo: «16:9 and 16:10 option must
+       only be shown if a 4:3 monitor is currently shown, not on normal scale monitor menus»). Antes bastaba con tener uno
+       conectado, o con estar ya en 16:10 */
     {
-      bool hay43 = en1610;
-      for (const pantallas::Pantalla &pq : pantallas::lista())
-        if (pq.alto > 0 && pq.ancho * 10 < pq.alto * 15) hay43 = true;
-      if (hay43) {
+      if (pantallaElegida43()) {
         Hud::ItemPanel pr;
         pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Proporción"), pr.opciones = {"16:9", "16:10"};
         pr.ayudas = {idioma::tr("Las resoluciones de siempre"),
@@ -3872,6 +3872,11 @@ std::string conectorDePantalla(int cual) {
 static bool g_pantallasViejas = false;   /* releerlas ya (se cambio `sin_3d`) */
 static std::string g_pantallaDeAhora;    /* el conector que pidio quien abrio el panel (el visor) */
 void pantallaDeAhora(const std::string &conector) { g_pantallaDeAhora = conector; }
+static bool pantallaElegida43() {
+  if (g_pantallaElegida < 0 || (size_t)g_pantallaElegida >= g_pantallasVistas.size()) return false;
+  const pantallas::Pantalla &p = g_pantallasVistas[(size_t)g_pantallaElegida];
+  return p.alto > 0 && p.ancho * 10 < p.alto * 15;
+}
 static time_t g_puertoHasta = 0;         /* «Portar el 3D» armado hasta entonces */
 static void pantallasAlPanel(Hud::State &st) {
   static std::vector<pantallas::Pantalla> v;

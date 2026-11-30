@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.37: 16:9 / 16:10, solo en el monitor 4:3 (v1.37)
+
+Rodolfo: «16:9 and 16:10 option must only be shown if a 4:3 monitor is currently shown, not on normal scale monitor menus».
+La fila «Proporción» de Integraciones → Gamescope sale solo con el hub en un monitor de 4:3; antes bastaba con tener uno
+conectado o con estar ya en 16:10. Un juego puesto en 16:10 sigue así al ver el hub en otro monitor; se cambia desde el de
+4:3. Probado en el panel de prueba con sus dos monitores: en DP-4 no sale, en DP-7 sí.
+
 ## Versión 1.36: la superposición de Steam, en las opciones del hub (v1.36)
 
 Rodolfo: «me refiero a en las opciones del hub, si se usa gamescope y se ocupa eso siempre que se encienda junto». En

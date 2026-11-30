@@ -25,7 +25,11 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.36
+## New in 1.37
+
+- **Gamescope's 16:9 / 16:10 choice** is only shown while the hub is on a 4:3 monitor.
+
+### New in 1.36
 
 - **"Steam overlay" in Integrations → Gamescope**: it turns on together with gamescope (without it Steam does not activate
   the gamepad) and shows its state in Steam.
