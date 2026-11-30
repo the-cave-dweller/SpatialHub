@@ -1,24 +1,24 @@
-/* apretado.h — (v1.18) ¿las dos imagenes de un video dividido vienen apretadas a la mitad de ancho, o a su tamano?
-   Rodolfo, con «Край космоса (VR Версия) - Edge of Space (VR Edition)» a pantalla completa: «y este ovalado».
+/* apretado.h — (v1.18) are the two images of a split video squeezed to half their width, or at their own size?
+   Rodolfo, with «Край космоса (VR Версия) - Edge of Space (VR Edition)» full screen: «y este ovalado».
 
-   Ese video mide 1280x664: dos imagenes de 640x664 SIN apretar (las de los visores de carton, donde cada ojo mira su
-   mitad de la pantalla tal cual), y al estirar cada una al ancho entero la Tierra sale el doble de ancha. No tiene las
-   franjas del «completo» de 32:9 (proporcion.h): llena el cuadro como cualquier medio SBS, asi que por la forma del
-   cuadro no se distingue. Dos pistas, y una salida a mano:
+   That video is 1280x664: two 640x664 images NOT squeezed (those for cardboard viewers, where each eye looks at its half of
+   the screen as it is), and stretching each one to the full width makes the Earth come out twice as wide. It lacks the bars
+   of the 32:9 "full" kind (proporcion.h): it fills the frame like any half SBS, so the frame's shape does not tell them
+   apart. Two clues, and a manual way out:
 
-   1. El titulo del video (el que publica el navegador por MPRIS). «Full SBS», «FSBS», «VR», «Cardboard»: sin
-      apretar. «Half SBS», «HSBS»: apretado. Manda la primera que diga algo; VR180 y 360 no cuentan (son otra cosa).
-   2. La propia imagen. Al apretar una imagen a la mitad de ancho sus cambios de izquierda a derecha quedan el doble
-      de bruscos que los de arriba abajo. MEDIDO el 29-nov con 208 cuadros de 11 videos de YouTube, leidos como aqui
-      (reducidos sin deformar y sin filtrar): el cociente entre unos y otros (en logaritmo) da de media -0,31 a +0,21
-      en lo que no va apretado (este video: -0,37) y de +0,30 a +0,49 en tres medios SBS de verdad; cuadro a cuadro
-      separa el 85 %. Pero no basta sola: un video con mucha linea horizontal da -0,31 sin apretar y -0,04 apretado,
-      lo mismo que otro sin apretar. Por eso, sin titulo que lo diga, solo se da por «sin apretar» lo que queda muy
-      por debajo de lo que daria un apretado (media menor que -0,2 con doce escenas), y con titulo la imagen solo sirve
-      para desmentirlo (media claramente por encima de +0,235).
-      Las muestras cuentan cuando la escena ha cambiado (o cada 5 s): diez cuadros de la misma toma son uno.
-   3. A mano: picar otra vez en «Dividido» (vkview.cpp) pasa de automatico a «sin apretar» y a «apretado».
-   Se prueba solo con tools/prueba_apretado.cpp */
+   1. The video's title (the one the browser publishes through MPRIS). «Full SBS», «FSBS», «VR», «Cardboard»: not squeezed.
+      «Half SBS», «HSBS»: squeezed. The first one that says something rules; VR180 and 360 do not count (they are something
+      else).
+   2. The image itself. Squeezing an image to half its width makes its left-to-right changes twice as sharp as the
+      top-to-bottom ones. MEASURED on 29 Nov with 208 frames from 11 YouTube videos, read as here (reduced without
+      distortion or filtering): the ratio between both (in logarithm) averages -0.31 to +0.21 in what is not squeezed (this
+      video: -0.37) and +0.30 to +0.49 in three real half SBS; frame by frame it separates 85 %. But it is not enough alone:
+      a video with many horizontal lines gives -0.31 not squeezed and -0.04 squeezed, the same as another one not squeezed.
+      So, without a title saying so, only what stays well below what a squeezed one would give is taken as "not squeezed"
+      (average below -0.2 with twelve scenes), and with a title the image only serves to contradict it (average clearly above
+      +0.235). Samples count when the scene has changed (or every 5 s): ten frames of the same shot are one.
+   3. By hand: clicking «Dividido» again (vkview.cpp) goes from automatic to "not squeezed" and to "squeezed".
+   Tested alone with tools/prueba_apretado.cpp */
 #pragma once
 
 #include <algorithm>
@@ -30,7 +30,7 @@
 
 namespace apretado {
 
-/* lo que dice el titulo: +1 sin apretar · -1 apretado · 0 nada */
+/* what the title says: +1 not squeezed · -1 squeezed · 0 nothing */
 inline int pistaDelTitulo(const std::string &titulo) {
   std::string t = " ";
   for (unsigned char c : titulo) {
@@ -48,12 +48,12 @@ inline int pistaDelTitulo(const std::string &titulo) {
 
 struct Medida {
   bool vale = false;
-  float lr = 0.0f;         /* log(cambios en horizontal / cambios en vertical) */
-  float oblicuos = 0.5f;   /* de los cantos oblicuos, la parte mas horizontal que vertical */
-  float firma[48] = {};    /* la escena, en 8 x 6 medias */
+  float lr = 0.0f;         /* log(horizontal changes / vertical changes) */
+  float oblicuos = 0.5f;   /* of the oblique edges, the share that is more horizontal than vertical */
+  float firma[48] = {};    /* the scene, as 8 x 6 averages */
 };
 
-/* una medida sobre el trozo [x0,x1) x [y0,y1) de un RGBA de `ancho` puntos por fila, leido SIN deformar */
+/* a measurement over the piece [x0,x1) x [y0,y1) of an RGBA with `ancho` points per row, read WITHOUT distortion */
 inline Medida medir(const uint8_t *rgba, int ancho, int x0, int x1, int y0, int y1) {
   Medida m;
   const int w = x1 - x0, h = y1 - y0;
@@ -71,7 +71,7 @@ inline Medida medir(const uint8_t *rgba, int ancho, int x0, int x1, int y0, int 
         for (int x = bx * w / 8; x < (bx + 1) * w / 8; x += 2) suma += l[(size_t)y * w + x], n++;
       m.firma[by * 8 + bx] = n ? (float)(suma / n) : 0.0f;
     }
-  /* un suavizado de 3x3: fuera el ruido de la compresion */
+  /* a 3x3 smoothing: the compression noise goes out */
   for (int y = 1; y < h - 1; y++)
     for (int x = 1; x < w - 1; x++) {
       const float *c = &l[(size_t)y * w + x];
@@ -91,10 +91,10 @@ inline Medida medir(const uint8_t *rgba, int ancho, int x0, int x1, int y0, int 
     }
   const size_t n = gxs.size();
   if (n < 1000) return m;
-  /* una escena lisa u oscura no dice nada */
+  /* a smooth or dark scene says nothing */
   if ((sx + sy) / (double)n < 1.6) return m;
   m.lr = (float)std::log(std::max(1e-6, sx) / std::max(1e-6, sy));
-  /* los cantos: el 20 % de mas cambio (y al menos 6 niveles) */
+  /* the edges: the 20 % with the most change (and at least 6 levels) */
   int umbral = 511;
   for (size_t ac = 0; umbral > 6; umbral--) {
     ac += (size_t)cuenta[(size_t)umbral];
@@ -104,7 +104,7 @@ inline Medida medir(const uint8_t *rgba, int ancho, int x0, int x1, int y0, int 
   for (size_t i = 0; i < n; i++) {
     if (std::hypot(gxs[i], gys[i]) < (float)umbral) continue;
     const float a = gxs[i] + 0.5f, b = gys[i] + 0.5f;
-    if (a > 4.0f * b || b > 4.0f * a) continue;   /* ni horizontes ni postes: solo lo oblicuo */
+    if (a > 4.0f * b || b > 4.0f * a) continue;   /* neither horizons nor posts: only the oblique */
     ob++;
     if (a > b) hor++;
   }
@@ -116,20 +116,20 @@ inline Medida medir(const uint8_t *rgba, int ancho, int x0, int x1, int y0, int 
 }  // namespace apretado
 
 struct DetectorApretado {
-  int estado = 0;   /* 0 = sin decidir (se queda como siempre: apretado) · 1 = apretado · 2 = sin apretar */
-  int pista = 0;    /* lo que dice el titulo */
+  int estado = 0;   /* 0 = undecided (stays as always: squeezed) · 1 = squeezed · 2 = not squeezed */
+  int pista = 0;    /* what the title says */
   std::deque<float> lr, ob;
   float firma[48] = {};
   bool hayFirma = false;
   double ultima = -1.0;
-  float media = 0.0f, oblicuos = 0.5f;   /* lo ultimo calculado, para el registro */
+  float media = 0.0f, oblicuos = 0.5f;   /* the last thing computed, for the log */
 
   static constexpr size_t kVentana = 24;
-  static constexpr float kMedio = 0.235f;   /* a medio camino entre lo que da lo apretado (+0,47) y lo que no (0) */
+  static constexpr float kMedio = 0.235f;   /* half way between what a squeezed one gives (+0.47) and what one that is not does (0) */
 
   void olvidar() { *this = DetectorApretado{}; }
 
-  /* el titulo ha cambiado (otro video): lo medido ya no vale. true si cambio el estado */
+  /* the title has changed (another video): what was measured no longer counts. true if the state changed */
   bool titulo(const std::string &t) {
     const int antes = estado;
     lr.clear(), ob.clear(), hayFirma = false, ultima = -1.0;
@@ -138,14 +138,14 @@ struct DetectorApretado {
     return estado != antes;
   }
 
-  /* una medida; true si cambio el estado */
+  /* one measurement; true if the state changed */
   bool muestra(const apretado::Medida &m, double ahora) {
     if (!m.vale) return false;
     if (hayFirma) {
       double d = 0;
       for (int i = 0; i < 48; i++) d += std::fabs(m.firma[i] - firma[i]);
       d /= 48.0;
-      /* la misma toma: no es una muestra nueva (salvo cada 5 s, por los videos de una sola escena) */
+      /* the same shot: it is not a new sample (except every 5 s, for single-scene videos) */
       if (ahora - ultima < 1.2 || (d < 6.0 && ahora - ultima < 5.0)) return false;
     }
     std::copy(m.firma, m.firma + 48, firma), hayFirma = true, ultima = ahora;

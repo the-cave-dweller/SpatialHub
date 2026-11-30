@@ -1,49 +1,46 @@
-/* atajos.h — los atajos del hub (Ctrl+Mayus+1..8 y F1) como atajos GLOBALES del escritorio (v0.75).
+/* atajos.h — the hub's shortcuts (Ctrl+Shift+1..8 and F1) as GLOBAL desktop shortcuts (v0.75).
 
-   El visor deja el teclado a la ventana activa (el video, el juego), asi que sus teclas solo le
-   llegaban mientras el tenia el foco: en cuanto se hacia clic en el video, o con un juego delante,
-   Ctrl+Mayus+1 ya no hacia nada. En Wayland una aplicacion no puede quedarse teclas de otra; quien
-   puede es el compositor. KDE lo ofrece por D-Bus (org.kde.kglobalaccel, lo sirve KWin): se registra
-   cada accion con sus teclas y KWin avisa con una senal cuando se pulsan, tenga el foco quien lo tenga.
+   The viewer leaves the keyboard to the active window (the video, the game), so its keys only reached it while it had the
+   focus: as soon as the video was clicked, or with a game in front, Ctrl+Shift+1 did nothing. In Wayland an application
+   cannot grab another one's keys; the compositor can. KDE offers it through D-Bus (org.kde.kglobalaccel, served by KWin):
+   each action is registered with its keys and KWin sends a signal when they are pressed, whoever has the focus.
 
-   Solo estan activos mientras hay un visor abierto: al cerrar se dejan inactivos y las teclas vuelven
-   a las aplicaciones. Quedan apuntados en Ajustes del sistema > Atajos, bajo «OdysseyVK», y ahi se
-   pueden cambiar. `atajos_globales = no` en serve.conf (ODYSSEYVK_ATAJOS=0) no los registra.
+   They are only active while a viewer is open: on closing they are left inactive and the keys go back to the applications.
+   They stay listed in System Settings > Shortcuts, under «OdysseyVK», and can be changed there. `atajos_globales = no` in
+   serve.conf (ODYSSEYVK_ATAJOS=0) does not register them.
 
-   Mayus+1 no es «1» para el compositor sino el simbolo que da la distribucion del teclado («!» en la
-   espanola, «·» con el 3...), asi que cada accion se registra con las dos formas: se le pregunta a
-   xkbcommon que simbolo sale con Mayus en cada tecla de numero. */
+   Shift+1 is not "1" for the compositor but the symbol the keyboard layout gives («!» on the Spanish one, «·» with 3...), so
+   each action is registered in both forms: xkbcommon is asked which symbol comes out with Shift on each number key. */
 #pragma once
 
 #include <map>
 #include <string>
 #include <vector>
 
-/* Los atajos personalizables (v1.09). Cada accion tiene su combinacion de fabrica y la que se
-   elija en el panel de ajustes (seccion ATAJOS DE TECLADO), guardada en serve.conf como
-   `atajo_<clave> = Ctrl+Shift+1`. Las combinaciones se escriben siempre igual: los modificadores en
-   el orden Ctrl, Alt, Shift, Meta y la tecla (A..Z, 0..9, F1..F12, Left, Right, Up, Down, PgUp,
-   PgDown, Home, End, Insert, Delete, Space, Plus o el signo). */
+/* The customisable shortcuts (v1.09). Each action has its default combination and the one chosen in the settings panel
+   (section ATAJOS DE TECLADO), stored in serve.conf as `atajo_<key> = Ctrl+Shift+1`. Combinations are always written the
+   same way: the modifiers in the order Ctrl, Alt, Shift, Meta and the key (A..Z, 0..9, F1..F12, Left, Right, Up, Down, PgUp,
+   PgDown, Home, End, Insert, Delete, Space, Plus or the sign). */
 namespace atajos {
 
 struct Def {
-  const char *nombre;    /* el de la accion en kglobalaccel: "3d", "prof+", ... */
-  const char *clave;     /* la de serve.conf, sin el `atajo_` */
-  const char *texto;     /* lo que se ve en el panel, en español (pasa por idioma::tr) */
-  const char *defecto;   /* la combinacion de fabrica */
+  const char *nombre;    /* the action's name in kglobalaccel: "3d", "prof+", ... */
+  const char *clave;     /* the serve.conf one, without the `atajo_` */
+  const char *texto;     /* what the panel shows, in Spanish (goes through idioma::tr) */
+  const char *defecto;   /* the default combination */
 };
-/* las acciones que se pueden cambiar (nueve desde la v1.12), en el orden del panel */
+/* the actions that can be changed (nine since v1.12), in the panel's order */
 const std::vector<Def> &lista();
-/* la combinacion puesta para cada accion (serve.conf o la de fabrica): nombre -> combinacion */
+/* the combination set for each action (serve.conf or the default): name -> combination */
 std::map<std::string, std::string> combos();
-/* "ctrl + shift + k" -> "Ctrl+Shift+K"; vacio si no se entiende */
+/* "ctrl + shift + k" -> "Ctrl+Shift+K"; empty if not understood */
 std::string normaliza(const std::string &combo);
-/* si lleva Ctrl, Alt o Meta. Hasta la 1.11 hacia falta; desde la 1.12 una tecla sola tambien vale y el
-   panel avisa de que, mientras haya 3D, esa tecla no llega al video ni al juego */
+/* whether it has Ctrl, Alt or Meta. Up to 1.11 it was required; since 1.12 a single key is valid too and the panel warns
+   that, while 3D is on, that key does not reach the video or the game */
 bool tieneModificador(const std::string &combo);
-/* el renglon de las teclas de la pastilla cuando alguna no es la de fabrica (vacio si todas lo son) */
-/* `rendimiento` (rama experimental): el renglon de la pastilla del modo rendimiento, sin Profundidad ni Salida */
-/* `rendimiento` tambien vale para el Auto del modo normal: los dos van sin Profundidad ni Salida */
+/* the pill's line of keys when some is not the default (empty if all are) */
+/* `rendimiento` (experimental branch): the line of the performance mode's pill, without Depth or Pop-out */
+/* `rendimiento` also serves normal mode's Auto: both go without Depth or Pop-out */
 std::string renglonPastilla(bool legado, bool rendimiento = false);
 
 }  // namespace atajos
@@ -55,35 +52,35 @@ public:
   AtajosGlobales(const AtajosGlobales &) = delete;
   AtajosGlobales &operator=(const AtajosGlobales &) = delete;
 
-  /* Registra las acciones y empieza a escuchar. Falso si no hay bus o no es KDE. */
+  /* Registers the actions and starts listening. False if there is no bus or it is not KDE. */
   bool abrir(std::string *err = nullptr);
   bool abierto() const { return bus_ != nullptr && escucha_; }
-  /* Cada cuadro: los nombres de las acciones pulsadas desde la ultima vez ("3d", "prof+", ...). */
+  /* Every frame: the names of the actions pressed since the last time ("3d", "prof+", ...). */
   std::vector<std::string> pulsados();
-  /* Deja los atajos inactivos (las teclas vuelven a las aplicaciones) y suelta el bus. */
+  /* Leaves the shortcuts inactive (the keys go back to the applications) and lets go of the bus. */
   void cerrar();
-  /* (v1.18) las de un juego (Insert, Supr, Fin, RePag, AvPag): se registran al saberse que el 3D va sobre un juego y se
-     dejan inactivas si no; fuera de un juego esas teclas no se le quitan a nadie */
+  /* (v1.18) a game's ones (Insert, Del, End, PgUp, PgDn): registered once 3D is known to be over a game and left inactive
+     otherwise; outside a game those keys are taken from nobody */
   void ponerJuego(bool juego);
-  /* Lo que quedo registrado, para el registro: «3d = Ctrl+Mayus+1, Ctrl+!» */
+  /* What ended up registered, for the log: «3d = Ctrl+Mayus+1, Ctrl+!» */
   const std::string &resumen() const { return resumen_; }
 
-  /* Para probar sin teclado: le pide al escritorio que dispare la accion como si se pulsara. */
+  /* To test without a keyboard: asks the desktop to fire the action as if it were pressed. */
   bool invocar(const std::string &nombre);
 
-  /* Por si un visor murio sin cerrar: deja inactivas todas las acciones. Lo llama el vigilante. */
+  /* In case a viewer died without closing: leaves all the actions inactive. The watcher calls it. */
   static void desactivar();
 
-  /* Los nombres de las acciones, en el orden de las teclas 1..8 y F1. */
+  /* The names of the actions, in the order of keys 1..8 and F1. */
   static const std::vector<std::string> &nombres();
 
-  void anotar(const char *nombre);   /* lo usa la retrollamada del bus */
+  void anotar(const char *nombre);   /* used by the bus callback */
 
 private:
   struct sd_bus *bus_ = nullptr;
   bool escucha_ = false;
   bool juego_ = false;
-  std::string ruta_;   /* la del componente en kglobalaccel */
+  std::string ruta_;   /* the component's one in kglobalaccel */
   std::vector<std::string> cola_;
   std::string resumen_;
 };

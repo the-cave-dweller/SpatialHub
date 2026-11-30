@@ -1,25 +1,25 @@
 #pragma once
-/* fgvideo.h — (v1.18) la generacion de cuadros para los VIDEOS (no los juegos), dentro del visor.
-   Rodolfo: «y no puedes poner una capa de vulkan entre los videos (no juegos) y el 3d donde se puedan generar?» y
+/* fgvideo.h — (v1.18) frame generation for VIDEOS (not games), inside the viewer.
+   Rodolfo: «y no puedes poner una capa de vulkan entre los videos (no juegos) y el 3d donde se puedan generar?» and
    «todo esto puede no afectar a como lo hace con los juegos?, digo, ser independiente».
 
-   Una capa de Vulkan solo vive dentro del programa que dibuja (el juego, mpv): entre la ventana del video y el visor no
-   hay ninguna. Asi que aqui el visor habla con mako-fg-host (MAKO FG, el que instala `odysseyvk mako instalar`) por su
-   protocolo 3, el mismo que usa la capa de MAKO (engine/mako-backend/src/mako_fg.cpp):
-     - Hello (protocolo 3), Devices (la tarjeta del visor, por su deviceUUID) y Open con 2 imagenes de entrada y N de
-       salida RGBA8 optimas, de memoria dedicada exportada (fd opaco), y un semaforo de linea de tiempo exportado
-     - cada cuadro real del video se copia a la entrada b%2 y señala v; Schedule con los tiempos i/(N+1); el host señala
-       v+1..v+N al acabar cada generado; el siguiente real es v+N+1
-   MEDIDO el 27-nov con un clip de 24 fps (tools/prueba_fg_video.cpp): 1,7 ms por cuadro a 1080p y 2,3 ms a 4K en la 4090.
+   A Vulkan layer only lives inside the program that draws (the game, mpv): between the video's window and the viewer there
+   is none. So here the viewer talks to mako-fg-host (MAKO FG, the one `odysseyvk mako instalar` installs) through its
+   protocol 3, the same one MAKO's layer uses (engine/mako-backend/src/mako_fg.cpp):
+     - Hello (protocol 3), Devices (the viewer's card, by its deviceUUID) and Open with 2 input images and N output ones,
+       optimal RGBA8 with exported dedicated memory (opaque fd), and an exported timeline semaphore
+     - each real frame of the video is copied to input b%2 and signals v; Schedule with times i/(N+1); the host signals
+       v+1..v+N as each generated one is done; the next real one is v+N+1
+   MEASURED on 27 Nov with a 24 fps clip (tools/prueba_fg_video.cpp): 1.7 ms per frame at 1080p and 2.3 ms at 4K on the 4090.
 
-   Los generados se copian a un anillo propio (el host vuelve a escribir sus salidas en el lote siguiente, y el visor
-   puede tener cuadros en vuelo que aun los leen) y se ensenan repartidos en el intervalo del video: con x2, el generado
-   entre el real anterior y el nuevo en cuanto llega el nuevo, y el nuevo medio intervalo despues. El video va por eso
-   N/(N+1) de intervalo por detras (21 ms con 24 fps y x2).
+   The generated ones are copied to a ring of our own (the host rewrites its outputs on the next batch, and the viewer may
+   have frames in flight still reading them) and are shown spread over the video's interval: with x2, the generated one
+   between the previous real one and the new one as soon as the new one arrives, and the new one half an interval later. So
+   the video runs N/(N+1) of an interval behind (21 ms with 24 fps and x2).
 
-   Independiente de los juegos: solo se abre con el 3D sobre algo que no es un juego; su mako-fg-host es otro que el de
-   cada juego; nada va a la linea de Steam ni a la capa. Si algo falla, se apaga para la sesion y el 3D sigue con los
-   cuadros reales. */
+   Independent of games: it only opens with 3D over something that is not a game; its mako-fg-host is not any game's;
+   nothing goes to the Steam line or the layer. If anything fails, it is turned off for the session and 3D goes on with the
+   real frames. */
 #include "vkdev.h"
 
 #include <string>
@@ -32,20 +32,20 @@ public:
   FgVideo(const FgVideo &) = delete;
   FgVideo &operator=(const FgVideo &) = delete;
 
-  /* abre (o deja como esta si ya vale) el host y las imagenes para cuadros de w x h con este multiplicador (2 a 4) */
-  /* `formato`: el de la fuente (B8G8R8A8 la captura, R8G8B8A8 la subida por la CPU): el anillo lo lleva igual, porque los
-     bytes pasan tal cual por las imagenes RGBA8 del host */
+  /* opens (or leaves as it is if it already fits) the host and the images for w x h frames with this multiplier (2 to 4) */
+  /* `formato`: the source's (B8G8R8A8 for the capture, R8G8B8A8 for the CPU upload): the ring has the same one, because the
+     bytes go through the host's RGBA8 images as they are */
   bool preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err);
   void cerrar();
   bool abierto() const { return ctx_ >= 0; }
   int multiplicador() const { return (int)n_ + 1; }
 
-  /* un cuadro real nuevo (la imagen importada de la captura, en GENERAL): se copia a la entrada, se piden los generados y
-     se planean sus momentos. Falso si el host fallo (entonces se cierra) */
+  /* a new real frame (the image imported from the capture, in GENERAL): it is copied to the input, the generated ones are
+     requested and their moments planned. False if the host failed (then it is closed) */
   bool nuevoReal(const VkImg &src, double ahora, std::string *err);
-  /* lo que hay que dibujar ahora: la vista de un generado, o VK_NULL_HANDLE (el real). `cambio` = otra que la anterior */
+  /* what has to be drawn now: the view of a generated one, or VK_NULL_HANDLE (the real one). `cambio` = other than before */
   VkImageView vista(double ahora, bool *cambio);
-  /* (v1.18) la imagen de esa vista (en GENERAL) y su tamano: los efectos de ReShade pasan tambien por los generados */
+  /* (v1.18) that view's image (in GENERAL) and its size: ReShade's effects go over the generated ones too */
   VkImage imagenDe(VkImageView v) const {
     for (const Img &im : anillo_)
       if (im.view == v && v != VK_NULL_HANDLE) return im.img;
@@ -53,7 +53,7 @@ public:
   }
   int ancho() const { return w_; }
   int alto() const { return h_; }
-  /* cuantos se han ensenado (para el registro y el estado) */
+  /* how many have been shown (for the log and the state) */
   long reales() const { return reales_; }
   long generados() const { return generadosVistos_; }
 
@@ -66,12 +66,12 @@ private:
   bool crearExportada(Img &im, VkImageUsageFlags uso, int *fd, std::string *err);
   bool crearAnillo(Img &im, std::string *err);
   void destruir(Img &im);
-  bool enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err);   /* el buffer k de cbs_, con su valla */
+  bool enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err);   /* buffer k of cbs_, with its fence */
 
   VkDev *dev_ = nullptr;
   int w_ = 0, h_ = 0;
   VkFormat formato_ = VK_FORMAT_B8G8R8A8_UNORM;
-  uint32_t n_ = 0;   /* generados por real */
+  uint32_t n_ = 0;   /* generated per real one */
   int control_ = -1, ctx_ = -1;
   std::vector<Img> fuente_, destino_, anillo_;
   VkSemaphore tl_ = VK_NULL_HANDLE;
@@ -82,7 +82,7 @@ private:
   uint64_t valor_ = 1, ultimoFin_ = 0;
   long lote_ = 0;
   size_t anilloSig_ = 0;
-  /* el plan: cuando ensenar cada generado del ultimo lote, y luego el real */
+  /* the plan: when to show each generated one of the last batch, and then the real one */
   std::vector<std::pair<double, VkImageView>> plan_;
   VkImageView ultimaVista_ = VK_NULL_HANDLE;
   double ultimoReal_ = -1.0, intervalo_ = 1.0 / 24.0;

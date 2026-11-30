@@ -1,30 +1,29 @@
-/* proporcion.h — (v1.18) la proporcion de un video dividido lado a lado: medio o completo.
+/* proporcion.h — (v1.18) the aspect of a side-by-side split video: half or full.
    Rodolfo: «algunos videos, al momento en el que se convierten, el lado a lado se muestra simetrico. Por ejemplo, en un
    circulo se ve completamente redondo, pero despues de la conversion el circulo parece ovalado».
 
-   Hay dos maneras de guardar un video lado a lado. En el «medio» (el de casi todo YouTube) las dos imagenes van
-   aplastadas a la mitad de ancho dentro de un cuadro de 16:9, y al estirar cada mitad al ancho de la pantalla vuelven
-   a su forma: es lo que hace la trama desde siempre. En el «completo» cada imagen va a su tamano (dos de 1920x1080
-   hacen un video de 3840x1080, de 32:9): a pantalla completa ese video sale con franjas negras arriba y abajo, y al
-   estirar cada mitad al ancho entero la imagen queda el doble de ancha de lo que es. MEDIDO el 29-nov con un cuadro de
-   prueba (un circulo en cada mitad) por el visor: en el completo el circulo sale de 1202 x 601 puntos; en el medio, de
-   1202 x 1201.
+   There are two ways of storing a side-by-side video. In the "half" one (almost all of YouTube) the two images are squashed
+   to half their width inside a 16:9 frame, and stretching each half to the screen's width restores their shape: it is what
+   the weave has always done. In the "full" one each image is at its own size (two 1920x1080 make a 3840x1080 video, 32:9):
+   full screen that video shows black bars above and below, and stretching each half to the full width leaves the image
+   twice as wide as it is. MEASURED on 29 Nov with a test frame (a circle in each half) through the viewer: in the full one
+   the circle comes out 1202 x 601 points; in the half one, 1202 x 1201.
 
-   Arreglo: reconocer el completo por sus franjas y agrandar cada vista hasta que llene la pantalla a su proporcion
-   (weave.frag, tun11.w = cuanto; lo de las filas de la barra del reproductor no se agranda: sigue donde se pica).
-   Las franjas se buscan con cuidado, porque una escena oscura o un rotulo sobre negro no lo son:
-     - por fila se lleva la mayor «cobertura» vista (la parte de sus puntos que no son negros), con un olvido lento:
-       una franja de verdad no se enciende nunca, y la imagen acaba llenando todas sus filas;
-     - la imagen se busca desde el centro hacia fuera: filas con mas de la mitad de sus puntos vistos encendidos. Un
-       rotulo centrado sobre negro (la entrada de muchos videos) no llega;
-     - por fuera de la imagen tiene que haber negro de verdad (la mitad de la franja pegada a la imagen: mas afuera
-       pinta el reproductor su titulo y sus mandos, y eso no cuenta), parecido arriba y abajo;
-     - la cuenta: el ancho de la ventana entre el alto de la imagen. Un 16:9 partido en dos da 3,56; una pelicula
-       ancha partida en dos, 4,78; el medio da de 1,78 a 2,76 (lo mismo que cualquier pelicula). Completo desde 2,9;
-     - y todo eso, igual durante 3 s.
-   Puesto el completo, se quita cuando en esa mitad interior de las franjas aparece imagen durante 1,5 s (otro video,
-   o no eran franjas). Solo lado a lado: de arriba y abajo no hay ejemplos.
-   Se prueba solo con tools/prueba_proporcion.cpp */
+   Fix: recognise the full kind by its bars and enlarge each view until it fills the screen at its aspect (weave.frag,
+   tun11.w = how much; the rows of the player's bar are not enlarged: it stays where it is clicked). The bars are looked for
+   carefully, because a dark scene or a title on black are not bars:
+     - per row the largest "coverage" seen is kept (the share of its points that are not black), with a slow forgetting: a
+       real bar never lights up, and the image ends up filling all its rows;
+     - the image is looked for from the centre outwards: rows with over half of their points seen lit. A centred title on
+       black (the opening of many videos) does not reach that;
+     - outside the image there has to be real black (the half of the bar next to the image: further out the player paints
+       its title and controls, and that does not count), similar above and below;
+     - the maths: the window's width over the image's height. A 16:9 split in two gives 3.56; a wide film split in two,
+       4.78; the half kind gives 1.78 to 2.76 (the same as any film). Full from 2.9;
+     - and all of that, steady for 3 s.
+   Once the full kind is set, it is removed when the image appears in that inner half of the bars for 1.5 s (another video, or
+   they were not bars). Side by side only: there are no top-and-bottom examples.
+   Tested alone with tools/prueba_proporcion.cpp */
 #pragma once
 
 #include <algorithm>
@@ -34,22 +33,22 @@
 
 struct DetectorProporcion {
   bool completo = false;
-  float cuanto = 0.0f;         /* lo que va al sombreador: 0 = medio (nada); si no, cuanto se agranda en vertical (hasta 2) */
-  std::vector<float> visto;    /* por fila, la mayor cobertura vista */
+  float cuanto = 0.0f;         /* what goes to the shader: 0 = half (nothing); otherwise, how much it is enlarged vertically (up to 2) */
+  std::vector<float> visto;    /* per row, the largest coverage seen */
   int seguidas = 0;
-  float altoPropuesto = 0.0f;  /* la parte del alto que ocupa la imagen, segun el ultimo analisis */
+  float altoPropuesto = 0.0f;  /* the share of the height the image takes, according to the last analysis */
   int filaDe = 0, filaHasta = 0;
   double dentroDesde = -1.0;
 
-  static constexpr float kNegro = 0.07f;      /* un punto encendido: por encima de esto (0..1) */
-  static constexpr float kOlvido = 0.997f;    /* a cinco analisis por segundo, la mitad en ~46 s */
+  static constexpr float kNegro = 0.07f;      /* a lit point: above this (0..1) */
+  static constexpr float kOlvido = 0.997f;    /* at five analyses per second, half in ~46 s */
   static constexpr float kCompleto = 2.9f;
-  static constexpr int kSeguidas = 15;        /* 3 s a cinco analisis por segundo */
+  static constexpr int kSeguidas = 15;        /* 3 s at five analyses per second */
 
   void olvidar() { *this = DetectorProporcion{}; }
 
-  /* (v1.18) la parte del alto que ocupa la imagen segun lo visto hasta ahora (1 si no hay franjas iguales arriba y
-     abajo), y sus filas. Para los divididos sin apretar que no llegan a «completo» (apretado.h) */
+  /* (v1.18) the share of the height the image takes according to what has been seen so far (1 if there are no equal bars
+     above and below), and its rows. For the non-squeezed split videos that do not reach "full" (apretado.h) */
   float altoImagen(int lado, int *de = nullptr, int *hasta = nullptr) const {
     if (de) *de = 0;
     if (hasta) *hasta = lado;
@@ -66,8 +65,8 @@ struct DetectorProporcion {
     return (float)(b - a) / (float)lado;
   }
 
-  /* un analisis sobre el cuadro entero (RGBA de lado x lado; `aspecto`, el ancho entre el alto de la ventana).
-     true si cambio lo que hay que poner (`cuanto`) */
+  /* one analysis over the whole frame (RGBA of lado x lado; `aspecto`, the window's width over its height).
+     true if what has to be set (`cuanto`) changed */
   bool analizar(const uint8_t *rgba, int lado, float aspecto, double ahora) {
     if (lado < 16) return false;
     std::vector<float> c((size_t)lado);
@@ -81,7 +80,7 @@ struct DetectorProporcion {
     if (visto.size() != (size_t)lado) visto.assign((size_t)lado, 0.0f);
     for (int y = 0; y < lado; y++) visto[(size_t)y] = std::max(visto[(size_t)y] * kOlvido, c[(size_t)y]);
     if (completo) {
-      /* se quita si la mitad interior de las franjas se llena de imagen */
+      /* it is removed if the inner half of the bars fills with image */
       const int arriba = filaDe, abajo = lado - filaHasta;
       const int za = std::max(2, arriba / 2), zb = std::max(2, abajo / 2);
       double s = 0;
@@ -99,7 +98,7 @@ struct DetectorProporcion {
       }
       return false;
     }
-    /* la imagen, desde el centro hacia fuera */
+    /* the image, from the centre outwards */
     const int medio = lado / 2;
     auto nada = [&] {
       seguidas = 0;
@@ -111,7 +110,7 @@ struct DetectorProporcion {
     while (b < lado && visto[(size_t)b] >= 0.5f) b++;
     const int arriba = a, abajo = lado - b;
     if (arriba < 4 || abajo < 4 || std::abs(arriba - abajo) > std::max(3, lado / 50)) return nada();
-    /* negro de verdad en la mitad de cada franja pegada a la imagen (con dos filas de paso: el reducido las mezcla) */
+    /* real black in the half of each bar next to the image (with two rows of transition: the reduced copy mixes them) */
     for (int y = arriba - arriba / 2; y < arriba - 2; y++)
       if (visto[(size_t)y] > 0.02f) return nada();
     for (int y = b + 2; y < b + abajo / 2; y++)

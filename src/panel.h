@@ -1,14 +1,13 @@
-/* panel.h — pone el panel en el modo geométrico que necesita la trama 3D
-   (1:1, sin escala, sin rotación) y lo restaura al salir. Usa kscreen-doctor (KDE). */
+/* panel.h — sets the panel to the geometric mode the 3D weave needs (1:1, no scaling, no rotation) and restores it on
+   leaving. Uses kscreen-doctor (KDE). */
 #ifndef ODYSSEY_PANEL_H
 #define ODYSSEY_PANEL_H
 
 #include <string>
 #include <vector>
 
-/* Valores de rotacion tal y como los imprime kscreen-doctor (la enum de KScreen, que
-   usa bit-flags; NO es la transformacion de Wayland, donde 1 = 90 grados).
-   Verificado empiricamente con esta version de kscreen-doctor:
+/* Rotation values as kscreen-doctor prints them (KScreen's enum, which uses bit flags; it is NOT Wayland's transform,
+   where 1 = 90 degrees). Verified empirically with this version of kscreen-doctor:
      rotation.none -> 1   rotation.left -> 2   rotation.inverted -> 4   rotation.right -> 8 */
 enum PanelRotation {
   RotUnknown = 0,
@@ -20,21 +19,21 @@ enum PanelRotation {
 
 struct PanelState {
   std::string name;
-  int modeIndex = 0;              /* índice del modo activo en la lista de kscreen-doctor */
-  std::string modeRes;            /* p.ej. "3840x2160@164.98" */
-  std::vector<std::pair<int, std::string>> modes; /* índice -> "3840x2160@60.00" */
+  int modeIndex = 0;              /* index of the active mode in kscreen-doctor's list */
+  std::string modeRes;            /* e.g. "3840x2160@164.98" */
+  std::vector<std::pair<int, std::string>> modes; /* index -> "3840x2160@60.00" */
   double scale = 1.0;
-  int rotation = RotUnknown;      /* ver PanelRotation */
+  int rotation = RotUnknown;      /* see PanelRotation */
   std::string vrr;                /* "Always" | "Automatic" | "Never" | "" */
   bool hdr = false;
-  /* Sitios logicos del escritorio (los que imprime `kscreen-doctor -o` en `Geometry:`).
-     Importan porque al pasar el panel a escala 1 su area logica crece 1,5 veces y se
-     mete encima del monitor de al lado: esa franja compartida es la que se ve duplicada. */
+  /* Logical positions on the desktop (the ones `kscreen-doctor -o` prints under `Geometry:`). They matter because when the
+     panel goes to scale 1 its logical area grows 1.5 times and gets on top of the monitor next to it: that shared strip is
+     the one that looks duplicated. */
   int x = 0, y = 0, w = 0, h = 0;
-  bool geom = false;              /* false = kscreen no nos dio la posicion, no adivinar */
+  bool geom = false;              /* false = kscreen did not give us the position, do not guess */
 };
 
-/* Sitio de una salida, en puntos logicos, para `output.NOMBRE.position.X,Y`. */
+/* Position of an output, in logical points, for `output.NAME.position.X,Y`. */
 struct Placement {
   std::string name;
   int x = 0, y = 0;
@@ -44,47 +43,45 @@ class Panel {
 public:
   static bool available();
   static std::vector<std::string> outputs(std::string *err = nullptr);
-  /* Lee el estado actual de un output (nombre tipo "DP-4"). */
+  /* Reads the current state of an output (a name like "DP-4"). */
   static bool query(const std::string &out, PanelState &st, std::string *err = nullptr);
-  /* Todas las salidas conectadas, con su sitio logico. Sirve para saber donde esta el
-     monitor de al lado antes de agrandar el panel. */
+  /* All connected outputs, with their logical position. Used to know where the monitor next to it is before enlarging the
+     panel. */
   static bool allOutputs(std::vector<PanelState> &todos, std::string *err = nullptr);
-  /* Ancho/alto logicos que va a tener `st` con el modo `modeIndex` y la escala `scale`. */
+  /* Logical width/height `st` will have with mode `modeIndex` and scale `scale`. */
   static bool modeSize(const PanelState &st, int modeIndex, double scale, int &w, int &h);
-  /* Sitios para las DEMAS salidas de forma que no se solapen con el panel cuando este mida
-     panelW x panelH logicos. Devuelve solo las que hay que mover (vacio si ya estan despejadas). */
+  /* Positions for the OTHER outputs so that they do not overlap the panel when it measures panelW x panelH logical points.
+     Returns only those that have to move (empty if they are already clear). */
   static std::vector<Placement> despejar(const std::vector<PanelState> &todos, const std::string &panel,
                                          int panelW, int panelH);
-  /* Elige el índice de modo cuya tasa se acerque más a preferHz (sin pasar de ella). */
+  /* Chooses the index of the mode whose rate is nearest to preferHz (without exceeding it). */
   static int pickMode(const PanelState &st, double preferHz);
-  /* Nombre legible de un modo por su índice kscreen ("3840x2160@119.88"). */
+  /* Readable name of a mode by its kscreen index ("3840x2160@119.88"). */
   static std::string modeName(const PanelState &st, int modeIndex);
-  /* Aplica modo+escala+rotación (y opcionalmente apaga HDR). `dryRun` solo muestra el comando.
-     Con rotacion == RotUnknown no se toca la rotacion. `movidas` se manda en la MISMA orden
-     atomica: cambiar el tamano del panel y mover el otro monitor tienen que ocurrir juntos,
-     si no KWin queda un instante con las dos areas encima. */
+  /* Applies mode+scale+rotation (and optionally turns HDR off). `dryRun` only shows the command.
+     With rotation == RotUnknown the rotation is not touched. `movidas` goes in the SAME atomic order: resizing the panel
+     and moving the other monitor must happen together, otherwise KWin is left for an instant with both areas overlapping. */
   static bool apply(const std::string &out, int modeIndex, double scale, int rotation, bool disableHdr,
                     std::string *err = nullptr, bool dryRun = false,
                     const std::vector<Placement> *movidas = nullptr, bool sinGeometria = false);
-  /* `sinGeometria` (v0.76): no se manda modo, escala, rotacion ni sitios (ya estan como hacen falta);
-     solo lo que no cambia el tamano del escritorio: HDR y sincronizacion adaptativa. */
-  /* (v1.18) Solo el modo (los hercios) de esa salida: ni escala, ni sitio, ni HDR, ni sincronizacion. «Movie Mode» pone
-     asi el monitor a 119,88 Hz y lo devuelve */
+  /* `sinGeometria` (v0.76): mode, scale, rotation and positions are not sent (they already are as needed); only what does
+     not change the desktop's size: HDR and adaptive sync. */
+  /* (v1.18) Only that output's mode (the Hz): neither scale, position, HDR nor sync. "Movie Mode" sets the monitor to
+     119.88 Hz this way and restores it */
   static bool soloModo(const std::string &out, int modeIndex, std::string *err = nullptr);
   static bool restore(const PanelState &st, std::string *err = nullptr,
                       const std::vector<Placement> *otras = nullptr, bool sinGeometria = false);
-  /* Palabra que acepta kscreen-doctor; nullptr si el valor no se reconoce. */
+  /* The word kscreen-doctor accepts; nullptr if the value is not recognised. */
   static const char *rotationWord(int r);
   static bool isLandscape(int r) { return r == RotNone; }
-  /* Guarda / recupera el estado en ~/.local/state/odysseyvk/panel.state, para poder
-     deshacer el cambio aunque el programa muera antes de restaurar. `otras` son los sitios
-     originales de las demas salidas, para devolverlas a su lugar. */
+  /* Saves / recovers the state in ~/.local/state/odysseyvk/panel.state, so that the change can be undone even if the
+     program dies before restoring. `otras` are the original positions of the other outputs, to return them to their place. */
   static bool saveSnapshot(const PanelState &st, std::string *path = nullptr, std::string *err = nullptr,
                            const std::vector<Placement> *otras = nullptr);
   static bool loadSnapshot(PanelState &st, std::string *path = nullptr, std::string *err = nullptr,
                            std::vector<Placement> *otras = nullptr);
   static bool clearSnapshot(std::string *path = nullptr);
-  /* Nombre de la salida que tiene un modo 3840x2160 (el panel G90XF). Vacío si no la hay. */
+  /* Name of the output that has a 3840x2160 mode (the G90XF panel). Empty if there is none. */
   static std::string resolveOutput(const std::string &want);
 };
 
