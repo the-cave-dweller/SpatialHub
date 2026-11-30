@@ -2330,13 +2330,21 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
   return 0.0;
 }
 
-static void arreglarEntornoDelJuego(const std::string &appid) {
+static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv) {
   const bool gs = dentroDeGamescope();
   const integ::Estado e = integ::cargar();
   /* (v1.49) frame generation as this game was left, off until it is turned on in it (fg_memory.h), before the game starts:
      from its first frame and, with gamescope, so that MAKO only goes in with it on (further below) */
+  std::string exeFg = appid.empty() ? std::string() : mako::exeDeJuego(appid, integ::exeDe(e, appid));
+  if (exeFg.empty()) exeFg = fgmem::exeOfCommand(argv);
+  /* (v1.53) x0: its profile, ready before it starts (not in a game with an anticheat); ODYSSEYVK_MAKO_X0=0, as before */
+  const char *x0e = std::getenv("ODYSSEYVK_MAKO_X0");
+  const bool x0 = !(x0e && x0e[0] == '0') && integ::sinCapa(appid).empty();
   if (mako::instalado() && !appid.empty()) {
-    const std::string exe = mako::exeDeJuego(appid, integ::exeDe(e, appid));
+    const std::string exe = exeFg;
+    std::string errP;
+    if (x0 && fgmem::provision(exe, &errP)) std::fprintf(stderr, "[odysseyvk] game %s (%s): its MAKO profile is ready, in x0\n", appid.c_str(), exe.c_str());
+    else if (!errP.empty()) std::fprintf(stderr, "[odysseyvk] game %s (%s): MAKO did not take its profile: %s\n", appid.c_str(), exe.c_str(), errP.c_str());
     const fgmem::Applied a = fgmem::apply(exe);
     if (a.changed)
       std::fprintf(stderr, "[odysseyvk] game %s (%s): frame generation %s, %s\n", appid.c_str(), exe.c_str(), a.on ? "on" : "off",
@@ -2427,14 +2435,14 @@ static void arreglarEntornoDelJuego(const std::string &appid) {
       }
     }
   }
-  /* MAKO, as integ::paraLinea decides it: without gamescope, set; with gamescope, only with this game's frame generation
-     on. And inside gamescope, without its upscaling (a profile that had it set is left without it) */
+  /* MAKO, as integ::paraLinea decides it: set. (v1.53) With gamescope too, in x0 (before, only with this game's frame generation
+     on, and then it could not be turned on with the game open), except in a game with an anticheat. And inside gamescope, without its upscaling (a profile that had it set is left without it) */
   if (!mako::instalado() || appid.empty()) return;
   bool quiere = !gs;
   if (gs) {
-    const std::string exe = mako::exeDeJuego(appid, integ::exeDe(e, appid));
+    const std::string exe = exeFg;
     const mako::Perfil p = exe.empty() ? mako::Perfil{} : mako::leer(exe);
-    quiere = p.existe && p.puesta;
+    quiere = p.existe && (p.puesta || x0);
     if (p.existe && p.escala) {
       std::string err;
       if (mako::fijar(exe, {{"scaling_enabled", "false"}}, &err))
@@ -2471,7 +2479,7 @@ static int cmdJuego(int argc, char **argv) {
   idioma::cargar();   /* for the notice: we get here before main loads it */
   const char *ap = std::getenv("SteamAppId");
   const std::string appid = ap ? ap : "";
-  arreglarEntornoDelJuego(appid);   /* (v1.25) gamescope and MAKO */
+  arreglarEntornoDelJuego(appid, orden.data());   /* (v1.25) gamescope and MAKO */
   if (!appid.empty() && fileExists(marcaNfApagado(appid))) {
     quitarNeuralForge();
     std::fprintf(stderr, "[odysseyvk] Neural Forge apagado para el juego %s: se cayo con el (%s)\n", appid.c_str(),

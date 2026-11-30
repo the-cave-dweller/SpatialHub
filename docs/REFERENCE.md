@@ -25,7 +25,11 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.52
+## New in 1.53
+
+- **x0**: MAKO in the game, generating nothing, so that it can be turned on and off with the game open. Every game starts there.
+
+### New in 1.52
 
 - **FIFO or Mailbox in MAKO's frame generation**, in the FPS box's menu, the FG tab and each game's Integrations.
 

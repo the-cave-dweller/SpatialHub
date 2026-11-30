@@ -574,6 +574,7 @@ Perfil leer(const std::string &exe) {
       else if (k == "target_fps") p.objetivo = std::atoi(v.c_str());
       else if (k == "flow_scale") p.flujo = std::atof(v.c_str());
       else if (k == "performance_mode") p.rendimiento = v == "true";
+      else if (k == "frame_generation_provisioned") p.provista = v == "true";
       else if (k == "mailbox_presentation_compatibility") p.mailbox = v == "true";
       else if (k == "gpu") p.tarjeta = sinComillas(v);
       else if (k == "frame_generation_model") p.modelo = sinComillas(v);

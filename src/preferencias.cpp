@@ -2641,6 +2641,7 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
     pon(o, idDe(que));
   };
   opciones(idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, p.existe && p.puesta ? 1 : 0, "puesta");
+  opciones(idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, p.existe && p.puesta ? std::max(1, std::min(3, p.multiplicador - 1)) : 0, "multiplicador");
   /* (v1.18) the rest belongs to the generation: off, it is not seen (the profile keeps it and it comes back on turning it
      on) */
   if (!(p.existe && p.puesta)) {
@@ -2653,7 +2654,6 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
   /* (v1.18) the model only if there is something to choose: with Lossless Scaling in Steam (Rodolfo: «que no se muestre
      lsfg salvo que este instalado»); without it, MAKO FG */
   if (lsfg) opciones(idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, modelo, "modelo");
-  opciones(idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, std::max(0, std::min(2, p.multiplicador - 2)), "multiplicador");
   /* (v1.49) the flow and the performance mode, by hand as in the FPS box's menu since 1.48 (Rodolfo: «el test de framegen tarda
      mucho, trae de vuelta las opciones manuales»); here the note of the automatic test had stayed */
   opciones(idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flujo, "flujo");
@@ -2934,7 +2934,7 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
   filasPerfilMako(st, ids, j.exe, "");
   Hud::ItemPanel n;
   n.tipo = Hud::ItemPanel::Nota;
-  n.rotulo = !j.enJuego ? idioma::tr("MAKO no está cargado en este juego: hay que volver a abrirlo (con gamescope solo entra con la generación encendida). Lo que elijas se guarda para cuando lo esté.")
+  n.rotulo = !j.enJuego ? idioma::tr("MAKO no está cargado en este juego: hay que volver a abrirlo. Lo que elijas se guarda para cuando lo esté.")
                         : idioma::tr("Se guarda en el perfil de MAKO de este juego y vale en marcha; cambiar de modelo, al volver a abrir el juego.");
   pon(n, "");
 }
@@ -3017,7 +3017,11 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
     }
     c["frame_generation_model"] = sub == 0 ? "'lossless-scaling'" : "'mako-fg'";
     if (sub == 0) mako::asegurarDll();   /* (v1.18) its DLL, noted in MAKO's [global] */
-  } else if (que == "multiplicador") c["multiplier"] = std::to_string(std::max(2, std::min(4, sub + 2)));
+  } else if (que == "multiplicador") {   /* (v1.53) x0 = off */
+    c["frame_generation_enabled"] = sub > 0 ? "true" : "false";
+    if (sub > 0) c["multiplier"] = std::to_string(std::min(4, sub + 1));
+    if (sub > 0 && mako::leer(exe).adaptativa) c["adaptive_max_multiplier"] = c["multiplier"];
+  }
   else if (que == "flujo") {
     char b[16];
     std::snprintf(b, sizeof b, "%.2f", kFlujo[std::max(0, std::min(3, sub))] / 100.0);
@@ -3041,7 +3045,7 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
     if (aviso) *aviso = idioma::trf("MAKO no lo aceptó: {}", {err});
     return true;
   }
-  if (que == "puesta") fgmem::store(exe, sub == 1);   /* (v1.49) this game remembers it */
+  if (que == "puesta" || que == "multiplicador") fgmem::store(exe, sub > 0);   /* (v1.49) this game remembers it */
   if (aviso) *aviso = que == "modelo" || que == "presentacion" ? idioma::tr("guardado; vale al volver a abrir el juego") : idioma::trf("guardado en el perfil de MAKO de {}", {exe});
   return true;
 }

@@ -29,6 +29,19 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.53: x0, MAKO dentro del juego sin generar (v1.53)
+
+- **x0 en el multiplicador** (Rodolfo: «tambien añade el X0 e inicia la primera vez cada juego en ese, porque no me dejan apagar y
+  encenderlo»): MAKO cargado y sin generar, para encenderlo y apagarlo con el juego abierto. Cada juego empieza en x0 y luego recuerda
+  lo suyo. Con gamescope, MAKO solo entraba con la generación ya encendida (1.25): apagada por defecto, no había qué encender.
+  - MEDIDO con MAKO 5.0.0 y vkcube: con su perfil listo y apagado, al encenderlo en marcha genera 1 por cuadro y al apagarlo 0; sin
+    perfil al arrancar, MAKO se queda dormido aunque se escriba después. Por eso el lanzador (`odysseyvk juego`) deja el perfil antes
+    de que el juego arranque; si nunca se ha visto correr, saca el ejecutable de la orden (el «-Win64-Shipping.exe» de Unreal).
+  - En un juego con antitrampas, con gamescope, sigue como antes. `ODYSSEYVK_MAKO_X0=0` en sus variables vuelve a lo de la 1.52.
+  - Sin probar en un juego de verdad con gamescope y Neural Forge a la vez.
+- Cambiar FIFO o Mailbox con el juego abierto no se puede: MAKO lo deja para el siguiente arranque («restart the game to change its WSI
+  present-mode contract»).
+
 ## Versión 1.52: FIFO o Mailbox en MAKO (v1.52)
 
 - **«Presentación: FIFO | Mailbox»** en la generación de cuadros (Rodolfo: «añade opcion fifo a mako»), en el menú del cuadro de FPS,

@@ -1482,10 +1482,14 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     if (k == 0 ? !g.lsfg : !g.generador) return;
     c["frame_generation_model"] = k == 0 ? "'lossless-scaling'" : "'mako-fg'";
     que = dicho = k == 0 ? "LSFG" : "MAKO FG";
-  } else if (fila == 2 && k <= 2) {
-    c["multiplier"] = std::to_string(k + 2);
-    for (const auto &kv : clavesAdaptativa(k + 2, g.hzPantalla)) c[kv.first] = kv.second;   /* (v1.27) and it is the adaptive one's cap */
-    que = dicho = "x" + std::to_string(k + 2);
+  } else if (fila == 2 && k == 0) {   /* (v1.53) x0: off, and the multiplier it had stays */
+    c["frame_generation_enabled"] = "false";
+    que = dicho = "x0";
+  } else if (fila == 2 && k <= 3) {
+    c["multiplier"] = std::to_string(k + 1);
+    c["frame_generation_enabled"] = "true";
+    for (const auto &kv : clavesAdaptativa(k + 1, g.hzPantalla)) c[kv.first] = kv.second;   /* (v1.27) and it is the adaptive one's cap */
+    que = dicho = "x" + std::to_string(k + 1);
   } else if (fila == 3 && k <= 3) {
     char b[16];
     std::snprintf(b, sizeof b, "%.2f", kFlujo[k] / 100.0);
@@ -1511,11 +1515,11 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     c.emplace("flow_scale", b);
     c.emplace("performance_mode", g.rendimiento ? "true" : "false");
     c.emplace("frame_generation_model", g.modelo == 0 ? "'lossless-scaling'" : "'mako-fg'");
-    for (const auto &kv : clavesAdaptativa(fila == 2 ? k + 2 : g.multiplicador, g.hzPantalla)) c.emplace(kv.first, kv.second);   /* (v1.27) it is born adaptive */
+    for (const auto &kv : clavesAdaptativa(fila == 2 && k > 0 ? k + 1 : g.multiplicador, g.hzPantalla)) c.emplace(kv.first, kv.second);   /* (v1.27) it is born adaptive */
   }
   std::string err;
   if (mako::fijar(g.exe, c, &err)) {
-    if (fila == 0) fgmem::store(g.exe, k == 1);   /* (v1.49) this game remembers it */
+    if (fila == 0 || fila == 2) fgmem::store(g.exe, fila == 0 ? k == 1 : k > 0);   /* (v1.49) this game remembers it */
     g.aviso = !g.enJuego ? idioma::trf("{}: guardado; se aplicará cuando MAKO esté en el juego", {dicho})
               : alReabrir ? idioma::trf("{}: guardado; vale al volver a abrir el juego", {dicho})
                           : idioma::trf("{}: guardado en el perfil de MAKO de {}", {dicho, g.exe});
@@ -1539,7 +1543,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   /* (v1.18) and the flow and the performance mode, by themselves (fgauto.h): on choosing a multiplier or turning the
      generation on */
   /* (changing the model is valid on opening the game again: there is nothing to measure there now) */
-  if (g_fgAutoOn && err.empty() && ((fila == 0 && k == 1) || fila == 2)) fgAutoTrasElegir(ui, fila == 2 && multAntes == k + 2);
+  if (g_fgAutoOn && err.empty() && ((fila == 0 && k == 1) || (fila == 2 && k > 0))) fgAutoTrasElegir(ui, fila == 2 && multAntes == k + 1);
   ui.inputChanged = true;
 }
 
@@ -1841,17 +1845,18 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
       return;
     }
     const bool quiere = !g.puesta;
-    const int k = std::max(0, std::min(2, g.multiplicador - 2 + (accion == "fg+" ? 1 : -1)));
+    /* (v1.53) x0, x2, x3, x4 */
+    const int kNow = g.puesta ? g.multiplicador - 1 : 0, k = std::max(0, std::min(3, kNow + (accion == "fg+" ? 1 : -1)));
     /* (v1.27) with the multiplier already at its cap (or at its floor) the key writes nothing. MEASURED in their log of 30
        Nov: with x4 set, the raise key repeated rewrote the profile ten times in two seconds; each one reloaded MAKO
        («updated configuration in place») and started the flow's test again */
     if (accion == "fg") aplicarFg(ui, 0, quiere ? 1 : 0);
-    else if (k + 2 != g.multiplicador) aplicarFg(ui, 2, k);
+    else if (k != kNow) aplicarFg(ui, 2, k);
     /* what was left in the profile (aplicarFg reads it again); if MAKO did not accept it, its reason */
-    const bool hecho = accion == "fg" ? g.puesta == quiere : g.multiplicador == k + 2;
+    const bool hecho = accion == "fg" ? g.puesta == quiere : (g.puesta ? g.multiplicador - 1 : 0) == k;
     ui.extraInfo = !hecho && !g.aviso.empty() ? g.aviso
                    : accion == "fg"           ? std::string(idioma::tr(g.puesta ? "Generación encendida" : "Generación apagada"))
-                                              : idioma::trf("Generación x{}", {std::to_string(g.multiplicador)});
+                                              : idioma::trf("Generación x{}", {std::to_string(g.puesta ? g.multiplicador : 0)});
     ui.extraHasta = glfwGetTime() + 3.0;
     tag = "generacion";
   }

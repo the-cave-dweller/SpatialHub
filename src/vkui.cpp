@@ -1643,7 +1643,7 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
   } else {
     filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0});
     if (g.lsfg) filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo});
-    filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.multiplicador - 2});
+    filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0});   /* (v1.53) x0 = off, with MAKO in the game */
     /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
        framegen tarda mucho, trae de vuelta las opciones manuales») */
     {
@@ -1687,7 +1687,7 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
     else if (g.modelo == 0 && !g.lsfg) pie = idioma::tr("Lossless Scaling no está en Steam: elige MAKO FG.");
     else if (!g.puesta && g.modoPresenta >= 0 && g.modoPresenta != 2 && g.modoPresenta != 3 && g.hzPantalla > 1.0f)
       pie = idioma::trf("El juego no presenta sincronizado con la pantalla (sin FIFO): a {} Hz puede verse a saltos. En Integraciones, «Límite de FPS» → «Pantalla» lo sincroniza con el máximo de cada pantalla.", {std::to_string((int)std::lround(g.hzPantalla))});   /* (v1.27) */
-    else if (!g.enJuego) pie = idioma::tr("MAKO no está cargado en este juego: hay que volver a abrirlo (con gamescope solo entra con la generación encendida). Lo que elijas se guarda para cuando lo esté.");
+    else if (!g.enJuego) pie = idioma::tr("MAKO no está cargado en este juego: hay que volver a abrirlo. Lo que elijas se guarda para cuando lo esté.");
     else if (g.modelo == 1 && !g.generadorJuego)
       pie = idioma::tr("MAKO FG está instalado, pero este juego se abrió sin él: vale al volver a abrirlo (Integraciones se lo da con Steam cerrado).");
     else if (g.puesta && !g.adaptativa && g.enGamescope && g.hzPantalla > 1.0f)

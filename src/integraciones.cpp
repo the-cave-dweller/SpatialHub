@@ -478,7 +478,7 @@ Ajustes paraLinea(const Estado &e, const std::string &appid) {
   Ajustes a = efectivo(e, appid);
   if (!mako::instalado()) a["mako"] = "0";
   else if (a["gamescope"] != "1") a["mako"] = "1";
-  else a["mako"] = makoGenera(e, appid) ? "1" : "0";
+  else a["mako"] = makoGenera(e, appid) || sinCapa(appid).empty() ? "1" : "0";   /* (v1.53) x0: in the game, generating nothing */
   return a;
 }
 

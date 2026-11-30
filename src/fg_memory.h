@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
@@ -83,6 +84,40 @@ inline Applied apply(const std::string &exe) {
   if (!p.existe || p.puesta == a.on) return a;
   a.changed = mako::fijar(exe, {{"frame_generation_enabled", a.on ? "true" : "false"}}, &a.err);
   return a;
+}
+
+/* (v1.53) x0: MAKO in the game and generating nothing, so that it can be turned on and off with the game open. Rodolfo: «añade el
+   X0 e inicia la primera vez cada juego en ese, porque no me dejan apagar y encenderlo». MEASURED with MAKO 5.0.0 and vkcube: with
+   a provisioned profile that is off, turning it on and off live gives 1 and 0 generated per real; with no profile at the start,
+   MAKO stays asleep whatever is written later. So the profile has to be there before the game starts. True if it was written */
+inline bool provision(const std::string &exe, std::string *err = nullptr) {
+  if (exe.empty() || !mako::instalado()) return false;
+  const mako::Perfil p = mako::leer(exe);
+  if (p.existe) return !p.provista && mako::fijar(exe, {{"frame_generation_provisioned", "true"}, {"frame_generation_enabled", p.puesta ? "true" : "false"}}, err);
+  return mako::fijar(exe, {{"frame_generation_enabled", choiceOf(exe) == 1 ? "true" : "false"}, {"multiplier", "2"}, {"flow_scale", "0.85"},
+                           {"performance_mode", "false"}, {"adaptive", "true"}, {"adaptive_target_refresh_rate", "true"}, {"adaptive_max_multiplier", "2"},
+                           {"frame_generation_model", mako::generadorInstalado() || mako::dllLossless().empty() ? "'mako-fg'" : "'lossless-scaling'"}}, err);
+}
+/* the executable of a command, for a game that was never seen running: an Unreal game's «-Win64-Shipping.exe» next to or below the
+   .exe it starts, or that .exe; a Linux game, its program */
+inline std::string exeOfCommand(char *const *argv) {
+  namespace fs = std::filesystem;
+  std::string exe, last;
+  for (int i = 0; argv && argv[i]; i++) {
+    const std::string a = argv[i];
+    if (a == "--") last.clear();
+    else if (last.empty()) last = a;
+    if (a.size() > 4 && strLower(a.substr(a.size() - 4)) == ".exe") exe = a;
+  }
+  if (exe.empty()) return last.empty() ? std::string() : fs::path(last).filename().string();
+  std::error_code ec;
+  fs::recursive_directory_iterator it(fs::path(exe).parent_path(), fs::directory_options::skip_permission_denied, ec), end;
+  for (int seen = 0; !ec && it != end && seen < 20000; it.increment(ec), seen++) {
+    if (it.depth() >= 4) it.disable_recursion_pending();
+    const std::string n = it->path().filename().string();
+    if (n.size() > 19 && n.compare(n.size() - 19, 19, "-Win64-Shipping.exe") == 0) return n;
+  }
+  return fs::path(exe).filename().string();
 }
 
 }  // namespace fgmem

@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.52
+## Lo nuevo de la 1.53
+
+- **x0**: MAKO dentro del juego sin generar, para encenderlo y apagarlo con el juego abierto. Cada juego empieza ahí.
+
+### Lo nuevo de la 1.52
 
 - **FIFO o Mailbox en la generación de cuadros de MAKO**, en el menú del cuadro de FPS, la pestaña FG y las Integraciones de cada juego.
 

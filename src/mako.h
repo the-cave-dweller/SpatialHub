@@ -128,6 +128,7 @@ struct Perfil {
      FIFO: without it MAKO presents in ordered FIFO (effective_present_mode=2) whatever the game asks for; with it, in Mailbox
      (1). It only counts from the game's next start */
   bool mailbox = false;
+  bool provista = false;      /* (v1.53) frame_generation_provisioned: without it, turning it on live does nothing */
   std::string tarjeta;        /* gpu: the card's Vulkan name, or empty (the game's) */
   std::string modelo;         /* frame_generation_model: «mako-fg» (the default, if it does not say) or «lossless-scaling» */
   /* (v1.27) the pacing: `adaptive`. Fixed (MAKO's default), inside gamescope MAKO splits the refresh among the multiplier
