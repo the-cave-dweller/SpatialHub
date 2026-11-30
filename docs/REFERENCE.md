@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.30
+## New in 1.31
+
+- **Ctrl+Shift+9** (the depth view) also saves the depth map of that moment to `~/.local/state/odysseyvk/foto-mapa/`,
+  so the source of a depth artifact can be examined.
+
+### New in 1.30
 
 - **Fewer blocks and repeated outlines next to edges in games.** With the game's own depth the map is refreshed 24
   times per second instead of 6 and arrives sooner: it used to trail moving things by up to 200 ms.

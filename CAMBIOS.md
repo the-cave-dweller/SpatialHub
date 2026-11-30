@@ -29,6 +29,24 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.31: el mapa a un archivo, para los cuadros que siguen (v1.31)
+
+Rodolfo, con la 1.30 y otra captura de Stray: «sigue», «igual». No arregla los cuadros: trae la herramienta para hallarlos.
+
+- **Lo que se creía y no era.** La 1.30 achacó los cuadros al retraso del mapa; con 23 mapas por segundo («23.6 mapas/s»
+  en su registro) y sin cuadros generados siguen igual. Con una escena de postes de profundidad exacta en el visor de
+  prueba, no los reproduce ni el mapa a 518 (sale limpio), ni la imagen movida 8, 16 o 32 px, ni la profundidad movida lo
+  mismo respecto a los colores, ni el relieve de su preajuste «intenso» (topes ×2,75) sobre una pared con manchas. Subir
+  el mapa a 770, que se le propuso, tampoco los habría quitado. Con el relieve «intenso» sí salen puntas donde un poste
+  cruza la barandilla: es otro defecto.
+- **Ctrl+Mayús+9 guarda el mapa** al poner la vista de profundidad: `~/.local/state/odysseyvk/foto-mapa/` con `crudo.pgm`
+  (antes de rótulos y HUD), `rotulos.pgm`, `mapa.pgm` (el que se sube) y `guia.ppm` (los colores que viajan con él). Solo
+  en el equipo y siempre los mismos cuatro archivos. En su registro los rótulos entran y salen del 0 al 4 % del cuadro
+  en esa escena: es lo primero que dirán.
+- **El mando en Stray no era la línea de Steam** (lo que apuntaba la 1.28): con la línea nueva escrita y Stray abierto a
+  las 00:46:55, Steam volvió a cargar su configuración sin activarla. Sin causa todavía.
+- Para el taller: `ODYSSEYVK_TOPE_ESCALA=<x>`, los topes por ojo también con `--mapa-fijo`.
+
 ## Versión 1.30: los cuadros junto a los cantos en los juegos (v1.30)
 
 Rodolfo, con una captura de Stray en 3D (profundidad nativa, modo rendimiento): «pero salen estos cuadros». Ampliada:

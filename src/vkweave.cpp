@@ -917,8 +917,15 @@ void VkWeave::fillUbo(uint8_t *dst) {
      pone mas filo, asi que este numero es el que manda cuanto relieve conserva el borde de un
      objeto. 0 en el shader significa "el de fabrica", por eso se manda siempre positivo. */
   t5[0] = temblorPx_;
-  t5[1] = conTope_ ? 12.67f * topeEscala_ : 0.0f;
-  t5[2] = conTope_ ? 9.98f * topeEscala_ : 0.0f;
+  /* (el taller) ODYSSEYVK_TOPE_ESCALA=<x>: los topes por ese factor, tambien con --mapa-fijo (que no pasa por los
+     preajustes); la ganancia, con ODYSSEYVK_RELIEVE */
+  static const float topeTaller = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_TOPE_ESCALA");
+    return e ? (float)std::atof(e) : 0.0f;
+  }();
+  const float topeX = topeTaller > 0.0f ? topeTaller : topeEscala_;
+  t5[1] = conTope_ ? 12.67f * topeX : 0.0f;
+  t5[2] = conTope_ ? 9.98f * topeX : 0.0f;
   t5[3] = cantoS_;
   /* ODYSSEYVK_FASE_TEMBLOR  temblor de la propia fase de la trama, en ciclos de la lente.
      Por defecto 0 (como venia). Con 0,1 la franja de 4,3 px de la trama baja unas cinco veces

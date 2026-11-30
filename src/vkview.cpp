@@ -262,6 +262,24 @@ static double g_fpsVisto = 0.0, g_mapaMs = 0.0;   /* para el `estado`: lo ensena
    cuadros del visor que tardaron mas de refresco y medio (cada uno es un refresco perdido: un destello con el haz) y lo
    que tarda el cuadro del visor en la tarjeta (la media de los ultimos 5 s) */
 static double g_hzPanel = 0.0, g_tarjetaMs = 0.0;
+/* (v1.31) EL MAPA, A UN ARCHIVO. Rodolfo, con Stray y la 1.30: «igual» (los cuadros junto a los postes). Tres causas
+   supuestas (resolucion, retraso, umbral del corte) no los reproducen con una escena de profundidad exacta: hace falta el
+   mapa de verdad. Al poner la vista de depuracion (Ctrl+Mayus+9) el hilo de la red guarda una vez, en
+   ~/.local/state/odysseyvk/foto-mapa/: crudo.pgm (el mapa antes de rotulos y HUD), rotulos.pgm (despues de los rotulos),
+   mapa.pgm (despues del HUD y de las otras capas: el que se sube) y guia.ppm (los colores que viajan con el). Solo en este
+   equipo y siempre los mismos cuatro archivos */
+static std::atomic<bool> g_fotoMapa{false};
+static void guardaFoto(const char *nombre, const uint8_t *d, int n, int canales) {
+  ::mkdir(rutaEstadoOdyssey("foto-mapa").c_str(), 0700);
+  const std::string ruta = rutaEstadoOdyssey("foto-mapa") + "/" + nombre;
+  FILE *f = std::fopen(ruta.c_str(), "wbe");
+  if (!f) return;
+  std::fprintf(f, "P%d\n%d %d\n255\n", canales == 1 ? 5 : 6, n, n);
+  if (canales == 1) std::fwrite(d, 1, (size_t)n * n, f);
+  else
+    for (size_t i = 0; i < (size_t)n * n; i++) std::fwrite(d + 4 * i, 1, 3, f);
+  std::fclose(f);
+}
 static uint64_t g_refrescosLentos = 0, g_vueltasLargas = 0;   /* y, de esos, los que son del visor: su vuelta paso de un refresco */
 /* (v1.16) y para la vista de depuracion del panel: los mapas hechos (de ahi, los mapas por segundo) y lo de la red sola */
 static long long g_mapasHechos = 0;
@@ -1774,6 +1792,7 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
   }
   else if (accion == "verprof") {   /* el bucle se lo pasa a la trama y avisa bajo la pastilla */
     ui.verProfundidad = !ui.verProfundidad;
+    if (ui.verProfundidad) g_fotoMapa = true;   /* (v1.31) y el mapa, a un archivo */
     std::printf("[depuracion] vista de profundidad %s (%s)\n", ui.verProfundidad ? "puesta" : "quitada", origen);
   }
   /* en el modo rendimiento no hay Profundidad ni Salida: la separacion la pone el menu del rayo */
@@ -3023,6 +3042,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          std::vector<uint8_t> mk, sal;
          int gw = 0, gh = 0, sLado = 0;
          if (ok) t.red->rejillaSaliencia(sal, sLado);   /* 4 KB: se copia siempre, se sube solo si se mira */
+         const int nFoto = t.red->size();
+         const bool foto = ok && m.size() == (size_t)nFoto * nFoto && t.copia.size() >= m.size() * 4 && g_fotoMapa.exchange(false);
+         if (foto) guardaFoto("crudo.pgm", m.data(), nFoto, 1), guardaFoto("guia.ppm", t.copia.data(), nFoto, 4);
          if (ok && t.apoyar) {
            /* los subtitulos y cualquier texto: van al plano de la pantalla para que no se deslicen
               con la cabeza. Se hace aqui, con la misma foto que genero este mapa. La memoria no
@@ -3031,6 +3053,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
            frac = anclarTexto(t.copia.data(), t.sz, t.sz, m, t.red->focusPlane(), 8, &mk, &gw, &gh, &memoriaTexto,
                               t.juego);
          }
+         if (foto) guardaFoto("rotulos.pgm", m.data(), nFoto, 1);
          /* (v1.13, fase 3c) el HUD del juego, con su mascara exacta (la capa lee la imagen donde el juego lo dibuja):
             al plano de la pantalla, como un rotulo. Sin ella (otro juego, ODYSSEYVK_HUD=0) no cambia nada */
          /* `hud_plano = no` en serve.conf (ODYSSEYVK_HUD_PLANO=0): el HUD se queda con el relieve de lo que tiene detras */
@@ -3061,6 +3084,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
              zs = g_zonasAjenas;
            }
            if (!zs.empty()) aplanarZonas(m, t.red->size(), t.red->focusPlane(), zs);
+         }
+         if (foto) {
+           guardaFoto("mapa.pgm", m.data(), nFoto, 1);
+           std::printf("[foto] el mapa de ahora, guardado en %s (%d x %d, %s, rotulos %.1f %%)\n", rutaEstadoOdyssey("foto-mapa").c_str(), nFoto,
+                       nFoto, t.red->usandoJuego() ? "profundidad del juego" : "red o imagen", frac * 100.0f);
+           std::fflush(stdout);
          }
          /* y el reparto por ojo con los huecos rellenos (antes lo hacia el hilo que dibuja) */
          std::vector<uint8_t> rg;

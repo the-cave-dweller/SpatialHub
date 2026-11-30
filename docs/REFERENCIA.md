@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.30
+## Lo nuevo de la 1.31
+
+- **Ctrl+Mayús+9** (la vista de profundidad) guarda además el mapa de ese momento en
+  `~/.local/state/odysseyvk/foto-mapa/`, para poder mirar de dónde sale un defecto del relieve.
+
+### Lo nuevo de la 1.30
 
 - **Menos cuadros y siluetas repetidas junto a los cantos en los juegos.** Con la profundidad del propio juego el mapa
   se renueva 24 veces por segundo en vez de 6 y llega antes: iba hasta 200 ms por detrás de lo que se movía.
