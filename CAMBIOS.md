@@ -29,6 +29,35 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.32: las motas de la profundidad del juego, fuera (v1.32)
+
+Rodolfo, con la vista de profundidad de Stray: los cuadros se ven ya en el mapa; «not pollen at all, its the glitch».
+
+- **MEDIDO con el mapa guardado de su sesión** (Ctrl+Mayús+9 de la 1.31): `crudo.pgm`, la profundidad tal como la da la
+  capa, trae 998 grupos sueltos de 1 a 9 puntos (507 de un solo punto), con valores de 68 a 209 sobre un entorno de 10.
+  No los ponen ni los rótulos (cambian el 1,3 % del mapa, un recuadro de la pared de la derecha) ni el HUD (0,00 %). El
+  afinado de los cantos los toma por objetos. De dónde salen no se sabe: en la imagen casi no hay nada en esos puntos (la
+  diferencia de color con su entorno es 11 niveles, contra 8 a seis puntos de ellos).
+- **`motas.h`**: apertura por área de la cercanía (12 puntos; `ODYSSEYVK_MOTAS`, 0 = apagado): se rebaja todo pico más
+  pequeño que eso al nivel en que se junta con lo de alrededor. Un poste de un punto de ancho no cambia. Con el mapa de
+  Stray cambia el 2,6 % de los puntos, los de la zona de motas bajan de 488 a 197 y un poste de la barandilla
+  queda idéntico. Cuesta unos 9 ms de CPU por mapa, en el hilo de la red. Pruebas: `tools/prueba_motas.cpp`.
+- **MEDIDO en el visor de prueba con ese mapa** (la profundidad ya afinada, sonda 15): los cuadros de su captura salen, con
+  su mapa tal cual, alrededor de los postes, del gato y del tanque, y con `motas.h` no; postes, gatos y hojas siguen. En
+  la zona contada (que incluye hojas de verdad) los píxeles sueltos bajan de 7581 a 3787. Las motas repiten el mismo
+  dibujo en mosaico hacia abajo: es un fallo de la profundidad (de la copia o de cómo la deja el juego) y no objetos.
+- **Las pruebas de la 1.31 no valían.** Su «escena de postes» corría con `--conver`, que carga la red, y la red pisaba el
+  mapa fijo: lo que se probó fue el mapa de la red. Quedan sin probar la resolución, el retraso y el umbral del corte
+  (incluidas las «puntas» en el cruce de la barandilla). Con `--mapa-fijo` no se pone `--conver`.
+- **La 1.29, revertida entera** (Rodolfo, con los mapas de antes y después: «no creo que esta empeorada de profundidad que
+  se hizo ayude, revierte esa»). `DepthNet::profundidadSinRed` vuelve a ser la de la 1.28: el sujeto recupera su forma, y
+  con ella los bultos sobre los textos de los menús en modo rendimiento. Se van sus variables de taller.
+- **Sin tocar**: el recuadro que los rótulos aplanan en esa pared, y que «SPACE» no esté en la máscara del HUD.
+- **El mando en Stray, sin tocar código.** Es el único juego con `OverlayAppEnable = 0` (la superposición de Steam
+  apagada). Steam activa la configuración del mando al cambiar el foco: con Raji, dentro de gamescope, su registro dice
+  «OnFocusWindowChanged to game window» a los 5 s; con Stray no lo dice nunca desde que va en gamescope (27-nov). Falta
+  la prueba: encenderla en las propiedades de Stray y volver a abrirlo.
+
 ## Versión 1.31: el mapa a un archivo, para los cuadros que siguen (v1.31)
 
 Rodolfo, con la 1.30 y otra captura de Stray: «sigue», «igual». No arregla los cuadros: trae la herramienta para hallarlos.

@@ -26,7 +26,13 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.31
+## Lo nuevo de la 1.32
+
+- **Los cuadros sueltos en los juegos con profundidad nativa**: la profundidad traía puntos sueltos mucho más cercanos
+  que su entorno; ahora se quitan antes de hacer el relieve. `ODYSSEYVK_MOTAS=0` lo apaga.
+- **El relieve del modo rendimiento vuelve a ser el de la 1.28**: lo de la 1.29 le quitaba forma a los objetos.
+
+### Lo nuevo de la 1.31
 
 - **Ctrl+Mayús+9** (la vista de profundidad) guarda además el mapa de ese momento en
   `~/.local/state/odysseyvk/foto-mapa/`, para poder mirar de dónde sale un defecto del relieve.

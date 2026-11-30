@@ -1,5 +1,6 @@
 /* profjuego.cpp — ver profjuego.h y capa/protocolo.h */
 #include "profjuego.h"
+#include "motas.h"
 
 #include "../capa/protocolo.h"
 
@@ -264,6 +265,13 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
     const float q = (v - lo) * inv;
     cercania[k] = v <= 0.0f ? 0.0f : (q < 0.0f ? 0.0f : (q > 1.0f ? 1.0f : q));
   }
+  /* (v1.32) las motas (motas.h). ODYSSEYVK_MOTAS=<puntos>: hasta cuantos es una mota (de fabrica 12; 0 = no se quitan) */
+  static const int kMotas = [] {
+    const char *e = std::getenv("ODYSSEYVK_MOTAS");
+    const int v = e ? std::atoi(e) : 12;
+    return v >= 0 && v <= 200 ? v : 12;
+  }();
+  motas::quitar(cercania, lado, kMotas);
   desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", Z " +
           (invertida ? "invertida" : "normal");
   porUso_ = ((const volatile OdvkProfCabecera *)base_)->origen == 1;   /* (v1.18) sin DLSS: protocolo.h */

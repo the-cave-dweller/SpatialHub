@@ -25,7 +25,13 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.31
+## New in 1.32
+
+- **Stray blocks in games with native depth**: the depth carried isolated points much nearer than their surroundings;
+  they are now removed before the relief is built. `ODYSSEYVK_MOTAS=0` turns it off.
+- **Performance mode's depth is back to 1.28**: the 1.29 change took shape away from objects.
+
+### New in 1.31
 
 - **Ctrl+Shift+9** (the depth view) also saves the depth map of that moment to `~/.local/state/odysseyvk/foto-mapa/`,
   so the source of a depth artifact can be examined.
