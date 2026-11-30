@@ -324,6 +324,11 @@ public:
        Auto the menu shows the computed plane and Salida (`focoPlano` 0..100, `focoSalida` in slider units) */
     bool menuNormal = false;
     int focoPlano = 0, focoSalida = 0, focoAlcance = 100;   /* the reach in hundredths (x2.88 = 288) */
+    /* (v1.50) over a video, how much more reach than the rule gives, in percent (0 to reach::kMost): the slider at the foot of
+       that menu. -1 = there is none (a game, no network) */
+    int reachMargin = -1;
+    /* (v1.50) and the head's parallax over a video, in percent of the real geometry (0 to 100): the slider below it; -1 = none */
+    int headParallax = -1;
     int focoRelieve = 0;   /* the relief between the eyes Auto gives, in px (quantiles 2..98 %, with the limits) */
     float rendValor[4] = {0.35f, 1.0f, 2.75f, 2.0f};
     std::string teclasRendimiento;
@@ -492,6 +497,8 @@ public:
     HitOemYes,
     HitOemNo,
     HitOemBox,
+    HitReach,             /* (v1.50) the margin of reach over a video */
+    HitHeadParallax,      /* and the head's parallax over it */
     HitPanelPestana,   /* `sub` = cual */
     HitPanelTitulo,    /* la cabecera: arrastrandola se mueve el panel (v0.86) */
     HitPanelItem,      /* `item` = que fila; `sub` = que opcion (o 1 = el aspa de quitar); `frac` = deslizador */
@@ -797,6 +804,7 @@ private:
   Rect btnRayo_, menuRend_, rendTrack_[4], rendFila_[4];
   Rect btnFoco_;     /* the normal hub's «AI» chip button */
   Rect btnAM_[2];    /* its menu: Auto and Manual */
+  Rect reachTrack_, parallaxTrack_;  /* (v1.50) and its margin of reach and the head's parallax, over a video */
   /* (v1.18) the FPS box and the frame generation menu: 5 rows of up to 8 options */
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
   /* (v1.25) the arrow's tab with the menu open: below the menu and pointing upwards (closes it) */

@@ -251,6 +251,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `hz` | 120 | panel refresh in 3D |
 | `vrr_en_3d` | `no` | `si` keeps variable refresh (VRR) during 3D; off by default since 1.11 |
 | `pildora_oem` | `si` | the OEM mode's purple pill over a game with `ODYSSEYVK=1` (since 1.48, Settings → 3D); `no` takes it away. `profundidad_oem` (0–20, 10) and `salida_oem` (−50–50, −45) keep its two bars |
+| `alcance_margen` / `paralaje_video` | `15` / (none) | over a video, since 1.50: how much more reach it has (percent, 0–50) and the head's parallax (percent of the real geometry; without a line, `paralaje`): the two sliders at the foot of the relief menu |
 | `hud_plano` / `fps_juego` | `si` / `si` | games with `ODYSSEYVK=1` in their launch options (since 1.14, Settings → Games with DLSS): keep the game's HUD flat on the screen (`no` also stops the layer from touching the HUD in the game); the small FPS box next to the pill |
 | `capa_fps_tope` | 0 | the DLSS layer's FPS cap (Settings → Smoothness): at most this many depth and HUD copies per second inside the game; 0 = no cap. The viewer makes 6 maps per second by default |
 | `profundidad_conv` / `salida_conv` | 75 / 50 | starting Depth (fixed screen plane; `auto` = saliency) and Pop-out for normal video; `_suave` 75/50, `_sbs` 50/0; written when the sliders move |

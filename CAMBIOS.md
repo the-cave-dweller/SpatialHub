@@ -29,6 +29,25 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.50: un margen ligero de alcance en los vídeos y su paralaje de la cabeza (v1.50)
+
+- **El margen de alcance** (Rodolfo: «puedes volver a probar un margen ligero de alcance?, quiero un poco de parallax en mis videos»,
+  «un paralaje ligero, como el de windows»). El alcance son los topes por ojo de Samsung (12,67 px delante y 9,98 detrás) por un
+  número; la regla de la 1.12, 0,3° a la distancia de los ojos y nunca menos de x1, da siempre x1 a la suya (62 a 72 cm). Sobre un
+  vídeo lleva ahora un **15 % más** (x1,15: 14,6 px delante y 11,5 detrás), con su deslizador al pie del menú «Relieve» (0 a 50 %,
+  `alcance_margen` en serve.conf; `src/reach.h`). En los juegos y en el modo OEM no cambia nada.
+  - Por qué un 15: la configuración de Samsung multiplica lo que pasa de sus umbrales por 1,035 delante y 1,129 detrás
+    (`vcs.angular`). Los x1,44 y x2,88 que se probaron para la 1.12 eran otra cosa.
+  - MEDIDO con tres cuadros (la vista de cada ojo antes de tejer), a x1, x1,15, x1,3 y x1,5: la imagen queda igual de lisa
+    (0,06 niveles por encima del original en las cuatro) y los puntos más ásperos que el original son 0,002 % a x1,5. Con los
+    cantos de la 1.12, x1,44 partía los trastes de una guitarra. Los tres cuadros son pequeños subidos a 4K: con detalle tan fino
+    como aquellos trastes no está medido.
+- **El paralaje de la cabeza en los vídeos**, con su deslizador debajo (0 a 100 % de la geometría real, la del modo OEM;
+  `paralaje_video`). Sin moverlo vale lo de siempre (`paralaje` de serve.conf: 50 % en el suyo, apagado de fábrica). En los juegos no
+  cambia.
+- El paralaje de la cabeza apagado en marcha (al salir del modo OEM con `paralaje = 0`) dejaba la imagen corrida donde estuviera;
+  ahora vuelve a su sitio.
+
 ## Versión 1.49: la generación de cuadros apagada por defecto y por juego, y el 3D que se quedaba sin seguir los ojos (v1.49)
 
 - **La generación de cuadros, apagada por defecto y recordada por juego** (Rodolfo, con Stray a tirones otra vez: «desactiva framegen

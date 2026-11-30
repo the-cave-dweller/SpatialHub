@@ -2,6 +2,7 @@
 #include "vkui.h"
 #include "depth_memory.h"
 #include "oem.h"
+#include "reach.h"
 #include "marca.h"
 
 #include <thread>
@@ -2377,17 +2378,22 @@ void Hud::begin(int w, int h, float altoLogico) {
     /* ---- the normal hub's menu (experimental branch) ---- It hangs below the pill like the bolt's: Auto | Manual; in
        Manual, Depth and Pop-out; in Auto, what was computed (the saliency's plane and the Pop-out that gives the largest
        relief without squashing the image). Below, the kind of video and the «do not ask again» checkbox. */
+    reachTrack_ = parallaxTrack_ = {-10.0f, -10.0f, 0.0f, 0.0f};
     if (hubNormal && st_.menuNormal && btnFoco_.w > 0.0f) {
       const float mw = std::min(400.0f, (float)vw - 48.0f), pad = 16.0f, filaAlto = 50.0f, tam = 12.0f;
       const float mx0 = x0 + pw - mw;   /* (v1.16) below the pill again, on its right */
       const bool manual = !autoPuesto;
       std::vector<std::string> nota;
       if (!manual)
-        nota = renglones(idioma::tr("La saliencia elige el plano de la pantalla en cada escena; el alcance se ajusta a la distancia de tus ojos (0,3° de paralaje) y la salida se calcula para el mayor relieve sin aplastar la imagen contra él."),
+        nota = renglones(st_.reachMargin >= 0
+                             ? idioma::tr("La saliencia elige el plano de la pantalla en cada escena; el alcance se ajusta a la distancia de tus ojos, más el margen de abajo, y la salida se calcula para el mayor relieve sin aplastar la imagen contra él.")
+                             : idioma::tr("La saliencia elige el plano de la pantalla en cada escena; el alcance se ajusta a la distancia de tus ojos (0,3° de paralaje) y la salida se calcula para el mayor relieve sin aplastar la imagen contra él."),
                          tam, mw - 2.0f * pad);
       /* without a converter the Auto | Manual row does not come out: the sliders start at the top */
       const float filaAM = conAuto ? 42.0f : 0.0f;
       float alto = 36.0f + filaAM + (manual ? 2.0f * filaAlto : 18.0f * (float)nota.size() + 30.0f);
+      if (st_.reachMargin >= 0) alto += filaAlto;
+      if (st_.headParallax >= 0) alto += filaAlto;
       if (st_.modoVisible && !modosEnPastilla) alto += 46.0f;
       if (st_.recordarVisible) alto += 32.0f;
       alto += 8.0f;
@@ -2414,20 +2420,20 @@ void Hud::begin(int w, int h, float altoLogico) {
         }
       }
       float y = my0 + 36.0f + filaAM;
+      auto fila = [&](Rect *pista, const char *rotulo, float frac, const std::string &valor) {
+        const float vw2 = textWidth(valor, 12.0f);
+        textoCabe(rotulo, mx0 + pad, y + 6.0f, 12.0f, mw - 2.0f * pad - vw2 - 12.0f, dim[0], dim[1], dim[2], dim[3]);
+        text(valor, mx0 + mw - pad - vw2, y + 6.0f, 12.0f, ink[0], ink[1], ink[2], ink[3]);
+        *pista = {mx0 + pad + 8.0f, y + 32.0f, mw - 2.0f * pad - 16.0f, 4.0f};
+        const Rect &t = *pista;
+        solid(t.x, t.y, t.w, 4.0f, 0.30f, 0.32f, 0.35f, 0.9f);
+        const float kx = t.x + std::max(0.0f, std::min(1.0f, frac)) * t.w, kr = 8.0f;
+        solid(t.x, t.y, kx - t.x, 4.0f, accent[0], accent[1], accent[2], 0.95f);
+        solid(kx - kr, t.y + 2.0f - kr, 2.0f * kr, 2.0f * kr, 0.95f, 0.96f, 0.98f, 1.0f);
+        y += filaAlto;
+      };
       if (manual) {
         /* the two usual sliders, now in the menu */
-        auto fila = [&](Rect *pista, const char *rotulo, float frac, const std::string &valor) {
-          const float vw2 = textWidth(valor, 12.0f);
-          textoCabe(rotulo, mx0 + pad, y + 6.0f, 12.0f, mw - 2.0f * pad - vw2 - 12.0f, dim[0], dim[1], dim[2], dim[3]);
-          text(valor, mx0 + mw - pad - vw2, y + 6.0f, 12.0f, ink[0], ink[1], ink[2], ink[3]);
-          *pista = {mx0 + pad + 8.0f, y + 32.0f, mw - 2.0f * pad - 16.0f, 4.0f};
-          const Rect &t = *pista;
-          solid(t.x, t.y, t.w, 4.0f, 0.30f, 0.32f, 0.35f, 0.9f);
-          const float kx = t.x + std::max(0.0f, std::min(1.0f, frac)) * t.w, kr = 8.0f;
-          solid(t.x, t.y, kx - t.x, 4.0f, accent[0], accent[1], accent[2], 0.95f);
-          solid(kx - kr, t.y + 2.0f - kr, 2.0f * kr, 2.0f * kr, 0.95f, 0.96f, 0.98f, 1.0f);
-          y += filaAlto;
-        };
         fila(&depTrack_, idioma::tr("Profundidad"), (float)st_.depth / (oemMode ? (float)oem::kDepthBarMax : 100.0f), std::to_string(st_.depth));
         fila(&popTrack_, idioma::tr("Salida"), (float)(st_.popout + 50) / 100.0f, std::to_string(st_.popout));
       } else {
@@ -2439,6 +2445,20 @@ void Hud::begin(int w, int h, float altoLogico) {
         text(idioma::trf("Plano {} · Relieve {} px · Alcance x{}", {std::to_string(st_.focoPlano), std::to_string(st_.focoRelieve), alc}),
              mx0 + pad, y, 12.5f, ink[0], ink[1], ink[2], 0.95f);
         y += 24.0f;
+      }
+      if (st_.reachMargin >= 0) {   /* (v1.50) over a video: Rodolfo, «un margen ligero de alcance» */
+        fila(&reachTrack_, idioma::tr("Margen de alcance en vídeos"), (float)st_.reachMargin / (float)reach::kMost, "+" + std::to_string(st_.reachMargin) + " %");
+        if (Rect{mx0 + pad, reachTrack_.y - 28.0f, mw - 2.0f * pad, 44.0f}.inside(mx_, my_)) {
+          ayuda = idioma::tr("Cuánto más se separan los ojos en los vídeos, sobre los topes de Samsung (x1). Más margen da más relieve y más paralaje; también agranda lo que la red no acierta junto a los cantos. En 0 % queda como antes.");
+          ayudaY = reachTrack_.y - 28.0f;
+        }
+      }
+      if (st_.headParallax >= 0) {   /* (v1.50) «quiero un poco de parallax en mis videos» */
+        fila(&parallaxTrack_, idioma::tr("Paralaje de la cabeza"), (float)st_.headParallax / 100.0f, std::to_string(st_.headParallax) + " %");
+        if (Rect{mx0 + pad, parallaxTrack_.y - 28.0f, mw - 2.0f * pad, 44.0f}.inside(mx_, my_)) {
+          ayuda = idioma::tr("Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en los vídeos. 100 % es la geometría real, la del modo OEM; 0 % lo quita.");
+          ayudaY = parallaxTrack_.y - 28.0f;
+        }
       }
       if (st_.modoVisible && !modosEnPastilla) {
         text(idioma::tr("Tipo de vídeo"), mx0 + pad, y + 13.0f, 12.0f, dim[0], dim[1], dim[2], dim[3]);
@@ -4610,6 +4630,10 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
         return HitDepth;
       if (popTrack_.w > 0.0f && Rect{popTrack_.x - pad, popTrack_.y - 14.0f, popTrack_.w + 2.0f * pad, 26.0f}.inside(mx, my))
         return HitPopout;
+      if (reachTrack_.w > 0.0f && Rect{reachTrack_.x - pad, reachTrack_.y - 14.0f, reachTrack_.w + 2.0f * pad, 26.0f}.inside(mx, my))
+        return HitReach;
+      if (parallaxTrack_.w > 0.0f && Rect{parallaxTrack_.x - pad, parallaxTrack_.y - 14.0f, parallaxTrack_.w + 2.0f * pad, 26.0f}.inside(mx, my))
+        return HitHeadParallax;
       if (btnNormal_.inside(mx, my)) return HitModoNormal;
       if (btnDividido_.inside(mx, my)) return HitModoDividido;
       if (chkRecordar_.inside(mx, my)) return HitRecordar;
@@ -4646,6 +4670,12 @@ void Hud::dragTo(Hit which, float mxa) {
     /* the slider goes from -50 to +50 (it is painted at (salida + 50) / 100): before, f * 100 was taken and half of the
        track already gave 50, the knob jumped to the end and the negative part could not be reached with the mouse */
     st_.popout = std::max(-50, std::min(50, (int)std::lround(f * 100.0f) - 50));
+  } else if (which == HitHeadParallax) {   /* (v1.50) by 5 % */
+    const float f = (mx - parallaxTrack_.x) / std::max(1.0f, parallaxTrack_.w);
+    st_.headParallax = std::max(0, std::min(100, (int)std::lround(f * 20.0f) * 5));
+  } else if (which == HitReach) {   /* (v1.50) */
+    const float f = (mx - reachTrack_.x) / std::max(1.0f, reachTrack_.w);
+    st_.reachMargin = std::max(0, std::min(reach::kMost, (int)std::lround(f * (float)reach::kMost)));
   } else if (which >= HitRendMezcla && which <= HitRendParalaje) {
     /* the bolt menu's sliders: the viewer sees the new value and puts it to work */
     const int k = (int)which - (int)HitRendMezcla;

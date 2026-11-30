@@ -33,6 +33,7 @@
 #include "depth_memory.h"
 #include "fg_memory.h"
 #include "oem.h"
+#include "reach.h"
 #ifdef HAVE_ORT
 #include "depth.h"
 #include "tipovideo.h"   /* (v1.18) the kind of video: it is no longer looked at only once */
@@ -212,6 +213,10 @@ struct VkUi {
      what is asked comes from that memory (it is not written again, and serve.conf neither) */
   std::string gameKey;
   bool fromMemory = false;
+  /* (v1.50) the margin of reach over a video (reach.h), in percent: `alcance_margen` in serve.conf */
+  int reachMargin = reach::kDefault;
+  /* (v1.50) and the head's parallax over it, in percent: `paralaje_video`; -1 = without a line of its own, `paralaje` */
+  int videoParallax = -1;
   /* (v1.48) the OEM mode (oem.h): on; what it goes back to (the source and whether the game's depth was wanted); what its
      notice was answered (1 yes, 2 no); what is asked of it (1 = turn it on, with its notice first; 2 = off); and whether the
      notice came from the game's memory */
@@ -895,6 +900,19 @@ static bool sobreJuego(VkUi &ui) {
 #else
   return false;
 #endif
+}
+/* the head's parallax gain, `paralaje` in serve.conf (0 = off, 1 = the real geometry, negative = the camera's axis the other way
+   round) */
+static double headParallaxGain() {
+  static const double v = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_PARALAJE");
+    std::string s = e ? e : "";
+    for (char &c : s)
+      if (c == ',') c = '.';
+    const double x = s.empty() ? 0.0 : std::atof(s.c_str());
+    return (x >= -2.0 && x <= 2.0) ? x : 0.0;
+  }();
+  return v;
 }
 /* (v1.48) the game under the 3D, as it goes in the memory of depth modes: the Steam appid of its window, the one in the
    environment of the process that writes the depth or of the one with the window (gamescope's), or the executable's name */
@@ -1638,6 +1656,8 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       std::printf("[rendimiento] menu del rayo %s\n", st.menuRendimiento ? "abierto" : "cerrado");
       std::fflush(stdout);
       break;
+    case Hud::HitReach:   /* (v1.50) the margin of reach over a video, and the head's parallax */
+    case Hud::HitHeadParallax:
     case Hud::HitRendMezcla:
     case Hud::HitRendFuerza:
     case Hud::HitRendAlcance:
@@ -3936,7 +3956,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       /* its own counter: `frames` goes back to zero with each [fps] line and the later hits did not arrive */
       static long cuadrosGolpe = 0;
       ++cuadrosGolpe;
-      if (hechos < (int)goles.size() && cuadrosGolpe >= 4 + hechos * 12) {
+      /* (v1.50) `espera:8`: nothing else until 8 s from the start (the loop goes faster than the frames until the first one) */
+      const bool waits = hechos < (int)goles.size() && goles[hechos].rfind("espera:", 0) == 0 && glfwGetTime() < std::atof(goles[hechos].c_str() + 7);
+      if (hechos < (int)goles.size() && cuadrosGolpe >= 4 + hechos * 12 && !waits) {
         const std::string tok = strLower(goles[hechos]);
         float cx = 0.0f, cy = 0.0f;
         bool tiene = false;
@@ -3979,6 +4001,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (tok == "oem") hit = Hud::HitOemPill, tiene = true;    /* (v1.48) the OEM mode's pill, and its notice's yes and no */
         if (tok == "oemyes") hit = Hud::HitOemYes, tiene = true;
         if (tok == "oemno") hit = Hud::HitOemNo, tiene = true;
+        /* (v1.50) the two sliders over a video, as if they were dragged there: `margen:40`, `paralaje:80` */
+        if (tok.rfind("margen:", 0) == 0 && ui.hud.state().reachMargin >= 0) ui.hud.state().reachMargin = std::max(0, std::min(reach::kMost, std::atoi(tok.c_str() + 7)));
+        if (tok.rfind("paralaje:", 0) == 0 && ui.hud.state().headParallax >= 0) ui.hud.state().headParallax = std::max(0, std::min(100, std::atoi(tok.c_str() + 9)));
         float ax = 0, ay = 0, aw = 0, ah = 0;
         ui.hud.pillBounds(&ax, &ay, &aw, &ah);
         std::printf("[golpe] %s -> lienzo (%.0f,%.0f) -> golpe %d · pastilla %.0f,%.0f %.0fx%.0f escala %.2f\n",
@@ -6616,11 +6641,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (kTopesRedFijos) {
           tAlcance = exTopesRed;
         } else {
-          const double distMm = std::max(300.0, std::min(1500.0, wv.eye().z * 10.0));
-          const float tComodo = (float)std::max(1.0, std::min(4.0, distMm * std::tan(0.3 * M_PI / 180.0) /
-                                                                         (2.0 * 12.67 * (598.0 / 3840.0))));
-          if (tAlcance < 0.0f) tAlcance = tComodo;
+          /* (v1.50) over a video, a margin on top of the rule (reach.h); the slider moved, it is followed at once */
+          const int margin = !ui.oemOn && seguroNoJuego(ui) ? ui.reachMargin : 0;
+          static int marginSeen = -1;
+          const float tComodo = reach::reachAt(wv.eye().z, margin);
+          if (tAlcance < 0.0f || (marginSeen >= 0 && margin != marginSeen)) tAlcance = tComodo;
           else tAlcance += (tComodo - tAlcance) * (float)std::min(1.0, (tAlcanceT < 0.0 ? 1.0 : now - tAlcanceT) / 1.0);
+          marginSeen = margin;
           tAlcanceT = now;
         }
       }
@@ -7469,6 +7496,52 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          stored. */
       const bool conConv = modo == 1 || modo == 3;
       hs.focoVisible = !suf.empty() && conConv && convActivo && !red.sinRed();
+      /* (v1.50) the margin of reach and the head's parallax over a video: what the sliders say is put to work at once and, with
+         the mouse released and half a second still, it is stored */
+      {
+        static double moved = -1.0;
+        static bool seeded = false;
+        if (!seeded) {
+          seeded = true;
+          const auto it = conf.find("alcance_margen");
+          if (it != conf.end()) ui.reachMargin = std::max(0, std::min(reach::kMost, std::atoi(it->second.c_str())));
+          const auto ip = conf.find("paralaje_video");
+          if (ip != conf.end()) ui.videoParallax = std::max(0, std::min(100, std::atoi(ip->second.c_str())));
+        }
+        const bool there = hs.focoVisible && !ui.oemOn && seguroNoJuego(ui);
+        if (!there || hs.reachMargin < 0) {
+          const int shown = there ? ui.reachMargin : -1;
+          if (hs.reachMargin != shown) hs.reachMargin = shown, ui.inputChanged = true;
+        } else if (hs.reachMargin != ui.reachMargin) {
+          ui.reachMargin = hs.reachMargin;
+          moved = now;
+        }
+        static double turned = -1.0;
+        const bool tracked = there && opts.track && !opts.trackFixed;
+        const int parallaxNow = ui.videoParallax >= 0 ? ui.videoParallax : (int)std::lround(std::min(1.0, std::fabs(headParallaxGain())) * 100.0);
+        if (!tracked || hs.headParallax < 0) {
+          const int shown = tracked ? parallaxNow : -1;
+          if (hs.headParallax != shown) hs.headParallax = shown, ui.inputChanged = true;
+        } else if (hs.headParallax != parallaxNow) {
+          ui.videoParallax = hs.headParallax;
+          turned = now;
+        }
+        if (turned >= 0.0 && ui.dragging == Hud::HitNone && now - turned >= 0.5) {
+          turned = -1.0;
+          std::string e;
+          const bool ok = ajuste::fijarEnServeConf("paralaje_video", std::to_string(ui.videoParallax), &e);
+          std::printf("[foco] head parallax over a video: %d %% of the real geometry%s\n", ui.videoParallax, ok ? "" : (" · not stored: " + e).c_str());
+          std::fflush(stdout);
+        }
+        if (moved >= 0.0 && ui.dragging == Hud::HitNone && now - moved >= 0.5) {
+          moved = -1.0;
+          std::string e;
+          const bool ok = ajuste::fijarEnServeConf("alcance_margen", std::to_string(ui.reachMargin), &e);
+          std::printf("[foco] margin of reach over a video: %d %% (x%.2f now)%s\n", ui.reachMargin,
+                      (double)reach::reachAt(wv.eye().z, ui.reachMargin), ok ? "" : (" · not stored: " + e).c_str());
+          std::fflush(stdout);
+        }
+      }
       /* (v1.12) the Auto/Manual button's menu is valid without a converter too (only Manual): it is closed in Rendimiento,
          which has its own */
       if (convActivo && red.sinRed()) hs.menuNormal = false;
@@ -7662,18 +7735,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          ODYSSEYVK_PARALAJE / `paralaje` in serve.conf: gain (0 = off, 1 = real geometry, negative = the other way round in
          case the camera's axis were inverted). */
       {
-        static const double kParalaje = [] {
-          const char *e = entornoOdyssey("ODYSSEYVK_PARALAJE");
-          std::string s = e ? e : "";
-          for (char &c : s)
-            if (c == ',') c = '.';
-          const double v = s.empty() ? 0.0 : std::atof(s.c_str());
-          return (v >= -2.0 && v <= 2.0) ? v : 0.0;
-        }();
         static double xReposo = 0.0, hSuave = 0.0, tParalaje = 0.0;
         static bool paralajeListo = false;
-        const double paralaje = ui.oemOn ? 1.0 : kParalaje, zona = ui.oemOn ? 0.25 : 0.6;   /* (v1.48) the OEM mode: the real geometry */
-        if (paralaje != 0.0) {
+        /* (v1.50) over a video, the one of its slider (with the sign of `paralaje`) */
+        const double gain = headParallaxGain();
+        const double ofVideo = ui.videoParallax >= 0 && seguroNoJuego(ui) ? (gain < 0.0 ? -1.0 : 1.0) * ui.videoParallax / 100.0 : gain;
+        const double paralaje = ui.oemOn ? 1.0 : ofVideo, zona = ui.oemOn ? 0.25 : 0.6;   /* (v1.48) the OEM mode: the real geometry */
+        if (paralaje != 0.0 || hSuave != 0.0) {   /* (v1.50) turned off, it goes back to zero instead of staying where it was */
           double dtp = paralajeListo ? now - tParalaje : 0.0;
           dtp = dtp < 0.0 ? 0.0 : (dtp > 0.25 ? 0.25 : dtp);
           tParalaje = now;
@@ -7698,6 +7766,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           paralajeListo = true;
           /* 120 ms low pass (60 before): the parallax is a help, it matters more that it goes smoothly */
           hSuave += (objetivo - hSuave) * (1.0 - std::exp(-dtp / 0.12));
+          if (paralaje == 0.0 && std::fabs(hSuave) < 0.002) hSuave = 0.0;
           wv.setParalaje((float)hSuave);
         }
       }

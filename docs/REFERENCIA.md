@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.49
+## Lo nuevo de la 1.50
+
+- **Un margen de alcance en los vídeos**: un 15 % más de relieve y paralaje sobre los topes de Samsung, con su deslizador en el menú
+  del relieve (0 a 50 %), y otro para el paralaje de la cabeza en los vídeos.
+
+### Lo nuevo de la 1.49
 
 - **La generación de cuadros, apagada en todos los juegos** hasta que la enciendas en cada uno; cada juego la recuerda.
 - **El 3D se recupera solo** cuando el escritorio le cambia la ventana un momento (una captura, otro monitor): parecía que el rastreo

@@ -4108,6 +4108,12 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().focoAuto = fo[0] == '1';
     hud.state().focoPlano = 70, hud.state().focoSalida = 32, hud.state().focoAlcance = 144;   /* what was measured */
     hud.state().focoRelieve = 81;
+    /* (v1.50) ODYSSEYVK_HUD_MARGEN=15: over a video, with its margin of reach and the head's parallax */
+    if (const char *mg = std::getenv("ODYSSEYVK_HUD_MARGEN")) {
+      hud.state().reachMargin = std::max(0, std::min(50, std::atoi(mg)));
+      hud.state().headParallax = 50;
+      hud.state().focoAlcance = 100 + hud.state().reachMargin;
+    }
   }
   /* (v1.49) ODYSSEYVK_HUD_OEM=0|1: over a game that gives its depth, the capsule in Native and the OEM mode's pill, off or on */
   if (const char *oe = std::getenv("ODYSSEYVK_HUD_OEM")) {

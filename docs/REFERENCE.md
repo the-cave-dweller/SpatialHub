@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.49
+## New in 1.50
+
+- **A reach margin in videos**: 15 % more relief and parallax over Samsung's limits, with its slider in the relief menu (0 to 50 %),
+  and another one for the head's parallax in videos.
+
+### New in 1.49
 
 - **Frame generation is off in every game** until you turn it on there, and each game remembers it.
 - **The 3D recovers by itself** when the desktop resizes its window for a moment (a screenshot, another monitor): it looked as if the
