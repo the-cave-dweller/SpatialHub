@@ -29,6 +29,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.41: Raji se quedaba congelado al arrancar (v1.41)
+
+- **La capa de Vulkan se compila con -O2** (Rodolfo: «raji just failed to start», «porfa, recuerda que hace mucho no
+  pasaba»). Con gamescope, MAKO y Neural Forge a la vez, Raji pintaba unos cuadros, rehacía su cadena de presentación tras
+  cada cuadro y se quedaba a 0 FPS; así estaba también a las 02:09 (entonces se tomó por una pausa). MEDIDO arrancando Raji
+  aparte, desde una copia de su prefijo, en un gamescope sin pantalla: con la capa a -O3 (la de «Release») se congela 24 de
+  79 veces; a -O2, con el mismo código, 0 de 78; y, alternando la instalada y la nueva, 5 de 14 y 0 de 14. Sin la capa,
+  0 de 15. Qué hace -O3 para provocarlo no se sabe: presentar devuelve siempre VK_SUCCESS y pasa también con
+  `ODYSSEYVK_COMPARTIR=0`. Las variables de la pila empiezan a cero, por si alguna se leía sin valor.
+
 ## Versión 1.40: el contador de FPS y su vista previa, iguales (v1.40)
 
 - **El estilo elegido vale también sobre los vídeos** (Rodolfo, con las dos cosas delante: «los preview de los estilos no

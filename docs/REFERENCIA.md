@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.40
+## Lo nuevo de la 1.41
+
+- **Raji** ya no se queda congelado al arrancar con gamescope, MAKO y Neural Forge a la vez.
+
+### Lo nuevo de la 1.40
 
 - **El estilo del contador de FPS** vale también sobre los vídeos.
 - **Su vista previa** se pinta igual que el contador, con las cifras de verdad si hay un vídeo o un juego debajo.

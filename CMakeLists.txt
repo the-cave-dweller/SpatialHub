@@ -382,6 +382,11 @@ set_target_properties(VkLayer_odysseyvk_capa PROPERTIES CXX_VISIBILITY_PRESET hi
                       LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/capa)
 target_include_directories(VkLayer_odysseyvk_capa PRIVATE ${VULKAN_INCLUDE_DIRS})
 target_compile_options(VkLayer_odysseyvk_capa PRIVATE -Wno-missing-field-initializers)
+# -O2, not the -O3 of Release. MEASURED on 30 Nov with Raji in gamescope with MAKO and Neural Forge: with the layer at -O3 the
+# game rebuilt its swapchain after every frame and stayed at 0 fps in 24 of 79 starts; at -O2, in 0 of 78 (same source).
+# What in -O3 sets it off is not known: every present returns VK_SUCCESS through this layer, and it also happens with
+# ODYSSEYVK_COMPARTIR=0. Stack variables start at zero, so that none is ever read uninitialised
+target_compile_options(VkLayer_odysseyvk_capa PRIVATE -O2 -ftrivial-auto-var-init=zero)
 target_link_options(VkLayer_odysseyvk_capa PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined)
 set(CAPA_RUTA ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.so)
 configure_file(capa/VkLayer_odysseyvk_capa.json.in ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.json @ONLY)
