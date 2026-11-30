@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Las traducciones de la interfaz (v1.07). Cada clave es el texto en español tal como esta en el
-codigo; los valores, en ingles, frances, aleman, chino (simplificado), japones y ruso (este en traducciones_ru.py). `{}` marca donde va
-un dato. Este archivo genera src/idioma_tabla.inc:  python3 tools/traducciones.py"""
+"""The interface's translations (v1.07). Each key is the Spanish text exactly as it is in the
+code; the values, in English, French, German, (simplified) Chinese, Japanese and Russian (this one in traducciones_ru.py). `{}` marks where
+a piece of data goes. This file generates src/idioma_tabla.inc:  python3 tools/traducciones.py"""
 T = {
 "No volver a preguntar": ("Don't ask again", "Ne plus demander", "Nicht mehr fragen", "不再询问", "今後確認しない"),
 "Plano de apoyo": ("Screen plane", "Plan d'appui", "Bildebene", "支撑平面", "基準面"),
@@ -495,7 +495,7 @@ T = {
 "Lossless Scaling no está en Steam: elige MAKO FG.": ("Lossless Scaling is not in Steam: choose MAKO FG.", "Lossless Scaling n'est pas dans Steam : choisissez MAKO FG.", "Lossless Scaling ist nicht in Steam: MAKO FG wählen.", "Steam 里没有 Lossless Scaling：请选择 MAKO FG。", "Steam に Lossless Scaling がありません：MAKO FG を選んでください。"),
 "Se guarda en el perfil de MAKO de este juego y vale en marcha; cambiar de modelo, al volver a abrir el juego.": ("Saved in this game's MAKO profile and applied on the fly; switching models, when the game is reopened.", "Enregistré dans le profil MAKO de ce jeu et appliqué en direct ; changer de modèle, en rouvrant le jeu.", "Wird im MAKO-Profil dieses Spiels gespeichert und gilt sofort; ein Modellwechsel beim nächsten Start des Spiels.", "保存在这个游戏的 MAKO 配置中并实时生效；更换模型要在重新打开游戏后生效。", "このゲームの MAKO プロファイルに保存され、動作中に反映されます。モデルの切り替えはゲームを開き直したときです。"),
 "{}: guardado; vale al volver a abrir el juego": ("{}: saved; applies when the game is reopened", "{} : enregistré ; s'applique en rouvrant le jeu", "{}: gespeichert; gilt beim nächsten Start des Spiels", "{}：已保存；重新打开游戏后生效", "{}：保存しました。ゲームを開き直すと反映されます"),
-# (v1.18) la instalacion de MAKO FG (el boton del menu de los FPS y el de Integraciones)
+# (v1.18) installing MAKO FG (the button of the FPS menu and that of Integraciones)
 "Instalar MAKO FG · {} MB": ("Install MAKO FG · {} MB", "Installer MAKO FG · {} Mo", "MAKO FG installieren · {} MB", "安装 MAKO FG · {} MB", "MAKO FG をインストール · {} MB"),
 "Bajando MAKO FG… {} de {} MB": ("Downloading MAKO FG… {} of {} MB", "Téléchargement de MAKO FG… {} sur {} Mo", "MAKO FG wird geladen… {} von {} MB", "正在下载 MAKO FG… {} / {} MB", "MAKO FG をダウンロード中… {} / {} MB"),
 "Bajando MAKO FG V1.24 de Hugging Face: cada archivo se comprueba (SHA-256) antes de ponerlo. No pide root.": ("Downloading MAKO FG V1.24 from Hugging Face: each file is checked (SHA-256) before it's installed. No root needed.", "Téléchargement de MAKO FG V1.24 depuis Hugging Face : chaque fichier est vérifié (SHA-256) avant d'être installé. Sans root.", "MAKO FG V1.24 wird von Hugging Face geladen: Jede Datei wird vor der Installation geprüft (SHA-256). Kein Root nötig.", "正在从 Hugging Face 下载 MAKO FG V1.24：每个文件在安装前都会校验（SHA-256）。无需 root。", "Hugging Face から MAKO FG V1.24 をダウンロード中：各ファイルはインストール前に検証されます（SHA-256）。root は不要です。"),
@@ -522,15 +522,15 @@ T = {
 "no se pudo crear la carpeta": ("couldn't create the folder", "impossible de créer le dossier", "der Ordner konnte nicht erstellt werden", "无法创建文件夹", "フォルダーを作成できませんでした"),
 "bajó incompleto: vuelve a intentarlo": ("it downloaded incomplete: try again", "téléchargement incomplet : réessayez", "unvollständig geladen: erneut versuchen", "下载不完整：请重试", "ダウンロードが不完全です：もう一度お試しください"),
 "no es el archivo que se esperaba (su SHA-256 no cuadra): no se instala": ("it isn't the expected file (its SHA-256 doesn't match): not installed", "ce n'est pas le fichier attendu (son SHA-256 ne correspond pas) : pas installé", "nicht die erwartete Datei (SHA-256 stimmt nicht): wird nicht installiert", "不是预期的文件（SHA-256 不匹配）：不予安装", "想定したファイルではありません（SHA-256 が一致しません）：インストールしません"),
-# (v1.18) el contador de MAKO en el cuadrito de los FPS
+# (v1.18) MAKO's counter in the FPS box
 "Reales": ("Real", "Réelles", "Echt", "真实", "実フレーム"),
 "Generados": ("Generated", "Générées", "Generiert", "生成", "生成"),
-# (v1.18) la pestana FG
+# (v1.18) the FG tab
 "Sin juego": ("No game", "Aucun jeu", "Kein Spiel", "无游戏", "ゲームなし"),
 "EL JUEGO": ("THE GAME", "LE JEU", "DAS SPIEL", "游戏", "ゲーム"),
 "guardado; vale al volver a abrir el juego": ("saved; applies when the game is reopened", "enregistré ; s'applique à la réouverture du jeu", "gespeichert; gilt nach dem Neustart des Spiels", "已保存；重新打开游戏后生效", "保存しました。ゲームを開き直すと有効になります"),
 "guardado en el perfil de MAKO de {}": ("saved in {}'s MAKO profile", "enregistré dans le profil MAKO de {}", "im MAKO-Profil von {} gespeichert", "已保存到 {} 的 MAKO 配置", "{} の MAKO プロファイルに保存しました"),
-# (v1.18) la generacion de cuadros de los videos
+# (v1.18) the videos' frame generation
 "Vídeos X{}": ("Videos X{}", "Vidéos X{}", "Videos X{}", "视频 X{}", "動画 X{}"),
 "VÍDEOS": ("VIDEOS", "VIDÉOS", "VIDEOS", "视频", "動画"),
 "Generación en vídeos": ("Video frame generation", "Génération dans les vidéos", "Bildgenerierung in Videos", "视频补帧", "動画のフレーム生成"),
@@ -540,7 +540,7 @@ T = {
 "generación en vídeos apagada": ("video frame generation off", "génération dans les vidéos désactivée", "Bildgenerierung in Videos aus", "视频补帧已关闭", "動画のフレーム生成をオフにしました"),
 "generación en vídeos: x{}": ("video frame generation: x{}", "génération dans les vidéos : x{}", "Bildgenerierung in Videos: x{}", "视频补帧：x{}", "動画のフレーム生成：x{}"),
 "Activar en vídeos": ("Turn on for videos", "Activer pour les vidéos", "Für Videos aktivieren", "在视频中启用", "動画で有効にする"),
-# (v1.18) el desinstalador de MAKO
+# (v1.18) MAKO's uninstaller
 "Desinstalando MAKO": ("Uninstalling MAKO", "Désinstallation de MAKO", "MAKO wird deinstalliert", "正在卸载 MAKO", "MAKO をアンインストール中"),
 "Se pide tu clave para quitar su paquete del sistema.": ("Your password is needed to remove its system package.", "Votre mot de passe est demandé pour retirer son paquet du système.", "Für das Entfernen des Systempakets wird dein Passwort benötigt.", "需要你的密码来移除它的系统软件包。", "システムパッケージを削除するためにパスワードが必要です。"),
 "MAKO desinstalado": ("MAKO uninstalled", "MAKO désinstallé", "MAKO deinstalliert", "MAKO 已卸载", "MAKO をアンインストールしました"),
@@ -553,7 +553,7 @@ T = {
 "¿seguro? pica otra vez en los próximos 12 segundos": ("sure? click again within 12 seconds", "sûr ? cliquez à nouveau dans les 12 secondes", "sicher? innerhalb von 12 Sekunden erneut klicken", "确定吗？请在 12 秒内再点一次", "よろしいですか？12 秒以内にもう一度クリックしてください"),
 "desinstalando MAKO: se pide tu clave": ("uninstalling MAKO: your password is needed", "désinstallation de MAKO : mot de passe demandé", "MAKO wird deinstalliert: Passwort wird abgefragt", "正在卸载 MAKO：需要你的密码", "MAKO をアンインストール中：パスワードが必要です"),
 "quitando MAKO FG…": ("removing MAKO FG…", "retrait de MAKO FG…", "MAKO FG wird entfernt…", "正在移除 MAKO FG…", "MAKO FG を削除中…"),
-# (v1.18) las teclas de un juego, la FG por juego y Neural Forge tras un cierre
+# (v1.18) a game's keys, FG per game and Neural Forge after a crash
 "El juego se cerró con Neural Forge": ("The game closed with Neural Forge on", "Le jeu s'est fermé avec Neural Forge", "Das Spiel wurde mit Neural Forge beendet", "游戏在启用 Neural Forge 时关闭了", "Neural Forge 使用中にゲームが終了しました"),
 "La tarjeta dio un fallo (Xid). Se vuelve a abrir sin Neural Forge; en Integraciones se puede volver a poner.": ("The GPU reported a fault (Xid). It's reopening without Neural Forge; you can turn it back on in Integrations.", "La carte graphique a signalé une erreur (Xid). Le jeu se relance sans Neural Forge ; vous pouvez le réactiver dans Intégrations.", "Die Grafikkarte meldete einen Fehler (Xid). Es startet ohne Neural Forge neu; in Integrationen lässt es sich wieder einschalten.", "显卡报告了错误（Xid）。将在不启用 Neural Forge 的情况下重新打开；可在集成中重新启用。", "GPU がエラー（Xid）を報告しました。Neural Forge なしで再起動します。連携で再び有効にできます。"),
 "Apagado aquí: el juego se cerró con él por un fallo de la tarjeta ({}). Ponlo para probar otra vez.": ("Off here: the game closed with it after a GPU fault ({}). Turn it on to try again.", "Désactivé ici : le jeu s'est fermé avec lui après une erreur de la carte ({}). Activez-le pour réessayer.", "Hier aus: Das Spiel wurde damit nach einem Grafikkartenfehler beendet ({}). Einschalten, um es erneut zu versuchen.", "此处已关闭：游戏在启用它时因显卡错误关闭（{}）。打开以再试一次。", "ここではオフ：GPU のエラーでゲームが終了しました（{}）。もう一度試すにはオンにしてください。"),
@@ -569,7 +569,7 @@ T = {
 "Generación de cuadros (en un juego)": ("Frame generation (in a game)", "Génération d'images (en jeu)", "Bildgenerierung (im Spiel)", "补帧（游戏中）", "フレーム生成（ゲーム中）"),
 "Más cuadros generados (en un juego)": ("More generated frames (in a game)", "Plus d'images générées (en jeu)", "Mehr generierte Bilder (im Spiel)", "更多生成帧（游戏中）", "生成フレームを増やす（ゲーム中）"),
 "Menos cuadros generados (en un juego)": ("Fewer generated frames (in a game)", "Moins d'images générées (en jeu)", "Weniger generierte Bilder (im Spiel)", "更少生成帧（游戏中）", "生成フレームを減らす（ゲーム中）"),
-# (v1.18) los efectos de ReShade y su pestana (Effects)
+# (v1.18) the ReShade effects and their tab (Effects)
 "EFECTOS · TODOS LOS JUEGOS": ("EFFECTS · ALL GAMES", "EFFETS · TOUS LES JEUX", "EFFEKTE · ALLE SPIELE", "效果 · 所有游戏", "エフェクト · すべてのゲーム"),
 "EFECTOS · {}": ("EFFECTS · {}", "EFFETS · {}", "EFFEKTE · {}", "效果 · {}", "エフェクト · {}"),
 "Los de cada juego que no tenga los suyos": ("Used by every game that doesn't have its own", "Pour chaque jeu qui n'a pas les siens", "Für jedes Spiel ohne eigene", "用于没有自己设置的每个游戏", "独自の設定がないすべてのゲームに使われます"),
@@ -610,7 +610,7 @@ T = {
 "{} sube en la lista": ("{} moves up the list", "{} monte dans la liste", "{} rückt nach oben", "{} 在列表中上移", "{} をリストの上へ"),
 "{} añadido": ("{} added", "{} ajouté", "{} hinzugefügt", "已添加 {}", "{} を追加しました"),
 "Efectos de este juego (ReShade)": ("This game's effects (ReShade)", "Effets de ce jeu (ReShade)", "Effekte dieses Spiels (ReShade)", "此游戏的效果（ReShade）", "このゲームのエフェクト（ReShade）"),
-# (v1.18) el selector de efectos por grupos y las fuentes publicas
+# (v1.18) the selector of effects by groups and the public sources
 "Usan la profundidad": ("Use depth", "Utilisent la profondeur", "Nutzen die Tiefe", "使用深度", "奥行きを使う"),
 "Sin profundidad": ("Without depth", "Sans profondeur", "Ohne Tiefe", "不使用深度", "奥行きなし"),
 "FUENTES PÚBLICAS": ("PUBLIC SOURCES", "SOURCES PUBLIQUES", "ÖFFENTLICHE QUELLEN", "公开来源", "公開ソース"),
@@ -639,7 +639,7 @@ T = {
 "Los efectos de la instalación de ReShade": ("The effects that come with ReShade's installer", "Les effets de l'installation de ReShade", "Die Effekte aus der ReShade-Installation", "ReShade 安装程序自带的效果", "ReShade のインストールに付くエフェクト"),
 "LumaSharpen, Vibrance, Curves, DPX, Tonemap...": ("LumaSharpen, Vibrance, Curves, DPX, Tonemap...", "LumaSharpen, Vibrance, Curves, DPX, Tonemap...", "LumaSharpen, Vibrance, Curves, DPX, Tonemap...", "LumaSharpen、Vibrance、Curves、DPX、Tonemap…", "LumaSharpen、Vibrance、Curves、DPX、Tonemap…"),
 "MXAO, Lightroom, SSR, Bloom...": ("MXAO, Lightroom, SSR, Bloom...", "MXAO, Lightroom, SSR, Bloom...", "MXAO, Lightroom, SSR, Bloom...", "MXAO、Lightroom、SSR、Bloom…", "MXAO、Lightroom、SSR、Bloom…"),
-# (v1.18) ShaderBeam en la pestana Efectos (haz.h)
+# (v1.18) ShaderBeam in the Efectos tab (haz.h)
 "SHADERBEAM · NITIDEZ EN MOVIMIENTO": ("SHADERBEAM · MOTION CLARITY", "SHADERBEAM · NETTETÉ EN MOUVEMENT", "SHADERBEAM · BEWEGUNGSSCHÄRFE", "SHADERBEAM · 动态清晰度", "SHADERBEAM · 動きの鮮明さ"),
 "Mucha menos estela al moverse, a cambio de brillo. Parpadea: cuidado si eres fotosensible": ("Far less blur in motion, at the cost of brightness. It flickers: take care if you are photosensitive", "Beaucoup moins de flou en mouvement, au prix de la luminosité. Ça scintille : prudence si vous êtes photosensible", "Viel weniger Unschärfe bei Bewegung, auf Kosten der Helligkeit. Es flimmert: Vorsicht bei Lichtempfindlichkeit", "运动模糊大大减少，代价是亮度降低。会闪烁：光敏者请注意", "動きのぼやけが大きく減る代わりに暗くなります。ちらつくので、光過敏の方はご注意ください"),
 "Barrido: {}": ("Scan: {}", "Balayage : {}", "Abtastung: {}", "扫描方向：{}", "走査：{}"),
@@ -675,7 +675,7 @@ T = {
 "Bloom, AA, flujo óptico y más": ("Bloom, AA, optical flow and more", "Bloom, AA, flux optique et plus", "Bloom, AA, optischer Fluss und mehr", "Bloom、抗锯齿、光流等", "Bloom、AA、オプティカルフローなど"),
 "Oilify, ReVeil, Halftone...": ("Oilify, ReVeil, Halftone...", "Oilify, ReVeil, Halftone...", "Oilify, ReVeil, Halftone...", "Oilify、ReVeil、Halftone…", "Oilify、ReVeil、Halftone…"),
 "RTGI, UBR, color...": ("RTGI, UBR, color...", "RTGI, UBR, couleur...", "RTGI, UBR, Farbe...", "RTGI、UBR、色彩…", "RTGI、UBR、色…"),
-# (v1.18) la vista de los efectos en su pestana
+# (v1.18) the effects' view in its tab
 "Efectos apagados": ("Effects off", "Effets désactivés", "Effekte aus", "效果已关闭", "エフェクト オフ"),
 "Efectos encendidos": ("Effects on", "Effets activés", "Effekte an", "效果已开启", "エフェクト オン"),
 "Vista previa": ("Preview", "Aperçu", "Vorschau", "预览", "プレビュー"),
@@ -1007,7 +1007,7 @@ def esc(s):
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
 def revisar():
-    """Cada texto que el codigo pasa por idioma::tr / idioma::trf tiene que estar en la tabla."""
+    """Every text the code passes through idioma::tr / idioma::trf has to be in the table."""
     import os, re, glob
     raiz = os.path.join(os.path.dirname(__file__), "..", "src")
     lit = re.compile(r'"((?:[^"\\]|\\.)*)"')
@@ -1031,17 +1031,17 @@ def revisar():
                 i += 1
             arg = txt[m.end():i - 1]
             if m.group(0).startswith("idioma::trf"):
-                arg = re.sub(r'\{[^{}]*\}\s*$', '', arg)   # la lista de datos no se traduce
+                arg = re.sub(r'\{[^{}]*\}\s*$', '', arg)   # the list of data is not translated
             for t in lit.findall(arg):
                 t = t.encode().decode("unicode_escape").encode("latin-1").decode("utf-8")
                 vistos += 1
                 if t not in T:
                     faltan.append((os.path.basename(f), txt.count("\n", 0, m.start()) + 1, t))
-    # los que van en tablas del codigo y se traducen con tr(tabla[i]): a mano
+    # those that go in the code's tables and are translated with tr(tabla[i]): by hand
     for t in ("los vídeos divididos se suavizan siempre", "con su propio relieve mientras quepa; suavizado solo si algo sale doble",
               "los vídeos divididos se ven siempre con su propio relieve", "vídeo normal",
               "vídeo dividido: el relieve del propio vídeo", "vídeo dividido suavizado: el relieve lo pone el conversor",
-              # (v1.15) las ayudas de las variables de Integraciones, en una tabla de preferencias.cpp
+              # (v1.15) the help of Integraciones' variables, in a table of preferencias.cpp
               "La capa de OdysseyVK: el 3D usa la profundidad nativa del juego",
               "El contador de MangoHud encima del juego", "La capa de vkDaedalus",
               "La capa de Neural Forge; su ejecutable (NEURAL_FORGE_TARGET_EXE) se toma de Neural Forge",

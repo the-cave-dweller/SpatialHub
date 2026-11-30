@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""El ruso (v1.07), en el mismo orden que la tabla de tools/traducciones.py."""
+"""Russian (v1.07), in the same order as the table of tools/traducciones.py."""
 RU = [
 "Больше не спрашивать",
 "Опорная плоскость",
