@@ -982,6 +982,6 @@
 {"Se está encendiendo en Steam", {"Turning on in Steam", "Activation dans Steam", "Wird in Steam eingeschaltet", "正在 Steam 中开启", "Steam でオンにしています", "Включается в Steam"}},
 {"un juego", {"one game", "un jeu", "einem Spiel", "一个游戏", "1 本のゲーム", "одна игра"}},
 {"Llevar el ratón a la pastilla", {"Take the mouse to the pill", "Amener la souris sur la pastille", "Maus zur Pille holen", "将鼠标移到胶囊面板", "マウスをピルに移す", "Перевести мышь на панель-таблетку"}},
-{"{}: ir al hub", {"{}: focus the hub", "{} : aller au hub", "{}: zum Hub", "{}：切换到控制中心", "{}：ハブへ移動", "{}: перейти в хаб"}},
+{"{}: reclamar el foco del cursor", {"{}: claim cursor focus", "{} : prendre le focus du curseur", "{}: Cursorfokus beanspruchen", "{}：获取光标焦点", "{}：カーソルのフォーカスを取得", "{}: взять фокус курсора"}},
 {"Profundidad: DLSS", {"Depth: DLSS", "Profondeur : DLSS", "Tiefe: DLSS", "深度：DLSS", "奥行き：DLSS", "Глубина: DLSS"}},
 {"Clic derecho: cambia el modo de profundidad", {"Right click: change the depth mode", "Clic droit : change le mode de profondeur", "Rechtsklick: Tiefenmodus wechseln", "右键：切换深度模式", "右クリック：奥行きモードを切り替え", "Правый клик: сменить режим глубины"}},

@@ -1196,7 +1196,7 @@ void Hud::drawCenterHint(int vw, int vh) {
   if (a <= 0.0f || st_.mouseKey.empty()) return;
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 2 : 0;
-  const std::string hint = idioma::trf("{}: ir al hub", {st_.mouseKey});
+  const std::string hint = idioma::trf("{}: reclamar el foco del cursor", {st_.mouseKey});
   /* a little under the settings' category tabs (18), so that it reads (Rodolfo) */
   const float size = 17.0f, w = textWidth(hint, size) + 40.0f, h = 42.0f;
   const float x = 0.5f * ((float)vw - w), y = 0.5f * ((float)vh - h);

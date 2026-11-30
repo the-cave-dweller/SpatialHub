@@ -37,6 +37,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   suelo, así que el texto salía doble y la columna de la derecha se doblaba donde acababa la caja del plano. Ahora, en
   rendimiento, si casi todo es dibujo liso y hay texto, el cuadro entero va plano. MEDIDO en 518 x 518, con ruido de vídeo:
   láminas 79 a 90 % de celdas lisas; una ciudad de noche, 57; una cara sobre negro, 82 pero con 1 % de texto.
+- El aviso del centro dice «Ctrl+Shift+Space: reclamar el foco del cursor» (antes, «ir al hub»).
 - **«FPS monitor»** apagado en Ajustes quita también el cuadro de los vídeos (Rodolfo: «el fps monitor en el settings no apaga el
   monitor de cuadros en el modo de video»). Encendido, los vídeos siguen con su interruptor, `fps_video`.
 
