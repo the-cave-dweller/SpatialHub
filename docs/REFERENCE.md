@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.41
+## New in 1.42
+
+- **The head anticipation** no longer shakes the weave while you move.
+- **In games with their own depth**, edges carry no invented depth, and the two planes leave it alone.
+
+### New in 1.41
 
 - **Raji** no longer freezes on starting with gamescope, MAKO and Neural Forge at once.
 

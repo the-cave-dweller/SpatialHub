@@ -29,6 +29,26 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.42: lo aprendido en Windows, la cabeza y los bordes de los juegos (v1.42)
+
+Salen de una sesión en Windows, en el mismo equipo, comparando con el programa oficial (Rodolfo: «mostly the edges of
+things», «here it does not look like a grid»). Allí no se pudo ejecutar nada de este código: se compiló y probó aquí.
+Ninguno de los tres se ha visto aún en el panel, y cada uno se puede quitar para comparar.
+
+- **La anticipación de la cabeza ya no sacude la trama.** Medía la velocidad en cada cuadro dibujado (165 por segundo) con
+  una pose que cambia 60 veces: cero en dos cuadros de cada tres y 2,75 veces de más en el otro. Ahora va con las muestras
+  de la cámara (`src/head_predictor.h`) y no anticipa la distancia. SIMULADO, balanceándose a 20 cm/s: el salto entre
+  cuadros (p95) pasa de 0,110 ciclos a 0,005, con un margen de 0,04. Con `exp_anticipacion = 0`, apagada. El valor de cada
+  uno se eligió con el fallo puesto: la simulación da lo mejor en 35 ms.
+- **La profundidad de los juegos, sin inventar en los cantos.** Al reducirla, una celda a caballo de un canto se quedaba con
+  el promedio de lo de delante y lo de detrás, una profundidad que no es de nada: SIMULADO, el 97 % de las celdas de los
+  cantos; ahora ninguna, y los postes de 2 y 3 píxeles se conservan (`src/depth_reduce.h`). MEDIDO de 1368 × 1028 a 518 con
+  4 hilos: de 0,93 a 1,27 ms por mapa. `ODYSSEYVK_DEPTH_EDGES=0` vuelve al promedio.
+- **Los dos planos (`planos`) ya no tocan la profundidad del juego**, que es exacta: con 0,3 le quitaban un 30 % del relieve
+  dentro de cada grupo. `ODYSSEYVK_PLANES_GAME=1` lo deja como antes. En vídeos siguen igual.
+- **La RTX 5080, dormida** (MEDIDO, sin cambiar nada): en reposo está en P8, 225 MHz y PCIe Gen1, aun con el CRT en ella. La
+  red FP16 tarda 42 ms con un mapa cada 125 ms y 11 ms con uno cada 45 ms; la FP32, 15 ms en los dos casos.
+
 ## Versión 1.41: Raji se quedaba congelado al arrancar (v1.41)
 
 - **La capa de Vulkan se compila con -O2** (Rodolfo: «raji just failed to start», «porfa, recuerda que hace mucho no

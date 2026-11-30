@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.41
+## Lo nuevo de la 1.42
+
+- **La anticipación de la cabeza** ya no sacude la trama al moverse.
+- **En los juegos con su propia profundidad**, los cantos no llevan una profundidad inventada, y los dos planos no la tocan.
+
+### Lo nuevo de la 1.41
 
 - **Raji** ya no se queda congelado al arrancar con gamescope, MAKO y Neural Forge a la vez.
 
