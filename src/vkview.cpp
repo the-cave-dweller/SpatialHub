@@ -1,8 +1,7 @@
-/* vkview.cpp — el visor por Vulkan (ver viewer.h). GLFW sólo pone la ventana, la entrada y el
-   cursor; todo lo demás se dibuja con Vulkan: la trama a pantalla completa y encima la interfaz
-   estilo Odyssey 3D Hub. El fotograma del compositor se muestrea desde su DMA-BUF, sin copia por
-   la CPU. */
-#define GLFW_INCLUDE_VULKAN 1  /* antes de cualquier cabecera que traiga GLFW */
+/* vkview.cpp — the Vulkan viewer (see viewer.h). GLFW only provides the window, the input and the cursor; everything else
+   is drawn with Vulkan: the full-screen lattice and, on top, the Odyssey 3D Hub style interface. The compositor's frame is
+   sampled from its DMA-BUF, without a copy through the CPU. */
+#define GLFW_INCLUDE_VULKAN 1  /* before any header that brings GLFW */
 
 #include "viewer.h"
 
@@ -14,9 +13,9 @@
 #include "overlay.h"
 #endif
 #include "plataforma.h"
-#include "shaderhub.h"   /* (v1.18) el modo rendimiento de ShaderHub */
-#include "fgauto.h"      /* (v1.18) el flujo y el modo rendimiento de la generacion de cuadros, probados solos */
-#include "reescala.h"    /* (v1.18) el reescalado de los videos */
+#include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
+#include "fgauto.h"      /* (v1.18) the frame generation's flow and performance mode, tested by themselves */
+#include "reescala.h"    /* (v1.18) the videos' upscaling */
 #include <future>
 #include "glutil.h"
 #ifdef HAVE_OPENCV
@@ -29,34 +28,34 @@
 #include "atajos.h"
 #include "util.h"
 #include "capasajenas.h"
-#include "profjuego.h"   /* (v1.16) la capa de DLSS no depende de la red: tambien sin ONNX Runtime */
+#include "profjuego.h"   /* (v1.16) DLSS's layer does not depend on the network: without ONNX Runtime too */
 #ifdef HAVE_ORT
 #include "depth.h"
-#include "tipovideo.h"   /* (v1.18) el tipo de video: ya no se mira una sola vez */
-#include "apretado.h"    /* (v1.18) el dividido sin apretar: por el titulo, por la imagen o a mano */
-#include "paso.h"        /* (v1.18) Movie Mode: los cuadros de la pelicula, a paso fijo */
-#include "proporcion.h"  /* (v1.18) el dividido completo, a su proporcion */
-#include "recuadro.h"    /* (v1.18) la miniatura del reproductor al pasar por la barra de tiempos */
-#include "cadencia.h"    /* (v1.18) el ritmo del video: «Movie Mode» */
+#include "tipovideo.h"   /* (v1.18) the kind of video: it is no longer looked at only once */
+#include "apretado.h"    /* (v1.18) the unsqueezed split one: by the title, by the image or by hand */
+#include "paso.h"        /* (v1.18) Movie Mode: the film's frames, at a fixed pace */
+#include "proporcion.h"  /* (v1.18) the full split one, at its aspect ratio */
+#include "recuadro.h"    /* (v1.18) the player's thumbnail on hovering the time bar */
+#include "cadencia.h"    /* (v1.18) the video's pace: «Movie Mode» */
 #include "hoyos.h"
 #include <condition_variable>
 #endif
 #include "idioma.h"
-#include "integraciones.h"   /* (v1.18) donde va el juego sin decirle nada: integ::tarjetasParaJuego */
+#include "integraciones.h"   /* (v1.18) where the game goes without telling it anything: integ::tarjetasParaJuego */
 #include "rendimiento.h"
 #include "monitor.h"
 #include "filasmonitor.h"
-#include "mako.h"   /* (v1.18) la generacion de cuadros de MAKO, desde el cuadrito de los FPS */
-#include "efectos.h"   /* (v1.18) los efectos de ReShade de cada juego */
-#include "fgvideo.h"   /* (v1.18) y la de los videos, dentro del visor */
-#include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: lo que cuenta el contador, debajo de MAKO */
+#include "mako.h"   /* (v1.18) MAKO's frame generation, from the FPS box */
+#include "efectos.h"   /* (v1.18) each game's ReShade effects */
+#include "fgvideo.h"   /* (v1.18) and the videos' one, inside the viewer */
+#include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
 #include "vkweave.h"
 
 #include <GLFW/glfw3.h>
 #ifdef HAVE_WAYLAND_WM
-/* la ventana del visor la pone GLFW, pero la region de entrada la pide el compositor: para eso
-   necesitamos el wl_surface que GLFW creo por detras */
+/* GLFW provides the viewer's window, but the compositor asks for the input region: for that we need the wl_surface GLFW
+   created behind the scenes */
 #define GLFW_EXPOSE_NATIVE_WAYLAND 1
 #include <GLFW/glfw3native.h>
 #include <wayland-client.h>
@@ -94,126 +93,121 @@ static void vkGlfwError(int code, const char *desc) { std::fprintf(stderr, "[glf
 
 namespace {
 
-/* ---- que el raton no se quede en el visor ---------------------------------------------
-   La ventana del visor tapa la pantalla entera y, si no le decimos nada al compositor, se traga
-   todos los clics y toda la rueda: no se puede dar a pausa en el video ni mover la barra de
-   avance porque lo que se pica es el visor. Le marcamos una region de entrada con la pastilla (y
-   con el aviso, si esta puesto): fuera de esas cajas el raton atraviesa el visor y llega a la
-   ventana de atras. Las teclas siguen yendo a la ventana que tenga el foco: un clic en el video
-   se lo queda y un clic en la pastilla devuelve el mando al visor. --sin-pasar-raton lo apaga. */
+/* ---- so that the mouse does not stay in the viewer --------------------------------------------- The viewer's window
+   covers the whole screen and, if we tell the compositor nothing, it swallows every click and the whole wheel: the video
+   cannot be paused nor its progress bar moved because what is clicked is the viewer. We mark it an input region with the
+   pill (and with the notice, if it is up): outside those boxes the mouse goes through the viewer and reaches the window
+   behind. The keys keep going to the window that has the focus: a click on the video keeps it and a click on the pill gives
+   the control back to the viewer. --sin-pasar-raton turns it off. */
 struct RegionEntrada {
-  struct wl_compositor *comp = nullptr;  /* quien fabrica las cajas de la region */
-  struct wl_surface *surf = nullptr;     /* la superficie de la ventana del visor */
-  std::string firma = "?";              /* lo mandado la ultima vez, para no repetir cada cuadro.
-                                       Empieza con un valor imposible: la region vacia (sin pastilla)
-                                       tambien tiene una firma vacia y hay que mandarla igual. */
-  bool avisoImpreso = false;               /* la explicacion del teclado solo se dice una vez */
+  struct wl_compositor *comp = nullptr;  /* who makes the region's boxes */
+  struct wl_surface *surf = nullptr;     /* the surface of the viewer's window */
+  std::string firma = "?";              /* what was sent last time, so as not to repeat each frame. It starts with an impossible value: the empty region (without a pill) also has an empty signature and has to be sent just the same. */
+  bool avisoImpreso = false;               /* the keyboard's explanation is only said once */
   bool activo = false;
-  /* El rincon que dejamos pinchable cuando la pastilla esta ocultada, en pixeles de la ventana.
-     Sin ninguna caja en la region no llega ni un movimiento del puntero y la pastilla ya no
-     vuelve sola: con este hueco el puntero puede entrarlo y la pastilla reaparece. */
+  /* The corner we leave clickable when the pill is hidden, in pixels of the window. Without any box in the region not one
+     movement of the pointer arrives and the pill no longer comes back by itself: with this gap the pointer can enter it and
+     the pill reappears. */
   float hogar[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   bool hayHogar = false;
 };
 
 struct VkUi {
-  /* los atajos puestos (v1.09): combinacion -> accion ("Ctrl+Shift+1" -> "3d"), de serve.conf */
+  /* the set shortcuts (v1.09): combination -> action ("Ctrl+Shift+1" -> "3d"), from serve.conf */
   std::map<std::string, std::string> atajosPuestos;
   WeaveTuning tune{};
   Hud hud;
   RegionEntrada region;
   bool quit = false;
-  float convBase = 0.0f;  /* la convergencia que mueven las teclas; la del deslizador se suma */
+  float convBase = 0.0f;  /* the convergence the keys move; the slider's is added */
   double mx = -1.0, my = -1.0;
   Hud::Hit dragging = Hud::HitNone;
-  /* La pose del ojo que usa la trama, de un cuadro al siguiente. La trae la camara
-     cuando el rastreo esta puesto y entrega una pose fresca; si no, es la nominal de
-     siempre (el angulo a mano de la pastilla se quito en v0.34). */
+  /* The eye's pose the lattice uses, from one frame to the next. The camera brings it when the tracking is on and delivers
+     a fresh pose; if not, it is the usual nominal one (the pill's angle by hand was removed in v0.34). */
   EyePose ojoBase{};
   bool ojoBasePuesto = false;
-  int anguloImpreso = 0;     /* el ultimo angulo del que dimos cuenta en el journal */
-  bool inputChanged = true;  /* forzar cuadro cuando el raton o el teclado se movieron */
+  int anguloImpreso = 0;     /* the last angle we reported in the journal */
+  bool inputChanged = true;  /* force a frame when the mouse or the keyboard moved */
   int fbW = 0, fbH = 0;
-  int logH = 0;            /* alto logico de la ventana (el que ve el escritorio), para la interfaz */
-  /* Entregar la pantalla: con Tab nos minimizamos y apagamos el 3D del panel, y el navegador
-     vuelve a estar accesible con el raton. Al recuperar el foco (Meta+Alt+Tab o la barra de tareas)
-     volvemos a poner el 3D. entregada=verdadero mientras estamos aparte. */
+  int logH = 0;            /* the window's logical height (the one the desktop sees), for the interface */
+  /* Handing the screen over: with Tab we minimise ourselves and turn the panel's 3D off, and the browser can be reached
+     with the mouse again. On recovering the focus (Meta+Alt+Tab or the task bar) we set the 3D again. entregada=true while
+     we are aside. */
   bool entregar = false, entregada = false, recuperar = false;
   GLFWwindow *win = nullptr;
   Rig *rig = nullptr;
   const ViewerOpts *opts = nullptr;
-  /* El visor se queda el teclado y el raton de la pantalla (por eso el navegador deja de
-     responder): para poder pausar el video sin quitar la capa hablamos con el reproductor
-     MPRIS del navegador. mediaPausaManual evita reanudar un video que el usuario pauso a proposito. */
+  /* The viewer keeps the screen's keyboard and mouse (that is why the browser stops answering): to be able to pause the
+     video without removing the layer we talk to the browser's MPRIS player. mediaPausaManual avoids resuming a video the
+     user paused on purpose. */
   Mpris *media = nullptr;
   bool mediaPausaManual = false;
-  std::string fmtInfo;       /* " · lado a lado": recuerda que formato se esta entrelazando */
-  bool convToggle = false;   /* la tecla C: el bucle del visor enciende o apaga el conversor */
-  /* la vista de depuracion de la profundidad (v1.12, Ctrl+Mayus+9, ver weave.frag): la cambia el atajo
-     y el bucle se la pasa a la trama. ODYSSEYVK_VER_PROFUNDIDAD=1 arranca con ella (para --dump). */
+  std::string fmtInfo;       /* " · lado a lado": reminds which format is being interlaced */
+  bool convToggle = false;   /* the C key: the viewer's loop turns the converter on or off */
+  /* the depth's debug view (v1.12, Ctrl+Shift+9, see weave.frag): the shortcut changes it and the loop passes it to the
+     lattice. ODYSSEYVK_VER_PROFUNDIDAD=1 starts with it (for --dump). */
   bool verProfundidad = entornoOdyssey("ODYSSEYVK_VER_PROFUNDIDAD") != nullptr;
-  /* (v1.18) en esa vista, cuanto de la imagen se ve sobre el mapa, de 0 a 1 (la orden `ver_mezcla` del panel, en %;
-     ODYSSEYVK_VER_MEZCLA=50 para las pruebas) */
+  /* (v1.18) in that view, how much of the image is seen over the map, from 0 to 1 (the panel's `ver_mezcla` order, in %;
+     ODYSSEYVK_VER_MEZCLA=50 for the tests) */
   float verMezcla = entornoOdyssey("ODYSSEYVK_VER_MEZCLA") ? std::max(0.0f, std::min(1.0f, (float)std::atof(entornoOdyssey("ODYSSEYVK_VER_MEZCLA")) / 100.0f)) : 0.0f;
-  bool alternarModelo = false;   /* (v1.18) Supr en un juego: DLSS o el modelo elegido (lo atiende el bucle: tiene la red) */
-  std::string extraInfo;     /* el aviso del momento, bajo la pastilla: se quita solo */
-  std::string estadoVideo;   /* " · video en pausa": ya no se pinta (lo dice el propio video), queda para depurar */
-  bool convInfo = false;     /* contar en la frase de estado que el conversor 2D/3D esta puesto */
-  bool convWant = false;     /* la tarjeta del hub pidio "video normal": encender, no alternar */
-  bool convFuera = false;    /* el boton de video dividido de la pastilla: apagar, no alternar */
-  int modoPedido = 0;        /* los botones de icono: 1 normal · 2 dividido · 3 dividido suavizado (0 = nada) */
-  int proporcionMano = 0;    /* (v1.18) picando otra vez en «Dividido»: 0 automatica · 1 sin apretar · 2 apretado */
-  bool modoTocado = false;   /* (v1.18) el modo se eligio con un boton o una tecla: el detector del tipo de video ya no opina */
-  bool peliHz = false;       /* (v1.18) «Movie Mode · 120 Hz»: ademas, el monitor a un multiplo del ritmo de la pelicula */
-  bool peli = false;         /* (v1.18) «Movie Mode»: el visor dibuja al ritmo de la pelicula (ver el bucle) */
-  int preajustePedido = -1;  /* un preajuste del modo rendimiento (pastilla u orden `preajuste`): 0..2 */
-  int focoPedido = 0;        /* el menu del chip «AI»: 1 = Auto, 2 = Manual (lo atiende el bucle) */
-  /* el cursor de los juegos (rama experimental). Con un juego debajo, la pastilla puesta a mano le quita
-     el cursor (`robando`): el visor se queda con todo el raton y se hace la ventana activa, que es lo que
-     suelta el cursor encerrado del juego (KWin solo lo deja encerrado mientras el juego es la activa). Al
-     ocultarla, o con un clic fuera de la pastilla, se le devuelve a `devolverA`. `esJuego`: -1 = sin
-     saber todavia. Al entrar al 3D de un juego la pastilla se ensena unos segundos (los atajos) y se va. */
+  bool alternarModelo = false;   /* (v1.18) Del in a game: DLSS or the chosen model (the loop attends to it: it has the network) */
+  std::string extraInfo;     /* the moment's notice, below the pill: it goes away by itself */
+  std::string estadoVideo;   /* " · video en pausa": it is no longer painted (the video itself says so), it stays for debugging */
+  bool convInfo = false;     /* tell in the status sentence that the 2D/3D converter is on */
+  bool convWant = false;     /* the hub's card asked for "normal video": turn on, do not toggle */
+  bool convFuera = false;    /* the pill's split video button: turn off, do not toggle */
+  int modoPedido = 0;        /* the icon buttons: 1 normal · 2 split · 3 smoothed split (0 = nothing) */
+  int proporcionMano = 0;    /* (v1.18) clicking «Dividido» again: 0 automatic · 1 unsqueezed · 2 squeezed */
+  bool modoTocado = false;   /* (v1.18) the mode was chosen with a button or a key: the detector of the kind of video no longer has a say */
+  bool peliHz = false;       /* (v1.18) «Movie Mode · 120 Hz»: in addition, the monitor at a multiple of the film's pace */
+  bool peli = false;         /* (v1.18) «Movie Mode»: the viewer draws at the film's pace (see the loop) */
+  int preajustePedido = -1;  /* a preset of the performance mode (pill or `preajuste` order): 0..2 */
+  int focoPedido = 0;        /* the «AI» chip's menu: 1 = Auto, 2 = Manual (the loop attends to it) */
+  /* the games' cursor (experimental branch). With a game below, the pill put up by hand takes the cursor away from it
+     (`robando`): the viewer keeps the whole mouse and becomes the active window, which is what releases the game's confined
+     cursor (KWin only keeps it confined while the game is the active one). On hiding it, or with a click outside the pill,
+     it is given back to `devolverA`. `esJuego`: -1 = not known yet. On going into a game's 3D the pill is shown for a few
+     seconds (the shortcuts) and leaves. */
 #ifdef HAVE_WAYLAND_WM
   WindowMonitor wm;
 #endif
   bool wmProbado = false, wmAbierto = false;
   int esJuego = -1;
-  std::string appJuego;   /* (v1.18) el appid de Steam del juego de debajo (de su ventana steam_app_N), o vacio */
+  std::string appJuego;   /* (v1.18) the Steam appid of the game below (from its steam_app_N window), or empty */
   bool robando = false;
-  bool oyeClicFuera = false;   /* (v1.23) con la pastilla a la vista, el visor oye toda la ventana: un clic fuera de ella la oculta */
+  bool oyeClicFuera = false;   /* (v1.23) with the pill in sight, the viewer hears the whole window: a click outside it hides it */
   std::string devolverA;
   double robadoMirar = -1.0;
 #ifdef HAVE_WAYLAND_WM
-  /* (v1.18) el velo de la pastilla: con el, el visor se queda con el raton sin hacerse la ventana activa (el juego
-     no pierde el foco, no se pausa ni se minimiza). `conVelo`: este robo va con el velo y no con la activacion */
+  /* (v1.18) the pill's veil: with it, the viewer keeps the mouse without becoming the active window (the game does not lose
+     the focus, is not paused or minimised). `conVelo`: this taking goes with the veil and not with the activation */
   std::unique_ptr<Overlay> velo;
   bool veloProbado = false;
 #endif
   bool conVelo = false;
   bool presentacionHecha = false;
-  bool suavizado = true;     /* el boton de dividido lo pone suavizado (los ajustes del programa lo quitan) */
-  bool suavizadoAuto = false; /* ...o lo decide solo el medidor de separacion (v0.88) */
-  std::string modoElegido;   /* "conv" / "sbs" / "tb": con que tipo de 3D se guarda el «no volver a preguntar» */
-  /* el boton de la pastilla y las teclas 1 y 2: 1 = la red de Samsung (mde_*.onnx), 2 = la nativa
-     (Depth Anything). redPedida es un encargo pendiente que el bucle atiende con la red parada. */
-  bool textoToggle = false;  /* la tecla R: rotulos apoyados en la pantalla o no */
+  bool suavizado = true;     /* the split button sets it smoothed (the program's settings remove it) */
+  bool suavizadoAuto = false; /* ...or the separation's meter decides it by itself (v0.88) */
+  std::string modoElegido;   /* "conv" / "sbs" / "tb": with which kind of 3D the «do not ask again» is stored */
+  /* the pill's button and keys 1 and 2: 1 = Samsung's network (mde_*.onnx), 2 = the native one (Depth Anything). redPedida
+     is a pending errand the loop attends to with the network stopped. */
+  bool textoToggle = false;  /* the R key: signs resting on the screen or not */
   int redPedida = 0;
-  /* (v1.12) el interruptor Neural | Rendimiento de la pastilla: 1 = pasar al modo sin red, 2 = a la red.
-     Lo atiende el bucle con el hilo de la red parado, como redPedida. */
+  /* (v1.12) the pill's Neural | Rendimiento switch: 1 = go to the mode without a network, 2 = to the network. The loop
+     attends to it with the network's thread stopped, like redPedida. */
   int modoRedPedido = 0;
-  std::string rutaRed[3];    /* [1] y [2]: ruta .onnx de cada red; vacia = esa red no esta disponible */
-  double extraHasta = 0.0;   /* la frase extra se quita sola a los pocos segundos */
-  /* La ventana de ajustes (un proceso APARTE) y `odysseyvk ctl ajuste` escriben numeros y una ruta
-     .onnx en ~/.local/state/odysseyvk/ajuste; el bucle los lee de ahi. redRutaPedida es el cambio de
-     modelo encargado, que se atiende con la red parada, igual que las teclas 1 y 2, y se queda
-     encargado hasta que el conversor este encendido. */
+  std::string rutaRed[3];    /* [1] and [2]: .onnx path of each network; empty = that network is not available */
+  double extraHasta = 0.0;   /* the extra sentence goes away by itself after a few seconds */
+  /* The settings window (a SEPARATE process) and `odysseyvk ctl ajuste` write numbers and an .onnx path in
+     ~/.local/state/odysseyvk/ajuste; the loop reads them from there. redRutaPedida is the model change ordered, which is
+     attended to with the network stopped, just as keys 1 and 2, and stays ordered until the converter is on. */
   std::string redRutaPedida;
-  bool avisoRedLejos = false;   /* dar cuenta una sola vez de "el conversor esta apagado" */
+  bool avisoRedLejos = false;   /* report only once that "the converter is off" */
 };
 
-/* senal de cierre (systemctl stop, kill, o el propio serve): la sesion tiene que salir por la
-   puerta de adelante para devolver el panel a su modo, apagar la lente y apagar el scaler. Si se
-   moria por SIGTERM a secas, el monitor se quedaba en modo 3D y la lente encendida. */
+/* closing signal (systemctl stop, kill, or serve itself): the session has to leave through the front door to give the panel
+   back its mode, turn the lens off and turn the scaler off. If it died of a plain SIGTERM, the monitor stayed in 3D mode
+   and the lens on. */
 static volatile std::sig_atomic_t gTerm = 0;
 static void onTermSignal(int) { gTerm = 1; }
 
@@ -226,16 +220,14 @@ void printTuning(const VkUi &ui, const char *what) {
   std::fflush(stdout);
 }
 
-/* ---- el canal de ajuste vivo -------------------------------------------------------------
-   El visor se queda el teclado de la pantalla del panel, asi que los numeros solo se podian mover
-   con las teclas de esa ventana. La ventana de ajustes (otro proceso) y `odysseyvk ctl ajuste` los
-   mueven por ficheros: ver src/ajuste.h. Aqui esta la otra mitad: la foto de lo que el visor usa de
-   verdad (el fichero `estado`) y la cuenta de lo que va cambiando (`preferencias.log`). */
-/* El panel de ajustes, por encima del video. Es otro proceso (la capa superpuesta de la tarjeta de
-   la orilla); se suelta del todo para que viva por su cuenta, y pulsar el engranaje otra vez lo
-   cierra. Lo abre el engranaje de la pastilla y, desde v0.94, el propio visor cuando se le pide el
-   conversor y no hay red de profundidad que cargar. */
-static std::string g_pantallaVisor;   /* (v1.18) la salida del visor: el velo de la pastilla y el panel van en la misma */
+/* ---- the live adjustment channel ------------------------------------------------------------- The viewer keeps the
+   keyboard of the panel's screen, so the numbers could only be moved with that window's keys. The settings window (another
+   process) and `odysseyvk ctl ajuste` move them through files: see src/ajuste.h. Here is the other half: the snapshot of
+   what the viewer really uses (the `estado` file) and the account of what keeps changing (`preferencias.log`). */
+/* The settings panel, on top of the video. It is another process (the overlaid layer of the card at the edge); it is fully
+   detached so that it lives on its own, and pressing the gear again closes it. The pill's gear opens it and, since v0.94,
+   the viewer itself when it is asked for the converter and there is no depth network to load. */
+static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
 static void abrirPanelDeAjustes() {
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
@@ -244,9 +236,10 @@ static void abrirPanelDeAjustes() {
   if (pid == 0) {
     ::setsid();
     if (::fork() != 0) ::_exit(0);
-    /* (v1.16) desde la pastilla: el panel lleva la flecha de volver a ella, junto al aspa; y el ligero si esta */
-    /* (v1.18) y en la pantalla del visor: con la sesion de ShaderHub en otra pantalla, el panel salia en la del 3D
-       (MEDIDO el 28-nov: la sesion en DP-7 y «panel puesto en DP-4») */
+    /* (v1.16) from the pill: the panel carries the arrow to go back to it, next to the cross; and the light one if it is
+       there */
+    /* (v1.18) and on the viewer's screen: with ShaderHub's session on another screen, the panel came out on the 3D's
+       (MEASURED on 28 Nov: the session on DP-7 and «panel puesto en DP-4») */
     if (!g_pantallaVisor.empty()) execPanelDeAjustes({"--desde-pastilla", "--pantalla", g_pantallaVisor});
     execPanelDeAjustes({"--desde-pastilla"});
     (void)exe;
@@ -257,18 +250,17 @@ static void abrirPanelDeAjustes() {
     ::waitpid(pid, &stHijo, 0);
   }
 }
-static bool g_cantosFinos = true;   /* v0.89: el mapa va tal cual y el sombreador busca la vista de cada ojo */
-static double g_fpsVisto = 0.0, g_mapaMs = 0.0;   /* para el `estado`: lo ensena la pestana de rendimiento */
-/* (v1.25) para ShaderBeam: los Hz del panel (el panel de ajustes lleva hasta ahi el deslizador de los Hz del CRT), los
-   cuadros del visor que tardaron mas de refresco y medio (cada uno es un refresco perdido: un destello con el haz) y lo
-   que tarda el cuadro del visor en la tarjeta (la media de los ultimos 5 s) */
+static bool g_cantosFinos = true;   /* v0.89: the map goes as it is and the shader looks for each eye's view */
+static double g_fpsVisto = 0.0, g_mapaMs = 0.0;   /* for the `estado`: the performance tab shows it */
+/* (v1.25) for ShaderBeam: the panel's Hz (the settings panel takes the CRT's Hz slider that far), the viewer's frames that
+   took more than one and a half refreshes (each one is a lost refresh: a flash with the beam) and how long the viewer's
+   frame takes on the card (the average of the last 5 s) */
 static double g_hzPanel = 0.0, g_tarjetaMs = 0.0;
-/* (v1.31) EL MAPA, A UN ARCHIVO. Rodolfo, con Stray y la 1.30: «igual» (los cuadros junto a los postes). Tres causas
-   supuestas (resolucion, retraso, umbral del corte) no los reproducen con una escena de profundidad exacta: hace falta el
-   mapa de verdad. Al poner la vista de depuracion (Ctrl+Mayus+9) el hilo de la red guarda una vez, en
-   ~/.local/state/odysseyvk/foto-mapa/: crudo.pgm (el mapa antes de rotulos y HUD), rotulos.pgm (despues de los rotulos),
-   mapa.pgm (despues del HUD y de las otras capas: el que se sube) y guia.ppm (los colores que viajan con el). Solo en este
-   equipo y siempre los mismos cuatro archivos */
+/* (v1.31) THE MAP, TO A FILE. Rodolfo, with Stray and 1.30: «igual» (the squares next to the posts). Three supposed causes
+   (resolution, delay, the cut's threshold) do not reproduce them with a scene of exact depth: the real map is needed. On
+   setting the debug view (Ctrl+Shift+9) the network's thread stores once, in ~/.local/state/odysseyvk/foto-mapa/: crudo.pgm
+   (the map before signs and HUD), rotulos.pgm (after the signs), mapa.pgm (after the HUD and the other layers: the one that
+   is uploaded) and guia.ppm (the colours that travel with it). Only on this machine and always the same four files */
 static std::atomic<bool> g_fotoMapa{false};
 static void guardaFoto(const char *nombre, const uint8_t *d, int n, int canales) {
   ::mkdir(rutaEstadoOdyssey("foto-mapa").c_str(), 0700);
@@ -281,20 +273,21 @@ static void guardaFoto(const char *nombre, const uint8_t *d, int n, int canales)
     for (size_t i = 0; i < (size_t)n * n; i++) std::fwrite(d + 4 * i, 1, 3, f);
   std::fclose(f);
 }
-static uint64_t g_refrescosLentos = 0, g_vueltasLargas = 0;   /* y, de esos, los que son del visor: su vuelta paso de un refresco */
-/* (v1.16) y para la vista de depuracion del panel: los mapas hechos (de ahi, los mapas por segundo) y lo de la red sola */
+static uint64_t g_refrescosLentos = 0, g_vueltasLargas = 0;   /* and, of those, the ones that are the viewer's: its turn took more than one refresh */
+/* (v1.16) and for the panel's debug view: the maps made (from there, the maps per second) and what the network alone
+   takes */
 static long long g_mapasHechos = 0;
-static Cadencia g_cadencia;   /* (v1.18) el ritmo del video que llega: «Movie Mode» */
-static PasoFijo g_paso;       /* (v1.18) y su reloj: los cuadros de la pelicula, a paso fijo (paso.h) */
-/* (v1.18) «Movie Mode · 120 Hz». Rodolfo: «quiero que la pantalla muestre 24», y a las dos maneras (repartir a paso fijo,
-   o poner ademas el monitor a 119,88 Hz): «probar ambos». MEDIDO: a 164,98 Hz un cuadro de pelicula dura 7 refrescos el
-   88 % de las veces y 6 el 12 %; a 119,88, siempre 5. Aqui se cambia SOLO el modo de esa salida (Panel::soloModo) y se
-   apunta el de antes para devolverlo: al quitar Movie Mode y antes de cada rig.shutDown() (en el equipo de Rodolfo el 3D
-   no cambia modo ni escala, asi que la sesion, al salir, no lo devolveria) */
+static Cadencia g_cadencia;   /* (v1.18) the pace of the arriving video: «Movie Mode» */
+static PasoFijo g_paso;       /* (v1.18) and its clock: the film's frames, at a fixed pace (paso.h) */
+/* (v1.18) «Movie Mode · 120 Hz». Rodolfo: «quiero que la pantalla muestre 24», and about both ways (spreading at a fixed
+   pace, or in addition setting the monitor to 119.88 Hz): «probar ambos». MEASURED: at 164.98 Hz a film frame lasts 7
+   refreshes 88 % of the times and 6 the other 12 %; at 119.88, always 5. Here ONLY that output's mode is changed
+   (Panel::soloModo) and the earlier one is noted to give it back: on removing Movie Mode and before each rig.shutDown() (on
+   Rodolfo's machine the 3D changes neither mode nor scale, so the session, on leaving, would not give it back) */
 struct PeliHz {
   bool puesto = false;
   std::string salida;
-  int modoAntes = -1;    /* -1: ya estaba en ese modo, no hay nada que devolver */
+  int modoAntes = -1;    /* -1: it was already in that mode, there is nothing to give back */
   double hz = 0.0, hzAntes = 0.0;
 };
 static PeliHz g_peliHz;
@@ -329,18 +322,18 @@ static void peliHzQuitar() {
   g_peliHz = PeliHz{};
 }
 static double g_redMs = 0.0;
-static std::string g_modeloEnUso;   /* el .onnx que tiene abierto el conversor, para los avisos */
-/* (v1.13) la profundidad de DLSS, para el `estado` (la ventana de ajustes) y el cuadrito junto a la pastilla: los
-   FPS del juego y de la capa (0 = no llega), lo que se lee y la parte del mapa del HUD del juego (< 0 = sin el) */
-[[maybe_unused]] static float g_fpsJuego = 0.0f, g_fpsCapa = 0.0f, g_hudJuego = -1.0f;   /* (v1.16) sin la red no se usan */
-/* (v1.15) lo que dibujan otras capas encima del juego (capasajenas.h: el menu y el HUD de vkDaedalus, MangoHud).
-   El hilo principal lo mira; sus trozos los aplana el hilo del mapa, y con el menu abierto la pastilla se aparta */
+static std::string g_modeloEnUso;   /* the .onnx the converter has open, for the notices */
+/* (v1.13) DLSS's depth, for the `estado` (the settings window) and the box next to the pill: the FPS of the game and of the
+   layer (0 = none arrives), what is read and the share of the map of the game's HUD (< 0 = without it) */
+[[maybe_unused]] static float g_fpsJuego = 0.0f, g_fpsCapa = 0.0f, g_hudJuego = -1.0f;   /* (v1.16) without the network they are not used */
+/* (v1.15) what other layers draw on top of the game (capasajenas.h: vkDaedalus's menu and HUD, MangoHud). The main thread
+   looks at it; the map's thread flattens its pieces, and with the menu open the pill steps aside */
 static std::mutex g_ajenasMx;
 static std::vector<ajenas::Zona> g_zonasAjenas;
 static ajenas::Estado g_ajenas;
 
-/* esos trozos (de 0 a 1) al plano de apoyo en el mapa (n x n, el cuadro aplastado a cuadrado), con un borde suave
-   de dos puntos del mapa; el lado que toca el canto de la imagen, sin borde */
+/* those pieces (from 0 to 1) to the support plane in the map (n x n, the frame squashed to a square), with a soft border of
+   two points of the map; the side that touches the image's edge, without a border */
 [[maybe_unused]] static void aplanarZonas(std::vector<uint8_t> &m, int n, float plano, const std::vector<ajenas::Zona> &zs) {
   if (n < 2 || m.size() != (size_t)n * n) return;
   const float destino = plano * 255.0f, borde = 2.0f, lejos = 1e9f;
@@ -360,27 +353,27 @@ static ajenas::Estado g_ajenas;
     }
 }
 static std::string g_profJuego;
-/* el cuadrito de FPS: `fps_juego = no` en serve.conf (ODYSSEYVK_FPS_JUEGO=0) lo quita; la ventana de ajustes lo
-   cambia en marcha con la orden `fps_juego` */
+/* the FPS box: `fps_juego = no` in serve.conf (ODYSSEYVK_FPS_JUEGO=0) removes it; the settings window changes it live with
+   the `fps_juego` order */
 static bool g_fpsCuadro = [] {
   const char *e = std::getenv("ODYSSEYVK_FPS_JUEGO");
   return !(e && e[0] == '0');
 }();
-/* (v1.18) y el de los videos, aparte. Rodolfo: «que haya monitor basico de fps en videos, y que se pueda activar y desactivar
-   separado del de juegos, no opciones en el de video, solo los de cuadros normales y generados si se activa el boton».
-   `fps_video = si` en serve.conf (el interruptor de la pestana FG; ODYSSEYVK_FPS_VIDEO=1 para las pruebas): de fabrica,
-   apagado (antes habia pedido que sobre los videos no saliera ninguno). `g_genVideoPorSeg`: los cuadros generados del
-   video que se ensenan por segundo (0 sin la generacion) */
+/* (v1.18) and the videos' one, apart. Rodolfo: «que haya monitor basico de fps en videos, y que se pueda activar y
+   desactivar separado del de juegos, no opciones en el de video, solo los de cuadros normales y generados si se activa el
+   boton». `fps_video = si` in serve.conf (the FG tab's switch; ODYSSEYVK_FPS_VIDEO=1 for the tests): off by default
+   (before, they had asked for none to come out over videos). `g_genVideoPorSeg`: the video's generated frames shown per
+   second (0 without the generation) */
 static bool g_fpsVideo = [] {
   const char *e = std::getenv("ODYSSEYVK_FPS_VIDEO");
   return e && e[0] == '1';
 }();
 static float g_genVideoPorSeg = 0.0f;
-/* (v1.18) ShaderBeam, pedido en los ajustes del juego de debajo: -1 aun no se sabe · 0 no · 1 si (ver el bucle, donde se
-   lee, y donde se apaga la generacion de cuadros del juego mientras este puesto) */
+/* (v1.18) ShaderBeam, asked for in the settings of the game below: -1 not known yet · 0 no · 1 yes (see the loop, where it
+   is read, and where the game's frame generation is turned off while it is on) */
 static int g_hazPedido = -1;
-/* (v1.18) el estilo del FPS monitor (Hud::State::fpsEstilo): `fps_estilo = completo|pastilla|cuadrado|compacto|basico` en
-   serve.conf y la orden `fps_estilo` del panel */
+/* (v1.18) the FPS monitor's style (Hud::State::fpsEstilo): `fps_estilo = completo|pastilla|cuadrado|compacto|basico` in
+   serve.conf and the panel's `fps_estilo` order */
 static int estiloFpsDe(const std::string &t) {
   const std::string v = strLower(t);
   return v == "pastilla" ? 1 : v == "cuadrado" ? 2 : v == "compacto" ? 3 : v == "basico" ? 4 : 0;
@@ -390,38 +383,38 @@ static int g_fpsEstilo = [] {
   const auto it = conf.find("fps_estilo");
   return it == conf.end() ? 0 : estiloFpsDe(it->second);
 }();
-/* (v1.17) lo que vigila el cuadrito ademas de los FPS: `monitor = ...` en serve.conf y la orden `monitor` del panel */
+/* (v1.17) what the box watches besides the FPS: `monitor = ...` in serve.conf and the panel's `monitor` order */
 static std::set<std::string> g_monitor = [] {
   const auto conf = ajuste::leerServeConf();
   const auto it = conf.find("monitor");
   return it == conf.end() ? std::set<std::string>() : monitor::deTexto(it->second);
 }();
-/* (v1.14) el tope de FPS de la capa: `capa_fps_tope` en serve.conf (ODYSSEYVK_CAPA_TOPE) y la orden `capa_fps_tope`
-   de la ventana de ajustes, al momento; se le pasa a la capa con el latido (protocolo v6) */
+/* (v1.14) the layer's FPS cap: `capa_fps_tope` in serve.conf (ODYSSEYVK_CAPA_TOPE) and the settings window's
+   `capa_fps_tope` order, at once; it is passed to the layer with the heartbeat (protocol v6) */
 static const bool g_topeCapaPuesto = [] {
   const char *e = std::getenv("ODYSSEYVK_CAPA_TOPE");
   ponerTopeCapa(e ? (unsigned)std::max(0, std::atoi(e)) : 0u);
   return true;
 }();
-static std::string g_tarjetaEnUso;    /* "NVIDIA" o "CPU": lo que reporta ONNX Runtime */
+static std::string g_tarjetaEnUso;    /* "NVIDIA" or "CPU": what ONNX Runtime reports */
 
-/* ---------- (v1.18) la tarjeta de la red, sola (`red = auto`) ----------
-   Rodolfo: «replicar el offloading de gpu: ellos hacen evaluaciones al inicio de la partida y ajustan y se quedan con la
-   gpu y capa que mejor rinda», «que se haga con la capa que corre, que solo se repita al cambiar de capa», «prioritize
-   dedicated cards», «recuerda que la tarjeta secundaria debe procesar lo pesado del modelo, no la principal».
-   Lo que hace Neural Forge (su codigo, AGPL; aqui solo la idea): la red en otra tarjeta y en la del juego solo la captura
-   y la composicion; la otra la elige el usuario (NEURAL_FORGE_OFFLOAD_GPU) y si no da abasto vuelve a la del juego
-   (LateRule); los primeros cuadros tras arrancar no cuentan. Aqui: la principal es la del visor (la que dibuja el 3D y
-   el juego) y en ella se quedan la captura, la copia chica y la trama; lo pesado, la red, va a una secundaria
-   (paraLaRed). Si hay mas de una donde puede ir, se miden con la capa que corre (EvalTarjeta) y se guarda la que gana
-   para esa capa: no se vuelve a medir hasta que cambie la capa (otra red) o las tarjetas del equipo. */
-static std::string g_tarjetaNombre;   /* la de la red ahora, corta («RTX 5080»); vacio = no se sabe */
-static std::string g_tarjetaPor;      /* por que esta ahi: «secundaria», «medida», «a mano»... */
-static std::string g_prueba;          /* lo que dijo la ultima prueba de lo que corre («[prueba]» en el registro) */
+/* ---------- (v1.18) the network's card, alone (`red = auto`) ---------- Rodolfo: «replicar el offloading de gpu: ellos
+   hacen evaluaciones al inicio de la partida y ajustan y se quedan con la gpu y capa que mejor rinda», «que se haga con la
+   capa que corre, que solo se repita al cambiar de capa», «prioritize dedicated cards», «recuerda que la tarjeta secundaria
+   debe procesar lo pesado del modelo, no la principal». What Neural Forge does (its code, AGPL; here only the idea): the
+   network on another card and on the game's only the capture and the composition; the user chooses the other one
+   (NEURAL_FORGE_OFFLOAD_GPU) and if it cannot cope it goes back to the game's (LateRule); the first frames after starting
+   do not count. Here: the main one is the viewer's (the one that draws the 3D and the game) and the capture, the small copy
+   and the lattice stay on it; the heavy part, the network, goes to a secondary one (paraLaRed). If there is more than one
+   where it can go, they are measured with the running layer (EvalTarjeta) and the winner for that layer is stored: it is
+   not measured again until the layer changes (another network) or the machine's cards do. */
+static std::string g_tarjetaNombre;   /* the network's one now, short («RTX 5080»); empty = unknown */
+static std::string g_tarjetaPor;      /* why it is there: «secundaria», «medida», «a mano»... */
+static std::string g_prueba;          /* what the last test of what runs said («[prueba]» in the log) */
 
-/* El UUID de la tarjeta del visor escrito como lo escribe CUDA («gpu-xxxxxxxx-xxxx-…»): NVIDIA da el mismo a Vulkan y a
-   CUDA (es como se casan en su interoperabilidad), asi se sabe cual de las de la red es la principal. Y su direccion
-   PCI (VK_EXT_pci_bus_info), que es como se nombran las AMD de la red */
+/* The UUID of the viewer's card written as CUDA writes it («gpu-xxxxxxxx-xxxx-…»): NVIDIA gives the same one to Vulkan and
+   to CUDA (it is how they are matched in their interoperability), so it is known which of the network's is the main one.
+   And its PCI address (VK_EXT_pci_bus_info), which is how the network's AMD ones are named */
 static void idsDeVulkan(VkPhysicalDevice p, std::string &uuid, std::string &pci) {
   uuid.clear(), pci.clear();
   if (p == VK_NULL_HANDLE) return;
@@ -458,31 +451,31 @@ static bool mismaDireccionPci(const std::string &a, const std::string &b) {
          std::sscanf(b.c_str(), "%x:%x:%x.%x", &d2, &b2, &s2, &f2) == 4 && d1 == d2 && b1 == b2 && s1 == s2 && f1 == f2;
 }
 
-/* la tarjeta del visor: la principal. (v1.18) Y la del juego, si se le mando a otra (las variables de su linea, ver
-   integ::tarjetasParaJuego): con el monitor 3D en una tarjeta y el juego en otra, las dos trabajan y ninguna es la
-   secundaria */
+/* the viewer's card: the main one. (v1.18) And the game's, if it was sent to another (its line's variables, see
+   integ::tarjetasParaJuego): with the 3D monitor on one card and the game on another, both work and neither is the
+   secondary one */
 struct TarjetaVisor {
   std::string uuid, pci;
-  std::string juego;   /* el nombre de la tarjeta del juego («RTX 4090»), o vacio: la del visor */
+  std::string juego;   /* the name of the game's card («RTX 4090»), or empty: the viewer's */
   bool esJuego(const DepthNet::Candidata &c) const { return !juego.empty() && c.nombre == juego; }
   bool es(const DepthNet::Candidata &c) const {
     return (!uuid.empty() && strLower(c.id) == uuid) || mismaDireccionPci(c.id, pci);
   }
-  /* por la clave del modulo de vigilancia («gpu:GPU-…» de NVML, «gpu:amd:0000:03:00.0»): para leer lo ocupada que va */
+  /* by the key of the watching module («gpu:GPU-…» from NVML, «gpu:amd:0000:03:00.0»): to read how busy it is */
   bool esMonitor(const std::string &clave) const {
     if (clave.rfind("gpu:amd:", 0) == 0) return mismaDireccionPci(clave.substr(8), pci);
     return clave.rfind("gpu:", 0) == 0 && !uuid.empty() && strLower(clave.substr(4)) == uuid;
   }
 };
 
-/* Donde puede ir lo pesado de la red, de las tarjetas con sitio:
-   1. las dedicadas que no son la del visor (la secundaria: Rodolfo, «debe procesar lo pesado del modelo, no la
-      principal»); con una, va ahi sin medir nada;
-   2. si no hay ninguna, la del visor y las integradas, que se miden (una integrada puede no dar abasto, y la principal
-      dibuja tambien el juego: gana la que menos le quite);
-   3. si tampoco, ninguna: la red decide sola (la CPU), como siempre.
-   ODYSSEYVK_TARJETA_MEDIR=todas mide todas las que tienen sitio, la del visor incluida (para probar la medida en un equipo
-   con una sola secundaria, como el de Rodolfo) */
+/* Where the network's heavy part can go, of the cards with room:
+   1. the dedicated ones that are not the viewer's (the secondary one: Rodolfo, «debe procesar lo pesado del modelo, no la
+      principal»); with one, it goes there without measuring anything;
+   2. if there is none, the viewer's and the integrated ones, which are measured (an integrated one may not cope, and the
+     main one also draws the game: the one that takes the least from it wins);
+   3. if not either, none: the network decides by itself (the CPU), as always.
+   ODYSSEYVK_TARJETA_MEDIR=todas measures all those with room, the viewer's included (to try the measurement on a machine
+   with a single secondary one, like Rodolfo's) */
 static std::vector<DepthNet::Candidata> paraLaRed(const std::vector<DepthNet::Candidata> &ts, const TarjetaVisor &visor) {
   const char *m = entornoOdyssey("ODYSSEYVK_TARJETA_MEDIR");
   const bool todas = m && strLower(m) == "todas";
@@ -496,8 +489,8 @@ static std::vector<DepthNet::Candidata> paraLaRed(const std::vector<DepthNet::Ca
   return !secundarias.empty() ? secundarias : resto;
 }
 
-/* la capa que se mide: la red (su archivo) y las tarjetas que hay (todas, quepa o no la red). Otra red, u otra tarjeta
-   en el equipo, es otra capa: se mide otra vez */
+/* the layer being measured: the network (its file) and the cards there are (all of them, whether or not the network fits).
+   Another network, or another card in the machine, is another layer: it is measured again */
 static std::string claveCapa(const std::string &modelo, const std::vector<DepthNet::Candidata> &ts) {
   std::vector<std::string> ids;
   for (const DepthNet::Candidata &c : ts) ids.push_back(strLower(c.id));
@@ -509,7 +502,7 @@ static std::string claveCapa(const std::string &modelo, const std::vector<DepthN
   return k;
 }
 
-/* lo medido, en ~/.local/state/odysseyvk/tarjeta_red: «clave = id · nombre · cuando · lo medido» */
+/* what was measured, in ~/.local/state/odysseyvk/tarjeta_red: «key = id · name · when · what was measured» */
 static std::string rutaTarjetaRed() { return rutaEstadoOdyssey("tarjeta_red"); }
 static std::map<std::string, std::string> leerTarjetasRed() {
   std::map<std::string, std::string> m;
@@ -545,15 +538,15 @@ static void guardarTarjetaRed(const std::string &clave, const std::string &valor
   }
   std::rename(tmp.c_str(), ruta.c_str());
 }
-/* La casilla de Previsualizacion de la ventana de ajustes (`vista = 1`): mientras esta pedida, la copia
-   del cuadro que guardamos en `camara.jpg` sale ocho veces por segundo en vez de una cada dos segundos.
-   El rastreo ya esta leyendo la camara a su tasa, asi que esto no abre nada ni le arranca nada a la
-   camara del monitor: solo cambia cada cuanto guardamos una foto de lo que ya teniamos en la mano. */
+/* The settings window's Preview checkbox (`vista = 1`): while it is asked for, the copy of the frame we store in
+   `camara.jpg` goes out eight times per second instead of one every two seconds. The tracking is already reading the camera
+   at its rate, so this opens nothing and takes nothing from the monitor's camera: it only changes how often we store a
+   photo of what we already had in hand. */
 static bool g_vistaRapida = false;
-static int g_barraGuardar = 0;   /* copias chicas que faltan por guardar (`ctl barra guardar`) */
-/* Si esta sesion quiere la camara (`--track`, lo decide el hub): se apunta desde el arranque, aunque la
-   apertura falle. Es la senal que mira `ctl vista` para cederla: la vista previa de la ventana de
-   ajustes sabe que el visor la quiere y la suelta en medio segundo, y el visor la vuelve a abrir. */
+static int g_barraGuardar = 0;   /* small copies left to store (`ctl barra guardar`) */
+/* Whether this session wants the camera (`--track`, the hub decides it): it is noted from the start, even if opening it
+   fails. It is the sign `ctl vista` looks at to yield it: the settings window's preview knows the viewer wants it and
+   releases it within half a second, and the viewer opens it again. */
 static bool g_camaraPedida = false;
 
 static std::string nombreCorto(const std::string &ruta) {
@@ -572,9 +565,9 @@ static std::string fmtNumero(double v) {
   return s;
 }
 
-/* Los mismos nombres que usan serve.conf y la ventana de ajustes: una sola palabra para cada
-   numero, aqui y alli. `rampa_x` / `rampa_y` son la base que trae la configuracion, y
-   `rampa_x_teclas` / `rampa_y_teclas` lo que le sumaron las teclas [ ] y ; ' encima. */
+/* The same names serve.conf and the settings window use: a single word for each number, here and there. `rampa_x` /
+   `rampa_y` are the base the configuration brings, and `rampa_x_teclas` / `rampa_y_teclas` what the keys [ ] and ; ' added
+   on top. */
 static std::map<std::string, double> ajusteActual(const VkUi &ui, const VkWeave &wv) {
   const Hud::State &st = ui.hud.state();
   const WeaveTuning &t = ui.tune;
@@ -603,14 +596,14 @@ static std::map<std::string, double> ajusteActual(const VkUi &ui, const VkWeave 
   return v;
 }
 
-/* Aplica UN numero pedido desde fuera. Pasa por los mismos campos que las teclas, asi que no hay
-   dos versiones de la verdad, y deja linea en el registro y en preferencias.log. */
+/* Applies ONE number asked for from outside. It goes through the same fields as the keys, so there are not two versions of
+   the truth, and it leaves a line in the log and in preferencias.log. */
 static void aplicarAjuste(VkUi &ui, VkWeave &wv, const std::string &k, double v) {
   WeaveTuning &t = ui.tune;
   Hud::State &st = ui.hud.state();
-  /* en modo de legado la trama usa los numeros de fabrica y nada mas: ahi el video ya llega en dos
-     vistas, asi que los unicos dos numeros que se mueven son los de la pastilla (relieve y apoyo).
-     La pestaña de edicion avanzada de la ventana queda apagada mientras dura el modo. */
+  /* in legacy mode the lattice uses the factory numbers and nothing else: there the video already arrives in two views, so
+     the only two numbers that move are the pill's (relief and support). The window's advanced editing tab stays off while
+     the mode lasts. */
   if (st.legado && k != "relieve" && k != "apoyo") {
     const double ahora = ajusteActual(ui, wv)[k];
     if (std::fabs(ahora - v) > 1e-9)
@@ -647,29 +640,28 @@ static void aplicarAjuste(VkUi &ui, VkWeave &wv, const std::string &k, double v)
     return;
   }
   const std::string ahora = fmtNumero(ajusteActual(ui, wv)[k]);
-  if (ahora == antes) return;   /* el fichero arrastra los demas numeros: no los volvemos a contar */
+  if (ahora == antes) return;   /* the file drags the other numbers along: we do not count them again */
   std::printf("[ajuste] %s %s -> %s (lo pidio la ventana de ajustes)\n", k.c_str(), antes.c_str(), ahora.c_str());
   std::fflush(stdout);
   ajuste::registrar(k, antes, ahora, nombreCorto(g_modeloEnUso), "la ventana de ajustes");
   printTuning(ui, "ajuste");
 }
 
-/* Numero que habia en la trama antes de entrar en el modo de legado, para poder volver atras. */
+/* Number there was in the lattice before going into the legacy mode, to be able to go back. */
 static std::map<std::string, double> previoLegado;
 static bool previoLegadoPuesto = false;
 
-/* El modo de legado cambia COMO se arma la imagen, no la sesion: el video, la pantalla, la lente y
-   el ON/OFF se quedan donde estaban. Lo que hace es dejar la trama con los numeros de fabrica (que
-   son los que le corresponden a un video que ya llega en dos vistas), cerrar la puerta al conversor
-   que saca dos vistas de una, quitar el boton de la red de la pastilla y recortarla a lo justo. Al
-   apagarlo vuelven los numeros que uno estaba usando. */
+/* The legacy mode changes HOW the image is put together, not the session: the video, the screen, the lens and the ON/OFF
+   stay where they were. What it does is leave the lattice with the factory numbers (which are the ones due to a video that
+   already arrives in two views), close the door to the converter that takes two views out of one, remove the network's
+   button from the pill and trim it to just enough. On turning it off the numbers one was using come back. */
 static void cambioLegado(VkUi &ui, VkWeave &wv, bool querido, const char *origen) {
   Hud::State &st = ui.hud.state();
   if (st.legado == querido) return;
   if (querido) {
     previoLegado = ajusteActual(ui, wv);
     previoLegadoPuesto = true;
-    st.legado = true;   /* a partir de aqui `aplicarAjuste` ya no deja mover los numeros finos */
+    st.legado = true;   /* from here on `aplicarAjuste` no longer lets the fine numbers be moved */
     for (const auto &kv : ajuste::valoresFabrica())
       if (kv.first != "relieve" && kv.first != "apoyo") aplicarAjuste(ui, wv, kv.first, kv.second);
     std::printf("[legado] modo de legado ACTIVADO (%s): trama con los numeros de fabrica, sin conversor"
@@ -685,8 +677,8 @@ static void cambioLegado(VkUi &ui, VkWeave &wv, bool querido, const char *origen
   printTuning(ui, "legado");
 }
 
-/* Lo que el visor esta usando de verdad, escrito cada medio segundo: la ventana de ajustes lee de
-   ahi para no tener que adivinar. Son claves `clave = valor`, con coma decimal como en serve.conf. */
+/* What the viewer is really using, written every half second: the settings window reads from there so as not to have to
+   guess. They are `key = value` keys, with a decimal comma as in serve.conf. */
 static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   char hora[32] = {0};
   const std::time_t qt = std::time(nullptr);
@@ -702,11 +694,11 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     std::snprintf(num, sizeof num, "%.1f", g_fpsVisto);
     s += std::string("fps = ") + num + "\n";
     std::snprintf(num, sizeof num, "%.0f", g_hzPanel);
-    s += std::string("hz_panel = ") + num + "\n";   /* (v1.25) hasta donde llega el deslizador de los Hz de ShaderBeam */
+    s += std::string("hz_panel = ") + num + "\n";   /* (v1.25) how far ShaderBeam's Hz slider goes */
     std::snprintf(num, sizeof num, "%.1f", g_mapaMs);
     s += std::string("mapa_ms = ") + num + "\n";
-    /* (v1.16) los mapas que salen de verdad por segundo (contados entre una escritura y la siguiente) y lo que tarda la
-       red sola, sin preparar la foto ni limpiar el mapa: lo ensena la vista de depuracion del panel */
+    /* (v1.16) the maps that really come out per second (counted between one write and the next) and what the network alone
+       takes, without preparing the photo or cleaning the map: the panel's debug view shows it */
     static double tAntes = -1.0;
     static long long nAntes = 0;
     static double porSegundo = 0.0;
@@ -725,24 +717,24 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   {
     char vm[24];
     std::snprintf(vm, sizeof vm, "%d", (int)std::lround(ui.verMezcla * 100.0f));
-    s += std::string("ver_mezcla = ") + vm + "\n";   /* (v1.18) la imagen sobre el mapa, en % */
+    s += std::string("ver_mezcla = ") + vm + "\n";   /* (v1.18) the image over the map, in % */
   }
   s += std::string("trama = ") + (ui.tune.weave && ui.hud.state().weaveOn ? "activa" : "apagada") + "\n";
-  /* si la pastilla esta a la vista o ocultada (Ctrl+Shift+F1 / `ctl capa`): lo lee `ctl capa estado`
-     y la ventana de ajustes. Con la pastilla oculta la trama sigue igual, solo se quita la interfaz. */
+  /* whether the pill is in sight or hidden (Ctrl+Shift+F1 / `ctl capa`): `ctl capa estado` and the settings window read it.
+     With the pill hidden the lattice goes on just the same, only the interface is removed. */
   s += std::string("capa = ") + (ui.hud.overlayVisible() ? "puesta" : "oculta") + "\n";
-  /* el modo de legado: trama con numeros de fabrica, sin conversor y con la pastilla recortada */
+  /* the legacy mode: a lattice with factory numbers, without a converter and with the pill trimmed */
   s += std::string("legado = ") + (ui.hud.state().legado ? "si" : "no") + "\n";
 #ifdef HAVE_ORT
   s += std::string("conversor = ") + (wv.converterOn() ? "puesto" : "apagado") + "\n";
   s += std::string("modelo = ") + (g_modeloEnUso.empty() ? "(ninguno)" : g_modeloEnUso) + "\n";
   s += std::string("red = ") + std::to_string(ui.hud.state().red) + "\n";
   s += std::string("tarjeta = ") + (g_tarjetaEnUso.empty() ? "-" : g_tarjetaEnUso) + "\n";
-  /* (v1.18) por que la red esta en esa tarjeta: secundaria, medida, la del visor (no habia otra) o a mano */
+  /* (v1.18) why the network is on that card: secondary, measured, the viewer's (there was no other) or by hand */
   s += std::string("tarjeta_por = ") + (g_tarjetaPor.empty() ? "-" : g_tarjetaPor) + "\n";
-  /* (v1.18) la ultima prueba de lo que corre, tras un cambio de capa */
+  /* (v1.18) the last test of what runs, after a layer change */
   s += std::string("prueba = ") + (g_prueba.empty() ? "-" : g_prueba) + "\n";
-  /* (v1.13) la profundidad de DLSS: lo que se lee, los FPS del juego y de la capa, y el HUD del juego */
+  /* (v1.13) DLSS's depth: what is read, the FPS of the game and of the layer, and the game's HUD */
   s += std::string("prof_juego = ") + (g_profJuego.empty() ? "-" : g_profJuego) + "\n";
   {
     char num[64];
@@ -752,11 +744,11 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     s += std::string("fps_capa = ") + (g_profJuego.empty() ? "-" : num) + "\n";
     std::snprintf(num, sizeof num, "%.1f", g_hudJuego * 100.0f);
     s += std::string("hud_juego = ") + (g_profJuego.empty() || g_hudJuego < 0.0f ? "-" : num) + "\n";
-    /* (v1.18) la generacion de cuadros de MAKO, del contador: los cuadros del juego y los generados por segundo */
+    /* (v1.18) MAKO's frame generation, from the counter: the game's frames and the generated ones per second */
     const Hud::State::Fg &fgE = ui.hud.state().fg;
     std::snprintf(num, sizeof num, "%.1f %.1f", fgE.reales, fgE.generados);
     s += std::string("fg_reales_generados = ") + (fgE.reales > 0.5f ? num : "-") + "\n";
-    /* (v1.18) el juego de debajo, para la pestana FG del panel: su ejecutable y si MAKO va cargado en el */
+    /* (v1.18) the game below, for the panel's FG tab: its executable and whether MAKO is loaded in it */
     s += std::string("fg_exe = ") + (fgE.exe.empty() ? "-" : fgE.exe) + "\n";
     s += std::string("fg_en_juego = ") + (fgE.enJuego ? "si" : "no") + "\n";
   }
@@ -764,8 +756,8 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += "conversor = no compilado\n";
 #endif
   for (const auto &kv : ajusteActual(ui, wv)) s += kv.first + " = " + fmtNumero(kv.second) + "\n";
-  /* el Facetracking: con que camara se esta siguiendo la cara y que esta viendo. La ventana de
-     ajustes lo lee de aqui y de ahi sale tambien su pestaña de camara. */
+  /* the Facetracking: with which camera the face is being followed and what it is seeing. The settings window reads it from
+     here and its camera tab comes from there too. */
   {
     const Hud::State &hs = ui.hud.state();
     s += std::string("facetracking = ") + (hs.rastreoVivo ? "abierto" : "sin abrir") + "\n";
@@ -774,23 +766,22 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
       s += std::string("camara_tipo = ") + (hs.rastreoEstudio ? "3D Studio" : "externa") + "\n";
     s += std::string("camara_cara = ") + (hs.rastreoCara ? "si" : "no") + "\n";
     s += std::string("camara_nota = ") + (hs.rastreoNota.empty() ? "-" : hs.rastreoNota) + "\n";
-    /* si esta sesion quiere la camara, aunque ahora mismo no la tenga abierta (la encontro ocupada y
-       esta reintentando): `ctl vista` lo mira para cederla enseguida, y la ventana de ajustes para
-       saber si la vista previa tiene que salir del medio o puede seguir con la camara suelta. */
+    /* whether this session wants the camera, even if it does not have it open right now (it found it busy and is retrying):
+       `ctl vista` looks at it to yield it at once, and the settings window to know whether the preview has to get out of
+       the way or can go on with the camera free. */
     s += std::string("camara_pedida = ") + (g_camaraPedida ? "si" : "no") + "\n";
-    /* cada cuanto guardamos la copia en `camara.jpg`: `rapida` mientras la casilla de Previsualizacion
-       la pide. La ventana lo lee para confirmar que el visor acepto la orden. */
+    /* how often we store the copy in `camara.jpg`: `rapida` while the Preview checkbox asks for it. The window reads it to
+       confirm that the viewer accepted the order. */
     s += std::string("camara_vista = ") + (g_vistaRapida ? "rapida" : "normal") + "\n";
   }
   return s;
 }
 
-/* frase breve bajo la pastilla: qué se está viendo y en qué estado está el hardware */
-/* La linea de abajo a la izquierda (v0.78): solo lo que hay que saber. Antes era un parte
-   entero ("ventana capturada 3022x1303 con trama · lente 3D · scaler 3D · conversor...") que se
-   quedaba puesto encima del video. Ahora dice lo que FALLA (la lente, el scaler o la camara no
-   responden) y el aviso del momento (pausa, cambio de red...), que se quita solo. Con todo en
-   orden no pinta nada. */
+/* short sentence below the pill: what is being watched and what state the hardware is in */
+/* The line at the bottom left (v0.78): only what has to be known. Before, it was a whole report ("ventana capturada
+   3022x1303 con trama · lente 3D · scaler 3D · conversor...") that stayed on top of the video. Now it says what FAILS (the
+   lens, the scaler or the camera do not answer) and the moment's notice (pause, network change...), which goes away by
+   itself. With everything in order it paints nothing. */
 std::string infoLine(const Hud::State &st, const std::string &extra) {
   std::string out;
   auto suma = [&](const std::string &s) {
@@ -803,21 +794,21 @@ std::string infoLine(const Hud::State &st, const std::string &extra) {
   if (st.controlOjo && !st.rastreoVivo) suma(idioma::tr("sin cámara: la trama va con la posición de fábrica"));
   size_t i = 0;
   while (i < extra.size() && (extra[i] == ' ' || (unsigned char)extra[i] == 0xC2 || (unsigned char)extra[i] == 0xB7)) i++;
-  suma(extra.substr(i));   /* las frases viejas venian con su " · " delante */
+  suma(extra.substr(i));   /* the old sentences came with their " · " in front */
   return out;
 }
 
-/* slotRed() vive en util.h: es la misma regla para el hub y para el visor. */
+/* slotRed() lives in util.h: it is the same rule for the hub and for the viewer. */
 [[maybe_unused]] const char *nombreRed(int slot) { return slot == 1 ? "la de Samsung" : "la nativa"; }
 
-/* ocultar o mostrar la pastilla. Mandan ahi la tecla Ctrl+Shift+F1, el `odysseyvk ctl capa` (que
-   llega por fichero) y el rincon pinchable del que habla Hud::huecoDeLaPastilla. Lo unico que se quita
-   es la interfaz: la trama sigue tejiendose y el rastreo sigue mirando los ojos, que es lo que uno
-   quiere mientras ve algo a pantalla completa. La region de entrada se rehace con `inputChanged`,
-   porque sin pastilla no hay nada que picar salvo el rincon de arriba a la derecha. */
-/* ---- el tipo de video (normal o dividido), mirando la imagen: tipovideo.h ---- */
+/* hiding or showing the pill. The Ctrl+Shift+F1 key, `odysseyvk ctl capa` (which arrives through a file) and the clickable
+   corner Hud::huecoDeLaPastilla talks about rule there. The only thing removed is the interface: the lattice keeps being
+   woven and the tracking keeps watching the eyes, which is what one wants while watching something full screen. The input
+   region is redone with `inputChanged`, because without a pill there is nothing to click except the corner at the top
+   right. */
+/* ---- the kind of video (normal or split), looking at the image: tipovideo.h ---- */
 
-/* ---- el cursor de los juegos (rama experimental) ---- */
+/* ---- the games' cursor (experimental branch) ---- */
 static bool monitorVentanas(VkUi &ui) {
 #ifdef HAVE_WAYLAND_WM
   if (!ui.wmProbado) {
@@ -834,18 +825,18 @@ static bool monitorVentanas(VkUi &ui) {
   return false;
 #endif
 }
-/* la ventana capturada es un juego de Steam (o gamescope): la misma regla que el servicio */
+/* the captured window is a Steam game (or gamescope): the same rule as the service */
 static bool sobreJuego(VkUi &ui);
-/* (v1.18) que ya se sabe que NO es un juego: sobreJuego dice «no» mientras aun no sabe que ventana es. MEDIDO el 27-nov: al
-   abrir Stray la generacion de los videos se encendio 2 s hasta saberse que era un juego (Rodolfo: «it shouldnt, i opened a
-   game») */
+/* (v1.18) that it is already known NOT to be a game: sobreJuego says «no» while it does not yet know which window it is.
+   MEASURED on 27 Nov: on opening Stray the videos' generation was turned on for 2 s until it was known to be a game
+   (Rodolfo: «it shouldnt, i opened a game») */
 static bool seguroNoJuego(VkUi &ui) {
   sobreJuego(ui);
   return ui.esJuego == 0;
 }
 static bool sobreJuego(VkUi &ui) {
   if (ui.esJuego >= 0) return ui.esJuego == 1;
-  /* ODYSSEYVK_JUEGO=1|0 lo fija a mano: para probarlo en el compositor aparte, que no tiene el de KWin */
+  /* ODYSSEYVK_JUEGO=1|0 sets it by hand: to try it in the separate compositor, which does not have KWin's */
   if (const char *f = entornoOdyssey("ODYSSEYVK_JUEGO")) {
     ui.esJuego = f[0] == '1' ? 1 : 0;
     return ui.esJuego == 1;
@@ -853,7 +844,7 @@ static bool sobreJuego(VkUi &ui) {
 #ifdef HAVE_WAYLAND_WM
   if (!ui.opts || ui.opts->captureUuid.empty() || !monitorVentanas(ui)) return false;
   WindowInfo w{};
-  if (!ui.wm.find(ui.opts->captureUuid, w) || w.appId.empty()) return false;   /* todavia sin datos */
+  if (!ui.wm.find(ui.opts->captureUuid, w) || w.appId.empty()) return false;   /* no data yet */
   const std::string a = strLower(w.appId);
   ui.esJuego = (a.rfind("steam_app_", 0) == 0 || a == "gamescope") ? 1 : 0;
   if (a.rfind("steam_app_", 0) == 0) ui.appJuego = a.substr(10);
@@ -864,9 +855,9 @@ static bool sobreJuego(VkUi &ui) {
   return false;
 #endif
 }
-/* (v1.18) la tarjeta en que va el juego si se le mando a una por su linea de Steam (Integraciones, «Tarjeta del juego»:
-   DXVK_FILTER_DEVICE_NAME, VKD3D_FILTER_DEVICE_NAME o MESA_VK_DEVICE_SELECT), leida del entorno del proceso de su ventana:
-   su nombre («RTX 4090»), o vacio (va donde el monitor 3D) */
+/* (v1.18) the card the game goes on if it was sent to one by its Steam line (Integraciones, «Tarjeta del juego»:
+   DXVK_FILTER_DEVICE_NAME, VKD3D_FILTER_DEVICE_NAME or MESA_VK_DEVICE_SELECT), read from the environment of its window's
+   process: its name («RTX 4090»), or empty (it goes where the 3D monitor does) */
 static std::string tarjetaDelJuego(VkUi &ui) {
 #ifdef HAVE_WAYLAND_WM
   if (!ui.opts || ui.opts->captureUuid.empty() || !monitorVentanas(ui)) return {};
@@ -894,8 +885,8 @@ static std::string tarjetaDelJuego(VkUi &ui) {
   }
   if (!porNombre.empty()) return porNombre;
   if (!porIds.empty()) return porIds;
-  /* sin nada en su linea, el juego va donde lo pone Proton: la primera dedicada (integ::tarjetasParaJuego), que no tiene
-     por que ser la del monitor 3D (con el monitor en otra, el juego sigue alli) */
+  /* with nothing in its line, the game goes where Proton puts it: the first dedicated one (integ::tarjetasParaJuego), which
+     need not be the 3D monitor's (with the monitor on another, the game stays there) */
   if (sobreJuego(ui))
     for (const integ::TarjetaJuego &tj : integ::tarjetasParaJuego())
       if (tj.predeterminada) return tj.nombre;
@@ -906,13 +897,13 @@ static std::string tarjetaDelJuego(VkUi &ui) {
 #endif
 }
 
-/* (v1.18) Mientras la pastilla le tiene quitado el cursor al juego, el visor lo deja dicho en
-   ~/.local/state/odysseyvk/cursor-visor (su numero de proceso; lo que cuenta es la hora del fichero, que se refresca cada
-   medio segundo). Rodolfo: «cyberpunk tuvo crasheos y perdidas de foco». MEDIDO el 28-nov (09:11:03 a 09:11:45): Cyberpunk,
-   a pantalla completa exclusiva, se minimiza en cuanto el visor se hace la ventana activa; el servicio, que no sabia que
-   era a proposito, cerraba el 3D a los 6 s de verlo minimizado (con el panel de ajustes abierto encima: 09:11:23 y
-   09:11:44). Con la marca fresca el servicio espera: el visor sigue con el ultimo cuadro y al devolver el cursor saca al
-   juego de minimizado */
+/* (v1.18) While the pill has the cursor taken away from the game, the viewer leaves it said in
+   ~/.local/state/odysseyvk/cursor-visor (its process number; what counts is the file's time, which is refreshed every half
+   second). Rodolfo: «cyberpunk tuvo crasheos y perdidas de foco». MEASURED on 28 Nov (09:11:03 to 09:11:45): Cyberpunk, in
+   exclusive full screen, is minimised as soon as the viewer becomes the active window; the service, which did not know it
+   was on purpose, closed the 3D 6 s after seeing it minimised (with the settings panel open on top: 09:11:23 and 09:11:44).
+   With the mark fresh the service waits: the viewer goes on with the last frame and on giving the cursor back it
+   unminimises the game */
 static void marcaCursor(bool puesta) {
   const std::string ruta = rutaEstadoOdyssey("cursor-visor");
   if (!puesta) {
@@ -929,16 +920,17 @@ static void robarCursor(VkUi &ui, const char *fuente) {
   if (ui.robando || !sobreJuego(ui)) return;
   ui.robando = true;
   marcaCursor(true);
-  ui.inputChanged = true;   /* la region de entrada pasa a la ventana entera */
+  ui.inputChanged = true;   /* the input region becomes the whole window */
   ui.conVelo = false;
   std::string como = "sin el gestor de ventanas de KWin: solo se queda con el raton, sin hacerse la ventana activa";
 #ifdef HAVE_WAYLAND_WM
-  /* (v1.18) Con un velo y sin activarse (Rodolfo: «no puedo usar las settings mientras el juego anda, el juego se pausa
-     y quita foco, hace muchas versiones se podia»). Hasta aqui el visor pedia ser la ventana activa para que el juego
-     soltara el cursor, y el juego, sin foco, se pausaba (y Cyberpunk, a pantalla completa exclusiva, se minimizaba:
-     MEDIDO el 28-nov). Una capa transparente encima de todo se queda con el raton igual (KWin solo encierra el cursor
-     mientras la ventana bajo el puntero es la activa, y bajo el puntero pasa a estar el velo) y no toma el foco: el
-     juego sigue siendo la activa, con su teclado. ODYSSEYVK_CURSOR_ACTIVA=1 deja la forma de antes, para comparar */
+  /* (v1.18) With a veil and without activating itself (Rodolfo: «no puedo usar las settings mientras el juego anda, el
+     juego se pausa y quita foco, hace muchas versiones se podia»). Until here the viewer asked to be the active window so
+     that the game released the cursor, and the game, without the focus, was paused (and Cyberpunk, in exclusive full
+     screen, was minimised: MEASURED on 28 Nov). A transparent layer on top of everything keeps the mouse just the same
+     (KWin only confines the cursor while the window under the pointer is the active one, and under the pointer there is now
+     the veil) and does not take the focus: the game is still the active one, with its keyboard. ODYSSEYVK_CURSOR_ACTIVA=1
+     leaves the earlier way, to compare */
   if (!entornoOdyssey("ODYSSEYVK_CURSOR_ACTIVA")) {
     if (!ui.velo && !ui.veloProbado) {
       ui.veloProbado = true;
@@ -985,10 +977,10 @@ static void devolverCursor(VkUi &ui, const char *fuente) {
   std::string e = "sin el gestor de ventanas de KWin";
   bool ok = false;
 #ifdef HAVE_WAYLAND_WM
-  if (ui.velo) ui.velo->quitarVelo();   /* (v1.18) el raton vuelve a lo de debajo: el juego, que no dejo de ser la activa */
+  if (ui.velo) ui.velo->quitarVelo();   /* (v1.18) the mouse goes back to what is below: the game, which never stopped being the active one */
   ui.conVelo = false;
   if (ui.wmAbierto && !ui.devolverA.empty()) {
-    /* (v1.18) el que se minimizo al quedarse sin foco vuelve a la vista antes de activarlo */
+    /* (v1.18) the one that was minimised on being left without the focus comes back in sight before being activated */
     for (const WindowInfo &w : ui.wm.windows())
       if (w.uuid == ui.devolverA && w.minimized()) ui.wm.setState(ui.devolverA, WindowInfo::Minimized, false, &e);
     ok = ui.wm.setState(ui.devolverA, WindowInfo::Active, true, &e);
@@ -1000,19 +992,19 @@ static void devolverCursor(VkUi &ui, const char *fuente) {
   std::fflush(stdout);
 }
 
-/* un clic con el cursor quitado al juego: fuera de la pastilla (y de su menu) se lo devuelve. La
-   pastilla se va, el panel de ajustes tambien si estaba abierto, y el juego vuelve a ser la activa.
-   Dice si el clic se quedo en eso (true) o hay que atenderlo como siempre. */
+/* a click with the cursor taken away from the game: outside the pill (and its menu) it gives it back. The pill leaves, the
+   settings panel too if it was open, and the game becomes the active one again. It says whether the click ended there
+   (true) or has to be attended to as always. */
 static void cerrarPanelDeAjustes();
 static void cambioCapa(VkUi &ui, bool puesta, const char *fuente);
 static bool clicFuera(VkUi &ui, Hud::Hit hit, double x, double y) {
-  /* (v1.23) y sin haberle quitado el cursor (un video, o la pastilla de la presentacion sobre un juego): con la pastilla
-     a la vista el visor oye los clics de toda la ventana (oyeClicFuera) y uno fuera de ella la oculta. Rodolfo: «que dar
+  /* (v1.23) and without having taken the cursor away from it (a video, or the presentation's pill over a game): with the
+     pill in sight the viewer hears the whole window's clicks (oyeClicFuera) and one outside it hides it. Rodolfo: «que dar
      click directo al juego o video esconda directamente el pill» */
   if ((!ui.robando && !ui.oyeClicFuera) || hit != Hud::HitNone) return false;
   float px = 0, py = 0, pw = 0, ph = 0;
   if (ui.hud.pillBounds(&px, &py, &pw, &ph) && x >= px && x <= px + pw && y >= py && y <= py + ph) return false;
-  if (ui.robando && !panelFijado()) cerrarPanelDeAjustes();   /* fijado encima (el pin del panel), se queda */
+  if (ui.robando && !panelFijado()) cerrarPanelDeAjustes();   /* pinned on top (the panel's pin), it stays */
   cambioCapa(ui, false, ui.robando ? "clic en el juego" : "clic fuera de la pastilla");
   return true;
 }
@@ -1026,20 +1018,20 @@ static void cambioCapa(VkUi &ui, bool puesta, const char *fuente) {
   }
   ui.hud.state().overlayOn = puesta;
   ui.inputChanged = true;
-  ui.presentacionHecha = true;   /* tocada a mano (o ya ida): la presentacion no la vuelve a quitar */
+  ui.presentacionHecha = true;   /* touched by hand (or already gone): the presentation does not remove it again */
   if (!puesta) ui.hud.state().menuRendimiento = ui.hud.state().menuNormal = false;
   ajuste::registrar("capa", antes ? "puesta" : "oculta", puesta ? "puesta" : "oculta",
                     nombreCorto(g_modeloEnUso), fuente);
   std::printf("[capa] la pastilla %s (%s)\n", puesta ? "a la vista" : "ocultada", fuente);
   std::fflush(stdout);
-  /* con un juego debajo, la pastilla puesta a mano le quita el cursor y al irse se lo devuelve */
+  /* with a game below, the pill put up by hand takes the cursor away from it and on leaving gives it back */
   if (puesta) robarCursor(ui, fuente);
   else devolverCursor(ui, fuente);
 }
 
-/* apagar o encender el 3D desde fuera: es el interruptor ON/OFF de la pastilla mandado por fichero
-   (`odysseyvk ctl 3d`), lo mismo que picar la pista con el raton o pulsar Ctrl+Shift+1. Con el 3D
-   apagado la ventana sigue ahí y el panel vuelve a 2D; al encenderlo vuelve la trama. */
+/* turning the 3D off or on from outside: it is the pill's ON/OFF switch sent through a file (`odysseyvk ctl 3d`), the same
+   as clicking the track with the mouse or pressing Ctrl+Shift+1. With the 3D off the window is still there and the panel
+   goes back to 2D; on turning it on the lattice comes back. */
 static void cambio3D(VkUi &ui, bool puesto, const char *fuente) {
   const bool antes = ui.hud.state().weaveOn;
   if (puesto == antes) {
@@ -1055,19 +1047,20 @@ static void cambio3D(VkUi &ui, bool puesto, const char *fuente) {
   printTuning(ui, fuente);
 }
 
-/* (v1.18) el flujo y el modo rendimiento de la generacion de cuadros los prueba el visor solo (fgauto.h): la prueba en
-   marcha, de que juego, y lo que se dice de una combinacion */
+/* (v1.18) the viewer tests the frame generation's flow and performance mode by itself (fgauto.h): the test in progress, of
+   which game, and what is said of a combination */
 struct FgAuto {
   fgauto::Prueba prueba;
   std::string exe;
   int mult = 2, modelo = 1;
   bool adaptativa = false;   /* (v1.27) */
-  fgauto::Candidato antes;   /* lo que habia en el perfil, por si se interrumpe */
+  fgauto::Candidato antes;   /* what there was in the profile, in case it is interrupted */
 };
 static FgAuto g_fgAuto;
 static std::string rutaFgAuto() { return rutaAjusteOdyssey("fg-auto.conf"); }
-/* (v1.27) lo probado en fijo no vale en adaptativo: alli el juego estaba frenado a refresco / multiplicador (41 cuadros de
-   verdad con x4 a 165 Hz) y el flujo al 100 % salia gratis; en adaptativo el juego da 100 o mas y cada uno cuesta lo suyo */
+/* (v1.27) what was tested as fixed is not valid in adaptive: there the game was held back to refresh / multiplier (41 real
+   frames with x4 at 165 Hz) and 100 % flow came for free; in adaptive the game gives 100 or more and each one has its
+   cost */
 static std::string claveFgAuto(const std::string &exe, int modelo, int mult, bool adaptativa) {
   return fgauto::clave(exe, modelo, mult) + (adaptativa ? "|adaptativo" : "");
 }
@@ -1080,9 +1073,9 @@ static bool ponerFgAuto(const std::string &exe, const fgauto::Candidato &c, std:
   return mako::fijar(exe, {{"flow_scale", b}, {"performance_mode", c.rendimiento ? "true" : "false"}}, err);
 }
 
-/* (v1.27) las claves del ritmo adaptativo de MAKO: el objetivo es el refresco de la pantalla (el que le da gamescope; sin
-   el, `target_fps`, que aqui es el de la pantalla de la sesion) y el multiplicador elegido pasa a ser el tope. COMPROBADO
-   con `mako-cli validate` y MEDIDO con vkcube dentro de gamescope (ver la fila del menu en vkui.cpp) */
+/* (v1.27) the keys of MAKO's adaptive pacing: the target is the screen's refresh (the one gamescope gives it; without it,
+   `target_fps`, which here is that of the session's screen) and the chosen multiplier becomes the cap. CHECKED with
+   `mako-cli validate` and MEASURED with vkcube inside gamescope (see the menu's row in vkui.cpp) */
 static std::map<std::string, std::string> clavesAdaptativa(int mult, float hz) {
   std::map<std::string, std::string> c{{"adaptive", "true"},
                                        {"adaptive_target_refresh_rate", "true"},
@@ -1091,15 +1084,15 @@ static std::map<std::string, std::string> clavesAdaptativa(int mult, float hz) {
   return c;
 }
 
-/* (v1.18) lo que dice el perfil de MAKO del juego, en el estado del menu (ver mako.h) */
+/* (v1.18) what the game's MAKO profile says, in the menu's state (see mako.h) */
 static void leerFg(Hud::State::Fg &g) {
   if (!g.mako || g.exe.empty()) return;
   const mako::Perfil p = mako::leer(g.exe);
   g.puesta = p.existe && p.puesta;
   g.multiplicador = std::max(2, std::min(4, p.multiplicador));
-  /* (v1.27) el ritmo. Un perfil de los que escribe OdysseyVK que no lo dice (los de antes de la 1.27: nadie eligio «fijo»,
-     era lo unico que habia) pasa a adaptativo, una vez; los de otro sitio (los de vkDaedalus, los escritos a mano) se
-     quedan como estan hasta que se toque la fila del menu */
+  /* (v1.27) the pacing. A profile of those OdysseyVK writes that does not say it (those from before 1.27: nobody chose
+     «fixed», it was all there was) goes to adaptive, once; those from elsewhere (vkDaedalus's, the ones written by hand)
+     stay as they are until the menu's row is touched */
   if (p.existe && !p.adaptativaDicha && p.nombre.rfind("OdysseyVK", 0) == 0) {
     std::string err;
     if (mako::fijar(g.exe, clavesAdaptativa(std::max(2, std::min(4, p.multiplicador)), g.hzPantalla), &err))
@@ -1111,15 +1104,15 @@ static void leerFg(Hud::State::Fg &g) {
     std::fflush(stdout);
     g.adaptativa = err.empty();
   } else {
-    g.adaptativa = p.existe ? p.adaptativa : true;   /* sin perfil: el que se cree sera adaptativo */
+    g.adaptativa = p.existe ? p.adaptativa : true;   /* without a profile: the one created will be adaptive */
     /* (v1.27) Rodolfo: «siempre considera el max de cada monitor», «si no se usa un juego va a bajar por debajo de 30», «de
-       preferencia que alcance 45 reales», «de minimo». Dos cosas, con el refresco de la pantalla en la que esta el juego
-       (g.hzPantalla: 165 en una, 75 en otra):
-         - un perfil FIJO de cualquier origen que, dentro de gamescope, dejaria al juego por debajo de 45 cuadros de verdad
-           (refresco / multiplicador: x4 a 165 Hz son 41; x2 a 75 Hz, 37) pasa a adaptativo, una vez por juego y sesion (si
-           alguien lo vuelve a poner fijo, se respeta);
-         - el objetivo del adaptativo (`target_fps`, lo que MAKO usa cuando gamescope no le da el refresco) es el de ESTA
-           pantalla: el perfil va por juego y el juego cambia de monitor */
+       preferencia que alcance 45 reales», «de minimo». Two things, with the refresh of the screen the game is on
+       (g.hzPantalla: 165 on one, 75 on the other):
+         - a FIXED profile from any source that, inside gamescope, would leave the game below 45 real frames (refresh /
+           multiplier: x4 at 165 Hz are 41; x2 at 75 Hz, 37) goes to adaptive, once per game and session (if someone sets it
+           to fixed again, it is respected);
+         - the adaptive one's target (`target_fps`, what MAKO uses when gamescope does not give it the refresh) is THIS
+           screen's: the profile goes per game and the game changes monitors */
     static std::set<std::string> pasados;
     const int mult = std::max(2, std::min(4, p.multiplicador));
     const int hz = (int)std::lround(std::min(1000.0f, g.hzPantalla));
@@ -1145,10 +1138,10 @@ static void leerFg(Hud::State::Fg &g) {
   }
   g.flujo = (int)std::lround(p.flujo * 100.0);
   g.rendimiento = p.rendimiento;
-  /* sin perfil, el modelo que hay: el suyo si esta, si no el de Lossless Scaling */
+  /* without a profile, the model there is: its own if it is there, if not Lossless Scaling's */
   g.modelo = p.existe ? (p.modelo == "lossless-scaling" ? 0 : 1) : (g.generador || !g.lsfg ? 1 : 0);
-  /* el renglon «Automático» del menu: lo que hay en el perfil y, si salio de una prueba, que es probado (mientras dura
-     una, lo va diciendo ella) */
+  /* the menu's «Automático» line: what there is in the profile and, if it came from a test, that it is tested (while one
+     lasts, the test keeps saying it) */
   if (!g_fgAuto.prueba.activa) {
     fgauto::Candidato c;
     const bool probado = fgauto::leer(rutaFgAuto(), claveFgAuto(g.exe, g.modelo, g.multiplicador, g.adaptativa), &c) && c.flujo == g.flujo &&
@@ -1157,13 +1150,13 @@ static void leerFg(Hud::State::Fg &g) {
   }
 }
 
-/* (v1.18) tras elegir el multiplicador (o encender la generacion): si esa combinacion de juego, modelo y multiplicador ya
-   se probo, se pone lo que salio; si no (o si se pico el multiplicador que ya estaba: `otraVez`), empieza la prueba. Solo
-   se puede probar con la generacion encendida y MAKO cargado en el juego: si no, se deja para cuando lo este */
+/* (v1.18) after choosing the multiplier (or turning the generation on): if that combination of game, model and multiplier
+   was already tested, what came out is set; if not (or if the multiplier already set was clicked: `otraVez`), the test
+   starts. It can only be tested with the generation on and MAKO loaded in the game: if not, it is left for when it is */
 static void fgAutoTrasElegir(VkUi &ui, bool otraVez) {
   Hud::State::Fg &g = ui.hud.state().fg;
   if (!g.mako || g.exe.empty()) return;
-  if (g_fgAuto.prueba.activa) {   /* habia una a medias (de otro multiplicador): lo de antes vuelve y se empieza de nuevo */
+  if (g_fgAuto.prueba.activa) {   /* there was one half done (of another multiplier): what was there before comes back and it starts again */
     g_fgAuto.prueba.activa = false;
     if (g_fgAuto.exe == g.exe) ponerFgAuto(g.exe, g_fgAuto.antes, nullptr), leerFg(g);
   }
@@ -1198,8 +1191,8 @@ static void fgAutoTrasElegir(VkUi &ui, bool otraVez) {
   std::fflush(stdout);
 }
 
-/* (v1.18) una vuelta de la prueba (cada cuarto de segundo, con lo ultimo del contador): lo que sale de MAKO es lo que cuenta
-   la capa (reales + generados) o, sin contador, los cuadros que llegan al visor */
+/* (v1.18) one turn of the test (every quarter of a second, with the latest from the counter): what comes out of MAKO is
+   what the layer counts (real + generated) or, without a counter, the frames that reach the viewer */
 static void fgAutoPaso(VkUi &ui, double now, double hz) {
   FgAuto &a = g_fgAuto;
   if (!a.prueba.activa) return;
@@ -1215,8 +1208,8 @@ static void fgAutoPaso(VkUi &ui, double now, double hz) {
     ui.inputChanged = true;
     return;
   }
-  /* (v1.27) en adaptativo lo que sale de MAKO es siempre el refresco: lo que cuesta cada flujo se ve en los cuadros DE
-     VERDAD del juego (los de la capa), y esos son los que se comparan */
+  /* (v1.27) in adaptive what comes out of MAKO is always the refresh: what each flow costs is seen in the game's REAL
+     frames (the layer's), and those are the ones compared */
   const bool deVerdad = a.adaptativa && g.reales > 0.5f;
   const double salida = deVerdad ? (double)g.reales : g.reales > 0.5f ? (double)g.reales + (double)g.generados : (double)g.enPantalla;
   fgauto::Candidato c;
@@ -1251,28 +1244,30 @@ static void fgAutoPaso(VkUi &ui, double now, double hz) {
   ui.inputChanged = true;
 }
 
-/* (v1.18) el menu sobre un video pidio otra cosa: el bucle vuelve a leer serve.conf ya, sin esperar sus 2 s */
+/* (v1.18) the menu over a video asked for something else: the loop reads serve.conf again right away, without waiting its 2
+   s */
 static bool g_fgVideoMirarYa = false;
 
-/* (v1.18) el reescalado de los videos (reescala.h): sus ajustes (de serve.conf, cada segundo), la medida del paso (los
-   recortes de la fuente, cada segundo hasta tener nueve medidas y luego cada tres) y lo que lleva la cadena de efectos */
+/* (v1.18) the videos' upscaling (reescala.h): its settings (from serve.conf, each second), the pass's measurement (the
+   source's crops, each second until there are nine measurements and then every three) and what the effects chain carries */
 struct Reescalado {
   reescala::Ajustes aj;
   reescala::Historia historia;
-  double paso = 0.0;                      /* el que vale ahora (0 = no se reescala) */
-  int salW = 0, salH = 0;                 /* (v1.23) el fondo de la cadena si la resolucion final pasa de la pantalla (6K, 8K); 0 = no */
+  double paso = 0.0;                      /* the one valid now (0 = it is not upscaled) */
+  int salW = 0, salH = 0;                 /* (v1.23) the chain's background if the final resolution exceeds the screen's (6K, 8K); 0 = no */
   double tAjustes = -10.0, tMedida = -10.0;
   int vuelta = 0, w = 0, h = 0;
-  std::string firma, dicho;               /* lo que hay que darle a la cadena · lo ultimo que se apunto en el registro */
-  /* (v1.24) la medida en tres tiempos: los recortes pedidos a la trama (donde, y con que fuente) y las cuentas en su hilo */
+  std::string firma, dicho;               /* what has to be given to the chain · the last thing noted in the log */
+  /* (v1.24) the three-stage measurement: the crops asked from the lattice (where, and with which source) and the arithmetic
+     in its thread */
   bool pedido = false, contando = false;
   int px[reescala::kRecortes] = {0}, py[reescala::kRecortes] = {0}, pw = 0, ph = 0;
   std::future<std::pair<reescala::Votos, std::string>> cuenta;
 };
 static Reescalado g_reescala;
 
-/* (v1.18) lo que cuenta el contador de la capa, debajo de MAKO (capa/protocolo.h, OdvkFgCuenta): la region del juego que
-   corre, y sus cuadros reales y generados por segundo, sacados de las dos cuentas cada segundo. Falso si no hay */
+/* (v1.18) what the layer's counter counts, below MAKO (capa/protocolo.h, OdvkFgCuenta): the region of the running game, and
+   its real and generated frames per second, taken from the two counts each second. False if there is none */
 static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bool *conSalida, int *modoPresenta) {
   static long pidVisto = -1;
   static bool salidaViva = false;
@@ -1305,24 +1300,27 @@ static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bo
     const uint64_t r1 = __atomic_load_n(&c->reales, __ATOMIC_RELAXED), s1 = __atomic_load_n(&c->salida, __ATOMIC_RELAXED);
     const double dt = t - t0;
     r = (float)((double)(r1 - r0) / dt);
-    /* la salida son los reales y los generados juntos */
+    /* the output is the real and the generated ones together */
     g = std::max(0.0f, (float)((double)(s1 - s0) / dt) - r);
-    /* (v1.27) sin el contador debajo de MAKO (con Neural Forge no va) la salida no se mueve: solo hay reales */
+    /* (v1.27) without the counter below MAKO (it does not go with Neural Forge) the output does not move: there are only
+       real ones */
     salidaViva = s1 != s0;
     t0 = t, r0 = r1, s0 = s1;
   }
   *reales = r, *generados = g, *conSalida = salidaViva;
-  *modoPresenta = (int)c->modoPresenta - 1;   /* (v1.27) -1 = la capa no lo dice (una anterior a la 1.27) */
+  *modoPresenta = (int)c->modoPresenta - 1;   /* (v1.27) -1 = the layer does not say it (one earlier than 1.27) */
   return true;
 }
 
-/* (v1.18) cuando se pidio instalar MAKO FG desde el menu (segundos desde 1970), hasta que la instalacion dice como acabo */
+/* (v1.18) when installing MAKO FG was asked for from the menu (seconds since 1970), until the installation says how it
+   ended */
 static long g_fgInstalarPedido = 0;
 
-/* (v1.18) una opcion del menu de la generacion de cuadros: al perfil de MAKO del juego, como hace vkDaedalus */
+/* (v1.18) an option of the frame generation menu: to the game's MAKO profile, as vkDaedalus does */
 static void aplicarFg(VkUi &ui, int fila, int k) {
   Hud::State::Fg &g = ui.hud.state().fg;
-  /* la fila 5: el boton de instalar MAKO FG (no hace falta un juego). `odysseyvk mako instalar`, aparte: el visor no espera */
+  /* row 5: the button to install MAKO FG (a game is not needed). `odysseyvk mako instalar`, apart: the viewer does not
+     wait */
   if (fila == 5) {
     if (!g.mako || g.generador || g.instalando) return;
     std::string err;
@@ -1339,7 +1337,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     ui.inputChanged = true;
     return;
   }
-  /* (v1.18) sobre un video: la generacion de los videos, en serve.conf (como «Activar en vídeos» de la pestana FG) */
+  /* (v1.18) over a video: the videos' generation, in serve.conf (like «Activar en vídeos» of the FG tab) */
   if (g.video) {
     std::string err;
     bool bien = false;
@@ -1349,10 +1347,10 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     } else if (fila == 2 && k <= 2) {
       bien = ajuste::fijarEnServeConf("fg_video", std::to_string(k + 2), &err);
       if (bien) g.videoMult = k + 2, g.aviso = idioma::trf("Generación x{}", {std::to_string(k + 2)});
-    } else if (fila == 3 && k <= 1) {   /* (v1.18) el reescalado de los videos */
+    } else if (fila == 3 && k <= 1) {   /* (v1.18) the videos' upscaling */
       bien = ajuste::fijarEnServeConf("reescalado", k == 1 ? "si" : "no", &err);
       if (bien) g.reescala = k == 1, g.aviso = idioma::tr(k == 1 ? "Reescalado encendido" : "Reescalado apagado"), g_reescala.tAjustes = -10.0;
-    } else if (fila == 4 && k <= 5) {   /* (v1.23) y su resolucion final */
+    } else if (fila == 4 && k <= 5) {   /* (v1.23) and its final resolution */
       static const char *kFinal[6] = {"pantalla", "1080", "1440", "2160", "3240", "4320"}, *kDicho[6] = {"", "1080p", "1440p", "4K", "6K", "8K"};
       bien = ajuste::fijarEnServeConf("reescalado_final", kFinal[k], &err);
       if (bien)
@@ -1374,15 +1372,16 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   static const int kFlujo[4] = {50, 75, 85, 100};
   const int multAntes = g.multiplicador;
   std::map<std::string, std::string> c;
-  std::string que, dicho;   /* lo de registro (en español) y lo del pie del menu (en el idioma de la interfaz) */
-  /* cambiar de modelo vale al volver a abrir el juego (los documentos de MAKO lo marcan «restart»); lo demas, en marcha.
-     MEDIDO el 27-nov con vkcube y LSFG: x2 → x3 paso de 120 a 180 cuadros por segundo sin reiniciar, y encenderla con el
-     juego en marcha, de 240 reales sin generar a 60 + 60 generados (con frame_generation_provisioned, que va en el perfil) */
+  std::string que, dicho;   /* what goes to the log (in Spanish) and what goes in the menu's footer (in the interface's language) */
+  /* changing the model is valid on opening the game again (MAKO's documents mark it «restart»); the rest, live. MEASURED on
+     27 Nov with vkcube and LSFG: x2 → x3 went from 120 to 180 frames per second without restarting, and turning it on with
+     the game running, from 240 real ones without generating to 60 + 60 generated (with frame_generation_provisioned, which
+     goes in the profile) */
   const bool alReabrir = fila == 1;
   if (fila == 0) {
     c["frame_generation_enabled"] = k == 1 ? "true" : "false";
-    /* (v1.27) lo que se enciende aqui queda adaptativo, sin preguntar (Rodolfo: «haz lo que consideres para hacerlo mas
-       simple»): el juego da sus cuadros y MAKO genera los que faltan hasta el refresco, como mucho el multiplicador */
+    /* (v1.27) what is turned on here is left adaptive, without asking (Rodolfo: «haz lo que consideres para hacerlo mas
+       simple»): the game gives its frames and MAKO generates the missing ones up to the refresh, at most the multiplier */
     if (k == 1)
       for (const auto &kv : clavesAdaptativa(g.multiplicador, g.hzPantalla)) c[kv.first] = kv.second;
     que = k == 1 ? "encendida" : "apagada";
@@ -1393,7 +1392,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     que = dicho = k == 0 ? "LSFG" : "MAKO FG";
   } else if (fila == 2 && k <= 2) {
     c["multiplier"] = std::to_string(k + 2);
-    for (const auto &kv : clavesAdaptativa(k + 2, g.hzPantalla)) c[kv.first] = kv.second;   /* (v1.27) y es el tope del adaptativo */
+    for (const auto &kv : clavesAdaptativa(k + 2, g.hzPantalla)) c[kv.first] = kv.second;   /* (v1.27) and it is the adaptive one's cap */
     que = dicho = "x" + std::to_string(k + 2);
   } else if (fila == 3 && k <= 3) {
     char b[16];
@@ -1408,7 +1407,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   } else {
     return;
   }
-  /* un perfil nuevo lleva tambien lo demas, como se ve en el menu */
+  /* a new profile carries the rest too, as seen in the menu */
   if (!mako::leer(g.exe).existe) {
     char b[16];
     std::snprintf(b, sizeof b, "%.2f", g.flujo / 100.0);
@@ -1417,7 +1416,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     c.emplace("flow_scale", b);
     c.emplace("performance_mode", g.rendimiento ? "true" : "false");
     c.emplace("frame_generation_model", g.modelo == 0 ? "'lossless-scaling'" : "'mako-fg'");
-    for (const auto &kv : clavesAdaptativa(fila == 2 ? k + 2 : g.multiplicador, g.hzPantalla)) c.emplace(kv.first, kv.second);   /* (v1.27) nace adaptativo */
+    for (const auto &kv : clavesAdaptativa(fila == 2 ? k + 2 : g.multiplicador, g.hzPantalla)) c.emplace(kv.first, kv.second);   /* (v1.27) it is born adaptive */
   }
   std::string err;
   if (mako::fijar(g.exe, c, &err)) {
@@ -1430,7 +1429,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     std::printf("[fg] %s · %s: MAKO no lo acepto: %s\n", g.exe.c_str(), que.c_str(), err.c_str());
   }
   std::fflush(stdout);
-  /* (v1.18) con LSFG, su DLL queda apuntada en el conf.toml de MAKO (Rodolfo: «que si esta instalado se asigne el dll
+  /* (v1.18) with LSFG, its DLL is noted in MAKO's conf.toml (Rodolfo: «que si esta instalado se asigne el dll
      automaticamente») */
   if (fila == 1 && k == 0 && err.empty()) {
     bool escrita = false;
@@ -1441,8 +1440,9 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     std::fflush(stdout);
   }
   leerFg(g);
-  /* (v1.18) y el flujo y el modo rendimiento, solos (fgauto.h): al elegir multiplicador o encender la generacion */
-  /* (cambiar de modelo vale al volver a abrir el juego: ahi no hay nada que medir ahora) */
+  /* (v1.18) and the flow and the performance mode, by themselves (fgauto.h): on choosing a multiplier or turning the
+     generation on */
+  /* (changing the model is valid on opening the game again: there is nothing to measure there now) */
   if (err.empty() && ((fila == 0 && k == 1) || fila == 2)) fgAutoTrasElegir(ui, fila == 2 && multAntes == k + 2);
   ui.inputChanged = true;
 }
@@ -1451,8 +1451,8 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen);
 void applyHit(VkUi &ui, Hud::Hit hit) {
   Hud::State &st = ui.hud.state();
   WeaveTuning &t = ui.tune;
-  /* (v1.18) el menu de la generacion de cuadros: el cuadrito lo abre y lo cierra (tambien con el clic izquierdo), sus
-     opciones van al perfil de MAKO, y un clic en otro sitio lo cierra */
+  /* (v1.18) the frame generation menu: the box opens and closes it (with the left click too), its options go to the MAKO
+     profile, and a click elsewhere closes it */
   if (hit >= Hud::HitFgOpcion0 && hit <= Hud::HitFgOpcionFin) {
     const int n = (int)hit - (int)Hud::HitFgOpcion0;
     aplicarFg(ui, n / 8, n % 8);
@@ -1473,15 +1473,15 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       ui.hud.toggle3D();
       printTuning(ui, "3D/2D");
       break;
-    /* ya no hay boton de capa: la pastilla se oculta con Ctrl+Shift+F1 o con `ctl capa` */
+    /* there is no layer button any more: the pill is hidden with Ctrl+Shift+F1 or with `ctl capa` */
     case Hud::HitDepth:
     case Hud::HitPopout:
       ui.dragging = hit;
       break;
     case Hud::HitPeli:
-      /* (v1.18) «Movie Mode»: se pone o se quita; lo que hace esta en el bucle del visor, donde se dibuja */
-      /* (v1.18, «probar ambos») tres pasos: puesto (los cuadros a paso fijo, el monitor como este) → puesto con el monitor
-         a 119,88 Hz (lo cambia el bucle; si no hay tal modo, lo dice y se queda en el primero) → quitado */
+      /* (v1.18) «Movie Mode»: it is set or removed; what it does is in the viewer's loop, where it is drawn */
+      /* (v1.18, «probar ambos») three steps: set (the frames at a fixed pace, the monitor as it is) → set with the monitor
+         at 119.88 Hz (the loop changes it; if there is no such mode, it says so and stays in the first one) → removed */
       if (!ui.peli) ui.peli = true, ui.peliHz = false;
       else if (!ui.peliHz && !(entornoOdyssey("ODYSSEYVK_PELI_HZ") && entornoOdyssey("ODYSSEYVK_PELI_HZ")[0] == '0')) ui.peliHz = true;
       else ui.peli = false, ui.peliHz = false;
@@ -1493,10 +1493,10 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       std::fflush(stdout);
       break;
     case Hud::HitModoRed:
-      ui.modoRedPedido = st.rendimiento ? 2 : 1;   /* el interruptor Neural | Rendimiento pasa al otro extremo */
+      ui.modoRedPedido = st.rendimiento ? 2 : 1;   /* the Neural | Rendimiento switch goes to the other end */
       break;
     case Hud::HitRed:
-      ui.redPedida = (st.red == 1) ? 2 : 1;   /* el boton pasa de una red a la otra */
+      ui.redPedida = (st.red == 1) ? 2 : 1;   /* the button goes from one network to the other */
       break;
     case Hud::HitAskSbs:
       st.ask = false;
@@ -1517,14 +1517,14 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       break;
     case Hud::HitAskConv:
       st.ask = false;
-      ui.convWant = true;   /* el bucle del visor enciende el conversor (necesita la red ONNX) */
+      ui.convWant = true;   /* the viewer's loop turns the converter on (it needs the ONNX network) */
       printTuning(ui, "video normal a 3D");
       break;
     case Hud::HitAskDont:
       st.remember = !st.remember;
       break;
     case Hud::HitAskClose:
-      /* cerrar sin elegir es quedarse en 2D: la tesela de «2D plano» ya no existe (v0.78) */
+      /* closing without choosing is staying in 2D: the «2D plano» tile no longer exists (v0.78) */
       st.ask = false;
       st.weaveOn = false;
       printTuning(ui, "2D plano");
@@ -1532,17 +1532,17 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     case Hud::HitPreajuste1:
     case Hud::HitPreajuste2:
     case Hud::HitPreajuste3:
-      ui.preajustePedido = (int)hit - (int)Hud::HitPreajuste1;   /* lo aplica el bucle: tiene la red y la trama */
+      ui.preajustePedido = (int)hit - (int)Hud::HitPreajuste1;   /* the loop applies it: it has the network and the lattice */
       break;
     case Hud::HitFocoAuto:
-      st.menuNormal = !st.menuNormal;   /* el boton del chip abre y cierra su menu */
+      st.menuNormal = !st.menuNormal;   /* the chip's button opens and closes its menu */
       break;
     case Hud::HitNormalAuto:
     case Hud::HitNormalManual:
-      ui.focoPedido = hit == Hud::HitNormalAuto ? 1 : 2;   /* lo atiende el bucle: tiene la red y los valores */
+      ui.focoPedido = hit == Hud::HitNormalAuto ? 1 : 2;   /* the loop attends to it: it has the network and the values */
       break;
     case Hud::HitRendimientoMenu:
-      /* el boton del rayo: abre y cierra el menu del modo rendimiento */
+      /* the bolt's button: opens and closes the performance mode's menu */
       st.menuRendimiento = !st.menuRendimiento;
       std::printf("[rendimiento] menu del rayo %s\n", st.menuRendimiento ? "abierto" : "cerrado");
       std::fflush(stdout);
@@ -1551,24 +1551,24 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     case Hud::HitRendFuerza:
     case Hud::HitRendAlcance:
     case Hud::HitRendParalaje:
-      /* un deslizador del menu del rayo: el clic ya pone el valor, y arrastrando lo sigue */
+      /* a slider of the bolt's menu: the click already sets the value, and dragging follows it */
       ui.dragging = hit;
       ui.hud.dragTo(hit, (float)ui.mx);
       break;
     case Hud::HitModoNormal:
     case Hud::HitModoDividido:
     case Hud::HitModoSuave: {
-      ui.modoTocado = true;   /* (v1.18) tambien cuando lo pide el detector: para entonces ya ha decidido */
-      /* los botones de icono de la pastilla: cambiar de tipo de 3D sin salir del video. El cambio
-         de verdad (encender o apagar el conversor, darle la imagen entera o solo la izquierda) lo
-         hace el bucle del visor, que es quien tiene la red. */
-      /* el boton de video dividido lo pone suavizado, salvo que los ajustes del programa digan otra
-         cosa (v0.84). HitModoSuave ya no tiene boton: queda para la prueba por nombre. */
+      ui.modoTocado = true;   /* (v1.18) when the detector asks for it too: by then it has already decided */
+      /* the pill's icon buttons: changing the kind of 3D without leaving the video. The real change (turning the converter
+         on or off, giving it the whole image or only the left one) is made by the viewer's loop, which is the one that has
+         the network. */
+      /* the split video button sets it smoothed, unless the program's settings say otherwise (v0.84). HitModoSuave no
+         longer has a button: it stays for the test by name. */
       const int modo = hit == Hud::HitModoNormal ? 1
                        : (hit == Hud::HitModoSuave ? 3 : (ui.suavizadoAuto ? 2 : (ui.suavizado ? 3 : 2)));
-      if (st.modo3d == modo && st.weaveOn) {   /* ya estaba en ese */
-        /* (v1.18) picar otra vez en «Dividido»: la proporcion de las dos imagenes, a mano (apretado.h). Rodolfo: «y
-           este ovalado», con un video que no dice en ningun sitio que sus mitades vienen sin apretar */
+      if (st.modo3d == modo && st.weaveOn) {   /* it was already in that one */
+        /* (v1.18) clicking «Dividido» again: the two images' aspect ratio, by hand (apretado.h). Rodolfo: «y
+           este ovalado», with a video that says nowhere that its halves come unsqueezed */
         if (hit == Hud::HitModoDividido) {
           ui.proporcionMano = (ui.proporcionMano + 1) % 3;
           static const char *kProp[] = {"Vídeo dividido: la proporción, automática", "Vídeo dividido: cada imagen a su tamaño, sin estirar",
@@ -1586,11 +1586,11 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       t.topBottom = false;
       ui.modoPedido = modo;
       if (modo == 2) {
-        /* los dos deslizadores vuelven a lo de un video que ya trae sus dos imagenes: sin empuje */
+        /* the two sliders go back to what suits a video that already brings its two images: without a push */
         st.depth = 50;
         st.popout = 0;
       }
-      /* el dividido se guarda siempre como `sbs`: que salga suavizado o no lo deciden los ajustes */
+      /* the split one is always stored as `sbs`: whether it comes out smoothed is decided by the settings */
       static const char *kClave[] = {"", "conv", "sbs", "sbs"};
       static const char *kNombre[] = {"", "video normal (2D a 3D)", "video dividido (lado a lado, su propio relieve)",
                                       "video dividido suavizado (una imagen y el relieve del conversor)"};
@@ -1601,7 +1601,7 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       ui.extraHasta = glfwGetTime() + 4.0;
       std::printf("[formato] desde la pastilla: %s\n", kNombre[modo]);
       std::fflush(stdout);
-      /* si esta aplicacion estaba apuntada para no preguntar, se queda apuntada con el tipo nuevo */
+      /* if this application was noted so as not to ask, it stays noted with the new kind */
       if (st.recordar && ui.opts && !ui.opts->recordarApp.empty()) {
         std::string e;
         if (ajuste::pedirRecordar(ui.opts->recordarApp, ui.modoElegido, &e))
@@ -1611,7 +1611,7 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       }
       break;
     }
-    /* (v1.18) la pastilla de una pantalla sin 3D: lo mismo que sus atajos */
+    /* (v1.18) the pill of a screen without 3D: the same as its shortcuts */
     case Hud::HitP2dCerrar:
       std::printf("[pastilla] sin 3D: cerrada con su aspa, el juego se queda como estaba\n");
       std::fflush(stdout);
@@ -1623,14 +1623,14 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     case Hud::HitP2dFgMenos: atajoHub(ui, "fg-", "pastilla"); break;
     case Hud::HitP2dFgMas: atajoHub(ui, "fg+", "pastilla"); break;
     case Hud::HitEngranaje: {
-      /* el engranaje de la pastilla: el panel de ajustes, por encima del video */
+      /* the pill's gear: the settings panel, on top of the video */
       abrirPanelDeAjustes();
       std::printf("[pastilla] engranaje: el panel de ajustes\n");
       std::fflush(stdout);
       break;
     }
     case Hud::HitRecordar: {
-      /* la casilla de «no volver a preguntar», dentro del video: el recado lo recoge el servicio */
+      /* the «do not ask again» checkbox, inside the video: the service collects the message */
       if (!ui.opts || ui.opts->recordarApp.empty()) break;
       const std::string &app = ui.opts->recordarApp;
       const bool quiere = !st.recordar;
@@ -1652,8 +1652,8 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
   }
 }
 
-/* El compositor nos avisa cuando esta ventana vuelve a tener el foco. Si nos fuimos con Tab,
-   aqui es donde hay que volver a encender la lente, el scaler y el modo 3D del panel. */
+/* The compositor tells us when this window has the focus again. If we left with Tab, here is where the lens, the scaler and
+   the panel's 3D mode have to be turned on again. */
 void onFocusVK(GLFWwindow *win, int enfocado) {
   VkUi *ui = (VkUi *)glfwGetWindowUserPointer(win);
   if (!ui) return;
@@ -1661,9 +1661,9 @@ void onFocusVK(GLFWwindow *win, int enfocado) {
   if (enfocado && ui->entregada) ui->recuperar = true;
 }
 
-/* Le avisamos al hub de que la minimizacion es nuestra (Tab), para que no nos devuelva la ventana.
-   El hub mira ademas que este proceso siga vivo, asi que un portazo a mitad no deja el aviso
-   eternamente. Mientras no exista ese archivo, una ventana del visor minimizada es un accidente. */
+/* We tell the hub that the minimisation is ours (Tab), so that it does not bring the window back. The hub also looks at
+   whether this process is still alive, so a slammed door halfway does not leave the notice for ever. While that file does
+   not exist, a minimised viewer window is an accident. */
 void escribirEntregada() {
   std::ofstream os(rutaEstadoOdyssey("entregada"), std::ios::trunc);
   if (os) os << (long)::getpid() << "\n";
@@ -1673,11 +1673,10 @@ void borrarEntregada() {
   std::filesystem::remove(rutaEstadoOdyssey("entregada"), ec);
 }
 
-/* Los atajos del hub (de fabrica Ctrl+Mayus+1 3D · 3/4 plano de apoyo · 5/6 relieve · 7/8 tamano de
-   la pastilla · F1, y 2 por costumbre, ocultar o mostrar la pastilla; desde v1.09 se cambian en el
-   panel). Llegan por dos caminos: la tecla, cuando el visor tiene el teclado, y el atajo global del
-   escritorio (v0.75, atajos.h), cuando lo tiene el video o el juego. `accion` es su nombre en
-   kglobalaccel ("3d", "prof+", ...). */
+/* The hub's shortcuts (by default Ctrl+Shift+1 3D · 3/4 support plane · 5/6 relief · 7/8 size of the pill · F1, and 2 out
+   of habit, hiding or showing the pill; since v1.09 they are changed in the panel). They arrive through two paths: the key,
+   when the viewer has the keyboard, and the desktop's global shortcut (v0.75, atajos.h), when the video or the game has it.
+   `accion` is its name in kglobalaccel ("3d", "prof+", ...). */
 static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
   const char *tag = nullptr;
   if (accion == "3d") { ui.hud.toggle3D(); tag = "3D/2D"; }
@@ -1699,8 +1698,8 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     return;
   }
   else if (accion == "capa" || accion == "capa2" || accion == "capa3") cambioCapa(ui, !ui.hud.overlayVisible(), origen);
-  /* (v1.18) las de un juego: Supr cambia la profundidad (DLSS o el modelo elegido), Fin enciende o apaga la generacion de
-     MAKO y RePag/AvPag suben o bajan su multiplicador, en el perfil de MAKO del juego (como el menu del cuadrito) */
+  /* (v1.18) a game's: Del changes the depth (DLSS or the chosen model), End turns MAKO's generation on or off and PgUp/PgDn
+     raise or lower its multiplier, in the game's MAKO profile (like the box's menu) */
   else if (accion == "modelo") {
     ui.alternarModelo = true;
     return;
@@ -1713,12 +1712,12 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     }
     const bool quiere = !g.puesta;
     const int k = std::max(0, std::min(2, g.multiplicador - 2 + (accion == "fg+" ? 1 : -1)));
-    /* (v1.27) con el multiplicador ya en su tope (o en su suelo) la tecla no escribe nada. MEDIDO en su registro del 30-nov:
-       con x4 puesto, la tecla de subir repetida reescribio el perfil diez veces en dos segundos; cada una recargaba MAKO
-       («updated configuration in place») y volvia a empezar la prueba del flujo */
+    /* (v1.27) with the multiplier already at its cap (or at its floor) the key writes nothing. MEASURED in their log of 30
+       Nov: with x4 set, the raise key repeated rewrote the profile ten times in two seconds; each one reloaded MAKO
+       («updated configuration in place») and started the flow's test again */
     if (accion == "fg") aplicarFg(ui, 0, quiere ? 1 : 0);
     else if (k + 2 != g.multiplicador) aplicarFg(ui, 2, k);
-    /* lo que quedo en el perfil (aplicarFg lo vuelve a leer); si MAKO no lo acepto, su motivo */
+    /* what was left in the profile (aplicarFg reads it again); if MAKO did not accept it, its reason */
     const bool hecho = accion == "fg" ? g.puesta == quiere : g.multiplicador == k + 2;
     ui.extraInfo = !hecho && !g.aviso.empty() ? g.aviso
                    : accion == "fg"           ? std::string(idioma::tr(g.puesta ? "Generación encendida" : "Generación apagada"))
@@ -1726,8 +1725,8 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     ui.extraHasta = glfwGetTime() + 3.0;
     tag = "generacion";
   }
-  /* (v1.18) el modo rendimiento de ShaderHub (shaderhub.h): se apunta en serve.conf; el visor lo nota en medio segundo
-     (deja fuera los efectos que leen la profundidad y para la red) y el interruptor de Ajustes dice lo mismo */
+  /* (v1.18) ShaderHub's performance mode (shaderhub.h): it is noted in serve.conf; the viewer notices within half a second
+     (it leaves out the effects that read the depth and stops the network) and Ajustes' switch says the same */
   else if (accion == "rendimiento-sh") {
     const bool a = !shaderhub::rendimiento();
     std::string err;
@@ -1740,16 +1739,16 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     std::fflush(stdout);
     return;
   }
-  /* (v1.18) Inicio: el interruptor general de los efectos que valen para el juego (los suyos, o los de todos), como el de
-     su pestana; el visor lo nota en medio segundo y la pastilla lo dice */
+  /* (v1.18) Home: the general switch of the effects valid for the game (its own, or everyone's), like its tab's; the viewer
+     notices within half a second and the pill says so */
   else if (accion == "efectos") {
-    static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");   /* las pruebas, como en el bucle */
+    static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");   /* the tests, as in the loop */
     if (!forzado && ui.esJuego < 0) {
       std::printf("[efectos] atajo: aun no se sabe que hay debajo (%s)\n", origen);
       std::fflush(stdout);
       return;
     }
-    /* (v1.18) sobre un video, los de los videos (efectos::kVideos) */
+    /* (v1.18) over a video, the videos' ones (efectos::kVideos) */
     const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                     : (ui.esJuego == 1 ? ui.appJuego : std::string(efectos::kVideos));
     efectos::Ajustes a = efectos::cargar(app);
@@ -1763,19 +1762,19 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     std::fflush(stdout);
     return;
   }
-  else if (accion == "verprof") {   /* el bucle se lo pasa a la trama y avisa bajo la pastilla */
+  else if (accion == "verprof") {   /* the loop passes it to the lattice and says so below the pill */
     ui.verProfundidad = !ui.verProfundidad;
-    if (ui.verProfundidad) g_fotoMapa = true;   /* (v1.31) y el mapa, a un archivo */
+    if (ui.verProfundidad) g_fotoMapa = true;   /* (v1.31) and the map, to a file */
     std::printf("[depuracion] vista de profundidad %s (%s)\n", ui.verProfundidad ? "puesta" : "quitada", origen);
   }
-  /* en el modo rendimiento no hay Profundidad ni Salida: la separacion la pone el menu del rayo */
+  /* in the performance mode there is no Depth or Pop-out: the bolt's menu sets the separation */
   else if (ui.hud.state().rendimiento && (accion == "prof-" || accion == "prof+" || accion == "relieve-" || accion == "relieve+")) {
     std::printf("[rendimiento] %s no hace nada en el modo rendimiento (%s): la separacion la pone el menu del rayo\n",
                 accion.c_str(), origen);
     std::fflush(stdout);
     return;
   }
-  /* en Auto la Profundidad y la Salida no estan: las calcula el visor (plano de la saliencia y salida) */
+  /* in Auto, Depth and Pop-out are not there: the viewer computes them (the saliency's plane and pop-out) */
   else if (ui.hud.state().focoVisible && ui.hud.state().focoAuto &&
            (accion == "prof-" || accion == "prof+" || accion == "relieve-" || accion == "relieve+")) {
     std::printf("[foco] %s no hace nada en Auto (%s): el plano y la salida se calculan solos\n", accion.c_str(), origen);
@@ -1786,8 +1785,8 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
   else if (accion == "prof+") { ui.hud.nudgeDepth(+5); tag = "profundidad +"; }
   else if (accion == "relieve-") { ui.hud.nudgePopout(-5); tag = "relieve -"; }
   else if (accion == "relieve+") { ui.hud.nudgePopout(+5); tag = "relieve +"; }
-  /* tamano de la pastilla. El panel cambia de escala al pasar al modo 3D (se queda en 1) y a cada
-     quien le viene bien un tamano distinto, asi que se puede mover en marcha. */
+  /* size of the pill. The panel changes scale on going to 3D mode (it stays at 1) and a different size suits each person,
+     so it can be moved live. */
   else if (accion == "pastilla-" || accion == "pastilla+") {
     const float sc = ui.hud.scale() + (accion == "pastilla+" ? 0.25f : -0.25f);
     const float fija = sc < 0.5f ? 0.5f : (sc > 3.0f ? 3.0f : sc);
@@ -1801,7 +1800,7 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
   std::fflush(stdout);
 }
 
-/* lee los atajos de serve.conf (v1.09): el mapa de la tecla local y el renglon de la pastilla */
+/* reads serve.conf's shortcuts (v1.09): the local key's map and the pill's line */
 static void cargaAtajos(VkUi &ui) {
   ui.atajosPuestos.clear();
   for (const auto &par : atajos::combos()) ui.atajosPuestos[par.second] = par.first;
@@ -1817,12 +1816,12 @@ static void cargaAtajos(VkUi &ui) {
   }
 }
 
-/* la tecla de GLFW escrita como los atajos ("Ctrl+Shift+K"); vacia si no es de las que valen */
+/* GLFW's key written like the shortcuts ("Ctrl+Shift+K"); empty if it is not one of the valid ones */
 static std::string comboDeGlfw(int key, int mods) {
   std::string t;
   if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z) t = std::string(1, (char)('A' + key - GLFW_KEY_A));
   else if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9) t = std::string(1, (char)('0' + key - GLFW_KEY_0));
-  else if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F24) t = "F" + std::to_string(key - GLFW_KEY_F1 + 1);   /* F13..F24 desde la 1.12 */
+  else if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F24) t = "F" + std::to_string(key - GLFW_KEY_F1 + 1);   /* F13..F24 since 1.12 */
   else if (key == GLFW_KEY_LEFT) t = "Left";
   else if (key == GLFW_KEY_RIGHT) t = "Right";
   else if (key == GLFW_KEY_UP) t = "Up";
@@ -1834,11 +1833,11 @@ static std::string comboDeGlfw(int key, int mods) {
   else if (key == GLFW_KEY_INSERT) t = "Insert";
   else if (key == GLFW_KEY_DELETE) t = "Delete";
   else if (key == GLFW_KEY_SPACE) t = "Space";
-  else if (key == GLFW_KEY_PAUSE) t = "Pause";          /* v1.12: la PB y compania */
+  else if (key == GLFW_KEY_PAUSE) t = "Pause";          /* v1.12: the PB one and company */
   else if (key == GLFW_KEY_PRINT_SCREEN) t = "Print";
   else if (key == GLFW_KEY_SCROLL_LOCK) t = "ScrollLock";
   else if (key == GLFW_KEY_MENU) t = "Menu";
-  else if (key >= 0x21 && key <= 0x7e) t = std::string(1, (char)key);   /* los signos: su posicion de EE. UU. */
+  else if (key >= 0x21 && key <= 0x7e) t = std::string(1, (char)key);   /* the signs: their US position */
   else return "";
   std::string c;
   if (mods & GLFW_MOD_CONTROL) c += "Ctrl+";
@@ -1848,8 +1847,8 @@ static std::string comboDeGlfw(int key, int mods) {
   return c + t;
 }
 
-/* Cierra el panel de ajustes (`odysseyvk ajustes`) si esta abierto: su proceso deja su numero en un
-   fichero. Lo llama Esc y la salida del visor, para que el panel no se quede solo en pantalla. */
+/* Closes the settings panel (`odysseyvk ajustes`) if it is open: its process leaves its number in a file. Esc and the
+   viewer's exit call it, so that the panel is not left alone on screen. */
 static void cerrarPanelDeAjustes() {
   FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re");
   if (!f) return;
@@ -1884,10 +1883,11 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
   if (!ui) return;
   ui->inputChanged = true;
   if (key == GLFW_KEY_ESCAPE) {
-    cerrarPanelDeAjustes();   /* Esc sale de todo: tambien del panel de ajustes si esta abierto */
-    /* (v1.18) sobre un juego, Esc es del juego (Rodolfo: «escape cierra el overlay, solo quiero que se cierre con escape si
-       escape cierra el juego»). Al visor solo le llega si se quedo con el teclado (un clic en la pastilla o el cuadrito): se
-       cierran los menus, el teclado vuelve al juego y el 3D sigue; se acaba solo cuando se cierra la ventana del juego */
+    cerrarPanelDeAjustes();   /* Esc leaves everything: the settings panel too if it is open */
+    /* (v1.18) over a game, Esc is the game's (Rodolfo: «escape cierra el overlay, solo quiero que se cierre con escape si
+       escape cierra el juego»). It only reaches the viewer if it kept the keyboard (a click on the pill or the box): the
+       menus are closed, the keyboard goes back to the game and the 3D goes on; it only ends when the game's window
+       closes */
     if (sobreJuego(*ui)) {
       Hud::State &st = ui->hud.state();
       st.menuFg = st.menuNormal = st.menuRendimiento = false;
@@ -1896,24 +1896,23 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
       std::fflush(stdout);
       return;
     }
-    /* ESC saca tambien al video de pantalla completa (v0.77, lo pidio Rodolfo): antes, con el
-       teclado en el visor, solo cerraba el 3D y el video seguia a pantalla completa. */
+    /* ESC takes the video out of full screen too (v0.77, Rodolfo asked for it): before, with the keyboard in the viewer, it
+       only closed the 3D and the video was still full screen. */
     if (ui->opts && !ui->opts->captureUuid.empty()) sacarDePantallaCompleta(ui->opts->captureUuid);
     ui->quit = true;
     glfwSetWindowShouldClose(win, GLFW_TRUE);
     return;
   }
-  /* Tab: entregar la pantalla. Somos una ventana a pantalla completa por encima de todo, asi
-     que el unico modo de usar el raton sobre el navegador es irnos nosotros: nos minimizamos y
-     apagamos el 3D del panel. Al volver a mirar esta ventana (Meta+Alt+Tab o la barra de tareas) el
-     bucle vuelve a poner el 3D. ESC sigue siendo la salida definitiva. */
+  /* Tab: handing the screen over. We are a full-screen window on top of everything, so the only way to use the mouse on the
+     browser is for us to leave: we minimise ourselves and turn the panel's 3D off. On looking at this window again
+     (Meta+Alt+Tab or the task bar) the loop sets the 3D again. ESC is still the definitive way out. */
   if (key == GLFW_KEY_TAB) {
     if (!ui->entregada && !ui->entregar) ui->entregar = true;
     return;
   }
-  /* (v1.12) tambien una tecla sola si se le dio a un atajo en el panel: manda sobre la del visor
-     (P, C, PB...), que solo vale si no es de ningun atajo. Va antes de la PB: si la Pausa se le dio
-     a un atajo, manda el atajo */
+  /* (v1.12) also a single key if it was given to a shortcut in the panel: it rules over the viewer's (P, C, PB...), which
+     is only valid if it belongs to no shortcut. It goes before PB's: if Pause was given to a shortcut, the shortcut
+     rules */
   {
     const auto it = ui->atajosPuestos.find(comboDeGlfw(key, mods));
     if (it != ui->atajosPuestos.end()) {
@@ -1921,10 +1920,9 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
       return;
     }
   }
-  /* PB (Pausa / Alto): la pastilla siempre a la vista. Si esta ocultada vuelve, y si el gestor de
-     ventanas nos minimizo nos devolvemos nosotros. Cuando el foco lo tiene el video esta tecla no
-     nos llega a nosotros: ahi la responde el hub con `ctl aparece`, que se puede atar a la misma
-     tecla como atajo global del escritorio. */
+  /* PB (Pause / Break): the pill always in sight. If it is hidden it comes back, and if the window manager minimised us we
+     bring ourselves back. When the video has the focus this key does not reach us: there the hub answers it with `ctl
+     aparece`, which can be tied to the same key as a global shortcut of the desktop. */
   if (key == GLFW_KEY_PAUSE) {
     const bool estabaCiega = !ui->hud.overlayVisible();
     ui->hud.showOverlay();
@@ -1936,14 +1934,13 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
     std::fflush(stdout);
     return;
   }
-  /* atajos del hub oficial: Ctrl+Shift+1 3D · 3/4 profundidad · 5/6 relieve y 7/8, que son
-     nuestros: achicar o agrandar la pastilla. Ocultar o mostrar la pastilla es Ctrl+Shift+F1;
-     Ctrl+Shift+2 era la tecla del boton que ya no esta y sigue valiendo por costumbre.
-     Ninguna de las dos choca con el escritorio: lo que tiene KWin asignado es Ctrl+F1 (cambiar de
-     escritorio) y Meta+F1, no Ctrl+Shift+F1. F1 con Ctrl+Shift tampoco la pide el navegador. */
-  if ((mods & GLFW_MOD_CONTROL) && (mods & GLFW_MOD_SHIFT)) return;   /* Ctrl+Shift sin atajo: nada */
-  /* P o la tecla de reproduccion: pausar y reanudar el video del navegador sin quitar la
-     capa. Hace falta porque el visor se queda el teclado y el raton de la pantalla. */
+  /* official hub shortcuts: Ctrl+Shift+1 3D · 3/4 depth · 5/6 relief and 7/8, which are ours: shrinking or enlarging the
+     pill. Hiding or showing the pill is Ctrl+Shift+F1; Ctrl+Shift+2 was the key of the button that is gone and is still
+     valid out of habit. Neither of them clashes with the desktop: what KWin has assigned is Ctrl+F1 (changing desktops) and
+     Meta+F1, not Ctrl+Shift+F1. The browser does not ask for F1 with Ctrl+Shift either. */
+  if ((mods & GLFW_MOD_CONTROL) && (mods & GLFW_MOD_SHIFT)) return;   /* Ctrl+Shift without a shortcut: nothing */
+  /* P or the play key: pausing and resuming the browser's video without removing the layer. It is needed because the viewer
+     keeps the screen's keyboard and mouse. */
   if (key == GLFW_KEY_P || key == GLFW_KEY_SPACE) {
     if (!ui->media || !ui->media->playerFound()) {
       std::printf("[video] no hay ningun reproductor MPRIS en sesion: el navegador tendra que"
@@ -1966,10 +1963,10 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
     std::fflush(stdout);
     return;
   }
-  /* M: cambiar el formato del video sin salir de la sesion. Es la tecla que salva cuando se eligio
-     "lado a lado" sobre un video que en realidad no tiene dos imagenes: cada ojo queda viendo media
-     pantalla ampliada al doble, o sea una imagen enorme y cortada por los bordes. Los tres estados
-     del ciclo son lado a lado, arriba y abajo, y 2D plano (el video tal cual). */
+  /* M: changing the video's format without leaving the session. It is the key that saves the day when "side by side" was
+     chosen over a video that does not really have two images: each eye ends up seeing half the screen enlarged twofold,
+     that is, a huge image cropped by the edges. The cycle's three states are side by side, top and bottom, and flat 2D (the
+     video as it is). */
   if (key == GLFW_KEY_C) {
     if (ui->hud.state().legado) {
       std::printf("[legado] en modo de legado no se sacan dos vistas de una: no hay conversor que"
@@ -1977,11 +1974,11 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
       std::fflush(stdout);
       return;
     }
-    ui->convToggle = true;   /* el bucle del visor enciende o apaga el conversor */
+    ui->convToggle = true;   /* the viewer's loop turns the converter on or off */
     return;
   }
-  /* R: los rotulos y subtitulos se apoyan (o no) en el plano de la pantalla. Es para comparar en
-     el panel sin recompilar: con el apoyo puesto el texto queda quieto al mover la cabeza. */
+  /* R: the signs and subtitles rest (or not) on the screen's plane. It is to compare on the panel without rebuilding: with
+     the support on, the text stays still when the head moves. */
   if (key == GLFW_KEY_R) {
     ui->textoToggle = true;
     return;
@@ -2005,10 +2002,9 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
     printTuning(*ui, "formato");
     return;
   }
-  /* 1 y 2 sin modificar: cambiar la red de profundidad del conversor. La 1 es la de Samsung
-     (mde_large.onnx, la que usa su programa) y la 2 la nuestra (Depth Anything). Se puede hacer en
-     marcha: el bucle cambia la red cuando el hilo de la estimacion esta libre.
-     En modo de legado no hay red que elegir: ahi el video ya llega con sus dos vistas. */
+  /* 1 and 2 without modifiers: changing the converter's depth network. 1 is Samsung's (mde_large.onnx, the one its program
+     uses) and 2 ours (Depth Anything). It can be done live: the loop changes the network when the estimation's thread is
+     free. In legacy mode there is no network to choose: there the video already arrives with its two views. */
   if (key == GLFW_KEY_1 || key == GLFW_KEY_2) {
     if (ui->hud.state().legado) {
       std::printf("[legado] en modo de legado no hay red de profundidad que cambiar\n");
@@ -2018,13 +2014,12 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
     ui->redPedida = key == GLFW_KEY_1 ? 1 : 2;
     return;
   }
-  /* La tecla T se quito (v0.54): el rastreo no se ofrece a apagar. Si la camara
-     esta abierta, manda lo que mide; si no la encuentra, la trama se queda en la
-     pose de fabrica y la pastilla lo dice. */
+  /* The T key was removed (v0.54): turning the tracking off is not offered. If the camera is open, what it measures rules;
+     if it is not found, the lattice stays in the factory pose and the pill says so. */
   const char *tag = nullptr;
   if (ui->hud.state().legado) {
-    /* las teclas finas de la trama (fase, paso, crosstalk, conv, muestras...) no van en el modo de
-       legado: alli la trama trabaja con los numeros de fabrica. Se avisa una sola vez por sesion. */
+    /* the lattice's fine keys (phase, pitch, crosstalk, conv, samples...) do not go in legacy mode: there the lattice works
+       with the factory numbers. It is announced only once per session. */
     static bool avisado = false;
     if (tuningKey(ui->tune, key, &tag, mods) && tag && !avisado) {
       avisado = true;
@@ -2035,16 +2030,15 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
     return;
   }
   if (tuningKey(ui->tune, key, &tag, mods)) {
-    if (key == GLFW_KEY_0 || key == GLFW_KEY_9) ui->convBase = ui->tune.conv; /* la tecla gana sobre el deslizador */
+    if (key == GLFW_KEY_0 || key == GLFW_KEY_9) ui->convBase = ui->tune.conv; /* the key wins over the slider */
     if (tag) printTuning(*ui, tag);
   }
 }
 
-/* Cuanto separar la vista izquierda de la derecha segun el deslizador "3D Salida".
-   El recorrido nuevo es el presupuesto del programa de Samsung, medido de su config:
-   +12,67 px por ojo hacia afuera y 9,98 px hacia adentro (fraccion del ancho), o sea
-   ~22,6 px de separacion entre ojos con el deslizador a 50 y a 3840 px de ancho. El
-   recorrido viejo llegaba a ~65 px, 2,9 veces mas; ODYSSEYVK_RELIEVE=2.9 lo devuelve. */
+/* How far to separate the left view from the right one according to the "3D Salida" slider. The new travel is the Samsung
+   program's budget, measured from its config: +12.67 px per eye outwards and 9.98 px inwards (fraction of the width), that
+   is ~22.6 px of separation between the eyes with the slider at 50 and 3840 px of width. The old travel reached ~65 px, 2.9
+   times more; ODYSSEYVK_RELIEVE=2.9 brings it back. */
 [[maybe_unused]] bool topesPorOjoActivos() {
   const char *e = entornoOdyssey("ODYSSEYVK_TOPE");
   return !e || e[0] != '0';
@@ -2058,9 +2052,9 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
   return (0.00104f + (float)popout / 100.0f * 0.00972f) * escala;
 }
 
-/* GLFW da la posicion del raton en los puntos logicos de la ventana, pero la interfaz se dibuja
-   sobre el lienzo de pixeles reales del panel. Con el panel en modo normal (escala 1,5) son
-   medidas distintas: sin este paso los clics caen por encima de lo que se ve. */
+/* GLFW gives the mouse's position in the window's logical points, but the interface is drawn on the canvas of the panel's
+   real pixels. With the panel in normal mode (scale 1.5) they are different measures: without this step the clicks fall
+   above what is seen. */
 void pointerScale(GLFWwindow *win, const VkUi *ui, float &kx, float &ky) {
   int lw = 0, lh = 0;
   glfwGetWindowSize(win, &lw, &lh);
@@ -2069,8 +2063,8 @@ void pointerScale(GLFWwindow *win, const VkUi *ui, float &kx, float &ky) {
 }
 
 #ifdef HAVE_WAYLAND_WM
-/* el compositor hace falta para crear la region. GLFW ya esta conectado al compositor, asi que le
-   pedimos el gestor a esa misma conexion; el registro se suelta enseguida y el gestor sigue valido. */
+/* the compositor is needed to create the region. GLFW is already connected to the compositor, so we ask that same
+   connection for the manager; the registry is released at once and the manager stays valid. */
 void alRegistrar(void *dat, struct wl_registry *reg, uint32_t id, const char *iface, uint32_t ver) {
   RegionEntrada *re = (RegionEntrada *)dat;
   if (!re->comp && !std::strcmp(iface, "wl_compositor"))
@@ -2082,7 +2076,7 @@ const struct wl_registry_listener oyenteDelRegistro = {alRegistrar, alQuitarRegi
 
 void abrirRegionEntrada(GLFWwindow *win, RegionEntrada *re) {
 #ifdef HAVE_WAYLAND_WM
-  if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) return;  /* visor sobre X11: ahi no hay regiones */
+  if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) return;  /* viewer on X11: there are no regions there */
   re->surf = glfwGetWaylandWindow(win);
   struct wl_display *dpy = glfwGetWaylandDisplay();
   if (!re->surf || !dpy) return;
@@ -2100,8 +2094,8 @@ void abrirRegionEntrada(GLFWwindow *win, RegionEntrada *re) {
 #endif
 }
 
-/* la caja esta en pixeles del lienzo; la region de entrada se mide en el espacio logico de la
-   ventana (el que ve el escritorio y el raton), que es el lienzo partido por la escala */
+/* the box is in pixels of the canvas; the input region is measured in the window's logical space (the one the desktop and
+   the mouse see), which is the canvas divided by the scale */
 void cajaEnLogico(float kx, float ky, float px, float py, float pw, float ph, int out[4]) {
   out[0] = (int)std::floor(px / kx);
   out[1] = (int)std::floor(py / ky);
@@ -2112,8 +2106,8 @@ void cajaEnLogico(float kx, float ky, float px, float py, float pw, float ph, in
 void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dejarPasar) {
 #ifdef HAVE_WAYLAND_WM
   if (!re->activo) return;
-  /* arrastrando un deslizador hace falta quedarnos el raton entero, si no el puntero se sale de la
-     caja a medio arrastre y el deslizador se queda plantado */
+  /* while dragging a slider we need to keep the whole mouse, otherwise the pointer leaves the box halfway through the drag
+     and the slider stays put */
   const bool pleno = !dejarPasar || ui->dragging != Hud::HitNone;
   float kx = 1.0f, ky = 1.0f;
   pointerScale(win, ui, kx, ky);
@@ -2130,10 +2124,10 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
     n++;
   }
   re->hayHogar = false;
-  /* Con la pastilla ocultada (Ctrl+Shift+2) no quedaba ninguna caja en la region: sin region no
-     llega ni un movimiento del puntero, y el que la oculto desde el video (que tiene el foco) ya
-     no tenia forma de traerla. Dejamos pinchada la punta derecha de su sitio de siempre: el puntero
-     que entra ahi la devuelve, y el clic ademas le devuelve el teclado al visor. */
+  /* With the pill hidden (Ctrl+Shift+2) there was no box left in the region: without a region not one movement of the
+     pointer arrives, and whoever hid it from the video (which has the focus) no longer had a way to bring it back. We leave
+     the right tip of its usual place clickable: the pointer that enters there brings it back, and the click also gives the
+     keyboard back to the viewer. */
   if (!pleno && n == 0 && ui->hud.huecoDeLaPastilla(&px, &py, &pw, &ph)) {
     re->hogar[0] = px;
     re->hogar[1] = py;
@@ -2143,7 +2137,8 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
     cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
     n++;
   }
-  /* (v1.18) despues del rincon de la pastilla oculta (que solo va sin otras cajas): el cuadrito de los FPS (su clic derecho) y, abierto, el menu de la generacion de cuadros */
+  /* (v1.18) after the hidden pill's corner (which only goes without other boxes): the FPS box (its right click) and, open,
+     the frame generation menu */
   if (!pleno && n < 4 && ui->hud.cuadroFpsBounds(&px, &py, &pw, &ph)) {
     cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
     n++;
@@ -2159,17 +2154,17 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
     std::snprintf(pedazo, sizeof pedazo, " %d,%d %dx%d", cajas[i][0], cajas[i][1], cajas[i][2], cajas[i][3]);
     firma += pedazo;
   }
-  if (firma == re->firma) return;  /* sin cambio de tamano no se le habla al compositor cada cuadro */
+  if (firma == re->firma) return;  /* without a change of size the compositor is not talked to each frame */
   if (pleno) {
-    wl_surface_set_input_region(re->surf, nullptr);  /* region sin fronteras: la ventana oye todo */
+    wl_surface_set_input_region(re->surf, nullptr);  /* a region without borders: the window hears everything */
   } else {
     struct wl_region *r = wl_compositor_create_region(re->comp);
     if (!r) return;
     for (int i = 0; i < n; i++) wl_region_add(r, cajas[i][0], cajas[i][1], cajas[i][2], cajas[i][3]);
-    wl_surface_set_input_region(re->surf, r);  /* caja vacia = aqui no se pica nada: pasa todo */
+    wl_surface_set_input_region(re->surf, r);  /* empty box = nothing is clicked here: everything goes through */
     wl_region_destroy(r);
   }
-  wl_surface_commit(re->surf);  /* la region se aplica con el siguiente envío de la superficie */
+  wl_surface_commit(re->surf);  /* the region is applied with the surface's next commit */
   re->firma = firma;
   std::printf("[raton] %s · region de entrada:%s\n",
               pleno ? (dejarPasar ? "arrastrando: el raton se queda en el visor"
@@ -2222,8 +2217,8 @@ void onCursorVK(GLFWwindow *win, double x, double y) {
 void onEnterVK(GLFWwindow *win, int entered) {
   VkUi *ui = (VkUi *)glfwGetWindowUserPointer(win);
   if (!ui) return;
-  /* con la region de entrada el puntero "sale" de la ventana en cuanto se va de la pastilla: si no
-     limpiamos la posicion, el boton se queda resaltado aunque el raton este manejando el video */
+  /* with the input region the pointer "leaves" the window as soon as it goes off the pill: if we do not clear the position,
+     the button stays highlighted even though the mouse is handling the video */
   if (!entered && ui->dragging == Hud::HitNone) {
     ui->mx = ui->my = -1.0;
     ui->hud.setMouse(-1.0f, -1.0f);
@@ -2237,7 +2232,7 @@ void onEnterVK(GLFWwindow *win, int entered) {
 
 void onButtonVK(GLFWwindow *win, int button, int action, int) {
   VkUi *ui = (VkUi *)glfwGetWindowUserPointer(win);
-  /* (v1.18) el clic derecho en el cuadrito de los FPS (o en su menu): el menu de la generacion de cuadros */
+  /* (v1.18) the right click on the FPS box (or on its menu): the frame generation menu */
   if (ui && button == GLFW_MOUSE_BUTTON_RIGHT) {
     if (action != GLFW_PRESS) return;
     const Hud::Hit h = ui->hud.hit((float)ui->mx, (float)ui->my);
@@ -2252,10 +2247,10 @@ void onButtonVK(GLFWwindow *win, int button, int action, int) {
     return;
   }
   Hud::Hit hit = ui->hud.hit((float)ui->mx, (float)ui->my);
-  /* con el cursor quitado al juego, un clic fuera de la pastilla (y de su menu) se lo devuelve: la
-     pastilla se va, el panel de ajustes tambien si estaba abierto, y el juego vuelve a ser la activa */
+  /* with the cursor taken away from the game, a click outside the pill (and its menu) gives it back: the pill leaves, the
+     settings panel too if it was open, and the game becomes the active one again */
   if (clicFuera(*ui, hit, ui->mx, ui->my)) return;
-  if (std::getenv("ODYSSEY_CONV")) {   /* mira donde cae el puntero: depuracion de la tarjeta */
+  if (std::getenv("ODYSSEY_CONV")) {   /* look at where the pointer falls: debugging the card */
     float bx = 0, by = 0, bw = 0, bh = 0;
     ui->hud.askBounds(&bx, &by, &bw, &bh);
     std::printf("[tarjeta] puntero %.0f,%.0f escala %.2f golpe %d panel %.0f,%.0f %.0fx%.0f\n", ui->mx, ui->my,
@@ -2276,16 +2271,15 @@ bool loadCorrections(const ViewerOpts &opts, std::vector<uint8_t> &a, int &aw, i
   }
   a.assign((size_t)aw * (size_t)ah, 0);
   b.assign((size_t)bw * (size_t)bh, 0);
-  for (size_t i = 0; i < a.size(); i++) a[i] = ra[i * 4];    /* canal rojo de un PNG en escala de grises */
+  for (size_t i = 0; i < a.size(); i++) a[i] = ra[i * 4];    /* red channel of a greyscale PNG */
   for (size_t i = 0; i < b.size(); i++) b[i] = rb[i * 4];
-  /* El mapa A es una FASE (255 = una vuelta entera de la lente, el shader hace fract), y en la
-     fabrica los valores apenas por debajo de 0 se dieron la vuelta: la unidad de Rodolfo trae 311
-     puntos en 254-255 pegados a 0-1 en el borde izquierdo (x 0..135, y 1552..1903 del panel). Con
-     lectura nearest eso daria igual (255 = 0 tras fract), pero el sampler interpola: en el borde
-     entre 0 y 255 sale ~0,5 vueltas, media fase al reves, y se ve una mancha de bordes raros con el
-     patron de un ojo (v0.59). Fuera de ahi el mapa no pasa de ~60, asi que todo lo que este en la
-     mitad de arriba (>= 192) es un negativo dado la vuelta y se lee como 0: el error es de 2/255
-     de vuelta como mucho. El mapa B no se toca: ese esta centrado en 127 y no es una fase. */
+  /* Map A is a PHASE (255 = one whole turn of the lens, the shader does fract), and at the factory the values just below 0
+     wrapped around: Rodolfo's unit brings 311 points at 254-255 right next to 0-1 on the left edge (x 0..135, and
+     1552..1903 of the panel). With nearest reading that would not matter (255 = 0 after fract), but the sampler
+     interpolates: on the border between 0 and 255 it comes out ~0.5 turns, half a phase the wrong way round, and a stain of
+     odd edges with one eye's pattern is seen (v0.59). Away from there the map does not exceed ~60, so everything in the top
+     half (>= 192) is a wrapped negative and is read as 0: the error is 2/255 of a turn at most. Map B is not touched: that
+     one is centred at 127 and is not a phase. */
   size_t vueltas = 0;
   for (uint8_t &v : a)
     if (v >= 192) { v = 0; vueltas++; }
@@ -2298,8 +2292,8 @@ bool loadCorrections(const ViewerOpts &opts, std::vector<uint8_t> &a, int &aw, i
 #endif
 }
 
-/* Leer un mapa de profundidad guardado (P5, el que escribe el propio visor con --dump). Solo lo usa
-   el taller, para medir el relieve con un mapa que ya conocemos en vez de esperar a la red. */
+/* Reading a stored depth map (P5, the one the viewer itself writes with --dump). Only the workshop uses it, to measure the
+   relief with a map we already know instead of waiting for the network. */
 bool leerPgm(const std::string &ruta, int &w, int &h, std::vector<uint8_t> &gr, std::string *err) {
   FILE *f = std::fopen(ruta.c_str(), "rb");
   if (!f) {
@@ -2312,14 +2306,14 @@ bool leerPgm(const std::string &ruta, int &w, int &h, std::vector<uint8_t> &gr, 
     if (err) *err = ruta + " no es un PGM binario (P5)";
     return false;
   }
-  int val[3] = {0, 0, 0};   /* ancho, alto, nivel maximo */
+  int val[3] = {0, 0, 0};   /* width, height, maximum level */
   int n = 0;
   while (n < 3) {
     int c = std::fgetc(f);
     if (c == EOF) break;
     if (c == '#') { while (c != '\n' && c != EOF) c = std::fgetc(f); continue; }
     if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-      if (val[n] != 0 || n > 0) n++;      /* un numero ya estaba abierto: se da por cerrado */
+      if (val[n] != 0 || n > 0) n++;      /* a number was already open: it is taken as closed */
       continue;
     }
     if (c < '0' || c > '9') continue;
@@ -2339,7 +2333,7 @@ bool leerPgm(const std::string &ruta, int &w, int &h, std::vector<uint8_t> &gr, 
   if (maxv == 255) {
     leidos = std::fread(gr.data(), 1, n_pix, f);
   } else {
-    /* 16 bits: nos sobra con el byte alto, que es el que usa el visor (mapa R8) */
+    /* 16 bits: the high byte is enough for us, which is the one the viewer uses (R8 map) */
     std::vector<uint8_t> crudos(n_pix * 2);
     leidos = std::fread(crudos.data(), 1, crudos.size(), f) / 2;
     for (size_t i = 0; i < leidos; i++) gr[i] = crudos[i * 2];
@@ -2355,12 +2349,10 @@ bool leerPgm(const std::string &ruta, int &w, int &h, std::vector<uint8_t> &gr, 
 }  // namespace
 
 #ifdef HAVE_CAPTURE
-/* Estado de la ventana capturada tal y como lo ve el compositor: sirve para distinguir
-   dos fallos distintos cuando la imagen se congela (la ventana dejó de estar visible,
-   frente al flujo de PipeWire que se quedó parado). */
-/* Un navegador (Gecko o Chromium) pinta al ritmo del sincronismo que le da el compositor: si
-   lo tapamos por completo deja de recibirlo y se para. Los reproductores normales no dependen
-   de ese aviso, asi que solo tiene sentido avisar para navegadores. */
+/* State of the captured window as the compositor sees it: it serves to tell two different failures apart when the image
+   freezes (the window stopped being visible, versus the PipeWire flow having stopped). */
+/* A browser (Gecko or Chromium) paints at the pace of the sync the compositor gives it: if we cover it completely it stops
+   receiving it and stops. Ordinary players do not depend on that notice, so it only makes sense to give it for browsers. */
 static bool pareceNavegador(const std::string &estado) {
   static const char *nombres[] = {"firefox", "zen", "chrom", "brave", "opera", "edge", "vivaldi", "thunderbird"};
   for (const char *n : nombres)
@@ -2396,15 +2388,15 @@ static std::string estadoVentana(const std::string &uuid, bool *viva) {
 }
 #endif
 
-/* (v1.18) ShaderBeam, la medida del volcado (con --dump y el haz puesto): pinta con el sombreador de verdad, uno a uno, los
-   refrescos de unos cuantos ciclos del CRT que acaben justo en un refresco (2,75 → 4 ciclos = 11 refrescos), y dice por
-   franjas de la pantalla cuanta luz da cada refresco y cuanta dan todos juntos, en luz lineal, frente a la trama sin el haz.
-   Lo que tiene que salir (la cuenta del original): cada refresco enciende sobre todo la franja por donde va el haz, y la
-   media de los refrescos es la ganancia por la luz de siempre, PAREJA de arriba abajo (sin franjas: «seamless»). Guarda
-   los tres primeros refrescos como -shaderbeam-K.png */
+/* (v1.18) ShaderBeam, the dump's measurement (with --dump and the beam on): it paints with the real shader, one by one, the
+   refreshes of a few cycles of the CRT that end exactly on a refresh (2.75 → 4 cycles = 11 refreshes), and says by strips
+   of the screen how much light each refresh gives and how much they all give together, in linear light, against the lattice
+   without the beam. What has to come out (the original's arithmetic): each refresh lights mostly the strip where the beam
+   is, and the refreshes' average is the gain times the usual light, EVEN from top to bottom (without bands: «seamless»). It
+   stores the first three refreshes as -shaderbeam-K.png */
 static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH, const haz::Ajustes &ajLeido) {
   haz::Ajustes aj = ajLeido;
-  aj.depura = false;   /* la medida es del haz entero: con la vista de depuracion media pantalla va sin el */
+  aj.depura = false;   /* the measurement is of the whole beam: with the debug view half the screen goes without it */
   const float N = wv.hazRefrescos();
   const double hzPanel = wv.hazHzPanel() > 0.0 ? wv.hazHzPanel() : (double)N * aj.hz;   /* (v1.25) */
   int ciclos = 1;
@@ -2414,7 +2406,7 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH, con
     if (d < mejor - 1e-6) mejor = d, ciclos = c;
   }
   const int K = std::max(1, (int)std::floor((double)ciclos * N + 0.5));
-  const int B = 8;   /* franjas de arriba abajo */
+  const int B = 8;   /* strips from top to bottom */
   const double g = aj.gamma;
   auto lineal = [g](uint8_t v) {
     const double c = v / 255.0;
@@ -2432,7 +2424,7 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH, con
     for (int b = 0; b < B; b++) out[b] /= std::max(1L, n[b]);
   };
   std::string err;
-  /* la de siempre: la misma trama sin el haz */
+  /* the usual one: the same lattice without the beam */
   haz::Ajustes sin = aj;
   sin.puesto = false;
   wv.ponerHaz(sin, 0.0);
@@ -2477,7 +2469,7 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH, con
     const double r = fSin[b] > 1e-6 ? suma[b] / K / fSin[b] : 0.0;
     peor = std::max(peor, std::fabs(r - media));
   }
-  /* lo que tiene que salir: la ganancia con el haz; con el BFI simple, los refrescos encendidos entre todos */
+  /* what has to come out: the gain with the beam; with plain BFI, the lit refreshes out of them all */
   double esperado = aj.ganancia;
   if (aj.modo == haz::BfiSimple) {
     int encendidos = 0;
@@ -2514,24 +2506,23 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
   glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
   if (opts.borderless) {
-    /* KWin 6.8 deja de repintar una ventana a pantalla completa cuando OTRA ventana también
-       a pantalla completa la tapa por completo: con un navegador (YouTube) el flujo de
-       fotogramas se seca a los pocos segundos y la trama queda congelada. Para no provocar
-       eso, aquí la ventana se crea sin bordes y maximizada: ocupa la salida entera sin el
-       estado fullscreen del compositor, y `floating` (KeepAbove) para quedar por encima. */
+    /* KWin 6.8 stops repainting a full-screen window when ANOTHER window, full screen too, covers it completely: with a
+       browser (YouTube) the frame flow dries up after a few seconds and the lattice freezes. So as not to cause that, here
+       the window is created borderless and maximised: it takes the whole output without the compositor's fullscreen state,
+       and `floating` (KeepAbove) to stay on top. */
     glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
     glfwWindowHint(GLFW_FLOATING, GLFW_TRUE);
   }
 
   Rig rig;
   rig.bringUp(opts);
-  glfwPollEvents(); /* que GLFW vea el cambio de modo del panel */
+  glfwPollEvents(); /* so that GLFW sees the panel's mode change */
 #ifdef HAVE_CAPTURE
-  /* (v1.12) La captura de la ventana se pide ya, recien puesto el panel, y un hilo la bombea mientras se
-     hace lo demas (la ventana, Vulkan, la red, la camara). Antes se pedia casi al final y el visor se
-     quedaba ~0,8 s esperando el primer cuadro del compositor (MEDIDO en su panel: 770-806 ms, el paso
-     mas largo de los ~2,2 s del arranque). El hilo se para y se junta antes del bucle, que la bombea
-     desde ahi; si el visor sale antes por un error, se para solo. */
+  /* (v1.12) The window's capture is asked for right away, as soon as the panel is set, and a thread pumps it while the rest
+     is done (the window, Vulkan, the network, the camera). Before, it was asked for almost at the end and the viewer waited
+     ~0.8 s for the compositor's first frame (MEASURED on their panel: 770-806 ms, the longest step of the start's ~2.2 s).
+     The thread is stopped and joined before the loop, which pumps it from there on; if the viewer leaves earlier because of
+     an error, it stops by itself. */
   WindowCapture cap;
   bool capPedida = false;
   std::string capErr;
@@ -2578,13 +2569,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   std::printf("[pantalla] %s %dx%d@%d Hz\n", glfwGetMonitorName(mon), W, H, hz);
   g_pantallaVisor = glfwGetMonitorName(mon);
 
-  /* el app_id, dicho por nosotros (v1.11): sin esto KWin lo saca de /proc/<pid>/exe, y con
-     `setcap` en el binario el proceso no se deja leer (no volcable). MEDIDO 26-nov: el servicio no
-     encontraba la ventana del visor, no bajaba el juego y el juego quedaba encima del 3D. */
+  /* the app_id, said by us (v1.11): without this KWin takes it from /proc/<pid>/exe, and with `setcap` on the binary the
+     process cannot be read (not dumpable). MEASURED 26 Nov: the service did not find the viewer's window, did not lower the
+     game and the game stayed on top of the 3D. */
   glfwWindowHintString(GLFW_WAYLAND_APP_ID, "odysseyvk");
-  /* (v1.17) sin auto-iconify: GLFW minimizaba el visor al perder el foco (al abrirse el panel, que se queda con el
-     teclado, o al activarse el video), y al devolverlo se rehacian el intercambio y la captura y el navegador
-     pausaba el video. MEDIDO en un KWin aparte: ver «el video quedo activo encima del visor» en main.cpp */
+  /* (v1.17) without auto-iconify: GLFW minimised the viewer on losing the focus (on opening the panel, which keeps the
+     keyboard, or on the video being activated), and on bringing it back the swapchain and the capture were redone and the
+     browser paused the video. MEASURED in a separate KWin: see «el video quedo activo encima del visor» in main.cpp */
   glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
   GLFWwindow *win = glfwCreateWindow(W, H, NOMBRE_APP, (opts.windowed || opts.borderless) ? nullptr : mon, nullptr);
   marcaArranque("ventana");
@@ -2598,8 +2589,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   }
   if (!opts.windowed && !opts.borderless) glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
   if (opts.borderless) {
-    /* maximizada no vale: el panel de Plasma se guarda una franja y la ventana quedaría
-       42 px mas baja, así que la ponemos en el origen de la salida con el tamano del modo. */
+    /* maximised is no good: Plasma's panel keeps a strip and the window would end up 42 px lower, so we put it at the
+       output's origin with the mode's size. */
     int mx = 0, my = 0, mw = 0, mh = 0;
     glfwGetMonitorWorkarea(mon, &mx, &my, &mw, &mh);
     if (opts.posX || opts.posY) { mx = opts.posX; my = opts.posY; }
@@ -2610,8 +2601,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   glfwGetFramebufferSize(win, &fbW, &fbH);
   float sx = 1.0f, sy = 1.0f;
   glfwGetWindowContentScale(win, &sx, &sy);
-  /* lo que importa es que el LIENZO mida lo que el modo del panel; la escala del escritorio da igual
-     (v0.76): con 1,5 la ventana son 2560x1440 logicos y el lienzo los 3840x2160 puntos del panel */
+  /* what matters is that the CANVAS measures what the panel's mode does; the desktop's scale does not matter (v0.76): at
+     1.5 the window is 2560x1440 logical and the canvas the panel's 3840x2160 points */
   if (fbW != W || fbH != H)
     std::fprintf(stderr,
                  "[aviso] el lienzo de la ventana es %dx%d (escala de contenido %.2f) y el modo %dx%d: la trama "
@@ -2619,12 +2610,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                  fbW, fbH, sx, W, H);
 
   if (opts.windowed && !(opts.w > 0) && fbW > W && sx > 1.01f) {
-    /* En el escritorio el panel esta a escala de contenido 1,5 mientras no lo tomemos, y la ventana
-       del tamano del modo sale 1,5 veces MAS GRANDE que la pantalla: solo se ve una esquina y de la
-       escalera de disparidad del patron desaparecen los cuadros de la derecha (eso es lo que se veia
-       como «se ven solo los ultimos cuadros»). Pedimos el tamano del modo en puntos LOGICOS, que al
-       multiplicarse por la escala vuelven a dar pixel a pixel. Solo en la ventana de taller: en la
-       sesion de verdad el panel queda a escala 1 y aqui no se entra. */
+    /* On the desktop the panel is at content scale 1.5 while we do not take it, and the window of the mode's size comes out
+       1.5 times LARGER than the screen: only one corner is seen and from the pattern's disparity ladder the squares on the
+       right disappear (that is what was seen as «se ven solo los ultimos cuadros»). We ask for the mode's size in LOGICAL
+       points, which multiplied by the scale give pixel by pixel again. Only in the workshop window: in the real session the
+       panel stays at scale 1 and this is not entered. */
     const int lw = (int)std::lround((float)W / sx), lh = (int)std::lround((float)H / sy);
     glfwSetWindowSize(win, lw, lh);
     glfwPollEvents();
@@ -2636,12 +2626,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   VkUi ui;
   ui.fbW = fbW;
   ui.fbH = fbH;
-  /* La interfaz del visor se mide en pixeles FISICOS del panel, no en los puntos logicos del
-     escritorio. Al poner el modo 3D el panel se queda con escala 1 (la escala del 150% del
-     escritorio se va con el modo 2), y si la escala de la interfaz sale del tamano logico en el
-     3D sale a 1,0: la pastilla se ve a media altura de lo comodo. Midiendola en pixeles fisicos
-     la pastilla mide siempre lo mismo, con el panel en modo 2 o en modo 3. La tarjeta del hub si
-     se mide en puntos logicos, porque esa vive en el escritorio y no encima del panel en 3D. */
+  /* The viewer's interface is measured in the panel's PHYSICAL pixels, not in the desktop's logical points. On setting the
+     3D mode the panel stays at scale 1 (the desktop's 150% scale goes away with mode 2), and if the interface's scale comes
+     from the logical size, in 3D it comes out at 1.0: the pill is seen at half the comfortable height. Measuring it in
+     physical pixels the pill always measures the same, with the panel in mode 2 or in mode 3. The hub's card is measured in
+     logical points, because that one lives on the desktop and not on top of the panel in 3D. */
   {
     int lw = 0, lh = 0;
     glfwGetWindowSize(win, &lw, &lh);
@@ -2658,18 +2647,18 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   ui.tune.align = (float)opts.align;
   ui.tune.pitch = (float)opts.pitch;
   ui.tune.filterSlope = (float)opts.filtro;
-  ui.tune.planos = (float)opts.planos;   /* dos planos: 0 = el relieve continuo de siempre */
-  ui.tune.muestras = opts.muestras;      /* muestras intermedias entre las dos laminas */
+  ui.tune.planos = (float)opts.planos;   /* two planes: 0 = the usual continuous relief */
+  ui.tune.muestras = opts.muestras;      /* samples between the two sheets */
   if (opts.apoyo >= 0.0) {
-    /* el apoyo escrito en la linea de mando (--apoyo 0..1) se pone en la palanca del panel: ahi el
-       propio bucle lo ve cambiado, avisa una vez y lo usa como plano de referencia */
+    /* the support written in the command line (--apoyo 0..1) is set on the panel's lever: there the loop itself sees it
+       changed, announces it once and uses it as the reference plane */
     ui.hud.state().depth = (int)std::lround(opts.apoyo * 100.0);
     std::printf("[taller] plano de apoyo forzado a %.2f (la palanca 3D Depth queda en %d)\n", opts.apoyo,
                 (int)std::lround(opts.apoyo * 100.0));
   }
   if (opts.relieve >= 0) {
-    /* "3D Salida" escrito en la linea de mando: sin relieve el mapa de profundidad no mueve nada, y
-       para medir con el mapa fijo del taller hace falta poder ponerlo a mano (lo mismo que 5/6) */
+    /* "3D Salida" written in the command line: without relief the depth map moves nothing, and to measure with the
+       workshop's fixed map it has to be possible to set it by hand (the same as 5/6) */
     ui.hud.state().popout = opts.relieve;
     std::printf("[taller] relieve forzado a %d (3D Salida; 50 es lo que trae el programa de Samsung)\n",
                 opts.relieve);
@@ -2677,9 +2666,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   if (!opts.mapaFijo.empty() && opts.apoyo < 0.0)
     std::printf("[taller] con --mapa-fijo deberias escribir --apoyo 0..1: sin red nadie sabe donde va "
                 "el plano de apoyo y se pone a la mitad del rango (0,50)\n");
-  /* La compensacion pareja de la diafonia (`crosstalk_base` en serve.conf, v0.83). De fabrica es
-     0,0128535: se resta el 1,3 % de la imagen del otro ojo. Si la lente deja pasar mas que eso, lo que
-     sobra se ve como un fantasma separado lo que el video separe ahi sus dos imagenes. */
+  /* The even compensation of the crosstalk (`crosstalk_base` in serve.conf, v0.83). By default it is 0.0128535: 1.3 % of
+     the other eye's image is subtracted. If the lens lets through more than that, the excess is seen as a ghost, set apart
+     by whatever the video separates its two images there. */
   if (const char *e = entornoOdyssey("ODYSSEYVK_CROSSTALK_BASE")) {
     std::string num = e;
     for (char &c : num)
@@ -2691,12 +2680,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     }
   }
   ui.hud.state().weaveOn = ui.tune.weave;
-  /* La tarjeta de "que formato tiene el video" solo sirve si nadie lo eligio antes: si el hub
-     o la linea de ordenes ya lo dijeron (--sbs, --tb, --2d), no la volvemos a pintar encima
-     del video. */
+  /* The "which format does the video have" card is only of use if nobody chose it before: if the hub or the command line
+     already said it (--sbs, --tb, --2d), we do not paint it again on top of the video. */
   ui.hud.state().ask = (kind == SourceKind::Capture) && !opts.noHud && !opts.fmtGiven;
   ui.hud.state().overlayOn = !opts.noHud;
-  /* la casilla de «no volver a preguntar» sale solo si el servicio dijo de que aplicacion es el video */
+  /* the «do not ask again» checkbox only comes out if the service said which application the video is of */
   ui.hud.state().recordarVisible = !opts.recordarApp.empty() && !opts.recordarModo.empty();
   ui.modoElegido = !opts.recordarModo.empty() ? opts.recordarModo
                    : (opts.suave ? "suave" : (opts.conver ? "conv" : (opts.topBottom ? "tb" : "sbs")));
@@ -2704,18 +2692,19 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   ui.suavizado = opts.suavizado;
   ui.suavizadoAuto = opts.suavizadoAuto;
   ui.hud.state().engranaje = !opts.noHud;
-  /* (v1.18) sin 3D (`--2d` sin lente ni scaler, sobre una ventana capturada): la pastilla de los efectos y la generacion */
+  /* (v1.18) without 3D (`--2d` without a lens or scaler, over a captured window): the pill of the effects and the
+     generation */
   ui.hud.state().pastilla2D = kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler;
   ui.hud.state().suavizado = opts.suavizado;
   ui.hud.state().ratonLibre = !opts.noPassthrough;
-  /* tamano de la pastilla pedido a mano (--ui-escala); en marcha se ajusta con Ctrl+Shift+7 / 8 */
+  /* size of the pill asked for by hand (--ui-escala); live it is adjusted with Ctrl+Shift+7 / 8 */
   if (opts.uiScale > 0.25f) {
     ui.hud.setScale(opts.uiScale);
     std::printf("[pastilla] tamano fijo x%.2f (Ctrl+Shift+7 mas pequena, Ctrl+Shift+8 mas grande)\n",
                 opts.uiScale);
   }
-  /* el modo de legado puede venir del arranque (`--legado`, lo pasa el hub con `legado = si` en
-     serve.conf) o mandarse en marcha con `ctl legado`. En ambos casos la pastilla se encoge. */
+  /* the legacy mode may come from the start (`--legado`, the hub passes it with `legado = si` in serve.conf) or be sent
+     live with `ctl legado`. In both cases the pill shrinks. */
   ui.hud.state().legado = opts.legado;
   if (opts.legado) {
     std::printf("[legado] modo de legado desde el arranque: la trama lleva los numeros de fabrica, no"
@@ -2729,11 +2718,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   glfwSetMouseButtonCallback(win, onButtonVK);
   glfwSetWindowFocusCallback(win, onFocusVK);
   abrirRegionEntrada(win, &ui.region);
-  /* cursor visible, como en el hub oficial */
+  /* visible cursor, as in the official hub */
   GLFWcursor *arrow = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
   if (arrow) glfwSetCursor(win, arrow);
 
-  /* ---- Vulkan: instancia con las extensiones que pide GLFW, superficie, dispositivo, intercambio ---- */
+  /* ---- Vulkan: instance with the extensions GLFW asks for, surface, device, swapchain ---- */
   std::string err;
   uint32_t nec = 0;
   const char **glfwExts = glfwGetRequiredInstanceExtensions(&nec);
@@ -2757,13 +2746,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     glfwTerminate();
     return 1;
   }
-  /* (v1.18) en la tarjeta que da la salida del monitor 3D (ver VkDev::createDevice) */
+  /* (v1.18) on the card that gives the 3D monitor's output (see VkDev::createDevice) */
   std::string pciMonitor = pciDeConector(opts.output.empty() ? rig.output : opts.output);
-  /* (v1.18) Sin 3D (la pastilla de una pantalla normal: `--2d` sin lente ni scaler) manda la tarjeta del compositor y no
-     la de la pantalla: lo que se captura son cuadros del compositor, y solo se importan en su tarjeta. MEDIDO el 28-nov
-     en el equipo de Rodolfo (DP-7 en la RTX 5080, el compositor en la RTX 4090): el visor plano en la 5080 abria y
-     pintaba la pastilla, y cada cuadro capturado fallaba con «vkAllocateMemory (DMA-BUF sin modificador): sin memoria de
-     dispositivo» («fuente 0.0/s»). En el 3D no se toca: alli cada cuadro tejido tiene que salir de la tarjeta del monitor */
+  /* (v1.18) Without 3D (the pill of an ordinary screen: `--2d` without a lens or scaler) the compositor's card rules and
+     not the screen's: what is captured are the compositor's frames, and they are only imported on its card. MEASURED on 28
+     Nov on Rodolfo's machine (DP-7 on the RTX 5080, the compositor on the RTX 4090): the flat viewer on the 5080 opened and
+     painted the pill, and each captured frame failed with «vkAllocateMemory (DMA-BUF sin modificador): sin memoria de
+     dispositivo» («fuente 0.0/s»). In 3D it is not touched: there each woven frame has to come out of the monitor's card */
   if (kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler)
     if (const std::string principal = pciPrincipal(); !principal.empty() && principal != pciMonitor) {
       std::printf("[vulkan] sin 3D: el visor va en la tarjeta del compositor (%s) y no en la de la pantalla (%s): ahi se importan los cuadros capturados\n",
@@ -2782,10 +2771,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               dev.hasDmaBufImport() ? "dma-buf disponible" : "sin dma-buf", dev.prioridad().c_str(),
               dev.prioridadNota().empty() ? "" : " · ", dev.prioridadNota().c_str());
 #ifdef HAVE_CAPTURE
-  /* (v1.18) Ya se sabe la tarjeta: en la sesion de ShaderHub la captura se vuelve a pedir ofreciendole al compositor los
-     ordenes de memoria que esa tarjeta importa en Vulkan (ver WindowCapture::modificadores). La primera peticion salio
-     antes, sin tarjeta, para ganar tiempo; el compositor habia elegido el suyo, que la NVIDIA no importa bien fuera de
-     3840x2160. ODYSSEYVK_CAPTURA_MODIFICADORES=1 lo hace tambien en el 3D (para probarlo), =0 no lo hace nunca */
+  /* (v1.18) The card is already known: in ShaderHub's session the capture is asked for again offering the compositor the
+     memory orders that card imports in Vulkan (see WindowCapture::modificadores). The first request went out before,
+     without a card, to gain time; the compositor had chosen its own, which NVIDIA does not import well outside 3840x2160.
+     ODYSSEYVK_CAPTURA_MODIFICADORES=1 does it in 3D too (to try it), =0 never does it */
   {
     const char *e = entornoOdyssey("ODYSSEYVK_CAPTURA_MODIFICADORES");
     const bool sin3d = kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler;
@@ -2796,7 +2785,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         cap.stop();
         cap.modificadores(mods);
         capPedida = cap.start(opts.captureUuid, &capErr);
-        bomba.parar = false;   /* la bomba del arranque sigue hasta que el bucle la releva */
+        bomba.parar = false;   /* the start's pump goes on until the loop relieves it */
         if (capPedida) bomba.arranca(cap);
         std::string lista;
         char b[32];
@@ -2810,13 +2799,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
 #endif
 
   VkWeave wv;
-  /* (v1.18) la generacion de cuadros de los videos (fgvideo.h): `fg_video` de serve.conf (0 = no, 2 a 4 = el
-     multiplicador), mirado cada 2 s; solo con una captura que no es un juego. Si falla, se apaga para la sesion */
+  /* (v1.18) the videos' frame generation (fgvideo.h): `fg_video` of serve.conf (0 = no, 2 to 4 = the multiplier), looked at
+     every 2 s; only with a capture that is not a game. If it fails, it is turned off for the session */
   FgVideo fgVideo;
   int fgVideoMult = 0;
   bool fgVideoRoto = false;
   double fgVideoMirado = -10.0;
-  /* un cuadro real nuevo (el que acaba de entrar en la trama), a MAKO FG */
+  /* a new real frame (the one that just entered the lattice), to MAKO FG */
   auto fgVideoReal = [&](VkFormat formato) {
     if (fgVideoMult < 2 || fgVideoRoto || !seguroNoJuego(ui)) return;
     std::string efg;
@@ -2844,41 +2833,40 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   wv.setPanelPixels(fbW, fbH);
   wv.setField(LensField{}, EyePose{opts.eyeX, opts.eyeY, opts.eyeZ});
 
-  /* conversor de video normal a 3D: la red de profundidad corre en este mismo hilo, pero sólo
-     cada varios cuadros. Medido: unos 7 milisegundos con la tarjeta NVIDIA, y el presupuesto por
-     cuadro en el modo 3D es de 8, así que hacerla en cada cuadro hundiría la tasa de imagen. */
-  /* (v1.16) lo que se cuenta y se ve tambien sin ONNX Runtime (el registro [fps], los tirones, el cuadrito de FPS, la
-     Profundidad y el plano de apoyo): antes vivia dentro del bloque de la red y sin ella no compilaba */
+  /* converter of normal video to 3D: the depth network runs in this same thread, but only every several frames. Measured:
+     some 7 milliseconds with the NVIDIA card, and the budget per frame in 3D mode is 8, so doing it every frame would sink
+     the image rate. */
+  /* (v1.16) what is counted and seen without ONNX Runtime too (the [fps] log line, the stutters, the FPS box, Depth and the
+     support plane): before, it lived inside the network's block and without it it did not compile */
   long long convHechas = 0;
   [[maybe_unused]] long long convFallos = 0;
   [[maybe_unused]] double convMs = 0.0, ultimaEstim = 0.0;
-  /* medicion del bucle (ODYSSEYVK_MEDIR): tiempos de leer la copia pequena y de subir el mapa, y
-     cuadros que pierden un refresco */
+  /* measurement of the loop (ODYSSEYVK_MEDIR): times of reading the small copy and of uploading the map, and frames that
+     miss a refresh */
   double medLeeMs = 0.0, medSubeMs = 0.0, medUltimo = 0.0;
   long long medLeeN = 0, medSubeN = 0, medLentos = 0;
-  /* Los tirones (v1.11), cada 5 s en la linea [fps]: si el que se atasca es el
-     juego (huecos entre sus cuadros) o el visor (vueltas cuyo trabajo no cabe en un refresco,
-     presentaciones que esperan a la tarjeta, leer la copia chica o subir el mapa). */
+  /* The stutters (v1.11), every 5 s in the [fps] line: whether the one that gets stuck is the game (gaps between its
+     frames) or the viewer (turns whose work does not fit in a refresh, presentations that wait for the card, reading the
+     small copy or uploading the map). */
   double medLeeMax = 0.0, medSubeMax = 0.0;
   double tirFuenteUlt = 0.0, tirFuenteMax = 0.0, tirTrabajoMax = 0.0, tirPresentaMax = 0.0, tirPresentaUlt = 0.0,
          tirPresentaHueco = 0.0, tirTrabajo0 = 0.0, tirRedMs = 0.0;
   long long tirFuenteN = 0, tirFuenteHuecos = 0, tirTrabajoLargos = 0, tirPresentaLargas = 0, tirRedN = 0;
-  /* (v1.13) para el cuadrito de FPS con el modelo de serie (sin DLSS): los cuadros nuevos del juego que llegan,
-     contados sin parar (los de arriba se ponen a 0 en cada renglon del registro) */
-  [[maybe_unused]] long long cuentaFuente = 0;   /* sin la red no se lee */
-  bool apoyoAuto = true;      /* el plano de apoyo lo sigue la red; Ctrl+Shift+3/4 lo vuelve manual */
-  [[maybe_unused]] int profundidadVista = ui.hud.state().depth;   /* sin la red no se lee */
-  /* (v1.18) ShaderHub (shaderhub.h): la red de profundidad no se carga al arrancar, sino la primera vez que un efecto
-     puesto la lee (convPendiente); y con su modo rendimiento (shRend), ni se carga ni corre y esos efectos quedan fuera */
+  /* (v1.13) for the FPS box with the standard model (without DLSS): the game's new frames that arrive, counted without
+     stopping (those above are set to 0 on each line of the log) */
+  [[maybe_unused]] long long cuentaFuente = 0;   /* without the network it is not read */
+  bool apoyoAuto = true;      /* the network follows the support plane; Ctrl+Shift+3/4 makes it manual */
+  [[maybe_unused]] int profundidadVista = ui.hud.state().depth;   /* without the network it is not read */
+  /* (v1.18) ShaderHub (shaderhub.h): the depth network is not loaded on starting, but the first time a set effect reads it
+     (convPendiente); and with its performance mode (shRend), it is neither loaded nor run and those effects are left out */
   const bool esShaderHub = kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler;
   bool shRend = esShaderHub && shaderhub::rendimiento();
   ui.hud.state().p2dRendimiento = shRend;
   [[maybe_unused]] bool convPendiente = false;
 #ifdef HAVE_ORT
   DepthNet red;
-  /* el modo rendimiento (rama experimental): cuanto se exageran, sin red, la ganancia del relieve, los
-     topes por ojo y el paralaje de la cabeza. De fabrica el preajuste «medio» (rendimiento.h); los
-     preajustes de la pastilla los cambian en marcha. */
+  /* the performance mode (experimental branch): how far the relief's gain, the per-eye caps and the head's parallax are
+     exaggerated without a network. By default the «medium» preset (rendimiento.h); the pill's presets change them live. */
   auto numEntorno = [](const char *nombre, float defecto, float lo, float hi) {
     const char *e = entornoOdyssey(nombre);
     std::string t = e ? e : "";
@@ -3025,10 +3013,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          const int nFoto = t.red->size();
          const bool foto = ok && m.size() == (size_t)nFoto * nFoto && t.copia.size() >= m.size() * 4 && g_fotoMapa.exchange(false);
          if (foto) guardaFoto("crudo.pgm", m.data(), nFoto, 1), guardaFoto("guia.ppm", t.copia.data(), nFoto, 4);
-         /* (v1.33) Con la profundidad del propio juego, sin el detector de rotulos: esa profundidad es exacta y el HUD lleva su
-            mascara. MEDIDO con el mapa guardado de Stray: tomo por texto un recuadro de 274 x 119 (de 2000) en la esquina de
-            la barandilla y lo movio hasta 59 niveles de 255; en su registro entra y sale, del 0 al 4,5 % del cuadro.
-            ODYSSEYVK_ROTULOS_JUEGO=1 lo deja como antes */
+         /* (v1.33) Con la profundidad del propio juego, sin el detector de rotulos: esa profundidad es exacta y el HUD
+            lleva su mascara. MEDIDO con el mapa guardado de Stray: tomo por texto un recuadro de 274 x 119 (de 2000) en la
+            esquina de la barandilla y lo movio hasta 59 niveles de 255; en su registro entra y sale, del 0 al 4,5 % del
+            cuadro. ODYSSEYVK_ROTULOS_JUEGO=1 lo deja como antes */
          static const bool kRotulosJuego = [] {
            const char *e = entornoOdyssey("ODYSSEYVK_ROTULOS_JUEGO");
            return e && e[0] == '1';
@@ -3894,9 +3882,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           std::string firma, dicho;
           if (puesto && fw >= 640 && fh >= 360) {
             if (fw != R.w || fh != R.h) R.w = fw, R.h = fh, R.historia.nueva(), R.tMedida = -10.0;
-            /* cada segundo mientras no vale ninguno o la ultima medida no cuadra con lo que vale (el video cambio de resolucion); si no, cada tres.
-               (v1.24) En tres tiempos, sin parar el dibujo: se piden los recortes (la trama los copia con el cuadro
-               siguiente), se recogen cuando ya estan y las cuentas van en otro hilo; lo que voten se apunta al acabar */
+            /* cada segundo mientras no vale ninguno o la ultima medida no cuadra con lo que vale (el video cambio de
+               resolucion); si no, cada tres. (v1.24) En tres tiempos, sin parar el dibujo: se piden los recortes (la trama
+               los copia con el cuadro siguiente), se recogen cuando ya estan y las cuentas van en otro hilo; lo que voten
+               se apunta al acabar */
             if (R.contando && R.cuenta.valid() && R.cuenta.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
               const std::pair<reescala::Votos, std::string> r = R.cuenta.get();
               R.contando = false;
@@ -3933,7 +3922,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             }
             const double medido = R.aj.origen > 0 ? reescala::pasoDeAlto(fw, fh, R.aj.origen) : R.historia.paso();
             double paso = medido >= reescala::kPasoMinimo ? medido : 0.0;
-            /* la resolucion final: la de la pantalla o, si se eligio una menor, esa. Un video que ya llega a ella no se sube */
+            /* la resolucion final: la de la pantalla o, si se eligio una menor, esa. Un video que ya llega a ella no se
+               sube */
             const int final = R.aj.final > 0 ? std::min(R.aj.final, fh) : fh;
             const int altoVideo = paso > 0.0 ? reescala::altoDePaso(fw, fh, paso) : 0;
             if (paso > 0.0 && altoVideo >= final) paso = 0.0;
@@ -5379,8 +5369,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (now - fgVideoMirado >= 2.0) {
         fgVideoMirado = now;
         const auto sc = ajuste::leerServeConf();
-        /* `fg_video_activo = si` (el interruptor «Activar en vídeos» de la pestana FG) y `fg_video` = el multiplicador, 2 a 4
-           (2 si no esta); sin el interruptor, un `fg_video` de 2 a 4 tambien la enciende (lo de antes) */
+        /* `fg_video_activo = si` (el interruptor «Activar en vídeos» de la pestana FG) y `fg_video` = el multiplicador, 2 a
+           4 (2 si no esta); sin el interruptor, un `fg_video` de 2 a 4 tambien la enciende (lo de antes) */
         const auto it = sc.find("fg_video");
         const auto ia = sc.find("fg_video_activo");
         if (!std::getenv("ODYSSEYVK_FPS_VIDEO")) {   /* (v1.18) el monitor basico de los videos, con su propio interruptor */
@@ -6244,19 +6234,17 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         }
       }
       const float exRel = red.sinRed() ? exGanancia : 1.0f;
-      /* El alcance del relieve con la red, en Auto y en Manual (v1.12), con la distancia de los ojos (la
-         del rastreo; sin camara, la pose nominal de 65,1 cm) y el paso de este panel (598 mm / 3840 px):
-         el tope de fuera queda en 0,3 grados de paralaje entre los ojos, alcance = d * tan(0,3 grados) /
-         (2 * 12,67 px * 0,156 mm), y nunca por debajo de los topes de fabrica (x1). Hasta 75 cm sale x1; a
-         80 cm, x1,06; a 100 cm, x1,33. Antes fue 0,4 grados (x1,15 a 65 cm) y medio grado (x1,44): con eso
-         Rodolfo aun veia rayas junto a los cantos y los trastes de una guitarra dobles («le bajas mas al
-         rango de alcance?», 26-nov). Y primero el grado entero (la «regla del grado», la zona comoda de la vista: x2,88 a 65 cm)
-         y era demasiado («alcance de relieve is the issue, you might be too aggressive with it», Rodolfo,
-         26-nov): todo error del mapa salia 2,88 veces mas grande y el fantasma de la lente 2,88 veces mas
-         lejos, y se veian cantos torcidos, subtitulos doblados y rectas que bailaban. El grado es lo que
-         la vista aguanta, no lo que esta lente y una red de una sola imagen dan limpio. Manual tenia el
-         suyo en la pestana Experimental (`exp_topes_red`), que se fue en la 1.12; ODYSSEYVK_TOPES_RED lo
-         fija a mano para el taller. */
+      /* El alcance del relieve con la red, en Auto y en Manual (v1.12), con la distancia de los ojos (la del rastreo; sin
+         camara, la pose nominal de 65,1 cm) y el paso de este panel (598 mm / 3840 px): el tope de fuera queda en 0,3
+         grados de paralaje entre los ojos, alcance = d * tan(0,3 grados) / (2 * 12,67 px * 0,156 mm), y nunca por debajo de
+         los topes de fabrica (x1). Hasta 75 cm sale x1; a 80 cm, x1,06; a 100 cm, x1,33. Antes fue 0,4 grados (x1,15 a 65
+         cm) y medio grado (x1,44): con eso Rodolfo aun veia rayas junto a los cantos y los trastes de una guitarra dobles
+         («le bajas mas al rango de alcance?», 26-nov). Y primero el grado entero (la «regla del grado», la zona comoda de
+         la vista: x2,88 a 65 cm) y era demasiado («alcance de relieve is the issue, you might be too aggressive with it»,
+         Rodolfo, 26-nov): todo error del mapa salia 2,88 veces mas grande y el fantasma de la lente 2,88 veces mas lejos, y
+         se veian cantos torcidos, subtitulos doblados y rectas que bailaban. El grado es lo que la vista aguanta, no lo que
+         esta lente y una red de una sola imagen dan limpio. Manual tenia el suyo en la pestana Experimental
+         (`exp_topes_red`), que se fue en la 1.12; ODYSSEYVK_TOPES_RED lo fija a mano para el taller. */
       static float tAlcance = -1.0f;
       static double tAlcanceT = -1.0;
       if (!red.sinRed()) {
@@ -6456,8 +6444,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           fg.mako = mako::instalado();
           static const bool lsfg = !mako::dllLossless().empty();
           fg.lsfg = lsfg;
-          /* (v1.18) MAKO FG ya no es fijo en una sesion: se instala desde el menu. Si esta (cada 2 s), si el juego lo recibio
-             (su MAKO_FG_HOST) y como va su instalacion: la de este boton o una de otro sitio (Integraciones, `odysseyvk mako`) */
+          /* (v1.18) MAKO FG ya no es fijo en una sesion: se instala desde el menu. Si esta (cada 2 s), si el juego lo
+             recibio (su MAKO_FG_HOST) y como va su instalacion: la de este boton o una de otro sitio (Integraciones,
+             `odysseyvk mako`) */
           static double tGenerador = -10.0;
           static std::string hostVisto = "-";
           const mako::Instalacion in = mako::leerInstalacion();
@@ -6739,8 +6728,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       static long vueltaVista = -1;
       static std::string elegidoVisto;
       Hud::State &hs = ui.hud.state();
-      /* (v1.18) solo sobre un juego (Rodolfo: «no quiero contador de fps en videos tampoco, que se vaya ahi»): sobre un video
-         el cuadrito ya no tenia FPS y salia solo con lo vigilado */
+      /* (v1.18) solo sobre un juego (Rodolfo: «no quiero contador de fps en videos tampoco, que se vaya ahi»): sobre un
+         video el cuadrito ya no tenia FPS y salia solo con lo vigilado */
       const bool vigilar = g_fpsCuadro && !g_monitor.empty() && sobreJuego(ui);
       hs.fg.tiempoCuadro = g_monitor.count(monitor::kMs) > 0;   /* (v1.18) */
       muestreo.pedir(vigilar);
@@ -7001,7 +6990,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          ese momento (la imagen no salta) y se guarda ese numero. */
       const bool conConv = modo == 1 || modo == 3;
       hs.focoVisible = !suf.empty() && conConv && convActivo && !red.sinRed();
-      /* (v1.12) el menu del boton Auto/Manual vale tambien sin conversor (solo Manual): se cierra en Rendimiento, que tiene el suyo */
+      /* (v1.12) el menu del boton Auto/Manual vale tambien sin conversor (solo Manual): se cierra en Rendimiento, que tiene
+         el suyo */
       if (convActivo && red.sinRed()) hs.menuNormal = false;
       if (ui.focoPedido) {
         const bool quiereAuto = ui.focoPedido == 1;
@@ -7066,8 +7056,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     ui.hud.begin(fbW, fbH);   /* escala por pixeles fisicos: ver el comentario del lienzo arriba */
     /* la pastilla cambio de sitio o se oculto: la caja que deja pasar el raton se actualiza aqui */
     /* quitandole el cursor a un juego, el visor se queda con todo el raton */
-    /* (v1.23) con la pastilla a la vista, el visor oye los clics de toda la ventana: uno fuera de ella la oculta (clicFuera).
-       Oculta, el raton vuelve a atravesarlo como siempre. No con la tarjeta de la pregunta ni con un menu del cuadrito abierto */
+    /* (v1.23) con la pastilla a la vista, el visor oye los clics de toda la ventana: uno fuera de ella la oculta
+       (clicFuera). Oculta, el raton vuelve a atravesarlo como siempre. No con la tarjeta de la pregunta ni con un menu del
+       cuadrito abierto */
     ui.oyeClicFuera = !opts.noPassthrough && !ui.robando && ui.hud.overlayVisible() && !ui.hud.state().ask && !ui.hud.state().menuFg;
     aplicarRegionEntrada(win, &ui.region, &ui, !opts.noPassthrough && !ui.robando && !ui.oyeClicFuera);
     /* (v1.17) con la pastilla oculta tambien, si esta el cuadrito de los FPS (se queda en la esquina) */
@@ -7285,11 +7276,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
        visor a los 24 frames, igual que la pelicula».
        El boton sale solo en la pastilla cuando el video lleva el ritmo de una pelicula (cadencia.h) y no es un juego.
        Puesto, la generacion de cuadros de los videos se apaga (arriba, donde se mira su ajuste: con ella un video de 24
-       sale a 48, 72 o 96, que es justo lo contrario) y el visor deja de dibujar a cada refresco del monitor y dibuja cuando hay algo nuevo que ensenar: un
-       cuadro del video (24 por segundo), la pastilla a la vista o moviendose, o la
-       cabeza en otro sitio (la trama va con los ojos: si se mueven mas de medio milimetro se vuelve a tejer, que si no
-       el 3D se cruzaria al moverse). Y diez veces por segundo pase lo que pase. Con el simulador del haz (ShaderBeam),
-       que necesita todos los refrescos, no se toca nada */
+       sale a 48, 72 o 96, que es justo lo contrario) y el visor deja de dibujar a cada refresco del monitor y dibuja cuando
+       hay algo nuevo que ensenar: un cuadro del video (24 por segundo), la pastilla a la vista o moviendose, o la cabeza en
+       otro sitio (la trama va con los ojos: si se mueven mas de medio milimetro se vuelve a tejer, que si no el 3D se
+       cruzaria al moverse). Y diez veces por segundo pase lo que pase. Con el simulador del haz (ShaderBeam), que necesita
+       todos los refrescos, no se toca nada */
     bool dibujar = true;
     {
       Hud::State &sp = ui.hud.state();
@@ -7500,7 +7491,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           glPngSave(opts.dumpPath + "-origen.png", fbW, fbH, testPx.data());
         if (wv.hazPuesto()) {   /* (v1.18) ShaderBeam: la medida de sus refrescos */
           static const char *forzadoHaz = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
-          /* (v1.18) sobre un video, los ajustes de los videos: la medida se hacia con los del juego (ninguno: el haz apagado) */
+          /* (v1.18) sobre un video, los ajustes de los videos: la medida se hacia con los del juego (ninguno: el haz
+             apagado) */
           const std::string appHaz = forzadoHaz ? (std::string(forzadoHaz) == "todos" ? std::string() : std::string(forzadoHaz))
                                                 : (ui.esJuego == 0 ? std::string(efectos::kVideos) : ui.appJuego);
           medirHaz(wv, opts.dumpPath, fbW, fbH, efectos::cargar(appHaz).haz);
