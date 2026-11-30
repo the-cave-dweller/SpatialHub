@@ -29,6 +29,8 @@ Lo que tienes:
 ## Lo nuevo de la 1.38
 
 - **Reescalado**, en Integraciones, va arriba de Parámetros y se despliega; plegado dice lo que hay puesto.
+- **El menú del FPS monitor** se aplica al momento al contador y enseña una vista previa al lado.
+- **Ctrl+Shift+Espacio** lleva el ratón a la pastilla; los atajos de la profundidad van en su propio desplegable.
 
 ### Lo nuevo de la 1.37
 

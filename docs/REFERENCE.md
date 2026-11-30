@@ -28,6 +28,8 @@ What you get:
 ## New in 1.38
 
 - **Upscaling**, in Integrations, sits above Parameters as a drop-down; collapsed, it shows what is set.
+- **The FPS monitor's menu** applies to the live box at once and shows a preview next to it.
+- **Ctrl+Shift+Space** takes the mouse to the pill; the depth shortcuts are in a drop-down of their own.
 
 ### New in 1.37
 
