@@ -55,8 +55,8 @@ GLFWmonitor *pickMonitor(const std::string &output);
 /* Frequency of the mode nearest to wantHz. */
 int refreshOf(GLFWmonitor *mon, double wantHz);
 
-/* Weave tuning keys (both viewers respond the same). Returns the action's label in *tag if the key was consumed. `mods`
-   are GLFW's modifiers: with Shift the ramps go at a fine step (v0.59); the GL viewer does not pass them and stays coarse. */
+/* Weave tuning keys (both viewers respond the same). Returns the action's label in *tag if the key was consumed. `mods` are
+   GLFW's modifiers: with Shift the ramps go at a fine step (v0.59); the GL viewer does not pass them and stays coarse. */
 bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods = 0);
 
 /* Side-by-side test pattern in RGBA by CPU (top row first). Each eye sees the same drawing shifted by `parallax` pixels:

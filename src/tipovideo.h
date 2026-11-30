@@ -1,39 +1,40 @@
-/* tipovideo.h — the kind of video (normal, split side by side or top and bottom), looking at the image.
-   Used by the viewer with `--detectar` (vkview.cpp); apart here, without Vulkan, to test it on its own: tools/prueba_tipo.cpp
+/* tipovideo.h — the kind of video (normal, split side by side or top and bottom), looking at the image. Used by the viewer
+   with `--detectar` (vkview.cpp); apart here, without Vulkan, to test it on its own: tools/prueba_tipo.cpp
 
-   In a split video the two halves are almost the same image, shifted a few points horizontally (the parallax); in a normal one
-   they look nothing alike. Two things are looked at, on the small frame already read for the network (reduced to half): the
-   likeness of the image and that of the detail (the image minus its blurred version), with the right half shifted up to 6
-   points. With the image alone, a landscape (sky above and ground below in both halves) looked split; with the detail alone, a
-   dark film got close to a 3D one of soft detail. MEASURED 26 Nov with three side by side 3D videos and three normal ones from
-   YouTube (windows of 3 s, 5 samples per second): the 3D ones give image 0.77-0.99 and detail 0.27-0.83; the normal ones,
-   image up to 0.86 with detail up to 0.03 (landscape) or detail up to 0.21 with image up to 0.50 (film). Rule: split if image
-   > 0.65 AND detail > 0.12 (18 of 18 windows in the 3D ones, 0 of 18 in the normal ones). Top and bottom, the same with the
-   upper and lower halves (no measured examples yet). A window is decided with 3 s that have image (not black); at 8 s at most.
+   In a split video the two halves are almost the same image, shifted a few points horizontally (the parallax); in a normal
+   one they look nothing alike. Two things are looked at, on the small frame already read for the network (reduced to half):
+   the likeness of the image and that of the detail (the image minus its blurred version), with the right half shifted up to
+   6 points. With the image alone, a landscape (sky above and ground below in both halves) looked split; with the detail
+   alone, a dark film got close to a 3D one of soft detail. MEASURED 26 Nov with three side by side 3D videos and three
+   normal ones from YouTube (windows of 3 s, 5 samples per second): the 3D ones give image 0.77-0.99 and detail 0.27-0.83;
+   the normal ones, image up to 0.86 with detail up to 0.03 (landscape) or detail up to 0.21 with image up to 0.50 (film).
+   Rule: split if image > 0.65 AND detail > 0.12 (18 of 18 windows in the 3D ones, 0 of 18 in the normal ones). Top and
+   bottom, the same with the upper and lower halves (no measured examples yet). A window is decided with 3 s that have image
+   (not black); at 8 s at most.
 
    (v1.18) It is no longer looked at only once. Rodolfo: «Analiza a fondo porque no se activa siempre en videos sbs 3d, en
-   ocasiones falla». Before, it was decided with the first window and not looked at again: if those 3 s fell on an ad, on the
-   video's opening (a 2D title across the whole width) or on a hard scene, the video stayed «normal» to the end. MEASURED on 29
-   Nov with four split YouTube videos and one normal (the same rule, windows of 3 s spread over the video, and thirteen of its
-   frames through this very detector inside the viewer):
+   ocasiones falla». Before, it was decided with the first window and not looked at again: if those 3 s fell on an ad, on
+   the video's opening (a 2D title across the whole width) or on a hard scene, the video stayed «normal» to the end.
+   MEASURED on 29 Nov with four split YouTube videos and one normal (the same rule, windows of 3 s spread over the video,
+   and thirteen of its frames through this very detector inside the viewer):
      - an ad before the video: image 0.06 · detail 0.02;
      - the 2D opening of a compilation (its first 4.5 s): image -0.17 · detail 0.07; from there, 0.98 · 0.76;
-     - split scenes the rule does not see (a lot of fine texture with a lot of depth, things that come out of the screen): 3 of
-       36 windows in one compilation and 8 of 61 in another, isolated, with image 0.35-0.82 and detail 0.06-0.26; in a trailer
-       and in an anime, none of 29 and of 47;
-     - the normal video (landscapes): none of 71 windows, with image up to 0.81 and detail up to 0.09: the thresholds cannot be
-       lowered, the hard scenes and the landscapes overlap.
-   Now: the first window decides as before (if it comes out split, it is switched at 3 s). If it comes out normal, looking goes
-   on, more slowly (two samples per second) and more carefully, because there are many windows along a film: it is switched with
-   a clear window (image > 0.80 AND detail > 0.25: far from everything normal measured) or with two windows in a row that pass
-   the rule. And looking stops as soon as somebody else changes the mode (the user, with the pill or a key): what the user
-   chooses is not argued with.
-   As the whole video is now looked at, what used to be a 3 s risk is one of hours: that is why black bars are removed from the
-   comparison (see medir()). On 73 loose frames of four split videos and 105 of seven normal ones (landscapes, animation,
-   interview, trailer with bars, 4:3 music video, split-screen game), the rule gives 61 of 73 and 1 of 105: the one left is a
-   top and bottom split-screen game (0.66 · 0.42), which frame by frame cannot be told from a split video. Comparing piece by
-   piece (each with its shift) was also tried: it recovered seven of the hard split ones, but that same split-screen game also
-   passed as side by side (its two players carry the same sign in the same place). It was not put in */
+     - split scenes the rule does not see (a lot of fine texture with a lot of depth, things that come out of the screen): 3
+       of 36 windows in one compilation and 8 of 61 in another, isolated, with image 0.35-0.82 and detail 0.06-0.26; in a
+       trailer and in an anime, none of 29 and of 47;
+     - the normal video (landscapes): none of 71 windows, with image up to 0.81 and detail up to 0.09: the thresholds cannot
+       be lowered, the hard scenes and the landscapes overlap.
+   Now: the first window decides as before (if it comes out split, it is switched at 3 s). If it comes out normal, looking
+   goes on, more slowly (two samples per second) and more carefully, because there are many windows along a film: it is
+   switched with a clear window (image > 0.80 AND detail > 0.25: far from everything normal measured) or with two windows in
+   a row that pass the rule. And looking stops as soon as somebody else changes the mode (the user, with the pill or a key):
+   what the user chooses is not argued with.
+   As the whole video is now looked at, what used to be a 3 s risk is one of hours: that is why black bars are removed from
+   the comparison (see medir()). On 73 loose frames of four split videos and 105 of seven normal ones (landscapes,
+   animation, interview, trailer with bars, 4:3 music video, split-screen game), the rule gives 61 of 73 and 1 of 105: the
+   one left is a top and bottom split-screen game (0.66 · 0.42), which frame by frame cannot be told from a split video.
+   Comparing piece by piece (each with its shift) was also tried: it recovered seven of the hard split ones, but that same
+   split-screen game also passed as side by side (its two players carry the same sign in the same place). It was not put in */
 #pragma once
 
 #include <algorithm>
@@ -116,12 +117,13 @@ struct DetectorTipo {
     };
     const int mitad = n / 2;
     if (std::min(desv(0, mitad), desv(mitad, mitad)) <= 0.03) return false;
-    /* (v1.18) the black bars, out of the comparison. A film with bars above and below has the same bar edge in both side by side
-       halves, and a 4:3 one with bars on the sides has it in both top and bottom halves: that edge matches by itself, with any
-       shift. MEASURED on 29 Nov with loose frames of normal videos: a 4:3 music video gave, top and bottom, image 0.66 · detail
-       0.66 (it passed the rule: it would have been set to «top and bottom»), and without its bars 0.37 · 0.04; a trailer with
-       bars, side by side 0.63 · 0.46. For side by side only the black rows above and below are removed (both halves share
-       them); for top and bottom, only the columns on the sides. Not the others: in a split one each half carries its own */
+    /* (v1.18) the black bars, out of the comparison. A film with bars above and below has the same bar edge in both side by
+       side halves, and a 4:3 one with bars on the sides has it in both top and bottom halves: that edge matches by itself,
+       with any shift. MEASURED on 29 Nov with loose frames of normal videos: a 4:3 music video gave, top and bottom, image
+       0.66 · detail 0.66 (it passed the rule: it would have been set to «top and bottom»), and without its bars 0.37 ·
+       0.04; a trailer with bars, side by side 0.63 · 0.46. For side by side only the black rows above and below are removed
+       (both halves share them); for top and bottom, only the columns on the sides. Not the others: in a split one each half
+       carries its own */
     auto negra = [&](int k, bool fila) {
       double s = 0;
       float mx = 0.0f;
@@ -150,15 +152,16 @@ struct DetectorTipo {
   static int regla(float iLR, float dLR, float iTB, float dTB) {
     return (iLR > 0.65f && dLR > 0.12f) ? 2 : ((iTB > 0.65f && dTB > 0.12f) ? 4 : 0);
   }
-  /* a clear window: far from everything normal measured (image up to 0.86 with detail up to 0.09; detail up to 0.35 with image
-     up to 0.50) */
+  /* a clear window: far from everything normal measured (image up to 0.86 with detail up to 0.09; detail up to 0.35 with
+     image up to 0.50) */
   static bool clara(int tipo, float iLR, float dLR, float iTB, float dTB) {
     return tipo == 2 ? (iLR > 0.80f && dLR > 0.25f) : (tipo == 4 && iTB > 0.80f && dTB > 0.25f);
   }
   /* (v1.18) somebody else changed the mode (the user): no more looking */
   void parar() { decidido = true; }
 
-  /* one sample; true if it has to switch to `tipo` (2 side by side, 4 top and bottom). After a true there is no more looking */
+  /* one sample; true if it has to switch to `tipo` (2 side by side, 4 top and bottom). After a true there is no more
+     looking */
   bool muestra(const uint8_t *rgba, int sz, double ahora, int &tipo) {
     if (!activo || decidido) return false;
     if (vigilando && ultima >= 0.0 && ahora - ultima < kCadaVigilando) return false;

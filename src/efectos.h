@@ -4,10 +4,10 @@
    use my folder for the shader and lut files ... the shaders must have a toggle pill, each of them a scrollbar and their
    respective setting sliders», «as you can take advantage of depth just as original reshade did».
 
-   vkDaedalus (a vkBasalt with a menu, zlib) runs them INSIDE the game, as a Vulkan layer. Not here: the viewer passes them over
-   each frame it captures from the game, before the 3D. That way they are valid for any game (no layer in the game) and always
-   have depth, the network's or DLSS's (the one the 3D already uses), where ReShade only has it if the game lets it have its
-   depth buffer. They also go over the frames MAKO generates, which reach the viewer through the capture.
+   vkDaedalus (a vkBasalt with a menu, zlib) runs them INSIDE the game, as a Vulkan layer. Not here: the viewer passes them
+   over each frame it captures from the game, before the 3D. That way they are valid for any game (no layer in the game) and
+   always have depth, the network's or DLSS's (the one the 3D already uses), where ReShade only has it if the game lets it
+   have its depth buffer. They also go over the frames MAKO generates, which reach the viewer through the capture.
 
    The compiler is ReShade's (ReShade FX → SPIR-V, by crosire, BSD-3), in vkDaedalus's version with its fixes
    (third_party/reshadefx). The .fx and their textures (the LUTs) are read from our own folder, ~/.config/odysseyvk/reshade
@@ -36,9 +36,9 @@ namespace efectos {
    ~/.config/vkdaedalus/reshade, ~/.config/vkBasalt-overlay/reshade or ~/.config/vkBasalt/reshade (the first one there is;
    without any, empty with Shaders/ and Textures/); empty if it could not be done */
 std::string carpeta();
-/* (v1.18) Deleting an effect from the folder without losing it: its file goes to `carpeta()/Papelera` (outside Shaders/, so it
-   stops appearing in the list; it is recovered from there by hand). The public sources count what is in the bin as «you already
-   have it» and do not download it again. Leaves in *destino where it ended up */
+/* (v1.18) Deleting an effect from the folder without losing it: its file goes to `carpeta()/Papelera` (outside Shaders/, so
+   it stops appearing in the list; it is recovered from there by hand). The public sources count what is in the bin as «you
+   already have it» and do not download it again. Leaves in *destino where it ended up */
 bool aLaPapelera(const std::string &ruta, std::string *destino, std::string *err);
 std::string carpetaPropia();   /* (v1.18) ~/.config/odysseyvk/reshade */
 /* its shader and texture folders (Shaders/ and Textures/ with all their subfolders) */
@@ -70,11 +70,12 @@ std::string rutaAjustes(const std::string &appid);
 /* the game's if it has its own; otherwise, everybody's; otherwise, the defaults */
 Ajustes cargar(const std::string &appid);
 /* (v1.18) videos carry their own, apart from the games: their «appid» is kVideos (effects/video.conf). Rodolfo: «los
-   efectos no sirven en videos», «que los efectos para videos sean recordados de forma independiente». Without their file they
-   do not take those of all the games: they start with the defaults, off */
+   efectos no sirven en videos», «que los efectos para videos sean recordados de forma independiente». Without their file
+   they do not take those of all the games: they start with the defaults, off */
 inline const char *const kVideos = "video";
-/* (v1.18) the video upscaling (reescala.h): an effect of our own, not in the folder. The viewer puts it first in the chain with
-   that name; its .fx (reescala_fx.h) is left in the runtime folder and this is its path (empty if it could not be written) */
+/* (v1.18) the video upscaling (reescala.h): an effect of our own, not in the folder. The viewer puts it first in the chain
+   with that name; its .fx (reescala_fx.h) is left in the runtime folder and this is its path (empty if it could not be
+   written) */
 inline const char *const kReescalado = "OdysseyVK_Reescalado";
 std::string rutaReescalado();
 bool guardar(const std::string &appid, const Ajustes &a, std::string *err = nullptr);
@@ -82,8 +83,8 @@ bool guardar(const std::string &appid, const Ajustes &a, std::string *err = null
 bool quitarPropios(const std::string &appid);
 /* (v1.18) PROFILES. Rodolfo: «crea un sistema de guardado de perfiles, con perfiles en juegos y perfiles en videos, que se
    puedan borrar y crear». A profile is a named copy of some settings (the list, each value, the general switch):
-   ~/.config/odysseyvk/effects/perfiles/juegos/NAME.conf or .../videos/NAME.conf, with the usual format. The games' are loaded
-   into those of all the games or into one's; the videos', into the videos' */
+   ~/.config/odysseyvk/effects/perfiles/juegos/NAME.conf or .../videos/NAME.conf, with the usual format. The games' are
+   loaded into those of all the games or into one's; the videos', into the videos' */
 std::string nombrePerfil(const std::string &escrito);   /* the clean name, or empty if it is not valid (without / \ : or dots; up to 40) */
 std::vector<std::string> perfiles(bool videos);         /* the ones there are, in order */
 bool guardarPerfil(bool videos, const std::string &nombre, const Ajustes &a, std::string *err = nullptr);
@@ -113,8 +114,8 @@ struct Descripcion {
   bool computo = false;          /* it has compute passes: they do not run here */
 };
 /* (v1.18) whether the .fx uses the depth: its text says so (GetLinearizedDepth, DepthBuffer, `: DEPTH`, qUINT's...).
-   ReShade.fxh declares the DEPTH texture for all, so the module is no use. Without compiling: fast for the 139 in the add list.
-   MEASURED in Rodolfo's folder: 39 of 139 */
+   ReShade.fxh declares the DEPTH texture for all, so the module is no use. Without compiling: fast for the 139 in the add
+   list. MEASURED in Rodolfo's folder: 39 of 139 */
 bool usaProfundidad(const std::string &ruta);
 /* (v1.18) ShaderHub's performance mode (shaderhub.h): turns off, in those settings already read, the effects that are on and
    read the depth. Returns how many and, in *cuales, their names. It saves nothing: it is what is given to the chain */
@@ -138,33 +139,35 @@ std::shared_ptr<Compilado> compilar(const std::string &ruta, int ancho, int alto
 /* a texture of an .fx (its `source` annotation): looked for in the texture folders */
 std::string rutaTextura(const std::string &nombre);
 
-/* ---- (v1.18) the effects preview: with its checkbox ticked in the Efectos tab, the panel (in a column on the left, without a
-   veil) notes it in $XDG_RUNTIME_DIR/odysseyvk-efectos-vista-pide: where the game goes (x, y, width and height) and the x of the
-   line, in fractions of the screen; every second and on changing. The viewer, underneath, paints the game there, without effects
-   to the left of the line and with them to the right (VkWeave::ponerVista); with the line at 0, as the panel asks for it, the
-   whole game with its effects (if the general switch is on). Without the file nothing is painted ---- */
+/* ---- (v1.18) the effects preview: with its checkbox ticked in the Efectos tab, the panel (in a column on the left,
+   without a veil) notes it in $XDG_RUNTIME_DIR/odysseyvk-efectos-vista-pide: where the game goes (x, y, width and height)
+   and the x of the line, in fractions of the screen; every second and on changing. The viewer, underneath, paints the game
+   there, without effects to the left of the line and with them to the right (VkWeave::ponerVista); with the line at 0, as
+   the panel asks for it, the whole game with its effects (if the general switch is on). Without the file nothing is painted
+   ---- */
 /* (v1.23) `soloIzquierda`: the source to the left of the line and, to the right, what the viewer already paints (its depth
    view), without copying anything over it */
 /* (v1.25) `modo`: 0 the usual one · 1 `soloIzquierda` · 2 ShaderBeam's debug view: nothing is copied (the beam goes in the
-   weave, and the effects preview covered it); the viewer puts its line, its bars and its box there, and (x, width) is what the
-   panel's column leaves visible */
+   weave, and the effects preview covered it); the viewer puts its line, its bars and its box there, and (x, width) is what
+   the panel's column leaves visible */
 void pedirVista(float x, float y, float w, float h, float corte, int modo = 0);
 void soltarVista();   /* on unticking the checkbox, leaving the tab or closing the panel */
-/* what was asked for less than 2.5 s ago (without the fifth number in the file: the line in the middle; 0 = no line); false if
-   there is none */
+/* what was asked for less than 2.5 s ago (without the fifth number in the file: the line in the middle; 0 = no line); false
+   if there is none */
 bool vistaPedida(float *x, float *y, float *w, float *h, float *corte, bool *soloIzquierda = nullptr, int *modo = nullptr);
 
-/* ---- (v1.18) public sources of effects: the best-known ReShade repositories, with their download button ----
-   Rodolfo: «add some public shader sources to the list with their download button» and «gray out already downloaded one
-   unless the files differ, never duplicate files, always download the difference». The whole repository is not downloaded: its
-   tree is requested from GitHub (the trees API: each file with its git SHA-1) and compared with what is already in the ReShade
-   folder, by content. What is already there (anywhere) is not downloaded; what is named like one that is there (in the same place
-   and different, or elsewhere) neither: the one there stays (Rodolfo: «dont replace old ones, delete duplicated downloaded
-   files»); the rest is downloaded, stepping on nothing. Only what is in the repository's Shaders/ and Textures/, each to the
-   folder's own; ReShade.fxh and ReShadeUI.fxh only from crosire's. Each downloaded file is checked with its git SHA-1 before being
-   put in place and noted in ~/.local/state/odysseyvk/efectos-bajados: if later it ends up duplicated (another equal one or with its
-   name), limpiarDuplicados deletes it. It is done by `odysseyvk efectos fuentes` (check), `odysseyvk efectos bajar ID` and
-   `odysseyvk efectos limpiar` (efectos_fuentes.cpp, with libcrypto); the panel starts them apart */
+/* ---- (v1.18) public sources of effects: the best-known ReShade repositories, with their download button ---- Rodolfo:
+   «add some public shader sources to the list with their download button» and «gray out already downloaded one unless the
+   files differ, never duplicate files, always download the difference». The whole repository is not downloaded: its tree is
+   requested from GitHub (the trees API: each file with its git SHA-1) and compared with what is already in the ReShade
+   folder, by content. What is already there (anywhere) is not downloaded; what is named like one that is there (in the same
+   place and different, or elsewhere) neither: the one there stays (Rodolfo: «dont replace old ones, delete duplicated
+   downloaded files»); the rest is downloaded, stepping on nothing. Only what is in the repository's Shaders/ and Textures/,
+   each to the folder's own; ReShade.fxh and ReShadeUI.fxh only from crosire's. Each downloaded file is checked with its git
+   SHA-1 before being put in place and noted in ~/.local/state/odysseyvk/efectos-bajados: if later it ends up duplicated
+   (another equal one or with its name), limpiarDuplicados deletes it. It is done by `odysseyvk efectos fuentes` (check),
+   `odysseyvk efectos bajar ID` and `odysseyvk efectos limpiar` (efectos_fuentes.cpp, with libcrypto); the panel starts them
+   apart */
 struct Fuente {
   const char *id, *nombre, *repo, *nota;
 };
@@ -194,11 +197,11 @@ int comprobarFuentes(const std::vector<std::string> &ids, bool decir);
 /* (v1.18) deletes what OdysseyVK downloaded that ended up duplicated (same content or same name as another); how many */
 int limpiarDuplicados(bool decir);
 bool bajarFuente(const std::string &id, std::string *err);
-/* (v1.18) Rodolfo: «que en los efectos descargados de reshade junto a ya la tienes haya forma de eliminar». Takes out of the
-   folder what there is from that source: each file of Shaders/ and Textures/ with the SAME content as one of its repository (those
-   the user changed stay, and ReShade.fxh and ReShadeUI.fxh too: everybody uses them). They are not deleted: they go to
-   `carpeta()/Quitadas/ID/`, outside what is looked at, so the source appears again with its download button. In *cuantos, the ones
-   it moved. `odysseyvk efectos quitar ID` */
+/* (v1.18) Rodolfo: «que en los efectos descargados de reshade junto a ya la tienes haya forma de eliminar». Takes out of
+   the folder what there is from that source: each file of Shaders/ and Textures/ with the SAME content as one of its
+   repository (those the user changed stay, and ReShade.fxh and ReShadeUI.fxh too: everybody uses them). They are not
+   deleted: they go to `carpeta()/Quitadas/ID/`, outside what is looked at, so the source appears again with its download
+   button. In *cuantos, the ones it moved. `odysseyvk efectos quitar ID` */
 bool quitarFuente(const std::string &id, int *cuantos = nullptr, std::string *err = nullptr);
 
 }  // namespace efectos

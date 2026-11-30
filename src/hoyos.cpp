@@ -90,8 +90,8 @@ int rellenarVistas(const uint8_t *mapa, int n, float ganMapPx, float plano, uint
           const int xx = x0 + k;
           if (xx < 0 || xx >= n) continue;
           const size_t idx = (size_t)y * (size_t)n + (size_t)xx;
-          /* The nearest surface wins: if an object's edge and the background fall on the same destination spot, the object rules.
-             Without this guard the background climbed over the edge there and the border came out smeared. */
+          /* The nearest surface wins: if an object's edge and the background fall on the same destination spot, the object
+             rules. Without this guard the background climbed over the edge there and the border came out smeared. */
           if (!ok[idx] || d > val[idx]) { val[idx] = d; ok[idx] = 1; }
         }
       }

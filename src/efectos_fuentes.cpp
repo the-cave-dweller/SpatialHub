@@ -1,12 +1,12 @@
 /* efectos_fuentes.cpp — (v1.18) the public sources of effects: check and download only the difference. See efectos.h.
    Only in `odysseyvk` (the SHA-1 is libcrypto's): the panel starts `odysseyvk efectos fuentes|bajar` apart.
 
-   GitHub's part: GET https://api.github.com/repos/OWNER/REPO/git/trees/HEAD?recursive=1 gives each file of the repository with
-   its `sha`, the git SHA-1 of its content (sha1("blob <size>\0" + content)), and its `size`. The same SHA-1 of each file in the
-   ReShade folder says, without downloading anything, what is already there and what is not. What is missing is downloaded from
-   https://raw.githubusercontent.com/OWNER/REPO/HEAD/<path> and checked with that SHA-1 before being put in place.
-   For the tests: ODYSSEYVK_EFECTOS_API=base (the tree is base + OWNER_REPO + ".json") and ODYSSEYVK_EFECTOS_RAW=base (each
-   file, base + OWNER_REPO + "/" + path), for instance file:// to a tests folder. */
+   GitHub's part: GET https://api.github.com/repos/OWNER/REPO/git/trees/HEAD?recursive=1 gives each file of the repository
+   with its `sha`, the git SHA-1 of its content (sha1("blob <size>\0" + content)), and its `size`. The same SHA-1 of each
+   file in the ReShade folder says, without downloading anything, what is already there and what is not. What is missing is
+   downloaded from https://raw.githubusercontent.com/OWNER/REPO/HEAD/<path> and checked with that SHA-1 before being put in
+   place. For the tests: ODYSSEYVK_EFECTOS_API=base (the tree is base + OWNER_REPO + ".json") and ODYSSEYVK_EFECTOS_RAW=base
+   (each file, base + OWNER_REPO + "/" + path), for instance file:// to a tests folder. */
 #include "efectos.h"
 
 #include "util.h"
@@ -225,8 +225,8 @@ struct Local {
 };
 Local indexar(const std::string &carpeta) {
   Local l;
-  /* (v1.18) what the user deleted (efectos::aLaPapelera) counts as content already there: it is not downloaded again. Only its
-     content: it does not go in the duplicates nor in the names, which are for what is in use */
+  /* (v1.18) what the user deleted (efectos::aLaPapelera) counts as content already there: it is not downloaded again. Only
+     its content: it does not go in the duplicates nor in the names, which are for what is in use */
   {
     std::error_code ec;
     const fs::path pap = fs::path(carpeta) / "Papelera";
@@ -257,16 +257,16 @@ Local indexar(const std::string &carpeta) {
   return l;
 }
 
-/* ---- (v1.18) MAKO's effects ----
-   Rodolfo: «anade tambien un descargador e instalador para los efectos de mako» and «que los efectos de mako sean
-   opcionales, boton de descarga bajo un listado dropdown para no ser intrusivo». They are the .fx MAKO gives its vkBasalt: five
-   of its own (Bleach Bypass, Noir, Clarity, Levels Plus, Crop Stretch; GPL-3.0) and fourteen from SweetFX and crosire with the
-   annotations changed (MIT and BSD), plus crosire's ReShade.fxh (CC0). They are in its repository (eugeniosegala/MAKO, in
-   kMakoBase) and, with MAKO installed, also in /usr/share/mako-render/vkbasalt-shaders. MEASURED on 28 Nov with mako-render
-   5.0.0: the package's 23 files are identical, by their git SHA-1, to the repository's. That is why, with MAKO installed, each
-   file is copied from the package if it is the same one GitHub says (it is not downloaded), and if GitHub does not answer the
-   package's are installed as they are. Here they run in the viewer, on what is captured, like the others: neither MAKO nor its
-   vkBasalt are needed to use them. ODYSSEYVK_MAKO_EFECTOS: another folder instead of the package's (the tests; empty, none) */
+/* ---- (v1.18) MAKO's effects ---- Rodolfo: «anade tambien un descargador e instalador para los efectos de mako» and «que
+   los efectos de mako sean opcionales, boton de descarga bajo un listado dropdown para no ser intrusivo». They are the .fx
+   MAKO gives its vkBasalt: five of its own (Bleach Bypass, Noir, Clarity, Levels Plus, Crop Stretch; GPL-3.0) and fourteen
+   from SweetFX and crosire with the annotations changed (MIT and BSD), plus crosire's ReShade.fxh (CC0). They are in its
+   repository (eugeniosegala/MAKO, in kMakoBase) and, with MAKO installed, also in /usr/share/mako-render/vkbasalt-shaders.
+   MEASURED on 28 Nov with mako-render 5.0.0: the package's 23 files are identical, by their git SHA-1, to the repository's.
+   That is why, with MAKO installed, each file is copied from the package if it is the same one GitHub says (it is not
+   downloaded), and if GitHub does not answer the package's are installed as they are. Here they run in the viewer, on what
+   is captured, like the others: neither MAKO nor its vkBasalt are needed to use them. ODYSSEYVK_MAKO_EFECTOS: another
+   folder instead of the package's (the tests; empty, none) */
 const char *const kMakoBase = "plugin/py_modules/mako_plugin/vkbasalt_shaders/";
 bool esMako(const Fuente &f) { return std::strcmp(f.id, "mako") == 0; }
 std::string carpetaMakoLocal() {
@@ -280,11 +280,12 @@ std::string carpetaMakoLocal() {
    folder's own; empty if it does not go in (README, licences, other programs' things) */
 std::string rutaLocal(const Fuente &f, const std::string &ruta) {
   if (esMako(f)) {
-    /* (v1.18) MAKO's: only those of its effects folder, without subfolders, to Shaders/MAKO. Its .fx, with «MAKO_» in front:
-       Clarity, Curves, Vibrance and the others are named like ReShade's and SweetFX's without being the same (MAKO says its
-       Clarity and its Levels Plus are different ones), and with the usual name they would not go in where those already are (one
-       that is there is never stepped on) nor would one know which is which in the list. Its ReShade.fxh goes next to them,
-       unchanged, and only if the folder does not have one already (the names rule below); its licences and its SOURCE.md, too */
+    /* (v1.18) MAKO's: only those of its effects folder, without subfolders, to Shaders/MAKO. Its .fx, with «MAKO_» in
+       front: Clarity, Curves, Vibrance and the others are named like ReShade's and SweetFX's without being the same (MAKO
+       says its Clarity and its Levels Plus are different ones), and with the usual name they would not go in where those
+       already are (one that is there is never stepped on) nor would one know which is which in the list. Its ReShade.fxh
+       goes next to them, unchanged, and only if the folder does not have one already (the names rule below); its licences
+       and its SOURCE.md, too */
     const std::string base = kMakoBase;
     if (ruta.rfind(base, 0) != 0) return {};
     std::string n = ruta.substr(base.size());
@@ -357,9 +358,9 @@ Plan planear(const Fuente &f, const Local &l, const std::string &tmp) {
     p.total++;
     /* that content is already there (here or elsewhere, or already goes in this same download): nothing */
     if (l.shas.count(r.sha) || shasPlan.count(r.sha)) continue;
-    /* (v1.18) Rodolfo: «dont replace old ones, delete duplicated downloaded files». If there already is one with that name (in
-       the same place, different, or elsewhere), the one there stays and this one is not downloaded; nor two with the same name
-       in one download */
+    /* (v1.18) Rodolfo: «dont replace old ones, delete duplicated downloaded files». If there already is one with that name
+       (in the same place, different, or elsewhere), the one there stays and this one is not downloaded; nor two with the
+       same name in one download */
     const std::string clave = claveNombre(rel);
     if (l.shaDe.count(rel) || l.porNombre.count(clave) || nombresPlan.count(clave)) {
       p.conflictos++;
@@ -607,9 +608,9 @@ bool bajarFuente(const std::string &id, std::string *err) {
 }
 
 int limpiarDuplicados(bool decir) {
-  /* (v1.18) Rodolfo: «delete duplicated downloaded files». Of what OdysseyVK downloaded (efectos-bajados), what has another equal
-   one (same content) or one with its name (in Shaders/ or in Textures/) is deleted: the newest first, so between two downloaded
-   ones the earlier one stays. The user's own is never touched */
+  /* (v1.18) Rodolfo: «delete duplicated downloaded files». Of what OdysseyVK downloaded (efectos-bajados), what has another
+   equal one (same content) or one with its name (in Shaders/ or in Textures/) is deleted: the newest first, so between two
+   downloaded ones the earlier one stays. The user's own is never touched */
   const std::string carpeta = efectos::carpeta();
   if (carpeta.empty()) return 0;
   std::vector<std::string> lineas;

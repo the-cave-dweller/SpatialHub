@@ -73,7 +73,8 @@ inline std::vector<std::string> filtrarRegistro(const std::string &registro, siz
     i = f + 1;
     bool cuenta = false;
     for (const char *k : kCuenta) cuenta = cuenta || l.find(k) != std::string::npos;
-    /* what comes every second does not belong in a report even if it says «error» (the tracking's is its measure, in pixels) */
+    /* what comes every second does not belong in a report even if it says «error» (the tracking's is its measure, in
+       pixels) */
     if (!cuenta || l.find("[rastreo]") != std::string::npos || l.find("[fps]") != std::string::npos) continue;
     /* MEASURED with Rodolfo's log: «[serve] lanzando 3D por zen | <el titulo del video> — Zen Browser» carried what he was
        watching. The window's title does not come out: it is cut at the bar */

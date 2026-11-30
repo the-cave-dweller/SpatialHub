@@ -1,6 +1,7 @@
 /* prueba_plataforma.cpp — what plataforma.h promises, with this platform's implementation. It also serves another
-   platform's: it is the contract. It opens no address (abrirDireccion is lanzarSuelto with the system's program).
-   g++ -std=c++17 -O1 -Isrc tools/prueba_plataforma.cpp src/linux/plataforma.cpp src/posix/plataforma.cpp -o /tmp/plataforma && /tmp/plataforma FOLDER */
+   platform's: it is the contract. It opens no address (abrirDireccion is lanzarSuelto with the system's program). g++
+   -std=c++17 -O1 -Isrc tools/prueba_plataforma.cpp src/linux/plataforma.cpp src/posix/plataforma.cpp -o /tmp/plataforma &&
+   /tmp/plataforma FOLDER */
 #include "plataforma.h"
 
 #include <chrono>

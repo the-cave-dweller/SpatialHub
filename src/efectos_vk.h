@@ -58,10 +58,10 @@ public:
   VkImageView vistaSalida() const { return cadena_.empty() ? VK_NULL_HANDLE : (salidaEnB_ ? b_.todo[0] : a_.todo[0]); }
   /* the output's image (for the test, which reads it) */
   VkImage imagenSalida() const { return salidaEnB_ ? b_.img : a_.img; }
-  /* (v1.18) some effect in the chain reads the depth: with a new map it has to be run again even if the source is the same (a
-     paused game, a photo). Without a chain (the effects off) it does not: MEASURED on 28 Nov in ShaderHub, on removing MXAO
-     the flag stayed on and the depth network kept running for nobody (34 ms per map, a third of a core and 16 % of its card)
-     until the session closed */
+  /* (v1.18) some effect in the chain reads the depth: with a new map it has to be run again even if the source is the same
+     (a paused game, a photo). Without a chain (the effects off) it does not: MEASURED on 28 Nov in ShaderHub, on removing
+     MXAO the flag stayed on and the depth network kept running for nobody (34 ms per map, a third of a core and 16 % of its
+     card) until the session closed */
   bool conProfundidad() const { return conProf_ && !cadena_.empty(); }
   /* for the log: what runs and what does not */
   std::string resumen() const;
@@ -128,8 +128,8 @@ private:
   std::vector<Efecto> cadena_;
   std::vector<efectos::Efecto> ajustesCadena_;   /* those of each effect of the chain, in order */
   Img a_, b_, prof_;
-  /* (v1.18) the effects' depth (shaders/efx_prof.frag): the stretched map, the horizontal pass and, in prof_, the vertical one
-     already as game depth */
+  /* (v1.18) the effects' depth (shaders/efx_prof.frag): the stretched map, the horizontal pass and, in prof_, the vertical
+     one already as game depth */
   Img profCruda_, profTmp_;
   VkSampler muestraProf_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout dslProf_ = VK_NULL_HANDLE;

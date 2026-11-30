@@ -1,7 +1,7 @@
 /* prueba_anticheat.cpp — recognising a game's anticheat (capa/anticheat.h): by the names in its folder and, for VAC, by
    Steam's cache (appinfo.vdf, here a fake one in its three formats). Without Steam or games: everything in a temporary
-   folder that is deleted at the end.
-   g++ -std=c++17 -O1 -Icapa tools/prueba_anticheat.cpp -o /tmp/anticheat && /tmp/anticheat   (the temporary folder, in $TMPDIR or /tmp) */
+   folder that is deleted at the end. g++ -std=c++17 -O1 -Icapa tools/prueba_anticheat.cpp -o /tmp/anticheat &&
+   /tmp/anticheat   (the temporary folder, in $TMPDIR or /tmp) */
 #include "anticheat.h"
 
 #include <cstdio>

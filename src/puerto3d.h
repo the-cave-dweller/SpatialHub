@@ -44,7 +44,8 @@ inline std::string hex(const std::string &b) {
   return t;
 }
 
-/* the USB devices that may belong to the monitor: vendor:product and their name, without serial. `raiz`: /sys/bus/usb/devices */
+/* the USB devices that may belong to the monitor: vendor:product and their name, without serial. `raiz`:
+   /sys/bus/usb/devices */
 inline std::vector<std::string> usbDelMonitor(const std::string &fabricantePnp, const std::string &raiz = "/sys/bus/usb/devices") {
   static const std::pair<const char *, const char *> marcas[] = {{"SAM", "04e8"}, {"ACR", "0502"}, {"SNY", "054c"}, {"LEN", "17ef"},
                                                                 {"AUS", "0b05"}, {"GSM", "043e"}, {"DEL", "413c"}};

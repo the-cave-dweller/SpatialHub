@@ -1,16 +1,16 @@
-/* integraciones.h — the Integraciones tab (v1.15): what goes in each game's Steam launch options, put by pieces (the Vulkan layers, a
-   command in front, gamescope) instead of written by hand.
+/* integraciones.h — the Integraciones tab (v1.15): what goes in each game's Steam launch options, put by pieces (the Vulkan
+   layers, a command in front, gamescope) instead of written by hand.
 
    Rodolfo: «si suelo ejecutar otras capas de parametros de steam puedes tener una pestaña de Integrations?, quiero
    que tenga parametros de lanzamiento de steam que se puedan activar y desactivar para todo» and «quiero que cada
    juego tenga su herramientita para personalizar esto»; and when asked how to carry it: «Write the whole line to
    Steam».
 
-   What goes for all the games and each one's own live in ~/.config/odysseyvk/integraciones.conf: each game takes everybody's except
-   what it has of its own. The whole line is written in Steam's localconfig.vdf, which Steam only reads on starting and rewrites on
-   exiting: with Steam open it stays pending and the service writes it when it closes (a copy of the file is kept first). What was
-   changed from outside (by hand in Steam, or Neural Forge) is taken as the game's own: nothing is lost. A line that cannot be read
-   (with `;`, `&&`, pipes...) is left as it is. */
+   What goes for all the games and each one's own live in ~/.config/odysseyvk/integraciones.conf: each game takes
+   everybody's except what it has of its own. The whole line is written in Steam's localconfig.vdf, which Steam only reads
+   on starting and rewrites on exiting: with Steam open it stays pending and the service writes it when it closes (a copy of
+   the file is kept first). What was changed from outside (by hand in Steam, or Neural Forge) is taken as the game's own:
+   nothing is lost. A line that cannot be read (with `;`, `&&`, pipes...) is left as it is. */
 #ifndef ODYSSEY_INTEGRACIONES_H
 #define ODYSSEY_INTEGRACIONES_H
 
@@ -44,10 +44,10 @@ bool esInterruptor(const std::string &clave);
 struct Resolucion { const char *abrev, *medida; };
 const std::vector<Resolucion> &resoluciones();
 
-/* what is installed on the computer, per key (the other keys, always): a layer, if some implicit Vulkan layer manifest is turned on
-   with its variable (enable_environment, where the Vulkan loader looks for it); vkdaedalus_run and gamescope (and the upscaling), if
-   their command is in the PATH. It is looked at again only if those folders change (Rodolfo: «que esten en gris todos los que no esten
-   instalados en el equipo») */
+/* what is installed on the computer, per key (the other keys, always): a layer, if some implicit Vulkan layer manifest is
+   turned on with its variable (enable_environment, where the Vulkan loader looks for it); vkdaedalus_run and gamescope (and
+   the upscaling), if their command is in the PATH. It is looked at again only if those folders change (Rodolfo: «que esten
+   en gris todos los que no esten instalados en el equipo») */
 bool instalado(const std::string &clave);
 /* ENABLE_VKDAEDALUS and vkdaedalus-run are one or the other (Rodolfo: «que enable_vkdaedalus no permita habilitar
    vkdaedalus-run y viceversa»): the key that cannot be set with this one, or "" */
@@ -69,12 +69,12 @@ struct Estado {
 std::string rutaConf();
 Estado cargar();
 bool guardar(const Estado &e, std::string *err = nullptr);
-/* what holds for a game: everybody's with its own on top. (v1.18) Except ODYSSEYVK in a game with anticheat, which comes out off:
-   our layer does not go in it (see sinCapa) */
+/* what holds for a game: everybody's with its own on top. (v1.18) Except ODYSSEYVK in a game with anticheat, which comes
+   out off: our layer does not go in it (see sinCapa) */
 Ajustes efectivo(const Estado &e, const std::string &appid);
-/* (v1.25) the same, with ENABLE_MAKO decided here and not by its switch, which is no longer seen in the panel (see linea()): without
-   gamescope, set (with MAKO installed); with gamescope, only if that game has its frame generation on (`makoGenera`: its MAKO
-   profile). It is what goes to linea() */
+/* (v1.25) the same, with ENABLE_MAKO decided here and not by its switch, which is no longer seen in the panel (see
+   linea()): without gamescope, set (with MAKO installed); with gamescope, only if that game has its frame generation on
+   (`makoGenera`: its MAKO profile). It is what goes to linea() */
 Ajustes paraLinea(const Estado &e, const std::string &appid);
 bool makoGenera(const Estado &e, const std::string &appid);
 /* (v1.18) the anticheat because of which that game goes without OdysseyVK's layer («EasyAntiCheat», «VAC»...), or empty
@@ -92,14 +92,14 @@ void comoTodos(Estado &e, const std::string &appid);
    gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- env MANGOHUD=1 ... %command% --x */
 std::string linea(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu = std::string(), bool makoEscala = false);
 /* (v1.18) `makoEscala`: the game upscales with MAKO (its profile; makoEscalaDe). Rodolfo: «que los botones de factor esten
-   ligados a la resolucion de gamescope, para no confundir y poder quitarlos»: MAKO's factor is output / render (factorMako), and then
-   gamescope does NOT upscale: it opens the game at the output resolution (-w -h = -W -H) and MAKO is the one that draws at the render
-   one. The render one travels in the line as ODYSSEYVK_RENDER=AxB, so that leerLinea gives it back (otherwise, on reading the line back
-   the render one would become the output one) */
+   ligados a la resolucion de gamescope, para no confundir y poder quitarlos»: MAKO's factor is output / render
+   (factorMako), and then gamescope does NOT upscale: it opens the game at the output resolution (-w -h = -W -H) and MAKO is
+   the one that draws at the render one. The render one travels in the line as ODYSSEYVK_RENDER=AxB, so that leerLinea gives
+   it back (otherwise, on reading the line back the render one would become the output one) */
 struct Estado;
 bool makoEscalaDe(const Estado &e, const std::string &appid);
-/* MAKO's upscaling factor with those settings: the height of `salida` over the height of `render`, from 1 to 2 (what MAKO admits); 0
-   if not known */
+/* MAKO's upscaling factor with those settings: the height of `salida` over the height of `render`, from 1 to 2 (what MAKO
+   admits); 0 if not known */
 double factorMako(const Ajustes &a);
 /* what a Steam line says: `ajustes` only brings the keys the line decides (without gamescope it says nothing about its
    resolution). False if it cannot be read. */
@@ -116,22 +116,23 @@ bool leerLinea(const std::string &linea, Leida &l);
 /* ---- Steam ---- */
 std::string raizSteam();
 std::string rutaLocalconfig();   /* that of the account last logged in with (read again if loginusers.vdf changes) */
-/* Steam is open: as steam.sh itself looks at it, the process of ~/.steam/steam.pid alive (and called steam); without that file
-   (Flatpak's Steam), a `steam` or a `steamwebhelper` of this user in /proc */
+/* Steam is open: as steam.sh itself looks at it, the process of ~/.steam/steam.pid alive (and called steam); without that
+   file (Flatpak's Steam), a `steam` or a `steamwebhelper` of this user in /proc */
 bool steamAbierto();
-/* what, if it changes, changes what the tab shows: the dates of localconfig.vdf, integraciones.conf and the mark, whether Steam is open
-   and the folders of what is installed. The panel looks at it every two seconds and only remakes the tab if it is another one (before, it
-   remade it whole: reading and parsing the ~100 KB of localconfig.vdf and walking /proc) */
+/* what, if it changes, changes what the tab shows: the dates of localconfig.vdf, integraciones.conf and the mark, whether
+   Steam is open and the folders of what is installed. The panel looks at it every two seconds and only remakes the tab if
+   it is another one (before, it remade it whole: reading and parsing the ~100 KB of localconfig.vdf and walking /proc) */
 std::string firma();
 /* appid → its launch options (those that have none do not appear) */
 bool leerSteam(std::map<std::string, std::string> &opciones, std::string *err = nullptr);
-/* writes those lines (appid → line) in localconfig.vdf with Steam closed: first it keeps a copy in ~/.local/state/odysseyvk/steam/ (the
-   first of all stays for ever), writes apart and changes the file in one go, and checks what was written by reading it back */
+/* writes those lines (appid → line) in localconfig.vdf with Steam closed: first it keeps a copy in
+   ~/.local/state/odysseyvk/steam/ (the first of all stays for ever), writes apart and changes the file in one go, and
+   checks what was written by reading it back */
 bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string *respaldo, std::string *err,
                    const std::vector<std::string> &superposicion = {});
-/* (v1.34) the games that go with gamescope and have Steam's overlay off (Properties → General), and turning it on for them, with Steam
-   closed. Rodolfo, with Stray: «note que el mando de xbox ya no sirve», «arregla el control de
-   xbox». Inside gamescope Steam knows which game has the focus through its overlay, and with the focus it activates the gamepad for it.
+/* (v1.34) the games that go with gamescope and have Steam's overlay off (Properties → General), and turning it on for them,
+   with Steam closed. Rodolfo, with Stray: «note que el mando de xbox ya no sirve», «arregla el control de xbox». Inside
+   gamescope Steam knows which game has the focus through its overlay, and with the focus it activates the gamepad for it.
    Returns to which ones (empty: none); `superposicion_gamescope = no` in serve.conf turns it off */
 std::vector<std::string> superposicionApagada(const std::vector<std::string> &appids);
 std::vector<std::string> encenderSuperposicion(const std::vector<std::string> &appids, std::string *respaldo, std::string *err);
@@ -143,15 +144,16 @@ const std::map<std::string, std::string> &exesNeuralForge();
 /* the executable a game with Neural Forge on carries: Neural Forge's or, if it does not give it, its line's */
 std::string exeDe(const Estado &e, const std::string &appid);
 
-/* (v1.18) The second card, for Neural Forge's offloading (Rodolfo: «añade el interruptor del offloading de Neural
-   Forge en Integraciones», «remember that neural needs a parameter to offload and needs the game added to their list and
-   the parameters on the game», «remember to consider some users use x8»). Neural Forge wants it in
-   `NEURAL_FORGE_OFFLOAD_GPU=vendor:model@address` (or its number, which changes with the list's order) and never writes it by itself: it
-   is set by hand. The main one is the 3D monitor's (serve.conf's `pantalla` output, the hub's or, without any, the one that says «G90XF»
-   in its EDID; otherwise, the one that booted the computer, boot_vga): the game and the 3D stay there. The second one, an NVIDIA that is
-   not that one (Neural Forge asks for an RTX 40 or newer: it checks that itself); with several, the one with most link. The link is what
-   it really gives: the lesser of the card and its slot (MEASURED on Rodolfo's computer: the 5080 can do PCIe 5.0 x16 and its slot,
-   0000:04:00.0, only 4.0 x4), not the current one, which drops speed at rest */
+/* (v1.18) The second card, for Neural Forge's offloading (Rodolfo: «añade el interruptor del offloading de Neural Forge en
+   Integraciones», «remember that neural needs a parameter to offload and needs the game added to their list and the
+   parameters on the game», «remember to consider some users use x8»). Neural Forge wants it in
+   `NEURAL_FORGE_OFFLOAD_GPU=vendor:model@address` (or its number, which changes with the list's order) and never writes it
+   by itself: it is set by hand. The main one is the 3D monitor's (serve.conf's `pantalla` output, the hub's or, without
+   any, the one that says «G90XF» in its EDID; otherwise, the one that booted the computer, boot_vga): the game and the 3D
+   stay there. The second one, an NVIDIA that is not that one (Neural Forge asks for an RTX 40 or newer: it checks that
+   itself); with several, the one with most link. The link is what it really gives: the lesser of the card and its slot
+   (MEASURED on Rodolfo's computer: the 5080 can do PCIe 5.0 x16 and its slot, 0000:04:00.0, only 4.0 x4), not the current
+   one, which drops speed at rest */
 struct Secundaria {
   std::string pci;       /* «0000:05:00.0» */
   std::string ids;       /* «10de:2c02» */
@@ -167,23 +169,23 @@ bool secundariaNf(Secundaria &s, const std::string &pciJuego = std::string());
 /* the PCI address of the card that drives the 3D monitor */
 std::string pciMonitor3d();
 
-/* (v1.18) The game's card, with the 3D monitor on another one (Rodolfo: «haz una opcion de offload con el monitor conectado a
-   otra tarjeta tambien, analiza si debe arrancar ahi o tener un segundo monitor»). By default the game goes where Proton puts it (the
-   monitor's, normally). `juego_tarjeta = 0000:01:00.0` sends it to that one: DXVK_FILTER_DEVICE_NAME and VKD3D_FILTER_DEVICE_NAME (DX9 to
-   DX12, by the name the game sees) and MESA_VK_DEVICE_SELECT (native Vulkan, the order of the cards; without _FORCE_DEFAULT_DEVICE, which
-   would hide the others from Neural Forge too). Each game frame then crosses PCIe to the monitor's (KWin copies it): the slower link of
-   the two rules */
+/* (v1.18) The game's card, with the 3D monitor on another one (Rodolfo: «haz una opcion de offload con el monitor conectado
+   a otra tarjeta tambien, analiza si debe arrancar ahi o tener un segundo monitor»). By default the game goes where Proton
+   puts it (the monitor's, normally). `juego_tarjeta = 0000:01:00.0` sends it to that one: DXVK_FILTER_DEVICE_NAME and
+   VKD3D_FILTER_DEVICE_NAME (DX9 to DX12, by the name the game sees) and MESA_VK_DEVICE_SELECT (native Vulkan, the order of
+   the cards; without _FORCE_DEFAULT_DEVICE, which would hide the others from Neural Forge too). Each game frame then
+   crosses PCIe to the monitor's (KWin copies it): the slower link of the two rules */
 struct TarjetaJuego {
   std::string pci, ids, nombre;   /* «0000:01:00.0», «10de:2684», «RTX 4090» */
   std::string filtro;             /* what DXVK and vkd3d-proton look for in the Vulkan name; empty = there is no safe one */
   bool delMonitor = false;
-  /* where the game goes without being told anything: DXVK and vkd3d-proton take the first discrete one of Vulkan's list, which on NVIDIA
-     goes by PCI address (the lowest). It does not have to be the 3D monitor's */
+  /* where the game goes without being told anything: DXVK and vkd3d-proton take the first discrete one of Vulkan's list,
+     which on NVIDIA goes by PCI address (the lowest). It does not have to be the 3D monitor's */
   bool predeterminada = false;
   int gen = 0, ancho = 0;
 };
-/* the discrete ones (NVIDIA and AMD without the processor's), the 3D monitor's first. `juego_tarjeta` empty = the default one; the
-   variables are only written for another */
+/* the discrete ones (NVIDIA and AMD without the processor's), the 3D monitor's first. `juego_tarjeta` empty = the default
+   one; the variables are only written for another */
 const std::vector<TarjetaJuego> &tarjetasParaJuego();
 /* a game's own NEURAL_FORGE_OFFLOAD_GPU (the one its line brought), or empty: secundariaNf's */
 std::string gpuDe(const Estado &e, const std::string &appid);
@@ -204,12 +206,12 @@ struct Resultado {
   std::vector<std::string> superposicion;   /* (v1.35) those whose Steam overlay was turned on */
   std::string respaldo, error;
 };
-/* reads Steam, takes what was changed from outside and, if `escribir` and Steam is closed, writes what is pending; with Steam open and
-   something pending it leaves the mark for the service to write it on closing */
+/* reads Steam, takes what was changed from outside and, if `escribir` and Steam is closed, writes what is pending; with
+   Steam open and something pending it leaves the mark for the service to write it on closing */
 Resultado aplicar(const std::vector<std::string> &appids, bool escribir);
-/* for the service, every two seconds: with the mark set and Steam closed in two looks in a row (in case it is restarting), it writes what
-   is pending; if it cannot, it retries a few times and leaves it (the panel still says it is missing). True if it tried to write (what was
-   done, in `r`). `appids` is asked for only when due */
+/* for the service, every two seconds: with the mark set and Steam closed in two looks in a row (in case it is restarting),
+   it writes what is pending; if it cannot, it retries a few times and leaves it (the panel still says it is missing). True
+   if it tried to write (what was done, in `r`). `appids` is asked for only when due */
 struct Vigia {
   int sinSteam = 0, fallos = 0;
 };
@@ -219,10 +221,11 @@ bool hayMarca();
 void ponerMarca();
 void quitarMarca();
 
-/* (v1.18) The parameters other programs set and the tab does not carry as a switch of its own (paramspropios.h): the variables that turn
-   on each installed implicit Vulkan layer (its `enable_environment`, with the layer's name) and the VARIABLE=value pieces there are in
-   «Otros parametros» of all or of some game (what somebody wrote in their Steam line). Without those of OdysseyVK, MangoHud, vkDaedalus,
-   Neural Forge, vkBasalt and MAKO, which already have their switch, nor those Steam and gamescope set by themselves */
+/* (v1.18) The parameters other programs set and the tab does not carry as a switch of its own (paramspropios.h): the
+   variables that turn on each installed implicit Vulkan layer (its `enable_environment`, with the layer's name) and the
+   VARIABLE=value pieces there are in «Otros parametros» of all or of some game (what somebody wrote in their Steam line).
+   Without those of OdysseyVK, MangoHud, vkDaedalus, Neural Forge, vkBasalt and MAKO, which already have their switch, nor
+   those Steam and gamescope set by themselves */
 struct Detectado {
   std::string pieza;    /* «ENABLE_LSFG=1» */
   std::string origen;   /* «VK_LAYER_LS_frame_generation» or «de una línea de Steam» */

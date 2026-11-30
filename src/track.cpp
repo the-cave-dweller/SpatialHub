@@ -178,9 +178,9 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
   }
   cv::Mat image(h, w, CV_8UC1, (void *)gray);
 
-  /* letterbox: the view shrinks keeping its proportion and is padded with 114 up to the fixed size the network wants, as the
-     Mac client does (FaceProcessing.cpp). Before, it was squashed with a plain resize: the face came out deformed and when it
-     was next to an edge YuNet simply did not see it. */
+  /* letterbox: the view shrinks keeping its proportion and is padded with 114 up to the fixed size the network wants, as
+     the Mac client does (FaceProcessing.cpp). Before, it was squashed with a plain resize: the face came out deformed and
+     when it was next to an edge YuNet simply did not see it. */
   const double escala = std::min((double)set.detectWidth / (double)w,
                                  (double)set.detectHeight / (double)h);
   const int rw = (int)std::lround((double)w * escala), rh = (int)std::lround((double)h * escala);
@@ -206,9 +206,9 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
   if (!correr(lienzoDe(image), out))
     return false;
   if (out.rows == 0 && set.realce) {
-    /* the views come from the monitor's infrared sensor with a very flat contrast: the Mac client looks for the face again with
-      the contrast stretched when the first pass found nothing (FaceProcessing.cpp: clipLimit 40, tile 8x8). The retry only
-      costs in the frames where there was no face. */
+    /* the views come from the monitor's infrared sensor with a very flat contrast: the Mac client looks for the face again
+      with the contrast stretched when the first pass found nothing (FaceProcessing.cpp: clipLimit 40, tile 8x8). The retry
+      only costs in the frames where there was no face. */
     static cv::Ptr<cv::CLAHE> realce_ = cv::createCLAHE(40.0, cv::Size(8, 8));
     cv::Mat igualado;
     realce_->apply(image, igualado);
@@ -265,9 +265,9 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
    Fine tracking (v0.74): image correlation instead of subtracting YuNet points.
    -------------------------------------------------------------------------- */
 /* Two patches, in eye separations. The template followed from frame to frame is wide (from temple to temple): the more
-   texture, the firmer. The one compared between the two views is only what lies BETWEEN the eyes: with the head turned, on the
-   temple's side the background slips in, which is at another distance, and the match jumped between two places (measured:
-   53.1 -> 48.8 -> 53.1 px during 19 frames with the wide patch; 54.2 / 53.9 / 53.2 with the narrow one). */
+   texture, the firmer. The one compared between the two views is only what lies BETWEEN the eyes: with the head turned, on
+   the temple's side the background slips in, which is at another distance, and the match jumped between two places
+   (measured: 53.1 -> 48.8 -> 53.1 px during 19 frames with the wide patch; 54.2 / 53.9 / 53.2 with the narrow one). */
 static const double kFranjaAncho = 1.6, kFranjaAlto = 0.7;
 static const double kParejaAncho = 1.0, kParejaAlto = 0.7;
 static const double kSepMin = 16.0, kSepMax = 160.0;         /* believable eye separations (px) */
@@ -279,9 +279,9 @@ static const double kPuntajeRefresco = 0.8;
 static const double kPuntajeDisparidad = 0.6;   /* minimum to trust the match between views */
 static const double kTauAncla = 10.0;           /* seconds the anchor takes to follow YuNet */
 static const double kDispCaduca = 0.25;         /* seconds the previous disparity holds */
-/* Limit of the fine match's reprojection error. A good match has it nailed (measured: 0.82 px as a median and 0.97 at most in
-   1178 frontal frames; 1.01 and 1.16 of p90 with the face sideways at the frame's edge: it is the factory calibration's fixed
-   mismatch); a false match goes from 2.5 px up, because it matches the strip with another height. */
+/* Limit of the fine match's reprojection error. A good match has it nailed (measured: 0.82 px as a median and 0.97 at most
+   in 1178 frontal frames; 1.01 and 1.16 of p90 with the face sideways at the frame's edge: it is the factory calibration's
+   fixed mismatch); a false match goes from 2.5 px up, because it matches the strip with another height. */
 static const double kErrorFino = 2.0;
 
 /* Looks for `plantilla` in `imagen` around the integer corner (x0, y0), up to +-rx and +-ry pixels (fewer if the image ends
@@ -412,8 +412,8 @@ bool HeadTracker::afinar(const uint8_t *left, const uint8_t *right, int w, int h
   }
   if (!hayMedio) return false;
 
-  /* 2. its match in the right view: the CURRENT strip, looked for near the previous disparity and, if it does not appear, in a
-        wide window around the one YuNet says */
+  /* 2. its match in the right view: the CURRENT strip, looked for near the previous disparity and, if it does not appear,
+        in a wide window around the one YuNet says */
   const int pw = std::max(21, (int)std::lround(kParejaAncho * franjaSep_) | 1);
   const int ph = std::max(11, (int)std::lround(kParejaAlto * franjaSep_) | 1);
   const int x0 = (int)std::lround(midX - 0.5 * pw), y0 = (int)std::lround(midY - 0.5 * ph);
@@ -427,8 +427,8 @@ bool HeadTracker::afinar(const uint8_t *left, const uint8_t *right, int w, int h
     if (!ok && cuadra)
       ok = buscarPlantilla(R, parche, x0 + (int)std::lround(dYunX), y0 + (int)std::lround(dYunY), 20, 6, &rx, &ry,
                            &s) && s >= kPuntajeDisparidad;
-    /* with a sane YuNet, the match cannot be more than a third of a face away from its own: that way one eye is not matched with
-       the other */
+    /* with a sane YuNet, the match cannot be more than a third of a face away from its own: that way one eye is not matched
+       with the other */
     if (ok && cuadra && std::fabs((rx - x0) - dYunX) > std::max(0.35 * franjaSep_, 8.0)) ok = false;
     if (ok) {
       disp_[0] = rx - x0;
@@ -476,8 +476,8 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   double worstError = 0;
   double eyePoint[2][3];
   int good = 0;
-  /* fine way (v0.74): the midpoint followed with the template and its match by correlation. For the ipd and the diagnosis, each
-     eye is its YuNet point in the left view with the common disparity. */
+  /* fine way (v0.74): the midpoint followed with the template and its match by correlation. For the ipd and the diagnosis,
+     each eye is its YuNet point in the left view with the common disparity. */
   if (set_.fino) {
     const double ojos[8] = {eyesL[0].x, eyesL[0].y, eyesL[1].x, eyesL[1].y,
                             eyesR[0].x, eyesR[0].y, eyesR[1].x, eyesR[1].y};
@@ -506,10 +506,10 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
       good = 3;
       finoT_ = ahora();
     } else if (ahora() >= finoT_ && ahora() - finoT_ <= kDispCaduca) {
-      /* An isolated frame without the fine way (the template did not appear, the match does not convince): the pose is held for a
-         quarter of a second before falling to the earlier way, which measures another distance (+-4 cm of bias) and caused a
-         jerk. Measured in the second recording, with the face sideways and at the frame's edge: the earlier way gave from 66 cm
-         to 114 m. */
+      /* An isolated frame without the fine way (the template did not appear, the match does not convince): the pose is held
+         for a quarter of a second before falling to the earlier way, which measures another distance (+-4 cm of bias) and
+         caused a jerk. Measured in the second recording, with the face sideways and at the frame's edge: the earlier way
+         gave from 66 cm to 114 m. */
       out.reason = "rastreo fino sin medida: se aguanta la pose";
       hold(out);
       out.latencyMs = (nowSeconds() - t0) * 1000.0;
@@ -659,8 +659,8 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
   }
   const double fov = set_.hFovDegrees;
   const double focal = (0.5 * (double)w) / std::tan(0.5 * fov * CV_PI / 180.0);
-  /* a frontal face measures some 150 mm from ear to ear; the distance comes from there. If the box comes out absurd (stuck to
-     the camera or outside the image), it stays within the range the weave can follow. */
+  /* a frontal face measures some 150 mm from ear to ear; the distance comes from there. If the box comes out absurd (stuck
+     to the camera or outside the image), it stays within the range the weave can follow. */
   const double caraPx = caja.width > 1 ? (double)caja.width : 1.0;
   double z = focal * set_.faceWidthMillimetres / caraPx;
   if (z < set_.minDepthMillimetres) z = set_.minDepthMillimetres;
@@ -674,8 +674,8 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
   out.eyeMillimetres[1] = y;
   out.eyeMillimetres[2] = z;
   out.latencyMs = (nowSeconds() - t0) * 1000.0;
-  /* Without calibration the step to the screen is direct: the webcam sits at the monitor's top edge, more or less centred, and
-     the panel measures in centimetres. `y` upwards, which is how the viewer expects it. */
+  /* Without calibration the step to the screen is direct: the webcam sits at the monitor's top edge, more or less centred,
+     and the panel measures in centimetres. `y` upwards, which is how the viewer expects it. */
   const double cm[3] = {x * 0.1, y * 0.1, z * 0.1};
   return publish(cm, out);
 }
@@ -818,9 +818,9 @@ bool HeadTracker::decodeFrame(const uint8_t *data, size_t size, int width, int h
       return false;
     }
     const int half = frame.cols / 2;
-    /* CAREFUL: the frame's region is NOT contiguous (the frame is twice as wide), so it has to be cloned before copying it to flat
-       bytes. Without the clone, rows of the other view were copied and the detector got a mixed frame: it never found the
-       face. */
+    /* CAREFUL: the frame's region is NOT contiguous (the frame is twice as wide), so it has to be cloned before copying it
+       to flat bytes. Without the clone, rows of the other view were copied and the detector got a mixed frame: it never
+       found the face. */
     const cv::Mat left = frame(cv::Rect(0, 0, half, frame.rows)).clone();
     const cv::Mat right = frame(cv::Rect(frame.cols - half, 0, half, frame.rows)).clone();
     grayLeft.assign(left.data, left.data + left.total() * left.elemSize());

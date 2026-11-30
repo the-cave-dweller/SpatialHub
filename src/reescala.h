@@ -4,29 +4,29 @@
    de preferencia y ajustar cualquier video a ella», «the user might actually want to render the video on a larger one, as
    if it was a game», «or might not want the function at all turned on».
 
-   A video is not drawn at whatever resolution one wants, like a game: the player already stretched it until it filled the window,
-   and what the viewer captures measures what the screen does (a 1080p on the 4K monitor arrives at 3840x2160, with each video texel
-   made 2x2 pixels by the browser's bilinear filter). Upscaling it here is undoing that stretch and redoing it better: the video's
-   texels are recovered (it can be done, and exactly: what the browser painted is a bilinear function between its texels' centres),
-   they are brought up to the screen with FidelityFX FSR 1's EASU (AMD, MIT), which follows the edges, and sharpened with its RCAS.
-   It goes in the effects chain, first (efectos::kReescalado), so it is valid in 3D and in ShaderHub, with generated frames and with
-   the Efectos preview (without it on one side of the line).
+   A video is not drawn at whatever resolution one wants, like a game: the player already stretched it until it filled the
+   window, and what the viewer captures measures what the screen does (a 1080p on the 4K monitor arrives at 3840x2160, with
+   each video texel made 2x2 pixels by the browser's bilinear filter). Upscaling it here is undoing that stretch and redoing
+   it better: the video's texels are recovered (it can be done, and exactly: what the browser painted is a bilinear function
+   between its texels' centres), they are brought up to the screen with FidelityFX FSR 1's EASU (AMD, MIT), which follows
+   the edges, and sharpened with its RCAS. It goes in the effects chain, first (efectos::kReescalado), so it is valid in 3D
+   and in ShaderHub, with generated frames and with the Efectos preview (without it on one side of the line).
 
-   What has to be known is how many pixels each video texel takes (the step `s`): 2 with a 1080p on 4K, 3 with a 720p. Nobody says it
-   (neither the capture nor MPRIS), so it is measured on the image: from time to time the viewer brings some crops of the source pixel
-   by pixel and here, for each possible step (those of the common video widths and heights), it is checked whether the crop FITS «an
-   image stretched bilinearly from a grid of that step»: the grid is fitted to the crop by least squares and what is left over is
-   measured. MEASURED on 29 Nov with a game frame of 3840x2160 reduced and stretched again: with the true grid 0.16 to 0.21 levels of
-   255 are left over (the rounding to 8 bits); with the next coarser one, 0.8 to 0.9; and without stretching (real 4K), 0.7 with the
-   finest and 2.8 with the coarsest.
-   Each crop votes for the coarsest grid it fits in, but only if it gives it away (see kEscalon, below). The grid is centred on the
-   screen, which is where a player that centres a video of even measures leaves it.
+   What has to be known is how many pixels each video texel takes (the step `s`): 2 with a 1080p on 4K, 3 with a 720p.
+   Nobody says it (neither the capture nor MPRIS), so it is measured on the image: from time to time the viewer brings some
+   crops of the source pixel by pixel and here, for each possible step (those of the common video widths and heights), it is
+   checked whether the crop FITS «an image stretched bilinearly from a grid of that step»: the grid is fitted to the crop by
+   least squares and what is left over is measured. MEASURED on 29 Nov with a game frame of 3840x2160 reduced and stretched
+   again: with the true grid 0.16 to 0.21 levels of 255 are left over (the rounding to 8 bits); with the next coarser one,
+   0.8 to 0.9; and without stretching (real 4K), 0.7 with the finest and 2.8 with the coarsest.
+   Each crop votes for the coarsest grid it fits in, but only if it gives it away (see kEscalon, below). The grid is centred
+   on the screen, which is where a player that centres a video of even measures leaves it.
 
-   It is only upscaled with a step of 2 or more: there the recovery is exact (each cell between four texel centres has at least 2x2
-   pixels inside) and the improvement is seen. With less (a 1440p on 4K, a 720p on the 2048 monitor), or if no grid fits (the video
-   already goes at the screen's resolution, or the player does not stretch bilinearly), it is left as it arrives, without going through
-   anything (the effects chain is not even set up). Here, what does not touch the card, to test it on its own:
-   tools/prueba_reescala.cpp */
+   It is only upscaled with a step of 2 or more: there the recovery is exact (each cell between four texel centres has at
+   least 2x2 pixels inside) and the improvement is seen. With less (a 1440p on 4K, a 720p on the 2048 monitor), or if no
+   grid fits (the video already goes at the screen's resolution, or the player does not stretch bilinearly), it is left as
+   it arrives, without going through anything (the effects chain is not even set up). Here, what does not touch the card, to
+   test it on its own: tools/prueba_reescala.cpp */
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -40,12 +40,13 @@ namespace reescala {
 /* ---- the settings (serve.conf): reescalado = si|no (without the key, si) · reescalado_final = pantalla|1080|1440|2160 ·
    reescalado_origen = auto|360|480|720|1080 · reescalado_nitidez = 0..1 ---- */
 struct Ajustes {
-  /* by default, on (Rodolfo: «el por defecto, que los videos se reescalen automaticamente a la resolucion del
-     monitor, con upscaler encendido, que haya boton de apagado pero que no sea por defecto asi»): only `reescalado = no` turns it
-     off. That is why what is not upscaled is left AS IT IS, without sharpening: without touching anything, nothing changes */
+  /* by default, on (Rodolfo: «el por defecto, que los videos se reescalen automaticamente a la resolucion del monitor, con
+     upscaler encendido, que haya boton de apagado pero que no sea por defecto asi»): only `reescalado = no` turns it off.
+     That is why what is not upscaled is left AS IT IS, without sharpening: without touching anything, nothing changes */
   bool puesto = true;
   int final = 0;            /* the resolution any video is taken to (its height); 0 = the screen's */
-                            /* smaller than the screen: those that already reach it are not touched; larger: it is upscaled to that size */
+                            /* smaller than the screen: those that already reach it are not touched; larger: it is upscaled
+                               to that size */
   int origen = 0;           /* the video's height; 0 = measured by itself */
   float nitidez = 0.5f;
   bool operator==(const Ajustes &o) const { return puesto == o.puesto && final == o.final && origen == o.origen && nitidez == o.nitidez; }
@@ -68,11 +69,11 @@ inline Ajustes deServeConf(const std::map<std::string, std::string> &sc) {
 }
 
 /* the minimum step it is upscaled with (see above) */
-/* (v1.23) Rodolfo: «toda resolucion menor a un monitor se debe reescalar». Before, 1.99: only where the recovery is exact. With
-   fewer than 2 pixels per texel (a 1440p on 4K: 1.5; a 720p on the 2048 monitor: 1.6) the shader approximates it. Below 1.4 almost
-   any image fits the grid and it cannot be said whether it comes stretched, nor would there be anything to gain (a 1080p on the 2048
-   one: 1.07). MEASURED with 1.2 (an 1800p on 4K): that grid took votes from crops of a stretched 720p and left it without a majority
-   (3.00:5 1.20:4) */
+/* (v1.23) Rodolfo: «toda resolucion menor a un monitor se debe reescalar». Before, 1.99: only where the recovery is exact.
+   With fewer than 2 pixels per texel (a 1440p on 4K: 1.5; a 720p on the 2048 monitor: 1.6) the shader approximates it.
+   Below 1.4 almost any image fits the grid and it cannot be said whether it comes stretched, nor would there be anything to
+   gain (a 1080p on the 2048 one: 1.07). MEASURED with 1.2 (an 1800p on 4K): that grid took votes from crops of a stretched
+   720p and left it without a majority (3.00:5 1.20:4) */
 constexpr double kPasoMinimo = 1.4;
 
 /* the common measures of a video: the 16:9 and the 4:3 ones */
@@ -80,18 +81,18 @@ struct Medidas {
   int w, h;
 };
 inline const std::vector<Medidas> &medidasCorrientes() {
-  /* (v1.23) and 144p (Rodolfo: «el video actual esta a 144p y me leia 720»): at 15 pixels per texel on 4K it was not among the
-     possible ones (it started at 240p and stopped at 12), and the coarsest it fitted was the 720p one, which is contained in its own
-     (15 = 5 x 3): the log said «votan 3 · 3.00:3» */
+  /* (v1.23) and 144p (Rodolfo: «el video actual esta a 144p y me leia 720»): at 15 pixels per texel on 4K it was not among
+     the possible ones (it started at 240p and stopped at 12), and the coarsest it fitted was the 720p one, which is
+     contained in its own (15 = 5 x 3): the log said «votan 3 · 3.00:3» */
   static const std::vector<Medidas> v = {{256, 144},  {426, 240},  {640, 360},  {854, 480},  {960, 540},   {1024, 576}, {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440},
                                          {192, 144},  {320, 240},  {480, 360},  {640, 480},  {768, 576},   {960, 720},  {1024, 768}, {1440, 1080}};
   return v;
 }
-/* the step with which a player shows a video of those measures on a w x h screen: it fits it whole, without deforming it (the same
-   step in width and height: an 854x480 on 3840x2160 goes at 4.4965 and not at 4.5) */
+/* the step with which a player shows a video of those measures on a w x h screen: it fits it whole, without deforming it
+   (the same step in width and height: an 854x480 on 3840x2160 goes at 4.4965 and not at 4.5) */
 inline double pasoDe(int w, int h, const Medidas &m) { return std::min((double)w / m.w, (double)h / m.h); }
-/* the possible steps on a `w` x `h` screen: those of the common measures, from 2 to kPasoMaximo pixels per texel, from the coarsest
-   to the finest and without repeating */
+/* the possible steps on a `w` x `h` screen: those of the common measures, from 2 to kPasoMaximo pixels per texel, from the
+   coarsest to the finest and without repeating */
 constexpr double kPasoMaximo = 20.5;   /* a 4:3 144p on 4K goes at 20; coarser than that does not fit a crop of 64 */
 inline std::vector<double> pasosPosibles(int w, int h) {
   std::vector<double> v;
@@ -113,8 +114,9 @@ inline double pasoDeAlto(int w, int h, int alto) {
 constexpr int kLado = 64;        /* each crop, lado x lado pixels of the source, without scaling */
 constexpr int kRecortes = 12;
 
-/* one axis of the bilinear operator: pixel i (its centre at x0 + i + 0.5) comes from texels idx[i] and idx[i]+1 of a grid of step
-   `s` with a texel edge at `c`; and its least squares fit (the normal equations are tridiagonal: they are left factored) */
+/* one axis of the bilinear operator: pixel i (its centre at x0 + i + 0.5) comes from texels idx[i] and idx[i]+1 of a grid
+   of step `s` with a texel edge at `c`; and its least squares fit (the normal equations are tridiagonal: they are left
+   factored) */
 struct Eje {
   int n = 0, m = 0;
   std::vector<int> idx;
@@ -162,8 +164,8 @@ inline void ajustar(const Eje &a, const double *p, int paso, double *t) {
   for (int j = a.m - 2; j >= 0; j--) t[j] -= a.cp[(size_t)j] * t[j + 1];
 }
 
-/* what is left over of a crop (grey from 0 to 255, lado x lado, its corner at x0, y0) when fitting it a grid of step `s` centred at
-   cx, cy: the average of |crop - what the grid gives|, in levels */
+/* what is left over of a crop (grey from 0 to 255, lado x lado, its corner at x0, y0) when fitting it a grid of step `s`
+   centred at cx, cy: the average of |crop - what the grid gives|, in levels */
 inline double sobra(const float *gris, int lado, int x0, int y0, double cx, double cy, double s) {
   const Eje ax = eje(x0, lado, cx, s), ay = eje(y0, lado, cy, s);
   const size_t n = (size_t)lado;
@@ -192,9 +194,9 @@ inline double sobra(const float *gris, int lado, int x0, int y0, double cx, doub
   return suma / (double)(n * n);
 }
 
-/* a crop's detail: how far each pixel is, on average, from the crop's average grey. A smooth one fits any grid and says nothing. (At
-   first it was measured from one pixel to the next, and a very stretched video, which changes little from pixel to pixel, was left
-   without crops: MEASURED with a 360p and a 480p on 4K, 2 of 12) */
+/* a crop's detail: how far each pixel is, on average, from the crop's average grey. A smooth one fits any grid and says
+   nothing. (At first it was measured from one pixel to the next, and a very stretched video, which changes little from
+   pixel to pixel, was left without crops: MEASURED with a 360p and a 480p on 4K, 2 of 12) */
 inline double detalle(const float *gris, int lado) {
   const size_t n = (size_t)lado * (size_t)lado;
   double m = 0.0, s = 0.0;
@@ -206,19 +208,20 @@ inline double detalle(const float *gris, int lado) {
 
 constexpr double kCabe = 0.34;        /* what may be left over to say that the crop fits the grid (the rounding gives 0.2) */
 constexpr double kDetalleMinimo = 4.0;
-/* (29 Nov, with the first real video) A crop only counts if it GIVES the grid AWAY: with the next coarser one at least double has to
-   be left over, and more than kEscalon. Rodolfo's log with the upscaling just installed: «medida 1: 8 recortes con detalle · 9.00:5
-   6.00:4 4.50:4 … 2.00:8», and the step jumping from 240p to 1080p, to 720p and to 480p every few seconds («la pantalla da parpadeos
-   mientras se ve un video, no parece hacer reescalado»). The soft part of a video (a blurred background, a face) fits ANY grid, and the
-   rule of «the coarsest the majority fits» ended up with a coarse one at random. MEASURED later with frames of real video
-   (tools/prueba_reescala.cpp): on a soft crop 0.35 · 0.32 · 0.28 · … · 0.18 are left over from the coarsest to the finest grid, without
-   a step; on one with detail of a stretched 720p, 2.15 · 0.17 · 1.56 (the step at its grid, and the next one no longer fits) */
+/* (29 Nov, with the first real video) A crop only counts if it GIVES the grid AWAY: with the next coarser one at least
+   double has to be left over, and more than kEscalon. Rodolfo's log with the upscaling just installed: «medida 1: 8
+   recortes con detalle · 9.00:5 6.00:4 4.50:4 … 2.00:8», and the step jumping from 240p to 1080p, to 720p and to 480p every
+   few seconds («la pantalla da parpadeos mientras se ve un video, no parece hacer reescalado»). The soft part of a video (a
+   blurred background, a face) fits ANY grid, and the rule of «the coarsest the majority fits» ended up with a coarse one at
+   random. MEASURED later with frames of real video (tools/prueba_reescala.cpp): on a soft crop 0.35 · 0.32 · 0.28 · … ·
+   0.18 are left over from the coarsest to the finest grid, without a step; on one with detail of a stretched 720p, 2.15 ·
+   0.17 · 1.56 (the step at its grid, and the next one no longer fits) */
 constexpr double kEscalon = 0.55;
 constexpr double kMayoria = 0.7;      /* of those that vote, how many have to agree */
 constexpr double kNitido = 1.0;       /* a sharp crop: with the coarsest grid more than this is left over */
 
-/* where the crops go in a w x h source: spread over the centre (away from the borders: the player's bar, the subtitles and the black
-   bars). `vuelta` shifts them a little from one measurement to the next */
+/* where the crops go in a w x h source: spread over the centre (away from the borders: the player's bar, the subtitles and
+   the black bars). `vuelta` shifts them a little from one measurement to the next */
 inline void sitios(int w, int h, int vuelta, int *x0, int *y0) {
   static const double fx[4] = {0.22, 0.41, 0.59, 0.78}, fy[3] = {0.30, 0.48, 0.66};
   const int dx = ((vuelta * 37) % 97) - 48, dy = ((vuelta * 53) % 61) - 30;
@@ -239,8 +242,8 @@ struct Votos {
   }
 };
 
-/* one measurement: from the crops (RGBA8, one after another, kLado x kLado each) of a w x h source, the votes. Each crop votes for the
-   coarsest grid it fits in, and only if there is a step (see kEscalon). In *dicho, the same as text */
+/* one measurement: from the crops (RGBA8, one after another, kLado x kLado each) of a w x h source, the votes. Each crop
+   votes for the coarsest grid it fits in, and only if there is a step (see kEscalon). In *dicho, the same as text */
 inline Votos votar(const uint8_t *rgba, const int *x0, const int *y0, int w, int h, std::string *dicho = nullptr) {
   const std::vector<double> pasos = pasosPosibles(w, h);
   const size_t px = (size_t)kLado * kLado, np = pasos.size();
@@ -250,8 +253,8 @@ inline Votos votar(const uint8_t *rgba, const int *x0, const int *y0, int w, int
   int conDetalle = 0, nitidos = 0, nitidosSinRejilla = 0, votan = 0;
   for (int k = 0; k < kRecortes && np > 0; k++) {
     const uint8_t *p = rgba + (size_t)k * px * 4;
-    /* BT.709's luma, that of 720p videos and above: with the video's matrix, the grey is its luma plane and the colour one (at half
-       resolution) does not count */
+    /* BT.709's luma, that of 720p videos and above: with the video's matrix, the grey is its luma plane and the colour one
+       (at half resolution) does not count */
     for (size_t i = 0; i < px; i++) g[i] = 0.2126f * p[i * 4] + 0.7152f * p[i * 4 + 1] + 0.0722f * p[i * 4 + 2];
     if (detalle(g.data(), kLado) < kDetalleMinimo) continue;
     conDetalle++;
@@ -270,8 +273,8 @@ inline Votos votar(const uint8_t *rgba, const int *x0, const int *y0, int w, int
     /* the step: the one before (the coarsest that is not almost the same) does not fit by far */
     size_t a = c;
     while (a > 0 && pasos[a - 1] / pasos[c] < 1.005) a--;
-    /* (v1.23) if it is the coarsest of all, it is compared with one of double step (which belongs to no video): before, such a crop did not
-       vote, and the coarsest of the list could never come out */
+    /* (v1.23) if it is the coarsest of all, it is compared with one of double step (which belongs to no video): before,
+       such a crop did not vote, and the coarsest of the list could never come out */
     const double antes = a > 0 ? r[a - 1] : sobra(g.data(), kLado, x0[k], y0[k], w * 0.5, h * 0.5, 2.0 * pasos[c]);
     if (antes < kEscalon || antes < 2.0 * std::max(r[c], 0.15)) continue;
     votos[c]++, votan++;
@@ -290,13 +293,14 @@ inline Votos votar(const uint8_t *rgba, const int *x0, const int *y0, int w, int
   return v;
 }
 
-/* From measurement to measurement (v1.23, second pass). Rodolfo: «cambios de resolucion no son detectados hasta que se reabre el
-   video». The log: with a real video 0, 1 or 2 crops vote per measurement («votan 1 · 3.00:1»), and the earlier rule asked in EACH
-   measurement for two votes and a majority: almost all were thrown away (a 720p took 65 s to come out) and a change half way did not
-   manage to gather three good measurements in a row. Now the votes ADD UP: the step with kVotosParaValer or more and kMayoria of the
-   votes of the last kMedidas measurements is valid. And a change is noticed sooner: if in the last two the votes (the same
-   kVotosParaValer and the same majority) are for another step, that one is valid from then on and the earlier is forgotten. Not stretched
-   (0): the sharp crops that fit no grid exceed that count and double the votes */
+/* From measurement to measurement (v1.23, second pass). Rodolfo: «cambios de resolucion no son detectados hasta que se
+   reabre el video». The log: with a real video 0, 1 or 2 crops vote per measurement («votan 1 · 3.00:1»), and the earlier
+   rule asked in EACH measurement for two votes and a majority: almost all were thrown away (a 720p took 65 s to come out)
+   and a change half way did not manage to gather three good measurements in a row. Now the votes ADD UP: the step with
+   kVotosParaValer or more and kMayoria of the votes of the last kMedidas measurements is valid. And a change is noticed
+   sooner: if in the last two the votes (the same kVotosParaValer and the same majority) are for another step, that one is
+   valid from then on and the earlier is forgotten. Not stretched (0): the sharp crops that fit no grid exceed that count
+   and double the votes */
 constexpr int kMedidas = 6, kVotosParaValer = 3;
 struct Historia {
   std::vector<Votos> ultimas;
@@ -335,8 +339,8 @@ struct Historia {
     if (todo >= 0.0) vale = todo;
   }
   double paso() const { return vale; }
-  /* the last measurement does not contradict what holds (no votes for another step, or more for its own): until it does not, or while
-     none holds, the viewer measures every second */
+  /* the last measurement does not contradict what holds (no votes for another step, or more for its own): until it does
+     not, or while none holds, the viewer measures every second */
   bool estable() const {
     if (vale < 0.0 || ultimas.empty()) return false;
     const Votos &u = ultimas.back();

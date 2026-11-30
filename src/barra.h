@@ -43,7 +43,8 @@ class DetectorBarra {
   };
 
   /* `rgba` is the whole frame reduced to w x h (first row at the top); `ahora` in seconds.
-     Returns the rows to be woven in 2D right now. It has memory, and setting the strip asks for more than keeping it (v0.82):
+     Returns the rows to be woven in 2D right now. It has memory, and setting the strip asks for more than keeping it
+     (v0.82):
        - to SET it, two analyses that see it within half a second, each with 4 rows passing the threshold or 2 passing
          double;
        - to KEEP it, 2 rows passing the threshold inside the strip are enough (or one passing double), and it is removed

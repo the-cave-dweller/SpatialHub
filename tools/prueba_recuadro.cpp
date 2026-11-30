@@ -127,7 +127,8 @@ int main(int argc, char **argv) {
     dice(!DetectorRecuadro::buscar(c.px.data(), S).hay, "con el video solo no hay recuadro");
   }
   {
-    /* an object with a lot of parallax (25 points out of 259: 10 % of the half) in front of the background: it is in BOTH halves */
+    /* an object with a lot of parallax (25 points out of 259: 10 % of the half) in front of the background: it is in BOTH
+       halves */
     Cuadro c(6);
     const std::vector<float> t = textura(S, S, 55, 6);
     for (int y = (int)(0.60f * S); y < (int)(0.80f * S); y++)
@@ -135,7 +136,8 @@ int main(int argc, char **argv) {
     dice(!DetectorRecuadro::buscar(c.px.data(), S).hay, "un objeto con mucho paralaje no pasa por recuadro");
   }
   {
-    /* with memory: it appears at once and withstands three misses (it moves with the mouse and some slip by); at the fourth, out */
+    /* with memory: it appears at once and withstands three misses (it moves with the mouse and some slip by); at the
+       fourth, out */
     DetectorRecuadro d;
     Cuadro con(7), sin(7);
     con.barra(0.90f).miniatura(0.24f, 0.75f, 0.365f, 0.875f), sin.barra(0.90f);

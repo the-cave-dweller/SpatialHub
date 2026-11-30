@@ -63,10 +63,10 @@ bool esOrden(const std::string &nombre) {
 /* The file's orders that carry a word or a path instead of a number: `leer` collects them in its text map. `camara` and
    `mono` are attended by the watcher; `capa` is attended by the VIEWER (`capa = ocultar|mostrar|alternar` is the key
    Ctrl+Shift+F1 sent by file, for when another full-screen window holds the display's keyboard), and `legado` is attended
-   by the VIEWER too (legacy mode: factory weave, no converter and simple pill). `vista` is the VIEWER's as well: `vista = 1`
-   asks it to dump the camera's frame to `camara.jpg` some eight times per second instead of every two seconds, which is what
-   the settings window's Previsualizacion checkbox needs to show the camera live while a session is open; `vista = 0` gives it
-   back its calm pace. */
+   by the VIEWER too (legacy mode: factory weave, no converter and simple pill). `vista` is the VIEWER's as well: `vista =
+   1` asks it to dump the camera's frame to `camara.jpg` some eight times per second instead of every two seconds, which is
+   what the settings window's Previsualizacion checkbox needs to show the camera live while a session is open; `vista = 0`
+   gives it back its calm pace. */
 static bool esOrdenTexto(const std::string &nombre) {
   return nombre == "camara" || nombre == "mono" || nombre == "capa" || nombre == "3d" ||
          nombre == "legado" || nombre == "vista" || nombre == "barra" || nombre == "dividido_suavizado" ||
@@ -79,8 +79,9 @@ static bool esOrdenTexto(const std::string &nombre) {
          nombre == "idioma" ||        /* `idioma = fr` (v1.07): the panel changed the language; the pill too */
          nombre == "atajos" ||        /* `atajos = recargar` (v1.09): a shortcut was changed in the panel */
          nombre == "preajuste" ||     /* `preajuste = 0|1|2`: the performance mode */
-         /* (v1.14) the pill's FPS box and the layer's FPS limit, at once. MEASURED when testing the limit: `fps_juego` was not in
-            this list and the settings window's order never reached the viewer (the switch only counted from the next video) */
+         /* (v1.14) the pill's FPS box and the layer's FPS limit, at once. MEASURED when testing the limit: `fps_juego` was
+            not in this list and the settings window's order never reached the viewer (the switch only counted from the next
+            video) */
          nombre == "fps_juego" || nombre == "capa_fps_tope";
 }
 
@@ -328,8 +329,8 @@ std::vector<std::string> historial(int n) {
 /* ---------------- the defaults and those saved per network ---------------- */
 
 std::string rutaServeConf() {
-  /* the same path the watcher reads (src/main.cpp), so that "factory" means the same here and there: what the program brings,
-     corrected with what the user put in serve.conf. */
+  /* the same path the watcher reads (src/main.cpp), so that "factory" means the same here and there: what the program
+     brings, corrected with what the user put in serve.conf. */
   const char *home = std::getenv("HOME");
   return std::string(home ? home : "") + "/.config/odysseyvk/serve.conf";
 }
@@ -363,8 +364,8 @@ std::map<std::string, double> valoresFabrica() {
 }
 
 bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::string *err) {
-  /* serve.conf is where the choice of camera and other start settings really live: ONE line is changed and the rest is left as
-     it is, comments included. If the key was not there, it is added at the end. Before touching it a copy is left in
+  /* serve.conf is where the choice of camera and other start settings really live: ONE line is changed and the rest is left
+     as it is, comments included. If the key was not there, it is added at the end. Before touching it a copy is left in
      `serve.conf.auterior`, in case the new choice leaves the tracking without a camera and one has to go back. */
   const std::string ruta = rutaServeConf();
   std::string contenido;
@@ -403,10 +404,10 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(ruta).parent_path(), ec);
   if (existia) {
-    /* The backup's name has carried a "u" (auterior) since it exists and that is how the README and the settings window announce
-       it; here ".anterior" was written, so from v0.57 on there were two files in ~/.config/odysseyvk: the new little backup and
-       the old one the documentation promised. The usual name is written. (`preferencias.log` does rotate to `.anterior`: they
-       are different things and no other name was promised there.) */
+    /* The backup's name has carried a "u" (auterior) since it exists and that is how the README and the settings window
+       announce it; here ".anterior" was written, so from v0.57 on there were two files in ~/.config/odysseyvk: the new
+       little backup and the old one the documentation promised. The usual name is written. (`preferencias.log` does rotate
+       to `.anterior`: they are different things and no other name was promised there.) */
     std::filesystem::copy_file(ruta, ruta + ".auterior",
                                std::filesystem::copy_options::overwrite_existing, ec);
   }

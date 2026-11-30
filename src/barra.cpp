@@ -50,10 +50,10 @@ void filaSuave(const uint8_t *fila, int x0, int n, std::vector<float> &sal) {
 float residuoFila(const uint8_t *fila, int w) {
   const int mitad = w / 2;
   /* Depth shifts one half against the other. Up to v0.89 up to 3 % of the half's width was searched (18 mm on this panel).
-     MEASURED in Rodolfo's sessions of 25/11 (19:03 to 19:05): those videos separate what is nearest by 29, 35 and 58 mm, that
-     is from 5 to 10 %; those pieces matched with no shift, the row gave 68 levels of residue and was taken for the player's
-     bar: the strip stayed on while the near object was on screen («a veces se quedaba el corte»). Now up to 12 % is searched
-     (72 mm). */
+     MEASURED in Rodolfo's sessions of 25/11 (19:03 to 19:05): those videos separate what is nearest by 29, 35 and 58 mm,
+     that is from 5 to 10 %; those pieces matched with no shift, the row gave 68 levels of residue and was taken for the
+     player's bar: the strip stayed on while the near object was on screen («a veces se quedaba el corte»). Now up to 12 %
+     is searched (72 mm). */
   const int D = std::max(3, mitad * 12 / 100);
   /* Pieces of a sixteenth of the half (an eighth before): where a near object ends and the background begins, the piece that
      catches both does not match whole with any shift, and the shorter the piece the less that rest weighs. MEASURED with an
@@ -132,10 +132,10 @@ Separacion medirSeparacion(const uint8_t *rgba, int w, int h) {
       }
     }
   }
-  /* blocks of 16 x 16 points of the left image, searched in the right one up to 10 % of the width on each side (on the panel,
-     almost 6 cm: the worst Rodolfo measured was 4). One row in every two is looked at. Only blocks with texture count (a
-     smooth sky matches with any shift) and whose best shift wins clearly. The black bars above and below have no texture and
-     drop out by themselves. */
+  /* blocks of 16 x 16 points of the left image, searched in the right one up to 10 % of the width on each side (on the
+     panel, almost 6 cm: the worst Rodolfo measured was 4). One row in every two is looked at. Only blocks with texture
+     count (a smooth sky matches with any shift) and whose best shift wins clearly. The black bars above and below have no
+     texture and drop out by themselves. */
   const int lado = 16, S = std::max(4, mitad / 10);
   std::vector<float> vistos;
   std::vector<float> coste((size_t)(2 * S + 1));
@@ -171,8 +171,8 @@ Separacion medirSeparacion(const uint8_t *rgba, int w, int h) {
         const float den = c0 - 2.0f * c1 + c2;
         if (den > 1e-3f) fino += 0.5f * (c0 - c2) / den;
       }
-      /* what is at x in the left one is at x + d in the right one: in front of the screen the left eye's image lies to the right
-         of the right eye's, that is d negative */
+      /* what is at x in the left one is at x + d in the right one: in front of the screen the left eye's image lies to the
+         right of the right eye's, that is d negative */
       vistos.push_back(-fino / (float)mitad);
     }
   sal.bloques = (int)vistos.size();
@@ -214,8 +214,8 @@ Filas2D DetectorBarra::analizar(const uint8_t *rgba, int w, int h, double ahora,
   med.umbral = std::max(kUmbralMin, 3.0f * med.centro + 3.0f);
   med.dividido = med.centro <= kNoDividido;
 
-  /* the first painted row of each area: it has to be accompanied (one more among the five that follow it towards the screen's
-     edge) */
+  /* the first painted row of each area: it has to be accompanied (one more among the five that follow it towards the
+     screen's edge) */
   auto acompanada = [&](int y, int paso) {
     int n = 0;
     for (int k = 0; k < 6; k++) {

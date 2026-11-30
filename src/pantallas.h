@@ -13,9 +13,9 @@
      Normal      the others: nothing of the 3D.
    MEASURED on Rodolfo's computer on 28 Nov: card2-DP-4 = SAM 7860 «Odyssey G90XF» 3840x2160 (EDID of 384 bytes) and
    card0-DP-7 = SUN «X7149A» 1600x1200; and over USB the lens board is 354b:0116 «Dimenco BV SR Lens Switch Board»: the
-   Odyssey 3D carries Dimenco's SR platform, the same as the Acer SpatialLabs ones (see CAMBIOS.md).
-   To test it without monitors: ODYSSEYVK_PANTALLAS_PRUEBA="DP-4|SAM|Odyssey G90XF|3840x2160;HDMI-A-1|GSM|LG ULTRAGEAR|2560x1440"
-   (or empty: none), and tools/prueba_pantallas.cpp */
+   Odyssey 3D carries Dimenco's SR platform, the same as the Acer SpatialLabs ones (see CAMBIOS.md). To test it without
+   monitors: ODYSSEYVK_PANTALLAS_PRUEBA="DP-4|SAM|Odyssey G90XF|3840x2160;HDMI-A-1|GSM|LG ULTRAGEAR|2560x1440" (or empty:
+   none), and tools/prueba_pantallas.cpp */
 #pragma once
 
 #include <algorithm>
@@ -64,9 +64,9 @@ inline Clase clasifica(const std::string &fabricante, const std::string &nombre)
   return Normal;
 }
 
-/* (v1.18) How a monitor that does 3D says so, read from its EDID (Rodolfo: «consider to also log the way this monitors handle
-  3d so we can bring new support as they are usually not 3d lens free 3d»). Almost none has a lens like the Odyssey: those
-  with glasses declare it in three places:
+/* (v1.18) How a monitor that does 3D says so, read from its EDID (Rodolfo: «consider to also log the way this monitors
+  handle 3d so we can bring new support as they are usually not 3d lens free 3d»). Almost none has a lens like the Odyssey:
+  those with glasses declare it in three places:
     - the base block's detailed timing (byte 17, bits 6, 5 and 0): field sequential, interleaved or side by side;
     - the HDMI block of the CTA-861 extension (OUI 00-0C-03): `3D_present` and the formats (frame packing, top and bottom,
       half side by side);
@@ -135,9 +135,9 @@ inline std::vector<std::string> estereoDeEdid(const std::string &edid) {
   return v;
 }
 
-/* (v1.18) `sin_3d = si` in serve.conf (the «Monitor 3D sin soporte» switch in Ajustes): the 3D display is treated as a normal
-   one, and everything goes to ShaderHub. It is read here, without more dependencies, because the panel, the service and the
-   command line look at it */
+/* (v1.18) `sin_3d = si` in serve.conf (the «Monitor 3D sin soporte» switch in Ajustes): the 3D display is treated as a
+   normal one, and everything goes to ShaderHub. It is read here, without more dependencies, because the panel, the service
+   and the command line look at it */
 inline bool forzado2D() {
   if (const char *e = std::getenv("ODYSSEYVK_SIN_3D")) return e[0] == '1';
   const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");

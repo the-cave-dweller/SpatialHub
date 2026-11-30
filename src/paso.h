@@ -11,9 +11,9 @@
    arrival (each arrival corrects it a little: if they come early it advances, if late it falls back), so a frame arriving up
    to half a frame before or after its time still comes out on pace. What it costs: the image goes, on average, half a frame
    behind (21 ms at 24) and up to a whole one.
-   If nothing has arrived at a tick (the frame is late), that frame comes out as soon as it arrives and the clock goes on with
-   its own; if two arrive between two ticks, the last one comes out (the other is lost: without keeping frames there is no
-   other way).
+   If nothing has arrived at a tick (the frame is late), that frame comes out as soon as it arrives and the clock goes on
+   with its own; if two arrive between two ticks, the last one comes out (the other is lost: without keeping frames there is
+   no other way).
    With the monitor at an integer number of refreshes per frame (119.88 Hz with a 23.976 film: exactly five; it is what
    «Movie Mode · 120 Hz» sets) the clock does not run freely: it is ANCHORED to the viewer's loops, which then draws on every
    refresh, and takes a new frame every N exact loops. That way each film frame lasts N refreshes, not one more or less; only
@@ -149,10 +149,10 @@ struct PasoFijo {
     }
     if (toque) {
       if (hayNuevo) return hayNuevo = false, debe = false, ultimaToma = ahora, true;
-      /* nothing to take. If the frame on screen has almost had its time, the one that arrives comes out on the spot; if it has
-         just been put (a late one that came out on the spot), it does not: the next one waits for its tick. Without this,
-         after a late one all of them came out on the spot (each tick was left without a frame because the previous one had
-         already taken it) */
+      /* nothing to take. If the frame on screen has almost had its time, the one that arrives comes out on the spot; if it
+         has just been put (a late one that came out on the spot), it does not: the next one waits for its tick. Without
+         this, after a late one all of them came out on the spot (each tick was left without a frame because the previous
+         one had already taken it) */
       vacios++;
       if (ultimaToma < 0.0 || ahora - ultimaToma >= 0.75 * T) debe = true;
       return false;

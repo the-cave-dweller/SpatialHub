@@ -18,17 +18,18 @@
 
 namespace {
 constexpr size_t kMaxHudVerts = 65536;
-/* std140: vec2 v2c[4] at 0, vec2 v3c[4] at 64, vec3 v4c[4] at 128 (stride 16, not 12), vec4 res at 192, tun1 at 208, tun2 at 224,
-   tun3 at 240. */
-/* weave.frag's std140 block: each vec2 or vec3 array takes 64 bytes (an array's alignment is rounded to 16) and then come eight vec4:
-   the fifth is the 2D/3D converter's, the sixth its fine settings (jitter and limits per eye), the seventh the weave's measurement and
-   the eighth the layers by depth (how much the background and the front are stretched). */
+/* std140: vec2 v2c[4] at 0, vec2 v3c[4] at 64, vec3 v4c[4] at 128 (stride 16, not 12), vec4 res at 192, tun1 at 208, tun2
+   at 224, tun3 at 240. */
+/* weave.frag's std140 block: each vec2 or vec3 array takes 64 bytes (an array's alignment is rounded to 16) and then come
+   eight vec4: the fifth is the 2D/3D converter's, the sixth its fine settings (jitter and limits per eye), the seventh the
+   weave's measurement and the eighth the layers by depth (how much the background and the front are stretched). */
 constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 = 208, kOffTun2 = 224,
                  kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
                  kOffTun14 = 416, kOffTun15 = 432;
-/* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader, kUboBytes has
-   to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave the block. */
+/* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
+   kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
+   the block. */
 static_assert(kOffTun15 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
 
 /* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
@@ -45,7 +46,8 @@ VkShaderModule makeModule(VkDevice dev, const unsigned char *spv, size_t n, std:
 }
 }  // namespace
 
-/* ------------------------------------------------------------------ start-up ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ start-up
+   ------------------------------------------------------------------ */
 
 bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *err) {
   dev_ = &dev;
@@ -53,7 +55,8 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   surface_ = surface;
   if (!createSwapchain(w, h, err)) return false;
 
-  /* the weave's set: 0 source · 1 corrA · 2 corrB · 3 parameters · 4 depth · 5 refined depth (v0.89) · 6 saliency grid (v1.12, debug view) */
+  /* the weave's set: 0 source · 1 corrA · 2 corrB · 3 parameters · 4 depth · 5 refined depth (v0.89) · 6 saliency grid
+     (v1.12, debug view) */
   VkDescriptorSetLayoutBinding b[7]{};
   for (int i : {0, 1, 2, 4, 5, 6}) {
     b[i].binding = (uint32_t)i;
@@ -81,7 +84,8 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
     return false;
   }
 
-  /* three sets per swapchain slot (weave, refining and interface), plus the small copy's and the three an off-screen frame asks for */
+  /* three sets per swapchain slot (weave, refining and interface), plus the small copy's and the three an off-screen frame
+     asks for */
   /* six images per weave set since v1.12 (two per slot) and one for the interface */
   VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 14 * (uint32_t)imgs_.size() + 28},
                                 {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * (uint32_t)imgs_.size() + 6}};
@@ -146,8 +150,9 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   for (VkPresentModeKHR m : modes)
     if (m == VK_PRESENT_MODE_FIFO_KHR) haveFifo = true;
   if (!haveFifo && np) pm_ = modes[0];
-  /* ODYSSEYVK_SIN_VSYNC=1 (workshop, v0.71): drawing without waiting for the refresh, ONLY to measure how many frames per second the program
-     gives when the panel does not hold it back. It is no good for looking at: without the panel's pace the weave breaks. */
+  /* ODYSSEYVK_SIN_VSYNC=1 (workshop, v0.71): drawing without waiting for the refresh, ONLY to measure how many frames per
+     second the program gives when the panel does not hold it back. It is no good for looking at: without the panel's pace
+     the weave breaks. */
   if (entornoOdyssey("ODYSSEYVK_SIN_VSYNC")) {
     for (VkPresentModeKHR m : modes)
       if (m == VK_PRESENT_MODE_MAILBOX_KHR) pm_ = m;
@@ -339,8 +344,8 @@ bool VkWeave::createPipelines(std::string *err) {
 
 void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView) {
   const VkSampler samp = dev_->sampler();
-  /* without a refining pass binding 5 carries the spare black image: the shader does not read it, but a binding always has to point to
-     something valid */
+  /* without a refining pass binding 5 carries the spare black image: the shader does not read it, but a binding always has
+     to point to something valid */
   VkDescriptorImageInfo si[6] = {{samp, srcView, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, corrA_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, corrB_.view, VK_IMAGE_LAYOUT_GENERAL},
@@ -518,11 +523,12 @@ void VkWeave::destroyFrames() {
   }
 }
 
-/* A buffer the CPU is going to READ (what comes down from the card). It has to be requested with HOST_CACHED: without that NVIDIA gives the
-   first memory type that meets "visible and coherent", which is the write-combined one, without cache, and reading it point by point is
-   extremely slow. MEASURED on 25 Nov (v0.69): bringing down the 518 x 518 copy (1 MB) for the network took 75 ms per estimation in the drawing
-   thread, nine panel refreshes stopped each time, and that is why the viewer ran at ~80 frames per second with the converter and only ~8 maps
-   per second came out. If the card has no cached memory, it falls to the earlier type. */
+/* A buffer the CPU is going to READ (what comes down from the card). It has to be requested with HOST_CACHED: without that
+   NVIDIA gives the first memory type that meets "visible and coherent", which is the write-combined one, without cache, and
+   reading it point by point is extremely slow. MEASURED on 25 Nov (v0.69): bringing down the 518 x 518 copy (1 MB) for the
+   network took 75 ms per estimation in the drawing thread, nine panel refreshes stopped each time, and that is why the
+   viewer ran at ~80 frames per second with the converter and only ~8 maps per second came out. If the card has no cached
+   memory, it falls to the earlier type. */
 static bool crearBufferDeLectura(VkDev *dev, VkDeviceSize bytes, VkBuffer &buf, VkDeviceMemory &mem,
                                  std::string *err) {
   const VkMemoryPropertyFlags base = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -628,7 +634,8 @@ bool VkWeave::resize(int w, int h) {
   return true;
 }
 
-/* ------------------------------------------------------------------ images ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ images
+   ------------------------------------------------------------------ */
 
 void VkWeave::barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags srcA,
                       VkAccessFlags dstA) {
@@ -799,10 +806,10 @@ const VkImg *VkWeave::fuenteReal() const {
 
 bool VkWeave::sourceFromDma(const GpuFrame &f, std::string *err) {
   VkImg img{};
-  /* (v1.18) First with its modifier (the memory's order, stated); only if the card does not accept it, without. Without the modifier the image is
-     read in the order the card would choose for that size, which only matches sometimes: MEASURED on 28 Nov, a 3840x2160 window looked fine and
-     one of 2048x1536 (Rodolfo's second screen: «se ve hortruible en la seguna pantalla») or of 750x792 came out scrambled in blocks. What the
-     first attempt says is left in the log, once */
+  /* (v1.18) First with its modifier (the memory's order, stated); only if the card does not accept it, without. Without the
+     modifier the image is read in the order the card would choose for that size, which only matches sometimes: MEASURED on
+     28 Nov, a 3840x2160 window looked fine and one of 2048x1536 (Rodolfo's second screen: «se ve hortruible en la seguna
+     pantalla») or of 750x792 came out scrambled in blocks. What the first attempt says is left in the log, once */
   std::string e1;
   if (!dev_->importImage(f, img, &e1, false)) {
     static bool dicho = false;
@@ -849,7 +856,8 @@ void VkWeave::setAtlas(const std::vector<uint8_t> &px, int w, int h) {
   atlasDirty_ = true;
 }
 
-/* ------------------------------------------------------------------ frame ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ frame
+   ------------------------------------------------------------------ */
 
 void VkWeave::fillUbo(uint8_t *dst) {
   memset(dst, 0, kUboBytes);
@@ -891,24 +899,26 @@ void VkWeave::fillUbo(uint8_t *dst) {
   t4[0] = (convOn_ && depthUsable_) ? 1.0f : 0.0f;   /* converter really active */
   t4[1] = convGain_;                                 /* how much each eye shifts */
   t4[2] = convRef_;                                  /* plane that stays still */
-  /* converter on but without a map yet (the first frame, or if the network fails): the shader has to paint the image WHOLE and flat. If it falls in
-     the side by side branch, two halves of the screen are seen next to each other, which was the first thing noticed on turning the converter on. */
+  /* converter on but without a map yet (the first frame, or if the network fails): the shader has to paint the image WHOLE
+     and flat. If it falls in the side by side branch, two halves of the screen are seen next to each other, which was the
+     first thing noticed on turning the converter on. */
   t4[3] = (convOn_ && !depthUsable_) ? 2.0f : 0.0f;
   /* fine converter: what Samsung's program does after the map and was missing here.
-     ODYSSEYVK_DITHER  jitter of the shift in pixels (0.35 by default; 0 turns it off). Theirs is 0.25 px (dither_strength 0.01 over 25 px of
+     ODYSSEYVK_DITHER  jitter of the shift in pixels (0.35 by default; 0 turns it off). Theirs is 0.25 px (dither_strength
+     0.01 over 25 px of
                        travel).
      ODYSSEYVK_TOPE    by default it limits each eye to what theirs limits: +12.67 px outwards and -9.98 px inwards (fraction of the width, read
-                       from the official config: virt.max_disparity 0.0033 / min_disparity -0.0026). With ODYSSEYVK_TOPE=0 the limit is
-                       removed. */
+                       from the official config: virt.max_disparity 0.0033 / min_disparity -0.0026). With ODYSSEYVK_TOPE=0
+                       the limit is removed. */
   float *t5 = (float *)(dst + kOffTun5);
-  /* Since v0.51 these two numbers are members of the viewer, not constants read once: the development window (`odysseyvk-ajustes`, or `ctl ajuste`)
-     moves them with the weave running. */
-  /* ODYSSEYVK_CANTO  width of the edge's bridge (0.004 by default). The smaller it is, the less shift is taken from an edge where the map changes a
-     lot: with the hole filling the map sets more edge, so this number is the one that decides how much relief an object's border keeps. 0 in the
-     shader means "the default", that is why it is always sent positive. */
+  /* Since v0.51 these two numbers are members of the viewer, not constants read once: the development window
+     (`odysseyvk-ajustes`, or `ctl ajuste`) moves them with the weave running. */
+  /* ODYSSEYVK_CANTO  width of the edge's bridge (0.004 by default). The smaller it is, the less shift is taken from an edge
+     where the map changes a lot: with the hole filling the map sets more edge, so this number is the one that decides how
+     much relief an object's border keeps. 0 in the shader means "the default", that is why it is always sent positive. */
   t5[0] = temblorPx_;
-  /* (the workshop) ODYSSEYVK_TOPE_ESCALA=<x>: the limits by that factor, with --mapa-fijo too (which does not go through the presets); the gain, with
-     ODYSSEYVK_RELIEVE */
+  /* (the workshop) ODYSSEYVK_TOPE_ESCALA=<x>: the limits by that factor, with --mapa-fijo too (which does not go through
+     the presets); the gain, with ODYSSEYVK_RELIEVE */
   static const float topeTaller = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_TOPE_ESCALA");
     return e ? (float)std::atof(e) : 0.0f;
@@ -917,41 +927,45 @@ void VkWeave::fillUbo(uint8_t *dst) {
   t5[1] = conTope_ ? 12.67f * topeX : 0.0f;
   t5[2] = conTope_ ? 9.98f * topeX : 0.0f;
   t5[3] = cantoS_;
-  /* ODYSSEYVK_FASE_TEMBLOR  jitter of the weave's own phase, in lens cycles. 0 by default (as it came). With 0.1 the weave's 4.3 px band goes down some
-     five times (measured in tools/mide_franjas.py on the shader's very formula) and the 3D hardly moves, because the fundamental loses only 7 %. It
-     serves to see whether the fine bands left with the relief off come from the filter's sharp cut. */
+  /* ODYSSEYVK_FASE_TEMBLOR  jitter of the weave's own phase, in lens cycles. 0 by default (as it came). With 0.1 the
+     weave's 4.3 px band goes down some five times (measured in tools/mide_franjas.py on the shader's very formula) and the
+     3D hardly moves, because the fundamental loses only 7 %. It serves to see whether the fine bands left with the relief
+     off come from the filter's sharp cut. */
   float *t6 = (float *)(dst + kOffTun6);
   t6[0] = faseTemblor_;
-  /* ODYSSEYVK_RAMPA_X and ODYSSEYVK_RAMPA_Y  clean phase ramp in cycles per panel pixel, the same for the three channels. It moves the pitch of the
-     written grid without touching anything else. Measured on the written frame (tools/paso_rejilla.py, `weave --solid`, solid 3840x2160 frame; the
-     target is what the Windows converter writes, kx 0.4501 = 2.2217 px = 0.34530 mm):
+  /* ODYSSEYVK_RAMPA_X and ODYSSEYVK_RAMPA_Y  clean phase ramp in cycles per panel pixel, the same for the three channels.
+     It moves the pitch of the written grid without touching anything else. Measured on the written frame
+     (tools/paso_rejilla.py, `weave --solid`, solid 3840x2160 frame; the target is what the Windows converter writes, kx
+     0.4501 = 2.2217 px = 0.34530 mm):
        ramp 0         kx 0.4473  ky -0.1598  2.2358 px = 0.34744 mm  beat every 353 px = 54.9 mm
        ramp -0.00283  kx 0.4501  ky -0.1598  2.2219 px = 0.34529 mm  beat every 3492 mm
-     "--pitch" (paso) also matches the pitch (0.995 -> kx 0.4500) but scales the whole lens ramp, and the offsets between the red/green/blue channels go
-     in there: it loosens the slant (ky -0.1589 instead of -0.1598). The ramp leaves the slant exact, so that is the key. Limit +/-0.05 cycles per pixel:
-     beyond that it is no longer fine tuning, it is another grid. */
-  /* The keys `[` `]` (x) and `;` `'` (y) add rampaDX/rampaDY on top of what the configuration says, to be able to tune the pitch looking at the screen
-     without restarting anything. The total is still limited to +/-0.05. */
+     "--pitch" (paso) also matches the pitch (0.995 -> kx 0.4500) but scales the whole lens ramp, and the offsets between
+     the red/green/blue channels go in there: it loosens the slant (ky -0.1589 instead of -0.1598). The ramp leaves the
+     slant exact, so that is the key. Limit +/-0.05 cycles per pixel: beyond that it is no longer fine tuning, it is another
+     grid. */
+  /* The keys `[` `]` (x) and `;` `'` (y) add rampaDX/rampaDY on top of what the configuration says, to be able to tune the
+     pitch looking at the screen without restarting anything. The total is still limited to +/-0.05. */
   const auto topaRampa = [](float v) { return (v > -0.05f && v < 0.05f) ? v : (v >= 0.05f ? 0.05f : -0.05f); };
   const float rrX = topaRampa(rampaBaseX_ + tune_.rampaDX);
   const float rrY = topaRampa(rampaBaseY_ + tune_.rampaDY);
   t6[1] = rrX;
   t6[2] = rrY;
-  /* Workshop probe (ODYSSEYVK_PRUEBA): a free slot of the block, 0 = normal. With 1 the shader outputs the left eye's sample, with 3 the same texture but
-     with the 2D pass's coordinate, with 4 the filter's weight and with 6 the base phase. It serves to see at which point of the computation an image
-     with content becomes a sheet of a single colour. */
+  /* Workshop probe (ODYSSEYVK_PRUEBA): a free slot of the block, 0 = normal. With 1 the shader outputs the left eye's
+     sample, with 3 the same texture but with the 2D pass's coordinate, with 4 the filter's weight and with 6 the base
+     phase. It serves to see at which point of the computation an image with content becomes a sheet of a single colour. */
   static const float kPruebaSombra = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_PRUEBA");
     return e ? (float)std::atof(e) : 0.0f;
   }();
-  /* The single-eye pattern (key `b`, v0.59) goes through the same slot with codes 12 and 13; the workshop probe, if requested through the environment,
-     rules over it. */
+  /* The single-eye pattern (key `b`, v0.59) goes through the same slot with codes 12 and 13; the workshop probe, if
+     requested through the environment, rules over it. */
   t6[3] = kPruebaSombra != 0.0f ? kPruebaSombra
         : (tune_.unOjo == 1 ? 12.0f : (tune_.unOjo == 2 ? 13.0f : 0.0f));
-  /* Layers by depth. `tun7.x` how much what lies BEHIND the rest plane is stretched and `tun7.y` what comes out IN FRONT; 0 in the slot = without scaling
-     (as always). The viewer starts these values from ODYSSEYVK_GAN_FONDO / ODYSSEYVK_GAN_FRENTE (which come from `fondo` and `frente` in serve.conf) and
-     the keys `j`/`k` and `u`/`i` move them on the go, 0.05 at a time. The scaling goes before the limits per eye (+12.67 out / 9.98 in), so however much
-     the background is raised it never leaves Samsung's budget. */
+  /* Layers by depth. `tun7.x` how much what lies BEHIND the rest plane is stretched and `tun7.y` what comes out IN FRONT; 0
+     in the slot = without scaling (as always). The viewer starts these values from ODYSSEYVK_GAN_FONDO /
+     ODYSSEYVK_GAN_FRENTE (which come from `fondo` and `frente` in serve.conf) and the keys `j`/`k` and `u`/`i` move them on
+     the go, 0.05 at a time. The scaling goes before the limits per eye (+12.67 out / 9.98 in), so however much the
+     background is raised it never leaves Samsung's budget. */
   static const float ganBaseFondo = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_GAN_FONDO");
     const float v = e ? (float)std::atof(e) : 0.0f;
@@ -973,15 +987,17 @@ void VkWeave::fillUbo(uint8_t *dst) {
     return (v >= -15.0f && v <= 15.0f) ? v : 0.0f;
   }();
   float *t7 = (float *)(dst + kOffTun7);
-  /* As soon as a layer key is pressed the viewer's values rule; while none has been touched, serve.conf's rule. `capaTocada` avoids the trap of going back
-     to 0 with the key: without it, a push lowered to 0 would fall back on the starting value. */
+  /* As soon as a layer key is pressed the viewer's values rule; while none has been touched, serve.conf's rule.
+     `capaTocada` avoids the trap of going back to 0 with the key: without it, a push lowered to 0 would fall back on the
+     starting value. */
   const bool capa = tune_.capaTocada;
   t7[0] = (capa || tune_.ganFondo > 0.0f) ? tune_.ganFondo : ganBaseFondo;
   t7[1] = (capa || tune_.ganFrente > 0.0f) ? tune_.ganFrente : ganBaseFrente;
   t7[2] = capa ? tune_.empFondo : empBaseFondo;
   t7[3] = capa ? tune_.empFrente : empBaseFrente;
-  /* The map's guided upscaling (v0.62, see mapaGuiado in weave.frag). ODYSSEYVK_JBU=0 turns it off and the cubic with the usual edge trimming comes back;
-     ODYSSEYVK_JBU_COLOR changes how much the colour of a map point has to resemble the pixel's to count (0.06 in RGB 0..1). */
+  /* The map's guided upscaling (v0.62, see mapaGuiado in weave.frag). ODYSSEYVK_JBU=0 turns it off and the cubic with the
+     usual edge trimming comes back; ODYSSEYVK_JBU_COLOR changes how much the colour of a map point has to resemble the
+     pixel's to count (0.06 in RGB 0..1). */
   static const bool kJbu = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_JBU");
     return !e || e[0] != '0';
@@ -1001,8 +1017,9 @@ void VkWeave::fillUbo(uint8_t *dst) {
     return !e || e[0] != '0';
   }();
   t8[3] = kCompresion ? 1.0f : 0.0f;
-  /* Motion parallax (v0.67): set by the viewer on each frame with setParalaje. For the workshop, ODYSSEYVK_PARALAJE_FIJO forces a value (-1..1) without
-     tracking: with +1 the left view is the unshifted image and the right one carries double, which is how it is checked with --dump. */
+  /* Motion parallax (v0.67): set by the viewer on each frame with setParalaje. For the workshop, ODYSSEYVK_PARALAJE_FIJO
+     forces a value (-1..1) without tracking: with +1 the left view is the unshifted image and the right one carries double,
+     which is how it is checked with --dump. */
   static const float kParalajeFijo = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_PARALAJE_FIJO");
     const float v = e ? (float)std::atof(e) : 99.0f;
@@ -1010,8 +1027,9 @@ void VkWeave::fillUbo(uint8_t *dst) {
   }();
   float *t9 = (float *)(dst + kOffTun9);
   t9[0] = kParalajeFijo < 50.0f ? kParalajeFijo : paralaje_;
-  /* Detail enhancement on the subject (v0.68, realceSujeto in weave.frag). Strength 0.4, the Hub's default (inpaint.detail.de_strength, which comes on
-     there). ODYSSEYVK_DETALLE / `detalle` in serve.conf change it; 0 turns it off. Limit 3, like the Hub's. */
+  /* Detail enhancement on the subject (v0.68, realceSujeto in weave.frag). Strength 0.4, the Hub's default
+     (inpaint.detail.de_strength, which comes on there). ODYSSEYVK_DETALLE / `detalle` in serve.conf change it; 0 turns it
+     off. Limit 3, like the Hub's. */
   static const float kDetalle = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_DETALLE");
     std::string s = e ? e : "";
@@ -1034,11 +1052,12 @@ void VkWeave::fillUbo(uint8_t *dst) {
   t11[3] = proporcion_;                     /* (v1.18) the full split one, at its proportion */
   hazAlUbo(dst);   /* (v1.18) ShaderBeam: tun12 and tun13 */
   memcpy(dst + kOffTun14, recuadro_, sizeof recuadro_);   /* (v1.18) the player's box */
-  /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader crazy: `clamp`, `mix` and even a
-     texture's coordinate with NaN are undefined, and in practice the result is an even GREY screen (the sampler's neutral) instead of an image, which is
-     exactly the "I see the viewer grey, no image". None should come out here (the lens's field, the keys and the network deliver finite numbers), but if
-     one ever slips in, we change it for the neutral and give notice: without this net the failure is silent and afterwards there is no way to know where
-     it came from. */
+  /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
+     crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even
+     GREY screen (the sampler's neutral) instead of an image, which is exactly the "I see the viewer grey, no image". None
+     should come out here (the lens's field, the keys and the network deliver finite numbers), but if one ever slips in, we
+     change it for the neutral and give notice: without this net the failure is silent and afterwards there is no way to
+     know where it came from. */
   {
     static const char *kMiembro[] = {"campo v2", "campo v3", "rampa v4", "res",      "tun1",
                                      "tun2",      "tun3",       "tun4",       "tun5", "tun6",
@@ -1069,9 +1088,9 @@ void VkWeave::fillUbo(uint8_t *dst) {
   }
 }
 
-/* (v1.18) the effects view: in the hole (in pixels of the swapchain image) the whole game at its proportion, black in what is left over, the left half
-   from the source and the right one from the effects' output (or from the source, without them), and a white line in the middle. All copies on the
-   card */
+/* (v1.18) the effects view: in the hole (in pixels of the swapchain image) the whole game at its proportion, black in what
+   is left over, the left half from the source and the right one from the effects' output (or from the source, without
+   them), and a white line in the middle. All copies on the card */
 void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo, const VkImg &fuente, VkImage conEfectos) {
   const float W = (float)lienzo.width, H = (float)lienzo.height;
   int rx = (int)std::lround(vista_[0] * W), ry = (int)std::lround(vista_[1] * H);
@@ -1084,7 +1103,8 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
   if (ih > rh) ih = rh, iw = (int)std::lround(rh * prop);
   iw &= ~1;
   const int ix = rx + (rw - iw) / 2, iy = ry + (rh - ih) / 2;
-  /* the line (if there is one, `corte` > 0): to its left the source, to its right the effects' output, each one in its place */
+  /* the line (if there is one, `corte` > 0): to its left the source, to its right the effects' output, each one in its
+     place */
   const int md = std::max(ix + 2, std::min(ix + iw - 2, (int)std::lround(vista_[4] * W)));
   const int mf = std::max(1, std::min(fuente.w - 1, (int)std::lround((double)(md - ix) * fuente.w / std::max(1, iw))));
   barrier(cb, destino, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
@@ -1207,18 +1227,20 @@ bool VkWeave::frame(std::string *err) {
   for (const Keep &k : keep_)
     if (k.gen == useGen) srcView = k.img.view, fuenteImg = &k.img;
   if (fuenteGenerada_) srcView = fuenteGenerada_;   /* (v1.18) a generated frame of the video */
-  /* (v1.18) the ReShade effects: the weave reads their output. They are run with each new frame of the source, or if a setting changed or an effect carries
-     time. And over the video's generated frames too (not before: «son solo de juegos», and with effects on videos the real one came out with them and the
-     generated ones without: it flickered) */
+  /* (v1.18) the ReShade effects: the weave reads their output. They are run with each new frame of the source, or if a
+     setting changed or an effect carries time. And over the video's generated frames too (not before: «son solo de juegos»,
+     and with effects on videos the real one came out with them and the generated ones without: it flickered) */
   bool correrEfectos = false;
   const bool genConImg = fuenteGenerada_ && fuenteGeneradaImg_ && fuenteGeneradaW_ > 0 && fuenteGeneradaH_ > 0;
   const int efW = genConImg ? fuenteGeneradaW_ : (fuenteImg ? fuenteImg->w : 0), efH = genConImg ? fuenteGeneradaH_ : (fuenteImg ? fuenteImg->h : 0);
   if (genConImg || (!fuenteGenerada_ && fuenteImg && fuenteImg->valid())) {
     VkImageView salidaEf = VK_NULL_HANDLE;
     if (efectos_.preparar(efW, efH, &salidaEf)) {
-      /* (v1.18) and with a new map if some effect reads the depth: MEASURED on 28 Nov with a photo as the source, the chain ran once, before the first map, and
-         DisplayDepth stayed «sin profundidad del 3D» for ever (the same with a paused game) */
-      /* (the last thing that went through the chain has to be what is going to be shown: this generated one, or the real one and not a generated one) */
+      /* (v1.18) and with a new map if some effect reads the depth: MEASURED on 28 Nov with a photo as the source, the chain
+         ran once, before the first map, and DisplayDepth stayed «sin profundidad del 3D» for ever (the same with a paused
+         game) */
+      /* (the last thing that went through the chain has to be what is going to be shown: this generated one, or the real
+         one and not a generated one) */
       correrEfectos = (genConImg ? fuenteGenerada_ != efectosDeGenerada_ : (useGen != efectosGen_ || efectosDeGenerada_ != VK_NULL_HANDLE)) ||
                       efectos_.sucia() || (efectos_.conProfundidad() && depthUsable_ && mapaGen_ != efectosMapaGen_);
       if (efectosEnPantalla_) srcView = salidaEf;   /* (v1.18) otherwise, only for the effects view */
@@ -1230,8 +1252,8 @@ bool VkWeave::frame(std::string *err) {
   /* the slot's descriptors */
   writeWeaveSet(s.weave, srcView, s.ubo, finoEnUso_ ? fino_.view : VK_NULL_HANDLE);
   writeHudSet(s.hud, atlas_.view);
-  /* The refining pass is only repeated if something it depends on changed (the image, the map or the relief's numbers): with a 30 fps video on a 120 Hz panel
-     it is three out of four frames saved, and with the image still, all of them. */
+  /* The refining pass is only repeated if something it depends on changed (the image, the map or the relief's numbers):
+     with a 30 fps video on a 120 Hz panel it is three out of four frames saved, and with the image still, all of them. */
   bool pintarFino = false;
   if (finoEnUso_) {
     uint8_t pre[kUboBytes];
@@ -1290,7 +1312,8 @@ bool VkWeave::frame(std::string *err) {
   barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 
-  /* (v1.24) the source's crops that were requested (the upscaling measures with them): their copy, in this same command list */
+  /* (v1.24) the source's crops that were requested (the upscaling measures with them): their copy, in this same command
+     list */
   cuadro_++;
   if (recEstado_ == 1 && fuenteImg && fuenteImg->valid() && recorte_.valid()) grabarRecortes(cb, *fuenteImg);
   /* (v1.26) the network's new map, before anything reads it; and the small copy requested for the next pass */
@@ -1307,9 +1330,10 @@ bool VkWeave::frame(std::string *err) {
 
   /* (v1.18) the effects, before anything that reads the source */
   if (correrEfectos) {
-    /* (v1.18) the effects' depth: the previous frame's refined one if there is one (with the map's edge on the image's edge and in two bytes; this frame's is
-       painted later, below) and the source fills the screen (the refining goes at screen size); otherwise, the map. MEASURED on 28 Nov with the map alone:
-       around Cyberpunk's weapon the occlusion (qUINT_mxao) left stains on the street, because the map's edge does not fall on the weapon's */
+    /* (v1.18) the effects' depth: the previous frame's refined one if there is one (with the map's edge on the image's edge
+       and in two bytes; this frame's is painted later, below) and the source fills the screen (the refining goes at screen
+       size); otherwise, the map. MEASURED on 28 Nov with the map alone: around Cyberpunk's weapon the occlusion
+       (qUINT_mxao) left stains on the street, because the map's edge does not fall on the weapon's */
     const VkImage efEntrada = genConImg ? fuenteGeneradaImg_ : fuenteImg->img;   /* (v1.18) the generated one, or the real one */
     const bool conFino = finoEnUso_ && finoPintado_ && fino_.valid() && depthUsable_ && efW == finoW_ && efH == finoH_;
     if (conFino)
@@ -1340,9 +1364,10 @@ bool VkWeave::frame(std::string *err) {
   vkCmdSetViewport(cb, 0, 1, &vpc);
   vkCmdSetScissor(cb, 0, 1, &scis);
 
-  /* (v1.18) the effects preview: on top of the weave and under the interface; if it covers the whole screen, the weave is not painted (it is not rendered
-     twice) */
-  /* (v1.18) with a generated frame of the video in front too (not before: with frame generation the view only came out on the real frame, one in four) */
+  /* (v1.18) the effects preview: on top of the weave and under the interface; if it covers the whole screen, the weave is
+     not painted (it is not rendered twice) */
+  /* (v1.18) with a generated frame of the video in front too (not before: with frame generation the view only came out on
+     the real frame, one in four) */
   const bool conVista = swapCopiable_ && vista_[2] > 0.0f && vista_[3] > 0.0f && (genConImg || (!fuenteGenerada_ && fuenteImg && fuenteImg->valid()));
   const bool vistaTapa = conVista && !vistaSoloIzq_ && vista_[0] <= 0.001f && vista_[1] <= 0.001f && vista_[0] + vista_[2] >= 0.999f && vista_[1] + vista_[3] >= 0.999f;
 
@@ -1432,10 +1457,10 @@ VkWeave::TiemposCuadro VkWeave::tomaTiempos() {
   return t;
 }
 
-/* ---------------- the map's refining pass (v0.89) ----------------
-   The image where the refined depth is drawn: of the size of what is going to be painted and with the swapchain's format (that way the same weave pipeline is
-   valid). It always lives in the GENERAL layout: it is written in one pass and read in the next one of the same frame, with a barrier in between, without changing
-   its layout. */
+/* ---------------- the map's refining pass (v0.89) ---------------- The image where the refined depth is drawn: of the size
+   of what is going to be painted and with the swapchain's format (that way the same weave pipeline is valid). It always
+   lives in the GENERAL layout: it is written in one pass and read in the next one of the same frame, with a barrier in
+   between, without changing its layout. */
 bool VkWeave::asegurarFino(int w, int h) {
   if (fino_.valid() && finoW_ == w && finoH_ == h) return true;
   if (!dev_ || w <= 0 || h <= 0) return false;
@@ -1469,8 +1494,8 @@ bool VkWeave::asegurarFino(int w, int h) {
   return true;
 }
 
-/* The refining pass's parameters: the frame's, with the «refining pass» flag (tun4.w = 3), the window of its image's size and without the flag that the refined
-   depth is already done. */
+/* The refining pass's parameters: the frame's, with the «refining pass» flag (tun4.w = 3), the window of its image's size
+   and without the flag that the refined depth is already done. */
 void VkWeave::uboDelAfinado(uint8_t *dst) const {
   memcpy(dst, uboData_, kUboBytes);
   float *res = (float *)(dst + kOffRes);
@@ -1560,8 +1585,8 @@ void VkWeave::pasoFino(VkCommandBuffer cb, VkDescriptorSet set) {
                        nullptr, 0, nullptr, 1, &b);
 }
 
-/* Off-screen frame. Draws the weave and the interface in an image of the panel's size and copies it to the CPU. It presents nothing: it serves for --dump and to
-   compare Vulkan's drawing with OpenGL's frame by frame. */
+/* Off-screen frame. Draws the weave and the interface in an image of the panel's size and copies it to the CPU. It presents
+   nothing: it serves for --dump and to compare Vulkan's drawing with OpenGL's frame by frame. */
 bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) {
   if (!dev_ || pw_ <= 0 || ph_ <= 0) {
     if (err) *err = "el trazador no está listo";
@@ -1575,8 +1600,8 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
   finoEnUso_ = !copiaPura && cantosFinos_ && convOn_ && depthUsable_ && asegurarFino(pw_, ph_);
   fillUbo(uboData_);
   if (copiaPura) {
-    /* the shader's copy pass outputs the source as it is, without the lens's field or weave: that way one sees whether a flat frame comes from the incoming image or
-       from the weave's computations */
+    /* the shader's copy pass outputs the source as it is, without the lens's field or weave: that way one sees whether a
+       flat frame comes from the incoming image or from the weave's computations */
     ((float *)(uboData_ + kOffTun4))[3] = 1.0f;
     ((float *)(uboData_ + kOffTun12))[0] = 0.0f;   /* (v1.18) and without ShaderBeam's beam */
   }
@@ -1737,9 +1762,9 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
   return ok;
 }
 
-/* ---------------- converter of normal video to 3D ----------------
-   The depth model works with a small copy of the image. Reducing it here, on the GPU itself, costs almost nothing and avoids bringing down the whole frame's 33 MB: it
-   brings down one MB. */
+/* ---------------- converter of normal video to 3D ---------------- The depth model works with a small copy of the image.
+   Reducing it here, on the GPU itself, costs almost nothing and avoids bringing down the whole frame's 33 MB: it brings
+   down one MB. */
 
 bool VkWeave::prepareConverter(int sz, std::string *err) {
   if (!dev_) {
@@ -1761,7 +1786,8 @@ bool VkWeave::prepareConverter(int sz, std::string *err) {
     if (err) *err = "buffer de paso del conversor: " + e2;
     return false;
   }
-  /* this fixed pass's parameters are always the same: window of the copy's size and weave off (in that mode the program passes the whole image, without halves) */
+  /* this fixed pass's parameters are always the same: window of the copy's size and weave off (in that mode the program
+     passes the whole image, without halves) */
   uint8_t ub[kUboBytes];
   memset(ub, 0, sizeof ub);
   float *res = (float *)(ub + kOffRes);
@@ -1791,11 +1817,12 @@ int VkWeave::fuenteAlto() const {
   return f && f->valid() ? f->h : 0;
 }
 
-/* (v1.18) each crop is copied from the source (which is in GENERAL) to its place in an RGBA8 image of our own, without a filter and at its size (the copy converts the
-   format: from BGRA or 10 bits RGBA8 comes out), and from there it comes down to the CPU.
-   (v1.24) In three steps and without waiting for the card: pedirRecortes notes which ones; frame() records the copy in that frame's command list (grabarRecortes);
-   tomarRecortes reads them when that list has finished (the frame slots are few and before using one again its fence is waited for: once as many frames as slots plus one
-   have gone by, it is done) */
+/* (v1.18) each crop is copied from the source (which is in GENERAL) to its place in an RGBA8 image of our own, without a
+   filter and at its size (the copy converts the format: from BGRA or 10 bits RGBA8 comes out), and from there it comes down
+   to the CPU.
+   (v1.24) In three steps and without waiting for the card: pedirRecortes notes which ones; frame() records the copy in that
+   frame's command list (grabarRecortes); tomarRecortes reads them when that list has finished (the frame slots are few and
+   before using one again its fence is waited for: once as many frames as slots plus one have gone by, it is done) */
 bool VkWeave::pedirRecortes(const int *x0, const int *y0, int n, int lado, std::string *err) {
   if (!dev_ || n <= 0 || lado <= 0 || recEstado_ != 0) return false;
   const int aw = lado * n, ah = lado;
@@ -1852,18 +1879,21 @@ bool VkWeave::tomarRecortes(std::vector<uint8_t> &rgba) {
   return true;
 }
 
-/* (v1.26) THE SMALL COPY AND THE MAP, WITHOUT STOPPING THE DRAWING. Rodolfo: «el framegen da stutters si esta junto al upscaling en
-   videos» (and before, «noto pequeños stutters en el video»). The log of 29 Nov, in stretches of 5 s at 165 Hz (a refresh every 6.06 ms): without frame generation, the
-   viewer's loop did not go past one refresh in 91 to 100 % of the stretches («leer» 1.6 to 2.4 ms); with it, only in 0 to 40 % («leer» 2.8 to 4.0 ms, «subir» 3), with
-   upscaling or without it, and worse at 6K. The two things that get longer are these two, six times per second each: reading the small copy for the network and uploading the
-   map it returns. Both waited for the whole card (`vkDeviceWaitIdle`) and then sent their command list and waited for it, in the drawing thread; with the card also generating
-   frames and upscaling, the wait grows. Now they go like the upscaling's crops (v1.24): the small copy is painted and copied INSIDE the next frame's command list and picked up
-   a few frames later (`pedirChico`, `tomarChico`), and the map is left in its buffer and that same list copies it before anything reads it. The network gets the frame some 4
-   refreshes later (24 ms at 165 Hz). The usual reading (`readSmall`) is left for whoever asks for it on its own (the kind of video), and cancels the requested one if there was
-   one */
+/* (v1.26) THE SMALL COPY AND THE MAP, WITHOUT STOPPING THE DRAWING. Rodolfo: «el framegen da stutters si esta junto al
+   upscaling en videos» (and before, «noto pequeños stutters en el video»). The log of 29 Nov, in stretches of 5 s at 165 Hz
+   (a refresh every 6.06 ms): without frame generation, the viewer's loop did not go past one refresh in 91 to 100 % of the
+   stretches («leer» 1.6 to 2.4 ms); with it, only in 0 to 40 % («leer» 2.8 to 4.0 ms, «subir» 3), with upscaling or without
+   it, and worse at 6K. The two things that get longer are these two, six times per second each: reading the small copy for
+   the network and uploading the map it returns. Both waited for the whole card (`vkDeviceWaitIdle`) and then sent their
+   command list and waited for it, in the drawing thread; with the card also generating frames and upscaling, the wait
+   grows. Now they go like the upscaling's crops (v1.24): the small copy is painted and copied INSIDE the next frame's
+   command list and picked up a few frames later (`pedirChico`, `tomarChico`), and the map is left in its buffer and that
+   same list copies it before anything reads it. The network gets the frame some 4 refreshes later (24 ms at 165 Hz). The
+   usual reading (`readSmall`) is left for whoever asks for it on its own (the kind of video), and cancels the requested one
+   if there was one */
 bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero, std::string *err) {
-  /* the same parameters as the large pass, but with the copy's window, the weave off and the converter off: that way the copy comes out clean and with the same orientation as
-     the source */
+  /* the same parameters as the large pass, but with the copy's window, the weave off and the converter off: that way the
+     copy comes out clean and with the same orientation as the source */
   {
     uint8_t ub[kUboBytes];
     memcpy(ub, uboData_, sizeof ub);
@@ -1876,7 +1906,8 @@ bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero,
     t4[3] = 1.0f;   /* pure copy: without the lens's field or weave */
     if (entera) ((float *)(ub + kOffTun10))[0] = 0.0f;   /* the whole frame, even if the converter uses half the source */
     if (anchoEntero > 0.0f) {
-      /* (v1.18) without deforming: the shader takes its place from gl_FragCoord / res, so it is enough to tell it another width */
+      /* (v1.18) without deforming: the shader takes its place from gl_FragCoord / res, so it is enough to tell it another
+         width */
       res[0] = anchoEntero;
       ((float *)(ub + kOffTun11))[3] = 0.0f;
       memset(ub + kOffTun14, 0, 16);
@@ -1889,8 +1920,8 @@ bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero,
     memcpy(q, ub, kUboBytes);
     vkUnmapMemory(dev_->device(), smallUboMem_);
   }
-  /* we write the complete set of bindings, not only the image: the corrections and the depth map change over time and an unwritten binding lets garbage be read in the
-     parameters */
+  /* we write the complete set of bindings, not only the image: the corrections and the depth map change over time and an
+     unwritten binding lets garbage be read in the parameters */
   writeWeaveSet(smallSet_, srcView, smallUbo_);
   return true;
 }
@@ -1957,12 +1988,15 @@ bool VkWeave::pedirChico(std::string *err) {
   return true;
 }
 bool VkWeave::tomarChico(std::vector<uint8_t> &rgba) {
-  /* recorded in frame chicoCuadro_: its command list has finished when its slot has been used again (frame() waits for its fence) */
+  /* recorded in frame chicoCuadro_: its command list has finished when its slot has been used again (frame() waits for its
+     fence) */
   if (chicoEstado_ != 2) return false;
   bool lista = cuadro_ >= chicoCuadro_ + slots_.size() + 1;
-  /* (v1.30) or before, as soon as the card finished that list: while its slot has not been used again, its fence is that frame's, and it is looked at without waiting. Waiting
-     for the slot's whole turn was 4 or 5 refreshes (24 to 30 ms at 165 Hz, 67 to 83 at 60) between requesting the copy and having it: MEASURED in the separate compositor at 60
-     Hz, with 24 maps per second requested 7.6 came out. The copy is the image the map is made with: what it takes to arrive is how far the map is behind what is seen */
+  /* (v1.30) or before, as soon as the card finished that list: while its slot has not been used again, its fence is that
+     frame's, and it is looked at without waiting. Waiting for the slot's whole turn was 4 or 5 refreshes (24 to 30 ms at
+     165 Hz, 67 to 83 at 60) between requesting the copy and having it: MEASURED in the separate compositor at 60 Hz, with
+     24 maps per second requested 7.6 came out. The copy is the image the map is made with: what it takes to arrive is how
+     far the map is behind what is seen */
   if (!lista && cuadro_ > chicoCuadro_ && cuadro_ < chicoCuadro_ + slots_.size() && chicoHueco_ < slots_.size() &&
       slots_[chicoHueco_].fence && vkGetFenceStatus(dev_->device(), slots_[chicoHueco_].fence) == VK_SUCCESS)
     lista = true;
@@ -1990,7 +2024,8 @@ bool VkWeave::readSmall(std::vector<uint8_t> &rgba, std::string *err, bool enter
   chicoEstado_ = 0;   /* (v1.26) the one requested without waiting, if there was one, is cancelled: this one uses its same image and its same buffer */
   /* we read on the CPU: first we make sure the card is not using any of this */
   waitIdle();
-  /* the picture the network is due is the same one that is going to be drawn: it may be a frame that has not yet gone through frame() (next_) or the last one that did (keep_) */
+  /* the picture the network is due is the same one that is going to be drawn: it may be a frame that has not yet gone
+     through frame() (next_) or the last one that did (keep_) */
   const VkImg *fuente = next_.valid() ? &next_ : (!keep_.empty() ? &keep_.back().img : &black_);
   if (!prepararChico(fuente->view, entera, anchoEntero, err)) return false;
   VkCommandBuffer cb = dev_->beginOneTime(err);
@@ -2008,16 +2043,18 @@ bool VkWeave::setDepthMap(const uint8_t *g, int w, int h, std::string *err) {
   const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h;
   const VkDeviceSize nrg = n * 2;
 
-  /* Before uploading anything, each eye gets its own map: the parallax shift leaves behind an object's edge a hole without colour (in Samsung's program it is covered by
-     warp.least_hole, warp.hole_edge and inpaint.push/pull). Here the MAP is filled in the destination place and with the guard that the nearest surface wins, which is what
-     removes the smeared edge. See src/hoyos.cpp and tools/prueba_hoyos.cpp, which measures it without looking at the panel.
-     ODYSSEYVK_HOYOS=0 turns it off: the two channels then carry the raw map, which is exactly what v0.35 did. */
+  /* Before uploading anything, each eye gets its own map: the parallax shift leaves behind an object's edge a hole without
+     colour (in Samsung's program it is covered by warp.least_hole, warp.hole_edge and inpaint.push/pull). Here the MAP is
+     filled in the destination place and with the guard that the nearest surface wins, which is what removes the smeared
+     edge. See src/hoyos.cpp and tools/prueba_hoyos.cpp, which measures it without looking at the panel. ODYSSEYVK_HOYOS=0
+     turns it off: the two channels then carry the raw map, which is exactly what v0.35 did. */
   static const bool conHoyos = hoyosActivo();
   mapRG_.resize((size_t)nrg);
   int huecos = 0;
   const auto tHoyos0 = std::chrono::steady_clock::now();
   if (conHoyos && !cantosFinos_) {
-    /* convGain_ is in screen units; multiplied by the map's width it becomes points of the map itself, which is the measure we spread in */
+    /* convGain_ is in screen units; multiplied by the map's width it becomes points of the map itself, which is the measure
+       we spread in */
     rellenarVistas(g, w, convGain_ * (float)w, convRef_, mapRG_.data(), &huecos);
   } else {
     for (VkDeviceSize i = 0; i < n; i++) { mapRG_[2 * i] = g[i]; mapRG_[2 * i + 1] = g[i]; }
@@ -2029,8 +2066,9 @@ bool VkWeave::setDepthMap(const uint8_t *g, int w, int h, std::string *err) {
   return subirMapaRG(mapRG_.data(), w, h, err);
 }
 
-/* The map already spread in its two channels (one per eye, with the holes filled). Since v0.69 the viewer brings it done from the network's thread: filling the holes here, in
-   the drawing thread, took from 0.5 to 17 ms depending on whether it fought the network for the CPU, and each time it went past 8 a refresh was lost. */
+/* The map already spread in its two channels (one per eye, with the holes filled). Since v0.69 the viewer brings it done
+   from the network's thread: filling the holes here, in the drawing thread, took from 0.5 to 17 ms depending on whether it
+   fought the network for the CPU, and each time it went past 8 a refresh was lost. */
 bool VkWeave::setDepthMapRG(const uint8_t *rg, int w, int h, std::string *err) {
   if (!dev_ || !rg || w <= 0 || h <= 0) {
     if (err) *err = "mapa de profundidad vacio";
@@ -2069,7 +2107,8 @@ bool VkWeave::subirMapaRG(const uint8_t *rg, int w, int h, std::string *err, int
       return false;
     depthW_ = w, depthH_ = h;
   } else {
-    /* and now we only move bytes inside the same image: creating and deleting an image on each frame ended up leaving the card without device memory */
+    /* and now we only move bytes inside the same image: creating and deleting an image on each frame ended up leaving the
+       card without device memory */
     void *p = nullptr;
     if (vkMapMemory(dev_->device(), mapStageMem_, 0, nrg, 0, &p) != VK_SUCCESS) {
       if (err) *err = "no se pudo preparar el mapa de profundidad";
@@ -2077,15 +2116,16 @@ bool VkWeave::subirMapaRG(const uint8_t *rg, int w, int h, std::string *err, int
     }
     memcpy(p, rg, (size_t)nrg);
     vkUnmapMemory(dev_->device(), mapStageMem_);
-    /* (v1.26) and its copy to the image goes in the next frame's command list (grabarMapa), without waiting for the card here */
+    /* (v1.26) and its copy to the image goes in the next frame's command list (grabarMapa), without waiting for the card
+       here */
     mapaPorCopiar_ = true;
   }
   depthUsable_ = true;
   return true;
 }
 
-/* The saliency grid for the debug view (v1.12). Like the map: the image is created the first time (or if the side changes) and then only bytes are copied through a fixed staging
-   buffer. */
+/* The saliency grid for the debug view (v1.12). Like the map: the image is created the first time (or if the side changes)
+   and then only bytes are copied through a fixed staging buffer. */
 bool VkWeave::setSaliencia(const uint8_t *s, int lado, std::string *err) {
   if (!dev_ || !s || lado <= 0) {
     if (err) *err = "rejilla de saliencia vacia";

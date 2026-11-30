@@ -39,11 +39,11 @@ struct DetectorRecuadro {
   void olvidar() { *this = DetectorRecuadro{}; }
 
   /* this frame's box (RGBA of lado x lado, the whole frame as seen on screen), without memory.
-     (v1.18, second pass) Rodolfo, with the first one already installed: «sigue esto medio roto». MEASURED on 29 Nov with five
-     captures of the player at its scale (2560 x 1440 CSS points): the earlier finder (what does not match between the two
-     halves) got 2 of 5 right, and in one it overshot 3.5 % to the left. A video with a lot of separation between its two
-     images («Edge of Space») does not match over half the screen, with or without a thumbnail, so that way is not possible.
-     Now what the thumbnail has of its own is looked for:
+     (v1.18, second pass) Rodolfo, with the first one already installed: «sigue esto medio roto». MEASURED on 29 Nov with
+     five captures of the player at its scale (2560 x 1440 CSS points): the earlier finder (what does not match between the
+     two halves) got 2 of 5 right, and in one it overshot 3.5 % to the left. A video with a lot of separation between its
+     two images («Edge of Space») does not match over half the screen, with or without a thumbnail, so that way is not
+     possible. Now what the thumbnail has of its own is looked for:
        - a FRAME: four straight and closed edges (standing on the left and right, lying above and below), each one with an
          edge along 82 % of its length, of a thumbnail's size and shape and with its foot between 84 and 93.5 % of the height
          (just above the time bar);

@@ -17,8 +17,9 @@ struct EyePose {
 
 struct WeaveTuning {
   /* slope of the triangular filter between views: going from one view to the other takes 1/slope of the cycle. Samsung's is
-     10 (almost a step). On 26 Nov a default of 4 was tried so that, when moving the head, the other eye's image came in little
-     by little, and Rodolfo saw a guitar's strings double («duplica cuerdas»); trying live between 10 and 100 %, the choice was
+     10 (almost a step). On 26 Nov a default of 4 was tried so that, when moving the head, the other eye's image came in
+     little by little, and Rodolfo saw a guitar's strings double («duplica cuerdas»); trying live between 10 and 100 %, the
+     choice was
      10. In the panel: «Suavizar entre las vistas» (`filtro` in serve.conf). */
   float filterSlope = 10.0f;
   float xtalkFac = 0.0128535f; /* static crosstalk (pre-distortion) */
@@ -28,10 +29,10 @@ struct WeaveTuning {
   float conv = 0.0f;           /* convergence: horizontal shift of one view */
   float align = 0.0f;          /* global phase offset (cycles) to align with the physical lens */
   float pitch = 1.0f;          /* scale of the phase ramp (effective pitch of the lens) */
-  /* Extra phase ramp, in cycles per panel pixel, which is ADDED to the configuration's (`rampa_x` / `rampa_y` in serve.conf).
-     It moves only the pitch of the written grid, without touching the offsets between channels: if the written pitch does not
-     match the panel lens's, the two patterns beat and thick bands come out all over the image. `pitch` is no use for that
-     because it scales the whole lens ramp and loosens the slant (measured, v0.42).
+  /* Extra phase ramp, in cycles per panel pixel, which is ADDED to the configuration's (`rampa_x` / `rampa_y` in
+     serve.conf). It moves only the pitch of the written grid, without touching the offsets between channels: if the written
+     pitch does not match the panel lens's, the two patterns beat and thick bands come out all over the image. `pitch` is no
+     use for that because it scales the whole lens ramp and loosens the slant (measured, v0.42).
      Keys: `[` and `]` in x, `;` and `'` in y; `8` sets them to zero. */
   float rampaDX = 0.0f;
   float rampaDY = 0.0f;
@@ -40,38 +41,39 @@ struct WeaveTuning {
      at 1 is the usual behaviour; raising `ganFondo` moves the background back without touching the foreground, which is what
      the Windows converter does with the bands of `scene_dspr` (near_diff_scale -0.5 · far_diff_scale 1.0) and with the signs
      of `dspr_scale(-)` / `dspr_scale(+)`.
-     The official limit per eye (+12.67 points outwards and 9.98 inwards over 3840) is applied AFTER this scaling, so however
-     much it is raised it does not leave Samsung's budget. Keys: `j`/`k` the background, `u`/`i` the front, 0.05 at a time. */
+     The official limit per eye (+12.67 points outwards and 9.98 inwards over 3840) is applied AFTER this scaling, so
+     however much it is raised it does not leave Samsung's budget. Keys: `j`/`k` the background, `u`/`i` the front, 0.05 at
+     a time. */
   float ganFondo = 1.0f;
   float ganFrente = 1.0f;
-  /* Push per layer: besides stretching, each band can get a FIXED shift, in panel points, added to the one it already gets by
-     its depth. It serves to take a whole band to a given plane (subtitles, windows, the background of the shot) without
+  /* Push per layer: besides stretching, each band can get a FIXED shift, in panel points, added to the one it already gets
+     by its depth. It serves to take a whole band to a given plane (subtitles, windows, the background of the shot) without
      depending on where the rest plane falls. It is the `far_diff_popup -1.0` of the bands of `scene_dspr` and the
      `depth_offset` of the `overlay` layer of `degraph` in the Windows config. Positive = out of the screen. 0 is as it was.
      Keys: `h`/`l` the background and `y`/`o` the front, 0.5 points at a time. */
   float empFondo = 0.0f;
   float empFrente = 0.0f;
   /* Two planes (parallax by sheets, as on the Nintendo 3DS). How much the depth map is squashed towards the only TWO values
-     `DepthNet` finds in the frame: 0 leaves the usual continuous depth (what the program starts with and what was there until
-     now) and 1 leaves two flat sheets, each with its shift, which are then placed with `j`/`k` (behind), `u`/`i` (in front),
-     `h`/`l` and `y`/`o` (fixed push of each sheet). It is not a weave number: it is applied on the map, on the CPU, and that is
-     why it does not go in the weave's block nor spend bandwidth. Keys: `g` raises the hardness and `v` lowers it, 0.1 at a
-     time. */
+     `DepthNet` finds in the frame: 0 leaves the usual continuous depth (what the program starts with and what was there
+     until now) and 1 leaves two flat sheets, each with its shift, which are then placed with `j`/`k` (behind), `u`/`i` (in
+     front), `h`/`l` and `y`/`o` (fixed push of each sheet). It is not a weave number: it is applied on the map, on the CPU,
+     and that is why it does not go in the weave's block nor spend bandwidth. Keys: `g` raises the hardness and `v` lowers
+     it, 0.1 at a time. */
   float planos = 0.0f;
-  /* Intermediate samples between the two sheets (v0.50). With the two sheets and low hardness the middle stretch is a ramp: the
-     gradient between one layer and the other is noticeable. Each sample adds a level half way with its own plateau, so the
-     centre looks solid and the step between levels is still smooth (that is why the edge neither breaks nor flickers). 0 = the
-     usual continuous ramp, 1 = back / middle / front, up to 3. It is not a weave number either: it lives in the map.
-     Keys: `n` adds a sample and `m` removes it. */
+  /* Intermediate samples between the two sheets (v0.50). With the two sheets and low hardness the middle stretch is a ramp:
+     the gradient between one layer and the other is noticeable. Each sample adds a level half way with its own plateau, so
+     the centre looks solid and the step between levels is still smooth (that is why the edge neither breaks nor flickers).
+     0 = the usual continuous ramp, 1 = back / middle / front, up to 3. It is not a weave number either: it lives in the
+     map. Keys: `n` adds a sample and `m` removes it. */
   int muestras = 0;
   bool capaTocada = false;   /* at least one layer key pressed: the viewer's values rule */
   bool weave = true;
   bool topBottom = false;      /* top and bottom video instead of side by side */
   bool swapLR = false;         /* inverted depth -> toggle */
-  /* Single-eye pattern (v0.59): 0 = normal image, 1 = left view white and right view black, 2 = the other way round. It serves
-     to measure the pitch against the LENS, not against a Windows photo: with one eye closed, if the written pitch is the
-     lens's the open eye sees the whole screen in a single tone; if not, it sees diagonal black/white bands, and the wider they
-     are, the closer. Key `b` (goes round 0 -> 1 -> 2 -> 0); `8` turns it off. Only in the Vulkan viewer. */
+  /* Single-eye pattern (v0.59): 0 = normal image, 1 = left view white and right view black, 2 = the other way round. It
+     serves to measure the pitch against the LENS, not against a Windows photo: with one eye closed, if the written pitch is
+     the lens's the open eye sees the whole screen in a single tone; if not, it sees diagonal black/white bands, and the
+     wider they are, the closer. Key `b` (goes round 0 -> 1 -> 2 -> 0); `8` turns it off. Only in the Vulkan viewer. */
   int unOjo = 0;
 };
 

@@ -33,16 +33,17 @@ void Rig::bringUp(const ViewerOpts &o) {
         if (idx < 0) {
           std::fprintf(stderr, "[aviso] %s no tiene modo 3840x2160: no se cambia el modo\n", name.c_str());
         } else {
-          /* Give notice if an earlier session was left without restoring (we touch nothing by ourselves: the user may have changed
-             the display afterwards). */
+          /* Give notice if an earlier session was left without restoring (we touch nothing by ourselves: the user may have
+             changed the display afterwards). */
           PanelState stale{};
           std::vector<Placement> staleOtras;   /* original places saved by that cut session */
           const bool hayStale = Panel::loadSnapshot(stale, nullptr, nullptr, &staleOtras) &&
                                 stale.name == name &&
                                 (stale.modeIndex != st.modeIndex || stale.scale != st.scale ||
                                  stale.rotation != st.rotation);
-          /* If besides the panel is exactly in our 3D configuration, what we see is not the user's state but the residue of a session
-             that died half way: the real state is the snapshot's, and the file must not be overwritten with the residue. */
+          /* If besides the panel is exactly in our 3D configuration, what we see is not the user's state but the residue of
+             a session that died half way: the real state is the snapshot's, and the file must not be overwritten with the
+             residue. */
           const bool residual = hayStale && st.modeIndex == idx && st.scale == 1.0 && st.rotation == RotNone;
           const std::string nombreModo = Panel::modeName(st, idx);  /* the name is lost if we replace st */
           if (hayStale) {
@@ -57,19 +58,20 @@ void Rig::bringUp(const ViewerOpts &o) {
                            "rotacion %s). Si quieres recuperarlo: odysseyvk ctl panel restore\n",
                            stale.modeIndex, stale.modeRes.c_str(), stale.scale, rotW(stale.rotation));
           }
-          /* Places of the other outputs. When the panel goes to scale 1 its logical area grows (here: from 2560x1440 to 3840x2160)
-             and if the other monitor is attached to the right, the two areas overlap by 1280 logical px: that strip is seen on
-             both monitors at once and KWin resizes the video's window in the middle of the session. We move the other monitor in
-             the SAME atomic order as the mode and give it back on leaving.
+          /* Places of the other outputs. When the panel goes to scale 1 its logical area grows (here: from 2560x1440 to
+             3840x2160) and if the other monitor is attached to the right, the two areas overlap by 1280 logical px: that
+             strip is seen on both monitors at once and KWin resizes the video's window in the middle of the session. We
+             move the other monitor in the SAME atomic order as the mode and give it back on leaving.
              Gate: ODYSSEYVK_LAYOUT=0 or --sin-despejar leave the desktop untouched. */
-          /* Panel scale in 3D (v0.76). It always went to scale 1, and that changes the desktop's logical size. KWin keeps how each
-             window was in each display configuration and restores it on going back to it: measured on 25 Nov, on entering 3D it
-             took the video out of full screen (as it had been left the time before) and on leaving it put it back, and the
-             browser (Zen) did not come out well from that back and forth. Scale 1 is not needed: with the desktop at 1.5 the
-             viewer's window measures 2560x1440 logical and its canvas is the panel's 3840x2160 points (measured: «lienzo
-             3840x2160 fisicos, ventana logica 2560x1440»), and the video's window reaches 3840x2160 all the same (measured with
-             `ctl flujo`: 2014x868 logical -> 3022x1303). So the panel keeps the desktop's scale and KWin has nothing to restore.
-             `escala_3d = 1` in serve.conf (ODYSSEYVK_ESCALA_3D=1) goes back to the earlier way. */
+          /* Panel scale in 3D (v0.76). It always went to scale 1, and that changes the desktop's logical size. KWin keeps
+             how each window was in each display configuration and restores it on going back to it: measured on 25 Nov, on
+             entering 3D it took the video out of full screen (as it had been left the time before) and on leaving it put it
+             back, and the browser (Zen) did not come out well from that back and forth. Scale 1 is not needed: with the
+             desktop at 1.5 the viewer's window measures 2560x1440 logical and its canvas is the panel's 3840x2160 points
+             (measured: «lienzo 3840x2160 fisicos, ventana logica 2560x1440»), and the video's window reaches 3840x2160 all
+             the same (measured with `ctl flujo`: 2014x868 logical -> 3022x1303). So the panel keeps the desktop's scale and
+             KWin has nothing to restore. `escala_3d = 1` in serve.conf (ODYSSEYVK_ESCALA_3D=1) goes back to the earlier
+             way. */
           static const bool kEscalaUno = [] {
             const char *e = entornoOdyssey("ODYSSEYVK_ESCALA_3D");
             return e && std::atof(e) == 1.0;
@@ -103,10 +105,10 @@ void Rig::bringUp(const ViewerOpts &o) {
           } else if (!Panel::saveSnapshot(st, &snapPath, &err, movidas.empty() ? nullptr : &originales)) {
             std::fprintf(stderr, "[aviso] %s\n", err.c_str());
           }
-          /* HDR in 3D: the desktop's is always respected (experimental branch, 26 Nov). Up to v0.71 it was turned off on entering
-             (with HDR the compositor mixes the channels and in the weave a point's three subpixels may belong to different eyes),
-             but Rodolfo tried it on the panel on 25 Nov and with HDR the colours stop looking dry; since then it was asked for
-             without an option. */
+          /* HDR in 3D: the desktop's is always respected (experimental branch, 26 Nov). Up to v0.71 it was turned off on
+             entering (with HDR the compositor mixes the channels and in the weave a point's three subpixels may belong to
+             different eyes), but Rodolfo tried it on the panel on 25 Nov and with HDR the colours stop looking dry; since
+             then it was asked for without an option. */
           /* if the panel is already in the mode, scale and rotation needed, no geometry order is sent: not a flicker, not a
              configuration change for KWin */
           const bool yaEsta = st.modeIndex == idx && std::fabs(st.scale - escala3d) < 1e-6 &&
@@ -115,8 +117,8 @@ void Rig::bringUp(const ViewerOpts &o) {
                            yaEsta)) {
             panelSinGeometria = yaEsta;
             saved = st;
-            /* In the residual case the valid original places are the snapshot's: what is seen on the desktop now is already the moved
-               desktop of the session that was cut. */
+            /* In the residual case the valid original places are the snapshot's: what is seen on the desktop now is already
+               the moved desktop of the session that was cut. */
             otras = (residual && !staleOtras.empty()) ? staleOtras : originales;
             panelApplied = true;
             std::printf("[panel] %s: modo %d %s, escala %g%s, rotacion normal, HDR %s\n", name.c_str(), idx,
@@ -148,9 +150,9 @@ void Rig::bringUp(const ViewerOpts &o) {
   }
 
   marcaArranque("panel");
-  /* 2) and 3) in a separate thread (v1.12): the lens (215 ms on Rodolfo's panel) and the scaler (180 ms) depend on nothing that
-     comes after, so they run while the viewer creates the window, Vulkan and the network. The viewer waits for them (esperar)
-     before painting the first 3D frame. */
+  /* 2) and 3) in a separate thread (v1.12): the lens (215 ms on Rodolfo's panel) and the scaler (180 ms) depend on nothing
+     that comes after, so they run while the viewer creates the window, Vulkan and the network. The viewer waits for them
+     (esperar) before painting the first 3D frame. */
   const ViewerOpts op = o;
   hilo_ = std::thread([this, op]() {
     const ViewerOpts &o = op;
@@ -315,13 +317,13 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
       t.conv += 0.0005f;
       *tag = "conv +";
       break;
-    /* Pitch of the written grid. If it does not match the real pitch of the panel's lens, ours and the lens's beat and thick
-       bands come out across the whole image; these two pairs of keys move the clean phase ramp (the same for the three channels)
-       on top of the configuration's `rampa_x`/`rampa_y`, so it can be tuned by eye looking at the panel.
-       Fine step with Shift (v0.59). The coarse one (0.0004 cycles per pixel) runs the phase 1.5 cycles from one edge to the other
-       of the 3840 px: between one press and the next the good point is skipped. For no band to be left on the screen the phase
-       has to drift less than 0.1 cycle from edge to edge, that is a pitch error below 0.1/3840 = 2.6e-5. The fine one is 2e-5:
-       0.077 cycles of drift per press, below that tolerance. */
+    /* Pitch of the written grid. If it does not match the real pitch of the panel's lens, ours and the lens's beat and
+       thick bands come out across the whole image; these two pairs of keys move the clean phase ramp (the same for the
+       three channels) on top of the configuration's `rampa_x`/`rampa_y`, so it can be tuned by eye looking at the panel.
+       Fine step with Shift (v0.59). The coarse one (0.0004 cycles per pixel) runs the phase 1.5 cycles from one edge to the
+       other of the 3840 px: between one press and the next the good point is skipped. For no band to be left on the screen
+       the phase has to drift less than 0.1 cycle from edge to edge, that is a pitch error below 0.1/3840 = 2.6e-5. The fine
+       one is 2e-5: 0.077 cycles of drift per press, below that tolerance. */
     case GLFW_KEY_LEFT_BRACKET:
     case GLFW_KEY_RIGHT_BRACKET:
     case GLFW_KEY_SEMICOLON:
@@ -345,11 +347,11 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
            : t.unOjo == 1 ? "un ojo: blanco a la vista izquierda (cierra un ojo)"
                           : "un ojo: blanco a la vista derecha (cierra un ojo)";
       break;
-    /* Layers by depth. A single key (the relief) forces a choice between a background set back and a strong foreground; here the
-       two sides of the rest plane are separated, which is how the Windows converter brings it. `j`/`k` move what is BEHIND the
-       screen and `u`/`i` what is IN FRONT. Limit 0.2..2.0: outside it the relief leaves the lens's budget and all one gets is sore
-       eyes. The official limit per eye is imposed afterwards, in the shader, so a background at 2.0 does not go past 9.98 points
-       inwards. */
+    /* Layers by depth. A single key (the relief) forces a choice between a background set back and a strong foreground;
+       here the two sides of the rest plane are separated, which is how the Windows converter brings it. `j`/`k` move what
+       is BEHIND the screen and `u`/`i` what is IN FRONT. Limit 0.2..2.0: outside it the relief leaves the lens's budget and
+       all one gets is sore eyes. The official limit per eye is imposed afterwards, in the shader, so a background at 2.0
+       does not go past 9.98 points inwards. */
     case GLFW_KEY_J:
     case GLFW_KEY_K:
     case GLFW_KEY_U:
@@ -364,11 +366,11 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
       *tag = etiqueta;
       break;
     }
-    /* Push per layer: a FIXED shift, in panel points, added to the relief each band already has. It serves to take a whole band to
-       a given plane (subtitles and windows to the front, the background of the shot sunk) without depending on the rest plane; it
-       is the `far_diff_popup -1.0` of `scene_dspr` and the `depth_offset` of the `overlay` layer of `degraph` in the Windows
-       config. Positive = out of the screen. It is limited to 12 points because that is exactly the official outward limit (9.98
-       inwards) and going beyond is not seen. */
+    /* Push per layer: a FIXED shift, in panel points, added to the relief each band already has. It serves to take a whole
+       band to a given plane (subtitles and windows to the front, the background of the shot sunk) without depending on the
+       rest plane; it is the `far_diff_popup -1.0` of `scene_dspr` and the `depth_offset` of the `overlay` layer of
+       `degraph` in the Windows config. Positive = out of the screen. It is limited to 12 points because that is exactly the
+       official outward limit (9.98 inwards) and going beyond is not seen. */
     case GLFW_KEY_H:
     case GLFW_KEY_L:
     case GLFW_KEY_Y:
@@ -384,10 +386,11 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
       *tag = etiqueta;
       break;
     }
-    /* Two planes. `g` raises and `v` lowers the hardness with which the depth map is squashed towards the only TWO values in the
-       frame (a background and a foreground): the image is left in two sheets with their own shift, which is how the Nintendo 3DS
-       treats it. At 0 the usual continuous depth goes on, which is how the program starts. The sheets already placed are moved
-       with the earlier pairs: `j`/`k` and `u`/`i` to stretch them, `h`/`l` and `y`/`o` to take a whole sheet to a fixed plane. */
+    /* Two planes. `g` raises and `v` lowers the hardness with which the depth map is squashed towards the only TWO values
+       in the frame (a background and a foreground): the image is left in two sheets with their own shift, which is how the
+       Nintendo 3DS treats it. At 0 the usual continuous depth goes on, which is how the program starts. The sheets already
+       placed are moved with the earlier pairs: `j`/`k` and `u`/`i` to stretch them, `h`/`l` and `y`/`o` to take a whole
+       sheet to a fixed plane. */
     case GLFW_KEY_G:
     case GLFW_KEY_V: {
       const auto topeDureza = [](float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); };
@@ -398,10 +401,10 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
       *tag = etiqueta;
       break;
     }
-    /* Intermediate samples between the two sheets. With low hardness the middle stretch is a ramp and the gradient from one layer
-       to the other is noticeable; `n` adds an intermediate level with its own plateau (there the centre looks solid) and `x`
-       removes it. The step between levels is still narrow and smooth, so the edge neither breaks nor flickers. Without hardness
-       there are no sheets. */
+    /* Intermediate samples between the two sheets. With low hardness the middle stretch is a ramp and the gradient from one
+       layer to the other is noticeable; `n` adds an intermediate level with its own plateau (there the centre looks solid)
+       and `x` removes it. The step between levels is still narrow and smooth, so the edge neither breaks nor flickers.
+       Without hardness there are no sheets. */
     case GLFW_KEY_N:
     case GLFW_KEY_X: {
       if (t.planos <= 0.0f) {

@@ -23,8 +23,8 @@ public:
   Overlay(const Overlay &) = delete;
   Overlay &operator=(const Overlay &) = delete;
 
-  /* Connects to the compositor and binds the overlay layer. Returns false if the compositor does not offer wlr-layer-shell (in
-     that case the service will go on giving notice through the notification centre). */
+  /* Connects to the compositor and binds the overlay layer. Returns false if the compositor does not offer wlr-layer-shell
+     (in that case the service will go on giving notice through the notification centre). */
   bool open(std::string *err = nullptr);
   bool available() const;
 
@@ -47,13 +47,13 @@ public:
      "sbs", "tb", "flat" or "close". */
   std::string takeAction();
 
-  /* ---- the settings panel (v0.84) --------------------------------------------------------
-     The same layer, but in the centre of the screen and with the floating panel instead of the card. Whoever shows it fills the
-     rows in `hud().state()` (src/preferencias.cpp), puts it with `showPanel` and collects the mouse's hits with `takeGolpe`.
+  /* ---- the settings panel (v0.84) -------------------------------------------------------- The same layer, but in the
+     centre of the screen and with the floating panel instead of the card. Whoever shows it fills the rows in
+     `hud().state()` (src/preferencias.cpp), puts it with `showPanel` and collects the mouse's hits with `takeGolpe`.
      `grande` draws it at double size: it is for when there is a video in 3D underneath and the panel is seen through the
      lens. */
-  /* the click on the veil, outside the panel (experimental branch): whoever shows the panel closes it and the game underneath
-     gets control back */
+  /* the click on the veil, outside the panel (experimental branch): whoever shows the panel closes it and the game
+     underneath gets control back */
   static constexpr int kClicFuera = -100;
   struct Golpe {
     int tipo = 0;          /* a Hud::Hit: HitPanelCerrar, HitPanelPestana or HitPanelItem (or kClicFuera) */
@@ -62,16 +62,16 @@ public:
     bool soltado = true;   /* false while a slider is being dragged */
   };
   Hud &hud();
-  /* `velo` (experimental branch): with the panel over a game, under the panel goes a transparent layer that covers the whole
-     screen. It keeps the mouse while the panel is open: the game sees no movement or clicks and releases the cursor; a click on
-     it arrives as `kClicFuera`. */
+  /* `velo` (experimental branch): with the panel over a game, under the panel goes a transparent layer that covers the
+     whole screen. It keeps the mouse while the panel is open: the game sees no movement or clicks and releases the cursor;
+     a click on it arrives as `kClicFuera`. */
   void showPanel(bool grande, bool velo = false);
   void repaint();
   /* (v1.18) ask the compositor to blur what is behind the full-screen panel (by default, yes); `no` removes it: serve.conf's
      `desenfoque` setting */
   void desenfoque(bool si);
-  /* (v1.18) the panel's appearance made by the compositor (see overlay.cpp): `puedeAparecerSola`, whether this compositor can
-     (viewport and per-surface opacity); `aparicion(a)`, from 0 to 1, moves and fades the already painted canvas without
+  /* (v1.18) the panel's appearance made by the compositor (see overlay.cpp): `puedeAparecerSola`, whether this compositor
+     can (viewport and per-surface opacity); `aparicion(a)`, from 0 to 1, moves and fades the already painted canvas without
      repainting it. False if it could not: then the earlier way holds (State::aparicion and repaint) */
   bool puedeAparecerSola() const;
   bool lienzoPuesto() const;   /* the compositor already has a whole frame of the panel */
@@ -81,17 +81,17 @@ public:
      underneath gets no keys). `takeTecla` gives each combination pressed, written like the shortcuts ("Ctrl+Shift+K",
      "Alt+F5") or "Escape". */
   void tomarTeclado(bool si);
-  /* 0 = without keyboard · 1 = exclusive · 2 = on demand (experimental branch: the panel pinned on top takes the keyboard only
-     when it is clicked; a click on the game gives it back). `tecladoAPedido` says whether the compositor offers 2 (layer-shell
-     v4); if not, 2 is left without keyboard. */
+  /* 0 = without keyboard · 1 = exclusive · 2 = on demand (experimental branch: the panel pinned on top takes the keyboard
+     only when it is clicked; a click on the game gives it back). `tecladoAPedido` says whether the compositor offers 2
+     (layer-shell v4); if not, 2 is left without keyboard. */
   void modoTeclado(int modo);
   bool tecladoAPedido() const;
   /* removes the veil under the panel (when pinning it on top: clicks outside reach the game) */
   void quitarVelo();
-  /* (v1.18) The veil alone, without card or panel: the viewer uses it to take the mouse away from the game without becoming the
-     active window (Rodolfo: «no puedo usar las settings mientras el juego anda, el juego se pausa y quita foco»). A layer does
-     not take focus: the game is still the active one, with its keyboard, and neither pauses nor minimises. What the mouse does
-     over the veil comes out raw through `takeRaton`, in the screen's logical points */
+  /* (v1.18) The veil alone, without card or panel: the viewer uses it to take the mouse away from the game without becoming
+     the active window (Rodolfo: «no puedo usar las settings mientras el juego anda, el juego se pausa y quita foco»). A
+     layer does not take focus: the game is still the active one, with its keyboard, and neither pauses nor minimises. What
+     the mouse does over the veil comes out raw through `takeRaton`, in the screen's logical points */
   struct Raton {
     int que = 0;      /* 0 = moves · 1 = presses · -1 = releases · 2 = enters · -2 = leaves */
     int boton = 0;    /* 0 = left · 1 = right · 2 = other */
@@ -139,8 +139,8 @@ public:
   void quitaEntradaBarra();
   bool entradaCerrada() const;
 
-  /* Checks whether the compositor put the layer on the requested screen; if not, it remakes it (twice at most) and leaves the
-     reason in `lastError()`. Returns true if it reacted. */
+  /* Checks whether the compositor put the layer on the requested screen; if not, it remakes it (twice at most) and leaves
+     the reason in `lastError()`. Returns true if it reacted. */
   bool corrigeColocacion();
   /* true only once each time `corrigeColocacion()` detects something, to give notice. */
   bool hayAvisoColocacion();

@@ -21,8 +21,8 @@
      - the maths: the window's width over the image's height. A 16:9 split in two gives 3.56; a wide film split in two,
        4.78; the half kind gives 1.78 to 2.76 (the same as any film). Full from 2.9;
      - and all of that, steady for 3 s.
-   Once the full kind is set, it is removed when the image appears in that inner half of the bars for 1.5 s (another video, or
-   they were not bars). Side by side only: there are no top-and-bottom examples.
+   Once the full kind is set, it is removed when the image appears in that inner half of the bars for 1.5 s (another video,
+   or they were not bars). Side by side only: there are no top-and-bottom examples.
    Tested alone with tools/prueba_proporcion.cpp */
 #pragma once
 

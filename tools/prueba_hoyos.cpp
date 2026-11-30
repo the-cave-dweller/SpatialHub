@@ -3,7 +3,8 @@
    compares how often the shader crosses sides when fetching the colour.
 
    The colour is always read from the raw image; what changes is WHERE FROM it is read. If the destination point is on the
-   object but the read falls on the background side, a ghost comes out there: the smeared edge. That is what this tool counts.
+   object but the read falls on the background side, a ghost comes out there: the smeared edge. That is what this tool
+   counts.
 
    build and use (off the panel):
      g++ -O2 -fopenmp -Isrc tools/prueba_hoyos.cpp src/hoyos.cpp -o /tmp/hoyos

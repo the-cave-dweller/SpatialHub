@@ -1,55 +1,49 @@
-/* odysseyvk_capa.cpp — la capa de Vulkan de OdysseyVK que encuentra la profundidad que el juego le da
-   a DLSS (v1.13: fase 1, encontrarla; fase 2, compartirla en vivo con el visor).
+/* odysseyvk_capa.cpp — OdysseyVK's Vulkan layer that finds the depth the game gives DLSS (v1.13: phase 1, finding it; phase
+   2, sharing it live with the viewer).
 
-   Rodolfo: «I actually want my users to be able to use this without neural forge, just with the game
-   dlss itself». La red de profundidad adivina; el juego la tiene exacta, y DLSS la recibe en cada
-   cuadro. Con Proton, DLSS corre como nucleos de CUDA lanzados por Vulkan (`vkCmdCuLaunchKernelNVX`,
-   VK_NVX_binary_import), y a cada imagen que esos nucleos leen le pide antes al controlador un numero
-   (`vkGetImageViewHandleNVX`, VK_NVX_image_view_handle). Esta capa mira las dos cosas: entre las
-   imagenes cuyo numero aparece en los parametros de un lanzamiento, la que tiene formato de
-   profundidad (D16/D24/D32) es la del juego. Para DLSS es su unica entrada de ese formato.
+   Rodolfo: «I actually want my users to be able to use this without neural forge, just with the game dlss itself». The
+   depth network guesses; the game has it exact, and DLSS gets it on each frame. With Proton, DLSS runs as CUDA kernels
+   launched through Vulkan (`vkCmdCuLaunchKernelNVX`, VK_NVX_binary_import), and for each image those kernels read it first
+   asks the driver for a number (`vkGetImageViewHandleNVX`, VK_NVX_image_view_handle). This layer looks at both: among the
+   images whose number appears in a launch's parameters, the one with a depth format (D16/D24/D32) is the game's. For DLSS
+   it is its only input of that format.
 
-   MEDIDO en Cyberpunk (fase 1): DLSS pide numero para una imagen 1920x1080 D32_SFLOAT, el tamano de
-   render; los parametros de sus lanzamientos no la nombran como se esperaba (vienen en la lista de
-   «extras» de CUDA, con `extraCount` = 1), asi que se toma la ULTIMA imagen de profundidad a la que
-   DLSS pidio numero. Copiada asi, sale identica bit a bit a la del volcado de Neural Forge del mismo
-   cuadro.
+   MEASURED in Cyberpunk (phase 1): DLSS asks for a number for a 1920x1080 D32_SFLOAT image, the render size; its launches'
+   parameters do not name it as expected (they come in CUDA's «extras» list, with `extraCount` = 1), so the LAST depth image
+   DLSS asked a number for is taken. Copied like that, it comes out bit by bit identical to the one in Neural Forge's dump
+   of the same frame.
 
-   Fase 1: un registro y, a peticion, UN cuadro en un archivo (para comparar).
-   Fase 2: cada cuadro, la profundidad a la memoria compartida que lee el visor (capa/protocolo.h). La
-   tarjeta del juego la escribe directamente en esa memoria (VK_EXT_external_memory_host, que la capa
-   enciende al crear el dispositivo), en el mismo buffer de comandos de DLSS; la CPU del juego no la
-   toca. Solo mientras el visor diga que la lee (su latido, de menos de 2 s): sin el 3D puesto, el
-   juego no paga nada. ODYSSEYVK_COMPARTIR=0 lo apaga.
+   Phase 1: a log and, on request, ONE frame in a file (to compare).
+   Phase 2: each frame, the depth to the shared memory the viewer reads (capa/protocolo.h). The game's card writes it
+   straight into that memory (VK_EXT_external_memory_host, which the layer turns on when the device is created), in DLSS's
+   own command buffer; the game's CPU does not touch it. Only while the viewer says it reads it (its heartbeat, less than 2
+   s old): without the 3D on, the game pays nothing.
+   ODYSSEYVK_COMPARTIR=0 turns it off.
 
-   Fase 3 (sonda, ODYSSEYVK_CAPA_SONDA=1): al volcar, tambien las imagenes de color de DLSS y el cuadro
-   presentado (con el HUD). Fase 3b, con la misma sonda: los destinos de dibujo (vkCmdBeginRendering) de
-   cada vkCmdDraw*, para encontrar la imagen donde el juego dibuja el HUD. Al volcar se abre una «ventana»
-   hasta la presentacion siguiente: cada dibujo con destino se apunta en el registro ([destinos]) y los
-   de la resolucion de salida se copian (destino-<pid>-<n>.raw + .json con su orden, dibujos y limpiado).
-   ODYSSEYVK_CAPA_DESTINOS_TRAS=<n> (taller, sin DLSS) la abre en la presentacion n.
+   Phase 3 (probe, ODYSSEYVK_CAPA_SONDA=1): when dumping, DLSS's colour images and the presented frame (with the HUD) too.
+   Phase 3b, with the same probe: the render targets (vkCmdBeginRendering) of each vkCmdDraw*, to find the image where the
+   game draws the HUD. On dumping a «window» opens until the next present: each drawing with a target is noted in the log
+   ([destinos]) and those of the output resolution are copied (destino-<pid>-<n>.raw + .json with its order, draws and
+   clear). ODYSSEYVK_CAPA_DESTINOS_TRAS=<n> (workshop, without DLSS) opens it at present n.
 
-   Fase 3c, siempre que se comparte (ODYSSEYVK_HUD=0 lo quita): LA MASCARA DEL HUD. Al acabar el dibujo cuyo
-   destino es la imagen del HUD (el unico de color a la resolucion de salida, RGBA8, limpiado a (0,0,0,0),
-   entero y sin profundidad: MEDIDO en la fase 3b), esa imagen se reduce en la tarjeta del juego a 960x540
-   (dos vkCmdBlitImage a la mitad) y se copia a los huecos del HUD de la memoria compartida (protocolo.h,
-   version 2). El visor pone en el plano de la pantalla lo que su alfa marca. ODYSSEYVK_CAPA_HUD_PRUEBA=1
-   (taller) toma cualquier destino grande como HUD y crea la memoria compartida sin DLSS.
+   Phase 3c, whenever it is shared (ODYSSEYVK_HUD=0 removes it): THE HUD MASK. At the end of the drawing whose target is the
+   HUD's image (the only colour one at the output resolution, RGBA8, cleared to (0,0,0,0), whole and without depth: MEASURED
+   in phase 3b), that image is reduced on the game's card to 960x540 (two vkCmdBlitImage to half) and copied to the shared
+   memory's HUD slots (protocolo.h, version 2). The viewer puts on the screen plane what its alpha marks.
+   ODYSSEYVK_CAPA_HUD_PRUEBA=1 (workshop) takes any large target as the HUD and creates the shared memory without DLSS.
 
-   Se enciende por juego, como MangoHud o Neural Forge: con `ODYSSEYVK=1` en las opciones de
-   lanzamiento (el manifiesto la declara capa implicita con esa variable; ODYSSEYVK_DISABLE=1 la quita).
-   Sin ella no se carga.
-     - registro:  /tmp/odysseyvk-capa-<uid>/capa-<pid>.log
-     - volcar:    touch /tmp/odysseyvk-capa-<uid>/volcar   (se mira una vez por segundo)
-                  o ODYSSEYVK_CAPA_VOLCAR_TRAS=<segundos> desde el primer lanzamiento de DLSS
-     - salida:    /tmp/odysseyvk-capa-<uid>/profundidad-<n>.r32f + .json (profundidad del
-                  dispositivo en float32, la fila de arriba primero; D16/D24 divididos por su maximo)
+   It is turned on per game, like MangoHud or Neural Forge: with `ODYSSEYVK=1` in the launch options (the manifest declares
+   it an implicit layer with that variable; ODYSSEYVK_DISABLE=1 removes it). Without it, it is not loaded.
+     - log:       /tmp/odysseyvk-capa-<uid>/capa-<pid>.log
+     - dump:      touch /tmp/odysseyvk-capa-<uid>/volcar   (looked at once per second) or
+       ODYSSEYVK_CAPA_VOLCAR_TRAS=<seconds> since DLSS's first launch
+     - output:    /tmp/odysseyvk-capa-<uid>/profundidad-<n>.r32f + .json (device depth in float32, the top row first;
+       D16/D24 divided by their maximum)
 
-   Atajos de la prueba (anotados para la fase 2): la copia se graba justo antes del lanzamiento que lee
-   la profundidad, con barreras de memoria anchas y el diseno GENERAL (el controlador de NVIDIA no mira
-   los disenos; en la fase 2 se lleva la cuenta de verdad); a las imagenes de profundidad se les anade
-   TRANSFER_SRC al crearlas (como hace Neural Forge); y el volcado espera a la cola una vez
-   (vkQueueWaitIdle), un tiron de un cuadro cuando se pide. */
+   Shortcuts of the trial (noted for phase 2): the copy is recorded right before the launch that reads the depth, with wide
+   memory barriers and the GENERAL layout (NVIDIA's driver does not look at layouts; in phase 2 the real one is kept track
+   of); TRANSFER_SRC is added to depth images when they are created (as Neural Forge does); and the dump waits for the queue
+   once (vkQueueWaitIdle), a one-frame stutter when requested. */
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
@@ -85,30 +79,30 @@
 #define EXPORTA extern "C" __attribute__((visibility("default")))
 
 namespace {
-/* (v1.18) la cuenta de la generacion de cuadros de MAKO: ver el contador, al final */
-extern std::atomic<uint32_t> g_modoPresenta;   /* (v1.27) como presenta el juego: ver contarReal */
+/* (v1.18) the count of MAKO's frame generation: see the counter, at the end */
+extern std::atomic<uint32_t> g_modoPresenta;   /* (v1.27) how the game presents: see contarReal */
 void contarReal();
 
 std::mutex g_mx;
 
-/* ---------- registro ---------- */
+/* ---------- log ---------- */
 std::string carpeta() {
   static const std::string c = "/tmp/odysseyvk-capa-" + std::to_string((long)getuid());
   return c;
 }
-/* los volcados de la sonda (fase 3) pesan cientos de MB: van al disco, no a /tmp (que es RAM) */
+/* the probe's dumps (phase 3) weigh hundreds of MB: they go to the disk, not to /tmp (which is RAM) */
 std::string carpetaVolcados();
 FILE *g_log = nullptr;
 bool sonda();
-bool inerte();   /* (v1.18) el juego lleva anticheat: la capa no hace nada (ver «inerte») */
-int modoUso();   /* (v1.18) ODYSSEYVK_PROF_USO: ver «la profundidad por uso» */
-/* (v1.18) Ningun juego puede escribir una linea por cuadro (Rodolfo: «asegurate de que ningun juego pueda escribir una
-   linea por cuadro»). MEDIDO en Raji, 27-nov: una linea que salia en cada cuadro dio 16 000 lineas (3 MB) en 8 minutos
-   y 10 MB a los 20, en /tmp (que es memoria) y con una escritura por cuadro en el hilo del juego. El tope va aqui, en la
-   unica salida del registro, y no en cada llamada: vale tambien para las lineas que se anadan despues. Cada linea del
-   codigo (su formato) tiene su cupo: kRafaga seguidas y despues una cada kCada segundos, con cuantas se callaron
-   entretanto; la primera vez que se calla una, se dice. Y el archivo entero, kTopeArchivo como mucho. Con la sonda
-   (ODYSSEYVK_CAPA_SONDA=1, el taller, que vuelca a proposito cientos de lineas) solo cuenta el tope del archivo */
+bool inerte();   /* (v1.18) the game carries anticheat: the layer does nothing (see «inert») */
+int modoUso();   /* (v1.18) ODYSSEYVK_PROF_USO: see «the depth by use» */
+/* (v1.18) No game may write a line per frame (Rodolfo: «asegurate de que ningun juego pueda escribir una linea por
+   cuadro»). MEASURED in Raji, 27 Nov: a line that came out on each frame gave 16,000 lines (3 MB) in 8 minutes and 10 MB
+   after 20, in /tmp (which is memory) and with one write per frame in the game's thread. The limit goes here, at the log's
+   only exit, and not in each call: that way it is valid for the lines added later too. Each line of the code (its format)
+   has its quota: kRafaga in a row and then one every kCada seconds, with how many were silenced in between; the first time
+   one is silenced, it is said. And the whole file, kTopeArchivo at most. With the probe (ODYSSEYVK_CAPA_SONDA=1, the
+   workshop, which dumps hundreds of lines on purpose) only the file's limit counts */
 constexpr double kRafaga = 60.0, kCada = 10.0;
 constexpr long kTopeArchivo = 4L << 20;
 struct Cupo {
@@ -117,7 +111,7 @@ struct Cupo {
   bool avisada = false;
 };
 void anota(const char *fmt, ...) {
-  static std::mutex mx;   /* solo para el registro: no se llama a nada que tome otro candado */
+  static std::mutex mx;   /* only for the log: nothing that takes another lock is called */
   static std::unordered_map<const char *, Cupo> cupos;
   static long escrito = 0;
   static bool lleno = false;
@@ -145,12 +139,12 @@ void anota(const char *fmt, ...) {
     g_log = std::fopen(r.c_str(), "a");
     if (!g_log) return;
     setvbuf(g_log, nullptr, _IOLBF, 0);
-    const long ya = std::ftell(g_log);   /* en «a» el archivo de un pid repetido ya trae lo suyo */
+    const long ya = std::ftell(g_log);   /* in «a» mode a repeated pid's file already brings its own */
     escrito = ya > 0 ? ya : 0;
   }
   int n = 0;
   if (avisar) {
-    /* la primera que se calla: cual es, para saber que linea se repite tanto */
+    /* the first one silenced: which one it is, to know which line repeats so much */
     std::string cual(fmt);
     if (cual.size() > 70) cual = cual.substr(0, 70) + "...";
     n = std::fprintf(g_log, "[registro] esta linea se repite demasiado: desde ahora una cada %.0f s, con cuantas se "
@@ -174,7 +168,7 @@ double ahora() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-/* ---------- tablas de despacho ---------- */
+/* ---------- dispatch tables ---------- */
 inline void *llave(const void *h) { return *(void *const *)h; }
 
 struct Instancia {
@@ -193,7 +187,7 @@ struct Imagen {
   uint32_t w, h;
   VkSampleCountFlagBits muestras;
   VkImageUsageFlags uso = 0;
-  VkImageCreateFlags flags = 0;   /* (v1.13) para el registro: SPARSE, ALIAS... */
+  VkImageCreateFlags flags = 0;   /* (v1.13) for the log: SPARSE, ALIAS... */
 };
 struct Vista {
   VkImage img;
@@ -205,23 +199,23 @@ struct Pendiente {
   VkDeviceMemory mem;
   uint32_t w, h;
   VkFormat formato;
-  bool color = false;          /* fase 3 (sonda): una imagen de color de DLSS, no la profundidad */
+  bool color = false;          /* phase 3 (probe): a colour image of DLSS's, not the depth */
   uint32_t bpp = 4, uso = 0, descriptores = 0;
-  const char *tipo = nullptr;  /* "destino": un destino de dibujo (fase 3b); nullptr = color de DLSS */
-  std::string extra;           /* mas campos para su .json (ya con su coma delante) */
+  const char *tipo = nullptr;  /* "destino": a render target (phase 3b); nullptr = DLSS's colour */
+  std::string extra;           /* more fields for its .json (already with their comma in front) */
 };
 
-/* fase 3b (sonda): cada dibujo con destino (de vkCmdBeginRendering a vkCmdEndRendering) */
+/* phase 3b (probe): each drawing with a target (from vkCmdBeginRendering to vkCmdEndRendering) */
 struct Ambito {
   std::vector<VkImage> colores;
-  std::vector<int> cargas;                /* VkAttachmentLoadOp de cada uno */
+  std::vector<int> cargas;                /* each one's VkAttachmentLoadOp */
   std::vector<VkClearColorValue> limpia;
   bool conProf = false, reanuda = false, suspende = false;
   uint32_t w = 0, h = 0;
   long dibujos = 0;
 };
 struct CbSonda {
-  bool trasDlss = false;   /* en este buffer de comandos ya se grabo un lanzamiento de DLSS */
+  bool trasDlss = false;   /* a DLSS launch has already been recorded in this command buffer */
   Ambito actual;
 };
 
@@ -254,12 +248,12 @@ struct Dispositivo {
   PFN_vkCmdCopyImageToBuffer copyImgBuf = nullptr;
   PFN_vkCmdUpdateBuffer updateBuf = nullptr;
   PFN_vkCmdEndRenderPass endRenderPass = nullptr;
-  VkImage ultimaCreada = VK_NULL_HANDLE;   /* solo para ODYSSEYVK_CAPA_PRUEBA */
+  VkImage ultimaCreada = VK_NULL_HANDLE;   /* only for ODYSSEYVK_CAPA_PRUEBA */
   PFN_vkDeviceWaitIdle devWaitIdle = nullptr;
   PFN_vkGetMemoryHostPointerPropertiesEXT hostPtrProps = nullptr;
   VkDeviceSize alineacionHost = 4096;
 
-  /* fase 2: la memoria compartida con el visor */
+  /* phase 2: the memory shared with the viewer */
   int shmFd = -1;
   uint8_t *shm = nullptr;
   size_t shmTam = 0;
@@ -267,7 +261,7 @@ struct Dispositivo {
   VkDeviceMemory shmMem = VK_NULL_HANDLE;
   uint32_t shmW = 0, shmH = 0;
   VkFormat shmFmt = VK_FORMAT_UNDEFINED;
-  /* (v1.18) una medida nueva de la profundidad, mientras aguanta (ver medidaNueva) */
+  /* (v1.18) a new measure of the depth, while it holds (see medidaNueva) */
   uint32_t nuevaW = 0, nuevaH = 0;
   VkFormat nuevaFmt = VK_FORMAT_UNDEFINED;
   double nuevaDesde = -1.0;
@@ -278,32 +272,35 @@ struct Dispositivo {
 
   std::unordered_map<VkImage, Imagen> imagenes;
   std::unordered_map<VkImageView, Vista> vistas;
-  std::unordered_map<uint64_t, VkImageView> numeros;   /* numero NVX -> vista */
-  std::unordered_set<uint32_t> numeros32;              /* para mirar rapido los parametros */
+  std::unordered_map<uint64_t, VkImageView> numeros;   /* NVX number -> view */
+  std::unordered_set<uint32_t> numeros32;              /* to look at the parameters fast */
   long pedidos = 0, lanzamientos = 0, conProfundidad = 0, detallados = 0;
   double primerLanzamiento = 0.0, ultimaMirada = 0.0, ultimoResumen = 0.0;
   bool armado = false, autoHecho = false;
   int volcados = 0;
   std::vector<Pendiente> pendientes;
-  std::unordered_set<VkImage> vistasDeProfundidad;     /* imagenes de profundidad que DLSS ha leido */
-  /* la ultima imagen de profundidad a la que DLSS le pidio numero (MEDIDO en Cyberpunk: 1920x1080
-     D32_SFLOAT, el tamano de render, varias veces al cambiar de escena) */
-  VkImage ultimaPedida = VK_NULL_HANDLE;   /* solo para saber el tamano de render: NO se copia (ver elegirProfundidad) */
-  /* (v1.13) la profundidad que se copia: de las imagenes de profundidad a las que DLSS pidio numero, la que el juego
-     uso como destino de profundidad mas reciente (en `usoComoProfundidad`, el numero de presentacion) */
+  std::unordered_set<VkImage> vistasDeProfundidad;     /* depth images DLSS has read */
+  /* the last depth image DLSS asked a number for (MEASURED in Cyberpunk: 1920x1080 D32_SFLOAT, the render size, several
+   times on changing scene) */
+  VkImage ultimaPedida = VK_NULL_HANDLE;   /* only to know the render size: it is NOT copied (see elegirProfundidad) */
+  /* (v1.13) the depth that is copied: of the depth images DLSS asked a number for, the one the game used most recently as a
+   depth target (in
+     `usoComoProfundidad`, the present number) */
   std::unordered_set<VkImage> profundidadesDlss;
   std::unordered_map<VkImage, long> usoComoProfundidad;
   VkImage profElegida = VK_NULL_HANDLE;
   bool profAvisada = false;
-  /* (v1.18) las ya anunciadas en el registro. MEDIDO en Raji, 27-nov: el juego turna dos profundidades, una por cuadro,
-     y cada cambio se apuntaba: 16 000 lineas (3 MB) en 8 minutos, una escritura por cuadro en el hilo del juego */
+  /* (v1.18) the ones already announced in the log. MEASURED in Raji, 27 Nov: the game alternates two depths, one per frame,
+   and each change was noted:
+     16,000 lines (3 MB) in 8 minutes, one write per frame in the game's thread */
   std::unordered_set<VkImage> profAnunciadas;
-  /* fase 3 (sonda): las imagenes de color a las que DLSS pidio numero, con los tipos de descriptor (bit 1 =
-     para leer con muestreador, bit 3 = de almacenamiento, la que escribe) */
+  /* phase 3 (probe): the colour images DLSS asked a number for, with the descriptor types (bit 1 = to read with a sampler,
+   bit 3 = storage, the one it
+     writes) */
   std::unordered_map<VkImage, uint32_t> colorDlss;
   int volcadosColor = 0, volcadosPresente = 0, autos = 0;
   double ultimoAuto = 0.0;
-  /* fase 3 (sonda): el cuadro que se presenta (con el HUD), copiado en vkQueuePresentKHR */
+  /* phase 3 (probe): the frame being presented (with the HUD), copied in vkQueuePresentKHR */
   PFN_vkCreateSwapchainKHR createSwapchain = nullptr;
   PFN_vkGetSwapchainImagesKHR getSwapImages = nullptr;
   PFN_vkQueuePresentKHR present = nullptr;
@@ -328,22 +325,23 @@ struct Dispositivo {
   long presentes = 0;
   PFN_vkSetDeviceLoaderData setLoaderData = nullptr;
   long extrasVistos = 0;
-  /* fase 3b (sonda): los destinos de dibujo, para encontrar la imagen donde el juego dibuja el HUD.
-     MEDIDO (fase 3): la salida 4K de DLSS, copiada al volcar, ya tenia trozos del HUD: el juego lo dibuja en
-     una imagen propia que comparte memoria con ella. Su alfa seria la mascara exacta. */
+  /* phase 3b (probe): the render targets, to find the image where the game draws the HUD. MEASURED (phase 3): DLSS's 4K
+   output, copied on dumping, already
+     had pieces of the HUD: the game draws it in an image of its own that shares memory with it. Its alpha would be the
+     exact mask. */
   PFN_vkCmdBeginRendering beginRendering = nullptr, beginRenderingKHR = nullptr;
-  /* (v1.18) la profundidad por uso, sin DLSS: ver elegirPorUso */
-  std::unordered_map<VkImage, int> pasadasCuadro;   /* pasadas de dibujo de cada bufer de profundidad en este cuadro */
+  /* (v1.18) the depth by use, without DLSS: see elegirPorUso */
+  std::unordered_map<VkImage, int> pasadasCuadro;   /* drawing passes of each depth buffer in this frame */
   VkImage profUso = VK_NULL_HANDLE, profCandidata = VK_NULL_HANDLE;
   int candidataVeces = 0;
-  int usoPasadas = 0;            /* las de la elegida en el ultimo cuadro contado */
-  int usoLimpiezas = 0;          /* veces que el juego la limpio en este cuadro */
-  int usoLimpiezasAntes = -1;    /* y en el anterior (para el registro) */
-  long usoCopiadaEn = -1;        /* en que presentacion se copio la ultima vez */
+  int usoPasadas = 0;            /* those of the chosen one in the last counted frame */
+  int usoLimpiezas = 0;          /* times the game cleared it in this frame */
+  int usoLimpiezasAntes = -1;    /* and in the previous one (for the log) */
+  long usoCopiadaEn = -1;        /* at which present it was last copied */
   long usoCopias = 0;
-  double tLanzamiento = -10.0;   /* la ultima vez que DLSS dio una profundidad (no que lanzo: ver CmdCuLaunchKernelNVX) */
-  double tUso = -10.0;           /* (v1.18) la ultima vez que la profundidad por uso (la nativa) tuvo la suya lista para copiar */
-  /* (v1.18) la sonda de nombres (ODYSSEYVK_CAPA_NOMBRES=1) */
+  double tLanzamiento = -10.0;   /* the last time DLSS gave a depth (not that it launched: see CmdCuLaunchKernelNVX) */
+  double tUso = -10.0;           /* (v1.18) the last time the depth by use (the native one) had its own ready to copy */
+  /* (v1.18) the names probe (ODYSSEYVK_CAPA_NOMBRES=1) */
   PFN_vkSetDebugUtilsObjectNameEXT ponNombre = nullptr;
   PFN_vkCmdDispatch despacha = nullptr;
   PFN_vkCmdDispatchIndirect despachaIndirecto = nullptr;
@@ -356,9 +354,9 @@ struct Dispositivo {
   PFN_vkCmdDrawIndexedIndirect drawIndexedIndirect = nullptr;
   PFN_vkCmdDrawIndirectCount drawIndirectCount = nullptr, drawIndirectCountKHR = nullptr;
   PFN_vkCmdDrawIndexedIndirectCount drawIndexedIndirectCount = nullptr, drawIndexedIndirectCountKHR = nullptr;
-  std::unordered_map<VkCommandBuffer, CbSonda> cbs;   /* los nodos no se borran: los punteros a ellos valen */
-  /* la ventana: desde el lanzamiento de DLSS de un volcado hasta la presentacion siguiente se apunta cada
-     destino de dibujo y se copian los de la resolucion de salida */
+  std::unordered_map<VkCommandBuffer, CbSonda> cbs;   /* the nodes are not deleted: the pointers to them are valid */
+  /* the window: from a dump's DLSS launch until the next present each render target is noted and those of the output
+   resolution are copied */
   bool ventana = false, ventanaTaller = false;
   long ventanaPresente = 0;
   double ventanaDesde = 0.0;
@@ -366,10 +364,11 @@ struct Dispositivo {
   std::unordered_map<VkImage, int> ventanaCopiadas;
   int volcadosDestino = 0;
   long pasadasClasicas = 0;
-  /* fase 3c: la mascara del HUD al visor (ver protocolo.h, version 2). La imagen del HUD se reduce en la
-     tarjeta del juego en dos pasos a la mitad (3840 -> 1920 -> 960: cada punto, la media de 4 x 4, asi un
-     trazo fino de una letra no se pierde entre dos muestras) y se copia a la memoria compartida */
-  /* las regiones compartidas viejas (la profundidad cambio de tamano): viven hasta cerrar el dispositivo */
+  /* phase 3c: the HUD mask to the viewer (see protocolo.h, version 2). The HUD's image is reduced on the game's card in two
+   steps to half (3840 -> 1920 -> 960:
+     each point, the average of 4 x 4, so that a letter's thin stroke is not lost between two samples) and copied to the
+     shared memory */
+  /* the old shared regions (the depth changed size): they live until the device is closed */
   struct Retirada {
     int fd;
     uint8_t *shm;
@@ -377,15 +376,15 @@ struct Dispositivo {
     VkBuffer buf;
     VkDeviceMemory mem;
   };
-  /* (v1.18) EL ESPEJO, para los controladores que no dejan importar la memoria compartida (MEDIDO con RADV, el de
-     AMD, el 28-nov en una Radeon 610M: «no se pudo importar la memoria compartida en Vulkan»; su importacion de memoria
-     del anfitrion solo admite memoria anonima, y esta es un archivo de /dev/shm). La tarjeta escribe entonces en un
-     bufer normal del controlador, con el mismo dibujo que la region (lo que se graba en el juego no cambia), y un hilo
-     de la capa pasa cada cuadro entero a la memoria compartida de verdad, con el orden del protocolo. Cuesta una copia
-     de la CPU por cuadro (unos MB), en ese hilo y no en los del juego. ODYSSEYVK_CAPA_ESPEJO=1 lo fuerza (para
-     probarlo donde la importacion si va) */
+  /* (v1.18) THE MIRROR, for the drivers that do not let the shared memory be imported (MEASURED with RADV, AMD's, on 28 Nov
+   on a Radeon 610M: «no se pudo
+     importar la memoria compartida en Vulkan»; its import of host memory only admits anonymous memory, and this is a file
+     of /dev/shm). The card then writes in a normal driver buffer, with the same layout as the region (what is recorded in
+     the game does not change), and a thread of the layer passes each whole frame to the real shared memory, in the
+     protocol's order. It costs one CPU copy per frame (a few MB), in that thread and not in the game's.
+     ODYSSEYVK_CAPA_ESPEJO=1 forces it (to test it where the import does work) */
   struct Espejo {
-    uint8_t *de = nullptr, *a = nullptr;   /* el bufer de la tarjeta, mapeado · la memoria compartida */
+    uint8_t *de = nullptr, *a = nullptr;   /* the card's buffer, mapped · the shared memory */
     uint64_t huecos = 0, tamHueco = 0, hudInicio = 0, hudTamHueco = 0;
     std::atomic<bool> parar{false};
     std::atomic<long> pasados{0};
@@ -394,11 +393,12 @@ struct Dispositivo {
   Espejo *espejo = nullptr;
   std::vector<Retirada> retiradas;
   double shmCreada = 0.0;
-  /* (v1.13) lo que la tarjeta del juego lee por nosotros (la profundidad, la capa del HUD, la sonda) no se suelta
-     hasta kAplazar presentaciones despues de grabar la lectura: ver aplazarSiLeida */
+  /* (v1.13) what the game's card reads for us (the depth, the HUD layer, the probe) is not released until kAplazar presents
+   after recording the read: see
+     aplazarSiLeida */
   PFN_vkBindImageMemory2 bindImg2 = nullptr, bindImg2KHR = nullptr;
-  std::unordered_map<VkImage, VkDeviceMemory> memoriaDe;   /* la memoria de cada imagen (vkBindImageMemory*) */
-  std::unordered_map<VkImage, long> leidaEn;               /* presentacion en que grabamos la ultima lectura */
+  std::unordered_map<VkImage, VkDeviceMemory> memoriaDe;   /* each image's memory (vkBindImageMemory*) */
+  std::unordered_map<VkImage, long> leidaEn;               /* present at which we recorded the last read */
   std::unordered_map<VkDeviceMemory, long> memLeidaEn;
   struct Aplazado {
     VkImage img;
@@ -411,23 +411,23 @@ struct Dispositivo {
   PFN_vkGetImageMemoryRequirements imgReqs = nullptr;
   PFN_vkBindImageMemory bindImg = nullptr;
   PFN_vkCmdBlitImage blit = nullptr;
-  VkImage hudA = VK_NULL_HANDLE, hudB[ODVK_HUD_CAPAS]{};   /* 1920x1080 y una de 960x540 por capa, nuestras */
+  VkImage hudA = VK_NULL_HANDLE, hudB[ODVK_HUD_CAPAS]{};   /* 1920x1080 and one of 960x540 per layer, ours */
   VkDeviceMemory hudAMem = VK_NULL_HANDLE, hudBMem[ODVK_HUD_CAPAS]{};
-  int hudCapa = 0;                      /* la capa de este cuadro que se escribio la ultima */
-  long hudMarca = -1;                   /* el cuadro (presentaciones) de esa capa */
+  int hudCapa = 0;                      /* this frame's layer written last */
+  long hudMarca = -1;                   /* the frame (presents) of that layer */
   int hudCapasCuadro = 0, hudCapasMaxVistas = 0;
-  std::unordered_set<VkImage> hudVistas;   /* las imagenes ya apuntadas como HUD (una linea cada una) */
+  std::unordered_set<VkImage> hudVistas;   /* the images already noted as HUD (one line each) */
   bool hudFallo = false;
   uint64_t hudSeq = 0;
   double hudUltima = 0.0;
-  double siguienteCopia = 0.0, hudSiguiente = 0.0;   /* (protocolo v6) el turno de la proxima copia con tope (tocaPorTope) */
-  uint32_t topeVisto = 0;        /* (protocolo v6) el ultimo tope de FPS que pidio el visor, para el registro */
-  VkImage hudImagen = VK_NULL_HANDLE;   /* la ultima reconocida como HUD (para el registro) */
+  double siguienteCopia = 0.0, hudSiguiente = 0.0;   /* (protocol v6) the turn of the next limited copy (tocaPorTope) */
+  uint32_t topeVisto = 0;        /* (protocol v6) the last FPS limit the viewer asked for, for the log */
+  VkImage hudImagen = VK_NULL_HANDLE;   /* the last one recognised as HUD (for the log) */
   long hudCopias = 0;
-  int hudQuerido = -1;   /* (protocolo v5) lo ultimo que dijo el visor (-1 = aun nada) */
-  uint32_t salidaW = 0, salidaH = 0;    /* la cadena de presentacion: el HUD va a ese tamano */
+  int hudQuerido = -1;   /* (protocol v5) the last thing the viewer said (-1 = nothing yet) */
+  uint32_t salidaW = 0, salidaH = 0;    /* the swapchain: the HUD goes at that size */
 };
-/* sube al destruir un dispositivo: la cache por hilo de los ganchos de dibujo deja de valer */
+/* goes up when a device is destroyed: the drawing hooks' per-thread cache is no longer valid */
 std::atomic<uint64_t> g_generacion{1};
 std::unordered_map<void *, Dispositivo *> g_dev;
 
@@ -473,7 +473,7 @@ std::string formato(VkFormat f) {
   return n ? n : ("formato " + std::to_string((int)f));
 }
 
-/* fase 3 (sonda): los formatos de color que se guardan, con sus bytes por punto (0 = no se guarda) */
+/* phase 3 (probe): the colour formats that are saved, with their bytes per point (0 = not saved) */
 uint32_t bytesColor(VkFormat f) {
   switch (f) {
     case VK_FORMAT_R16G16B16A16_SFLOAT: case VK_FORMAT_R16G16B16A16_UNORM: return 8;
@@ -481,21 +481,20 @@ uint32_t bytesColor(VkFormat f) {
     case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB: case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
     case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
       return 4;
-    case VK_FORMAT_R8_UNORM: return 1;   /* fase 3b: una mascara de un canal */
+    case VK_FORMAT_R8_UNORM: return 1;   /* phase 3b: a one-channel mask */
     default:
       return 0;
   }
 }
-/* ---- (v1.18) inerte: en un juego con anticheat la capa no hace nada ----
-   Rodolfo: «los juegos con dlss que tienen anticheat deberían usar una alternativa para la profundidad y que no se
-   detecte». Lo normal es que la capa ni se cargue: Integraciones le quita ODYSSEYVK=1 a la linea de Steam de esos juegos
-   (integ::efectivo). Esto es por si la cargan igual (una linea escrita a mano, la variable puesta para todo el
-   escritorio, un lanzador que no es Steam): no engancha ninguna llamada del juego, no le pide extensiones al dispositivo,
-   no abre memoria compartida ni arranca hilos; solo pasa cada llamada a la capa de abajo. La profundidad la pone la red
-   en el visor, por fuera. No se esconde: sigue en la lista de capas del proceso, sin tocar nada.
-   La carpeta del juego: la que da Steam (STEAM_COMPAT_INSTALL_PATH, tambien con Proton, donde el ejecutable es wine);
-   sin ella, la de steamapps/common del ejecutable, o la suya y la de trabajo, solo por encima. VAC, por el SteamAppId
-   en la cache de Steam (ver anticheat.h) */
+/* ---- (v1.18) inert: in a game with anticheat the layer does nothing ---- Rodolfo: «los juegos con dlss que tienen
+   anticheat deberían usar una alternativa para la profundidad y que no se detecte». Normally the layer is not even loaded:
+   Integraciones removes ODYSSEYVK=1 from those games' Steam line (integ::efectivo). This is in case it is loaded anyway (a
+   line written by hand, the variable set for the whole desktop, a launcher that is not Steam): it hooks none of the game's
+   calls, requests no extensions from the device, opens no shared memory and starts no threads; it only passes each call to
+   the layer below. The depth is set by the network in the viewer, from outside. It does not hide: it is still in the
+   process's layer list, touching nothing. The game's folder: the one Steam gives (STEAM_COMPAT_INSTALL_PATH, with Proton
+   too, where the executable is wine); without it, the executable's steamapps/common one, or its own and the working one,
+   only on the surface. VAC, by the SteamAppId in Steam's cache (see anticheat.h) */
 const std::string &anticheatDelJuego() {
   static const std::string cual = [] {
     std::string a;
@@ -553,17 +552,17 @@ bool sonda() {
   }();
   return s;
 }
-/* fase 2: la profundidad al visor, salvo ODYSSEYVK_COMPARTIR=0 */
-/* (v1.27) LA PRESENTACION EN FIFO, FORZADA: ODYSSEYVK_FIFO=1 (Integraciones → «Límite de FPS»: todo menos «Sin límite»).
-   Rodolfo: «siempre considera el max de cada monitor», «es importante porque un limite bajo como el de 75 si no corre en
-   fifo corre horrendo». En FIFO el juego presenta un cuadro por refresco de la pantalla en la que este (dentro de
-   gamescope, el refresco que gamescope toma de esa pantalla): como mucho el maximo de ESE monitor, 165 en uno y 75 en
-   otro, sin que nadie tenga que saber la cifra y aunque la ventana cambie de pantalla. Sin FIFO, un juego que dibuja a
-   su aire en una pantalla de 75 Hz deja cada refresco con el cuadro que pille: a saltos.
-   Se hace en dos sitios: la cadena que pida otro modo se crea en FIFO, y los cambios de modo por presentacion
-   (VK_EXT_swapchain_maintenance1) van a FIFO. Al juego NO se le esconden los demas modos: MEDIDO el 29-nov, vkcube
-   pidiendo el modo inmediato con solo FIFO en la lista se cierra («Present mode specified is not supported»); creando
-   su cadena en FIFO sin decirle nada, 75 cuadros exactos a 75 Hz (pedia el inmediato, que da 21 500) */
+/* phase 2: the depth to the viewer, unless ODYSSEYVK_COMPARTIR=0 */
+/* (v1.27) FIFO PRESENTATION, FORCED: ODYSSEYVK_FIFO=1 (Integraciones → «Límite de FPS»: all but «Sin límite»). Rodolfo:
+   «siempre considera el max de cada monitor», «es importante porque un limite bajo como el de 75 si no corre en fifo corre
+   horrendo». In FIFO the game presents one frame per refresh of the screen it is on (inside gamescope, the refresh
+   gamescope takes from that screen): at most THAT monitor's maximum, 165 on one and 75 on another, without anybody having
+   to know the figure and even if the window changes screen. Without FIFO, a game that draws at its own pace on a 75 Hz
+   screen leaves each refresh with whatever frame it catches: in jumps. It is done in two places: the swapchain that asks
+   for another mode is created in FIFO, and the per-present mode changes (VK_EXT_swapchain_maintenance1) go to FIFO.
+   The other modes are NOT hidden from the game: MEASURED on 29 Nov, vkcube asking for the immediate mode with only FIFO in
+   the list exits («Present mode specified is not supported»); creating its swapchain in FIFO without telling it anything,
+   exactly 75 frames at 75 Hz (it asked for the immediate one, which gives 21,500) */
 int fifoForzado() {
   static const int f = [] {
     const char *e = std::getenv("ODYSSEYVK_FIFO");
@@ -586,7 +585,7 @@ bool compartirActivo() {
   }();
   return c;
 }
-/* fase 3c: la mascara del HUD va con la profundidad salvo ODYSSEYVK_HUD=0 (o sin compartir nada) */
+/* phase 3c: the HUD mask goes with the depth unless ODYSSEYVK_HUD=0 (or without sharing anything) */
 bool hudActivo() {
   static const bool h = [] {
     const char *e = std::getenv("ODYSSEYVK_HUD");
@@ -595,8 +594,8 @@ bool hudActivo() {
   }();
   return h;
 }
-/* ODYSSEYVK_CAPA_HUD_PRUEBA=1 (taller, sin juego): cualquier destino de color grande de un solo color vale como
-   HUD, y la memoria compartida se crea sin DLSS. Sirve para probar el camino de la tarjeta con el visor */
+/* ODYSSEYVK_CAPA_HUD_PRUEBA=1 (workshop, without a game): any large colour target of a single colour is valid as HUD, and
+   the shared memory is created without DLSS. It serves to test the card's path with the viewer */
 bool hudPrueba() {
   static const bool p = [] {
     const char *e = std::getenv("ODYSSEYVK_CAPA_HUD_PRUEBA");
@@ -632,7 +631,7 @@ uint32_t tipoMemoria(Dispositivo *d, uint32_t bits, VkMemoryPropertyFlags quiero
   return UINT32_MAX;
 }
 
-/* ---------- el volcado ---------- */
+/* ---------- the dump ---------- */
 void mirarPeticion(Dispositivo *d) {
   const double t = ahora();
   if (t - d->ultimaMirada < 1.0) return;
@@ -644,7 +643,7 @@ void mirarPeticion(Dispositivo *d) {
     d->armado = true;
     anota("[volcar] pedido por archivo");
   }
-  /* ODYSSEYVK_CAPA_VOLCAR_CADA=<s>: uno cada tantos segundos, como mucho ODYSSEYVK_CAPA_VOLCAR_MAX (4) */
+  /* ODYSSEYVK_CAPA_VOLCAR_CADA=<s>: one every so many seconds, at most ODYSSEYVK_CAPA_VOLCAR_MAX (4) */
   if (const char *e = std::getenv("ODYSSEYVK_CAPA_VOLCAR_CADA")) {
     const char *m = std::getenv("ODYSSEYVK_CAPA_VOLCAR_MAX");
     const int maximo = m ? std::atoi(m) : 4;
@@ -667,24 +666,25 @@ void mirarPeticion(Dispositivo *d) {
   }
 }
 
-/* ---------- (v1.13) que el juego no suelte lo que leemos ----------
-   MEDIDO en Cyberpunk (26-nov, cuatro veces de 16:50 a 17:25, siempre con DLSS en Ultra Performance y al entrar o
-   salir del menu): `NVRM: Xid 31 ... MMU Fault: ENGINE CE0 ... ACCESS_TYPE_VIRT_READ` (el motor de copia leyendo
-   memoria que ya no existia) con el juego en `TXAA_Blurs`, la lista donde corre DLSS y donde grabamos la copia de
-   la profundidad. Sin la capa, con el mismo modo y el mismo menu, no se cae. La copia se graba al grabar la lista
-   y la tarjeta la hace despues: si entre medias el juego suelta esa imagen (porque para el ya no la usa: al rehacer
-   sus imagenes, DLSS pide numero a varias seguidas y no sabemos cual lee en ese cuadro), la tarjeta lee memoria
-   que ya no existe. Por eso, una imagen que leimos hace menos de kAplazar presentaciones no se destruye cuando el
-   juego lo pide, ni la memoria donde esta: se apartan y se sueltan de verdad kAplazar presentaciones despues
-   (en vkQueuePresentKHR), cuando la lectura ya acabo hace rato. Cada vez sale en el registro ([aplazar]). */
+/* ---------- (v1.13) so that the game does not release what we read ---------- MEASURED in Cyberpunk (26 Nov, four times
+   from 16:50 to 17:25, always with DLSS in Ultra Performance and on entering or leaving the menu): `NVRM: Xid 31 ... MMU
+   Fault:
+   ENGINE CE0 ... ACCESS_TYPE_VIRT_READ` (the copy engine reading memory that no longer existed) with the game in
+   `TXAA_Blurs`, the list where DLSS runs and where we record the copy of the depth. Without the layer, with the same mode
+   and the same menu, it does not crash. The copy is recorded when the list is recorded and the card makes it afterwards: if
+   in between the game releases that image (because it no longer uses it: on remaking its images, DLSS asks for a number for
+   several in a row and we do not know which one it reads in that frame), the card reads memory that no longer exists. That
+   is why an image we read less than kAplazar presents ago is not destroyed when the game asks for it, nor the memory it is
+   in: they are set aside and really released kAplazar presents later (in vkQueuePresentKHR), when the read ended long ago.
+   Each time it comes out in the log ([aplazar]). */
 constexpr long kAplazar = 10;
-/* con g_mx tomado: la tarjeta va a leer `img` (grabado ahora mismo en un buffer de comandos del juego) */
+/* with g_mx taken: the card is going to read `img` (recorded right now in one of the game's command buffers) */
 void marcarLectura(Dispositivo *d, VkImage img) {
   d->leidaEn[img] = d->presentes;
   auto m = d->memoriaDe.find(img);
   if (m != d->memoriaDe.end()) d->memLeidaEn[m->second] = d->presentes;
 }
-/* ODYSSEYVK_CAPA_APLAZAR_TODO=1 (taller, sin juego): todo lo que se destruye o se suelta pasa por el aplazado */
+/* ODYSSEYVK_CAPA_APLAZAR_TODO=1 (workshop, without a game): everything destroyed or released goes through the deferring */
 bool aplazarTodo() {
   static const bool t = [] {
     const char *e = std::getenv("ODYSSEYVK_CAPA_APLAZAR_TODO");
@@ -742,7 +742,7 @@ bool grabarCopiaImagen(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Im
   return true;
 }
 
-/* ---------- fase 3b (sonda): la ventana de los destinos de dibujo ---------- */
+/* ---------- phase 3b (probe): the render targets' window ---------- */
 void abrirVentana(Dispositivo *d, bool taller) {
   d->ventana = true;
   d->ventanaTaller = taller;
@@ -759,7 +759,7 @@ void cerrarVentana(Dispositivo *d, const char *por) {
   anota("[destinos] ventana cerrada (%s): %d dibujos con destino, %d copiados", por, d->ventanaAmbitos, d->ventanaCopias);
 }
 
-/* el volcado: la profundidad y, con la sonda (fase 3), cada imagen de color de DLSS que se pueda copiar */
+/* the dump: the depth and, with the probe (phase 3), each colour image of DLSS's that can be copied */
 void grabarCopia(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im) {
   grabarCopiaImagen(d, cb, img, im, false, 0);
   if (sonda()) {
@@ -771,13 +771,13 @@ void grabarCopia(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &
       if (grabarCopiaImagen(d, cb, par.first, it->second, true, par.second)) n++;
     }
     anota("[volcar] sonda: %d imagenes de color de DLSS de %zu conocidas", n, d->colorDlss.size());
-    d->capturarPresente = true;   /* y el cuadro que se presente ahora, con el HUD */
-    abrirVentana(d, false);       /* y los destinos de dibujo de aqui a esa presentacion (fase 3b) */
+    d->capturarPresente = true;   /* and the frame presented now, with the HUD */
+    abrirVentana(d, false);       /* and the render targets from here to that present (phase 3b) */
   }
   d->armado = false;
 }
 
-/* con g_mx tomado: saca las copias grabadas en estos buffers de comandos (ya enviados) */
+/* with g_mx taken: takes out the copies recorded in these command buffers (already submitted) */
 std::vector<Pendiente> sacarPendientes(Dispositivo *d, const std::vector<VkCommandBuffer> &enviados) {
   std::vector<Pendiente> listos, quedan;
   for (const Pendiente &p : d->pendientes) {
@@ -789,8 +789,8 @@ std::vector<Pendiente> sacarPendientes(Dispositivo *d, const std::vector<VkComma
   d->pendientes.swap(quedan);
   return listos;
 }
-/* SIN g_mx: espera a la cola y escribe los archivos. Esperar con el candado tomado puede dejar al juego parado
-   para siempre (ver liberarCompartida) */
+/* WITHOUT g_mx: waits for the queue and writes the files. Waiting with the lock taken may leave the game stopped for ever
+   (see liberarCompartida) */
 void leerPendientes(Dispositivo *d, VkQueue cola, const std::vector<Pendiente> &listos) {
   if (listos.empty()) return;
   d->waitIdle(cola);
@@ -856,10 +856,9 @@ void leerPendientes(Dispositivo *d, VkQueue cola, const std::vector<Pendiente> &
   }
 }
 
-/* ---------- fase 2: la memoria compartida con el visor (capa/protocolo.h) ---------- */
-/* al salir el proceso del juego se borra la que hizo este proceso: muchos juegos (Cyberpunk) salen sin
-   destruir su dispositivo de Vulkan, y quedaba en /dev/shm (el visor tambien la borra si ve que el juego
-   ya no existe) */
+/* ---------- phase 2: the memory shared with the viewer (capa/protocolo.h) ---------- */
+/* when the game's process exits the one this process made is deleted: many games (Cyberpunk) exit without destroying their
+   Vulkan device, and it stayed in /dev/shm (the viewer deletes it too if it sees that the game no longer exists) */
 struct BorrarAlSalir {
   std::string nombre;
   ~BorrarAlSalir() {
@@ -882,18 +881,18 @@ uint64_t monotonoNs() {
   return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
 }
 
-/* Suelta la region de ahora SIN esperar a la tarjeta: solo vale para una que la tarjeta no ha usado (un fallo al
-   crearla) o al cerrar el dispositivo, despues de esperarla (cerrarCompartidas).
-   MEDIDO (26-nov 16:50, Cyberpunk congelado al cambiar DLSS de 1920x1080 a 1280x720): antes aqui se esperaba a
-   la tarjeta (vkDeviceWaitIdle) dentro del lanzamiento de DLSS y con g_mx tomado. La tarjeta esperaba trabajo que
-   el juego aun no habia enviado, y el hilo que lo envia estaba parado en g_mx (vkQueueSubmit y, desde la fase
-   3c, cada vkCmdBeginRendering pasan por el): bloqueo para siempre. Ahora la region vieja se retira entera
-   (retirarCompartida) y vive hasta que se cierra el dispositivo: la tarjeta aun puede estar copiando en ella, y
-   vkd3d-proton puede volver a enviar un buffer de comandos ya grabado. */
-/* (v1.18) el hilo del espejo (ver Dispositivo::Espejo): mira lo que la tarjeta dejo en su bufer y, cuando hay un cuadro
-   entero nuevo, lo pasa a la memoria compartida con el mismo orden que usaria la tarjeta (protocolo.h): seqAntes, los
-   datos, seqDespues y el ultimoSeq de la cabecera. Si la tarjeta empezo a pisar ese hueco mientras se copiaba (su
-   seqAntes ya no es el mismo), no se da por bueno. No toma g_mx */
+/* Releases the current region WITHOUT waiting for the card: only valid for one the card has not used (a failure when
+   creating it) or when closing the device, after waiting for it (cerrarCompartidas).
+   MEASURED (26 Nov 16:50, Cyberpunk frozen on changing DLSS from 1920x1080 to 1280x720): the card used to be waited for
+   here (vkDeviceWaitIdle) inside the DLSS launch and with g_mx taken. The card was waiting for work the game had not
+   submitted yet, and the thread that submits it was stopped at g_mx (vkQueueSubmit and, since phase 3c, each
+   vkCmdBeginRendering go through it): a deadlock for ever. Now the old region is retired whole (retirarCompartida) and
+   lives until the device is closed: the card may still be copying into it, and vkd3d-proton may submit an already recorded
+   command buffer again. */
+/* (v1.18) the mirror's thread (see Dispositivo::Espejo): it looks at what the card left in its buffer and, when there is a
+   whole new frame, passes it to the shared memory in the same order the card would use (protocolo.h): seqAntes, the data,
+   seqDespues and the header's ultimoSeq. If the card started stepping on that slot while it was being copied (its seqAntes
+   is no longer the same), it is not taken as good. It does not take g_mx */
 void pasarEspejo(Dispositivo::Espejo *e, uint64_t &hecho, size_t dondeSeq, uint64_t inicio, uint64_t tamHueco) {
   uint64_t seq;
   std::memcpy(&seq, e->de + dondeSeq, 8);
@@ -902,7 +901,7 @@ void pasarEspejo(Dispositivo::Espejo *e, uint64_t &hecho, size_t dondeSeq, uint6
   uint64_t antes, despues;
   std::memcpy(&antes, e->de + off, 8);
   std::memcpy(&despues, e->de + off + tamHueco - 8, 8);
-  if (antes != seq || despues != seq) return;   /* aun escribiendose, o ya pisado: al siguiente */
+  if (antes != seq || despues != seq) return;   /* still being written, or already stepped on: to the next one */
   std::memcpy(e->a + off, &seq, 8);
   std::atomic_thread_fence(std::memory_order_release);
   std::memcpy(e->a + off + 8, e->de + off + 8, tamHueco - 16);
@@ -945,21 +944,21 @@ void liberarCompartida(Dispositivo *d, bool borrar) {
   if (borrar) shm_unlink(nombreShm().c_str());
 }
 
-/* la region de ahora se aparta sin tocarla (ver liberarCompartida) y su nombre se borra: la nueva sera otro
-   objeto (otro inodo, el visor la vuelve a abrir), y la vieja sigue viva mientras este mapeada aqui */
+/* the current region is set aside without touching it (see liberarCompartida) and its name is deleted: the new one will be
+   another object (another inode, the viewer opens it again), and the old one stays alive while it is mapped here */
 void retirarCompartida(Dispositivo *d) {
   if (!d->shm) return;
-  pararEspejo(d);   /* el de la region vieja ya no hace falta: la tarjeta puede seguir escribiendo en su bufer, que sigue vivo */
+  pararEspejo(d);   /* the old region's is no longer needed: the card may go on writing in its buffer, which is still alive */
   d->retiradas.push_back({d->shmFd, d->shm, d->shmTam, d->shmBuf, d->shmMem});
   d->shmFd = -1, d->shm = nullptr, d->shmTam = 0, d->shmBuf = VK_NULL_HANDLE, d->shmMem = VK_NULL_HANDLE;
   shm_unlink(nombreShm().c_str());
   anota("[compartir] la region vieja se aparta (%zu apartadas): se suelta al cerrar el dispositivo", d->retiradas.size());
 }
-/* al cerrar el dispositivo, fuera de g_mx: ahi si se puede esperar a la tarjeta */
+/* when closing the device, outside g_mx: there the card can be waited for */
 void cerrarCompartidas(Dispositivo *d) {
   const bool habia = d->shm != nullptr;
   if (habia || !d->retiradas.empty() || d->hudA) d->devWaitIdle(d->dev);
-  liberarCompartida(d, habia);   /* y se borra: el visor vuelve a la red */
+  liberarCompartida(d, habia);   /* and it is deleted: the viewer goes back to the network */
   for (const Dispositivo::Retirada &r : d->retiradas) {
     if (r.buf) d->destroyBuffer(d->dev, r.buf, nullptr);
     if (r.mem) d->free(d->dev, r.mem, nullptr);
@@ -969,7 +968,7 @@ void cerrarCompartidas(Dispositivo *d) {
   d->retiradas.clear();
 }
 
-/* la region entera (cabecera + 3 huecos), mapeada aqui e importada en Vulkan */
+/* the whole region (header + 3 slots), mapped here and imported in Vulkan */
 bool crearCompartida(Dispositivo *d, const Imagen &im) {
   retirarCompartida(d);
   const bool dos = im.formato == VK_FORMAT_D16_UNORM || im.formato == VK_FORMAT_D16_UNORM_S8_UINT;
@@ -977,20 +976,21 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
   const uint64_t a = d->alineacionHost < 4096 ? 4096 : d->alineacionHost;
   auto redondea = [a](uint64_t v) { return (v + a - 1) / a * a; };
   const uint64_t hueco = redondea(ODVK_PROF_DATOS + (uint64_t)im.w * im.h * bpp + 8);
-  /* (version 2) y detras, los tres de la mascara del HUD: 2 MB por capa (version 3: dos capas) */
+  /* (version 2) and behind, the three of the HUD mask: 2 MB per layer (version 3: two layers) */
   const uint64_t hudInicio = redondea(ODVK_PROF_CABECERA + ODVK_PROF_HUECOS * hueco);
   const uint64_t hudHueco = redondea(ODVK_PROF_DATOS + ODVK_HUD_CAPAS * (uint64_t)ODVK_HUD_ANCHO * ODVK_HUD_ALTO * 4 + 8);
   const uint64_t total = hudInicio + ODVK_PROF_HUECOS * hudHueco;
   const std::string nombre = nombreShm();
-  shm_unlink(nombre.c_str());   /* siempre un objeto nuevo: la de un juego anterior que se cayo, o la retirada */
+  shm_unlink(nombre.c_str());   /* always a new object: that of an earlier game that crashed, or the retired one */
   d->shmFd = shm_open(nombre.c_str(), O_CREAT | O_RDWR, 0600);
   if (d->shmFd < 0 || ftruncate(d->shmFd, (off_t)total) != 0) {
     anota("[compartir] no se pudo crear %s: %s", nombre.c_str(), std::strerror(errno));
     liberarCompartida(d, false);
     return false;
   }
-  /* la direccion tiene que ir alineada a lo que pida el controlador (4096 en NVIDIA): si pide mas, se
-     reserva de sobra y se pone la memoria compartida encima, en el punto alineado */
+  /* the address has to be aligned to what the driver asks for (4096 on NVIDIA): if it asks for more, spare room is reserved
+   and the shared memory is put on top, at the aligned
+     point */
   void *base = MAP_FAILED;
   if (a <= (uint64_t)sysconf(_SC_PAGESIZE)) {
     base = mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_SHARED, d->shmFd, 0);
@@ -1030,7 +1030,7 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
     const char *e = std::getenv("ODYSSEYVK_CAPA_ESPEJO");
     return e && e[0] == '1';
   }();
-  /* primero, que la tarjeta escriba directamente en la memoria compartida (lo de siempre, lo que va en NVIDIA) */
+  /* first, let the card write straight into the shared memory (the usual way, the one that works on NVIDIA) */
   auto importar = [&]() -> const char * {
     if (!d->hostPtrProps) return "el dispositivo no tiene VK_EXT_external_memory_host";
     if (kEspejoForzado) return "ODYSSEYVK_CAPA_ESPEJO=1";
@@ -1069,7 +1069,7 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
     }
     return nullptr;
   };
-  /* y si no, el espejo: un bufer normal del controlador, mapeado, y un hilo que lo pasa (ver Dispositivo::Espejo) */
+  /* and otherwise, the mirror: a normal driver buffer, mapped, and a thread that passes it on (see Dispositivo::Espejo) */
   auto espejar = [&]() -> const char * {
     if (!d->map || !d->inst || !d->inst->memProps) return "sin vkMapMemory";
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -1083,7 +1083,7 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
     d->bufReqs(d->dev, d->shmBuf, &mr);
     VkPhysicalDeviceMemoryProperties mp{};
     d->inst->memProps(d->fisico, &mp);
-    /* visible y coherente para la CPU (lo que escribe la tarjeta se ve sin mas); mejor si ademas es de lectura rapida */
+    /* visible and coherent for the CPU (what the card writes is simply seen); better if it is also fast to read */
     const VkMemoryPropertyFlags hace = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     uint32_t tipo = UINT32_MAX;
     for (int vuelta = 0; vuelta < 2 && tipo == UINT32_MAX; vuelta++)
@@ -1106,7 +1106,7 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
       d->shmBuf = VK_NULL_HANDLE, d->shmMem = VK_NULL_HANDLE;
       return "no hay memoria del controlador que la CPU pueda leer";
     }
-    std::memset(mapa, 0, ODVK_PROF_CABECERA);   /* sus ultimoSeq, a cero: aun no hay nada */
+    std::memset(mapa, 0, ODVK_PROF_CABECERA);   /* its ultimoSeq, to zero: there is nothing yet */
     Dispositivo::Espejo *e = new Dispositivo::Espejo;
     e->de = (uint8_t *)mapa, e->a = d->shm;
     e->huecos = ODVK_PROF_HUECOS, e->tamHueco = hueco, e->hudInicio = hudInicio, e->hudTamHueco = hudHueco;
@@ -1128,13 +1128,13 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
   d->shmW = im.w, d->shmH = im.h, d->shmFmt = im.formato;
   d->shmCreada = ahora();
   std::atomic_thread_fence(std::memory_order_release);
-  c->magia = ODVK_PROF_MAGIA;   /* la ultima: con ella el visor ya puede leer */
+  c->magia = ODVK_PROF_MAGIA;   /* the last one: with it the viewer can read */
   anota("[compartir] %s lista: %ux%u %s, %u huecos de %llu bytes (%.1f MB)", nombre.c_str(), im.w, im.h,
         formato(im.formato).c_str(), ODVK_PROF_HUECOS, (unsigned long long)hueco, total / 1048576.0);
   return true;
 }
 
-/* el visor ha dicho que lee en los ultimos 2 s */
+/* the viewer has said it reads in the last 2 s */
 bool hayLector(Dispositivo *d) {
   if (!d->shm) return false;
   const uint64_t latido = ((volatile OdvkProfCabecera *)d->shm)->lectorLatido;
@@ -1142,10 +1142,10 @@ bool hayLector(Dispositivo *d) {
   return latido > 0 && t >= latido && t - latido < 2000000000ull;
 }
 
-/* las cuatro escrituras de la tarjeta (ver protocolo.h), en el buffer de comandos de DLSS */
-/* `desde`: el diseno en que esta la imagen si se sabe (modo de prueba, al acabar una pasada de render: comprimida
-   en DEPTH_STENCIL_ATTACHMENT_OPTIMAL); UNDEFINED = no se sabe y se copia como GENERAL, que es lo que vale en el
-   lanzamiento de DLSS (ahi el juego ya la dejo en un diseno de lectura) */
+/* the card's four writes (see protocolo.h), in DLSS's command buffer */
+/* `desde`: the layout the image is in if known (test mode, at the end of a render pass: compressed in
+   DEPTH_STENCIL_ATTACHMENT_OPTIMAL); UNDEFINED = not known and it is copied as GENERAL, which is what is valid in the DLSS
+   launch (there the game already left it in a read layout) */
 void grabarCompartida(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im, VkImageLayout desde) {
   marcarLectura(d, img);
   const OdvkProfCabecera *c = (const OdvkProfCabecera *)d->shm;
@@ -1169,8 +1169,8 @@ void grabarCompartida(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Ima
   VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
   ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   ib.image = img;
-  /* (v1.18) con los disenos de solo profundidad (los que el juego usa si lleva la profundidad y el estarcido por
-     separado) la barrera va solo sobre la profundidad: el estarcido esta en otro diseno y no se toca */
+  /* (v1.18) with the depth-only layouts (those the game uses if it carries depth and stencil separately) the barrier goes
+   only over the depth: the stencil is in another layout and is not touched */
   const bool soloProf = desde == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL || desde == VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
   ib.subresourceRange = {(VkImageAspectFlags)(VK_IMAGE_ASPECT_DEPTH_BIT | (conStencil && !soloProf ? VK_IMAGE_ASPECT_STENCIL_BIT : 0)), 0, 1, 0, 1};
   if (desde != VK_IMAGE_LAYOUT_UNDEFINED) {
@@ -1198,11 +1198,11 @@ void grabarCompartida(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Ima
   d->copias++;
 }
 
-/* (v1.14) El tope de FPS de la capa como MEDIA EXACTA. Cada copia adelanta su turno 1/tope; no vale «al menos 1/tope
-   desde la ultima»: los cuadros del juego llegan a saltos fijos (16,7 ms a 60 fps) y con 50 de tope «20 ms desde la
-   ultima» deja pasar uno de cada dos, 30 por segundo y no 50 (Rodolfo: «compensate the displayed frames to the
-   loss»). Asi salen 5 de cada 6, 50 por segundo. Si el juego va mas lento que el tope, el turno no se queda atras
-   mas de un intervalo: se copian todos sus cuadros, sin rafagas. 2 ms de holgura por el temblor del reloj. */
+/* (v1.14) The layer's FPS limit as an EXACT AVERAGE. Each copy advances its turn by 1/limit; «at least 1/limit since the
+   last one» is no good: the game's frames arrive in fixed jumps (16.7 ms at 60 fps) and with a limit of 50 «20 ms since the
+   last one» lets one in every two through, 30 per second and not 50 (Rodolfo: «compensate the displayed frames to the
+   loss»). That way 5 in every 6 come out, 50 per second. If the game runs slower than the limit, the turn does not fall
+   behind by more than one interval: all its frames are copied, without bursts. 2 ms of slack for the clock's jitter. */
 bool tocaPorTope(double &siguiente, double t, uint32_t tope) {
   const double intervalo = 1.0 / (double)tope;
   if (siguiente <= 0.0 || t - siguiente > intervalo) siguiente = t;
@@ -1211,29 +1211,29 @@ bool tocaPorTope(double &siguiente, double t, uint32_t tope) {
   return true;
 }
 
-/* (v1.18) La memoria compartida se rehace con otra medida de profundidad solo si la nueva aguanta medio segundo. Si un
-   juego turnara dos profundidades de medidas distintas (Raji turna dos, pero de la misma), rehacerla en cada cuadro
-   apartaria una region por cuadro (decenas de MB de /dev/shm, que es memoria, hasta cerrar el juego: ver
-   retirarCompartida) y apuntaria dos lineas por cuadro. Mientras, se copian los cuadros de la medida de ahora. Un
-   cambio de verdad (otro modo de DLSS en el menu) se queda: a los 0,5 s se rehace */
+/* (v1.18) The shared memory is remade with another depth measure only if the new one holds for half a second. If a game
+   alternated two depths of different measures (Raji alternates two, but of the same one), remaking it on each frame would
+   set one region aside per frame (tens of MB of /dev/shm, which is memory, until the game closes: see retirarCompartida)
+   and would note two lines per frame. Meanwhile, the frames of the current measure are copied. A real change (another DLSS
+   mode in the menu) stays: after 0.5 s it is remade */
 bool medidaAguanta(Dispositivo *d, const Imagen &im, double t) {
-  if (!d->shm) return true;   /* la primera, sin esperar */
+  if (!d->shm) return true;   /* the first one, without waiting */
   if (d->nuevaDesde < 0.0 || d->nuevaW != im.w || d->nuevaH != im.h || d->nuevaFmt != im.formato)
     d->nuevaW = im.w, d->nuevaH = im.h, d->nuevaFmt = im.formato, d->nuevaDesde = t;
   return t - d->nuevaDesde >= 0.5;
 }
 
-/* en cada lanzamiento de DLSS: como mucho una copia cada 4 ms (una por cuadro hasta 250 por segundo) */
+/* on each DLSS launch: at most one copy every 4 ms (one per frame up to 250 per second) */
 void compartir(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im,
                VkImageLayout desde = VK_IMAGE_LAYOUT_UNDEFINED) {
   static const bool kApagado = [] {
     const char *e = std::getenv("ODYSSEYVK_COMPARTIR");
     return e && e[0] == '0';
   }();
-  if (kApagado || d->shmFallo || !d->updateBuf) return;   /* (v1.18) sin importacion va el espejo: ver crearCompartida */
+  if (kApagado || d->shmFallo || !d->updateBuf) return;   /* (v1.18) without an import the mirror goes: see crearCompartida */
   if (im.muestras != VK_SAMPLE_COUNT_1_BIT) return;
   if (d->shm && d->shmW == im.w && d->shmH == im.h && d->shmFmt == im.formato) {
-    d->nuevaDesde = -1.0;   /* vuelve la de ahora: la nueva tiene que empezar a contar otra vez */
+    d->nuevaDesde = -1.0;   /* the current one comes back: the new one has to start counting again */
   } else {
     if (!medidaAguanta(d, im, ahora())) return;
     d->nuevaDesde = -1.0;
@@ -1250,8 +1250,8 @@ void compartir(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im
   if (!d->latidoVisto) anota("[compartir] el visor lee: copiando la profundidad cada cuadro");
   d->latidoVisto = true;
   const double t = ahora();
-  /* (protocolo v6) el tope de FPS de la capa, el que pida el visor (Ajustes → Fluidez), como media exacta (ver
-     tocaPorTope); con o sin tope, una copia cada 4 ms como mucho */
+  /* (protocol v6) the layer's FPS limit, the one the viewer asks for (Ajustes → Fluidez), as an exact average (see
+   tocaPorTope); with or without a limit, one copy every 4 ms at most */
   const uint32_t tope = ((volatile OdvkProfCabecera *)d->shm)->lectorTopeFps;
   if (tope != d->topeVisto) {
     if (tope) anota("[compartir] tope de FPS de la capa: %u por segundo (lo pide el visor)", tope);
@@ -1264,36 +1264,34 @@ void compartir(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im
   grabarCompartida(d, cb, img, im, desde);
 }
 
-/* ---------- (v1.18) la profundidad por uso: sin DLSS, y con cualquier tarjeta ----------
-   Rodolfo: «tambien quiero esto para que puedan usar mi programa en amd» y, con lo medido, «Sí, escríbela». La de DLSS
-   se encuentra por los nucleos de CUDA, que solo hay en NVIDIA. MEDIDO con la sonda de nombres (abajo) en Cyberpunk,
-   28-nov: el bufer de profundidad de la escena se distingue solo, por el uso: 11 pasadas de dibujo por cuadro contra
-   una de cada uno de los demas, lo mismo con DLSS (853x480) que con FSR2 (1506x847); y el nombre de la textura de FSR
-   no llega a Vulkan en ese juego. Es el metodo de ReShade:
-     - CUAL (elegirPorUso, en cada presentacion): el bufer de profundidad con mas pasadas de dibujo en el cuadro, de
-       entre los que tienen la forma de la pantalla (los de las sombras son cuadrados) y una sola muestra. Para cambiar
-       de elegido, el nuevo tiene que ganar tres cuadros seguidos;
-     - CUANDO (copiaPorUso): justo antes de la pasada que lo LIMPIA, la primera de cada cuadro. Ahi tiene entera la
-       profundidad del cuadro que acaba de terminar, y la propia pasada dice en que diseno esta la imagen, que es lo
-       que hace falta para copiarla bien con los controladores que si miran los disenos (los de AMD e Intel). Llega con
-       un cuadro de retraso;
-     - A DONDE: a la misma memoria compartida, con compartir(): el visor no cambia.
-   ODYSSEYVK_PROF_USO (hasta el 29-nov; lo de ahora, en modoUso): sin poner (o 1), vale siempre que DLSS no este dando la suya, con cualquier tarjeta (al
-   principio, sin poner, solo valia en las que no son de NVIDIA; desde que el modo rendimiento del visor tambien la
-   toma, Rodolfo: «Sí, hazlo», vale en todas: un juego sin DLSS en una NVIDIA es justo donde hace falta); 2 = siempre,
-   aunque haya DLSS (para compararlas); 0 = nunca. En el visor la apaga el interruptor de la profundidad del juego.
-   Lo que NO hace todavia: los juegos que dibujan con pasadas de render clasicas (vkCmdBeginRenderPass); y si un juego
-   limpia ese bufer mas de una vez por cuadro se copia antes de la primera (se dice en el registro cuantas son). */
-/* (v1.18) «La profundidad nativa», de fabrica la primera. Rodolfo: «la profundidad por imagen es mas rapida que la de
-   dlss?, puedes nombrarla de forma especial y hacerla default si si, pero solo si es mas rapido correrlo asi en
-   neuralforge activado». MEDIDO el 29-nov en Cyberpunk, dentro de la partida, con DLSS (Transformer2, Ultra
-   Rendimiento) y su generacion de cuadros: la via de DLSS no entrega NINGUNA profundidad, ni con Neural Forge ni sin el
-   (2,2 millones de lanzamientos, 0 con profundidad): el juego le pasa ahora a DLSS la profundidad en una imagen
-   853x480 de formato 98 con vista R32_SFLOAT, que no es de profundidad, y esa via solo reconoce D16/D24/D32. La por uso
-   si la da en los dos casos, y copiarla no le quita cuadros al juego que se puedan medir (con Neural Forge, 164,8 y
-   164,8; sin el, 258,9 sin copiar y 256,3 copiando, dentro de lo que bailan las tandas). Asi que sin poner nada va
-   ella primero, y la de DLSS solo cuando ella no tiene bufer (un juego de pasadas clasicas, que aun no cuenta).
-   ODYSSEYVK_PROF_USO=1 vuelve a lo de antes (la de DLSS primero, y la por uso cuando DLSS no da la suya). */
+/* ---------- (v1.18) the depth by use: without DLSS, and with any card ---------- Rodolfo: «tambien quiero esto para que
+   puedan usar mi programa en amd» and, with what was measured, «Sí, escríbela». DLSS's is found by the CUDA kernels, which
+   only NVIDIA has. MEASURED with the names probe (below) in Cyberpunk, 28 Nov: the scene's depth buffer tells itself apart,
+   by its use: 11 drawing passes per frame against one for each of the others, the same with DLSS (853x480) as with FSR2
+   (1506x847); and the name of FSR's texture does not reach Vulkan in that game. It is ReShade's method:
+     - WHICH (elegirPorUso, on each present): the depth buffer with most drawing passes in the frame, among those with the
+       screen's shape (the shadows' are square) and a single sample. To change the chosen one, the new one has to win three
+       frames in a row;
+     - WHEN (copiaPorUso): right before the pass that CLEARS it, each frame's first. There it has whole the depth of the
+       frame that has just ended, and the pass itself says which layout the image is in, which is what is needed to copy it
+       well with the drivers that do look at layouts (AMD's and Intel's). It arrives one frame late;
+     - WHERE TO: to the same shared memory, with compartir(): the viewer does not change.
+   ODYSSEYVK_PROF_USO (until 29 Nov; the current one, in modoUso): not set (or 1), it is always valid when DLSS is not
+   giving its own, with any card (at first, not set, it was only valid on those that are not NVIDIA; since the viewer's
+   performance mode takes it too, Rodolfo: «Sí, hazlo», it is valid on all: a game without DLSS on an NVIDIA is exactly
+   where it is needed); 2 = always, even if there is DLSS (to compare them); 0 = never. In the viewer the game depth's
+   switch turns it off. What it does NOT do yet: games that draw with classic render passes (vkCmdBeginRenderPass); and if a
+   game clears that buffer more than once per frame it is copied before the first one (the log says how many there are). */
+/* (v1.18) «The native depth», by default the first one. Rodolfo: «la profundidad por imagen es mas rapida que la de dlss?,
+   puedes nombrarla de forma especial y hacerla default si si, pero solo si es mas rapido correrlo asi en neuralforge
+   activado». MEASURED on 29 Nov in Cyberpunk, in game, with DLSS (Transformer2, Ultra Performance) and its frame
+   generation: DLSS's way delivers NO depth, with Neural Forge or without it (2.2 million launches, 0 with depth): the game
+   now passes DLSS the depth in an 853x480 image of format 98 with an R32_SFLOAT view, which is not a depth one, and that
+   way only recognises D16/D24/D32.
+   The one by use does give it in both cases, and copying it takes no measurable frames from the game (with Neural Forge,
+   164.8 and 164.8; without it, 258.9 without copying and 256.3 copying, within what the runs vary). So without setting
+   anything it goes first, and DLSS's only when it has no buffer (a game of classic passes, which it does not count yet).
+   ODYSSEYVK_PROF_USO=1 goes back to the earlier way (DLSS's first, and the one by use when DLSS does not give its own). */
 int modoUso() {
   static const int m = [] {
     const char *e = std::getenv("ODYSSEYVK_PROF_USO");
@@ -1301,24 +1299,24 @@ int modoUso() {
   }();
   return m;
 }
-/* con g_mx */
+/* with g_mx */
 bool usoVale(Dispositivo *d) {
   const int m = modoUso();
   if (m == 0) return false;
-  if (m == 1) return ahora() - d->tLanzamiento >= 1.0;   /* lo de antes: no mientras DLSS este dando la suya */
-  return true;                                           /* de fabrica (y con 2): siempre que tenga su bufer */
+  if (m == 1) return ahora() - d->tLanzamiento >= 1.0;   /* the earlier way: not while DLSS is giving its own */
+  return true;                                           /* by default (and with 2): whenever it has its buffer */
 }
-/* con g_mx: la via de DLSS comparte la suya? Con 2, nunca; de fabrica, solo si la por uso lleva un segundo sin tener la
-   suya lista (no eligio bufer, o el juego dejo de limpiarlo); con 0 o 1, siempre que la tenga */
+/* with g_mx: does DLSS's way share its own? With 2, never; by default, only if the one by use has gone a second without
+   having its own ready (it chose no buffer, or the game stopped clearing it); with 0 or 1, whenever it has it */
 bool dlssComparte(Dispositivo *d) {
   const int m = modoUso();
   if (m == 2) return false;
   if (m == 0 || m == 1) return true;
   return ahora() - d->tUso >= 1.0;
 }
-/* en cada presentacion, con g_mx: cual es, de lo contado en el cuadro */
+/* on each present, with g_mx: which one it is, from what was counted in the frame */
 void elegirPorUso(Dispositivo *d) {
-  if (d->pasadasCuadro.empty()) return;   /* una presentacion sin dibujos: la del cuadro generado */
+  if (d->pasadasCuadro.empty()) return;   /* a present without draws: the generated frame's */
   VkImage mejor = VK_NULL_HANDLE;
   int pasadas = 0;
   uint32_t ancho = 0;
@@ -1328,7 +1326,7 @@ void elegirPorUso(Dispositivo *d) {
     const Imagen &m = it->second;
     if (!esProfundidad(m.formato) || m.muestras != VK_SAMPLE_COUNT_1_BIT || !(m.uso & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) continue;
     if (m.w < 320 || m.h < 180) continue;
-    if (d->salidaW && d->salidaH) {   /* la forma de la pantalla, con un 3 % de holgura */
+    if (d->salidaW && d->salidaH) {   /* the screen's shape, with 3 % of slack */
       const double a = (double)m.w / (double)m.h, sal = (double)d->salidaW / (double)d->salidaH;
       if (a < sal * 0.97 || a > sal * 1.03) continue;
     }
@@ -1351,11 +1349,11 @@ void elegirPorUso(Dispositivo *d) {
     anota("[uso] la profundidad por uso: %p %ux%u %s, %d pasadas de dibujo en el cuadro (la pantalla, %ux%u)", (void *)mejor,
           m.w, m.h, formato(m.formato).c_str(), pasadas, d->salidaW, d->salidaH);
 }
-/* antes de empezar una pasada de dibujo, SIN g_mx: si limpia la elegida, antes se copia lo que tiene */
+/* before starting a drawing pass, WITHOUT g_mx: if it clears the chosen one, what it has is copied first */
 void copiaPorUso(Dispositivo *d, VkCommandBuffer cb, const VkRenderingInfo *ri) {
   const VkRenderingAttachmentInfo *pa = ri->pDepthAttachment;
   if (!pa || pa->imageView == VK_NULL_HANDLE || pa->loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR) return;
-  if (ri->flags & VK_RENDERING_RESUMING_BIT) return;   /* sigue una pasada suspendida: no se puede grabar nada en medio */
+  if (ri->flags & VK_RENDERING_RESUMING_BIT) return;   /* it resumes a suspended pass: nothing can be recorded in between */
   std::lock_guard<std::mutex> g(g_mx);
   if (d->profUso == VK_NULL_HANDLE) return;
   auto v = d->vistas.find(pa->imageView);
@@ -1365,31 +1363,30 @@ void copiaPorUso(Dispositivo *d, VkCommandBuffer cb, const VkRenderingInfo *ri) 
   auto it = d->imagenes.find(d->profUso);
   if (it == d->imagenes.end()) return;
   d->usoCopiadaEn = d->presentes;
-  d->tUso = ahora();   /* (v1.18) la tiene lista: la via de DLSS se calla */
+  d->tUso = ahora();   /* (v1.18) it has it ready: DLSS's way keeps quiet */
   const long antes = d->copias;
   compartir(d, cb, d->profUso, it->second, pa->imageLayout);
-  if (d->shm) ((volatile OdvkProfCabecera *)d->shm)->origen = 1;   /* el visor dice de donde viene */
+  if (d->shm) ((volatile OdvkProfCabecera *)d->shm)->origen = 1;   /* the viewer says where it comes from */
   if (d->copias != antes && d->usoCopias++ == 0)
     anota("[uso] primera copia: antes de la limpieza, en el diseno %d · %d pasadas y %d limpiezas en el cuadro anterior",
           (int)pa->imageLayout, d->usoPasadas, d->usoLimpiezasAntes);
 }
 
-/* ---------- ganchos de dispositivo ---------- */
-/* ---------- (v1.18) la sonda de nombres: hacia la profundidad de FSR ----------
-   Rodolfo: «hay forma de que veas como leer la profundidad en fsr?» y «Sí, haz la sonda, pero tambien quiero esto para
-   que puedan usar mi programa en amd». La profundidad de DLSS se encuentra por algo que solo tiene NVIDIA (los nucleos
-   de CUDA, arriba). FSR son sombreadores de computo del juego, sin nada de eso; pero (leido en el codigo de AMD) guarda
-   la profundidad del juego en una textura suya, `FSR2_DilatedDepth` (R32_FLOAT, a la resolucion de render; en FSR3,
-   `FSR3UPSCALER_DilatedDepth`), y le pone ese nombre siempre. Con Proton, vkd3d-proton le pasa los nombres a Vulkan
-   (vkSetDebugUtilsObjectNameEXT) si lleva `VKD3D_CONFIG=debug_utils` (la opcion esta en el d3d12core.dll de GE-Proton).
-   Esta sonda no cambia nada del juego: con ODYSSEYVK_CAPA_NOMBRES=1 apunta en
+/* ---------- device hooks ---------- */
+/* ---------- (v1.18) the names probe: towards FSR's depth ---------- Rodolfo: «hay forma de que veas como leer la
+   profundidad en fsr?» and «Sí, haz la sonda, pero tambien quiero esto para que puedan usar mi programa en amd». DLSS's
+   depth is found by something only NVIDIA has (the CUDA kernels, above). FSR are the game's compute shaders, with none of
+   that; but (read in AMD's code) it keeps the game's depth in a texture of its own, `FSR2_DilatedDepth` (R32_FLOAT, at the
+   render resolution; in FSR3, `FSR3UPSCALER_DilatedDepth`), and always gives it that name. With Proton, vkd3d-proton passes
+   the names to Vulkan (vkSetDebugUtilsObjectNameEXT) if it carries `VKD3D_CONFIG=debug_utils` (the option is in GE-Proton's
+   d3d12core.dll). This probe changes nothing of the game: with ODYSSEYVK_CAPA_NOMBRES=1 it notes in
    /tmp/odysseyvk-capa-<uid>/nombres-<pid>.log
-     - si el programa encendio VK_EXT_debug_utils (sin ella no llega ningun nombre);
-     - los nombres de las imagenes, con su formato y su tamano: las 60 primeras y todas las que suenen a escalador o a
-       profundidad (fsr, xess, dlss, depth, dilated, motion, velocity...);
-     - y una vez por segundo (los 20 primeros; luego cada 10 s): los cuadros, los despachos de computo y los buferes de
-       profundidad en los que mas se dibuja, que es el otro camino si los nombres no llegan (el de ReShade).
-   Sin la variable no engancha nada de esto. */
+     - whether the program turned VK_EXT_debug_utils on (without it no name arrives);
+     - the images' names, with their format and size: the first 60 and all that sound like an upscaler or depth (fsr, xess,
+       dlss, depth, dilated, motion, velocity...);
+     - and once per second (the first 20; then every 10 s): the frames, the compute dispatches and the depth buffers most
+       drawn in, which is the other way if the names do not arrive (ReShade's).
+   Without the variable it hooks none of this. */
 bool nombresActivo() {
   static const bool s = [] {
     const char *e = std::getenv("ODYSSEYVK_CAPA_NOMBRES");
@@ -1398,7 +1395,7 @@ bool nombresActivo() {
   return s;
 }
 struct SondaNombres {
-  std::mutex mx;   /* se toma siempre DESPUES de g_mx, nunca antes */
+  std::mutex mx;   /* always taken AFTER g_mx, never before */
   FILE *f = nullptr;
   long lineas = 0;
   long nombres = 0, deImagen = 0, interesan = 0;
@@ -1406,14 +1403,14 @@ struct SondaNombres {
   int resumenes = 0;
   double tUltimo = -1.0;
   std::unordered_map<VkImage, std::string> porImagen;
-  std::unordered_map<VkImage, long> pasadasProf;   /* desde el ultimo resumen */
-  std::unordered_set<std::string> dichos;          /* los nombres de lo que no es imagen, una vez cada uno */
+  std::unordered_map<VkImage, long> pasadasProf;   /* since the last summary */
+  std::unordered_set<std::string> dichos;          /* the names of what is not an image, once each */
   bool candidatasDichas = false;
 };
 SondaNombres g_nom;
-/* con g_nom.mx tomado */
+/* with g_nom.mx taken */
 void anotaNom(const char *fmt, ...) {
-  if (g_nom.lineas >= 6000) return;   /* el tope del archivo */
+  if (g_nom.lineas >= 6000) return;   /* the file's limit */
   if (!g_nom.f) {
     mkdir(carpeta().c_str(), 0700);
     g_nom.f = std::fopen((carpeta() + "/nombres-" + std::to_string((long)getpid()) + ".log").c_str(), "we");
@@ -1455,7 +1452,7 @@ VKAPI_ATTR VkResult VKAPI_CALL SetDebugUtilsObjectNameEXT(VkDevice device, const
     if (info->objectType == VK_OBJECT_TYPE_IMAGE) {
       g_nom.deImagen++;
       g_nom.porImagen[(VkImage)info->objectHandle] = info->pObjectName;
-      /* las que vkd3d-proton nombra el solo («Placed Texture (cookie 53)») no dicen nada: solo las 60 primeras */
+      /* those vkd3d-proton names by itself («Placed Texture (cookie 53)») say nothing: only the first 60 */
       const bool deVkd3d = std::strstr(info->pObjectName, " (cookie ") != nullptr;
       if (interesa || !deVkd3d || g_nom.deImagen <= 60) {
         if (hayImagen)
@@ -1466,7 +1463,7 @@ VKAPI_ATTR VkResult VKAPI_CALL SetDebugUtilsObjectNameEXT(VkDevice device, const
                    interesa ? " · INTERESA" : "");
       }
     } else if (interesa && g_nom.dichos.size() < 1500 && g_nom.dichos.insert(info->pObjectName).second) {
-      /* cada nombre distinto una vez: los de Streamline se repiten en cada cuadro */
+      /* each different name once: Streamline's repeat on each frame */
       anotaNom("[nombre] objeto de tipo %d «%s» · INTERESA", (int)info->objectType, info->pObjectName);
     }
   }
@@ -1496,7 +1493,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDispatchIndirect(VkCommandBuffer cb, VkBuffer b, V
   }
   d->despachaIndirecto(cb, b, o);
 }
-/* una pasada de dibujo con bufer de profundidad: se cuenta en cual. Con g_mx SIN tomar */
+/* a drawing pass with a depth buffer: which one it is counted in. With g_mx NOT taken */
 void sondaPasada(Dispositivo *d, const VkRenderingInfo *ri) {
   if (!ri->pDepthAttachment || ri->pDepthAttachment->imageView == VK_NULL_HANDLE) return;
   VkImage img = VK_NULL_HANDLE;
@@ -1509,7 +1506,7 @@ void sondaPasada(Dispositivo *d, const VkRenderingInfo *ri) {
   std::lock_guard<std::mutex> g(g_nom.mx);
   g_nom.pasadasProf[img]++;
 }
-/* en cada presentacion: el resumen, una vez por segundo los 20 primeros y luego cada 10 s. Con g_mx SIN tomar */
+/* on each present: the summary, once per second the first 20 and then every 10 s. With g_mx NOT taken */
 void sondaPresenta(Dispositivo *d) {
   const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   std::vector<std::pair<long, VkImage>> prof;
@@ -1531,9 +1528,9 @@ void sondaPresenta(Dispositivo *d) {
       if (it != d->imagenes.end()) ims[i] = it->second, hay[i] = true;
     }
   }
-  /* una vez, en el resumen 12: las imagenes de color de un solo canal (o dos) que miden lo mismo que el bufer de
-     profundidad mas usado. Entre ellas estan las copias de la profundidad que hacen los escaladores (la de FSR2 es
-     R32_SFLOAT), tengan nombre o no */
+  /* once, in summary 12: the colour images of a single channel (or two) that measure the same as the most used depth
+   buffer. Among them are the copies of the depth the upscalers make (FSR2's is R32_SFLOAT), whether
+     they have a name or not */
   std::vector<std::pair<VkImage, Imagen>> cand;
   bool tocaCandidatas = false;
   {
@@ -1588,13 +1585,13 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateI
     d = dispositivo(device);
   }
   VkImageCreateInfo c = *ci;
-  if (esProfundidad(c.format)) c.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;   /* para poder copiarla */
-  /* fase 3 (sonda): tambien las de color grandes de los formatos que se guardan, que DLSS puede usar */
-  /* (fase 3b) y los destinos de dibujo de color: entre ellos esta donde se dibuja el HUD */
+  if (esProfundidad(c.format)) c.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;   /* to be able to copy it */
+  /* phase 3 (probe): also the large colour ones of the formats that are saved, which DLSS may use */
+  /* (phase 3b) and the colour render targets: among them is where the HUD is drawn */
   if (sonda() && bytesColor(c.format) && c.extent.width >= 1280 && c.samples == VK_SAMPLE_COUNT_1_BIT &&
       (c.usage & (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)))
     c.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-  /* fase 3c: los destinos RGBA8 grandes, entre los que esta la imagen del HUD, para poder reducirla */
+  /* phase 3c: the large RGBA8 targets, among which is the HUD's image, to be able to reduce it */
   if (hudActivo() && esRgba8(c.format) && c.extent.width >= 1280 && c.samples == VK_SAMPLE_COUNT_1_BIT &&
       (c.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
     c.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -1627,7 +1624,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage img, const VkAl
     d->usoComoProfundidad.erase(img);
     if (d->profElegida == img) d->profElegida = VK_NULL_HANDLE;
     d->profAnunciadas.erase(img);
-    /* (v1.13) la leimos hace nada: se aparta (ver kAplazar) */
+    /* (v1.13) we read it just now: it is set aside (see kAplazar) */
     auto l = d->leidaEn.find(img);
     const bool aplazar = aplazarTodo() || (l != d->leidaEn.end() && d->presentes - l->second < kAplazar);
     if (l != d->leidaEn.end()) {
@@ -1647,7 +1644,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage img, const VkAl
   d->destroyImage(device, img, a);
 }
 
-/* (v1.13) la memoria de cada imagen, para no soltarla con una lectura nuestra pendiente (ver kAplazar) */
+/* (v1.13) each image's memory, so as not to release it with a read of ours pending (see kAplazar) */
 VKAPI_ATTR VkResult VKAPI_CALL BindImageMemory(VkDevice device, VkImage img, VkDeviceMemory mem, VkDeviceSize off) {
   Dispositivo *d;
   {
@@ -1704,8 +1701,8 @@ VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice device, VkDeviceMemory mem, const
   }
   d->free(device, mem, a);
 }
-/* suelta lo apartado: lo que ya cumplio kAplazar (o todo, al cerrar el dispositivo). Fuera de g_mx; primero las
-   imagenes y despues las memorias */
+/* releases what was set aside: what has completed kAplazar (or everything, when closing the device). Outside g_mx; first
+   the images and then the memories */
 void soltarAplazados(Dispositivo *d, std::vector<Dispositivo::Aplazado> &lista) {
   for (const Dispositivo::Aplazado &x : lista)
     if (x.img != VK_NULL_HANDLE) d->destroyImage(d->dev, x.img, x.a);
@@ -1784,7 +1781,7 @@ VKAPI_ATTR uint64_t VKAPI_CALL GetImageViewHandle64NVX(VkDevice device, const Vk
   return n;
 }
 
-/* los numeros de vista que aparecen en los parametros del lanzamiento */
+/* the view numbers that appear in the launch's parameters */
 void buscarEn(Dispositivo *d, const uint8_t *p, size_t bytes, std::vector<VkImageView> &out) {
   for (size_t o = 0; o + 4 <= bytes; o += 4) {
     uint32_t v32;
@@ -1804,15 +1801,15 @@ void buscarEn(Dispositivo *d, const uint8_t *p, size_t bytes, std::vector<VkImag
   }
 }
 
-/* (v1.13) La profundidad que se copia, con g_mx tomado. MEDIDO en Cyberpunk, 26-nov 17:07: al entrar y salir del
-   menu el juego rehace sus imagenes y DLSS pide numero a varias de profundidad seguidas (41 a 65); antes se copiaba
-   la ULTIMA pedida, y esa no tenia por que ser la que el juego usa en ese cuadro. El juego la libero mientras
-   nuestra copia esperaba en la tarjeta: «NVRM: Xid 31 ... MMU Fault: ENGINE CE0 ... FAULT_PTE ACCESS_TYPE_VIRT_READ»
-   (el motor de copia leyendo memoria que ya no existia) y el juego cayo con «Device Removed». Es lo mismo que a
-   las 15:54 dio una profundidad llena de NaN (entonces la memoria aun existia). Ahora solo vale una imagen a la
-   que DLSS pidio numero Y que el juego uso como destino de profundidad en los ultimos 3 cuadros: esa la usa el
-   propio juego en este cuadro y no la suelta hasta acabarlo, despues de nuestra copia. Si no hay ninguna, no se
-   copia (el visor espera medio segundo y vuelve a la red). */
+/* (v1.13) The depth that is copied, with g_mx taken. MEASURED in Cyberpunk, 26 Nov 17:07: on entering and leaving the menu
+   the game remakes its images and DLSS asks for a number for several depth ones in a row (41 to 65); the LAST one asked for
+   used to be copied, and that one did not have to be the one the game uses in that frame. The game freed it while our copy
+   waited on the card: «NVRM: Xid 31 ... MMU Fault: ENGINE CE0 ...
+   FAULT_PTE ACCESS_TYPE_VIRT_READ» (the copy engine reading memory that no longer existed) and the game crashed with
+   «Device Removed». It is the same that at 15:54 gave a depth full of NaN (then the memory still existed). Now only an
+   image DLSS asked a number for AND the game used as a depth target in the last 3 frames is valid: that one is used by the
+   game itself in this frame and it does not release it until finishing it, after our copy. If there is none, it is not
+   copied (the viewer waits half a second and goes back to the network). */
 VkImage elegirProfundidad(Dispositivo *d, Imagen *im) {
   VkImage mejor = VK_NULL_HANDLE;
   long uso = 0;
@@ -1848,12 +1845,12 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
       anota("[lanzar] primer lanzamiento de nucleo (DLSS u otro NGX)");
     }
     mirarPeticion(d);
-    if (sonda()) d->cbs[cb].trasDlss = true;   /* fase 3b: lo que se dibuje despues en este buffer va tras DLSS */
+    if (sonda()) d->cbs[cb].trasDlss = true;   /* phase 3b: what is drawn later in this buffer goes after DLSS */
     std::vector<VkImageView> vistas;
-    /* los parametros: cada uno es un puntero a su valor (tamanos que no sabemos: se leen 4 bytes) */
+    /* the parameters: each one is a pointer to its value (sizes we do not know: 4 bytes are read) */
     for (size_t i = 0; li && i < li->paramCount; i++)
       if (li->pParams && li->pParams[i]) buscarEn(d, (const uint8_t *)li->pParams[i], 4, vistas);
-    /* los «extra» de CUDA: {BUFFER_POINTER=1, ptr, BUFFER_SIZE=2, &tam, END=0} */
+    /* CUDA's «extras»: {BUFFER_POINTER=1, ptr, BUFFER_SIZE=2, &size, END=0} */
     if (li && li->pExtras && li->extraCount > 0 && d->extrasVistos < 6) {
       d->extrasVistos++;
       std::string crudo;
@@ -1901,7 +1898,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
       anota("[lanzar] %ld · parametros %zu, extra %zu (bufer de %zu bytes) · imagenes:%s", d->lanzamientos,
             li ? li->paramCount : 0, li ? li->extraCount : 0, buft, lista.empty() ? " (ninguna conocida)" : lista.c_str());
     }
-    /* la de este lanzamiento, si los parametros la nombraran (no lo hacen en Cyberpunk); si no, elegirProfundidad */
+    /* this launch's one, if the parameters named it (they do not in Cyberpunk); otherwise, elegirProfundidad */
     VkImage elegida = prof;
     Imagen imElegida = improf;
     if (elegida == VK_NULL_HANDLE) elegida = elegirProfundidad(d, &imElegida);
@@ -1909,10 +1906,10 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
       anota("[volcar] por la profundidad de DLSS que el juego usa en este cuadro (los parametros no la nombran)");
       grabarCopia(d, cb, elegida, imElegida);
     }
-    /* fase 2 (con ODYSSEYVK_PROF_USO=2, la de DLSS se calla: solo va la profundidad por uso, para compararlas) */
-    /* (v1.18) mientras DLSS de una profundidad, la profundidad por uso no copia. Cuenta que la DE, no que lance:
-       MEDIDO en el menu de Cyberpunk, DLSS lanza nucleos en cada cuadro (la generacion de cuadros) sin pedir ninguna
-       imagen de profundidad («0 pedidas»), y con contar los lanzamientos la de por uso no entraba nunca ahi */
+    /* phase 2 (with ODYSSEYVK_PROF_USO=2, DLSS's keeps quiet: only the depth by use goes, to compare them) */
+    /* (v1.18) while DLSS gives a depth, the depth by use does not copy. It counts that it GIVES it, not that it launches:
+   MEASURED in Cyberpunk's menu, DLSS launches kernels on each frame (frame generation) without asking
+       for any depth image («0 pedidas»), and counting launches the one by use never came in there */
     if (elegida != VK_NULL_HANDLE) d->tLanzamiento = ahora();
     if (elegida != VK_NULL_HANDLE && dlssComparte(d)) {
       compartir(d, cb, elegida, imElegida);
@@ -1939,7 +1936,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
   d->cuLaunch(cb, li);
 }
 
-/* ---------- fase 3 (sonda): el cuadro presentado, con el HUD ---------- */
+/* ---------- phase 3 (probe): the presented frame, with the HUD ---------- */
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device, uint32_t familia, uint32_t indice, VkQueue *q) {
   Dispositivo *d;
   {
@@ -1968,10 +1965,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     d = dispositivo(device);
   }
   VkSwapchainCreateInfoKHR c = *ci;
-  if (sonda()) c.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;   /* para copiar el cuadro con el HUD */
+  if (sonda()) c.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;   /* to copy the frame with the HUD */
   bool copiable = sonda();
-  /* (v1.27) en FIFO (ver fifoForzado): el modo de la cadena y, si trae la lista de modos entre los que piensa cambiar, esa
-     lista (es del juego: se le devuelve como estaba al volver) */
+  /* (v1.27) in FIFO (see fifoForzado): the swapchain's mode and, if it brings the list of modes it intends to change
+   between, that list (it is the game's: it is given back as it was on returning) */
   static const VkPresentModeKHR kFifo = VK_PRESENT_MODE_FIFO_KHR;
   VkSwapchainPresentModesCreateInfoEXT *lista = nullptr;
   uint32_t listaN = 0;
@@ -1991,7 +1988,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
   }
   VkResult r = d->createSwapchain(device, &c, a, sw);
   if (lista) lista->presentModeCount = listaN, lista->pPresentModes = listaP;
-  if (r == VK_SUCCESS) g_modoPresenta.store((uint32_t)c.presentMode + 1);   /* (v1.27) para el visor */
+  if (r == VK_SUCCESS) g_modoPresenta.store((uint32_t)c.presentMode + 1);   /* (v1.27) for the viewer */
   if (r != VK_SUCCESS && sonda()) {
     copiable = false;
     r = d->createSwapchain(device, ci, a, sw);
@@ -2000,7 +1997,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     std::lock_guard<std::mutex> g(g_mx);
     Dispositivo::Swap &w = d->swaps[*sw];
     w.fmt = ci->imageFormat, w.ext = ci->imageExtent, w.copiable = copiable;
-    /* fase 3c: el tamano de salida, el del HUD */
+    /* phase 3c: the output size, the HUD's */
     d->salidaW = ci->imageExtent.width, d->salidaH = ci->imageExtent.height;
     anota("[cadena] de presentacion %ux%u %s%s", ci->imageExtent.width, ci->imageExtent.height,
           formato(ci->imageFormat).c_str(), sonda() && !copiable ? " (no se puede copiar)" : "");
@@ -2021,10 +2018,10 @@ VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device, VkSwapchai
   return r;
 }
 
-/* La copia va en un buffer de comandos propio, en la misma cola: espera a lo que esperaba la presentacion,
-   copia la imagen y avisa con un semaforo nuestro, que es lo que espera la presentacion de verdad. Despues
-   se espera a la cola una vez (un tiron de un cuadro por volcado) y se escribe el archivo. */
-/* SIN g_mx: espera a la cola (ver liberarCompartida); lo que necesita de d se copia con el candado */
+/* The copy goes in a command buffer of its own, on the same queue: it waits for what the present was waiting for, copies
+   the image and signals with a semaphore of ours, which is what the real present waits for. Then the queue is waited for
+   once (a one-frame stutter per dump) and the file is written. */
+/* WITHOUT g_mx: waits for the queue (see liberarCompartida); what it needs from d is copied with the lock */
 VkResult presentarCapturando(Dispositivo *d, VkQueue q, const VkPresentInfoKHR *pi) {
   Dispositivo::Swap w;
   bool hay;
@@ -2073,7 +2070,7 @@ VkResult presentarCapturando(Dispositivo *d, VkQueue q, const VkPresentInfoKHR *
     ok = d->allocCb(d->dev, &cai, &cb) == VK_SUCCESS;
   }
   if (ok) {
-    /* el buffer de comandos es nuestro: hay que darle el despacho del cargador (lo pide la especificacion de capas) */
+    /* the command buffer is ours: it has to be given the loader's dispatch (the layer specification asks for it) */
     if (d->setLoaderData) d->setLoaderData(d->dev, cb);
     else *(void **)cb = *(void **)d->dev;
     ok = d->createSem(d->dev, &sci, nullptr, &sem) == VK_SUCCESS && d->createBuffer(d->dev, &bi, nullptr, &buf) == VK_SUCCESS;
@@ -2151,15 +2148,15 @@ VkResult presentarCapturando(Dispositivo *d, VkQueue q, const VkPresentInfoKHR *
   limpiar();
   return r;
 }
-/* (v1.27) EL LIMITE DE FPS DEL JUEGO: ODYSSEYVK_FPS=<n> (Integraciones → «Límite de FPS»; lo pone la linea de Steam y
-   `odysseyvk juego` al lanzar). Rodolfo: «si quiero un refresh rate limitado, que se autoajusten para que no se
-   conflictuen y no causen los tirones». Va AQUI, encima de MAKO y de gamescope, porque es el unico sitio donde no choca
-   con ninguno. MEDIDO el 29-nov con vkcube dentro de gamescope a 75 Hz: `gamescope --framerate-limit 50` no limita al
-   juego (75 cuadros con FIFO, 21 500 sin ella: va sin la capa WSI de gamescope), y lo que limita la salida por debajo de
-   MAKO reparte el limite entre el multiplicador (60 de limite y x4: 15 de verdad). Aqui se limitan los cuadros DE VERDAD
-   y MAKO, en adaptativo, genera los que falten hasta el refresco.
-   Cada cuadro adelanta su turno 1/n (una media exacta, sin acumular retraso: si el juego va mas lento, el turno se
-   vuelve a poner en hora) y se duerme hasta el, fuera de los cerrojos de la capa */
+/* (v1.27) THE GAME'S FPS LIMIT: ODYSSEYVK_FPS=<n> (Integraciones → «Límite de FPS»; set by the Steam line and by `odysseyvk
+   juego` on launching). Rodolfo: «si quiero un refresh rate limitado, que se autoajusten para que no se conflictuen y no
+   causen los tirones». It goes HERE, on top of MAKO and gamescope, because it is the only place where it clashes with
+   neither. MEASURED on 29 Nov with vkcube inside gamescope at 75 Hz: `gamescope --framerate-limit 50` does not limit the
+   game (75 frames with FIFO, 21,500 without it: it goes without gamescope's WSI layer), and what limits the output below
+   MAKO splits the limit among the multiplier (limit of 60 and x4: 15 real ones). Here the REAL frames are limited and MAKO,
+   in adaptive mode, generates those missing up to the refresh.
+   Each frame advances its turn by 1/n (an exact average, without piling up delay: if the game runs slower, the turn is set
+   on time again) and sleeps until it, outside the layer's locks */
 void limitarFps() {
   static const double paso = [] {
     const char *e = std::getenv("ODYSSEYVK_FPS");
@@ -2187,7 +2184,7 @@ void limitarFps() {
 
 VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR *pi) {
   limitarFps();
-  /* (v1.27) en FIFO: los cambios de modo que traiga esta presentacion (de vuelta como estaban al salir, por donde se salga) */
+  /* (v1.27) in FIFO: the mode changes this present brings (back as they were on leaving, whichever way it leaves) */
   struct ModosDeVuelta {
     VkSwapchainPresentModeInfoEXT *m = nullptr;
     const VkPresentModeKHR *antes = nullptr;
@@ -2205,7 +2202,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
         modos.m->pPresentModes = modos.fifo.data();
         break;
       }
-  /* (v1.27) y el modo al que cambia el juego en esta presentacion, para el visor */
+  /* (v1.27) and the mode the game changes to in this present, for the viewer */
   for (const VkBaseInStructure *p = (const VkBaseInStructure *)pi->pNext; p; p = p->pNext)
     if (p->sType == VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_MODE_INFO_EXT) {
       const VkSwapchainPresentModeInfoEXT *mi = (const VkSwapchainPresentModeInfoEXT *)p;
@@ -2215,7 +2212,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
   Dispositivo *d;
   bool capturar;
   std::vector<Dispositivo::Aplazado> soltar;
-  if (nombresActivo()) {   /* (v1.18) la sonda de nombres: su resumen */
+  if (nombresActivo()) {   /* (v1.18) the names probe: its summary */
     Dispositivo *dn;
     {
       std::lock_guard<std::mutex> g(g_mx);
@@ -2227,25 +2224,25 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     std::lock_guard<std::mutex> g(g_mx);
     d = dispositivo(q);
     d->presentes++;
-    if (modoUso() != 0) elegirPorUso(d);   /* (v1.18) la profundidad por uso */
-    contarReal();   /* (v1.18) para la generacion de cuadros de MAKO: ver el contador, abajo */
-    /* (v1.13) lo apartado que ya cumplio sus kAplazar presentaciones */
+    if (modoUso() != 0) elegirPorUso(d);   /* (v1.18) the depth by use */
+    contarReal();   /* (v1.18) for MAKO's frame generation: see the counter, below */
+    /* (v1.13) what was set aside and has completed its kAplazar presents */
     if (!d->aplazados.empty()) {
       std::vector<Dispositivo::Aplazado> quedan;
       for (const Dispositivo::Aplazado &x : d->aplazados)
         (d->presentes - x.desde >= kAplazar ? soltar : quedan).push_back(x);
       d->aplazados.swap(quedan);
     }
-    /* (protocolo v4) para los FPS del juego en el visor */
+    /* (protocol v4) for the game's FPS in the viewer */
     if (d->shm) ((volatile OdvkProfCabecera *)d->shm)->presentes = (uint64_t)d->presentes;
-    /* ODYSSEYVK_CAPA_PRESENTE_TRAS=<n> (taller): captura el cuadro presentado numero n, sin DLSS (vkcube) */
+    /* ODYSSEYVK_CAPA_PRESENTE_TRAS=<n> (workshop): captures the presented frame number n, without DLSS (vkcube) */
     static const long kTras = [] {
       const char *e = std::getenv("ODYSSEYVK_CAPA_PRESENTE_TRAS");
       return e ? std::atol(e) : -1L;
     }();
     if (kTras > 0 && d->presentes == kTras) d->capturarPresente = true;
-    /* fase 3b: la ventana de los destinos acaba en la presentacion siguiente a su apertura; con la de taller
-       (ODYSSEYVK_CAPA_DESTINOS_TRAS=<n>, sin DLSS) se abre en la presentacion n y se copia la n+1 */
+    /* phase 3b: the render targets' window ends at the present after its opening; with the workshop's
+   (ODYSSEYVK_CAPA_DESTINOS_TRAS=<n>, without DLSS) it opens at present n and n+1 is copied */
     if (d->ventana && d->presentes > d->ventanaPresente) {
       if (d->ventanaTaller) d->capturarPresente = true;
       cerrarVentana(d, "presentacion");
@@ -2258,14 +2255,14 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     capturar = d->capturarPresente && pi && pi->swapchainCount >= 1;
   }
   if (!soltar.empty()) soltarAplazados(d, soltar);
-  if (capturar) return presentarCapturando(d, q, pi);   /* fuera de g_mx: espera a la cola */
+  if (capturar) return presentarCapturando(d, q, pi);   /* outside g_mx: it waits for the queue */
   return d->present(q, pi);
 }
 
-/* ---------- fase 3b (sonda): los destinos de dibujo ---------- */
-/* Los ganchos de dibujo van en cada vkCmdDraw* del juego (miles por cuadro): el dispositivo y el contador del
-   dibujo con destino abierto se guardan por hilo, para no tomar el candado en cada uno (un buffer de comandos
-   se graba en un hilo a la vez). Solo con la sonda: sin ella ni se enganchan. */
+/* ---------- phase 3b (probe): the render targets ---------- */
+/* The drawing hooks go in each of the game's vkCmdDraw* (thousands per frame): the device and the open target drawing's
+   counter are kept per thread, so as not to take the lock in each one (a command buffer is recorded in one thread at a
+   time). Only with the probe: without it they are not even hooked. */
 struct CacheCb {
   VkCommandBuffer cb = VK_NULL_HANDLE;
   Dispositivo *d = nullptr;
@@ -2273,7 +2270,7 @@ struct CacheCb {
   uint64_t gen = 0;
 };
 thread_local CacheCb tl_cb;
-/* con g_mx tomado */
+/* with g_mx taken */
 void cachear(Dispositivo *d, VkCommandBuffer cb) {
   tl_cb.cb = cb;
   tl_cb.d = d;
@@ -2325,7 +2322,7 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb, const VkCo
   {
     std::lock_guard<std::mutex> g(g_mx);
     d = dispositivo(cb);
-    d->cbs[cb] = CbSonda{};   /* se graba de nuevo: lo de antes ya no cuenta */
+    d->cbs[cb] = CbSonda{};   /* recorded again: what was before no longer counts */
   }
   return d->beginCb(cb, bi);
 }
@@ -2337,7 +2334,7 @@ void empezarAmbito(Dispositivo *d, VkCommandBuffer cb, const VkRenderingInfo *ri
   Ambito &a = c.actual;
   a.w = ri->renderArea.extent.width, a.h = ri->renderArea.extent.height;
   a.reanuda = (ri->flags & VK_RENDERING_RESUMING_BIT) != 0;
-  /* suspendido: sigue en otro vkCmdBeginRendering con RESUMING y entre los dos no se puede grabar nada */
+  /* suspended: it goes on in another vkCmdBeginRendering with RESUMING and nothing can be recorded between the two */
   a.suspende = (ri->flags & VK_RENDERING_SUSPENDING_BIT) != 0;
   for (uint32_t i = 0; i < ri->colorAttachmentCount; i++) {
     const VkRenderingAttachmentInfo &at = ri->pColorAttachments[i];
@@ -2348,11 +2345,11 @@ void empezarAmbito(Dispositivo *d, VkCommandBuffer cb, const VkRenderingInfo *ri
     a.limpia.push_back(at.clearValue.color);
   }
   a.conProf = ri->pDepthAttachment && ri->pDepthAttachment->imageView != VK_NULL_HANDLE;
-  if (a.conProf) {   /* (v1.13) el juego la usa en este cuadro: se puede copiar (ver elegirProfundidad) */
+  if (a.conProf) {   /* (v1.13) the game uses it in this frame: it can be copied (see elegirProfundidad) */
     auto v = d->vistas.find(ri->pDepthAttachment->imageView);
     if (v != d->vistas.end()) {
       d->usoComoProfundidad[v->second.img] = d->presentes;
-      d->pasadasCuadro[v->second.img]++;   /* (v1.18) para la profundidad por uso */
+      d->pasadasCuadro[v->second.img]++;   /* (v1.18) for the depth by use */
     }
   }
   cachear(d, cb);
@@ -2365,10 +2362,10 @@ bool esDeLaCadena(Dispositivo *d, VkImage img) {
   return false;
 }
 
-/* ---------- fase 3c: la mascara del HUD ---------- */
-/* La imagen del HUD, como se MIDIO en Cyberpunk (fase 3b, las tres ventanas de juego): el unico destino de
-   color del cuadro que esta a la resolucion de salida, es RGBA8, se limpia a (0, 0, 0, 0), cubre la imagen
-   entera y va sin profundidad. Ninguna otra pasada del cuadro cumple las cinco cosas. */
+/* ---------- phase 3c: the HUD mask ---------- */
+/* The HUD's image, as MEASURED in Cyberpunk (phase 3b, the three in-game windows): the frame's only colour target that is
+   at the output resolution, is RGBA8, is cleared to (0, 0, 0, 0), covers the whole image and goes without depth. No other
+   pass of the frame meets the five things. */
 bool esHud(Dispositivo *d, const Ambito &a, VkImage *img, const Imagen **im) {
   if (a.colores.size() != 1 || a.conProf || a.reanuda || a.suspende) return false;
   auto it = d->imagenes.find(a.colores[0]);
@@ -2397,7 +2394,7 @@ bool imagenPropia(Dispositivo *d, uint32_t w, uint32_t h, VkImage *img, VkDevice
   ci.tiling = VK_IMAGE_TILING_OPTIMAL;
   ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
   ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  if (d->createImage(d->dev, &ci, nullptr, img) != VK_SUCCESS) return false;   /* la de abajo: no la apuntamos */
+  if (d->createImage(d->dev, &ci, nullptr, img) != VK_SUCCESS) return false;   /* the one below: we did not note it */
   VkMemoryRequirements mr{};
   d->imgReqs(d->dev, *img, &mr);
   VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -2428,11 +2425,11 @@ void liberarHud(Dispositivo *d) {
   }
 }
 
-/* en el buffer de comandos del juego, justo despues de su vkCmdEndRendering del HUD. La imagen del HUD se lee
-   como GENERAL sin cambiarle el diseno, como la profundidad en la fase 2 (el controlador de NVIDIA no mira los
-   disenos; DLSS solo existe ahi); las nuestras van con sus disenos de verdad */
-/* `k`: la capa de este cuadro (0 la primera). Se reduce a su imagen y se publican las k + 1 capas del cuadro
-   juntas en un hueco: cada publicacion lleva todo lo de ese cuadro hasta ahi */
+/* in the game's command buffer, right after its HUD vkCmdEndRendering. The HUD's image is read as GENERAL without changing
+   its layout, like the depth in phase 2 (NVIDIA's driver does not look at layouts; DLSS only exists there); ours go with
+   their real layouts */
+/* `k`: this frame's layer (0 the first). It is reduced to its image and the frame's k + 1 layers are published together in
+   a slot: each publication carries everything of that frame so far */
 void grabarHud(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im, uint32_t k) {
   marcarLectura(d, img);
   const OdvkProfCabecera *c = (const OdvkProfCabecera *)d->shm;
@@ -2446,16 +2443,16 @@ void grabarHud(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   }
-  /* 1. lo que dibujo el juego, visible para copiar; las dos nuestras a destino (lo de antes no importa) */
+  /* 1. what the game drew, visible to copy; our two to destination (what was before does not matter) */
   mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
   mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-  ib[0].image = d->hudA, ib[1].image = d->hudB[k];   /* las capas de antes de este cuadro se quedan como estan */
+  ib[0].image = d->hudA, ib[1].image = d->hudB[k];   /* this frame's earlier layers stay as they are */
   for (VkImageMemoryBarrier &b : ib) {
     b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     b.srcAccessMask = 0, b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
   }
   d->barrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 2, ib);
-  /* 2. a la mitad, y otra vez a la mitad (con filtro lineal y medida exacta, cada paso es la media de 2 x 2) */
+  /* 2. to half, and again to half (with a linear filter and an exact measure, each step is the average of 2 x 2) */
   VkImageBlit r{};
   r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   r.srcOffsets[1] = {(int32_t)im.w, (int32_t)im.h, 1};
@@ -2470,7 +2467,7 @@ void grabarHud(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im
   ib[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, ib[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
   ib[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, ib[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
   d->barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib[1]);
-  /* 3. al hueco, con las cuatro escrituras de siempre (ver protocolo.h) */
+  /* 3. to the slot, with the usual four writes (see protocolo.h) */
   auto paso = [&]() {
     mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -2497,15 +2494,15 @@ void grabarHud(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im
              0, nullptr, 0, nullptr);
 }
 
-/* con g_mx tomado, al acabar cada dibujo con destino */
+/* with g_mx taken, at the end of each drawing with a target */
 void mirarHud(Dispositivo *d, VkCommandBuffer cb, const Ambito &a) {
   if (!hudActivo() || d->hudFallo || !d->blit || !d->imgReqs || !d->bindImg || !d->updateBuf) return;
   VkImage img = VK_NULL_HANDLE;
   const Imagen *im = nullptr;
   if (!esHud(d, a, &img, &im)) return;
-  if (hudPrueba() && !d->shmFallo) {   /* taller: sin DLSS no hay profundidad que la cree */
-    /* ODYSSEYVK_CAPA_RECREAR_CADA=<s>: se rehace cada tantos segundos con otra medida, como cuando DLSS cambia de
-       modo (lo que congelo Cyberpunk el 26-nov: ver liberarCompartida) */
+  if (hudPrueba() && !d->shmFallo) {   /* workshop: without DLSS there is no depth to create it */
+    /* ODYSSEYVK_CAPA_RECREAR_CADA=<s>: it is remade every so many seconds with another measure, as when DLSS changes mode
+   (what froze Cyberpunk on 26 Nov: see liberarCompartida) */
     static const double kRecrear = [] {
       const char *e = std::getenv("ODYSSEYVK_CAPA_RECREAR_CADA");
       return e ? std::atof(e) : 0.0;
@@ -2521,14 +2518,14 @@ void mirarHud(Dispositivo *d, VkCommandBuffer cb, const Ambito &a) {
     OdvkProfCabecera *c = (OdvkProfCabecera *)d->shm;
     c->hudFuenteAncho = im->w, c->hudFuenteAlto = im->h;
   }
-  /* una linea por imagen: MEDIDO en Cyberpunk, en los menus se turnan dos en cada cuadro (11 000 lineas) */
+  /* one line per image: MEASURED in Cyberpunk, in the menus two take turns on each frame (11,000 lines) */
   if (d->hudVistas.insert(img).second)
     anota("[hud] una capa del HUD: %p %ux%u %s%s (%zu distintas hasta ahora)", (void *)img, im->w, im->h,
           formato(im->formato).c_str(),
           hudPrueba() ? " (ODYSSEYVK_CAPA_HUD_PRUEBA: cualquier destino grande)" : ", limpiada a transparente",
           d->hudVistas.size());
   if (!hayLector(d)) return;
-  /* (protocolo v5) el visor dice si la quiere: con el ajuste del HUD apagado, ni se toca la imagen del HUD */
+  /* (protocol v5) the viewer says whether it wants it: with the HUD setting off, the HUD's image is not even touched */
   {
     const bool quiere = ((volatile OdvkProfCabecera *)d->shm)->lectorQuiereHud != 0;
     if ((int)quiere != d->hudQuerido) {
@@ -2537,12 +2534,12 @@ void mirarHud(Dispositivo *d, VkCommandBuffer cb, const Ambito &a) {
     }
     if (!quiere) return;
   }
-  /* la capa de este cuadro: un cuadro nuevo (otra presentacion, o mas de 10 ms sin ninguna, como en la prueba
-     sin juego) empieza en la 0; una tercera del mismo cuadro no cabe y se deja */
+  /* this frame's layer: a new frame (another present, or more than 10 ms without any, as in the test without a game) starts
+   at 0; a third one of the same frame does not fit and is left out */
   const double t = ahora();
   const bool nuevo = d->presentes != d->hudMarca || t - d->hudUltima > 0.010;
-  /* (protocolo v6) el tope de FPS de la capa tambien para la mascara: un cuadro nuevo solo si paso 1/tope desde la
-     ultima; las capas de un mismo cuadro (el HUD y el menu) van juntas */
+  /* (protocol v6) the layer's FPS limit for the mask too: a new frame only if 1/limit has gone by since the last one; the
+   layers of one frame (the HUD and the menu) go together */
   if (nuevo) {
     const uint32_t tope = ((volatile OdvkProfCabecera *)d->shm)->lectorTopeFps;
     if (tope > 0 && !tocaPorTope(d->hudSiguiente, t, tope)) return;
@@ -2560,19 +2557,19 @@ void mirarHud(Dispositivo *d, VkCommandBuffer cb, const Ambito &a) {
   if (++d->hudCopias == 1) anota("[hud] primera mascara del HUD al visor (%ux%u)", ODVK_HUD_ANCHO, ODVK_HUD_ALTO);
 }
 
-/* con g_mx tomado, despues del vkCmdEndRendering de abajo (ya fuera del dibujo: se puede copiar) */
+/* with g_mx taken, after the vkCmdEndRendering below (already outside the drawing: it can be copied) */
 void acabarAmbito(Dispositivo *d, VkCommandBuffer cb) {
   CbSonda &c = d->cbs[cb];
   const Ambito &a = c.actual;
   mirarHud(d, cb, a);
-  if (!d->ventana || a.suspende) return;   /* (suspendido: hasta que se reanude no se puede grabar nada) */
+  if (!d->ventana || a.suspende) return;   /* (suspended: until it is resumed nothing can be recorded) */
   if (ahora() - d->ventanaDesde > 1.0) {
     cerrarVentana(d, "un segundo sin presentar");
     return;
   }
   const int k = ++d->ventanaAmbitos;
-  /* el tamano de render de DLSS (el de su profundidad): lo que se dibuja a ese tamano es de ANTES de DLSS (la
-     escena del cuadro siguiente, que ya se graba); el HUD va despues, a la resolucion de salida */
+  /* DLSS's render size (its depth's): what is drawn at that size is from BEFORE DLSS (the next frame's scene, already being
+   recorded); the HUD goes after, at the output resolution */
   uint32_t renderW = 0, renderH = 0;
   if (d->ultimaPedida != VK_NULL_HANDLE) {
     auto it = d->imagenes.find(d->ultimaPedida);
@@ -2597,8 +2594,8 @@ void acabarAmbito(Dispositivo *d, VkCommandBuffer cb) {
                          std::to_string(l.float32[2]) + "," + std::to_string(l.float32[3]) + ")").c_str()
                       : "");
     lista += tmp;
-    /* se copian los de la resolucion de salida, cada imagen hasta 3 veces (el HUD puede ir en varias
-       pasadas), 16 copias por ventana como mucho (66 MB cada una en RGBA16F 4K) */
+    /* those of the output resolution are copied, each image up to 3 times (the HUD may go in several passes), 16 copies per
+   window at most (66 MB each in 4K RGBA16F) */
     const bool copiable = (im.uso & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) && bytesColor(im.formato) && im.w >= 1280 &&
                           im.muestras == VK_SAMPLE_COUNT_1_BIT && !(im.w == renderW && im.h == renderH);
     int &veces = d->ventanaCopiadas[img];
@@ -2662,8 +2659,8 @@ VKAPI_ATTR void VKAPI_CALL CmdEndRenderingKHR(VkCommandBuffer cb) {
   std::lock_guard<std::mutex> g(g_mx);
   acabarAmbito(d, cb);
 }
-/* las pasadas clasicas (vkCmdBeginRenderPass) solo se cuentan: vkd3d-proton dibuja con vkCmdBeginRendering. Si
-   el registro dice que hay muchas, el HUD podria ir por ahi y habria que seguirlas tambien */
+/* the classic passes (vkCmdBeginRenderPass) are only counted: vkd3d-proton draws with vkCmdBeginRendering. If the log says
+   there are many, the HUD could go that way and they would have to be followed too */
 void contarClasica(Dispositivo *d) {
   std::lock_guard<std::mutex> g(g_mx);
   if (++d->pasadasClasicas == 1) anota("[destinos] el juego usa tambien pasadas clasicas (vkCmdBeginRenderPass)");
@@ -2696,8 +2693,8 @@ VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass2KHR(VkCommandBuffer cb, const VkRe
   d->beginRenderPass2KHR(cb, bi, si);
 }
 
-/* ODYSSEYVK_CAPA_PRUEBA=1 (taller): sin DLSS, al acabar cada pasada de render se comparte la ultima imagen de
-   profundidad creada. Sirve para probar el camino de la tarjeta a la memoria compartida con vkcube. */
+/* ODYSSEYVK_CAPA_PRUEBA=1 (workshop): without DLSS, at the end of each render pass the last depth image created is shared.
+   It serves to test the card's path to the shared memory with vkcube. */
 bool modoPrueba() {
   static const bool p = [] {
     const char *e = std::getenv("ODYSSEYVK_CAPA_PRUEBA");
@@ -2777,12 +2774,12 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
     std::lock_guard<std::mutex> g(g_mx);
     d = dispositivo(device);
     g_dev.erase(llave(device));
-    g_generacion.fetch_add(1);   /* la cache por hilo de los dibujos apuntaba a este */
+    g_generacion.fetch_add(1);   /* the drawings' per-thread cache pointed to this one */
     anota("[dispositivo] cerrado · numeros pedidos %ld · lanzamientos %ld · con profundidad %ld", d->pedidos,
           d->lanzamientos, d->conProfundidad);
   }
   if (!d->aplazados.empty()) d->devWaitIdle(d->dev);
-  cerrarCompartidas(d);   /* espera a la tarjeta (aqui, fuera de g_mx, si se puede) y lo suelta todo */
+  cerrarCompartidas(d);   /* it waits for the card (here, outside g_mx, it can) and releases everything */
   liberarHud(d);
   if (!d->aplazados.empty()) {
     anota("[aplazar] al cerrar el dispositivo: %zu apartadas se sueltan ahora (%ld en total)", d->aplazados.size(),
@@ -2819,12 +2816,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
     inst = &it->second;
   }
   auto crear = (PFN_vkCreateDevice)gipa(inst->inst, "vkCreateDevice");
-  /* fase 2: la tarjeta escribe la profundidad en la memoria compartida (VK_EXT_external_memory_host);
-     se enciende aqui si el dispositivo la tiene y el juego no la pidio ya */
+  /* phase 2: the card writes the depth in the shared memory (VK_EXT_external_memory_host); it is turned on here if the
+   device has it and the game did not ask for it already */
   VkDeviceCreateInfo c2 = *ci;
   std::vector<const char *> exts(ci->ppEnabledExtensionNames, ci->ppEnabledExtensionNames + ci->enabledExtensionCount);
   bool conHost = false;
-  if (!inerte()) {   /* (v1.18) con anticheat, el dispositivo tal cual lo pidio el juego */
+  if (!inerte()) {   /* (v1.18) with anticheat, the device exactly as the game asked for it */
     uint32_t n = 0;
     std::vector<VkExtensionProperties> todas;
     if (inst->enumExt && inst->enumExt(fisico, nullptr, &n, nullptr) == VK_SUCCESS) {
@@ -2843,7 +2840,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   c2.ppEnabledExtensionNames = exts.data();
   VkResult r = crear(fisico, &c2, a, device);
   if (r != VK_SUCCESS && conHost) {
-    conHost = false;   /* por si acaso: sin la extension, como lo pidio el juego */
+    conHost = false;   /* just in case: without the extension, as the game asked for it */
     r = crear(fisico, ci, a, device);
   }
   if (r != VK_SUCCESS) return r;
@@ -2938,7 +2935,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   return VK_SUCCESS;
 }
 
-/* ---------- ganchos de instancia ---------- */
+/* ---------- instance hooks ---------- */
 VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *a, VkInstance *inst) {
   VkLayerInstanceCreateInfo *li = (VkLayerInstanceCreateInfo *)ci->pNext;
   while (li && !(li->sType == VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO && li->function == VK_LAYER_LINK_INFO))
@@ -2963,7 +2960,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, co
   if (inerte())
     anota("[anticheat] este juego lleva %s: la capa se queda inerte (no engancha nada ni comparte la profundidad); el 3D usa la de la red",
           anticheatDelJuego().c_str());
-  if (nombresActivo()) {   /* (v1.18) la sonda de nombres: sin VK_EXT_debug_utils encendida no puede llegar ninguno */
+  if (nombresActivo()) {   /* (v1.18) the names probe: without VK_EXT_debug_utils on none can arrive */
     bool con = false;
     for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
       con = con || !std::strcmp(ci->ppEnabledExtensionNames[i], VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -2990,7 +2987,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance inst, const VkAllocationCa
 
 PFN_vkVoidFunction gancho(const char *n) {
 #define G(nombre, fn) if (!std::strcmp(n, nombre)) return (PFN_vkVoidFunction)&fn
-  if (inerte()) {   /* (v1.18) con anticheat: solo soltar lo apuntado al cerrar el dispositivo; lo demas, a la de abajo */
+  if (inerte()) {   /* (v1.18) with anticheat: only release what was noted when closing the device; the rest, to the one below */
     G("vkDestroyDevice", DestroyDevice);
     return nullptr;
   }
@@ -3003,10 +3000,10 @@ PFN_vkVoidFunction gancho(const char *n) {
   G("vkQueueSubmit2KHR", QueueSubmit2KHR);
   G("vkDestroyDevice", DestroyDevice);
   if (modoPrueba()) G("vkCmdEndRenderPass", CmdEndRenderPass);
-  /* fase 3c: la cadena (su tamano) y los destinos de dibujo, para el HUD; y desde el 26-nov, para elegir la
-     profundidad que se copia (elegirProfundidad): siempre que se comparte */
+  /* phase 3c: the swapchain (its size) and the render targets, for the HUD; and since 26 Nov, to choose the depth that is
+   copied (elegirProfundidad): whenever it is shared */
   if (sonda() || hudActivo() || compartirActivo()) {
-    /* (v1.13) para no soltar lo que leemos (ver kAplazar) */
+    /* (v1.13) so as not to release what we read (see kAplazar) */
     G("vkBindImageMemory", BindImageMemory);
     G("vkBindImageMemory2", BindImageMemory2);
     G("vkBindImageMemory2KHR", BindImageMemory2KHR);
@@ -3019,9 +3016,9 @@ PFN_vkVoidFunction gancho(const char *n) {
     G("vkCmdEndRenderingKHR", CmdEndRenderingKHR);
   }
   if (sonda() || hudActivo() || compartirActivo() || nombresActivo() || limiteActivo() || fifoForzado())
-    G("vkQueuePresentKHR", QueuePresentKHR);   /* los cuadros */
+    G("vkQueuePresentKHR", QueuePresentKHR);   /* the frames */
   if (fifoForzado()) G("vkCreateSwapchainKHR", CreateSwapchainKHR);   /* (v1.27) */
-  if (nombresActivo()) {   /* (v1.18) la sonda de nombres: ver SetDebugUtilsObjectNameEXT */
+  if (nombresActivo()) {   /* (v1.18) the names probe: see SetDebugUtilsObjectNameEXT */
     G("vkSetDebugUtilsObjectNameEXT", SetDebugUtilsObjectNameEXT);
     G("vkCmdDispatch", CmdDispatch);
     G("vkCmdDispatchIndirect", CmdDispatchIndirect);
@@ -3029,10 +3026,10 @@ PFN_vkVoidFunction gancho(const char *n) {
     G("vkCmdBeginRendering", CmdBeginRendering);
     G("vkCmdBeginRenderingKHR", CmdBeginRenderingKHR);
   }
-  if (sonda()) {   /* fase 3: el cuadro presentado, solo con la sonda */
+  if (sonda()) {   /* phase 3: the presented frame, only with the probe */
     G("vkGetDeviceQueue", GetDeviceQueue);
     G("vkGetDeviceQueue2", GetDeviceQueue2);
-    /* fase 3b: los dibujos de cada destino */
+    /* phase 3b: each target's draws */
     G("vkBeginCommandBuffer", BeginCommandBuffer);
     G("vkCmdBeginRenderPass", CmdBeginRenderPass);
     G("vkCmdBeginRenderPass2", CmdBeginRenderPass2);
@@ -3049,7 +3046,7 @@ PFN_vkVoidFunction gancho(const char *n) {
 #undef G
   return nullptr;
 }
-/* los de NVX solo si el dispositivo de abajo los tiene: si no, devolverlos haria creer que existen */
+/* NVX's only if the device below has them: otherwise, returning them would make one believe they exist */
 PFN_vkVoidFunction ganchoNvx(const char *n) {
   if (inerte()) return nullptr;   /* (v1.18) */
   if (!std::strcmp(n, "vkGetImageViewHandleNVX")) return (PFN_vkVoidFunction)&GetImageViewHandleNVX;
@@ -3067,7 +3064,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, cons
   }
   if (!d) return nullptr;
   if (PFN_vkVoidFunction f = gancho(n)) {
-    if (!d->gdpa(device, n)) return nullptr;   /* vkQueueSubmit2 sin 1.3, por ejemplo */
+    if (!d->gdpa(device, n)) return nullptr;   /* vkQueueSubmit2 without 1.3, for instance */
     return f;
   }
   if (PFN_vkVoidFunction f = ganchoNvx(n)) return d->gdpa(device, n) ? f : nullptr;
@@ -3089,7 +3086,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance inst, co
     siguiente = it->second.gipa;
   }
   PFN_vkVoidFunction abajo = siguiente(inst, n);
-  /* los de dispositivo, solo si los de abajo existen (vkQueueSubmit2 sin 1.3, los de NVX sin NVIDIA) */
+  /* the device ones, only if those below exist (vkQueueSubmit2 without 1.3, NVX's without NVIDIA) */
   if (abajo) {
     if (PFN_vkVoidFunction f = gancho(n)) return f;
     if (PFN_vkVoidFunction f = ganchoNvx(n)) return f;
@@ -3099,30 +3096,30 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance inst, co
 
 }  // namespace
 
-/* ---- (v1.18) el contador: una segunda capa en esta biblioteca, debajo de MAKO ----
-   Rodolfo: «you can see what are the generating frames, look how vkbasalt_overlay does it». vkDaedalus lo hace asi: una
-   capa minima que solo cuenta vkQueuePresentKHR (VK_LAYER_VKDAEDALUS_present_counter), puesta debajo de MAKO por una
-   meta-capa (MAKO genera debajo de la capa principal: arriba se ven los reales, debajo reales y generados). Aqui igual:
-   VK_LAYER_odysseyvk_contador (manifiesto explicito) y la meta-capa VK_LAYER_odysseyvk_mako_contado, con
-   ODYSSEYVK_CONTAR_MAKO=1: [esta capa, MAKO, el contador]. MEDIDO el 27-nov con el cargador (VK_LOADER_DEBUG=layer): asi
-   queda Neural Forge → OdysseyVK → MAKO → contador; con el contador solo en la meta-capa, el cargador ponia la meta-capa
-   delante de las demas implicitas y esta capa acababa DEBAJO de MAKO.
-   Las dos cuentas van a /odysseyvk-fg-<pid> (protocolo.h: OdvkFgCuenta). Las dos capas son la misma biblioteca, asi que
-   el puntero es el mismo; lo crea el contador al crear su dispositivo. Nada de registro por cuadro: dos sumas. */
+/* ---- (v1.18) the counter: a second layer in this library, below MAKO ---- Rodolfo: «you can see what are the generating
+   frames, look how vkbasalt_overlay does it». vkDaedalus does it like this: a minimal layer that only counts
+   vkQueuePresentKHR (VK_LAYER_VKDAEDALUS_present_counter), put below MAKO by a meta-layer (MAKO generates below the main
+   layer: the real ones are seen above, real and generated ones below). The same here: VK_LAYER_odysseyvk_contador (explicit
+   manifest) and the meta-layer VK_LAYER_odysseyvk_mako_contado, with ODYSSEYVK_CONTAR_MAKO=1: [this layer, MAKO, the
+   counter]. MEASURED on 27 Nov with the loader (VK_LOADER_DEBUG=layer): it comes out as Neural Forge → OdysseyVK → MAKO →
+   counter; with the counter alone in the meta-layer, the loader put the meta-layer ahead of the other implicit ones and
+   this layer ended up BELOW MAKO.
+   Both counts go to /odysseyvk-fg-<pid> (protocolo.h: OdvkFgCuenta). The two layers are the same library, so the pointer is
+   the same; the counter creates it when its device is created. No per-frame logging: two additions. */
 namespace {
 
 std::atomic<OdvkFgCuenta *> g_fgCuenta{nullptr};
 bool g_fgMia = false;
 
-/* (v1.27) como presenta el juego (el VkPresentModeKHR de su cadena + 1), para que el visor lo sepa (Rodolfo: «no te lo
-   exijo, pero detectalo»): va a la region de la cuenta */
+/* (v1.27) how the game presents (its swapchain's VkPresentModeKHR + 1), so that the viewer knows (Rodolfo: «no te lo exijo,
+   pero detectalo»): it goes to the count's region */
 std::atomic<uint32_t> g_modoPresenta{0};
 void abrirFg();
-/* (v1.27) Los reales se cuentan SIEMPRE, con el contador debajo de MAKO o sin el (Rodolfo: «el fps no muestra los
-   generados»). El contador no va con Neural Forge (ver integraciones.cpp: traeria a MAKO encima de Neural Forge), que es
-   como corren sus juegos, y entonces no habia region: el cuadrito tenia que repartir a ojo los cuadros que llegan con el
-   multiplicador del perfil. Sin el contador, la region la abre esta capa en la primera presentacion del juego, con la
-   salida a cero: el visor sabe los cuadros de verdad y saca los generados de los que le llegan por la captura */
+/* (v1.27) The real ones are ALWAYS counted, with the counter below MAKO or without it (Rodolfo: «el fps no muestra los
+   generados»). The counter does not go with Neural Forge (see integraciones.cpp: it would bring MAKO above Neural Forge),
+   which is how those games run, and then there was no region: the box had to split by eye the frames that arrive with the
+   profile's multiplier. Without the counter, this layer opens the region at the game's first present, with the output at
+   zero: the viewer knows the real frames and works out the generated ones from those that reach it through the capture */
 void contarReal() {
   OdvkFgCuenta *c = g_fgCuenta.load(std::memory_order_relaxed);
   if (!c) {
@@ -3143,14 +3140,14 @@ void abrirFg() {
   static std::mutex mx;
   std::lock_guard<std::mutex> g(mx);
   if (g_fgCuenta.load()) return;
-  /* el generador de MAKO (mako-fg-host) es otro programa de Vulkan con el entorno del juego: tambien carga estas capas, pero
-     no presenta nada. MEDIDO: su region salia vacia junto a la del juego */
+  /* MAKO's generator (mako-fg-host) is another Vulkan program with the game's environment: it loads these layers too, but
+   presents nothing. MEASURED: its region came out empty next to the game's */
   {
     char exe[512];
     const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (n > 0 && std::strstr(std::string(exe, (size_t)n).c_str(), "mako-fg-host")) return;
   }
-  /* las de juegos que se mataron (sin su destructor): las de un pid que ya no existe */
+  /* those of games that were killed (without their destructor): those of a pid that no longer exists */
   if (DIR *dir = opendir("/dev/shm")) {
     while (dirent *e = readdir(dir)) {
       long otro = 0;
@@ -3161,7 +3158,7 @@ void abrirFg() {
     closedir(dir);
   }
   const std::string nombre = nombreFg();
-  shm_unlink(nombre.c_str());   /* la de un juego anterior con el mismo pid */
+  shm_unlink(nombre.c_str());   /* that of an earlier game with the same pid */
   const int fd = shm_open(nombre.c_str(), O_CREAT | O_RDWR, 0600);
   if (fd < 0) return;
   void *m = MAP_FAILED;
@@ -3258,7 +3255,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ContCreateDevice(VkPhysicalDevice f, const VkDevi
     std::lock_guard<std::mutex> g(g_contMx);
     g_contDisp[claveCont(*dev)] = d;
   }
-  if (inerte()) d.presentar = nullptr;   /* (v1.18) con anticheat ni se cuenta ni se abre la memoria de la cuenta */
+  if (inerte()) d.presentar = nullptr;   /* (v1.18) with anticheat nothing is counted nor is the count's memory opened */
   if (d.presentar) abrirFg();
   return r;
 }
@@ -3325,9 +3322,9 @@ EXPORTA VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL OdysseyContador_GetInstanceProc
   return sig(inst, n);
 }
 
-/* el contador con su propia negociacion, nombrada en su manifiesto: si no, el cargador busca en la biblioteca la de nombre
-   de fabrica (vkNegotiateLoaderLayerInterfaceVersion), que es la de la capa principal, y pone la capa principal tambien
-   debajo de MAKO. MEDIDO el 27-nov: vkcube se caia (SIGSEGV dentro de vkCreateInstance de MAKO) */
+/* the counter with its own negotiation, named in its manifest: otherwise, the loader looks in the library for the
+   default-named one (vkNegotiateLoaderLayerInterfaceVersion), which is the main layer's, and puts the main layer below MAKO
+   too. MEASURED on 27 Nov: vkcube crashed (SIGSEGV inside MAKO's vkCreateInstance) */
 EXPORTA VKAPI_ATTR VkResult VKAPI_CALL OdysseyContador_Negotiate(VkNegotiateLayerInterface *v) {
   if (!v || v->sType != LAYER_NEGOTIATE_INTERFACE_STRUCT) return VK_ERROR_INITIALIZATION_FAILED;
   if (v->loaderLayerInterfaceVersion >= 2) {
@@ -3339,26 +3336,26 @@ EXPORTA VKAPI_ATTR VkResult VKAPI_CALL OdysseyContador_Negotiate(VkNegotiateLaye
   return VK_SUCCESS;
 }
 
-/* (v1.26) DENTRO DE GAMESCOPE, SIN SU CAPA WSI, SE LANCE COMO SE LANCE EL JUEGO.
-   Rodolfo, con la 1.25 y Stray cerrado a los 12 s: «stray se me acaba de cerrar, ve si fue lo mismo, recuerda que debe
-   aplicar general el fix». Fue lo mismo (22:45:06: «timeline: SyncobjFdToHandle failed», «vkImportSemaphoreFdKHR
-   failed» y gamescope caido): el juego dentro de gamescope con la capa WSI de gamescope. La linea de Steam lleva
-   DISABLE_GAMESCOPE_WSI=1 desde el 29-nov y `odysseyvk juego` la pone al lanzar, pero las lineas solo se escriben con
-   Steam cerrado (habia 11 pendientes) y la de Stray no llevaba ese envoltorio. Lo que si llevan todas es ODYSSEYVK=1,
-   que carga esta capa dentro del juego: asi que la variable se pone aqui, en el propio proceso, antes de que el cargador
-   de Vulkan decida que capas implicitas lleva la instancia.
-   El cargador mira las variables de cada capa implicita al crear cada instancia, y la de apagar manda sobre la de
-   encender (gamescope pone ENABLE_GAMESCOPE_WSI=1 a lo que lanza). Esta capa entra antes por dos sitios: sus funciones
-   de «antes de la instancia» (el manifiesto: `pre_instance_functions`; Wine y DXVK preguntan la version y las
-   extensiones antes de crear la instancia) y, por si un programa no pregunta nada, al cargarse la biblioteca (vale desde
-   la instancia siguiente de ese proceso). No se toca si la linea ya dice algo (DISABLE_GAMESCOPE_WSI) o va con el HDR de
-   gamescope, que necesita esa capa y lleva __NV_DISABLE_EXPLICIT_SYNC=1; ODYSSEYVK_GAMESCOPE_WSI=1 la deja a la fuerza */
+/* (v1.26) INSIDE GAMESCOPE, WITHOUT ITS WSI LAYER, HOWEVER THE GAME IS LAUNCHED.
+   Rodolfo, with 1.25 and Stray closed after 12 s: «stray se me acaba de cerrar, ve si fue lo mismo, recuerda que debe
+   aplicar general el fix». It was the same (22:45:06: «timeline: SyncobjFdToHandle failed», «vkImportSemaphoreFdKHR failed»
+   and gamescope down): the game inside gamescope with gamescope's WSI layer. The Steam line carries DISABLE_GAMESCOPE_WSI=1
+   since 29 Nov and `odysseyvk juego` sets it on launching, but the lines are only written with Steam closed (there were 11
+   pending) and Stray's did not carry that wrapper. What they all do carry is ODYSSEYVK=1, which loads this layer inside the
+   game: so the variable is set here, in the process itself, before the Vulkan loader decides which implicit layers the
+   instance carries. The loader looks at each implicit layer's variables when creating each instance, and the one that turns
+   off rules over the one that turns on (gamescope sets ENABLE_GAMESCOPE_WSI=1 on what it launches). This layer comes in
+   earlier in two places: its «before the instance» functions (the manifest: `pre_instance_functions`; Wine and DXVK ask for
+   the version and the extensions before creating the instance) and, in case a program asks for nothing, when the library is
+   loaded (valid from that process's next instance). It is not touched if the line already says something
+   (DISABLE_GAMESCOPE_WSI) or goes with gamescope's HDR, which needs that layer and carries __NV_DISABLE_EXPLICIT_SYNC=1;
+   ODYSSEYVK_GAMESCOPE_WSI=1 leaves it by force */
 static void arreglarGamescope() {
   static bool mirado = false;
   if (mirado) return;
   mirado = true;
   const char *g = std::getenv("GAMESCOPE_WAYLAND_DISPLAY"), *en = std::getenv("ENABLE_GAMESCOPE_WSI");
-  if (!((g && *g) || (en && en[0] == '1'))) return;   /* no es dentro de gamescope */
+  if (!((g && *g) || (en && en[0] == '1'))) return;   /* it is not inside gamescope */
   if (std::getenv("DISABLE_GAMESCOPE_WSI") || std::getenv("__NV_DISABLE_EXPLICIT_SYNC")) return;
   if (const char *q = std::getenv("ODYSSEYVK_GAMESCOPE_WSI"); q && q[0] == '1') return;
   ::setenv("DISABLE_GAMESCOPE_WSI", "1", 1);

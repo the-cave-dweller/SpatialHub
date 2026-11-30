@@ -370,9 +370,9 @@ bool esInterruptor(const std::string &c) {
 }
 
 const std::vector<Resolucion> &resoluciones() {
-  /* (v1.18) and 6K and 8K (Rodolfo: «para Gamescope tambien añade resolucion 6K y 8K, porque creo que llegamos hasta 4K»): as
-     render they are supersampling (the game draws larger than the screen and gamescope brings it down); as output, for a screen
-     that has them */
+  /* (v1.18) and 6K and 8K (Rodolfo: «para Gamescope tambien añade resolucion 6K y 8K, porque creo que llegamos hasta 4K»):
+     as render they are supersampling (the game draws larger than the screen and gamescope brings it down); as output, for a
+     screen that has them */
   static const std::vector<Resolucion> r = {{"HD", "1280x720"},   {"HD+", "1600x900"},  {"FHD", "1920x1080"},
                                             {"QXGA", "2048x1536"}, {"QHD", "2560x1440"}, {"4K", "3840x2160"},
                                             {"6K", "5760x3240"},   {"8K", "7680x4320"}};
@@ -446,20 +446,20 @@ Ajustes efectivo(const Estado &e, const std::string &appid) {
   if (!appid.empty())
     if (const auto it = e.juegos.find(appid); it != e.juegos.end()) {
       for (const auto &[k, v] : it->second.propios) a[k] = v;
-      /* (v1.25) «Reescalar con: Nada» (or MAKO) in a game, with gamescope set in «todos» because of its upscaling: the game only
-         said `reescalado = 0` and kept inheriting gamescope, so it opened inside gamescope at the render resolution and stretched
-         without a filter (SEEN on 29 Nov in what was pending to be written: Cyberpunk, «lo suyo: reescalado=0», came out with
-         `gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch`). The game that removes the upscaling and says nothing about gamescope
-         goes without it; to have it without upscaling its switch is set in the game (fijar() notes it even if it matches
-         everybody's) */
+      /* (v1.25) «Reescalar con: Nada» (or MAKO) in a game, with gamescope set in «todos» because of its upscaling: the game
+         only said `reescalado = 0` and kept inheriting gamescope, so it opened inside gamescope at the render resolution
+         and stretched without a filter (SEEN on 29 Nov in what was pending to be written: Cyberpunk, «lo suyo:
+         reescalado=0», came out with `gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch`). The game that removes the
+         upscaling and says nothing about gamescope goes without it; to have it without upscaling its switch is set in the
+         game (fijar() notes it even if it matches everybody's) */
       const auto &pr = it->second.propios;
       const auto r = pr.find("reescalado");
       if (r != pr.end() && r->second == "0" && !pr.count("gamescope")) a["gamescope"] = "0";
     }
   /* (v1.18) Rodolfo: «los juegos con dlss que tienen anticheat deberían usar una alternativa para la profundidad y que no
-     se detecte». In a game with anticheat our layer does not go in, however its switch is (everybody's or its own): its line comes
-     out without ODYSSEYVK=1 (nor ODYSSEYVK_CONTAR_MAKO=1, which comes from it) and the depth is set by the network, from outside.
-     What the user left on is kept as it is, in case the game loses the anticheat */
+     se detecte». In a game with anticheat our layer does not go in, however its switch is (everybody's or its own): its
+     line comes out without ODYSSEYVK=1 (nor ODYSSEYVK_CONTAR_MAKO=1, which comes from it) and the depth is set by the
+     network, from outside. What the user left on is kept as it is, in case the game loses the anticheat */
   if (a["odysseyvk"] == "1" && !sinCapa(appid).empty()) a["odysseyvk"] = "0";
   return a;
 }
@@ -494,7 +494,8 @@ void fijar(Estado &e, const std::string &appid, const std::string &clave, const 
     else j.propios[k] = v;
   };
   pon(clave, valor);
-  /* (v1.25) gamescope set by hand in a game that does not upscale: it is noted even if it matches everybody's (see efectivo()) */
+  /* (v1.25) gamescope set by hand in a game that does not upscale: it is noted even if it matches everybody's (see
+     efectivo()) */
   if (clave == "gamescope" && valor == "1" && !appid.empty()) {
     Juego &j = e.juegos[appid];
     if (const auto r = j.propios.find("reescalado"); r != j.propios.end() && r->second == "0") j.propios["gamescope"] = "1";
@@ -548,9 +549,9 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
        - gamescope's, only inside gamescope: `--hdr-enabled`. Its help says: «needs Gamescope WSI layer enabled
          for support from clients», so then the game does NOT carry DISABLE_GAMESCOPE_WSI=1 and, instead, carries
          __NV_DISABLE_EXPLICIT_SYNC=1 (see below, where they are set): it is valid with MAKO and with any filter;
-       - the game's: PROTON_ENABLE_HDR=1 (GE-Proton11's `proton` sets DXVK_HDR=1 with it) and DXVK_HDR=1 for the Protons that do
-         not know it. Outside gamescope, besides, PROTON_ENABLE_WAYLAND=1: over X11 (Xwayland) there is no HDR, the game has to go
-         over Wayland.
+       - the game's: PROTON_ENABLE_HDR=1 (GE-Proton11's `proton` sets DXVK_HDR=1 with it) and DXVK_HDR=1 for the Protons
+         that do not know it. Outside gamescope, besides, PROTON_ENABLE_WAYLAND=1: over X11 (Xwayland) there is no HDR, the
+         game has to go over Wayland.
      What «Otros parametros» already says about those variables rules */
   const bool hdrGs = gs && si("hdr_gamescope");
   /* (v1.25) GAMESCOPE AND MAKO. Rodolfo, with Raji and Harold Halibut blank inside gamescope: «si algo se abre con
@@ -558,14 +559,14 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
      del que incluye gamescope o sin escalar» (the «Reescalar con» selector: Nada, Gamescope, MAKO), «cualquier cosa que
      tenga conflictos entre si debe desactivar a la otra, y viceversa» and, in the end, «con gamescope solo sirve el framegen
      de mako creo, pero no el upscale».
-     The log (22:03, Raji; the Steam line was the earlier one, without DISABLE_GAMESCOPE_WSI=1, with the «pending» mark since 17:55):
-     inside gamescope 3.17.0, with its WSI layer, MAKO 5.0.0 and Neural Forge, the game created and destroyed its swapchain every 70
-     ms («[Gamescope WSI] Created swapchain», «MAKO Renderer: upstream presentation fence observed», «Destroying swapchain») without
-     presenting: gamescope's window gave 3 frames in 4 s and none more. And Raji had its frame generation off: MAKO was there without
-     being needed.
+     The log (22:03, Raji; the Steam line was the earlier one, without DISABLE_GAMESCOPE_WSI=1, with the «pending» mark
+     since 17:55): inside gamescope 3.17.0, with its WSI layer, MAKO 5.0.0 and Neural Forge, the game created and destroyed
+     its swapchain every 70 ms («[Gamescope WSI] Created swapchain», «MAKO Renderer: upstream presentation fence observed»,
+     «Destroying swapchain») without presenting: gamescope's window gave 3 frames in 4 s and none more. And Raji had its
+     frame generation off: MAKO was there without being needed.
      What is left:
-       - ENABLE_MAKO is no longer decided by its switch (the panel does not show it): `paraLinea` decides it. Without gamescope it is
-         set; with gamescope, only in the game that has its frame generation on (which does work there);
+       - ENABLE_MAKO is no longer decided by its switch (the panel does not show it): `paraLinea` decides it. Without
+         gamescope it is set; with gamescope, only in the game that has its frame generation on (which does work there);
        - MAKO's upscaling never goes with gamescope: no more gamescope at the output resolution with MAKO upscaling inside
          (ODYSSEYVK_RENDER). Choosing one in the panel removes the other, both ways;
        - and `odysseyvk juego` applies it on launching too, as the lines are only written with Steam closed */
@@ -574,7 +575,8 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
   if (gs) {
     partes.push_back("gamescope");
     std::string w, h;
-    /* (v1.18) with MAKO's upscaling the game opens at the output resolution: the one that upscales is MAKO (integraciones.h) */
+    /* (v1.18) with MAKO's upscaling the game opens at the output resolution: the one that upscales is MAKO
+       (integraciones.h) */
     if (ataMako && medida(val("salida"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
     else if (medida(val("render"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
     if (medida(val("salida"), w, h)) partes.insert(partes.end(), {"-W", w, "-H", h});
@@ -585,8 +587,9 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
     if (si("cursor")) partes.push_back("--force-grab-cursor");
     /* (v1.27) adaptive sync: gamescope follows it only if the outer compositor has it at that moment */
     if (si("vrr") && val("gs_otros").find("--adaptive-sync") == std::string::npos) partes.push_back("--adaptive-sync");
-    /* (v1.27) `--framerate-limit` never comes out in the line: MEASURED on 29 Nov, it does not limit the game (it goes without
-       gamescope's WSI layer) and the limit that counts is the layer's (ODYSSEYVK_FPS, below). One written by hand is removed */
+    /* (v1.27) `--framerate-limit` never comes out in the line: MEASURED on 29 Nov, it does not limit the game (it goes
+       without gamescope's WSI layer) and the limit that counts is the layer's (ODYSSEYVK_FPS, below). One written by hand
+       is removed */
     if (const std::string go = sinLimiteDeGamescope(val("gs_otros")); !go.empty()) partes.push_back(go);
     partes.push_back("--");
   }
@@ -597,21 +600,21 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
     vars.push_back(std::string(v.nombre) + "=1");
     if (std::strcmp(v.clave, "neural_forge") == 0 && !strTrim(nfExe).empty())
       vars.push_back("NEURAL_FORGE_TARGET_EXE=" + citar(strTrim(nfExe)));
-    /* (v1.18) the MAKO generator OdysseyVK installed (MAKO only looks for its own next to its library: see mako.h), unless the game
-       already brings one of its own in the other variables: that one rules */
+    /* (v1.18) the MAKO generator OdysseyVK installed (MAKO only looks for its own next to its library: see mako.h), unless
+       the game already brings one of its own in the other variables: that one rules */
     if (std::strcmp(v.clave, "mako") == 0 && val("otros").find("MAKO_FG_HOST=") == std::string::npos)
       if (const std::string h = mako::hostParaJuegos(); !h.empty()) vars.push_back("MAKO_FG_HOST=" + citar(h));
-    /* (v1.18) with OdysseyVK's layer and MAKO, the meta-layer that counts the generated frames (the layer on top of MAKO and its
-       counter below: see the counter in capa/odysseyvk_capa.cpp) */
-    /* (v1.18) But not with Neural Forge (Rodolfo: «layering issues it seems, please help me fix»). MEASURED on 27 Nov inside Stray's
-       Steam container: the loader puts the implicit layers in the order it finds them (00 OdysseyVK's, 01 the counter's meta-layer, 02
-       Neural Forge... 10 MAKO), and the first is the nearest to the game. Without the counter: game → OdysseyVK → Neural Forge → MAKO,
-       and Neural Forge only sees the real frames. With the counter, the meta-layer (01) brings MAKO above Neural Forge, which would then
-       run its model on each generated frame, double or triple the work on the same card. Without the counter, the box splits the FPS
-       with the multiplier */
+    /* (v1.18) with OdysseyVK's layer and MAKO, the meta-layer that counts the generated frames (the layer on top of MAKO
+       and its counter below: see the counter in capa/odysseyvk_capa.cpp) */
+    /* (v1.18) But not with Neural Forge (Rodolfo: «layering issues it seems, please help me fix»). MEASURED on 27 Nov
+       inside Stray's Steam container: the loader puts the implicit layers in the order it finds them (00 OdysseyVK's, 01
+       the counter's meta-layer, 02 Neural Forge... 10 MAKO), and the first is the nearest to the game. Without the counter:
+       game → OdysseyVK → Neural Forge → MAKO, and Neural Forge only sees the real frames. With the counter, the meta-layer
+       (01) brings MAKO above Neural Forge, which would then run its model on each generated frame, double or triple the
+       work on the same card. Without the counter, the box splits the FPS with the multiplier */
     if (std::strcmp(v.clave, "mako") == 0 && si("odysseyvk") && !si("neural_forge")) vars.push_back("ODYSSEYVK_CONTAR_MAKO=1");
-    /* (v1.18) where MAKO rules, lsfg-vk's layer (Linux's Lossless Scaling) off, as GOverlay does: see mako::lsfgVkInstalado. Only if it is
-       installed, and unless the game already says so in the other variables */
+    /* (v1.18) where MAKO rules, lsfg-vk's layer (Linux's Lossless Scaling) off, as GOverlay does: see
+       mako::lsfgVkInstalado. Only if it is installed, and unless the game already says so in the other variables */
     if (std::strcmp(v.clave, "mako") == 0 && val("otros").find("DISABLE_LSFGVK=") == std::string::npos && mako::lsfgVkInstalado())
       vars.push_back("DISABLE_LSFGVK=1");
     /* (v1.18) Neural Forge's model on the second card: the one its line brought or secundariaNf's */
@@ -623,35 +626,36 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
   }
   /* (v1.27) the game's FPS limit: OdysseyVK's layer applies it inside the game, on top of MAKO and gamescope (limitarFps in
      capa/odysseyvk_capa.cpp), so it only comes out with ODYSSEYVK=1 */
-  /* «pantalla»: synchronised with the screen it runs on (ODYSSEYVK_FIFO=1: the layer forces FIFO presentation, which is one frame per
-     refresh of THAT screen, without having to know its figure); a number: the same and, besides, that limit; «0» (no limit):
-     ODYSSEYVK_FIFO=0, stated, so that it is not confused with «auto», which is the default and puts nothing in the line
-     (`odysseyvk juego` decides it on launching, according to the screen the game goes to) */
+  /* «pantalla»: synchronised with the screen it runs on (ODYSSEYVK_FIFO=1: the layer forces FIFO presentation, which is one
+     frame per refresh of THAT screen, without having to know its figure); a number: the same and, besides, that limit; «0»
+     (no limit): ODYSSEYVK_FIFO=0, stated, so that it is not confused with «auto», which is the default and puts nothing in
+     the line (`odysseyvk juego` decides it on launching, according to the screen the game goes to) */
   if (si("odysseyvk") && (val("fps") == "pantalla" || std::atoi(val("fps").c_str()) >= 10)) {
     vars.push_back("ODYSSEYVK_FIFO=1");
     if (std::atoi(val("fps").c_str()) >= 10) vars.push_back("ODYSSEYVK_FPS=" + std::to_string(std::atoi(val("fps").c_str())));
   } else if (si("odysseyvk") && val("fps") == "0") {
     vars.push_back("ODYSSEYVK_FIFO=0");
   }
-  /* (v1.18) inside gamescope the game goes without gamescope's WSI layer. At first it was only with MAKO (Rodolfo: «se rompio
-     stray», «prioriza que se mantenga corriendo gamescope a menos que no haya otra»). MEASURED on 27 and 28 Nov with Stray (gamescope
-     3.17.0, MAKO 5.0.0): with both, when MAKO opens its generator gamescope says «timeline: SyncobjFdToHandle failed» and
-     «vkImportSemaphoreFdKHR failed» and crashes in its xwm thread (gamescope + 0x1462d5), four out of four, 14 s after launching the
-     game. The same order with DISABLE_GAMESCOPE_WSI=1 (MAKO announces it: «gamescope_wsi=isolated»): 50 s inside gamescope at 160 fps,
-     with MAKO open and the 3D on top. Again on 29 Nov: 75 s with it, a crash after 13 s without it. The game then presents through
-     gamescope's Xwayland.
+  /* (v1.18) inside gamescope the game goes without gamescope's WSI layer. At first it was only with MAKO (Rodolfo: «se
+     rompio stray», «prioriza que se mantenga corriendo gamescope a menos que no haya otra»). MEASURED on 27 and 28 Nov with
+     Stray (gamescope 3.17.0, MAKO 5.0.0): with both, when MAKO opens its generator gamescope says «timeline:
+     SyncobjFdToHandle failed» and «vkImportSemaphoreFdKHR failed» and crashes in its xwm thread (gamescope + 0x1462d5),
+     four out of four, 14 s after launching the game. The same order with DISABLE_GAMESCOPE_WSI=1 (MAKO announces it:
+     «gamescope_wsi=isolated»): 50 s inside gamescope at 160 fps, with MAKO open and the 3D on top. Again on 29 Nov: 75 s
+     with it, a crash after 13 s without it. The game then presents through gamescope's Xwayland.
      And since 29 Nov, with gamescope always (Rodolfo: «Esa linea prevendria errores en varios juegos no?, mejor hazla
-     default»). MEASURED that day: the same crash, without MAKO, with `vkcube` inside gamescope with -F fsr or -F nis (four out of four;
-     with the variable, none of six). With Raji (Proton, DXVK) gamescope held without it with FSR, NIS and linear, and with it too: it is
-     not known beforehand which game crashes, and with it none has.
-     If the other variables already say something about that layer (ENABLE_GAMESCOPE_WSI=1, DISABLE_GAMESCOPE_WSI=0), that rules.
-     With gamescope's HDR, which needs that layer, what is removed is the crash's cause (Rodolfo: «halla la forma de
-     que el boton active y desactive sin importar el escalador en uso, o la falta de el»): the NVIDIA driver's explicit sync between the
-     game and gamescope («wlserver: Using explicit sync when available», and the error is a `timeline` one). MEASURED on 29 Nov (NVIDIA
-     620.73, gamescope 3.17.0) with __NV_DISABLE_EXPLICIT_SYNC=1 in the game and the WSI layer on: `vkcube` with -F fsr and -F nis, three
-     out of three hold (without it, an instant crash); Stray with MAKO, -F fsr and --hdr-enabled, 80 s without an error, with MAKO
-     generating in HDR10 («gamescope_wsi=allowed; hdr_exposure=allowed», «encoding=hdr10-pq-packed»), where without it it crashed after
-     13 s. The variable is the NVIDIA driver's: the others do not look at it */
+     default»). MEASURED that day: the same crash, without MAKO, with `vkcube` inside gamescope with -F fsr or -F nis (four
+     out of four; with the variable, none of six). With Raji (Proton, DXVK) gamescope held without it with FSR, NIS and
+     linear, and with it too: it is not known beforehand which game crashes, and with it none has.
+     If the other variables already say something about that layer (ENABLE_GAMESCOPE_WSI=1, DISABLE_GAMESCOPE_WSI=0), that
+     rules. With gamescope's HDR, which needs that layer, what is removed is the crash's cause (Rodolfo: «halla la forma de
+     que el boton active y desactive sin importar el escalador en uso, o la falta de el»): the NVIDIA driver's explicit sync
+     between the game and gamescope («wlserver: Using explicit sync when available», and the error is a `timeline` one).
+     MEASURED on 29 Nov (NVIDIA 620.73, gamescope 3.17.0) with __NV_DISABLE_EXPLICIT_SYNC=1 in the game and the WSI layer
+     on: `vkcube` with -F fsr and -F nis, three out of three hold (without it, an instant crash); Stray with MAKO, -F fsr
+     and --hdr-enabled, 80 s without an error, with MAKO generating in HDR10 («gamescope_wsi=allowed; hdr_exposure=allowed»,
+     «encoding=hdr10-pq-packed»), where without it it crashed after 13 s. The variable is the NVIDIA driver's: the others do
+     not look at it */
   if (hdrGs) {
     if ((" " + val("otros")).find(" __NV_DISABLE_EXPLICIT_SYNC=") == std::string::npos) vars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
   } else if (gs && val("otros").find("GAMESCOPE_WSI=") == std::string::npos) {
@@ -675,9 +679,10 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
       }
   if (!val("otros").empty()) vars.push_back(val("otros"));
   std::vector<std::string> delante;
-  /* (v1.18) with Neural Forge, the wrapper that turns it off and opens the game again if it crashes with it (odysseyvk juego) */
-  /* (v1.25) and with MAKO installed: ENABLE_MAKO is set or removed there on launching (frame generation is turned on and off in its
-     menu, and this line is only written with Steam closed) */
+  /* (v1.18) with Neural Forge, the wrapper that turns it off and opens the game again if it crashes with it (odysseyvk
+     juego) */
+  /* (v1.25) and with MAKO installed: ENABLE_MAKO is set or removed there on launching (frame generation is turned on and
+     off in its menu, and this line is only written with Steam closed) */
   if (si("neural_forge") || mako::instalado()) delante.push_back("odysseyvk juego");
   if (si("vkdaedalus_run")) delante.push_back("vkdaedalus-run");
   if (!val("comando").empty()) delante.push_back(val("comando"));
@@ -868,33 +873,33 @@ bool leerLinea(const std::string &lin, Leida &l) {
   /* NEURAL_FORGE_TARGET_EXE without NEURAL_FORGE_ENABLE=1 is not ours: it stays with the others */
   if (!exe.empty() && a["neural_forge"] != "1") otrosVars.push_back("NEURAL_FORGE_TARGET_EXE=" + citar(exe)), exe.clear();
   l.nfExe = exe;
-  /* (v1.18) and the offloading: Neural Forge's only with NEURAL_FORGE_ENABLE=1. secundariaNf's card is not kept (empty = ours, which is
-     looked at again); another one set by hand (a number, «same») is: it is not stepped on */
+  /* (v1.18) and the offloading: Neural Forge's only with NEURAL_FORGE_ENABLE=1. secundariaNf's card is not kept (empty =
+     ours, which is looked at again); another one set by hand (a number, «same») is: it is not stepped on */
   if (!gpu.empty() && a["neural_forge"] != "1") otrosVars.push_back("NEURAL_FORGE_OFFLOAD_GPU=" + citar(gpu)), gpu.clear();
   if (!gpu.empty()) {
     a["nf_offload"] = "1";
     Secundaria s;
     if (!(secundariaNf(s, a["juego_tarjeta"]) && strLower(gpu) == strLower(s.valor()))) l.nfGpu = gpu;
   }
-  /* (v1.18) MAKO_FG_HOST is ours only if it leads to our generator and goes with ENABLE_MAKO=1 (it comes from there: linea() sets it while
-     installed). Another one set by hand stays with the others and is not stepped on */
+  /* (v1.18) MAKO_FG_HOST is ours only if it leads to our generator and goes with ENABLE_MAKO=1 (it comes from there:
+     linea() sets it while installed). Another one set by hand stays with the others and is not stepped on */
   if (!host.empty() && (a["mako"] != "1" || host != mako::carpetaGenerador() + "/mako-fg-host"))
     otrosVars.push_back("MAKO_FG_HOST=" + citar(host));
-  /* ODYSSEYVK_CONTAR_MAKO=1 comes from ODYSSEYVK=1 with ENABLE_MAKO=1 (and without Neural Forge): without both, it stays with the others.
-     With both and Neural Forge it is removed: OdysseyVK put it before Neural Forge's rule */
+  /* ODYSSEYVK_CONTAR_MAKO=1 comes from ODYSSEYVK=1 with ENABLE_MAKO=1 (and without Neural Forge): without both, it stays
+     with the others. With both and Neural Forge it is removed: OdysseyVK put it before Neural Forge's rule */
   if (contar && (a["mako"] != "1" || a["odysseyvk"] != "1")) otrosVars.push_back("ODYSSEYVK_CONTAR_MAKO=1");
-  /* (v1.18) DISABLE_LSFGVK=1 comes from ENABLE_MAKO=1 with lsfg-vk installed: without MAKO (or without lsfg-vk: the user put it), it stays
-     with the others */
+  /* (v1.18) DISABLE_LSFGVK=1 comes from ENABLE_MAKO=1 with lsfg-vk installed: without MAKO (or without lsfg-vk: the user
+     put it), it stays with the others */
   if (sinLsfgVk && (a["mako"] != "1" || !mako::lsfgVkInstalado())) otrosVars.push_back("DISABLE_LSFGVK=1");
-  /* (v1.18) DISABLE_GAMESCOPE_WSI=1 comes from gamescope (linea() sets it; before 29 Nov, only with ENABLE_MAKO=1): without gamescope, it
-     stays with the others. And the line that carries gamescope without it is the one that may crash: `faltaWsi`, so that it is
-     rewritten */
+  /* (v1.18) DISABLE_GAMESCOPE_WSI=1 comes from gamescope (linea() sets it; before 29 Nov, only with ENABLE_MAKO=1): without
+     gamescope, it stays with the others. And the line that carries gamescope without it is the one that may crash:
+     `faltaWsi`, so that it is rewritten */
   const bool enGamescope = a["gamescope"] == "1";
   /* (v1.18) HDR. The game's is seen in any line: it is PROTON_ENABLE_HDR=1, and with it DXVK_HDR=1 and, outside gamescope,
-     PROTON_ENABLE_WAYLAND=1 are ours (on their own, they stay with the others). Gamescope's is only seen inside gamescope: outside, nothing
-     is said about it and it stays as it was. With it goes __NV_DISABLE_EXPLICIT_SYNC=1 instead of DISABLE_GAMESCOPE_WSI=1 (see linea()):
-     the one that does not apply stays with the others, and the line with gamescope that does not carry its own is the one that may crash
-     (`faltaWsi`) */
+     PROTON_ENABLE_WAYLAND=1 are ours (on their own, they stay with the others). Gamescope's is only seen inside gamescope:
+     outside, nothing is said about it and it stays as it was. With it goes __NV_DISABLE_EXPLICIT_SYNC=1 instead of
+     DISABLE_GAMESCOPE_WSI=1 (see linea()): the one that does not apply stays with the others, and the line with gamescope
+     that does not carry its own is the one that may crash (`faltaWsi`) */
   a["hdr_juego"] = hdrVar ? "1" : "0";
   if (dxvkHdr && !hdrVar) otrosVars.push_back("DXVK_HDR=1");
   if (wayland && !(hdrVar && !enGamescope)) otrosVars.push_back("PROTON_ENABLE_WAYLAND=1");
@@ -1036,8 +1041,8 @@ bool steamAbierto() {
   static long visto = 0;
   if (esSteam(visto)) return true;
   visto = 0;
-  /* the one in ~/.steam/steam.pid, which Steam writes on starting: if that one is gone, Steam is closed (it is what steam.sh looks at). In
-     Flatpak the number is its sandbox's, so there it is no use and /proc is walked */
+  /* the one in ~/.steam/steam.pid, which Steam writes on starting: if that one is gone, Steam is closed (it is what
+     steam.sh looks at). In Flatpak the number is its sandbox's, so there it is no use and /proc is walked */
   const std::string raiz = raizSteam();
   const char *home = std::getenv("HOME");
   if (home && raiz.find("/.var/app/") == std::string::npos) {
@@ -1285,8 +1290,8 @@ std::string pciPrincipal() {
 }  // namespace
 
 namespace {
-/* (v1.18) the computer's graphics cards (NVIDIA and AMD), with their name, their real link and whether they drive the 3D monitor; looked at
-   once per process */
+/* (v1.18) the computer's graphics cards (NVIDIA and AMD), with their name, their real link and whether they drive the 3D
+   monitor; looked at once per process */
 struct Grafica {
   std::string pci, ids, nombre, filtro;
   bool nvidia = false, dedicada = true, delMonitor = false;
@@ -1313,8 +1318,8 @@ const std::vector<Grafica> &graficas() {
       x.nombre = nombrePciIds(fab.substr(2), modelo);
       for (const char *q : {"GeForce ", "NVIDIA "})
         if (x.nombre.rfind(q, 0) == 0) x.nombre = x.nombre.substr(std::strlen(q));
-      /* what DXVK and vkd3d-proton look for in the Vulkan name («NVIDIA GeForce RTX 4090»): only if it is the name of one card (pci.ids
-         sometimes joins several with «/»: «Radeon RX 7900 XT/7900 XTX»), otherwise only Mesa's order */
+      /* what DXVK and vkd3d-proton look for in the Vulkan name («NVIDIA GeForce RTX 4090»): only if it is the name of one
+         card (pci.ids sometimes joins several with «/»: «Radeon RX 7900 XT/7900 XTX»), otherwise only Mesa's order */
       if (!x.nombre.empty() && x.nombre.find('/') == std::string::npos) x.filtro = x.nombre;
       if (x.nombre.empty()) x.nombre = (x.nvidia ? "NVIDIA " : "AMD ") + x.ids;
       if (!x.nvidia)
@@ -1445,17 +1450,18 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     const std::string quiero = linea(paraLinea(e, id), exeDe(e, id), gpuDe(e, id), makoEscalaDe(e, id));   /* (v1.25) */
     Leida l;
     if (!leerLinea(cur, l)) {
-      /* one that cannot be read is only stepped on if it was already seen and asked to be carried (`comoTodos`, «Usar la de OdysseyVK») */
+      /* one that cannot be read is only stepped on if it was already seen and asked to be carried (`comoTodos`, «Usar la de
+         OdysseyVK») */
       const auto it = e.juegos.find(id);
       if (it != e.juegos.end() && it->second.visto && !it->second.propia && strTrim(cur) != quiero) sal[id] = quiero;
       continue;
     }
-    /* what the current one says, with what it does not decide taken from everybody's: if the same line comes out, it is not touched (even if
-       Steam's is in another order or carries an extra `env`) */
+    /* what the current one says, with what it does not decide taken from everybody's: if the same line comes out, it is not
+       touched (even if Steam's is in another order or carries an extra `env`) */
     Ajustes comoEsta = efectivo(e, "");
     for (const auto &[k, v] : l.ajustes) comoEsta[k] = v;
-    /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one, but it is the one that
-       brings gamescope down, and it has to be written with the variable */
+    /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one,
+       but it is the one that brings gamescope down, and it has to be written with the variable */
     if (!l.faltaWsi && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) continue;
     if (strTrim(cur) == quiero) continue;
     sal[id] = quiero;
@@ -1476,8 +1482,8 @@ Resultado aplicar(const std::vector<std::string> &appids, bool escribir) {
   for (const auto &par : pend) r.cuales.push_back(par.first);
   r.pendientes = (int)pend.size();
   r.steamAbierto = escribir ? steamAbiertoSeguro() : steamAbierto();
-  /* (v1.35) Rodolfo: «siempre que se añada gamescope recuerda encenderla». With Steam closed, right here (the service only looks at it once per
-     closing); with Steam open, when it closes */
+  /* (v1.35) Rodolfo: «siempre que se añada gamescope recuerda encenderla». With Steam closed, right here (the service only
+     looks at it once per closing); with Steam open, when it closes */
   if (escribir && !r.steamAbierto) {
     std::string resp, errS;
     for (const std::string &id : encenderSuperposicion(appids, &resp, &errS)) r.superposicion.push_back(id);
@@ -1567,8 +1573,8 @@ void quitarMarca() { ::unlink(rutaMarca().c_str()); }
 
 /* ---- what is installed ---- */
 namespace {
-/* where the Vulkan loader looks for the implicit layers (those turned on with a variable), and the PATH's folders: if any changes, it is
-   looked at again */
+/* where the Vulkan loader looks for the implicit layers (those turned on with a variable), and the PATH's folders: if any
+   changes, it is looked at again */
 std::vector<std::string> carpetasCapas() {
   std::vector<std::string> v;
   auto lista = [&](const char *var, const char *defecto, const char *sufijo) {

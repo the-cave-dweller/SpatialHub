@@ -1,4 +1,5 @@
-/* prueba_motas.cpp — motas.h: g++ -O2 -std=c++17 -Isrc tools/prueba_motas.cpp -o /tmp/prueba_motas && /tmp/prueba_motas [map.pgm out.pgm area] */
+/* prueba_motas.cpp — motas.h: g++ -O2 -std=c++17 -Isrc tools/prueba_motas.cpp -o /tmp/prueba_motas && /tmp/prueba_motas
+   [map.pgm out.pgm area] */
 #include "motas.h"
 #include <chrono>
 #include <cstdio>

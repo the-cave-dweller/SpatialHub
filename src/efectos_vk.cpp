@@ -1,7 +1,7 @@
 /* efectos_vk.cpp — (v1.18) the ReShade effects chain on the card. See efectos_vk.h.
    Each pass's part (formats, blends, samplers, the back buffer in turns) follows what vkDaedalus does in
-   src/effects/effect_reshade.cpp (zlib), written again for the viewer: a single source per frame instead of one per swapchain
-   image, all in GENERAL and with the Vulkan 1.3 dynamic rendering the weave already uses. */
+   src/effects/effect_reshade.cpp (zlib), written again for the viewer: a single source per frame instead of one per
+   swapchain image, all in GENERAL and with the Vulkan 1.3 dynamic rendering the weave already uses. */
 #include "efectos_vk.h"
 
 #include "util.h"
@@ -795,8 +795,8 @@ bool CadenaEfectos::construirEfecto(Efecto &e, const efectos::Efecto &aj, std::s
     p.vw = pa.viewport_width ? pa.viewport_width : tw;
     p.vh = pa.viewport_height ? pa.viewport_height : th;
     p.cargar = !p.limpiar;
-    /* to the back buffer: the other image is drawn to; if the pass blends or does not cover it whole, the current one is copied
-       first */
+    /* to the back buffer: the other image is drawn to; if the pass blends or does not cover it whole, the current one is
+       copied first */
     if (p.destinos.empty())
       p.copiarAntes = pa.blend_enable[0] || pa.num_vertices != 3 || pa.topology != reshadefx::primitive_topology::triangle_list ||
                       p.vw != tw || p.vh != th;

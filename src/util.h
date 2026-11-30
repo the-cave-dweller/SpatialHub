@@ -15,9 +15,10 @@ std::string toHexUpper(const std::vector<uint8_t> &v);
 /* Reads a small file (sysfs, config) into a string. False if it does not exist. */
 bool readSmallFile(const std::string &path, std::string &out);
 
-/* What we call ourselves: the viewer window's title and the app_id by which the hub recognises its own window (GLFW takes the
-   app_id from the executable's name, and the executable has the same name). Both live together here so that they do not go
-   out of tune: the title is compared literally against what the compositor reports, so it goes without accents or spaces. */
+/* What we call ourselves: the viewer window's title and the app_id by which the hub recognises its own window (GLFW takes
+   the app_id from the executable's name, and the executable has the same name). Both live together here so that they do not
+   go out of tune: the title is compared literally against what the compositor reports, so it goes without accents or
+   spaces. */
 inline constexpr const char *NOMBRE_APP = "OdysseyVK";
 
 /* Copies the old name's data folder (odyssey3d) to the new one (odysseyvk) if the new one has nothing yet: the calibration,
@@ -53,9 +54,10 @@ std::string rutaRedNuestra();
 std::string carpetaRedes();
 std::string rutaRedLigera();
 std::string rutaRedVieja();
-/* (v1.16) AMD's cards (the amdgpu driver), read from /sys/class/drm/cardN/device: to choose where the network goes with ROCm
-   (MIGraphX) and for the Ajustes tab. `pci` is the PCI address in lower case («0000:03:00.0»); `nombre`, the product_name the
-   driver gives or, if it gives none, what pci.ids has in brackets («Radeon 610M»); what cannot be read stays at -1 */
+/* (v1.16) AMD's cards (the amdgpu driver), read from /sys/class/drm/cardN/device: to choose where the network goes with
+   ROCm (MIGraphX) and for the Ajustes tab. `pci` is the PCI address in lower case («0000:03:00.0»); `nombre`, the
+   product_name the driver gives or, if it gives none, what pci.ids has in brackets («Radeon 610M»); what cannot be read
+   stays at -1 */
 struct TarjetaAmd {
   std::string pci, nombre;
   long totalMiB = -1, usadaMiB = -1;
@@ -79,12 +81,12 @@ std::string conectorConEdid(const std::string &texto);
 bool esRedDeVideo(const std::string &ruta);
 /* the video network downloaded from the panel (small Video Depth Anything, exported to ONNX by the community) */
 std::string rutaRedVideo();
-/* Marks of the viewer's start-up (v1.12): each step, in ms since the process started (from /proc/self/stat, not from the log's
-   clock, which groups lines in batches). `resumenArranque` gives the line with what each step took. */
+/* Marks of the viewer's start-up (v1.12): each step, in ms since the process started (from /proc/self/stat, not from the
+   log's clock, which groups lines in batches). `resumenArranque` gives the line with what each step took. */
 void marcaArranque(const char *paso);
 std::string resumenArranque();
-/* the settings panel's pin (experimental branch): pinned on top or not, in ~/.config/odysseyvk/panel-fijado (v1.18; before in
-   ~/.local/state) */
+/* the settings panel's pin (experimental branch): pinned on top or not, in ~/.config/odysseyvk/panel-fijado (v1.18; before
+   in ~/.local/state) */
 bool panelFijado();
 /* (v1.18) the tab the panel opens with on the desktop (its pin): in ~/.config/odysseyvk/panel-pestana. By default, Juegos
    (number 1) */
@@ -115,8 +117,8 @@ std::string ensureWaylandEnv();
    could start neither */
 /* (v1.22) the main program, `odysseyvk`, seen from any of ours: this same one if it is; otherwise (the panel,
    `odysseyvk-panel`), the one in its folder; and if not there either, the one in the PATH. To launch its commands
-   (`actualizar`, `desinstalar`, `volver`): MEASURED on 29 Nov in Rodolfo's log, the panel's «Actualizar a 1.21» button started
-   «/usr/local/bin/odysseyvk-panel actualizar», which is not a panel command (it opened it again and nothing else) */
+   (`actualizar`, `desinstalar`, `volver`): MEASURED on 29 Nov in Rodolfo's log, the panel's «Actualizar a 1.21» button
+   started «/usr/local/bin/odysseyvk-panel actualizar», which is not a panel command (it opened it again and nothing else) */
 std::string rutaProgramaPrincipal();
 void execPanelDeAjustes(const std::vector<std::string> &args);
 

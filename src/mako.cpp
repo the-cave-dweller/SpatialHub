@@ -383,8 +383,8 @@ bool lanzarInstalacion(std::string *err) {
 
 bool lanzarOrden(const char *sub, std::string *err) {
   /* `odysseyvk mako instalar`, apart and loose (double fork, its own session): whoever launches it (the viewer, the panel)
-     neither waits for it nor kills it on closing. The program: this same one if it is `odysseyvk`; otherwise (the panel), the
-     one in its folder or the one in the PATH */
+     neither waits for it nor kills it on closing. The program: this same one if it is `odysseyvk`; otherwise (the panel),
+     the one in its folder or the one in the PATH */
   std::string bin;
   {
     std::error_code ec;
@@ -403,7 +403,8 @@ bool lanzarOrden(const char *sub, std::string *err) {
     ::setsid();
     if (::fork() != 0) ::_exit(0);
     const int nulo = ::open("/dev/null", O_RDONLY);
-    /* appending: a second click right after starts another one that stops at the lock, and it must not erase the first one's */
+    /* appending: a second click right after starts another one that stops at the lock, and it must not erase the first
+       one's */
     const int log = ::open(registro.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (nulo >= 0) ::dup2(nulo, 0);
     if (log >= 0) ::dup2(log, 1), ::dup2(log, 2);
