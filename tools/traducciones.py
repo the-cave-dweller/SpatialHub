@@ -1051,6 +1051,10 @@ T = {
 "El del hub es más grande, del color del modo y sale de la pantalla sobre el 3D; el normal es el del escritorio. Se nota al momento.": ("The hub's is bigger, of the mode's colour, and comes out of the screen over the 3D; the normal one is the desktop's. It shows at once.", "Celui du hub est plus grand, de la couleur du mode, et sort de l'écran sur la 3D ; le normal est celui du bureau. Effet immédiat.", "Der des Hubs ist größer, in der Farbe des Modus, und tritt über dem 3D aus dem Bildschirm heraus; der normale ist der des Desktops. Wirkt sofort.", "Hub 光标更大，颜色随模式变化，在 3D 上会浮出屏幕；普通光标为桌面光标。立即生效。", "ハブのカーソルは大きく、モードの色で、3D では画面から浮き出ます。普通はデスクトップのものです。すぐに反映されます。"),
 "Cursor: el del hub": ("Cursor: the hub's", "Curseur : celui du hub", "Mauszeiger: der des Hubs", "光标：Hub", "カーソル: ハブ"),
 "Cursor: el del escritorio": ("Cursor: the desktop's", "Curseur : celui du bureau", "Mauszeiger: der des Desktops", "光标：桌面", "カーソル: デスクトップ"),
+"Vídeos y YouTube en 3D": ("Videos and YouTube in 3D", "Vidéos et YouTube en 3D", "Videos und YouTube in 3D", "视频和 YouTube 自动 3D", "動画と YouTube を 3D に"),
+"Abrir OdysseyVK": ("Open OdysseyVK", "Ouvrir OdysseyVK", "OdysseyVK öffnen", "打开 OdysseyVK", "OdysseyVK を開く"),
+"Cerrar OdysseyVK": ("Quit OdysseyVK", "Fermer OdysseyVK", "OdysseyVK beenden", "退出 OdysseyVK", "OdysseyVK を終了"),
+"Clic: ajustes · clic central: juegos · clic derecho: menú": ("Click: settings · middle click: games · right click: menu", "Clic : réglages · clic du milieu : jeux · clic droit : menu", "Klick: Einstellungen · Mittelklick: Spiele · Rechtsklick: Menü", "单击：设置 · 中键：游戏 · 右键：菜单", "クリック：設定 · 中クリック：ゲーム · 右クリック：メニュー"),
 }
 
 from traducciones_ru import RU
