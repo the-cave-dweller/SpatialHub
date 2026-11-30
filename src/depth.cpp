@@ -1290,6 +1290,22 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   }
   std::vector<Ort::Value> outs;
   std::vector<float> dRe, dSinRed, dJuego;
+  FineDepth fineDepth;
+  /* (v1.43) is the image still? Points of the small copy whose brightness changed since the previous map. MEASURED with a
+     scene of slanted posts (probe 15, share of wrong points next to the edges): with a still image the fine map 3.5 % and
+     the 518 one 5.0 %, and the line of an edge wanders 0.6 px instead of 0.9; with the image 6 px ahead of the map, 11.0 and
+     5.3 %. Still at under 1.5 % changed, in motion again at over 4 % */
+  {
+    size_t changed = 0, seen = 0;
+    if (guiaAntes_.size() == guia_.size())
+      for (size_t i = 0; i < guia_.size(); i += 5) changed += std::fabs(guia_[i] - guiaAntes_[i]) > 0.06f, seen++;
+    const float share = seen ? (float)changed / (float)seen : 1.0f;
+    /* and it has to hold for 0.4 s: going from one map to the other remakes its image on the card */
+    const double tNow = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (share >= 0.015f) stillSince_ = tNow;
+    stillImage_ = stillImage_ ? share < 0.04f : tNow - stillSince_ >= 0.4;
+  }
+  const bool still = stillImage_;
   const float *d = nullptr;
   size_t n = 0;
   const auto tRed0 = std::chrono::steady_clock::now();
@@ -1299,7 +1315,14 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   bool delJuego = false;
   if (quiereJuego() && permitirJuego_.load()) {
     if (!juego_) juego_ = new ProfundidadJuego;
-    delJuego = juego_->leer(dJuego, sz_);
+    /* (v1.43) the finer map only with a still image (fineMap): in motion the map arrives late, and one point of a finer map
+       is less distance to find the edge in */
+    static const bool kFine = [] {
+      const char *e = entornoOdyssey("ODYSSEYVK_FINE_MAP");
+      return !(e && e[0] == '0');
+    }();
+    delJuego = juego_->leer(dJuego, sz_, kFine && still ? &fineDepth : nullptr);
+    if (!delJuego) fineDepth = FineDepth{};
   }
   /* (v1.13) what the pill and the settings window show */
   {
@@ -1812,6 +1835,17 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     out[i] = (uint8_t)(v * 255.0f + 0.5f);
   }
   prev_ = out;
+  /* (v1.43) the game's depth with more points, in the same scale as the map */
+  fineW_ = fineH_ = 0;
+  if (delJuego && fineDepth.w > 0) {
+    fineW_ = fineDepth.w, fineH_ = fineDepth.h;
+    fine_.resize(fineDepth.v.size());
+#pragma omp parallel for schedule(static)
+    for (long i = 0; i < (long)fine_.size(); i++) {
+      const float v = (fineDepth.v[(size_t)i] - loS_) * inv;
+      fine_[(size_t)i] = !(v > 0.0f) ? 0 : v >= 1.0f ? 255 : (uint8_t)(v * 255.0f + 0.5f);
+    }
+  }
   guiaAntes_ = guia_;          /* this estimation's image: with it the next one sees what moved */
   const auto tfin = std::chrono::steady_clock::now();
   ms_ = std::chrono::duration<double, std::milli>(tfin - t0).count();

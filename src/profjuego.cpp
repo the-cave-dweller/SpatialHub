@@ -104,7 +104,7 @@ bool ProfundidadJuego::abrir() {
   return true;
 }
 
-bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
+bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *fine) {
   if (lado < 2 || !abrir()) return false;
   volatile OdvkProfCabecera *c = (volatile OdvkProfCabecera *)base_;
   if (c->magia != ODVK_PROF_MAGIA || c->version != ODVK_PROF_VERSION) return false;
@@ -214,13 +214,15 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
      same, and it is 268,000 points instead of 2 million. MEASURED in Cyberpunk doing it the other way round: 15 ms per map,
      most of it here. */
   const size_t L = (size_t)lado;
-  /* A cell across an edge takes the depth of one of its two surfaces, not their average (depth_reduce.h): the average is a
-     depth no object has (in simulation, in 97 % of the cells at an edge). ODYSSEYVK_DEPTH_EDGES=<share>: part of the cell the
-     near side has to fill to take it (0.25 by default; 0 = the average by areas, as before) */
+  /* (v1.43) The average by areas again. 1.42 gave a cell across an edge one of its two depths (depth_reduce.h), and Rodolfo
+     saw it: «bordes un poco irregulares / raspados». MEASURED with the weave's own refining (probe 15): the line of a post's
+     edge wanders 1.78 px with it and 0.87 with the average, which keeps inside the cell where the edge is, and the refining
+     pass already decides the side by colour. The invented depth of the average does not reach the screen; what was measured
+     in 1.42 was the map alone. ODYSSEYVK_DEPTH_EDGES=<share> (0.25 was 1.42's) tries it again */
   static const float kNearShare = [] {
     const char *e = std::getenv("ODYSSEYVK_DEPTH_EDGES");
-    const float v = e ? (float)std::atof(e) : 0.25f;
-    return v >= 0.0f && v <= 1.0f ? v : 0.25f;
+    const float v = e ? (float)std::atof(e) : 0.0f;
+    return v >= 0.0f && v <= 1.0f ? v : 0.0f;
   }();
   if (kNearShare > 0.0f) {
     depthreduce::Settings edges;
@@ -287,6 +289,26 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
     return v >= 0 && v <= 200 ? v : 12;
   }();
   motas::quitar(cercania, lado, kMotas);
+  /* (v1.43) the same nearness, with more points: for the edges of a still image (see DepthNet::fineMap) */
+  if (fine) {
+    const size_t k = std::max<size_t>(1, (w + 640) / 1282);
+    const size_t fw = w / k, fh = h / k;
+    fine->w = (int)fw, fine->h = (int)fh;
+    fine->v.resize(fw * fh);
+    const float part = 1.0f / (float)(k * k);
+#pragma omp parallel for schedule(static)
+    for (long yy = 0; yy < (long)fh; yy++)
+      for (size_t x = 0; x < fw; x++) {
+        float sum = 0.0f;
+        for (size_t j = 0; j < k; j++) {
+          const float *src = &dep[((size_t)yy * k + j) * w + x * k];
+          for (size_t i = 0; i < k; i++) sum += src[i];
+        }
+        const float v = invertida ? sum * part : 1.0f - sum * part;
+        const float q = (v - lo) * inv;
+        fine->v[(size_t)yy * fw + x] = v <= 0.0f ? 0.0f : (q < 0.0f ? 0.0f : (q > 1.0f ? 1.0f : q));
+      }
+  }
   desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", Z " +
           (invertida ? "invertida" : "normal");
   porUso_ = ((const volatile OdvkProfCabecera *)base_)->origen == 1;   /* (v1.18) without DLSS: protocolo.h */

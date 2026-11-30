@@ -20,6 +20,12 @@ void ponerTopeCapa(unsigned fps);
 void ponerHudPlano(bool si);
 bool hudPlano();
 
+/* (v1.43) the same nearness with more points (about 1282 across, in the game's own aspect ratio) */
+struct FineDepth {
+  int w = 0, h = 0;
+  std::vector<float> v;
+};
+
 class ProfundidadJuego {
 public:
   ProfundidadJuego() = default;
@@ -31,7 +37,7 @@ public:
      frame squashed into a square, like the small copy). False if no game is writing, if the latest is over half a second
      old or if the frame came out half written. Each call tells the layer that someone is reading (its heartbeat): without
      it, the layer does not copy. */
-  bool leer(std::vector<float> &cercania, int lado);
+  bool leer(std::vector<float> &cercania, int lado, struct FineDepth *fine = nullptr);
   /* what was read last time, for the log: «1920x1080 D32_SFLOAT, Z invertida» */
   const std::string &descripcion() const { return desc_; }
   /* (v1.18) the last thing read is not what the game gives DLSS, but its most used depth buffer (the layer, without DLSS:

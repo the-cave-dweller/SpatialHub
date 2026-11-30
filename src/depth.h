@@ -149,6 +149,13 @@ public:
      side x side, 255 = the point that weighs most in this estimation, 0 = nothing or a black bar). `estimate` leaves it and
      it is read from the same thread, right after; empty without the saliency on. */
   void rejillaSaliencia(std::vector<uint8_t> &fuera, int &lado) const { fuera = salRejilla_, lado = salLado_; }
+  /* (v1.43) the game's depth of the last estimate() with more points than the map, for the edges; false if the image moves
+     or the depth is not the game's. The map's own thread, right after estimate() */
+  bool fineMap(const uint8_t **data, int *w, int *h) const {
+    if (fineW_ <= 0) return false;
+    *data = fine_.data(), *w = fineW_, *h = fineH_;
+    return true;
+  }
   int size() const { return sz_; }                    /* the map that comes out is sz_ x sz_ */
   /* the network's input (experimental branch): by default 518 x 518 (the 16:9 image squashed to a square); with
      ODYSSEYVK_RED_ENTRADA=WxH the network sees the frame at that measure (its proportion, and larger if wanted) and the
@@ -324,6 +331,10 @@ private:
   long cortes_ = 0;
   int cuadrosDesdeCorte_ = 1000;        /* rest between restarts (15 frames in Samsung's program) */
   std::vector<float> guia_;             /* the picture's luminance: the one that guides the map's cleaning */
+  std::vector<uint8_t> fine_;           /* see fineMap */
+  int fineW_ = 0, fineH_ = 0;
+  bool stillImage_ = false;
+  double stillSince_ = 0.0;
   std::vector<float> guiaAntes_;        /* that of the previous estimation (the drag limit looks at what moved) */
   std::vector<float> opRG_, opBY_;      /* opponent colour (R-G, B-Y) for the saliency (v0.65) */
   std::vector<uint8_t> salRejilla_;     /* see rejillaSaliencia */

@@ -2974,6 +2974,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
      bool hayTrabajo = false, enCurso = false, salir = false;
      std::vector<uint8_t> mapa;   /* map finished and waiting to be uploaded */
      std::vector<uint8_t> mapaRG; /* the same one, already distributed per eye and with the holes filled (v0.69) */
+    int rgW = 0, rgH = 0;        /* (v1.43) its size: the map's, or the fine one's (DepthNet::fineMap) */
      std::vector<uint8_t> mascara; /* grid of detected signs, to be able to see it */
      std::vector<uint8_t> saliencia; /* this map's saliency grid (v1.12, debug view) */
      int salLado = 0;
@@ -3022,7 +3023,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          std::vector<uint8_t> mk, sal;
          int gw = 0, gh = 0, sLado = 0;
          if (ok) t.red->rejillaSaliencia(sal, sLado);   /* 4 KB: it is always copied, it is only uploaded if it is being looked at */
-         const int nFoto = t.red->size();
+         const std::vector<uint8_t> asEstimated = ok && t.red->usandoJuego() ? m : std::vector<uint8_t>{};   /* before signs, HUD and other layers */
+        const int nFoto = t.red->size();
          const bool foto = ok && m.size() == (size_t)nFoto * nFoto && t.copia.size() >= m.size() * 4 && g_fotoMapa.exchange(false);
          if (foto) guardaFoto("crudo.pgm", m.data(), nFoto, 1), guardaFoto("guia.ppm", t.copia.data(), nFoto, 4);
          /* (v1.33) With the game's own depth, without the signs' detector: that depth is exact and the HUD carries its
@@ -3083,10 +3085,41 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          }
          /* and the per-eye distribution with the holes filled (before, the drawing thread did it) */
          std::vector<uint8_t> rg;
+         int rw = 0, rh = 0;
          if (ok) {
            const int n = t.red->size();
            const size_t plano = (size_t)n * (size_t)n;
-           if (m.size() == plano && g_cantosFinos && t.copia.size() >= plano * 4) {
+           const uint8_t *fine = nullptr;
+           int fw = 0, fh = 0;
+           rw = rh = n;
+           if (m.size() == plano && asEstimated.size() == plano && g_cantosFinos && t.copia.size() >= plano * 4 &&
+               t.red->fineMap(&fine, &fw, &fh)) {
+             /* (v1.43) the game's depth with more points, with the colours of the small copy between points; where the signs,
+                the HUD or another layer changed the map, the map's */
+             rw = fw, rh = fh;
+             rg.resize((size_t)fw * (size_t)fh * 4);
+             const uint8_t *c = t.copia.data();
+ #pragma omp parallel for schedule(static)
+             for (int y = 0; y < fh; y++) {
+               const float v = std::max(0.0f, ((float)y + 0.5f) * (float)n / (float)fh - 0.5f);
+               const int y0 = std::min(n - 1, (int)v), y1 = std::min(n - 1, y0 + 1);
+               const float fy = v - (float)y0;
+               for (int x = 0; x < fw; x++) {
+                 const float u = std::max(0.0f, ((float)x + 0.5f) * (float)n / (float)fw - 0.5f);
+                 const int x0 = std::min(n - 1, (int)u), x1 = std::min(n - 1, x0 + 1);
+                 const float fx = u - (float)x0;
+                 const size_t cell = (size_t)std::min(n - 1, y * n / fh) * (size_t)n + (size_t)std::min(n - 1, x * n / fw);
+                 uint8_t *o = &rg[((size_t)y * (size_t)fw + (size_t)x) * 4];
+                 o[0] = m[cell] != asEstimated[cell] ? m[cell] : fine[(size_t)y * (size_t)fw + (size_t)x];
+                 const uint8_t *a = c + ((size_t)y0 * (size_t)n + (size_t)x0) * 4, *b = c + ((size_t)y0 * (size_t)n + (size_t)x1) * 4;
+                 const uint8_t *d = c + ((size_t)y1 * (size_t)n + (size_t)x0) * 4, *e2 = c + ((size_t)y1 * (size_t)n + (size_t)x1) * 4;
+                 for (int k = 0; k < 3; k++) {
+                   const float top = (float)a[k] + ((float)b[k] - (float)a[k]) * fx, bot = (float)d[k] + ((float)e2[k] - (float)d[k]) * fx;
+                   o[1 + k] = (uint8_t)(top + (bot - top) * fy + 0.5f);
+                 }
+               }
+             }
+           } else if (m.size() == plano && g_cantosFinos && t.copia.size() >= plano * 4) {
              /* fine edges (v0.89): the map as it is and, with it, the colour of the copy the network saw (four bytes per
                 point). The shader compares the current pixel with THESE colours to decide on which side of the edge it
                 falls: see afinar() in weave.frag. */
@@ -3112,6 +3145,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
            mascara = std::move(mk), mw = gw, mh = gh, textoFrac = frac;
            saliencia = std::move(sal), salLado = sLado;
            mapaRG = std::move(rg);
+          rgW = rw, rgH = rh;
            mapa = ok ? std::move(m) : std::vector<uint8_t>{};
            error = ok ? std::string() : e;
            ms = t.red->lastMs();
@@ -3147,7 +3181,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
      int recoger(std::vector<uint8_t> &fuera, float &msFuera, std::string &errFuera,
                  std::vector<uint8_t> *masc = nullptr, int *mw = nullptr, int *mh = nullptr,
                  float *frac = nullptr, std::vector<uint8_t> *rgFuera = nullptr,
-                 std::vector<uint8_t> *salFuera = nullptr, int *salLadoFuera = nullptr) {
+                 std::vector<uint8_t> *salFuera = nullptr, int *salLadoFuera = nullptr, int *rgWOut = nullptr, int *rgHOut = nullptr) {
        if (!ocupado)
          return 0;
        std::lock_guard<std::mutex> g(candado);
@@ -3162,6 +3196,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
        fuera.swap(mapa);
        if (rgFuera)
          rgFuera->swap(mapaRG);
+       if (rgWOut) *rgWOut = rgW, *rgHOut = rgH;
        if (masc)
          masc->swap(mascara);
        if (mw) *mw = this->mw, *mh = this->mh, *frac = textoFrac;
@@ -6023,9 +6058,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       int masW = 0, masH = 0;
       float fracTexto = 0.0f;
       std::vector<uint8_t> mapaRG, salRejilla;
-      int salLado = 0;
+      int salLado = 0, rgW = 0, rgH = 0;
       const int estado = hiloRed.recoger(mapa, msHecho, errHecho, &mascara, &masW, &masH, &fracTexto, &mapaRG,
-                                         &salRejilla, &salLado);
+                                         &salRejilla, &salLado, &rgW, &rgH);
       if (estado == 1) {
         convMs = msHecho;
         g_mapaMs = msHecho;
@@ -6033,8 +6068,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         g_redMs = red.lastMsRed();
         if (ev.fase == EvalTarjeta::Midiendo) ev.redMs.push_back((float)g_redMs), ev.mapaMs.push_back(msHecho);
         const double tSube0 = glfwGetTime();
-        const bool subido = mapaRG.size() == mapa.size() * 4
-                                ? wv.setDepthMapGuia(mapaRG.data(), red.size(), red.size(), &cerr)
+        const bool subido = rgW > 0 && mapaRG.size() == (size_t)rgW * (size_t)rgH * 4u
+                                ? wv.setDepthMapGuia(mapaRG.data(), rgW, rgH, &cerr)
                                 : mapaRG.size() == mapa.size() * 2
                                       ? wv.setDepthMapRG(mapaRG.data(), red.size(), red.size(), &cerr)
                                       : wv.setDepthMap(mapa.data(), red.size(), red.size(), &cerr);
