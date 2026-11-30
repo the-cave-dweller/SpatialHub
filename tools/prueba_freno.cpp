@@ -1,6 +1,6 @@
-/* prueba_freno.cpp — el freno del juego que pierde la pantalla completa al entrar el 3D (src/frenojuego.h), con los
-   tiempos del registro de Rodolfo del 27-nov (Cyberpunk): sesiones de 3-4 s que el servicio relanzaba a los 4 s de
-   volver el juego a pantalla completa, siete seguidas. Sin ventanas ni tarjeta: solo el reloj.
+/* prueba_freno.cpp — the brake of the game that loses full screen when the 3D comes in (src/frenojuego.h), with the times
+   of Rodolfo's log of 27 Nov (Cyberpunk): sessions of 3-4 s the service relaunched 4 s after the game went back to full
+   screen, seven in a row. Without windows or card: only the clock.
    g++ -std=c++17 -O1 -Isrc tools/prueba_freno.cpp -o /tmp/freno && /tmp/freno   */
 #include "frenojuego.h"
 
@@ -9,14 +9,14 @@
 static int fallos = 0;
 #define MIRA(c, que)                                                        \
   do {                                                                      \
-    const bool bien_ = (c); /* una sola vez: las condiciones llaman a cierre() */ \
+    const bool bien_ = (c); /* only once: the conditions call cierre() */ \
     if (!bien_) ++fallos;                                                   \
     std::printf("%s  %s\n", bien_ ? "bien " : "MAL  ", que);                \
   } while (0)
 
-/* el servicio de antes y el de ahora sobre la misma historia: el juego vuelve a pantalla completa 0,4 s despues de
-   cada cierre, el 3D se lanza a los 4 s de verlo asi (si no hay freno) y cada sesion dura `dura` segundos. Cuenta
-   cuantas veces entra el 3D en `total` segundos */
+/* the earlier service and the current one over the same story: the game goes back to full screen 0.4 s after each closing,
+   the 3D is launched 4 s after seeing it like that (if there is no brake) and each session lasts `dura` seconds. It counts
+   how many times the 3D comes in over `total` seconds */
 static int vueltas(bool conFreno, double dura, double total, bool juego) {
   FrenoJuego f;
   const std::string u = "{972491ad-24e4-44de-a640-f47129d9ce96}";
@@ -24,11 +24,11 @@ static int vueltas(bool conFreno, double dura, double total, bool juego) {
   double t = 0.0;
   while (t < total) {
     if (conFreno && f.frenada(u, t)) {
-      t += 0.2;   /* una vuelta del bucle del servicio */
+      t += 0.2;   /* one turn of the service's loop */
       continue;
     }
-    ++n;         /* lanza */
-    t += dura;   /* y la sesion se cierra por la salida de pantalla completa */
+    ++n;         /* it launches */
+    t += dura;   /* and the session closes because of leaving full screen */
     if (conFreno) f.cierre(u, dura, true, juego, t);
     t += 0.4 + 4.0;
   }
@@ -74,7 +74,7 @@ int main() {
     MIRA(!f.frenada(a, 10.0) && f.cortasSeguidas == 0, "la que ya no existe se olvida");
   }
   {
-    /* lo medido: 7 entradas en 54 s (18:26:53-18:27:47) */
+    /* what was measured: 7 entries in 54 s (18:26:53-18:27:47) */
     const int antes = vueltas(false, 3.4, 54.0, true), ahora = vueltas(true, 3.4, 54.0, true);
     std::printf("       en 54 s: antes %d entradas del 3D, ahora %d\n", antes, ahora);
     MIRA(antes == 7 && ahora == 2, "en los 54 s del registro: de 7 entradas a 2");

@@ -1,4 +1,4 @@
-/* bandeja.cpp — ver bandeja.h. */
+/* bandeja.cpp — see bandeja.h. */
 #include "bandeja.h"
 #include "bususuario.h"
 #include "idioma.h"
@@ -23,7 +23,7 @@ int propiedad(sd_bus *, const char *, const char *, const char *prop, sd_bus_mes
   if (!std::strcmp(prop, "WindowId")) return sd_bus_message_append(reply, "i", 0);
   if (!std::strcmp(prop, "Menu")) return sd_bus_message_append(reply, "o", "/NO_DBUSMENU");
   if (!std::strcmp(prop, "ToolTip")) {
-    /* (sa(iiay)ss): icono, sin imagen, titulo y texto */
+    /* (sa(iiay)ss): icon, without image, title and text */
     int r = sd_bus_message_open_container(reply, 'r', "sa(iiay)ss");
     if (r < 0) return r;
     sd_bus_message_append(reply, "s", "odysseyvk");

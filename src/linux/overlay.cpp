@@ -1,18 +1,13 @@
-/* overlay.cpp — cliente de wlr-layer-shell que pinta la tarjeta de aviso del hub por
-   encima de cualquier ventana, incluidas las de pantalla completa.
+/* overlay.cpp — wlr-layer-shell client that paints the hub's notice card on top of any window, full-screen ones included.
 
-   Dos cosas la hacen posible:
-     · la capa OVERLAY del protocolo wlr-layer-shell, que en KWin va por encima de las
-       ventanas a pantalla completa (una ventana normal siempre las tapa, y el centro de
-       notificaciones de KDE ni se ve);
-     · el teclado NO se intercepta, así que el reproductor sigue recibiendo espacio,
-       flechas, etc. mientras la tarjeta está puesta.
+   Two things make it possible:
+     · the OVERLAY layer of the wlr-layer-shell protocol, which in KWin goes above full-screen windows (a normal window is
+       always covered by them, and KDE's notification centre is not even seen);
+     · the keyboard is NOT intercepted, so the player keeps getting space, arrows, etc. while the card is up.
 
-   El dibujo se hace en la CPU: se reutiliza la misma geometría, el mismo atlas de
-   fuentes y los mismos colores que la interfaz Vulkan (vkui.cpp), así que la tarjeta es
-   idéntica a la que se ve dentro del visor. Cada cuadro de la interfaz es un rectángulo
-   alineado que multiplica su color por una máscara del atlas, así que el rasterizador
-   que hace falta son cuatro líneas. */
+   The drawing is done on the CPU: the same geometry, the same font atlas and the same colours as the Vulkan interface
+   (vkui.cpp) are reused, so the card is identical to the one seen inside the viewer. Each square of the interface is an
+   aligned rectangle that multiplies its colour by an atlas mask, so the rasteriser needed is four lines. */
 #include "overlay.h"
 
 #include <deque>
@@ -66,20 +61,20 @@
 #include <wayland-cursor.h>
 #endif
 
-/* ---------------- implementación ---------------- */
+/* ---------------- implementation ---------------- */
 
 #ifdef HAVE_XKBCOMMON
-/* (v1.15) una tecla pulsada: su combinacion, escrita como los atajos ("Ctrl+Shift+K"; vacia si la tecla solo escribe,
-   como la ñ), y lo que escribe (UTF-8, con Mayus, AltGr y las teclas muertas; vacio si no escribe). Falso si no da
-   nada (un modificador solo, la primera de una tecla muerta) */
+/* (v1.15) a pressed key: its combination, written like the shortcuts ("Ctrl+Shift+K"; empty if the key only writes, like
+   ñ), and what it writes (UTF-8, with Shift, AltGr and the dead keys; empty if it writes nothing). False if it gives
+   nothing (a modifier alone, the first half of a dead key) */
 static bool leeTeclaXkb(xkb_keymap *mapa, xkb_state *estado, xkb_compose_state *compose, xkb_keycode_t kc, std::string &combo,
                         std::string &texto) {
   const xkb_keysym_t *syms = nullptr;
-  /* la tecla en su nivel de base: Mayus+1 se apunta como Shift+1, no como «!» */
+  /* the key at its base level: Shift+1 is noted as Shift+1, not as «!» */
   const int n = xkb_keymap_key_get_syms_by_level(mapa, kc, xkb_state_key_get_layout(estado, kc), 0, &syms);
   if (n < 1) return false;
   const xkb_keysym_t k = syms[0];
-  /* (v1.15) lo que escribe, con el estado de verdad (Mayus, AltGr) y las teclas muertas */
+  /* (v1.15) what it writes, with the real state (Shift, AltGr) and the dead keys */
   texto.clear();
   bool compuesta = false;
   if (compose) {
@@ -87,7 +82,7 @@ static bool leeTeclaXkb(xkb_keymap *mapa, xkb_state *estado, xkb_compose_state *
     if (sym != XKB_KEY_NoSymbol && xkb_compose_state_feed(compose, sym) == XKB_COMPOSE_FEED_ACCEPTED) {
       switch (xkb_compose_state_get_status(compose)) {
         case XKB_COMPOSE_COMPOSING:
-          compuesta = true;   /* una tecla muerta: se espera a la siguiente */
+          compuesta = true;   /* a dead key: the next one is waited for */
           break;
         case XKB_COMPOSE_COMPOSED: {
           char b[64] = {0};
@@ -110,12 +105,12 @@ static bool leeTeclaXkb(xkb_keymap *mapa, xkb_state *estado, xkb_compose_state *
     char b[64] = {0};
     if (xkb_state_key_get_utf8(estado, kc, b, sizeof b) > 0) texto = b;
   }
-  if (!texto.empty() && ((unsigned char)texto[0] < 0x20 || texto == "\x7f")) texto.clear();   /* Ctrl+letra, Retroceso, Intro... */
+  if (!texto.empty() && ((unsigned char)texto[0] < 0x20 || texto == "\x7f")) texto.clear();   /* Ctrl+letter, Backspace, Return... */
   std::string nombre;
   if (k >= XKB_KEY_a && k <= XKB_KEY_z) nombre = std::string(1, (char)('A' + (k - XKB_KEY_a)));
   else if (k >= XKB_KEY_A && k <= XKB_KEY_Z) nombre = std::string(1, (char)k);
   else if (k >= XKB_KEY_0 && k <= XKB_KEY_9) nombre = std::string(1, (char)k);
-  else if (k >= XKB_KEY_F1 && k <= XKB_KEY_F24) nombre = "F" + std::to_string(k - XKB_KEY_F1 + 1);   /* F13..F24 desde la 1.12 */
+  else if (k >= XKB_KEY_F1 && k <= XKB_KEY_F24) nombre = "F" + std::to_string(k - XKB_KEY_F1 + 1);   /* F13..F24 since 1.12 */
   else if (k == XKB_KEY_Left) nombre = "Left";
   else if (k == XKB_KEY_Right) nombre = "Right";
   else if (k == XKB_KEY_Up) nombre = "Up";
@@ -128,16 +123,17 @@ static bool leeTeclaXkb(xkb_keymap *mapa, xkb_state *estado, xkb_compose_state *
   else if (k == XKB_KEY_Delete) nombre = "Delete";
   else if (k == XKB_KEY_space) nombre = "Space";
   else if (k == XKB_KEY_plus) nombre = "Plus";
-  /* v1.12: Pausa/Inter (la PB), Impr Pant, Bloq Despl y Menu; antes se ignoraban y no habia modo de ponerlas */
+  /* v1.12: Pause/Break (PB), Print Screen, Scroll Lock and Menu; before, they were ignored and there was no way to set
+     them */
   else if (k == XKB_KEY_Pause || k == XKB_KEY_Break) nombre = "Pause";
   else if (k == XKB_KEY_Print || k == XKB_KEY_Sys_Req) nombre = "Print";
   else if (k == XKB_KEY_Scroll_Lock) nombre = "ScrollLock";
   else if (k == XKB_KEY_Menu) nombre = "Menu";
-  else if (k == XKB_KEY_BackSpace) nombre = "Backspace";   /* (v1.15) para los campos de texto */
+  else if (k == XKB_KEY_BackSpace) nombre = "Backspace";   /* (v1.15) for the text fields */
   else if (k == XKB_KEY_Return || k == XKB_KEY_KP_Enter) nombre = "Return";
   else if (k == XKB_KEY_Tab || k == XKB_KEY_ISO_Left_Tab) nombre = "Tab";
   else if (k >= 0x21 && k <= 0x7e) nombre = std::string(1, (char)k);
-  else if (texto.empty()) return false;   /* los modificadores solos, Bloq Mayus, las teclas raras: se espera a la de verdad */
+  else if (texto.empty()) return false;   /* modifiers alone, Caps Lock, odd keys: the real one is waited for */
   auto activo = [&](const char *m) {
     return xkb_state_mod_name_is_active(estado, m, XKB_STATE_MODS_EFFECTIVE) > 0;
   };
@@ -149,20 +145,20 @@ static bool leeTeclaXkb(xkb_keymap *mapa, xkb_state *estado, xkb_compose_state *
     if (activo(XKB_MOD_NAME_LOGO)) combo += "Meta+";
     combo += nombre;
   }
-  /* con Ctrl, Alt o Meta no se escribe (Ctrl+V pega, no escribe una v) */
+  /* with Ctrl, Alt or Meta nothing is written (Ctrl+V pastes, it does not write a v) */
   if (activo(XKB_MOD_NAME_CTRL) || activo(XKB_MOD_NAME_ALT) || activo(XKB_MOD_NAME_LOGO)) texto.clear();
   return !(combo.empty() && texto.empty());
 }
 #endif
 
 struct Overlay::Impl {
-  /* protocolos */
+  /* protocols */
   wl_display *dpy = nullptr;
   wl_registry *registry = nullptr;
   wl_compositor *comp = nullptr;
   wl_shm *shm = nullptr;
   zwlr_layer_shell_v1 *shell = nullptr;
-  xdg_wm_base *wmBase = nullptr;         /* la ventana normal de la entrada en la barra de tareas (v1.04) */
+  xdg_wm_base *wmBase = nullptr;         /* the normal window of the task bar entry (v1.04) */
   wl_surface *barraSurf = nullptr;
   xdg_surface *barraXdg = nullptr;
   xdg_toplevel *barraTop = nullptr;
@@ -170,36 +166,35 @@ struct Overlay::Impl {
   zxdg_output_manager_v1 *xdgMgr = nullptr;
   wl_seat *seat = nullptr;
   wl_pointer *pointer = nullptr;
-  /* el teclado (v1.09): el panel de ajustes se lo queda entero mientras esta abierto (el juego de
-     debajo no recibe teclas) y asi puede capturar los atajos nuevos */
+  /* the keyboard (v1.09): the settings panel keeps it whole while it is open (the game underneath gets no keys) and that
+     way it can capture the new shortcuts */
   wl_keyboard *keyboard = nullptr;
-  /* 0 = sin teclado · 1 = exclusivo (el panel abierto) · 2 = a pedido, solo cuando se pica la capa (el
-     panel fijado encima, rama experimental; layer-shell v4, si no se queda en 0) */
+  /* 0 = without keyboard · 1 = exclusive (the panel open) · 2 = on demand, only when the layer is clicked (the panel pinned
+     on top, experimental branch; layer-shell v4, otherwise it stays at 0) */
   int tecladoPedido = 0;
   uint32_t capaVersion = 1;
-  std::vector<std::string> teclas;   /* combinaciones pulsadas: "Ctrl+Shift+K", "Escape" */
-  /* (v1.15) lo que escribe cada pulsacion, a la par de `teclas` (UTF-8; vacio si no escribe nada), para los
-     campos de texto de la pestana Integraciones. Una tecla que solo escribe (la ñ, una letra con acento) va con
-     la combinacion vacia */
+  std::vector<std::string> teclas;   /* pressed combinations: "Ctrl+Shift+K", "Escape" */
+  /* (v1.15) what each press writes, alongside `teclas` (UTF-8; empty if it writes nothing), for the text fields of the
+     Integraciones tab. A key that only writes (ñ, a letter with an accent) goes with an empty combination */
   std::vector<std::string> textos;
-  /* la repeticion de la tecla que se deja pulsada (lo que pide el compositor: tantas por segundo, tras tanta espera) */
+  /* the repetition of the key held down (what the compositor asks for: so many per second, after so long a wait) */
   int32_t repRitmo = 25, repEspera = 600;
-  uint32_t repTecla = 0;   /* la que se repite (0 = ninguna) */
+  uint32_t repTecla = 0;   /* the one that repeats (0 = none) */
   std::string repCombo, repTexto;
   double repSiguiente = 0.0;
 #ifdef HAVE_XKBCOMMON
   xkb_context *xkbCtx = nullptr;
   xkb_keymap *xkbMapa = nullptr;
   xkb_state *xkbEstado = nullptr;
-  /* las teclas muertas (´ + a = á; en el teclado espanol, la ~ y el ^ tambien lo son) */
+  /* the dead keys (´ + a = á; on the Spanish keyboard, ~ and ^ are dead too) */
   xkb_compose_table *composeTabla = nullptr;
   xkb_compose_state *compose = nullptr;
 #endif
 #ifdef HAVE_FRACTIONAL_SCALE
   wp_fractional_scale_manager_v1 *escalaMgr = nullptr;
 #ifdef HAVE_EXT_FONDO
-  /* (v1.18) lo mismo por el protocolo comun (ext-background-effect-v1), que es el que anuncia el KWin de ahora.
-     `fondoSabe`: el compositor dijo que sabe desenfocar */
+  /* (v1.18) the same through the common protocol (ext-background-effect-v1), which is the one current KWin announces.
+     `fondoSabe`: the compositor said it can blur */
   ext_background_effect_manager_v1 *fondoMgr = nullptr;
   ext_background_effect_surface_v1 *fondo = nullptr;
   bool fondoSabe = false;
@@ -209,7 +204,7 @@ struct Overlay::Impl {
   static const struct ext_background_effect_manager_v1_listener fondoListener;
 #endif
 #ifdef HAVE_KWIN_BLUR
-  org_kde_kwin_blur_manager *blurMgr = nullptr;   /* KWin desenfoca lo que hay detras de la region que se le diga */
+  org_kde_kwin_blur_manager *blurMgr = nullptr;   /* KWin blurs what is behind the region it is told */
   org_kde_kwin_blur *blur = nullptr;
 #endif
   wp_viewporter *viewporter = nullptr;
@@ -217,13 +212,13 @@ struct Overlay::Impl {
   wp_fractional_scale_v1 *escalaSuperf = nullptr;
 #endif
 
-  /* monitores que anuncia el compositor */
+  /* monitors the compositor announces */
   struct Monitor {
     wl_output *obj = nullptr;
-    uint32_t global = 0;                      /* nombre del global: así se sabe si desaparece */
-    int32_t x = 0, y = 0, ancho = 0, alto = 0;   /* en píxeles lógicos */
-    int anchoFis = 0, altoFis = 0;               /* en píxeles reales */
-    int anchoLog = 0, altoLog = 0;               /* tamaño lógico anunciado por xdg_output */
+    uint32_t global = 0;                      /* the global's name: that way it is known if it disappears */
+    int32_t x = 0, y = 0, ancho = 0, alto = 0;   /* in logical pixels */
+    int anchoFis = 0, altoFis = 0;               /* in real pixels */
+    int anchoLog = 0, altoLog = 0;               /* logical size announced by xdg_output */
     zxdg_output_v1 *xdg = nullptr;
     int escala = 1;
     uint32_t transformacion = 0;
@@ -232,38 +227,38 @@ struct Overlay::Impl {
   };
   std::vector<Monitor *> monitores;
   Monitor *elegido = nullptr;
-  wl_output *capaEn = nullptr;   /* monitor para el que se creó la capa actual */
-  int ofrecidoAncho = 0;         /* area util que ofrecio el compositor: delata donde cayo */
+  wl_output *capaEn = nullptr;   /* monitor the current layer was created for */
+  int ofrecidoAncho = 0;         /* useful area the compositor offered: it gives away where it landed */
   int ofrecidoAlto = 0;
-  int intentosColocacion = 0;    /* reintentos hechos para colocar la capa bien */
-  bool avisoColocacion = false;  /* hay aviso pendiente para quien lleve el servicio */
-  bool reconocido = false;       /* el monitor elegido es claramente el panel del Odyssey */
-  int anchoE = 0, altoE = 0;      /* tamaño real del monitor elegido, en píxeles */
+  int intentosColocacion = 0;    /* retries made to place the layer properly */
+  bool avisoColocacion = false;  /* there is a notice pending for whoever runs the service */
+  bool reconocido = false;       /* the chosen monitor is clearly the Odyssey's panel */
+  int anchoE = 0, altoE = 0;      /* real size of the chosen monitor, in pixels */
   double escala = 1.0;            /* 1.0, 1.5, 2.0 ... */
 
-  /* la superficie de la tarjeta */
+  /* the card's surface */
   wl_surface *surf = nullptr;
   zwlr_layer_surface_v1 *layer = nullptr;
   bool hayConfigure = false, cerrada = false;
-  int supAncho = 0, supAlto = 0;  /* tamaño lógico que nos asigna el compositor */
-  int bufAncho = 0, bufAlto = 0;  /* mapa en píxeles reales */
+  int supAncho = 0, supAlto = 0;  /* logical size the compositor assigns to us */
+  int bufAncho = 0, bufAlto = 0;  /* map in real pixels */
   int margenDer = 0, margenAb = 0;
-  double ox = 0.0, oy = 0.0;      /* esquina de la tarjeta en píxeles del monitor */
-  double escalaGeom = 0.0;        /* escala con la que se calculo el recorte actual */
-  /* y la escala del MONITOR de entonces. El panel al doble lleva su tamano fijo, asi que `hud.scale()`
-     no cambia cuando el compositor anuncia su escala de verdad (aqui pasa de 1,50 a 1,80), el recorte
-     no se rehacia y el raton se media con una escala y la ventana con otra: los golpes caian un 20 %
-     corridos (el aspa no cerraba y el deslizador saltaba al tope; lo vio Rodolfo con la 0.84). */
+  double ox = 0.0, oy = 0.0;      /* the card's corner in the monitor's pixels */
+  double escalaGeom = 0.0;        /* scale the current crop was computed with */
+  /* and the MONITOR's scale then. The double-size panel carries its fixed size, so `hud.scale()` does not change when the
+     compositor announces its real scale (here it goes from 1.50 to 1.80), the crop was not remade and the mouse was
+     measured with one scale and the window with another: the hits fell 20 % off (the cross did not close and the slider
+     jumped to its limit; Rodolfo saw it with 0.84). */
   double escalaMonGeom = 0.0;
-  bool sucio = false;             /* el panel pide pintarse: se pinta UNA vez por tanda de eventos */
-  /* el velo (rama experimental): con el panel abierto sobre un juego, una capa transparente que cubre
-     la pantalla entera por debajo del panel. Se queda con el raton: el juego no ve ni movimiento ni
-     clics, su cursor encerrado se suelta, y un clic en el velo cierra el panel (el juego recupera el
-     control). Se crea antes que la capa del panel para quedar debajo de ella. */
+  bool sucio = false;             /* the panel asks to be painted: it is painted ONCE per batch of events */
+  /* the veil (experimental branch): with the panel open over a game, a transparent layer that covers the whole screen under
+     the panel. It keeps the mouse: the game sees neither movement nor clicks, its locked cursor is released, and a click on
+     the veil closes the panel (the game gets control back). It is created before the panel's layer so as to stay under
+     it. */
   wl_surface *veloSurf = nullptr;
   zwlr_layer_surface_v1 *veloLayer = nullptr;
   bool veloConfigurado = false, ratonEnVelo = false;
-  /* (v1.18) el velo solo (Overlay::ponSoloVelo): lo que hace el raton sobre el, crudo */
+  /* (v1.18) the veil alone (Overlay::ponSoloVelo): what the mouse does over it, raw */
   bool veloCrudo = false;
   double veloX = 0.0, veloY = 0.0;
   std::deque<Overlay::Raton> ratones;
@@ -271,15 +266,15 @@ struct Overlay::Impl {
 #ifdef HAVE_FRACTIONAL_SCALE
   wp_viewport *veloViewport = nullptr;
 #endif
-  /* la flecha del tema: KWin no la pone sola, y sobre un juego que esconde su cursor no se veia nada */
+  /* the theme's arrow: KWin does not put it by itself, and over a game that hides its cursor nothing was seen */
 #ifdef HAVE_WAYLAND_CURSOR
   wl_cursor_theme *temaCursor = nullptr;
   int temaEscala = 0;
 #endif
   wl_surface *cursorSurf = nullptr;
-  bool conexionCaida = false;     /* el compositor cerró la conexión de la capa */
+  bool conexionCaida = false;     /* the compositor closed the layer's connection */
 
-  /* mapas de memoria para los cuadros (doble buffer: uno en pantalla, otro dibujando) */
+  /* memory maps for the frames (double buffer: one on screen, another drawing) */
   struct Bloque {
     wl_shm_pool *pozo = nullptr;
     wl_buffer *buf = nullptr;
@@ -288,35 +283,36 @@ struct Overlay::Impl {
     int fd = -1;
     int ancho = 0, alto = 0;
     bool libre = false;
-    /* (v1.18) el repintado por zonas: `pintado` = lleva un cuadro entero de esta misma caja; `falta` (x0, y0, x1, y1), lo
-       que se repinto en los cuadros que fueron a otros lienzos mientras este esperaba: le toca al volver a usarlo */
+    /* (v1.18) repainting by areas: `pintado` = it carries a whole frame of this same box; `falta` (x0, y0, x1, y1), what was
+       repainted in the frames that went to other canvases while this one waited: it is due when it is used again */
     bool pintado = false;
     int falta[4] = {0, 0, 0, 0};
   };
   std::vector<Bloque *> bloques;
-  Bloque *ultimoBloque = nullptr;   /* el que se ve: el del ultimo cuadro enviado */
-  /* (v1.18) la caja con que se pinto el ultimo cuadro (si cambia, todo de nuevo) y la version de wl_compositor (desde la
-     4 se puede decir que trozo del lienzo cambio) */
+  Bloque *ultimoBloque = nullptr;   /* the one being seen: that of the last frame sent */
+  /* (v1.18) the box the last frame was painted with (if it changes, everything again) and wl_compositor's version (since 4
+     it can be said which piece of the canvas changed) */
   double pintOx = -1.0, pintOy = -1.0;
   int pintAncho = 0, pintAlto = 0;
   uint32_t compVersion = 1;
-  /* (v1.18) el ritmo de las animaciones: tras enviar un cuadro con algo aun en camino se pide al compositor que avise
-     cuando lo haya pintado, y el siguiente se pinta entonces: uno por cuadro de la pantalla, ni mas ni menos */
+  /* (v1.18) the animations' pace: after sending a frame with something still on its way the compositor is asked to say when
+     it has painted it, and the next one is painted then: one per screen frame, no more and no less */
   bool cuadroPedido = false;
   double tCuadroPedido = 0.0;
-  /* (v1.18) el compositor tiene puesto un cuadro entero nuestro: falso al quitar la tarjeta, al rehacer la capa o si un
-     cuadro no se pudo enviar. Sin el no hay trozos que valgan: el cuadro que venga se pinta y se envia entero */
+  /* (v1.18) the compositor has a whole frame of ours up: false on removing the card, on remaking the layer or if a frame
+     could not be sent. Without it no pieces are valid: the frame that comes is painted and sent whole */
   bool lienzoPuesto = false;
-  /* (v1.18) La aparicion del panel, hecha por el compositor. Antes el panel se repintaba entero en cada cuadro de la
-     aparicion (MEDIDO en 4K: 9 cuadros de 12-20 ms de pintado mas 3-5 de conversion, a ~23 ms cada uno: 43 por segundo).
-     Ahora se pinta UNA vez, ya entero, en un lienzo con `filasDeMas` filas de velo por debajo, y en cada cuadro solo se
-     le dice al compositor que trozo ensenar (wp_viewport: `filaFuente` filas mas abajo, o sea la interfaz mas arriba) y
-     con cuanta opacidad (wp_alpha_modifier_surface_v1). Sale el mismo movimiento que antes: todo sube de la pastilla y
-     se hace opaco. Hace falta el viewport y el protocolo de la opacidad (KWin los tiene); si no, lo de antes */
+  /* (v1.18) The panel's appearance, made by the compositor. Before, the panel was repainted whole on each frame of the
+     appearance (MEASURED on 4K: 9 frames of 12-20 ms of painting plus 3-5 of conversion, at ~23 ms each: 43 per second).
+     Now it is painted ONCE, already whole, on a canvas with `filasDeMas` rows of veil below, and on each frame the
+     compositor is only told which piece to show (wp_viewport: `filaFuente` rows further down, that is the interface further
+     up) and with how much opacity (wp_alpha_modifier_surface_v1). The same movement as before comes out: everything rises
+     from the pill and becomes opaque. The viewport and the opacity protocol are needed (KWin has them); otherwise, the
+     earlier way */
   int filasDeMas = 0;
   double filaFuente = 0.0;
   bool fuentePuesta = false;
-  bool aparSola = false;   /* quien ensena el panel pidio esta aparicion (Overlay::aparicion) */
+  bool aparSola = false;   /* whoever shows the panel asked for this appearance (Overlay::aparicion) */
 #ifdef HAVE_ALFA_MOD
   wp_alpha_modifier_v1 *alfaMgr = nullptr;
   wp_alpha_modifier_surface_v1 *alfaSup = nullptr;
@@ -324,13 +320,13 @@ struct Overlay::Impl {
   int altoLienzo() const { return bufAlto + filasDeMas; }
   bool puedeAparecerSola() const {
 #if defined(HAVE_ALFA_MOD) && defined(HAVE_FRACTIONAL_SCALE)
-    static const bool no = entornoOdyssey("ODYSSEYVK_APARICION_PINTADA") != nullptr;   /* lo de antes, para comparar */
+    static const bool no = entornoOdyssey("ODYSSEYVK_APARICION_PINTADA") != nullptr;   /* the earlier way, to compare */
     return alfaMgr && viewport && !no;
 #else
     return false;
 #endif
   }
-  /* el trozo del lienzo que se ensena: sus `bufAlto` filas desde `filaFuente` (va con el siguiente commit) */
+  /* the piece of the canvas shown: its `bufAlto` rows from `filaFuente` (it goes with the next commit) */
   void ponFuente() {
 #ifdef HAVE_FRACTIONAL_SCALE
     if (!viewport) return;
@@ -349,21 +345,21 @@ struct Overlay::Impl {
     wl_callback_destroy(cb);
   }
   static const struct wl_callback_listener cuadroAnimListener;
-  Bloque *barraBloque = nullptr;   /* el pixel de la entrada en la barra de tareas (v1.04) */
-  Bloque *veloBloque = nullptr;    /* el lienzo transparente del velo (rama experimental) */
-  std::vector<float> acum;        /* RGBA premultiplicado, para mezclar como hace la GPU */
+  Bloque *barraBloque = nullptr;   /* the pixel of the task bar entry (v1.04) */
+  Bloque *veloBloque = nullptr;    /* the veil's transparent canvas (experimental branch) */
+  std::vector<float> acum;        /* premultiplied RGBA, to blend as the GPU does */
 
   Hud hud;
   bool atlasListo = false;
   bool tarjetaPuesta = false;
   int golpeVisto = Hud::HitNone;
-  /* el panel de ajustes: el deslizador que se esta arrastrando, lo que habia bajo el raton la
-     ultima vez (para no repintar de mas) y los golpes que esperan a quien lo ensena */
-  /* (v1.16, PR #1) el deslizador que se arrastra vive en el estado de la interfaz: hud.state().arrastrando */
-  /* mover el panel: se agarra por la cabecera y la capa sigue al raton cambiando sus margenes */
+  /* the settings panel: the slider being dragged, what was under the mouse last time (so as not to repaint too much) and
+     the hits waiting for whoever shows it */
+  /* (v1.16, PR #1) the slider being dragged lives in the interface's state: hud.state().arrastrando */
+  /* moving the panel: it is grabbed by the header and the layer follows the mouse changing its margins */
   bool moviendo = false, panelMontado = false;
-  /* cambiar el tamano del panel con su esquina (rama experimental): el tamano del que se partio, en
-     puntos del lienzo, y donde se agarro; y la flecha de la esquina puesta o no */
+  /* resizing the panel with its corner (experimental branch): the size it started from, in canvas points, and where it was
+     grabbed; and whether the corner's arrow is on */
   bool redimensionando = false, cursorEsquina = false;
   float agarreAncho = 0.0f, agarreAlto = 0.0f;
   uint32_t serialPuntero = 0;
@@ -423,7 +419,7 @@ struct Overlay::Impl {
 #endif
     if (seat) wl_seat_destroy(seat);
     for (Monitor *m : monitores)
-      if (m->obj) wl_output_destroy(m->obj);   /* los zxdg_output los destruye el compositor */
+      if (m->obj) wl_output_destroy(m->obj);   /* the compositor destroys the zxdg_output ones */
     if (shell) zwlr_layer_shell_v1_destroy(shell);
     if (shm) wl_shm_destroy(shm);
     if (comp) wl_compositor_destroy(comp);
@@ -433,7 +429,7 @@ struct Overlay::Impl {
     monitores.clear();
   }
 
-  /* ---------- la entrada en la barra de tareas (v1.04) ---------- */
+  /* ---------- the task bar entry (v1.04) ---------- */
   static void wmPing(void *, xdg_wm_base *b, uint32_t serie) { xdg_wm_base_pong(b, serie); }
   static void barraConfigura(void *data, xdg_surface *xs, uint32_t serie) {
     Impl *s = static_cast<Impl *>(data);
@@ -449,7 +445,7 @@ struct Overlay::Impl {
   static void topLimites(void *, xdg_toplevel *, int32_t, int32_t) {}
   static void topCapacidades(void *, xdg_toplevel *, wl_array *) {}
   void ponBarra(const std::string &titulo) {
-    if (barraTop) {   /* ya esta: solo el titulo nuevo (v1.07: al cambiar de idioma) */
+    if (barraTop) {   /* it is already there: only the new title (v1.07: on changing language) */
       xdg_toplevel_set_title(barraTop, titulo.c_str());
       wl_display_flush(dpy);
       return;
@@ -461,16 +457,16 @@ struct Overlay::Impl {
     xdg_wm_base_add_listener(wmBase, &wl, this);
     barraSurf = wl_compositor_create_surface(comp);
     std::string e;
-    barraBloque = nuevoBloque(shm, 1, 1, &e);   /* un pixel transparente: la ventana no se ve */
+    barraBloque = nuevoBloque(shm, 1, 1, &e);   /* a transparent pixel: the window is not seen */
     wl_region *nada = wl_compositor_create_region(comp);
-    wl_surface_set_input_region(barraSurf, nada);   /* y el raton la atraviesa */
+    wl_surface_set_input_region(barraSurf, nada);   /* and the mouse goes through it */
     wl_region_destroy(nada);
     barraXdg = xdg_wm_base_get_xdg_surface(wmBase, barraSurf);
     xdg_surface_add_listener(barraXdg, &sl, this);
     barraTop = xdg_surface_get_toplevel(barraXdg);
     xdg_toplevel_add_listener(barraTop, &tl, this);
     xdg_toplevel_set_title(barraTop, titulo.c_str());
-    xdg_toplevel_set_app_id(barraTop, "odysseyvk");   /* el icono y el nombre del lanzador del menu */
+    xdg_toplevel_set_app_id(barraTop, "odysseyvk");   /* the menu launcher's icon and name */
     wl_surface_commit(barraSurf);
     wl_display_flush(dpy);
   }
@@ -490,15 +486,15 @@ struct Overlay::Impl {
     if (dpy) wl_display_flush(dpy);
   }
 
-  /* ---------- el velo y la flecha (rama experimental) ---------- */
+  /* ---------- the veil and the arrow (experimental branch) ---------- */
   static void veloConfigure(void *data, zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h) {
     Impl *s = static_cast<Impl *>(data);
     zwlr_layer_surface_v1_ack_configure(ls, serial);
     if (w == 0 || h == 0 || (s->veloConfigurado && (int)w == s->veloAncho && (int)h == s->veloAlto)) return;
     s->veloAncho = (int)w, s->veloAlto = (int)h;
     std::string e;
-    /* transparente: con el recorte de la ventana basta un pixel estirado a la pantalla; sin el, un
-       lienzo del tamano logico (ceros = transparente) */
+    /* transparent: with the window's crop a pixel stretched to the screen is enough; without it, a canvas of the logical
+       size (zeros = transparent) */
     bool estirado = false;
 #ifdef HAVE_FRACTIONAL_SCALE
     if (s->viewporter) {
@@ -572,7 +568,7 @@ struct Overlay::Impl {
     }
     if (dpy) wl_display_flush(dpy);
   }
-  /* la flecha del tema (XCURSOR_THEME / XCURSOR_SIZE), al doble o al triple si la pantalla va escalada */
+  /* the theme's arrow (XCURSOR_THEME / XCURSOR_SIZE), at double or triple if the screen is scaled */
   void ponCursor(uint32_t serial, const char *forma = nullptr) {
 #ifdef HAVE_WAYLAND_CURSOR
     if (!pointer || !shm || !comp) return;
@@ -592,7 +588,7 @@ struct Overlay::Impl {
       if (!c) c = wl_cursor_theme_get_cursor(temaCursor, "left_ptr");
       if (!c || c->image_count == 0) return nullptr;
       wl_cursor_image *im = c->images[0];
-      /* el lienzo de una superficie escalada tiene que ser multiplo de su escala */
+      /* a scaled surface's canvas has to be a multiple of its scale */
       return ((int)im->width % esc == 0 && (int)im->height % esc == 0) ? im : nullptr;
     };
     int esc = std::max(1, (int)std::ceil(escala - 0.01));
@@ -611,8 +607,8 @@ struct Overlay::Impl {
     (void)serial, (void)forma;
 #endif
   }
-  /* el sitio y el tamano del panel, para la proxima vez (rama experimental): margenes logicos y tamano
-     en puntos del lienzo, en ~/.config/odysseyvk/panel-ventana (v1.18; antes en ~/.local/state) */
+  /* the panel's place and size, for next time (experimental branch): logical margins and size in canvas points, in
+     ~/.config/odysseyvk/panel-ventana (v1.18; before in ~/.local/state) */
   void guardaVentana() {
     if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-ventana").c_str(), "we")) {
       std::fprintf(f, "%d %d %.0f %.0f\n", margenIzq, margenArr, (double)hud.panelAnchoVisto(), (double)hud.panelAltoVisto());
@@ -627,14 +623,14 @@ struct Overlay::Impl {
     return ok && ancho > 0.0f && alto > 0.0f;
   }
 
-  /* ---------- memoria compartida ---------- */
+  /* ---------- shared memory ---------- */
 
   static Bloque *nuevoBloque(wl_shm *shm, int w, int h, std::string *err) {
     const int stride = w * 4;
     const size_t tam = (size_t)stride * (size_t)h;
-    /* (v1.13) el nombre se borra en cuanto se crea: el compositor solo necesita el descriptor. Antes se
-       quedaba en /dev/shm para siempre (en RAM): MEDIDO el 26-nov, 1183 archivos y 7,8 GB de un dia de
-       uso, uno por cada lienzo de la pastilla, el panel o las tarjetas */
+    /* (v1.13) the name is deleted as soon as it is created: the compositor only needs the descriptor. Before, it stayed in
+       /dev/shm for ever (in RAM): MEASURED on 26 Nov, 1183 files and 7.8 GB from one day of use, one for each canvas of the
+       pill, the panel or the cards */
     char plantilla[] = "/dev/shm/odysseyvk-XXXXXX";
     int fd = ::mkstemp(plantilla);
     if (fd >= 0) ::unlink(plantilla);
@@ -688,7 +684,7 @@ struct Overlay::Impl {
 
   static void bufferReleased(void *data, struct wl_buffer *buf) {
     Bloque *bl = static_cast<Bloque *>(data);
-    if (bl) bl->libre = true;   /* ya la puede reutilizar el siguiente cuadro */
+    if (bl) bl->libre = true;   /* the next frame can reuse it now */
     (void)buf;
   }
 
@@ -699,7 +695,7 @@ struct Overlay::Impl {
     for (size_t i = 0; i < bloques.size();) {
       Bloque *bl = bloques[i];
       if (!todos && (!bl->libre || (bl->ancho == bufAncho && bl->alto == altoLienzo() && !guardado))) {
-        if (bl->libre) guardado = true;   /* uno libre del tamano bueno se queda para el cuadro que viene */
+        if (bl->libre) guardado = true;   /* a free one of the right size stays for the coming frame */
         ++i;
         continue;
       }
@@ -713,25 +709,23 @@ struct Overlay::Impl {
     }
   }
 
-  /* ---------- dibujo de la tarjeta ---------- */
+  /* ---------- drawing the card ---------- */
 
-  /* Alto del escritorio en puntos logicos. El monitor es 3840x2160 fisicos pero con la escala
-     del escritorio al 150% el escritorio mide 1440 de alto: la tarjeta se mide ahi, si no sale
-     un 50% mas grande que cualquier ventana normal. */
-  int regionCuadrada[4] = {-1, -1, -1, -1};  /* la ultima caja de entrada mandada a la capa */
-  int regionRaya[4] = {0, 0, 0, 0};          /* (v1.23) y la franja de la raya de la vista previa */
-  /* (v1.18) el desenfoque de lo de detras: `desenfoqueQuerido` (el ajuste `desenfoque` de serve.conf) y si la ultima
-     region mandada lo llevaba */
+  /* Desktop height in logical points. The monitor is 3840x2160 physical but with the desktop's scale at 150 % the desktop
+     measures 1440 high: the card is measured there, otherwise it comes out 50 % larger than any normal window. */
+  int regionCuadrada[4] = {-1, -1, -1, -1};  /* the last input box sent to the layer */
+  int regionRaya[4] = {0, 0, 0, 0};          /* (v1.23) and the strip of the preview's line */
+  /* (v1.18) the blur of what is behind: `desenfoqueQuerido` (serve.conf's `desenfoque` setting) and whether the last region
+     sent carried it */
   bool desenfoqueQuerido = true;
   int desenfoqueMandado = -1;
 
   float altoLogico() const { return (float)altoE / (escala > 0.25 ? escala : 1.0); }
 
-  /* El lienzo de la capa llega hasta el borde de la pantalla y lo que no es tarjeta es
-     transparente, pero sin decirle nada al compositor se pica igual: se tragaba los clics y la
-     rueda que caian encima. La region de entrada deja la capa pinchable solo sobre la tarjeta; el
-     resto del lienzo deja pasar el raton a la ventana de atras. Las coordenadas son logicas del
-     lienzo (pixeles reales partido por la escala que anuncio el compositor). */
+  /* The layer's canvas reaches the screen's edge and what is not card is transparent, but without telling the compositor
+     anything it is clicked all the same: it swallowed the clicks and the wheel that fell on it. The input region leaves the
+     layer clickable only over the card; the rest of the canvas lets the mouse through to the window behind. The coordinates
+     are logical ones of the canvas (real pixels over the scale the compositor announced). */
   void poneRegionEntrada() {
     if (!surf || !comp) return;
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
@@ -743,11 +737,11 @@ struct Overlay::Impl {
       caja[2] = (int)std::ceil(aw / e);
       caja[3] = (int)std::ceil(ah / e);
     }
-    /* ODYSSEYVK_SIN_DESENFOQUE=1: sin pedirle el desenfoque al compositor (para medir lo que cuesta) */
+    /* ODYSSEYVK_SIN_DESENFOQUE=1: without asking the compositor for the blur (to measure what it costs) */
     static const bool sinDesenfoque = entornoOdyssey("ODYSSEYVK_SIN_DESENFOQUE") != nullptr;
-    /* (v1.18) solo detras del panel a pantalla completa, que es donde se ve (Hud::fondoVelado) */
+    /* (v1.18) only behind the full-screen panel, which is where it is seen (Hud::fondoVelado) */
     const bool desenfoca = desenfoqueQuerido && !sinDesenfoque && tarjetaPuesta && hud.fondoVelado() && caja[2] > 0 && caja[3] > 0;
-    /* (v1.23) y la raya de la vista previa, que va fuera de la tarjeta (en la columna): una franja para poder cogerla */
+    /* (v1.23) and the preview's line, which goes outside the card (in the column): a strip to be able to grab it */
     int raya[4] = {0, 0, 0, 0};
     if (tarjetaPuesta && hud.rayaBounds(&ax, &ay, &aw, &ah)) {
       raya[0] = (int)std::floor((ax - (float)ox) / e), raya[1] = (int)std::floor((ay - (float)oy) / e);
@@ -756,14 +750,14 @@ struct Overlay::Impl {
     if (caja[0] == regionCuadrada[0] && caja[1] == regionCuadrada[1] && caja[2] == regionCuadrada[2] &&
         caja[3] == regionCuadrada[3] && (int)desenfoca == desenfoqueMandado && raya[0] == regionRaya[0] && raya[2] == regionRaya[2] &&
         raya[3] == regionRaya[3])
-      return;  /* la misma caja que el cuadro anterior: no hay nada que mandar */
+      return;  /* the same box as the previous frame: there is nothing to send */
     regionRaya[0] = raya[0], regionRaya[1] = raya[1], regionRaya[2] = raya[2], regionRaya[3] = raya[3];
     desenfoqueMandado = (int)desenfoca;
     struct wl_region *r = wl_compositor_create_region(comp);
     if (!r) return;
     if (caja[2] > 0 && caja[3] > 0) wl_region_add(r, caja[0], caja[1], caja[2], caja[3]);
-    wl_surface_set_input_region(surf, r);  /* caja vacia = aqui no se pica nada: pasa todo */
-    if (raya[2] > 0 && raya[3] > 0) {   /* (la region del desenfoque, abajo, es solo la tarjeta: se manda otra para la entrada) */
+    wl_surface_set_input_region(surf, r);  /* empty box = nothing is clicked here: everything goes through */
+    if (raya[2] > 0 && raya[3] > 0) {   /* (the blur's region, below, is only the card: another one is sent for the input) */
       struct wl_region *r2 = wl_compositor_create_region(comp);
       if (r2) {
         if (caja[2] > 0 && caja[3] > 0) wl_region_add(r2, caja[0], caja[1], caja[2], caja[3]);
@@ -773,17 +767,16 @@ struct Overlay::Impl {
       }
     }
 #ifdef HAVE_EXT_FONDO
-    /* (v1.18) y la misma caja, desenfocada por detras, por el protocolo comun (ext-background-effect-v1: el del KWin de
-       Plasma 6.8, que ya no trae el suyo). Va con el siguiente commit. Sin velo, se quita */
+    /* (v1.18) and the same box, blurred behind, through the common protocol (ext-background-effect-v1: that of Plasma 6.8's
+       KWin, which no longer brings its own). It goes with the next commit. Without a veil, it is removed */
     if (fondoMgr && (desenfoca || fondo)) {
       if (!fondo) fondo = ext_background_effect_manager_v1_get_background_effect(fondoMgr, surf);
       if (fondo) ext_background_effect_surface_v1_set_blur_region(fondo, desenfoca ? r : nullptr);
     }
 #endif
 #ifdef HAVE_KWIN_BLUR
-    /* y la misma caja, desenfocada por detras (v0.91): la pastilla y el panel son translucidos y el
-       video se ve a traves; con el desenfoque de KWin se leen mejor y parecen de cristal. Se manda
-       con el siguiente commit de la superficie. */
+    /* and the same box, blurred behind (v0.91): the pill and the panel are translucent and the video is seen through; with
+       KWin's blur they read better and look like glass. It is sent with the surface's next commit. */
     if (blurMgr && (desenfoca || blur)) {
       if (!blur) blur = org_kde_kwin_blur_manager_create(blurMgr, surf);
       if (blur) {
@@ -791,7 +784,7 @@ struct Overlay::Impl {
           org_kde_kwin_blur_set_region(blur, r);
           org_kde_kwin_blur_commit(blur);
         } else {
-          /* (v1.18) fuera del velo, sin desenfoque: en este protocolo una region nula es «toda la superficie» */
+          /* (v1.18) outside the veil, without blur: in this protocol a null region is «the whole surface» */
           org_kde_kwin_blur_manager_unset(blurMgr, surf);
           org_kde_kwin_blur_release(blur);
           blur = nullptr;
@@ -812,11 +805,11 @@ struct Overlay::Impl {
     if (supAncho <= 0) supAncho = bufAncho;
     if (supAlto <= 0) supAlto = bufAlto;
     liberaBloques(false);
-    /* la disposición es determinista: misma ventana, misma tarjeta, mismos píxeles */
+    /* the layout is deterministic: same window, same card, same pixels */
     hud.begin(anchoE, altoE, altoLogico());
     if (tarjetaPuesta && (std::fabs(hud.scale() - escalaGeom) > 0.01 || std::fabs(escala - escalaMonGeom) > 0.001)) {
-      /* el compositor anuncio su escala despues de montar la ventana: la tarjeta se dibuja
-         de otro tamano y hay que volver a recortar, si no la letra se sale de las cajas */
+      /* the compositor announced its scale after setting the window up: the card is drawn at another size and has to be
+         cropped again, otherwise the letters leave the boxes */
       std::printf("[capa] la escala del compositor paso de %.2f a %.2f: la tarjeta se reajusta\n",
                   escalaGeom, hud.scale());
       ajustaGeometria();
@@ -825,11 +818,11 @@ struct Overlay::Impl {
       std::printf("[depurar capa] al dibujar: hud %.2f | recorte ox=%.0f buf=%dx%d\n",
                   hud.scale(), ox, bufAncho, bufAlto);
     static const bool medirPintado = entornoOdyssey("ODYSSEYVK_DEBUG_UI") != nullptr;
-    /* (v1.18) Solo se repinta lo que cambio desde el cuadro anterior (Hud::zonaCambiada): el realce de una fila o una
-       caratula que se inclina son un trozo de la pantalla, y pintar los 8 millones de puntos del panel en 4K para eso
-       (MEDIDO: ~19 ms el pintado y otro tanto la conversion y el envio) no deja animar nada con soltura.
-       ODYSSEYVK_PINTA_TODO=1 vuelve a lo de antes; ODYSSEYVK_PINTA_COMPRUEBA=1 pinta ademas el cuadro entero y dice si
-       el lienzo, hecho a trozos, es igual */
+    /* (v1.18) Only what changed since the previous frame is repainted (Hud::zonaCambiada): a row's highlight or a cover
+       that tilts are a piece of the screen, and painting the panel's 8 million points on 4K for that (MEASURED: ~19 ms the
+       painting and as much the conversion and the sending) does not let anything be animated smoothly.
+       ODYSSEYVK_PINTA_TODO=1 goes back to the earlier way; ODYSSEYVK_PINTA_COMPRUEBA=1 also paints the whole frame and says
+       whether the canvas, made of pieces, is equal */
     static const bool pintaTodo = entornoOdyssey("ODYSSEYVK_PINTA_TODO") != nullptr;
     static const bool comprueba = entornoOdyssey("ODYSSEYVK_PINTA_COMPRUEBA") != nullptr;
     float zx = 0.0f, zy = 0.0f, zw = 0.0f, zh = 0.0f;
@@ -839,7 +832,7 @@ struct Overlay::Impl {
       for (Bloque *b : bloques) b->pintado = false;
     pintOx = ox, pintOy = oy, pintAncho = bufAncho, pintAlto = bufAlto;
 
-    /* ARGB8888 sin premultiplicar (así lo pide wl_shm) */
+    /* ARGB8888 not premultiplied (wl_shm asks for it like that) */
     Bloque *bl = nullptr;
     std::string err;
     for (Bloque *candidato : bloques)
@@ -848,8 +841,9 @@ struct Overlay::Impl {
         break;
       }
     if (!bl) {
-      /* (v1.18) un lienzo es del compositor hasta que lo suelta; si con tres de este tamano no ha soltado ninguno, se
-         vuelve a usar uno que no sea el que se ve (antes se reusaban siempre: asi no se crean sin fin) */
+      /* (v1.18) a canvas is the compositor's until it releases it; if with three of this size it has released none, one
+         that is not the one being seen is used again (before, they were always reused: that way they are not created
+         without end) */
       int deEste = 0;
       for (Bloque *b : bloques) deEste += b->ancho == bufAncho && b->alto == altoLienzo() ? 1 : 0;
       if (deEste >= 3)
@@ -857,18 +851,18 @@ struct Overlay::Impl {
           if (!bl && b != ultimoBloque && b->ancho == bufAncho && b->alto == altoLienzo()) bl = b, bl->pintado = false;
     }
     if (!bl) {
-      /* si cambió el tamaño de la tarjeta, los lienzos viejos ya no sirven */
-      liberaBloques(false);   /* sueltos pero del tamaño viejo: fuera */
+      /* if the card's size changed, the old canvases are no longer any use */
+      liberaBloques(false);   /* loose but of the old size: out */
       bl = nuevoBloque(shm, bufAncho, altoLienzo(), &err);
       if (!bl) {
         aviso = err;
-        hud.olvidaPintado();   /* este cuadro no se pinto: el que venga, entero */
+        hud.olvidaPintado();   /* this frame was not painted: the one that comes, whole */
         return;
       }
       bloques.push_back(bl);
     }
-    /* la zona de este cuadro en puntos del lienzo (con uno de holgura) y lo que le toca a este lienzo: eso mas lo que
-       se perdio mientras esperaba, o todo si aun no lleva un cuadro entero */
+    /* this frame's area in canvas points (with one of slack) and what this canvas is due: that plus what was lost while it
+       waited, or everything if it does not carry a whole frame yet */
     int zona[4] = {0, 0, 0, 0};
     if (cambio) {
       zona[0] = std::max(0, (int)std::floor(zx - (float)ox) - 1), zona[1] = std::max(0, (int)std::floor(zy - (float)oy) - 1);
@@ -892,7 +886,7 @@ struct Overlay::Impl {
       if (b != bl && b->pintado) une(b->falta, zona);
     const int tw = toca[2] - toca[0], th = toca[3] - toca[1];
     const bool puedeEnviar = surf && !(layer && !hayConfigure);
-    /* tras enviar un cuadro con algo en camino, que el compositor avise cuando lo pinte: ahi va el siguiente */
+    /* after sending a frame with something on its way, let the compositor say when it paints it: the next one goes then */
     auto pideCuadro = [&] {
       if (!hud.animando() || cuadroPedido) return;
       if (wl_callback *cb = wl_surface_frame(surf)) {
@@ -902,7 +896,7 @@ struct Overlay::Impl {
       }
     };
     if (tw <= 0 || th <= 0) {
-      /* nada que pintar: el lienzo que se ve ya es este cuadro. Lo demas (la region de entrada) va igual */
+      /* nothing to paint: the canvas being seen already is this frame. The rest (the input region) goes all the same */
       if (puedeEnviar) {
         poneRegionEntrada();
         pideCuadro();
@@ -912,20 +906,19 @@ struct Overlay::Impl {
     }
     const size_t npx = (size_t)tw * (size_t)th;
     const auto tP0 = std::chrono::steady_clock::now();
-    hud.pintarCpu((float)ox + (float)toca[0], (float)oy + (float)toca[1], tw, th, acum);   /* el mismo pintado que `ctl hud --png` */
+    hud.pintarCpu((float)ox + (float)toca[0], (float)oy + (float)toca[1], tw, th, acum);   /* the same painting as `ctl hud --png` */
     const auto tP1 = std::chrono::steady_clock::now();
     bl->pintado = true;
     bl->falta[0] = bl->falta[1] = bl->falta[2] = bl->falta[3] = 0;
-    /* cada fila del trozo, a su sitio del lienzo */
+    /* each row of the piece, to its place in the canvas */
     uint32_t *const lienzo = reinterpret_cast<uint32_t *>(bl->mapa);
     const size_t saltoFila = (size_t)bufAncho, anchoTrozo = (size_t)tw;
     uint32_t *const pinta0 = lienzo + (size_t)toca[1] * saltoFila + (size_t)toca[0];
     const float *fuente = acum.data();
-    /* (v1.16) mas deprisa y en varios hilos: MEDIDO en 4K a pantalla completa, esta vuelta costaba 50-55 ms por cuadro
-       (cuatro std::lround y cuatro productos por punto, y con el velo todos los puntos pasan por aqui), y era lo que
-       hacia lenta la animacion del panel sobre un video. El redondeo (x + 0,5 truncado) da lo mismo que lround para
-       valores positivos */
-    /* (v1.18) por filas del trozo: cada una va a su sitio del lienzo */
+    /* (v1.16) faster and in several threads: MEASURED on 4K full screen, this pass cost 50-55 ms per frame (four
+       std::lround and four products per point, and with the veil all the points go through here), and it was what made the
+       panel's animation over a video slow. The rounding (x + 0.5 truncated) gives the same as lround for positive values */
+    /* (v1.18) by rows of the piece: each one goes to its place in the canvas */
     auto convierte = [pinta0, fuente, saltoFila, anchoTrozo](size_t filaDesde, size_t filaHasta) {
       for (size_t fila = filaDesde; fila < filaHasta; fila++) {
         uint32_t *pinta = pinta0 + fila * saltoFila;
@@ -958,14 +951,14 @@ struct Overlay::Impl {
       for (std::thread &t : trabajo) t.join();
     }
 
-    /* (v1.18) las filas de mas (la aparicion por el compositor): velo, como la ultima fila pintada. Solo al pintar el
-       lienzo entero; despues nadie las toca */
+    /* (v1.18) the extra rows (the appearance by the compositor): veil, like the last painted row. Only when painting the
+       whole canvas; nobody touches them afterwards */
     if (filasDeMas > 0 && tw == bufAncho && th == bufAlto) {
       const uint32_t *ultima = lienzo + (size_t)(bufAlto - 1) * saltoFila;
       for (int f = 0; f < filasDeMas; f++) std::memcpy(lienzo + (size_t)(bufAlto + f) * saltoFila, ultima, saltoFila * sizeof(uint32_t));
     }
     if (comprueba) {
-      /* el cuadro entero, pintado aparte: el lienzo hecho a trozos tiene que ser el mismo (un nivel de holgura) */
+      /* the whole frame, painted apart: the canvas made of pieces has to be the same (one level of slack) */
       std::vector<float> todo;
       hud.pintarCpu((float)ox, (float)oy, bufAncho, bufAlto, todo);
       size_t distintos = 0;
@@ -984,7 +977,8 @@ struct Overlay::Impl {
         }
         int dif = 0;
         for (int k = 0; k < 4; k++) dif = std::max(dif, std::abs((int)((v >> (8 * k)) & 0xFFu) - (int)((lienzo[p] >> (8 * k)) & 0xFFu)));
-        /* con muy poca opacidad el color (que va sin multiplicar) baila mas: se mira lo que se ve, color por opacidad */
+        /* with very little opacity the colour (which goes unmultiplied) varies more: what is seen is looked at, colour
+           times opacity */
         if (dif > 1 && ((v >> 24) > 8u || (lienzo[p] >> 24) > 8u)) distintos++, peor = std::max(peor, dif);
       }
       std::printf("[capa] comprueba: zona %dx%d en %d,%d de %dx%d · %s\n", tw, th, toca[0], toca[1], bufAncho, bufAlto,
@@ -992,26 +986,25 @@ struct Overlay::Impl {
       std::fflush(stdout);
     }
     if (puedeEnviar) {
-      /* enganchar un lienzo antes de la primera confirmacion de tamano es un error de
-         protocolo: el compositor cierra la conexion de la capa y desde ahi la tarjeta ya no
-         vuelve a aparecer nunca. Pasaba al rehacer la capa, que es lo que dejaba el aviso
-         "tarjeta puesta" en el registro pero nada en la pantalla. */
-      poneRegionEntrada();  /* va en el mismo envio que el lienzo */
-      ponFuente();          /* (v1.18) y el trozo del lienzo que se ensena, si lleva filas de mas */
+      /* attaching a canvas before the first size confirmation is a protocol error: the compositor closes the layer's
+         connection and from then on the card never appears again. It happened when remaking the layer, which is what left
+         the notice "tarjeta puesta" in the log but nothing on the screen. */
+      poneRegionEntrada();  /* it goes in the same sending as the canvas */
+      ponFuente();          /* (v1.18) and the piece of the canvas shown, if it carries extra rows */
       wl_surface_attach(surf, bl->buf, 0, 0);
-      /* (v1.18) el trozo que cambio, en puntos del lienzo (con dos de holgura: la superficie puede ir escalada); un
-         compositor viejo no sabe de trozos del lienzo: la superficie entera */
+      /* (v1.18) the piece that changed, in canvas points (with two of slack: the surface may be scaled); an old compositor
+         knows nothing of pieces of the canvas: the whole surface */
       if (compVersion >= 4 && (tw < bufAncho || th < bufAlto))
         wl_surface_damage_buffer(surf, std::max(0, toca[0] - 2), std::max(0, toca[1] - 2), tw + 4, th + 4);
       else
         wl_surface_damage(surf, 0, 0, supAncho, supAlto);
       pideCuadro();
       wl_surface_commit(surf);
-      bl->libre = false;   /* es del compositor hasta que lo suelte */
+      bl->libre = false;   /* it is the compositor's until it releases it */
       ultimoBloque = bl;
       lienzoPuesto = true;
     } else {
-      /* no se pudo enviar: el compositor no tiene este cuadro, asi que el que venga va entero */
+      /* it could not be sent: the compositor does not have this frame, so the one that comes goes whole */
       lienzoPuesto = false;
     }
     if (medirPintado) {
@@ -1025,17 +1018,16 @@ struct Overlay::Impl {
     }
   }
 
-  /* ---------- colocación de la tarjeta ---------- */
+  /* ---------- placing the card ---------- */
 
-  /* Recorte del lienzo y tamano de la ventana de la tarjeta, sacados de la disposicion que
-     calculo el hud. Se vuelve a llamar al dibujar: el compositor anuncia su escala despues de
-     montar la ventana (aqui paso de 1,50 a 1,80) y con la escala nueva la tarjeta se dibuja
-     mas grande; si el recorte se queda con la escala vieja, la letra sale cortada por la
-     izquierda y se sale de sus cajas. */
+  /* Crop of the canvas and size of the card's window, taken from the layout the hud computed. It is called again when
+     drawing: the compositor announces its scale after setting the window up (here it went from 1.50 to 1.80) and with the
+     new scale the card is drawn larger; if the crop stays with the old scale, the letters come out cut on the left and
+     leave their boxes. */
   bool ajustaGeometria() {
     float ax = 0, ay = 0, aw = 0, ah = 0;
     if (!hud.flotanteBounds(&ax, &ay, &aw, &ah)) return false;
-    const float holgura = 4.0f * (float)std::max(1.0, escala);   /* para el borde suave */
+    const float holgura = 4.0f * (float)std::max(1.0, escala);   /* for the smooth edge */
     ax -= holgura;
     ay -= holgura;
     aw += 2.0f * holgura;
@@ -1050,18 +1042,17 @@ struct Overlay::Impl {
     }
     aw = std::min(aw, (float)anchoE - ax);
     ah = std::min(ah, (float)altoE - ay);
-    /* El lienzo llega hasta el borde de la pantalla y la separacion con el borde se deja
-       DENTRO del lienzo, en zona transparente. Con `set_margin` el compositor multiplica el
-       margen por su escala, que no siempre coincide con la nuestra, y el sobrante se lo comia
-       a la tarjeta: salia encogida y con la letra fuera de las cajas. */
-    /* El panel de ajustes va en el centro y su lienzo es justo su caja; la tarjeta va en la esquina
-       y su lienzo llega hasta el borde de la pantalla (lo de aqui abajo). */
+    /* The canvas reaches the screen's edge and the gap to the edge is left INSIDE the canvas, in a transparent area. With
+       `set_margin` the compositor multiplies the margin by its scale, which does not always match ours, and the excess was
+       eaten from the card: it came out shrunk and with the letters outside the boxes. */
+    /* The settings panel goes in the centre and its canvas is exactly its box; the card goes in the corner and its canvas
+       reaches the screen's edge (what follows). */
     const bool esPanel = hud.state().panel;
     const int nAncho = (int)std::lround(esPanel ? aw : (float)anchoE - ax);
     const int nAlto = (int)std::lround(esPanel ? ah : (float)altoE - ay);
     if (nAncho < 16 || nAlto < 16) return false;
-    /* (v1.18) con la aparicion por el compositor, el lienzo del panel a pantalla completa lleva debajo las filas que
-       sube la interfaz al aparecer (mas una de holgura); se quedan mientras dure ese panel */
+    /* (v1.18) with the appearance by the compositor, the full-screen panel's canvas carries below the rows the interface
+       rises on appearing (plus one of slack); they stay while that panel lasts */
     const int nDeMas = esPanel && aparSola && puedeAparecerSola() && hud.fondoVelado()
                            ? (int)std::ceil(hud.subidaAparicion()) + 1 : 0;
     const bool cambio = (nAncho != bufAncho || nAlto != bufAlto || nDeMas != filasDeMas);
@@ -1099,7 +1090,7 @@ struct Overlay::Impl {
       capaEn = nullptr;
     }
     ofrecidoAncho = ofrecidoAlto = 0;
-    hayConfigure = false;   /* la capa nueva tiene que esperar su propia confirmacion */
+    hayConfigure = false;   /* the new layer has to wait for its own confirmation */
     lienzoPuesto = false;
   }
 
@@ -1109,7 +1100,7 @@ struct Overlay::Impl {
       wl_surface_attach(surf, nullptr, 0, 0);
       wl_surface_commit(surf);
     }
-    lienzoPuesto = false;   /* (v1.18) la superficie se queda sin lienzo: el siguiente cuadro, entero */
+    lienzoPuesto = false;   /* (v1.18) the surface is left without a canvas: the next frame, whole */
     tarjetaPuesta = false;
   }
 
@@ -1117,12 +1108,11 @@ struct Overlay::Impl {
     for (char &c : v) c = (char)std::tolower(c);
     return v;
   }
-  /* El panel del Odyssey es el único que puede hacer 3D, así que la tarjeta tiene que
-     caer SIEMPRE ahí. Bastaba "el monitor de más píxeles" mientras solo había uno, pero
-     con dos pantallas conectadas (o cuando el compositor vuelve a anunciar la salida
-     después de cambiar el modo de la lente) eso ponía la tarjeta en el monitor
-     equivocado. Estas palabras reconocen el panel; si no cuadran, se arregla con
-     pantalla=DP-4 en ~/.config/odysseyvk/serve.conf o con ODYSSEYVK_PANTALLA=DP-4. */
+  /* The Odyssey's panel is the only one that can do 3D, so the card has to land there ALWAYS. "The monitor with most
+     pixels" was enough while there was only one, but with two screens connected (or when the compositor announces the
+     output again after changing the lens's mode) that put the card on the wrong monitor. These words recognise the panel;
+     if they do not match, it is fixed with pantalla=DP-4 in ~/.config/odysseyvk/serve.conf or with
+     ODYSSEYVK_PANTALLA=DP-4. */
   static bool esPanelOdyssey(const Monitor &m) {
     const std::string n = minusc(m.nombre), d = minusc(m.modelo);
     for (const char *aguja : {"odyssey", "syncmaster", "g90xf", "g90xc", "g90"})
@@ -1150,9 +1140,9 @@ struct Overlay::Impl {
           if (!porPista || areaDe(*m) > areaDe(*porPista)) porPista = m;
       }
     }
-    /* la pista manda; si no coincide con nada (la pantalla se acaba de anunciar y todavia
-       no trae nombre) se sigue con el panel Odyssey o con el de mas pixeles, y nunca con el
-       primero de la lista: asi era como la tarjeta se colaba en el otro monitor */
+    /* the hint rules; if it matches nothing (the screen has just been announced and does not bring a name yet) it goes on
+       with the Odyssey panel or the one with most pixels, and never with the first of the list: that is how the card
+       slipped onto the other monitor */
     elegido = porPista ? porPista : (porPanel ? porPanel : elGrande);
     reconocido = porPista || porPanel;
     if (!elegido && !monitores.empty()) {
@@ -1162,8 +1152,8 @@ struct Overlay::Impl {
     if (elegido) {
       anchoE = elegido->anchoFis > 0 ? elegido->anchoFis : elegido->ancho;
       altoE = elegido->altoFis > 0 ? elegido->altoFis : elegido->alto;
-      /* La escala real es píxeles reales entre píxeles lógicos: con el escritorio al
-         150 % el wl_output anuncia la entera de arriba (2) y todo saldría descuadrado. */
+      /* The real scale is real pixels over logical pixels: with the desktop at 150 % wl_output announces the integer above
+         (2) and everything would come out of place. */
       escala = 0.0;
       if (elegido->anchoLog > 0 && elegido->anchoFis > 0)
         escala = (double)elegido->anchoFis / (double)elegido->anchoLog;
@@ -1171,9 +1161,9 @@ struct Overlay::Impl {
     }
   }
 
-  /* un error de protocolo (tamano o lienzo mal puestos) cierra la conexion del compositor:
-     sin avisar de esto la tarjeta "se pone" segun el registro pero no vuelve a aparecer
-     jamas, que es exactamente lo que pasaba cuando la tarjeta dejaba de salir */
+  /* a protocol error (size or canvas badly set) closes the compositor's connection: without giving notice of this the card
+     "is put" according to the log but never appears again, which is exactly what happened when the card stopped coming
+     out */
   void marcaConexionCaida() {
     if (conexionCaida) return;
     conexionCaida = true;
@@ -1202,7 +1192,7 @@ struct Overlay::Impl {
     return 0;
   }
 
-  /* ---------- escuchas ---------- */
+  /* ---------- listeners ---------- */
 
   static void registryGlobal(void *data, wl_registry *reg, uint32_t name, const char *iface,
                              uint32_t version) {
@@ -1217,7 +1207,7 @@ struct Overlay::Impl {
     else if (!std::strcmp(iface, zwlr_layer_shell_v1_interface.name)) {
       s->shell = static_cast<zwlr_layer_shell_v1 *>(
           wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, std::min<uint32_t>(version, 4)));
-      s->capaVersion = std::min<uint32_t>(version, 4);   /* la v4 trae el teclado «a pedido» (panel fijado) */
+      s->capaVersion = std::min<uint32_t>(version, 4);   /* v4 brings the «on demand» keyboard (pinned panel) */
     }
     else if (!std::strcmp(iface, wl_seat_interface.name)) {
       s->seat = static_cast<wl_seat *>(wl_registry_bind(reg, name, &wl_seat_interface, std::min<uint32_t>(version, 6)));
@@ -1236,8 +1226,8 @@ struct Overlay::Impl {
       m->obj = static_cast<wl_output *>(
           wl_registry_bind(reg, name, &wl_output_interface, std::min<uint32_t>(version, 4)));
       if (m->obj) wl_output_add_listener(m->obj, &s->outputListener, m);
-      /* una pantalla anunciada tardé (otra conectada, un cambio de modo de la lente):
-         su tamaño lógico se pide ahora mismo, si no la tarjeta saldría a la escala mala */
+      /* a screen announced late (another one connected, a lens mode change): its logical size is requested right now,
+         otherwise the card would come out at the wrong scale */
       if (m->obj && s->xdgMgr && !m->xdg) {
         m->xdg = zxdg_output_manager_v1_get_xdg_output(s->xdgMgr, m->obj);
         if (m->xdg) zxdg_output_v1_add_listener(m->xdg, &s->xdgListener, m);
@@ -1273,15 +1263,14 @@ struct Overlay::Impl {
     Impl *s = static_cast<Impl *>(data);
     for (Monitor *m : s->monitores) {
       if (m->global != name) continue;
-      /* el compositor ya destruyó el objeto del lado del servidor: el cliente tiene que
-         soltar el suyo y dejar de contar esa pantalla */
+      /* the compositor has already destroyed the object on the server's side: the client has to release its own and stop
+         counting that screen */
       m->vivo = false;
       const bool capaAqui = s->capaEn && m->obj && s->capaEn == m->obj;
       if (m->obj) { wl_output_destroy(m->obj); m->obj = nullptr; }
       if (s->elegido == m) s->elegido = nullptr;
       if (capaAqui) {
-        /* la capa estaba puesta en esa pantalla: se quita y en el siguiente aviso se
-           pondrá en la que siga en pie */
+        /* the layer was on that screen: it is removed and on the next notice it will be put on the one still standing */
         s->quitaEscuchaLayer();
         if (s->layer) { zwlr_layer_surface_v1_destroy(s->layer); s->layer = nullptr; }
         s->lienzoPuesto = false;
@@ -1344,7 +1333,7 @@ struct Overlay::Impl {
     if (desc && m->modelo.empty()) m->modelo = desc;
   }
   static void xdgTermina(void *data, zxdg_output_v1 *) {
-    /* ya llegaron todos los datos de este monitor */
+    /* all of this monitor's data have arrived */
     Monitor *m = static_cast<Monitor *>(data);
     (void)m;
   }
@@ -1356,11 +1345,10 @@ struct Overlay::Impl {
     Impl *s = static_cast<Impl *>(data);
     s->ofrecidoAncho = (int)w;
     s->ofrecidoAlto = (int)h;
-    /* Lo que ofrece el compositor es el area util de la pantalla donde puso la capa, no el
-       tamano de la tarjeta, y ademas lo da en SU escala (aqui ofrecio 668x224 para una
-       ventana nuestra de 800x267: los mismos pixeles contados con escala 1,80 en vez de
-       1,50). Recortarse a esa cifra encogia la tarjeta y la letra salia fuera de sus cajas,
-       asi que solo se guarda como huella de la pantalla y no se toca el tamano pedido. */
+    /* What the compositor offers is the useful area of the screen where it put the layer, not the card's size, and besides
+       it gives it in ITS scale (here it offered 668x224 for a window of ours of 800x267: the same pixels counted with scale
+       1.80 instead of 1.50). Trimming to that figure shrank the card and the letters came out of their boxes, so it is only
+       kept as the screen's fingerprint and the requested size is not touched. */
     (void)w;
     (void)h;
     s->hayConfigure = true;
@@ -1372,7 +1360,7 @@ struct Overlay::Impl {
   }
   static void layerClosed(void *data, zwlr_layer_surface_v1 *) {
     Impl *s = static_cast<Impl *>(data);
-    s->layer = nullptr;   /* el compositor ya lo destruyó */
+    s->layer = nullptr;   /* the compositor has already destroyed it */
     s->tarjetaPuesta = false;
     s->cerrada = true;
   }
@@ -1382,8 +1370,8 @@ struct Overlay::Impl {
 #ifdef HAVE_FRACTIONAL_SCALE
   static void escalaSuperficie(void *data, wp_fractional_scale_v1 *, uint32_t nueva) {
     Impl *s = static_cast<Impl *>(data);
-    /* el protocolo la manda en 120 avos (150 % = 180), no en centesimos: con /100 salia 1,80 en un monitor al 150 % y el
-       raton del panel caia desfasado, mas cuanto mas abajo a la derecha (Rodolfo: «mouse desfasado en el escritorio») */
+    /* the protocol sends it in 120ths (150 % = 180), not in hundredths: with /100 it came out 1.80 on a monitor at 150 %
+       and the panel's mouse fell off, more the further down to the right (Rodolfo: «mouse desfasado en el escritorio») */
     s->escala = (double)nueva / 120.0;
   }
   static const struct wp_fractional_scale_v1_listener escalaListener;
@@ -1394,7 +1382,7 @@ struct Overlay::Impl {
     s->serialPuntero = serial;
     s->cursorEsquina = false;
     s->ponCursor(serial);
-    if (sobre && sobre == s->veloSurf) {   /* el velo: fuera del panel, nada se resalta */
+    if (sobre && sobre == s->veloSurf) {   /* the veil: outside the panel, nothing is highlighted */
       s->ratonEnVelo = true;
       if (s->veloCrudo) {
         s->veloX = wl_fixed_to_double(sx), s->veloY = wl_fixed_to_double(sy);
@@ -1420,7 +1408,7 @@ struct Overlay::Impl {
     s->hud.setMouse(-1.0f, -1.0f);
     if (s->tarjetaPuesta && s->hud.state().panel && s->hud.state().arrastrando < 0 && s->hud.state().moviendoFila < 0) {
       s->firmaVista = -1;
-      s->pintar();   /* se apaga el realce de lo que habia bajo el raton */
+      s->pintar();   /* the highlight of what was under the mouse is turned off */
       return;
     }
     if (s->tarjetaPuesta && s->golpeVisto != Hud::HitNone) {
@@ -1429,14 +1417,14 @@ struct Overlay::Impl {
     }
   }
   void panelMovimiento() {
-    /* cambiar el tamano: la capa no se mueve (sus margenes se quedan), asi que el raton se mide siempre
-       contra la misma esquina de arriba a la izquierda; el panel crece hacia la derecha y hacia abajo */
+    /* resizing: the layer does not move (its margins stay), so the mouse is always measured against the same top left
+       corner; the panel grows to the right and downwards */
     if (redimensionando && layer) {
       struct timespec ts;
       clock_gettime(CLOCK_MONOTONIC, &ts);
       const double ahora = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
       if (esperaMov && ahora - tMov < 0.08) return;
-      const double k = escala / std::max(0.25, (double)hud.scale());   /* puntos logicos -> puntos del lienzo */
+      const double k = escala / std::max(0.25, (double)hud.scale());   /* logical points -> canvas points */
       const float w = agarreAncho + (float)((supX - agarreX) * k), h = agarreAlto + (float)((supY - agarreY) * k);
       if (std::fabs(w - hud.state().panelAncho) < 2.0f && std::fabs(h - hud.state().panelAlto) < 2.0f) return;
       hud.state().panelAncho = w, hud.state().panelAlto = h;
@@ -1448,12 +1436,11 @@ struct Overlay::Impl {
       return;
     }
     if (moviendo && layer) {
-      /* la capa se mueve con el raton, asi que la posicion del raton DENTRO de ella no cambia: lo
-         que se haya movido respecto al agarre es justo lo que hay que correr.
-         Pero el compositor tarda un cuadro en mover la capa, y los movimientos del raton que llegan
-         mientras tanto vienen medidos contra el sitio VIEJO: sumarlos otra vez corria el panel dos
-         veces y daba un tiron (lo vio Rodolfo con la 0.86). Despues de cada corrimiento se espera a
-         que el compositor pinte ese cuadro (o 80 ms, por si no avisa) antes de mirar otro. */
+      /* the layer moves with the mouse, so the mouse's position INSIDE it does not change: what it has moved from the grab
+         is exactly what has to be shifted. But the compositor takes a frame to move the layer, and the mouse movements that
+         arrive meanwhile come measured against the OLD place: adding them again shifted the panel twice and gave a jerk
+         (Rodolfo saw it with 0.86). After each shift the compositor is waited for to paint that frame (or 80 ms, in case it
+         does not say) before looking at another. */
       struct timespec ts;
       clock_gettime(CLOCK_MONOTONIC, &ts);
       const double ahora = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
@@ -1468,12 +1455,12 @@ struct Overlay::Impl {
       wl_surface_commit(surf);
       return;
     }
-    /* (v1.18) arrastrando un efecto por su agarre: solo se repinta (la raya de donde caeria sigue al raton) */
+    /* (v1.18) dragging an effect by its handle: it is only repainted (the line of where it would fall follows the mouse) */
     if (hud.state().moviendoFila >= 0) {
       sucio = true;
       return;
     }
-    /* (v1.23) arrastrando la raya de la vista previa: va con el raton */
+    /* (v1.23) dragging the preview's line: it goes with the mouse */
     if (hud.state().arrastrandoRaya) {
       hud.arrastraRaya((float)ratonX);
       sucio = true;
@@ -1491,11 +1478,11 @@ struct Overlay::Impl {
     float fr = 0.0f;
     const Hud::Hit h = hud.hitDetalle((float)ratonX, (float)ratonY, &item, &sub, &fr);
     const long firma = (long)h * 1000000L + (long)(item + 1) * 1000L + sub;
-    if (firma != firmaVista) {   /* solo se repinta si cambia lo que hay bajo el raton */
+    if (firma != firmaVista) {   /* it is only repainted if what is under the mouse changes */
       firmaVista = firma;
       sucio = true;
     }
-    /* (v1.18) o si lo que hay debajo sigue al raton: una caratula, que se inclina hacia el */
+    /* (v1.18) or if what is underneath follows the mouse: a cover, which tilts towards it */
     if (hud.ratonVivo((float)ratonX, (float)ratonY)) sucio = true;
   }
   void panelBoton(bool apretado) {
@@ -1503,12 +1490,12 @@ struct Overlay::Impl {
     if (!apretado) {
       if (moviendo || redimensionando) guardaVentana();
       moviendo = redimensionando = false;
-      if (hud.state().arrastrandoRaya) {   /* (v1.23) se suelta la raya: el panel la apunta */
+      if (hud.state().arrastrandoRaya) {   /* (v1.23) the line is released: the panel notes it */
         hud.state().arrastrandoRaya = false;
         golpes.push_back({(int)Hud::HitPanelRaya, -1, 0, 0.0f, true});
         sucio = true;
       }
-      /* (v1.18) se suelta un efecto que se arrastraba: su fila y el puesto donde cae (el sub 200 + el puesto) */
+      /* (v1.18) an effect being dragged is released: its row and the place it falls in (sub 200 + the place) */
       if (int &mf = hud.state().moviendoFila; mf >= 0) {
         const int k = hud.destinoFila();
         if (k >= 0 && (size_t)mf < hud.state().items.size()) golpes.push_back({(int)Hud::HitPanelItem, mf, 200 + k, 0.0f, true});
@@ -1516,7 +1503,7 @@ struct Overlay::Impl {
         sucio = true;
       }
       if (arrastrando >= 0 && (size_t)arrastrando < hud.state().items.size()) {
-        /* (v1.16, PR #1) se guarda donde se ve la bola (la lista pudo rehacerse mientras tanto) */
+        /* (v1.16, PR #1) it is saved where the knob is seen (the list may have been remade meanwhile) */
         golpes.push_back({(int)Hud::HitPanelItem, arrastrando, 0, hud.state().items[(size_t)arrastrando].frac, true});
         sucio = true;
       }
@@ -1526,21 +1513,21 @@ struct Overlay::Impl {
     int item = -1, sub = 0;
     float fr = 0.0f;
     const Hud::Hit h = hud.hitDetalle((float)ratonX, (float)ratonY, &item, &sub, &fr);
-    if (h == Hud::HitPanelRaya) {   /* (v1.23) se coge la raya de la vista previa */
+    if (h == Hud::HitPanelRaya) {   /* (v1.23) the preview's line is grabbed */
       hud.state().arrastrandoRaya = true;
       hud.arrastraRaya((float)ratonX);
       sucio = true;
       return;
     }
     if (h == Hud::HitPanelItem && sub == 0 && item >= 0 && (size_t)item < hud.state().items.size() &&
-        hud.state().items[(size_t)item].tipo == Hud::ItemPanel::Deslizador) {   /* (v1.16) sub 1: su flechita */
+        hud.state().items[(size_t)item].tipo == Hud::ItemPanel::Deslizador) {   /* (v1.16) sub 1: its arrow */
       arrastrando = item;
       hud.state().items[(size_t)item].frac = fr;
       golpes.push_back({(int)h, item, 0, fr, false});
       sucio = true;
       return;
     }
-    /* (v1.18) el agarre de un efecto: empieza a arrastrarse (se suelta arriba) */
+    /* (v1.18) an effect's handle: it starts being dragged (released above) */
     if (h == Hud::HitPanelItem && sub == 2 && item >= 0 && (size_t)item < hud.state().items.size() &&
         hud.state().items[(size_t)item].arrastrable) {
       hud.state().moviendoFila = item;
@@ -1552,27 +1539,26 @@ struct Overlay::Impl {
       agarreX = supX, agarreY = supY;
       return;
     }
-    if (h == Hud::HitPanelRedimensionar) {   /* la esquina: cambiar el tamano (rama experimental) */
+    if (h == Hud::HitPanelRedimensionar) {   /* the corner: resizing (experimental branch) */
       redimensionando = true;
       agarreX = supX, agarreY = supY;
       agarreAncho = hud.panelAnchoVisto(), agarreAlto = hud.panelAltoVisto();
       return;
     }
-    /* los botones de la cabecera tambien (el globo, su lista y la flecha de actualizar no llegaban nunca
-       al bucle del panel; el pin es de la rama experimental), y cualquier otro clic con la lista de
-       idiomas abierta, que la cierra */
+    /* the header's buttons too (the globe, its list and the update arrow never reached the panel's loop; the pin is from
+       the experimental branch), and any other click with the language list open, which closes it */
     if (h == Hud::HitPanelCerrar || h == Hud::HitPanelPestana || h == Hud::HitPanelItem || h == Hud::HitPanelIdioma ||
         h == Hud::HitPanelIdiomaOpcion || h == Hud::HitPanelActualizar || h == Hud::HitPanelFijar || h == Hud::HitPanelPinPestana || h == Hud::HitPanelError || h == Hud::HitPanelPantalla || h == Hud::HitPanelPuerto3D ||
-        h == Hud::HitPanelModoRed || h == Hud::HitPanelTesela ||   /* (v1.16) las teselas chicas del panel nuevo */
-        h == Hud::HitPanelCopiar ||   /* (v1.16) el Copiar del pie de Juegos: desde la 1.14 no llegaba */
-        h == Hud::HitPanelVolver ||   /* (v1.16) la flecha de volver a la pastilla */
+        h == Hud::HitPanelModoRed || h == Hud::HitPanelTesela ||   /* (v1.16) the new panel's small tiles */
+        h == Hud::HitPanelCopiar ||   /* (v1.16) the Copiar of Juegos' footer: since 1.14 it did not arrive */
+        h == Hud::HitPanelVolver ||   /* (v1.16) the arrow back to the pill */
         (hud.state().menuIdioma && (h == Hud::HitPanel || h == Hud::HitPanelTitulo)) ||
-        ((hud.state().desplegado >= 0 || hud.state().teselaMenu >= 0) && h == Hud::HitPanel))   /* (v1.16) un clic al lado cierra el desplegable de redes */
+        ((hud.state().desplegado >= 0 || hud.state().teselaMenu >= 0) && h == Hud::HitPanel))   /* (v1.16) a click beside it closes the networks' drop-down */
       golpes.push_back({(int)h, item, sub, fr, true});
   }
   static void ptrMotion(void *data, wl_pointer *, uint32_t, wl_fixed_t sx, wl_fixed_t sy) {
     Impl *s = static_cast<Impl *>(data);
-    if (s->ratonEnVelo && s->veloCrudo) {   /* (v1.18) el velo solo: el movimiento, crudo (el ultimo pisa al anterior) */
+    if (s->ratonEnVelo && s->veloCrudo) {   /* (v1.18) the veil alone: the movement, raw (the last one overwrites the previous) */
       s->veloX = wl_fixed_to_double(sx), s->veloY = wl_fixed_to_double(sy);
       if (!s->ratones.empty() && s->ratones.back().que == 0) s->ratones.back() = {0, 0, s->veloX, s->veloY};
       else s->ratones.push_back({0, 0, s->veloX, s->veloY});
@@ -1592,7 +1578,7 @@ struct Overlay::Impl {
       s->panelMovimiento();
       return;
     }
-    /* sólo se redibuja si cambia el botón que hay bajo el ratón */
+    /* it is only redrawn if the button under the mouse changes */
     const Hud::Hit h = s->hud.hit((float)s->ratonX, (float)s->ratonY);
     if (h != s->golpeVisto) {
       s->golpeVisto = h;
@@ -1601,12 +1587,12 @@ struct Overlay::Impl {
   }
   static void ptrButton(void *data, wl_pointer *, uint32_t, uint32_t, uint32_t boton, uint32_t estado) {
     Impl *s = static_cast<Impl *>(data);
-    if (s->ratonEnVelo && s->veloCrudo) {   /* (v1.18) el velo solo: el boton, crudo */
+    if (s->ratonEnVelo && s->veloCrudo) {   /* (v1.18) the veil alone: the button, raw */
       s->ratones.push_back({estado == WL_POINTER_BUTTON_STATE_PRESSED ? 1 : -1, boton == BTN_LEFT ? 0 : boton == BTN_RIGHT ? 1 : 2,
                             s->veloX, s->veloY});
       return;
     }
-    if (s->ratonEnVelo) {   /* un clic fuera del panel: quien lo ensena lo cierra */
+    if (s->ratonEnVelo) {   /* a click outside the panel: whoever shows it closes it */
       if (estado == WL_POINTER_BUTTON_STATE_PRESSED) s->golpes.push_back({Overlay::kClicFuera, -1, 0, 0.0f, true});
       return;
     }
@@ -1622,7 +1608,7 @@ struct Overlay::Impl {
       case Hud::HitAskFlat: s->accion = "flat"; break;
       case Hud::HitAskConv: s->accion = "conv"; break;
       case Hud::HitAskClose: s->accion = "close"; break;
-      case Hud::HitAskActualizar: s->accion = "actualizar"; break;   /* la tarjeta de la actualizacion (v0.95) */
+      case Hud::HitAskActualizar: s->accion = "actualizar"; break;   /* the update's card (v0.95) */
       case Hud::HitAskLuego: s->accion = "luego"; break;
       case Hud::HitAskNoAvisar: s->accion = "noavisar"; break;
       case Hud::HitAskDont:
@@ -1633,7 +1619,7 @@ struct Overlay::Impl {
     }
   }
   static void ptrAxis(void *data, wl_pointer *, uint32_t, uint32_t eje, wl_fixed_t v) {
-    /* la rueda corre la lista del panel de ajustes (eje 0 = vertical) */
+    /* the wheel scrolls the settings panel's list (axis 0 = vertical) */
     Impl *s = static_cast<Impl *>(data);
     if (!s->tarjetaPuesta || !s->hud.state().panel || eje != 0 || s->ratonEnVelo) return;
     s->hud.correr((float)wl_fixed_to_double(v) * 2.5f);
@@ -1647,7 +1633,7 @@ struct Overlay::Impl {
 
   static const struct wl_pointer_listener pointerListener;
 
-  /* ---- teclado ---- */
+  /* ---- keyboard ---- */
   static void kbKeymap(void *data, wl_keyboard *, uint32_t formato, int32_t fd, uint32_t tam) {
 #ifdef HAVE_XKBCOMMON
     Impl *s = static_cast<Impl *>(data);
@@ -1698,7 +1684,7 @@ struct Overlay::Impl {
     }
     if (s->tecladoPedido == 0) return;
     s->repTecla = 0;
-    if (tecla == KEY_ESC) {   /* sin xkb tambien: Esc cierra o cancela */
+    if (tecla == KEY_ESC) {   /* without xkb too: Esc closes or cancels */
       s->ponTecla("Escape", "");
       return;
     }
@@ -1708,7 +1694,7 @@ struct Overlay::Impl {
     std::string combo, texto;
     if (!leeTeclaXkb(s->xkbMapa, s->xkbEstado, s->compose, kc, combo, texto)) return;
     s->ponTecla(combo, texto);
-    /* la que se deja pulsada se repite (lo que diga el compositor) */
+    /* the one held down repeats (as the compositor says) */
     if (s->repRitmo > 0 && xkb_keymap_key_repeats(s->xkbMapa, kc)) {
       s->repTecla = tecla, s->repCombo = combo, s->repTexto = texto;
       s->repSiguiente = ahoraSeg() + (double)s->repEspera / 1000.0;
@@ -1727,19 +1713,19 @@ struct Overlay::Impl {
     Impl *s = static_cast<Impl *>(data);
     s->repRitmo = std::max(0, ritmo), s->repEspera = std::max(0, espera);
   }
-  /* (v1.15) la repeticion que toca: una pulsacion mas de la tecla que sigue abajo */
+  /* (v1.15) the repetition due: one more press of the key still down */
   void repetir() {
     if (repTecla == 0 || repRitmo <= 0 || tecladoPedido == 0) return;
     const double t = ahoraSeg();
     if (t < repSiguiente) return;
     ponTecla(repCombo, repTexto);
     repSiguiente += 1.0 / (double)repRitmo;
-    if (repSiguiente < t) repSiguiente = t + 1.0 / (double)repRitmo;   /* muy atrasada: no se encadenan de golpe */
+    if (repSiguiente < t) repSiguiente = t + 1.0 / (double)repRitmo;   /* very late: they are not chained at once */
   }
   static const struct wl_keyboard_listener keyboardListener;
-  /* pedir o soltar el teclado: la capa lo toma en exclusiva (layer-shell v1: 1 = si) */
-  /* el valor que entiende el compositor: «a pedido» (2) solo existe desde la version 4 del protocolo;
-     el pedido es el mismo de la v1 con otro numero, asi que basta con haber enlazado la v4 */
+  /* ask for or release the keyboard: the layer takes it exclusively (layer-shell v1: 1 = yes) */
+  /* the value the compositor understands: «on demand» (2) only exists since the protocol's version 4; the request is v1's
+     same one with another number, so having bound v4 is enough */
   uint32_t modoTecladoCapa() const {
     if (tecladoPedido == 2) return capaVersion >= 4 ? 2u : 0u;
     return tecladoPedido == 1 ? 1u : 0u;
@@ -1784,7 +1770,7 @@ const struct ext_background_effect_manager_v1_listener Overlay::Impl::fondoListe
 const struct wp_fractional_scale_v1_listener Overlay::Impl::escalaListener = {Impl::escalaSuperficie};
 #endif
 
-/* ---------------- API pública ---------------- */
+/* ---------------- public API ---------------- */
 
 Overlay::Overlay() : d(new Impl()) {}
 
@@ -1799,8 +1785,8 @@ bool Overlay::open(std::string *err) {
   d->registry = wl_display_get_registry(d->dpy);
   wl_registry_add_listener(d->registry, &Impl::registryListener, d.get());
   wl_display_roundtrip(d->dpy);
-  /* los monitores ya están enlazados: pedimos su tamaño lógico ahora, así no depende
-     del orden en que el compositor anuncia los protocolos */
+  /* the monitors are already bound: we request their logical size now, so it does not depend on the order the compositor
+     announces the protocols in */
   if (d->xdgMgr) {
     for (Impl::Monitor *m : d->monitores)
       if (m->obj && !m->xdg) {
@@ -1809,7 +1795,7 @@ bool Overlay::open(std::string *err) {
       }
   }
   wl_display_roundtrip(d->dpy);
-  wl_display_roundtrip(d->dpy);   /* los detalles de cada monitor llegan en varias rondas */
+  wl_display_roundtrip(d->dpy);   /* each monitor's details arrive in several rounds */
   d->eligeMonitor();
 
   if (!d->shell || !d->comp || !d->shm) {
@@ -1862,9 +1848,9 @@ int Overlay::dispatchPending() {
 
 int Overlay::waitAndDispatch(int ms) {
   if (!d->dpy) return -1;
-  /* con la conexion rota, `prepare_read` no deja de fallar y `dispatch_pending` tampoco: el bucle de
-     antes se quedaba dando vueltas para siempre (el panel no se cerraba ni con SIGTERM; visto en un
-     KWin aparte al rehacer la capa con el lienzo aun puesto) */
+  /* with the connection broken, `prepare_read` does not stop failing and neither does `dispatch_pending`: the earlier loop
+     kept turning for ever (the panel did not close even with SIGTERM; seen in a separate KWin on remaking the layer with
+     the canvas still attached) */
   if (wl_display_get_error(d->dpy) != 0) {
     d->marcaConexionCaida();
     return -1;
@@ -1875,11 +1861,11 @@ int Overlay::waitAndDispatch(int ms) {
       return -1;
     }
   wl_display_flush(d->dpy);
-  /* con una tecla abajo, se despierta a tiempo para su repeticion (v1.15) */
+  /* with a key down, it wakes up in time for its repetition (v1.15) */
   if (d->repTecla != 0 && d->repRitmo > 0 && d->tecladoPedido != 0)
     ms = std::max(0, std::min(ms, (int)std::ceil((d->repSiguiente - Impl::ahoraSeg()) * 1000.0)));
-  /* (v1.18) con algo animandose se vuelve pronto: en cuanto el compositor avise de que pinto el cuadro anterior (el
-     aviso despierta la espera) o, si no avisa (la capa tapada), a los 50 ms */
+  /* (v1.18) with something animating it comes back soon: as soon as the compositor says it painted the previous frame (the
+     notice wakes the wait) or, if it does not say (the layer covered), after 50 ms */
   const bool animando = d->tarjetaPuesta && d->hud.animando();
   if (animando) ms = std::min(ms, d->cuadroPedido ? std::max(1, (int)std::ceil((d->tCuadroPedido + 0.05 - Impl::ahoraSeg()) * 1000.0)) : 0);
   struct pollfd p{wl_display_get_fd(d->dpy), POLLIN, 0};
@@ -1893,8 +1879,8 @@ int Overlay::waitAndDispatch(int ms) {
     wl_display_cancel_read(d->dpy);
   }
   if (d->tarjetaPuesta && !d->conexionCaida) {
-    /* se pinta si algo lo pidio (el raton, una tecla) o si queda algo en camino; pero con una animacion en marcha, un
-       cuadro por cada uno de la pantalla: mientras el compositor no haya pintado el anterior, este espera */
+    /* it is painted if something asked for it (the mouse, a key) or if something is on its way; but with an animation
+       running, one frame per screen frame: while the compositor has not painted the previous one, this one waits */
     const bool esperaCuadro = d->cuadroPedido && Impl::ahoraSeg() - d->tCuadroPedido < 0.05;
     if ((d->sucio || d->hud.animando()) && !(esperaCuadro && d->hud.animando())) {
       d->sucio = false;
@@ -1916,22 +1902,21 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   s.hud.setAskText(s.titulo, s.cuerpo);
   s.hud.begin(s.anchoE, s.altoE, s.altoLogico());
 
-  /* El escritorio puede haber cambiado desde que arrancó el servicio (otra pantalla
-     conectada, el modo 3D de la lente, una suspensión): se vuelve a elegir el monitor
-     y, si la capa estaba puesta en otro, se rehace para que la tarjeta no acabe en la
-     pantalla equivocada. */
+  /* The desktop may have changed since the service started (another screen connected, the lens's 3D mode, a suspend): the
+     monitor is chosen again and, if the layer was on another one, it is remade so that the card does not end up on the
+     wrong screen. */
   s.eligeMonitor();
   for (int esperarNombre = 0; esperarNombre < 4 && s.elegido &&
                                (s.elegido->nombre.empty() || s.elegido->anchoFis <= 0); ++esperarNombre) {
-    /* la pantalla se acaba de anunciar y todavia no trae nombre ni modos: sin esos datos la
-       eleccion sale a ciegas y puede caer en el monitor equivocado */
+    /* the screen has just been announced and does not bring a name or modes yet: without those data the choice is made
+       blindly and may fall on the wrong monitor */
     s.esperar(60);
     s.eligeMonitor();
   }
   if (s.layer && s.capaEn != (s.elegido ? s.elegido->obj : nullptr))
-    s.quitaEscuchaLayer();   /* destruye la capa: se volvera a crear sobre el monitor bueno */
+    s.quitaEscuchaLayer();   /* destroys the layer: it will be created again on the right monitor */
 
-  s.hud.begin(s.anchoE, s.altoE, s.altoLogico());   /* por si el monitor cambio de tamano */
+  s.hud.begin(s.anchoE, s.altoE, s.altoLogico());   /* in case the monitor changed size */
   if (!s.ajustaGeometria()) return;
   if (entornoOdyssey("ODYSSEYVK_DEBUG_UI"))
     std::printf("[depurar capa] lienzo %dx%d escala %.2f hud %.2f | recorte ox=%.0f oy=%.0f buf=%dx%d | ventana %dx%d\n",
@@ -1950,7 +1935,7 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   }
   zwlr_layer_surface_v1_set_anchor(s.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-  zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* la separacion vive dentro del lienzo */
+  zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
   zwlr_layer_surface_v1_set_exclusive_zone(s.layer, -1);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
 #ifdef HAVE_FRACTIONAL_SCALE
@@ -1960,7 +1945,7 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   s.lienzoPuesto = false;
   wl_surface_commit(s.surf);
 
-  /* el compositor tiene que confirmar el tamaño antes de poner el lienzo encima */
+  /* the compositor has to confirm the size before the canvas is put on top */
   for (int intento = 0; intento < 100 && !s.hayConfigure && !s.cerrada; ++intento)
     if (s.esperar(50) < 0) break;
   s.tarjetaPuesta = true;
@@ -1985,13 +1970,13 @@ bool Overlay::aparicion(float a) {
   s.aparSola = true;
   if (!s.alfaSup) s.alfaSup = wp_alpha_modifier_v1_get_surface(s.alfaMgr, s.surf);
   if (!s.alfaSup) return false;
-  /* lo mismo que hacia dibujaPanel: la interfaz, (1 - a)^2 de su subida mas arriba, y todo a esa opacidad */
+  /* the same as dibujaPanel did: the interface, (1 - a)^2 of its rise further up, and everything at that opacity */
   s.filaFuente = s.filasDeMas > 0 ? (double)((1.0f - a) * (1.0f - a)) * (double)s.hud.subidaAparicion() : 0.0;
   wp_alpha_modifier_surface_v1_set_multiplier(s.alfaSup, a >= 1.0f ? UINT32_MAX : (uint32_t)((double)a * 4294967295.0));
   s.ponFuente();
   if (!(s.layer && !s.hayConfigure)) {
-    /* el primer lienzo no pudo enviarse si la capa aun no estaba confirmada (pasa siempre al abrir): se pinta ahora,
-       que antes lo hacia el repintado de cada vuelta. Despues, sin lienzo nuevo: no cuesta pintar nada */
+    /* the first canvas could not be sent if the layer was not confirmed yet (it always happens on opening): it is painted
+       now, as each turn's repaint used to do. Afterwards, without a new canvas: painting costs nothing */
     if (!s.lienzoPuesto && s.tarjetaPuesta) s.pintar();
     else if (s.lienzoPuesto) wl_surface_commit(s.surf);
   }
@@ -2014,12 +1999,11 @@ bool Overlay::takeGolpe(Golpe &g) {
   return true;
 }
 
-/* El panel de ajustes: el mismo montaje que la tarjeta, pero sin anclas (centrado) y con el lienzo
-   justo de su caja. */
+/* The settings panel: the same set-up as the card, but without anchors (centred) and with the canvas exactly its box. */
 void Overlay::showPanel(bool grande, bool velo) {
   if (!available()) return;
   Impl &s = *d;
-  /* el tamano y el sitio de la ultima vez (rama experimental) */
+  /* last time's size and place (experimental branch) */
   int izqGuardado = -1, arrGuardado = -1;
   if (!s.panelMontado) {
     float an = 0.0f, al = 0.0f;
@@ -2029,8 +2013,8 @@ void Overlay::showPanel(bool grande, bool velo) {
   s.hud.state().panel = true;
   s.hud.state().ask = false;
   s.hud.state().overlayOn = false;
-  /* (v1.16) al doble, pero sin pasarse de lo que cabe del diseno de 1280x720: en el 4K de la lente es 2,00, y en una
-     pantalla mas chica el marco se encogia (a 0,5 en 1280x720) sin que lo de dentro de la tarjeta lo siguiera */
+  /* (v1.16) at double, but without exceeding what fits of the 1280x720 design: on the lens's 4K it is 2.00, and on a
+     smaller screen the frame shrank (to 0.5 at 1280x720) without what is inside the card following it */
   auto escalaGrande = [&s] {
     if (s.anchoE <= 0 || s.altoE <= 0) return 2.0f;
     return std::max(1.0f, std::min(2.0f, std::min((float)s.anchoE / 1280.0f, (float)s.altoE / 720.0f)));
@@ -2038,33 +2022,32 @@ void Overlay::showPanel(bool grande, bool velo) {
   s.hud.setScale(grande ? escalaGrande() : 0.0f);
   s.hud.begin(s.anchoE, s.altoE, s.altoLogico());
 
-  /* El escritorio puede haber cambiado desde que arrancó el servicio (otra pantalla
-     conectada, el modo 3D de la lente, una suspensión): se vuelve a elegir el monitor
-     y, si la capa estaba puesta en otro, se rehace para que la tarjeta no acabe en la
-     pantalla equivocada. */
+  /* The desktop may have changed since the service started (another screen connected, the lens's 3D mode, a suspend): the
+     monitor is chosen again and, if the layer was on another one, it is remade so that the card does not end up on the
+     wrong screen. */
   s.eligeMonitor();
   for (int esperarNombre = 0; esperarNombre < 4 && s.elegido &&
                                (s.elegido->nombre.empty() || s.elegido->anchoFis <= 0); ++esperarNombre) {
-    /* la pantalla se acaba de anunciar y todavia no trae nombre ni modos: sin esos datos la
-       eleccion sale a ciegas y puede caer en el monitor equivocado */
+    /* the screen has just been announced and does not bring a name or modes yet: without those data the choice is made
+       blindly and may fall on the wrong monitor */
     s.esperar(60);
     s.eligeMonitor();
   }
   if (s.layer && s.capaEn != (s.elegido ? s.elegido->obj : nullptr))
-    s.quitaEscuchaLayer();   /* destruye la capa: se volvera a crear sobre el monitor bueno */
+    s.quitaEscuchaLayer();   /* destroys the layer: it will be created again on the right monitor */
 
-  if (grande) s.hud.setScale(escalaGrande());   /* con el monitor ya elegido */
-  s.hud.begin(s.anchoE, s.altoE, s.altoLogico());   /* por si el monitor cambio de tamano */
+  if (grande) s.hud.setScale(escalaGrande());   /* with the monitor already chosen */
+  s.hud.begin(s.anchoE, s.altoE, s.altoLogico());   /* in case the monitor changed size */
   if (!s.ajustaGeometria()) return;
   if (entornoOdyssey("ODYSSEYVK_DEBUG_UI"))
     std::printf("[depurar capa] lienzo %dx%d escala %.2f hud %.2f | recorte ox=%.0f oy=%.0f buf=%dx%d | ventana %dx%d\n",
                 s.anchoE, s.altoE, s.escala, s.hud.scale(), s.ox, s.oy, s.bufAncho, s.bufAlto,
                 s.supAncho, s.supAlto);
 
-  /* el velo va antes que la capa del panel: en la misma capa del compositor, la ultima puesta va encima */
+  /* the veil goes before the panel's layer: in the same compositor layer, the last one put goes on top */
   if (velo) {
-    /* la del panel se rehace encima del velo; antes se suelta su lienzo, que una capa nueva no puede
-       traer uno puesto antes de su primera configuracion (error de protocolo, medido en un KWin aparte) */
+    /* the panel's is remade on top of the veil; its canvas is released first, as a new layer cannot bring one attached
+       before its first configuration (a protocol error, measured in a separate KWin) */
     if (s.layer && !s.veloSurf) s.limpiaTarjeta();
     s.ponVelo();
   }
@@ -2078,14 +2061,14 @@ void Overlay::showPanel(bool grande, bool velo) {
     zwlr_layer_surface_v1_add_listener(s.layer, &Impl::layerListener, d.get());
     s.capaEn = s.elegido ? s.elegido->obj : nullptr;
   }
-  /* Anclada arriba a la izquierda y colocada con margenes: asi se puede mover arrastrando su
-     titulo (v0.86). Empieza en el centro. */
+  /* Anchored at the top left and placed with margins: that way it can be moved by dragging its title (v0.86). It starts in
+     the centre. */
   zwlr_layer_surface_v1_set_anchor(s.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
   s.logAncho = (s.elegido && s.elegido->anchoLog > 0) ? s.elegido->anchoLog : (int)(s.anchoE / std::max(0.25, s.escala));
   s.logAlto = (s.elegido && s.elegido->altoLog > 0) ? s.elegido->altoLog : (int)(s.altoE / std::max(0.25, s.escala));
-  /* ya montado (se rehace su capa encima del velo al quitarle el pin): se queda donde estaba */
+  /* already set up (its layer is remade on top of the veil when the pin is removed): it stays where it was */
   if (!s.panelMontado) {
-    if (izqGuardado >= 0) {   /* donde se dejo, sin salirse de la pantalla */
+    if (izqGuardado >= 0) {   /* where it was left, without leaving the screen */
       s.margenIzq = std::max(0, std::min(izqGuardado, s.logAncho - s.supAncho));
       s.margenArr = std::max(0, std::min(arrGuardado, s.logAlto - s.supAlto));
     } else {
@@ -2105,7 +2088,7 @@ void Overlay::showPanel(bool grande, bool velo) {
   s.lienzoPuesto = false;
   wl_surface_commit(s.surf);
 
-  /* el compositor tiene que confirmar el tamaño antes de poner el lienzo encima */
+  /* the compositor has to confirm the size before the canvas is put on top */
   for (int intento = 0; intento < 100 && !s.hayConfigure && !s.cerrada; ++intento)
     if (s.esperar(50) < 0) break;
   s.tarjetaPuesta = true;
@@ -2150,8 +2133,8 @@ void Overlay::modoTeclado(int modo) {
 
 int Overlay::pruebaTeclado(const char *distribucion) {
 #ifdef HAVE_XKBCOMMON
-  /* (v1.15) sin compositor: el teclado `distribucion` con las reglas de siempre y unas pulsaciones, para ver que
-     combinacion y que texto da cada una (las teclas muertas, AltGr, la ñ) */
+  /* (v1.15) without a compositor: the `distribucion` keyboard with the usual rules and some presses, to see which
+   combination and which text each one gives (the dead keys, AltGr, ñ) */
   xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
   xkb_rule_names nombres{};
   nombres.layout = distribucion;
@@ -2169,7 +2152,7 @@ int Overlay::pruebaTeclado(const char *distribucion) {
   std::printf("teclado «%s», composicion de «%s»: %s\n", distribucion, loc ? loc : "C", compose ? "si" : "no");
   struct Paso {
     const char *que;
-    std::vector<uint32_t> mods, teclas;   /* codigos evdev */
+    std::vector<uint32_t> mods, teclas;   /* evdev codes */
   };
   const Paso pasos[] = {
       {"a", {}, {KEY_A}},
@@ -2224,7 +2207,7 @@ void Overlay::quitarVelo() {
   if (d) d->quitaVelo();
 }
 
-/* (v1.18) ver overlay.h */
+/* (v1.18) see overlay.h */
 bool Overlay::ponSoloVelo() {
   if (!available()) return false;
   if (d->veloSurf) return d->veloConfigurado;
@@ -2294,7 +2277,7 @@ bool Overlay::dumpPng(const std::string &ruta, std::string *err) {
     if (err) *err = "no hay nada dibujado que volcar";
     return false;
   }
-  /* (v1.18) el lienzo que se ve (con el repintado por zonas, los otros pueden ir un cuadro atras) */
+  /* (v1.18) the canvas being seen (with repainting by areas, the others may be one frame behind) */
   const uint32_t *pinta = d->ultimoBloque ? reinterpret_cast<const uint32_t *>(d->ultimoBloque->mapa) : nullptr;
   for (Impl::Bloque *b : d->bloques)
     if (!pinta && b->buf) {
@@ -2336,15 +2319,14 @@ std::vector<std::string> Overlay::pantallas() const {
   return out;
 }
 
-/* El compositor manda en el configure el area util de la pantalla donde puso la capa. Si esa
-   area es claramente MAS grande que la ventana que pedimos, la capa esta en otra pantalla: se
-   rehace sobre la pantalla pedida (dos intentos como mucho) y se guarda el motivo. */
+/* The compositor sends in the configure the useful area of the screen where it put the layer. If that area is clearly
+   LARGER than the window we asked for, the layer is on another screen: it is remade on the requested screen (two attempts
+   at most) and the reason is kept. */
 bool Overlay::corrigeColocacion() {
   if (!d || !d->layer || !d->tarjetaPuesta || d->intentosColocacion >= 2 || !d->elegido) return false;
   if (d->ofrecidoAncho <= 0 || d->ofrecidoAlto <= 0 || d->ofrecidoAncho > 8192) return false;
-  /* Una oferta MAS GRANDE que la tarjeta pedida es la huella del area util de otra pantalla.
-     Una mas pequena es el compositor ajustando margenes o contando en su propia escala: eso
-     no significa que la capa este en otro monitor. */
+  /* An offer LARGER than the requested card is the fingerprint of another screen's useful area. A smaller one is the
+     compositor adjusting margins or counting in its own scale: that does not mean the layer is on another monitor. */
   if (d->ofrecidoAncho <= d->supAncho + 8 && d->ofrecidoAlto <= d->supAlto + 8) return false;
   const int intentos = ++d->intentosColocacion;
   char texto[240];

@@ -1,22 +1,21 @@
-/* preferencias.h — los ajustes de todos los dias y la biblioteca de juegos (v0.84).
+/* preferencias.h — the everyday settings and the game library (v0.84).
 
-   La ventana de ajustes de siempre (`odysseyvk-ajustes`, Qt) es un banco de taller: veinte numeros de
-   la trama, perfiles por red, la vista de la camara. Aqui esta lo que de verdad se toca usando el
-   monitor, que es lo que ensena el panel flotante (`odysseyvk ajustes`, el engranaje de la pastilla
-   o el icono del sistema):
+   The usual settings window (`odysseyvk-ajustes`, Qt) is a workshop bench: twenty weave numbers, profiles per network, the
+   camera's view. Here is what is really touched when using the monitor, which is what the floating panel shows (`odysseyvk
+   ajustes`, the pill's gear or the system icon):
 
-     - que hacer al ver un video a pantalla completa (preguntar, video normal, video dividido)
-     - suavizar los videos divididos (el unico sitio donde se quita)
-     - seguir la cabeza con la camara
-     - atajos de teclado globales (el HDR ya no se elige: se respeta el del escritorio)
-     - cuanta imagen del otro ojo se resta (el fantasma) y la fuerza del relieve del conversor
-     - las aplicaciones que pasan directas sin preguntar, para poder olvidarlas
+     - what to do on seeing a full-screen video (ask, normal video, split video)
+     - soften the split videos (the only place where it is removed)
+     - follow the head with the camera
+     - global keyboard shortcuts (HDR is no longer chosen: the desktop's is respected)
+     - how much of the other eye's image is subtracted (the ghost) and the strength of the converter's relief
+     - the applications that go straight without asking, to be able to forget them
 
-   Todo vive en ~/.config/odysseyvk/serve.conf, que es lo que lee el servicio; lo que tiene efecto
-   al momento se le manda ademas al visor abierto por el canal de ajuste.
+   Everything lives in ~/.config/odysseyvk/serve.conf, which is what the service reads; what has an immediate effect is also
+   sent to the open viewer through the settings channel.
 
-   Y la primera piedra del lanzador de juegos: la biblioteca de Steam leida de sus propios ficheros
-   (libraryfolders.vdf y los appmanifest_*.acf), para listarlos y arrancarlos desde el panel. */
+   And the first stone of the game launcher: Steam's library read from its own files (libraryfolders.vdf and the
+   appmanifest_*.acf), to list them and start them from the panel. */
 #ifndef ODYSSEY_PREFERENCIAS_H
 #define ODYSSEY_PREFERENCIAS_H
 
@@ -30,193 +29,188 @@
 namespace prefs {
 
 struct Juego {
-  std::string id;          /* el appid de Steam */
+  std::string id;          /* Steam's appid */
   std::string nombre;
-  long long ultimaVez = 0; /* LastPlayed, en segundos; 0 = nunca */
-  /* la caratula de la cache de Steam, ya reducida a RGBA de caraW x caraH (vacia si no la hay) */
+  long long ultimaVez = 0; /* LastPlayed, in seconds; 0 = never */
+  /* the cover from Steam's cache, already reduced to RGBA of caraW x caraH (empty if there is none) */
   std::shared_ptr<const std::vector<uint8_t>> cara;
   int caraW = 0, caraH = 0;
 };
-/* Los juegos instalados en todas las bibliotecas de Steam, los jugados hace menos primero. No
-   entran las herramientas (Proton, los Steam Linux Runtime, los redistribuibles). Sin `conCaratulas` (el servicio,
-   v1.15) no se cargan las imagenes. */
+/* The games installed in all of Steam's libraries, the most recently played first. The tools are not included (Proton, the
+   Steam Linux Runtimes, the redistributables). Without `conCaratulas` (the service, v1.15) the images are not loaded. */
 std::vector<Juego> juegosSteam(bool conCaratulas = true);
-/* Arranca un juego por su appid (`steam steam://rungameid/ID`), suelto de este proceso. */
+/* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. */
 bool lanzarJuego(const std::string &id, std::string *err = nullptr);
 
 struct Valores {
   std::string modo = "ask";       /* ask · conv · sbs · flat */
-  int suavizar = 1;               /* los videos divididos: 0 nunca · 1 siempre · 2 solo si hace falta */
+  int suavizar = 1;               /* the split videos: 0 never · 1 always · 2 only if needed */
   bool rastreo = false;
   bool atajos = true;
-  double fantasma = 0.0128535;    /* crosstalk_base: 0 .. 0,10 en el panel */
-  double mezclaVistas = 0.10;     /* `filtro`: la parte del ciclo que mezcla las dos vistas (1 / pendiente), 0,10 .. 1 */
-  double relieve = 1.0;           /* fuerza del relieve del conversor: 0,5 .. 2 */
-  std::string modelo;             /* `modelo =` de serve.conf, ya expandido; vacio = la red abierta de siempre */
-  std::string nuestra;            /* (v1.16) `nuestra =` (la abierta a mano), ya expandido */
-  std::string modeloVideo;        /* (v1.16) `modelo_video =`: la red solo para videos, ya expandido; vacio = ninguna */
-  bool avisarActualizaciones = true;   /* `actualizaciones = no` apaga la tarjeta de version nueva (v0.95) */
-  bool actualizarAuto = false;         /* `actualizar_auto = si`: con una version nueva se instala sola (v0.95) */
-  bool enBarraTareas = true;           /* `barra_tareas = no`: el visor 3D no sale en la barra de tareas (v1.02) */
-  bool animaciones = true;             /* `animaciones = no`: la interfaz cambia de golpe, sin transiciones (v1.18) */
-  bool desenfoque = true;              /* `desenfoque = no`: sin desenfocar lo de detras del panel de ajustes (v1.18) */
-  bool desenfoqueSiempre = false;      /* `desenfoque = siempre`: tambien sobre un juego o sobre el 3D (de fabrica, solo en el escritorio) */
-  bool enBandeja = true;               /* `bandeja = no`: sin icono en la bandeja del sistema (v1.03) */
-  std::vector<std::pair<std::string, std::string>> recordadas;   /* aplicacion -> modo */
-  /* la rama experimental (pestana Experimental) */
+  double fantasma = 0.0128535;    /* crosstalk_base: 0 .. 0.10 in the panel */
+  double mezclaVistas = 0.10;     /* `filtro`: the part of the cycle that mixes the two views (1 / slope), 0.10 .. 1 */
+  double relieve = 1.0;           /* strength of the converter's relief: 0.5 .. 2 */
+  std::string modelo;             /* serve.conf's `modelo =`, already expanded; empty = the usual open network */
+  std::string nuestra;            /* (v1.16) `nuestra =` (the open one by hand), already expanded */
+  std::string modeloVideo;        /* (v1.16) `modelo_video =`: the network only for videos, already expanded; empty = none */
+  bool avisarActualizaciones = true;   /* `actualizaciones = no` turns the new version's card off (v0.95) */
+  bool actualizarAuto = false;         /* `actualizar_auto = si`: a new version is installed by itself (v0.95) */
+  bool enBarraTareas = true;           /* `barra_tareas = no`: the 3D viewer does not appear in the task bar (v1.02) */
+  bool animaciones = true;             /* `animaciones = no`: the interface changes at once, without transitions (v1.18) */
+  bool desenfoque = true;              /* `desenfoque = no`: without blurring what is behind the settings panel (v1.18) */
+  bool desenfoqueSiempre = false;      /* `desenfoque = siempre`: over a game or over the 3D too (by default, only on the desktop) */
+  bool enBandeja = true;               /* `bandeja = no`: without an icon in the system tray (v1.03) */
+  std::vector<std::pair<std::string, std::string>> recordadas;   /* application -> mode */
+  /* the experimental branch (Experimental tab) */
   std::string expRed = "cuadrado";   /* `exp_red`: cuadrado | 518 | 770 | 1022 */
   int expMapa = 518;                 /* `exp_mapa`: 518 | 770 | 1022 */
   bool expTope = false;              /* `exp_tope_arrastre = si` */
-  int expAnticipacion = 0;           /* `exp_anticipacion`: ms, 0 = apagada */
-  double expTopesRed = 1.0;          /* `exp_topes_red`: los topes por ojo con la red, x1..x4 */
+  int expAnticipacion = 0;           /* `exp_anticipacion`: ms, 0 = off */
+  double expTopesRed = 1.0;          /* `exp_topes_red`: the limits per eye with the network, x1..x4 */
   std::string expPrioridad = "normal";   /* `exp_prioridad`: normal | alta | tiempo_real */
-  std::string expSinRed = "no";          /* `exp_sin_red`: no | si (suelo e imagen, de antes, valen como si) */
-  bool vrrEn3d = false;                  /* `vrr_en_3d = si`: el VRR puesto durante el 3D */
-  /* (v1.13) los juegos con DLSS (con ODYSSEYVK=1 en sus opciones de lanzamiento) */
-  bool profDlss = true;                  /* `profundidad_dlss = no`: la red aunque llegue la de DLSS */
-  bool hudPlano = true;                  /* `hud_plano = no`: el HUD del juego con el relieve de lo de detras */
-  bool fpsJuego = true;                  /* `fps_juego = no`: sin el cuadrito de FPS junto a la pastilla */
-  int capaTope = 0;                      /* (v1.14) `capa_fps_tope`: copias por segundo de la capa, 0 = sin tope */
+  std::string expSinRed = "no";          /* `exp_sin_red`: no | si (suelo and imagen, from before, count as si) */
+  bool vrrEn3d = false;                  /* `vrr_en_3d = si`: VRR on during the 3D */
+  /* (v1.13) the games with DLSS (with ODYSSEYVK=1 in their launch options) */
+  bool profDlss = true;                  /* `profundidad_dlss = no`: the network even if DLSS's arrives */
+  bool hudPlano = true;                  /* `hud_plano = no`: the game's HUD with the relief of what is behind */
+  bool fpsJuego = true;                  /* `fps_juego = no`: without the FPS box next to the pill */
+  int capaTope = 0;                      /* (v1.14) `capa_fps_tope`: the layer's copies per second, 0 = no limit */
 };
 Valores leer();
 
-/* La red de profundidad abierta (Depth Anything V2 pequena, v0.92): de donde se baja, cuanto pesa y
-   si ya esta en su sitio (~/.local/share/odysseyvk/models/, desde la 1.16; antes modelos). */
+/* The open depth network (small Depth Anything V2, v0.92): where it is downloaded from, how much it weighs and whether it is
+   already in place (~/.local/share/odysseyvk/models/, since 1.16; formerly modelos). */
 extern const char *const kUrlRedAbierta;
-constexpr long kBytesRedAbierta = 49642442;   /* la fp16, la de fabrica desde la rama experimental */
-constexpr long kBytesRedVieja = 99060839;     /* la de siempre (fp32), que sigue valiendo */
-bool redAbiertaPresente();   /* la una o la otra */
+constexpr long kBytesRedAbierta = 49642442;   /* the fp16, the default since the experimental branch */
+constexpr long kBytesRedVieja = 99060839;     /* the usual one (fp32), still valid */
+bool redAbiertaPresente();   /* one or the other */
 bool redLigeraPresente();
-/* La descarga, con un `curl` aparte: `descargar` la arranca (una sola a la vez); `vigilarDescarga`
-   se llama de vez en cuando desde el bucle del panel y devuelve true si cambio algo (avance, fin o
-   fallo); `descargaEnMarcha` y `textoDescarga` son lo que ensena el panel. */
-bool descargar(std::string *err);   /* la fp16 */
-bool descargar(int cual, std::string *err);   /* (v1.16) 0 = la fp16, 1 = la fp32 */
+/* The download, with a separate `curl`: `descargar` starts it (a single one at a time); `vigilarDescarga` is called now and
+   then from the panel's loop and returns true if something changed (progress, end or failure); `descargaEnMarcha` and
+   `textoDescarga` are what the panel shows. */
+bool descargar(std::string *err);   /* the fp16 */
+bool descargar(int cual, std::string *err);   /* (v1.16) 0 = the fp16, 1 = the fp32 */
 bool vigilarDescarga();
 bool descargaEnMarcha();
-int descargaCual();                 /* la que esta bajando (0 o 1), o -1 */
+int descargaCual();                 /* the one being downloaded (0 or 1), or -1 */
 std::string textoDescarga();
-bool descargaHabiaRed();            /* al empezar ya habia alguna red puesta */
-std::string recogerRedBajada();     /* la que acaba de bajar entera (una vez; luego vacio) */
+bool descargaHabiaRed();            /* when it started some network was already set */
+std::string recogerRedBajada();     /* the one just downloaded whole (once; then empty) */
 extern const char *const kUrlRedFp32;
 bool redFp32Presente();
-/* (v1.16) la red de video (Video Depth Anything pequena, ONNX de la comunidad, 116 528 885 bytes) */
+/* (v1.16) the video network (small Video Depth Anything, the community's ONNX, 116,528,885 bytes) */
 extern const char *const kUrlRedVideo;
 constexpr long kBytesRedVideo = 116528885;
 bool redVideoPresente();
 
-/* ---- (v1.16) las redes de ~/.local/share/odysseyvk/models y la que va puesta ----
-   Rodolfo: «ofrece descargar la red FP32 tambien, sugiere por defecto la fp16, activalas con un toggle, en gris la no
-   descargada y en azul la que si, informa que pueden colocar cualquier red en la carpeta ... y la herramienta la
-   empezara a listar». La puesta se guarda en `modelo =` de serve.conf (la que el servicio le da al visor) y se manda
-   al visor abierto por el ajuste vivo. */
+/* ---- (v1.16) the networks of ~/.local/share/odysseyvk/models and the one that is set ---- Rodolfo: «ofrece descargar la
+   red FP32 tambien, sugiere por defecto la fp16, activalas con un toggle, en gris la no descargada y en azul la que si,
+   informa que pueden colocar cualquier red en la carpeta ... y la herramienta la empezara a listar». The set one is kept in
+   serve.conf's `modelo =` (the one the service gives the viewer) and is sent to the open viewer through the live
+   settings. */
 struct RedDisco {
   std::string ruta, nombre;
-  int conocida = 0;       /* 1 = la fp16, 2 = la fp32, 0 = otra de la carpeta */
+  int conocida = 0;       /* 1 = the fp16, 2 = the fp32, 0 = another of the folder */
   bool presente = false;
   long bytes = 0;
 };
-std::vector<RedDisco> redesDelDisco(const Valores &v);   /* la fp16, la fp32 y las demas .onnx (por nombre) */
-std::string redPuesta(const Valores &v);                 /* la que arranca el visor; vacio = ninguna */
+std::vector<RedDisco> redesDelDisco(const Valores &v);   /* the fp16, the fp32 and the other .onnx (by name) */
+std::string redPuesta(const Valores &v);                 /* the one the viewer starts with; empty = none */
 bool ponerRed(const std::string &ruta, std::string *aviso);
-/* (v1.16) las redes solo para videos (Video Depth Anything y las .onnx con «video» en el nombre) y la puesta, en
-   `modelo_video =` (vacio = los videos van con la de siempre) */
+/* (v1.16) the networks only for videos (Video Depth Anything and the .onnx with «video» in their name) and the set one, in
+   `modelo_video =` (empty = videos go with the usual one) */
 std::vector<RedDisco> redesDeVideo(const Valores &v);
 bool ponerRedVideo(const std::string &ruta, std::string *aviso);
 
-/* ---- la actualizacion (v0.95) ------------------------------------------------------------------
-   La version nueva se mira en el VERSION de la rama main del repositorio de GitHub. La comprobacion
-   es un `curl` aparte (como la descarga): `comprobarActualizacion` la arranca, `vigilarComprobacion`
-   se llama de vez en cuando y devuelve true cuando acabo (deja el resultado en el archivo de estado
-   `actualizacion`: `remota = 0.95` y `hora = ...`), y `estadoActualizacion` lo lee. */
+/* ---- the update (v0.95) ------------------------------------------------------------------ The new version is looked at
+   in the VERSION file of the repository's main branch on GitHub. The check is a separate `curl` (like the download):
+   `comprobarActualizacion` starts it, `vigilarComprobacion` is called now and then and returns true when it ended (it
+   leaves the result in the state file `actualizacion`: `remota = 0.95` and `hora = ...`), and `estadoActualizacion` reads
+   it. */
 extern const char *const kRepoGitHub;
 extern const char *const kUrlVersionRemota;
 struct Actualizacion {
-  std::string remota;     /* la version que hay en GitHub (vacia = nunca se ha mirado o no se pudo) */
-  bool pendiente = false; /* remota es mas nueva que la instalada */
-  bool alDia = false;     /* se miro y la instalada es la ultima */
-  long hora = 0;          /* cuando se miro (segundos desde 1970) */
+  std::string remota;     /* the version on GitHub (empty = never looked at or it could not be) */
+  bool pendiente = false; /* remota is newer than the installed one */
+  bool alDia = false;     /* it was looked at and the installed one is the latest */
+  long hora = 0;          /* when it was looked at (seconds since 1970) */
 };
-bool versionMasNueva(const std::string &a, const std::string &b);   /* a > b, comparando numero a numero */
+bool versionMasNueva(const std::string &a, const std::string &b);   /* a > b, comparing number by number */
 bool comprobarActualizacion(std::string *err);
 bool vigilarComprobacion();
 bool comprobacionEnMarcha();
 Actualizacion estadoActualizacion();
-/* `odysseyvk actualizar` / `odysseyvk desinstalar` en una unidad transitoria de systemd (fuera del
-   servicio, que se va a reiniciar o a quitar) */
+/* `odysseyvk actualizar` / `odysseyvk desinstalar` in a transient systemd unit (outside the service, which is going to be
+   restarted or removed) */
 bool lanzarActualizacion(std::string *err);
 bool lanzarDesinstalacion(std::string *err);
-/* (v1.14) el parametro de Steam para la profundidad de DLSS (`ODYSSEYVK=1 %command%`) al portapapeles: el boton Copiar
-   del pie de la pestana Juegos. Falso con el motivo si no hay portapapeles de KDE ni wl-copy */
+/* (v1.14) the Steam parameter for DLSS's depth (`ODYSSEYVK=1 %command%`) to the clipboard: the Copiar button at the foot of
+   the Juegos tab. False with the reason if there is neither KDE's clipboard nor wl-copy */
 bool copiarParametroSteam(std::string *err);
-/* (v1.16) la casilla del pie de Juegos: pone o quita ODYSSEYVK=1 en lo de todos los juegos y lo lleva a Steam. Los
-   juegos que la tienen puesta o quitada a su manera (en Integraciones) lo siguen teniendo asi */
+/* (v1.16) the checkbox at the foot of Juegos: sets or removes ODYSSEYVK=1 in what goes for all the games and takes it to
+   Steam. The games that have it set or removed their own way (in Integraciones) keep it like that */
 bool alternarOdysseyTodos(const std::vector<Juego> &juegos, std::string *aviso);
-/* (v1.17) el menu de la tesela del cuadrito de los FPS: lo que se puede vigilar (cada tarjeta por separado y lo de
-   MangoHud que tiene sentido aqui), con lo elegido marcado. `claves` va en paralelo a `rotulos` */
+/* (v1.17) the menu of the FPS box's tile: what can be watched (each card separately and what makes sense here of
+   MangoHud's), with what is chosen ticked. `claves` goes in parallel with `rotulos` */
 void opcionesMonitor(std::vector<std::string> &rotulos, std::vector<bool> &marcadas, std::vector<std::string> &claves);
-/* marcar o quitar una: va a serve.conf (`monitor = ...`) y al visor abierto (la orden `monitor`) */
+/* ticking or unticking one: it goes to serve.conf (`monitor = ...`) and to the open viewer (the order `monitor`) */
 bool alternarMonitor(const std::string &clave, std::string *aviso);
 
-/* Lo que ensena el panel: rellena pestanas y filas a partir de los valores y de la biblioteca.
-   `ids` sale alineado con las filas y dice que es cada una ("modo", "rastreo", "auto:zen",
-   "juego:1332010"...), para saber que tocar cuando se pica. */
+/* What the panel shows: it fills tabs and rows from the values and the library. `ids` comes out aligned with the rows and
+   says what each one is ("modo", "rastreo", "auto:zen", "juego:1332010"...), to know what to touch when it is clicked. */
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids);
 
-/* Un golpe sobre la fila `id` (con `sub` = que opcion o que boton, y `frac` = por donde va el
-   deslizador). Escribe serve.conf y avisa al visor abierto si el cambio se nota al momento.
-   `soltado` = falso mientras se arrastra un deslizador: ahi solo se avisa al visor (se ve al
-   momento) y serve.conf se escribe una vez, al soltar.
-   Devuelve cierto si cambio algo; `aviso` trae la frase para el pie del panel y `cerrar` pide
-   cerrar el panel (al lanzar un juego). */
-/* Los atajos (v1.09): la accion que espera su combinacion nueva (vacio = ninguna). El panel le pasa
-   cada combinacion pulsada a `teclaCapturada`, que la comprueba y la guarda en serve.conf; cierto si
-   cambio algo que haya que repintar. `cancelarCaptura` deja de esperar. */
+/* A hit on the row `id` (with `sub` = which option or which button, and `frac` = where the slider is). It writes serve.conf
+   and tells the open viewer if the change is noticed at once. `soltado` = false while a slider is being dragged: then only
+   the viewer is told (it is seen at once) and serve.conf is written once, on releasing.
+   Returns true if something changed; `aviso` brings the sentence for the panel's footer and `cerrar` asks to close the
+   panel (on launching a game). */
+/* The shortcuts (v1.09): the action waiting for its new combination (empty = none). The panel passes each pressed
+   combination to `teclaCapturada`, which checks it and saves it in serve.conf; true if something changed that has to be
+   repainted. `cancelarCaptura` stops waiting. */
 const std::string &capturando();
 bool teclaCapturada(const std::string &combo, std::string *aviso);
 void cancelarCaptura();
 bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std::vector<Juego> &juegos,
              std::string *aviso, bool *cerrar);
 
-/* ---- la pestana Integraciones (v1.15, la 2): las opciones de lanzamiento de Steam (ver integraciones.h) ----
-   El campo de texto en el que se esta escribiendo (`idEditando`, vacio = ninguno) y lo que le llega del teclado:
-   `teclaTexto` devuelve cierto si hay que repintar. Intro o Tab guardan lo escrito (y se escribe en Steam como
-   cualquier cambio), Esc lo deja como estaba, Ctrl+V pega. `terminarTexto` guarda lo escrito (un clic en otra cosa
-   o el panel que se cierra). */
+/* ---- the Integraciones tab (v1.15, number 2): Steam's launch options (see integraciones.h) ---- The text field being
+   typed in (`idEditando`, empty = none) and what reaches it from the keyboard: `teclaTexto` returns true if it has to be
+   repainted. Return or Tab save what was typed (and it is written in Steam like any change), Esc leaves it as it was,
+   Ctrl+V pastes. `terminarTexto` saves what was typed (a click on something else or the panel closing). */
 bool editandoTexto();
 const std::string &idEditando();
 bool teclaTexto(const std::string &combo, const std::string &texto, const std::vector<Juego> &juegos, std::string *aviso);
 bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso);
 void cancelarTexto();
-/* la pestana que pidio lo ultimo que se pico (el engranaje de una caratula abre las Integraciones de su juego), una
-   sola vez; -1 = ninguna */
+/* the tab requested by the last thing clicked (a cover's gear opens its game's Integraciones), only once; -1 = none */
 int tomarPestana();
-/* las Integraciones de todos los juegos (al picar su pildora), o las de un juego (`ODYSSEYVK_HUD_INTEG` en ctl hud) */
+/* the Integraciones of all the games (on clicking their lozenge), or one's (`ODYSSEYVK_HUD_INTEG` in ctl hud) */
 void integracionesDe(const std::string &appid);
-/* (v1.18) el juego sobre el que se abrio el panel: la pestana de efectos ofrece los suyos */
+/* (v1.18) the game the panel was opened over: the effects tab offers its own */
 void juegoDelPanel(const std::string &appid);
-/* (v1.18) el panel se abrio sobre un video (una sesion sin juego debajo): en el sitio de Integraciones, que ahi no sirve,
-   va la pestana del reescalado de los videos (reescala.h) */
+/* (v1.18) the panel was opened over a video (a session without a game underneath): in the place of Integraciones, which is
+   no use there, goes the videos' upscaling tab (reescala.h) */
 void sobreVideo(bool si);
-/* (v1.18) las pantallas de la barra de arriba (pantallas.h): elegir una, y lo que dice de ella el pie */
+/* (v1.18) the screens of the top bar (pantallas.h): choosing one, and what the footer says about it */
 void elegirPantalla(int cual);
-/* la pantalla en la que se abre el panel esta vez (por su conector), sin guardarla: la que le dice el visor */
+/* the screen the panel opens on this time (by its connector), without saving it: the one the viewer tells it */
 void pantallaDeAhora(const std::string &conector);
-/* (v1.25) `ahora`: en el escritorio, el panel pasa a esa pantalla al momento y lo que se lance se abre en ella */
+/* (v1.25) `ahora`: on the desktop, the panel goes to that screen at once and what is launched opens on it */
 std::string notaDePantalla(int clase, bool ahora = false);
-std::string conectorDePantalla(int cual);   /* el conector (DP-4) de la ficha `cual`, o vacio */
-/* (v1.18) abrir la pagina de efectos: "*" = los de todos los juegos, o un appid (la prueba del HUD) */
+std::string conectorDePantalla(int cual);   /* the connector (DP-4) of the card `cual`, or empty */
+/* (v1.18) open the effects page: "*" = those of all the games, or an appid (the HUD test) */
 void efectosDe(const std::string &que);
-/* (v1.15) lo que, si cambia, hay que rehacer la pestana Integraciones (integ::firma y el «Copiado» del boton) */
+/* (v1.15) what, if it changes, requires remaking the Integraciones tab (integ::firma and the button's «Copiado») */
 std::string firmaIntegraciones();
-/* (v1.18) que la pestana de efectos mire sola las fuentes publicas en GitHub (solo el panel de verdad; la prueba del HUD no) */
+/* (v1.18) let the effects tab look at the public sources on GitHub by itself (only the real panel; the HUD test does not) */
 void fuentesSolas(bool si);
-/* (v1.18) lo de las fuentes publicas de efectos (lo que se comprueba o se baja aparte) */
+/* (v1.18) that of the public sources of effects (what is checked or downloaded apart) */
 std::string firmaEfectos();
-/* (v1.25) la pestana Efectos esta en «Otros efectos» con ShaderBeam y su vista de depuracion puestos (segun lo ultimo que
-   se relleno): el panel se va a su columna y deja ver el visor con la raya y las barras */
+/* (v1.25) the Efectos tab is on «Otros efectos» with ShaderBeam and its debug view on (according to what was last filled):
+   the panel goes to its column and leaves the viewer with the line and the bars in sight */
 bool hazALaVista();
-/* para ctl hud: como si se estuviera escribiendo `texto` en el campo `clave` */
+/* for ctl hud: as if `texto` were being typed in the field `clave` */
 void probarEdicion(const std::string &clave, const std::string &texto);
 
 }  /* namespace prefs */
