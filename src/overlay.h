@@ -1,12 +1,10 @@
-/* overlay.h — la interfaz del hub puesta POR ENCIMA de un vídeo a pantalla completa.
-   Wayland no tiene una orden de "mantener esta ventana arriba": una ventana normal
-   siempre la tapa otra que esté a pantalla completa, y las notificaciones de KDE se
-   quedan detrás del vídeo (o acaban archivadas en «no molestar»), así que no sirven para elegir el
-   3D. Este fichero usa el protocolo wlr-layer-shell, que sí permite una capa «overlay»
-   por encima de todo: la tarjeta de aviso se ve y se puede pinchar con el ratón, y no
-   roba el teclado (el reproductor sigue mandando con las teclas).
-   Se dibuja en la CPU con la misma geometría, las mismas fuentes y los mismos colores
-   que la interfaz Vulkan (clases de vkui.h), así que es idéntico a la pastilla del hub. */
+/* overlay.h — the hub's interface put ON TOP of a full-screen video.
+   Wayland has no "keep this window on top" order: a normal window is always covered by another one that is full screen, and
+   KDE's notifications stay behind the video (or end up filed under «do not disturb»), so they are no use to choose the 3D.
+   This file uses the wlr-layer-shell protocol, which does allow an «overlay» layer above everything: the notice card is seen
+   and can be clicked with the mouse, and it does not steal the keyboard (the player still rules with the keys).
+   It is drawn on the CPU with the same geometry, the same fonts and the same colours as the Vulkan interface (vkui.h's
+   classes), so it is identical to the hub's pill. */
 #ifndef ODYSSEY_OVERLAY_H
 #define ODYSSEY_OVERLAY_H
 
@@ -25,136 +23,132 @@ public:
   Overlay(const Overlay &) = delete;
   Overlay &operator=(const Overlay &) = delete;
 
-  /* Conecta con el compositor y enlaza la capa superpuesta. Devuelve false si el
-     compositor no ofrece wlr-layer-shell (en ese caso el servicio seguirá avisando
-     por el centro de notificaciones). */
+  /* Connects to the compositor and binds the overlay layer. Returns false if the compositor does not offer wlr-layer-shell (in
+     that case the service will go on giving notice through the notification centre). */
   bool open(std::string *err = nullptr);
   bool available() const;
 
-  /* Descriptor para poll() y forma de mover la máquina de eventos. */
+  /* Descriptor for poll() and the way to move the event machine. */
   int fd() const;
   int dispatchPending();
   int waitAndDispatch(int timeoutMs);
 
-  /* Muestra la tarjeta de aviso (abajo a la derecha, como la del hub). `botones` son
-     pares «clave, texto»: las claves reconocidas son sbs, tb, flat y no. */
+  /* Shows the notice card (bottom right, like the hub's). `botones` are «key, text» pairs: the recognised keys are sbs, tb,
+     flat and no. */
   void showAsk(const std::string &titulo, const std::string &cuerpo);
   void hideAsk();
   bool askVisible() const;
 
-  /* estado de la casilla "guardar el tipo y no volver a preguntar" */
+  /* state of the "save the kind and do not ask again" checkbox */
   bool remember() const;
   void setRemember(bool v);
 
-  /* Acción pulsada con el ratón desde la última llamada (vacía si nadie pulsó):
-     "sbs", "tb", "flat" o "close". */
+  /* Action clicked with the mouse since the last call (empty if nobody clicked):
+     "sbs", "tb", "flat" or "close". */
   std::string takeAction();
 
-  /* ---- el panel de ajustes (v0.84) --------------------------------------------------------
-     La misma capa, pero en el centro de la pantalla y con el panel flotante en vez de la tarjeta.
-     Quien lo ensena rellena las filas en `hud().state()` (src/preferencias.cpp), lo pone con
-     `showPanel` y va recogiendo los golpes del raton con `takeGolpe`. `grande` lo dibuja al
-     doble: es para cuando hay un video en 3D debajo y el panel se ve a traves de la lente. */
-  /* el clic en el velo, fuera del panel (rama experimental): quien ensena el panel lo cierra y el
-     juego de debajo recupera el control */
+  /* ---- the settings panel (v0.84) --------------------------------------------------------
+     The same layer, but in the centre of the screen and with the floating panel instead of the card. Whoever shows it fills the
+     rows in `hud().state()` (src/preferencias.cpp), puts it with `showPanel` and collects the mouse's hits with `takeGolpe`.
+     `grande` draws it at double size: it is for when there is a video in 3D underneath and the panel is seen through the
+     lens. */
+  /* the click on the veil, outside the panel (experimental branch): whoever shows the panel closes it and the game underneath
+     gets control back */
   static constexpr int kClicFuera = -100;
   struct Golpe {
-    int tipo = 0;          /* un Hud::Hit: HitPanelCerrar, HitPanelPestana o HitPanelItem (o kClicFuera) */
+    int tipo = 0;          /* a Hud::Hit: HitPanelCerrar, HitPanelPestana or HitPanelItem (or kClicFuera) */
     int item = -1, sub = 0;
-    float frac = 0.0f;     /* por donde va el deslizador */
-    bool soltado = true;   /* falso mientras se arrastra un deslizador */
+    float frac = 0.0f;     /* where the slider is at */
+    bool soltado = true;   /* false while a slider is being dragged */
   };
   Hud &hud();
-  /* `velo` (rama experimental): con el panel sobre un juego, debajo del panel va una capa transparente
-     que cubre la pantalla entera. Se queda con el raton mientras el panel esta abierto: el juego no ve
-     movimiento ni clics y suelta el cursor; un clic en ella llega como `kClicFuera`. */
+  /* `velo` (experimental branch): with the panel over a game, under the panel goes a transparent layer that covers the whole
+     screen. It keeps the mouse while the panel is open: the game sees no movement or clicks and releases the cursor; a click on
+     it arrives as `kClicFuera`. */
   void showPanel(bool grande, bool velo = false);
   void repaint();
-  /* (v1.18) pedirle al compositor que desenfoque lo de detras del panel a pantalla completa (de fabrica, si); `no` lo
-     quita: el ajuste `desenfoque` de serve.conf */
+  /* (v1.18) ask the compositor to blur what is behind the full-screen panel (by default, yes); `no` removes it: serve.conf's
+     `desenfoque` setting */
   void desenfoque(bool si);
-  /* (v1.18) la aparicion del panel hecha por el compositor (ver overlay.cpp): `puedeAparecerSola`, si este compositor
-     sabe (viewport y opacidad por superficie); `aparicion(a)`, de 0 a 1, mueve y funde el lienzo ya pintado sin
-     repintarlo. Falso si no se pudo: entonces vale lo de antes (State::aparicion y repintar) */
+  /* (v1.18) the panel's appearance made by the compositor (see overlay.cpp): `puedeAparecerSola`, whether this compositor can
+     (viewport and per-surface opacity); `aparicion(a)`, from 0 to 1, moves and fades the already painted canvas without
+     repainting it. False if it could not: then the earlier way holds (State::aparicion and repaint) */
   bool puedeAparecerSola() const;
-  bool lienzoPuesto() const;   /* el compositor ya tiene un cuadro entero del panel */
+  bool lienzoPuesto() const;   /* the compositor already has a whole frame of the panel */
   bool aparicion(float a);
   bool takeGolpe(Golpe &g);
-  /* El teclado (v1.09): con `tomarTeclado(true)` la capa se queda con todo el teclado mientras este
-     puesta (el juego o el video de debajo no reciben teclas). `takeTecla` da cada combinacion
-     pulsada, escrita como los atajos ("Ctrl+Shift+K", "Alt+F5") o "Escape". */
+  /* The keyboard (v1.09): with `tomarTeclado(true)` the layer keeps the whole keyboard while it is on (the game or the video
+     underneath gets no keys). `takeTecla` gives each combination pressed, written like the shortcuts ("Ctrl+Shift+K",
+     "Alt+F5") or "Escape". */
   void tomarTeclado(bool si);
-  /* 0 = sin teclado · 1 = exclusivo · 2 = a pedido (rama experimental: el panel fijado encima toma el
-     teclado solo cuando se le pica; un clic en el juego se lo devuelve). `tecladoAPedido` dice si el
-     compositor ofrece el 2 (layer-shell v4); si no, el 2 se queda sin teclado. */
+  /* 0 = without keyboard · 1 = exclusive · 2 = on demand (experimental branch: the panel pinned on top takes the keyboard only
+     when it is clicked; a click on the game gives it back). `tecladoAPedido` says whether the compositor offers 2 (layer-shell
+     v4); if not, 2 is left without keyboard. */
   void modoTeclado(int modo);
   bool tecladoAPedido() const;
-  /* quita el velo de debajo del panel (al fijarlo encima: los clics fuera llegan al juego) */
+  /* removes the veil under the panel (when pinning it on top: clicks outside reach the game) */
   void quitarVelo();
-  /* (v1.18) El velo solo, sin tarjeta ni panel: lo usa el visor para quitarle el raton al juego sin hacerse la ventana
-     activa (Rodolfo: «no puedo usar las settings mientras el juego anda, el juego se pausa y quita foco»). Una capa no
-     toma el foco: el juego sigue siendo la activa, con su teclado, y no se pausa ni se minimiza. Lo que el raton hace
-     sobre el velo sale crudo por `takeRaton`, en puntos logicos de la pantalla */
+  /* (v1.18) The veil alone, without card or panel: the viewer uses it to take the mouse away from the game without becoming the
+     active window (Rodolfo: «no puedo usar las settings mientras el juego anda, el juego se pausa y quita foco»). A layer does
+     not take focus: the game is still the active one, with its keyboard, and neither pauses nor minimises. What the mouse does
+     over the veil comes out raw through `takeRaton`, in the screen's logical points */
   struct Raton {
-    int que = 0;      /* 0 = se mueve · 1 = aprieta · -1 = suelta · 2 = entra · -2 = sale */
-    int boton = 0;    /* 0 = izquierdo · 1 = derecho · 2 = otro */
+    int que = 0;      /* 0 = moves · 1 = presses · -1 = releases · 2 = enters · -2 = leaves */
+    int boton = 0;    /* 0 = left · 1 = right · 2 = other */
     double x = 0.0, y = 0.0;
   };
   bool ponSoloVelo();
   bool veloPuesto() const;
   bool ratonEnVelo() const;
   bool takeRaton(Raton &r);
-  /* para probarlo sin mover el raton: lo mete en la misma cola, como si hubiera llegado del compositor */
+  /* to test it without moving the mouse: it puts it in the same queue, as if it had come from the compositor */
   void ratonPruebaVelo(const Raton &r);
   bool takeTecla(std::string &combo);
-  /* (v1.15) y lo que escribe esa pulsacion (UTF-8, ya con las teclas muertas; vacio si no escribe): los campos de
-     texto. La combinacion sale vacia para una tecla que solo escribe (la ñ, una letra con acento); Retroceso, Intro
-     y Tab van como "Backspace", "Return" y "Tab". La tecla que se deja pulsada se repite */
+  /* (v1.15) and what that press writes (UTF-8, dead keys already applied; empty if it writes nothing): the text fields. The
+     combination comes out empty for a key that only writes (the ñ, a letter with an accent); Backspace, Return and Tab go as
+     "Backspace", "Return" and "Tab". A key held down repeats */
   bool takeTecla(std::string &combo, std::string &texto);
-  /* (v1.15) `odysseyvk ctl teclado [es]`: sin compositor, que da cada pulsacion en esa distribucion */
+  /* (v1.15) `odysseyvk ctl teclado [es]`: without a compositor, what each press gives in that layout */
   static int pruebaTeclado(const char *distribucion);
 
-  /* Vuelca la tarjeta a un archivo PNG (para comprobar el dibujo sin el compositor). */
+  /* Dumps the card to a PNG file (to check the drawing without the compositor). */
   bool dumpPng(const std::string &ruta, std::string *err = nullptr);
-  /* (v1.16) para el guion del panel: un clic del boton izquierdo en (x, y) del lienzo virtual, por el mismo camino que
-     uno del raton de verdad (el que decide que golpes llegan al bucle del panel) */
+  /* (v1.16) for the panel's script: a left button click at (x, y) of the virtual canvas, through the same path as one of the
+     real mouse (the one that decides which hits reach the panel's loop) */
   void clicPrueba(float x, float y);
-  /* (v1.16) para probar el servicio: contestar la tarjeta como si se hubiera picado (`3d`, `2d` o `close`) */
+  /* (v1.16) to test the service: answer the card as if it had been clicked (`3d`, `2d` or `close`) */
   void contestaPrueba(const std::string &accion);
-  /* (v1.16) y para arrastrar (un deslizador): apretar en (x, y), mover a (x, y) con el boton apretado, soltar */
-  void ratonPrueba(int que, float x, float y);   /* que: 1 = apretar, 0 = mover, -1 = soltar */
+  /* (v1.16) and to drag (a slider): press at (x, y), move to (x, y) with the button down, release */
+  void ratonPrueba(int que, float x, float y);   /* que: 1 = press, 0 = move, -1 = release */
 
-  /* Preferencia de pantalla para la tarjeta (nombre o modelo, sin distinguir
-     mayúsculas; por ejemplo "DP-4"). Sin esto se elige solo, y por defecto se buscan
-     las palabras odyssey / syncmaster / g90 en el monitor que anuncia el compositor.
-     Vale también la variable de entorno ODYSSEYVK_PANTALLA. */
+  /* Preference of screen for the card (name or model, case insensitive; for instance "DP-4"). Without this it is chosen by
+     itself, and by default the words odyssey / syncmaster / g90 are looked for in the monitor the compositor announces.
+     The environment variable ODYSSEYVK_PANTALLA is valid too. */
   void setPantalla(const std::string &pista);
-  /* Cierto si la pantalla elegida se reconoció como el panel del Odyssey (o la pediste
-     tú a propósito). Si es false, avisa: puede que la tarjeta caiga en otro monitor. */
+  /* True if the chosen screen was recognised as the Odyssey's panel (or the user asked for it on purpose). If false, give
+     notice: the card may land on another monitor. */
   bool pantallaReconocida() const;
 
-  /* Cierto si el compositor nos cerró la conexión de la capa (algo salió mal con el
-     tamaño o con el lienzo). Desde ahi la tarjeta no vuelve a aparecer: reiniciar el
-     servicio la recupera. */
+  /* True if the compositor closed the layer's connection on us (something went wrong with the size or with the canvas). From
+     then on the card does not appear again: restarting the service recovers it. */
   bool conexionCaida() const;
-  /* Una entrada en la barra de tareas mientras el panel esta abierto (v1.04). Las capas (layer-shell)
-     nunca salen en el gestor de tareas de KDE, asi que se pone al lado una ventana normal de 1x1
-     transparente, con el nombre y el icono de OdysseyVK y sin entrada de raton: lo que se ve es su
-     boton en la barra. Cerrarla desde la barra cierra el panel (`entradaCerrada`). */
+  /* An entry in the task bar while the panel is open (v1.04). Layers (layer-shell) never appear in KDE's task manager, so a
+     normal 1x1 transparent window is put next to it, with OdysseyVK's name and icon and without mouse input: what is seen is
+     its button in the bar. Closing it from the bar closes the panel (`entradaCerrada`). */
   void ponEntradaBarra(const std::string &titulo);
   void quitaEntradaBarra();
   bool entradaCerrada() const;
 
-  /* Comprueba si el compositor puso la capa en la pantalla pedida; si no, la rehace
-     (como mucho dos veces) y deja el motivo en `lastError()`. Devuelve true si reaccionó. */
+  /* Checks whether the compositor put the layer on the requested screen; if not, it remakes it (twice at most) and leaves the
+     reason in `lastError()`. Returns true if it reacted. */
   bool corrigeColocacion();
-  /* true una sola vez cada vez que `corrigeColocacion()` detecta algo, para avisar. */
+  /* true only once each time `corrigeColocacion()` detects something, to give notice. */
   bool hayAvisoColocacion();
 
-  /* Todas las pantallas que anunció el compositor, para elegir `pantalla=`. */
+  /* All the screens the compositor announced, to choose `pantalla=`. */
   std::vector<std::string> pantallas() const;
 
-  /* Monitor donde se colocó la tarjeta y su escala, para los mensajes. */
+  /* Monitor where the card was placed and its scale, for the messages. */
   std::string outputName() const;
   double scale() const;
 

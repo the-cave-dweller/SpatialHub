@@ -1,12 +1,12 @@
-/* efectos_fuentes.cpp — (v1.18) las fuentes publicas de efectos: comprobar y bajar solo la diferencia. Ver efectos.h.
-   Solo en `odysseyvk` (el SHA-1 es de libcrypto): el panel arranca `odysseyvk efectos fuentes|bajar` aparte.
+/* efectos_fuentes.cpp — (v1.18) the public sources of effects: check and download only the difference. See efectos.h.
+   Only in `odysseyvk` (the SHA-1 is libcrypto's): the panel starts `odysseyvk efectos fuentes|bajar` apart.
 
-   Lo de GitHub: GET https://api.github.com/repos/DUENO/REPO/git/trees/HEAD?recursive=1 da cada archivo del repositorio con
-   su `sha`, el SHA-1 de git de su contenido (sha1("blob <tamano>\0" + contenido)), y su `size`. El mismo SHA-1 de cada
-   archivo de la carpeta de ReShade dice, sin bajar nada, que hay ya y que no. Lo que falta se baja de
-   https://raw.githubusercontent.com/DUENO/REPO/HEAD/<ruta> y se comprueba con ese SHA-1 antes de ponerlo.
-   Para las pruebas: ODYSSEYVK_EFECTOS_API=base (el arbol es base + DUENO_REPO + ".json") y ODYSSEYVK_EFECTOS_RAW=base
-   (cada archivo, base + DUENO_REPO + "/" + ruta), por ejemplo file:// a una carpeta de pruebas. */
+   GitHub's part: GET https://api.github.com/repos/OWNER/REPO/git/trees/HEAD?recursive=1 gives each file of the repository with
+   its `sha`, the git SHA-1 of its content (sha1("blob <size>\0" + content)), and its `size`. The same SHA-1 of each file in the
+   ReShade folder says, without downloading anything, what is already there and what is not. What is missing is downloaded from
+   https://raw.githubusercontent.com/OWNER/REPO/HEAD/<path> and checked with that SHA-1 before being put in place.
+   For the tests: ODYSSEYVK_EFECTOS_API=base (the tree is base + OWNER_REPO + ".json") and ODYSSEYVK_EFECTOS_RAW=base (each
+   file, base + OWNER_REPO + "/" + path), for instance file:// to a tests folder. */
 #include "efectos.h"
 
 #include "util.h"
@@ -35,14 +35,14 @@ namespace fs = std::filesystem;
 namespace efectos {
 namespace {
 
-/* ---- lo de cada archivo ---- */
+/* ---- each file's part ---- */
 std::string hex(const unsigned char *d, unsigned n) {
   static const char *k = "0123456789abcdef";
   std::string s;
   for (unsigned i = 0; i < n; i++) s += k[d[i] >> 4], s += k[d[i] & 15];
   return s;
 }
-/* el SHA-1 de git de un contenido: sha1("blob <tamano>\0" + contenido) */
+/* the git SHA-1 of a content: sha1("blob <size>\0" + content) */
 std::string blobDe(const std::string &contenido) {
   const std::string cab = "blob " + std::to_string(contenido.size());
   unsigned char d[EVP_MAX_MD_SIZE];
@@ -68,8 +68,8 @@ std::string nombreBase(const std::string &r) {
   return b == std::string::npos ? r : r.substr(b + 1);
 }
 
-/* ---- programas aparte (curl) ---- */
-/* corre `args` y devuelve su codigo de salida; su salida estandar, en *salida */
+/* ---- separate programs (curl) ---- */
+/* runs `args` and returns its exit code; its standard output, in *salida */
 int correr(const std::vector<std::string> &args, std::string *salida) {
   int tubo[2];
   if (::pipe(tubo) != 0) return -1;
@@ -98,16 +98,16 @@ int correr(const std::vector<std::string> &args, std::string *salida) {
   if (salida) *salida = s;
   return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
-/* baja una URL a un archivo: "" si bien, si no el motivo («no-encontrada», «limite» o el codigo) */
+/* downloads a URL to a file: "" if fine, otherwise the reason («no-encontrada», «limite» or the code) */
 std::string bajarUrl(const std::string &url, const std::string &destino) {
   std::string cod;
-  /* sin datos de nadie: el agente de curl de siempre, y lo de GitHub que pide su API */
+  /* without anybody's data: curl's usual agent, and the GitHub part its API asks for */
   const int r = correr({"curl", "-sS", "-L", "--max-time", "60", "-H", "Accept: application/vnd.github+json", "-o", destino, "-w",
                         "%{http_code}", url},
                        &cod);
   cod = strTrim(cod);
-  if (r == 0 && (cod == "200" || cod == "000")) return {};   /* 000: file:// (las pruebas) */
-  if (cod == "404" || r == 37) return "no-encontrada";        /* 37: el archivo de file:// no esta */
+  if (r == 0 && (cod == "200" || cod == "000")) return {};   /* 000: file:// (the tests) */
+  if (cod == "404" || r == 37) return "no-encontrada";        /* 37: the file:// file is not there */
   if (cod == "403" || cod == "429") return "limite";
   return "curl " + std::to_string(r) + (cod.empty() ? std::string() : " · HTTP " + cod);
 }
@@ -116,7 +116,7 @@ std::string slug(const std::string &repo) {
   std::replace(s.begin(), s.end(), '/', '_');
   return s;
 }
-/* cada trozo de la ruta, con lo que no va tal cual en una URL (espacios...) en %XX */
+/* each piece of the path, with what cannot go as it is in a URL (spaces...) in %XX */
 std::string rutaUrl(const std::string &ruta) {
   std::string o;
   for (unsigned char c : ruta) {
@@ -138,7 +138,7 @@ std::string urlArchivo(const Fuente &f, const std::string &ruta) {
   return std::string("https://raw.githubusercontent.com/") + f.repo + "/HEAD/" + rutaUrl(ruta);
 }
 
-/* ---- el arbol de GitHub: lo justo de JSON (cadenas con sus escapes y numeros) ---- */
+/* ---- GitHub's tree: just enough JSON (strings with their escapes and numbers) ---- */
 struct Remoto {
   std::string ruta, sha;
   long long tam = 0;
@@ -167,7 +167,7 @@ bool cadenaJson(const std::string &s, size_t &i, std::string &out) {
         if (i + 4 >= s.size()) return false;
         unsigned cp = (unsigned)std::strtoul(s.substr(i + 1, 4).c_str(), nullptr, 16);
         i += 4;
-        /* sin pares sustitutos (rutas de shaders: no hacen falta) */
+        /* without surrogate pairs (shader paths: not needed) */
         if (cp < 0x80) out += (char)cp;
         else if (cp < 0x800) out += (char)(0xC0 | (cp >> 6)), out += (char)(0x80 | (cp & 0x3F));
         else out += (char)(0xE0 | (cp >> 12)), out += (char)(0x80 | ((cp >> 6) & 0x3F)), out += (char)(0x80 | (cp & 0x3F));
@@ -178,7 +178,7 @@ bool cadenaJson(const std::string &s, size_t &i, std::string &out) {
   }
   return false;
 }
-/* los objetos de "tree": sus "path", "type", "sha" y "size" (no hay objetos dentro de ellos) */
+/* the "tree" objects: their "path", "type", "sha" and "size" (there are no objects inside them) */
 bool leerArbol(const std::string &json, std::vector<Remoto> &out, std::string *err) {
   size_t i = json.find("\"tree\"");
   if (i == std::string::npos) {
@@ -209,24 +209,24 @@ bool leerArbol(const std::string &json, std::vector<Remoto> &out, std::string *e
       campos[clave] = valor;
       if (i < json.size() && json[i] == ',') i++;
     }
-    if (i < json.size()) i++;   /* la } */
+    if (i < json.size()) i++;   /* the } */
     if (campos["type"] == "blob" && !campos["path"].empty() && campos["sha"].size() == 40)
       out.push_back({campos["path"], campos["sha"], std::atoll(campos["size"].c_str())});
   }
   return true;
 }
 
-/* ---- lo que ya hay en la carpeta de ReShade ---- */
+/* ---- what is already in the ReShade folder ---- */
 struct Local {
-  std::map<std::string, std::string> shaDe;                  /* «Shaders/SweetFX/CRT.fx» → su SHA-1 de git */
-  std::set<std::string> shas;                                /* todos */
-  std::map<std::string, std::vector<std::string>> porNombre;  /* «shaders/crt.fx» (lo de arriba y el nombre) → sus rutas */
-  std::map<std::string, std::vector<std::string>> porSha;     /* un contenido → donde esta */
+  std::map<std::string, std::string> shaDe;                  /* «Shaders/SweetFX/CRT.fx» → its git SHA-1 */
+  std::set<std::string> shas;                                /* all of them */
+  std::map<std::string, std::vector<std::string>> porNombre;  /* «shaders/crt.fx» (the top part and the name) → its paths */
+  std::map<std::string, std::vector<std::string>> porSha;     /* a content → where it is */
 };
 Local indexar(const std::string &carpeta) {
   Local l;
-  /* (v1.18) lo que el usuario borro (efectos::aLaPapelera) cuenta como contenido que ya tiene: no se vuelve a bajar. Solo
-     su contenido: no entra en los duplicados ni en los nombres, que son de lo que esta en uso */
+  /* (v1.18) what the user deleted (efectos::aLaPapelera) counts as content already there: it is not downloaded again. Only its
+     content: it does not go in the duplicates nor in the names, which are for what is in use */
   {
     std::error_code ec;
     const fs::path pap = fs::path(carpeta) / "Papelera";
@@ -257,17 +257,16 @@ Local indexar(const std::string &carpeta) {
   return l;
 }
 
-/* ---- (v1.18) los efectos de MAKO ----
-   Rodolfo: «anade tambien un descargador e instalador para los efectos de mako» y «que los efectos de mako sean
-   opcionales, boton de descarga bajo un listado dropdown para no ser intrusivo». Son los .fx que MAKO le da a su
-   vkBasalt: cinco suyos (Bleach Bypass, Noir, Clarity, Levels Plus, Crop Stretch; GPL-3.0) y catorce de SweetFX y de
-   crosire con las anotaciones cambiadas (MIT y BSD), mas el ReShade.fxh de crosire (CC0). Estan en su repositorio
-   (eugeniosegala/MAKO, en kMakoBase) y, con MAKO instalado, tambien en /usr/share/mako-render/vkbasalt-shaders.
-   MEDIDO el 28-nov con mako-render 5.0.0: los 23 archivos del paquete son identicos, por su SHA-1 de git, a los del
-   repositorio. Por eso, con MAKO instalado, cada archivo se copia del paquete si es el mismo que dice GitHub (no se baja),
-   y si GitHub no responde se instala lo del paquete tal cual. Aqui corren en el visor, sobre lo capturado, como los
-   demas: no hace falta MAKO ni su vkBasalt para usarlos. ODYSSEYVK_MAKO_EFECTOS: otra carpeta en vez de la del paquete
-   (las pruebas; vacia, ninguna) */
+/* ---- (v1.18) MAKO's effects ----
+   Rodolfo: «anade tambien un descargador e instalador para los efectos de mako» and «que los efectos de mako sean
+   opcionales, boton de descarga bajo un listado dropdown para no ser intrusivo». They are the .fx MAKO gives its vkBasalt: five
+   of its own (Bleach Bypass, Noir, Clarity, Levels Plus, Crop Stretch; GPL-3.0) and fourteen from SweetFX and crosire with the
+   annotations changed (MIT and BSD), plus crosire's ReShade.fxh (CC0). They are in its repository (eugeniosegala/MAKO, in
+   kMakoBase) and, with MAKO installed, also in /usr/share/mako-render/vkbasalt-shaders. MEASURED on 28 Nov with mako-render
+   5.0.0: the package's 23 files are identical, by their git SHA-1, to the repository's. That is why, with MAKO installed, each
+   file is copied from the package if it is the same one GitHub says (it is not downloaded), and if GitHub does not answer the
+   package's are installed as they are. Here they run in the viewer, on what is captured, like the others: neither MAKO nor its
+   vkBasalt are needed to use them. ODYSSEYVK_MAKO_EFECTOS: another folder instead of the package's (the tests; empty, none) */
 const char *const kMakoBase = "plugin/py_modules/mako_plugin/vkbasalt_shaders/";
 bool esMako(const Fuente &f) { return std::strcmp(f.id, "mako") == 0; }
 std::string carpetaMakoLocal() {
@@ -277,15 +276,15 @@ std::string carpetaMakoLocal() {
   return !c.empty() && fs::is_directory(c, ec) ? c : std::string();
 }
 
-/* la ruta de un archivo del repositorio en la carpeta: lo de despues de su primer «Shaders» o «Textures» (sin mirar
-   mayusculas), dentro de la de la carpeta; vacio si no va (README, licencias, lo de otros programas) */
+/* a repository file's path in the folder: what comes after its first «Shaders» or «Textures» (ignoring case), inside the
+   folder's own; empty if it does not go in (README, licences, other programs' things) */
 std::string rutaLocal(const Fuente &f, const std::string &ruta) {
   if (esMako(f)) {
-    /* (v1.18) los de MAKO: solo los de su carpeta de efectos, sin subcarpetas, a Shaders/MAKO. Sus .fx, con «MAKO_»
-       delante: Clarity, Curves, Vibrance y los demas se llaman como los de ReShade y SweetFX sin ser los mismos (MAKO
-       dice que su Clarity y su Levels Plus son otros), y con el nombre de siempre no entrarian donde ya estan aquellos
-       (nunca se pisa uno que haya) ni se sabria cual es cual en la lista. Su ReShade.fxh va a su lado, sin cambiar, y
-       solo si la carpeta no tiene ya uno (la regla de los nombres de abajo); sus licencias y su SOURCE.md, tambien */
+    /* (v1.18) MAKO's: only those of its effects folder, without subfolders, to Shaders/MAKO. Its .fx, with «MAKO_» in front:
+       Clarity, Curves, Vibrance and the others are named like ReShade's and SweetFX's without being the same (MAKO says its
+       Clarity and its Levels Plus are different ones), and with the usual name they would not go in where those already are (one
+       that is there is never stepped on) nor would one know which is which in the list. Its ReShade.fxh goes next to them,
+       unchanged, and only if the folder does not have one already (the names rule below); its licences and its SOURCE.md, too */
     const std::string base = kMakoBase;
     if (ruta.rfind(base, 0) != 0) return {};
     std::string n = ruta.substr(base.size());
@@ -303,7 +302,7 @@ std::string rutaLocal(const Fuente &f, const std::string &ruta) {
     if (m != "shaders" && m != "textures") continue;
     std::string rel = m == "shaders" ? "Shaders" : "Textures";
     for (size_t j = k + 1; j < trozos.size(); j++) rel += "/" + trozos[j];
-    /* las cabeceras de ReShade, solo de las de crosire (las demas llevan copias suyas, a veces viejas) */
+    /* ReShade's headers, only from crosire's (the others carry copies of their own, sometimes old) */
     const std::string nb = nombreBase(rel);
     if ((nb == "ReShade.fxh" || nb == "ReShadeUI.fxh") && std::string(f.id) != "reshade-shaders") return {};
     return rel;
@@ -311,7 +310,7 @@ std::string rutaLocal(const Fuente &f, const std::string &ruta) {
   return {};
 }
 
-/* lo de arriba (Shaders o Textures) y el nombre, sin mayusculas: dos archivos con la misma clave serian un duplicado */
+/* the top part (Shaders or Textures) and the name, in lower case: two files with the same key would be a duplicate */
 std::string claveNombre(const std::string &rel) {
   const size_t barra = rel.find('/');
   return minusculas(rel.substr(0, barra + 1) + nombreBase(rel));
@@ -326,7 +325,7 @@ struct Plan {
   int nuevos = 0, cambian = 0, conflictos = 0, total = 0;
   long long bytes = 0;
   std::string error;
-  bool delPaquete = false;   /* (v1.18) GitHub no respondio y la lista sale del paquete de MAKO instalado */
+  bool delPaquete = false;   /* (v1.18) GitHub did not answer and the list comes from the installed MAKO package */
 };
 Plan planear(const Fuente &f, const Local &l, const std::string &tmp) {
   Plan p;
@@ -337,7 +336,7 @@ Plan planear(const Fuente &f, const Local &l, const std::string &tmp) {
   std::string e;
   if (p.error.empty() && (!leer(arbol, json) || !leerArbol(json, rs, &e))) p.error = e.empty() ? "arbol ilegible" : e;
   if (!p.error.empty()) {
-    /* (v1.18) los de MAKO, sin GitHub: lo que trae su paquete instalado, con su SHA-1 de git calculado aqui */
+    /* (v1.18) MAKO's, without GitHub: what its installed package brings, with its git SHA-1 computed here */
     const std::string local = esMako(f) ? carpetaMakoLocal() : std::string();
     if (local.empty()) return p;
     rs.clear();
@@ -356,11 +355,11 @@ Plan planear(const Fuente &f, const Local &l, const std::string &tmp) {
     const std::string rel = rutaLocal(f, r.ruta);
     if (rel.empty() || !vistas.insert(rel).second) continue;
     p.total++;
-    /* ese contenido ya esta (aqui o en otro sitio, o ya va en esta misma bajada): nada */
+    /* that content is already there (here or elsewhere, or already goes in this same download): nothing */
     if (l.shas.count(r.sha) || shasPlan.count(r.sha)) continue;
-    /* (v1.18) Rodolfo: «dont replace old ones, delete duplicated downloaded files». Si ya hay uno con ese nombre (en el
-       mismo sitio, distinto, o en otro), se queda el que hay y este no se baja; tampoco dos con el mismo nombre en una
-       bajada */
+    /* (v1.18) Rodolfo: «dont replace old ones, delete duplicated downloaded files». If there already is one with that name (in
+       the same place, different, or elsewhere), the one there stays and this one is not downloaded; nor two with the same name
+       in one download */
     const std::string clave = claveNombre(rel);
     if (l.shaDe.count(rel) || l.porNombre.count(clave) || nombresPlan.count(clave)) {
       p.conflictos++;
@@ -386,7 +385,7 @@ void escribirEstado(const std::string &nombre, const std::string &txt) {
   }
   std::rename((r + ".nuevo").c_str(), r.c_str());
 }
-/* la linea de una fuente en efectos-fuentes, cambiando solo la suya */
+/* a source's line in efectos-fuentes, changing only its own */
 void anotarFuente(const std::string &id, const Plan &p) {
   std::map<std::string, std::string> lineas;
   {
@@ -418,7 +417,7 @@ int comprobarFuentes(const std::vector<std::string> &ids, bool decir) {
   }
   escribirEstado("efectos-comprobando", "estado = comprobando\npid = " + std::to_string((long)::getpid()) + "\nhora = " +
                                             std::to_string(horaComprobacion()) + "\n");
-  limpiarDuplicados(decir);   /* lo bajado que haya quedado duplicado, fuera antes de mirar */
+  limpiarDuplicados(decir);   /* downloaded ones left duplicated, out before looking */
   const Local l = indexar(carpeta);
   const std::string tmp = carpetaTmp();
   int fallos = 0;
@@ -453,11 +452,11 @@ bool quitarFuente(const std::string &id, int *cuantos, std::string *err) {
   if (!f) return falla("no hay fuente " + id);
   if (carpeta.empty()) return falla("no hay carpeta de ReShade");
   if (const Bajada b = leerBajada(); b.enMarcha) return falla("hay una bajada en marcha (" + b.id + ")");
-  /* mientras tanto el panel dice que se esta mirando (y no deja picar otra cosa) */
+  /* meanwhile the panel says it is being looked at (and does not let anything else be clicked) */
   escribirEstado("efectos-comprobando", "estado = comprobando\npid = " + std::to_string((long)::getpid()) + "\nhora = " +
                                             std::to_string(horaComprobacion()) + "\n");
   auto hecho = [&] { escribirEstado("efectos-comprobando", "estado = hecho\nhora = " + std::to_string(horaComprobacion()) + "\n"); };
-  /* lo que tiene su repositorio */
+  /* what its repository has */
   const std::string tmp = carpetaTmp();
   const std::string arbol = tmp + "/arbol-" + f->id + ".json";
   std::string e = bajarUrl(urlArbol(*f), arbol), json;
@@ -465,7 +464,7 @@ bool quitarFuente(const std::string &id, int *cuantos, std::string *err) {
   if (e.empty() && (!leer(arbol, json) || !leerArbol(json, rs, &e)) && e.empty()) e = "arbol ilegible";
   std::error_code ec;
   fs::remove(arbol, ec);
-  if (!e.empty() && esMako(*f) && !carpetaMakoLocal().empty()) {   /* los de MAKO, sin GitHub: lo de su paquete */
+  if (!e.empty() && esMako(*f) && !carpetaMakoLocal().empty()) {   /* MAKO's, without GitHub: its package's */
     rs.clear();
     for (const auto &en : fs::directory_iterator(carpetaMakoLocal(), ec)) {
       std::string contenido;
@@ -478,16 +477,16 @@ bool quitarFuente(const std::string &id, int *cuantos, std::string *err) {
     hecho();
     return falla(e);
   }
-  /* lo que hay aqui con ese mismo contenido */
+  /* what is here with that same content */
   const Local l = indexar(carpeta);
   std::set<std::string> rutas;
   for (const Remoto &r : rs) {
-    if (rutaLocal(*f, r.ruta).empty()) continue;   /* lo que esa fuente no pone aqui no cuenta */
+    if (rutaLocal(*f, r.ruta).empty()) continue;   /* what that source does not put here does not count */
     const auto it = l.porSha.find(r.sha);
     if (it == l.porSha.end()) continue;
     for (const std::string &rel : it->second) {
       const std::string nb = minusculas(nombreBase(rel));
-      if (nb == "reshade.fxh" || nb == "reshadeui.fxh") continue;   /* las cabeceras de todos se quedan */
+      if (nb == "reshade.fxh" || nb == "reshadeui.fxh") continue;   /* everybody's headers stay */
       rutas.insert(rel);
     }
   }
@@ -498,13 +497,13 @@ bool quitarFuente(const std::string &id, int *cuantos, std::string *err) {
     fs::create_directories(a.parent_path(), ec);
     fs::remove(a, ec);
     fs::rename(de, a, ec);
-    if (ec) {   /* otra particion: copiar y borrar */
+    if (ec) {   /* another partition: copy and delete */
       ec.clear();
       fs::copy_file(de, a, fs::copy_options::overwrite_existing, ec);
       if (!ec) fs::remove(de, ec);
     }
     if (!ec) n++;
-    /* la subcarpeta que se quede vacia, fuera (sin tocar Shaders ni Textures) */
+    /* the subfolder left empty, out (without touching Shaders or Textures) */
     for (fs::path p = de.parent_path(); p.filename() != "Shaders" && p.filename() != "Textures" && p != fs::path(carpeta); p = p.parent_path()) {
       std::error_code e2;
       if (!fs::is_empty(p, e2) || e2) break;
@@ -512,7 +511,7 @@ bool quitarFuente(const std::string &id, int *cuantos, std::string *err) {
     }
   }
   if (cuantos) *cuantos = n;
-  /* y su estado, de nuevo: ahora le faltan */
+  /* and its state, again: now it is missing them */
   {
     const Local l2 = indexar(carpeta);
     const Plan p = planear(*f, l2, tmp);
@@ -538,14 +537,14 @@ bool bajarFuente(const std::string &id, std::string *err) {
   };
   if (!f) return falla("no hay fuente " + id);
   if (carpeta.empty()) return falla("no hay carpeta de ReShade");
-  /* una a la vez */
+  /* one at a time */
   if (const Bajada b = leerBajada(); b.enMarcha) return falla("ya hay una bajada en marcha (" + b.id + ")");
   anotar("bajando", 0, 0, "");
   const std::string tmp = carpetaTmp();
   const Local l = indexar(carpeta);
   Plan p = planear(*f, l, tmp);
   if (!p.error.empty()) return falla(p.error);
-  /* todo a una carpeta aparte y comprobado; si algo no cuadra, no se pone nada */
+  /* everything to a separate folder and checked; if something does not add up, nothing is put in place */
   const std::string lote = tmp + "/" + id;
   std::error_code ec;
   fs::remove_all(lote, ec);
@@ -554,7 +553,8 @@ bool bajarFuente(const std::string &id, std::string *err) {
   for (const Plan::Pieza &pz : p.bajar) {
     const std::string destino = lote + "/" + pz.rel;
     fs::create_directories(fs::path(destino).parent_path(), ec);
-    /* (v1.18) los de MAKO: si su paquete instalado trae ese mismo archivo (por su SHA-1), se copia de ahi y no se baja */
+    /* (v1.18) MAKO's: if its installed package brings that same file (by its SHA-1), it is copied from there and not
+       downloaded */
     std::string contenido;
     bool copiado = false;
     if (const std::string local = esMako(*f) ? carpetaMakoLocal() : std::string(); !local.empty()) {
@@ -574,8 +574,8 @@ bool bajarFuente(const std::string &id, std::string *err) {
     if (!leer(destino, contenido) || blobDe(contenido) != pz.r.sha) return falla(pz.r.ruta + ": no es el que dice GitHub");
     anotar("bajando", ++hecho, (long)p.bajar.size(), "");
   }
-  /* y a su sitio: solo lo que no esta; nunca se pisa uno que ya haya (si aparecio mientras, se deja el que hay). Cada uno
-     se apunta en efectos-bajados: es lo unico que limpiarDuplicados puede borrar */
+  /* and into place: only what is not there; one that is there is never stepped on (if it appeared meanwhile, the one there
+     stays). Each one is noted in efectos-bajados: it is the only thing limpiarDuplicados may delete */
   int puestos = 0;
   std::ofstream bajados(rutaEstadoOdyssey("efectos-bajados"), std::ios::app);
   for (const Plan::Pieza &pz : p.bajar) {
@@ -598,7 +598,7 @@ bool bajarFuente(const std::string &id, std::string *err) {
     std::printf("[efectos] %s: %d copiados del paquete de MAKO instalado%s\n", id.c_str(), delPaqueteN,
                 p.delPaquete ? " (GitHub no respondio: lo que trae el paquete)" : " (los mismos que en GitHub, sin bajarlos)");
   limpiarDuplicados(true);
-  /* y lo que queda (nada, si todo fue bien) */
+  /* and what is left (nothing, if all went well) */
   Plan despues = planear(*f, indexar(carpeta), tmp);
   fs::remove(tmp + "/arbol-" + id + ".json", ec);
   anotarFuente(id, despues);
@@ -607,9 +607,9 @@ bool bajarFuente(const std::string &id, std::string *err) {
 }
 
 int limpiarDuplicados(bool decir) {
-  /* (v1.18) Rodolfo: «delete duplicated downloaded files». De lo que bajo OdysseyVK (efectos-bajados), lo que tenga otro
-     igual (mismo contenido) o con su nombre (en Shaders/ o en Textures/) se borra: lo mas nuevo primero, asi entre dos
-     bajados se queda el de antes. Lo tuyo no se toca nunca */
+  /* (v1.18) Rodolfo: «delete duplicated downloaded files». Of what OdysseyVK downloaded (efectos-bajados), what has another equal
+   one (same content) or one with its name (in Shaders/ or in Textures/) is deleted: the newest first, so between two downloaded
+   ones the earlier one stays. The user's own is never touched */
   const std::string carpeta = efectos::carpeta();
   if (carpeta.empty()) return 0;
   std::vector<std::string> lineas;
@@ -634,7 +634,7 @@ int limpiarDuplicados(bool decir) {
     }
     const std::string &rel = c[1];
     const auto it = l.shaDe.find(rel);
-    if (it == l.shaDe.end()) {   /* ya no esta: fuera de la lista */
+    if (it == l.shaDe.end()) {   /* it is no longer there: out of the list */
       quedan[k] = false;
       continue;
     }
@@ -644,7 +644,7 @@ int limpiarDuplicados(bool decir) {
     const fs::path ruta = fs::path(carpeta) / rel;
     fs::remove(ruta, ec);
     if (ec) continue;
-    /* y sus carpetas, si quedan vacias (sin pasar de Shaders/ o Textures/) */
+    /* and their folders, if left empty (without going past Shaders/ or Textures/) */
     for (fs::path d = ruta.parent_path(); d.filename() != "Shaders" && d.filename() != "Textures" && fs::is_empty(d, ec); d = d.parent_path())
       fs::remove(d, ec);
     auto quitar = [&](std::vector<std::string> &v) { v.erase(std::remove(v.begin(), v.end(), rel), v.end()); };

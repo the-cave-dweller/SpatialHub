@@ -14,7 +14,7 @@
      - by its files: EasyAntiCheat, BattlEye and the others leave their folder or their launcher in the game's;
      - VAC leaves no files: Steam's cache says it (appcache/appinfo.vdf), which keeps each game's store categories; number 8
        is «Valve Anti-Cheat». MEASURED on 28 Nov in Rodolfo's (11 MB, format 0x07564429): 3820 applications, 112 with
-       category 8 (Counter-Strike 2, Team Fortress 2, Dota 2...); of his 12 installed games, none with anticheat files.
+       category 8 (Counter-Strike 2, Team Fortress 2, Dota 2...); of the 12 games installed there, none with anticheat files.
    Only headers and the C++ library: it is used by the layer (inside the game) and the program (src/anticheat.cpp). */
 #pragma once
 

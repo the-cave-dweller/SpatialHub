@@ -1,7 +1,7 @@
-/* weave.h — la trama ("weave") real del panel: genera por columna la vista que le toca a cada ojo.
-   Es el mismo modelo que usa el firmware del Odyssey 3D (DimencoWeaving): por cada esquina de la
-   pantalla se calculan v2 (coeficientes de fase), v3 (tangente de dirección ojo-pantalla) y v4 (rampa
-   de fase por canal) y el interpolador del GPU reconstruye el campo, que es afín. */
+/* weave.h — the panel's real weave: it generates, per column, the view each eye gets.
+   It is the same model the Odyssey 3D firmware uses (DimencoWeaving): for each corner of the screen v2 (phase
+   coefficients), v3 (tangent of the eye-screen direction) and v4 (phase ramp per channel) are computed, and the GPU's
+   interpolator rebuilds the field, which is affine. */
 #ifndef ODYSSEY_WEAVE_H
 #define ODYSSEY_WEAVE_H
 
@@ -10,82 +10,73 @@
 #include <string>
 
 struct EyePose {
-  double x = 0.0;        /* cm, marco de pantalla (0 = centro horizontal) */
-  double y = 8.3916;     /* cm hacia abajo desde el centro de la pantalla */
-  double z = 65.1113;    /* cm de distancia a la pantalla */
+  double x = 0.0;        /* cm, screen frame (0 = horizontal centre) */
+  double y = 8.3916;     /* cm downwards from the screen's centre */
+  double z = 65.1113;    /* cm of distance to the screen */
 };
 
 struct WeaveTuning {
-  /* pendiente del filtro triangular entre vistas: el paso de una vista a la otra ocupa 1/pendiente del
-     ciclo. La de Samsung es 10 (casi un escalon). El 26-nov se probo 4 de fabrica para que al mover la
-     cabeza la imagen del otro ojo entrara poco a poco, y Rodolfo vio las cuerdas de una guitarra
-     dobles («duplica cuerdas»); probando en marcha entre el 10 y el 100 % se quedo con el 10. En el panel:
-     «Suavizar entre las vistas» (`filtro` en serve.conf). */
+  /* slope of the triangular filter between views: going from one view to the other takes 1/slope of the cycle. Samsung's is
+     10 (almost a step). On 26 Nov a default of 4 was tried so that, when moving the head, the other eye's image came in little
+     by little, and Rodolfo saw a guitar's strings double («duplica cuerdas»); trying live between 10 and 100 %, the choice was
+     10. In the panel: «Suavizar entre las vistas» (`filtro` in serve.conf). */
   float filterSlope = 10.0f;
-  float xtalkFac = 0.0128535f; /* crosstalk estático (pre-distorsión) */
-  float xtalkDyn = 0.0f;       /* crosstalk dependiente de la posición de la pupila */
+  float xtalkFac = 0.0128535f; /* static crosstalk (pre-distortion) */
+  float xtalkDyn = 0.0f;       /* crosstalk dependent on the pupil's position */
   float contrast = 1.0f;
   float corrAScale = 1.0f;
-  float conv = 0.0f;           /* convergencia: desplazamiento horizontal de una vista */
-  float align = 0.0f;          /* desfase de fase global (ciclos) para alinear con la lente física */
-  float pitch = 1.0f;          /* escala de la rampa de fase (pitch efectivo de la lente) */
-  /* Rampa extra de fase, en ciclos por pixel de panel, que SUMA a la de la configuracion
-     (`rampa_x` / `rampa_y` en serve.conf). Mueve solo el paso de la rejilla escrita, sin tocar
-     los desfases entre canales: si el paso escrito no coincide con el de la lente del panel, las
-     dos tramas baten y salen franjas gruesas por toda la imagen. `pitch` no sirve para eso porque
-     escala la rampa de la lente entera y afloja la inclinacion (medido, v0.42).
-     Teclas: `[` y `]` en x, `;` y `'` en y; `8` las pone a cero. */
+  float conv = 0.0f;           /* convergence: horizontal shift of one view */
+  float align = 0.0f;          /* global phase offset (cycles) to align with the physical lens */
+  float pitch = 1.0f;          /* scale of the phase ramp (effective pitch of the lens) */
+  /* Extra phase ramp, in cycles per panel pixel, which is ADDED to the configuration's (`rampa_x` / `rampa_y` in serve.conf).
+     It moves only the pitch of the written grid, without touching the offsets between channels: if the written pitch does not
+     match the panel lens's, the two patterns beat and thick bands come out all over the image. `pitch` is no use for that
+     because it scales the whole lens ramp and loosens the slant (measured, v0.42).
+     Keys: `[` and `]` in x, `;` and `'` in y; `8` sets them to zero. */
   float rampaDX = 0.0f;
   float rampaDY = 0.0f;
-  /* Capas por profundidad: cuanto se estira el relieve a CADA LADO del plano de apoyo.
-     `ganFondo` manda sobre lo que queda detras de la pantalla (lo empuja hacia dentro) y
-     `ganFrente` sobre lo que sale fuera de ella. Los dos en 1 es el comportamiento de siempre;
-     subiendo `ganFondo` se atrasa el fondo sin tocar los primeros planos, que es lo que hace
-     el conversor de Windows con las bandas de `scene_dspr` (near_diff_scale -0,5 ·
-     far_diff_scale 1,0) y con los signos de `dspr_scale(-)` / `dspr_scale(+)`.
-     El tope oficial por ojo (+12,67 puntos hacia fuera y 9,98 hacia dentro sobre 3840) se
-     aplica DESPUES de este escalado, asi que por mucho que se suba no se sale del presupuesto
-     de Samsung. Teclas: `j`/`k` el fondo, `u`/`i` el frente, de 0,05 en 0,05. */
+  /* Layers by depth: how much the relief is stretched on EACH SIDE of the rest plane.
+     `ganFondo` rules over what lies behind the screen (it pushes it inwards) and `ganFrente` over what comes out of it. Both
+     at 1 is the usual behaviour; raising `ganFondo` moves the background back without touching the foreground, which is what
+     the Windows converter does with the bands of `scene_dspr` (near_diff_scale -0.5 · far_diff_scale 1.0) and with the signs
+     of `dspr_scale(-)` / `dspr_scale(+)`.
+     The official limit per eye (+12.67 points outwards and 9.98 inwards over 3840) is applied AFTER this scaling, so however
+     much it is raised it does not leave Samsung's budget. Keys: `j`/`k` the background, `u`/`i` the front, 0.05 at a time. */
   float ganFondo = 1.0f;
   float ganFrente = 1.0f;
-  /* Empuje por capa: ademas de estirar, cada banda puede recibir un desplazamiento FIJO, en
-     puntos de panel, que se suma al que ya le toca por su profundidad. Sirve para llevar una
-     banda entera a un plano concreto (subtitulos, ventanas, el fondo del plano) sin depender de
-     donde caiga el plano de apoyo. Es el `far_diff_popup -1,0` de las bandas de `scene_dspr` y el
-     `depth_offset` de la capa `overlay` de `degraph` en la config de Windows. Positivo = hacia
-     fuera de la pantalla. 0 es como estaba. Teclas: `h`/`l` el fondo y `y`/`o` el frente, de 0,5
-     puntos en 0,5. */
+  /* Push per layer: besides stretching, each band can get a FIXED shift, in panel points, added to the one it already gets by
+     its depth. It serves to take a whole band to a given plane (subtitles, windows, the background of the shot) without
+     depending on where the rest plane falls. It is the `far_diff_popup -1.0` of the bands of `scene_dspr` and the
+     `depth_offset` of the `overlay` layer of `degraph` in the Windows config. Positive = out of the screen. 0 is as it was.
+     Keys: `h`/`l` the background and `y`/`o` the front, 0.5 points at a time. */
   float empFondo = 0.0f;
   float empFrente = 0.0f;
-  /* Dos planos (paralaje por laminas, como en el Nintendo 3DS). Cuanto se aplasta el mapa de
-     profundidad hacia los DOS unicos valores que `DepthNet` encuentra en el cuadro: 0 deja el
-     relieve continuo de siempre (lo que arranca el programa y lo que estaba hasta ahora) y 1 deja
-     dos laminas planas, cada una con su desplazamiento, que luego se colocan con `j`/`k` (atras),
-     `u`/`i` (delante), `h`/`l` y `y`/`o` (empuje fijo de cada lamina). No es un numero de la trama:
-     se aplica en el mapa, en la CPU, y por eso no entra en el bloque de la trama ni gasta ancho de
-     banda. Teclas: `g` sube la dureza y `v` la baja, de 0,1 en 0,1. */
+  /* Two planes (parallax by sheets, as on the Nintendo 3DS). How much the depth map is squashed towards the only TWO values
+     `DepthNet` finds in the frame: 0 leaves the usual continuous depth (what the program starts with and what was there until
+     now) and 1 leaves two flat sheets, each with its shift, which are then placed with `j`/`k` (behind), `u`/`i` (in front),
+     `h`/`l` and `y`/`o` (fixed push of each sheet). It is not a weave number: it is applied on the map, on the CPU, and that is
+     why it does not go in the weave's block nor spend bandwidth. Keys: `g` raises the hardness and `v` lowers it, 0.1 at a
+     time. */
   float planos = 0.0f;
-  /* Muestras intermedias entre las dos laminas (v0.50). Con las dos laminas y dureza baja el tramo
-     del centro es una rampa: se nota el degradado entre una capa y la otra. Cada muestra agrega un
-     nivel a mitad de camino con su propia meseta, asi el centro se ve solido y el paso entre niveles
-     sigue siendo suave (por eso el canto no se corta ni parpadea). 0 = la rampa continua de siempre,
-     1 = atras / medio / delante, hasta 3. Tampoco es un numero de la trama: vive en el mapa.
-     Teclas: `n` agrega una muestra y `m` la quita. */
+  /* Intermediate samples between the two sheets (v0.50). With the two sheets and low hardness the middle stretch is a ramp: the
+     gradient between one layer and the other is noticeable. Each sample adds a level half way with its own plateau, so the
+     centre looks solid and the step between levels is still smooth (that is why the edge neither breaks nor flickers). 0 = the
+     usual continuous ramp, 1 = back / middle / front, up to 3. It is not a weave number either: it lives in the map.
+     Keys: `n` adds a sample and `m` removes it. */
   int muestras = 0;
-  bool capaTocada = false;   /* al menos una tecla de capas pulsada: manda lo del visor */
+  bool capaTocada = false;   /* at least one layer key pressed: the viewer's values rule */
   bool weave = true;
-  bool topBottom = false;      /* video arriba/abajo en lugar de lado a lado */
-  bool swapLR = false;         /* profundidad invertida -> alternar */
-  /* Patron de un solo ojo (v0.59): 0 = imagen normal, 1 = vista izquierda blanca y derecha
-     negra, 2 = al reves. Sirve para medir el paso contra la LENTE, no contra una foto de Windows:
-     con un ojo cerrado, si el paso escrito es el de la lente el ojo abierto ve la pantalla entera
-     de un solo tono; si no, ve bandas diagonales blanco/negro, y cuanto mas anchas, mas cerca.
-     Tecla `b` (da la vuelta 0 -> 1 -> 2 -> 0); `8` lo apaga. Solo en el visor Vulkan. */
+  bool topBottom = false;      /* top and bottom video instead of side by side */
+  bool swapLR = false;         /* inverted depth -> toggle */
+  /* Single-eye pattern (v0.59): 0 = normal image, 1 = left view white and right view black, 2 = the other way round. It serves
+     to measure the pitch against the LENS, not against a Windows photo: with one eye closed, if the written pitch is the
+     lens's the open eye sees the whole screen in a single tone; if not, it sees diagonal black/white bands, and the wider they
+     are, the closer. Key `b` (goes round 0 -> 1 -> 2 -> 0); `8` turns it off. Only in the Vulkan viewer. */
   int unOjo = 0;
 };
 
-/* Esquina del campo: lo mismo que Weave::fill pero sin tocar el contexto GL, para que
-   el trazador Vulkan use exactamente los mismos números. */
+/* Corner of the field: the same as Weave::fill but without touching the GL context, so that the Vulkan renderer uses exactly
+   the same numbers. */
 struct CornerAttrs {
   float v2[2];
   float v3[2];
@@ -95,16 +86,16 @@ struct CornerAttrs {
 struct LensField;
 CornerAttrs lensCorner(const LensField &f, const EyePose &e, int W, int H, double ndcX, double ndcY);
 
-/* Modelo analítico del campo de la lente. Valores capturados de un G90XF (ver README). */
+/* Analytical model of the lens's field. Values captured from a G90XF (see README). */
 struct LensField {
-  double kx = 0.5539365133;      /* ciclos de fase por píxel en x */
-  double ky = 0.1600504557;      /* ciclos de fase por píxel en y (pendiente de la lente) */
-  double c00[3] = {0.23046875, 0.4150390625, 0.599609375}; /* fase en la esquina superior izquierda */
-  double pxPcm = 0.01554;        /* paso de píxel, cm */
-  double slant = 0.28893;        /* pendiente lenticular */
-  double ezEffRef = 86.6526;     /* profundidad efectiva de la pila a la distancia nominal */
-  double optZ = 65.11129;        /* distancia de trabajo nominal, cm */
-  double fxOverFy = 5.23903;     /* razón altura_pila/paso_lente (constante geométrica) */
+  double kx = 0.5539365133;      /* phase cycles per pixel in x */
+  double ky = 0.1600504557;      /* phase cycles per pixel in y (the lens's slope) */
+  double c00[3] = {0.23046875, 0.4150390625, 0.599609375}; /* phase at the top left corner */
+  double pxPcm = 0.01554;        /* pixel pitch, cm */
+  double slant = 0.28893;        /* lenticular slope */
+  double ezEffRef = 86.6526;     /* effective depth of the stack at the nominal distance */
+  double optZ = 65.11129;        /* nominal working distance, cm */
+  double fxOverFy = 5.23903;     /* ratio stack_height/lens_pitch (geometric constant) */
 };
 
 class Weave {
@@ -116,23 +107,23 @@ public:
   void setEye(const EyePose &e) { eye_ = e; }
   const EyePose &eye() const { return eye_; }
   void setTuning(const WeaveTuning &t) { tune_ = t; }
-  /* 3 = lente y scaler listos · 1 o 2 = solo uno · 0 = ninguno (indicador en la esquina). */
+  /* 3 = lens and scaler ready · 1 or 2 = only one · 0 = none (indicator in the corner). */
   void setHud(int st) { hud_ = st; }
-  /* v=0 arriba (0) o v=1 arriba (1, lo que produce mpv con FLIP_Y=1 y el patron de prueba). */
+  /* v=0 at the top (0) or v=1 at the top (1, what mpv produces with FLIP_Y=1 and the test pattern). */
   void setSrcFlipY(int f) { srcFlipY_ = f; }
   const WeaveTuning &tuning() const { return tune_; }
   void setField(const LensField &f) { field_ = f; }
   const LensField &field() const { return field_; }
 
-  /* Mapas de corrección del panel (grises). Sin ficheros se usan neutros (A=0, B=128). */
+  /* The panel's correction maps (greys). Without files neutral ones are used (A=0, B=128). */
   void setCorrectionsFromPng(const std::string &a, const std::string &b);
   bool correctionsLoaded() const { return corrReal_; }
 
-  /* Calcula los atributos de las 4 esquinas para el ojo actual y sube el VBO. */
+  /* Computes the attributes of the 4 corners for the current eye and uploads the VBO. */
   void refreshCorners();
   CornerAttrs fill(double ndcX, double ndcY) const;
 
-  /* Dibuja la trama usando una textura SBS (mitad izquierda = vista izquierda del fichero). */
+  /* Draws the weave using an SBS texture (left half = the file's left view). */
   void draw(GLuint srcTex);
 
 private:
