@@ -1,30 +1,30 @@
 #pragma once
-/* efectos.h — (v1.18) los efectos de ReShade (.fx) sobre los juegos, dentro del visor 3D.
+/* efectos.h — (v1.18) the ReShade effects (.fx) on games, inside the 3D viewer.
    Rodolfo: «Add a shaders icon to each game on the games tab menu, use the code from daedalus to get them working, and
    use my folder for the shader and lut files ... the shaders must have a toggle pill, each of them a scrollbar and their
    respective setting sliders», «as you can take advantage of depth just as original reshade did».
 
-   vkDaedalus (un vkBasalt con menu, zlib) los corre DENTRO del juego, como capa de Vulkan. Aqui no: el visor los pasa
-   sobre cada cuadro que captura del juego, antes del 3D. Asi valen para cualquier juego (sin capa en el juego) y tienen
-   profundidad siempre, la de la red o la de DLSS (la que ya usa el 3D), donde ReShade solo la tiene si el juego le deja
-   su bufer de profundidad. Tambien pasan por los cuadros que genera MAKO, que llegan al visor por la captura.
+   vkDaedalus (a vkBasalt with a menu, zlib) runs them INSIDE the game, as a Vulkan layer. Not here: the viewer passes them over
+   each frame it captures from the game, before the 3D. That way they are valid for any game (no layer in the game) and always
+   have depth, the network's or DLSS's (the one the 3D already uses), where ReShade only has it if the game lets it have its
+   depth buffer. They also go over the frames MAKO generates, which reach the viewer through the capture.
 
-   El compilador es el de ReShade (ReShade FX → SPIR-V, de crosire, BSD-3), en la version de vkDaedalus con sus arreglos
-   (third_party/reshadefx). Los .fx y sus texturas (las LUT) se leen de la carpeta nuestra, ~/.config/odysseyvk/reshade
-   (Shaders/ y Textures/, con sus subcarpetas; la primera vez se copia de la de vkDaedalus o vkBasalt), o de la de
-   `efectos_carpeta` en serve.conf. Las fuentes publicas bajan ahi.
+   The compiler is ReShade's (ReShade FX → SPIR-V, by crosire, BSD-3), in vkDaedalus's version with its fixes
+   (third_party/reshadefx). The .fx and their textures (the LUTs) are read from our own folder, ~/.config/odysseyvk/reshade
+   (Shaders/ and Textures/, with their subfolders; the first time it is copied from vkDaedalus's or vkBasalt's), or from
+   serve.conf's `efectos_carpeta`. The public sources download there.
 
-   Los ajustes: ~/.config/odysseyvk/effects/all.conf (General → Efectos: los de todos los juegos) y
-   ~/.config/odysseyvk/effects/APPID.conf (el icono de efectos de la caratula: los de ese juego). Un juego sin el suyo
-   usa los de todos. Por dentro, como los de vkBasalt: `effects = A:B`, `disabledEffects = B`, `A.Valor = 1.5`,
-   `A.Vector[1] = 0.2`, `A@DEFINE = 1`; y `puestos = si|no` (todos apagados de una vez). */
+   The settings: ~/.config/odysseyvk/effects/all.conf (General → Efectos: those of all the games) and
+   ~/.config/odysseyvk/effects/APPID.conf (the effects icon on the cover: those of that game). A game without its own uses
+   everybody's. Inside, like vkBasalt's: `effects = A:B`, `disabledEffects = B`, `A.Valor = 1.5`, `A.Vector[1] = 0.2`,
+   `A@DEFINE = 1`; and `puestos = si|no` (all off at once). */
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "haz.h"   /* (v1.18) ShaderBeam: sus ajustes van con los de los efectos */
+#include "haz.h"   /* (v1.18) ShaderBeam: its settings go with the effects' */
 
 namespace reshadefx {
 struct effect_module;
@@ -32,173 +32,173 @@ struct effect_module;
 
 namespace efectos {
 
-/* la carpeta de los efectos: `efectos_carpeta` de serve.conf, o la nuestra (carpetaPropia), que la primera vez se copia
-   de ~/.config/vkdaedalus/reshade, ~/.config/vkBasalt-overlay/reshade o ~/.config/vkBasalt/reshade (la primera que haya;
-   sin ninguna, vacia con Shaders/ y Textures/); vacio si no se pudo */
+/* the effects folder: serve.conf's `efectos_carpeta`, or our own (carpetaPropia), which the first time is copied from
+   ~/.config/vkdaedalus/reshade, ~/.config/vkBasalt-overlay/reshade or ~/.config/vkBasalt/reshade (the first one there is;
+   without any, empty with Shaders/ and Textures/); empty if it could not be done */
 std::string carpeta();
-/* (v1.18) Borrar un efecto de la carpeta sin perderlo: su archivo pasa a `carpeta()/Papelera` (fuera de Shaders/, asi que
-   deja de salir en la lista; de ahi se recupera a mano). Las fuentes publicas cuentan lo de la papelera como «ya lo
-   tienes» y no lo vuelven a bajar. Deja en *destino donde quedo */
+/* (v1.18) Deleting an effect from the folder without losing it: its file goes to `carpeta()/Papelera` (outside Shaders/, so it
+   stops appearing in the list; it is recovered from there by hand). The public sources count what is in the bin as «you already
+   have it» and do not download it again. Leaves in *destino where it ended up */
 bool aLaPapelera(const std::string &ruta, std::string *destino, std::string *err);
 std::string carpetaPropia();   /* (v1.18) ~/.config/odysseyvk/reshade */
-/* sus carpetas de sombreadores y de texturas (Shaders/ y Textures/ con todas sus subcarpetas) */
+/* its shader and texture folders (Shaders/ and Textures/ with all their subfolders) */
 std::vector<std::string> carpetasSombreadores();
 std::vector<std::string> carpetasTexturas();
-/* los .fx que hay: nombre (sin .fx) → ruta. Si dos se llaman igual, el mas cerca de Shaders/ */
+/* the .fx there are: name (without .fx) → path. If two have the same name, the one nearest to Shaders/ */
 std::map<std::string, std::string> disponibles();
 
 struct Efecto {
-  std::string nombre;   /* «CRT», como el archivo sin .fx */
-  bool activo = true;   /* su pastilla */
+  std::string nombre;   /* «CRT», like the file without .fx */
+  bool activo = true;   /* its pill */
   std::vector<std::pair<std::string, std::string>> valores;   /* «Gamma» → «2.493», «Angle[0]» → «0.005» */
-  std::vector<std::pair<std::string, std::string>> defs;      /* «PI» → «3.1415927» (#define del efecto) */
+  std::vector<std::pair<std::string, std::string>> defs;      /* «PI» → «3.1415927» (the effect's #define) */
   const std::string *valor(const std::string &clave) const;
   void fijar(const std::string &clave, const std::string &v);
 };
 struct Ajustes {
-  bool puestos = false;          /* el interruptor de todos */
-  std::vector<Efecto> lista;     /* en el orden en que se aplican */
-  bool propio = false;           /* (al leer) vienen del archivo del juego, no de los de todos */
-  haz::Ajustes haz;              /* (v1.18) ShaderBeam (haz.h): no es un efecto de ReShade, corre en la trama a cada refresco */
+  bool puestos = false;          /* the switch for all */
+  std::vector<Efecto> lista;     /* in the order they are applied */
+  bool propio = false;           /* (when reading) they come from the game's file, not from everybody's */
+  haz::Ajustes haz;              /* (v1.18) ShaderBeam (haz.h): it is not a ReShade effect, it runs in the weave on every refresh */
   Efecto *buscar(const std::string &nombre);
   bool algoQueAplicar() const;
 };
-/* los de fabrica: los favoritos de Rodolfo (su vkdaedalus.conf del 27-nov), con CRT y DPX apagados */
+/* the defaults: Rodolfo's favourites (the vkdaedalus.conf of 27 Nov), with CRT and DPX off */
 Ajustes deFabrica();
-/* "" = todos los juegos */
+/* "" = all the games */
 std::string rutaAjustes(const std::string &appid);
-/* los del juego si tiene los suyos; si no, los de todos; si tampoco, los de fabrica */
+/* the game's if it has its own; otherwise, everybody's; otherwise, the defaults */
 Ajustes cargar(const std::string &appid);
-/* (v1.18) los videos llevan los suyos, aparte de los juegos: su «appid» es kVideos (effects/video.conf). Rodolfo: «los
-   efectos no sirven en videos», «que los efectos para videos sean recordados de forma independiente». Sin su archivo no
-   toman los de todos los juegos: empiezan con los de fabrica, apagados */
+/* (v1.18) videos carry their own, apart from the games: their «appid» is kVideos (effects/video.conf). Rodolfo: «los
+   efectos no sirven en videos», «que los efectos para videos sean recordados de forma independiente». Without their file they
+   do not take those of all the games: they start with the defaults, off */
 inline const char *const kVideos = "video";
-/* (v1.18) el reescalado de los videos (reescala.h): un efecto propio, que no esta en la carpeta. El visor lo pone el
-   primero de la cadena con ese nombre; su .fx (reescala_fx.h) se deja en la carpeta de ejecucion y esta es su ruta
-   (vacia si no se pudo escribir) */
+/* (v1.18) the video upscaling (reescala.h): an effect of our own, not in the folder. The viewer puts it first in the chain with
+   that name; its .fx (reescala_fx.h) is left in the runtime folder and this is its path (empty if it could not be written) */
 inline const char *const kReescalado = "OdysseyVK_Reescalado";
 std::string rutaReescalado();
 bool guardar(const std::string &appid, const Ajustes &a, std::string *err = nullptr);
-/* el juego vuelve a los de todos */
+/* the game goes back to everybody's */
 bool quitarPropios(const std::string &appid);
-/* (v1.18) PERFILES. Rodolfo: «crea un sistema de guardado de perfiles, con perfiles en juegos y perfiles en videos, que se
-   puedan borrar y crear». Un perfil es una copia con nombre de unos ajustes (la lista, cada valor, el interruptor
-   general): ~/.config/odysseyvk/effects/perfiles/juegos/NOMBRE.conf o .../videos/NOMBRE.conf, con el formato de siempre.
-   Los de los juegos se cargan en los de todos los juegos o en los de uno; los de los videos, en los de los videos */
-std::string nombrePerfil(const std::string &escrito);   /* el nombre limpio, o vacio si no vale (sin / \ : ni puntos; hasta 40) */
-std::vector<std::string> perfiles(bool videos);         /* los que hay, por orden */
+/* (v1.18) PROFILES. Rodolfo: «crea un sistema de guardado de perfiles, con perfiles en juegos y perfiles en videos, que se
+   puedan borrar y crear». A profile is a named copy of some settings (the list, each value, the general switch):
+   ~/.config/odysseyvk/effects/perfiles/juegos/NAME.conf or .../videos/NAME.conf, with the usual format. The games' are loaded
+   into those of all the games or into one's; the videos', into the videos' */
+std::string nombrePerfil(const std::string &escrito);   /* the clean name, or empty if it is not valid (without / \ : or dots; up to 40) */
+std::vector<std::string> perfiles(bool videos);         /* the ones there are, in order */
 bool guardarPerfil(bool videos, const std::string &nombre, const Ajustes &a, std::string *err = nullptr);
 bool cargarPerfil(bool videos, const std::string &nombre, Ajustes &a);
 bool borrarPerfil(bool videos, const std::string &nombre);
-/* para vigilar cambios: la hora de cambio de los dos archivos que pueden valer para ese juego, juntas */
+/* to watch for changes: the modification time of the two files that may hold for that game, together */
 long long firma(const std::string &appid);
 
-/* ---- lo que enseña el panel de cada efecto: sus controles (las `uniform` con anotaciones ui_*) ---- */
+/* ---- what the panel shows of each effect: its controls (the `uniform`s with ui_* annotations) ---- */
 struct Control {
   enum Tipo { Real, Entero, Bool, Lista } tipo = Real;
-  std::string nombre;        /* el de la uniform: la clave en los ajustes */
-  std::string rotulo;        /* ui_label, o el nombre */
+  std::string nombre;        /* the uniform's: the key in the settings */
+  std::string rotulo;        /* ui_label, or the name */
   std::string ayuda;         /* ui_tooltip */
   std::string categoria;     /* ui_category */
   int componentes = 1;       /* float2 → 2: «Angle[0]», «Angle[1]» */
   float minimo = 0.0f, maximo = 1.0f, paso = 0.0f;
-  std::vector<std::string> opciones;   /* ui_items de combo/radio */
-  float defecto[4] = {0, 0, 0, 0};    /* el valor que trae el .fx */
-  bool color = false;        /* ui_type = color: componentes de 0 a 1 */
+  std::vector<std::string> opciones;   /* ui_items of combo/radio */
+  float defecto[4] = {0, 0, 0, 0};    /* the value the .fx brings */
+  bool color = false;        /* ui_type = color: components from 0 to 1 */
 };
 struct Descripcion {
   bool ok = false;
   std::string error;
   std::vector<Control> controles;
-  bool usaProfundidad = false;   /* tiene una textura DEPTH */
-  bool computo = false;          /* tiene pases de computo: aqui no corren */
+  bool usaProfundidad = false;   /* it has a DEPTH texture */
+  bool computo = false;          /* it has compute passes: they do not run here */
 };
-/* (v1.18) si el .fx usa la profundidad: lo dice su texto (GetLinearizedDepth, DepthBuffer, `: DEPTH`, la de qUINT...).
-   ReShade.fxh declara la textura DEPTH para todos, asi que el modulo no sirve. Sin compilar: rapido para las 139 de la
-   lista de añadir. MEDIDO en la carpeta de Rodolfo: 39 de 139 */
+/* (v1.18) whether the .fx uses the depth: its text says so (GetLinearizedDepth, DepthBuffer, `: DEPTH`, qUINT's...).
+   ReShade.fxh declares the DEPTH texture for all, so the module is no use. Without compiling: fast for the 139 in the add list.
+   MEASURED in Rodolfo's folder: 39 of 139 */
 bool usaProfundidad(const std::string &ruta);
-/* (v1.18) el modo rendimiento de ShaderHub (shaderhub.h): apaga, en esos ajustes ya leidos, los efectos puestos que leen
-   la profundidad. Devuelve cuantos y, en *cuales, sus nombres. No guarda nada: es lo que se le da a la cadena */
+/* (v1.18) ShaderHub's performance mode (shaderhub.h): turns off, in those settings already read, the effects that are on and
+   read the depth. Returns how many and, in *cuales, their names. It saves nothing: it is what is given to the chain */
 int apagarLosDeProfundidad(Ajustes &a, std::string *cuales = nullptr);
-/* compila el .fx (sin SPIR-V) y saca sus controles; se guarda por ruta y hora de cambio */
+/* compiles the .fx (without SPIR-V) and takes its controls out; kept by path and modification time */
 Descripcion describir(const std::string &ruta);
-/* el valor de un control: el de los ajustes o, si no lo dicen, el del .fx */
+/* a control's value: the settings' or, if they do not say, the .fx's */
 float valorDe(const Efecto &e, const Control &c, int componente);
 std::string claveDe(const Control &c, int componente);
 
-/* ---- compilar de verdad (el visor y la prueba) ---- */
+/* ---- real compiling (the viewer and the test) ---- */
 struct Compilado {
   bool ok = false;
   std::string error, avisos;
   std::shared_ptr<reshadefx::effect_module> modulo;
-  std::map<std::string, std::vector<uint32_t>> spirv;   /* punto de entrada → SPIR-V */
+  std::map<std::string, std::vector<uint32_t>> spirv;   /* entry point → SPIR-V */
 };
-/* `ancho` x `alto`: BUFFER_WIDTH y BUFFER_HEIGHT; la profundidad va como la da el visor (255 = cerca, sin linealizar) */
+/* `ancho` x `alto`: BUFFER_WIDTH and BUFFER_HEIGHT; the depth goes as the viewer gives it (255 = near, not linearised) */
 std::shared_ptr<Compilado> compilar(const std::string &ruta, int ancho, int alto,
                                     const std::vector<std::pair<std::string, std::string>> &defs);
-/* una textura de un .fx (su anotacion `source`): busca en las carpetas de texturas */
+/* a texture of an .fx (its `source` annotation): looked for in the texture folders */
 std::string rutaTextura(const std::string &nombre);
 
-/* ---- (v1.18) la vista previa de los efectos: con su casilla palomeada en la pestana Efectos, el panel (en una columna a
-   la izquierda, sin velo) lo apunta en $XDG_RUNTIME_DIR/odysseyvk-efectos-vista-pide: donde va el juego (x, y, ancho y
-   alto) y la x de la raya, en fracciones de la pantalla; cada segundo y al cambiar. El visor, debajo, pinta ahi el juego,
-   a la izquierda de la raya sin efectos y a la derecha con ellos (VkWeave::ponerVista); con la raya en 0, como la pide el
-   panel, el juego entero con sus efectos (si el interruptor general esta puesto). Sin el archivo no se pinta nada ---- */
-/* (v1.23) `soloIzquierda`: a la izquierda de la raya la fuente y a la derecha lo que el visor ya pinta (su vista de
-   profundidad), sin copiarle nada encima */
-/* (v1.25) `modo`: 0 la de siempre · 1 `soloIzquierda` · 2 la vista de depuracion de ShaderBeam: no se copia nada (el haz
-   va en la trama, y la vista previa de los efectos la tapaba); el visor pone ahi su raya, sus barras y su cuadro, y
-   (x, ancho) es lo que deja ver la columna del panel */
+/* ---- (v1.18) the effects preview: with its checkbox ticked in the Efectos tab, the panel (in a column on the left, without a
+   veil) notes it in $XDG_RUNTIME_DIR/odysseyvk-efectos-vista-pide: where the game goes (x, y, width and height) and the x of the
+   line, in fractions of the screen; every second and on changing. The viewer, underneath, paints the game there, without effects
+   to the left of the line and with them to the right (VkWeave::ponerVista); with the line at 0, as the panel asks for it, the
+   whole game with its effects (if the general switch is on). Without the file nothing is painted ---- */
+/* (v1.23) `soloIzquierda`: the source to the left of the line and, to the right, what the viewer already paints (its depth
+   view), without copying anything over it */
+/* (v1.25) `modo`: 0 the usual one · 1 `soloIzquierda` · 2 ShaderBeam's debug view: nothing is copied (the beam goes in the
+   weave, and the effects preview covered it); the viewer puts its line, its bars and its box there, and (x, width) is what the
+   panel's column leaves visible */
 void pedirVista(float x, float y, float w, float h, float corte, int modo = 0);
-void soltarVista();   /* al quitar la casilla, salir de la pestana o cerrar el panel */
-/* lo pedido hace menos de 2,5 s (sin el quinto numero en el archivo: la raya en medio; 0 = sin raya); falso si no hay */
+void soltarVista();   /* on unticking the checkbox, leaving the tab or closing the panel */
+/* what was asked for less than 2.5 s ago (without the fifth number in the file: the line in the middle; 0 = no line); false if
+   there is none */
 bool vistaPedida(float *x, float *y, float *w, float *h, float *corte, bool *soloIzquierda = nullptr, int *modo = nullptr);
 
-/* ---- (v1.18) fuentes publicas de efectos: los repositorios de ReShade mas conocidos, con su boton de bajar ----
-   Rodolfo: «add some public shader sources to the list with their download button» y «gray out already downloaded one
-   unless the files differ, never duplicate files, always download the difference». No se baja el repositorio entero: se
-   pide su arbol a GitHub (la API de arboles: cada archivo con su SHA-1 de git) y se compara con lo que ya hay en la
-   carpeta de ReShade, por contenido. Lo que ya esta (en cualquier sitio) no se baja; lo que se llama como uno que ya hay
-   (en el mismo sitio y distinto, o en otro) tampoco: se queda el que hay (Rodolfo: «dont replace old ones, delete
-   duplicated downloaded files»); lo demas se baja, sin pisar nada. Solo lo de Shaders/ y Textures/ del repositorio, cada
-   uno a la de la carpeta; ReShade.fxh y ReShadeUI.fxh solo de los de crosire. Cada archivo bajado se comprueba con su
-   SHA-1 de git antes de ponerlo y se apunta en ~/.local/state/odysseyvk/efectos-bajados: si despues queda duplicado (otro
-   igual o con su nombre), limpiarDuplicados lo borra. Lo hace `odysseyvk efectos fuentes` (comprobar), `odysseyvk
-   efectos bajar ID` y `odysseyvk efectos limpiar` (efectos_fuentes.cpp, con libcrypto); el panel los arranca aparte */
+/* ---- (v1.18) public sources of effects: the best-known ReShade repositories, with their download button ----
+   Rodolfo: «add some public shader sources to the list with their download button» and «gray out already downloaded one
+   unless the files differ, never duplicate files, always download the difference». The whole repository is not downloaded: its
+   tree is requested from GitHub (the trees API: each file with its git SHA-1) and compared with what is already in the ReShade
+   folder, by content. What is already there (anywhere) is not downloaded; what is named like one that is there (in the same place
+   and different, or elsewhere) neither: the one there stays (Rodolfo: «dont replace old ones, delete duplicated downloaded
+   files»); the rest is downloaded, stepping on nothing. Only what is in the repository's Shaders/ and Textures/, each to the
+   folder's own; ReShade.fxh and ReShadeUI.fxh only from crosire's. Each downloaded file is checked with its git SHA-1 before being
+   put in place and noted in ~/.local/state/odysseyvk/efectos-bajados: if later it ends up duplicated (another equal one or with its
+   name), limpiarDuplicados deletes it. It is done by `odysseyvk efectos fuentes` (check), `odysseyvk efectos bajar ID` and
+   `odysseyvk efectos limpiar` (efectos_fuentes.cpp, with libcrypto); the panel starts them apart */
 struct Fuente {
   const char *id, *nombre, *repo, *nota;
 };
 const std::vector<Fuente> &fuentesPublicas();
-/* lo que dijo la ultima comprobacion de una (~/.local/state/odysseyvk/efectos-fuentes) */
+/* what the last check of one said (~/.local/state/odysseyvk/efectos-fuentes) */
 struct EstadoFuente {
   bool comprobada = false;
   int nuevos = 0, cambian = 0, conflictos = 0, total = 0;
   long long bytes = 0;
   long hora = 0;
-  std::string error;   /* «no-encontrada», «limite» (GitHub dijo que no por ahora) u otro */
+  std::string error;   /* «no-encontrada», «limite» (GitHub said not for now) or another */
 };
 std::map<std::string, EstadoFuente> leerFuentes();
-long horaComprobacion();            /* la de la ultima comprobacion completa, 0 si nunca */
-bool comprobando();                 /* hay una `odysseyvk efectos fuentes` en marcha */
-/* la bajada en marcha o la ultima (~/.local/state/odysseyvk/efectos-bajada) */
+long horaComprobacion();            /* the time of the last complete check, 0 if never */
+bool comprobando();                 /* an `odysseyvk efectos fuentes` is running */
+/* the download in progress or the last one (~/.local/state/odysseyvk/efectos-bajada) */
 struct Bajada {
   bool enMarcha = false, lista = false;
   std::string id, error;
   long hecho = 0, total = 0, hora = 0;
 };
 Bajada leerBajada();
-/* `odysseyvk efectos ARGS...`, aparte y suelto (como mako::lanzarOrden) */
+/* `odysseyvk efectos ARGS...`, apart and loose (like mako::lanzarOrden) */
 bool lanzarOrden(const std::vector<std::string> &args, std::string *err = nullptr);
-/* (efectos_fuentes.cpp, solo en `odysseyvk`) comprobar unas (todas si `ids` va vacio) y bajar una */
+/* (efectos_fuentes.cpp, only in `odysseyvk`) check some (all if `ids` is empty) and download one */
 int comprobarFuentes(const std::vector<std::string> &ids, bool decir);
-/* (v1.18) borra lo bajado por OdysseyVK que haya quedado duplicado (mismo contenido o mismo nombre que otro); cuantos */
+/* (v1.18) deletes what OdysseyVK downloaded that ended up duplicated (same content or same name as another); how many */
 int limpiarDuplicados(bool decir);
 bool bajarFuente(const std::string &id, std::string *err);
-/* (v1.18) Rodolfo: «que en los efectos descargados de reshade junto a ya la tienes haya forma de eliminar». Quita de la
-   carpeta lo que hay de esa fuente: cada archivo de Shaders/ y Textures/ con el MISMO contenido que uno de su repositorio
-   (los que hayas cambiado tu se quedan, y ReShade.fxh y ReShadeUI.fxh tambien: los usan todos). No se borran: pasan a
-   `carpeta()/Quitadas/ID/`, fuera de lo que se mira, asi que la fuente vuelve a salir con su boton de descargar. En
-   *cuantos, los que movio. `odysseyvk efectos quitar ID` */
+/* (v1.18) Rodolfo: «que en los efectos descargados de reshade junto a ya la tienes haya forma de eliminar». Takes out of the
+   folder what there is from that source: each file of Shaders/ and Textures/ with the SAME content as one of its repository (those
+   the user changed stay, and ReShade.fxh and ReShadeUI.fxh too: everybody uses them). They are not deleted: they go to
+   `carpeta()/Quitadas/ID/`, outside what is looked at, so the source appears again with its download button. In *cuantos, the ones
+   it moved. `odysseyvk efectos quitar ID` */
 bool quitarFuente(const std::string &id, int *cuantos = nullptr, std::string *err = nullptr);
 
 }  // namespace efectos
