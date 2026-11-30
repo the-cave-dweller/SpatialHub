@@ -5921,14 +5921,14 @@ static int cmdServe(int argc, char **argv) {
   double avisoT = 0.0;
   std::string tarjetaUuid, tarjetaApp;         /* window we put the card on */
   double tarjetaT = 0.0;
-  /* the tray icon (v1.03): click = settings panel, middle click = the Juegos tab */
+  /* el icono de la bandeja (v1.03): clic = panel de ajustes, clic central = la pestana Juegos */
   Bandeja bandeja;
   double bandejaIntento = -100.0;
   bandeja.alPicar([&](const std::string &como) {
     const pid_t p = ::fork();
     if (p == 0) {
       ::setsid();
-      /* (v1.16) the light panel (odysseyvk-panel) if it is there */
+      /* (v1.16) el panel ligero (odysseyvk-panel) si esta */
       if (como == "medio") execPanelDeAjustes({"--juegos"});
       else execPanelDeAjustes({});
       ::_exit(127);
@@ -5936,8 +5936,8 @@ static int cmdServe(int argc, char **argv) {
     std::printf("[bandeja] %s: el panel de ajustes\n", como.c_str());
     std::fflush(stdout);
   });
-  /* the update (v0.95): GitHub's version is looked at half a minute after starting and then every six hours; with a newer
-     one, the card at the edge says so (once per version) */
+  /* la actualizacion (v0.95): se mira la version de GitHub medio minuto despues de arrancar y luego
+     cada seis horas; con una mas nueva, la tarjeta de la orilla lo avisa (una vez por version) */
   double proximaComprobacion = 0.0;
   bool tarjetaActualizacion = false;
   double tarjetaActT = 0.0;
@@ -7654,14 +7654,14 @@ static int cmdServe(int argc, char **argv) {
           std::fflush(stdout);
         } else if (!esJuego(w.appId) && cfg.modo != "flat" && !(fija == cfg.porApp.end() && cfg.modo == "ask" && hayTarjeta) &&
                    !dry) {
-          /* experimental branch: always automatic (Rodolfo: «it should override, will always be auto now»), except with
-             `modo = flat` put by hand (v1.16, PR #2): then what is not noted stays in 2D. (v1.16) And the first time of a
-             video application (with nothing noted), first the card at the top right: 3D or 2D, and whether it is remembered
-             (Rodolfo, about Noa3's PR #2: «he is right, it must be a popup first so that the overlay appears only after
-             selecting ... and remembering, please make a consistent option to the pill»). Until something is chosen nothing
-             is touched: neither viewer, nor lens, nor scaler, nor the panel's mode. Neither a card nor the mode stored for
-             the application: the viewer starts as normal video, looks at the first seconds and, if it is a split video,
-             changes by itself. Games go their own way. */
+          /* rama experimental: siempre automatico (Rodolfo: «it should override, will always be auto now»), salvo con
+             `modo = flat` puesto a mano (v1.16, PR #2): entonces lo no apuntado se queda en 2D. (v1.16) Y la primera
+             vez de una aplicacion de video (sin nada apuntado), antes la tarjeta de arriba a la derecha: 3D o 2D, y si
+             se recuerda (Rodolfo, de la PR #2 de Noa3: «he is right, it must be a popup first so that the overlay
+             appears only after selecting ... and remembering, please make a consistent option to the pill»). Hasta
+             elegir no se toca nada: ni visor, ni lente, ni scaler, ni el modo del panel.
+             Ni tarjeta ni el modo guardado para la aplicacion: el visor arranca como video normal, mira los
+             primeros segundos y, si es un video dividido, se cambia solo. Los juegos siguen por su camino. */
           hijo = spawnViewer(exe, w.uuid, "detectar", cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo,
                              cfg.suavizado, &cfg, false, std::string(), false, true);   /* (v1.16) a video, always */
           hijoDesde = now;
