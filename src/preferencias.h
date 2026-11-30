@@ -40,7 +40,7 @@ struct Juego {
    Steam Linux Runtimes, the redistributables). Without `conCaratulas` (the service, v1.15) the images are not loaded. */
 std::vector<Juego> juegosSteam(bool conCaratulas = true);
 /* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. */
-bool lanzarJuego(const std::string &id, std::string *err = nullptr);
+bool lanzarJuego(const std::string &id, std::string *err = nullptr, const std::string &connector = std::string());
 
 struct Valores {
   std::string modo = "ask";       /* ask · conv · sbs · flat */
@@ -74,6 +74,7 @@ struct Valores {
   bool profDlss = true;                  /* the game's own depth in some way (`fuente_profundidad` is not `neural`) */
   int depthSource = 0;                   /* (v1.48) the mode of the game open now, or what new ones get: 0 native · 1 DLSS · 2 neural · 3 OEM */
   bool oemPill = true;                   /* (v1.48) `pildora_oem = no`: without the OEM mode's pill over a game */
+  bool hubCursor = true;   /* (v1.59) `cursor_3d`: the hub's own cursor, or the desktop's */
   bool hudPlano = true;                  /* `hud_plano = no`: the game's HUD with the relief of what is behind */
   bool fpsJuego = true;                  /* `fps_juego = no`: without the FPS box next to the pill */
   int capaTope = 0;                      /* (v1.14) `capa_fps_tope`: the layer's copies per second, 0 = no limit */

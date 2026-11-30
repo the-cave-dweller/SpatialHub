@@ -226,6 +226,7 @@ struct VkUi {
   /* (v1.48) the OEM mode (oem.h): on; what it goes back to (the source and whether the game's depth was wanted); what its
      notice was answered (1 yes, 2 no); what is asked of it (1 = turn it on, with its notice first; 2 = off); and whether the
      notice came from the game's memory */
+  bool mouseToCentre = false;   /* (v1.59) the mouse is being taken with its key */
   double mouseTaken = -1.0;   /* (v1.58) when the mouse was last taken: the cursor's ring */
   bool oemOn = false, oemBaseWanted = true, oemFromMemory = false;
   int oemBaseSource = 2, oemAnswer = 0, oemAsked = 0;
@@ -1051,6 +1052,7 @@ static void robarCursor(VkUi &ui, const char *fuente) {
         ui.velo.reset();
       }
     }
+    if (ui.velo && ui.mouseToCentre) ui.velo->cursorToCentre();
     if (ui.velo && ui.velo->ponSoloVelo()) {
       ui.conVelo = true;
       ui.robadoMirar = glfwGetTime() + 0.6;
@@ -1843,6 +1845,13 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
        taking the mouse to its corner, by the box; pressed again it gives the mouse back. Without the box, the pill comes out
        directly (Rodolfo: «que si hay fps counter activo el control space lo tenga en foco para que se pueda activar el hud por
        cercania, que el atajo solo muestre el hub y pill directo si no hay fps counter»). Over a video the mouse is already free */
+    /* (v1.59) taken with its key, the cursor starts in the middle of the screen (Rodolfo: «when I press the focus key for the mouse, can it
+       appear in the center?») */
+    struct Centre {
+      VkUi &ui;
+      ~Centre() { ui.mouseToCentre = false; }
+    } centre{ui};
+    ui.mouseToCentre = true;
     if (!ui.hud.overlayVisible() && sobreJuego(ui) && ui.hud.cuadroFps()) {
       if (ui.robando) {
         ui.mouseForHub = false;
@@ -4110,66 +4119,90 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                         : (esVideoEf ? std::string(efectos::kVideos) : ui.appJuego);
         const long long f = esJuego ? efectos::firma(app) : 0;
-        /* (v1.57) a game that is being given 4:3 inside gamescope: does it fill it? (aspect.h) The rows at the top and bottom of the
-           image, three columns of them, once per second; what is seen is remembered and the service changes its shape */
-        if (esShaderHub && esJuego && !esVideoEf && aspect::enabled()) {
+        /* (v1.57) what a game inside gamescope does with the shape it is given (aspect.h): the bars of the image, along two lines from
+           each edge, one axis each half second; what is seen is remembered and the service acts on it. (v1.59) On any monitor, and
+           whether it takes the change at all */
+        if (esJuego && !esVideoEf && aspect::enabled()) {
           static aspect::Watch watch;
           static std::string key;
+          static aspect::Kept kept;
+          static gsmode::Size given, started;
           static double next = 5.0, asked = -1.0;
-          static bool giving = false;
+          static int axis = 0, side = 64, bars[4] = {-1, -1, -1, -1};
           static int colX[24], rowY[24];
-          constexpr int kSide = 64;
           const int fw = wv.fuenteAncho(), fh = wv.fuenteAlto();
           if (asked >= 0.0) {
             std::vector<uint8_t> px;
             if (wv.tomarRecortes(px)) {
               asked = -1.0;
-              std::vector<uint8_t> row[2][3];   /* 0 = from the top, 1 = from the bottom */
-              for (int s = 0; s < 2; s++)
-                for (int c = 0; c < 3; c++) row[s][c].assign(4 * kSide, 0);
-              for (int k = 0; k < 24; k++) {
-                const int s = k / 12, c = (k % 12) / 4, b = k % 4;
-                for (int y = 0; y < kSide; y++) {
+              std::vector<uint8_t> line[2][2];   /* which edge, which of the two lines */
+              for (auto &e : line)
+                for (auto &l : e) l.assign((size_t)(6 * side), 0);
+              for (int k = 0; k < 24; k++)
+                for (int along = 0; along < side; along++) {
                   long sum = 0;
-                  for (int x = 0; x < kSide; x++) {
-                    const uint8_t *p = &px[((size_t)k * kSide * kSide + (size_t)y * kSide + (size_t)x) * 4];
+                  for (int across = 0; across < side; across++) {
+                    const int x = axis ? along : across, y = axis ? across : along;
+                    const uint8_t *p = &px[((size_t)k * (size_t)(side * side) + (size_t)(y * side + x)) * 4];
                     sum += (54 * p[0] + 183 * p[1] + 19 * p[2]) >> 8;
                   }
-                  row[s][c][(size_t)(b * kSide + (s ? kSide - 1 - y : y))] = (uint8_t)(sum / kSide);
+                  const int e = k / 12, l = (k % 12) / 6, b = k % 6;
+                  line[e][l][(size_t)(b * side + (e ? side - 1 - along : along))] = (uint8_t)(sum / side);
+                }
+              bars[axis * 2] = aspect::barOf(line[0][0], line[0][1]), bars[axis * 2 + 1] = aspect::barOf(line[1][0], line[1][1]);
+              axis ^= 1;
+              if (axis == 0) {   /* both measured */
+                const double image = aspect::imageShape({fw, fh}, bars[0], bars[1], bars[2], bars[3]);
+                static const bool tell = entornoOdyssey("ODYSSEYVK_ASPECT_DEBUG") != nullptr;
+                if (tell)
+                  std::printf("[proporcion] %dx%d: bars %d %d %d %d · image %.3f, given %dx%d, started %dx%d\n", fw, fh, bars[0], bars[1], bars[2], bars[3], image,
+                              given.w, given.h, started.w, started.h), std::fflush(stdout);
+                const aspect::Watch::Said said = watch.look(image, given, started, kept);
+                if (said) {
+                  const bool stored = aspect::learn(key, said == aspect::Watch::kFills ? 1 : said == aspect::Watch::kDoesNot ? -1 : 0,
+                                                    said == aspect::Watch::kRigid ? 1 : said == aspect::Watch::kFollows ? -1 : 0);
+                  static const char *kSaid[] = {"", "takes the change of shape", "does not change of shape while it is open", "fills 4:3", "does not fill 4:3: it goes in 16:10"};
+                  std::printf("[proporcion] %s %s (given %dx%d, started in %dx%d, image %.3f)%s\n", key.c_str(), kSaid[said], given.w, given.h, started.w, started.h,
+                              image, stored ? "" : " (not stored)");
+                  std::fflush(stdout);
+                  if (said == aspect::Watch::kDoesNot) ui.extraInfo = idioma::tr("Este juego no llena el 4:3: pasa a 16:10"), ui.extraHasta = tAhora + 4.0;
                 }
               }
-              const int top = aspect::barOf(row[0][0], row[0][1], row[0][2]), bottom = aspect::barOf(row[1][0], row[1][1], row[1][2]);
-              static const bool tell = entornoOdyssey("ODYSSEYVK_ASPECT_DEBUG") != nullptr;
-              if (tell) std::printf("[proporcion] %dx%d: bars %d and %d · %s\n", fw, fh, top, bottom, giving ? "looking" : "not now"), std::fflush(stdout);
-              if (const int v = giving ? watch.look(top, bottom, fh) : 0) {
-                const bool kept = aspect::learn(key, v > 0);
-                std::printf("[proporcion] %s %s%s\n", key.c_str(), v > 0 ? "fills 4:3" : "does not fill 4:3: it goes in 16:10", kept ? "" : " (not stored)");
-                std::fflush(stdout);
-                if (v < 0) ui.extraInfo = idioma::tr("Este juego no llena el 4:3: pasa a 16:10"), ui.extraHasta = tAhora + 4.0;
-              }
             } else if (tAhora - asked > 4.0) {
-              asked = -1.0;
+              asked = -1.0, axis = 0;
             }
-          } else if (tAhora >= next && aspect::squarer(fw, fh) && fh >= 600) {
-            next = tAhora + 1.0;
-            const std::string k = gameKeyOf(ui);
-            if (k != key) key = k, watch = aspect::Watch{};
-            const aspect::Kept kept = aspect::of(key);
-            const auto hub = ajuste::leerEstadoHub();
-            const auto in = hub.find("interior");
-            gsmode::Size inner;
-            if (in != hub.end()) std::sscanf(in->second.c_str(), "%dx%d", &inner.w, &inner.h);
-            const bool now = !key.empty() && kept.choice == aspect::kAuto && kept.fills >= 0 && aspect::squarer(inner.w, inner.h);
-            if (now && !giving) next = tAhora + 3.0;   /* it has just been given it: the game takes a moment to redraw */
-            if (kept.fills > 0 && watch.verdict == 0) watch.verdict = 1;
-            giving = now;
-            if (now && next < tAhora + 2.0) {
-              for (int i = 0; i < 24; i++) {
-                const int s = i / 12, c = (i % 12) / 4, b = i % 4;
-                colX[i] = (int)(fw * (0.40 + 0.10 * c)) - kSide / 2;
-                rowY[i] = s ? fh - kSide * (b + 1) : kSide * b;
+          } else if (tAhora >= next && fw >= 640 && fh >= 480) {
+            next = tAhora + (axis ? 0.45 : 0.55);
+            static double hubAt = -10.0;
+            static bool needed = false;
+            if (tAhora - hubAt >= 1.0 && axis == 0) {
+              hubAt = tAhora;
+              const auto hub = ajuste::leerEstadoHub();
+              auto sizeOf = [&](const char *k) {
+                gsmode::Size s;
+                const auto it = hub.find(k);
+                if (it != hub.end()) std::sscanf(it->second.c_str(), "%dx%d", &s.w, &s.h);
+                return s;
+              };
+              const gsmode::Size g = sizeOf("interior"), st = sizeOf("arranco");
+              const std::string k = gameKeyOf(ui);
+              if (k != key || g != given || st != started) {   /* it has just been given it: it takes a moment to redraw */
+                key = k, given = g, started = st, watch = aspect::Watch{};
+                next = tAhora + 3.0;
               }
-              if (wv.pedirRecortes(colX, rowY, 24, kSide, nullptr)) asked = tAhora;
+              kept = aspect::of(key);
+              needed = !key.empty() && aspect::Watch::needed(given, started, kept);
+            }
+            if (needed && next < tAhora + 2.0) {
+              const int s = fh >= 1800 ? 96 : 64;
+              if (s != side) side = s, axis = 0;
+              for (int i = 0; i < 24; i++) {
+                const int e = i / 12, l = (i % 12) / 6, b = i % 6;
+                const int in = side * (e ? b + 1 : b);
+                colX[i] = axis ? (e ? fw - in : in) : (int)(fw * (l ? 0.58 : 0.42)) - side / 2;
+                rowY[i] = axis ? (int)(fh * (l ? 0.58 : 0.42)) - side / 2 : (e ? fh - in : in);
+              }
+              if (wv.pedirRecortes(colX, rowY, 24, side, nullptr)) asked = tAhora;
             }
           }
         }
@@ -7795,7 +7828,20 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     wv.setHudState(rig.hud());
     /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the
        same colour (cursor3d.h) */
+    static bool hubCursor = false;
+    if (hubCursor && !Overlay::bigCursor()) {   /* (v1.59) back to the desktop's */
+      hubCursor = false;
+      wv.noCursor();
+#ifdef HAVE_WAYLAND_WM
+      if (ui.velo) ui.velo->cursorHidden(false);
+#endif
+      glfwSetInputMode(win, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+      if (arrow) glfwSetCursor(win, arrow);
+      ui.inputChanged = true;
+    }
     if (Overlay::bigCursor()) {
+      const bool again = !hubCursor;
+      hubCursor = true;
       float rgb[3];
       ui.hud.cursorAccent(rgb);
       const double since = ui.mouseTaken >= 0.0 ? glfwGetTime() - ui.mouseTaken : 1e9;
@@ -7816,14 +7862,14 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (ring && over) ui.inputChanged = true;   /* it is painted while it opens */
       static int wovenSeen = -1;
       static float shown[3] = {-1.0f, -1.0f, -1.0f};
-      const bool changed = rgb[0] != shown[0] || rgb[1] != shown[1] || rgb[2] != shown[2];
+      const bool changed = again || rgb[0] != shown[0] || rgb[1] != shown[1] || rgb[2] != shown[2];
 #ifdef HAVE_WAYLAND_WM
       if (ui.velo) {
         ui.velo->cursorColour(rgb);
         ui.velo->cursorHidden(woven);
       }
 #endif
-      if ((int)woven != wovenSeen) wovenSeen = woven, glfwSetInputMode(win, GLFW_CURSOR, woven ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
+      if ((int)woven != wovenSeen || again) wovenSeen = woven, glfwSetInputMode(win, GLFW_CURSOR, woven ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
       if (changed) {
         static GLFWcursor *jewel = nullptr;
         float sx = 1.0f, sy = 1.0f;

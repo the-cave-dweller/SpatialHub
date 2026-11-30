@@ -29,6 +29,29 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.59: el 16:10 de verdad en el CRT, el panel en morado y el cursor al centro (v1.59)
+
+- **En el CRT, las barras del 16:10** (Rodolfo, con Raji: «la barra se ve como de 16:9, la negra de arriba y abajo, en 16:10 debe ser muy
+  poca», «game on crt must show the small 16:10 bars, not the big 16:9 black bars»). MEDIDO en su registro: gamescope pasó a 2048x1536 y
+  a 2560x1600, y Raji siguió dibujando a 3840x2160 (su DLSS no cambió de tamaño). Proton le da a un juego de Unreal un modo fingido del
+  tamaño con el que arrancó: no toma el cambio en marcha.
+  - El visor mide la forma de la imagen por sus barras (arriba, abajo y a los lados, en cualquier monitor) y aprende si un juego **sigue**
+    el cambio o es **fijo**: «730390 = auto no fijo» en `proporcion-juegos`.
+  - A uno fijo hay que cerrarlo y volver a abrirlo, y entonces el lanzador le pone la proporción antes de que arranque. Pasado de monitor
+    desde los ajustes, una tarjeta lo avisa y a los 15 s lo hace sola (o «Dejarlo así»); en otro caso, solo si se pica «Cerrar y reabrir».
+    Vale en los dos sentidos: al volver al Odyssey, también.
+  - Un juego del que no se sabe nada, pasado en marcha, va a 16:10; el 4:3 se prueba en uno que arranca ahí o del que se sabe que sigue.
+  - Probado con gamescope y juegos fingidos (uno que sigue y llena el 4:3, uno que pinta sus barras y uno fijo). Falta Raji: si aun
+    arrancando en 16:10 se queda en 16:9, es que el juego fuerza esa forma.
+- **El panel en el morado del OEM** sobre un juego que está en ese modo (Rodolfo: «el modo oem no me puso la interfaz de setting de su
+  tono»): el panel, sus tarjetas y el menú de la pastilla.
+- **El cursor al centro** al tomar el ratón con su tecla (Rodolfo: «when I press the focus key for the mouse, can it appear in the
+  center?»), con `wp_pointer_warp_v1` (KWin 6.5 o más nuevo; sin él, donde estuviera).
+  MEDIDO en un KWin aparte con una ventana que encierra el ratón: entra en 330,340 y pasa a 1280,720 de 2560x1440
+  (`odysseyvk ctl velo-prueba 2 centro`).
+- **Ajustes → Programa → «Cursor sobre el hub»: Normal o Del hub, en 3D** (Rodolfo: «add a setting for normal or overlay cursor in
+  settings»). Se nota al momento (`cursor_3d`).
+
 ## Versión 1.58: el cursor del hub en 3D, y el paralaje en todos los modos de juego (v1.58)
 
 - **El cursor del hub: grande, del color del hub y en 3D** (Rodolfo: «can a bigger cursor be drawn with its color depending on the

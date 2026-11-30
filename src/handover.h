@@ -111,7 +111,7 @@ struct Hands {
   std::function<bool(const std::string &uuid)> sessionOver;                      /* a viewer is open over that window */
   std::function<void()> endSession;
   std::function<bool(const std::string &steamId)> running;
-  std::function<void(const std::string &steamId)> launch;
+  std::function<void(const std::string &steamId, const std::string &output)> launch;
   std::function<bool(const Game &, const std::string &output)> ask;              /* the card; false = it cannot come out yet */
   std::function<void(const Game &, const std::string &output, int what)> tell;   /* kCannot, kStillOpen */
   std::function<void(const Game &, bool moved)> settled;                         /* it is over: on the other output, or left */
@@ -139,7 +139,7 @@ class Handover {
       return true;
     }
     if (to == g.output && !busy()) return false;
-    game_ = g, to_ = to;
+    game_ = g, to_ = to, why_ = kMove;
     wasFull_ = wasFull;
     since_ = now;
     if (h.sessionOver(g.uuid)) {
@@ -148,6 +148,16 @@ class Handover {
     } else {
       begin(now, 0.0);
     }
+    return true;
+  }
+  /* (v1.59) the game is where it has to be, but it does not take the shape of that monitor while it is open (aspect.h): the card is
+     put up, and nothing is closed without a click on it */
+  enum Why { kMove = 0, kShape = 1 };
+  Why why() const { return why_; }
+  bool reopen(const Game &g, double now) {
+    if (busy() || g.steamId.empty()) return false;
+    game_ = g, to_ = g.output, why_ = kShape;
+    enter(Asking, now);
     return true;
   }
   /* the card's answer */
@@ -269,7 +279,7 @@ class Handover {
       if (goneSince_ < 0.0) goneSince_ = now;
       if (now - goneSince_ < 2.0) return;   /* Steam takes a moment to see that it can be opened again */
       std::printf("[traspaso] closed: %s is opened on %s\n", game_.steamId.c_str(), to_.c_str());
-      h.launch(game_.steamId);
+      h.launch(game_.steamId, to_);
       return finish(now, h, true);
     }
     goneSince_ = -1.0;
@@ -287,6 +297,7 @@ class Handover {
   }
 
   Step step_ = Idle;
+  Why why_ = kMove;
   Game game_;
   std::string to_;
   bool wasFull_ = false, asked_ = false, told_ = false, termed_ = false;

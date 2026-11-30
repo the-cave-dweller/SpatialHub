@@ -26,7 +26,14 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.58
+## Lo nuevo de la 1.59
+
+- **16:10 de verdad en el CRT**: muchos juegos no cambian de proporción en marcha (Raji se quedó en 3840x2160). Pasados desde los ajustes
+  se cierran y se vuelven a abrir allá, con un aviso y 15 s para decir que no; se aprende por juego.
+- **Los ajustes en el morado del OEM**, el cursor al centro al tomar el ratón con su tecla, y «Cursor sobre el hub» en Ajustes: el del
+  escritorio o el del hub.
+
+### Lo nuevo de la 1.58
 
 - **El cursor del hub: grande, del color del hub y en 3D**, tejido sobre el juego, con la punta en la pantalla y el cuerpo hacia fuera;
   plano en el escritorio y en ShaderHub. Un anillo se abre desde la punta al tomar el ratón. `cursor_3d = no` lo quita.

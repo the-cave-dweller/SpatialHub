@@ -101,6 +101,8 @@ public:
      ring, the next time the mouse comes in */
   void cursorColour(const float rgb[3]);
   void cursorHidden(bool hidden);
+  /* (v1.59) the next time the mouse comes into the veil, it goes to the middle of the screen (wp_pointer_warp_v1) */
+  void cursorToCentre();
   static bool bigCursor();   /* `cursor_3d` in serve.conf; on from the factory */
   bool ponSoloVelo();
   bool veloPuesto() const;

@@ -25,7 +25,14 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.58
+## New in 1.59
+
+- **Real 16:10 on the CRT**: many games do not change of shape while they are open (Raji kept 3840x2160). Moved from the settings, they
+  are closed and opened again there, with a notice and 15 s to say no; it is learned per game.
+- **The settings in the OEM mode's purple**, the cursor in the middle of the screen when the mouse is taken with its key, and *Cursor over
+  the hub* in Settings: the desktop's or the hub's.
+
+### New in 1.58
 
 - **The hub's cursor: big, of the hub's colour and in 3D**, woven over the game with its tip on the screen and its body coming out; flat
   on the desktop and in ShaderHub. A ring opens from its tip when the mouse is taken. `cursor_3d = no` takes it away.

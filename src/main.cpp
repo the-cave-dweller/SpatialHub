@@ -2389,7 +2389,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     gsmode::Size out, now;
     std::string where;
     if (g > 0 && display && refrescoDeLaPantallaDelJuego(appid, &where, nullptr, &out) > 0.0 &&
-        aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now) == 1)
+        aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now, true) == 1)
       std::fprintf(stderr, "[odysseyvk] game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
   }
   /* (v1.27) this game's FPS limit (Integraciones), for the layer: the one it says now, not the line's */
@@ -4181,6 +4181,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().askAvisoReabrir = true;
       hud.state().askAvisoCuenta = 15;
     }
+    /* (v1.59) ODYSSEYVK_HUD_AVISO=proporcion: the game that does not change of shape while it is open */
+    if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "proporcion")) {
+      hud.state().askAviso = idioma::tr("El juego no cambia de proporción en marcha");
+      hud.state().askAvisoLineas = {idioma::trf("Para verlo en {} hay que cerrarlo y volver a abrirlo.", {"16:10"}), idioma::tr("Lo que no tengas guardado en el juego se pierde.")};
+      hud.state().askAvisoReabrir = hud.state().askAvisoDejar = true;
+      hud.state().askAvisoCuenta = 25;
+    }
     if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "tapa")) {
       hud.state().askAviso = idioma::tr("El juego tapa el 3D");
       hud.state().askAvisoLineas = {idioma::tr("A pantalla completa exclusiva el escritorio pone al juego sobre el visor."),
@@ -5758,9 +5765,11 @@ static int cmdVeloPrueba(int argc, char **argv) {
     glfwSwapBuffers(w);
     glfwPollEvents();
     if (hayCapa) velo.waitAndDispatch(0);
+    for (Overlay::Raton r; hayCapa && velo.takeRaton(r);) std::printf("[velo-prueba] the veil's mouse: %d at %.1f,%.1f\n", r.que, r.x, r.y);
     const double t = glfwGetTime() - t0;
     if (fase == 0 && t >= 2.0) {
       cuenta("antes del velo:");
+      if (hayCapa && argc > 1 && !std::strcmp(argv[1], "centro")) velo.cursorToCentre();   /* (v1.59) */
       if (hayCapa) velo.ponSoloVelo();
       fase = 1;
     } else if (fase == 1 && t >= 2.6) {
@@ -6093,7 +6102,7 @@ static int cmdServe(int argc, char **argv) {
     ov->hud().state().askAviso.clear();
     ov->hud().state().askAvisoLineas.clear();
     ov->hud().state().askAvisoCuenta = 0;
-    ov->hud().state().askAvisoReabrir = false;
+    ov->hud().state().askAvisoReabrir = ov->hud().state().askAvisoDejar = false;
     avisoCuenta = 0.0;
     tarjetaAviso = false;
     if (noticeAnswer) ov->quitarVelo(), ov->setPantalla(cfg.pantalla);   /* it came out where the game is */
@@ -6226,6 +6235,9 @@ static int cmdServe(int argc, char **argv) {
   handover::Handover gameMove;
   double handNow = 0.0;
   std::function<void(const WindowInfo &)> fitShape;   /* (v1.57) further down */
+  std::string shapeName;                              /* (v1.59) the shape it is asked to be opened again in */
+  std::set<std::string> shapeLeft;                    /* the game and the output where it was told to leave it */
+  std::set<std::string> shapeMoved;                   /* the ones sent there from the settings: there it is closed and opened again by itself */
   auto outputOf = [&](const WindowInfo &w) {
     const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
     for (const WindowMonitor::Salida &s : wm.outputs())
@@ -6301,13 +6313,13 @@ static int cmdServe(int argc, char **argv) {
     if (hijo > 0) ::kill(hijo, SIGTERM);
   };
   hands.running = [](const std::string &steamId) { return handover::steamHasItOpen(steamId); };
-  hands.launch = [&](const std::string &steamId) {
+  hands.launch = [&](const std::string &steamId, const std::string &output) {
     if (dry) {
-      std::printf("[traspaso] (dry) steam://rungameid/%s\n", steamId.c_str());
+      std::printf("[traspaso] (dry) steam://rungameid/%s on %s\n", steamId.c_str(), output.c_str());
       return;
     }
     std::string e;
-    if (!prefs::lanzarJuego(steamId, &e)) std::fprintf(stderr, "[traspaso] %s\n", e.c_str());
+    if (!prefs::lanzarJuego(steamId, &e, output)) std::fprintf(stderr, "[traspaso] %s\n", e.c_str());
   };
   hands.ask = [&](const handover::Game &g, const std::string &output) {
     const std::string to = screenLabel(output);
@@ -6322,12 +6334,21 @@ static int cmdServe(int argc, char **argv) {
     ov->setPantalla(g.output);
     ov->ponSoloVelo();
     ov->hud().state().askAvisoReabrir = true;
-    mostrarAviso([to](std::string &t, std::vector<std::string> &l) {
-      t = idioma::trf("El juego no se deja pasar a {}", {to});
-      l = {idioma::tr("Se cierra y se vuelve a abrir en esa pantalla."), idioma::tr("Lo que no tengas guardado en el juego se pierde.")};
-    }, handNow, 15.0);
+    /* (v1.59) because of the shape: sent there from the settings, the count closes it and opens it again (Rodolfo: «game on crt must
+       show the small 16:10 bars, not the big 16:9 black bars», and «que si no se puede advierta lo cierre y lo reabra alla»);
+       otherwise, nothing is closed without a click */
+    const bool shape = gameMove.why() == handover::Handover::kShape;
+    const bool leaves = shape && !shapeMoved.count(g.uuid + " " + output);
+    ov->hud().state().askAvisoDejar = leaves;
+    const std::string name = shapeName;
+    mostrarAviso([to, shape, name](std::string &t, std::vector<std::string> &l) {
+      t = shape ? std::string(idioma::tr("El juego no cambia de proporción en marcha")) : idioma::trf("El juego no se deja pasar a {}", {to});
+      l = {shape ? idioma::trf("Para verlo en {} hay que cerrarlo y volver a abrirlo.", {name}) : std::string(idioma::tr("Se cierra y se vuelve a abrir en esa pantalla.")),
+           idioma::tr("Lo que no tengas guardado en el juego se pierde.")};
+    }, handNow, leaves ? 25.0 : 15.0);
     noticeAnswer = [&](bool reopen) {
       std::printf("[traspaso] %s\n", reopen ? "close it and open it again" : "left where it is");
+      if (!reopen && gameMove.why() == handover::Handover::kShape) shapeLeft.insert(gameMove.game().uuid + " " + gameMove.target());
       gameMove.answer(reopen, handNow, hands);
     };
     return true;
@@ -6360,6 +6381,7 @@ static int cmdServe(int argc, char **argv) {
     enfriadoHasta = handNow;
     std::printf("[traspaso] %s\n", moved ? "done" : "the game stays");
     std::fflush(stdout);
+    if (moved && gameMove.why() == handover::Handover::kMove) shapeMoved.insert(g.uuid + " " + gameMove.target());
     if (WindowInfo w{}; moved && wm.find(g.uuid, w)) fitShape(w);   /* its shape there, before the session opens */
   };
 
@@ -6367,7 +6389,7 @@ static int cmdServe(int argc, char **argv) {
      when the monitor or what is kept of the game changes */
   std::string shapeSeen;
   int shapeTries = 0;
-  gsmode::Size shapeNow;
+  gsmode::Size shapeNow, shapeStarted;
   fitShape = [&](const WindowInfo &w) {
     if (dry && !handoverTest) return;
     if (!aspect::enabled() || strLower(w.appId) != "gamescope" || !w.fullscreen()) return;
@@ -6378,7 +6400,7 @@ static int cmdServe(int argc, char **argv) {
     struct stat sb{};
     const long long mark = ::stat(aspect::path().c_str(), &sb) == 0 ? (long long)sb.st_mtim.tv_sec * 1000000000LL + sb.st_mtim.tv_nsec : 0;
     const std::string seen = w.uuid + " " + on.name + " " + std::to_string(on.w) + "x" + std::to_string(on.h) + " " + std::to_string(mark);
-    if (seen != shapeSeen) shapeSeen = seen, shapeTries = 0, shapeNow = {};
+    if (seen != shapeSeen) shapeSeen = seen, shapeTries = 0, shapeNow = shapeStarted = {};
     if (shapeTries >= 6) return;
     const long game = (long)ajenas::juegoDeLaVentana((pid_t)w.pid);
     const std::string key = game == (long)w.pid ? std::string() : depthmem::keyOf(game);
@@ -6389,11 +6411,22 @@ static int cmdServe(int argc, char **argv) {
     gsmode::Size now;
     const int r = display.empty() ? -1 : aspect::fit((long)w.pid, display, on.w, on.h, k, &now);
     if (r == 0) {   /* as it should be, or nothing to do with it */
+      const aspect::Held h = aspect::heldOf((long)w.pid);
       shapeNow = now, shapeTries = 6;
+      if (h.valid()) shapeStarted = h.started;
+      /* (v1.59) a game that keeps the shape it started with: it is asked, once per monitor, whether to open it again */
+      if (k.rigid > 0 && h.valid() && !aspect::sameShape(h.started, now) && !shapeLeft.count(w.uuid + " " + on.name)) {
+        const double a = (double)now.w / now.h;
+        shapeName = a < 1.5 ? "4:3" : a < 1.7 ? "16:10" : "16:9";
+        if (gameMove.reopen(gameOf(w), handNow))
+          std::printf("[proporcion] %s started in %dx%d and does not change while it is open: it is asked\n", key.c_str(), h.started.w, h.started.h);
+        else
+          shapeTries = 5;   /* the card cannot come out yet */
+      }
     } else if (r > 0 || shapeTries == 6) {
       std::printf("[proporcion] %s on %s (%dx%d): %s · %s%s\n", key.c_str(), on.name.c_str(), on.w, on.h,
                   r > 0 ? ("gamescope gives it " + std::to_string(now.w) + "x" + std::to_string(now.h)).c_str() : "its gamescope does not answer",
-                  aspect::nameOf(k.choice), k.fills > 0 ? ", it fills 4:3" : k.fills < 0 ? ", it does not fill 4:3" : "");
+                  aspect::nameOf(k.choice), (std::string(k.fills > 0 ? ", it fills 4:3" : k.fills < 0 ? ", it does not fill 4:3" : "") + (k.rigid > 0 ? ", it does not change while open" : k.rigid < 0 ? ", it follows" : "")).c_str());
       std::fflush(stdout);
       if (r > 0) shapeNow = now;
     }
@@ -7456,8 +7489,9 @@ static int cmdServe(int argc, char **argv) {
       if (!acto.empty()) {
         if (acto == "cuenta") std::printf("[serve] la tarjeta de aviso se cierra sola (%.0f s)\n", avisoCuenta);
         const auto answered = noticeAnswer;
+        const bool leaves = ov->hud().state().askAvisoDejar;
         clearNotice();
-        if (answered) answered(acto == "actualizar" || acto == "cuenta");
+        if (answered) answered(acto == "actualizar" || (acto == "cuenta" && !leaves));
       }
     }
     if (tarjetaActualizacion) {
@@ -8078,7 +8112,9 @@ static int cmdServe(int argc, char **argv) {
         txt += "juego = " + w.appId + "\n";
         txt += "juego_en = " + outputOf(w) + "\n";
         if (!gameMove.busy()) fitShape(w);
-        if (shapeNow.valid() && strLower(w.appId) == "gamescope") txt += "interior = " + std::to_string(shapeNow.w) + "x" + std::to_string(shapeNow.h) + "\n";
+        if (shapeNow.valid() && shapeStarted.valid() && strLower(w.appId) == "gamescope")
+          txt += "interior = " + std::to_string(shapeNow.w) + "x" + std::to_string(shapeNow.h) + "\narranco = " + std::to_string(shapeStarted.w) + "x" +
+                 std::to_string(shapeStarted.h) + "\n";
       }
       txt += "red = " + std::to_string(redElegida) + "\n";   /* 1 or 2, the same words as the pill and the viewer */
       txt += "modelo = " + (redActiva.empty() ? std::string("(la de la pastilla)") : redActiva) + "\n";

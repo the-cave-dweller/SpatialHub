@@ -40,46 +40,67 @@ int main() {
   check(str(line({"gamescope", "-w", "3840", "-h", "2160", "-W", "3840", "-H", "2160", "-S", "fit", "-f", "--", "x", "-w", "1"}).own) == "3840x2160", "la linea de Raji");
   check(str(line({"gamescope", "-W", "2560", "-H", "1440", "-f", "--", "x"}).own) == "2560x1440" && str(line({"gamescope", "--", "x"}).own) == "1280x720", "sin -w -h y sin nada");
   check(str(line({"gamescope", "-h", "1080", "-H", "2160", "--"}).own) == "1920x1080" && line({"gamescope", "--scaler=stretch", "--"}).scaler == "stretch", "solo el alto; --scaler=");
-  /* the bars */
+  /* what is given to a game nothing is known of: 4:3 if it starts there; live, 16:10, unless it is known to follow */
+  check(str(inner({3840, 2160}, 2048, 1536, nothing, false)) == "2560x1600" && str(inner({3840, 2160}, 2048, 1536, {kAuto, 0, -1}, false)) == "2048x1536", "pasado en marcha: 16:10; si se sabe que sigue, se prueba 4:3");
+  check(str(inner({3840, 2160}, 2048, 1536, {kAuto, 0, 1}, true)) == "2560x1600" && str(inner({3840, 2160}, 2048, 1536, {kAuto, 1, 1}, true)) == "2048x1536", "uno fijo arranca en 16:10, o en 4:3 si se sabe que lo llena");
+  /* the bars, and the shape of the image */
   auto rows = [](int bar) {
-    std::vector<uint8_t> r(256, 0);
-    for (int y = std::max(0, bar); y < 256; y++) r[(size_t)y] = 80;
+    std::vector<uint8_t> r(384, 0);
+    for (int y = std::max(0, bar); y < 384; y++) r[(size_t)y] = 80;
     return r;
   };
-  check(barOf(rows(192), rows(192), rows(0)) == 192 && barOf(rows(300), rows(300), rows(0)) == -1, "la barra, con el contador de una esquina encima");
-  auto run = [](Watch &w, int top, int bottom, int n) {
-    int v = 0;
-    for (int k = 0; k < n && !v; k++) v = w.look(top, bottom, 1536);
+  check(barOf(rows(192), rows(192)) == 192 && barOf(rows(192), rows(0)) == 0 && barOf(rows(400), rows(400)) == -1, "las barras");
+  const Size crt{2048, 1536}, odyssey{3840, 2160};
+  check(std::fabs(imageShape(crt, 192, 192, 0, 0) - 16.0 / 9.0) < 0.01 && std::fabs(imageShape(crt, 128, 128, 0, 0) - 1.6) < 0.01 && std::fabs(imageShape(odyssey, 0, 0, 192, 192) - 1.6) < 0.01, "la forma de la imagen");
+  check(imageShape(crt, -1, 192, 0, 0) == 0.0 && imageShape(crt, 192, 60, 0, 0) == 0.0, "a oscuras o de un lado solo: no se sabe");
+  auto run = [](Watch &w, double image, Size given, Size started, Kept k, int n) {
+    Watch::Said v = Watch::kNothing;
+    for (int i = 0; i < n && !v; i++) v = w.look(image, given, started, k);
     return v;
   };
+  const double wide = 16.0 / 9.0;
   {
     Watch w;
-    check(run(w, 192, 192, 7) == 0 && run(w, 192, 192, 1) == -1, "barras de 16:9 ocho veces: no lo llena");
+    check(run(w, wide, {2560, 1600}, {3840, 2160}, no, 7) == Watch::kNothing && run(w, wide, {2560, 1600}, {3840, 2160}, no, 1) == Watch::kRigid, "Raji: se le da 16:10 y sigue en 16:9: es fijo");
   }
   {
     Watch w;
-    check(run(w, 128, 129, 8) == -1, "barras de 16:10: no lo llena");
+    check(run(w, 1.6, {2560, 1600}, {3840, 2160}, nothing, 4) == Watch::kFollows, "uno que lo toma: sigue");
+    check(run(w, 4.0 / 3.0, crt, {3840, 2160}, {kAuto, 0, -1}, 8) == Watch::kFills, "y luego llena el 4:3");
   }
   {
     Watch w;
-    check(run(w, 0, 0, 19) == 0 && run(w, 0, 3, 1) == 1, "imagen hasta el canto veinte veces: lo llena");
-    check(run(w, 192, 192, 19) == 0 && run(w, 192, 192, 1) == -1, "pero el juego, luego, no: veinte seguidas lo corrigen");
+    check(run(w, wide, crt, {3840, 2160}, {kAuto, 0, -1}, 8) == Watch::kDoesNot, "o pinta sus barras: no lo llena");
   }
   {
     Watch w;
-    check(run(w, -1, -1, 100) == 0 && run(w, 250, 250, 100) == 0 && run(w, 192, 60, 100) == 0, "todo negro, una escena de cine o algo a un lado: nada");
-    check(run(w, 192, 192, 6) == 0 && run(w, 0, 0, 1) == 0 && run(w, 192, 192, 7) == 0, "una imagen llena entre medias empieza de nuevo");
+    check(run(w, 1.6, crt, crt, nothing, 8) == Watch::kDoesNot, "arranco en 4:3 y pinta barras de 16:10: no lo llena");
   }
+  {
+    Watch w;
+    check(run(w, 4.0 / 3.0, crt, crt, nothing, 19) == Watch::kNothing && run(w, 4.0 / 3.0, crt, crt, nothing, 1) == Watch::kFills, "arranco en 4:3 y lo llena");
+  }
+  {
+    Watch w;
+    check(run(w, 0.0, {2560, 1600}, {3840, 2160}, nothing, 50) == Watch::kNothing && run(w, 2.39, {2560, 1600}, {3840, 2160}, nothing, 50) == Watch::kNothing, "a oscuras o con barras de cine: nada");
+    check(run(w, wide, {3840, 2160}, {2560, 1600}, nothing, 4) == Watch::kFollows, "de vuelta en el Odyssey, uno que sigue");
+  }
+  {
+    Watch w;
+    check(run(w, 1.6, {3840, 2160}, {2560, 1600}, nothing, 8) == Watch::kRigid, "de vuelta en el Odyssey con barras a los lados: fijo");
+  }
+  check(!Watch::needed({3840, 2160}, {3840, 2160}, nothing) && Watch::needed({2560, 1600}, {3840, 2160}, no) && !Watch::needed({2560, 1600}, {3840, 2160}, {kAuto, -1, 1}), "cuando hay algo que mirar");
   /* what is kept */
   std::filesystem::create_directories(std::filesystem::path(path()).parent_path());
   std::filesystem::remove(path());
-  check(of("730390").choice == kAuto && of("730390").fills == 0, "sin nada apuntado");
-  check(learn("730390", false) && of("730390").fills == -1 && choose("", k1610) && of("730390").choice == k1610 && of("5").choice == k1610, "lo visto, y lo de todos los juegos");
-  check(choose("730390", k43) && of("730390").choice == k43 && of("730390").fills == -1 && of("5").choice == k1610, "lo de este juego manda y lo visto se queda");
-  check(choose("730390", kAuto) && of("730390").fills == -1 && choose("730390", kAuto) && of("730390").fills == 0, "Auto dos veces: se vuelve a mirar");
-  noteOriginal((long)::getpid(), {3840, 2160});
-  noteOriginal(1, {1280, 720});
-  check(str(originalOf((long)::getpid())) == "3840x2160" && !originalOf(99999999).valid(), "lo que tenia antes un gamescope");
+  check(of("730390").choice == kAuto && of("730390").fills == 0 && of("730390").rigid == 0, "sin nada apuntado");
+  check(learn("730390", -1, 0) && learn("730390", 0, 1) && of("730390").fills == -1 && of("730390").rigid == 1 && choose("", k1610) && of("730390").choice == k1610 && of("5").choice == k1610, "lo visto, y lo de todos los juegos");
+  check(choose("730390", k43) && of("730390").choice == k43 && of("730390").rigid == 1 && of("5").choice == k1610, "lo de este juego manda y lo visto se queda");
+  check(choose("730390", kAuto) && of("730390").fills == -1 && choose("730390", kAuto) && of("730390").fills == 0 && of("730390").rigid == 0, "Auto dos veces: se vuelve a mirar");
+  std::filesystem::remove(heldPath());
+  hold((long)::getpid(), {{3840, 2160}, {2560, 1600}});
+  hold(1, {{1280, 720}, {1280, 720}});
+  check(str(heldOf((long)::getpid()).original) == "3840x2160" && str(heldOf((long)::getpid()).started) == "2560x1600" && !heldOf(99999999).valid(), "lo que tenia y con lo que arranco un gamescope");
   std::printf("%s\n", bad ? "HAY FALLOS" : "todo bien");
   return bad ? 1 : 0;
 }

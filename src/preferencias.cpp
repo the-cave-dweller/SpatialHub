@@ -395,7 +395,7 @@ std::vector<Juego> juegosSteam(bool conCaratulas) {
   return sal;
 }
 
-bool lanzarJuego(const std::string &id, std::string *err) {
+bool lanzarJuego(const std::string &id, std::string *err, const std::string &connector) {
   for (char c : id)
     if (c < '0' || c > '9') {
       if (err) *err = idioma::tr("ese no es un juego de Steam");
@@ -409,9 +409,10 @@ bool lanzarJuego(const std::string &id, std::string *err) {
     const auto conf = ajuste::leerServeConf();
     const auto it = conf.find("pantalla_hub");
     const std::string ruta = rutaEstadoOdyssey("lanzado-en");
-    if (it != conf.end() && !it->second.empty()) {
+    const std::string where = !connector.empty() ? connector : it != conf.end() ? it->second : std::string();
+    if (!where.empty()) {
       if (FILE *f = std::fopen(ruta.c_str(), "we")) {
-        std::fprintf(f, "%s\n%s\n", it->second.c_str(), id.c_str());
+        std::fprintf(f, "%s\n%s\n", where.c_str(), id.c_str());
         std::fclose(f);
       }
     } else {
@@ -499,6 +500,7 @@ Valores leer() {
   }
   v.profDlss = v.depthSource != 2;
   v.oemPill = si(de("pildora_oem"), true);
+  v.hubCursor = si(de("cursor_3d"), true);
   v.hudPlano = si(de("hud_plano"), true);
   v.fpsJuego = si(de("fps_juego"), true);
   v.capaTope = std::max(0, std::min(240, std::atoi(de("capa_fps_tope").c_str())));
@@ -4141,6 +4143,9 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   st.pestanas = {"", idioma::tr("Juegos"), idioma::tr("Integraciones"), idioma::tr("Ajustes"), "FG", idioma::tr("Efectos")};   /* (v1.18) and FG, and the effects */
   st.ordenPestanas = {0, 1, 5, 2, 3, 4};   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects») */
   st.sinRedPanel = v.expSinRed == "si" || v.expSinRed == "suelo" || v.expSinRed == "imagen";
+  /* (v1.59) over a game left in the OEM mode, its purple */
+  st.oemPanel = !depthGameKey().empty() && depthmem::modeOf(depthGameKey()) == "oem";
+  if (std::getenv("ODYSSEYVK_HUD_OEM")) st.oemPanel = true;
   st.items.clear();
   ids.clear();
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
@@ -4381,6 +4386,13 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     sw.ayuda = idioma::tr("El icono junto al reloj y las notificaciones: clic abre estos ajustes, clic central los juegos");
     sw.valor = v.enBandeja;
     pon(sw, "bandeja");
+    /* (v1.59) Rodolfo: «add a setting for normal or overlay cursor in settings» */
+    Hud::ItemPanel cu;
+    cu.tipo = Hud::ItemPanel::Opciones, cu.rotulo = idioma::tr("Cursor sobre el hub");
+    cu.opciones = {idioma::tr("Normal"), idioma::tr("Del hub, en 3D")};
+    cu.elegido = v.hubCursor ? 1 : 0;
+    cu.ayuda = idioma::tr("El del hub es más grande, del color del modo y sale de la pantalla sobre el 3D; el normal es el del escritorio. Se nota al momento.");
+    pon(cu, "cursor_3d");
     /* uninstalling goes folded, with its arrow (experimental branch): it is not one loose click away */
     Hud::ItemPanel sp;
     sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("DESINSTALAR"), sp.plegable = true;
@@ -4788,6 +4800,12 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     const std::string key = depthGameKey();
     if (next < 0 || next > 2 || !depthmem::store(key.empty() ? "*" : key, kVal[next])) return false;
     avisarVisor({}, {{"fuente_profundidad", kVal[next]}});   /* at once */
+    return true;
+  }
+  if (id == "cursor_3d") {   /* (v1.59): the viewer, the service and this panel look at serve.conf */
+    if (sub != 0 && sub != 1) return false;
+    if (!fija(id, sub == 1 ? "si" : "no")) return false;
+    if (aviso) *aviso = idioma::tr(sub == 1 ? "Cursor: el del hub" : "Cursor: el del escritorio");
     return true;
   }
   if (id == "pildora_oem") {   /* (v1.48) */

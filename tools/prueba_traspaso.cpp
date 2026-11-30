@@ -62,7 +62,7 @@ struct Desk {
     h.sessionOver = [this](const std::string &) { return session && (sessionStuck || endedAt < 0.0 || now < endedAt); };
     h.endSession = [this] { endedAt = now + 2.5; };
     h.running = [this](const std::string &) { return running; };
-    h.launch = [this](const std::string &id) { launched = id; };
+    h.launch = [this](const std::string &id, const std::string &) { launched = id; };
     h.ask = [this](const handover::Game &, const std::string &) { asks++; return asks > 2; };   /* the first two, another card is up */
     h.tell = [this](const handover::Game &, const std::string &, int) { tells++; };
     h.settled = [this](const handover::Game &, bool ok) { settledN++, moved = ok; };

@@ -35,6 +35,9 @@
 #ifdef HAVE_ALFA_MOD
 #include "alpha-modifier-v1-client-protocol.h"
 #endif
+#ifdef HAVE_POINTER_WARP
+#include "pointer-warp-v1-client-protocol.h"
+#endif
 #ifdef HAVE_KWIN_BLUR
 #include "blur-client-protocol.h"
 #endif
@@ -57,6 +60,7 @@
 #include <cstring>
 #include <poll.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 #ifdef HAVE_WAYLAND_CURSOR
@@ -278,6 +282,11 @@ struct Overlay::Impl {
 #ifdef HAVE_FRACTIONAL_SCALE
   wp_viewport *cursorViewport = nullptr;
 #endif
+#ifdef HAVE_POINTER_WARP
+  wp_pointer_warp_v1 *warper = nullptr;
+#endif
+  bool warpPending = false;   /* (v1.59) */
+  bool bigShown = true;
   bool cursorOculto = false, pointerIn = false, colourSet = false, pulsePending = false;
   float colour[3] = {0.40f, 0.72f, 1.0f}, colourShown[3] = {-1.0f, -1.0f, -1.0f};
   double pulseFrom = -1.0, cursorAt = -1.0;
@@ -397,6 +406,9 @@ struct Overlay::Impl {
 #endif
 #ifdef HAVE_FRACTIONAL_SCALE
     if (cursorViewport) wp_viewport_destroy(cursorViewport);
+#endif
+#ifdef HAVE_POINTER_WARP
+    if (warper) wp_pointer_warp_v1_destroy(warper);
 #endif
     for (Bloque *k : cursorBlocks) freeBlock(k);
     cursorBlocks.clear();
@@ -645,7 +657,13 @@ struct Overlay::Impl {
   }
   /* the ring, while it opens, and the colour if the mode changed */
   void cursorTick() {
-    if (!pointerIn || cursorOculto || cursorEsquina || !Overlay::bigCursor()) return;
+    if (!pointerIn || cursorOculto || cursorEsquina) return;
+    if (const bool big = Overlay::bigCursor(); big != bigShown) {   /* (v1.59) the setting was changed */
+      bigShown = big;
+      ponCursor(serialPuntero);
+      wl_display_flush(dpy);
+    }
+    if (!bigShown) return;
     const double now = clockNow();
     if (now - cursorAt < 0.015) return;
     float rgb[3] = {colour[0], colour[1], colour[2]};
@@ -660,7 +678,8 @@ struct Overlay::Impl {
       wl_pointer_set_cursor(pointer, serial, nullptr, 0, 0);
       return;
     }
-    if (!forma && Overlay::bigCursor() && putJewel(serial)) return;
+    bigShown = Overlay::bigCursor();
+    if (!forma && bigShown && putJewel(serial)) return;
 #ifdef HAVE_FRACTIONAL_SCALE
     if (cursorViewport) wp_viewport_set_destination(cursorViewport, -1, -1);
 #endif
@@ -1348,6 +1367,10 @@ struct Overlay::Impl {
     else if (!std::strcmp(iface, wp_alpha_modifier_v1_interface.name))
       s->alfaMgr = static_cast<wp_alpha_modifier_v1 *>(wl_registry_bind(reg, name, &wp_alpha_modifier_v1_interface, std::min<uint32_t>(version, 1)));
 #endif
+#ifdef HAVE_POINTER_WARP
+    else if (!std::strcmp(iface, wp_pointer_warp_v1_interface.name))
+      s->warper = static_cast<wp_pointer_warp_v1 *>(wl_registry_bind(reg, name, &wp_pointer_warp_v1_interface, 1));
+#endif
     else if (!std::strcmp(iface, wp_viewporter_interface.name))
       s->viewporter = static_cast<wp_viewporter *>(
           wl_registry_bind(reg, name, &wp_viewporter_interface, std::min<uint32_t>(version, 1)));
@@ -1480,6 +1503,12 @@ struct Overlay::Impl {
     s->ponCursor(serial);
     if (sobre && sobre == s->veloSurf) {   /* the veil: outside the panel, nothing is highlighted */
       s->ratonEnVelo = true;
+#ifdef HAVE_POINTER_WARP
+      if (s->warpPending && s->warper && s->elegido && s->elegido->anchoLog > 0 && s->elegido->altoLog > 0)
+        wp_pointer_warp_v1_warp_pointer(s->warper, s->veloSurf, s->pointer, wl_fixed_from_int(s->elegido->anchoLog / 2),
+                                        wl_fixed_from_int(s->elegido->altoLog / 2), serial);
+#endif
+      s->warpPending = false;
       if (s->veloCrudo) {
         s->veloX = wl_fixed_to_double(sx), s->veloY = wl_fixed_to_double(sy);
         s->ratones.push_back({2, 0, s->veloX, s->veloY});
@@ -2306,13 +2335,27 @@ void Overlay::quitarVelo() {
 }
 
 /* (v1.18) see overlay.h */
+void Overlay::cursorToCentre() {
+  if (d) d->warpPending = true;
+}
 bool Overlay::bigCursor() {
-  static const bool on = [] {
-    const auto conf = ajuste::leerServeConf();
-    const auto it = conf.find("cursor_3d");
-    const std::string v = it == conf.end() ? std::string() : strLower(it->second);
-    return !(v == "no" || v == "0");
-  }();
+  /* looked at once per second, and read again only if serve.conf changed */
+  static bool on = true;
+  static double at = -10.0;
+  static long long mark = -1;
+  const double now = Impl::clockNow();
+  if (now - at >= 1.0) {
+    at = now;
+    struct stat sb{};
+    const long long m = ::stat(ajuste::rutaServeConf().c_str(), &sb) == 0 ? (long long)sb.st_mtim.tv_sec * 1000000000LL + sb.st_mtim.tv_nsec + sb.st_size : 0;
+    if (m != mark) {
+      mark = m;
+      const auto conf = ajuste::leerServeConf();
+      const auto it = conf.find("cursor_3d");
+      const std::string v = it == conf.end() ? std::string() : strLower(it->second);
+      on = !(v == "no" || v == "0");
+    }
+  }
   return on;
 }
 void Overlay::cursorColour(const float rgb[3]) {

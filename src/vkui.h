@@ -134,6 +134,8 @@ public:
     int askAvisoCuenta = 0;
     /* (v1.55) the notice asks: «Cerrar y reabrir» (the one the countdown is on) and «Dejarlo aquí» instead of «Entendido» */
     bool askAvisoReabrir = false;
+    bool oemPanel = false;   /* (v1.59) the panel over a game in the OEM mode */
+    bool askAvisoDejar = false;   /* (v1.59) and the countdown is on the second one */
     bool remember = false;
     /* the same checkbox, but inside the video (in the pill): `recordarVisible` shows it and `recordar` says whether this
        application goes straight to 3D without asking. The viewer sets it when the service launched it, which is the one
@@ -752,6 +754,10 @@ private:
     if (st_.sin3D || st_.pastilla2D)
       return {0xF2666Eu, 0xC8323Cu, 0xD8424Cu, 0x3C1D20u, 0x0F0809u, 0x170F10u, 0x120B0Cu, 0x261617u, 0x1D1112u,
               0x2B191Bu, 0x372023u, 0x4C2D31u, 0x533338u, 0x74474Du, 0x100A0Bu};
+    /* (v1.59) the OEM mode, in its purple (Rodolfo: «el modo oem no me puso la interfaz de setting de su tono») */
+    if (st_.panel || st_.ask ? st_.oemPanel : st_.depthSource == 4)
+      return {0xB57CF8u, 0x7C3AD6u, 0x8C4AE6u, 0x2E1F47u, 0x0B080Fu, 0x120E18u, 0x0E0B13u, 0x211A2Cu, 0x18131Fu,
+              0x251C32u, 0x30243Fu, 0x3F304Fu, 0x4A3A5Cu, 0x675080u, 0x0C0911u};
     if (st_.sinRedPanel || st_.rendimiento)
       return {0xDEAA7Cu, 0xB87A3Au, 0xC88A4Au, 0x3A2E22u, 0x0E0B08u, 0x15110Du, 0x110E0Bu, 0x231C15u, 0x1B1611u,
               0x282018u, 0x32281Eu, 0x463A2Eu, 0x4C4034u, 0x6A5A48u, 0x0F0C09u};
