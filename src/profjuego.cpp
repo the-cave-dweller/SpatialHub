@@ -316,8 +316,8 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     const double ahora = segundos();
     if (ahora - avisoDescarte_ > 5.0) {
       avisoDescarte_ = ahora;
-      std::printf("[red] profundidad del juego descartada: %zu de %zu puntos fuera de 0..1 (una imagen a medio "
-                  "hacer de DLSS; %llu cuadros asi hasta ahora)\n",
+      std::printf("[red] the game's depth is discarded: %zu of %zu points outside 0..1 (a half made DLSS image; "
+                  "%llu frames like this so far)\n",
                   malos, n, (unsigned long long)descartados_);
       std::fflush(stdout);
     }
