@@ -28,6 +28,7 @@
 #include "bususuario.h"
 #include "depth_memory.h"
 #include "fg_memory.h"
+#include "aspect.h"      /* (v1.57) the shape on a 4:3 monitor */
 
 extern char **environ;
 
@@ -2008,10 +2009,16 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     {
       if (pantallaElegida43()) {
         Hud::ItemPanel pr;
-        pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Proporción"), pr.opciones = {"16:9", "16:10"};
-        pr.ayudas = {idioma::tr("Las resoluciones de siempre"),
-                     idioma::tr("Las mismas, más altas (2560 × 1600…) y encajadas sin deformar: en un monitor 4:3 el juego se ve más alto, con barras más pequeñas")};
-        pr.elegido = en1610 ? 1 : 0, pr.propio = propio("render") || propio("salida");
+        /* (v1.57) the shape on the 4:3 monitor, apart from the Steam line (aspect.h): it changes with the monitor, also with the
+           game open. Before, 16:9 and 16:10 were written in the line and went with it to the other monitor */
+        pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Proporción en este monitor"), pr.opciones = {"Auto", "4:3", "16:10", "16:9"};
+        pr.ayudas = {idioma::tr("4:3 si el juego lo llena; si no, 16:10. Se mira la primera vez y se recuerda"),
+                     idioma::tr("El juego dibuja en 4:3 y llena el monitor"),
+                     idioma::tr("Más alto que en 16:9 y encajado sin deformar: barras más pequeñas"),
+                     idioma::tr("Lo que diga su línea de Steam, con sus barras")};
+        const auto kept = aspect::load();
+        const auto own = kept.find(jid);
+        pr.elegido = (int)aspect::of(jid).choice, pr.propio = !jid.empty() && own != kept.end() && own->second.choice != aspect::kAuto;
         pon(pr, "integ:proporcion");
       }
     }
@@ -2242,17 +2249,17 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     cambiarIntegracion("hdr_gamescope", nuevoHdr, juegos, nullptr);
     return cambiarIntegracion("hdr_juego", nuevoHdr, juegos, aviso);
   }
-  /* (v1.18) 16:9 or 16:10: gamescope's two resolutions go to the other proportion, and in 16:10 with «fit» (see medidaA) */
+  /* (v1.57) the shape on a 4:3 monitor (aspect.h) */
   if (que == "proporcion") {
-    if (sub != 0 && sub != 1) return false;
-    const bool a1610 = sub == 1;
-    const std::string r = medidaA(ef.at("render"), a1610), sa = medidaA(ef.at("salida"), a1610);
-    bool algo = false;
-    if (r != ef.at("render")) cambiarIntegracion("render", r, juegos, nullptr), algo = true;
-    if (sa != ef.at("salida")) cambiarIntegracion("salida", sa, juegos, nullptr), algo = true;
-    if (a1610 && ef.at("escala") != "fit") cambiarIntegracion("escala", "fit", juegos, nullptr), algo = true;
-    if (!algo) return false;
-    if (aviso) *aviso = idioma::tr(a1610 ? "gamescope en 16:10: el juego dibuja más alto y se encaja sin deformarlo" : "gamescope en 16:9");
+    if (sub < 0 || sub > 3) return false;
+    if (!aspect::choose(g_integJuego, (aspect::Choice)sub)) return false;
+    /* (v1.57) a line that was left in 16:10 goes back to 16:9: the shape no longer goes in it */
+    const std::string r = medidaA(ef.at("render"), false), sa = medidaA(ef.at("salida"), false);
+    if (r != ef.at("render")) cambiarIntegracion("render", r, juegos, nullptr);
+    if (sa != ef.at("salida")) cambiarIntegracion("salida", sa, juegos, nullptr);
+    if (aviso)
+      *aviso = sub == 0 ? std::string(idioma::tr("En el monitor 4:3: 4:3 si el juego lo llena; si no, 16:10"))
+                        : idioma::trf("En el monitor 4:3, el juego va en {}", {aspect::nameOf((aspect::Choice)sub)});
     return true;
   }
   /* (v1.18) what to upscale with: nothing, gamescope (`reescalado`, which sets gamescope) or MAKO (the game's profile in

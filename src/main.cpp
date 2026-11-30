@@ -20,6 +20,8 @@
 #include "bandeja.h"
 #include "frenojuego.h"
 #include "handover.h"
+#include "aspect.h"
+#include "depth_memory.h"
 #include "oem.h"
 #include "capasajenas.h"
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
@@ -2292,7 +2294,7 @@ static bool dentroDeGamescope() {
    monitor», «en un monitor moderno no me afecta pero en un crt si»). The screen: the one the panel noted when launching it
    (`lanzado-en`, up to 3 minutes before) or, if not, KWin's active one, which is where it opens new windows. Its refresh:
    the one KWin says (over D-Bus, which works inside gamescope too, where there is no other way to ask) */
-static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43) {
+static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43, gsmode::Size *size = nullptr) {
   std::string conector;
   {
     const std::string ruta = rutaEstadoOdyssey("lanzado-en");
@@ -2325,7 +2327,10 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
     if (l.rfind("Name:", 0) == 0) esta = strTrim(l.substr(5)) == conector;
     else if (esta && l.rfind("Geometry:", 0) == 0) {   /* «Geometry: 2560,0,2048x1536»: its aspect ratio */
       int gx = 0, gy = 0, gw = 0, gh = 0;
-      if (std::sscanf(l.c_str() + 9, " %d,%d,%dx%d", &gx, &gy, &gw, &gh) == 4 && gh > 0 && es43) *es43 = gw * 10 < gh * 15;
+      if (std::sscanf(l.c_str() + 9, " %d,%d,%dx%d", &gx, &gy, &gw, &gh) == 4 && gh > 0) {
+        if (es43) *es43 = gw * 10 < gh * 15;
+        if (size) *size = {gw, gh};
+      }
     } else if (esta && l.rfind("Refresh Rate:", 0) == 0) {
       if (cual) *cual = conector;
       return std::atof(l.c_str() + 13) / 1000.0;
@@ -2376,6 +2381,16 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       std::fprintf(stderr, "[odysseyvk] dentro de gamescope: el juego va con DISABLE_GAMESCOPE_WSI=1\n");
       ::setenv("DISABLE_GAMESCOPE_WSI", "1", 1);
     }
+  }
+  /* (v1.57) to a 4:3 monitor: the shape that is due inside gamescope (aspect.h), before the game starts, so that it already sees it */
+  if (gs && !appid.empty() && aspect::enabled()) {
+    const long g = gsmode::gamescopeAbove((long)::getppid());
+    const char *display = std::getenv("DISPLAY");
+    gsmode::Size out, now;
+    std::string where;
+    if (g > 0 && display && refrescoDeLaPantallaDelJuego(appid, &where, nullptr, &out) > 0.0 &&
+        aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now) == 1)
+      std::fprintf(stderr, "[odysseyvk] game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
   }
   /* (v1.27) this game's FPS limit (Integraciones), for the layer: the one it says now, not the line's */
   if (!appid.empty()) {
@@ -5546,6 +5561,28 @@ static int cmdMoveTo(int argc, char **argv) {
   return 0;
 }
 
+/* (v1.57) ctl gamescope [WxH]: the size the game of each gamescope sees, and to change it (gamescope_mode.h) */
+static int cmdGamescope(int argc, char **argv) {
+  gsmode::Size s;
+  if (argc > 0 && argv[0]) std::sscanf(argv[0], "%dx%d", &s.w, &s.h);
+  int n = 0;
+  std::error_code ec;
+  for (const auto &e : std::filesystem::directory_iterator("/proc", ec)) {
+    const long pid = std::atol(e.path().filename().c_str());
+    if (pid <= 0 || !gsmode::isGamescope(pid)) continue;
+    const std::string display = gsmode::displayOf(pid);
+    if (display.empty()) continue;
+    n++;
+    const gsmode::Size before = gsmode::get(display);
+    std::printf("%ld %s: %dx%d (line %dx%d%s%s)", pid, display.c_str(), before.w, before.h, gsmode::lineOfPid(pid).own.w, gsmode::lineOfPid(pid).own.h,
+                gsmode::lineOfPid(pid).scaler.empty() ? "" : ", ", gsmode::lineOfPid(pid).scaler.c_str());
+    if (s.valid()) std::printf(" -> %dx%d: %s", s.w, s.h, gsmode::set(display, s) ? "asked" : "it does not answer");
+    std::printf("\n");
+  }
+  if (!n) std::printf("no gamescope\n");
+  return n ? 0 : 1;
+}
+
 /* ctl video [status|pause|play|toggle] · pausing and resuming the video without removing the 3D layer. Zen, Firefox and
    Chrome publish an MPRIS player in the session, and that is the only way left while the viewer keeps the screen's keyboard
    and mouse. */
@@ -6188,6 +6225,7 @@ static int cmdServe(int argc, char **argv) {
   /* (v1.55) the open game goes to the monitor clicked in the settings: handover.h */
   handover::Handover gameMove;
   double handNow = 0.0;
+  std::function<void(const WindowInfo &)> fitShape;   /* (v1.57) further down */
   auto outputOf = [&](const WindowInfo &w) {
     const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
     for (const WindowMonitor::Salida &s : wm.outputs())
@@ -6322,6 +6360,43 @@ static int cmdServe(int argc, char **argv) {
     enfriadoHasta = handNow;
     std::printf("[traspaso] %s\n", moved ? "done" : "the game stays");
     std::fflush(stdout);
+    if (WindowInfo w{}; moved && wm.find(g.uuid, w)) fitShape(w);   /* its shape there, before the session opens */
+  };
+
+  /* (v1.57) the shape of the game inside its gamescope, by the monitor it is on (aspect.h): looked at once per second, done again
+     when the monitor or what is kept of the game changes */
+  std::string shapeSeen;
+  int shapeTries = 0;
+  gsmode::Size shapeNow;
+  fitShape = [&](const WindowInfo &w) {
+    if (dry && !handoverTest) return;
+    if (!aspect::enabled() || strLower(w.appId) != "gamescope" || !w.fullscreen()) return;
+    WindowMonitor::Salida on;
+    for (const WindowMonitor::Salida &s : wm.outputs())
+      if (s.name == outputOf(w)) on = s;
+    if (on.w <= 0) return;
+    struct stat sb{};
+    const long long mark = ::stat(aspect::path().c_str(), &sb) == 0 ? (long long)sb.st_mtim.tv_sec * 1000000000LL + sb.st_mtim.tv_nsec : 0;
+    const std::string seen = w.uuid + " " + on.name + " " + std::to_string(on.w) + "x" + std::to_string(on.h) + " " + std::to_string(mark);
+    if (seen != shapeSeen) shapeSeen = seen, shapeTries = 0, shapeNow = {};
+    if (shapeTries >= 6) return;
+    const long game = (long)ajenas::juegoDeLaVentana((pid_t)w.pid);
+    const std::string key = game == (long)w.pid ? std::string() : depthmem::keyOf(game);
+    if (key.empty()) return;   /* the game has not started in there yet */
+    shapeTries++;
+    const aspect::Kept k = aspect::of(key);
+    const std::string display = gsmode::displayOf((long)w.pid);
+    gsmode::Size now;
+    const int r = display.empty() ? -1 : aspect::fit((long)w.pid, display, on.w, on.h, k, &now);
+    if (r == 0) {   /* as it should be, or nothing to do with it */
+      shapeNow = now, shapeTries = 6;
+    } else if (r > 0 || shapeTries == 6) {
+      std::printf("[proporcion] %s on %s (%dx%d): %s · %s%s\n", key.c_str(), on.name.c_str(), on.w, on.h,
+                  r > 0 ? ("gamescope gives it " + std::to_string(now.w) + "x" + std::to_string(now.h)).c_str() : "its gamescope does not answer",
+                  aspect::nameOf(k.choice), k.fills > 0 ? ", it fills 4:3" : k.fills < 0 ? ", it does not fill 4:3" : "");
+      std::fflush(stdout);
+      if (r > 0) shapeNow = now;
+    }
   };
 
   nt.setOnAction([&](const std::string &id, const std::string &action) {
@@ -8002,6 +8077,8 @@ static int cmdServe(int argc, char **argv) {
       if (WindowInfo w{}; gameWindow(w)) {   /* (v1.55) the panel says that the game moves with the monitor */
         txt += "juego = " + w.appId + "\n";
         txt += "juego_en = " + outputOf(w) + "\n";
+        if (!gameMove.busy()) fitShape(w);
+        if (shapeNow.valid() && strLower(w.appId) == "gamescope") txt += "interior = " + std::to_string(shapeNow.w) + "x" + std::to_string(shapeNow.h) + "\n";
       }
       txt += "red = " + std::to_string(redElegida) + "\n";   /* 1 or 2, the same words as the pill and the viewer */
       txt += "modelo = " + (redActiva.empty() ? std::string("(la de la pastilla)") : redActiva) + "\n";
@@ -8102,6 +8179,7 @@ int main(int argc, char **argv) {
     if (sub == "apilamiento") return cmdApilamiento(argc - 3, argv + 3);
     if (sub == "salidas") return cmdSalidas(argc - 3, argv + 3);
     if (sub == "moveto") return cmdMoveTo(argc - 3, argv + 3);
+    if (sub == "gamescope") return cmdGamescope(argc - 3, argv + 3);
     if (sub == "overlay") return cmdOverlay(argc - 3, argv + 3);
     if (sub == "velo-prueba") return cmdVeloPrueba(argc - 3, argv + 3);
 #endif

@@ -29,6 +29,29 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.57: 4:3 o 16:10 en el CRT, y los efectos de un juego con gamescope (v1.57)
+
+- **En un monitor 4:3, el juego va en 4:3 y, si no lo llena, en 16:10** (Rodolfo, con Raji pasado al CRT desde los ajustes: «al crt me
+  lo puso en 16:9, siempre que no soporten 4:3 que se pongan 16:10»). Vale para los juegos dentro de gamescope, también con el juego
+  abierto: gamescope cambia la resolución que ve el juego (`GAMESCOPE_XWAYLAND_MODE_CONTROL`, lo que usa Steam en su consola).
+  - Un juego de 4K o 1440p va a 2048x1536 en 4:3 o a 2560x1600 en 16:10; uno de 1080p, a 1920x1440 o 1920x1200.
+  - Si llena el 4:3 no está escrito en ningún lado: la primera vez el visor mira una vez por segundo las filas de arriba y de abajo de
+    la imagen. Con barras de 16:9 o 16:10 ocho veces seguidas, pasa a 16:10. Se recuerda por juego en
+    `~/.local/state/odysseyvk/proporcion-juegos` («730390 = auto no»).
+  - **De vuelta en uno de 16:9, la proporción de siempre** (Rodolfo: «remember to return to the correct proportion if you return to a
+    16:9 monitor»): lo que tenía antes de cambiarlo, y su escalado. Una línea de Steam que quedó en 16:10 por el botón de antes va en
+    16:9 ahí.
+  - Al lanzarlo hacia el CRT, el lanzador lo pone antes de que el juego arranque.
+  - En Integraciones, con el panel en el monitor 4:3: **«Proporción en este monitor»: Auto, 4:3, 16:10 o 16:9**, por juego o para todos.
+    Ya no se escribe en la línea de Steam (iba con ella al otro monitor). Picar Auto dos veces lo vuelve a mirar.
+  - `odysseyvk ctl gamescope [WxH]` dice (o cambia) lo que ve el juego. `ODYSSEYVK_ASPECT=0` lo quita. `tools/prueba_aspect.cpp`.
+  - Sin gamescope no se puede cambiar; un juego que ignore el cambio en marcha lo toma al reabrirlo.
+- **ShaderBeam y los efectos no hacían nada en un juego con gamescope** (Rodolfo, en Raji: «no me sirvio shaderbeam», «ningun shader de
+  hecho»). La ventana es de gamescope y no dice qué juego lleva dentro: el panel creía estar sobre un vídeo y escribía los efectos de
+  los vídeos, y el visor leía los de todos los juegos. Ahora los dos buscan el juego que corre dentro de ese gamescope.
+  - Lo que se movió así quedó en los de los vídeos (`~/.config/odysseyvk/effects/video.conf`).
+  - Por lo mismo, sobre un juego con gamescope el panel abría como sobre un vídeo: ahora sale «dentro del juego», como en los demás.
+
 ## Versión 1.56: algo de paralaje en el modo OEM (v1.56)
 
 - **El modo OEM, con su margen de alcance y su paralaje de la cabeza** (Rodolfo: «igual ponle algo de parallax al modo oem»), con dos

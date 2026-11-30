@@ -127,6 +127,7 @@ odysseyvk serve                        # vigilar ventanas a pantalla completa (e
 odysseyvk ctl overlay                    # enseña la tarjeta de pregunta en la esquina
 odysseyvk ctl windows                    # lista las ventanas y detecta la pantalla completa
 odysseyvk ctl moveto DP-7                # el juego abierto pasa a esa pantalla (como al picarla en los ajustes)
+odysseyvk ctl gamescope [WxH]            # el tamaño que ve el juego de cada gamescope (o cambiarlo)
 odysseyvk ctl salidas                    # cada pantalla con su posición y tamaño lógicos
 odysseyvk ctl apilamiento                # el orden arriba/abajo que ve el compositor
 odysseyvk ctl ventana sobre --uuid <id>  # encima de todo / debajo / libre / salida DP-4

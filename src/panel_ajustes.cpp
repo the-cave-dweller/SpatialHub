@@ -18,6 +18,7 @@
 #include "barra.h"
 #include "preferencias.h"
 #include "handover.h"
+#include "gamescope_mode.h"
 #include "shaderhub.h"   /* (v1.18) the performance mode: without depth to show */
 #include "efectos.h"   /* (v1.18) the effects view */
 #include "integraciones.h"
@@ -296,27 +297,35 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.16) the current game: that of the active window or, with a 3D session, that of the window seen in 3D (the hub notes
      its uuid in `ventana`) */
   {
-    auto appDe = [](const std::string &app) {
+    /* (v1.57) a gamescope window is the game inside it: without its appid the panel took itself to be over a video, and what was
+       set (effects, ShaderBeam) went to the videos (Rodolfo, over Raji: «no me sirvio shaderbeam», «ningun shader de hecho») */
+    auto appDe = [](const std::string &app, long pid) {
       const std::string a = strLower(app);
-      return a.rfind("steam_app_", 0) == 0 ? a.substr(10) : std::string();
+      return a.rfind("steam_app_", 0) == 0 ? a.substr(10) : a == "gamescope" ? gsmode::steamAppInside(pid) : std::string();
     };
-    juegoActual = appDe(juegoApp);
+    WindowInfo wJuego{};
+    juegoActual = !juegoUuid.empty() && wmPanel.find(juegoUuid, wJuego) ? appDe(juegoApp, (long)wJuego.pid) : appDe(juegoApp, 0);
     const auto ven = hub.find("ventana");
-    if (juegoActual.empty() && haySesion && ven != hub.end() && ven->second != "-")
+    bool sesionDeJuego = false;   /* the session is over a game, whether its appid is known or not */
+    if (haySesion && ven != hub.end() && ven->second != "-")
       for (const WindowInfo &w : wmPanel.windows())
-        if (w.uuid == ven->second) juegoActual = appDe(w.appId);
+        if (w.uuid == ven->second) {
+          const std::string a = strLower(w.appId);
+          sesionDeJuego = a.rfind("steam_app_", 0) == 0 || a == "gamescope";
+          if (juegoActual.empty()) juegoActual = appDe(w.appId, (long)w.pid);
+        }
     /* (v1.18) and with a 3D session over a game, the veil and the giving back are valid for it too even if the active
        window is another (the viewer, if it took its cursor the earlier way) */
     if (juegoUuid.empty() && haySesion && ven != hub.end() && ven->second != "-")
       for (const WindowInfo &w : wmPanel.windows())
-        if (w.uuid == ven->second && !appDe(w.appId).empty()) juegoUuid = w.uuid, juegoApp = w.appId;
+        if (w.uuid == ven->second && sesionDeJuego) juegoUuid = w.uuid, juegoApp = w.appId;
     if (!juegoActual.empty()) std::printf("[ajustes] dentro del juego %s: Integraciones en gris y en Juegos solo el suyo\n", juegoActual.c_str());
     prefs::juegoDelPanel(juegoActual);   /* (v1.18) the effects tab offers its own */
     /* (v1.18) the viewer, underneath, paints the effects view: over a game and, now, over a video (which carries its own:
        the Efectos tab then opens on the videos') */
     st.vistaEnVivo = haySesion;
-    if (haySesion && juegoActual.empty()) prefs::efectosDe(efectos::kVideos);
-    sobreVideoPanel = haySesion && juegoActual.empty();
+    if (haySesion && juegoActual.empty() && !sesionDeJuego) prefs::efectosDe(efectos::kVideos);
+    sobreVideoPanel = haySesion && juegoActual.empty() && !sesionDeJuego;
     prefs::sobreVideo(sobreVideoPanel);
   }
   if (!juegoUuid.empty() || haySesion) {

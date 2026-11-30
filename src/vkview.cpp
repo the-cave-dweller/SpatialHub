@@ -40,6 +40,7 @@
 #include "apretado.h"    /* (v1.18) the unsqueezed split one: by the title, by the image or by hand */
 #include "paso.h"        /* (v1.18) Movie Mode: the film's frames, at a fixed pace */
 #include "proporcion.h"  /* (v1.18) the full split one, at its aspect ratio */
+#include "aspect.h"      /* (v1.57) the shape of a game on a 4:3 monitor */
 #include "recuadro.h"    /* (v1.18) the player's thumbnail on hovering the time bar */
 #include "cadencia.h"    /* (v1.18) the video's pace: «Movie Mode» */
 #include "hoyos.h"
@@ -896,6 +897,7 @@ static bool sobreJuego(VkUi &ui) {
   const std::string a = strLower(w.appId);
   ui.esJuego = (a.rfind("steam_app_", 0) == 0 || a == "gamescope") ? 1 : 0;
   if (a.rfind("steam_app_", 0) == 0) ui.appJuego = a.substr(10);
+  else if (a == "gamescope") ui.appJuego = gsmode::steamAppInside((long)w.pid);   /* (v1.57) */
   std::printf("[raton] la ventana del 3D es %s (%s)\n", w.appId.c_str(), ui.esJuego ? "un juego" : "no es un juego");
   std::fflush(stdout);
   return ui.esJuego == 1;
@@ -4084,6 +4086,18 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (tAhora - tEf >= 0.5) {
         tEf = tAhora;
         if (ui.esJuego < 0) sobreJuego(ui);
+        /* (v1.57) the game inside gamescope may start after its window: it is looked for again every few seconds until it is known.
+           Without it, its effects and its ShaderBeam were everybody's, and the panel was writing the videos' (Rodolfo, with Raji:
+           «no me sirvio shaderbeam», «ningun shader de hecho») */
+#ifdef HAVE_WAYLAND_WM
+        static double tApp = -10.0;
+        if (ui.esJuego == 1 && ui.appJuego.empty() && tAhora - tApp >= 3.0 && monitorVentanas(ui)) {
+          tApp = tAhora;
+          WindowInfo wg{};
+          if (ui.wm.find(ui.opts->captureUuid, wg) && strLower(wg.appId) == "gamescope") ui.appJuego = gsmode::steamAppInside((long)wg.pid);
+          if (!ui.appJuego.empty()) std::printf("[efectos] the game inside gamescope is %s\n", ui.appJuego.c_str()), std::fflush(stdout);
+        }
+#endif
         /* ODYSSEYVK_EFECTOS_JUEGO=APPID (or «todos»): for the tests, as if the source were that game */
         static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
         const bool esVideoEf = !forzado && ui.esJuego == 0;
@@ -4091,6 +4105,67 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                         : (esVideoEf ? std::string(efectos::kVideos) : ui.appJuego);
         const long long f = esJuego ? efectos::firma(app) : 0;
+        /* (v1.57) a game that is being given 4:3 inside gamescope: does it fill it? (aspect.h) The rows at the top and bottom of the
+           image, three columns of them, once per second; what is seen is remembered and the service changes its shape */
+        if (esShaderHub && esJuego && !esVideoEf && aspect::enabled()) {
+          static aspect::Watch watch;
+          static std::string key;
+          static double next = 5.0, asked = -1.0;
+          static bool giving = false;
+          static int colX[24], rowY[24];
+          constexpr int kSide = 64;
+          const int fw = wv.fuenteAncho(), fh = wv.fuenteAlto();
+          if (asked >= 0.0) {
+            std::vector<uint8_t> px;
+            if (wv.tomarRecortes(px)) {
+              asked = -1.0;
+              std::vector<uint8_t> row[2][3];   /* 0 = from the top, 1 = from the bottom */
+              for (int s = 0; s < 2; s++)
+                for (int c = 0; c < 3; c++) row[s][c].assign(4 * kSide, 0);
+              for (int k = 0; k < 24; k++) {
+                const int s = k / 12, c = (k % 12) / 4, b = k % 4;
+                for (int y = 0; y < kSide; y++) {
+                  long sum = 0;
+                  for (int x = 0; x < kSide; x++) {
+                    const uint8_t *p = &px[((size_t)k * kSide * kSide + (size_t)y * kSide + (size_t)x) * 4];
+                    sum += (54 * p[0] + 183 * p[1] + 19 * p[2]) >> 8;
+                  }
+                  row[s][c][(size_t)(b * kSide + (s ? kSide - 1 - y : y))] = (uint8_t)(sum / kSide);
+                }
+              }
+              const int top = aspect::barOf(row[0][0], row[0][1], row[0][2]), bottom = aspect::barOf(row[1][0], row[1][1], row[1][2]);
+              if (const int v = giving ? watch.look(top, bottom, fh) : 0) {
+                const bool kept = aspect::learn(key, v > 0);
+                std::printf("[proporcion] %s %s%s\n", key.c_str(), v > 0 ? "fills 4:3" : "does not fill 4:3: it goes in 16:10", kept ? "" : " (not stored)");
+                std::fflush(stdout);
+                if (v < 0) ui.extraInfo = idioma::tr("Este juego no llena el 4:3: pasa a 16:10"), ui.extraHasta = tAhora + 4.0;
+              }
+            } else if (tAhora - asked > 4.0) {
+              asked = -1.0;
+            }
+          } else if (tAhora >= next && aspect::squarer(fw, fh) && fh >= 600) {
+            next = tAhora + 1.0;
+            const std::string k = gameKeyOf(ui);
+            if (k != key) key = k, watch = aspect::Watch{};
+            const aspect::Kept kept = aspect::of(key);
+            const auto hub = ajuste::leerEstadoHub();
+            const auto in = hub.find("interior");
+            gsmode::Size inner;
+            if (in != hub.end()) std::sscanf(in->second.c_str(), "%dx%d", &inner.w, &inner.h);
+            const bool now = !key.empty() && kept.choice == aspect::kAuto && kept.fills >= 0 && aspect::squarer(inner.w, inner.h);
+            if (now && !giving) next = tAhora + 3.0;   /* it has just been given it: the game takes a moment to redraw */
+            if (kept.fills > 0 && watch.verdict == 0) watch.verdict = 1;
+            giving = now;
+            if (now && next < tAhora + 2.0) {
+              for (int i = 0; i < 24; i++) {
+                const int s = i / 12, c = (i % 12) / 4, b = i % 4;
+                colX[i] = (int)(fw * (0.40 + 0.10 * c)) - kSide / 2;
+                rowY[i] = s ? fh - kSide * (b + 1) : kSide * b;
+              }
+              if (wv.pedirRecortes(colX, rowY, 24, kSide, nullptr)) asked = tAhora;
+            }
+          }
+        }
         /* (v1.18) the videos' upscaling (reescala.h): its settings, the measurement of how many pixels each texel of the
            video takes and, if anything changes, the chain again. Only over a video */
         {
