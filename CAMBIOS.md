@@ -63,6 +63,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   que da su profundidad ya lo lleva, es el mismo camino. Con la profundidad de la imagen no cambia nada. MEDIDO con esa imagen 0, 4,
   8, 16 y 32 px por delante del mapa, con y sin él: los mismos números, 0 % de puntos a más del 10 % junto a los bordes.
 
+- **La documentación, en inglés** (Rodolfo: «github documentation still in spanish, finish by translating»): el manual largo tiene
+  ahora su versión inglesa (`docs/MANUAL.md`; `GUIA.md` sigue en español), y pasan al inglés los seis documentos que solo estaban en
+  español (otros escritorios, los puertos a Windows y macOS, la profundidad sin DLSS, el modo de legado y la interfaz oficial) y los
+  dos textos cortos de `modelos` y `third_party`. Este archivo sigue en español, como dice `CONTRIBUTING.md`.
+
 ## Versión 1.47: los bordes de los juegos en movimiento (v1.47)
 
 - **Los bordes al moverse** (Rodolfo, en Raji: «DLSS in movement looks terrible», «mi nativa es mejor que el DLSS, pero peor que la

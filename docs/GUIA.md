@@ -2,7 +2,7 @@
 
 > Es el manual largo, con la historia de cada cosa y las mediciones. Para instalar y empezar,
 > mira el [README](../README.es.md) ([English](../README.md)) y la [referencia completa](REFERENCIA.md); la guía corta en inglés es
-> [GUIDE.md](GUIDE.md). Los cambios de cada versión están en [CAMBIOS.md](../CAMBIOS.md).
+> [GUIDE.md](GUIDE.md), y este mismo manual en inglés, [MANUAL.md](MANUAL.md). Los cambios de cada versión están en [CAMBIOS.md](../CAMBIOS.md).
 
 
 Port a Linux del visor/reproductor **macdissey-3d** (Swift/Metal para macOS), hecho desde

@@ -719,7 +719,7 @@ game the mouse and keyboard back.
 ## Documentation
 
 - [docs/GUIDE.md](GUIDE.md) — the short guide in English: every command, every key, troubleshooting.
-- [docs/GUIA.md](GUIA.md) — the full manual in Spanish, with the measurements behind each decision.
+- [docs/MANUAL.md](MANUAL.md) — the full manual, with the measurements behind each decision ([in Spanish](GUIA.md)).
 - [CAMBIOS.md](../CAMBIOS.md) — what changed in each version (Spanish).
 
 ## Hardware this was built on

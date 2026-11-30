@@ -1,6 +1,6 @@
 # OdysseyVK — short guide (English)
 
-The full manual, with the measurements behind every decision, is [GUIA.md](GUIA.md) (Spanish).
+The full manual, with the measurements behind every decision, is [MANUAL.md](MANUAL.md) ([GUIA.md](GUIA.md) in Spanish).
 Install and overview: [README](../README.md); every feature in detail: [REFERENCE](REFERENCE.md).
 
 ## Commands
@@ -261,14 +261,14 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `actualizaciones` | `si` | update card |
 | `actualizar_auto` | `no` | install updates automatically |
 | `actualizaciones_cada` | 6 | hours between update checks |
-| `rampa_x`, `rampa_y`, `fase` | — | lens pitch calibration of your unit (see GUIA.md) |
+| `rampa_x`, `rampa_y`, `fase` | — | lens pitch calibration of your unit (see MANUAL.md) |
 
 ## Troubleshooting
 
 - **`doctor` doesn't see lens / scaler / camera** → replug the monitor's USB-B cable. Never
   `udevadm trigger` on it.
 - **Vertical fine stripes all over** → the lens pitch of your unit: tune `rampa_x` / `rampa_y`
-  with the one-eye pattern (`b` key in the viewer); the procedure is in GUIA.md ("Calibrar el paso").
+  with the one-eye pattern (`b` key in the viewer); the procedure is in MANUAL.md ("Calibrating the pitch against the lens").
 - **Ghosting** → lower `crosstalk_base` and `relieve` in the panel; check the IR camera is tracking.
 - **Browser video freezes under the viewer** → Firefox/Zen: `about:config` →
   `gfx.vsync.compositor.unobserve-count = 0`; Chrome: `--disable-gpu-vsync`.

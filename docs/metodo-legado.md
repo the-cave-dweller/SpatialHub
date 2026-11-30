@@ -1,116 +1,106 @@
-# El modo de legado (v0.57)
+# The legacy mode (v0.57)
 
-**Qué es.** Un interruptor de la hoja *General* de la ventana de ajustes (y su equivalente en la línea
-de mando) que cambia **cómo se arma la imagen**, no la sesión. Con el modo puesto, el visor da por
-hecho que **el vídeo ya llega con sus dos vistas** (estéreo nativo del monitor / del reproductor) y
-apaga todo lo que sirve para sacar dos vistas de un vídeo normal: la red de profundidad, el conversor
-2D→3D y los números finos de la trama, que vuelven a sus valores de arranque. La pastilla del overlay
-se queda solo con lo que ahí se usa.
+**What it is.** A switch in the *General* sheet of the settings window (and its equivalent on the command line) that changes **how
+the picture is put together**, not the session. With the mode on, the viewer takes for granted that **the video already arrives with
+its two views** (native stereo of the monitor / of the player) and turns off everything that serves to get two views out of an
+ordinary video: the depth network, the 2D→3D converter and the weave's fine numbers, which go back to their starting values. The
+overlay's pill is left only with what is used there.
 
-> En la interfaz el modo se llama únicamente **«modo de legado»**. Este fichero y `CAMBIOS.md` sí
-> dicen de dónde viene la idea: la imitación del método del cliente oficial de Mac para el mismo
-> monitor, `~/Descargas/macdissey-3d-0.10.0` (Swift/C++), que es nuestra referencia local.
+> In the interface the mode is called only **“legacy mode”**. This file and `CAMBIOS.md` do say where the idea comes from: the
+> imitation of the method of the official Mac client for the same monitor, `~/Descargas/macdissey-3d-0.10.0` (Swift/C++), which is
+> our local reference.
 
 ---
 
-## 1. Cuatro formas de ponerlo y quitarlo
+## 1. Four ways of setting it and taking it off
 
-| dónde | cómo |
+| where | how |
 |---|---|
-| ventana de ajustes | hoja **General** → grupo *Modo de la app* → casilla **«modo de legado»** |
-| línea de mando del visor | `odysseyvk play --legado …` |
-| orden en caliente | `odysseyvk ctl legado encender \| apagar \| alternar \| estado` |
-| para la próxima sesión | `legado = si` / `legado = no` en `~/.config/odysseyvk/serve.conf` |
+| settings window | **General** sheet → *App mode* group → **“legacy mode”** checkbox |
+| the viewer's command line | `odysseyvk play --legado …` |
+| a live order | `odysseyvk ctl legado encender \| apagar \| alternar \| estado` |
+| for the next session | `legado = si` / `legado = no` in `~/.config/odysseyvk/serve.conf` |
 
-La casilla de la ventana y `ctl legado` escriben **las dos cosas a la vez**: la orden por el canal
-(`~/.local/state/odysseyvk/ajuste`, clave `legado`) para el visor que esté abierto, y `serve.conf`
-para el siguiente arranque. Por eso el cambio se nota al instante sin reiniciar nada
-(`src/main.cpp`, `cmdLegado`; `src/vkview.cpp:1639-1654`). Si el visor lo lanza el vigilante
-(`odysseyvk-serve`), este vuelve a leer esa línea de `serve.conf` justo antes de lanzarlo
-(`src/main.cpp:2864-2875`): hasta la v0.57 el servicio leía el archivo una sola vez al arrancar, así que
-el modo cambiado desde la ventana no llegaba a la sesión siguiente.
+The window's checkbox and `ctl legado` write **both things at once**: the order through the channel (`~/.local/state/odysseyvk/ajuste`,
+key `legado`) for the viewer that is open, and `serve.conf` for the next start. That is why the change is seen at once without
+restarting anything (`src/main.cpp`, `cmdLegado`; `src/vkview.cpp:1639-1654`). If the viewer is launched by the watcher
+(`odysseyvk-serve`), it reads that line of `serve.conf` again right before launching it (`src/main.cpp:2864-2875`): up to v0.57 the
+service read the file only once on starting, so the mode changed from the window did not reach the next session.
 
-## 2. Qué toca por dentro (con el sitio exacto del código)
+## 2. What it touches inside (with the exact place in the code)
 
-- **Cambio en caliente, sin tocar la sesión.** `cambioLegado()` (`src/vkview.cpp:251-276`) guarda los
-  números que había la trama (`ajusteActual`), aplica los **valores de fábrica** y, al apagar el modo,
-  devuelve los que uno estaba usando. El vídeo, la pantalla, la lente y el ON/OFF no se mueven.
-- **Valores de fábrica** (`src/ajuste.cpp:309-333`, `valoresFabrica()`): `fase 0`, `paso 1`,
-  `filtro 10`, `crosstalk 0`, `conv 0`, rampas `0`, `fondo 1`, `frente 1`, empujes `0`, `planos 0`,
-  `muestras 0`, `temblor 0,25`, `canto 0,004`, y encima lo que diga `serve.conf`. Al entrar en el modo
-  se copian **todos menos `relieve` y `apoyo`**, que son los únicos dos números que la pastilla deja
-  mover (`src/vkview.cpp:263-264`).
-- **Puerta a los números finos.** `aplicarAjuste()` rechaza cualquier clave que no sea `relieve` o
-  `apoyo` mientras el modo está puesto, y lo dice por consola con el valor actual
-  (`src/vkview.cpp:202-210`). Las teclas de sintonía fina (`C`, `1`/`2`, y las de las casillas `g`/`v`)
-  están negadas con aviso (`src/vkview.cpp:596-603`); la tecla del conversor (`C`) y el cambio de red
-  (`1`/`2`) también (`src/vkview.cpp:545-546`, `582-585`).
-- **Sin red ni conversor.** En el arranque del rastreo no se piden las pistas finas de la red
-  (`--track-campo` / `--track-cara`) ni la mono forzada: `fo.fuerzaMono = 0` (las dos vistas de la
-  cámara del monitor, siempre) y `fo.set.maxReprojectionPx = 40` (`src/vkview.cpp:1374-1380`).
-- **La cámara manda sobre la imagen.** Si la cámara deja de ver la cara se suelta la trama y el vídeo
-  se ve tal cual, y poco después se apaga la lente; al recuperar la cara vuelven
-  (`src/vkview.cpp:2219-2222`, `2488-2510`): corte de trama a los **0,5 s** sin pose fresca, lente a
-  los **0,75 s**. Con el modo quitado esto no ocurre (la trama aguanta, como siempre).
-- **La pastilla, recortada** (`src/vkui.cpp`, rama `if (leg)`): sin botón de red, sin aviso de `Tab`
-  y con los dos deslizadores reetiquetados como **«3D Salida»** y **«Plano de apoyo»**.
+- **Live change, without touching the session.** `cambioLegado()` (`src/vkview.cpp:251-276`) keeps the numbers the weave had
+  (`ajusteActual`), applies the **factory values** and, on turning the mode off, gives back those that were in use. The video, the
+  screen, the lens and ON/OFF do not move.
+- **Factory values** (`src/ajuste.cpp:309-333`, `valoresFabrica()`): `fase 0`, `paso 1`, `filtro 10`, `crosstalk 0`, `conv 0`, ramps
+  `0`, `fondo 1`, `frente 1`, pushes `0`, `planos 0`, `muestras 0`, `temblor 0,25`, `canto 0,004`, and on top of that what `serve.conf`
+  says. On entering the mode **all of them but `relieve` and `apoyo`** are copied, which are the only two numbers the pill lets one
+  move (`src/vkview.cpp:263-264`).
+- **A door to the fine numbers.** `aplicarAjuste()` rejects any key other than `relieve` or `apoyo` while the mode is on, and says so
+  on the console with the current value (`src/vkview.cpp:202-210`). The fine tuning keys (`C`, `1`/`2`, and those of the `g`/`v`
+  boxes) are refused with a notice (`src/vkview.cpp:596-603`); so are the converter's key (`C`) and the change of network (`1`/`2`)
+  (`src/vkview.cpp:545-546`, `582-585`).
+- **Without network or converter.** At the start of the tracking the network's fine hints (`--track-campo` / `--track-cara`) are not
+  asked for, nor is the forced mono: `fo.fuerzaMono = 0` (the two views of the monitor's camera, always) and
+  `fo.set.maxReprojectionPx = 40` (`src/vkview.cpp:1374-1380`).
+- **The camera rules over the picture.** If the camera stops seeing the face the weave is dropped and the video is seen as it is, and
+  shortly afterwards the lens is turned off; on recovering the face they come back (`src/vkview.cpp:2219-2222`, `2488-2510`): the weave
+  is cut at **0.5 s** without a fresh pose, the lens at **0.75 s**. With the mode off this does not happen (the weave holds, as always).
+- **The pill, trimmed** (`src/vkui.cpp`, the `if (leg)` branch): without the network button, without `Tab`'s notice and with the two
+  sliders relabelled as **“3D Output”** and **“Rest plane”**.
 
-## 3. Números heredados de la referencia, y dónde se comprobaron
+## 3. Numbers inherited from the reference, and where they were checked
 
-| cosa | referencia (cliente de Mac) | aquí |
+| thing | reference (Mac client) | here |
 |---|---|---|
-| uniformes fijos del tramado «original» | `r = .0128535`, `m = .05`, `s = 10`, `z = 1` — `Sources/OdysseyGL/Renderer.cpp:68-71` | mismos constantes del shader de la trama, sin palancas encima |
-| error de reproyección admitido al triangular la cara | `maximumError: 40` — `Sources/OdysseyCore/StereoTracking.swift:82` | `maxReprojectionPx = 40.0` en legado (`src/vkview.cpp:1380`); fuera del legado sigue en `10.0` (`src/track.h:16`) |
-| profundidad mínima al triangular | `minimumDepth: 200` — misma línea | `minDepthMillimetres = 200` (`src/track.h:19`, ya igual) |
-| dos vistas de la cámara para la triangulación | `eye0`/`eye1` con las 68 marcas — `StereoTracking.swift:71-90` | `fuerzaMono = 0` en legado |
+| fixed uniforms of the “original” weave | `r = .0128535`, `m = .05`, `s = 10`, `z = 1` — `Sources/OdysseyGL/Renderer.cpp:68-71` | the same constants of the weave's shader, without levers on top |
+| reprojection error admitted when triangulating the face | `maximumError: 40` — `Sources/OdysseyCore/StereoTracking.swift:82` | `maxReprojectionPx = 40.0` in legacy (`src/vkview.cpp:1380`); outside legacy it is still `10.0` (`src/track.h:16`) |
+| minimum depth when triangulating | `minimumDepth: 200` — same line | `minDepthMillimetres = 200` (`src/track.h:19`, already the same) |
+| the camera's two views for the triangulation | `eye0`/`eye1` with the 68 marks — `StereoTracking.swift:71-90` | `fuerzaMono = 0` in legacy |
 
-**No verificado aquí:** las curvas exactas con las que aquel cliente convierte el número de la
-interfaz en esos uniformes, y sus formatos de pantalla (16 modos frente a nuestros SBS/TAB/2D plano).
-Quedan apuntados como pendiente en `CAMBIOS.md`.
+**Not verified here:** the exact curves with which that client turns the interface's number into those uniforms, and its screen
+formats (16 modes against our SBS/TAB/flat 2D). They are noted as pending in `CAMBIOS.md`.
 
-## 4. Diferencia deliberada con la referencia
+## 4. A deliberate difference with the reference
 
-**Aquí sí se sigue mandando el comando del scaler del monitor** (el que pone el panel en modo 3D y
-enciende la lente, `src/session.h:25-29`). En el cliente de Mac no hace falta porque usa otro camino
-de pantalla; en Linux, sin ese comando el panel no entra en 3D y no se ve nada. Por eso el modo de
-legado cambia *qué se tramamos*, pero no *cómo se despierta el monitor*.
+**Here the command of the monitor's scaler is still sent** (the one that puts the panel in 3D mode and turns the lens on,
+`src/session.h:25-29`). The Mac client does not need it because it uses another screen path; on Linux, without that command the panel
+does not go into 3D and nothing is seen. That is why the legacy mode changes *what is woven*, but not *how the monitor is woken up*.
 
-## 5. La pastilla medida en los dos modos
+## 5. The pill measured in the two modes
 
-Autoprueba sin pantalla: `./odysseyvk ctl hud --w 1440 --h 900 [--legado]`.
+Self-test without a screen: `./odysseyvk ctl hud --w 1440 --h 900 [--legado]`.
 
-| | modo completo | modo de legado |
+| | full mode | legacy mode |
 |---|---|---|
-| pastilla dibujada | **824 × 134 px** | **648 × 134 px** |
-| vértices de la interfaz | 2784 | **2580** (−204) |
-| casillas de ratón del botón de red | 1458 | **0** (no existe) |
-| deslizadores (primera casilla de ratón, en x de la ventana) | `3D Profundidad` x = 1116 · `3D Salida` x = 1266 (923 celdas cada uno) | `Plano de apoyo` x = 1110 · `3D Salida` x = 1260 (923 celdas cada uno) |
-| aviso de `Tab` | sí | nota corta «Tab entrega la pantalla» |
-| texto del hardware | «lente y scaler activos» | «lente activa» / «sin lente» (solo la lente) |
+| pill drawn | **824 × 134 px** | **648 × 134 px** |
+| the interface's vertices | 2784 | **2580** (−204) |
+| mouse cells of the network button | 1458 | **0** (it does not exist) |
+| sliders (first mouse cell, in the window's x) | `3D Profundidad` x = 1116 · `3D Salida` x = 1266 (923 cells each) | `Plano de apoyo` x = 1110 · `3D Salida` x = 1260 (923 cells each) |
+| `Tab`'s notice | yes | a short note, “Tab entrega la pantalla” (Tab hands the screen over) |
+| the hardware's text | “lente y scaler activos” (lens and scaler on) | “lente activa” / “sin lente” (the lens only) |
 
-Letras medidas dentro de su hueco (ancho usado / hueco): `ON` 22,5 / 70 · `OFF` 28,8 / 70 ·
-`Plano de apoyo` 96,9 / 120 · `3D Salida` 60,0 / 120 · `Ctrl+Shift+3 / 4` 92,2 / 120 ·
-`Tab  entrega la pantalla` 140,0 / 272 · `lente activa` 66,0 / 220 · `sin lente` 48,7 / 220.
-Caben todas. La nota del Facetracking gasta 306 px y deja 498 px (completo) / 322 px (legado).
+Letters measured inside their gap (width used / gap): `ON` 22.5 / 70 · `OFF` 28.8 / 70 · `Plano de apoyo` 96.9 / 120 · `3D Salida`
+60.0 / 120 · `Ctrl+Shift+3 / 4` 92.2 / 120 · `Tab  entrega la pantalla` 140.0 / 272 · `lente activa` 66.0 / 220 · `sin lente` 48.7 /
+220. They all fit. Facetracking's note takes 306 px and leaves 498 px (full) / 322 px (legacy).
 
-## 6. Lo que el modo de legado **no** hace (pendientes declarados)
+## 6. What the legacy mode does **not** do (declared as pending)
 
-- **Ruta OpenGL (`--gl`)**: ahí el modo de legado **no está implementado**; la bandera se acepta pero
-  no cambia nada. Solo la ruta Vulkan lo aplica.
-- **No cierra ni abre la sesión**, no cambia la pantalla, la red ni el formato del vídeo.
-- **Formatos estéreo del otro cliente** (los 16 modos de su `Docs/DirectStereo.md`) sin implementar.
-- **Corrección que aplica a los dos modos**: `src/posix/lens.cpp:180,186` manda `0x07` fijo donde iría el
-  byte 14 del `SEChipID`; sigue pendiente.
+- **OpenGL path (`--gl`)**: there the legacy mode **is not implemented**; the flag is accepted but changes nothing. Only the Vulkan
+  path applies it.
+- **It neither closes nor opens the session**, and it does not change the screen, the network or the video's format.
+- **The other client's stereo formats** (the 16 modes of its `Docs/DirectStereo.md`), not implemented.
+- **A correction that applies to both modes**: `src/posix/lens.cpp:180,186` sends a fixed `0x07` where byte 14 of the `SEChipID` would
+  go; still pending.
 
-## 7. Cómo se comprueba con la mano
+## 7. How it is checked by hand
 
 ```
-odysseyvk ctl legado estado          # lo pedido en serve.conf + lo que dice el visor
-odysseyvk ctl legado alternar        # cambia en caliente
+odysseyvk ctl legado estado          # what is asked for in serve.conf + what the viewer says
+odysseyvk ctl legado alternar        # changes it live
 tail -f ~/.local/state/odysseyvk/estado | grep legado
 odysseyvk ctl hud --w 1440 --h 900 --legado | grep pastilla
 ```
 
-En la ventana de ajustes, con el modo puesto, la pestaña **«Edición avanzada» aparece atenuada**
-(deshabilitada) y el estado del grupo *Modo de la app* dice en qué modo está el visor abierto y avisa
-si lo pedido y lo vivo no coinciden.
+In the settings window, with the mode on, the **“Advanced editing” tab comes out dimmed** (disabled) and the *App mode* group's state
+says which mode the open viewer is in and gives notice if what was asked for and what is live do not match.

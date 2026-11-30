@@ -740,7 +740,7 @@ ratón y el teclado.
 
 ## Documentación
 
-- [docs/GUIA.md](GUIA.md) — el manual completo en español, con las medidas detrás de cada decisión.
+- [docs/GUIA.md](GUIA.md) — el manual completo en español, con las medidas detrás de cada decisión ([en inglés](MANUAL.md)).
 - [docs/GUIDE.md](GUIDE.md) — la guía corta en inglés: cada orden, cada tecla, problemas.
 - [CAMBIOS.md](../CAMBIOS.md) — qué cambió en cada versión.
 

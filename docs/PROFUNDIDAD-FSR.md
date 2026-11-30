@@ -1,126 +1,125 @@
-# La profundidad del juego sin DLSS: hacia FSR y las tarjetas de AMD
+# The game's depth without DLSS: towards FSR and AMD's cards
 
-Estado (v1.18): **escrita y probada en NVIDIA; en AMD, probada la copia pero no con un juego.** Hasta ahora la capa de
-Vulkan solo encontraba la profundidad del juego cuando el juego usaba DLSS, es decir, con una tarjeta de NVIDIA. Aquí
-está cómo se lee también sin DLSS y con cualquier tarjeta, y lo que se midió por el camino.
+Status (v1.18): **written and tested on NVIDIA; on AMD, the copy is tested but not with a game.** Until now the Vulkan layer only
+found the game's depth when the game used DLSS, that is, with an NVIDIA card. Here is how it is also read without DLSS and with
+any card, and what was measured on the way.
 
-## Por qué lo de DLSS no vale para FSR
+## Why DLSS's way does not serve FSR
 
-Con Proton, DLSS corre como núcleos de CUDA que se lanzan por Vulkan (`vkCmdCuLaunchKernelNVX`), y la capa mira qué
-imagen de profundidad les pasa el juego. Eso solo existe en NVIDIA. FSR son sombreadores de cómputo normales del juego
-(Direct3D 12, que vkd3d-proton traduce a Vulkan): no hay un punto así donde engancharse.
+With Proton, DLSS runs as CUDA kernels launched through Vulkan (`vkCmdCuLaunchKernelNVX`), and the layer looks at which depth image
+the game passes them. That only exists on NVIDIA. FSR is ordinary compute shaders of the game's (Direct3D 12, which vkd3d-proton
+translates to Vulkan): there is no such point to hook.
 
-## Lo que FSR sí deja ver
+## What FSR does let one see
 
-Leído en el código de AMD:
+Read in AMD's code:
 
-- FSR2 guarda la profundidad del juego en una textura suya, `FSR2_DilatedDepth`: `R32_FLOAT`, a la resolución de render.
-  Es de color, no de profundidad: se copia sin más.
-- FSR3 tiene la suya, `FSR3UPSCALER_DilatedDepth` (este nombre sale de un resumen del fichero, no de su texto literal).
-- El nombre se lo pone siempre (`SetName` en su parte de Direct3D 12, sin `#ifdef`).
+- FSR2 keeps the game's depth in a texture of its own, `FSR2_DilatedDepth`: `R32_FLOAT`, at the render resolution. It is a colour
+  one, not a depth one: it is simply copied.
+- FSR3 has its own, `FSR3UPSCALER_DilatedDepth` (this name comes from a summary of the file, not from its literal text).
+- The name is always given to it (`SetName` in its Direct3D 12 part, without an `#ifdef`).
 
-## Lo medido el 28-nov (Cyberpunk, menú, con la sonda)
+## What was measured on 28 Nov (Cyberpunk, menu, with the probe)
 
-`ODYSSEYVK_CAPA_NOMBRES=1` enciende la sonda de la capa, que solo apunta (en `/tmp/odysseyvk-capa-<uid>/nombres-<pid>.log`).
+`ODYSSEYVK_CAPA_NOMBRES=1` turns on the layer's probe, which only takes notes (in `/tmp/odysseyvk-capa-<uid>/nombres-<pid>.log`).
 
-- **Los nombres llegan a Vulkan, pero hay que pedirlo**: con `VKD3D_CONFIG=debug_utils` en la línea del juego,
-  vkd3d-proton enciende `VK_EXT_debug_utils` y pasa los nombres; sin ella, ninguno. La opción está en el vkd3d-proton
-  de GE-Proton.
-- **Llegan los de las bibliotecas de terceros**, que es lo que hace falta: los de XeSS (`XeSS_i25_pass1`...), los de
-  Streamline de NVIDIA (`nv.sl.common.clone.tagVolatile.kBufferTypeDepth.0`...). Los de FSR no salieron porque el
-  juego estaba en DLSS y FSR no llegó a crearse.
-- **No cuesta cuadros**: 373 por segundo con la opción y 372 sin ella.
-- **El otro camino también se ve**: el búfer de profundidad en el que más se dibuja es, con diferencia, el de la
-  resolución de render (853x480 con DLSS en Ultra rendimiento: unas 2000 pasadas por segundo contra 180 de los demás).
-  Es el método de ReShade, y no depende de ningún escalador ni de la opción de vkd3d-proton.
+- **The names do reach Vulkan, but they have to be asked for**: with `VKD3D_CONFIG=debug_utils` in the game's line, vkd3d-proton
+  turns `VK_EXT_debug_utils` on and passes the names; without it, none. The option is in GE-Proton's vkd3d-proton.
+- **Those of third party libraries arrive**, which is what is needed: XeSS's (`XeSS_i25_pass1`...), those of NVIDIA's Streamline
+  (`nv.sl.common.clone.tagVolatile.kBufferTypeDepth.0`...). FSR's did not come out because the game was on DLSS and FSR never got
+  created.
+- **It costs no frames**: 373 per second with the option and 372 without it.
+- **The other way is seen too**: the depth buffer that is drawn to most is, by far, the one at the render resolution (853x480 with
+  DLSS on Ultra performance: some 2000 passes per second against the others' 180). It is ReShade's method, and it depends on no
+  upscaler nor on vkd3d-proton's option.
 
-## Con FSR elegido (28-nov, segunda tanda)
+## With FSR chosen (28 Nov, second round)
 
-Con permiso de Rodolfo se puso el escalador de Cyberpunk en FSR2 un momento (su `UserSettings.json`, con copia; se
-devolvió y se comprobó que quedó idéntico). El menú dibuja la escena con el escalador, así que basta el menú.
+With Rodolfo's permission Cyberpunk's upscaler was put on FSR2 for a moment (its `UserSettings.json`, with a copy; it was given back
+and checked to be identical). The menu draws the scene with the upscaler, so the menu is enough.
 
-- **FSR2 corre**: el juego pasa a dibujar a 1506x847 (2560x1440 entre 1,7, su modo equilibrado).
-- **Sus texturas están, pero sin su nombre**: a esa resolución hay cinco `R32_SFLOAT` y cuatro `R32_UINT`, que es lo
-  que crea FSR2 para la profundidad, y todas llevan el nombre que les pone vkd3d-proton («Committed Texture (zeroed)
-  (cookie 6391)»), no `FSR2_DilatedDepth`. La DLL de FSR de este juego (`amd_fidelityfx_upscaler_dx12.dll`) tiene esos
-  nombres dentro, pero no llegan a Vulkan. **El camino del nombre no vale en Cyberpunk.**
-- **El búfer de profundidad más usado se distingue igual**: el de 1506x847, con 11 pasadas por cuadro, contra una de
-  cada uno de los demás.
-- Con el valor `FSR3` escrito a mano el juego se quedó sin escalador (a 2560x1440): no se sabe qué valor espera.
+- **FSR2 runs**: the game goes on to draw at 1506x847 (2560x1440 over 1.7, its balanced mode).
+- **Its textures are there, but without their name**: at that resolution there are five `R32_SFLOAT` and four `R32_UINT`, which is
+  what FSR2 creates for the depth, and all of them carry the name vkd3d-proton gives them (“Committed Texture (zeroed) (cookie
+  6391)”), not `FSR2_DilatedDepth`. This game's FSR DLL (`amd_fidelityfx_upscaler_dx12.dll`) has those names inside, but they do not
+  reach Vulkan. **The way of the name does not work in Cyberpunk.**
+- **The most used depth buffer is told apart all the same**: the 1506x847 one, with 11 passes per frame, against one of each of the
+  others.
+- With the value `FSR3` written by hand the game was left without an upscaler (at 2560x1440): which value it expects is not known.
 
-## Los dos caminos
+## The two ways
 
-| | Por el nombre de FSR | Por el búfer más usado |
+| | By FSR's name | By the most used buffer |
 |---|---|---|
-| Vale para | juegos de Direct3D 12 con FSR2 o FSR3 | cualquier juego que pase por Vulkan |
-| Necesita | `VKD3D_CONFIG=debug_utils` en la línea (la pueden poner las Integraciones) | nada |
-| Qué se copia | una textura de color ya hecha por FSR | un búfer de profundidad, en el momento justo |
-| Lo difícil | poco: copiarla al presentar | saber cuándo está completa y antes de que el juego la reutilice |
+| Good for | Direct3D 12 games with FSR2 or FSR3 | any game that goes through Vulkan |
+| Needs | `VKD3D_CONFIG=debug_utils` in the line (Integrations can put it) | nothing |
+| What is copied | a colour texture already made by FSR | a depth buffer, at the right moment |
+| The hard part | little: copying it on presenting | knowing when it is complete and before the game reuses it |
 
-Los dos sirven igual con AMD, Intel y NVIDIA: no usan nada propio de una marca. **Después de la segunda tanda, el que
-queda es el del búfer más usado**: el del nombre falló en el primer juego en que se miró.
+Both serve AMD, Intel and NVIDIA alike: they use nothing of one brand's. **After the second round, the one that stays is the most
+used buffer's**: the name's failed in the first game it was looked at in.
 
-## La lectura por el búfer más usado (hecha)
+## Reading by the most used buffer (done)
 
-En `capa/odysseyvk_capa.cpp`, «la profundidad por uso»:
+In `capa/odysseyvk_capa.cpp`, “the depth by use”:
 
-- **Cuál**: el búfer de profundidad con más pasadas de dibujo por cuadro, de entre los que tienen la forma de la pantalla
-  (los de las sombras son cuadrados) y una sola muestra. Para cambiar de elegido, el nuevo tiene que ganar tres cuadros.
-- **Cuándo**: justo antes de la pasada que lo limpia, la primera de cada cuadro. Ahí tiene entera la profundidad del
-  cuadro que acaba de terminar, y la pasada dice en qué estado está la imagen. Llega con un cuadro de retraso.
-- **A dónde**: a la misma memoria compartida que la de DLSS. El visor no cambia; solo dice de dónde viene («su búfer
-  más usado, sin DLSS»).
+- **Which one**: the depth buffer with the most drawing passes per frame, among those with the screen's shape (the shadows' are
+  square) and a single sample. To change the chosen one, the new one has to win three frames.
+- **When**: right before the pass that clears it, the first of each frame. There it has the whole depth of the frame that has just
+  ended, and the pass says which state the image is in. It arrives one frame late.
+- **Where to**: to the same shared memory as DLSS's. The viewer does not change; it only says where it comes from (“its most used
+  buffer, without DLSS”).
 
-`ODYSSEYVK_PROF_USO` (desde el 29-nov, sin poner va ella primero, «la profundidad nativa», y la de DLSS de reserva; `1` = lo de antes): sin poner, valía siempre que DLSS no estuviera dando la suya, con cualquier tarjeta; `2` = siempre
-(para compararlas); `0` = nunca. En el visor la apaga el interruptor de la profundidad del juego.
+`ODYSSEYVK_PROF_USO` (since 29 Nov, not set, it goes first, “the native depth”, with DLSS's in reserve; `1` = the earlier way): not
+set, it was valid whenever DLSS was not giving its own, with any card; `2` = always (to compare them); `0` = never. In the viewer the
+switch of the game's depth turns it off. (Since 1.48 each game keeps its mode: see the depth modes in the [guide](GUIDE.md).)
 
-**En el visor** la toma el 3D del monitor igual que ShaderHub, y también el **modo rendimiento**, que antes iba solo
-con la imagen: cuando el juego da su profundidad la usa (no es un modelo, es su geometría) y, cuando no, sigue como
-antes. Sus preajustes de relieve, topes y paralaje siguen siendo los suyos.
+**In the viewer** the monitor's 3D takes it the same as ShaderHub, and so does the **performance mode**, which used to go with the
+image alone: when the game gives its depth it uses it (it is not a model, it is its geometry) and, when it does not, it goes on as
+before. Its relief, limits and parallax presets are still its own.
 
-### El espejo: lo que hacía falta para AMD
+### The mirror: what AMD needed
 
-Con el controlador de AMD (RADV) la capa **no podía compartir nada**: la tarjeta de NVIDIA escribe directamente en la
-memoria compartida, y RADV no deja importar esa memoria (es un archivo de `/dev/shm` y solo admite memoria anónima).
-Medido en la Radeon 610M: «no se pudo importar la memoria compartida en Vulkan». Ahora, si la importación falla, la
-tarjeta escribe en un búfer normal del controlador y un hilo de la capa pasa cada cuadro entero a la memoria compartida,
-con el mismo orden del protocolo. Cuesta una copia de la CPU por cuadro, en ese hilo. `ODYSSEYVK_CAPA_ESPEJO=1` lo
-fuerza donde la importación sí va.
+With AMD's driver (RADV) the layer **could share nothing**: NVIDIA's card writes straight into the shared memory, and RADV does not
+let that memory be imported (it is a `/dev/shm` file and it only admits anonymous memory). Measured on the Radeon 610M: “the shared
+memory could not be imported in Vulkan”. Now, if the import fails, the card writes into an ordinary buffer of the driver's and a
+thread of the layer passes each whole frame to the shared memory, with the protocol's same order. It costs one CPU copy per frame, in
+that thread. `ODYSSEYVK_CAPA_ESPEJO=1` forces it where the import does work.
 
-### Lo medido (28-nov)
+### What was measured (28 Nov)
 
-`tools/lee-capa.py` hace de visor: le dice a la capa que lee y guarda la profundidad que recibe.
+`tools/lee-capa.py` acts as the viewer: it tells the layer that it reads and keeps the depth it receives.
 
-- **Raji, en la RTX 4090, el menú** (1708x964): el búfer que la capa elige por su uso **es el mismo que lee DLSS** (la
-  misma imagen, 15 a 17 pasadas por cuadro). Las dos profundidades, tomadas en dos arranques: mismo rango (0 a 0,0066),
-  misma media (0,004705 y 0,004704) y una diferencia mediana de 0,0000016, un 0,02 % del rango; a la vista, la misma
-  escena. 182 copias por segundo por uso, 191 por DLSS.
-- **Cyberpunk, el menú**: DLSS ahí no da profundidad; por uso, 191 copias por segundo de un plano de suelo coherente.
-- **La Radeon 610M (RADV)**, con el cubo de `vkcube` y el modo de prueba de la capa: la importación falla, entra el
-  espejo y llega la profundidad del cubo (de 0,956 a 1, el fondo limpio a 1), a 165 copias por segundo. En la RTX 4090,
-  forzando el espejo: lo mismo que sin él.
+- **Raji, on the RTX 4090, the menu** (1708x964): the buffer the layer chooses by its use **is the same one DLSS reads** (the same
+  image, 15 to 17 passes per frame). The two depths, taken in two starts: same range (0 to 0.0066), same average (0.004705 and
+  0.004704) and a median difference of 0.0000016, 0.02 % of the range; to the eye, the same scene. 182 copies per second by use, 191
+  by DLSS.
+- **Cyberpunk, the menu**: DLSS gives no depth there; by use, 191 copies per second of a coherent ground plane.
+- **The Radeon 610M (RADV)**, with `vkcube`'s cube and the layer's test mode: the import fails, the mirror comes in and the cube's
+  depth arrives (from 0.956 to 1, the background cleared to 1), at 165 copies per second. On the RTX 4090, forcing the mirror: the
+  same as without it.
 
-### Lo que le cuesta al juego (28-nov, dentro de una partida)
+### What it costs the game (28 Nov, inside a game in progress)
 
-Cyberpunk, en la ciudad, con la RTX 4090 al 97-98 % (300 W): la tarjeta llena, que es donde se notaría. Con
-`tools/lee-capa.py --fases`, que alterna tandas en las que el visor lee (y la capa copia en cada cuadro) con tandas en
-las que no, sin tocar nada más:
+Cyberpunk, in the city, with the RTX 4090 at 97-98 % (300 W): the card full, which is where it would be noticed. With
+`tools/lee-capa.py --fases`, which alternates rounds in which the viewer reads (and the layer copies on every frame) with rounds in
+which it does not, without touching anything else:
 
-| | cuadros presentados por segundo | copias por segundo |
+| | frames presented per second | copies per second |
 |---|---|---|
-| sin copiar (3 tandas) | 259,9 · 258,0 · 254,4 (media 257,4) | 0 |
-| copiando (3 tandas) | 256,6 · 255,4 · 259,7 (media 257,2) | 128 a 130 |
+| without copying (3 rounds) | 259.9 · 258.0 · 254.4 (average 257.4) | 0 |
+| copying (3 rounds) | 256.6 · 255.4 · 259.7 (average 257.2) | 128 to 130 |
 
-**No se nota**: la diferencia (0,1 %) es menor que lo que varía de una tanda a otra. Es una copia de 853x480 por
-cuadro de verdad (la mitad de los presentados son de la generación de cuadros). La profundidad de la partida sale
-bien: el interior del coche cerca y la calle lejos. El búfer elegido tenía de 23 a 46 pasadas por cuadro.
+**It is not noticed**: the difference (0.1 %) is smaller than what varies from one round to another. It is one 853x480 copy per real
+frame (half of those presented are the frame generation's). The depth of the game in progress comes out right: the car's inside near
+and the street far. The chosen buffer had 23 to 46 passes per frame.
 
-## Lo que falta
+## What is missing
 
-1. **Un juego de verdad en AMD.** Cyberpunk y Raji no llegaron a dibujar nada en la Radeon 610M en 5 minutos (es poca
-   tarjeta), así que en AMD está probado el camino de la copia (con el cubo), no la elección por uso con un juego.
-2. Compararla con la de DLSS dentro de la partida (en el menú de Raji salieron iguales).
-3. Los juegos que dibujan con pasadas de render clásicas (`vkCmdBeginRenderPass`): la capa aún no cuenta sus pasadas.
-4. Un juego que limpie ese búfer más de una vez por cuadro: se copia antes de la primera, que puede no ser la buena.
-   El registro dice cuántas limpiezas hubo.
-5. Los rótulos del panel siguen diciendo «Profundidad de DLSS».
+1. **A real game on AMD.** Cyberpunk and Raji did not get to draw anything on the Radeon 610M in 5 minutes (it is little card), so on
+   AMD the copy's path is tested (with the cube), not the choice by use with a game.
+2. Comparing it with DLSS's inside a game in progress (in Raji's menu they came out the same).
+3. Games that draw with classic render passes (`vkCmdBeginRenderPass`): the layer does not count their passes yet.
+4. A game that clears that buffer more than once per frame: it is copied before the first one, which may not be the right one. The log
+   says how many clears there were.
+5. The panel's labels still say “DLSS depth”.

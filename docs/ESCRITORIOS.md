@@ -1,68 +1,68 @@
-# Otros escritorios de Linux
+# Other Linux desktops
 
-Estado (v1.18): **hecho y probado solo en KDE Plasma con Wayland.** En otro escritorio funciona una parte, y el programa
-ya lo dice él mismo:
+Status (v1.18): **done and tested only on KDE Plasma with Wayland.** On another desktop part of it works, and the program
+says so itself:
 
 ```
-odysseyvk entorno
+odysseyvk environment
 ```
 
-Mira qué ofrece tu escritorio (las interfaces que anuncia el compositor, los nombres del bus del usuario y algún programa)
-y responde, cosa por cosa, si funciona, si va a medias o si no, y qué ofrece tu compositor que se podría usar en su lugar.
-Solo mira: no cambia nada. Si lo corres en un escritorio que no sea KDE, su salida es justo lo que hace falta en un informe.
+It looks at what your desktop offers (the interfaces the compositor announces, the names on the user's bus and a few programs)
+and answers, item by item, whether it works, works in part or does not, and what your compositor offers that could be used
+instead. It only looks: it changes nothing. If you run it on a desktop other than KDE, its output is exactly what a report needs.
 
-## De qué depende cada cosa
+## What each thing depends on
 
-| Qué | De qué depende hoy | Dónde lo hay |
+| What | What it depends on today | Where it exists |
 |---|---|---|
-| El 3D solo al poner algo a pantalla completa (el servicio) | `org_kde_plasma_window_management`: saber qué ventanas hay y mandar sobre ellas | solo KWin |
-| Capturar una ventana (un juego a 3D, ShaderHub) | `zkde_screencast_unstable_v1` | solo KWin |
-| La tarjeta, la pastilla y el panel encima del juego | `zwlr_layer_shell_v1` | casi todos menos GNOME |
-| Los atajos globales | KGlobalAccel, por el bus | solo KDE |
-| Poner el panel en su modo nativo al entrar en 3D | `kscreen-doctor` | solo KDE |
-| La bandeja | StatusNotifierItem | KDE y otros; en GNOME, con la extensión AppIndicator |
-| Copiar y pegar en el panel | Klipper o `wl-copy` | cualquiera con `wl-clipboard` |
-| El visor 3D lanzado a mano (`odysseyvk play`, `odysseyvk test`) | un compositor de Wayland | todos |
-| La lente, el scaler y la cámara | el núcleo de Linux | no dependen del escritorio |
+| 3D by itself when something goes fullscreen (the service) | `org_kde_plasma_window_management`: knowing which windows there are and commanding them | KWin only |
+| Capturing a window (a game to 3D, ShaderHub) | `zkde_screencast_unstable_v1` | KWin only |
+| The card, the pill and the panel on top of the game | `zwlr_layer_shell_v1` | almost all of them except GNOME |
+| The global shortcuts | KGlobalAccel, over the bus | KDE only |
+| Putting the panel in its native mode on entering 3D | `kscreen-doctor` | KDE only |
+| The system tray | StatusNotifierItem | KDE and others; on GNOME, with the AppIndicator extension |
+| Copy and paste in the panel | Klipper or `wl-copy` | any with `wl-clipboard` |
+| The 3D viewer launched by hand (`odysseyvk play`, `odysseyvk test`) | a Wayland compositor | all of them |
+| The lens, the scaler and the camera | the Linux kernel | they do not depend on the desktop |
 
-## Qué queda en cada escritorio
+## What is left on each desktop
 
-Lo de KDE está medido. Lo de fuera, no en un escritorio de verdad: sale de qué protocolos publica cada compositor
-(wayland.app, consultado el 28-nov) y de una prueba dentro de gamescope, que no es KWin.
+KDE's part is measured. The rest is not, on a real desktop: it comes from which protocols each compositor publishes
+(wayland.app, looked up on 28 Nov) and from a test inside gamescope, which is not KWin.
 
-| Escritorio | Hoy | Para el servicio ofrece | Para capturar ofrece | Para el modo del panel ofrece |
+| Desktop | Today | For the service it offers | For the capture it offers | For the panel's mode it offers |
 |---|---|---|---|---|
-| KDE Plasma | todo | — | — | — |
-| GNOME (Mutter) | solo el visor a mano; ni tarjeta ni panel | nada | el portal de captura | nada por Wayland |
-| Sway, labwc | el visor a mano y la capa de encima | `zwlr_foreign_toplevel_manager_v1` | `ext_image_copy_capture` (a confirmar) | `zwlr_output_manager_v1` |
-| Hyprland | lo mismo | `zwlr_foreign_toplevel_manager_v1` | `ext_image_copy_capture` (a confirmar) | `zwlr_output_manager_v1` |
-| niri, Wayfire | lo mismo | `zwlr_foreign_toplevel_manager_v1` | el portal de captura | `zwlr_output_manager_v1` |
-| COSMIC | lo mismo | solo la lista de ventanas (`ext_foreign_toplevel_list_v1`) | `ext_image_copy_capture` (a confirmar) | `zwlr_output_manager_v1` |
-| Una sesión de X11 | sin medir | — | — | — |
+| KDE Plasma | everything | — | — | — |
+| GNOME (Mutter) | only the viewer by hand; neither card nor panel | nothing | the capture portal | nothing over Wayland |
+| Sway, labwc | the viewer by hand and the layer on top | `zwlr_foreign_toplevel_manager_v1` | `ext_image_copy_capture` (to be confirmed) | `zwlr_output_manager_v1` |
+| Hyprland | the same | `zwlr_foreign_toplevel_manager_v1` | `ext_image_copy_capture` (to be confirmed) | `zwlr_output_manager_v1` |
+| niri, Wayfire | the same | `zwlr_foreign_toplevel_manager_v1` | the capture portal | `zwlr_output_manager_v1` |
+| COSMIC | the same | only the list of windows (`ext_foreign_toplevel_list_v1`) | `ext_image_copy_capture` (to be confirmed) | `zwlr_output_manager_v1` |
+| An X11 session | not measured | — | — | — |
 
-«Ofrece» quiere decir que el compositor tiene con qué; **no está escrito**. En GNOME no hay protocolo ni para las
-ventanas ni para poner algo encima: haría falta una extensión de GNOME Shell.
+“Offers” means that the compositor has the means; **it is not written**. On GNOME there is no protocol either for the windows or
+for putting something on top: a GNOME Shell extension would be needed.
 
-## Lo medido
+## What was measured
 
-Dentro de gamescope 3.17 sin pantalla (anuncia `zwlr_layer_shell_v1` y nada de KDE), el 28-nov:
+Inside gamescope 3.17 without a screen (it announces `zwlr_layer_shell_v1` and nothing of KDE's), on 28 Nov:
 
-- `odysseyvk serve` se salía con «el compositor no ofrece org_kde_plasma_window_management». Con la unidad de systemd
-  eso era un reinicio cada 4 segundos, sin fin y sin decirle nada a nadie.
-- El panel de ajustes abre y se pinta: la capa de encima no depende de KDE.
-- `odysseyvk entorno` da allí: capa sí; servicio, captura y atajos no.
+- `odysseyvk serve` left with “the compositor does not offer org_kde_plasma_window_management”. With the systemd unit that was a
+  restart every 4 seconds, without end and without telling anyone.
+- The settings panel opens and paints: the layer on top does not depend on KDE.
+- `odysseyvk environment` gives there: layer yes; service, capture and shortcuts no.
 
-Y lo que se cambió por eso: donde el servicio no puede trabajar, escribe la tabla en su registro, avisa una vez por
-escritorio con una notificación y sale con 3, que la unidad no reintenta.
+And what was changed because of it: where the service cannot work, it writes the table in its log, gives one notice per desktop
+with a notification and leaves with 3, which the unit does not retry.
 
-## Qué habría que escribir, por orden de provecho
+## What would have to be written, by benefit
 
-1. **Las ventanas con `zwlr_foreign_toplevel_manager_v1`** (otra implementación de `wm.h`): con eso arranca el servicio
-   en Sway, Hyprland, niri, labwc y Wayfire.
-2. **La captura** por `ext_image_copy_capture` o por el portal (que pregunta al usuario cada vez).
-3. **El modo del panel** con `zwlr_output_manager_v1`.
-4. **Los atajos** por el portal, donde lo haya.
-5. **GNOME**: una extensión de Shell para las ventanas y la capa. Es lo más grande.
+1. **The windows with `zwlr_foreign_toplevel_manager_v1`** (another implementation of `wm.h`): with that the service starts on
+   Sway, Hyprland, niri, labwc and Wayfire.
+2. **The capture**, through `ext_image_copy_capture` or through the portal (which asks the user each time).
+3. **The panel's mode** with `zwlr_output_manager_v1`.
+4. **The shortcuts** through the portal, where there is one.
+5. **GNOME**: a Shell extension for the windows and the layer. It is the largest one.
 
-Nada de eso se puede probar sin ese escritorio delante. Para probarlo sin cambiar de sesión sirve un compositor anidado
-(una ventana con otro escritorio dentro): `labwc` o `sway` para lo de wlroots, `gnome-shell` para GNOME.
+None of that can be tested without that desktop in front. To test it without changing sessions, a nested compositor will do (a
+window with another desktop inside): `labwc` or `sway` for wlroots' part, `gnome-shell` for GNOME.

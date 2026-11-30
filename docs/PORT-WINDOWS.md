@@ -1,69 +1,69 @@
-# Portar a Windows: el mapa
+# Porting to Windows: the map
 
-Estado: **primer paso hecho** (v1.18). El programa sigue siendo solo de Linux; lo que cambia es que la parte que habla con
-el escritorio y con los aparatos está separada y contada, para que un port sepa qué tiene que escribir.
+Status: **first step done** (v1.18). The program is still Linux only; what changes is that the part that talks to the desktop and
+to the devices is apart and counted, so that a port knows what it has to write.
 
-## Cómo está partido el código
+## How the code is split
 
-| Dónde | Qué es | Para otra plataforma |
+| Where | What it is | For another platform |
 |---|---|---|
-| `src/*.h` de plataforma | Las interfaces: `wm.h`, `capture.h`, `overlay.h`, `atajos.h`, `notify.h`, `bandeja.h`, `mpris.h`, `camera.h`, `lens.h`, `scaler.h`, `ircam.h`, `plataforma.h` | Se quedan como están: son el contrato |
-| `src/linux/` | Sus implementaciones de Linux (12 ficheros) | Una carpeta hermana (`src/windows/`) con los mismos nombres |
-| `src/posix/` | Lo que Linux comparte con macOS: casi toda la lente y el lanzar programas ([PORT-MAC.md](PORT-MAC.md)) | No sirve en Windows: allí `lens` y `plataforma` van enteros |
-| El resto de `src/` | Código común | Parte no toca el sistema; parte todavía lo llama por su cuenta (abajo) |
+| the platform's `src/*.h` | The interfaces: `wm.h`, `capture.h`, `overlay.h`, `atajos.h`, `notify.h`, `bandeja.h`, `mpris.h`, `camera.h`, `lens.h`, `scaler.h`, `ircam.h`, `plataforma.h` | They stay as they are: they are the contract |
+| `src/linux/` | Their Linux implementations (12 files) | A sibling folder (`src/windows/`) with the same names |
+| `src/posix/` | What Linux shares with macOS: almost all of the lens, and launching programs ([PORT-MAC.md](PORT-MAC.md)) | No use on Windows: there `lens` and `plataforma` go whole |
+| The rest of `src/` | Common code | Part of it does not touch the system; part still calls it on its own (below) |
 
-`CMakeLists.txt` elige la carpeta con `PLAT` y, fuera de Linux, se detiene diciendo qué implementaciones faltan.
+`CMakeLists.txt` chooses the folder with `PLAT` and, outside Linux, stops saying which implementations are missing.
 
-## Qué hace cada pieza y qué sería en Windows
+## What each piece does and what it would be on Windows
 
-| Interfaz | En Linux (`src/linux`) | En Windows |
+| Interface | On Linux (`src/linux`) | On Windows |
 |---|---|---|
-| `wm.h` — las ventanas: cuál está a pantalla completa, activarla, mandarla debajo, a otra salida | protocolo de ventanas de KWin (Wayland) | `EnumWindows`, `SetWindowPos`, `SetForegroundWindow`, ganchos de foco |
-| `overlay.h` — la tarjeta, el panel y el velo encima de todo, sin tomar el foco | wlr-layer-shell | ventana `WS_EX_LAYERED \| WS_EX_TOPMOST \| WS_EX_NOACTIVATE` |
-| `capture.h` — los cuadros de una ventana | PipeWire (DMA-BUF o memoria) | Windows Graphics Capture; entrega texturas de Direct3D 11 que hay que compartir con Vulkan (`VK_KHR_external_memory_win32`) |
-| `atajos.h` — atajos globales | KGlobalAccel por D-Bus | `RegisterHotKey` |
-| `notify.h`, `bandeja.h` — avisos y bandeja | D-Bus (notificaciones, StatusNotifierItem) | `Shell_NotifyIcon` |
-| `mpris.h` — pausar y reanudar el reproductor | MPRIS por D-Bus | `GlobalSystemMediaTransportControls` |
-| `camera.h`, `ircam.h` — la cámara de ojos | V4L2 y sus controles de extensión | Media Foundation; los controles de la IR, por `IKsControl` |
-| `lens.h` — la placa de la lente | puerto serie (`/dev/ttyACM0`) | puerto COM |
-| `scaler.h` — el modo 3D del monitor | orden SCSI (`SG_IO`) | `IOCTL_SCSI_PASS_THROUGH` |
-| `plataforma.h` — procesos, abrir direcciones, el propio ejecutable | `fork`/`exec`, `xdg-open`, `/proc` | `CreateProcess`, `ShellExecute`, `GetModuleFileName` |
+| `wm.h` — the windows: which one is fullscreen, activating it, sending it below, to another output | KWin's window protocol (Wayland) | `EnumWindows`, `SetWindowPos`, `SetForegroundWindow`, focus hooks |
+| `overlay.h` — the card, the panel and the veil on top of everything, without taking the focus | wlr-layer-shell | a `WS_EX_LAYERED \| WS_EX_TOPMOST \| WS_EX_NOACTIVATE` window |
+| `capture.h` — a window's frames | PipeWire (DMA-BUF or memory) | Windows Graphics Capture; it delivers Direct3D 11 textures, which have to be shared with Vulkan (`VK_KHR_external_memory_win32`) |
+| `atajos.h` — global shortcuts | KGlobalAccel over D-Bus | `RegisterHotKey` |
+| `notify.h`, `bandeja.h` — notices and tray | D-Bus (notifications, StatusNotifierItem) | `Shell_NotifyIcon` |
+| `mpris.h` — pausing and resuming the player | MPRIS over D-Bus | `GlobalSystemMediaTransportControls` |
+| `camera.h`, `ircam.h` — the eye camera | V4L2 and its extension controls | Media Foundation; the IR's controls, through `IKsControl` |
+| `lens.h` — the lens's board | serial port (`/dev/ttyACM0`) | COM port |
+| `scaler.h` — the monitor's 3D mode | SCSI command (`SG_IO`) | `IOCTL_SCSI_PASS_THROUGH` |
+| `plataforma.h` — processes, opening addresses, the executable itself | `fork`/`exec`, `xdg-open`, `/proc` | `CreateProcess`, `ShellExecute`, `GetModuleFileName` |
 
-Con el SDK oficial de la plataforma del monitor (LeiaSR; se pide a Leia, no es de descarga pública) `lens`, `scaler`,
-`camera`, `ircam` y la calibración se podrían sustituir por sus llamadas: es la vía corta para el 3D en Windows.
+With the official SDK of the monitor's platform (LeiaSR; it is asked of Leia, not a public download) `lens`, `scaler`, `camera`,
+`ircam` and the calibration could be replaced by its calls: it is the short way to 3D on Windows.
 
-## Lo que sirve tal cual
+## What serves as it is
 
-El dibujado (Vulkan y GLFW), la trama y los efectos (los sombreadores y el compilador de ReShade), la red de profundidad
-(ONNX Runtime), la interfaz (se pinta con código propio) y la lógica de Steam. Medido al hacer el primer paso: 61 ficheros
-de `src/` (17 500 líneas de 52 800) no llaman a nada de la plataforma.
+The drawing (Vulkan and GLFW), the weave and the effects (the shaders and ReShade's compiler), the depth network (ONNX Runtime),
+the interface (it is painted with code of its own) and Steam's logic. Measured when doing the first step: 61 files of `src/`
+(17,500 lines of 52,800) call nothing of the platform's.
 
-## Lo que aún llama al sistema desde el código común
+## What still calls the system from the common code
 
-Contado el 28-nov (llamadas a procesos, a `/proc` y `/sys`, a ficheros POSIX y a D-Bus fuera de `src/linux`). Es la lista
-de lo que queda por pasar por `plataforma.h` o por una interfaz propia:
+Counted on 28 Nov (calls to processes, to `/proc` and `/sys`, to POSIX files and to D-Bus outside `src/linux`). It is the list of
+what is left to go through `plataforma.h` or through an interface of its own:
 
-| Fichero | Lo que hace por su cuenta |
+| File | What it does on its own |
 |---|---|
-| `preferencias.cpp` | lanzar programas (instalar, actualizar, Steam), ficheros POSIX, D-Bus del portapapeles |
-| `main.cpp` | el servicio: procesos (lanzar y recoger el visor), señales, `/proc` |
-| `vkview.cpp` | la región de entrada de su ventana (Wayland), lanzar el panel, `/proc` |
-| `efectos.cpp`, `efectos_fuentes.cpp`, `mako.cpp`, `mako_instalar.cpp`, `fgvideo.cpp` | bajar y descomprimir (`curl`, `tar`), lanzar el generador de cuadros |
-| `integraciones.cpp`, `util.cpp`, `monitor.cpp`, `pantallas.h`, `informe.h`, `capasajenas.cpp` | leer `/sys` y `/proc` (tarjetas, pantallas, USB, variables de un proceso) |
+| `preferencias.cpp` | launching programs (installing, updating, Steam), POSIX files, the clipboard's D-Bus |
+| `main.cpp` | the service: processes (launching and collecting the viewer), signals, `/proc` |
+| `vkview.cpp` | its window's input region (Wayland), launching the panel, `/proc` |
+| `efectos.cpp`, `efectos_fuentes.cpp`, `mako.cpp`, `mako_instalar.cpp`, `fgvideo.cpp` | downloading and unpacking (`curl`, `tar`), launching the frame generator |
+| `integraciones.cpp`, `util.cpp`, `monitor.cpp`, `pantallas.h`, `informe.h`, `capasajenas.cpp` | reading `/sys` and `/proc` (cards, screens, USB, a process's variables) |
 
-## Lo que no tiene equivalente directo
+## What has no direct equivalent
 
-- **La profundidad de DLSS** (`capa/odysseyvk_capa.cpp`): es una capa de Vulkan que funciona porque Proton traduce el juego
-  a Vulkan. En Windows los juegos van por Direct3D: haría falta otro gancho.
-- **MAKO, gamescope, Neural Forge y la línea de Steam con variables**: son de Linux.
-- **El servicio de systemd, el instalador y la actualización**: hay que rehacerlos.
+- **DLSS's depth** (`capa/odysseyvk_capa.cpp`): it is a Vulkan layer that works because Proton translates the game to Vulkan. On
+  Windows games go through Direct3D: another hook would be needed.
+- **MAKO, gamescope, Neural Forge and the Steam line with variables**: they are Linux's.
+- **The systemd service, the installer and the update**: they have to be redone.
 
-## Orden propuesto
+## Order proposed
 
-1. (hecho) Separar las implementaciones y abrir `plataforma.h`.
-2. Pasar por `plataforma.h` lo que queda en la tabla de arriba, fichero a fichero, sin cambiar nada en Linux.
-3. `src/windows/`: primero `plataforma`, `wm`, `overlay` y `capture`, con el visor plano (ShaderHub) como primera meta:
-   no necesita ni lente ni cámara.
-4. El 3D en Windows, sobre el SDK de LeiaSR si se consigue.
+1. (done) Take the implementations apart and open `plataforma.h`.
+2. Take through `plataforma.h` what is left in the table above, file by file, without changing anything on Linux.
+3. `src/windows/`: first `plataforma`, `wm`, `overlay` and `capture`, with the flat viewer (ShaderHub) as the first goal: it needs
+   neither lens nor camera.
+4. 3D on Windows, on LeiaSR's SDK if it is obtained.
 
-`tools/prueba_plataforma.cpp` es el contrato de `plataforma.h`: lo que tiene que pasar la implementación de cada plataforma.
+`tools/prueba_plataforma.cpp` is `plataforma.h`'s contract: what each platform's implementation has to pass.

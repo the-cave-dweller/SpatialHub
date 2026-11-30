@@ -72,7 +72,7 @@ called `odysseyvk`, the project's name until v1.18.
 
 | | |
 |---|---|
-| **Desktop** | KDE Plasma on Wayland: everything. On others, `odysseyvk entorno` tells you what works. [Details](docs/ESCRITORIOS.md) |
+| **Desktop** | KDE Plasma on Wayland: everything. On others, `odysseyvk environment` tells you what works. [Details](docs/ESCRITORIOS.md) |
 | **Graphics card** | Built and tested on NVIDIA. On AMD, reading the game's depth is tested with AMD's driver on a test scene, not yet with real games |
 | **3D monitor** | Samsung Odyssey 3D G90XF. For another glasses-free 3D monitor, the panel has a button to request it |
 | **Windows and macOS** | Not yet. The code is being prepared: [Windows](docs/PORT-WINDOWS.md), [macOS](docs/PORT-MAC.md) |
@@ -82,9 +82,9 @@ The figures above were measured on an RTX 4090 and an RTX 5080. How they were me
 ## More
 
 - [Full reference](docs/REFERENCE.md): every feature, setting and shortcut.
-- [Short guide](docs/GUIDE.md) · [Manual completo](docs/GUIA.md) · [Changes](CAMBIOS.md)
+- [Short guide](docs/GUIDE.md) · [Full manual](docs/MANUAL.md) ([Español](docs/GUIA.md)) · [Changes](CAMBIOS.md) (Spanish)
 - [Contributing](CONTRIBUTING.md): code, comments, log messages and commits in English; interface strings in Spanish.
-- [The game's depth without DLSS](docs/PROFUNDIDAD-FSR.md): how it is read and what was measured (Spanish).
+- [The game's depth without DLSS](docs/PROFUNDIDAD-FSR.md): how it is read and what was measured.
 
 ## Credits
 

@@ -9,7 +9,8 @@ Code is written in **English**; the interface's source strings stay in **Spanish
 | Identifiers, comments, log messages (`printf`, `fprintf`), commit messages | English, in new code and in the block you are already changing |
 | User-facing strings (`idioma::tr`, `idioma::trf`) | Spanish source text, translated in `tools/traducciones.py` and `tools/traducciones_ru.py` |
 | `CAMBIOS.md` | Spanish |
-| Docs that exist in both languages (`README`, `REFERENCE`/`REFERENCIA`) | Both |
+| Docs that exist in both languages (`README`, `REFERENCE`/`REFERENCIA`, `MANUAL`/`GUIA`) | Both |
+| The rest of the docs | English |
 
 - **Do not translate existing Spanish comments wholesale.** Translate a comment when you change the code it describes,
   so that diffs stay readable.
