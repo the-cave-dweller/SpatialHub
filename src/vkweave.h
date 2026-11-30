@@ -1,7 +1,6 @@
-/* vkweave.h — el visor por Vulkan: intercambio de imágenes (swapchain), la pasada de trama
-   con triángulo a pantalla completa y la pasada de la interfaz encima, todo con dibujado
-   dinámico (Vulkan 1.3) y sin render pass. El fotograma de KWin se muestrea directo desde su
-   DMA-BUF: no pasa por la CPU. */
+/* vkweave.h — the Vulkan viewer: swapchain, the weave pass with a full-screen triangle and the interface pass on top, all with
+   dynamic rendering (Vulkan 1.3) and without a render pass. KWin's frame is sampled straight from its DMA-BUF: it does not go
+   through the CPU. */
 #ifndef ODYSSEY_VKWEAVE_H
 #define ODYSSEY_VKWEAVE_H
 
@@ -19,16 +18,15 @@
 #include <string>
 #include <vector>
 
-/* Tamano del bloque std140 de weave.frag. Vive aqui para que el almacen en CPU
-   (`uboData_`) y las copias al buffer de Vulkan midan lo MISMO: en v0.45 se anadio el
-   octavo vec4 (las capas por profundidad) y el bloque paso de 288 a 320 bytes, pero el
-   almacen siguio a 288; cada cuadro se escribian 32 bytes fuera y el visor se pintaba
-   gris (los numeros de la trama y del contraste se pisaban). Los desfases de cada campo
-   estan en kOff... dentro del .cpp, con un static_assert que avisa si crece mas. */
-/* v0.62: noveno vec4 (tun8, el agrandado guiado del mapa): 320 -> 336.
-   v0.67: decimo vec4 (tun9, el paralaje de movimiento): 336 -> 352.
-   v0.83: tun10 (video dividido suavizado): 352 -> 368. v0.90: tun11 (la franja de la barra): 368 -> 384.
-   v1.18: tun12 y tun13 (ShaderBeam, haz.h): 384 -> 416. */
+/* Size of weave.frag's std140 block. It lives here so that the CPU storage (`uboData_`) and the copies to the Vulkan buffer
+   measure THE SAME: in v0.45 the eighth vec4 was added (the layers by depth) and the block went from 288 to 320 bytes, but the
+   storage stayed at 288; on each frame 32 bytes were written out of bounds and the viewer was painted grey (the weave's and the
+   contrast's numbers stepped on each other). Each field's offsets are in kOff... inside the .cpp, with a static_assert that warns
+   if it grows more. */
+/* v0.62: ninth vec4 (tun8, the map's guided upscaling): 320 -> 336.
+   v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
+   v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
+   v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
 constexpr size_t kUboBytes = 448;
 
 class VkWeave {
@@ -40,46 +38,46 @@ public:
   int height() const { return ext_.height; }
   VkFormat colorFormat() const { return fmt_; }
 
-  /* fuente nueva: DMA-BUF importado o imagen subida por la CPU (patrón de prueba, PNG) */
+  /* new source: imported DMA-BUF or image uploaded by the CPU (test pattern, PNG) */
   bool sourceFromDma(const GpuFrame &f, std::string *err);
   bool sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, std::string *err);
-  /* (v1.18) Un cuadro capturado en memoria, tal como llega (BGRx o RGBx, con su paso), a la tarjeta: sin pasarlo a RGBA
-     en la CPU (la imagen se crea en su formato) y por un buffer de paso que se queda puesto de un cuadro a otro. Es el
-     camino de ShaderHub cuando la tarjeta no sabe importar el DMA-BUF del compositor */
+  /* (v1.18) A frame captured in memory, as it arrives (BGRx or RGBx, with its stride), to the card: without converting it to RGBA on
+     the CPU (the image is created in its format) and through a staging buffer that stays from one frame to the next. It is
+     ShaderHub's path when the card cannot import the compositor's DMA-BUF */
   bool sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err);
-  /* (v1.18) algun efecto puesto lee la profundidad: sin ninguno, ShaderHub no corre la red */
+  /* (v1.18) some effect that is on reads the depth: without any, ShaderHub does not run the network */
   bool efectosConProfundidad() const { return efectos_.conProfundidad(); }
   bool hasSource() const { return gen_ > 0; }
-  /* (v1.18) la generacion de cuadros de los videos (fgvideo.h): mientras haya una vista aqui, la trama dibuja esa (un
-     cuadro generado, en GENERAL) en lugar de la fuente real; VK_NULL_HANDLE = la real. La vista es de quien la pone */
-  /* `img`, `w`, `h` (v1.18): su imagen (en GENERAL) y su tamano, para pasarle los efectos como al cuadro de verdad.
-     Rodolfo: «los videos parpadean si se usa efecto con framegen»: los efectos solo corrian sobre el cuadro real, y los
-     generados (tres de cada cuatro con x4) iban a la pantalla sin ellos */
+  /* (v1.18) the videos' frame generation (fgvideo.h): while there is a view here, the weave draws it (a generated frame, in
+     GENERAL) instead of the real source; VK_NULL_HANDLE = the real one. The view belongs to whoever sets it */
+  /* `img`, `w`, `h` (v1.18): its image (in GENERAL) and its size, to pass the effects over it as over the real frame. Rodolfo:
+     «los videos parpadean si se usa efecto con framegen»: the effects only ran on the real frame, and the generated ones (three out
+     of four with x4) went to the screen without them */
   void setFuenteGenerada(VkImageView v, VkImage img = VK_NULL_HANDLE, int w = 0, int h = 0) {
     fuenteGenerada_ = v, fuenteGeneradaImg_ = v ? img : VK_NULL_HANDLE, fuenteGeneradaW_ = w, fuenteGeneradaH_ = h;
   }
-  long efectosEnGenerados() const { return efectosEnGenerados_; }   /* para el registro */
-  /* (v1.18) los efectos de ReShade sobre la fuente, antes de la trama (efectos_vk.h): el visor le da los ajustes del juego */
+  long efectosEnGenerados() const { return efectosEnGenerados_; }   /* for the log */
+  /* (v1.18) the ReShade effects on the source, before the weave (efectos_vk.h): the viewer gives it the game's settings */
   CadenaEfectos &efectos() { return efectos_; }
-  /* (v1.18) los efectos en la trama, o solo en la vista de los efectos (la pestana Efectos abierta con ellos apagados) */
+  /* (v1.18) the effects in the weave, or only in the effects view (the Efectos tab open with them off) */
   void efectosEnPantalla(bool si) { efectosEnPantalla_ = si; }
-  /* (v1.18) la vista previa de los efectos (Rodolfo: «show a preview square for the game with the effect applied on the
-     half of the screen shown», «can you find a way to make the preview fast?, maybe not cpu based», y luego «distribuyelo
-     como en la vista de depuracion»): con su casilla palomeada el panel queda en una columna a la izquierda y el visor
-     pinta en cada cuadro el juego en (x, y, ancho, alto), a la izquierda de la raya `corte` sin efectos y a la derecha con
-     ellos (con `corte` 0, sin raya: el juego entero con sus efectos, como lo pide el panel desde «just show it full now»):
-     copias en la tarjeta, sin pasar por la CPU. Todo en fracciones de la pantalla; ancho 0 = ninguna. Si tapa la
-     pantalla entera, la trama de ese cuadro no se pinta */
-  /* (v1.23) `soloIzquierda`: a la izquierda de la raya, la fuente; a la derecha no se copia nada (queda lo que pinto la
-     trama: la vista de profundidad), y la trama se pinta aunque el hueco tape la pantalla */
+  /* (v1.18) the effects preview (Rodolfo: «show a preview square for the game with the effect applied on the
+     half of the screen shown», «can you find a way to make the preview fast?, maybe not cpu based», and then «distribuyelo
+     como en la vista de depuracion»): with its checkbox ticked the panel stays in a column on the left and the viewer paints on each
+     frame the game at (x, y, width, height), without effects to the left of the line `corte` and with them to the right (with `corte`
+     0, no line: the whole game with its effects, as the panel has asked for since «just show it full now»): copies on the card,
+     without going through the CPU. All in fractions of the screen; width 0 = none. If it covers the whole screen, that frame's weave
+     is not painted */
+  /* (v1.23) `soloIzquierda`: the source to the left of the line; to the right nothing is copied (what the weave painted stays: the
+     depth view), and the weave is painted even if the hole covers the screen */
   void ponerVista(float x, float y, float w, float h, float corte, bool soloIzquierda = false) {
     vista_[0] = x, vista_[1] = y, vista_[2] = w, vista_[3] = h, vista_[4] = corte;
     vistaSoloIzq_ = soloIzquierda && corte > 0.0f;
   }
-  /* la fuente real mas nueva (la que llego y aun no paso por frame(), o la ultima que paso) */
+  /* the newest real source (the one that arrived and has not yet gone through frame(), or the last one that did) */
   const VkImg *fuenteReal() const;
 
-  /* mapas de corrección del panel (gris R8) */
+  /* the panel's correction maps (grey R8) */
   void setCorrections(const uint8_t *a, int aw, int ah, const uint8_t *b, int bw, int bh);
 
   void setField(const LensField &f, const EyePose &e) { field_ = f, eye_ = e, cornersDirty_ = true; }
@@ -92,143 +90,138 @@ public:
   void setHud(const std::vector<HudVertex> &v) { hud_ = v; }
   void setHudState(int st) { hudState_ = st; }
   void setDepthShift(float d) { depthShift_ = d; }
-  /* cuanto se ha movido la cabeza, en medias distancias entre ojos y ya con ganancia y tope (v0.67) */
+  /* how much the head has moved, in half eye distances and already with gain and limit (v0.67) */
   void setParalaje(float h) { paralaje_ = h < -1.0f ? -1.0f : (h > 1.0f ? 1.0f : h); }
-  /* profundidad del sujeto en el mapa (0..1), para el realce de detalle; < 0 = usar el plano de apoyo (v0.68) */
+  /* the subject's depth in the map (0..1), for the detail enhancement; < 0 = use the rest plane (v0.68) */
   void setSujeto(float d) { sujeto_ = d; }
-  /* Video dividido: las filas de arriba y de abajo (fraccion del alto) que se tejen en 2D con el
-     cuadro entero, porque ahi el reproductor pinto su barra a lo ancho (ver barra.h). 0 = ninguna. */
+  /* Split video: the rows above and below (fraction of the height) woven in 2D with the whole frame, because the player painted its
+     bar across there (see barra.h). 0 = none. */
   void setFilas2D(float arriba, float abajo) { filasArriba_ = arriba, filasAbajo_ = abajo; }
-  /* `barra_2d = entera`: esas filas, enteras y tal cual (la franja de la v0.81), sin la limpieza de la v0.90 */
+  /* `barra_2d = entera`: those rows, whole and as they are (v0.81's strip), without v0.90's cleaning */
   void setFranjaEntera(bool e) { franjaEntera_ = e; }
-  /* (v1.18) el video dividido «completo» (proporcion.h): cuanto se agranda cada vista en vertical, de 1 a 2 (0 = nada) */
+  /* (v1.18) the "full" split video (proporcion.h): how much each view is enlarged vertically, from 1 to 2 (0 = nothing) */
   void setProporcion(float cuanto) { proporcion_ = cuanto; }
-  /* (v1.18) el recuadro del reproductor sobre el video dividido (recuadro.h), en la ventana de 0 a 1; x1 <= x0 = no hay */
+  /* (v1.18) the player's box over the split video (recuadro.h), in the window from 0 to 1; x1 <= x0 = there is none */
   void setRecuadro(float x0, float y0, float x1, float y1) { recuadro_[0] = x0, recuadro_[1] = y0, recuadro_[2] = x1, recuadro_[3] = y1; }
   float proporcion() const { return proporcion_; }
-  /* Video dividido suavizado (v0.83): la fuente trae dos imagenes lado a lado y el conversor trabaja
-     solo con la izquierda, estirada al ancho entero. Al cambiarlo hay que tirar el mapa de
-     profundidad que hubiera (`dropDepthMap`): era de otra imagen. */
+  /* Softened split video (v0.83): the source brings two images side by side and the converter works only with the left one,
+     stretched to the full width. On changing it, the depth map there was has to be thrown away (`dropDepthMap`): it belonged to
+     another image. */
   void setMediaFuente(bool m) { mediaFuente_ = m; }
   bool mediaFuente() const { return mediaFuente_; }
   void dropDepthMap() { depthUsable_ = false; }
-  /* Cantos finos (v0.89): el mapa se sube tal cual sale de la red (sin repartirlo por ojo en la CPU)
-     y el sombreador busca la vista de cada ojo punto a punto. Ver buscaVista en weave.frag. */
+  /* Fine edges (v0.89): the map is uploaded exactly as the network gives it (without spreading it per eye on the CPU) and the shader
+     looks for each eye's view point by point. See buscaVista in weave.frag. */
   void setCantosFinos(bool c) { cantosFinos_ = c; }
   bool cantosFinos() const { return cantosFinos_; }
   void setSrcFlipY(bool f) { srcFlipY_ = f; }
 
-  /* cuadro fuera de pantalla: dibuja trama + interfaz en una imagen propia y la baja a la CPU
-     (para --dump, sin tocar el panel). Devuelve RGBA con la primera fila arriba.
-     `copiaPura` dibuja la misma imagen SIN tramar (el pase de copia del sombreador): sirve para
-     comparar y saber si un cuadro plano viene de la fuente o de los calculos de la trama. */
+  /* off-screen frame: it draws weave + interface in an image of its own and brings it down to the CPU (for --dump, without touching
+     the panel). Returns RGBA with the first row at the top.
+     `copiaPura` draws the same image WITHOUT weaving (the shader's copy pass): it serves to compare and to know whether a flat frame
+     comes from the source or from the weave's computations. */
   bool grab(std::vector<uint8_t> &rgbaTopFirst, std::string *err, bool copiaPura = false);
 
-  /* --- conversor de video normal a 3D -------------------------------------------------
-     El modelo de profundidad necesita una copia pequena de la imagen (se reduce en el propio
-     GPU: 1 MB en lugar de los 33 MB del cuadro completo) y devuelve un mapa de 8 bits por punto
-     que el shader de la trama usa para desplazar la vista de cada ojo. */
-  bool prepareConverter(int sz, std::string *err);      /* crear la copia pequena y el mapa */
+  /* --- converter of normal video to 3D -------------------------------------------------
+     The depth model needs a small copy of the image (it is reduced on the GPU itself: 1 MB instead of the whole frame's 33 MB) and
+     returns an 8-bit-per-point map the weave's shader uses to shift each eye's view. */
+  bool prepareConverter(int sz, std::string *err);      /* create the small copy and the map */
   bool converterReady() const { return small_.valid(); }
   int converterSize() const { return smallW_; }
-  /* fuente -> RGBA sz x sz. De normal sale lo que ve el conversor (con `setMediaFuente`, solo la
-     imagen izquierda); `entera` = el cuadro entero pase lo que pase, que es lo que necesita el
-     detector de la barra del reproductor para comparar las dos mitades. */
+  /* source -> RGBA sz x sz. Normally what the converter sees comes out (with `setMediaFuente`, only the left image); `entera` = the
+     whole frame no matter what, which is what the player bar's detector needs to compare the two halves. */
   bool readSmall(std::vector<uint8_t> &rgba, std::string *err, bool entera = false, float anchoEntero = 0.0f);
-  /* (v1.18) unos recortes de la fuente tal cual, pixel a pixel (sin escalar ni pasar por la trama), para medirla en la CPU
-     (reescala.h): `n` recortes de `lado` x `lado` con su esquina en x0[k], y0[k]; salen uno tras otro en `rgba` (RGBA8).
-     Y lo que mide la fuente de ahora (0 si no hay) */
-  /* (v1.24) Sin parar la tarjeta. Rodolfo: «noto pequeños stutters en el video, casi no se sienten»; su registro: «leer 2.2
-     ms, cuentas 2.7 ms» en cada medida y «adquirir max» de 9 a 12 ms cada 5 s (un refresco a 165 Hz son 6). Antes se
-     esperaba a la tarjeta (vkDeviceWaitIdle), se copiaba y se leia, todo en el hilo que dibuja. Ahora se PIDEN: la copia
-     va en la orden del cuadro siguiente, como una cosa mas, y se RECOGEN unos cuadros despues, cuando esa orden ya paso */
+  /* (v1.18) some crops of the source as it is, pixel by pixel (without scaling or going through the weave), to measure it on the CPU
+     (reescala.h): `n` crops of `lado` x `lado` with their corner at x0[k], y0[k]; they come out one after another in `rgba` (RGBA8).
+     And what the current source measures (0 if there is none) */
+  /* (v1.24) Without stopping the card. Rodolfo: «noto pequeños stutters en el video, casi no se sienten»; the log: «leer 2.2
+     ms, cuentas 2.7 ms» in each measurement and «adquirir max» of 9 to 12 ms every 5 s (a refresh at 165 Hz is 6). Before, it waited
+     for the card (vkDeviceWaitIdle), copied and read, all in the drawing thread. Now they are REQUESTED: the copy goes in the next
+     frame's command list, as one more thing, and they are PICKED UP a few frames later, when that list has finished */
   bool pedirRecortes(const int *x0, const int *y0, int n, int lado, std::string *err);
-  bool tomarRecortes(std::vector<uint8_t> &rgba);   /* cierto cuando ya estan (y se los lleva) */
-  /* (v1.26) la copia pequeña para la red, igual: se pide, la pinta y la copia la orden del cuadro siguiente y se recoge
-     unos cuadros despues. Ver readSmall en vkweave.cpp */
+  bool tomarRecortes(std::vector<uint8_t> &rgba);   /* true when they are ready (and takes them) */
+  /* (v1.26) the small copy for the network, the same: it is requested, the next frame's command list paints and copies it and it is
+     picked up a few frames later. See readSmall in vkweave.cpp */
   bool pedirChico(std::string *err);
   bool tomarChico(std::vector<uint8_t> &rgba);
   bool chicoPendiente() const { return chicoEstado_ != 0; }
   int fuenteAncho() const;
   int fuenteAlto() const;
-  /* (v1.18) `anchoEntero` > 0: la copia sale SIN deformar, como si el cuadro entero midiera eso de ancho (el alto es
-     el de la copia): solo cabe su parte izquierda. Para medir formas (apretado.h); sin proporcion ni recuadro */
+  /* (v1.18) `anchoEntero` > 0: the copy comes out WITHOUT deforming, as if the whole frame measured that in width (the height is the
+     copy's): only its left part fits. To measure shapes (apretado.h); without aspect or box */
   bool setDepthMap(const uint8_t *g, int w, int h, std::string *err);
-  /* lo mismo, con el mapa ya repartido por ojo (dos bytes por punto: izquierdo, derecho) */
+  /* the same, with the map already spread per eye (two bytes per point: left, right) */
   bool setDepthMapRG(const uint8_t *rg, int w, int h, std::string *err);
-  /* cantos finos (v0.89): el mapa tal cual sale de la red y, con el, el color de la imagen que
-     lo dio (cuatro bytes por punto: profundidad, rojo, verde, azul). Ver afinar() en weave.frag. */
+  /* fine edges (v0.89): the map exactly as the network gives it and, with it, the colour of the image that gave it (four bytes per
+     point: depth, red, green, blue). See afinar() in weave.frag. */
   bool setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *err);
-  /* La vista de depuracion de la profundidad (v1.12): con ella puesta, en vez de las dos vistas se ve
-     plana la profundidad que usa la trama (gris, blanco = cerca), encima la saliencia en naranja y en
-     cian lo que cae en el plano de la pantalla. `setSaliencia` sube la rejilla de DepthNet
-     (rejillaSaliencia, lado x lado, R8). */
+  /* The depth debug view (v1.12): with it on, instead of the two views one sees flat the depth the weave uses (grey, white = near), on
+     top of it the protrusion in orange and in cyan what falls on the screen plane. `setSaliencia` uploads DepthNet's grid
+     (rejillaSaliencia, side x side, R8). */
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
-  /* (v1.18) en esa vista, cuanto de la imagen se ve sobre el mapa (0 = solo el mapa, 1 = solo la imagen) */
+  /* (v1.18) in that view, how much of the image is seen over the map (0 = only the map, 1 = only the image) */
   void setVerMezcla(float f) { verMezcla_ = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f); }
   float verMezcla() const { return verMezcla_; }
   bool setSaliencia(const uint8_t *s, int lado, std::string *err);
-  /* cuantos pases de afinado se han dibujado y cuantos se ahorraron por no haber cambiado nada */
+  /* how many refining passes have been drawn and how many were saved because nothing had changed */
   void cuentaAfinado(long *hechos, long *ahorrados) const { *hechos = finoHechos_, *ahorrados = finoAhorrados_; }
   bool hasDepthMap() const { return depthUsable_; }
   void setConverter(float gain, float ref, bool on) { convGain_ = gain, convRef_ = ref, convOn_ = on; }
-  /* para el volcado: poder apagar el releve un momento y volverlo a dejar como estaba */
+  /* for the dump: being able to turn the relief off for a moment and leave it as it was */
   bool converterOn() const { return convOn_; }
   float converterGain() const { return convGain_; }
   float converterRef() const { return convRef_; }
-  /* El temblor del desplazamiento, el ancho del puente del canto y el temblor de la fase venian de
-     una variable de entorno leida UNA sola vez al arrancar (ODYSSEYVK_DITHER / _CANTO /
-     _FASE_TEMBLOR). Ahora son miembros, para que la ventana de desarrollo pueda moverlos con el
-     visor abierto; el valor de arranque es exactamente el de siempre. */
+  /* The jitter of the shift, the width of the edge's bridge and the phase jitter came from an environment variable read ONLY once at
+     start-up (ODYSSEYVK_DITHER / _CANTO / _FASE_TEMBLOR). Now they are members, so that the development window can move them with the
+     viewer open; the starting value is exactly the usual one. */
   void setTemblor(float px) { temblorPx_ = px; }
   void setCanto(float v) { cantoS_ = v > 0.0f ? v : 0.004f; }
   void setFaseTemblor(float v) { faseTemblor_ = v > 0.0f && v < 1.0f ? v : 0.0f; }
   float temblor() const { return temblorPx_; }
   float canto() const { return cantoS_; }
   float faseTemblor() const { return faseTemblor_; }
-  /* Lo mismo con el paso de la rejilla escrita: `rampa_x`/`rampa_y` de la configuracion eran una
-     variable de entorno leida una vez, y ahora se pueden mover con la ventana abierta. Se suman a
-     lo que llevan las teclas `[` `]` y `;` ' (tune_.rampaDX/rampaDY), y el total sigue topado. */
+  /* The same with the pitch of the written grid: the configuration's `rampa_x`/`rampa_y` were an environment variable read once, and
+     now they can be moved with the window open. They are added to what the keys `[` `]` and `;` ' carry (tune_.rampaDX/rampaDY), and
+     the total is still limited. */
   void setRampaBase(bool ejeX, float v) {
     const float t = (v > -0.05f && v < 0.05f) ? v : (v >= 0.05f ? 0.05f : -0.05f);
     if (ejeX) rampaBaseX_ = t; else rampaBaseY_ = t;
   }
   float rampaBase(bool ejeX) const { return ejeX ? rampaBaseX_ : rampaBaseY_; }
 
-  /* (v1.18) ShaderBeam (haz.h): el simulador del haz de un CRT (o el BFI simple) al final de la trama, a cada refresco.
-     `hzPanel` es el del panel (165 en el G90XF). Con el puesto, `frame` cuenta los refrescos y pinta el que toca */
+  /* (v1.18) ShaderBeam (haz.h): the simulator of a CRT's beam (or the simple BFI) at the end of the weave, on every refresh.
+     `hzPanel` is the panel's (165 on the G90XF). With it on, `frame` counts the refreshes and paints the one due */
   void ponerHaz(const haz::Ajustes &a, double hzPanel);
   bool hazPuesto() const { return haz_.puesto && haz_.modo != haz::Apagado; }
-  float hazRefrescos() const { return hazN_; }   /* refrescos del panel por cada refresco del CRT (2,75 a 165/60) */
+  float hazRefrescos() const { return hazN_; }   /* panel refreshes per CRT refresh (2.75 at 165/60) */
   const haz::Ajustes &hazAjustes() const { return haz_; }
-  double hazHzPanel() const { return hazHzPanel_; }   /* los Hz del panel con que se hicieron las cuentas */
-  bool hazDepura() const { return hazPuesto() && haz_.depura; }   /* la vista de depuracion (haz.h) */
-  /* (v1.25) donde va esa vista: el hueco del panel y la raya (haz::Zona). Sin el panel, la pantalla entera y en medio */
+  double hazHzPanel() const { return hazHzPanel_; }   /* the panel Hz the computations were made with */
+  bool hazDepura() const { return hazPuesto() && haz_.depura; }   /* the debug view (haz.h) */
+  /* (v1.25) where that view goes: the panel's hole and the line (haz::Zona). Without the panel, the whole screen and in the middle */
   void ponerZonaHaz(const haz::Zona &z) { hazZona_ = z; }
   const haz::Zona &zonaHaz() const { return hazZona_; }
-  /* el proximo `frame` empieza un refresco del CRT: es cuando el visor toma el cuadro nuevo del juego (asi el haz no
-     pinta medio cuadro de uno y medio de otro; el NewInputRequired de ShaderBeam). Sin el haz, siempre */
+  /* the next `frame` starts a CRT refresh: it is when the viewer takes the game's new frame (that way the beam does not paint half a
+     frame of one and half of another; ShaderBeam's NewInputRequired). Without the beam, always */
   bool hazTomaCuadro() const { return !hazPuesto() || haz::fase(hazCuenta_, hazN_).cicloNuevo; }
-  /* para la medida del volcado: el refresco que pinta el proximo `frame` o `grab` (-1 = el que toca) */
+  /* for the dump's measurement: the refresh the next `frame` or `grab` paints (-1 = the one due) */
   void hazFijarRefresco(long long k) { hazFijo_ = k; }
   uint64_t hazCuenta() const { return hazCuenta_; }
-  /* un cuadro completo: adquirir, dibujar trama + interfaz, presentar */
+  /* a whole frame: acquire, draw weave + interface, present */
   bool frame(std::string *err);
-  /* Donde se va el tiempo de presentar (rama experimental, tirones): en la CPU, esperar a que la
-     tarjeta acabe el cuadro anterior de este hueco (valla), esperar una imagen libre del
-     intercambio (adquirir) y entregar (presentar); y en la TARJETA, lo que tardo de verdad nuestro
-     cuadro (marcas de tiempo al principio y al final de su lista de mandos). Maximos y medias desde
-     la ultima llamada, en ms; la llamada los pone a cero. */
+  /* Where presenting spends its time (experimental branch, stutters): on the CPU, waiting for the card to finish this slot's previous
+     frame (valla), waiting for a free swapchain image (adquirir) and handing over (presentar); and on the CARD, what our frame really
+     took (timestamps at the beginning and the end of its command list). Maxima and averages since the last call, in ms; the call sets
+     them to zero. */
   struct TiemposCuadro {
     double vallaMax = 0, adquirirMax = 0, presentarMax = 0, gpuMax = 0, gpuMedia = 0;
     long n = 0, gpuN = 0;
   };
   TiemposCuadro tomaTiempos();
-  /* agranda los topes por ojo (+12,67 / -9,98 px) por ese factor: el modo rendimiento sin red exagera
-     el 3D, y sin agrandar los topes el relieve de mas se aplastaba contra ellos (rama experimental) */
+  /* enlarges the limits per eye (+12.67 / -9.98 px) by that factor: the performance mode without a network exaggerates the 3D, and
+     without enlarging the limits the extra relief was squashed against them (experimental branch) */
   void setTopeEscala(float f) { topeEscala_ = f < 1.0f ? 1.0f : (f > 4.0f ? 4.0f : f); }
-  bool resize(int w, int h);   /* intercambio perdido (ventana cambiada o fuera de fecha) */
+  bool resize(int w, int h);   /* swapchain lost (window changed or out of date) */
   bool lost() const { return lost_; }
   void waitIdle();
 
@@ -242,12 +235,12 @@ private:
     VkDeviceMemory vboMem = VK_NULL_HANDLE;
     VkBuffer ubo = VK_NULL_HANDLE;
     VkDeviceMemory uboMem = VK_NULL_HANDLE;
-    /* el pase de afinado del mapa (v0.89) lleva sus propios enlaces y parametros */
+    /* the map's refining pass (v0.89) has its own bindings and parameters */
     VkDescriptorSet weavePre = VK_NULL_HANDLE;
     VkBuffer uboPre = VK_NULL_HANDLE;
     VkDeviceMemory uboPreMem = VK_NULL_HANDLE;
     size_t vboSize = 0;
-    int gen = -1;         /* generación de la fuente que usó este hueco */
+    int gen = -1;         /* generation of the source this slot used */
   };
 
   struct Keep {
@@ -260,13 +253,12 @@ private:
   bool createPipelines(std::string *err);
   bool createFrames(std::string *err);
   void destroyFrames();
-  /* canales=2 es el mapa de la profundidad, que lleva un canal por ojo (R8G8: .r izquierdo,
-     .g derecho). Cada ojo ve el mapa ya puesto en su sitio de destino y con el hueco de detras
-     del canto relleno; ver src/hoyos.cpp. */
+  /* canales=2 is the depth map, which carries one channel per eye (R8G8: .r left, .g right). Each eye sees the map already put in its
+     destination place and with the hole behind the edge filled; see src/hoyos.cpp. */
   bool uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string *err,
                 VkFormat fmt = VK_FORMAT_R8_UNORM, int canales = 1);
   bool uploadRgba8(const uint8_t *px, int w, int h, VkImg &out, std::string *err);
-  /* (v1.18) el buffer de paso de sourceFromMemoria, con su memoria mapeada */
+  /* (v1.18) sourceFromMemoria's staging buffer, with its memory mapped */
   VkBuffer memPaso_ = VK_NULL_HANDLE;
   VkDeviceMemory memPasoMem_ = VK_NULL_HANDLE;
   void *memPasoMapa_ = nullptr;
@@ -276,9 +268,8 @@ private:
   void fillUbo(uint8_t *dst);
   VkDescriptorSet newSet(VkDescriptorSetLayout lay);
   void writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView = VK_NULL_HANDLE);
-  /* El pase de afinado (v0.89): antes de la trama se dibuja, una vez por pixel, la profundidad
-     de la fuente con el canto en su sitio (afinar() en weave.frag) en una imagen del tamano de
-     la pantalla; la trama la lee de ahi al buscar la vista de cada ojo. */
+  /* The refining pass (v0.89): before the weave, the source's depth with the edge in its place (afinar() in weave.frag) is drawn, once
+     per pixel, in an image of the screen's size; the weave reads it from there when looking for each eye's view. */
   bool asegurarFino(int w, int h);
   void pasoFino(VkCommandBuffer cb, VkDescriptorSet set);
   void uboDelAfinado(uint8_t *dst) const;
@@ -300,99 +291,99 @@ private:
   VkDescriptorPool pool_ = VK_NULL_HANDLE;
 
   std::vector<FrameSlot> slots_;
-  VkQueryPool marcas_ = VK_NULL_HANDLE;      /* dos marcas de tiempo por hueco */
+  VkQueryPool marcas_ = VK_NULL_HANDLE;      /* two timestamps per slot */
   std::vector<bool> marcasPuestas_;
-  double periodoMarcaNs_ = 0.0;              /* ns por tic del reloj de la tarjeta (0 = sin marcas) */
+  double periodoMarcaNs_ = 0.0;              /* ns per tick of the card's clock (0 = no timestamps) */
   TiemposCuadro tiempos_{};
   double gpuSuma_ = 0.0;
   size_t frameNo_ = 0;
   bool lost_ = false;
 
-  std::vector<Keep> keep_; /* fuentes vivas: cada hueco de cuadro apunta a una generación */
+  std::vector<Keep> keep_; /* live sources: each frame slot points to a generation */
   uint64_t gen_ = 0;
-  VkImg next_{};           /* fuente nueva pendiente de entrar */
+  VkImg next_{};           /* new source waiting to come in */
   VkImageView fuenteGenerada_ = VK_NULL_HANDLE;   /* (v1.18) */
   VkImage fuenteGeneradaImg_ = VK_NULL_HANDLE;
   int fuenteGeneradaW_ = 0, fuenteGeneradaH_ = 0;
-  VkImageView efectosDeGenerada_ = VK_NULL_HANDLE;   /* el generado que paso por los efectos la ultima vez (nulo: fue el real) */
+  VkImageView efectosDeGenerada_ = VK_NULL_HANDLE;   /* the generated one that last went through the effects (null: it was the real one) */
   long efectosEnGenerados_ = 0;
   CadenaEfectos efectos_;                          /* (v1.18) */
-  int efectosGen_ = -1;                            /* la fuente que ya paso por los efectos */
-  uint64_t efectosMapaGen_ = ~0ull;                 /* (v1.18) el mapa con el que corrio la cadena la ultima vez */
+  int efectosGen_ = -1;                            /* the source that already went through the effects */
+  uint64_t efectosMapaGen_ = ~0ull;                 /* (v1.18) the map the chain last ran with */
   bool efectosEnPantalla_ = true;                  /* (v1.18) */
-  /* (v1.18) la vista de los efectos: el hueco del panel, si el intercambio deja copiar en sus imagenes, y el blanco de la raya */
+  /* (v1.18) the effects view: the panel's hole, whether the swapchain lets its images be copied to, and the line's target */
   float vista_[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
   bool vistaSoloIzq_ = false;
   haz::Ajustes haz_;                               /* (v1.18) ShaderBeam */
-  float hazN_ = 1.0f;                              /* refrescos del panel por refresco del CRT, con el desliz del LCD */
+  float hazN_ = 1.0f;                              /* panel refreshes per CRT refresh, with the LCD slip */
   double hazHzPanel_ = 0.0;
-  haz::Zona hazZona_;                              /* (v1.25) la vista de depuracion: el hueco y la raya */
-  /* (v1.26) la copia pequeña sin esperar (0 nada, 1 pedida, 2 grabada en el cuadro chicoCuadro_) y el mapa por copiar */
+  haz::Zona hazZona_;                              /* (v1.25) the debug view: the hole and the line */
+  /* (v1.26) the small copy without waiting (0 nothing, 1 requested, 2 recorded in frame chicoCuadro_) and the map to be copied */
   int chicoEstado_ = 0;
   uint64_t chicoCuadro_ = 0;
-  size_t chicoHueco_ = 0;   /* (v1.30) el hueco de cuadro cuya orden la grabo: su valla dice cuando acabo la tarjeta */
+  size_t chicoHueco_ = 0;   /* (v1.30) the frame slot whose command list recorded it: its fence says when the card finished */
   bool mapaPorCopiar_ = false;
   bool prepararChico(VkImageView fuente, bool entera, float anchoEntero, std::string *err);
   void grabarPaseChico(VkCommandBuffer cb);
   bool leerChico(std::vector<uint8_t> &rgba, std::string *err);
   void grabarMapa(VkCommandBuffer cb);
-  uint64_t hazCuenta_ = 0;                         /* refrescos presentados con el haz desde que se encendio */
-  long long hazFijo_ = -1;                         /* (la medida) el refresco que se pinta, -1 = hazCuenta_ */
+  uint64_t hazCuenta_ = 0;                         /* refreshes presented with the beam since it was turned on */
+  long long hazFijo_ = -1;                         /* (the measurement) the refresh being painted, -1 = hazCuenta_ */
   void hazAlUbo(uint8_t *dst) const;
   bool swapCopiable_ = false;
   VkImg blanco_{};
   void pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo, const VkImg &fuente, VkImage conEfectos);
-  VkImg black_{};          /* reserva por si aún no hay fuente */
-  VkImg corrA_{};          /* neutros si no hay ficheros */
+  VkImg black_{};          /* spare in case there is no source yet */
+  VkImg corrA_{};          /* neutral if there are no files */
   VkImg corrB_{};
   VkImg atlas_{};
-  VkImg small_{};          /* copia pequena de la fuente, para el modelo de profundidad */
-  VkBuffer smallStage_ = VK_NULL_HANDLE;   /* por donde baja la copia a la CPU */
-  VkImg recorte_{};                        /* (v1.18) los recortes de la fuente, en fila (leerRecortes) */
+  VkImg small_{};          /* small copy of the source, for the depth model */
+  VkBuffer smallStage_ = VK_NULL_HANDLE;   /* where the copy comes down to the CPU */
+  VkImg recorte_{};                        /* (v1.18) the source's crops, in a row (leerRecortes) */
   VkBuffer recorteStage_ = VK_NULL_HANDLE;
   VkDeviceMemory recorteStageMem_ = VK_NULL_HANDLE;
-  int recEstado_ = 0, recN_ = 0, recLado_ = 0;   /* (v1.24) 0 = nada · 1 = pedidos · 2 = su copia va en un cuadro ya mandado */
+  int recEstado_ = 0, recN_ = 0, recLado_ = 0;   /* (v1.24) 0 = nothing · 1 = requested · 2 = their copy goes in a frame already sent */
   std::vector<int> recX_, recY_;
-  uint64_t cuadro_ = 0, recCuadro_ = 0;          /* los cuadros grabados, y en cual fue la copia */
+  uint64_t cuadro_ = 0, recCuadro_ = 0;          /* the recorded frames, and in which one the copy went */
   void grabarRecortes(VkCommandBuffer cb, const VkImg &fuente);
   VkDeviceMemory smallStageMem_ = VK_NULL_HANDLE;
-  VkBuffer smallUbo_ = VK_NULL_HANDLE;     /* parametros fijos del pase pequeno */
+  VkBuffer smallUbo_ = VK_NULL_HANDLE;     /* the small pass's fixed parameters */
   VkDeviceMemory smallUboMem_ = VK_NULL_HANDLE;
   VkDescriptorSet smallSet_ = VK_NULL_HANDLE;
-  VkImg depth_{};          /* mapa de profundidad (R8G8: un canal por ojo) que lee el shader */
-  int depthCanales_ = 2;   /* 2 = un canal por ojo · 4 = profundidad + el color de la imagen que la dio */
-  VkImg fino_{};           /* la profundidad afinada, a tamano de pantalla (v0.89) */
+  VkImg depth_{};          /* depth map (R8G8: one channel per eye) the shader reads */
+  int depthCanales_ = 2;   /* 2 = one channel per eye · 4 = depth + the colour of the image that gave it */
+  VkImg fino_{};           /* the refined depth, at screen size (v0.89) */
   int finoW_ = 0, finoH_ = 0;
-  bool finoEnUso_ = false; /* este cuadro se dibuja con el pase de afinado */
-  bool finoPintado_ = false;   /* (v1.18) fino_ ya tiene un afinado dentro: los efectos leen el del cuadro anterior */
+  bool finoEnUso_ = false; /* this frame is drawn with the refining pass */
+  bool finoPintado_ = false;   /* (v1.18) fino_ already has a refining inside: the effects read the previous frame's */
   bool finoAvisado_ = false;
-  uint64_t mapaGen_ = 0;   /* sube con cada mapa nuevo */
-  std::vector<uint8_t> finoFirma_;   /* de que se dibujo el afinado que hay en la imagen */
+  uint64_t mapaGen_ = 0;   /* goes up with each new map */
+  std::vector<uint8_t> finoFirma_;   /* what the refining in the image was drawn from */
   long finoHechos_ = 0, finoAhorrados_ = 0;
-  std::vector<uint8_t> mapRG_;   /* el mapa ya partido por ojo, antes de subirlo */
-  bool verProfundidad_ = false;  /* ver setVerProfundidad */
-  float verMezcla_ = 0.0f;       /* ver setVerMezcla */
-  VkImg sal_{};                  /* la rejilla de la saliencia (R8), solo con la vista de depuracion */
+  std::vector<uint8_t> mapRG_;   /* the map already split per eye, before uploading it */
+  bool verProfundidad_ = false;  /* see setVerProfundidad */
+  float verMezcla_ = 0.0f;       /* see setVerMezcla */
+  VkImg sal_{};                  /* the protrusion's grid (R8), only with the debug view */
   int salLado_ = 0;
   VkBuffer salStage_ = VK_NULL_HANDLE;
   VkDeviceMemory salStageMem_ = VK_NULL_HANDLE;
-  bool subirMapaRG(const uint8_t *rg, int w, int h, std::string *err, int canales = 2);   /* la subida a la tarjeta, sin mas */
-  double msHoyos_ = 0.0;         /* lo que tarda rellenar los huecos (medible con ODYSSEYVK_MEDIR=1) */
+  bool subirMapaRG(const uint8_t *rg, int w, int h, std::string *err, int canales = 2);   /* the upload to the card, nothing more */
+  double msHoyos_ = 0.0;         /* what filling the holes takes (measurable with ODYSSEYVK_MEDIR=1) */
   long mapasContados_ = 0;
   bool depthUsable_ = false;
   int smallW_ = 0, smallH_ = 0;
-  VkBuffer mapStage_ = VK_NULL_HANDLE;    /* por aqui sube el mapa de profundidad, sin crear y
-                                             borrar una imagen cada cuadro */
+  VkBuffer mapStage_ = VK_NULL_HANDLE;    /* the depth map goes up through here, without creating and
+                                             deleting an image on each frame */
   VkDeviceMemory mapStageMem_ = VK_NULL_HANDLE;
   int depthW_ = 0, depthH_ = 0;
   float convGain_ = 0.0f, convRef_ = 0.5f;
   bool convOn_ = false;
-  /* Leidos del entorno una sola vez, al armar el objeto: son los valores de siempre y siguen
-     pudiendo forzarse con ODYSSEYVK_DITHER / _CANTO / _FASE_TEMBLOR. Ahora son miembros porque la
-     ventana de desarrollo los mueve con el visor abierto (ver setTemblor mas arriba). */
+  /* Read from the environment only once, when the object is set up: they are the usual values and can still be forced with
+     ODYSSEYVK_DITHER / _CANTO / _FASE_TEMBLOR. Now they are members because the development window moves them with the viewer open
+     (see setTemblor above). */
   float temblorPx_ = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_DITHER");
-    return e ? (float)std::atof(e) : 0.25f;   /* 0,01 de dither_strength sobre los 25 px de recorrido */
+    return e ? (float)std::atof(e) : 0.25f;   /* 0.01 of dither_strength over the 25 px of travel */
   }();
   float cantoS_ = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_CANTO");
@@ -414,7 +405,7 @@ private:
     const float v = e ? (float)std::atof(e) : 0.0f;
     return (v > -0.05f && v < 0.05f) ? v : 0.0f;
   }();
-  float topeEscala_ = 1.0f;   /* los topes por ojo, agrandados (modo rendimiento sin red: exagerar el 3D) */
+  float topeEscala_ = 1.0f;   /* the limits per eye, enlarged (performance mode without a network: exaggerating the 3D) */
   bool conTope_ = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_TOPE");
     return !e || e[0] != '0';
@@ -441,7 +432,7 @@ private:
   VkCommandPool cmdPool_ = VK_NULL_HANDLE;
   int pw_ = 3840, ph_ = 2160;
   bool cornersDirty_ = true;
-  uint8_t uboData_[kUboBytes]{};  /* tamano del bloque std140 de weave.frag (kUboBytes arriba) */
+  uint8_t uboData_[kUboBytes]{};  /* size of weave.frag's std140 block (kUboBytes above) */
 };
 
 #endif
