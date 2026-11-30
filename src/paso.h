@@ -1,24 +1,25 @@
-/* paso.h — (v1.18) los cuadros de una pelicula, a paso fijo («Movie Mode»).
-   Rodolfo: «quiero que la pantalla muestre 24», y a «¿hago que Movie Mode reparta los cuadros a paso fijo, aunque
+/* paso.h — (v1.18) a film's frames, at a fixed pace («Movie Mode»).
+   Rodolfo: «quiero que la pantalla muestre 24», and to «¿hago que Movie Mode reparta los cuadros a paso fijo, aunque
    retrase la imagen un cuadro?»: «Sí, a paso fijo».
 
-   Los cuadros del video no llegan al visor a paso: MEDIDO en el registro del servicio el 28-nov (28 medidas de 5 s con
-   YouTube en el navegador), el hueco mas largo entre dos cuadros es de 61 ms de mediana, cuando un cuadro de pelicula
-   son 41,7, y en 15 de las 28 hay huecos de mas de 50 ms. Enseñando cada cuadro en cuanto llega, esos saltos se ven.
+   The video's frames do not reach the viewer on pace: MEASURED in the service's log on 28 Nov (28 measurements of 5 s with
+   YouTube in the browser), the longest gap between two frames is 61 ms as a median, when a film frame is 41.7, and in 15 of
+   the 28 there are gaps of more than 50 ms. Showing each frame as soon as it arrives, those jumps are seen.
 
-   Aqui se lleva un reloj propio que da un «toque» cada cuadro de pelicula (cada T segundos: T sale de cadencia.h y se
-   afina solo), y el visor toma el cuadro nuevo de la captura cuando toca, no cuando llega. El reloj se pone a medio
-   camino entre llegada y llegada (cada llegada lo corrige un poco: si llegan pronto se adelanta, si tarde se atrasa),
-   asi que un cuadro que llega hasta medio cuadro antes o despues de su hora sale igualmente a su paso. Lo que cuesta:
-   la imagen va, de media, medio cuadro por detras (21 ms a 24) y hasta uno entero.
-   Si a un toque no ha llegado nada (el cuadro viene tarde), ese cuadro sale en cuanto llegue y el reloj sigue a lo
-   suyo; si entre dos toques llegan dos, sale el ultimo (el otro se pierde: sin guardar cuadros no hay otra).
-   Con el monitor a un numero entero de refrescos por cuadro (119,88 Hz con una pelicula de 23,976: cinco justos; es lo
-   que pone «Movie Mode · 120 Hz») el reloj no va por libre: se ANCLA a las vueltas del visor, que entonces dibuja en
-   todos los refrescos, y toma un cuadro nuevo cada N vueltas exactas. Asi cada cuadro de la pelicula dura N refrescos,
-   ni uno mas ni uno menos; solo cuando el reloj del video y el del monitor se han separado un refresco entero (cada
-   varios minutos) un cuadro dura uno mas o uno menos.
-   Se prueba solo con tools/prueba_paso.cpp */
+   Here a clock of our own gives a "tick" every film frame (every T seconds: T comes from cadencia.h and refines itself), and
+   the viewer takes the capture's new frame on the tick, not when it arrives. The clock is set half way between arrival and
+   arrival (each arrival corrects it a little: if they come early it advances, if late it falls back), so a frame arriving up
+   to half a frame before or after its time still comes out on pace. What it costs: the image goes, on average, half a frame
+   behind (21 ms at 24) and up to a whole one.
+   If nothing has arrived at a tick (the frame is late), that frame comes out as soon as it arrives and the clock goes on with
+   its own; if two arrive between two ticks, the last one comes out (the other is lost: without keeping frames there is no
+   other way).
+   With the monitor at an integer number of refreshes per frame (119.88 Hz with a 23.976 film: exactly five; it is what
+   «Movie Mode · 120 Hz» sets) the clock does not run freely: it is ANCHORED to the viewer's loops, which then draws on every
+   refresh, and takes a new frame every N exact loops. That way each film frame lasts N refreshes, not one more or less; only
+   when the video's clock and the monitor's have drifted a whole refresh apart (every several minutes) does a frame last one
+   more or one less.
+   Tested on its own with tools/prueba_paso.cpp */
 #pragma once
 
 #include <algorithm>
@@ -30,14 +31,15 @@
 
 namespace paso {
 
-/* el ritmo de pelicula mas cercano al medido (el medido baila un 1 %): 23,976, 24 o 25; si no es ninguno, el medido */
+/* the film rate nearest to the measured one (the measured one jitters by 1 %): 23.976, 24 or 25; if it is none, the measured
+   one */
 inline double nominal(double fps) {
-  if (fps >= 23.0 && fps < 24.5) return 23.976;   /* todo lo que cadencia.h da por pelicula (23 a 25,4) cae en uno de los dos */
+  if (fps >= 23.0 && fps < 24.5) return 23.976;   /* everything cadencia.h takes for film (23 to 25.4) falls in one of the two */
   if (fps >= 24.5 && fps <= 25.4) return 25.0;
   return fps;
 }
-/* cuantos refrescos justos dura un cuadro de ese video en un monitor a `hz` (0 si no es un numero entero: 165 Hz con
-   una pelicula da 6,88). Se prueba con 23,976 y con 24, que no se distinguen midiendo */
+/* how many exact refreshes a frame of that video lasts on a monitor at `hz` (0 if it is not an integer number: 165 Hz with a
+   film gives 6.88). 23.976 and 24 are tried, which cannot be told apart by measuring */
 inline int refrescosPorCuadro(double fps, double hz) {
   if (!(fps > 1.0) || !(hz > 1.0)) return 0;
   const double n0 = nominal(fps);
@@ -48,8 +50,9 @@ inline int refrescosPorCuadro(double fps, double hz) {
   }
   return 0;
 }
-/* de los modos del monitor («3840x2160@119.88», con su indice) y el de ahora, el de la misma resolucion que deja un
-   numero entero de refrescos por cuadro (el de mas hercios si hay varios). -1 si no hay ninguno. En *hz, sus hercios */
+/* of the monitor's modes («3840x2160@119.88», with its index) and the current one, the one of the same resolution that
+   leaves an integer number of refreshes per frame (the one with more hertz if there are several). -1 if there is none. In
+   *hz, its hertz */
 inline int modoParaPelicula(const std::vector<std::pair<int, std::string>> &modos, const std::string &ahora, double fps, double *hz = nullptr) {
   const size_t arroba = ahora.find('@');
   if (arroba == std::string::npos) return -1;
@@ -69,26 +72,26 @@ inline int modoParaPelicula(const std::vector<std::pair<int, std::string>> &modo
 
 struct PasoFijo {
   bool activo = false;
-  double T = 0.0;          /* lo que dura un cuadro, afinado */
-  double T0 = 0.0;         /* el de partida (cadencia.h): T no se aparta de el mas de un 2 % */
-  double proximo = -1.0;   /* el proximo toque */
-  bool debe = false;       /* paso un toque sin cuadro: el que llegue sale en el acto */
-  bool hayNuevo = false;   /* ha llegado un cuadro que aun no se ha tomado */
+  double T = 0.0;          /* what a frame lasts, refined */
+  double T0 = 0.0;         /* the starting one (cadencia.h): T does not stray from it by more than 2 % */
+  double proximo = -1.0;   /* the next tick */
+  bool debe = false;       /* a tick went by without a frame: the one that arrives comes out on the spot */
+  bool hayNuevo = false;   /* a frame not yet taken has arrived */
   double ultimaLlegada = -1.0;
-  double ultimaToma = -1.0;   /* cuando se tomo el ultimo cuadro */
-  /* anclado a los refrescos del monitor */
-  double refresco = 0.0;   /* lo que dura un refresco; 0 = el reloj va por libre */
-  int N = 0;               /* refrescos por cuadro */
-  double fase = 0.0;       /* lo que el toque se va apartando de medio cuadro tras la llegada (suavizado) */
-  int resbalones = 0;      /* veces que un cuadro duro un refresco de mas o de menos para seguir al video */
-  /* para el registro (medir antes de suponer): cuadros que llegaron con otro aun sin tomar (ese se pierde), toques sin
-     cuadro, y lo mas tarde que la vuelta del visor atendio un toque */
+  double ultimaToma = -1.0;   /* when the last frame was taken */
+  /* anchored to the monitor's refreshes */
+  double refresco = 0.0;   /* what a refresh lasts; 0 = the clock runs freely */
+  int N = 0;               /* refreshes per frame */
+  double fase = 0.0;       /* how far the tick drifts from half a frame after the arrival (smoothed) */
+  int resbalones = 0;      /* times a frame lasted a refresh more or less to follow the video */
+  /* for the log (measure before assuming): frames that arrived with another one not yet taken (that one is lost), ticks
+     without a frame, and the latest the viewer's loop attended a tick */
   int pisados = 0, vacios = 0;
   double tardeMax = 0.0;
 
   void quitar() { *this = PasoFijo{}; }
   bool anclado() const { return activo && refresco > 0.0; }
-  /* se pone en marcha (o se pone al dia) con el ritmo medido y los hercios del monitor */
+  /* it starts (or is brought up to date) with the measured rate and the monitor's hertz */
   void poner(double ahora, double fps, double hz = 0.0) {
     if (!(fps > 1.0)) return;
     const int n = paso::refrescosPorCuadro(fps, hz);
@@ -103,7 +106,7 @@ struct PasoFijo {
       T = n > 0 ? t0 : std::max(0.98 * T0, std::min(1.02 * T0, T));
     }
   }
-  /* ha llegado un cuadro nuevo de la captura (aun sin tomar) */
+  /* a new frame of the capture has arrived (not yet taken) */
   void llegada(double ahora) {
     if (!activo) {
       hayNuevo = true;
@@ -111,21 +114,21 @@ struct PasoFijo {
     }
     if (hayNuevo) pisados++;
     hayNuevo = true;
-    /* tras un paron (pausa, salto en el video) se empieza de nuevo: el toque, a medio cuadro de esta llegada */
+    /* after a stop (pause, a jump in the video) it starts again: the tick, half a frame from this arrival */
     if (ultimaLlegada >= 0.0 && ahora - ultimaLlegada > 3.0 * T) proximo = ahora + 0.5 * T, debe = false, fase = 0.0;
     ultimaLlegada = ahora;
-    /* lo que falta para el proximo toque tendria que ser medio cuadro */
+    /* what is left until the next tick should be half a frame */
     double falta = proximo + (refresco > 0.0 ? 0.5 * refresco : 0.0) - ahora;
-    falta -= T * std::floor(falta / T);              /* a [0, T) */
-    const double error = falta - 0.5 * T;            /* > 0: el toque queda demasiado lejos de la llegada */
+    falta -= T * std::floor(falta / T);              /* to [0, T) */
+    const double error = falta - 0.5 * T;            /* > 0: the tick is too far from the arrival */
     if (refresco > 0.0) {
-      fase += 0.03 * (error - fase);                 /* anclado: se lleva la cuenta y se corrige por refrescos enteros */
+      fase += 0.03 * (error - fase);                 /* anchored: the count is kept and corrected by whole refreshes */
     } else {
       proximo -= 0.06 * error;
       T = std::max(0.98 * T0, std::min(1.02 * T0, T - 0.003 * error));
     }
   }
-  /* ¿se toma ahora el cuadro que haya? (una vez por vuelta del visor) */
+  /* is the frame there is taken now? (once per viewer loop) */
   bool toca(double ahora) {
     if (!activo) return hayNuevo ? (hayNuevo = false, true) : false;
     bool toque = false;
@@ -133,22 +136,23 @@ struct PasoFijo {
       toque = true;
       tardeMax = std::max(tardeMax, ahora - proximo);
       if (refresco > 0.0) {
-        /* la vuelta de ahora cae justo tras un refresco: el proximo toque, N refrescos despues (medio de margen) */
+        /* the current loop falls right after a refresh: the next tick, N refreshes later (half of margin) */
         proximo = ahora + N * refresco - 0.5 * refresco;
-        /* (con holgura: las llegadas se ven a refrescos enteros, asi que la cuenta ronda +-medio refresco; a 0,6 iba y
-           venia: MEDIDO en la prueba, 12 resbalones en 5 minutos donde tocaban 2) */
+        /* (with slack: the arrivals are seen at whole refreshes, so the count is around +-half a refresh; at 0.6 it came and
+           went: MEASURED in the test, 12 slips in 5 minutes where 2 were due) */
         if (fase > 0.8 * refresco) proximo -= refresco, fase -= refresco, resbalones++;
         else if (fase < -0.8 * refresco) proximo += refresco, fase += refresco, resbalones++;
       } else {
         proximo += T;
-        if (proximo <= ahora) proximo = ahora + T - std::fmod(ahora - proximo, T);   /* venia muy atrasado: sin acumular toques */
+        if (proximo <= ahora) proximo = ahora + T - std::fmod(ahora - proximo, T);   /* it was far behind: without piling up ticks */
       }
     }
     if (toque) {
       if (hayNuevo) return hayNuevo = false, debe = false, ultimaToma = ahora, true;
-      /* nada que tomar. Si el cuadro en pantalla ya lleva casi el suyo, el que llegue sale en el acto; si se acaba de
-         poner (uno tardon que salio en el acto), no: el siguiente espera a su toque. Sin esto, tras un tardon todos
-         salian en el acto (cada toque se quedaba sin cuadro porque el anterior ya se lo habia llevado) */
+      /* nothing to take. If the frame on screen has almost had its time, the one that arrives comes out on the spot; if it has
+         just been put (a late one that came out on the spot), it does not: the next one waits for its tick. Without this,
+         after a late one all of them came out on the spot (each tick was left without a frame because the previous one had
+         already taken it) */
       vacios++;
       if (ultimaToma < 0.0 || ahora - ultimaToma >= 0.75 * T) debe = true;
       return false;

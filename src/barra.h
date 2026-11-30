@@ -2,8 +2,8 @@
 
    With the split video each eye gets one half of the frame stretched to the full width. That is fine for the video, which
    carries two images, but not for what the player paints ON TOP across the window: the progress bar, the buttons, the
-   title. That is split in two as well, and each eye sees a different half bar (Rodolfo's complaint with 0.80: «la funcion se
-   parte como el video en dos»).
+   title. That is split in two as well, and each eye sees a different half bar. Rodolfo's complaint with 0.80:
+   «la funcion se parte como el video en dos».
 
    Fix: look at the frame and find the rows where the two halves do NOT match. In a video row the two halves are almost the
    same image (shifted a few points, which is the depth); in a row with the player's bar they look nothing alike (buttons on

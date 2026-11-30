@@ -1,4 +1,4 @@
-/* ajuste.cpp — los tres ficheros del canal de ajuste vivo (ver ajuste.h). */
+/* ajuste.cpp — the three files of the live settings channel (see ajuste.h). */
 #include "ajuste.h"
 
 #include "util.h"
@@ -16,16 +16,16 @@
 
 namespace ajuste {
 
-/* Los topes sanos: son los mismos que imponen las teclas y el sombreador. Pasar de ahi no arregla
-   nada (la trama sale gris o el relieve se sale del presupuesto de la lente por ojo). */
+/* The sane limits: they are the same the keys and the shader impose. Going beyond fixes nothing (the weave comes out grey or
+   the depth leaves the lens's budget per eye). */
 const std::vector<Clave> &claves() {
   static const std::vector<Clave> k = {
       {"fase", "fase de la trama", -1.0, 1.0, 0.0005, false},
       {"paso", "paso de la lente", 0.5, 2.0, 0.0002, false},
       {"filtro", "filtro de la trama", 0.0, 30.0, 0.5, false},
       {"crosstalk", "crosstalk", -0.2, 0.2, 0.002, false},
-      /* la compensacion PAREJA de la diafonia (v0.83): cuanta imagen del otro ojo se resta en toda
-         la pantalla. `crosstalk` de arriba solo pesa hacia los bordes (en el centro vale 0). */
+      /* the EVEN crosstalk compensation (v0.83): how much of the other eye's image is subtracted over the whole screen.
+         `crosstalk` above only weighs towards the edges (in the centre it is worth 0). */
       {"crosstalk_base", "crosstalk parejo", 0.0, 0.25, 0.002, false},
       {"conv", "convergencia", -0.05, 0.05, 0.0005, false},
       {"rampa_x", "rampa de fase en x", -0.05, 0.05, 0.00001, false},
@@ -60,30 +60,27 @@ bool esOrden(const std::string &nombre) {
   return nombre == "overlay" || nombre == "camara" || nombre == "mono";
 }
 
-/* Las ordenes del fichero que llevan palabra o ruta en vez de numero: las recoge `leer`
-   en su mapa de texto. `camara` y `mono` las atiende el vigilante; `capa` la atiende el VISOR
-   (`capa = ocultar|mostrar|alternar` es la tecla Ctrl+Shift+F1 mandada por fichero, para cuando el
-   teclado de la pantalla lo tiene otra ventana a pantalla completa), y `legado` tambien la atiende el
-   VISOR (modo de legado: trama de fabrica, sin conversor y pastilla sencilla). `vista` tambien es del
-   VISOR: `vista = 1` le pide que vuelque el cuadro de la camara a `camara.jpg` unas ocho veces por
-   segundo en vez de cada dos segundos, que es lo que necesita la casilla de Previsualizacion de la
-   ventana de ajustes para ensenar la camara en vivo mientras hay una sesion abierta; `vista = 0` la
-   devuelve a su cadencia tranquila. */
+/* The file's orders that carry a word or a path instead of a number: `leer` collects them in its text map. `camara` and
+   `mono` are attended by the watcher; `capa` is attended by the VIEWER (`capa = ocultar|mostrar|alternar` is the key
+   Ctrl+Shift+F1 sent by file, for when another full-screen window holds the display's keyboard), and `legado` is attended
+   by the VIEWER too (legacy mode: factory weave, no converter and simple pill). `vista` is the VIEWER's as well: `vista = 1`
+   asks it to dump the camera's frame to `camara.jpg` some eight times per second instead of every two seconds, which is what
+   the settings window's Previsualizacion checkbox needs to show the camera live while a session is open; `vista = 0` gives it
+   back its calm pace. */
 static bool esOrdenTexto(const std::string &nombre) {
   return nombre == "camara" || nombre == "mono" || nombre == "capa" || nombre == "3d" ||
          nombre == "legado" || nombre == "vista" || nombre == "barra" || nombre == "dividido_suavizado" ||
-         nombre == "cargar_red" ||   /* `cargar_red = si` (v0.94): la red de profundidad recien bajada, al visor */
-         nombre == "modelo_video" ||   /* (v1.16) `modelo_video = RUTA|no`: la red de video, puesta o quitada en el panel */
-         nombre == "ver_profundidad" ||   /* (v1.16) `ver_profundidad = 1|0`: la vista de depuracion, desde el panel */
-         nombre == "ver_mezcla" ||        /* (v1.18) `ver_mezcla = 0..100`: en esa vista, la imagen sobre el mapa */
-         nombre == "monitor" ||   /* (v1.17) `monitor = a,b,...|no`: lo que vigila el cuadrito de los FPS */
-         nombre == "profundidad_dlss" || nombre == "hud_plano" ||   /* (v1.18) los de «Juegos con DLSS», al momento */
-         nombre == "idioma" ||        /* `idioma = fr` (v1.07): el panel cambio el idioma; la pastilla tambien */
-         nombre == "atajos" ||        /* `atajos = recargar` (v1.09): se cambio un atajo en el panel */
-         nombre == "preajuste" ||     /* `preajuste = 0|1|2`: el modo rendimiento */
-         /* (v1.14) el cuadrito de FPS de la pastilla y el tope de FPS de la capa, al momento. MEDIDO al probar el tope:
-            `fps_juego` no estaba en esta lista y la orden de la ventana de ajustes nunca le llegaba al visor (el
-            interruptor solo valia desde el siguiente video) */
+         nombre == "cargar_red" ||   /* `cargar_red = si` (v0.94): the depth network just downloaded, to the viewer */
+         nombre == "modelo_video" ||   /* (v1.16) `modelo_video = PATH|no`: the video network, set or removed in the panel */
+         nombre == "ver_profundidad" ||   /* (v1.16) `ver_profundidad = 1|0`: the debug view, from the panel */
+         nombre == "ver_mezcla" ||        /* (v1.18) `ver_mezcla = 0..100`: in that view, the image over the map */
+         nombre == "monitor" ||   /* (v1.17) `monitor = a,b,...|no`: what the FPS box watches */
+         nombre == "profundidad_dlss" || nombre == "hud_plano" ||   /* (v1.18) those of «Juegos con DLSS», at once */
+         nombre == "idioma" ||        /* `idioma = fr` (v1.07): the panel changed the language; the pill too */
+         nombre == "atajos" ||        /* `atajos = recargar` (v1.09): a shortcut was changed in the panel */
+         nombre == "preajuste" ||     /* `preajuste = 0|1|2`: the performance mode */
+         /* (v1.14) the pill's FPS box and the layer's FPS limit, at once. MEASURED when testing the limit: `fps_juego` was not in
+            this list and the settings window's order never reached the viewer (the switch only counted from the next video) */
          nombre == "fps_juego" || nombre == "capa_fps_tope";
 }
 
@@ -116,7 +113,7 @@ bool leer(std::map<std::string, double> &numeros, std::string &modelo,
   modelo.clear();
   if (texto) texto->clear();
   std::string contenido;
-  if (!readSmallFile(rutaAjuste(), contenido)) return false;   /* sin canal no hay nada que aplicar */
+  if (!readSmallFile(rutaAjuste(), contenido)) return false;   /* without a channel there is nothing to apply */
   size_t inicio = 0;
   while (inicio <= contenido.size()) {
     size_t fin = contenido.find('\n', inicio);
@@ -132,10 +129,10 @@ bool leer(std::map<std::string, double> &numeros, std::string &modelo,
       if (!v.empty()) modelo = expandir(v);
       continue;
     }
-    if (k == "borrar" || k == "limpiar") continue;   /* no es un numero: es una orden */
+    if (k == "borrar" || k == "limpiar") continue;   /* it is not a number: it is an order */
     if (esOrdenTexto(k)) {
       if (texto) (*texto)[k] = v;
-      continue;   /* `camara`, `mono`: palabra, no numero */
+      continue;   /* `camara`, `mono`: a word, not a number */
     }
     double d = std::strtod(numeroADouble(v).c_str(), nullptr);
     if (const Clave *c = buscarClave(k)) {
@@ -156,7 +153,7 @@ bool Lector::cambio(std::map<std::string, double> &numeros, std::string &modelo,
   if (ec) {
     marca_ = -1; numeros.clear(); modelo.clear();
     if (texto) texto->clear();
-    return false;   /* no hay fichero */
+    return false;   /* there is no file */
   }
   const auto mt = std::filesystem::last_write_time(ruta, ec);
   if (ec) { marca_ = -1; return false; }
@@ -173,9 +170,9 @@ bool escribir(const std::map<std::string, double> &numeros, const std::string &m
 
 bool escribir(const std::map<std::string, double> &numeros, const std::string &modelo,
               const std::map<std::string, std::string> &ordenes, std::string *err) {
-  /* El fichero es una ORDEN, no la memoria del visor: se reescribe ENTERO con lo que se mando ahora,
-     sin arrastrar lo de mandatos anteriores. Si se arrastrara, un numero que alguien toco despues con
-     las teclas dentro del visor volveria atras al reenviar otro numero distinto. */
+  /* The file is an ORDER, not the viewer's memory: it is rewritten WHOLE with what is being sent now, without dragging along
+     earlier commands. If it did, a number somebody later changed with the keys inside the viewer would go back when another
+     number is sent again. */
   std::string texto = "# Ajuste vivo del visor: lo escribe la ventana de ajustes o"
                       " `odysseyvk ctl ajuste`, y lo lee el visor cada decima de segundo.\n"
                       "# Son numeros sueltos, en las mismas palabras que serve.conf; se quita todo con"
@@ -184,7 +181,7 @@ bool escribir(const std::map<std::string, double> &numeros, const std::string &m
     if (kv.first == "modelo") continue;
     texto += kv.first + " = " + std::to_string(kv.second) + "\n";
   }
-  /* `modelo` tambien puede venir dentro de `numeros` (la ventana lo manda por ahi a veces). */
+  /* `modelo` can also come inside `numeros` (the window sends it that way at times). */
   std::string pedido = modelo;
   for (const auto &kv : numeros)
     if (kv.first == "modelo") pedido = kv.second;
@@ -216,7 +213,7 @@ void escribirEstado(const std::string &texto) {
   std::fputs(texto.c_str(), f);
   std::fputc('\n', f);
   std::fclose(f);
-  std::rename(temporal.c_str(), destino.c_str());   /* que nadie lo lea a medias */
+  std::rename(temporal.c_str(), destino.c_str());   /* so that nobody reads it half done */
 }
 
 void registrar(const std::string &clave, const std::string &antes, const std::string &ahora,
@@ -245,10 +242,10 @@ void escribirEstadoHub(const std::string &texto) {
   std::fputs(texto.c_str(), f);
   std::fputc('\n', f);
   std::fclose(f);
-  std::rename(temporal.c_str(), destino.c_str());   /* que nadie lo lea a medias */
+  std::rename(temporal.c_str(), destino.c_str());   /* so that nobody reads it half done */
 }
 
-/* Pares `clave = valor` de un fichero de estado. */
+/* `key = value` pairs of a state file. */
 static std::map<std::string, std::string> paresDe(const std::string &ruta) {
   std::map<std::string, std::string> pares;
   std::string contenido;
@@ -263,7 +260,7 @@ static std::map<std::string, std::string> paresDe(const std::string &ruta) {
     const size_t eq = l.find('=');
     if (eq == std::string::npos) continue;
     std::string v = recortar(l.substr(eq + 1));
-    /* el comentario al final de la linea no es parte del valor (ver loadServeCfg) */
+    /* the comment at the end of the line is not part of the value (see loadServeCfg) */
     for (size_t h = v.find('#'); h != std::string::npos; h = v.find('#', h + 1))
       if (h > 0 && (v[h - 1] == ' ' || v[h - 1] == '\t')) {
         v = recortar(v.substr(0, h));
@@ -279,8 +276,8 @@ std::map<std::string, std::string> leerEstado() { return paresDe(rutaEstado()); 
 std::string rutaCamaraVista() { return rutaEstadoOdyssey("camara.jpg"); }
 
 bool escribirCamaraVista(const std::vector<uint8_t> &jpeg, std::string *err) {
-  /* el cuadro tal cual lo solto la camara (MJPG): no se reencodifica, para que la ventana
-     ensene exactamente lo que esta viendo el rastreo. Se deja atomicamente, como todo aqui. */
+  /* the frame exactly as the camera delivered it (MJPG): it is not re-encoded, so that the window shows exactly what the
+     tracking is seeing. It is left atomically, like everything here. */
   if (jpeg.empty() || jpeg.size() > 8u * 1024u * 1024u) return false;
   const std::string destino = rutaCamaraVista();
   const std::string temporal = destino + ".tmp";
@@ -328,19 +325,19 @@ std::vector<std::string> historial(int n) {
   return lineas;
 }
 
-/* ---------------- lo de fabrica y los guardados por red ---------------- */
+/* ---------------- the defaults and those saved per network ---------------- */
 
 std::string rutaServeConf() {
-  /* la misma ruta que lee el vigilante (src/main.cpp), para que "de fabrica" signifique lo mismo aqui
-     y alla: lo que trae el programa, corregido con lo que el usuario puso en serve.conf. */
+  /* the same path the watcher reads (src/main.cpp), so that "factory" means the same here and there: what the program brings,
+     corrected with what the user put in serve.conf. */
   const char *home = std::getenv("HOME");
   return std::string(home ? home : "") + "/.config/odysseyvk/serve.conf";
 }
 
 std::map<std::string, double> valoresFabrica() {
-  /* Los numeros con los que arranca el visor, leidos del codigo: weave.h (10 de filtro, 1 de paso y de
-     ganancias, 0 del resto), vkui.h y vkview.cpp (3D Salida 50 y plano de apoyo 55 en cuanto la trama se
-     pone), y el temblor y el canto que trae VkWeave. No son topes: son los valores reales de arranque. */
+  /* The numbers the viewer starts with, read from the code: weave.h (10 of filter, 1 of pitch and of gains, 0 for the rest),
+     vkui.h and vkview.cpp (3D Output 50 and rest plane 55 as soon as the weave is on), and the jitter and the edge VkWeave
+     brings. They are not limits: they are the real starting values. */
   static const struct { const char *clave; double valor; } kFabrica[] = {
       {"fase", 0.0},          {"paso", 1.0},          {"filtro", 10.0},
       {"crosstalk", 0.0},     {"crosstalk_base", 0.0128535}, {"conv", 0.0}, {"rampa_x", 0.0},
@@ -352,10 +349,10 @@ std::map<std::string, double> valoresFabrica() {
   };
   std::map<std::string, double> v;
   for (const auto &f : kFabrica) v[f.clave] = f.valor;
-  /* serve.conf manda encima: usa las mismas palabras que este canal. */
+  /* serve.conf rules on top: it uses the same words as this channel. */
   for (const auto &par : paresDe(rutaServeConf())) {
     const Clave *c = buscarClave(par.first);
-    if (!c) continue;                     /* `modo`, `pantalla`, `espera`... no son numeros de la trama */
+    if (!c) continue;                     /* `modo`, `pantalla`, `espera`... are not weave numbers */
     double d = std::strtod(numeroADouble(par.second).c_str(), nullptr);
     if (d < c->minimo) d = c->minimo;
     if (d > c->maximo) d = c->maximo;
@@ -366,10 +363,9 @@ std::map<std::string, double> valoresFabrica() {
 }
 
 bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::string *err) {
-  /* serve.conf es donde vive de verdad la eleccion de camara y demas ajustes de arranque: se cambia
-     UNA linea y se deja el resto tal cual, comentarios incluidos. Si la clave no estaba, se anade al
-     final. Antes de tocarlo se deja una copia en `serve.conf.auterior`, por si la eleccion nueva
-     deja el rastreo sin camara y hay que volver. */
+  /* serve.conf is where the choice of camera and other start settings really live: ONE line is changed and the rest is left as
+     it is, comments included. If the key was not there, it is added at the end. Before touching it a copy is left in
+     `serve.conf.auterior`, in case the new choice leaves the tracking without a camera and one has to go back. */
   const std::string ruta = rutaServeConf();
   std::string contenido;
   const bool existia = readSmallFile(ruta, contenido);
@@ -394,7 +390,7 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
     puesto = true;
   }
   if (!puesto) {
-    /* antes de la linea vacia del final: si no, cada clave nueva dejaba un renglon en blanco */
+    /* before the empty line at the end: otherwise, each new key left a blank line */
     if (!lineas.empty() && recortar(lineas.back()).empty()) lineas.insert(lineas.end() - 1, clave + " = " + valor);
     else lineas.push_back(clave + " = " + valor);
   }
@@ -407,11 +403,10 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(ruta).parent_path(), ec);
   if (existia) {
-    /* El nombre del respaldo lleva "u" (auterior) desde que existe y asi lo anuncian el README y la
-       ventana de ajustes; aqui estaba escrito ".anterior", asi que desde v0.57 en adelante habia dos
-       ficheros en ~/.config/odysseyvk: el respaldito nuevo y el viejo que prometia la documentacion.
-       Se escribe el nombre de siempre. (El `preferencias.log` si rota a `.anterior`: son cosas
-       distintas y ahi no se promise otro nombre.) */
+    /* The backup's name has carried a "u" (auterior) since it exists and that is how the README and the settings window announce
+       it; here ".anterior" was written, so from v0.57 on there were two files in ~/.config/odysseyvk: the new little backup and
+       the old one the documentation promised. The usual name is written. (`preferencias.log` does rotate to `.anterior`: they
+       are different things and no other name was promised there.) */
     std::filesystem::copy_file(ruta, ruta + ".auterior",
                                std::filesystem::copy_options::overwrite_existing, ec);
   }
@@ -430,13 +425,13 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
   return true;
 }
 
-/* ---------------- «no volver a preguntar» ---------------- */
+/* ---------------- «do not ask again» ---------------- */
 
 std::string rutaRecordar() { return rutaEstadoOdyssey("recordar"); }
 std::string rutaBarra() { return rutaEstadoOdyssey("barra"); }
 std::string rutaPanel() { return rutaEstadoOdyssey("panel.pid"); }
 
-/* (v1.18) el aviso pendiente: «hora\ncuenta\ntitulo\nlinea...», escrito entero de una vez (rename) */
+/* (v1.18) the pending notice: «time\ncount\ntitle\nline...», written whole in one go (rename) */
 bool pedirAviso(const std::string &titulo, const std::vector<std::string> &lineas, int cuenta, std::string *err) {
   const std::string destino = rutaEstadoOdyssey("aviso"), temporal = destino + ".tmp";
   FILE *f = std::fopen(temporal.c_str(), "we");
@@ -498,7 +493,7 @@ bool pedirRecordar(const std::string &app, const std::string &modo, std::string 
 
 bool tomarRecordar(std::string &app, std::string &modo) {
   const std::string ruta = rutaRecordar();
-  if (::access(ruta.c_str(), R_OK) != 0) return false;   /* lo normal: no hay recado */
+  if (::access(ruta.c_str(), R_OK) != 0) return false;   /* the normal case: there is no message */
   const std::map<std::string, std::string> pares = paresDe(ruta);
   ::unlink(ruta.c_str());
   const auto a = pares.find("app"), m = pares.find("modo");
@@ -506,7 +501,7 @@ bool tomarRecordar(std::string &app, std::string &modo) {
   app = strLower(a->second);
   modo = strLower(m->second);
   if (modo != "sbs" && modo != "tb" && modo != "conv" && modo != "flat" && modo != "suave")
-    modo.clear();   /* `no` y lo raro */
+    modo.clear();   /* `no` and anything odd */
   return true;
 }
 
@@ -532,7 +527,7 @@ bool fijarAutoEnServeConf(const std::string &app, const std::string &modo, std::
       salen.push_back(l);
       continue;
     }
-    /* auto = mpv:sbs, haruna:tb  -> se quita solo el par de esta aplicacion */
+    /* auto = mpv:sbs, haruna:tb  -> only this application's pair is removed */
     std::string resto, par;
     const std::string valor = limpio.substr(eq + 1) + ",";
     for (char c : valor) {
@@ -555,7 +550,7 @@ bool fijarAutoEnServeConf(const std::string &app, const std::string &modo, std::
     salen.push_back("auto = " + app + ":" + modo);
     cambio = true;
   }
-  if (!cambio) return true;   /* no estaba apuntada y no hay nada que apuntar */
+  if (!cambio) return true;   /* it was not noted and there is nothing to note */
   std::string salida;
   for (const std::string &l : salen) salida += l + "\n";
   std::error_code ec;
@@ -591,7 +586,7 @@ int diferencias(const std::map<std::string, double> &numeros, const std::map<std
   return n;
 }
 
-std::string rutaPerfiles() { return rutaAjusteOdyssey("perfiles"); }   /* (v1.18) un ajuste: en ~/.config/odysseyvk */
+std::string rutaPerfiles() { return rutaAjusteOdyssey("perfiles"); }   /* (v1.18) a setting: in ~/.config/odysseyvk */
 
 std::map<std::string, std::map<std::string, double>> leerPerfiles() {
   std::map<std::string, std::map<std::string, double>> todo;
@@ -619,7 +614,7 @@ std::map<std::string, std::map<std::string, double>> leerPerfiles() {
     const size_t eq = l.find('=');
     if (eq == std::string::npos) continue;
     const std::string k = strLower(recortar(l.substr(0, eq)));
-    if (!buscarClave(k)) continue;   /* si manoseamos el fichero a mano, lo desconocido se ignora */
+    if (!buscarClave(k)) continue;   /* if the file is meddled with by hand, the unknown is ignored */
     const std::string valor = recortar(l.substr(eq + 1));
     todo[seccion][k] = std::strtod(numeroADouble(valor).c_str(), nullptr);
   }
@@ -659,7 +654,7 @@ bool guardarPerfil(const std::string &modelo, const std::map<std::string, double
     return false;
   }
   auto todo = leerPerfiles();
-  if (todo[modelo] == numeros) return true;   /* no reescribir por reescribir */
+  if (todo[modelo] == numeros) return true;   /* no rewriting for its own sake */
   todo[modelo] = numeros;
   return escribirPerfiles(todo, err);
 }
@@ -671,7 +666,7 @@ bool borrarPerfil(const std::string &modelo, std::string *err) {
   return escribirPerfiles(todo, err);
 }
 
-std::string rutaSeleccion() { return rutaAjusteOdyssey("seleccion"); }   /* (v1.18) un ajuste: en ~/.config/odysseyvk */
+std::string rutaSeleccion() { return rutaAjusteOdyssey("seleccion"); }   /* (v1.18) a setting: in ~/.config/odysseyvk */
 
 std::vector<std::string> leerSeleccion() {
   std::vector<std::string> rutas;

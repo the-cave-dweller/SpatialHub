@@ -1,4 +1,4 @@
-/* barra.cpp — ver barra.h. */
+/* barra.cpp — see barra.h. */
 #include "barra.h"
 
 #include <algorithm>
@@ -6,31 +6,28 @@
 #include <cstdlib>
 
 namespace {
-/* las zonas donde un reproductor pinta sus mandos: el cuarto de abajo y la franja de arriba */
-constexpr float kZonaAbajo = 0.74f;    /* de aqui para abajo */
-constexpr float kZonaArriba = 0.16f;   /* de aqui para arriba */
+/* the areas where a player paints its controls: the bottom quarter and the strip at the top */
+constexpr float kZonaAbajo = 0.74f;    /* from here downwards */
+constexpr float kZonaArriba = 0.16f;   /* from here upwards */
 constexpr float kCentroIni = 0.32f, kCentroFin = 0.68f;
-constexpr float kUmbralMin = 12.0f;    /* niveles de 255. MEDIDO: 22 escenas limpias dan hasta 11; la barra, de 26 para arriba */
-constexpr float kNoDividido = 22.0f;   /* si el centro mide mas que esto, no hay dos imagenes */
-constexpr int kFilasMin = 4;           /* una fila suelta no es una barra */
-/* Aire sobre la primera fila pintada. Abajo es generoso a proposito: la barra de progreso va justo
-   encima de los botones, y cuando esta casi llena (o casi vacia) sus dos mitades son iguales y no se
-   detecta por si misma (MEDIDO con la barra al 97 %: la banda salia de 4,9 % y la barra quedaba
-   fuera, a 5,5 % del borde). */
+constexpr float kUmbralMin = 12.0f;    /* levels of 255. MEASURED: 22 clean scenes give up to 11; the bar, from 26 up */
+constexpr float kNoDividido = 22.0f;   /* if the centre measures more than this, there are not two images */
+constexpr int kFilasMin = 4;           /* a lone row is not a bar */
+/* Margin over the first painted row. At the bottom it is generous on purpose: the progress bar goes right above the
+   buttons, and when it is almost full (or almost empty) its two halves are equal and it is not detected by itself (MEASURED
+   with the bar at 97 %: the strip came out at 4.9 % and the bar was left outside, at 5.5 % of the edge). */
 constexpr float kMargenAbajo = 0.03f, kMargenArriba = 0.018f;
-constexpr double kSoltar = 0.6;        /* segundos sin verla para quitar la banda */
-constexpr double kDosVeces = 0.5;      /* las dos veces que hacen falta para ponerla, en este tiempo */
-constexpr int kRadio = 5;              /* media caja del suavizado de cada fila */
+constexpr double kSoltar = 0.6;        /* seconds without seeing it to remove the strip */
+constexpr double kDosVeces = 0.5;      /* the two times needed to set it, within this time */
+constexpr int kRadio = 5;              /* half box of each row's smoothing */
 
-/* Una fila suavizada (los tres colores) de la mitad que empieza en x0. La caja es ancha a proposito
-   (2 * kRadio + 1 puntos de la copia chica, unos 80 pixeles de pantalla): la copia chica toma un
-   punto de cada siete sin promediar, asi que el detalle fino (un subtitulo que ya viene en el video)
-   sale distinto en cada mitad segun donde caiga la muestra. MEDIDO con caja de 5: un cuadro limpio
-   con dos renglones de subtitulos daba 9..14 niveles en 18 filas, lo mismo que una barra. Lo que
-   pinta el reproductor son tramos anchos que estan en una mitad y en la otra no: eso sobrevive a
-   la caja; el detalle fino, no.
-   Va en color y no solo en luminancia (v0.82): la parte ya vista de la barra de progreso es roja y
-   la que falta es gris, y sobre un video oscuro las dos tienen casi la misma luminancia. */
+/* A smoothed row (the three colours) of the half that starts at x0. The box is wide on purpose (2 * kRadio + 1 points of the
+   small copy, some 80 screen pixels): the small copy takes one point in every seven without averaging, so fine detail (a
+   subtitle that already comes in the video) comes out different in each half depending on where the sample falls. MEASURED
+   with a box of 5: a clean frame with two subtitle lines gave 9..14 levels in 18 rows, the same as a bar. What the player
+   paints are wide stretches that are in one half and not in the other: that survives the box; fine detail does not.
+   It goes in colour and not only in luminance (v0.82): the part of the progress bar already watched is red and what is left
+   is grey, and over a dark video both have almost the same luminance. */
 void filaSuave(const uint8_t *fila, int x0, int n, std::vector<float> &sal) {
   static thread_local std::vector<float> ac;
   sal.resize((size_t)n * 3u);
@@ -45,25 +42,23 @@ void filaSuave(const uint8_t *fila, int x0, int n, std::vector<float> &sal) {
   }
 }
 
-/* El residuo de una fila: cuanto se diferencian las dos mitades una vez casadas POR TROZOS. Cada
-   trozo (un octavo de la mitad) busca su propio corrimiento, porque en un video dividido de verdad
-   el relieve no es el mismo a lo largo de la fila: lo de delante se corre mas que el fondo. Con un
-   solo corrimiento para la fila entera, una escena con algo cerca abajo (MEDIDO: un cuadro con un
-   microfono en primer plano) daba 19 niveles en 18 filas y se tomaba por la barra del reproductor.
-   Lo que pinta el reproductor no casa con ningun corrimiento: esta en una mitad y en la otra no. */
+/* A row's residue: how much the two halves differ once matched PIECE BY PIECE. Each piece (an eighth of the half) looks for
+   its own shift, because in a real split video the depth is not the same along the row: what is in front shifts more than
+   the background. With a single shift for the whole row, a scene with something near at the bottom (MEASURED: a frame with a
+   microphone in the foreground) gave 19 levels in 18 rows and was taken for the player's bar. What the player paints matches
+   with no shift: it is in one half and not in the other. */
 float residuoFila(const uint8_t *fila, int w) {
   const int mitad = w / 2;
-  /* El relieve corre una mitad contra la otra. Hasta la v0.89 se buscaba hasta un 3 % del ancho de
-     la mitad (18 mm en este panel). MEDIDO en las sesiones de Rodolfo del 25/11 (19:03 a 19:05): sus
-     videos separan lo mas cercano 29, 35 y 58 mm, o sea del 5 al 10 %; esos trozos no casaban con
-     ningun corrimiento, la fila daba 68 niveles de residuo y se tomaba por barra del reproductor:
-     la franja se quedaba puesta mientras el objeto cercano siguiera en pantalla («a veces se
-     quedaba el corte»). Ahora se busca hasta un 12 % (72 mm). */
+  /* Depth shifts one half against the other. Up to v0.89 up to 3 % of the half's width was searched (18 mm on this panel).
+     MEASURED in Rodolfo's sessions of 25/11 (19:03 to 19:05): those videos separate what is nearest by 29, 35 and 58 mm, that
+     is from 5 to 10 %; those pieces matched with no shift, the row gave 68 levels of residue and was taken for the player's
+     bar: the strip stayed on while the near object was on screen («a veces se quedaba el corte»). Now up to 12 % is searched
+     (72 mm). */
   const int D = std::max(3, mitad * 12 / 100);
-  /* Trozos de un dieciseisavo de la mitad (antes un octavo): donde acaba un objeto cercano y empieza el
-     fondo, el trozo que pilla a los dos no casa entero con ningun corrimiento, y cuanto mas corto el
-     trozo menos pesa ese resto. MEDIDO con un objeto a 30..58 mm en la zona de arriba o de abajo:
-     9..11 niveles con trozos de un octavo (el umbral es 12), ver abajo con los de un dieciseisavo. */
+  /* Pieces of a sixteenth of the half (an eighth before): where a near object ends and the background begins, the piece that
+     catches both does not match whole with any shift, and the shorter the piece the less that rest weighs. MEASURED with an
+     object at 30..58 mm in the top or bottom area: 9..11 levels with pieces of an eighth (the threshold is 12), see below
+     with those of a sixteenth. */
   const int trozo = std::max(8, mitad / 16);
   static thread_local std::vector<float> izq, der;
   filaSuave(fila, 0, mitad, izq);
@@ -76,13 +71,13 @@ float residuoFila(const uint8_t *fila, int w) {
     for (int k = 0; k < (x1 - x0) * 3; k++) s += std::fabs(a[k] - q[k]);
     return s;
   };
-  /* los trozos cubren la mitad entera; junto a los bordes el corrimiento se recorta por el lado que
-     se saldria (antes se dejaba sin mirar un margen igual al corrimiento maximo) */
+  /* the pieces cover the whole half; next to the edges the shift is trimmed on the side it would leave by (a margin equal to
+     the maximum shift used to be left unlooked at) */
   for (int x0 = 0; x0 < mitad; x0 += trozo) {
     const int x1 = std::min(mitad, x0 + trozo);
     const int dMin = std::max(-D, -x0), dMax = std::min(D, mitad - x1);
-    /* de dos en dos y luego afinar a los lados del mejor: las filas van suavizadas con una caja de
-       once puntos, asi que el residuo cambia despacio con el corrimiento */
+    /* two by two and then refine at the sides of the best: the rows go smoothed with an eleven-point box, so the residue
+       changes slowly with the shift */
     float mejor = 1e9f;
     int dMejor = 0;
     for (int d = dMin; d <= dMax; d += 2) {
@@ -116,7 +111,7 @@ Separacion medirSeparacion(const uint8_t *rgba, int w, int h) {
   Separacion sal;
   if (!rgba || w < 64 || h < 64) return sal;
   const int mitad = w / 2;
-  /* luminancia de las dos mitades, con una caja de 3 para que el punto suelto no mande */
+  /* luminance of the two halves, with a box of 3 so that a lone point does not rule */
   std::vector<float> izq((size_t)mitad * (size_t)h), der((size_t)mitad * (size_t)h);
   for (int y = 0; y < h; y++) {
     const uint8_t *fila = rgba + (size_t)y * (size_t)w * 4u;
@@ -137,11 +132,10 @@ Separacion medirSeparacion(const uint8_t *rgba, int w, int h) {
       }
     }
   }
-  /* bloques de 16 x 16 puntos de la imagen izquierda, buscados en la derecha hasta un 10 % del ancho
-     a cada lado (en el panel, casi 6 cm: lo peor que midio Rodolfo fueron 4). Se mira una fila de
-     cada dos. Solo cuentan los bloques con dibujo (un cielo liso casa con cualquier corrimiento) y
-     cuyo mejor corrimiento gana con claridad. Los cuadros negros de arriba y abajo no tienen dibujo
-     y se caen solos. */
+  /* blocks of 16 x 16 points of the left image, searched in the right one up to 10 % of the width on each side (on the panel,
+     almost 6 cm: the worst Rodolfo measured was 4). One row in every two is looked at. Only blocks with texture count (a
+     smooth sky matches with any shift) and whose best shift wins clearly. The black bars above and below have no texture and
+     drop out by themselves. */
   const int lado = 16, S = std::max(4, mitad / 10);
   std::vector<float> vistos;
   std::vector<float> coste((size_t)(2 * S + 1));
@@ -168,18 +162,17 @@ Separacion medirSeparacion(const uint8_t *rgba, int w, int h) {
         if (c < mejor) mejor = c, dMejor = d;
       }
       const float medio = total / (float)(2 * S + 1);
-      /* gana con claridad: bastante por debajo del coste medio, y parecido de verdad (menos de 6
-         niveles de diferencia por punto) */
+      /* it wins clearly: well below the average cost, and really alike (less than 6 levels of difference per point) */
       if (mejor > 0.55f * medio || mejor / (float)((lado / 2) * lado) > 6.0f) continue;
-      /* afinado por debajo del punto con la parabola de los tres costes */
+      /* refined below the point with the parabola of the three costs */
       float fino = (float)dMejor;
       if (dMejor > -S && dMejor < S) {
         const float c0 = coste[(size_t)(dMejor + S - 1)], c1 = mejor, c2 = coste[(size_t)(dMejor + S + 1)];
         const float den = c0 - 2.0f * c1 + c2;
         if (den > 1e-3f) fino += 0.5f * (c0 - c2) / den;
       }
-      /* lo que en la izquierda esta en x, en la derecha esta en x + d: delante de la pantalla la
-         imagen del ojo izquierdo queda a la derecha de la del derecho, o sea d negativo */
+      /* what is at x in the left one is at x + d in the right one: in front of the screen the left eye's image lies to the right
+         of the right eye's, that is d negative */
       vistos.push_back(-fino / (float)mitad);
     }
   sal.bloques = (int)vistos.size();
@@ -187,9 +180,9 @@ Separacion medirSeparacion(const uint8_t *rgba, int w, int h) {
   std::sort(vistos.begin(), vistos.end());
   auto pct = [&](float p) { return vistos[(size_t)std::min((float)(vistos.size() - 1), p * (float)vistos.size())]; };
   sal.normal = pct(0.50f);
-  /* lo mas cercano y lo mas lejano: el tercero por cada punta, no un percentil. Un objeto que se
-     sale puede ocupar pocos bloques (MEDIDO: uno de 200 x 1000 puntos a 1 cm no llegaba al 5 % de
-     los bloques y el percentil 95 decia 0,0 mm), y con el tercero se perdonan dos casados en falso. */
+  /* the nearest and the farthest: the third from each end, not a percentile. An object that stands out may take few blocks
+     (MEASURED: one of 200 x 1000 points at 1 cm did not reach 5 % of the blocks and percentile 95 said 0.0 mm), and with the
+     third one two false matches are forgiven. */
   sal.cerca = vistos[vistos.size() - 3];
   sal.lejos = vistos[2];
   sal.valida = true;
@@ -221,8 +214,8 @@ Filas2D DetectorBarra::analizar(const uint8_t *rgba, int w, int h, double ahora,
   med.umbral = std::max(kUmbralMin, 3.0f * med.centro + 3.0f);
   med.dividido = med.centro <= kNoDividido;
 
-  /* la primera fila pintada de cada zona: tiene que ir acompanada (otra mas entre las cinco que le
-     siguen hacia el borde de la pantalla) */
+  /* the first painted row of each area: it has to be accompanied (one more among the five that follow it towards the screen's
+     edge) */
   auto acompanada = [&](int y, int paso) {
     int n = 0;
     for (int k = 0; k < 6; k++) {
@@ -235,7 +228,7 @@ Filas2D DetectorBarra::analizar(const uint8_t *rgba, int w, int h, double ahora,
   float extAbajo = 0.0f, extArriba = 0.0f;
   bool sigueAbajo = false, sigueArriba = false;
   if (med.dividido) {
-    /* abajo: de la zona hacia el borde. `en` cuenta lo que cae dentro de la banda que ya esta puesta */
+    /* at the bottom: from the area towards the edge. `en` counts what falls inside the strip already set */
     const int bandaAbajo = h - (int)std::lround(abajo_.extension * (float)h);
     int primera = -1, en = 0, enFuertes = 0;
     for (int y = iniAbajo; y < h; y++) {
@@ -279,10 +272,10 @@ Filas2D DetectorBarra::analizar(const uint8_t *rgba, int w, int h, double ahora,
       if (z.previa >= 0.0 && ahora - z.previa <= kDosVeces) z.puesta = true;
       z.previa = ahora;
       z.ultima = ahora;
-      /* mientras dure se queda con la mayor: si no, el borde de la banda baila con cada analisis */
+      /* while it lasts it keeps the largest: otherwise, the strip's edge moves with each analysis */
       z.extension = std::max(z.extension, ext);
     } else if (z.puesta && sigue) {
-      z.ultima = ahora;   /* no alcanza para ponerla de nuevo, pero sigue ahi: no se quita */
+      z.ultima = ahora;   /* not enough to set it again, but it is still there: it is not removed */
     } else if (z.ultima < 0.0 || ahora - z.ultima > kSoltar) {
       z.puesta = false;
       z.extension = 0.0f;
