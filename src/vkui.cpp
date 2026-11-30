@@ -1475,6 +1475,15 @@ void Hud::pillAccent(float out[3]) const {
     for (int k = 0; k < 3; k++) out[k] = marca::rojo()[k];   /* (v1.18) ShaderHub, in red */
 }
 
+void Hud::cursorAccent(float out[3]) const {
+  if (!st_.panel && !st_.ask) return pillAccent(out);
+  if (st_.sin3D || st_.pastilla2D) {
+    for (int k = 0; k < 3; k++) out[k] = marca::rojo()[k];
+  } else {
+    for (int k = 0; k < 3; k++) out[k] = (float)((pal_.acento >> (16 - 8 * k)) & 0xFFu) / 255.0f;
+  }
+}
+
 /* (v1.38) the FPS box as it is seen, next to its tile's menu. (v1.40) Really the same: drawn where the viewer draws it (the
    corner of the screen, with its arrow and its keys), with its accent and its row pitch, and then taken next to the menu
    at the size it has on the screen. With a session open, with the viewer's own figures (`previewLive`); otherwise, sample
@@ -2448,10 +2457,12 @@ void Hud::begin(int w, int h, float altoLogico) {
              mx0 + pad, y, 12.5f, ink[0], ink[1], ink[2], 0.95f);
         y += 24.0f;
       }
+      const bool inGame = !oemMode && st_.headParallaxMost > 100;   /* (v1.58) a game's, not a video's */
       if (st_.reachMargin >= 0) {   /* (v1.50) over a video: Rodolfo, «un margen ligero de alcance» */
-        fila(&reachTrack_, idioma::tr(oemMode ? "Margen de alcance" : "Margen de alcance en vídeos"), (float)st_.reachMargin / (float)reach::kMost, "+" + std::to_string(st_.reachMargin) + " %");
+        fila(&reachTrack_, idioma::tr(oemMode || inGame ? "Margen de alcance" : "Margen de alcance en vídeos"), (float)st_.reachMargin / (float)reach::kMost, "+" + std::to_string(st_.reachMargin) + " %");
         if (Rect{mx0 + pad, reachTrack_.y - 28.0f, mw - 2.0f * pad, 44.0f}.inside(mx_, my_)) {
-          ayuda = idioma::tr(oemMode ? "Cuánto más se separan los ojos en el modo OEM, sobre los topes de Samsung (x1). Las proporciones entre las cosas no cambian. En 0 % queda como en Windows."
+          ayuda = idioma::tr(inGame ? "Cuánto más se separan los ojos en los juegos (Nativa, DLSS y Neural), sobre los topes de Samsung (x1). Más margen da más relieve y más paralaje. En 0 % queda como antes."
+                             : oemMode ? "Cuánto más se separan los ojos en el modo OEM, sobre los topes de Samsung (x1). Las proporciones entre las cosas no cambian. En 0 % queda como en Windows."
                                      : "Cuánto más se separan los ojos en los vídeos, sobre los topes de Samsung (x1). Más margen da más relieve y más paralaje; también agranda lo que la red no acierta junto a los cantos. En 0 % queda como antes.");
           ayudaY = reachTrack_.y - 28.0f;
         }
@@ -2459,7 +2470,8 @@ void Hud::begin(int w, int h, float altoLogico) {
       if (st_.headParallax >= 0) {   /* (v1.50) «quiero un poco de parallax en mis videos» */
         fila(&parallaxTrack_, idioma::tr("Paralaje de la cabeza"), (float)st_.headParallax / (float)st_.headParallaxMost, std::to_string(st_.headParallax) + " %");
         if (Rect{mx0 + pad, parallaxTrack_.y - 28.0f, mw - 2.0f * pad, 44.0f}.inside(mx_, my_)) {
-          ayuda = idioma::tr(oemMode ? "Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en el modo OEM. 100 % es la geometría real; más lo exagera y 0 % lo quita."
+          ayuda = idioma::tr(inGame ? "Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en los juegos (Nativa, DLSS y Neural). 100 % es la geometría real; más lo exagera y 0 % lo quita."
+                             : oemMode ? "Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en el modo OEM. 100 % es la geometría real; más lo exagera y 0 % lo quita."
                                      : "Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en los vídeos. 100 % es la geometría real; 0 % lo quita.");
           ayudaY = parallaxTrack_.y - 28.0f;
         }

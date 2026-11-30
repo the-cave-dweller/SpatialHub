@@ -18,6 +18,8 @@
 #include "glutil.h"
 #include "vkui.h"
 #include "util.h"
+#include "ajuste.h"
+#include "cursor3d.h"
 
 #include "xdg-output-unstable-v1-client-protocol.h"
 
@@ -272,6 +274,13 @@ struct Overlay::Impl {
   int temaEscala = 0;
 #endif
   wl_surface *cursorSurf = nullptr;
+  /* (v1.58) the hub's cursor (cursor3d.h) */
+#ifdef HAVE_FRACTIONAL_SCALE
+  wp_viewport *cursorViewport = nullptr;
+#endif
+  bool cursorOculto = false, pointerIn = false, colourSet = false, pulsePending = false;
+  float colour[3] = {0.40f, 0.72f, 1.0f}, colourShown[3] = {-1.0f, -1.0f, -1.0f};
+  double pulseFrom = -1.0, cursorAt = -1.0;
   bool conexionCaida = false;     /* the compositor closed the layer's connection */
 
   /* memory maps for the frames (double buffer: one on screen, another drawing) */
@@ -386,6 +395,11 @@ struct Overlay::Impl {
 #ifdef HAVE_WAYLAND_CURSOR
     if (temaCursor) wl_cursor_theme_destroy(temaCursor);
 #endif
+#ifdef HAVE_FRACTIONAL_SCALE
+    if (cursorViewport) wp_viewport_destroy(cursorViewport);
+#endif
+    for (Bloque *k : cursorBlocks) freeBlock(k);
+    cursorBlocks.clear();
     if (cursorSurf) wl_surface_destroy(cursorSurf);
     quitaBarra();
     if (wmBase) xdg_wm_base_destroy(wmBase);
@@ -525,6 +539,7 @@ struct Overlay::Impl {
   static const struct zwlr_layer_surface_v1_listener veloListener;
   void ponVelo() {
     if (veloSurf || !comp || !shell || !shm) return;
+    pulsePending = true;
     veloSurf = wl_compositor_create_surface(comp);
     veloLayer = zwlr_layer_shell_v1_get_layer_surface(shell, veloSurf, elegido ? elegido->obj : nullptr,
                                                       ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "odysseyvk-velo");
@@ -568,8 +583,87 @@ struct Overlay::Impl {
     }
     if (dpy) wl_display_flush(dpy);
   }
+  std::vector<Bloque *> cursorBlocks;
+  static double clockNow() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+  }
+  /* (v1.58) the hub's own cursor, at the screen's pixels. False if it cannot be (then, the theme's) */
+  bool putJewel(uint32_t serial) {
+    if (!pointer || !shm || !comp) return false;
+    float rgb[3] = {colour[0], colour[1], colour[2]};
+    if (!colourSet) hud.cursorAccent(rgb);
+    const double now = clockNow();
+    double pulse = pulseFrom >= 0.0 ? (now - pulseFrom) / cursor3d::kPulse : -1.0;
+    if (pulse >= 1.0) pulse = pulseFrom = -1.0;
+    const int tall = elegido && elegido->altoFis > 0 ? elegido->altoFis : altoE > 0 ? altoE : 1080;
+    double sc = elegido && elegido->anchoLog > 0 && elegido->anchoFis > 0 ? (double)elegido->anchoFis / elegido->anchoLog : escala;
+    if (elegido && (elegido->transformacion & 1u) && elegido->altoLog > 0) sc = (double)elegido->anchoFis / elegido->altoLog;
+    sc = std::max(1.0, std::min(4.0, sc));
+    const cursor3d::Image im = cursor3d::draw(cursor3d::sizeFor(tall), rgb, (float)pulse);
+    Bloque *b = nullptr;
+    for (Bloque *k : cursorBlocks)
+      if (k->libre && k->ancho == im.w && k->alto == im.h) b = k;
+    if (!b) {
+      for (size_t i = 0; i < cursorBlocks.size();) {   /* those of another size that are no longer on the screen */
+        Bloque *k = cursorBlocks[i];
+        if (k->libre && cursorBlocks.size() > 3) freeBlock(k), cursorBlocks.erase(cursorBlocks.begin() + (long)i);
+        else i++;
+      }
+      std::string e;
+      b = nuevoBloque(shm, im.w, im.h, &e);
+      if (!b) return false;
+      cursorBlocks.push_back(b);
+    }
+    std::memcpy(b->mapa, im.bgra.data(), im.bgra.size());
+    b->libre = false;
+    if (!cursorSurf) cursorSurf = wl_compositor_create_surface(comp);
+    int whole = 1;
+#ifdef HAVE_FRACTIONAL_SCALE
+    if (viewporter) {
+      if (!cursorViewport) cursorViewport = wp_viewporter_get_viewport(viewporter, cursorSurf);
+      wp_viewport_set_destination(cursorViewport, std::max(1, (int)std::lround(im.w / sc)), std::max(1, (int)std::lround(im.h / sc)));
+    } else
+#endif
+      whole = (int)std::lround(sc) == 2 ? 2 : (int)std::lround(sc) == 4 ? 4 : 1, sc = whole;
+    wl_surface_set_buffer_scale(cursorSurf, whole);
+    wl_surface_attach(cursorSurf, b->buf, 0, 0);
+    wl_surface_damage(cursorSurf, 0, 0, im.w, im.h);
+    wl_surface_commit(cursorSurf);
+    wl_pointer_set_cursor(pointer, serial, cursorSurf, (int)std::lround(im.hotX / sc), (int)std::lround(im.hotY / sc));
+    for (int k = 0; k < 3; k++) colourShown[k] = rgb[k];
+    cursorAt = now;
+    return true;
+  }
+  static void freeBlock(Bloque *k) {
+    wl_buffer_destroy(k->buf);
+    wl_shm_pool_destroy(k->pozo);
+    ::munmap(k->mapa, k->tam);
+    ::close(k->fd);
+    delete k;
+  }
+  /* the ring, while it opens, and the colour if the mode changed */
+  void cursorTick() {
+    if (!pointerIn || cursorOculto || cursorEsquina || !Overlay::bigCursor()) return;
+    const double now = clockNow();
+    if (now - cursorAt < 0.015) return;
+    float rgb[3] = {colour[0], colour[1], colour[2]};
+    if (!colourSet) hud.cursorAccent(rgb);
+    if (pulseFrom < 0.0 && rgb[0] == colourShown[0] && rgb[1] == colourShown[1] && rgb[2] == colourShown[2]) return;
+    putJewel(serialPuntero);
+    wl_display_flush(dpy);
+  }
   /* the theme's arrow (XCURSOR_THEME / XCURSOR_SIZE), at double or triple if the screen is scaled */
   void ponCursor(uint32_t serial, const char *forma = nullptr) {
+    if (cursorOculto && pointer) {   /* (v1.58) the viewer draws its own */
+      wl_pointer_set_cursor(pointer, serial, nullptr, 0, 0);
+      return;
+    }
+    if (!forma && Overlay::bigCursor() && putJewel(serial)) return;
+#ifdef HAVE_FRACTIONAL_SCALE
+    if (cursorViewport) wp_viewport_set_destination(cursorViewport, -1, -1);
+#endif
 #ifdef HAVE_WAYLAND_CURSOR
     if (!pointer || !shm || !comp) return;
     const char *tam = std::getenv("XCURSOR_SIZE");
@@ -1381,6 +1475,8 @@ struct Overlay::Impl {
     Impl *s = static_cast<Impl *>(data);
     s->serialPuntero = serial;
     s->cursorEsquina = false;
+    s->pointerIn = true;
+    if (s->pulsePending) s->pulsePending = false, s->pulseFrom = clockNow();   /* (v1.58) the mouse has just been taken */
     s->ponCursor(serial);
     if (sobre && sobre == s->veloSurf) {   /* the veil: outside the panel, nothing is highlighted */
       s->ratonEnVelo = true;
@@ -1398,6 +1494,7 @@ struct Overlay::Impl {
   }
   static void ptrLeave(void *data, wl_pointer *, uint32_t, wl_surface *sobre) {
     Impl *s = static_cast<Impl *>(data);
+    s->pointerIn = false;
     if (sobre && sobre == s->veloSurf) {
       s->ratonEnVelo = false;
       if (s->veloCrudo) s->ratones.push_back({-2, 0, s->veloX, s->veloY});
@@ -1848,6 +1945,7 @@ int Overlay::dispatchPending() {
 
 int Overlay::waitAndDispatch(int ms) {
   if (!d->dpy) return -1;
+  d->cursorTick();   /* (v1.58) */
   /* with the connection broken, `prepare_read` does not stop failing and neither does `dispatch_pending`: the earlier loop
      kept turning for ever (the panel did not close even with SIGTERM; seen in a separate KWin on remaking the layer with
      the canvas still attached) */
@@ -2208,6 +2306,25 @@ void Overlay::quitarVelo() {
 }
 
 /* (v1.18) see overlay.h */
+bool Overlay::bigCursor() {
+  static const bool on = [] {
+    const auto conf = ajuste::leerServeConf();
+    const auto it = conf.find("cursor_3d");
+    const std::string v = it == conf.end() ? std::string() : strLower(it->second);
+    return !(v == "no" || v == "0");
+  }();
+  return on;
+}
+void Overlay::cursorColour(const float rgb[3]) {
+  if (!d) return;
+  d->colourSet = true;
+  for (int k = 0; k < 3; k++) d->colour[k] = rgb[k];
+}
+void Overlay::cursorHidden(bool hidden) {
+  if (!d || d->cursorOculto == hidden) return;
+  d->cursorOculto = hidden;
+  if (d->pointerIn) d->ponCursor(d->serialPuntero);
+}
 bool Overlay::ponSoloVelo() {
   if (!available()) return false;
   if (d->veloSurf) return d->veloConfigurado;

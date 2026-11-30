@@ -89,6 +89,13 @@ public:
   void setAtlas(const std::vector<uint8_t> &px, int w, int h);
   void setHud(const std::vector<HudVertex> &v) { hud_ = v; }
   void setHudState(int st) { hudState_ = st; }
+  /* (v1.58) the hub's cursor, on top of everything and woven: its tip and its length in pixels (0 = none), its colour, how much each
+     eye shifts at its end and 0..1 of its ring (< 0 without it) */
+  void setCursor(float x, float y, float size, const float rgb[3], float depthPx, float pulse) {
+    cursor_.at[0] = x, cursor_.at[1] = y, cursor_.at[2] = size, cursor_.at[3] = pulse;
+    cursor_.colour[0] = rgb[0], cursor_.colour[1] = rgb[1], cursor_.colour[2] = rgb[2], cursor_.colour[3] = depthPx;
+  }
+  void noCursor() { cursor_.at[2] = 0.0f; }
   void setDepthShift(float d) { depthShift_ = d; }
   /* how much the head has moved, in half eye distances and already with gain and limit (v0.67): one view, up to one and a half in
      the OEM mode (v1.56, oem::headLimit) */
@@ -294,6 +301,15 @@ private:
   VkDescriptorSetLayout srcSetLay_ = VK_NULL_HANDLE, hudSetLay_ = VK_NULL_HANDLE;
   VkPipelineLayout weaveLay_ = VK_NULL_HANDLE, hudLay_ = VK_NULL_HANDLE;
   VkPipeline weavePipe_ = VK_NULL_HANDLE, hudPipe_ = VK_NULL_HANDLE;
+  /* (v1.58) the woven cursor: one pipeline per channel (see cursor.frag) */
+  VkPipelineLayout cursorLay_ = VK_NULL_HANDLE;
+  VkPipeline cursorPipe_[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
+  struct CursorPush {
+    float at[4] = {0, 0, 0, -1};
+    float colour[4] = {0, 0, 0, 0};
+    int channel = 0;
+  } cursor_;
+  void drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAttachmentInfo &att, VkDescriptorSet set, VkExtent2D ext);
   VkDescriptorPool pool_ = VK_NULL_HANDLE;
 
   std::vector<FrameSlot> slots_;

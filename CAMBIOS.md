@@ -29,6 +29,23 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.58: el cursor del hub en 3D, y el paralaje en todos los modos de juego (v1.58)
+
+- **El cursor del hub: grande, del color del hub y en 3D** (Rodolfo: «can a bigger cursor be drawn with its color depending on the
+  accent color of the hub?, as I cant see when we take the mouse that well», «3d and elegant»). Azul con la red, ámbar en Rendimiento,
+  verde con DLSS, el morado del OEM y el rojo de ShaderHub; tallado en dos facetas, con su filo, su brillo y su sombra, y un anillo que
+  se abre desde la punta al tomar el ratón. Mide 72 px a 4K (la flecha del tema, 36).
+  - **Sobre el 3D se teje**: cada ojo ve el suyo entero. La punta queda en el plano de la pantalla, donde están los botones, y el cuerpo
+    sale hacia el que mira (hasta 9,4 px por ojo, dentro de los topes de Samsung). Lo dibuja el visor encima de la pastilla
+    (`shaders/cursor.frag`): tres pasadas de un cuadrito, una por canal, porque cada canal de un punto puede ser de un ojo distinto.
+  - En el escritorio, en el panel y en ShaderHub, el mismo, plano (`src/cursor3d.h`). Solo sobre lo nuestro: al cerrar vuelve el de
+    siempre. `cursor_3d = no` en serve.conf lo quita.
+  - MEDIDO fuera de la pantalla: la punta cae en el mismo punto en los dos ojos y la cola queda 17 px cruzada. Falta verlo en el panel.
+- **El paralaje del OEM, también en Nativa, DLSS y Neural** (Rodolfo: «que nativa y los otros modos tambien tengan su paralaje como el
+  de samsung»): los mismos dos deslizadores al pie de «Relieve», con lo suyo (`alcance_margen_juego`, 15 %, y `paralaje_juego`, 150 %).
+  Antes, en los juegos, `paralaje` de serve.conf (50 % en el suyo) y sin margen. En Rendimiento manda el de su menú, con la zona muerta
+  y el tope del OEM. Los vídeos no cambian.
+
 ## Versión 1.57: 4:3 o 16:10 en el CRT, y los efectos de un juego con gamescope (v1.57)
 
 - **En un monitor 4:3, el juego va en 4:3 y, si no lo llena, en 16:10** (Rodolfo, con Raji pasado al CRT desde los ajustes: «al crt me
@@ -41,6 +58,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - **De vuelta en uno de 16:9, la proporción de siempre** (Rodolfo: «remember to return to the correct proportion if you return to a
     16:9 monitor»): lo que tenía antes de cambiarlo, y su escalado. Una línea de Steam que quedó en 16:10 por el botón de antes va en
     16:9 ahí.
+  - gamescope no encaja la imagen en el monitor sino en la forma de su línea (-w -h) y luego eso en el monitor: con «fit», 1920x1440 y
+    una línea de 1920x1080 salía a 1536x1152 en un monitor de 2048x1536. Ahí se le pone «fill», que la deja entera.
+  - MEDIDO con gamescope en un KWin aparte de 2048x1536 y un juego fingido: 1920x1080 → 1920x1440 → 1920x1200 → 1920x1080 y de vuelta, y
+    la ventana del juego sigue cada cambio; uno que pinta barras de 16:9 se reconoce a los 12 s y pasa a 16:10, uno que llena el 4:3 se
+    queda en 4:3. Falta un juego de verdad.
   - Al lanzarlo hacia el CRT, el lanzador lo pone antes de que el juego arranque.
   - En Integraciones, con el panel en el monitor 4:3: **«Proporción en este monitor»: Auto, 4:3, 16:10 o 16:9**, por juego o para todos.
     Ya no se escribe en la línea de Steam (iba con ella al otro monitor). Picar Auto dos veces lo vuelve a mirar.

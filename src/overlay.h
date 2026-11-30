@@ -97,6 +97,11 @@ public:
     int boton = 0;    /* 0 = left · 1 = right · 2 = other */
     double x = 0.0, y = 0.0;
   };
+  /* (v1.58) the hub's cursor (cursor3d.h): its colour (without it, the hud's), hiding it (the viewer draws its own, woven) and its
+     ring, the next time the mouse comes in */
+  void cursorColour(const float rgb[3]);
+  void cursorHidden(bool hidden);
+  static bool bigCursor();   /* `cursor_3d` in serve.conf; on from the factory */
   bool ponSoloVelo();
   bool veloPuesto() const;
   bool ratonEnVelo() const;

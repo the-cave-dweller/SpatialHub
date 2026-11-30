@@ -72,6 +72,7 @@ set(SP_FILES
   "weave.frag|weaveFragSpv"
   "hud.vert|hudVertSpv"
   "hud.frag|hudFragSpv"
+  "cursor.frag|cursorFragSpv"
   "efx_prof.frag|efxProfFragSpv"
 )
 set(SP_GEN "")

@@ -2,6 +2,7 @@
    It rests on VkDev (instance, queue, DMA-BUF import) and Hud (geometry on the CPU). */
 #include "vkweave.h"
 
+#include "cursor_frag_sp.h"
 #include "hud_frag_sp.h"
 #include "hud_vert_sp.h"
 #include "weave_frag_sp.h"
@@ -253,16 +254,30 @@ bool VkWeave::createPipelines(std::string *err) {
   ri.colorAttachmentCount = 1;
   ri.pColorAttachmentFormats = &fmt_;
 
+  if (!cursorLay_) {
+    VkPushConstantRange pcc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, (uint32_t)sizeof(CursorPush)};
+    pli.pPushConstantRanges = &pcc;
+    pli.pSetLayouts = &srcSetLay_;
+    if (vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &cursorLay_) != VK_SUCCESS) {
+      if (err) *err = "vkCreatePipelineLayout of the cursor failed";
+      return false;
+    }
+  }
+
   struct Spec {
     const unsigned char *vert, *frag;
     size_t vlen, flen;
     VkPipelineLayout lay;
     VkPipeline *out;
     bool attribs, blend;
+    VkColorComponentFlags mask = 0xF;   /* (v1.58) the cursor: a channel each, premultiplied */
   };
-  const Spec specs[2] = {{weaveVertSpv, weaveFragSpv, weaveVertSpv_len, weaveFragSpv_len, weaveLay_, &weavePipe_, false,
+  const Spec specs[5] = {{weaveVertSpv, weaveFragSpv, weaveVertSpv_len, weaveFragSpv_len, weaveLay_, &weavePipe_, false,
                           false},
-                         {hudVertSpv, hudFragSpv, hudVertSpv_len, hudFragSpv_len, hudLay_, &hudPipe_, true, true}};
+                         {hudVertSpv, hudFragSpv, hudVertSpv_len, hudFragSpv_len, hudLay_, &hudPipe_, true, true},
+                         {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[0], false, true, VK_COLOR_COMPONENT_R_BIT},
+                         {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[1], false, true, VK_COLOR_COMPONENT_G_BIT},
+                         {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[2], false, true, VK_COLOR_COMPONENT_B_BIT}};
   for (const Spec &sp : specs) {
     VkShaderModule vs = makeModule(dev_->device(), sp.vert, sp.vlen, err);
     VkShaderModule fs = makeModule(dev_->device(), sp.frag, sp.flen, err);
@@ -315,12 +330,12 @@ bool VkWeave::createPipelines(std::string *err) {
     gpi.pDepthStencilState = &ds;
     VkPipelineColorBlendAttachmentState cba{};
     cba.blendEnable = sp.blend ? VK_TRUE : VK_FALSE;
-    cba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    cba.srcColorBlendFactor = sp.mask == 0xF ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
     cba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     cba.colorBlendOp = VK_BLEND_OP_ADD;
     cba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-    cba.colorWriteMask = 0xF;
+    cba.colorWriteMask = sp.mask;
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = 1;
     cb.pAttachments = &cba;
@@ -340,6 +355,35 @@ bool VkWeave::createPipelines(std::string *err) {
     }
   }
   return true;
+}
+
+/* (v1.58) the woven cursor, on top of what is painted: a small box, once per channel */
+void VkWeave::drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAttachmentInfo &att, VkDescriptorSet set, VkExtent2D ext) {
+  const float s = cursor_.at[2];
+  if (!(s > 0.0f) || !cursorPipe_[0]) return;
+  const float before = s * (cursor_.at[3] >= 0.0f ? 1.25f : 0.30f) + cursor_.colour[3] * 1.3f, after = s * 1.35f + cursor_.colour[3] * 1.3f;
+  const int x0 = std::max(0, (int)(cursor_.at[0] - before)), y0 = std::max(0, (int)(cursor_.at[1] - before));
+  const int x1 = std::min((int)ext.width, (int)(cursor_.at[0] + after) + 1), y1 = std::min((int)ext.height, (int)(cursor_.at[1] + after) + 1);
+  if (x1 <= x0 || y1 <= y0) return;
+  VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
+  att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+  vkCmdBeginRendering(cb, &ri);
+  const VkRect2D box{{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}}, whole{{0, 0}, ext};
+  vkCmdSetScissor(cb, 0, 1, &box);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cursorLay_, 0, 1, &set, 0, nullptr);
+  for (int c = 0; c < 3; c++) {
+    CursorPush p = cursor_;
+    p.channel = c;
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cursorPipe_[c]);
+    vkCmdPushConstants(cb, cursorLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+  }
+  vkCmdSetScissor(cb, 0, 1, &whole);
+  vkCmdEndRendering(cb);
 }
 
 void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView) {
@@ -598,6 +642,9 @@ void VkWeave::destroy() {
   depthUsable_ = false;
   if (weavePipe_) vkDestroyPipeline(dev_->device(), weavePipe_, nullptr);
   if (hudPipe_) vkDestroyPipeline(dev_->device(), hudPipe_, nullptr);
+  for (VkPipeline &p : cursorPipe_)
+    if (p) vkDestroyPipeline(dev_->device(), p, nullptr), p = VK_NULL_HANDLE;
+  if (cursorLay_) vkDestroyPipelineLayout(dev_->device(), cursorLay_, nullptr), cursorLay_ = VK_NULL_HANDLE;
   if (weaveLay_) vkDestroyPipelineLayout(dev_->device(), weaveLay_, nullptr);
   if (hudLay_) vkDestroyPipelineLayout(dev_->device(), hudLay_, nullptr);
   if (srcSetLay_) vkDestroyDescriptorSetLayout(dev_->device(), srcSetLay_, nullptr);
@@ -625,6 +672,8 @@ bool VkWeave::resize(int w, int h) {
   destroySwapchain();
   if (weavePipe_) vkDestroyPipeline(dev_->device(), weavePipe_, nullptr), weavePipe_ = VK_NULL_HANDLE;
   if (hudPipe_) vkDestroyPipeline(dev_->device(), hudPipe_, nullptr), hudPipe_ = VK_NULL_HANDLE;
+  for (VkPipeline &p : cursorPipe_)
+    if (p) vkDestroyPipeline(dev_->device(), p, nullptr), p = VK_NULL_HANDLE;
   std::string err;
   if (!createSwapchain(w, h, &err) || !createPipelines(&err) || !createFrames(&err)) {
     std::fprintf(stderr, "[vulkan] no se pudo rehacer el dibujado: %s\n", err.c_str());
@@ -1404,6 +1453,7 @@ bool VkWeave::frame(std::string *err) {
     vkCmdDraw(cb, (uint32_t)hud_.size(), 1, 0, 0);
     vkCmdEndRendering(cb);
   }
+  drawCursor(cb, ri, att, s.weave, ext_);   /* (v1.58) */
 
   barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0);
@@ -1708,6 +1758,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
       vkCmdDraw(cb, (uint32_t)hud_.size(), 1, 0, 0);
       vkCmdEndRendering(cb);
     }
+    drawCursor(cb, ri, att, wset, ext);   /* (v1.58) */
 
     barrier(cb, tgt.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);

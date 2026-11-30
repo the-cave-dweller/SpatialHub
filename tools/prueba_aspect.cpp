@@ -30,6 +30,11 @@ int main() {
   check(str(inner({2560, 1600}, 2560, 1440, yes)) == "2560x1440", "de vuelta en 16:9 con una linea de 16:10: 16:9");
   check(str(inner({2560, 1600}, 1920, 1200, yes)) == "2560x1600", "en un monitor 16:10, lo de su linea");
   check(str(inner({3840, 2160}, 1440, 2560, no)) == "3840x2160", "en un monitor girado no se toca");
+  /* how it is fitted */
+  check(scalerFor({3840, 2160}, 2048, 1536, {2048, 1536}) == 3 && scalerFor({3840, 2160}, 2048, 1536, {2560, 1600}) == 3, "4:3 y 16:10 con una linea de 16:9 en el CRT: fill");
+  check(scalerFor({3840, 2160}, 2048, 1536, {2560, 1440}) == 2 && scalerFor({2560, 1600}, 2048, 1536, {2560, 1600}) == 2, "en la forma de su linea: fit");
+  check(scalerFor({2560, 1600}, 2560, 1440, {2560, 1440}) == 3 && scalerFor({3840, 2160}, 2560, 1440, {3840, 2160}) == 2, "16:9 con una linea de 16:10 en el Odyssey: fill; lo suyo: fit");
+  check(scalerOf("stretch") == 4 && scalerOf("") == 0, "el de su linea, de vuelta");
   /* gamescope's line */
   auto line = [](std::vector<std::string> a) { return gsmode::lineOf(a); };
   check(str(line({"gamescope", "-w", "3840", "-h", "2160", "-W", "3840", "-H", "2160", "-S", "fit", "-f", "--", "x", "-w", "1"}).own) == "3840x2160", "la linea de Raji");

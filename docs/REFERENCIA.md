@@ -26,7 +26,13 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.57
+## Lo nuevo de la 1.58
+
+- **El cursor del hub: grande, del color del hub y en 3D**, tejido sobre el juego, con la punta en la pantalla y el cuerpo hacia fuera;
+  plano en el escritorio y en ShaderHub. Un anillo se abre desde la punta al tomar el ratón. `cursor_3d = no` lo quita.
+- **El paralaje del OEM también en Nativa, DLSS y Neural**: su margen de alcance y su paralaje de la cabeza, con valores propios para juegos.
+
+### Lo nuevo de la 1.57
 
 - **En un monitor 4:3, un juego con gamescope va en 4:3 y, si no lo llena, en 16:10**, también con el juego abierto; de vuelta en uno de
   16:9, el suyo. Se aprende por juego; «Proporción en este monitor» (Auto, 4:3, 16:10, 16:9) en Integraciones lo fija a mano.

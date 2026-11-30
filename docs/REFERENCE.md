@@ -25,7 +25,13 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.57
+## New in 1.58
+
+- **The hub's cursor: big, of the hub's colour and in 3D**, woven over the game with its tip on the screen and its body coming out; flat
+  on the desktop and in ShaderHub. A ring opens from its tip when the mouse is taken. `cursor_3d = no` takes it away.
+- **The OEM mode's parallax in Native, DLSS and Neural too**: its margin of reach and head parallax, with their own values for games.
+
+### New in 1.57
 
 - **On a 4:3 monitor, a game inside gamescope goes in 4:3 and, if it does not fill it, in 16:10**, also with the game open; back on a
   16:9 one, its own again. It is learned per game; *Aspect ratio on this monitor* (Auto, 4:3, 16:10, 16:9) in Integrations sets it by hand.

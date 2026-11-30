@@ -330,7 +330,7 @@ public:
        that menu. -1 = there is none (a game, no network) */
     int reachMargin = -1;
     /* (v1.50) and the head's parallax over a video, in percent of the real geometry (0 to 100): the slider below it; -1 = none.
-       (v1.56) both in the OEM mode too, with its own values and up to 200 % */
+       (v1.56) both in the OEM mode too, with its own values and up to 200 %; (v1.58) and over a game in the other modes */
     int headParallax = -1, headParallaxMost = 100;
     int focoRelieve = 0;   /* the relief between the eyes Auto gives, in px (quantiles 2..98 %, with the limits) */
     float rendValor[4] = {0.35f, 1.0f, 2.75f, 2.0f};
@@ -850,6 +850,10 @@ private:
       oemNo_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */
   void drawFpsPreview(const Rect &menu);   /* (v1.38) */
   void pillAccent(float out[3]) const;     /* (v1.40) */
+public:
+  /* (v1.58) the colour of the hub's cursor: that of what is on the screen, the pill, the panel or a card */
+  void cursorAccent(float out[3]) const;
+private:
   std::vector<Rect> panelIdiomaOpc_;   /* the language list's rows, if it is open */
   std::vector<Rect> panelDespOpc_;   /* (v1.16) the open drop-down's options */
   std::vector<Rect> panelTeselaFlecha_, panelMenuOpc_;   /* (v1.17) the tiles' arrows and their open menu */

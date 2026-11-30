@@ -139,12 +139,24 @@ inline Size inner(Size own, int outW, int outH, const Kept &k) {
   Choice c = k.choice;
   if (c == kAuto) c = k.fills < 0 ? k1610 : k43;
   if (c == k43) {
-    const int w = std::min(own.w, outW);
-    return {w, w == outW ? outH : even(w * 3.0 / 4.0)};
+    const int w = even(std::min(own.w, outW));
+    return {w, even((double)w * outH / outW)};
   }
   const int w = std::min(own.w, std::max(2560, outW));
   return {w, even(c == k1610 ? w * 10.0 / 16.0 : w * 9.0 / 16.0)};
 }
+
+/* gamescope's scaler (2 = fit, 3 = fill) that shows an image of that size whole and as big as it can be. gamescope does not fit it in
+   the monitor but in the shape of its line (-w -h) and then that in the monitor, so in another shape «fit» leaves it small: MEASURED,
+   1920x1440 with a line of 1920x1080 came out at 1536x1152 on a 2048x1536 one; with «fill», whole */
+inline int scalerFor(Size line, int outW, int outH, Size image) {
+  if (!line.valid() || !image.valid() || outW <= 0 || outH <= 0) return 2;
+  const double out = std::min((double)outW / line.w, (double)outH / line.h);
+  const double x = (double)line.w / image.w, y = (double)line.h / image.h;
+  const double fit = std::min(x, y) * out, fill = std::max(x, y) * out, best = std::min((double)outW / image.w, (double)outH / image.h);
+  return fill <= best * 1.002 && fill > fit * 1.002 ? 3 : 2;
+}
+inline int scalerOf(const std::string &name) { return name == "integer" ? 1 : name == "fit" ? 2 : name == "fill" ? 3 : name == "stretch" ? 4 : 0; }
 
 /* a gamescope on an output of that size, given the size it should have. 1 = changed, 0 = there was nothing to do, -1 = it could not
    be (its Xwayland did not answer). `now`: the size it is left with */
@@ -158,10 +170,8 @@ inline int fit(long gamescope, const std::string &display, int outW, int outH, c
   const Size own = before.valid() ? before : cur, want = inner(own, outW, outH, k);
   if (cur == want) return 0;
   if (!before.valid()) noteOriginal(gamescope, cur);
-  /* with «stretch» or «fill» in its line the 16:10 image would be deformed on the 4:3 monitor */
-  const std::string sc = gsmode::lineOfPid(gamescope).scaler;
-  const int usual = sc == "stretch" ? 4 : sc == "fill" ? 3 : -1;
-  if (!gsmode::set(display, want, usual < 0 ? -1 : squarer(outW, outH) ? 2 : usual)) return -1;
+  const gsmode::Line l = gsmode::lineOfPid(gamescope);
+  if (!gsmode::set(display, want, want == l.own && !squarer(outW, outH) ? scalerOf(l.scaler) : scalerFor(l.own, outW, outH, want))) return -1;
   if (now) *now = want;
   return 1;
 }

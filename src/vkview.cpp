@@ -33,6 +33,7 @@
 #include "depth_memory.h"
 #include "fg_memory.h"
 #include "oem.h"
+#include "cursor3d.h"
 #include "reach.h"
 #ifdef HAVE_ORT
 #include "depth.h"
@@ -220,9 +221,12 @@ struct VkUi {
   int videoParallax = -1;
   /* (v1.56) the same two in the OEM mode: `alcance_margen_oem` and `paralaje_oem` */
   int oemMargin = oem::kMarginDefault, oemParallax = oem::kHeadDefault;
+  /* (v1.58) and over a game in the other modes: `alcance_margen_juego` and `paralaje_juego` */
+  int gameMargin = oem::kMarginDefault, gameParallax = oem::kHeadDefault;
   /* (v1.48) the OEM mode (oem.h): on; what it goes back to (the source and whether the game's depth was wanted); what its
      notice was answered (1 yes, 2 no); what is asked of it (1 = turn it on, with its notice first; 2 = off); and whether the
      notice came from the game's memory */
+  double mouseTaken = -1.0;   /* (v1.58) when the mouse was last taken: the cursor's ring */
   bool oemOn = false, oemBaseWanted = true, oemFromMemory = false;
   int oemBaseSource = 2, oemAnswer = 0, oemAsked = 0;
   oem::SceneState oemScene;
@@ -1023,6 +1027,7 @@ static void marcaCursor(bool puesta) {
 static void robarCursor(VkUi &ui, const char *fuente) {
   if (ui.robando || !sobreJuego(ui)) return;
   ui.robando = true;
+  ui.mouseTaken = glfwGetTime();   /* (v1.58) */
   marcaCursor(true);
   ui.inputChanged = true;   /* the input region becomes the whole window */
   ui.conVelo = false;
@@ -4134,6 +4139,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                 }
               }
               const int top = aspect::barOf(row[0][0], row[0][1], row[0][2]), bottom = aspect::barOf(row[1][0], row[1][1], row[1][2]);
+              static const bool tell = entornoOdyssey("ODYSSEYVK_ASPECT_DEBUG") != nullptr;
+              if (tell) std::printf("[proporcion] %dx%d: bars %d and %d · %s\n", fw, fh, top, bottom, giving ? "looking" : "not now"), std::fflush(stdout);
               if (const int v = giving ? watch.look(top, bottom, fh) : 0) {
                 const bool kept = aspect::learn(key, v > 0);
                 std::printf("[proporcion] %s %s%s\n", key.c_str(), v > 0 ? "fills 4:3" : "does not fill 4:3: it goes in 16:10", kept ? "" : " (not stored)");
@@ -6788,7 +6795,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           tAlcance = exTopesRed;
         } else {
           /* (v1.50) over a video, a margin on top of the rule (reach.h); the slider moved, it is followed at once */
-          const int margin = ui.oemOn ? ui.oemMargin : seguroNoJuego(ui) ? ui.reachMargin : 0;
+          const int margin = ui.oemOn ? ui.oemMargin : seguroNoJuego(ui) ? ui.reachMargin : ui.esJuego == 1 ? ui.gameMargin : 0;
           static int marginSeen = -1;
           const float tComodo = reach::reachAt(wv.eye().z, margin);
           if (tAlcance < 0.0f || (marginSeen >= 0 && margin != marginSeen)) tAlcance = tComodo;
@@ -7656,26 +7663,32 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           const auto om = conf.find("alcance_margen_oem"), op = conf.find("paralaje_oem");   /* (v1.56) */
           if (om != conf.end()) ui.oemMargin = std::max(0, std::min(reach::kMost, std::atoi(om->second.c_str())));
           if (op != conf.end()) ui.oemParallax = std::max(0, std::min(oem::kHeadMost, std::atoi(op->second.c_str())));
+          const auto gm = conf.find("alcance_margen_juego"), gp = conf.find("paralaje_juego");   /* (v1.58) */
+          if (gm != conf.end()) ui.gameMargin = std::max(0, std::min(reach::kMost, std::atoi(gm->second.c_str())));
+          if (gp != conf.end()) ui.gameParallax = std::max(0, std::min(oem::kHeadMost, std::atoi(gp->second.c_str())));
         }
-        /* whose sliders they are: 1 = a video's, 2 = the OEM mode's (v1.56), 0 = there are none */
-        const int whose = ui.oemOn && modo == 4 && convActivo ? 2 : hs.focoVisible && !ui.oemOn && seguroNoJuego(ui) ? 1 : 0;
+        /* whose sliders they are: 1 = a video's, 2 = the OEM mode's (v1.56), 3 = a game's in the other modes (v1.58, Rodolfo: «que
+           nativa y los otros modos tambien tengan su paralaje como el de samsung»), 0 = there are none */
+        const int whose = ui.oemOn && modo == 4 && convActivo ? 2 : !hs.focoVisible || ui.oemOn ? 0 : seguroNoJuego(ui) ? 1 : ui.esJuego == 1 ? 3 : 0;
+        static const char *kWhere[] = {"", "over a video", "in the OEM mode", "over a game"};
+        auto marginOf = [&](int of) -> int & { return of == 2 ? ui.oemMargin : of == 3 ? ui.gameMargin : ui.reachMargin; };
+        auto headOf = [&](int of) -> int & { return of == 2 ? ui.oemParallax : of == 3 ? ui.gameParallax : ui.videoParallax; };
         static int whoseBefore = 0;
         static double turned = -1.0;
         auto storeParallax = [&](int of) {
           turned = -1.0;
-          const int v = of == 2 ? ui.oemParallax : ui.videoParallax;
+          const int v = headOf(of);
           std::string e;
-          const bool ok = ajuste::fijarEnServeConf(of == 2 ? "paralaje_oem" : "paralaje_video", std::to_string(v), &e);
-          std::printf("[foco] head parallax %s: %d %% of the real geometry%s\n", of == 2 ? "in the OEM mode" : "over a video", v,
-                      ok ? "" : (" · not stored: " + e).c_str());
+          const bool ok = ajuste::fijarEnServeConf(of == 2 ? "paralaje_oem" : of == 3 ? "paralaje_juego" : "paralaje_video", std::to_string(v), &e);
+          std::printf("[foco] head parallax %s: %d %% of the real geometry%s\n", kWhere[of], v, ok ? "" : (" · not stored: " + e).c_str());
           std::fflush(stdout);
         };
         auto storeMargin = [&](int of) {
           moved = -1.0;
-          const int v = of == 2 ? ui.oemMargin : ui.reachMargin;
+          const int v = marginOf(of);
           std::string e;
-          const bool ok = ajuste::fijarEnServeConf(of == 2 ? "alcance_margen_oem" : "alcance_margen", std::to_string(v), &e);
-          std::printf("[foco] margin of reach %s: %d %% (x%.2f now)%s\n", of == 2 ? "in the OEM mode" : "over a video", v,
+          const bool ok = ajuste::fijarEnServeConf(of == 2 ? "alcance_margen_oem" : of == 3 ? "alcance_margen_juego" : "alcance_margen", std::to_string(v), &e);
+          std::printf("[foco] margin of reach %s: %d %% (x%.2f now)%s\n", kWhere[of], v,
                       of == 2 ? (double)oem::widened(v) : (double)reach::reachAt(wv.eye().z, v), ok ? "" : (" · not stored: " + e).c_str());
           std::fflush(stdout);
         };
@@ -7684,9 +7697,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           if (moved >= 0.0) storeMargin(whoseBefore);
           whoseBefore = whose;
           hs.reachMargin = hs.headParallax = -1;
-          hs.headParallaxMost = whose == 2 ? oem::kHeadMost : 100;
+          hs.headParallaxMost = whose >= 2 ? oem::kHeadMost : 100;
         }
-        int &margin = whose == 2 ? ui.oemMargin : ui.reachMargin, &head = whose == 2 ? ui.oemParallax : ui.videoParallax;
+        int &margin = marginOf(whose), &head = headOf(whose);
         if (!whose || hs.reachMargin < 0) {
           const int shown = whose ? margin : -1;
           if (hs.reachMargin != shown) hs.reachMargin = shown, ui.inputChanged = true;
@@ -7780,6 +7793,57 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     /* (v1.17) with the pill hidden too, if the FPS box is there (it stays in the corner) */
     wv.setHud(ui.hud.overlayVisible() || ui.hud.cuadroFps() ? ui.hud.vertices() : std::vector<HudVertex>{});
     wv.setHudState(rig.hud());
+    /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the
+       same colour (cursor3d.h) */
+    if (Overlay::bigCursor()) {
+      float rgb[3];
+      ui.hud.cursorAccent(rgb);
+      const double since = ui.mouseTaken >= 0.0 ? glfwGetTime() - ui.mouseTaken : 1e9;
+      const bool ring = since < cursor3d::kPulse;
+      const int size = cursor3d::sizeFor(fbH);
+      const bool woven = wv.tuning().weave;
+      bool in = glfwGetWindowAttrib(win, GLFW_HOVERED) != 0;   /* over the pill, or the mouse taken from the game (the veil) */
+#ifdef HAVE_WAYLAND_WM
+      if (ui.robando && ui.conVelo && ui.velo) in = ui.velo->ratonEnVelo();
+#endif
+      double cx = ui.mx, cy = ui.my;
+      /* ODYSSEYVK_CURSOR_PRUEBA=x,y (workshop): drawn there, without a mouse */
+      static const char *probe = entornoOdyssey("ODYSSEYVK_CURSOR_PRUEBA");
+      if (probe && std::sscanf(probe, "%lf,%lf", &cx, &cy) == 2) in = true;
+      const bool over = woven && in && cx >= 0.0 && cy >= 0.0;
+      if (over) wv.setCursor((float)cx, (float)cy, (float)size, rgb, (float)size * 0.13f, ring ? (float)(since / cursor3d::kPulse) : -1.0f);
+      else wv.noCursor();
+      if (ring && over) ui.inputChanged = true;   /* it is painted while it opens */
+      static int wovenSeen = -1;
+      static float shown[3] = {-1.0f, -1.0f, -1.0f};
+      const bool changed = rgb[0] != shown[0] || rgb[1] != shown[1] || rgb[2] != shown[2];
+#ifdef HAVE_WAYLAND_WM
+      if (ui.velo) {
+        ui.velo->cursorColour(rgb);
+        ui.velo->cursorHidden(woven);
+      }
+#endif
+      if ((int)woven != wovenSeen) wovenSeen = woven, glfwSetInputMode(win, GLFW_CURSOR, woven ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
+      if (changed) {
+        static GLFWcursor *jewel = nullptr;
+        float sx = 1.0f, sy = 1.0f;
+        glfwGetWindowContentScale(win, &sx, &sy);
+        cursor3d::Image im = cursor3d::draw((int)std::lround((double)size / std::max(1.0f, sx)), rgb);
+        for (size_t k = 0; k + 3 < im.bgra.size(); k += 4) {   /* GLFW wants RGBA, not premultiplied */
+          const int a = im.bgra[k + 3];
+          std::swap(im.bgra[k], im.bgra[k + 2]);
+          for (int q = 0; q < 3 && a > 0; q++) im.bgra[k + (size_t)q] = (uint8_t)std::min(255, im.bgra[k + (size_t)q] * 255 / a);
+        }
+        GLFWimage gi{im.w, im.h, im.bgra.data()};
+        GLFWcursor *c = glfwCreateCursor(&gi, im.hotX, im.hotY);
+        if (c) {
+          glfwSetCursor(win, c);
+          if (jewel) glfwDestroyCursor(jewel);
+          jewel = c;
+        }
+        for (int k = 0; k < 3; k++) shown[k] = rgb[k];
+      }
+    }
 
     /* ---- the eye's pose the lattice sees -------------------------------------- The base is the start's nominal one; with
        the tracking on (the pill's button or the T key) the camera keeps moving it, and if it steps aside the nominal one
@@ -7905,8 +7969,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         const double gain = headParallaxGain();
         const double ofVideo = ui.videoParallax >= 0 && seguroNoJuego(ui) ? (gain < 0.0 ? -1.0 : 1.0) * ui.videoParallax / 100.0 : gain;
         /* (v1.48) the OEM mode: the real geometry. (v1.56) with its own slider, Rodolfo: «igual ponle algo de parallax al modo oem» */
-        const double paralaje = ui.oemOn ? (gain < 0.0 ? -1.0 : 1.0) * ui.oemParallax / 100.0 : ofVideo, zona = ui.oemOn ? 0.25 : 0.6;
-        const double most = ui.oemOn ? oem::headLimit(paralaje) : 1.0;   /* what the weave is given */
+        /* (v1.58) and over a game in every mode, as in the OEM one: its slider (in the performance mode, the one of its menu), the
+           OEM's dead zone and its limit */
+        const bool sinRed = convActivo && red.sinRed() && !ui.oemOn, overGame = ui.oemOn || ui.esJuego == 1;
+        const double paralaje = ui.oemOn ? (gain < 0.0 ? -1.0 : 1.0) * ui.oemParallax / 100.0
+                                : ui.esJuego == 1 && !sinRed ? (gain < 0.0 ? -1.0 : 1.0) * ui.gameParallax / 100.0 : ofVideo;
+        const double zona = overGame ? 0.25 : 0.6;
+        const double most = overGame ? oem::headLimit(paralaje * (sinRed ? exParalaje : 1.0)) : 1.0;   /* what the weave is given */
         if (paralaje != 0.0 || hSuave != 0.0) {   /* (v1.50) turned off, it goes back to zero instead of staying where it was */
           double dtp = paralajeListo ? now - tParalaje : 0.0;
           dtp = dtp < 0.0 ? 0.0 : (dtp > 0.25 ? 0.25 : dtp);
@@ -7924,7 +7993,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             const double d = x - xReposo;
             /* performance mode without a network (experimental branch): the head's parallax, exaggerated by
                ODYSSEYVK_SIN_RED_PARALAJE (x1..x4); the cap of one view rises with it, up to two */
-            const double ex = (convActivo && red.sinRed() && !ui.oemOn) ? exParalaje : 1.0;
+            const double ex = sinRed ? exParalaje : 1.0;
             const double topeVistas = std::max(most, std::min(2.0, ex));
             objetivo = d * (d * d / (d * d + zona * zona)) / 3.25 * paralaje * ex;
             objetivo = objetivo < -topeVistas ? -topeVistas : (objetivo > topeVistas ? topeVistas : objetivo);
