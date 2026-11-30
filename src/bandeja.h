@@ -1,8 +1,8 @@
-/* bandeja.h — OdysseyVK's icon in the system tray (v1.03).
+/* bandeja.h — el icono de OdysseyVK en la bandeja del sistema (v1.03).
 
-   It is a StatusNotifierItem (the protocol of KDE's trays and almost all desktops') over the session D-Bus: the service
-   puts it while it runs. A click opens the settings panel; a middle click opens the panel on the Juegos tab. Without a menu
-   of its own (the panel already has everything). */
+   Es un StatusNotifierItem (el protocolo de las bandejas de KDE y de casi todos los escritorios) por
+   D-Bus de sesion: lo pone el servicio mientras corre. Un clic abre el panel de ajustes; el clic de
+   en medio abre el panel en la pestana Juegos. Sin menu propio (el panel ya lo tiene todo). */
 #pragma once
 #include <functional>
 #include <string>
@@ -16,13 +16,13 @@ class Bandeja {
   ~Bandeja();
   Bandeja(const Bandeja &) = delete;
   Bandeja &operator=(const Bandeja &) = delete;
-  /* registers the icon; false if there is no bus or no tray to take it in (it can be retried) */
+  /* registra el icono; false si no hay bus o no hay bandeja que lo acoja (se puede reintentar) */
   bool poner(std::string *err = nullptr);
   void quitar();
   bool puesta() const { return bus_ != nullptr; }
-  /* what happens on clicking: `clic` (left) and `medio` */
+  /* lo que pasa al picar: `clic` (izquierdo) y `medio` */
   void alPicar(std::function<void(const std::string &)> fn) { alPicar_ = std::move(fn); }
-  /* for the service's loop: attend to what arrives without blocking */
+  /* para el bucle del servicio: atender lo que llegue sin bloquear */
   void atender();
   void picado(const std::string &como) { if (alPicar_) alPicar_(como); }
 

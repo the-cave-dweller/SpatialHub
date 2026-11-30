@@ -1495,7 +1495,7 @@ struct Overlay::Impl {
         golpes.push_back({(int)Hud::HitPanelRaya, -1, 0, 0.0f, true});
         sucio = true;
       }
-      /* (v1.18) an effect being dragged is released: its row and the place it falls in (sub 200 + the place) */
+      /* (v1.18) se suelta un efecto que se arrastraba: su fila y el puesto donde cae (el sub 200 + el puesto) */
       if (int &mf = hud.state().moviendoFila; mf >= 0) {
         const int k = hud.destinoFila();
         if (k >= 0 && (size_t)mf < hud.state().items.size()) golpes.push_back({(int)Hud::HitPanelItem, mf, 200 + k, 0.0f, true});
