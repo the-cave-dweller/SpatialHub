@@ -25,7 +25,13 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.27
+## New in 1.28
+
+- **Frame generation quality tunes itself in adaptive mode too**: the first time a game generates that way, the viewer
+  tests the flow scale and the performance mode against the game's real frames and keeps the result.
+- **The multiplier-up key no longer rewrites the profile** when it is already at its maximum.
+
+### New in 1.27
 
 - **Frame generation no longer holds the game back.** Inside gamescope, MAKO with a fixed multiplier kept the game at
   refresh ÷ multiplier (41 real frames with x4 at 165 Hz, 19 at 75 Hz), and the camera and the mouse moved at that rate.

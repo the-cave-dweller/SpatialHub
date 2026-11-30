@@ -26,7 +26,13 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.27
+## Lo nuevo de la 1.28
+
+- **La calidad de la generación se ajusta sola también en adaptativo**: la primera vez que un juego genera así, el
+  visor prueba el flujo y el modo rendimiento mirando los cuadros de verdad del juego, y lo deja apuntado.
+- **La tecla de subir el multiplicador ya no reescribe el perfil** cuando está en su tope.
+
+### Lo nuevo de la 1.27
 
 - **La generación de cuadros ya no frena al juego.** Dentro de gamescope, MAKO con el multiplicador fijo dejaba al juego
   en refresco ÷ multiplicador (41 cuadros de verdad con x4 a 165 Hz, 19 a 75 Hz) y a ese ritmo iban la cámara y el

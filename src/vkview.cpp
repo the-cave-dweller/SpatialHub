@@ -1087,10 +1087,16 @@ struct FgAuto {
   fgauto::Prueba prueba;
   std::string exe;
   int mult = 2, modelo = 1;
+  bool adaptativa = false;   /* (v1.27) */
   fgauto::Candidato antes;   /* lo que habia en el perfil, por si se interrumpe */
 };
 static FgAuto g_fgAuto;
 static std::string rutaFgAuto() { return rutaAjusteOdyssey("fg-auto.conf"); }
+/* (v1.27) lo probado en fijo no vale en adaptativo: alli el juego estaba frenado a refresco / multiplicador (41 cuadros de
+   verdad con x4 a 165 Hz) y el flujo al 100 % salia gratis; en adaptativo el juego da 100 o mas y cada uno cuesta lo suyo */
+static std::string claveFgAuto(const std::string &exe, int modelo, int mult, bool adaptativa) {
+  return fgauto::clave(exe, modelo, mult) + (adaptativa ? "|adaptativo" : "");
+}
 static std::string textoFgAuto(const fgauto::Candidato &c) {
   return idioma::trf("Flujo {} % · {}", {std::to_string(c.flujo), idioma::tr(c.rendimiento ? "con modo rendimiento" : "sin modo rendimiento")});
 }
@@ -1171,7 +1177,7 @@ static void leerFg(Hud::State::Fg &g) {
      una, lo va diciendo ella) */
   if (!g_fgAuto.prueba.activa) {
     fgauto::Candidato c;
-    const bool probado = fgauto::leer(rutaFgAuto(), fgauto::clave(g.exe, g.modelo, g.multiplicador), &c) && c.flujo == g.flujo &&
+    const bool probado = fgauto::leer(rutaFgAuto(), claveFgAuto(g.exe, g.modelo, g.multiplicador, g.adaptativa), &c) && c.flujo == g.flujo &&
                          c.rendimiento == g.rendimiento;
     g.automatico = textoFgAuto({g.flujo, g.rendimiento}) + (probado ? std::string(" · ") + idioma::tr("probado solo") : std::string());
   }
@@ -1187,7 +1193,7 @@ static void fgAutoTrasElegir(VkUi &ui, bool otraVez) {
     g_fgAuto.prueba.activa = false;
     if (g_fgAuto.exe == g.exe) ponerFgAuto(g.exe, g_fgAuto.antes, nullptr), leerFg(g);
   }
-  const std::string k = fgauto::clave(g.exe, g.modelo, g.multiplicador);
+  const std::string k = claveFgAuto(g.exe, g.modelo, g.multiplicador, g.adaptativa);
   fgauto::Candidato c;
   if (!otraVez && fgauto::leer(rutaFgAuto(), k, &c)) {
     std::string err;
@@ -1203,7 +1209,7 @@ static void fgAutoTrasElegir(VkUi &ui, bool otraVez) {
     g.automatico = idioma::tr("se probará solo al encender la generación con el juego abierto");
     return;
   }
-  g_fgAuto.exe = g.exe, g_fgAuto.mult = g.multiplicador, g_fgAuto.modelo = g.modelo;
+  g_fgAuto.exe = g.exe, g_fgAuto.mult = g.multiplicador, g_fgAuto.modelo = g.modelo, g_fgAuto.adaptativa = g.adaptativa;
   g_fgAuto.antes = {g.flujo, g.rendimiento};
   const fgauto::Candidato primero = g_fgAuto.prueba.empezar(glfwGetTime());
   std::string err;
@@ -1235,14 +1241,17 @@ static void fgAutoPaso(VkUi &ui, double now, double hz) {
     ui.inputChanged = true;
     return;
   }
-  const double salida = g.reales > 0.5f ? (double)g.reales + (double)g.generados : (double)g.enPantalla;
+  /* (v1.27) en adaptativo lo que sale de MAKO es siempre el refresco: lo que cuesta cada flujo se ve en los cuadros DE
+     VERDAD del juego (los de la capa), y esos son los que se comparan */
+  const bool deVerdad = a.adaptativa && g.reales > 0.5f;
+  const double salida = deVerdad ? (double)g.reales : g.reales > 0.5f ? (double)g.reales + (double)g.generados : (double)g.enPantalla;
   fgauto::Candidato c;
   const size_t antes = a.prueba.hechas.size();
   const fgauto::Prueba::Que q = a.prueba.paso(now, salida, hz, &c);
   if (a.prueba.hechas.size() != antes) {
     const fgauto::Medida &m = a.prueba.hechas.back();
-    std::printf("[fg-auto]   flujo %3d %% %s modo rendimiento: %.1f cuadros por segundo%s\n", m.c.flujo, m.c.rendimiento ? "con" : "sin", m.salida,
-                g.reales > 0.5f ? "" : " (sin el contador de la capa: los que llegan al visor)");
+    std::printf("[fg-auto]   flujo %3d %% %s modo rendimiento: %.1f cuadros %s por segundo%s\n", m.c.flujo, m.c.rendimiento ? "con" : "sin", m.salida,
+                deVerdad ? "de verdad" : "en pantalla", g.reales > 0.5f ? "" : " (sin el contador de la capa: los que llegan al visor)");
     std::fflush(stdout);
   }
   if (q == fgauto::Prueba::Esperar) return;
@@ -1252,7 +1261,7 @@ static void fgAutoPaso(VkUi &ui, double now, double hz) {
     g.automatico = idioma::trf("probando {} ({} de {})…", {textoFgAuto(c), std::to_string(a.prueba.i + 1), std::to_string(a.prueba.cola.size())});
   } else if (q == fgauto::Prueba::Acabada) {
     ponerFgAuto(a.exe, c, &err);
-    fgauto::guardar(rutaFgAuto(), fgauto::clave(a.exe, a.modelo, a.mult), c);
+    fgauto::guardar(rutaFgAuto(), claveFgAuto(a.exe, a.modelo, a.mult, a.adaptativa), c);
     leerFg(g);
     ui.extraInfo = idioma::trf("Generación x{} ajustada sola: {}", {std::to_string(a.mult), textoFgAuto(c)});
     ui.extraHasta = glfwGetTime() + 6.0;
@@ -1713,8 +1722,11 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     }
     const bool quiere = !g.puesta;
     const int k = std::max(0, std::min(2, g.multiplicador - 2 + (accion == "fg+" ? 1 : -1)));
+    /* (v1.27) con el multiplicador ya en su tope (o en su suelo) la tecla no escribe nada. MEDIDO en su registro del 30-nov:
+       con x4 puesto, la tecla de subir repetida reescribio el perfil diez veces en dos segundos; cada una recargaba MAKO
+       («updated configuration in place») y volvia a empezar la prueba del flujo */
     if (accion == "fg") aplicarFg(ui, 0, quiere ? 1 : 0);
-    else aplicarFg(ui, 2, k);
+    else if (k + 2 != g.multiplicador) aplicarFg(ui, 2, k);
     /* lo que quedo en el perfil (aplicarFg lo vuelve a leer); si MAKO no lo acepto, su motivo */
     const bool hecho = accion == "fg" ? g.puesta == quiere : g.multiplicador == k + 2;
     ui.extraInfo = !hecho && !g.aviso.empty() ? g.aviso
@@ -6445,6 +6457,27 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             else if (!fg.exe.empty() && !g_fgAuto.prueba.activa && fg.enJuego && fg.puesta && (fg.multiplicador != multVisto || !puestaVista))
               fgAutoTrasElegir(ui, false), ui.inputChanged = true;
             multVisto = fg.multiplicador, puestaVista = fg.puesta;
+          }
+          /* (v1.27) la primera vez que un juego genera en adaptativo sin nada probado para el, la prueba del flujo arranca
+             sola a los 30 s de estar generando (Rodolfo, con Stray recien pasado a adaptativo y el flujo al 100 % que se
+             probo en fijo: «inicio con stutter, luego apague y prendi el framegen y ya corrio bien»: al encenderlo arranco
+             esta prueba). Una vez por juego y sesion; lo que salga queda apuntado y no se repite */
+          {
+            static double tGenerando = -1.0;
+            static std::set<std::string> intentadas;
+            Hud::State::Fg &fgT = ui.hud.state().fg;
+            if (fgT.puesta && fgT.enJuego && fgT.adaptativa && fgT.reales > 0.5f && fgT.generados > 0.5f && !fgT.exe.empty()) {
+              if (tGenerando < 0.0) tGenerando = ahoraA;
+              const std::string k = claveFgAuto(fgT.exe, fgT.modelo, fgT.multiplicador, true);
+              fgauto::Candidato c;
+              if (ahoraA - tGenerando > 30.0 && !g_fgAuto.prueba.activa && intentadas.insert(k).second && !fgauto::leer(rutaFgAuto(), k, &c)) {
+                std::printf("[fg-auto] %s x%d en adaptativo: no hay nada probado, la prueba arranca sola\n", fgT.exe.c_str(), fgT.multiplicador);
+                std::fflush(stdout);
+                fgAutoTrasElegir(ui, true);
+              }
+            } else if (!(fgT.puesta && fgT.enJuego)) {
+              tGenerando = -1.0;
+            }
           }
           fgAutoPaso(ui, ahoraA, (double)hz);
           /* (v1.18) ShaderBeam y la generacion de cuadros del juego no van a la vez. Rodolfo: «si shaderbeam no sirve con

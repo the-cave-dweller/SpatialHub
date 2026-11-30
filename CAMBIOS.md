@@ -29,6 +29,31 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.28: lo primero que se vio de la 1.27 con Stray (v1.28)
+
+Rodolfo, con la 1.27 recién instalada: «stray inicio con muy poco, pero con stutter, luego apague y prendi el framegen y
+ya corrio bien, tambien note que el mando de xbox ya no sirve».
+
+- **Lo que dice su registro de esa sesión** (00:07 a 00:10 del 30-nov, Stray en 3D, x4): el perfil pasó a adaptativo al
+  verlo el visor y MAKO lo tomó a los 12 s («target-driven frame generation enabled; mode=adaptive, target=165 fps,
+  maximum multiplier=4x»). El juego ya no va frenado: la capa contó de 100 a 165 cuadros de verdad, donde con la 1.26
+  contaba 41. En el primer minuto de juego hubo cuatro parones de 60 a 160 ms en los cuadros que llegan al visor; después
+  de apagar y encender la generación, ninguno de más de 24 ms. Lo que cambió al encenderla es que arrancó la prueba del
+  flujo, que hasta ahí seguía al 100 %: lo que se había probado en fijo, con el juego frenado a 41, donde salía gratis.
+- **La prueba del flujo vale ahora para el adaptativo.** Lo probado en fijo no sirve (va apuntado aparte), compara los
+  cuadros de verdad del juego (en adaptativo lo que sale de MAKO es siempre el refresco), y la primera vez que un juego
+  genera en adaptativo sin nada probado arranca sola a los 30 s. Sin probar con un juego.
+- **La tecla de subir el multiplicador, en su tope, ya no escribe nada.** En esa sesión, con x4 puesto, reescribió el
+  perfil diez veces en dos segundos, y cada una recargaba MAKO y volvía a empezar la prueba.
+- **El mando de Xbox no es de la 1.27.** El núcleo ve el mando (PDP Afterglow, `xpad`) y Steam también; lo que no pasa es
+  que Steam le active la configuración de Stray: su registro (`controller.txt`) la activó por última vez el 27-nov a las
+  15:16 y desde el primer arranque de Stray dentro de gamescope (27-nov, 17:02) no lo ha hecho en ninguno, tampoco con
+  la 1.25 ni la 1.26. Con Raji y con Harold Halibut, también dentro de gamescope, sí la activa a los 5 s. Lo que tienen
+  ellos y no Stray es `odysseyvk juego` en su línea de Steam (pone `DISABLE_GAMESCOPE_WSI=1` a todos los procesos del
+  juego, no solo al juego): la de Stray es la de antes y sigue «por escribir», porque Steam no se ha cerrado. Es una
+  coincidencia en tres juegos, no una causa demostrada: se comprueba cerrando Steam (el servicio escribe las líneas
+  pendientes) y abriendo Stray otra vez.
+
 ## Versión 1.27: la generación de cuadros sin frenar al juego, y el cuadrito de FPS con sus generados en todos los modos (v1.27)
 
 Rodolfo, con la 1.26: «en stray y en raji, al correrlo en modo shaderhub en el segundo monitor estoy teniendo tirones de
