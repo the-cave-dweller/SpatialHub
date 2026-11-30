@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Hace de la capa de OdysseyVK sin juego (v1.13, fases 2 y 3c): escribe una profundidad guardada en la memoria
-compartida con el mismo protocolo que capa/protocolo.h (version 2), unas 60 veces por segundo, para probar el
-visor en el compositor aparte. Con --hud, tambien la mascara del HUD.
+"""Acts as OdysseyVK's layer without a game (v1.13, phases 2 and 3c): it writes a saved depth in the shared
+memory with the same protocol as capa/protocolo.h (version 2), some 60 times per second, to test the viewer in
+the separate compositor. With --hud, the HUD mask too.
 
   ODYSSEYVK_PROFUNDIDAD_SHM=/odysseyvk-profundidad-prueba \\
     python3 tools/simula-capa.py profundidad.r32f 1920 1080 [--segundos 60] [--hud destino.raw]
 
-La profundidad es la del dispositivo en float32 (la que vuelca la capa en la fase 1, o el depth.r32f de un
-volcado de Neural Forge). --hud: la imagen de la capa del HUD como la vuelca la sonda (destino-<pid>-<n>.raw,
-RGBA8 del tamano de --hud-medida, 3840x2160 por defecto); se reduce a 960x540 como en la tarjeta (la media de
-4x4) y se escribe en los huecos del HUD. --otra / --cada turnan dos profundidades. Al terminar borra la memoria
-compartida."""
+The depth is the device's in float32 (the one the layer dumps in phase 1, or the depth.r32f of a Neural Forge
+dump). --hud: the HUD layer's image as the probe dumps it (destino-<pid>-<n>.raw, RGBA8 of the size of
+--hud-medida, 3840x2160 by default); it is reduced to 960x540 as on the card (the average of 4x4) and written
+in the HUD slots. --otra / --cada alternate two depths. On finishing it deletes the shared memory."""
 import argparse
 import mmap
 import os
@@ -24,7 +23,7 @@ D32 = 126   # VK_FORMAT_D32_SFLOAT
 
 
 def reduce_hud(ruta, w, h):
-    """la imagen del HUD a HUD_W x HUD_H, cada punto la media de su bloque (lo que hacen los dos blit)"""
+    """the HUD's image to HUD_W x HUD_H, each point the average of its block (what the two blits do)"""
     import numpy as np
     a = np.fromfile(ruta, dtype=np.uint8)
     if a.size != w * h * 4:
@@ -72,9 +71,9 @@ def main():
     os.ftruncate(fd, total)
     m = mmap.mmap(fd, total)
     m[0:CABECERA] = bytes(CABECERA)
-    # magia, version, pid, ancho, alto, formato, bytes por punto, huecos, tamHueco (la magia al final)
+    # magic, version, pid, width, height, format, bytes per point, slots, slot size (the magic at the end)
     struct.pack_into("<IIiIIIIIQ", m, 0, 0, VERSION, os.getpid(), a.ancho, a.alto, D32, 4, HUECOS, hueco)
-    # version 2: hudAncho, hudAlto, hudBytesPunto, hudHuecos, hudInicio, hudTamHueco (offset 56), la fuente (96)
+    # version 2: hudAncho, hudAlto, hudBytesPunto, hudHuecos, hudInicio, hudTamHueco (offset 56), the source (96)
     struct.pack_into("<IIIIQQ", m, 56, HUD_W, HUD_H, 4, HUECOS, hud_inicio, hud_hueco)
     struct.pack_into("<I", m, 104, HUD_CAPAS)   # version 3: hudCapasMax
     if hud:
@@ -95,18 +94,18 @@ def main():
             datos = todas[cual]
             h = CABECERA + (seq % HUECOS) * hueco
             struct.pack_into("<Q", m, h, seq)                       # 1. seqAntes
-            m[h + DATOS:h + DATOS + len(datos)] = datos             # 2. los datos
+            m[h + DATOS:h + DATOS + len(datos)] = datos             # 2. the data
             struct.pack_into("<Q", m, h + hueco - 8, seq)           # 3. seqDespues
             struct.pack_into("<Q", m, 40, seq)                      # 4. ultimoSeq
-            struct.pack_into("<Q", m, 112, seq * a.presentes)       # (version 4) los cuadros presentados
-            if hud:                                                 # lo mismo con el HUD (hudUltimoSeq en 88)
+            struct.pack_into("<Q", m, 112, seq * a.presentes)       # (version 4) the presented frames
+            if hud:                                                 # the same with the HUD (hudUltimoSeq at 88)
                 h = hud_inicio + (seq % HUECOS) * hud_hueco
                 struct.pack_into("<Q", m, h, seq)
-                struct.pack_into("<I", m, h + 8, len(hud) // (HUD_W * HUD_H * 4))   # cuantas capas
+                struct.pack_into("<I", m, h + 8, len(hud) // (HUD_W * HUD_H * 4))   # how many layers
                 m[h + DATOS:h + DATOS + len(hud)] = hud
                 struct.pack_into("<Q", m, h + hud_hueco - 8, seq)
                 struct.pack_into("<Q", m, 88, seq)
-            quiere, tope = struct.unpack_from("<II", m, 120)   # version 5 y 6: lo que pide el visor
+            quiere, tope = struct.unpack_from("<II", m, 120)   # versions 5 and 6: what the viewer asks for
             if (quiere, tope) != pedido:
                 pedido = (quiere, tope)
                 print(f"[simula] el visor pide: mascara del HUD {'si' if quiere else 'no'}, tope de FPS "

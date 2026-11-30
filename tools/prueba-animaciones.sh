@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# prueba-animaciones.sh — (v1.18) las animaciones de la interfaz (vkui.h), sin pantalla y sin tocar el HOME de verdad.
-# Corre `odysseyvk ctl hud` con ODYSSEYVK_HUD_ANIMA en una casa de mentira: mueve el raton por la pestana de Ajustes y
-# por la pastilla, pica una casilla, cambia de pestana y corre la lista, cuadro a cuadro y con el reloj a mano. Mira que:
-#   - repintando solo la zona que cambio (Hud::zonaCambiada, lo que hace la capa de Wayland) sale lo mismo que
-#     pintando el cuadro entero;
-#   - las animaciones acaban (nada se queda «en camino» para siempre, que seria repintar sin parar);
-#   - con las animaciones quitadas no hay ningun cuadro con algo en camino.
+# prueba-animaciones.sh — (v1.18) the interface's animations (vkui.h), without a screen and without touching the real HOME.
+# Runs `odysseyvk ctl hud` with ODYSSEYVK_HUD_ANIMA in a fake home: it moves the mouse over the Ajustes tab and the pill,
+# clicks a checkbox, changes tab and scrolls the list, frame by frame and with a hand-set clock. It checks that:
+#   - repainting only the area that changed (Hud::zonaCambiada, what the Wayland layer does) gives the same as painting
+#     the whole frame;
+#   - the animations end (nothing stays «on its way» for ever, which would be repainting without stopping);
+#   - with the animations removed there is no frame with something on its way.
 #
-#   tools/prueba-animaciones.sh [BINARIO]      (de fabrica build/odysseyvk)
+#   tools/prueba-animaciones.sh [BINARY]      (by default build/odysseyvk)
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 bin=${1:-$here/build/odysseyvk}
@@ -16,7 +16,7 @@ casa=$(mktemp -d "${TMPDIR:-/tmp}/odysseyvk-anima.XXXXXX")
 limpia() { rm -rf -- "$casa"; }
 trap limpia EXIT
 mal=0
-corre() {   # NOMBRE [VAR=valor ...]
+corre() {   # NAME [VAR=value ...]
   local nombre=$1; shift
   local sal
   sal=$(env HOME="$casa" XDG_CONFIG_HOME="$casa/.config" XDG_STATE_HOME="$casa/.local/state" XDG_DATA_HOME="$casa/.local/share" \

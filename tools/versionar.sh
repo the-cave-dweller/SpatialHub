@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Guarda una copia del código fuente (sin build ni .git) en ../Versiones, con la
-# versión de VERSION, una etiqueta y la fecha. Úsalo al terminar cada hito.
+# Keeps a copy of the source code (without build or .git) in ../Versiones, with VERSION's version, a label and the date.
+# Use it when finishing each milestone.
 #   tools/versionar.sh opengl
 #   tools/versionar.sh vulkan
 set -euo pipefail

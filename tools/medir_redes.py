@@ -1,16 +1,16 @@
-# medir_redes.py — compara los mapas de varias redes de profundidad (v0.63).
-# OJO: los cuadros sueltos van con `mapa --sueltas` y cada rafaga en SU llamada; si no, el suavizado en
-# el tiempo mezcla cuadros sin relacion y las medidas salen contaminadas (paso en v0.63, corregido en v0.66).
-# Uso: correr `odysseyvk mapa CUADROS... --sueltas --modelo RED.onnx` para cada red dentro de
-#   CARPETA/res/<red>/cuadros y CARPETA/res/<red>/rafagas (los -mapa.pgm que deja), con los cuadros
-#   originales en CARPETA/cuadros, y despues:  python3 tools/medir_redes.py CARPETA
-# Medidas: parecido con mde_large (la red de Windows), bordes del mapa sobre bordes de la imagen,
-# dureza de canto (p99 del gradiente), separacion en 3 planos (Otsu de 3 clases, eta 0..1) y
-# parpadeo entre cuadros seguidos. Resultado del 25-nov en CAMBIOS v0.63.
-"""Compara mapas de profundidad de varias redes (salida de `odysseyvk mapa`).
-Medidas por cuadro, promediadas: parecido con mde_large (Pearson y rangos), bordes en su sitio,
-dureza de canto (p99 del gradiente), separacion en 3 planos (Otsu de 3 clases, eta) y parpadeo
-entre cuadros seguidos (rafagas)."""
+# medir_redes.py — compares the maps of several depth networks (v0.63).
+# CAREFUL: loose frames go with `mapa --sueltas` and each burst in ITS call; otherwise, the smoothing over time mixes
+# unrelated frames and the measurements come out contaminated (it happened in v0.63, fixed in v0.66).
+# Use: run `odysseyvk mapa FRAMES... --sueltas --modelo NETWORK.onnx` for each network inside
+#   FOLDER/res/<network>/cuadros and FOLDER/res/<network>/rafagas (the -mapa.pgm it leaves), with the original frames in
+#   FOLDER/cuadros, and then:  python3 tools/medir_redes.py FOLDER
+# Measures: likeness to mde_large (the Windows network), map edges over image edges, edge hardness (p99 of the
+# gradient), separation in 3 planes (3-class Otsu, eta 0..1) and flicker between consecutive frames. Result of 25 Nov in
+# CAMBIOS v0.63.
+"""Compares depth maps of several networks (output of `odysseyvk mapa`).
+Measures per frame, averaged: likeness to mde_large (Pearson and ranks), edges in place, edge hardness
+(p99 of the gradient), separation in 3 planes (3-class Otsu, eta) and flicker between consecutive frames
+(bursts)."""
 import sys, glob, os
 import numpy as np
 from PIL import Image
@@ -34,7 +34,7 @@ def grad(a):
 
 
 def eta3(d):
-    """Otsu de 3 clases sobre 64 cubetas: varianza entre clases / varianza total."""
+    """3-class Otsu over 64 bins: variance between classes / total variance."""
     h, b = np.histogram(d, 64, (0, 1)); p = h / h.sum(); c = (b[:-1] + b[1:]) / 2
     mu = (p * c).sum(); vt = (p * (c - mu) ** 2).sum()
     if vt <= 0: return 0.0
@@ -49,8 +49,8 @@ def eta3(d):
 
 
 def bordes(d, img):
-    """De los puntos con el 5 % de salto de profundidad mas fuerte, cuantos caen sobre el 20 % de
-    bordes mas fuertes de la imagen (al azar seria 0,20)."""
+    """Of the points with the strongest 5 % of depth jump, how many fall on the strongest 20 % of the
+    image's edges (at random it would be 0.20)."""
     gd = grad(d); gi = grad(img)
     md = gd >= np.quantile(gd, 0.95); mi = gi >= np.quantile(gi, 0.80)
     return (md & mi).sum() / max(md.sum(), 1)
@@ -84,7 +84,7 @@ for n in redes:
     r = res[n]
     print(f"{n:16s} {np.mean(r['pear']):9.3f} / {np.mean(r['spear']):.3f} {np.mean(r['bord']):16.3f} "
           f"{np.mean(r['p99']):10.4f} {np.mean(r['eta']):9.3f} {parp[n][0]:9.4f} / {parp[n][1]:.4f}")
-# por tipo de cuadro, la separacion en planos y los bordes
+# by kind of frame, the separation in planes and the edges
 print("\npor tipo de cuadro (3 planos · bordes):")
 for grupo in ("yt-", "voy-", "core-", "clip-"):
     idx = [i for i, f in enumerate(fotos) if os.path.basename(f).startswith(grupo)]

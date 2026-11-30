@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""prueba_rotacion.py — prueba de regresión de la tabla de rotaciones.
+"""prueba_rotacion.py — regression test of the rotation table.
 
-kscreen-doctor numera la rotación con la enum de KScreen (none=1, left=2, inverted=4,
-right=8), no con la transformación de Wayland (donde 1 = 90°). El port solía interpretar
-el 1 como "left" y al restaurar el panel ponía el monitor en vertical.
+kscreen-doctor numbers the rotation with KScreen's enum (none=1, left=2, inverted=4, right=8), not with
+Wayland's transform (where 1 = 90°). The port used to interpret 1 as "left" and on restoring the panel it
+put the monitor in portrait.
 
-Escribe instantáneas sintéticas en ~/.local/state/odysseyvk/panel.state y comprueba que
-`ctl panel restore --dry` genera la palabra correcta. No toca la pantalla.
+Writes synthetic snapshots in ~/.local/state/odysseyvk/panel.state and checks that
+`ctl panel restore --dry` generates the right word. It does not touch the display.
 """
 import os
 import subprocess

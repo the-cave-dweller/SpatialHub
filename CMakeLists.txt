@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
 project(odysseyvk C CXX)
 
-# (v1.18) La plataforma. Lo que habla con el escritorio y con los aparatos va detras de una interfaz de src/ (wm.h,
-# capture.h, overlay.h, atajos.h, notify.h, bandeja.h, mpris.h, camera.h, lens.h, scaler.h, ircam.h, plataforma.h) y su
-# implementacion vive en su carpeta: src/linux es la unica hecha. Para otra plataforma hace falta una carpeta hermana con
-# esos mismos ficheros (docs/PORT-WINDOWS.md y docs/PORT-MAC.md dicen que va en cada uno y lo que aun esta mezclado en
-# el codigo comun). Lo que Linux y macOS comparten por ser POSIX esta en src/posix: de la lente, todo menos dar con su
-# puerto; de plataforma.h, lanzar un programa suelto. Por eso esas dos piezas son una lista y no un fichero.
+# (v1.18) The platform. What talks to the desktop and the devices goes behind an interface of src/ (wm.h, capture.h,
+# overlay.h, atajos.h, notify.h, bandeja.h, mpris.h, camera.h, lens.h, scaler.h, ircam.h, plataforma.h) and its
+# implementation lives in its folder: src/linux is the only one made. Another platform needs a sister folder with those
+# same files (docs/PORT-WINDOWS.md and docs/PORT-MAC.md say what goes in each one and what is still mixed in the common
+# code). What Linux and macOS share for being POSIX is in src/posix: of the lens, everything but finding its port; of
+# plataforma.h, launching a loose program. That is why those two pieces are a list and not a file.
 if (APPLE)
   message(FATAL_ERROR "La plataforma de macOS no esta hecha. De src/posix le sirven lens.cpp y plataforma.cpp; faltan en "
                       "src/mac: wm, capture, overlay, atajos, notify, bandeja, mpris, camera, lens_puerto, scaler, ircam y "
@@ -22,8 +22,8 @@ else()
 endif()
 file(READ "${CMAKE_SOURCE_DIR}/VERSION" ODYSSEYVK_VERSION_STRING)
 string(STRIP "${ODYSSEYVK_VERSION_STRING}" ODYSSEYVK_VERSION_STRING)
-# Si cambia el archivo VERSION, hay que volver a configurar: si no, el binario sigue llevando la
-# version vieja (lo vimos: con VERSION en 0.26 el instalado decia 0.25).
+# If the VERSION file changes, it has to be configured again: otherwise the binary keeps the old version (we saw it: with
+# VERSION at 0.26 the installed one said 0.25).
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -32,33 +32,33 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# (v1.17) sin -Wmissing-field-initializers: las estructuras de Vulkan y Wayland se escriben a proposito con su primer
-# campo (VkImageCreateInfo ii{VK_STRUCTURE_TYPE_...}) y el resto a cero; ese aviso salia 554 veces en cada compilacion
+# (v1.17) without -Wmissing-field-initializers: Vulkan's and Wayland's structures are written on purpose with their first
+# field (VkImageCreateInfo ii{VK_STRUCTURE_TYPE_...}) and the rest at zero; that warning came out 554 times per build
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GLFW REQUIRED glfw3)
 pkg_check_modules(CRYPTO REQUIRED libcrypto)
-pkg_check_modules(MPV mpv)          # opcional: reproducción de video SBS
-pkg_check_modules(PNG libpng)      # opcional: mapas de corrección del panel
-pkg_check_modules(FREETYPE freetype2)  # opcional: atlas de fuentes para la interfaz
-pkg_check_modules(WAYLAND_CLIENT wayland-client)   # vigilancia de ventanas / captura
-pkg_check_modules(WAYLAND_CURSOR wayland-cursor)   # opcional: la flecha del tema sobre el panel y su velo
-pkg_check_modules(PIPEWIRE libpipewire-0.3)        # opcional: fotogramas de la captura
-pkg_check_modules(LIBSYSTEMD libsystemd)           # opcional: aviso por portal (sd-bus)
-pkg_check_modules(XKBCOMMON xkbcommon)             # opcional: que simbolo da Mayus+numero (atajos globales)
-pkg_check_modules(VULKAN REQUIRED vulkan)          # todo el dibujado va por Vulkan
-pkg_check_modules(OPENCV opencv5)   # opcional: rastreo de cabeza (cara, ojos, triangulacion)
+pkg_check_modules(MPV mpv)          # optional: SBS video playback
+pkg_check_modules(PNG libpng)      # optional: the panel's correction maps
+pkg_check_modules(FREETYPE freetype2)  # optional: font atlas for the interface
+pkg_check_modules(WAYLAND_CLIENT wayland-client)   # window watching / capture
+pkg_check_modules(WAYLAND_CURSOR wayland-cursor)   # optional: the theme's arrow over the panel and its veil
+pkg_check_modules(PIPEWIRE libpipewire-0.3)        # optional: the capture's frames
+pkg_check_modules(LIBSYSTEMD libsystemd)           # optional: notice through the portal (sd-bus)
+pkg_check_modules(XKBCOMMON xkbcommon)             # optional: which symbol Shift+number gives (global shortcuts)
+pkg_check_modules(VULKAN REQUIRED vulkan)          # all the drawing goes through Vulkan
+pkg_check_modules(OPENCV opencv5)   # optional: head tracking (face, eyes, triangulation)
 
-# --- conversor 2D a 3D (opcional): ONNX Runtime + un modelo de profundidad --------
-# Con ONNX Runtime para CUDA (paquete onnxruntime-cuda) un cuadro de 518x518 sale en unos
-# 7 milisegundos en una tarjeta NVIDIA; sin tarjeta se hace con la CPU y va mucho mas lento.
+# --- 2D to 3D converter (optional): ONNX Runtime + a depth model --------
+# With ONNX Runtime for CUDA (package onnxruntime-cuda) a 518x518 frame comes out in some 7 milliseconds on an NVIDIA
+# card; without a card it is done with the CPU and is much slower.
 find_path(ORT_DIR NAMES onnxruntime/onnxruntime_cxx_api.h)
 find_library(ORT_LIB NAMES onnxruntime)
 
-# --- shaders: GLSL -> SPIR-V -> cabecera C++ -------------------------------------
-# Se compilan durante la propia compilación y se incrustan como bytes: el programa no
-# lleva ficheros de shaders encima ni tiene que buscar rutas.
+# --- shaders: GLSL -> SPIR-V -> C++ header -------------------------------------
+# They are compiled during the build itself and embedded as bytes: the program carries no shader files and has no paths
+# to look for.
 find_program(GLSLANG glslangValidator)
 if(NOT GLSLANG)
   message(FATAL_ERROR "Falta glslangValidator (paquetes glslang o shaderc): sin el no se compilan los shaders Vulkan")
@@ -94,8 +94,8 @@ foreach(entry ${SP_FILES})
 endforeach()
 add_custom_target(shaders ALL DEPENDS ${SP_GEN})
 
-# --- (v1.16) la letra de la interfaz al estilo de vkDaedalus: Barlow (SIL Open Font License, ver
-# assets/fuentes/OFL-Barlow.txt), dentro del programa como los shaders
+# --- (v1.16) the letters of the vkDaedalus-style interface: Barlow (SIL Open Font License, see
+# assets/fuentes/OFL-Barlow.txt), inside the program like the shaders
 set(FUENTES_GEN "")
 foreach(entry "Barlow-Regular.ttf|kBarlowNormal" "Barlow-SemiBold.ttf|kBarlowSemi")
   string(REPLACE "|" ";" partes "${entry}")
@@ -111,9 +111,9 @@ foreach(entry "Barlow-Regular.ttf|kBarlowNormal" "Barlow-SemiBold.ttf|kBarlowSem
 endforeach()
 add_custom_target(fuentes ALL DEPENDS ${FUENTES_GEN})
 
-# --- protocolos de KWin (ventanas y captura) -------------------------------------
-# XMLs del paquete plasma-wayland-protocols. LGPL-2.1-or-later: los generamos en el
-# arranque de la compilación y no los repartimos con el programa.
+# --- KWin protocols (windows and capture) -------------------------------------
+# XMLs of the plasma-wayland-protocols package. LGPL-2.1-or-later: we generate them when the build starts and do not
+# ship them with the program.
 set(PROTO_PROTOCOLS plasma-window-management zkde-screencast-unstable-v1)
 set(PROTO_DIR ${CMAKE_BINARY_DIR}/proto)
 set(PROTO_GEN "")
@@ -128,14 +128,14 @@ if(WAYLAND_CLIENT_FOUND)
     get_filename_component(PLASMA_PROTO_DIR ${PLASMA_WM_XML} DIRECTORY)
     set(PROTO_XML_plasma-window-management ${PLASMA_PROTO_DIR}/plasma-window-management.xml)
     set(PROTO_XML_zkde-screencast-unstable-v1 ${PLASMA_PROTO_DIR}/zkde-screencast-unstable-v1.xml)
-    # desenfoque de KWin detras de la pastilla y del panel de ajustes (v0.91)
+    # KWin's blur behind the pill and the settings panel (v0.91)
     if(EXISTS ${PLASMA_PROTO_DIR}/blur.xml)
       set(PROTO_XML_blur ${PLASMA_PROTO_DIR}/blur.xml)
       list(APPEND PROTO_PROTOCOLS blur)
       add_compile_definitions(HAVE_KWIN_BLUR=1)
     endif()
-    # (v1.18) y por el protocolo comun, ext-background-effect-v1: el KWin de Plasma 6.8 ya no anuncia el suyo de arriba
-    # (MEDIDO: ni una mencion en sus binarios), asi que el desenfoque de la v0.91 nunca llego a verse
+    # (v1.18) and through the common protocol, ext-background-effect-v1: Plasma 6.8's KWin no longer announces its own
+    # above (MEASURED: not a mention in its binaries), so v0.91's blur never got to be seen
     find_file(EXT_FONDO_XML NAMES ext-background-effect-v1.xml
               PATHS /usr/share/wayland-protocols/staging/ext-background-effect
                     /usr/local/share/wayland-protocols/staging/ext-background-effect)
@@ -144,8 +144,8 @@ if(WAYLAND_CLIENT_FOUND)
       list(APPEND PROTO_PROTOCOLS ext-background-effect-v1)
       add_compile_definitions(HAVE_EXT_FONDO=1)
     endif()
-    # (v1.18) la opacidad de una superficie, puesta por el compositor (alpha-modifier-v1): el panel se abre con un solo
-    # pintado y es el compositor quien lo funde (y, con el viewport, quien lo baja)
+    # (v1.18) a surface's opacity, set by the compositor (alpha-modifier-v1): the panel opens with a single painting and
+    # it is the compositor that fades it (and, with the viewport, brings it down)
     find_file(ALFA_MOD_XML NAMES alpha-modifier-v1.xml
               PATHS /usr/share/wayland-protocols/staging/alpha-modifier
                     /usr/local/share/wayland-protocols/staging/alpha-modifier)
@@ -154,12 +154,12 @@ if(WAYLAND_CLIENT_FOUND)
       list(APPEND PROTO_PROTOCOLS alpha-modifier-v1)
       add_compile_definitions(HAVE_ALFA_MOD=1)
     endif()
-    # wlr-layer-shell no esta en el paquete wayland-protocols: lo llevamos nosotros
-    # (la copia es la de swaybg, MIT; ver protocols/LEEME.txt).
+    # wlr-layer-shell is not in the wayland-protocols package: we carry it ourselves
+    # (the copy is swaybg's, MIT; see protocols/LEEME.txt).
     set(PROTO_XML_wlr-layer-shell-unstable-v1 ${CMAKE_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml)
     list(APPEND PROTO_PROTOCOLS wlr-layer-shell-unstable-v1)
-    # layer-shell menciona xdg_popup en get_popup, así que el código generado
-    # enlaza contra la interfaz de xdg-shell aunque nunca usemos ese pedido
+    # layer-shell mentions xdg_popup in get_popup, so the generated code links against
+    # xdg-shell's interface even if we never use that request
     find_file(XDG_SHELL_XML NAMES xdg-shell.xml
               PATHS /usr/share/wayland-protocols/stable/xdg-shell /usr/local/share/wayland-protocols/stable/xdg-shell)
     if(XDG_SHELL_XML)
@@ -168,12 +168,12 @@ if(WAYLAND_CLIENT_FOUND)
     else()
       message(STATUS "sin xdg-shell.xml: layer-shell no se puede generar")
     endif()
-    # escala fraccionaria: sirve para que la interfaz se vea nitida cuando el escritorio
-    # esta por ejemplo al 150 %. Si la distribucion no la trae, usamos la escala entera.
+    # fractional scale: it makes the interface look sharp when the desktop is, say, at
+    # 150 %. If the distribution does not bring it, the integer scale is used.
     find_file(WP_FRACTIONAL_XML NAMES fractional-scale-v1.xml
               PATHS /usr/share/wayland-protocols/staging/fractional-scale)
-    # el tamano logico del monitor (zxdg_output) es la unica forma fiable de saber la
-    # escala real: con el escritorio al 150 % el wl_output anuncia escala entera 2
+    # the monitor's logical size (zxdg_output) is the only reliable way to know the
+    # real scale: with the desktop at 150 % wl_output announces integer scale 2
     find_file(XDG_OUTPUT_XML NAMES xdg-output-unstable-v1.xml
               PATHS /usr/share/wayland-protocols/unstable/xdg-output)
     if(XDG_OUTPUT_XML)
@@ -205,8 +205,8 @@ endif()
 
 find_package(OpenMP)
 
-# (v1.18) el compilador de ReShade FX (Patrick Mours / crosire, BSD-3; LICENSE.md junto a el), en la version de vkDaedalus
-# con sus arreglos (subprojects/reshade-7bf9de8b): los efectos .fx de ReShade en el visor. Solo la parte de SPIR-V
+# (v1.18) the ReShade FX compiler (Patrick Mours / crosire, BSD-3; LICENSE.md next to it), in vkDaedalus's version with its
+# fixes (subprojects/reshade-7bf9de8b): ReShade's .fx effects in the viewer. Only the SPIR-V part
 find_path(SPIRV_HEADERS_DIR spirv.hpp PATH_SUFFIXES spirv/unified1)
 if(NOT SPIRV_HEADERS_DIR)
   message(FATAL_ERROR "faltan las cabeceras de SPIR-V (sudo pacman -S spirv-headers)")
@@ -326,13 +326,13 @@ endif()
 
 if(OPENCV_FOUND)
   target_sources(odysseyvk PRIVATE src/track.cpp src/trackfeed.cpp)
-  target_include_directories(odysseyvk SYSTEM PRIVATE ${OPENCV_INCLUDE_DIRS})   # (v1.17) sus avisos no son nuestros
+  target_include_directories(odysseyvk SYSTEM PRIVATE ${OPENCV_INCLUDE_DIRS})   # (v1.17) its warnings are not ours
   target_link_directories(odysseyvk PRIVATE ${OPENCV_LIBRARY_DIRS})
   target_link_libraries(odysseyvk PRIVATE opencv_objdetect opencv_dnn opencv_geometry opencv_imgcodecs opencv_imgproc opencv_photo opencv_core)
   target_compile_definitions(odysseyvk PRIVATE HAVE_OPENCV=1)
 endif()
 
-# (v1.16) las caratulas de Juegos se leen con libjpeg (sin OpenCV: asi el panel ligero no lo carga)
+# (v1.16) the covers of Juegos are read with libjpeg (without OpenCV: that way the light panel does not load it)
 pkg_check_modules(JPEG libjpeg)
 if(JPEG_FOUND)
   target_include_directories(odysseyvk PRIVATE ${JPEG_INCLUDE_DIRS})
@@ -354,12 +354,11 @@ else()
   message(STATUS "Sin ONNX Runtime: el conversor 2D a 3D no estara disponible (paquete onnxruntime-cuda, u onnxruntime-rocm con AMD)")
 endif()
 
-# --- la ventana de ajustes (opcional): Qt6, proceso APARTE --------------------------------
-# Sirve para elegir la red de profundidad (.onnx) y mover los numeros de la trama con la
-# superposicion en marcha: el visor se queda el teclado de la pantalla del panel y ahi no se
-# puede escribir nada. No enlaza con el visor: habla con el por los tres ficheros de
-# src/ajuste.h (~/.local/state/odysseyvk/ajuste, estado y preferencias.log), asi que no puede
-# romper la trama ni colgar el 3D. Sin Qt6 el proyecto se configura y compila igual.
+# --- the settings window (optional): Qt6, a process APART --------------------------------
+# It serves to choose the depth network (.onnx) and move the weave's numbers with the overlay running: the viewer keeps
+# the keyboard of the panel's screen and nothing can be typed there. It does not link with the viewer: it talks to it
+# through the three files of src/ajuste.h (~/.local/state/odysseyvk/ajuste, estado and preferencias.log), so it can
+# neither break the weave nor hang the 3D. Without Qt6 the project configures and builds the same.
 option(ODYSSEYVK_UI "Ventana de ajustes por Qt (proceso aparte, habla con el visor por ficheros)" ON)
 if(ODYSSEYVK_UI)
   find_package(Qt6 COMPONENTS Widgets QUIET)
@@ -367,17 +366,17 @@ if(ODYSSEYVK_UI)
     add_executable(odysseyvk-ajustes src/ui_ajustes.cpp src/ajuste.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/camera.cpp)
     target_include_directories(odysseyvk-ajustes PRIVATE src)
     target_link_libraries(odysseyvk-ajustes PRIVATE Qt6::Widgets)
-    add_dependencies(odysseyvk-ajustes odysseyvk)   # primero el visor: la ventana sin visor no tiene nada que manejar
+    add_dependencies(odysseyvk-ajustes odysseyvk)   # the viewer first: the window without a viewer has nothing to handle
     message(STATUS "Ventana de ajustes: con Qt6 ${Qt6_VERSION} -> odysseyvk-ajustes")
-    install(TARGETS odysseyvk-ajustes RUNTIME DESTINATION bin)   # la ventana tambien va a /usr/local/bin
+    install(TARGETS odysseyvk-ajustes RUNTIME DESTINATION bin)   # the window goes to /usr/local/bin too
   else()
     message(STATUS "Ventana de ajustes: sin Qt6, se omite (el visor y el hub se construyen igual)")
   endif()
 endif()
 
-# --- la capa de Vulkan que encuentra la profundidad que el juego le da a DLSS (v1.13, prueba) ----------
-# Una biblioteca aparte que se carga DENTRO del juego cuando lleva ODYSSEYVK_CAPA=1 (ver capa/). Va con
-# la libreria de C++ dentro: los juegos de Proton corren en el contenedor de Steam, con la suya.
+# --- the Vulkan layer that finds the depth the game gives DLSS (v1.13, trial) ----------
+# A separate library loaded INSIDE the game when it carries ODYSSEYVK_CAPA=1 (see capa/). It has the C++ library inside:
+# Proton games run in Steam's container, with its own.
 add_library(VkLayer_odysseyvk_capa SHARED capa/odysseyvk_capa.cpp)
 set_target_properties(VkLayer_odysseyvk_capa PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX ""
                       LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/capa)
@@ -386,25 +385,25 @@ target_compile_options(VkLayer_odysseyvk_capa PRIVATE -Wno-missing-field-initial
 target_link_options(VkLayer_odysseyvk_capa PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined)
 set(CAPA_RUTA ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.so)
 configure_file(capa/VkLayer_odysseyvk_capa.json.in ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.json @ONLY)
-# (v1.18) el contador de la generacion de cuadros de MAKO (misma biblioteca) y la meta-capa que lo pone debajo de MAKO
+# (v1.18) the counter of MAKO's frame generation (same library) and the meta-layer that puts it below MAKO
 configure_file(capa/VkLayer_odysseyvk_contador.json.in ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_contador.json @ONLY)
 configure_file(capa/VkLayer_odysseyvk_mako_contado.json ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_mako_contado.json COPYONLY)
-# y el manifiesto de la instalada (lo pone install.sh en ~/.local/share/vulkan/implicit_layer.d, donde lo
-# encuentra tambien el contenedor de Steam, como el de Neural Forge)
+# and the manifest of the installed one (install.sh puts it in ~/.local/share/vulkan/implicit_layer.d, where Steam's
+# container finds it too, like Neural Forge's)
 set(CAPA_RUTA ${CMAKE_INSTALL_PREFIX}/lib/odysseyvk/VkLayer_odysseyvk_capa.so)
 configure_file(capa/VkLayer_odysseyvk_capa.json.in ${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_capa.json @ONLY)
 configure_file(capa/VkLayer_odysseyvk_contador.json.in ${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_contador.json @ONLY)
 configure_file(capa/VkLayer_odysseyvk_mako_contado.json ${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_mako_contado.json COPYONLY)
 install(TARGETS VkLayer_odysseyvk_capa LIBRARY DESTINATION lib/odysseyvk)
-# (v1.18) las versiones anteriores (tools/versiones.sh): `odysseyvk volver` lo llama desde aqui con pkexec
+# (v1.18) the earlier versions (tools/versiones.sh): `odysseyvk volver` calls it from here with pkexec
 install(PROGRAMS tools/versiones.sh DESTINATION lib/odysseyvk)
 
 install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 
-# --- (v1.16) el panel de ajustes, ligero -------------------------------------------------------------------
-# El mismo panel que `odysseyvk ajustes`, en un ejecutable que solo enlaza lo suyo (Wayland, FreeType, libjpeg,
-# xkbcommon, sd-bus): sin onnxruntime, OpenCV, mpv ni ffmpeg, que cargaban ~45 ms en cada apertura. Quien abre el
-# panel lo usa si esta junto a `odysseyvk`; si no, `odysseyvk ajustes`.
+# --- (v1.16) the settings panel, light -------------------------------------------------------------------
+# The same panel as `odysseyvk ajustes`, in an executable that only links its own (Wayland, FreeType, libjpeg, xkbcommon,
+# sd-bus): without onnxruntime, OpenCV, mpv or ffmpeg, which loaded ~45 ms on each opening. Whoever opens the panel uses
+# it if it is next to `odysseyvk`; otherwise, `odysseyvk ajustes`.
 if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
                  src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp

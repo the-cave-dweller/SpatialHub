@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""portador_windows.py — el estimador de Windows (rueda_blanco.py) corrido aqui, sobre nuestros PNG.
+"""portador_windows.py — the Windows estimator (rueda_blanco.py) run here, on our PNGs.
 
-Sirve para comparar manzanas con manzanas: Windows midi6 su tramado con una banda en
-(kx, ky) = (0,4501, -0,1607) ciclos/pixel, radio 0,045, piso anular 0,14-0,26, bloques de
-512x512 con ventana de Hanning. Este script replica eso exacto y le suma los controles que
-piden las reglas de la ronda:
+It serves to compare like with like: Windows measured its weave with a band at
+(kx, ky) = (0.4501, -0.1607) cycles/pixel, radius 0.045, annular floor 0.14-0.26, 512x512
+blocks with a Hanning window. This script replicates that exactly and adds the controls the
+round's rules ask for:
 
-  * control angular  : la misma banda girada +-10 grados
-  * control de periodo : la misma banda movida 0,05 ciclos/px en x y en y
-  * canal : luminancia, G-R y B-G (asf lo midi6 Windows)
-  * pico libre : d6nde cae el pico de verdad, con su incertidumbre (media y desvio de los bloques)
+  * angular control : the same band turned +-10 degrees
+  * period control  : the same band moved 0.05 cycles/px in x and in y
+  * channel : luminance, G-R and B-G (that is how Windows measured it)
+  * free peak : where the peak really falls, with its uncertainty (mean and deviation of the blocks)
 
-Uso:
+Use:
     python3 tools/portador_windows.py PNG [PNG...]
 """
 import sys
@@ -19,7 +19,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-# ---- lo que Windows declar6 (ronda 2/3) ----
+# ---- what Windows declared (round 2/3) ----
 KX, KY = 0.4501, -0.1607
 L = 512
 BLOQUES = [(960, 540), (1900, 540), (960, 1400), (1900, 1400)]
@@ -28,7 +28,7 @@ RADIO = 0.045
 
 
 def bloques_de(img):
-    """Corta los mismos cuatro bloques de 512 que corta el script de Windows."""
+    """Cuts the same four 512 blocks the Windows script cuts."""
     for x0, y0 in BLOQUES:
         if x0 + L > img.shape[1] or y0 + L > img.shape[0]:
             continue
@@ -63,14 +63,14 @@ def fuerza(v, fx0, fy0, radio=RADIO):
 
 
 def pico_libre(v):
-    """Pico mas fuerte en la zona de interes (|fx| entre 0,30 y 0,60), con centro de masa."""
+    """Strongest peak in the area of interest (|fx| between 0.30 and 0.60), with centre of mass."""
     fx, fy = ejes()
     m = (np.abs(fx) > 0.30) & (np.abs(fx) < 0.62) & (np.abs(fy) > 0.05) & (np.abs(fy) < 0.30)
     if not m.any():
         return None
     idx = np.argmax(np.where(m, v, -1.0))
     iy, ix = np.unravel_index(idx, v.shape)
-    # centro de masa en una cruz de +-3 celdas, solo para refinar
+    # centre of mass over a cross of +-3 cells, only to refine
     def refine(vals, pos):
         a, b = max(0, pos - 3), min(len(vals), pos + 4)
         seg = vals[a:b]
@@ -84,7 +84,7 @@ def pico_libre(v):
 
 
 def canales(rgb):
-    """Luminancia, G-R y B-G, como los midi6 Windows."""
+    """Luminance, G-R and B-G, as Windows measured them."""
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     return {
         "luminancia": 0.2126 * r + 0.7152 * g + 0.0722 * b,

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Compila e instala odysseyvk (binario, regla udev y datos de calibración).
+# Builds and installs odysseyvk (binary, udev rule and calibration data).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$here"
 
-# --- dependencias -----------------------------------------------------------
+# --- dependencies -----------------------------------------------------------
 missing=()
 for pc in glfw3 libcrypto; do
   pkg-config --exists "$pc" || missing+=("$pc")
 done
-# (v1.18) el compilador de los efectos de ReShade (third_party/reshadefx) saca SPIR-V con las cabeceras de Khronos
+# (v1.18) the compiler of the ReShade effects (third_party/reshadefx) outputs SPIR-V with Khronos's headers
 [ -f /usr/include/spirv/unified1/spirv.hpp ] || missing+=("spirv-headers")
 opt=()
 pkg-config --exists mpv    || opt+=("mpv (hace falta para `play`)")
@@ -25,11 +25,11 @@ if ((${#opt[@]})); then
   printf '  - %s\n' "${opt[@]}" >&2
 fi
 
-# --- compilar ---------------------------------------------------------------
-# (v1.17) En silencio: todo el detalle va a build/compilacion.log y de la configuracion solo salen las lineas de
-# OdysseyVK que dicen que trae (el conversor 2D a 3D, la ventana de ajustes) y los avisos; si algo falla, salen los
-# errores. Antes salian cientos de avisos del compilador, que asustaban sin decir nada al que instala.
-# ODYSSEYVK_VERBOSO=1 lo deja todo a la vista, como antes.
+# --- build ------------------------------------------------------------------
+# (v1.17) Quietly: all the detail goes to build/compilacion.log and of the configuration only OdysseyVK's lines saying what
+# it brings (the 2D to 3D converter, the settings window) and the warnings come out; if something fails, the errors do.
+# Before, hundreds of compiler warnings came out, which scared whoever was installing without saying anything.
+# ODYSSEYVK_VERBOSO=1 leaves everything in sight, as before.
 if [ -n "${ODYSSEYVK_VERBOSO:-}" ]; then
   cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=Release
   cmake --build "$here/build" -j"$(nproc)"
@@ -49,18 +49,18 @@ else
   echo "compilado"
 fi
 
-# --- instalar ---------------------------------------------------------------
+# --- install ----------------------------------------------------------------
 echo
-# ODYSSEYVK_SUDO=pkexec lo usa `odysseyvk actualizar` (v0.95): pide la clave en una ventana del
-# escritorio en vez de en la terminal. Una sola peticion para el binario, la regla udev y los datos.
+# ODYSSEYVK_SUDO=pkexec is used by `odysseyvk actualizar` (v0.95): it asks for the password in a desktop window instead
+# of the terminal. A single request for the binary, the udev rule and the data.
 su=${ODYSSEYVK_SUDO:-sudo}
 echo "se va a pedir la clave ($su) para instalar el binario, la regla udev y los datos de calibración"
 prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
 prefix=${prefix:-/usr/local}
-# (v1.18) antes de instalar, lo que hay ahora se guarda para poder volver (tools/versiones.sh: se quedan las dos
-# últimas en $prefix/lib/odysseyvk/anteriores; `odysseyvk volver` las devuelve). Con la misma clave que la instalación.
-# «funcionaba»: el servicio apunta en ~/.local/state/odysseyvk/funcionaba el binario con el que hubo un 3D de un minuto
-# (su suma, no su número de versión: de una misma versión salen muchos binarios)
+# (v1.18) before installing, what is there now is kept to be able to go back (tools/versiones.sh: the last two stay in
+# $prefix/lib/odysseyvk/anteriores; `odysseyvk volver` gives them back). With the same password as the installation.
+# «funcionaba»: the service notes in ~/.local/state/odysseyvk/funcionaba the binary with which there was a minute of 3D
+# (its checksum, not its version number: many binaries come out of one version)
 ver_ahora=""
 [ -x "$prefix/bin/odysseyvk" ] && ver_ahora=$("$prefix/bin/odysseyvk" --version 2>/dev/null | awk 'NR==1{print $2}') || true
 funcionaba=no
@@ -69,7 +69,7 @@ guardar=":"
 [ -n "$ver_ahora" ] && guardar="sh '$here/tools/versiones.sh' guardar '$prefix' '$ver_ahora' $funcionaba || echo 'aviso: no se pudo guardar la versión anterior'"
 $su sh -c "$guardar; cmake --install '$here/build' && udevadm control --reload-rules"
 
-# --- servicio en segundo plano (por usuario, sin sudo) ----------------------
+# --- background service (per user, without sudo) -----------------------------
 prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
 prefix=${prefix:-/usr/local}
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
@@ -80,28 +80,28 @@ sed "s|@BINDIR@|$prefix/bin|g" "$here/systemd/odysseyvk-serve.service" > "$unit_
 [ -f "$conf_dir/serve.conf" ] || cp "$here/config/serve.conf" "$conf_dir/serve.conf"
 systemctl --user daemon-reload
 systemctl --user enable odysseyvk-serve.service
-# y en marcha ya, con la version recien instalada (v0.97: antes quedaba parado hasta el siguiente
-# inicio de sesion, o hasta que alguien lo arrancara a mano; si ya corria, se reinicia con la nueva)
+# and running already, with the version just installed (v0.97: before, it stayed stopped until the next login or until
+# somebody started it by hand; if it was running, it restarts with the new one)
 if systemctl --user restart odysseyvk-serve.service 2>/dev/null; then
   echo "servicio instalado, activado y en marcha: $unit_dir/odysseyvk-serve.service"
 else
   echo "servicio instalado y activado para la próxima sesión (no se pudo arrancar ahora: systemctl --user start odysseyvk-serve)"
 fi
 
-# --- la capa de Vulkan de la profundidad de DLSS (v1.13): su manifiesto, por usuario -------------
-# Se carga solo en los juegos que lleven `ODYSSEYVK=1` en sus opciones de lanzamiento (Steam).
+# --- the Vulkan layer of DLSS's depth (v1.13): its manifest, per user -------------
+# Only loaded in the games that carry `ODYSSEYVK=1` in their launch options (Steam).
 capas=${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/implicit_layer.d
 mkdir -p "$capas"
 cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_capa.json" "$capas/VkLayer_odysseyvk_capa.json"
-# (v1.18) la generacion de cuadros de MAKO, contada: el contador (explicito: solo lo carga la meta-capa) y la meta-capa que
-# pone [la capa, MAKO, el contador] con ODYSSEYVK_CONTAR_MAKO=1 (lo escribe Integraciones con ODYSSEYVK y MAKO puestos)
+# (v1.18) MAKO's frame generation, counted: the counter (explicit: only the meta-layer loads it) and the meta-layer that puts
+# [the layer, MAKO, the counter] with ODYSSEYVK_CONTAR_MAKO=1 (Integraciones writes it with ODYSSEYVK and MAKO set)
 explicitas=${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d
 mkdir -p "$explicitas"
 cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_contador.json" "$explicitas/VkLayer_odysseyvk_contador.json"
 cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_mako_contado.json" "$capas/VkLayer_odysseyvk_mako_contado.json"
 echo "capa de la profundidad de DLSS puesta: añade ODYSSEYVK=1 a las opciones de lanzamiento del juego en Steam"
 
-# --- el icono y el lanzador del menú (por usuario, sin sudo) ------------------
+# --- the icon and the menu launcher (per user, without sudo) ------------------
 datos=${XDG_DATA_HOME:-$HOME/.local/share}
 for carpeta in "$here"/assets/hicolor/*x*/apps; do
   if [ -d "$carpeta" ]; then
@@ -111,10 +111,9 @@ for carpeta in "$here"/assets/hicolor/*x*/apps; do
   fi
 done
 mkdir -p "$datos/applications"
-# El lanzador del menú abre la ventana de ajustes. Antes hacía `odysseyvk play %F`, y al pulsarlo sin
-# ningún archivo detrás el %F se queda vacío: el visor contesta "falta el archivo" y sale con código 2,
-# así que el icono del menú no abría nada. La asociación con vídeos vive aparte, en
-# odysseyvk-play.desktop (NoDisplay, no aparece en el menú).
+# The menu launcher opens the settings window. It used to do `odysseyvk play %F`, and pressing it without a file behind
+# leaves %F empty: the viewer answers "falta el archivo" and exits with code 2, so the menu icon opened nothing. The
+# association with videos lives apart, in odysseyvk-play.desktop (NoDisplay, it does not appear in the menu).
 cp -f "$here/odysseyvk.desktop" "$datos/applications/odysseyvk.desktop"
 cp -f "$here/odysseyvk-play.desktop" "$datos/applications/odysseyvk-play.desktop"
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
@@ -123,9 +122,9 @@ fi
 update-desktop-database "$datos/applications" 2>/dev/null || true
 echo "icono y dos lanzadores del menú puestos en $datos (Icon=odysseyvk)"
 
-# --- lo del nombre viejo (odyssey3d): apagar y quitar lo que estorba ----------
-# Desde v0.57 todo se llama odysseyvk. El servicio viejo hay que apagarlo: dos vigilantes
-# mirando las mismas ventanas pelean por la lente y el panel. Lo demas se guarda aparte.
+# --- the old name (odyssey3d): turn off and remove what gets in the way -------
+# Since v0.57 everything is called odysseyvk. The old service has to be turned off: two watchers looking at the same
+# windows fight over the lens and the panel. The rest is kept apart.
 if [ -f "$unit_dir/odyssey3d-serve.service" ]; then
   systemctl --user disable --now odyssey3d-serve.service >/dev/null 2>&1 || true
   rm -f "$unit_dir/odyssey3d-serve.service"
@@ -133,7 +132,7 @@ if [ -f "$unit_dir/odyssey3d-serve.service" ]; then
 fi
 rm -f "$datos/applications/odyssey3d.desktop"
 if [ -e "$prefix/bin/odyssey3d" ] || [ -e "$prefix/bin/odyssey3d-ajustes" ]; then
-  # (v1.13) por $su como el resto: con `odysseyvk actualizar` no hay terminal y `sudo` no puede pedir la clave
+  # (v1.13) through $su like the rest: with `odysseyvk actualizar` there is no terminal and `sudo` cannot ask for the password
   $su mkdir -p "$prefix/bin/viejo-odyssey3d"
   for b in odyssey3d odyssey3d-ajustes; do
     if [ -e "$prefix/bin/$b" ]; then

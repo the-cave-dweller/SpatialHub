@@ -1,36 +1,35 @@
 #!/usr/bin/python3
-"""Mide el PASO de la rejilla que lleva escrita un cuadro (volcado PNG 3840x2160 nuestra
-o foto del panel de Windows) y cuanto desentonamos del paso de la lente.
+"""Measures the PITCH of the grid written in a frame (our 3840x2160 PNG dump or a photo of the Windows
+panel) and how far it is out of tune with the lens's pitch.
 
-Por que una FFT directa y no el estimador de bloques de tools/portador_windows.py: el
-estimador encaja una recta por bloque y, cuando la rampa de fase esta ligeramente movida,
-salta a otro pico y reporta inclinaciones falsas (dijo -9,7 grados con paso 0,995 y con
-rampa -0,00277, cuando la FFT muestra -19,4 y -19,6). La FFT con ventana de Hanning y
-refino por centroide sobre un recorte grande no se confunde.
+Why a direct FFT and not the block estimator of tools/portador_windows.py: the estimator fits a line per
+block and, when the phase ramp is slightly moved, jumps to another peak and reports false slants (it said
+-9.7 degrees with pitch 0.995 and with ramp -0.00277, when the FFT shows -19.4 and -19.6). The FFT with a
+Hanning window and centroid refinement over a large crop does not get confused.
 
-Lo que importa no es el periodo en si, es la DIFFERENCIA con el de la lente: de ahi sale
-la distancia a la que nuestra rejilla y la del panel vuelven a coincidir (el batido). Una
-desviacion del 0,6% da un batido de unos 350 px = 5,5 cm: esas bandas enormes.
+What matters is not the period itself, it is the DIFFERENCE with the lens's: the distance at which our
+grid and the panel's coincide again (the beat) comes from there. A deviation of 0.6 % gives a beat of some
+350 px = 5.5 cm: those huge bands.
 
-Uso:
-  paso_rejilla.py CUADRO.png [CUADRO2.png ...]
-  paso_rejilla.py --objetivo 0.4501 CUADRO.png     (para cambiar el blanco)
+Use:
+  paso_rejilla.py FRAME.png [FRAME2.png ...]
+  paso_rejilla.py --objetivo 0.4501 FRAME.png     (to change the target)
 
-Blanco por defecto: kx = 0,4501 (periodo 2,2217 px = 0,34530 mm), el valor que mide
-tools/portador_windows.py sobre las fotos nativas del conversor de Windows.
+Default target: kx = 0.4501 (period 2.2217 px = 0.34530 mm), the value tools/portador_windows.py measures
+on the Windows converter's native photos.
 """
 import sys
 import numpy as np
 from PIL import Image
 
-PANEL_MM = 0.1554          # paso de pixel del G90XF a 3840x2160
-KH, KV = 0.4501, -0.1607   # porteadora que escribe el conversor de Windows (medida en foto)
+PANEL_MM = 0.1554          # pixel pitch of the G90XF at 3840x2160
+KH, KV = 0.4501, -0.1607   # carrier the Windows converter writes (measured on a photo)
 RECORTE = 512
-BLOQUES = ((1900, 1000), (2600, 1000), (2600, 1500))   # dentro de la mitad derecha (verde)
+BLOQUES = ((1900, 1000), (2600, 1000), (2600, 1500))   # inside the right half (green)
 
 
 def espectro(im, canal, recorte=RECORTE, bloques=BLOQUES):
-    """Espectro de modulos acumulado de varios recortes, con ventana de Hanning."""
+    """Accumulated modulus spectrum of several crops, with a Hanning window."""
     tot = None
     for x0, y0 in bloques:
         a = im[y0:y0 + recorte, x0:x0 + recorte, canal].astype(np.float64)
@@ -47,7 +46,7 @@ def recorte_de(tot):
 
 
 def pico(tot, fr, kh, kv, buscar=0.025, vecindad=3):
-    """Pico mas cercano a (kh, kv), refinado por centroide de energia."""
+    """Peak nearest to (kh, kv), refined by energy centroid."""
     kx, ky = np.meshgrid(fr, fr)
     m = (np.abs(kx - kh) < buscar) & (np.abs(ky - kv) < buscar)
     f = np.where(m, tot, 0.0)
@@ -58,9 +57,9 @@ def pico(tot, fr, kh, kv, buscar=0.025, vecindad=3):
     cx, cy = float((kx[s] * p).sum()), float((ky[s] * p).sum())
     banda = (np.hypot(kx, ky) > 0.30) & (np.hypot(kx, ky) < 0.62)
     piso = float(np.median(tot[banda]))
-    # energia en un circulo de radio fijo alrededor del centro refinado: asi el numero no
-    # depende de si el pico cae justo en un bin de la FFT o entre dos (con la caja fija de
-    # bins el paso movido parecia perder un 25% de fuerza, y era solo fugas de la ventana)
+    # energy in a circle of fixed radius around the refined centre: that way the number does not depend on
+    # whether the peak falls right on an FFT bin or between two (with the fixed box of bins the moved pitch
+    # seemed to lose 25 % of its strength, and it was only the window's leakage)
     radio = 4.0 / recorte_de(tot)
     d = np.hypot(kx - cx, ky - cy)
     dentro = int((d <= radio).sum())
@@ -78,13 +77,13 @@ def mide(ruta, kh=KH, kv=KV):
     for nombre, canal in (("rojo", 0), ("verde", 1)):
         tot, fr = espectro(im, canal)
         cx, cy, fuerza, piso = pico(tot, fr, kh, kv)
-        if abs(cx) < 0.15:                       # canal plano: no hay porteadora en ese canal
+        if abs(cx) < 0.15:                       # flat channel: there is no carrier in that channel
             fila[nombre] = None
             continue
         fila[nombre] = (cx, cy, fuerza)
         escalas.append(abs(cx))
     if escalas:
-        fila["escala_px_panel_por_px_imagen"] = None   # la pone el de fotos, ver nota abajo
+        fila["escala_px_panel_por_px_imagen"] = None   # set by the photos' one, see the note below
     return fila
 
 

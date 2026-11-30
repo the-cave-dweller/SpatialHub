@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-"""Mide cuanto enrejado de color pinta cada lado en zonas REALMENTE LLANAS.
+"""Measures how much colour gridding each side paints on REALLY FLAT areas.
 
-En una zona llana el ojo izquierdo y el derecho ven lo mismo, asi que una trama
-que solo transporta la diferencia entre ojos no deberia pintar nada. Lo que
-queda ahi (reencaje verde-rojo, grano cuadro a cuadro, periodos llamados) es
-rejilla escrita de mas: se ve en la pantalla y bate con la lente.
+On a flat area the left and right eyes see the same, so a weave that only carries the difference between
+eyes should paint nothing. What is left there (green-red refit, frame-to-frame grain, named periods) is
+grid written in excess: it is seen on the screen and beats with the lens.
 
-Uso: python3 tools/rejilla_en_llano.py FOTO.jpg [FOTO.jpg ...]
+Use: python3 tools/rejilla_en_llano.py PHOTO.jpg [PHOTO.jpg ...]
 """
 import sys
 import numpy as np
 from PIL import Image
 
-K = 160        # lado de la baldosa
-PASI = 40      # paso entre baldosas
-LIMITE_STD = 8.0   # solo baldosas de color de verdad parejo
+K = 160        # side of the tile
+PASI = 40      # step between tiles
+LIMITE_STD = 8.0   # only tiles of really even colour
 
 def planas(lum):
     H, W = lum.shape

@@ -1,14 +1,14 @@
-# simula_jbu.py — un ojo del conversor 2D->3D en numpy, para comparar el metodo de antes (cubica +
-# recorte de canto) con el agrandado guiado (jbu) de v0.62 sin abrir el visor.
-# Entrada: un cuadro 3840x2160 sin tramar y su mapa 518x518 (los que deja `volcado` en serve.conf:
-# /tmp/rampa-trama-cruda.png y /tmp/rampa-profundidad.pgm). Escribe jbu-comp.png (original | antes |
-# guiado) y jbu-zoom.png en la carpeta que se le pase. Solo numpy y Pillow.
-#   python3 tools/simula_jbu.py CARPETA_DE_SALIDA
-# La prueba de verdad es el sombreador: ODYSSEYVK_FUENTE_PNG=cuadro.png ODYSSEYVK_PRUEBA=1
+# simula_jbu.py — one eye of the 2D->3D converter in numpy, to compare the earlier method (cubic + edge trimming) with
+# v0.62's guided upscaling (jbu) without opening the viewer.
+# Input: an unwoven 3840x2160 frame and its 518x518 map (those `volcado` in serve.conf leaves:
+# /tmp/rampa-trama-cruda.png and /tmp/rampa-profundidad.pgm). It writes jbu-comp.png (original | before | guided) and
+# jbu-zoom.png in the folder passed. Only numpy and Pillow.
+#   python3 tools/simula_jbu.py OUTPUT_FOLDER
+# The real test is the shader: ODYSSEYVK_FUENTE_PNG=frame.png ODYSSEYVK_PRUEBA=1
 # ODYSSEYVK_JBU=0|1 odysseyvk test --windowed --no-panel --no-lens --no-scaler --sin-interfaz
-# --mapa-fijo mapa.pgm --apoyo 0.37 --relieve 50 --dump salida
-"""Simulacion de un ojo del conversor 2D->3D: metodo actual (cubica + canto) contra agrandado guiado (JBU).
-Entrada: cuadro completo 3840x2160 y mapa 518x518 de la sesion. Sale un PNG con recortes lado a lado."""
+# --mapa-fijo map.pgm --apoyo 0.37 --relieve 50 --dump output
+"""Simulation of one eye of the 2D->3D converter: current method (cubic + edge) against guided upscaling (JBU).
+Input: the session's complete 3840x2160 frame and 518x518 map. A PNG with side by side crops comes out."""
 import sys
 import numpy as np
 from PIL import Image
@@ -18,14 +18,14 @@ src = np.asarray(Image.open("/tmp/rampa-trama-cruda.png").convert("RGB")).astype
 D = np.asarray(Image.open("/tmp/rampa-profundidad.pgm")).astype(np.float32) / 255.0
 H, W = src.shape[:2]
 n = D.shape[0]
-gain = 0.0059                     # uv por unidad de mapa (relieve 50)
-gpx = gain * W                    # px de pantalla por unidad de mapa
+gain = 0.0059                     # uv per map unit (relief 50)
+gpx = gain * W                    # screen px per map unit
 plano = (D.min() + 0.47 * (D.max() - D.min()))
 tope_fuera, tope_dentro = 12.67, 9.98
 
 
 def hoyos(D, signo):
-    """rellenarVistas de hoyos.cpp para un ojo: esparcir con guarda de superficie cercana y rellenar filas."""
+    """hoyos.cpp's rellenarVistas for one eye: spread with the nearest surface guard and fill rows."""
     val = np.zeros_like(D); ok = np.zeros(D.shape, bool)
     tope = 0.0035 * n + 1.0
     s = np.clip((D - plano) * gain * n, -tope, tope)
@@ -82,7 +82,7 @@ def ojo(M, x0, x1, y0, y1, signo, metodo):
         canto = np.clip(0.004 / np.maximum(np.abs(der), 1e-5), 0.10, 1.0)
         s = (val - plano) * gpx * canto
     else:
-        # estimacion gruesa (cubica sin canto) para saber que color va a mostrar este punto
+        # coarse estimate (cubic without edge) to know which colour this point is going to show
         ax, ay = cr(fu), cr(fv)
         val = np.zeros_like(u)
         for r in range(4):
@@ -117,7 +117,7 @@ b = ojo(ML, x0, x1, y0, y1, +1.0, "jbu")
 orig = src[y0:y1, x0:x1]
 fila = np.concatenate([orig, a, b], 1)
 Image.fromarray((np.clip(fila, 0, 1) * 255).astype(np.uint8)).save(f"{S}/jbu-comp.png")
-# zoom 2x al borde izquierdo del microfono
+# 2x zoom on the microphone's left edge
 zx0, zx1, zy0, zy1 = 260, 460, 0, 330
 z = np.concatenate([orig[zy0:zy1, zx0:zx1], a[zy0:zy1, zx0:zx1], b[zy0:zy1, zx0:zx1]], 1)
 Image.fromarray((np.clip(z, 0, 1) * 255).astype(np.uint8)).resize((z.shape[1] * 2, z.shape[0] * 2), Image.NEAREST).save(f"{S}/jbu-zoom.png")

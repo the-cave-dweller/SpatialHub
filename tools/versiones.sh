@@ -1,19 +1,19 @@
 #!/bin/sh
-# versiones.sh — (v1.18) las versiones anteriores de OdysseyVK, para poder volver.
+# versiones.sh — (v1.18) OdysseyVK's earlier versions, to be able to go back.
 # Rodolfo: «implementa un sistema de fallback que permita regresar hasta dos versiones si el programa funcionaba previo
 # al error».
 #
-#   versiones.sh guardar PREFIJO VERSION si|no   antes de instalar: lo instalado ahora se copia a
-#                                                PREFIJO/lib/odysseyvk/anteriores/FECHA-VERSION (se quedan las dos
-#                                                ultimas). «si|no»: esa version llego a funcionar (un 3D de un minuto)
-#   versiones.sh lista PREFIJO                   una por renglon, la mas nueva primero: carpeta|version|fecha|funcionaba
-#   versiones.sh volver PREFIJO CARPETA          lo guardado en esa carpeta vuelve a su sitio
+#   versiones.sh guardar PREFIX VERSION si|no    before installing: what is installed now is copied to
+#                                                PREFIX/lib/odysseyvk/anteriores/DATE-VERSION (the last two stay).
+#                                                «si|no»: that version got to work (a minute of 3D)
+#   versiones.sh lista PREFIX                    one per line, the newest first: folder|version|date|worked
+#   versiones.sh volver PREFIX FOLDER            what is kept in that folder goes back to its place
 #
-# Lo que se guarda es el programa: bin/odysseyvk, bin/odysseyvk-ajustes, bin/odysseyvk-panel y lib/odysseyvk/*.so (la
-# capa de Vulkan). La regla udev, la calibracion, los ajustes y las redes no cambian de una version a otra y no se tocan.
-# guardar y volver escriben en PREFIJO: los llama install.sh o `odysseyvk volver` con sudo o pkexec. Este guion se
-# instala en PREFIJO/lib/odysseyvk para que la version que quede siempre lo tenga.
-# Se prueba sin root con un PREFIJO de mentira: tools/prueba-versiones.sh
+# What is kept is the program: bin/odysseyvk, bin/odysseyvk-ajustes, bin/odysseyvk-panel and lib/odysseyvk/*.so (the Vulkan
+# layer). The udev rule, the calibration, the settings and the networks do not change between versions and are not touched.
+# guardar and volver write in PREFIX: install.sh or `odysseyvk volver` call them with sudo or pkexec. This script is
+# installed in PREFIX/lib/odysseyvk so that whichever version stays always has it.
+# Tested without root with a fake PREFIX: tools/prueba-versiones.sh
 set -eu
 
 uso() { sed -n '2,12p' "$0" >&2; exit 2; }
@@ -22,7 +22,7 @@ orden=$1
 prefijo=$2
 almacen="$prefijo/lib/odysseyvk/anteriores"
 
-# los ficheros del programa que hay ahora en PREFIJO, relativos a el
+# the program's files there are now in PREFIX, relative to it
 programa() {
   for f in bin/odysseyvk bin/odysseyvk-ajustes bin/odysseyvk-panel; do
     [ -f "$prefijo/$f" ] && echo "$f"
@@ -33,7 +33,7 @@ programa() {
   return 0
 }
 
-# las carpetas guardadas, la mas nueva primero (su nombre empieza por la fecha)
+# the kept folders, the newest first (their name starts with the date)
 guardadas() {
   [ -d "$almacen" ] || return 0
   for d in "$almacen"/*/; do
@@ -43,7 +43,7 @@ guardadas() {
 
 huella() { [ -f "$1" ] && cksum < "$1" || echo nada; }
 
-# con sus permisos, su fecha y sus capacidades (el visor puede llevar las de setcap); si el cp no sabe, al menos lo primero
+# with their permissions, date and capabilities (the viewer may carry setcap's); if cp cannot, at least the first
 copia() { cp --preserve=all "$1" "$2" 2>/dev/null || cp -p "$1" "$2"; }
 
 case "$orden" in
@@ -52,8 +52,8 @@ case "$orden" in
     version=$3
     funcionaba=$4
     [ -f "$prefijo/bin/odysseyvk" ] || { echo "no hay nada instalado que guardar"; exit 0; }
-    # la misma que una ya guardada (se reinstala lo mismo, o se habia vuelto a ella): no gasta un hueco, solo se apunta
-    # si ya funcionaba
+    # the same as one already kept (the same is reinstalled, or it had been gone back to): it spends no slot, it is only
+    # noted if it already worked
     ahora=$(huella "$prefijo/bin/odysseyvk")
     for g in $(guardadas); do
       if [ "$(huella "$almacen/$g/bin/odysseyvk")" = "$ahora" ]; then
@@ -72,7 +72,7 @@ case "$orden" in
     done
     { echo "version=$version"; echo "fecha=$(date '+%Y-%m-%d %H:%M')"; echo "funcionaba=$funcionaba"; } > "$almacen/$carpeta/info"
     echo "guardada la version $version en $almacen/$carpeta"
-    # se quedan las dos ultimas
+    # the last two stay
     guardadas | tail -n +3 | while read -r vieja; do
       case "$vieja" in */*|""|.*) continue ;; esac
       rm -rf "${almacen:?}/$vieja"
@@ -93,7 +93,7 @@ case "$orden" in
     case "$carpeta" in */*|""|.*) echo "esa no es una version guardada: $carpeta" >&2; exit 1 ;; esac
     origen="$almacen/$carpeta"
     [ -f "$origen/info" ] && [ -f "$origen/bin/odysseyvk" ] || { echo "no esta guardada: $carpeta" >&2; exit 1; }
-    # cada fichero se copia al lado y se cambia de golpe: el programa que corre no se queda a medias
+    # each file is copied next to it and changed in one go: the running program is not left half done
     (cd "$origen" && find bin lib -type f 2>/dev/null) | while read -r f; do
       mkdir -p "$prefijo/$(dirname "$f")"
       copia "$origen/$f" "$prefijo/$f.volviendo"

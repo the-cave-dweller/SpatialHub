@@ -1,5 +1,5 @@
-# embed.cmake — mete un fichero binario (SPIR-V generado) dentro de una cabecera C++.
-# Uso: cmake -DSRC=a.spv -DNAME=aSpv -DDST=a_sp.h -P embed.cmake
+# embed.cmake — puts a binary file (generated SPIR-V) inside a C++ header.
+# Use: cmake -DSRC=a.spv -DNAME=aSpv -DDST=a_sp.h -P embed.cmake
 if(NOT SRC OR NOT DST OR NOT NAME)
   message(FATAL_ERROR "embed.cmake necesita SRC, DST y NAME")
 endif()

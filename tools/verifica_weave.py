@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""verifica_weave.py — comprueba el entrelazado del C++ contra el oráculo Python.
+"""verifica_weave.py — checks the C++ weave against the Python oracle.
 
-Renderiza `odysseyvk weave --solid` (fuente plana: mitad izquierda roja, derecha verde)
-y reproduce en numpy el mismo cálculo (atributos de esquina del oráculo paramétrico,
-interpolación bilineal como la GPU, mapas de corrección muestreados como GL lineal,
-filtro triangular y crosstalk). Deben coincidir a pocos LSB.
+It renders `odysseyvk weave --solid` (flat source: left half red, right half green) and reproduces the same
+computation in numpy (corner attributes of the parametric oracle, bilinear interpolation like the GPU,
+correction maps sampled like linear GL, triangular filter and crosstalk). They must match within a few LSB.
 """
 import os
 import subprocess
@@ -32,7 +31,7 @@ def png_to_array(path):
 
 
 def sample_gray(path, u, v):
-    """Muestrea un PNG en escala de grises como GL_TEXTURE_2D lineal + CLAMP_TO_EDGE."""
+    """Samples a greyscale PNG like linear GL_TEXTURE_2D + CLAMP_TO_EDGE."""
     import PIL.Image as I
     im = np.asarray(I.open(path).convert("L"), np.float64) / 255.0
     th, tw = im.shape
@@ -63,13 +62,13 @@ def main():
     mn = min(min(f[2]) for f in fa)
     v4min = int(np.floor(mn))
 
-    # recorte a comprobar
+    # crop to check
     y0s, y1s, x0s, x1s = 1000, 1016, 1200, 1560
     ys = np.arange(y0s, y1s)
     xs = np.arange(x0s, x1s)
     X, Y = np.meshgrid(xs, ys)
     u = (X + 0.5) / W
-    v = (Y + 0.5) / H                     # v = 0 arriba (igual que el VBO del C++)
+    v = (Y + 0.5) / H                     # v = 0 at the top (like the C++ VBO)
 
     def bil(get):
         a, b, c, d = (get(f) for f in fa)
@@ -95,8 +94,8 @@ def main():
     rsq = 1.0 / np.sqrt(1.0 + v3x * v3x + v3y * v3y)
     base = fx * rsq - 2.0 * fy * (corrB - 0.5) + corrA
 
-    # fuente plana: con la convención validada, la vista IZQUIERDA sale de la mitad DERECHA
-    # del archivo (verde) y la DERECHA de la mitad IZQUIERDA (rojo).
+    # flat source: with the validated convention, the LEFT view comes from the file's RIGHT half (green)
+    # and the RIGHT one from the LEFT half (red).
     L = np.array([0.0, 1.0, 0.0])
     R = np.array([1.0, 0.0, 0.0])
     L = (L - 0.5) * CONTRAST + 0.5

@@ -1,8 +1,8 @@
 #!/bin/sh
-# Descarga el modelo de detección de cara que usa `ctl track`.
-# YuNet (opencv_zoo, licencia Apache-2.0): 232.589 bytes.
-# El repositorio de OpenCV sirve el binario desde Hugging Face; la ruta de
-# raw.githubusercontent.com da 404, así que se usa esa y se comprueba la suma.
+# Downloads the face detection model `ctl track` uses.
+# YuNet (opencv_zoo, Apache-2.0 licence): 232,589 bytes.
+# OpenCV's repository serves the binary from Hugging Face; the raw.githubusercontent.com
+# path gives 404, so that one is used and its checksum verified.
 set -e
 DIR="$(dirname "$0")/.."
 DEST="$DIR/modelos/face_detection_yunet_2023mar.onnx"

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Los graficos del README corto (v1.18), en ingles (docs/img/readme) y en español (docs/img/readme/es).
+"""The graphics of the short README (v1.18), in English (docs/img/readme) and in Spanish (docs/img/readme/es).
 
-  python3 tools/graficos-readme.py            los dibujos (SVG) y las capturas de la interfaz
-  python3 tools/graficos-readme.py dibujos    solo los dibujos
+  python3 tools/graficos-readme.py            the drawings (SVG) and the interface captures
+  python3 tools/graficos-readme.py dibujos    only the drawings
 
 Rodolfo: «reescribe el git, hazlo simple, corto y con muchas explicaciones graficas de todo para resaltar sus ventajas».
-Los dibujos son SVG escritos aqui (se ven igual en el tema claro y en el oscuro de GitHub: llevan su fondo). Las cifras
-son las medidas, y estan en CAMBIOS.md: no se cambian aqui sin medir otra vez. Las capturas de la interfaz se pintan con
-`odysseyvk ctl hud` en un HOME aparte, como en tools/capturas-readme.py. Las dos fotos de profundidad
-(juego-y-profundidad.png y dlss-y-uso.png) son de cuadros reales y no se rehacen aqui."""
+The drawings are SVG written here (they look the same in GitHub's light and dark themes: they carry their background). The
+figures are the measured ones, and they are in CAMBIOS.md: they are not changed here without measuring again. The
+interface captures are painted with `odysseyvk ctl hud` in a separate HOME, as in tools/capturas-readme.py. The two depth
+photos (juego-y-profundidad.png and dlss-y-uso.png) are of real frames and are not remade here."""
 import os, subprocess, sys, tempfile
 from xml.sax.saxutils import escape as esc
 
@@ -97,16 +97,16 @@ def cabecera(L):
     return svg(960, 232, c)
 
 def icono(k, cx, cy, color):
-    if k == 0:   # un triangulo de reproducir
+    if k == 0:   # a play triangle
         return f'<path d="M{cx - 11},{cy - 15} L{cx + 15},{cy} L{cx - 11},{cy + 15} Z" fill="{color}"/>\n'
-    if k == 1:   # de cerca (claro) a lejos (oscuro)
+    if k == 1:   # from near (light) to far (dark)
         return "".join(f'<rect x="{cx - 24 + i * 12}" y="{cy - 14}" width="12" height="28" fill="{color}" opacity="{1.0 - i * 0.22:.2f}"/>\n' for i in range(4))
-    if k == 2:   # dos vistas, una corrida
+    if k == 2:   # two views, one shifted
         return (f'<rect x="{cx - 24}" y="{cy - 15}" width="34" height="24" rx="3" fill="none" stroke="{color}" stroke-width="2.5"/>\n'
                 f'<rect x="{cx - 10}" y="{cy - 9}" width="34" height="24" rx="3" fill="{TARJETA}" stroke="{color}" stroke-width="2.5"/>\n')
-    if k == 3:   # la trama: rayas inclinadas
+    if k == 3:   # the weave: slanted stripes
         return "".join(f'<line x1="{cx - 22 + i * 9}" y1="{cy + 15}" x2="{cx - 13 + i * 9}" y2="{cy - 15}" stroke="{color}" stroke-width="3.5" opacity="{1.0 if i % 2 == 0 else 0.45}"/>\n' for i in range(5))
-    # un ojo
+    # an eye
     return (f'<path d="M{cx - 25},{cy} Q{cx},{cy - 21} {cx + 25},{cy} Q{cx},{cy + 21} {cx - 25},{cy} Z" fill="none" stroke="{color}" stroke-width="2.5"/>\n'
             f'<circle cx="{cx}" cy="{cy}" r="7.5" fill="{color}"/>\n')
 
@@ -157,8 +157,8 @@ def caras(L):
     return svg(960, 306, c)
 
 def videos(L):
-    """(v1.23) lo nuevo de los videos, para que se vea: cuatro fichas con su cifra grande (Rodolfo: «actualiza el readme un
-    poco solo con lo llamativo y que destaque mucho»). Sin «Movie Mode»: «no me gusta lo del movie mode porque no me parece
+    """(v1.23) what is new for videos, so that it is seen: four cards with their large figure (Rodolfo: «actualiza el readme un
+    poco solo con lo llamativo y que destaque mucho»). Without «Movie Mode»: «no me gusta lo del movie mode porque no me parece
     util aun»"""
     c = caja(40, 26, 76, 30, AMBAR, AMBAR, 8, 0) + t(78, 47, L["nuevo"], 15, FONDO, 800, "middle")
     c += t(132, 50, L["videos"], 28, TINTA, 800) + t(920, 50, L["videos2"], 14, TENUE, 400, "end")
@@ -185,7 +185,7 @@ if __name__ == "__main__":
     dibujos()
 
 
-# ---- las capturas de la interfaz: pintadas con `odysseyvk ctl hud`, en un HOME aparte ----
+# ---- the interface captures: painted with `odysseyvk ctl hud`, in a separate HOME ----
 PANTALLAS = "DP-1|SAM|Odyssey G90XF|3840x2160;HDMI-A-1|GSM|LG ULTRAGEAR|2560x1440"
 
 def pinta(casa, lengua, nombre, w=3840, h=2160, **env):
@@ -218,8 +218,8 @@ def capturas():
         def guarda(im, nombre):
             im.save(os.path.join(dd, nombre), optimize=True)
             print("  ", os.path.join(dest, nombre), im.size)
-        # la cabecera del panel en el monitor 3D (SpatialHub, azul) y en uno normal (ShaderHub, rojo, con su modo
-        # rendimiento): arriba, las pantallas conectadas; debajo, las teselas y las pestanas
+        # the panel's header on the 3D monitor (SpatialHub, blue) and on a normal one (ShaderHub, red, with its performance
+        # mode): at the top, the connected screens; below, the tiles and the tabs
         conf = os.path.join(casa, ".config", "odysseyvk", "serve.conf")
         def franja(im):
             im = sobre_fondo(im, margen=0, ancho=1400)
@@ -227,7 +227,7 @@ def capturas():
         guarda(franja(pinta(casa, lengua, "p3d", ODYSSEYVK_HUD_PANEL=3)), "panel-spatialhub.png")
         open(conf, "a").write("pantalla_hub = HDMI-A-1\n")
         guarda(franja(pinta(casa, lengua, "p2d", ODYSSEYVK_HUD_PANEL=3, ODYSSEYVK_SHADERHUB_RENDIMIENTO=1)), "panel-shaderhub.png")
-        # las dos pastillas, la que flota sobre el juego
+        # the two pills, the one that floats over the game
         guarda(sobre_fondo(pinta(casa, lengua, "s3d", 2560, 1440, ODYSSEYVK_HUD_ASK=0), margen=24), "pill-spatialhub.png")
         guarda(sobre_fondo(pinta(casa, lengua, "s2d", 2560, 1440, ODYSSEYVK_HUD_ASK=0, ODYSSEYVK_HUD_PASTILLA2D="1,2",
                                  ODYSSEYVK_SHADERHUB_RENDIMIENTO=1), margen=24), "pill-shaderhub.png")

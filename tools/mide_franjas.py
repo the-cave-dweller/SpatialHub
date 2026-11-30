@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Mide de dónde salen las franjas verticales del 3D, con los volcados del visor.
+"""Measures where the 3D's vertical bands come from, with the viewer's dumps.
 
-Uso:
-    odysseyvk capture3d ... --dump /tmp/chk --volcado-seguir     # o `volcado = /tmp/chk` en serve.conf
+Use:
+    odysseyvk capture3d ... --dump /tmp/chk --volcado-seguir     # or `volcado = /tmp/chk` in serve.conf
     python3 tools/mide_franjas.py /tmp/chk
 
-Mira tres cosas y las compara:
-  * la trama con el relieve puesto   (`chk-trama-vulkan.png` / `chk-trama-con-mapa.png`)
-  * la misma trama con el releve fuera (`chk-trama-sin-releve.png`)
-  * el mapa de profundidad            (`chk-profundidad.pgm`)
+It looks at three things and compares them:
+  * the weave with the relief on       (`chk-trama-vulkan.png` / `chk-trama-con-mapa.png`)
+  * the same weave with the relief off (`chk-trama-sin-releve.png`)
+  * the depth map                      (`chk-profundidad.pgm`)
 
-Una franja que está en la trama con relieve y NO en la trama sin relieve sale del mapa de
-profundidad (sus curvas de nivel). Una que está en las dos, o que además se mueve al cambiar
-el paso de lente, sale de la trama.
+A band that is in the weave with relief and NOT in the weave without it comes from the depth map
+(its contour lines). One that is in both, or that also moves when the lens pitch changes, comes
+from the weave.
 """
 import argparse
 import os
@@ -21,12 +21,12 @@ import sys
 import numpy as np
 from PIL import Image
 
-PX_PANEL = 3840.0      # ancho del panel; sirve para pasar celdas del mapa a píxeles
+PX_PANEL = 3840.0      # panel width; used to turn map cells into pixels
 
 
-# ---------------------------------------------------------------- lecturas
+# ---------------------------------------------------------------- reads
 def load_rgb(path):
-    """PNG/PPM/PGM -> float64 luminancia, y el trío de canales si los hay."""
+    """PNG/PPM/PGM -> float64 luminance, and the three channels if there are any."""
     im = Image.open(path)
     a = np.asarray(im)
     if a.ndim == 2:
@@ -44,7 +44,7 @@ def gauss1d(sigma):
 
 
 def difusa(y, s1, s2):
-    """Pase de banda horizontal: lo que cambia a escala s1 menos lo que cambia a escala s2."""
+    """Horizontal band pass: what changes at scale s1 minus what changes at scale s2."""
     k1, k2 = gauss1d(s1), gauss1d(s2)
     a = np.apply_along_axis(lambda v: np.convolve(v, k1, mode="same"), 1, y)
     b = np.apply_along_axis(lambda v: np.convolve(v, k2, mode="same"), 1, y)
@@ -52,16 +52,16 @@ def difusa(y, s1, s2):
 
 
 def espectro_x(y, win_lo=3.0, win_hi=900.0):
-    """Espectro medio de las filas, en el tramo de periodos que nos interesa.
+    """Average spectrum of the rows, over the stretch of periods of interest.
 
-    Se promedia el módulo por fila en vez de promediar la imagen: si las franjas están
-    desfasadas entre filas, promediar la imagen las borra y promediar módulos las deja.
+    The modulus is averaged per row instead of averaging the image: if the bands are out of phase
+    between rows, averaging the image erases them and averaging moduli leaves them.
     """
     h, w = y.shape
     det = np.hanning(w)
-    f = np.fft.rfftfreq(w, d=1.0)           # ciclos por píxel
+    f = np.fft.rfftfreq(w, d=1.0)           # cycles per pixel
     mag = np.zeros(f.size)
-    paso = max(1, h // 400)                # con 400 filas basta
+    paso = max(1, h // 400)                # 400 rows are enough
     for i in range(0, h, paso):
         fila = y[i] - y[i].mean()
         mag += np.abs(np.fft.rfft(fila * det))
@@ -72,7 +72,7 @@ def espectro_x(y, win_lo=3.0, win_hi=900.0):
 
 
 def picos(f, mag, per, val, n=6, umbral=2.2):
-    """Los máximos más altos del tramo, con cuánto sobresalen del ruido de alrededor."""
+    """The highest maxima of the stretch, with how much they stand out from the noise around."""
     m = mag.copy()
     m[~val] = -1.0
     med = np.median(mag[val]) if val.any() else 0.0
@@ -86,7 +86,7 @@ def picos(f, mag, per, val, n=6, umbral=2.2):
                 ent = max(med, 1e-9)
             out.append((m[i] / ent, per[i], mag[i], f[i]))
     out.sort(reverse=True)
-    # junta picos demasiado juntos (un mismo haz con dos puntas)
+    # join peaks too close together (one beam with two tips)
     jun, vistos = [], []
     for r, p, a, fr in out:
         if any(abs(p - q) / q < 0.05 for q in vistos):
@@ -99,7 +99,7 @@ def picos(f, mag, per, val, n=6, umbral=2.2):
 
 
 def energia_local(y, s1=6.0, s2=40.0, tile=96):
-    """Dónde están las franjas: RMS del pase de banda en cuadros de tile x tile."""
+    """Where the bands are: RMS of the band pass in tile x tile squares."""
     bp = difusa(y, s1, s2)
     h, w = y.shape
     ty, tx = h // tile, w // tile
@@ -113,12 +113,12 @@ def energia_local(y, s1=6.0, s2=40.0, tile=96):
 
 
 def porteadora_local(y, salto_fila=8, venta=9, umbral_rad=1.2):
-    """Dónde la raya de la trama cambia de fase de golpe, fila por fila.
+    """Where the weave's line changes phase suddenly, row by row.
 
-    La trama es una rayita de unos 1,8 px de periodo. Si el paso no cuadra con la lente,
-    o si el mapa de profundidad mueve el desplazamiento de un ojo, esa rayita cambia de
-    fase de golpe y el golpe se ve como una franja vertical (o como un borde roto). Aqui
-    se baja la rayita al cero con un porteador complejo y se cuentan los golpes.
+    The weave is a thin line with a period of some 1.8 px. If the pitch does not match the lens, or if
+    the depth map moves an eye's shift, that line changes phase suddenly and the jump is seen as a
+    vertical band (or as a broken edge). Here the line is brought down to zero with a complex carrier
+    and the jumps are counted.
     """
     h, w = y.shape
     f, mag, per, val = espectro_x(y, win_lo=1.6, win_hi=2.8)
@@ -127,14 +127,14 @@ def porteadora_local(y, salto_fila=8, venta=9, umbral_rad=1.2):
     i = int(np.argmax(np.where(val, mag, -1)))
     f0 = float(f[i])
     mue = y[::salto_fila]
-    bp = mue - difusa(mue, 1.0, 2.6)             # deja solo la rayita fina de la trama
+    bp = mue - difusa(mue, 1.0, 2.6)             # leaves only the weave's thin line
     x = np.arange(w, dtype=np.float64)
     z = bp * np.exp(-2j * np.pi * f0 * x)
     k = np.ones(venta) / venta
     zr = np.stack([np.convolve(fila, k, mode="same") for fila in z])
     amp = np.abs(zr)
     gap = 8
-    bruto = np.angle(zr[:, gap:] * np.conj(zr[:, :-gap]))   # vuelta de fase en 8 px
+    bruto = np.angle(zr[:, gap:] * np.conj(zr[:, :-gap]))   # phase turn over 8 px
     fuertes = np.abs(bruto) > umbral_rad
     por_mil = 1000.0 * fuertes.mean(axis=1)
     sep = []
@@ -142,7 +142,7 @@ def porteadora_local(y, salto_fila=8, venta=9, umbral_rad=1.2):
         pos = np.flatnonzero(fuertes[r])
         if pos.size > 4:
             sep.extend(np.diff(pos).tolist())
-    desfave = float(np.median(bruto)) / (2.0 * np.pi * gap)  # ciclos/px de mas o de menos
+    desfave = float(np.median(bruto)) / (2.0 * np.pi * gap)  # cycles/px too many or too few
     return {
         "f0": f0,
         "periodo_px": 1.0 / f0 if f0 > 0 else float("nan"),
@@ -155,7 +155,7 @@ def porteadora_local(y, salto_fila=8, venta=9, umbral_rad=1.2):
 
 
 def mapa_niveles(g):
-    """Del mapa de profundidad: cuántos niveles hay y de qué ancho son las mesetas."""
+    """From the depth map: how many levels there are and how wide the plateaus are."""
     h, w = g.shape
     celdas = {}
     largos, saltos = [], []
@@ -219,7 +219,7 @@ def main():
                   % (pp, fr, min(r, 9999.0), am))
         hallazgos[etiqueta] = ps
 
-    # el porteador de la trama: con kx = 0,55394 ciclos/px sale un pico espejo a 0,4461
+    # the weave's carrier: with kx = 0.55394 cycles/px a mirror peak comes out at 0.4461
     for etiqueta, (p, y) in datos.items():
         f, mag, per, val = espectro_x(y, win_lo=1.6, win_hi=2.8)
         if val.any():

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Hace de visor de OdysseyVK frente a la capa (v1.18): le dice que lee (su latido), espera a que copie y guarda una
-profundidad del juego, la que el visor recibiria. Es la pareja de simula-capa.py, que hace de capa.
+"""Acts as OdysseyVK's viewer before the layer (v1.18): it says it reads (its heartbeat), waits for it to copy and saves one
+depth of the game, the one the viewer would get. It is the partner of simula-capa.py, which acts as the layer.
 
-  python3 tools/lee-capa.py SALIDA [--segundos 20] [--espera 60]
+  python3 tools/lee-capa.py OUTPUT [--segundos 20] [--espera 60]
   python3 tools/lee-capa.py - --fases no:15,si:15,no:15,si:15 [--tarjeta 0]
 
-Con --fases no guarda nada: mide. En cada fase «si» le dice a la capa que lee (y la capa copia la profundidad en cada
-cuadro); en cada «no», calla (y a los 2 s la capa deja de copiar). De cada una dice los cuadros que presenta el juego
-por segundo (los cuenta la capa, con visor o sin el), las copias por segundo y, con --tarjeta N, lo que marca nvidia-smi
-de esa tarjeta. Los 3 primeros segundos de cada fase no cuentan. Es lo que le cuesta al juego dar su profundidad.
+With --fases it saves nothing: it measures. In each «si» phase it tells the layer it reads (and the layer copies the depth on
+each frame); in each «no», it keeps quiet (and after 2 s the layer stops copying). For each one it says the frames the game
+presents per second (the layer counts them, with a viewer or without), the copies per second and, with --tarjeta N, what
+nvidia-smi shows for that card. The first 3 seconds of each phase do not count. It is what giving its depth costs the game.
 
-Deja SALIDA.r32f (float32, la fila de arriba primero), SALIDA.png (de negro = 0 a blanco = el maximo) y dice sus medidas.
-ODYSSEYVK_PROFUNDIDAD_SHM cambia la memoria compartida, como en la capa y en el visor. D32 y D16 (con o sin estarcido).
-El protocolo: capa/protocolo.h."""
+It leaves OUTPUT.r32f (float32, the top row first), OUTPUT.png (from black = 0 to white = the maximum) and says its measures.
+ODYSSEYVK_PROFUNDIDAD_SHM changes the shared memory, as in the layer and the viewer. D32 and D16 (with or without stencil).
+The protocol: capa/protocolo.h."""
 import argparse
 import mmap
 import os
@@ -34,7 +34,7 @@ def main():
     nombre = os.environ.get("ODYSSEYVK_PROFUNDIDAD_SHM", f"/odysseyvk-profundidad-{os.getuid()}")
     ruta = "/dev/shm" + nombre
     t0 = time.monotonic()
-    # la de un juego que ya no corre (lo mataron y no la borro) no vale: se espera a la de uno vivo
+    # that of a game no longer running (it was killed and did not delete it) is not valid: a live one's is waited for
     def abre():
         try:
             fd = os.open(ruta, os.O_RDWR)
@@ -119,7 +119,7 @@ def main():
         return
     seq0, tini = None, time.monotonic()
     while time.monotonic() - tini < a.segundos:
-        # la capa rehace la memoria cuando cambia la medida de la profundidad (otro modo del escalador): se sigue a la nueva
+        # the layer remakes the memory when the depth's measure changes (another upscaler mode): the new one is followed
         try:
             if os.stat(ruta).st_ino != inodo:
                 r = abre()
@@ -131,7 +131,7 @@ def main():
         except OSError:
             pass
         struct.pack_into("<Q", m, 48, time.monotonic_ns())   # lectorLatido
-        struct.pack_into("<II", m, 120, 0, 0)                # sin mascara del HUD, sin tope
+        struct.pack_into("<II", m, 120, 0, 0)                # without a HUD mask, without a limit
         if seq0 is None and cab()[9]:
             seq0 = (cab()[9], time.monotonic())
         time.sleep(0.1)
@@ -155,10 +155,10 @@ def main():
     if datos is None:
         sys.exit("[lee] no salio ningun cuadro entero en 20 intentos")
     import array
-    if bpp == 4 and formato in (126, 130):      # D32_SFLOAT, con o sin estarcido
+    if bpp == 4 and formato in (126, 130):      # D32_SFLOAT, with or without stencil
         f = array.array("f")
         f.frombytes(datos)
-    elif bpp == 2 and formato in (124, 128):    # D16_UNORM, con o sin estarcido: a 0..1
+    elif bpp == 2 and formato in (124, 128):    # D16_UNORM, with or without stencil: to 0..1
         u = array.array("H")
         u.frombytes(datos)
         f = array.array("f", (v / 65535.0 for v in u))

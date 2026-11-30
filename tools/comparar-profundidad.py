@@ -1,32 +1,33 @@
 #!/usr/bin/env python3
-"""La profundidad del juego (la que DLSS recibe) contra la de la red, en el mismo cuadro (v1.13).
+"""The game's depth (the one DLSS gets) against the network's, on the same frame (v1.13).
 
 Rodolfo: «check if any improvements can be made here with it, either with dlss5 method of getting
-the depth or with the gpu part» y «Yes, set up the test». Neural Forge (github.com/labj1987/
-neural-forge) vive dentro del juego como capa de Vulkan y sabe cual de sus imagenes es la
-profundidad que recibe DLSS; su volcado (`neural-forge-cli shmctl dump-cache --holds 2`) la deja en
-un archivo junto al color de ese mismo cuadro. Esto la pone frente a la de nuestra red:
+the depth or with the gpu part» and «Yes, set up the test». Neural Forge (github.com/labj1987/
+neural-forge) lives inside the game as a Vulkan layer and knows which of its images is the depth
+DLSS gets; its dump (`neural-forge-cli shmctl dump-cache --holds 2`) leaves it in a file next to
+that same frame's colour. This puts it against our network's:
 
   python3 tools/comparar-profundidad.py ~/.local/share/neural-forge/captures/preupscale-cache-<ms>
-          [--hold N] [--salida CARPETA] [--relieve 50] [--gpu 1]
+          [--hold N] [--salida FOLDER] [--relieve 50] [--gpu 1]
 
-1. El color del volcado (HDR lineal, a la resolucion de render) se tonifica a una imagen normal y
-   se lleva a 3840x2160 (con bandas si no es 16:9).
-2. La profundidad del juego pasa a cercania: con Z invertida (lo lejano a 0) es el propio valor y
-   con Z normal 1 - valor. En los dos casos es lineal en 1/distancia, que es lo que pide el relieve
-   (la red de profundidad da lo mismo: disparidad relativa), asi que no hacen falta los planos
-   cercano y lejano del juego. Se lleva a 0..1 con los percentiles 1 y 99, sin el cielo.
-3. El visor aparte (tools/prueba-aparte.sh: sin ventana, sin tocar la sesion 3D) corre la red en
-   ese cuadro y deja su mapa, su plano de la pantalla y su vista de profundidad (Ctrl+Mayus+9).
-4. El plano de la pantalla del juego se pone en la misma cosa que eligio la red (la mediana de la
-   profundidad del juego donde la red cae en su plano), para que las dos vistas se comparen igual.
-5. Los dos mapas pasan por el MISMO camino (--mapa-fijo, con la imagen como guia de los cantos):
-   la vista de profundidad y la vista del ojo izquierdo (sonda 16) de cada uno.
-6. Sale `comparacion.png` (los mapas, las vistas de profundidad y un recorte de los dos ojos
-   izquierdos en el canto mas marcado del juego) y `resumen.txt` con los numeros.
+1. The dump's colour (linear HDR, at the render resolution) is tone mapped to a normal image and
+   taken to 3840x2160 (with bars if it is not 16:9).
+2. The game's depth becomes nearness: with reversed Z (the far at 0) it is the value itself and
+   with normal Z 1 - value. In both cases it is linear in 1/distance, which is what the relief asks
+   for (the depth network gives the same: relative disparity), so the game's near and far planes
+   are not needed. It is taken to 0..1 with percentiles 1 and 99, without the sky.
+3. The separate viewer (tools/prueba-aparte.sh: without a window, without touching the 3D session)
+   runs the network on that frame and leaves its map, its screen plane and its depth view
+   (Ctrl+Shift+9).
+4. The game's screen plane is put on the same thing the network chose (the median of the game's
+   depth where the network falls on its plane), so that the two views compare equally.
+5. The two maps go through the SAME path (--mapa-fijo, with the image as the edges' guide): the
+   depth view and the left eye's view (probe 16) of each one.
+6. It outputs `comparacion.png` (the maps, the depth views and a crop of the two left eyes on the
+   game's most marked edge) and `resumen.txt` with the numbers.
 
-Nada toca el HOME de verdad: el visor corre con un HOME dentro de la carpeta de salida, que solo
-enlaza (para leer) la carpeta de las redes. Solo numpy y Pillow."""
+Nothing touches the real HOME: the viewer runs with a HOME inside the output folder, which only
+links (to read) the networks' folder. Only numpy and Pillow."""
 import argparse
 import json
 import os
@@ -64,25 +65,25 @@ def leer_volcado(carpeta, hold):
 
 
 def tonificar(col, exposicion):
-    """HDR lineal -> sRGB de 8 bits: la exposicion del volcado si la hay, luego una clave automatica
-    (media logaritmica a 0,18) y la curva ACES de Narkowicz"""
+    """linear HDR -> 8-bit sRGB: the dump's exposure if there is one, then an automatic key (logarithmic mean
+    to 0.18) and Narkowicz's ACES curve"""
     x = col * (exposicion if exposicion and exposicion > 0 else 1.0)
     lum = 0.2126 * x[..., 0] + 0.7152 * x[..., 1] + 0.0722 * x[..., 2]
     clave = float(np.exp(np.mean(np.log(np.maximum(lum, 1e-4)))))
-    x = x * min(max(0.18 / max(clave, 1e-4), 0.25), 8.0)   # topada: una escena oscura sigue oscura
+    x = x * min(max(0.18 / max(clave, 1e-4), 0.25), 8.0)   # capped: a dark scene stays dark
     x = np.clip((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0)
     x = np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
     return (np.clip(x, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
 def cercania(dep):
-    """profundidad del dispositivo -> cercania 0..1 (1 = cerca) y la mascara de lo lejano (cielo)"""
+    """device depth -> nearness 0..1 (1 = near) and the mask of the far (sky)"""
     n0, n1 = int(np.count_nonzero(dep <= 0.0)), int(np.count_nonzero(dep >= 1.0))
     h = dep.shape[0]
     if max(n0, n1) > 0.002 * dep.size and n0 != n1:
-        invertida = n0 > n1                      # el cielo se limpia a lo lejano: 0 con Z invertida
+        invertida = n0 > n1                      # the sky is cleared to the far end: 0 with reversed Z
         motivo = f"{n0} puntos a 0 y {n1} a 1"
-    else:                                         # sin cielo: el suelo (abajo) suele estar mas cerca
+    else:                                         # without sky: the ground (below) is usually nearer
         abajo, arriba = float(dep[3 * h // 4:].mean()), float(dep[:h // 4].mean())
         invertida = abajo > arriba
         motivo = f"media abajo {abajo:.4f} y arriba {arriba:.4f}"
@@ -98,7 +99,7 @@ def cercania(dep):
 
 
 def a16x9(img, relleno):
-    """con bandas a los lados (o arriba y abajo) hasta 16:9; devuelve la imagen y la caja util"""
+    """with bars on the sides (or above and below) up to 16:9; returns the image and the useful box"""
     h, w = img.shape[:2]
     if abs(w / h - 16 / 9) < 0.01:
         return img, (0, 0, w, h)
@@ -124,7 +125,7 @@ def leer_pgm(ruta):
 
 
 def visor(casa, salida, nombre, entorno, args, gpu):
-    """una pasada del visor aparte; devuelve su registro"""
+    """one run of the separate viewer; returns its log"""
     env = [f"HOME={casa}", f"XDG_CONFIG_HOME={casa}/.config", f"ODYSSEYVK_GPU={gpu}",
            "ODYSSEYVK_FUENTE_VIVA=1", "ODYSSEYVK_VOLCADO_CUADRO=150"] + entorno
     orden = [APARTE, "-t", "60", "-e", os.path.join(salida, "estado")] + env + ["--"] + args + \
@@ -164,7 +165,7 @@ def main():
     color16, caja = a16x9(color, 0)
     Image.fromarray(color16).resize((W4K, H4K), Image.LANCZOS).convert("RGBA").save(os.path.join(salida, "cuadro4k.png"))
 
-    # un HOME aparte: la configuracion de las pruebas y las redes enlazadas para leer
+    # a separate HOME: the tests' configuration and the networks linked to be read
     casa = os.path.join(salida, "home")
     os.makedirs(os.path.join(casa, ".config", "odysseyvk"), exist_ok=True)
     with open(os.path.join(casa, ".config", "odysseyvk", "serve.conf"), "w") as f:
@@ -178,24 +179,24 @@ def main():
 
     print(f"[comparar] {man.get('game', '?')} · render {w}x{h} · {man.get('depth_format')} · "
           f"Z {'invertida' if invertida else 'normal'} ({motivo}) · cielo {100 * cielo:.1f} %")
-    # 1) la red en este cuadro: su mapa, su plano y su vista de profundidad
+    # 1) the network on this frame: its map, its plane and its depth view
     reg = visor(casa, salida, "red", [f"ODYSSEYVK_FUENTE_PNG={cuadro4k}", "ODYSSEYVK_VER_PROFUNDIDAD=1"],
                 ["--conver"], a.gpu)
     planos = re.findall(r"apoyo (\d+)% del rango", reg)
     plano_red = int(planos[-1]) / 100.0 if planos else 0.5
     mapa_red = leer_pgm(os.path.join(salida, "red-profundidad.pgm"))
 
-    # 2) el plano del juego en la misma cosa que eligio la red
+    # 2) the game's plane on the same thing the network chose
     m16, (bx, by, bw, bh) = a16x9(m, np.nan)
     red_a = np.asarray(Image.fromarray((mapa_red * 255).astype(np.uint8)).resize(
         (m16.shape[1], m16.shape[0]), Image.BILINEAR)).astype(np.float32) / 255.0
     util = ~np.isnan(m16)
     zona = util & (np.abs(red_a - plano_red) < 0.03) & (np.nan_to_num(m16) > 0.0)
     plano_juego = float(np.median(m16[zona])) if np.count_nonzero(zona) > 50 else float(np.nanmedian(m16))
-    m16 = np.where(util, m16, plano_juego)      # las bandas, en el plano de la pantalla
+    m16 = np.where(util, m16, plano_juego)      # the bars, on the screen plane
     escribir_pgm(os.path.join(salida, "juego.pgm"), m16)
 
-    # 3) los dos mapas por el mismo camino
+    # 3) the two maps through the same path
     comun = [f"ODYSSEYVK_FUENTE_PNG={cuadro4k}", f"ODYSSEYVK_GUIA_PNG={cuadro4k}"]
     fijo = lambda mapa, plano: ["--mapa-fijo", mapa, "--apoyo", f"{plano:.4f}", "--relieve", f"{a.relieve:g}"]
     visor(casa, salida, "juego-vista", comun + ["ODYSSEYVK_VER_PROFUNDIDAD=1"],
@@ -205,13 +206,13 @@ def main():
     visor(casa, salida, "red-ojo", comun + ["ODYSSEYVK_PRUEBA=16"],
           fijo(os.path.join(salida, "red-profundidad.pgm"), plano_red), a.gpu)
 
-    # 4) numeros: cuanto se parecen los dos mapas (por rangos, que la escala de cada uno es suya)
+    # 4) numbers: how alike the two maps are (by ranks, as each one's scale is its own)
     pj = np.asarray(Image.fromarray((np.nan_to_num(m16) * 255).astype(np.uint8)).resize((320, 180), Image.BILINEAR)).astype(np.float64)
     pr = np.asarray(Image.fromarray((mapa_red * 255).astype(np.uint8)).resize((320, 180), Image.BILINEAR)).astype(np.float64)
     rj, rr = pj.ravel().argsort().argsort(), pr.ravel().argsort().argsort()
     spearman = float(np.corrcoef(rj, rr)[0, 1])
 
-    # 5) la hoja: mapas, vistas de profundidad y el canto mas marcado del juego en los dos ojos
+    # 5) the sheet: maps, depth views and the game's most marked edge in both eyes
     T = (640, 360)
     gris = lambda arr: Image.fromarray((np.clip(np.nan_to_num(arr), 0, 1) * 255).astype(np.uint8)).convert("RGB").resize(T, Image.BILINEAR)
     fila1 = [rotulo(Image.fromarray(color16).convert("RGB").resize(T, Image.LANCZOS), "cuadro (volcado de Neural Forge)", 18),
@@ -222,7 +223,7 @@ def main():
     V = (960, 540)
     fila2 = [rotulo(vj.resize(V, Image.LANCZOS), "vista de profundidad · juego (cian = plano de la pantalla)", 20),
              rotulo(vr.resize(V, Image.LANCZOS), "vista de profundidad · red (naranja = saliencia)", 20)]
-    # el canto mas marcado DENTRO de la imagen (sin las bandas ni su borde) y lejos de las orillas
+    # the most marked edge INSIDE the image (without the bars or their border) and away from the borders
     gy, gx = np.gradient(np.nan_to_num(m16[by:by + bh, bx:bx + bw]))
     g = np.zeros_like(m16, dtype=np.float32)
     mx, my = bw // 8, bh // 8

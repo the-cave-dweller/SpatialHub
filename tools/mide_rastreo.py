@@ -1,15 +1,15 @@
-"""mide_rastreo.py — compara dos pasadas del rastreo de cabeza sobre los MISMOS cuadros (v0.74).
+"""mide_rastreo.py — compares two passes of the head tracking over the SAME frames (v0.74).
 
-Como se usa (la camara solo puede tenerla un proceso: que no haya una sesion 3D abierta):
-  mkdir /tmp/toma && odysseyvk ctl track --segundos 20 --grabar /tmp/toma      # graba la camara tal cual
-  odysseyvk ctl track --repetir /tmp/toma --csv /tmp/antes.csv --fino no       # el rastreo de antes
-  odysseyvk ctl track --repetir /tmp/toma --csv /tmp/ahora.csv                 # el rastreo fino
-  python3 tools/mide_rastreo.py /tmp/antes.csv /tmp/ahora.csv [inicio fin]     # [tramo quieto, en segundos]
+How it is used (only one process can have the camera: let there be no open 3D session):
+  mkdir /tmp/toma && odysseyvk ctl track --segundos 20 --grabar /tmp/toma      # records the camera as it is
+  odysseyvk ctl track --repetir /tmp/toma --csv /tmp/antes.csv --fino no       # the earlier tracking
+  odysseyvk ctl track --repetir /tmp/toma --csv /tmp/ahora.csv                 # the fine tracking
+  python3 tools/mide_rastreo.py /tmp/antes.csv /tmp/ahora.csv [start end]      # [still stretch, in seconds]
 
-Saca el ruido de la medida cruda, lo que le llega a la trama (la pose filtrada) con la cabeza quieta
-y eso traducido a ciclos de fase: en el centro de la pantalla 5,239/z por cm de x, y en el borde (a
-30 cm del centro) 5,239*30/z^2 por cm de z. El ojo que debe ver negro tiene +-0,04 de margen.
-La grabacion son fotos de la cara: borrarla al terminar."""
+It outputs the raw measurement's noise, what reaches the weave (the filtered pose) with the head still and
+that translated to phase cycles: in the screen's centre 5.239/z per cm of x, and at the edge (30 cm from the
+centre) 5.239*30/z^2 per cm of z. The eye that must see black has +-0.04 of margin.
+The recording is photos of the face: delete it when done."""
 import sys, numpy as np
 A = np.genfromtxt(sys.argv[1], delimiter=',', names=True); B = np.genfromtxt(sys.argv[2], delimiter=',', names=True)
 quieto = (float(sys.argv[3]), float(sys.argv[4])) if len(sys.argv) > 4 else (16.3, 20.3)
@@ -25,7 +25,7 @@ def fila(nombre, fa, fb, fmt="{:8.3f}"):
 print(f"{'':48s} {'antes':>8s}   {'ahora':>8s}")
 res = {}
 for nom, D in (('A', A), ('B', B)):
-    va = D['valida'] == 1; ok = va & (D['mantenida'] == 0)   # ok = cuadros con medida de verdad (no aguantados)
+    va = D['valida'] == 1; ok = va & (D['mantenida'] == 0)   # ok = frames with a real measurement (not held)
     t = D['t']; r = {}
     cz = np.where(ok, D['camZ'], np.nan); cx = np.where(ok, D['camX'], np.nan); cy = np.where(ok, D['camY'], np.nan)
     r['crudo z 1s'] = rms(sin_tend(cz, t, 1.0)); r['crudo x 1s'] = rms(sin_tend(cx, t, 1.0)); r['crudo y 1s'] = rms(sin_tend(cy, t, 1.0))
@@ -60,7 +60,7 @@ fila("borde de la pantalla, por z", a['fase borde quieto rec'], b['fase borde qu
 print(f"distancia entre ojos medida (mm): antes mediana {a['ipd med']:.1f} (p5 {a['ipd p5']:.1f}, p95 {a['ipd p95']:.1f}, {a['ipd fuera']:.0f} % fuera de +-8 %)")
 print(f"                                  ahora mediana {b['ipd med']:.1f} (p5 {b['ipd p5']:.1f}, p95 {b['ipd p95']:.1f}, {b['ipd fuera']:.0f} % fuera de +-8 %)")
 print(f"distancia mediana al panel: antes {a['zm']:.2f} cm, ahora {b['zm']:.2f} cm · poses validas {a['validas']} y {b['validas']}")
-# la z filtrada por segundo: lo que ve la trama
+# the filtered z per second: what the weave sees
 t = A['t']
 print("z filtrada por segundo (mediana, cm):")
 print("  antes " + " ".join(f"{np.nanmedian(np.where(A['valida']==1, A['panelZ'], np.nan)[(t>=k)&(t<k+1)]):5.1f}" for k in range(int(t[-1]) + 1)))

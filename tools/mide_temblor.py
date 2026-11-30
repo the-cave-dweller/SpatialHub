@@ -1,31 +1,31 @@
-# mide_temblor.py — cuanto se mueve el mapa de profundidad de un video segun cuantos mapas por segundo
-# se calculen (v0.70). Entrada: dos carpetas por clip con los -mapa.pgm que deja `odysseyvk mapa` sobre
-# los cuadros f001.png ... f150.png de un video de 25 cuadros por segundo:
-#   CARPETA/sec/<clip>-A  uno de cada cuatro cuadros, con ODYSSEYVK_PASO_FIJO=0.16  (~6 mapas/s)
-#   CARPETA/sec/<clip>-B  todos los cuadros,          con ODYSSEYVK_PASO_FIJO=0.04  (25 mapas/s)
-# (los cuadros se sacan con ffmpeg y los dos `mapa` van SIN --sueltas: son cuadros seguidos.)
-# Salida, en pixeles de pantalla por segundo (27,2 px por unidad de mapa): todo lo que se mueve el mapa,
-# lo que sobra respecto al cambio neto, y los vaivenes (cambios que se deshacen): eso es el temblor.
-#   python3 tools/mide_temblor.py CARPETA
-# Medido el 25-nov con mde_large: nave 0,34 -> 0,86 px/s de vaivenes, globo 0,32 -> 0,76.
+# mide_temblor.py — how much a video's depth map moves depending on how many maps per second are computed (v0.70).
+# Input: two folders per clip with the -mapa.pgm `odysseyvk mapa` leaves over the frames f001.png ... f150.png of a 25
+# frames per second video:
+#   FOLDER/sec/<clip>-A  one in every four frames, with ODYSSEYVK_PASO_FIJO=0.16  (~6 maps/s)
+#   FOLDER/sec/<clip>-B  all the frames,           with ODYSSEYVK_PASO_FIJO=0.04  (25 maps/s)
+# (the frames are taken out with ffmpeg and both `mapa` runs go WITHOUT --sueltas: they are consecutive frames.)
+# Output, in screen pixels per second (27.2 px per map unit): everything the map moves, what is in excess of the net
+# change, and the back-and-forths (changes that undo themselves): that is the trembling.
+#   python3 tools/mide_temblor.py FOLDER
+# Measured on 25 Nov with mde_large: ship 0.34 -> 0.86 px/s of back-and-forths, globe 0.32 -> 0.76.
 import sys, glob, os, re
 import numpy as np
 from PIL import Image
-S=sys.argv[1]; G=27.2   # px por unidad de mapa (relieve 1,2 · salida 50)
+S=sys.argv[1]; G=27.2   # px per map unit (relief 1.2 · output 50)
 def serie(d):
-    """mapas colocados en su cuadro de video (25 por segundo), sosteniendo el ultimo"""
+    """maps placed on their video frame (25 per second), holding the last one"""
     ms={int(re.search(r"f(\d+)-mapa", f).group(1)): np.asarray(Image.open(f)).astype(np.float32)/255 for f in glob.glob(f"{d}/*-mapa.pgm")}
     out=[]; ult=None
     for i in range(1,151):
         if i in ms: ult=ms[i]
         out.append(ult)
     return out, len(ms)
-def medidas(seq, desde=38):   # se descarta el arranque (1,5 s)
+def medidas(seq, desde=38):   # the start is discarded (1.5 s)
     seq=seq[desde:]; dur=len(seq)/25.0
     pasos=[np.abs(b-a) for a,b in zip(seq,seq[1:])]
-    camino=sum(p.mean() for p in pasos)                      # todo lo que se mueve el mapa
-    neto=np.abs(seq[-1]-seq[0]).mean()                       # lo que de verdad cambio de principio a fin
-    # vaivenes: cambios que se deshacen (signo contrario al cambio anterior no nulo)
+    camino=sum(p.mean() for p in pasos)                      # everything the map moves
+    neto=np.abs(seq[-1]-seq[0]).mean()                       # what really changed from beginning to end
+    # back-and-forths: changes that undo themselves (opposite sign to the previous non-zero change)
     vaiven=0.0; prev=None
     for a,b in zip(seq,seq[1:]):
         d=b-a

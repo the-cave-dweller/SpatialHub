@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
-# Corre `odysseyvk test` dentro de un compositor APARTE y sin salida (gamescope en modo headless),
-# con su propia carpeta de estado. No abre ninguna ventana en el escritorio, no le quita el foco a
-# nada y no toca la sesion 3D que haya abierta: sirve para probar el visor (la trama, la pastilla,
-# los cambios en marcha con ODYSSEY_GOLPE, el volcado) mientras Rodolfo esta viendo un video.
+# Runs `odysseyvk test` inside a SEPARATE compositor without output (gamescope in headless mode), with its own state
+# folder. It opens no window on the desktop, takes the focus from nothing and does not touch an open 3D session: it serves
+# to test the viewer (the weave, the pill, the live changes with ODYSSEY_GOLPE, the dump) while Rodolfo is watching a video.
 #
-#   tools/prueba-aparte.sh [-t SEGUNDOS] [-e CARPETA_DE_ESTADO] [VAR=valor ...] -- ARGUMENTOS
+#   tools/prueba-aparte.sh [-t SECONDS] [-e STATE_FOLDER] [VAR=value ...] -- ARGUMENTS
 #
-#   tools/prueba-aparte.sh ODYSSEYVK_FUENTE_PNG=/ruta/cuadro.png ODYSSEYVK_FUENTE_VIVA=1 \
-#       ODYSSEYVK_VOLCADO_CUADRO=80 -- --sbs --sin-interfaz --dump /ruta/salida
+#   tools/prueba-aparte.sh ODYSSEYVK_FUENTE_PNG=/path/frame.png ODYSSEYVK_FUENTE_VIVA=1 \
+#       ODYSSEYVK_VOLCADO_CUADRO=80 -- --sbs --sin-interfaz --dump /path/output
 #
-# Los ARGUMENTOS son los de `odysseyvk test`; aqui se anaden siempre --windowed --no-panel
-# --no-lens --no-scaler (sin panel, sin lente y sin scaler: ahi dentro no hay monitor). El lienzo
-# sale de 3840x2160. Para mandarle ordenes al visor de prueba (`ctl ...`) hay que usar la misma
-# carpeta de estado:  XDG_STATE_HOME=CARPETA build/odysseyvk ctl ...
+# The ARGUMENTS are those of `odysseyvk test`; --windowed --no-panel --no-lens --no-scaler are always added here (without
+# panel, lens or scaler: there is no monitor in there). The canvas comes out at 3840x2160. To send orders to the test viewer
+# (`ctl ...`) the same state folder has to be used:  XDG_STATE_HOME=FOLDER build/odysseyvk ctl ...
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -34,10 +32,10 @@ command -v gamescope >/dev/null || { echo "falta gamescope (es el compositor apa
 [ -n "$estado" ] || estado=$(mktemp -d "${TMPDIR:-/tmp}/odysseyvk-aparte.XXXXXX")
 mkdir -p "$estado"
 
-# (v1.16) Al acabar (por el tope, por Ctrl+C o por una senal) no queda nada vivo: todo lo que arranca esta prueba
-# lleva la marca ODYSSEYVK_APARTE en su entorno y se mata todo lo marcado que siga ahi (SIGTERM, y SIGKILL a los 3 s).
-# Antes `timeout` solo mataba gamescope: visto el 27-nov, dos visores de prueba con casi 10 h vivos (606 + 738 MiB de
-# VRAM cada uno), huerfanos bajo systemd --user con su gamescopereaper, y que ya no hacian caso a SIGTERM ni a SIGINT
+# (v1.16) At the end (because of the limit, Ctrl+C or a signal) nothing is left alive: everything this test starts carries
+# the mark ODYSSEYVK_APARTE in its environment and everything marked that is still there is killed (SIGTERM, and SIGKILL
+# after 3 s). Before, `timeout` only killed gamescope: seen on 27 Nov, two test viewers alive for almost 10 h (606 + 738 MiB
+# of VRAM), orphaned under systemd --user with their gamescopereaper, and no longer heeding SIGTERM or SIGINT
 marca="$$-$RANDOM$RANDOM"
 barrer() {
   local i p vivos
@@ -63,8 +61,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-# La guarda de dentro: si por lo que sea el visor no fuera a conectarse al compositor aparte (y si
-# al escritorio de verdad), no se lanza.
+# The guard inside: if for whatever reason the viewer were not going to connect to the separate compositor (and it were to
+# the real desktop), it is not launched.
 ODYSSEYVK_APARTE="$marca" timeout -k 3 "$tope" gamescope --backend headless -W 3840 -H 2160 --expose-wayland -- \
   env XDG_STATE_HOME="$estado" "${ambiente[@]}" \
   sh -c 'case "$WAYLAND_DISPLAY" in gamescope-*) ;; *) echo "esto NO es el compositor aparte: no se lanza nada" >&2; exit 9 ;; esac; exec "$0" "$@"' \
