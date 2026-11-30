@@ -1,4 +1,4 @@
-/* session.cpp — hardware del monitor, pantalla y teclas compartidas por los dos visores. */
+/* session.cpp — the monitor's hardware, display and keys shared by the two viewers. */
 #include "session.h"
 
 #include "util.h"
@@ -15,7 +15,7 @@ static const char *rotW(int r) {
 }
 
 void Rig::bringUp(const ViewerOpts &o) {
-  /* 1) modo del panel: la trama exige píxel a píxel (escala 1, rotación normal, 3840x2160). */
+  /* 1) panel mode: the weave demands pixel by pixel (scale 1, normal rotation, 3840x2160). */
   if (!o.noPanel) {
     if (!Panel::available()) {
       std::fprintf(stderr,
@@ -33,19 +33,18 @@ void Rig::bringUp(const ViewerOpts &o) {
         if (idx < 0) {
           std::fprintf(stderr, "[aviso] %s no tiene modo 3840x2160: no se cambia el modo\n", name.c_str());
         } else {
-          /* Aviso si una sesión anterior se quedó sin restaurar (no tocamos nada por nuestra
-             cuenta: puede que el usuario haya cambiado la pantalla después). */
+          /* Give notice if an earlier session was left without restoring (we touch nothing by ourselves: the user may have changed
+             the display afterwards). */
           PanelState stale{};
-          std::vector<Placement> staleOtras;   /* sitios de origen guardados por esa sesion cortada */
+          std::vector<Placement> staleOtras;   /* original places saved by that cut session */
           const bool hayStale = Panel::loadSnapshot(stale, nullptr, nullptr, &staleOtras) &&
                                 stale.name == name &&
                                 (stale.modeIndex != st.modeIndex || stale.scale != st.scale ||
                                  stale.rotation != st.rotation);
-          /* Si además el panel está justo en nuestra configuracion de 3D, lo que vemos no es el
-             estado del usuario sino el residuo de una sesion que murio a mitad: el estado de verdad
-             es el de la instantanea, y el fichero no se debe sobrescribir con el residuo. */
+          /* If besides the panel is exactly in our 3D configuration, what we see is not the user's state but the residue of a session
+             that died half way: the real state is the snapshot's, and the file must not be overwritten with the residue. */
           const bool residual = hayStale && st.modeIndex == idx && st.scale == 1.0 && st.rotation == RotNone;
-          const std::string nombreModo = Panel::modeName(st, idx);  /* el nombre se pierde si sustituimos st */
+          const std::string nombreModo = Panel::modeName(st, idx);  /* the name is lost if we replace st */
           if (hayStale) {
             if (residual)
               std::fprintf(stderr,
@@ -58,23 +57,19 @@ void Rig::bringUp(const ViewerOpts &o) {
                            "rotacion %s). Si quieres recuperarlo: odysseyvk ctl panel restore\n",
                            stale.modeIndex, stale.modeRes.c_str(), stale.scale, rotW(stale.rotation));
           }
-          /* Sitios de las otras salidas. Al pasar el panel a escala 1 su area logica crece
-             (aqui: de 2560x1440 a 3840x2160) y si el otro monitor esta pegado a la derecha, las
-             dos areas se montan 1280 px logicos: esa franja se ve en los dos monitores a la vez y
-             KWin le cambia el tamano a la ventana del video a media sesion. Movemos el otro monitor
-             en la MISMA orden atomica del modo y lo devolvemos al salir.
-             Puerta: ODYSSEYVK_LAYOUT=0 o --sin-despejar dejan el escritorio intacto. */
-          /* Escala del panel en 3D (v0.76). De siempre se pasaba a escala 1, y eso cambia el tamano
-             logico del escritorio. KWin guarda como estaba cada ventana en cada configuracion de
-             pantallas y se lo repone al volver a ella: medido el 25-nov, al entrar en 3D sacaba al
-             video de pantalla completa (como habia quedado la vez anterior) y al salir se la volvia a
-             poner, y el navegador (Zen) no salia bien de ese vaiven. La escala 1 no hace falta: con el
-             escritorio a 1,5 la ventana del visor mide 2560x1440 logicos y su lienzo son los
-             3840x2160 puntos del panel (medido: «lienzo 3840x2160 fisicos, ventana logica
-             2560x1440»), y la ventana del video llega igual a 3840x2160 (medido con `ctl flujo`:
-             2014x868 logicos -> 3022x1303). Asi que el panel se queda con la escala del escritorio y
-             KWin no tiene nada que reponer. `escala_3d = 1` en serve.conf (ODYSSEYVK_ESCALA_3D=1)
-             vuelve a lo de antes. */
+          /* Places of the other outputs. When the panel goes to scale 1 its logical area grows (here: from 2560x1440 to 3840x2160)
+             and if the other monitor is attached to the right, the two areas overlap by 1280 logical px: that strip is seen on
+             both monitors at once and KWin resizes the video's window in the middle of the session. We move the other monitor in
+             the SAME atomic order as the mode and give it back on leaving.
+             Gate: ODYSSEYVK_LAYOUT=0 or --sin-despejar leave the desktop untouched. */
+          /* Panel scale in 3D (v0.76). It always went to scale 1, and that changes the desktop's logical size. KWin keeps how each
+             window was in each display configuration and restores it on going back to it: measured on 25 Nov, on entering 3D it
+             took the video out of full screen (as it had been left the time before) and on leaving it put it back, and the
+             browser (Zen) did not come out well from that back and forth. Scale 1 is not needed: with the desktop at 1.5 the
+             viewer's window measures 2560x1440 logical and its canvas is the panel's 3840x2160 points (measured: «lienzo
+             3840x2160 fisicos, ventana logica 2560x1440»), and the video's window reaches 3840x2160 all the same (measured with
+             `ctl flujo`: 2014x868 logical -> 3022x1303). So the panel keeps the desktop's scale and KWin has nothing to restore.
+             `escala_3d = 1` in serve.conf (ODYSSEYVK_ESCALA_3D=1) goes back to the earlier way. */
           static const bool kEscalaUno = [] {
             const char *e = entornoOdyssey("ODYSSEYVK_ESCALA_3D");
             return e && std::atof(e) == 1.0;
@@ -104,24 +99,24 @@ void Rig::bringUp(const ViewerOpts &o) {
           }
           std::string snapPath;
           if (residual) {
-            st = stale;  /* el estado real del usuario es el guardado, no el que se ve ahora */
+            st = stale;  /* the user's real state is the saved one, not the one seen now */
           } else if (!Panel::saveSnapshot(st, &snapPath, &err, movidas.empty() ? nullptr : &originales)) {
             std::fprintf(stderr, "[aviso] %s\n", err.c_str());
           }
-          /* HDR en 3D: se respeta siempre el del escritorio (rama experimental, 26-nov). Hasta la v0.71
-             se apagaba al entrar (con HDR el compositor mezcla los canales y en la trama los tres
-             subpixeles de un punto pueden ser de ojos distintos), pero Rodolfo lo probo en el panel el
-             25-nov y con HDR los colores dejan de verse secos; desde entonces lo pidio sin opcion. */
-          /* si el panel ya esta en el modo, la escala y la rotacion que hacen falta, no se manda
-             ninguna orden de geometria: ni un parpadeo, ni un cambio de configuracion para KWin */
+          /* HDR in 3D: the desktop's is always respected (experimental branch, 26 Nov). Up to v0.71 it was turned off on entering
+             (with HDR the compositor mixes the channels and in the weave a point's three subpixels may belong to different eyes),
+             but Rodolfo tried it on the panel on 25 Nov and with HDR the colours stop looking dry; since then it was asked for
+             without an option. */
+          /* if the panel is already in the mode, scale and rotation needed, no geometry order is sent: not a flicker, not a
+             configuration change for KWin */
           const bool yaEsta = st.modeIndex == idx && std::fabs(st.scale - escala3d) < 1e-6 &&
                               st.rotation == RotNone && movidas.empty() && !residual;
           if (Panel::apply(name, idx, escala3d, RotNone, false, &err, false, movidas.empty() ? nullptr : &movidas,
                            yaEsta)) {
             panelSinGeometria = yaEsta;
             saved = st;
-            /* En el caso residual los sitios de origen validos son los de la instantanea: lo que se
-               ve ahora en el escritorio ya es el escritorio movido de la sesion que se corto. */
+            /* In the residual case the valid original places are the snapshot's: what is seen on the desktop now is already the moved
+               desktop of the session that was cut. */
             otras = (residual && !staleOtras.empty()) ? staleOtras : originales;
             panelApplied = true;
             std::printf("[panel] %s: modo %d %s, escala %g%s, rotacion normal, HDR %s\n", name.c_str(), idx,
@@ -131,7 +126,7 @@ void Rig::bringUp(const ViewerOpts &o) {
             if (!yaEsta) {
               std::printf("[panel] al salir se restaura el modo %d %s con escala %g y rotacion %s\n", saved.modeIndex,
                           saved.modeRes.c_str(), saved.scale, rotW(saved.rotation));
-              usleep(400000); /* que KWin asiente antes de crear la ventana */
+              usleep(400000); /* let KWin settle before creating the window */
             }
           } else {
             std::fprintf(stderr, "[aviso] no se pudo cambiar el modo: %s\n", err.c_str());
@@ -139,7 +134,7 @@ void Rig::bringUp(const ViewerOpts &o) {
           }
         }
         if (!st.vrr.empty() && st.vrr != "Never") {
-          /* v1.11: el mensaje dice lo que queda puesto, no solo lo que habia en el escritorio */
+          /* v1.11: the message says what is left set, not only what there was on the desktop */
           const char *e = entornoOdyssey("ODYSSEYVK_VRR_3D");
           const bool deja = e && (e[0] == '1' || e[0] == 's');
           if (deja)
@@ -153,13 +148,13 @@ void Rig::bringUp(const ViewerOpts &o) {
   }
 
   marcaArranque("panel");
-  /* 2) y 3) en un hilo aparte (v1.12): la lente (215 ms en el panel de Rodolfo) y el scaler (180 ms) no
-     dependen de nada de lo que viene despues, asi que corren mientras el visor crea la ventana, Vulkan y
-     la red. El visor los espera (esperar) antes de pintar el primer cuadro en 3D. */
+  /* 2) and 3) in a separate thread (v1.12): the lens (215 ms on Rodolfo's panel) and the scaler (180 ms) depend on nothing that
+     comes after, so they run while the viewer creates the window, Vulkan and the network. The viewer waits for them (esperar)
+     before painting the first 3D frame. */
   const ViewerOpts op = o;
   hilo_ = std::thread([this, op]() {
     const ViewerOpts &o = op;
-    /* 2) lente lenticular: autenticación HMAC-SHA3 y conmutación a 3D. */
+    /* 2) lenticular lens: HMAC-SHA3 authentication and switch to 3D. */
     if (!o.noLens) {
       std::string port = Lens::findPort();
       if (port.empty()) {
@@ -176,7 +171,7 @@ void Rig::bringUp(const ViewerOpts &o) {
     }
 
     marcaArranque("lente");
-    /* 3) scaler MediaTek: modo 3D de la tarjeta del monitor. */
+    /* 3) MediaTek scaler: the monitor board's 3D mode. */
     if (!o.noScaler) {
       std::string dev = Scaler::findDevice();
       if (dev.empty()) {
@@ -187,7 +182,7 @@ void Rig::bringUp(const ViewerOpts &o) {
         scalerOn = true;
         std::printf("[scaler] %s: modo 3D activado (resid %d)\n", dev.c_str(), scaler.ultimoResid());
       } else {
-        scalerIncierto_ = true;   /* (v1.16, PR #2) un fallo no garantiza que el monitor no la recibiera */
+        scalerIncierto_ = true;   /* (v1.16, PR #2) a failure does not guarantee that the monitor did not get it */
         std::fprintf(stderr, "[error] no se pudo confirmar el modo 3D del scaler: %s; el visor no sigue y se devuelve "
                              "el panel a 2D\n", scaler.lastError().c_str());
       }
@@ -201,9 +196,9 @@ void Rig::esperar() {
 }
 
 void Rig::shutDown() {
-  esperar();   /* (v1.12) si la lente o el scaler aun se estan poniendo, primero que acaben */
+  esperar();   /* (v1.12) if the lens or the scaler are still being set, let them finish first */
   if (scalerOn || scalerIncierto_) {
-    /* (v1.16, PR #2) tambien si el encendido no se confirmo: el monitor pudo recibirlo */
+    /* (v1.16, PR #2) also if the switch-on was not confirmed: the monitor may have got it */
     if (scaler.set3d(false)) std::printf("[scaler] modo 3D apagado (resid %d)\n", scaler.ultimoResid());
     else std::fprintf(stderr, "[aviso] no se pudo confirmar el apagado del 3D del scaler: %s\n", scaler.lastError().c_str());
     scalerOn = false;
@@ -234,14 +229,14 @@ void Rig::shutDown() {
   }
 }
 
-/* ---------------- pantalla ---------------- */
+/* ---------------- display ---------------- */
 
 GLFWmonitor *pickMonitor(const std::string &output) {
   int n = 0;
   GLFWmonitor **ms = glfwGetMonitors(&n);
   for (int i = 0; i < n; i++)
     if (!output.empty() && output == glfwGetMonitorName(ms[i])) return ms[i];
-  for (int i = 0; i < n; i++) { /* si no coincide el nombre, el panel con modo 4K */
+  for (int i = 0; i < n; i++) { /* if the name does not match, the panel with a 4K mode */
     int nm = 0;
     const GLFWvidmode *modes = glfwGetVideoModes(ms[i], &nm);
     for (int j = 0; j < nm; j++)
@@ -266,11 +261,11 @@ int refreshOf(GLFWmonitor *mon, double wantHz) {
   return best > 0 ? best : (cur ? cur->refreshRate : 0);
 }
 
-/* ---------------- teclas ---------------- */
+/* ---------------- keys ---------------- */
 
 bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
   *tag = nullptr;
-  static char etiqueta[48];   /* para las etiquetas con numero (las rampas) */
+  static char etiqueta[48];   /* for the labels with a number (the ramps) */
   switch (key) {
     case GLFW_KEY_3:
       t.weave = !t.weave;
@@ -320,15 +315,13 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
       t.conv += 0.0005f;
       *tag = "conv +";
       break;
-    /* Paso de la rejilla escrita. Si no coincide con el paso real de la lente del panel, la
-       nuestra y la de la lente baten y salen franjas gruesas cruzando toda la imagen; estas dos
-       parejas de teclas mueven la rampa de fase limpia (la misma para los tres canales) encima de
-      `rampa_x`/`rampa_y` de la configuracion, asi que se puede afinar a ojo mirando el panel.
-       Paso fino con Mayus (v0.59). El grueso (0,0004 ciclos por pixel) corre la fase 1,5 ciclos de
-       un borde al otro de los 3840 px: entre una pulsacion y la siguiente se salta el punto bueno.
-       Para que no quede ninguna banda en la pantalla la fase tiene que derivar menos de 0,1 ciclo
-       de borde a borde, o sea un error de paso por debajo de 0,1/3840 = 2,6e-5. El fino es 2e-5:
-       0,077 ciclos de deriva por pulsacion, por debajo de esa tolerancia. */
+    /* Pitch of the written grid. If it does not match the real pitch of the panel's lens, ours and the lens's beat and thick
+       bands come out across the whole image; these two pairs of keys move the clean phase ramp (the same for the three channels)
+       on top of the configuration's `rampa_x`/`rampa_y`, so it can be tuned by eye looking at the panel.
+       Fine step with Shift (v0.59). The coarse one (0.0004 cycles per pixel) runs the phase 1.5 cycles from one edge to the other
+       of the 3840 px: between one press and the next the good point is skipped. For no band to be left on the screen the phase
+       has to drift less than 0.1 cycle from edge to edge, that is a pitch error below 0.1/3840 = 2.6e-5. The fine one is 2e-5:
+       0.077 cycles of drift per press, below that tolerance. */
     case GLFW_KEY_LEFT_BRACKET:
     case GLFW_KEY_RIGHT_BRACKET:
     case GLFW_KEY_SEMICOLON:
@@ -339,25 +332,24 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
       const float signo = (key == GLFW_KEY_LEFT_BRACKET || key == GLFW_KEY_SEMICOLON) ? -1.0f : 1.0f;
       float &r = enX ? t.rampaDX : t.rampaDY;
       r += signo * paso;
-      if (std::fabs(r) < 1e-7f) r = 0.0f;   /* que la vuelta a cero no deje un -0,000000 */
+      if (std::fabs(r) < 1e-7f) r = 0.0f;   /* so that going back to zero does not leave a -0.000000 */
       std::snprintf(etiqueta, sizeof etiqueta, "rampa_%s %+.6f sobre la config%s", enX ? "x" : "y", r,
                     fino ? " (fino)" : "");
       *tag = etiqueta;
       break;
     }
-    /* Patron de un solo ojo: ver `unOjo` en weave.h. */
+    /* Single-eye pattern: see `unOjo` in weave.h. */
     case GLFW_KEY_B:
       t.unOjo = (t.unOjo + 1) % 3;
       *tag = t.unOjo == 0 ? "patron de un ojo apagado: imagen normal"
            : t.unOjo == 1 ? "un ojo: blanco a la vista izquierda (cierra un ojo)"
                           : "un ojo: blanco a la vista derecha (cierra un ojo)";
       break;
-    /* Capas por profundidad. Una sola llave (el relieve) obliga a elegir entre un fondo atrasado
-       y unos primeros planos fuertes; aqui se separan los dos lados del plano de apoyo, que es
-       como lo trae el conversor de Windows. `j`/`k` mueven lo de DETRAS de la pantalla y `u`/`i`
-       lo de DELANTE. Tope 0,2..2,0: fuera de ahi el relieve se sale del presupuesto de la lente y
-       lo unico que se consigue es dolor de ojos. El tope oficial por ojo se impone despues, en el
-       shader, asi que un fondo en 2,0 no pasa de 9,98 puntos hacia dentro. */
+    /* Layers by depth. A single key (the relief) forces a choice between a background set back and a strong foreground; here the
+       two sides of the rest plane are separated, which is how the Windows converter brings it. `j`/`k` move what is BEHIND the
+       screen and `u`/`i` what is IN FRONT. Limit 0.2..2.0: outside it the relief leaves the lens's budget and all one gets is sore
+       eyes. The official limit per eye is imposed afterwards, in the shader, so a background at 2.0 does not go past 9.98 points
+       inwards. */
     case GLFW_KEY_J:
     case GLFW_KEY_K:
     case GLFW_KEY_U:
@@ -372,12 +364,11 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
       *tag = etiqueta;
       break;
     }
-    /* Empuje por capa: desplazamiento FIJO, en puntos de panel, que se suma al relieve que ya
-       tiene cada banda. Sirve para llevar una banda entera a un plano concreto (subtitulos y
-       ventanas al frente, fondo del plano hundido) sin depender del plano de apoyo; es el
-       `far_diff_popup -1,0` de `scene_dspr` y el `depth_offset` de la capa `overlay` de `degraph`
-       en la config de Windows. Positivo = hacia fuera de la pantalla. Se topa a 12 puntos porque
-       ese es justo el tope oficial hacia fuera (9,98 hacia dentro) y pasar no se ve. */
+    /* Push per layer: a FIXED shift, in panel points, added to the relief each band already has. It serves to take a whole band to
+       a given plane (subtitles and windows to the front, the background of the shot sunk) without depending on the rest plane; it
+       is the `far_diff_popup -1.0` of `scene_dspr` and the `depth_offset` of the `overlay` layer of `degraph` in the Windows
+       config. Positive = out of the screen. It is limited to 12 points because that is exactly the official outward limit (9.98
+       inwards) and going beyond is not seen. */
     case GLFW_KEY_H:
     case GLFW_KEY_L:
     case GLFW_KEY_Y:
@@ -393,12 +384,10 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
       *tag = etiqueta;
       break;
     }
-    /* Dos planos. `g` sube y `v` baja la dureza con la que el mapa de profundidad se aplasta hacia
-       los DOS unicos valores que hay en el cuadro (un fondo y unos primeros planos): la imagen
-       queda en dos laminas con su propio desplazamiento, que es como lo trata el Nintendo 3DS.
-       En 0 sigue el relieve continuo de siempre, que es como arranca el programa. Las laminas ya
-       colocadas se mueven con las parejas de antes: `j`/`k` y `u`/`i` para estirarlas, `h`/`l` y
-       `y`/`o` para llevar una lamina entera a un plano fijo. */
+    /* Two planes. `g` raises and `v` lowers the hardness with which the depth map is squashed towards the only TWO values in the
+       frame (a background and a foreground): the image is left in two sheets with their own shift, which is how the Nintendo 3DS
+       treats it. At 0 the usual continuous depth goes on, which is how the program starts. The sheets already placed are moved
+       with the earlier pairs: `j`/`k` and `u`/`i` to stretch them, `h`/`l` and `y`/`o` to take a whole sheet to a fixed plane. */
     case GLFW_KEY_G:
     case GLFW_KEY_V: {
       const auto topeDureza = [](float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); };
@@ -409,10 +398,10 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
       *tag = etiqueta;
       break;
     }
-    /* Muestras intermedias entre las dos laminas. Con la dureza baja el tramo del centro es una
-       rampa y se nota el degradado de una capa a la otra; `n` agrega un nivel intermedio con su
-       propia meseta (ahi el centro se ve solido) y `x` lo quita. El paso entre niveles sigue siendo
-       un suave angosto, asi que el canto no se corta ni parpadea. Sin dureza no hay laminas. */
+    /* Intermediate samples between the two sheets. With low hardness the middle stretch is a ramp and the gradient from one layer
+       to the other is noticeable; `n` adds an intermediate level with its own plateau (there the centre looks solid) and `x`
+       removes it. The step between levels is still narrow and smooth, so the edge neither breaks nor flickers. Without hardness
+       there are no sheets. */
     case GLFW_KEY_N:
     case GLFW_KEY_X: {
       if (t.planos <= 0.0f) {
@@ -446,7 +435,7 @@ bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods) {
   return *tag != nullptr;
 }
 
-/* ---------------- patrón de prueba por CPU ---------------- */
+/* ---------------- CPU test pattern ---------------- */
 
 namespace {
 inline void px(std::vector<uint8_t> &img, int w, int x, int y, uint8_t r, uint8_t g, uint8_t b) {
@@ -461,7 +450,7 @@ inline void rect(std::vector<uint8_t> &img, int w, int h, int x0, int y0, int x1
     for (int x = x0; x <= x1; x++)
       if (y >= 0 && y < h) px(img, w, x, y, r, g, b);
 }
-/* color por índice, como el hsv() del patrón de OpenGL */
+/* colour by index, like the hsv() of the OpenGL pattern */
 inline void hue(int i, uint8_t &r, uint8_t &g, uint8_t &b) {
   float hh = (float)i / 9.0f;
   float c[3];
@@ -482,30 +471,30 @@ void makeTestSbs(std::vector<uint8_t> &img, int w, int h, double t, double paral
   const int hw = w / 2;
   for (int eye = 0; eye < 2; eye++) {
     const int ox = eye * hw;
-    const double s = eye == 0 ? 1.0 : -1.0;  /* el otro ojo, desplazado en sentido contrario */
+    const double s = eye == 0 ? 1.0 : -1.0;  /* the other eye, shifted the opposite way */
     for (int y = 0; y < h; y++) {
-      float fy = (float)(h - 1 - y); /* como gl_FragCoord: 0 abajo, para que el dibujo coincida */
+      float fy = (float)(h - 1 - y); /* like gl_FragCoord: 0 at the bottom, so that the drawing matches */
       for (int x = 0; x < hw; x++) {
         float pxx = (float)x, pyy = fy;
         uint8_t r = 13, g = 13, b = 15;
-        /* rejilla de referencia en el plano de la pantalla */
+        /* reference grid on the screen plane */
         float gx = std::fmod(pxx + (float)(s * 0.0), 96.0f), gy = std::fmod(pyy, 96.0f);
         if (gx < 2.0f || gy < 2.0f) r = g = b = 51;
-        /* escalera de profundidad: 9 cuadros, cada uno con otra disparidad (uno oscila) */
+        /* depth staircase: 9 squares, each one with another disparity (one oscillates) */
         for (int i = 0; i < 9; i++) {
           double disp = ((double)i - 4.0) * 14.0 + (i == 4 ? 12.0 * std::sin(t * 0.9) : 0.0);
           double cx = (double)hw * ((double)i + 0.5) / 9.0 + s * disp;
           double cy = (double)h * 0.55;
           if (std::fabs(pxx - cx) < 66.0 && std::fabs(pyy - cy) < 66.0) hue(i, r, g, b);
         }
-        /* crucero en el plano de la pantalla */
+        /* cross on the screen plane */
         double ccx = hw * 0.5, ccy = h * 0.86;
         if ((std::fabs(pxx - ccx) < 3.0 && std::fabs(pyy - ccy) < 40.0) ||
             (std::fabs(pyy - ccy) < 3.0 && std::fabs(pxx - ccx) < 40.0))
           r = g = b = 255;
-        /* dos marcas verticales con disparidad fuerte: deben fusionarse por delante */
+        /* two vertical marks with strong disparity: they must fuse in front */
         if (std::fabs(pxx - (hw * 0.5 - s * parallax)) < 3.0 && std::fabs(pyy - h * 0.16) < 50.0) r = g = b = 255;
-        /* barras R/G/B sin disparidad: sirven para ver el alineado por canal de la trama */
+        /* R/G/B bars without disparity: they serve to see the weave's per-channel alignment */
         if (pyy > 70.0 && pyy < 114.0) {
           float tt = (pxx - hw * 0.30f) / (hw * 0.40f);
           if (tt > 0.0f && tt < 1.0f) {

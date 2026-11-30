@@ -14,9 +14,9 @@
 #include <cstring>
 
 /* --------------------------------------------------------------------------
-   Transformada camara -> panel (SR+CALET), copiada de DisplayTransform.swift
-   del proyecto original. Devuelve centimetros en el espacio del panel: x a la
-   derecha, y hacia arriba, z hacia el espectador.
+   Camera -> panel transform (SR+CALET), copied from the original project's
+   DisplayTransform.swift. Returns centimetres in the panel's space: x to the
+   right, y upwards, z towards the viewer.
    -------------------------------------------------------------------------- */
 static bool panelTransform(const TrackerTransform &tr, const double point[3], double out[3]) {
   const double radians = 0.017453292519943295;
@@ -44,10 +44,9 @@ static bool panelTransform(const TrackerTransform &tr, const double point[3], do
   return true;
 }
 
-/* Triangulacion identica a odyssey_stereo_triangulate() del proyecto original:
-   P0 = [I|0], P1 = [R|t], puntos desdistorsionados, y despues se mide el error
-   de reproyeccion de verdad contra los dos cameras. */
-/* matrices de las dos vistas a partir de la calibracion de fabrica */
+/* Triangulation identical to the original project's odyssey_stereo_triangulate(): P0 = [I|0], P1 = [R|t], undistorted
+   points, and then the real reprojection error is measured against both cameras. */
+/* matrices of the two views from the factory calibration */
 static void stereoMatrices(const CameraCalibration &calib, cv::Mat &K0, cv::Mat &D0, cv::Mat &K1,
                            cv::Mat &D1, cv::Mat &R, cv::Mat &t) {
   double k0[9] = {calib.leftIntrinsics[0], 0, calib.leftIntrinsics[2], 0,
@@ -154,12 +153,12 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
   return true;
 }
 
-/* busca la cara mas grande y saca los dos ojos (YuNet: 4-5 ojo derecho, 6-7 ojo
-   izquierdo, en coordenadas de la imagen de entrada). */
+/* looks for the largest face and takes both eyes out (YuNet: 4-5 right eye, 6-7 left eye, in coordinates of the input
+   image). */
 static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &set,
                        std::vector<cv::Point2f> &eyes, float &score, int &faces, std::string &why,
                        cv::Rect *caja = nullptr, bool *realce = nullptr) {
-  /* la red se carga una sola vez: crearla por cuadro costaria decenas de ms */
+  /* the network is loaded only once: creating it per frame would cost tens of ms */
   static cv::Ptr<cv::FaceDetectorYN> detector;
   static std::string usedModel;
   static int usedW = 0, usedH = 0;
@@ -179,10 +178,9 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
   }
   cv::Mat image(h, w, CV_8UC1, (void *)gray);
 
-  /* letterbox: la vista se encoje conservando la proporcion y se rellena con 114 hasta el
-     tamano fijo que quiere la red, igual que hace el cliente de Mac (FaceProcessing.cpp).
-     Antes se aplastaba con un resize a secas: la cara quedaba deformada y cuando estaba
-     pegada a un borde YuNet simplemente no la veia. */
+  /* letterbox: the view shrinks keeping its proportion and is padded with 114 up to the fixed size the network wants, as the
+     Mac client does (FaceProcessing.cpp). Before, it was squashed with a plain resize: the face came out deformed and when it
+     was next to an edge YuNet simply did not see it. */
   const double escala = std::min((double)set.detectWidth / (double)w,
                                  (double)set.detectHeight / (double)h);
   const int rw = (int)std::lround((double)w * escala), rh = (int)std::lround((double)h * escala);
@@ -208,10 +206,9 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
   if (!correr(lienzoDe(image), out))
     return false;
   if (out.rows == 0 && set.realce) {
-    /* las vistas vienen del sensor en infrarrojo del monitor con un contraste muy plano:
-       el cliente de Mac vuelve a buscar la cara con el contraste estirado cuando la
-       primera pasada no encontro nada (FaceProcessing.cpp: clipLimit 40, tile 8x8).
-       El reintento solo cuesta en los cuadros en los que no habia cara. */
+    /* the views come from the monitor's infrared sensor with a very flat contrast: the Mac client looks for the face again with
+      the contrast stretched when the first pass found nothing (FaceProcessing.cpp: clipLimit 40, tile 8x8). The retry only
+      costs in the frames where there was no face. */
     static cv::Ptr<cv::CLAHE> realce_ = cv::createCLAHE(40.0, cv::Size(8, 8));
     cv::Mat igualado;
     realce_->apply(image, igualado);
@@ -234,9 +231,8 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
     why = "sin cara";
     return false;
   }
-  /* la cara con mas puntaje; si empatan, la mas grande. ademas hay que
-     comprobar que los dos ojos caen dentro de la caja y separados lo que
-     corresponde: descarta detecciones falsas con landmarks locos */
+  /* the face with the highest score; on a tie, the largest. Besides, both eyes must fall inside the box and as far apart as
+     they should: it discards false detections with crazy landmarks */
   int best = -1;
   double bestKey = -1;
   for (int row = 0; row < out.rows; row++) {
@@ -266,34 +262,32 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
 }
 
 /* --------------------------------------------------------------------------
-   Rastreo fino (v0.74): correlacion de imagen en vez de restar puntos de YuNet.
+   Fine tracking (v0.74): image correlation instead of subtracting YuNet points.
    -------------------------------------------------------------------------- */
-/* Dos parches, en separaciones de ojos. La plantilla que se sigue de cuadro a cuadro es ancha (de
-   sien a sien): cuanto mas dibujo, mas firme. El que se compara entre las dos vistas es solo lo
-   que hay ENTRE los ojos: con la cabeza girada, por el lado de la sien se cuela el fondo, que esta
-   a otra distancia, y la pareja saltaba entre dos sitios (medido: 53,1 -> 48,8 -> 53,1 px durante
-   19 cuadros con el parche ancho; 54,2 / 53,9 / 53,2 con el estrecho). */
+/* Two patches, in eye separations. The template followed from frame to frame is wide (from temple to temple): the more
+   texture, the firmer. The one compared between the two views is only what lies BETWEEN the eyes: with the head turned, on the
+   temple's side the background slips in, which is at another distance, and the match jumped between two places (measured:
+   53.1 -> 48.8 -> 53.1 px during 19 frames with the wide patch; 54.2 / 53.9 / 53.2 with the narrow one). */
 static const double kFranjaAncho = 1.6, kFranjaAlto = 0.7;
 static const double kParejaAncho = 1.0, kParejaAlto = 0.7;
-static const double kSepMin = 16.0, kSepMax = 160.0;         /* separaciones de ojos creibles (px) */
-static const int kFranjaRadio = 12;                          /* busqueda de un cuadro al siguiente (px) */
-static const double kPuntajePerdido = 0.5;      /* por debajo, la plantilla no esta en el cuadro */
-/* por debajo un rato, la cara cambio de postura: plantilla nueva. Con 0,7 la plantilla se quedaba
-   vieja y el maximo saltaba 3 px en cuadros sueltos (8 saltos en 20 s; con 0,8, uno). */
+static const double kSepMin = 16.0, kSepMax = 160.0;         /* believable eye separations (px) */
+static const int kFranjaRadio = 12;                          /* search from one frame to the next (px) */
+static const double kPuntajePerdido = 0.5;      /* below it, the template is not in the frame */
+/* below it for a while, the face changed pose: new template. With 0.7 the template went stale and the maximum jumped 3 px in
+   isolated frames (8 jumps in 20 s; with 0.8, one). */
 static const double kPuntajeRefresco = 0.8;
-static const double kPuntajeDisparidad = 0.6;   /* minimo para fiarse de la pareja entre vistas */
-static const double kTauAncla = 10.0;           /* segundos que tarda el ancla en seguir a YuNet */
-static const double kDispCaduca = 0.25;         /* segundos que vale la disparidad anterior */
-/* Tope del error de reproyeccion de la pareja fina. Una pareja buena lo tiene clavado (medido:
-   0,82 px de mediana y 0,97 de maximo en 1178 cuadros de frente; 1,01 y 1,16 de p90 con la cara de
-   lado en el borde del cuadro: es el desajuste fijo de la calibracion de fabrica); una pareja falsa
-   se va de 2,5 px para arriba, porque casa la franja con otra altura. */
+static const double kPuntajeDisparidad = 0.6;   /* minimum to trust the match between views */
+static const double kTauAncla = 10.0;           /* seconds the anchor takes to follow YuNet */
+static const double kDispCaduca = 0.25;         /* seconds the previous disparity holds */
+/* Limit of the fine match's reprojection error. A good match has it nailed (measured: 0.82 px as a median and 0.97 at most in
+   1178 frontal frames; 1.01 and 1.16 of p90 with the face sideways at the frame's edge: it is the factory calibration's fixed
+   mismatch); a false match goes from 2.5 px up, because it matches the strip with another height. */
 static const double kErrorFino = 2.0;
 
-/* Busca `plantilla` en `imagen` alrededor de la esquina entera (x0, y0), hasta +-rx y +-ry pixeles
-   (menos si la imagen se acaba antes). Devuelve la esquina hallada con decimales (parabola por el
-   maximo y sus vecinos) y el parecido (correlacion normalizada de media cero, 1 = identicas). Falso
-   si no cabe o si el maximo cae en el borde de la busqueda: ahi no se puede afinar ni fiar. */
+/* Looks for `plantilla` in `imagen` around the integer corner (x0, y0), up to +-rx and +-ry pixels (fewer if the image ends
+   before). Returns the corner found with decimals (parabola through the maximum and its neighbours) and the likeness
+   (zero-mean normalised correlation, 1 = identical). False if it does not fit or if the maximum falls on the search's edge:
+   there it can be neither refined nor trusted. */
 static bool buscarPlantilla(const cv::Mat &imagen, const cv::Mat &plantilla, int x0, int y0, int rx, int ry,
                             double *hx, double *hy, double *parecido) {
   const int w = plantilla.cols, h = plantilla.rows;
@@ -325,8 +319,8 @@ static bool buscarPlantilla(const cv::Mat &imagen, const cv::Mat &plantilla, int
   return true;
 }
 
-/* Corta la plantilla de la franja de los ojos centrada en (cx, cy). El punto medio de los ojos no
-   cambia: lo que sobre al redondear la esquina se lo queda el desfase. */
+/* Cuts the template of the eyes' strip centred at (cx, cy). The eyes' midpoint does not change: what is left over when
+   rounding the corner is kept by the offset. */
 bool HeadTracker::cortarFranja(const uint8_t *left, int w, int h, double cx, double cy, double sep) {
   const int fw = std::max(21, (int)std::lround(kFranjaAncho * sep) | 1);
   const int fh = std::max(11, (int)std::lround(kFranjaAlto * sep) | 1);
@@ -349,7 +343,7 @@ bool HeadTracker::cortarFranja(const uint8_t *left, int w, int h, double cx, dou
 bool HeadTracker::afinar(const uint8_t *left, const uint8_t *right, int w, int h, const double ojos[8],
                          double t, double par[4], TrackSample &out) {
   const cv::Mat L(h, w, CV_8UC1, (void *)left), R(h, w, CV_8UC1, (void *)right);
-  /* lo que dice YuNet: punto medio y separacion en la vista izquierda, disparidad media de los dos ojos */
+  /* what YuNet says: midpoint and separation in the left view, average disparity of both eyes */
   const double yunX = 0.5 * (ojos[0] + ojos[2]), yunY = 0.5 * (ojos[1] + ojos[3]);
   const double sep = std::hypot(ojos[2] - ojos[0], ojos[3] - ojos[1]);
   const double dYunX = 0.5 * ((ojos[4] - ojos[0]) + (ojos[6] - ojos[2]));
@@ -359,10 +353,10 @@ bool HeadTracker::afinar(const uint8_t *left, const uint8_t *right, int w, int h
   dt = std::clamp(dt, 1.0 / 240.0, 0.5);
   franjaT_ = t;
 
-  /* 1. donde esta el punto medio de los ojos en la vista izquierda */
+  /* 1. where the eyes' midpoint is in the left view */
   double midX = 0, midY = 0;
   bool hayMedio = false;
-  bool cuadra = false;   /* YuNet ve una cara del tamano de la que seguimos */
+  bool cuadra = false;   /* YuNet sees a face of the size of the one we follow */
   if (franjaW_ > 0) {
     const cv::Mat plantilla(franjaH_, franjaW_, CV_8UC1, franja_.data());
     cuadra = sepVale && std::fabs(sep - franjaSep_) < 0.25 * franjaSep_;
@@ -370,18 +364,18 @@ bool HeadTracker::afinar(const uint8_t *left, const uint8_t *right, int w, int h
     if (!buscarPlantilla(L, plantilla, (int)std::lround(franjaPos_[0]), (int)std::lround(franjaPos_[1]),
                          kFranjaRadio, kFranjaRadio, &hx, &hy, &s) ||
         s < kPuntajePerdido) {
-      if (++franjaPerdidos_ > 5) franjaW_ = 0;   /* se fue: a empezar de YuNet */
+      if (++franjaPerdidos_ > 5) franjaW_ = 0;   /* it has gone: start from YuNet */
     } else {
       franjaPerdidos_ = 0;
       franjaPos_[0] = hx;
       franjaPos_[1] = hy;
       const double cx = hx + 0.5 * franjaW_, cy = hy + 0.5 * franjaH_;
       if (cuadra) {
-        /* el ancla: al principio la media de lo visto (1/n), luego un paso bajo de kTauAncla */
+        /* the anchor: at first the average of what was seen (1/n), then a low pass of kTauAncla */
         franjaN_++;
         const double a = std::max(1.0 / (double)franjaN_, dt / kTauAncla);
         double ix = (yunX - cx) - franjaOff_[0], iy = (yunY - cy) - franjaOff_[1];
-        if (franjaN_ > 30) {   /* ya asentada, un punto loco de YuNet no la mueve mas que uno normal */
+        if (franjaN_ > 30) {   /* once settled, a crazy YuNet point does not move it more than a normal one */
           const double tope = 0.1 * franjaSep_;
           ix = std::clamp(ix, -tope, tope);
           iy = std::clamp(iy, -tope, tope);
@@ -393,7 +387,7 @@ bool HeadTracker::afinar(const uint8_t *left, const uint8_t *right, int w, int h
       midY = cy + franjaOff_[1];
       hayMedio = true;
       out.puntajeFranja = s;
-      /* la plantilla lejos de YuNet un buen rato = se quedo pegada a otra cosa: se rehace */
+      /* the template far from YuNet for a good while = it got stuck to something else: it is remade */
       franjaLejos_ = (cuadra && std::hypot(yunX - midX, yunY - midY) > 0.25 * franjaSep_) ? franjaLejos_ + 1 : 0;
       if (franjaLejos_ > 12) {
         franjaW_ = 0;
@@ -418,8 +412,8 @@ bool HeadTracker::afinar(const uint8_t *left, const uint8_t *right, int w, int h
   }
   if (!hayMedio) return false;
 
-  /* 2. su pareja en la vista derecha: la franja de AHORA, buscada cerca de la disparidad anterior
-        y, si no aparece, en una ventana ancha alrededor de la que dice YuNet */
+  /* 2. its match in the right view: the CURRENT strip, looked for near the previous disparity and, if it does not appear, in a
+        wide window around the one YuNet says */
   const int pw = std::max(21, (int)std::lround(kParejaAncho * franjaSep_) | 1);
   const int ph = std::max(11, (int)std::lround(kParejaAlto * franjaSep_) | 1);
   const int x0 = (int)std::lround(midX - 0.5 * pw), y0 = (int)std::lround(midY - 0.5 * ph);
@@ -433,8 +427,8 @@ bool HeadTracker::afinar(const uint8_t *left, const uint8_t *right, int w, int h
     if (!ok && cuadra)
       ok = buscarPlantilla(R, parche, x0 + (int)std::lround(dYunX), y0 + (int)std::lround(dYunY), 20, 6, &rx, &ry,
                            &s) && s >= kPuntajeDisparidad;
-    /* con YuNet cuerdo, la pareja no puede quedar a mas de un tercio de cara de la suya: asi no
-       se casa un ojo con el otro */
+    /* with a sane YuNet, the match cannot be more than a third of a face away from its own: that way one eye is not matched with
+       the other */
     if (ok && cuadra && std::fabs((rx - x0) - dYunX) > std::max(0.35 * franjaSep_, 8.0)) ok = false;
     if (ok) {
       disp_[0] = rx - x0;
@@ -444,7 +438,7 @@ bool HeadTracker::afinar(const uint8_t *left, const uint8_t *right, int w, int h
       out.puntajeDisparidad = s;
     }
   }
-  if (!medida && !previa) return false;   /* ni medida ni una reciente que aguantar */
+  if (!medida && !previa) return false;   /* neither a measurement nor a recent one to hold */
   par[0] = midX;
   par[1] = midY;
   par[2] = midX + disp_[0];
@@ -482,8 +476,8 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   double worstError = 0;
   double eyePoint[2][3];
   int good = 0;
-  /* via fina (v0.74): el punto medio seguido con la plantilla y su pareja por correlacion. Para el
-     ipd y el diagnostico, cada ojo es su punto de YuNet en la izquierda con la disparidad comun. */
+  /* fine way (v0.74): the midpoint followed with the template and its match by correlation. For the ipd and the diagnosis, each
+     eye is its YuNet point in the left view with the common disparity. */
   if (set_.fino) {
     const double ojos[8] = {eyesL[0].x, eyesL[0].y, eyesL[1].x, eyesL[1].y,
                             eyesR[0].x, eyesR[0].y, eyesR[1].x, eyesR[1].y};
@@ -493,7 +487,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
                     triangulate(calib_, par, set_.minDepthMillimetres, set_.maxReprojectionPx, punto, &error, &why);
     if (finoVale && error > kErrorFino) {
       finoVale = false;
-      dispT_ = -1e9;   /* esa disparidad no se guarda para el cuadro que viene */
+      dispT_ = -1e9;   /* that disparity is not kept for the next frame */
     }
     if (finoVale) {
       out.fino = true;
@@ -506,23 +500,23 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
         for (int k = 0; k < 4; k++) out.ojoPx[e][k] = pixels[k];
         for (int k = 0; k < 3; k++) out.ojoMm[e][k] = eyePoint[e][k] = p3[k];
       }
-      /* el punto que se entrega es el medio triangulado, no la media de los dos ojos */
+      /* the point delivered is the triangulated midpoint, not the average of both eyes */
       for (int k = 0; k < 3; k++) mid[k] = punto[k];
       worstError = error;
       good = 3;
       finoT_ = ahora();
     } else if (ahora() >= finoT_ && ahora() - finoT_ <= kDispCaduca) {
-      /* Un cuadro suelto sin via fina (la plantilla no aparecio, la pareja no convence): se aguanta
-         la pose un cuarto de segundo antes de caer a la via de antes, que mide otra distancia
-         (+-4 cm de sesgo) y metia un tiron. Medido en la segunda grabacion, con la cara de lado y
-         en el borde del cuadro: la via de antes daba de 66 cm a 114 m. */
+      /* An isolated frame without the fine way (the template did not appear, the match does not convince): the pose is held for a
+         quarter of a second before falling to the earlier way, which measures another distance (+-4 cm of bias) and caused a
+         jerk. Measured in the second recording, with the face sideways and at the frame's edge: the earlier way gave from 66 cm
+         to 114 m. */
       out.reason = "rastreo fino sin medida: se aguanta la pose";
       hold(out);
       out.latencyMs = (nowSeconds() - t0) * 1000.0;
       return true;
     }
   }
-  /* la via de siempre: ojo derecho y ojo izquierdo, cada uno con su pareja de YuNet en la otra vista */
+  /* the usual way: right eye and left eye, each with its YuNet match in the other view */
   for (int e = 0; e < 2 && good < 3; e++) {
     const double pixels[4] = {eyesL[e].x, eyesL[e].y, eyesR[e].x, eyesR[e].y};
     double point[3], error = 0;
@@ -580,7 +574,7 @@ void HeadTracker::hold(TrackSample &out) {
   }
 }
 
-/* mediana de tres muestras (como el hub) + guarda de saltos + filtro exponencial */
+/* median of three samples (like the hub) + jump guard + exponential filter */
 bool HeadTracker::publish(const double raw[3], TrackSample &out) {
   double observation[3];
   for (int i = 0; i < 3; i++) {
@@ -590,8 +584,8 @@ bool HeadTracker::publish(const double raw[3], TrackSample &out) {
     std::sort(orden.begin(), orden.end());
     observation[i] = orden[orden.size() / 2];
   }
-  /* Primer enganche: no con UNA muestra suelta, que es cuando mas facil se cuela una mala (al
-     arrancar, la cara entra a medias). Con tres la mediana ya trabaja. */
+  /* First lock: not with a SINGLE sample, which is when a bad one slips in most easily (at the start, the face comes in
+       half). With three the median already works. */
   if (!haveLast_ && history_[0].size() < 3) {
     out.reason = "enganchando: faltan muestras para la mediana";
     hold(out);
@@ -605,8 +599,8 @@ bool HeadTracker::publish(const double raw[3], TrackSample &out) {
       hold(out);
       return false;
     }
-    /* Muchos saltos seguidos: la equivocada era la pose guardada, no las nuevas. Se adopta la
-       observacion (ya es mediana de tres) sin filtro, como un primer enganche. */
+    /* Many jumps in a row: the wrong one was the kept pose, not the new ones. The observation (already a median of three) is
+       adopted without a filter, like a first lock. */
     out.reason = "re-enganche: la pose guardada era la que estaba mal";
     haveLast_ = false;
   }
@@ -618,7 +612,7 @@ bool HeadTracker::publish(const double raw[3], TrackSample &out) {
       f.minCorte = out.fino ? set_.euroMinCorteFino : set_.euroMinCorte;
       f.beta = out.fino ? set_.euroBetaFino : set_.euroBeta;
       f.corteDeriv = set_.euroCorteDeriv;
-      if (!haveLast_) f.olvidar();   /* primer enganche o re-enganche: sin historia que arrastrar */
+      if (!haveLast_) f.olvidar();   /* first lock or re-lock: no history to drag along */
       last_[i] = f.paso(observation[i], ahora);
     }
   } else {
@@ -633,15 +627,15 @@ bool HeadTracker::publish(const double raw[3], TrackSample &out) {
   return true;
 }
 
-/* ---------- la via de una sola vista: cualquier webcam -------------------------
-   La camara infrarroja del monitor trae dos vistas calibradas y se puede
-   triangular. Una webcam normal no: tiene una sola imagen y ninguna
-   calibracion, asi que la pose sale de la caja de la cara. La focal se deduce
-   del campo horizontal que se le supone al bicho (--track-campo); con eso, una
-   cara de `caraMm` de ancho que en la imagen ocupa `caraPx` pixeles esta a
-   `f * caraMm / caraPx`. El numero de distancia es grueso (la caja de YuNet
-   cambia con la barba, las gafas o el pelo) pero el centro de la cara y el lado
-   son buenos, y para afinar la distancia ya esta el deslizador de la pastilla. */
+/* ---------- the single-view way: any webcam -------------------------
+   The monitor's infrared camera brings two calibrated views and can be
+   triangulated. A normal webcam does not: it has a single image and no
+   calibration, so the pose comes from the face's box. The focal length is
+   deduced from the horizontal field assumed for it (--track-campo); with that,
+   a face `caraMm` wide that takes `caraPx` pixels in the image is at
+   `f * caraMm / caraPx`. The distance number is coarse (YuNet's box changes
+   with beard, glasses or hair) but the face's centre and side are good, and to
+   refine the distance there is the pill's slider. */
 bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &out, std::string *err) {
   out = TrackSample{};
   out.mono = true;
@@ -665,9 +659,8 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
   }
   const double fov = set_.hFovDegrees;
   const double focal = (0.5 * (double)w) / std::tan(0.5 * fov * CV_PI / 180.0);
-  /* la cara de frente mide unos 150 mm de oreja a oreja; de ahi la distancia.
-     Si la caja sale absurda (pegada a la camara o fuera de la imagen), se planta en el
-     rango que la trama puede seguir. */
+  /* a frontal face measures some 150 mm from ear to ear; the distance comes from there. If the box comes out absurd (stuck to
+     the camera or outside the image), it stays within the range the weave can follow. */
   const double caraPx = caja.width > 1 ? (double)caja.width : 1.0;
   double z = focal * set_.faceWidthMillimetres / caraPx;
   if (z < set_.minDepthMillimetres) z = set_.minDepthMillimetres;
@@ -681,9 +674,8 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
   out.eyeMillimetres[1] = y;
   out.eyeMillimetres[2] = z;
   out.latencyMs = (nowSeconds() - t0) * 1000.0;
-  /* Sin calibracion el paso a la pantalla es directo: la webcam esta pegada al
-     borde de arriba del monitor, mas o menos centrada, y el panel mide en
-     centimetros. `y` hacia arriba, que es como lo espera el visor. */
+  /* Without calibration the step to the screen is direct: the webcam sits at the monitor's top edge, more or less centred, and
+     the panel measures in centimetres. `y` upwards, which is how the viewer expects it. */
   const double cm[3] = {x * 0.1, y * 0.1, z * 0.1};
   return publish(cm, out);
 }
@@ -815,7 +807,7 @@ bool HeadTracker::decodeFrame(const uint8_t *data, size_t size, int width, int h
     if (mjpeg) {
       frame = cv::imdecode(cv::Mat(1, (int)size, CV_8UC1, (void *)data), cv::IMREAD_GRAYSCALE);
     } else {
-      /* YUYV 4:2:2 encajonado, tal como lo entrega el dispositivo */
+      /* packed YUYV 4:2:2, as the device delivers it */
       cv::Mat yuyv(height, width, CV_8UC2, (void *)data);
       cv::cvtColor(yuyv, frame, cv::COLOR_YUV2GRAY_YUYV);
     }
@@ -826,9 +818,9 @@ bool HeadTracker::decodeFrame(const uint8_t *data, size_t size, int width, int h
       return false;
     }
     const int half = frame.cols / 2;
-    /* OJO: laRegion del cuadro NO es contigua (el cuadro mide el doble de ancho), asi que hay que
-       clonarla antes de coparla a byte plano. Sin el clone se copiaban filas de la otra vista y el
-       detector recibia un cuadro mezcla: nunca encontraba la cara. */
+    /* CAREFUL: the frame's region is NOT contiguous (the frame is twice as wide), so it has to be cloned before copying it to flat
+       bytes. Without the clone, rows of the other view were copied and the detector got a mixed frame: it never found the
+       face. */
     const cv::Mat left = frame(cv::Rect(0, 0, half, frame.rows)).clone();
     const cv::Mat right = frame(cv::Rect(frame.cols - half, 0, half, frame.rows)).clone();
     grayLeft.assign(left.data, left.data + left.total() * left.elemSize());

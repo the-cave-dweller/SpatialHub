@@ -1,20 +1,20 @@
-/* ajuste.h — el canal de ajuste vivo entre la ventana de desarrollo y el visor que esta tejiendo.
+/* ajuste.h — the live settings channel between the development window and the viewer that is weaving.
 
-   El visor se queda el teclado de la pantalla del panel (por eso la trama tapa el navegador), asi
-   que los numeros solo se podian mover con las teclas dentro de esa ventana. Este canal rompe eso
-   sin tocar el compositor: tres ficheros en ~/.local/state/odysseyvk.
+   The viewer keeps the keyboard of the panel's screen (that is why the weave covers the browser), so the numbers could only be
+   moved with the keys inside that window. This channel breaks that without touching the compositor: three files in
+   ~/.local/state/odysseyvk.
 
-     ajuste          lo escribe de fuera (la ventana Qt o `odysseyvk ctl ajuste`) y lo lee el visor
-                     cada decima de segundo; `clave=valor`, una por linea, `#` comentarios.
-     estado          lo escribe el visor dos veces por segundo: su valor REAL de cada numero, la red
-                     que tiene abierta y cuanto tarda. La ventana de desarrollo lee de ahi.
-     preferencias.log lo escribe el visor cada vez que un numero cambia, venga de donde venga
-                     (tecla, pastilla,ctl o ventana Qt): hora, clave, valor anterior, valor nuevo y
-                     la red puesta. Es la "ultima preferencia" de la que se puede hablar despues.
+     ajuste          written from outside (the Qt window or `odysseyvk ctl ajuste`) and read by the viewer every tenth of a
+                     second; `key=value`, one per line, `#` comments.
+     estado          written by the viewer twice per second: its REAL value of each number, the network it has open and how
+                     long it takes. The development window reads from there.
+     preferencias.log written by the viewer each time a number changes, wherever it comes from (key, pill, ctl or Qt window):
+                     time, key, previous value, new value and the network in use. It is the "last preference" one can talk
+                     about afterwards.
 
-   Las claves son las mismas de serve.conf (fase, paso, filtro, crosstalk, conv, rampa_x, rampa_y,
-   fondo, frente, empuje_fondo, empuje_frente, planos, muestras, temblor, canto, fase_temblor,
-   relieve, apoyo) mas `modelo`, que es una ruta .onnx y pide cambiar de red en marcha. */
+   The keys are the same as serve.conf's (fase, paso, filtro, crosstalk, conv, rampa_x, rampa_y, fondo, frente, empuje_fondo,
+   empuje_frente, planos, muestras, temblor, canto, fase_temblor, relieve, apoyo) plus `modelo`, which is an .onnx path and asks
+   to change the network on the go. */
 #ifndef ODYSSEY_AJUSTE_H
 #define ODYSSEY_AJUSTE_H
 
@@ -25,30 +25,28 @@
 
 namespace ajuste {
 
-/* Las claves que aceptan los numeros, en el orden en que las quiere ver una interfaz.
-   `min`/`max` son topes sanos: fuera de ahi el sombreador o el presupuesto de la lente se rompen. */
+/* The keys the numbers accept, in the order an interface wants to see them.
+   `min`/`max` are sane limits: outside them the shader or the lens's budget breaks. */
 struct Clave {
   const char *nombre;
-  const char *etiqueta;   /* como se llama en la pastilla y en el README */
+  const char *etiqueta;   /* what it is called in the pill and in the README */
   double minimo;
   double maximo;
-  double paso;            /* de cuanto en cuanto se mueve el deslizador */
-  bool entero;            /* las muestras son 0..3, no 1,7 */
+  double paso;            /* how much the slider moves at a time */
+  bool entero;            /* the samples are 0..3, not 1.7 */
 };
 const std::vector<Clave> &claves();
 const Clave *buscarClave(const std::string &nombre);
 
-/* Lee el fichero de ajuste. Devuelve los numeros que aparecen (con la clave tal cual esta escrita)
-   y en `modelo` la ruta .onnx pedida, si la hay. En `texto` (opcional) quedan las ORDENES que llevan
-   palabra o ruta en vez de numero: `camara = /dev/video0`, `mono = auto`, `capa = ocultar` (esta la
-   atiende el visor, no el vigilante). Falso si el fichero no existe (no es un error: el canal es
-   opcional). */
+/* Reads the settings file. Returns the numbers that appear (with the key exactly as written) and in `modelo` the requested
+   .onnx path, if any. In `texto` (optional) go the ORDERS that carry a word or a path instead of a number:
+   `camara = /dev/video0`, `mono = auto`, `capa = ocultar` (this one is attended by the viewer, not the watcher). False if the
+   file does not exist (it is not an error: the channel is optional). */
 bool leer(std::map<std::string, double> &numeros, std::string &modelo,
           std::map<std::string, std::string> *texto = nullptr);
 
-/* El visor solo aplica el fichero cuando CAMBIO de verdad (hora de modificacion y tamano): si lo
-   aplicara siempre, una tecla pulsada despues de escribir un numero se volveria a poner sola al
-   valor que esta escrito. Los numeros del fichero son una orden, no la verdad. */
+/* The viewer only applies the file when it REALLY changed (modification time and size): if it always applied it, a key pressed
+   after writing a number would go back by itself to the written value. The file's numbers are an order, not the truth. */
 class Lector {
  public:
   bool cambio(std::map<std::string, double> &numeros, std::string &modelo,
@@ -58,117 +56,113 @@ class Lector {
   long long marca_ = -1;
 };
 
-/* Hay lineas del fichero que no son un numero sino una ORDEN, y las atiende el vigilante (el hub),
-   no el visor: `overlay = 1` pide el overlay montado EN EL ESCRITORIO del monitor, sin esperar a que
-   nadie se ponga a pantalla completa, y `overlay = 0` lo quita; `camara = /dev/videoN` y
-   `mono = auto|si|no` eligen la camara del Facetracking para la proxima sesion. El visor pasa de esas
-   lineas en silencio (si no, las reportaria como un numero que no conoce). */
+/* There are lines of the file that are not a number but an ORDER, and the watcher (the hub) attends them, not the viewer:
+   `overlay = 1` asks for the overlay set up ON THE monitor's DESKTOP, without waiting for anybody to go full screen, and
+   `overlay = 0` removes it; `camara = /dev/videoN` and `mono = auto|si|no` choose the face tracking's camera for the next
+   session. The viewer skips those lines silently (otherwise it would report them as a number it does not know). */
 bool esOrden(const std::string &nombre);
-/* Las ordenes de PALABRA que atiende el visor (`capa = ocultar`, `dividido_suavizado = no`, ...): no
-   son numeros y van por el mismo fichero. */
+/* The WORD orders the viewer attends (`capa = ocultar`, `dividido_suavizado = no`, ...): they are not numbers and go through
+   the same file. */
 bool esPalabra(const std::string &nombre);
 
-/* El vigilante cuenta que sesion tiene abierta (ninguna / video / escritorio), en que pantalla y con
-   que modo, en su propio fichero. La ventana de ajustes lo lee para saber si su boton esta puesto. */
+/* The watcher tells which session it has open (none / video / desktop), on which screen and in which mode, in its own file. The
+   settings window reads it to know whether its button is on. */
 void escribirEstadoHub(const std::string &texto);
 std::string rutaHub();
 std::map<std::string, std::string> leerEstadoHub();
 
-/* Escribe el fichero de ajuste ENTERO con estos valores: lo que no se manda esta vez, se va. Es una
-   ORDEN para el visor, no la memoria de lo mandado (si se arrastraran los mandatos anteriores, un numero
-   que alguien movio despues con las teclas volveria atras solo). Se deja atomicamente en su sitio. Lo
-   usan `ctl ajuste`, `ctl escritorio` y la ventana de ajustes. */
+/* Writes the settings file WHOLE with these values: what is not sent this time goes away. It is an ORDER for the viewer, not the
+   memory of what was sent (if earlier orders were dragged along, a number somebody later moved with the keys would go back by
+   itself). It is left atomically in place. Used by `ctl ajuste`, `ctl escritorio` and the settings window. */
 bool escribir(const std::map<std::string, double> &numeros, const std::string &modelo,
               std::string *err);
-/* Igual, pero pudiendo mandar tambien las ORDENES de palabra (`camara`, `mono`). La ventana de
-   ajustes la usa para decir con que camara quiere el Facetracking de la proxima sesion. */
+/* The same, but able to send the word ORDERS too (`camara`, `mono`). The settings window uses it to say which camera it wants
+   for the next session's face tracking. */
 bool escribir(const std::map<std::string, double> &numeros, const std::string &modelo,
               const std::map<std::string, std::string> &ordenes, std::string *err);
 
-/* El visor cuenta lo que esta usando ahora mismo (una linea por numero, mas la red y el reloj). */
+/* The viewer tells what it is using right now (one line per number, plus the network and the clock). */
 void escribirEstado(const std::string &texto);
 
-/* Un cambio registrado: hora local, clave, antes -> ahora, y la red que estaba puesta. */
+/* A recorded change: local time, key, before -> now, and the network in use. */
 void registrar(const std::string &clave, const std::string &antes, const std::string &ahora,
                const std::string &modelo, const char *fuente);
 
-/* Las rutas de los tres ficheros, por si alguien las necesita fuera (la ventana de ajustes). */
+/* The paths of the three files, in case somebody needs them outside (the settings window). */
 std::string rutaAjuste();
 std::string rutaEstado();
 std::string rutaHistorial();
 
-/* Lo que el visor escribio en `estado`: pares `clave = valor` en texto crudo (la ventana los lee
-   para pintar los numeros que el visor esta usando de verdad, no los que cree tener). */
+/* What the viewer wrote in `estado`: `key = value` pairs as raw text (the window reads them to paint the numbers the viewer is
+   really using, not the ones it believes it has). */
 std::map<std::string, std::string> leerEstado();
 
-/* El texto del fichero de ajuste, para mostrarlo tal cual (ctl). */
+/* The text of the settings file, to show it as it is (ctl). */
 std::string textoAjuste();
-/* Las ultimas `n` lineas del historial, de la mas vieja a la mas nueva. */
+/* The last `n` lines of the history, from the oldest to the newest. */
 std::vector<std::string> historial(int n);
 
-/* ---------------- lo de fabrica y los guardados por red (desde v0.52) ----------------
+/* ---------------- the defaults and those saved per network (since v0.52) ----------------
 
-   `valoresFabrica` es el punto de retorno del boton de revertir: los numeros con los que arranca el
-   visor (los que trae el programa, corregidos con lo que dice serve.conf). No es una copia de lo que
-   hay en el fichero de ajuste: ese es una orden de una vez y se vacia. */
+   `valoresFabrica` is the revert button's return point: the numbers the viewer starts with (the ones the program brings,
+   corrected with what serve.conf says). It is not a copy of what is in the settings file: that one is a one-time order and gets
+   emptied. */
 std::map<std::string, double> valoresFabrica();
 std::string rutaServeConf();
 
-/* La vista de la camara: el ultimo cuadro crudo (JPEG tal cual lo solto la camara; PPM si la camara
-   no sabe de JPEG), y la ventana de ajustes lo ensena. Dos lo escriben, nunca a la vez:
-     - el VISOR, una vez cada dos segundos mientras rastrea, o unas ocho veces por segundo si la
-       ventana de ajustes le mando `vista = 1` (la casilla de Previsualizacion, que quiere la camara
-       en vivo y no conformarse con un cuadro cada dos segundos);
-     - `odysseyvk ctl vista`, un hijo que la propia ventana levanta cuando NO hay sesion 3D abierta:
-       abre la camara suelta, sin rastreo, y la suelta al desmarcar la casilla, al morir la ventana o
-       en cuanto el visor se pone a escribir su `estado`.
-   Se hace asi y no abriendo la camara desde la ventana porque la camara del monitor (04e8:20d7) no
-   admite dos procesos abiertos: si se insiste, deja de responder hasta apagar el monitor. */
+/* The camera's view: the last raw frame (JPEG exactly as the camera delivered it; PPM if the camera does not know JPEG), and the
+   settings window shows it. Two write it, never at the same time:
+     - the VIEWER, once every two seconds while tracking, or some eight times per second if the settings window sent it
+       `vista = 1` (the Previsualizacion checkbox, which wants the camera live and not one frame every two seconds);
+     - `odysseyvk ctl vista`, a child the window itself starts when there is NO 3D session open: it opens the camera alone, without
+       tracking, and releases it when the checkbox is unticked, when the window dies or as soon as the viewer starts writing its
+       `estado`.
+   It is done this way and not by opening the camera from the window because the monitor's camera (04e8:20d7) does not admit two
+   open processes: if one insists, it stops answering until the monitor is turned off. */
 std::string rutaCamaraVista();
 bool escribirCamaraVista(const std::vector<uint8_t> &jpeg, std::string *err = nullptr);
 
-/* serve.conf en crudo (para ensenar que camara esta puesta, que `rastreo` esta a `si`...).
-   `fijarEnServeConf` cambia UNA linea de ese fichero sin tocar el resto, y deja la anterior en
-   `serve.conf.auterior`: es lo que hace la ventana cuando se elige otra camara. */
+/* raw serve.conf (to show which camera is set, that `rastreo` is `si`...).
+   `fijarEnServeConf` changes ONE line of that file without touching the rest, and leaves the previous one in
+   `serve.conf.auterior`: it is what the window does when another camera is chosen. */
 std::map<std::string, std::string> leerServeConf();
 bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::string *err);
 
-/* «No volver a preguntar» (v0.78). La eleccion por aplicacion vive en serve.conf como
-   `auto = aplicacion:modo` y la lleva el vigilante. El visor, que es quien pinta la casilla dentro del
-   video, no toca serve.conf: deja un recado en `recordar` (aplicacion y modo, o `no` para que se
-   vuelva a preguntar) y el vigilante lo recoge, lo aplica a su memoria y reescribe la linea.
-   `fijarAutoEnServeConf` quita la aplicacion de todas las lineas `auto` y, si `modo` no viene vacio,
-   la apunta de nuevo al final; el resto del fichero no se toca. */
+/* «Do not ask again» (v0.78). The choice per application lives in serve.conf as `auto = application:mode` and the watcher keeps
+   it. The viewer, which is the one that paints the checkbox inside the video, does not touch serve.conf: it leaves a message in
+   `recordar` (application and mode, or `no` so that it asks again) and the watcher picks it up, applies it to its memory and
+   rewrites the line. `fijarAutoEnServeConf` removes the application from all the `auto` lines and, if `modo` is not empty, notes
+   it again at the end; the rest of the file is not touched. */
 std::string rutaRecordar();
-/* la carpeta donde el visor deja, a pedido (`odysseyvk ctl barra guardar`), copias chicas del cuadro
-   para afinar el detector de la barra del reproductor (src/barra.h) */
+/* the folder where the viewer leaves, on request (`odysseyvk ctl barra guardar`), small copies of the frame to refine the
+   player bar's detector (src/barra.h) */
 std::string rutaBarra();
-/* el proceso del panel de ajustes abierto (`odysseyvk ajustes`): abrirlo otra vez lo cierra */
+/* the process of the open settings panel (`odysseyvk ajustes`): opening it again closes it */
 std::string rutaPanel();
-/* (v1.18) un aviso para la tarjeta del servicio, dejado por otro proceso (el actualizador, que corre aparte y durante
-   el que el servicio se reinicia): `cuenta` > 0 = se cierra solo a esos segundos. `tomarAviso` lo lee y lo borra; uno
-   de mas de 10 minutos no vale (se borra igual) */
+/* (v1.18) a notice for the service's card, left by another process (the updater, which runs apart and during which the service
+   restarts): `cuenta` > 0 = it closes by itself after those seconds. `tomarAviso` reads it and deletes it; one more than 10
+   minutes old is not valid (it is deleted all the same) */
 bool pedirAviso(const std::string &titulo, const std::vector<std::string> &lineas, int cuenta, std::string *err = nullptr);
 bool tomarAviso(std::string &titulo, std::vector<std::string> &lineas, int &cuenta);
 bool pedirRecordar(const std::string &app, const std::string &modo, std::string *err = nullptr);
 bool tomarRecordar(std::string &app, std::string &modo);
 bool fijarAutoEnServeConf(const std::string &app, const std::string &modo, std::string *err = nullptr);
 
-/* Cuantas claves de `numeros` se salen de `base`, y cuales son (para decirlo en la ventana). */
+/* How many keys of `numeros` differ from `base`, and which ones they are (to say so in the window). */
 int diferencias(const std::map<std::string, double> &numeros, const std::map<std::string, double> &base,
                 std::vector<std::string> *nombres = nullptr);
 
-/* Los numeros que se guardaron PARA CADA RED (.onnx), en `perfiles`. Solo interesa guardar los de una
-   red que se modifico: revertir esa red es quitar su perfil y mandar los valores de fabrica. Fichero
-   de texto, una seccion `[ruta=/donde/mde_large.onnx]` por red y una linea `clave = valor` dentro. */
+/* The numbers saved FOR EACH NETWORK (.onnx), in `perfiles`. Only those of a network that was modified are worth saving:
+   reverting that network is removing its profile and sending the factory values. A text file, one section
+   `[ruta=/where/mde_large.onnx]` per network and a `key = value` line inside. */
 std::string rutaPerfiles();
 std::map<std::string, std::map<std::string, double>> leerPerfiles();
 bool guardarPerfil(const std::string &modelo, const std::map<std::string, double> &numeros,
                    std::string *err);
 bool borrarPerfil(const std::string &modelo, std::string *err);
 
-/* Las redes que la ventana tiene a mano (la lista de la derecha). Se quedan entre arranques, y no
-   tocan nada del visor: son solo una lista de rutas, una por linea. */
+/* The networks the window has at hand (the list on the right). They stay between starts, and touch nothing of the viewer: they
+   are just a list of paths, one per line. */
 std::string rutaSeleccion();
 std::vector<std::string> leerSeleccion();
 bool guardarSeleccion(const std::vector<std::string> &rutas, std::string *err);
