@@ -1,21 +1,21 @@
-/* capasajenas.h — lo que dibujan encima del juego otras capas de Vulkan (v1.15): el menu de vkDaedalus, su HUD y
-   MangoHud. MAKO, la generacion de cuadros, no dibuja nada.
+/* capasajenas.h — what other Vulkan layers draw on top of the game (v1.15): vkDaedalus's menu, its HUD and MangoHud.
+   MAKO, the frame generation, draws nothing.
 
    Rodolfo: «Voy a usar el frame generation de MAKO en vkdaedalus, checa que no te de problemas y procura que no
-   choquen los overlay, que solo uno esté al frente a la vez»; y al preguntarle cuales: el menu de vkDaedalus contra
-   la pastilla, un solo contador de FPS, y lo de las otras capas plano en el 3D.
+   choquen los overlay, que solo uno esté al frente a la vez»; and, when asked which: vkDaedalus's menu against the pill,
+   a single FPS counter, and whatever the other layers draw flat in 3D.
 
-   Lo dibujan sobre el cuadro ya hecho, despues del HUD del juego, asi que la mascara del HUD (la capa de OdysseyVK)
-   no los ve y en el 3D tomarian el relieve de la escena. Aqui se mira, desde fuera y sin tocarlas:
-     - el menu de vkDaedalus (End): mientras esta abierto, su gancho de entrada (el que precarga vkdaedalus-run, en
-       un juego de Wine) escribe el proceso que lo tiene abierto en $XDG_RUNTIME_DIR/vkdaedalus-input-<dev>-<ino>
-       (8 bytes: el arranque del proceso << 32 | su pid) para retener la entrada de todo el prefijo, y lo borra al
-       cerrarlo. Se da por abierto si ese proceso sigue vivo con ese mismo arranque (lo que comprueba vkDaedalus).
-       El menu ocupa la pantalla entera, con un velo oscuro;
-     - el HUD de vkDaedalus: su biblioteca cargada en el juego y `hud = true` en ~/.config/vkdaedalus/settings.conf;
-       va arriba a la izquierda;
-     - MangoHud: su biblioteca cargada en el juego, salvo `no_display` en MANGOHUD_CONFIG; va donde diga su
-       `position` (arriba a la izquierda, de fabrica). */
+   They draw on the finished frame, after the game's HUD, so the HUD mask (OdysseyVK's layer) does not see them and in 3D
+   they would take the depth of the scene. Here they are watched from the outside, without touching them:
+     - vkDaedalus's menu (End): while it is open, its input hook (the one vkdaedalus-run preloads, in a Wine game) writes
+       the process that has it open to $XDG_RUNTIME_DIR/vkdaedalus-input-<dev>-<ino> (8 bytes: the process start time
+       << 32 | its pid) to hold back the input of the whole prefix, and deletes it on closing. It counts as open if that
+       process is still alive with that same start time (what vkDaedalus itself checks). The menu fills the screen, with
+       a dark veil;
+     - vkDaedalus's HUD: its library loaded in the game and `hud = true` in ~/.config/vkdaedalus/settings.conf; it goes
+       at the top left;
+     - MangoHud: its library loaded in the game, unless `no_display` is in MANGOHUD_CONFIG; it goes where its `position`
+       says (top left by default). */
 #ifndef ODYSSEY_CAPASAJENAS_H
 #define ODYSSEY_CAPASAJENAS_H
 
@@ -26,20 +26,20 @@
 
 namespace ajenas {
 
-/* un trozo de la imagen, de 0 a 1 (x hacia la derecha, y hacia abajo) */
+/* a piece of the image, from 0 to 1 (x to the right, y down) */
 struct Zona {
   float x0, y0, x1, y1;
 };
 
 struct Estado {
-  bool menuVkd = false;    /* el menu de vkDaedalus, abierto */
-  bool hudVkd = false;     /* el HUD de vkDaedalus a la vista */
-  bool fpsVkd = false;     /*   y con los FPS en el */
-  bool mangohud = false;   /* MangoHud a la vista (lleva los FPS) */
-  bool mako = false;       /* (v1.18) la capa de MAKO (la generacion de cuadros) cargada en el juego */
-  std::string exe;         /* (v1.18) el ejecutable del juego («Raji-Win64-Shipping.exe»), para su perfil de MAKO */
-  std::string fgHost;      /* (v1.18) su MAKO_FG_HOST (el generador de MAKO que le dieron), o vacio */
-  std::vector<Zona> planas;   /* lo que va al plano de la pantalla: todo con el menu; la esquina de cada HUD */
+  bool menuVkd = false;    /* vkDaedalus's menu, open */
+  bool hudVkd = false;     /* vkDaedalus's HUD in view */
+  bool fpsVkd = false;     /*   and with the FPS in it */
+  bool mangohud = false;   /* MangoHud in view (it shows the FPS) */
+  bool mako = false;       /* (v1.18) MAKO's layer (the frame generation) loaded in the game */
+  std::string exe;         /* (v1.18) the game's executable («Raji-Win64-Shipping.exe»), for its MAKO profile */
+  std::string fgHost;      /* (v1.18) its MAKO_FG_HOST (the MAKO generator it was given), or empty */
+  std::vector<Zona> planas;   /* what goes to the screen plane: everything with the menu; the corner of each HUD */
   bool hayFpsAjeno() const { return mangohud || fpsVkd; }
   bool operator==(const Estado &o) const {
     return menuVkd == o.menuVkd && hudVkd == o.hudVkd && fpsVkd == o.fpsVkd && mangohud == o.mangohud && mako == o.mako &&
@@ -47,12 +47,12 @@ struct Estado {
   }
 };
 
-/* lo de ahora para el juego `pid` (0 = no se sabe: solo el menu de vkDaedalus). El menu se mira cada vez (unos
-   pocos ficheros de $XDG_RUNTIME_DIR); las bibliotecas del juego y los ajustes, cada 3 s o si cambia el pid */
+/* the current state for the game `pid` (0 = unknown: only vkDaedalus's menu). The menu is checked every time (a few
+   files in $XDG_RUNTIME_DIR); the game's libraries and the settings, every 3 s or when the pid changes */
 Estado mirar(pid_t pid);
 
-/* (v1.27) el proceso del juego de esa ventana: el mismo, o el de dentro si la ventana es de gamescope (el que `mirar`
-   mira). El contador de cuadros de la capa lleva el pid del juego, no el de gamescope */
+/* (v1.27) the process of the game in that window: the same one, or the one inside if it is a gamescope window (the one
+   `mirar` looks at). The layer's frame counter carries the game's pid, not gamescope's */
 pid_t juegoDeLaVentana(pid_t ventana);
 
 }  // namespace ajenas

@@ -1,0 +1,33 @@
+# Contributing
+
+## Language
+
+Code is written in **English**; the interface's source strings stay in **Spanish**. ([#6](https://github.com/the-cave-dweller/SpatialHub/issues/6))
+
+| What | Language |
+|---|---|
+| Identifiers, comments, log messages (`printf`, `fprintf`), commit messages | English, in new code and in the block you are already changing |
+| User-facing strings (`idioma::tr`, `idioma::trf`) | Spanish source text, translated in `tools/traducciones.py` and `tools/traducciones_ru.py` |
+| `CAMBIOS.md` | Spanish |
+| Docs that exist in both languages (`README`, `REFERENCE`/`REFERENCIA`) | Both |
+
+- **Do not translate existing Spanish comments wholesale.** Translate a comment when you change the code it describes,
+  so that diffs stay readable.
+- **Translating a file on its own** is welcome if the commit changes nothing but comments: `tools/same_code.py FILE...`
+  must say "same" for every file. Leave files that open pull requests are changing for later.
+- **Do not rename existing identifiers, setting keys, environment variables or commands** just to translate them:
+  `serve.conf`, scripts and users depend on them.
+- **Log lines:** keep the leading tag (`[fps]`, `[fg]`, `[red]`…) when you reword one, and search the repository
+  (`src/`, `tools/`, `systemd/`) for code that reads it before changing the rest.
+- **Quotes** from a request may stay in the language they were written in.
+
+Check what you are adding before you commit:
+
+```bash
+python3 tools/check_english.py            # working tree and index against HEAD
+python3 tools/check_english.py main..HEAD # commits: their diff and their messages
+python3 tools/same_code.py src/motas.h   # comment-only changes: the code is identical
+python3 tools/traducciones.py revisar     # every interface string is translated
+```
+
+`check_english.py` is a heuristic: it lists added comments, log messages and commit messages that look Spanish.

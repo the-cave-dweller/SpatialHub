@@ -1,10 +1,10 @@
-/* motas.h — (v1.32) quitar las motas de la profundidad del juego. Rodolfo, con Stray: «pero salen estos cuadros», «igual».
-   MEDIDO con el mapa guardado de su sesion (Ctrl+Mayus+9): la profundidad que da la capa trae puntos sueltos, de 1 a 8 del
-   mapa, hasta 12 veces mas cercanos que su entorno (507 de un solo punto en un cuadro). El afinado de los cantos los toma
-   por objetos y cada uno se ve como un cuadro corrido. De donde salen no se sabe.
-   Es una apertura por area: se quita todo pico de cercania que ocupe menos de `area` puntos, rebajandolo al nivel en que
-   ya se junta con lo de alrededor. Un poste de un punto de ancho ocupa decenas y se queda igual; una mota pegada a un poste
-   se queda en el nivel del poste. Con union por niveles (de mas cerca a mas lejos), vecindad de 8 */
+/* motas.h — (v1.32) removes the specks from the game's depth. Rodolfo, with Stray: «pero salen estos cuadros», «igual».
+   MEASURED with the map saved from that session (Ctrl+Shift+9): the depth the layer delivers carries isolated points, 1 to
+   8 map points in size and up to 12 times nearer than their surroundings (507 single-point ones in one frame). The edge
+   refinement takes them for objects and each one shows up as a displaced block. Where they come from is not known.
+   This is an area opening: every nearness peak covering fewer than `area` points is lowered to the level at which it joins
+   its surroundings. A post one point wide covers dozens and is left alone; a speck touching a post ends up at the level of
+   the post. Level-ordered union-find (nearest first), 8-connected */
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -24,7 +24,7 @@ inline void quitar(std::vector<float> &v, int lado, int area) {
     cuenta[(size_t)(kNiv - 1 - q[(size_t)i]) + 1]++;
   }
   for (int k = 1; k <= kNiv; k++) cuenta[(size_t)k] += cuenta[(size_t)k - 1];
-  for (int i = 0; i < n; i++) orden[(size_t)cuenta[(size_t)(kNiv - 1 - q[(size_t)i])]++] = i;   /* de mas cerca a mas lejos */
+  for (int i = 0; i < n; i++) orden[(size_t)cuenta[(size_t)(kNiv - 1 - q[(size_t)i])]++] = i;   /* nearest first */
   auto raiz = [&](int x) {
     int r = x;
     while (padre[(size_t)r] != r) r = padre[(size_t)r];
@@ -34,8 +34,8 @@ inline void quitar(std::vector<float> &v, int lado, int area) {
     }
     return r;
   };
-  /* (Meijster y Wilkinson) la raiz de un conjunto es siempre su ultimo punto: el mas lejano. Un conjunto que ya llega a
-     `area` deja de crecer hacia abajo: su nivel se queda */
+  /* (Meijster and Wilkinson) the root of a set is always its last point: the farthest one. A set that has already reached
+     `area` stops growing downwards: its level stays */
   for (int k = 0; k < n; k++) {
     const int p = orden[(size_t)k];
     padre[(size_t)p] = p, tam[(size_t)p] = 1;
@@ -45,7 +45,7 @@ inline void quitar(std::vector<float> &v, int lado, int area) {
         const int a = x + dx, b = y + dy;
         if ((!dx && !dy) || a < 0 || b < 0 || a >= lado || b >= lado) continue;
         const int w = b * lado + a;
-        if (padre[(size_t)w] < 0) continue;   /* mas lejano: todavia no */
+        if (padre[(size_t)w] < 0) continue;   /* farther away: not yet */
         const int r = raiz(w);
         if (r == p) continue;
         if (tam[(size_t)r] < area || q[(size_t)r] == q[(size_t)p]) {
@@ -56,7 +56,7 @@ inline void quitar(std::vector<float> &v, int lado, int area) {
         }
       }
   }
-  /* de mas lejos a mas cerca, cada punto toma el nivel de su raiz; los que no bajan conservan su valor exacto */
+  /* farthest first, every point takes the level of its root; those that do not drop keep their exact value */
   for (int k = n - 1; k >= 0; k--) {
     const int p = orden[(size_t)k], s = padre[(size_t)p];
     if (s == p) continue;

@@ -83,6 +83,7 @@ The figures above were measured on an RTX 4090 and an RTX 5080. How they were me
 
 - [Full reference](docs/REFERENCE.md): every feature, setting and shortcut.
 - [Short guide](docs/GUIDE.md) · [Manual completo](docs/GUIA.md) · [Changes](CAMBIOS.md)
+- [Contributing](CONTRIBUTING.md): code, comments, log messages and commits in English; interface strings in Spanish.
 - [The game's depth without DLSS](docs/PROFUNDIDAD-FSR.md): how it is read and what was measured (Spanish).
 
 ## Credits

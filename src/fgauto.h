@@ -1,22 +1,23 @@
 #pragma once
-/* fgauto.h — (v1.18) el flujo y el modo rendimiento de la generacion de cuadros de MAKO, probados solos.
+/* fgauto.h — (v1.18) MAKO frame generation's flow scale and performance mode, tried automatically.
    Rodolfo: «en el de mako solo pregunte la cifra de multiplicacion, el resto de los valores se prueban solos y se
-   almacenan en un perfil automaticamente en el fondo» y «que si se considere la calidad al definir el valor de flujo».
+   almacenan en un perfil automaticamente en el fondo» and «que si se considere la calidad al definir el valor de flujo».
 
-   Lo que se elige en el menu del cuadrito de los FPS es el multiplicador. Con el, el visor prueba en el juego que corre,
-   una tras otra, las combinaciones de `flow_scale` y `performance_mode` (cada una vale en marcha: MAKO vuelve a leer su
-   conf.toml), mide los cuadros que salen de MAKO con cada una (el contador de la capa: reales + generados) y se queda con
-   la de MAS CALIDAD que no cueste cuadros: no con la mas rapida. La elegida queda en el perfil de MAKO del juego (lo que
-   usa MAKO) y apuntada en ~/.config/odysseyvk/fg-auto.conf, para no volver a probar la proxima vez que se elija ese
-   multiplicador en ese juego (un clic en el multiplicador ya elegido la prueba de nuevo).
+   What the user picks in the FPS box menu is the multiplier. With it, the viewer tries the combinations of `flow_scale` and
+   `performance_mode` one after another in the running game (each takes effect live: MAKO re-reads its conf.toml), measures
+   the frames MAKO outputs with each one (the layer's counter: real + generated) and keeps the HIGHEST QUALITY one that
+   does not cost frames, not the fastest. The choice goes into the game's MAKO profile (what MAKO uses) and is noted in
+   ~/.config/odysseyvk/fg-auto.conf, so it is not tried again the next time that multiplier is picked in that game
+   (clicking the multiplier already selected tries it again).
 
-   El orden de calidad: sin modo rendimiento antes que con el (es otro modelo, mas ligero y peor), y dentro de cada uno, mas
-   flujo antes que menos (el flujo es la resolucion a la que se calcula el movimiento).
-   La regla (elegir): `mejor` = lo mas que saco alguna; basta con el 95 % de eso, o con el 97 % de los Hz del monitor si
-   es menos (lo que pase de ahi no se ve). De las que no usan el modo rendimiento, la de mas flujo que baste. El modo
-   rendimiento solo si saca mas de un 10 % sobre la mejor sin el: si no, la de mas flujo que quede a un 5 % de la mejor
-   sin el. Y solo se llega a probar el modo rendimiento si sin el no se llego a los Hz del monitor (hacenFaltaMas).
-   Aqui, lo que no toca ni MAKO ni el visor, para probarlo solo: tools/prueba_fgauto.cpp */
+   Quality order: without performance mode before with it (it is another model, lighter and worse), and within each one,
+   more flow before less (the flow scale is the resolution at which motion is computed).
+   The rule (elegir): `mejor` = the most any of them output; 95 % of that is enough, or 97 % of the monitor's Hz if that is
+   less (anything beyond is not seen). Of those without performance mode, the one with the most flow that is enough.
+   Performance mode only if it outputs over 10 % more than the best without it: otherwise, the one with the most flow
+   within 5 % of the best without it. And performance mode is only tried at all if the monitor's Hz were not reached
+   without it (hacenFaltaMas).
+   Here, only what touches neither MAKO nor the viewer, so it can be tested alone: tools/prueba_fgauto.cpp */
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -33,26 +34,26 @@ struct Candidato {
 };
 struct Medida {
   Candidato c;
-  double salida = 0.0;       /* cuadros por segundo que salen de MAKO (reales + generados) */
+  double salida = 0.0;       /* frames per second coming out of MAKO (real + generated) */
 };
 
-/* las dos tandas, cada una de mas a menos calidad */
+/* the two batches, each from highest to lowest quality */
 inline std::vector<Candidato> primeros() { return {{100, false}, {85, false}, {75, false}, {50, false}}; }
 inline std::vector<Candidato> segundos() { return {{100, true}, {75, true}, {50, true}}; }
 
-/* lo que hay que asentar una combinacion antes de medirla, y cuantas lecturas (una por segundo) se promedian */
+/* how long a combination must settle before it is measured, and how many readings (one per second) are averaged */
 constexpr double kAsiento = 1.8;
 constexpr int kLecturas = 3;
 
-/* tras la primera tanda: hace falta probar tambien el modo rendimiento (ninguna llego a los Hz del monitor) */
+/* after the first batch: performance mode has to be tried too (none reached the monitor's Hz) */
 inline bool hacenFaltaMas(const std::vector<Medida> &m, double hz) {
-  if (!(hz > 0.0)) return false;   /* sin saber los Hz no hay a que llegar: la calidad manda */
+  if (!(hz > 0.0)) return false;   /* with unknown Hz there is nothing to reach: quality rules */
   for (const Medida &x : m)
     if (x.salida >= 0.97 * hz) return false;
   return true;
 }
 
-/* la elegida (su indice en `m`), o -1 si no hay medidas que valgan */
+/* the chosen one (its index in `m`), or -1 if no measurement is usable */
 inline int elegir(const std::vector<Medida> &m, double hz) {
   double mejor = 0.0, mejorSin = 0.0, mejorCon = 0.0;
   for (const Medida &x : m) {
@@ -64,9 +65,9 @@ inline int elegir(const std::vector<Medida> &m, double hz) {
   const double referencia = usaRendimiento ? mejor : mejorSin;
   double basta = 0.95 * referencia;
   if (hz > 0.0) basta = std::min(basta, 0.97 * hz);
-  /* en orden de calidad: sin el modo rendimiento y de mas a menos flujo; luego con el */
+  /* in quality order: without performance mode and from most to least flow; then with it */
   int elegida = -1;
-  auto mejorQue = [&](int a, int b) {   /* a es de mas calidad que b */
+  auto mejorQue = [&](int a, int b) {   /* a is of higher quality than b */
     if (b < 0) return true;
     if (m[(size_t)a].c.rendimiento != m[(size_t)b].c.rendimiento) return !m[(size_t)a].c.rendimiento;
     return m[(size_t)a].c.flujo > m[(size_t)b].c.flujo;
@@ -79,9 +80,10 @@ inline int elegir(const std::vector<Medida> &m, double hz) {
   return elegida;
 }
 
-/* ---- la prueba, paso a paso (el visor la lleva en su bucle; aqui sin MAKO, para tools/prueba_fgauto.cpp) ----
-   empezar() dice la primera combinacion que hay que poner; paso() se llama a cada vuelta con lo que sale ahora de MAKO y
-   dice si hay que esperar, poner la siguiente (`c`) o si acabo (`c` = la elegida). SinMedida: acabo sin poder medir */
+/* ---- the test, step by step (the viewer runs it in its loop; here without MAKO, for tools/prueba_fgauto.cpp) ----
+   empezar() returns the first combination to apply; paso() is called on every pass with what MAKO outputs now and says
+   whether to wait, apply the next one (`c`), or that it finished (`c` = the chosen one). SinMedida: it finished without
+   being able to measure */
 struct Prueba {
   enum Que { Esperar, Poner, Acabada, SinMedida };
   bool activa = false;
@@ -121,7 +123,7 @@ struct Prueba {
   }
 };
 
-/* ---- lo apuntado: una linea «exe|modelo|xN = flujo rendimiento» por combinacion ya probada ---- */
+/* ---- the notes: one line «exe|model|xN = flow performance» per combination already tried ---- */
 inline std::string clave(const std::string &exe, int modelo, int multiplicador) {
   return exe + "|" + (modelo == 0 ? "lsfg" : "mako-fg") + "|x" + std::to_string(multiplicador);
 }

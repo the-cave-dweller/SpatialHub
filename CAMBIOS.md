@@ -36,6 +36,12 @@ Rodolfo: «mueve upscaling sobre los parametros y que ese sea dropdown». En Int
 MAKO). El «Límite de FPS», que iba debajo de él sin título propio, queda en «Fluidez», antes de Gamescope. Probado en el
 panel de prueba: plegado, abierto y al elegir Gamescope.
 
+- **El código, en inglés de aquí en adelante** (incidencia #6, de Noa3; Rodolfo: «do this and fix anything needed to process
+  that in the future»): `CONTRIBUTING.md`, con nombres, comentarios, registro y commits en inglés en lo nuevo y en lo que se
+  toque; la interfaz y este archivo siguen en español. `tools/check_english.py` lista lo añadido que parece español y
+  `tools/same_code.py` demuestra que un cambio solo toca comentarios. Traducidos ya `motas.h`, `fgauto.h`, `capasajenas.h`
+  y `protocolo.h`, con el código idéntico.
+
 ## Versión 1.37: 16:9 / 16:10, solo en el monitor 4:3 (v1.37)
 
 Rodolfo: «16:9 and 16:10 option must only be shown if a 4:3 monitor is currently shown, not on normal scale monitor menus».

@@ -1,47 +1,45 @@
-/* protocolo.h — la profundidad del juego entre la capa (dentro del juego) y el visor de OdysseyVK
-   (v1.13, fase 2). Lo incluyen los dos: capa/odysseyvk_capa.cpp escribe, src/profjuego.cpp lee.
+/* protocolo.h — the game's depth, between the layer (inside the game) and OdysseyVK's viewer (v1.13, phase 2).
+   Both include it: capa/odysseyvk_capa.cpp writes, src/profjuego.cpp reads.
 
-   Memoria compartida `/dev/shm/odysseyvk-profundidad-<uid>` (ODYSSEYVK_PROFUNDIDAD_SHM la cambia, para
-   probar): una cabecera de 4096 bytes y tres huecos. La capa importa TODA la region como memoria de
-   Vulkan (VK_EXT_external_memory_host) y la tarjeta del juego escribe en ella directamente, en el
-   mismo buffer de comandos de DLSS, en este orden y con barreras entre cada paso:
-     1. hueco.seqAntes = seq        (vkCmdUpdateBuffer)
-     2. los datos de la profundidad  (vkCmdCopyImageToBuffer, aspecto de profundidad)
-     3. hueco.seqDespues = seq      (vkCmdUpdateBuffer)
-     4. cabecera.ultimoSeq = seq    (vkCmdUpdateBuffer)
-   con hueco = seq % huecos. El visor lee ultimoSeq, va a su hueco, lee seqDespues, copia los datos y
-   lee seqAntes: si los dos son seq, el cuadro esta entero (si la tarjeta ya hubiera empezado a pisar
-   ese hueco, seqAntes valdria seq + huecos).
+   Shared memory `/dev/shm/odysseyvk-profundidad-<uid>` (ODYSSEYVK_PROFUNDIDAD_SHM changes it, for testing): a 4096-byte
+   header and three slots. The layer imports the WHOLE region as Vulkan memory (VK_EXT_external_memory_host) and the
+   game's card writes into it directly, in DLSS's own command buffer, in this order and with barriers between steps:
+     1. slot.seqAntes = seq          (vkCmdUpdateBuffer)
+     2. the depth data               (vkCmdCopyImageToBuffer, depth aspect)
+     3. slot.seqDespues = seq        (vkCmdUpdateBuffer)
+     4. header.ultimoSeq = seq       (vkCmdUpdateBuffer)
+   with slot = seq % huecos. The viewer reads ultimoSeq, goes to its slot, reads seqDespues, copies the data and reads
+   seqAntes: if both are seq, the frame is whole (had the card already started overwriting that slot, seqAntes would be
+   seq + huecos).
 
-   Lo que escribe la CPU de la capa (una vez, al crear): magia, version, pid, medidas, formato. Lo que
-   escribe el visor: `lectorLatido` (CLOCK_MONOTONIC en ns) en cada mapa; la capa solo copia mientras
-   el latido tenga menos de 2 s, asi que un juego sin el 3D puesto no paga la copia.
+   Written by the layer's CPU (once, on creation): magic, version, pid, sizes, format. Written by the viewer:
+   `lectorLatido` (CLOCK_MONOTONIC in ns) on every map; the layer only copies while that heartbeat is less than 2 s old,
+   so a game without 3D on does not pay for the copy.
 
-   Version 2 (fase 3c): detras de los huecos de la profundidad, otros tres con LA MASCARA DEL HUD: la
-   imagen donde el juego dibuja su HUD (MEDIDO en Cyberpunk: 3840x2160 RGBA8, limpiada a transparente
-   en cada cuadro), reducida en la tarjeta del juego a 960x540 RGBA8 (cada punto, la media de 4x4); su
-   alfa es el HUD. Mismo orden de escrituras y la misma comprobacion, con `hudUltimoSeq`. Si el juego
-   no tiene esa imagen, `hudUltimoSeq` se queda en 0.
+   Version 2 (phase 3c): after the depth slots, three more with THE HUD MASK: the image where the game draws its HUD
+   (MEASURED in Cyberpunk: 3840x2160 RGBA8, cleared to transparent every frame), reduced on the game's card to 960x540
+   RGBA8 (each point, the average of 4x4); its alpha is the HUD. Same write order and same check, with `hudUltimoSeq`.
+   If the game has no such image, `hudUltimoSeq` stays at 0.
 
-   Version 3: cada hueco del HUD lleva hasta ODVK_HUD_CAPAS capas del mismo cuadro (MEDIDO en Cyberpunk: en
-   los menus hay dos imagenes limpiadas a transparente por cuadro, el HUD y el menu) y en su byte 8 cuantas
-   lleva (uint32). El HUD es la union: el maximo de sus alfas.
+   Version 3: each HUD slot holds up to ODVK_HUD_CAPAS layers of the same frame (MEASURED in Cyberpunk: in the menus two
+   images are cleared to transparent per frame, the HUD and the menu) and, in its byte 8, how many (uint32). The HUD is
+   their union: the maximum of their alphas.
 
-   Version 4: `presentes`, cuantos cuadros ha presentado el juego (lo escribe la CPU de la capa en cada
-   vkQueuePresentKHR). Con el y con `ultimoSeq` el visor saca los FPS del juego y los de la capa (las
-   profundidades que manda): con la generacion de cuadros de DLSS, los del juego son el doble.
+   Version 4: `presentes`, how many frames the game has presented (written by the layer's CPU on every
+   vkQueuePresentKHR). From it and `ultimoSeq` the viewer derives the game's FPS and the layer's (the depths it sends):
+   with DLSS frame generation, the game's are twice as many.
 
-   Version 5: `lectorQuiereHud`, lo escribe el visor con su latido: 1 = quiere la mascara del HUD, 0 = no (el
-   ajuste «HUD del juego en el plano de la pantalla» apagado). Con 0 la capa ni toca la imagen del HUD en el
-   juego: el interruptor apaga tambien el trabajo de la tarjeta del juego.
+   Version 5: `lectorQuiereHud`, written by the viewer with its heartbeat: 1 = wants the HUD mask, 0 = does not (the
+   setting «HUD del juego en el plano de la pantalla» off). With 0 the layer does not even touch the HUD image in the
+   game: the switch also turns off the work on the game's card.
 
-   Version 6: `lectorTopeFps`, tambien del visor: cuantas copias por segundo hace la capa como mucho (la
-   profundidad y la mascara del HUD); 0 = sin tope. Es el ajuste «Tope de FPS de la capa» (Ajustes → Fluidez):
-   el visor hace 6 mapas por segundo de fabrica y el juego, sin tope, copia en cada cuadro.
+   Version 6: `lectorTopeFps`, also from the viewer: how many copies per second the layer makes at most (the depth and
+   the HUD mask); 0 = no cap. It is the setting «Tope de FPS de la capa» (Settings → Smoothness): without a cap, the game
+   copies on every frame.
 
-   (v1.18, sin cambiar de version) `origen`, en el hueco que era relleno: de donde saca la capa la profundidad, para que el
-   visor lo diga. 0 = la que el juego le da a DLSS; 1 = el bufer de profundidad mas usado (la profundidad por uso, sin
-   DLSS y con cualquier tarjeta; llega con un cuadro de retraso). */
+   (v1.18, same version) `origen`, in what used to be padding: where the layer takes the depth from, so the viewer can say
+   so. 0 = the one the game gives DLSS; 1 = the most used depth buffer (depth by usage, without DLSS and on any card; it
+   arrives one frame late). */
 #pragma once
 #include <stdint.h>
 
@@ -49,62 +47,62 @@
 #define ODVK_PROF_VERSION 6u
 #define ODVK_PROF_HUECOS 3u
 #define ODVK_PROF_CABECERA 4096u
-#define ODVK_PROF_DATOS 64u           /* los datos de cada hueco empiezan aqui; seqAntes va en el 0 */
+#define ODVK_PROF_DATOS 64u           /* each slot's data starts here; seqAntes is at 0 */
 #define ODVK_HUD_ANCHO 960u
 #define ODVK_HUD_ALTO 540u
-#define ODVK_HUD_CAPAS 2u             /* capas por hueco: la k empieza en 64 + k * ancho * alto * 4 */
-#define ODVK_HUD_CUANTAS 8u           /* donde va, dentro del hueco, cuantas capas lleva (uint32) */
+#define ODVK_HUD_CAPAS 2u             /* layers per slot: layer k starts at 64 + k * width * height * 4 */
+#define ODVK_HUD_CUANTAS 8u           /* where, inside the slot, the number of layers is (uint32) */
 
 typedef struct OdvkProfCabecera {
   uint32_t magia;
   uint32_t version;
-  int32_t pid;            /* el proceso del juego */
-  uint32_t ancho, alto;   /* de la profundidad (el tamano de render de DLSS) */
-  uint32_t formato;       /* VkFormat de la imagen: D32_SFLOAT, D24_UNORM_S8_UINT, D16_UNORM... */
-  uint32_t bytesPunto;    /* 4 (D32, D24 con su byte de arriba) o 2 (D16) */
+  int32_t pid;            /* the game's process */
+  uint32_t ancho, alto;   /* of the depth (DLSS's render size) */
+  uint32_t formato;       /* the image's VkFormat: D32_SFLOAT, D24_UNORM_S8_UINT, D16_UNORM... */
+  uint32_t bytesPunto;    /* 4 (D32, D24 with its top byte) or 2 (D16) */
   uint32_t huecos;
-  uint64_t tamHueco;      /* bytes de cada hueco: 64 + datos + 8 (seqDespues), redondeado a 4096 */
-  uint64_t ultimoSeq;     /* lo escribe la tarjeta; 0 = todavia nada */
-  uint64_t lectorLatido;  /* lo escribe el visor */
-  /* version 2: la mascara del HUD */
+  uint64_t tamHueco;      /* bytes of each slot: 64 + data + 8 (seqDespues), rounded up to 4096 */
+  uint64_t ultimoSeq;     /* written by the card; 0 = nothing yet */
+  uint64_t lectorLatido;  /* written by the viewer */
+  /* version 2: the HUD mask */
   uint32_t hudAncho, hudAlto;            /* ODVK_HUD_ANCHO x ODVK_HUD_ALTO */
-  uint32_t hudBytesPunto;                /* 4: RGBA8, el alfa es el HUD */
+  uint32_t hudBytesPunto;                /* 4: RGBA8, the alpha is the HUD */
   uint32_t hudHuecos;                    /* ODVK_PROF_HUECOS */
-  uint64_t hudInicio;                    /* donde empieza su primer hueco, desde el principio de la region */
-  uint64_t hudTamHueco;                  /* 64 + datos + 8, redondeado */
-  uint64_t hudUltimoSeq;                 /* lo escribe la tarjeta; 0 = no hay (o no se encontro) HUD */
-  uint32_t hudFuenteAncho, hudFuenteAlto;  /* la imagen del HUD del juego, para el registro */
+  uint64_t hudInicio;                    /* where its first slot starts, from the beginning of the region */
+  uint64_t hudTamHueco;                  /* 64 + data + 8, rounded up */
+  uint64_t hudUltimoSeq;                 /* written by the card; 0 = there is no HUD (or it was not found) */
+  uint32_t hudFuenteAncho, hudFuenteAlto;  /* the game's HUD image, for the log */
   uint32_t hudCapasMax;                  /* version 3: ODVK_HUD_CAPAS */
-  uint32_t origen;                       /* (v1.18) de donde sale: 0 = la que el juego le da a DLSS · 1 = el bufer de
-                                            profundidad mas usado, sin DLSS (antes, relleno: los visores viejos no lo miran) */
-  uint64_t presentes;                    /* version 4: los cuadros presentados por el juego (offset 112) */
-  uint32_t lectorQuiereHud;              /* version 5: lo escribe el visor; 1 = quiere la mascara (offset 120) */
-  uint32_t lectorTopeFps;                /* version 6: lo escribe el visor; copias por segundo, 0 = sin tope (124) */
+  uint32_t origen;                       /* (v1.18) where it comes from: 0 = the one the game gives DLSS · 1 = the most used
+                                            depth buffer, without DLSS (formerly padding: old viewers do not read it) */
+  uint64_t presentes;                    /* version 4: frames presented by the game (offset 112) */
+  uint32_t lectorQuiereHud;              /* version 5: written by the viewer; 1 = wants the mask (offset 120) */
+  uint32_t lectorTopeFps;                /* version 6: written by the viewer; copies per second, 0 = no cap (124) */
 } OdvkProfCabecera;
 
-/* (v1.18) LA GENERACION DE CUADROS DE MAKO: cuantos cuadros presenta el juego (`reales`, los cuenta esta capa, encima de
-   MAKO) y cuantos llegan debajo de MAKO (`salida`, reales y generados: los cuenta el contador, una segunda capa de esta
-   misma biblioteca, VK_LAYER_odysseyvk_contador, que la meta-capa VK_LAYER_odysseyvk_mako_contado pone debajo de MAKO con
-   ODYSSEYVK_CONTAR_MAKO=1). Como el contador de vkDaedalus (VK_LAYER_VKDAEDALUS_present_counter). Una region aparte,
-   /odysseyvk-fg-<pid> (la de la profundidad solo existe con DLSS), que crea el contador; el visor saca los FPS de las
-   dos cuentas. Solo sumas atomicas en cada presentacion: ni registro ni nada mas */
+/* (v1.18) MAKO'S FRAME GENERATION: how many frames the game presents (`reales`, counted by this layer, above MAKO) and how
+   many arrive below MAKO (`salida`, real and generated: counted by the counter, a second layer in this same library,
+   VK_LAYER_odysseyvk_contador, which the meta-layer VK_LAYER_odysseyvk_mako_contado puts below MAKO with
+   ODYSSEYVK_CONTAR_MAKO=1). Like vkDaedalus's counter (VK_LAYER_VKDAEDALUS_present_counter). A separate region,
+   /odysseyvk-fg-<pid> (the depth one only exists with DLSS), created by the counter or, since v1.27, by this layer on the
+   first present; the viewer derives the FPS from both counts. Only atomic adds on each present: no logging, nothing else */
 #define ODVK_FG_MAGIA 0x4746564fu   /* "OVFG" */
 #define ODVK_FG_VERSION 1u
 #define ODVK_FG_TAM 4096u
 typedef struct OdvkFgCuenta {
   uint32_t magia, version;
   int32_t pid;
-  uint32_t modoPresenta;   /* (v1.27, en el hueco que era relleno) el VkPresentModeKHR de la cadena del juego + 1; 0 = no se sabe */
-  uint64_t reales;   /* los del juego (encima de MAKO) */
-  uint64_t salida;   /* los que salen de MAKO (debajo): reales y generados */
+  uint32_t modoPresenta;   /* (v1.27, in what used to be padding) the VkPresentModeKHR of the game's swapchain + 1; 0 = unknown */
+  uint64_t reales;   /* the game's (above MAKO) */
+  uint64_t salida;   /* those coming out of MAKO (below): real and generated */
 } OdvkFgCuenta;
 
-/* donde va cada cosa dentro de la region */
+/* where each thing is inside the region */
 static inline uint64_t odvkHueco(const OdvkProfCabecera *c, uint64_t i) {
   return ODVK_PROF_CABECERA + i * c->tamHueco;
 }
 static inline uint64_t odvkSeqDespues(const OdvkProfCabecera *c) {
-  return c->tamHueco - 8;   /* dentro del hueco */
+  return c->tamHueco - 8;   /* inside the slot */
 }
 static inline uint64_t odvkHudHueco(const OdvkProfCabecera *c, uint64_t i) {
   return c->hudInicio + i * c->hudTamHueco;

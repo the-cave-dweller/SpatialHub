@@ -85,6 +85,7 @@ Las cifras de arriba se midieron en una RTX 4090 y una RTX 5080. Cómo se midier
 
 - [Referencia completa](docs/REFERENCIA.md): cada función, ajuste y atajo.
 - [Manual completo](docs/GUIA.md) · [Guía corta en inglés](docs/GUIDE.md) · [Cambios](CAMBIOS.md)
+- [Contribuir](CONTRIBUTING.md) (en inglés): código, comentarios, registro y commits en inglés; textos de la interfaz en español.
 - [La profundidad del juego sin DLSS](docs/PROFUNDIDAD-FSR.md): cómo se lee y qué se midió.
 
 ## Créditos
