@@ -1828,6 +1828,11 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       for (int x = 0; x < sz_; x++)
         if (enBanda(x, y)) salida[(size_t)y * (size_t)sz_ + (size_t)x] = pl;
   }
+  if (delJuego && juego_->flat()) {   /* (v1.43) a menu: the whole frame on the screen plane */
+    const float pp = planoPantalla_.load();
+    std::fill(salida.begin(), salida.end(), pp >= 0.0f ? pp : focusPlane());
+    fineDepth = FineDepth{};
+  }
   const auto tPlano1 = std::chrono::steady_clock::now();
   out.resize(plane);
   for (size_t i = 0; i < plane; i++) {
@@ -1884,7 +1889,9 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
    rebuilding. */
 float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa, float plano,
                   int celdaPx, std::vector<uint8_t> *mascara, int *cwOut, int *chOut,
-                  MemoriaTexto *memoria, bool juego) {
+                  MemoriaTexto *memoria, bool juego, bool flat) {
+  int alone = 0;
+  auto pageSeenAlone = [&]() -> int & { return alone; };
   if (!rgba || w < 32 || h < 32 || mapa.size() != (size_t)w * (size_t)h)
     return 0.0f;
   static const float kContraste = [] {
@@ -1931,7 +1938,7 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
      whether the detail stands alone on smooth background (a sign) or fills everything (a cloth, a thicket, gravel). */
   const size_t celdas = (size_t)cw * ch;
   std::vector<float> cont(celdas, 0.0f), dens(celdas, 0.0f), llan(celdas, 0.0f), fina(celdas, 0.0f),
-      traz(celdas, 0.0f);
+      traz(celdas, 0.0f), dark(celdas, 0.0f), light(celdas, 0.0f);
   /* still: the cell's strokes are where they were in the previous map (see MemoriaTexto) */
   static const bool kConMemoria = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_TEXTO_MEMORIA");
@@ -1987,6 +1994,7 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       llan[q] = (float)llanos / (float)n;
       fina[q] = (sL / (float)n) / std::max(24.0f, contraste);
       traz[q] = (float)claros / (float)n;
+      dark[q] = mn, light[q] = mx;
     }
   }
 
@@ -2029,6 +2037,68 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     if (vLlan[q] < kLlano || fina[q] < kFino * banda || vTraz[q] < kTrazoMin || vTraz[q] > kTrazoMax)
       continue;
     peso[q] = 1.0f;
+  }
+
+  /* (v1.43) A PAGE: a document, a web page or a slide that takes up the frame. The rules below leave text in the middle of the
+     frame alone (there it is usually a T-shirt or a façade), and a page came out with each line at the depth of its place:
+     Rodolfo, in the performance mode over a web page, «el texto no se deberia separar en varios planos, el paralax se pone
+     raro». What tells a page from a texture: many marked cells over ONE background. Each marked cell has a background level
+     (its lighter or its darker tone, whichever fills more of it); on a page almost all have the same one, and on foliage,
+     gravel or a city they do not. The box of those cells, seen in two maps in a row, rests whole on the screen plane */
+  struct Page { int x0 = 0, y0 = 0, x1 = -1, y1 = -1; bool yes = false; } page;
+  float pageWeight = 0.0f;
+  if (!juego) {
+    /* two kinds of paper: light with dark letters (the marked cells share their lightest tone) or dark with light ones (their
+       darkest). The kind that brings more of them together rules */
+    std::vector<size_t> marked;
+    for (size_t q = 0; q < celdas; q++)
+      if (peso[q] > 0.0f) marked.push_back(q);
+    int best = 0, bestN = -1;
+    bool paperLight = true;
+    for (int kind = 0; kind < 2; kind++) {
+      std::vector<int> hist(64, 0);
+      for (size_t q : marked) hist[(size_t)std::max(0, std::min(63, (int)((kind ? dark[q] : light[q]) / 4.0f)))]++;
+      for (int k = 0; k < 64; k++) {
+        int sum = 0;
+        for (int j = std::max(0, k - 3); j <= std::min(63, k + 3); j++) sum += hist[(size_t)j];
+        if (sum > bestN) bestN = sum, best = k, paperLight = kind == 0;
+      }
+    }
+    const float cover = (float)marked.size() / (float)celdas;
+    const float same = marked.empty() ? 0.0f : (float)bestN / (float)marked.size();
+    /* not over black: a night city is lights over one background too. MEASURED: a page 7.2 % and 80 %, the settings panel 6.2
+       and 92; a microphone 4.6 and 63, Raji 9.8 and 41, the portraits 6.1 and 52 */
+    /* and in lines: rows of cells with a run of 10 or more (two cells of gap forgiven). A microphone over a white wall has
+       its one background too, and 5 such rows at most; the page, 9 to 18 */
+    int lines = 0;
+    for (int cy = 0; cy < ch; cy++) {
+      int run = 0, gap = 0, longest = 0;
+      for (int cx = 0; cx < cw; cx++) {
+        if (peso[(size_t)cy * cw + cx] > 0.0f) run += 1 + gap, gap = 0, longest = std::max(longest, run);
+        else if (run > 0 && ++gap > 2) run = gap = 0;
+      }
+      lines += longest >= 10;
+    }
+    const bool looks = cover >= 0.03f && same >= 0.74f && best >= 6 && lines >= 8;
+    int &seen = memoria ? memoria->pageSeen : pageSeenAlone();
+    seen = looks ? std::min(6, seen + 1) : std::max(0, seen - 2);
+    if (std::getenv("ODYSSEYVK_DEPURA_PAGINA"))
+      std::fprintf(stderr, "[page] cover %.1f %% · same background %.0f %% (%s %d) · lines %d · seen %d\n", 100.0f * cover, 100.0f * same, paperLight ? "light" : "dark", best * 4, lines, seen);
+    if (looks) {
+      std::vector<int> xs, ys;
+      for (size_t q : marked)
+        if (std::abs((int)((paperLight ? light[q] : dark[q]) / 4.0f) - best) <= 3) xs.push_back((int)(q % cw)), ys.push_back((int)(q / cw));
+      std::sort(xs.begin(), xs.end()), std::sort(ys.begin(), ys.end());
+      const size_t lo = xs.size() / 100, hi = xs.size() - 1 - xs.size() / 100;
+      page = {std::max(0, xs[lo] - 3), std::max(0, ys[lo] - 3), std::min(cw - 1, xs[hi] + 3), std::min(ch - 1, ys[hi] + 3), true};
+      /* in the performance mode nothing is measured: over half the frame, the whole frame, without a seam */
+      if (flat && (page.x1 - page.x0 + 1) * (page.y1 - page.y0 + 1) >= (int)celdas * 2 / 5) page = {0, 0, cw - 1, ch - 1, true};
+      if (memoria) memoria->page[0] = page.x0, memoria->page[1] = page.y0, memoria->page[2] = page.x1, memoria->page[3] = page.y1;
+    } else if (memoria && seen > 0) {
+      page = {memoria->page[0], memoria->page[1], memoria->page[2], memoria->page[3], true};   /* it leaves little by little */
+    }
+    /* it comes in over some four maps: at once, the page would jump */
+    pageWeight = !memoria ? 1.0f : std::max(0.0f, std::min(1.0f, (float)(seen - 1) / 3.0f));
   }
 
   /* Shape (v0.60). Cell by cell, the face (glasses, nose, mouth) and a microphone's grille pass all the filters above:
@@ -2374,6 +2444,26 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     }
     peso.swap(lleno);
   }
+
+  /* (v1.43) the performance mode's floor is nearest at the bottom, so a word the detector misses there is the one that
+     stands out most (the second line of a subtitle came out slanted): in each band, the box of what was marked, whole */
+  if (flat)
+    for (int band = 0; band < 2; band++) {
+      int x0 = cw, x1 = -1, y0 = ch, y1 = -1, count = 0;
+      for (size_t q = 0; q < celdas; q++) {
+        const float centro = ((float)(q / cw) + 0.5f) / (float)ch;
+        if (peso[q] <= 0.0f || (band ? centro <= 0.76f : centro >= 0.12f)) continue;
+        x0 = std::min(x0, (int)(q % cw)), x1 = std::max(x1, (int)(q % cw));
+        y0 = std::min(y0, (int)(q / cw)), y1 = std::max(y1, (int)(q / cw));
+        count++;
+      }
+      if (count < 8) continue;
+      for (int fy = std::max(0, y0 - 2); fy <= std::min(ch - 1, y1 + 2); fy++)
+        for (int fx = std::max(0, x0 - 3); fx <= std::min(cw - 1, x1 + 3); fx++) peso[(size_t)fy * cw + fx] = 1.0f;
+    }
+  if (page.yes)
+    for (int fy = page.y0; fy <= page.y1; fy++)
+      for (int fx = page.x0; fx <= page.x1; fx++) peso[(size_t)fy * cw + fx] = std::max(peso[(size_t)fy * cw + fx], pageWeight);
 
   /* dilate one cell (a glyph usually falls from one cell into another) and then blur, so that the rest comes in slowly and
      does not leave a hard edge in the relief */

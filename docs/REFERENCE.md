@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.42
+## New in 1.43
+
+- **Game edges** are no longer scraped, and finer while the image is still.
+- **A page's text** stays on a single plane, in the performance mode too. Menus with no scene behind are flat.
+
+### New in 1.42
 
 - **The head anticipation** no longer shakes the weave while you move.
 - **In games with their own depth**, edges carry no invented depth, and the two planes leave it alone.

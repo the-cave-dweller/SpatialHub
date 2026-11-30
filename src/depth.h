@@ -44,14 +44,17 @@ struct MemoriaTexto {
   std::vector<uint8_t> puesta;    /* the cell is rested */
   std::vector<float> veto;        /* (v1.12) how long ago the cell fell in a block that is not text (strings) */
   int cw = 0, ch = 0;
-  void olvidar() { cw = ch = w = h = 0; veto.clear(); }
+  int pageSeen = 0;               /* (v1.43) maps in a row with a page (see anclarTexto), and its box in cells */
+  int page[4] = {0, 0, 0, 0};
+  void olvidar() { cw = ch = w = h = 0; pageSeen = 0; veto.clear(); }
 };
 
-/* `juego` (v1.13): the window is a game. There the bottom centre belongs to the third person character and subtitles are
+/* `flat` (v1.43): the performance mode, where the depth is not measured and resting too much costs nothing.
+   `juego` (v1.13): the window is a game. There the bottom centre belongs to the third person character and subtitles are
    sentences: in the bands only a long line is valid (see anclarTexto) */
 float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa, float plano,
                   int celdaPx, std::vector<uint8_t> *mascara, int *cw, int *ch,
-                  MemoriaTexto *memoria = nullptr, bool juego = false);
+                  MemoriaTexto *memoria = nullptr, bool juego = false, bool flat = false);
 
 /* (v1.13, phase 3c) The game's HUD to the screen plane, like anclarTexto's signs but with its exact mask: the alpha of the
    image where the game draws the HUD (from the layer, `alfa` of aw x ah, the whole frame). It is thickened a little (the

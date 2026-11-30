@@ -2771,7 +2771,7 @@ static int cmdTexto(int argc, char **argv) {
   /* --secuencia A.ppm B.ppm ... : several frames in a row through the detector WITH the support's memory (v0.74), as in the
      viewer; it leaves each one's grid in <frame>-rotulos.pgm. To measure the flicker without sitting in front. */
   std::vector<std::string> secuencia;
-  bool enSecuencia = false, juego = false;
+  bool enSecuencia = false, juego = false, flat = false;
   /* the dispatch passes the arguments without a program slot, so they are walked from 0 */
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
@@ -2780,6 +2780,7 @@ static int cmdTexto(int argc, char **argv) {
     else if (a == "--mapa" && i + 1 < argc) mapa = argv[++i];
     else if (a == "--out" && i + 1 < argc) salida = argv[++i];
     else if (a == "--secuencia") enSecuencia = true;
+    else if (a == "--sin-red") flat = true;   /* (v1.43) the performance mode */
     else if (a == "--juego") juego = true;   /* v1.13: the games' rule (see anclarTexto) */
     else if (!a.empty() && a[0] != '-' && enSecuencia) secuencia.push_back(a);
     else if (!a.empty() && a[0] != '-') foto = a;
@@ -2806,7 +2807,7 @@ static int cmdTexto(int argc, char **argv) {
       }
       std::vector<uint8_t> m2((size_t)sw * (size_t)sh, (uint8_t)(plano * 255.0f + 0.5f)), rej;
       int cw2 = 0, ch2 = 0;
-      const float frac2 = anclarTexto(rgba2.data(), sw, sh, m2, plano, celda, &rej, &cw2, &ch2, &memoria, juego);
+      const float frac2 = anclarTexto(rgba2.data(), sw, sh, m2, plano, celda, &rej, &cw2, &ch2, &memoria, juego, flat);
       std::printf("%s: apoyados %.1f%%\n", ruta.c_str(), frac2 * 100.0f);
       const int es = 8;
       std::vector<uint8_t> g((size_t)cw2 * es * ch2 * es, 0);
@@ -2853,7 +2854,7 @@ static int cmdTexto(int argc, char **argv) {
   }
   std::vector<uint8_t> rejilla;
   int cw = 0, ch = 0;
-  const float frac = anclarTexto(rgba.data(), w, h, m, plano, celda, &rejilla, &cw, &ch, nullptr, juego);
+  const float frac = anclarTexto(rgba.data(), w, h, m, plano, celda, &rejilla, &cw, &ch, nullptr, juego, flat);
   std::printf("foto %d x %d · plano de apoyo %.2f · celda %d · rejilla %d x %d\n", w, h, plano, celda, cw, ch);
   std::printf("apoyados en la pantalla: %.1f%% de la rejilla\n", frac * 100.0f);
   for (int y = 0; y < ch; y++) {

@@ -270,7 +270,17 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     const float v = invertida ? cercania[k] : 1.0f - cercania[k];
     if (v > 0.0f) muestra.push_back(v);
   }
-  if (muestra.size() < 64) return false;   /* all sky: a loading screen */
+  /* (v1.43) almost all sky: a menu or a loading screen, with no scene behind. Everything fell on the far limit, 54 px apart
+     between the eyes with the strong preset (Rodolfo, with Stray's save menu). It is said and the map goes flat. Out at 14 %
+     so that it does not come and go */
+  const float scene = (float)muestra.size() / (float)(m / 3 + 1);
+  flat_ = scene < (flat_ ? 0.14f : 0.08f);
+  if (flat_) {
+    std::fill(cercania.begin(), cercania.end(), 0.0f);
+    desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", sin escena";
+    return true;
+  }
+  if (muestra.size() < 64) return false;
   const size_t k1 = muestra.size() / 100, k99 = muestra.size() - 1 - muestra.size() / 100;
   std::nth_element(muestra.begin(), muestra.begin() + (long)k1, muestra.end());
   const float lo = muestra[k1];

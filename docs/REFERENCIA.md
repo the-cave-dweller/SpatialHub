@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.42
+## Lo nuevo de la 1.43
+
+- **Bordes de los juegos** sin raspones, y más finos con la imagen quieta.
+- **El texto de una página**, en un solo plano, también en el modo rendimiento. Los menús sin escena, planos.
+
+### Lo nuevo de la 1.42
 
 - **La anticipación de la cabeza** ya no sacude la trama al moverse.
 - **En los juegos con su propia profundidad**, los cantos no llevan una profundidad inventada, y los dos planos no la tocan.

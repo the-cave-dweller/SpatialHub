@@ -29,6 +29,25 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.43: los bordes raspados, y el texto en un solo plano (v1.43)
+
+- **Los bordes raspados eran del cambio de la 1.42** (Rodolfo, con Raji: «se ve mucho mejor pero aun hay bordes un poco
+  irregulares / raspados»). Dar a cada celda del mapa una sola de sus dos profundidades tira la información de por dónde pasa
+  el canto, y el afinado de la trama ya decidía el lado por el color. MEDIDO con una escena de postes inclinados y la sonda
+  15: la línea de un canto baila 1,55 píxeles con la 1.42 y 0,7 con el promedio. Vuelve el promedio
+  (`ODYSSEYVK_DEPTH_EDGES=0.25` es lo de la 1.42).
+- **Con la imagen quieta, el mapa del juego lleva más puntos** (unos 1282 a lo ancho, en vez de 518): puntos mal junto a los
+  cantos, 6,8 % en la 1.42, 4,6 % con el promedio y 3,4 % ahora; 4 ms más de CPU por mapa. En movimiento sigue a 518, que
+  aguanta más retraso: con la imagen 6 píxeles por delante del mapa, 5,3 % contra 11 %. `ODYSSEYVK_FINE_MAP=0` lo quita.
+- **Una página, entera en el plano de la pantalla** (Rodolfo, en modo rendimiento sobre una web: «el texto no se deberia
+  separar en varios planos, el paralax se pone raro»; y en YouTube, «en algunos puntos si veo ligeramente doble el texto»). El
+  detector de rótulos solo miraba las bandas de arriba y abajo, y cada párrafo salía a su altura. Una página son muchas celdas
+  de texto, en renglones y sobre un mismo fondo: MEDIDO, una web 86 % de mismo fondo y 17 renglones; un micrófono, Raji o los
+  retratos no llegan. En rendimiento, donde la profundidad no se mide, si ocupa casi todo va plano el cuadro entero; y en las
+  bandas, la caja completa de lo marcado (la segunda línea de un subtítulo salía torcida).
+- **Los menús sin escena, planos** (Rodolfo, con el de partidas de Stray): con casi todo el cuadro en el cielo, todo caía en el
+  tope de dentro, 54 píxeles entre los ojos con el preajuste fuerte.
+
 ## Versión 1.42: lo aprendido en Windows, la cabeza y los bordes de los juegos (v1.42)
 
 Salen de una sesión en Windows, en el mismo equipo, comparando con el programa oficial (Rodolfo: «mostly the edges of

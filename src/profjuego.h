@@ -40,6 +40,8 @@ public:
   bool leer(std::vector<float> &cercania, int lado, struct FineDepth *fine = nullptr);
   /* what was read last time, for the log: «1920x1080 D32_SFLOAT, Z invertida» */
   const std::string &descripcion() const { return desc_; }
+  /* (v1.43) the last thing read has no scene (a menu, a loading screen): it goes flat */
+  bool flat() const { return flat_; }
   /* (v1.18) the last thing read is not what the game gives DLSS, but its most used depth buffer (the layer, without DLSS:
      with FSR, with another card...). It arrives one frame late */
   bool porUso() const { return porUso_; }
@@ -62,7 +64,7 @@ private:
   size_t tam_ = 0;
   uint64_t inodo_ = 0;
   uint64_t ultimoSeq_ = 0;
-  bool porUso_ = false;
+  bool porUso_ = false, flat_ = false;
   double cuandoCambio_ = 0.0, ultimoIntento_ = -10.0, avisoDescarte_ = -10.0;
   uint64_t descartados_ = 0;   /* frames discarded for not being a depth (see leer) */
   uint64_t hudSeq_ = 0;

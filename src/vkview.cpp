@@ -3043,7 +3043,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               that crosses the cut stays still and stays resting, and the rest stops being still and leaves by itself within
               two maps. */
            frac = anclarTexto(t.copia.data(), t.sz, t.sz, m, t.red->focusPlane(), 8, &mk, &gw, &gh, &memoriaTexto,
-                              t.juego);
+                              t.juego, t.red->sinRed() != 0 && !t.red->usandoJuego());
          }
          if (foto) guardaFoto("rotulos.pgm", m.data(), nFoto, 1);
          /* (v1.13, phase 3c) the game's HUD, with its exact mask (the layer reads the image where the game draws it): to
