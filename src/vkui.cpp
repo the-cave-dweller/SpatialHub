@@ -1172,6 +1172,19 @@ void Hud::flechaDelCuadroFps(bool orilla, const float ink[4]) {
   c.h += th - 3.0f;
 }
 
+/* (v1.39) under the FPS box, to the left of its arrow: the keys that take the mouse to the pill (Rodolfo: «add text as
+   CTRL+ALT+SPACE to focus hub layer or something simple, in the fps viewer, update the text with any change on its
+   keyboard shortcut»). Over a game: on a video the mouse is already free */
+void Hud::drawFpsHint(bool edge, const float dim[4]) {
+  const Rect &c = cuadroFps_;
+  if (c.w <= 0.0f || st_.mouseKey.empty() || st_.fpsModo == 3 || (st_.menuFg && !st_.previewFps)) return;
+  const std::string hint = idioma::trf("{}: ir al hub", {st_.mouseKey});
+  const float size = 9.5f, w = textWidth(hint, size) + 14.0f, right = c.x + c.w - (edge ? 8.0f : 0.0f) - (st_.previewFps ? 0.0f : 42.0f);
+  const float x = std::max(8.0f, right - w), y = c.y + c.h - 3.0f;
+  mask9({x, y, w, 18.0f}, 1, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+  text(hint, x + 7.0f, y + 4.5f, size, dim[0], dim[1], dim[2], 0.95f);
+}
+
 void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
                           const float dim[4], float y0) {
   const float top = st_.previewFps ? 0.0f : 8.0f;   /* on the screen it hangs from the edge; the preview floats (v1.38) */
@@ -1233,6 +1246,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       text("fps", x, y0 + 8.5f, chico, dim[0], dim[1], dim[2], dim[3]);
       x += textWidth("fps", chico) + 10.0f;
       if (!det.empty()) text(det, x, y0 + 8.5f, chico, accent[0] + 0.22f, accent[1] + 0.25f, 1.0f, 0.95f);
+      drawFpsHint(orilla, dim);
       flechaDelCuadroFps(orilla, ink);
       return;
     }
@@ -1245,6 +1259,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       text(nP, cx, y0 + (det.empty() ? 16.0f : 9.0f), 28.0f, ink[0], ink[1], ink[2], ink[3], true);
       text("fps", cx, y0 + (det.empty() ? 50.0f : 42.0f), 11.0f, dim[0], dim[1], dim[2], dim[3], true);
       if (!det.empty()) text(det, cx, y0 + 59.0f, 10.5f, accent[0] + 0.22f, accent[1] + 0.25f, 1.0f, 0.95f, true);
+      drawFpsHint(orilla, dim);
       flechaDelCuadroFps(orilla, ink);
       return;
     }
@@ -1278,6 +1293,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
            t.acento ? 0.12f : dim[2], t.acento ? 0.85f : dim[3]);
       x += anchos[k] + entre;
     }
+    drawFpsHint(orilla, dim);
     flechaDelCuadroFps(orilla, ink);
     return;
   }
@@ -1372,6 +1388,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       x += wNum[j] + 4.0f + wUni[j] + hueco;
     }
   }
+  drawFpsHint(orilla, dim);
   flechaDelCuadroFps(orilla, ink);
 }
 

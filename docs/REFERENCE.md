@@ -25,7 +25,11 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.38
+## New in 1.39
+
+- **The FPS box** shows below it the keys that take the mouse to the pill.
+
+### New in 1.38
 
 - **Upscaling**, in Integrations, sits above Parameters as a drop-down; collapsed, it shows what is set.
 - **The FPS monitor's menu** applies to the live box at once and shows a preview next to it.

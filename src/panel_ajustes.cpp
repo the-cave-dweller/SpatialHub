@@ -1005,6 +1005,8 @@ int cmdAjustes(int argc, char **argv) {
           for (int s = 0; s < 5; s++)
             if (menuClaves[k].substr(7) == kStyles[s]) st.previewStyle = s;
         }
+        const auto keys = atajos::combos();
+        st.mouseKey = keys.count("raton") ? keys.at("raton") : std::string();
         st.previewRows = filasMonitor(previewReadings.ultima(), chosen, 60.0f);
         repintar = true;
       }

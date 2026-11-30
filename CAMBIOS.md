@@ -29,6 +29,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.39: la tecla del hub, en el contador (v1.39)
+
+- **El contador de FPS dice la tecla que lleva el ratón a la pastilla** (Rodolfo: «add text as CTRL+ALT+SPACE to focus hub
+  layer or something simple, in the fps viewer, update the text with any change on its keyboard shortcut»): debajo del
+  cuadrito, sobre un juego, con la combinación que esté puesta; si se cambia en Atajos, cambia al momento.
+
 ## Versión 1.38: el reescalado, arriba y desplegable (v1.38)
 
 Rodolfo: «mueve upscaling sobre los parametros y que ese sea dropdown». En Integraciones, «Reescalado» va encima de

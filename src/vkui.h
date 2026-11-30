@@ -273,6 +273,7 @@ public:
     /* (v1.38) the preview of the FPS box next to its menu (Rodolfo: «que muestre un preview para saber sin tener que salir
        del menu»): the chosen style and the watched rows, drawn by the box's own code with sample FPS */
     bool previewFps = false;
+    std::string mouseKey;   /* (v1.39) the shortcut that takes the mouse to the pill, for the FPS box; empty = none */
     int previewStyle = 0;
     float corrida = 0.0f;            /* cuanto se ha corrido la lista hacia arriba, en puntos del lienzo */
     std::string pie;                 /* la frase del pie: lo ultimo que se cambio */
@@ -815,6 +816,7 @@ private:
   void flechaDelCuadroFps(bool orilla, const float ink[4]);                       /* (v1.23) */
   void dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
                        const float dim[4], float y0 = 0.0f);
+  void drawFpsHint(bool edge, const float dim[4]);   /* (v1.39) */
   void drawFpsPreview(const Rect &menu, const float accent[3], const float ink[4], const float dim[4]);   /* (v1.38) */
   std::vector<Rect> panelIdiomaOpc_;   /* las filas de la lista de idiomas, si esta abierta */
   std::vector<Rect> panelDespOpc_;   /* (v1.16) las opciones del desplegable abierto */

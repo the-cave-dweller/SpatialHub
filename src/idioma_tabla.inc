@@ -982,3 +982,4 @@
 {"Se está encendiendo en Steam", {"Turning on in Steam", "Activation dans Steam", "Wird in Steam eingeschaltet", "正在 Steam 中开启", "Steam でオンにしています", "Включается в Steam"}},
 {"un juego", {"one game", "un jeu", "einem Spiel", "一个游戏", "1 本のゲーム", "одна игра"}},
 {"Llevar el ratón a la pastilla", {"Take the mouse to the pill", "Amener la souris sur la pastille", "Maus zur Pille holen", "将鼠标移到胶囊面板", "マウスをピルに移す", "Перевести мышь на панель-таблетку"}},
+{"{}: ir al hub", {"{}: focus the hub", "{} : aller au hub", "{}: zum Hub", "{}：切换到控制中心", "{}：ハブへ移動", "{}: перейти в хаб"}},

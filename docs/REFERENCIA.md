@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.38
+## Lo nuevo de la 1.39
+
+- **El contador de FPS** dice debajo la tecla que lleva el ratón a la pastilla.
+
+### Lo nuevo de la 1.38
 
 - **Reescalado**, en Integraciones, va arriba de Parámetros y se despliega; plegado dice lo que hay puesto.
 - **El menú del FPS monitor** se aplica al momento al contador y enseña una vista previa al lado.

@@ -1808,6 +1808,13 @@ static void cargaAtajos(VkUi &ui) {
   if (!ui.atajosPuestos.count("Ctrl+Shift+2")) ui.atajosPuestos["Ctrl+Shift+2"] = "capa2";
   ui.hud.state().teclas = atajos::renglonPastilla(ui.hud.state().legado);
   ui.hud.state().teclasRendimiento = atajos::renglonPastilla(ui.hud.state().legado, true);
+  {   /* (v1.39) for the FPS box; without the global shortcuts the key does not arrive from the game */
+    const auto keys = atajos::combos();
+    const auto it = keys.find("raton");
+    const char *off = entornoOdyssey("ODYSSEYVK_ATAJOS");
+    ui.hud.state().mouseKey = (off && off[0] == '0') || it == keys.end() ? std::string() : it->second;
+    ui.inputChanged = true;
+  }
 }
 
 /* la tecla de GLFW escrita como los atajos ("Ctrl+Shift+K"); vacia si no es de las que valen */
