@@ -8,7 +8,8 @@ Rodolfo: «reescribe el git, hazlo simple, corto y con muchas explicaciones graf
 The drawings are SVG written here (they look the same in GitHub's light and dark themes: they carry their background). The
 figures are the measured ones, and they are in CAMBIOS.md: they are not changed here without measuring again. The
 interface captures are painted with `odysseyvk ctl hud` in a separate HOME, as in tools/capturas-readme.py. The two depth
-photos (juego-y-profundidad.png and dlss-y-uso.png) are of real frames and are not remade here."""
+photos (juego-y-profundidad.png and dlss-y-uso.png) are of real frames and are not remade here, nor is edges-motion.png (v1.48): one
+eye's view (ODYSSEYVK_PRUEBA=1) of the edge bench's post, with the image 4 px ahead of the map, before 1.47 and with it."""
 import os, subprocess, sys, tempfile
 from xml.sax.saxutils import escape as esc
 

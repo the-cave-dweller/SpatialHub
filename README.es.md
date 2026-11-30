@@ -32,6 +32,12 @@ un juego no la da, y en los vídeos, entra la red sola.
 <p align="center"><img src="docs/img/readme/dlss-and-use.png" width="960" alt="La profundidad que recibe DLSS y la leída sin DLSS, lado a lado"></p>
 <p align="center"><sub>Raji: la profundidad que el juego le da a DLSS (izquierda) y la leída sin DLSS (derecha). Difieren un 0,02 %.</sub></p>
 
+## Bordes lisos en movimiento
+
+<p align="center"><img src="docs/img/readme/es/edges-motion.png" width="960" alt="Un poste en movimiento como lo ve un ojo: antes, con dientes en los bordes; ahora, lisos"></p>
+<p align="center"><sub>Un poste en movimiento como lo ve un ojo (una escena de prueba, ampliada al doble). La profundidad va ahora al ritmo del juego y
+toma los colores de la imagen que se ve: junto al borde, mal el 3 % de los puntos en vez del 27 %.</sub></p>
+
 ## Dos caras, un programa
 
 <p align="center"><img src="docs/img/readme/es/faces.svg" width="960" alt="SpatialHub en el Odyssey 3D, ShaderHub en cualquier otra pantalla"></p>

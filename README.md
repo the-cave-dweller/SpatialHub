@@ -31,6 +31,12 @@ give it, and for videos, the network takes over by itself.
 <p align="center"><img src="docs/img/readme/dlss-and-use.png" width="960" alt="The depth DLSS receives and the one read without DLSS, side by side"></p>
 <p align="center"><sub>Raji: the depth the game hands to DLSS (left) and the one read without DLSS (right). They differ by 0.02 %.</sub></p>
 
+## Smooth edges in motion
+
+<p align="center"><img src="docs/img/readme/edges-motion.png" width="960" alt="A moving post as one eye sees it: before, its edges in teeth; now, smooth"></p>
+<p align="center"><sub>A moving post as one eye sees it (a test scene, enlarged twice). The depth now follows the game's pace and takes the colours of the
+image on screen: next to the edge, 3 % of the points are wrong instead of 27 %.</sub></p>
+
 ## Two faces, one program
 
 <p align="center"><img src="docs/img/readme/faces.svg" width="960" alt="SpatialHub on the Odyssey 3D, ShaderHub on any other display"></p>
