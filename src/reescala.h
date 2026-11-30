@@ -37,8 +37,8 @@
 
 namespace reescala {
 
-/* ---- the settings (serve.conf): reescalado = si|no (without the key, si) · reescalado_final = pantalla|1080|1440|2160 ·
-   reescalado_origen = auto|360|480|720|1080 · reescalado_nitidez = 0..1 ---- */
+/* ---- the settings (serve.conf): `reescalado = si|no` (without the key, si) · `reescalado_final = pantalla|1080|1440|2160`
+   · `reescalado_origen = auto|360|480|720|1080` · `reescalado_nitidez = 0..1` ---- */
 struct Ajustes {
   /* by default, on (Rodolfo: «el por defecto, que los videos se reescalen automaticamente a la resolucion del monitor, con
      upscaler encendido, que haya boton de apagado pero que no sea por defecto asi»): only `reescalado = no` turns it off.

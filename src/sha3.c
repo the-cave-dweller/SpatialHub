@@ -1,5 +1,5 @@
-/* SHA3-256 + HMAC-SHA3-256 sobre OpenSSL libcrypto (EVP_MAC, sin APIs deprecados).
-   Se usa para el challenge/response SR+AUTH del tablero de control de lente Dimenco. */
+/* SHA3-256 + HMAC-SHA3-256 on OpenSSL libcrypto (EVP_MAC, without deprecated APIs).
+   Used for the SR+AUTH challenge/response of Dimenco's lens control board. */
 #include "sha3.h"
 
 #include <openssl/core_names.h>
@@ -24,7 +24,7 @@ void hmac_sha3_256(const void *key, size_t klen, const void *msg, size_t mlen, u
       EVP_MAC_final(ctx, out, &olen, 32)) {
     /* ok */
   } else {
-    memset(out, 0, 32); /* nunca debe pasar; el llamador lo trata como fallo de autenticación */
+    memset(out, 0, 32); /* it must never happen; the caller treats it as an authentication failure */
   }
   if (ctx) EVP_MAC_CTX_free(ctx);
   if (mac) EVP_MAC_free(mac);

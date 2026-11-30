@@ -5,7 +5,7 @@
   check_english.py BASE..HEAD   a range: its diff and its commit messages
 
 Only added lines are looked at: existing Spanish is translated when its block changes, not all at once. Interface strings
-(idioma::tr / trf) and quotes («...») are skipped. Exit status: 0 = nothing found, 1 = something to look at, 2 = git failed.
+(idioma::tr / trf) and quotes («...»), even over several lines, are skipped. Exit status: 0 = nothing found, 1 = something to look at, 2 = git failed.
 """
 import re
 import subprocess
@@ -97,10 +97,19 @@ def main():
             if path.endswith(CODE):
                 with open(path, encoding="utf-8", errors="replace") as f:
                     lines += [(path, i, t) for i, t in enumerate(f.read().split("\n"), 1)]
+    last, inside = None, False   # a quote («...») may run over several lines
     for path, n, line in lines:
         if not path.endswith(CODE) or SKIP.match(path):
             continue
-        if any(spanish(p) for p in prose(path, line)):
+        text = line
+        inside = inside and last == (path, n - 1)
+        closes = "»" in line and line.split("»")[0].count("«") == 0   # its start may be on an unchanged line
+        if closes:
+            text = line.split("»", 1)[1]
+        elif inside:
+            text = ""
+        last, inside = (path, n), (inside and "»" not in line) or line.rfind("«") > line.rfind("»")
+        if any(spanish(p) for p in prose(path, text)):
             found.append((path, n, line.strip()))
     for path, n, text in found:
         print("%s: %s" % (path + (":%d" % n if n else ""), text[:140]))

@@ -1,5 +1,5 @@
-/* lista los globales que anuncia el compositor Wayland (para saber qué extensiones
-   se pueden usar: captura de ventana, layer-shell, foreign toplevel, etc.) */
+/* lists the globals the Wayland compositor announces (to know which extensions can be
+   used: window capture, layer-shell, foreign toplevel, etc.) */
 #include <stdio.h>
 #include <string.h>
 #include <wayland-client.h>

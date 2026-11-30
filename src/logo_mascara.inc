@@ -1,6 +1,5 @@
-/* generado de assets/hicolor/512x512/apps/odysseyvk.png: los puntos azules del logo (azul menos rojo),
-   a 96x96, como mascara del atlas; la baldosa blanca se pinta aparte. Para la cabecera del panel (rama
-   experimental) */
+/* generated from assets/hicolor/512x512/apps/odysseyvk.png: the logo's blue dots (blue minus red), at 96x96,
+   as a mask for the atlas; the white tile is painted apart. For the panel's header (experimental branch) */
 static const int kLogoLado = 96;
 static const unsigned char kLogoMascara[96 * 96] = {
   0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
