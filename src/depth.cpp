@@ -1,6 +1,5 @@
-/* depth.cpp — envoltorio minimo del modelo de profundidad. Esta todo aqui dentro para que el
-   resto del programa no dependa de ONNX Runtime: si el proyecto se compila sin la biblioteca,
-   init() avisa y el conversor simplemente no esta disponible. */
+/* depth.cpp — minimal wrapper of the depth model. It is all in here so that the rest of the program does not depend on ONNX
+   Runtime: if the project is built without the library, init() gives notice and the converter is simply not available. */
 #include "depth.h"
 #include "profjuego.h"
 
@@ -22,43 +21,42 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* (v1.16) util.h tambien sin ONNX Runtime (entornoOdyssey, rutaRedNuestra): sin el, sin la red no compilaba */
+/* (v1.16) util.h without ONNX Runtime too (entornoOdyssey, rutaRedNuestra): without it, it did not build without the
+   network */
 #include "util.h"
 #ifdef HAVE_ORT
 #include <onnxruntime_cxx_api.h>
 #else
-/* (v1.16) sin ONNX Runtime, los ayudantes de la red (la piramide, el filtro guiado, la memoria) quedan sin usar */
+/* (v1.16) without ONNX Runtime, the network's helpers (the pyramid, the guided filter, the memory) are left unused */
 #pragma GCC diagnostic ignored "-Wunused-function"
 #endif
 
 namespace {
 
-/* Ruta normal del modelo, la que usa el instalador y el aviso por consola. La misma convencion
-   usa el boton 1 / 2 de la pastilla para saber donde esta "la nativa". */
+/* The model's normal path, the one the installer and the console notice use. The pill's 1 / 2 button uses the same
+   convention to know where "the native one" is. */
 std::string defaultModelPath() { return rutaRedNuestra(); }
 
-/* Cuanta memoria libre hace falta para abrir una red en la grafica, y cuanto de colchon se deja
-   entre lo que anuncia nvidia-smi y lo que de verdad queda cuando la sesion reclama su contexto.
-   Medido el 24-nov a las 04:02 con tools/prueba_idayvuelta.cpp, sin tomar el panel: la red de
-   Samsung ocupa 678 MB de memoria de grafica (la grafica 0 paso de 1667 a 989 MB libres) y la
-   nativa unos 400. Al soltar una sesion no devuelve toda: se quedan unos 300 MB del contexto de
-   CUDA y de cuDNN que el proceso ya pago, y eso es lo que hay que tener en cuenta.
-   Con el numero viejo (1100 + 450 = 1550 fijos) el boton 1 casi nunca devolvia a la Samsung: con
-   1291 MB libres pediamos 1550, no abria, y al volver atras hasta la red que si estaba andando se
-   iba a la CPU (179 ms por mapa en lugar de 16). El colchon se mueve con ODYSSEYVK_COLCHON (MB)
-   por alguna vez se viera un abort por la tarjeta llena. */
-const long kSamsungMiB = 700;   /* lo que ocupa mde_* / disp_* en la grafica (medido 678) */
-const long kNativaMiB = 480;    /* lo que ocupa depth_anything_v2_small (medido unos 400) */
-const long kColchonMiB = 300;   /* lo que el navegador o el compositor pueden pedir entre medias */
-/* (v1.16) la red de video (Video Depth Anything pequena, 32 cuadros de 504 x 280 a la vez): MEDIDO en la RTX 5080 con
-   ONNX Runtime 1.29, 2844 MiB el proceso entero; sin el contexto de CUDA (unos 570 de los 1052 con la nativa), ~2300 */
+/* How much free memory it takes to open a network on the graphics card, and how much cushion is left between what
+   nvidia-smi announces and what is really left when the session claims its context. Measured on 24 Nov at 04:02 with
+   tools/prueba_idayvuelta.cpp, without taking the panel: Samsung's network takes 678 MB of graphics memory (card 0 went
+   from 1667 to 989 MB free) and the native one some 400. On releasing a session not all of it comes back: some 300 MB stay
+   of the CUDA and cuDNN context the process already paid for, and that is what has to be taken into account.
+   With the old number (1100 + 450 = a fixed 1550) button 1 almost never gave Samsung's back: with 1291 MB free we asked for
+   1550, it did not open, and on going back even the network that had been running went to the CPU (179 ms per map instead
+   of 16). The cushion is moved with ODYSSEYVK_COLCHON (MB) in case an abort because of a full card is ever seen. */
+const long kSamsungMiB = 700;   /* what mde_* / disp_* take on the card (measured 678) */
+const long kNativaMiB = 480;    /* what depth_anything_v2_small takes (measured some 400) */
+const long kColchonMiB = 300;   /* what the browser or the compositor may ask for in between */
+/* (v1.16) the video network (small Video Depth Anything, 32 frames of 504 x 280 at once): MEASURED on the RTX 5080 with
+   ONNX Runtime 1.29, 2844 MiB the whole process; without CUDA's context (some 570 of the 1052 with the native one),
+   ~2300 */
 const long kVideoMiB = 2300;
 
-/* La red de Samsung es la que se llama mde_* o disp_* (la de Depth Anything se llama otra cosa).
-   Solo abre en la grafica: intentarla por CPU se cuelga, medido el 24-nov con mde_large.onnx mas de
-   4 minutos quemando CPU sin llegar a crear la sesion, y en el visor acababa en abort (el nucleo del
-   proceso se fue arriba con el panel en modo 3D y sin video). La nativa si va por CPU: 1 s en abrir
-   y 190 ms por mapa. */
+/* Samsung's network is the one called mde_* or disp_* (Depth Anything's is called something else). It only opens on the
+   graphics card: trying it on the CPU hangs, measured on 24 Nov with mde_large.onnx more than 4 minutes burning CPU without
+   getting to create the session, and in the viewer it ended in an abort (the process's core went up with the panel in 3D
+   mode and without video). The native one does go on the CPU: 1 s to open and 190 ms per map. */
 bool esRedDeSamsung(const std::string &ruta) {
   const size_t p2 = ruta.find_last_of('/');
   std::string b = p2 == std::string::npos ? ruta : ruta.substr(p2 + 1);
@@ -67,18 +65,18 @@ bool esRedDeSamsung(const std::string &ruta) {
   return b.rfind("mde_", 0) == 0 || b.rfind("disp_", 0) == 0;
 }
 
-/* Lo que tiene que anunciar libre nvidia-smi para abrir ESTA red en la grafica: lo que ocupa la red
-   de Samsung o la nativa, mas el colchon. Cada red es un mundo, por eso se mira el nombre. */
+/* What nvidia-smi has to announce as free to open THIS network on the card: what Samsung's or the native network takes,
+   plus the cushion. Each network is its own world, that is why the name is looked at. */
 long requisitoMiB(const std::string &ruta) {
   long colchon = kColchonMiB;
-  if (const char *c = entornoOdyssey("ODYSSEYVK_COLCHON")) {   /* por si la tarjeta anda muy llena */
+  if (const char *c = entornoOdyssey("ODYSSEYVK_COLCHON")) {   /* in case the card is very full */
     const long v = std::atol(c);
     if (v >= 0 && v <= 2000) colchon = v;
   }
   return (esRedDeSamsung(ruta) ? kSamsungMiB : (esRedDeVideo(ruta) ? kVideoMiB : kNativaMiB)) + colchon;
 }
 
-/* Muestreo bilineal sobre la imagen de origen (RGBA, primera fila arriba), a ow x oh planar. */
+/* Bilinear sampling over the source image (RGBA, first row at the top), to planar ow x oh. */
 void sampleBilinearWH(const uint8_t *src, int w, int h, float *dstPlanar, int ow, int oh) {
   const int sz = ow;
   const float sx = (float)w / (float)ow, sy = (float)h / (float)oh;
@@ -110,7 +108,7 @@ void sampleBilinearWH(const uint8_t *src, int w, int h, float *dstPlanar, int ow
   }
 }
 
-/* un plano de floats de ow x oh a dw x dh, bilineal (la salida de la red al tamano del mapa) */
+/* a plane of floats from ow x oh to dw x dh, bilinear (the network's output to the map's size) */
 void remuestrea(const float *src, int ow, int oh, float *dst, int dw, int dh) {
   for (int y = 0; y < dh; y++) {
     float fy = ((float)y + 0.5f) * (float)oh / (float)dh - 0.5f;
@@ -129,14 +127,15 @@ void remuestrea(const float *src, int ow, int oh, float *dst, int dw, int dh) {
   }
 }
 
-/* Media en una ventana cuadrada de radio r, con pasada separable (suma deslizante): lo que hace
-   falta para el filtro guiado, y sale barato a 518 x 518. */
+/* Average over a square window of radius r, with a separable pass (sliding sum): what the guided filter needs, and it comes
+   cheap at 518 x
+   518. */
 void caja(const float *entra, float *temp, float *sale, int n, int r) {
   const float inv = 1.0f / (float)(2 * r + 1);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
 #endif
-  for (int y = 0; y < n; y++) {                      /* filas */
+  for (int y = 0; y < n; y++) {                      /* rows */
     const float *fila = entra + (size_t)y * n;
     float *o = temp + (size_t)y * n;
     float suma = 0.0f;
@@ -151,7 +150,7 @@ void caja(const float *entra, float *temp, float *sale, int n, int r) {
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
 #endif
-  for (int x = 0; x < n; x++) {                      /* columnas */
+  for (int x = 0; x < n; x++) {                      /* columns */
     float suma = 0.0f;
     for (int y = -r; y <= r; y++) suma += temp[(size_t)(y < 0 ? 0 : (y >= n ? n - 1 : y)) * n + x];
     for (int y = 0; y < n; y++) {
@@ -163,21 +162,21 @@ void caja(const float *entra, float *temp, float *sale, int n, int r) {
   }
 }
 
-/* Filtro guiado (He et al., 2010): suaviza el mapa de profundidad pero parandose en los bordes de
-   la foto. Es el que usa el programa de Samsung (radio 8, epsilon 0,04) y es lo que evita que el
-   relieve se coma los cantos de los objetos o los haga temblar. */
+/* Guided filter (He et al., 2010): it smooths the depth map but stopping at the picture's edges. It is the one Samsung's
+   program uses (radius 8, epsilon 0.04) and it is what keeps the relief from eating objects' edges or making them
+   tremble. */
 void filtroGuiado(const float *guia, const float *prof, float *fuera, int n, int r, float eps,
                   float *trabajo) {
   const size_t plane = (size_t)n * (size_t)n;
   float *mI = trabajo, *mP = trabajo + plane, *cII = trabajo + 2 * plane, *cIP = trabajo + 3 * plane,
         *a = trabajo + 4 * plane, *b = trabajo + 5 * plane, *iia = trabajo + 6 * plane,
         *ipa = trabajo + 7 * plane, *aux = trabajo + 8 * plane;
-  /* los productos guia x guia y guia x prof viven en su propio hueco: asi no hay que copiar uno
-     encima del otro y las dos cajas de arriba pueden solaparse en las hebras */
+  /* the products guide x guide and guide x depth live in their own slot: that way one does not have to be copied over the
+     other and the two boxes above can overlap in the threads */
   caja(guia, aux, mI, n, r);
   caja(prof, aux, mP, n, r);
-  /* ojo: la fila de paso (aux) nunca puede ser la misma bufeta que la entrada de la caja, porque
-     la suma deslizante escribe por delante de donde todavia lee. */
+  /* careful: the pass row (aux) can never be the same buffer as the box's input, because the sliding sum writes ahead of
+     where it still reads. */
   for (size_t i = 0; i < plane; i++) iia[i] = guia[i] * guia[i];
   caja(iia, aux, cII, n, r);
   for (size_t i = 0; i < plane; i++) ipa[i] = guia[i] * prof[i];
@@ -188,14 +187,14 @@ void filtroGuiado(const float *guia, const float *prof, float *fuera, int n, int
     a[i] = aa;
     b[i] = mP[i] - aa * mI[i];
   }
-  float *mA = mI, *mB = mP;              /* reusar huecos: ya no hacen falta las medias */
+  float *mA = mI, *mB = mP;              /* reuse slots: the averages are no longer needed */
   caja(a, aux, mA, n, r);
   caja(b, aux, mB, n, r);
   for (size_t i = 0; i < plane; i++) fuera[i] = mA[i] * guia[i] + mB[i];
 }
 
-/* Dilatar lo cercano unos puntos: tras suavizar, los objetos encogen y el canto queda corrido hacia
-   dentro. Radio 3 puntos a 518 de ancho, que es lo que equivale la cifra de Samsung (0,006). */
+/* Dilate what is near by a few points: after smoothing, objects shrink and the edge is left shifted inwards. Radius 3
+   points at 518 wide, which is what Samsung's figure (0.006) amounts to. */
 void dilatar(float *mapa, float *aux, int n, int r) {
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
@@ -228,16 +227,14 @@ void dilatar(float *mapa, float *aux, int n, int r) {
 }
 
 }  // namespace
-/* --- los dos planos ---------------------------------------------------------------
-   Aqui se mira si el cuadro tiene de verdad dos grupos de profundidad (un fondo y unos primeros
-   planos) y, si los hay, cada grupo recibe un valor propio: la imagen pasa de ser una lamina
-   ondulada a ser dos laminas con su paralaje, que es como lo resuelve el Nintendo 3DS (el
-   contenido trae dos capas y la pantalla solo escala, con un presupuesto fijo por ojo).
+/* --- the two planes --------------------------------------------------------------- Here it is looked at whether the frame
+   really has two depth groups (a background and a foreground) and, if so, each group gets a value of its own: the image
+   goes from being one wavy sheet to being two sheets with their parallax, which is how the Nintendo 3DS solves it (the
+   content brings two layers and the screen only scales, with a fixed budget per eye).
 
-   El corte sale del propio histograma con la prueba de Otsu: se busca el punto que deja los dos
-   grupos mas separados entre si. No hay un umbral escrito a mano ni que aprenderse el cuadro, y
-   manana sirve igual sobre el recorte de `degraph` o sobre otra red, solo mira los numeros que
-   ya hay en el mapa. */
+   The cut comes from the histogram itself with the Otsu test: the point that leaves the two groups most separated from each
+   other is looked for. There is no hand-written threshold and no learning the frame by heart, and tomorrow it serves the
+   same on `degraph`'s crop or on another network, it only looks at the numbers already in the map. */
 Planos buscarPlanos(const float *mapa, int n) {
   Planos p;
   const int NB = 32;
@@ -268,8 +265,8 @@ Planos buscarPlanos(const float *mapa, int n) {
     if (gan > mejor) { mejor = gan; corte = t; }
   }
   if (corte < 0) return p;
-  /* El valor de cada lamina es la MEDIA del grupo, no su pico: el pico salta con el ruido de la
-     red y la media se sostiene cuando el cuadro respira. */
+  /* Each sheet's value is the group's AVERAGE, not its peak: the peak jumps with the network's noise and the average holds
+     when the frame breathes. */
   double nA = 0.0, sA = 0.0, nB = 0.0, sB = 0.0;
   for (int i = 0; i < NB; i++) {
     if (hist[i] <= 0.0f) continue;
@@ -280,33 +277,32 @@ Planos buscarPlanos(const float *mapa, int n) {
   p.fondo = (float)((sA / nA) / (double)NB);
   p.frente = (float)((sB / nB) / (double)NB);
   p.fraccion = (float)(nB / total);
-  /* Un plano fijo o un pasillo tambien sacan un corte, pero con las dos laminas pegadas o con una
-     de ellas comiendose casi todo el cuadro no hay dos planos que enseñar: mejor no tocar nada. */
+  /* A flat shot or a corridor also give a cut, but with the two sheets next to each other or with one of them eating almost
+     the whole frame there are not two planes to show: better to touch nothing. */
   if (p.frente - p.fondo < 0.15f || p.fraccion < 0.06f || p.fraccion > 0.94f) return p;
   p.valido = true;
   return p;
 }
 
-/* Acercar cada punto al valor de su lamina con la fuerza `dureza` (0 = dejar el mapa tal cual,
-   1 = laminas planas). Entre una y otra no se corta de golpe: se cruza en una franja suave,
-   porque un tajo en el canto del recorte se ve y, encima, ese borde es el que parpadea cuando el
-   mapa de la red tiembla. Devuelve la parte del cuadro que cae en la lamina delantera.
+/* Bring each point closer to its sheet's value with the strength `dureza` (0 = leave the map as it is, 1 = flat sheets).
+   Between one and the other it does not cut sharply: it crosses in a smooth strip, because a slash at the edge of the
+   cutout is seen and, on top of that, that border is the one that flickers when the network's map trembles. Returns the
+   part of the frame that falls in the front sheet.
 
-   `muestras` >= 1 cambia solo el cruce: en lugar de una rampa continua entre las dos laminas hay
-   escalones, con una muestra intermedia por cada «muestras» pedido (1 = atras, medio, delante).
-   Cada muestra tiene su MESETA, que es lo que se ve solido en el centro de la imagen, y el paso de
-   una a otra se sigue haciendo con el suave de siempre pero en una franja angosta (`ancho`), que es
-   lo que mantiene el canto sin tajo y sin parpadeo cuando el mapa de la red respira. Con 0 queda
-   exactamente la rampa continua de antes. */
+   `muestras` >= 1 changes only the crossing: instead of a continuous ramp between the two sheets there are steps, with one
+   intermediate sample for each requested «muestras» (1 = back, middle, front). Each sample has its PLATEAU, which is what
+   looks solid in the image's centre, and going from one to the next is still done with the usual smoothing but in a narrow
+   strip (`ancho`), which is what keeps the edge without a slash and without flicker when the network's map breathes. With 0
+   it is exactly the earlier continuous ramp. */
 float aplicarPlanos(float *mapa, int n, const Planos &p, float dureza, int muestras) {
   if (!mapa || !p.valido || dureza <= 0.0f || p.frente <= p.fondo || n <= 0) return 0.0f;
   float margen = (p.frente - p.fondo) * 0.33f;
   if (margen > 0.05f) margen = 0.05f;
   const float a = p.fondo + margen, b = p.frente - margen;
   const float medio = 0.5f * (p.fondo + p.frente);
-  /* niveles = las dos laminas mas las muestras intermedias (3 con una muestra, 5 con tres) */
+  /* levels = the two sheets plus the intermediate samples (3 with one sample, 5 with three) */
   const int niveles = muestras >= 1 ? (muestras > 3 ? 5 : muestras + 2) : 0;
-  const float ancho = 0.18f;   /* medio ancho del cruce entre muestras, en unidades de salto */
+  const float ancho = 0.18f;   /* half width of the crossing between samples, in units of a jump */
   const float escala = (float)(niveles - 1);
   int delante = 0;
 #ifdef _OPENMP
@@ -315,17 +311,17 @@ float aplicarPlanos(float *mapa, int n, const Planos &p, float dureza, int muest
   for (int i = 0; i < n; i++) {
     float t;
     if (b <= a) {
-      t = mapa[i] > medio ? 1.0f : 0.0f;   /* laminas muy pegadas: no hay franja donde cruzar */
+      t = mapa[i] > medio ? 1.0f : 0.0f;   /* sheets very close together: there is no strip to cross in */
     } else {
       t = (mapa[i] - a) / (b - a);
       t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-      t = t * t * (3.0f - 2.0f * t);       /* el suave de siempre, sin saltos en el borde */
+      t = t * t * (3.0f - 2.0f * t);       /* the usual smoothing, without jumps at the edge */
     }
     if (niveles >= 3) {
-      /* del suave continuo al escalon: en que tramo estoy y cuanto llevo recorrido */
+      /* from the continuous smoothing to the step: which stretch I am in and how much I have covered */
       const float q = t * escala;
       float j = std::floor(q);
-      if (j > escala - 1.0f) j = escala - 1.0f;   /* el ultimo nivel se alcanza con t = 1 */
+      if (j > escala - 1.0f) j = escala - 1.0f;   /* the last level is reached with t = 1 */
       const float f = q - j;
       float s = (f - 0.5f) / ancho + 0.5f;
       s = s < 0.0f ? 0.0f : (s > 1.0f ? 1.0f : s);
@@ -347,10 +343,10 @@ struct OrtImpl {
   Ort::SessionOptions so{};
   Ort::Session *ses = nullptr;
   Ort::AllocatorWithDefaultOptions alloc;
-  std::string inN, outN;   /* nombres de la entrada y la salida, copiados: viven lo que nosotros */
+  std::string inN, outN;   /* names of the input and the output, copied: they live as long as we do */
   std::vector<float> in;
-  /* (v1.16) la red de video: cuantos cuadros mira a la vez (0 = una red de un cuadro) y su ventana, los ultimos
-     cuadros ya normalizados uno detras de otro (el de ahora, el ultimo) */
+  /* (v1.16) the video network: how many frames it looks at at once (0 = a one-frame network) and its window, the last
+     frames already normalised one after another (the current one, the last) */
   int ventana = 0;
   std::vector<float> hist;
   OrtImpl() : env(ORT_LOGGING_LEVEL_ERROR, "odysseyvk") {}
@@ -359,9 +355,8 @@ struct OrtImpl {
 }  // namespace
 #endif
 
-/* Los mensajes de ONNX Runtime vienen con rutas de compilacion y plantillas de C++ completas. Para
-   el registro basta el fallo concreto: "CUDA failure 101: invalid device ordinal" o la primera linea
-   del resto. */
+/* ONNX Runtime's messages come with build paths and whole C++ templates. For the log the concrete failure is enough: "CUDA
+   failure 101: invalid device ordinal" or the first line of the rest. */
 static std::string resumenOrt(const std::string &m) {
   size_t k = m.find("CUDA failure");
   std::string salida;
@@ -378,13 +373,14 @@ static std::string resumenOrt(const std::string &m) {
 }
 
 #ifdef HAVE_ORT
-/* Cuanta memoria libre queda en cada tarjeta, por el numero que les da CUDA (el que recibe ONNX Runtime). (v1.16, de la
-   PR #2 de Noa3) nvidia-smi las numera por su bus PCI y CUDA, de fabrica, de la mas rapida a la mas lenta (y solo las
-   que deje ver CUDA_VISIBLE_DEVICES): se casan por su UUID. Preguntarle a libcuda por el UUID no crea ningun contexto
-   ni hace falta el SDK para compilar. MEDIDO en el equipo de Rodolfo (27-nov): CUDA 0 = la 4090 y 1 = la 5080, igual
-   que nvidia-smi; en otros equipos con dos tarjetas no tiene por que. Sin libcuda o sin nvidia-smi, vacio: no se mira
-   nada. Sirve para no abrir la red donde no cabe: con la tarjeta reventada la sesion revienta. */
-/* (v1.16) una tarjeta por el numero que le da su motor (CUDA o HIP): `id`, su UUID (NVIDIA) o su direccion PCI (AMD) */
+/* How much free memory is left on each card, by the number CUDA gives them (the one ONNX Runtime gets). (v1.16, from Noa3's
+   PR #2) nvidia-smi numbers them by their PCI bus and CUDA, by default, from the fastest to the slowest (and only those
+   CUDA_VISIBLE_DEVICES lets be seen): they are matched by their UUID. Asking libcuda for the UUID creates no context and
+   needs no SDK to build. MEASURED on Rodolfo's computer (27 Nov): CUDA 0 = the 4090 and 1 = the 5080, the same as
+   nvidia-smi; on other computers with two cards it does not have to be. Without libcuda or without nvidia-smi, empty:
+   nothing is looked at. It serves not to open the network where it does not fit: with the card bursting the session blows
+   up. */
+/* (v1.16) a card by the number its engine (CUDA or HIP) gives it: `id`, its UUID (NVIDIA) or its PCI address (AMD) */
 struct TarjetaGpu {
   std::string id, nombre;
   long libreMiB = -1, totalMiB = -1;
@@ -418,7 +414,7 @@ static std::vector<TarjetaGpu> tarjetasCuda() {
   }
   dlclose(lib);
   if (tarjetas.empty()) return tarjetas;
-  /* (v1.18) con su memoria total y su nombre, para la tarjeta medida de la red (DepthNet::candidatas) */
+  /* (v1.18) with its total memory and its name, for the network's measured card (DepthNet::candidatas) */
   FILE *p = popen("nvidia-smi --query-gpu=uuid,memory.free,memory.total,name --format=csv,noheader,nounits 2>/dev/null", "r");
   if (!p) return tarjetas;
   char linea[256];
@@ -447,13 +443,13 @@ static std::vector<TarjetaGpu> tarjetasCuda() {
   return tarjetas;
 }
 
-/* (v1.16) Deja la tarjeta `gpu` como la actual de CUDA en este hilo (su contexto primario, por libcuda) antes de
-   anadir CUDA a la sesion. MEDIDO el 27-nov con onnxruntime-cuda 1.29: al anadir CUDA, el complemento hace un
-   cudaMalloc de prueba (para ver si hay que compilar los nucleos al vuelo) en la tarjeta actual del hilo, que sin esto
-   es la 0 aunque device_id diga otra: cada proceso con la red en la CUDA 1 se quedaba ademas con 386 MiB en la 4090.
-   Con la 1 puesta antes, en la 0 no queda nada y en la 1 sigue igual (636 MiB por la via V2, 666 por la vieja). Por
-   libcuda y no por libcudart: vale sea cual sea el CUDA con que se compilo ONNX Runtime. La biblioteca no se suelta y
-   el contexto se retiene una vez por tarjeta: es el mismo que usa ONNX Runtime y vive lo que el proceso */
+/* (v1.16) Leaves card `gpu` as CUDA's current one in this thread (its primary context, through libcuda) before adding CUDA
+   to the session. MEASURED on 27 Nov with onnxruntime-cuda 1.29: on adding CUDA, the plugin makes a test cudaMalloc (to see
+   whether the kernels have to be compiled on the fly) on the thread's current card, which without this is 0 even if
+   device_id says another: each process with the network on CUDA 1 was also left with 386 MiB on the 4090. With 1 set
+   beforehand, nothing is left on 0 and on 1 it stays the same (636 MiB the V2 way, 666 the old one). Through libcuda and
+   not libcudart: it is valid whatever CUDA ONNX Runtime was built with. The library is not released and the context is
+   retained once per card: it is the same one ONNX Runtime uses and it lives as long as the process */
 static void tarjetaActualCuda(int gpu) {
   static void *lib = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
   static void *retenidos[64] = {};
@@ -466,16 +462,16 @@ static void tarjetaActualCuda(int gpu) {
   int d = 0;
   if (!retenidos[gpu] && (disp(&d, gpu) != 0 || retener(&retenidos[gpu], d) != 0)) {
     retenidos[gpu] = nullptr;
-    return;   /* si no se pudo (tarjeta llena), todo sigue como antes y la sesion dira lo suyo */
+    return;   /* if it could not be done (full card), everything goes on as before and the session will say its own */
   }
   poner(retenidos[gpu]);
 }
 
-/* (v1.16) lo mismo con AMD (ROCm): el motor de MIGraphX recibe el numero de HIP, que no tiene por que ir en el orden de
-   /sys/class/drm (y puede contar la grafica integrada del procesador). Se le pregunta a libamdhip64 la direccion PCI de
-   cada una y se casa con lo que dice amdgpu en sysfs (memoria, nombre). La biblioteca no se suelta: HIP arranca hilos
-   suyos y el motor de MIGraphX la usa igual. Sin ROCm instalado, vacio: no se mira nada. Sin probar con una tarjeta
-   AMD de verdad (en el equipo de Rodolfo solo esta la integrada, y sin ROCm) */
+/* (v1.16) the same with AMD (ROCm): MIGraphX's engine gets HIP's number, which does not have to follow the order of
+   /sys/class/drm (and may count the processor's integrated graphics). libamdhip64 is asked for each one's PCI address and
+   it is matched with what amdgpu says in sysfs (memory, name). The library is not released: HIP starts threads of its own
+   and MIGraphX's engine uses it all the same. Without ROCm installed, empty: nothing is looked at. Not tested with a real
+   AMD card (on Rodolfo's computer there is only the integrated one, and without ROCm) */
 static bool mismaPci(const std::string &a, const std::string &b) {
   unsigned d1 = 0, b1 = 0, s1 = 0, f1 = 0, d2 = 0, b2 = 0, s2 = 0, f2 = 0;
   return std::sscanf(a.c_str(), "%x:%x:%x.%x", &d1, &b1, &s1, &f1) == 4 && std::sscanf(b.c_str(), "%x:%x:%x.%x", &d2, &b2, &s2, &f2) == 4 &&
@@ -511,9 +507,9 @@ static std::vector<TarjetaGpu> tarjetasHip() {
 }
 #endif
 
-/* Cuanta memoria de sistema queda disponible (MemAvailable de /proc/meminfo). Con la CPU por
-   delante la red se queda con unos cientos de megabytes; si la maestra esta casi llena la
-   creacion de la sesion revienta dentro de ONNX Runtime y no se puede capturar con try/catch. */
+/* How much system memory is available (MemAvailable of /proc/meminfo). With the CPU ahead the network takes a few hundred
+   megabytes; if main memory is almost full creating the session blows up inside ONNX Runtime and cannot be caught with
+   try/catch. */
 static long ramDisponibleMiB() {
   std::ifstream in("/proc/meminfo");
   std::string k;
@@ -535,29 +531,28 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
              "(abortaria por dentro y el visor se iria arriba)";
     return false;
   }
-  std::string path = model.empty() ? defaultModelPath() : model;   /* (v1.16) en la CPU puede pasar a la FP32 */
+  std::string path = model.empty() ? defaultModelPath() : model;   /* (v1.16) on the CPU it may go to the FP32 one */
   gpu_ = gpu < 0 ? 0 : gpu;
-  if (const char *lim = entornoOdyssey("ODYSSEYVK_LIMPIEZA"))   /* 0 deja el mapa en crudo: para comparar */
+  if (const char *lim = entornoOdyssey("ODYSSEYVK_LIMPIEZA"))   /* 0 leaves the raw map: to compare */
     limpieza_ = lim[0] != '0';
-  if (const char *dl = entornoOdyssey("ODYSSEYVK_DILATAR"))    /* taller: radio del dilatado (0..6) */
+  if (const char *dl = entornoOdyssey("ODYSSEYVK_DILATAR"))    /* workshop: radius of the dilation (0..6) */
     setDilatar(std::atoi(dl));
-  /* la rama experimental: el tamano del mapa, la entrada de la red y el tope de arrastre */
+  /* the experimental branch: the map's size, the network's input and the drag limit */
   if (const char *m = entornoOdyssey("ODYSSEYVK_MAPA")) {
     const int v = std::atoi(m);
     if (v >= 224 && v <= 1400) sz_ = (v / 14) * 14;
   }
-  /* la entrada de la red es cosa aparte del mapa: de fabrica el cuadrado de 518 con que se entreno.
-     MEDIDO (26-nov, RTX 4090, onnxruntime-cuda): el complemento CUDA falla en el Softmax del primer
-     bloque con entradas de mas de ~1700 parches (770x770 = 3025 y 1022x574 = 2993 fallan; 770x434 =
-     1705 abre); en CPU las mismas entradas van bien. */
+  /* the network's input is a separate thing from the map: by default the square of 518 it was trained with. MEASURED (26
+     Nov, RTX 4090, onnxruntime-cuda): the CUDA plugin fails in the first block's Softmax with inputs of more than ~1700
+     patches (770x770 = 3025 and 1022x574 = 2993 fail; 770x434 = 1705 opens); on the CPU the same inputs are fine. */
   inW_ = inH_ = 518;
-  /* (v1.16) la de video, a 504 x 280 (16:9, de 14 en 14): MEDIDO en la RTX 5080, 123 ms por mapa con sus 32 cuadros;
-     a 518 x 518, 269 ms (no llega a los 6 mapas por segundo) */
+  /* (v1.16) the video one, at 504 x 280 (16:9, 14 at a time): MEASURED on the RTX 5080, 123 ms per map with its 32 frames;
+     at 518 x 518, 269 ms (it does not reach 6 maps per second) */
   if (esRedDeVideo(model.empty() ? defaultModelPath() : model)) inW_ = 504, inH_ = 280;
   if (const char *e = entornoOdyssey("ODYSSEYVK_RED_ENTRADA")) {
     int w = 0, h = 0;
     if (std::sscanf(e, "%dx%d", &w, &h) == 2 && w >= 224 && h >= 224 && w <= 1400 && h <= 1400) {
-      inW_ = (w / 14) * 14;   /* la red trabaja por parches de 14 */
+      inW_ = (w / 14) * 14;   /* the network works by patches of 14 */
       inH_ = (h / 14) * 14;
     }
   }
@@ -577,7 +572,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   }
 #ifdef HAVE_ORT
   if (sinRed_) {
-    /* modo rendimiento: ni modelo, ni CUDA, ni sesion; solo el sitio para la foto de entrada */
+    /* performance mode: neither model, nor CUDA, nor session; only the room for the input picture */
     OrtImpl *im = new OrtImpl();
     im->in.assign((size_t)3 * (size_t)sz_ * (size_t)sz_, 0.0f);
     inW_ = inH_ = sz_;
@@ -599,27 +594,27 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     return false;
   }
 #ifdef HAVE_ORT
-  /* El complemento de CUDA de ONNX Runtime no encuentra solo los sibolos de cuDNN: hay que tenerlas
-     cargadas en el ambito global antes de abrirlo (probado con onnxruntime 1.29 + cudnn 9.28). */
+  /* ONNX Runtime's CUDA plugin does not find cuDNN's symbols by itself: they have to be loaded in the global scope before
+     opening it (tested with onnxruntime 1.29 + cudnn 9.28). */
   for (const char *lib : {"libcudnn.so.9", "libcudnn_cnn.so.9", "libcudnn_adv.so.9", "libcudnn_graph.so.9"})
     dlopen(lib, RTLD_NOW | RTLD_GLOBAL);
-  /* Elegir donde corre la red: si en la tarjeta pedida no caben los ~1,1 GB que necesita (contexto
-     de CUDA + modelo + activaciones), buscar la que mas memoria libre tenga. Y si en ninguna cabe,
-     ir directos a la CPU antes de que la creacion de la sesion reviente. */
-  /* Los umbrales de memoria (kSamsungMiB, kNativaMiB, kColchonMiB) estan arriba, con requisitoMiB().
-     Colchon: nvidia-smi dice "libre", pero entre que miramos y abre la sesion el navegador pide un
-     poco mas y la sesion CUDA reclama su contexto antes que la red. Sin colchon el "si cabe" resulta
-     mentira: medido el 23-nov, con 1,2 GB anunciados como libres la creacion de la sesion abortó
-     dentro de ONNX Runtime y el visor se fue arriba dejando el monitor en modo 3D sin video. */
+  /* Choose where the network runs: if the ~1.1 GB it needs (CUDA context + model + activations) do not fit on the requested
+     card, look for the one with most free memory. And if it fits on none, go straight to the CPU before creating the
+     session blows up. */
+  /* The memory thresholds (kSamsungMiB, kNativaMiB, kColchonMiB) are above, with requisitoMiB(). Cushion: nvidia-smi says
+     "free", but between our looking and the session opening the browser asks for a little more and the CUDA session claims
+     its context before the network. Without a cushion the "it does fit" turns out to be a lie: measured on 23 Nov, with 1.2
+     GB announced as free creating the session aborted inside ONNX Runtime and the viewer went down leaving the monitor in
+     3D mode without video. */
   bool sinGpu = false;
-  if (const char *g = entornoOdyssey("ODYSSEYVK_GPU"))   /* -1 fuerza la CPU: para probar ese camino */
+  if (const char *g = entornoOdyssey("ODYSSEYVK_GPU"))   /* -1 forces the CPU: to test that path */
     gpu_ = std::atoi(g);
   if (gpu_ < 0)
     sinGpu = true;
-  /* (v1.16) el motor de la tarjeta, segun lo que traiga este ONNX Runtime (Rodolfo: «can you implement rocm apart from
-     cuda?»): CUDA (NVIDIA, el paquete onnxruntime-cuda), MIGraphX (AMD, onnxruntime-rocm: desde la 1.29 de Arch ese es
-     su motor) o ROCm (AMD, el de antes, en compilaciones viejas). ODYSSEYVK_PROVEEDOR=cuda|migraphx|rocm|cpu lo fuerza
-     (para probar el camino de cada uno) */
+  /* (v1.16) the card's engine, according to what this ONNX Runtime brings (Rodolfo: «can you implement rocm apart from
+     cuda?»): CUDA (NVIDIA, the onnxruntime-cuda package), MIGraphX (AMD, onnxruntime-rocm: since Arch's 1.29 that is its
+     engine) or ROCm (AMD, the earlier one, in old builds). ODYSSEYVK_PROVEEDOR=cuda|migraphx|rocm|cpu forces it (to test
+     each one's path) */
   enum class Motor { Cpu, Cuda, Migraphx, Rocm };
   Motor motor = Motor::Cpu;
   const std::vector<std::string> provs = Ort::GetAvailableProviders();
@@ -643,9 +638,9 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       std::printf("[conversor] %s %d no se ve (hay %zu): se prueba la 0\n", amd ? "HIP" : "CUDA", gpu_, tarjetas.size());
       gpu_ = 0;
     }
-    /* (v1.16) con AMD, la grafica integrada del procesador puede salir la primera (un Ryzen 7000 o 9000 la trae, y con
-       solo 0,5 a 2 GB): si la pedida tiene menos de la cuarta parte de memoria que la mas grande, se usa la grande.
-       HIP_VISIBLE_DEVICES deja ver solo una */
+    /* (v1.16) with AMD, the processor's integrated graphics may come out first (a Ryzen 7000 or 9000 brings it, and with
+       only 0.5 to 2 GB): if the requested one has less than a quarter of the largest one's memory, the large one is used.
+       HIP_VISIBLE_DEVICES lets only one be seen */
     if (amd) {
       size_t grande = 0;
       for (size_t i = 0; i < tarjetas.size(); i++)
@@ -677,12 +672,12 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       std::fflush(stdout);
     }
   }
-  /* La red de Samsung no va por CPU ni por asomo: se cuelga creando la sesion (medido el 24-nov con
-     mde_large.onnx: mas de 4 minutos quemando CPU sin acabarla) y acaba en abort. No se intenta: se dice lo que hace
-     falta. (v1.16, PR #2) Se mira tambien mas abajo, si la CPU sale porque el proveedor CUDA no arranco */
+  /* Samsung's network does not go on the CPU at all: it hangs creating the session (measured on 24 Nov with mde_large.onnx:
+     more than 4 minutes burning CPU without finishing it) and ends in an abort. It is not tried: what is needed is said.
+     (v1.16, PR #2) It is also looked at further down, if the CPU comes out because the CUDA provider did not start */
   auto sinSamsungEnCpu = [&]() {
-    /* (v1.16) la de video tampoco: 32 cuadros por mapa en el procesador son varios segundos por mapa. El visor sigue
-       entonces con la de siempre */
+    /* (v1.16) the video one neither: 32 frames per map on the processor are several seconds per map. The viewer then goes
+       on with the usual one */
     if (esRedDeVideo(path)) {
       if (err)
         *err = "la red de video no va por la CPU (mira 32 cuadros por mapa: serian varios segundos por mapa); "
@@ -702,18 +697,17 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   OrtImpl *im = new OrtImpl();
   im->so.SetIntraOpNumThreads(4);
   im->so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-  /* Poco margen: con el navegador y el compositor por delante la tarjeta suele estar casi llena.
-     Con CUDA el arenal crece solo lo que se le pide (el modelo pequeno no necesita 1 GB reservados
-     de golpe; el arenal de la tarjeta no se puede apagar, ver la rama de CUDA), y aun asi se le deja
-     un techo por si acaso. */
+  /* Little margin: with the browser and the compositor ahead the card is usually almost full. With CUDA the arena grows
+     only as much as it is asked for (the small model does not need 1 GB reserved at once; the card's arena cannot be turned
+     off, see the CUDA branch), and even so a ceiling is left just in case. */
   if (sinGpu) {
-    /* Ya decidimos que en la grafica no hay sitio: no hay que intentar CUDA por la puerta vieja,
-       que era lo que pasaba (el aviso decia "se hara con la CPU" y despues se abria CUDA igual, y
-       ahi abortaba ONNX Runtime). */
+    /* We already decided that there is no room on the card: CUDA must not be tried through the old door, which was what
+       happened (the notice said "it will be done with the CPU" and then CUDA was opened all the same, and there ONNX
+       Runtime aborted). */
     dev_ = "CPU";
   } else if (amd) {
-    /* (v1.16) AMD: MIGraphX compila la red al abrir la sesion (la primera vez de cada sesion puede tardar); el limite de
-       memoria, sin poner (la estructura vieja lo deja en 0, que no es «sin limite») */
+    /* (v1.16) AMD: MIGraphX compiles the network on opening the session (the first time of each session may take a while);
+       the memory limit, not set (the old structure leaves it at 0, which is not «no limit») */
     try {
       if (motor == Motor::Migraphx) {
         OrtMIGraphXProviderOptions o{};
@@ -734,20 +728,19 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       dev_ = "CPU";
     }
   } else {
-    /* (v1.16) las opciones de CUDA van por la via V2 (CUDAProviderOptions). MEDIDO el 27-nov con onnxruntime-cuda
-       1.29: AppendExecutionProvider("CUDA", ...) por nombre ya no acepta CUDA (solo DML, QNN, OpenVINO, ...), asi que
-       siempre fallaba y se caia callando a la estructura vieja, con el arenal de fabrica. Y la V2 tampoco habria
-       tragado aquellas opciones: enable_mem_arena no existe («Unknown provider option») y "heuristic" va en
-       mayusculas. El arenal de la tarjeta no se apaga: con kSameAsRequested crece lo que se le pide y no al doble.
-       MEDIDO con la FP16 en la 5080 (CUDA 1): el proceso baja de 666 a 636 MiB en la tarjeta (el arenal reserva 191
-       MiB en vez de 255) y la red tarda lo mismo (4,35 ms de mediana). La estructura vieja queda de reserva por si
-       la V2 no fuera.
-       (v1.16) La de video (Video Depth Anything, con su ventana de 32 cuadros) pide ~2,3 GB: con el techo de 550 MB no
-       arranca (MEDIDO el 27-nov: «Available memory of 40894464 is smaller than requested bytes of 399237888»). Para
-       ella el techo es de 3,5 GB, por las dos vias */
+    /* (v1.16) CUDA's options go the V2 way (CUDAProviderOptions). MEASURED on 27 Nov with onnxruntime-cuda 1.29:
+       AppendExecutionProvider("CUDA", ...) by name no longer accepts CUDA (only DML, QNN, OpenVINO, ...), so it always
+       failed and fell silently to the old structure, with the default arena. And V2 would not have swallowed those options
+       either: enable_mem_arena does not exist («Unknown provider option») and "heuristic" goes in upper case. The card's
+       arena is not turned off: with kSameAsRequested it grows what it is asked for and not to double. MEASURED with the
+       FP16 one on the 5080 (CUDA 1): the process goes down from 666 to 636 MiB on the card (the arena reserves 191 MiB
+       instead of 255) and the network takes the same (4.35 ms as a median). The old structure is left as a spare in case V2
+       did not work. (v1.16) The video one (Video Depth Anything, with its window of 32 frames) asks for ~2.3 GB: with the
+       550 MB ceiling it does not start (MEASURED on 27 Nov: «Available memory of 40894464 is smaller than requested bytes
+       of 399237888»). For it the ceiling is 3.5 GB, both ways */
     const bool redVideo = esRedDeVideo(path);
     const unsigned long long techo = redVideo ? 3500ull << 20 : 550000000ull;
-    tarjetaActualCuda(gpu_);   /* (v1.16) si no, el complemento deja un contexto de 386 MiB en la CUDA 0 */
+    tarjetaActualCuda(gpu_);   /* (v1.16) otherwise, the plugin leaves a context of 386 MiB on CUDA 0 */
     try {
       Ort::CUDAProviderOptions co;
       co.Update({{"device_id", std::to_string(gpu_)},
@@ -780,9 +773,9 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       delete im;
       return false;
     }
-    /* (v1.16, de la PR #2 de Noa3) en la CPU, la FP16 de fabrica pasa a la FP32 si esta: la misma red, y en el
-       procesador mucho mas rapida (MEDIDO por Noa3 en un Ryzen 9 7950X3D, 4 hilos: 298 ms por mapa la FP32 y 1447 la
-       FP16). En la tarjeta sigue la FP16. Sin la FP32, se dice como bajarla */
+    /* (v1.16, from Noa3's PR #2) on the CPU, the default FP16 goes to the FP32 if it is there: the same network, and on the
+      processor much faster (MEASURED by Noa3 on a Ryzen 9 7950X3D, 4 threads: 298 ms per map the FP32 and 1447 the FP16).
+      On the card the FP16 stays. Without the FP32, how to download it is said */
     if (path == rutaRedLigera()) {
       struct stat s32 {};
       if (::stat(rutaRedVieja().c_str(), &s32) == 0 && s32.st_size == 99060839) {
@@ -808,15 +801,15 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     q->ses = new Ort::Session(q->env, ruta.c_str(), q->so);
     q->inN = q->ses->GetInputNameAllocated(0, q->alloc).get();
     q->outN = q->ses->GetOutputNameAllocated(0, q->alloc).get();
-    /* una red con la entrada de tamano fijo (MiDaS small: 256 x 256) se usa a ese tamano: los
-       parches de 14 son cosa de Depth Anything, que la trae libre */
+    /* a network with a fixed-size input (MiDaS small: 256 x 256) is used at that size: the patches of 14 are a Depth
+       Anything thing, which brings it free */
     {
       const std::vector<int64_t> dims = q->ses->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
       if (dims.size() == 4 && dims[2] > 0 && dims[3] > 0 && (dims[2] != ih || dims[3] != iw)) {
         std::printf("[conversor] la red pide su entrada fija de %lld x %lld\n", (long long)dims[3], (long long)dims[2]);
         iw = (int)dims[3], ih = (int)dims[2];
       }
-      /* (v1.16) una red de video: [1, cuadros, 3, alto, ancho] (Video Depth Anything: 32 cuadros) */
+      /* (v1.16) a video network: [1, frames, 3, height, width] (Video Depth Anything: 32 frames) */
       q->ventana = dims.size() == 5 ? (dims[1] > 0 ? (int)dims[1] : 32) : 0;
       if (q->ventana && dims[3] > 0 && dims[4] > 0) iw = (int)dims[4], ih = (int)dims[3];
     }
@@ -830,7 +823,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     Ort::Value tin = q->ventana ? Ort::Value::CreateTensor<float>(mem, q->hist.data(), q->hist.size(), shape.data(), shape.size())
                                 : Ort::Value::CreateTensor<float>(mem, q->in.data(), q->in.size(), shape.data(), shape.size());
     const char *inN = q->inN.c_str(), *outN = q->outN.c_str();
-    q->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);   /* el primero vale para calentar */
+    q->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);   /* the first one is good for warming up */
   };
   std::string fallo;
   const auto t0Abrir = std::chrono::steady_clock::now();
@@ -841,12 +834,11 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     const std::string donde = dev_;
     dev_ = "nada";
     delete im;
-    /* Aqui se corta el intento: no se abre otra sesion en este proceso. Medido el 23-nov con las dos
-       tarjetas casi llenas: al fallar la sesion CUDA el reintento abortaba dentro de
-       libonnxruntime (la pila entera dentro de la libreria), el visor moria sin tiempo de devolver
-       el panel y el monitor se quedaba con la rejilla 3D sobre el escritorio. Sin reintento el
-       video se ve normal, sin relieve, y el panel se devuelve bien. */
-    if (donde != "CPU") quemada_ = true;   /* con CUDA tocado, otra sesion en este proceso revienta (con AMD, por si acaso) */
+    /* The attempt is cut here: another session is not opened in this process. Measured on 23 Nov with both cards almost
+       full: when the CUDA session failed the retry aborted inside libonnxruntime (the whole stack inside the library), the
+       viewer died without time to give the panel back and the monitor was left with the 3D grid over the desktop. Without a
+       retry the video looks normal, without relief, and the panel is given back properly. */
+    if (donde != "CPU") quemada_ = true;   /* with CUDA damaged, another session in this process blows up (with AMD, just in case) */
     if (err)
       *err = (donde == "CPU")
                  ? "el modelo no abrio en la CPU: " + fallo
@@ -859,7 +851,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   impl_ = im;
   ready_ = true;
   ruta_ = path;
-  ventana_ = im->ventana, ventanaN_ = 0;   /* (v1.16) la ventana de la red de video, vacia */
+  ventana_ = im->ventana, ventanaN_ = 0;   /* (v1.16) the video network's window, empty */
   if (ventana_)
     std::printf("[conversor] red de video: mira %d cuadros a la vez (el de ahora y los %d anteriores), solo con videos\n",
                 ventana_, ventana_ - 1);
@@ -894,7 +886,7 @@ DepthNet::~DepthNet() {
   delete juego_;
 }
 
-/* (v1.18) ver depth.h */
+/* (v1.18) see depth.h */
 std::vector<DepthNet::Candidata> DepthNet::candidatas(const std::string &modelo, int actual) {
   std::vector<Candidata> todas;
 #ifdef HAVE_ORT
@@ -919,8 +911,8 @@ std::vector<DepthNet::Candidata> DepthNet::candidatas(const std::string &modelo,
     Candidata c;
     c.gpu = (int)i, c.id = t.id, c.libreMiB = t.libreMiB;
     c.nombre = !t.nombre.empty() ? t.nombre : std::string(amd ? "HIP " : "CUDA ") + std::to_string(i);
-    /* NVIDIA: todas dedicadas (en un PC no hay integradas de NVIDIA). AMD: la del procesador trae poca memoria propia
-       (0,5 a 2 GB de un Ryzen 7000 o 9000), o mucho menos que la grande: la misma regla que init */
+    /* NVIDIA: all discrete (in a PC there are no integrated NVIDIA ones). AMD: the processor's brings little memory of its
+       own (0.5 to 2 GB of a Ryzen 7000 or 9000), or much less than the large one: the same rule as init */
     c.dedicada = !amd || !(t.totalMiB >= 0 && (t.totalMiB < 4096 || (grande > 0 && t.totalMiB * 4 < grande)));
     c.cabe = (int)i == actual || t.libreMiB < 0 || t.libreMiB >= falta;
     if (!t.id.empty()) todas.push_back(c);
@@ -938,8 +930,8 @@ bool DepthNet::moverA(int gpu, std::string *err) {
   const int antes = gpu_;
   const float sm = smooth_;
   const bool lim = limpieza_;
-  /* como en cambiar: la sesion vieja se suelta antes (es lo que devuelve la memoria) y lo que se arrastraba de la otra
-     tarjeta no vale (la escala, el plano de apoyo) */
+  /* as in cambiar: the old session is released first (it is what gives the memory back) and what was dragged along from the
+     other card is no use (the scale, the rest plane) */
   cierra();
   prev_.clear();
   haveScale_ = false;
@@ -960,14 +952,14 @@ bool DepthNet::moverA(int gpu, std::string *err) {
 
 bool DepthNet::cambiar(const std::string &model, std::string *err, bool forzar) {
   const std::string nueva = model.empty() ? defaultModelPath() : model;
-  if (!forzar && !ruta_.empty() && nueva == ruta_) return true;   /* ya esta abierta esa red */
+  if (!forzar && !ruta_.empty() && nueva == ruta_) return true;   /* that network is already open */
   const std::string vieja = ruta_;
   const int gpu = gpu_;
   const float sm = smooth_;
   const bool lim = limpieza_;
-  /* Aviso aparte para la red de Samsung: si ahora mismo no cabe en ninguna grafica, soltar la sesion
-     en curso no siempre le deja sitio (el contexto de CUDA no se devuelve del todo), y el intento por
-     CPU es lo que hunde el visor. Se intenta igual, porque a lo mejor si cabe, pero se avisa. */
+  /* Separate notice for Samsung's network: if right now it fits on no card, releasing the current session does not always
+     make room for it (CUDA's context is not given back altogether), and the attempt on the CPU is what sinks the viewer. It
+     is tried all the same, because maybe it does fit, but notice is given. */
 #ifdef HAVE_ORT
   if (esRedDeSamsung(nueva)) {
     long mejor = -1;
@@ -978,13 +970,13 @@ bool DepthNet::cambiar(const std::string &model, std::string *err, bool forzar) 
                   "no cabe, la red de Samsung NO se abrira por CPU\n", mejor, falta);
   }
 #endif
-  /* Se suelta la sesion vieja ANTES de abrir la nueva: es lo que devuelve la memoria de la
-     grafica, y sin eso la segunda red no cabe y se va a la CPU. */
+  /* The old session is released BEFORE opening the new one: it is what gives the card's memory back, and without that the
+     second network does not fit and goes to the CPU. */
   cierra();
   prev_.clear();
   haveScale_ = false;
-  focoListo_ = false;              /* y el plano de apoyo de la otra red tampoco vale */
-  cuadrosDesdeCorte_ = 0;          /* la otra red no comparte el suavizado anterior */
+  focoListo_ = false;              /* and the other network's rest plane is no use either */
+  cuadrosDesdeCorte_ = 0;          /* the other network does not share the previous smoothing */
   std::string e;
   if (init(nueva, &e, gpu)) {
     smooth_ = sm;
@@ -1004,14 +996,14 @@ bool DepthNet::cambiar(const std::string &model, std::string *err, bool forzar) 
   return false;
 }
 
-/* ---------------- saliencia al estilo del Hub de Windows (v0.65) ----------------
-   Leida del ensamblador NV de su cache (glfx/binary/depth.salc_dspr.bin y depth.salc_merge.bin):
-     contraste centro-entorno de un campo F = media de |F_s - F_c| en los seis pares de niveles de mip
+/* ---------------- saliency in the style of the Windows Hub (v0.65) ----------------
+   Read from the NV assembly in its cache (glfx/binary/depth.salc_dspr.bin and depth.salc_merge.bin):
+     centre-surround contrast of a field F = average of |F_s - F_c| over the six pairs of mip levels
        (c, s) = (3,6) (4,6) (4,7) (5,7) (5,8) (6,8)            [salc.level.center 3 / surround 6]
-     saliencia = (0,2 D + 0,6 contraste(D) + 0,1 bordes + 0,1 contraste(Lab)) * smootherstep(1 - r/rmax)
-   con r la distancia al centro y rmax la media diagonal. Lo que mas pesa (0,6) es lo que se despega en
-   PROFUNDIDAD de lo que lo rodea: el sujeto, no lo que tiene mas bordes. El Lab se aproxima aqui con
-   luminancia y dos canales oponentes. */
+     saliency = (0.2 D + 0.6 contrast(D) + 0.1 edges + 0.1 contrast(Lab)) * smootherstep(1 - r/rmax)
+   with r the distance to the centre and rmax half the diagonal. What weighs most (0.6) is what stands out in DEPTH from
+   what surrounds it: the subject, not what has more edges. Lab is approximated here with luminance and two opponent
+   channels. */
 namespace {
 
 struct Piramide {
@@ -1019,7 +1011,7 @@ struct Piramide {
   std::vector<int> tam;
 };
 
-/* medias 2x2 hasta `niveles` (nivel 0 = n x n) */
+/* 2x2 averages up to `niveles` (level 0 = n x n) */
 void hacerPiramide(const float *src, int n, int niveles, Piramide &p) {
   p.nivel.assign(1, std::vector<float>(src, src + (size_t)n * n));
   p.tam.assign(1, n);
@@ -1039,7 +1031,7 @@ void hacerPiramide(const float *src, int n, int niveles, Piramide &p) {
   }
 }
 
-/* el nivel l muestreado (bilineal) en la posicion (u, v) en 0..1 */
+/* level l sampled (bilinear) at position (u, v) in 0..1 */
 float enNivel(const Piramide &p, int l, float u, float v) {
   const int t = p.tam[(size_t)l];
   const std::vector<float> &q = p.nivel[(size_t)l];
@@ -1052,8 +1044,8 @@ float enNivel(const Piramide &p, int l, float u, float v) {
          (q[(size_t)y1 * t + x0] * (1.0f - ax) + q[(size_t)y1 * t + x1] * ax) * ay;
 }
 
-/* (v1.13) lo mismo con signo: positivo si el centro esta MAS CERCA que su entorno (el objeto), negativo
-   si esta mas lejos (lo que hay detras de el). El de arriba vale lo mismo a los dos lados de un canto. */
+/* (v1.13) the same with a sign: positive if the centre is NEARER than its surroundings (the object), negative if it is
+   farther (what is behind it). The one above is worth the same on both sides of an edge. */
 float centroEntornoSigno(const Piramide &p, float u, float v) {
   static const int pares[6][2] = {{3, 6}, {4, 6}, {4, 7}, {5, 7}, {5, 8}, {6, 8}};
   float s = 0.0f;
@@ -1068,7 +1060,7 @@ float centroEntorno(const Piramide &p, float u, float v) {
   return s / 6.0f;
 }
 
-/* percentil 99 de una lista (para llevar cada senal a 0..1 sin que un punto raro mande) */
+/* percentile 99 of a list (to take each signal to 0..1 without an odd point ruling) */
 float p99(std::vector<float> v) {
   if (v.empty()) return 1.0f;
   const size_t k = (size_t)((double)(v.size() - 1) * 0.99);
@@ -1078,15 +1070,15 @@ float p99(std::vector<float> v) {
 
 }  // namespace
 
-/* Profundidad sin red (rama experimental, modo rendimiento). Cercania (mas = mas cerca) en el mapa de
-   sz_ x sz_, sacada de la luminancia (guia_) y del color oponente (opRG_, opBY_) que estimate ya
-   tiene a ese tamano. Pistas clasicas de los conversores 2D-3D de televisor:
-   - altura: lo de abajo del cuadro suele ser el suelo cerca, lo de arriba el cielo o el fondo;
-   - nitidez: lo enfocado (con detalle) suele ser el sujeto, por delante de un fondo desenfocado;
-   - color: lo lejano sale mas apagado (perspectiva aerea);
-   - centro: el sujeto suele ir al centro.
-   Las tres ultimas se emborronan mucho (cajas de 1/12 del mapa): son manchas, no detalle; los
-   cantos los pone despues el filtro guiado contra la luminancia, como con la red. */
+/* Depth without a network (experimental branch, performance mode). Nearness (more = nearer) in the sz_ x sz_ map, taken
+   from the luminance (guia_) and the opponent colour (opRG_, opBY_) estimate already has at that size. Classic cues of
+   television sets' 2D-3D converters:
+   - height: the bottom of the frame is usually the near ground, the top the sky or the background;
+   - sharpness: what is in focus (with detail) is usually the subject, in front of an out-of-focus background;
+   - colour: what is far comes out duller (aerial perspective);
+   - centre: the subject usually goes in the centre.
+   The last three are blurred a lot (boxes of 1/12 of the map): they are blobs, not detail; the edges are set afterwards by
+   the guided filter against the luminance, as with the network. */
 void DepthNet::profundidadSinRed(std::vector<float> &d) {
   const int n = sz_;
   const size_t plane = (size_t)n * (size_t)n;
@@ -1102,7 +1094,7 @@ void DepthNet::profundidadSinRed(std::vector<float> &d) {
     d = alt;
     return;
   }
-  /* caja de radio r con la imagen integral: media de cada punto en su ventana */
+  /* box of radius r with the integral image: average of each point over its window */
   auto caja = [&](const std::vector<float> &src, int r, std::vector<float> &dst) {
     std::vector<double> ii((size_t)(n + 1) * (size_t)(n + 1), 0.0);
     for (int y = 0; y < n; y++) {
@@ -1133,7 +1125,7 @@ void DepthNet::profundidadSinRed(std::vector<float> &d) {
   const int r = std::max(4, n / 24);
   caja(nit, r, nitB);
   caja(sat, r, satB);
-  /* a 0..1 con el percentil 95 de cada pista, para que un punto raro no mande */
+  /* to 0..1 with each cue's percentile 95, so that an odd point does not rule */
   auto normaliza = [&](std::vector<float> &v) {
     std::vector<float> m;
     m.reserve(plane / 16 + 1);
@@ -1151,23 +1143,22 @@ void DepthNet::profundidadSinRed(std::vector<float> &d) {
       const size_t o = (size_t)y * n + x;
       float t = 1.0f - std::sqrt(((float)x - cx) * ((float)x - cx) + ((float)y - cy) * ((float)y - cy)) / rmax;
       t = t < 0.0f ? 0.0f : t;
-      const float centro = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);   /* smootherstep, como la saliencia */
-      /* las pistas de la imagen, en su propio 0..1 (antes iban 0,25 / 0,10 / 0,15 junto a 0,50 de altura) */
+      const float centro = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);   /* smootherstep, like the saliency */
+      /* the image's cues, in their own 0..1 (before, they went 0.25 / 0.10 / 0.15 next to 0.50 of height) */
       const float pistas = 0.50f * nitB[o] + 0.20f * satB[o] + 0.30f * centro;
       d[o] = (1.0f - mezcla) * alt[o] + mezcla * pistas;
     }
 }
 
-/* Las bandas negras de una pelicula (rama experimental): filas (o columnas) pegadas al borde en las
-   que casi todo es negro. «Casi todo»: los subtitulos van dentro de la banda de abajo y son blancos, asi
-   que no se pide el 100 % de puntos negros. Una pantalla entera a negro (un fundido) no cuenta.
-   Bajan al momento (en cuanto la imagen ocupa esas filas) y suben solo si se mantienen ~1,5 s, para que
-   una escena oscura no se coma la imagen de arriba o de abajo. */
+/* A film's black bars (experimental branch): rows (or columns) next to the edge in which almost everything is black.
+   «Almost everything»: the subtitles go inside the bottom bar and are white, so 100 % of black points is not asked for. A
+   whole screen gone black (a fade) does not count. They go down at once (as soon as the image takes those rows) and go up
+   only if they hold for ~1.5 s, so that a dark scene does not eat the image at the top or bottom. */
 void DepthNet::detectarBandas() {
   const int n = sz_;
-  /* MEDIDO con la pelicula: las bandas son negro puro (mediana y percentil 80 = 0,000); los bordes de
-     una escena oscura de interior, no (mediana 0,04-0,13). Se pide un 85 % de puntos por debajo de 0,03:
-     los subtitulos (menos del 15 % de la fila) no la rompen y la penumbra de la escena no la imita. */
+  /* MEASURED with the film: the bars are pure black (median and percentile 80 = 0.000); the edges of a dark indoor scene
+     are not (median 0.04-0.13). 85 % of points below 0.03 are asked for: the subtitles (less than 15 % of the row) do not
+     break it and the scene's gloom does not imitate it. */
   auto negra = [&](int a, bool fila) {
     int oscuros = 0;
     for (int k = 0; k < n; k++) {
@@ -1183,16 +1174,16 @@ void DepthNet::detectarBandas() {
     return k >= minimo ? k : 0;
   };
   int v[4] = {mide(true, true), mide(true, false), mide(false, true), mide(false, false)};
-  /* un cuadro casi negro (un fundido, una transicion) no dice nada de las bandas: se quedan como
-     estaban. Igual una banda que llega al tope del 40 %: es la escena oscura, no la banda. MEDIDO con la
-     pelicula: en un fundido median 207 + 207 filas, se tomaba por «sin bandas» y estas tardaban 1,5 s en
-     volver (la Salida automatica saltaba un 6,6 % por cuadro en vez de un 1,5). */
+  /* an almost black frame (a fade, a transition) says nothing about the bars: they stay as they were. The same for a bar
+     that reaches the 40 % limit: it is the dark scene, not the bar. MEASURED with the film: in a fade they measured 207 +
+     207 rows, it was taken as «no bars» and these took 1.5 s to come back (the automatic Output jumped 6.6 % per frame
+     instead of 1.5). */
   const bool fundidoV = v[0] + v[1] >= n * 8 / 10, fundidoH = v[2] + v[3] >= n * 8 / 10;
   int *cur[4] = {&bArr_, &bAb_, &bIz_, &bDe_};
   bool cambio = false;
   for (int k = 0; k < 4; k++) {
     if ((k < 2 ? fundidoV : fundidoH) || v[k] >= tope) continue;
-    if (!bVistas_ && v[k] > 0) {   /* el primer cuadro valido las toma de una: no hay nada que proteger */
+    if (!bVistas_ && v[k] > 0) {   /* the first valid frame takes them at once: there is nothing to protect */
       *cur[k] = bCand_[k] = v[k];
       cambio = true;
       continue;
@@ -1223,9 +1214,9 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
 #ifdef HAVE_ORT
   if (!ready_ || !rgba || w < 2 || h < 2) return false;
   OrtImpl *im = (OrtImpl *)impl_;
-  /* Las pasadas del filtro van en cuatro hebras: a 518 x 518 baja de 4,0 ms a 1,7 ms y no hace
-     falta mas (con las treinta y dos hebras de la maquina el gasto de repartir se come la ganancia).
-     Se puede cambiar con OMP_NUM_THREADS sin recompilar. */
+  /* The filter's passes go in four threads: at 518 x 518 it goes down from 4.0 ms to 1.7 ms and no more is needed (with the
+     machine's thirty-two threads the cost of splitting eats the gain). It can be changed with OMP_NUM_THREADS without
+     rebuilding. */
 #ifdef _OPENMP
   static const bool hebrasPuestas = [] {
     if (!std::getenv("OMP_NUM_THREADS")) omp_set_num_threads(4);
@@ -1237,9 +1228,9 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   const size_t plane = (size_t)sz_ * (size_t)sz_;
   const size_t planeIn = (size_t)inW_ * (size_t)inH_;
   sampleBilinearWH(rgba, w, h, im->in.data(), inW_, inH_);
-  /* guia para limpiar el mapa despues: la luminancia de la foto, tomada antes de normalizarla
-     para la red (es la que dice donde estan los cantos de los objetos). Va al tamano del MAPA: si
-     la red ve el cuadro a otra medida (rama experimental), se muestrea aparte. */
+  /* guide to clean the map afterwards: the picture's luminance, taken before normalising it for the network (it is the one
+     that says where the objects' edges are). It goes at the MAP's size: if the network sees the frame at another measure
+     (experimental branch), it is sampled apart. */
   guia_.resize(plane);
   opRG_.resize(plane);
   opBY_.resize(plane);
@@ -1254,21 +1245,21 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     for (size_t i = 0; i < plane; i++) {
       const float r = src[i], g = src[plane + i], b = src[2 * plane + i];
       guia_[i] = 0.299f * r + 0.587f * g + 0.114f * b;
-      opRG_[i] = r - g;               /* canales oponentes: la parte de color del Lab de la saliencia */
+      opRG_[i] = r - g;               /* opponent channels: the colour part of the saliency's Lab */
       opBY_[i] = b - 0.5f * (r + g);
     }
   }
   detectarBandas();
-  /* (v1.16) El cambio de plano mirado en la IMAGEN y no en el mapa: una miniatura de 32 x 32 de la luminancia contra
-     la del cuadro anterior, la diferencia media sin las celdas negras en los dos (las bandas de una pelicula no la
-     diluyen). MEDIDO el 27-nov con dos clips y un corte duro: con la red de video el corte por el mapa (abajo) salta
-     en falso dentro de un plano con movimiento (12 de 39 mapas por encima de su 0,12 en una persona hablando: el
-     ruido de la propia red llega a 0,23 y un corte de verdad dio 0,19), y cada salto en falso le tira su ventana de
-     32 cuadros; y lo ve tarde: el primer mapa del plano nuevo sale con 31 cuadros del viejo. La imagen no depende de
-     la red y se mira ANTES de pasarla, asi que la ventana se vacia a tiempo. Con la red de video manda esta; las de
-     un cuadro siguen con la del mapa, que con ellas va bien (lo ve en el mismo mapa y no salta en falso) */
+  /* (v1.16) The shot change looked at in the IMAGE and not in the map: a 32 x 32 thumbnail of the luminance against the
+     previous frame's, the average difference without the cells black in both (a film's bars do not dilute it). MEASURED on
+     27 Nov with two clips and a hard cut: with the video network the cut by the map (below) fires falsely inside a shot
+     with motion (12 of 39 maps above its 0.12 in a person talking: the network's own noise reaches 0.23 and a real cut gave
+     0.19), and each false firing throws its window of 32 frames away; and it sees it late: the new shot's first map comes
+     out with 31 frames of the old one. The image does not depend on the network and is looked at BEFORE passing it, so the
+     window is emptied in time. With the video network this one rules; the one-frame ones go on with the map's, which works
+     well with them (it sees it in the same map and does not fire falsely) */
   bool corteImagen = false;
-  if (im->ventana) {   /* solo la red de video la usa: las de un cuadro se ahorran la miniatura */
+  if (im->ventana) {   /* only the video network uses it: the one-frame ones save themselves the thumbnail */
     constexpr int kCeldas = 32;
     const int n = sz_;
     std::vector<float> mini((size_t)kCeldas * kCeldas);
@@ -1286,7 +1277,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       double s = 0.0;
       int cuenta = 0;
       for (size_t k = 0; k < mini.size(); k++) {
-        if (mini[k] < 0.03f && miniAnt_[k] < 0.03f) continue;   /* negra en los dos: una banda, o un fundido */
+        if (mini[k] < 0.03f && miniAnt_[k] < 0.03f) continue;   /* black in both: a bar, or a fade */
         s += std::fabs(mini[k] - miniAnt_[k]);
         cuenta++;
       }
@@ -1295,7 +1286,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     miniAnt_ = std::move(mini);
     corteImagen = hay && difImagen_ > kCorteImagen && cuadrosDesdeCorteImg_ >= 3;
     cuadrosDesdeCorteImg_ = corteImagen ? 0 : cuadrosDesdeCorteImg_ + 1;
-    if (corteImagen && im->ventana) ventanaN_ = 0;   /* la ventana empieza con este cuadro, como recien abierta */
+    if (corteImagen && im->ventana) ventanaN_ = 0;   /* the window starts with this frame, as if just opened */
   }
   std::vector<Ort::Value> outs;
   std::vector<float> dRe, dSinRed, dJuego;
@@ -1303,14 +1294,14 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   size_t n = 0;
   const auto tRed0 = std::chrono::steady_clock::now();
   auto tRed1 = tRed0;
-  /* (v1.13, fase 2) la profundidad del juego, la que recibe DLSS, si el visor esta sobre un juego y la
-     capa la esta escribiendo (ver profjuego.h): exacta, sin parpadeo y sin gastar la red */
+  /* (v1.13, phase 2) the game's depth, the one DLSS gets, if the viewer is over a game and the layer is writing it (see
+     profjuego.h): exact, without flicker and without spending the network */
   bool delJuego = false;
   if (quiereJuego() && permitirJuego_.load()) {
     if (!juego_) juego_ = new ProfundidadJuego;
     delJuego = juego_->leer(dJuego, sz_);
   }
-  /* (v1.13) lo que ensenan la pastilla y la ventana de ajustes */
+  /* (v1.13) what the pill and the settings window show */
   {
     float fj = 0.0f, fc = 0.0f;
     if (delJuego) juego_->tasas(fj, fc);
@@ -1318,11 +1309,11 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     std::lock_guard<std::mutex> g(infoMx_);
     descJuego_ = delJuego ? juego_->descripcion() : std::string();
   }
-  /* (v1.18) pasar de la red a la del juego, o al reves, es un cambio de plano: la escala y el plano de apoyo de la
-     otra fuente no valen. MEDIDO con el interruptor al momento: sin esto, al volver a la de DLSS el mapa tardaba 14
-     mapas en ser el del juego (la escala de la red entrando poco a poco, hasta que salto el corte por diferencia) */
+  /* (v1.18) going from the network's to the game's, or the other way round, is a shot change: the other source's scale and
+     rest plane are no use. MEASURED with the switch at once: without this, on going back to DLSS's the map took 14 maps to
+     be the game's (the network's scale coming in little by little, until the cut by difference fired) */
   const bool cambioFuente = delJuego != usandoJuego_.load();
-  if (cambioFuente && im->ventana) ventanaN_ = 0;   /* la red de video empieza su ventana otra vez */
+  if (cambioFuente && im->ventana) ventanaN_ = 0;   /* the video network starts its window again */
   if (cambioFuente) {
     usandoJuego_.store(delJuego);
     if (delJuego)
@@ -1338,13 +1329,13 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     n = plane;
     tRed1 = std::chrono::steady_clock::now();
   } else if (sinRed_) {
-    /* modo rendimiento: la profundidad de la propia imagen, sin red */
+    /* performance mode: the depth of the image itself, without a network */
     profundidadSinRed(dSinRed);
     d = dSinRed.data();
     n = plane;
     tRed1 = std::chrono::steady_clock::now();
   } else {
-  /* normalizacion de la foto: la misma con la que se entreno el modelo */
+  /* the picture's normalisation: the same one the model was trained with */
   static const float mean[3] = {0.485f, 0.456f, 0.406f}, sd[3] = {0.229f, 0.224f, 0.225f};
   for (int c = 0; c < 3; c++) {
     const float m = mean[c], s = sd[c];
@@ -1354,8 +1345,8 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   std::vector<int64_t> shape{1, 3, inH_, inW_};
   float *datosIn = im->in.data();
   size_t cuentaIn = im->in.size();
-  /* (v1.16) la red de video: el cuadro de ahora va al final de la ventana y los demas corren un sitio. Recien
-     abierta (o tras un cambio de plano) la ventana se llena con el de ahora, como un video quieto */
+  /* (v1.16) the video network: the current frame goes at the end of the window and the others move one place. Just opened
+     (or after a shot change) the window is filled with the current one, like a still video */
   if (im->ventana) {
     const size_t fr = im->in.size();
     if (ventanaN_ <= 0) {
@@ -1382,14 +1373,14 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   auto info = outs[0].GetTensorTypeAndShapeInfo();
   n = info.GetElementCount();
   if (!n) return false;
-  /* (v1.16) la red de video contesta un mapa por cuadro de la ventana: vale el ultimo, el del cuadro de ahora */
+  /* (v1.16) the video network answers one map per frame of the window: the last one is valid, the current frame's */
   if (im->ventana && n % (size_t)im->ventana == 0) {
     const size_t porMapa = n / (size_t)im->ventana;
     d += (size_t)(im->ventana - 1) * porMapa;
     n = porMapa;
   }
-  /* la red contesta a su tamano: si no es el del mapa (rama experimental), se remuestrea aqui y
-     todo lo de abajo (corte, escala, filtros, planos) trabaja con el mapa cuadrado de sz_ */
+  /* the network answers at its size: if it is not the map's (experimental branch), it is resampled here and everything
+     below (cut, scale, filters, planes) works with the sz_ square map */
   {
     auto shp = info.GetShape();
     int ow = 0, oh = 0;
@@ -1409,13 +1400,13 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       n = plane;
     }
   }
-  }   /* fin de la red */
+  }   /* end of the network */
 
-  /* el modelo dice cuanto de cerca esta cada punto, en unidades suyas: lo llevamos a 0..1 con el
-     minimo y el maximo, mirando solo una muestra de puntos para que un pixel raro no mande. */
-  /* (v1.13) solo los valores finitos: un NaN o un infinito en la escala la deja en NaN PARA SIEMPRE (loS_
-     se sigue con su propio valor) y de ahi pasa al mapa. MEDIDO: el visor se cayo asi con una profundidad
-     del juego a medio escribir (ver ProfundidadJuego::leer, que ya las tira); esto es por si acaso. */
+  /* the model says how near each point is, in units of its own: we take it to 0..1 with the minimum and the maximum,
+     looking only at a sample of points so that an odd pixel does not rule. */
+  /* (v1.13) only the finite values: a NaN or an infinity in the scale leaves it at NaN FOR EVER (loS_ is followed with its
+     own value) and from there it goes to the map. MEASURED: the viewer crashed like that with a half-written game depth
+     (see ProfundidadJuego::leer, which now throws them away); this is just in case. */
   float lo = std::numeric_limits<float>::max(), hi = -std::numeric_limits<float>::max();
   size_t taken = 0;
   for (size_t i = 0; i < n; i += 17) {
@@ -1431,17 +1422,16 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       if (d[i] > hi) hi = d[i];
     }
   }
-  if (!(hi >= lo)) lo = 0.0f, hi = 1.0f;   /* ni un valor finito */
+  if (!(hi >= lo)) lo = 0.0f, hi = 1.0f;   /* not one finite value */
   if (hi - lo < 1e-4f) hi = lo + 1e-4f;
   const float invCrudo = 1.0f / (hi - lo);
 
-  /* Los tres seguimientos SUELTOS van por TIEMPO, no por estimacion (v0.69): la escala del mapa (0,25),
-     el plano de apoyo y las posiciones de las dos laminas (0,08). Sus pesos se pusieron mirando el panel
-     cuando salian ~6 estimaciones por segundo (el hilo que dibuja se paraba 75 ms en cada una, ver
-     crearBufferDeLectura en vkweave.cpp). Arreglado eso salen 20 o mas, y con los mismos pesos por
-     estimacion el plano y la escala correrian tres veces mas deprisa detras de cada cambio.
-     `porTiempo(w)` da el peso equivalente para el tiempo que de verdad paso: con una estimacion cada
-     1/6 s es w tal cual. Son numeros sueltos, sin el bucle del mapa de mas abajo. */
+  /* The three LOOSE followings go by TIME, not by estimation (v0.69): the map's scale (0.25), the rest plane and the two
+     sheets' positions (0.08). Their weights were set looking at the panel when ~6 estimations per second came out (the
+     drawing thread stopped 75 ms in each one, see crearBufferDeLectura in vkweave.cpp). With that fixed 20 or more come
+     out, and with the same weights per estimation the plane and the scale would run three times faster behind each change.
+     `porTiempo(w)` gives the equivalent weight for the time that really went by: with one estimation every 1/6 s it is w as
+     it is. They are loose numbers, without the map's loop further down. */
   double pasoEst = kPasoRef;
   {
     const double ahoraS =
@@ -1454,10 +1444,9 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   const float expoT = (float)(pasoEst / kPasoRef);
   auto porTiempo = [expoT](float w) { return 1.0f - std::pow(1.0f - w, expoT); };
 
-  /* cambio de plano: si el mapa nuevo no se parece nada al anterior, la escala que llevamos
-     acumulada ya no vale y hay que reiniciarla de golpe (si no, los pocos cuadros siguientes salen
-     con el rango del plano viejo: el relieve se ve apagado o quemado). Las cifras son las del
-     programa de Samsung: diferencia media de 0,12 y descanso de 15 cuadros entre reinicios. */
+  /* shot change: if the new map looks nothing like the previous one, the scale accumulated so far is no use and has to be
+     reset at once (otherwise, the next few frames come out with the old shot's range: the relief looks dull or burnt). The
+     figures are Samsung's program's: an average difference of 0.12 and a rest of 15 frames between resets. */
   float dif = 0.0f;
   size_t tomadas = 0;
   if (prev_.size() == plane && n == plane) {
@@ -1467,13 +1456,13 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     }
     if (tomadas) dif /= (float)tomadas * 255.0f;
   }
-  /* (v1.16) con la red de video manda el cambio de plano por la imagen (arriba, antes de pasar la red) */
+  /* (v1.16) with the video network the shot change by the image rules (above, before passing the network) */
   corte_ = cambioFuente || (im->ventana ? corteImagen : (tomadas > 0 && dif > 0.12f && cuadrosDesdeCorte_ >= 15));
   if (corte_) {
     cuadrosDesdeCorte_ = 0;
     cortes_++;
     haveScale_ = false;
-    /* (v1.16) la red de video ya empezo su ventana con este cuadro, antes de pasarla (el corte por la imagen) */
+    /* (v1.16) the video network already started its window with this frame, before passing it (the cut by the image) */
   } else {
     cuadrosDesdeCorte_++;
   }
@@ -1482,48 +1471,47 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     loS_ = lo, hiS_ = hi;
     haveScale_ = true;
   } else {
-    const float a = porTiempo(0.25f);   /* la escala nueva entra poco a poco: el relieve no baila */
+    const float a = porTiempo(0.25f);   /* the new scale comes in little by little: the relief does not jitter */
     loS_ += (lo - loS_) * a;
     hiS_ += (hi - hiS_) * a;
     if (hiS_ - loS_ < 1e-4f) hiS_ = loS_ + 1e-4f;
   }
   const float inv = 1.0f / (hiS_ - loS_);
 
-  /* nueve huecos de trabajo: cinco medias del filtro guiado, dos productos (guia x guia y
-     guia x prof) y una fila de paso para cada caja. Si se anade otra pasada, subir aqui. */
+  /* nine work slots: five averages of the guided filter, two products (guide x guide and guide x depth) and one pass row
+     per box. If another pass is added, raise it here. */
   std::vector<float> mapa(plane), limpio(plane), salida(plane), trabajo((size_t)9 * plane);
   for (size_t i = 0; i < plane; i++) {
     float v = (d[i] - loS_) * inv;
-    mapa[i] = !(v > 0.0f) ? 0.0f : (v > 1.0f ? 1.0f : v);   /* NaN al fondo, no adentro */
+    mapa[i] = !(v > 0.0f) ? 0.0f : (v > 1.0f ? 1.0f : v);   /* NaN to the background, not inside */
   }
 
-  /* en el tiempo: el mapa nuevo entra con el peso que pide el usuario, salvo en un cambio de plano,
-     que se toma tal cual para no arrastrar el cuadro anterior sobre el plano nuevo. */
-  /* la del juego no se suaviza en el tiempo ni se limpia: es exacta en cada cuadro, y el suavizado
-     (pensado para el temblor de la red) solo la haria llegar tarde detras de lo que se mueve */
+  /* over time: the new map comes in with the weight the user asks for, except on a shot change, which is taken as it is so
+     as not to drag the previous frame over the new shot. */
+  /* the game's is neither smoothed over time nor cleaned: it is exact on each frame, and the smoothing (meant for the
+     network's trembling) would only make it arrive late behind what moves */
   const bool suavizar = prev_.size() == plane && smooth_ > 0.0f && !corte_ && !delJuego;
-  /* OJO: este peso se queda POR ESTIMACION a proposito (v0.69). El mapa anterior que se mezcla aqui es
-     la SALIDA ya procesada (filtro guiado, dilatado, relieve local, dos planos), y todo eso se vuelve a
-     aplicar encima en cada vuelta: lo que se ve es el punto de equilibrio de ese bucle, y depende de
-     este peso. Pasarlo a "por tiempo" cambia el equilibrio (medido: 10 niveles de media de diferencia a
-     18 estimaciones por segundo). Con el peso fijo, una imagen quieta da el mismo mapa a cualquier
-     ritmo; lo unico que cambia con mas estimaciones es que el mapa llega antes a su sitio. */
+  /* CAREFUL: this weight stays PER ESTIMATION on purpose (v0.69). The previous map mixed here is the already processed
+     OUTPUT (guided filter, dilation, local relief, two planes), and all that is applied on top again on each turn: what is
+     seen is that loop's equilibrium point, and it depends on this weight. Making it "by time" changes the equilibrium
+     (measured: 10 levels of average difference at 18 estimations per second). With the fixed weight, a still image gives
+     the same map at any pace; the only thing that changes with more estimations is that the map reaches its place
+     sooner. */
   const float q = 1.0f - smooth_;
   if (suavizar) {
     for (size_t i = 0; i < plane; i++)
       limpio[i] = mapa[i] * q + ((float)prev_[i] / 255.0f) * smooth_;
-    /* tope de arrastre (rama experimental, la idea de Any2Odyssey 1.0.0): ningun punto se queda mas
-       de 1/16 de la escala por detras del mapa nuevo. Un cambio chico se sigue calmando con el
-       peso de arriba; uno grande (algo que se mueve) se toma de una, salvo ese dieciseisavo, y asi
-       lo que se mueve no deja detras una estela con la profundidad vieja. */
-    /* Y solo donde la IMAGEN cambio (26-nov). Donde la imagen esta quieta, un salto grande del mapa no
-       es algo que se mueve: es la red dudando (la rejilla de un microfono, un atril, la orilla de una
-       cabeza), y el tope lo dejaba pasar entero. Con el «alcance del relieve» x2,88 ese salto mueve
-       la linea 2,88 veces mas, y las rectas «bailan» y «se pasan al otro extremo» (Rodolfo, 26-nov).
-       MEDIDO con 2 x 90 cuadros seguidos de un video suyo: puntos de imagen quieta (cambio < 0,02 en
-       5 x 5) cuya profundidad salta mas de 0,12 de un mapa al siguiente, 0,181 % / 0,045 % sin tope y
-       0,326 % / 0,127 % con el tope. El cambio de la imagen se mide contra la de la estimacion
-       anterior, en una caja de 5 x 5 puntos; entre 0,02 y 0,05 se pasa poco a poco de no topar a topar. */
+    /* drag limit (experimental branch, Any2Odyssey 1.0.0's idea): no point stays more than 1/16 of the scale behind the new
+       map. A small change is still calmed with the weight above; a large one (something that moves) is taken at once,
+       except for that sixteenth, and that way what moves does not leave behind a trail with the old depth. */
+    /* And only where the IMAGE changed (26 Nov). Where the image is still, a large jump of the map is not something that
+       moves: it is the network hesitating (a microphone's grille, a lectern, the border of a head), and the limit let it
+       through whole. With the "relief reach" x2.88 that jump moves the line 2.88 times more, and straight lines «bailan»
+       and «se pasan al otro extremo» (Rodolfo, 26 Nov). MEASURED with 2 x 90 consecutive frames of one of those videos:
+       points of still image (change < 0.02 in 5 x 5) whose depth jumps more than 0.12 from one map to the next, 0.181 % /
+       0.045 % without the limit and 0.326 % / 0.127 % with the limit. The image's change is measured against the previous
+       estimation's, in a box of 5 x 5 points; between 0.02 and 0.05 it goes little by little from not limiting to
+       limiting. */
     if (topeArrastre_) {
       const float tope = 1.0f / 16.0f;
       const bool conAntes = guiaAntes_.size() == plane;
@@ -1549,9 +1537,9 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   }
 
   const auto tFiltro0 = std::chrono::steady_clock::now();
-  /* limpiar el mapa siguiendo los bordes de la foto y dilatar lo cercano unos puntos: con esto los
-     cantos de los objetos quedan en su sitio y el relieve deja de temblar cuadro a cuadro. Con
-     ODYSSEYVK_LIMPIEZA=0 se apaga, para comparar en el panel la misma red con el mapa en crudo. */
+  /* clean the map following the picture's edges and dilate what is near by a few points: with this the objects' edges stay
+     in their place and the relief stops trembling from frame to frame. With ODYSSEYVK_LIMPIEZA=0 it is turned off, to
+     compare on the panel the same network with the raw map. */
   if (limpieza_ && !delJuego) {
     filtroGuiado(guia_.data(), limpio.data(), salida.data(), sz_, 8, 0.04f, trabajo.data());
     if (dilata_ > 0) dilatar(salida.data(), mapa.data(), sz_, dilata_);
@@ -1559,17 +1547,16 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     salida = limpio;
   }
 
-  /* Relieve local (v0.66), contra el «efecto carton»: las redes dan mapas suaves y una cara o un animal
-     salen como un recorte plano a cierta distancia. Se separa el mapa en una BASE (la forma gruesa de
-     cada objeto) y el DETALLE (lo que varia dentro del objeto), y se le suma una parte del detalle:
-     D' = D + alfa (D - base). La base sale del filtro guiado del mapa CONSIGO MISMO (radio 48,
-     epsilon 0,002): los escalones grandes del mapa (mas de ~0,05, los cantos entre objetos) se quedan
-     en la base, asi que no se inflan; con un desenfoque normal se haria un foso alrededor de cada
-     objeto. Es la tecnica de «depth unsharp masking» (Luft, Colditz y Deussen, 2006) con el filtro que
-     respeta cantos. ODYSSEYVK_RELIEVE_LOCAL (o `relieve_local` en serve.conf) cambia alfa; 0 lo apaga.
-     MEDIDO (22 cuadros sueltos, alfa 1, radio 48): la pendiente dentro de los objetos sube un 11 %, el
-     salto en los cantos un 6 % y un 2,5 % de puntos se pega a 0 o 1. Es poco: estas redes dan mapas
-     lisos por dentro y no se puede realzar un relieve que no traen. Con alfa 2: 19 % / 12 % / 4,5 %. */
+  /* Local relief (v0.66), against the «cardboard effect»: networks give smooth maps and a face or an animal comes out as a
+     flat cutout at some distance. The map is split into a BASE (each object's coarse shape) and the DETAIL (what varies
+     inside the object), and a part of the detail is added to it: D' = D + alpha (D - base). The base comes from the guided
+     filter of the map WITH ITSELF (radius 48, epsilon 0.002): the map's large steps (more than ~0.05, the edges between
+     objects) stay in the base, so they are not inflated; with a normal blur a moat would form around each object. It is the
+     technique of «depth unsharp masking» (Luft, Colditz and Deussen, 2006) with the edge-respecting filter.
+     ODYSSEYVK_RELIEVE_LOCAL (or `relieve_local` in serve.conf) changes alpha; 0 turns it off. MEASURED (22 loose frames,
+     alpha 1, radius 48): the slope inside objects goes up 11 %, the jump at the edges 6 % and 2.5 % of points stick to 0 or
+     1. It is little: these networks give maps that are smooth inside and a relief they do not bring cannot be enhanced.
+     With alpha 2: 19 % / 12 % / 4.5 %. */
   static const float kRelieveLocal = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_RELIEVE_LOCAL");
     std::string s = e ? e : "";
@@ -1578,7 +1565,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     const float v = s.empty() ? 1.0f : (float)std::atof(s.c_str());
     return (v >= 0.0f && v <= 3.0f) ? v : 1.0f;
   }();
-  /* radio y epsilon de la base, para el taller (ODYSSEYVK_RELIEVE_LOCAL_RADIO / _EPS) */
+  /* radius and epsilon of the base, for the workshop (ODYSSEYVK_RELIEVE_LOCAL_RADIO / _EPS) */
   static const int kRlRadio = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_RELIEVE_LOCAL_RADIO");
     const int v = e ? std::atoi(e) : 48;
@@ -1589,7 +1576,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     const float v = e ? (float)std::atof(e) : 0.002f;
     return (v > 0.0f && v < 1.0f) ? v : 0.002f;
   }();
-  if (kRelieveLocal > 0.0f && !delJuego) {   /* el relieve del juego es el de verdad: nada que realzar */
+  if (kRelieveLocal > 0.0f && !delJuego) {   /* the game's relief is the real one: nothing to enhance */
     filtroGuiado(salida.data(), salida.data(), limpio.data(), sz_, kRlRadio, kRlEps, trabajo.data());
     for (size_t i = 0; i < plane; i++) {
       const float v = salida[i] + kRelieveLocal * (salida[i] - limpio[i]);
@@ -1598,20 +1585,20 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   }
 
   const auto tPlano0 = std::chrono::steady_clock::now();
-  /* plano de apoyo: el pico del histograma ponderado (mas peso en el centro y en los cantos, que es
-     donde suele estar el sujeto). Con el apoyo ahi el sujeto se queda en el plano de la pantalla y
-     el relieve se abre detras, que es como menos cansa la vista. De suelo se usa la mediana, para
-     que nunca quede mas de media imagen por delante de la pantalla: ahi es donde molesta a los ojos. */
+  /* rest plane: the weighted histogram's peak (more weight in the centre and at the edges, which is where the subject
+     usually is). With the rest there the subject stays on the screen plane and the relief opens behind, which is how it
+     tires the eyes least. As a floor the median is used, so that there is never more than half the image in front of the
+     screen: that is where it bothers the eyes. */
   {
     float hist[32] = {0.0f};
     float total = 0.0f;
-    /* La saliencia del Hub elige el sujeto. PUESTA por defecto desde v0.66: Rodolfo comparo en el
-       panel `saliencia = no` contra `si` (25-nov) y se quedo con `si`. ODYSSEYVK_SALIENCIA=0 (o
-       `saliencia = no` en serve.conf) vuelve al peso de antes (bordes y un escalon al centro). */
-    const bool kSaliencia = saliencia_.load();   /* en marcha: el Foco automatico la pone (rama experimental) */
+    /* The Hub's saliency chooses the subject. ON by default since v0.66: Rodolfo compared on the panel `saliencia = no`
+       against `si` (25 Nov) and kept `si`. ODYSSEYVK_SALIENCIA=0 (or `saliencia = no` in serve.conf) goes back to the
+       earlier weight (edges and a step at the centre). */
+    const bool kSaliencia = saliencia_.load();   /* on the go: the automatic Focus sets it (experimental branch) */
     if (kSaliencia) {
-      /* rejilla de cada 8 puntos del mapa (64 x 64): el nivel 3 de la piramide ya mide 65, asi que mas
-         fino no aporta, y con cada 4 la saliencia costaba ~6 ms por estimacion */
+      /* a grid of every 8 map points (64 x 64): the pyramid's level 3 already measures 65, so finer adds nothing, and with
+         every 4 the saliency cost ~6 ms per estimation */
       Piramide pD, pL, pA, pB;
       hacerPiramide(salida.data(), sz_, 9, pD);
       hacerPiramide(guia_.data(), sz_, 9, pL);
@@ -1621,13 +1608,13 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       std::vector<float> vD, vCS, vE, vLab, vW, vDelante;
       vD.reserve((size_t)g * g); vCS.reserve((size_t)g * g); vE.reserve((size_t)g * g);
       vLab.reserve((size_t)g * g); vW.reserve((size_t)g * g);
-      std::vector<int> vBin, vCelda;   /* vCelda: donde cae cada punto en la rejilla de la depuracion */
+      std::vector<int> vBin, vCelda;   /* vCelda: where each point falls in the debug grid */
       vBin.reserve((size_t)g * g);
       vCelda.reserve((size_t)g * g);
       const float cx = 0.5f * (float)sz_, cy = 0.5f * (float)sz_, rmax = std::sqrt(cx * cx + cy * cy);
       for (int y = 1; y < sz_ - 1; y += paso)
         for (int x = 1; x < sz_ - 1; x += paso) {
-          if (enBanda(x, y)) continue;   /* las bandas negras no son el sujeto */
+          if (enBanda(x, y)) continue;   /* the black bars are not the subject */
           const size_t o = (size_t)y * (size_t)sz_ + (size_t)x;
           const float u = ((float)x + 0.5f) / (float)sz_, v = ((float)y + 0.5f) / (float)sz_;
           vD.push_back(salida[o]);
@@ -1637,7 +1624,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
           vLab.push_back(centroEntorno(pL, u, v) + centroEntorno(pA, u, v) + centroEntorno(pB, u, v));
           float t = 1.0f - std::sqrt(((float)x - cx) * ((float)x - cx) + ((float)y - cy) * ((float)y - cy)) / rmax;
           t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-          vW.push_back(t * t * t * (t * (6.0f * t - 15.0f) + 10.0f));   /* smootherstep, como el Hub */
+          vW.push_back(t * t * t * (t * (6.0f * t - 15.0f) + 10.0f));   /* smootherstep, like the Hub */
           vBin.push_back((int)(salida[o] * 31.99f));
           vCelda.push_back(((y - 1) / paso) * g + (x - 1) / paso);
         }
@@ -1647,22 +1634,21 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       for (size_t i = 0; i < vD.size(); i++) {
         const float s = (0.2f * vD[i] + 0.6f * std::min(vCS[i] / nCS, 1.0f) + 0.1f * std::min(vE[i] / nE, 1.0f) +
                          0.1f * std::min(vLab[i] / nLab, 1.0f)) * vW[i];
-        /* (v1.13) con la profundidad del juego: el fondo fuera (el cielo y lo lejano valen 0 justo y se
-           amontonaban en una sola casilla: con su piso de 0,02 ganaban al sujeto, que con la profundidad
-           exacta se reparte en una docena), y el peso al cuadrado de la saliencia, para que mande el
-           sujeto. MEDIDO en Cyberpunk: el plano caia en el asfalto lejano (10 % del rango) con el piloto,
-           marcado de naranja por la saliencia, saliendo entero de la pantalla. */
-        /* y solo lo que esta DELANTE de su entorno: la saliencia mide el contraste de profundidad, que es
-           alto a los dos lados de un canto, y el fondo pegado al piloto (mas lejos que el) seguia tirando
-           del plano hacia atras (MEDIDO: 17 % del rango, en el asfalto detras de el) */
+        /* (v1.13) with the game's depth: the background out (the sky and what is far are worth exactly 0 and piled up in a
+           single bin: with their floor of 0.02 they beat the subject, which with the exact depth spreads over a dozen), and
+           the saliency's weight squared, so that the subject rules. MEASURED in Cyberpunk: the plane fell on the far
+           asphalt (10 % of the range) with the rider, marked in orange by the saliency, coming whole out of the screen. */
+        /* and only what is IN FRONT of its surroundings: the saliency measures the depth contrast, which is high on both
+           sides of an edge, and the background next to the rider (farther away) kept pulling the plane back (MEASURED: 17 %
+           of the range, on the asphalt behind) */
         const float wgt = delJuego ? ((vD[i] < 0.02f || vDelante[i] <= 0.0f) ? 0.0f : 0.002f + s * s)
-                                   : 0.02f + s;   /* un piso: que el histograma nunca quede vacio */
+                                   : 0.02f + s;   /* a floor: so that the histogram is never left empty */
         hist[vBin[i]] += wgt;
         total += wgt;
         rejilla[(size_t)vCelda[i]] = s;
         salMax = std::max(salMax, s);
       }
-      /* para la vista de depuracion: relativa al punto que mas pesa, que es lo que decide el plano */
+      /* for the debug view: relative to the point that weighs most, which is what decides the plane */
       salRejilla_.resize(rejilla.size());
       for (size_t i = 0; i < rejilla.size(); i++)
         salRejilla_[i] = (uint8_t)std::lround(salMax > 1e-6f ? 255.0f * rejilla[i] / salMax : 0.0f);
@@ -1677,7 +1663,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
           float w = 0.15f + 5.0f * gx;
           if (w > 1.0f) w = 1.0f;
           const bool dentro = x >= sz_ * 2 / 10 && x < sz_ * 8 / 10 && y >= sz_ * 2 / 10 && y < sz_ * 8 / 10;
-          w *= dentro ? 1.0f : 0.45f;      /* sesgo suave al centro: un sujeto apartado tambien ancla */
+          w *= dentro ? 1.0f : 0.45f;      /* a gentle bias to the centre: a subject set apart anchors too */
           const int bin = (int)(salida[o] * 31.99f);
           hist[bin] += w;
           total += w;
@@ -1696,11 +1682,11 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       }
     }
     float nuevo = ((float)(mejor > mediana ? mejor : mediana) + 0.5f) / 32.0f;
-    /* con la del juego, la mediana pesada por la saliencia: la profundidad del cuerpo del sujeto (el
-       pico de una sola casilla se iria a la parte del sujeto que mas ocupa en el mapa, no a su centro) */
+    /* with the game's, the median weighted by the saliency: the depth of the subject's body (the peak of a single bin would
+       go to the part of the subject that takes most of the map, not to its centre) */
     if (delJuego && kSaliencia && total > 0.0f) nuevo = ((float)mediana + 0.5f) / 32.0f;
-    /* 0,06 por estimacion (el focus.iir.weight del Hub es 0,02: mas lento). ODYSSEYVK_FOCO_IIR o
-       `foco_iir` en serve.conf lo cambian (v0.65). */
+    /* 0.06 per estimation (the Hub's focus.iir.weight is 0.02: slower). ODYSSEYVK_FOCO_IIR or `foco_iir` in serve.conf
+       change it (v0.65). */
     static const float kFocoIir = [] {
       const char *e = entornoOdyssey("ODYSSEYVK_FOCO_IIR");
       std::string s = e ? e : "";
@@ -1709,12 +1695,12 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       const float v = s.empty() ? 0.06f : (float)std::atof(s.c_str());
       return (v > 0.0f && v <= 1.0f) ? v : 0.06f;
     }();
-    /* la primera estimacion salta directa al plano (v0.66): antes salia de 0,5 y tardaba uno o dos
-       segundos en llegar, y en una foto suelta el apoyo que se informaba no era el de la foto */
-    /* Pivote (v0.66): con el plano de la pantalla EN el sujeto, casi todo queda detras y solo se usa
-       el presupuesto de la lente hacia dentro (9,98 px por ojo); el de hacia fuera (12,67 px) queda
-       vacio. Con pivote p el plano se retrasa p de camino hacia el fondo: el sujeto sale y el fondo se
-       hunde, y se usan los dos lados. ODYSSEYVK_PIVOTE / `pivote` en serve.conf; 0 = como antes. */
+    /* the first estimation jumps straight to the plane (v0.66): before, it started from 0.5 and took one or two seconds to
+       get there, and in a loose picture the reported rest was not the picture's */
+    /* Pivot (v0.66): with the screen plane ON the subject, almost everything is left behind and only the lens's inward
+       budget is used (9.98 px per eye); the outward one (12.67 px) is left empty. With pivot p the plane moves back p of
+       the way towards the background: the subject comes out and the background sinks, and both sides are used.
+       ODYSSEYVK_PIVOTE / `pivote` in serve.conf; 0 = as before. */
     static const float kPivote = [] {
       const char *e = entornoOdyssey("ODYSSEYVK_PIVOTE");
       std::string s = e ? e : "";
@@ -1729,8 +1715,8 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     if (salto || std::fabs(nuevo - focus_) >= 0.01f)
       focus_ += (nuevo - focus_) * (salto ? 1.0f : porTiempo(kFocoIir));
   }
-  /* los cuantiles 2 y 98 % del mapa ya limpio, para la Salida automatica (rama experimental): con el
-     plano en el sujeto, la mayor salida que deja como mucho un 2 % pegado a cada tope */
+  /* the 2 and 98 % quantiles of the already clean map, for the automatic Output (experimental branch): with the plane on
+     the subject, the largest output that leaves at most 2 % stuck to each limit */
   {
     int h[256] = {0};
     long cuantos = 0;
@@ -1752,12 +1738,11 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     cuantilAlto_.store(((float)alto + 0.5f) / 256.0f);
   }
 
-  /* Los dos planos. Con dureza 0 (lo de siempre, y lo que arranca el programa) este bloque no se
-     ejecuta ni una vez. Cuando esta subido se buscan los dos grupos en el mapa ya limpio, se siguen
-     sus posiciones en el tiempo (0,08 por cuadro, de golpe en cada cambio de plano) y luego se acerca
-     cada punto a su lamina. Seguir las posiciones y no tomar las de cada cuadro es lo que evita que
-     la costura baile con el ruido de la red; el mapa de salida se cuantiza aqui, antes de subirlo,
-     asi que el sombreador y sus topes por ojo (+12,67 hacia fuera / -9,98 hacia dentro) no cambian. */
+  /* The two planes. With hardness 0 (the usual, and what the program starts with) this block does not run even once. When
+     it is raised the two groups are looked for in the already clean map, their positions are followed over time (0.08 per
+     frame, at once on each shot change) and then each point is brought closer to its sheet. Following the positions and not
+     taking each frame's is what keeps the seam from jittering with the network's noise; the output map is quantised here,
+     before uploading it, so the shader and its limits per eye (+12.67 outwards / -9.98 inwards) do not change. */
   if (dureza_ > 0.0f) {
     static char bufPl[96];
     char bufMd[40];
@@ -1771,7 +1756,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
         pFrente_ += (visto.frente - pFrente_) * porTiempo(0.08f);
       }
       if (pFrente_ - pFondo_ < 0.10f) {
-        pFondo_ = visto.fondo;      /* se pegaron: tomar tal cual antes de aplicar */
+        pFondo_ = visto.fondo;      /* they stuck together: take them as they are before applying */
         pFrente_ = visto.frente;
       }
       Planos seguidas;
@@ -1800,13 +1785,13 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     }
   }
 
-  /* las bandas negras (rama experimental), en el plano de la pantalla: cero paralaje, como un marco.
-     MEDIDO 26-nov con una pelicula de YouTube: la red les daba 0,64-0,78 de cercania con la imagen en
-     0,20-0,35, y flotaban por delante de la pelicula (pegadas al tope de fuera con la Salida 50 y
-     `relieve = 2,00`). El plano es el que usa la trama (lo dice el visor), o el automatico. */
-  /* (v1.30) Con la profundidad del juego, no: es exacta en todo el cuadro y no hay nada que corregir. MEDIDO en su
-     registro del 30-nov con Stray en un tunel a oscuras: «bandas negras: arriba 14 % · izquierda 8 % · derecha 31 %», un
-     tercio de la escena aplastado al plano de la pantalla con un corte recto en su borde */
+  /* the black bars (experimental branch), on the screen plane: zero parallax, like a frame. MEASURED 26 Nov with a YouTube
+     film: the network gave them 0.64-0.78 of nearness with the image at 0.20-0.35, and they floated in front of the film
+     (stuck to the outer limit with Output 50 and `relieve = 2,00`). The plane is the one the weave uses (the viewer says
+     it), or the automatic one. */
+  /* (v1.30) With the game's depth, no: it is exact over the whole frame and there is nothing to correct. MEASURED in the
+     log of 30 Nov with Stray in a dark tunnel: «bandas negras: arriba 14 % · izquierda 8 % · derecha 31 %», a third of the
+     scene squashed to the screen plane with a straight cut at its border */
   if (bArr_ + bAb_ + bIz_ + bDe_ > 0 && !delJuego) {
     const float pp = planoPantalla_.load();
     const float pl = pp >= 0.0f ? pp : focusPlane();
@@ -1821,7 +1806,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     out[i] = (uint8_t)(v * 255.0f + 0.5f);
   }
   prev_ = out;
-  guiaAntes_ = guia_;          /* la imagen de esta estimacion: con ella la siguiente ve que se movio */
+  guiaAntes_ = guia_;          /* this estimation's image: with it the next one sees what moved */
   const auto tfin = std::chrono::steady_clock::now();
   ms_ = std::chrono::duration<double, std::milli>(tfin - t0).count();
   msRed_ = std::chrono::duration<double, std::milli>(tRed1 - tRed0).count();
@@ -1830,9 +1815,9 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   msFilt_ = std::chrono::duration<double, std::milli>(tPlano0 - tFiltro0).count();
   msPlano_ = std::chrono::duration<double, std::milli>(tPlano1 - tPlano0).count();
   msSubida_ = std::chrono::duration<double, std::milli>(tfin - tPlano1).count();
-  /* ODYSSEYVK_MEDIR=1 enseña el reparto del cuadro sin sentarse delante del panel: hace falta
-     para decidir si conviene bajar el lienzo de disparidad (ellos trabajan el mapa a 384x160) o si
-     lo que manda es la red y el resto da igual. */
+  /* ODYSSEYVK_MEDIR=1 shows how the frame's time is split without sitting in front of the panel: it is needed to decide
+     whether lowering the disparity canvas is worth it (theirs works the map at 384x160) or whether the network rules and
+     the rest does not matter. */
   static const bool medir = entornoOdyssey("ODYSSEYVK_MEDIR") != nullptr;
   static long nmed = 0;
   if (medir && ++nmed % 30 == 1)
@@ -1847,17 +1832,16 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
 #endif
 }
 
-/* ---------------- rotulos y subtitulos: apoyar el texto en la pantalla ----------------
-   Hace falta porque la red de profundidad no sabe que un subtitulo es un dibujo pegado a la
-   pantalla: ve un parche de texto de mucho contraste y le da la profundidad del fondo (o lo saca
-   hacia fuera), y ahi aparece el deslizamiento. La palanca es geometria pura: un punto con
-   desplazamiento de 12 px por ojo queda a ~2 cm del panel y barre ~30 px en la pantalla cuando la
-   cabeza se mueve 15 cm. Poniendo esas zonas en el plano de apoyo el desplazamiento sale cero, el
-   texto se queda donde esta y ademas se ve mejor, porque deja de estar desparejado entre los ojos.
+/* ---------------- signs and subtitles: rest the text on the screen ---------------- It is needed because the depth network
+   does not know that a subtitle is a drawing stuck to the screen: it sees a high-contrast patch of text and gives it the
+   background's depth (or brings it out), and that is where the sliding appears. The lever is pure geometry: a point with a
+   shift of 12 px per eye lies ~2 cm from the panel and sweeps ~30 px on the screen when the head moves 15 cm. Putting those
+   areas on the rest plane the shift comes out zero, the text stays where it is and besides it reads better, because it is
+   no longer mismatched between the eyes.
 
-   Los umbrales van en unidades del mapa (518 x 518), no de la pantalla: a esa escala una linea de
-   subtitulo mide de 6 a 14 puntos y el trazo 2 o 3. ODYSSEYVK_TEXTO_CONTRASTE y
-   ODYSSEYVK_TEXTO_FINO sirven para comparar en el panel sin recompilar. */
+   The thresholds go in units of the map (518 x 518), not of the screen: at that scale a subtitle line measures 6 to 14
+   points and the stroke 2 or 3. ODYSSEYVK_TEXTO_CONTRASTE and ODYSSEYVK_TEXTO_FINO serve to compare on the panel without
+   rebuilding. */
 float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa, float plano,
                   int celdaPx, std::vector<uint8_t> *mascara, int *cwOut, int *chOut,
                   MemoriaTexto *memoria, bool juego) {
@@ -1871,19 +1855,19 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     const char *e = entornoOdyssey("ODYSSEYVK_TEXTO_FINO");
     return e ? (float)std::atof(e) : 0.26f;
   }();
-  const float kDensidad = 0.13f;      // parte de la celda que son bordes
-  const float kDensidadMax = 0.65f;   // ...pero sin llenar la celda: eso es textura, no letras
-  const float kLlano = 0.25f;         // y alrededor tiene que quedar fondo liso (lo que no tiene
-                                      // una tela ni un matorral: ahi no hay un solo hueco despejado)
-  const float kTrazoMin = 0.10f;      // el trazo tiene que ser fino...
-  const float kTrazoMax = 0.70f;      // ...y dejar sitio al fondo
+  const float kDensidad = 0.13f;      // part of the cell that is edges
+  const float kDensidadMax = 0.65f;   // ...but without filling the cell: that is texture, not letters
+  const float kLlano = 0.25f;         // and around it smooth background has to be left (what neither
+                                      // a cloth nor a thicket have: there is not one clear gap there)
+  const float kTrazoMin = 0.10f;      // the stroke has to be thin...
+  const float kTrazoMax = 0.70f;      // ...and leave room for the background
   const int celda = celdaPx < 4 ? 4 : (celdaPx > 16 ? 16 : celdaPx);
   const int cw = (w + celda - 1) / celda, ch = (h + celda - 1) / celda;
   if (cwOut) *cwOut = cw;
   if (chOut) *chOut = ch;
 
-  /* gradiente y segundo orden de toda la foto: el texto es lo unico que tiene bordes fuertes y a la
-     vez alternancia rapida en las dos direcciones */
+  /* gradient and second order of the whole picture: text is the only thing that has strong edges and at the same time fast
+     alternation in both directions */
   std::vector<float> lum((size_t)w * h), gx((size_t)w * h), gy((size_t)w * h), lp((size_t)w * h);
   for (int y = 0; y < h; y++) {
     const uint8_t *p = rgba + ((size_t)y * w) * 4;
@@ -1903,13 +1887,12 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     }
   }
 
-  /* Medidas de cada celda. Todavia no se decide nada: la decision mira tambien la vecindad, que es
-     donde se ve si el detalle esta suelto sobre fondo liso (un rotulo) o si llena todo (una tela,
-     un matorral, una grava). */
+  /* Each cell's measures. Nothing is decided yet: the decision also looks at the neighbourhood, which is where one sees
+     whether the detail stands alone on smooth background (a sign) or fills everything (a cloth, a thicket, gravel). */
   const size_t celdas = (size_t)cw * ch;
   std::vector<float> cont(celdas, 0.0f), dens(celdas, 0.0f), llan(celdas, 0.0f), fina(celdas, 0.0f),
       traz(celdas, 0.0f);
-  /* quieta: los trazos de la celda estan donde estaban en el mapa anterior (ver MemoriaTexto) */
+  /* still: the cell's strokes are where they were in the previous map (see MemoriaTexto) */
   static const bool kConMemoria = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_TEXTO_MEMORIA");
     return !(e && e[0] == '0');
@@ -1936,13 +1919,12 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       if (n < 4)
         continue;
       const float contraste = mx - mn;
-      /* Los umbrales de borde van referidos al contraste de la celda, pero con un piso y un techo:
-         una celda lisa tiene que contar como lisa, y si no el vecino despejado de un rotulo no suma
-         y el detector no lo reconoce. */
+      /* The edge thresholds are referred to the cell's contrast, but with a floor and a ceiling: a smooth cell has to count
+         as smooth, and otherwise a sign's clear neighbour does not add up and the detector does not recognise it. */
       const float umbral = std::max(24.0f, 0.32f * contraste);
       const float flojo = std::min(14.0f, std::max(2.0f, 0.12f * contraste));
       int densos = 0, claros = 0, llanos = 0;
-      float movido = 0.0f;   /* cuanto cambiaron los puntos de trazo desde el mapa anterior */
+      float movido = 0.0f;   /* how much the stroke points changed since the previous map */
       for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) {
           const size_t i = (size_t)y * w + x;
@@ -1957,8 +1939,8 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
             claros++;
         }
       const size_t q = (size_t)cy * cw + cx;
-      /* Quieta = los trazos cambiaron menos del 12 % del contraste (con un piso de 6 niveles por la
-         compresion del video). Una textura que se corre 0,3 puntos del mapa ya cambia el 20 %. */
+      /* Still = the strokes changed less than 12 % of the contrast (with a floor of 6 levels because of video compression).
+         A texture that shifts 0.3 map points already changes 20 %. */
       if (antes && densos >= 4 && movido / (float)densos <= std::max(6.0f, 0.12f * contraste)) quieta[q] = 1;
       cont[q] = contraste;
       dens[q] = (float)densos / (float)n;
@@ -1968,9 +1950,9 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     }
   }
 
-  /* Media de la vecindad (3 x 3 celdas, unos 24 puntos del mapa). Un subitulo deja alrededor partes
-     despejadas y un fondo texturado no: ahi es donde se separan, midiendo celda por celda no se
-     pueden separar porque las dos tienen el mismo contraste y los mismos bordes. */
+  /* Average of the neighbourhood (3 x 3 cells, some 24 map points). A subtitle leaves clear parts around and a textured
+     background does not: that is where they separate, measuring cell by cell they cannot be separated because both have the
+     same contrast and the same edges. */
   std::vector<float> vDens(celdas, 0.0f), vLlan(celdas, 0.0f), vFina(celdas, 0.0f),
       vTraz(celdas, 0.0f);
   for (size_t q = 0; q < celdas; q++) {
@@ -1990,8 +1972,8 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     vTraz[q] = sT / (float)n;
   }
 
-  /* Y ahora si, la decision. En la banda de abajo (subtitulos) y en la de arriba (cintillos y
-     relojes) se bajan los umbrales, que es donde vive casi todo el texto de un video. */
+  /* And now the decision. In the bottom band (subtitles) and in the top one (tickers and clocks) the thresholds are
+     lowered, which is where almost all the text of a video lives. */
   std::vector<float> peso(celdas, 0.0f);
   for (size_t q = 0; q < celdas; q++) {
     const int cy = (int)(q / cw);
@@ -2001,35 +1983,33 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       continue;
     if (dens[q] < kDensidad * banda || dens[q] > kDensidadMax)
       continue;
-    /* la finura del detalle se mira celda por celda (es la sena del trazo), y lo que se mide en la
-       vecindad es si alrededor hay fondo despejado: en una banda de color solido la media de la
-       vecindad de la finura cae y el rotulo se perderia */
+    /* the detail's fineness is looked at cell by cell (it is the stroke's sign), and what is measured in the neighbourhood
+       is whether there is clear background around: in a band of solid colour the fineness's neighbourhood average falls and
+       the sign would be lost */
     if (vLlan[q] < kLlano || fina[q] < kFino * banda || vTraz[q] < kTrazoMin || vTraz[q] > kTrazoMax)
       continue;
     peso[q] = 1.0f;
   }
 
-  /* Forma (v0.60). Celda por celda, la cara (lentes, nariz, boca) y la rejilla de un microfono pasan
-     todos los filtros de arriba: detalle fino y de mucho contraste con fondo liso al lado. Medido en un
-     cuadro real (`texto-detect` sobre /tmp/rampa-chico.ppm, 25-nov): la cara salia marcada en una
-     columna de 3-4 celdas de ancho por 18 de alto y el microfono en un bloque de ~9 x 16, y los dos se
-     aplastaban contra la pantalla, con escalones de celda (8 puntos del mapa = 33 px de pantalla) en
-     sus bordes. Un rotulo, en cambio, es una franja ancha y baja: aun con dos o tres lineas no pasa de
-     ~10 celdas de alto (80 puntos del mapa, el 15 % del cuadro). Se queda la celda cuya racha
-     horizontal (marcadas seguidas en su fila, perdonando un hueco) mide al menos kRachaMin y que,
-     ademas, es el doble de ancha que su racha vertical o no pasa de kAltoMax de alto. (Solo con "el
-     doble de ancha" se perdian los tramos cortos de un subtitulo de dos lineas: medido en
-     pruebas-texto/t1.) ODYSSEYVK_TEXTO_RACHA cambia kRachaMin (0 = sin filtro de forma). */
+  /* Shape (v0.60). Cell by cell, the face (glasses, nose, mouth) and a microphone's grille pass all the filters above:
+     fine, high-contrast detail with smooth background next to it. Measured on a real frame (`texto-detect` on
+     /tmp/rampa-chico.ppm, 25 Nov): the face came out marked in a column 3-4 cells wide by 18 high and the microphone in a
+     block of ~9 x 16, and both were squashed against the screen, with cell steps (8 map points = 33 screen px) at their
+     borders. A sign, on the other hand, is a wide low strip: even with two or three lines it does not go past ~10 cells
+     high (80 map points, 15 % of the frame). The cell that stays is the one whose horizontal run (marked ones in a row,
+     forgiving one gap) measures at least kRachaMin and which, besides, is twice as wide as its vertical run or does not go
+     past kAltoMax high. (With "twice as wide" alone the short stretches of a two-line subtitle were lost: measured in
+     pruebas-texto/t1.) ODYSSEYVK_TEXTO_RACHA changes kRachaMin (0 = without a shape filter). */
   const int kAltoMax = 10;
   static const int kRachaMin = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_TEXTO_RACHA");
-    return e ? std::atoi(e) : 4;   /* 4: barrido 3..6 con el cuadro real y pruebas-texto (ver CAMBIOS v0.60) */
+    return e ? std::atoi(e) : 4;   /* 4: a sweep of 3..6 with the real frame and pruebas-texto (see CAMBIOS v0.60) */
   }();
   if (kRachaMin > 0) {
     auto marcada = [&](int x, int y) {
       return x >= 0 && x < cw && y >= 0 && y < ch && peso[(size_t)y * cw + x] > 0.0f;
     };
-    /* largo de la racha que pasa por (x, y) en la direccion (dx, dy), perdonando huecos de una celda */
+    /* length of the run that goes through (x, y) in the direction (dx, dy), forgiving one-cell gaps */
     auto racha = [&](int x, int y, int dx, int dy) {
       int n = 1;
       for (int s = -1; s <= 1; s += 2) {
@@ -2043,19 +2023,16 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       }
       return n;
     };
-    /* (v1.13) En medio del cuadro, solo un renglon de verdad; y en las bandas, bloques mas bajos.
-       MEDIDO con el volcado de Cyberpunk (tercera persona en moto, ciudad con letreros): se apoyaba el
-       23,2 % del cuadro, el 16,9 % fuera de las bandas (fachadas, la baranda, el torso del piloto) y el
-       piloto y la moto salian en franjas planas. En el banco de fotos (`texto-detect --secuencia`, cada
-       una quieta 4 mapas) todo lo marcado en medio era falso: el estampado de una camiseta, un
-       microfono, el mastil de una guitarra; los subtitulos de verdad caen en las bandas. En medio:
-       un BLOQUE (las celdas marcadas que se tocan, perdonando una celda de hueco entre palabras) se
-       queda si su caja es un renglon: 3 filas como mucho, 6 columnas o mas y el doble de ancha que
-       alta (celda por celda no bastaba: dentro de una mancha grande, las celdas de su orilla fina
-       pasaban por renglon). Y si aun asi pasa del 2 % del cuadro, es un mundo con detalle y no
-       rotulos: nada en medio. En las bandas, la regla de siempre celda por celda y despues, por
-       bloques, fuera los de mas de 6 filas (dos renglones de subtitulo con su hueco caben; las
-       manchas de letreros de una ciudad y el mastil entero de una guitarra, no). */
+    /* (v1.13) In the middle of the frame, only a real line; and in the bands, lower blocks. MEASURED with Cyberpunk's dump
+       (third person on a motorbike, a city with signs): 23.2 % of the frame was rested, 16.9 % outside the bands (façades,
+       the railing, the rider's torso) and the rider and the bike came out in flat strips. In the bench of photos
+       (`texto-detect --secuencia`, each one still for 4 maps) everything marked in the middle was false: a T-shirt's print,
+       a microphone, a guitar's neck; real subtitles fall in the bands. In the middle: a BLOCK (the marked cells that touch,
+       forgiving one gap cell between words) stays if its box is a line: 3 rows at most, 6 columns or more and twice as wide
+       as high (cell by cell was not enough: inside a large blob, the cells of its thin border passed for a line). And if
+       even so it goes past 2 % of the frame, it is a world with detail and not signs: nothing in the middle. In the bands,
+       the usual rule cell by cell and then, by blocks, those of more than 6 rows out (two subtitle lines with their gap
+       fit; the blobs of a city's signs and a guitar's whole neck do not). */
     const int kAltoBanda = 6;
     auto enBanda = [&](int cy) {
       const float centro = ((float)cy + 0.5f) / (float)ch;
@@ -2067,12 +2044,12 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       for (int cx = 0; cx < cw; cx++) {
         if (!marcada(cx, cy)) continue;
         const int h = racha(cx, cy, 1, 0), v = racha(cx, cy, 0, 1);
-        /* la de siempre (hasta kAltoMax): con 6 aqui, el mastil de una guitarra salia a trozos sueltos,
-           cada uno bajo, y ya no formaba el renglon largo que el veto de las cuerdas mira */
+        /* the usual one (up to kAltoMax): with 6 here, a guitar's neck came out in loose pieces, each one low, and no
+           longer formed the long line the strings' veto looks at */
         if (h >= kRachaMin && (h >= 2 * v || v <= kAltoMax)) forma[(size_t)cy * cw + cx] = 1.0f;
       }
     }
-    /* los bloques de `fuente` (en medio o en las bandas, sin mezclar): cada uno con su caja */
+    /* the blocks of `fuente` (in the middle or in the bands, without mixing): each one with its box */
     struct Bloque { int x0, y0, x1, y1; std::vector<size_t> celdas; };
     auto bloques = [&](const std::vector<float> &fuente, bool deBanda) {
       std::vector<Bloque> lista;
@@ -2090,7 +2067,7 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
           b.x0 = std::min(b.x0, x), b.x1 = std::max(b.x1, x), b.y0 = std::min(b.y0, y), b.y1 = std::max(b.y1, y);
           for (int dy = -1; dy <= 1; dy++)
             for (int dx = -2; dx <= 2; dx++) {
-              if ((dx == -2 || dx == 2) && dy != 0) continue;   /* el hueco entre palabras, solo de lado */
+              if ((dx == -2 || dx == 2) && dy != 0) continue;   /* the gap between words, only sideways */
               const int nx = x + dx, ny = y + dy;
               if (nx < 0 || nx >= cw || ny < 0 || ny >= ch) continue;
               const size_t r = (size_t)ny * cw + nx;
@@ -2103,10 +2080,10 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       }
       return lista;
     };
-    /* el bloque alto se va con dos celdas de margen, como el veto de las cuerdas (las marcas sueltas
-       de su orilla son del mismo objeto: sin el margen, en el video de la guitarra quedaban trozos del
-       mastil, el 0,9 % del cuadro; con el, el 0,6 %, y el 0,4 % antes de la 1.13), y pasa a la memoria
-       del veto para que no vuelva en el mapa siguiente si sale partido */
+    /* the tall block goes away with two cells of margin, like the strings' veto (the loose marks of its border belong to
+       the same object: without the margin, in the guitar video pieces of the neck were left, 0.9 % of the frame; with it,
+       0.6 %, and 0.4 % before 1.13), and goes into the veto's memory so that it does not come back in the next map if it
+       comes out split */
     std::vector<uint8_t> fuera(celdas, 0);
     for (const Bloque &b : bloques(forma, true))
       if (b.y1 - b.y0 + 1 > kAltoBanda)
@@ -2118,15 +2095,13 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
         forma[q] = 0.0f;
         if (memoria) memoria->veto[q] = 1.0f;
       }
-    /* En un juego (v1.13), en las bandas solo lo que va en un renglon largo. MEDIDO en Cyberpunk: la
-       moto del piloto, centrada abajo, quedaba como un bloque de 13 x 4 celdas, la forma de un
-       subtitulo corto, y se apoyaba a franjas en la pantalla. Los subtitulos de un juego son frases:
-       en cada fila de la banda vale la racha de 16 celdas o mas (un cuarto del ancho), perdonando
-       huecos de 4 como el relleno de los renglones de abajo (el detector saca el subtitulo a parches,
-       una palabra o media letra gruesa), y la fila de encima y la de debajo de esa racha (lo alto de
-       las letras y los descendentes). Con cajas no servia: el subtitulo de abajo tocaba el tambor de
-       encima y la caja salia demasiado alta. Uno muy corto («No.») se queda sin apoyo, que es mucho
-       menos malo que partir al personaje. */
+    /* In a game (v1.13), in the bands only what goes in a long line. MEASURED in Cyberpunk: the rider's motorbike, centred
+       at the bottom, was left as a block of 13 x 4 cells, the shape of a short subtitle, and was rested in strips on the
+       screen. A game's subtitles are sentences: in each row of the band the run of 16 cells or more is valid (a quarter of
+       the width), forgiving gaps of 4 like the filling of the lines below (the detector takes the subtitle out in patches,
+       a word or half a thick letter), and the row above and the one below that run (the top of the letters and the
+       descenders). With boxes it was no use: the subtitle at the bottom touched the drum above and the box came out too
+       tall. A very short one («No.») is left without rest, which is much less bad than splitting the character. */
     if (juego) {
       std::vector<uint8_t> largo(celdas, 0);
       for (int cy = 0; cy < ch; cy++) {
@@ -2164,11 +2139,11 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     peso.swap(forma);
   }
 
-  /* Memoria (v0.74, ver MemoriaTexto). La celda se da por rotulo en este mapa si el detector la
-     marca Y sus trazos estan quietos; con eso, un paso bajo (0,5 por mapa) con histeresis: entra
-     al pasar de 0,7 (dos mapas seguidos), sale al bajar de 0,3 (dos seguidos sin verse), y en la
-     banda de abajo entra al primero. El primer mapa de una sesion no apoya nada: no hay anterior
-     con el que comparar. ODYSSEYVK_TEXTO_MEMORIA=0 vuelve a decidir cada mapa de cero. */
+  /* Memory (v0.74, see MemoriaTexto). The cell is taken as a sign in this map if the detector marks it AND its strokes are
+     still; with that, a low pass (0.5 per map) with hysteresis: it goes in on passing 0.7 (two maps in a row), goes out on
+     falling below 0.3 (two in a row without being seen), and in the bottom band it goes in at the first. A session's first
+     map rests nothing: there is no previous one to compare with. ODYSSEYVK_TEXTO_MEMORIA=0 goes back to deciding each map
+     from scratch. */
   if (memoria) {
     if (memoria->cw != cw || memoria->ch != ch) {
       memoria->cw = cw;
@@ -2176,8 +2151,8 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       memoria->confianza.assign(celdas, 0.0f);
       memoria->puesta.assign(celdas, 0);
     }
-    /* la forma se decidio con todas las marcadas; lo quieto se mira en la celda y sus vecinas, que
-       un glifo cae entre dos celdas y la racha perdona huecos */
+    /* the shape was decided with all the marked ones; stillness is looked at in the cell and its neighbours, as a glyph
+       falls between two cells and the run forgives gaps */
     for (size_t q = 0; q < celdas; q++) {
       const int cy = (int)(q / cw), cx = (int)(q % cw);
       bool visto = false;
@@ -2198,31 +2173,30 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       const float centro = ((float)cy + 0.5f) / (float)ch;
       float &c = memoria->confianza[q];
       uint8_t &puesta = memoria->puesta[q];
-      /* subtitulo: al primer mapa quieto, pero solo en una celda que venia limpia (un renglon
-         nuevo). La que acaba de soltarse y vuelve a marcarse es una dudosa: que haga cola. */
+      /* subtitle: at the first still map, but only in a cell that was clean (a new line). The one just released that is
+         marked again is a doubtful one: let it queue. */
       if (visto && centro > 0.76f && !puesta && c < 0.1f) c = 1.0f;
       else c += 0.5f * ((visto ? 1.0f : 0.0f) - c);
       if (!puesta && c >= 0.7f) puesta = 1;
       else if (puesta && c <= 0.3f) puesta = 0;
     }
     for (size_t q = 0; q < celdas; q++) peso[q] = memoria->puesta[q] ? 1.0f : 0.0f;
-    memoria->lum = lum;   /* para el mapa que viene */
+    memoria->lum = lum;   /* for the coming map */
     memoria->w = w;
     memoria->h = h;
   }
 
-  /* Subtitulos de una pieza (rama experimental, 26-nov). Celda por celda, un subtitulo de letras
-     gruesas con contorno sale a parches: muchas celdas se descartan por «densidad» (la letra y su
-     contorno llenan la celda de bordes, como una textura) o por no tener fondo liso al lado, y las
-     letras de esas celdas quedan con medio apoyo: a medio camino entre la pantalla y la profundidad
-     de lo que haya detras. MEDIDO con un subtitulo amarillo con contorno sobre el cuadro del
-     portatil: la punta que pasa por delante del portatil salia con -9, -16 y -25 px entre los ojos
-     y el resto a 0 («los tuerce», Rodolfo). Aqui, en la banda de abajo y en la de arriba, cada
-     renglon largo (una racha de al menos 10 celdas, perdonando huecos de 4: las celdas descartadas
-     por densidad dejan huecos de hasta 3, y el espacio entre palabras mide menos de una) se apoya ENTERO: el
-     rectangulo de su primera a su ultima celda, con una celda de margen alrededor (los descendentes
-     caen en la fila de debajo, y la ultima letra suele caer en una celda que el renglon no marco). Los renglones seguidos que se solapan van juntos (saltando hasta dos filas sin racha), hasta
-     kAltoMax filas. Lo corto (un estampado, un logo) se queda como estaba. */
+  /* Subtitles in one piece (experimental branch, 26 Nov). Cell by cell, a subtitle of thick letters with an outline comes
+     out in patches: many cells are discarded because of «density» (the letter and its outline fill the cell with edges,
+     like a texture) or because there is no smooth background next to them, and those cells' letters are left half rested:
+     half way between the screen and the depth of what is behind. MEASURED with a yellow outlined subtitle over the laptop's
+     frame: the end that passes in front of the laptop came out with -9, -16 and -25 px between the eyes and the rest at 0
+     («los tuerce», Rodolfo). Here, in the bottom band and in the top one, each long line (a run of at least 10 cells,
+     forgiving gaps of 4: the cells discarded because of density leave gaps of up to 3, and the space between words measures
+     less than one) is rested WHOLE: the rectangle from its first to its last cell, with one cell of margin around (the
+     descenders fall in the row below, and the last letter usually falls in a cell the line did not mark). Consecutive
+     overlapping lines go together (jumping up to two rows without a run), up to kAltoMax rows. What is short (a print, a
+     logo) stays as it was. */
   {
     const int kLargo = 10;
     std::vector<int> ini((size_t)ch, -1), fin((size_t)ch, -1);
@@ -2251,8 +2225,8 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       int y1 = cy, x0 = ini[(size_t)cy], x1 = fin[(size_t)cy];
       for (int y = cy + 1; y < ch; y++) {
         int yy = y;
-        /* perdona hasta dos filas: en el centro de unas letras gruesas casi todas las celdas se
-           descartan por densidad y ahi no sale racha larga */
+        /* it forgives up to two rows: in the centre of thick letters almost all the cells are discarded because of density
+           and no long run comes out there */
         while (ini[(size_t)yy] < 0 && yy + 1 < ch && yy - y < 2) yy++;
         if (ini[(size_t)yy] < 0 || ini[(size_t)yy] > x1 || fin[(size_t)yy] < x0) break;
         x0 = std::min(x0, ini[(size_t)yy]);
@@ -2260,17 +2234,16 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
         y1 = yy;
         y = yy;
       }
-      /* un renglon de una sola fila de celdas tiene que ser muy largo: los sueltos de 12 que salian en
-         cuadros sin texto (un tambor, el mastil de un violin) eran eso, sueltos */
+      /* a line of a single row of cells has to be very long: the loose ones of 12 that came out in frames without text (a
+         drum, a violin's neck) were just that, loose */
       const bool vale = y1 - cy + 1 <= kAltoMax && (y1 > cy || x1 - x0 + 1 >= 18);
-      /* Inclinado no es texto (v1.12). El mastil de una guitarra que cruza la parte de abajo del cuadro
-         (cuerdas y trastes: rayas finas, claras y quietas sobre madera oscura) pasa celda por celda por
-         letras, y se apoyaba a trozos en la pantalla: el traste que cruzaba el canto de un trozo salia
-         partido en dos («Y») en el panel de Rodolfo. Un renglon de subtitulo es horizontal: el centro de
-         la racha de cada fila no se mueve (MEDIDO en tres subtitulos: pendiente casi cero aunque la
-         deteccion salga a parches); el mastil va en diagonal (MEDIDO: la racha se corre 2,2 celdas por
-         fila). Si el centro se corre mas de una celda por fila, el bloque no es texto: se le quita el
-         apoyo, con dos celdas de margen (las marcas sueltas de su orilla son del mismo mastil). */
+      /* Slanted is not text (v1.12). A guitar's neck crossing the bottom of the frame (strings and frets: thin, light and
+         still lines over dark wood) passes cell by cell for letters, and was rested in pieces on the screen: the fret that
+         crossed a piece's edge came out split in two («Y») on Rodolfo's panel. A subtitle line is horizontal: each row's
+         run centre does not move (MEASURED in three subtitles: almost zero slope even if the detection comes out in
+         patches); the neck goes diagonally (MEASURED: the run shifts 2.2 cells per row). If the centre shifts more than one
+         cell per row, the block is not text: its rest is removed, with two cells of margin (the loose marks of its border
+         belong to the same neck). */
       float sy = 0.0f, sc = 0.0f, syy = 0.0f, syc = 0.0f;
       int filas = 0;
       for (int y = cy; y <= y1; y++)
@@ -2282,21 +2255,19 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       const float den = (float)filas * syy - sy * sy;
       const float pendiente = (filas >= 3 && den > 0.0f) ? ((float)filas * syc - sy * sc) / den : 0.0f;
       bool inclinado = std::fabs(pendiente) > 1.0f;
-      /* Y centrado: un subtitulo va centrado en el cuadro. El mastil puede salir partido en dos bloques
-         (a cada lado de la mano) y cada uno, por su cuenta, es horizontal; el de un lado queda lejos del
-         centro (MEDIDO en el video de Rodolfo: el bloque de la derecha, a un 35 % del centro; los tres
-         subtitulos, a menos del 10 %). El que no esta centrado no se rellena: se queda como lo dejo el
-         detector, celda por celda, igual que antes de la 1.12. */
+      /* And centred: a subtitle goes centred in the frame. The neck may come out split into two blocks (on each side of the
+         hand) and each one, on its own, is horizontal; the one on one side lies far from the centre (MEASURED in Rodolfo's
+         video: the block on the right, 35 % from the centre; the three subtitles, less than 10 %). The one that is not
+         centred is not filled: it stays as the detector left it, cell by cell, as before 1.12. */
       const bool centrado = std::fabs(0.5f * (float)(x0 + x1) - 0.5f * (float)(cw - 1)) <= 0.15f * (float)cw;
-      /* Y sin cuerdas. Con el mastil partido por la mano, el trozo de un lado sale horizontal y centrado,
-         y el apoyo de rotulos entraba y salia del mastil de un segundo a otro (0..10 % del cuadro en su
-         registro): los trastes cambiaban de separacion. Lo que lo delata son las cuerdas: en la imagen
-         chica (518) cada una es una cresta clara de 1-2 puntos sobre la madera (de 10 a 50 niveles por
-         encima), recta y casi horizontal, que cruza el bloque sin cortarse. En un renglon de texto los
-         trazos horizontales se cortan en cada letra. Se buscan rectas de -12 a +12 grados donde el punto
-         es mas claro que los de dos filas arriba y abajo (cresta >= 12 niveles, con una fila de margen)
-         que corran sin cortes de mas de 3 puntos a lo largo del 60 % del bloque (y de 60 puntos); con 3
-         o mas, son cuerdas y el bloque no es texto. */
+      /* And without strings. With the neck split by the hand, one side's piece comes out horizontal and centred, and the
+         signs' rest came in and out of the neck from one second to the next (0..10 % of the frame in the log): the frets
+         changed separation. What gives it away are the strings: in the small image (518) each one is a light ridge of 1-2
+         points over the wood (10 to 50 levels above), straight and almost horizontal, that crosses the block without
+         breaking. In a line of text the horizontal strokes break at each letter. Straight lines from -12 to +12 degrees are
+         looked for where the point is lighter than those two rows above and below (ridge >= 12 levels, with one row of
+         margin) that run without breaks of more than 3 points along 60 % of the block (and 60 points); with 3 or more, they
+         are strings and the block is not text. */
       int cuerdas = 0;
       if (!inclinado) {
         const int xa = x0 * celda, xb = std::min(w, (x1 + 1) * celda);
@@ -2332,7 +2303,7 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
         }
         if (cuerdas >= 3) inclinado = true;
       }
-      static const bool kDepura = std::getenv("ODYSSEYVK_DEPURA_RENGLON") != nullptr;   /* taller */
+      static const bool kDepura = std::getenv("ODYSSEYVK_DEPURA_RENGLON") != nullptr;   /* workshop */
       if (kDepura)
         std::fprintf(stderr, "[renglon] filas %d..%d columnas %d..%d pendiente %.2f cuerdas %d%s\n", cy, y1, x0, x1, pendiente,
                      cuerdas, inclinado ? " (no es texto: fuera)" : (!centrado ? " (sin centrar)" : (vale ? "" : " (no vale)")));
@@ -2346,12 +2317,12 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       }
       cy = y1 + 1;
     }
-    /* Memoria del veto (v1.12). En movimiento basta un mapa en el que la mano tape cuerdas para que ese
-       trozo de mastil vuelva a pasar por texto y se apoye en la pantalla, y al siguiente se suelte: los
-       trastes parpadeaban entre dos separaciones. MEDIDO con 20 s del video de Rodolfo a 6 mapas por
-       segundo (`texto-detect --secuencia`): sin memoria, 22 de 120 mapas con mas del 2 % apoyado y 10
-       saltos de mas de 3 puntos entre mapas seguidos. Lo que una vez salio cuerdas sigue vetado mientras
-       su marca no baje de 0,25: se gasta un 5 % por mapa (unos 4,5 s a 6 mapas por segundo). */
+    /* The veto's memory (v1.12). In motion one map in which the hand covers strings is enough for that piece of neck to
+       pass for text again and be rested on the screen, and to be released in the next: the frets flickered between two
+       separations. MEASURED with 20 s of Rodolfo's video at 6 maps per second (`texto-detect --secuencia`): without memory,
+       22 of 120 maps with more than 2 % rested and 10 jumps of more than 3 points between consecutive maps. What once came
+       out as strings is still vetoed while its mark does not fall below 0.25: it wears off 5 % per map (some 4.5 s at 6
+       maps per second). */
     if (memoria) {
       if (memoria->veto.size() != celdas) memoria->veto.assign(celdas, 0.0f);
       for (float &v : memoria->veto) v *= 0.95f;
@@ -2364,8 +2335,8 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     peso.swap(lleno);
   }
 
-  /* dilatar una celda (un glifo suele cacer de una celda a otra) y despues difuminar, para que el
-     apoyo entre despacio y no deje un canto duro en el relieve */
+  /* dilate one cell (a glyph usually falls from one cell into another) and then blur, so that the rest comes in slowly and
+     does not leave a hard edge in the relief */
   std::vector<float> dil((size_t)cw * ch, 0.0f);
   for (int cy = 0; cy < ch; cy++)
     for (int cx = 0; cx < cw; cx++) {
@@ -2395,9 +2366,9 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       suave[(size_t)cy * cw + cx] = s / (float)n;
     }
 
-  /* y el mapa, hacia el plano de apoyo con el peso de la mascara. El peso se interpola entre los
-     centros de las celdas (v0.60): leido a celda entera dejaba escalones de 8 puntos del mapa en el
-     relieve, que en pantalla son bloques de 33 px con el canto en sierra. */
+  /* and the map, towards the rest plane with the mask's weight. The weight is interpolated between the cells' centres
+     (v0.60): read by whole cells it left steps of 8 map points in the relief, which on screen are 33 px blocks with a
+     sawtooth edge. */
   const float destino = plano * 255.0f;
   float tocadas = 0.0f;
   auto pesoEn = [&](int cx, int cy) {
@@ -2433,8 +2404,8 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
   return tocadas / (float)((size_t)cw * ch);
 }
 
-/* (v1.18) si se toma la profundidad del juego: el interruptor de la ventana de ajustes (o, sin orden, el entorno al
-   arrancar). Tambien en el modo rendimiento (antes no: ver depth.h): cuando el juego la da, en vez de la de la imagen */
+/* (v1.18) whether the game's depth is taken: the settings window's switch (or, without an order, the environment at
+   start-up). In the performance mode too (not before: see depth.h): when the game gives it, instead of the image's */
 bool DepthNet::quiereJuego() const {
   static const bool kEntorno = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_PROFUNDIDAD_JUEGO");
@@ -2444,7 +2415,7 @@ bool DepthNet::quiereJuego() const {
   return u < 0 ? kEntorno : u != 0;
 }
 
-/* ---------- (v1.13, fase 3c) el HUD del juego ---------- */
+/* ---------- (v1.13, phase 3c) the game's HUD ---------- */
 bool DepthNet::mascaraHud(std::vector<uint8_t> &alfa, int &w, int &h, int *fuenteW, int *fuenteH) {
   if (!juego_ || !permitirJuego_.load() || !quiereJuego()) return false;
   if (!juego_->leerHud(alfa, w, h)) return false;
@@ -2454,11 +2425,11 @@ bool DepthNet::mascaraHud(std::vector<uint8_t> &alfa, int &w, int &h, int *fuent
 
 float aplicarHud(std::vector<uint8_t> &mapa, int lado, float plano, const std::vector<uint8_t> &alfa, int aw, int ah) {
   if (lado < 2 || aw < 2 || ah < 2 || mapa.size() != (size_t)lado * lado || alfa.size() != (size_t)aw * ah) return 0.0f;
-  /* 1. lo que es HUD: alfa por encima de 6/255. MEDIDO en Cyberpunk: el alfa medio del HUD es 0,6-0,7 y los
-        bordes de las letras, reducidos a 960 x 540 (la media de 4 x 4), bajan mucho; el fondo es 0 exacto */
+  /* 1. what is HUD: alpha above 6/255. MEASURED in Cyberpunk: the HUD's average alpha is 0.6-0.7 and the letters' edges,
+     reduced to 960 x 540 (the average of 4 x 4), go down a lot; the background is exactly 0 */
   const size_t n = (size_t)aw * ah;
-  /* sumas en una ventana que se desliza (lo mismo cueste el radio que cueste): en horizontal o en vertical, y
-     con `media` dividida por los puntos que caen dentro (en los bordes, menos) */
+  /* sums over a sliding window (the same cost whatever the radius): horizontally or vertically, and with `media` divided by
+     the points that fall inside (at the borders, fewer) */
   auto desliza = [aw, ah](const std::vector<float> &in, std::vector<float> &out, int r, bool horizontal, bool media) {
     out.resize(in.size());
     const int largo = horizontal ? aw : ah, lineas = horizontal ? ah : aw;
@@ -2477,18 +2448,18 @@ float aplicarHud(std::vector<uint8_t> &mapa, int lado, float plano, const std::v
   };
   std::vector<float> hud(n), tmp;
   for (size_t i = 0; i < n; i++) hud[i] = alfa[i] > 6 ? 1.0f : 0.0f;
-  /* 2. engordado: 6 puntos de 960 (24 px en 4K). MEDIDO en los volcados de la sonda: los rotulos salen corridos
-        hasta unos 30 px de 4K entre la capa del HUD y el cuadro presentado (el HUD se mece al moverse) */
+  /* 2. thickened: 6 points of 960 (24 px in 4K). MEASURED in the probe's dumps: the signs come out shifted by up to some 30
+     4K px between the HUD layer and the presented frame (the HUD sways on moving) */
   const int R = 6;
   desliza(hud, tmp, R, true, false);
   for (size_t i = 0; i < n; i++) tmp[i] = tmp[i] > 0.5f ? 1.0f : 0.0f;
   desliza(tmp, hud, R, false, false);
   for (size_t i = 0; i < n; i++) hud[i] = hud[i] > 0.5f ? 1.0f : 0.0f;
-  /* 3. el borde suave: la media de 5 x 5 (un escalon a pico en el relieve se ve como un corte) */
+  /* 3. the smooth edge: the average of 5 x 5 (a sheer step in the relief looks like a cut) */
   std::vector<float> peso;
   desliza(hud, tmp, 2, true, true);
   desliza(tmp, peso, 2, false, true);
-  /* 4. al mapa (el cuadro aplastado a cuadrado), con el peso interpolado, hacia el plano de apoyo */
+  /* 4. to the map (the frame squashed to a square), with the weight interpolated, towards the rest plane */
   const float destino = plano * 255.0f;
   size_t tocadas = 0;
   for (int y = 0; y < lado; y++) {
