@@ -29,6 +29,7 @@ Lo que tienes:
 ## Lo nuevo de la 1.43
 
 - **Bordes de los juegos** sin raspones, y más finos con la imagen quieta.
+- **Juegos que alternan dos profundidades** (Raji): una por cuadro y con un cuadro menos de retraso.
 - **El texto de una página**, en un solo plano, también en el modo rendimiento. Los menús sin escena, planos.
 
 ### Lo nuevo de la 1.42

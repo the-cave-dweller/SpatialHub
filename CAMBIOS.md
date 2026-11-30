@@ -47,6 +47,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   bandas, la caja completa de lo marcado (la segunda línea de un subtítulo salía torcida).
 - **Los menús sin escena, planos** (Rodolfo, con el de partidas de Stray): con casi todo el cuadro en el cielo, todo caía en el
   tope de dentro, 54 píxeles entre los ojos con el preajuste fuerte.
+- **Los juegos que alternan dos imágenes de profundidad** (Raji, con una captura: el borde de un poste a escalones). La capa
+  solo copiaba al limpiarse *la elegida*, o sea una de cada dos, y ya con dos cuadros. Ahora copia una por cuadro, la del
+  cuadro que acaba de terminar (en NVIDIA; en las demás, una por cuadro pero con dos). Para no confundirla con otra imagen
+  auxiliar del mismo tamaño, la pareja tiene que ganar cuadros y dibujarse en un número parecido de pasadas. MEDIDO con un
+  programa de prueba en la 4090, sin ventana: 75 profundidades y 2 cuadros de retraso con la 1.42; 150 de 150 y 1 cuadro
+  ahora. Con una sola imagen, igual que antes: 150 y 1. Los cuadros generados (MAKO) siguen con la del último de verdad.
 
 ## Versión 1.42: lo aprendido en Windows, la cabeza y los bordes de los juegos (v1.42)
 

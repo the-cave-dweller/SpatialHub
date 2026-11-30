@@ -28,6 +28,7 @@ What you get:
 ## New in 1.43
 
 - **Game edges** are no longer scraped, and finer while the image is still.
+- **Games that alternate two depth images** (Raji): one per frame, one frame fresher.
 - **A page's text** stays on a single plane, in the performance mode too. Menus with no scene behind are flat.
 
 ### New in 1.42
