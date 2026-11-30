@@ -53,48 +53,58 @@ int main() {
   const Size crt{2048, 1536}, odyssey{3840, 2160};
   check(std::fabs(imageShape(crt, 192, 192, 0, 0) - 16.0 / 9.0) < 0.01 && std::fabs(imageShape(crt, 128, 128, 0, 0) - 1.6) < 0.01 && std::fabs(imageShape(odyssey, 0, 0, 192, 192) - 1.6) < 0.01, "la forma de la imagen");
   check(imageShape(crt, -1, 192, 0, 0) == 0.0 && imageShape(crt, 192, 60, 0, 0) == 0.0, "a oscuras o de un lado solo: no se sabe");
-  auto run = [](Watch &w, double image, Size given, Size started, Kept k, int n) {
+  auto run = [](Watch &w, double image, Size given, Size started, Kept k, int n, bool toggled = false) {
     Watch::Said v = Watch::kNothing;
-    for (int i = 0; i < n && !v; i++) v = w.look(image, given, started, k);
+    for (int i = 0; i < n && !v; i++) v = w.look(image, given, started, k, toggled);
     return v;
   };
   const double wide = 16.0 / 9.0;
+  const Kept follows{kAuto, 0, kFollowsIt}, tryIt{kAuto, 0, kTryToggle};
   {
     Watch w;
-    check(run(w, wide, {2560, 1600}, {3840, 2160}, no, 7) == Watch::kNothing && run(w, wide, {2560, 1600}, {3840, 2160}, no, 1) == Watch::kRigid, "Raji: se le da 16:10 y sigue en 16:9: es fijo");
+    check(run(w, wide, {2560, 1600}, {3840, 2160}, no, 5) == Watch::kNothing && run(w, wide, {2560, 1600}, {3840, 2160}, no, 1) == Watch::kRigid, "Raji: se le da 16:10 y sigue en 16:9: no lo toma");
+    check(run(w, wide, {2560, 1600}, {3840, 2160}, tryIt, 50) == Watch::kNothing, "con Alt+Enter por probar, se espera");
+    check(run(w, wide, {2560, 1600}, {3840, 2160}, tryIt, 9, true) == Watch::kRigid, "probado y sigue en 16:9: fijo");
+    check(run(w, 1.6, {2560, 1600}, {3840, 2160}, tryIt, 5, true) == Watch::kToggles, "o con Alt+Enter lo toma");
   }
   {
     Watch w;
-    check(run(w, 1.6, {2560, 1600}, {3840, 2160}, nothing, 4) == Watch::kFollows, "uno que lo toma: sigue");
-    check(run(w, 4.0 / 3.0, crt, {3840, 2160}, {kAuto, 0, -1}, 8) == Watch::kFills, "y luego llena el 4:3");
+    check(run(w, 1.6, {2560, 1600}, {3840, 2160}, nothing, 5) == Watch::kFollows, "uno que lo toma: sigue");
+    check(run(w, 4.0 / 3.0, crt, {3840, 2160}, follows, 12) == Watch::kFills, "y luego llena el 4:3");
   }
   {
     Watch w;
-    check(run(w, wide, crt, {3840, 2160}, {kAuto, 0, -1}, 8) == Watch::kDoesNot, "o pinta sus barras: no lo llena");
+    check(run(w, wide, crt, {3840, 2160}, follows, 15) == Watch::kDoesNot, "o pinta sus barras: no lo llena");
   }
   {
     Watch w;
-    check(run(w, 1.6, crt, crt, nothing, 8) == Watch::kDoesNot, "arranco en 4:3 y pinta barras de 16:10: no lo llena");
+    check(run(w, 1.6, crt, crt, nothing, 15) == Watch::kDoesNot, "arranco en 4:3 y pinta barras de 16:10: no lo llena");
   }
   {
     Watch w;
-    check(run(w, 4.0 / 3.0, crt, crt, nothing, 19) == Watch::kNothing && run(w, 4.0 / 3.0, crt, crt, nothing, 1) == Watch::kFills, "arranco en 4:3 y lo llena");
+    check(run(w, 4.0 / 3.0, crt, crt, nothing, 44) == Watch::kNothing && run(w, 4.0 / 3.0, crt, crt, nothing, 1) == Watch::kFills, "arranco en 4:3 y lo llena");
   }
   {
     Watch w;
     check(run(w, 0.0, {2560, 1600}, {3840, 2160}, nothing, 50) == Watch::kNothing && run(w, 2.39, {2560, 1600}, {3840, 2160}, nothing, 50) == Watch::kNothing, "a oscuras o con barras de cine: nada");
-    check(run(w, wide, {3840, 2160}, {2560, 1600}, nothing, 4) == Watch::kFollows, "de vuelta en el Odyssey, uno que sigue");
+    check(run(w, wide, {3840, 2160}, {2560, 1600}, nothing, 5) == Watch::kFollows, "de vuelta en el Odyssey, uno que sigue");
   }
   {
     Watch w;
-    check(run(w, 1.6, {3840, 2160}, {2560, 1600}, nothing, 8) == Watch::kRigid, "de vuelta en el Odyssey con barras a los lados: fijo");
+    check(run(w, 1.6, {3840, 2160}, {2560, 1600}, nothing, 6) == Watch::kRigid, "de vuelta en el Odyssey con barras a los lados: no lo toma");
   }
-  check(!Watch::needed({3840, 2160}, {3840, 2160}, nothing) && Watch::needed({2560, 1600}, {3840, 2160}, no) && !Watch::needed({2560, 1600}, {3840, 2160}, {kAuto, -1, 1}), "cuando hay algo que mirar");
+  {
+    Watch w;
+    check(run(w, wide, {2560, 1600}, {2560, 1600}, no, 29) == Watch::kNothing && run(w, wide, {2560, 1600}, {2560, 1600}, no, 1) == Watch::kForces, "arranco en 16:10 y dibuja en 16:9: lo fuerza el juego");
+    check(run(w, 1.6, {2560, 1600}, {2560, 1600}, no, 100) == Watch::kNothing, "arranco en 16:10 y va en 16:10: bien");
+  }
+  check(!Watch::needed({3840, 2160}, {3840, 2160}, nothing, false) && Watch::needed({2560, 1600}, {3840, 2160}, no, false) && !Watch::needed({2560, 1600}, {3840, 2160}, {kAuto, -1, kRigidIt}, false), "cuando hay algo que mirar");
+  check(!Watch::needed({2560, 1600}, {3840, 2160}, tryIt, false) && Watch::needed({2560, 1600}, {3840, 2160}, tryIt, true) && !Watch::needed(crt, {3840, 2160}, {kAuto, 0, kTogglesIt}, false), "con Alt+Enter de por medio");
   /* what is kept */
   std::filesystem::create_directories(std::filesystem::path(path()).parent_path());
   std::filesystem::remove(path());
   check(of("730390").choice == kAuto && of("730390").fills == 0 && of("730390").rigid == 0, "sin nada apuntado");
-  check(learn("730390", -1, 0) && learn("730390", 0, 1) && of("730390").fills == -1 && of("730390").rigid == 1 && choose("", k1610) && of("730390").choice == k1610 && of("5").choice == k1610, "lo visto, y lo de todos los juegos");
+  check(learn("730390", -1, 0) && learn("730390", 0, kTryToggle) && of("730390").rigid == kTryToggle && learn("730390", 0, kTogglesIt) && of("730390").rigid == kTogglesIt && learn("730390", 0, 1) && of("730390").fills == -1 && of("730390").rigid == 1 && choose("", k1610) && of("730390").choice == k1610 && of("5").choice == k1610, "lo visto, y lo de todos los juegos");
   check(choose("730390", k43) && of("730390").choice == k43 && of("730390").rigid == 1 && of("5").choice == k1610, "lo de este juego manda y lo visto se queda");
   check(choose("730390", kAuto) && of("730390").fills == -1 && choose("730390", kAuto) && of("730390").fills == 0 && of("730390").rigid == 0, "Auto dos veces: se vuelve a mirar");
   std::filesystem::remove(heldPath());

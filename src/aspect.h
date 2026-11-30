@@ -5,10 +5,11 @@
    Whether it fills 4:3 is not written anywhere: the viewer measures the image's bars once per second (Watch) and it is remembered, one
    line per game in ~/.local/state/odysseyvk/proporcion-juegos: «730390 = auto no fijo». The first word is what was chosen in
    Integraciones (auto, 4:3, 16:10, 16:9); then, whether it fills 4:3 (si | no) and whether it takes a change of shape while it is
-   open (sigue | fijo).
+   open (sigue | alterna | fijo, and «fijo?» while Alt+Enter has not been tried yet).
    (v1.59) Many do not: Proton gives an Unreal game an emulated mode of the size it started with, and Raji went on drawing at 3840x2160
-   with 4:3 and 16:10 set (its DLSS never changed size). Those are closed and opened again, asking first. So 4:3 is only tried on a
-   game that starts there or that is known to follow; sent there live, it is given 16:10.
+   with 4:3 and 16:10 set (its DLSS never changed size). (v1.60) Those are first given Alt+Enter twice: on going back to full screen a
+   game usually takes the desktop's size, the new one. The ones that do not are closed and opened again, asking first. So 4:3 is
+   only tried on a game that starts there or that is known to follow; sent there live, it is given 16:10.
    tools/prueba_aspect.cpp */
 #pragma once
 
@@ -37,8 +38,11 @@ inline Choice choiceOf(const std::string &s) { return s == "4:3" ? k43 : s == "1
 struct Kept {
   Choice choice = kAuto;
   int fills = 0;   /* 1 it fills 4:3, -1 it does not, 0 not seen yet */
-  int rigid = 0;   /* (v1.59) 1 it keeps the shape it started with, -1 it follows, 0 not seen yet */
+  int rigid = 0;   /* (v1.59) 1 it keeps the shape it started with, -1 it follows, 0 not seen yet; (v1.60) 2 it takes it with Alt+Enter, 3 it does not follow and that has not been tried */
+  bool forces = false;   /* it started in 16:10 and goes on drawing in 16:9: it is the game's own */
+  bool takes() const { return rigid == -1 || rigid == 2; }
 };
+inline constexpr int kFollowsIt = -1, kRigidIt = 1, kTogglesIt = 2, kTryToggle = 3;
 
 inline std::string path() { return rutaEstadoOdyssey("proporcion-juegos"); }
 inline bool enabled() {
@@ -59,8 +63,10 @@ inline std::map<std::string, Kept> load() {
     Kept v;
     v.choice = choiceOf(a);
     while (in >> w) {
+      if (w == "fuerza") v.forces = true;
       if (w == "si" || w == "no") v.fills = w == "si" ? 1 : -1;
-      if (w == "fijo" || w == "sigue") v.rigid = w == "fijo" ? 1 : -1;
+      if (w == "fijo" || w == "sigue" || w == "alterna" || w == "fijo?")
+        v.rigid = w == "sigue" ? kFollowsIt : w == "alterna" ? kTogglesIt : w == "fijo?" ? kTryToggle : kRigidIt;
     }
     const std::string k = strTrim(line.substr(0, eq));
     if (!k.empty() && !a.empty()) out[k] = v;
@@ -72,10 +78,11 @@ inline bool save(const std::map<std::string, Kept> &all) {
   std::ofstream f(tmp, std::ios::trunc);
   if (!f) return false;
   f << "# the shape of each game on a 4:3 monitor: what was chosen (auto | 4:3 | 16:10 | 16:9), whether it fills 4:3 (si | no) and whether\n"
-       "# it takes a change of shape while it is open (sigue | fijo: it has to be opened again)\n";
+       "# it takes a change of shape while it is open (sigue | alterna: with Alt+Enter | fijo: it has to be opened again)\n";
   for (const auto &kv : all)
     f << kv.first << " = " << nameOf(kv.second.choice) << (kv.second.fills > 0 ? " si" : kv.second.fills < 0 ? " no" : "")
-      << (kv.second.rigid > 0 ? " fijo" : kv.second.rigid < 0 ? " sigue" : "") << "\n";
+      << (kv.second.rigid == kRigidIt ? " fijo" : kv.second.rigid == kTogglesIt ? " alterna" : kv.second.rigid == kTryToggle ? " fijo?" : kv.second.rigid < 0 ? " sigue" : "")
+      << (kv.second.forces ? " fuerza" : "") << "\n";
   f.close();
   return f.good() && std::rename(tmp.c_str(), to.c_str()) == 0;
 }
@@ -91,22 +98,23 @@ inline Kept of(const std::string &key) {
 inline bool choose(const std::string &key, Choice c) {
   auto all = load();
   Kept &k = all[key.empty() ? "*" : key];
-  if (c == kAuto && k.choice == kAuto) k.fills = k.rigid = 0;   /* auto again: it is looked at once more */
+  if (c == kAuto && k.choice == kAuto) k.fills = k.rigid = 0, k.forces = false;   /* auto again: it is looked at once more */
   k.choice = c;
   return save(all);
 }
-inline bool learn(const std::string &key, int fills, int rigid) {   /* 0 = as it was */
+inline bool learn(const std::string &key, int fills, int rigid, bool forces = false) {   /* 0 = as it was */
   if (key.empty() || key.find_first_of("=\n") != std::string::npos) return false;
   auto all = load();
   if (fills) all[key].fills = fills;
   if (rigid) all[key].rigid = rigid;
+  if (forces) all[key].forces = true;
   return save(all);
 }
 
 /* the size a gamescope had before it was changed here and the one its game started with, while it lives (its process and when it
    started). Off the 4:3 monitor it goes back to the first. Without it, nothing was touched */
 struct Held {
-  Size original, started;
+  Size original, started;   /* started: what the game draws in; with Alt+Enter it changes */
   bool valid() const { return original.valid(); }
 };
 inline std::string heldPath() { return rutaEstadoOdyssey("gamescope-original"); }
@@ -166,7 +174,7 @@ inline Size inner(Size own, int outW, int outH, const Kept &k, bool starting = t
   if (k.choice == kAuto && !about169(own) && !is1610(own)) return own;
   Choice c = k.choice;
   /* not seen yet: 4:3 is tried on a game that starts there or that is known to follow; otherwise, 16:10 */
-  if (c == kAuto) c = k.fills > 0 ? k43 : k.fills < 0 ? k1610 : (starting ? k.rigid <= 0 : k.rigid < 0) ? k43 : k1610;
+  if (c == kAuto) c = k.fills > 0 ? k43 : k.fills < 0 ? k1610 : (k.takes() || (starting && !k.rigid)) ? k43 : k1610;
   if (c == k43) {
     const int w = even(std::min(own.w, outW));
     return {w, even((double)w * outH / outW)};
@@ -225,27 +233,32 @@ inline double imageShape(Size frame, int top, int bottom, int left, int right) {
   return w > 0.0 && h > 0.0 ? w / h : 0.0;
 }
 
-/* what a game does with the shape it is given, from the shape of its image: one look per second */
+/* what a game does with the shape it is given, from the shape of its image: three looks per second */
 struct Watch {
-  enum Said { kNothing = 0, kFollows, kRigid, kFills, kDoesNot };
+  enum Said { kNothing = 0, kFollows, kRigid, kToggles, kFills, kDoesNot, kForces };
   int took = 0, kept = 0;
   static bool near(double a, double b) { return std::fabs(a / b - 1.0) < 0.03; }
   /* there is something to find out */
-  static bool needed(Size given, Size started, const Kept &k) {
+  static bool needed(Size given, Size started, const Kept &k, bool toggled) {
     if (!given.valid() || !started.valid()) return false;
     const bool is43 = (double)given.w / given.h < 1.5;
-    return !sameShape(given, started) ? !k.rigid || (is43 && !k.fills && k.rigid < 0) : is43 && !k.fills;
+    if (sameShape(given, started)) return is43 ? !k.fills : is1610(given) && !k.forces;
+    return !k.rigid || (k.rigid == kTryToggle && toggled) || (is43 && !k.fills && k.rigid == kFollowsIt);
   }
-  Said look(double image, Size given, Size started, const Kept &k) {
+  /* `toggled`: Alt+Enter was already sent for this shape */
+  Said look(double image, Size given, Size started, const Kept &k, bool toggled) {
     if (image <= 0.0 || !given.valid() || !started.valid()) return kNothing;
     const double g = (double)given.w / given.h, s = (double)started.w / started.h;
-    const bool live = !sameShape(given, started), is43 = g < 1.5;
+    const bool live = !sameShape(given, started), is43 = g < 1.5, asking = live && k.rigid != kFollowsIt;
     if (near(image, g)) took++, kept = 0;
-    else if (live && k.rigid == 0 ? near(image, s) : near(image, 16.0 / 9.0) || near(image, 1.6)) kept++, took = 0;
+    else if (asking ? near(image, s) : near(image, 16.0 / 9.0) || near(image, 1.6)) kept++, took = 0;
     else took = 0;   /* a film's bars, a logo: it says nothing */
     Said r = kNothing;
-    if (live && !k.rigid) r = took >= 4 ? kFollows : kept >= 8 ? kRigid : kNothing;
-    else if (is43 && !k.fills) r = took >= (live ? 8 : 20) ? kFills : kept >= 8 ? kDoesNot : kNothing;
+    if (asking && k.rigid == kTryToggle) r = !toggled ? kNothing : took >= 5 ? kToggles : kept >= 9 ? kRigid : kNothing;
+    else if (asking && !k.rigid) r = took >= 5 ? kFollows : kept >= 6 ? kRigid : kNothing;
+    else if (!asking && is43 && !k.fills) r = took >= (live ? 12 : 45) ? kFills : kept >= 15 ? kDoesNot : kNothing;
+    /* what it started in is 16:10: 12 looks in 16:10 and it is not looked at again this time; 30 in 16:9, it forces it */
+    else if (!live && is1610(given)) r = kept >= 30 && near(image, 16.0 / 9.0) ? kForces : kNothing;
     if (r) took = kept = 0;
     return r;
   }

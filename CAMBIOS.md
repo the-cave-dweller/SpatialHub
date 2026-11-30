@@ -29,6 +29,18 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.60: el 16:10 sin cerrar el juego, si se puede (v1.60)
+
+- **La proporción del CRT, rápida y primero en marcha** (Rodolfo, con la 1.59: «casi perfecto, las barras negras de arriba y abajo son
+  las de 16:9»). En su registro estuvo 20 s en el CRT y no salió nada: el visor miraba una vez cada 2 s y necesitaba unos 24.
+  - Ahora mira tres veces por segundo: sabe si el juego tomó el cambio a los 4 s.
+  - Si no lo tomó, antes de cerrarlo se le manda **Alt+Enter dos veces** (dentro de su gamescope, por XTEST): al volver a pantalla
+    completa, un juego suele tomar el tamaño del escritorio, que ya es el nuevo. Se aprende: «alterna» lo hace siempre así, en los dos
+    sentidos; «fijo» es el que ni así, y ese se cierra y se reabre como en la 1.59.
+  - Uno que arrancó en 16:10 y aun así dibuja en 16:9 queda como «fuerza»: es cosa del juego, y no se vuelve a preguntar.
+  - MEDIDO con gamescope y juegos fingidos: el que sigue, 4 s; el que toma el cambio con Alt+Enter, unos 9 s y sin cerrarse (16:10 y
+    luego 4:3, que llena); el fijo, la tarjeta a los 12 s. Falta Raji.
+
 ## Versión 1.59: el 16:10 de verdad en el CRT, el panel en morado y el cursor al centro (v1.59)
 
 - **En el CRT, las barras del 16:10** (Rodolfo, con Raji: «la barra se ve como de 16:9, la negra de arriba y abajo, en 16:10 debe ser muy

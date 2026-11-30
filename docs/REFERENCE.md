@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.59
+## New in 1.60
+
+- **The CRT's shape, faster and without closing the game if it can be**: a game that does not take it is first given Alt+Enter twice (out of
+  full screen and back); only if that does not work is it closed and opened again.
+
+### New in 1.59
 
 - **Real 16:10 on the CRT**: many games do not change of shape while they are open (Raji kept 3840x2160). Moved from the settings, they
   are closed and opened again there, with a notice and 15 s to say no; it is learned per game.

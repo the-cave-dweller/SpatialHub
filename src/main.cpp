@@ -6390,6 +6390,11 @@ static int cmdServe(int argc, char **argv) {
   std::string shapeSeen;
   int shapeTries = 0;
   gsmode::Size shapeNow, shapeStarted;
+  /* (v1.60) Alt+Enter twice, for the game that only takes the new shape on going back to full screen: 0 = not asked, 1 = to be sent,
+     2 = sent once, 3 = sent twice */
+  int toggleStep = 0;
+  double toggleAt = 0.0;
+  std::string toggleDisplay;
   fitShape = [&](const WindowInfo &w) {
     if (dry && !handoverTest) return;
     if (!aspect::enabled() || strLower(w.appId) != "gamescope" || !w.fullscreen()) return;
@@ -6400,7 +6405,20 @@ static int cmdServe(int argc, char **argv) {
     struct stat sb{};
     const long long mark = ::stat(aspect::path().c_str(), &sb) == 0 ? (long long)sb.st_mtim.tv_sec * 1000000000LL + sb.st_mtim.tv_nsec : 0;
     const std::string seen = w.uuid + " " + on.name + " " + std::to_string(on.w) + "x" + std::to_string(on.h) + " " + std::to_string(mark);
-    if (seen != shapeSeen) shapeSeen = seen, shapeTries = 0, shapeNow = shapeStarted = {};
+    if (seen != shapeSeen) {
+      const std::string place = w.uuid + " " + on.name;
+      if (shapeSeen.compare(0, place.size(), place) != 0) toggleStep = 0;   /* another monitor: what was sent there is not worth here */
+      shapeSeen = seen, shapeTries = 0, shapeNow = shapeStarted = {};
+    }
+    if (toggleStep == 1 || toggleStep == 2) {
+      if (handNow >= toggleAt) {
+        const bool sent = gsmode::altEnter(toggleDisplay);
+        std::printf("[proporcion] Alt+Enter (%d of 2)%s\n", toggleStep, sent ? "" : ": its gamescope does not take it");
+        std::fflush(stdout);
+        toggleStep++, toggleAt = handNow + 2.0;
+      }
+      return;
+    }
     if (shapeTries >= 6) return;
     const long game = (long)ajenas::juegoDeLaVentana((pid_t)w.pid);
     const std::string key = game == (long)w.pid ? std::string() : depthmem::keyOf(game);
@@ -6411,11 +6429,21 @@ static int cmdServe(int argc, char **argv) {
     gsmode::Size now;
     const int r = display.empty() ? -1 : aspect::fit((long)w.pid, display, on.w, on.h, k, &now);
     if (r == 0) {   /* as it should be, or nothing to do with it */
-      const aspect::Held h = aspect::heldOf((long)w.pid);
+      aspect::Held h = aspect::heldOf((long)w.pid);
       shapeNow = now, shapeTries = 6;
+      if (k.rigid == aspect::kTogglesIt && h.valid() && toggleStep >= 3 && !aspect::sameShape(h.started, now)) {
+        h.started = now;   /* with Alt+Enter it took it: it is what it draws in from here */
+        aspect::hold((long)w.pid, h);
+      }
       if (h.valid()) shapeStarted = h.started;
+      /* (v1.60) it does not follow: Alt+Enter, if it is known to do it or it has not been tried */
+      if ((k.rigid == aspect::kTryToggle || k.rigid == aspect::kTogglesIt) && h.valid() && !aspect::sameShape(h.started, now) && toggleStep == 0) {
+        toggleStep = 1, toggleAt = handNow + 1.0, toggleDisplay = display;
+        shapeTries = 0;
+        return;
+      }
       /* (v1.59) a game that keeps the shape it started with: it is asked, once per monitor, whether to open it again */
-      if (k.rigid > 0 && h.valid() && !aspect::sameShape(h.started, now) && !shapeLeft.count(w.uuid + " " + on.name)) {
+      if (k.rigid == aspect::kRigidIt && !k.forces && h.valid() && !aspect::sameShape(h.started, now) && !shapeLeft.count(w.uuid + " " + on.name)) {
         const double a = (double)now.w / now.h;
         shapeName = a < 1.5 ? "4:3" : a < 1.7 ? "16:10" : "16:9";
         if (gameMove.reopen(gameOf(w), handNow))
@@ -6426,9 +6454,9 @@ static int cmdServe(int argc, char **argv) {
     } else if (r > 0 || shapeTries == 6) {
       std::printf("[proporcion] %s on %s (%dx%d): %s · %s%s\n", key.c_str(), on.name.c_str(), on.w, on.h,
                   r > 0 ? ("gamescope gives it " + std::to_string(now.w) + "x" + std::to_string(now.h)).c_str() : "its gamescope does not answer",
-                  aspect::nameOf(k.choice), (std::string(k.fills > 0 ? ", it fills 4:3" : k.fills < 0 ? ", it does not fill 4:3" : "") + (k.rigid > 0 ? ", it does not change while open" : k.rigid < 0 ? ", it follows" : "")).c_str());
+                  aspect::nameOf(k.choice), (std::string(k.fills > 0 ? ", it fills 4:3" : k.fills < 0 ? ", it does not fill 4:3" : "") + (k.rigid == aspect::kRigidIt ? ", it does not change while open" : k.rigid == aspect::kTogglesIt ? ", with Alt+Enter" : k.rigid < 0 ? ", it follows" : "")).c_str());
       std::fflush(stdout);
-      if (r > 0) shapeNow = now;
+      if (r > 0) shapeNow = now, toggleStep = 0;
     }
   };
 
@@ -8114,7 +8142,7 @@ static int cmdServe(int argc, char **argv) {
         if (!gameMove.busy()) fitShape(w);
         if (shapeNow.valid() && shapeStarted.valid() && strLower(w.appId) == "gamescope")
           txt += "interior = " + std::to_string(shapeNow.w) + "x" + std::to_string(shapeNow.h) + "\narranco = " + std::to_string(shapeStarted.w) + "x" +
-                 std::to_string(shapeStarted.h) + "\n";
+                 std::to_string(shapeStarted.h) + "\nalterno = " + (toggleStep >= 3 ? "si" : "no") + "\n";
       }
       txt += "red = " + std::to_string(redElegida) + "\n";   /* 1 or 2, the same words as the pill and the viewer */
       txt += "modelo = " + (redActiva.empty() ? std::string("(la de la pastilla)") : redActiva) + "\n";

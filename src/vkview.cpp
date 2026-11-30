@@ -4087,6 +4087,102 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (ui.esJuego == 1) std::printf("[atajos] las de un juego: %s\n", atajos.resumen().c_str());
       }
     }
+    /* (v1.57) what a game inside gamescope does with the shape it is given (aspect.h): the bars of the image, along two lines from
+       each edge, three times per second; what is seen is remembered and the service acts on it. (v1.59) On any monitor, and whether
+       it takes the change at all. (v1.60) At its own pace: with the effects' half second, eight looks took 24 s, and Rodolfo was
+       only on the CRT for 20 */
+    if (ui.esJuego == 1 && aspect::enabled()) {
+      const double tAhora = glfwGetTime();
+      static aspect::Watch watch;
+      static std::string key;
+      static aspect::Kept kept;
+      static gsmode::Size given, started;
+      static double next = 1.5, asked = -1.0;
+      static bool toggled = false;
+      static int axis = 0, side = 64, bars[4] = {-1, -1, -1, -1};
+      static int colX[24], rowY[24];
+      const int fw = wv.fuenteAncho(), fh = wv.fuenteAlto();
+      if (asked >= 0.0) {
+        std::vector<uint8_t> px;
+        if (wv.tomarRecortes(px)) {
+          asked = -1.0;
+          std::vector<uint8_t> line[2][2];   /* which edge, which of the two lines */
+          for (auto &e : line)
+            for (auto &l : e) l.assign((size_t)(6 * side), 0);
+          for (int k = 0; k < 24; k++)
+            for (int along = 0; along < side; along++) {
+              long sum = 0;
+              for (int across = 0; across < side; across++) {
+                const int x = axis ? along : across, y = axis ? across : along;
+                const uint8_t *p = &px[((size_t)k * (size_t)(side * side) + (size_t)(y * side + x)) * 4];
+                sum += (54 * p[0] + 183 * p[1] + 19 * p[2]) >> 8;
+              }
+              const int e = k / 12, l = (k % 12) / 6, b = k % 6;
+              line[e][l][(size_t)(b * side + (e ? side - 1 - along : along))] = (uint8_t)(sum / side);
+            }
+          bars[axis * 2] = aspect::barOf(line[0][0], line[0][1]), bars[axis * 2 + 1] = aspect::barOf(line[1][0], line[1][1]);
+          axis ^= 1;
+          if (axis == 0) {   /* both measured */
+            const double image = aspect::imageShape({fw, fh}, bars[0], bars[1], bars[2], bars[3]);
+            static const bool tell = entornoOdyssey("ODYSSEYVK_ASPECT_DEBUG") != nullptr;
+            if (tell)
+              std::printf("[proporcion] %dx%d: bars %d %d %d %d · image %.3f, given %dx%d, started %dx%d\n", fw, fh, bars[0], bars[1], bars[2], bars[3], image,
+                          given.w, given.h, started.w, started.h), std::fflush(stdout);
+            const aspect::Watch::Said said = watch.look(image, given, started, kept, toggled);
+            if (said) {
+              const bool stored = aspect::learn(key, said == aspect::Watch::kFills ? 1 : said == aspect::Watch::kDoesNot ? -1 : 0,
+                                                said == aspect::Watch::kRigid ? (toggled ? aspect::kRigidIt : aspect::kTryToggle)
+                                                : said == aspect::Watch::kFollows ? aspect::kFollowsIt : said == aspect::Watch::kToggles ? aspect::kTogglesIt : 0,
+                                                said == aspect::Watch::kForces);
+              kept = aspect::of(key);
+              static const char *kSaid[] = {"", "takes the change of shape", "does not change of shape while it is open", "takes it with Alt+Enter", "fills 4:3", "does not fill 4:3: it goes in 16:10",
+                                            "started in 16:10 and draws in 16:9: it is the game's own"};
+              std::printf("[proporcion] %s %s (given %dx%d, started in %dx%d, image %.3f)%s\n", key.c_str(), kSaid[said], given.w, given.h, started.w, started.h,
+                          image, stored ? "" : " (not stored)");
+              std::fflush(stdout);
+              if (said == aspect::Watch::kDoesNot) ui.extraInfo = idioma::tr("Este juego no llena el 4:3: pasa a 16:10"), ui.extraHasta = tAhora + 4.0;
+            }
+          }
+        } else if (tAhora - asked > 4.0) {
+          asked = -1.0, axis = 0;
+        }
+      } else if (tAhora >= next && fw >= 640 && fh >= 480) {
+        next = tAhora + 0.12;
+        static double hubAt = -10.0;
+        static bool needed = false;
+        if (tAhora - hubAt >= 0.5 && axis == 0) {
+          hubAt = tAhora;
+          const auto hub = ajuste::leerEstadoHub();
+          auto sizeOf = [&](const char *k) {
+            gsmode::Size s;
+            const auto it = hub.find(k);
+            if (it != hub.end()) std::sscanf(it->second.c_str(), "%dx%d", &s.w, &s.h);
+            return s;
+          };
+          const gsmode::Size g = sizeOf("interior"), st = sizeOf("arranco");
+          const std::string k = gameKeyOf(ui);
+          const auto al = hub.find("alterno");
+          const bool t = al != hub.end() && al->second == "si";
+          if (k != key || g != given || st != started || t != toggled) {   /* it has just been given it: it takes a moment to redraw */
+            key = k, given = g, started = st, toggled = t, watch = aspect::Watch{};
+            next = tAhora + 2.2;
+          }
+          kept = aspect::of(key);
+          needed = !key.empty() && aspect::Watch::needed(given, started, kept, toggled);
+        }
+        if (needed && next < tAhora + 1.0) {
+          const int s = fh >= 1800 ? 96 : 64;
+          if (s != side) side = s, axis = 0;
+          for (int i = 0; i < 24; i++) {
+            const int e = i / 12, l = (i % 12) / 6, b = i % 6;
+            const int in = side * (e ? b + 1 : b);
+            colX[i] = axis ? (e ? fw - in : in) : (int)(fw * (l ? 0.58 : 0.42)) - side / 2;
+            rowY[i] = axis ? (int)(fh * (l ? 0.58 : 0.42)) - side / 2 : (e ? fh - in : in);
+          }
+          if (wv.pedirRecortes(colX, rowY, 24, side, nullptr)) asked = tAhora;
+        }
+      }
+    }
     /* (v1.18) the ReShade effects of the game below (efectos.h): its own or everyone's, looked at every half second (the
        panel writes them and they are collected here without reopening anything). Over a video, the videos' ones, which go
        apart (Rodolfo: «los efectos no sirven en videos», «tampoco hay preview effect en videos», «que los efectos para
@@ -4119,93 +4215,6 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                         : (esVideoEf ? std::string(efectos::kVideos) : ui.appJuego);
         const long long f = esJuego ? efectos::firma(app) : 0;
-        /* (v1.57) what a game inside gamescope does with the shape it is given (aspect.h): the bars of the image, along two lines from
-           each edge, one axis each half second; what is seen is remembered and the service acts on it. (v1.59) On any monitor, and
-           whether it takes the change at all */
-        if (esJuego && !esVideoEf && aspect::enabled()) {
-          static aspect::Watch watch;
-          static std::string key;
-          static aspect::Kept kept;
-          static gsmode::Size given, started;
-          static double next = 5.0, asked = -1.0;
-          static int axis = 0, side = 64, bars[4] = {-1, -1, -1, -1};
-          static int colX[24], rowY[24];
-          const int fw = wv.fuenteAncho(), fh = wv.fuenteAlto();
-          if (asked >= 0.0) {
-            std::vector<uint8_t> px;
-            if (wv.tomarRecortes(px)) {
-              asked = -1.0;
-              std::vector<uint8_t> line[2][2];   /* which edge, which of the two lines */
-              for (auto &e : line)
-                for (auto &l : e) l.assign((size_t)(6 * side), 0);
-              for (int k = 0; k < 24; k++)
-                for (int along = 0; along < side; along++) {
-                  long sum = 0;
-                  for (int across = 0; across < side; across++) {
-                    const int x = axis ? along : across, y = axis ? across : along;
-                    const uint8_t *p = &px[((size_t)k * (size_t)(side * side) + (size_t)(y * side + x)) * 4];
-                    sum += (54 * p[0] + 183 * p[1] + 19 * p[2]) >> 8;
-                  }
-                  const int e = k / 12, l = (k % 12) / 6, b = k % 6;
-                  line[e][l][(size_t)(b * side + (e ? side - 1 - along : along))] = (uint8_t)(sum / side);
-                }
-              bars[axis * 2] = aspect::barOf(line[0][0], line[0][1]), bars[axis * 2 + 1] = aspect::barOf(line[1][0], line[1][1]);
-              axis ^= 1;
-              if (axis == 0) {   /* both measured */
-                const double image = aspect::imageShape({fw, fh}, bars[0], bars[1], bars[2], bars[3]);
-                static const bool tell = entornoOdyssey("ODYSSEYVK_ASPECT_DEBUG") != nullptr;
-                if (tell)
-                  std::printf("[proporcion] %dx%d: bars %d %d %d %d · image %.3f, given %dx%d, started %dx%d\n", fw, fh, bars[0], bars[1], bars[2], bars[3], image,
-                              given.w, given.h, started.w, started.h), std::fflush(stdout);
-                const aspect::Watch::Said said = watch.look(image, given, started, kept);
-                if (said) {
-                  const bool stored = aspect::learn(key, said == aspect::Watch::kFills ? 1 : said == aspect::Watch::kDoesNot ? -1 : 0,
-                                                    said == aspect::Watch::kRigid ? 1 : said == aspect::Watch::kFollows ? -1 : 0);
-                  static const char *kSaid[] = {"", "takes the change of shape", "does not change of shape while it is open", "fills 4:3", "does not fill 4:3: it goes in 16:10"};
-                  std::printf("[proporcion] %s %s (given %dx%d, started in %dx%d, image %.3f)%s\n", key.c_str(), kSaid[said], given.w, given.h, started.w, started.h,
-                              image, stored ? "" : " (not stored)");
-                  std::fflush(stdout);
-                  if (said == aspect::Watch::kDoesNot) ui.extraInfo = idioma::tr("Este juego no llena el 4:3: pasa a 16:10"), ui.extraHasta = tAhora + 4.0;
-                }
-              }
-            } else if (tAhora - asked > 4.0) {
-              asked = -1.0, axis = 0;
-            }
-          } else if (tAhora >= next && fw >= 640 && fh >= 480) {
-            next = tAhora + (axis ? 0.45 : 0.55);
-            static double hubAt = -10.0;
-            static bool needed = false;
-            if (tAhora - hubAt >= 1.0 && axis == 0) {
-              hubAt = tAhora;
-              const auto hub = ajuste::leerEstadoHub();
-              auto sizeOf = [&](const char *k) {
-                gsmode::Size s;
-                const auto it = hub.find(k);
-                if (it != hub.end()) std::sscanf(it->second.c_str(), "%dx%d", &s.w, &s.h);
-                return s;
-              };
-              const gsmode::Size g = sizeOf("interior"), st = sizeOf("arranco");
-              const std::string k = gameKeyOf(ui);
-              if (k != key || g != given || st != started) {   /* it has just been given it: it takes a moment to redraw */
-                key = k, given = g, started = st, watch = aspect::Watch{};
-                next = tAhora + 3.0;
-              }
-              kept = aspect::of(key);
-              needed = !key.empty() && aspect::Watch::needed(given, started, kept);
-            }
-            if (needed && next < tAhora + 2.0) {
-              const int s = fh >= 1800 ? 96 : 64;
-              if (s != side) side = s, axis = 0;
-              for (int i = 0; i < 24; i++) {
-                const int e = i / 12, l = (i % 12) / 6, b = i % 6;
-                const int in = side * (e ? b + 1 : b);
-                colX[i] = axis ? (e ? fw - in : in) : (int)(fw * (l ? 0.58 : 0.42)) - side / 2;
-                rowY[i] = axis ? (int)(fh * (l ? 0.58 : 0.42)) - side / 2 : (e ? fh - in : in);
-              }
-              if (wv.pedirRecortes(colX, rowY, 24, side, nullptr)) asked = tAhora;
-            }
-          }
-        }
         /* (v1.18) the videos' upscaling (reescala.h): its settings, the measurement of how many pixels each texel of the
            video takes and, if anything changes, the chain again. Only over a video */
         {

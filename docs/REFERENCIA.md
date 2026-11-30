@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.59
+## Lo nuevo de la 1.60
+
+- **La proporción del CRT, más rápida y sin cerrar el juego si se puede**: al que no la toma se le manda primero Alt+Enter dos veces (salir
+  de pantalla completa y volver); solo si ni así, se cierra y se reabre.
+
+### Lo nuevo de la 1.59
 
 - **16:10 de verdad en el CRT**: muchos juegos no cambian de proporción en marcha (Raji se quedó en 3840x2160). Pasados desde los ajustes
   se cierran y se vuelven a abrir allá, con un aviso y 15 s para decir que no; se aprende por juego.

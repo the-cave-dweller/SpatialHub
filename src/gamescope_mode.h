@@ -188,6 +188,22 @@ class X {
     return put(q.data(), q.size()) && put(sync, sizeof sync) && reply(r);
   }
 
+  /* a key, pressed and released with another one held (X keycodes), by the XTEST extension */
+  bool tap(uint8_t held, uint8_t key) {
+    const char name[] = "XTEST";
+    uint8_t q[16] = {98, 0, 4, 0, 5, 0, 0, 0}, r[32];
+    std::memcpy(q + 8, name, 5);
+    if (!put(q, sizeof q) || !reply(r) || r[8] != 1) return false;
+    const uint8_t opcode = r[9];
+    auto fake = [&](uint8_t type, uint8_t code, uint32_t wait) {
+      uint8_t f[36] = {opcode, 2, 9, 0, type, code};
+      std::memcpy(f + 8, &wait, 4);
+      return put(f, sizeof f);
+    };
+    const uint8_t sync[4] = {43, 0, 1, 0};
+    return fake(2, held, 0) && fake(2, key, 40) && fake(3, key, 80) && fake(3, held, 40) && put(sync, sizeof sync) && reply(r);
+  }
+
  private:
   int fd_ = -1;
   uint32_t root_ = 0;
@@ -242,6 +258,11 @@ inline bool set(const std::string &display, Size s, int scaler = -1) {
   if (!s.valid() || !x.open(display)) return false;
   if (scaler >= 0) x.setCardinals("GAMESCOPE_NEW_SCALING_SCALER", {(uint32_t)scaler});
   return x.setCardinals("GAMESCOPE_XWAYLAND_MODE_CONTROL", {0u, (uint32_t)s.w, (uint32_t)s.h, 1u});
+}
+/* Alt+Enter, for the game that has the focus in there: the usual shortcut for going in and out of full screen */
+inline bool altEnter(const std::string &display) {
+  X x;
+  return x.open(display) && x.tap(64, 36);
 }
 inline Size get(const std::string &display) {
   X x;
