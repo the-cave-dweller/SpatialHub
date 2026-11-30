@@ -69,7 +69,7 @@ const std::vector<atajos::Def> kDefs = {
     {"pastilla-", "pastilla_menos", "Pastilla más chica", "Ctrl+Shift+7"},
     {"pastilla+", "pastilla_mas", "Pastilla más grande", "Ctrl+Shift+8"},
     {"capa", "pastilla", "Ocultar o mostrar la pastilla", "Ctrl+Shift+F1"},
-    /* v1.12: the debug view (weave.frag): the depth in grey, the protrusion in orange and the screen plane in cyan */
+    /* v1.12: the debug view (weave.frag): the depth in grey, the saliency in orange and the screen plane in cyan */
     {"verprof", "ver_profundidad", "Ver la profundidad (depuración)", "Ctrl+Shift+9"},
     /* (v1.18) a game's: they are only there while the 3D is on a game */
     {"capa3", "pastilla_juego", "Ocultar o mostrar la pastilla (en un juego)", "Insert"},

@@ -1,20 +1,19 @@
-/* ui_ajustes.cpp — la ventana de ajustes del visor 3D (proceso APARTE del visor).
+/* ui_ajustes.cpp — the 3D viewer's settings window (a process APART from the viewer).
 
-   Para que sirve: el visor se queda el teclado y el raton de la pantalla del panel, asi que dentro
-   de la superposicion solo se puede afinar con las teclas y no hay forma de elegir QUE red de
-   profundidad esta puesta (la de Samsung, la nuestra, la de desplazamiento...). Esta ventana es un
-   programa independiente que habla con el visor por los tres ficheros de src/ajuste.h:
+   What it is for: the viewer keeps the keyboard and mouse of the panel's screen, so inside the overlay one can only tune with the
+   keys and there is no way to choose WHICH depth network is set (Samsung's, ours, the displacement one...). This window is an
+   independent program that talks to the viewer through the three files of src/ajuste.h:
 
-     escribe  ~/.local/state/odysseyvk/ajuste          (los numeros y el .onnx que el visor aplica)
-     lee      ~/.local/state/odysseyvk/estado          (lo que el visor esta usando de verdad)
-     lee      ~/.local/state/odysseyvk/preferencias.log(que se toco, cuando y con que red puesta)
+     writes  ~/.local/state/odysseyvk/ajuste          (the numbers and the .onnx the viewer applies)
+     reads   ~/.local/state/odysseyvk/estado          (what the viewer is really using)
+     reads   ~/.local/state/odysseyvk/preferencias.log(what was touched, when and with which network set)
 
-   No enlaza con el visor ni con Vulkan: si esta ventana se cierra o se cuelga, la trama no se entera
-   y el 3D sigue igual. Por eso tambien sirve para probar redes raras (los .onnx que la pastilla del
-   visor no ofrece) sin tocar el codigo del visor.
+   It does not link with the viewer or with Vulkan: if this window closes or hangs, the weave does not notice and the 3D goes on
+   the same. That is why it also serves to try odd networks (the .onnx the viewer's pill does not offer) without touching the
+   viewer's code.
 
-   Se compila solo si hay Qt6 (ver CMakeLists.txt, opcion ODYSSEYVK_UI). Sin pantalla se puede probar
-   con QT_QPA_PLATFORM=offscreen. */
+   It is only compiled if there is Qt6 (see CMakeLists.txt, option ODYSSEYVK_UI). Without a screen it can be tested with
+   QT_QPA_PLATFORM=offscreen. */
 #include "ajuste.h"
 #include "camera.h"
 #include "util.h"
@@ -72,7 +71,7 @@
 #include <string>
 #include <vector>
 
-/* ---------------- como se traduce un deslizador a un numero ---------------- */
+/* ---------------- how a slider translates to a number ---------------- */
 
 static double delDeslizador(const ajuste::Clave &c, int posicion) {
   const double bruto = c.minimo + (c.maximo - c.minimo) * (double)posicion / 1000.0;
@@ -89,21 +88,21 @@ static int alDeslizador(const ajuste::Clave &c, double v) {
   return (int)std::lround(p);
 }
 
-/* ---------------- las redes que hay en el disco ---------------- */
+/* ---------------- the networks on the disk ---------------- */
 
-/* Una red y como se llama en la lista. `nativa` es la que esta instalada en la maquina
-   (~/.local/share/odysseyvk/models, o la carpeta `modelos` del propio programa): son las que hemos
-   probado aqui y las que usa el conversor por defecto. Lo demas —la memoria USB, carpetas sueltas, lo
-   que diga ODYSSEYVK_MODELOS— sale bajo `Otros`, por si acaso: no sabemos si abren ni como calzan. */
+/* A network and what it is called in the list. `nativa` is the one installed on the machine (~/.local/share/odysseyvk/models, or
+   the program's own `modelos` folder): they are the ones we have tried here and the ones the converter uses by default. The rest —the
+   USB stick, loose folders, whatever ODYSSEYVK_MODELOS says— comes out under `Otros`, just in case: we do not know whether they open
+   or how they fit. */
 struct Red {
   QString ruta;
   bool nativa = false;
-  QString aviso;    /* algo que conviene saber antes de pulsar `Aplicar al visor` */
+  QString aviso;    /* something worth knowing before pressing `Aplicar al visor` */
 };
 
-/* Las que sabemos que aqui NO abren, con el motivo medido. La tabla es pequena a proposito: en
-   cuanto una abre, se quita de aca. `mde_tiny` la probamos el 24/11 y ONNX Runtime la rechazo con
-   "Got invalid dimensions for input: input" (pide otro tamano de entrada que el nuestro). */
+/* The ones we know do NOT open here, with the measured reason. The table is small on purpose: as soon as one opens, it is removed
+   from here. `mde_tiny` was tried on 24/11 and ONNX Runtime rejected it with "Got invalid dimensions for input: input" (it asks for an
+   input size other than ours). */
 static QString avisoConocido(const QString &nombre) {
   const QString n = nombre.toLower();
   if (n.startsWith("mde_tiny"))
@@ -113,9 +112,9 @@ static QString avisoConocido(const QString &nombre) {
   return QString();
 }
 
-/* Quien hizo la red: se mira el NOMBRE del fichero, no la carpeta donde este. Las de Samsung son
-   las que vienen con su conversor (mde_*, Disp_*); todo lo demas es nativo (nuestro .onnx o el que
-   sea). La carpeta no dice nada: la USB y la carpeta de la casa tienen las dos clases. */
+/* Who made the network: the file's NAME is looked at, not the folder it is in. Samsung's are the ones that come with its converter
+   (mde_*, Disp_*); all the rest is native (our .onnx or whichever). The folder says nothing: the USB and the home folder have both
+   kinds. */
 static QString deQuienEs(const QString &nombreArchivo) {
   return slotRed(nombreArchivo.toStdString()) == 1 ? QString::fromUtf8("Samsung replicate")
                                                    : QString::fromUtf8("Native");
@@ -128,7 +127,7 @@ static bool esNativa(const QString &ruta, const QStringList &carpetasNativas) {
   return false;
 }
 
-/* Las carpetas que contamos como "de la casa". */
+/* The folders we count as "our own". */
 static QStringList carpetasNativas() {
   const char *home = std::getenv("HOME");
   const std::string h(home ? home : "/home");
@@ -137,7 +136,7 @@ static QStringList carpetasNativas() {
          << QString::fromStdString(h + "/Documentos/LU agent/odysseyvk-linux/modelos");
 }
 
-/* Las rutas de las redes, ordenadas y con el grupo marcado, para la lista desplegable. */
+/* The networks' paths, sorted and with the group marked, for the drop-down list. */
 static QList<Red> redesDelDisco(const std::string &modeloEnUso) {
   const QStringList nativas = carpetasNativas();
   QStringList dirs = nativas;
@@ -166,15 +165,15 @@ static QList<Red> redesDelDisco(const std::string &modeloEnUso) {
     }
   }
   std::sort(salida.begin(), salida.end(), [](const Red &a, const Red &b) {
-    if (a.nativa != b.nativa) return a.nativa;      /* las nativas primero */
+    if (a.nativa != b.nativa) return a.nativa;      /* the native ones first */
     return a.ruta < b.ruta;
   });
   return salida;
 }
 
 
-/* Que hace cada numero, en una linea, para el globo del raton y para los avisos. Son las mismas
-   palabras que estan comentadas en weave.h y en el README, resumidas. */
+/* What each number does, in one line, for the mouse's tooltip and for the notices. They are the same words commented in weave.h and
+   in the README, summarised. */
 static QString paraQueEs(const char *nombre) {
   const std::string k(nombre);
   if (k == "fase") return QString::fromUtf8("corre la trama de lado: con 0 cae donde la puso Samsung; se afina hasta que las franjas desaparecen");
@@ -204,16 +203,15 @@ static QString numTexto(double v) {
   return s;
 }
 
-/* ---------------- el globo transparente que sigue al raton sobre cada barra ----------------
-   El deslizador no dice en pantalla que numero estas tocando: la caja de la derecha se actualiza
-   cuando el visor responde, medio segundo despues. Este globo se planta junto al cursor mientras se
-   arrastra o se pasa por encima y cuenta el valor de verdad en ese momento: que numero es, cuanto
-   vale, de cuanto a cuanto se mueve, y cuanto valia de fabrica si ya lo cambiamos. */
+/* ---------------- the transparent balloon that follows the mouse over each bar ----------------
+   The slider does not say on screen which number is being touched: the box on the right updates when the viewer answers, half a
+   second later. This balloon stands next to the cursor while dragging or hovering and tells the real value at that moment: which
+   number it is, what it is worth, from what to what it moves, and what its default was if it has been changed. */
 class Burbuja : public QObject {
  public:
   explicit Burbuja(QObject *parent = nullptr) : QObject(parent) {}
   void ponTexto(QObject *barra, std::function<QString()> texto) { textos_[barra] = std::move(texto); }
-  void refrescar(QWidget *barra);   /* cuando el numero cambia por teclado o por senal, no por raton */
+  void refrescar(QWidget *barra);   /* when the number changes by keyboard or by signal, not by mouse */
   bool eventFilter(QObject *obj, QEvent *ev) override;
 
  private:
@@ -228,8 +226,8 @@ void Burbuja::mostrar(const QString &texto) {
   if (!globo_) {
     globo_ = new QWidget(nullptr, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
                                    Qt::WindowTransparentForInput);
-    globo_->setAttribute(Qt::WA_TranslucentBackground);      /* las esquinas, transparentes de verdad */
-    globo_->setAttribute(Qt::WA_ShowWithoutActivating);      /* no le roba el foco a la ventana */
+    globo_->setAttribute(Qt::WA_TranslucentBackground);      /* the corners, really transparent */
+    globo_->setAttribute(Qt::WA_ShowWithoutActivating);      /* it does not steal the window's focus */
     auto *caja = new QVBoxLayout(globo_);
     caja->setContentsMargins(0, 0, 0, 0);
     nota_ = new QLabel(globo_);
@@ -253,10 +251,9 @@ void Burbuja::mostrar(const QString &texto) {
   if (!globo_->isVisible()) globo_->show();
 }
 
-/* El cambio de numero de un deslizador llega como senal, no como evento, y el filtro de arriba no la
-   ve. Esta funcion la usan las conexiones de valueChanged y solo planta el globo si estamos de verdad
-   encima (arrastrando) o si la barra tiene el teclado: asi el globo no sale cuando el numero lo mueve
-   el visor desde su fichero de estado. */
+/* A slider's change of number arrives as a signal, not as an event, and the filter above does not see it. This function is used by
+   the valueChanged connections and only puts the balloon up if we are really over it (dragging) or if the bar has the keyboard: that
+   way the balloon does not come out when the viewer moves the number from its state file. */
 void Burbuja::refrescar(QWidget *barra) {
   const auto it = textos_.find(barra);
   if (it == textos_.end()) return;
@@ -283,7 +280,7 @@ bool Burbuja::eventFilter(QObject *obj, QEvent *ev) {
       break;
     case QEvent::Leave: {
       QSlider *desl = qobject_cast<QSlider *>(obj);
-      if (!desl || !desl->isSliderDown()) ocultar();   /* arrastrando fuera de la barra, el globo sigue */
+      if (!desl || !desl->isSliderDown()) ocultar();   /* dragging outside the bar, the balloon goes on */
       break;
     }
     case QEvent::WindowDeactivate:
@@ -295,7 +292,7 @@ bool Burbuja::eventFilter(QObject *obj, QEvent *ev) {
   return QObject::eventFilter(obj, ev);
 }
 
-/* ---------------- la ventana ---------------- */
+/* ---------------- the window ---------------- */
 
 struct Fila {
   const ajuste::Clave *clave = nullptr;
@@ -306,12 +303,12 @@ struct Fila {
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   QApplication::setApplicationName("odysseyvk-ajustes");
-  migrarDatosDeViejoNombre();   /* si los datos siguen en la carpeta del nombre viejo, los copiamos */
+  migrarDatosDeViejoNombre();   /* if the data are still in the old name's folder, we copy them */
 
-  /* `--prueba` sirve para comprobar la ventana sin pantalla (por ssh, o con QT_QPA_PLATFORM=offscreen):
-     cuenta lo que ve en el disco y en los ficheros del visor y sale sin abrir nada.
-     `--vista` abre la ventana con la casilla de Previsualizacion ya marcada (comodo por ssh, y para
-     probar el idilio con la camara sin tener que andar pulsando nada en una pantalla). */
+  /* `--prueba` serves to check the window without a screen (over ssh, or with QT_QPA_PLATFORM=offscreen): it tells what it sees on the
+     disk and in the viewer's files and exits without opening anything.
+     `--vista` opens the window with the Previsualizacion checkbox already ticked (handy over ssh, and to test the camera's side without
+     having to click anything on a screen). */
   bool arrancarConVista = false;
   for (int i = 1; i < argc; i++)
     if (std::strcmp(argv[i], "--vista") == 0) arrancarConVista = true;
@@ -359,7 +356,7 @@ int main(int argc, char **argv) {
                                  " KB, hace " + QString::number(fi.lastModified().secsTo(QDateTime::currentDateTimeUtc())) +
                                  " s").toUtf8().constData()
                               : "todavia no la volco ningun visor");
-      if (fi.exists()) {   /* la decodifica igual que la hoja de camara, para probarla sin pantalla */
+      if (fi.exists()) {   /* decodes it like the camera sheet, to test it without a screen */
         QFile f(fi.absoluteFilePath());
         QImage cuadro;
         if (f.open(QIODevice::ReadOnly)) cuadro.loadFromData(f.readAll());
@@ -398,8 +395,8 @@ int main(int argc, char **argv) {
 
   QWidget ventana;
   ventana.setWindowTitle(QString::fromUtf8("Ajustes del visor 3D (proceso aparte)"));
-  /* el icono de la ventana: si `install.sh` se corrio, el del tema (hicolor) es el mismo que el del
-     lanzador del escritorio; si no, se busca el png de la carpeta assets. Sin esto Qt pone su gota. */
+  /* the window's icon: if `install.sh` was run, the theme's (hicolor) is the same as the desktop launcher's; otherwise, the png of the
+     assets folder is looked for. Without this Qt puts its own. */
   {
     QIcon icono = QIcon::fromTheme(QString::fromUtf8("odysseyvk"));
     if (icono.isNull()) {
@@ -418,10 +415,9 @@ int main(int argc, char **argv) {
     }
     if (!icono.isNull()) ventana.setWindowIcon(icono);
   }
-  /* desde v0.54 la ventana tiene hojas: la de siempre (trama, redes, guardados, log) y la de la
-     camara que hace el Facetracking. Desde v0.57 la primera es "General": ahi va lo breve de la app,
-     el modo de legado y toda la camara. La hoja de siempre se llama "Edicion avanzada" y se apaga
-     entera mientras el visor esta en modo de legado. */
+  /* since v0.54 the window has sheets: the usual one (weave, networks, saved, log) and that of the camera that does the face tracking.
+     Since v0.57 the first one is "General": the app's short part, the legacy mode and the whole camera go there. The usual sheet is
+     called "Edicion avanzada" and is turned off whole while the viewer is in legacy mode. */
   auto *cajaVentana = new QVBoxLayout(&ventana);
   auto *pestanas = new QTabWidget(&ventana);
   auto *hojaGeneral = new QWidget(pestanas);
@@ -432,12 +428,12 @@ int main(int argc, char **argv) {
   pestanas->addTab(hojaTrama, QString::fromUtf8("Edicion avanzada"));
   cajaVentana->addWidget(pestanas);
 
-  /* ---- arriba: con quien estamos hablando ---- */
+  /* ---- at the top: who we are talking to ---- */
   auto *estado = new QLabel(&ventana);
   estado->setTextInteractionFlags(Qt::TextSelectableByMouse);
   principal->addWidget(estado);
 
-  /* ---- hoja General: el estado breve, el modo y la sesion que esta abierta ---- */
+  /* ---- General sheet: the short state, the mode and the open session ---- */
   auto *tituloGeneral = new QLabel(hojaGeneral);
   tituloGeneral->setTextFormat(Qt::RichText);
   tituloGeneral->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -454,8 +450,7 @@ int main(int argc, char **argv) {
 
   auto *grupoModo = new QGroupBox(QString::fromUtf8("Modo de la app"), hojaGeneral);
   auto *cajaModo = new QVBoxLayout(grupoModo);
-  /* la casilla del modo: el cuadro de verificacion no ensena HTML, asi que la letra se pone en negrita
-     con la propia fuente */
+  /* the mode's checkbox: the check box does not show HTML, so the letters are made bold with the font itself */
   auto *checkLegado = new QCheckBox(QString::fromUtf8("modo de legado"), grupoModo);
   {
     QFont fuenteModo = checkLegado->font();
@@ -501,8 +496,8 @@ int main(int argc, char **argv) {
   cajaSesion->addWidget(notaSesion);
   cajaGeneral->addWidget(grupoSesion);
 
-  /* el modo se escribe en el ajuste de siempre (serve.conf) y, si hay un visor abierto, se le manda la
-     orden por el canal: lo cambia en caliente, sin cerrar la sesion */
+  /* the mode is written in the usual setting (serve.conf) and, if there is an open viewer, the order is sent through the channel: it
+     changes it live, without closing the session */
   QObject::connect(checkLegado, &QCheckBox::clicked, &ventana, [&]() {
     const bool querido = checkLegado->isChecked();
     std::string err;
@@ -518,8 +513,8 @@ int main(int argc, char **argv) {
                              : QString::fromStdString(err)));
   });
 
-  /* la trama y la pastilla de la sesion que esta delante: la misma tecla Ctrl+Shift+1 y Ctrl+Shift+F1
-     del visor, pero desde aqui, sin tener que enfocar su ventana */
+  /* the weave and the pill of the session in front: the same keys Ctrl+Shift+1 and Ctrl+Shift+F1 of the viewer, but from here, without
+     having to focus its window */
   const auto ordenCanal = [](const char *clave, const char *valor, std::string *err) {
     return ajuste::escribir(std::map<std::string, double>(), std::string(),
                             {{std::string(clave), std::string(valor)}}, err);
@@ -539,8 +534,8 @@ int main(int argc, char **argv) {
                                   .arg(QString::fromStdString(err)));
   });
 
-  /* el Facetracking de la proxima sesion: lo lee el vigilante al armar la sesion, por eso no se manda
-     por el canal, se escribe en el ajuste */
+  /* the next session's face tracking: the watcher reads it when setting the session up, that is why it is not sent through the channel,
+     it is written in the setting */
   QObject::connect(checkRastreo, &QCheckBox::clicked, &ventana, [&]() {
     std::string err;
     const bool ok = ajuste::fijarEnServeConf("rastreo", checkRastreo->isChecked() ? "si" : "no", &err);
@@ -550,17 +545,16 @@ int main(int argc, char **argv) {
                                  .arg(QString::fromStdString(err)));
   });
 
-  /* ---- de fabrica y puestas: de donde se parte y con que red estamos hablando ---- */
+  /* ---- defaults and set ones: where one starts from and which network we are talking to ---- */
   const std::map<std::string, double> fabrica = ajuste::valoresFabrica();
-  std::string redPuesta;   /* la que tiene abierta el visor ahora mismo (la cuenta el fichero estado) */
-  QStringList extras;      /* los .onnx que elegimos a mano y no viven en las carpetas que escaneamos */
+  std::string redPuesta;   /* the one the viewer has open right now (the state file says so) */
+  QStringList extras;      /* the .onnx we chose by hand and that do not live in the folders we scan */
 
-  /* ---- las redes: a la izquierda las que hay en el disco (stock), a la derecha las que tenemos
-         a mano para poner, y al lado, independiente, los guardados ------------------------------
-     Antes era una sola lista desplegable: no dejaba ver que redes habia sin desplegar, no guardaba la
-     eleccion entre arranques, y no decia nada de lo que se habia cambiado para cada una. Ahora son
-     dos listas lado a lado con flechas en el medio, y una tercera de guardados que se llena sola con
-     las redes cuyos numeros se salieron de fabrica. */
+  /* ---- the networks: on the left the ones on the disk (stock), on the right the ones at hand to set, and next to them, independent,
+         the saved ones ------------------------------
+     Before, it was a single drop-down list: it did not let one see which networks there were without dropping it down, it did not keep
+     the choice between starts, and it said nothing of what had been changed for each one. Now they are two lists side by side with arrows
+     in the middle, and a third one of saved ones that fills itself with the networks whose numbers left the defaults. */
   auto *grupoRed = new QGroupBox(QString::fromUtf8("Redes de profundidad (2D a 3D): disponibles, seleccionadas y guardadas"), &ventana);
   auto *cajaRed = new QHBoxLayout(grupoRed);
 
@@ -650,7 +644,7 @@ int main(int argc, char **argv) {
   cajaRed->addWidget(grupoGuard, 6);
   principal->addWidget(grupoRed);
 
-  /* ---------------- las tres listas ---------------- */
+  /* ---------------- the three lists ---------------- */
   const auto rutasDeLista = [](QListWidget *l) {
     QStringList r;
     for (int i = 0; i < l->count(); ++i) {
@@ -661,10 +655,10 @@ int main(int argc, char **argv) {
   };
   const auto itemFijo = [](QListWidget *l, const QString &texto) {
     auto *it = new QListWidgetItem(texto, l);
-    it->setFlags(Qt::NoItemFlags);   /* titulo o aviso: no se puede elegir */
+    it->setFlags(Qt::NoItemFlags);   /* title or notice: it cannot be chosen */
   };
-  /* las listas se rellenan solas dos veces por segundo, asi que al rehacerlas devolvemos la seleccion
-     que tenia el usuario (por ruta, no por numero de renglon: los renglones se mueven) */
+  /* the lists fill themselves twice per second, so when remaking them we give back the selection the user had (by path, not by row
+     number: rows move) */
   const auto seleccionDe = [](QListWidget *l) {
     return l->currentItem() ? l->item(l->currentRow())->data(Qt::UserRole).toString() : QString();
   };
@@ -682,8 +676,8 @@ int main(int argc, char **argv) {
   };
   const auto etiquetaRed = [&](const QString &ruta, bool puesta) {
     const QFileInfo fi(ruta);
-    /* el nombre tal cual, y detras quien la hizo: Native o Samsung replicate. Sin separaciones ni
-       encabezaos en la lista: solo una marca al final de cada renglon. */
+    /* the name as it is, and behind it who made it: Native or Samsung replicate. Without separations or headings in the list: just a mark
+       at the end of each row. */
     QString texto = fi.fileName() + "  (" + QString::number(fi.size() / 1024) + " KB)  ·  " +
                     deQuienEs(fi.fileName());
     const QString aviso = avisoConocido(fi.fileName());
@@ -704,8 +698,8 @@ int main(int argc, char **argv) {
       it->setData(Qt::UserRole, r.ruta);
       it->setToolTip(r.ruta + (r.aviso.isEmpty() ? QString() : QString::fromUtf8("\n") + r.aviso));
     };
-    /* una sola lista, sin dividir en "las de siempre" y "las otras": lo unico que importa de una
-       red es si es de Samsung o nativa, y eso va escrito en el renglon. */
+    /* a single list, without dividing into "the usual ones" and "the others": the only thing that matters of a network is whether it is
+       Samsung's or native, and that is written in the row. */
     for (const Red &r : redes) poneRed(r);
     for (const QString &r : extras) {
       bool esta = false;
@@ -782,7 +776,7 @@ int main(int argc, char **argv) {
     return QString::fromStdString(redPuesta);
   };
 
-  /* ---- el overlay FORZADO en el escritorio del monitor ---- */
+  /* ---- the overlay FORCED on the monitor's desktop ---- */
   auto *grupoEscritorio = new QGroupBox(QString::fromUtf8("Overlay en el escritorio del monitor (sin video)"), &ventana);
   auto *cajaEscritorio = new QHBoxLayout(grupoEscritorio);
   auto *botonEscritorio = new QPushButton(QString::fromUtf8("Poner el overlay en el escritorio"), grupoEscritorio);
@@ -799,8 +793,8 @@ int main(int argc, char **argv) {
   cajaEscritorio->addWidget(notaEscritorio, 1);
   principal->addWidget(grupoEscritorio);
 
-  /* que sesion tiene abierta el vigilante: `escritorio` (la forzada con este boton), `video` o
-     `ninguna`. Lo cuenta el hub en ~/.local/state/odysseyvk/hub, una vez por segundo. */
+  /* which session the watcher has open: `escritorio` (the one forced with this button), `video` or `ninguna`. The hub tells it in
+     ~/.local/state/odysseyvk/hub, once per second. */
   QString sesionHub;
   QObject::connect(botonEscritorio, &QPushButton::clicked, &ventana, [&]() {
     const bool quiere = (sesionHub != "escritorio");
@@ -814,17 +808,17 @@ int main(int argc, char **argv) {
                                    : QString::fromUtf8("orden enviada: quitarlo"));
   });
 
-  /* ---- los numeros: un deslizador y una caja por numero ---- */
-  /* lo que llevamos escrito y aun no confirmado por el visor (lo usa el globo para decir "enviando") */
+  /* ---- the numbers: a slider and a box per number ---- */
+  /* what we have written and the viewer has not yet confirmed (the balloon uses it to say "enviando") */
   std::map<std::string, double> pendiente;
 
   auto *grupoNum = new QGroupBox(QString::fromUtf8("Numeros de la trama y del conversor (el globo sigue al raton)"), &ventana);
   auto *forma = new QFormLayout(grupoNum);
   forma->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
-  /* El globo que sale junto al cursor. Cada deslizador y cada caja le prestan una funcion que arma el
-     texto con el valor que se esta tocando EN ESTE MOMENTO (no el que confirmo el visor hace medio
-     segundo), el rango, el paso, cuanto valia de fabrica y para que sirve ese numero. */
+  /* The balloon that comes out next to the cursor. Each slider and each box lends it a function that builds the text with the value being
+     touched AT THIS MOMENT (not the one the viewer confirmed half a second ago), the range, the step, what its default was and what that
+     number is for. */
   auto *burb = new Burbuja(&ventana);
   const auto globo = [&](const ajuste::Clave &c, double valor) {
     QString t = "<b>" + QString::fromUtf8(c.etiqueta) + "</b>";
@@ -854,9 +848,9 @@ int main(int argc, char **argv) {
     fila->addWidget(caja, 0);
     forma->addRow(QString::fromUtf8(c.etiqueta), fila);
     filas.push_back(Fila{&c, desl, caja});
-    /* el globo, también sobre la caja: ahi se teclea y tambien hay que decir que numero es.
-       Ojo: se captura el PUNTERO a la clave (viva, esta en la tabla estatica de ajuste.cpp), no la
-       variable del bucle, que se muere al acabar la vuelta. */
+    /* the balloon, over the box too: one types there and it also has to be said which number it is.
+       Careful: the POINTER to the key is captured (alive, it is in ajuste.cpp's static table), not the loop's variable, which dies at the
+       end of the iteration. */
     const ajuste::Clave *p = &c;
     burb->ponTexto(desl, [&globo, p, desl]() { return globo(*p, delDeslizador(*p, desl->value())); });
     burb->ponTexto(caja, [&globo, p, caja]() { return globo(*p, caja->value()); });
@@ -868,7 +862,7 @@ int main(int argc, char **argv) {
   }
   principal->addWidget(grupoNum);
 
-  /* ---- lo ultimo que se toco, tal como lo apunto el visor ---- */
+  /* ---- what was last touched, as the viewer noted it ---- */
   auto *grupoLog = new QGroupBox(QString::fromUtf8("Lo ultimo que se cambio (preferencias.log)"), &ventana);
   auto *cajaLog = new QVBoxLayout(grupoLog);
   auto *log = new QPlainTextEdit(grupoLog);
@@ -880,25 +874,23 @@ int main(int argc, char **argv) {
   cajaLog->addWidget(log);
   principal->addWidget(grupoLog, 1);
 
-  /* ================= la hoja de la camara (v0.54) =========================================
-     Con que camara se esta siguiendo la cara, y que esta viendo esa camara. Dos nombres fijos:
-     `3D Studio` es la integrada del Odyssey (USB 04e8:20d7, "3D Stereo WebCam": dos vistas
-     calibradas de fabrica, 1280x480 = dos vistas de 640x480 lado a lado) y `fallback` es
-     cualquier webcam aparte, que mide la distancia por el ancho de la cara. No se ofrece
-     encender ni apagar el rastreo: si la camara abre, manda la camara.
+  /* ================= the camera sheet (v0.54) =========================================
+     Which camera the face is being followed with, and what that camera is seeing. Two fixed names: `3D Studio` is the Odyssey's built-in
+     one (USB 04e8:20d7, "3D Stereo WebCam": two factory calibrated views, 1280x480 = two 640x480 views side by side) and `fallback` is any
+     other webcam, which measures the distance by the width of the face. Turning the tracking on or off is not offered: if the camera
+     opens, the camera rules.
 
-     La vista la manda quien tenga la camara abierta, y la camara del monitor no se puede tener
-     abierta dos veces: su puerto de control UVC se pone terco si lo toca otro proceso. Mientras hay
-     una sesion 3D que usa la camara, el unico que la abre es el visor. Con la casilla de
-     Previsualizacion marcada pasan dos cosas segun quien este delante:
-       - si hay sesion 3D y esa sesion quiere la camara, esta ventana le manda `vista = 1` al visor y
-         el visor guarda un cuadro ocho veces por segundo en vez de uno cada dos;
-       - si no hay sesion, o la sesion no usa la camara, esta ventana levanta `odysseyvk ctl vista` de
-         hijo: abre la camara suelta, sin rastreo, y la suelta en cuanto el visor la quiere.
-     Con la casilla desmarcada no llega nada nuevo: se queda en pantalla el ultimo cuadro que hubo y
-     el texto de al lado dice lo viejo que es. */
-  /* desde v0.57 la camara del Facetracking ya no tiene hoja propia: vive al fondo de la hoja General,
-     asi que la variable apunta a esa misma hoja y todo lo demas queda igual que estaba */
+     The view is sent by whoever has the camera open, and the monitor's camera cannot be open twice: its UVC control port gets stubborn if
+     another process touches it. While there is a 3D session using the camera, the only one that opens it is the viewer. With the
+     Previsualizacion checkbox ticked two things happen depending on who is in front:
+       - if there is a 3D session and that session wants the camera, this window sends `vista = 1` to the viewer and the viewer saves a
+         frame eight times per second instead of one every two;
+       - if there is no session, or the session does not use the camera, this window starts `odysseyvk ctl vista` as a child: it opens the
+         camera alone, without tracking, and releases it as soon as the viewer wants it.
+     With the checkbox unticked nothing new arrives: the last frame there was stays on screen and the text next to it says how old it
+     is. */
+  /* since v0.57 the face tracking's camera no longer has its own sheet: it lives at the bottom of the General sheet, so the variable points
+     to that same sheet and all the rest stays as it was */
   QWidget *hojaCamara = hojaGeneral;
   QVBoxLayout *cajaCamara = cajaGeneral;
   auto *tituloCamara = cabecita(hojaCamara, QString::fromUtf8(
@@ -923,10 +915,9 @@ int main(int argc, char **argv) {
   selloCamara->setWordWrap(true);
   cajaCamara->addWidget(selloCamara);
 
-  /* la casilla de Previsualizacion (v0.58): marcada = la camara se ve aqui y SE QUEDA viendo en vivo
-     mientras este marcada, haya o no una sesion 3D abierta. Quien manda los cuadros depende de quien
-     tenga la camara: el visor si su sesion la esta usando, `ctl vista` levantado por esta ventana si no
-     la tiene nadie. Es una casilla y no un boton: no hay que estar pulsando nada para seguir viendola. */
+  /* the Previsualizacion checkbox (v0.58): ticked = the camera is seen here and STAYS seen live while it is ticked, whether or not there
+     is an open 3D session. Who sends the frames depends on who has the camera: the viewer if its session is using it, `ctl vista` started
+     by this window if nobody has it. It is a checkbox and not a button: one does not have to keep pressing anything to go on seeing it. */
   auto *filaCasilla = new QHBoxLayout();
   auto *casillaVista = new QCheckBox(QString::fromUtf8("Previsualizacion (la camara aqui, en vivo)"), hojaCamara);
   casillaVista->setToolTip(QString::fromUtf8(
@@ -948,7 +939,7 @@ int main(int argc, char **argv) {
   auto *filaVista = new QHBoxLayout();
   auto *vistaCamara = new QLabel(hojaCamara);
   vistaCamara->setFrameShape(QFrame::StyledPanel);
-  vistaCamara->setMinimumSize(660, 264);   /* 1280x480 entre 2 = 640x240, con su aire */
+  vistaCamara->setMinimumSize(660, 264);   /* 1280x480 over 2 = 640x240, with some air */
   vistaCamara->setAlignment(Qt::AlignCenter);
   vistaCamara->setText(QString::fromUtf8("(sin vista)"));
   filaVista->addWidget(vistaCamara, 3);
@@ -980,9 +971,8 @@ int main(int argc, char **argv) {
   cajaCamara->addWidget(notaCamara);
   cajaCamara->addStretch(1);
 
-  /* las camaras del sistema, con su nombre y si estan ocupadas. Se vuelven a mirar poco (cada 4 s
-     o al pulsar el boton): `describe` abre cada nodo para leerle el nombre y los modos, y a la
-     camara del monitor no hay que abrirla veinte veces por segundo. */
+  /* the system's cameras, with their name and whether they are busy. They are looked at again seldom (every 4 s or on pressing the
+     button): `describe` opens each node to read its name and modes, and the monitor's camera must not be opened twenty times per second. */
   std::vector<Camera::Info> camaras;
   std::string firmaCamaras;
   const auto mirarCamaras = [&]() {
@@ -1017,7 +1007,7 @@ int main(int argc, char **argv) {
       if (c.ocupada) texto += QString::fromUtf8("  ·  LA TIENE ABIERTA OTRO PROCESO");
       comboCam->addItem(texto, QString::fromStdString(c.path));
     }
-    /* la elegida en serve.conf, si sigue existiendo; si no, la que este abierta ahora */
+    /* the one chosen in serve.conf, if it still exists; otherwise, the one open now */
     QString marcar = puesta;
     if (marcar.isEmpty() || !std::any_of(camaras.begin(), camaras.end(),
                                          [&](const Camera::Info &c) { return c.path == marcar.toStdString(); }))
@@ -1031,34 +1021,33 @@ int main(int argc, char **argv) {
   };
   mirarCamaras();
 
-  /* ---------------- la casilla de Previsualizacion: quien manda los cuadros ----------------
-     `camara.jpg` lo puede estar escribiendo el visor (ocho veces por segundo si le mandamos
-     `vista = 1`) o el hijo `odysseyvk ctl vista` que levantamos nosotros. La regla es una sola: la
-     camara del monitor no puede estar abierta dos veces, asi que el hijo solo se levanta cuando el
-     visor no la esta usando, y se cae en cuanto el visor la pide (el hijo mira `estado` y se va solo,
-     codigo 3). La casilla marcada significa "que se quede viendo": si el hijo se acaba (le dimos 60 s)
-     se levanta otro, y si el visor se lleva la camara le pasamos la orden a el. */
-  QProcess *hijoVista = new QProcess(&ventana);   /* con la ventana de padre: se va con ella */
-  bool vistaMarcada = false;      /* lo que pidio el usuario con la casilla */
-  bool vistaMandada = false;      /* el ultimo `vista = ...` que le quedo dicho al visor */
-  bool soltandoHijo = false;      /* mientras nosotros lo cerramos, su salida no es un fallo */
-  int fallosHijo = 0;             /* aperturas que fallaron: a la tercera se insiste cada diez segundos */
-  bool sinPrograma = false;       /* si no hay `odysseyvk` a mano, no hay nada que reintentar */
-  QDateTime ultimoLevantado;      /* para no levantar el hijo cada dos por tres */
+  /* ---------------- the Previsualizacion checkbox: who sends the frames ----------------
+     `camara.jpg` may be being written by the viewer (eight times per second if we send it `vista = 1`) or by the child
+     `odysseyvk ctl vista` we start. There is a single rule: the monitor's camera cannot be open twice, so the child is only started when the
+     viewer is not using it, and falls as soon as the viewer asks for it (the child looks at `estado` and leaves by itself, code 3). The
+     ticked checkbox means "keep watching": if the child ends (we gave it 60 s) another one is started, and if the viewer takes the camera we
+     pass the order to it. */
+  QProcess *hijoVista = new QProcess(&ventana);   /* with the window as parent: it goes with it */
+  bool vistaMarcada = false;      /* what the user asked for with the checkbox */
+  bool vistaMandada = false;      /* the last `vista = ...` the viewer was told */
+  bool soltandoHijo = false;      /* while we are closing it, its exit is not a failure */
+  int fallosHijo = 0;             /* openings that failed: from the third on it is retried every ten seconds */
+  bool sinPrograma = false;       /* if there is no `odysseyvk` at hand, there is nothing to retry */
+  QDateTime ultimoLevantado;      /* so as not to start the child every moment */
   QDateTime ultimaVistaMandada;
-  QString modoVista;              /* "visor" | "hijo" | "" : quien esta mandando los cuadros ahora */
-  QString notaVista;              /* el porque, para el texto de al lado del recuadro */
+  QString modoVista;              /* "visor" | "hijo" | "" : who is sending the frames now */
+  QString notaVista;              /* the reason, for the text next to the box */
 
-  /* la programita que abre la camara suelta: se busca al lado de esta ventana y luego en el PATH
-     (instalada, queda en /usr/local/bin junto a `odysseyvk-ajustes`) */
+  /* the little program that opens the camera alone: it is looked for next to this window and then in the PATH (installed, it is in
+     /usr/local/bin next to `odysseyvk-ajustes`) */
   const auto programaOdyssey = [&]() {
     const QString lado = QCoreApplication::applicationDirPath() + "/odysseyvk";
     if (QFileInfo(lado).isFile()) return lado;
     return QStandardPaths::findExecutable("odysseyvk");
   };
 
-  /* cerrar el hijo sin dejar la camara agarrada: primero se le escribe una linea por la entrada (el
-     hijo mira su entrada y se va solo, soltando el dispositivo bien) y si no, senal de termino */
+  /* closing the child without leaving the camera held: first a line is written to its input (the child looks at its input and leaves by
+     itself, releasing the device properly) and otherwise, a termination signal */
   const auto soltarHijoVista = [&]() {
     if (hijoVista->state() == QProcess::NotRunning) return;
     soltandoHijo = true;
@@ -1085,9 +1074,8 @@ int main(int argc, char **argv) {
     return true;
   };
 
-  /* la pintura del recuadro: se decodifica solo si el fichero cambio. La ultima imagen buena SE QUEDA
-     en pantalla si despues dejan de llegar cuadros (es mejor un cuadro viejo que un recuadro vacio):
-     lo viejo que es se dice en el texto de al lado, no encima de la imagen. */
+  /* the box's painting: it is decoded only if the file changed. The last good image STAYS on screen if frames stop arriving afterwards (an
+     old frame is better than an empty box): how old it is is said in the text next to it, not over the image. */
   long long cuadroTamano = -1;
   QDateTime cuadroHora;
   long long cuadroViejos = -1;
@@ -1101,7 +1089,7 @@ int main(int argc, char **argv) {
     }
     const QDateTime hora = fi.lastModified();
     cuadroViejos = hora.secsTo(QDateTime::currentDateTimeUtc());
-    if (cuadroTamano == (long long)fi.size() && cuadroHora == hora) return;   /* es el mismo cuadro */
+    if (cuadroTamano == (long long)fi.size() && cuadroHora == hora) return;   /* it is the same frame */
     cuadroHora = hora;
     cuadroTamano = (long long)fi.size();
     QFile f(fi.absoluteFilePath());
@@ -1114,8 +1102,8 @@ int main(int argc, char **argv) {
     }
   };
 
-  /* poner las cosas como quiere la casilla. Se llama en cada vuelta del refresco (dos por segundo),
-     que es cuando sabemos quien esta vivo por lo fresco que viene `estado`. */
+  /* putting things the way the checkbox wants. It is called on each refresh (two per second), which is when we know who is alive by how
+     fresh `estado` comes. */
   const auto reconciliarVista = [&](const std::map<std::string, std::string> &est) {
     long long estadoViejo = 999;
     const QFileInfo fiEstado(QString::fromStdString(ajuste::rutaEstado()));
@@ -1131,9 +1119,8 @@ int main(int argc, char **argv) {
       return;
     }
     if (visorQuiereCamara) {
-      /* la camara es del visor: fuera el hijo y que mande el los cuadros. Si el visor dice que su
-         cadencia no es rapida es que la sesion acaba de arrancar y se le olvido la orden: se reenvia,
-         con calma, una vez por segundo como mucho. */
+      /* the camera is the viewer's: the child out and let it send the frames. If the viewer says its pace is not fast, the session has just
+         started and it forgot the order: it is sent again, calmly, once per second at most. */
       soltarHijoVista();
       modoVista = "visor";
       const QString cadencia = est.count("camara_vista") ? QString::fromStdString(est.at("camara_vista"))
@@ -1143,15 +1130,13 @@ int main(int argc, char **argv) {
       if (cadencia != "rapida" && desde > 1200 && !mandarVistaAlVisor(true)) modoVista.clear();
       return;
     }
-    /* nadie mas quiere la camara: la abrimos nosotros. Si el visor estaba vivo y le habiamos pedido
-       cuadros rapidos, se le quita la orden de encima. */
+    /* nobody else wants the camera: we open it. If the viewer was alive and we had asked it for fast frames, the order is taken off it. */
     if (vistaMandada) mandarVistaAlVisor(false);
     if (hijoVista->state() != QProcess::NotRunning) { modoVista = "hijo"; return; }
     const qint64 desdeIntento = ultimoLevantado.isValid()
                                     ? ultimoLevantado.msecsTo(QDateTime::currentDateTime()) : 999999;
-    /* si la camara esta terca se sigue intentando, pero con calma: un intento cada segundo y medio
-       mientras va nuevo, y ya cada diez segundos despues de tres fallos. La mayoria de las veces ni se
-       intenta, porque el listado de camaras dice si la tiene otro proceso. */
+    /* if the camera is stubborn it keeps being tried, but calmly: one attempt every second and a half while it is new, and then every ten
+       seconds after three failures. Most of the time it is not even tried, because the camera list says whether another process has it. */
     if (sinPrograma || desdeIntento < (fallosHijo >= 3 ? 10000 : 1500)) return;
     const QString prog = programaOdyssey();
     if (prog.isEmpty()) {
@@ -1182,7 +1167,7 @@ int main(int argc, char **argv) {
   QObject::connect(hijoVista, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), &ventana,
                    [&](int codigo, QProcess::ExitStatus) {
                      modoVista.clear();
-                     if (soltandoHijo) return;   /* lo cerramos nosotros: no hay nada que contar */
+                     if (soltandoHijo) return;   /* we close it: there is nothing to tell */
                      const bool agunto = ultimoLevantado.isValid() &&
                                          ultimoLevantado.msecsTo(QDateTime::currentDateTime()) > 3000;
                      if (agunto) fallosHijo = 0;
@@ -1204,11 +1189,11 @@ int main(int argc, char **argv) {
                      }
                    });
 
-  /* la hoja entera, dos veces por segundo, con lo que hay en `estado` y en serve.conf */
+  /* the whole sheet, twice per second, with what is in `estado` and in serve.conf */
   const auto refrescarCamara = [&](const std::map<std::string, std::string> &est,
                                    const std::map<std::string, std::string> &hub) {
-    /* primero se pone cada cosa en su sitio segun la casilla (hijo fuera si el visor quiere la camara,
-       orden `vista = 1` si no...), y despues se pinta con lo que haya salido */
+    /* first each thing is put in its place according to the checkbox (child out if the viewer wants the camera, `vista = 1` order
+       otherwise...), and then it is painted with whatever came out */
     reconciliarVista(est);
     const QString vivo = est.count("facetracking") ? QString::fromStdString(est.at("facetracking")) : QString();
     const QString ahora = est.count("camara") ? QString::fromStdString(est.at("camara")) : QString();
@@ -1223,7 +1208,7 @@ int main(int argc, char **argv) {
     const QString pedida = dame("camara");
     const QString rastreoPuesto = dame("rastreo");
 
-    /* el sello: Stereo (3D Studio) o Externa, en la boca de la hoja */
+    /* the stamp: Stereo (3D Studio) or Externa, at the top of the sheet */
     QString sello, color;
     if (vivo == "abierto") {
       if (tipo == "3D Studio") { sello = "FACETRACKING ACTIVO · Stereo (3D Studio, camara integrada del monitor)"; color = "#1f7a3d"; }
@@ -1239,7 +1224,7 @@ int main(int argc, char **argv) {
     selloCamara->setText(QString::fromUtf8("<span style='background:%1;color:white;padding:4px 8px;'>"
                                            "<b>%2</b></span>").arg(color, sello.toHtmlEscaped()));
 
-    /* que camara tiene cada cual: la puesta ahora y la pedida para la proxima */
+    /* which camera each one has: the one set now and the one requested for the next */
     QString detalle = QString::fromUtf8("<b>ahora</b> (lo que dice el visor): %1<br>").arg(
         ahora.isEmpty() ? QString::fromUtf8("-") : ahora.toHtmlEscaped());
     if (!tipo.isEmpty()) detalle += QString::fromUtf8("&nbsp;&nbsp;tipo: %1 · cara a la vista: %2<br>").arg(tipo, cara);
@@ -1256,8 +1241,8 @@ int main(int argc, char **argv) {
       detalle += QString::fromUtf8("<br>Hay sesion abierta (%1): cambiar la camara aqui vale para la"
                                    " proxima, la de ahora no se corta.").arg(
           QString::fromStdString(itSesion->second).toHtmlEscaped());
-    /* la vista en el recuadro: se pinta antes de armar el texto, porque el texto cuenta lo que acabe de
-       pasar (si llega algo nuevo o si el cuadro del recuadro ya es viejo) */
+    /* the view in the box: it is painted before building the text, because the text tells what has just happened (whether something new
+       arrives or the box's frame is already old) */
     pintarVista();
     QString fuente;
     if (modoVista == "visor")
@@ -1274,7 +1259,7 @@ int main(int argc, char **argv) {
     fuenteVista->setText("<i>" + fuente + "</i>");
     detalle += QString::fromUtf8("<br><b>la vista</b>: %1<br>").arg(fuente);
     estadoCamara->setText(detalle);
-    /* el combo de la via sigue lo que dice serve.conf, salvo que el usuario lo este tocando */
+    /* the way's combo follows what serve.conf says, unless the user is touching it */
     const QString viaConf = dame("mono");
     if (!comboVia->hasFocus()) {
       const QString wanting = viaConf.isEmpty() ? QString::fromUtf8("auto") : viaConf;
@@ -1284,7 +1269,7 @@ int main(int argc, char **argv) {
   };
 
   QObject::connect(refrescarCamaras, &QPushButton::clicked, &ventana, [&]() {
-    firmaCamaras.clear();   /* la proxima pasada fuerza el recuento */
+    firmaCamaras.clear();   /* the next pass forces the recount */
     mirarCamaras();
     notaCamara->setText(QString::fromUtf8("contadas de nuevo: %1 camaras en /dev/video*").arg(camaras.size()));
   });
@@ -1295,8 +1280,8 @@ int main(int argc, char **argv) {
       return;
     }
     std::string err;
-    /* 1) se escribe en serve.conf: ahi vive la eleccion y ahi sobrevive al reinicio del servicio.
-          La linea anterior queda en serve.conf.auterior. */
+    /* 1) it is written in serve.conf: the choice lives there and survives the service's restart there.
+          The previous line stays in serve.conf.auterior. */
     if (!ajuste::fijarEnServeConf("camara", ruta.toStdString(), &err)) {
       notaCamara->setText(QString::fromUtf8(("no se pudo escribir serve.conf: " + err).c_str()));
       return;
@@ -1306,8 +1291,8 @@ int main(int argc, char **argv) {
       notaCamara->setText(QString::fromUtf8(("serve.conf escrito a medias (mono): " + err).c_str()));
       return;
     }
-    /* 2) y se manda viva por el canal de siempre, para que el vigilante la tome sin reiniciar.
-          La sesion en curso sigue con la camara que ya tiene abierta: no se le cierra. */
+    /* 2) and it is sent live through the usual channel, so that the watcher takes it without restarting.
+          The session in progress goes on with the camera it already has open: it is not closed. */
     std::map<std::string, std::string> ordenes;
     ordenes["camara"] = ruta.toStdString();
     ordenes["mono"] = via.toStdString();
@@ -1320,35 +1305,33 @@ int main(int argc, char **argv) {
                                           " ahora sigue con su camara.").arg(ruta));
   });
 
-  /* la casilla de Previsualizacion: marcada = quedarse viendo la camara aqui. Es una casilla y no un
-     boton: no hay que estar pulsandola ni volver a pulsarla, mientras este marcada la fuente se
-     mantiene encendida sola (el refresco de dos por segundo la reanima si se cae). */
+  /* the Previsualizacion checkbox: ticked = keep seeing the camera here. It is a checkbox and not a button: it does not have to be
+     pressed or pressed again, while it is ticked the source keeps itself on (the twice-per-second refresh revives it if it falls). */
   QObject::connect(casillaVista, &QCheckBox::toggled, &ventana, [&](bool on) {
     vistaMarcada = on;
     if (on) {
       fallosHijo = 0;
-      ultimoLevantado = QDateTime();   /* el arranque no espera su turno de segundo y medio */
+      ultimoLevantado = QDateTime();   /* the start does not wait for its second-and-a-half turn */
       notaVista.clear();
     } else {
       notaVista = QString::fromUtf8("casilla apagada: se cerro la fuente de cuadros y en el recuadro"
                                     " queda el ultimo que llego.");
     }
-    /* se hace en el acto, sin esperar al refresco, para que el visor vuelva a su cadencia de dos
-       segundos en cuanto se desmarca y la camara quede libre en cuanto se desmarca sin sesion */
+    /* it is done on the spot, without waiting for the refresh, so that the viewer goes back to its two-second pace as soon as it is unticked
+       and the camera is free as soon as it is unticked without a session */
     reconciliarVista(ajuste::leerEstado());
     pintarVista();
   });
 
-  /* si se cambia la camara elegida con la vista puesta, la vista sigue a la camara elegida */
+  /* if the chosen camera is changed with the view on, the view follows the chosen camera */
   QObject::connect(comboCam, qOverload<int>(&QComboBox::currentIndexChanged), &ventana, [&](int) {
     if (!vistaMarcada || modoVista != "hijo") return;
     soltarHijoVista();
     ultimoLevantado = QDateTime();
   });
 
-  /* el recuadro, ocho veces por segundo mientras la casilla esta marcada: el refresco gordo va a dos
-     por segundo, que para seguir la cara de la camara se queda corto. Esto solo mira el fichero; si no
-     cambio desde la ultima vez, no decodifica nada. */
+  /* the box, eight times per second while the checkbox is ticked: the big refresh goes twice per second, which is short to follow the face
+     on the camera. This only looks at the file; if it did not change since last time, it decodes nothing. */
   QTimer refrescoVista;
   refrescoVista.setInterval(120);
   QObject::connect(&refrescoVista, &QTimer::timeout, &ventana, [&]() {
@@ -1356,9 +1339,9 @@ int main(int argc, char **argv) {
   });
   refrescoVista.start();
 
-  /* ---------------- la escritura al canal, con algo de calma ----------------
-     Un deslizador suelto manda veinte valores por segundo; el visor lo lee una vez cada decima y
-     preferencias.log se llenaria de renglones. Se juntan los cambios medio segundo. */
+  /* ---------------- writing to the channel, with some calm ----------------
+     A single slider sends twenty values per second; the viewer reads it once every tenth and preferencias.log would fill with lines. The
+     changes are gathered for half a second. */
   QTimer junta;
   junta.setSingleShot(true);
   junta.setInterval(350);
@@ -1372,8 +1355,8 @@ int main(int argc, char **argv) {
   QObject::connect(&junta, &QTimer::timeout, &ventana, mandarPendientes);
 
   for (Fila &f : filas) {
-    /* Ojo con las capturas: el bucle se acaba y las señales se disparan despues, asi que cada conexion
-       se queda con el puntero al deslizador y a la caja, no con la variable del bucle. */
+    /* Careful with the captures: the loop ends and the signals fire afterwards, so each connection keeps the pointer to the slider and to
+       the box, not the loop's variable. */
     const ajuste::Clave *c = f.clave;
     QSlider *desl = f.deslizador;
     QDoubleSpinBox *caja = f.caja;
@@ -1388,7 +1371,7 @@ int main(int argc, char **argv) {
     });
   }
 
-  /* ---------------- poner una red, y mover redes entre las dos listas ---------------- */
+  /* ---------------- setting a network, and moving networks between the two lists ---------------- */
   const auto pedirRed = [&](const QString &ruta) {
     if (ruta.isEmpty()) {
       notaGuard->setText(QString::fromUtf8("No hay ninguna red marcada en la lista de la derecha."));
@@ -1416,7 +1399,7 @@ int main(int argc, char **argv) {
     if (!r.isEmpty()) pedirRed(r);
   });
   QObject::connect(listaDispo, &QListWidget::itemDoubleClicked, &ventana, [&](QListWidgetItem *) {
-    anadir->click();   /* doble clic en la izquierda = pasala a la derecha */
+    anadir->click();   /* double click on the left = pass it to the right */
   });
   QObject::connect(anadir, &QPushButton::clicked, &ventana, [&]() {
     QList<QListWidgetItem *> marcadas = listaDispo->selectedItems();
@@ -1454,7 +1437,7 @@ int main(int argc, char **argv) {
                                                       "*.onnx");
     if (ruta.isEmpty()) return;
     const QString absoluta = QFileInfo(ruta).absoluteFilePath();
-    /* la que elegimos a mano entra en la izquierda como OTRA (no sabemos como calza aqui) y en la derecha */
+    /* the one we chose by hand goes to the left as OTHER (we do not know how it fits here) and to the right */
     if (!extras.contains(absoluta)) extras << absoluta;
     meterEnSel(absoluta);
     guardarListaSel();
@@ -1463,7 +1446,7 @@ int main(int argc, char **argv) {
     pedirRed(absoluta);
   });
 
-  /* ---------------- los guardados: revertir, guardar a mano, exportar, eliminar ---------------- */
+  /* ---------------- the saved ones: revert, save by hand, export, remove ---------------- */
   QObject::connect(revertir, &QPushButton::clicked, &ventana, [&]() {
     const QString ruta = redGuardadaElegida();
     if (ruta.isEmpty()) {
@@ -1504,7 +1487,7 @@ int main(int argc, char **argv) {
       notaGuard->setText(QString::fromUtf8("Marca primero una red en la lista de guardados."));
       return;
     }
-    /* lo que hay guardado para esa red; si no hay nada guardado, lo que tienen los deslizadores ahora */
+    /* what is saved for that network; if nothing is saved, what the sliders have now */
     std::map<std::string, double> valores;
     const auto perfiles = ajuste::leerPerfiles();
     const auto p = perfiles.find(ruta.toStdString());
@@ -1559,12 +1542,12 @@ int main(int argc, char **argv) {
   });
 
 
-  /* ---------------- la lectura del estado, dos veces por segundo ---------------- */
+  /* ---------------- reading the state, twice per second ---------------- */
   QTimer refresco;
   refresco.setInterval(500);
   std::string logVisto;
   std::string guardVisto;
-  int conteoCamaras = 0;   /* las camaras se vuelven a contar cada 4 s, no dos veces por segundo */
+  int conteoCamaras = 0;   /* the cameras are counted again every 4 s, not twice per second */
   QObject::connect(&refresco, &QTimer::timeout, &ventana, [&]() {
     const std::map<std::string, std::string> est = ajuste::leerEstado();
     const auto dato = [&est](const char *k) -> QString {
@@ -1572,16 +1555,16 @@ int main(int argc, char **argv) {
       return it == est.end() ? QString() : QString::fromStdString(it->second);
     };
 
-    /* lo que esta haciendo el vigilante: es lo unico que sabe si el overlay del escritorio esta puesto,
-       porque la sesion forzada la lanza el y no nosotros */
+    /* what the watcher is doing: it is the only one that knows whether the desktop overlay is on, because the forced session is launched by
+       it and not by us */
     const std::map<std::string, std::string> hub = ajuste::leerEstadoHub();
     const auto datoHub = [&hub](const char *k) -> QString {
       const auto it = hub.find(k);
       return it == hub.end() ? QString() : QString::fromStdString(it->second);
     };
     sesionHub = datoHub("sesion").toLower();
-    /* el hub escribe ahi una vez por segundo: si el fichero viene viejo, el servicio se fue y el
-       contenido es un recuerdo (lo borra al pararse, pero un corte no) */
+    /* the hub writes there once per second: if the file comes old, the service has gone and the content is a memory (it deletes it on
+       stopping, but a cut does not) */
     long long hubViejo = 999;
     const QFileInfo fiHub(QString::fromStdString(ajuste::rutaHub()));
     if (fiHub.exists()) hubViejo = fiHub.lastModified().secsTo(QDateTime::currentDateTimeUtc());
@@ -1624,7 +1607,7 @@ int main(int argc, char **argv) {
             dato("conversor") + "\n" + QString::fromUtf8("Red puesta: ") +
             (dato("modelo").isEmpty() ? QString::fromUtf8("(ninguna)") : dato("modelo")) + " en " +
             dato("tarjeta") + " · ultimo estado " + dato("hora");
-      /* los numeros del visor, pero solo si el usuario no los esta tocando en esta ventana */
+      /* the viewer's numbers, but only if the user is not touching them in this window */
       for (const Fila &f : filas) {
         const auto it = est.find(f.clave->nombre);
         if (it == est.end()) continue;
@@ -1639,8 +1622,8 @@ int main(int argc, char **argv) {
           f.deslizador->blockSignals(bloqueada2);
         }
       }
-      /* la red puesta y su guardado: el visor es el que cuenta los numeros de verdad, asi que el
-         apunte se hace solo (y se borra solo si la red vuelve a estar de fabrica) */
+      /* the network set and what is saved for it: the viewer is the one that tells the real numbers, so the note is made by itself (and
+         erased by itself if the network goes back to its defaults) */
       const std::string modelo = dato("modelo").toStdString();
       if (viejos <= 3 && !modelo.empty()) {
         std::map<std::string, double> vivos;
@@ -1660,8 +1643,7 @@ int main(int argc, char **argv) {
             rellenarSel();
             rellenarDispo();
           }
-          /* la lista de guardados solo se rehace si de verdad cambio algo: si no, el usuario perderia
-             la seleccion mientras afinaba */
+          /* the saved list is only remade if something really changed: otherwise, the user would lose the selection while tuning */
           std::string firma;
           for (const auto &p : ajuste::leerPerfiles()) {
             firma += p.first + "=";
@@ -1678,9 +1660,9 @@ int main(int argc, char **argv) {
     estado->setText(cab);
     estadoGeneral->setText(cab);
 
-    /* ---- la hoja General: que modo esta puesto y los botones de la sesion ----
-       El modo de verdad es el del visor abierto; si no lo hay, manda el ajuste escrito. Con el modo de
-       legado puesto, la hoja "Edicion avanzada" se apaga entera: ahi ya no hay que tocar nada. */
+    /* ---- the General sheet: which mode is on and the session's buttons ----
+       The real mode is the open viewer's; if there is none, the written setting rules. With the legacy mode on, the "Edicion avanzada"
+       sheet is turned off whole: there is nothing to touch there any more. */
     const std::map<std::string, std::string> conf = ajuste::leerServeConf();
     const auto confBool = [&conf](const char *k, bool porDefecto) {
       const auto it = conf.find(k);
@@ -1717,10 +1699,10 @@ int main(int argc, char **argv) {
                                                : QString::fromUtf8("3D: encender la trama"));
     botonCapa->setText(dato("capa") == "oculta" ? QString::fromUtf8("pastilla: mostrar")
                                                 : QString::fromUtf8("pastilla: ocultar"));
-    /* la hoja de la camara, con el estado y el hub que ya leimos en esta vuelta */
+    /* the camera sheet, with the state and the hub we already read on this pass */
     if (++conteoCamaras % 8 == 0) mirarCamaras();
     refrescarCamara(est, hub);
-    /* el historial, por si acaso: solo lo volvemos a pintar si cambio */
+    /* the history, just in case: we only paint it again if it changed */
     std::string actual;
     for (const std::string &l : ajuste::historial(40)) actual += l + "\n";
     if (actual != logVisto) {
@@ -1731,9 +1713,8 @@ int main(int argc, char **argv) {
   });
   refresco.start();
 
-  /* al arrancar: las redes del disco a la izquierda (NATIVAS primero, OTROS despues), a la derecha las
-     que dejamos seleccionadas la ultima vez (el fichero `seleccion`), y los guardados. Si el visor tiene
-     puesta una red que no esta en la lista, entra. */
+  /* on starting: the disk's networks on the left (NATIVE first, OTHERS after), on the right those we left selected last time (the
+     `seleccion` file), and the saved ones. If the viewer has a network set that is not in the list, it goes in. */
   const std::map<std::string, std::string> arranque = ajuste::leerEstado();
   if (arranque.count("modelo")) redPuesta = arranque.at("modelo");
   rellenarDispo();
@@ -1744,17 +1725,17 @@ int main(int argc, char **argv) {
         .arg(QString::fromStdString(ajuste::rutaServeConf()), QString::fromStdString(ajuste::rutaPerfiles()),
              QString::fromStdString(ajuste::rutaSeleccion())));
 
-  /* al cerrar la ventana, la camara se queda libre: si habiamos levantado `ctl vista` se cierra (y
-     suelta el dispositivo) y si le habiamos pedido cuadros rapidos al visor se le quita el pedido de
-     encima. Sin esto quedaria una apertura viva hasta que el hijo se canse a los 60 segundos. */
+  /* on closing the window, the camera is left free: if we had started `ctl vista` it is closed (and releases the device) and if we had
+     asked the viewer for fast frames the request is taken off it. Without this there would be a live opening until the child got tired at
+     60 seconds. */
   QObject::connect(&app, &QCoreApplication::aboutToQuit, [&]() {
     soltarHijoVista();
     if (vistaMandada) mandarVistaAlVisor(false);
   });
 
   ventana.resize(1240, 900);
-  /* `--vista`: marcar la casilla en el acto es lo mismo que si la hubiera marcado la mano, y el
-     conectado de la casilla se encarga de levantar lo que haga falta */
+  /* `--vista`: ticking the checkbox on the spot is the same as if a hand had ticked it, and the checkbox's connection takes care of
+     starting whatever is needed */
   if (arrancarConVista) casillaVista->setChecked(true);
 
   ventana.show();

@@ -363,7 +363,7 @@ private:
   std::vector<uint8_t> mapRG_;   /* the map already split per eye, before uploading it */
   bool verProfundidad_ = false;  /* see setVerProfundidad */
   float verMezcla_ = 0.0f;       /* see setVerMezcla */
-  VkImg sal_{};                  /* the protrusion's grid (R8), only with the debug view */
+  VkImg sal_{};                  /* the saliency's grid (R8), only with the debug view */
   int salLado_ = 0;
   VkBuffer salStage_ = VK_NULL_HANDLE;
   VkDeviceMemory salStageMem_ = VK_NULL_HANDLE;

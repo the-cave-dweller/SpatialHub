@@ -1,6 +1,5 @@
-/* depth.h — calcular la profundidad de un cuadro normal (2D) para poder darle relieve en el
-   panel del Odyssey. Usa un modelo de profundidad (Depth Anything V2 pequeno) con ONNX Runtime:
-   si hay tarjeta NVIDIA se usa ella (unos 7 milisegundos por cuadro); si no, la CPU. */
+/* depth.h — compute the depth of a normal (2D) frame to be able to give it relief on the Odyssey's panel. It uses a depth model (small
+   Depth Anything V2) with ONNX Runtime: if there is an NVIDIA card it is used (some 7 milliseconds per frame); otherwise, the CPU. */
 #ifndef ODYSSEY_DEPTH_H
 #define ODYSSEY_DEPTH_H
 
@@ -11,201 +10,180 @@
 #include <string>
 #include <vector>
 
-/* --- rotulos y subtitulos apoyados en el plano de la pantalla --------------------
-   Un rotulo al que el conversor le da profundidad se desliza de lado a lado cuando mueves la
-   cabeza: es la palanca de la disparidad (un punto a 2 cm del panel barre unos 30 px en la
-   pantalla con la cabeza movida 15 cm). Los subtitulos tienen que estar en el plano de la
-   pantalla, que es lo que hace el programa de Samsung con esa banda. Esta funcion busca en la
-   foto las zonas que son texto y, en esas zonas del mapa de profundidad, pone el valor del plano
-   de apoyo: sin desplazamiento, el texto queda soldado a la pantalla y no se mueve.
+/* --- signs and subtitles rested on the screen plane --------------------
+   A sign the converter gives depth to slides from side to side when one moves the head: it is the disparity's lever (a point 2 cm from the
+   panel sweeps some 30 px on the screen with the head moved 15 cm). Subtitles have to be on the screen plane, which is what Samsung's
+   program does with that band. This function looks in the picture for the areas that are text and, in those areas of the depth map, puts
+   the rest plane's value: without a shift, the text is welded to the screen and does not move.
 
-   La deteccion trabaja a la escala del mapa (518 x 518), en celdas de `celdaPx` puntos, y pide
-   las cuatro senales que solo el texto reune a la vez: mucho contraste dentro de la celda, los
-   bordes ocupando una parte amplia de la celda (los trazos finos alternan claro y oscuro muchas
-   veces), detalle FINO (el segundo orden es una fraccion grande del contraste; una pared de
-   ladrillo tiene contraste y densidad, pero el detalle es grueso), y el trazo ocupando una parte
-   pequena de la celda porque lo demas es fondo. En la banda de abajo y en la de arriba se bajan
-   un poco los umbrales, que es donde viven los subtitulos y los Cintillo.
+   The detection works at the map's scale (518 x 518), in cells of `celdaPx` points, and asks for the four signals only text gathers at
+   once: a lot of contrast inside the cell, the edges taking up a wide part of the cell (thin strokes alternate light and dark many times),
+   FINE detail (the second order is a large fraction of the contrast; a brick wall has contrast and density, but its detail is coarse), and
+   the stroke taking up a small part of the cell because the rest is background. In the bands at the bottom and at the top the thresholds
+   are lowered a little, which is where subtitles and tickers live.
 
-   `mapa` se modifica en el sitio (w x h, un byte por punto, el mismo tamano que la foto).
-   Devuelve la fraccion de celdas tocadas (0..1). Si se pasa `mascara` se rellena la rejilla de
-   deteccion, con el peso aplicado en cada celda (0..255), y `cw`/`ch` devuelven su tamano. */
-/* Memoria del apoyo entre un mapa y el siguiente (v0.74). Sin ella cada mapa decide de cero, celda
-   por celda y con umbrales duros, y sobre una textura que se mueve la misma celda sale texto en un
-   mapa y no en el siguiente: la zona salta a la pantalla y vuelve varias veces por segundo. Medido
-   a 6 mapas por segundo sobre 20 s de video a pulso de un papel impreso: de cada mapa al siguiente
-   cambiaba el 2,4 % de la rejilla, con el 4,3 % apoyado. Con memoria hacen falta dos cosas mas:
-     - QUIETO: un rotulo es un dibujo pegado a la pantalla y sus trazos no se mueven de un mapa al
-       siguiente; el texto y la textura de la escena (un cartel, las ventanas de un edificio) si,
-       en cuanto la camara se mueve. La celda solo cuenta si sus trazos estan donde estaban.
-     - SEGUIDO: la celda entra cuando lleva dos mapas viendose asi y sale cuando lleva dos sin
-       verse (en la banda de abajo, la de los subtitulos, entra al primero).
-   Un subtitulo nuevo tarda un mapa mas en apoyarse (0,17 s a 6 por segundo). */
+   `mapa` is modified in place (w x h, one byte per point, the same size as the picture). Returns the fraction of cells touched (0..1). If
+   `mascara` is passed, the detection grid is filled in, with the weight applied in each cell (0..255), and `cw`/`ch` return its size. */
+/* Memory of the resting between one map and the next (v0.74). Without it each map decides from scratch, cell by cell and with hard
+   thresholds, and over a moving texture the same cell comes out as text in one map and not in the next: the area jumps to the screen and
+   back several times per second. Measured at 6 maps per second over 20 s of handheld video of a printed sheet: from each map to the next
+   2.4 % of the grid changed, with 4.3 % rested. With memory two more things are needed:
+     - STILL: a sign is a drawing stuck to the screen and its strokes do not move from one map to the next; the scene's text and texture (a
+       poster, a building's windows) do, as soon as the camera moves. The cell only counts if its strokes are where they were.
+     - IN A ROW: the cell goes in when it has been seen like that for two maps and goes out when it has not been seen for two (in the band
+       at the bottom, the subtitles' one, it goes in at the first).
+   A new subtitle takes one more map to rest (0.17 s at 6 per second). */
 struct MemoriaTexto {
-  std::vector<float> lum;         /* la luminancia del mapa anterior, para ver que se quedo quieto */
+  std::vector<float> lum;         /* the previous map's luminance, to see that it stayed still */
   int w = 0, h = 0;
-  std::vector<float> confianza;   /* 0..1: cuanto lleva viendose cada celda como rotulo */
-  std::vector<uint8_t> puesta;    /* la celda esta apoyada */
-  std::vector<float> veto;        /* (v1.12) cuanto hace que la celda cayo en un bloque que no es texto (cuerdas) */
+  std::vector<float> confianza;   /* 0..1: how long each cell has been seen as a sign */
+  std::vector<uint8_t> puesta;    /* the cell is rested */
+  std::vector<float> veto;        /* (v1.12) how long ago the cell fell in a block that is not text (strings) */
   int cw = 0, ch = 0;
   void olvidar() { cw = ch = w = h = 0; veto.clear(); }
 };
 
-/* `juego` (v1.13): la ventana es un juego. Ahi el centro de abajo es del personaje en tercera persona
-   y los subtitulos son frases: en las bandas solo vale un renglon largo (ver anclarTexto) */
+/* `juego` (v1.13): the window is a game. There the bottom centre belongs to the third person character and subtitles are sentences: in the
+   bands only a long line is valid (see anclarTexto) */
 float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa, float plano,
                   int celdaPx, std::vector<uint8_t> *mascara, int *cw, int *ch,
                   MemoriaTexto *memoria = nullptr, bool juego = false);
 
-/* (v1.13, fase 3c) El HUD del juego al plano de la pantalla, como los rotulos de anclarTexto pero con su
-   mascara exacta: el alfa de la imagen donde el juego dibuja el HUD (de la capa, `alfa` de aw x ah, el cuadro
-   entero). Se engorda un poco (el HUD se mece y la mascara puede ser de un cuadro antes o despues que la
-   imagen capturada) y se suaviza el borde. `mapa` es el de lado x lado (el cuadro aplastado a cuadrado).
-   Devuelve la parte del mapa que queda en el plano. */
+/* (v1.13, phase 3c) The game's HUD to the screen plane, like anclarTexto's signs but with its exact mask: the alpha of the image where the
+   game draws the HUD (from the layer, `alfa` of aw x ah, the whole frame). It is thickened a little (the HUD sways and the mask may belong to
+   a frame before or after the captured image) and its edge is smoothed. `mapa` is the lado x lado one (the frame squashed to a square).
+   Returns the part of the map left on the plane. */
 float aplicarHud(std::vector<uint8_t> &mapa, int lado, float plano, const std::vector<uint8_t> &alfa, int aw, int ah);
 
-/* --- los dos planos ------------------------------------------------------------
-   El conversor da una profundidad distinta a cada punto, y con eso todo el cuadro se
-   trata igual: un sujeto y el fondo detras solo se separan si caen a lados opuestos del
-   plano de apoyo. Aqui se busca si el cuadro de verdad tiene DOS grupos (un fondo y unos
-   primeros planos) y, si los hay, se les puede dar un valor unico a cada grupo: la imagen
-   queda en dos laminas con paralaje propio, que es como lo resuelve el Nintendo 3DS (el
-   contenido pone dos capas y la pantalla solo escala, con un presupuesto fijo).
+/* --- the two planes ------------------------------------------------------------
+   The converter gives a different depth to each point, and with that the whole frame is treated alike: a subject and the background behind it
+   only separate if they fall on opposite sides of the rest plane. Here it is looked for whether the frame really has TWO groups (a background
+   and a foreground) and, if so, each group can be given a single value: the image is left in two sheets with parallax of their own, which is how
+   the Nintendo 3DS solves it (the content puts two layers and the screen only scales, with a fixed budget).
 
-   `buscarPlanos` mira el histograma del propio mapa (0 = el fondo, 1 = lo mas cerca) y
-   corta donde mas se separan los dos grupos, que es la prueba de Otsu de toda la vida:
-   sin umbrales escritos a mano y sin aprender nada del cuadro. Devuelve valido = false
-   cuando el cuadro no tiene dos grupos claros (un plano fijo, un pasillo, niebla), y
-   entonces no hay que tocar nada.
+   `buscarPlanos` looks at the map's own histogram (0 = the background, 1 = the nearest) and cuts where the two groups separate most, which is
+   the good old Otsu test: without hand-written thresholds and without learning anything from the frame. Returns valido = false when the frame
+   does not have two clear groups (a flat shot, a corridor, fog), and then nothing must be touched.
 
-   `aplicarPlanos` acerca cada punto al valor de su lamina con la fuerza `dureza` (0 = no
-   tocar nada, 1 = laminas planas). En el borde entre las dos no se corta de golpe: se
-   cruza en una franja suave, porque un corte duro se ve como un tajo y ademas parpadea.
+   `aplicarPlanos` brings each point closer to its sheet's value with the strength `dureza` (0 = touch nothing, 1 = flat sheets). At the edge
+   between the two it does not cut sharply: it crosses in a smooth strip, because a hard cut looks like a slash and also flickers.
 
-   Con `muestras` >= 1 el tramo del centro deja de ser una rampa y recibe sus propias
-   muestras intermedias (1 = fondo, medio, frente). Cada muestra tiene su meseta, que es lo
-   que se ve solido, y el paso entre muestras sigue siendo un suave angosto, que es lo que
-   mantiene el canto sin tajo y sin parpadeo. Con 0 es la rampa continua de siempre. */
+   With `muestras` >= 1 the middle stretch stops being a ramp and gets its own intermediate samples (1 = background, middle, front). Each sample
+   has its plateau, which is what looks solid, and the step between samples is still narrow and smooth, which is what keeps the edge without a
+   slash and without flicker. With 0 it is the usual continuous ramp. */
 struct Planos {
   bool valido = false;
-  float fondo = 0.0f;      /* valor del plano de atras (0 fondo .. 1 cerca de la pantalla) */
-  float frente = 0.0f;     /* valor del plano de delante */
-  float fraccion = 0.0f;   /* parte del cuadro que cae en el plano delantero */
+  float fondo = 0.0f;      /* value of the back plane (0 background .. 1 near the screen) */
+  float frente = 0.0f;     /* value of the front plane */
+  float fraccion = 0.0f;   /* part of the frame that falls on the front plane */
 };
 
 Planos buscarPlanos(const float *mapa, int n);
 float aplicarPlanos(float *mapa, int n, const Planos &p, float dureza, int muestras = 0);
 
-class ProfundidadJuego;   /* profjuego.h: la profundidad que recibe DLSS, de la capa (v1.13) */
+class ProfundidadJuego;   /* profjuego.h: the depth DLSS gets, from the layer (v1.13) */
 
 class DepthNet {
 public:
   ~DepthNet();
-  /* ruta del modelo .onnx; vacio = ~/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx */
-  bool init(const std::string &model, std::string *err, int gpu = 0);   /* gpu: tarjeta NVIDIA a usar */
+  /* path of the .onnx model; empty = ~/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx */
+  bool init(const std::string &model, std::string *err, int gpu = 0);   /* gpu: NVIDIA card to use */
 
-  /* Cambiar de red con el visor en marcha: primero se suelta la sesion vieja (que es lo que
-     devuelve la memoria de la grafica) y despues se abre la nueva. Si la nueva no abre, se
-     vuelve a abrir la vieja y el conversor sigue como estaba. */
-  /* forzar (v1.12): reabrir aunque sea la misma ruta, para pasar de la red al modo sin red y al reves
-     (`ODYSSEYVK_SIN_RED` se lee en init) */
+  /* Changing the network with the viewer running: first the old session is released (which is what gives the graphics memory back) and then
+     the new one is opened. If the new one does not open, the old one is opened again and the converter goes on as it was. */
+  /* forzar (v1.12): reopen even if it is the same path, to go from the network to the mode without one and the other way round
+     (`ODYSSEYVK_SIN_RED` is read in init) */
   bool cambiar(const std::string &model, std::string *err, bool forzar = false);
 
-  /* (v1.18) La tarjeta de la red, elegida sola (`red = auto`) en vez de fijada a mano (Rodolfo: «replicar el offloading
+  /* (v1.18) The network's card, chosen by itself (`red = auto`) instead of fixed by hand (Rodolfo: «replicar el offloading
      de gpu: ellos hacen evaluaciones al inicio de la partida y ajustan y se quedan con la gpu y capa que mejor rinda»,
      «que se haga con la capa que corre, que solo se repita al cambiar de capa», «prioritize dedicated cards», «recuerda
-     que la tarjeta secundaria debe procesar lo pesado del modelo, no la principal»). Que tarjeta es la principal (la que
-     dibuja el 3D y el juego) lo sabe el visor, y alli va la regla y la medida (ver paraLaRed y EvalTarjeta en
-     vkview.cpp); aqui, las tarjetas que ve el motor de la red y pasarla de una a otra en marcha. */
+     que la tarjeta secundaria debe procesar lo pesado del modelo, no la principal»). Which card is the main one (the one that draws the 3D and
+     the game) is known by the viewer, and the rule and the measurement go there (see paraLaRed and EvalTarjeta in vkview.cpp); here, the cards
+     the network's engine sees and moving it from one to another on the go. */
   struct Candidata {
-    int gpu = 0;              /* el numero de su motor (CUDA o HIP): el de init */
-    std::string id, nombre;   /* su UUID (NVIDIA, «gpu-…») o su direccion PCI (AMD), y su nombre corto («RTX 5080») */
-    bool dedicada = true;     /* la integrada del procesador, no */
-    bool cabe = true;         /* hay sitio para esta red (con su colchon, requisitoMiB) */
-    long libreMiB = -1;       /* -1 = no se sabe */
+    int gpu = 0;              /* its engine's number (CUDA or HIP): init's */
+    std::string id, nombre;   /* its UUID (NVIDIA, «gpu-…») or its PCI address (AMD), and its short name («RTX 5080») */
+    bool dedicada = true;     /* the processor's integrated one, no */
+    bool cabe = true;         /* there is room for this network (with its cushion, requisitoMiB) */
+    long libreMiB = -1;       /* -1 = not known */
   };
-  /* Todas las tarjetas que ve el motor de la red (CUDA o ROCm), en su orden, y si `modelo` cabe en cada una. `actual` (el
-     numero de la tarjeta donde ya corre, o -1) cabe siempre: su memoria libre ya no cuenta la de la red. Vacio sin CUDA
-     ni ROCm (o con ODYSSEYVK_PROVEEDOR=cpu) */
+  /* All the cards the network's engine sees (CUDA or ROCm), in its order, and whether `modelo` fits in each one. `actual` (the number of the card
+     it already runs on, or -1) always fits: its free memory no longer counts the network's. Empty without CUDA or ROCm (or with
+     ODYSSEYVK_PROVEEDOR=cpu) */
   static std::vector<Candidata> candidatas(const std::string &modelo, int actual = -1);
-  /* La misma red en la tarjeta `gpu`, con el visor en marcha (como cambiar). Si no abre alli, o init la manda a otra
-     por falta de memoria, vuelve a la de antes y devuelve falso */
+  /* The same network on card `gpu`, with the viewer running (like cambiar). If it does not open there, or init sends it to another for lack of
+     memory, it goes back to the earlier one and returns false */
   bool moverA(int gpu, std::string *err);
-  int tarjeta() const { return gpu_; }                                  /* el numero de su motor */
-  bool enTarjeta() const { return dev_ == "NVIDIA" || dev_ == "AMD"; }  /* y no en la CPU */
+  int tarjeta() const { return gpu_; }                                  /* its engine's number */
+  bool enTarjeta() const { return dev_ == "NVIDIA" || dev_ == "AMD"; }  /* and not on the CPU */
 
-  /* Cierta si ONNX Runtime ya revinto una sesion dentro de este proceso (un .onnx que no abrio con
-     CUDA). Despues de eso no se puede volver a abrir ninguna red sin arriesgarse a un abort: hay que
-     cerrar el visor y abrirlo otra vez. */
+  /* True if ONNX Runtime already blew up a session inside this process (an .onnx that did not open with CUDA). After that no network can be
+     opened again without risking an abort: the viewer has to be closed and opened again. */
   bool quemada() const { return quemada_; }
-  const std::string &modelPath() const { return ruta_; }   /* la .onnx que esta abierta ahora */
+  const std::string &modelPath() const { return ruta_; }   /* the .onnx open now */
   bool ready() const { return ready_; }
-  /* 0 = la red; 1 = sin red, suelo; 2 = sin red, imagen (rama experimental, modo rendimiento) */
+  /* 0 = the network; 1 = without a network, ground; 2 = without a network, image (experimental branch, performance mode) */
   int sinRed() const { return sinRed_; }
   float mezcla() const { return mezcla_.load(); }
   void setMezcla(float m) { mezcla_.store(m < 0.0f ? 0.0f : (m > 1.0f ? 1.0f : m)); }
-  /* la saliencia elige el sujeto del plano automatico; el Foco automatico de la pastilla la pone en
-     marcha (rama experimental). De fabrica, lo que diga ODYSSEYVK_SALIENCIA (si no esta: puesta). */
+  /* the saliency chooses the subject of the automatic plane; the pill's automatic Focus starts it (experimental branch). By default, what
+     ODYSSEYVK_SALIENCIA says (if it is not there: on). */
   bool saliencia() const { return saliencia_.load(); }
-  /* los cuantiles 2 y 98 % del ultimo mapa (0..1), para la Salida automatica (rama experimental) */
+  /* the 2 and 98 % quantiles of the last map (0..1), for the automatic Output (experimental branch) */
   float cuantilBajo() const { return cuantilBajo_.load(); }
   float cuantilAlto() const { return cuantilAlto_.load(); }
-  /* el plano que la trama usa como pantalla (0..1; el visor lo dice cada cuadro): ahi se dejan las
-     bandas negras de las peliculas (rama experimental). Negativo = el automatico. */
+  /* the plane the weave uses as the screen (0..1; the viewer says it on each frame): films' black bars are left there (experimental branch).
+     Negative = the automatic one. */
   void setPlanoPantalla(float p) { planoPantalla_.store(p); }
   void setSaliencia(bool s) { saliencia_.store(s); }
-  /* La vista de depuracion (v1.12, Ctrl+Mayus+9): el peso de la saliencia en cada punto de su rejilla
-     (una celda cada 8 puntos del mapa, lado x lado, 255 = el punto que mas pesa en esta estimacion,
-     0 = nada o banda negra). La deja `estimate` y se lee desde el mismo hilo, justo despues; vacia
-     sin la saliencia puesta. */
+  /* The debug view (v1.12, Ctrl+Shift+9): the saliency's weight at each point of its grid (one cell every 8 map points, side x side, 255 = the
+     point that weighs most in this estimation, 0 = nothing or a black bar). `estimate` leaves it and it is read from the same thread, right
+     after; empty without the saliency on. */
   void rejillaSaliencia(std::vector<uint8_t> &fuera, int &lado) const { fuera = salRejilla_, lado = salLado_; }
-  int size() const { return sz_; }                    /* el mapa que sale es de sz_ x sz_ */
-  /* la entrada de la red (rama experimental): de fabrica 518 x 518 (la imagen 16:9 aplastada a un
-     cuadrado); con ODYSSEYVK_RED_ENTRADA=WxH la red ve el cuadro a esa medida (su proporcion, y mas
-     grande si se quiere) y la salida se remuestrea al mapa de sz_. ODYSSEYVK_MAPA cambia sz_, que es
-     cosa aparte. */
+  int size() const { return sz_; }                    /* the map that comes out is sz_ x sz_ */
+  /* the network's input (experimental branch): by default 518 x 518 (the 16:9 image squashed to a square); with ODYSSEYVK_RED_ENTRADA=WxH the
+     network sees the frame at that measure (its proportion, and larger if wanted) and the output is resampled to the sz_ map. ODYSSEYVK_MAPA
+     changes sz_, which is a separate thing. */
   int entradaAncho() const { return inW_; }
   int entradaAlto() const { return inH_; }
-  const std::string &device() const { return dev_; }  /* "NVIDIA", "AMD" (v1.16) o "CPU" */
-  double lastMs() const { return ms_; }               /* lo que tardo la ultima estimacion */
-  double lastMsRed() const { return msRed_; }          /* solo la pasada de la red */
-  double lastMsPost() const { return msPost_; }        /* limpiar, dilatar, apoyo, subir la textura */
+  const std::string &device() const { return dev_; }  /* "NVIDIA", "AMD" (v1.16) or "CPU" */
+  double lastMs() const { return ms_; }               /* what the last estimation took */
+  double lastMsRed() const { return msRed_; }          /* only the network's pass */
+  double lastMsPost() const { return msPost_; }        /* clean, dilate, rest, upload the texture */
 
-  /* rgba con la primera fila arriba, w x h. Escribe un byte por punto, del tamano del modelo
-     (255 = lo mas cerca de la pantalla, 0 = el fondo). */
+  /* rgba with the first row at the top, w x h. Writes one byte per point, of the model's size (255 = the nearest to the screen, 0 = the
+     background). */
   bool estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &out, std::string *err);
 
-  /* suavizado en el tiempo: 0 deja cada cuadro tal cual, 0.7 deja el mapa casi quieto.
-     Sirve para que el relieve no parpadee cuadro a cuadro. */
+  /* smoothing over time: 0 leaves each frame as it is, 0.7 leaves the map almost still. It serves so that the relief does not flicker from frame to
+     frame. */
   void setSmoothing(float a) { smooth_ = a < 0.0f ? 0.0f : (a > 0.95f ? 0.95f : a); }
   float smoothing() const { return smooth_; }
 
-  /* Olvidar el mapa anterior y la escala seguida. Hace falta cuando cambia algo que entra dentro
-     del mapa (por ejemplo al quitar el apoyo de los rotulos), para que el cuadro nuevo no salga
-     mezclado con el mapa viejo. */
+  /* Forget the previous map and the followed scale. Needed when something that goes inside the map changes (for instance on removing the
+     signs' rest), so that the new frame does not come out mixed with the old map. */
   void reset() { prev_.clear(); haveScale_ = false; ventanaN_ = 0; }
 
-  /* plano de enfoque: donde deberia apoyarse el plano de la pantalla (0 = fondo, 1 = lo mas cerca).
-     Sale del histograma del mapa ya limpio, ponderando el centro del cuadro y los cantos, para que
-     el sujeto quede apoyado en la pantalla y el relieve se abra detras. Se mueve despacio para que
-     el apoyo no baile, y de golpe en cada cambio de plano. */
-  /* El plano que se queda en la pantalla. Con `pivote` 0 es el del sujeto; con pivote p queda p de
-     camino entre el sujeto y el fondo, asi que el sujeto SALE de la pantalla y el fondo se hunde (v0.66). */
+  /* focus plane: where the screen plane should rest (0 = background, 1 = the nearest). It comes from the already clean map's histogram, weighting
+     the frame's centre and the edges, so that the subject rests on the screen and the relief opens behind. It moves slowly so that the rest does
+     not jitter, and at once on each shot change. */
+  /* The plane that stays on the screen. With `pivote` 0 it is the subject's; with pivot p it lies p of the way between the subject and the
+     background, so the subject COMES OUT of the screen and the background sinks (v0.66). */
   float focusPlane() const { return focus_ * (1.0f - pivote_); }
   float sujeto() const { return focus_; }
-  /* Paso de tiempo entre estimaciones para los suavizados (v0.69). Con <= 0 (lo normal) se mide con el
-     reloj; las herramientas que pasan fotos a toda prisa (`odysseyvk mapa`) lo fijan en kPasoRef para
-     que una rafaga de cuadros se suavice como en un video y no como si durara milisegundos. */
+  /* Time step between estimations for the smoothings (v0.69). With <= 0 (the normal case) it is measured with the clock; the tools that pass
+     pictures at full speed (`odysseyvk mapa`) fix it at kPasoRef so that a burst of frames is smoothed as in a video and not as if it lasted
+     milliseconds. */
   static constexpr double kPasoRef = 1.0 / 6.0;
-  /* (v1.16) el cambio de plano por la imagen: diferencia media de la miniatura (0..1) desde la que hay corte */
+  /* (v1.16) the shot change by the image: average difference of the thumbnail (0..1) from which there is a cut */
   static constexpr float kCorteImagen = 0.14f;
   void setPasoFijo(double s) { pasoFijo_ = s; }
-  /* Olvida lo que arrastra de un cuadro al siguiente (mapa anterior, escala, plano de apoyo, laminas):
-     el cuadro que venga se trata como el primero. Para medir fotos sueltas con `mapa --sueltas`: sin
-     esto, pasar varias fotos sin relacion en una sola llamada mezcla cada mapa con el anterior (el
-     suavizado en el tiempo) y las medidas salen contaminadas (paso el 25-nov, ver CAMBIOS v0.66). */
+  /* Forgets what it drags from one frame to the next (previous map, scale, rest plane, sheets): the frame that comes is treated as the first. To
+     measure loose pictures with `mapa --sueltas`: without this, passing several unrelated pictures in a single call mixes each map with the
+     previous one (the smoothing over time) and the measurements come out contaminated (it happened on 25 Nov, see CAMBIOS v0.66). */
   void olvidar() {
-    ventanaN_ = 0;   /* (v1.16) la red de video empieza la ventana de nuevo */
+    ventanaN_ = 0;   /* (v1.16) the video network starts the window again */
     tUltima_ = -1.0;
     prev_.clear();
     haveScale_ = false;
@@ -215,59 +193,55 @@ public:
     miniAnt_.clear();
     cuadrosDesdeCorteImg_ = 1000;
   }
-  bool lastCut() const { return corte_; }    /* hubo cambio de plano en la ultima estimacion */
-  /* (v1.16) la red de video (Video Depth Anything): cuantos cuadros mira a la vez (0 = una red de un cuadro) */
+  bool lastCut() const { return corte_; }    /* there was a shot change in the last estimation */
+  /* (v1.16) the video network (Video Depth Anything): how many frames it looks at at once (0 = a one-frame network) */
   int ventana() const { return ventana_; }
-  long cutCount() const { return cortes_; }  /* cambios de plano contados desde el arranque */
+  long cutCount() const { return cortes_; }  /* shot changes counted since the start */
 
-  /* limpieza del mapa (filtro guiado + dilatar). Se apaga con ODYSSEYVK_LIMPIEZA=0 para comparar en
-     el panel la misma red con el mapa en crudo. */
+  /* cleaning of the map (guided filter + dilate). Turned off with ODYSSEYVK_LIMPIEZA=0 to compare on the panel the same network with the raw
+     map. */
   void setCleaning(bool on) { limpieza_ = on; }
   bool cleaning() const { return limpieza_; }
-  /* radio del dilatado de lo cercano (0 = sin dilatar). Ver `dilatar` en depth.cpp. */
+  /* radius of the dilation of what is near (0 = without dilating). See `dilatar` in depth.cpp. */
   void setDilatar(int r) { dilata_ = r < 0 ? 0 : (r > 6 ? 6 : r); }
   int radioDilatar() const { return dilata_; }
 
-  /* Los dos planos (ver Planos mas arriba). La `dureza` va de 0 a 1: 0 deja el relieve continuo
-     de siempre (y no cuesta nada porque el codigo se salta entero), 1 deja cada lamina plana. Las
-     posiciones de las dos laminas se siguen en el tiempo para que no bailen cuadro a cuadro, y de
-     golpe en cada cambio de plano. */
+  /* The two planes (see Planos above). `dureza` goes from 0 to 1: 0 leaves the usual continuous relief (and costs nothing because the code is
+     skipped whole), 1 leaves each sheet flat. The two sheets' positions are followed over time so that they do not jitter from frame to frame,
+     and at once on each shot change. */
   void setPlanos(float dureza) {
-    /* al reves de lo normal: se compara contra 0 para que un numero que no es numero (NaN) caiga
-       directo en apagado en vez de colarse dentro del mapa */
+    /* the other way round from normal: compared against 0 so that a number that is not a number (NaN) falls straight to off instead of slipping
+       into the map */
     dureza_ = dureza > 0.0f ? (dureza > 1.0f ? 1.0f : dureza) : 0.0f;
   }
   float planosDureza() const { return dureza_; }
-  /* Muestras intermedias entre las dos laminas (0 = rampa continua, 1 = fondo/medio/frente).
-     No cambia donde estan las laminas: solo como se cruza el tramo del centro. */
+  /* Intermediate samples between the two sheets (0 = continuous ramp, 1 = background/middle/front).
+     It does not change where the sheets are: only how the middle stretch is crossed. */
   void setMuestras(int n) { muestras_ = n >= 1 ? (n > 3 ? 3 : n) : 0; }
   int muestras() const { return muestras_; }
-  float planoAtras() const { return pFondo_; }    /* -1 = todavia no se han visto dos planos */
+  float planoAtras() const { return pFondo_; }    /* -1 = two planes have not been seen yet */
   float planoDelante() const { return pFrente_; }
-  float planoFraccion() const { return fracFrente_; }   /* parte del cuadro en la lamina delantera */
+  float planoFraccion() const { return fracFrente_; }   /* part of the frame in the front sheet */
 
-  /* (v1.13, fase 2) La profundidad del juego, la que recibe DLSS, en lugar de la red: la escribe la
-     capa de OdysseyVK dentro del juego (`ODYSSEYVK=1`, capa/) en una memoria compartida. El visor la
-     permite cuando la ventana del 3D es un juego; si no llega fresca, se usa la red como siempre.
-     ODYSSEYVK_PROFUNDIDAD_JUEGO=0 la apaga al arrancar.
-     (v1.18) «Usar la profundidad de DLSS» de la ventana de ajustes vale al momento (la orden `profundidad_dlss`,
-     Rodolfo: «apagar profundidad de DLSS no manda a los modelos locales»): apagada, vuelve la red en el cuadro
-     siguiente y la capa deja de copiar (sin latido, a los 2 s). El modo rendimiento no la usaba (Rodolfo:
-     «rendimiento se deberia desconectar de cualquier modelo incluido dlss»): sin red ni DLSS, solo la imagen.
-     (v1.18, despues) Ahora SI la usa cuando la hay, y si no, sigue con la imagen. Rodolfo, con la profundidad por uso
-     ya hecha (la capa la saca del bufer de profundidad del juego, sin DLSS ni ningun modelo): «y el metodo que usaste
-     de profundidad sin dlss se puede usar tambien en la pantalla normal?, como para reemplazar modelos en el modo
-     rendimiento» y «Sí, hazlo». No es un modelo: es la geometria del juego, y al visor no le cuesta ninguna red. Los
-     numeros del modo rendimiento (sus preajustes de relieve, topes y paralaje) siguen siendo los suyos. */
+  /* (v1.13, phase 2) The game's depth, the one DLSS gets, instead of the network: it is written by OdysseyVK's layer inside the game
+     (`ODYSSEYVK=1`, capa/) in a shared memory. The viewer allows it when the 3D's window is a game; if it does not arrive fresh, the network is
+     used as always. ODYSSEYVK_PROFUNDIDAD_JUEGO=0 turns it off at start-up.
+     (v1.18) «Usar la profundidad de DLSS» in the settings window is valid at once (the order `profundidad_dlss`, Rodolfo: «apagar profundidad de
+     DLSS no manda a los modelos locales»): off, the network comes back on the next frame and the layer stops copying (without a heartbeat, after
+     2 s). The performance mode did not use it (Rodolfo: «rendimiento se deberia desconectar de cualquier modelo incluido dlss»): neither network nor
+     DLSS, only the image.
+     (v1.18, later) Now it DOES use it when there is one, and otherwise it goes on with the image. Rodolfo, with the depth by use already made (the
+     layer takes it from the game's depth buffer, without DLSS or any model): «y el metodo que usaste de profundidad sin dlss se puede usar tambien
+     en la pantalla normal?, como para reemplazar modelos en el modo rendimiento» and «Sí, hazlo». It is not a model: it is the game's geometry, and
+     it costs the viewer no network. The performance mode's numbers (its relief, limit and parallax presets) are still its own. */
   void setPermitirJuego(bool p) { permitirJuego_.store(p); }
   void setUsarJuego(bool u) { usarJuego_.store(u ? 1 : 0); }
   bool usandoJuego() const { return usandoJuego_.load(); }
-  /* (v1.13, fase 3c) la mascara del HUD del juego, de la capa (ver ProfundidadJuego::leerHud); en el hilo del
-     mapa, despues de estimate. `fuenteW/H`: el tamano de la imagen del HUD del juego, para el registro */
+  /* (v1.13, phase 3c) the mask of the game's HUD, from the layer (see ProfundidadJuego::leerHud); in the map's thread, after estimate.
+     `fuenteW/H`: the size of the game's HUD image, for the log */
   bool mascaraHud(std::vector<uint8_t> &alfa, int &w, int &h, int *fuenteW = nullptr, int *fuenteH = nullptr);
-  /* (v1.13) para el cuadrito de la pastilla y la ventana de ajustes, desde el hilo que dibuja: los FPS del juego
-     y de la capa (0 = sin profundidad del juego ahora), lo que se lee («1920x1080 D32_SFLOAT, Z invertida») y la
-     parte del mapa que el HUD del juego deja en el plano (< 0 = sin mascara) */
+  /* (v1.13) for the pill's box and the settings window, from the drawing thread: the FPS of the game and of the layer (0 = no game depth now), what
+     is read («1920x1080 D32_SFLOAT, Z invertida») and the part of the map the game's HUD leaves on the plane (< 0 = no mask) */
   float fpsJuego() const { return fpsJuego_.load(); }
   float fpsCapa() const { return fpsCapa_.load(); }
   std::string descJuego() const {
@@ -278,32 +252,31 @@ public:
   void setHudFrac(float f) { hudFrac_.store(f); }
 
 private:
-  void cierra();          /* suelta la sesion de ONNX Runtime */
+  void cierra();          /* releases the ONNX Runtime session */
 
   bool ready_ = false;
-  std::string ruta_;      /* la ruta de la red abierta ahora */
+  std::string ruta_;      /* the path of the network open now */
   int sz_ = 518;
-  int inW_ = 518, inH_ = 518;           /* la entrada de la red (ver entradaAncho) */
-  /* Sin red (rama experimental, modo rendimiento): ODYSSEYVK_SIN_RED=suelo|imagen. La profundidad sale
-     de la propia imagen en la CPU (la altura; con «imagen», tambien la nitidez, el color y el centro)
-     y pasa por todo lo demas igual que la de la red. 0 = la red, 1 = suelo, 2 = imagen. */
+  int inW_ = 518, inH_ = 518;           /* the network's input (see entradaAncho) */
+  /* Without a network (experimental branch, performance mode): ODYSSEYVK_SIN_RED=suelo|imagen. The depth comes from the image itself on the CPU
+     (the height; with «imagen», also the sharpness, the colour and the centre) and goes through all the rest like the network's. 0 = the network,
+     1 = ground, 2 = image. */
   int sinRed_ = 0;
-  /* la mezcla sin red: 0 = solo la altura (suelo), 1 = solo las pistas de la imagen (nitidez, color,
-     centro); ODYSSEYVK_SIN_RED_MEZCLA. Sin ella: suelo = 0, imagen = 0,35 (lo mas perceptible). */
-  std::atomic<float> mezcla_{0.35f};   /* se cambia en marcha (los preajustes de la pastilla) */
+  /* the mix without a network: 0 = only the height (ground), 1 = only the image's cues (sharpness, colour, centre); ODYSSEYVK_SIN_RED_MEZCLA. Without
+     it: ground = 0, image = 0.35 (the most perceptible). */
+  std::atomic<float> mezcla_{0.35f};   /* changed on the go (the pill's presets) */
   std::atomic<float> cuantilBajo_{0.0f}, cuantilAlto_{1.0f};
   std::atomic<float> planoPantalla_{-1.0f};
-  /* las bandas negras, en puntos del mapa desde cada borde (arriba, abajo, izquierda, derecha), y el
-     candidato que tiene que aguantar para crecer */
+  /* the black bars, in map points from each edge (top, bottom, left, right), and the candidate that has to hold to grow */
   int bArr_ = 0, bAb_ = 0, bIz_ = 0, bDe_ = 0;
   int bCand_[4] = {0, 0, 0, 0}, bCuenta_[4] = {0, 0, 0, 0};
-  bool bVistas_ = false;   /* ya hubo un cuadro valido (el primero las toma sin esperar) */
+  bool bVistas_ = false;   /* there already was a valid frame (the first one takes them without waiting) */
   void detectarBandas();
   bool enBanda(int x, int y) const { return y < bArr_ || y >= sz_ - bAb_ || x < bIz_ || x >= sz_ - bDe_; }
-  ProfundidadJuego *juego_ = nullptr;   /* se crea al primer uso y se borra en ~DepthNet (depth.cpp) */
+  ProfundidadJuego *juego_ = nullptr;   /* created on first use and deleted in ~DepthNet (depth.cpp) */
   std::atomic<bool> permitirJuego_{false}, usandoJuego_{false};
-  std::atomic<int> usarJuego_{-1};   /* -1 = lo que diga el entorno al arrancar; 0/1, la orden `profundidad_dlss` */
-  bool quiereJuego() const;          /* el interruptor, y que no sea el modo rendimiento */
+  std::atomic<int> usarJuego_{-1};   /* -1 = what the environment says at start-up; 0/1, the order `profundidad_dlss` */
+  bool quiereJuego() const;          /* the switch, and that it is not the performance mode */
   std::atomic<float> fpsJuego_{0.0f}, fpsCapa_{0.0f}, hudFrac_{-1.0f};
   mutable std::mutex infoMx_;
   std::string descJuego_;
@@ -313,44 +286,43 @@ private:
     return !e || !(e[0] == '0' || e[0] == 'n');
   }()};
   void profundidadSinRed(std::vector<float> &d);
-  bool topeArrastre_ = false;           /* rama experimental: tope de 1/16 al arrastre del suavizado */
+  bool topeArrastre_ = false;           /* experimental branch: limit of 1/16 on the smoothing's drag */
   int gpu_ = 0;
   std::string dev_ = "nada";
   double ms_ = 0.0;
-  double msRed_ = 0.0, msPost_ = 0.0;   /* reparto del tiempo: red por un lado, lo demas por otro */
+  double msRed_ = 0.0, msPost_ = 0.0;   /* split of the time: network on one side, the rest on the other */
   double msIir_ = 0.0, msFilt_ = 0.0, msPlano_ = 0.0, msSubida_ = 0.0;
   float smooth_ = 0.60f;
-  void *impl_ = nullptr;                 /* ocultar ONNX Runtime de este fichero de cabecera */
-  std::vector<uint8_t> prev_;            /* mapa anterior, para suavizar */
-  float loS_ = 0.0f, hiS_ = 1.0f;        /* escala en el tiempo (min/max suavizados) */
+  void *impl_ = nullptr;                 /* hide ONNX Runtime from this header file */
+  std::vector<uint8_t> prev_;            /* previous map, to smooth */
+  float loS_ = 0.0f, hiS_ = 1.0f;        /* scale over time (smoothed min/max) */
   bool haveScale_ = false;
-  float focus_ = 0.5f;                  /* plano de enfoque seguido automaticamente */
-  bool focoListo_ = false;              /* ya hubo una estimacion: el plano se sigue, no se salta */
-  float pivote_ = 0.0f;                 /* cuanto se retrasa el plano de la pantalla respecto al sujeto (0..0,9) */
-  double tUltima_ = -1.0;               /* reloj de la estimacion anterior, en segundos (< 0 = no hubo) */
-  double pasoFijo_ = 0.0;               /* ver setPasoFijo */
-  bool corte_ = false;                  /* cambio de plano en la ultima estimacion */
-  /* (v1.16) el cambio de plano por la imagen: la miniatura de 32 x 32 del cuadro anterior, lo que cambio y el
-     descanso (en estimaciones) desde el ultimo */
+  float focus_ = 0.5f;                  /* focus plane followed automatically */
+  bool focoListo_ = false;              /* there already was an estimation: the plane is followed, not jumped to */
+  float pivote_ = 0.0f;                 /* how far behind the subject the screen plane is (0..0.9) */
+  double tUltima_ = -1.0;               /* clock of the previous estimation, in seconds (< 0 = there was none) */
+  double pasoFijo_ = 0.0;               /* see setPasoFijo */
+  bool corte_ = false;                  /* shot change in the last estimation */
+  /* (v1.16) the shot change by the image: the previous frame's 32 x 32 thumbnail, what changed and the rest (in estimations) since the last one */
   std::vector<float> miniAnt_;
   float difImagen_ = 0.0f;
   int cuadrosDesdeCorteImg_ = 1000;
-  /* (v1.16) la red de video: los cuadros que mira a la vez (0 = de un cuadro) y cuantos lleva ya su ventana */
+  /* (v1.16) the video network: the frames it looks at at once (0 = one frame) and how many its window already has */
   int ventana_ = 0, ventanaN_ = 0;
   long cortes_ = 0;
-  int cuadrosDesdeCorte_ = 1000;        /* descanso entre reinicios (15 cuadros en el programa de Samsung) */
-  std::vector<float> guia_;             /* luminancia de la foto: la que guia la limpieza del mapa */
-  std::vector<float> guiaAntes_;        /* la de la estimacion anterior (el tope de arrastre mira que se movio) */
-  std::vector<float> opRG_, opBY_;      /* color oponente (R-G, B-Y) para la saliencia (v0.65) */
-  std::vector<uint8_t> salRejilla_;     /* ver rejillaSaliencia */
+  int cuadrosDesdeCorte_ = 1000;        /* rest between restarts (15 frames in Samsung's program) */
+  std::vector<float> guia_;             /* the picture's luminance: the one that guides the map's cleaning */
+  std::vector<float> guiaAntes_;        /* that of the previous estimation (the drag limit looks at what moved) */
+  std::vector<float> opRG_, opBY_;      /* opponent colour (R-G, B-Y) for the saliency (v0.65) */
+  std::vector<uint8_t> salRejilla_;     /* see rejillaSaliencia */
   int salLado_ = 0;
-  bool limpieza_ = true;                /* filtro guiado + dilatar activados */
-  int dilata_ = 3;                      /* radio del dilatado de lo cercano, en puntos del mapa */
-  bool quemada_ = false;                /* ONNX Runtime ya reviento aqui: no intentar otra sesion */
-  float dureza_ = 0.0f;                 /* fuerza de la separacion en dos planos (0 = apagado) */
-  int muestras_ = 0;                    /* muestras intermedias entre las laminas (0 = rampa) */
-  float pFondo_ = -1.0f, pFrente_ = -1.0f;   /* posiciones de las dos laminas, seguidas en el tiempo */
-  float fracFrente_ = 0.0f;             /* parte del cuadro en la lamina delantera */
+  bool limpieza_ = true;                /* guided filter + dilate on */
+  int dilata_ = 3;                      /* radius of the dilation of what is near, in map points */
+  bool quemada_ = false;                /* ONNX Runtime already blew up here: do not try another session */
+  float dureza_ = 0.0f;                 /* strength of the separation in two planes (0 = off) */
+  int muestras_ = 0;                    /* intermediate samples between the sheets (0 = ramp) */
+  float pFondo_ = -1.0f, pFrente_ = -1.0f;   /* positions of the two sheets, followed over time */
+  float fracFrente_ = 0.0f;             /* part of the frame in the front sheet */
 };
 
 #endif
