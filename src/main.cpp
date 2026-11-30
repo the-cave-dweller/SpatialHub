@@ -4544,25 +4544,28 @@ static void onServeSignal(int) { g_stopServe = 1; }
 struct ServeCfg {
   std::vector<std::string> ignore;
   int esperaSeg = 40;
-  std::string pantalla;           /* where to put the card (DP-4); empty = recognise it by itself */
-  bool shaderHub = true;          /* (v1.18) `shaderhub = no`: without ShaderHub's pill on the screens without 3D */
-  std::string modelo;             /* depth .onnx; empty = the usual network */
-  std::string nuestra;            /* the other network (.onnx), the native one, of the viewer's button 2 */
-  std::string modeloVideo;        /* (v1.16) `modelo_video =`: the videos-only network (empty = the usual one too) */
-  std::string modo = "ask";   /* ask = ask; sbs/tb/flat/conv = start without asking */
-  int red = -1;               /* GPU where the network that converts normal video to 3D lives; -1 = `red = auto` (v1.18): the secondary one, or the one that wins when measured (see EvalTarjeta in vkview.cpp). The factory value */
-  int cada = 3;               /* every how many frames the depth is computed */
-  bool rastreo = false;       /* passing --track to the viewer: the monitor's IR camera follows the eyes */
-  float suavizado = 0.0f;     /* 0 = the viewer's factory value (0.35); lower = it answers sooner */
-  std::string camara;         /* a specific device; empty = choose the best one */
-  std::string mono = "auto";  /* si = ordinary webcam through the face; no = the monitor's camera; auto = look at which one it is */
-  double campo = 65.0;        /* the webcam's horizontal field, in degrees */
-  double cara = 140.0;        /* face width from ear to ear: Samsung's number (tracker-ft_user.ini, FaceWidth_mm=140). Careful: the hub passes this value to the viewer, so while it was 150 the viewer's correction reached no session. */
-  std::string texto = "auto";  /* signs resting on the screen: si / no / auto (auto = si) */
-  /* Legacy mode: the video already arrives in two views, so the lattice works with the factory numbers, the converter that
-     takes two views out of one does not come in and the pill comes out simple (switch, 3D pop-out and support plane). It is
-     turned on and off from the settings window's General tab or with `ctl legado`, and stays written in serve.conf for the
-     next session. */
+  std::string pantalla;           /* dónde poner la tarjeta (DP-4); vacio = reconocer solo */
+  bool shaderHub = true;          /* (v1.18) `shaderhub = no`: sin la pastilla de ShaderHub en las pantallas sin 3D */
+  std::string modelo;             /* .onnx de profundidad; vacio = la red de siempre */
+  std::string nuestra;            /* la otra red (.onnx), la nativa, la del boton 2 del visor */
+  std::string modeloVideo;        /* (v1.16) `modelo_video =`: la red solo para videos (vacio = la de siempre tambien) */
+  std::string modo = "ask";   /* ask = preguntar; sbs/tb/flat/conv = arrancar sin preguntar */
+  int red = -1;               /* GPU donde vive la red que convierte video normal a 3D; -1 = `red = auto` (v1.18): la
+                                 secundaria, o la que gane al medir (ver EvalTarjeta en vkview.cpp). Lo de fabrica */
+  int cada = 3;               /* cada cuantos cuadros se calcula la profundidad */
+  bool rastreo = false;       /* pasar --track al visor: la camara IR del monitor sigue los ojos */
+  float suavizado = 0.0f;     /* 0 = el valor de fabrica del visor (0,35); menor = responde antes */
+  std::string camara;         /* dispositivo concreto; vacio = elegir el mejor */
+  std::string mono = "auto";  /* si = webcam normal por la cara; no = la camara del monitor; auto = mirar cual es */
+  double campo = 65.0;        /* campo horizontal de la webcam, en grados */
+  double cara = 140.0;        /* ancho de cara de oreja a oreja: el numero de Samsung (tracker-ft_
+                                   user.ini, FaceWidth_mm=140). Ojo: el hub pasa este valor al visor, asi que
+                                   mientras estuviera en 150 la correccion del visor no llegaba a ninguna sesion. */
+  std::string texto = "auto";  /* rotulos apoyados en la pantalla: si / no / auto (auto = si) */
+  /* Modo de legado: el video ya llega en dos vistas, asi que la trama trabaja con los numeros de
+     fabrica, no entra el conversor que saca dos vistas de una y la pastilla sale sencilla (interruptor,
+     salida 3D y plano de apoyo). Se enciende y se apaga desde la pestana General de la ventana de
+     ajustes o con `ctl legado`, y queda escrito en serve.conf para la siguiente sesion. */
   bool legado = false;
   /* The lattice's adjustment against THIS unit's lens: they are the same numbers moved live with the keys, but here they
      stay stored and are passed to all sessions. */
