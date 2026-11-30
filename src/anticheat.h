@@ -1,18 +1,18 @@
-/* anticheat.h — (v1.18) el anticheat de cada juego de Steam (ver capa/anticheat.h, que es quien lo reconoce).
+/* anticheat.h — (v1.18) the anticheat of each Steam game (see capa/anticheat.h, which is what recognises it).
    Rodolfo: «los juegos con dlss que tienen anticheat deberían usar una alternativa para la profundidad y que no se
-   detecte». En esos juegos la capa de OdysseyVK no entra (integ::efectivo le quita ODYSSEYVK=1) y la profundidad sale de
-   la red, por fuera. Aqui, de un appid a su carpeta y a la cache de Steam. Para probarlo solo: tools/prueba_anticheat.cpp */
+   detecte». OdysseyVK's layer does not enter those games (integ::efectivo takes ODYSSEYVK=1 away) and the depth comes from
+   the network, from the outside. Here, from an appid to its folder and to Steam's cache. To test it alone:
+   tools/prueba_anticheat.cpp */
 #pragma once
 
 #include <string>
 
 namespace anticheat {
 
-/* el anticheat de ese juego de Steam: «EasyAntiCheat», «BattlEye», «VAC»... o vacio si no se le ve ninguno (o no es un
-   juego instalado). Se guarda mientras no cambien su appmanifest (Steam lo reescribe al actualizar el juego) ni la cache
-   de Steam */
+/* that Steam game's anticheat: «EasyAntiCheat», «BattlEye», «VAC»... or empty if none is seen (or it is not an installed
+   game). It is cached until its appmanifest (Steam rewrites it when updating the game) or Steam's cache changes */
 std::string deJuego(const std::string &appid);
-/* la carpeta de un juego instalado (steamapps/common/<installdir> de su biblioteca), o vacio */
+/* an installed game's folder (steamapps/common/<installdir> of its library), or empty */
 std::string carpetaDeJuego(const std::string &appid);
 
 }  // namespace anticheat

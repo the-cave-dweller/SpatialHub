@@ -10,7 +10,7 @@ static const char *kDest = "org.freedesktop.portal.Desktop";
 static const char *kPath = "/org/freedesktop/portal/desktop";
 static const char *kIface = "org.freedesktop.portal.Notification";
 
-/* ---------------- señal de botones ---------------- */
+/* ---------------- button signal ---------------- */
 
 static int onActionInvoked(sd_bus_message *m, void *userdata, sd_bus_error *) {
   Notifier *self = static_cast<Notifier *>(userdata);
@@ -22,7 +22,7 @@ static int onActionInvoked(sd_bus_message *m, void *userdata, sd_bus_error *) {
   return 0;
 }
 
-/* ---------------- construcción del vardict ---------------- */
+/* ---------------- building the vardict ---------------- */
 
 namespace {
 void addString(sd_bus_message *dict, const char *key, const char *value) {
@@ -53,7 +53,7 @@ bool Notifier::send(const std::string &id, const std::string &title, const std::
 
   if (!buttons.empty()) {
     if (portalVersion_ >= 2) {
-      /* versión 2 del portal: botones como array de dicts {label, action} */
+      /* portal version 2: buttons as an array of dicts {label, action} */
       sd_bus_message_open_container(m, 'e', "sv");
       sd_bus_message_append(m, "s", "buttons");
       sd_bus_message_open_container(m, 'v', "aa{sv}");
@@ -74,7 +74,7 @@ bool Notifier::send(const std::string &id, const std::string &title, const std::
       sd_bus_message_close_container(m);
       sd_bus_message_close_container(m);
     } else {
-      /* versión 1: diccionario acción -> etiqueta */
+      /* version 1: dictionary action -> label */
       sd_bus_message_open_container(m, 'e', "sv");
       sd_bus_message_append(m, "s", "actions");
       sd_bus_message_open_container(m, 'v', "a{ss}");
@@ -116,7 +116,7 @@ bool Notifier::remove(const std::string &id) {
   return r >= 0;
 }
 
-/* ---------------- conexión ---------------- */
+/* ---------------- connection ---------------- */
 
 bool Notifier::open(std::string *err) {
   int r = abrirBusUsuario(&bus_);

@@ -1,4 +1,4 @@
-/* plataforma.cpp (Linux) — ver plataforma.h. lanzarSuelto es POSIX: src/posix/plataforma.cpp */
+/* plataforma.cpp (Linux) — see plataforma.h. lanzarSuelto is POSIX: src/posix/plataforma.cpp */
 #include "plataforma.h"
 
 #include <cstdio>

@@ -1,4 +1,4 @@
-/* anticheat.cpp — (v1.18) ver anticheat.h */
+/* anticheat.cpp — (v1.18) see anticheat.h */
 #include "anticheat.h"
 
 #include "../capa/anticheat.h"
@@ -14,7 +14,7 @@
 namespace anticheat {
 namespace {
 
-/* el valor de la primera clave "k" de un .acf o .vdf de texto: "k"  "valor" */
+/* the value of the first key "k" in a text .acf or .vdf: "k"  "value" */
 std::string valor(const std::string &t, const char *k, size_t desde = 0, size_t *sigue = nullptr) {
   const std::string c = std::string("\"") + k + "\"";
   const size_t p = t.find(c, desde);
@@ -29,7 +29,7 @@ std::string sello(const std::string &ruta) {
   if (::stat(ruta.c_str(), &st) != 0) return "-";
   return std::to_string((long long)st.st_mtime) + ":" + std::to_string((long long)st.st_size);
 }
-/* las bibliotecas de Steam: la suya y las de libraryfolders.vdf */
+/* Steam's libraries: its own and those in libraryfolders.vdf */
 std::vector<std::string> bibliotecas() {
   std::vector<std::string> v;
   const std::string raiz = integ::raizSteam();
@@ -47,7 +47,7 @@ std::vector<std::string> bibliotecas() {
   }
   return v;
 }
-/* el appmanifest de un juego y la carpeta de steamapps donde esta */
+/* a game's appmanifest and the steamapps folder it is in */
 bool manifiesto(const std::string &appid, std::string &ruta, std::string &steamapps) {
   for (const std::string &b : bibliotecas()) {
     const std::string r = b + "/steamapps/appmanifest_" + appid + ".acf";
@@ -87,7 +87,7 @@ std::string carpetaDeJuego(const std::string &appid) {
 
 std::string deJuego(const std::string &appid) {
   if (!esAppid(appid)) return {};
-  /* para las pruebas del panel y de la linea sin montar un Steam de mentira: «730=VAC,1234=EasyAntiCheat» */
+  /* to test the panel and the launch line without setting up a fake Steam: «730=VAC,1234=EasyAntiCheat» */
   if (const char *p = std::getenv("ODYSSEYVK_ANTICHEAT_PRUEBA")) {
     const std::string t = std::string(",") + p + ",";
     const size_t a = t.find("," + appid + "=");

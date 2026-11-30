@@ -1,7 +1,7 @@
-/* panel_main.cpp — `odysseyvk-panel` (v1.16): el panel de ajustes solo, sin las bibliotecas del visor (onnxruntime,
-   OpenCV, mpv, ffmpeg...), que el panel no usa y que tardaban ~45 ms en cargarse cada vez que se abria. Hace lo
-   mismo que `odysseyvk ajustes`: los mismos argumentos y el mismo arranque (los datos del nombre viejo, el idioma y
-   la sesion de Wayland). Quien abre el panel lo prefiere si esta junto a `odysseyvk` (ver rutaPanelLigero). */
+/* panel_main.cpp — `odysseyvk-panel` (v1.16): the settings panel alone, without the viewer's libraries (onnxruntime,
+   OpenCV, mpv, ffmpeg...), which the panel does not use and which took ~45 ms to load every time it was opened. It does
+   the same as `odysseyvk ajustes`: the same arguments and the same start-up (the data under the old name, the language
+   and the Wayland session). Whoever opens the panel prefers it if it sits next to `odysseyvk` (see rutaPanelLigero). */
 #include "idioma.h"
 #include "panel_ajustes.h"
 #include "util.h"

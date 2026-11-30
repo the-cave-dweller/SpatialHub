@@ -1,7 +1,6 @@
 #version 450
-/* Triángulo que cubre toda la ventana, sin vértices en memoria (dynamic rendering).
-   En Vulkan la Y del marco crece hacia abajo, así que fuv=(0,0) es la esquina
-   superior izquierda: coincide con la convención de Wayland y con la nuestra. */
+/* Triangle covering the whole window, with no vertices in memory (dynamic rendering).
+   In Vulkan the frame's Y grows downwards, so fuv=(0,0) is the top left corner: it matches Wayland's convention and ours. */
 layout(location = 0) out vec2 fuv;
 
 void main()

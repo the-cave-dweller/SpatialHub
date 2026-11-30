@@ -1,5 +1,5 @@
-/* prueba_pantallas.cpp — las pantallas y su clase (src/pantallas.h), con EDID hechos a mano y un /sys/class/drm de mentira.
-   g++ -std=c++17 -O1 -Isrc tools/prueba_pantallas.cpp -o /tmp/pantallas && /tmp/pantallas [CARPETA_DE_PRUEBA] */
+/* prueba_pantallas.cpp — the displays and their class (src/pantallas.h), with handmade EDIDs and a fake /sys/class/drm.
+   g++ -std=c++17 -O1 -Isrc tools/prueba_pantallas.cpp -o /tmp/pantallas && /tmp/pantallas [TEST_FOLDER] */
 #include "pantallas.h"
 
 #include <cstdio>
@@ -12,16 +12,16 @@ static int fallos = 0;
     std::printf("%s  %s\n", bien_ ? "bien " : "MAL  ", que); \
   } while (0)
 
-/* un EDID de 128 bytes con ese fabricante, ese nombre y esa resolucion */
+/* a 128-byte EDID with that manufacturer, that name and that resolution */
 static std::string edid(const char *fab, const char *nombre, int ancho, int alto) {
   std::string e(128, '\0');
   const unsigned m = (unsigned)((fab[0] - 64) << 10 | (fab[1] - 64) << 5 | (fab[2] - 64));
   e[8] = (char)(m >> 8), e[9] = (char)(m & 255);
-  unsigned char *d = (unsigned char *)&e[54];   /* el detalle de tiempos */
+  unsigned char *d = (unsigned char *)&e[54];   /* the timing descriptor */
   d[0] = 1, d[1] = 1;
   d[2] = (unsigned char)(ancho & 255), d[4] = (unsigned char)((ancho >> 8) << 4);
   d[5] = (unsigned char)(alto & 255), d[7] = (unsigned char)((alto >> 8) << 4);
-  unsigned char *n = (unsigned char *)&e[72];   /* el nombre */
+  unsigned char *n = (unsigned char *)&e[72];   /* the name */
   n[3] = 0xFC;
   std::string t = nombre;
   t += '\n';
@@ -48,28 +48,28 @@ int main(int argc, char **argv) {
     MIRA(v.size() == 2 && !hay3D({v[0]}) && hay3D(v) && v[0].ancho == 2560, "las de la prueba, de su texto");
     MIRA(deTexto("").empty() && !hay3D({}), "ninguna pantalla: sin 3D");
   }
-  {   /* (v1.18) como declara su 3D un monitor de gafas: el detalle de tiempos, el bloque de HDMI y DisplayID */
+  {   /* (v1.18) how a glasses monitor declares its 3D: the timing descriptor, the HDMI block and DisplayID */
     std::string e = edid("GSM", "LG 3D TV", 1920, 1080);
     MIRA(estereoDeEdid(e).empty() && deEdid("HDMI-A-1", e).clase == Normal, "sin nada de estereo en el EDID: normal");
     std::string f = e;
-    f[54 + 17] = (char)0x20;   /* bits 6-5 = 01: campo secuencial */
+    f[54 + 17] = (char)0x20;   /* bits 6-5 = 01: field sequential */
     MIRA(estereoDeEdid(f).size() == 1 && deEdid("HDMI-A-1", f).clase == Candidata, "el detalle de tiempos con estereo: candidata");
     std::string h = e + std::string(128, '\0');
     unsigned char *x = (unsigned char *)&h[128];
-    x[0] = 0x02, x[1] = 3, x[2] = 4 + 1 + 13;   /* una extension CTA con un bloque de HDMI de 13 bytes */
+    x[0] = 0x02, x[1] = 3, x[2] = 4 + 1 + 13;   /* a CTA extension with a 13-byte HDMI block */
     const unsigned char hdmi[14] = {(3 << 5) | 13, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x00, 0x00, 0x20 /* HDMI_Video_present */,
-                                    0x80 | 0x20 /* 3D_present, multi = 1 */, 0x00 /* sin VIC ni 3D_LEN */, 0x01, 0x41 /* SBS a medias, arriba y abajo, empaquetado */, 0};
+                                    0x80 | 0x20 /* 3D_present, multi = 1 */, 0x00 /* without VIC or 3D_LEN */, 0x01, 0x41 /* half SBS, top and bottom, frame packed */, 0};
     for (int i = 0; i < 14; i++) x[4 + i] = hdmi[i];
     const std::vector<std::string> v = estereoDeEdid(h);
     MIRA(v.size() == 4 && v[0].find("3D_present") != std::string::npos, "el bloque de HDMI: 3D presente y sus tres formatos");
     std::string d = e + std::string(128, '\0');
     unsigned char *y = (unsigned char *)&d[128];
     y[0] = 0x70, y[1] = 0x20, y[2] = 5;
-    y[5] = 0x27, y[6] = 0, y[7] = 2, y[8] = 1 /* lado a lado */;
+    y[5] = 0x27, y[6] = 0, y[7] = 2, y[8] = 1 /* side by side */;
     MIRA(estereoDeEdid(d).size() == 1 && estereoDeEdid(d)[0].find("lado a lado") != std::string::npos, "DisplayID: la interfaz estereo y su metodo");
     MIRA(deEdid("DP-4", edid("SAM", "Odyssey G90XF", 3840, 2160)).producto == 0, "y el producto sale del EDID");
   }
-  if (argc > 1) {   /* un /sys/class/drm de mentira: dos conectadas y una suelta */
+  if (argc > 1) {   /* a fake /sys/class/drm: two connected and one unplugged */
     namespace fs = std::filesystem;
     const std::string r = argv[1];
     auto pon = [&](const char *c, const char *estado, const std::string &e) {
@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
     fs::create_directories(r + "/card2");
     const std::vector<Pantalla> v = lista(r);
     MIRA(v.size() == 2 && v[0].conector == "DP-4" && v[0].clase == Con3D && v[1].conector == "DP-7", "del nucleo: las dos conectadas, la de 3D primero");
-    ::setenv("ODYSSEYVK_SIN_3D", "1", 1);   /* (v1.18) «Monitor 3D sin soporte»: la de 3D pasa a tratarse como una normal */
+    ::setenv("ODYSSEYVK_SIN_3D", "1", 1);   /* (v1.18) «Monitor 3D sin soporte»: the 3D one is treated as a normal one */
     const std::vector<Pantalla> w = lista(r);
     MIRA(w.size() == 2 && !hay3D(w) && w[0].conector == "DP-4" && w[0].clase == Candidata && w[0].forzada, "forzado a 2D: ninguna hace 3D y la del Odyssey queda marcada");
     ::unsetenv("ODYSSEYVK_SIN_3D");

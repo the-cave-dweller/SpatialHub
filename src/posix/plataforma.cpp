@@ -1,4 +1,4 @@
-/* plataforma.cpp (POSIX) — lo de plataforma.h que es igual en Linux y en macOS. (v1.18) */
+/* plataforma.cpp (POSIX) — the part of plataforma.h that is the same on Linux and macOS. (v1.18) */
 #include "plataforma.h"
 
 #include <fcntl.h>
@@ -7,8 +7,8 @@
 
 namespace plat {
 
-/* doble fork con setsid: el nieto queda huerfano (lo recoge init) y en su propia sesion; el hijo intermedio se recoge
-   aqui mismo, asi no quedan zombis */
+/* double fork with setsid: the grandchild is orphaned (init reaps it) and in its own session; the intermediate child is
+   reaped right here, so no zombies are left */
 bool lanzarSuelto(const std::vector<std::string> &argv) {
   if (argv.empty()) return false;
   const pid_t pid = ::fork();

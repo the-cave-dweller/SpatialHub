@@ -1,10 +1,10 @@
-/* prueba_idayvuelta.cpp — ida y vuelta de las dos redes, sin tocar el panel: abre la red de
-   Samsung, pasa a la nativa, y vuelve a la de Samsung (que es el paso que no sale en el visor).
-   En cada paso imprime cuanta memoria libre anuncia cada tarjeta ANTES y DESPUES, para ver donde
-   se va el sitio y si de verdad hace falta el colchon de 450 MB que pedimos.
+/* prueba_idayvuelta.cpp — round trip between the two networks, without touching the panel: opens Samsung's network,
+   switches to the native one, and back to Samsung's (the step that does not show up in the viewer). At each step it
+   prints how much free memory each card announces BEFORE and AFTER, to see where the space goes and whether the 450 MB
+   cushion we ask for is really needed.
    g++ -O2 -DHAVE_ORT -Isrc -I/usr/include/onnxruntime tools/prueba_idayvuelta.cpp src/depth.cpp \
        src/util.cpp -lonnxruntime -ldl -o /tmp/idayvuelta && \
-   /tmp/idayvuelta RUTA_SAMSUNG RUTA_NATIVA [gpu]                                          */
+   /tmp/idayvuelta SAMSUNG_PATH NATIVE_PATH [gpu]                                          */
 #include "depth.h"
 
 #include <array>
@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-/* Cuanta memoria libre anuncia cada tarjeta. Es lo mismo que mira el conversor por dentro. */
+/* How much free memory each card announces. It is what the converter looks at internally. */
 static void memoria(const char *cuando) {
   FILE *p = popen("nvidia-smi --query-gpu=index,memory.free --format=csv,noheader,nounits "
                        "2>/dev/null", "r");

@@ -12,7 +12,7 @@ out vec2 fuv; out vec2 v2; out vec2 v3; out vec3 v4;
 void main(){ gl_Position = vec4(pos, 0.0, 1.0); fuv = uv; v2 = av2; v3 = av3; v4 = av4; }
 )GLSL";
 
-/* Port exacto del pixel shader del weave (validado contra la captura del hub):
+/* Exact port of the weave pixel shader (validated against the hub's capture):
    base = v2.x*rsqrt(1+|v3|^2) - 2*v2.y*(corrB-0.5) + corrA ;  fase = fract(base + v4[c] + 0.25) */
 static const char *FRAG = R"GLSL(#version 330
 uniform sampler2D uSrc, uCorrA, uCorrB;
@@ -95,7 +95,7 @@ bool Weave::init(std::string *err) {
   glBindVertexArray(vao_);
   glBindBuffer(GL_ARRAY_BUFFER, vbo_);
   glBufferData(GL_ARRAY_BUFFER, 4 * 11 * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
-  /* 11 floats por vértice: pos2 uv2 v2(2) v3(2) v4(3) */
+  /* 11 floats per vertex: pos2 uv2 v2(2) v3(2) v4(3) */
   const GLsizei st = 11 * sizeof(float);
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, st, (void *)0);
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, st, (void *)(2 * sizeof(float)));
@@ -106,7 +106,7 @@ bool Weave::init(std::string *err) {
   glBindVertexArray(0);
   glCheckErr("Weave::init");
 
-  /* correcciones neutras hasta que se carguen las del panel */
+  /* neutral corrections until the panel's are loaded */
   std::vector<uint8_t> a(64 * 64, 0), b(64 * 64, 128);
   corrA_ = glTexFromR8(64, 64, a.data(), true);
   corrB_ = glTexFromR8(64, 64, b.data(), true);
@@ -161,8 +161,8 @@ void Weave::setCorrectionsFromPng(const std::string &a, const std::string &b) {
 }
 
 CornerAttrs lensCorner(const LensField &field_, const EyePose &eye_, int W_, int H_, double ndcX, double ndcY) {
-  const double u = (ndcX + 1.0) * 0.5; /* 0 = izquierda, 1 = derecha */
-  const double v = (ndcY + 1.0) * 0.5; /* 0 = arriba, 1 = abajo  (y hacia abajo en pantalla) */
+  const double u = (ndcX + 1.0) * 0.5; /* 0 = left, 1 = right */
+  const double v = (ndcY + 1.0) * 0.5; /* 0 = top, 1 = bottom  (and downwards on screen) */
   const double px = u * W_ - 0.5;
   const double py = v * H_ - 0.5;
   const double eyeXPx = eye_.x / field_.pxPcm + W_ / 2.0;
@@ -185,7 +185,7 @@ CornerAttrs lensCorner(const LensField &field_, const EyePose &eye_, int W_, int
 CornerAttrs Weave::fill(double ndcX, double ndcY) const { return lensCorner(field_, eye_, W_, H_, ndcX, ndcY); }
 
 void Weave::refreshCorners() {
-  /* TL, TR, BL, BR: posición NDC, uv y atributos (el NDC en y coincide con el orden de pantalla). */
+  /* TL, TR, BL, BR: NDC position, uv and attributes (the NDC y matches the on-screen order). */
   static const float quad[4][4] = {{-1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f, 0.0f},
                                    {-1.0f, -1.0f, 0.0f, 1.0f}, {1.0f, -1.0f, 1.0f, 1.0f}};
   static const double ndc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
@@ -195,7 +195,7 @@ void Weave::refreshCorners() {
     fa[i] = fill(ndc[i][0], ndc[i][1]);
     for (int c = 0; c < 3; c++) mn = mn < fa[i].v4[c] ? mn : fa[i].v4[c];
   }
-  const int v4min = (int)std::floor(mn); /* solo importa frac(): restar el entero afina la precisión float32 */
+  const int v4min = (int)std::floor(mn); /* only frac() matters: subtracting the integer part improves float32 precision */
   float data[4 * 11];
   for (int i = 0; i < 4; i++) {
     float *d = data + i * 11;
@@ -228,8 +228,8 @@ void Weave::draw(GLuint srcTex) {
   glUniform1f(uConv_, tune_.conv);
   glUniform1f(uAlign_, tune_.align);
   glUniform1f(uPitch_, tune_.pitch);
-  /* el visor real pasa la rampa por el bloque uniforme (src/vkweave.cpp); esta copia GL es el
-     instrumento de laboratorio, asi que lee el mismo ajuste del entorno */
+  /* the real viewer passes the ramp through the uniform block (src/vkweave.cpp); this GL copy is the laboratory
+     instrument, so it reads the same setting from the environment */
   {
     static const float rx = [] { const char *e = entornoOdyssey("ODYSSEYVK_RAMPA_X"); return e ? (float)std::atof(e) : 0.0f; }();
     static const float ry = [] { const char *e = entornoOdyssey("ODYSSEYVK_RAMPA_Y"); return e ? (float)std::atof(e) : 0.0f; }();

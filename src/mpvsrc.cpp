@@ -39,7 +39,7 @@ bool MpvSrc::init(std::string *err) {
   setStr(h, "terminal", "no", nullptr);
   setStr(h, "vo", "libmpv", nullptr);
   setStr(h, "idle", "yes", nullptr);
-  setStr(h, "keepaspect", "no", nullptr); /* las dos mitades SBS ocupan media pantalla cada una */
+  setStr(h, "keepaspect", "no", nullptr); /* each SBS half takes up half the screen */
   const char *hw = getenv("ODYSSEY_HWDEC");
   setStr(h, "hwdec", hw && *hw ? hw : "auto", nullptr);
   setStr(h, "profile", "gpu", nullptr);
@@ -114,7 +114,7 @@ GLuint MpvSrc::render() {
   mfbo.w = fbo_.w;
   mfbo.h = fbo_.h;
   mfbo.internal_format = GL_RGBA8;
-  int flipY = 1; /* el quad de la trama usa uv.y=0 arriba: mpv debe volcar la imagen al revés */
+  int flipY = 1; /* the weave quad uses uv.y=0 at the top: mpv has to output the image upside down */
   mpv_render_param params[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &mfbo},
                                {MPV_RENDER_PARAM_FLIP_Y, &flipY},
                                {MPV_RENDER_PARAM_INVALID, nullptr}};

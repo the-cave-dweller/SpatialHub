@@ -1,7 +1,7 @@
-/* Avisos por el portal de escritorio (org.freedesktop.portal.Notification).
-   Usamos el portal en lugar de hablar con plasmashell directamente para que funcione
-   con cualquier escritorio. Los botones que no empiezan por "app." vuelven a nosotros
-   con la señal ActionInvoked, así que no hace falta registrarse como aplicación D-Bus. */
+/* Notifications through the desktop portal (org.freedesktop.portal.Notification).
+   The portal is used instead of talking to plasmashell directly so that it works on any desktop. Buttons whose name does
+   not start with "app." come back to us through the ActionInvoked signal, so there is no need to register as a D-Bus
+   application. */
 #pragma once
 
 #include <functional>
@@ -26,15 +26,15 @@ public:
   using ActionFn = std::function<void(const std::string &id, const std::string &action)>;
   void setOnAction(ActionFn fn);
 
-  /* Botones: (identificador interno, etiqueta visible). Como mucho tres se ven bien. */
+  /* Buttons: (internal identifier, visible label). At most three look good. */
   bool send(const std::string &id, const std::string &title, const std::string &body,
             const std::vector<std::pair<std::string, std::string>> &buttons, std::string *err = nullptr);
   bool remove(const std::string &id);
 
-  /* La señal ActionInvoked llega desde fuera, la reenvía el manejador de D-Bus. */
+  /* The ActionInvoked signal comes from outside; the D-Bus handler forwards it. */
   void dispatchAction(const std::string &id, const std::string &action);
 
-  /* Para integrarlo en el bucle poll() del servicio. */
+  /* To integrate it in the service's poll() loop. */
   int fd() const;
   int process();
   void flush() const;

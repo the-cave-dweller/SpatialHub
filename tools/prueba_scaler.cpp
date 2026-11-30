@@ -1,8 +1,8 @@
-/* tools/prueba_scaler.cpp — (v1.16, de la PR #2 de Noa3) lo que Scaler::set3d da por bueno o por fallo segun lo que
-   responda SG_IO, sin monitor: el ioctl se cambia por uno de mentira y el «dispositivo» es /dev/null.
+/* tools/prueba_scaler.cpp — (v1.16, from Noa3's PR #2) what Scaler::set3d takes for good or for a failure depending on
+   SG_IO's answer, without a monitor: the ioctl is replaced by a fake one and the "device" is /dev/null.
      c++ -std=c++17 -Isrc tools/prueba_scaler.cpp src/linux/scaler.cpp -Wl,--wrap=ioctl -o prueba-scaler && ./prueba-scaler
-   Un fallo del monitor (status), del adaptador (host) o del conductor (driver) tiene que salir como fallo; los bytes
-   que no tomo (resid) se apuntan pero no lo tumban (ver scaler.cpp). */
+   A failure of the monitor (status), the adapter (host) or the driver must come out as a failure; the bytes it did not
+   take (resid) are noted but do not make it fail (see scaler.cpp). */
 #include "scaler.h"
 
 #include <scsi/sg.h>
@@ -29,12 +29,12 @@ int main() {
   Scaler scaler;
   if (!scaler.open("/dev/null")) return 1;
   struct Caso { int scsi, host, driver, resid; bool bien; } casos[] = {
-      {0, 0, 0, 0, true},     /* todo bien */
-      {2, 0, 0, 0, false},    /* CHECK CONDITION del monitor */
-      {0, 3, 0, 0, false},    /* el adaptador (p. ej. un timeout) */
-      {0, 0, 4, 0, false},    /* el conductor */
-      {0, 0, 0, 512, true},   /* no tomo nada: se apunta, no tumba (hasta medirlo en el monitor) */
-      {0, 0, 0, 1, true},     /* le falto un byte: igual */
+      {0, 0, 0, 0, true},     /* all good */
+      {2, 0, 0, 0, false},    /* CHECK CONDITION from the monitor */
+      {0, 3, 0, 0, false},    /* the adapter (e.g. a timeout) */
+      {0, 0, 4, 0, false},    /* the driver */
+      {0, 0, 0, 512, true},   /* took nothing: noted, not a failure (until measured on the monitor) */
+      {0, 0, 0, 1, true},     /* one byte short: same */
   };
   int fallos = 0;
   for (const Caso &c : casos) {

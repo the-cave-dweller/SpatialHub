@@ -1,9 +1,9 @@
-/* bususuario.h — abrir el bus de sesion del usuario aunque el programa vaya en «modo seguro».
-   (rama experimental, 26-nov) Con `setcap cap_sys_nice+ep` en el binario (para la prioridad alta de
-   la cola del visor en la tarjeta), glibc arranca el proceso en modo seguro (AT_SECURE) y
-   sd_bus_open_user lee DBUS_SESSION_BUS_ADDRESS y XDG_RUNTIME_DIR con secure_getenv: le salen
-   vacias y falla. MEDIDO: el visor dijo «sin atajos globales (no hay bus del usuario)». Aqui, si falla,
-   se abre a mano con la direccion de siempre: el bus es nuestro, del mismo usuario. */
+/* bususuario.h — opens the user's session bus even when the program runs in "secure mode".
+   (experimental branch, 26 Nov) With `setcap cap_sys_nice+ep` on the binary (for the viewer's high queue priority on the
+   card), glibc starts the process in secure mode (AT_SECURE) and sd_bus_open_user reads DBUS_SESSION_BUS_ADDRESS and
+   XDG_RUNTIME_DIR with secure_getenv: they come back empty and it fails. MEASURED: the viewer said «sin atajos globales
+   (no hay bus del usuario)». Here, if it fails, it is opened by hand with the usual address: the bus is ours, of the same
+   user. */
 #pragma once
 
 #ifdef HAVE_SDBUS

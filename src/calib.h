@@ -1,8 +1,7 @@
-/* calib.h — calibracion de fabrica del subsistema 3D del monitor.
-   El tablero de lente (SR Lens Switch Board) guarda dos blobs leibles por el
-   protocolo SR+: SR+CALCAM con la calibracion estereo de la camara IR y
-   SR+CALET con la transformada entre la camara y el centro del panel.
-   Los numeros son dobles en little-endian, con cabecera {tamano, version}. */
+/* calib.h — factory calibration of the monitor's 3D subsystem.
+   The lens board (SR Lens Switch Board) stores two blobs readable through the SR+ protocol: SR+CALCAM with the stereo
+   calibration of the IR camera and SR+CALET with the transform between the camera and the centre of the panel.
+   The numbers are little-endian doubles, with a {size, version} header. */
 #ifndef ODYSSEY_CALIB_H
 #define ODYSSEY_CALIB_H
 
@@ -10,8 +9,8 @@
 #include <string>
 #include <vector>
 
-/* SR+CALCAM: 248 bytes. Intrinsecas fx, fy, cx, cy por vista; distorsion de
-   ocho terminos; rotacion en vector y traslacion de la camara derecha. */
+/* SR+CALCAM: 248 bytes. Intrinsics fx, fy, cx, cy per view; eight-term distortion; rotation vector and translation of
+   the right camera. */
 struct CameraCalibration {
   double leftIntrinsics[4]{};
   double rightIntrinsics[4]{};
@@ -24,8 +23,8 @@ struct CameraCalibration {
   bool fromBlob(const std::vector<uint8_t> &blob);
 };
 
-/* SR+CALET: 56 bytes. Desplazamiento en cm y giro en grados de la camara
-   respecto al sistema de coordenadas del panel (el que usa la trama). */
+/* SR+CALET: 56 bytes. Offset in cm and rotation in degrees of the camera with respect to the panel's coordinate system
+   (the one the weave uses). */
 struct TrackerTransform {
   double translationCentimetres[3]{};
   double rotationDegrees[3]{};
@@ -34,12 +33,12 @@ struct TrackerTransform {
   bool fromBlob(const std::vector<uint8_t> &blob);
 };
 
-/* Carga SR+CALCAM.bin y SR+CALET.bin desde DIR. Deja de lado lo que falte. */
+/* Loads SR+CALCAM.bin and SR+CALET.bin from DIR. Skips whatever is missing. */
 bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTransform *track,
                       std::string *err);
 
-/* Ruta del directorio de calibracion (busca en el arbol del ejecutable y en
-   /usr/share/odysseyvk/calib). Vacio si no hay nada. */
+/* Path of the calibration folder (looks in the executable's tree and in /usr/share/odysseyvk/calib). Empty if there is
+   nothing. */
 std::string defaultCalibDir();
 
 #endif

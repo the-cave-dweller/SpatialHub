@@ -1,6 +1,6 @@
-/* lens.cpp (POSIX) — el protocolo de la placa de la lente por su puerto serie: ver lens.h.
-   (v1.18) Rodolfo: «tambien prepara para mac». Abrir el puerto con termios y hablarle es igual en Linux y en macOS;
-   lo que cambia es dar con el: Lens::findPort esta en la carpeta de cada plataforma (src/linux/lens_puerto.cpp). */
+/* lens.cpp (POSIX) — the lens board's protocol over its serial port: see lens.h.
+   (v1.18) Rodolfo: «tambien prepara para mac». Opening the port with termios and talking to it is the same on Linux and
+   macOS; what changes is finding it: Lens::findPort is in each platform's folder (src/linux/lens_puerto.cpp). */
 #include "lens.h"
 #include "sha3.h"
 #include "util.h"
@@ -17,7 +17,7 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 
-/* Constante fija del protocolo SR+AUTH (la misma para todos los aparatos de esta clase). */
+/* Fixed constant of the SR+AUTH protocol (the same for every device of this class). */
 static const uint8_t AUTH_K16[16] = {0xdb, 0xa4, 0x44, 0xfb, 0x61, 0xc9, 0x06, 0xf2,
                                      0xe7, 0x4c, 0x45, 0xa0, 0xf9, 0xb3, 0x6d, 0x8d};
 
@@ -149,7 +149,7 @@ bool Lens::authenticate() {
     return false;
   }
 
-  /* nonce del host: 64 bytes aleatorios */
+  /* host nonce: 64 random bytes */
   std::array<uint8_t, 64> hn{};
   FILE *ur = fopen("/dev/urandom", "rb");
   if (ur) {
@@ -159,7 +159,7 @@ bool Lens::authenticate() {
     for (size_t i = 0; i < hn.size(); i++) hn[(size_t)i] = (uint8_t)(i * 37 + 11);
   }
   cmd("SR+NONCE=" + toHexUpper(hn.data(), hn.size()));
-  cmd("SR+AUTH"); /* reto del dispositivo (lectura) */
+  cmd("SR+AUTH"); /* device challenge (read) */
   std::string dnHex = value(cmd("SR+NONCE"));
   size_t sp = dnHex.find_first_of(" \n\r\t");
   if (sp != std::string::npos) dnHex = dnHex.substr(0, sp);
@@ -205,8 +205,8 @@ bool Lens::readFixed(const std::string &command, size_t payloadSize, int wait_ms
     last_error_ = "fallo escribiendo " + command;
     return false;
   }
-  /* El tablero responde "\r\n" + payload + "\r\nOK\r\n". El payload binario puede
-     contener CRLF o incluso "OK" dentro, asi que solo cuenta el tamano exacto. */
+  /* The board answers "\r\n" + payload + "\r\nOK\r\n". The binary payload may contain CRLF or even "OK" inside, so only
+     the exact size counts. */
   const size_t total = payloadSize + 8;
   std::vector<uint8_t> buf;
   buf.reserve(total);

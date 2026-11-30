@@ -1,5 +1,5 @@
-/* scaler.h — flag 3D del escalador MediaTek del panel, por SCSI vendor (SG_IO).
-   El monitor expone un disco SCSI genérico (/dev/sgN) con vendor "GCREADER". */
+/* scaler.h — 3D flag of the panel's MediaTek scaler, through vendor SCSI (SG_IO).
+   The monitor exposes a generic SCSI disk (/dev/sgN) with vendor "GCREADER". */
 #ifndef ODYSSEY_SCALER_H
 #define ODYSSEY_SCALER_H
 
@@ -8,14 +8,14 @@
 class Scaler {
 public:
   ~Scaler();
-  static std::string findDevice(); /* /dev/sgN con vendor GCREADER, o vacío */
+  static std::string findDevice(); /* /dev/sgN with vendor GCREADER, or empty */
   bool open(const std::string &dev);
   void close();
-  /* Enciende (1) o apaga (0) el modo 3D del escalador. */
+  /* Turns the scaler's 3D mode on (1) or off (0). */
   bool set3d(bool on, int *status = nullptr, int *host_status = nullptr);
   std::string lastError() const { return last_error_; }
-  /* (v1.16) los bytes que el monitor no tomo en la ultima orden (sg_io_hdr.resid): se apuntan en el registro para ver
-     si alguna vez no es 0 antes de tomarlo por fallo */
+  /* (v1.16) the bytes the monitor did not take in the last order (sg_io_hdr.resid): they are logged to see whether it is
+     ever non-zero before treating that as a failure */
   int ultimoResid() const { return resid_; }
 
 private:

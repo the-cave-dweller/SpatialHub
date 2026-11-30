@@ -1,4 +1,4 @@
-/* prueba_shaderhub.cpp — shaderhub.h: lo que dice un serve.conf del modo rendimiento de ShaderHub.
+/* prueba_shaderhub.cpp — shaderhub.h: what a serve.conf says about ShaderHub's performance mode.
    g++ -std=c++17 -O1 -Isrc tools/prueba_shaderhub.cpp -o /tmp/shaderhub && /tmp/shaderhub */
 #include "shaderhub.h"
 

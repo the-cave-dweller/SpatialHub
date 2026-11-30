@@ -1,5 +1,5 @@
-/* pngsave.cpp — glPngSave, aparte de glutil.cpp (v1.16): no usa OpenGL, y asi lo puede llevar el panel ligero
-   (odysseyvk-panel) sin enlazar GL */
+/* pngsave.cpp — glPngSave, split from glutil.cpp (v1.16): it does not use OpenGL, so the lightweight panel
+   (odysseyvk-panel) can use it without linking GL */
 #include "glutil.h"
 
 #include <setjmp.h>

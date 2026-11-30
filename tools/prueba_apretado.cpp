@@ -1,10 +1,10 @@
-/* prueba_apretado.cpp — (v1.18) src/apretado.h sin visor: los titulos, la medida sobre imagenes hechas aqui (una
-   textura sin direccion, y la misma apretada a la mitad de ancho) y la decision. Con una carpeta de cuadros RGBA crudos
-   (los de un video de verdad, reducidos sin deformar) dice que mide en cada uno.
+/* prueba_apretado.cpp — (v1.18) src/apretado.h without the viewer: the titles, the measurement on images made here (a
+   texture without direction, and the same one squeezed to half its width) and the decision. Given a folder of raw RGBA
+   frames (from a real video, reduced without distortion) it says what it measures in each one.
 
-   compilacion y uso:
+   build and use:
      g++ -O2 -std=c++17 -Isrc tools/prueba_apretado.cpp -o /tmp/prueba_apretado && /tmp/prueba_apretado
-     /tmp/prueba_apretado ANCHO ALTO X0 X1 Y0 Y1 cuadro1.rgba cuadro2.rgba ...
+     /tmp/prueba_apretado WIDTH HEIGHT X0 X1 Y0 Y1 frame1.rgba frame2.rgba ...
 */
 #include "apretado.h"
 
@@ -18,7 +18,7 @@ static void dice(bool bien, const char *que) {
   std::printf("%s %s\n", bien ? "bien" : "MAL ", que);
   if (!bien) fallos++;
 }
-/* una textura sin direccion preferida: manchas redondas de varios tamanos; `aprieta` las deja a la mitad de ancho */
+/* a texture with no preferred direction: round blobs of several sizes; `aprieta` leaves them at half width */
 static std::vector<uint8_t> textura(int w, int h, unsigned semilla, bool aprieta, bool rayas = false) {
   std::mt19937 g(semilla);
   std::uniform_real_distribution<float> u(0.0f, 1.0f);
@@ -32,7 +32,7 @@ static std::vector<uint8_t> textura(int w, int h, unsigned semilla, bool aprieta
         if (d < r) l[(size_t)y * w + x] += v * std::min(1.0f, (r - d) / 3.0f);
       }
   }
-  if (rayas)   /* un horizonte y unas persianas: mucho cambio de arriba abajo */
+  if (rayas)   /* a horizon and some blinds: a lot of change from top to bottom */
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++) l[(size_t)y * w + x] += ((y / 9) % 2) ? 28.0f : -28.0f;
   std::vector<uint8_t> px((size_t)w * h * 4);
@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
   dice(pistaDelTitulo("Roller coaster VR180 3D") == 0 && pistaDelTitulo("VR 360 video") == 0, "VR180 y 360 no cuentan");
   dice(pistaDelTitulo("3D SBS nature 4K") == 0 && pistaDelTitulo("Oliver Twist") == 0 && pistaDelTitulo("") == 0, "y lo demas no dice nada");
 
-  /* la medida: la misma textura, sin apretar y apretada */
+  /* the measurement: the same texture, not squeezed and squeezed */
   double sSin = 0, sCon = 0;
   for (unsigned k = 0; k < 6; k++) {
     const auto a = textura(240, 270, 10 + k, false), b = textura(240, 270, 10 + k, true);
@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
     std::vector<uint8_t> liso(240 * 270 * 4, 20);
     dice(!apretado::medir(liso.data(), 240, 0, 240, 0, 270).vale, "una escena lisa no cuenta");
   }
-  /* la decision, sin titulo */
+  /* the decision, without a title */
   {
     DetectorApretado d;
     double t = 0;
@@ -111,7 +111,7 @@ int main(int argc, char **argv) {
     std::printf("     con mucha linea horizontal, sin titulo: media %+.2f -> estado %d\n", d.media, d.estado);
     dice(a12 == 0 && d.estado == 2, "muy por debajo de lo que daria un apretado: sin apretar, pero no antes de doce escenas");
   }
-  /* con titulo */
+  /* with a title */
   {
     DetectorApretado d;
     dice(d.titulo("Edge of Space (VR Edition)") && d.estado == 2, "con «VR» en el titulo: sin apretar desde el primer momento");

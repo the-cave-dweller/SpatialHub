@@ -1,5 +1,5 @@
-/* lens_puerto.cpp (Linux) — dar con el puerto serie de la placa de la lente: ver lens.h.
-   (v1.18) Lo demas de la lente (abrir el puerto y su protocolo) es POSIX y esta en src/posix/lens.cpp */
+/* lens_puerto.cpp (Linux) — finding the serial port of the lens board: see lens.h.
+   (v1.18) The rest of the lens code (opening the port and its protocol) is POSIX and lives in src/posix/lens.cpp */
 #include "lens.h"
 #include "util.h"
 

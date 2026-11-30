@@ -1,5 +1,5 @@
 #version 450
-/* La máscara del atlas (R8) decide cuánta tinta va en cada píxel del cuadro. */
+/* The atlas mask (R8) decides how much ink each pixel of the quad gets. */
 layout(set = 0, binding = 0) uniform sampler2D atlas;
 
 layout(location = 0) in vec2 fuv;

@@ -1,4 +1,4 @@
-/* glutil.h — carga de OpenGL 3.3 core, programas y texturas (sin GLEW). */
+/* glutil.h — loading OpenGL 3.3 core, programs and textures (without GLEW). */
 #ifndef ODYSSEY_GLUTIL_H
 #define ODYSSEY_GLUTIL_H
 
@@ -10,20 +10,20 @@
 #include <string>
 #include <vector>
 
-/* Comprueba errores de compilación/enlazado de shaders. */
+/* Checks shader compile/link errors. */
 GLuint glCompileShaderSrc(GLenum type, const char *src, std::string *err);
 GLuint glLinkProgram(const char *vs, const char *fs, std::string *err);
 void glCheckErr(const char *where);
 
-/* Crea una textura 2D RGBA8 a partir de píxeles (origin-abajo, como OpenGL). */
+/* Creates a 2D RGBA8 texture from pixels (origin at the bottom, like OpenGL). */
 GLuint glTexFromRGBA(int w, int h, const uint8_t *rgba, bool linear);
-/* Crea una textura 2D R8 a partir de un mapa de grayscale. */
+/* Creates a 2D R8 texture from a grayscale map. */
 GLuint glTexFromR8(int w, int h, const uint8_t *gray, bool linear);
 
-/* Escribe un PNG RGBA (píxeles con la primera fila arriba). Necesita libpng. */
+/* Writes an RGBA PNG (pixels with the first row at the top). Needs libpng. */
 bool glPngSave(const std::string &path, int w, int h, const uint8_t *rgbaTopFirst);
 
-/* Carga un PNG en 8 bits devolviendo RGBA (origin-arriba). Necesita libpng; sin ella devuelve vacío. */
+/* Loads an 8-bit PNG returning RGBA (origin at the top). Needs libpng; without it, returns empty. */
 bool pngLoadRGBA(const std::string &path, int &w, int &h, std::vector<uint8_t> &rgba);
 
 struct Fbo {

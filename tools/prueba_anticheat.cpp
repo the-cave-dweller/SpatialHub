@@ -1,7 +1,7 @@
-/* prueba_anticheat.cpp — reconocer el anticheat de un juego (capa/anticheat.h): por los nombres de su carpeta y, VAC, por
-   la cache de Steam (appinfo.vdf, aqui una de mentira en sus tres formatos). Sin Steam ni juegos: todo en una carpeta
-   temporal que se borra al acabar.
-   g++ -std=c++17 -O1 -Icapa tools/prueba_anticheat.cpp -o /tmp/anticheat && /tmp/anticheat   (la carpeta temporal, en $TMPDIR o /tmp) */
+/* prueba_anticheat.cpp — recognising a game's anticheat (capa/anticheat.h): by the names in its folder and, for VAC, by
+   Steam's cache (appinfo.vdf, here a fake one in its three formats). Without Steam or games: everything in a temporary
+   folder that is deleted at the end.
+   g++ -std=c++17 -O1 -Icapa tools/prueba_anticheat.cpp -o /tmp/anticheat && /tmp/anticheat   (the temporary folder, in $TMPDIR or /tmp) */
 #include "anticheat.h"
 
 #include <cstdio>
@@ -23,7 +23,7 @@ static void toca(const fs::path &p) {
   std::ofstream(p) << "x";
 }
 
-/* ---- una appinfo.vdf de mentira ---- */
+/* ---- a fake appinfo.vdf ---- */
 static void u32(std::string &s, uint32_t v) { s.append((const char *)&v, 4); }
 static void u64(std::string &s, uint64_t v) { s.append((const char *)&v, 8); }
 struct Hace {
@@ -39,7 +39,7 @@ struct Hace {
     if (i == tabla.size()) tabla.push_back(k);
     u32(s, (uint32_t)i);
   }
-  /* appinfo { appid, common { name, category { category_N = 1 ... }, otro { category_8 = 1 } } } */
+  /* appinfo { appid, common { name, category { category_N = 1 ... }, other { category_8 = 1 } } } */
   std::string arbol(uint32_t appid, const std::vector<int> &categorias, bool trampa) {
     std::string s;
     s.push_back(0), clave(s, "appinfo");
@@ -50,14 +50,14 @@ struct Hace {
     s.push_back(0), clave(s, "category");
     for (int c : categorias) s.push_back(2), clave(s, "category_" + std::to_string(c)), u32(s, 1);
     s.push_back(8);
-    if (trampa) {   /* la misma clave fuera de «category» no cuenta */
+    if (trampa) {   /* the same key outside «category» does not count */
       s.push_back(0), clave(s, "otro");
       s.push_back(2), clave(s, "category_8"), u32(s, 1);
       s.push_back(8);
     }
     s.push_back(8);   /* common */
     s.push_back(8);   /* appinfo */
-    s.push_back(8);   /* la raiz */
+    s.push_back(8);   /* the root */
     return s;
   }
 };
@@ -68,13 +68,13 @@ static std::string appinfo(uint32_t formato) {
   auto entrada = [&](uint32_t appid, const std::vector<int> &cats, bool trampa) {
     const std::string a = h.arbol(appid, cats, trampa);
     u32(entradas, appid), u32(entradas, (uint32_t)(cab + a.size()));
-    entradas.append(cab, '\7');   /* fechas y huellas: bytes cualesquiera */
+    entradas.append(cab, '\7');   /* dates and hashes: any bytes */
     entradas += a;
   };
-  entrada(730, {1, 8, 27}, false);     /* con VAC */
-  entrada(1002, {2, 22}, false);       /* sin */
-  entrada(1003, {2}, true);            /* un category_8 que no esta en «category» */
-  entrada(440, {8}, false);            /* con */
+  entrada(730, {1, 8, 27}, false);     /* with VAC */
+  entrada(1002, {2, 22}, false);       /* without */
+  entrada(1003, {2}, true);            /* a category_8 that is not in «category» */
+  entrada(440, {8}, false);            /* with */
   u32(entradas, 0);
   std::string s;
   u32(s, formato), u32(s, 1);

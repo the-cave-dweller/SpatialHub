@@ -1,7 +1,7 @@
 #version 450
-/* Cuads de la interfaz (la pastilla del hub, los cursores, el texto).
-   inPos va en píxeles con (0,0) arriba a la izquierda; en Vulkan la Y del marco
-   también crece hacia abajo, así que no hay que invertir nada. */
+/* Quads of the interface (the hub's pill, the cursors, the text).
+   inPos is in pixels with (0,0) at the top left; in Vulkan the frame's Y also grows downwards, so nothing has to be
+   flipped. */
 layout(location = 0) in vec2 inPos;
 layout(location = 1) in vec2 inUv;
 layout(location = 2) in vec4 inCol;

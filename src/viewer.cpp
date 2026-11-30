@@ -24,7 +24,7 @@
 
 static void glfwError(int code, const char *desc) { std::fprintf(stderr, "[glfw %d] %s\n", code, desc); }
 
-/* ---------------- teclas ---------------- */
+/* ---------------- keys ---------------- */
 
 struct Ui {
   WeaveTuning tune{};
@@ -81,7 +81,7 @@ static void onKey(GLFWwindow *win, int key, int, int action, int) {
   if (tag) printTuning(*ui, tag);
 }
 
-/* ---------------- ventana ---------------- */
+/* ---------------- window ---------------- */
 
 static void saveRgbaFlipped(const std::string &path, int w, int h, const uint8_t *bottomFirst) {
   std::vector<uint8_t> out((size_t)w * (size_t)h * 4u);
@@ -94,8 +94,8 @@ static void saveRgbaFlipped(const std::string &path, int w, int h, const uint8_t
     std::fprintf(stderr, "[aviso] no se pudo escribir %s\n", path.c_str());
 }
 
-/* una senal de cierre (systemctl stop, kill) tiene que salir por la puerta de adelante: solo asi se
-   devuelve el panel a su modo y se apagan la lente y el scaler. */
+/* a closing signal (systemctl stop, kill) has to leave through the front door: only then is the panel returned to its
+   mode and the lens and the scaler turned off. */
 static volatile std::sig_atomic_t gTermGL = 0;
 static void onTermSignalGL(int) { gTermGL = 1; }
 
@@ -121,12 +121,12 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
   Rig rig;
   rig.bringUp(opts);
   rig.esperar();
-  if (rig.fallo()) {   /* (v1.16, de la PR #2 de Noa3) el scaler no confirmo el 3D: no se sigue */
+  if (rig.fallo()) {   /* (v1.16, from Noa3's PR #2) the scaler did not confirm 3D: do not go on */
     rig.shutDown();
     glfwTerminate();
     return 1;
   }
-  glfwPollEvents(); /* que GLFW vea el cambio de modo del panel */
+  glfwPollEvents(); /* so that GLFW sees the panel's mode change */
 
   GLFWmonitor *mon = pickMonitor(opts.output.empty() ? rig.output : opts.output);
   if (!mon) {
@@ -233,8 +233,7 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
       return 1;
     }
     haveCap = true;
-    /* el fotograma del compositor viene con la fila 0 arriba (convención Wayland), al revés
-       que la textura de mpv */
+    /* the compositor's frame has row 0 at the top (Wayland convention), the opposite of mpv's texture */
     weave.setSrcFlipY(0);
     std::printf("[captura] pidiendo el flujo de la ventana %s\n", opts.captureUuid.c_str());
 #endif
@@ -297,7 +296,7 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
           }
         }
       }
-      if (!tex) tex = imp.lastTexture(); /* sin fotograma nuevo: repetir el último, no parpadear */
+      if (!tex) tex = imp.lastTexture(); /* no new frame: repeat the last one, do not flicker */
       if (now - lastPoll > 1.0) {
         lastPoll = now;
         if (!cap.streamCreated()) std::fprintf(stderr, "[captura] %s\n", cap.describe().c_str());

@@ -1,5 +1,5 @@
-/* prueba_profundidad.cpp — comprobar que el modelo de profundidad cabe en el presupuesto de
-   cuadros: mide cuanto tarda una inferencia con la tarjeta NVIDIA y con la CPU.
+/* prueba_profundidad.cpp — checks that the depth model fits the frame budget: measures how long one inference takes on
+   the NVIDIA card and on the CPU.
    g++ -O2 tools/prueba_profundidad.cpp -I/usr/include/onnxruntime -lonnxruntime -o /tmp/pp
    /tmp/pp ~/.local/share/odysseyvk/modelos/depth_anything_v2_small.onnx [cuda|cpu]           */
 #include <onnxruntime_cxx_api.h>
@@ -36,8 +36,8 @@ int main(int argc, char **argv) {
   std::string path = argv[1];
   Ort::Session ses(env, path.c_str(), so);
   Ort::AllocatorWithDefaultOptions alloc;
-  /* los nombres viven en una cadena asignada por la propia biblioteca: hay que guardar el
-     puntero inteligente, si no el nombre se libera y la ejecucion recibe basura */
+  /* the names live in a string allocated by the library itself: the smart pointer has to be kept, otherwise the name is
+     freed and the run receives garbage */
   Ort::AllocatedStringPtr inP = ses.GetInputNameAllocated(0, alloc);
   Ort::AllocatedStringPtr outP = ses.GetOutputNameAllocated(0, alloc);
   const char *inName = inP.get();

@@ -1,5 +1,5 @@
-/* prueba_red.cpp — comprobar la clase DepthNet sola: fabrica una escena sencilla (una pelota
-   delante de un muro) y escribe la foto y el mapa de profundidad como PPM para verlos a ojo.
+/* prueba_red.cpp — checks the DepthNet class alone: builds a simple scene (a ball in front of a wall) and writes the
+   picture and the depth map as PPM to look at them.
    g++ -O2 -DHAVE_ORT -Isrc -I/usr/include/onnxruntime tools/prueba_red.cpp src/depth.cpp \
        -lonnxruntime -ldl -o /tmp/red  &&  /tmp/red /tmp/escena.ppm /tmp/profundidad.pgm       */
 #include "depth.h"
@@ -31,12 +31,12 @@ int main(int argc, char **argv) {
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
       uint8_t *p = &img[((size_t)y * W + x) * 4];
-      p[0] = (uint8_t)(60 + 120 * y / H);       /* muro con degradado */
+      p[0] = (uint8_t)(60 + 120 * y / H);       /* wall with a gradient */
       p[1] = (uint8_t)(70 + 100 * y / H);
       p[2] = (uint8_t)(90 + 80 * y / H);
       p[3] = 255;
     }
-  /* mesa: banda clara en la parte de abajo */
+  /* table: light band at the bottom */
   for (int y = (int)(H * 0.72); y < H; y++)
     for (int x = 0; x < W; x++) {
       uint8_t *p = &img[((size_t)y * W + x) * 4];
@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
       p[1] = (uint8_t)(100 + 70 * t);
       p[2] = (uint8_t)(70 + 40 * t);
     }
-  /* pelota delante de todo */
+  /* ball in front of everything */
   const int cx = W / 2, cy = H / 2, r = 95;
   for (int y = cy - r; y <= cy + r; y++)
     for (int x = cx - r; x <= cx + r; x++) {
@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   std::vector<uint8_t> depth;
-  const int veces = argc > 4 ? std::atoi(argv[4]) : 3;   /* con ODYSSEYVK_MEDIR=1 ensena el reparto */
+  const int veces = argc > 4 ? std::atoi(argv[4]) : 3;   /* with ODYSSEYVK_MEDIR=1 it shows the breakdown */
   for (int i = 0; i < veces; i++)
     if (!net.estimate(img.data(), W, H, depth, &err)) {
       std::fprintf(stderr, "[conversor] fallo: %s\n", err.c_str());
@@ -73,7 +73,7 @@ int main(int argc, char **argv) {
     }
   std::printf("[prueba] mapa %dx%d en %.1f ms (%s)\n", net.size(), net.size(), net.lastMs(), net.device().c_str());
 
-  /* centro de la pelota y de la esquina superior izquierda: la pelota debe estar mas cerca */
+  /* centre of the ball and top left corner: the ball must be nearer */
   const int s = net.size();
   const int ballX = (int)((float)cx / W * s), ballY = (int)((float)cy / H * s);
   std::printf("[prueba] pelota %.2f  muro %.2f  mesa %.2f  (mas cerca = mas cerca de ti)\n",

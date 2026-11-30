@@ -1,4 +1,4 @@
-/* testsrc.h — patrón de prueba side-by-side para alinear la trama y comprobar profundidad. */
+/* testsrc.h — side-by-side test pattern to align the weave and check depth. */
 #ifndef ODYSSEY_TESTSRC_H
 #define ODYSSEY_TESTSRC_H
 
@@ -11,7 +11,7 @@ public:
   bool init(std::string *err);
   void destroy();
   void createFbo(int w, int h);
-  /* Dibuja el patrón en el FBO y devuelve su textura (SBS w x h, cada mitad w/2 x h). */
+  /* Draws the pattern into the FBO and returns its texture (SBS w x h, each half w/2 x h). */
   GLuint render(double t, int xoffPx, int yoffPx);
   GLuint texture() const { return fbo_.tex; }
   GLuint fboId() const { return fbo_.fbo; }

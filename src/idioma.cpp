@@ -1,4 +1,4 @@
-/* idioma.cpp — la tabla de traducciones y el idioma puesto (v1.07). */
+/* idioma.cpp — the translation table and the current language (v1.07). */
 #include "idioma.h"
 
 #include <algorithm>
@@ -35,7 +35,7 @@ const std::unordered_map<std::string_view, const Fila *> &indice() {
   return m;
 }
 
-/* columna de la tabla para cada idioma; -1 = el propio texto (español) */
+/* column of the table for each language; -1 = the text itself (Spanish) */
 int columna(int l) {
   switch (l) {
     case EN: return 0;

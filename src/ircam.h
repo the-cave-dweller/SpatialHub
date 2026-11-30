@@ -1,6 +1,6 @@
-/* ircam.h — control de la cámara estéreo IR "3D Stereo WebCam" (04e8:20d7).
-   El iluminador IR no es un control V4L2 estándar: es una Extension Unit UVC
-   (unit 3, selector 2, 1 byte). Se usa para el seguimiento de ojos/cabeza. */
+/* ircam.h — control of the IR stereo camera "3D Stereo WebCam" (04e8:20d7).
+   The IR illuminator is not a standard V4L2 control: it is a UVC Extension Unit (unit 3, selector 2, 1 byte). It is used
+   for eye/head tracking. */
 #ifndef ODYSSEY_IRCAM_H
 #define ODYSSEY_IRCAM_H
 
@@ -12,7 +12,7 @@ class IrCam {
 public:
   ~IrCam();
 
-  /* /dev/videoN de la cámara 04e8:20d7 (puede haber dos nodos). */
+  /* /dev/videoN of the 04e8:20d7 camera (there may be two nodes). */
   static std::vector<std::string> findDevices();
 
   bool open(const std::string &dev);

@@ -84,9 +84,9 @@ bool Scaler::set3d(bool on, int *status, int *host_status) {
     last_error_ = std::string("ioctl SG_IO: ") + std::strerror(errno);
     return false;
   }
-  /* (v1.16, de la PR #2 de Noa3) que la llamada vuelva bien no quiere decir que el monitor tomara la orden: un error del
-     adaptador (host) o del conductor (driver) tambien es un fallo. Los bytes que no tomo (resid) solo se apuntan: en el
-     registro de Rodolfo hay 110 activaciones buenas en 30 dias y ninguna decia cuantos; se mira antes de rechazarlas */
+  /* (v1.16, from Noa3's PR #2) the call returning fine does not mean the monitor took the order: an adapter (host) or
+     driver error is a failure too. The bytes it did not take (resid) are only noted: Rodolfo's log has 110 good
+     activations in 30 days and none said how many; that is checked before rejecting them */
   if (h.status != 0 || h.host_status != 0 || h.driver_status != 0) {
     last_error_ = "el scaler respondió status=" + std::to_string(h.status) +
                   " host=" + std::to_string(h.host_status) + " driver=" + std::to_string(h.driver_status) +

@@ -1,4 +1,4 @@
-/* mpvsrc.h — decodificación/reproducción de vídeo SBS con libmpv (render API, con NVDEC). */
+/* mpvsrc.h — decoding/playback of SBS video with libmpv (render API, with NVDEC). */
 #ifndef ODYSSEY_MPVSRC_H
 #define ODYSSEY_MPVSRC_H
 
@@ -11,13 +11,13 @@ public:
   MpvSrc();
   ~MpvSrc();
 
-  /* Necesita un contexto GL actual. */
+  /* Needs a current GL context. */
   bool init(std::string *err);
   void destroy();
 
   bool load(const std::string &path, std::string *err);
   void createFbo(int w, int h);
-  /* Dibuja el fotograma actual en el FBO y devuelve su textura. */
+  /* Draws the current frame into the FBO and returns its texture. */
   GLuint render();
   GLuint texture() const { return fbo_.tex; }
   GLuint fboId() const { return fbo_.fbo; }
@@ -29,7 +29,7 @@ public:
   void setSpeed(double s);
   double time() const { return time_; }
   double duration() const { return dur_; }
-  void poll();          /* lee propiedades (tiempo, duración, fin) */
+  void poll();          /* reads properties (time, duration, end) */
   bool eof() const { return eof_; }
 
 private:

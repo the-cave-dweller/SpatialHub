@@ -1,5 +1,5 @@
-/* prueba_informe.cpp — el informe de un error (src/informe.h), lo que no lee el equipo: que no salgan el usuario, su
-   carpeta ni el nombre del equipo; que del registro solo quede lo que cuenta; y que la direccion de GitHub quepa.
+/* prueba_informe.cpp — the error report (src/informe.h), the part that does not read the machine: that the user, their
+   folder and the host name do not get out; that only what matters is left of the log; and that the GitHub address fits.
    g++ -std=c++17 -O1 -Isrc tools/prueba_informe.cpp src/util.cpp src/monitor.cpp -ldl -o /tmp/informe && /tmp/informe   */
 #include "informe.h"
 

@@ -1,6 +1,6 @@
-/* entorno.cpp (Linux) — lo que se ve de este escritorio: ver entorno.h.
-   Solo mira: se conecta al compositor, lee que interfaces anuncia y se va; le pregunta al bus del usuario que nombres
-   tiene (con dueno o que se activan solos) y busca tres programas en el PATH. No crea ninguna superficie ni llama a nada. */
+/* entorno.cpp (Linux) — what can be seen of this desktop: see entorno.h.
+   It only looks: it connects to the compositor, reads which interfaces it announces and leaves; it asks the user's bus
+   which names it has (owned or activatable) and looks for three programs in PATH. It creates no surface and calls nothing. */
 #include "entorno.h"
 
 #include <algorithm>

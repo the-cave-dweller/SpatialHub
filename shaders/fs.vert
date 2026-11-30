@@ -1,7 +1,6 @@
 #version 450
-/* Triangulo que cubre toda la pantalla, sin vertices en memoria.
-   fuv: (0,0) arriba a la izquierda, (1,1) abajo a la derecha (en Vulkan la y de la
-   pantalla crece hacia abajo, asi que no hay que invertir nada). */
+/* Triangle covering the whole screen, with no vertices in memory.
+   fuv: (0,0) top left, (1,1) bottom right (in Vulkan the screen's y grows downwards, so nothing has to be flipped). */
 layout(location = 0) out vec2 fuv;
 
 void main()

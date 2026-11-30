@@ -1,4 +1,4 @@
-/* glimport.cpp — implementación de la importación DMA-BUF → textura OpenGL. */
+/* glimport.cpp — implementation of the DMA-BUF → OpenGL texture import. */
 #include "glimport.h"
 #include "glutil.h"
 
@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <cstring>
 
-/* glext.h de este sistema no trae el alias antiguo de GL_OES_EGL_image */
+/* this system's glext.h lacks the old alias of GL_OES_EGL_image */
 #ifndef GL_OES_EGL_image
 #ifndef GLeglImageOES
 typedef void *GLeglImageOES;
@@ -44,7 +44,7 @@ bool GpuImporter::init(std::string *err) {
     return false;
   }
 
-  /* en un perfil core glGetString(GL_EXTENSIONS) viene vacío: hay que recorrer glGetStringi */
+  /* in a core profile glGetString(GL_EXTENSIONS) comes back empty: glGetStringi has to be walked */
   std::string glext;
   GLint nExt = 0;
   glGetIntegerv(GL_NUM_EXTENSIONS, &nExt);
@@ -56,7 +56,7 @@ bool GpuImporter::init(std::string *err) {
     targetStorageFn_ = reinterpret_cast<void *>(eglGetProcAddress("glEGLImageTargetTextureStorageEXT"));
   if (glext.find("GL_OES_EGL_image") != std::string::npos)
     target2dFn_ = reinterpret_cast<void *>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-  if (!targetStorageFn_ && target2dFn_) { /* la vía antigua sólo vale si el OpenGL la anuncia */
+  if (!targetStorageFn_ && target2dFn_) { /* the old path is only valid if OpenGL announces it */
   }
   if (!targetStorageFn_ && !target2dFn_) {
     if (err) *err = "el OpenGL no permite enlazar EGLImage (GL_EXT_EGL_image_storage / GL_OES_EGL_image)";
@@ -165,7 +165,7 @@ GLuint GpuImporter::upload(const GpuFrame &f, std::string *err) {
   return lastTex_ = en.tex;
 }
 
-/* ------------ volcado de prueba (para comprobar en la línea de órdenes) ------------ */
+/* ------------ test dump (to check from the command line) ------------ */
 
 GLuint glImportBlitProgram() {
   static const char *vs =
@@ -179,7 +179,7 @@ GLuint glImportBlitProgram() {
   static const char *fs =
       "#version 330 core\n"
       "in vec2 vUv; out vec4 o; uniform sampler2D t;\n"
-      "void main(){ o = texture(t, vec2(vUv.x, 1.0 - vUv.y)); }\n"; /* el DMA-BUF trae la fila 0 arriba */
+      "void main(){ o = texture(t, vec2(vUv.x, 1.0 - vUv.y)); }\n"; /* the DMA-BUF has row 0 at the top */
   return glLinkProgram(vs, fs, nullptr);
 }
 
@@ -220,7 +220,7 @@ bool glImportReadback(GLuint srcTex, int w, int h, std::vector<uint8_t> &rgbaTop
       *err = buf;
     }
     rgbaTopFirst.assign(rows.size(), 0);
-    for (int y = 0; y < h; ++y) /* glReadPixels da la fila 0 abajo */
+    for (int y = 0; y < h; ++y) /* glReadPixels gives row 0 at the bottom */
       std::memcpy(&rgbaTopFirst[static_cast<size_t>(y) * w * 4],
                   &rows[static_cast<size_t>(h - 1 - y) * w * 4], static_cast<size_t>(w) * 4);
     ok = true;

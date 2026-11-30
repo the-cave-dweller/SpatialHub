@@ -1,4 +1,4 @@
-/* (v1.17) lo que se puede vigilar junto al cuadrito de los FPS: ver monitor.h */
+/* (v1.17) what can be monitored next to the FPS box: see monitor.h */
 #include "monitor.h"
 
 #include "util.h"
@@ -16,7 +16,7 @@
 namespace monitor {
 namespace {
 
-/* NVML, cargada al vuelo la primera vez (sin ella, ninguna NVIDIA). Solo lo que se usa, con sus firmas de nvml.h */
+/* NVML, loaded on the fly the first time (without it, no NVIDIA). Only what is used, with its nvml.h signatures */
 struct Nvml {
   bool lista = false;
   int (*init)() = nullptr;
@@ -56,7 +56,7 @@ std::string corto(std::string n) {
   return n;
 }
 
-/* el procesador: la temperatura del sensor que la da (k10temp/zenpower en AMD, coretemp en Intel), buscada una vez */
+/* the processor: the temperature of the sensor that gives it (k10temp/zenpower on AMD, coretemp on Intel), looked up once */
 std::string rutaTempCpu() {
   static const std::string r = [] {
     namespace fs = std::filesystem;
@@ -106,7 +106,7 @@ Lectura leer() {
     t.uso = a.ocupada, t.tempC = a.tempC, t.usadaMiB = a.usadaMiB, t.totalMiB = a.totalMiB;
     l.tarjetas.push_back(t);
   }
-  /* el procesador: lo que estuvo ocupado desde la lectura anterior (la primera no da nada) */
+  /* the processor: how busy it was since the previous reading (the first one gives nothing) */
   {
     static unsigned long long ocupAnt = 0, totalAnt = 0;
     std::ifstream f("/proc/stat");
@@ -115,7 +115,7 @@ Lectura leer() {
     if (f >> cpu && cpu == "cpu") {
       for (unsigned long long &x : v) f >> x;
       const unsigned long long total = v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7];
-      const unsigned long long ocup = total - v[3] - v[4];   /* sin idle ni iowait */
+      const unsigned long long ocup = total - v[3] - v[4];   /* without idle or iowait */
       if (totalAnt > 0 && total > totalAnt) l.cpu = 100.0 * (double)(ocup - ocupAnt) / (double)(total - totalAnt);
       ocupAnt = ocup, totalAnt = total;
     }

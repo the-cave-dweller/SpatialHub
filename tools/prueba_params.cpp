@@ -1,5 +1,5 @@
-/* prueba_params.cpp — las piezas VARIABLE=valor que el usuario añade en Integraciones (src/paramspropios.h): cuales
-   valen, como entran y salen de «Otros parametros» y como se guarda la lista. Sin Steam ni panel.
+/* prueba_params.cpp — the VARIABLE=value pieces the user adds in Integrations (src/paramspropios.h): which ones are
+   valid, how they enter and leave «Otros parametros» and how the list is stored. Without Steam or the panel.
    g++ -std=c++17 -O1 -Isrc tools/prueba_params.cpp -o /tmp/params && /tmp/params   */
 #include "paramspropios.h"
 

@@ -1,4 +1,4 @@
-/* prueba_motas.cpp — motas.h: g++ -O2 -std=c++17 -Isrc tools/prueba_motas.cpp -o /tmp/prueba_motas && /tmp/prueba_motas [mapa.pgm salida.pgm area] */
+/* prueba_motas.cpp — motas.h: g++ -O2 -std=c++17 -Isrc tools/prueba_motas.cpp -o /tmp/prueba_motas && /tmp/prueba_motas [map.pgm out.pgm area] */
 #include "motas.h"
 #include <chrono>
 #include <cstdio>
@@ -27,10 +27,10 @@ int main(int argc, char **argv) {
   const int L = 64;
   std::vector<float> v((size_t)L * L, 0.1f);
   auto en = [&](int x, int y) -> float & { return v[(size_t)y * L + x]; };
-  for (int y = 4; y < 60; y++) en(20, y) = 0.4f;            /* un poste de un punto */
-  en(40, 40) = 0.9f, en(41, 40) = 0.8f;                     /* una mota suelta */
-  en(20, 30) = 0.9f;                                        /* una mota sobre el poste */
-  for (int y = 10; y < 14; y++) for (int x = 50; x < 54; x++) en(x, y) = 0.7f;   /* un objeto de 16 puntos */
+  for (int y = 4; y < 60; y++) en(20, y) = 0.4f;            /* a post one point wide */
+  en(40, 40) = 0.9f, en(41, 40) = 0.8f;                     /* an isolated speck */
+  en(20, 30) = 0.9f;                                        /* a speck on the post */
+  for (int y = 10; y < 14; y++) for (int x = 50; x < 54; x++) en(x, y) = 0.7f;   /* a 16-point object */
   motas::quitar(v, L, 12);
   ver(en(40, 40) < 0.11f && en(41, 40) < 0.11f, "la mota suelta baja a su fondo");
   ver(en(20, 30) > 0.39f && en(20, 30) < 0.41f, "la mota del poste baja al poste");

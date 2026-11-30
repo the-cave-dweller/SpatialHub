@@ -1,7 +1,7 @@
-/* lens.h — control del "SR Lens Switch Board" del Samsung Odyssey 3D.
-   Es un dispositivo serie USB CDC-ACM (VID 354B / PID 0116) que habla un protocolo
-   ASCII "SR+" terminado en CR. La lente lenticular está gatingada por un reto
-   SR+AUTH (HMAC-SHA3-256); el estado autenticado persiste hasta apagar el monitor. */
+/* lens.h — control of the Samsung Odyssey 3D's "SR Lens Switch Board".
+   It is a USB CDC-ACM serial device (VID 354B / PID 0116) that speaks an ASCII "SR+" protocol terminated with CR. The
+   lenticular lens is gated by an SR+AUTH challenge (HMAC-SHA3-256); the authenticated state lasts until the monitor is
+   turned off. */
 #ifndef ODYSSEY_LENS_H
 #define ODYSSEY_LENS_H
 
@@ -15,8 +15,8 @@ public:
   Lens() = default;
   ~Lens();
 
-  /* Devuelve la ruta del puerto (/dev/ttyACM0) buscándolo por VID/PID en sysfs. Es lo único de la lente que es de
-     cada plataforma (src/linux/lens_puerto.cpp); lo demás es POSIX (src/posix/lens.cpp). */
+  /* Returns the port's path (/dev/ttyACM0), looked up by VID/PID in sysfs. It is the only part of the lens that belongs to
+     each platform (src/linux/lens_puerto.cpp); the rest is POSIX (src/posix/lens.cpp). */
   static std::string findPort();
 
   bool open(const std::string &port);
@@ -30,8 +30,8 @@ public:
   bool off();
   bool authenticate();
 
-  /* Respuesta binaria de tamano fijo: tras el comando el tablero manda
-     "\r\n" + datos + "\r\nOK\r\n". Se usa con SR+CHIP, SR+CALCAM, SR+CALET y SR+CAL3D. */
+  /* Fixed-size binary answer: after the command the board sends "\r\n" + data + "\r\nOK\r\n". Used with SR+CHIP,
+     SR+CALCAM, SR+CALET and SR+CAL3D. */
   bool readFixed(const std::string &command, size_t payloadSize, int wait_ms,
                  std::vector<uint8_t> &out);
 

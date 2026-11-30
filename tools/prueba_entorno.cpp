@@ -1,6 +1,7 @@
-/* prueba_entorno.cpp — entorno.h: de lo que se ve de un escritorio, que funciona. No mira este: son listas escritas.
-   La de gamescope es la que dio `wayland-info` dentro de gamescope 3.17 el 28-nov; las otras, lo que hace falta para
-   cada caso (un escritorio sin nada de KDE ni capa de encima, como GNOME; uno con capa y ventanas de wlroots, como Sway).
+/* prueba_entorno.cpp — entorno.h: given what can be seen of a desktop, what works. It does not look at this one: the
+   lists are written by hand. gamescope's is what `wayland-info` gave inside gamescope 3.17 on 28 Nov; the others are what
+   each case needs (a desktop with nothing from KDE and no layer shell, like GNOME; one with a layer shell and wlroots
+   windows, like Sway).
    g++ -std=c++17 -O1 -Isrc tools/prueba_entorno.cpp -o /tmp/entorno && /tmp/entorno */
 #include "entorno.h"
 

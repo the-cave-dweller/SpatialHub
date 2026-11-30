@@ -1,8 +1,7 @@
-/* prueba_cambio.cpp — reproduce el cambio de red con el boton 1/2 del visor:
-   abre la nuestra en la grafica y pasa a la de Samsung, que con la tarjeta justa
-   se va a la CPU. Es el camino del cuelgue del 24-nov.
+/* prueba_cambio.cpp — reproduces switching networks with the viewer's 1/2 button: opens ours on the graphics card and
+   switches to Samsung's, which goes to the CPU when the card is short of memory. It is the path of the 24 Nov hang.
    g++ -O2 -DHAVE_ORT -Isrc -I/usr/include/onnxruntime tools/prueba_cambio.cpp src/depth.cpp \
-       src/util.cpp -lonnxruntime -ldl -o /tmp/cambio && /tmp/cambio RUTA_NUESTRA RUTA_SAMSUNG   */
+       src/util.cpp -lonnxruntime -ldl -o /tmp/cambio && /tmp/cambio OUR_PATH SAMSUNG_PATH   */
 #include "depth.h"
 
 #include <cstdio>
@@ -35,7 +34,7 @@ int main(int argc, char **argv) {
               net.device().c_str(), net.lastMs());
   std::fflush(stdout);
   if (argc > 3)
-    setenv("ODYSSEYVK_GPU", "-1", 1);   /* a partir de aqui: que la nueva red vaya por CPU */
+    setenv("ODYSSEYVK_GPU", "-1", 1);   /* from here on: the new network goes on the CPU */
   std::printf("[paso 2] cambio a %s (ODYSSEYVK_GPU=%s)\n", argv[2] ? argv[2] : "?",
               getenv("ODYSSEYVK_GPU") ? getenv("ODYSSEYVK_GPU") : "sin");
   std::fflush(stdout);
