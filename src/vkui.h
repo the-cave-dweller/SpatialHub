@@ -396,6 +396,7 @@ public:
       /* (v1.18) lo que cuenta el contador, debajo de MAKO (Rodolfo: «you can see what are the generating frames»): por
          segundo, los cuadros del juego y los generados; 0 = sin contador */
       float reales = 0.0f, generados = 0.0f;
+      bool medida = false;        /* (v1.38) the count is there, even at zero (a paused game): the rows stay */
       /* (v1.18) el tiempo por cuadro del juego elegido en lo vigilado: sin DLSS, el cuadrito dice tambien reales, generados y
          en pantalla (Rodolfo: «enabling game frame time also implies that non dlss model counter show real, generated and on
          screen») */
@@ -535,7 +536,7 @@ public:
   /* Área útil de la ventana: lo que hay debajo de la pastilla sigue dibujando vídeo. */
   bool overlayVisible() const { return st_.overlayOn; }
   /* (v1.17) el cuadrito de los FPS del juego a la vista (sale aunque la pastilla este oculta) */
-  bool cuadroFps() const { return st_.fpsCuadro && (st_.fpsModo != 0 || !st_.monitor.empty() || st_.fg.reales > 0.5f); }
+  bool cuadroFps() const { return st_.fpsCuadro && (st_.fpsModo != 0 || !st_.monitor.empty() || st_.fg.medida || st_.fg.reales > 0.5f); }
   /* (v1.18) donde quedaron el cuadrito y el menu de la generacion de cuadros (pixeles del lienzo), para la region de
      entrada: el clic derecho en el cuadrito tiene que llegar al visor */
   bool cuadroFpsBounds(float *x, float *y, float *w, float *h) const;

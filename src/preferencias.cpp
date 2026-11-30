@@ -4398,14 +4398,26 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     a.nota = idioma::tr("Los atajos valen aunque el teclado lo tenga el vídeo o el juego"), a.valor = v.atajos;
     pon(a, "atajos_globales");
     const std::map<std::string, std::string> puestos = atajos::combos();
-    for (const atajos::Def &d : atajos::lista()) {
+    /* (v1.38) those of the depth, in a drop-down of their own inside this one (Rodolfo: «que dentro del dropdown haya un
+       segundo dropdown que contenga profundidad y dentro todas las opciones que ahorita estan de profundidad») */
+    static const std::set<std::string> kDepth = {"prof-", "prof+", "relieve-", "relieve+", "verprof", "modelo"};
+    auto shortcut = [&](const atajos::Def &d) {
       Hud::ItemPanel at;
       at.tipo = Hud::ItemPanel::Atajo, at.rotulo = idioma::tr(d.texto);
       at.valor = g_capturando == d.nombre;
       at.valorTexto = at.valor ? std::string(idioma::tr("Pulsa las teclas…")) : puestos.at(d.nombre);
       at.quitar = puestos.at(d.nombre) != d.defecto;
       pon(at, std::string("atajo:") + d.nombre);
-    }
+    };
+    for (const atajos::Def &d : atajos::lista())
+      if (!kDepth.count(d.nombre)) shortcut(d);
+    Hud::ItemPanel sub;
+    sub.tipo = Hud::ItemPanel::Seccion, sub.rotulo = idioma::tr("Profundidad"), sub.plegable = true;
+    sub.valor = kDepth.count(g_capturando) > 0 || seccionesAbiertas().count("atajos-profundidad") > 0;
+    pon(sub, "plegar:atajos-profundidad");
+    if (sub.valor)
+      for (const atajos::Def &d : atajos::lista())
+        if (kDepth.count(d.nombre)) shortcut(d);
     }
 
     if (plegable("APLICACIONES QUE NO PREGUNTAN", "apps", false)) {

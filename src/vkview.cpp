@@ -1681,6 +1681,23 @@ void borrarEntregada() {
 static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
   const char *tag = nullptr;
   if (accion == "3d") { ui.hud.toggle3D(); tag = "3D/2D"; }
+  /* (v1.38) the mouse to the pill: it is shown if it was hidden, and over a game it takes the mouse (the game keeps the
+     keyboard). Already taken, the veil goes on top again, in case another layer got in between */
+  else if (accion == "raton") {
+    if (!ui.hud.overlayVisible()) cambioCapa(ui, true, origen);
+    else if (!ui.robando) robarCursor(ui, origen);
+#ifdef HAVE_WAYLAND_WM
+    else if (ui.velo && ui.conVelo) {
+      ui.velo->quitarVelo();
+      ui.conVelo = ui.velo->ponSoloVelo();
+      ui.robadoMirar = glfwGetTime() + 0.6;
+      std::printf("[raton] %s: the veil goes on top again%s\n", origen, ui.conVelo ? "" : " (it could not be put)");
+    }
+#endif
+    ui.inputChanged = true;
+    std::fflush(stdout);
+    return;
+  }
   else if (accion == "capa" || accion == "capa2" || accion == "capa3") cambioCapa(ui, !ui.hud.overlayVisible(), origen);
   /* (v1.18) las de un juego: Supr cambia la profundidad (DLSS o el modelo elegido), Fin enciende o apaga la generacion de
      MAKO y RePag/AvPag suben o bajan su multiplicador, en el perfil de MAKO del juego (como el menu del cuadrito) */
@@ -6392,11 +6409,21 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               if (fgC.enJuego && fgC.puesta && fgC.enPantalla > 0.5f && r > 0.5f) g = std::max(0.0f, fgC.enPantalla - r);
               else r = g = 0.0f;
             }
+            /* (v1.38) with the output counted, or with the game generating and its own frames counted before, zero is a
+               figure too (paused) */
+            static long seenPid = -1;
+            static bool seen = false;
+            const long gamePid = (long)ajenas::juegoDeLaVentana(pid);
+            if (gamePid != seenPid) seenPid = gamePid, seen = false;
+            const bool generating = fgC.enJuego && fgC.puesta;
+            if (hay && r > 0.5f) seen = true;
+            const bool measured = hay && seen && (conSalida || generating);
+            if (measured != fgC.medida) fgC.medida = measured, ui.inputChanged = true;
             fgC.reales = hay ? r : 0.0f, fgC.generados = hay ? g : 0.0f;
           }
           if (antes != std::lround(fgC.reales) * 100000 + std::lround(fgC.generados)) ui.inputChanged = true;
         } else if (ui.hud.state().fg.reales > 0.0f || ui.hud.state().fg.modoPresenta >= 0) {
-          ui.hud.state().fg.reales = ui.hud.state().fg.generados = 0.0f, ui.hud.state().fg.modoPresenta = -1, ui.inputChanged = true;
+          ui.hud.state().fg.reales = ui.hud.state().fg.generados = 0.0f, ui.hud.state().fg.medida = false, ui.hud.state().fg.modoPresenta = -1, ui.inputChanged = true;
         }
         Hud::State &hsA = ui.hud.state();
         if (e.menuVkd && !apartada) {
@@ -6864,6 +6891,18 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           for (const WindowInfo &w : ui.wm.windows()) {
             if (w.pid == (uint32_t)::getpid() && w.active()) visorActivo = true;
             if (w.uuid == ui.opts->captureUuid) hay = true, juegoActivo = w.active(), juegoMinimizado = w.minimized();
+          }
+          {   /* (v1.38) to look into a flicker Rodolfo sees on opening Plasma's menu: who takes the game's focus */
+            static bool hadFocus = true;
+            static int said = 0;
+            if (hay && juegoActivo != hadFocus) {
+              hadFocus = juegoActivo;
+              std::string who = "nobody (a menu or a layer)";
+              for (const WindowInfo &w : ui.wm.windows())
+                if (w.active()) who = w.appId;
+              if (said++ < 60)
+                std::printf("[focus] the game %s\n", juegoActivo ? "has it back" : ("lost it to " + who).c_str()), std::fflush(stdout);
+            }
           }
           if (visorActivo && hay && !juegoActivo) {
             std::string e;

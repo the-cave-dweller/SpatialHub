@@ -56,11 +56,14 @@ const Accion kAcciones[] = {
     {"fg-", "Menos cuadros generados (en un juego)", true},
     /* (v1.18) Rodolfo: «pon en los atajos los efectos y asignalo a tecla»: Home, the one left free next to the others */
     {"efectos", "Efectos encendidos o apagados (en un juego)", true},
+    {"raton", "Llevar el ratón a la pastilla"},   /* (v1.38) */
 };
 
 /* the ones that can be changed in the panel (v1.09). `capa2` (Ctrl+Shift+2) cannot: it is the old one for hiding the pill
    and stays fixed, unless another action takes that combination. */
 const std::vector<atajos::Def> kDefs = {
+    /* (v1.38) Rodolfo: «quiero recuperar el focus al hub con ctrl+shift+space», «del puro mouse al overlay» */
+    {"raton", "raton", "Llevar el ratón a la pastilla", "Ctrl+Shift+Space"},
     {"3d", "3d", "3D encendido o apagado", "Ctrl+Shift+1"},
     {"prof-", "profundidad_menos", "Menos profundidad", "Ctrl+Shift+3"},
     {"prof+", "profundidad_mas", "Más profundidad", "Ctrl+Shift+4"},

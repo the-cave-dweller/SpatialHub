@@ -1192,11 +1192,13 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
      desactiva». La cuenta ya no pide tener elegido el tiempo por cuadro ni el 3D: con MAKO generando en el juego sale
      en todos los modos (con DLSS, los de verdad son los de la capa y los generados el resto de los que llegan; sin ella,
      lo que llega repartido con el multiplicador), y sin generacion, los del juego solos */
-  const bool cuentaMedida = st_.fg.reales > 0.5f;
+  /* (v1.38) and with the game paused (at 0 frames) too: the rows came and went once per second. MEASURED in Rodolfo's log of
+     30 Nov, 02:09: 0 to 1 frames arriving and the box going from 132 to 154 points high and back */
+  const bool cuentaMedida = st_.fg.medida || st_.fg.reales > 0.5f;
   const bool genera = st_.fg.enJuego && st_.fg.puesta && st_.fg.multiplicador > 1;
   /* sin la cuenta del juego (abierto con una capa anterior a la 1.27) y en adaptativo, lo que llega no se puede repartir con
      el multiplicador: salen los que llegan, sin mas */
-  const bool cuentaEstimada = !cuentaMedida && genera && (dlss || (st_.fpsModo == 2 && !st_.fg.adaptativa)) && st_.fpsJuego > 0.5f;
+  const bool cuentaEstimada = !cuentaMedida && genera && (dlss || (st_.fpsModo == 2 && !st_.fg.adaptativa));
   const bool cuenta = cuentaMedida || cuentaEstimada;
   float cReales = st_.fg.reales, cGenerados = st_.fg.generados;
   if (cuentaEstimada) {

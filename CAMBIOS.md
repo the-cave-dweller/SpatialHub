@@ -54,6 +54,14 @@ panel de prueba: plegado, abierto y al elegir Gamescope.
   los comentarios de la plantilla de `serve.conf`, las cabeceras que escribe el programa en los suyos y la unidad de systemd.
   Los nombres de los ajustes y sus valores (`rastreo = si`) no cambian: son los que lee el programa en todos los equipos.
 
+- **Ctrl+Shift+Espacio lleva el ratón a la pastilla** (Rodolfo: «quiero recuperar el focus al hub con ctrl+shift+space»,
+  «al inicio de los atajos de teclado», «del puro mouse al overlay»). Si la pastilla está oculta, sale; sobre un juego se queda
+  con el ratón y el juego conserva el teclado. Es el primero de la lista de atajos y se puede cambiar.
+- **Los atajos de la profundidad, en su propio desplegable** dentro del de atajos de teclado: más y menos profundidad, más y
+  menos salida, la vista de depuración y DLSS o el modelo elegido.
+- **El contador de FPS ya no cambia de tamaño con el juego en pausa.** VISTO en su registro (30-nov, 02:09): con 0 o 1 cuadro
+  llegando, las filas de los generados entraban y salían cada segundo. Y el registro dice ahora quién le quita el foco al juego.
+
 ## Versión 1.37: 16:9 / 16:10, solo en el monitor 4:3 (v1.37)
 
 Rodolfo: «16:9 and 16:10 option must only be shown if a 4:3 monitor is currently shown, not on normal scale monitor menus».
