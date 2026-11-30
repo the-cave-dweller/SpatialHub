@@ -202,6 +202,7 @@ struct Resultado {
   int pendientes = 0;   /* juegos con la linea por escribir */
   int escritos = 0;
   std::vector<std::string> cuales;   /* los appid escritos (o por escribir) */
+  std::vector<std::string> superposicion;   /* (v1.35) a los que se les encendio la superposicion de Steam */
   std::string respaldo, error;
 };
 /* lee Steam, toma lo cambiado por fuera y, si `escribir` y Steam esta cerrado, escribe lo pendiente; con Steam

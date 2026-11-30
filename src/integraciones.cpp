@@ -1473,6 +1473,13 @@ Resultado aplicar(const std::vector<std::string> &appids, bool escribir) {
   for (const auto &par : pend) r.cuales.push_back(par.first);
   r.pendientes = (int)pend.size();
   r.steamAbierto = escribir ? steamAbiertoSeguro() : steamAbierto();
+  /* (v1.35) Rodolfo: «siempre que se añada gamescope recuerda encenderla». Con Steam cerrado, aqui mismo (el servicio solo lo
+     mira una vez por cierre); con Steam abierto, al cerrarse */
+  if (escribir && !r.steamAbierto) {
+    std::string resp, errS;
+    for (const std::string &id : encenderSuperposicion(appids, &resp, &errS)) r.superposicion.push_back(id);
+    if (!errS.empty()) std::fprintf(stderr, "[integraciones] no se pudo encender la superposicion: %s\n", errS.c_str());
+  }
   if (pend.empty()) {
     quitarMarca();
     return r;

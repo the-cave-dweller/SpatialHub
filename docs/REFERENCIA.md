@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.34
+## Lo nuevo de la 1.35
+
+- **Al añadir gamescope a un juego se enciende su superposición de Steam** (para el mando), también con Steam ya cerrado.
+
+### Lo nuevo de la 1.34
 
 - **El mando en los juegos con gamescope**: sin la superposición de Steam encendida, Steam no le activa el mando al juego.
   Al cerrarse Steam, el servicio la enciende en los que van con gamescope (`superposicion_gamescope = no` lo apaga).

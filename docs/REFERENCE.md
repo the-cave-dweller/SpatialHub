@@ -25,7 +25,11 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.34
+## New in 1.35
+
+- **Adding gamescope to a game turns its Steam overlay on** (for the gamepad), also when Steam is already closed.
+
+### New in 1.34
 
 - **Gamepads in games that run in gamescope**: without the Steam overlay, Steam does not activate the gamepad for the
   game. When Steam closes, the service turns it on for those games (`superposicion_gamescope = no` disables this).

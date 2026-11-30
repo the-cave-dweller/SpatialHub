@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.35: la superposición, siempre que se añade gamescope (v1.35)
+
+Rodolfo: «siempre que se añada gamescope recuerda encenderla». La 1.34 la miraba una vez por cierre de Steam: con Steam ya
+cerrado, añadir gamescope desde el panel escribía la línea y no la superposición. Ahora se enciende en la misma escritura
+(`integ::aplicar`); con Steam abierto, al cerrarse, como antes. Probado en una casa de prueba: sin gamescope no se toca; con
+Steam abierto, tampoco; cerrado, cambia la del juego con gamescope y no la del otro. No se tocan los de línea propia.
+
 ## Versión 1.34: el mando en los juegos con gamescope (v1.34)
 
 Rodolfo, con Stray: «note que el mando de xbox ya no sirve», «lo que debas de hacer para siempre tener control hazlo»,
