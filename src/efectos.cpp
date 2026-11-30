@@ -267,13 +267,13 @@ Ajustes cargar(const std::string &appid) {
 
 static bool guardarEn(const std::string &ruta, const std::string &deQuien, const Ajustes &a, std::string *err);
 bool guardar(const std::string &appid, const Ajustes &a, std::string *err) {
-  return guardarEn(rutaAjustes(appid), appid.empty() ? std::string("de todos los juegos") : appid == kVideos ? std::string("de los videos") : "del juego " + appid, a, err);
+  return guardarEn(rutaAjustes(appid), appid.empty() ? std::string("of all the games") : appid == kVideos ? std::string("of the videos") : "of game " + appid, a, err);
 }
 static bool guardarEn(const std::string &ruta, const std::string &deQuien, const Ajustes &a, std::string *err) {
   std::error_code ec;
   fs::create_directories(fs::path(ruta).parent_path(), ec);
   std::ostringstream o;
-  o << "# OdysseyVK: los efectos de ReShade " << deQuien << " (los escribe el panel; como los de vkBasalt)\n";
+  o << "# OdysseyVK: the ReShade effects " << deQuien << " (written by the panel; like vkBasalt's)\n";
   o << "puestos = " << (a.puestos ? "si" : "no") << "\n";
   /* (v1.18) ShaderBeam (haz.h) */
   {
@@ -338,7 +338,7 @@ bool guardarPerfil(bool videos, const std::string &nombre, const Ajustes &a, std
     if (err) *err = "ese nombre no vale";
     return false;
   }
-  return guardarEn(carpetaPerfiles(videos) + "/" + n + ".conf", "del perfil «" + n + "»", a, err);
+  return guardarEn(carpetaPerfiles(videos) + "/" + n + ".conf", "of the profile «" + n + "»", a, err);
 }
 bool cargarPerfil(bool videos, const std::string &nombre, Ajustes &a) {
   const std::string n = nombrePerfil(nombre);

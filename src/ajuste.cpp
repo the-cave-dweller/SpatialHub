@@ -177,9 +177,9 @@ bool escribir(const std::map<std::string, double> &numeros, const std::string &m
   /* The file is an ORDER, not the viewer's memory: it is rewritten WHOLE with what is being sent now, without dragging along
      earlier commands. If it did, a number somebody later changed with the keys inside the viewer would go back when another
      number is sent again. */
-  std::string texto = "# Ajuste vivo del visor: lo escribe la ventana de ajustes o"
-                      " `odysseyvk ctl ajuste`, y lo lee el visor cada decima de segundo.\n"
-                      "# Son numeros sueltos, en las mismas palabras que serve.conf; se quita todo con"
+  std::string texto = "# The viewer's live settings: written by the settings window or"
+                      " `odysseyvk ctl ajuste`, read by the viewer every tenth of a second.\n"
+                      "# Loose numbers, with the same words as serve.conf; all of it is removed with"
                       " `odysseyvk ctl ajuste limpiar`.\n";
   for (const auto &kv : numeros) {
     if (kv.first == "modelo") continue;
@@ -634,9 +634,9 @@ static bool escribirPerfiles(const std::map<std::string, std::map<std::string, d
     if (err) *err = "no se pudo escribir " + temporal + ": " + std::strerror(errno);
     return false;
   }
-  std::fputs("# Los numeros que se dejaron puestos para cada red (.onnx). Sirven para dos cosas: saber\n"
-             "# que red esta modificada respecto de lo de fabrica, y poder volver atras con el boton de\n"
-             "# revertir. Se quitan los renglones a mano si hace falta; lo desconocido se ignora.\n",
+  std::fputs("# The numbers left set for each network (.onnx). They serve two purposes: knowing which\n"
+             "# network differs from its defaults, and being able to go back with the revert button.\n"
+             "# Lines may be removed by hand if needed; what is unknown is ignored.\n",
              f);
   for (const auto &p : todo) {
     std::fprintf(f, "\n[ruta=%s]\n", p.first.c_str());
@@ -696,8 +696,8 @@ bool guardarSeleccion(const std::vector<std::string> &rutas, std::string *err) {
     if (err) *err = "no se pudo escribir " + temporal + ": " + std::strerror(errno);
     return false;
   }
-  std::fputs("# Las redes que la ventana de ajustes tiene a mano (la lista de la derecha). Son solo\n"
-             "# rutas: el visor no las lee. Una por linea.\n", f);
+  std::fputs("# The networks the settings window has at hand (the list on the right). They are just\n"
+             "# paths: the viewer does not read them. One per line.\n", f);
   for (const std::string &r : rutas) std::fprintf(f, "%s\n", r.c_str());
   std::fclose(f);
   if (std::rename(temporal.c_str(), destino.c_str()) != 0) {

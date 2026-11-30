@@ -86,7 +86,7 @@ inline std::vector<std::string> deTexto(const std::string &t) {
   return v;
 }
 inline std::string aTexto(const std::vector<std::string> &v) {
-  std::string t = "# OdysseyVK: los parametros que añadiste en Integraciones (una pieza VARIABLE=valor por renglon)\n";
+  std::string t = "# OdysseyVK: the parameters added in Integraciones (one VARIABLE=value piece per line)\n";
   for (const std::string &p : v) t += p + "\n";
   return t;
 }

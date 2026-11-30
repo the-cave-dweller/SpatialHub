@@ -418,9 +418,9 @@ Estado cargar() {
 
 bool guardar(const Estado &e, std::string *err) {
   std::string t =
-      "# OdysseyVK · Integraciones (la pestaña del panel): lo que va en las opciones de lanzamiento de Steam.\n"
-      "# [todos] vale para cada juego; cada [appid] lleva lo suyo (lo que tiene distinto de todos) y, con un punto\n"
-      "# delante, lo último que se vio en su línea de Steam. Se puede tocar a mano con el panel cerrado.\n\n[todos]\n";
+      "# OdysseyVK · Integraciones (the panel's tab): what goes in the Steam launch options.\n"
+      "# [todos] holds for every game; each [appid] carries its own (what differs from [todos]) and, behind a dot, the\n"
+      "# last thing seen in its Steam line. It can be edited by hand with the panel closed.\n\n[todos]\n";
   for (const std::string &k : claves()) {
     const auto it = e.todos.find(k);
     t += k + " = " + (it == e.todos.end() ? deFabrica().at(k) : it->second) + "\n";

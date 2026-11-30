@@ -351,7 +351,7 @@ void apuntarExe(const std::string &appid, const std::string &exe) {
   m[appid] = exe;
   const std::string ruta = rutaEstadoOdyssey("juegos-exe"), tmp = ruta + ".tmp";
   if (FILE *f = std::fopen(tmp.c_str(), "we")) {
-    std::fprintf(f, "# el ejecutable de cada juego de Steam (appid = exe), el que nombra su perfil de MAKO: lo apunta el visor\n");
+    std::fprintf(f, "# each Steam game's executable (appid = exe), the one its MAKO profile names: noted by the viewer\n");
     for (const auto &[k, x] : m) std::fprintf(f, "%s = %s\n", k.c_str(), x.c_str());
     std::fclose(f);
     ::rename(tmp.c_str(), ruta.c_str());

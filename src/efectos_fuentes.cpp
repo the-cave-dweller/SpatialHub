@@ -399,7 +399,7 @@ void anotarFuente(const std::string &id, const Plan &p) {
   o << id << '\t' << p.nuevos << '\t' << p.cambian << '\t' << p.conflictos << '\t' << p.total << '\t' << p.bytes << '\t'
     << (long)std::time(nullptr) << '\t' << p.error;
   lineas[id] = o.str();
-  std::string txt = "# OdysseyVK: lo que falta de cada fuente publica de efectos (id, nuevos, cambian, conflictos, total, bytes, hora, error)\n";
+  std::string txt = "# OdysseyVK: what is missing from each public source of effects (id, new, changed, conflicts, total, bytes, time, error)\n";
   for (const auto &kv : lineas) txt += kv.second + "\n";
   escribirEstado("efectos-fuentes", txt);
 }

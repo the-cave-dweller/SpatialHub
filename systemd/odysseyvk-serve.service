@@ -1,28 +1,28 @@
 [Unit]
-Description=OdysseyVK: vigilante de ventanas a pantalla completa
+Description=OdysseyVK: full-screen window watcher
 Documentation=https://github.com/Fulviuus/macdissey-3d
-# Arranca con la sesión gráfica del usuario (KDE Plasma usa graphical-session.target).
+# Starts with the user's graphical session (KDE Plasma uses graphical-session.target).
 PartOf=graphical-session.target
 After=graphical-session.target
 Wants=graphical-session.target
 
 [Service]
 Type=simple
-# El servicio sólo mira ventanas y manda avisos: el 3D lo arranca en un proceso
-# aparte (@BINDIR@ capture3d) que ya se enciende la lente, el scaler y el panel.
+# The service only watches windows and sends notices: it starts the 3D in a separate
+# process (@BINDIR@ capture3d), which turns the lens, the scaler and the panel on.
 ExecStart=@BINDIR@/odysseyvk serve
 Restart=on-failure
 RestartSec=4
-# (v1.18) Con 3 sale cuando el escritorio no es KDE Plasma: ahí no sabe qué ventanas hay y volver a intentarlo no
-# cambia nada. Lo dice en el registro y con un aviso; `odysseyvk entorno` da el detalle.
+# (v1.18) It exits with 3 when the desktop is not KDE Plasma: it cannot tell which windows there are and trying again
+# changes nothing. It says so in the log and with a notice; `odysseyvk environment` gives the detail.
 RestartPreventExitStatus=3
-# Sin volcado de memoria. El visor es hijo de este servicio: cuando reventaba, systemd-coredump
-# se ponía a recoger un core de 300 MB y recién después waitpid le avisaba al hub de que el hijo
-# había muerto. Medido el 23-nov: 22 segundos con el monitor en modo 3D y nadie dibujando nada.
-# La pila del fallo la imprime igual el manejador del visor, así que no perdemos el diagnóstico.
+# No core dump. The viewer is this service's child: when it crashed, systemd-coredump collected a
+# 300 MB core and only then did waitpid tell the hub that the child had died. Measured on 23 Nov:
+# 22 seconds with the monitor in 3D mode and nobody drawing anything. The viewer's handler prints
+# the crash's stack all the same, so the diagnosis is not lost.
 LimitCORE=0
-# El binario adivina WAYLAND_DISPLAY escaneando $XDG_RUNTIME_DIR, así que la unidad
-# no necesita exportarlo.
+# The binary works WAYLAND_DISPLAY out by scanning $XDG_RUNTIME_DIR, so the unit does not
+# need to export it.
 
 [Install]
 WantedBy=graphical-session.target

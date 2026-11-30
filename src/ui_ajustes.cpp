@@ -1519,12 +1519,12 @@ int main(int argc, char **argv) {
     ajuste::diferencias(valores, fabrica, &fuera);
     const std::set<std::string> fueraSet(fuera.begin(), fuera.end());
     QTextStream ts(&archivo);
-    ts << "# numeros de la red " << ruta << "\n";
-    ts << "# exportados " << QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm") << " por la ventana de ajustes\n";
-    ts << "# lo que se salio de fabrica va suelto; lo demas va comentado, para que se vea el conjunto\n";
-    ts << "# para que sea la base de esa red: pega estas lineas en "
+    ts << "# numbers of the network " << ruta << "\n";
+    ts << "# exported " << QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm") << " by the settings window\n";
+    ts << "# what differs from the defaults goes plain; the rest goes commented out, so that the whole is seen\n";
+    ts << "# to make it that network's base: paste these lines in "
          << QString::fromStdString(ajuste::rutaServeConf()) << "\n";
-    ts << "# o mandalas vivas: odysseyvk ctl ajuste clave valor\n";
+    ts << "# or send them live: odysseyvk ctl ajuste key value\n";
     ts << "modelo = " << ruta << "\n\n";
     for (const ajuste::Clave &c : ajuste::claves()) {
       const auto v = valores.find(c.nombre);

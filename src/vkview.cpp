@@ -528,8 +528,8 @@ static std::map<std::string, std::string> leerTarjetasRed() {
   return m;
 }
 static void guardarTarjetaRed(const std::string &clave, const std::string &valor) {
-  std::string t, fuera = "# La tarjeta de la red de profundidad para cada capa (la red y las tarjetas del equipo), medida por\n"
-                         "# el visor con `red = auto`. Borrar una linea la vuelve a medir.\n";
+  std::string t, fuera = "# The depth network's card for each layer (the network and the computer's cards), measured by the\n"
+                         "# viewer with `red = auto`. Deleting a line measures it again.\n";
   if (readSmallFile(rutaTarjetaRed(), t)) {
     std::istringstream in(t);
     std::string l;
@@ -694,7 +694,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   localtime_r(&qt, &tm);
   std::strftime(hora, sizeof hora, "%Y-%m-%d %H:%M:%S", &tm);
   std::string s;
-  s += "# estado real del visor: lo escribe el propio visor, lo lee la ventana de ajustes\n";
+  s += "# the viewer's real state: written by the viewer itself, read by the settings window\n";
   s += std::string("hora = ") + hora + "\n";
   s += std::string("visor = ") + ODYSSEYVK_VERSION + "\n";
   {

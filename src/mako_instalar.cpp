@@ -74,7 +74,7 @@ void anotar(const char *estado, long hecho, long total, const Fallo &fallo = Fal
   const std::string tmp = ruta + ".tmp";
   FILE *f = std::fopen(tmp.c_str(), "we");
   if (!f) return;
-  std::fprintf(f, "# la instalacion de MAKO FG (odysseyvk mako instalar)\npid = %ld\nestado = %s\nhecho = %ld\ntotal = %ld\nhora = %ld\n",
+  std::fprintf(f, "# the installation of MAKO FG (odysseyvk mako instalar)\npid = %ld\nestado = %s\nhecho = %ld\ntotal = %ld\nhora = %ld\n",
                (long)::getpid(), estado, hecho, total, (long)std::time(nullptr));
   if (!fallo.motivo.empty()) std::fprintf(f, "error = %s\n", unaLinea(fallo.motivo).c_str());
   if (!fallo.archivo.empty()) std::fprintf(f, "archivo = %s\n", unaLinea(fallo.archivo).c_str());
@@ -198,7 +198,7 @@ bool instalarGenerador(std::string *err, const std::function<void(long, long)> &
   /* the mark, the last thing of the new folder */
   {
     std::ofstream m(nueva + "/instalado");
-    m << "# MAKO FG, instalado por OdysseyVK (odysseyvk mako instalar). Licencia CC BY-NC 4.0: uso no comercial.\n"
+    m << "# MAKO FG, installed by OdysseyVK (odysseyvk mako instalar). CC BY-NC 4.0 licence: non-commercial use.\n"
       << "version = " << kVersionGenerador << "\norigen = " << origen << "\nhora = " << (long)std::time(nullptr) << "\n";
     if (!m) {
       std::filesystem::remove_all(nueva, ec);

@@ -155,8 +155,8 @@ inline bool guardar(const std::string &ruta, const std::string &k, const Candida
   {
     std::ofstream o(tmp, std::ios::trunc);
     if (!o) return false;
-    o << "# OdysseyVK: el flujo y el modo rendimiento de la generacion de cuadros que el visor probo solo, por juego,\n"
-         "# modelo y multiplicador (exe|modelo|xN = flujo% rendimiento). Borrar una linea la vuelve a probar\n";
+    o << "# OdysseyVK: the flow and performance mode of the frame generation the viewer tried by itself, per game,\n"
+         "# model and multiplier (exe|model|xN = flow% performance). Deleting a line tries it again\n";
     for (const auto &[kk, v] : t) o << kk << " = " << v.flujo << " " << (v.rendimiento ? 1 : 0) << "\n";
     if (!o) return false;
   }

@@ -50,6 +50,10 @@ panel de prueba: plegado, abierto y al elegir Gamescope.
   su lado el contador tal como se verá, con el mismo dibujo, cifras de ejemplo y lo vigilado medido cada segundo. Con
   `tools/prueba_ordenes.cpp`, que avisa si vuelve a faltar una orden.
 
+- **Los archivos de configuración, en inglés** (Rodolfo: «los archivos de configuracion, lo que puedas a ingles en .config»):
+  los comentarios de la plantilla de `serve.conf`, las cabeceras que escribe el programa en los suyos y la unidad de systemd.
+  Los nombres de los ajustes y sus valores (`rastreo = si`) no cambian: son los que lee el programa en todos los equipos.
+
 ## Versión 1.37: 16:9 / 16:10, solo en el monitor 4:3 (v1.37)
 
 Rodolfo: «16:9 and 16:10 option must only be shown if a 4:3 monitor is currently shown, not on normal scale monitor menus».
