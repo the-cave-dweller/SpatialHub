@@ -257,6 +257,7 @@ public:
   void setPermitirJuego(bool p) { permitirJuego_.store(p); }
   void setUsarJuego(bool u) { usarJuego_.store(u ? 1 : 0); }
   bool usandoJuego() const { return usandoJuego_.load(); }
+  bool gameDepthWanted() const { return quiereJuego(); }   /* (v1.45) for the pill's button */
   /* (v1.13, phase 3c) the mask of the game's HUD, from the layer (see ProfundidadJuego::leerHud); in the map's thread,
      after estimate. `fuenteW/H`: the size of the game's HUD image, for the log */
   bool mascaraHud(std::vector<uint8_t> &alfa, int &w, int &h, int *fuenteW = nullptr, int *fuenteH = nullptr);

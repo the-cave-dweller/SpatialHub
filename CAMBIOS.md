@@ -29,6 +29,34 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.45: los bordes en movimiento, y la profundidad de DLSS por defecto (v1.45)
+
+- **Los bordes de los juegos en movimiento** (Rodolfo, con Raji: «en movimiento no es tan limpia», y mejoraba al apagar la
+  profundidad del juego). La profundidad de Raji es limpia, postes rectos: los dientes los ponía el visor. Tres cosas:
+  - **Emparejar por cuadro**: la imagen llega más tarde que la profundidad (MAKO retiene cada cuadro, y luego van el
+    compositor y la captura), y se leía siempre la última. De las tres últimas se toma la que mejor casa con los bordes de la
+    imagen; cambia solo si otra gana tres mapas seguidos (`ODYSSEYVK_DEPTH_PAIR` fija 0, 1 o 2). En la prueba de CPU acierta 0,
+    1 y 2 cuadros de retraso. Sin comprobar con MAKO en un juego de verdad.
+  - **El color que decide el lado es el promedio a lo largo del canto**, diez píxeles, no el del píxel solo.
+  - **Donde el color no decide** (postes translúcidos, fondo del mismo tono), el corte es el de la profundidad exacta del juego
+    y no una rampa suave de 15 píxeles. MEDIDO en la 4090 con un poste translúcido y la sonda 15: puntos mal junto al canto
+    6,3 % con la 1.44 y 3,3 % ahora (quieto); con el mapa 8 píxeles tarde, 13,0 y 12,0 %, y la rugosidad del borde izquierdo de
+    1,79 a 0,95 píxeles; con el poste más tenue, 12,2 y 4,5 % quieto, 24,4 y 20,4 % en movimiento (el borde derecho, en ese
+    caso, algo más rugoso: 0,74 y 1,10).
+- **La cápsula de profundidad** (Rodolfo): en un juego con la capa, cada clic pasa por DLSS, Neural, Nativa y Rendimiento. De
+  fábrica, **DLSS**: la profundidad que el juego le da; si no llega, la red. `fuente_profundidad` = dlss | neural | nativa; el
+  `profundidad_dlss` de antes ya no manda. MEDIDO en Raji (una copia, sin ventana): 200 de 200 cuadros con DLSS y 199 de 199 con
+  la nativa, cambiando en marcha.
+- **Nativa** (el búfer más usado) vuelve a ser la de antes, la de su último Cyberpunk (la 1.24): la última profundidad, el mapa
+  de 518 y los dos planos, sin emparejar ni el mapa fino. Lo que es anterior a esa versión, como las motas fuera o los 24 mapas
+  por segundo, sigue.
+- **El aviso al pasar el ratón por la cápsula**: «Clic derecho: cambia el modo de profundidad» (DLSS, Neural y Nativa, dando la
+  vuelta). El clic izquierdo también cambia, y pasa por Rendimiento.
+- **DLSS en verde** en la cápsula y en el cuadro de FPS, y la solapita de este dice «DLSS» en negrita mientras es la que se usa.
+- **El atajo del hub**: el aviso sale del cuadro de FPS y va en medio de la pantalla al abrir, 5 s, y se desvanece. Con el cuadro
+  de FPS a la vista, el atajo toma el ratón y la pastilla sale al llevarlo a su rincón; sin el cuadro, sale directa.
+- **El menú del cuadro de FPS** ya no pierde el ratón al abrirlo: el juego lo recuperaba en el mismo segundo.
+
 ## Versión 1.44: Raji, una profundidad por cuadro (v1.44)
 
 - **Los juegos que alternan dos imágenes de profundidad** (Rodolfo, con Raji: «jitter en los bordes, especialmente notorio al

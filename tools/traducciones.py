@@ -997,6 +997,8 @@ T = {
 "un juego": ("one game", "un jeu", "einem Spiel", "一个游戏", "1 本のゲーム"),
 "Llevar el ratón a la pastilla": ("Take the mouse to the pill", "Amener la souris sur la pastille", "Maus zur Pille holen", "将鼠标移到胶囊面板", "マウスをピルに移す"),
 "{}: ir al hub": ("{}: focus the hub", "{} : aller au hub", "{}: zum Hub", "{}：切换到控制中心", "{}：ハブへ移動"),
+"Profundidad: DLSS": ("Depth: DLSS", "Profondeur : DLSS", "Tiefe: DLSS", "深度：DLSS", "奥行き：DLSS"),
+"Clic derecho: cambia el modo de profundidad": ("Right click: change the depth mode", "Clic droit : change le mode de profondeur", "Rechtsklick: Tiefenmodus wechseln", "右键：切换深度模式", "右クリック：奥行きモードを切り替え"),
 }
 
 from traducciones_ru import RU

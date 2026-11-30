@@ -26,7 +26,13 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.44
+## Lo nuevo de la 1.45
+
+- **Bordes de los juegos en movimiento** más limpios: cada profundidad se empareja con su cuadro.
+- **Profundidad de DLSS por defecto**, en verde, y un clic en la cápsula pasa a Neural, Nativa y Rendimiento.
+- El atajo del hub se avisa en medio de la pantalla, y el menú del cuadro de FPS no pierde el ratón.
+
+### Lo nuevo de la 1.44
 
 - **Juegos que alternan dos profundidades** (Raji): una por cuadro y con un cuadro menos de retraso.
 

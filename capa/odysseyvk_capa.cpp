@@ -1308,8 +1308,15 @@ int modoUso() {
   return m;
 }
 /* with g_mx */
-bool usoVale(Dispositivo *d) {
+/* with g_mx: what the viewer asks for (lectorFuente: its button, DLSS → Neural → Native); ODYSSEYVK_PROF_USO, if set, commands */
+int wantedMode(Dispositivo *d) {
   const int m = modoUso();
+  if (m >= 0 || !d->shm) return m;
+  const uint32_t w = ((const volatile OdvkProfCabecera *)d->shm)->lectorFuente;
+  return w == 1 ? 0 : w == 2 ? 2 : -1;
+}
+bool usoVale(Dispositivo *d) {
+  const int m = wantedMode(d);
   if (m == 0) return false;
   if (m == 1) return ahora() - d->tLanzamiento >= 1.0;   /* the earlier way: not while DLSS is giving its own */
   return true;                                           /* by default (and with 2): whenever it has its buffer */
@@ -1317,7 +1324,7 @@ bool usoVale(Dispositivo *d) {
 /* with g_mx: does DLSS's way share its own? With 2, never; by default, only if the one by use has gone a second without
    having its own ready (it chose no buffer, or the game stopped clearing it); with 0 or 1, whenever it has it */
 bool dlssComparte(Dispositivo *d) {
-  const int m = modoUso();
+  const int m = wantedMode(d);
   if (m == 2) return false;
   if (m == 0 || m == 1) return true;
   return ahora() - d->tUso >= 1.0;

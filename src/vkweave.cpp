@@ -1044,7 +1044,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
   ((float *)(dst + kOffTun10))[0] = mediaFuente_ ? 1.0f : 0.0f;
   ((float *)(dst + kOffTun10))[1] = cantosFinos_ ? 1.0f : 0.0f;
   ((float *)(dst + kOffTun10))[2] = finoEnUso_ ? 1.0f : 0.0f;                 /* the refined depth is in uFino */
-  ((float *)(dst + kOffTun10))[3] = (cantosFinos_ && depthCanales_ == 4) ? 1.0f : 0.0f;   /* the map brings its image's colour */
+  ((float *)(dst + kOffTun10))[3] = (cantosFinos_ && depthCanales_ == 4) ? (float)exactDepth_ : 0.0f;   /* the map brings its image's colour */
   float *t11 = (float *)(dst + kOffTun11);
   t11[0] = franjaEntera_ ? 1.0f : 0.0f;
   t11[1] = verProfundidad_ ? 1.0f : 0.0f;   /* the debug view (v1.12) */

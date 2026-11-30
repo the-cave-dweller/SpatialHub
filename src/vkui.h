@@ -269,7 +269,8 @@ public:
     /* (v1.38) the preview of the FPS box next to its menu (Rodolfo: «que muestre un preview para saber sin tener que salir
        del menu»): the chosen style and the watched rows, drawn by the box's own code with sample FPS */
     bool previewFps = false;
-    std::string mouseKey;   /* (v1.39) the shortcut that takes the mouse to the pill, for the FPS box; empty = none */
+    std::string mouseKey;   /* (v1.39) the shortcut that takes the mouse to the pill; empty = none */
+    float centerHint = 0.0f;   /* (v1.45) how visible its notice in the middle of the screen is, 0..1 */
     int previewStyle = 0;
     float corrida = 0.0f;            /* how much the list has scrolled upwards, in canvas points */
     std::string pie;                 /* the footer's sentence: the last thing that changed */
@@ -299,6 +300,11 @@ public:
        values by hand); `rendValor` = mix, strength, reach and parallax (the ranges, in rendimiento.h); `menuRendimiento` =
        open. `teclasRendimiento` is the line of keys with changed shortcuts (empty = the default). */
     bool rendimiento = false;
+    /* (v1.45) over a game with the layer, where its depth comes from: 1 = DLSS, 2 = Neural (the network), 3 = native (its
+       buffer), and a click on the capsule goes to the next; 0 = there is no such choice and the capsule is Neural |
+       Rendimiento. `dlssLive` = DLSS's depth is really arriving now: the accent goes green */
+    int depthSource = 0;
+    bool dlssLive = false;
     int preajuste = -1;
     bool menuRendimiento = false;
     /* the normal mode's automatic Focus (experimental branch): the «AI» chip's button on the pill. `focoVisible` shows it
@@ -812,7 +818,8 @@ private:
   void flechaDelCuadroFps(bool orilla, const float ink[4]);                       /* (v1.23) */
   void dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
                        const float dim[4], float y0 = 0.0f);
-  void drawFpsHint(bool edge, const float dim[4]);   /* (v1.39) */
+  void drawFpsHint(bool edge);   /* (v1.39; v1.45: «DLSS» while its depth is the one in use) */
+  void drawCenterHint(int vw, int vh);   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */
   void drawFpsPreview(const Rect &menu);   /* (v1.38) */
   void pillAccent(float out[3]) const;     /* (v1.40) */
   std::vector<Rect> panelIdiomaOpc_;   /* the language list's rows, if it is open */

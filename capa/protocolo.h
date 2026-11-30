@@ -78,6 +78,8 @@ typedef struct OdvkProfCabecera {
   uint64_t presentes;                    /* version 4: frames presented by the game (offset 112) */
   uint32_t lectorQuiereHud;              /* version 5: written by the viewer; 1 = wants the mask (offset 120) */
   uint32_t lectorTopeFps;                /* version 6: written by the viewer; copies per second, 0 = no cap (124) */
+  uint32_t lectorFuente;                 /* (v1.45, same version) written by the viewer: 0 = whatever the layer decides · 1 = only
+                                            DLSS's · 2 = only the most used buffer (128; padding in older layers) */
 } OdvkProfCabecera;
 
 /* (v1.18) MAKO'S FRAME GENERATION: how many frames the game presents (`reales`, counted by this layer, above MAKO) and how

@@ -234,7 +234,8 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `filtro` | 10 | weave filter slope between the views (Samsung's); the panel's "Smooth between the views" shows it as 1/slope (10–100 %) |
 | `hz` | 120 | panel refresh in 3D |
 | `vrr_en_3d` | `no` | `si` keeps variable refresh (VRR) during 3D; off by default since 1.11 |
-| `profundidad_dlss` / `hud_plano` / `fps_juego` | `si` / `si` / `si` | games with DLSS and `ODYSSEYVK=1` in their launch options (since 1.14, Settings → Games with DLSS): use the depth the game gives DLSS instead of the network; keep the game's HUD flat on the screen (`no` also stops the layer from touching the HUD in the game); the small FPS box next to the pill |
+| `fuente_profundidad` | `dlss` | over a game with `ODYSSEYVK=1` (since 1.45, the pill's capsule cycles through them): `dlss` = the depth the game gives DLSS, `neural` = the network, `nativa` = its most used depth buffer. Without DLSS's, the network |
+| `hud_plano` / `fps_juego` | `si` / `si` | games with `ODYSSEYVK=1` in their launch options (since 1.14, Settings → Games with DLSS): keep the game's HUD flat on the screen (`no` also stops the layer from touching the HUD in the game); the small FPS box next to the pill |
 | `capa_fps_tope` | 0 | the DLSS layer's FPS cap (Settings → Smoothness): at most this many depth and HUD copies per second inside the game; 0 = no cap. The viewer makes 6 maps per second by default |
 | `profundidad_conv` / `salida_conv` | 75 / 50 | starting Depth (fixed screen plane; `auto` = saliency) and Pop-out for normal video; `_suave` 75/50, `_sbs` 50/0; written when the sliders move |
 | `exp_red` / `exp_mapa` / `exp_tope_arrastre` / `exp_anticipacion` | — | network input proportion (`cuadrado`/`518`/`770`) and depth map size (`518`/`770`/`1022`), keys only since 1.12; lag cap (`si`, Settings → Smoothness); head anticipation in ms (Settings → Head tracking) |

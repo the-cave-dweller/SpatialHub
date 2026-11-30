@@ -18,6 +18,11 @@ void ponerTopeCapa(unsigned fps);
 /* (v1.18) «El HUD al plano de la pantalla» (`hud_plano`), live: initially ODYSSEYVK_HUD_PLANO=0 turns it off, and the
    settings window's `hud_plano` command changes it while running. Off, the layer does not even copy the HUD mask */
 void ponerHudPlano(bool si);
+/* (v1.45) where the game's depth comes from: 0 = the layer decides · 1 = DLSS's (by default) · 2 = the most used buffer */
+void ponerFuenteJuego(int source);
+int fuenteJuego();
+/* (v1.45) is a game with the layer open? (it exists, and its process is alive) */
+bool gameLayerPresent();
 bool hudPlano();
 
 /* (v1.43) the same nearness with more points (about 1282 across, in the game's own aspect ratio) */
@@ -37,7 +42,11 @@ public:
      frame squashed into a square, like the small copy). False if no game is writing, if the latest is over half a second
      old or if the frame came out half written. Each call tells the layer that someone is reading (its heartbeat): without
      it, the layer does not copy. */
-  bool leer(std::vector<float> &cercania, int lado, struct FineDepth *fine = nullptr);
+  bool leer(std::vector<float> &cercania, int lado, struct FineDepth *fine = nullptr, const std::vector<float> *guide = nullptr);
+  /* (v1.45) with `guide` (the luminance of the image the map is for, lado x lado), it is paired by frame: of the last three
+     depths, the one whose edges fall best on the image's edges is taken (pairFrame); without it, the last one. How many
+     frames back it is taken now, for the log */
+  int framesBack() const { return pairBack_; }
   /* what was read last time, for the log: «1920x1080 D32_SFLOAT, Z invertida» */
   const std::string &descripcion() const { return desc_; }
   /* (v1.43) the last thing read has no scene (a menu, a loading screen): it goes flat */
@@ -69,6 +78,10 @@ private:
   uint64_t descartados_ = 0;   /* frames discarded for not being a depth (see leer) */
   uint64_t hudSeq_ = 0;
   double hudCambio_ = 0.0;
+  int pairFrame(uint64_t seq, uint32_t w, uint32_t h, uint32_t bpp, uint32_t huecos, uint64_t tamHueco, uint32_t formato, int lado,
+                const std::vector<float> &guide);
+  int pairBack_ = 0, pairVotes_ = 0, pairNext_ = 0;
+  float pairScore_[3] = {0.0f, 0.0f, 0.0f};
   double tasaDesde_ = 0.0;
   uint64_t tasaSeq0_ = 0, tasaPres0_ = 0;
   float fpsJuego_ = 0.0f, fpsCapa_ = 0.0f;

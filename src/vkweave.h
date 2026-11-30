@@ -155,6 +155,8 @@ public:
   bool setDepthMapRG(const uint8_t *rg, int w, int h, std::string *err);
   /* fine edges (v0.89): the map exactly as the network gives it and, with it, the colour of the image that gave it (four
      bytes per point: depth, red, green, blue). See afinar() in weave.frag. */
+  /* (v1.45) what the map put next is: 1 = a network's · 2 = the game's own depth, exact · 3 = native, as before 1.45 */
+  void setExactDepth(int what) { exactDepth_ = what; }
   bool setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *err);
   /* The depth debug view (v1.12): with it on, instead of the two views one sees flat the depth the weave uses (grey, white
      = near), on top of it the saliency in orange and in cyan what falls on the screen plane. `setSaliencia` uploads
@@ -355,6 +357,7 @@ private:
   VkDeviceMemory smallUboMem_ = VK_NULL_HANDLE;
   VkDescriptorSet smallSet_ = VK_NULL_HANDLE;
   VkImg depth_{};          /* depth map (R8G8: one channel per eye) the shader reads */
+  int exactDepth_ = 1;   /* (v1.45) 1 = the map is a network's · 2 = the game's own depth · 3 = native, as before 1.45: see tun10.w in weave.frag */
   int depthCanales_ = 2;   /* 2 = one channel per eye · 4 = depth + the colour of the image that gave it */
   VkImg fino_{};           /* the refined depth, at screen size (v0.89) */
   int finoW_ = 0, finoH_ = 0;

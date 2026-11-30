@@ -1172,18 +1172,37 @@ void Hud::flechaDelCuadroFps(bool orilla, const float ink[4]) {
   c.h += th - 3.0f;
 }
 
-/* (v1.39) under the FPS box, to the left of its arrow: the keys that take the mouse to the pill (Rodolfo: «add text as
-   CTRL+ALT+SPACE to focus hub layer or something simple, in the fps viewer, update the text with any change on its
-   keyboard shortcut»). Over a game: on a video the mouse is already free */
-void Hud::drawFpsHint(bool edge, const float dim[4]) {
+/* (v1.39) under the FPS box, to the left of its arrow. (v1.45) while the depth is DLSS's, «DLSS», in NVIDIA's green and bold
+   (Rodolfo: «que la solapita de fps muestre cuando corre el DLSS, en texto verde NVIDIA en negritas»); the keys that were
+   here are in the middle of the screen, on opening */
+void Hud::drawFpsHint(bool edge) {
   const Rect &c = cuadroFps_;
-  if (c.w <= 0.0f || st_.mouseKey.empty() || st_.fpsModo == 3 || st_.menuFg) return;
-  const std::string hint = idioma::trf("{}: ir al hub", {st_.mouseKey});
-  const float size = 9.0f, w = textWidth(hint, size) + 14.0f, right = c.x + c.w - (edge ? 8.0f : 0.0f) - 42.0f;
+  if (c.w <= 0.0f || !st_.dlssLive || st_.fpsModo == 3 || st_.menuFg) return;
+  const int font = fuente_;
+  fuente_ = hayBarlow_ ? 2 : 0;
+  const std::string label = "DLSS";
+  const float size = 9.0f, w = textWidth(label, size) + 14.0f, right = c.x + c.w - (edge ? 8.0f : 0.0f) - 42.0f;
   const float x = std::max(8.0f, right - w), y = c.y + c.h - 3.0f;
   mask9({x, y, w, 14.0f}, 1, 6.0f,   /* as thick as the arrow's tab */
         Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
-  text(hint, x + 7.0f, y + 1.7f, size, dim[0], dim[1], dim[2], 0.95f);
+  text(label, x + 7.0f, y + 1.7f, size, 0x76 / 255.0f, 0xB9 / 255.0f, 0.0f, 1.0f);
+  fuente_ = font;
+}
+
+/* (v1.45) the keys that take the mouse to the pill, in the middle of the screen for a few seconds on opening, and then it fades
+   away (Rodolfo: «ese ponlo en medio de la pantalla unos segundos al abrir y que se desaparezca suave») */
+void Hud::drawCenterHint(int vw, int vh) {
+  const float a = std::min(1.0f, std::max(0.0f, st_.centerHint));
+  if (a <= 0.0f || st_.mouseKey.empty()) return;
+  const int font = fuente_;
+  fuente_ = hayBarlow_ ? 2 : 0;
+  const std::string hint = idioma::trf("{}: ir al hub", {st_.mouseKey});
+  /* a little under the settings' category tabs (18), so that it reads (Rodolfo) */
+  const float size = 17.0f, w = textWidth(hint, size) + 40.0f, h = 42.0f;
+  const float x = 0.5f * ((float)vw - w), y = 0.5f * ((float)vh - h);
+  mask9({x, y, w, h}, 0, 10.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.88f * a);
+  text(hint, x + 20.0f, y + 0.5f * (h - size) - 1.0f, size, 0.95f, 0.96f, 0.98f, a);
+  fuente_ = font;
 }
 
 void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
@@ -1252,7 +1271,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       text("fps", x, y0 + 8.5f, chico, dim[0], dim[1], dim[2], dim[3]);
       x += textWidth("fps", chico) + 10.0f;
       if (!det.empty()) text(det, x, y0 + 8.5f, chico, light[0], light[1], light[2], 0.95f);
-      drawFpsHint(orilla, dim);
+      drawFpsHint(orilla);
       flechaDelCuadroFps(orilla, ink);
       return;
     }
@@ -1265,7 +1284,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       text(nP, cx, y0 + (det.empty() ? 16.0f : 9.0f), 28.0f, ink[0], ink[1], ink[2], ink[3], true);
       text("fps", cx, y0 + (det.empty() ? 50.0f : 42.0f), 11.0f, dim[0], dim[1], dim[2], dim[3], true);
       if (!det.empty()) text(det, cx, y0 + 59.0f, 10.5f, light[0], light[1], light[2], 0.95f, true);
-      drawFpsHint(orilla, dim);
+      drawFpsHint(orilla);
       flechaDelCuadroFps(orilla, ink);
       return;
     }
@@ -1299,7 +1318,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
            t.acento ? 0.12f : dim[2], t.acento ? 0.85f : dim[3]);
       x += anchos[k] + entre;
     }
-    drawFpsHint(orilla, dim);
+    drawFpsHint(orilla);
     flechaDelCuadroFps(orilla, ink);
     return;
   }
@@ -1393,14 +1412,16 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       x += wNum[j] + 4.0f + wUni[j] + hueco;
     }
   }
-  drawFpsHint(orilla, dim);
+  drawFpsHint(orilla);
   flechaDelCuadroFps(orilla, ink);
 }
 
-/* the accent of the viewer's pill and FPS box: the network's blue, the performance mode's amber or ShaderHub's red */
+/* the accent of the viewer's pill and FPS box: the network's blue, the performance mode's amber, DLSS's green or ShaderHub's
+   red */
 void Hud::pillAccent(float out[3]) const {
   const bool amber = st_.rendimiento || (st_.panel && st_.sinRedPanel);
   out[0] = amber ? 0xDE / 255.0f : 0.40f, out[1] = amber ? 0xAA / 255.0f : 0.72f, out[2] = amber ? 0x7C / 255.0f : 1.0f;
+  if (st_.dlssLive && !amber) out[0] = 0x76 / 255.0f, out[1] = 0xB9 / 255.0f, out[2] = 0.0f;   /* (v1.45) DLSS, in green */
   if (st_.pastilla2D || (st_.panel && st_.sin3D))
     for (int k = 0; k < 3; k++) out[k] = marca::rojo()[k];   /* (v1.18) ShaderHub, in red */
 }
@@ -1894,6 +1915,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     dibujaCuadroFps((float)vw, st_.legado ? 76.0f : 56.0f, !st_.legado, true, accent, ink, dim);
     dibujaMenuFg(accent, ink, dim);
   }
+  drawCenterHint(vw, vh);
   /* (v1.18) the pill, on being shown again, becomes opaque little by little (what is no longer painted is forgotten: each
      time it comes out, it starts from zero) */
   if (st_.overlayOn) alfaGlobal_ = anima(clv(70), 1.0f, 0.065f, 1.0f, 0.0f);
@@ -1936,7 +1958,10 @@ void Hud::begin(int w, int h, float altoLogico) {
     const bool hubConv = (hubNormal || st_.rendimiento) && !leg;
     const float anchoEnc = 32.0f;
     const char *nNeural = idioma::tr("Neural"), *nRendModo = idioma::tr("Rendimiento");
-    const float wModo = std::max(28.0f, std::max(textWidth(nNeural, 13.0f), textWidth(nRendModo, 13.0f)));
+    /* (v1.45) over a game with the layer, the capsule says where the depth comes from */
+    const char *nFuente = st_.depthSource == 1 ? "DLSS" : st_.depthSource == 3 ? idioma::tr("Nativa") : nNeural;
+    const float wModo = std::max({28.0f, textWidth(nNeural, 13.0f), textWidth(nRendModo, 13.0f),
+                                  st_.depthSource > 0 ? std::max(textWidth(idioma::tr("Nativa"), 13.0f), textWidth("DLSS", 13.0f)) : 0.0f});
     const float anchoModo = hubConv ? 4.0f + 26.0f + 10.0f + wModo + 14.0f : 0.0f;
     const float anchoSw = anchoEnc + (hubConv ? 12.0f + anchoModo : 0.0f);
     /* in the performance mode and in the normal hub there are no sliders in the pill: the button goes next to the switch */
@@ -2019,7 +2044,7 @@ void Hud::begin(int w, int h, float altoLogico) {
       const Rect bolaM{pillModo_.x + 4.0f + pm * (pillModo_.w - 8.0f - 26.0f), pillModo_.y + 3.0f, 26.0f, 26.0f};
       mask9(bolaM, 0, 4.0f, 0.97f, 0.97f, 0.99f, 1.0f);
       icono({bolaM.x + 4.0f, bolaM.y + 4.0f, 18.0f, 18.0f}, rend ? icoRayo_ : icoChip_, c[0] * 0.85f, c[1] * 0.85f, c[2] * 0.85f, 1.0f);
-      const char *nombreModo = rend ? nRendModo : nNeural;
+      const char *nombreModo = rend ? nRendModo : nFuente;
       const float huecoM = wModo - textWidth(nombreModo, 13.0f);
       const float xtM = (rend ? pillModo_.x + 14.0f : pillModo_.x + 4.0f + 26.0f + 10.0f) + 0.5f * huecoM;
       text(nombreModo, xtM, pillModo_.y + 8.0f, 13.0f, 0.08f, 0.09f, 0.11f, 1.0f);
@@ -2184,10 +2209,13 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
     /* (v1.12) the help of the pill's Neural | Rendimiento switch, like the panel's */
     if (pillModo_.w > 0.0f && pillModo_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento) {
-      const std::vector<std::string> lineas = renglones(
+      std::vector<std::string> lineas;
+      if (st_.rendimiento || st_.depthSource != 1) lineas = renglones(
           idioma::tr(st_.rendimiento ? "La profundidad sale de la propia imagen en el procesador (~9 ms por mapa), sin tocar la tarjeta: más basta, pero más estable. La pastilla lleva un rayo con su menú (los preajustes y los ajustes finos), y la frecuencia variable queda como en el escritorio."
                                      : "La red Depth Anything: la forma de verdad de cada objeto. Ocupa la tarjeta: ~1,1 GB y 14-18 ms por mapa."),
           12.5f, 420.0f);
+      if (st_.depthSource == 3 && !st_.rendimiento) lineas.clear();   /* (v1.45) the network's help only for the network */
+      if (st_.depthSource > 0) lineas.push_back(idioma::tr("Clic derecho: cambia el modo de profundidad"));   /* (v1.45) Rodolfo */
       cajaAyuda(lineas, std::min(pillModo_.x, (float)vw - 24.0f - 440.0f), pillPanel_.y + pillPanel_.h + 8.0f + bajoAviso, 12.5f);
     }
 

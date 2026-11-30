@@ -25,7 +25,13 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.44
+## New in 1.45
+
+- **Game edges in motion** are cleaner: each depth is paired with its frame.
+- **DLSS's depth by default**, in green, and a click on the capsule goes to Neural, Native and Performance.
+- The hub's shortcut is announced in the middle of the screen, and the FPS box's menu keeps the mouse.
+
+### New in 1.44
 
 - **Games that alternate two depth images** (Raji): one per frame, one frame fresher.
 

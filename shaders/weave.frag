@@ -47,7 +47,8 @@ layout(set = 0, binding = 3) uniform WeaveParams {
                       y = 1 fine edges (v0.89): the map comes exactly as the network gives it (without
                       spreading per eye) and each eye's view is SEARCHED point by point, see buscaVista ·
                       z = 1 the refined depth is already done in uFino (see profFuente) ·
-                      w = 1 the map brings in .gba the colour of the image that gave it */
+                      w = 1 the map brings in .gba the colour of the image that gave it · w = 2 (v1.45) and the depth is the
+                      game's own, exact: where the colour cannot decide, the map does · w = 3 the native one, as before 1.45 */
     vec4 tun11;    /* x = 1: the player bar's rows are shown whole and as they are, as from v0.81 to v0.89
                       (`barra_2d = entera`), instead of the new strip (v0.90) ·
                       y = 1: the depth debug view (v1.12, see below) ·
@@ -349,7 +350,7 @@ vec2 afinar(vec2 uv, float gF, float gN) {
                is renewed some 6 times per second and between one and the next the image keeps moving; with the colours of
                THEN for each side and the pixel of NOW, the edge follows the object even if the map is late (up to one map
                point, 7 pixels). If it does not bring it (a map from a file), it is read from the current image. */
-            vec3 cq = P.tun10.w == 1.0
+            vec3 cq = P.tun10.w >= 1.0
                           ? texelFetch(uDepth, clamp(ivec2(base + q), ivec2(0), ivec2(tam) - 1), 0).gba
                           : colorMedio((base + q + 0.5) / tam, 0.25 * pxMapa);
             if (r >= 1 && r <= 2 && c >= 1 && c <= 2)
@@ -374,7 +375,27 @@ vec2 afinar(vec2 uv, float gF, float gN) {
        pixel is. */
     vec3 eje = cF - cB;
     float contraste = dot(eje, eje);
-    float alfa = clamp(dot(c0 - cB, eje) / max(contraste, 1e-5), 0.0, 1.0);
+    /* (v1.45) The colour that decides is the average along the edge (ten pixels each way), not the pixel's alone: on a
+       dim or patterned border, pixel by pixel, the cut jumped from one row to another and came out with teeth (Rodolfo,
+       with Raji's moving posts). MEASURED in a simulation with a half transparent post, the row to row roughness of the
+       line: 2.1 -> 1.1 px with the map 8 px late, 0.8 -> 0.4 with none. Along it, so a straight border is not blurred */
+    vec2 pxMapaG = P.res.xy / tam;
+    vec2 grad = vec2((D[2] + D[6] + D[10] + D[14]) - (D[1] + D[5] + D[9] + D[13]),
+                     (D[8] + D[9] + D[10] + D[11]) - (D[4] + D[5] + D[6] + D[7])) / (4.0 * pxMapaG);
+    vec3 cTan = c0;
+    float gradL = length(grad);
+    if (gradL > 1e-6 && P.tun10.w < 2.5) {
+        vec2 paso = vec2(-grad.y, grad.x) / gradL * 2.5 / P.res.xy;
+        vec3 acc = c0;
+        float tot = 1.0;
+        for (int k = 1; k <= 4; k++) {
+            float wk = exp(-0.5 * float(k * k) / 7.84);
+            acc += wk * (colorFuente(uv + paso * float(k)) + colorFuente(uv - paso * float(k)));
+            tot += 2.0 * wk;
+        }
+        cTan = acc / tot;
+    }
+    float alfa = clamp(dot(cTan - cB, eje) / max(contraste, 1e-5), 0.0, 1.0);
     /* What the map says on its own (0 = in the background, 1 = in the object, 0.5 = half way up the ramp). Colour rules
        near the map's ramp and stops ruling far from it (at a point and a half): a highlight of the object that resembles
        the background does not take it out of the object, nor does a stain of the background put it in. And if both sides
@@ -406,17 +427,27 @@ vec2 afinar(vec2 uv, float gF, float gN) {
          scattering steps at random over the screen. (A moving object does fit: where the background was there is now object
          colour, or the other way round, and there the cut follows the object.) */
     float fiable = 1.0;
-    if (P.tun10.w == 1.0) {
+    if (P.tun10.w >= 1.0) {
         vec3 aqui = mix(mix(centro[0], centro[1], f.x), mix(centro[2], centro[3], f.x), f.y);
         vec3 ahora = colorMedio(uv, 0.5 * pxMapa);       /* the current colour, at the map's scale */
         float igual = 1.0 - smoothstep(0.06, 0.16, length(ahora - aqui));
         float enLinea = 1.0 - smoothstep(0.08, 0.2, length(c0 - (cB + alfa * eje)));
         fiable = max(igual, enLinea);
     }
+    float zonaMapa = zona;
     zona *= fiable * smoothstep(0.0016, 0.0144, contraste);
+    /* (v1.45) the game's own depth (tun10.w = 2) is exact: where the colour has no say (both sides alike, as a post the game
+       fades so that the character can be seen behind), the map's ramp was left smooth, 15 px wide, and it alternated along
+       the edge with the stretches that were cut: dents. There the cut is the map's own, through the middle of the ramp */
+    float base2 = bil, ladoMapa = 0.0;
+    if (P.tun10.w == 2.0) {
+        float cercaMapa = tm > 0.5 ? sF / max(nF, 1e-6) : sB / max(nB, 1e-6);
+        base2 = mix(bil, cercaMapa, zonaMapa);
+        ladoMapa = (tm > 0.5 ? 1.0 : 0.0) * zonaMapa;
+    }
     /* the second value is that mix (0 = background, 1 = object): rellenoHueco uses it to know whether a cut splits a sharp
        edge or goes through the middle of a blurred one */
-    return vec2(mix(bil, duro, zona), mezcla * zona);
+    return vec2(mix(base2, duro, zona), mix(ladoMapa, mezcla, zona));
 }
 
 /* The source's refined depth at `uv`. Normally it is already done: the refining pass left it in uFino, one value per screen

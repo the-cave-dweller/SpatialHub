@@ -48,6 +48,17 @@ const char *nombreFormato(uint32_t f) {
 namespace {
 std::atomic<unsigned> g_topeCapa{0};
 }  // namespace
+std::atomic<int> g_depthSource{1};
+void ponerFuenteJuego(int source) { g_depthSource.store(source < 0 || source > 2 ? 1 : source); }
+int fuenteJuego() { return g_depthSource.load(); }
+bool gameLayerPresent() {
+  const int fd = shm_open(nombreShm().c_str(), O_RDONLY, 0);
+  if (fd < 0) return false;
+  OdvkProfCabecera h{};
+  const bool ok = ::pread(fd, &h, sizeof h, 0) == (ssize_t)sizeof h;
+  ::close(fd);
+  return ok && h.magia == ODVK_PROF_MAGIA && h.version == ODVK_PROF_VERSION && h.pid > 0 && !(::kill((pid_t)h.pid, 0) != 0 && errno == ESRCH);
+}
 void ponerTopeCapa(unsigned fps) { g_topeCapa.store(fps > 500 ? 500 : fps); }
 std::atomic<int> g_hudPlano{-1};   /* -1 = what the environment says */
 void ponerHudPlano(bool si) { g_hudPlano.store(si ? 1 : 0); }
@@ -104,7 +115,89 @@ bool ProfundidadJuego::abrir() {
   return true;
 }
 
-bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *fine) {
+/* (v1.45) Which of the last three depths is the one of this image. The image reaches us later than the depth: the frame
+   generation holds each real frame until the next one, and then it goes through the compositor and the capture; the depth
+   comes out as soon as the frame is done. Reading always the last one, depth and image were of different frames, and in motion
+   the edge of each object came out where it was not: teeth on the moving posts (Rodolfo, with Raji, 30 Nov: «en movimiento no es
+   tan limpia», and it got better with the network, whose depth is of the very same image).
+   The score of each one is how strong the image's edges are where that depth has its own (the same number of points for the
+   three, the steepest 4 %); it takes the best one, and changes only if another wins for three maps in a row */
+int ProfundidadJuego::pairFrame(uint64_t seq, uint32_t w, uint32_t h, uint32_t bpp, uint32_t huecos, uint64_t tamHueco, uint32_t formato,
+                                int lado, const std::vector<float> &guide) {
+  const size_t L = (size_t)lado, n = L * L;
+  if (guide.size() != n || L < 64) return 0;
+  std::vector<float> edges(n, 0.0f);
+#pragma omp parallel for schedule(static)
+  for (long y = 1; y < (long)L - 1; y++)
+    for (size_t x = 1; x < L - 1; x++) {
+      const float gx = guide[(size_t)y * L + x + 1] - guide[(size_t)y * L + x - 1];
+      const float gy = guide[((size_t)y + 1) * L + x] - guide[((size_t)y - 1) * L + x];
+      edges[(size_t)y * L + x] = std::min(0.25f, std::fabs(gx) + std::fabs(gy));
+    }
+  float score[3] = {-1.0f, -1.0f, -1.0f};
+  for (int k = 0; k < 3; k++) {
+    if (seq <= (uint64_t)k) break;
+    const uint64_t s = seq - (uint64_t)k;
+    const uint8_t *hueco = base_ + ODVK_PROF_CABECERA + (s % huecos) * tamHueco;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != s) continue;
+    const uint8_t *data = hueco + ODVK_PROF_DATOS;
+    std::vector<float> dep(n);
+#pragma omp parallel for schedule(static)
+    for (long y = 0; y < (long)L; y++) {
+      const size_t sy = std::min<size_t>(h - 1, ((size_t)y * 2 + 1) * h / (2 * L));
+      for (size_t x = 0; x < L; x++) {
+        const size_t i = sy * w + std::min<size_t>(w - 1, (x * 2 + 1) * w / (2 * L));
+        float v;
+        if (bpp == 2) v = ((const uint16_t *)data)[i] / 65535.0f;
+        else if (formato == 125 || formato == 129) v = (((const uint32_t *)data)[i] & 0xFFFFFFu) / 16777215.0f;
+        else v = ((const float *)data)[i];
+        dep[(size_t)y * L + x] = v >= 0.0f && v <= 1.0f ? v : 0.0f;
+      }
+    }
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (*(volatile const uint64_t *)hueco != s) continue;   /* the card was already stepping on it */
+    std::vector<float> slope(n, 0.0f);
+#pragma omp parallel for schedule(static)
+    for (long y = 2; y < (long)L - 2; y++)
+      for (size_t x = 2; x < L - 2; x++) {
+        const float gx = dep[(size_t)y * L + x + 1] - dep[(size_t)y * L + x - 1];
+        const float gy = dep[((size_t)y + 1) * L + x] - dep[((size_t)y - 1) * L + x];
+        slope[(size_t)y * L + x] = std::fabs(gx) + std::fabs(gy);
+      }
+    std::vector<float> sorted;
+    sorted.reserve(n / 4 + 1);
+    for (size_t i = 0; i < n; i += 4) sorted.push_back(slope[i]);
+    const size_t cut = sorted.size() - sorted.size() / 25;   /* the steepest 4 % */
+    std::nth_element(sorted.begin(), sorted.begin() + (long)cut, sorted.end());
+    const float thr = sorted[cut];
+    if (!(thr > 0.0f)) continue;
+    double sum = 0.0;
+    size_t count = 0;
+    for (size_t i = 0; i < n; i++)
+      if (slope[i] >= thr) sum += edges[i], count++;
+    if (count < n / 200) continue;
+    score[k] = (float)(sum / (double)count);
+  }
+  for (int k = 0; k < 3; k++)
+    if (score[k] >= 0.0f) pairScore_[k] = pairScore_[k] > 0.0f ? pairScore_[k] * 0.7f + score[k] * 0.3f : score[k];
+  int best = pairBack_;
+  for (int k = 0; k < 3; k++)
+    if (score[k] >= 0.0f && pairScore_[k] > pairScore_[best] * 1.02f) best = k;
+  if (best == pairBack_) {
+    pairVotes_ = 0, pairNext_ = best;
+  } else if (best != pairNext_) {
+    pairNext_ = best, pairVotes_ = 1;
+  } else if (++pairVotes_ >= 3) {
+    pairBack_ = best, pairVotes_ = 0;
+    std::printf("[pair] the game's depth is taken %d frames back: its edges fall on the image's (%.4f / %.4f / %.4f for 0, 1 and 2)\n",
+                pairBack_, pairScore_[0], pairScore_[1], pairScore_[2]);
+    std::fflush(stdout);
+  }
+  return pairBack_;
+}
+
+bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *fine, const std::vector<float> *guide) {
   if (lado < 2 || !abrir()) return false;
   volatile OdvkProfCabecera *c = (volatile OdvkProfCabecera *)base_;
   if (c->magia != ODVK_PROF_MAGIA || c->version != ODVK_PROF_VERSION) return false;
@@ -120,6 +213,11 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
      the game too (the layer does not even touch its HUD image) */
   c->lectorQuiereHud = hudPlano() ? 1u : 0u;
   c->lectorTopeFps = g_topeCapa.load();   /* (protocol v6) */
+  /* (v1.45) DLSS's or the most used buffer, as the button says. What is already in the memory may still be from the other
+     one: it is not taken */
+  const int source = g_depthSource.load();
+  c->lectorFuente = (uint32_t)source;
+  if (c->ultimoSeq != 0 && ((source == 1 && c->origen == 1) || (source == 2 && c->origen == 0))) return false;
   const uint32_t w = c->ancho, h = c->alto, bpp = c->bytesPunto, huecos = c->huecos;
   const uint64_t tamHueco = c->tamHueco;
   if (w < 2 || h < 2 || (bpp != 2 && bpp != 4) || huecos == 0 ||
@@ -146,14 +244,27 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     return false;   /* nothing new in half a second: the game is paused or the layer stopped copying */
   }
   /* that number's slot, with its check (see protocolo.h) */
-  const uint8_t *hueco = base_ + ODVK_PROF_CABECERA + (seq % huecos) * tamHueco;
-  std::atomic_thread_fence(std::memory_order_acquire);
-  if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != seq) return false;
   const size_t bytes = (size_t)w * h * bpp;
   crudo_.resize(bytes);
-  std::memcpy(crudo_.data(), hueco + ODVK_PROF_DATOS, bytes);
-  std::atomic_thread_fence(std::memory_order_acquire);
-  if (*(volatile const uint64_t *)hueco != seq) return false;   /* the card was already stepping on it */
+  auto take = [&](uint64_t s) {
+    const uint8_t *hueco = base_ + ODVK_PROF_CABECERA + (s % huecos) * tamHueco;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != s) return false;
+    std::memcpy(crudo_.data(), hueco + ODVK_PROF_DATOS, bytes);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    return *(volatile const uint64_t *)hueco == s;   /* the card was already stepping on it */
+  };
+  /* (v1.45) ODYSSEYVK_DEPTH_PAIR: auto (by default) · 0, 1 or 2 = always that many frames back */
+  static const int kPair = [] {
+    const char *e = std::getenv("ODYSSEYVK_DEPTH_PAIR");
+    return e && e[0] >= '0' && e[0] <= '2' && e[1] == '\0' ? e[0] - '0' : -1;
+  }();
+  int back = 0;
+  if (kPair >= 0) back = kPair;
+  else if (guide && seq > 2) back = pairFrame(seq, w, h, bpp, huecos, tamHueco, c->formato, lado, *guide);
+  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back)) {
+    if (back == 0 || !take(seq)) return false;
+  }
 
   /* device depth, 0..1 */
   const size_t n = (size_t)w * h;

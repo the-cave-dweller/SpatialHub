@@ -176,6 +176,12 @@ struct VkUi {
   int esJuego = -1;
   std::string appJuego;   /* (v1.18) the Steam appid of the game below (from its steam_app_N window), or empty */
   bool robando = false;
+  /* (v1.45) the mouse was taken for the FPS box's menu, opened with the pill hidden: it goes back when the menu closes */
+  bool menuTookMouse = false;
+  /* (v1.45) the mouse was taken by the shortcut with the FPS box up and the pill hidden: it is for going to the corner, where
+     the pill comes out by proximity; the last time it moved */
+  bool mouseForHub = false;
+  double mouseForHubAt = 0.0, mouseForHubX = -1.0, mouseForHubY = -1.0;
   bool oyeClicFuera = false;   /* (v1.23) with the pill in sight, the viewer hears the whole window: a click outside it hides it */
   std::string devolverA;
   double robadoMirar = -1.0;
@@ -197,6 +203,8 @@ struct VkUi {
   /* (v1.12) the pill's Neural | Rendimiento switch: 1 = go to the mode without a network, 2 = to the network. The loop
      attends to it with the network's thread stopped, like redPedida. */
   int modoRedPedido = 0;
+  /* (v1.45) the capsule over a game: 1 = DLSS's depth, 2 = the network, 3 = the game's buffer; 0 = nothing pending */
+  int depthSourceAsked = 0;
   std::string rutaRed[3];    /* [1] and [2]: .onnx path of each network; empty = that network is not available */
   double extraHasta = 0.0;   /* the extra sentence goes away by itself after a few seconds */
   /* The settings window (a SEPARATE process) and `odysseyvk ctl ajuste` write numbers and an .onnx path in
@@ -395,6 +403,7 @@ static std::set<std::string> g_monitor = [] {
 static const bool g_topeCapaPuesto = [] {
   const char *e = std::getenv("ODYSSEYVK_CAPA_TOPE");
   ponerTopeCapa(e ? (unsigned)std::max(0, std::atoi(e)) : 0u);
+  if (const char *f = std::getenv("ODYSSEYVK_FUENTE_PROF")) ponerFuenteJuego(std::strcmp(f, "nativa") == 0 ? 2 : 1);   /* (v1.45) */
   return true;
 }();
 static std::string g_tarjetaEnUso;    /* "NVIDIA" or "CPU": what ONNX Runtime reports */
@@ -1014,6 +1023,16 @@ static bool clicFuera(VkUi &ui, Hud::Hit hit, double x, double y) {
      pill in sight the viewer hears the whole window's clicks (oyeClicFuera) and one outside it hides it. Rodolfo: «que dar
      click directo al juego o video esconda directamente el pill» */
   if ((!ui.robando && !ui.oyeClicFuera) || hit != Hud::HitNone) return false;
+  if (ui.mouseForHub && !ui.hud.overlayVisible() && !ui.hud.state().menuFg) {   /* (v1.45) the mouse was for the corner: back to the game */
+    ui.mouseForHub = false;
+    devolverCursor(ui, "clic en el juego");
+    return true;
+  }
+  if (ui.menuTookMouse) {   /* (v1.45) outside the menu: it closes, and the loop gives the mouse back */
+    ui.hud.state().menuFg = false;
+    ui.inputChanged = true;
+    return true;
+  }
   float px = 0, py = 0, pw = 0, ph = 0;
   if (ui.hud.pillBounds(&px, &py, &pw, &ph) && x >= px && x <= px + pw && y >= py && y <= py + ph) return false;
   if (ui.robando && !panelFijado()) cerrarPanelDeAjustes();   /* pinned on top (the panel's pin), it stays */
@@ -1477,6 +1496,11 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     ui.inputChanged = true;
     std::printf("[fg] menu de la generacion de cuadros %s\n", st.menuFg ? "abierto" : "cerrado");
     std::fflush(stdout);
+    /* (v1.45) Over a game the click makes the viewer the active window, the loop gives the focus back to the game and the game
+       catches the mouse again: the menu stayed open and out of reach (Rodolfo: «se pierde el foco del mismo, se va al
+       juego»). With the veil the mouse is the menu's and the game goes on being the active one; the loop returns it when the
+       menu closes, however it closes */
+    if (st.menuFg && !ui.robando && sobreJuego(ui)) robarCursor(ui, "menu de FPS"), ui.menuTookMouse = ui.robando;
     return;
   }
   if (st.menuFg) st.menuFg = false, ui.inputChanged = true;
@@ -1505,7 +1529,11 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       std::fflush(stdout);
       break;
     case Hud::HitModoRed:
-      ui.modoRedPedido = st.rendimiento ? 2 : 1;   /* the Neural | Rendimiento switch goes to the other end */
+      /* (v1.45) over a game with the layer, each click goes to the next: DLSS → Neural → Native → Performance → DLSS
+         (Rodolfo: «haz por defecto la profundidad DLSS, luego la Neural y al final la nativa, que cada click la cambie») */
+      if (st.depthSource > 0 && !st.rendimiento && st.depthSource < 3) ui.depthSourceAsked = st.depthSource + 1;
+      else if (st.depthSource > 0 && st.rendimiento) ui.modoRedPedido = 2, ui.depthSourceAsked = 1;
+      else ui.modoRedPedido = st.rendimiento ? 2 : 1;   /* the Neural | Rendimiento switch goes to the other end */
       break;
     case Hud::HitRed:
       ui.redPedida = (st.red == 1) ? 2 : 1;   /* the button goes from one network to the other */
@@ -1695,7 +1723,22 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
   /* (v1.38) the mouse to the pill: it is shown if it was hidden, and over a game it takes the mouse (the game keeps the
      keyboard). Already taken, the veil goes on top again, in case another layer got in between */
   else if (accion == "raton") {
-    if (!ui.hud.overlayVisible()) cambioCapa(ui, true, origen);
+    /* (v1.45) with the FPS box up over a game, the shortcut takes the mouse and leaves the pill hidden: it comes out on
+       taking the mouse to its corner, by the box; pressed again it gives the mouse back. Without the box, the pill comes out
+       directly (Rodolfo: «que si hay fps counter activo el control space lo tenga en foco para que se pueda activar el hud por
+       cercania, que el atajo solo muestre el hub y pill directo si no hay fps counter»). Over a video the mouse is already free */
+    if (!ui.hud.overlayVisible() && sobreJuego(ui) && ui.hud.cuadroFps()) {
+      if (ui.robando) {
+        ui.mouseForHub = false;
+        ui.hud.state().menuFg = false;
+        devolverCursor(ui, origen);
+      } else {
+        robarCursor(ui, origen);
+        ui.mouseForHub = ui.robando;
+        ui.mouseForHubAt = glfwGetTime();
+        std::printf("[raton] %s: the FPS box is up, the pill comes out on taking the mouse to its corner\n", origen);
+      }
+    } else if (!ui.hud.overlayVisible()) cambioCapa(ui, true, origen);
     else if (!ui.robando) robarCursor(ui, origen);
 #ifdef HAVE_WAYLAND_WM
     else if (ui.velo && ui.conVelo) {
@@ -2149,6 +2192,12 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
     cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
     n++;
   }
+  /* (v1.45) with the mouse taken for the corner (mouseForHub), the window hears everything and has no box, but the corner is
+     still the door: the pill comes out on entering it */
+  if (pleno && ui->mouseForHub && !ui->hud.overlayVisible() && ui->hud.huecoDeLaPastilla(&px, &py, &pw, &ph)) {
+    re->hogar[0] = px, re->hogar[1] = py, re->hogar[2] = pw, re->hogar[3] = ph;
+    re->hayHogar = true;
+  }
   /* (v1.18) after the hidden pill's corner (which only goes without other boxes): the FPS box (its right click) and, open,
      the frame generation menu */
   if (!pleno && n < 4 && ui->hud.cuadroFpsBounds(&px, &py, &pw, &ph)) {
@@ -2250,6 +2299,14 @@ void onButtonVK(GLFWwindow *win, int button, int action, int) {
     const Hud::Hit h = ui->hud.hit((float)ui->mx, (float)ui->my);
     if (h == Hud::HitFgCuadro || h == Hud::HitFgFondo || (h >= Hud::HitFgOpcion0 && h <= Hud::HitFgOpcionFin))
       applyHit(*ui, Hud::HitFgCuadro);
+    /* (v1.45) on the depth capsule, over a game: DLSS → Neural → Native → DLSS (Rodolfo: «que click derecho cambia el Depth
+       mode»); from the performance mode, back to DLSS */
+    if (h == Hud::HitModoRed && ui->hud.state().depthSource > 0) {
+      const Hud::State &stR = ui->hud.state();
+      ui->inputChanged = true;
+      if (stR.rendimiento) ui->modoRedPedido = 2, ui->depthSourceAsked = 1;
+      else ui->depthSourceAsked = stR.depthSource % 3 + 1;
+    }
     return;
   }
   if (!ui || button != GLFW_MOUSE_BUTTON_LEFT) return;
@@ -4117,10 +4174,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     if (ui.alternarModelo) {
       ui.alternarModelo = false;
       const auto sc = ajuste::leerServeConf();
-      const auto it = sc.find("profundidad_dlss");
-      const bool antes = it == sc.end() || !(it->second == "no" || it->second == "0");
+      const auto it = sc.find("fuente_profundidad");
+      const bool antes = it == sc.end() || it->second != "neural";
       std::string e;
       ajuste::fijarEnServeConf("profundidad_dlss", antes ? "no" : "si", &e);
+      ajuste::fijarEnServeConf("fuente_profundidad", antes ? "neural" : "dlss", &e);
+      ponerFuenteJuego(1);
       red.setUsarJuego(!antes);
       ui.extraInfo = antes ? idioma::trf("Profundidad: {}", {nombreCorto(g_modeloEnUso)}) : std::string(idioma::tr("Profundidad: nativa"));
       ui.extraHasta = glfwGetTime() + 3.0;
@@ -4504,6 +4563,21 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     /* (v1.12) Neural | Rendimiento from the pill, live: the converter is reopened with the same path and
        `ODYSSEYVK_SIN_RED` set or removed (DepthNet::init reads it). It is noted in serve.conf (`exp_sin_red`), so that the
        panel and the next session say the same. If the network does not open, it goes back to how it was. */
+    if (ui.depthSourceAsked) {
+      const int src = ui.depthSourceAsked;
+      ui.depthSourceAsked = 0;
+      std::string e;
+      ajuste::fijarEnServeConf("fuente_profundidad", src == 2 ? "neural" : src == 3 ? "nativa" : "dlss", &e);
+      ajuste::fijarEnServeConf("profundidad_dlss", src == 2 ? "no" : "si", &e);
+      ponerFuenteJuego(src == 3 ? 2 : 1);
+      red.setUsarJuego(src != 2);
+      ui.extraInfo = src == 2 ? idioma::trf("Profundidad: {}", {nombreCorto(g_modeloEnUso)})
+                              : std::string(src == 3 ? idioma::tr("Profundidad: nativa") : idioma::tr("Profundidad: DLSS"));
+      ui.extraHasta = glfwGetTime() + 3.0;
+      ui.inputChanged = true;
+      std::printf("[depth] source: %s\n", src == 1 ? "DLSS" : src == 2 ? "the network" : "native (the game's buffer)");
+      std::fflush(stdout);
+    }
     if (ui.modoRedPedido && !hiloRed.ocupado) {
       const bool aSinRed = ui.modoRedPedido == 1;
       ui.modoRedPedido = 0;
@@ -4858,6 +4932,22 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (ui.robando && now - latidoCursor >= 0.5) {
         latidoCursor = now;
         marcaCursor(true);
+      }
+      /* (v1.45) the mouse taken to go to the corner: once the pill is out, its hiding gives the mouse back; if nothing is done
+         with it for 8 s, the game has it again */
+      if (ui.mouseForHub) {
+        if (ui.mx != ui.mouseForHubX || ui.my != ui.mouseForHubY || ui.hud.state().menuFg)
+          ui.mouseForHubX = ui.mx, ui.mouseForHubY = ui.my, ui.mouseForHubAt = now;
+        if (!ui.robando || ui.hud.overlayVisible()) ui.mouseForHub = false;
+        else if (now - ui.mouseForHubAt >= 8.0) {
+          ui.mouseForHub = false;
+          devolverCursor(ui, "8 s sin acercarse al rincon");
+        }
+      }
+      /* (v1.45) the menu that took the mouse has closed (its box, an option elsewhere, a click outside, Esc...) */
+      if (ui.menuTookMouse && !ui.hud.state().menuFg) {
+        ui.menuTookMouse = false;
+        if (ui.robando && !ui.hud.overlayVisible()) devolverCursor(ui, "menu de FPS");
       }
     }
 #ifdef HAVE_WAYLAND_WM
@@ -5570,6 +5660,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           }
         }
 #endif
+        {   /* workshop (v1.45): ODYSSEYVK_EXACT_DEPTH=2, the fixed map counts as the game's own depth */
+          const char *e = std::getenv("ODYSSEYVK_EXACT_DEPTH");
+          wv.setExactDepth(e && e[0] == '2' ? 2 : 1);
+        }
         const bool subido = conGuia.empty() ? wv.setDepthMap(mfMapa.data(), mfW, mfH, &errmf)
                                             : wv.setDepthMapGuia(conGuia.data(), mfW, mfH, &errmf);
         if (subido) mfMapa.clear();
@@ -6068,6 +6162,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         g_redMs = red.lastMsRed();
         if (ev.fase == EvalTarjeta::Midiendo) ev.redMs.push_back((float)g_redMs), ev.mapaMs.push_back(msHecho);
         const double tSube0 = glfwGetTime();
+        static const bool kExactDepth = [] {   /* ODYSSEYVK_EXACT_DEPTH=0: the cut as before the 1.45, to compare */
+          const char *e = std::getenv("ODYSSEYVK_EXACT_DEPTH");
+          return !(e && e[0] == '0');
+        }();
+        wv.setExactDepth(!red.usandoJuego() ? 1 : fuenteJuego() == 2 ? 3 : kExactDepth ? 2 : 1);
         const bool subido = rgW > 0 && mapaRG.size() == (size_t)rgW * (size_t)rgH * 4u
                                 ? wv.setDepthMapGuia(mapaRG.data(), rgW, rgH, &cerr)
                                 : mapaRG.size() == mapa.size() * 2
@@ -6650,6 +6749,26 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           hs.fpsCuadro != cuadroPuesto || hs.fpsModo != modo)
         ui.inputChanged = true;
       hs.fpsJuego = vj, hs.fpsCapa = vs, hs.fpsModo = modo, hs.fpsCuadro = cuadroPuesto;
+      /* (v1.45) where the depth comes from, for the capsule and its green */
+      {
+        static double tLayer = -10.0;
+        static bool layer = false;
+        if (ahoraT - tLayer > 1.0) tLayer = ahoraT, layer = sobreJuego(ui) && gameLayerPresent();
+        const int src = !layer ? 0 : !red.gameDepthWanted() ? 2 : fuenteJuego() == 2 ? 3 : 1;
+        const bool live = dlss && src == 1;
+        if (src != hs.depthSource || live != hs.dlssLive) ui.inputChanged = true;
+        hs.depthSource = src, hs.dlssLive = live;
+        /* the keys of the pill in the middle of the screen, on opening: in (0.35 s), 3.5 s in sight, and out (1.5 s) */
+        static double tOpen = -1.0;
+        if (tOpen < 0.0 && sobreJuego(ui)) tOpen = ahoraT;
+        const double te = tOpen < 0.0 ? 99.0 : ahoraT - tOpen;
+        float shown = 0.0f;
+        if (te < 0.35) shown = (float)(te / 0.35);
+        else if (te < 3.85) shown = 1.0f;
+        else if (te < 5.35) shown = (float)(1.0 - (te - 3.85) / 1.5);
+        shown = shown * shown * (3.0f - 2.0f * shown);
+        if (shown != hs.centerHint) hs.centerHint = shown, ui.inputChanged = true;
+      }
       if (hs.fpsEstilo != g_fpsEstilo) hs.fpsEstilo = g_fpsEstilo, ui.inputChanged = true;
       hs.fg.enPantalla = fuenteFps;   /* (v1.18) with the frame generation, those that arrive (the generated ones too) */
       g_fpsJuego = fj, g_fpsCapa = fc, g_hudJuego = red.hudFrac();
@@ -6908,7 +7027,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          viewer starts the service gives it back */
       {
         static double miradoFoco = -1.0;
-        if (!ui.robando && ui.esJuego == 1 && ui.opts && !ui.opts->captureUuid.empty() && now - miradoFoco >= 0.1 && monitorVentanas(ui)) {
+        if ((!ui.robando || (ui.menuTookMouse && ui.conVelo)) && ui.esJuego == 1 && ui.opts && !ui.opts->captureUuid.empty() && now - miradoFoco >= 0.1 && monitorVentanas(ui)) {
           miradoFoco = now;
           bool visorActivo = false, hay = false, juegoActivo = false, juegoMinimizado = false;
           for (const WindowInfo &w : ui.wm.windows()) {

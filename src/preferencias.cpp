@@ -482,7 +482,7 @@ Valores leer() {
     v.expSinRed = (antes == "si" || antes == "suelo" || antes == "imagen") ? "si" : "no";
   }
   v.vrrEn3d = si(de("vrr_en_3d"), false);
-  v.profDlss = si(de("profundidad_dlss"), true);
+  v.profDlss = de("fuente_profundidad") != "neural";   /* (v1.45) it commands: see main.cpp */
   v.hudPlano = si(de("hud_plano"), true);
   v.fpsJuego = si(de("fps_juego"), true);
   v.capaTope = std::max(0, std::min(240, std::atoi(de("capa_fps_tope").c_str())));
@@ -4736,6 +4736,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "profundidad_dlss" || id == "hud_plano") {
     const bool ahora = id == "profundidad_dlss" ? v.profDlss : v.hudPlano;
     if (!fija(id, ahora ? "no" : "si")) return false;
+    if (id == "profundidad_dlss" && !fija("fuente_profundidad", ahora ? "neural" : "dlss")) return false;
     avisarVisor({}, {{id, ahora ? "no" : "si"}});   /* (v1.18) at once: the viewer goes back to the network or takes DLSS's */
     return true;
   }
