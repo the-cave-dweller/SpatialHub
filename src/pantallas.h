@@ -1,21 +1,21 @@
-/* pantallas.h — (v1.18) las pantallas conectadas y cual de ellas hace 3D.
+/* pantallas.h — (v1.18) the connected displays and which of them does 3D.
    Rodolfo: «nuevo major change, sistema de displays, que en el tope vkodyssey detecte y muestre enlistados los display,
    que si no son 3d (la mayoria) deshabilite en ellos cualquier cosa relacionada al 3d y que funcione como gestor
    independiente de shader y juegos, que en casos donde no halla un monitor 3d sea la pestaña por defecto, tambien analiza
    si monitores 3d como el acer spatialabs o el de sony pueden tener su modo 3d».
-   Se leen del nucleo (/sys/class/drm/cardN-CONECTOR: `status` y `edid`), sin el compositor: vale en el panel, en el
-   servicio y en la linea de ordenes. De cada EDID, el fabricante (las tres letras PNP), el nombre del monitor (el
-   descriptor 0xFC) y su resolucion nativa (el primer detalle de tiempos).
-   Las clases:
-     Con3D       el Odyssey 3D (SAM · «Odyssey G90XF»): lo que OdysseyVK sabe poner en 3D;
-     Candidata   un monitor 3D sin gafas que todavia no (Acer SpatialLabs, Sony Spatial Reality Display): se dice, y se
-                 trata como una pantalla normal;
-     Normal      las demas: sin nada del 3D.
-   MEDIDO en el equipo de Rodolfo el 28-nov: card2-DP-4 = SAM 7860 «Odyssey G90XF» 3840x2160 (EDID de 384 bytes) y
-   card0-DP-7 = SUN «X7149A» 1600x1200; y por USB la placa de la lente es 354b:0116 «Dimenco BV SR Lens Switch Board»:
-   el Odyssey 3D lleva la plataforma SR de Dimenco, la misma de los Acer SpatialLabs (ver CAMBIOS.md).
-   Para probarlo sin monitores: ODYSSEYVK_PANTALLAS_PRUEBA="DP-4|SAM|Odyssey G90XF|3840x2160;HDMI-A-1|GSM|LG ULTRAGEAR|2560x1440"
-   (o vacio: ninguna), y tools/prueba_pantallas.cpp */
+   They are read from the kernel (/sys/class/drm/cardN-CONNECTOR: `status` and `edid`), without the compositor: it works in
+   the panel, in the service and on the command line. From each EDID, the maker (the three PNP letters), the monitor's name
+   (descriptor 0xFC) and its native resolution (the first detailed timing).
+   The classes:
+     Con3D       the Odyssey 3D (SAM · «Odyssey G90XF»): what OdysseyVK knows how to put in 3D;
+     Candidata   a glasses-free 3D monitor not supported yet (Acer SpatialLabs, Sony Spatial Reality Display): it is said,
+                 and it is treated as a normal display;
+     Normal      the others: nothing of the 3D.
+   MEASURED on Rodolfo's computer on 28 Nov: card2-DP-4 = SAM 7860 «Odyssey G90XF» 3840x2160 (EDID of 384 bytes) and
+   card0-DP-7 = SUN «X7149A» 1600x1200; and over USB the lens board is 354b:0116 «Dimenco BV SR Lens Switch Board»: the
+   Odyssey 3D carries Dimenco's SR platform, the same as the Acer SpatialLabs ones (see CAMBIOS.md).
+   To test it without monitors: ODYSSEYVK_PANTALLAS_PRUEBA="DP-4|SAM|Odyssey G90XF|3840x2160;HDMI-A-1|GSM|LG ULTRAGEAR|2560x1440"
+   (or empty: none), and tools/prueba_pantallas.cpp */
 #pragma once
 
 #include <algorithm>
@@ -36,13 +36,13 @@ struct Pantalla {
   std::string conector;     /* DP-4 */
   std::string fabricante;   /* SAM */
   std::string nombre;       /* Odyssey G90XF */
-  int ancho = 0, alto = 0;  /* la resolucion nativa */
-  unsigned producto = 0;    /* el codigo de producto del EDID */
+  int ancho = 0, alto = 0;  /* the native resolution */
+  unsigned producto = 0;    /* the EDID's product code */
   Clase clase = Normal;
-  /* (v1.18) como declara su 3D en el EDID (ver estereoDeEdid), y el EDID entero, para el informe de «portar el 3D» */
+  /* (v1.18) how it declares its 3D in the EDID (see estereoDeEdid), and the whole EDID, for the «port the 3D» report */
   std::vector<std::string> estereo;
   std::string edid;
-  bool forzada = false;     /* hace 3D, pero se pidio tratarla como una normal (`sin_3d = si`) */
+  bool forzada = false;     /* it does 3D, but it was asked to be treated as a normal one (`sin_3d = si`) */
   std::string rotulo() const {
     return conector + (nombre.empty() ? (fabricante.empty() ? std::string() : " · " + fabricante) : " · " + nombre);
   }
@@ -53,8 +53,8 @@ inline std::string minusculas(std::string s) {
   return s;
 }
 
-/* que clase de pantalla es, por su fabricante y su nombre. El Odyssey 3D es el G90XF (los demas Odyssey no llevan lente);
-   «3D» en el nombre de un Samsung vale tambien para el que venga despues */
+/* which class of display it is, by its maker and its name. The Odyssey 3D is the G90XF (the other Odysseys carry no lens);
+  «3D» in a Samsung's name is also valid for the one that comes next */
 inline Clase clasifica(const std::string &fabricante, const std::string &nombre) {
   const std::string f = minusculas(fabricante), n = minusculas(nombre);
   auto tiene = [&](const char *t) { return n.find(t) != std::string::npos; };
@@ -64,15 +64,15 @@ inline Clase clasifica(const std::string &fabricante, const std::string &nombre)
   return Normal;
 }
 
-/* (v1.18) Como dice un monitor que hace 3D, leido de su EDID (Rodolfo: «consider to also log the way this monitors handle
-   3d so we can bring new support as they are usually not 3d lens free 3d»). Casi ninguno es de lente como el Odyssey: los
-   de gafas lo declaran en tres sitios:
-     - el detalle de tiempos del bloque base (byte 17, bits 6, 5 y 0): campo secuencial, entrelazado o lado a lado;
-     - el bloque de HDMI de la extension CTA-861 (OUI 00-0C-03): `3D_present` y los formatos (empaquetado de cuadros,
-       arriba y abajo, lado a lado a medias);
-     - el bloque «Stereo Display Interface» de DisplayID (0x10 en la 1.x, 0x27 en la 2.0), con su metodo.
-   El Odyssey 3D no declara nada de eso (MEDIDO: su extension CTA trae FreeSync y su DisplayID los tiempos): su 3D va por
-   USB (la placa de la lente de Dimenco), y eso se mira aparte */
+/* (v1.18) How a monitor that does 3D says so, read from its EDID (Rodolfo: «consider to also log the way this monitors handle
+  3d so we can bring new support as they are usually not 3d lens free 3d»). Almost none has a lens like the Odyssey: those
+  with glasses declare it in three places:
+    - the base block's detailed timing (byte 17, bits 6, 5 and 0): field sequential, interleaved or side by side;
+    - the HDMI block of the CTA-861 extension (OUI 00-0C-03): `3D_present` and the formats (frame packing, top and bottom,
+      half side by side);
+    - DisplayID's «Stereo Display Interface» block (0x10 in 1.x, 0x27 in 2.0), with its method.
+  The Odyssey 3D declares none of that (MEASURED: its CTA extension carries FreeSync and its DisplayID the timings): its 3D
+  goes over USB (Dimenco's lens board), and that is looked at apart */
 inline std::vector<std::string> estereoDeEdid(const std::string &edid) {
   std::vector<std::string> v;
   auto pon = [&](const std::string &t) {
@@ -83,7 +83,7 @@ inline std::vector<std::string> estereoDeEdid(const std::string &edid) {
   for (int o : {54, 72, 90, 108}) {
     const unsigned char *b = e + o;
     if (!(b[0] | b[1])) continue;
-    const int modo = ((b[17] >> 5) & 3) * 2 + (b[17] & 1);   /* bits 6, 5 y 0 */
+    const int modo = ((b[17] >> 5) & 3) * 2 + (b[17] & 1);   /* bits 6, 5 and 0 */
     static const char *nombres[8] = {nullptr, nullptr, "EDID: campo secuencial, derecha con la sincronia", "EDID: entrelazado de 2 vias, derecha en las pares",
                                      "EDID: campo secuencial, izquierda con la sincronia", "EDID: entrelazado de 2 vias, izquierda en las pares",
                                      "EDID: entrelazado de 4 vias", "EDID: lado a lado entrelazado"};
@@ -96,8 +96,8 @@ inline std::vector<std::string> estereoDeEdid(const std::string &edid) {
       for (int i = 4; i < fin;) {
         const int tipo = b[i] >> 5, n = b[i] & 31;
         if (i + 1 + n > 127) break;
-        if (tipo == 3 && n >= 8 && b[i + 1] == 0x03 && b[i + 2] == 0x0C && b[i + 3] == 0x00) {   /* el bloque de HDMI */
-          const unsigned char *h = b + i + 1;   /* h[0..2] OUI, h[3..4] direccion, h[5] banderas, h[6] TMDS, h[7] latencias y video */
+        if (tipo == 3 && n >= 8 && b[i + 1] == 0x03 && b[i + 2] == 0x0C && b[i + 3] == 0x00) {   /* the HDMI block */
+          const unsigned char *h = b + i + 1;   /* h[0..2] OUI, h[3..4] address, h[5] flags, h[6] TMDS, h[7] latencies and video */
           int j = 8;
           if (n > 7 && (h[7] & 0x20)) {   /* HDMI_Video_present */
             if (h[7] & 0x80) j += 2;
@@ -135,9 +135,9 @@ inline std::vector<std::string> estereoDeEdid(const std::string &edid) {
   return v;
 }
 
-/* (v1.18) `sin_3d = si` en serve.conf (el interruptor «Monitor 3D sin soporte» de Ajustes): la pantalla de 3D se trata
-   como una normal, y todo pasa a ShaderHub. Se lee aqui, sin mas dependencias, porque lo miran el panel, el servicio y la
-   linea de ordenes */
+/* (v1.18) `sin_3d = si` in serve.conf (the «Monitor 3D sin soporte» switch in Ajustes): the 3D display is treated as a normal
+   one, and everything goes to ShaderHub. It is read here, without more dependencies, because the panel, the service and the
+   command line look at it */
 inline bool forzado2D() {
   if (const char *e = std::getenv("ODYSSEYVK_SIN_3D")) return e[0] == '1';
   const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
@@ -157,7 +157,7 @@ inline bool forzado2D() {
   return si;
 }
 
-/* una pantalla, de su EDID (el bloque base de 128 bytes; lo demas no hace falta) */
+/* a display, from its EDID (the 128-byte base block; the rest is not needed) */
 inline Pantalla deEdid(const std::string &conector, const std::string &edid) {
   Pantalla p;
   p.conector = conector;
@@ -185,12 +185,12 @@ inline Pantalla deEdid(const std::string &conector, const std::string &edid) {
   p.edid = edid;
   p.estereo = estereoDeEdid(edid);
   p.clase = clasifica(p.fabricante, p.nombre);
-  /* el que declara un 3D en su EDID y no es el Odyssey: un monitor 3D que todavia no */
+  /* the one that declares a 3D in its EDID and is not the Odyssey: a 3D monitor not supported yet */
   if (p.clase == Normal && !p.estereo.empty()) p.clase = Candidata;
   return p;
 }
 
-/* las de la prueba: «CONECTOR|FAB|NOMBRE|ANCHOxALTO» separadas por «;» */
+/* the test's: «CONNECTOR|MAKER|NAME|WIDTHxHEIGHT» separated by «;» */
 inline std::vector<Pantalla> deTexto(const std::string &t) {
   std::vector<Pantalla> v;
   size_t a = 0;
@@ -219,7 +219,7 @@ inline std::vector<Pantalla> deTexto(const std::string &t) {
   return v;
 }
 
-/* las conectadas, la de 3D primero y las demas por su conector. `raiz`: /sys/class/drm (otra, para probarlo) */
+/* the connected ones, the 3D one first and the others by their connector. `raiz`: /sys/class/drm (another, to test it) */
 inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
   if (const char *p = std::getenv("ODYSSEYVK_PANTALLAS_PRUEBA")) {
     std::vector<Pantalla> t = deTexto(p);

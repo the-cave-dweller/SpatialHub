@@ -1,8 +1,8 @@
-/* efectos.cpp — (v1.18) los efectos de ReShade: ajustes, la carpeta de Rodolfo, describir y compilar. Ver efectos.h */
+/* efectos.cpp — (v1.18) the ReShade effects: settings, Rodolfo's folder, describing and compiling. See efectos.h */
 #include "efectos.h"
 
 #include "ajuste.h"
-#include "reescala_fx.h"   /* (v1.18) el .fx del reescalado de los videos */
+#include "reescala_fx.h"   /* (v1.18) the .fx of the video upscaling */
 #include "util.h"
 
 #include "effect_codegen.hpp"
@@ -33,13 +33,13 @@ namespace fs = std::filesystem;
 
 namespace efectos {
 
-/* ---- la carpeta ---- */
-/* (v1.18) la nuestra (Rodolfo: «los shaders deben ir en una carpeta tuya [...] si no tienes muevelos y ajustate», que se
-   copien, no se muevan: vkDaedalus los sigue leyendo de la suya, y «todo lo tuyo que tenga un setting debe estar en tu
-   carpeta»): ~/.config/odysseyvk/reshade, junto a los ajustes de los efectos */
+/* ---- the folder ---- */
+/* (v1.18) ours (Rodolfo: «los shaders deben ir en una carpeta tuya [...] si no tienes muevelos y ajustate», copied, not
+   moved: vkDaedalus keeps reading them from its own, and «todo lo tuyo que tenga un setting debe estar en tu
+   carpeta»): ~/.config/odysseyvk/reshade, next to the effects' settings */
 std::string carpetaPropia() { return rutaConfigOdyssey("reshade"); }
-/* la primera vez que no esta: se copia de la de vkDaedalus o de vkBasalt (lo que haya), una sola vez y entera, a una
-   carpeta aparte que luego se renombra (otro proceso nunca ve una a medias). Despues no se vuelve a mirar la de ellos */
+/* the first time it is not there: it is copied from vkDaedalus's or vkBasalt's (whatever there is), once and whole, to a
+   separate folder that is then renamed (another process never sees a half-done one). After that theirs is not looked at */
 static void importarSiFalta(const std::string &propia) {
   std::error_code ec;
   if (fs::exists(propia, ec)) return;
@@ -64,7 +64,7 @@ static void importarSiFalta(const std::string &propia) {
   fs::create_directories(tmp + "/Shaders", ec);
   fs::create_directories(tmp + "/Textures", ec);
   fs::rename(tmp, propia, ec);
-  if (ec) fs::remove_all(tmp, ec);   /* otro proceso la creo a la vez: vale la suya */
+  if (ec) fs::remove_all(tmp, ec);   /* another process created it at the same time: its own is valid */
   else std::fprintf(stderr, "[efectos] carpeta de los efectos: %s%s\n", propia.c_str(),
                     origen.empty() ? " (vacia)" : (" (copiada de " + origen + ")").c_str());
 }
@@ -102,7 +102,7 @@ std::vector<std::string> carpetasTexturas() {
 
 std::map<std::string, std::string> disponibles() {
   std::map<std::string, std::string> m;
-  for (const std::string &d : carpetasSombreadores()) {   /* Shaders/ primero: el de mas cerca gana */
+  for (const std::string &d : carpetasSombreadores()) {   /* Shaders/ first: the nearest one wins */
     std::error_code ec;
     for (const auto &e : fs::directory_iterator(d, ec)) {
       if (!e.is_regular_file(ec) || e.path().extension() != ".fx") continue;
@@ -116,7 +116,7 @@ bool aLaPapelera(const std::string &ruta, std::string *destino, std::string *err
   const std::string c = carpeta();
   std::error_code ec;
   const fs::path origen(ruta);
-  /* solo lo que esta dentro de Shaders/ de la carpeta de los efectos, y solo archivos */
+  /* only what is inside Shaders/ of the effects folder, and only files */
   const std::string dentro = c + "/Shaders/";
   if (c.empty() || ruta.compare(0, dentro.size(), dentro) != 0 || ruta.find("/../") != std::string::npos || !fs::is_regular_file(origen, ec)) {
     if (err) *err = "no es un efecto de la carpeta";
@@ -140,13 +140,13 @@ std::string rutaTextura(const std::string &nombre) {
   if (!nombre.empty() && nombre[0] == '/') return fileExists(nombre) ? nombre : std::string();
   for (const std::string &d : carpetasTexturas())
     if (fileExists(d + "/" + nombre)) return d + "/" + nombre;
-  /* algunas packs las dejan junto a los sombreadores */
+  /* some packs leave them next to the shaders */
   for (const std::string &d : carpetasSombreadores())
     if (fileExists(d + "/" + nombre)) return d + "/" + nombre;
   return {};
 }
 
-/* ---- los ajustes ---- */
+/* ---- the settings ---- */
 const std::string *Efecto::valor(const std::string &clave) const {
   for (const auto &kv : valores)
     if (kv.first == clave) return &kv.second;
@@ -173,9 +173,9 @@ bool Ajustes::algoQueAplicar() const {
 }
 
 Ajustes deFabrica() {
-  /* los favoritos de Rodolfo, tal cual su vkdaedalus.conf (Rodolfo: «Take this values as reference for this effects as they
-     are my favorites and I want the same default slider positions»). Sus `@RESHADE_DEPTH_INPUT_IS_MIRRORED` y `@PI` eran
-     de vkDaedalus: la profundidad aqui la pone el visor, y PI ya lo define CRT.fx */
+  /* Rodolfo's favourites, exactly as in Rodolfo's vkdaedalus.conf (Rodolfo: «Take this values as reference for this effects
+     as they are my favorites and I want the same default slider positions»). Its `@RESHADE_DEPTH_INPUT_IS_MIRRORED` and
+     `@PI` were for vkDaedalus: here the viewer sets the depth, and CRT.fx already defines PI */
   Ajustes a;
   a.puestos = false;
   Efecto crt{"CRT", false, {{"Resolution", "8"}, {"Gamma", "2.493"}, {"MonitorGamma", "2.465"}, {"Brightness", "2.192"},
@@ -203,7 +203,7 @@ static std::vector<std::string> partir(const std::string &s, char sep) {
   return v;
 }
 
-/* (v1.18) un numero del archivo, con punto o con coma; `si_no` si no lo es */
+/* (v1.18) a number from the file, with a point or a comma; `si_no` if it is not one */
 static float numeroDe(const std::string &v, float si_no) {
   std::string t = v;
   for (char &c : t)
@@ -227,7 +227,7 @@ static bool leerArchivo(const std::string &ruta, Ajustes &a) {
     if (ig == std::string::npos) continue;
     const std::string k = strTrim(l.substr(0, ig)), v = strTrim(l.substr(ig + 1));
     if (k == "puestos") a.puestos = v == "si" || v == "1" || v == "true";
-    /* (v1.18) ShaderBeam (haz.h), antes de lo de «Efecto.Valor» */
+    /* (v1.18) ShaderBeam (haz.h), before the «Effect.Value» part */
     else if (k == "shaderbeam") a.haz.puesto = v == "si" || v == "1" || v == "true";
     else if (k == "shaderbeam.modo") a.haz.modo = v == "bfi" ? haz::BfiSimple : haz::Crt;
     else if (k == "shaderbeam.hz") a.haz.hz = haz::topar(numeroDe(v, a.haz.hz), haz::kHzMin, haz::kHzMax);
@@ -239,7 +239,7 @@ static bool leerArchivo(const std::string &ruta, Ajustes &a) {
     else if (k == "disabledEffects") apagados = partir(v, ':');
     else if (const size_t at = k.find('@'); at != std::string::npos && at > 0) porNombre[k.substr(0, at)].defs.push_back({k.substr(at + 1), v});
     else if (const size_t pt = k.find('.'); pt != std::string::npos && pt > 0) porNombre[k.substr(0, pt)].valores.push_back({k.substr(pt + 1), v});
-    /* `CRT = /ruta/CRT.fx` (lo de vkBasalt): la ruta no hace falta, se busca por nombre en la carpeta */
+    /* `CRT = /path/CRT.fx` (vkBasalt's way): the path is not needed, it is looked up by name in the folder */
   }
   for (const std::string &n : orden) {
     Efecto e = porNombre.count(n) ? porNombre[n] : Efecto{};
@@ -256,7 +256,7 @@ Ajustes cargar(const std::string &appid) {
     a.propio = true;
     return a;
   }
-  if (appid == kVideos) {   /* (v1.18) los videos, aparte: sin los suyos, los de fabrica apagados (no los de los juegos) */
+  if (appid == kVideos) {   /* (v1.18) the videos, apart: without their own, the defaults turned off (not the games') */
     a = deFabrica();
     a.puestos = false, a.propio = true;
     return a;
@@ -283,7 +283,7 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
                   a.haz.puesto ? "si" : "no", a.haz.modo == haz::BfiSimple ? "bfi" : "crt", (double)a.haz.hz,
                   (double)a.haz.ganancia, (double)a.haz.gamma, a.haz.barrido);
     o << t;
-    if (a.haz.depura) o << "shaderbeam.depura = si\n";   /* la vista de depuracion: solo se escribe puesta */
+    if (a.haz.depura) o << "shaderbeam.depura = si\n";   /* the debug view: only written when on */
   }
   std::string orden, apagados;
   for (const Efecto &e : a.lista) {
@@ -312,7 +312,7 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
   return true;
 }
 
-/* ---- (v1.18) los perfiles ---- */
+/* ---- (v1.18) the profiles ---- */
 static std::string carpetaPerfiles(bool videos) { return rutaConfigOdyssey("effects") + "/perfiles/" + (videos ? "videos" : "juegos"); }
 std::string nombrePerfil(const std::string &escrito) {
   std::string n = strTrim(escrito);
@@ -363,8 +363,8 @@ long long firma(const std::string &appid) {
   return f;
 }
 
-/* ---- compilar ---- */
-/* __RESHADE__ como el de vkDaedalus (6.8.0): el nivel de ReShade cuyo contrato cumple el compilador */
+/* ---- compiling ---- */
+/* __RESHADE__ like vkDaedalus's (6.8.0): the ReShade level whose contract the compiler fulfils */
 static void macrosBase(reshadefx::preprocessor &pp, int ancho, int alto) {
   pp.add_macro_definition("__RESHADE__", "60800");
   pp.add_macro_definition("__RESHADE_PERFORMANCE_MODE__", "0");
@@ -381,13 +381,13 @@ static void macrosBase(reshadefx::preprocessor &pp, int ancho, int alto) {
   pp.add_macro_definition("BUFFER_COLOR_DEPTH", "8");
   pp.add_macro_definition("BUFFER_COLOR_BIT_DEPTH", "8");
   pp.add_macro_definition("BUFFER_COLOR_SPACE", "1");     /* srgb */
-  /* La profundidad: la del visor, 255 = cerca. Con IS_REVERSED, 1 - d, y con el plano lejano en 1 la linealizacion de
-     ReShade.fxh (d / (F - d (F - 1))) la deja tal cual: 0 cerca, 1 lejos, como espera cada efecto */
+  /* The depth: the viewer's, 255 = near. With IS_REVERSED, 1 - d, and with the far plane at 1 ReShade.fxh's linearisation
+     (d / (F - d (F - 1))) leaves it as it is: 0 near, 1 far, as each effect expects */
   pp.add_macro_definition("RESHADE_DEPTH_INPUT_IS_REVERSED", "1");
   pp.add_macro_definition("RESHADE_DEPTH_INPUT_IS_UPSIDE_DOWN", "0");
   pp.add_macro_definition("RESHADE_DEPTH_INPUT_IS_MIRRORED", "0");
   pp.add_macro_definition("RESHADE_DEPTH_INPUT_IS_LOGARITHMIC", "0");
-  pp.add_macro_definition("RESHADE_DEPTH_LINEARIZATION_FAR_PLANE", "1000.0");   /* el de fabrica de ReShade: ver shaders/efx_prof.frag */
+  pp.add_macro_definition("RESHADE_DEPTH_LINEARIZATION_FAR_PLANE", "1000.0");   /* ReShade's default: see shaders/efx_prof.frag */
   pp.add_macro_definition("RESHADE_DEPTH_MULTIPLIER", "1");
   pp.append_string("#define tex2Doffset(s, coords, offset) tex2D(s, coords, offset)\n"
                    "#define tex2Dlodoffset(s, coords, offset) tex2Dlod(s, coords, offset)\n"
@@ -407,7 +407,7 @@ static void macrosBase(reshadefx::preprocessor &pp, int ancho, int alto) {
                    "#define ddy_coarse(x) ddy(x)\n");
 }
 
-/* preprocesar y analizar: el modulo (con o sin SPIR-V) */
+/* preprocess and parse: the module (with or without SPIR-V) */
 static std::shared_ptr<Compilado> compilarCon(const std::string &ruta, int ancho, int alto,
                                               const std::vector<std::pair<std::string, std::string>> &defs, bool conSpirv) {
   auto c = std::make_shared<Compilado>();
@@ -426,8 +426,8 @@ static std::shared_ptr<Compilado> compilarCon(const std::string &ruta, int ancho
       return c;
     }
     reshadefx::parser parser;
-    /* SPIR-V de Vulkan, con informacion de depuracion, uniformes en su bufer (para cambiarlos en marcha), sin 16 bits, la Y
-       del vertice dada la vuelta (la convencion de Vulkan) */
+    /* Vulkan SPIR-V, with debug information, uniforms in their buffer (to change them live), without 16 bits, the vertex's Y
+       flipped (Vulkan's convention) */
     std::unique_ptr<reshadefx::codegen> cg(reshadefx::create_codegen_spirv(true, true, false, false, true, false));
     if (!parser.parse(pp.output(), cg.get())) {
       c->error = parser.errors();
@@ -458,7 +458,7 @@ std::shared_ptr<Compilado> compilar(const std::string &ruta, int ancho, int alto
   return compilarCon(ruta, ancho, alto, defs, true);
 }
 
-/* ---- describir ---- */
+/* ---- describing ---- */
 static const reshadefx::annotation *anot(const std::vector<reshadefx::annotation> &v, const char *n) {
   for (const auto &a : v)
     if (a.name == n) return &a;
@@ -483,7 +483,7 @@ float valorDe(const Efecto &e, const Control &c, int componente) {
   return c.defecto[std::clamp(componente, 0, 3)];
 }
 
-/* la descripcion en texto, para guardarla (el panel no compila cada vez que se abre) */
+/* the description as text, to save it (the panel does not compile every time it opens) */
 static std::string aTexto(const Descripcion &d) {
   std::ostringstream o;
   o << "ok " << d.ok << " prof " << d.usaProfundidad << " comp " << d.computo << "\n";
@@ -562,7 +562,7 @@ bool usaProfundidad(const std::string &ruta) {
   bool usa = false;
   for (const char *k : {"GetLinearizedDepth", "DepthBuffer", "linear_depth", "get_depth", "LinearizeDepth", "GetDepth(", "BUFFER_DEPTH"})
     usa = usa || t.find(k) != std::string::npos;
-  /* la semantica `: DEPTH` (con o sin espacios) */
+  /* the `: DEPTH` semantic (with or without spaces) */
   for (size_t p = t.find("DEPTH"); !usa && p != std::string::npos; p = t.find("DEPTH", p + 5)) {
     size_t q = p;
     while (q > 0 && (t[q - 1] == ' ' || t[q - 1] == '\t')) q--;
@@ -582,7 +582,7 @@ Descripcion describir(const std::string &ruta) {
     d.error = "no existe " + ruta;
     return d;
   }
-  /* la firma: el archivo y la version de este formato */
+  /* the signature: the file and this format's version */
   const long long marca = (long long)st.st_mtim.tv_sec * 1000003LL + st.st_size * 7 + 4;
   {
     std::lock_guard<std::mutex> l(m);
@@ -612,12 +612,12 @@ Descripcion describir(const std::string &ruta) {
     } else {
       const reshadefx::effect_module &mod = *c->modulo;
       d.ok = true;
-      d.usaProfundidad = usaProfundidad(ruta);   /* lo que dice su texto (ver efectos.h) */
+      d.usaProfundidad = usaProfundidad(ruta);   /* what its text says (see efectos.h) */
       for (const auto &tq : mod.techniques)
         for (const auto &p : tq.passes)
           if (!p.cs_entry_point.empty()) d.computo = true;
       for (const auto &u : mod.uniforms) {
-        if (anot(u.annotations, "source")) continue;   /* los que llena el programa (tiempo, cuadros...) */
+        if (anot(u.annotations, "source")) continue;   /* the ones the program fills in (time, frames...) */
         if (!u.type.is_numeric() || u.type.is_matrix() || u.type.is_array()) continue;
         Control ct;
         ct.nombre = u.name;
@@ -665,7 +665,7 @@ Descripcion describir(const std::string &ruta) {
   return d;
 }
 
-/* ---- (v1.18) la vista de los efectos (ver efectos.h) ---- */
+/* ---- (v1.18) the effects view (see efectos.h) ---- */
 namespace {
 std::string rutaRun(const char *nombre) {
   const char *r = std::getenv("XDG_RUNTIME_DIR");
@@ -673,7 +673,7 @@ std::string rutaRun(const char *nombre) {
 }
 }  // namespace
 
-/* (v1.18) el .fx del reescalado, escrito donde la cadena lo pueda compilar como a los demas (solo si no esta ya igual) */
+/* (v1.18) the upscaling's .fx, written where the chain can compile it like the others (only if it is not equal already) */
 std::string rutaReescalado() {
   const std::string ruta = rutaRun("odysseyvk-reescalado.fx"), texto = reescala::kTextoFx;
   std::string hay;
@@ -726,16 +726,16 @@ bool vistaPedida(float *x, float *y, float *w, float *h, float *corte, bool *sol
   std::fclose(f);
   if (n < 4 || v[2] <= 0.0f || v[3] <= 0.0f) return false;
   *x = v[0], *y = v[1], *w = v[2], *h = v[3];
-  *corte = n >= 5 ? v[4] : v[0] + v[2] * 0.5f;   /* sin raya: en medio */
+  *corte = n >= 5 ? v[4] : v[0] + v[2] * 0.5f;   /* without a dash: in the middle */
   const int m = n >= 6 ? (int)(v[5] + 0.5f) : 0;
   if (soloIzquierda) *soloIzquierda = m == 1;
   if (modo) *modo = m;
   return true;
 }
 
-/* ---- (v1.18) las fuentes publicas (ver efectos.h) ---- */
+/* ---- (v1.18) the public sources (see efectos.h) ---- */
 const std::vector<Fuente> &fuentesPublicas() {
-  /* las de la lista del instalador de ReShade y las mas usadas; si GitHub no la encuentra (cambio de nombre), lo dice */
+  /* those of the ReShade installer's list and the most used; if GitHub does not find it (a rename), it says so */
   static const std::vector<Fuente> f = {
       {"reshade-shaders", "ReShade (los de siempre)", "crosire/reshade-shaders", "Los efectos de la instalación de ReShade"},
       {"sweetfx", "SweetFX", "CeeJayDK/SweetFX", "LumaSharpen, Vibrance, Curves, DPX, Tonemap..."},
@@ -750,7 +750,7 @@ const std::vector<Fuente> &fuentesPublicas() {
       {"cshade", "CShade", "papadanku/CShade", "Bloom, AA, flujo óptico y más"},
       {"insane", "Insane-Shaders", "LordOfLunacy/Insane-Shaders", "Oilify, ReVeil, Halftone..."},
       {"dh", "DH", "AlucardDH/dh-reshade-shaders", "RTGI, UBR, color..."},
-      /* (v1.18) los de MAKO (ver efectos_fuentes.cpp): opcionales, y en el panel van aparte y plegados */
+      /* (v1.18) MAKO's (see efectos_fuentes.cpp): optional, and in the panel they go apart and folded */
       {"mako", "MAKO", "eugeniosegala/MAKO", "Los efectos de su vkBasalt"},
   };
   return f;
@@ -777,7 +777,7 @@ bool vivo(long pid, const char *palabra) {
 }  // namespace
 
 std::map<std::string, EstadoFuente> leerFuentes() {
-  /* una linea por fuente: id, nuevos, cambian, conflictos, total, bytes, hora, error (separados por tabuladores) */
+  /* one line per source: id, new, changed, conflicts, total, bytes, time, error (separated by tabs) */
   std::map<std::string, EstadoFuente> m;
   std::ifstream f(rutaEstadoOdyssey("efectos-fuentes"));
   std::string l;
@@ -821,7 +821,7 @@ Bajada leerBajada() {
 }
 
 bool lanzarOrden(const std::vector<std::string> &args, std::string *err) {
-  /* el programa: este mismo si es `odysseyvk`; si no (el panel), el de su carpeta o el del PATH */
+  /* the program: this same one if it is `odysseyvk`; otherwise (the panel), the one in its folder or the one in the PATH */
   std::string bin;
   {
     std::error_code ec;

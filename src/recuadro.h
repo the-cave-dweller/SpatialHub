@@ -1,27 +1,25 @@
-/* recuadro.h — (v1.18) el recuadro que el reproductor pinta sobre un video dividido al pasar por la barra de tiempos.
+/* recuadro.h — (v1.18) the box the player paints over a split video when hovering its time bar.
    Rodolfo: «la barra de reproduccion que juntaste para que parezca una barra individual, al momento en el que haces
    el desplazamiento entre los tiempos, el cuadro se ve mal, se ve como incorrecto».
 
-   Al pasar el raton por la barra de tiempos (o al arrastrarla) YouTube ensena, encima de la barra y donde esta el
-   raton, una miniatura del video con su hora. Esa miniatura cae en UNA de las dos mitades del cuadro y por encima de
-   las filas de la barra (barra.h). MEDIDO el 29-nov con dos capturas del reproductor pasadas por el visor: con la
-   miniatura en la mitad derecha, la franja de la barra se quedaba en el 10,9 % de abajo y la miniatura salia en la
-   zona 3D, estirada al doble y en un solo ojo; con ella en la izquierda, el detector de la barra tomaba sus filas por
-   barra (el 26 % de abajo en 2D) y de la miniatura solo se dibujaban los puntos claros, a trozos (los «mandos» de la
-   franja son lo que brilla y destaca, y una miniatura es una foto).
+   When the mouse hovers the time bar (or drags it) YouTube shows, above the bar and where the mouse is, a thumbnail of the
+   video with its time. That thumbnail falls in ONE of the frame's two halves and above the bar's rows (barra.h). MEASURED on
+   29 Nov with two captures of the player passed through the viewer: with the thumbnail in the right half, the bar's strip
+   stayed at the bottom 10.9 % and the thumbnail came out in the 3D area, stretched to double and in a single eye; with it in
+   the left one, the bar detector took its rows for the bar (the bottom 26 % in 2D) and only the light points of the
+   thumbnail were drawn, in pieces (the strip's "controls" are what shines and stands out, and a thumbnail is a photo).
 
-   Arreglo: encontrar ese recuadro y decirselo a la trama (weave.frag, tun14). Alli se quita de las dos vistas (donde
-   una mitad lo lleva encima se pone lo que ensena la otra) y se dibuja tal cual, en su sitio y para los dos ojos. Y
-   antes de buscar las filas de la barra se borra del cuadro (limpiar), para que no pasen por barra.
+   Fix: find that box and tell the weave (weave.frag, tun14). There it is removed from both views (where one half carries it
+   on top, what the other one shows is put) and drawn as it is, in its place and for both eyes. And before looking for the
+   bar's rows it is erased from the frame (limpiar), so that they do not pass for the bar.
 
-   Como se encuentra, sobre la copia chica del cuadro entero (518 x 518), en su parte de abajo: por celdas de 6 x 6
-   puntos, si las dos mitades casan ahi con algun corrimiento (hasta un 12 % del ancho de la mitad, como en barra.h);
-   la miniatura es un cuadro del video, asi que se prueban todos los recuadros de su forma y de su tamano justo encima
-   de la barra y se toma el mas lleno de celdas que no casan y mejor rodeado de video que si casa; la mitad que lo
-   lleva es la que tiene canto en sus cuatro lados, y con esos cantos se afina. (Se probo antes por manchas de celdas
-   y por parejas de cantos de pie: con video de verdad la mancha se juntaba con lo que el video saca de la pantalla, y
-   la propia miniatura esta llena de cantos.)
-   Se prueba solo con tools/prueba_recuadro.cpp */
+   How it is found, on the small copy of the whole frame (518 x 518), in its lower part: by cells of 6 x 6 points, whether
+   the two halves match there with some shift (up to 12 % of the half's width, as in barra.h); the thumbnail is a frame of
+   the video, so all the boxes of its shape and size just above the bar are tried and the one fullest of cells that do not
+   match and best surrounded by video that does is taken; the half that carries it is the one with an edge on its four sides,
+   and those edges refine it. (Blobs of cells and pairs of standing edges were tried before: with real video the blob merged
+   with what the video brings out of the screen, and the thumbnail itself is full of edges.)
+   Tested on its own with tools/prueba_recuadro.cpp */
 #pragma once
 
 #include <algorithm>
@@ -31,7 +29,7 @@
 
 struct Recuadro {
   bool hay = false;
-  float x0 = 0, y0 = 0, x1 = 0, y1 = 0;   /* en la ventana, de 0 a 1 (y desde arriba) */
+  float x0 = 0, y0 = 0, x1 = 0, y1 = 0;   /* in the window, from 0 to 1 (and from the top) */
 };
 
 struct DetectorRecuadro {
@@ -40,19 +38,20 @@ struct DetectorRecuadro {
 
   void olvidar() { *this = DetectorRecuadro{}; }
 
-  /* el recuadro de este cuadro (RGBA de lado x lado, el cuadro entero como se ve en pantalla), sin memoria.
-     (v1.18, segunda vuelta) Rodolfo, con la primera ya instalada: «sigue esto medio roto». MEDIDO el 29-nov con cinco
-     capturas del reproductor a su escala (2560 x 1440 puntos de CSS): el buscador de antes (lo que no casa entre las
-     dos mitades) acertaba 2 de 5, y en una se pasaba un 3,5 % por la izquierda. Un video con mucha separacion entre sus
-     dos imagenes («Edge of Space») no casa en media pantalla, con miniatura o sin ella, asi que por ahi no se puede.
-     Ahora se busca lo que la miniatura tiene de suyo:
-       - un MARCO: cuatro cantos rectos y cerrados (de pie a izquierda y derecha, tumbados arriba y abajo), cada uno
-         con canto en el 82 % de su largo, del tamano y la forma de una miniatura y con su pie entre el 84 y el 93,5 %
-         del alto (justo encima de la barra de tiempos);
-       - que NO este tambien en la otra mitad (un marco del propio video sale en las dos, corrido lo que separa el video);
-       - y que por dentro sea un video dividido en pequeno: su mitad izquierda se parece a la derecha.
-     MEDIDO: las cinco capturas nuevas y las dos de antes, en su sitio al +-0,5 %; en 76 cuadros de video dividido sin
-     rotulo, ninguno (con el marco solo salian 12; los quitan el sitio y la otra mitad) */
+  /* this frame's box (RGBA of lado x lado, the whole frame as seen on screen), without memory.
+     (v1.18, second pass) Rodolfo, with the first one already installed: «sigue esto medio roto». MEASURED on 29 Nov with five
+     captures of the player at its scale (2560 x 1440 CSS points): the earlier finder (what does not match between the two
+     halves) got 2 of 5 right, and in one it overshot 3.5 % to the left. A video with a lot of separation between its two
+     images («Edge of Space») does not match over half the screen, with or without a thumbnail, so that way is not possible.
+     Now what the thumbnail has of its own is looked for:
+       - a FRAME: four straight and closed edges (standing on the left and right, lying above and below), each one with an
+         edge along 82 % of its length, of a thumbnail's size and shape and with its foot between 84 and 93.5 % of the height
+         (just above the time bar);
+       - that it is NOT also in the other half (a frame of the video itself appears in both, shifted what the video
+         separates);
+       - and that inside it is a small split video: its left half resembles the right one.
+     MEASURED: the five new captures and the two earlier ones, in their place within +-0.5 %; in 76 frames of split video
+     without a sign, none (with the frame alone 12 came out; the place and the other half remove them) */
   static Recuadro buscar(const uint8_t *rgba, int lado, float aspecto = 16.0f / 9.0f) {
     Recuadro nada;
     if (lado < 64) return nada;
@@ -65,7 +64,7 @@ struct DetectorRecuadro {
       float *d = &g[(size_t)y * S];
       for (int x = 0; x < S; x++, p += 4) d[x] = 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2];
     }
-    /* donde hay canto de pie (o en la columna de al lado: la copia chica lo deja a un punto) y donde tumbado */
+    /* where there is a standing edge (or in the next column: the small copy leaves it one point away) and where a lying one */
     std::vector<uint8_t> bv((size_t)H * S, 0), bh((size_t)H * S, 0);
     for (int y = 0; y < H; y++)
       for (int x = 1; x < S - 1; x++)
@@ -75,7 +74,7 @@ struct DetectorRecuadro {
       for (int x = 0; x < S; x++)
         if (std::fabs(g[(size_t)(y + 1) * S + x] - g[(size_t)(y - 1) * S + x]) > T)
           bh[(size_t)(y - 1) * S + x] = bh[(size_t)y * S + x] = bh[(size_t)(y + 1) * S + x] = 1;
-    /* sumas: cv[y][x] = cantos de pie de la columna x hasta la fila y; ch[y][x] = tumbados de la fila y hasta la columna x */
+    /* sums: cv[y][x] = standing edges of column x up to row y; ch[y][x] = lying ones of row y up to column x */
     std::vector<int> cv((size_t)(H + 1) * S, 0), ch((size_t)H * (S + 1), 0);
     for (int y = 0; y < H; y++)
       for (int x = 0; x < S; x++) {
@@ -91,7 +90,7 @@ struct DetectorRecuadro {
       for (int y0 = 2; y0 + h < H - 2; y0++) {
         const int y1 = y0 + h;
         if (y1 + ya < (int)(0.84f * S) || y1 + ya > (int)(0.935f * S)) continue;
-        /* las columnas con canto de pie a todo lo alto; las seguidas son una */
+        /* the columns with a standing edge over the whole height; consecutive ones are one */
         cs.clear();
         int desde = -1, ultima = -10, suma = 0, n = 0;
         for (int x = 1; x < S - 1; x++) {
@@ -118,7 +117,7 @@ struct DetectorRecuadro {
           }
       }
     if (mejor <= 0.0f) return nada;
-    /* ¿el mismo marco en la otra mitad? Entonces es imagen del video */
+    /* the same frame in the other half? Then it is the video's image */
     {
       float otra = 0.0f;
       const int corre = std::max(2, (int)(M * 0.12f));
@@ -130,7 +129,7 @@ struct DetectorRecuadro {
         }
       if (otra >= 0.6f) return nada;
     }
-    /* por dentro, un dividido en pequeno: la mitad izquierda se parece a la derecha (si hay imagen que comparar) */
+    /* inside, a small split one: the left half resembles the right one (if there is image to compare) */
     {
       const int ix0 = mx0 + 2, ix1 = mx1 - 1, iy0 = my0 + 2, iy1 = my1 - 1, an = ix1 - ix0, al = iy1 - iy0, w = an / 2;
       if (w >= 8 && al >= 8) {
@@ -163,8 +162,8 @@ struct DetectorRecuadro {
     return r;
   }
 
-  /* un analisis con memoria: aparece en cuanto se ve y se quita tras cuatro analisis sin verlo (v1.18, segunda vuelta:
-     eran dos, y en el registro de Rodolfo salia y se iba varias veces por segundo) */
+  /* an analysis with memory: it appears as soon as it is seen and is removed after four analyses without seeing it (v1.18,
+     second pass: it was two, and in Rodolfo's log it came and went several times per second) */
   Recuadro analizar(const uint8_t *rgba, int lado) {
     const Recuadro r = buscar(rgba, lado);
     if (r.hay) {
@@ -175,7 +174,8 @@ struct DetectorRecuadro {
     return puesto;
   }
 
-  /* el cuadro sin el recuadro: donde lo lleva una mitad se copia lo de la otra (para buscar despues las filas de la barra) */
+  /* the frame without the box: where one half carries it, the other one's content is copied (to look for the bar's rows
+     afterwards) */
   static void limpiar(std::vector<uint8_t> &rgba, int lado, const Recuadro &r) {
     if (!r.hay) return;
     const int mitad = lado / 2;
