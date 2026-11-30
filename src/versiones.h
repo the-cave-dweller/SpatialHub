@@ -1,8 +1,8 @@
-/* versiones.h — (v1.18) las versiones anteriores guardadas al instalar (tools/versiones.sh), vistas desde el programa:
-   `odysseyvk volver` y la pagina del informe de un error las listan con esto. Rodolfo: «implementa un sistema de fallback
+/* versiones.h — (v1.18) the previous versions kept on install (tools/versiones.sh), seen from the program:
+   `odysseyvk volver` and the error report page list them with this. Rodolfo: «implementa un sistema de fallback
    que permita regresar hasta dos versiones si el programa funcionaba previo al error».
-   El guion vive en PREFIJO/lib/odysseyvk/versiones.sh y lo guardado en PREFIJO/lib/odysseyvk/anteriores. El prefijo es el
-   del binario que corre (/usr/local), o ODYSSEYVK_PREFIJO en las pruebas. */
+   The script lives in PREFIX/lib/odysseyvk/versiones.sh and what is kept in PREFIX/lib/odysseyvk/anteriores. The prefix is
+   the running binary's (/usr/local), or ODYSSEYVK_PREFIJO in the tests. */
 #pragma once
 
 #include "util.h"
@@ -17,7 +17,7 @@ namespace versiones {
 
 struct Guardada {
   std::string carpeta, version, fecha;
-  bool funcionaba = false;   /* con ella hubo un 3D de un minuto (lo apunta el servicio) */
+  bool funcionaba = false;   /* there was a one-minute 3D session with it (the service notes it) */
 };
 
 inline std::string prefijo() {
@@ -35,7 +35,7 @@ inline std::string comillas(const std::string &s) {
   return r + "'";
 }
 
-/* las guardadas, la mas nueva primero (dos como mucho) */
+/* the ones kept, newest first (two at most) */
 inline std::vector<Guardada> lista() {
   std::vector<Guardada> v;
   std::string t;
@@ -53,9 +53,9 @@ inline std::vector<Guardada> lista() {
   return v;
 }
 
-/* Apunta que el binario instalado funciono (el servicio, tras un 3D de un minuto): un renglon por binario en `ruta`, con
-   su suma (`cksum`, la misma que mira install.sh). La suma y no el numero de version: de la 1.18 salen muchos binarios,
-   y que uno funcionara no dice nada del siguiente. Se quedan los 20 ultimos renglones */
+/* Notes that the installed binary worked (the service, after a one-minute 3D session): one line per binary in `ruta`,
+   with its checksum (`cksum`, the same one install.sh looks at). The checksum and not the version number: many binaries
+   come out of 1.18, and one of them working says nothing about the next. The last 20 lines are kept */
 inline void apuntarFuncionaba(const std::string &ruta) {
   std::string suma;
   runCapture("cksum < " + comillas(prefijo() + "/bin/odysseyvk") + " 2>/dev/null", suma);

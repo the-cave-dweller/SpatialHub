@@ -1,8 +1,8 @@
-/* prueba_fgauto.cpp — (v1.18) la eleccion del flujo y el modo rendimiento de la generacion de cuadros (src/fgauto.h),
-   sin MAKO ni visor: la regla con medidas inventadas y lo apuntado en un fichero de mentira.
+/* prueba_fgauto.cpp — (v1.18) the choice of flow scale and performance mode for frame generation (src/fgauto.h), without
+   MAKO or the viewer: the rule with made-up measurements and the notes in a fake file.
 
-   compilacion y uso:
-     g++ -O2 -std=c++17 -Isrc tools/prueba_fgauto.cpp -o /tmp/prueba_fgauto && /tmp/prueba_fgauto [CARPETA]
+   build and use:
+     g++ -O2 -std=c++17 -Isrc tools/prueba_fgauto.cpp -o /tmp/prueba_fgauto && /tmp/prueba_fgauto [FOLDER]
 */
 #include "fgauto.h"
 
@@ -19,21 +19,21 @@ static void caso(const char *que, const std::vector<Medida> &m, double hz, int f
 }
 
 int main(int argc, char **argv) {
-  /* el juego con tope (o limitado por el procesador): todas sacan lo mismo -> la de mas calidad */
+  /* the game capped (or CPU-limited): all output the same -> the highest quality one */
   caso("todas iguales (juego con tope): la de mas flujo", {{{100, false}, 120}, {{85, false}, 121}, {{75, false}, 120}, {{50, false}, 121}}, 165, 100, false);
-  /* el flujo cuesta: 100 pierde un 12 %, 85 un 3 % -> 85 (no la mas rapida, la de mas calidad que no cuesta) */
+  /* flow costs: 100 loses 12 %, 85 loses 3 % -> 85 (not the fastest, the highest quality one that does not cost) */
   caso("100 pierde un 12 % y 85 un 3 %: 85", {{{100, false}, 106}, {{85, false}, 117}, {{75, false}, 119}, {{50, false}, 121}}, 165, 85, false);
-  /* todas pasan de los Hz del monitor: lo que sobra no se ve -> 100 */
+  /* all exceed the monitor's Hz: the excess is not seen -> 100 */
   caso("todas por encima de los Hz del monitor: 100", {{{100, false}, 170}, {{85, false}, 190}, {{75, false}, 205}, {{50, false}, 230}}, 165, 100, false);
-  /* solo 75 y 50 llegan a los Hz: 75 */
+  /* only 75 and 50 reach the Hz: 75 */
   caso("solo 75 y 50 llegan a los Hz del monitor: 75", {{{100, false}, 140}, {{85, false}, 152}, {{75, false}, 163}, {{50, false}, 180}}, 165, 75, false);
-  /* el modo rendimiento saca un 6 % mas: no compensa lo que pierde de calidad */
+  /* performance mode outputs 6 % more: not worth the quality it loses */
   caso("el modo rendimiento gana un 6 %: no se usa",
        {{{100, false}, 80}, {{85, false}, 88}, {{75, false}, 92}, {{50, false}, 100}, {{100, true}, 101}, {{75, true}, 104}, {{50, true}, 106}}, 165, 50, false);
-  /* el modo rendimiento saca un 30 % mas: se usa, y con el flujo mas alto que baste */
+  /* performance mode outputs 30 % more: it is used, with the highest flow that is enough */
   caso("el modo rendimiento gana un 30 %: se usa, con el flujo mas alto que baste",
        {{{100, false}, 70}, {{85, false}, 76}, {{75, false}, 80}, {{50, false}, 86}, {{100, true}, 108}, {{75, true}, 111}, {{50, true}, 112}}, 165, 100, true);
-  /* sin saber los Hz: solo cuenta el 95 % de la mejor */
+  /* with unknown Hz: only 95 % of the best counts */
   caso("sin saber los Hz del monitor: el 95 % de la mejor", {{{100, false}, 150}, {{85, false}, 170}, {{75, false}, 176}, {{50, false}, 180}}, 0, 75, false);
   if (fgauto::elegir({}, 165) != -1 || fgauto::elegir({{{100, false}, 0.0}}, 165) != -1) std::printf("FALLA sin medidas tiene que dar -1\n"), fallos++;
   /* hacenFaltaMas */
@@ -41,8 +41,9 @@ int main(int argc, char **argv) {
              c = fgauto::hacenFaltaMas({{{100, false}, 120}}, 0);
   std::printf("%s hacenFaltaMas: sin llegar a los Hz si (%d), llegando no (%d), sin saber los Hz no (%d)\n", a && !b && !c ? "bien " : "FALLA", a, b, c);
   if (!(a && !b && !c)) fallos++;
-  /* la prueba, paso a paso, con un juego de mentira: sin modo rendimiento el flujo cuesta (100 → 96, 85 → 108, 75 → 112,
-     50 → 116) y con el sale 150: con el monitor a 165 Hz hace falta la segunda tanda, y gana el modo rendimiento con flujo 100 */
+  /* the test, step by step, with a fake game: without performance mode flow costs (100 → 96, 85 → 108, 75 → 112,
+     50 → 116) and with it it outputs 150: with the monitor at 165 Hz the second batch is needed, and performance mode with
+     flow 100 wins */
   {
     auto juego = [](const fgauto::Candidato &c) { return c.rendimiento ? 150.0 + (100 - c.flujo) * 0.05 : (c.flujo == 100 ? 96.0 : c.flujo == 85 ? 108.0 : c.flujo == 75 ? 112.0 : 116.0); };
     for (double hz : {165.0, 110.0}) {
@@ -62,7 +63,7 @@ int main(int argc, char **argv) {
                   fin.rendimiento ? " con rendimiento" : "");
       if (!bien) fallos++;
     }
-    /* sin ninguna medida (ni contador ni cuadros): SinMedida */
+    /* without any measurement (neither counter nor frames): SinMedida */
     fgauto::Prueba p;
     p.empezar(0.0);
     fgauto::Prueba::Que q = fgauto::Prueba::Esperar;
@@ -70,14 +71,14 @@ int main(int argc, char **argv) {
     std::printf("%s sin medidas acaba en SinMedida\n", q == fgauto::Prueba::SinMedida ? "bien " : "FALLA");
     if (q != fgauto::Prueba::SinMedida) fallos++;
   }
-  /* lo apuntado */
+  /* the notes */
   const std::string ruta = std::string(argc > 1 ? argv[1] : "/tmp") + "/prueba-fg-auto.conf";
   std::remove(ruta.c_str());
   fgauto::Candidato x;
   bool bien = !fgauto::leer(ruta, fgauto::clave("Juego Raro-Win64.exe", 1, 3), &x);
   bien = bien && fgauto::guardar(ruta, fgauto::clave("Juego Raro-Win64.exe", 1, 3), {85, false});
   bien = bien && fgauto::guardar(ruta, fgauto::clave("Juego Raro-Win64.exe", 0, 3), {50, true});
-  bien = bien && fgauto::guardar(ruta, fgauto::clave("Juego Raro-Win64.exe", 1, 3), {75, false});   /* la misma, otra vez */
+  bien = bien && fgauto::guardar(ruta, fgauto::clave("Juego Raro-Win64.exe", 1, 3), {75, false});   /* the same one, again */
   bien = bien && fgauto::leer(ruta, fgauto::clave("Juego Raro-Win64.exe", 1, 3), &x) && x.flujo == 75 && !x.rendimiento;
   bien = bien && fgauto::leer(ruta, fgauto::clave("Juego Raro-Win64.exe", 0, 3), &x) && x.flujo == 50 && x.rendimiento;
   bien = bien && !fgauto::leer(ruta, fgauto::clave("Juego Raro-Win64.exe", 1, 4), &x) && fgauto::leerTodo(ruta).size() == 2;

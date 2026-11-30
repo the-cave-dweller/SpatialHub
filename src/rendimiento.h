@@ -1,14 +1,14 @@
-/* rendimiento.h — los tres preajustes del modo rendimiento (rama experimental, 26-nov).
-   MEDIDO con `odysseyvk mapa` sin red sobre tres cuadros (persona, nave, globo), con la Salida en 50 y
-   `relieve = 2,00`: con ganancia y topes multiplicados por lo mismo, el 43-57 % del cuadro quedaba
-   aplastado contra los topes (relieve de recortes planos). Con los topes por encima de la ganancia
-   casi no se aplasta nada y la separacion entre los ojos crece:
-     suave:   ganancia x0,75 · topes x2    -> ~3 % aplastado, 28 px (p95) / 32 px (max) entre los ojos
-     medio:   ganancia x1    · topes x2,75 -> ~3 % aplastado, 38 / 43 px
-     intenso: ganancia x1,5  · topes x2,75 -> ~20 % aplastado, 42-46 / 47-52 px
-   Todos por debajo de los ~98 px que ya se midieron como molestos (v0.6x). La mezcla sube con el
-   preajuste: mas imagen = algo mas de forma (correlacion con la red 0,06 -> 0,09) y poco mas de
-   parpadeo (0,41 -> 0,46 de 255, la red 1,43). */
+/* rendimiento.h — the three presets of performance mode (experimental branch, 26 Nov).
+   MEASURED with `odysseyvk mapa` without a network on three frames (person, ship, balloon), with Pop-out at 50 and
+   `relieve = 2,00`: with gain and limits multiplied by the same factor, 43-57 % of the frame was squashed against the
+   limits (relief of flat cut-outs). With the limits above the gain almost nothing is squashed and the separation between
+   the eyes grows:
+     soft:    gain x0.75 · limits x2    -> ~3 % squashed, 28 px (p95) / 32 px (max) between the eyes
+     medium:  gain x1    · limits x2.75 -> ~3 % squashed, 38 / 43 px
+     intense: gain x1.5  · limits x2.75 -> ~20 % squashed, 42-46 / 47-52 px
+   All below the ~98 px already measured as uncomfortable (v0.6x). The blend rises with the preset: more image = somewhat
+   more shape (correlation with the network 0.06 -> 0.09) and little more flicker (0.41 -> 0.46 out of 255, the network
+   1.43). */
 #pragma once
 
 #include <cmath>
@@ -16,34 +16,34 @@
 namespace rendimiento {
 
 struct Preajuste {
-  float mezcla;     /* 0 = suelo .. 1 = pistas de la imagen */
-  float ganancia;   /* multiplica la ganancia del relieve */
-  float topes;      /* multiplica los topes por ojo (+12,67 / -9,98 px) */
-  float paralaje;   /* multiplica el paralaje de la cabeza */
+  float mezcla;     /* 0 = floor .. 1 = image cues */
+  float ganancia;   /* multiplies the relief gain */
+  float topes;      /* multiplies the per-eye limits (+12.67 / -9.98 px) */
+  float paralaje;   /* multiplies the head parallax */
 };
 
 inline constexpr Preajuste kPreajustes[3] = {
-    {0.25f, 0.75f, 2.0f, 1.5f},    /* suave */
-    {0.35f, 1.0f, 2.75f, 2.0f},    /* medio: el de fabrica */
-    {0.50f, 1.5f, 2.75f, 3.0f},    /* intenso */
+    {0.25f, 0.75f, 2.0f, 1.5f},    /* soft */
+    {0.35f, 1.0f, 2.75f, 2.0f},    /* medium: the default */
+    {0.50f, 1.5f, 2.75f, 3.0f},    /* intense */
 };
 inline constexpr int kDeFabrica = 1;
 
-/* En el modo rendimiento la pastilla no lleva Profundidad ni Salida, y el `relieve` global tampoco
-   cuenta: la separacion la ponen solo estos cuatro valores. La base es la ganancia con la que se
-   midieron los preajustes (Salida 50 con `relieve = 2,00`), y el plano de la pantalla es el
-   automatico (el sujeto, el pico del mapa), el mismo que dio `odysseyvk mapa` al medirlos. */
+/* In performance mode the pill has neither Depth nor Pop-out, and the global `relieve` does not count either: the
+   separation is set only by these four values. The base is the gain the presets were measured with (Pop-out 50 with
+   `relieve = 2,00`), and the screen plane is the automatic one (the subject, the peak of the map), the same `odysseyvk
+   mapa` gave when measuring them. */
 inline constexpr float kGananciaBase = (0.00104f + 0.5f * 0.00972f) * 2.0f;
 
-/* los cuatro deslizadores del menu del rayo: de donde a donde y a que paso se redondean */
+/* the four sliders of the lightning menu: from where to where and at which step they are rounded */
 struct Rango {
   float lo, hi, paso;
 };
 inline constexpr Rango kRangos[4] = {
-    {0.0f, 1.0f, 0.01f},    /* mezcla: 0 % suelo .. 100 % imagen */
-    {0.5f, 2.0f, 0.05f},    /* fuerza del relieve */
-    {1.0f, 4.0f, 0.05f},    /* alcance del relieve (los topes) */
-    {1.0f, 4.0f, 0.1f},     /* paralaje de la cabeza */
+    {0.0f, 1.0f, 0.01f},    /* blend: 0 % floor .. 100 % image */
+    {0.5f, 2.0f, 0.05f},    /* relief strength */
+    {1.0f, 4.0f, 0.05f},    /* relief reach (the limits) */
+    {1.0f, 4.0f, 0.1f},     /* head parallax */
 };
 inline float ajusta(int k, float v) {
   const Rango &r = kRangos[k];
@@ -51,7 +51,7 @@ inline float ajusta(int k, float v) {
   return v < r.lo ? r.lo : (v > r.hi ? r.hi : v);
 }
 
-/* cual de los tres es (por sus cuatro numeros); -1 si son valores a mano */
+/* which of the three it is (by its four numbers); -1 if the values are hand-set */
 inline int cual(float mezcla, float ganancia, float topes, float paralaje) {
   for (int k = 0; k < 3; k++) {
     const Preajuste &p = kPreajustes[k];

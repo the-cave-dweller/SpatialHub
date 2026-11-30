@@ -40,9 +40,9 @@ static std::string fourccName(uint32_t code) {
   return name;
 }
 
-/* Nombre del nodo sysfs (/dev/video7 -> video7). (v1.16, de la PR #2 de Noa3) sysfs usa videoN aunque la camara se
-   haya elegido por su enlace estable de /dev/v4l/by-id/: se resuelve el enlace antes. La captura sigue abriendo la ruta
-   puesta. Con el enlace, la camara estereo del monitor salia como una mono de 640x480 */
+/* Name of the sysfs node (/dev/video7 -> video7). (v1.16, from Noa3's PR #2) sysfs uses videoN even if the camera was
+   chosen by its stable link in /dev/v4l/by-id/: the link is resolved first. The capture still opens the path that was set.
+   With the link, the monitor's stereo camera came out as a 640x480 mono one */
 static std::string nombreNodo(const std::string &device) {
   char real[PATH_MAX];
   const std::string ruta = ::realpath(device.c_str(), real) ? std::string(real) : device;
@@ -51,11 +51,11 @@ static std::string nombreNodo(const std::string &device) {
 }
 
 bool Camera::usbSysfs(const std::string &device, std::string *dir) {
-  const std::string nodo = nombreNodo(device);   /* (v1.16, PR #2) tambien por su enlace de /dev/v4l/by-id */
+  const std::string nodo = nombreNodo(device);   /* (v1.16, PR #2) also by its link in /dev/v4l/by-id */
   const std::string enlace = "/sys/class/video4linux/" + nodo + "/device";
   char ruta[PATH_MAX] = {};
   if (!::realpath(enlace.c_str(), ruta)) return false;
-  /* el enlace lleva a la interfaz (5-1.4.2.3:1.0); el padre es el dispositivo USB */
+  /* the link leads to the interface (5-1.4.2.3:1.0); its parent is the USB device */
   std::string p(ruta);
   if (p.find(':') == std::string::npos) return false;
   const size_t i = p.rfind('/');
@@ -195,8 +195,8 @@ bool Camera::setFormat(int width, int height, const std::string &fourcc, int fps
     return false;
   }
 
-  /* decirle la tasa wanted: el conductor UVC usa el ancho de banda resultante
-     para elegir el alt setting del flujo isocrono. */
+  /* tell it the wanted rate: the UVC driver uses the resulting bandwidth to choose the alt setting of the isochronous
+     stream. */
   if (fps > 0) {
     v4l2_streamparm parm{};
     parm.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -338,9 +338,8 @@ std::vector<Camera::Mode> Camera::modes(const std::string &device) {
       fs.pixel_format = code;
       if (ioctl(fd, VIDIOC_ENUM_FRAMESIZES, &fs) < 0) break;
       if (fs.type != V4L2_FRMSIZE_TYPE_DISCRETE) break;
-      /* el indice de este ioctl se cuenta sobre la lista plana de (formato, tamano)
-         que lleva el controlador, no por formato: se busca a prueba hasta que
-         encaje con el tamano pedido (asi lo hacen tambien las utilidades v4l2). */
+      /* this ioctl's index counts over the driver's flat list of (format, size), not per format: it is tried until it
+         matches the requested size (the v4l2 utilities do it this way too). */
       int fps = 0;
       for (uint32_t plano = 0; plano < 32; plano++) {
         v4l2_frmivalenum fi{};
@@ -363,7 +362,7 @@ std::vector<Camera::Mode> Camera::modes(const std::string &device) {
 }
 
 
-/* El nombre que anuncia el conductor de la camara estereo del monitor. */
+/* The name announced by the driver of the monitor's stereo camera. */
 static bool nombreEsDelMonitor(const std::string &nombre) {
   std::string bajo = nombre;
   for (char &c : bajo) c = (char)std::tolower((unsigned char)c);
@@ -392,13 +391,13 @@ bool Camera::describe(const std::string &device, Info *out) {
   i.nombre = leyerPequeno("/sys/class/video4linux/" + nombreNodo(device) + "/name");
   while (!i.nombre.empty() && isspace((unsigned char)i.nombre.back())) i.nombre.pop_back();
   usbIds(device, &i.usb);
-  /* Primero el nombre y la id: no hace falta abrir nada para saber si es la del
-     monitor, y abrir un nodo ocupado puede dar EBUSY. */
+  /* First the name and the id: nothing has to be opened to know whether it is the monitor's, and opening a busy node may
+     give EBUSY. */
   i.esMonitor = nombreEsDelMonitor(i.nombre) || i.usb == "04e8:20d7";
   int fd = ::open(device.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) {
-    /* Ocupada (el visor la tiene) o sin permiso. Si el nodo existe y tiene nombre
-       lo ensenamos igual: es el caso de "la camara la esta usando el visor". */
+    /* Busy (the viewer has it) or no permission. If the node exists and has a name it is shown anyway: it is the case of
+       "the viewer is using the camera". */
     if (errno == EBUSY) i.ocupada = true;
     else return false;
   } else {
@@ -407,16 +406,15 @@ bool Camera::describe(const std::string &device, Info *out) {
                           ((cap.capabilities & (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VIDEO_CAPTURE_MPLANE)) ||
                            (cap.device_caps & (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VIDEO_CAPTURE_MPLANE)));
     ::close(fd);
-    if (!capturar) return false;   /* nodos de metadata: no dan cuadro */
+    if (!capturar) return false;   /* metadata nodes: they give no frames */
     i.modos = modes(device);
     for (const Mode &m : i.modos) {
       if (m.fps > i.fpsMejor) i.fpsMejor = m.fps;
       if (m.height > 0 && m.width == 2 * m.height && m.width >= 1024) i.esMonitor = true;
     }
-    if (i.modos.empty()) return false;   /* no anuncia ningun modo: no sirve para capturar */
-    /* el modo que de verdad usa el rastreo va el primero de la lista: la camara del monitor
-       anuncia tambien 640x480 y si no se ordena la ventana ensena ese en vez del 1280x480
-       que es el par de vistas (2 x 640x480 => alto 480 = 2 * 240? no: 1280x480 = 2 mitades). */
+    if (i.modos.empty()) return false;   /* it announces no mode: useless for capturing */
+    /* the mode the tracking really uses goes first in the list: the monitor's camera also announces 640x480 and without
+       sorting the window shows that one instead of 1280x480, which is the pair of views (two 640x480 halves). */
     std::stable_sort(i.modos.begin(), i.modos.end(), [](const Mode &a, const Mode &b) {
       const bool estereoA = (a.height > 0 && a.width == 2 * a.height && a.width >= 1024);
       const bool estereoB = (b.height > 0 && b.width == 2 * b.height && b.width >= 1024);
@@ -440,7 +438,7 @@ std::vector<Camera::Info> Camera::listar() {
 }
 
 bool Camera::esEstereoDelMonitor(const std::string &device) {
-  /* 1) el nombre que anuncia el conductor: "3D Stereo WebCam" en la del monitor */
+  /* 1) the name the driver announces: "3D Stereo WebCam" on the monitor's */
   char texto[160] = {};
   const std::string sys = "/sys/class/video4linux/" + nombreNodo(device) + "/name";
   FILE *f = std::fopen(sys.c_str(), "rb");
@@ -455,7 +453,7 @@ bool Camera::esEstereoDelMonitor(const std::string &device) {
     }
     std::fclose(f);
   }
-  /* 2) la id USB del dispositivo al que cuelga la interfaz UVC */
+  /* 2) the USB id of the device the UVC interface hangs from */
   std::string dir;
   if (usbSysfs(device, &dir)) {
     std::string ruta = dir;
@@ -476,8 +474,7 @@ bool Camera::esEstereoDelMonitor(const std::string &device) {
       ruta = barra == std::string::npos ? std::string() : ruta.substr(0, barra);
     }
   }
-  /* 3) senales de siempre: un modo con el doble de ancho que de alto son las dos
-     vistas pegadas, que solo tiene la camara del monitor */
+  /* 3) the usual signs: a mode twice as wide as tall is the two views side by side, which only the monitor's camera has */
   for (const Mode &m : modes(device))
     if (m.height > 0 && m.width == 2 * m.height && m.width >= 1024) return true;
   return false;

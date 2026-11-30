@@ -1,12 +1,12 @@
-/* marca.h — (v1.18) el nombre que se ve: SpatialHub con el 3D y ShaderHub sin el.
+/* marca.h — (v1.18) the visible name: SpatialHub with 3D and ShaderHub without it.
    Rodolfo: «que la version no 3d se llame ShaderHUB y la 3D que sea SpatialHUB, la interfaz no 3d debe ser roja, haz todo
    el rebrand».
-   El programa es uno (la orden, el servicio y sus carpetas siguen llamandose `odysseyvk`: cambiarlas dejaria sin ajustes ni
-   calibracion a quien ya lo tiene); lo que cambia es como se presenta. Los textos siguen escritos con «OdysseyVK» (en los
-   seis idiomas) y el nombre de ahora se pone al pintarlos (Hud::text) y al avisar por el escritorio: asi una sola tabla
-   vale para las dos caras.
-     SpatialHub  la pantalla elegida hace 3D (el Odyssey): todo lo de siempre;
-     ShaderHub   una pantalla normal: juegos, efectos (sombreadores) y generacion de cuadros, en rojo. */
+   The program is one (the command, the service and their folders are still called `odysseyvk`: changing them would leave
+   whoever already has it without settings or calibration); what changes is how it presents itself. Texts are still written
+   with «OdysseyVK» (in all languages) and the current name is put in when drawing them (Hud::text) and when notifying the
+   desktop: so a single table serves both faces.
+     SpatialHub  the chosen display does 3D (the Odyssey): everything as always;
+     ShaderHub   a normal display: games, effects (shaders) and frame generation, in red. */
 #pragma once
 
 #include <string>
@@ -18,13 +18,13 @@ namespace marca {
 
 inline const char *nombre(bool sin3D) { return sin3D ? "ShaderHub" : "SpatialHub"; }
 
-/* el rojo de ShaderHub (el acento de su interfaz) */
+/* ShaderHub's red (its interface's accent) */
 inline const float *rojo() {
   static const float c[3] = {0.90f, 0.27f, 0.30f};
   return c;
 }
 
-/* el texto con el nombre de ahora donde dice «OdysseyVK» */
+/* the text with the current name where it says «OdysseyVK» */
 inline std::string pon(const std::string &s, bool sin3D) {
   static const std::string viejo = "OdysseyVK";
   size_t i = s.find(viejo);
@@ -38,8 +38,8 @@ inline std::string pon(const std::string &s, bool sin3D) {
   return r;
 }
 
-/* La cara del equipo, para lo que no tiene un panel delante (los avisos del escritorio, la bandeja): ShaderHub si se sabe
-   de alguna pantalla conectada y ninguna hace 3D. Se mira una vez por proceso */
+/* The machine's face, for what has no panel in front (desktop notifications, the tray): ShaderHub if some connected
+   display is known and none does 3D. It is looked at once per process */
 inline bool equipoSin3D() {
   static const bool sin = [] {
     const std::vector<pantallas::Pantalla> v = pantallas::lista();

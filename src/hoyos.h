@@ -1,22 +1,19 @@
-/* hoyos.h — los huecos que deja mover cada ojo su mitad de la imagen.
-   Al desplazar el cuadro para el ojo izquierdo y para el derecho, detras del canto de un objeto
-   cercano no hay color que poner: ahi el programa de Samsung rellena (warp.least_hole,
-   warp.hole_edge, inpaint.push/pull). Aqui no se rellena el color, se rellena el MAPA en el
-   sitio de destino: cada ojo recibe su propio mapa, ya puesto donde va a caer, de modo que el
-   shader de la trama lee ahi la profundidad correcta y va a buscar el color del objeto en vez de
-   estirar el fondo por encima del canto.
-   La salida va intercalada (R = ojo izquierdo, G = ojo derecho) porque el shader lee las dos del
-   mismo texelFetch: asi el coste en la grafica no sube respecto de leer un solo mapa. */
+/* hoyos.h — the holes each eye leaves when its half of the image moves.
+   When the frame is shifted for the left and the right eye, behind the edge of a near object there is no colour to put:
+   Samsung's program fills there (warp.least_hole, warp.hole_edge, inpaint.push/pull). Here the colour is not filled, the
+   MAP is, at its destination: each eye gets its own map, already placed where it will fall, so that the weave shader reads
+   the right depth there and fetches the object's colour instead of stretching the background over the edge.
+   The output is interleaved (R = left eye, G = right eye) because the shader reads both from the same texelFetch: that way
+   the cost on the card does not rise compared with reading a single map. */
 #pragma once
 #include <cstdint>
 
-/* mapa: n x n, un byte por punto (255 = lo mas cerca). ganMapPx: cuanto desplaza una unidad
-   completa del mapa, en puntos del propio mapa (convGain_ x ancho del mapa). plano: el valor del
-   mapa que se queda quieto, en 0..1. rg: salida, 2 bytes por punto.
-   Devuelve cuantos puntos hizo falta rellenar entre los dos ojos (para poder medirlo sin pantalla;
-   si hoyos es no nula, recibe alli el mismo numero). */
+/* mapa: n x n, one byte per point (255 = nearest). ganMapPx: how much one full unit of the map shifts, in points of the
+   map itself (convGain_ x map width). plano: the map value that stays put, in 0..1. rg: output, 2 bytes per point.
+   Returns how many points had to be filled between both eyes (so that it can be measured without a display; if hoyos is
+   not null, it gets the same number there). */
 int rellenarVistas(const uint8_t *mapa, int n, float ganMapPx, float plano, uint8_t *rg, int *hoyos);
 
-/* si hay que rellenar: ODYSSEYVK_HOYOS=0 lo apaga (y entonces los dos canales llevan el mapa en
-   crudo, que es el comportamiento de la v0.35 y anteriores) */
+/* whether to fill: ODYSSEYVK_HOYOS=0 turns it off (then both channels carry the raw map, which is the behaviour of v0.35
+   and earlier) */
 bool hoyosActivo();

@@ -1,12 +1,12 @@
-/* paramspropios.h — (v1.18) los parametros que el usuario añade a Integraciones.
+/* paramspropios.h — (v1.18) the parameters the user adds to Integrations.
    Rodolfo: «añade tambien un boton de deteccion de integraciones que note si algun programa extra añade parametros y deja
    que el usuario lo añada de un listado, y si no les agrada que los quiten de esa lista, que solo puedan quitar los que
    ellos añadan, tambien que deje añadir personalizados».
-   Cada uno es una pieza `VARIABLE=valor`. La lista (los que ha añadido, de los detectados o escritos a mano) vive en
-   ~/.config/odysseyvk/integraciones-propias, una por renglon. Encendido, la pieza va en «Otros parametros» (`otros`) de
-   lo de todos o de un juego, que es lo que ya sabe escribir y leer la linea de Steam: no hay claves nuevas en
-   integraciones.conf ni nada que la linea no supiera llevar. Aqui, lo que no toca ni Steam ni el panel, para probarlo
-   solo: tools/prueba_params.cpp */
+   Each one is a `VARIABLE=value` piece. The list (those added, detected or typed by hand) lives in
+   ~/.config/odysseyvk/integraciones-propias, one per line. When on, the piece goes in «Otros parametros» (`otros`) of the
+   settings for all or for one game, which the Steam line already knows how to write and read: there are no new keys in
+   integraciones.conf, nor anything the line could not carry. Here, only what touches neither Steam nor the panel, to test
+   it alone: tools/prueba_params.cpp */
 #pragma once
 
 #include <algorithm>
@@ -16,7 +16,7 @@
 
 namespace paramspropios {
 
-/* las piezas de un «otros», partidas por espacios (lo de entre comillas dobles no se parte) */
+/* the pieces of an «otros», split by spaces (what is inside double quotes is not split) */
 inline std::vector<std::string> piezas(const std::string &otros) {
   std::vector<std::string> v;
   std::string p;
@@ -33,11 +33,12 @@ inline std::vector<std::string> piezas(const std::string &otros) {
   return v;
 }
 
-/* la variable de una pieza: lo de antes del = */
+/* a piece's variable: what comes before the = */
 inline std::string variableDe(const std::string &pieza) { return pieza.substr(0, pieza.find('=')); }
 
-/* una pieza que se puede llevar: VARIABLE=valor, la variable con letras, cifras y _ (sin empezar por cifra) y el valor sin
-   espacios ni nada que la linea de Steam no sepa leer (; | & < > $ ` comillas, parentesis). Lo que no pasa, no se añade */
+/* a piece that can be carried: VARIABLE=value, the variable with letters, digits and _ (not starting with a digit) and the
+   value without spaces or anything the Steam line cannot read (; | & < > $ ` quotes, parentheses). What does not pass is
+   not added */
 inline bool valida(const std::string &pieza) {
   const size_t ig = pieza.find('=');
   if (ig == std::string::npos || ig == 0 || ig + 1 >= pieza.size() || pieza.size() > 200) return false;
@@ -51,14 +52,14 @@ inline bool valida(const std::string &pieza) {
   return true;
 }
 
-/* esta puesta en ese «otros» (la pieza entera, no solo su variable) */
+/* it is set in that «otros» (the whole piece, not just its variable) */
 inline bool puesta(const std::string &otros, const std::string &pieza) {
   const std::vector<std::string> v = piezas(otros);
   return std::find(v.begin(), v.end(), pieza) != v.end();
 }
 
-/* el «otros» con la pieza puesta o quitada. Al ponerla quita antes cualquier otra de la misma variable (FOO=1 y FOO=2 no
-   van juntas); lo demas queda en su orden */
+/* the «otros» with the piece set or removed. Setting it first removes any other of the same variable (FOO=1 and FOO=2 do
+   not go together); the rest keeps its order */
 inline std::string con(const std::string &otros, const std::string &pieza, bool si) {
   std::string r;
   const std::string var = variableDe(pieza);
@@ -70,7 +71,7 @@ inline std::string con(const std::string &otros, const std::string &pieza, bool 
   return r;
 }
 
-/* la lista del usuario, de su texto (un renglon por pieza; lo que no vale o se repite, fuera) y a su texto */
+/* the user's list, from its text (one line per piece; what is invalid or repeated is dropped) and to its text */
 inline std::vector<std::string> deTexto(const std::string &t) {
   std::vector<std::string> v;
   size_t i = 0;

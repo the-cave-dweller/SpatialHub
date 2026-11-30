@@ -66,14 +66,13 @@ static std::string exeDirForCalib() {
 
 static std::vector<std::string> calibBases() {
   std::vector<std::string> bases;
-  /* SR+CALCAM y SR+CALET son de fabrica POR UNIDAD: el dueno los saca de su propio tablero con
-     `ctl calib` y se guardan en ~/.config/odysseyvk/calib. Ahi tenian que buscarse tambien, y hasta
-     ahora no se buscaba: solo se miraba junto al binario y en rutas RELATIVAS al directorio actual.
-     Lanzado desde la unidad de systemd el directorio actual es el home, asi que esas rutas relativas
-     no llevaban a ningun sitio y el rastreo se quedaba sin calibracion. Medido el 2026-11-25: una
-     sesion de 95 s lanzada por el servicio no recibio NI UN cuadro de la camara (0/0, nota
-     "sin SR+CALCAM.bin en ."), mientras 3.768 lineas de sesiones arrancadas desde el repo si
-     traian cuadros (hasta 59,8 fps). Desde el repo funcionaba por `./calib`, que es relativo. */
+  /* SR+CALCAM and SR+CALET are factory data PER UNIT: the owner gets them from their own board with `ctl calib` and they
+     are stored in ~/.config/odysseyvk/calib. They had to be looked for there too, and until now they were not: only next
+     to the binary and in paths RELATIVE to the current directory. Launched from the systemd unit the current directory is
+     the home, so those relative paths led nowhere and the tracking was left without calibration. Measured on 2026-11-25
+     a 95 s session launched by the service: it got NOT ONE camera frame (0/0, note "sin SR+CALCAM.bin en ."), while 3,768
+     lines from sessions started from the repository did have frames (up to 59.8 fps). From the repository it worked
+     because of `./calib`, which is relative. */
   if (const char *h = std::getenv("HOME"); h && *h) {
     bases.push_back(std::string(h) + "/.config/odysseyvk/calib");
     bases.push_back(std::string(h) + "/.config/odyssey3d/calib");
@@ -112,8 +111,8 @@ bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTra
     }
     if ((!cam || camOk) && (!track || trackOk)) break;
   }
-  /* El aviso acaba en el estado del visor (`camara_nota`) y en el rastreo: decir solo el primer
-     directorio hacia creer que no se busco en los demas. Se listan todos los probados. */
+  /* The warning ends up in the viewer's state (`camara_nota`) and in the tracking: naming only the first folder made one
+     believe the others were not searched. All the ones tried are listed. */
   if (err && ((!camOk && cam) || (!trackOk && track))) {
     std::string donde;
     for (size_t i = 0; i < bases.size(); ++i) {

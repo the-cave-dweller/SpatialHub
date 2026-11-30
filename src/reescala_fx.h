@@ -1,21 +1,21 @@
 #pragma once
-/* reescala_fx.h — (v1.18) el efecto del reescalado de los videos (reescala.h), en el lenguaje de los de ReShade: lo
-   compila y lo corre la cadena de efectos como a cualquier otro, el primero (efectos::kReescalado). No esta en la carpeta
-   de efectos: su texto va aqui y efectos::rutaReescalado() lo deja en un fichero de la carpeta de ejecucion.
+/* reescala_fx.h — (v1.18) the video upscaling effect (reescala.h), in the language of ReShade's: the effect chain builds
+   and runs it like any other, first (efectos::kReescalado). It is not in the effects folder: its text is here and
+   efectos::rutaReescalado() leaves it in a file of the runtime folder.
 
-   Tres pases, con el paso `Paso` (pixeles de la captura por texel del video; menos de 1,15 = no se reescala). Con dos o mas
-   pixeles por texel la recuperacion es exacta; con menos (v1.23: «toda resolucion menor a un monitor se debe reescalar»),
-   aproximada. Y con `Fuente` (v1.23: una resolucion final mayor que la pantalla, 6K u 8K), el fondo de la cadena es mas
-   grande que la captura, que llega repetida sin filtro: se lee pixel a pixel por su indice:
-   1. Texeles: recupera cada texel del video. Lo que pinto el reproductor es bilineal entre los centros de sus texeles;
-      dentro de cada celda (entre cuatro centros) hay al menos 2x2 pixeles, y con ellos el valor en la esquina (el texel)
-      sale exacto, extrapolando. Se hace desde las cuatro celdas que tocan el texel y se promedia (la mitad de ruido de
-      redondeo); si las cuatro no coinciden (ahi la imagen no es un estirado: el borde del video, unas letras), se queda
-      la muestra del centro.
-   2. Easu: el «Edge Adaptive Spatial Upsampling» de FidelityFX FSR 1.0 (AMD, licencia MIT), con sus cuentas, de los
-      texeles a la pantalla. Y una red de seguridad: donde el pixel que llego no es el que daria la rejilla en bilineal
-      (letras o interfaz pintadas a la resolucion de la pantalla, una rejilla mal medida), se deja el pixel que llego.
-   3. Rcas: el «Robust Contrast Adaptive Sharpening» de FSR 1.0, con su freno de ruido, a la fuerza de `Nitidez`. */
+   Three passes, with the step `Paso` (capture pixels per video texel; less than 1.15 = not upscaled). With two or more
+   pixels per texel the recovery is exact; with fewer (v1.23: «toda resolucion menor a un monitor se debe reescalar»),
+   approximate. And with `Fuente` (v1.23: a final resolution larger than the screen, 6K or 8K), the chain's back buffer is
+   larger than the capture, which arrives repeated without filtering: it is read pixel by pixel by its index:
+   1. Texeles: recovers each texel of the video. What the player painted is bilinear between the centres of its texels;
+      inside each cell (between four centres) there are at least 2x2 pixels, and from them the value at the corner (the
+      texel) comes out exact, by extrapolation. It is done from the four cells touching the texel and averaged (half the
+      rounding noise); if the four do not agree (the image is not a stretch there: the video's edge, some letters), the
+      centre sample stays.
+   2. Easu: the "Edge Adaptive Spatial Upsampling" of FidelityFX FSR 1.0 (AMD, MIT license), with its maths, from the
+      texels to the screen. And a safety net: where the pixel that arrived is not the one the bilinear grid would give
+      (letters or interface painted at the screen's resolution, a badly measured grid), the pixel that arrived stays.
+   3. Rcas: FSR 1.0's "Robust Contrast Adaptive Sharpening", with its noise brake, at the strength of `Nitidez`. */
 namespace reescala {
 
 inline const char *const kTextoFx = R"FX(

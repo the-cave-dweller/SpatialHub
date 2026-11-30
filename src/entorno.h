@@ -1,13 +1,14 @@
-/* entorno.h — (v1.18) que ofrece este escritorio y que funciona en el.
+/* entorno.h — (v1.18) what this desktop offers and what works on it.
    Rodolfo: «tambien prepara o revisa que tan bien corren en linux otros entornos de escritorio como gnome».
-   OdysseyVK se hizo sobre KDE Plasma y varias piezas hablan protocolos que solo tiene KWin. MEDIDO el 28-nov dentro de
-   gamescope (un compositor que no es KWin): `serve` se salia con «el compositor no ofrece
-   org_kde_plasma_window_management» y systemd lo volvia a lanzar cada 4 segundos, sin fin y sin decirle nada al usuario.
-   Aqui, de lo que se ve del escritorio (las interfaces que anuncia el compositor, los nombres del bus del usuario y
-   algun programa), que funciona, que no y que hay en su lugar que se podria usar. Sirve para tres cosas: la orden
-   `odysseyvk entorno`, que cualquiera puede correr en su escritorio y pegar; el servicio, que donde no puede trabajar lo
-   dice una vez y se queda quieto; y la tabla de docs/ESCRITORIOS.md.
-   La parte de aqui no toca el sistema (tools/prueba_entorno.cpp); mirarlo es de cada plataforma: src/linux/entorno.cpp */
+   OdysseyVK was made on KDE Plasma and several pieces speak protocols only KWin has. MEASURED on 28 Nov inside gamescope (a
+   compositor that is not KWin): `serve` quit with «el compositor no ofrece org_kde_plasma_window_management» and systemd
+   launched it again every 4 seconds, endlessly and telling the user nothing.
+   Here, from what is seen of the desktop (the interfaces the compositor announces, the names on the user's bus and some
+   programs), what works, what does not and what there is instead that could be used. It serves three things: the command
+   `odysseyvk entorno`, which anyone can run on their desktop and paste; the service, which where it cannot work says so
+   once and stays quiet; and the table in docs/ESCRITORIOS.md.
+   The part here does not touch the system (tools/prueba_entorno.cpp); looking at it belongs to each platform:
+   src/linux/entorno.cpp */
 #pragma once
 
 #include <set>
@@ -18,26 +19,26 @@ namespace entorno {
 
 struct Visto {
   std::string escritorio;            /* XDG_CURRENT_DESKTOP */
-  bool wayland = false;              /* se pudo conectar con un compositor de Wayland */
-  bool busUsuario = false;           /* se pudo abrir el bus del usuario */
-  std::set<std::string> globales;    /* las interfaces que anuncia el compositor */
-  std::set<std::string> bus;         /* los nombres del bus del usuario: con dueno o que se activan solos */
-  std::set<std::string> programas;   /* de los que se miran, los que estan en el PATH */
+  bool wayland = false;              /* a Wayland compositor could be reached */
+  bool busUsuario = false;           /* the user's bus could be opened */
+  std::set<std::string> globales;    /* the interfaces the compositor announces */
+  std::set<std::string> bus;         /* the names on the user's bus: owned or activatable */
+  std::set<std::string> programas;   /* of those looked for, the ones in PATH */
 };
 
 enum Estado { Si, AMedias, No };
 struct Funcion {
   std::string id, nombre;
   Estado estado;
-  std::string detalle;   /* por que no, o con que condicion; vacio si funciona sin mas */
+  std::string detalle;   /* why not, or under which condition; empty if it just works */
 };
 
-/* lo que se ve de este escritorio (src/linux/entorno.cpp) */
+/* what is seen of this desktop (src/linux/entorno.cpp) */
 Visto mira();
 
 inline bool tiene(const std::set<std::string> &s, const char *k) { return s.count(k) > 0; }
 
-/* el servicio (poner el 3D solo) necesita saber que ventanas hay, y eso solo esta hecho para KWin */
+/* the service (turning 3D on by itself) needs to know which windows there are, and that is only done for KWin */
 inline bool servicioPuede(const Visto &v) { return v.wayland && tiene(v.globales, "org_kde_plasma_window_management"); }
 
 inline std::vector<Funcion> evalua(const Visto &v) {
@@ -78,8 +79,8 @@ inline std::vector<Funcion> evalua(const Visto &v) {
                !capa ? "va con la capa de encima"
                      : kwin ? "" : "sin medir fuera de KWin: depende de que el compositor suelte el cursor atrapado al pasar por una capa"});
   {
-    /* KGlobalAccel recibe las teclas de KWin: que su nombre este en el bus (KDE instalado al lado, o una sesion
-       anidada) no basta. MEDIDO dentro de gamescope con el bus de Plasma: el nombre estaba y alli no hay quien le de teclas */
+    /* KGlobalAccel gets the keys from KWin: its name being on the bus (KDE installed alongside, or a nested session) is
+       not enough. MEASURED inside gamescope with Plasma's bus: the name was there and nobody gives it keys */
     const bool nombre = tiene(v.bus, "org.kde.kglobalaccel");
     const bool si = nombre && kwin;
     std::string d;
@@ -122,7 +123,7 @@ inline std::vector<Funcion> evalua(const Visto &v) {
   return f;
 }
 
-/* la tabla, para la orden y para el registro del servicio */
+/* the table, for the command and for the service's log */
 inline std::string texto(const Visto &v, const std::vector<Funcion> &f) {
   std::string t = "escritorio: " + (v.escritorio.empty() ? std::string("(sin XDG_CURRENT_DESKTOP)") : v.escritorio) +
                   " · Wayland: " + (v.wayland ? "si" : "NO") + " · bus del usuario: " + (v.busUsuario ? "si" : "NO") + "\n";
@@ -133,7 +134,7 @@ inline std::string texto(const Visto &v, const std::vector<Funcion> &f) {
   return t;
 }
 
-/* en un renglon: «todo», o lo que falta y lo que va a medias (por su id) */
+/* in one line: «todo», or what is missing and what half works (by its id) */
 inline std::string resumen(const std::vector<Funcion> &f) {
   std::string no, medias;
   for (const Funcion &x : f) {
@@ -147,7 +148,7 @@ inline std::string resumen(const std::vector<Funcion> &f) {
   return r;
 }
 
-/* para probarlo sin ese escritorio: "ESCRITORIO|global,global|nombre.del.bus,otro|programa,programa" */
+/* to test it without that desktop: "DESKTOP|global,global|bus.name,other|program,program" */
 inline Visto deTexto(const std::string &t) {
   Visto v;
   std::vector<std::string> campo(1);

@@ -1,10 +1,10 @@
-/* profjuego.h — la profundidad del juego, la que recibe DLSS, leida de la memoria compartida que escribe
-   la capa de Vulkan de OdysseyVK dentro del juego (v1.13, fase 2; ver capa/protocolo.h).
+/* profjuego.h — the game's depth, the one DLSS receives, read from the shared memory written by OdysseyVK's Vulkan layer
+   inside the game (v1.13, phase 2; see capa/protocolo.h).
 
    Rodolfo: «I actually want my users to be able to use this without neural forge, just with the game
-   dlss itself». DepthNet la usa en lugar de la red cuando el visor esta sobre un juego y llega fresca:
-   es exacta (la geometria del juego), no parpadea y no cuesta la red. Si deja de llegar (el juego
-   cerro, la capa no esta, otro juego sin DLSS), se vuelve a la red sola. */
+   dlss itself». DepthNet uses it instead of the network when the viewer is over a game and it arrives fresh: it is exact
+   (the game's geometry), it does not flicker and it does not cost the network. If it stops arriving (the game closed, the
+   layer is not there, another game without DLSS), it goes back to the network by itself. */
 #pragma once
 
 #include <cstddef>
@@ -12,11 +12,11 @@
 #include <string>
 #include <vector>
 
-/* (v1.14, protocolo v6) el tope de FPS de la capa que pide el visor (Ajustes → Fluidez, `capa_fps_tope`): se le
-   escribe a la capa con el latido. 0 = sin tope. Desde cualquier hilo */
+/* (v1.14, protocol v6) the layer's FPS cap requested by the viewer (Settings → Smoothness, `capa_fps_tope`): it is written
+   to the layer with the heartbeat. 0 = no cap. From any thread */
 void ponerTopeCapa(unsigned fps);
-/* (v1.18) «El HUD al plano de la pantalla» (`hud_plano`), al momento: de entrada ODYSSEYVK_HUD_PLANO=0 lo apaga, y la
-   orden `hud_plano` de la ventana de ajustes lo cambia en marcha. Apagado, la capa ni copia la mascara del HUD */
+/* (v1.18) «El HUD al plano de la pantalla» (`hud_plano`), live: initially ODYSSEYVK_HUD_PLANO=0 turns it off, and the
+   settings window's `hud_plano` command changes it while running. Off, the layer does not even copy the HUD mask */
 void ponerHudPlano(bool si);
 bool hudPlano();
 
@@ -27,24 +27,25 @@ public:
   ProfundidadJuego(const ProfundidadJuego &) = delete;
   ProfundidadJuego &operator=(const ProfundidadJuego &) = delete;
 
-  /* El ultimo cuadro entero, como cercania 0..1 (1 = cerca, el cielo a 0) en una rejilla de lado x lado
-     (la del mapa de la red: el cuadro aplastado a un cuadrado, como la copia chica). Falso si no hay
-     juego escribiendo, si lo ultimo tiene mas de medio segundo o si el cuadro salio a medio escribir.
-     Cada llamada le dice a la capa que alguien lee (su latido): sin eso, la capa no copia. */
+  /* The last whole frame, as nearness 0..1 (1 = near, the sky at 0) on a lado x lado grid (that of the network's map: the
+     frame squashed into a square, like the small copy). False if no game is writing, if the latest is over half a second
+     old or if the frame came out half written. Each call tells the layer that someone is reading (its heartbeat): without
+     it, the layer does not copy. */
   bool leer(std::vector<float> &cercania, int lado);
-  /* lo que se leyo la ultima vez, para el registro: «1920x1080 D32_SFLOAT, Z invertida» */
+  /* what was read last time, for the log: «1920x1080 D32_SFLOAT, Z invertida» */
   const std::string &descripcion() const { return desc_; }
-  /* (v1.18) lo ultimo leido no es lo que el juego le da a DLSS, sino su bufer de profundidad mas usado (la capa, sin
-     DLSS: con FSR, con otra tarjeta...). Llega con un cuadro de retraso */
+  /* (v1.18) the last thing read is not what the game gives DLSS, but its most used depth buffer (the layer, without DLSS:
+     with FSR, with another card...). It arrives one frame late */
   bool porUso() const { return porUso_; }
-  /* (fase 3c) la mascara del HUD del juego: el alfa de su capa del HUD reducida a w x h (960 x 540, el cuadro
-     entero; 0 = nada de HUD); si el cuadro tuvo dos capas (un menu encima), la union. Falso si la capa no la escribe (otro juego, ODYSSEYVK_HUD=0), si lo ultimo tiene
-     mas de medio segundo o si salio a medio escribir. Despues de leer(), en el mismo hilo. */
+  /* (phase 3c) the game's HUD mask: the alpha of its HUD layer reduced to w x h (960 x 540, the whole frame; 0 = no HUD);
+     if the frame had two layers (a menu on top), their union. False if the layer does not write it (another game,
+     ODYSSEYVK_HUD=0), if the latest is over half a second old or if it came out half written. After leer(), on the same
+     thread. */
   bool leerHud(std::vector<uint8_t> &alfa, int &w, int &h);
-  /* el tamano de la imagen del HUD del juego, para el registro */
+  /* the size of the game's HUD image, for the log */
   void fuenteHud(int &w, int &h) const;
-  /* (protocolo v4) los FPS del juego (sus cuadros presentados) y los de la capa (las profundidades que manda),
-     medidos en ventanas de un segundo en leer(); 0 hasta la primera */
+  /* (protocol v4) the game's FPS (its presented frames) and the layer's (the depths it sends), measured over one-second
+     windows in leer(); 0 until the first one */
   void tasas(float &juego, float &capa) const { juego = fpsJuego_, capa = fpsCapa_; }
 
 private:
@@ -57,7 +58,7 @@ private:
   uint64_t ultimoSeq_ = 0;
   bool porUso_ = false;
   double cuandoCambio_ = 0.0, ultimoIntento_ = -10.0, avisoDescarte_ = -10.0;
-  uint64_t descartados_ = 0;   /* cuadros tirados por no ser una profundidad (ver leer) */
+  uint64_t descartados_ = 0;   /* frames discarded for not being a depth (see leer) */
   uint64_t hudSeq_ = 0;
   double hudCambio_ = 0.0;
   double tasaDesde_ = 0.0;

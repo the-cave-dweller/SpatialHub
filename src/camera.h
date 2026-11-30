@@ -1,7 +1,6 @@
-/* Captura V4L2 para la camara IR estereo del monitor (04e8:20d7) o cualquier
-   webcam normal. Solo mueve bytes: la decodificacion JPEG y la deteccion van en
-   track.cpp. La camara del Odyssey entrega un solo cuadro con las dos vistas
-   pegadas (1280x480 = izquierda | derecha). */
+/* V4L2 capture for the monitor's stereo IR camera (04e8:20d7) or any normal webcam. It only moves bytes: the JPEG decoding
+   and the detection are in track.cpp. The Odyssey's camera delivers a single frame with the two views side by side
+   (1280x480 = left | right). */
 #pragma once
 
 #include <cstdint>
@@ -15,14 +14,13 @@ public:
   bool open(const std::string &device, std::string *err = nullptr);
   void close();
 
-  /* fourcc por ejemplo "MJPG" o "YUYV". fps se pasa como VIDIOC_S_PARM para que
-     el conductor elija la anchura de banda (el ajuste alternativo del UVC). */
+  /* fourcc for example "MJPG" or "YUYV". fps is passed as VIDIOC_S_PARM so that the driver chooses the bandwidth (the UVC
+     alternate setting). */
   bool setFormat(int width, int height, const std::string &fourcc, int fps, std::string *err);
   bool start(std::string *err = nullptr);
   void stop();
 
-  /* devuelve el cuadro en el propio tampon del conductor; hay que llamar a
-     release() antes de la siguiente lectura. */
+  /* returns the frame in the driver's own buffer; release() must be called before the next read. */
   bool read(const uint8_t **data, size_t *size, int timeout_ms, std::string *err = nullptr);
   void release();
 
@@ -34,58 +32,54 @@ public:
   const std::string &lastError() const { return err_; }
   const std::string &lastNote() const { return note_; }
 
-  /* cuatro caracteres -> entero fourcc ("MJPG" -> 0x474A4D4D) */
+  /* four characters -> integer fourcc ("MJPG" -> 0x474A4D4D) */
   static uint32_t fourccCode(const std::string &fourcc);
 
-  /* directorio sysfs del dispositivo USB al que pertenece un nodo /dev/videoN
-     (p. ej. .../usb5/5-1/5-1.4/5-1.4.2/5-1.4.2.3). Devuelve false si el nodo no
-     cuelga de una interfaz UVC. */
+  /* sysfs folder of the USB device a /dev/videoN node belongs to (e.g. .../usb5/5-1/5-1.4/5-1.4.2/5-1.4.2.3). Returns
+     false if the node does not hang from a UVC interface. */
   static bool usbSysfs(const std::string &device, std::string *dir);
 
-  /* escribir "on" en power/control de la camara: sin eso el kernel la suspende a
-     los dos segundos y al despertar la interfaz de streaming deja de contestar a
-     los controles UVC (en dmesg: "Failed to set UVC probe control : -110"). Sin
-     root solo deja la nota; eso lo cubre la regla udev al conectar. */
+  /* write "on" to the camera's power/control: without it the kernel suspends it after two seconds and on waking up the
+     streaming interface stops answering UVC controls (in dmesg: "Failed to set UVC probe control : -110"). Without root it
+     only leaves the note; the udev rule covers that on plugging in. */
   static bool keepAwake(const std::string &device, std::string *nota);
 
-  /* "control=auto estado=suspended" para el diagnostico. */
+  /* "control=auto estado=suspended" for diagnostics. */
   static std::string powerState(const std::string &device);
 
-  /* Elige el dispositivo de captura: prefiere el nombre "3D Stereo WebCam" de la
-     camara del monitor y si no, el primer /dev/videoN que anuncie modos. */
+  /* Chooses the capture device: it prefers the monitor camera's name "3D Stereo WebCam" and otherwise the first
+     /dev/videoN that announces modes. */
   static bool pickDevice(std::string &dev, std::string *err = nullptr);
 
-  /* Cierto si el nodo es la camara estereo del monitor (04e8:20d7): entrega un
-     solo cuadro con las dos vistas pegadas y esta calibrado de fabrica.
-     Cualquier otra webcam es UNA sola vista, y ahi el rastreo no puede
-     triangular: tiene que ir por la via de la cara (HeadTracker::processMono). */
+  /* True if the node is the monitor's stereo camera (04e8:20d7): it delivers a single frame with the two views side by
+     side and is factory calibrated. Any other webcam is ONE single view, and there the tracking cannot triangulate: it has
+     to go by the face (HeadTracker::processMono). */
   static bool esEstereoDelMonitor(const std::string &device);
 
-  /* formatos que el propio dispositivo anuncia (tamanos e intervalos). */
+  /* formats the device itself announces (sizes and intervals). */
   struct Mode {
     std::string fourcc;
     int width, height, fps;
   };
   static std::vector<Mode> modes(const std::string &device);
 
-  /* "04e8:20d7" con la id USB del aparato detras del nodo, subiendo de la
-     interfaz al dispositivo. False si el nodo no cuelga de un USB. */
+  /* "04e8:20d7" with the USB id of the device behind the node, going up from the interface to the device. False if the
+     node does not hang from a USB device. */
   static bool usbIds(const std::string &device, std::string *id);
 
-  /* Lo que hay detras de un /dev/videoN, sin abrirlo: asi la ventana de ajustes
-     puede ensenar la lista de camaras (el nombre que anuncia el conductor y si
-     es la estereo del monitor) sin pisarle la camara al visor. */
+  /* What is behind a /dev/videoN, without opening it: that way the settings window can show the list of cameras (the name
+     the driver announces and whether it is the monitor's stereo one) without taking the camera from the viewer. */
   struct Info {
     std::string path;        /* /dev/video0 */
     std::string nombre;      /* "3D Stereo WebCam" */
-    std::string usb;         /* "04e8:20d7", vacio si no cuelga de un USB */
-    bool esMonitor = false;  /* la estereo integrada del Odyssey (lo que lamamos 3D Studio) */
-    bool ocupada = false;    /* alguien mas tiene el dispositivo abierto */
+    std::string usb;         /* "04e8:20d7", empty if it does not hang from a USB device */
+    bool esMonitor = false;  /* the Odyssey's built-in stereo one (what we call 3D Studio) */
+    bool ocupada = false;    /* someone else has the device open */
     std::vector<Mode> modos;
-    int fpsMejor = 0;        /* la tasa mas alta que anuncia, en cualquier modo */
+    int fpsMejor = 0;        /* the highest rate it announces, in any mode */
   };
   static bool describe(const std::string &device, Info *out);
-  static std::vector<Info> listar();   /* todos los /dev/videoN queannon modos */
+  static std::vector<Info> listar();   /* every /dev/videoN that announces modes */
 
 private:
   void freeBuffers();

@@ -1,6 +1,6 @@
-/* idioma.h — el idioma de la interfaz (v1.07). Los textos se escriben en español en el codigo y
-   `tr()` los cambia por los del idioma elegido (`idioma = en|es|fr|de|zh|ja|ru` en serve.conf; ingles
-   si no se dice nada). La tabla sale de tools/traducciones.py. */
+/* idioma.h — the interface language (v1.07). Texts are written in Spanish in the code and `tr()` swaps them for those of
+   the chosen language (`idioma = en|es|fr|de|zh|ja|ru` in serve.conf; English if nothing is said). The table comes from
+   tools/traducciones.py. */
 #pragma once
 
 #include <initializer_list>
@@ -11,30 +11,30 @@ namespace idioma {
 
 enum Lengua { EN = 0, ES, FR, DE, ZH, JA, RU, kLenguas };
 
-/* "en", "es", ... y el nombre de cada idioma en su propio idioma (English, Español, 中文...) */
+/* "en", "es", ... and each language's name in its own language (English, Español, 中文...) */
 const char *codigo(int l);
 const char *nombre(int l);
-/* -1 si el codigo no es de ningun idioma conocido */
+/* -1 if the code is not that of any known language */
 int deCodigo(const std::string &c);
 
 int actual();
 void poner(int l);
-/* lee ODYSSEYVK_IDIOMA o, si no esta, `idioma =` de ~/.config/odysseyvk/serve.conf, y lo pone */
+/* reads ODYSSEYVK_IDIOMA or, without it, `idioma =` from ~/.config/odysseyvk/serve.conf, and sets it */
 int cargar();
-/* lo que dice serve.conf ahora mismo (para notar un cambio hecho desde el panel) */
+/* what serve.conf says right now (to notice a change made from the panel) */
 int leerDeConfig();
 
-/* el texto en el idioma puesto; si la tabla no lo trae, sale tal cual (en español) */
+/* the text in the current language; if the table lacks it, it comes out as it is (in Spanish) */
 const char *tr(const char *es);
-/* igual, cambiando cada `{}` por el siguiente dato */
+/* the same, replacing each `{}` with the next piece of data */
 std::string trf(const char *es, std::initializer_list<std::string> datos);
 
-/* los signos fuera del latino-1 que usa el idioma `l` (y los nombres de los siete idiomas, que el
-   selector pinta siempre): el atlas de letras los carga aparte */
+/* the signs outside latin-1 used by language `l` (and the names of the seven languages, which the selector always
+   draws): the glyph atlas loads them separately */
 std::vector<unsigned> signosDe(int l);
-/* la coma decimal del idioma: «1,5» en español, francés, alemán y ruso; «1.5» en inglés, chino y japonés */
+/* the language's decimal mark: «1,5» in Spanish, French, German and Russian; «1.5» in English, Chinese and Japanese */
 char decimal();
-/* chino o japones: hace falta el tipo CJK */
+/* Chinese or Japanese: the CJK typeface is needed */
 bool esCjk(int l);
 
 }  // namespace idioma

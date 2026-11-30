@@ -1,9 +1,9 @@
-/* prueba_cadencia.cpp — (v1.18) src/cadencia.h sin visor ni video: llegadas de cuadros de mentira, cuantizadas al
-   refresco del monitor (165 Hz) como las de verdad, con cuadros perdidos y cuadros de mas. Mira que 23,976, 24 y 25
-   salen pelicula y 30, 50 y 60 no; que aguanta un 5 % de cuadros perdidos y un 5 % de mas; que tarda unos segundos
-   en ponerse y en quitarse; y que sin cuadros no dice nada.
+/* prueba_cadencia.cpp — (v1.18) src/cadencia.h without viewer or video: fake frame arrivals, quantised to the monitor's
+   refresh (165 Hz) like the real ones, with lost and extra frames. It checks that 23.976, 24 and 25 come out as film and
+   30, 50 and 60 do not; that it withstands 5 % of lost frames and 5 % of extra ones; that it takes a few seconds to turn
+   on and off; and that without frames it says nothing.
 
-   compilacion y uso:
+   build and use:
      g++ -O2 -std=c++17 -Isrc tools/prueba_cadencia.cpp -o /tmp/prueba_cadencia && /tmp/prueba_cadencia
 */
 #include "cadencia.h"
@@ -17,8 +17,8 @@ static void dice(bool bien, const char *que) {
   if (!bien) fallos++;
 }
 
-/* `seg` segundos de un video a `fps`, visto por un monitor a `hz`: cada cuadro llega en el primer refresco despues de
-   su hora. `pierde` y `demas`: la parte de cuadros que no llegan y de llegadas de mas (a cualquier hora) */
+/* `seg` seconds of a video at `fps`, seen by a monitor at `hz`: each frame arrives at the first refresh after its time.
+   `pierde` and `demas`: the share of frames that do not arrive and of extra arrivals (at any time) */
 static void corre(Cadencia &c, double &t, double seg, double fps, double hz, double pierde, double demas, unsigned semilla,
                   double *cuandoCambio = nullptr) {
   std::mt19937 g(semilla);
@@ -26,8 +26,8 @@ static void corre(Cadencia &c, double &t, double seg, double fps, double hz, dou
   const double fin = t + seg;
   double cuadroT = t, lazo = t;
   while (lazo < fin) {
-    lazo += 1.0 / hz;                       /* una vuelta del visor */
-    while (cuadroT <= lazo) {               /* los cuadros del video que tocaban antes de esta vuelta */
+    lazo += 1.0 / hz;                       /* one pass of the viewer */
+    while (cuadroT <= lazo) {               /* the video frames that were due before this pass */
       if (u(g) >= pierde) c.cuadro(lazo);
       cuadroT += 1.0 / fps;
     }
@@ -84,7 +84,7 @@ int main() {
     dice(!c.pelicula && c.fps == 0.0, "sin cuadros no dice nada");
   }
   {
-    /* (segunda vuelta) llegadas a saltos, como las de una captura: cada cuadro hasta 12 ms antes o despues de su hora */
+    /* (second pass) jumpy arrivals, like those of a capture: each frame up to 12 ms before or after its time */
     Cadencia c;
     std::mt19937 g(5);
     std::uniform_real_distribution<double> u(-1.0, 1.0);

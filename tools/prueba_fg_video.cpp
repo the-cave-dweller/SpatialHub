@@ -1,11 +1,11 @@
-/* Prueba: MAKO FG (mako-fg-host, protocolo 3) generando cuadros de un VIDEO, fuera de cualquier juego.
-   Lo mismo que hace la capa de MAKO (engine/mako-backend/src/mako_fg.cpp y swapchain/resources.cpp), sin MAKO:
-     - arranca mako-fg-host con su socket en el fd 3; Hello (protocolo 3) y Devices
-     - 2 imagenes de entrada y N de salida RGBA8 optimas con memoria dedicada exportada (fd opaco) y un semaforo de linea
-       de tiempo exportado; Open los manda por el socket (SCM_RIGHTS)
-     - por cada cuadro real: se sube a la entrada b%2 (adquirir de EXTERNAL, copiar, soltar a EXTERNAL) señalando v; Schedule
-       con los tiempos i/(N+1); el host espera v y señala v+1..v+N; el siguiente real es v+N+1
-   Uso: prueba_fg_video RAWDIR CUADROS ANCHO ALTO MULT FLUJO SALIDA HOST [GUARDAR_DESDE GUARDAR_CUANTOS] */
+/* Test: MAKO FG (mako-fg-host, protocol 3) generating frames of a VIDEO, outside any game.
+   The same as MAKO's layer does (engine/mako-backend/src/mako_fg.cpp and swapchain/resources.cpp), without MAKO:
+     - starts mako-fg-host with its socket on fd 3; Hello (protocol 3) and Devices
+     - 2 input images and N output ones, optimal RGBA8 with exported dedicated memory (opaque fd) and an exported timeline
+       semaphore; Open sends them through the socket (SCM_RIGHTS)
+     - for each real frame: it is uploaded to input b%2 (acquire from EXTERNAL, copy, release to EXTERNAL) signalling v;
+       Schedule with times i/(N+1); the host waits for v and signals v+1..v+N; the next real one is v+N+1
+   Usage: prueba_fg_video RAWDIR FRAMES WIDTH HEIGHT MULT FLOW OUTPUT HOST [SAVE_FROM SAVE_COUNT] */
 #include <vulkan/vulkan.h>
 
 #include <spawn.h>
@@ -152,7 +152,7 @@ VkImageMemoryBarrier barrera(VkImage img, uint32_t de, uint32_t a, VkAccessFlags
   return b;
 }
 
-/* buffer -> imagen (subir) o imagen -> buffer (leer), con la imagen adquirida de EXTERNAL y devuelta; señala `senal` */
+/* buffer -> image (upload) or image -> buffer (read), with the image acquired from EXTERNAL and returned; signals `senal` */
 void copiar(Vk &v, VkCommandBuffer cb, VkSemaphore tl, uint64_t espera, uint64_t senal, Img &im, Buf &bf, uint32_t w, uint32_t h,
             bool subir) {
   VK(vkResetCommandBuffer(cb, 0));
@@ -242,7 +242,7 @@ int main(int argc, char **argv) {
   pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = v.familia;
   VK(vkCreateCommandPool(v.dev, &pci, nullptr, &v.pool));
 
-  /* el host */
+  /* the host */
   int sk[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sk) != 0) muere("socketpair");
   posix_spawn_file_actions_t fa;
@@ -253,7 +253,7 @@ int main(int argc, char **argv) {
   if (posix_spawn(&hp, hostRuta.c_str(), &fa, nullptr, hargv, environ) != 0) muere("no arranco el host");
   close(sk[1]);
   int st = 0;
-  waitpid(hp, &st, 0);   /* su primer proceso sale enseguida (mako_fg.cpp) */
+  waitpid(hp, &st, 0);   /* its first process exits right away (mako_fg.cpp) */
   const int ctl = sk[0];
   timeval lim{120, 0};
   setsockopt(ctl, SOL_SOCKET, SO_RCVTIMEO, &lim, sizeof lim);
@@ -275,7 +275,7 @@ int main(int argc, char **argv) {
   }
   if (indice < 0) muere("el host no ve nuestra tarjeta");
 
-  /* las imagenes y el semaforo */
+  /* the images and the semaphore */
   std::vector<Img> fuente, destino;
   for (int i = 0; i < 2; i++) fuente.push_back(imagenExportada(v, W, H, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));
   for (uint32_t i = 0; i < N; i++) destino.push_back(imagenExportada(v, W, H, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));
@@ -319,7 +319,7 @@ int main(int argc, char **argv) {
   timeval lim3{3, 0};
   setsockopt(ctx, SOL_SOCKET, SO_RCVTIMEO, &lim3, sizeof lim3);
 
-  /* los cuadros */
+  /* the frames */
   const VkDeviceSize tam = (VkDeviceSize)W * H * 4;
   Buf sube = bufer(v, tam), lee = bufer(v, tam);
   VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -340,7 +340,7 @@ int main(int argc, char **argv) {
     Request s{};
     s.op = Schedule;
     if (b == 0) {
-      s.count = 0, s.interval = (float)intervalo;   /* el primero solo arranca la historia */
+      s.count = 0, s.interval = (float)intervalo;   /* the first one only starts the history */
     } else {
       s.count = N, s.interval = (float)intervalo;
       for (uint32_t i = 0; i < N; i++) s.times[i] = (float)(i + 1) / (float)(N + 1);
@@ -366,7 +366,7 @@ int main(int argc, char **argv) {
   for (double x : lat) suma += x;
   std::printf("%zu lotes: subir + generar %u cuadros: media %.2f ms, mediana %.2f, p95 %.2f, max %.2f\n", lat.size(), N,
               suma / (double)lat.size(), lat[lat.size() / 2], lat[lat.size() * 95 / 100], lat.back());
-  /* adios: el host acaba cuando se cierran los sockets */
+  /* goodbye: the host ends when the sockets are closed */
   shutdown(ctx, SHUT_WR);
   char c;
   recv(ctx, &c, 1, 0);

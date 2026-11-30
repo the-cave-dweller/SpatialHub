@@ -15,7 +15,7 @@ namespace {
 const char kPlayerIface[] = "org.mpris.MediaPlayer2.Player";
 
 #ifdef HAVE_SDBUS
-/* Una propiedad de texto de un reproductor ("" si no se pudo leer). */
+/* A text property of a player ("" if it could not be read). */
 std::string propiedad(sd_bus *bus, const char *nombre, const char *iface, const char *prop) {
   sd_bus_error error = SD_BUS_ERROR_NULL;
   sd_bus_message *reply = nullptr;
@@ -38,12 +38,11 @@ std::string minusculas(std::string s) {
   return s;
 }
 
-/* Puntos de un reproductor. Antes se quedaba con el primero cuyo NOMBRE tuviera "chrom", "firefox"...
-   y no lo soltaba: las apps Electron (la de Claude, Discord, VS Code) publican
-   org.mpris.MediaPlayer2.chromium.instanceN y casi siempre dicen Stopped, asi que con el video en
-   Firefox el vigilante leia "Stopped" de la app equivocada y a los 4 s cerraba la sesion 3D (v0.60,
-   25-nov 07:01). Ahora se mira la Identity (la de Claude es "Claude", la de Firefox "Mozilla firefox")
-   y el estado, y manda la pista de la ventana del video si la hay. */
+/* A player's score. It used to keep the first one whose NAME had "chrom", "firefox"... and never let go: Electron apps
+   (Claude's, Discord, VS Code) publish org.mpris.MediaPlayer2.chromium.instanceN and almost always say Stopped, so with
+   the video in Firefox the watcher read "Stopped" from the wrong app and closed the 3D session after 4 s (v0.60, 25 Nov
+   07:01). Now the Identity (Claude's is "Claude", Firefox's "Mozilla firefox") and the state are looked at, and the hint
+   of the video's window rules if there is one. */
 int puntos(sd_bus *bus, const char *nombre, const std::string &pista) {
   const std::string ident = minusculas(propiedad(bus, nombre, "org.mpris.MediaPlayer2", "Identity"));
   const std::string estado = propiedad(bus, nombre, "org.mpris.MediaPlayer2.Player", "PlaybackStatus");
@@ -112,7 +111,7 @@ bool Mpris::refresh(std::string *err) {
   std::string elegido;
   int mejor = -1;
   for (const std::string &n : nombres) {
-    /* a igualdad de puntos se queda el que ya teniamos, para no saltar de uno a otro */
+    /* on a tie the one we already had stays, so as not to jump between them */
     const int p = puntos(bus_, n.c_str(), pista) * 2 + (n == name_ ? 1 : 0);
     if (p > mejor) {
       mejor = p;
@@ -167,7 +166,7 @@ bool Mpris::titulo(std::string *t) {
   sd_bus_error_free(&error);
   if (r < 0) return false;
   bool hay = false;
-  /* un variante con un diccionario de variantes: se busca xesam:title y lo demas se salta */
+  /* a variant with a dictionary of variants: xesam:title is looked for and the rest is skipped */
   if (sd_bus_message_enter_container(reply, 'v', "a{sv}") >= 0 && sd_bus_message_enter_container(reply, 'a', "{sv}") >= 0) {
     while (!hay && sd_bus_message_enter_container(reply, 'e', "sv") > 0) {
       const char *clave = nullptr;
@@ -218,9 +217,9 @@ bool Mpris::playPause(std::string *err) {
 bool Mpris::resumeIfNeeded(std::string *err) {
   std::string st;
   if (!status(&st, err)) return false;
-  if (st == "Playing") return false;             /* ya estaba en marcha */
+  if (st == "Playing") return false;             /* it was already running */
 #ifdef HAVE_SDBUS
-  /* Algunos reproductores no implementan "Play"; si falla, lo intentamos con PlayPause. */
+  /* Some players do not implement "Play"; if it fails, we try PlayPause. */
   sd_bus_error error = SD_BUS_ERROR_NULL;
   sd_bus_message *reply = nullptr;
   int r = sd_bus_call_method(bus_, name_.c_str(), "/org/mpris/MediaPlayer2", kPlayerIface, "Play", &error, &reply,

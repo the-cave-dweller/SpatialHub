@@ -1,9 +1,8 @@
-/* Control del vídeo del navegador por MPRIS.
-   Zen y Firefox publican un reproductor MPRIS (org.mpris.MediaPlayer2.firefox...), así que
-   podemos pausar y reanudar el vídeo sin quitar la capa 3D, y reanudar solo el vídeo que
-   el cambio de modo del monitor suele dejar parado. Hablamos por sd-bus, la misma librería
-   que ya usan los avisos de escritorio; si no hay libsystemd, la clase se compila pero
-   siempre dice que no está disponible.                                                      */
+/* Control of the browser's video through MPRIS.
+   Zen and Firefox publish an MPRIS player (org.mpris.MediaPlayer2.firefox...), so the video can be paused and resumed
+   without removing the 3D layer, and resumed on its own when the monitor's mode change leaves it stopped. It talks through
+   sd-bus, the same library the desktop notifications already use; without libsystemd the class is built but always says
+   it is not available.                                                      */
 #pragma once
 
 #include <string>
@@ -15,29 +14,29 @@ public:
   Mpris(const Mpris &) = delete;
   Mpris &operator=(const Mpris &) = delete;
 
-  /* Abre el bus del usuario y busca un reproductor. Devuelve false si no hay bus. */
+  /* Opens the user's bus and looks for a player. Returns false if there is no bus. */
   bool open(std::string *err = nullptr);
   bool available() const { return bus_ != nullptr; }
   bool playerFound() const { return !name_.empty(); }
   const std::string &playerName() const { return name_; }
 
-  /* App de la ventana del video (su app_id, p. ej. "firefox"): el reproductor que coincida gana.
-     Sin pista se elige el que sea un navegador por su Identity y este reproduciendo. */
+  /* App of the video's window (its app_id, e.g. "firefox"): the player that matches wins.
+     Without a hint, the one chosen is a browser by its Identity that is playing. */
   void pista(const std::string &appId) { pista_ = appId; }
 
-  /* Vuelve a mirar por si el navegador se abrió despues de empezar la sesion. */
+  /* Looks again in case the browser was opened after the session began. */
   bool refresh(std::string *err = nullptr);
 
-  /* "Playing" | "Paused" | "Stopped" | "" si no se pudo leer. */
+  /* "Playing" | "Paused" | "Stopped" | "" if it could not be read. */
   bool status(std::string *state, std::string *err = nullptr);
 
-  /* (v1.18) El titulo de lo que suena (xesam:title). Lo usa apretado.h: «VR», «Full SBS», «Half SBS». */
+  /* (v1.18) The title of what is playing (xesam:title). Used by apretado.h: «VR», «Full SBS», «Half SBS». */
   bool titulo(std::string *t);
 
-  /* Alterna la reproducción. */
+  /* Toggles playback. */
   bool playPause(std::string *err = nullptr);
 
-  /* Reanuda si estaba parado o en pausa. Devuelve true si mandó la orden. */
+  /* Resumes if it was stopped or paused. Returns true if it sent the order. */
   bool resumeIfNeeded(std::string *err = nullptr);
 
 private:

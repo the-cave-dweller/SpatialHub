@@ -1,12 +1,12 @@
-/* glimport.h — convierte un fotograma DMA-BUF del compositor en una textura OpenGL.
-   KWin entrega la ventana como DMA-BUF con el modificador del fabricante de la GPU, así que
-   copiar los bytes con la CPU no funciona (NVIDIA los deja en memoria bloque-lineal): hay que
-   importarlos con eglCreateImageKHR y usarlos directamente en la GPU, sin copia. */
+/* glimport.h — turns a DMA-BUF frame from the compositor into an OpenGL texture.
+   KWin delivers the window as a DMA-BUF with the GPU vendor's modifier, so copying the bytes with the CPU does not work
+   (NVIDIA leaves them in block-linear memory): they have to be imported with eglCreateImageKHR and used directly on the
+   GPU, without a copy. */
 #ifndef ODYSSEY_GLIMPORT_H
 #define ODYSSEY_GLIMPORT_H
 
-#include "frame.h"  /* GpuFrame: el fotograma DMA-BUF del compositor */
-#include "glutil.h" /* define GL_GLEXT_PROTOTYPES antes que GL/gl.h */
+#include "frame.h"  /* GpuFrame: the compositor's DMA-BUF frame */
+#include "glutil.h" /* defines GL_GLEXT_PROTOTYPES before GL/gl.h */
 
 #include <cstdint>
 #include <string>
@@ -14,20 +14,20 @@
 
 class GpuImporter {
 public:
-  /* Requiere un contexto OpenGL actual (ventana GLFW creada). */
+  /* Requires a current OpenGL context (GLFW window created). */
   bool init(std::string *err = nullptr);
   void destroy();
   bool ok() const { return ok_; }
 
-  /* Devuelve la textura que contiene ese fotograma. Los búferes del compositor se reutilizan,
-     así que cada fd se importa una sola vez y después sólo se cambia de textura. */
+  /* Returns the texture holding that frame. The compositor's buffers are reused, so each fd is imported only once and
+     afterwards only the texture changes. */
   GLuint upload(const GpuFrame &f, std::string *err = nullptr);
 
-  /* Diagnóstico. */
+  /* Diagnostics. */
   const std::string &method() const { return method_; }
   const std::string &lastError() const { return err_; }
   int imported() const { return static_cast<int>(cache_.size()); }
-  /* última textura entregada: sirve para repetir el fotograma cuando no llega ninguno nuevo */
+  /* last texture delivered: used to repeat the frame when no new one arrives */
   GLuint lastTexture() const { return lastTex_; }
 
 private:
@@ -46,13 +46,13 @@ private:
   void *dpy_ = nullptr;  /* EGLDisplay */
   void *createImageFn_ = nullptr;
   void *targetStorageFn_ = nullptr; /* glEGLImageTargetTextureStorageEXT */
-  void *target2dFn_ = nullptr;      /* glEGLImageTargetTexture2DOES (alternativa) */
+  void *target2dFn_ = nullptr;      /* glEGLImageTargetTexture2DOES (alternative) */
   bool ok_ = false;
   std::string method_, err_;
 };
 
-/* Pasos de un cuadrado y programa que sólo muestrea una textura: sirve para volcar a PNG
-   el contenido real de una textura importada (comprobación en la línea de órdenes). */
+/* Quad passes and a program that only samples a texture: used to dump to PNG the real content of an imported texture
+   (command line check). */
 GLuint glImportBlitProgram();
 bool glImportReadback(GLuint srcTex, int w, int h, std::vector<uint8_t> &rgbaTopFirst, std::string *err);
 

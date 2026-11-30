@@ -1,11 +1,11 @@
-/* (v1.18) la instalacion de MAKO FG, el generador de MAKO (ver mako.h): `odysseyvk mako instalar`.
-   Rodolfo: «offer an install button» y «quiero que tu controles a mako, no quiero tener que ver con su ui».
+/* (v1.18) the installation of MAKO FG, MAKO's generator (see mako.h): `odysseyvk mako instalar`.
+   Rodolfo: «offer an install button» and «quiero que tu controles a mako, no quiero tener que ver con su ui».
 
-   Se baja cada archivo de la revision fijada de Hugging Face con un `curl` aparte (solo https, tambien en las
-   redirecciones a su CDN) a una carpeta aparte, `mako-fg.descarga`; se comprueba su tamano y su SHA-256 contra los que se
-   midieron el 27-nov; y solo con todo bien se cambia por la carpeta de antes, de una vez. Lo ultimo que se escribe es la
-   marca `instalado` (con la version), que es lo que mira hostPropio(): a medias no queda nada que parezca puesto. Como va,
-   en ~/.local/state/odysseyvk/mako-fg (lo leen los botones con leerInstalacion). Sin root: todo bajo HOME. */
+   Each file of the pinned Hugging Face revision is downloaded with a separate `curl` (https only, also in the redirects to
+   its CDN) to a separate folder, `mako-fg.descarga`; its size and SHA-256 are checked against those measured on 27 Nov;
+   and only with everything right is it swapped for the previous folder, in one go. The last thing written is the
+   `instalado` mark (with the version), which is what hostPropio() looks at: nothing half done looks installed. Progress is
+   in ~/.local/state/odysseyvk/mako-fg (the buttons read it with leerInstalacion). Without root: everything under HOME. */
 #include "idioma.h"
 #include "integraciones.h"
 #include "mako.h"
@@ -55,11 +55,11 @@ std::string sha256De(const std::string &ruta) {
   return r;
 }
 
-/* como va, entero cada vez (a un .tmp y rename: quien lo lea nunca ve medio) */
+/* the progress, whole each time (to a .tmp and rename: whoever reads it never sees half of it) */
 struct Fallo {
-  std::string motivo;    /* en el idioma de la interfaz (idioma::tr) */
-  std::string archivo;   /* el que fallo, o vacio */
-  std::string detalle;   /* lo de la maquina (un codigo, una ruta), tal cual */
+  std::string motivo;    /* in the interface language (idioma::tr) */
+  std::string archivo;   /* the one that failed, or empty */
+  std::string detalle;   /* the machine's part (a code, a path), as it is */
   std::string texto() const {
     return (archivo.empty() ? std::string() : archivo + ": ") + motivo + (detalle.empty() ? std::string() : " (" + detalle + ")");
   }
@@ -83,7 +83,7 @@ void anotar(const char *estado, long hecho, long total, const Fallo &fallo = Fal
   ::rename(tmp.c_str(), ruta.c_str());
 }
 
-/* lo que quiere decir el codigo de salida de curl (su manual, EXIT CODES) */
+/* what curl's exit code means (its manual, EXIT CODES) */
 Fallo porQueCurl(int codigo) {
   switch (codigo) {
     case 127: return {idioma::tr("falta `curl`: instálalo y vuelve a intentarlo"), "", ""};
@@ -96,10 +96,10 @@ Fallo porQueCurl(int codigo) {
   }
 }
 
-/* un archivo con su `curl`, sin heredar nada nuestro, mirando lo que lleva cada 0,2 s */
+/* one file with its `curl`, inheriting nothing of ours, checking its progress every 0.2 s */
 bool bajar(const std::string &url, const std::string &destino, long base, long total,
            const std::function<void(long, long)> &avance, Fallo *err) {
-  const bool local = url.rfind("file://", 0) == 0;   /* solo las pruebas (ODYSSEYVK_MAKO_FG_ORIGEN) */
+  const bool local = url.rfind("file://", 0) == 0;   /* tests only (ODYSSEYVK_MAKO_FG_ORIGEN) */
   const pid_t p = ::fork();
   if (p < 0) {
     if (err) *err = {idioma::tr("no se pudo arrancar curl"), "", std::strerror(errno)};
@@ -136,7 +136,7 @@ bool bajar(const std::string &url, const std::string &destino, long base, long t
   }
 }
 
-/* nunca se borra nada que no sea una de nuestras tres carpetas */
+/* nothing is ever deleted unless it is one of our three folders */
 bool carpetaNuestra(const std::string &d) {
   const std::string fin = "/.local/share/odysseyvk/mako-fg";
   return d.size() > fin.size() && d.compare(d.size() - fin.size(), fin.size(), fin) == 0;
@@ -151,7 +151,7 @@ bool instalarGenerador(std::string *err, const std::function<void(long, long)> &
     if (err) *err = f.texto();
     return false;
   };
-  /* una a la vez (dos clics seguidos arrancan dos): el cerrojo vale mientras vive esta; la otra no toca nada */
+  /* one at a time (two quick clicks start two): the lock lasts while this one lives; the other touches nothing */
   struct Cerrojo {
     int fd = -1;
     ~Cerrojo() {
@@ -195,7 +195,7 @@ bool instalarGenerador(std::string *err, const std::function<void(long, long)> &
     std::printf("[mako-fg] %s · %ld bytes · SHA-256 bien\n", a.destino, a.bytes);
     std::fflush(stdout);
   }
-  /* la marca, lo ultimo de la carpeta nueva */
+  /* the mark, the last thing of the new folder */
   {
     std::ofstream m(nueva + "/instalado");
     m << "# MAKO FG, instalado por OdysseyVK (odysseyvk mako instalar). Licencia CC BY-NC 4.0: uso no comercial.\n"
@@ -205,7 +205,7 @@ bool instalarGenerador(std::string *err, const std::function<void(long, long)> &
       return falla({idioma::tr("no se pudo escribir en el disco"), "instalado", ""});
     }
   }
-  /* el cambio: la de antes aparte, la nueva en su sitio y la de antes fuera */
+  /* the swap: the old one aside, the new one in its place and the old one out */
   std::filesystem::remove_all(vieja, ec);
   ec.clear();
   const bool habia = std::filesystem::exists(dir, ec);
@@ -226,7 +226,7 @@ bool instalarGenerador(std::string *err, const std::function<void(long, long)> &
   }
   std::filesystem::remove_all(vieja, ec);
   anotar("lista", total, total);
-  /* las lineas de Steam de los juegos con MAKO llevan ahora MAKO_FG_HOST: el servicio las escribe con Steam cerrado */
+  /* the Steam lines of games with MAKO now carry MAKO_FG_HOST: the service writes them with Steam closed */
   integ::ponerMarca();
   std::printf("[mako-fg] MAKO FG %s instalado en %s (%ld bytes)\n", kVersionGenerador, dir.c_str(), total);
   std::fflush(stdout);

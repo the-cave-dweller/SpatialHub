@@ -1,17 +1,17 @@
-/* shaderhub.h — (v1.18) el modo rendimiento de ShaderHub: sin profundidad.
+/* shaderhub.h — (v1.18) ShaderHub's performance mode: without depth.
    Rodolfo: «la profundidad gasta mucho rendimiento en el modo no 3d?, si lo hace considera un modo rendimiento en
    shaderhub sin elka».
-   MEDIDO el 28-nov con Cyberpunk a 3840x2160 en ShaderHub (tools de la sesion: tres tandas de 22 s por fase):
-     - sin ningun efecto que la lea, la red de profundidad no corria, pero se cargaba igual al arrancar: unos 650 MB de
-       memoria de su tarjeta y 0,7 s del arranque;
-     - con MXAO (lee la profundidad): un mapa cada 3 cuadros, un tercio de nucleo mas en el visor y la red ocupando su
-       tarjeta (del 9 al 16 % de una RTX 5080; en la del juego, se lo quita al juego);
-     - y un fallo: al quitar el efecto la red seguia corriendo hasta cerrar la sesion (efectos_vk.h, conProfundidad).
-   Lo que queda:
-     - en ShaderHub la red ya no se carga al arrancar: se carga la primera vez que un efecto puesto lee la profundidad;
-     - `shaderhub_rendimiento = si` en serve.conf (el interruptor de Ajustes y el boton «Rendimiento» de la pastilla de
-       ShaderHub): los efectos que leen la profundidad no corren y la red ni se carga ni corre.
-   Se lee aqui, sin mas dependencias, porque lo miran el visor y el panel. tools/prueba_shaderhub.cpp */
+   MEASURED on 28 Nov with Cyberpunk at 3840x2160 in ShaderHub (that session's tools: three 22 s runs per phase):
+     - with no effect reading it, the depth network did not run, but it was loaded on start-up anyway: some 650 MB of its
+       card's memory and 0.7 s of the start-up;
+     - with MXAO (it reads the depth): one map every 3 frames, a third of a core more in the viewer and the network busying
+       its card (9 to 16 % of an RTX 5080; on the game's card, taken from the game);
+     - and a bug: on removing the effect the network kept running until the session closed (efectos_vk.h, conProfundidad).
+   What remains:
+     - in ShaderHub the network is no longer loaded on start-up: it is loaded the first time an active effect reads depth;
+     - `shaderhub_rendimiento = si` in serve.conf (the switch in Settings and the «Rendimiento» button of ShaderHub's pill):
+       the effects that read depth do not run and the network is neither loaded nor run.
+   It is read here, with no other dependencies, because both the viewer and the panel look at it. tools/prueba_shaderhub.cpp */
 #pragma once
 
 #include <cstdlib>
@@ -21,7 +21,7 @@
 
 namespace shaderhub {
 
-/* lo que dice el texto de un serve.conf: la ultima linea `shaderhub_rendimiento = ...` manda; sin ella, no */
+/* what a serve.conf's text says: the last `shaderhub_rendimiento = ...` line rules; without it, no */
 inline bool rendimientoEn(const std::string &texto) {
   std::istringstream f(texto);
   std::string l;
@@ -31,7 +31,7 @@ inline bool rendimientoEn(const std::string &texto) {
     const size_t a = l.find_first_not_of(" \t");
     if (a == std::string::npos || l.compare(a, clave.size(), clave) != 0) continue;
     size_t ig = l.find_first_not_of(" \t", a + clave.size());
-    if (ig == std::string::npos || l[ig] != '=') continue;   /* otra clave que empieza igual */
+    if (ig == std::string::npos || l[ig] != '=') continue;   /* another key that starts the same */
     std::string v = l.substr(ig + 1);
     v = v.substr(0, v.find('#'));
     for (char &c : v) c = (char)std::tolower((unsigned char)c);
@@ -40,7 +40,7 @@ inline bool rendimientoEn(const std::string &texto) {
   return si;
 }
 
-/* el modo rendimiento esta puesto. ODYSSEYVK_SHADERHUB_RENDIMIENTO=1|0 lo fija para las pruebas */
+/* performance mode is on. ODYSSEYVK_SHADERHUB_RENDIMIENTO=1|0 fixes it for the tests */
 inline bool rendimiento() {
   if (const char *e = std::getenv("ODYSSEYVK_SHADERHUB_RENDIMIENTO")) return e[0] == '1';
   const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");

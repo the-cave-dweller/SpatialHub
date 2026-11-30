@@ -1,7 +1,6 @@
-/* trackfeed.h — un hilo que mira la camara infrarroja del monitor y deja lista
-   la ultima posicion de la cabeza. Mirar la cara cuesta decenas de milisegundos
-   y el panel va a 120 fps, asi que el rastreo va aparte del bucle de dibujado:
-   el dibujado pregunta y usa lo ultimo que llego. */
+/* trackfeed.h — a thread that looks at the monitor's infrared camera and keeps the latest head position ready. Looking at
+   the face takes tens of milliseconds and the panel runs at 120 fps, so the tracking runs apart from the drawing loop: the
+   drawing asks and uses the latest that arrived. */
 #pragma once
 
 #include "camera.h"
@@ -14,58 +13,56 @@
 #include <vector>
 
 struct TrackFeedOptions {
-  std::string device;    /* vacio = buscar la camara sola */
-  std::string model;     /* .onnx de YuNet */
-  std::string calibDir;  /* vacio = buscar la calibracion de fabrica */
-  /* -1 = mirar el dispositivo y decidir; 0 = fuerza las dos vistas de la camara
-     del monitor; 1 = fuerza la via de una sola vista (cualquier webcam). */
+  std::string device;    /* empty = find the camera by itself */
+  std::string model;     /* YuNet's .onnx */
+  std::string calibDir;  /* empty = look for the factory calibration */
+  /* -1 = look at the device and decide; 0 = force the two views of the monitor's camera; 1 = force the single-view path
+     (any webcam). */
   int fuerzaMono = -1;
   TrackSettings set;
 };
 
 struct TrackFeedState {
-  bool seen = false;             /* alguna vez hubo una pose valida */
-  TrackSample sample;            /* ultima pose entregada (medida o aguantada) */
-  double age = -1.0;             /* segundos desde esa pose (-1 = nunca) */
-  long long frames = 0;          /* cuadros leidos de la camara */
-  long long good = 0;            /* cuadros con pose aceptada */
-  long long finos = 0;           /* de esos, los que salieron del rastreo fino (v0.74) */
-  double cameraFps = 0.0;        /* cuadros por segundo leidos */
-  std::string camera;            /* dispositivo en uso (/dev/videoN) */
-  std::string nombre;            /* lo que anuncia el conductor: "3D Stereo WebCam" */
-  bool esMonitor = false;        /* la estereo integrada del Odyssey (lo que llamamos 3D Studio) */
-  bool cara = false;             /* en el ultimo cuadro habia una cara, se aceptara o no */
-  bool jpeg = false;             /* el ultimo cuadro llega como JPEG: se puede ensenar */
-  bool mono = false;             /* se va por la cara en una sola vista (webcam normal) */
-  std::string mode;              /* modo de la camara, ej. MJPG 1280x480 @ 60 */
-  std::string note;              /* ultimo problema: sin cara, sin camara... */
+  bool seen = false;             /* there has been a valid pose at some point */
+  TrackSample sample;            /* last pose delivered (measured or held) */
+  double age = -1.0;             /* seconds since that pose (-1 = never) */
+  long long frames = 0;          /* frames read from the camera */
+  long long good = 0;            /* frames with an accepted pose */
+  long long finos = 0;           /* of those, the ones that came from the fine tracking (v0.74) */
+  double cameraFps = 0.0;        /* frames per second read */
+  std::string camera;            /* device in use (/dev/videoN) */
+  std::string nombre;            /* what the driver announces: "3D Stereo WebCam" */
+  bool esMonitor = false;        /* the Odyssey's built-in stereo one (what we call 3D Studio) */
+  bool cara = false;             /* there was a face in the last frame, accepted or not */
+  bool jpeg = false;             /* the last frame arrives as JPEG: it can be shown */
+  bool mono = false;             /* it goes by the face in a single view (normal webcam) */
+  std::string mode;              /* camera mode, e.g. MJPG 1280x480 @ 60 */
+  std::string note;              /* last problem: no face, no camera... */
 };
 
 class TrackFeed {
 public:
   ~TrackFeed() { stop(); }
 
-  /* Arranca el hilo. Devuelve falso si no hay camara, calibracion o modelo; el
-     motivo queda en `err` (y en state().note). */
+  /* Starts the thread. Returns false if there is no camera, calibration or model; the reason is left in `err` (and in
+     state().note). */
   bool start(const TrackFeedOptions &opts, std::string *err = nullptr);
   void stop();
   bool running() const { return running_; }
 
-  /* Copia corta del estado mas reciente; se puede llamar cada cuadro. */
+  /* Short copy of the latest state; it can be called every frame. */
   TrackFeedState state() const;
 
-  /* Copia el ultimo cuadro tal como lo solto la camara (JPEG crudo) y limpia la marca. Falso si no
-     hay ninguno o si la camara no manda MJPG. Lo usa el visor para volcar una vista previa en
-     ~/.local/state/odysseyvk/camara.jpg y que la ventana de ajustes la ensene sin tener que abrir
-     ella la camara (que estaria ocupada). */
+  /* Copies the last frame as the camera delivered it (raw JPEG) and clears the flag. False if there is none or if the
+     camera does not send MJPG. The viewer uses it to dump a preview to ~/.local/state/odysseyvk/camara.jpg so that the
+     settings window can show it without opening the camera itself (which would be busy). */
   bool ultimoCuadro(std::vector<uint8_t> *out);
 
 private:
   void run();
   void note(const std::string &text);
-  /* Reabre el dispositivo con el ultimo modo que funciono. Unica forma decente de levantar una
-     camara que deja de mandar cuadros: NUNCA se manda un reset de USB, que a la 04e8:20d7 del
-     monitor la deja muerta hasta apagar y encender el monitor. */
+  /* Reopens the device with the last mode that worked. The only decent way to revive a camera that stops sending frames:
+     a USB reset is NEVER sent, as it leaves the monitor's 04e8:20d7 dead until the monitor is power cycled. */
   bool reabrirCamara(std::string *err);
 
   TrackFeedOptions opts_;
@@ -77,8 +74,8 @@ private:
   bool running_ = false;
   double startedAt_ = 0.0, acceptedAt_ = -1.0;
   bool mono_ = false;
-  int modoW_ = 0, modoH_ = 0, modoFps_ = 0;   /* el modo que eligio start() */
+  int modoW_ = 0, modoH_ = 0, modoFps_ = 0;   /* the mode start() chose */
   std::string modoCuatro_;
-  std::vector<uint8_t> ultimo_;              /* ultimo cuadro crudo (MJPG), para la vista previa */
+  std::vector<uint8_t> ultimo_;              /* last raw frame (MJPG), for the preview */
   bool ultimoNuevo_ = false;
 };

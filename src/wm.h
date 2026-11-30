@@ -1,8 +1,7 @@
-/* Vigía de ventanas del compositor KDE (org_kde_plasma_window_management).
-   Nos da la lista de ventanas con app_id, título, pid y estados (incluido
-   `fullscreen`) y el uuid que luego usa la captura de ventana. Wayland no permite
-   mirar los píxeles de otra app, pero sí preguntar por el estado de las ventanas
-   si el compositor ofrece este protocolo (KWin lo ofrece). */
+/* Window watcher for the KDE compositor (org_kde_plasma_window_management).
+   It gives the list of windows with app_id, title, pid and states (including `fullscreen`) and the uuid the window capture
+   uses later. Wayland does not let one look at another app's pixels, but it does let one ask for the windows' state if the
+   compositor offers this protocol (KWin does). */
 #pragma once
 
 #include <cstdint>
@@ -41,7 +40,7 @@ struct WindowInfo {
   bool minimized() const { return (states & Minimized) != 0; }
   bool usable() const { return mapped && fullscreen() && !minimized(); }
   static const char *stateName(uint32_t s);
-  /* Lista legible de los estados activos, para `ctl windows`. */
+  /* Readable list of the active states, for `ctl windows`. */
   static std::string stateList(uint32_t s);
 };
 
@@ -52,44 +51,42 @@ public:
   WindowMonitor(const WindowMonitor &) = delete;
   WindowMonitor &operator=(const WindowMonitor &) = delete;
 
-  /* Conecta con el compositor y enlaza el gestor de ventanas. Devuelve false si el
-     compositor no ofrece el protocolo (todo lo demás del servicio puede seguir usando
-     `odysseyvk play`). */
+  /* Connects to the compositor and binds the window manager. Returns false if the compositor does not offer the protocol
+     (everything else in the service can keep using `odysseyvk play`). */
   bool open(std::string *err = nullptr);
   bool available() const;
 
-  /* Descriptor a vigilar con poll() y forma de mover la máquina de eventos. */
+  /* Descriptor to watch with poll() and the way to move the event machine. */
   int fd() const;
   int dispatchPending();
-  /* Espera un poco a que lleguen eventos (para el modo de una sola pasada). */
+  /* Waits a little for events to arrive (for single-pass mode). */
   int waitAndDispatch(int timeoutMs);
   void flush() const;
-  /* Bombea eventos hasta que el compositor se calle (los detalles de cada ventana
-     llegan en rondas sucesivas: sin esto la lista sale vacía). */
+  /* Pumps events until the compositor goes quiet (each window's details arrive in successive rounds: without this the
+     list comes out empty). */
   void settle(int quietMs = 150, int maxRounds = 30);
-  /* (v1.16) una vuelta mas con el compositor: los datos de cada ventana (su app, si es la activa) llegan una vuelta
-     despues de la lista. Sin la espera fija de settle (al menos `quietMs`) */
+  /* (v1.16) one more round trip with the compositor: each window's data (its app, whether it is active) arrives one round
+     after the list. Without settle's fixed wait (at least `quietMs`) */
   void sincroniza();
 
   std::vector<WindowInfo> windows() const;
   bool find(const std::string &uuid, WindowInfo &out) const;
-  /* Candidata a pantalla completa que no sea una ventana nuestra. */
+  /* Full screen candidate that is not a window of ours. */
   bool fullscreenCandidate(WindowInfo &out, const std::vector<std::string> &ignoreAppIds) const;
 
-  /* Orden al compositor sobre una ventana: cambiar un estado (Fullscreen, Maximized,
-     KeepAbove…) o cerrarla. Útil para dejar el vídeo a pantalla completa antes de la
-     sesión y para retirar una ventana de prueba sin matar la aplicación. */
+  /* Order to the compositor about a window: change a state (Fullscreen, Maximized, KeepAbove…) or close it. Useful to
+     leave the video full screen before the session and to remove a test window without killing the application. */
   bool setState(const std::string &uuid, uint32_t flags, bool on, std::string *err = nullptr);
   bool close(const std::string &uuid, std::string *err = nullptr);
 
-  /* Mueve una ventana a la salida indicada por su nombre ("DP-4"). Sin esto KWin devuelve la
-     ventana minimizada donde le viene en gana, y la trama necesita pixel a pixel ESA salida. */
+  /* Moves a window to the output given by name ("DP-4"). Without this KWin returns the minimised window wherever it
+     likes, and the weave needs THAT output pixel by pixel. */
   bool sendToOutput(const std::string &uuid, const std::string &outputName, std::string *err = nullptr);
-  /* Nombres de las salidas que ofrece el compositor, en el orden del registro. */
+  /* Names of the outputs the compositor offers, in registry order. */
   std::vector<std::string> outputNames() const;
 
-  /* Salida con su sitio y su tamano logico en el espacio global del compositor. Sirve para saber
-     si una ventana (que KWin reporta con la misma metrologia) esta en la pantalla del panel. */
+  /* Output with its position and logical size in the compositor's global space. Used to know whether a window (which
+     KWin reports in the same metrics) is on the panel's screen. */
   struct Salida {
     std::string name;
     int x = 0, y = 0;
@@ -97,8 +94,8 @@ public:
   };
   std::vector<Salida> outputs() const;
 
-  /* Orden de apilamiento del compositor: pide la lista y espera el `done`. Sirve para comprobar
-     de verdad si el visor quedo por encima del video (no hay forma de "activar" una ventana). */
+  /* The compositor's stacking order: asks for the list and waits for the `done`. Used to really check whether the viewer
+     ended up above the video (there is no way to "activate" a window). */
   bool stackingOrder(std::vector<std::string> *uuids, std::string *err = nullptr);
 
   void setOnChange(std::function<void()> fn);

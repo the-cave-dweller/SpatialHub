@@ -1,12 +1,12 @@
-/* puerto3d.h — (v1.18) el informe para pedir el 3D de un monitor que todavia no lo tiene.
+/* puerto3d.h — (v1.18) the report to request the 3D of a monitor that does not have it yet.
    Rodolfo: «add a 3d port button near the bug one on 3d known monitors that offers to gather device info and upload it as
    a feature request to see wether support can be added, consider to also log the way this monitors handle 3d so we can
    bring new support as they are usually not 3d lens free 3d».
-   Lo que junta, de un monitor (pantallas.h): quien es, como declara su 3D en el EDID (estereoDeEdid), su EDID entero SIN
-   el numero de serie, sus modos, y los aparatos USB que pueden ser suyos (las camaras, la placa de la lente de Dimenco y
-   los de su misma marca), sin sus numeros de serie. No sube nada: arma la direccion de «New issue» de GitHub con el texto
-   puesto y el navegador la abre; quien la manda es el usuario, despues de leerla. Queda una copia en
-   ~/.local/state/odysseyvk/portar-3d.md. Para probarlo solo: tools/prueba_pantallas.cpp */
+   What it gathers about a monitor (pantallas.h): what it is, how it declares its 3D in the EDID (estereoDeEdid), its whole
+   EDID WITHOUT the serial number, its modes, and the USB devices that may be its own (the cameras, Dimenco's lens board and
+   those of the same brand), without their serial numbers. It uploads nothing: it builds GitHub's "New issue" address with
+   the text in place and the browser opens it; the user sends it, after reading it. A copy stays in
+   ~/.local/state/odysseyvk/portar-3d.md. To test it alone: tools/prueba_pantallas.cpp */
 #pragma once
 
 #include <filesystem>
@@ -19,8 +19,8 @@
 
 namespace puerto3d {
 
-/* el EDID sin lo que identifica a la unidad: el numero de serie del bloque base (bytes 12 a 15) y el descriptor de serie
-   (0xFF), con la suma del bloque rehecha para que siga siendo un EDID valido */
+/* the EDID without what identifies the unit: the base block's serial number (bytes 12 to 15) and the serial descriptor
+   (0xFF), with the block's checksum redone so that it is still a valid EDID */
 inline std::string edidSinSerie(std::string e) {
   if (e.size() < 128) return e;
   for (int i = 12; i < 16; i++) e[(size_t)i] = 0;
@@ -44,7 +44,7 @@ inline std::string hex(const std::string &b) {
   return t;
 }
 
-/* los aparatos USB que pueden ser del monitor: fabricante:producto y su nombre, sin serie. `raiz`: /sys/bus/usb/devices */
+/* the USB devices that may belong to the monitor: vendor:product and their name, without serial. `raiz`: /sys/bus/usb/devices */
 inline std::vector<std::string> usbDelMonitor(const std::string &fabricantePnp, const std::string &raiz = "/sys/bus/usb/devices") {
   static const std::pair<const char *, const char *> marcas[] = {{"SAM", "04e8"}, {"ACR", "0502"}, {"SNY", "054c"}, {"LEN", "17ef"},
                                                                 {"AUS", "0b05"}, {"GSM", "043e"}, {"DEL", "413c"}};
@@ -79,8 +79,8 @@ inline std::string titulo(const pantallas::Pantalla &p) {
   return "Portar el 3D: " + p.fabricante + " " + (p.nombre.empty() ? std::string("(sin nombre)") : p.nombre);
 }
 
-/* el texto del pedido. `modos`: los de su conector (de /sys/class/drm/…/modes), `usb`: usbDelMonitor, `equipo`: lo basico
-   del equipo (informe::diagnostico) */
+/* the request's text. `modos`: those of its connector (from /sys/class/drm/…/modes), `usb`: usbDelMonitor, `equipo`: the
+   basics of the machine (informe::diagnostico) */
 inline std::string cuerpo(const pantallas::Pantalla &p, const std::vector<std::string> &modos, const std::vector<std::string> &usb,
                           const std::string &equipo) {
   char prod[16];
