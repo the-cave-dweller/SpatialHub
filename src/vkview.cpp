@@ -1227,6 +1227,7 @@ static void leerFg(Hud::State::Fg &g) {
   }
   g.flujo = (int)std::lround(p.flujo * 100.0);
   g.rendimiento = p.rendimiento;
+  g.mailbox = p.mailbox;
   /* without a profile, the model there is: its own if it is there, if not Lossless Scaling's */
   g.modelo = p.existe ? (p.modelo == "lossless-scaling" ? 0 : 1) : (g.generador || !g.lsfg ? 1 : 0);
   /* the menu's «Automático» line: what there is in the profile and, if it came from a test, that it is tested (while one
@@ -1468,7 +1469,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
      27 Nov with vkcube and LSFG: x2 → x3 went from 120 to 180 frames per second without restarting, and turning it on with
      the game running, from 240 real ones without generating to 60 + 60 generated (with frame_generation_provisioned, which
      goes in the profile) */
-  const bool alReabrir = fila == 1;
+  const bool alReabrir = fila == 1 || fila == 6;
   if (fila == 0) {
     c["frame_generation_enabled"] = k == 1 ? "true" : "false";
     /* (v1.27) what is turned on here is left adaptive, without asking (Rodolfo: «haz lo que consideres para hacerlo mas
@@ -1495,6 +1496,9 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     c["performance_mode"] = k == 1 ? "true" : "false";
     que = k == 1 ? "modo rendimiento" : "sin modo rendimiento";
     dicho = idioma::tr(k == 1 ? "Modo rendimiento" : "Sin modo rendimiento");
+  } else if (fila == 6 && k <= 1) {   /* (v1.52) how MAKO presents */
+    c["mailbox_presentation_compatibility"] = k == 1 ? "true" : "false";
+    que = dicho = k == 1 ? "Mailbox" : "FIFO";
   } else {
     return;
   }

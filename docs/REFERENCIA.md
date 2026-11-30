@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.51
+## Lo nuevo de la 1.52
+
+- **FIFO o Mailbox en la generación de cuadros de MAKO**, en el menú del cuadro de FPS, la pestaña FG y las Integraciones de cada juego.
+
+### Lo nuevo de la 1.51
 
 - **El aviso del modo OEM sale una sola vez**: aceptado, desde entonces se pone directo.
 

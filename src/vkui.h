@@ -389,6 +389,7 @@ public:
       int multiplicador = 2;
       int flujo = 85;             /* % */
       bool rendimiento = false;
+      bool mailbox = false;       /* (v1.52) how MAKO presents: ordered FIFO (its default) or Mailbox */
       std::string aviso;          /* the footer: what happened on touching, or why it cannot be done */
       /* (v1.18) what the viewer adjusts by itself (fgauto.h): the flow and performance mode left, or how the test is going.
          The menu no longer asks for them (Rodolfo: «en el de mako solo pregunte la cifra de multiplicacion») */
@@ -510,7 +511,7 @@ public:
     HitFgCuadro,
     HitFgFondo,
     HitFgOpcion0,
-    HitFgOpcionFin = HitFgOpcion0 + 47
+    HitFgOpcionFin = HitFgOpcion0 + 55
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -809,7 +810,7 @@ private:
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
   /* (v1.25) the arrow's tab with the menu open: below the menu and pointing upwards (closes it) */
   Rect fgLengua_{-10.0f, -10.0f, 0.0f, 0.0f};
-  Rect fgOpc_[6][8];
+  Rect fgOpc_[7][8];
   void dibujaMenuFg(const float accent[3], const float ink[4], const float dim[4]);
   /* the settings panel: its box, the cross, the tabs, the scrolling body and each row's box */
   struct ZonaItem {

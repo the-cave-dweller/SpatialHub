@@ -25,7 +25,11 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.51
+## New in 1.52
+
+- **FIFO or Mailbox in MAKO's frame generation**, in the FPS box's menu, the FG tab and each game's Integrations.
+
+### New in 1.51
 
 - **The OEM mode's warning comes up once**: accepted, it goes straight in from then on.
 

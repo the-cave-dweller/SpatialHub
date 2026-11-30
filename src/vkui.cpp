@@ -1653,6 +1653,8 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
         if (std::abs(g.flujo - kFlow[k]) < std::abs(g.flujo - kFlow[flow])) flow = k;
       filas.push_back({3, idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flow});
       filas.push_back({4, idioma::tr("Modo rendimiento"), {idioma::tr("No"), idioma::tr("Sí")}, g.rendimiento ? 1 : 0});
+      /* (v1.52) Rodolfo: «añade opcion fifo a mako». Row 6: the 5 is the install button */
+      filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0});
     }
     /* (v1.27) MAKO's pacing, always adaptive (Rodolfo, with x4 in Stray and in Raji: «estoy teniendo tirones de raton /
        cursor en el juego, afecta a la camara», «recuerdo que framegen solia servir»). MEASURED with vkcube inside gamescope
@@ -1719,7 +1721,7 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
     const float we = std::min(mw * 0.42f, textWidth(g.exe, 10.5f));
     textoCabe(g.exe, mx0 + mw - pad - we, my0 + 14.0f, 10.5f, we, dim[0], dim[1], dim[2], dim[3]);
   }
-  for (size_t f = 0; f < filas.size() && f < 6; f++) {
+  for (size_t f = 0; f < filas.size() && f < 7; f++) {
     const float y = my0 + 38.0f + filaAlto * (float)f;
     textoCabe(filas[f].rot, mx0 + pad, y + 8.0f, tam, rotW - 8.0f, dim[0], dim[1], dim[2], dim[3]);
     const size_t n = std::min<size_t>(filas[f].opc.size(), 8);
@@ -4596,7 +4598,7 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
   /* (v1.18) the frame generation menu and the box (with the pill hidden too) */
   if (st_.menuFg && fgLengua_.w > 0.0f && fgLengua_.inside(mx, my)) return HitFgCuadro;   /* (v1.25) the arrow closes it */
   if (st_.menuFg && menuFg_.inside(mx, my)) {
-    for (int f = 0; f < 6; f++)
+    for (int f = 0; f < 7; f++)
       for (int k = 0; k < 8; k++)
         if (fgOpc_[f][k].w > 0.0f && fgOpc_[f][k].inside(mx, my)) return (Hit)(HitFgOpcion0 + f * 8 + k);
     return HitFgFondo;

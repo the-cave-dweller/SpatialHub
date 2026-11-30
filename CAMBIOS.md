@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.52: FIFO o Mailbox en MAKO (v1.52)
+
+- **«Presentación: FIFO | Mailbox»** en la generación de cuadros (Rodolfo: «añade opcion fifo a mako»), en el menú del cuadro de FPS,
+  la pestaña FG y las Integraciones de cada juego. Es `mailbox_presentation_compatibility` del perfil de MAKO y vale al volver a abrir
+  el juego. MEDIDO con MAKO 5.0.0 y vkcube pidiendo el modo inmediato, Mailbox y FIFO: con FIFO (lo de fábrica) MAKO presenta en
+  FIFO ordenado pida lo que pida el juego; con Mailbox, en Mailbox.
+
 ## Versión 1.51: el aviso del modo OEM, una sola vez (v1.51)
 
 - **El aviso del modo OEM sale una vez** (Rodolfo: «solo la advertencia de samsung una vez, las demas ya no»). Aceptado, no vuelve a

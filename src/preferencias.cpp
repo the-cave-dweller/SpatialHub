@@ -2658,6 +2658,11 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
      mucho, trae de vuelta las opciones manuales»); here the note of the automatic test had stayed */
   opciones(idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flujo, "flujo");
   opciones(idioma::tr("Modo rendimiento"), {idioma::tr("No"), idioma::tr("Sí")}, p.rendimiento ? 1 : 0, "rendimiento");
+  opciones(idioma::tr("Presentación"), {"FIFO", "Mailbox"}, p.mailbox ? 1 : 0, "presentacion");   /* (v1.52) */
+  Hud::ItemPanel n;
+  n.tipo = Hud::ItemPanel::Nota;
+  n.rotulo = idioma::tr("FIFO: un cuadro por refresco, en orden (lo de MAKO). Mailbox: menos espera, puede saltarse cuadros. Vale al volver a abrir el juego.");
+  pon(n, "");
 }
 
 /* (v1.18) a row of `exe`'s MAKO profile: the FG tab's or a game's Integraciones' */
@@ -3018,6 +3023,7 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
     std::snprintf(b, sizeof b, "%.2f", kFlujo[std::max(0, std::min(3, sub))] / 100.0);
     c["flow_scale"] = b;
   } else if (que == "rendimiento") c["performance_mode"] = sub == 1 ? "true" : "false";
+  else if (que == "presentacion") c["mailbox_presentation_compatibility"] = sub == 1 ? "true" : "false";
   else return false;
   /* a new profile carries the rest too, as seen in the tab */
   const mako::Perfil p = mako::leer(exe);
@@ -3036,7 +3042,7 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
     return true;
   }
   if (que == "puesta") fgmem::store(exe, sub == 1);   /* (v1.49) this game remembers it */
-  if (aviso) *aviso = que == "modelo" ? idioma::tr("guardado; vale al volver a abrir el juego") : idioma::trf("guardado en el perfil de MAKO de {}", {exe});
+  if (aviso) *aviso = que == "modelo" || que == "presentacion" ? idioma::tr("guardado; vale al volver a abrir el juego") : idioma::trf("guardado en el perfil de MAKO de {}", {exe});
   return true;
 }
 

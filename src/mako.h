@@ -124,6 +124,10 @@ struct Perfil {
   int multiplicador = 2;      /* multiplier: 2 to 5 (what MAKO accepts) */
   double flujo = 0.85;        /* flow_scale: 0.25 to 1 */
   bool rendimiento = false;   /* performance_mode */
+  /* (v1.52) mailbox_presentation_compatibility. MEASURED with MAKO 5.0.0 and vkcube asking for the immediate mode, Mailbox and
+     FIFO: without it MAKO presents in ordered FIFO (effective_present_mode=2) whatever the game asks for; with it, in Mailbox
+     (1). It only counts from the game's next start */
+  bool mailbox = false;
   std::string tarjeta;        /* gpu: the card's Vulkan name, or empty (the game's) */
   std::string modelo;         /* frame_generation_model: «mako-fg» (the default, if it does not say) or «lossless-scaling» */
   /* (v1.27) the pacing: `adaptive`. Fixed (MAKO's default), inside gamescope MAKO splits the refresh among the multiplier
