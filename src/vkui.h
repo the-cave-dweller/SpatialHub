@@ -1,18 +1,16 @@
-/* vkui.h — la interfaz del hub: la pastilla gris de arriba a la derecha con el interruptor de
-   3D (ON/OFF), el boton de la red y los dos controles (profundidad y salida), mas el aviso abajo a
-   la derecha que pregunta como ver la ventana a pantalla completa. Todo se dibuja con
-   cuadros sobre Vulkan (atlas R8 con fuentes y mascaras) y se maneja con el raton y los
-   atajos de la aplicacion oficial. No toca Vulkan: solo geometria, texto y entradas.
+/* vkui.h — the hub's interface: the grey pill at the top right with the 3D switch (ON/OFF), the network button and the two
+   controls (depth and output), plus the notice at the bottom right that asks how to see the full-screen window. Everything
+   is drawn with squares on Vulkan (R8 atlas with fonts and masks) and handled with the mouse and the official application's
+   shortcuts. It does not touch Vulkan: only geometry, text and inputs.
 
-   Desde v0.56 la pastilla es RECTA: sin esquinas redondeadas en el panel, los botones, las cajas
-   del Facetracking ni las tarjetas del aviso. Unicas curvas: el propio interruptor ON/OFF (asi lo
-   pidio Rodolfo, con su bola) y las cabecitas de los deslizadores. La fila de ocultar la pastilla
-   ya no existe como boton: se oculta y se muestra con Ctrl+Shift+F1 (o con `odysseyvk ctl capa`,
-   que es la misma orden por fichero y sirve cuando el teclado lo tiene otra ventana).
+   Since v0.56 the pill is STRAIGHT: without rounded corners on the panel, the buttons, the face tracking boxes or the
+   notice cards. The only curves: the ON/OFF switch itself (Rodolfo asked for it like that, with its knob) and the sliders'
+   heads. The row to hide the pill no longer exists as a button: it is hidden and shown with Ctrl+Shift+F1 (or with
+   `odysseyvk ctl capa`, which is the same order by file and serves when another window holds the keyboard).
 
-   Desde v0.78 la pastilla es UNA fila (interruptor, dos deslizadores y la casilla de «no volver a
-   preguntar») con las teclas en un renglon, y la tarjeta de la orilla se parece a la de la
-   aplicacion oficial: redonda, con dos teselas ilustradas. La pastilla sigue recta. */
+   Since v0.78 the pill is ONE row (switch, two sliders and the «do not ask again» checkbox) with the keys in one line, and
+   the card at the edge looks like the official application's: round, with two illustrated tiles. The pill is still
+   straight. */
 #ifndef ODYSSEY_VKUI_H
 #define ODYSSEY_VKUI_H
 
@@ -25,194 +23,192 @@
 #include <vector>
 
 struct HudVertex {
-  float x, y;   /* píxeles, (0,0) arriba a la izquierda */
-  float u, v;   /* coordenada dentro del atlas */
+  float x, y;   /* pixels, (0,0) top left */
+  float u, v;   /* coordinate inside the atlas */
   float r, g, b, a;
 };
 
 class Hud {
 public:
-  /* Una fila del panel de ajustes (v0.84). El panel no sabe de ajustes: pinta las filas que le den y
-     dice cual se pico; que hace cada una lo decide quien lo ensena (src/preferencias.cpp). */
+  /* A row of the settings panel (v0.84). The panel knows nothing about settings: it paints the rows it is given and says
+     which one was clicked; what each one does is decided by whoever shows it (src/preferencias.cpp). */
   struct ItemPanel {
-    /* Boton (v0.92): rotulo y nota a la izquierda, un boton a la derecha con `valorTexto`.
-       Info (v0.92): una «i» en un anillo, el rotulo y, debajo, la nota. */
-    /* Atajo (v1.09): el rotulo y, a la derecha, la combinacion en una tecla; `valor` = esperando la
-       combinacion nueva; `quitar` = no es la de fabrica (sale la flecha de volver a ella). */
-    /* Texto (v1.15): un campo para escribir (la pestana Integraciones): el rotulo a la izquierda y la caja a la
-       derecha con `valorTexto`; vacio, la caja ensena `nota` en gris. `cursor` >= 0 = escribiendo, con el cursor en
-       ese byte; `seleccion` = todo marcado (lo que se escriba lo reemplaza).
-       Linea (v1.15): un texto largo partido en renglones en una caja oscura (la linea que va a Steam), con un boton
-       a la derecha que dice `nota` (Copiar; `valor` = recien copiado, en verde); vacio, sale `rotulo` en gris. */
-    /* Desplegable (v1.16): una caja con lo elegido (`valorTexto`) y su flechita (el rotulo, el de la seccion de encima); picada, debajo cuelga la
-       lista de `opciones`, cada una con su etiqueta a la derecha (`ayudas[k]`) en azul (`estadosOpc[k]` 0: esta) o en
-       gris (1: se baja al picarla; 2: no se puede ahora). `elegido`, la puesta (-1 = ninguna) */
+    /* Boton (v0.92): label and note on the left, a button on the right with `valorTexto`.
+       Info (v0.92): an «i» in a ring, the label and, below, the note. */
+    /* Atajo (v1.09): the label and, on the right, the combination in a key; `valor` = waiting for the new combination;
+       `quitar` = it is not the default one (the arrow to go back to it comes out). */
+    /* Texto (v1.15): a field to type in (the Integraciones tab): the label on the left and the box on the right with
+       `valorTexto`; empty, the box shows `nota` in grey. `cursor` >= 0 = typing, with the cursor at that byte; `seleccion`
+       = all marked (what is typed replaces it). Linea (v1.15): a long text split in lines in a dark box (the line that goes
+       to Steam), with a button on the right that says `nota` (Copiar; `valor` = just copied, in green); empty, `rotulo`
+       comes out in grey. */
+    /* Desplegable (v1.16): a box with what is chosen (`valorTexto`) and its arrow (the label, that of the section above);
+       clicked, the list of `opciones` hangs below, each one with its tag on the right (`ayudas[k]`) in blue
+       (`estadosOpc[k]` 0: it is there) or in grey (1: it is downloaded on clicking it; 2: not possible now). `elegido`, the
+       set one (-1 = none) */
     enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable };
     Tipo tipo = Nota;
     std::string rotulo, nota;
-    std::string valorTexto;          /* a la derecha: el numero del deslizador, el modo de una fila... */
-    bool valor = false;              /* interruptor */
-    int elegido = 0;                 /* opciones */
+    std::string valorTexto;          /* on the right: the slider's number, a row's mode... */
+    bool valor = false;              /* switch */
+    int elegido = 0;                 /* options */
     std::vector<std::string> opciones;
-    float frac = 0.0f;               /* deslizador, 0..1 */
-    /* (v1.16, de la PR #1 de Noa3) el valor de un deslizador para una fraccion: es el que se ve mientras se arrastra (el
-       numero de la derecha sigue a la bola); `fracDefecto` >= 0 pone a la izquierda de la pista una flechita para volver
-       a esa fraccion */
+    float frac = 0.0f;               /* slider, 0..1 */
+    /* (v1.16, from Noa3's PR #1) a slider's value for a fraction: the one seen while dragging (the number on the right
+       follows the knob); `fracDefecto` >= 0 puts an arrow to the left of the track to go back to that fraction */
     std::string (*textoFraccion)(float) = nullptr;
     float fracDefecto = -1.0f;
-    bool quitar = false;             /* fila con aspa para quitarla */
-    bool peligro = false;            /* boton en rojo suave: desinstalar (v1.06) */
-    /* una seccion que se pliega (rama experimental): la cabecera lleva una flechita y se pica entera;
-       `valor` = desplegada (las filas de debajo solo se ponen si lo esta) */
+    bool quitar = false;             /* row with a cross to remove it */
+    bool peligro = false;            /* button in soft red: uninstall (v1.06) */
+    /* a section that folds (experimental branch): the header carries an arrow and is clicked whole; `valor` = unfolded (the
+       rows below are only put if it is) */
     bool plegable = false;
-    /* la ayuda al pasar el raton (rama experimental): `ayuda` para la fila entera y, en las opciones,
-       `ayudas[k]` para cada una (si la hay, manda sobre `ayuda`) */
+    /* the help on hovering (experimental branch): `ayuda` for the whole row and, in the options, `ayudas[k]` for each one
+       (if there is one, it rules over `ayuda`) */
     std::string ayuda;
     std::vector<std::string> ayudas;
-    /* la caratula de un juego (RGBA, imgW x imgH). El atlas de la interfaz es de un solo canal, asi
-       que las imagenes van aparte y solo las pinta el pintado de CPU (el del panel). */
+    /* a game's cover (RGBA, imgW x imgH). The interface's atlas has a single channel, so images go apart and only the CPU
+       painting (the panel's) paints them. */
     std::shared_ptr<const std::vector<uint8_t>> img;
     int imgW = 0, imgH = 0;
-    int cursor = -1;          /* Texto: escribiendo, donde esta el cursor (en bytes) */
-    bool seleccion = false;   /* Texto: todo marcado */
-    /* (v1.15) en las integraciones de un juego: este valor es suyo, no el de todos (un punto del acento delante) */
+    int cursor = -1;          /* Texto: typing, where the cursor is (in bytes) */
+    bool seleccion = false;   /* Texto: all marked */
+    /* (v1.15) in a game's integrations: this value is its own, not everybody's (an accent dot in front) */
     bool propio = false;
-    /* (v1.15) un interruptor que no se puede encender ahora (lo que no esta instalado, o lo que es uno u otro): sale
-       en gris y no se pica, salvo para apagarlo si ya estaba puesto; `pastilla`, a la izquierda del interruptor
-       («No instalada») */
+    /* (v1.15) a switch that cannot be turned on now (what is not installed, or what is one or the other): it comes out grey
+       and is not clicked, except to turn it off if it was already on; `pastilla`, to the left of the switch («No
+       instalada») */
     bool apagado = false;
     std::string pastilla;
-    /* (v1.16) una caratula de Juegos en gris (dentro de un juego, las que no son ese): sin color y sin picarse */
+    /* (v1.16) a cover of Juegos in grey (inside a game, those that are not it): without colour and not clickable */
     bool gris = false;
-    /* (v1.16) las redes de profundidad: `descargable` = en gris como `apagado`, pero se pica (para bajarla);
-       `pastillaAcento` = la pastilla en el azul del acento («Descargada») en vez de gris */
+    /* (v1.16) the depth networks: `descargable` = grey like `apagado`, but clickable (to download it); `pastillaAcento` =
+       the lozenge in the accent's blue («Descargada») instead of grey */
     bool descargable = false;
     bool pastillaAcento = false;
-    /* (v1.16) la mitad del ancho: 0 = entera, 1 = la izquierda, 2 = la derecha (las seguidas van lado a lado; con la vista
-       de depuracion, arriba y abajo de la columna). `centrado`: la casilla y su rotulo en medio de la fila */
+    /* (v1.16) half of the width: 0 = whole, 1 = the left one, 2 = the right one (consecutive ones go side by side; with the
+       debug view, at the top and bottom of the column). `centrado`: the checkbox and its label in the middle of the row */
     int lado = 0;
     bool centrado = false;
     std::vector<int> estadosOpc;   /* Desplegable */
-    /* (v1.18) los efectos de ReShade (Rodolfo: «the shaders must have a toggle pill»): `pildora`, un Interruptor con el
-       interruptor de pastilla a la derecha en vez de la casilla; `talCual`, una Seccion con su rotulo como viene (CRT, no Crt) */
+    /* (v1.18) the ReShade effects (Rodolfo: «the shaders must have a toggle pill»): `pildora`, an Interruptor with the
+       lozenge switch on the right instead of the checkbox; `talCual`, a Seccion with its label as it comes (CRT, not
+       Crt) */
     bool pildora = false;
     bool talCual = false;
-    /* (v1.18) un Interruptor `plegable`: la flechita a la izquierda del rotulo (Rodolfo: «que el dropdown este a la
-       izquierda de cada nombre»); `desplegada` = abierta. Picar la flechita o el rotulo es el sub 1 */
+    /* (v1.18) a `plegable` Interruptor: the arrow to the left of the label (Rodolfo: «que el dropdown este a la
+       izquierda de cada nombre»); `desplegada` = open. Clicking the arrow or the label is sub 1 */
     bool desplegada = false;
-    /* (v1.18) un Desplegable por grupos (Rodolfo: «make the add effect option ... show a list that is classified by depth
-       and not depth, use the space on the screen more appropiately, and show scroll buttons that autoscrool on hover»):
-       `grupos`, el titulo de cada uno, y `grupoOpc[k]`, el de cada opcion. Abierto no cuelga de su caja: ocupa la tarjeta
-       con los grupos lado a lado (en la columna de la vista previa, uno encima del otro), cada uno en las columnas que
-       quepan y con sus botones de correr, que corren solos con el raton encima */
+    /* (v1.18) a Desplegable by groups (Rodolfo: «make the add effect option ... show a list that is classified by depth and
+       not depth, use the space on the screen more appropiately, and show scroll buttons that autoscrool on hover»):
+       `grupos`, each one's title, and `grupoOpc[k]`, each option's. Open it does not hang from its box: it takes the card
+       with the groups side by side (in the preview's column, one above the other), each one in as many columns as fit and
+       with its scroll buttons, which scroll by themselves with the mouse on them */
     std::vector<std::string> grupos;
     std::vector<int> grupoOpc;
-    /* (v1.18) los efectos de la lista (Rodolfo: «ponme forma de organizarlos, pon un icono antes de cada scrolldown que
-       deje arrastrarlos de la lista, y junto al boton de encendido, a la derecha un tachesito para borrar»): `arrastrable`,
-       un agarre de seis puntos antes de la flechita (el sub 2: se arrastra a otro puesto, State::moviendoFila); `borrable`,
-       una aspita a la derecha del interruptor (el sub 3). `bloque`: el efecto al que pertenece la fila (su cabecera y sus
-       ajustes llevan el mismo), para pintar donde caeria */
+    /* (v1.18) the list's effects (Rodolfo: «ponme forma de organizarlos, pon un icono antes de cada scrolldown que deje
+       arrastrarlos de la lista, y junto al boton de encendido, a la derecha un tachesito para borrar»): `arrastrable`, a
+       six-dot handle before the arrow (sub 2: it is dragged to another place, State::moviendoFila); `borrable`, a small
+       cross to the right of the switch (sub 3). `bloque`: the effect the row belongs to (its header and its settings carry
+       the same one), to paint where it would fall */
     bool arrastrable = false;
     bool borrable = false;
-    bool sitioAspa = false;   /* sin aspita pero con su hueco: el interruptor general, alineado con los de los efectos */
+    bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
     int bloque = -1;
   };
 
   struct State {
     bool overlayOn = true;
     bool weaveOn = true;
-    int depth = 50;    /* "3D Depth" oficial: 0..100 · 50 = sin cambio */
-    int popout = 0;    /* "3D Popout" oficial: -50..+50 */
-    bool ask = false;  /* aviso de conversión (abajo a la derecha) */
-    /* con esto puesto, la tarjeta de la orilla no pregunta por el video: avisa de que hay esta
-       version nueva en GitHub, con Actualizar, Luego y «no avisar» (v0.95) */
+    int depth = 50;    /* official "3D Depth": 0..100 · 50 = no change */
+    int popout = 0;    /* official "3D Popout": -50..+50 */
+    bool ask = false;  /* conversion notice (bottom right) */
+    /* with this set, the card at the edge does not ask about the video: it gives notice that there is this new version on
+       GitHub, with Actualizar, Luego and «no avisar» (v0.95) */
     std::string askActualizacion;
-    /* con esto puesto, la tarjeta es un aviso de texto con un boton «Entendido» (v1.00): el titulo
-       y hasta tres renglones */
+    /* with this set, the card is a text notice with an «Entendido» button (v1.00): the title and up to three lines */
     std::string askAviso;
     std::vector<std::string> askAvisoLineas;
-    /* (v1.12) los segundos que le quedan al aviso antes de cerrarse solo; > 0 los ensena en el boton,
-       «Entendido (3)». Los cuenta el servicio */
+    /* (v1.12) the seconds left for the notice to close by itself; > 0 shows them on the button, «Entendido (3)». The
+       service counts them */
     int askAvisoCuenta = 0;
     bool remember = false;
-    /* la misma casilla, pero dentro del video (en la pastilla): `recordarVisible` la ensena y
-       `recordar` dice si esta aplicacion pasa directa al 3D sin preguntar. La pone el visor cuando
-       lo lanzo el servicio, que es quien guarda la eleccion en serve.conf. */
+    /* the same checkbox, but inside the video (in the pill): `recordarVisible` shows it and `recordar` says whether this
+       application goes straight to 3D without asking. The viewer sets it when the service launched it, which is the one
+       that keeps the choice in serve.conf. */
     bool recordarVisible = false;
     bool recordar = false;
-    /* los botones de icono de la pastilla (v0.79): que tipo de 3D se esta haciendo y poder
-       cambiarlo en marcha. 1 = video normal (el conversor), 2 = video dividido (lado a lado, con el
-       relieve que trae), 3 = video dividido suavizado (v0.83: una de sus dos imagenes y el relieve
-       del conversor). */
+    /* the pill's icon buttons (v0.79): which kind of 3D is being made and being able to change it on the go. 1 = normal
+       video (the converter), 2 = split video (side by side, with the depth it brings), 3 = softened split video (v0.83: one
+       of its two images and the converter's relief). */
     bool modoVisible = false;
     int modo3d = 1;
-    /* v0.84: la pastilla lleva solo DOS botones, video normal y video dividido. El dividido es el
-       suavizado salvo que en los ajustes del programa se haya quitado: `suavizado` dice cual de los
-       dos dibujos lleva ese boton (la imagen con la raya a trazos, o las dos imagenes separadas). */
+    /* v0.84: the pill carries only TWO buttons, normal video and split video. The split one is the softened one unless it
+       was removed in the program's settings: `suavizado` says which of the two drawings that button carries (the image with
+       the dashed line, or the two separate images). */
     bool suavizado = true;
-    /* el engranaje de la pastilla, que abre el panel de ajustes (solo lo pone el visor) */
+    /* the pill's gear, which opens the settings panel (only the viewer sets it) */
     bool engranaje = false;
-    /* (v1.18) «Movie Mode»: el boton sale solo cuando el video va al ritmo de una pelicula (`peliVisible`, lo dice el
-       visor: cadencia.h) y `peli` dice si esta puesto (el visor dibuja al ritmo de la pelicula) */
+    /* (v1.18) «Movie Mode»: the button only comes out when the video runs at a film's pace (`peliVisible`, the viewer says
+       so: cadencia.h) and `peli` says whether it is on (the viewer draws at the film's pace) */
     bool peliVisible = false, peli = false;
-    int peliHz = 0;   /* (v1.18) Movie Mode puso el monitor a esos hercios (120): lo dice el boton */
-    /* ---- el panel de ajustes flotante (v0.84) ---- */
+    int peliHz = 0;   /* (v1.18) Movie Mode set the monitor to those hertz (120): the button says so */
+    /* ---- the floating settings panel (v0.84) ---- */
     bool panel = false;
     int pestana = 0;
     std::vector<std::string> pestanas;
-    /* (v1.16) el panel al estilo de vkDaedalus (Rodolfo: «la interfaz del resto siga un estilo como el de vkdaedalus
-       ... misma escala tambien, para que se sientan consistentes»): a pantalla completa con un velo, la barra de
-       arriba, una fila de teselas y la tarjeta de la pestana debajo. `marco` = false, el panel flotante de antes.
-       Las pestanas son las teselas grandes del centro, con `pestanasNota` debajo (lo que tiene cada una: «13
-       juegos»); `teselas`, las chicas de los lados (tres a la izquierda y tres a la derecha): un rotulo, lo que
-       vale y si esta puesto; al picarla se aplica su `id` como una fila. `aparicion` va de 0 a 1 al abrirse: la
-       interfaz sube desde la pastilla y se hace opaca */
+    /* (v1.16) the vkDaedalus-style panel (Rodolfo: «la interfaz del resto siga un estilo como el de vkdaedalus ... misma
+       escala tambien, para que se sientan consistentes»): full screen with a veil, the top bar, a row of tiles and the
+       tab's card below. `marco` = false, the earlier floating panel. The tabs are the large tiles in the centre, with
+       `pestanasNota` below (what each one has: «13 juegos»); `teselas`, the small ones at the sides (three on the left and
+       three on the right): a label, what it is worth and whether it is on; clicking it applies its `id` like a row.
+       `aparicion` goes from 0 to 1 on opening: the interface rises from the pill and becomes opaque */
     bool marco = true;
-    /* (v1.18) la aparicion la hace el compositor (la capa de Wayland mueve y funde el lienzo ya pintado: overlay.cpp):
-       aqui `aparicion` vale 1 y el contenido de la pestana no hace ademas su entrada */
+    /* (v1.18) the appearance is made by the compositor (the Wayland layer moves and fades the already painted canvas:
+       overlay.cpp): here `aparicion` is worth 1 and the tab's content does not make its entrance as well */
     bool apareceSola = false;
-    /* (v1.16) en el escritorio el marco va en una ventana que se mueve por su barra (Rodolfo: «en la vista de escritorio
-       hazlo movible, y con boton de cierre»); sobre un juego o el 3D, a pantalla completa */
+    /* (v1.16) on the desktop the frame goes in a window that moves by its bar (Rodolfo: «en la vista de escritorio
+       hazlo movible, y con boton de cierre»); over a game or the 3D, full screen */
     bool marcoVentana = false;
-    /* (v1.16) abierto desde la pastilla (su engranaje): junto al aspa, la flecha de volver a ella (Rodolfo: «beside the
+    /* (v1.16) opened from the pill (its gear): next to the cross, the arrow back to it (Rodolfo: «beside the
        closing button after accessing the overlay from the pill add a back button to just return to the pill») */
     bool desdePastilla = false;
-    /* (v1.16) las pestanas que se ven pero no se pueden abrir (Integraciones dentro de un juego): en gris */
+    /* (v1.16) the tabs that are seen but cannot be opened (Integraciones inside a game): in grey */
     std::vector<bool> pestanaGris;
-    int pestanaInicio = -1;   /* (v1.18) la pestana con la que se abre el panel: lleva el pin encendido */
-    std::vector<int> ordenPestanas;   /* (v1.18) en que orden se ven (vacio: el de sus numeros) */
-    /* (v1.18) la vista previa de los efectos (Rodolfo: «show a preview square for the game with the effect applied on the
-       half of the screen shown», «can you find a way to make the preview fast?, maybe not cpu based», «distribuyelo como
-       en la vista de depuracion, el menu normal se queda asi mitad y mitad, pon la casilla de preview para palomearla»):
-       la pestana Efectos va en dos mitades, con la casilla «Vista previa» arriba en medio. Palomeada (`vistaEfectos`), el
-       panel queda como en la vista de depuracion: una columna a la izquierda con la casilla y los efectos, sin velo, y el
-       visor pinta el juego en la pantalla, a la izquierda de la raya sin efectos y a la derecha con ellos. Solo se puede
-       con `vistaEnVivo` (el panel sobre el 3D de un juego); sin palomearla no corre nada de mas */
+    int pestanaInicio = -1;   /* (v1.18) the tab the panel opens with: it carries the pin lit */
+    std::vector<int> ordenPestanas;   /* (v1.18) in which order they are seen (empty: that of their numbers) */
+    /* (v1.18) the effects preview (Rodolfo: «show a preview square for the game with the effect applied on the half of the
+       screen shown», «can you find a way to make the preview fast?, maybe not cpu based», «distribuyelo como en la vista de
+       depuracion, el menu normal se queda asi mitad y mitad, pon la casilla de preview para palomearla»): the Efectos tab
+       goes in two halves, with the «Vista previa» checkbox at the top in the middle. Ticked (`vistaEfectos`), the panel
+       stays as in the debug view: a column on the left with the checkbox and the effects, without a veil, and the viewer
+       paints the game on the screen, without effects to the left of the line and with them to the right. It is only
+       possible with `vistaEnVivo` (the panel over a game's 3D); unticked nothing extra runs */
     bool vistaEfectos = false;
     bool vistaEnVivo = false;
-    /* (v1.18) en ShaderHub, la casilla «Vista de profundidad» de Efectos: el panel en su columna (con `vistaEfectos`) y, en
-       la pantalla, el mapa de profundidad en vez del juego con sus efectos */
+    /* (v1.18) in ShaderHub, Efectos' «Vista de profundidad» checkbox: the panel in its column (with `vistaEfectos`) and, on
+       the screen, the depth map instead of the game with its effects */
     bool vistaProfundidad = false;
-    /* (v1.18) y la del reescalado de los videos, en su pestana (Rodolfo: «tambien añade una vista preview como la de depth
-       y efectos»): el panel en su columna (con `vistaEfectos`) y la pantalla partida por una raya, a la izquierda el video
-       como llega y a la derecha reescalado */
+    /* (v1.18) and the videos' upscaling one, in its tab (Rodolfo: «tambien añade una vista preview como la de depth y
+       efectos»): the panel in its column (with `vistaEfectos`) and the screen split by a line, the video as it arrives on
+       the left and upscaled on the right */
     bool vistaReescalado = false;
-    /* (v1.23) la raya de las vistas previas se arrastra (Rodolfo: «si dejas linea divisoria dejame arrastrarla para
-       acomodarla a mi gusto», «hazlo con todas las vistas previas»): por donde va, de 0 a 1 de lo que deja ver la columna,
-       para la de efectos (0), la de profundidad (1) y la del reescalado (2); y si se esta arrastrando ahora */
-    /* (v1.25) y la de la vista de depuracion de ShaderBeam (3), que ahora tambien se abre desde el panel (`vistaHaz`): el
-       panel en su columna y, en lo demas, el visor tal cual con la raya, las barras y su cuadro (Rodolfo: «dentro del menu
-       la que abre tampoco es muy funcional»: el panel la tapaba, y la vista previa de los efectos no lleva el haz) */
+    /* (v1.23) the previews' line is dragged (Rodolfo: «si dejas linea divisoria dejame arrastrarla para acomodarla a mi
+       gusto», «hazlo con todas las vistas previas»): where it is, from 0 to 1 of what the column leaves visible, for the
+       effects one (0), the depth one (1) and the upscaling one (2); and whether it is being dragged now */
+    /* (v1.25) and that of ShaderBeam's debug view (3), which is now also opened from the panel (`vistaHaz`): the panel in
+       its column and, elsewhere, the viewer as it is with the line, the bars and its box (Rodolfo: «dentro del menu la que
+       abre tampoco es muy funcional»: the panel covered it, and the effects preview does not carry the beam) */
     float vistaRaya[4] = {0.5f, 0.5f, 0.5f, 0.5f};
     bool vistaHaz = false;
     bool arrastrandoRaya = false;
-    /* (v1.18) el interruptor general de los efectos que se ven: apagado, la vista previa lo dice */
+    /* (v1.18) the general switch of the effects being seen: off, the preview says so */
     bool efectosPuestos = true;
-    /* (v1.18) la vista de depuracion de ShaderBeam (haz.h): el cuadro de abajo a la izquierda con sus cuentas y el
-       veredicto (`nivel`: 0 funciona, 1 funciona pero, 2 no), y los dos letreros de las mitades de la pantalla. Lo
-       rellena el visor; sin filas, no sale */
-    /* (v1.25) `titular`: el veredicto en dos palabras, en grande · `zona` y `raya`: el hueco que deja el panel y por donde
-       va la raya (haz::Zona), en partes de la pantalla · `banda`: de donde a donde van las barras */
+    /* (v1.18) ShaderBeam's debug view (haz.h): the box at the bottom left with its figures and the verdict (`nivel`: 0
+       works, 1 works but, 2 does not), and the two signs of the screen's halves. The viewer fills it in; without rows, it
+       does not come out */
+    /* (v1.25) `titular`: the verdict in two words, large · `zona` and `raya`: the hole the panel leaves and where the line
+       is (haz::Zona), in parts of the screen · `banda`: from where to where the bars go */
     struct HazDepura {
       std::vector<std::pair<std::string, std::string>> filas;
       std::string veredicto, titular;
@@ -225,26 +221,26 @@ public:
       }
     };
     HazDepura hazDepura;
-    /* (v1.18) la pastilla de una pantalla sin 3D (Rodolfo: «ya sin el modo 3d tambien escrube un pill hub para operar
-       todo lo de los shaders y el framegen»): en vez de lo del 3D lleva el aspa (cerrarla), el interruptor de los Efectos,
-       la generacion de cuadros (menos, encender o apagar, mas) y el engranaje. El visor corre sin trama, lente ni rastreo */
+    /* (v1.18) the pill of a screen without 3D (Rodolfo: «ya sin el modo 3d tambien escrube un pill hub para operar todo lo
+       de los shaders y el framegen»): instead of the 3D's part it carries the cross (close it), the Efectos switch, the
+       frame generation (fewer, turn on or off, more) and the gear. The viewer runs without weave, lens or tracking */
     bool pastilla2D = false;
-    /* (v1.18) el modo rendimiento de ShaderHub (shaderhub.h): su boton de la pastilla sin 3D, encendido */
+    /* (v1.18) ShaderHub's performance mode (shaderhub.h): its button on the pill without 3D, lit */
     bool p2dRendimiento = false;
-    /* (v1.18) el efecto que se esta arrastrando por su agarre (su fila, -1 = ninguno): donde caeria lo dice destinoFila() */
+    /* (v1.18) the effect being dragged by its handle (its row, -1 = none): destinoFila() says where it would fall */
     int moviendoFila = -1;
     std::vector<std::string> pestanasNota;
     struct Tesela {
       std::string id, titulo, valor;
-      bool puesta = false;   /* el valor, en el acento */
-      int icono = 0;         /* ver Hud::iconoTesela */
-      bool menu = false;     /* (v1.17) con una flechita que abre su menu (el cuadrito de los FPS) */
-      bool apagada = false;  /* (v1.18) tenue y sin picarse: lo del 3D en una pantalla que no lo tiene */
+      bool puesta = false;   /* the value, in the accent */
+      int icono = 0;         /* see Hud::iconoTesela */
+      bool menu = false;     /* (v1.17) with an arrow that opens its menu (the FPS box) */
+      bool apagada = false;  /* (v1.18) dim and not clickable: the 3D's part on a screen that does not have it */
     };
-    /* (v1.18) las pantallas conectadas, en la barra de arriba del marco (pantallas.h; Rodolfo: «que en el tope vkodyssey
-       detecte y muestre enlistados los display»): su rotulo («DP-4 · Odyssey G90XF») y su clase (0 = normal, 1 = con 3D,
-       2 = un monitor 3D que aun no). `pantalla` = la elegida (-1: no se sabe de ninguna) y `sin3D` = la elegida no hace
-       3D: la pestana del 3D y sus teselas van en gris */
+    /* (v1.18) the connected screens, on the frame's top bar (pantallas.h; Rodolfo: «que en el tope vkodyssey detecte y
+       muestre enlistados los display»): their label («DP-4 · Odyssey G90XF») and their class (0 = normal, 1 = with 3D, 2 =
+       a 3D monitor not supported yet). `pantalla` = the chosen one (-1: none is known) and `sin3D` = the chosen one does
+       not do 3D: the 3D tab and its tiles go grey */
     struct PantallaVista {
       std::string rotulo;
       int clase = 0;
@@ -252,21 +248,21 @@ public:
     std::vector<PantallaVista> pantallas;
     int pantalla = -1;
     bool sin3D = false;
-    /* (v1.18) «Portar el 3D de este monitor», junto a «Informar de un error»: sale con un monitor 3D que aun no tiene
-       soporte conectado (puerto3d.h); armado, pide el segundo clic */
+    /* (v1.18) «Portar el 3D de este monitor», next to «Informar de un error»: it comes out with a 3D monitor not supported
+       yet connected (puerto3d.h); armed, it asks for the second click */
     bool puerto3d = false, puerto3dArmado = false;
     std::vector<Tesela> teselas;
     float aparicion = 1.0f;
     std::vector<ItemPanel> items;
-    /* (v1.16, PR #1) la fila del deslizador mientras se tiene apretado: aqui (antes en la capa) para que el panel, al
-       rehacer la lista cada segundo, la conserve con su bola donde esta */
+    /* (v1.16, PR #1) the slider's row while it is held: here (before in the layer) so that the panel, on remaking the list
+       every second, keeps it with its knob where it is */
     int arrastrando = -1;
-    /* (v1.16) el desplegable abierto (su fila, -1 = ninguno) y la vista de depuracion del panel: solo las dos listas de
-       redes en una columna a la izquierda, para probarlas en vivo con la profundidad a la vista (Rodolfo) */
+    /* (v1.16) the open drop-down (its row, -1 = none) and the panel's debug view: only the two network lists in a column on
+       the left, to try them live with the depth in sight (Rodolfo) */
     int desplegado = -1;
-    float despCorrida[2] = {0.0f, 0.0f};   /* (v1.18) cuanto ha corrido cada grupo de un desplegable por grupos */
+    float despCorrida[2] = {0.0f, 0.0f};   /* (v1.18) how much each group of a grouped drop-down has scrolled */
     bool depuracion = false;
-    /* (v1.17) el menu abierto de una tesela (su numero, -1 = ninguno), sus opciones y cuales van marcadas */
+    /* (v1.17) a tile's open menu (its number, -1 = none), its options and which ones are ticked */
     int teselaMenu = -1;
     std::vector<std::string> menuOpciones;
     std::vector<bool> menuMarcadas;
@@ -275,155 +271,150 @@ public:
     bool previewFps = false;
     std::string mouseKey;   /* (v1.39) the shortcut that takes the mouse to the pill, for the FPS box; empty = none */
     int previewStyle = 0;
-    float corrida = 0.0f;            /* cuanto se ha corrido la lista hacia arriba, en puntos del lienzo */
-    std::string pie;                 /* la frase del pie: lo ultimo que se cambio */
-    std::string version;             /* "OdysseyVK 0.84", abajo a la derecha */
-    /* la actualizacion (v0.95): `actualizacion` = version nueva que hay en GitHub (vacia = ninguna);
-       `alDia` = ya se comprobo y es la ultima. Pintan el boton junto al aspa: amarillo con la
-       flecha si hay una pendiente, flecha verde si esta al dia, gris si no se ha mirado. */
+    float corrida = 0.0f;            /* how much the list has scrolled upwards, in canvas points */
+    std::string pie;                 /* the footer's sentence: the last thing that changed */
+    std::string version;             /* "OdysseyVK 0.84", at the bottom right */
+    /* the update (v0.95): `actualizacion` = new version on GitHub (empty = none); `alDia` = already checked and it is the
+       latest. They paint the button next to the cross: yellow with the arrow if one is pending, green arrow if up to date,
+       grey if not looked at. */
     std::string actualizacion;
     bool alDia = false;
-    /* el boton del idioma (v1.07), a la izquierda del de la actualizacion: abierto, cuelga debajo la
-       lista de los siete idiomas */
+    /* the language button (v1.07), to the left of the update one: open, the list of the seven languages hangs below */
     bool menuIdioma = false;
-    /* el pin a la izquierda del nombre (rama experimental): fijado, el panel se queda encima aunque se
-       pique el juego (sin velo y con el teclado a pedido) */
+    /* the pin to the left of the name (experimental branch): pinned, the panel stays on top even if the game is clicked
+       (without a veil and with the keyboard on demand) */
     bool fijado = false;
-    /* el panel de ajustes (rama experimental): su acento, el color de resaltado de KDE (de fabrica el
-       morado de siempre), y su tamano en puntos del lienzo (0 = el de fabrica, 820 x 600), que se cambia
-       arrastrando la esquina de abajo a la derecha */
+    /* the settings panel (experimental branch): its accent, KDE's highlight colour (by default the usual purple), and its
+       size in canvas points (0 = the default, 820 x 600), which is changed by dragging the bottom right corner */
     float acentoPanel[3] = {0.46f, 0.37f, 0.92f};
     float panelAncho = 0.0f, panelAlto = 0.0f;
-    /* el interruptor AI | Rendimiento junto al logo (rama experimental): el video normal con la red (AI) o
-       sin ella (modo rendimiento) */
+    /* the AI | Rendimiento switch next to the logo (experimental branch): normal video with the network (AI) or without it
+       (performance mode) */
     bool sinRedPanel = false;
-    /* el renglon de las teclas de la pastilla cuando hay atajos cambiados (v1.09); vacio = el de fabrica */
+    /* the pill's line of keys when there are changed shortcuts (v1.09); empty = the default */
     std::string teclas;
-    /* la pastilla del modo rendimiento (rama experimental): el conversor va sin red. Lleva el acento
-       ambar y, en vez de Profundidad, Salida y los botones de tipo de video, un boton con el rayo que
-       despliega el menu del modo: los tres preajustes y los cuatro deslizadores finos.
-       `preajuste` = el puesto (0 suave, 1 medio, 2 intenso; -1 = valores a mano); `rendValor` =
-       mezcla, fuerza, alcance y paralaje (los rangos, en rendimiento.h); `menuRendimiento` = abierto.
-       `teclasRendimiento` es el renglon de las teclas con atajos cambiados (vacio = el de fabrica). */
+    /* the performance mode's pill (experimental branch): the converter runs without a network. It carries the amber accent
+       and, instead of Profundidad, Salida and the video kind buttons, a button with the bolt that drops down the mode's
+       menu: the three presets and the four fine sliders. `preajuste` = the set one (0 soft, 1 medium, 2 intense; -1 =
+       values by hand); `rendValor` = mix, strength, reach and parallax (the ranges, in rendimiento.h); `menuRendimiento` =
+       open. `teclasRendimiento` is the line of keys with changed shortcuts (empty = the default). */
     bool rendimiento = false;
     int preajuste = -1;
     bool menuRendimiento = false;
-    /* el Foco automatico del modo normal (rama experimental): el boton del chip «AI» de la pastilla.
-       `focoVisible` lo ensena (conversor con la red); `focoAuto` = puesto: el plano de la pantalla lo
-       elige la saliencia en cada escena y la Profundidad se esconde. `teclasFoco` es el renglon de las
-       teclas con atajos cambiados mientras esta puesto (vacio = el de fabrica). */
+    /* the normal mode's automatic Focus (experimental branch): the «AI» chip's button on the pill. `focoVisible` shows it
+       (converter with the network); `focoAuto` = on: the saliency chooses the screen plane on each scene and Profundidad is
+       hidden. `teclasFoco` is the line of keys with changed shortcuts while it is on (empty = the default). */
     bool focoVisible = false;
     bool focoAuto = false;
-    /* el hub del modo normal (rama experimental): el boton del chip abre su menu (`menuNormal`), con
-       Auto | Manual; en Auto el menu ensena el plano y la Salida que se calcularon (`focoPlano` 0..100,
-       `focoSalida` en unidades del deslizador) */
+    /* the normal mode's hub (experimental branch): the chip's button opens its menu (`menuNormal`), with Auto | Manual; in
+       Auto the menu shows the computed plane and Salida (`focoPlano` 0..100, `focoSalida` in slider units) */
     bool menuNormal = false;
-    int focoPlano = 0, focoSalida = 0, focoAlcance = 100;   /* el alcance en centesimas (x2,88 = 288) */
-    int focoRelieve = 0;   /* el relieve entre los ojos que da Auto, en px (cuantiles 2..98 %, con los topes) */
+    int focoPlano = 0, focoSalida = 0, focoAlcance = 100;   /* the reach in hundredths (x2.88 = 288) */
+    int focoRelieve = 0;   /* the relief between the eyes Auto gives, in px (quantiles 2..98 %, with the limits) */
     float rendValor[4] = {0.35f, 1.0f, 2.75f, 2.0f};
     std::string teclasRendimiento;
-    int hud = 0;       /* 3 = lente y scaler listos · 0 = ninguno */
-    int red = 2;       /* que red de profundidad esta puesta: 1 = la de Samsung, 2 = la nativa */
-    bool ratonLibre = false;  /* el raton atraviesa la ventana fuera de la pastilla */
-    bool redViva = false;  /* hay conversor abierto (si no, el boton de la red se apaga) */
-    /* Modo de legado: la pastilla se queda solo con lo que ese camino puede tocar (el 3D, la salida
-       y el plano de apoyo). Se cae el boton de la red, el deslizador de la profundidad del conversor y
-       los avisos de las teclas que alli no existen. La pastilla mide 648 px en vez de 824. */
+    int hud = 0;       /* 3 = lens and scaler ready · 0 = none */
+    int red = 2;       /* which depth network is set: 1 = Samsung's, 2 = the native one */
+    bool ratonLibre = false;  /* the mouse goes through the window outside the pill */
+    bool redViva = false;  /* there is an open converter (otherwise, the network button turns off) */
+    /* Legacy mode: the pill is left only with what that path can touch (the 3D, the output and the rest plane). The network
+       button, the converter's depth slider and the notices of the keys that do not exist there drop out. The pill measures
+       648 px instead of 824. */
     bool legado = false;
-    /* La fila de abajo de la pastilla: Facetracking. Solo la enseña el visor (el hub no
-       rastrea), asi que la pastilla del hub no crece. No es un boton: el rastreo no se ofrece
-       a encender ni a apagar, la pastilla dice con que camara se esta siguiendo la trama. */
+    /* The pill's bottom row: face tracking. Only the viewer shows it (the hub does not track), so the hub's pill does not
+       grow. It is not a button: the tracking is not offered to be turned on or off, the pill says which camera the weave is
+       being followed with. */
     bool controlOjo = false;
-    bool rastreoVivo = false;    /* hay hilo de camara abierto (si no, la fila sale apagada) */
-    bool rastreoEstudio = false; /* la camara es la integrada del monitor: "3D Studio" */
-    bool rastreoCara = false;    /* en el ultimo cuadro habia una cara delante */
-    std::string rastreoNota;     /* lo que la camara reporta: "sin cara", "sin pose valida"... */
-    std::string rastreoCamara;   /* lo que anuncia el conductor: "3D Stereo WebCam" */
-    /* (v1.13) el cuadrito a la izquierda de la pastilla con los FPS del juego. `fpsModo` 1 = con DLSS: «DLSS», los
-       del juego y los de la capa (las profundidades que manda); 2 = sin DLSS, con la red sobre un juego: «Modelo
-       de serie», los cuadros nuevos del juego que llegan y los mapas de la red (en `fpsCapa`); 0 = no sale.
-       `fpsCuadro` es el ajuste */
+    bool rastreoVivo = false;    /* there is an open camera thread (otherwise, the row comes out off) */
+    bool rastreoEstudio = false; /* the camera is the monitor's built-in one: "3D Studio" */
+    bool rastreoCara = false;    /* in the last frame there was a face in front */
+    std::string rastreoNota;     /* what the camera reports: "sin cara", "sin pose valida"... */
+    std::string rastreoCamara;   /* what the driver announces: "3D Stereo WebCam" */
+    /* (v1.13) the box to the left of the pill with the game's FPS. `fpsModo` 1 = with DLSS: «DLSS», the game's and the
+       layer's (the depths it sends); 2 = without DLSS, with the network over a game: «Modelo de serie», the game's new
+       frames that arrive and the network's maps (in `fpsCapa`); 0 = it does not come out. `fpsCuadro` is the setting */
     float fpsJuego = 0.0f, fpsCapa = 0.0f;
     int fpsModo = 0;
     bool fpsCuadro = true;
-    /* (v1.18) el estilo del FPS monitor (Rodolfo: «haz que el visor de fps se vea mas acorde a nuestro estilo, al hub del
+    /* (v1.18) the FPS monitor's style (Rodolfo: «haz que el visor de fps se vea mas acorde a nuestro estilo, al hub del
        pill, o que se vea cuadrado, modo compacto, o el modo basico, con solo los 3 fps», «si no hay generacion de cuadros
-       solo muestra los cuadros del juego en el basico»; `fps_estilo` en serve.conf): 0 = completo (la lista de siempre, con
-       lo vigilado) · 1 = como la pastilla (una barra de su alto con las cifras en teselas, la principal en el azul del
-       acento) · 2 = cuadrado (la cifra grande) · 3 = compacto (un renglon) · 4 = basico (sin titulo ni lo vigilado: reales,
-       generados y en pantalla, o solo los del juego si no se generan cuadros) */
+       solo muestra los cuadros del juego en el basico»; `fps_estilo` in serve.conf): 0 = full (the usual list, with what is
+       watched) · 1 = like the pill (a bar of its height with the figures in tiles, the main one in the accent's blue) · 2 =
+       square (the large figure) · 3 = compact (one line) · 4 = basic (without a title or what is watched: real, generated
+       and on screen, or only the game's if no frames are generated) */
     int fpsEstilo = 0;
-    /* (v1.17) lo que se eligio vigilar en el menu de la tesela del cuadrito: una fila por cosa, con sus valores (el
-       numero y su unidad). Con alguna, el cuadrito sale tambien sin juego (sobre un video), como «Monitor» */
+    /* (v1.17) what was chosen to be watched in the box tile's menu: one row per thing, with its values (the number and its
+       unit). With any, the box comes out without a game too (over a video), as «Monitor» */
     struct FilaMonitor {
       std::string rotulo;
       std::vector<std::pair<std::string, std::string>> valores;
     };
     std::vector<FilaMonitor> monitor, previewRows;   /* `previewRows`: the panel's (v1.38) */
-    /* (v1.18) la generacion de cuadros de MAKO desde el cuadrito: el clic derecho abre su menu (`menuFg`), como el de
-       vkDaedalus (Rodolfo: «que click derecho en el contador de fps muestre opciones de generacion de frames, haz lo
-       mismo que vkdaedalus»). Lo que dice el perfil del juego en el conf.toml de MAKO (ver mako.h) */
+    /* (v1.18) MAKO's frame generation from the box: the right click opens its menu (`menuFg`), like vkDaedalus's (Rodolfo:
+       «que click derecho en el contador de fps muestre opciones de generacion de frames, haz lo mismo que vkdaedalus»).
+       What the game's profile says in MAKO's conf.toml (see mako.h) */
     bool menuFg = false;
     struct Fg {
-      bool mako = false;          /* MAKO esta en el equipo */
-      bool generador = false;     /* su modelo propio, MAKO FG (mako-fg-host): el de MAKO o el que instalo OdysseyVK */
-      bool generadorJuego = true; /* y el juego que corre lo recibio (su MAKO_FG_HOST, o MAKO tiene el suyo) */
-      /* (v1.18) su instalacion desde el menu (Rodolfo: «offer an install button»): el boton sale sin MAKO FG */
+      bool mako = false;          /* MAKO is on the computer */
+      bool generador = false;     /* its own model, MAKO FG (mako-fg-host): MAKO's or the one OdysseyVK installed */
+      bool generadorJuego = true; /* and the running game got it (its MAKO_FG_HOST, or MAKO has its own) */
+      /* (v1.18) its installation from the menu (Rodolfo: «offer an install button»): the button comes out without MAKO FG */
       bool instalando = false;
-      float avance = 0.0f;        /* 0 a 1 */
-      long megas = 19;            /* lo que baja, para el boton */
-      bool lsfg = false;          /* y el de Lossless Scaling (su Lossless.dll en Steam) */
-      int modelo = 0;             /* el del perfil: 0 = LSFG (lossless-scaling), 1 = MAKO FG (mako-fg) */
-      bool enJuego = false;       /* y su capa, cargada en el juego */
-      std::string exe;            /* el ejecutable del juego; vacio = el 3D no esta sobre un juego */
+      float avance = 0.0f;        /* 0 to 1 */
+      long megas = 19;            /* what it downloads, for the button */
+      bool lsfg = false;          /* and Lossless Scaling's (its Lossless.dll in Steam) */
+      int modelo = 0;             /* the profile's: 0 = LSFG (lossless-scaling), 1 = MAKO FG (mako-fg) */
+      bool enJuego = false;       /* and its layer, loaded in the game */
+      std::string exe;            /* the game's executable; empty = the 3D is not over a game */
       bool puesta = false;
       int multiplicador = 2;
       int flujo = 85;             /* % */
       bool rendimiento = false;
-      std::string aviso;          /* el pie: lo que paso al tocar, o por que no se puede */
-      /* (v1.18) lo que el visor ajusta solo (fgauto.h): el flujo y el modo rendimiento que quedaron, o como va la prueba.
-         El menu ya no los pregunta (Rodolfo: «en el de mako solo pregunte la cifra de multiplicacion») */
+      std::string aviso;          /* the footer: what happened on touching, or why it cannot be done */
+      /* (v1.18) what the viewer adjusts by itself (fgauto.h): the flow and performance mode left, or how the test is going.
+         The menu no longer asks for them (Rodolfo: «en el de mako solo pregunte la cifra de multiplicacion») */
       std::string automatico;
-      /* (v1.18) sobre un video, el menu es el de la generacion de cuadros de los videos (fgvideo.h): encendida o no y su
-         multiplicador, en serve.conf. Antes salia el de MAKO entero en gris con «Sin un juego debajo» */
+      /* (v1.18) over a video, the menu is that of the videos' frame generation (fgvideo.h): on or off and its multiplier,
+         in serve.conf. Before, MAKO's whole one came out in grey with «Sin un juego debajo» */
       bool video = false, videoPuesta = false;
       int videoMult = 2;
-      /* (v1.18) y el reescalado de los videos (reescala.h; Rodolfo, con el menu sobre un video: «si se puede que tambien
-         se puedan reescalar los videos desde aqui»): encendido o no, y lo que esta haciendo («1080p → 2160p») */
+      /* (v1.18) and the videos' upscaling (reescala.h; Rodolfo, with the menu over a video: «si se puede que tambien
+         se puedan reescalar los videos desde aqui»): on or off, and what it is doing («1080p → 2160p») */
       bool reescala = false;
       std::string reescalaDicho;
-      int reescalaFinal = 0;      /* (v1.23) su resolucion final: 0 pantalla, 1 1080p, 2 1440p, 3 4K, 4 6K, 5 8K */
-      float enPantalla = 0.0f;    /* los cuadros que llegan al visor por segundo, generados incluidos */
-      /* (v1.18) lo que cuenta el contador, debajo de MAKO (Rodolfo: «you can see what are the generating frames»): por
-         segundo, los cuadros del juego y los generados; 0 = sin contador */
+      int reescalaFinal = 0;      /* (v1.23) its final resolution: 0 screen, 1 1080p, 2 1440p, 3 4K, 4 6K, 5 8K */
+      float enPantalla = 0.0f;    /* the frames that reach the viewer per second, generated ones included */
+      /* (v1.18) what the counter counts, below MAKO (Rodolfo: «you can see what are the generating frames»): per second,
+         the game's frames and the generated ones; 0 = without a counter */
       float reales = 0.0f, generados = 0.0f;
       bool medida = false;        /* (v1.38) the count is there, even at zero (a paused game): the rows stay */
-      /* (v1.18) el tiempo por cuadro del juego elegido en lo vigilado: sin DLSS, el cuadrito dice tambien reales, generados y
-         en pantalla (Rodolfo: «enabling game frame time also implies that non dlss model counter show real, generated and on
+      /* (v1.18) the game's frame time chosen in what is watched: without DLSS, the box also says real, generated and on
+         screen (Rodolfo: «enabling game frame time also implies that non dlss model counter show real, generated and on
          screen») */
       bool tiempoCuadro = false;
-      /* (v1.27) el ritmo (mako::Perfil::adaptativa), el refresco de la pantalla de la sesion y si el juego va dentro de
-         gamescope: fijo y dentro de gamescope, el menu dice en cuantos cuadros de verdad deja MAKO al juego */
+      /* (v1.27) the pacing (mako::Perfil::adaptativa), the refresh of the session's screen and whether the game goes inside
+         gamescope: fixed and inside gamescope, the menu says how many real frames MAKO leaves the game at */
       bool adaptativa = false, enGamescope = false;
       float hzPantalla = 0.0f;
-      /* (v1.27) como presenta el juego, de su capa: el VkPresentModeKHR de su cadena, o -1 si no se sabe (2 y 3 son FIFO) */
+      /* (v1.27) how the game presents, from its layer: its swapchain's VkPresentModeKHR, or -1 if not known (2 and 3 are
+         FIFO) */
       int modoPresenta = -1;
     } fg;
-    /* (v1.14) en la pestana Juegos, en medio del pie del panel: el parametro de Steam para la profundidad de DLSS y
-       su boton Copiar (Rodolfo: «el parametro ahi, por el centro»). `pieParametro` vacio = no sale. Recien copiado
-       (`pieCopiado`), el boton dice `pieCopiadoTexto` un momento; `pieAyuda`, al pasar el raton */
+    /* (v1.14) in the Juegos tab, in the middle of the panel's footer: the Steam parameter for DLSS's depth and its Copiar
+       button (Rodolfo: «el parametro ahi, por el centro»). `pieParametro` empty = it does not come out. Just copied
+       (`pieCopiado`), the button says `pieCopiadoTexto` for a moment; `pieAyuda`, on hovering */
     std::string pieParametro, pieCopiar, pieCopiadoTexto, pieAyuda;
     bool pieCopiado = false;
-    /* (v1.16) en vez del boton Copiar, una casilla (`pieValor`) con `pieParametro` al lado: ODYSSEYVK=1 para todos los
-       juegos, en el pie de Juegos; su recordatorio (`pieAyuda`) solo al pasar el raton (Rodolfo: «put a reminder to
-       enable the option either per game or globally for DLSS depth, show it only after hovering, place the option
-       there for the global setting») */
+    /* (v1.16) instead of the Copiar button, a checkbox (`pieValor`) with `pieParametro` next to it: ODYSSEYVK=1 for all the
+       games, in Juegos' footer; its reminder (`pieAyuda`) only on hovering (Rodolfo: «put a reminder to enable the option
+       either per game or globally for DLSS depth, show it only after hovering, place the option there for the global
+       setting») */
     bool pieInterruptor = false, pieValor = false;
   };
 
   enum Hit {
     HitNone = 0,
-    Hit3D,             /* el interruptor ON/OFF del 3D */
+    Hit3D,             /* the 3D's ON/OFF switch */
     HitDepth,
     HitPopout,
     HitRed,
@@ -433,153 +424,152 @@ public:
     HitAskConv,
     HitAskDont,
     HitAskClose,
-    HitAskAyuda,       /* el "?" de la tarjeta: no manda nada, solo cambia el texto al pasar por encima */
-    HitAskActualizar,  /* la tarjeta de la actualizacion (v0.95): instalar, luego, no avisar mas */
+    HitAskAyuda,       /* the card's "?": it sends nothing, it only changes the text on hovering */
+    HitAskActualizar,  /* the update's card (v0.95): install, later, do not say it again */
     HitAskLuego,
     HitAskNoAvisar,
-    HitRecordar,       /* la casilla de «no volver a preguntar» de la pastilla */
-    HitModoNormal,     /* los dos botones de icono de la pastilla: video normal ... */
-    HitModoDividido,   /* ... video dividido ... */
-    HitModoSuave,      /* ... y video dividido suavizado (v0.83) */
-    HitEngranaje,      /* el engranaje de la pastilla: abre el panel de ajustes */
-    HitP2dCerrar,      /* (v1.18) la pastilla sin 3D: su aspa, */
-    HitP2dEfectos,     /* el interruptor de los efectos */
-    HitP2dRend,        /* el modo rendimiento: sin profundidad (shaderhub.h) */
-    HitP2dFg,          /* y la generacion de cuadros: encenderla o apagarla, */
-    HitP2dFgMenos,     /* un multiplicador menos */
-    HitP2dFgMas,       /* o uno mas */
-    HitPreajuste1,     /* los tres preajustes del menu del rayo (rama experimental) */
+    HitRecordar,       /* the pill's «do not ask again» checkbox */
+    HitModoNormal,     /* the pill's two icon buttons: normal video ... */
+    HitModoDividido,   /* ... split video ... */
+    HitModoSuave,      /* ... and softened split video (v0.83) */
+    HitEngranaje,      /* the pill's gear: opens the settings panel */
+    HitP2dCerrar,      /* (v1.18) the pill without 3D: its cross, */
+    HitP2dEfectos,     /* the effects switch */
+    HitP2dRend,        /* the performance mode: without depth (shaderhub.h) */
+    HitP2dFg,          /* and the frame generation: turning it on or off, */
+    HitP2dFgMenos,     /* one multiplier less */
+    HitP2dFgMas,       /* or one more */
+    HitPreajuste1,     /* the three presets of the bolt's menu (experimental branch) */
     HitPreajuste2,
     HitPreajuste3,
-    HitRendimientoMenu,   /* el boton del rayo: abre y cierra su menu */
-    HitFocoAuto,          /* el boton del chip «AI» del modo normal: abre y cierra su menu */
-    HitNormalAuto,        /* su menu: Auto (plano y Salida automaticos) ... */
-    HitNormalManual,      /* ... o Manual (Profundidad y Salida a mano) */
-    HitRendMezcla,        /* los cuatro deslizadores del menu del rayo */
+    HitRendimientoMenu,   /* the bolt's button: opens and closes its menu */
+    HitFocoAuto,          /* the normal mode's «AI» chip button: opens and closes its menu */
+    HitNormalAuto,        /* its menu: Auto (automatic plane and Salida) ... */
+    HitNormalManual,      /* ... or Manual (Profundidad and Salida by hand) */
+    HitRendMezcla,        /* the four sliders of the bolt's menu */
     HitRendFuerza,
     HitRendAlcance,
     HitRendParalaje,
-    HitRendFondo,         /* dentro del menu del rayo, sobre nada que se pique */
-    HitPanel,          /* dentro del panel de ajustes, sobre nada que se pique */
+    HitRendFondo,         /* inside the bolt's menu, over nothing clickable */
+    HitPanel,          /* inside the settings panel, over nothing clickable */
     HitPanelCerrar,
-    HitPanelActualizar,   /* el boton de la actualizacion, junto al aspa (v0.95) */
-    HitPanelIdioma,       /* el boton del idioma (v1.07): abre y cierra la lista */
-    HitPanelIdiomaOpcion, /* un idioma de la lista: `sub` = cual (idioma::Lengua) */
-    HitPanelFijar,        /* el pin junto al nombre: fijar el panel encima (rama experimental) */
-    HitPanelPinPestana,   /* (v1.18) el pin de una pestana: `sub` = cual. Esa se abre de entrada */
-    HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
-    HitPanelError,        /* (v1.18) el boton de abajo a la izquierda del marco: informar de un error (informe.h) */
-    HitPanelPantalla,     /* (v1.18) una pantalla de la barra de arriba: `sub` = cual (State::pantallas) */
-    HitPanelPuerto3D,     /* (v1.18) «Portar el 3D de este monitor», junto al de informar de un error */
-    HitPanelRedimensionar, /* la esquina de abajo a la derecha: cambiar el tamano del panel (rama experimental) */
-    HitPanelModoRed,      /* el interruptor AI | Rendimiento: `sub` 0 = AI (con la red), 1 = Rendimiento (sin red) */
-    HitModoRed,           /* (v1.12) el mismo interruptor, en la pastilla del video: pasa al otro extremo en marcha */
-    HitPeli,              /* (v1.18) el boton «Movie Mode» de la pastilla */
-    HitPanelPestana,   /* `sub` = cual */
-    HitPanelTitulo,    /* la cabecera: arrastrandola se mueve el panel (v0.86) */
-    HitPanelItem,      /* `item` = que fila; `sub` = que opcion (o 1 = el aspa de quitar); `frac` = deslizador */
-    HitPanelCopiar,    /* (v1.14) el boton Copiar del pie de la pestana Juegos: el parametro de Steam */
-    HitPanelTesela,    /* (v1.16) una tesela chica de los lados: `sub` = cual (State::teselas) */
-    HitPanelVolver,    /* (v1.16) la flecha de volver a la pastilla, junto al aspa */
-    /* (v1.18) la generacion de cuadros: el cuadrito (su clic derecho abre el menu), el menu, y sus opciones: fila * 8 +
-       la opcion, desde HitFgOpcion0. La fila 5 es el boton de instalar MAKO FG */
+    HitPanelActualizar,   /* the update's button, next to the cross (v0.95) */
+    HitPanelIdioma,       /* the language button (v1.07): opens and closes the list */
+    HitPanelIdiomaOpcion, /* a language of the list: `sub` = which one (idioma::Lengua) */
+    HitPanelFijar,        /* the pin next to the name: pin the panel on top (experimental branch) */
+    HitPanelPinPestana,   /* (v1.18) a tab's pin: `sub` = which one. That one opens at first */
+    HitPanelRaya,         /* (v1.23) a preview's line: it is dragged */
+    HitPanelError,        /* (v1.18) the button at the bottom left of the frame: report a bug (informe.h) */
+    HitPanelPantalla,     /* (v1.18) a screen of the top bar: `sub` = which one (State::pantallas) */
+    HitPanelPuerto3D,     /* (v1.18) «Portar el 3D de este monitor», next to the one to report a bug */
+    HitPanelRedimensionar, /* the bottom right corner: resize the panel (experimental branch) */
+    HitPanelModoRed,      /* the AI | Rendimiento switch: `sub` 0 = AI (with the network), 1 = Rendimiento (without) */
+    HitModoRed,           /* (v1.12) the same switch, on the video's pill: goes to the other end on the go */
+    HitPeli,              /* (v1.18) the pill's «Movie Mode» button */
+    HitPanelPestana,   /* `sub` = which one */
+    HitPanelTitulo,    /* the header: dragging it moves the panel (v0.86) */
+    HitPanelItem,      /* `item` = which row; `sub` = which option (or 1 = the remove cross); `frac` = slider */
+    HitPanelCopiar,    /* (v1.14) the Copiar button of the Juegos tab's footer: the Steam parameter */
+    HitPanelTesela,    /* (v1.16) a small side tile: `sub` = which one (State::teselas) */
+    HitPanelVolver,    /* (v1.16) the arrow back to the pill, next to the cross */
+    /* (v1.18) the frame generation: the box (its right click opens the menu), the menu, and its options: row * 8 + the
+       option, from HitFgOpcion0. Row 5 is the button to install MAKO FG */
     HitFgCuadro,
     HitFgFondo,
     HitFgOpcion0,
     HitFgOpcionFin = HitFgOpcion0 + 47
   };
 
-  /* ---- atlas (se construye una vez en CPU y se sube como R8) ---- */
+  /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
   bool buildAtlas(std::string *err);
   const std::vector<uint8_t> &atlasPixels() const { return atlas_; }
   int atlasW() const { return aw_; }
   int atlasH() const { return ah_; }
   bool hasText() const { return hasText_; }
 
-  /* ---- estado visible ---- */
+  /* ---- visible state ---- */
   State &state() { return st_; }
   const State &state() const { return st_; }
   void setInfo(const std::string &s) { info_ = s; }
-  /* texto del aviso: por defecto el de la aplicacion oficial; el servicio pone aqui
-     el titulo de la pelicula que esta dando pantalla completa */
+  /* text of the notice: by default the official application's; the service puts here the title of the film going full
+     screen */
   void setAskText(const std::string &titulo, const std::string &cuerpo) {
     askTitulo_ = titulo;
     askCuerpo_ = cuerpo;
   }
 
-  /* ---- cuadro de la superposición y pruebas de golpe de ratón ---- */
-  /* altoLogico: alto de la pantalla en puntos logicos (los que ve el escritorio). Lo usa la
-     tarjeta del hub, que vive en el escritorio: con el panel al 150% son 1440 y no los 2160
-     fisicos. El visor NO lo pasa: cuando el panel entra en el modo 3D se queda con escala 1 y
-     alli la pastilla se dibuja en pixeles fisicos, asi que mide lo mismo con el panel en 2 o en 3.
-     setScale deja el tamano fijo a mano (Ctrl+Shift+7 / 8 en el visor, --ui-escala al arrancar). */
-  void begin(int w, int h, float altoLogico = 0.0f);  /* limpia y calcula la disposición */
-  void setScale(float s) { scUser_ = s; }             /* 0 = tamano automatico */
+  /* ---- the overlay's frame and mouse hit tests ---- */
+  /* altoLogico: the screen's height in logical points (the ones the desktop sees). Used by the hub's card, which lives on
+     the desktop: with the panel at 150 % it is 1440 and not the physical 2160. The viewer does NOT pass it: when the panel
+     goes into 3D mode it stays at scale 1 and there the pill is drawn in physical pixels, so it measures the same with the
+     panel in 2 or in 3. setScale leaves the size fixed by hand (Ctrl+Shift+7 / 8 in the viewer, --ui-escala at
+     start-up). */
+  void begin(int w, int h, float altoLogico = 0.0f);  /* cleans and computes the layout */
+  void setScale(float s) { scUser_ = s; }             /* 0 = automatic size */
   float scale() const { return sc_; }
   const std::vector<HudVertex> &vertices() const { return v_; }
   int vertexCount() const { return (int)v_.size(); }
-  /* de cuanto es la pastilla que se dibujo en el ultimo `begin`: 824 de normal, 648 en modo de legado
-     (o menos si la ventana es angosta). Lo mide la prueba de `ctl hud`. */
+  /* how wide the pill drawn in the last `begin` is: 824 normally, 648 in legacy mode (or less if the window is narrow). The
+     `ctl hud` test measures it. */
   float panelW() const { return panelW_; }
   float panelH() const { return panelH_; }
   Hit hit(float mx, float my) const;
-  void dragTo(Hit which, float mx);    /* arrastre sobre un control deslizante */
+  void dragTo(Hit which, float mx);    /* dragging over a slider */
   void toggle3D();
   void toggleOverlay();
-  /* la pastilla a la vista sin más (PB, o el raton en el rincon de arriba a la derecha) */
+  /* the pill in sight with nothing else (PB, or the mouse in the top right corner) */
   void showOverlay() { st_.overlayOn = true; }
   void nudgeDepth(int delta);
   void nudgePopout(int delta);
-  /* el raton llega en pixeles reales de la ventana y se pasa al espacio virtual */
+  /* the mouse arrives in the window's real pixels and is taken to the virtual space */
   void setMouse(float x, float y) { mx_ = x / sc_, my_ = y / sc_; }
   bool interactive() const { return st_.overlayOn || st_.ask; }
 
-  /* Área útil de la ventana: lo que hay debajo de la pastilla sigue dibujando vídeo. */
+  /* Useful area of the window: what is under the pill keeps drawing video. */
   bool overlayVisible() const { return st_.overlayOn; }
-  /* (v1.17) el cuadrito de los FPS del juego a la vista (sale aunque la pastilla este oculta) */
+  /* (v1.17) the game's FPS box in sight (it comes out even if the pill is hidden) */
   bool cuadroFps() const { return st_.fpsCuadro && (st_.fpsModo != 0 || !st_.monitor.empty() || st_.fg.medida || st_.fg.reales > 0.5f); }
-  /* (v1.18) donde quedaron el cuadrito y el menu de la generacion de cuadros (pixeles del lienzo), para la region de
-     entrada: el clic derecho en el cuadrito tiene que llegar al visor */
+  /* (v1.18) where the box and the frame generation menu were left (canvas pixels), for the input region: the right click on
+     the box has to reach the viewer */
   bool cuadroFpsBounds(float *x, float *y, float *w, float *h) const;
   bool menuFgBounds(float *x, float *y, float *w, float *h) const;
 
-  /* Cuadro ocupado por el aviso / la pastilla en la disposicion actual, en pixeles
-     reales de la ventana (los mismos que llevan los vertices). Lo usa la superposicion
-     de Wayland para recortar su ventana justo a esa esquina. */
+  /* Square taken by the notice / the pill in the current layout, in the window's real pixels (the same the vertices carry).
+     The Wayland overlay uses it to trim its window exactly to that corner. */
   bool askBounds(float *x, float *y, float *w, float *h) const;
-  /* lo mismo para el panel de ajustes, y `flotanteBounds` da el que este puesto de los dos (el panel
-     manda): es la caja que la capa de Wayland recorta */
+  /* the same for the settings panel, and `flotanteBounds` gives whichever of the two is up (the panel rules): it is the box
+     the Wayland layer trims */
   bool panelBounds(float *x, float *y, float *w, float *h) const;
-  /* (v1.23) la zona de la raya de la vista previa (en pixeles de verdad), para la region de entrada; la clase de vista que
-     hay puesta (0 efectos, 1 profundidad, 2 reescalado; -1 ninguna); y llevar la raya a donde esta el raton */
+  /* (v1.23) the area of the preview's line (in real pixels), for the input region; the kind of view that is on (0 effects,
+     1 depth, 2 upscaling; -1 none); and taking the line to where the mouse is */
   bool rayaBounds(float *x, float *y, float *w, float *h) const;
   int vistaClase() const { return !(st_.vistaEfectos && st_.vistaEnVivo) ? -1 : st_.vistaHaz ? 3 : st_.vistaReescalado ? 2 : st_.vistaProfundidad ? 1 : 0; }
-  /* (v1.25) la orilla derecha de la columna del panel con una vista previa puesta, en partes del lienzo */
+  /* (v1.25) the right edge of the panel's column with a preview on, in parts of the canvas */
   float vistaOrilla() const { return lienzoW_ > 0.0f ? rayaIzq_ / lienzoW_ : 0.0f; }
   void arrastraRaya(float mxa);
   bool flotanteBounds(float *x, float *y, float *w, float *h) const {
     return st_.panel ? panelBounds(x, y, w, h) : askBounds(x, y, w, h);
   }
-  /* El golpe con sus senas: que fila del panel, que parte de ella y por donde va el deslizador. */
+  /* The hit with its details: which row of the panel, which part of it and where the slider is. */
   Hit hitDetalle(float mx, float my, int *item, int *sub, float *frac) const;
-  /* arrastrando el deslizador de la fila `item`: la fraccion que corresponde a esa x del raton */
+  /* dragging the slider of row `item`: the fraction that x of the mouse corresponds to */
   float fracDeslizador(int item, float mx) const;
-  /* la rueda del raton sobre la lista del panel (positivo = bajar) */
+  /* the mouse wheel over the panel's list (positive = down) */
   void correr(float cuanto);
-  /* (v1.18) la vista previa de los efectos del ultimo dibujo, en fracciones del lienzo: donde pinta el visor el juego y
-     la x de la raya (a la izquierda sin efectos, a la derecha con ellos); falso si no hay */
+  /* (v1.18) the effects preview of the last drawing, in fractions of the canvas: where the viewer paints the game and the x
+     of the line (without effects to the left, with them to the right); false if there is none */
   bool vistaPantalla(float *x, float *y, float *w, float *h, float *corte) const;
-  /* (v1.18) arrastrando un efecto (State::moviendoFila): el puesto en que caeria con el raton donde esta, contando solo las
-     filas `arrastrable` (0 = el primero); -1 si no se arrastra nada */
+  /* (v1.18) dragging an effect (State::moviendoFila): the place it would fall in with the mouse where it is, counting only
+     the `arrastrable` rows (0 = the first); -1 if nothing is being dragged */
   int destinoFila() const;
-  /* (v1.18) con el raton encima de un boton de correr de un desplegable por grupos: lo corre `dt` segundos (empieza
-     despacio y acelera un poco: de ~140 a ~320 puntos por segundo en 1,5 s). Verdadero si se movio: hay que repintar */
+  /* (v1.18) with the mouse over a scroll button of a grouped drop-down: scrolls it for `dt` seconds (it starts slowly and
+     speeds up a little: from ~140 to ~320 points per second in 1.5 s). True if it moved: it has to be repainted */
   bool autodesplazar(float dt);
   bool autodesplazando() const { return autoDir_ != 0; }
-  /* Cuanto mide una etiqueta con la fuente de la interfaz: para comprobar que el texto de un boton
-     cabe en su caja sin mirar la pantalla (con la letra mal medida los rotulos se salian del recuadro). */
+  /* How much a label measures with the interface's font: to check that a button's text fits its box without looking at the
+     screen (with the letters badly measured the labels left their frame). */
   float mideTexto(const std::string &s, float px) const { return textWidth(s, px); }
-  /* caja del boton de la red: la usa la depuracion (ODYSSEY_GOLPE=red) para pulsarlo sin raton */
+  /* box of the network button: the debugging (ODYSSEY_GOLPE=red) uses it to press it without a mouse */
   bool redBounds(float *x, float *y, float *w, float *h) const {
     if (btnRed_.w <= 0.0f) return false;
     if (x) *x = btnRed_.x;
@@ -590,39 +580,40 @@ public:
   }
   bool pillBounds(float *x, float *y, float *w, float *h) const;
 
-  /* ---- (v1.18) las animaciones ----
+  /* ---- (v1.18) the animations ----
      Rodolfo: «crea animaciones discretas y elegantes para todo elemento de la interfaz que consideres apropiado, como por
      ejemplo una inclinacion de las tarjetas de juego hacia la posicion del mouse».
-     La interfaz se rehace entera en cada `begin`; lo que se anima es un numero con nombre (el realce de una fila, la bola
-     de un interruptor, la inclinacion de una caratula) que en cada `begin` se acerca a donde tiene que estar, segun el
-     tiempo que paso desde el anterior. La primera vez que se ve, nace ya en su sitio: un solo `begin` (un volcado, la
-     tarjeta del servicio) pinta lo de siempre. Solo se animan si quien ensena la interfaz lo pide (`animaciones(true)`):
-     tiene que volver a pintar mientras `animando()` diga que queda algo en camino. */
+     The interface is remade whole on each `begin`; what is animated is a named number (a row's highlight, a switch's knob,
+     a cover's tilt) that on each `begin` gets closer to where it has to be, according to the time since the previous one.
+     The first time it is seen, it is born in place: a single `begin` (a dump, the service's card) paints the usual. They
+     are only animated if whoever shows the interface asks for it (`animaciones(true)`): it has to paint again while
+     `animando()` says something is on its way. */
   void animaciones(bool si) { animar_ = si; }
   bool conAnimaciones() const { return animar_; }
   bool animando() const { return animar_ && animando_; }
-  /* el reloj a mano, en segundos (las pruebas: `ctl hud` con ODYSSEYVK_HUD_ANIMA); negativo, el de verdad */
+  /* the clock by hand, in seconds (the tests: `ctl hud` with ODYSSEYVK_HUD_ANIMA); negative, the real one */
   void relojDePrueba(double t) { relojPrueba_ = t; }
-  /* el raton sobre algo que lo sigue aunque no cambie de sitio (una caratula, que se inclina hacia el): hay que repintar */
+  /* the mouse over something that follows it even if it does not change place (a cover, which tilts towards it): it has to
+     be repainted */
   bool ratonVivo(float mx, float my) const;
-  /* Lo que cambio desde el ultimo pintado, en pixeles de la ventana (los de los vertices): la caja que encierra todo
-     cuadro o caratula que no estaba igual. Falso si no cambio nada. Quien pinta en la CPU (la capa de Wayland) repinta
-     solo esa caja: MEDIDO en 4K, el panel entero cuesta ~19 ms y una caratula que se inclina, menos de 1.
-     La primera vez, o tras `olvidaPintado`, es la ventana entera. Apunta lo de ahora como pintado. */
+  /* What changed since the last painting, in window pixels (the vertices'): the box enclosing every square or cover that
+     was not the same. False if nothing changed. Whoever paints on the CPU (the Wayland layer) repaints only that box:
+     MEASURED on 4K, the whole panel costs ~19 ms and a tilting cover, less than 1. The first time, or after
+     `olvidaPintado`, it is the whole window. It notes the current one as painted. */
   bool zonaCambiada(float *x, float *y, float *w, float *h);
-  /* (v1.18) el panel a pantalla completa con su velo: lo de detras se ve a traves, oscurecido. Solo ahi vale la pena
-     pedirle al compositor que lo desenfoque (la tarjeta de la orilla, la columna de la vista previa y la ventana del
-     escritorio son casi opacas: el desenfoque no se veria y costaria igual) */
+  /* (v1.18) the full-screen panel with its veil: what is behind is seen through, darkened. Only there is it worth asking
+     the compositor to blur it (the card at the edge, the preview's column and the desktop window are almost opaque: the
+     blur would not be seen and would cost the same) */
   bool fondoVelado() const { return st_.panel && st_.marco && !st_.marcoVentana && !st_.depuracion && !st_.vistaEfectos; }
-  /* (v1.18) lo que sube la interfaz al empezar a aparecer, en pixeles de la ventana (los 90 puntos del marco, a su
-     escala): lo mismo que usa dibujaPanel para `desplazY_`. Vale tras un `begin` */
+  /* (v1.18) what the interface rises when it starts appearing, in window pixels (the frame's 90 points, at its scale): the
+     same dibujaPanel uses for `desplazY_`. Valid after a `begin` */
   float subidaAparicion() const {
     const float vw = (float)W_ / sc_, vh = (float)H_ / sc_;
     const float s = st_.marcoVentana ? 1.0f : std::max(0.5f, std::min(1.0f, std::min(vw / 1280.0f, vh / 720.0f)));
     return 90.0f * s * sc_;
   }
   void olvidaPintado() { pintado_.clear(), hayPintado_ = false; }
-  /* caja de la casilla de la pastilla, en pixeles reales (para la prueba y para ODYSSEY_GOLPE) */
+  /* box of the pill's checkbox, in real pixels (for the test and for ODYSSEY_GOLPE) */
   bool recordarBounds(float *x, float *y, float *w, float *h) const {
     if (chkRecordar_.w <= 0.0f) return false;
     if (x) *x = chkRecordar_.x * sc_;
@@ -631,11 +622,11 @@ public:
     if (h) *h = chkRecordar_.h * sc_;
     return true;
   }
-  /* Los vertices del ultimo `begin` pintados en la CPU sobre un lienzo de ancho x alto cuyo origen
-     esta en (ox, oy) de la ventana. Sale RGBA en coma flotante, color ya multiplicado por opacidad. */
+  /* The vertices of the last `begin` painted on the CPU on a width x height canvas whose origin is at (ox, oy) of the
+     window. It outputs floating point RGBA, colour already multiplied by opacity. */
   void pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> &acum) const;
-  /* La punta derecha de la caja que ocuparia la pastilla, aun estando ocultada. Es el rincon que
-     el visor deja pinchable para que el raton pueda devolver la pastilla sin usar el teclado. */
+  /* The right end of the box the pill would take, even when hidden. It is the corner the viewer leaves clickable so that
+     the mouse can bring the pill back without using the keyboard. */
   bool huecoDeLaPastilla(float *x, float *y, float *w, float *h) const;
 
 private:
@@ -655,72 +646,71 @@ private:
   void icono(Rect r, const Rect &m, float cr, float cg, float cb, float ca, float fx0 = 0.0f, float fy0 = 0.0f,
              float fx1 = 1.0f, float fy1 = 1.0f);
   float muestra(float u, float v) const;
-  /* el paisaje de las teselas y de los botones de la pastilla: `apretado` lo estrecha (cada mitad
-     del video dividido), `luz` lo apaga (el boton que no esta puesto) y `radio` > 0 le redondea las
-     esquinas tapandolas con el color `fondo` */
+  /* the landscape of the tiles and the pill's buttons: `apretado` narrows it (each half of the split video), `luz` dims it
+     (the button that is not on) and `radio` > 0 rounds its corners covering them with the colour `fondo` */
   void paisaje(Rect r, float apretado, float luz, float radio, const float *fondo, const float *tinte = nullptr);
   void dibujaPanel(int vw, int vh);
-  /* recorte de todo lo que se pinte mientras este puesto (la lista del panel, que corre) */
+  /* clipping of everything painted while it is on (the panel's list, which scrolls) */
   Rect recorte_;
   bool hayRecorte_ = false;
   struct ImagenCpu {
-    Rect caja, recorte;      /* en puntos del lienzo virtual */
+    Rect caja, recorte;      /* in points of the virtual canvas */
     const uint8_t *px = nullptr;
     int w = 0, h = 0;
     float radio = 0.0f;
-    size_t orden = 0;        /* (v1.14) cuantos vertices habia en v_ al ponerla: se pinta en su turno, no encima de todo */
-    float alfa = 1.0f;       /* (v1.16) con el panel apareciendo, se hace opaca con el */
-    bool gris = false;       /* (v1.16) sin color y mas oscura */
-    /* (v1.18) la carta que se inclina hacia el raton: girada `incX` radianes en torno a su eje horizontal e `incY` en
-       torno al vertical (el lado del raton se aleja, como si se apretara ahi), vista en perspectiva desde enfrente de su
-       centro y agrandada `escala`. `filo`: un marco de ese grueso (puntos) en `filoColor`, con `filoAlfa`, que se
-       inclina con ella; `brillo`: un reflejo suave en ese punto de la carta (0..1 de su ancho y de su alto), de esa
-       fuerza. Sin `px`, la carta es lisa, de `color` (el juego sin caratula) */
+    size_t orden = 0;        /* (v1.14) how many vertices there were in v_ when it was put: it is painted in its turn, not on top of everything */
+    float alfa = 1.0f;       /* (v1.16) with the panel appearing, it becomes opaque with it */
+    bool gris = false;       /* (v1.16) without colour and darker */
+    /* (v1.18) the card that tilts towards the mouse: turned `incX` radians about its horizontal axis and `incY` about the
+       vertical one (the mouse's side moves away, as if pressed there), seen in perspective from in front of its centre and
+       enlarged `escala`. `filo`: a frame of that thickness (points) in `filoColor`, with `filoAlfa`, which tilts with it;
+       `brillo`: a soft reflection at that point of the card (0..1 of its width and height), of that strength. Without `px`,
+       the card is plain, of `color` (the game without a cover) */
     float incX = 0.0f, incY = 0.0f, escala = 1.0f;
     float filo = 0.0f, filoColor[3] = {0.0f, 0.0f, 0.0f}, filoAlfa = 0.0f;
     float brilloX = 0.5f, brilloY = 0.5f, brillo = 0.0f;
     float color[3] = {0.0f, 0.0f, 0.0f};
     bool lisa = false;
   };
-  /* donde cae en la pantalla el punto (x, y) de una carta inclinada (los mismos puntos del lienzo que su caja) */
+  /* where the point (x, y) of a tilted card falls on the screen (the same canvas points as its box) */
   static void proyecta(const ImagenCpu &im, float x, float y, float *sx, float *sy);
   std::vector<ImagenCpu> imagenes_;
   float text(const std::string &s, float x, float y, float size, float cr, float cg, float cb, float ca,
              bool center = false);
   float textWidth(const std::string &s, float size) const;
-  /* como text(), pero sin pasar de `maxAncho`: primero achica la letra hasta un 80 % y, si aun no
-     cabe, corta con «…» (v1.07: el frances y el aleman son mas largos que el español) */
+  /* like text(), but without exceeding `maxAncho`: first it shrinks the letters down to 80 % and, if it still does not fit,
+     cuts with «…» (v1.07: French and German are longer than Spanish) */
   float textoCabe(const std::string &s, float x, float y, float size, float maxAncho, float cr, float cg, float cb,
                   float ca, bool center = false);
-  /* un texto partido en renglones de hasta `maxAncho` (las palabras sin espacios, como el chino o el
-     japones, se parten por letras): lo usan las cajas de ayuda */
+  /* a text split in lines of up to `maxAncho` (words without spaces, like Chinese or Japanese, are split by letters): the
+     help boxes use it */
   std::vector<std::string> renglones(const std::string &s, float size, float maxAncho) const;
-  /* la caja de ayuda con su texto ya partido, con la esquina de arriba a la izquierda en (x, y) */
+  /* the help box with its text already split, with the top left corner at (x, y) */
   void cajaAyuda(const std::vector<std::string> &lineas, float x, float y, float size);
 
-  /* máscaras del atlas: 0 píxel blanco, 1 píldora, 2 tarjeta */
+  /* atlas masks: 0 white pixel, 1 lozenge, 2 card */
   Rect white_, pill_, card_;
-  /* los dibujos de la tarjeta: aspa, palomita, anillo del "?", el `hueco` que redondea esquinas y
-     las dos siluetas del paisaje (todas en pixeles del atlas) */
+  /* the card's drawings: cross, tick, ring of the "?", the `hueco` that rounds corners and the two silhouettes of the
+     landscape (all in atlas pixels) */
   Rect icoCerrar_, icoPalomita_, icoAnillo_, hueco_, monteLejos_, monteCerca_, icoEngranaje_, icoFlecha_, icoGlobo_,
       icoRayo_, icoBajar_, icoSubir_, icoDerecha_, icoPin_, icoChip_, icoLlave_, icoLogo_, icoEncender_;
-  /* (v1.16) los de las teselas al estilo de vkDaedalus: el cubo del 3D, el mando de Juegos, el enchufe de
-     Integraciones, los deslizadores de Ajustes, la cabeza del seguimiento, las barras de los FPS y las capas del HUD */
+  /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
+     tracking's head, the FPS bars and the HUD's layers */
   Rect icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
-      icoEfectos_;   /* (v1.18) los efectos de ReShade: su pestana y el icono de cada caratula */
-  Rect icoAtras_;   /* (v1.16) la flecha de volver a la pastilla: ← con su palo, como la de actualizar */
+      icoEfectos_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
+  Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   const Rect &iconoTesela(int k) const;
-  /* (v1.16) la paleta del modo (Rodolfo: «make the rest of the ui follow the yellow and blue tint on the currently
-     purple parts, also adapt the background to an almost black but tinted version of each»): con la red, el azul de
-     la capsula Neural; en el modo rendimiento (o con «sin red» en los ajustes), el ambar. Los fondos, casi negros
-     con un toque de cada uno. Sustituye a la paleta soft (morada) de vkDaedalus */
+  /* (v1.16) the mode's palette (Rodolfo: «make the rest of the ui follow the yellow and blue tint on the currently purple
+     parts, also adapt the background to an almost black but tinted version of each»): with the network, the Neural
+     capsule's blue; in the performance mode (or with «sin red» in the settings), amber. The backgrounds, almost black with
+     a touch of each one. It replaces vkDaedalus's soft (purple) palette */
   struct Paleta {
-    uint32_t acento, fuerte, fuerteHov, suave;               /* resaltes; boton principal; fondo de lo elegido */
-    uint32_t barra, tarjeta, ventana, elevado, gris;          /* barra, tarjeta, fondo de la ventana, teselas, en gris */
+    uint32_t acento, fuerte, fuerteHov, suave;               /* highlights; main button; background of what is chosen */
+    uint32_t barra, tarjeta, ventana, elevado, gris;          /* bar, card, window background, tiles, in grey */
     uint32_t control, controlHov, filo, filoCasilla, filoCasillaHov, pozo;
   };
   Paleta paleta() const {
-    /* (v1.18) ShaderHub (una pantalla sin 3D, o su pastilla): en rojo (Rodolfo: «la interfaz no 3d debe ser roja») */
+    /* (v1.18) ShaderHub (a screen without 3D, or its pill): in red (Rodolfo: «la interfaz no 3d debe ser roja») */
     if (st_.sin3D || st_.pastilla2D)
       return {0xF2666Eu, 0xC8323Cu, 0xD8424Cu, 0x3C1D20u, 0x0F0809u, 0x170F10u, 0x120B0Cu, 0x261617u, 0x1D1112u,
               0x2B191Bu, 0x372023u, 0x4C2D31u, 0x533338u, 0x74474Du, 0x100A0Bu};
@@ -732,26 +722,25 @@ private:
   }
   static float canal(uint32_t c, int k) { return (float)((c >> (16 - 8 * k)) & 0xFFu) / 255.0f; }
   Paleta pal_{};
-  /* el radio que trae dibujada cada mascara, en píxeles de la mascara: mask9 saca de ahi la
-     porcion de esquina y la estira hasta el radio que se pida en pantalla. Con la píldora es la
-     mitad del cuadrado (48 de 96), o sea un cuarto de circulo entero; de ahi sale la pista y la
-     bola del interruptor. Antes se usaba el radio de pantalla para recortar la mascara, y salian
-     puntas de lente en vez de esquinas redondas. */
-  float maskRad_[2] = {48.0f, 24.0f};   /* {píldora, tarjeta} */
+  /* the radius each mask comes drawn with, in mask pixels: mask9 takes the corner's portion from there and stretches it to
+     the radius asked for on the screen. With the lozenge it is half of the square (48 of 96), that is a whole quarter
+     circle; the track and the knob of the switch come from there. Before, the screen radius was used to crop the mask, and
+     lens tips came out instead of round corners. */
+  float maskRad_[2] = {48.0f, 24.0f};   /* {lozenge, card} */
   Glyph glyphs_[256]{};
-  /* unos pocos signos fuera del rango latino-1 (euro, raya, comillas tipograficas, puntos
-     suspensivos): sin ellos el titulo de la tarjeta salta a "?" en mitad de la frase */
+  /* a few signs outside the latin-1 range (euro, dash, typographic quotes, ellipsis): without them the card's title jumps
+     to "?" in the middle of the sentence */
   std::vector<std::pair<unsigned, Glyph>> extra_;
   const Glyph *glifo(unsigned cp) const;
-  float asc_ = 17.0f;   /* ascenso de la fuente en píxeles del atlas */
-  /* (v1.16) Barlow, la letra de vkDaedalus (dentro del programa): [0] normal, [1] seminegrita, solo el latino-1; lo
-     que no tenga (ruso, chino, japones) sale de la de siempre. `fuente_` elige con cual escriben text() y
-     textWidth(): 0 = la de siempre (la pastilla), 1 = Barlow, 2 = Barlow seminegrita */
+  float asc_ = 17.0f;   /* the font's ascent in atlas pixels */
+  /* (v1.16) Barlow, vkDaedalus's lettering (inside the program): [0] normal, [1] semibold, only latin-1; what it does not
+     have (Russian, Chinese, Japanese) comes out of the usual one. `fuente_` chooses which one text() and textWidth() write
+     with: 0 = the usual one (the pill), 1 = Barlow, 2 = Barlow semibold */
   Glyph glyphsB_[2][256]{};
   float ascB_[2] = {17.0f, 17.0f};
   bool hayBarlow_ = false;
   int fuente_ = 0;
-  float alfaGlobal_ = 1.0f, desplazY_ = 0.0f;   /* (v1.16) la aparicion del panel: todo lo que se pinta, mas abajo y mas claro */
+  float alfaGlobal_ = 1.0f, desplazY_ = 0.0f;   /* (v1.16) the panel's appearance: everything painted, further down and lighter */
   bool hasText_ = false;
   std::vector<uint8_t> atlas_;
   int aw_ = 0, ah_ = 0;
@@ -760,55 +749,54 @@ private:
   State st_{};
   float mx_ = -1.0f, my_ = -1.0f;
   std::string info_;
-  std::string askTitulo_, askCuerpo_;   /* vacio = texto oficial */
+  std::string askTitulo_, askCuerpo_;   /* empty = official text */
   std::vector<HudVertex> v_;
-  int W_ = 0, H_ = 0;      /* tamano real de la ventana */
-  float sc_ = 1.0f;      /* escala de la interfaz: 1 en 1080, hasta 2 en 2160 */
-  float scUser_ = 0.0f;  /* tamano fijado a mano (--ui-escala, Ctrl+Shift+7/8); 0 = automatico */
+  int W_ = 0, H_ = 0;      /* the window's real size */
+  float sc_ = 1.0f;      /* the interface's scale: 1 at 1080, up to 2 at 2160 */
+  float scUser_ = 0.0f;  /* size fixed by hand (--ui-escala, Ctrl+Shift+7/8); 0 = automatic */
 
-  /* sw3D_ es el boton redondo de encendido del 3D (v1.12; antes la pista del interruptor ON/OFF y
-     swKnob_ su bola) y pillModo_ el interruptor Neural | Rendimiento de la pastilla del video normal.
-     btnOv_ ya no esta: ocultar la pastilla es tecla. */
+  /* sw3D_ is the 3D's round power button (v1.12; before, the ON/OFF switch's track and swKnob_ its knob) and pillModo_ the
+     Neural | Rendimiento switch of the normal video's pill. btnOv_ is no longer there: hiding the pill is a key. */
   Rect pillPanel_, sw3D_, swKnob_, pillModo_, btnRed_, depTrack_, popTrack_, depKnob_, popKnob_;
-  float panelW_ = 0.0f, panelH_ = 0.0f;   /* de cuanto salio la pastilla en el ultimo begin */
+  float panelW_ = 0.0f, panelH_ = 0.0f;   /* how wide the pill came out in the last begin */
   Rect askPanel_, askSbs_, askTop_, askFlat_, askConv_, askDont_, askClose_, askAyuda_;
   Rect askActualizar_, askLuego_, askNoAvisar_;
   Rect chkRecordar_, btnNormal_, btnDividido_, btnSuave_, btnEngranaje_;
   Rect btnPeli_;   /* (v1.18) «Movie Mode» */
-  Rect p2dCerrar_, p2dEfectos_, p2dRend_, p2dFg_, p2dFgMenos_, p2dFgMas_;   /* (v1.18) la pastilla sin 3D */
+  Rect p2dCerrar_, p2dEfectos_, p2dRend_, p2dFg_, p2dFgMenos_, p2dFgMas_;   /* (v1.18) the pill without 3D */
   void dibujaPastilla2D(int vw, const float accent[3], const float ink[4], const float dim[4]);
-  Rect btnPre_[3];   /* los preajustes del menu del rayo */
-  /* el boton del rayo de la pastilla, su menu desplegado y las pistas de sus cuatro deslizadores */
+  Rect btnPre_[3];   /* the presets of the bolt's menu */
+  /* the bolt's button on the pill, its dropped menu and the tracks of its four sliders */
   Rect btnRayo_, menuRend_, rendTrack_[4], rendFila_[4];
-  Rect btnFoco_;     /* el boton del chip «AI» del hub normal */
-  Rect btnAM_[2];    /* su menu: Auto y Manual */
-  /* (v1.18) el cuadrito de los FPS y el menu de la generacion de cuadros: 5 filas de hasta 8 opciones */
+  Rect btnFoco_;     /* the normal hub's «AI» chip button */
+  Rect btnAM_[2];    /* its menu: Auto and Manual */
+  /* (v1.18) the FPS box and the frame generation menu: 5 rows of up to 8 options */
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
-  /* (v1.25) la lengueta de la flechita con el menu abierto: debajo del menu y hacia arriba (lo cierra) */
+  /* (v1.25) the arrow's tab with the menu open: below the menu and pointing upwards (closes it) */
   Rect fgLengua_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect fgOpc_[6][8];
   void dibujaMenuFg(const float accent[3], const float ink[4], const float dim[4]);
-  /* el panel de ajustes: su caja, el aspa, las pestanas, el cuerpo que corre y la caja de cada fila */
+  /* the settings panel: its box, the cross, the tabs, the scrolling body and each row's box */
   struct ZonaItem {
     Rect caja;
-    std::vector<Rect> subs;   /* las opciones de un segmentado, o el aspa de una fila */
-    Rect pista;               /* la pista de un deslizador */
-    Rect agarre, aspa;        /* (v1.18) el agarre para arrastrar y el aspita de borrar de un efecto */
-    float yCentro = 0.0f;     /* (v1.18) la mitad de su alto en la pantalla, aunque este fuera de la vista */
+    std::vector<Rect> subs;   /* a segmented control's options, or a row's cross */
+    Rect pista;               /* a slider's track */
+    Rect agarre, aspa;        /* (v1.18) an effect's drag handle and delete cross */
+    float yCentro = 0.0f;     /* (v1.18) the middle of its height on the screen, even if it is out of sight */
   };
   Rect panelCaja_, panelActualizar_, panelCerrar_, panelCuerpo_, panelIdioma_, panelFijar_;
-  std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
+  std::vector<Rect> panelPinPestana_;   /* (v1.18) each tab's pin (only that of the starting one and of the one with the mouse) */
   int pinPestanaHov_ = -1;
-  Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error», abajo a la izquierda del marco */
-  std::vector<Rect> panelPantallas_;              /* (v1.18) las pantallas de la barra de arriba */
+  Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error», at the bottom left of the frame */
+  std::vector<Rect> panelPantallas_;              /* (v1.18) the screens of the top bar */
   Rect panelPuerto_{-10.0f, -10.0f, 0.0f, 0.0f};  /* (v1.18) «Portar el 3D de este monitor» */
-  Rect panelCopiar_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.14) el boton Copiar del pie (pestana Juegos) */
-  Rect panelLogo_;   /* el logo y el nombre: la primera pestana (rama experimental) */
-  Rect panelEsquina_; /* la esquina para cambiar el tamano */
-  Rect panelModo_;    /* el interruptor AI | Rendimiento */
+  Rect panelCopiar_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.14) the footer's Copiar button (Juegos tab) */
+  Rect panelLogo_;   /* the logo and the name: the first tab (experimental branch) */
+  Rect panelEsquina_; /* the corner to resize */
+  Rect panelModo_;    /* the AI | Rendimiento switch */
 public:
-  /* el tamano del panel que se dibujo en el ultimo `begin`, en puntos del lienzo (para la capa, que lo
-     cambia arrastrando la esquina) */
+  /* the size of the panel drawn in the last `begin`, in canvas points (for the layer, which changes it by dragging the
+     corner) */
   float panelAnchoVisto() const { return panelCaja_.w; }
   float panelAltoVisto() const { return panelCaja_.h; }
 private:
@@ -818,50 +806,50 @@ private:
                        const float dim[4], float y0 = 0.0f);
   void drawFpsHint(bool edge, const float dim[4]);   /* (v1.39) */
   void drawFpsPreview(const Rect &menu, const float accent[3], const float ink[4], const float dim[4]);   /* (v1.38) */
-  std::vector<Rect> panelIdiomaOpc_;   /* las filas de la lista de idiomas, si esta abierta */
-  std::vector<Rect> panelDespOpc_;   /* (v1.16) las opciones del desplegable abierto */
-  std::vector<Rect> panelTeselaFlecha_, panelMenuOpc_;   /* (v1.17) las flechitas de las teselas y su menu abierto */
+  std::vector<Rect> panelIdiomaOpc_;   /* the language list's rows, if it is open */
+  std::vector<Rect> panelDespOpc_;   /* (v1.16) the open drop-down's options */
+  std::vector<Rect> panelTeselaFlecha_, panelMenuOpc_;   /* (v1.17) the tiles' arrows and their open menu */
   Rect panelMenuAncla_{-10.0f, -10.0f, 0.0f, 0.0f};
-  Rect panelDespCaja_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) y su caja entera */
-  /* (v1.18) el desplegable por grupos: cada grupo (para la rueda), sus botones de correr, lo que le sobra y el boton de
-     correr que esta bajo el raton (su grupo y -1 arriba / 1 abajo; 0 = ninguno), desde cuando */
+  Rect panelDespCaja_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) and its whole box */
+  /* (v1.18) the grouped drop-down: each group (for the wheel), its scroll buttons, what it has left over and the scroll
+     button under the mouse (its group and -1 up / 1 down; 0 = none), since when */
   Rect despGrupo_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};
   Rect despBoton_[2][2] = {{{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}}, {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}}};
   float despTope_[2] = {0.0f, 0.0f};
-  Rect vistaRect_{0.0f, 0.0f, 0.0f, 0.0f};   /* (v1.18) la de la vista previa de los efectos, y su raya */
+  Rect vistaRect_{0.0f, 0.0f, 0.0f, 0.0f};   /* (v1.18) that of the effects preview, and its line */
   float corteVista_ = 0.0f;
-  Rect rayaZona_{0.0f, 0.0f, 0.0f, 0.0f};      /* (v1.23) donde se agarra la raya, y entre que dos x se mueve */
+  Rect rayaZona_{0.0f, 0.0f, 0.0f, 0.0f};      /* (v1.23) where the line is grabbed, and between which two x it moves */
   float rayaIzq_ = 0.0f, rayaDer_ = 0.0f;
   float lienzoW_ = 0.0f, lienzoH_ = 0.0f;
-  Rect despCerrar_{-10.0f, -10.0f, 0.0f, 0.0f};   /* su aspa (el sub 51: lo cierra) */
+  Rect despCerrar_{-10.0f, -10.0f, 0.0f, 0.0f};   /* its cross (sub 51: closes it) */
   int autoGrupo_ = -1, autoDir_ = 0;
   double autoDesde_ = 0.0;
   std::vector<Rect> panelPestanas_;
-  std::vector<Rect> panelTeselas_;   /* (v1.16) las teselas chicas, en el orden de State::teselas */
-  Rect panelVolver_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) la flecha de volver a la pastilla */
+  std::vector<Rect> panelTeselas_;   /* (v1.16) the small tiles, in State::teselas's order */
+  Rect panelVolver_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) the arrow back to the pill */
   std::vector<ZonaItem> zonas_;
   float contenidoAlto_ = 0.0f;
-  /* (v1.18) la columna de las vistas previas (la de depuracion de la profundidad y la de los efectos), a la medida de
-     sus filas: lo que midieron la ultima vez (la caja se pinta antes de saberlo; si no acerto, `begin` rehace el panel
-     ese mismo cuadro) y si el raton ya entro en ella desde que salio (hasta entonces no se aparta) */
+  /* (v1.18) the previews' column (the depth debug one and the effects one), to the measure of its rows: what they measured
+     last time (the box is painted before knowing it; if it got it wrong, `begin` remakes the panel in that same frame) and
+     whether the mouse has entered it since it came out (until then it does not move aside) */
   float altoColumna_ = -1.0f;
   bool rehacerPanel_ = false, columnaAntes_ = false, ratonEntroColumna_ = false;
 
-  /* ---- (v1.18) las animaciones (ver arriba) ---- */
+  /* ---- (v1.18) the animations (see above) ---- */
   struct Anim {
     float v = 0.0f;
-    uint32_t visto = 0;   /* el `begin` en que se uso por ultima vez: lo que deja de usarse se olvida */
+    uint32_t visto = 0;   /* the `begin` it was last used in: what is no longer used is forgotten */
   };
   std::unordered_map<uint64_t, Anim> anims_;
   bool animar_ = false, animando_ = false;
   uint32_t cuadroAnim_ = 0;
   double tAnim_ = -1.0, relojPrueba_ = -1.0;
   float dtAnim_ = 0.0f;
-  /* El numero `clave`, un paso mas cerca de `objetivo`: se acerca en proporcion a lo que le falta (`tau`, en segundos:
-     a los tres tau va por el 95 %) y nunca mas despacio que cruzando `rango` en cuatro tau, asi que acaba. `desde`: de
-     donde parte la primera vez que se ve (sin el, nace en el objetivo) */
+  /* The number `clave`, one step closer to `objetivo`: it gets closer in proportion to what it lacks (`tau`, in seconds:
+     after three tau it is at 95 %) and never slower than crossing `rango` in four tau, so it ends. `desde`: where it starts
+     from the first time it is seen (without it, it is born at the target) */
   float anima(uint64_t clave, float objetivo, float tau = 0.070f, float rango = 1.0f, float desde = -1e30f);
-  /* el realce de algo con el raton encima, de 0 a 1 */
+  /* the highlight of something with the mouse on it, from 0 to 1 */
   float realce(uint64_t clave, bool encima) { return anima(clave, encima ? 1.0f : 0.0f, 0.055f); }
   static uint64_t clv(int clase, uint64_t a = 0, uint64_t b = 0) {
     uint64_t h = ((uint64_t)(unsigned)clase + 1u) * 0x9E3779B97F4A7C15ull;
@@ -876,9 +864,9 @@ private:
     return h;
   }
   static float mezcla(float a, float b, float t) { return a + (b - a) * t; }
-  /* dos colores de la paleta mezclados: canal k de `a` a `b` */
+  /* two palette colours mixed: channel k from `a` to `b` */
   static float canalMezcla(uint32_t a, uint32_t b, int k, float t) { return canal(a, k) + (canal(b, k) - canal(a, k)) * t; }
-  /* lo del ultimo pintado, para `zonaCambiada`: la huella de cada cuadro y de cada caratula, con su caja */
+  /* that of the last painting, for `zonaCambiada`: the fingerprint of each square and each cover, with its box */
   struct Huella {
     uint64_t h;
     float x0, y0, x1, y1;
