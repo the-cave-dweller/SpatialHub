@@ -1,4 +1,4 @@
-/* profjuego.cpp — ver profjuego.h y capa/protocolo.h */
+/* profjuego.cpp — see profjuego.h and capa/protocolo.h */
 #include "profjuego.h"
 #include "motas.h"
 
@@ -30,7 +30,7 @@ uint64_t monotonoNs() {
   return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
 }
 double segundos() { return (double)monotonoNs() / 1e9; }
-/* los VkFormat de profundidad (sin incluir Vulkan aqui) */
+/* the depth VkFormats (without including Vulkan here) */
 const char *nombreFormato(uint32_t f) {
   switch (f) {
     case 124: return "D16_UNORM";
@@ -48,7 +48,7 @@ namespace {
 std::atomic<unsigned> g_topeCapa{0};
 }  // namespace
 void ponerTopeCapa(unsigned fps) { g_topeCapa.store(fps > 500 ? 500 : fps); }
-std::atomic<int> g_hudPlano{-1};   /* -1 = lo que diga el entorno */
+std::atomic<int> g_hudPlano{-1};   /* -1 = what the environment says */
 void ponerHudPlano(bool si) { g_hudPlano.store(si ? 1 : 0); }
 bool hudPlano() {
   static const bool kEntorno = [] {
@@ -73,14 +73,14 @@ void ProfundidadJuego::cerrar() {
 
 bool ProfundidadJuego::abrir() {
   const std::string nombre = nombreShm();
-  /* abierta: ¿sigue siendo la misma? (el juego la rehace si cambia el tamano, y la borra al cerrar) */
+  /* open: is it still the same one? (the game remakes it if the size changes, and deletes it on closing) */
   if (base_) {
     struct stat st{};
     const std::string ruta = "/dev/shm" + nombre;
     if (::stat(ruta.c_str(), &st) == 0 && (uint64_t)st.st_ino == inodo_ && (size_t)st.st_size == tam_) return true;
     cerrar();
   }
-  /* sin juego, no se mira mas de una vez por segundo */
+  /* without a game, it is not looked at more than once per second */
   const double t = segundos();
   if (t - ultimoIntento_ < 1.0) return false;
   ultimoIntento_ = t;
@@ -107,18 +107,18 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
   if (lado < 2 || !abrir()) return false;
   volatile OdvkProfCabecera *c = (volatile OdvkProfCabecera *)base_;
   if (c->magia != ODVK_PROF_MAGIA || c->version != ODVK_PROF_VERSION) return false;
-  /* el juego vive. Si murio sin borrarla (Cyberpunk sale sin destruir su dispositivo de Vulkan: MEDIDO, se
-     quedaban 24 MB en /dev/shm), la borra el visor */
+  /* the game is alive. If it died without deleting it (Cyberpunk exits without destroying its Vulkan device: MEASURED, 24 MB
+     were left in /dev/shm), the viewer deletes it */
   if (c->pid <= 0 || (::kill((pid_t)c->pid, 0) != 0 && errno == ESRCH)) {
     cerrar();
     shm_unlink(nombreShm().c_str());
     return false;
   }
-  c->lectorLatido = monotonoNs();   /* «leo»: la capa copia mientras esto tenga menos de 2 s */
-  /* (protocolo v5) y si quiero la mascara del HUD: `hud_plano = no` en los ajustes (ODYSSEYVK_HUD_PLANO=0) la
-     apaga tambien en el juego (la capa ni toca su imagen del HUD) */
+  c->lectorLatido = monotonoNs();   /* «I am reading»: the layer copies while this is less than 2 s old */
+  /* (protocol v5) and whether I want the HUD mask: `hud_plano = no` in the settings (ODYSSEYVK_HUD_PLANO=0) turns it off in
+     the game too (the layer does not even touch its HUD image) */
   c->lectorQuiereHud = hudPlano() ? 1u : 0u;
-  c->lectorTopeFps = g_topeCapa.load();   /* (protocolo v6) */
+  c->lectorTopeFps = g_topeCapa.load();   /* (protocol v6) */
   const uint32_t w = c->ancho, h = c->alto, bpp = c->bytesPunto, huecos = c->huecos;
   const uint64_t tamHueco = c->tamHueco;
   if (w < 2 || h < 2 || (bpp != 2 && bpp != 4) || huecos == 0 ||
@@ -126,7 +126,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
     return false;
   const uint64_t seq = c->ultimoSeq;
   const double t = segundos();
-  /* (protocolo v4) los FPS del juego y de la capa, por segundo: lo que avanzaron sus dos contadores */
+  /* (protocol v4) the FPS of the game and of the layer, per second: what their two counters advanced */
   {
     const uint64_t pres = c->presentes;
     if (tasaDesde_ <= 0.0 || seq < tasaSeq0_ || pres < tasaPres0_ || t - tasaDesde_ > 5.0) {
@@ -142,9 +142,9 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
     ultimoSeq_ = seq;
     cuandoCambio_ = t;
   } else if (t - cuandoCambio_ > 0.5) {
-    return false;   /* nada nuevo en medio segundo: el juego esta en pausa o la capa dejo de copiar */
+    return false;   /* nothing new in half a second: the game is paused or the layer stopped copying */
   }
-  /* el hueco de ese numero, con su comprobacion (ver protocolo.h) */
+  /* that number's slot, with its check (see protocolo.h) */
   const uint8_t *hueco = base_ + ODVK_PROF_CABECERA + (seq % huecos) * tamHueco;
   std::atomic_thread_fence(std::memory_order_acquire);
   if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != seq) return false;
@@ -152,9 +152,9 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
   crudo_.resize(bytes);
   std::memcpy(crudo_.data(), hueco + ODVK_PROF_DATOS, bytes);
   std::atomic_thread_fence(std::memory_order_acquire);
-  if (*(volatile const uint64_t *)hueco != seq) return false;   /* la tarjeta ya lo estaba pisando */
+  if (*(volatile const uint64_t *)hueco != seq) return false;   /* the card was already stepping on it */
 
-  /* profundidad del dispositivo, 0..1 */
+  /* device depth, 0..1 */
   const size_t n = (size_t)w * h;
   std::vector<float> dep(n);
   const uint32_t formato = c->formato;
@@ -165,17 +165,17 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
     const uint32_t *s = (const uint32_t *)crudo_.data();
     for (size_t i = 0; i < n; i++) dep[i] = (s[i] & 0xFFFFFFu) / 16777215.0f;
   } else {
-    /* (v1.13) en float, solo vale lo que esta en 0..1: una profundidad de verdad no sale de ahi (D3D12 y
-       Vulkan la recortan al escribirla). MEDIDO en Cyberpunk, 26-nov 15:54: en el cuadro en que DLSS rehizo
-       sus imagenes (numeros 32 a 39 nuevos), la de profundidad que copio la capa era memoria sin escribir:
-       10 595 NaN, valores de +-3,4e38 y 1,7 millones de puntos fuera de 0..1. El visor la tomo («Z normal»)
-       y se cayo en DepthNet::estimate (SIGSEGV): un NaN que pasa por los recortes. Un cuadro asi se tira
-       entero (para ese mapa vuelve la red) y los pocos puntos raros de uno bueno van al fondo. */
+    /* (v1.13) in float, only what is in 0..1 is valid: a real depth does not leave it (D3D12 and Vulkan clip it on writing).
+       MEASURED in Cyberpunk, 26 Nov 15:54: in the frame in which DLSS remade its images (new numbers 32 to 39), the depth
+       one the layer copied was unwritten memory: 10 595 NaN, values of +-3.4e38 and 1.7 million points outside 0..1. The
+       viewer took it («Z normal») and crashed in DepthNet::estimate (SIGSEGV): a NaN that goes through the clamps. Such a
+       frame is thrown away whole (for that map the network comes back) and the few odd points of a good one go to the
+       background. */
     const float *s = (const float *)crudo_.data();
     size_t malos = 0;
     for (size_t i = 0; i < n; i++) {
       const float v = s[i];
-      const bool bueno = v >= 0.0f && v <= 1.0f;   /* falso tambien para NaN */
+      const bool bueno = v >= 0.0f && v <= 1.0f;   /* false for NaN too */
       malos += !bueno;
       dep[i] = bueno ? v : 0.0f;
     }
@@ -192,9 +192,9 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
       return false;
     }
   }
-  /* Z invertida o normal: el cielo se limpia a lo lejano (0 con Z invertida, 1 con la normal); sin
-     cielo, el suelo (abajo) suele estar mas cerca que lo de arriba. Las dos son lineales en
-     1/distancia, como la disparidad que da la red: no hacen falta los planos cercano y lejano. */
+  /* reversed or normal Z: the sky is cleared to the far end (0 with reversed Z, 1 with normal); without sky, the ground
+     (below) is usually nearer than what is above. Both are linear in 1/distance, like the disparity the network gives: the
+     near and far planes are not needed. */
   size_t ceros = 0, unos = 0;
   for (size_t i = 0; i < n; i += 7) {
     ceros += dep[i] <= 0.0f;
@@ -208,10 +208,10 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
     for (uint32_t x = 0; x < w; x += 4) ab += dep[(size_t)(h - 1 - h / 8) * w + x], ar += dep[(size_t)(h / 8) * w + x];
     invertida = ab > ar;
   }
-  /* (v1.13) primero a la rejilla del mapa, por areas (cada punto, la media de lo que cae dentro: una cosa
-     fina no desaparece entre dos muestras), y despues la cercania y su escala en la rejilla chica: la
-     escala es lineal, asi que da lo mismo, y son 268 000 puntos en vez de 2 millones. MEDIDO en Cyberpunk
-     haciendolo al reves: 15 ms por mapa, la mayor parte aqui. */
+  /* (v1.13) first to the map's grid, by areas (each point, the average of what falls inside: a thin thing does not disappear
+     between two samples), and then the nearness and its scale on the small grid: the scale is linear, so it comes to the
+     same, and it is 268,000 points instead of 2 million. MEASURED in Cyberpunk doing it the other way round: 15 ms per map,
+     most of it here. */
   const size_t L = (size_t)lado;
   fila_.assign((size_t)h * L, 0.0f);
 #pragma omp parallel for schedule(static)
@@ -245,7 +245,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
       cercania[y * L + x] = peso > 0.0 ? (float)(sum / peso) : 0.0f;
     }
   }
-  /* la cercania (1 = cerca) y su escala, con los percentiles 1 y 99 de lo que no es fondo */
+  /* the nearness (1 = near) and its scale, with percentiles 1 and 99 of what is not background */
   const size_t m = L * L;
   std::vector<float> muestra;
   muestra.reserve(m / 3 + 1);
@@ -253,7 +253,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
     const float v = invertida ? cercania[k] : 1.0f - cercania[k];
     if (v > 0.0f) muestra.push_back(v);
   }
-  if (muestra.size() < 64) return false;   /* todo cielo: una pantalla de carga */
+  if (muestra.size() < 64) return false;   /* all sky: a loading screen */
   const size_t k1 = muestra.size() / 100, k99 = muestra.size() - 1 - muestra.size() / 100;
   std::nth_element(muestra.begin(), muestra.begin() + (long)k1, muestra.end());
   const float lo = muestra[k1];
@@ -265,7 +265,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
     const float q = (v - lo) * inv;
     cercania[k] = v <= 0.0f ? 0.0f : (q < 0.0f ? 0.0f : (q > 1.0f ? 1.0f : q));
   }
-  /* (v1.32) las motas (motas.h). ODYSSEYVK_MOTAS=<puntos>: hasta cuantos es una mota (de fabrica 12; 0 = no se quitan) */
+  /* (v1.32) the specks (motas.h). ODYSSEYVK_MOTAS=<points>: up to how many it is a speck (default 12; 0 = not removed) */
   static const int kMotas = [] {
     const char *e = std::getenv("ODYSSEYVK_MOTAS");
     const int v = e ? std::atoi(e) : 12;
@@ -274,7 +274,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
   motas::quitar(cercania, lado, kMotas);
   desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", Z " +
           (invertida ? "invertida" : "normal");
-  porUso_ = ((const volatile OdvkProfCabecera *)base_)->origen == 1;   /* (v1.18) sin DLSS: protocolo.h */
+  porUso_ = ((const volatile OdvkProfCabecera *)base_)->origen == 1;   /* (v1.18) without DLSS: protocolo.h */
   return true;
 }
 
@@ -295,22 +295,22 @@ bool ProfundidadJuego::leerHud(std::vector<uint8_t> &alfa, int &w, int &h) {
     hudSeq_ = seq;
     hudCambio_ = t;
   } else if (t - hudCambio_ > 0.5) {
-    return false;   /* el juego ya no dibuja su HUD (o esta en pausa) */
+    return false;   /* the game no longer draws its HUD (or is paused) */
   }
   const uint8_t *hueco = base_ + inicio + (seq % huecos) * tamHueco;
   std::atomic_thread_fence(std::memory_order_acquire);
   if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != seq) return false;
   const size_t n = (size_t)hw * hh;
-  /* (version 3) las capas del mismo cuadro (en los menus de Cyberpunk, el HUD y el menu): su union */
+  /* (version 3) the layers of the same frame (in Cyberpunk's menus, the HUD and the menu): their union */
   uint32_t capas = *(volatile const uint32_t *)(hueco + ODVK_HUD_CUANTAS);
   capas = capas < 1 ? 1 : (capas > capasMax ? capasMax : capas);
   alfa.assign(n, 0);
   for (uint32_t k = 0; k < capas; k++) {
-    const uint8_t *s = hueco + ODVK_PROF_DATOS + (size_t)k * n * 4 + 3;   /* RGBA8: el alfa es el cuarto */
+    const uint8_t *s = hueco + ODVK_PROF_DATOS + (size_t)k * n * 4 + 3;   /* RGBA8: alpha is the fourth */
     for (size_t i = 0; i < n; i++) alfa[i] = std::max(alfa[i], s[i * 4]);
   }
   std::atomic_thread_fence(std::memory_order_acquire);
-  if (*(volatile const uint64_t *)hueco != seq) return false;   /* la tarjeta ya lo estaba pisando */
+  if (*(volatile const uint64_t *)hueco != seq) return false;   /* the card was already stepping on it */
   w = (int)hw, h = (int)hh;
   return true;
 }

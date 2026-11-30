@@ -1,4 +1,4 @@
-/* (v1.18) la generacion de cuadros de MAKO: su conf.toml (ver mako.h) */
+/* (v1.18) MAKO's frame generation: its conf.toml (see mako.h) */
 #include "mako.h"
 
 #include "idioma.h"
@@ -24,7 +24,7 @@
 namespace mako {
 namespace {
 
-/* una linea sin su comentario (un # fuera de comillas) y sin espacios a los lados */
+/* a line without its comment (a # outside quotes) and without spaces at the sides */
 std::string sinComentario(const std::string &l) {
   char comilla = 0;
   for (size_t i = 0; i < l.size(); i++) {
@@ -40,7 +40,7 @@ std::string sinComentario(const std::string &l) {
   return strTrim(l);
 }
 
-/* la clave de una linea «clave = valor» (vacio si no es eso) y su valor */
+/* the key of a «clave = valor» line (empty if it is not one) and its value */
 bool parClave(const std::string &linea, std::string &clave, std::string &valor) {
   const std::string l = sinComentario(linea);
   const size_t ig = l.find('=');
@@ -50,7 +50,7 @@ bool parClave(const std::string &linea, std::string &clave, std::string &valor) 
   return !clave.empty();
 }
 
-/* las cadenas entre comillas de un valor («'a'», «['a', "b"]») */
+/* the quoted strings of a value («'a'», «['a', "b"]») */
 std::vector<std::string> cadenas(const std::string &v) {
   std::vector<std::string> r;
   for (size_t i = 0; i < v.size(); i++) {
@@ -69,10 +69,10 @@ std::string sinComillas(const std::string &v) {
   return c.empty() ? v : c.front();
 }
 
-/* un [[profile]]: de la linea `ini` (la cabecera) a `fin` (sin incluir) */
+/* a [[profile]]: from line `ini` (the header) to `fin` (not included) */
 struct Bloque {
   size_t ini = 0, fin = 0;
-  std::vector<std::string> juegos;   /* su active_in */
+  std::vector<std::string> juegos;   /* its active_in */
 };
 
 std::vector<Bloque> bloques(const std::vector<std::string> &lineas) {
@@ -84,11 +84,11 @@ std::vector<Bloque> bloques(const std::vector<std::string> &lineas) {
     size_t j = i + 1;
     while (j < lineas.size()) {
       const std::string l = sinComentario(lineas[j]);
-      if (!l.empty() && l[0] == '[' && (l.rfind("[[", 0) == 0 || l.find('=') == std::string::npos)) break;   /* otra tabla */
+      if (!l.empty() && l[0] == '[' && (l.rfind("[[", 0) == 0 || l.find('=') == std::string::npos)) break;   /* another table */
       std::string k, v;
       if (parClave(lineas[j], k, v) && k == "active_in") {
         std::string todo = v;
-        /* una lista que sigue en las lineas de abajo, hasta su «]» */
+        /* a list that goes on in the lines below, up to its «]» */
         if (!v.empty() && v[0] == '[' && v.find(']') == std::string::npos)
           while (j + 1 < lineas.size()) {
             j++;
@@ -128,20 +128,20 @@ std::string citar(const std::string &s) {
   return r + "\"";
 }
 
-/* `mako-cli validate -c`: cierto si valida o si no esta mako-cli (entonces no se puede mirar) */
+/* `mako-cli validate -c`: true if it validates or if mako-cli is not there (then it cannot be checked) */
 bool valida(const std::string &ruta, std::string *err) {
   std::string orden = "timeout 15 mako-cli validate -c '";
   for (char c : ruta) orden += c == '\'' ? std::string("'\\''") : std::string(1, c);
   orden += "' 2>&1";
   std::string sal;
   const int rc = runCapture(orden, sal);
-  if (rc == 127 || sal.find("not found") != std::string::npos) return true;   /* sin mako-cli */
+  if (rc == 127 || sal.find("not found") != std::string::npos) return true;   /* without mako-cli */
   if (rc == 0 && sal.find("success") != std::string::npos) return true;
   if (err) *err = strTrim(sal.empty() ? std::string("mako-cli no la dio por buena") : sal);
   return false;
 }
 
-/* la copia de antes, una vez por proceso (y la primera de todas se queda) */
+/* the copy of before, once per process (and the first one of all stays) */
 void respaldar(const std::string &ruta) {
   static bool hecho = false;
   if (hecho || !fileExists(ruta)) return;
@@ -171,12 +171,12 @@ bool instalado() {
   return hay;
 }
 
-/* ---- MAKO FG (ver mako.h) ---- */
+/* ---- MAKO FG (see mako.h) ---- */
 const char *const kVersionGenerador = "1.24";
 
 namespace {
-/* la revision de Hugging Face que se midio el 27-nov (la de su etiqueta V1.24). Los SHA-256 son los de su MANIFEST.json
-   (y los de MANIFEST.json y version.json, que no se nombran a si mismos, medidos al bajarlos ese dia) */
+/* the Hugging Face revision measured on 27 Nov (that of its tag V1.24). The SHA-256 are those of its MANIFEST.json
+   (and those of MANIFEST.json and version.json, which do not name themselves, measured when downloaded that day) */
 const char *const kOrigen = "https://huggingface.co/eugeniosegala/MAKO-FG/resolve/18d7d690515a658c993f84029b245cb710cb83f2";
 
 bool programa(const std::string &ruta) {
@@ -184,8 +184,8 @@ bool programa(const std::string &ruta) {
   return !ruta.empty() && std::filesystem::is_regular_file(ruta, ec) && ::access(ruta.c_str(), X_OK) == 0;
 }
 
-/* la biblioteca de la capa de MAKO, por la `library_path` de su manifiesto: absoluta, junto al manifiesto o, con el nombre
-   solo, donde la buscaria el cargador */
+/* the library of MAKO's layer, from its manifest's `library_path`: absolute, next to the manifest or, with the name
+   alone, where the loader would look for it */
 std::string bibliotecaMako() {
   std::vector<std::string> dirs = {"/usr/share/vulkan/implicit_layer.d", "/usr/local/share/vulkan/implicit_layer.d",
                                    "/etc/vulkan/implicit_layer.d"};
@@ -236,19 +236,19 @@ long bytesGenerador() {
 }
 
 std::string origenGenerador() {
-  if (const char *o = entornoOdyssey("ODYSSEYVK_MAKO_FG_ORIGEN"); o && *o) return o;   /* las pruebas: un file:// */
+  if (const char *o = entornoOdyssey("ODYSSEYVK_MAKO_FG_ORIGEN"); o && *o) return o;   /* the tests: a file:// */
   return kOrigen;
 }
 
 std::string carpetaGenerador() {
-  /* como las redes (carpetaRedes): bajo HOME, no XDG_DATA_HOME (las pruebas lo apuntan al de verdad para las capas) */
+  /* like the networks (carpetaRedes): under HOME, not XDG_DATA_HOME (the tests point it at the real one for the layers) */
   const char *home = std::getenv("HOME");
   return std::string(home ? home : "/home") + "/.local/share/odysseyvk/mako-fg";
 }
 
 std::string hostSistema() {
-  /* lo mismo que hostProgram() de MAKO, sin su $MAKO_FG_HOST: la carpeta D de su biblioteca y D/../lib/mako-fg,
-     D/../../lib64/mako-fg y D/mako-fg */
+  /* the same as MAKO's hostProgram(), without its $MAKO_FG_HOST: its library's folder D and D/../lib/mako-fg,
+     D/../../lib64/mako-fg and D/mako-fg */
   const std::string lib = bibliotecaMako();
   if (lib.empty()) return "";
   std::error_code ec;
@@ -261,7 +261,7 @@ std::string hostSistema() {
 }
 
 std::string hostPropio() {
-  /* entero: el programa con su tamano y la marca de la version que puso la instalacion al acabar (lo ultimo que escribe) */
+  /* whole: the program with its size and the version mark the installation put on finishing (the last thing it writes) */
   const std::string d = carpetaGenerador();
   const std::string h = d + "/mako-fg-host";
   struct stat sb {};
@@ -273,7 +273,7 @@ std::string hostPropio() {
 }
 
 std::string hostParaJuegos() {
-  /* lo piden las lineas de Integraciones, una por juego: se vuelve a mirar como mucho cada 2 s */
+  /* asked by the Integraciones lines, one per game: it is looked at again at most every 2 s */
   static std::string ultimo;
   static std::chrono::steady_clock::time_point cuando{};
   static bool mirado = false;
@@ -291,7 +291,7 @@ bool generadorInstalado() {
 }
 
 bool generadorEnJuego(const std::string &hostDelJuego) {
-  /* MAKO toma $MAKO_FG_HOST tal cual, sin mirar si esta: con uno que no lleva a nada, no genera */
+  /* MAKO takes $MAKO_FG_HOST as it is, without checking that it exists: with one that leads nowhere, it does not generate */
   if (!hostDelJuego.empty()) return programa(hostDelJuego);
   return !hostSistema().empty();
 }
@@ -311,7 +311,7 @@ Instalacion leerInstalacion() {
   r.total = std::atol(v["total"].c_str());
   r.hora = std::atol(v["hora"].c_str());
   if (v["estado"] == "bajando") {
-    /* la que dice que baja tiene que seguir viva: si no, se corto (se mato, se apago el equipo) */
+    /* the one that says it is downloading has to be alive still: otherwise, it was cut (killed, the computer turned off) */
     std::string cmd;
     r.enMarcha = pid > 0 && ::kill((pid_t)pid, 0) == 0 && readSmallFile("/proc/" + std::to_string(pid) + "/cmdline", cmd) &&
                  cmd.find("mako") != std::string::npos;
@@ -319,7 +319,7 @@ Instalacion leerInstalacion() {
   } else if (v["estado"] == "lista") {
     r.lista = true;
   } else if (v["estado"] == "fallo") {
-    /* el motivo ya viene en el idioma de la interfaz; el archivo y el detalle (un codigo, una ruta), tal cual */
+    /* the reason already comes in the interface's language; the file and the detail (a code, a path), as they are */
     r.error = (v["archivo"].empty() ? std::string() : v["archivo"] + ": ") +
               (v["error"].empty() ? std::string(idioma::tr("la descarga falló")) : v["error"]) +
               (v["detalle"].empty() ? std::string() : " (" + v["detalle"] + ")");
@@ -361,7 +361,7 @@ void apuntarExe(const std::string &appid, const std::string &exe) {
 std::string exeDeJuego(const std::string &appid, const std::string &alternativa) {
   const std::map<std::string, std::string> m = leerExes();
   if (const auto it = m.find(appid); it != m.end() && !it->second.empty()) return it->second;
-  /* la lista de Neural Forge: «Stray.exe,Stray-Win64-Shipping.exe» (sin comillas) */
+  /* Neural Forge's list: «Stray.exe,Stray-Win64-Shipping.exe» (without quotes) */
   std::vector<std::string> v;
   for (size_t i = 0; i < alternativa.size();) {
     const size_t j = std::min(alternativa.find(',', i), alternativa.size());
@@ -382,8 +382,9 @@ bool lanzarInstalacion(std::string *err) {
 }
 
 bool lanzarOrden(const char *sub, std::string *err) {
-  /* `odysseyvk mako instalar`, aparte y suelto (doble fork, su propia sesion): el que la lanza (el visor, el panel) no la
-     espera ni la mata al cerrarse. El programa: este mismo si es `odysseyvk`; si no (el panel), el de su carpeta o el del PATH */
+  /* `odysseyvk mako instalar`, apart and loose (double fork, its own session): whoever launches it (the viewer, the panel)
+     neither waits for it nor kills it on closing. The program: this same one if it is `odysseyvk`; otherwise (the panel), the
+     one in its folder or the one in the PATH */
   std::string bin;
   {
     std::error_code ec;
@@ -402,7 +403,7 @@ bool lanzarOrden(const char *sub, std::string *err) {
     ::setsid();
     if (::fork() != 0) ::_exit(0);
     const int nulo = ::open("/dev/null", O_RDONLY);
-    /* anadiendo: un segundo clic seguido arranca otra que se para en el cerrojo, y no tiene que borrar lo de la primera */
+    /* appending: a second click right after starts another one that stops at the lock, and it must not erase the first one's */
     const int log = ::open(registro.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (nulo >= 0) ::dup2(nulo, 0);
     if (log >= 0) ::dup2(log, 1), ::dup2(log, 2);
@@ -417,7 +418,7 @@ bool lanzarOrden(const char *sub, std::string *err) {
 }
 
 std::string dllLossless() {
-  /* la que diga [global] dll */
+  /* the one [global] dll says */
   std::vector<std::string> lineas;
   if (leerLineas(lineas)) {
     bool enGlobal = false;
@@ -431,7 +432,7 @@ std::string dllLossless() {
       }
     }
   }
-  /* la carpeta de Lossless Scaling de cada biblioteca de Steam */
+  /* the Lossless Scaling folder of each Steam library */
   const char *h = std::getenv("HOME");
   const std::string home = h ? h : "";
   std::vector<std::string> bibliotecas;
@@ -495,7 +496,7 @@ std::string asegurarDll(bool *escrita, std::string *err) {
   std::vector<std::string> lineas;
   const bool habia = leerLineas(lineas);
   if (!habia) lineas = {"version = 2", ""};
-  /* [global]: su cabecera y, si la tiene, su `dll` (la que no esta comentada) */
+  /* [global]: its header and, if it has one, its `dll` (the one not commented out) */
   long cab = -1, linDll = -1, primera = -1;
   bool enGlobal = false;
   for (size_t i = 0; i < lineas.size(); i++) {
@@ -507,7 +508,7 @@ std::string asegurarDll(bool *escrita, std::string *err) {
     }
     std::string k, v;
     if (enGlobal && linDll < 0 && parClave(lineas[i], k, v) && k == "dll") {
-      if (sinComillas(v) == dll) return dll;   /* ya esta apuntada */
+      if (sinComillas(v) == dll) return dll;   /* already noted */
       linDll = (long)i;
     }
   }
@@ -581,7 +582,7 @@ Perfil leer(const std::string &exe) {
     }
     break;
   }
-  if (p.modelo.empty()) p.modelo = "mako-fg";   /* lo de fabrica de MAKO */
+  if (p.modelo.empty()) p.modelo = "mako-fg";   /* MAKO's defaults */
   if (p.escalaMetodo.empty()) p.escalaMetodo = "mako";
   return p;
 }
@@ -603,7 +604,7 @@ bool fijar(const std::string &exe, const std::map<std::string, std::string> &cla
       break;
     }
   if (b) {
-    /* el perfil que ya nombra al juego: cada clave en su linea, o detras de `name` (o de la cabecera) */
+    /* the profile that already names the game: each key in its line, or behind `name` (or the header) */
     size_t fin = b->fin, tras = b->ini + 1;
     for (size_t i = b->ini + 1; i < fin; i++) {
       std::string k, v;
@@ -615,7 +616,7 @@ bool fijar(const std::string &exe, const std::map<std::string, std::string> &cla
         std::string k, v;
         if (parClave(lineas[i], k, v) && k == clave) {
           if (valor.empty()) {
-            lineas.erase(lineas.begin() + (long)i);   /* quitarla */
+            lineas.erase(lineas.begin() + (long)i);   /* remove it */
             fin--;
             if (tras > i) tras--;
           } else {
@@ -631,7 +632,7 @@ bool fijar(const std::string &exe, const std::map<std::string, std::string> &cla
       }
     }
   } else {
-    /* uno nuevo, al final */
+    /* a new one, at the end */
     if (!lineas.empty() && !strTrim(lineas.back()).empty()) lineas.push_back("");
     lineas.push_back("[[profile]]");
     lineas.push_back("name = " + citar("OdysseyVK · " + exe));
@@ -642,7 +643,7 @@ bool fijar(const std::string &exe, const std::map<std::string, std::string> &cla
   }
   std::string texto;
   for (const std::string &l : lineas) texto += l + "\n";
-  /* aparte, comprobado, y despues de golpe */
+  /* apart, checked, and then in one go */
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(ruta).parent_path(), ec);
   const std::string tmp = ruta + ".odysseyvk-nuevo";

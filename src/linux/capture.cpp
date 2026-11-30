@@ -52,18 +52,18 @@ struct WindowCapture::Impl {
   uint64_t fmtModifier = 0;
   uint32_t fmtFourcc = 0;
   int lastFd = -1, lastOffset = 0;
-  int ownFd = -1;  /* copia nuestra del descriptor del fotograma */
+  int ownFd = -1;  /* our copy of the frame's descriptor */
   int lastMaxsize = 0;
   uint64_t frameCount = 0;
   bool lastDmabuf = false;
-  bool soloMemoria = false;   /* (v1.18) ver capture.h */
-  std::vector<uint64_t> modificadores;   /* (v1.18) los que sabe importar la tarjeta del visor */
+  bool soloMemoria = false;   /* (v1.18) see capture.h */
+  std::vector<uint64_t> modificadores;   /* (v1.18) the ones the viewer's card can import */
   std::string fmtName;
   std::string nodeName, nodeSerial, nodeClass, pwState, streamClass = "Stream/Input/Video";
   bool created = false;
   bool pwStarted = false;
 
-  /* ---- fotograma ---- */
+  /* ---- frame ---- */
   mutable std::mutex mtx;
   std::vector<uint8_t> frame;
   int w = 0, h = 0, stride = 0;
@@ -114,15 +114,12 @@ struct WindowCapture::Impl {
       wl_registry_destroy(registry);
       registry = nullptr;
     }
-    /* Empezar de cero: el contador de enlace y el nodo anterior se quedaban guardados, asi que
-       maybeLink creia que ya habia enlace y el flujo nuevo nunca se conectaba. Era la razon de
-       que la imagen se quedara congelada despues de un corte (reintentos que no reanimaban nada).
-       Faltaba pwStarted, y con esa bandera puesta el dano era total: readyToConnect() dice "ya
-       estoy conectado" y connectToNode() no volvia a ejecutarse nunca, asi que el flujo nuevo de
-       PipeWire no se creaba ni despues de muchos reintentos. Medido el 23-nov: tras un
-       minimizado devuelto, el contador del visor se clavo en 3361 fotogramas mientras
-       `ctl flujo` medía 65,6 fps en la misma ventana; o sea el video si estaba, lo que no
-       existia era nuestro flujo. */
+    /* Start from scratch: the link counter and the previous node were kept, so maybeLink believed there already was a link
+       and the new stream never connected. That was the reason the image stayed frozen after a cut (retries that revived
+       nothing). pwStarted was missing, and with that flag set the damage was total: readyToConnect() says "I am already
+       connected" and connectToNode() never ran again, so the new PipeWire stream was not created even after many retries.
+       Measured on 23 Nov: after a minimise and restore, the viewer's counter got stuck at 3361 frames while `ctl flujo`
+       measured 65.6 fps on the same window; that is, the video was there, what did not exist was our stream. */
     linkMade = false;
     pwStarted = false;
     nodeId = 0;
@@ -139,7 +136,7 @@ struct WindowCapture::Impl {
     }
   }
 
-  /* ------- eventos del flujo de KWin (orden del XML) ------- */
+  /* ------- events of KWin's stream (XML order) ------- */
   static void stClosed(void *data, zkde_screencast_stream_unstable_v1 *) {
     static_cast<Impl *>(data)->setNote("el compositor cerró el flujo");
   }
@@ -159,7 +156,7 @@ struct WindowCapture::Impl {
   }
   static const zkde_screencast_stream_unstable_v1_listener streamListener;
 
-  /* ------- registro de Wayland ------- */
+  /* ------- Wayland registry ------- */
   static void onGlobal(void *data, wl_registry *reg, uint32_t name, const char *iface, uint32_t version) {
     Impl *s = static_cast<Impl *>(data);
     if (!s->cast && std::strcmp(iface, "zkde_screencast_unstable_v1") == 0)
@@ -220,7 +217,7 @@ struct WindowCapture::Impl {
       setNote("no se pudo crear el flujo de PipeWire");
       return;
     }
-    /* orden: version, destroy, state_changed, control_info, io_changed, param_changed,
+    /* order: version, destroy, state_changed, control_info, io_changed, param_changed,
        add_buffer, remove_buffer, process, drained, command, trigger_done */
     static const pw_stream_events ev = {PW_VERSION_STREAM_EVENTS,
                                         nullptr,
@@ -236,7 +233,7 @@ struct WindowCapture::Impl {
                                         nullptr};
     pw_stream_add_listener(pwStream, &pwHook, &ev, this);
     const uint32_t tid = target.empty() ? nodeId : PW_ID_ANY;
-    /* (v1.18) en memoria: el formato, dicho sin modificador (asi el compositor no manda DMA-BUF) */
+    /* (v1.18) in memory: the format, stated without a modifier (so the compositor does not send DMA-BUF) */
     uint8_t almacen[1024];
     struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(almacen, sizeof almacen);
     const struct spa_pod *params[1] = {nullptr};
@@ -252,8 +249,8 @@ struct WindowCapture::Impl {
           SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&tam, &tamMin, &tamMax),
           SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&fr, &frMin, &frMax));
     }
-    /* (v1.18) con modificadores: BGRA y BGRx con la lista de los que importa la tarjeta (obligatorio, sin fijar: lo fija
-       el compositor al reservar) y, detras, los dos sin modificador (memoria normal) */
+    /* (v1.18) with modifiers: BGRA and BGRx with the list of those the card imports (mandatory, not fixed: the compositor
+       fixes it when allocating) and, behind, the two without a modifier (normal memory) */
     uint8_t almacen2[4096];
     struct spa_pod_builder pb2 = SPA_POD_BUILDER_INIT(almacen2, sizeof almacen2);
     const struct spa_pod *ofertas[4] = {nullptr, nullptr, nullptr, nullptr};
@@ -271,7 +268,7 @@ struct WindowCapture::Impl {
           if (conMod) {
             spa_pod_builder_prop(&pb2, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
             spa_pod_builder_push_choice(&pb2, &f1, SPA_CHOICE_Enum, 0);
-            spa_pod_builder_long(&pb2, (int64_t)modificadores[0]);   /* el preferido, y luego todos */
+            spa_pod_builder_long(&pb2, (int64_t)modificadores[0]);   /* the preferred one, and then all of them */
             for (uint64_t m : modificadores) spa_pod_builder_long(&pb2, (int64_t)m);
             spa_pod_builder_pop(&pb2, &f1);
           }
@@ -289,7 +286,7 @@ struct WindowCapture::Impl {
     pw_thread_loop_unlock(loop);
   }
 
-  /* registro de PipeWire: el nodo del compositor y los puertos que hay que enlazar */
+  /* PipeWire registry: the compositor's node and the ports that have to be linked */
   static void pwGlobal(void *data, uint32_t id, uint32_t, const char *type, uint32_t, const spa_dict *props) {
     Impl *s = static_cast<Impl *>(data);
     if (!props || !type) return;
@@ -324,7 +321,7 @@ struct WindowCapture::Impl {
   }
   static void pwGlobalRemove(void *, uint32_t) {}
 
-  /* el gestor de sesión no enlaza solos los flujos de vídeo: hay que pedir el enlace */
+  /* the session manager does not link video streams by itself: the link has to be requested */
   void maybeLink() {
     if (linkMade || !core || !nodeId) return;
     if (ourNodeId == 0 || ourNodeId == PW_ID_ANY) {
@@ -387,7 +384,7 @@ struct WindowCapture::Impl {
   static void pwDrained(void *data) {
     static_cast<Impl *>(data)->setNote("el flujo de PipeWire se quedó sin datos");
   }
-  /* fourcc de DRM: los caracteres van en orden inverso al de la memoria */
+  /* DRM fourcc: the characters go in reverse order to the memory's */
   static uint32_t fourccOf(char a, char b, char c, char d) {
     return static_cast<uint32_t>(static_cast<unsigned char>(a)) |
            (static_cast<uint32_t>(static_cast<unsigned char>(b)) << 8) |
@@ -396,9 +393,9 @@ struct WindowCapture::Impl {
   }
   static uint32_t drmFourccFor(enum spa_video_format f) {
     switch (f) {
-      case SPA_VIDEO_FORMAT_BGRA: return fourccOf('X', 'R', '2', '4'); /* memoria B,G,R,X */
+      case SPA_VIDEO_FORMAT_BGRA: return fourccOf('X', 'R', '2', '4'); /* memory B,G,R,X */
       case SPA_VIDEO_FORMAT_BGRx: return fourccOf('X', 'R', '2', '4');
-      case SPA_VIDEO_FORMAT_RGBA: return fourccOf('X', 'B', '2', '4'); /* memoria R,G,B,X */
+      case SPA_VIDEO_FORMAT_RGBA: return fourccOf('X', 'B', '2', '4'); /* memory R,G,B,X */
       case SPA_VIDEO_FORMAT_RGBx: return fourccOf('X', 'B', '2', '4');
       case SPA_VIDEO_FORMAT_xRGB: return fourccOf('X', 'B', 'G', 'R');
       case SPA_VIDEO_FORMAT_xBGR: return fourccOf('X', 'R', 'G', 'B');
@@ -435,7 +432,7 @@ struct WindowCapture::Impl {
           s->w = s->stride / 4;
           s->h = static_cast<int>(bytes / static_cast<size_t>(s->stride));
         }
-        if (s->w <= 0 && s->stride <= 0) { /* adivinamos un fotograma cuadrado de 4 bytes */
+        if (s->w <= 0 && s->stride <= 0) { /* we guess a square frame of 4 bytes */
           const size_t px = bytes / 4;
           const int side = static_cast<int>(std::sqrt(static_cast<double>(px)) + 0.5);
           if (side * side * 4 == static_cast<int>(bytes)) { s->w = s->h = side; s->stride = side * 4; }
@@ -451,11 +448,11 @@ struct WindowCapture::Impl {
         s->lastDmabuf = false;
         s->lastFd = -1;
       } else if (d.fd >= 0) {
-        /* DMA-BUF de la GPU: NO se toca con la CPU. Con memoria bloque-lineal (NVIDIA/AMD) el
-           mapeo devuelve basura y copiar 30 MB por fotograma congela el proceso. Aquí sólo se
-           guardan los metadatos para importarlos en OpenGL con eglCreateImageKHR. */
-        /* El descriptor es de PipeWire: en cuanto devolvemos el búfer el compositor puede
-           cerrarlo, y entonces importarlo falla. Nos quedamos con una copia nuestra. */
+        /* GPU DMA-BUF: NOT touched with the CPU. With block-linear memory (NVIDIA/AMD) the mapping returns garbage and
+           copying 30 MB per frame freezes the process. Here only the metadata is kept, to import it in OpenGL with
+           eglCreateImageKHR. */
+        /* The descriptor is PipeWire's: as soon as we give the buffer back the compositor can close it, and then importing
+           it fails. We keep a copy of our own. */
         int dup = fcntl(d.fd, F_DUPFD_CLOEXEC, 0);
         std::lock_guard<std::mutex> g(s->mtx);
         if (s->ownFd >= 0) ::close(s->ownFd);
@@ -480,7 +477,7 @@ struct WindowCapture::Impl {
 const zkde_screencast_stream_unstable_v1_listener WindowCapture::Impl::streamListener = {
     &Impl::stClosed, &Impl::stCreated, &Impl::stFailed, &Impl::stSerial};
 
-/* ---------------- API pública ---------------- */
+/* ---------------- public API ---------------- */
 
 WindowCapture::WindowCapture() : d(new Impl()) {}
 WindowCapture::~WindowCapture() = default;
@@ -519,8 +516,8 @@ int WindowCapture::fd() const { return d->dpy ? wl_display_get_fd(d->dpy) : -1; 
 
 void WindowCapture::pump() {
   if (!d->dpy) return;
-  /* patrón no bloqueante: reservar la lectura, vaciar lo saliente, mirar si hay
-     datos entrantes y sólo entonces leerlos (el fotograma llega por PipeWire) */
+  /* non-blocking pattern: reserve the read, flush what goes out, see whether there is incoming data and only then read it
+     (the frame comes through PipeWire) */
   while (wl_display_prepare_read(d->dpy) != 0) wl_display_dispatch_pending(d->dpy);
   wl_display_flush(d->dpy);
   struct pollfd pfd{wl_display_get_fd(d->dpy), POLLIN, 0};
@@ -528,7 +525,7 @@ void WindowCapture::pump() {
     wl_display_read_events(d->dpy);
   else
     wl_display_cancel_read(d->dpy);
-  while (wl_display_dispatch_pending(d->dpy) > 0) { /* vaciar */ }
+  while (wl_display_dispatch_pending(d->dpy) > 0) { /* drain */ }
   if (d->readyToConnect()) d->connectToNode();
   if (d->pwStarted) d->maybeLink();
 }

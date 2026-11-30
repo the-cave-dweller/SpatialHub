@@ -9,7 +9,7 @@
 #include <cstring>
 #include <poll.h>
 
-/* ---------------- utilidades de estado ---------------- */
+/* ---------------- state helpers ---------------- */
 
 const char *WindowInfo::stateName(uint32_t s) {
   switch (s) {
@@ -41,7 +41,7 @@ std::string WindowInfo::stateList(uint32_t s) {
   return out;
 }
 
-/* ---------------- implementación ---------------- */
+/* ---------------- implementation ---------------- */
 
 struct WindowMonitor::Impl {
   struct Entry {
@@ -52,18 +52,18 @@ struct WindowMonitor::Impl {
   wl_display *dpy = nullptr;
   wl_registry *registry = nullptr;
   org_kde_plasma_window_management *mgr = nullptr;
-  std::vector<Entry *> entries; /* en orden de aparición */
+  std::vector<Entry *> entries; /* in order of appearance */
   std::function<void()> onChange;
   std::string err;
 
-  /* Salidas del compositor. El nombre ("DP-4") no lo da wl_output: lo pide xdg_output, y con el
-     wl_output en la mano podemos mandarle una ventana a ESA salida. */
+  /* The compositor's outputs. The name ("DP-4") is not given by wl_output: xdg_output is asked for it, and with the
+     wl_output in hand we can send a window to THAT output. */
   struct Out {
     wl_output *obj = nullptr;
     zxdg_output_v1 *xdg = nullptr;
     std::string name;
-    int x = 0, y = 0;         /* sitio en el espacio global del compositor */
-    int ancho = 0, alto = 0;  /* tamano logico (con la escala del escritorio aplicada) */
+    int x = 0, y = 0;         /* place in the compositor's global space */
+    int ancho = 0, alto = 0;  /* logical size (with the desktop's scale applied) */
   };
   std::vector<Out> outs;
   zxdg_output_manager_v1 *xdgMgr = nullptr;
@@ -78,7 +78,7 @@ struct WindowMonitor::Impl {
       if (m.obj == o) return &m;
     return nullptr;
   }
-  /* Enlazamos xdg_output sobre una salida ya enlazada (llega en cualquier orden). */
+  /* We bind xdg_output on an output already bound (it arrives in any order). */
   void etiquetaSalida(Out &o) {
     if (o.xdg || !xdgMgr || !o.obj) return;
     o.xdg = zxdg_output_manager_v1_get_xdg_output(xdgMgr, o.obj);
@@ -89,7 +89,7 @@ struct WindowMonitor::Impl {
     for (Entry *e : entries)
       if (e->obj) org_kde_plasma_window_destroy(e->obj);
     for (Entry *e : entries) delete e;
-    /* los zxdg_output los retira el compositor al cerrar la conexión */
+    /* the compositor withdraws the zxdg_output ones when the connection closes */
     for (Out &o : outs)
       if (o.obj) wl_output_destroy(o.obj);
     if (xdgMgr) zxdg_output_manager_v1_destroy(xdgMgr);
@@ -114,9 +114,9 @@ struct WindowMonitor::Impl {
     return nullptr;
   }
 
-  /* El compositor avisa de cada ventana con un id interno; el objeto que da detalles
-     hay que pedirlo con get_window / get_window_by_uuid. KWin manda las dos variantes,
-     así que si ya teníamos la ventana nos quedamos con la primera y tiramos el duplicado. */
+  /* The compositor announces each window with an internal id; the object that gives details has to be requested with
+     get_window / get_window_by_uuid. KWin sends both variants, so if we already had the window we keep the first one and
+     throw the duplicate away. */
   void track(org_kde_plasma_window *obj, uint32_t id, const char *uuid) {
     if (!obj) return;
     if (Entry *e = byInternalId(id)) {
@@ -144,7 +144,7 @@ struct WindowMonitor::Impl {
   }
   void changed() { if (onChange) onChange(); }
 
-  /* ------- escuchas del gestor ------- */
+  /* ------- manager listeners ------- */
   static void mgrShowDesktop(void *, org_kde_plasma_window_management *, uint32_t) {}
   static void mgrStacking(void *, org_kde_plasma_window_management *, struct wl_array *) {}
   static void mgrStackingUuid(void *, org_kde_plasma_window_management *, const char *) {}
@@ -161,7 +161,7 @@ struct WindowMonitor::Impl {
       s->track(obj, id, uuid);
   }
 
-  /* ------- orden de apilamiento (respuesta a get_stacking_order) ------- */
+  /* ------- stacking order (answer to get_stacking_order) ------- */
   struct Stack {
     std::vector<std::string> *uuids = nullptr;
     bool done = false;
@@ -176,7 +176,7 @@ struct WindowMonitor::Impl {
   }
   static const org_kde_plasma_stacking_order_listener stackListener;
 
-  /* ------- nombre de cada salida ------- */
+  /* ------- name of each output ------- */
   static void xdgNombre(void *data, zxdg_output_v1 *obj, const char *nombre) {
     Impl *s = static_cast<Impl *>(data);
     for (Out &o : s->outs)
@@ -207,8 +207,8 @@ struct WindowMonitor::Impl {
   static void xdgTermina(void *, zxdg_output_v1 *) {}
   static const zxdg_output_v1_listener xdgListener;
 
-  /* libwayland aborta si falta la función de un evento, así que declaramos
-     vacíos explícitos para lo que no nos interesa. */
+  /* libwayland aborts if an event's function is missing, so we declare empty ones explicitly for what does not interest
+     us. */
   static void noOp(void *, org_kde_plasma_window *) {}
   static void noOpStr(void *, org_kde_plasma_window *, const char *) {}
   static void noOpU32(void *, org_kde_plasma_window *, uint32_t) {}
@@ -217,7 +217,7 @@ struct WindowMonitor::Impl {
   static void noOpParent(void *, org_kde_plasma_window *, org_kde_plasma_window *) {}
   static void noOpMenu(void *, org_kde_plasma_window *, const char *, const char *) {}
 
-  /* ------- escuchas de cada ventana ------- */
+  /* ------- listeners of each window ------- */
   static void winTitle(void *data, org_kde_plasma_window *obj, const char *title) {
     Entry *e = static_cast<Impl *>(data)->byObject(obj);
     if (e) e->info.title = title ? title : "";
@@ -252,11 +252,11 @@ struct WindowMonitor::Impl {
     if (e) e->info.pid = pid;
   }
 
-  /* ------- registro del compositor ------- */
+  /* ------- compositor registry ------- */
   static void onGlobal(void *data, wl_registry *registry, uint32_t name, const char *iface, uint32_t version);
   static void onGlobalRemove(void *data, wl_registry *registry, uint32_t name);
 
-  /* Huecos en este orden: title, app_id, state, virtual_desktop, themed_icon, unmapped,
+  /* Slots in this order: title, app_id, state, virtual_desktop, themed_icon, unmapped,
      initial_state, parent, geometry, icon, pid, vd_entered, vd_left, menu, activity_in,
      activity_out, resource_name, client_geometry, mapped */
   static const org_kde_plasma_window_listener windowListener;
@@ -287,7 +287,7 @@ const org_kde_plasma_stacking_order_listener WindowMonitor::Impl::stackListener 
     /* window */ &Impl::stackWindow,
     /* done   */ &Impl::stackDone};
 
-/* Huecos en este orden: logical_position, logical_size, done, name, description */
+/* Slots in this order: logical_position, logical_size, done, name, description */
 const zxdg_output_v1_listener WindowMonitor::Impl::xdgListener = {
     /* logical_position */ &Impl::xdgPosicion,
     /* logical_size     */ &Impl::xdgTamano,
@@ -296,8 +296,8 @@ const zxdg_output_v1_listener WindowMonitor::Impl::xdgListener = {
     /* description      */ &Impl::xdgHueco};
 
 void WindowMonitor::Impl::onGlobalRemove(void *, wl_registry *, uint32_t name) {
-  /* Si desaparece un global (por ejemplo se reinicia KWin) la conexión deja de servir:
-     el servicio lo nota al poco porque el descriptor da error. */
+  /* If a global disappears (for instance KWin is restarted) the connection stops being of use: the service notices shortly
+     because the descriptor gives an error. */
   (void)name;
 }
 
@@ -329,7 +329,7 @@ void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t n
   }
   s->mgr = static_cast<org_kde_plasma_window_management *>(
       wl_registry_bind(registry, name, &org_kde_plasma_window_management_interface, std::min(version, 21u)));
-  /* huecos: show_desktop_changed, window, stacking_order_changed, stacking_order_uuid_changed,
+  /* slots: show_desktop_changed, window, stacking_order_changed, stacking_order_uuid_changed,
      window_with_uuid, stacking_order_changed_2 */
   static const org_kde_plasma_window_management_listener ml = {
       /* show_desktop_changed      */ &Impl::mgrShowDesktop,
@@ -341,7 +341,7 @@ void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t n
   org_kde_plasma_window_management_add_listener(s->mgr, &ml, s);
 }
 
-/* ---------------- API pública ---------------- */
+/* ---------------- public API ---------------- */
 
 WindowMonitor::WindowMonitor() : d(new Impl()) {}
 WindowMonitor::~WindowMonitor() = default;
@@ -466,7 +466,7 @@ bool WindowMonitor::sendToOutput(const std::string &uuid, const std::string &out
     if (err) *err = "no se encontró la ventana " + uuid;
     return false;
   }
-  /* El nombre de la salida llega en eventos aparte: si aun no lo tenemos, bombeamos un rato. */
+  /* The output's name comes in separate events: if we do not have it yet, we pump for a while. */
   Impl::Out *o = d->outByName(outputName);
   for (int intento = 0; !o && intento < 12; ++intento) {
     waitAndDispatch(50);
@@ -529,6 +529,6 @@ bool WindowMonitor::open(std::string *err) {
     err_ = m;
     return false;
   }
-  wl_display_roundtrip(d->dpy); /* que lleguen las ventanas ya abiertas */
+  wl_display_roundtrip(d->dpy); /* let the already open windows arrive */
   return true;
 }

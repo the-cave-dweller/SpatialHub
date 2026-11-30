@@ -1,4 +1,4 @@
-/* capasajenas.cpp — ver capasajenas.h */
+/* capasajenas.cpp — see capasajenas.h */
 #include "capasajenas.h"
 
 #include <dirent.h>
@@ -29,7 +29,7 @@ double ahora() {
   return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
 }
 
-/* el arranque de un proceso (el campo 22 de /proc/<pid>/stat), como lo cuenta vkDaedalus (prefix_holder.hpp) */
+/* a process's start time (field 22 of /proc/<pid>/stat), as vkDaedalus counts it (prefix_holder.hpp) */
 bool arranque(long pid, uint64_t &ticks) {
   std::string st;
   if (!readSmallFile("/proc/" + std::to_string(pid) + "/stat", st)) return false;
@@ -49,9 +49,9 @@ bool arranque(long pid, uint64_t &ticks) {
   return false;
 }
 
-/* el menu de vkDaedalus abierto en algun juego (ver capasajenas.h) */
+/* vkDaedalus's menu open in some game (see capasajenas.h) */
 bool menuAbierto() {
-  const char *rt = std::getenv("ODYSSEYVK_AJENAS_DIR");   /* para las pruebas: otra carpeta que $XDG_RUNTIME_DIR */
+  const char *rt = std::getenv("ODYSSEYVK_AJENAS_DIR");   /* for the tests: a folder other than $XDG_RUNTIME_DIR */
   if (!rt || !*rt) rt = std::getenv("XDG_RUNTIME_DIR");
   if (!rt || !*rt) return false;
   DIR *d = ::opendir(rt);
@@ -77,7 +77,7 @@ bool menuAbierto() {
   return abierto;
 }
 
-/* `clave = valor` de un fichero de ajustes (el ultimo que haya) */
+/* `key = value` of a settings file (the last one there is) */
 std::string valorConf(const std::string &txt, const std::string &clave) {
   std::string v;
   size_t i = 0;
@@ -92,7 +92,7 @@ std::string valorConf(const std::string &txt, const std::string &clave) {
   return v;
 }
 
-/* lo de MANGOHUD_CONFIG («fps,position=top-right,no_display»): la clave y su valor ("" si va sola) */
+/* what MANGOHUD_CONFIG says («fps,position=top-right,no_display»): the key and its value ("" if it goes alone) */
 std::map<std::string, std::string> opcionesMango(const std::string &s) {
   std::map<std::string, std::string> o;
   size_t i = 0;
@@ -107,7 +107,7 @@ std::map<std::string, std::string> opcionesMango(const std::string &s) {
   return o;
 }
 
-/* la esquina de un HUD de ancho `w` y alto `h` (de 0 a 1) segun su `position` de MangoHud */
+/* the corner of a HUD of width `w` and height `h` (0 to 1) according to its MangoHud `position` */
 Zona esquina(const std::string &pos, float w, float h) {
   const bool der = pos.find("right") != std::string::npos, centroX = pos.find("center") != std::string::npos;
   const bool abajo = pos.find("bottom") != std::string::npos, medio = pos.find("middle") != std::string::npos;
@@ -124,14 +124,14 @@ struct Lento {
   std::string posMango = "top-left";
 };
 
-/* (v1.26) EL JUEGO DE DENTRO DE GAMESCOPE. Rodolfo: «activar el framegen en raji no mostro los frames generados, cualquier
-   modo debe mostrarlos si se activa framegen, solo debe mostrarse el del juego si se desactiva». Raji va dentro de
-   gamescope: la ventana del 3D es la de gamescope, y todo lo de aqui se miraba en ESE proceso. Su registro lo decia:
-   «[fg] gamescope · MAKO no cargado en el juego · su perfil: generacion apagada» (el perfil de MAKO de un ejecutable
-   llamado «gamescope», que no existe), asi que el menu del cuadrito cambiaba ese perfil y el cuadrito no sabia que el
-   juego generaba. Con la ventana de gamescope se busca el juego entre sus descendientes: el de mas memoria que no sea
-   de los suyos (su Xwayland), ni del lanzador de Steam, ni de los de Wine. Se vuelve a buscar mientras el juego arranca
-   (primero pasa su lanzador) y despues se deja quieto mientras siga vivo */
+/* (v1.26) THE GAME INSIDE GAMESCOPE. Rodolfo: «activar el framegen en raji no mostro los frames generados, cualquier
+   modo debe mostrarlos si se activa framegen, solo debe mostrarse el del juego si se desactiva». Raji runs inside
+   gamescope: the 3D's window is gamescope's, and everything here was looked up in THAT process. Its log said so:
+   «[fg] gamescope · MAKO no cargado en el juego · su perfil: generacion apagada» (the MAKO profile of an executable
+   called «gamescope», which does not exist), so the box's menu changed that profile and the box did not know that the
+   game was generating. With gamescope's window the game is looked for among its descendants: the one with the most
+   memory that is not one of its own (its Xwayland), nor Steam's launcher's, nor Wine's. It is looked for again while the
+   game starts (its launcher comes first) and then left alone while it stays alive */
 bool esGamescope(pid_t pid) {
   std::string comm;
   return pid > 0 && readSmallFile("/proc/" + std::to_string((long)pid) + "/comm", comm) && strTrim(comm).rfind("gamescope", 0) == 0;
@@ -153,7 +153,7 @@ pid_t juegoDentroDe(pid_t gs) {
     if (a == std::string::npos || b == std::string::npos || b < a) continue;
     Proc p;
     p.comm = st.substr(a + 1, b - a - 1);
-    /* tras el nombre: estado, padre y, veinte campos despues, las paginas en memoria (el 24 de /proc/PID/stat) */
+    /* after the name: state, parent and, twenty fields later, the pages in memory (the 24th of /proc/PID/stat) */
     char estado = 0;
     long padre = 0, salto = 0, rss = 0;
     const char *resto = st.c_str() + b + 1;
@@ -195,7 +195,7 @@ pid_t juegoDentroDe(pid_t gs) {
     bool suyo = false;
     for (const char *n : kNoSon) {
       const size_t ln = std::strlen(n);
-      /* los cortos (env, sh, bash), enteros; los demas, por su principio (el nombre llega cortado a 15 letras) */
+      /* the short ones (env, sh, bash), whole; the others, by their beginning (the name comes cut to 15 letters) */
       if (ln <= 4 ? p.comm == n : p.comm.compare(0, ln, n) == 0) suyo = true;
     }
     if (suyo || p.rss <= mas) continue;
@@ -209,7 +209,8 @@ pid_t juegoDe(pid_t ventana) {
   if (!esGamescope(ventana)) return ventana;
   const double t = ahora();
   const bool vivo = juego > 0 && ::kill(juego, 0) == 0;
-  /* el primer minuto y medio se vuelve a buscar cada 6 s (el lanzador da paso al juego); despues, solo si se fue */
+  /* for the first minute and a half it is looked for again every 6 s (the launcher gives way to the game); later, only if
+     it has gone */
   if (ventana != deQuien || !vivo || (t - hallado < 90.0 && t - mirado >= 6.0)) {
     const pid_t nuevo = juegoDentroDe(ventana);
     if (ventana != deQuien || !vivo) hallado = t;
@@ -224,9 +225,9 @@ void mirarJuego(pid_t ventana, Lento &l) {
   l = Lento{};
   l.pid = ventana;
   if (ventana <= 0) return;
-  const pid_t pid = juegoDe(ventana);   /* (v1.26) el de dentro de gamescope, si la ventana es de gamescope */
+  const pid_t pid = juegoDe(ventana);   /* (v1.26) the one inside gamescope, if the window is gamescope's */
   const std::string base = "/proc/" + std::to_string((long)pid);
-  /* sus bibliotecas: la de MangoHud y la de vkDaedalus (libvkdaedalus.so; su gancho de entrada es otra) */
+  /* its libraries: MangoHud's and vkDaedalus's (libvkdaedalus.so; its input hook is another one) */
   std::ifstream maps(base + "/maps");
   std::string linea;
   while (std::getline(maps, linea)) {
@@ -234,8 +235,8 @@ void mirarJuego(pid_t ventana, Lento &l) {
     if (!l.vkd && linea.find("/libvkdaedalus.so") != std::string::npos) l.vkd = true;
     if (!l.mako && linea.find("/libmako-render.so") != std::string::npos) l.mako = true;   /* (v1.18) */
   }
-  /* (v1.18) su ejecutable, el que nombra su perfil de MAKO: el primero de su linea de ordenes, sin la carpeta (en Wine
-     es una ruta de Windows: «S:\steamapps\...\Raji-Win64-Shipping.exe») */
+  /* (v1.18) its executable, the one its MAKO profile names: the first of its command line, without the folder (in Wine it
+     is a Windows path: «S:\steamapps\...\Raji-Win64-Shipping.exe») */
   {
     std::string cmd;
     if (readSmallFile(base + "/cmdline", cmd) && !cmd.empty()) {
@@ -243,10 +244,10 @@ void mirarJuego(pid_t ventana, Lento &l) {
       const size_t s = a0.find_last_of("/\\");
       l.exe = s == std::string::npos ? a0 : a0.substr(s + 1);
     }
-    /* (v1.26) la ventana es de gamescope y su juego aun no ha salido: no hay ejecutable (no «gamescope») */
+    /* (v1.26) the window is gamescope's and its game has not come out yet: there is no executable (not «gamescope») */
     if (pid == ventana && esGamescope(ventana)) l.exe.clear();
   }
-  /* su entorno: MANGOHUD_CONFIG y el fichero de MangoHud que use */
+  /* its environment: MANGOHUD_CONFIG and the MangoHud file it uses */
   std::string env;
   {
     std::ifstream f(base + "/environ", std::ios::binary);
@@ -275,7 +276,7 @@ void mirarJuego(pid_t ventana, Lento &l) {
       if (!op.count("position") && !valorConf(txt, "position").empty()) op["position"] = valorConf(txt, "position");
       if (!op.count("no_display") && txt.find("\nno_display") != std::string::npos) op["no_display"] = "";
     }
-    if (op.count("no_display")) l.mango = false;   /* cargado pero escondido */
+    if (op.count("no_display")) l.mango = false;   /* loaded but hidden */
     if (op.count("position") && !op["position"].empty()) l.posMango = op["position"];
   }
   if (l.vkd) {
@@ -312,8 +313,8 @@ Estado mirar(pid_t pid) {
     e.planas.push_back({0.0f, 0.0f, 1.0f, 1.0f});
     return e;
   }
-  /* MEDIDO a ojo, con holgura: MangoHud de fabrica (FPS, tiempos, CPU, GPU) mide unos 400 x 300 en 1080p; el HUD
-     de vkDaedalus, de uno a tres renglones arriba a la izquierda */
+  /* MEASURED by eye, with slack: MangoHud's default (FPS, times, CPU, GPU) measures about 400 x 300 in 1080p; vkDaedalus's
+    HUD, one to three lines at the top left */
   if (e.mangohud) e.planas.push_back(esquina(l.posMango, 0.22f, 0.30f));
   if (e.hudVkd) e.planas.push_back({0.0f, 0.0f, 0.20f, 0.12f});
   return e;

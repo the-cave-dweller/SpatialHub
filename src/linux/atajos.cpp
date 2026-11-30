@@ -25,17 +25,17 @@ const char *kIface = "org.kde.KGlobalAccel";
 const char *kComponente = "odysseyvk";
 const char *kComponenteVisible = "OdysseyVK";
 
-/* codigos de tecla de Qt: lo que entiende kglobalaccel */
+/* Qt key codes: what kglobalaccel understands */
 const int32_t kCtrl = 0x04000000, kMayus = 0x02000000, kAlt = 0x08000000, kMeta = 0x10000000, kF1 = 0x01000030;
 
 struct Accion {
   const char *nombre;
   const char *visible;
-  /* (v1.18) solo con el 3D sobre un juego: teclas sueltas (Insert, Supr, Fin, RePag, AvPag) que fuera de un juego no se le
-     quitan a nadie (el navegador, el reproductor). Se registran con AtajosGlobales::ponerJuego */
+  /* (v1.18) only with the 3D on a game: single keys (Insert, Del, End, PgUp, PgDn) that outside a game are not taken from
+     anybody (the browser, the player). They are registered with AtajosGlobales::ponerJuego */
   bool juego = false;
 };
-/* el orden es el de las teclas de siempre (1..8 y F1): el visor y `ctl atajos` lo usan asi */
+/* the order is that of the usual keys (1..8 and F1): the viewer and `ctl atajos` use it like that */
 const Accion kAcciones[] = {
     {"3d", "3D encendido o apagado"},
     {"capa2", "Ocultar o mostrar la pastilla (tecla de siempre)"},
@@ -54,12 +54,12 @@ const Accion kAcciones[] = {
     {"fg", "Generación de cuadros encendida o apagada (en un juego)", true},
     {"fg+", "Más cuadros generados (en un juego)", true},
     {"fg-", "Menos cuadros generados (en un juego)", true},
-    /* (v1.18) Rodolfo: «pon en los atajos los efectos y asignalo a tecla»: Inicio, la que quedaba libre junto a las otras */
+    /* (v1.18) Rodolfo: «pon en los atajos los efectos y asignalo a tecla»: Home, the one left free next to the others */
     {"efectos", "Efectos encendidos o apagados (en un juego)", true},
 };
 
-/* las que se pueden cambiar en el panel (v1.09). `capa2` (Ctrl+Shift+2) no: es la vieja de ocultar
-   la pastilla y se queda fija, salvo que otra accion tome esa combinacion. */
+/* the ones that can be changed in the panel (v1.09). `capa2` (Ctrl+Shift+2) cannot: it is the old one for hiding the pill
+   and stays fixed, unless another action takes that combination. */
 const std::vector<atajos::Def> kDefs = {
     {"3d", "3d", "3D encendido o apagado", "Ctrl+Shift+1"},
     {"prof-", "profundidad_menos", "Menos profundidad", "Ctrl+Shift+3"},
@@ -69,10 +69,9 @@ const std::vector<atajos::Def> kDefs = {
     {"pastilla-", "pastilla_menos", "Pastilla más chica", "Ctrl+Shift+7"},
     {"pastilla+", "pastilla_mas", "Pastilla más grande", "Ctrl+Shift+8"},
     {"capa", "pastilla", "Ocultar o mostrar la pastilla", "Ctrl+Shift+F1"},
-    /* v1.12: la vista de depuracion (weave.frag): la profundidad en gris, la saliencia en naranja y el
-       plano de la pantalla en cian */
+    /* v1.12: the debug view (weave.frag): the depth in grey, the protrusion in orange and the screen plane in cyan */
     {"verprof", "ver_profundidad", "Ver la profundidad (depuración)", "Ctrl+Shift+9"},
-    /* (v1.18) las de un juego: solo estan mientras el 3D va sobre un juego */
+    /* (v1.18) a game's: they are only there while the 3D is on a game */
     {"capa3", "pastilla_juego", "Ocultar o mostrar la pastilla (en un juego)", "Insert"},
     {"modelo", "modelo_profundidad", "DLSS o el modelo elegido (en un juego)", "Delete"},
     {"fg", "generacion", "Generación de cuadros (en un juego)", "End"},
@@ -90,7 +89,7 @@ const Nombrada kEspeciales[] = {
     {"Left", 0x01000012}, {"Up", 0x01000013}, {"Right", 0x01000014}, {"Down", 0x01000015},
     {"PgUp", 0x01000016}, {"PgDown", 0x01000017}, {"Home", 0x01000010}, {"End", 0x01000011},
     {"Insert", 0x01000006}, {"Delete", 0x01000007}, {"Space", 0x20}, {"Plus", '+'},
-    /* v1.12 (Rodolfo: «I want to set PB key, i cant»): Pausa/Inter, Impr Pant, Bloq Despl y Menu */
+    /* v1.12 (Rodolfo: «I want to set PB key, i cant»): Pause/Break, Print Screen, Scroll Lock and Menu */
     {"Pause", 0x01000008}, {"Print", 0x01000009}, {"ScrollLock", 0x01000026}, {"Menu", 0x01000055},
 };
 
@@ -99,7 +98,7 @@ std::string minusculas(std::string s) {
   return s;
 }
 
-/* la tecla sola, escrita como se guarda; vacia si no vale */
+/* the single key, written as it is saved; empty if it is not valid */
 std::string nombreDeTecla(const std::string &t0) {
   const std::string t = minusculas(t0);
   if (t.size() == 1) {
@@ -111,7 +110,7 @@ std::string nombreDeTecla(const std::string &t0) {
   }
   if (t.size() >= 2 && t[0] == 'f' && std::isdigit((unsigned char)t[1])) {
     const int n = std::atoi(t.c_str() + 1);
-    if (n >= 1 && n <= 24) return "F" + std::to_string(n);   /* F13..F24 desde la 1.12 */
+    if (n >= 1 && n <= 24) return "F" + std::to_string(n);   /* F13..F24 since 1.12 */
   }
   if (t == "pageup" || t == "prior" || t == "repag") return "PgUp";
   if (t == "pagedown" || t == "next" || t == "avpag") return "PgDown";
@@ -127,7 +126,7 @@ std::string nombreDeTecla(const std::string &t0) {
   return "";
 }
 
-/* "Ctrl+Shift+K" -> modificadores de Qt y la tecla */
+/* "Ctrl+Shift+K" -> Qt modifiers and the key */
 bool partir(const std::string &combo, int32_t *mods, std::string *tecla) {
   *mods = 0;
   tecla->clear();
@@ -135,7 +134,7 @@ bool partir(const std::string &combo, int32_t *mods, std::string *tecla) {
   std::vector<std::string> trozos;
   for (size_t i = 0; i <= combo.size(); i++) {
     if (i == combo.size() || combo[i] == '+') {
-      /* «Ctrl++»: el ultimo trozo vacio tras un + es la tecla + */
+      /* «Ctrl++»: the last empty piece after a + is the + key */
       if (i < combo.size() && trozo.empty() && i + 1 == combo.size()) { trozos.push_back("+"); i++; break; }
       trozos.push_back(trozo);
       trozo.clear();
@@ -173,8 +172,8 @@ std::string recorta(std::string s) {
   return s.substr(i);
 }
 
-/* La distribucion del teclado que usa KWin: la de ~/.config/kxkbrc si el usuario eligio una, y si no
-   la del sistema (org.freedesktop.locale1, lo mismo que dice `localectl`). */
+/* The keyboard layout KWin uses: the one in ~/.config/kxkbrc if the user chose one, and otherwise the system's
+   (org.freedesktop.locale1, the same as `localectl` says). */
 void distribucion(std::string &modelo, std::string &capa, std::string &variante) {
   const char *home = std::getenv("HOME");
   if (home) {
@@ -221,7 +220,7 @@ void distribucion(std::string &modelo, std::string &capa, std::string &variante)
   }
 }
 
-/* El simbolo que sale con Mayus en la tecla del numero `d` (0..9), como codigo de Qt; 0 si no se sabe. */
+/* The symbol that comes out with Shift on the number key `d` (0..9), as a Qt code; 0 if not known. */
 int32_t simboloConMayus(int d, std::string *capaUsada) {
 #ifdef HAVE_XKBCOMMON
   static bool hecho = false;
@@ -242,7 +241,7 @@ int32_t simboloConMayus(int d, std::string *capaUsada) {
       if (km) {
         for (int k = 0; k <= 9; k++) {
           const xkb_keysym_t *syms = nullptr;
-          /* evdev KEY_1 = 2 ... KEY_9 = 10, KEY_0 = 11; el codigo de xkb es ese mas 8. Nivel 1 = con Mayus. */
+          /* evdev KEY_1 = 2 ... KEY_9 = 10, KEY_0 = 11; xkb's code is that plus 8. Level 1 = with Shift. */
           const int evdev = k == 0 ? 11 : k + 1;
           const int cuantos = xkb_keymap_key_get_syms_by_level(km, (xkb_keycode_t)(evdev + 8), 0, 1, &syms);
           if (cuantos >= 1 && syms[0] >= 0x21 && syms[0] <= 0xff) {
@@ -265,9 +264,9 @@ int32_t simboloConMayus(int d, std::string *capaUsada) {
 #endif
 }
 
-/* Las secuencias que se registran para una combinacion. Con Mayus y un numero hay que poner tambien
-   el simbolo que da esa tecla con Mayus: en Wayland KWin quita la Mayus cuando ya se gasto en
-   cambiar el simbolo, y lo que ve es Ctrl+«!». */
+/* The sequences registered for a combination. With Shift and a number, the symbol that key gives with Shift has to be put
+   too: on Wayland KWin removes the Shift when it has already been spent on changing the symbol, and what it sees is
+   Ctrl+«!». */
 std::vector<int32_t> teclasDe(const std::string &combo) {
   std::vector<int32_t> t;
   int32_t mods = 0;
@@ -283,11 +282,11 @@ std::vector<int32_t> teclasDe(const std::string &combo) {
   return t;
 }
 
-/* la combinacion que lleva cada accion de kglobalaccel ahora mismo */
+/* the combination each kglobalaccel action has right now */
 std::string comboDeAccion(const std::map<std::string, std::string> &c, const Accion &a) {
   if (std::string(a.nombre) == "capa2") {
     for (const auto &par : c)
-      if (par.second == kCapa2) return "";   /* otra accion se quedo con Ctrl+Shift+2 */
+      if (par.second == kCapa2) return "";   /* another action took Ctrl+Shift+2 */
     return kCapa2;
   }
   const auto it = c.find(a.nombre);
@@ -317,7 +316,7 @@ int llamar(sd_bus *bus, const char *metodo, const Accion &a, const std::vector<i
   const char *id[] = {kComponente, a.nombre, kComponenteVisible, a.visible, nullptr};
   r = sd_bus_message_append_strv(m, (char **)id);
   if (r >= 0 && teclas) {
-    /* a(ai): cada secuencia es una estructura con CUATRO enteros (las que sobran, a cero) */
+    /* a(ai): each sequence is a structure with FOUR integers (the ones to spare, at zero) */
     r = sd_bus_message_open_container(m, 'a', "(ai)");
     for (size_t i = 0; r >= 0 && i < teclas->size(); i++) {
       const int32_t cuatro[4] = {(*teclas)[i], 0, 0, 0};
@@ -392,14 +391,13 @@ bool AtajosGlobales::abrir(std::string *err) {
   std::map<std::string, std::string> fabrica;
   for (const atajos::Def &d : kDefs) fabrica[d.nombre] = d.defecto;
   for (const Accion &a : kAcciones) {
-    if (a.juego) continue;   /* (v1.18) las de un juego, con ponerJuego */
+    if (a.juego) continue;   /* (v1.18) a game's, with ponerJuego */
     const std::vector<int32_t> teclas = teclasDe(comboDeAccion(puestas, a));
     const std::vector<int32_t> deFabrica = teclasDe(comboDeAccion(fabrica, a));
     std::vector<int32_t> quedaron;
     if (llamar(bus_, "doRegister", a, nullptr, 0, nullptr) < 0) continue;
-    /* 8 = son las de fabrica. Despues las puestas, con 2 (la accion esta presente) y 4
-       (NoAutoloading): desde v1.09 los atajos se eligen en el panel de OdysseyVK y mandan los de
-       serve.conf, no los que KDE recuerde de antes. */
+    /* 8 = they are the defaults. Then the set ones, with 2 (the action is present) and 4 (NoAutoloading): since v1.09 the
+       shortcuts are chosen in OdysseyVK's panel and serve.conf's rule, not those KDE remembers from before. */
     llamar(bus_, "setShortcutKeys", a, &deFabrica, 8u, nullptr);
     if (llamar(bus_, "setShortcutKeys", a, &teclas, 2u | 4u, &quedaron) < 0) continue;
     hechas++;
@@ -415,7 +413,7 @@ bool AtajosGlobales::abrir(std::string *err) {
     return false;
   }
   resumen_ += " · teclado " + capa;
-  /* el componente y sus senales: pulsada, y repetida mientras se deja apretada */
+  /* the component and its signals: pressed, and repeated while held down */
   sd_bus_message *resp = nullptr;
   sd_bus_error e = SD_BUS_ERROR_NULL;
   const char *ruta = nullptr;
@@ -514,7 +512,7 @@ void AtajosGlobales::desactivar() {
 #endif
 }
 
-/* ---------------- los atajos personalizables (v1.09) ---------------- */
+/* ---------------- the customisable shortcuts (v1.09) ---------------- */
 
 namespace atajos {
 
@@ -557,7 +555,7 @@ std::string renglonPastilla(bool legado, bool rendimiento) {
     if (c.at(d.nombre) != d.defecto) todasDeFabrica = false;
   if (todasDeFabrica) return "";
   auto de = [&](const char *n) { return c.at(n); };
-  /* un par con los mismos modificadores se escribe junto: «Ctrl+Shift+3/4» */
+  /* a pair with the same modifiers is written together: «Ctrl+Shift+3/4» */
   auto par = [&](const char *a, const char *b) {
     const std::string x = de(a), y = de(b);
     const size_t px = x.rfind('+'), py = y.rfind('+');

@@ -1,22 +1,21 @@
-/* anticheat.h — (v1.18) saber si un juego lleva anticheat, para no meter nada nuestro dentro de el.
+/* anticheat.h — (v1.18) knowing whether a game carries anticheat, so as not to put anything of ours inside it.
    Rodolfo: «los juegos con dlss que tienen anticheat deberían usar una alternativa para la profundidad y que no se
    detecte».
 
-   La capa de Vulkan (odysseyvk_capa.cpp) lee el bufer de profundidad DENTRO del proceso del juego, que es justo lo que
-   hace una trampa de ver a traves de las paredes: a un anticheat le da igual para que se use. Asi que en un juego con
-   anticheat la capa no entra: su linea de Steam sale sin ODYSSEYVK=1 (integraciones.cpp: `efectivo`), y si aun asi la
-   cargan (una linea escrita a mano, la variable puesta para todo el escritorio) se queda inerte: no engancha nada, no pide
-   extensiones y no abre memoria compartida. La profundidad del 3D y de los efectos sale entonces de la red, sobre la
-   imagen que el visor captura de la pantalla: todo fuera del juego. Aqui no se esconde nada de nadie; no queda nada
-   nuestro dentro del juego que encontrar.
+   The Vulkan layer (odysseyvk_capa.cpp) reads the depth buffer INSIDE the game's process, which is exactly what a
+   see-through-walls cheat does: an anticheat does not care what it is used for. So in a game with anticheat the layer does
+   not go in: its Steam line comes out without ODYSSEYVK=1 (integraciones.cpp: `efectivo`), and if it is loaded anyway (a
+   line written by hand, the variable set for the whole desktop) it stays inert: it hooks nothing, requests no extensions
+   and opens no shared memory. The depth of the 3D and of the effects then comes from the network, on the image the viewer
+   captures from the screen: all outside the game. Nothing is hidden from anybody here; nothing of ours is left inside the
+   game to be found.
 
-   Como se sabe, sin internet:
-     - por sus archivos: EasyAntiCheat, BattlEye y los demas dejan su carpeta o su lanzador en la del juego;
-     - VAC no deja archivos: lo dice la cache de Steam (appcache/appinfo.vdf), que guarda las categorias de la tienda de
-       cada juego; la 8 es «Valve Anti-Cheat». MEDIDO el 28-nov en la de Rodolfo (11 MB, formato 0x07564429): 3820
-       aplicaciones, 112 con la categoria 8 (Counter-Strike 2, Team Fortress 2, Dota 2...); de sus 12 juegos instalados,
-       ninguno con archivos de anticheat.
-   Solo cabeceras y la biblioteca de C++: lo usan la capa (dentro del juego) y el programa (src/anticheat.cpp). */
+   How it is known, without internet:
+     - by its files: EasyAntiCheat, BattlEye and the others leave their folder or their launcher in the game's;
+     - VAC leaves no files: Steam's cache says it (appcache/appinfo.vdf), which keeps each game's store categories; number 8
+       is «Valve Anti-Cheat». MEASURED on 28 Nov in Rodolfo's (11 MB, format 0x07564429): 3820 applications, 112 with
+       category 8 (Counter-Strike 2, Team Fortress 2, Dota 2...); of his 12 installed games, none with anticheat files.
+   Only headers and the C++ library: it is used by the layer (inside the game) and the program (src/anticheat.cpp). */
 #pragma once
 
 #include <cstdint>
@@ -30,8 +29,8 @@
 
 namespace anticheat {
 
-/* el anticheat que delata el nombre de un archivo o una carpeta del juego, o nullptr. «anticheat» a secas es el de un
-   nombre que lo dice sin ser de los conocidos */
+/* the anticheat the name of a game's file or folder gives away, or nullptr. Plain «anticheat» is that of a name that says
+   so without being one of the known ones */
 inline const char *deNombre(const std::string &nombre) {
   std::string n = nombre;
   for (char &c : n) c = (char)std::tolower((unsigned char)c);
@@ -53,9 +52,9 @@ inline const char *deNombre(const std::string &nombre) {
   return nullptr;
 }
 
-/* mira la carpeta de un juego (hasta `niveles` carpetas hacia dentro y `tope` nombres: los anticheat van arriba, junto al
-   ejecutable): el nombre del primero conocido; si solo hay un nombre que lo dice, «anticheat»; vacio si nada. No sigue
-   enlaces ni abre ningun archivo: solo lee nombres */
+/* looks at a game's folder (up to `niveles` folders deep and `tope` names: anticheats are at the top, next to the
+   executable): the name of the first known one; if there is only a name that says so, «anticheat»; empty if nothing. It
+   follows no links and opens no files: it only reads names */
 inline std::string enCarpeta(const std::string &dir, int niveles = 4, long tope = 30000) {
   std::error_code ec;
   if (dir.empty() || !std::filesystem::is_directory(dir, ec)) return {};
@@ -73,18 +72,18 @@ inline std::string enCarpeta(const std::string &dir, int niveles = 4, long tope 
   return generico;
 }
 
-/* ---- VAC: la categoria 8 de la tienda, en la cache de Steam (appinfo.vdf, binario) ----
-   La cabecera: un numero que dice el formato (0x07564427, 28 o 29) y el universo; desde el 29, donde empieza la tabla de
-   cadenas (las claves van como su indice en ella; antes, como texto). Despues, una entrada por aplicacion: appid, tamano
-   y, tras 40 bytes de sus fechas y huellas (60 desde el 28), su arbol de claves y valores:
-     0 = un objeto (hasta un 8) · 1 = texto · 2 = entero de 32 · 3 = real · 4 y 6 = 4 bytes · 5 = texto ancho · 7 y 10 =
-     entero de 64 · 8 u 11 = fin del objeto
-   Lo que se busca es una clave «category_8» dentro de un objeto «category» (appinfo → common → category). */
+/* ---- VAC: the store's category 8, in Steam's cache (appinfo.vdf, binary) ----
+   The header: a number that says the format (0x07564427, 28 or 29) and the universe; since 29, where the string table starts
+   (the keys go as their index in it; before, as text). Then, one entry per application: appid, size and, after 40 bytes of
+   its dates and hashes (60 since 28), its tree of keys and values:
+     0 = an object (up to an 8) · 1 = text · 2 = 32-bit integer · 3 = real · 4 and 6 = 4 bytes · 5 = wide text · 7 and 10 =
+     64-bit integer · 8 or 11 = end of the object
+   What is looked for is a «category_8» key inside a «category» object (appinfo → common → category). */
 namespace interno {
 struct Lector {
   const std::vector<unsigned char> &b;
   size_t i, fin;
-  const std::vector<std::string> *tabla;   /* nullptr: las claves van como texto */
+  const std::vector<std::string> *tabla;   /* nullptr: the keys go as text */
   bool mal = false;
   uint32_t u32() {
     if (i + 4 > fin) { mal = true; return 0; }
@@ -107,7 +106,7 @@ struct Lector {
     if (k >= tabla->size()) { mal = true; return {}; }
     return (*tabla)[k];
   }
-  /* un objeto entero; cierto si dentro (a cualquier hondura) hay category → category_8 */
+  /* a whole object; true if inside (at any depth) there is category → category_8 */
   bool objeto(const std::string &padre, int hondura) {
     bool hay = false;
     while (!mal && i < fin) {
@@ -122,7 +121,7 @@ struct Lector {
           if (objeto(k, hondura + 1)) hay = true;
           break;
         case 1: texto(); break;
-        case 5:   /* texto ancho: de dos en dos hasta dos ceros */
+        case 5:   /* wide text: two by two up to two zeros */
           while (i + 2 <= fin && (b[i] || b[i + 1])) i += 2;
           if (i + 2 > fin) mal = true;
           else i += 2;
@@ -132,13 +131,14 @@ struct Lector {
         default: mal = true;
       }
     }
-    mal = true;   /* se acabo sin su fin */
+    mal = true;   /* it ran out without its end */
     return hay;
   }
 };
 }  // namespace interno
 
-/* los appid que llevan VAC segun esa appinfo.vdf; con *leida, si se pudo leer (otro formato, cortada: falso y vacio) */
+/* the appids that carry VAC according to that appinfo.vdf; with *leida, whether it could be read (another format, cut:
+   false and empty) */
 inline std::set<uint32_t> vacDeAppinfo(const std::string &ruta, bool *leida = nullptr) {
   std::set<uint32_t> con;
   if (leida) *leida = false;
@@ -178,7 +178,7 @@ inline std::set<uint32_t> vacDeAppinfo(const std::string &ruta, bool *leida = nu
     pos += 8;
     if (tam < cabecera || pos + tam > finEntradas) return {};
     interno::Lector l{b, pos + cabecera, pos + tam, formato == 0x07564429u ? &tabla : nullptr};
-    /* la raiz es un objeto sin su cabecera: claves y valores hasta su fin */
+    /* the root is an object without its header: keys and values up to its end */
     const bool hay = l.objeto(std::string(), 0);
     if (l.mal) return {};
     if (hay) con.insert(appid);

@@ -41,7 +41,7 @@ std::vector<uint8_t> unhex(const std::string &s) {
   int hi = -1;
   for (char c : s) {
     int v = hexVal(c);
-    if (v < 0) continue; /* ignora separadores */
+    if (v < 0) continue; /* ignores separators */
     if (hi < 0) {
       hi = v;
     } else {
@@ -76,9 +76,9 @@ bool readSmallFile(const std::string &path, std::string &out) {
   return true;
 }
 
-/* ------ del nombre viejo (odyssey3d) al nuevo (odysseyvk) ------ */
+/* ------ from the old name (odyssey3d) to the new one (odysseyvk) ------ */
 
-/* Copia `de` dentro de `a` sin pisar lo que ya esta. Solo archivos: los directorios se crean. */
+/* Copies `de` into `a` without stepping on what is already there. Files only: directories are created. */
 static int copiarArbol(const std::filesystem::path &de, const std::filesystem::path &a) {
   std::error_code ec;
   if (!std::filesystem::is_directory(de, ec)) return 0;
@@ -90,10 +90,10 @@ static int copiarArbol(const std::filesystem::path &de, const std::filesystem::p
     if (!it->is_regular_file(ec) || ec) continue;
     std::filesystem::path rel = std::filesystem::relative(orig, de, ec);
     if (ec) continue;
-    /* (v1.16) la carpeta de las redes se llama models: lo del nombre viejo va ahi, no a una modelos nueva */
+    /* (v1.16) the networks' folder is called models: the old name's goes there, not to a new modelos */
     if (!rel.empty() && *rel.begin() == "modelos") rel = std::filesystem::path("models") / std::filesystem::relative(rel, "modelos");
     std::filesystem::path destino = a / rel;
-    if (std::filesystem::exists(destino, ec)) continue;   /* lo nuevo manda: no se pisa nada */
+    if (std::filesystem::exists(destino, ec)) continue;   /* the new one rules: nothing is stepped on */
     std::filesystem::create_directories(destino.parent_path(), ec);
     std::filesystem::copy_file(orig, destino, std::filesystem::copy_options::skip_existing, ec);
     if (!ec) n++;
@@ -101,10 +101,10 @@ static int copiarArbol(const std::filesystem::path &de, const std::filesystem::p
   return n;
 }
 
-/* (v1.16) ~/.local/share/odysseyvk/modelos pasa a llamarse models (Rodolfo: «en esta update actualiza el nombre de
-   esa carpeta para todos los usuarios»): se mueve entera (o, si ya estaban las dos, lo que falte en la nueva), y las
-   rutas que la nombran en serve.conf, en el ajuste vivo y en los guardados por red pasan a la nueva. Cuesta una
-   mirada a una carpeta en cada arranque; mover es al momento (el mismo disco) */
+/* (v1.16) ~/.local/share/odysseyvk/modelos becomes models (Rodolfo: «en esta update actualiza el nombre de
+   esa carpeta para todos los usuarios»): it is moved whole (or, if both were already there, what is missing in the new
+   one), and the paths that name it in serve.conf, in the live setting and in those saved per network become the new one. It
+   costs one look at a folder on each start; moving is instant (the same disk) */
 static int migrarCarpetaDeRedes(const std::string &h) {
   namespace fs = std::filesystem;
   std::error_code ec;
@@ -122,11 +122,11 @@ static int migrarCarpetaDeRedes(const std::string &h) {
     for (const fs::directory_entry &e : fs::directory_iterator(viejo, ec)) {
       std::error_code e2;
       const fs::path d = nuevo / e.path().filename();
-      if (fs::exists(d, e2)) continue;   /* lo de la nueva manda */
+      if (fs::exists(d, e2)) continue;   /* the new one's rules */
       fs::rename(e.path(), d, e2);
       if (!e2) n++;
     }
-    fs::remove(viejo, ec);   /* solo si quedo vacia */
+    fs::remove(viejo, ec);   /* only if it was left empty */
   }
   int rutas = 0;
   const std::string a = "/odysseyvk/modelos/", b = "/odysseyvk/models/";
@@ -171,7 +171,7 @@ int migrarDatosDeViejoNombre() {
       tot += n;
     }
   }
-  migrarCarpetaDeRedes(h);   /* despues: lo copiado del nombre viejo ya va a models */
+  migrarCarpetaDeRedes(h);   /* afterwards: what was copied from the old name already goes to models */
   hecho = tot;
   return hecho;
 }
@@ -179,10 +179,10 @@ int migrarDatosDeViejoNombre() {
 const char *entornoOdyssey(const char *nombre) {
   if (!nombre || !*nombre) return nullptr;
   if (const char *v = std::getenv(nombre)) return v;
-  /* el nombre viejo es el mismo con ODYSSEY3D_ en lugar de ODYSSEYVK_ */
+  /* the old name is the same with ODYSSEY3D_ instead of ODYSSEYVK_ */
   static const std::string pref = "ODYSSEYVK_", viejo = "ODYSSEY3D_";
   if (std::string(nombre).compare(0, pref.size(), pref) != 0) return nullptr;
-  static std::string altern;   /* getenv necesita que la cadena siga viva */
+  static std::string altern;   /* getenv needs the string to stay alive */
   altern = viejo + (nombre + pref.size());
   return std::getenv(altern.c_str());
 }
@@ -200,7 +200,7 @@ std::string rutaAjusteOdyssey(const char *nombre) {
     if (std::filesystem::exists(vieja, ec)) {
       std::filesystem::create_directories(std::filesystem::path(nueva).parent_path(), ec);
       std::filesystem::rename(vieja, nueva, ec);
-      if (ec) {   /* otro sistema de archivos: se copia y se borra la vieja */
+      if (ec) {   /* another file system: it is copied and the old one deleted */
         std::error_code ec2;
         if (std::filesystem::copy_file(vieja, nueva, ec2)) std::filesystem::remove(vieja, ec2);
       }
@@ -223,12 +223,12 @@ std::string rutaEstadoOdyssey(const char *nombre) {
   return dir + "/" + nombre;
 }
 
-/* la red abierta: desde la rama experimental (26-nov) la de fabrica es la fp16 (la misma red a media
-   precision: el mismo mapa con un 35 % menos de tiempo y 260 MiB menos, medido en la RTX 5080). Si
-   solo esta la de siempre (fp32), se usa esa hasta que se baje la ligera. */
+/* the open network: since the experimental branch (26 Nov) the default is fp16 (the same network at half precision: the
+   same map with 35 % less time and 260 MiB less, measured on the RTX 5080). If only the usual one (fp32) is there, that one
+   is used until the light one is downloaded. */
 std::string carpetaRedes() {
   const char *home = std::getenv("HOME");
-  return std::string(home ? home : "/home") + "/.local/share/odysseyvk/models/";   /* (v1.16) antes modelos */
+  return std::string(home ? home : "/home") + "/.local/share/odysseyvk/models/";   /* (v1.16) formerly modelos */
 }
 std::string rutaRedLigera() { return carpetaRedes() + "depth_anything_v2_small_fp16.onnx"; }
 std::string rutaRedVieja() { return carpetaRedes() + "depth_anything_v2_small.onnx"; }
@@ -239,7 +239,7 @@ bool esRedDeVideo(const std::string &ruta) {
 }
 std::string rutaRedVideo() { return carpetaRedes() + "video_depth_anything_small_fp32.onnx"; }
 
-/* (v1.16) ver util.h. Solo los cardN (no sus conectores, cardN-DP-1) del fabricante 0x1002 con amdgpu */
+/* (v1.16) see util.h. Only the cardN (not their connectors, cardN-DP-1) of vendor 0x1002 with amdgpu */
 std::vector<TarjetaAmd> tarjetasAmd() {
   std::vector<TarjetaAmd> v;
   namespace fs = std::filesystem;
@@ -274,12 +274,12 @@ std::vector<TarjetaAmd> tarjetasAmd() {
       }
     }
     t.nombre = lee(dev + "/product_name");
-    /* (v1.17) el nombre sacado de pci.ids, guardado: el monitor del cuadrito lee las tarjetas cada segundo */
+    /* (v1.17) the name taken from pci.ids, kept: the box's monitor reads the cards every second */
     static std::map<std::string, std::string> nombres;
     if (t.nombre.empty())
       if (const auto it = nombres.find(t.pci); it != nombres.end()) t.nombre = it->second;
     if (t.nombre.empty()) {
-      /* pci.ids: «\t13c0  Granite Ridge [Radeon 610M]» bajo «1002  Advanced Micro Devices...»: lo de los corchetes */
+      /* pci.ids: «\t13c0  Granite Ridge [Radeon 610M]» under «1002  Advanced Micro Devices...»: what is in the brackets */
       std::string id = strLower(lee(dev + "/device"));
       if (id.rfind("0x", 0) == 0) id = id.substr(2);
       std::ifstream ids("/usr/share/hwdata/pci.ids");
@@ -372,8 +372,8 @@ std::string nombrePciIds(const std::string &fabricante, const std::string &model
 }
 
 namespace {
-/* segundos desde el arranque del sistema en que empezo este proceso (campo 22 de /proc/self/stat,
-   en tics de reloj); -1 si no se pudo leer */
+/* seconds since the system booted at which this process started (field 22 of /proc/self/stat, in clock ticks); -1 if it
+   could not be read */
 double inicioProceso() {
   static const double inicio = [] {
     std::ifstream f("/proc/self/stat");
@@ -404,12 +404,12 @@ void marcaArranque(const char *paso) {
   timespec ts{};
   clock_gettime(CLOCK_BOOTTIME, &ts);
   const double ahora = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec, ini = inicioProceso();
-  std::lock_guard<std::mutex> g(cerrojoMarcas());   /* la lente y el scaler marcan desde su hilo (v1.12) */
+  std::lock_guard<std::mutex> g(cerrojoMarcas());   /* the lens and the scaler mark from their own thread (v1.12) */
   marcas().push_back({paso, ini >= 0.0 ? (ahora - ini) * 1000.0 : -1.0});
 }
 
-/* (v1.12) con pasos en paralelo, las restas entre marcas seguidas ya no dicen cuanto tardo cada uno: el
-   resumen da el MOMENTO en que acabo cada paso, en ms desde que arranco el proceso */
+/* (v1.12) with steps in parallel, the subtractions between consecutive marks no longer say how long each one took: the
+   summary gives the MOMENT each step finished, in ms since the process started */
 std::string resumenArranque() {
   std::lock_guard<std::mutex> g(cerrojoMarcas());
   std::string s;
@@ -422,12 +422,12 @@ std::string resumenArranque() {
   }
   return s + " (ms desde que arranca el proceso)";
 }
-/* (v1.18) La FP32 antes que la FP16. Rodolfo: «make fp32 the reccommended and default download unless you find a way for
-   fp16 to work best». MEDIDO el 29-nov en el visor, con un video (un mapa cada tres cuadros): con la red en la tarjeta
-   que ya trabaja (la del visor, despierta) la FP16 tarda 5,5 ms y la FP32 10; pero en una tarjeta aparte que solo hace
-   eso (su RTX 5080, que se queda en reposo: P5, 1117 MHz) la FP16 tarda de 35 a 65 ms por mapa y la FP32 8,7. En su
-   registro de ese dia, lo mismo: 42 a 44 ms con la FP16. Seguida y sin esperas la FP16 gana en las dos (4,8 contra 8,7):
-   no es la red, es la tarjeta dormida, y desde el programa no se arregla bien. La FP32 va a su paso en todas */
+/* (v1.18) FP32 before FP16. Rodolfo: «make fp32 the reccommended and default download unless you find a way for
+   fp16 to work best». MEASURED on 29 Nov in the viewer, with a video (one map every three frames): with the network on the
+   card that is already working (the viewer's, awake) FP16 takes 5.5 ms and FP32 10; but on a separate card that does only
+   that (Rodolfo's RTX 5080, which stays idle: P5, 1117 MHz) FP16 takes 35 to 65 ms per map and FP32 8.7. In the log of that
+   day, the same: 42 to 44 ms with FP16. Continuously and without waits FP16 wins on both (4.8 against 8.7): it is not the
+   network, it is the sleeping card, and that cannot be fixed well from the program. FP32 keeps its pace on all of them */
 std::string rutaRedNuestra() {
   if (fileExists(rutaRedVieja())) return rutaRedVieja();
   if (fileExists(rutaRedLigera())) return rutaRedLigera();
@@ -449,7 +449,7 @@ int leerRedPreferida() {
 void grabarRedPreferida(int red) {
   if (red != 1 && red != 2) return;
   const std::string ruta = rutaConfigOdyssey("red-elegida");
-  if (FILE *f = std::fopen(ruta.c_str(), "we")) {   /* 'e': sin permiso de ejecucion */
+  if (FILE *f = std::fopen(ruta.c_str(), "we")) {   /* 'e': without execute permission */
     std::fprintf(f, "%d\n", red);
     std::fclose(f);
   }
@@ -524,7 +524,7 @@ void execPanelDeAjustes(const std::vector<std::string> &args) {
   for (std::string &a : v) argv.push_back(a.data());
   argv.push_back(nullptr);
   ::execv(argv[0], argv.data());
-  if (v[0] == ligero) {   /* el ligero no arranco: el de siempre */
+  if (v[0] == ligero) {   /* the light one did not start: the usual one */
     std::vector<std::string> w = {exe, "ajustes"};
     w.insert(w.end(), args.begin(), args.end());
     std::vector<char *> argw;
@@ -553,8 +553,8 @@ std::string ensureWaylandEnv() {
   return found[0];
 }
 
-/* el panel fijado encima (rama experimental): lo apunta el pin del panel y lo mira el visor, que con
-   el panel fijado no lo cierra cuando se pica el juego */
+/* the panel pinned on top (experimental branch): noted by the panel's pin and looked at by the viewer, which with the panel
+   pinned does not close it when the game is clicked */
 bool panelFijado() {
   std::string t;
   return readSmallFile(rutaAjusteOdyssey("panel-fijado"), t) && strTrim(t) == "si";
@@ -581,9 +581,9 @@ void fijarPanel(bool si) {
   }
 }
 
-/* el color de resaltado de KDE (rama experimental), de ~/.config/kdeglobals: `[General] AccentColor` si
-   esta (Plasma 6 con un acento propio) o `[Colors:Selection] BackgroundNormal` (el del esquema de color;
-   en Breeze, 61,174,233). Devuelve false si no hay KDE o no se entiende. */
+/* KDE's highlight colour (experimental branch), from ~/.config/kdeglobals: `[General] AccentColor` if it is there (Plasma 6
+   with its own accent) or `[Colors:Selection] BackgroundNormal` (the colour scheme's; in Breeze, 61,174,233). Returns false
+   if there is no KDE or it is not understood. */
 bool colorResaltadoKde(float rgb[3]) {
   const char *xdg = std::getenv("XDG_CONFIG_HOME");
   const char *home = std::getenv("HOME");
