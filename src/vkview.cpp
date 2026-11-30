@@ -20,6 +20,7 @@
 #include "glutil.h"
 #ifdef HAVE_OPENCV
 #include "trackfeed.h"
+#include "head_predictor.h"
 #endif
 #include "session.h"
 #include "ajuste.h"
@@ -7120,18 +7121,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (fresco && !opts.trackFixed) {
         const TrackSample &m = fs.sample;
         double x = m.panelCentimetres[0], y = m.panelCentimetres[1], z = m.panelCentimetres[2];
-        if (opts.trackFlipX) x = -x;
-        if (opts.trackFlipY) y = -y;
-        EyePose e;
-        e.x = x + opts.trackOffsetX;
-        /* our lattice measures y downwards from the top edge, and the hub's transform gives it upwards from the panel's
-           centre: the two frames coincide right at the nominal pose (8.3916 cm) */
-        e.y = altoCm * 0.5 - y + opts.trackOffsetY;
-        e.z = z + opts.trackOffsetZ;
-        /* Anticipation of the head (experimental branch). Leia's weaver computes the lattice for where the eyes will be
-           when the frame reaches the panel; Any2Odyssey tried it by eye and did best with 25 ms at 120 Hz. Here: the pose's
-           velocity (moving average over the accepted samples) times ODYSSEYVK_ANTICIPACION milliseconds, capped at 3 cm. 0
-           = off (as always). */
+        /* Anticipation of the head: Leia's weaver computes the lattice for where the eyes will be when the frame reaches the
+           panel. One sample per camera frame (`good` goes up with each one; the held poses are not measurements), carried to
+           this frame plus ODYSSEYVK_ANTICIPACION milliseconds (head_predictor.h). The distance is not anticipated: it is the
+           noisiest of the three and theirs does not either (ft_user.ini, predictZ=false). 0 = off. */
         {
           static const double kAnticipacion = [] {
             const char *a = entornoOdyssey("ODYSSEYVK_ANTICIPACION");
@@ -7141,34 +7134,32 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             const double v = t.empty() ? 0.0 : std::atof(t.c_str());
             return (v > 0.0 && v <= 60.0) ? v : 0.0;
           }();
-          static EyePose antes{};
-          static double tAntes = -1.0, vx = 0.0, vy = 0.0, vz = 0.0;
-          static long avisos = 0;
+          static HeadPredictor predictX, predictY;
+          static long long seenSamples = -1;
           if (kAnticipacion > 0.0) {
-            if (tAntes >= 0.0) {
-              const double dt = now - tAntes;
-              if (dt > 0.001 && dt < 0.3) {
-                const double a = 0.5;   /* short moving average: the tracking's shake is not anticipated */
-                vx += ((e.x - antes.x) / dt - vx) * a;
-                vy += ((e.y - antes.y) / dt - vy) * a;
-                vz += ((e.z - antes.z) / dt - vz) * a;
-              } else if (dt >= 0.3) {
-                vx = vy = vz = 0.0;   /* a long gap without a face: the old velocity is not valid */
-              }
-            }
-            antes = e;
-            tAntes = now;
-            const double sAnt = kAnticipacion / 1000.0;
-            auto tope = [](double d) { return d < -3.0 ? -3.0 : (d > 3.0 ? 3.0 : d); };
-            e.x += tope(vx * sAnt);
-            e.y += tope(vy * sAnt);
-            e.z += tope(vz * sAnt);
-            if (avisos++ == 0) {
-              std::printf("[rastreo] anticipacion de %.0f ms (rama experimental)\n", kAnticipacion);
+            if (seenSamples < 0) {
+              std::printf("[rastreo] head anticipation of %.0f ms\n", kAnticipacion);
               std::fflush(stdout);
             }
+            if (fs.good != seenSamples) {
+              seenSamples = fs.good;
+              if (!m.predicted) {
+                predictX.addSample(now - fs.age, m.rawPanelCentimetres[0]);
+                predictY.addSample(now - fs.age, m.rawPanelCentimetres[1]);
+              }
+            }
+            x = predictX.at(now, x, kAnticipacion / 1000.0);
+            y = predictY.at(now, y, kAnticipacion / 1000.0);
           }
         }
+        if (opts.trackFlipX) x = -x;
+        if (opts.trackFlipY) y = -y;
+        EyePose e;
+        e.x = x + opts.trackOffsetX;
+        /* our lattice measures y downwards from the top edge, and the hub's transform gives it upwards from the panel's
+           centre: the two frames coincide right at the nominal pose (8.3916 cm) */
+        e.y = altoCm * 0.5 - y + opts.trackOffsetY;
+        e.z = z + opts.trackOffsetZ;
         ui.ojoBase = e;
       }
       /* Motion parallax (v0.67): on moving the head, what is near slides against what is far. It is the strongest depth cue

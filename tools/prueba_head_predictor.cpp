@@ -1,0 +1,48 @@
+/* prueba_head_predictor.cpp — checks head_predictor.h without a camera.
+   g++ -std=c++17 -O1 -Isrc tools/prueba_head_predictor.cpp -o /tmp/head_predictor && /tmp/head_predictor */
+#include "head_predictor.h"
+
+#include <cstdio>
+
+static int failures = 0;
+static void check(bool ok, const char *what) {
+  if (!ok) ++failures;
+  std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+}
+
+int main() {
+  const double dt = 1.0 / 60.0;
+  {
+    HeadPredictor a;
+    for (int i = 0; i < 2; i++) a.addSample(i * dt, i * 5.0);
+    check(a.at(2 * dt, 1.25, 0.035) == 1.25, "with two samples, the filtered pose");
+  }
+  {
+    HeadPredictor a;
+    for (int i = 0; i < 20; i++) a.addSample(i * dt, 20.0 * i * dt);   /* 20 cm/s */
+    const double now = 19 * dt + 0.004;
+    check(std::fabs(a.at(now, 0.0, 0.035) - 20.0 * (now + 0.035)) < 1e-9, "on a straight line it is exact, between samples too");
+    double worst = 0.0, before = a.at(now, 0.0, 0.035);
+    for (int k = 1; k <= 3; k++) {   /* the drawn frames between two camera frames advance evenly */
+      const double e = a.at(now + k / 165.0, 0.0, 0.035);
+      worst = std::max(worst, std::fabs((e - before) - 20.0 / 165.0));
+      before = e;
+    }
+    check(worst < 1e-9, "drawn frames between two samples advance evenly (what used to shake)");
+    check(a.at(19 * dt + 0.2, 7.0, 0.035) == 7.0, "0.2 s without samples: the filtered pose");
+    check(a.at(now, 7.0, 0.0) == 7.0, "with 0 ms it changes nothing");
+  }
+  {
+    HeadPredictor a;
+    for (int i = 0; i < 20; i++) a.addSample(i * dt, 10.0 + (i % 2 ? 0.008 : -0.008));
+    check(a.at(19 * dt, 10.0, 0.035) == 10.0, "at rest, the filtered pose exactly");
+  }
+  {
+    HeadPredictor a;
+    for (int i = 0; i < 20; i++) a.addSample(i * dt, 300.0 * i * dt);
+    const double now = 19 * dt;
+    check(std::fabs(a.at(now, 0.0, 0.06) - (300.0 * now + HeadPredictor::kMaxLead)) < 1e-9, "never more than 3 cm ahead");
+  }
+  std::printf("%s\n", failures ? "FAILURES" : "all good");
+  return failures ? 1 : 0;
+}
