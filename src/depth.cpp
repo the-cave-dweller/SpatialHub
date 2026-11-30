@@ -1743,7 +1743,13 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
      frame, at once on each shot change) and then each point is brought closer to its sheet. Following the positions and not
      taking each frame's is what keeps the seam from jittering with the network's noise; the output map is quantised here,
      before uploading it, so the shader and its limits per eye (+12.67 outwards / -9.98 inwards) do not change. */
-  if (dureza_ > 0.0f) {
+  /* Not with the game's depth: it is exact, and bringing it closer to two sheets takes away the relief inside each group
+     (`planos = 0,3` took 30 % of it). ODYSSEYVK_PLANES_GAME=1 leaves it as before */
+  static const bool kPlanesGame = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_PLANES_GAME");
+    return e && e[0] == '1';
+  }();
+  if (dureza_ > 0.0f && (!delJuego || kPlanesGame)) {
     static char bufPl[96];
     char bufMd[40];
     const Planos visto = buscarPlanos(salida.data(), sz_ * sz_);
