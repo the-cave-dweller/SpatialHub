@@ -3781,7 +3781,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (ayudaRaton.empty()) ayudaRaton = it.ayuda;
       break;
     }
-  /* the little bar on the right, only if there is more list than box */
+  /* la barrita de la derecha, solo si hay mas lista que caja */
   if (tope > 0.0f) {
     const float largo = std::max(30.0f, panelCuerpo_.h * panelCuerpo_.h / contenidoAlto_);
     const float sy = panelCuerpo_.y + (panelCuerpo_.h - largo) * (std::max(0.0f, std::min(tope, corr)) / tope);
