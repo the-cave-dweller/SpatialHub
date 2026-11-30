@@ -29,6 +29,25 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.55: el juego cambia de monitor desde los ajustes (v1.55)
+
+- **Picar otro monitor en los ajustes con un juego puesto se lo lleva allá** (Rodolfo: «que en el hub de settings cambiar el monitor
+  con un juego puesto haga en automatico el traspaso, o que si no se puede advierta lo cierre y lo reabra alla»).
+  - El panel deja la orden y el servicio la cumple: cierra la sesión que haya sobre el juego, espera a que el monitor vuelva a su modo,
+    manda la ventana a la otra pantalla y mira que se quede 1,5 s seguidos, a pantalla completa y del tamaño de esa pantalla. Ahí se
+    abre sola la sesión que toca: el 3D en el Odyssey, ShaderHub en los demás. Un juego en ventana pasa en ventana.
+  - Si no se queda, se intenta otra vez quitándole la pantalla completa y devolviéndosela. A los 9 s sale una tarjeta, en la pantalla
+    donde está el juego: «Cerrar y reabrir (15)» o «Dejarlo aquí». Sin tocarla, a los 15 s se cierra y se abre allá. Lo que no se haya
+    guardado en el juego se pierde, y la tarjeta lo dice.
+  - Para cerrarlo se le pide como con su cruz; a los 12 s, SIGTERM; nunca SIGKILL. Si aun así sigue abierto, se avisa y se espera tres
+    minutos a que lo cierre el usuario. Se abre por Steam: uno que no abrió Steam solo se avisa.
+  - Desde la terminal: `odysseyvk ctl moveto DP-7`. La prueba con reloj: `tools/prueba_traspaso.cpp`.
+  - MEDIDO en un KWin virtual con dos pantallas (una a 1,5 y la otra girada) y juegos fingidos: X11 y Wayland a pantalla completa y uno
+    en ventana pasan a la primera, en 1,6 s, y vuelven; uno que siempre se regresa saca la tarjeta a los 9 s, se cierra y se reabre; otro
+    que además no hace caso al cierre, a los 12 s. Sin probar con un juego de verdad ni con la sesión 3D encima.
+  - Con gamescope, la ventana toma la pantalla nueva pero el juego sigue con la resolución de su línea de Steam (de 16:9 a 4:3 salen
+    franjas); lo que el lanzador decide al arrancar (FIFO en el CRT) vale al volver a abrirlo.
+
 ## Versión 1.54: la imagen a 22 cuadros por ratos en Raji (v1.54)
 
 - **La captura que se quedaba a 22 cuadros** (Rodolfo: «Busca lo de Raji»). MEDIDO en su registro del 30 de noviembre: KWin deja de

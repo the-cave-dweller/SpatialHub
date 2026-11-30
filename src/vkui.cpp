@@ -2592,14 +2592,22 @@ void Hud::begin(int w, int h, float altoLogico) {
       ly += 20.0f;
     }
     /* with a countdown (v1.12), the button says how long it has left: «Entendido (3)» */
-    const std::string entendido = st_.askAvisoCuenta > 0
-                                      ? std::string(idioma::tr("Entendido")) + " (" + std::to_string(st_.askAvisoCuenta) + ")"
-                                      : std::string(idioma::tr("Entendido"));
-    askLuego_ = {ax + borde, ay + ah - 48.0f, std::max(120.0f, textWidth(entendido, 14.0f) + 40.0f), 32.0f};
-    const bool hL = askLuego_.inside(mx_, my_);
-    if (estiloD) botonD(askLuego_, true, hL);
-    else mask9(askLuego_, 0, 16.0f, accent[0], accent[1], accent[2], hL ? 1.0f : 0.92f);
-    text(entendido, askLuego_.x + askLuego_.w * 0.5f, askLuego_.y + 7.5f, 14.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
+    const std::string entendido = std::string(idioma::tr(st_.askAvisoReabrir ? "Cerrar y reabrir" : "Entendido")) +
+                                  (st_.askAvisoCuenta > 0 ? " (" + std::to_string(st_.askAvisoCuenta) + ")" : std::string());
+    Rect &main = st_.askAvisoReabrir ? askActualizar_ : askLuego_;
+    main = {ax + borde, ay + ah - 48.0f, std::max(120.0f, textWidth(entendido, 14.0f) + 40.0f), 32.0f};
+    const bool hL = main.inside(mx_, my_);
+    if (estiloD) botonD(main, true, hL);
+    else mask9(main, 0, 16.0f, accent[0], accent[1], accent[2], hL ? 1.0f : 0.92f);
+    text(entendido, main.x + main.w * 0.5f, main.y + 7.5f, 14.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
+    if (st_.askAvisoReabrir) {   /* (v1.55) and the other way out: the game stays where it is */
+      const char *stay = idioma::tr("Dejarlo aquí");
+      askLuego_ = {main.x + main.w + 12.0f, main.y, std::max(92.0f, textWidth(stay, 14.0f) + 40.0f), 32.0f};
+      const bool hS = askLuego_.inside(mx_, my_);
+      if (estiloD) botonD(askLuego_, false, hS);
+      else mask9(askLuego_, 0, 16.0f, 1.0f, 1.0f, 1.0f, hS ? 0.18f : 0.10f);
+      text(stay, askLuego_.x + askLuego_.w * 0.5f, askLuego_.y + 7.5f, 14.0f, ink[0], ink[1], ink[2], hS ? 1.0f : 0.85f, true);
+    }
   } else if (st_.ask) {
     /* (v1.16) a video application's first time question, like the pill (Rodolfo, about Noa3's PR #2: «it must be a popup
       first so that the overlay appears only after selecting ... and remembering, please make a consistent option to the

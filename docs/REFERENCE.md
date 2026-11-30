@@ -25,7 +25,13 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.54
+## New in 1.55
+
+- **The game changes monitor from the settings**: with a game open, clicking another screen at the top moves the game there and opens
+  the session that belongs there (3D or ShaderHub). If it will not stay, a card says so, closes it and opens it again on that screen
+  (15 s to say no). From the terminal, `odysseyvk ctl moveto DP-7`.
+
+### New in 1.54
 
 - **The image at 22 frames per second for a while, in games inside gamescope**: the viewer asks gamescope to compose every frame.
 

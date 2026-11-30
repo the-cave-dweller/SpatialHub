@@ -114,6 +114,7 @@ odysseyvk ctl panel restore            # give the panel back its kept state
 odysseyvk serve                        # watch for fullscreen windows (the service)
 odysseyvk ctl overlay                    # shows the question card in the corner
 odysseyvk ctl windows                    # lists the windows and detects the fullscreen one
+odysseyvk ctl moveto DP-7                # the open game goes to that screen (as clicking it in the settings)
 odysseyvk ctl salidas                    # each screen with its logical position and size
 odysseyvk ctl apilamiento                # the above/below order the compositor sees
 odysseyvk ctl ventana sobre --uuid <id>  # on top of everything / below / free / output DP-4

@@ -132,6 +132,8 @@ public:
     /* (v1.12) the seconds left for the notice to close by itself; > 0 shows them on the button, «Entendido (3)». The
        service counts them */
     int askAvisoCuenta = 0;
+    /* (v1.55) the notice asks: «Cerrar y reabrir» (the one the countdown is on) and «Dejarlo aquí» instead of «Entendido» */
+    bool askAvisoReabrir = false;
     bool remember = false;
     /* the same checkbox, but inside the video (in the pill): `recordarVisible` shows it and `recordar` says whether this
        application goes straight to 3D without asking. The viewer sets it when the service launched it, which is the one

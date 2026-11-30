@@ -26,7 +26,13 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.54
+## Lo nuevo de la 1.55
+
+- **El juego cambia de monitor desde los ajustes**: con un juego abierto, picar otra pantalla arriba lo pasa a ella y abre la sesión
+  que le toca (3D o ShaderHub). Si no se queda, una tarjeta lo avisa, lo cierra y lo vuelve a abrir en esa pantalla (15 s para decir
+  que no). Desde la terminal, `odysseyvk ctl moveto DP-7`.
+
+### Lo nuevo de la 1.54
 
 - **La imagen a 22 cuadros por ratos, en juegos con gamescope**: el visor le pide a gamescope que componga cada cuadro.
 

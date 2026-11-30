@@ -19,6 +19,8 @@
 #include "efectos_vk.h"
 #include "bandeja.h"
 #include "frenojuego.h"
+#include "handover.h"
+#include "capasajenas.h"
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
@@ -119,6 +121,7 @@ static const char *kUsage =
     "  odysseyvk ctl ventana [fullscreen|normal|maximizar|minimizar|aparecer|sobre|debajo|libre|salida NOMBRE|cerrar] [--uuid ID]\n"
     "                                        como esta la ventana del video; `salida DP-4` la devuelve al Odyssey\n"
     "  odysseyvk ctl aparece   la ventana del visor otra vez a la vista (para atarla a la tecla PB)\n"
+    "  odysseyvk ctl moveto DP-7   el juego abierto pasa a esa pantalla (como al picarla en los ajustes)\n"
     "  odysseyvk ctl salidas   cada pantalla con su posicion y tamano logicos en el espacio global\n"
     "  odysseyvk ctl apilamiento  el orden arriba/abajo que ve el compositor (el ultimo esta arriba)\n"
     "  odysseyvk ctl capture [--uuid X] [--out F] [--segundos N]\n"
@@ -4153,6 +4156,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
                                     idioma::tr("Se escribieron al cerrarse Steam; queda una copia de lo de antes.")};
       hud.state().askAvisoCuenta = 8;
     }
+    /* (v1.55) ODYSSEYVK_HUD_AVISO=traspaso: the game that cannot be moved to another monitor */
+    if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "traspaso")) {
+      hud.state().askAviso = idioma::trf("El juego no se deja pasar a {}", {"DP-7 · SONY"});
+      hud.state().askAvisoLineas = {idioma::tr("Se cierra y se vuelve a abrir en esa pantalla."), idioma::tr("Lo que no tengas guardado en el juego se pierde.")};
+      hud.state().askAvisoReabrir = true;
+      hud.state().askAvisoCuenta = 15;
+    }
     if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "tapa")) {
       hud.state().askAviso = idioma::tr("El juego tapa el 3D");
       hud.state().askAvisoLineas = {idioma::tr("A pantalla completa exclusiva el escritorio pone al juego sobre el visor."),
@@ -5520,6 +5530,19 @@ static int cmdSalidas(int, char **) {
   return 0;
 }
 
+/* (v1.55) ctl moveto CONNECTOR: the order the settings leave on clicking another monitor (handover.h). The service carries it out */
+static int cmdMoveTo(int argc, char **argv) {
+  if (argc < 1 || !argv[0] || argv[0][0] == '-') {
+    std::fprintf(stderr, "%s\n", idioma::tr("uso: odysseyvk ctl moveto PANTALLA   (las pantallas: odysseyvk ctl salidas)"));
+    return 2;
+  }
+  if (!handover::order(argv[0])) {
+    std::fprintf(stderr, "[traspaso] %s: %s\n", handover::orderPath().c_str(), std::strerror(errno));
+    return 1;
+  }
+  return 0;
+}
+
 /* ctl video [status|pause|play|toggle] · pausing and resuming the video without removing the 3D layer. Zen, Firefox and
    Chrome publish an MPRIS player in the session, and that is the only way left while the viewer keeps the screen's keyboard
    and mouse. */
@@ -6023,6 +6046,19 @@ static int cmdServe(int argc, char **argv) {
     std::printf("[serve] tarjeta de aviso: %s\n", titulo.c_str());
     std::fflush(stdout);
   };
+  /* (v1.55) the notice's card that asks (handover.h): what is done with its answer */
+  std::function<void(bool)> noticeAnswer;
+  auto clearNotice = [&]() {
+    ov->hideAsk();
+    ov->hud().state().askAviso.clear();
+    ov->hud().state().askAvisoLineas.clear();
+    ov->hud().state().askAvisoCuenta = 0;
+    ov->hud().state().askAvisoReabrir = false;
+    avisoCuenta = 0.0;
+    tarjetaAviso = false;
+    if (noticeAnswer) ov->quitarVelo(), ov->setPantalla(cfg.pantalla);   /* it came out where the game is */
+    noticeAnswer = nullptr;
+  };
   std::map<std::string, double> fullVisto;   /* since when each window has been full screen */
   double videoMinimizadaDesde = 0.0;
   std::string sesionSalida;   /* (v1.18) the screen of ShaderHub's session (empty: the 3D's) */
@@ -6146,6 +6182,145 @@ static int cmdServe(int argc, char **argv) {
     std::fflush(stdout);
   };
 
+  /* (v1.55) the open game goes to the monitor clicked in the settings: handover.h */
+  handover::Handover gameMove;
+  double handNow = 0.0;
+  auto outputOf = [&](const WindowInfo &w) {
+    const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
+    for (const WindowMonitor::Salida &s : wm.outputs())
+      if (cx >= s.x && cx < s.x + s.w && cy >= s.y && cy < s.y + s.h) return s.name;
+    return std::string();
+  };
+  /* the game there is: the session's, or the full screen one, or the active one, or the biggest. A game that is not Proton's nor
+     gamescope's is known by the environment Steam gave it */
+  auto gameWindow = [&](WindowInfo &out, const std::string &onlySteamId = std::string()) {
+    double best = 0.0;
+    for (const WindowInfo &w : wm.windows()) {
+      if (!w.mapped || w.appId.empty()) continue;
+      const std::string a = strLower(w.appId);
+      if (a == "steam" || a.rfind("odysseyvk", 0) == 0) continue;
+      if (!esJuego(a) && !(w.fullscreen() && handover::isNumber(handover::envOf((long)w.pid, "SteamGameId")))) continue;
+      if (!onlySteamId.empty() && handover::steamIdOf(a, (long)w.pid, (long)ajenas::juegoDeLaVentana((pid_t)w.pid)) != onlySteamId) continue;
+      const double score = 1.0 + (w.uuid == hijoUuid ? 8.0 : 0.0) + (w.fullscreen() ? 4.0 : 0.0) + (w.active() ? 2.0 : 0.0) -
+                           (w.minimized() ? 0.5 : 0.0) + std::min(0.4, (double)w.w * (double)w.h * 1e-8);
+      if (score > best) best = score, out = w;
+    }
+    return best > 0.0;
+  };
+  auto gameOf = [&](const WindowInfo &w) {
+    handover::Game g;
+    g.uuid = w.uuid, g.appId = w.appId, g.title = w.title, g.pid = (long)w.pid;
+    g.steamId = handover::steamIdOf(w.appId, (long)w.pid, (long)ajenas::juegoDeLaVentana((pid_t)w.pid));
+    g.output = outputOf(w);
+    return g;
+  };
+  auto screenLabel = [](const std::string &connector) {
+    for (const pantallas::Pantalla &p : pantallas::lista())
+      if (p.conector == connector) return p.rotulo();
+    return connector;
+  };
+  const bool handoverTest = std::getenv("ODYSSEYVK_TRASPASO_PRUEBA") != nullptr;   /* with --dry: it moves, it does not open Steam */
+  handover::Hands hands;
+  hands.find = [&](const std::string &uuid, WindowInfo &out) { return wm.find(uuid, out) && out.mapped; };
+  hands.again = [&](const handover::Game &g, handover::Game &out) {
+    WindowInfo w{};
+    if (g.steamId.empty() || !gameWindow(w, g.steamId)) return false;
+    out = gameOf(w);
+    return true;
+  };
+  hands.outputOf = outputOf;
+  hands.fills = [&](const WindowInfo &w, const std::string &output) {
+    for (const WindowMonitor::Salida &s : wm.outputs())
+      if (s.name == output)
+        return std::abs(w.x - s.x) <= 3 && std::abs(w.y - s.y) <= 3 && std::abs((int)w.w - s.w) <= 3 && std::abs((int)w.h - s.h) <= 3;
+    return false;
+  };
+  hands.send = [&](const std::string &uuid, const std::string &output) {
+    std::string e;
+    const bool ok = wm.sendToOutput(uuid, output, &e);
+    if (!ok) std::printf("[traspaso] %s\n", e.c_str());
+    return ok;
+  };
+  hands.set = [&](const std::string &uuid, uint32_t state, bool on) {
+    std::string e;
+    if (!wm.setState(uuid, state, on, &e)) std::printf("[traspaso] %s\n", e.c_str());
+  };
+  hands.close = [&](const std::string &uuid) {
+    std::string e;
+    if (!wm.close(uuid, &e)) std::printf("[traspaso] %s\n", e.c_str());
+  };
+  hands.terminate = [](long pid) {
+    if (pid > 1) ::kill((pid_t)pid, SIGTERM);
+  };
+  hands.sessionOver = [&](const std::string &uuid) { return hijo > 0 && hijoUuid == uuid; };
+  hands.endSession = [&]() {
+    cerrandoSesion = true;
+    std::printf("[traspaso] the session over the game is closed to move it\n");
+    std::fflush(stdout);
+    if (hijo > 0) ::kill(hijo, SIGTERM);
+  };
+  hands.running = [](const std::string &steamId) { return handover::steamHasItOpen(steamId); };
+  hands.launch = [&](const std::string &steamId) {
+    if (dry) {
+      std::printf("[traspaso] (dry) steam://rungameid/%s\n", steamId.c_str());
+      return;
+    }
+    std::string e;
+    if (!prefs::lanzarJuego(steamId, &e)) std::fprintf(stderr, "[traspaso] %s\n", e.c_str());
+  };
+  hands.ask = [&](const handover::Game &g, const std::string &output) {
+    const std::string to = screenLabel(output);
+    if (!hayTarjeta || !ov) {
+      avisoEscritorio(idioma::trf("El juego no se deja pasar a {}", {to}), idioma::tr("Ciérralo y ábrelo desde el panel: se abre en esa pantalla."));
+      gameMove.answer(false, handNow, hands);
+      return true;
+    }
+    if (ov->askVisible()) return false;
+    /* on the screen the game is on, and over a veil: the game may hold the mouse, and with the veil KWin lets it go without taking
+       the focus from the game */
+    ov->setPantalla(g.output);
+    ov->ponSoloVelo();
+    ov->hud().state().askAvisoReabrir = true;
+    mostrarAviso([to](std::string &t, std::vector<std::string> &l) {
+      t = idioma::trf("El juego no se deja pasar a {}", {to});
+      l = {idioma::tr("Se cierra y se vuelve a abrir en esa pantalla."), idioma::tr("Lo que no tengas guardado en el juego se pierde.")};
+    }, handNow, 15.0);
+    noticeAnswer = [&](bool reopen) {
+      std::printf("[traspaso] %s\n", reopen ? "close it and open it again" : "left where it is");
+      gameMove.answer(reopen, handNow, hands);
+    };
+    return true;
+  };
+  hands.tell = [&](const handover::Game &, const std::string &output, int what) {
+    const std::string to = screenLabel(output);
+    auto text = [to, what](std::string &t, std::vector<std::string> &l) {
+      if (what == handover::kStillOpen) {
+        t = idioma::tr("El juego no se cierra");
+        l = {idioma::trf("Ciérralo tú: en cuanto salga se abre en {}.", {to})};
+      } else {
+        t = idioma::trf("El juego no se deja pasar a {}", {to});
+        l = {idioma::tr("Este no lo abrió Steam: ciérralo y ábrelo tú en esa pantalla.")};
+      }
+    };
+    if (hayTarjeta && ov && !ov->askVisible()) {
+      mostrarAviso(text, handNow, 12.0);
+    } else {
+      std::string t;
+      std::vector<std::string> l;
+      text(t, l);
+      avisoEscritorio(t, l[0]);
+    }
+  };
+  hands.settled = [&](const handover::Game &g, bool moved) {
+    /* what opens there is looked at at once: the 3D on the 3D monitor, ShaderHub on the others */
+    preguntadas.erase(g.uuid);
+    freno.hasta.erase(g.uuid);
+    muertesSeguidas = 0;
+    enfriadoHasta = handNow;
+    std::printf("[traspaso] %s\n", moved ? "done" : "the game stays");
+    std::fflush(stdout);
+  };
+
   nt.setOnAction([&](const std::string &id, const std::string &action) {
     auto it = idUuid.find(id);
     if (it == idUuid.end()) return;
@@ -6238,6 +6413,11 @@ static int cmdServe(int argc, char **argv) {
       if (ov->conexionCaida()) {
         std::printf("[serve] %s\n", ov->lastError().c_str());
         ov.reset();                       /* the dead connection is released */
+        if (noticeAnswer) {   /* (v1.55) and the card that asked with it: nothing was said, nothing is closed */
+          const auto answered = noticeAnswer;
+          noticeAnswer = nullptr, tarjetaAviso = false, avisoCuenta = 0.0;
+          answered(false);
+        }
         hayTarjeta = abrirTarjeta();
         if (hayTarjeta)
           std::printf("[serve] capa superpuesta reabierta en %s\n", ov->outputName().c_str());
@@ -6402,6 +6582,7 @@ static int cmdServe(int argc, char **argv) {
         /* Safety net: the viewer, on leaving on its own, restores the panel and deletes the snapshot. If the snapshot is
            still there the viewer left abruptly (SIGKILL, hang) and the monitor stayed in 3D mode with the lens on. */
         devolverPanelHuerfano("la sesion 3D se termino");
+        if (gameMove.busy()) muertesSeguidas = 0, enfriadoHasta = now;   /* (v1.55) it closed because the game changes monitor */
       }
     }
 
@@ -7196,12 +7377,9 @@ static int cmdServe(int argc, char **argv) {
       }
       if (!acto.empty()) {
         if (acto == "cuenta") std::printf("[serve] la tarjeta de aviso se cierra sola (%.0f s)\n", avisoCuenta);
-        ov->hideAsk();
-        ov->hud().state().askAviso.clear();
-        ov->hud().state().askAvisoLineas.clear();
-        ov->hud().state().askAvisoCuenta = 0;
-        avisoCuenta = 0.0;
-        tarjetaAviso = false;
+        const auto answered = noticeAnswer;
+        clearNotice();
+        if (answered) answered(acto == "actualizar" || acto == "cuenta");
       }
     }
     if (tarjetaActualizacion) {
@@ -7586,6 +7764,24 @@ static int cmdServe(int argc, char **argv) {
       for (auto it = miradas.begin(); it != miradas.end();) it = estan.count(*it) ? std::next(it) : miradas.erase(it);
       primera = false;
     }
+    /* (v1.55) and the game that is open goes to the monitor clicked in the settings (handover.h) */
+    handNow = now;
+    if (const std::string to = handover::takeOrder(); !to.empty() && (!dry || handoverTest)) {
+      WindowInfo w{};
+      const bool there = gameMove.busy() ? hands.find(gameMove.game().uuid, w) : gameWindow(w);
+      if (!there && gameMove.step() != handover::Handover::Closing) {
+        std::printf("[traspaso] order to %s: there is no game open\n", to.c_str());
+      } else {
+        if (noticeAnswer) clearNotice();
+        const handover::Game g = there ? gameOf(w) : gameMove.game();
+        const bool any = gameMove.start(g, to, w.fullscreen(), now, hands);
+        std::printf("[traspaso] order: %s (Steam %s) from %s to %s%s\n", g.appId.c_str(), g.steamId.empty() ? "-" : g.steamId.c_str(),
+                    g.output.c_str(), to.c_str(), any ? "" : ": it is already there");
+      }
+      std::fflush(stdout);
+    }
+    gameMove.tick(now, hands);
+    if (gameMove.busy()) preguntadas.insert(gameMove.game().uuid);
     /* since when each window has been full screen (so as not to launch the 3D on a game that is still opening) */
     {
       std::set<std::string> aun;
@@ -7608,7 +7804,7 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    if (hijo < 0 && avisoId.empty()) {
+    if (hijo < 0 && avisoId.empty() && (!gameMove.busy() || gameMove.step() == handover::Handover::Closing)) {
       WindowInfo w{};
       /* (v1.18) First of all, which screen the candidate is on. On one without 3D (or without any 3D monitor connected) the
          3D is not offered: a game gets ShaderHub's session (the viewer without a lattice with its pill: effects and frame
@@ -7668,13 +7864,9 @@ static int cmdServe(int argc, char **argv) {
         preguntadas.insert(w.uuid);
         const std::string app = strLower(w.appId);
         if (tarjetaActualizacion || tarjetaAviso) {   /* the video's question rules over the notices */
-          ov->hideAsk();
+          clearNotice();
           ov->hud().state().askActualizacion.clear();
-          ov->hud().state().askAviso.clear();
-          ov->hud().state().askAvisoCuenta = 0;
-          avisoCuenta = 0.0;
           tarjetaActualizacion = false;
-          tarjetaAviso = false;
         }
         auto fija = cfg.porApp.find(app);
         if (!reabrirUuid.empty() && w.uuid == reabrirUuid && !dry) {
@@ -7804,6 +7996,10 @@ static int cmdServe(int argc, char **argv) {
       txt += "sesion_modo = " + (hijo > 0 && !g_modoVisor.empty() ? g_modoVisor : std::string("-")) + "\n";
       txt += "pantalla = " + (cfg.pantalla.empty() ? std::string("(la del panel)") : cfg.pantalla) + "\n";
       txt += "modo = " + cfg.modo + "\n";
+      if (WindowInfo w{}; gameWindow(w)) {   /* (v1.55) the panel says that the game moves with the monitor */
+        txt += "juego = " + w.appId + "\n";
+        txt += "juego_en = " + outputOf(w) + "\n";
+      }
       txt += "red = " + std::to_string(redElegida) + "\n";   /* 1 or 2, the same words as the pill and the viewer */
       txt += "modelo = " + (redActiva.empty() ? std::string("(la de la pastilla)") : redActiva) + "\n";
       ajuste::escribirEstadoHub(txt);
@@ -7902,6 +8098,7 @@ int main(int argc, char **argv) {
     if (sub == "aparece") return cmdAparece(argc - 3, argv + 3);
     if (sub == "apilamiento") return cmdApilamiento(argc - 3, argv + 3);
     if (sub == "salidas") return cmdSalidas(argc - 3, argv + 3);
+    if (sub == "moveto") return cmdMoveTo(argc - 3, argv + 3);
     if (sub == "overlay") return cmdOverlay(argc - 3, argv + 3);
     if (sub == "velo-prueba") return cmdVeloPrueba(argc - 3, argv + 3);
 #endif

@@ -17,6 +17,7 @@
 #include "ajuste.h"
 #include "barra.h"
 #include "preferencias.h"
+#include "handover.h"
 #include "shaderhub.h"   /* (v1.18) the performance mode: without depth to show */
 #include "efectos.h"   /* (v1.18) the effects view */
 #include "integraciones.h"
@@ -685,7 +686,17 @@ int cmdAjustes(int argc, char **argv) {
              panel is already on started it again */
           const std::string donde = ov.outputName();
           const bool yaEsta = donde == conector || donde.rfind(conector + " ", 0) == 0;
-          if (!haySesion && volcado.empty() && !conector.empty() && !yaEsta &&
+          /* (v1.55) and with a game open, the game goes there too (handover.h): the service moves it and the panel leaves (over a
+             session, when that one closes) */
+          const auto hubNow = ajuste::leerEstadoHub();
+          const auto gameAt = hubNow.find("juego_en");
+          const bool moves = volcado.empty() && !conector.empty() && gameAt != hubNow.end() && gameAt->second != conector;
+          if (moves && handover::order(conector)) {
+            st.pie = idioma::tr("El juego pasa a esta pantalla; si no se deja, se avisa, se cierra y se abre en ella");
+            std::printf("[ajustes] the game (on %s) goes to %s\n", gameAt->second.c_str(), conector.c_str());
+            std::fflush(stdout);
+            if (!haySesion) cerrarEn = reloj() + 1.5;
+          } else if (!haySesion && volcado.empty() && !conector.empty() && !yaEsta &&
               ::readlink("/proc/self/exe", exe, sizeof exe - 1) > 0) {
             std::printf("[ajustes] el panel pasa a %s (estaba en %s)\n", conector.c_str(), ov.outputName().c_str());
             std::fflush(stdout);
