@@ -343,7 +343,7 @@ const std::vector<std::string> &claves() {
                                              "otros",     "vkdaedalus_run", "comando", "gamescope",  "reescalado",
                                              "filtro",    "render",     "salida",     "escala",       "pantalla_completa",
                                              "cursor",    "gs_otros",   "opciones",   "hdr_gamescope", "hdr_juego",
-                                             "fps",       "vrr"};   /* (v1.27) el limite de FPS y la sincronia adaptativa de gamescope */
+                                             "fps",       "vrr",        "superposicion"};   /* (v1.27) el limite de FPS y la sincronia adaptativa de gamescope */
   return k;
 }
 
@@ -357,14 +357,16 @@ const Ajustes &deFabrica() {
                             {"salida", "3840x2160"},  {"escala", "stretch"},    {"pantalla_completa", "1"},
                             {"cursor", "1"},          {"gs_otros", ""},         {"opciones", ""},
                             {"hdr_gamescope", "0"},   {"hdr_juego", "0"},   /* (v1.18) el HDR: ver linea() */
-                            {"fps", "auto"},          {"vrr", "0"}};
+                            {"fps", "auto"},          {"vrr", "0"},
+                            /* (v1.36) la superposicion de Steam, con gamescope: puesta de fabrica (ver superposicionApagada) */
+                            {"superposicion", "1"}};
   return a;
 }
 
 bool esInterruptor(const std::string &c) {
   return c == "odysseyvk" || c == "mangohud" || c == "vkdaedalus" || c == "neural_forge" || c == "nf_offload" || c == "vkbasalt" || c == "mako" ||
          c == "vkdaedalus_run" || c == "gamescope" || c == "reescalado" || c == "pantalla_completa" || c == "cursor" ||
-         c == "hdr_gamescope" || c == "hdr_juego" || c == "vrr";
+         c == "hdr_gamescope" || c == "hdr_juego" || c == "vrr" || c == "superposicion";
 }
 
 const std::vector<Resolucion> &resoluciones() {
@@ -500,6 +502,8 @@ void fijar(Estado &e, const std::string &appid, const std::string &clave, const 
   if (valor == "1")
     if (const char *otra = excluyente(clave); otra[0]) pon(otra, "0");   /* uno u otro */
   if (clave == "reescalado" && valor == "1") pon("gamescope", "1");
+  /* (v1.36) Rodolfo: «en las opciones del hub, si se usa gamescope y se ocupa eso, siempre que se encienda junto» */
+  if ((clave == "gamescope" || clave == "reescalado") && valor == "1") pon("superposicion", "1");
   if (clave == "gamescope" && valor == "0") pon("reescalado", "0");
   if (clave == "nf_offload" && valor == "1") pon("neural_forge", "1");   /* (v1.18) el offloading es de Neural Forge */
   if (clave == "neural_forge" && valor == "0") pon("nf_offload", "0");
@@ -1538,6 +1542,8 @@ std::vector<std::string> superposicionApagada(const std::vector<std::string> &ap
     if (!o || o->valor != "0") continue;
     if (const auto it = est.juegos.find(id); it != est.juegos.end() && it->second.propia) continue;
     const Ajustes a = efectivo(est, id);
+    const auto s = a.find("superposicion");
+    if (s != a.end() && s->second != "1") continue;   /* (v1.36) se apago en el hub: no se toca */
     if (const auto g = a.find("gamescope"); g != a.end() && g->second == "1") sal.push_back(id);
   }
   return sal;

@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.35
+## New in 1.36
+
+- **"Steam overlay" in Integrations → Gamescope**: it turns on together with gamescope (without it Steam does not activate
+  the gamepad) and shows its state in Steam.
+
+### New in 1.35
 
 - **Adding gamescope to a game turns its Steam overlay on** (for the gamepad), also when Steam is already closed.
 

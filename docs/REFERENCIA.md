@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.35
+## Lo nuevo de la 1.36
+
+- **«Superposición de Steam» en Integraciones → Gamescope**: se enciende junto con gamescope (sin ella Steam no activa el
+  mando) y dice cómo está en Steam.
+
+### Lo nuevo de la 1.35
 
 - **Al añadir gamescope a un juego se enciende su superposición de Steam** (para el mando), también con Steam ya cerrado.
 

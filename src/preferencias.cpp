@@ -1934,6 +1934,20 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
         val("hdr_gamescope") != "1")   /* con el HDR de gamescope va con su capa */
       st.items[kg].nota = idioma::tr("Los juegos van con DISABLE_GAMESCOPE_WSI=1 (sin ella gamescope se cae con algunos programas); MAKO solo entra en los que tienen la generación de cuadros encendida, y no reescala");
   }
+  /* (v1.36) la superposicion de Steam, junto a gamescope: se enciende con el. Lo que dice Steam ahora, en la nota */
+  if (gsAbierto && val("gamescope") == "1") {
+    const size_t ks = interruptor("superposicion", idioma::tr("Superposición de Steam"),
+                                  idioma::tr("Dentro de gamescope, Steam sabe por ella que el juego tiene el foco: sin ella no le activa el mando. Se enciende al poner gamescope; apagada aquí, no se toca la de Steam."));
+    if (val("superposicion") == "1") {
+      std::vector<std::string> ids;
+      if (!jid.empty()) ids.push_back(jid);
+      else ids = idsDe(juegos);
+      const size_t n = integ::superposicionApagada(ids).size();
+      st.items[ks].nota = n == 0 ? std::string(idioma::tr("Encendida en Steam"))
+                          : integ::steamAbierto() ? idioma::trf("Apagada en Steam en {}: se enciende al cerrarlo", {n == 1 ? std::string(idioma::tr("un juego")) : idioma::trf("{} juegos", {std::to_string(n)})})
+                                                  : std::string(idioma::tr("Se está encendiendo en Steam"));
+    }
+  }
   if (gsAbierto && val("gamescope") == "1") {
     const bool en1610 = es1610(val("render")) || es1610(val("salida"));
     auto resolucion = [&](const char *clave, const std::string &rotulo, const char *banderas) {

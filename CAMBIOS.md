@@ -29,6 +29,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.36: la superposición de Steam, en las opciones del hub (v1.36)
+
+Rodolfo: «me refiero a en las opciones del hub, si se usa gamescope y se ocupa eso siempre que se encienda junto». En
+Integraciones → Gamescope, debajo de su interruptor, «Superposición de Steam»: puesta de fábrica, y encender gamescope (o el
+reescalado de gamescope, que lo enciende) la enciende con él, de todos los juegos o de uno. La nota dice cómo está en Steam.
+Apagada ahí, la de Steam no se toca. Probado en el panel de prueba (apagada; al picar gamescope queda en 1 y sale la fila) y en
+una casa de prueba (apagada en el hub, no se escribe).
+
 ## Versión 1.35: la superposición, siempre que se añade gamescope (v1.35)
 
 Rodolfo: «siempre que se añada gamescope recuerda encenderla». La 1.34 la miraba una vez por cierre de Steam: con Steam ya
