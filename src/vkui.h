@@ -453,27 +453,27 @@ public:
     HitRendFondo,         /* inside the bolt's menu, over nothing clickable */
     HitPanel,          /* inside the settings panel, over nothing clickable */
     HitPanelCerrar,
-    HitPanelActualizar,   /* the update's button, next to the cross (v0.95) */
-    HitPanelIdioma,       /* the language button (v1.07): opens and closes the list */
-    HitPanelIdiomaOpcion, /* a language of the list: `sub` = which one (idioma::Lengua) */
-    HitPanelFijar,        /* the pin next to the name: pin the panel on top (experimental branch) */
-    HitPanelPinPestana,   /* (v1.18) a tab's pin: `sub` = which one. That one opens at first */
-    HitPanelRaya,         /* (v1.23) a preview's line: it is dragged */
-    HitPanelError,        /* (v1.18) the button at the bottom left of the frame: report a bug (informe.h) */
-    HitPanelPantalla,     /* (v1.18) a screen of the top bar: `sub` = which one (State::pantallas) */
-    HitPanelPuerto3D,     /* (v1.18) «Portar el 3D de este monitor», next to the one to report a bug */
-    HitPanelRedimensionar, /* the bottom right corner: resize the panel (experimental branch) */
-    HitPanelModoRed,      /* the AI | Rendimiento switch: `sub` 0 = AI (with the network), 1 = Rendimiento (without) */
-    HitModoRed,           /* (v1.12) the same switch, on the video's pill: goes to the other end on the go */
-    HitPeli,              /* (v1.18) the pill's «Movie Mode» button */
-    HitPanelPestana,   /* `sub` = which one */
-    HitPanelTitulo,    /* the header: dragging it moves the panel (v0.86) */
-    HitPanelItem,      /* `item` = which row; `sub` = which option (or 1 = the remove cross); `frac` = slider */
-    HitPanelCopiar,    /* (v1.14) the Copiar button of the Juegos tab's footer: the Steam parameter */
-    HitPanelTesela,    /* (v1.16) a small side tile: `sub` = which one (State::teselas) */
-    HitPanelVolver,    /* (v1.16) the arrow back to the pill, next to the cross */
-    /* (v1.18) the frame generation: the box (its right click opens the menu), the menu, and its options: row * 8 + the
-       option, from HitFgOpcion0. Row 5 is the button to install MAKO FG */
+    HitPanelActualizar,   /* el boton de la actualizacion, junto al aspa (v0.95) */
+    HitPanelIdioma,       /* el boton del idioma (v1.07): abre y cierra la lista */
+    HitPanelIdiomaOpcion, /* un idioma de la lista: `sub` = cual (idioma::Lengua) */
+    HitPanelFijar,        /* el pin junto al nombre: fijar el panel encima (rama experimental) */
+    HitPanelPinPestana,   /* (v1.18) el pin de una pestana: `sub` = cual. Esa se abre de entrada */
+    HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
+    HitPanelError,        /* (v1.18) el boton de abajo a la izquierda del marco: informar de un error (informe.h) */
+    HitPanelPantalla,     /* (v1.18) una pantalla de la barra de arriba: `sub` = cual (State::pantallas) */
+    HitPanelPuerto3D,     /* (v1.18) «Portar el 3D de este monitor», junto al de informar de un error */
+    HitPanelRedimensionar, /* la esquina de abajo a la derecha: cambiar el tamano del panel (rama experimental) */
+    HitPanelModoRed,      /* el interruptor AI | Rendimiento: `sub` 0 = AI (con la red), 1 = Rendimiento (sin red) */
+    HitModoRed,           /* (v1.12) el mismo interruptor, en la pastilla del video: pasa al otro extremo en marcha */
+    HitPeli,              /* (v1.18) el boton «Movie Mode» de la pastilla */
+    HitPanelPestana,   /* `sub` = cual */
+    HitPanelTitulo,    /* la cabecera: arrastrandola se mueve el panel (v0.86) */
+    HitPanelItem,      /* `item` = que fila; `sub` = que opcion (o 1 = el aspa de quitar); `frac` = deslizador */
+    HitPanelCopiar,    /* (v1.14) el boton Copiar del pie de la pestana Juegos: el parametro de Steam */
+    HitPanelTesela,    /* (v1.16) una tesela chica de los lados: `sub` = cual (State::teselas) */
+    HitPanelVolver,    /* (v1.16) la flecha de volver a la pastilla, junto al aspa */
+    /* (v1.18) la generacion de cuadros: el cuadrito (su clic derecho abre el menu), el menu, y sus opciones: fila * 8 +
+       la opcion, desde HitFgOpcion0. La fila 5 es el boton de instalar MAKO FG */
     HitFgCuadro,
     HitFgFondo,
     HitFgOpcion0,
@@ -785,7 +785,7 @@ private:
     float yCentro = 0.0f;     /* (v1.18) the middle of its height on the screen, even if it is out of sight */
   };
   Rect panelCaja_, panelActualizar_, panelCerrar_, panelCuerpo_, panelIdioma_, panelFijar_;
-  std::vector<Rect> panelPinPestana_;   /* (v1.18) each tab's pin (only that of the starting one and of the one with the mouse) */
+  std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
   int pinPestanaHov_ = -1;
   Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error», at the bottom left of the frame */
   std::vector<Rect> panelPantallas_;              /* (v1.18) the screens of the top bar */
