@@ -43,7 +43,9 @@ Rodolfo, con Stray: «note que el mando de xbox ya no sirve», «lo que debas de
   lo apaga, y `odysseyvk integraciones overlay` lo hace en el momento (con Steam cerrado).
 - Probado en una casa de prueba: con Steam abierto o con la clave en «no», el archivo no cambia; cerrado, cambia solo la
   línea del juego con gamescope y no la del otro. En el equipo de Rodolfo quedó encendida en Stray (una línea cambiada).
-- **Sin probar**: que el mando vuelva; se verá al abrir Stray.
+- **MEDIDO con Stray de verdad** (30-nov, 01:19, dentro de gamescope y con la superposición encendida): a los 15 s de lanzarlo
+  Steam dice «OnFocusWindowChanged to game window type: AppID 1332010» y «Queueing activation for controller: 0 app:
+  1332010», por primera vez desde el 27-nov a las 15:16. Falta la mano: que responda al pulsarlo.
 
 ## Versión 1.33: sin el detector de rótulos donde la profundidad es la del juego (v1.33)
 
