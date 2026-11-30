@@ -1,6 +1,7 @@
 /* profjuego.cpp — see profjuego.h and capa/protocolo.h */
 #include "profjuego.h"
 #include "motas.h"
+#include "depth_reduce.h"
 
 #include "../capa/protocolo.h"
 
@@ -213,36 +214,50 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado) {
      same, and it is 268,000 points instead of 2 million. MEASURED in Cyberpunk doing it the other way round: 15 ms per map,
      most of it here. */
   const size_t L = (size_t)lado;
-  fila_.assign((size_t)h * L, 0.0f);
+  /* A cell across an edge takes the depth of one of its two surfaces, not their average (depth_reduce.h): the average is a
+     depth no object has (in simulation, in 97 % of the cells at an edge). ODYSSEYVK_DEPTH_EDGES=<share>: part of the cell the
+     near side has to fill to take it (0.25 by default; 0 = the average by areas, as before) */
+  static const float kNearShare = [] {
+    const char *e = std::getenv("ODYSSEYVK_DEPTH_EDGES");
+    const float v = e ? (float)std::atof(e) : 0.25f;
+    return v >= 0.0f && v <= 1.0f ? v : 0.25f;
+  }();
+  if (kNearShare > 0.0f) {
+    depthreduce::Settings edges;
+    edges.nearShare = kNearShare;
+    depthreduce::reduce(dep.data(), w, h, L, invertida, edges, cercania);
+  } else {
+    fila_.assign((size_t)h * L, 0.0f);
 #pragma omp parallel for schedule(static)
-  for (long yy = 0; yy < (long)h; yy++) {
-    const float *src = &dep[(size_t)yy * w];
-    for (size_t x = 0; x < L; x++) {
-      const double a = (double)x * w / L, b = (double)(x + 1) * w / L;
-      const size_t i0 = (size_t)a, i1 = std::min((size_t)std::ceil(b), (size_t)w);
-      double sum = 0.0, peso = 0.0;
-      for (size_t k = i0; k < i1; k++) {
-        const double p = std::min(b, (double)k + 1) - std::max(a, (double)k);
-        sum += src[k] * p;
-        peso += p;
+    for (long yy = 0; yy < (long)h; yy++) {
+      const float *src = &dep[(size_t)yy * w];
+      for (size_t x = 0; x < L; x++) {
+        const double a = (double)x * w / L, b = (double)(x + 1) * w / L;
+        const size_t i0 = (size_t)a, i1 = std::min((size_t)std::ceil(b), (size_t)w);
+        double sum = 0.0, peso = 0.0;
+        for (size_t k = i0; k < i1; k++) {
+          const double p = std::min(b, (double)k + 1) - std::max(a, (double)k);
+          sum += src[k] * p;
+          peso += p;
+        }
+        fila_[(size_t)yy * L + x] = peso > 0.0 ? (float)(sum / peso) : 0.0f;
       }
-      fila_[(size_t)yy * L + x] = peso > 0.0 ? (float)(sum / peso) : 0.0f;
     }
-  }
-  cercania.assign(L * L, 0.0f);
+    cercania.assign(L * L, 0.0f);
 #pragma omp parallel for schedule(static)
-  for (long yy = 0; yy < (long)L; yy++) {
-    const size_t y = (size_t)yy;
-    const double a = (double)y * h / L, b = (double)(y + 1) * h / L;
-    const size_t j0 = (size_t)a, j1 = std::min((size_t)std::ceil(b), (size_t)h);
-    for (size_t x = 0; x < L; x++) {
-      double sum = 0.0, peso = 0.0;
-      for (size_t k = j0; k < j1; k++) {
-        const double p = std::min(b, (double)k + 1) - std::max(a, (double)k);
-        sum += fila_[k * L + x] * p;
-        peso += p;
+    for (long yy = 0; yy < (long)L; yy++) {
+      const size_t y = (size_t)yy;
+      const double a = (double)y * h / L, b = (double)(y + 1) * h / L;
+      const size_t j0 = (size_t)a, j1 = std::min((size_t)std::ceil(b), (size_t)h);
+      for (size_t x = 0; x < L; x++) {
+        double sum = 0.0, peso = 0.0;
+        for (size_t k = j0; k < j1; k++) {
+          const double p = std::min(b, (double)k + 1) - std::max(a, (double)k);
+          sum += fila_[k * L + x] * p;
+          peso += p;
+        }
+        cercania[y * L + x] = peso > 0.0 ? (float)(sum / peso) : 0.0f;
       }
-      cercania[y * L + x] = peso > 0.0 ? (float)(sum / peso) : 0.0f;
     }
   }
   /* the nearness (1 = near) and its scale, with percentiles 1 and 99 of what is not background */
