@@ -3829,6 +3829,14 @@ static int cmdIntegraciones(int argc, char **argv) {
     std::printf("OdysseyVK: %s\n", integ::linea(a, l.nfExe, l.nfGpu, l.makoRender).c_str());
     return 0;
   }
+  /* (v1.34) `integraciones superposicion`: la enciende ahora, con Steam cerrado */
+  if (que == "superposicion" || que == "overlay") {
+    std::string resp, errS;
+    const std::vector<std::string> ap = integ::superposicionApagada(idsJuegosSteam());
+    const std::vector<std::string> cuales = integ::encenderSuperposicion(idsJuegosSteam(), &resp, &errS);
+    std::printf("con gamescope y la superposicion apagada: %zu · encendidas: %zu%s%s\n", ap.size(), cuales.size(), errS.empty() ? "" : " · ", errS.c_str());
+    return errS.empty() ? 0 : 1;
+  }
   if (que != "ver") {
     std::fprintf(stderr, "uso: odysseyvk integraciones [ver|escribir|linea TEXTO]\n");
     return 2;
@@ -7251,6 +7259,20 @@ static int cmdServe(int argc, char **argv) {
          yourself»): solo lo que quedo pendiente de un cambio hecho con Steam abierto, al cerrarse (abajo) */
       if (now - miradaInteg >= 2.0) {
         miradaInteg = now;
+        /* (v1.34) al cerrarse Steam (o si ya estaba cerrado al arrancar), una vez: la superposicion de los juegos con gamescope */
+        {
+          static int sinSteam = 0;
+          if (integ::steamAbierto()) sinSteam = 0;
+          else if (sinSteam < 100 && ++sinSteam == 3) {
+            std::string resp, errS;
+            const std::vector<std::string> cuales = integ::encenderSuperposicion(idsJuegosSteam(), &resp, &errS);
+            for (const std::string &id : cuales)
+              std::printf("[serve] integraciones: superposicion de Steam encendida en %s (va con gamescope y sin ella Steam no le activa el mando)\n",
+                          id.c_str());
+            if (!errS.empty()) std::printf("[serve] integraciones: no se pudo encender la superposicion: %s\n", errS.c_str());
+            std::fflush(stdout);
+          }
+        }
         integ::Resultado r;
         if (integ::vigilar(vigia, idsJuegosSteam, r)) {
           if (!r.ok) {

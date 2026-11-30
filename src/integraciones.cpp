@@ -271,6 +271,19 @@ const NodoVdf *appsDe(const NodoVdf &raiz) {
   return n && n->objeto ? n : nullptr;
 }
 
+/* (v1.34) lo de cada juego que no son sus opciones de lanzamiento: UserLocalConfigStore/apps */
+const NodoVdf *ajustesDeApps(const NodoVdf &raiz) {
+  const NodoVdf *n = raiz.hijo("UserLocalConfigStore");
+  n = n ? n->hijo("apps") : nullptr;
+  return n && n->objeto ? n : nullptr;
+}
+const NodoVdf *superposicionDe(const NodoVdf &raiz, const std::string &id) {
+  const NodoVdf *as = ajustesDeApps(raiz);
+  const NodoVdf *a = as ? as->hijo(id) : nullptr;
+  const NodoVdf *o = a && a->objeto ? a->hijo("OverlayAppEnable") : nullptr;
+  return o && !o->objeto ? o : nullptr;
+}
+
 /* la sangria de la linea donde esta `pos` (los tabuladores del principio) */
 std::string sangriaDe(const std::string &t, size_t pos) {
   size_t ini = t.rfind('\n', pos == 0 ? 0 : pos - 1);
@@ -1057,8 +1070,9 @@ bool leerSteam(std::map<std::string, std::string> &opciones, std::string *err) {
   return true;
 }
 
-bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string *respaldo, std::string *err) {
-  if (lineas.empty()) return true;
+bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string *respaldo, std::string *err,
+                   const std::vector<std::string> &superposicion) {
+  if (lineas.empty() && superposicion.empty()) return true;
   if (steamAbiertoSeguro()) {
     if (err) *err = "Steam está abierto";
     return false;
@@ -1106,6 +1120,8 @@ bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string
       cambios.push_back({en, 0, sangriaDe(txt, app->cierra) + "\t\"LaunchOptions\"\t\t" + valor + "\n"});
     }
   }
+  for (const std::string &id : superposicion)
+    if (const NodoVdf *o = superposicionDe(raiz, id)) cambios.push_back({o->valIni, o->valFin - o->valIni, "\"1\""});
   if (!nuevosJuegos.empty()) cambios.push_back({inicioDeLinea(txt, apps->cierra), 0, nuevosJuegos});
   std::sort(cambios.begin(), cambios.end(), [](const Cambio &a, const Cambio &b) { return a.pos > b.pos; });
   std::string nuevo = txt;
@@ -1124,6 +1140,14 @@ bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string
         if (err) *err = "lo escrito no se leía bien de vuelta (" + id + "): no se tocó nada";
         return false;
       }
+  }
+  for (const std::string &id : superposicion) {
+    NodoVdf r3;
+    const NodoVdf *o = parsearVdf(nuevo, r3, &e) ? superposicionDe(r3, id) : nullptr;
+    if (!o || o->valor != "1") {
+      if (err) *err = "la superposición no se leía bien de vuelta (" + id + "): no se tocó nada";
+      return false;
+    }
   }
   /* la copia: la primera de todas se queda; de las demas, las ocho ultimas */
   const std::string dir = rutaEstadoOdyssey("steam");
@@ -1494,6 +1518,30 @@ bool vigilar(Vigia &v, const std::vector<std::string> &(*appids)(), Resultado &r
     v.fallos = 0;
   }
   return true;
+}
+
+std::vector<std::string> superposicionApagada(const std::vector<std::string> &appids) {
+  std::vector<std::string> sal;
+  std::string txt, e;
+  NodoVdf raiz;
+  if (!readSmallFile(rutaLocalconfig(), txt) || !parsearVdf(txt, raiz, &e)) return sal;
+  const Estado est = cargar();
+  for (const std::string &id : appids) {
+    const NodoVdf *o = superposicionDe(raiz, id);
+    if (!o || o->valor != "0") continue;
+    if (const auto it = est.juegos.find(id); it != est.juegos.end() && it->second.propia) continue;
+    const Ajustes a = efectivo(est, id);
+    if (const auto g = a.find("gamescope"); g != a.end() && g->second == "1") sal.push_back(id);
+  }
+  return sal;
+}
+
+std::vector<std::string> encenderSuperposicion(const std::vector<std::string> &appids, std::string *respaldo, std::string *err) {
+  const auto conf = ajuste::leerServeConf();
+  if (const auto it = conf.find("superposicion_gamescope"); it != conf.end() && strLower(strTrim(it->second)) == "no") return {};
+  const std::vector<std::string> cuales = superposicionApagada(appids);
+  if (cuales.empty() || !escribirSteam({}, respaldo, err, cuales)) return {};
+  return cuales;
 }
 
 bool hayMarca() { return fileExists(rutaMarca()); }

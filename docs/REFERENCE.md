@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.33
+## New in 1.34
+
+- **Gamepads in games that run in gamescope**: without the Steam overlay, Steam does not activate the gamepad for the
+  game. When Steam closes, the service turns it on for those games (`superposicion_gamescope = no` disables this).
+
+### New in 1.33
 
 - **The text detector no longer runs with the game's own depth**: it took parts of the scene for text and flattened them
   to the screen plane. Text that is not in the HUD mask takes the depth of the scene behind it.

@@ -127,7 +127,14 @@ bool leerSteam(std::map<std::string, std::string> &opciones, std::string *err = 
 /* escribe esas lineas (appid → linea) en localconfig.vdf con Steam cerrado: antes guarda una copia en
    ~/.local/state/odysseyvk/steam/ (la primera de todas se queda para siempre), escribe aparte y cambia el
    fichero de golpe, y comprueba lo escrito leyendolo de vuelta */
-bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string *respaldo, std::string *err);
+bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string *respaldo, std::string *err,
+                   const std::vector<std::string> &superposicion = {});
+/* (v1.34) los juegos que van con gamescope y tienen apagada la superposicion de Steam (Propiedades → General), y
+   encendersela, con Steam cerrado. Rodolfo, con Stray: «note que el mando de xbox ya no sirve», «arregla el control de
+   xbox». Dentro de gamescope Steam sabe que juego tiene el foco por su superposicion, y con el foco le activa el mando.
+   Devuelve a cuales (vacio: a ninguno); `superposicion_gamescope = no` en serve.conf lo apaga */
+std::vector<std::string> superposicionApagada(const std::vector<std::string> &appids);
+std::vector<std::string> encenderSuperposicion(const std::vector<std::string> &appids, std::string *respaldo, std::string *err);
 
 /* Neural Forge: appid → sus ejecutables («PlayRDR2.exe,RDR2.exe»), de `neural-forge-cli games` (Rodolfo: «este
    ultimo no lo preguntes, escanealo de neuralforge y añadelo al respectivo juego si activan NEURAL_FORGE_ENABLE=1»).

@@ -29,6 +29,22 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.34: el mando en los juegos con gamescope (v1.34)
+
+Rodolfo, con Stray: «note que el mando de xbox ya no sirve», «lo que debas de hacer para siempre tener control hazlo»,
+«arregla el control de xbox».
+
+- **Lo hallado.** Steam activa la configuración del mando cuando ve que el juego tiene el foco. Dentro de gamescope la
+  ventana es de gamescope y Steam lo sabe por su superposición, cargada en el juego: con Raji su registro dice
+  «OnFocusWindowChanged to game window» a los 5 s y activa el mando. Stray es el único con la superposición apagada
+  (`OverlayAppEnable = 0`, de antes del 27-nov): el mando le fue hasta que entró en gamescope y desde entonces, nunca.
+- **Al cerrarse Steam, el servicio la enciende** en los juegos que van con gamescope y la tienen apagada, con copia y
+  comprobando lo escrito, como las líneas. Los de línea propia no se tocan. `superposicion_gamescope = no` en serve.conf
+  lo apaga, y `odysseyvk integraciones overlay` lo hace en el momento (con Steam cerrado).
+- Probado en una casa de prueba: con Steam abierto o con la clave en «no», el archivo no cambia; cerrado, cambia solo la
+  línea del juego con gamescope y no la del otro. En el equipo de Rodolfo quedó encendida en Stray (una línea cambiada).
+- **Sin probar**: que el mando vuelva; se verá al abrir Stray.
+
 ## Versión 1.33: sin el detector de rótulos donde la profundidad es la del juego (v1.33)
 
 Rodolfo, con la 1.32 en Stray: «its better, yes» (los cuadros ya no salen); quedaban dos manchas borrosas en la barandilla.

@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.33
+## Lo nuevo de la 1.34
+
+- **El mando en los juegos con gamescope**: sin la superposición de Steam encendida, Steam no le activa el mando al juego.
+  Al cerrarse Steam, el servicio la enciende en los que van con gamescope (`superposicion_gamescope = no` lo apaga).
+
+### Lo nuevo de la 1.33
 
 - **Con la profundidad del propio juego ya no corre el detector de rótulos**, que tomaba trozos de la escena por texto y
   los llevaba al plano de la pantalla. Los textos que no estén en la máscara del HUD toman el relieve de la escena.
