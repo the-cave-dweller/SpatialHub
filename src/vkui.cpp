@@ -1179,10 +1179,11 @@ void Hud::drawFpsHint(bool edge, const float dim[4]) {
   const Rect &c = cuadroFps_;
   if (c.w <= 0.0f || st_.mouseKey.empty() || st_.fpsModo == 3 || (st_.menuFg && !st_.previewFps)) return;
   const std::string hint = idioma::trf("{}: ir al hub", {st_.mouseKey});
-  const float size = 9.5f, w = textWidth(hint, size) + 14.0f, right = c.x + c.w - (edge ? 8.0f : 0.0f) - (st_.previewFps ? 0.0f : 42.0f);
+  const float size = 9.0f, w = textWidth(hint, size) + 14.0f, right = c.x + c.w - (edge ? 8.0f : 0.0f) - (st_.previewFps ? 0.0f : 42.0f);
   const float x = std::max(8.0f, right - w), y = c.y + c.h - 3.0f;
-  mask9({x, y, w, 18.0f}, 1, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
-  text(hint, x + 7.0f, y + 4.5f, size, dim[0], dim[1], dim[2], 0.95f);
+  mask9({x, y, w, 14.0f}, 1, 6.0f,   /* as thick as the arrow's tab */
+        Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+  text(hint, x + 7.0f, y + 1.7f, size, dim[0], dim[1], dim[2], 0.95f);
 }
 
 void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
