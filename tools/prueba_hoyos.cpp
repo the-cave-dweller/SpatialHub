@@ -7,7 +7,7 @@
    counts.
 
    build and use (off the panel):
-     g++ -O2 -fopenmp -Isrc tools/prueba_hoyos.cpp src/hoyos.cpp -o /tmp/hoyos
+     g++ -O2 -fopenmp -Isrc tools/prueba_hoyos.cpp src/hoyos.cpp src/util.cpp -o /tmp/hoyos
      /tmp/hoyos [width] [gain] [plane]
 */
 #include "hoyos.h"
