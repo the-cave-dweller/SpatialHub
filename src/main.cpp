@@ -20,6 +20,7 @@
 #include "bandeja.h"
 #include "frenojuego.h"
 #include "handover.h"
+#include "oem.h"
 #include "capasajenas.h"
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "pantallas.h"   /* (v1.18) the connected screens */
@@ -4132,6 +4133,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().oemPill = true, hud.state().oemBase = 3;
     hud.state().depthSource = oe[0] == '1' ? 4 : 3;
   }
+  if (std::getenv("ODYSSEYVK_HUD_OEM") && hud.state().reachMargin >= 0)   /* (v1.56) the OEM mode's own two */
+    hud.state().headParallaxMost = oem::kHeadMost, hud.state().headParallax = oem::kHeadDefault, hud.state().focoVisible = false;
   /* ODYSSEYVK_HUD_ACTUALIZACION=0.99 (workshop, v0.95): the card at the edge announcing that version */
   if (const char *av = std::getenv("ODYSSEYVK_HUD_ACTUALIZACION")) {
     hud.state().ask = true;

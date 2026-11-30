@@ -329,8 +329,9 @@ public:
     /* (v1.50) over a video, how much more reach than the rule gives, in percent (0 to reach::kMost): the slider at the foot of
        that menu. -1 = there is none (a game, no network) */
     int reachMargin = -1;
-    /* (v1.50) and the head's parallax over a video, in percent of the real geometry (0 to 100): the slider below it; -1 = none */
-    int headParallax = -1;
+    /* (v1.50) and the head's parallax over a video, in percent of the real geometry (0 to 100): the slider below it; -1 = none.
+       (v1.56) both in the OEM mode too, with its own values and up to 200 % */
+    int headParallax = -1, headParallaxMost = 100;
     int focoRelieve = 0;   /* the relief between the eyes Auto gives, in px (quantiles 2..98 %, with the limits) */
     float rendValor[4] = {0.35f, 1.0f, 2.75f, 2.0f};
     std::string teclasRendimiento;

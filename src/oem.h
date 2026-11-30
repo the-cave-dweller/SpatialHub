@@ -33,6 +33,15 @@ inline float separation(int depthBar) { return std::max(0.0f, std::min(2.0f, (fl
 /* the share of the scene (without the sky) that stays behind the screen: 98 % at -50, 96 at -45, 60 at +50 */
 inline float behind(int popoutBar) { return 0.98f - 0.38f * (float)(std::max(-50, std::min(50, popoutBar)) + 50) / 100.0f; }
 
+/* (v1.56) what is added to Samsung's rule, with its own two sliders at the foot of the relief's menu. Rodolfo: «igual ponle algo de
+   parallax al modo oem». The margin widens the separation and the limits together, so infinity stays on the inner one and the
+   proportions are the same; 0 is Samsung's. The head's parallax is in percent of the real geometry (100, what it was until then);
+   past 100 it may shift the two views by more than one of them, up to `headLimit` */
+constexpr int kMarginDefault = 15, kHeadDefault = 150, kHeadMost = 200;
+inline float widened(int margin) { return 1.0f + (float)std::max(0, std::min(50, margin)) / 100.0f; }
+inline float limitsFor(float separation, int margin) { return std::max(1.0f, separation) * widened(margin); }
+inline double headLimit(double gain) { return std::max(1.0, std::min(1.5, std::fabs(gain))); }
+
 /* what dc should be, from the nearness that leaves that share behind and from the scene's median. Not nearer than a quarter of
    the median's distance: the weapon of a first person game (a tenth of the frame, a hand's breadth away) would take the whole
    scene to the inner limit */

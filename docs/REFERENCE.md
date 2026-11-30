@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.55
+## New in 1.56
+
+- **Some parallax in the OEM mode**: its own margin of reach (15 %) and head parallax (150 % of the real geometry), two sliders under its
+  two bars in the relief menu. At 0 % and 100 % it is as it was.
+
+### New in 1.55
 
 - **The game changes monitor from the settings**: with a game open, clicking another screen at the top moves the game there and opens
   the session that belongs there (3D or ShaderHub). If it will not stay, a card says so, closes it and opens it again on that screen

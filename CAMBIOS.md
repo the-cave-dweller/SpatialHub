@@ -29,6 +29,18 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.56: algo de paralaje en el modo OEM (v1.56)
+
+- **El modo OEM, con su margen de alcance y su paralaje de la cabeza** (Rodolfo: «igual ponle algo de parallax al modo oem»), con dos
+  deslizadores propios al pie de sus dos barras, en el menú «Relieve»:
+  - **Margen de alcance** (0 a 50 %, 15 de fábrica, `alcance_margen_oem`): ensancha a la vez la separación y los topes, así que el
+    infinito sigue en el tope de dentro y las proporciones no cambian. De -9,98 / +12,67 px por ojo a -11,48 / +14,57. En 0, Samsung.
+  - **Paralaje de la cabeza** (0 a 200 %, 150 de fábrica, `paralaje_oem`). Ya lo llevaba, al 100 % (la geometría real), pero sobre un
+    relieve tan corto apenas se nota. Por encima del 100 % puede correr las vistas hasta vez y media (antes, una).
+  - MEDIDO en la cuenta (`tools/prueba_oem.cpp` y la cabeza yendo 3 cm en 0,4 s): el fondo se corre 8,4 px con lo de antes y 14,4 con
+    los valores de fábrica. La separación entre los dos ojos no cambia con el paralaje: no gasta presupuesto del lente ni añade cruce.
+- Si el OEM se puso desde Rendimiento, su menú «Relieve» se cerraba solo; ya no.
+
 ## Versión 1.55: el juego cambia de monitor desde los ajustes (v1.55)
 
 - **Picar otro monitor en los ajustes con un juego puesto se lo lleva allá** (Rodolfo: «que en el hub de settings cambiar el monitor

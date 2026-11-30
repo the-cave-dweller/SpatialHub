@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.55
+## Lo nuevo de la 1.56
+
+- **Algo de paralaje en el modo OEM**: su margen de alcance (15 %) y su paralaje de la cabeza (150 % de la geometría real), dos
+  deslizadores bajo sus dos barras, en el menú Relieve. En 0 % y 100 % queda como estaba.
+
+### Lo nuevo de la 1.55
 
 - **El juego cambia de monitor desde los ajustes**: con un juego abierto, picar otra pantalla arriba lo pasa a ella y abre la sesión
   que le toca (3D o ShaderHub). Si no se queda, una tarjeta lo avisa, lo cierra y lo vuelve a abrir en esa pantalla (15 s para decir

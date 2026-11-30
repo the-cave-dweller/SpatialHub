@@ -90,8 +90,9 @@ public:
   void setHud(const std::vector<HudVertex> &v) { hud_ = v; }
   void setHudState(int st) { hudState_ = st; }
   void setDepthShift(float d) { depthShift_ = d; }
-  /* how much the head has moved, in half eye distances and already with gain and limit (v0.67) */
-  void setParalaje(float h) { paralaje_ = h < -1.0f ? -1.0f : (h > 1.0f ? 1.0f : h); }
+  /* how much the head has moved, in half eye distances and already with gain and limit (v0.67): one view, up to one and a half in
+     the OEM mode (v1.56, oem::headLimit) */
+  void setParalaje(float h, float most = 1.0f) { paralaje_ = h < -most ? -most : (h > most ? most : h); }
   /* the subject's depth in the map (0..1), for the detail enhancement; < 0 = use the rest plane (v0.68) */
   void setSujeto(float d) { sujeto_ = d; }
   /* Split video: the rows above and below (fraction of the height) woven in 2D with the whole frame, because the player

@@ -13,10 +13,11 @@ static void check(bool ok, const char *what) {
   bad += !ok;
 }
 /* px per eye at 3840 of a thing at `z` metres, with the map's 8 bits and the weave's formula (its clamp, without its curve) */
-static float shiftPx(float z, float dc, float separation) {
+static float shiftPx(float z, float dc, float separation, int margin = 0) {
   const float v = std::min(1.0f, std::max(0.0f, (1.0f / z) / (oem::kSpan * dc)));
-  const float s = (std::round(v * 255.0f) / 255.0f - oem::kPlane) * oem::kGain * separation;
-  return 3840.0f * std::max(-oem::kInner * std::max(1.0f, separation), std::min(oem::kOuter * std::max(1.0f, separation), s));
+  const float s = (std::round(v * 255.0f) / 255.0f - oem::kPlane) * oem::kGain * separation * oem::widened(margin);
+  const float limits = oem::limitsFor(separation, margin);
+  return 3840.0f * std::max(-oem::kInner * limits, std::min(oem::kOuter * limits, s));
 }
 /* the nearness that leaves that share behind, from a list of nearnesses */
 static float at(std::vector<float> v, float q) {
@@ -32,6 +33,11 @@ int main() {
   check(std::fabs(shiftPx(0.5f, 0.25f, 1.0f) - 12.67f) < 0.1f, "what is very near stops at the outer limit (+12.67 px)");
   check(std::fabs(shiftPx(8.0f, 0.25f, 1.0f) + 4.99f) < 0.1f, "twice as far as the screen: half way to the limit");
   check(std::fabs(shiftPx(1e9f, 0.25f, 2.0f) + 19.97f) < 0.1f, "depth bar 20: twice that");
+  /* (v1.56) the margin of reach: everything by the same, and 0 is Samsung's rule; the head's parallax and its limit */
+  check(std::fabs(shiftPx(1e9f, 0.25f, 1.0f, 15) + 11.48f) < 0.1f && std::fabs(shiftPx(0.5f, 0.25f, 1.0f, 15) - 14.57f) < 0.1f, "margin 15: -11.48 and +14.57 px");
+  check(std::fabs(shiftPx(8.0f, 0.25f, 1.0f, 15) / shiftPx(8.0f, 0.25f, 1.0f) - 1.15f) < 0.001f && std::fabs(shiftPx(4.0f, 0.25f, 1.0f, 15)) < 0.1f, "and the proportions and the screen's plane are the same");
+  check(shiftPx(8.0f, 0.25f, 0.5f, 0) == shiftPx(8.0f, 0.25f, 0.5f) && std::fabs(shiftPx(1e9f, 0.25f, 2.0f, 15) + 22.96f) < 0.1f, "with the bar too: at 20, -22.96 px");
+  check(headLimit(0.0) == 1.0 && headLimit(1.0) == 1.0 && headLimit(-1.2) == 1.2 && headLimit(2.0) == 1.5, "the head: one view up to 100 %, one and a half at most");
   check(separation(kDepthBar) == 1.0f && separation(0) == 0.0f && separation(100) == 2.0f, "the depth bar: 10 is x1, 0 is flat, no more than x2");
   check(std::fabs(behind(kPopoutBar) - 0.961f) < 0.001f && behind(-50) > 0.979f && behind(50) < 0.601f, "the popout bar: -45 leaves 96 % behind");
 

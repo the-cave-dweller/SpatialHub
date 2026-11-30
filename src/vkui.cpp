@@ -2449,16 +2449,18 @@ void Hud::begin(int w, int h, float altoLogico) {
         y += 24.0f;
       }
       if (st_.reachMargin >= 0) {   /* (v1.50) over a video: Rodolfo, «un margen ligero de alcance» */
-        fila(&reachTrack_, idioma::tr("Margen de alcance en vídeos"), (float)st_.reachMargin / (float)reach::kMost, "+" + std::to_string(st_.reachMargin) + " %");
+        fila(&reachTrack_, idioma::tr(oemMode ? "Margen de alcance" : "Margen de alcance en vídeos"), (float)st_.reachMargin / (float)reach::kMost, "+" + std::to_string(st_.reachMargin) + " %");
         if (Rect{mx0 + pad, reachTrack_.y - 28.0f, mw - 2.0f * pad, 44.0f}.inside(mx_, my_)) {
-          ayuda = idioma::tr("Cuánto más se separan los ojos en los vídeos, sobre los topes de Samsung (x1). Más margen da más relieve y más paralaje; también agranda lo que la red no acierta junto a los cantos. En 0 % queda como antes.");
+          ayuda = idioma::tr(oemMode ? "Cuánto más se separan los ojos en el modo OEM, sobre los topes de Samsung (x1). Las proporciones entre las cosas no cambian. En 0 % queda como en Windows."
+                                     : "Cuánto más se separan los ojos en los vídeos, sobre los topes de Samsung (x1). Más margen da más relieve y más paralaje; también agranda lo que la red no acierta junto a los cantos. En 0 % queda como antes.");
           ayudaY = reachTrack_.y - 28.0f;
         }
       }
       if (st_.headParallax >= 0) {   /* (v1.50) «quiero un poco de parallax en mis videos» */
-        fila(&parallaxTrack_, idioma::tr("Paralaje de la cabeza"), (float)st_.headParallax / 100.0f, std::to_string(st_.headParallax) + " %");
+        fila(&parallaxTrack_, idioma::tr("Paralaje de la cabeza"), (float)st_.headParallax / (float)st_.headParallaxMost, std::to_string(st_.headParallax) + " %");
         if (Rect{mx0 + pad, parallaxTrack_.y - 28.0f, mw - 2.0f * pad, 44.0f}.inside(mx_, my_)) {
-          ayuda = idioma::tr("Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en los vídeos. 100 % es la geometría real, la del modo OEM; 0 % lo quita.");
+          ayuda = idioma::tr(oemMode ? "Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en el modo OEM. 100 % es la geometría real; más lo exagera y 0 % lo quita."
+                                     : "Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en los vídeos. 100 % es la geometría real; 0 % lo quita.");
           ayudaY = parallaxTrack_.y - 28.0f;
         }
       }
@@ -4682,7 +4684,7 @@ void Hud::dragTo(Hit which, float mxa) {
     st_.popout = std::max(-50, std::min(50, (int)std::lround(f * 100.0f) - 50));
   } else if (which == HitHeadParallax) {   /* (v1.50) by 5 % */
     const float f = (mx - parallaxTrack_.x) / std::max(1.0f, parallaxTrack_.w);
-    st_.headParallax = std::max(0, std::min(100, (int)std::lround(f * 20.0f) * 5));
+    st_.headParallax = std::max(0, std::min(st_.headParallaxMost, (int)std::lround(f * (float)st_.headParallaxMost / 5.0f) * 5));
   } else if (which == HitReach) {   /* (v1.50) */
     const float f = (mx - reachTrack_.x) / std::max(1.0f, reachTrack_.w);
     st_.reachMargin = std::max(0, std::min(reach::kMost, (int)std::lround(f * (float)reach::kMost)));

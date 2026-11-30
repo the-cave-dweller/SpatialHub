@@ -1196,7 +1196,8 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
   `saliencia = si|no` (elegir el sujeto como el Hub; `si` por defecto), `pivote` (0–0,9: cuánto sale el
   sujeto de la pantalla; 0 = en la pantalla), `relieve_local` (realce del relieve dentro de los objetos;
   rinde poco), `paralaje` (ganancia del paralaje al mover la cabeza; 0 = apagado, negativo = invertido;
-  sobre un vídeo, desde la 1.50, `paralaje_video` en tanto por ciento, el deslizador del menú del relieve),
+  sobre un vídeo, desde la 1.50, `paralaje_video` en tanto por ciento, el deslizador del menú del relieve;
+  en el modo OEM, desde la 1.56, `paralaje_oem`, 150, y `alcance_margen_oem`, 15),
   `alcance_margen` (desde la 1.50: cuánto más alcance llevan los vídeos, de 0 a 50 %; 15 de fábrica),
   `detalle` (realce de nitidez del sujeto; 0,4 de fábrica), `foco_iir` (lo que tarda el plano en seguir
   al sujeto). Para medir fotos sueltas: `odysseyvk mapa FOTOS… --sueltas`.
