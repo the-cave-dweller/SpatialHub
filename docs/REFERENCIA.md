@@ -28,7 +28,7 @@ Lo que tienes:
 
 ## Lo nuevo de la 1.46
 
-- El icono de la cápsula se queda en su sitio, y «FPS monitor» apagado quita también el cuadro de los vídeos.
+- Las láminas oscuras van planas en el modo rendimiento, y «FPS monitor» apagado quita también el cuadro de los vídeos.
 
 ### Lo nuevo de la 1.45
 

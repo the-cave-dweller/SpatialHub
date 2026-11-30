@@ -27,7 +27,7 @@ What you get:
 
 ## New in 1.46
 
-- The capsule's icon stays in its place, and “FPS monitor” off also removes the videos' box.
+- Dark slides are flat in the performance mode, and “FPS monitor” off also removes the videos' box.
 
 ### New in 1.45
 

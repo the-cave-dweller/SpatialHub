@@ -2082,11 +2082,22 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       }
       lines += longest >= 10;
     }
-    const bool looks = cover >= 0.03f && same >= 0.74f && best >= 6 && lines >= 8;
+    /* how much of the frame is really plain (a drawn graphic) */
+    size_t plain = 0;
+    for (size_t q = 0; q < celdas; q++) plain += light[q] - dark[q] <= 10.0f;
+    const float plainShare = (float)plain / (float)celdas;
+    /* (v1.46) A DARK SLIDE: a chart, a dark web page, the credits. The rule above asks for a background that is not black and
+       for 8 lines, and a chart on near black with a title, four labels and a subtitle has neither: some labels went to the
+       plane and the rest stayed at the height of the floor, the text came out double and the bars bent where the plane's box
+       ended (Rodolfo, in the performance mode: the right column went to the other side). What tells it from a night is the
+       plain drawing: MEASURED in 518 x 518, with the noise of a video added, slides 79-90 % of cells without detail, a night
+       city 57, a face over black 82 (but 1 % of text). Only in the performance mode, where the depth is not measured */
+    const bool slide = flat && cover >= 0.045f && same >= 0.85f && lines >= 4 && plainShare >= 0.72f;
+    const bool looks = slide || (cover >= 0.03f && same >= 0.74f && best >= 6 && lines >= 8);
     int &seen = memoria ? memoria->pageSeen : pageSeenAlone();
     seen = looks ? std::min(6, seen + 1) : std::max(0, seen - 2);
     if (std::getenv("ODYSSEYVK_DEPURA_PAGINA"))
-      std::fprintf(stderr, "[page] cover %.1f %% · same background %.0f %% (%s %d) · lines %d · seen %d\n", 100.0f * cover, 100.0f * same, paperLight ? "light" : "dark", best * 4, lines, seen);
+      std::fprintf(stderr, "[page] cover %.1f %% · same background %.0f %% (%s %d) · lines %d · plain %.0f %% · seen %d\n", 100.0f * cover, 100.0f * same, paperLight ? "light" : "dark", best * 4, lines, 100.0f * plainShare, seen);
     if (looks) {
       std::vector<int> xs, ys;
       for (size_t q : marked)
@@ -2095,7 +2106,7 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
       const size_t lo = xs.size() / 100, hi = xs.size() - 1 - xs.size() / 100;
       page = {std::max(0, xs[lo] - 3), std::max(0, ys[lo] - 3), std::min(cw - 1, xs[hi] + 3), std::min(ch - 1, ys[hi] + 3), true};
       /* in the performance mode nothing is measured: over half the frame, the whole frame, without a seam */
-      if (flat && (page.x1 - page.x0 + 1) * (page.y1 - page.y0 + 1) >= (int)celdas * 2 / 5) page = {0, 0, cw - 1, ch - 1, true};
+      if (slide || (flat && (page.x1 - page.x0 + 1) * (page.y1 - page.y0 + 1) >= (int)celdas * 2 / 5)) page = {0, 0, cw - 1, ch - 1, true};
       if (memoria) memoria->page[0] = page.x0, memoria->page[1] = page.y0, memoria->page[2] = page.x1, memoria->page[3] = page.y1;
     } else if (memoria && seen > 0) {
       page = {memoria->page[0], memoria->page[1], memoria->page[2], memoria->page[3], true};   /* it leaves little by little */

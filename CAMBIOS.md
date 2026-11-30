@@ -29,10 +29,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Versión 1.46: el icono de la cápsula en su sitio, y el monitor de FPS apaga los vídeos (v1.46)
+## Versión 1.46: las láminas oscuras en rendimiento, y el monitor de FPS apaga los vídeos (v1.46)
 
-- **El icono de la cápsula** (el del chip o el rayo) se queda a la izquierda en todos los modos: con los cuatro de la 1.45, en
-  Rendimiento saltaba al lado opuesto (Rodolfo).
+- **Las láminas oscuras, planas en el modo rendimiento** (Rodolfo, con una gráfica en un vídeo: «esa seccion se movio al lado
+  opuesto»). El detector de páginas pedía un fondo que no fuera negro y ocho renglones: una gráfica sobre casi negro, con su
+  título, cuatro rótulos y el subtítulo, no llegaba a ninguno. Unas partes iban al plano y el resto se quedaba a la altura del
+  suelo, así que el texto salía doble y la columna de la derecha se doblaba donde acababa la caja del plano. Ahora, en
+  rendimiento, si casi todo es dibujo liso y hay texto, el cuadro entero va plano. MEDIDO en 518 x 518, con ruido de vídeo:
+  láminas 79 a 90 % de celdas lisas; una ciudad de noche, 57; una cara sobre negro, 82 pero con 1 % de texto.
 - **«FPS monitor»** apagado en Ajustes quita también el cuadro de los vídeos (Rodolfo: «el fps monitor en el settings no apaga el
   monitor de cuadros en el modo de video»). Encendido, los vídeos siguen con su interruptor, `fps_video`.
 
