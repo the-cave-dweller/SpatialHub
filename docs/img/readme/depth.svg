@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 388" width="960" height="388" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
-<rect width="960" height="388" rx="18" fill="#0d1016"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 462" width="960" height="462" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
+<rect width="960" height="462" rx="18" fill="#0d1016"/>
 <text x="40" y="46" font-size="22" fill="#e8ebf0" font-weight="700" text-anchor="start">Where the depth comes from</text>
 <text x="40" y="70" font-size="13.5" fill="#9aa3b2" font-weight="400" text-anchor="start">time per depth map in the viewer · shorter is better</text>
 <text x="40" y="104" font-size="17" fill="#e8ebf0" font-weight="700" text-anchor="start">The game's own depth</text>
@@ -26,4 +26,9 @@
 <text x="60" y="334" font-size="14.5" fill="#e8ebf0" font-weight="400" text-anchor="start">Giving it costs the game nothing you can measure:</text>
 <text x="60" y="357" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="start">Cyberpunk 2077, in game, RTX 4090 at 98 %</text>
 <text x="900" y="346" font-size="19" fill="#7ED6A5" font-weight="700" text-anchor="end">257.4 → 257.2 frames per second</text>
+<rect x="40" y="384" width="880" height="62" rx="12" fill="#151a23" stroke="#A85CF6" stroke-width="1.6"/>
+<rect x="58" y="399" width="62" height="32" rx="8.0" fill="#A85CF6"/>
+<text x="89.0" y="420.0" font-size="14" fill="#ffffff" font-weight="800" text-anchor="middle">OEM</text>
+<text x="138" y="410" font-size="15.5" fill="#e8ebf0" font-weight="700" text-anchor="start">OEM mode, like Samsung's</text>
+<text x="138" y="432" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="start">The purple pill: Samsung's rule over the game's own depth. It works in a similar way, in games only.</text>
 </svg>

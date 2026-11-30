@@ -26,7 +26,14 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.48
+## Lo nuevo de la 1.49
+
+- **La generación de cuadros, apagada en todos los juegos** hasta que la enciendas en cada uno; cada juego la recuerda.
+- **El 3D se recupera solo** cuando el escritorio le cambia la ventana un momento (una captura, otro monitor): parecía que el rastreo
+  de ojos se había quedado. Y el rastreo se reinicia solo si de verdad se queda.
+- Cerrar un juego ya no vuelve a preguntar por el modo OEM.
+
+### Lo nuevo de la 1.48
 
 - **Modo OEM**: sobre un juego, las reglas del programa de Samsung. Su píldora morada, a la derecha de Neural | Rendimiento, avisa
   antes de que puede disparar un antitrampas. Se quita en Ajustes → 3D.

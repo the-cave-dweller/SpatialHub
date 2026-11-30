@@ -179,7 +179,8 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   `mako-launch`**: it sets `VK_IMPLICIT_LAYER_PATH` to MAKO's own folder, which leaves out the OdysseyVK layer (and
   Neural Forge).
 - Since 1.18, a right-click on the FPS box opens MAKO's frame generation for the game underneath: on/off, model (LSFG,
-  Lossless Scaling's, or MAKO FG, MAKO's own), x2 to x4, flow and performance mode (by hand again since 1.48), written into the game's
+  Lossless Scaling's, or MAKO FG, MAKO's own), x2 to x4, flow and performance mode (by hand again since 1.48). Since 1.49 it is off in every game until you turn it on
+  there, and each game remembers it (`~/.local/state/odysseyvk/generacion-juegos`). It is written into the game's
   `[[profile]]` in MAKO's `conf.toml` (backed up, checked with `mako-cli validate`). Changes apply on the fly; a model
   switch applies when the game is reopened. MAKO generates below the OdysseyVK layer, in the game: the layer still
   sees only real frames. There is no card choice: MAKO doesn't generate on another card than the game's.

@@ -27,6 +27,7 @@
 
 #include "bususuario.h"
 #include "depth_memory.h"
+#include "fg_memory.h"
 
 extern char **environ;
 
@@ -2642,20 +2643,21 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
   opciones(idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, p.existe && p.puesta ? 1 : 0, "puesta");
   /* (v1.18) the rest belongs to the generation: off, it is not seen (the profile keeps it and it comes back on turning it
      on) */
-  if (!(p.existe && p.puesta)) return;
+  if (!(p.existe && p.puesta)) {
+    Hud::ItemPanel n;   /* (v1.49) fg_memory.h */
+    n.tipo = Hud::ItemPanel::Nota;
+    n.rotulo = idioma::tr("Apagada en cada juego hasta que la enciendas en él. Cada juego recuerda cómo la dejaste.");
+    pon(n, "");
+    return;
+  }
   /* (v1.18) the model only if there is something to choose: with Lossless Scaling in Steam (Rodolfo: «que no se muestre
      lsfg salvo que este instalado»); without it, MAKO FG */
   if (lsfg) opciones(idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, modelo, "modelo");
   opciones(idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, std::max(0, std::min(2, p.multiplicador - 2)), "multiplicador");
-  /* (v1.18) the flow and the performance mode are no longer asked for (Rodolfo: «solo pregunte la cifra de multiplicacion,
-     el resto de los valores se prueban solos»): the viewer tries them with the game open (fgauto.h) and here what there is
-     is said */
-  (void)flujo;
-  Hud::ItemPanel n;
-  n.tipo = Hud::ItemPanel::Nota;
-  n.rotulo = idioma::trf("Flujo {} % · {}", {std::to_string((int)std::lround(p.flujo * 100.0)), idioma::tr(p.rendimiento ? "con modo rendimiento" : "sin modo rendimiento")}) +
-             " · " + idioma::tr("los prueba el visor solo, con el juego abierto, al elegir el multiplicador");
-  pon(n, "");
+  /* (v1.49) the flow and the performance mode, by hand as in the FPS box's menu since 1.48 (Rodolfo: «el test de framegen tarda
+     mucho, trae de vuelta las opciones manuales»); here the note of the automatic test had stayed */
+  opciones(idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flujo, "flujo");
+  opciones(idioma::tr("Modo rendimiento"), {idioma::tr("No"), idioma::tr("Sí")}, p.rendimiento ? 1 : 0, "rendimiento");
 }
 
 /* (v1.18) a row of `exe`'s MAKO profile: the FG tab's or a game's Integraciones' */
@@ -3033,6 +3035,7 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
     if (aviso) *aviso = idioma::trf("MAKO no lo aceptó: {}", {err});
     return true;
   }
+  if (que == "puesta") fgmem::store(exe, sub == 1);   /* (v1.49) this game remembers it */
   if (aviso) *aviso = que == "modelo" ? idioma::tr("guardado; vale al volver a abrir el juego") : idioma::trf("guardado en el perfil de MAKO de {}", {exe});
   return true;
 }

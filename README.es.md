@@ -32,6 +32,13 @@ un juego no la da, y en los vídeos, entra la red sola.
 <p align="center"><img src="docs/img/readme/dlss-and-use.png" width="960" alt="La profundidad que recibe DLSS y la leída sin DLSS, lado a lado"></p>
 <p align="center"><sub>Raji: la profundidad que el juego le da a DLSS (izquierda) y la leída sin DLSS (derecha). Difieren un 0,02 %.</sub></p>
 
+## Modo OEM: como el de Samsung, en los juegos
+
+<p align="center"><img src="docs/img/readme/es/oem.svg" width="960" alt="Modo OEM: la regla de Samsung sobre la profundidad del juego, casi toda detrás de la pantalla; sigue lo que hay en pantalla; opera de forma similar al de Samsung, solo en juegos"></p>
+
+Opera de forma similar al 3D de Samsung, pero solo en los juegos: necesita la profundidad que dibuja el juego. Los vídeos
+siguen con la red.
+
 ## Bordes lisos en movimiento
 
 <p align="center"><img src="docs/img/readme/es/edges-motion.png" width="960" alt="Un poste en movimiento como lo ve un ojo: antes, con dientes en los bordes; ahora, lisos"></p>
@@ -50,7 +57,8 @@ El panel sabe en qué pantalla está: azul y con los controles del 3D en el Odys
 Sobre un juego, una pastilla pequeña te da los interruptores sin quitarle el foco al juego:
 
 <p align="center">
-  <img src="docs/img/readme/es/pill-spatialhub.png" width="470" alt="La pastilla en el monitor 3D">
+  <img src="docs/img/readme/es/pill-spatialhub.png" width="470" alt="La pastilla en el monitor 3D, sobre un juego, con la píldora morada del modo OEM apagada">
+  <img src="docs/img/readme/es/pill-oem.png" width="470" alt="La misma pastilla con el modo OEM puesto, en morado">
   <img src="docs/img/readme/es/pill-shaderhub.png" width="470" alt="La pastilla en una pantalla normal, con el modo rendimiento puesto">
 </p>
 

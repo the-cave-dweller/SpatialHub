@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 306" width="960" height="306" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
-<rect width="960" height="306" rx="18" fill="#0d1016"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 334" width="960" height="334" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
+<rect width="960" height="334" rx="18" fill="#0d1016"/>
 <text x="40" y="46" font-size="22" fill="#e8ebf0" font-weight="700" text-anchor="start">Dos caras</text>
-<rect x="40" y="68" width="430" height="214" rx="14" fill="#151a23" stroke="#66B8FF" stroke-width="1.8"/>
+<rect x="40" y="68" width="430" height="242" rx="14" fill="#151a23" stroke="#66B8FF" stroke-width="1.8"/>
 <text x="64" y="108" font-size="26" fill="#66B8FF" font-weight="700" text-anchor="start">SpatialHub</text>
 <text x="64" y="132" font-size="14" fill="#9aa3b2" font-weight="400" text-anchor="start">En el Odyssey 3D</text>
 <circle cx="70" cy="161" r="4" fill="#66B8FF"/>
@@ -12,7 +12,9 @@
 <text x="86" y="222" font-size="14.5" fill="#e8ebf0" font-weight="400" text-anchor="start">Vídeo lado a lado y arriba-abajo</text>
 <circle cx="70" cy="245" r="4" fill="#66B8FF"/>
 <text x="86" y="250" font-size="14.5" fill="#e8ebf0" font-weight="400" text-anchor="start">La imagen se mueve cuando mueves la cabeza</text>
-<rect x="490" y="68" width="430" height="214" rx="14" fill="#151a23" stroke="#F2666E" stroke-width="1.8"/>
+<circle cx="70" cy="273" r="4" fill="#A85CF6"/>
+<text x="86" y="278" font-size="14.5" fill="#e8ebf0" font-weight="400" text-anchor="start">Modo OEM: 3D como el de Samsung, solo en juegos</text>
+<rect x="490" y="68" width="430" height="242" rx="14" fill="#151a23" stroke="#F2666E" stroke-width="1.8"/>
 <text x="514" y="108" font-size="26" fill="#F2666E" font-weight="700" text-anchor="start">ShaderHub</text>
 <text x="514" y="132" font-size="14" fill="#9aa3b2" font-weight="400" text-anchor="start">En cualquier otra pantalla</text>
 <circle cx="520" cy="161" r="4" fill="#F2666E"/>

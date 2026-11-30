@@ -17,7 +17,7 @@ RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BIN = os.path.join(RAIZ, "build", "odysseyvk")
 FONDO, TARJETA, FILO = "#0d1016", "#151a23", "#263042"
 TINTA, TENUE = "#e8ebf0", "#9aa3b2"
-AZUL, ROJO, AMBAR, VERDE = "#66B8FF", "#F2666E", "#DEAA7C", "#7ED6A5"
+AZUL, ROJO, AMBAR, VERDE, MORADO = "#66B8FF", "#F2666E", "#DEAA7C", "#7ED6A5", "#A85CF6"
 LETRA = "'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif"
 
 def svg(w, h, cuerpo):
@@ -52,7 +52,16 @@ TEXTO = {
   "coste3": "Cyberpunk 2077, in game, RTX 4090 at 98 %",
   "caras": "Two faces",
   "s": ["On the Odyssey 3D", "Lens and eye tracking, switched on and off for you", "Games and 2D video turned into 3D",
-        "Side-by-side and top-bottom video", "The picture shifts as you move your head"],
+        "Side-by-side and top-bottom video", "The picture shifts as you move your head", "OEM mode: 3D like Samsung's, in games only"],
+  "oemfila": ("OEM mode, like Samsung's", "The purple pill: Samsung's rule over the game's own depth. It works in a similar way, in games only."),
+  "oem": "OEM mode: 3D like Samsung's", "oem2": "in games only",
+  "oemr": "The rule of Samsung's program, over the game's own depth",
+  "oemr2": "the game's real geometry, as it is: almost all of it behind the screen",
+  "oempantalla": "the screen", "oemsale": "comes out", "oemdetras": "behind the screen: 96 % of the scene", "oeminf": "infinity",
+  "oema": "It follows what is on screen", "oemaf": [("Playing", 1.0, "×1"), ("Its interface open", 0.2, "×0.2"), ("Menus", 0.0, "flat")],
+  "oemb": ("Similar to Samsung's, in games only", "It needs the depth a game draws. Videos have none:", "there, Auto and the network, as always."),
+  "oemc": ("What it doesn't copy", "Samsung's own games draw two real views; here it is", "one picture and its depth. None of Samsung's code."),
+  "oempie": "The purple pill next to Neural | Performance. It asks first, every time: an anticheat may notice it.",
   "h": ["On any other display", "ReShade effects over any game", "Frame generation", "Performance mode: no depth, no model",
         "Its own settings for every game"],
   "nuevo": "NEW", "videos": "Videos get the full treatment", "videos2": "on the 3D monitor and on any other display",
@@ -76,7 +85,16 @@ TEXTO = {
   "coste3": "Cyberpunk 2077, dentro de la partida, RTX 4090 al 98 %",
   "caras": "Dos caras",
   "s": ["En el Odyssey 3D", "Lente y seguimiento de ojos, sin tocar nada", "Juegos y vídeo 2D convertidos a 3D",
-        "Vídeo lado a lado y arriba-abajo", "La imagen se mueve cuando mueves la cabeza"],
+        "Vídeo lado a lado y arriba-abajo", "La imagen se mueve cuando mueves la cabeza", "Modo OEM: 3D como el de Samsung, solo en juegos"],
+  "oemfila": ("Modo OEM, como el de Samsung", "La píldora morada: la regla de Samsung sobre la profundidad del juego. Opera de forma similar, solo en juegos."),
+  "oem": "Modo OEM: 3D como el de Samsung", "oem2": "solo en juegos",
+  "oemr": "La regla de Samsung, sobre la profundidad del juego",
+  "oemr2": "la geometría de verdad del juego, tal cual: casi toda detrás de la pantalla",
+  "oempantalla": "la pantalla", "oemsale": "sale", "oemdetras": "detrás de la pantalla: el 96 % de la escena", "oeminf": "infinito",
+  "oema": "Sigue lo que hay en pantalla", "oemaf": [("Jugando", 1.0, "×1"), ("Su interfaz abierta", 0.2, "×0,2"), ("Menús", 0.0, "plano")],
+  "oemb": ("Similar al de Samsung, solo en juegos", "Necesita la profundidad que dibuja un juego. Los", "vídeos no la tienen: ahí, Auto y la red, como siempre."),
+  "oemc": ("Lo que no copia", "Samsung dibuja dos vistas de verdad en sus juegos;", "aquí es una imagen y su profundidad, sin su código."),
+  "oempie": "La píldora morada junto a Neural | Rendimiento. Pregunta antes, cada vez: un antitrampas puede notarlo.",
   "h": ["En cualquier otra pantalla", "Efectos de ReShade sobre cualquier juego", "Generación de cuadros",
         "Modo rendimiento: sin profundidad ni modelo", "Ajustes propios para cada juego"],
   "nuevo": "NUEVO", "videos": "Los vídeos, con todo", "videos2": "en el monitor 3D y en cualquier otra pantalla",
@@ -144,18 +162,22 @@ def profundidad(L):
     c += caja(40, y - 22, 880, 62, VERDE, TARJETA, 12, 1.2)
     c += t(60, y + 4, L["coste"], 14.5, TINTA) + t(60, y + 27, L["coste3"], 12.5, TENUE)
     c += t(900, y + 16, L["coste2"], 19, VERDE, 700, "end")
-    return svg(960, 388, c)
+    # (v1.49) the OEM mode, which goes over the first one (Rodolfo: «incluye en las imagenes padres el modo OEM / Samsung»)
+    y += 56
+    c += caja(40, y - 2, 880, 62, MORADO, TARJETA, 12, 1.6)
+    c += pildora(58, y + 13, 62, 32) + t(138, y + 24, L["oemfila"][0], 15.5, TINTA, 700) + t(138, y + 46, L["oemfila"][1], 12.5, TENUE)
+    return svg(960, 462, c)
 
 def caras(L):
     c = t(40, 46, L["caras"], 22, TINTA, 700)
     for k, (nombre, col, filas) in enumerate((("SpatialHub", AZUL, L["s"]), ("ShaderHub", ROJO, L["h"]))):
         x = 40 + k * 450
-        c += caja(x, 68, 430, 214, col, TARJETA, 14, 1.8)
+        c += caja(x, 68, 430, 242, col, TARJETA, 14, 1.8)
         c += t(x + 24, 108, nombre, 26, col, 700) + t(x + 24, 132, filas[0], 14, TENUE)
         for i, f in enumerate(filas[1:]):
             y = 166 + i * 28
-            c += f'<circle cx="{x + 30}" cy="{y - 5}" r="4" fill="{col}"/>\n' + t(x + 46, y, f, 14.5, TINTA)
-    return svg(960, 306, c)
+            c += f'<circle cx="{x + 30}" cy="{y - 5}" r="4" fill="{MORADO if k == 0 and i == 4 else col}"/>\n' + t(x + 46, y, f, 14.5, TINTA)
+    return svg(960, 334, c)
 
 def videos(L):
     """(v1.23) what is new for videos, so that it is seen: four cards with their large figure (Rodolfo: «actualiza el readme un
@@ -173,11 +195,56 @@ def videos(L):
             c += t(x + 104, 214 + i * 20, l, 12.5, TENUE, 400, "middle")
     return svg(960, 314, c)
 
+def pildora(x, y, w, h):
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{h / 4}" fill="{MORADO}"/>\n'
+            + t(x + w / 2, y + h / 2 + 5, "OEM", 14, "#ffffff", 800, "middle"))
+
+def oem(L):
+    """(v1.49) the OEM mode (src/oem.h): what it does like Samsung's program, that it is for games only and what it does not copy.
+    Rodolfo: «incluye en las imagenes padres el modo OEM / Samsung explicando que opera de forma similar pero se limita a los
+    juegos». The scene is seen from the side: the eye, the screen, what comes out and what stays behind"""
+    c = caja(40, 26, 76, 30, MORADO, MORADO, 8, 0) + t(78, 47, L["nuevo"], 15, "#ffffff", 800, "middle")
+    c += t(132, 50, L["oem"], 28, TINTA, 800) + t(920, 50, L["oem2"], 18, MORADO, 800, "end")
+    c += caja(40, 78, 540, 300, MORADO, TARJETA, 14, 2.2) + f'<rect x="40" y="78" width="540" height="6" rx="3" fill="{MORADO}"/>\n'
+    c += t(62, 116, L["oemr"], 16.5, TINTA, 700) + t(62, 138, L["oemr2"], 13, TENUE)
+    # what the eye takes in, and the part of it behind the screen
+    ex, ey, sx, top, bottom, far = 92, 250, 216, 172, 322, 556
+    up, down = ey - (ey - top) * (far - ex) / (sx - ex), ey + (bottom - ey) * (far - ex) / (sx - ex)
+    c += '<clipPath id="o"><rect x="42" y="152" width="514" height="184"/></clipPath><g clip-path="url(#o)">\n'
+    c += f'<path d="M{sx},{top} L{far},{up:.0f} L{far},{down:.0f} L{sx},{bottom} Z" fill="{MORADO}" opacity="0.10"/>\n'
+    c += f'<line x1="{ex + 24}" y1="{ey}" x2="{sx}" y2="{top}" stroke="{TENUE}" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.7"/>\n'
+    c += f'<line x1="{ex + 24}" y1="{ey}" x2="{sx}" y2="{bottom}" stroke="{TENUE}" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.7"/>\n'
+    c += f'<path d="M410,322 L470,196 L504,262 L524,226 L572,322 Z" fill="{TENUE}" opacity="0.38"/>\n'                        # mountains, far
+    c += f'<rect x="352" y="292" width="10" height="30" fill="{AMBAR}" opacity="0.75"/><path d="M328,296 L357,214 L386,296 Z" fill="{VERDE}" opacity="0.8"/>\n'   # a tree
+    c += f'<circle cx="262" cy="222" r="15" fill="{AZUL}"/><path d="M238,322 L242,262 Q262,236 282,262 L286,322 Z" fill="{AZUL}"/>\n'                             # who one plays, right behind the screen
+    c += '</g>\n'
+    c += f'<line x1="{far}" y1="160" x2="{far}" y2="330" stroke="{TENUE}" stroke-width="1.5" stroke-dasharray="2 5"/>\n' + t(far - 6, 170, L["oeminf"], 11.5, TENUE, 400, "end")
+    c += icono(4, ex, ey, TINTA)
+    c += f'<path d="M150,286 L190,262 L197,270 L157,296 Z" fill="{AMBAR}"/>\n' + t(146, 318, L["oemsale"], 12, AMBAR, 700, "middle")     # the only thing that comes out: what is very near
+    c += f'<line x1="{sx}" y1="{top - 6}" x2="{sx}" y2="{bottom + 6}" stroke="{MORADO}" stroke-width="5" stroke-linecap="round"/>\n'
+    c += t(sx - 10, top - 4, L["oempantalla"], 12.5, MORADO, 700, "end")
+    c += flecha(sx + 14, 352, far, MORADO) + t((sx + far) / 2 + 4, 370, L["oemdetras"], 12, TENUE, 400, "middle")
+    # the three cards on the right
+    c += caja(596, 78, 324, 112) + t(616, 104, L["oema"], 15.5, TINTA, 700)
+    for i, (nombre, parte, dicho) in enumerate(L["oemaf"]):
+        y = 129 + i * 22
+        c += t(616, y, nombre, 12.5, TENUE)
+        c += f'<rect x="746" y="{y - 10}" width="112" height="11" rx="5.5" fill="{FILO}"/>\n'
+        if parte > 0: c += f'<rect x="746" y="{y - 10}" width="{112 * parte:.0f}" height="11" rx="5.5" fill="{MORADO}"/>\n'
+        c += t(902, y, dicho, 12.5, TINTA, 700, "end")
+    for k, (clave, filo) in enumerate((("oemb", MORADO), ("oemc", FILO))):
+        y = 202 + k * 90
+        c += caja(596, y, 324, 78 if k == 0 else 86, filo, TARJETA, 12, 1.6)
+        a, l1, l2 = L[clave]
+        c += t(616, y + 26, a, 15.5, TINTA, 700) + t(616, y + 47, l1, 12, TENUE) + t(616, y + 64, l2, 12, TENUE)
+    c += pildora(40, 392, 58, 28) + t(112, 411, L["oempie"], 13, TENUE)
+    return svg(960, 436, c)
+
 def dibujos():
     for lengua, dest in (("en", "docs/img/readme"), ("es", "docs/img/readme/es")):
         L = TEXTO[lengua]
         os.makedirs(os.path.join(RAIZ, dest), exist_ok=True)
-        for nombre, f in (("banner", cabecera), ("how", como), ("depth", profundidad), ("faces", caras), ("videos", videos)):
+        for nombre, f in (("banner", cabecera), ("how", como), ("depth", profundidad), ("oem", oem), ("faces", caras), ("videos", videos)):
             ruta = os.path.join(RAIZ, dest, nombre + ".svg")
             open(ruta, "w", encoding="utf-8").write(f(L))
             print("  ", os.path.relpath(ruta, RAIZ))
@@ -229,7 +296,9 @@ def capturas():
         open(conf, "a").write("pantalla_hub = HDMI-A-1\n")
         guarda(franja(pinta(casa, lengua, "p2d", ODYSSEYVK_HUD_PANEL=3, ODYSSEYVK_SHADERHUB_RENDIMIENTO=1)), "panel-shaderhub.png")
         # the two pills, the one that floats over the game
-        guarda(sobre_fondo(pinta(casa, lengua, "s3d", 2560, 1440, ODYSSEYVK_HUD_ASK=0), margen=24), "pill-spatialhub.png")
+        # (v1.49) over a game that gives its depth, with the OEM mode's pill off and on
+        guarda(sobre_fondo(pinta(casa, lengua, "s3d", 2560, 1440, ODYSSEYVK_HUD_ASK=0, ODYSSEYVK_HUD_OEM=0), margen=24), "pill-spatialhub.png")
+        guarda(sobre_fondo(pinta(casa, lengua, "s3o", 2560, 1440, ODYSSEYVK_HUD_ASK=0, ODYSSEYVK_HUD_OEM=1), margen=24), "pill-oem.png")
         guarda(sobre_fondo(pinta(casa, lengua, "s2d", 2560, 1440, ODYSSEYVK_HUD_ASK=0, ODYSSEYVK_HUD_PASTILLA2D="1,2",
                                  ODYSSEYVK_SHADERHUB_RENDIMIENTO=1), margen=24), "pill-shaderhub.png")
 

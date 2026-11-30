@@ -31,6 +31,7 @@
 #include "capasajenas.h"
 #include "profjuego.h"   /* (v1.16) DLSS's layer does not depend on the network: without ONNX Runtime too */
 #include "depth_memory.h"
+#include "fg_memory.h"
 #include "oem.h"
 #ifdef HAVE_ORT
 #include "depth.h"
@@ -1492,6 +1493,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   }
   std::string err;
   if (mako::fijar(g.exe, c, &err)) {
+    if (fila == 0) fgmem::store(g.exe, k == 1);   /* (v1.49) this game remembers it */
     g.aviso = !g.enJuego ? idioma::trf("{}: guardado; se aplicará cuando MAKO esté en el juego", {dicho})
               : alReabrir ? idioma::trf("{}: guardado; vale al volver a abrir el juego", {dicho})
                           : idioma::trf("{}: guardado en el perfil de MAKO de {}", {dicho, g.exe});
@@ -3895,7 +3897,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   bool apartado = false;      /* the compositor has us out of the way */
   bool panelApagado = false;  /* we already gave the panel back to 2D while we were aside */
   bool elHubDiceOculto = false;
-  double desdeApartado = 0.0, intentoSitio = 0.0, ultimoChequeoVentana = 0.0;
+  double desdeApartado = 0.0, ultimoChequeoVentana = 0.0;
   std::signal(SIGTERM, onTermSignal);
   std::signal(SIGINT, onTermSignal);
   rig.esperar();   /* (v1.12) the lens and the scaler, set in their thread, have to be there before the first frame */
@@ -5219,26 +5221,59 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         continue; /* one more turn, waiting for the compositor to send us a frame again */
       }
       /* And if the compositor leaves us shrunk or on another output, we ask for it again: the canvas has to measure exactly
-         what the mode does, otherwise the grid does not fall on the panel's subpixels. */
-      if (!opts.windowed && !opts.borderless && mon && now - intentoSitio >= 3.0) {
+         what the mode does, otherwise the grid does not fall on the panel's subpixels. (v1.49) The canvas does not follow the
+         window: it stays at the mode's points (the window's viewport takes them to its size and, in full screen on the panel,
+         that is pixel by pixel whatever scale the compositor announces) and, if another path left it at another size, it
+         comes back with the window. MEASURED on 30 Nov, on closing Spectacle's region at 09:42 and at 10:42: KWin announced
+         the other monitor's scale for an instant, the canvas was remade at 2560x1440 and, with the window back at 3840x2160,
+         nothing remade it: the grid went stretched 1.5 times and no eye saw its view until the 3D was closed (Rodolfo: «se
+         estanco el trackeo de ojos, cuando pase puedes reiniciarlo solito?») */
+      if (!opts.windowed && !opts.borderless && mon) {
+        static double awaySince = -1.0;
+        static int awayTries = 0;
+        static bool wasRight = false;
         int nW = 0, nH = 0;
         glfwGetFramebufferSize(win, &nW, &nH);
-        if (nW > 0 && nH > 0 && (nW != W || nH != H)) {
-          intentoSitio = now;
-          std::printf("[ventana] el compositor dejo la ventana a %dx%d (el modo es %dx%d): pedimos otra"
-                      " vez la pantalla completa en %s\n", nW, nH, W, H, glfwGetMonitorName(mon));
-          std::fflush(stdout);
-          glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
-          glfwPollEvents();
-          int mW = 0, mH = 0;
-          glfwGetFramebufferSize(win, &mW, &mH);
-          if (mW > 0 && mH > 0 && (mW != fbW || mH != fbH)) {
-            fbW = mW;
-            fbH = mH;
-            ui.fbW = fbW;
-            ui.fbH = fbH;
-            if (!wv.resize(fbW, fbH))
-              std::fprintf(stderr, "[vulkan] el intercambio no siguio el nuevo tamano del lienzo\n");
+        const bool known = nW > 0 && nH > 0;
+        /* the screen's own mode changed (its resolution): that is the size now */
+        if (known && (nW != W || nH != H) && !(opts.w > 0)) {
+          const GLFWvidmode *nm = glfwGetVideoMode(mon);
+          if (nm && (nm->width != W || nm->height != H) && nW == nm->width && nH == nm->height) {
+            std::printf("[ventana] the screen goes at %dx%d now (it was at %dx%d)\n", nW, nH, W, H);
+            std::fflush(stdout);
+            W = nW, H = nH;
+          }
+        }
+        if (known && nW == W && nH == H) {
+          if (awaySince >= 0.0) {
+            std::printf("[ventana] the window is back at %dx%d after %.1f s\n", W, H, now - awaySince);
+            std::fflush(stdout);
+          }
+          awaySince = -1.0, awayTries = 0, wasRight = true;
+          if (fbW != W || fbH != H) {
+            std::printf("[ventana] the canvas was at %dx%d: it is remade at %dx%d\n", fbW, fbH, W, H);
+            std::fflush(stdout);
+            fbW = W, fbH = H;
+            ui.fbW = fbW, ui.fbH = fbH;
+            if (!wv.resize(fbW, fbH)) std::fprintf(stderr, "[vulkan] the swapchain did not follow the canvas\n");
+          }
+        } else if (known) {
+          if (awaySince < 0.0) {
+            awaySince = now;
+            std::printf("[ventana] the compositor left the window at %dx%d (the mode is %dx%d): the canvas stays at %dx%d\n", nW, nH, W, H, fbW, fbH);
+            std::fflush(stdout);
+          }
+          /* it does not come back by itself: full screen on our output, asked for again (three times: after 1, 4 and 12 s).
+             GLFW ignores the request for the monitor it already has, so it is left first */
+          static const double kWhen[3] = {1.0, 4.0, 12.0};
+          if (wasRight && awayTries < 3 && now - awaySince >= kWhen[awayTries]) {
+            awayTries++;
+            int lw = 0, lh = 0;
+            glfwGetWindowSize(win, &lw, &lh);
+            std::printf("[ventana] still at %dx%d after %.1f s: full screen on %s is asked for again\n", nW, nH, now - awaySince, glfwGetMonitorName(mon));
+            std::fflush(stdout);
+            glfwSetWindowMonitor(win, nullptr, 0, 0, std::max(1, lw), std::max(1, lh), GLFW_DONT_CARE);
+            glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
           }
         }
       }
@@ -6835,8 +6870,38 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             const bool video = fg.exe.empty() && ui.esJuego == 0;
             if (video != fg.video) fg.video = video, fg.aviso.clear(), ui.inputChanged = true;
           }
+          /* (v1.49) the generation goes as this game was left, off until it is turned on in it (fg_memory.h): each time it
+             appears */
+          {
+            static std::string seen;
+            if (fg.exe != seen) {
+              seen = fg.exe;
+              const fgmem::Applied a = fgmem::apply(fg.exe);
+              if (a.changed) {
+                std::printf("[fg] %s · frame generation %s: %s\n", fg.exe.c_str(), a.on ? "on" : "off",
+                            a.choice < 0 ? "nothing was chosen in this game and off is the default" : "as this game was left");
+                if (a.choice < 0) {
+                  ui.extraInfo = idioma::tr("Generación de cuadros apagada: se enciende en el menú de los FPS y este juego lo recuerda");
+                  ui.extraHasta = glfwGetTime() + 8.0;
+                }
+              } else if (!a.err.empty()) {
+                std::printf("[fg] %s · MAKO did not take what this game was left in: %s\n", fg.exe.c_str(), a.err.c_str());
+              }
+              std::fflush(stdout);
+            }
+          }
           if (otro || ahoraA - tPerfil >= 2.0) {
             tPerfil = ahoraA, leerFg(fg);
+            /* (v1.49) changed from elsewhere with the game open (MAKO's own window, its file by hand): it is a choice too. What
+               ShaderBeam does is not */
+            {
+              static std::string watched;
+              static bool was = false;
+              if (fg.mako && !fg.exe.empty() && fg.exe == watched && fg.puesta != was && g_hazPedido != 1 && fgmem::heldByBeam().empty() &&
+                  mako::leer(fg.exe).existe)
+                fgmem::store(fg.exe, fg.puesta);
+              watched = fg.exe, was = fg.puesta;
+            }
             /* with LSFG in the game's profile, its DLL noted (once per session) */
             static bool dllMirada = false;
             if (!dllMirada && fg.mako && fg.lsfg && fg.modelo == 0 && !fg.exe.empty() && mako::leer(fg.exe).existe) {
@@ -6914,14 +6979,19 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               }
               std::fflush(stdout);
             } else if (g_hazPedido == 0 && !apagadaPorHaz.empty() && fg.mako && fg.exe == apagadaPorHaz) {
-              const bool vuelve = mako::fijar(fg.exe, {{"frame_generation_enabled", "true"}}, &errH);
+              /* (v1.49) unless this game was left with it off meanwhile */
+              const bool wanted = fgmem::choiceOf(fg.exe) == 1;
+              const bool vuelve = wanted && mako::fijar(fg.exe, {{"frame_generation_enabled", "true"}}, &errH);
               if (vuelve) fg.puesta = true;
               apunta(std::string());
-              ui.extraInfo = vuelve ? idioma::tr("ShaderBeam quitado: la generación de cuadros vuelve a estar encendida")
-                                    : idioma::trf("no se pudo: {}", {errH});
-              ui.extraHasta = glfwGetTime() + 7.0;
+              if (wanted) {
+                ui.extraInfo = vuelve ? idioma::tr("ShaderBeam quitado: la generación de cuadros vuelve a estar encendida")
+                                      : idioma::trf("no se pudo: {}", {errH});
+                ui.extraHasta = glfwGetTime() + 7.0;
+              }
               ui.inputChanged = true;
-              std::printf("[haz] ShaderBeam quitado: la generacion de cuadros de %s %s\n", fg.exe.c_str(), vuelve ? "vuelve a estar encendida" : ("no se pudo volver a encender: " + errH).c_str());
+              std::printf("[haz] ShaderBeam off: the frame generation of %s %s\n", fg.exe.c_str(),
+                          !wanted ? "stays off, as this game was left" : vuelve ? "is on again" : ("could not be turned on again: " + errH).c_str());
               std::fflush(stdout);
             }
           }
@@ -6991,7 +7061,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
              the performance mode off. The OEM mode asks again each time (its notice), in the native depth meanwhile */
           if (sobreJuego(ui)) {
             const std::string key = gameKeyOf(ui);
-            if (!key.empty() && key != ui.gameKey && red.ready()) {
+            /* (v1.49) a viewer is of one window: once its Steam appid is known it does not change. On closing Stray its process
+               was gone before its window, the key became another one for a second and the OEM mode asked again */
+            const bool keyStays = !ui.gameKey.empty() && ui.gameKey.find_first_not_of("0123456789") == std::string::npos;
+            if (!key.empty() && key != ui.gameKey && !keyStays && red.ready()) {
               ui.gameKey = key;
               const std::string own = depthmem::modeOf(key), mode = own.empty() ? depthmem::modeOf("*") : own;
               const int src = depthmem::sourceOf(mode);
@@ -7628,6 +7701,14 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           wv.setParalaje((float)hSuave);
         }
       }
+      {
+        static int restartsSeen = 0;
+        if (fs.restarts != restartsSeen) {
+          restartsSeen = fs.restarts;
+          std::printf("[rastreo] it started over by itself (%d): %s\n", fs.restarts, fs.restartWhy.c_str());
+          std::fflush(stdout);
+        }
+      }
       if (now - ultimoRastreo >= 1.0) {
         ultimoRastreo = now;
         const TrackSample &m = fs.sample;
@@ -7804,6 +7885,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     if (!frameBien) {
       if (wv.lost()) {
         glfwGetFramebufferSize(win, &fbW, &fbH);
+        if (!opts.windowed && !opts.borderless && mon) fbW = W, fbH = H;   /* (v1.49) the mode's points, whatever the window measures at that instant */
         if (!wv.resize(fbW, fbH)) {
           std::fprintf(stderr, "[vulkan] el trazador no sobrevivió al cambio de tamaño\n");
           break;

@@ -31,6 +31,13 @@ give it, and for videos, the network takes over by itself.
 <p align="center"><img src="docs/img/readme/dlss-and-use.png" width="960" alt="The depth DLSS receives and the one read without DLSS, side by side"></p>
 <p align="center"><sub>Raji: the depth the game hands to DLSS (left) and the one read without DLSS (right). They differ by 0.02 %.</sub></p>
 
+## OEM mode: like Samsung's, in games
+
+<p align="center"><img src="docs/img/readme/oem.svg" width="960" alt="OEM mode: Samsung's rule over the game's own depth, almost all of it behind the screen; it follows what is on screen; it works in a similar way to Samsung's, in games only"></p>
+
+It works in a similar way to Samsung's own 3D, but only in games: it needs the depth a game draws. Videos go on with the
+network.
+
 ## Smooth edges in motion
 
 <p align="center"><img src="docs/img/readme/edges-motion.png" width="960" alt="A moving post as one eye sees it: before, its edges in teeth; now, smooth"></p>
@@ -49,7 +56,8 @@ The panel knows which display it is on: blue with the 3D controls on the Odyssey
 Over a game, a small pill gives you the switches without taking the game's focus:
 
 <p align="center">
-  <img src="docs/img/readme/pill-spatialhub.png" width="470" alt="The pill on the 3D monitor">
+  <img src="docs/img/readme/pill-spatialhub.png" width="470" alt="The pill on the 3D monitor, over a game, with the OEM mode's purple pill off">
+  <img src="docs/img/readme/pill-oem.png" width="470" alt="The same pill with the OEM mode on, in purple">
   <img src="docs/img/readme/pill-shaderhub.png" width="470" alt="The pill on a normal display, with performance mode on">
 </p>
 

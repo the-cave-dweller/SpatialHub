@@ -25,7 +25,14 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.48
+## New in 1.49
+
+- **Frame generation is off in every game** until you turn it on there, and each game remembers it.
+- **The 3D recovers by itself** when the desktop resizes its window for a moment (a screenshot, another monitor): it looked as if the
+  eye tracking had stuck. And the tracking starts over by itself if it does get stuck.
+- Closing a game no longer asks about the OEM mode again.
+
+### New in 1.48
 
 - **OEM mode**: over a game, the rules of Samsung's program. Its purple pill, to the right of Neural | Performance, first warns that
   it can trigger an anticheat. Settings → 3D takes it away.

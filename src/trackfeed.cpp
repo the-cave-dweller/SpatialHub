@@ -6,6 +6,7 @@
 #include "util.h"
 
 #include <chrono>
+#include <cstring>
 
 static double reloj() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -142,6 +143,16 @@ void TrackFeed::run() {
   std::vector<uint8_t> izquierda, derecha;
   int vw = 0, vh = 0;
   int sinCuadro = 0, malDecodificados = 0, contados = 0;
+  /* (v1.49) it starts over by itself when it gets stuck (Rodolfo: «se estanco el trackeo de ojos, cuando pase puedes
+     reiniciarlo solito?»): a camera that repeats the same picture to the byte (a live sensor never does) is opened again, and
+     a face with no pose of its own for 3 s (each frame held: a template that clung to something else) forgets what it had */
+  uint64_t lastPicture = 0;
+  double pictureAt = -1.0, measuredAt = -1.0;
+  auto restarted = [&](const char *why) {
+    std::lock_guard<std::mutex> guard(mu_);
+    st_.restarts++;
+    st_.restartWhy = why;
+  };
   while (!stop_) {
     const uint8_t *datos = nullptr;
     size_t bytes = 0;
@@ -163,6 +174,28 @@ void TrackFeed::run() {
       continue;
     }
     sinCuadro = 0;
+    {
+      uint64_t h = 1469598103934665603ull ^ (uint64_t)bytes;
+      for (size_t i = 0; i + 8 <= bytes; i += 8) {
+        uint64_t w = 0;
+        std::memcpy(&w, datos + i, 8);
+        h = (h ^ w) * 1099511628211ull;
+      }
+      const double tp = reloj();
+      if (h != lastPicture || pictureAt < 0.0) lastPicture = h, pictureAt = tp;
+      else if (tp - pictureAt > 3.0) {
+        pictureAt = tp;
+        cam_.release();
+        std::string rerr;
+        if (reabrirCamara(&rerr)) {
+          restarted("the camera was repeating the same picture: its stream was opened again");
+        } else {
+          note("camara: reapertura fallida, " + rerr);
+          std::this_thread::sleep_for(std::chrono::seconds(2));
+        }
+        continue;
+      }
+    }
     bool decodificado = false;
     if (mono_) {
       decodificado = HeadTracker::decodeMono(datos, bytes, cam_.width(), cam_.height(), cam_.mjpeg(),
@@ -196,6 +229,13 @@ void TrackFeed::run() {
     else
       tracker.process(izquierda.data(), derecha.data(), vw, vh, muestra, &err);
     const double t = reloj();
+    if (measuredAt < 0.0 || !muestra.detected || (muestra.accepted && !muestra.predicted)) {
+      measuredAt = t;
+    } else if (t - measuredAt > 3.0) {
+      measuredAt = t;
+      tracker.reset();
+      restarted("there was a face and no pose of its own for 3 s: what it had is forgotten");
+    }
     std::lock_guard<std::mutex> guard(mu_);
     st_.cara = muestra.detected;
     if (muestra.accepted) {

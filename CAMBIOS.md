@@ -29,6 +29,35 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.49: la generación de cuadros apagada por defecto y por juego, y el 3D que se quedaba sin seguir los ojos (v1.49)
+
+- **La generación de cuadros, apagada por defecto y recordada por juego** (Rodolfo, con Stray a tirones otra vez: «desactiva framegen
+  por defecto y que se recuerde tambien por juego»). MAKO guarda el interruptor en el perfil de cada ejecutable, y ese perfil puede
+  ser viejo, venir de otro programa o nombrar varios juegos: el de Stray estaba encendido desde antes. Ahora manda lo que se eligió
+  en ESE juego, una línea por ejecutable en `~/.local/state/odysseyvk/generacion-juegos` (`src/fg_memory.h`). Sin línea, apagada.
+  - La escriben el menú del cuadro de FPS, la tecla Fin, la pastilla de ShaderHub, la pestaña FG, las Integraciones del juego y, con
+    el juego abierto, lo que se cambie desde MAKO. Lo que ShaderBeam apaga mientras está puesto no cuenta; al quitarlo vuelve solo si
+    el juego la tenía elegida.
+  - Se pone en el perfil al aparecer el juego bajo el visor y, con el lanzador en su línea de Steam, antes de que arranque. A un juego
+    sin perfil no se le crea ninguno. La de los vídeos es otra, la suya (`fg_video_activo`), y no cambia.
+  - En su registro de Stray: con la generación, 82 cuadros de verdad y 82 generados hacen 165; sin ella, el juego da de 140 a 158. Los
+    tirones salen al pasar de una a otra cosa (de 165 a 83 de verdad en dos minutos, con huecos de hasta 22 ms).
+  - La pestaña FG dice el flujo y el modo rendimiento a mano, como el menú desde la 1.48: allí seguía la nota de la prueba automática.
+- **El 3D que se quedaba sin seguir los ojos** (Rodolfo: «en mi ultimo video se estanco el trackeo de ojos, cuando pase puedes
+  reiniciarlo solito?»). El rastreo iba bien (60 por segundo, sin cortes): era el lienzo. A las 9:42 y a las 10:42, al cerrar el
+  recorte de Spectacle, KWin anunció un momento la escala del otro monitor; el visor rehízo su lienzo a 2560 × 1440 y, con la ventana
+  otra vez a 3840 × 2160, nada lo volvía a hacer. La trama salía estirada 1,5 veces y ningún ojo veía su vista hasta cerrar el 3D.
+  - El lienzo ya no sigue a la ventana: se queda en los puntos del modo y, si por otro camino cambia, vuelve con ella. Si la ventana no
+    vuelve sola en 1 s, se pide otra vez la pantalla completa (a los 1, 4 y 12 s; antes se pedía cada 3 s una que GLFW no mandaba).
+  - PROBADO en un KWin aparte con dos pantallas de distinta escala, llevando la ventana a la otra y de vuelta: la 1.48 se queda con el
+    lienzo de la otra para siempre, y si se deja allí no vuelve; ahora no lo toca, y si se deja allí vuelve en 1 s.
+  - Y el rastreo se reinicia solo: si la cámara repite la misma imagen 3 s, se vuelve a abrir su flujo (nunca el USB); si hay una cara
+    y ninguna posición propia en 3 s, olvida lo que tenía. El registro lo dice («[rastreo] it started over by itself»).
+- **Al cerrar un juego ya no pregunta otra vez por el modo OEM**: su proceso se iba antes que su ventana y por un segundo parecía otro
+  juego. El número de Steam, una vez sabido, se queda.
+- **El README** lleva el modo OEM en sus imágenes (Rodolfo: «incluye en las imagenes padres el modo OEM / Samsung explicando que opera
+  de forma similar pero se limita a los juegos»): una propia, y en la de la profundidad, la de las dos caras y la pastilla.
+
 ## Versión 1.48: el modo OEM, la profundidad recordada por juego y la imagen que se congelaba (v1.48)
 
 - **El modo OEM** (Rodolfo: «imitate the samsung mode now just as you told me»): sobre un juego que da su profundidad, las reglas

@@ -38,6 +38,8 @@ struct TrackFeedState {
   bool mono = false;             /* it goes by the face in a single view (normal webcam) */
   std::string mode;              /* camera mode, e.g. MJPG 1280x480 @ 60 */
   std::string note;              /* last problem: no face, no camera... */
+  int restarts = 0;              /* (v1.49) times it started over by itself, and why the last one */
+  std::string restartWhy;
 };
 
 class TrackFeed {

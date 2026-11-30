@@ -38,7 +38,10 @@ inline long layerPid() {
 inline std::string keyOf(long pid) {
   if (pid <= 0) return {};
   std::string env;
-  if (readSmallFile("/proc/" + std::to_string(pid) + "/environ", env)) {
+  /* (v1.49) a process that is leaving has no environment any more: it says nothing (its executable's name, cut to 15 letters,
+     was taken for another game) */
+  if (!readSmallFile("/proc/" + std::to_string(pid) + "/environ", env) || env.empty()) return {};
+  {
     size_t a = 0;
     while (a < env.size()) {
       const size_t b = env.find('\0', a);

@@ -13,6 +13,7 @@
 #include "barra.h"
 #include "preferencias.h"
 #include "integraciones.h"
+#include "fg_memory.h"
 #include "mako.h"   /* (v1.18) `odysseyvk mako`: MAKO FG */
 #include "efectos.h"   /* (v1.18) `odysseyvk efectos`: the ReShade effects */
 #include "efectos_vk.h"
@@ -2332,6 +2333,17 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
 static void arreglarEntornoDelJuego(const std::string &appid) {
   const bool gs = dentroDeGamescope();
   const integ::Estado e = integ::cargar();
+  /* (v1.49) frame generation as this game was left, off until it is turned on in it (fg_memory.h), before the game starts:
+     from its first frame and, with gamescope, so that MAKO only goes in with it on (further below) */
+  if (mako::instalado() && !appid.empty()) {
+    const std::string exe = mako::exeDeJuego(appid, integ::exeDe(e, appid));
+    const fgmem::Applied a = fgmem::apply(exe);
+    if (a.changed)
+      std::fprintf(stderr, "[odysseyvk] game %s (%s): frame generation %s, %s\n", appid.c_str(), exe.c_str(), a.on ? "on" : "off",
+                   a.choice < 0 ? "nothing was chosen in it and off is the default" : "as it was left");
+    else if (!a.err.empty())
+      std::fprintf(stderr, "[odysseyvk] game %s (%s): MAKO did not take the frame generation it was left with: %s\n", appid.c_str(), exe.c_str(), a.err.c_str());
+  }
   /* gamescope's WSI layer, off (integ::linea's business), unless the game's other variables say something about it or it
      goes with gamescope's HDR, which needs it (then it goes with __NV_DISABLE_EXPLICIT_SYNC=1). (v1.26) That is looked at
      in what the game has set in Integraciones, NOT in whether ENABLE_GAMESCOPE_WSI exists in the environment: gamescope
@@ -4097,7 +4109,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().focoPlano = 70, hud.state().focoSalida = 32, hud.state().focoAlcance = 144;   /* what was measured */
     hud.state().focoRelieve = 81;
   }
-  {
+  /* (v1.49) ODYSSEYVK_HUD_OEM=0|1: over a game that gives its depth, the capsule in Native and the OEM mode's pill, off or on */
+  if (const char *oe = std::getenv("ODYSSEYVK_HUD_OEM")) {
+    hud.state().focoVisible = hud.state().focoAuto = true;
+    hud.state().oemPill = true, hud.state().oemBase = 3;
+    hud.state().depthSource = oe[0] == '1' ? 4 : 3;
   }
   /* ODYSSEYVK_HUD_ACTUALIZACION=0.99 (workshop, v0.95): the card at the edge announcing that version */
   if (const char *av = std::getenv("ODYSSEYVK_HUD_ACTUALIZACION")) {
