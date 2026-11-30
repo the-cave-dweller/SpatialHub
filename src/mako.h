@@ -1,18 +1,18 @@
 #pragma once
-/* mako.h — (v1.18) la generacion de cuadros de MAKO desde el cuadrito de los FPS (Rodolfo: «ahora que click derecho en el
+/* mako.h — (v1.18) MAKO's frame generation from the FPS box (Rodolfo: «ahora que click derecho en el
    contador de fps muestre opciones de generacion de frames, haz lo mismo que vkdaedalus»).
 
-   MAKO (mako-render, GPL-3.0, eugeniosegala.github.io/MAKO) es una capa de Vulkan que genera cuadros con el modelo de
-   Lossless Scaling, como lsfg-vk. Se configura en ~/.config/mako-render/conf.toml (o $MAKO_CONFIG), un [[profile]] por
-   juego que lo nombra en `active_in`, y lo vuelve a leer en marcha. vkDaedalus (un vkBasalt con menu) hace lo mismo desde
-   su menu: escribe el perfil del juego en ese fichero («Set writes it into MAKO's file»). Aqui igual, sin su codigo: se
-   toca el perfil que ya nombra al juego o se crea uno al final; lo demas del fichero (otros perfiles, comentarios) se
-   deja como esta. Antes de la primera escritura se guarda una copia en ~/.local/state/odysseyvk/mako/, y lo nuevo se
-   comprueba con `mako-cli validate` antes de cambiar el fichero (si no valida, no se toca).
+   MAKO (mako-render, GPL-3.0, eugeniosegala.github.io/MAKO) is a Vulkan layer that generates frames with Lossless Scaling's
+   model, like lsfg-vk. It is configured in ~/.config/mako-render/conf.toml (or $MAKO_CONFIG), one [[profile]] per game that
+   names it in `active_in`, and it re-reads it live. vkDaedalus (a vkBasalt with a menu) does the same from its menu: it
+   writes the game's profile in that file ("Set writes it into MAKO's file"). The same here, without its code: the profile
+   already naming the game is changed, or one is created at the end; the rest of the file (other profiles, comments) is left
+   as it is. Before the first write a copy is kept in ~/.local/state/odysseyvk/mako/, and the new content is checked with
+   `mako-cli validate` before changing the file (if it does not validate, it is not touched).
 
-   MEDIDO con el cargador de Vulkan (VK_LOADER_DEBUG=layer, 27-nov): la cadena del dispositivo es juego → OdysseyVK →
-   MAKO → vkDaedalus → controlador. MAKO genera por debajo de la capa de OdysseyVK: la capa solo ve (y copia la
-   profundidad de) los cuadros de verdad del juego, y los generados llegan a la pantalla y al visor por la captura. */
+   MEASURED with the Vulkan loader (VK_LOADER_DEBUG=layer, 27 Nov): the device chain is game → OdysseyVK → MAKO → vkDaedalus
+   → driver. MAKO generates below OdysseyVK's layer: the layer only sees (and copies the depth of) the game's real frames,
+   and the generated ones reach the screen and the viewer through the capture. */
 #include <functional>
 #include <map>
 #include <string>
@@ -20,131 +20,132 @@
 
 namespace mako {
 
-/* la capa de MAKO esta en el equipo (su manifiesto de capa implicita) */
+/* MAKO's layer is on the machine (its implicit layer manifest) */
 bool instalado();
 
-/* ---- MAKO FG, el generador propio de MAKO ----
-   Un programa aparte, mako-fg-host (19 MB, con el modelo V1.24 dentro), que la capa de MAKO arranca para cada juego.
-   El paquete mako-render 5.0.0 de Rodolfo (compilado de las fuentes) no lo trae, y sin el MAKO dice «MAKO FG is not
-   installed: mako-fg-host is missing» y presenta el juego tal cual.
-   MEDIDO el 27-nov (su codigo, engine/mako-backend/src/mako_fg.cpp, y una sonda en las llamadas de vkcube con MAKO):
-   lo busca en $MAKO_FG_HOST y, si no, solo junto a su biblioteca (/usr/lib/mako-fg/mako-fg-host y
-   /lib64/mako-fg/mako-fg-host). El modelo va dentro del programa («source=release»); MAKO_FG_PACKAGE solo lo cambia
-   por otro. Lo arranca sin argumentos y le habla por un socket (fd 3), con el entorno del juego.
-   (v1.18) Rodolfo: «offer an install button». OdysseyVK lo instala sin root en ~/.local/share/odysseyvk/mako-fg/: la
-   version V1.24 de Hugging Face (eugeniosegala/MAKO-FG, la que salio con MAKO 5.0.0 el 12-nov), fijada a su revision y
-   con el SHA-256 de cada archivo comprobado. Se lo da a los juegos con MAKO_FG_HOST en su linea de Steam
-   (Integraciones, junto a ENABLE_MAKO=1). Su licencia es CC BY-NC 4.0: uso no comercial. */
-/* el de MAKO, junto a su biblioteca (donde lo pone su paquete oficial, mako-renderer-bin); vacio si no esta */
+/* ---- MAKO FG, MAKO's own generator ----
+   A separate program, mako-fg-host (19 MB, with the V1.24 model inside), which MAKO's layer starts for each game. Rodolfo's
+   mako-render 5.0.0 package (built from source) does not include it, and without it MAKO says "MAKO FG is not installed:
+   mako-fg-host is missing" and presents the game as it is.
+   MEASURED on 27 Nov (its code, engine/mako-backend/src/mako_fg.cpp, and a probe on vkcube's calls with MAKO): it looks for
+   it in $MAKO_FG_HOST and otherwise only next to its library (/usr/lib/mako-fg/mako-fg-host and
+   /lib64/mako-fg/mako-fg-host). The model is inside the program ("source=release"); MAKO_FG_PACKAGE only swaps it for
+   another one. It starts it without arguments and talks to it over a socket (fd 3), with the game's environment.
+   (v1.18) Rodolfo: «offer an install button». OdysseyVK installs it without root in ~/.local/share/odysseyvk/mako-fg/: the
+   V1.24 version from Hugging Face (eugeniosegala/MAKO-FG, the one released with MAKO 5.0.0 on 12 Nov), pinned to its
+   revision and with each file's SHA-256 checked. It gives it to the games with MAKO_FG_HOST in their Steam line
+   (Integrations, next to ENABLE_MAKO=1). Its license is CC BY-NC 4.0: non-commercial use. */
+/* MAKO's, next to its library (where its official package, mako-renderer-bin, puts it); empty if it is not there */
 std::string hostSistema();
-/* el que instalo OdysseyVK, si esta entero; vacio si no */
+/* the one OdysseyVK installed, if it is whole; empty otherwise */
 std::string hostPropio();
-/* su carpeta: $XDG_DATA_HOME/odysseyvk/mako-fg */
+/* its folder: $XDG_DATA_HOME/odysseyvk/mako-fg */
 std::string carpetaGenerador();
-/* el MAKO_FG_HOST que hay que darles a los juegos: vacio si MAKO ya tiene el suyo (o no hay ninguno) */
+/* the MAKO_FG_HOST to give the games: empty if MAKO already has its own (or there is none) */
 std::string hostParaJuegos();
-/* alguno: $MAKO_FG_HOST, el de MAKO o el de OdysseyVK */
+/* any: $MAKO_FG_HOST, MAKO's or OdysseyVK's */
 bool generadorInstalado();
-/* si el juego que corre puede generar con MAKO FG: su MAKO_FG_HOST (`hostDelJuego`, de /proc/PID/environ) lleva a un
-   programa, o MAKO tiene el suyo */
+/* whether the running game can generate with MAKO FG: its MAKO_FG_HOST (`hostDelJuego`, from /proc/PID/environ) leads to
+   a program, or MAKO has its own */
 bool generadorEnJuego(const std::string &hostDelJuego);
 
-/* la instalacion: `odysseyvk mako instalar` la hace (bloqueando). El boton del menu de los FPS y el de Integraciones la
-   arrancan aparte (lanzarInstalacion) y leen como va en ~/.local/state/odysseyvk/mako-fg (leerInstalacion) */
+/* the installation: `odysseyvk mako instalar` does it (blocking). The FPS menu's button and the Integrations one start it
+   separately (lanzarInstalacion) and read its progress from ~/.local/state/odysseyvk/mako-fg (leerInstalacion) */
 extern const char *const kVersionGenerador;   /* «1.24» */
-/* lo que se baja: el programa, el modelo (que tambien va dentro del programa; aqui por si se quiere MAKO_FG_PACKAGE), su
-   licencia y sus avisos */
+/* what is downloaded: the program, the model (also inside the program; here in case MAKO_FG_PACKAGE is wanted), its
+   license and its notices */
 struct ArchivoGenerador {
-  const char *origen;    /* su ruta en la revision fijada */
-  const char *destino;   /* y en carpetaGenerador() */
+  const char *origen;    /* its path in the pinned revision */
+  const char *destino;   /* and in carpetaGenerador() */
   const char *sha256;
   long bytes;
   bool ejecutable;
 };
-const std::vector<ArchivoGenerador> &archivosGenerador();   /* el primero es mako-fg-host */
-long bytesGenerador();                                      /* todo junto: 19,3 MB */
-std::string origenGenerador();   /* la URL de la revision (ODYSSEYVK_MAKO_FG_ORIGEN, para las pruebas: un file://) */
+const std::vector<ArchivoGenerador> &archivosGenerador();   /* the first one is mako-fg-host */
+long bytesGenerador();                                      /* all together: 19.3 MB */
+std::string origenGenerador();   /* the revision's URL (ODYSSEYVK_MAKO_FG_ORIGEN, for the tests: a file://) */
 struct Instalacion {
-  bool enMarcha = false;   /* hay una corriendo (su proceso vive) */
-  bool lista = false;      /* la ultima acabo bien */
+  bool enMarcha = false;   /* one is running (its process is alive) */
+  bool lista = false;      /* the last one ended well */
   long hecho = 0, total = 0;
-  std::string error;       /* la ultima fallo: por que */
-  long hora = 0;           /* cuando escribio por ultima vez (segundos desde 1970) */
-  long pid = 0;            /* la que la escribio */
+  std::string error;       /* the last one failed: why */
+  long hora = 0;           /* when it last wrote (seconds since 1970) */
+  long pid = 0;            /* the one that wrote it */
 };
 Instalacion leerInstalacion();
 bool lanzarInstalacion(std::string *err);
-/* (v1.18) `odysseyvk mako SUB` aparte (instalar, quitar, desinstalar), como la instalacion: para los botones de la pestana FG */
+/* (v1.18) a separate `odysseyvk mako SUB` (instalar, quitar, desinstalar), like the installation: for the FG tab's buttons */
 bool lanzarOrden(const char *sub, std::string *err);
-/* la biblioteca de la capa de MAKO (la de su manifiesto), o vacio */
+/* the library of MAKO's layer (the one in its manifest), or empty */
 std::string biblioteca();
-/* (v1.18) el ejecutable de cada juego de Steam (appid -> «Stray-Win64-Shipping.exe»), el que nombra su perfil de MAKO: lo
-   apunta el visor al verlo correr (~/.local/state/odysseyvk/juegos-exe) y lo leen las Integraciones de cada juego. Sin
-   apuntar, `alternativa` (la lista de Neural Forge del juego, «Stray.exe,Stray-Win64-Shipping.exe»): la de «Shipping»
-   o la ultima */
+/* (v1.18) the executable of each Steam game (appid -> «Stray-Win64-Shipping.exe»), the one its MAKO profile names: the
+   viewer notes it when it sees the game run (~/.local/state/odysseyvk/juegos-exe) and each game's Integrations read it. If
+   not noted, `alternativa` (the game's Neural Forge list, «Stray.exe,Stray-Win64-Shipping.exe»): the «Shipping» one or the
+   last */
 void apuntarExe(const std::string &appid, const std::string &exe);
 std::string exeDeJuego(const std::string &appid, const std::string &alternativa = std::string());
-/* las dos de verdad (mako_instalar.cpp, solo en `odysseyvk`: el SHA-256 es de libcrypto): bajar cada archivo con curl a una
-   carpeta aparte, comprobar su tamano y su SHA-256, y cambiarla por la de antes de una vez (a medias no queda nada puesto).
-   `avance` (hecho, total), si se da, va diciendo como va */
+/* the two real ones (mako_instalar.cpp, only in `odysseyvk`: the SHA-256 is libcrypto's): download each file with curl to
+   a separate folder, check its size and SHA-256, and swap it for the previous one in one go (nothing half done stays in
+   place). `avance` (done, total), if given, reports the progress */
 bool instalarGenerador(std::string *err, const std::function<void(long, long)> &avance = {});
 bool quitarGenerador(std::string *err);
-/* (v1.18) el otro modelo de MAKO, `lossless-scaling` (LSFG), no necesita mako-fg-host: usa el Lossless.dll de Lossless Scaling
-   de Steam. Lo de los documentos de MAKO (mako-fg.app, CONFIGURATION-REFERENCE): `frame_generation_model` es «mako-fg» (lo
-   de fabrica) o «lossless-scaling»; `dll` en «Automatic» lo busca. Aqui: la `dll` de [global] si la hay, si no la carpeta
-   de Lossless Scaling en cada biblioteca de Steam (libraryfolders.vdf). Vacio si no esta */
+/* (v1.18) MAKO's other model, `lossless-scaling` (LSFG), does not need mako-fg-host: it uses Lossless Scaling's
+   Lossless.dll from Steam. From MAKO's documents (mako-fg.app, CONFIGURATION-REFERENCE): `frame_generation_model` is
+   «mako-fg» (the default) or «lossless-scaling»; `dll` on "Automatic" looks for it. Here: [global]'s `dll` if there is one,
+   otherwise Lossless Scaling's folder in each Steam library (libraryfolders.vdf). Empty if it is not there */
 std::string dllLossless();
-/* (v1.18) y la deja apuntada (Rodolfo: «que no se muestre lsfg salvo que este instalado, que si esta instalado se asigne
-   el dll automaticamente»): si [global] no tiene una `dll` que exista y Lossless Scaling esta en Steam, la escribe ahi
-   (comprobada con `mako-cli validate`, con su copia de antes). Devuelve la ruta, o vacio si no esta instalado; `escrita`
-   = se acaba de apuntar */
+/* (v1.18) and leaves it noted (Rodolfo: «que no se muestre lsfg salvo que este instalado, que si esta instalado se asigne
+   el dll automaticamente»): if [global] has no existing `dll` and Lossless Scaling is in Steam, it writes it there (checked
+   with `mako-cli validate`, with its copy of the previous one). Returns the path, or empty if it is not installed;
+   `escrita` = it was just noted */
 std::string asegurarDll(bool *escrita = nullptr, std::string *err = nullptr);
-/* (v1.18) lsfg-vk, el «Lossless Scaling de Linux» (su propia capa de Vulkan, con su conf.toml y su aplicacion lsfg-vk-ui),
-   esta en el equipo: su manifiesto de capa implicita (lsfg-vk.dev: VkLayer_LSFGVK_frame_generation.json; antes,
-   VkLayer_LS_frame_generation.json). Rodolfo: «si la persona instala lossless scaling de linux se llamara lsfg, y en caso de
-   que tomes control tu de esa configuracion debes remover el control que tiene lossless scaling [su aplicacion dedicada],
-   justo como lo hace el proyecto goverlay». Donde manda MAKO (ENABLE_MAKO=1 en la linea del juego), la capa de lsfg-vk se
-   apaga con DISABLE_LSFGVK=1 (su variable: «If set, lsfg-vk will be completely disabled»), como hace GOverlay en su linea
-   de MAKO: si no, con un perfil de su aplicacion que nombre al juego generarian las dos a la vez. ODYSSEYVK_LSFGVK=1|0 lo
-   fija para las pruebas */
+/* (v1.18) lsfg-vk, the "Lossless Scaling for Linux" (its own Vulkan layer, with its conf.toml and its lsfg-vk-ui
+   application), is on the machine: its implicit layer manifest (lsfg-vk.dev: VkLayer_LSFGVK_frame_generation.json;
+   formerly VkLayer_LS_frame_generation.json). Rodolfo: «si la persona instala lossless scaling de linux se llamara lsfg, y
+   en caso de que tomes control tu de esa configuracion debes remover el control que tiene lossless scaling [su aplicacion
+   dedicada], justo como lo hace el proyecto goverlay». Where MAKO rules (ENABLE_MAKO=1 in the game's line), lsfg-vk's layer
+   is turned off with DISABLE_LSFGVK=1 (its variable: "If set, lsfg-vk will be completely disabled"), as GOverlay does in
+   its MAKO line: otherwise, with a profile in its application naming the game, both would generate at once.
+   ODYSSEYVK_LSFGVK=1|0 fixes it for the tests */
 bool lsfgVkInstalado();
-/* (v1.18) Rodolfo: «en steam si en versiones del programa se instala lsfg tambien cambia el dll». La version «lsfg-vk» de
-   Lossless Scaling en Steam (Propiedades → Betas) trae lsfg-vk.dll, la que usa lsfg-vk 2. MEDIDO en la biblioteca de MAKO
-   5.0.0 (sus textos): MAKO solo busca Lossless.dll («unable to locate Lossless.dll»), asi que con esa version su modelo
-   LSFG no tiene con que: dllLossless() sale vacio, el menu no ofrece LSFG, y la pestana FG lo dice. Su ruta, o vacio */
+/* (v1.18) Rodolfo: «en steam si en versiones del programa se instala lsfg tambien cambia el dll». Lossless Scaling's
+   "lsfg-vk" version in Steam (Properties → Betas) brings lsfg-vk.dll, the one lsfg-vk 2 uses. MEASURED in MAKO 5.0.0's
+   library (its strings): MAKO only looks for Lossless.dll ("unable to locate Lossless.dll"), so with that version its LSFG
+   model has nothing to work with: dllLossless() comes out empty, the menu does not offer LSFG, and the FG tab says so. Its
+   path, or empty */
 std::string dllLsfgVk();
-/* el fichero de configuracion: $MAKO_CONFIG o $XDG_CONFIG_HOME/mako-render/conf.toml */
+/* the configuration file: $MAKO_CONFIG or $XDG_CONFIG_HOME/mako-render/conf.toml */
 std::string rutaConf();
 
 struct Perfil {
-  bool existe = false;        /* hay un [[profile]] que nombra al juego */
-  std::string nombre;         /* su `name` */
+  bool existe = false;        /* there is a [[profile]] naming the game */
+  std::string nombre;         /* its `name` */
   bool puesta = false;        /* frame_generation_enabled */
-  int multiplicador = 2;      /* multiplier: 2 a 5 (lo que acepta MAKO) */
-  double flujo = 0.85;        /* flow_scale: 0,25 a 1 */
+  int multiplicador = 2;      /* multiplier: 2 to 5 (what MAKO accepts) */
+  double flujo = 0.85;        /* flow_scale: 0.25 to 1 */
   bool rendimiento = false;   /* performance_mode */
-  std::string tarjeta;        /* gpu: el nombre de Vulkan de la tarjeta, o vacio (la del juego) */
-  std::string modelo;         /* frame_generation_model: «mako-fg» (de fabrica, si no lo dice) o «lossless-scaling» */
-  /* (v1.27) el ritmo: `adaptive`. Fijo (de fabrica en MAKO), dentro de gamescope MAKO reparte el refresco entre el
-     multiplicador y deja al juego en refresco / multiplicador cuadros de verdad; adaptativo, el juego da los suyos y MAKO
-     genera los que faltan hasta el refresco. `adaptativaDicha`: el perfil lo dice (si no, nadie lo eligio) */
+  std::string tarjeta;        /* gpu: the card's Vulkan name, or empty (the game's) */
+  std::string modelo;         /* frame_generation_model: «mako-fg» (the default, if it does not say) or «lossless-scaling» */
+  /* (v1.27) the pacing: `adaptive`. Fixed (MAKO's default), inside gamescope MAKO splits the refresh among the multiplier
+     and leaves the game at refresh / multiplier real frames; adaptive, the game renders its own and MAKO generates the
+     missing ones up to the refresh. `adaptativaDicha`: the profile says so (otherwise nobody chose it) */
   bool adaptativa = false, adaptativaDicha = false;
-  int objetivo = 0;           /* target_fps: el objetivo del adaptativo cuando gamescope no le da el refresco; 0 = no lo dice */
-  /* (v1.18) el reescalado de MAKO (Rodolfo: «opcionalmente puedas añadir escalado con Maco»): el juego dibuja a
-     pantalla / factor y MAKO lo sube. COMPROBADO con `mako-cli validate`: el metodo es «mako» (el suyo, sin nada mas),
-     «ls1» o «ls1-performance» (los de Lossless Scaling: hace falta su Lossless.dll); el factor, de 1 a 2; la nitidez, de
-     0 a 1. Va en el perfil, como la generacion de cuadros: las variables MAKO_SCALING_* solo valen con MAKO_ENV=1, que
-     deja el perfil sin efecto (COMPROBADO con vkcube: sin MAKO_ENV las ignora) */
+  int objetivo = 0;           /* target_fps: the adaptive target when gamescope does not give it the refresh; 0 = it does not say */
+  /* (v1.18) MAKO's upscaling (Rodolfo: «opcionalmente puedas añadir escalado con Maco»): the game renders at screen /
+     factor and MAKO upscales it. CHECKED with `mako-cli validate`: the method is «mako» (its own, nothing else needed),
+     «ls1» or «ls1-performance» (Lossless Scaling's: its Lossless.dll is needed); the factor, from 1 to 2; the sharpness,
+     from 0 to 1. It goes in the profile, like the frame generation: the MAKO_SCALING_* variables only count with
+     MAKO_ENV=1, which leaves the profile without effect (CHECKED with vkcube: without MAKO_ENV it ignores them) */
   bool escala = false;             /* scaling_enabled */
   std::string escalaMetodo;        /* scaling_method */
   double escalaFactor = 1.5;       /* scaling_factor */
   double escalaNitidez = 0.8;      /* scaling_sharpness */
 };
-/* el perfil de un juego por su ejecutable («Raji-Win64-Shipping.exe»): el primero cuyo active_in lo nombre */
+/* a game's profile by its executable («Raji-Win64-Shipping.exe»): the first one whose active_in names it */
 Perfil leer(const std::string &exe);
-/* pone esas claves (clave de MAKO → su valor ya en TOML: «true», «3», «0.85», «'NVIDIA GeForce RTX 5080'») en el perfil
-   del juego, o en uno nuevo «OdysseyVK · exe»; un valor vacio quita la clave (`gpu` vacia: la tarjeta del juego). Falso
-   (y `err`) si no se pudo o no valida */
+/* sets those keys (MAKO key → its value already in TOML: «true», «3», «0.85», «'NVIDIA GeForce RTX 5080'») in the game's
+   profile, or in a new one «OdysseyVK · exe»; an empty value removes the key (empty `gpu`: the game's card). False (and
+   `err`) if it could not or it does not validate */
 bool fijar(const std::string &exe, const std::map<std::string, std::string> &claves, std::string *err = nullptr);
 
 }  // namespace mako

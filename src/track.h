@@ -1,7 +1,6 @@
-/* Rastreo de cabeza estereo: cara + ojos con YuNet (OpenCV DNN), triangulacion
-   con la calibracion de fabrica leida por SR+CALCAM y paso al espacio del panel
-   con la transformada de SR+CALET. Todo lo de OpenCV se queda en track.cpp para
-   que el resto del programa se pueda compilar sin OpenCV. */
+/* Stereo head tracking: face + eyes with YuNet (OpenCV DNN), triangulation with the factory calibration read through
+   SR+CALCAM and conversion to panel space with SR+CALET's transform. Everything OpenCV stays in track.cpp so that the rest
+   of the program can be built without OpenCV. */
 #pragma once
 
 #include "calib.h"
@@ -11,14 +10,13 @@
 #include <string>
 #include <vector>
 
-/* Filtro One-Euro (Casiez, Roussel y Vogel, CHI 2012) para UNA coordenada (v0.60).
-   Es un paso bajo de primer orden cuyo corte sube con la velocidad: quieto corta muy bajo y se come
-   el temblor; en marcha abre el corte y no se queda atras. Hace falta porque la trama es muy
-   sensible a la pose: a 60 cm un centimetro de x mueve la fase 5,239/60 = 0,087 ciclos, y el ojo
-   que debe ver negro solo tiene +-0,04 de margen antes de que se cuele el subpixel rojo o el azul
-   (zona negra +-0,225, subpixeles a +-0,185). Con el exponencial de antes (alfa 0,35 por cuadro,
-   constante de tiempo de ~2 cuadros) el temblor de la deteccion pasaba casi entero.
-   corte = minCorte + beta * |velocidad filtrada|; minCorte y corteDeriv en Hz, beta en 1/cm. */
+/* One-Euro filter (Casiez, Roussel and Vogel, CHI 2012) for ONE coordinate (v0.60).
+   It is a first-order low pass whose cutoff rises with speed: at rest it cuts very low and eats the jitter; in motion it
+   opens the cutoff and does not lag. It is needed because the weave is very sensitive to the pose: at 60 cm one centimetre
+   of x moves the phase 5.239/60 = 0.087 cycles, and the eye that must see black only has +-0.04 of margin before the red or
+   blue subpixel leaks in (black zone +-0.225, subpixels at +-0.185). With the earlier exponential (alpha 0.35 per frame,
+   time constant of ~2 frames) the detection's jitter got through almost whole.
+   cutoff = minCorte + beta * |filtered speed|; minCorte and corteDeriv in Hz, beta in 1/cm. */
 struct FiltroEuro {
   double minCorte = 0.6, beta = 0.01, corteDeriv = 1.0;
   bool listo = false;
@@ -36,8 +34,8 @@ struct FiltroEuro {
       return x;
     }
     double dt = ahora - t;
-    if (dt < 1e-4) dt = 1e-4;   /* dos muestras en el mismo instante: que no divida por cero */
-    if (dt > 0.5) dt = 0.5;     /* tras un hueco largo no se fia de una velocidad enorme */
+    if (dt < 1e-4) dt = 1e-4;   /* two samples at the same instant: do not divide by zero */
+    if (dt > 0.5) dt = 0.5;     /* after a long gap a huge speed is not trusted */
     t = ahora;
     dx += alfa(corteDeriv, dt) * ((valor - x) / dt - dx);
     x += alfa(minCorte + beta * std::fabs(dx), dt) * (valor - x);
@@ -47,88 +45,84 @@ struct FiltroEuro {
 };
 
 struct TrackSettings {
-  std::string model;                /* .onnx de YuNet */
-  float score = 0.5f;               /* umbral de deteccion de cara; 0,5 como el cliente de Mac */
-  double maxReprojectionPx = 10.0;  /* error de reproyeccion admitido (antes 3 px: descartaba
-                                      triangulaciones buenas; el cliente de Mac admite 40 px) */
-  bool realce = true;               /* reintentar con CLAHE cuando no sale ninguna cara */
-  double minDepthMillimetres = 200; /* distancia minima a la camara */
-  double maxJumpCentimetres = 12;   /* salto máximo entre cuadros aceptados */
-  double smoothing = 0.35;          /* alfa del filtro exponencial (0 = sin filtro); solo cuenta
-                                       con el One-Euro apagado (euroMinCorte <= 0) */
-  /* One-Euro (v0.60, ver FiltroEuro): corte minimo en Hz (<= 0 vuelve al exponencial de antes),
-     cuanto abre por cm/s y corte de la velocidad. ODYSSEYVK_EURO=0 lo apaga; "0,6;0,01" los cambia.
-     Elegidos con tools/prueba_euro.cpp (ruido medido: z +-3 cm, x +-0,8 cm por cuadro): la fase tiembla
-     0,015 ciclos en el centro y 0,033 en el borde (antes 0,034 y 0,066), dentro del margen de +-0,04, a
-     cambio de 2,7 cm de retraso a 20 cm/s (antes 1,7). Con beta 0,25 el ruido de la deteccion
-     se lee como velocidad, abre el corte y no suaviza nada: por eso beta va tan bajo. */
+  std::string model;                /* YuNet's .onnx */
+  float score = 0.5f;               /* face detection threshold; 0.5 like the Mac client */
+  double maxReprojectionPx = 10.0;  /* reprojection error allowed (formerly 3 px: it discarded
+                                      good triangulations; the Mac client allows 40 px) */
+  bool realce = true;               /* retry with CLAHE when no face comes out */
+  double minDepthMillimetres = 200; /* minimum distance to the camera */
+  double maxJumpCentimetres = 12;   /* maximum jump between accepted frames */
+  double smoothing = 0.35;          /* alpha of the exponential filter (0 = no filter); it only counts
+                                       with One-Euro off (euroMinCorte <= 0) */
+  /* One-Euro (v0.60, see FiltroEuro): minimum cutoff in Hz (<= 0 goes back to the earlier exponential), how much it opens
+     per cm/s and the speed's cutoff. ODYSSEYVK_EURO=0 turns it off; "0,6;0,01" changes them. Chosen with
+     tools/prueba_euro.cpp (measured noise: z +-3 cm, x +-0.8 cm per frame): the phase jitters 0.015 cycles at the centre
+     and 0.033 at the edge (formerly 0.034 and 0.066), within the +-0.04 margin, at the cost of 2.7 cm of lag at 20 cm/s
+     (formerly 1.7). With beta 0.25 the detection's noise reads as speed, opens the cutoff and smooths nothing: that is why
+     beta is so low. */
   double euroMinCorte = 0.6, euroBeta = 0.01, euroCorteDeriv = 1.0;
-  int holdFrames = 40;              /* cuadros que se aguanta sin cara */
-  /* Re-enganche (v0.59): cuadros SEGUIDOS rechazados por salto despues de los cuales se da por buena
-     la pose nueva. Sin esto, una pose mala que se colara una vez (medido en el panel: x -22,6 cm con la
-     cara al centro) dejaba todas las buenas "demasiado lejos" y el rastreo se quedaba clavado en ella
-     para siempre: la deteccion pone `misses_` a 0 en cada cuadro y `hold` reenvia la vieja como fresca.
-     15 cuadros son ~0,25 s a 60 fps. */
+  int holdFrames = 40;              /* frames it holds without a face */
+  /* Re-engagement (v0.59): CONSECUTIVE frames rejected for jumping after which the new pose is taken as good. Without it, a
+     bad pose that slipped in once (measured on the panel: x -22.6 cm with the face centred) left all the good ones "too
+     far" and the tracking got stuck on it forever: the detection sets `misses_` to 0 on every frame and `hold` resends the
+     old one as fresh. 15 frames are ~0.25 s at 60 fps. */
   int reengancheCuadros = 15;
-  int detectWidth = 448, detectHeight = 320;  /* como el hub: 0.7 de la vista 640x480 */
+  int detectWidth = 448, detectHeight = 320;  /* like the hub: 0.7 of the 640x480 view */
 
-  /* Rastreo fino (v0.74). YuNet da los dos ojos por separado en cada vista, con +-3 px de temblor
-     y, peor, un sesgo lento de +-3 px que ningun filtro quita. Medido el 25-nov sobre 20 s grabados
-     (1186 cuadros, cara a ~65 cm): la disparidad de YuNet vale 49,3 px un segundo y 54,4 dos despues
-     con la cabeza quieta, o sea +-4 cm de distancia, que en el borde de la pantalla son +-0,18 ciclos
-     de fase contra un margen de +-0,04; y la distancia entre los ojos (que es fija) sale de 53 a 100 mm.
-     Con esto puesto, YuNet solo dice DONDE esta la cara:
-       - la distancia sale de comparar la imagen de la franja de los ojos entre las dos vistas
-         (correlacion normalizada, con decimales de pixel): +-0,12 px con la cabeza quieta;
-       - el punto medio de los ojos se sigue cuadro a cuadro con una plantilla de esa franja, anclada
-         despacio (10 s) a lo que dice YuNet.
-     Si la correlacion no encuentra nada fiable, ese cuadro va por la via de antes.
-     `rastreo_fino = no` en serve.conf (ODYSSEYVK_RASTREO_FINO=0) lo apaga. */
+  /* Fine tracking (v0.74). YuNet gives both eyes separately in each view, with +-3 px of jitter and, worse, a slow bias of
+     +-3 px that no filter removes. Measured on 25 Nov over 20 recorded seconds (1186 frames, face at ~65 cm): YuNet's
+     disparity is 49.3 px one second and 54.4 two seconds later with the head still, that is +-4 cm of distance, which at
+     the screen's edge is +-0.18 cycles of phase against a +-0.04 margin; and the distance between the eyes (which is fixed)
+     comes out from 53 to 100 mm. With this on, YuNet only says WHERE the face is:
+       - the distance comes from comparing the image of the eye strip between the two views (normalised correlation, with
+         fractions of a pixel): +-0.12 px with the head still;
+       - the midpoint of the eyes is followed frame by frame with a template of that strip, slowly anchored (10 s) to what
+         YuNet says.
+     If the correlation finds nothing reliable, that frame goes the earlier way.
+     `rastreo_fino = no` in serve.conf (ODYSSEYVK_RASTREO_FINO=0) turns it off. */
   bool fino = true;
-  /* El filtro de la pose cuando viene del rastreo fino. Con la medida limpia ya no hace falta
-     cortar a 0,6 Hz: medido sobre la misma grabacion, a 2 Hz la pose quieta recorre 0,37 cm de x
-     en vez de 0,29 (el resto es la cabeza, que no esta clavada) y el retraso al moverse baja de
-     0,64 a 0,34 cm rms (de 1,18 a 0,68 de pico, a 21 cm/s). Los cuadros que caen a la via de
-     antes siguen con euroMinCorte y euroBeta. */
+  /* The pose filter when it comes from the fine tracking. With the clean measurement there is no need to cut at 0.6 Hz any
+     more: measured on the same recording, at 2 Hz the still pose wanders 0.37 cm of x instead of 0.29 (the rest is the
+     head, which is not nailed down) and the lag in motion drops from 0.64 to 0.34 cm rms (from 1.18 to 0.68 peak, at
+     21 cm/s). Frames that fall back to the earlier way keep euroMinCorte and euroBeta. */
   double euroMinCorteFino = 2.0, euroBetaFino = 0.05;
 
-  /* Via de respaldo: una webcam normal, que es UNA sola vista y no esta
-     calibrada. La distancia sale del ancho de la caja de la cara (de oreja a
-     oreja) y el lado del campo horizontal que se le supone a la camara. */
+  /* Fallback path: a normal webcam, which is ONE single view and is not calibrated. The distance comes from the width of
+     the face box (ear to ear) and the horizontal field of view the camera is assumed to have. */
   bool mono = false;
-  double faceWidthMillimetres = 140.0;  /* oreja a oreja; el rastreador de Samsung usa 140
-                                           (tracker-ft_user.ini: FaceWidth_mm=140). Se cambia sin
-                                           recompilar con --track-cara. */
+  double faceWidthMillimetres = 140.0;  /* ear to ear; Samsung's tracker uses 140
+                                           (tracker-ft_user.ini: FaceWidth_mm=140). It is changed without
+                                           rebuilding with --track-cara. */
   double hFovDegrees = 65.0;
 };
 
 struct TrackSample {
-  bool detected = false;    /* cara en las dos vistas */
-  bool accepted = false;    /* pose fiable y entregada */
-  bool predicted = false;   /* se conserva la ultima pose, no es medida */
-  double eyeMillimetres[3] = {0, 0, 0};  /* punto medio de los ojos, camara izquierda */
-  double panelCentimetres[3] = {0, 0, 0}; /* la posicion que usa la trama */
+  bool detected = false;    /* face in both views */
+  bool accepted = false;    /* reliable pose, delivered */
+  bool predicted = false;   /* the last pose is kept, it is not measured */
+  double eyeMillimetres[3] = {0, 0, 0};  /* midpoint of the eyes, left camera */
+  double panelCentimetres[3] = {0, 0, 0}; /* the position the weave uses */
   double rawPanelCentimetres[3] = {0, 0, 0};
   double ipdMillimetres = 0;
   double reprojectionPx = 0;
-  bool mono = false;          /* pose sacada de una sola vista (webcam normal) */
-  double faceWidthPx = 0;     /* ancho de la caja de la cara, en la via mono */
+  bool mono = false;          /* pose taken from a single view (normal webcam) */
+  double faceWidthPx = 0;     /* width of the face box, in the mono path */
   int faces = 0;
-  int facesLeft = 0, facesRight = 0;  /* caras que vio YuNet en cada vista */
-  bool eyesRejected = false;      /* hubo cara pero la tiro la comprobacion de los ojos */
-  bool enhanced = false;          /* el cuadro lo saco el reintento con CLAHE */
+  int facesLeft = 0, facesRight = 0;  /* faces YuNet saw in each view */
+  bool eyesRejected = false;      /* there was a face but the eye check threw it out */
+  bool enhanced = false;          /* the frame came from the CLAHE retry */
   int misses = 0;
   double latencyMs = 0;
-  std::string reason;       /* por que no se acepto, si acaso */
-  /* Diagnostico (v0.74): cada ojo tal como salio de la deteccion y de la triangulacion.
-     ojoPx[e] = x,y en la vista izquierda y x,y en la derecha; ojoMm[e] = punto 3D visto desde la
-     camara izquierda. Solo valen con `detected`. */
+  std::string reason;       /* why it was not accepted, if so */
+  /* Diagnostics (v0.74): each eye as it came out of the detection and the triangulation.
+     ojoPx[e] = x,y in the left view and x,y in the right one; ojoMm[e] = 3D point seen from the left camera. Only valid
+     with `detected`. */
   double ojoPx[2][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
   double ojoMm[2][3] = {{0, 0, 0}, {0, 0, 0}};
-  bool fino = false;            /* la pose de este cuadro salio del rastreo fino (v0.74) */
-  double puntajeFranja = 0;     /* parecido de la plantilla con el cuadro (0..1) */
-  double puntajeDisparidad = 0; /* parecido de la franja entre las dos vistas (0..1) */
-  double medioPx[4] = {0, 0, 0, 0}; /* punto medio de los ojos: x,y en la vista izquierda y en la derecha */
+  bool fino = false;            /* this frame's pose came from the fine tracking (v0.74) */
+  double puntajeFranja = 0;     /* similarity of the template with the frame (0..1) */
+  double puntajeDisparidad = 0; /* similarity of the strip between the two views (0..1) */
+  double medioPx[4] = {0, 0, 0, 0}; /* midpoint of the eyes: x,y in the left view and in the right one */
 };
 
 class HeadTracker {
@@ -136,40 +130,39 @@ public:
   bool init(const CameraCalibration &calib, const TrackerTransform &xform, const TrackSettings &set,
             std::string *err = nullptr);
 
-  /* Pasa la luminancia de cada vista (w x h, sin separacion de fila). */
+  /* Passes the luminance of each view (w x h, no row padding). */
   bool process(const uint8_t *left, const uint8_t *right, int w, int h, TrackSample &out,
                std::string *err = nullptr);
 
-  /* Decodifica el cuadro tal como lo entrega la camara (MJPG o YUYV, 1280x480
-     con las dos vistas pegadas) y saca la luminancia de cada mitad. */
+  /* Decodes the frame as the camera delivers it (MJPG or YUYV, 1280x480 with the two views side by side) and extracts the
+     luminance of each half. */
   static bool decodeFrame(const uint8_t *data, size_t size, int width, int height, bool mjpeg,
                           std::vector<uint8_t> &grayLeft, std::vector<uint8_t> &grayRight, int &viewW,
                           int &viewH, std::string *err = nullptr);
 
-  /* Una sola vista (la webcam que sea): de la caja de la cara salen el lado,
-     arriba/abajo y la distancia, sin calibracion y sin triangulacion. */
+  /* A single view (whatever webcam): side, up/down and distance come from the face box, without calibration or
+     triangulation. */
   bool processMono(const uint8_t *gray, int w, int h, TrackSample &out, std::string *err = nullptr);
 
-  /* Decodifica el cuadro de una webcam normal (MJPG o YUYV, una sola vista). */
+  /* Decodes a frame from a normal webcam (MJPG or YUYV, a single view). */
   static bool decodeMono(const uint8_t *data, size_t size, int width, int height, bool mjpeg,
                          std::vector<uint8_t> &gray, std::string *err = nullptr);
 
-  /* La cuenta de la via mono, para comprobarla sin camara: cuantos pixeles mide
-     una cara de `caraMm` a `distanciaMm` con el campo `hFovDegrees` en una fila
-     de `anchoPx` pixeles, y la inversa. */
+  /* The mono path's maths, to check it without a camera: how many pixels a face of `caraMm` at `distanciaMm` measures with
+     the field `hFovDegrees` on a row of `anchoPx` pixels, and the inverse. */
   static void monoSimular(double hFovDegrees, int anchoPx, double caraMm, double distanciaMm,
                           double *pixeles, double *profundidadMm);
 
-  /* Un solo ojo descrito por sus pixeles en las dos vistas (x,y izquierda y
-     x,y derecha) y toda la cadena detras: triangulacion, transformada al panel
-     y suavizado. Es la via del simulacro, para mirar la geometria sin camara. */
+  /* A single eye described by its pixels in the two views (left x,y and right x,y) and the whole chain behind it:
+     triangulation, transform to the panel and smoothing. It is the simulation's path, to look at the geometry without a
+     camera. */
   bool submitEyes(const double pixels[4], TrackSample &out, std::string *err = nullptr);
 
-  /* Proyecta un punto 3D conocido (milimetros, camara izquierda) en las dos
-     vistas con la calibracion de fabrica: para el simulacro. */
+  /* Projects a known 3D point (millimetres, left camera) onto the two views with the factory calibration: for the
+     simulation. */
   bool projectPoint(const double point[3], double pixels[4], std::string *err = nullptr);
 
-  /* Olvida la pose guardada: util entre pruebas sueltas. */
+  /* Forgets the stored pose: useful between separate tests. */
   void reset() {
     haveLast_ = false;
     misses_ = 0;
@@ -184,14 +177,13 @@ public:
     finoT_ = -1e9;
   }
 
-  /* Comprueba deteccion y geometria sobre un archivo (PNG/JPG) con las dos
-     vistas pegadas, sin tocar la camara. */
+  /* Checks detection and geometry on a file (PNG/JPG) with the two views side by side, without touching the camera. */
   static bool describeStill(const std::string &path, const TrackSettings &set,
                             const std::string &dump, HeadTracker &tracker, TrackSample *sample,
                             std::string *info, std::string *err = nullptr);
 
-  /* Guarda un JPEG con las caras y los ojos marcados, para revisar la deteccion. */
-  /* brillo medio y porcentaje de pixels quemados de una vista en grises */
+  /* Saves a JPEG with the faces and the eyes marked, to review the detection. */
+  /* average brightness and percentage of burnt pixels of a grayscale view */
   static void brilloDeVista(const uint8_t *gray, int w, int h, double *media, double *quemados);
 
   static bool saveAnnotated(const uint8_t *left, const uint8_t *right, int w, int h,
@@ -200,8 +192,8 @@ public:
 
   const std::string &lastError() const { return err_; }
 
-  /* Reloj puesto a mano (segundos), para repetir una grabacion con los tiempos de entonces: el
-     filtro de la pose depende del tiempo entre cuadros. Negativo = el reloj de verdad. */
+  /* Hand-set clock (seconds), to replay a recording with its own times: the pose filter depends on the time between
+     frames. Negative = the real clock. */
   void fijarReloj(double t) { reloj_ = t; }
 
 private:
@@ -212,8 +204,8 @@ private:
 
   void hold(TrackSample &out);
   bool publish(const double raw[3], TrackSample &out);
-  /* rastreo fino: de los ojos de YuNet (x,y de cada ojo en la izquierda y luego en la derecha) al
-     punto medio seguido con la plantilla y su pareja en la otra vista (par = x,y izq, x,y der) */
+  /* fine tracking: from YuNet's eyes (x,y of each eye on the left and then on the right) to the midpoint followed with the
+     template and its pair in the other view (par = left x,y, right x,y) */
   bool afinar(const uint8_t *left, const uint8_t *right, int w, int h, const double ojos[8], double t,
               double par[4], TrackSample &out);
   bool cortarFranja(const uint8_t *left, int w, int h, double cx, double cy, double sep);
@@ -225,23 +217,23 @@ private:
   double last_[3] = {0, 0, 0};
   double lastTime_ = 0;
   int misses_ = 0;
-  int saltos_ = 0;   /* cuadros seguidos rechazados por salto (ver reengancheCuadros) */
+  int saltos_ = 0;   /* consecutive frames rejected for jumping (see reengancheCuadros) */
   FiltroEuro euro_[3];
   double reloj_ = -1.0;
   double ahora() const;
-  /* rastreo fino (v0.74): la plantilla de la franja de los ojos en la vista izquierda. Va en bytes
-     sueltos para que esta cabecera siga sin saber nada de OpenCV. */
+  /* fine tracking (v0.74): the template of the eye strip in the left view. It is kept as loose bytes so that this header
+     still knows nothing about OpenCV. */
   std::vector<uint8_t> franja_;
-  int franjaW_ = 0, franjaH_ = 0;      /* 0 = no hay plantilla */
-  double franjaPos_[2] = {0, 0};       /* su esquina en el cuadro actual (con decimales) */
-  double franjaOff_[2] = {0, 0};       /* punto medio de los ojos menos el centro de la plantilla */
-  double franjaSep_ = 0;               /* separacion de ojos (px) con la que se corto */
-  int franjaN_ = 0;                    /* muestras que lleva el ancla a YuNet */
+  int franjaW_ = 0, franjaH_ = 0;      /* 0 = there is no template */
+  double franjaPos_[2] = {0, 0};       /* its corner in the current frame (with decimals) */
+  double franjaOff_[2] = {0, 0};       /* midpoint of the eyes minus the template's centre */
+  double franjaSep_ = 0;               /* eye separation (px) it was cut with */
+  int franjaN_ = 0;                    /* samples the anchor to YuNet has so far */
   int franjaPerdidos_ = 0, franjaBajos_ = 0, franjaLejos_ = 0;
-  double franjaT_ = -1.0;              /* reloj del cuadro anterior */
-  double disp_[2] = {0, 0};            /* ultima disparidad buena de la franja (x, y) */
-  double dispT_ = -1e9;                /* y cuando se midio */
-  double finoT_ = -1e9;                /* ultimo cuadro que salio por la via fina */
+  double franjaT_ = -1.0;              /* previous frame's clock */
+  double disp_[2] = {0, 0};            /* last good disparity of the strip (x, y) */
+  double dispT_ = -1e9;                /* and when it was measured */
+  double finoT_ = -1e9;                /* last frame that came out the fine way */
   std::vector<double> history_[3];
   std::string err_;
 };
