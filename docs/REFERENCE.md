@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.60
+## New in 1.61
+
+- **A right click menu on the tray icon** (by Noa3): the current window's 3D, *Videos and YouTube in 3D* (`videos_auto`), the panel and quit.
+- **The panel's scrollbar can be dragged with the mouse** (by Noa3).
+
+### New in 1.60
 
 - **The CRT's shape, faster and without closing the game if it can be**: a game that does not take it is first given Alt+Enter twice (out of
   full screen and back); only if that does not work is it closed and opened again.

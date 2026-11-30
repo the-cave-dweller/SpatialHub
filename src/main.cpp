@@ -4354,8 +4354,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
       std::printf("  clic %.0f,%.0f: golpe %d · fila %d (%s) · sub %d\n", cx, cy, h, item, rot.c_str(), sub);
     }
   }
-  /* (v1.28) ODYSSEYVK_HUD_ARRASTRA=x,y,y2: coge la barrita de la derecha en x,y y la lleva a y2, como
-     el arrastre con el raton; dice cuanto corre la lista. Sin compositor, para probar la cuenta */
+  /* (v1.61, Noa3's PR #5) ODYSSEYVK_HUD_ARRASTRA=x,y,y2: takes the bar on the right at x,y and drags it to y2, as with the mouse; it
+     says how far the list scrolls. Without a compositor, to test the arithmetic */
   if (const char *ar = std::getenv("ODYSSEYVK_HUD_ARRASTRA")) {
     float ax = -1.0f, ay = -1.0f, by = -1.0f;
     if (std::sscanf(ar, "%f,%f,%f", &ax, &ay, &by) == 3) {
@@ -4632,9 +4632,9 @@ struct ServeCfg {
   std::string nuestra;            /* la otra red (.onnx), la nativa, la del boton 2 del visor */
   std::string modeloVideo;        /* (v1.16) `modelo_video =`: la red solo para videos (vacio = la de siempre tambien) */
   std::string modo = "ask";   /* ask = preguntar; sbs/tb/flat/conv = arrancar sin preguntar */
-  /* (v1.28) `videos_auto = si`: los videos a pantalla completa (YouTube y demas navegadores incluidos) pasan
-     solos a 3D, sin tarjeta, aunque `modo = flat`; lo apuntado como 2D plano para una aplicacion manda.
-     Se enciende y se apaga desde el menu del clic derecho de la bandeja. */
+  /* (v1.61, Noa3's PR #4) `videos_auto = si`: full screen videos (YouTube and the other browsers included) go to 3D by themselves,
+     without a card, even with `modo = flat`; what is noted as flat 2D for an application rules. It is turned on and off in the
+     tray icon's right click menu */
   bool videosAuto = false;
   int red = -1;               /* GPU donde vive la red que convierte video normal a 3D; -1 = `red = auto` (v1.18): la
                                  secundaria, o la que gane al medir (ver EvalTarjeta en vkview.cpp). Lo de fabrica */
@@ -4790,7 +4790,7 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "red") cfg.red = strLower(v) == "auto" ? -1 : std::max(0, std::atoi(v.c_str()));
     else if (k == "cada") cfg.cada = std::max(1, std::atoi(v.c_str()));
     else if (k == "modo") cfg.modo = strLower(v);
-    else if (k == "videos_auto") cfg.videosAuto = (v == "si" || v == "on" || v == "1");
+    else if (k == "videos_auto") cfg.videosAuto = (strLower(v) == "si" || strLower(v) == "on" || v == "1");
     else if (k == "pantalla") cfg.pantalla = v;
     else if (k == "shaderhub") cfg.shaderHub = !(strLower(v) == "no" || v == "0" || strLower(v) == "off");
     else if (k == "modelo") cfg.modelo = expansionRuta(v);
@@ -6052,32 +6052,33 @@ static int cmdServe(int argc, char **argv) {
   double avisoT = 0.0;
   std::string tarjetaUuid, tarjetaApp;         /* window we put the card on */
   double tarjetaT = 0.0;
-  /* el icono de la bandeja (v1.03): clic = panel de ajustes, clic central = la pestana Juegos.
-     (v1.28) El clic derecho abre un menu con el 3D de la ventana actual, los videos automaticos, el
-     panel y cerrar el servicio. */
+  /* the tray icon (v1.03): click = the settings panel, middle click = its Games tab. (v1.61, Noa3's PR #4) The right click opens a
+     menu: the current window's 3D, the videos by themselves, the panel and quitting the service */
   Bandeja bandeja;
   double bandejaIntento = -100.0;
+  std::function<void()> lookAtVideosAgain;   /* further down: it needs to know what a game is */
   auto abrirPanel = [&](bool juegos, const char *como) {
     const pid_t p = ::fork();
     if (p == 0) {
       ::setsid();
-      /* (v1.16) el panel ligero (odysseyvk-panel) si esta */
+      /* (v1.16) the light panel (odysseyvk-panel) if it is there */
       if (juegos) execPanelDeAjustes({"--juegos"});
       else execPanelDeAjustes({});
       ::_exit(127);
     }
-    std::printf("[bandeja] %s: el panel de ajustes\n", como);
+    std::printf("[bandeja] %s: the settings panel\n", como);
     std::fflush(stdout);
   };
   bandeja.alPicar([&](const std::string &como) { abrirPanel(como == "medio", como.c_str()); });
   bandeja.alMenu([&](const std::string &que) {
     if (que == "3d") {
-      /* lo mismo que Ctrl+Shift+1 o el interruptor de la pastilla: el visor lo lee del canal de ajuste */
+      /* the same as Ctrl+Shift+1 or the pill's switch: the viewer reads it from the settings channel */
       std::string e;
+      if (g_sesionSin3D) return;   /* ShaderHub weaves nothing */
       if (!ajuste::escribir({}, std::string(), {{"3d", "alternar"}}, &e))
         std::fprintf(stderr, "[bandeja] 3D: %s\n", e.c_str());
       else
-        std::printf("[bandeja] menu: 3D de la ventana actual, alternado\n");
+        std::printf("[bandeja] menu: the current window's 3D, the other way round\n");
     } else if (que == "videos") {
       const bool nuevo = !cfg.videosAuto;
       std::string e;
@@ -6085,19 +6086,20 @@ static int cmdServe(int argc, char **argv) {
         std::fprintf(stderr, "[bandeja] videos_auto: %s\n", e.c_str());
       } else {
         cfg.videosAuto = nuevo;
-        preguntadas.clear();   /* que se mire ya la ventana que este a pantalla completa */
-        std::printf("[bandeja] menu: videos y YouTube en 3D automatico %s\n", nuevo ? "encendido" : "apagado");
+        if (nuevo && lookAtVideosAgain) lookAtVideosAgain();
+        std::printf("[bandeja] menu: videos and YouTube in 3D by themselves, %s\n", nuevo ? "on" : "off");
       }
     } else if (que == "hub") {
       abrirPanel(false, "menu");
     } else if (que == "salir") {
-      std::printf("[bandeja] menu: cerrar OdysseyVK\n");
+      std::printf("[bandeja] menu: quit\n");
       g_stopServe = 1;
     }
     std::fflush(stdout);
   });
   bandeja.alEstado3D([&]() -> int {
-    /* -1 = no hay visor (o su estado es viejo), 0 = 3D apagado, 1 = 3D puesto */
+    /* -1 = there is no viewer (or its state is old) or it is ShaderHub's, 0 = the 3D is off, 1 = on */
+    if (g_sesionSin3D) return -1;
     std::error_code ec;
     const auto escrito = std::filesystem::last_write_time(ajuste::rutaEstado(), ec);
     if (ec) return -1;
@@ -6128,6 +6130,12 @@ static int cmdServe(int argc, char **argv) {
   auto esJuego = [](const std::string &appId) {
     const std::string a = strLower(appId);
     return a.rfind("steam_app_", 0) == 0 || a == "gamescope";
+  };
+  /* (v1.61) a full screen video that was left alone is looked at again (the tray's «Vídeos y YouTube en 3D»). Not the games: one whose
+     3D was closed by hand would get it again */
+  lookAtVideosAgain = [&]() {
+    for (const WindowInfo &w : wm.windows())
+      if (!esJuego(w.appId)) preguntadas.erase(w.uuid);
   };
   /* The card's notice (v1.00): a title, lines and «Entendido». The detector of a game's crashes uses it, and so does that
      of the viewer a full-screen game sends behind. */
@@ -7510,7 +7518,7 @@ static int cmdServe(int argc, char **argv) {
 
     /* the tray icon: put up or removed according to serve.conf; if the tray does not accept it (KDE's panel has not started
        yet), it is retried every half minute */
-    if (!dry && cfg.bandeja && !bandeja.puesta() && now - bandejaIntento >= 30.0) {
+    if ((!dry || handoverTest) && cfg.bandeja && !bandeja.puesta() && now - bandejaIntento >= 30.0) {
       bandejaIntento = now;
       std::string eb;
       if (bandeja.poner(&eb)) std::printf("[bandeja] icono puesto en la bandeja del sistema\n");
@@ -7751,9 +7759,8 @@ static int cmdServe(int argc, char **argv) {
           cfg.modo = nuevo.modo;
           if (nuevo.videosAuto != cfg.videosAuto) {
             cfg.videosAuto = nuevo.videosAuto;
-            preguntadas.clear();   /* (v1.28) que se miren otra vez las ventanas que ya estan a pantalla completa */
-            std::printf("[serve] videos_auto: %s (se revisan las ventanas a pantalla completa)\n",
-                        cfg.videosAuto ? "si" : "no");
+            if (cfg.videosAuto && lookAtVideosAgain) lookAtVideosAgain();
+            std::printf("[serve] videos_auto: %s\n", cfg.videosAuto ? "on (the full screen videos are looked at again)" : "off");
             std::fflush(stdout);
           }
           cfg.rastreo = nuevo.rastreo;
@@ -8097,16 +8104,15 @@ static int cmdServe(int argc, char **argv) {
                    ((cfg.videosAuto && fija == cfg.porApp.end()) ||
                     (cfg.modo != "flat" && !(fija == cfg.porApp.end() && cfg.modo == "ask" && hayTarjeta))) &&
                    !dry) {
-          /* rama experimental: siempre automatico (Rodolfo: «it should override, will always be auto now»), salvo con
-             `modo = flat` puesto a mano (v1.16, PR #2): entonces lo no apuntado se queda en 2D. (v1.28) Con
-             `videos_auto = si` (el interruptor del menu de la bandeja) los videos y YouTube pasan solos aunque
-             `modo = flat`; lo que esa aplicacion tenga apuntado a mano manda. (v1.16) Y la primera
-             vez de una aplicacion de video (sin nada apuntado), antes la tarjeta de arriba a la derecha: 3D o 2D, y si
-             se recuerda (Rodolfo, de la PR #2 de Noa3: «he is right, it must be a popup first so that the overlay
-             appears only after selecting ... and remembering, please make a consistent option to the pill»). Hasta
-             elegir no se toca nada: ni visor, ni lente, ni scaler, ni el modo del panel.
-             Ni tarjeta ni el modo guardado para la aplicacion: el visor arranca como video normal, mira los
-             primeros segundos y, si es un video dividido, se cambia solo. Los juegos siguen por su camino. */
+          /* experimental branch: always automatic (Rodolfo: «it should override, will always be auto now»), except with `modo = flat`
+             set by hand (v1.16, PR #2): then what is not noted stays in 2D. (v1.61, Noa3's PR #4) With `videos_auto = si` (the switch of
+             the tray's menu) videos and YouTube go by themselves even with `modo = flat`; what that application has noted by hand
+             rules. (v1.16) And the first time of a video application (with nothing noted), before it the card at the top right: 3D or
+             2D, and whether it is remembered (Rodolfo, about Noa3's PR #2: «he is right, it must be a popup first so that the overlay
+             appears only after selecting ... and remembering, please make a consistent option to the pill»). Until it is chosen
+             nothing is touched: neither viewer, nor lens, nor scaler, nor the panel's mode.
+             Neither a card nor the mode kept for the application: the viewer starts as normal video, looks at the first seconds
+             and, if it is a split video, changes by itself. Games go on their own way. */
           hijo = spawnViewer(exe, w.uuid, "detectar", cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo,
                              cfg.suavizado, &cfg, false, std::string(), false, true);   /* (v1.16) a video, always */
           hijoDesde = now;

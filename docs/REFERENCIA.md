@@ -26,7 +26,13 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.60
+## Lo nuevo de la 1.61
+
+- **Un menú al clic derecho en el icono de la bandeja** (de Noa3): el 3D de la ventana actual, «Vídeos y YouTube en 3D» (`videos_auto`),
+  el panel y cerrar.
+- **La barra del panel se arrastra con el ratón** (de Noa3).
+
+### Lo nuevo de la 1.60
 
 - **La proporción del CRT, más rápida y sin cerrar el juego si se puede**: al que no la toma se le manda primero Alt+Enter dos veces (salir
   de pantalla completa y volver); solo si ni así, se cierra y se reabre.

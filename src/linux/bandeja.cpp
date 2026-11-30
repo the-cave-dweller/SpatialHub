@@ -14,7 +14,7 @@
 namespace {
 const char *kRuta = "/StatusNotifierItem";
 const char *kIface = "org.kde.StatusNotifierItem";
-/* (v1.28) el menu del clic derecho. Va en el mismo bus y con el mismo objeto Bandeja que el icono */
+/* (v1.61, Noa3's PR #4) the right click menu. It goes on the same bus and with the same Bandeja object as the icon */
 const char *kRutaMenu = "/MenuBar";
 const char *kIfaceMenu = "com.canonical.dbusmenu";
 enum MenuId { kMenuRaiz = 0, kMenu3D = 1, kMenuVideos = 2, kMenuHub = 3, kMenuSep = 4, kMenuSalir = 5 };
@@ -70,7 +70,7 @@ const sd_bus_vtable kTabla[] = {
     SD_BUS_METHOD("Scroll", "is", "", metodo, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_VTABLE_END};
 
-/* ---- el menu del clic derecho (com.canonical.dbusmenu, v1.28) -------------------------------- */
+/* ---- the right click menu (com.canonical.dbusmenu; v1.61, Noa3's PR #4) ---- */
 
 std::string menuRotulo(int id) {
   const bool sin3D = marca::equipoSin3D();
@@ -178,25 +178,39 @@ int menuRespuesta(sd_bus_message *m, sd_bus_message *reply) {
   return sd_bus_send(sd_bus_message_get_bus(m), reply, nullptr);
 }
 
+void menuEvent(Bandeja *b, int id, const char *event) {
+  if (!b || !event || std::strcmp(event, "clicked") != 0) return;
+  const char *action = id == kMenu3D ? "3d" : id == kMenuVideos ? "videos" : id == kMenuHub ? "hub" : id == kMenuSalir ? "salir" : nullptr;
+  if (!action || (id == kMenu3D && b->estado3DMenu() < 0)) return;
+  b->menuElegido(action);
+  b->menuChanged();
+}
+
 int metodoMenu(sd_bus_message *m, void *userdata, sd_bus_error *) {
   Bandeja *b = static_cast<Bandeja *>(userdata);
   const char *miembro = sd_bus_message_get_member(m);
-  if (!miembro) return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "sin metodo");
-  if (!std::strcmp(miembro, "Event") || !std::strcmp(miembro, "EventGroup")) {
-    if (!std::strcmp(miembro, "Event")) {
-      int32_t id = 0;
-      const char *evento = nullptr;
-      if (sd_bus_message_read(m, "is", &id, &evento) >= 0 && evento && !std::strcmp(evento, "clicked") && b) {
-        const char *accion = id == kMenu3D ? "3d" : id == kMenuVideos ? "videos" : id == kMenuHub ? "hub"
-                              : id == kMenuSalir ? "salir" : nullptr;
-        if (accion) b->menuElegido(accion);
+  if (!miembro) return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "no method");
+  if (!std::strcmp(miembro, "Event")) {
+    int32_t id = 0;
+    const char *evento = nullptr;
+    if (sd_bus_message_read(m, "is", &id, &evento) >= 0) menuEvent(b, id, evento);
+    return sd_bus_reply_method_return(m, "");
+  }
+  if (!std::strcmp(miembro, "EventGroup")) {   /* (v1.61) some trays (GNOME's extension) send the clicks like this */
+    if (sd_bus_message_enter_container(m, 'a', "(isvu)") >= 0) {
+      while (sd_bus_message_enter_container(m, 'r', "isvu") > 0) {
+        int32_t id = 0;
+        const char *evento = nullptr;
+        if (sd_bus_message_read(m, "is", &id, &evento) >= 0) menuEvent(b, id, evento);
+        sd_bus_message_skip(m, "vu");
+        sd_bus_message_exit_container(m);
       }
-      return sd_bus_reply_method_return(m, "");
+      sd_bus_message_exit_container(m);
     }
     sd_bus_message *reply = nullptr;
     int r = sd_bus_message_new_method_return(m, &reply);
     if (r < 0) return r;
-    sd_bus_message_open_container(reply, 'a', "i");
+    sd_bus_message_open_container(reply, 'a', "i");   /* the ids that were not found: none */
     sd_bus_message_close_container(reply);
     r = menuRespuesta(m, reply);
     sd_bus_message_unref(reply);
@@ -206,7 +220,7 @@ int metodoMenu(sd_bus_message *m, void *userdata, sd_bus_error *) {
     sd_bus_message *reply = nullptr;
     int r = sd_bus_message_new_method_return(m, &reply);
     if (r < 0) return r;
-    sd_bus_message_append(reply, "b", 1);   /* que vuelva a pedir la disposicion: los dos interruptores cambian */
+    sd_bus_message_append(reply, "b", 1);   /* the layout has to be asked for again: the two switches change */
     r = menuRespuesta(m, reply);
     sd_bus_message_unref(reply);
     return r;
@@ -230,7 +244,7 @@ int metodoMenu(sd_bus_message *m, void *userdata, sd_bus_error *) {
     sd_bus_message *reply = nullptr;
     int r = sd_bus_message_new_method_return(m, &reply);
     if (r < 0) return r;
-    if ((r = sd_bus_message_append(reply, "u", 3u)) < 0 ||
+    if ((r = sd_bus_message_append(reply, "u", b ? b->menuRevision() : 1u)) < 0 ||
         (r = menuItem(reply, b, padre)) < 0) {
       sd_bus_message_unref(reply);
       return r;
@@ -310,7 +324,7 @@ int metodoMenu(sd_bus_message *m, void *userdata, sd_bus_error *) {
     sd_bus_message_unref(reply);
     return r;
   }
-  return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_UNKNOWN_METHOD, "metodo de menu desconocido");
+  return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_UNKNOWN_METHOD, "unknown menu method");
 }
 
 const sd_bus_vtable kTablaMenu[] = {
@@ -326,6 +340,8 @@ const sd_bus_vtable kTablaMenu[] = {
     SD_BUS_METHOD("EventGroup", "a(isvu)", "ai", metodoMenu, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_METHOD("AboutToShow", "i", "b", metodoMenu, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_METHOD("AboutToShowGroup", "ai", "aiai", metodoMenu, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_SIGNAL("LayoutUpdated", "ui", 0),
+    SD_BUS_SIGNAL("ItemsPropertiesUpdated", "a(ia{sv})a(ias)", 0),
     SD_BUS_VTABLE_END};
 }  // namespace
 
@@ -350,13 +366,18 @@ bool Bandeja::poner(std::string *err) {
     if (r < 0 && err) *err = std::string("la bandeja no lo acepto: ") + (e.message ? e.message : std::strerror(-r));
     sd_bus_error_free(&e);
   } else if (err) {
-    *err = std::string("no se pudo publicar el icono o su menu: ") + std::strerror(-r);
+    *err = std::string("the icon or its menu could not be published: ") + std::strerror(-r);
   }
   if (r < 0) {
     quitar();
     return false;
   }
   return true;
+}
+
+void Bandeja::menuChanged() {
+  menuRevision_++;
+  if (bus_) sd_bus_emit_signal(bus_, kRutaMenu, kIfaceMenu, "LayoutUpdated", "ui", menuRevision_, (int32_t)kMenuRaiz);
 }
 
 void Bandeja::quitar() {

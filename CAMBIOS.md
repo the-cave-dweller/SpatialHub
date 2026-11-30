@@ -29,6 +29,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.61: el menú de la bandeja y la barra del panel, de Noa3 (v1.61)
+
+- **Clic derecho en el icono de la bandeja** (PR #4, de Noa3): un menú con el 3D de la ventana actual, «Vídeos y YouTube en 3D» (los
+  vídeos a pantalla completa pasan solos a 3D, aunque `modo = flat`; `videos_auto`), abrir el panel y cerrar el servicio.
+  - Ajustado al juntarlo: al encender los vídeos solo se vuelven a mirar los vídeos (antes también los juegos, y uno al que se le quitó
+    el 3D lo recuperaba); con ShaderHub el 3D sale en gris; los clics en grupo (la extensión de GNOME) también valen, y el menú avisa
+    de que cambió.
+- **La barra de la derecha del panel se arrastra con el ratón** (PR #5, de Noa3): por el pulgar, o picando en la pista. Ajustado al
+  juntarlo: el cursor de arriba y abajo al volver a entrar sobre ella, y el cursor del hub no lo pisa.
+
 ## Versión 1.60: el 16:10 sin cerrar el juego, si se puede (v1.60)
 
 - **La proporción del CRT, rápida y primero en marcha** (Rodolfo, con la 1.59: «casi perfecto, las barras negras de arriba y abajo son

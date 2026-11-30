@@ -492,7 +492,7 @@ public:
     HitPanelFijar,        /* el pin junto al nombre: fijar el panel encima (rama experimental) */
     HitPanelPinPestana,   /* (v1.18) el pin de una pestana: `sub` = cual. Esa se abre de entrada */
     HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
-    HitPanelScroll,       /* (v1.28) la barrita de la derecha: se arrastra con el boton izquierdo */
+    HitPanelScroll,       /* (v1.61, Noa3's PR #5) the bar on the right: it is dragged with the left button */
     HitPanelError,        /* (v1.18) el boton de abajo a la izquierda del marco: informar de un error (informe.h) */
     HitPanelPantalla,     /* (v1.18) una pantalla de la barra de arriba: `sub` = cual (State::pantallas) */
     HitPanelPuerto3D,     /* (v1.18) «Portar el 3D de este monitor», junto al de informar de un error */
@@ -588,8 +588,8 @@ public:
   /* (v1.25) the right edge of the panel's column with a preview on, in parts of the canvas */
   float vistaOrilla() const { return lienzoW_ > 0.0f ? rayaIzq_ / lienzoW_ : 0.0f; }
   void arrastraRaya(float mxa);
-  /* (v1.28) la barrita de la derecha del panel: cuanto hay que descontar al agarrarla (la distancia
-     entre el clic y el principio del pulgar) y llevar la lista a la altura del raton */
+  /* (v1.61) the panel's bar on the right: how much has to be taken off when it is taken (the distance between the click and the
+     beginning of the thumb), and the list goes to the mouse's height */
   float agarreScroll(float mya) const;
   void arrastraScroll(float mya, float agarre);
   bool flotanteBounds(float *x, float *y, float *w, float *h) const {
@@ -835,8 +835,8 @@ private:
     float yCentro = 0.0f;     /* (v1.18) the middle of its height on the screen, even if it is out of sight */
   };
   Rect panelCaja_, panelActualizar_, panelCerrar_, panelCuerpo_, panelIdioma_, panelFijar_;
-  /* (v1.28) la barrita de la derecha: la zona que se agarra (mas ancha que el pulgar, para no
-     pelearse con el raton), el pulgar y lo que puede correr la lista */
+  /* (v1.61) the bar on the right: the area it is taken by (wider than the thumb, not to fight with the mouse), the thumb and how far
+     the list may scroll */
   Rect panelScrollCaja_{-10.0f, -10.0f, 0.0f, 0.0f}, panelScrollPulgar_{-10.0f, -10.0f, 0.0f, 0.0f};
   float panelScrollTope_ = 0.0f;
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */

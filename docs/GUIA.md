@@ -632,9 +632,9 @@ uso, la memoria y la temperatura de cada tarjeta gráfica):
 Todo se escribe en `~/.config/odysseyvk/serve.conf` y el servicio lo relee solo cuando cambia (ya
 no hace falta reiniciarlo para esas claves). La ventana de siempre, con los veinte números de la
 trama, los perfiles por red y la vista de la cámara, sigue existiendo como banco de taller:
-`odysseyvk-ajustes`.
+`odysseyvk-ajustes`, o clic derecho en el icono del lanzador → «Ajustes de taller».
 
-El icono de la bandeja (v1.28) tiene también su menú: clic izquierdo abre este panel, clic central la
+El icono de la bandeja (v1.61, de Noa3) tiene también su menú: clic izquierdo abre este panel, clic central la
 pestaña Juegos y clic derecho un menú con **3D encendido o apagado** (la ventana que esté en 3D),
 **Vídeos y YouTube en 3D** (los vídeos a pantalla completa pasan solos, aunque `modo = flat`; se
 guarda como `videos_auto = si | no`), abrir el panel y cerrar el servicio.

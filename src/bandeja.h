@@ -1,9 +1,8 @@
-/* bandeja.h — el icono de OdysseyVK en la bandeja del sistema (v1.03).
+/* bandeja.h — OdysseyVK's icon in the system tray (v1.03).
 
-   Es un StatusNotifierItem (el protocolo de las bandejas de KDE y de casi todos los escritorios) por
-   D-Bus de sesion: lo pone el servicio mientras corre. Un clic abre el panel de ajustes; el clic de
-   en medio abre el panel en la pestana Juegos; el clic derecho abre un menu (com.canonical.dbusmenu)
-   con el 3D de la ventana actual, los videos automaticos, el panel y cerrar el servicio (v1.28). */
+   It is a StatusNotifierItem (the protocol of KDE's tray and of almost every desktop's) over the session's D-Bus: the service puts it
+   up while it runs. A click opens the settings panel; the middle click, its Games tab; the right click (v1.61, Noa3's PR #4) a menu
+   (com.canonical.dbusmenu) with the current window's 3D, the videos by themselves, the panel and quitting the service. */
 #pragma once
 #include <functional>
 #include <string>
@@ -17,31 +16,35 @@ class Bandeja {
   ~Bandeja();
   Bandeja(const Bandeja &) = delete;
   Bandeja &operator=(const Bandeja &) = delete;
-  /* registra el icono; false si no hay bus o no hay bandeja que lo acoja (se puede reintentar) */
+  /* registers the icon; false if there is no bus or no tray that takes it (it can be tried again) */
   bool poner(std::string *err = nullptr);
   void quitar();
   bool puesta() const { return bus_ != nullptr; }
-  /* lo que pasa al picar: `clic` (izquierdo) y `medio` */
+  /* what happens on a click: `clic` (the left one) and `medio` */
   void alPicar(std::function<void(const std::string &)> fn) { alPicar_ = std::move(fn); }
-  /* (v1.28) el menu del clic derecho: `3d` (alternar la ventana actual), `videos` (videos y
-     YouTube automaticos), `hub` (abrir el panel) y `salir` (cerrar el servicio) */
+  /* the right click menu: `3d` (the current window's, the other way round), `videos` (videos and YouTube by themselves), `hub` (the panel)
+     and `salir` (quit the service) */
   void alMenu(std::function<void(const std::string &)> fn) { alMenu_ = std::move(fn); }
-  /* el estado que el menu pinta al abrirse: -1 = no hay visor abierto, 0 = 3D apagado, 1 = 3D
-     puesto; y si los videos automaticos estan encendidos */
+  /* the state the menu paints when it opens: -1 = there is no viewer with 3D, 0 = the 3D is off, 1 = on; and whether the videos go by
+     themselves */
   void alEstado3D(std::function<int()> fn) { estado3D_ = std::move(fn); }
   void alEstadoVideos(std::function<bool()> fn) { estadoVideos_ = std::move(fn); }
   int estado3DMenu() const { return estado3D_ ? estado3D_() : -1; }
   bool estadoVideosMenu() const { return estadoVideos_ ? estadoVideos_() : false; }
-  /* para el bucle del servicio: atender lo que llegue sin bloquear */
+  /* for the service's loop: what arrives is attended to, without blocking */
   void atender();
   void picado(const std::string &como) { if (alPicar_) alPicar_(como); }
   void menuElegido(const std::string &como) { if (alMenu_) alMenu_(como); }
+  /* the menu is not as it was: whoever shows it asks for it again */
+  void menuChanged();
+  unsigned menuRevision() const { return menuRevision_; }
 
  private:
   sd_bus *bus_ = nullptr;
   sd_bus_slot *objeto_ = nullptr;
-  sd_bus_slot *menuObjeto_ = nullptr;   /* (v1.28) el objeto com.canonical.dbusmenu */
+  sd_bus_slot *menuObjeto_ = nullptr;   /* the com.canonical.dbusmenu object */
   std::string nombre_;
+  unsigned menuRevision_ = 1;
   std::function<void(const std::string &)> alPicar_;
   std::function<void(const std::string &)> alMenu_;
   std::function<int()> estado3D_;

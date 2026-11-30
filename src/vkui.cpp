@@ -2836,7 +2836,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     px = std::floor(((float)vw - pw) * 0.5f), py = std::floor(((float)vh - ph) * 0.5f);
   }
   panelCaja_ = {px, py, pw, ph};
-  /* (v1.28) la barrita de la derecha: si no hay lista que correr, no existe */
+  /* (v1.61, Noa3's PR #5) the bar on the right: without a list to scroll there is none */
   panelScrollCaja_ = panelScrollPulgar_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   panelScrollTope_ = 0.0f;
   bool hfij = false, ha = false;
@@ -3967,10 +3967,9 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (ayudaRaton.empty()) ayudaRaton = it.ayuda;
       break;
     }
-  /* la barrita de la derecha, solo si hay mas lista que caja. (v1.28) El pulgar va donde esta la
-     lista de verdad (`st_.corrida`), no donde va la animacion: agarrado con el raton tiene que
-     seguir al cursor, no quedarse atras. La zona de agarre es mas ancha que el pulgar para que
-     sea facil cogerlo, y el clic en la pista lleva la lista alli */
+  /* the bar on the right, only if there is more list than box. (v1.61, Noa3's PR #5) The thumb goes where the list really is
+     (`st_.corrida`), not where the animation is: held with the mouse it has to follow the cursor and not lag behind. The area it is
+     taken by is wider than the thumb, so that it is easy to take, and a click on the track takes the list there */
   if (tope > 0.0f) {
     const float largo = std::max(30.0f, panelCuerpo_.h * panelCuerpo_.h / contenidoAlto_);
     const float der = panelCuerpo_.x + panelCuerpo_.w;
@@ -4329,9 +4328,8 @@ void Hud::arrastraRaya(float mxa) {
   st_.vistaRaya[clase] = std::max(0.04f, std::min(0.96f, (mxa / sc_ - rayaIzq_) / (rayaDer_ - rayaIzq_)));
 }
 
-/* (v1.28) la barrita de la derecha del panel. `agarre` es lo que hay entre el clic y el principio
-   del pulgar: asi, al cogerlo por donde sea, el pulgar no salta bajo el raton. Un clic en la pista
-   (fuera del pulgar) lo centra alli. */
+/* (v1.61, Noa3's PR #5) the panel's bar on the right. `agarre` is what there is between the click and the beginning of the thumb: that
+   way, wherever it is taken, the thumb does not jump under the mouse. A click on the track (outside the thumb) centres it there */
 float Hud::agarreScroll(float mya) const {
   if (panelScrollTope_ <= 0.0f || panelScrollPulgar_.h <= 0.0f) return 0.0f;
   const float my = mya / sc_;
@@ -4447,8 +4445,8 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (!st_.marco && my < panelCaja_.y + 106.0f) return HitPanelTitulo;
   if (st_.marco && st_.marcoVentana && my < panelCaja_.y + 56.0f) return HitPanelTitulo;   /* (v1.16) the window, by its bar */
   if (!panelCuerpo_.inside(mx, my)) return HitPanel;
-  /* (v1.28) la barrita de la derecha, por delante de las filas: su zona de agarre es mas ancha
-     que el pulgar y pisa un poco el borde de la fila, pero ahi no hay ningun boton */
+  /* (v1.61) the bar on the right, before the rows: the area it is taken by is wider than the thumb and steps a little on the row's edge,
+     but there is no button there */
   if (panelScrollCaja_.w > 0.0f && panelScrollCaja_.inside(mx, my)) return HitPanelScroll;
   for (size_t i = 0; i < zonas_.size() && i < st_.items.size(); i++) {
     const ZonaItem &z = zonas_[i];

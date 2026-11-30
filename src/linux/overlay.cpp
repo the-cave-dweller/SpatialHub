@@ -379,8 +379,8 @@ struct Overlay::Impl {
   /* resizing the panel with its corner (experimental branch): the size it started from, in canvas points, and where it was
      grabbed; and whether the corner's arrow is on */
   bool redimensionando = false, cursorEsquina = false;
-  /* (v1.28) la barrita de la derecha del panel: agarrada con el boton izquierdo, donde se agarro
-     dentro del pulgar y si el puntero esta encima (para el cursor de arriba/abajo) */
+  /* (v1.61, Noa3's PR #5) the panel's bar on the right: held with the left button, where it was taken inside the thumb, and whether the
+     pointer is on it (for the up and down cursor) */
   bool arrastrandoScroll = false, cursorBarra = false;
   float scrollAgarre = 0.0f;
   float agarreAncho = 0.0f, agarreAlto = 0.0f;
@@ -661,7 +661,7 @@ struct Overlay::Impl {
   }
   /* the ring, while it opens, and the colour if the mode changed */
   void cursorTick() {
-    if (!pointerIn || cursorOculto || cursorEsquina) return;
+    if (!pointerIn || cursorOculto || cursorEsquina || cursorBarra) return;
     if (const bool big = Overlay::bigCursor(); big != bigShown) {   /* (v1.59) the setting was changed */
       bigShown = big;
       ponCursor(serialPuntero);
@@ -1501,7 +1501,7 @@ struct Overlay::Impl {
   static void ptrEnter(void *data, wl_pointer *, uint32_t serial, wl_surface *sobre, wl_fixed_t sx, wl_fixed_t sy) {
     Impl *s = static_cast<Impl *>(data);
     s->serialPuntero = serial;
-    s->cursorEsquina = false;
+    s->cursorEsquina = s->cursorBarra = false;   /* it has just come in with the arrow: what it is on decides in the next movement */
     s->pointerIn = true;
     if (s->pulsePending) s->pulsePending = false, s->pulseFrom = clockNow();   /* (v1.58) the mouse has just been taken */
     s->ponCursor(serial);
@@ -1596,7 +1596,7 @@ struct Overlay::Impl {
       sucio = true;
       return;
     }
-    /* (v1.28) arrastrando la barrita de la derecha: la lista sigue al pulgar */
+    /* (v1.61) dragging the bar on the right: the list follows the thumb */
     if (arrastrandoScroll) {
       hud.arrastraScroll((float)ratonY, scrollAgarre);
       sucio = true;
@@ -1631,7 +1631,7 @@ struct Overlay::Impl {
         golpes.push_back({(int)Hud::HitPanelRaya, -1, 0, 0.0f, true});
         sucio = true;
       }
-      if (arrastrandoScroll) {   /* (v1.28) se suelta la barrita: el panel ya tiene la lista corrida */
+      if (arrastrandoScroll) {   /* (v1.61) the bar is let go: the panel already has the list scrolled */
         arrastrandoScroll = false;
         sucio = true;
       }
@@ -1659,7 +1659,7 @@ struct Overlay::Impl {
       sucio = true;
       return;
     }
-    if (h == Hud::HitPanelScroll) {   /* (v1.28) se coge la barrita de la derecha */
+    if (h == Hud::HitPanelScroll) {   /* (v1.61) the bar on the right is taken */
       arrastrandoScroll = true;
       scrollAgarre = hud.agarreScroll((float)ratonY);
       hud.arrastraScroll((float)ratonY, scrollAgarre);
@@ -1719,7 +1719,7 @@ struct Overlay::Impl {
     if (s->hud.state().panel) {
       const Hud::Hit h = s->hud.hit((float)s->ratonX, (float)s->ratonY);
       const bool esquina = s->redimensionando || h == Hud::HitPanelRedimensionar;
-      /* (v1.28) la barrita de la derecha: cursor de arriba/abajo, tambien mientras se arrastra */
+      /* (v1.61) the bar on the right: the up and down cursor, also while it is dragged */
       const bool barra = !esquina && (s->arrastrandoScroll || h == Hud::HitPanelScroll);
       if (esquina != s->cursorEsquina || barra != s->cursorBarra) {
         s->cursorEsquina = esquina;
