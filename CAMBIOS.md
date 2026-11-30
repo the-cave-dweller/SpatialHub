@@ -29,6 +29,18 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.54: la imagen a 22 cuadros por ratos en Raji (v1.54)
+
+- **La captura que se quedaba a 22 cuadros** (Rodolfo: «Busca lo de Raji»). MEDIDO en su registro del 30 de noviembre: KWin deja de
+  mandar cuadros hasta 48 s con el juego a 78 por segundo, y lo que se ve son los 22 por segundo que se sacan a empujones. En esos
+  ratos la imagen de cada empujón es nueva (los mapas no se quedan retenidos): gamescope sigue entregando y KWin no avisa.
+  - Once parones en Raji (142 s en total) y uno de menos de 1 s en Stray. La diferencia: el gamescope de Stray compone cada cuadro (FSR)
+    y el de Raji le pasa a KWin el juego tal cual (misma resolución, sin filtro).
+  - Al pasar de 0,6 s, el visor le pide a ese gamescope que componga (`gamescopectl composite_force 1`), una vez por juego.
+    `ODYSSEYVK_CAPTURE_COMPOSE=0` lo quita. Sin confirmar que lo cure: no se pudo reproducir (KWin aparte, 60 Hz, con y sin carga, en
+    directo y componiendo: 60 de 60). El registro dirá si vuelve «· gamescope composing».
+  - Descartado: la carga de la tarjeta, los búferes de PipeWire (el visor los devuelve al momento) y el reloj de KWin.
+
 ## Versión 1.53: x0, MAKO dentro del juego sin generar (v1.53)
 
 - **x0 en el multiplicador** (Rodolfo: «tambien añade el X0 e inicia la primera vez cada juego en ese, porque no me dejan apagar y

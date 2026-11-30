@@ -914,6 +914,34 @@ static double headParallaxGain() {
   }();
   return v;
 }
+/* (v1.54) asks the gamescope of that game to compose every frame (`gamescopectl composite_force 1`), without waiting for it.
+   False if the game does not go inside a gamescope or there is no gamescopectl */
+static bool composeInGamescope(pid_t game) {
+  std::string env, display;
+  if (game <= 0 || !readSmallFile("/proc/" + std::to_string((long)game) + "/environ", env)) return false;
+  for (size_t a = 0; a < env.size();) {
+    const size_t b = std::min(env.find('\0', a), env.size());
+    if (env.compare(a, 26, "GAMESCOPE_WAYLAND_DISPLAY=") == 0) display = env.substr(a + 26, b - a - 26);
+    a = b + 1;
+  }
+  if (display.empty() || ::access("/usr/bin/gamescopectl", X_OK) != 0) return false;
+  const pid_t p = ::fork();
+  if (p < 0) return false;
+  if (p == 0) {
+    ::setsid();
+    if (::fork() != 0) ::_exit(0);
+    const int null = ::open("/dev/null", O_RDWR);
+    if (null >= 0) ::dup2(null, 0), ::dup2(null, 1), ::dup2(null, 2);
+    for (int fd = 3; fd < 1024; fd++) ::close(fd);
+    ::setenv("GAMESCOPE_WAYLAND_DISPLAY", display.c_str(), 1);
+    ::execl("/usr/bin/gamescopectl", "gamescopectl", "composite_force", "1", (char *)nullptr);
+    ::_exit(127);
+  }
+  int st = 0;
+  while (::waitpid(p, &st, 0) < 0 && errno == EINTR) {
+  }
+  return true;
+}
 /* (v1.48) the game under the 3D, as it goes in the memory of depth modes: the Steam appid of its window, the one in the
    environment of the process that writes the depth or of the one with the window (gamescope's), or the executable's name */
 static std::string gameKeyOf(VkUi &ui) {
@@ -5634,6 +5662,28 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             std::fflush(stdout);
           }
         }
+        /* (v1.54) MEASURED in Raji's log of 30 Nov: up to 48 s without a frame that was not a nudge's (22 per second) with the game
+           at 78, again and again; in Stray, whose gamescope composes each frame (FSR), less than a second in all. Raji's hands
+           the game over as it is (same resolution, no filter). What is asked of it: to compose. Once per game; whether it
+           helped, the log says */
+        static pid_t composedFor = 0;
+        static const bool kCompose = [] {
+          const char *e = std::getenv("ODYSSEYVK_CAPTURE_COMPOSE");
+          return !(e && e[0] == '0');
+        }();
+#ifdef HAVE_WAYLAND_WM
+        if (kCompose && stoppedAt >= 0.0 && gameDraws && now - stoppedAt > 0.6) {
+          WindowInfo wg{};
+          if (ui.opts && monitorVentanas(ui) && ui.wm.find(ui.opts->captureUuid, wg) && wg.pid != 0) {
+            const pid_t game = ajenas::juegoDeLaVentana((pid_t)wg.pid);
+            if (game > 0 && game != composedFor && game != (pid_t)wg.pid) {
+              composedFor = game;
+              std::printf("[captura] %s\n", composeInGamescope(game) ? "gamescope is asked to compose every frame (composite_force)" : "gamescope could not be asked to compose");
+              std::fflush(stdout);
+            }
+          }
+        }
+#endif
         if (stoppedAt >= 0.0) {
           if (gameDraws && live && now - ultimoNuevo > 0.034 && now - nudgeAt > 0.030) {
             nudgeAt = now, aloneFrom = -1.0;
@@ -5643,7 +5693,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             if (aloneFrom < 0.0) aloneFrom = now;
           }
           if ((aloneFrom >= 0.0 && now - aloneFrom > 0.5) || !gameDraws) {
-            std::printf("[captura] the image %s after %.1f s (%d nudges)\n", gameDraws ? "is back by itself" : "stopped along with the game", now - stoppedAt, nudges);
+            std::printf("[captura] the image %s after %.1f s (%d nudges)%s\n", gameDraws ? "is back by itself" : "stopped along with the game", now - stoppedAt, nudges,
+                        composedFor > 0 ? " · gamescope composing" : "");
             std::fflush(stdout);
             stoppedAt = -1.0;
           }

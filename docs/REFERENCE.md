@@ -25,7 +25,11 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.53
+## New in 1.54
+
+- **The image at 22 frames per second for a while, in games inside gamescope**: the viewer asks gamescope to compose every frame.
+
+### New in 1.53
 
 - **x0**: MAKO in the game, generating nothing, so that it can be turned on and off with the game open. Every game starts there.
 

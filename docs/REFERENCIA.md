@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.53
+## Lo nuevo de la 1.54
+
+- **La imagen a 22 cuadros por ratos, en juegos con gamescope**: el visor le pide a gamescope que componga cada cuadro.
+
+### Lo nuevo de la 1.53
 
 - **x0**: MAKO dentro del juego sin generar, para encenderlo y apagarlo con el juego abierto. Cada juego empieza ahí.
 
