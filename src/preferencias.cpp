@@ -1569,6 +1569,106 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     }
   }
 
+  /* (v1.18) REESCALADO. Rodolfo: «si ves que hay un parametro para escalado con Gamescope, puedes hacer que ese se
+     esconda en opcion y opcionalmente puedas añadir escalado con Maco sobre la misma pestaña». Antes era un interruptor
+     suelto dentro de GAMESCOPE; ahora se elige con que se reescala (nada, gamescope o MAKO) y solo salen los ajustes
+     del elegido. El de MAKO va en el perfil del juego (mako.h), asi que se elige juego a juego */
+  /* (v1.38) arriba de PARAMETROS y desplegable (Rodolfo: «mueve upscaling sobre los parametros y que ese sea dropdown»):
+     plegado de fabrica, y a la derecha lo que hay puesto */
+  {
+    /* (v1.18) en «todos los juegos», el de MAKO va a los perfiles de todos los juegos de los que se sabe el ejecutable
+       (MAKO no tiene un perfil para todos). Rodolfo: «al presionar reescalado por mako ofrece instalarlo, o no hace
+       nada»: ahi solo salia una nota abajo */
+    const std::vector<std::string> exesEsc = exesDeMako(e, jid, juegos);
+    const std::string exeEsc = exesEsc.empty() ? std::string() : exesEsc.front();
+    const mako::Perfil pe = exeEsc.empty() ? mako::Perfil{} : mako::leer(exeEsc);
+    bool todosConMako = !exesEsc.empty();
+    for (const std::string &x : exesEsc) todosConMako = todosConMako && mako::leer(x).escala;
+    const bool conGs = val("reescalado") == "1", conMako = !conGs && todosConMako;
+    Hud::ItemPanel se;
+    se.tipo = Hud::ItemPanel::Seccion, se.rotulo = idioma::tr("REESCALADO"), se.plegable = true;
+    se.valor = seccionesAbiertas().count("integ-reescalado") > 0;
+    se.nota = conGs ? std::string(val("filtro") == "nis" ? "Gamescope · NIS" : "Gamescope · FSR") : conMako ? std::string("MAKO") : std::string(idioma::tr("Nada"));
+    pon(se, "plegar:integ-reescalado");
+    Hud::ItemPanel r;
+    r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Reescalar con"), r.opciones = {idioma::tr("Nada"), "Gamescope", "MAKO"};
+    r.ayudas = {idioma::tr("El juego dibuja a la resolución de la pantalla"),
+                idioma::tr("Gamescope dibuja el juego más pequeño y lo sube con FSR o NIS (pone gamescope y quita el reescalado de MAKO)"),
+                idioma::tr("MAKO dibuja el juego más pequeño y lo sube dentro del propio juego, sin gamescope (si estaba puesto, lo quita)")};
+    r.elegido = conGs ? 1 : conMako ? 2 : 0, r.propio = propio("reescalado") || conMako;
+    if (se.valor) pon(r, "integ:reescalar");
+    if (!se.valor) {
+      /* plegado */
+    } else if (conGs) {
+      Hud::ItemPanel f;
+      f.tipo = Hud::ItemPanel::Opciones, f.rotulo = idioma::tr("Filtro"), f.opciones = {"FSR", "NIS"};
+      f.ayudas = {"AMD FidelityFX Super Resolution 1.0 · -F fsr", "NVIDIA Image Scaling · -F nis"};
+      f.elegido = val("filtro") == "nis" ? 1 : 0, f.propio = propio("filtro") || propio("reescalado");
+      pon(f, "integ:filtro");
+    } else if (conMako) {
+      const bool hayLs = !mako::dllLossless().empty();
+      Hud::ItemPanel m;
+      m.tipo = Hud::ItemPanel::Opciones, m.rotulo = idioma::tr("Método"), m.opciones = {"MAKO", "LS1", idioma::tr("LS1 rendimiento")};
+      m.ayudas = {idioma::tr("El escalador de MAKO: no necesita nada más"),
+                  idioma::tr(hayLs ? "El de Lossless Scaling, calidad" : "El de Lossless Scaling: hace falta tenerlo instalado en Steam"),
+                  idioma::tr(hayLs ? "El de Lossless Scaling, más ligero" : "El de Lossless Scaling: hace falta tenerlo instalado en Steam")};
+      m.elegido = pe.escalaMetodo == "ls1" ? 1 : pe.escalaMetodo == "ls1-performance" ? 2 : 0;
+      pon(m, "integ:mako_metodo");
+      /* (v1.18) el factor ya no se elige suelto: sale de las resoluciones (integ::factorMako). Con gamescope, de las
+         suyas (renderizado y salida, en GAMESCOPE); sin el, de una fila de botones de resolucion aqui mismo, con la de
+         salida de siempre (la de la pantalla). Rodolfo: «que los botones de factor esten ligados a la resolucion de
+         gamescope, para no confundir y poder quitarlos [...] o que si no se usa gamescope igual puedas seleccionarlo en
+         botones simples» */
+      {
+        int sw = 0, sh = 0;
+        std::sscanf(val("salida").c_str(), "%dx%d", &sw, &sh);
+        const double fac = integ::factorMako(ef);
+        if (val("gamescope") == "1") {
+          Hud::ItemPanel nf;
+          nf.tipo = Hud::ItemPanel::Nota;
+          nf.rotulo = idioma::trf("MAKO sube ×{}: de la resolución de renderizado a la de salida, las de GAMESCOPE", {conDecimal(fac > 0.0 ? fac : pe.escalaFactor, 2)});
+          pon(nf, "");
+        } else {
+          Hud::ItemPanel fa;
+          fa.tipo = Hud::ItemPanel::Opciones, fa.rotulo = idioma::tr("Resolución de renderizado"), fa.elegido = -1, fa.propio = propio("render");
+          for (const integ::Resolucion *x : resolucionesDeMako((double)sh)) {
+            int w = 0, h = 0;
+            std::sscanf(x->medida, "%dx%d", &w, &h);
+            if (val("render") == x->medida) fa.elegido = (int)fa.opciones.size();
+            fa.opciones.push_back(x->abrev);
+            fa.ayudas.push_back(std::to_string(w) + " × " + std::to_string(h) + " · ×" + conDecimal(h > 0 ? (double)sh / h : 1.0, 2));
+          }
+          if (!fa.opciones.empty()) pon(fa, "integ:mako_render");
+          Hud::ItemPanel nf;
+          nf.tipo = Hud::ItemPanel::Nota;
+          nf.rotulo = idioma::trf("MAKO sube ×{} hasta {} × {} (la resolución de salida, en GAMESCOPE)", {conDecimal(fac > 0.0 ? fac : pe.escalaFactor, 2), std::to_string(sw), std::to_string(sh)});
+          pon(nf, "");
+        }
+      }
+      Hud::ItemPanel ni;
+      ni.tipo = Hud::ItemPanel::Opciones, ni.rotulo = idioma::tr("Nitidez"), ni.opciones = {"0,3", "0,5", "0,8", "1"};
+      const double ns[4] = {0.3, 0.5, 0.8, 1.0};
+      ni.elegido = -1;
+      for (int k = 0; k < 4; k++)
+        if (std::fabs(pe.escalaNitidez - ns[k]) < 0.01) ni.elegido = k;
+      if (ni.elegido < 0) ni.elegido = 4, ni.opciones.push_back(conDecimal(pe.escalaNitidez, 2));
+      pon(ni, "integ:mako_nitidez");
+      Hud::ItemPanel nm;
+      nm.tipo = Hud::ItemPanel::Nota;
+      nm.rotulo = (jid.empty() ? idioma::trf("{} juegos", {std::to_string(exesEsc.size())}) : exeEsc) + " · " +
+                  std::string(idioma::tr("va en su perfil de MAKO; se aplica al abrir el juego"));
+      pon(nm, "");
+    }
+    if (se.valor && !conMako) {
+      /* por que no se puede elegir MAKO aqui, si no se puede */
+      Hud::ItemPanel nn;
+      nn.tipo = Hud::ItemPanel::Nota;
+      if (!mako::instalado()) nn.rotulo = idioma::tr("Con MAKO: hace falta tener MAKO instalado.");
+      else if (exeEsc.empty()) nn.rotulo = idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).");
+      if (!nn.rotulo.empty()) pon(nn, "");
+    }
+  }
+
   /* PARAMETROS: las variables de cada capa; apagadas, sin el =1 (Rodolfo: «les quitas el =1 si no lo activan») */
   sec.rotulo = idioma::tr("PARÁMETROS");
   pon(sec, "");
@@ -1799,101 +1899,10 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   }
   /* GAMESCOPE (Rodolfo: «no menciones de que es, solo da a elegir la resolucion de salida y la de renderizado, solo
      las abreviaturas»; y el reescalado, que enciende gamescope, con FSR y NIS) */
-  /* (v1.18) REESCALADO. Rodolfo: «si ves que hay un parametro para escalado con Gamescope, puedes hacer que ese se
-     esconda en opcion y opcionalmente puedas añadir escalado con Maco sobre la misma pestaña». Antes era un interruptor
-     suelto dentro de GAMESCOPE; ahora se elige con que se reescala (nada, gamescope o MAKO) y solo salen los ajustes
-     del elegido. El de MAKO va en el perfil del juego (mako.h), asi que se elige juego a juego */
-  sec.rotulo = idioma::tr("REESCALADO");
-  pon(sec, "");
-  {
-    /* (v1.18) en «todos los juegos», el de MAKO va a los perfiles de todos los juegos de los que se sabe el ejecutable
-       (MAKO no tiene un perfil para todos). Rodolfo: «al presionar reescalado por mako ofrece instalarlo, o no hace
-       nada»: ahi solo salia una nota abajo */
-    const std::vector<std::string> exesEsc = exesDeMako(e, jid, juegos);
-    const std::string exeEsc = exesEsc.empty() ? std::string() : exesEsc.front();
-    const mako::Perfil pe = exeEsc.empty() ? mako::Perfil{} : mako::leer(exeEsc);
-    bool todosConMako = !exesEsc.empty();
-    for (const std::string &x : exesEsc) todosConMako = todosConMako && mako::leer(x).escala;
-    const bool conGs = val("reescalado") == "1", conMako = !conGs && todosConMako;
-    Hud::ItemPanel r;
-    r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Reescalar con"), r.opciones = {idioma::tr("Nada"), "Gamescope", "MAKO"};
-    r.ayudas = {idioma::tr("El juego dibuja a la resolución de la pantalla"),
-                idioma::tr("Gamescope dibuja el juego más pequeño y lo sube con FSR o NIS (pone gamescope y quita el reescalado de MAKO)"),
-                idioma::tr("MAKO dibuja el juego más pequeño y lo sube dentro del propio juego, sin gamescope (si estaba puesto, lo quita)")};
-    r.elegido = conGs ? 1 : conMako ? 2 : 0, r.propio = propio("reescalado") || conMako;
-    pon(r, "integ:reescalar");
-    if (conGs) {
-      Hud::ItemPanel f;
-      f.tipo = Hud::ItemPanel::Opciones, f.rotulo = idioma::tr("Filtro"), f.opciones = {"FSR", "NIS"};
-      f.ayudas = {"AMD FidelityFX Super Resolution 1.0 · -F fsr", "NVIDIA Image Scaling · -F nis"};
-      f.elegido = val("filtro") == "nis" ? 1 : 0, f.propio = propio("filtro") || propio("reescalado");
-      pon(f, "integ:filtro");
-    } else if (conMako) {
-      const bool hayLs = !mako::dllLossless().empty();
-      Hud::ItemPanel m;
-      m.tipo = Hud::ItemPanel::Opciones, m.rotulo = idioma::tr("Método"), m.opciones = {"MAKO", "LS1", idioma::tr("LS1 rendimiento")};
-      m.ayudas = {idioma::tr("El escalador de MAKO: no necesita nada más"),
-                  idioma::tr(hayLs ? "El de Lossless Scaling, calidad" : "El de Lossless Scaling: hace falta tenerlo instalado en Steam"),
-                  idioma::tr(hayLs ? "El de Lossless Scaling, más ligero" : "El de Lossless Scaling: hace falta tenerlo instalado en Steam")};
-      m.elegido = pe.escalaMetodo == "ls1" ? 1 : pe.escalaMetodo == "ls1-performance" ? 2 : 0;
-      pon(m, "integ:mako_metodo");
-      /* (v1.18) el factor ya no se elige suelto: sale de las resoluciones (integ::factorMako). Con gamescope, de las
-         suyas (renderizado y salida, en GAMESCOPE); sin el, de una fila de botones de resolucion aqui mismo, con la de
-         salida de siempre (la de la pantalla). Rodolfo: «que los botones de factor esten ligados a la resolucion de
-         gamescope, para no confundir y poder quitarlos [...] o que si no se usa gamescope igual puedas seleccionarlo en
-         botones simples» */
-      {
-        int sw = 0, sh = 0;
-        std::sscanf(val("salida").c_str(), "%dx%d", &sw, &sh);
-        const double fac = integ::factorMako(ef);
-        if (val("gamescope") == "1") {
-          Hud::ItemPanel nf;
-          nf.tipo = Hud::ItemPanel::Nota;
-          nf.rotulo = idioma::trf("MAKO sube ×{}: de la resolución de renderizado a la de salida, las de GAMESCOPE", {conDecimal(fac > 0.0 ? fac : pe.escalaFactor, 2)});
-          pon(nf, "");
-        } else {
-          Hud::ItemPanel fa;
-          fa.tipo = Hud::ItemPanel::Opciones, fa.rotulo = idioma::tr("Resolución de renderizado"), fa.elegido = -1, fa.propio = propio("render");
-          for (const integ::Resolucion *x : resolucionesDeMako((double)sh)) {
-            int w = 0, h = 0;
-            std::sscanf(x->medida, "%dx%d", &w, &h);
-            if (val("render") == x->medida) fa.elegido = (int)fa.opciones.size();
-            fa.opciones.push_back(x->abrev);
-            fa.ayudas.push_back(std::to_string(w) + " × " + std::to_string(h) + " · ×" + conDecimal(h > 0 ? (double)sh / h : 1.0, 2));
-          }
-          if (!fa.opciones.empty()) pon(fa, "integ:mako_render");
-          Hud::ItemPanel nf;
-          nf.tipo = Hud::ItemPanel::Nota;
-          nf.rotulo = idioma::trf("MAKO sube ×{} hasta {} × {} (la resolución de salida, en GAMESCOPE)", {conDecimal(fac > 0.0 ? fac : pe.escalaFactor, 2), std::to_string(sw), std::to_string(sh)});
-          pon(nf, "");
-        }
-      }
-      Hud::ItemPanel ni;
-      ni.tipo = Hud::ItemPanel::Opciones, ni.rotulo = idioma::tr("Nitidez"), ni.opciones = {"0,3", "0,5", "0,8", "1"};
-      const double ns[4] = {0.3, 0.5, 0.8, 1.0};
-      ni.elegido = -1;
-      for (int k = 0; k < 4; k++)
-        if (std::fabs(pe.escalaNitidez - ns[k]) < 0.01) ni.elegido = k;
-      if (ni.elegido < 0) ni.elegido = 4, ni.opciones.push_back(conDecimal(pe.escalaNitidez, 2));
-      pon(ni, "integ:mako_nitidez");
-      Hud::ItemPanel nm;
-      nm.tipo = Hud::ItemPanel::Nota;
-      nm.rotulo = (jid.empty() ? idioma::trf("{} juegos", {std::to_string(exesEsc.size())}) : exeEsc) + " · " +
-                  std::string(idioma::tr("va en su perfil de MAKO; se aplica al abrir el juego"));
-      pon(nm, "");
-    }
-    if (!conMako) {
-      /* por que no se puede elegir MAKO aqui, si no se puede */
-      Hud::ItemPanel nn;
-      nn.tipo = Hud::ItemPanel::Nota;
-      if (!mako::instalado()) nn.rotulo = idioma::tr("Con MAKO: hace falta tener MAKO instalado.");
-      else if (exeEsc.empty()) nn.rotulo = idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).");
-      if (!nn.rotulo.empty()) pon(nn, "");
-    }
-  }
-
   /* (v1.27) el limite de FPS (Rodolfo: «si quiero un refresh rate limitado, que se autoajusten para que no se conflictuen
      y no causen los tirones»). Uno solo, y lo aplica nuestra capa dentro del juego: gamescope y MAKO no hay que tocarlos */
+  sec.rotulo = idioma::tr("FLUIDEZ");   /* (v1.38) iba bajo REESCALADO, que subio */
+  pon(sec, "");
   {
     /* «Pantalla» (Rodolfo: «siempre considera el max de cada monitor», «un limite bajo como el de 75 si no corre en fifo
        corre horrendo», «no te lo exijo, pero detectalo»): FIFO forzado, un cuadro por refresco de la pantalla en la que

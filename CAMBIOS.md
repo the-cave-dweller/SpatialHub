@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.38: el reescalado, arriba y desplegable (v1.38)
+
+Rodolfo: «mueve upscaling sobre los parametros y que ese sea dropdown». En Integraciones, «Reescalado» va encima de
+«Parámetros» y se despliega: plegado de fábrica (se recuerda), con lo puesto a la derecha (Nada, Gamescope · FSR o NIS,
+MAKO). El «Límite de FPS», que iba debajo de él sin título propio, queda en «Fluidez», antes de Gamescope. Probado en el
+panel de prueba: plegado, abierto y al elegir Gamescope.
+
 ## Versión 1.37: 16:9 / 16:10, solo en el monitor 4:3 (v1.37)
 
 Rodolfo: «16:9 and 16:10 option must only be shown if a 4:3 monitor is currently shown, not on normal scale monitor menus».

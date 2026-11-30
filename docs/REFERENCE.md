@@ -25,7 +25,11 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.37
+## New in 1.38
+
+- **Upscaling**, in Integrations, sits above Parameters as a drop-down; collapsed, it shows what is set.
+
+### New in 1.37
 
 - **Gamescope's 16:9 / 16:10 choice** is only shown while the hub is on a 4:3 monitor.
 

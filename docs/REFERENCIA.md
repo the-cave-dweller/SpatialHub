@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.37
+## Lo nuevo de la 1.38
+
+- **Reescalado**, en Integraciones, va arriba de Parámetros y se despliega; plegado dice lo que hay puesto.
+
+### Lo nuevo de la 1.37
 
 - **La proporción 16:9 / 16:10 de gamescope** sale solo con el hub en un monitor de 4:3.
 
