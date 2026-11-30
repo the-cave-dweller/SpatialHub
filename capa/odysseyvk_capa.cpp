@@ -288,18 +288,13 @@ struct Dispositivo {
      `usoComoProfundidad`, the present number) */
   std::unordered_set<VkImage> profundidadesDlss;
   std::unordered_map<VkImage, long> usoComoProfundidad;
-  /* (v1.43) how each depth image was last drawn into (when, in order, and in how many passes since it was cleared; and the
-   same from before its last clear), the other one of the pair a game alternates and when it last won, the last order copied,
-   and whether the card is NVIDIA's (see copiaPorUso) */
-  struct DepthUse {
-    uint64_t order = 0, orderBefore = 0;
-    int passes = 0, passesBefore = 0;
-  };
-  std::unordered_map<VkImage, DepthUse> depthUse;
-  uint64_t depthPass = 0, copiedOrder = 0;
-  VkImage profPair = VK_NULL_HANDLE;
+  /* (v1.44) the pair a game alternates, one depth image per frame (see copiaPorUso): the other one, when it last won a
+   frame, how many times the game has gone from one to the other in each of the last 8 frames, the one being drawn into now
+   and in how many passes, and the passes of each one's last turn. And whether the card is NVIDIA's */
+  VkImage profPair = VK_NULL_HANDLE, runImage = VK_NULL_HANDLE;
   long depthFrames = 0, pairWonAt = -100;
-  int pairsTold = 0;
+  int runPasses = 0, runSwitches = 0, switchesBy[8] = {}, pairsTold = 0;
+  std::unordered_map<VkImage, int> lastRunPasses;
   bool nvidia = false;
   VkImage profElegida = VK_NULL_HANDLE;
   bool profAvisada = false;
@@ -1349,12 +1344,13 @@ void elegirPorUso(Dispositivo *d) {
   if (d->profUso != VK_NULL_HANDLE) d->usoLimpiezasAntes = d->usoLimpiezas;
   d->usoLimpiezas = 0;
   if (mejor == VK_NULL_HANDLE) return;
-  d->depthFrames++;
+  d->switchesBy[d->depthFrames++ % 8] = d->runSwitches;
+  d->runSwitches = 0;
   if (mejor == d->profUso) {
     d->candidataVeces = 0, d->usoPasadas = pasadas;
     return;
   }
-  /* (v1.43) the pair: a game that keeps the previous frame's depth alternates two images, one per frame (Raji) */
+  /* (v1.44) the pair: a game that keeps the previous frame's depth alternates two images, one per frame (Raji) */
   bool twins = false;
   if (auto e = d->imagenes.find(d->profUso); e != d->imagenes.end()) {
     const Imagen &a = e->second, &b = d->imagenes[mejor];
@@ -1365,7 +1361,14 @@ void elegirPorUso(Dispositivo *d) {
       d->profPair = mejor, d->pairWonAt = d->depthFrames;
     }
   }
-  if (mejor != d->profCandidata) d->profCandidata = mejor, d->candidataVeces = 0;
+  /* two images that alternate are one same candidate (v1.44): apart, neither would ever win 3 frames in a row */
+  auto candidate = d->imagenes.find(d->profCandidata);
+  const bool sameShape = candidate != d->imagenes.end() && candidate->second.w == d->imagenes[mejor].w &&
+                         candidate->second.h == d->imagenes[mejor].h && candidate->second.formato == d->imagenes[mejor].formato;
+  if (mejor != d->profCandidata) {
+    if (!sameShape) d->candidataVeces = 0;
+    d->profCandidata = mejor;
+  }
   const bool sinElegida = d->profUso == VK_NULL_HANDLE || !d->imagenes.count(d->profUso);
   if (++d->candidataVeces < 3 && !sinElegida) return;
   d->profPair = twins ? d->profUso : VK_NULL_HANDLE;
@@ -1375,44 +1378,63 @@ void elegirPorUso(Dispositivo *d) {
     anota("[uso] la profundidad por uso: %p %ux%u %s, %d pasadas de dibujo en el cuadro (la pantalla, %ux%u)", (void *)mejor,
           m.w, m.h, formato(m.formato).c_str(), pasadas, d->salidaW, d->salidaH);
 }
-/* before starting a drawing pass, WITHOUT g_mx: if it clears the chosen one, what it has is copied first */
+/* with g_mx: is the game alternating profUso and profPair, one frame each? They take turns: about one change per frame, and
+   the other one still wins frames. A game that draws into both in each frame changes twice or more (Unreal's custom depth,
+   of the same size) */
+bool pairActive(Dispositivo *d) {
+  if (d->profPair == VK_NULL_HANDLE || !d->imagenes.count(d->profPair) || d->depthFrames - d->pairWonAt > 4) return false;
+  int sum = 0;
+  for (int x : d->switchesBy) sum += x;
+  return sum >= 5 && sum <= 11;
+}
+/* before starting a drawing pass, WITHOUT g_mx: if it clears the chosen one, what it has is copied first. (v1.44) With a pair,
+   when the game goes from one image to the other, the one it leaves holds the frame it has just finished: that one is copied.
+   MEASURED in Raji (30 Nov, its passes recorded): each frame's first three passes into its image come before the clear, and it
+   keeps the previous frame's: copying only on the clear of the chosen one, 12 depths per second for a game at 24, each one two
+   frames old. Its layout is not known here; NVIDIA's driver does not look at it when copying (DLSS's way, above, does the
+   same). On the other cards, the one being cleared, which is: one per frame, though older */
 void copiaPorUso(Dispositivo *d, VkCommandBuffer cb, const VkRenderingInfo *ri) {
   const VkRenderingAttachmentInfo *pa = ri->pDepthAttachment;
-  if (!pa || pa->imageView == VK_NULL_HANDLE || pa->loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR) return;
-  if (ri->flags & VK_RENDERING_RESUMING_BIT) return;   /* it resumes a suspended pass: nothing can be recorded in between */
+  if (!pa || pa->imageView == VK_NULL_HANDLE) return;
+  const bool clears = pa->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR;
   std::lock_guard<std::mutex> g(g_mx);
   if (d->profUso == VK_NULL_HANDLE) return;
   auto v = d->vistas.find(pa->imageView);
   if (v == d->vistas.end()) return;
-  const VkImage cleared = v->second.img;
-  if (cleared != d->profUso && cleared != d->profPair) return;
-  if (cleared == d->profUso) d->usoLimpiezas++;
-  if (!usoVale(d)) return;
-  /* (v1.43) With a pair, what has just been finished is the OTHER one: the one being cleared holds the frame before it.
-     MEASURED in Raji (30 Nov): copying only when the chosen one was cleared, 12 depths per second for a game at 24, and each
-     one two frames old when copied: the edges came apart on moving. It is a pair while the other one wins frames (within the
-     last 4) and is drawn into in a similar number of passes (so that Unreal's custom depth, of the same size but of one
-     pass, does not pass for it). The other one's layout is not known here; NVIDIA's driver does not look at it when copying
-     (DLSS's way, above, does the same). On the other cards, the one being cleared: still one per frame, though older */
-  VkImage source = cleared;
-  VkImageLayout layout = pa->imageLayout;
-  const VkImage other = cleared == d->profUso ? d->profPair : d->profUso;
-  bool pair = false;
-  if (other != VK_NULL_HANDLE && other != cleared && d->imagenes.count(other) && d->depthFrames - d->pairWonAt <= 4) {
-    const auto mine = d->depthUse.find(cleared), theirs = d->depthUse.find(other);
-    if (mine != d->depthUse.end() && theirs != d->depthUse.end() && theirs->second.passes * 2 >= mine->second.passesBefore) {
-      /* this pass is already counted in its use (empezarAmbito goes first): what it had is in the `Before` ones */
-      if (theirs->second.order > mine->second.orderBefore) {   /* the frame's first clear: the other one is the last drawn into */
-        if (theirs->second.order == d->copiedOrder) return;
-        d->copiedOrder = theirs->second.order;
-        pair = true;
-        if (d->nvidia) source = other, layout = VK_IMAGE_LAYOUT_UNDEFINED;
-      } else if (d->presentes - d->usoCopiadaEn < 4) {
-        return;   /* it clears the same one again within the frame (or its passes are recorded out of order) */
-      }
+  const VkImage img = v->second.img;
+  if (img != d->profUso && img != d->profPair) return;
+  if (clears && img == d->profUso) d->usoLimpiezas++;
+  /* the turn: the image left behind has just been finished */
+  VkImage finished = VK_NULL_HANDLE;
+  int finishedPasses = 0;
+  if (img != d->runImage) {
+    if (d->runImage != VK_NULL_HANDLE && (d->runImage == d->profUso || d->runImage == d->profPair)) {
+      finished = d->runImage, finishedPasses = d->runPasses;
+      d->lastRunPasses[finished] = finishedPasses;
+      d->runSwitches++;
     }
+    d->runImage = img, d->runPasses = 0;
   }
-  if (!pair && (cleared != d->profUso || d->usoCopiadaEn == d->presentes)) return;
+  d->runPasses++;
+  if (ri->flags & VK_RENDERING_RESUMING_BIT) return;   /* it resumes a suspended pass: nothing can be recorded in between */
+  if (!usoVale(d)) return;
+  const bool pair = pairActive(d);
+  VkImage source = VK_NULL_HANDLE;
+  VkImageLayout layout = pa->imageLayout;
+  if (pair && d->nvidia) {
+    auto before = d->lastRunPasses.find(img);
+    const bool enough = before == d->lastRunPasses.end() || finishedPasses * 2 >= before->second;
+    if (finished != VK_NULL_HANDLE && d->imagenes.count(finished) && enough) source = finished, layout = VK_IMAGE_LAYOUT_UNDEFINED;
+  } else if (pair) {
+    if (clears && d->usoCopiadaEn != d->presentes) source = img;
+  }
+  /* without a pair, as always: the chosen one, when it is cleared, once per present. With one, only if nothing has come out in
+     4 presents */
+  if (source == VK_NULL_HANDLE) {
+    if (!clears || img != d->profUso || d->usoCopiadaEn == d->presentes) return;
+    if (pair && d->presentes - d->usoCopiadaEn < 4) return;
+    source = img;
+  }
   auto it = d->imagenes.find(source);
   if (it == d->imagenes.end()) return;
   d->usoCopiadaEn = d->presentes;
@@ -1675,8 +1697,9 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage img, const VkAl
     if (d->ultimaCreada == img) d->ultimaCreada = VK_NULL_HANDLE;
     d->profundidadesDlss.erase(img);
     d->usoComoProfundidad.erase(img);
-    d->depthUse.erase(img);
+    d->lastRunPasses.erase(img);
     if (d->profPair == img) d->profPair = VK_NULL_HANDLE;
+    if (d->runImage == img) d->runImage = VK_NULL_HANDLE;
     if (d->profElegida == img) d->profElegida = VK_NULL_HANDLE;
     d->profAnunciadas.erase(img);
     /* (v1.13) we read it just now: it is set aside (see kAplazar) */
@@ -2404,10 +2427,6 @@ void empezarAmbito(Dispositivo *d, VkCommandBuffer cb, const VkRenderingInfo *ri
     auto v = d->vistas.find(ri->pDepthAttachment->imageView);
     if (v != d->vistas.end()) {
       d->usoComoProfundidad[v->second.img] = d->presentes;
-      Dispositivo::DepthUse &u = d->depthUse[v->second.img];   /* (v1.43) */
-      if (ri->pDepthAttachment->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) u.orderBefore = u.order, u.passesBefore = u.passes, u.passes = 0;
-      u.order = ++d->depthPass;
-      u.passes++;
       d->pasadasCuadro[v->second.img]++;   /* (v1.18) for the depth by use */
     }
   }
@@ -2981,7 +3000,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   }
   VkPhysicalDeviceProperties pp{};
   inst->props(fisico, &pp);
-  d->nvidia = pp.vendorID == 0x10DE;   /* (v1.43) see copiaPorUso */
+  d->nvidia = pp.vendorID == 0x10DE;   /* (v1.44) see copiaPorUso */
   std::string ext;
   for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
     if (std::strstr(ci->ppEnabledExtensionNames[i], "NVX")) ext += std::string(" ") + ci->ppEnabledExtensionNames[i];

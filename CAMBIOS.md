@@ -29,6 +29,20 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.44: Raji, una profundidad por cuadro (v1.44)
+
+- **Los juegos que alternan dos imágenes de profundidad** (Rodolfo, con Raji: «jitter en los bordes, especialmente notorio al
+  moverse»). Raji guarda la del cuadro anterior y dibuja cada cuadro en una de las dos. La capa solo copiaba al limpiarse *la
+  elegida*: una de cada dos, y con dos cuadros de retraso. El primer arreglo, en la rama, esperaba que la limpieza fuera la
+  primera pasada y Raji hace tres antes: acabó en una de cada cuatro (registro de Rodolfo: juego a 54, capa a 13). Grabadas
+  las pasadas del juego, la capa sigue ahora los turnos: cuando el juego pasa de una imagen a la otra, copia la que acaba de
+  dejar (en NVIDIA; en las demás, la que se limpia, una por cuadro aunque más vieja). Solo si hay un cambio de turno por
+  cuadro, para no confundirla con la profundidad auxiliar de Unreal. MEDIDO con Raji en una copia, sin ventana: 202
+  profundidades por segundo con el juego a 202, y enteras. Con un programa que imita su secuencia: 150 de 150 y un cuadro de
+  retraso, antes 37 y dos. Los de una sola imagen, igual que antes.
+- Una pareja que alterna cuenta como un mismo candidato: antes ninguna ganaba tres cuadros seguidos y la capa podía quedarse
+  con una imagen vieja. Los cuadros generados (MAKO) siguen con la profundidad del último de verdad.
+
 ## Versión 1.43: los bordes raspados, y el texto en un solo plano (v1.43)
 
 - **Los bordes raspados eran del cambio de la 1.42** (Rodolfo, con Raji: «se ve mucho mejor pero aun hay bordes un poco
@@ -47,12 +61,6 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   bandas, la caja completa de lo marcado (la segunda línea de un subtítulo salía torcida).
 - **Los menús sin escena, planos** (Rodolfo, con el de partidas de Stray): con casi todo el cuadro en el cielo, todo caía en el
   tope de dentro, 54 píxeles entre los ojos con el preajuste fuerte.
-- **Los juegos que alternan dos imágenes de profundidad** (Raji, con una captura: el borde de un poste a escalones). La capa
-  solo copiaba al limpiarse *la elegida*, o sea una de cada dos, y ya con dos cuadros. Ahora copia una por cuadro, la del
-  cuadro que acaba de terminar (en NVIDIA; en las demás, una por cuadro pero con dos). Para no confundirla con otra imagen
-  auxiliar del mismo tamaño, la pareja tiene que ganar cuadros y dibujarse en un número parecido de pasadas. MEDIDO con un
-  programa de prueba en la 4090, sin ventana: 75 profundidades y 2 cuadros de retraso con la 1.42; 150 de 150 y 1 cuadro
-  ahora. Con una sola imagen, igual que antes: 150 y 1. Los cuadros generados (MAKO) siguen con la del último de verdad.
 
 ## Versión 1.42: lo aprendido en Windows, la cabeza y los bordes de los juegos (v1.42)
 

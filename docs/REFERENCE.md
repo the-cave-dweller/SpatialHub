@@ -25,10 +25,13 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.43
+## New in 1.44
+
+- **Games that alternate two depth images** (Raji): one per frame, one frame fresher.
+
+### New in 1.43
 
 - **Game edges** are no longer scraped, and finer while the image is still.
-- **Games that alternate two depth images** (Raji): one per frame, one frame fresher.
 - **A page's text** stays on a single plane, in the performance mode too. Menus with no scene behind are flat.
 
 ### New in 1.42
