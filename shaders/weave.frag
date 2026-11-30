@@ -48,7 +48,8 @@ layout(set = 0, binding = 3) uniform WeaveParams {
                       spreading per eye) and each eye's view is SEARCHED point by point, see buscaVista ·
                       z = 1 the refined depth is already done in uFino (see profFuente) ·
                       w = 1 the map brings in .gba the colour of the image that gave it · w = 2 (v1.45) and the depth is the
-                      game's own, exact: where the colour cannot decide, the map does · w = 3 the native one, as before 1.45 */
+                      game's own, exact: where the colour cannot decide, the map does · w = 3 the game's, as before 1.43 · w = 4
+                      (v1.47) the game's, with each point's colour read from the image of NOW */
     vec4 tun11;    /* x = 1: the player bar's rows are shown whole and as they are, as from v0.81 to v0.89
                       (`barra_2d = entera`), instead of the new strip (v0.90) ·
                       y = 1: the depth debug view (v1.12, see below) ·
@@ -290,6 +291,8 @@ vec2 afinar(vec2 uv, float gF, float gN) {
         }
     }
     float zona = smoothstep(2.0, 3.0, salto);
+    /* (v1.47) the game's depth with a fast image: no cut (tun10.w goes from 4 to 4.99) */
+    if (P.tun10.w > 3.5) zona *= 1.0 - clamp((P.tun10.w - 4.0) / 0.99, 0.0, 1.0);
     if (zona <= 0.0)
         return vec2(bil, 0.0);
     /* Only a NARROW ramp is cut (experimental branch, with the "relief reach"). The threshold above is in pixels of shift,
@@ -350,7 +353,12 @@ vec2 afinar(vec2 uv, float gF, float gN) {
                is renewed some 6 times per second and between one and the next the image keeps moving; with the colours of
                THEN for each side and the pixel of NOW, the edge follows the object even if the map is late (up to one map
                point, 7 pixels). If it does not bring it (a map from a file), it is read from the current image. */
-            vec3 cq = P.tun10.w >= 1.0
+            /* (v1.47) the game's depth (w = 4) is of another frame than the map's colours: it comes one or two frames ahead of
+               them (MEASURED in Raji, with the pairing: «taken 2 frames back (0.0945 / 0.1075 / 0.1166)»), and by the time the map
+               is on the screen the image has caught up with it. With the colours of THEN, the points of an edge had the depth of
+               one moment and the colour of another, and the cut came out with teeth. MEASURED in a simulation with the post
+               moving at 300 px/s: wrong points next to the edge 23.5 % with them, 4.3 % with those of now */
+            vec3 cq = (P.tun10.w > 0.5 && P.tun10.w < 3.5)
                           ? texelFetch(uDepth, clamp(ivec2(base + q), ivec2(0), ivec2(tam) - 1), 0).gba
                           : colorMedio((base + q + 0.5) / tam, 0.25 * pxMapa);
             if (r >= 1 && r <= 2 && c >= 1 && c <= 2)
@@ -384,7 +392,7 @@ vec2 afinar(vec2 uv, float gF, float gN) {
                      (D[8] + D[9] + D[10] + D[11]) - (D[4] + D[5] + D[6] + D[7])) / (4.0 * pxMapaG);
     vec3 cTan = c0;
     float gradL = length(grad);
-    if (gradL > 1e-6 && P.tun10.w < 2.5) {
+    if (gradL > 1e-6 && (P.tun10.w < 2.5 || P.tun10.w > 3.5)) {
         vec2 paso = vec2(-grad.y, grad.x) / gradL * 2.5 / P.res.xy;
         vec3 acc = c0;
         float tot = 1.0;
@@ -427,7 +435,7 @@ vec2 afinar(vec2 uv, float gF, float gN) {
          scattering steps at random over the screen. (A moving object does fit: where the background was there is now object
          colour, or the other way round, and there the cut follows the object.) */
     float fiable = 1.0;
-    if (P.tun10.w >= 1.0) {
+    if (P.tun10.w > 0.5 && P.tun10.w < 3.5) {
         vec3 aqui = mix(mix(centro[0], centro[1], f.x), mix(centro[2], centro[3], f.x), f.y);
         vec3 ahora = colorMedio(uv, 0.5 * pxMapa);       /* the current colour, at the map's scale */
         float igual = 1.0 - smoothstep(0.06, 0.16, length(ahora - aqui));

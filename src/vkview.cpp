@@ -4321,12 +4321,14 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               const std::string v = strLower(od->second);
               const bool si = !(v == "no" || v == "0" || v == "apagar");
               if (std::strcmp(clave, "hud_plano") == 0) ponerHudPlano(si);
-              else red.setUsarJuego(si);
+              else if (!vistazoInicial) red.setUsarJuego(si);   /* (v1.47) likewise */
               std::printf("[ajustes] %s: %s\n", clave, si ? "si" : "no");
               std::fflush(stdout);
             }
           /* (v1.46) `fuente_profundidad = dlss|neural|nativa`: the settings window's depth mode, the same as the capsule */
-          if (const auto of = palabras.find("fuente_profundidad"); of != palabras.end()) {
+          /* not what the file brought from before this viewer: serve.conf says it, and an old order of the panel's would undo
+             a click on the pill */
+          if (const auto of = palabras.find("fuente_profundidad"); of != palabras.end() && !vistazoInicial) {
             const std::string v = strLower(of->second);
             ui.depthSourceAsked = v == "neural" ? 2 : v == "nativa" ? 3 : 1;
           }
@@ -5667,7 +5669,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
 #endif
         {   /* workshop (v1.45): ODYSSEYVK_EXACT_DEPTH=2, the fixed map counts as the game's own depth */
           const char *e = std::getenv("ODYSSEYVK_EXACT_DEPTH");
-          wv.setExactDepth(e && e[0] == '2' ? 2 : 1);
+          const float x = e ? (float)std::atof(e) : 1.0f;
+          wv.setExactDepth(x >= 2.0f && x < 5.0f ? x : 1.0f);
         }
         const bool subido = conGuia.empty() ? wv.setDepthMap(mfMapa.data(), mfW, mfH, &errmf)
                                             : wv.setDepthMapGuia(conGuia.data(), mfW, mfH, &errmf);
@@ -6087,6 +6090,33 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       }();
       const double intervaloMapas = red.usandoJuego() ? std::min(kIntervaloMapas, kIntervaloJuego) : kIntervaloMapas;
       const bool tocaMapa = now - ultimaEstim >= intervaloMapas * 0.97;   /* 3 % of slack for the clock */
+      /* (v1.47) WITH THE GAME'S DEPTH, ONE MAP PER DEPTH, WHEN IT SUITS THE IMAGE. Rodolfo, with Raji: «DLSS in movement looks
+         terrible». The depth comes out before the image of its frame (the frame generation holds each real frame until the next
+         one, and the capture adds its own): some 45 ms with it and 35 without. The edges are refined with the colours of now
+         (weave.frag, w = 4), and that only holds while the map and the image are within some 15 ms of each other (SIMULATED,
+         with a post at 300 px/s: 3 to 5 % of wrong points next to the edge; at 33 ms, 32). So the map is not made by a clock
+         (24 per second, with a wait for the small copy in between: it was 20 to 60 ms old): it starts when the depth comes out
+         (`kDelay` later with the frame generation, so that the middle of its life falls on the image), with the last small copy
+         that arrived. ODYSSEYVK_DEPTH_DELAY=<ms> fixes the wait; `mapas_por_segundo_juego` is the cap (60 by default here) */
+      static uint64_t gameSeq = 0, gameSeqDone = 0;
+      static double gameSeqAt = 0.0, smallCopyAt = -10.0;
+      static bool smallCopyReady = false;
+      static const double kDelayFixed = [] {
+        const char *e = entornoOdyssey("ODYSSEYVK_DEPTH_DELAY");
+        const double v = e ? std::atof(e) : -1.0;
+        return v >= 0.0 && v <= 100.0 ? v / 1000.0 : -1.0;
+      }();
+      const bool fromGame = red.usandoJuego() && gameDepthMode() == GameDepth::kNow;
+      bool gameMapDue = false;
+      if (fromGame) {
+        const uint64_t s = gameDepthSeq();
+        if (s != gameSeq) gameSeq = s, gameSeqAt = now;
+        const Hud::State::Fg &fgNow = ui.hud.state().fg;
+        const double wait = kDelayFixed >= 0.0 ? kDelayFixed : fgNow.enJuego && fgNow.puesta && fgNow.multiplicador > 1 ? 0.010 : 0.0;
+        const double cap = std::getenv("ODYSSEYVK_MAPAS_SEG_JUEGO") ? kIntervaloJuego : 1.0 / 60.0;
+        /* with nothing new for a while, a map all the same: it is how DepthNet finds out that the depth is gone */
+        gameMapDue = (gameSeq != gameSeqDone && now - gameSeqAt >= wait && now - ultimaEstim >= cap * 0.97) || now - ultimaEstim > 0.25;
+      }
       /* (v1.26) the small copy is no longer read here waiting for the card (VkWeave::readSmall, the log's «leer»): it is
          asked for, the next frame's order paints it and it is collected some frames later, without waiting */
       static bool chicoPedido = false;
@@ -6095,11 +6125,18 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         const double tLee0 = glfwGetTime();
         if (wv.tomarChico(chico)) {
           chicoPedido = false, chicoListo = true;
+          smallCopyReady = true, smallCopyAt = now;
           medLeeMs += (glfwGetTime() - tLee0) * 1000.0;
           medLeeMax = std::max(medLeeMax, (glfwGetTime() - tLee0) * 1000.0);
           medLeeN++;
         } else if (!wv.chicoPendiente()) {
           chicoPedido = false;   /* it was cancelled (another read used its image): it will be asked for again */
+        }
+      } else if (fromGame) {
+        /* the small copy goes on being asked for all the time: it is only for the signs and the stillness of the image */
+        if (newSource && wv.hasSource() && now - smallCopyAt >= 1.0 / 70.0) {
+          std::string cerr;
+          if (wv.pedirChico(&cerr)) chicoPedido = true;
         }
       } else if (!hiloRed.ocupado && tocaMapa && ((newSource && convSalto >= cadaConv) || now - ultimaEstim > 0.5) &&
                  wv.hasSource()) {
@@ -6112,7 +6149,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           std::fprintf(stderr, "[conversor] no se pudo pedir el cuadro pequeno (%d): %s\n", (int)convFallos, cerr.c_str());
         }
       }
+      if (fromGame) chicoListo = smallCopyReady && gameMapDue;
       if (chicoListo && !hiloRed.ocupado) {
+        if (fromGame) convSalto = 0, ultimaEstim = now, gameSeqDone = gameSeq;
         std::string cerr;
         const bool leido = chico.size() == (size_t)wv.converterSize() * (size_t)wv.converterSize() * 4u;
         if (leido) {
@@ -6171,7 +6210,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           const char *e = std::getenv("ODYSSEYVK_EXACT_DEPTH");
           return !(e && e[0] == '0');
         }();
-        wv.setExactDepth(!red.usandoJuego() ? 1 : gameDepthAsBefore() ? 3 : kExactDepth ? 2 : 1);
+        wv.setExactDepth(!red.usandoJuego() ? 1.0f : gameDepthMode() == GameDepth::kNow ? 4.0f + 0.99f * red.motionSoft() : gameDepthMode() == GameDepth::kBefore ? 3.0f : kExactDepth ? 2.0f : 1.0f);
         const bool subido = rgW > 0 && mapaRG.size() == (size_t)rgW * (size_t)rgH * 4u
                                 ? wv.setDepthMapGuia(mapaRG.data(), rgW, rgH, &cerr)
                                 : mapaRG.size() == mapa.size() * 2

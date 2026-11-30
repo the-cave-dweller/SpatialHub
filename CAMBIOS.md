@@ -29,13 +29,24 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Versión 1.47: la profundidad del juego, como antes (v1.47)
+## Versión 1.47: los bordes de los juegos en movimiento (v1.47)
 
-- **DLSS con el tratamiento de la nativa** (Rodolfo, comparando en Raji los tres modos: «mi nativa es mejor que el DLSS, pero peor
-  que la neural»). La nativa ya iba como en su Cyberpunk (la 1.24) y DLSS con lo nuevo de la 1.43 a la 1.45, que en las capturas
-  daba más separación en el poste. Ahora las dos llevan lo de antes: la última profundidad, el mapa de 518, los dos planos y el
-  corte por color. `ODYSSEYVK_GAME_DEPTH=new` vuelve al emparejado, el mapa fino y el corte exacto, para comparar. Queda por
-  averiguar por qué la red se ve mejor.
+- **Los bordes al moverse** (Rodolfo, en Raji: «DLSS in movement looks terrible», «mi nativa es mejor que el DLSS, pero peor que la
+  neural» y «los bordes mas limpios son los neural»). La profundidad del juego sale antes que la imagen de su cuadro (MAKO lo
+  retiene, y luego la captura): en su registro, el emparejado de la 1.45 decía 1 o 2 cuadros. Emparejarla con la imagen del mapa
+  la dejaba aún más atrás al enseñarla, y cortar a lo duro un mapa tarde sacaba dientes. Ahora, la última profundidad con los
+  colores de la imagen de **ahora**, y cuando el mapa y la imagen se alejan, más suave:
+  - El afinado lee el color de cada punto en la imagen de ahora, no en la de cuando se hizo el mapa. MEDIDO en la 4090 con un
+    poste y la sonda 15, con la imagen 4 píxeles por delante o por detrás del mapa: puntos mal junto al canto 27 % antes y 3 %
+    ahora (opaco), 28 % y 8 % (translúcido); a 8 píxeles, 40 % y 15 %, 34 % y 28 %.
+  - **Un mapa por cada profundidad**, al salir (con la generación de cuadros, 10 ms después), en vez de 24 por segundo y con la
+    espera de la copia pequeña en medio. El mapa tarda 8 a 10 ms, no 17 a 20: la lectura, de 12 ms a 5,5, y la limpieza de motas
+    repartida en cuatro (0 puntos distintos). MEDIDO: 57 por segundo, con el juego a 57.
+  - **Suave cuando la imagen corre** (250 a 700 px/s de pantalla, y nítido quieto): el corte se apaga y el mapa se difumina, como el
+    de la red. MEDIDO: a 8 píxeles del mapa, la rugosidad del borde, de 1,44 a 0,37. `ODYSSEYVK_MOTION_SOFT=0` lo quita.
+- **DLSS y Nativa llevan lo mismo** (última profundidad, mapa de 518, los dos planos). `ODYSSEYVK_GAME_DEPTH=before` deja la nativa de
+  la 1.45, y `=new`, el emparejado de la 1.45 (con el mapa fino y el corte exacto).
+- Una orden vieja de la ventana de ajustes ya no pisa el modo elegido en la pastilla al abrir el visor.
 
 ## Versión 1.46: las láminas oscuras en rendimiento, y el monitor de FPS apaga los vídeos (v1.46)
 

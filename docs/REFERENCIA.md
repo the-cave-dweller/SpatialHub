@@ -28,7 +28,7 @@ Lo que tienes:
 
 ## Lo nuevo de la 1.47
 
-- La profundidad del juego (DLSS y nativa) vuelve al tratamiento de antes.
+- **Bordes de los juegos en movimiento**: la profundidad va al ritmo del juego, con los colores de la imagen de ahora, y se suaviza al correr.
 
 ### Lo nuevo de la 1.46
 

@@ -21,12 +21,16 @@ void ponerHudPlano(bool si);
 /* (v1.45) where the game's depth comes from: 0 = the layer decides · 1 = DLSS's (by default) · 2 = the most used buffer */
 void ponerFuenteJuego(int source);
 int fuenteJuego();
-/* (v1.47) the game's depth as before 1.43, for DLSS's and the native one: the last depth, the 518 map and the two planes.
-   Rodolfo, with Raji: «mi nativa es mejor que el DLSS, pero peor que la neural», with the native one already so (1.45) and
-   DLSS's with the new treatment. ODYSSEYVK_GAME_DEPTH=new: pairing, finer map and the exact cut, to compare */
-bool gameDepthAsBefore();
+/* (v1.47) how the game's depth (DLSS's and the native one) is treated. By default, kNow: the last depth, the 518 map, the two
+   planes and, in the refining, the colours of the image of now. Rodolfo, with Raji: «mi nativa es mejor que el DLSS, pero peor
+   que la neural» and «DLSS in movement looks terrible». ODYSSEYVK_GAME_DEPTH=before (as before 1.43: with the map's colours) or
+   new (1.45's: pairing by frame, finer map and the exact cut), to compare */
+enum class GameDepth { kNow, kBefore, kNew };
+GameDepth gameDepthMode();
 /* (v1.45) is a game with the layer open? (it exists, and its process is alive) */
 bool gameLayerPresent();
+/* (v1.47) the number of the last depth the layer has written (0 = none): from any thread */
+uint64_t gameDepthSeq();
 bool hudPlano();
 
 /* (v1.43) the same nearness with more points (about 1282 across, in the game's own aspect ratio) */
@@ -89,7 +93,7 @@ private:
   double tasaDesde_ = 0.0;
   uint64_t tasaSeq0_ = 0, tasaPres0_ = 0;
   float fpsJuego_ = 0.0f, fpsCapa_ = 0.0f;
-  std::vector<uint8_t> crudo_;
+  std::vector<float> dep_;   /* (v1.47) the whole depth, 0..1 (kept between maps: filling 15 MB of new memory cost more than copying it) */
   std::vector<float> fila_;
   std::string desc_;
 };

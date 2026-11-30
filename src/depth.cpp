@@ -1210,6 +1210,31 @@ void DepthNet::detectarBandas() {
   }
 }
 
+/* (v1.47) a Gaussian blur of the map (n x n), for the game's edges when the image moves fast: see DepthNet::estimate */
+static void softenMap(std::vector<float> &v, int n, float sigma) {
+  if (sigma < 0.1f || (int)v.size() != n * n) return;
+  const int r = std::max(1, (int)std::ceil(2.5f * sigma));
+  std::vector<float> k((size_t)(2 * r + 1));
+  float total = 0.0f;
+  for (int i = -r; i <= r; i++) total += k[(size_t)(i + r)] = std::exp(-0.5f * (float)(i * i) / (sigma * sigma));
+  for (float &x : k) x /= total;
+  std::vector<float> t(v.size());
+#pragma omp parallel for schedule(static)
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++) {
+      float s = 0.0f;
+      for (int i = -r; i <= r; i++) s += k[(size_t)(i + r)] * v[(size_t)y * n + std::max(0, std::min(n - 1, x + i))];
+      t[(size_t)y * n + x] = s;
+    }
+#pragma omp parallel for schedule(static)
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++) {
+      float s = 0.0f;
+      for (int i = -r; i <= r; i++) s += k[(size_t)(i + r)] * t[(size_t)std::max(0, std::min(n - 1, y + i)) * n + x];
+      v[(size_t)y * n + x] = s;
+    }
+}
+
 bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &out, std::string *err) {
 #ifdef HAVE_ORT
   if (!ready_ || !rgba || w < 2 || h < 2) return false;
@@ -1306,6 +1331,34 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     stillImage_ = stillImage_ ? share < 0.04f : tNow - stillSince_ >= 0.4;
   }
   const bool still = stillImage_;
+  /* (v1.47) HOW FAST THE IMAGE MOVES. Rodolfo, comparing in Raji: «neural in movement somehow is the cleanest» and «not sure on why
+     neural looks smoother than DLSS with less defined geometry». The network's map has wide ramps, so a late map is not
+     noticed; the game's is cut to the pixel and any lag shows as teeth. At rest and slow, sharp; from 250 px/s of the screen
+     and up to 700, it goes soft like the network's (the map blurred and the colour's cut faded out).
+     ODYSSEYVK_MOTION_SOFT=<from>,<to> in px/s, or 0 = off */
+  {
+    static const std::pair<float, float> kSoft = [] {
+      const char *e = std::getenv("ODYSSEYVK_MOTION_SOFT");
+      float a = 250.0f, b = 700.0f;
+      if (e && std::sscanf(e, "%f,%f", &a, &b) < 1) a = 250.0f;
+      if (e && e[0] == '0' && e[1] == '\0') a = 1e9f, b = 2e9f;
+      return std::pair<float, float>{a, std::max(a + 1.0f, b)};
+    }();
+    const double tM = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    float dx = 0.0f, dy = 0.0f, trust = 0.0f, soft = motionSoft_.load();
+    const double dt = motionAt_ > 0.0 ? tM - motionAt_ : 0.0;
+    if (imageMotion_.step(guia_, sz_, dx, dy, trust) && dt > 0.005 && dt < 0.5 && trust >= 0.7f) {
+      const float speed = std::hypot(dx * 3840.0f / (float)sz_, dy * 2160.0f / (float)sz_) / (float)dt;
+      motionSpeed_ += (speed - motionSpeed_) * (speed > motionSpeed_ ? 0.7f : 0.35f);
+    } else {
+      motionSpeed_ *= dt >= 0.5 || trust < 0.4f ? 0.5f : 0.85f;   /* a cut, or nothing to compare with: it is forgotten */
+    }
+    motionAt_ = tM;
+    const float t = std::max(0.0f, std::min(1.0f, (motionSpeed_ - kSoft.first) / (kSoft.second - kSoft.first)));
+    const float want = t * t * (3.0f - 2.0f * t);
+    soft += (want - soft) * (want > soft ? 0.8f : 0.25f);
+    motionSoft_.store(soft < 0.01f ? 0.0f : soft);
+  }
   const float *d = nullptr;
   size_t n = 0;
   const auto tRed0 = std::chrono::steady_clock::now();
@@ -1324,7 +1377,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     /* (v1.45) the native one (the game's most used buffer) as Rodolfo had it in their last Cyberpunk (1.24): the last depth,
        the 518 map and the two planes, without pairing nor the finer map («esa en especifico reviertela por esa»). (v1.47)
        and DLSS's too */
-    const bool nativeAsBefore = gameDepthAsBefore();
+    const bool nativeAsBefore = gameDepthMode() != GameDepth::kNew;
     delJuego = juego_->leer(dJuego, sz_, kFine && still && !nativeAsBefore ? &fineDepth : nullptr, nativeAsBefore ? nullptr : &guia_);
     if (!delJuego) fineDepth = FineDepth{};
   }
@@ -1352,6 +1405,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     std::fflush(stdout);
   }
   if (delJuego) {
+    if (const float soft = motionSoft_.load(); soft > 0.02f && gameDepthMode() == GameDepth::kNow) softenMap(dJuego, sz_, 1.6f * soft);
     d = dJuego.data();
     n = plane;
     tRed1 = std::chrono::steady_clock::now();
@@ -1776,7 +1830,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     const char *e = entornoOdyssey("ODYSSEYVK_PLANES_GAME");
     return e && e[0] == '1';
   }();
-  if (dureza_ > 0.0f && (!delJuego || kPlanesGame || gameDepthAsBefore())) {
+  if (dureza_ > 0.0f && (!delJuego || kPlanesGame || gameDepthMode() != GameDepth::kNew)) {
     static char bufPl[96];
     char bufMd[40];
     const Planos visto = buscarPlanos(salida.data(), sz_ * sz_);

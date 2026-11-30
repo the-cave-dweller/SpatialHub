@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "image_motion.h"
+
 /* --- signs and subtitles rested on the screen plane -------------------- A sign the converter gives depth to slides from
    side to side when one moves the head: it is the disparity's lever (a point 2 cm from the panel sweeps some 30 px on the
    screen with the head moved 15 cm). Subtitles have to be on the screen plane, which is what Samsung's program does with
@@ -257,6 +259,7 @@ public:
   void setPermitirJuego(bool p) { permitirJuego_.store(p); }
   void setUsarJuego(bool u) { usarJuego_.store(u ? 1 : 0); }
   bool usandoJuego() const { return usandoJuego_.load(); }
+  float motionSoft() const { return motionSoft_.load(); }   /* (v1.47) 0 = still or slow, 1 = fast: the game's edges are softened */
   bool gameDepthWanted() const { return quiereJuego(); }   /* (v1.45) for the pill's button */
   /* (v1.13, phase 3c) the mask of the game's HUD, from the layer (see ProfundidadJuego::leerHud); in the map's thread,
      after estimate. `fuenteW/H`: the size of the game's HUD image, for the log */
@@ -337,6 +340,11 @@ private:
   std::vector<float> guia_;             /* the picture's luminance: the one that guides the map's cleaning */
   std::vector<uint8_t> fine_;           /* see fineMap */
   int fineW_ = 0, fineH_ = 0;
+  /* (v1.47) how fast the image moves (px of the screen per second) and how soft the game's edges go for it (0..1) */
+  ImageMotion imageMotion_;
+  double motionAt_ = -1.0;
+  float motionSpeed_ = 0.0f;
+  std::atomic<float> motionSoft_{0.0f};
   bool stillImage_ = false;
   double stillSince_ = 0.0;
   std::vector<float> guiaAntes_;        /* that of the previous estimation (the drag limit looks at what moved) */

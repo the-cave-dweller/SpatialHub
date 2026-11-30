@@ -27,7 +27,7 @@ What you get:
 
 ## New in 1.47
 
-- The game's depth (DLSS and native) goes back to the earlier treatment.
+- **Game edges in motion**: the depth follows the game's pace, with the colours of the image of now, and softens when it runs.
 
 ### New in 1.46
 

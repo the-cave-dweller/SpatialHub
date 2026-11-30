@@ -49,15 +49,23 @@ namespace {
 std::atomic<unsigned> g_topeCapa{0};
 }  // namespace
 std::atomic<int> g_depthSource{1};
-bool gameDepthAsBefore() {
-  static const bool kNew = [] {
+GameDepth gameDepthMode() {
+  static const GameDepth kMode = [] {
     const char *e = std::getenv("ODYSSEYVK_GAME_DEPTH");
-    return e && std::strcmp(e, "new") == 0;
+    return e && std::strcmp(e, "new") == 0 ? GameDepth::kNew : e && std::strcmp(e, "before") == 0 ? GameDepth::kBefore : GameDepth::kNow;
   }();
-  return !kNew;
+  return kMode;
 }
 void ponerFuenteJuego(int source) { g_depthSource.store(source < 0 || source > 2 ? 1 : source); }
 int fuenteJuego() { return g_depthSource.load(); }
+uint64_t gameDepthSeq() {
+  const int fd = shm_open(nombreShm().c_str(), O_RDONLY, 0);
+  if (fd < 0) return 0;
+  OdvkProfCabecera h{};
+  const bool ok = ::pread(fd, &h, sizeof h, 0) == (ssize_t)sizeof h;
+  ::close(fd);
+  return ok && h.magia == ODVK_PROF_MAGIA && h.version == ODVK_PROF_VERSION ? h.ultimoSeq : 0;
+}
 bool gameLayerPresent() {
   const int fd = shm_open(nombreShm().c_str(), O_RDONLY, 0);
   if (fd < 0) return false;
@@ -251,71 +259,78 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     return false;   /* nothing new in half a second: the game is paused or the layer stopped copying */
   }
   /* that number's slot, with its check (see protocolo.h) */
-  const size_t bytes = (size_t)w * h * bpp;
-  crudo_.resize(bytes);
-  auto take = [&](uint64_t s) {
+  const size_t n = (size_t)w * h;
+  const uint32_t formato = c->formato;
+  dep_.resize(n);
+  /* (v1.47) straight from the shared memory to floats, in four threads: 12 ms in one went for copying the 15 MB, then making
+     them floats, then walking over them again. In a float depth, only what is in 0..1 is valid: see below */
+  auto take = [&](uint64_t s, size_t &bad) {
     const uint8_t *hueco = base_ + ODVK_PROF_CABECERA + (s % huecos) * tamHueco;
     std::atomic_thread_fence(std::memory_order_acquire);
     if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != s) return false;
-    std::memcpy(crudo_.data(), hueco + ODVK_PROF_DATOS, bytes);
+    const uint8_t *data = hueco + ODVK_PROF_DATOS;
+    size_t malos = 0;
+    if (bpp == 2) {
+      const uint16_t *src = (const uint16_t *)data;
+#pragma omp parallel for schedule(static)
+      for (long i = 0; i < (long)n; i++) dep_[(size_t)i] = src[i] / 65535.0f;
+    } else if (formato == 125 || formato == 129) {
+      const uint32_t *src = (const uint32_t *)data;
+#pragma omp parallel for schedule(static)
+      for (long i = 0; i < (long)n; i++) dep_[(size_t)i] = (src[i] & 0xFFFFFFu) / 16777215.0f;
+    } else {
+      /* (v1.13) in float, only what is in 0..1 is valid: a real depth does not leave it (D3D12 and Vulkan clip it on writing).
+         MEASURED in Cyberpunk, 26 Nov 15:54: in the frame in which DLSS remade its images (new numbers 32 to 39), the depth
+         one the layer copied was unwritten memory: 10 595 NaN, values of +-3.4e38 and 1.7 million points outside 0..1. The
+         viewer took it («Z normal») and crashed in DepthNet::estimate (SIGSEGV): a NaN that goes through the clamps. Such a
+         frame is thrown away whole (for that map the network comes back) and the few odd points of a good one go to the
+         background. */
+      const float *src = (const float *)data;
+#pragma omp parallel for schedule(static) reduction(+ : malos)
+      for (long i = 0; i < (long)n; i++) {
+        const float v = src[i];
+        const bool bueno = v >= 0.0f && v <= 1.0f;   /* false for NaN too */
+        malos += !bueno;
+        dep_[(size_t)i] = bueno ? v : 0.0f;
+      }
+    }
     std::atomic_thread_fence(std::memory_order_acquire);
-    return *(volatile const uint64_t *)hueco == s;   /* the card was already stepping on it */
+    if (*(volatile const uint64_t *)hueco != s) return false;   /* the card was already stepping on it */
+    bad = malos;
+    return true;
   };
-  /* (v1.45) ODYSSEYVK_DEPTH_PAIR: auto (by default) · 0, 1 or 2 = always that many frames back */
+  /* (v1.45) ODYSSEYVK_DEPTH_PAIR: auto (by default, with ODYSSEYVK_GAME_DEPTH=new) · 0, 1 or 2 = always that many frames back */
   static const int kPair = [] {
     const char *e = std::getenv("ODYSSEYVK_DEPTH_PAIR");
     return e && e[0] >= '0' && e[0] <= '2' && e[1] == '\0' ? e[0] - '0' : -1;
   }();
   int back = 0;
   if (kPair >= 0) back = kPair;
-  else if (guide && seq > 2) back = pairFrame(seq, w, h, bpp, huecos, tamHueco, c->formato, lado, *guide);
-  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back)) {
-    if (back == 0 || !take(seq)) return false;
+  else if (guide && seq > 2) back = pairFrame(seq, w, h, bpp, huecos, tamHueco, formato, lado, *guide);
+  size_t malos = 0;
+  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back, malos)) {
+    if (back == 0 || !take(seq, malos)) return false;
   }
-
-  /* device depth, 0..1 */
-  const size_t n = (size_t)w * h;
-  std::vector<float> dep(n);
-  const uint32_t formato = c->formato;
-  if (bpp == 2) {
-    const uint16_t *s = (const uint16_t *)crudo_.data();
-    for (size_t i = 0; i < n; i++) dep[i] = s[i] / 65535.0f;
-  } else if (formato == 125 || formato == 129) {
-    const uint32_t *s = (const uint32_t *)crudo_.data();
-    for (size_t i = 0; i < n; i++) dep[i] = (s[i] & 0xFFFFFFu) / 16777215.0f;
-  } else {
-    /* (v1.13) in float, only what is in 0..1 is valid: a real depth does not leave it (D3D12 and Vulkan clip it on writing).
-       MEASURED in Cyberpunk, 26 Nov 15:54: in the frame in which DLSS remade its images (new numbers 32 to 39), the depth
-       one the layer copied was unwritten memory: 10 595 NaN, values of +-3.4e38 and 1.7 million points outside 0..1. The
-       viewer took it («Z normal») and crashed in DepthNet::estimate (SIGSEGV): a NaN that goes through the clamps. Such a
-       frame is thrown away whole (for that map the network comes back) and the few odd points of a good one go to the
-       background. */
-    const float *s = (const float *)crudo_.data();
-    size_t malos = 0;
-    for (size_t i = 0; i < n; i++) {
-      const float v = s[i];
-      const bool bueno = v >= 0.0f && v <= 1.0f;   /* false for NaN too */
-      malos += !bueno;
-      dep[i] = bueno ? v : 0.0f;
+  if (malos > n / 1000) {
+    descartados_++;
+    const double ahora = segundos();
+    if (ahora - avisoDescarte_ > 5.0) {
+      avisoDescarte_ = ahora;
+      std::printf("[red] profundidad del juego descartada: %zu de %zu puntos fuera de 0..1 (una imagen a medio "
+                  "hacer de DLSS; %llu cuadros asi hasta ahora)\n",
+                  malos, n, (unsigned long long)descartados_);
+      std::fflush(stdout);
     }
-    if (malos > n / 1000) {
-      descartados_++;
-      const double ahora = segundos();
-      if (ahora - avisoDescarte_ > 5.0) {
-        avisoDescarte_ = ahora;
-        std::printf("[red] profundidad del juego descartada: %zu de %zu puntos fuera de 0..1 (una imagen a medio "
-                    "hacer de DLSS; %llu cuadros asi hasta ahora)\n",
-                    malos, n, (unsigned long long)descartados_);
-        std::fflush(stdout);
-      }
-      return false;
-    }
+    return false;
   }
+  const std::vector<float> &dep = dep_;
   /* reversed or normal Z: the sky is cleared to the far end (0 with reversed Z, 1 with normal); without sky, the ground
      (below) is usually nearer than what is above. Both are linear in 1/distance, like the disparity the network gives: the
      near and far planes are not needed. */
   size_t ceros = 0, unos = 0;
-  for (size_t i = 0; i < n; i += 7) {
+#pragma omp parallel for schedule(static) reduction(+ : ceros, unos)
+  for (long k = 0; k < (long)((n + 6) / 7); k++) {
+    const size_t i = (size_t)k * 7;
     ceros += dep[i] <= 0.0f;
     unos += dep[i] >= 1.0f;
   }
@@ -347,7 +362,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     edges.nearShare = kNearShare;
     depthreduce::reduce(dep.data(), w, h, L, invertida, edges, cercania);
   } else {
-    fila_.assign((size_t)h * L, 0.0f);
+    fila_.resize((size_t)h * L);
 #pragma omp parallel for schedule(static)
     for (long yy = 0; yy < (long)h; yy++) {
       const float *src = &dep[(size_t)yy * w];
