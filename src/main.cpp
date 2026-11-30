@@ -5305,7 +5305,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
    stores the canvas exactly as it was painted, so the drawing can be checked without looking at the screen. */
 /* Measures at what pace the compositor sends new frames of a window, without opening any window of ours. It serves to tell
    two different things apart: the compositor's flow being cut, versus the image freezing inside our window. */
-/* Orden para el compositor sobre una ventana del escritorio. */
+/* An order for the compositor about a desktop window. */
 static int cmdVentana(int argc, char **argv) {
   const char *act = argc > 0 ? argv[0] : "";
   std::string uuid = flag(argc, argv, "--uuid");
@@ -5334,13 +5334,13 @@ static int cmdVentana(int argc, char **argv) {
   if (!std::strcmp(act, "fullscreen")) ok = wm.setState(u, WindowInfo::Fullscreen, true, &err);
   else if (!std::strcmp(act, "normal")) ok = wm.setState(u, WindowInfo::Fullscreen, false, &err);
   else if (!std::strcmp(act, "maximizar")) ok = wm.setState(u, WindowInfo::Maximized, true, &err);
-  /* aparecer: quitar la minimizada. Es lo que hace `ctl aparece` sobre la ventana del visor, y
-     sirve para atar la tecla PB a un atajo global del escritorio. */
+  /* aparecer: unminimise it. It is what `ctl aparece` does with the viewer's window, and it serves to tie the PB key to a
+     global shortcut of the desktop. */
   else if (!std::strcmp(act, "aparecer")) ok = wm.setState(u, WindowInfo::Minimized, false, &err);
   else if (!std::strcmp(act, "minimizar")) ok = wm.setState(u, WindowInfo::Minimized, true, &err);
-  /* sobre / debajo: el compositor no tiene orden para "traer al frente", pero si para dejar la
-     ventana siempre por encima (KeepAbove). Es lo que evita que el visor vuelva DETRAS del video
-     despues de que el gestor de ventanas lo minimizara. */
+  /* sobre / debajo: the compositor has no order to "bring to the front", but it does have one to keep the window always
+     above (KeepAbove). It is what prevents the viewer from coming back BEHIND the video after the window manager minimised
+     it. */
   else if (!std::strcmp(act, "sobre")) ok = wm.setState(u, WindowInfo::KeepAbove, true, &err);
   else if (!std::strcmp(act, "debajo")) {
     wm.setState(u, WindowInfo::KeepAbove, false, &err);
@@ -5349,8 +5349,8 @@ static int cmdVentana(int argc, char **argv) {
     wm.setState(u, WindowInfo::KeepAbove, false, &err);
     ok = wm.setState(u, WindowInfo::KeepBelow, false, &err);
   }
-  /* salida DP-4: devolver la ventana a LA salida del Odyssey. KWin la coloca donde le place y la
-     trama necesita pixel a pixel la salida del panel. */
+  /* salida DP-4: giving the window back to THE Odyssey's output. KWin places it where it pleases and the lattice needs the
+     panel's output pixel by pixel. */
   else if (!std::strcmp(act, "salida")) {
     std::string nom = flag(argc, argv, "--salida");
     if (nom.empty() && argc > 1) nom = argv[1];
@@ -5381,11 +5381,10 @@ static int cmdVentana(int argc, char **argv) {
   return 0;
 }
 
-/* ctl aparece: la ventana del visor otra vez a la vista, tenga el foco quien lo tenga. Es la
-   respuesta a la tecla PB cuando el que manda es el video: ninguna tecla nuestra le llega al
-   visor, pero el hub si puede ordenarle al compositor que devuelva la ventana. Se puede atar a un
-   atajo global del escritorio (Ajustes del sistema -> Atajos de teclado -> accion nueva) con el
-   comando `odysseyvk ctl aparece`. */
+/* ctl aparece: the viewer's window in sight again, whoever has the focus. It is the answer to the PB key when the video is
+   the one in command: no key of ours reaches the viewer, but the hub can order the compositor to bring the window back. It
+   can be tied to a global shortcut of the desktop (System Settings -> Keyboard shortcuts -> new action) with the command
+   `odysseyvk ctl aparece`. */
 static int cmdAparece(int, char **) {
   WindowMonitor wm;
   std::string err;
@@ -5397,7 +5396,7 @@ static int cmdAparece(int, char **) {
   WindowInfo nuestra{};
   bool encontrada = false;
   for (const WindowInfo &w : wm.windows()) {
-    if (w.appId != "odysseyvk" || w.title != NOMBRE_APP) continue;  /* el visor, no la tarjeta */
+    if (w.appId != "odysseyvk" || w.title != NOMBRE_APP) continue;  /* the viewer, not the card */
     nuestra = w;
     encontrada = true;
   }
@@ -5414,12 +5413,12 @@ static int cmdAparece(int, char **) {
     std::fprintf(stderr, "[aparece] %s\n", err.c_str());
     return 1;
   }
-  /* KWin no activa la ventana al sacarla de minimizada, así que se queda detras del video: la
-     ponemos por encima. (Este protocolo no trae orden de activar ventanas.) */
+  /* KWin does not activate the window when unminimising it, so it stays behind the video: we put it on top. (This protocol
+     brings no order to activate windows.) */
   wm.setState(nuestra.uuid, WindowInfo::KeepAbove, true, &err);
-  /* Ademas la devolvemos a SU salida y a pantalla completa: KWin la coloca donde le place, y si
-     cae en otra pantalla o le quita el estado de pantalla completa la trama deja de ser pixel a
-     pixel y el panel sale con trozos sueltos. */
+  /* We also give it back to ITS output and full screen: KWin places it where it pleases, and if it lands on another screen
+     or its full-screen state is taken away the lattice stops being pixel by pixel and the panel comes out with loose
+     pieces. */
   ServeCfg cfg;
   loadServeCfg(cfg);
   if (!nuestra.fullscreen()) wm.setState(nuestra.uuid, WindowInfo::Fullscreen, true, &err);
@@ -5437,9 +5436,8 @@ static int cmdAparece(int, char **) {
   return 0;
 }
 
-/* ctl apilamiento: orden de apilamiento que tiene el compositor, de abajo hacia arriba (o al
-   reves: se comprueba con la ventana que uno sabe que esta al frente). Es la unica forma de
-   comprobar de verdad si el visor quedo por encima del video. */
+/* ctl apilamiento: the stacking order the compositor has, from bottom to top (or the other way round: it is checked with
+   the window one knows to be in front). It is the only way to really check whether the viewer ended up above the video. */
 static int cmdApilamiento(int, char **) {
   WindowMonitor wm;
   std::string err;
@@ -5453,9 +5451,8 @@ static int cmdApilamiento(int, char **) {
     std::fprintf(stderr, "[apilamiento] %s\n", err.c_str());
     return 1;
   }
-  /* Medido en esta maquina con KWin 6.8: la lista va de ABAJO hacia ARRIBA. Con `ctl ventana sobre`
-     la ventana salta al ultimo puesto y con `libre` vuelve a su hueco, y el fondo de escritorio es
-     siempre el primero. */
+  /* Measured on this machine with KWin 6.8: the list goes from BOTTOM to TOP. With `ctl ventana sobre` the window jumps to
+     the last place and with `libre` it goes back to its gap, and the desktop's background is always the first. */
   std::printf("[apilamiento] %zu ventanas, de abajo (1) hacia arriba (%zu), en el orden que manda el compositor\n",
               orden.size(), orden.size());
   for (size_t i = 0; i < orden.size(); ++i) {
@@ -5468,8 +5465,8 @@ static int cmdApilamiento(int, char **) {
   return 0;
 }
 
-/* ctl salidas: nombres y geometricas de las salidas, para saber donde esta cada monitor en el
-   espacio global del compositor (la posicion que despues reports las ventanas). */
+/* ctl salidas: names and geometries of the outputs, to know where each monitor is in the compositor's global space (the
+   position windows then report). */
 static int cmdSalidas(int, char **) {
   WindowMonitor wm;
   std::string err;
@@ -5485,9 +5482,9 @@ static int cmdSalidas(int, char **) {
   return 0;
 }
 
-/* ctl video [status|pause|play|toggle] · pausar y reanudar el video sin quitar la capa 3D.
-   Zen, Firefox y Chrome publican un reproductor MPRIS en la sesion, y ese es el unico camino
-   que queda mientras el visor se queda con el teclado y el raton de la pantalla. */
+/* ctl video [status|pause|play|toggle] · pausing and resuming the video without removing the 3D layer. Zen, Firefox and
+   Chrome publish an MPRIS player in the session, and that is the only way left while the viewer keeps the screen's keyboard
+   and mouse. */
 static int cmdVideo(int argc, char **argv) {
   std::string accion = "status";
   if (argc > 0 && argv[0] && argv[0][0] != '-') accion = argv[0];
@@ -5606,11 +5603,11 @@ static int cmdFlujo(int argc, char **argv) {
 #endif
 }
 
-/* (v1.18) `odysseyvk ctl velo-prueba [SEGUNDOS]`: lo que hace KWin con un cursor encerrado cuando se le pone el velo
-   encima, sin juego. Una ventana a pantalla completa que encierra el cursor como un juego (GLFW_CURSOR_DISABLED: las
-   restricciones de puntero de Wayland, lo mismo que pide XWayland por un juego de Proton); a los 2 s se pone el velo
-   solo (Overlay::ponSoloVelo, el de la pastilla) y a los SEGUNDOS se quita. Dice si la ventana sigue con el foco y si
-   el raton paso al velo. Para la pregunta de «no puedo usar las settings mientras el juego anda» */
+/* (v1.18) `odysseyvk ctl velo-prueba [SEGUNDOS]`: what KWin does with a confined cursor when the veil is put on top of it,
+   without a game. A full-screen window that confines the cursor like a game (GLFW_CURSOR_DISABLED: Wayland's pointer
+   constraints, the same XWayland asks for a Proton game); after 2 s the veil is put up alone (Overlay::ponSoloVelo, the
+   pill's) and after SEGUNDOS it is removed. It says whether the window keeps the focus and whether the mouse went to the
+   veil. For the question of «no puedo usar las settings mientras el juego anda» */
 static int cmdVeloPrueba(int argc, char **argv) {
   const double dura = argc > 0 ? std::max(1.0, std::atof(argv[0])) : 4.0;
   if (!glfwInit()) {
@@ -5686,7 +5683,7 @@ static int cmdOverlay(int argc, char **argv) {
   int segundos = 12;
   if (std::string v = flag(argc, argv, "--segundos"); !v.empty()) segundos = std::max(1, std::atoi(v.c_str()));
   const std::string volcado = flag(argc, argv, "--dump");
-  std::string titulo;   /* vacio = la pregunta de fabrica de la tarjeta */
+  std::string titulo;   /* empty = the card's factory question */
   std::string cuerpo = "Nombre del vídeo de prueba — Navegador";
   if (std::string v = flag(argc, argv, "--titulo"); !v.empty()) titulo = v;
   if (std::string v = flag(argc, argv, "--cuerpo"); !v.empty()) cuerpo = v;
@@ -5743,17 +5740,17 @@ static int cmdOverlay(int argc, char **argv) {
 }
 #endif
 
-/* El visor no puede ver lo que hace el gestor de ventanas con su propia ventana: ese protocolo solo
-   lo admite un cliente a la vez y lo tiene el hub. Se lo contamos por un archivo en
-   ~/.local/state/odysseyvk con la hora del reloj monotono; caduca, asi que si el hub se va el visor
-   vuelve a dibujar por su cuenta. Con "oculta" el visor deja de dibujar y de pedir fotogramas, y al
-   pasar a "visible" reengancha la captura, que es lo que quita los trozos mal colocados. */
+/* The viewer cannot see what the window manager does with its own window: that protocol only admits one client at a time
+   and the hub has it. We tell it through a file in ~/.local/state/odysseyvk with the monotonic clock's time; it expires, so
+   if the hub leaves the viewer draws on its own again. With "oculta" the viewer stops drawing and asking for frames, and on
+   going to "visible" it hooks the capture up again, which is what removes the misplaced pieces. */
 static void escribirMarcaVentana(const char *estado, double ahora) {
   std::ofstream os(rutaEstadoOdyssey("ventana"), std::ios::trunc);
   if (os) os << estado << ' ' << ahora << "\n";
 }
-/* (v1.18) El visor tiene quitado el cursor al juego a proposito (la pastilla o el panel en uso): lo deja dicho en
-   cursor-visor y refresca su hora cada medio segundo (vkview.cpp, marcaCursor). Si el visor se va de golpe, caduca */
+/* (v1.18) The viewer has taken the cursor away from the game on purpose (the pill or the panel in use): it leaves it said
+   in cursor-visor and refreshes its time every half second (vkview.cpp, marcaCursor). If the viewer leaves abruptly, it
+   expires */
 static bool visorTieneElCursor() {
   struct stat st {};
   if (::stat(rutaEstadoOdyssey("cursor-visor").c_str(), &st) != 0) return false;
@@ -5764,10 +5761,10 @@ static void borrarMarcaVentana() {
   std::filesystem::remove(rutaEstadoOdyssey("ventana"), ec);
 }
 
-/* Devolver el panel a 2D si queda una instantanea sin consumir. La instantanea la crea el visor al
-   poner el monitor en modo 3D y la borra al restaurar, asi que si aun existe es que una sesion se fue
-   de golpe: el visor revento, lo matamos, o el servicio se paro antes de tiempo. Sin esto el monitor
-   se queda en modo 3D, con la lente encendida y el scaler en 3D hasta que alguien cierre a mano. */
+/* Giving the panel back to 2D if there is a snapshot left unconsumed. The viewer creates the snapshot when it sets the
+   monitor to 3D mode and deletes it when restoring, so if it still exists a session left abruptly: the viewer crashed, we
+   killed it, or the service stopped too soon. Without this the monitor stays in 3D mode, with the lens on and the scaler in
+   3D until someone closes it by hand. */
 static void devolverPanelHuerfano(const char *motivo) {
   PanelState snap{};
   std::vector<Placement> otras;
@@ -5820,8 +5817,8 @@ static int cmdServe(int argc, char **argv) {
   if (std::string v = flag(argc, argv, "--ignore"); !v.empty()) splitList(v, cfg.ignore);
   if (cfg.modo == "preguntar") cfg.modo = "ask";
 
-  /* Que numeros de trama ha leido el servicio, para no tener que adivinar si la ultima linea de
-     serve.conf entro o se la comio un tope de rango. -1 en los crudos significa sin ajustar. */
+  /* Which lattice numbers the service has read, so as not to have to guess whether serve.conf's last line got in or a range
+     cap ate it. -1 in the raw ones means not adjusted. */
   {
     char rx[32], ry[32], pl[32], mu[32];
     if (cfg.rampaX < 900.0) std::snprintf(rx, sizeof rx, "%.6f", cfg.rampaX); else std::snprintf(rx, sizeof rx, "sin ajustar");
@@ -5843,10 +5840,11 @@ static int cmdServe(int argc, char **argv) {
   std::string err;
   if (!wm.open(&err)) {
     std::fprintf(stderr, "[serve] %s\n", err.c_str());
-    /* (v1.18) Rodolfo: «revisa que tan bien corren en linux otros entornos de escritorio como gnome». Si hay compositor
-       pero no es KWin, volver a intentarlo no cambia nada: MEDIDO dentro de gamescope, systemd relanzaba el servicio cada
-       4 segundos sin fin. Se dice que funciona aqui y que no, se avisa una vez por escritorio y se sale con 3, que la
-       unidad no reintenta (RestartPreventExitStatus). Sin compositor (la sesion aun arrancando) sigue saliendo con 1 */
+    /* (v1.18) Rodolfo: «revisa que tan bien corren en linux otros entornos de escritorio como gnome». If there is a
+       compositor but it is not KWin, trying again changes nothing: MEASURED inside gamescope, systemd relaunched the
+       service every 4 seconds without end. What works here and what does not is said, it is announced once per desktop and
+       it leaves with 3, which the unit does not retry (RestartPreventExitStatus). Without a compositor (the session still
+       starting) it still leaves with 1 */
     const entorno::Visto visto = entorno::mira();
     if (visto.wayland && !entorno::servicioPuede(visto)) {
       std::fputs(entorno::texto(visto, entorno::evalua(visto)).c_str(), stderr);
@@ -5863,9 +5861,9 @@ static int cmdServe(int argc, char **argv) {
     }
     return 1;
   }
-  /* Arrancar con el monitor en modo 3D y sin ningun visor vivo significa que la sesion anterior se
-     fue de golpe (reinicio del servicio, visor matado). Devolvemos el panel antes de empezar a mirar
-     ventanas, si no el escritorio queda en 3D sin nadie que lo apague. */
+  /* Starting with the monitor in 3D mode and without any live viewer means that the previous session left abruptly (service
+     restart, killed viewer). We give the panel back before starting to look at windows, otherwise the desktop stays in 3D
+     with nobody to turn it off. */
   {
     wm.settle(120, 12);
     bool visorVivo = false;
@@ -5873,11 +5871,10 @@ static int cmdServe(int argc, char **argv) {
       if (w.mapped && w.appId == "odysseyvk") visorVivo = true;
     if (!visorVivo) devolverPanelHuerfano("el monitor seguia en modo 3D de una sesion anterior");
   }
-  /* La tarjeta propia va por encima del video a pantalla completa; el portal de
-     avisos de KDE queda debajo, así que sólo lo usamos de respaldo. */
-  /* La tarjeta vive en su propia conexion de Wayland. Si el compositor la cierra (paso un
-     momento malo con el tamano del lienzo), la tarjeta deja de salir para siempre: se vuelve
-     a abrir sola para que el aviso de pantalla completa no se pierda. */
+  /* Our own card goes above the full-screen video; KDE's notification portal ends up below, so we only use it as a
+     fallback. */
+  /* The card lives on its own Wayland connection. If the compositor closes it (there was a bad moment with the canvas's
+     size), the card stops coming out for ever: it is opened again by itself so that the full-screen notice is not lost. */
   std::unique_ptr<Overlay> ov;
   auto abrirTarjeta = [&]() {
     std::unique_ptr<Overlay> nueva(new Overlay());
@@ -5891,9 +5888,10 @@ static int cmdServe(int argc, char **argv) {
     ov = std::move(nueva);
     return true;
   };
-  /* (v1.16) las tarjetas del servicio (la pregunta del 3D, la actualizacion, los avisos) con el color del modo de los
-     ajustes, como la pastilla y el panel (Rodolfo: «recuerda que el layout debe hacer match con el amarillo o azul de
-     las settings»): ambar con «sin red» (modo rendimiento), azul con la red. Se mira al ponerlas: serve.conf cambia */
+  /* (v1.16) the service's cards (the 3D's question, the update, the notices) with the colour of the settings' mode, like
+     the pill and the panel (Rodolfo: «recuerda que el layout debe hacer match con el amarillo o azul de las settings»):
+     amber with «sin red» (performance mode), blue with the network. It is looked at when putting them up: serve.conf
+     changes */
   auto colorDelModo = [&]() {
     if (ov) ov->hud().state().sinRedPanel = cfg.expSinRed == "si" || cfg.expSinRed == "suelo" || cfg.expSinRed == "imagen";
   };
@@ -5915,22 +5913,22 @@ static int cmdServe(int argc, char **argv) {
   }
 
   const std::string exe = selfPath();
-  std::map<std::string, std::string> idUuid;   /* id del aviso -> uuid de la ventana */
-  std::set<std::string> preguntadas;           /* ventanas por las que ya preguntamos o actuamos */
-  std::string avisoId, avisoUuid, accion;      /* aviso pendiente y respuesta del usuario */
-  std::string accionApp;                       /* de que aplicacion era la tarjeta que se contesto */
-  bool accionGuardada = false;                 /* y si se marco «no volver a preguntar» */
+  std::map<std::string, std::string> idUuid;   /* notice's id -> window's uuid */
+  std::set<std::string> preguntadas;           /* windows we already asked about or acted on */
+  std::string avisoId, avisoUuid, accion;      /* pending notice and the user's answer */
+  std::string accionApp;                       /* which application the answered card was of */
+  bool accionGuardada = false;                 /* and whether «do not ask again» was ticked */
   double avisoT = 0.0;
-  std::string tarjetaUuid, tarjetaApp;         /* ventana a la que le pusimos la tarjeta */
+  std::string tarjetaUuid, tarjetaApp;         /* window we put the card on */
   double tarjetaT = 0.0;
-  /* el icono de la bandeja (v1.03): clic = panel de ajustes, clic central = la pestana Juegos */
+  /* the tray icon (v1.03): click = settings panel, middle click = the Juegos tab */
   Bandeja bandeja;
   double bandejaIntento = -100.0;
   bandeja.alPicar([&](const std::string &como) {
     const pid_t p = ::fork();
     if (p == 0) {
       ::setsid();
-      /* (v1.16) el panel ligero (odysseyvk-panel) si esta */
+      /* (v1.16) the light panel (odysseyvk-panel) if it is there */
       if (como == "medio") execPanelDeAjustes({"--juegos"});
       else execPanelDeAjustes({});
       ::_exit(127);
@@ -5938,38 +5936,37 @@ static int cmdServe(int argc, char **argv) {
     std::printf("[bandeja] %s: el panel de ajustes\n", como.c_str());
     std::fflush(stdout);
   });
-  /* la actualizacion (v0.95): se mira la version de GitHub medio minuto despues de arrancar y luego
-     cada seis horas; con una mas nueva, la tarjeta de la orilla lo avisa (una vez por version) */
+  /* the update (v0.95): GitHub's version is looked at half a minute after starting and then every six hours; with a newer
+     one, the card at the edge says so (once per version) */
   double proximaComprobacion = 0.0;
   bool tarjetaActualizacion = false;
   double tarjetaActT = 0.0;
   std::string versionAvisada;
   readSmallFile(rutaEstadoOdyssey("actualizacion-avisada"), versionAvisada);
   versionAvisada = strTrim(versionAvisada);
-  /* el visor que se reabre tras una actualizacion: `odysseyvk actualizar` deja aqui la ventana y el
-     modo de la sesion que corto al reiniciar el servicio; vale tres minutos */
+  /* the viewer that is reopened after an update: `odysseyvk actualizar` leaves here the window and the mode of the session
+     it cut on restarting the service; it is valid for three minutes */
   std::string reabrirUuid, reabrirModo;
-  /* Los juegos (steam_app_*) al arrancar pasan por su lanzador, una ventana de error o de aviso, y la
-     suya propia, que se pone a pantalla completa, se minimiza y vuelve en un par de segundos (MEDIDO
-     con Cyberpunk, 26-nov 00:11: pantalla completa, 3D lanzado al segundo, minimizada al segundo
-     siguiente, sesion cerrada, y otra vez; y al final el servicio le quito la pantalla completa al
-     juego como si fuera un navegador). Desde v0.98: a un juego solo se le lanza el 3D cuando lleva
-     4 s seguidos a pantalla completa, una minimizacion de menos de 6 s no cierra la sesion, y nunca
-     se le quita la pantalla completa. */
+  /* Games (steam_app_*) on starting go through their launcher, an error or notice window, and their own one, which goes
+     full screen, is minimised and comes back in a couple of seconds (MEASURED with Cyberpunk, 26 Nov 00:11: full screen, 3D
+     launched after a second, minimised a second later, session closed, and again; and at the end the service took the
+     game's full screen away as if it were a browser). Since v0.98: a game only gets the 3D launched when it has been full
+     screen for 4 s in a row, a minimisation of less than 6 s does not close the session, and its full screen is never taken
+     away. */
   auto esJuego = [](const std::string &appId) {
     const std::string a = strLower(appId);
     return a.rfind("steam_app_", 0) == 0 || a == "gamescope";
   };
-  /* El aviso de la tarjeta (v1.00): un titulo, renglones y «Entendido». Lo usan el detector de
-     caidas de un juego y el del visor que un juego a pantalla completa manda detras. */
+  /* The card's notice (v1.00): a title, lines and «Entendido». The detector of a game's crashes uses it, and so does that
+     of the viewer a full-screen game sends behind. */
   bool tarjetaAviso = false;
   double tarjetaAvisoT = 0.0;
-  double avisoCuenta = 0.0;     /* (v1.12) > 0: el aviso se cierra solo a esos segundos, con la cuenta en el boton */
-  std::string hijoApp;          /* la aplicacion de la sesion en curso */
-  int visorEscondidas = 0;      /* cuantas veces un juego mando el visor detras en esta sesion */
-  /* v1.07: el texto del aviso se guarda como receta (los textos en español y sus datos), no ya
-     traducido: si se cambia el idioma con la tarjeta puesta, se vuelve a escribir en el nuevo.
-     Antes salia «了解» en el boton y el titulo y los renglones seguian en español. */
+  double avisoCuenta = 0.0;     /* (v1.12) > 0: the notice closes by itself after those seconds, with the count on the button */
+  std::string hijoApp;          /* the application of the session in progress */
+  int visorEscondidas = 0;      /* how many times a game sent the viewer behind in this session */
+  /* v1.07: the notice's text is kept as a recipe (the Spanish texts and their data), not already translated: if the
+     language is changed with the card up, it is written again in the new one. Before, «了解» came out on the button and the
+     title and the lines stayed in Spanish. */
   std::function<void(std::string &, std::vector<std::string> &)> avisoTexto;
   auto mostrarAviso = [&](std::function<void(std::string &, std::vector<std::string> &)> texto, double ahora,
                           double cuenta = 0.0) {
@@ -5988,9 +5985,9 @@ static int cmdServe(int argc, char **argv) {
     std::printf("[serve] tarjeta de aviso: %s\n", titulo.c_str());
     std::fflush(stdout);
   };
-  std::map<std::string, double> fullVisto;   /* desde cuando lleva cada ventana a pantalla completa */
+  std::map<std::string, double> fullVisto;   /* since when each window has been full screen */
   double videoMinimizadaDesde = 0.0;
-  std::string sesionSalida;   /* (v1.18) la pantalla de la sesion de ShaderHub (vacia: la del 3D) */
+  std::string sesionSalida;   /* (v1.18) the screen of ShaderHub's session (empty: the 3D's) */
   {
     std::string txt;
     if (readSmallFile(rutaEstadoOdyssey("reabrir"), txt)) {
@@ -6013,86 +6010,84 @@ static int cmdServe(int argc, char **argv) {
   }
   pid_t hijo = -1;
   std::string hijoUuid;
-  double intentoAparecer = 0.0;   /* cuando intentamos por ultima vez devolver la ventana minimizada */
+  double intentoAparecer = 0.0;   /* when we last tried to bring the minimised window back */
   bool avisoAparecerHecho = false;
-  double intentoEncima = 0.0;     /* cuando reforzamos el "encima de todo" del visor */
-  double tapadoDesde = 0.0;       /* (v1.17) desde cuando el video (activo, a pantalla completa) tapa al visor */
-  double intentoFoco = 0.0;       /* (v1.17) cuando le devolvimos el foco al visor por ultima vez */
+  double intentoEncima = 0.0;     /* when we reinforced the viewer's "on top of everything" */
+  double tapadoDesde = 0.0;       /* (v1.17) since when the video (active, full screen) covers the viewer */
+  double intentoFoco = 0.0;       /* (v1.17) when we last gave the focus back to the viewer */
   bool avisoFocoHecho = false;
   bool avisoEncimaHecho = false;
-  double fueraVideoDesde = 0.0;   /* cuando el video empezo a estar fuera de su sitio */
-  bool cerrandoSesion = false;    /* ya avisamos al visor que se vaya; estamos esperando que muera */
-  double hijoDesde = 0.0;         /* cuando arranco la sesion en curso */
-  int reafirmadas = 0;            /* veces que le devolvimos la pantalla completa al video en esta sesion */
-  double reacomodoDesde = 0.0;    /* cuando fue el ultimo reintento: no machacar al compositor */
-  bool avisoChicoHecho = false;   /* el aviso de "el video no cubre el lienzo" va una sola vez */
-  bool videoActivaAntes = false;  /* el video tenia el foco en el tick anterior */
-  double pilaDesde = 0.0;         /* ultimo momento en que pedimos el orden de apilamiento */
-  int apilados = 0;               /* veces que volvimos a poner el visor por encima del video */
-  bool avisoPilaHecho = false;    /* el aviso de "no quiso ponerlo encima" va una sola vez */
-  double debajoDesde = 0.0;       /* ultimo momento en que le pusimos KeepBelow al video */
-  bool debajoAvisado = false;     /* el aviso de "el video pasa por debajo" va una sola vez */
-  std::string firmaVideo;         /* estados y tamano del video la ultima vez que lo miramos, para dar
-                                     cuenta de cualquier cambio con su reloj */
-  /* Vigia del navegador por MPRIS (ver el bloque que lo usa mas abajo). */
-  Mpris navegador;               /* reproductor MPRIS de la ventana del navegador, si lo hay */
-  bool navegadorAbierto = false; /* ya intentamos abrir el bus en esta sesion */
-  bool navegadorAvisado = false; /* el aviso de "no hay reproductor MPRIS" va una sola vez */
-  std::string estadoNavegador;   /* ultimo estado que nos dijo el navegador ("Playing", "Paused"...) */
-  double paradoDesde = 0.0;      /* cuando empezo a decir "Parado" (0 = no lo esta diciendo) */
-  /* Otras ventanas que bajamos con KeepBelow mientras dura la sesion: guardamos su uuid y si tenian
-     KeepAbove puesto, para devolvérselo tal cual. */
+  double fueraVideoDesde = 0.0;   /* when the video started being out of its place */
+  bool cerrandoSesion = false;    /* we already told the viewer to leave; we are waiting for it to die */
+  double hijoDesde = 0.0;         /* when the session in progress started */
+  int reafirmadas = 0;            /* times we gave the full screen back to the video in this session */
+  double reacomodoDesde = 0.0;    /* when the last retry was: do not hammer the compositor */
+  bool avisoChicoHecho = false;   /* the "the video does not cover the canvas" notice goes only once */
+  bool videoActivaAntes = false;  /* the video had the focus in the previous tick */
+  double pilaDesde = 0.0;         /* last moment we asked for the stacking order */
+  int apilados = 0;               /* times we put the viewer back above the video */
+  bool avisoPilaHecho = false;    /* the "it did not want to put it on top" notice goes only once */
+  double debajoDesde = 0.0;       /* last moment we set KeepBelow on the video */
+  bool debajoAvisado = false;     /* the "the video goes below" notice goes only once */
+  std::string firmaVideo;         /* states and size of the video the last time we looked at it, to account for any change with its clock */
+  /* Watch on the browser over MPRIS (see the block that uses it further down). */
+  Mpris navegador;               /* MPRIS player of the browser's window, if there is one */
+  bool navegadorAbierto = false; /* we already tried to open the bus in this session */
+  bool navegadorAvisado = false; /* the "there is no MPRIS player" notice goes only once */
+  std::string estadoNavegador;   /* last state the browser told us ("Playing", "Paused"...) */
+  double paradoDesde = 0.0;      /* when it started saying "Parado" (0 = it is not saying it) */
+  /* Other windows we lower with KeepBelow while the session lasts: we keep their uuid and whether they had KeepAbove set,
+     to give it back to them as it was. */
   std::vector<std::pair<std::string, bool>> bajadas;
-  double otrosDesde = 0.0;        /* ultimo momento en que cuidamos a las demas ventanas */
-  bool otrosAvisado = false;      /* el aviso de por que las bajamos va una sola vez */
-  double enfriadoHasta = 0.0;     /* cerramos una sesion hace poco: hasta aqui no se ofrece otra */
-  std::string reofrecerUuid;      /* (v1.18) la sesion se cerro porque cambio «Monitor 3D sin soporte»: esa ventana se vuelve a mirar ya */
-  int muertesSeguidas = 0;        /* sesiones que murieron apenas empezaron */
-  FrenoJuego freno;               /* (v1.18) el juego que pierde la pantalla completa al entrar el 3D: frenojuego.h */
-  /* (v1.18) el foco del juego mientras arranca el visor: ver «el visor nace activo» mas abajo */
+  double otrosDesde = 0.0;        /* last moment we took care of the other windows */
+  bool otrosAvisado = false;      /* the notice of why we lower them goes only once */
+  double enfriadoHasta = 0.0;     /* we closed a session a short while ago: until here no other one is offered */
+  std::string reofrecerUuid;      /* (v1.18) the session was closed because «Monitor 3D sin soporte» changed: that window is looked at again right away */
+  int muertesSeguidas = 0;        /* sessions that died as soon as they started */
+  FrenoJuego freno;               /* (v1.18) the game that loses its full screen when the 3D comes in: frenojuego.h */
+  /* (v1.18) the game's focus while the viewer starts: see «the viewer is born active» further down */
   double focoJuegoT = 0.0;
   bool focoJuegoDicho = false;
-  /* La ventana del video de una sesion que se cerro PORQUE EL VIDEO SE FUE. Ahi es justo quitarle
-     la pantalla completa al navegador (no cuando uno elige 2D plano, entrega la pantalla con Tab o
-     saca el visor con ESC: en esos casos el video sigue sonando y la pantalla completa es suya). */
+  /* The video's window of a session that closed BECAUSE THE VIDEO LEFT. There it is fair to take the full screen away from
+     the browser (not when one chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC: in those
+     cases the video is still playing and the full screen is its own). */
   bool videoSeFue = false;
-  /* (v1.12) la sesion la cerro una salida de pantalla completa con la sesion ya asentada: la quito el
-     usuario (o la aplicacion), no se cayo el visor; al recogerla no cuenta como muerte (ver el enfriado) */
+  /* (v1.12) the session was closed by leaving full screen with the session already settled: the user (or the application)
+     removed it, the viewer did not crash; on collecting it, it does not count as a death (see the cooling) */
   bool salioDePantallaCompleta = false;
-  int reposoW = 0, reposoH = 0;   /* tamano logico del panel SIN sesion 3D (para saber si el 3D lo cambia) */
-  bool vueltaPendiente = false;   /* se dejo la ventana a pantalla completa al cerrar: quitarsela al volver el monitor */
-  std::string caidaUuid;          /* ventana de navegador a la que KWin saco de pantalla completa al empezar */
-  double caidaHora = -1e9;        /* y cuando: si repite pronto, se le repone como antes */
-  std::string seFueUuid;          /* la ventana a la que hay que devolverle el estado */
-  double seFueDesde = 0.0;        /* cuando cerro la sesion */
-  double fullDesde = 0.0;         /* cuando le quitamos la pantalla completa por ultima vez */
-  int fullQuitadas = 0;           /* intentos hechos: no pelear con el navegador para siempre */
-  bool fullAvisado = false;       /* el aviso de "el navegador la vuelve a poner" va una sola vez */
+  int reposoW = 0, reposoH = 0;   /* logical size of the panel WITHOUT a 3D session (to know whether the 3D changes it) */
+  bool vueltaPendiente = false;   /* the window was left full screen on closing: take it away when the monitor comes back */
+  std::string caidaUuid;          /* browser window KWin took out of full screen when starting */
+  double caidaHora = -1e9;        /* and when: if it repeats soon, it is put back as before */
+  std::string seFueUuid;          /* the window the state has to be given back to */
+  double seFueDesde = 0.0;        /* when the session closed */
+  double fullDesde = 0.0;         /* when we last took its full screen away */
+  int fullQuitadas = 0;           /* attempts made: do not fight with the browser for ever */
+  bool fullAvisado = false;       /* the "the browser puts it back" notice goes only once */
 
-  /* El overlay FORZADO en el escritorio del monitor. Lo pide la ventana de ajustes (el boton escribe
-     `overlay = 1` en el fichero de ajuste) o `odysseyvk ctl escritorio poner`: el panel pasa a 3D y el
-     visor teje su patron de trama, sin video detras. Sirve para mirar y afinar la trama, las franjas y
-     las rampas con el escritorio por delante, sin tener que abrir ningun video. Es una ORDEN, no la
-     verdad: solo hacemos algo cuando el numero CAMBIA en el fichero y cuando lo que pide no esta hecho
-     ya, asi que el mismo boton la quita (`overlay = 0`) y un clic de mas no vuelve a montarla. */
-  bool forzado = false;             /* la sesion en curso es la forzada del escritorio */
-  ajuste::Lector lectorOrden;       /* el fichero de ajuste, mirado solo cuando cambia */
-  bool primerOrden = true;          /* la primera lectura no es una orden: puede venir vieja */
-  double hubEstadoDesde = 0.0;      /* cada cuanto contamos en el fichero `hub` que sesion tenemos */
+  /* The overlay FORCED on the monitor's desktop. The settings window asks for it (the button writes `overlay = 1` in the
+     adjustment file) or `odysseyvk ctl escritorio poner`: the panel goes to 3D and the viewer weaves its lattice pattern,
+     without a video behind. It serves to look at and tune the lattice, the bands and the ramps with the desktop in front,
+     without having to open any video. It is an ORDER, not the truth: we only do something when the number CHANGES in the
+     file and when what it asks for is not already done, so the same button removes it (`overlay = 0`) and one click too
+     many does not put it up again. */
+  bool forzado = false;             /* the session in progress is the desktop's forced one */
+  ajuste::Lector lectorOrden;       /* the adjustment file, looked at only when it changes */
+  bool primerOrden = true;          /* the first read is not an order: it may be old */
+  double hubEstadoDesde = 0.0;      /* how often we tell in the `hub` file which session we have */
 
-  /* Bajar a las demas ventanas mientras dura la sesion. El video va con KeepBelow para que un click en
-     su barra de tiempos no suba el navegador por encima de la trama, pero KeepBelow lo manda al fondo
-     del apilamiento ENTERO: si ademas hay otra ventana normal, el click que el visor deja pasar se lo
-     queda ESA ventana y el video no contesta a nada (medido con `ctl apilamiento`: la ventana maximizada
-     del lanzador de juegos quedaba en la posicion 9 de 10, por encima del video ya bajado). Bajando
-     tambien a las demas, el video queda arriba dentro del grupo de abajo —era la ventana activa, o sea
-     la ultima de su grupo— y el click llega a su barra de tiempos igual. Al terminar se devuelve todo. */
+  /* Lowering the other windows while the session lasts. The video goes with KeepBelow so that a click on its time bar does
+     not bring the browser above the lattice, but KeepBelow sends it to the bottom of the WHOLE stack: if there is also
+     another ordinary window, the click the viewer lets through is kept by THAT window and the video answers nothing
+     (measured with `ctl apilamiento`: the game launcher's maximised window ended up in position 9 of 10, above the already
+     lowered video). Lowering the others too, the video ends up at the top of the bottom group —it was the active window,
+     that is, the last of its group— and the click still reaches its time bar. At the end everything is given back. */
   auto bajarDemas = [&]() -> int {
     int hechas = 0;
     for (const WindowInfo &w : wm.windows()) {
       if (!w.mapped || w.minimized() || w.uuid == hijoUuid) continue;
-      if (w.appId == "odysseyvk") continue;              /* el visor y la tarjeta, no */
-      if (w.states & (WindowInfo::KeepBelow | WindowInfo::KeepAbove)) continue;  /* ya tiene orden propio */
+      if (w.appId == "odysseyvk") continue;              /* not the viewer or the card */
+      if (w.states & (WindowInfo::KeepBelow | WindowInfo::KeepAbove)) continue;  /* it already has an order of its own */
       std::string e7;
       if (wm.setState(w.uuid, WindowInfo::KeepBelow, true, &e7)) {
         bajadas.emplace_back(w.uuid, (w.states & WindowInfo::KeepAbove) != 0);
@@ -6122,22 +6117,21 @@ static int cmdServe(int argc, char **argv) {
     std::fflush(stdout);
   });
 
-  /* Las dos redes del boton 1 / 2 del visor, cada una en su boton segun el nombre del archivo:
-     1 = las que trajo el programa de Samsung (mde_*, Disp_*), 2 = la nativa (Depth Anything).
-     Si en modelo= se puso la nativa se reconoce y se mueve sola al boton 2. La eleccion que hizo
-     el usuario la guarda el visor en ~/.config/odysseyvk/red-elegida y aca se lee para arrancar con esa. */
+  /* The two networks of the viewer's button 1 / 2, each one in its button according to the file's name: 1 = those the
+     Samsung program brought (mde_*, Disp_*), 2 = the native one (Depth Anything). If the native one was put in modelo= it
+     is recognised and moves by itself to button 2. The choice the user made is kept by the viewer in
+     ~/.config/odysseyvk/red-elegida and read here to start with that one. */
   auto disponible = [](const std::string &r) { return !r.empty() && fileExists(r); };
   std::string redActiva, redOtra;
   int redElegida = 2;
-  /* Se vuelve a hacer cuando cambia `modelo =` en serve.conf (el panel de ajustes lo cambia, v0.92):
-     vale para el siguiente visor. Sin `modelo =`, o con la abierta en el, se arranca con la abierta
-     (Depth Anything V2): es la de fabrica. Con la de Samsung puesta ahi, con esa. */
+  /* It is done again when `modelo =` changes in serve.conf (the settings panel changes it, v0.92): it is valid for the next
+     viewer. Without `modelo =`, or with the open one in it, it starts with the open one (Depth Anything V2): it is the
+     factory one. With Samsung's put there, with that one. */
   auto elegirRedes = [&] {
-    /* Las dos redes, sin que nadie tenga que decir nada (v0.94): la abierta es la de siempre
-       (Depth Anything V2) y, si en la misma carpeta esta la del programa de Samsung
-       (`mde_large.onnx`), se detecta sola y arranca con ella (boton 1); la abierta queda en el
-       boton 2. `modelo =` sigue valiendo para una ruta a mano: segun el nombre del archivo va a
-       un boton o al otro. */
+    /* The two networks, without anyone having to say anything (v0.94): the open one is the usual one (Depth Anything V2)
+       and, if the Samsung program's one is in the same folder (`mde_large.onnx`), it is detected by itself and it starts
+       with that one (button 1); the open one stays on button 2. `modelo =` is still valid for a path by hand: according to
+       the file's name it goes to one button or the other. */
     const std::string carpeta = rutaRedNuestra().substr(0, rutaRedNuestra().rfind('/'));
     std::string rSamsung = carpeta + "/mde_large.onnx";
     std::string rNuestra = cfg.nuestra.empty() ? rutaRedNuestra() : cfg.nuestra;
@@ -6145,8 +6139,8 @@ static int cmdServe(int argc, char **argv) {
     const std::string ruta1 = disponible(rSamsung) ? rSamsung : std::string();
     const std::string ruta2 = disponible(rNuestra) ? rNuestra : std::string();
     redElegida = ruta1.empty() ? 2 : 1;
-    /* (v1.16) la que se marco en el panel (va a `modelo =`) manda, aunque este la de Samsung en la carpeta */
-    if (disponible(cfg.modelo)) redElegida = slotRed(cfg.modelo);   /* su boton: ahi quedo puesta arriba */
+    /* (v1.16) the one ticked in the panel (it goes to `modelo =`) rules, even if Samsung's is in the folder */
+    if (disponible(cfg.modelo)) redElegida = slotRed(cfg.modelo);   /* its button: that is where it was set above */
     redActiva = redElegida == 1 ? ruta1 : ruta2;
     redOtra = redElegida == 1 ? ruta2 : ruta1;
     std::printf("[serve] redes de profundidad: boton 1 = %s · boton 2 = %s\n",
@@ -6158,9 +6152,9 @@ static int cmdServe(int argc, char **argv) {
                   redElegida, redElegida == 1 ? "la de Samsung, encontrada en la carpeta" : "abierta");
   };
   elegirRedes();
-  /* Sin ninguna red no hay video normal a 3D: se abre el panel de ajustes, que arriba del todo dice
-     que hace falta descargarla para tener datos de profundidad y trae el boton que lo hace (v0.92;
-     desde v0.94 cada vez que el servicio arranca sin red, no solo la primera). */
+  /* Without any network there is no normal video to 3D: the settings panel is opened, which at the very top says it has to
+     be downloaded to have depth data and brings the button that does it (v0.92; since v0.94 each time the service starts
+     without a network, not only the first one). */
   if (redActiva.empty()) {
     std::printf("[serve] no hay ninguna red de profundidad: %s el panel de ajustes para descargar la abierta "
                 "(o `odysseyvk ctl net download`)\n", dry ? "(dry) se abriria" : "se abre");
@@ -6168,7 +6162,7 @@ static int cmdServe(int argc, char **argv) {
     if (!dry) {
       const pid_t p = ::fork();
       if (p == 0) {
-        execPanelDeAjustes({});   /* (v1.16) el ligero si esta */
+        execPanelDeAjustes({});   /* (v1.16) the light one if it is there */
         ::_exit(127);
       }
     }
@@ -6192,12 +6186,12 @@ static int cmdServe(int argc, char **argv) {
 
   while (!g_stopServe) {
     if (hayTarjeta) {
-      /* dos conexiones de Wayland abiertas: ninguna puede bloquear a la otra */
+      /* two open Wayland connections: neither can block the other */
       struct pollfd ojea[2] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}};
       ::poll(ojea, 2, 200);
       wm.waitAndDispatch(0);
       ov->waitAndDispatch(0);
-      /* el compositor a veces coloca la capa en otra pantalla: se comprueba y se rehace */
+      /* the compositor sometimes places the layer on another screen: it is checked and redone */
       if (ov->corrigeColocacion() && ov->hayAvisoColocacion()) {
         std::printf("[serve] %s\n", ov->lastError().c_str());
         std::printf("[serve] la tarjeta vuelve a intentarse en %s\n", ov->outputName().c_str());
@@ -6205,7 +6199,7 @@ static int cmdServe(int argc, char **argv) {
       }
       if (ov->conexionCaida()) {
         std::printf("[serve] %s\n", ov->lastError().c_str());
-        ov.reset();                       /* se suelta la conexion muerta */
+        ov.reset();                       /* the dead connection is released */
         hayTarjeta = abrirTarjeta();
         if (hayTarjeta)
           std::printf("[serve] capa superpuesta reabierta en %s\n", ov->outputName().c_str());
@@ -6230,19 +6224,19 @@ static int cmdServe(int argc, char **argv) {
       int st = 0;
       pid_t r = ::waitpid(hijo, &st, WNOHANG);
       if (r == hijo) {
-        const bool eraForzada = forzado;   /* la del escritorio la quito uno a proposito */
+        const bool eraForzada = forzado;   /* the desktop's one was removed on purpose */
         forzado = false;
         const bool porElUsuario = salioDePantallaCompleta;
         salioDePantallaCompleta = false;
-        /* (v1.18) la de ShaderHub que se fue por su pie (el aspa de la pastilla, su atajo, o nosotros al salir la ventana de
-           pantalla completa): no es una caida. Contaba como tal: dos aspas seguidas y un minuto sin pastilla (el registro
-           de Rodolfo, 19:30:50 y 19:31:03: «la sesion se cerro apenas empezo: esperamos un minuto») */
+        /* (v1.18) ShaderHub's one that left on its own (the pill's cross, its shortcut, or us when the window left full
+           screen): it is not a crash. It counted as one: two crosses in a row and one minute without a pill (Rodolfo's log,
+           19:30:50 and 19:31:03: «la sesion se cerro apenas empezo: esperamos un minuto») */
         const bool shaderHubLimpia = g_sesionSin3D && WIFEXITED(st) && WEXITSTATUS(st) == 0;
         focoJuegoDicho = false;
-        /* (v1.18) el freno del juego que pierde la pantalla completa cada vez que entra el 3D (frenojuego.h): con dos
-           cierres cortos seguidos a esa ventana no se le lanza solo por un rato, y se dice por que */
-        /* (v1.18) esta version funciona: hubo un 3D de un minuto. install.sh lo mira al guardarla (tools/versiones.sh) y
-           `odysseyvk volver` solo ofrece sin mas las que lo tengan */
+        /* (v1.18) the brake for the game that loses its full screen each time the 3D comes in (frenojuego.h): after two
+           short closings in a row it is not launched by itself on that window for a while, and why is said */
+        /* (v1.18) this version works: there was a 3D of one minute. install.sh looks at it when storing it
+           (tools/versiones.sh) and `odysseyvk volver` only offers without further ado those that have it */
         {
           static bool apuntado = false;
           if (!apuntado && hijoDesde > 0.0 && now - hijoDesde >= 60.0)
@@ -6268,28 +6262,27 @@ static int cmdServe(int argc, char **argv) {
         g_sesionSin3D = false;
         sesionSalida.clear();
         std::fflush(stdout);
-        /* Si la sesion se cerro porque el video se fue, esa ventana queda apuntada unos segundos:
-           es la que hay que devolver a estado normal (abajo se explica por que). Salvo si la cerro
-           una salida de pantalla completa (v1.12): ahi la pantalla completa la quito el usuario, y si
-           la vuelve a poner es para volver al video. Con la vigilia armada, el que salia de un video,
-           elegia otro y le daba a pantalla completa en esos 6 s se quedaba fuera hasta tres veces
-           («al salir de un video ya no puedo entrar», Rodolfo; su registro: «se la quitamos (1/3)»,
-           «(2/3)», «(3/3)» a las 10:32:03-05). La vigilia sigue para el video que se va (el
-           navegador dice que no hay video) y para el cambio de monitor. */
+        /* If the session closed because the video left, that window stays noted for a few seconds: it is the one that has
+           to be given back to its normal state (why is explained below). Except if it was closed by leaving full screen
+           (v1.12): there the full screen was removed by the user, and if they put it back it is to return to the video.
+           With the watch armed, whoever left a video, chose another and set it full screen within those 6 s was thrown out
+           up to three times («al salir de un video ya no puedo entrar», Rodolfo; their log: «se la quitamos (1/3)»,
+           «(2/3)», «(3/3)» at 10:32:03-05). The watch is still there for the video that leaves (the browser says there is
+           no video) and for the monitor's change. */
         if (videoSeFue && !hijoUuid.empty() && !porElUsuario) {
-          if (seFueUuid != hijoUuid) {   /* si la vigilia ya empezo al volver el monitor, no se reinicia la cuenta */
+          if (seFueUuid != hijoUuid) {   /* if the watch already began when the monitor came back, the count is not restarted */
             seFueUuid = hijoUuid;
             fullDesde = 0.0;
             fullQuitadas = 0;
             fullAvisado = false;
           }
-          seFueDesde = now;              /* los 6 s cuentan desde que el visor ya no esta */
+          seFueDesde = now;              /* the 6 s count from when the viewer is gone */
         }
         videoSeFue = false;
         vueltaPendiente = false;
-        AtajosGlobales::desactivar();    /* por si el visor murio sin soltar los atajos globales */
-        /* El video estuvo debajo de todo para que un click no tapara la trama: al terminar la sesion
-           vuelve a su lugar, si no el usuario se queda con el video escondido detras de las ventanas. */
+        AtajosGlobales::desactivar();    /* in case the viewer died without releasing the global shortcuts */
+        /* The video was below everything so that a click did not cover the lattice: when the session ends it goes back to
+           its place, otherwise the user is left with the video hidden behind the windows. */
         {
           std::string e6;
           WindowInfo videoAntes{};
@@ -6300,12 +6293,12 @@ static int cmdServe(int argc, char **argv) {
                         hijoUuid.c_str(), e6.c_str());
           std::fflush(stdout);
         }
-        devolverDemas();          /* las otras ventanas vuelven a su lugar del apilamiento */
+        devolverDemas();          /* the other windows go back to their place in the stack */
         hijo = -1;
         hijoUuid.clear();
         fueraVideoDesde = 0.0;
         cerrandoSesion = false;
-        reafirmadas = 0;          /* la proxima sesion empieza con sus tres intentos frescos */
+        reafirmadas = 0;          /* the next session starts with its three attempts fresh */
         reacomodoDesde = 0.0;
         avisoChicoHecho = false;
         videoActivaAntes = false;
@@ -6321,32 +6314,32 @@ static int cmdServe(int argc, char **argv) {
         paradoDesde = 0.0;
         navegadorAbierto = false;
         navegadorAvisado = false;
-        /* Backoff: al cambiar el modo del panel KWin remueve la ventana del video y hay instantes en
-           que no figura a pantalla completa. Si acabamos de cerrar una sesion y la volvemos a lanzar
-           al instante, entramos en un bucle de lanzar/cerrar que deja el monitor parpadeando. */
+        /* Backoff: on changing the panel's mode KWin stirs the video's window and there are moments when it is not listed
+           as full screen. If we have just closed a session and launch it again at once, we enter a launch/close loop that
+           leaves the monitor flickering. */
         if (eraForzada) {
-          /* El overlay del escritorio lo quitamos nosotros con el boton: no es una muerte rara, no hay
-             por que enfriar nada y el boton puede volver a montarlo al momento. */
+          /* We removed the desktop's overlay ourselves with the button: it is not an odd death, there is no reason to cool
+             anything and the button can put it up again at once. */
           muertesSeguidas = 0;
           enfriadoHasta = now;
         } else if (shaderHubLimpia) {
-          /* (v1.18) ShaderHub no cambia el monitor: no hay cambalache que esperar. La ventana sigue apuntada mientras
-             siga a pantalla completa (no se le vuelve a abrir sola); al salir y volver a entrar, la pastilla sale ya */
+          /* (v1.18) ShaderHub does not change the monitor: there is no shuffle to wait for. The window stays noted while it
+             is still full screen (it is not opened again by itself); on leaving and coming back in, the pill comes out at
+             once */
           muertesSeguidas = 0;
           enfriadoHasta = now + 1.0;
         } else if (porElUsuario) {
-          /* (v1.12) El video salio de pantalla completa con la sesion ya asentada (fuera del cambio de
-             modo del panel): lo hizo el usuario o la aplicacion, no se cayo el visor. Antes contaba como
-             muerte si la sesion habia durado menos de 20 s, y dos seguidas costaban un minuto sin 3D
-             («ya arranco pero super lento», Rodolfo: dos salidas a los 11 y 12 s y el 3D volvio a los
-             60 s exactos). Ahora no cuenta como muerte. Primero se probo 1,5 s con la vigilia de la
-             pantalla completa armada, y fue un bucle: el 3D se relanzaba justo cuando la vigilia le quitaba
-             la pantalla completa al navegador, y la sesion se cerraba (cuatro vueltas en su registro,
-             10:18:53-10:19:12). Ahora tras esta salida la vigilia no se arma (ver arriba): nada le quita
-             la pantalla completa al navegador, asi que el bucle no puede darse, y bastan 3 s. */
+          /* (v1.12) The video left full screen with the session already settled (outside the panel's mode change): the user
+             or the application did it, the viewer did not crash. Before, it counted as a death if the session had lasted
+             less than 20 s, and two in a row cost one minute without 3D («ya arranco pero super lento», Rodolfo: two exits
+             after 11 and 12 s and the 3D came back after exactly 60 s). Now it does not count as a death. First 1.5 s with
+             the full screen watch armed was tried, and it was a loop: the 3D was relaunched right when the watch took the
+             browser's full screen away, and the session closed (four turns in their log, 10:18:53-10:19:12). Now after this
+             exit the watch is not armed (see above): nothing takes the browser's full screen away, so the loop cannot
+             happen, and 3 s are enough. */
           muertesSeguidas = 0;
           enfriadoHasta = now + 3.0;
-          /* (v1.18) salvo con un juego que la pierde cada vez que entra el 3D: ahi si era un bucle (el freno, arriba) */
+          /* (v1.18) except with a game that loses it each time the 3D comes in: there it was a loop (the brake, above) */
         } else {
           if (hijoDesde > 0.0 && now - hijoDesde < 20.0) ++muertesSeguidas;
           else muertesSeguidas = 0;
@@ -6360,38 +6353,36 @@ static int cmdServe(int argc, char **argv) {
           }
         }
         hijoDesde = 0.0;
-        /* (v1.18) la cerramos nosotros porque cambio «Monitor 3D sin soporte»: ni enfriado ni cuenta de muertes, y la
-           ventana deja de estar preguntada para que lo de abajo le abra la sesion que ahora le toca */
+        /* (v1.18) we closed it because «Monitor 3D sin soporte» changed: neither cooling nor counting deaths, and the
+           window stops being asked about so that what is below opens for it the session it is now due */
         if (!reofrecerUuid.empty()) {
           preguntadas.erase(reofrecerUuid);
           reofrecerUuid.clear();
           muertesSeguidas = 0;
           enfriadoHasta = now + 1.0;
         }
-        /* Red de seguridad: el visor, al irse por su pie, restaura el panel y borra la instantanea.
-           Si la instantanea sigue ahi es que el visor se fue de golpe (SIGKILL, cuelgue) y el monitor
-           se quedo en modo 3D con la lente encendida. */
+        /* Safety net: the viewer, on leaving on its own, restores the panel and deletes the snapshot. If the snapshot is
+           still there the viewer left abruptly (SIGKILL, hang) and the monitor stayed in 3D mode with the lens on. */
         devolverPanelHuerfano("la sesion 3D se termino");
       }
     }
 
-    /* La ventana de ajustes (o `odysseyvk ctl escritorio poner`) puede pedir el overlay montado EN EL
-       ESCRITORIO del monitor, sin esperar a que nadie se ponga a pantalla completa: el panel pasa a 3D
-       y el visor teje su patron de trama (el mismo camino de `odysseyvk test`), asi se ven y se afinan
-       la trama, las franjas y las rampas con el escritorio por delante. NO capturamos la salida del
-       monitor: ahi estaria nuestra propia ventana y la trama se tejeria a si misma. Un segundo clic en
-       el boton escribe `overlay = 0` y lo quita; si ya esta como lo pide, no hacemos nada mas. */
+    /* The settings window (or `odysseyvk ctl escritorio poner`) can ask for the overlay put up ON THE monitor's DESKTOP,
+      without waiting for anyone to go full screen: the panel goes to 3D and the viewer weaves its lattice pattern (the same
+      path as `odysseyvk test`), so the lattice, the bands and the ramps are seen and tuned with the desktop in front. We do
+      NOT capture the monitor's output: our own window would be there and the lattice would weave itself. A second click on
+      the button writes `overlay = 0` and removes it; if it is already as asked, we do nothing else. */
     {
       std::map<std::string, double> ordenes;
       std::string modeloCanal;
-      std::map<std::string, std::string> palabras;   /* las ordenes que llevan palabra: camara, mono */
+      std::map<std::string, std::string> palabras;   /* the orders that carry a word: camara, mono */
       if (lectorOrden.cambio(ordenes, modeloCanal, &palabras)) {
         const auto it = ordenes.find("overlay");
-        /* La PRIMERA vez que miramos el fichero al arrancar el servicio no es un cambio: puede venir
-           con una orden vieja de cuando el equipo se apago o de un servicio que ya no esta. Montar el
-           overlay del escritorio sin que nadie lo haya pedido en este arranque seria una sorpresa (le
-           cambia el panel a 3D en plena mesa), asi que la primera lectura se pasa de largo. Los numeros
-           del visor si se dejan pasar: esos se aplican cuando el visor se abre, y ahi si tiene sentido. */
+        /* The FIRST time we look at the file when the service starts is not a change: it may bring an old order from when
+           the machine was turned off or from a service that is gone. Putting up the desktop's overlay without anyone having
+           asked for it in this start would be a surprise (it changes the panel to 3D in the middle of the desk), so the
+           first read is let pass. The viewer's numbers are let through: those are applied when the viewer opens, and there
+           it does make sense. */
         if (it != ordenes.end() && !primerOrden) {
           const bool quiere = it->second >= 0.5;
           if (quiere && !forzado) {
@@ -6404,8 +6395,8 @@ static int cmdServe(int argc, char **argv) {
                           " video)\n");
               std::fflush(stdout);
             } else {
-              /* sin modo y sin uuid: el patron de trama no necesita formato y no hay ventana de video
-                 que vigilar; el resto (panel, lente, pastilla, rastreo) es el de siempre */
+              /* without a mode and without a uuid: the lattice pattern needs no format and there is no video window to
+                 watch; the rest (panel, lens, pill, tracking) is the usual */
               hijo = spawnViewer(exe, std::string(), std::string(), cfg.red, cfg.cada, redActiva,
                                  cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg, true);
               if (hijo > 0) {
@@ -6428,10 +6419,10 @@ static int cmdServe(int argc, char **argv) {
             ::kill(hijo, SIGTERM);
           }
         }
-        /* La camara del Facetracking: `camara = /dev/videoN` y, si hace falta, `mono = si|no|auto`.
-           La ventana de ajustes deja ademas la eleccion escrita en serve.conf, asi que aca solo hace
-           falta que el vigilante la recuerde para la proxima sesion: la camara la tiene abierta el
-           visor, y cambiarla en plena sesion seria cerrarla y abrir otra con el rastreo encima. */
+        /* The Facetracking's camera: `camara = /dev/videoN` and, if needed, `mono = si|no|auto`. The settings window also
+           leaves the choice written in serve.conf, so here it is only necessary for the watcher to remember it for the next
+           session: the viewer has the camera open, and changing it in the middle of a session would mean closing it and
+           opening another with the tracking on top. */
         bool elegida = false;
         std::string antesCamara = cfg.camara, antesMono = cfg.mono;
         const auto ic = palabras.find("camara");
@@ -6471,15 +6462,13 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* Ningun navegador se queda a pantalla completa sin video. Medido el 24/11 a las 20:53: la
-       sesion se cerro porque la ventana del video salio de pantalla completa y UN segundo despues
-       Firefox se la volvio a poner el solo, de modo que el escritorio quedaba ocupado por una
-       pagina a pantalla completa sin nada que ver. Solo lo hacemos con la ventana de una sesion que
-       cerro PORQUE EL VIDEO SE FUE: cuando uno elige 2D plano, entrega la pantalla con Tab o saca el
-       visor con ESC, el video sigue sonando y la pantalla completa es suya, ahi no se toca.
-       Tampoco peleamos con el navegador: tres intentos separados 1,2 s dentro de los 6 segundos
-       siguientes; si la vuelve a poner despues de eso, se avisa una sola vez y se lo deja a el.
-       Se apaga con `devolver_fullscreen = no` en serve.conf. */
+    /* No browser stays full screen without a video. Measured on 24/11 at 20:53: the session closed because the video's
+       window left full screen and ONE second later Firefox put it back by itself, so the desktop was taken by a full-screen
+       page with nothing to watch. We only do it with the window of a session that closed BECAUSE THE VIDEO LEFT: when one
+       chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC, the video is still playing and the
+       full screen is its own, it is not touched there. Nor do we fight with the browser: three attempts 1.2 s apart within
+       the following 6 seconds; if it puts it back after that, it is announced only once and left to it. It is turned off
+       with `devolver_fullscreen = no` in serve.conf. */
     if (hijo <= 0) {
       const std::string nombrePanel =
           !cfg.pantalla.empty() ? cfg.pantalla : (hayTarjeta && ov ? ov->outputName() : std::string());
@@ -6489,23 +6478,22 @@ static int cmdServe(int argc, char **argv) {
     if (cfg.devolverFull && !seFueUuid.empty()) {
       WindowInfo v{};
       const bool viva = wm.find(seFueUuid, v) && v.mapped;
-      /* Ojo: al cerrar la sesion la ventana YA esta en su tamano normal (por eso la cerramos), y un
-         segundo DESPUES la pagina se la vuelve a poner. Medido el 24/11 a las 20:53 con Firefox y
-         vuelto a medir a las 22:04 con mpv: si uno se rinde al primer vistazo porque "ya esta normal",
-         nunca llega a ver la reposicion de la pagina. Mientras dure la vigilia NO nos vamos porque este
-         normal: esperamos a ver si se la vuelve a poner. */
-      /* v0.73: la vigilia dura 6 s y caduca aunque la ventana este normal. Antes solo caducaba al
-         verla a pantalla completa, o sea que se quedaba armada sin fin: medido el 25-nov, seis veces
-         salto minutos despues ("sigue a pantalla completa despues de 0 intento(s)") cuando Rodolfo
-         volvio a poner el video, y con menos de 20 s le habria quitado la pantalla completa que el
-         acababa de pedir. La reposicion de Firefox que esto vigila llega al segundo del cierre. */
+      /* Careful: when the session closes the window is ALREADY at its normal size (that is why we closed it), and one
+         second LATER the page puts it back. Measured on 24/11 at 20:53 with Firefox and measured again at 22:04 with mpv:
+         if one gives up at the first glance because "it is already normal", one never gets to see the page putting it back.
+         While the watch lasts we do NOT leave because it is normal: we wait to see whether it is put back. */
+      /* v0.73: the watch lasts 6 s and expires even if the window is normal. Before, it only expired on seeing it full
+         screen, that is, it stayed armed for ever: measured on 25 Nov, it fired six times minutes later ("sigue a pantalla
+         completa despues de 0 intento(s)") when Rodolfo put the video back, and with less than 20 s it would have taken
+         away the full screen they had just asked for. Firefox putting it back, which is what this watches, comes one second
+         after the closing. */
       const bool yaFuera = now - seFueDesde > 6.0 || fullQuitadas >= 3;
       if (!viva) {
-        seFueUuid.clear();     /* la ventana cerro: ya no hay nada que devolver */
+        seFueUuid.clear();     /* the window closed: there is nothing left to give back */
       } else if (!v.fullscreen()) {
-        if (yaFuera) seFueUuid.clear();   /* se quedo normal: fin de la vigilia */
+        if (yaFuera) seFueUuid.clear();   /* it stayed normal: end of the watch */
       } else if (yaFuera && fullQuitadas == 0) {
-        seFueUuid.clear();     /* la puso el usuario pasada la vigilia: es suya, sin aviso */
+        seFueUuid.clear();     /* the user put it after the watch: it is theirs, without a notice */
       } else if (yaFuera) {
         if (!fullAvisado) {
           fullAvisado = true;
@@ -6531,23 +6519,22 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* Si el gestor de ventanas minimiza la ventana del visor (Meta+F9, un clic en la barra de
-       tareas, un gesto del touchpad) la trama desaparece, pero el monitor se queda en modo 3D y ya
-       nadie puede mandar sobre la pastilla: la devolvemos nosotros. Al devolverla KWin no la
-       activa (se queda DETRAS del video) y la coloca en la salida que le place: por eso pedimos
-       tambien el "encima de todo", la pantalla completa y la salida del panel. La unica
-       minimizacion que dejamos en paz es la nuestra, la de Tab, que el visor avisa escribiendo
-       ~/.local/state/odysseyvk/entregada con su numero de proceso. */
+    /* If the window manager minimises the viewer's window (Meta+F9, a click in the task bar, a touchpad gesture) the
+       lattice disappears, but the monitor stays in 3D mode and nobody can command the pill any more: we bring it back. On
+       bringing it back KWin does not activate it (it stays BEHIND the video) and places it on whichever output it pleases:
+       that is why we also ask for "on top of everything", full screen and the panel's output. The only minimisation we
+       leave alone is ours, Tab's, which the viewer announces by writing ~/.local/state/odysseyvk/entregada with its process
+       number. */
     if (hijo > 0) {
-      const std::string panelSalida = !sesionSalida.empty() ? sesionSalida :   /* (v1.18) la de la sesion de ShaderHub */
+      const std::string panelSalida = !sesionSalida.empty() ? sesionSalida :   /* (v1.18) that of ShaderHub's session */
           !cfg.pantalla.empty() ? cfg.pantalla : (hayTarjeta && ov ? ov->outputName() : std::string());
       WindowInfo visor{};
       bool hayVisor = false;
       for (const WindowInfo &w : wm.windows()) {
-        if (w.appId != "odysseyvk" || w.title != NOMBRE_APP) continue;   /* el visor, no la tarjeta */
+        if (w.appId != "odysseyvk" || w.title != NOMBRE_APP) continue;   /* the viewer, not the card */
         visor = w;
-        /* la barra de tareas y Alt+Tab (v1.02): se pone cada vez que no casa con serve.conf, asi un
-           cambio en el panel vale al momento, tambien en la sesion en curso */
+        /* the task bar and Alt+Tab (v1.02): it is set each time it does not match serve.conf, so a change in the panel is
+           valid at once, in the session in progress too */
         {
           std::string e8;
           const bool fueraBarra = (w.states & WindowInfo::SkipTaskbar) != 0;
@@ -6555,12 +6542,13 @@ static int cmdServe(int argc, char **argv) {
         }
         hayVisor = true;
       }
-      /* (v1.18) El visor nace activo: al poner su primer cuadro KWin le da el foco, y el juego, a pantalla completa y
-         debajo, se queda sin el. El visor se lo devuelve, pero mira cada tanto desde su bucle, y Cyberpunk se minimizo en
-         ese hueco (MEDIDO el 27-nov: pierde «activa» a las 18:26:54,65, el visor se lo devuelve a las 55,15 y ya estaba
-         minimizado). El servicio despierta con cada cambio de ventana, asi que en los primeros segundos de la sesion se
-         lo devuelve el, en cuanto ve al visor activo. Solo al arrancar: despues la pastilla puede quitarle el cursor al
-         juego a proposito (el visor se activa el solo) y de eso no sabe el servicio */
+      /* (v1.18) The viewer is born active: when it puts its first frame KWin gives it the focus, and the game, full screen
+         and below, is left without it. The viewer gives it back, but it looks every so often from its loop, and Cyberpunk
+         was minimised in that gap (MEASURED on 27 Nov: it loses «active» at 18:26:54.65, the viewer gives it back at 55.15
+         and it was already minimised). The service wakes up with each window change, so in the session's first seconds it
+         is the one that gives it back, as soon as it sees the viewer active. Only when starting: afterwards the pill may
+         take the cursor away from the game on purpose (the viewer activates itself) and the service does not know about
+         that */
       if (hayVisor && esJuego(hijoApp) && hijoDesde > 0.0 && now - hijoDesde < 4.0 && visor.active() && now - focoJuegoT >= 0.1 &&
           !visorTieneElCursor()) {
         WindowInfo jg{};
@@ -6582,34 +6570,33 @@ static int cmdServe(int argc, char **argv) {
         std::string marca;
         bool nuestra = readSmallFile(rutaEstadoOdyssey("entregada"), marca);
         if (nuestra) {
-          /* el aviso solo vale mientras el proceso que lo escribio siga vivo: un portazo a mitad
-             no puede dejar al hub con la ventana escondida para siempre */
+          /* the notice is only valid while the process that wrote it is still alive: a slammed door halfway cannot leave
+             the hub with the window hidden for ever */
           const long pid = std::atol(marca.c_str());
           nuestra = pid > 0 && ::kill((pid_t)pid, 0) == 0;
         }
         if (visor.minimized() && !nuestra) {
-          escribirMarcaVentana("oculta", now);   /* el visor deja de dibujar mientras este oculto */
+          escribirMarcaVentana("oculta", now);   /* the viewer stops drawing while it is hidden */
           if (now - intentoAparecer >= 2.0) {
             intentoAparecer = now;
             std::string e3;
             const bool pudo = wm.setState(visor.uuid, WindowInfo::Minimized, false, &e3);
-            /* sin activarla (no esta en este protocolo) KWin la coloca detras del video: encima fijo */
+            /* without activating it (it is not in this protocol) KWin places it behind the video: fixed on top */
             wm.setState(visor.uuid, WindowInfo::KeepAbove, true, &e3);
-            /* y de vuelta a SU salida, a pantalla completa: si la deja en el otro monitor la trama
-               no casa pixel a pixel y el panel sale con graficos rotos */
+            /* and back to ITS output, full screen: if it is left on the other monitor the lattice does not match pixel by
+               pixel and the panel comes out with broken graphics */
             if (!visor.fullscreen()) wm.setState(visor.uuid, WindowInfo::Fullscreen, true, &e3);
             if (!panelSalida.empty() && !wm.sendToOutput(visor.uuid, panelSalida, &e3) && !avisoEncimaHecho) {
               avisoEncimaHecho = true;
               std::printf("[ventana] %s\n", e3.c_str());
             }
-            /* Con un juego a pantalla completa EXCLUSIVA esto pasa una y otra vez: KWin pone la
-               ventana activa a pantalla completa en su capa de arriba, por encima incluso de las que
-               llevan «encima fijo», y el visor no puede activarse (le quitaria el teclado y el raton
-               al juego). MEDIDO con Cyberpunk y con gamescope (26-nov 00:22): el visor devuelto dos
-               veces por sesion y el juego siempre delante. La salida es que el juego vaya en ventana
-               sin bordes: se avisa con la tarjeta a la segunda vez. */
-            /* (v1.12) se cierra solo a los 4 s, con la cuenta en el boton (Rodolfo: «autoclose this
-               game covers the 3d warning, 4 second countdown»): tapaba el juego hasta darle a Entendido */
+            /* With a game in EXCLUSIVE full screen this happens over and over: KWin puts the active full-screen window in
+               its top layer, above even those with «fixed on top», and the viewer cannot be activated (it would take the
+               keyboard and the mouse away from the game). MEASURED with Cyberpunk and with gamescope (26 Nov 00:22): the
+               viewer brought back twice per session and the game always in front. The way out is for the game to go
+               borderless: it is announced with the card the second time. */
+            /* (v1.12) it closes by itself after 4 s, with the count on the button (Rodolfo: «autoclose this game covers the
+               3d warning, 4 second countdown»): it covered the game until Entendido was pressed */
             if (esJuego(hijoApp) && ++visorEscondidas == 2)
               mostrarAviso([](std::string &t, std::vector<std::string> &l) {
                 t = idioma::tr("El juego tapa el 3D");
@@ -6627,21 +6614,21 @@ static int cmdServe(int argc, char **argv) {
             }
           }
         } else {
-          /* Y en el otro sentido: si el video ya no esta donde debe, la trama deja de tener sentido
-             encima de lo que sea que se vea ahora. El hub tarda unos 2,5 s en decidir el cierre (para
-             no cerrar por un parpadeo), y en ese hueco se veian franjas sobre el escritorio: con la
-             marca de oculto el visor deja de trazar al instante y, si el video vuelve, volvemos a
-             poner "visible" y sigue como si nada. */
+          /* And the other way round: if the video is no longer where it should be, the lattice stops making sense on top of
+             whatever is seen now. The hub takes some 2.5 s to decide the closing (so as not to close over a blink), and in
+             that gap bands were seen over the desktop: with the hidden mark the viewer stops weaving at once and, if the
+             video comes back, we put "visible" again and it goes on as if nothing had happened. */
           escribirMarcaVentana(fueraVideoDesde > 0.0 ? "oculta" : "visible", now);
           avisoAparecerHecho = false;
-          /* (v1.17) El video activo y a pantalla completa sube a la capa de las activas de KWin, por encima del «encima
-             fijo» del visor (un clic en el navegador, que el raton atraviesa el visor fuera de la pastilla). Hasta la 1.17
-             el visor se minimizaba solo al perder el foco (el auto-iconify de GLFW) y arriba se le devolvia: se rehacian
-             su intercambio y su captura (la imagen «se recargaba») y Firefox pausaba el video, y pasaba tambien al abrir
-             o cerrar el panel. MEDIDO en un KWin aparte con una ventana GLFW como la del visor: con el auto-iconify, abrir
-             el panel la minimiza y al cerrarlo el foco va al video, que queda encima; sin el, el visor no se minimiza y
-             el foco le vuelve. Queda este caso: con un video se le devuelve el foco al visor; con un juego no (le quitaria
-             el teclado y el raton), y si lo tapa 2 s se avisa como antes */
+          /* (v1.17) The active full-screen video goes up to KWin's layer of the active ones, above the viewer's «fixed on
+             top» (a click on the browser, as the mouse goes through the viewer outside the pill). Until 1.17 the viewer
+             minimised itself on losing the focus (GLFW's auto-iconify) and it was given back above: its swapchain and its
+             capture were redone (the image «se recargaba») and Firefox paused the video, and it also happened on opening or
+             closing the panel. MEASURED in a separate KWin with a GLFW window like the viewer's: with auto-iconify, opening
+             the panel minimises it and on closing it the focus goes to the video, which ends up on top; without it, the
+             viewer is not minimised and the focus comes back to it. This case remains: with a video the focus is given back
+             to the viewer; with a game it is not (it would take the keyboard and the mouse away from it), and if it covers
+             it for 2 s it is announced as before */
           if (!nuestra) {
             WindowInfo vid;
             bool tapado = false;
@@ -6681,7 +6668,7 @@ static int cmdServe(int argc, char **argv) {
               }
             }
           }
-          /* por si el compositor perdio el "encima" o el "pantalla completa" al recolocar la ventana */
+          /* in case the compositor lost the "on top" or the "full screen" when repositioning the window */
           if (!visor.minimized() && now - intentoEncima >= 5.0 &&
               (!(visor.states & WindowInfo::KeepAbove) || !visor.fullscreen())) {
             intentoEncima = now;
@@ -6695,16 +6682,15 @@ static int cmdServe(int argc, char **argv) {
           }
         }
       }
-      /* El apilamiento es la otra mitad del "por encima", y era la que se rompia con un click: KWin
-         sube al frente la ventana a pantalla completa que recibe el foco. Si el usuario toca el video
-         (la barra de tiempos de YouTube) el navegador recupera el foco y tapa la trama, la pantalla se
-         ve otra vez en 2D y "se empieza a ver mal". Medido con `ctl apilamiento` (de abajo hacia
-         arriba): con el video activo el visor baja de 11 a 10 conservando su KeepAbove, y ninguna
-         combinacion de KeepAbove / pantalla completa del visor lo vuelve a subir; este protocolo
-         (plasma-window-management, rev 21) no tiene pedido de "elevar" ni de "activar", asi que no hay
-         forma de traer el visor al frente. Lo que si funciona, medido: poner el VIDEO con KeepBelow.
-         Ahí el video queda en la posicion 1 del apilamiento, el visor en la 11, y activar el video otra
-         vez ya no lo sube por encima del visor. Al terminar la sesion se lo sacamos. */
+      /* Stacking is the other half of "on top", and it was the one that broke with a click: KWin brings to the front the
+         full-screen window that gets the focus. If the user touches the video (YouTube's time bar) the browser recovers the
+         focus and covers the lattice, the screen is seen in 2D again and "it starts looking bad". Measured with `ctl
+         apilamiento` (from bottom to top): with the video active the viewer goes down from 11 to 10 keeping its KeepAbove,
+         and no combination of the viewer's KeepAbove / full screen brings it back up; this protocol
+         (plasma-window-management, rev 21) has no "raise" or "activate" request, so there is no way to bring the viewer to
+         the front. What does work, measured: putting the VIDEO with KeepBelow. There the video ends up in position 1 of the
+         stack, the viewer in 11, and activating the video again no longer brings it above the viewer. When the session ends
+         we take it off. */
       if (hayVisor && !cerrandoSesion) {
         WindowInfo foco{};
         const bool videoVivo = wm.find(hijoUuid, foco) && foco.mapped;
@@ -6723,9 +6709,8 @@ static int cmdServe(int argc, char **argv) {
             std::fflush(stdout);
           }
         }
-        /* Las demas ventanas, tambien por debajo: si no, el click que el visor deja pasar cae en la
-           ventana que este arriba en ese punto y el video no se entera. Cada cinco segundos, por si
-           abrieron algo durante la sesion. */
+        /* The other windows, below too: otherwise the click the viewer lets through falls on whichever window is on top at
+           that point and the video does not notice. Every five seconds, in case something was opened during the session. */
         if (videoVivo && (foco.states & WindowInfo::KeepBelow) && now - otrosDesde >= 5.0) {
           otrosDesde = now;
           const int hechas = bajarDemas();
@@ -6737,8 +6722,8 @@ static int cmdServe(int argc, char **argv) {
             std::fflush(stdout);
           }
         }
-        /* La red: si a pesar de eso el compositor puso el video por encima del visor, lo volvemos a
-           meter debajo (quitarla y ponerla: reenviar el mismo estado no hace nada) y revisamos. */
+        /* The net: if in spite of that the compositor put the video above the viewer, we put it below again (removing and
+           setting it: resending the same state does nothing) and check. */
         const bool focoMovido = videoVivo && foco.active() && !videoActivaAntes;
         videoActivaAntes = videoVivo && foco.active();
         if ((focoMovido || now - pilaDesde >= 5.0) && now - pilaDesde >= 0.5) {
@@ -6775,32 +6760,30 @@ static int cmdServe(int argc, char **argv) {
           }
         }
       }
-      /* El otro lado de la trama es el video, y la pantalla completa del video se pierde por dos
-         motivos que hay que tratar distinto:
-         - El cambio de modo del panel. KWin suelta la pantalla completa de la ventana del video y la
-           deja achicada y corrida. Medido ventana por segundo con `ctl windows`: en 2D esta en 0,0
-           2560x1440, y al arrancar la sesion pasa a 640,360 sin el estado. En la sesion real el flujo
-           seguia llegando a 2560x1440 mientras el panel estaba en 3840x2160, o sea el video no tapaba
-           el lienzo y la trama se veia mal. Eso lo provoca nuestro propio cambio de modo, asi que se
-           lo devolvemos al video.
-         - El usuario, que se va del video (ESC, cambiar de pestana, minimizar, cerrar la ventana). Ahi
-           la ventana se queda sin pantalla completa y no vuelve: la salida del video es el boton de
-           apagar, y mandamos SIGTERM al visor para que se vaya por la puerta de adelante (devuelve el
-           panel a 2D, apaga lente y scaler). Antes nos peleabamos con esto y la sesion no se cerraba.
-         Lo que las separa es el reloj: mientras la sesion es joven (los segundos del cambalache del
-         cambio de modo) insistimos con la pantalla completa; asentada la sesion, si al video le falta
-         el estado o no cubre la salida del panel, cerramos la sesion. */
+      /* The other side of the lattice is the video, and the video's full screen is lost for two reasons that have to be
+         treated differently:
+         - The panel's mode change. KWin drops the video window's full screen and leaves it shrunk and shifted. Measured
+           window by second with `ctl windows`: in 2D it is at 0,0 2560x1440, and when the session starts it goes to 640,360
+           without the state. In the real session the flow kept arriving at 2560x1440 while the panel was at 3840x2160, that
+           is, the video did not cover the canvas and the lattice looked bad. Our own mode change causes that, so we give it
+           back to the video.
+         - The user, who leaves the video (ESC, changing tabs, minimising, closing the window). There the window ends up
+           without full screen and does not come back: leaving the video is the off button, and we send SIGTERM to the
+           viewer so that it leaves through the front door (it gives the panel back to 2D, turns the lens and the scaler
+           off). Before, we fought with this and the session did not close.
+         What tells them apart is the clock: while the session is young (the seconds of the mode change's shuffle) we insist
+         on full screen; with the session settled, if the video lacks the state or does not cover the panel's output, we
+         close the session. */
       if (!hijoUuid.empty()) {
         WindowInfo video{};
         const char *motivo = nullptr;
-        double paciencia = 1.5;   /* lo que tiene que durar la senal antes de cerrar */
+        double paciencia = 1.5;   /* how long the sign has to last before closing */
         const bool asentada = hijoDesde > 0.0 && now - hijoDesde >= 12.0;
-        /* La pantalla completa solo se repone mientras dura nuestro cambio de modo. v0.73, medido el
-           25-nov en 20 sesiones: lo que el cambio de modo le hace a la ventana del video termina a
-           los 2 s de lanzar la sesion, y ninguna vez le quito el estado. La unica reposicion del dia
-           (09:04:19, sesion de 11 s) fue Rodolfo saliendo del video: se la volvimos a poner y el
-           navegador quedo a pantalla completa sin video, con la trama encima otros 7 s. Pasados 5 s,
-           perder el estado es una salida del video y cierra la sesion. */
+        /* Full screen is only put back while our mode change lasts. v0.73, measured on 25 Nov in 20 sessions: what the mode
+           change does to the video's window ends 2 s after launching the session, and not once did it take the state away.
+           The day's only putting back (09:04:19, an 11 s session) was Rodolfo leaving the video: we put it back and the
+           browser ended up full screen without a video, with the lattice on top for another 7 s. After 5 s, losing the
+           state is leaving the video and closes the session. */
         const bool enCambioDeModo = hijoDesde > 0.0 && now - hijoDesde < 5.0;
         int sx = 0, sy = 0, sw = 0, sh = 0;
         bool salidaVista = false;
@@ -6810,9 +6793,8 @@ static int cmdServe(int argc, char **argv) {
           break;
         }
         if (vueltaPendiente && cerrandoSesion && salidaVista && sw == reposoW && sh == reposoH) {
-          /* el monitor ya esta como siempre: la pantalla completa que dejamos puesta al cerrar sobra.
-             No se espera a que el visor termine de morir (medio segundo mas de ventana a pantalla
-             completa a la vista). */
+          /* the monitor is already as always: the full screen we left set on closing is unneeded. It does not wait for the
+             viewer to finish dying (half a second more of a full-screen window in sight). */
           vueltaPendiente = false;
           seFueUuid = hijoUuid;
           seFueDesde = now;
@@ -6823,11 +6805,11 @@ static int cmdServe(int argc, char **argv) {
         if (!wm.find(hijoUuid, video) || !video.mapped) motivo = "la ventana del video ya no esta";
         else if (video.minimized()) {
           if (videoMinimizadaDesde == 0.0) videoMinimizadaDesde = now;
-          /* (v1.18) El juego que se minimiza porque la pastilla le quito el cursor (el visor se hace la ventana activa y
-             uno a pantalla completa exclusiva se minimiza al perder el foco) no se ha ido: la cuenta no corre mientras el
-             visor tenga el cursor. MEDIDO el 28-nov con Cyberpunk: atajo a las 09:11:15,68, panel de ajustes abierto a las
-             18,45 y el 3D cerrado por esto a las 23,38, con el panel en uso; y otra vez a las 09:11:44. Al devolver el
-             cursor el visor lo saca de minimizado; si sigue asi, los 6 s cuentan desde entonces */
+          /* (v1.18) The game that is minimised because the pill took its cursor away (the viewer becomes the active window
+             and one in exclusive full screen is minimised on losing the focus) has not left: the count does not run while
+             the viewer has the cursor. MEASURED on 28 Nov with Cyberpunk: shortcut at 09:11:15.68, settings panel open at
+             18.45 and the 3D closed because of this at 23.38, with the panel in use; and again at 09:11:44. On giving the
+             cursor back the viewer unminimises it; if it stays like that, the 6 s count from then on */
           if (esJuego(video.appId) && visorTieneElCursor()) {
             videoMinimizadaDesde = now;
             static std::set<std::string> avisados;
@@ -6850,8 +6832,8 @@ static int cmdServe(int argc, char **argv) {
                                     std::to_string((int)video.x) + "," + std::to_string((int)video.y) +
                                     " " + std::to_string((int)video.w) + "x" + std::to_string((int)video.h);
           if (!firmaVideo.empty() && firma != firmaVideo) {
-            /* cada cambio de la ventana del video queda apuntado con su reloj: asi se ve quien lo
-               provoco (nuestro cambio de modo, el compositor, o el propio reproductor) */
+            /* each change of the video's window is noted with its clock: that way it is seen who caused it (our mode
+               change, the compositor, or the player itself) */
             std::printf("[ventana] video: %s -> %s  (sesion de %.0f s)%s\n", firmaVideo.c_str(),
                         firma.c_str(), hijoDesde > 0.0 ? now - hijoDesde : 0.0,
                         asentada ? "" : ", sesion joven");
@@ -6859,37 +6841,33 @@ static int cmdServe(int argc, char **argv) {
           }
           firmaVideo = firma;
           const bool sinEstado = !video.fullscreen();
-          /* el 3D cambio el tamano logico del panel: solo entonces KWin puede haber movido la ventana.
-             Sin ese cambio (v0.76), perder la pantalla completa es siempre el usuario saliendo.
-             (v1.18) Tampoco en una sesion de ShaderHub: no toca el monitor, y ademas la cuenta salia siempre que si en
-             el segundo monitor (se comparaba su tamano con el de reposo del monitor 3D). Rodolfo: «shaderhub da problemas
-             entrando y saliendo de su modo en el segundo monitor»; su registro del 29-nov a las 19:30:40: sale del video,
-             «queda a pantalla completa un instante», la ventana se queda a pantalla completa y la pastilla vuelve a los
-             3 s */
+          /* the 3D changed the panel's logical size: only then can KWin have moved the window. Without that change (v0.76),
+             losing full screen is always the user leaving. (v1.18) Nor in a ShaderHub session: it does not touch the
+             monitor, and besides the arithmetic always came out as yes on the second monitor (its size was compared with
+             the 3D monitor's resting one). Rodolfo: «shaderhub da problemas entrando y saliendo de su modo en el segundo
+             monitor»; their log of 29 Nov at 19:30:40: they leave the video, «queda a pantalla completa un instante», the
+             window stays full screen and the pill comes back after 3 s */
           const bool cambioPanel = !g_sesionSin3D && reposoW > 0 && salidaVista && (sw != reposoW || sh != reposoH);
-          /* "chica" = la ventana conserva el tamano que tenia la salida en 2D. Es el caso que mas se ve
-             tras nuestro cambio de modo: el flujo llegaba a 2560x1440 con el panel en 3840x2160. */
+          /* "chica" = the window keeps the size the output had in 2D. It is the case most often seen after our mode change:
+             the flow arrived at 2560x1440 with the panel at 3840x2160. */
           const bool chica = salidaVista && ((int)video.w < sw || (int)video.h < sh);
-          /* NO le quitamos la pantalla completa al video para agrandarlo. Antes, si el video tenia el
-             estado puesto pero todavia media lo que media la salida en 2D, la quitabamos y la volvia-
-             mos a poner para que KWin la estirara otra vez. Medido el 03:38 con el navegador: ese
-             va-y-ven hace que el navegador SALGA del video a pantalla completa, o sea la pagina vuelve
-             al reproductor chico dentro de la pestana y la trama se ve sobre la pagina entera. El aviso
-             viejo lo confirma: "(2560x1440 en una salida de 3840x2160, pantalla completa si): lo
-             reacomodamos (1/8)" justo antes de que se viera asi.
-             Con el estado puesto no hay que tocar nada: KWin ya la tiene a pantalla completa y, tras
-             nuestro cambio de modo, el tamano nuevo llega solo (medido: el flujo del navegador paso de
-             2560x1440 a 3840x2160 a los siete segundos de la sesion). Mientras tanto la trama se
-             estira: se ve algo menos nitido, pero no roto y no rompe el video. */
-          /* Con un NAVEGADOR no se le repone la pantalla completa (v0.75). Cuando KWin se la quita
-             al cambiar el monitor, el navegador ya solto el video (volvio a su hueco en la pagina),
-             y si se la ponemos nosotros queda en SU pantalla completa, la de F11: la trama se teje
-             sobre la pagina, hay que volver a pulsar el boton del video y luego ESC ya no saca de
-             ahi (lo que conto Rodolfo el 25-nov: «al salir del video se quedaba la ventana en el
-             modo 3D»). Se cierra la sesion limpia, se avisa y al volver a poner el video a pantalla
-             completa arranca bien, porque al cerrar dejamos la ventana como KWin tiene que
-             recordarla (ver mas abajo). Si a los tres minutos vuelve a pasar con la misma ventana,
-             es que eso no basto: ahi si se repone, como antes, para no dejar al usuario sin 3D. */
+          /* We do NOT take the video's full screen away to enlarge it. Before, if the video had the state set but still
+             measured what the output measured in 2D, we took it away and put it back so that KWin stretched it again.
+             Measured at 03:38 with the browser: that coming and going makes the browser LEAVE the full-screen video, that
+             is, the page goes back to the small player inside the tab and the lattice is seen over the whole page. The old
+             notice confirms it: "(2560x1440 en una salida de 3840x2160, pantalla completa si): lo reacomodamos (1/8)" right
+             before it looked like that. With the state set nothing has to be touched: KWin already has it full screen and,
+             after our mode change, the new size arrives by itself (measured: the browser's flow went from 2560x1440 to
+             3840x2160 seven seconds into the session). Meanwhile the lattice is stretched: it looks somewhat less sharp,
+             but not broken and it does not break the video. */
+          /* With a BROWSER its full screen is not put back (v0.75). When KWin takes it away on changing the monitor, the
+             browser already let go of the video (it went back to its slot in the page), and if we put it ourselves it ends
+             up in ITS OWN full screen, F11's: the lattice is woven over the page, the video's button has to be pressed
+             again and then ESC no longer gets out of there (what Rodolfo told on 25 Nov: «al salir del video se quedaba la
+             ventana en el modo 3D»). The session is closed cleanly, it is announced and on putting the video full screen
+             again it starts well, because on closing we leave the window as KWin has to remember it (see below). If within
+             three minutes it happens again with the same window, that was not enough: there it is put back, as before, so
+             as not to leave the user without 3D. */
           static const char *kNavegadores[] = {"firefox", "zen", "chrom", "brave", "epiphany", "midori",
                                                "edge", "vivaldi", "opera", "librewolf", "floorp"};
           bool esNavegadorVideo = false;
@@ -6906,7 +6884,8 @@ static int cmdServe(int argc, char **argv) {
                         " de F11, con la trama sobre la pagina). Cerramos y avisamos: al volver a poner el"
                         " video a pantalla completa arranca bien\n", motivo);
             std::fflush(stdout);
-            /* (v1.18) con la tarjeta de OdysseyVK (y traducido); sin capa o con otra tarjeta, la notificacion de antes */
+            /* (v1.18) with OdysseyVK's card (and translated); without a layer or with another card, the earlier
+               notification */
             auto texto = [](std::string &t, std::vector<std::string> &l) {
               t = idioma::tr("El 3D no llegó a empezar");
               l = {idioma::tr("Al cambiar el monitor, el escritorio sacó el vídeo de pantalla completa."),
@@ -6935,9 +6914,9 @@ static int cmdServe(int argc, char **argv) {
                           (unsigned)video.w, (unsigned)video.h, sw, sh, reafirmadas,
                           pudo ? "" : ("  El compositor dijo: " + e4).c_str());
             std::fflush(stdout);
-            fueraVideoDesde = 0.0;   /* esto lo provocamos nosotros, no es una salida del video */
+            fueraVideoDesde = 0.0;   /* we cause this ourselves, it is not leaving the video */
           } else if (!asentada && chica && now - hijoDesde >= 2.5 && !avisoChicoHecho) {
-            avisoChicoHecho = true;  /* avisar una vez: la ventana no se toca */
+            avisoChicoHecho = true;  /* announce it once: the window is not touched */
             std::printf("[ventana] el video todavia esta a %ux%u en una salida de %dx%d despues del cambio"
                         " de modo: la trama se estira un poco mientras la ventana vuelve a llenar la"
                         " salida. No le tocamos la pantalla completa, porque eso saca al video de su"
@@ -6947,22 +6926,21 @@ static int cmdServe(int argc, char **argv) {
             std::fflush(stdout);
           } else if ((!enCambioDeModo || !cambioPanel) && sinEstado) {
             motivo = "la ventana del video salio de pantalla completa";
-            /* el video se fue el solo: la ventana no tiene por que seguir a pantalla completa. (v1.18) Con un juego se
-               apunta al cerrar (abajo): si en su margen vuelve a pantalla completa, no se fue */
+            /* the video left by itself: the window need not stay full screen. (v1.18) With a game it is noted on closing
+               (below): if within its margin it goes back to full screen, it did not leave */
             if (!esJuego(hijoApp)) videoSeFue = true;
-            /* Menos espera que antes: la trama ya se quita al instante con la marca de oculto, y
-               mientras la sesion sigue abierta el panel esta en modo 3D sobre un escritorio 2D.
-               v0.63: 1,2 -> 0,4 s. Medido el 25-nov 07:24: Firefox salio de pantalla completa a las
-               07,09 y el panel no volvio a 2D hasta las 08,77, y 1,2 s de eso era esta espera. Las
-               salidas falsas que la pedian son las del arranque (nuestro cambio de modo), y esta rama
-               solo corre con la sesion ya asentada; 0,4 s son dos vueltas del bucle (200 ms).
-               (v1.18) Con un juego, 3 s: uno de Wine que vuelve de minimizado pasa por ventana antes de recuperar la
-               pantalla completa. MEDIDO el 27-nov con Cyberpunk: 2554x1408 de las 18:26:55,71 a las 56,80 y de las
-               18:27:03,21 a las 04,31 (1,1 s las dos veces), y a los 0,4 s el 3D ya estaba cerrado. Mientras tanto el
-               visor no traza (la marca de oculto) y, si vuelve, sigue */
+            /* A shorter wait than before: the lattice is already removed at once with the hidden mark, and while the
+               session is still open the panel is in 3D mode over a 2D desktop. v0.63: 1.2 -> 0.4 s. Measured on 25 Nov
+               07:24: Firefox left full screen at 07.09 and the panel did not go back to 2D until 08.77, and 1.2 s of that
+               was this wait. The false exits that called for it are those of the start (our mode change), and this branch
+               only runs with the session already settled; 0.4 s are two turns of the loop (200 ms).
+               (v1.18) With a game, 3 s: a Wine one that comes back from being minimised goes through a window before
+               recovering full screen. MEASURED on 27 Nov with Cyberpunk: 2554x1408 from 18:26:55.71 to 56.80 and from
+               18:27:03.21 to 04.31 (1.1 s both times), and after 0.4 s the 3D was already closed. Meanwhile the viewer does
+               not weave (the hidden mark) and, if it comes back, it goes on */
             paciencia = esJuego(hijoApp) ? 3.0 : 0.4;
           } else if (asentada && chica && !avisoChicoHecho) {
-            avisoChicoHecho = true;   /* ya no insistimos: avisamos una vez y dejamos mirar */
+            avisoChicoHecho = true;   /* we no longer insist: we announce it once and let it be watched */
             std::printf("[ventana] el video sigue a %ux%u en una salida de %dx%d: la trama no va a ser"
                         " pixel a pixel. Volvé a poner pantalla completa en la aplicación.\n",
                         (unsigned)video.w, (unsigned)video.h, sw, sh);
@@ -6978,7 +6956,7 @@ static int cmdServe(int argc, char **argv) {
           if (fueraVideoDesde <= 0.0) fueraVideoDesde = now;
           if (!cerrandoSesion && now - fueraVideoDesde >= paciencia && hijo > 0) {
             cerrandoSesion = true;
-            /* (v1.12) si la cierra la salida de pantalla completa, al recogerla no hay espera */
+            /* (v1.12) if leaving full screen closes it, there is no wait on collecting it */
             salioDePantallaCompleta = std::strcmp(motivo, "la ventana del video salio de pantalla completa") == 0;
             if (salioDePantallaCompleta) videoSeFue = true;
             if (g_sesionSin3D)
@@ -6987,11 +6965,11 @@ static int cmdServe(int argc, char **argv) {
               std::printf("[ventana] %s (%s): cerramos la sesion 3D y devolvemos el panel a 2D\n",
                           motivo, hijoUuid.c_str());
             std::fflush(stdout);
-            /* un juego cuya ventana desaparece a los pocos segundos de entrar en 3D: lo mas probable es
-               que se haya caido (v1.00). Se avisa con lo que suele arreglarlo. (v1.17) Antes valia hasta los 5 minutos
-               y salia tambien al cerrar el juego a mano (Rodolfo, con la tarjeta de «se cerró a los 112 s»: «que esto
-               solo se abra a los pocos segundos, como para crashes»); la caida que avisa, la de la pantalla completa
-               exclusiva al cambiar de modo, es al empezar: 20 s */
+            /* a game whose window disappears a few seconds after going into 3D: most likely it crashed (v1.00). It is
+               announced with what usually fixes it. (v1.17) Before, it was valid up to 5 minutes and it also came out on
+               closing the game by hand (Rodolfo, with the «se cerró a los 112 s» card: «que esto solo se abra a los pocos
+               segundos, como para crashes»); the crash it announces, that of exclusive full screen on changing mode, is at
+               the beginning: 20 s */
             constexpr double kCaidaHasta = 20.0;
             if (esJuego(hijoApp) && std::string(motivo) == "la ventana del video ya no esta" && hijoDesde > 0.0 && now - hijoDesde < kCaidaHasta) {
               const std::string segundos = std::to_string((long)std::lround(now - hijoDesde));
@@ -7002,22 +6980,19 @@ static int cmdServe(int argc, char **argv) {
                      idioma::tr("Para dejarlo en 2D, cambia su interruptor en la pestaña Juegos.")};
               }, now);
             }
-            /* KWin guarda, para cada configuracion de pantallas, como estaba cada ventana, y al
-               volver a esa configuracion se lo repone (v0.75). Medido el 25-nov: a las 11:25:32,
-               en el mismo segundo en que el visor devolvio el monitor a su escala, la ventana del
-               video paso sola de «maximizada» a «pantalla completa» (lo que tenia al empezar la
-               sesion); y las tres sesiones siguientes EMPEZARON con el video sacado de pantalla
-               completa (11:14:49, 11:17:28, 11:29:32), porque la ultima vez que el monitor estuvo
-               en la configuracion de 3D la ventana ya no lo estaba: el usuario acababa de salir.
-               Con el navegador eso es grave: al quitarle la pantalla completa suelta el video, y
-               si se la volvemos a poner nosotros queda en SU pantalla completa (la de F11), de la
-               que ESC ya no sale, con la trama encima.
-               Por eso, antes de devolver el monitor, la ventana vuelve a quedar a pantalla completa
-               un instante: asi es como KWin la recuerda para la configuracion de 3D y la proxima
-               sesion no arranca sacando al video. Al llegar a la configuracion de siempre se le
-               quita (la vigilia de abajo). Solo si el 3D cambio de verdad el tamano logico del
-               panel: con el escritorio ya a escala 1 no hay cambio de configuracion ni nada que
-               recordar. */
+            /* KWin keeps, for each configuration of screens, how each window was, and on going back to that configuration
+               it puts it back (v0.75). Measured on 25 Nov: at 11:25:32, in the same second the viewer gave the monitor back
+               its scale, the video's window went by itself from «maximised» to «full screen» (what it had when the session
+               started); and the next three sessions STARTED with the video taken out of full screen (11:14:49, 11:17:28,
+               11:29:32), because the last time the monitor was in the 3D configuration the window no longer was: the user
+               had just left. With the browser that is serious: on having its full screen taken away it lets go of the
+               video, and if we put it back ourselves it ends up in ITS OWN full screen (F11's), which ESC no longer leaves,
+               with the lattice on top.
+               That is why, before giving the monitor back, the window is left full screen again for an instant: that is how
+               KWin remembers it for the 3D configuration and the next session does not start by taking the video out. On
+               reaching the usual configuration it is taken away (the watch below). Only if the 3D really changed the
+               panel's logical size: with the desktop already at scale 1 there is no configuration change nor anything to
+               remember. */
             if (videoSeFue && !g_sesionSin3D && cfg.devolverFull && reposoW > 0 && salidaVista && (sw != reposoW || sh != reposoH)) {
               std::string e7;
               if (wm.setState(hijoUuid, WindowInfo::Fullscreen, true, &e7)) {
@@ -7043,17 +7018,15 @@ static int cmdServe(int argc, char **argv) {
       borrarMarcaVentana();
     }
 
-    /* El navegador dice por MPRIS si el video de la pagina esta Reproduciendo, Pausado o Parado, y
-       esa es la unica senal que falta para quitar la trama al salir del video. Hace falta porque en
-       YouTube la pantalla completa la sostiene la pagina (el video es un elemento de la pagina), de
-       modo que al irse del video la ventana del navegador sigue a pantalla completa y por la ventana
-       no hay forma de enterarse: medido en la sesion real, la trama se quedaba tejida sobre el
-       navegador hasta que la pagina salia de pantalla completa.
-       Reglas: solo con ventanas de navegador y con el reproductor MPRIS del propio navegador (asi no
-       cierra la sesion el "Parado" de un reproductor de musica abierto). "Pausado" no cierra nada,
-       porque una pausa es una pausa y ahi la trama se queda viendo. "Parado" durante video_parado
-       segundos, o el reproductor que desaparece del bus (la pagina se quedo sin video), cierra la
-       sesion por la puerta de adelante: SIGTERM al visor, que devuelve el panel a 2D y apaga la lente. */
+    /* The browser says over MPRIS whether the page's video is Playing, Paused or Stopped, and that is the only sign missing
+       to remove the lattice on leaving the video. It is needed because on YouTube the page holds the full screen (the video
+       is an element of the page), so that on leaving the video the browser's window is still full screen and there is no
+       way to notice through the window: measured in the real session, the lattice stayed woven over the browser until the
+       page left full screen. Rules: only with browser windows and with the browser's own MPRIS player (so the "Stopped" of
+       an open music player does not close the session). "Paused" closes nothing, because a pause is a pause and the lattice
+       stays there being watched. "Stopped" for video_parado seconds, or the player disappearing from the bus (the page was
+       left without a video), closes the session through the front door: SIGTERM to the viewer, which gives the panel back
+       to 2D and turns the lens off. */
     if (hijo > 0 && !cerrandoSesion && cfg.paradoSeg > 0 && hijoDesde > 0.0 && now - hijoDesde >= 3.0) {
       static const char *navegadores[] = {"firefox", "zen", "chrom", "brave", "epiphany", "midori",
                                           "edge", "vivaldi", "opera"};
@@ -7067,7 +7040,7 @@ static int cmdServe(int argc, char **argv) {
       if (wm.find(hijoUuid, ventanaVideo) && esNavegador(ventanaVideo.appId.c_str())) {
         std::string errM, estado;
         if (!navegadorAbierto) {
-          navegador.pista(ventanaVideo.appId);   /* que gane el reproductor de ESA ventana (v0.60) */
+          navegador.pista(ventanaVideo.appId);   /* let the player of THAT window win (v0.60) */
           navegadorAbierto = navegador.open(&errM) && esNavegador(navegador.playerName().c_str());
           if (!navegadorAbierto && !navegadorAvisado) {
             navegadorAvisado = true;
@@ -7090,7 +7063,7 @@ static int cmdServe(int argc, char **argv) {
               estadoNavegador = estado;
             }
           } else if (!estadoNavegador.empty()) {
-            parado = true;   /* el reproductor desaparecio del bus: la pagina se quedo sin video */
+            parado = true;   /* the player disappeared from the bus: the page was left without a video */
             estado = "sin reproductor";
           }
           if (parado) {
@@ -7102,7 +7075,7 @@ static int cmdServe(int argc, char **argv) {
             }
             if (now - paradoDesde >= (double)cfg.paradoSeg) {
               cerrandoSesion = true;
-              videoSeFue = true;   /* el navegador dice que no hay video: la pantalla completa le sobra */
+              videoSeFue = true;   /* the browser says there is no video: the full screen is unneeded */
               std::printf("[ventana] el navegador dice %s: el video se fue, cerramos la sesion 3D y"
                           " devolvemos el panel a 2D (%s)\n", estado.c_str(), hijoUuid.c_str());
               std::fflush(stdout);
@@ -7115,8 +7088,8 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* el icono de la bandeja: puesto o quitado segun serve.conf; si la bandeja no lo acepta (aun no
-       arranco el panel de KDE), se reintenta cada medio minuto */
+    /* the tray icon: put up or removed according to serve.conf; if the tray does not accept it (KDE's panel has not started
+       yet), it is retried every half minute */
     if (!dry && cfg.bandeja && !bandeja.puesta() && now - bandejaIntento >= 30.0) {
       bandejaIntento = now;
       std::string eb;
@@ -7129,12 +7102,12 @@ static int cmdServe(int argc, char **argv) {
       std::fflush(stdout);
     }
 
-    /* La actualizacion (v0.95): mirar GitHub de vez en cuando y, con una version nueva, la tarjeta */
+    /* The update (v0.95): looking at GitHub from time to time and, with a new version, the card */
     if (proximaComprobacion == 0.0) proximaComprobacion = now + 30.0;
     if (cfg.actualizaciones != "no" && now >= proximaComprobacion && !prefs::comprobacionEnMarcha()) {
       proximaComprobacion = now + cfg.actualizacionesCada * 3600.0;
-      /* con la version de GitHub igual a la instalada, la siguiente mirada antes (una hora como
-         mucho): asi una version recien subida no espera seis horas a verse (v1.01) */
+      /* with GitHub's version equal to the installed one, the next look sooner (one hour at most): that way a just uploaded
+         version does not wait six hours to be seen (v1.01) */
       if (prefs::estadoActualizacion().alDia) proximaComprobacion = now + std::min(cfg.actualizacionesCada, 1.0) * 3600.0;
       prefs::comprobarActualizacion(nullptr);
     }
@@ -7145,7 +7118,7 @@ static int cmdServe(int argc, char **argv) {
       std::fflush(stdout);
       const bool sola = a.pendiente && !dry && (cfg.actualizarAuto == "si" || cfg.actualizarAuto == "1") && versionAvisada != a.remota;
       if (sola) {
-        /* actualizar_auto: sin tarjeta, se instala ya (la clave la pide pkexec en una ventana) */
+        /* actualizar_auto: without a card, it is installed right away (pkexec asks for the password in a window) */
         versionAvisada = a.remota;
         if (FILE *f = std::fopen(rutaEstadoOdyssey("actualizacion-avisada").c_str(), "we")) {
           std::fprintf(f, "%s\n", a.remota.c_str());
@@ -7173,7 +7146,7 @@ static int cmdServe(int argc, char **argv) {
     if (tarjetaAviso) {
       std::string acto = ov->takeAction();
       if (acto.empty() && now - tarjetaAvisoT > 60.0) acto = "luego";
-      /* la cuenta atras (v1.12): el numero del boton baja cada segundo y a cero se cierra */
+      /* the countdown (v1.12): the button's number goes down each second and at zero it closes */
       if (acto.empty() && avisoCuenta > 0.0) {
         const int quedan = (int)std::ceil(avisoCuenta - (now - tarjetaAvisoT));
         if (quedan <= 0) {
@@ -7214,12 +7187,12 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* (v1.15) las Integraciones pendientes: lo cambiado con Steam abierto se escribe en su localconfig.vdf en cuanto
-       Steam se cierra (ver integ::vigilar) */
+    /* (v1.15) the pending Integraciones: what was changed with Steam open is written in its localconfig.vdf as soon as
+       Steam closes (see integ::vigilar) */
     {
       static double miradaInteg = 0.0;
       static integ::Vigia vigia;
-      /* (v1.18) un aviso dejado por otro proceso (el actualizador) se ensena con la tarjeta, en cuanto no haya otra */
+      /* (v1.18) a notice left by another process (the updater) is shown with the card, as soon as there is no other one */
       if (hayTarjeta && ov && !ov->askVisible()) {
         std::string t;
         std::vector<std::string> l;
@@ -7227,11 +7200,11 @@ static int cmdServe(int argc, char **argv) {
         if (ajuste::tomarAviso(t, l, cuenta))
           mostrarAviso([t, l](std::string &tt, std::vector<std::string> &ll) { tt = t, ll = l; }, now, (double)cuenta);
       }
-      /* (v1.16) el servicio ya no escribe las lineas por su cuenta (Rodolfo: «stop putting the odyssey parameter by
-         yourself»): solo lo que quedo pendiente de un cambio hecho con Steam abierto, al cerrarse (abajo) */
+      /* (v1.16) the service no longer writes the lines on its own (Rodolfo: «stop putting the odyssey parameter by
+         yourself»): only what was left pending from a change made with Steam open, when it closes (below) */
       if (now - miradaInteg >= 2.0) {
         miradaInteg = now;
-        /* (v1.34) al cerrarse Steam (o si ya estaba cerrado al arrancar), una vez: la superposicion de los juegos con
+        /* (v1.34) when Steam closes (or if it was already closed on starting), once: the overlay of the games with
            gamescope */
         {
           static int sinSteam = 0;
@@ -7253,9 +7226,9 @@ static int cmdServe(int argc, char **argv) {
           } else if (r.escritos > 0) {
             std::printf("[serve] integraciones: Steam se cerro y se escribieron las opciones de lanzamiento de %d juegos "
                         "(copia de antes: %s)\n", r.escritos, r.respaldo.c_str());
-            /* (v1.18) con la tarjeta propia, no con la notificacion del escritorio (Rodolfo: «que la notificacion ...
-               tambien tenga el estilo propio», «la de los parametros de steam»); se cierra sola a los 8 s. Si ya hay otra
-               tarjeta a la vista (o no hay capa), la del escritorio como antes, para no perderla */
+            /* (v1.18) with our own card, not with the desktop's notification (Rodolfo: «que la notificacion ... tambien
+               tenga el estilo propio», «la de los parametros de steam»); it closes by itself after 8 s. If there is already
+               another card in sight (or there is no layer), the desktop's as before, so as not to lose it */
             const int n = r.escritos;
             auto texto = [n](std::string &t, std::vector<std::string> &l) {
               t = idioma::tr("Opciones de lanzamiento escritas en Steam");
@@ -7277,9 +7250,9 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* Los ajustes del panel (`odysseyvk ajustes`) se escriben en serve.conf. Antes hacia falta
-       reiniciar el servicio para que valieran; ahora, cuando el fichero cambia, se releen los que el
-       panel toca. Los demas (camara, pantalla, numeros de la trama) siguen siendo de arranque. */
+    /* The panel's settings (`odysseyvk ajustes`) are written in serve.conf. Before, the service had to be restarted for
+       them to be valid; now, when the file changes, those the panel touches are read again. The others (camera, screen, the
+       lattice's numbers) are still starting ones. */
     {
       static long long marcaConf = -2;
       static double ultimaMirada = 0.0;
@@ -7289,11 +7262,11 @@ static int cmdServe(int argc, char **argv) {
         const long long marca = ::stat(ajuste::rutaServeConf().c_str(), &sb) == 0
                                     ? (long long)sb.st_mtim.tv_sec * 1000000000LL + (long long)sb.st_mtim.tv_nsec + (long long)sb.st_size
                                     : -1;
-        if (marcaConf == -2) marcaConf = marca;   /* la primera vez solo se apunta */
-        /* (v1.18) «Monitor 3D sin soporte» cambiado con una sesion abierta. Rodolfo, que lo pico desde el panel de la
-           pastilla con un video en 3D: «it took me to the regular 3d pill when clicking x the first time»: la sesion 3D
-           seguia tal cual hasta que salio de pantalla completa. Ahora se cierra y esa ventana se vuelve a mirar: le toca
-           la de ShaderHub (o, al reves, la de 3D) */
+        if (marcaConf == -2) marcaConf = marca;   /* the first time it is only noted */
+        /* (v1.18) «Monitor 3D sin soporte» changed with an open session. Rodolfo, who clicked it from the pill's panel with
+           a video in 3D: «it took me to the regular 3d pill when clicking x the first time»: the 3D session went on as it
+           was until it left full screen. Now it is closed and that window is looked at again: it is ShaderHub's turn (or,
+           the other way round, the 3D's) */
         {
           static int sin3dAntes = -1;
           const int sin3dAhora = pantallas::forzado2D() ? 1 : 0;
@@ -7306,10 +7279,11 @@ static int cmdServe(int argc, char **argv) {
           }
           sin3dAntes = sin3dAhora;
         }
-        /* sin ninguna red al arrancar: en cuanto la abierta aparece en su carpeta (el boton de descarga
-           del panel), se toma para el siguiente visor (v0.94) */
+        /* without any network on starting: as soon as the open one appears in its folder (the panel's download button), it
+           is taken for the next viewer (v0.94) */
         if (redActiva.empty() && fileExists(rutaRedNuestra())) elegirRedes();
-        /* y con la de siempre puesta, en cuanto baja la ligera (fp16) se cambia a ella (rama experimental) */
+        /* and with the usual one set, as soon as the light one (fp16) is downloaded it changes to it (experimental
+           branch) */
         if (!redActiva.empty() && cfg.nuestra.empty() && (cfg.modelo.empty() || slotRed(cfg.modelo) == 1) &&
             redActiva != rutaRedNuestra() && redOtra != rutaRedNuestra() && fileExists(rutaRedNuestra())) {
           std::printf("[serve] la red recomendada ya esta en su carpeta (%s): el siguiente visor la usa\n", rutaRedNuestra().c_str());
@@ -7325,8 +7299,8 @@ static int cmdServe(int argc, char **argv) {
                               nuevo.divididoAuto != cfg.divididoAuto ||
                               nuevo.porApp != cfg.porApp || nuevo.modelo != cfg.modelo ||
                               nuevo.actualizaciones != cfg.actualizaciones || nuevo.actualizarAuto != cfg.actualizarAuto;
-          /* el idioma (v1.07): la tarjeta de la orilla y el icono de la bandeja pasan al nuevo ya; el
-             atlas de letras de la capa se rehace con las del idioma (las chinas y japonesas aparte) */
+          /* the language (v1.07): the card at the edge and the tray icon go to the new one right away; the layer's letters
+             atlas is redone with the language's (the Chinese and Japanese ones apart) */
           if (const int l = idioma::leerDeConfig(); !std::getenv("ODYSSEYVK_IDIOMA") && (l < 0 ? idioma::EN : l) != idioma::actual()) {
             idioma::poner(l < 0 ? idioma::EN : l);
             if (ov) {
@@ -7340,25 +7314,25 @@ static int cmdServe(int argc, char **argv) {
           }
           cfg.actualizaciones = nuevo.actualizaciones;
           cfg.barraTareas = nuevo.barraTareas;
-          if (nuevo.bandeja && !cfg.bandeja) bandejaIntento = -100.0;   /* encendida en el panel: ponerla ya, sin esperar al reintento */
+          if (nuevo.bandeja && !cfg.bandeja) bandejaIntento = -100.0;   /* turned on in the panel: put it up right away, without waiting for the retry */
           cfg.bandeja = nuevo.bandeja;
           cfg.actualizarAuto = nuevo.actualizarAuto;
           if (nuevo.actualizacionesCada != cfg.actualizacionesCada) {
             cfg.actualizacionesCada = nuevo.actualizacionesCada;
-            proximaComprobacion = now + 5.0;   /* con el intervalo nuevo, una mirada ya */
+            proximaComprobacion = now + 5.0;   /* with the new interval, a look right away */
           }
           if (nuevo.modelo != cfg.modelo) {
             cfg.modelo = nuevo.modelo;
             elegirRedes();
           }
-          if (nuevo.modeloVideo != cfg.modeloVideo) {   /* (v1.16) vale desde el siguiente video */
+          if (nuevo.modeloVideo != cfg.modeloVideo) {   /* (v1.16) valid from the next video */
             std::printf("[serve] red para videos: %s\n", nuevo.modeloVideo.empty() ? "la de siempre" : nuevo.modeloVideo.c_str());
             cfg.modeloVideo = nuevo.modeloVideo;
           }
           cfg.modo = nuevo.modo;
           cfg.rastreo = nuevo.rastreo;
           cfg.atajosGlobales = nuevo.atajosGlobales;
-          /* la tarjeta de la red (`red = 1`): vale desde el siguiente visor, sin reiniciar el servicio */
+          /* the network's card (`red = 1`): valid from the next viewer, without restarting the service */
           if (nuevo.red != cfg.red) {
             if (nuevo.red < 0)
               std::printf("[serve] la tarjeta de la red de profundidad, sola (red = auto) desde el siguiente video\n");
@@ -7376,7 +7350,7 @@ static int cmdServe(int argc, char **argv) {
           cfg.expSinRedTopes = nuevo.expSinRedTopes;
           cfg.expTopesRed = nuevo.expTopesRed;
           cfg.expSinRedMezcla = nuevo.expSinRedMezcla;
-          cfg.vrrEn3d = nuevo.vrrEn3d;   /* el VRR del modo rendimiento vale desde el siguiente video */
+          cfg.vrrEn3d = nuevo.vrrEn3d;   /* the performance mode's VRR is valid from the next video */
           cfg.crosstalkBase = nuevo.crosstalkBase;
           cfg.relieve = nuevo.relieve;
           cfg.divididoSuave = nuevo.divididoSuave;
@@ -7392,9 +7366,8 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* La casilla de «no volver a preguntar» de la pastilla del visor deja aqui su recado: se
-       aplica a la memoria del servicio y a serve.conf. Desmarcada, la aplicacion vuelve a pasar por
-       la tarjeta la proxima vez que se ponga a pantalla completa. */
+    /* The «do not ask again» checkbox of the viewer's pill leaves its message here: it is applied to the service's memory
+       and to serve.conf. Unticked, the application goes through the card again the next time it goes full screen. */
     {
       std::string rApp, rModo;
       if (ajuste::tomarRecordar(rApp, rModo)) {
@@ -7411,14 +7384,13 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* el aviso caduca: si nadie pulsa, se quita y no se vuelve a preguntar por esa ventana */
-    /* lo mismo con la tarjeta: si nadie pulsa, se retira */
+    /* the notice expires: if nobody clicks, it is removed and that window is not asked about again */
+    /* the same with the card: if nobody clicks, it withdraws */
     if (!tarjetaUuid.empty()) {
-      /* La tarjeta se retira solo si ESA ventana en concreto dejó de estar a pantalla
-         completa. Antes se volvía a preguntar por "la mejor candidata": en cuanto la
-         tarjeta aparecía el navegador dejaba de ser la ventana activa un instante, la
-         candidatura cambiaba de ventana, la tarjeta se retiraba sola a los pocos
-         segundos y volvía a salir (una oscilación que no dejaba tiempo de pulsar). */
+      /* The card only withdraws if THAT window in particular stopped being full screen. Before, "the best candidate" was
+         asked about again: as soon as the card appeared the browser stopped being the active window for an instant, the
+         candidacy changed windows, the card withdrew by itself after a few seconds and came out again (an oscillation that
+         left no time to click). */
       WindowInfo actual{};
       bool sigue = wm.find(tarjetaUuid, actual) && actual.usable();
       if (!sigue) {
@@ -7427,7 +7399,7 @@ static int cmdServe(int argc, char **argv) {
                     actual.uuid.empty() ? "desapareció" : WindowInfo::stateList(actual.states).c_str());
         std::fflush(stdout);
         ov->hideAsk();
-        preguntadas.erase(tarjetaUuid);   /* si vuelve a pantalla completa, se vuelve a ofrecer */
+        preguntadas.erase(tarjetaUuid);   /* if it goes back to full screen, it is offered again */
         tarjetaUuid.clear();
         tarjetaApp.clear();
       }
@@ -7441,7 +7413,7 @@ static int cmdServe(int argc, char **argv) {
     }
 
     if (hayTarjeta && !tarjetaActualizacion && !tarjetaAviso) {
-      /* (v1.16) ODYSSEYVK_TARJETA_PRUEBA=3d|2d|close: la tarjeta se contesta sola al segundo (pruebas con --dry) */
+      /* (v1.16) ODYSSEYVK_TARJETA_PRUEBA=3d|2d|close: the card is answered by itself after one second (tests with --dry) */
       if (static const char *pr = entornoOdyssey("ODYSSEYVK_TARJETA_PRUEBA"); pr && !tarjetaUuid.empty() && now - tarjetaT > 1.0)
         ov->contestaPrueba(pr);
       if (std::string acto = ov->takeAction(); !acto.empty()) {
@@ -7454,8 +7426,8 @@ static int cmdServe(int argc, char **argv) {
           accionApp = tarjetaApp;
           accionGuardada = ov->remember() && !tarjetaApp.empty() && acto != "flat";
           std::printf("[serve] tarjeta -> %s (%s)\n", acto.c_str(), avisoUuid.c_str());
-          /* (v1.16) tambien el 2D: la aplicacion se deja en paz las siguientes veces (se quita en la pestana 3D, en
-             Aplicaciones que no preguntan) */
+          /* (v1.16) the 2D too: the application is left alone the next times (it is removed in the 3D tab, in Aplicaciones
+             que no preguntan) */
           if (ov->remember() && !tarjetaApp.empty()) {
             cfg.porApp[tarjetaApp] = acto;
             if (std::string e; !ajuste::fijarAutoEnServeConf(tarjetaApp, acto, &e))
@@ -7489,8 +7461,8 @@ static int cmdServe(int argc, char **argv) {
         avisoId.clear();
       }
       if (act == "flat") {
-        /* 2D plano NO toca el panel, la lente ni el scaler: si había una sesión 3D abierta,
-           se cierra para devolver el monitor a 2D; si no, no se hace nada. */
+        /* flat 2D does NOT touch the panel, the lens or the scaler: if there was an open 3D session, it is closed to give
+           the monitor back to 2D; if not, nothing is done. */
         if (hijo > 0) {
           std::printf("[serve] 2D plano: cerrando la sesion 3D en curso (%s)\n", hijoUuid.c_str());
           ::kill(hijo, SIGTERM);
@@ -7504,15 +7476,16 @@ static int cmdServe(int argc, char **argv) {
           std::fflush(stdout);
           if (unaVez) break;
         } else {
-          /* (v1.16) el 3D de la tarjeta, con un video: el visor mira solo si es normal o dividido, como sin tarjeta */
+          /* (v1.16) the card's 3D, with a video: the viewer looks by itself at whether it is normal or split, as without a
+             card */
           const std::string modoVisor = act == "conv" && !accionApp.empty() && !esJuego(accionApp) ? std::string("detectar") : act;
           hijo = spawnViewer(exe, avisoUuid, modoVisor, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
                              false, accionApp.empty() || modoVisor == "detectar" ? std::string() : accionApp + ":" + act,
-                             accionGuardada,   /* con un video lo recordo ya la tarjeta: sin la casilla en la pastilla */
-                             !accionApp.empty() && !esJuego(accionApp));   /* (v1.16) un video: la red de video, si hay */
+                             accionGuardada,   /* with a video the card already remembered it: without the checkbox in the pill */
+                             !accionApp.empty() && !esJuego(accionApp));   /* (v1.16) a video: the video network, if there is one */
           hijoDesde = now;
           hijoUuid = avisoUuid;
-          hijoApp = accionApp;   /* (v1.16) antes se vaciaba primero y quedaba siempre vacio */
+          hijoApp = accionApp;   /* (v1.16) before, it was emptied first and was always empty */
           accionApp.clear();
           accionGuardada = false;
           visorEscondidas = 0;
@@ -7524,20 +7497,20 @@ static int cmdServe(int argc, char **argv) {
       avisoUuid.clear();
     }
 
-    /* (v1.18) el freno de una ventana que ya no existe se olvida (la que solo salio de pantalla completa lo conserva) */
+    /* (v1.18) the brake of a window that no longer exists is forgotten (the one that only left full screen keeps it) */
     if (!freno.hasta.empty() || !freno.cortasUuid.empty()) {
       std::set<std::string> estan;
       for (const WindowInfo &w : wm.windows()) estan.insert(w.uuid);
       freno.podar(estan);
     }
-    /* (v1.25) lo lanzado desde el panel se abre en la pantalla elegida en el (Rodolfo: «que se ejecute todo en el monitor
-       seleccionado»). El panel apunta la pantalla y el juego en `lanzado-en` (prefs::lanzarJuego); durante los tres
-       minutos siguientes, cada ventana NUEVA de ese juego (steam_app_APPID) o de gamescope se manda a esa salida, una vez.
-       KWin abre las ventanas en la pantalla activa, que suele ser esa misma (alli esta el panel y el raton): esto es para
-       cuando no lo es */
-    /* (v1.26) La 1.25 daba la ventana por vista la primera vez que aparecia, y aparece sin nombre (el `appId` llega un
-       momento despues): MEDIDO el 29-nov a las 22:44, Stray lanzado con el panel en DP-7 se quedo en DP-4 y este bloque
-       no dijo nada. Ahora una ventana solo se da por mirada cuando ya trae su nombre */
+    /* (v1.25) what is launched from the panel opens on the screen chosen in it (Rodolfo: «que se ejecute todo en el monitor
+       seleccionado»). The panel notes the screen and the game in `lanzado-en` (prefs::lanzarJuego); during the following
+       three minutes, each NEW window of that game (steam_app_APPID) or of gamescope is sent to that output, once. KWin
+       opens windows on the active screen, which is usually that same one (the panel and the mouse are there): this is for
+       when it is not */
+    /* (v1.26) 1.25 took the window as seen the first time it appeared, and it appears without a name (the `appId` arrives a
+       moment later): MEASURED on 29 Nov at 22:44, Stray launched with the panel on DP-7 stayed on DP-4 and this block said
+       nothing. Now a window is only taken as looked at once it already brings its name */
     {
       static std::set<std::string> miradas;
       static bool primera = true;
@@ -7557,11 +7530,11 @@ static int cmdServe(int argc, char **argv) {
       for (const WindowInfo &w : wm.windows()) {
         estan.insert(w.uuid);
         if (miradas.count(w.uuid)) continue;
-        if (primera) {   /* las que ya estaban al arrancar el servicio no se mueven */
+        if (primera) {   /* those that were already there when the service started are not moved */
           miradas.insert(w.uuid);
           continue;
         }
-        if (w.appId.empty()) continue;   /* aun sin nombre: se vuelve a mirar en la vuelta siguiente */
+        if (w.appId.empty()) continue;   /* still without a name: it is looked at again in the next turn */
         miradas.insert(w.uuid);
         const std::string app = strLower(w.appId);
         if (conector.empty() || !(app == "gamescope" || (!appid.empty() && app == "steam_app_" + appid))) continue;
@@ -7574,7 +7547,7 @@ static int cmdServe(int argc, char **argv) {
       for (auto it = miradas.begin(); it != miradas.end();) it = estan.count(*it) ? std::next(it) : miradas.erase(it);
       primera = false;
     }
-    /* desde cuando lleva cada ventana a pantalla completa (para no lanzar el 3D a un juego que aun se esta abriendo) */
+    /* since when each window has been full screen (so as not to launch the 3D on a game that is still opening) */
     {
       std::set<std::string> aun;
       for (const WindowInfo &w : wm.windows())
@@ -7585,7 +7558,7 @@ static int cmdServe(int argc, char **argv) {
       for (auto it = fullVisto.begin(); it != fullVisto.end();)
         it = aun.count(it->first) ? std::next(it) : fullVisto.erase(it);
     }
-    /* podar: si la ventana dejó de estar a pantalla completa o se cerró, se olvida */
+    /* prune: if the window stopped being full screen or was closed, it is forgotten */
     if (!preguntadas.empty()) {
       std::set<std::string> vivas;
       for (const WindowInfo &w : wm.windows())
@@ -7598,12 +7571,12 @@ static int cmdServe(int argc, char **argv) {
 
     if (hijo < 0 && avisoId.empty()) {
       WindowInfo w{};
-      /* (v1.18) Lo primero, en que pantalla esta la candidata. En una sin 3D (o sin ningun monitor 3D conectado) no se
-         ofrece el 3D: un juego recibe la sesion de ShaderHub (el visor sin trama con su pastilla: efectos y generacion de
-         cuadros) y lo demas se deja como esta. Si no se sabe de ninguna pantalla (no se pudo leer el nucleo), todo sigue
-         como siempre. `shaderhub = no` en serve.conf la quita */
+      /* (v1.18) First of all, which screen the candidate is on. On one without 3D (or without any 3D monitor connected) the
+         3D is not offered: a game gets ShaderHub's session (the viewer without a lattice with its pill: effects and frame
+         generation) and the rest is left as it is. If nothing is known about any screen (the kernel could not be read),
+         everything goes on as always. `shaderhub = no` in serve.conf removes it */
       std::string salidaSin3D;
-      bool sin3D = false, forzadaEn = false;   /* forzadaEn: es el monitor 3D, marcado «sin soporte» */
+      bool sin3D = false, forzadaEn = false;   /* forzadaEn: it is the 3D monitor, marked «sin soporte» */
       if (wm.fullscreenCandidate(w, {}) && !preguntadas.count(w.uuid)) {
         const std::vector<pantallas::Pantalla> pv = pantallas::lista();
         if (!pv.empty()) {
@@ -7621,11 +7594,11 @@ static int cmdServe(int argc, char **argv) {
       if (sin3D && !ignoredApp(w, cfg.ignore) && now >= enfriadoHasta &&
           (!esJuego(w.appId) || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) && !freno.frenada(w.uuid, now)) {
         preguntadas.insert(w.uuid);
-        /* (v1.18) y tambien los videos, en cualquier pantalla sin 3D: los efectos y la generacion de cuadros valen para
-           ellos. Primero fue solo en el monitor 3D marcado «sin soporte» (Rodolfo: «pressing monitor without 3d support
-           spatialhub makes the pill not show anymore»; su registro: «zen esta a pantalla completa en DP-4, que no tiene
-           3D: no se ofrece el 3D») y despues en todas: «poner un video a pantalla completa en el segundo monitor no
-           muestra su pill». Lo que esta apuntado como 2D plano (`flat`) para esa aplicacion se deja en paz */
+        /* (v1.18) and videos too, on any screen without 3D: the effects and the frame generation are valid for them. First
+           it was only on the 3D monitor marked «sin soporte» (Rodolfo: «pressing monitor without 3d support spatialhub
+           makes the pill not show anymore»; their log: «zen esta a pantalla completa en DP-4, que no tiene 3D: no se ofrece
+           el 3D») and then on all of them: «poner un video a pantalla completa en el segundo monitor no muestra su pill».
+           What is noted as flat 2D (`flat`) for that application is left alone */
         const auto fijaSin3D = cfg.porApp.find(strLower(w.appId));
         const bool planoSin3D = !esJuego(w.appId) && fijaSin3D != cfg.porApp.end() && fijaSin3D->second == "flat";
         (void)forzadaEn;
@@ -7648,14 +7621,14 @@ static int cmdServe(int argc, char **argv) {
         std::fflush(stdout);
         if (hijo > 0 && unaVez) break;
       } else if (sin3D) {
-        /* todavia no (el juego recien puesto a pantalla completa, el enfriado): se vuelve a mirar */
+        /* not yet (the game just put full screen, the cooling): it is looked at again */
       } else
       if (wm.fullscreenCandidate(w, {}) && !ignoredApp(w, cfg.ignore) && !preguntadas.count(w.uuid) &&
           now >= enfriadoHasta && (!esJuego(w.appId) || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) &&
-          !freno.frenada(w.uuid, now)) {   /* (v1.18) el freno del juego que pierde la pantalla completa */
+          !freno.frenada(w.uuid, now)) {   /* (v1.18) the brake of the game that loses full screen */
         preguntadas.insert(w.uuid);
         const std::string app = strLower(w.appId);
-        if (tarjetaActualizacion || tarjetaAviso) {   /* la pregunta del video manda sobre los avisos */
+        if (tarjetaActualizacion || tarjetaAviso) {   /* the video's question rules over the notices */
           ov->hideAsk();
           ov->hud().state().askActualizacion.clear();
           ov->hud().state().askAviso.clear();
@@ -7666,7 +7639,7 @@ static int cmdServe(int argc, char **argv) {
         }
         auto fija = cfg.porApp.find(app);
         if (!reabrirUuid.empty() && w.uuid == reabrirUuid && !dry) {
-          /* la sesion que corto la actualizacion: se reabre tal cual estaba, sin preguntar */
+          /* the session the update cut: it is reopened exactly as it was, without asking */
           hijo = spawnViewer(exe, w.uuid, reabrirModo, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
                              false, std::string(), false, !esJuego(w.appId));
           hijoDesde = now;
@@ -7681,16 +7654,16 @@ static int cmdServe(int argc, char **argv) {
           std::fflush(stdout);
         } else if (!esJuego(w.appId) && cfg.modo != "flat" && !(fija == cfg.porApp.end() && cfg.modo == "ask" && hayTarjeta) &&
                    !dry) {
-          /* rama experimental: siempre automatico (Rodolfo: «it should override, will always be auto now»), salvo con
-             `modo = flat` puesto a mano (v1.16, PR #2): entonces lo no apuntado se queda en 2D. (v1.16) Y la primera
-             vez de una aplicacion de video (sin nada apuntado), antes la tarjeta de arriba a la derecha: 3D o 2D, y si
-             se recuerda (Rodolfo, de la PR #2 de Noa3: «he is right, it must be a popup first so that the overlay
-             appears only after selecting ... and remembering, please make a consistent option to the pill»). Hasta
-             elegir no se toca nada: ni visor, ni lente, ni scaler, ni el modo del panel.
-             Ni tarjeta ni el modo guardado para la aplicacion: el visor arranca como video normal, mira los
-             primeros segundos y, si es un video dividido, se cambia solo. Los juegos siguen por su camino. */
+          /* experimental branch: always automatic (Rodolfo: «it should override, will always be auto now»), except with
+             `modo = flat` put by hand (v1.16, PR #2): then what is not noted stays in 2D. (v1.16) And the first time of a
+             video application (with nothing noted), first the card at the top right: 3D or 2D, and whether it is remembered
+             (Rodolfo, about Noa3's PR #2: «he is right, it must be a popup first so that the overlay appears only after
+             selecting ... and remembering, please make a consistent option to the pill»). Until something is chosen nothing
+             is touched: neither viewer, nor lens, nor scaler, nor the panel's mode. Neither a card nor the mode stored for
+             the application: the viewer starts as normal video, looks at the first seconds and, if it is a split video,
+             changes by itself. Games go their own way. */
           hijo = spawnViewer(exe, w.uuid, "detectar", cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo,
-                             cfg.suavizado, &cfg, false, std::string(), false, true);   /* (v1.16) un video, siempre */
+                             cfg.suavizado, &cfg, false, std::string(), false, true);   /* (v1.16) a video, always */
           hijoDesde = now;
           hijoUuid = w.uuid;
           hijoApp = strLower(w.appId);
@@ -7718,11 +7691,11 @@ static int cmdServe(int argc, char **argv) {
             if (hijo > 0 && unaVez) break;
           }
         } else if (cfg.modo == "ask" && hayTarjeta) {
-          /* el titulo es el de fabrica de la tarjeta («¿Qué tipo de vídeo estás viendo?»); debajo,
-             en letra chica, la ventana por la que se pregunta */
+          /* the title is the card's factory one («¿Qué tipo de vídeo estás viendo?»); below, in small letters, the window
+             being asked about */
           std::string titulo;
           std::string cuerpo = w.title.empty() ? w.appId : w.title;
-          ov->setRemember(true);   /* (v1.16) «Recordar» viene puesto: lo que se elija vale para las siguientes veces */
+          ov->setRemember(true);   /* (v1.16) «Recordar» comes set: what is chosen is valid for the next times */
           colorDelModo(), ov->showAsk(titulo, cuerpo);
           tarjetaUuid = w.uuid;
           tarjetaApp = app;
@@ -7774,9 +7747,9 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* El vigilante cuenta lo suyo —que sesion tiene abierta, en que pantalla y con que red— en su
-       propio fichero, para que la ventana de ajustes sepa si su boton del overlay esta puesto o
-       quitado. El visor cuenta los suyos en `estado`; aqui va lo que solo sabe el hub. */
+    /* The watcher tells its own things —which session it has open, on which screen and with which network— in its own file,
+       so that the settings window knows whether its overlay button is set or removed. The viewer tells its own in `estado`;
+       here goes what only the hub knows. */
     if (now - hubEstadoDesde >= 1.0) {
       hubEstadoDesde = now;
       char hora[32] = {0};
@@ -7792,7 +7765,7 @@ static int cmdServe(int argc, char **argv) {
       txt += "sesion_modo = " + (hijo > 0 && !g_modoVisor.empty() ? g_modoVisor : std::string("-")) + "\n";
       txt += "pantalla = " + (cfg.pantalla.empty() ? std::string("(la del panel)") : cfg.pantalla) + "\n";
       txt += "modo = " + cfg.modo + "\n";
-      txt += "red = " + std::to_string(redElegida) + "\n";   /* 1 o 2, las mismas palabras que la pastilla y que el visor */
+      txt += "red = " + std::to_string(redElegida) + "\n";   /* 1 or 2, the same words as the pill and the viewer */
       txt += "modelo = " + (redActiva.empty() ? std::string("(la de la pastilla)") : redActiva) + "\n";
       ajuste::escribirEstadoHub(txt);
     }
@@ -7805,8 +7778,8 @@ static int cmdServe(int argc, char **argv) {
     int st = 0;
     ::waitpid(hijo, &st, 0);
   }
-  /* y el video vuelve a su lugar en el apilamiento: lo tuvimos con KeepBelow para que un click no
-     tapara la trama, y si se queda asi el usuario ve su escritorio con el video escondido. */
+  /* and the video goes back to its place in the stack: we had it with KeepBelow so that a click did not cover the lattice,
+     and if it stays like that the user sees their desktop with the video hidden. */
   if (!hijoUuid.empty()) {
     WindowInfo videoAntes{};
     std::string e6;
@@ -7817,12 +7790,11 @@ static int cmdServe(int argc, char **argv) {
                   hijoUuid.c_str(), e6.c_str());
     std::fflush(stdout);
   }
-  devolverDemas();              /* y las demas ventanas que bajamos, todas de vuelta a su lugar */
-  /* Al parar el servicio el visor se va con nosotros y restaura el panel el solo; si no llego a
-     hacerlo (lo mato systemd, o revento antes), el monitor quedaba en modo 3D hasta el reinicio. */
-  /* Y quitamos nuestro chivato del disco: mientras el servicio vive escribimos en `hub` una vez por
-     segundo, y si el fichero se quedara tras parar, la ventana de ajustes creeriamos que sigue habiendo
-     un vigilante con alguna sesion abierta. */
+  devolverDemas();              /* and the other windows we lowered, all back to their place */
+  /* When the service stops the viewer goes with us and restores the panel by itself; if it did not get to do it (systemd
+     killed it, or it crashed before), the monitor stayed in 3D mode until the restart. */
+  /* And we remove our informer from the disk: while the service lives we write in `hub` once per second, and if the file
+     stayed after stopping, the settings window would believe there is still a watcher with some open session. */
   {
     std::error_code ec;
     std::filesystem::remove(ajuste::rutaHub(), ec);
@@ -7839,21 +7811,21 @@ int main(int argc, char **argv) {
     std::fputs(kUsage, stdout);
     return 2;
   }
-  /* Desde v0.57 el proyecto se llama OdysseyVK: si el usuario todavia tiene sus datos en la
-     carpeta del nombre viejo, los copiamos antes de tocar nada (no borramos lo viejo). */
-  /* (v1.18) `juego` va antes de todo: es la envoltura del juego en la linea de Steam, y no tiene que tocar su entorno
-     (ensureWaylandEnv) ni hacer nada mas que correrlo */
+  /* Since v0.57 the project is called OdysseyVK: if the user still has their data in the old name's folder, we copy them
+     before touching anything (we do not delete the old ones). */
+  /* (v1.18) `juego` goes before everything: it is the game's wrapper in the Steam line, and it must not touch its
+     environment (ensureWaylandEnv) or do anything but run it */
   if (argc >= 2 && std::strcmp(argv[1], "juego") == 0) return cmdJuego(argc - 2, argv + 2);
   migrarDatosDeViejoNombre();
-  /* el idioma de la interfaz (v1.07): `idioma =` de serve.conf, ingles si no esta */
+  /* the interface's language (v1.07): `idioma =` of serve.conf, English if it is not there */
   idioma::cargar();
-  /* Las órdenes de panel hablán con KWin por Wayland: aseguramos el socket en el entorno. */
+  /* The panel's orders talk to KWin over Wayland: we make sure of the socket in the environment. */
   const std::string waylandSocket = ensureWaylandEnv();
 
   std::string cmd = argv[1];
-  /* (v1.23) las ordenes de quien usa el programa, en ingles (Rodolfo, tras tener que escribir `odysseyvk actualizar`: «en
-     siguientes versiones debe ser comando en ingles»). Las de antes siguen valiendo: el panel y la tarjeta de versiones
-     anteriores lanzan `actualizar`, `desinstalar` y `volver`, y hay lineas de Steam y guiones que las llevan */
+  /* (v1.23) the orders of whoever uses the program, in English (Rodolfo, after having to write `odysseyvk actualizar`: «en
+     siguientes versiones debe ser comando en ingles»). The earlier ones are still valid: the panel and the card of earlier
+     versions launch `actualizar`, `desinstalar` and `volver`, and there are Steam lines and scripts that carry them */
   {
     static const std::pair<const char *, const char *> kEnIngles[] = {
         {"update", "actualizar"},     {"uninstall", "desinstalar"},       {"rollback", "volver"},
@@ -7909,15 +7881,15 @@ int main(int argc, char **argv) {
     if (sub == "escritorio") return cmdEscritorio(argc - 3, argv + 3);
     if (sub == "capa") return cmdCapa(argc - 3, argv + 3);
     if (sub == "barra") {
-      /* `ctl barra guardar [N]`: le pide al visor abierto que deje N copias chicas del cuadro (16 si
-         no se dice) para afinar el detector de la barra del reproductor; `ctl barra` dice donde. */
+      /* `ctl barra guardar [N]`: asks the open viewer to leave N small copies of the frame (16 if not said) to tune the
+         player's bar detector; `ctl barra` says where. */
       const std::string que = argc > 3 ? strLower(argv[3]) : std::string();
       if (que != "guardar") {
         std::printf("uso: odysseyvk ctl barra guardar [N]   (las deja en %s)\n", ajuste::rutaBarra().c_str());
         return que.empty() ? 0 : 2;
       }
       const int cuantas = argc > 4 ? std::max(1, std::min(60, std::atoi(argv[4]))) : 16;
-      /* con su hora: el visor solo atiende la orden si tiene menos de cinco minutos */
+      /* with its time: the viewer only attends to the order if it is less than five minutes old */
       const std::string n = std::to_string(cuantas) + "@" + std::to_string((long long)std::time(nullptr));
       std::string err;
       if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"barra", n}}, &err)) {
@@ -7929,14 +7901,14 @@ int main(int argc, char **argv) {
       return 0;
     }
     if (sub == "red" || sub == "net" || sub == "network") {
-      /* `ctl red`: que red de profundidad hay; `ctl red descargar`: baja la abierta a su carpeta, con
-         el mismo camino que el boton del panel de ajustes (v0.92), y espera a que acabe. (v1.16) En ingles, `ctl net
-         download [fp16|fp32]` (Rodolfo: «change to english in this command»); el de siempre sigue valiendo */
+      /* `ctl red`: which depth network there is; `ctl red descargar`: downloads the open one to its folder, through the
+         same path as the settings panel's button (v0.92), and waits for it to end. (v1.16) In English, `ctl net download
+         [fp16|fp32]` (Rodolfo: «change to english in this command»); the usual one is still valid */
       std::string que = argc > 3 ? strLower(argv[3]) : std::string();
       if (que == "download") que = "descargar";
       const bool hay = prefs::redAbiertaPresente();
       if (que != "descargar") {
-        /* (v1.18) la que se usa de fabrica es la FP32 si esta; si no, la FP16 */
+        /* (v1.18) the one used by default is FP32 if it is there; if not, FP16 */
         std::printf("red abierta (Depth Anything V2 pequena%s): %s\n  %s\n", prefs::redFp32Presente() ? ", fp32" : (prefs::redLigeraPresente() ? ", fp16" : ""),
                     hay ? "en su sitio" : "FALTA", rutaRedNuestra().c_str());
         std::printf("se baja de %s\n", prefs::kUrlRedFp32);
@@ -7944,7 +7916,7 @@ int main(int argc, char **argv) {
           std::printf("  odysseyvk ctl net download   deja ahi la recomendada (fp32, 99 MB)\n");
         if (!prefs::redLigeraPresente())
           std::printf("  odysseyvk ctl net download fp16   y la ligera (50 MB: mas rapida con su tarjeta despierta)\n");
-        /* (v1.16) la de video */
+        /* (v1.16) the video one */
         const prefs::Valores vv = prefs::leer();
         std::printf("red para videos: %s\n", vv.modeloVideo.empty() ? (prefs::redVideoPresente() ? "bajada, sin poner" : "ninguna")
                                                                   : vv.modeloVideo.c_str());
@@ -7952,13 +7924,13 @@ int main(int argc, char **argv) {
           std::printf("  odysseyvk ctl net download video   Video Depth Anything pequena (117 MB, solo para videos, experimental)\n");
         return hay ? 0 : 1;
       }
-      /* (v1.16) `ctl red descargar fp32`: la de precision completa (99 MB); otra cosa, el uso (de la PR #2 de Noa3) */
-      const std::string precision = argc > 4 ? strLower(argv[4]) : std::string("fp32");   /* (v1.18) la de fabrica, la FP32 */
+      /* (v1.16) `ctl red descargar fp32`: the full precision one (99 MB); anything else, the usage (from Noa3's PR #2) */
+      const std::string precision = argc > 4 ? strLower(argv[4]) : std::string("fp32");   /* (v1.18) the default one, FP32 */
       if (argc > 5 || (precision != "fp16" && precision != "fp32" && precision != "video")) {
         std::fprintf(stderr, "uso: odysseyvk ctl net download [fp16|fp32|video]\n");
         return 2;
       }
-      /* (v1.16) `video`: la red solo para videos (Video Depth Anything pequena, 117 MB); queda puesta para los videos */
+      /* (v1.16) `video`: the videos-only network (small Video Depth Anything, 117 MB); it stays set for videos */
       const int cual = precision == "video" ? 2 : (precision == "fp32" ? 1 : 0);
       auto presente = [cual] { return cual == 2 ? prefs::redVideoPresente() : (cual == 1 ? prefs::redFp32Presente() : prefs::redLigeraPresente()); };
       const std::string destino = cual == 2 ? rutaRedVideo() : (cual == 1 ? rutaRedVieja() : rutaRedLigera());
@@ -7980,7 +7952,7 @@ int main(int argc, char **argv) {
         }
         ::usleep(500000);
       }
-      if (cual == 2 && presente()) {   /* bajada: queda puesta para los videos, como desde el panel */
+      if (cual == 2 && presente()) {   /* downloaded: it stays set for videos, as from the panel */
         std::string aviso;
         prefs::ponerRedVideo(destino, &aviso);
         std::printf("%s\n", aviso.c_str());
@@ -8010,21 +7982,21 @@ int main(int argc, char **argv) {
   if (cmd == "actualizar") return cmdActualizar(argc - 2, argv + 2);
   if (cmd == "desinstalar") return cmdDesinstalar(argc - 2, argv + 2);
   if (cmd == "volver") return cmdVolver(argc - 2, argv + 2);
-  if (cmd == "entorno") {   /* (v1.18) que ofrece este escritorio y que funciona en el (entorno.h) */
+  if (cmd == "entorno") {   /* (v1.18) what this desktop offers and what works on it (entorno.h) */
     ensureWaylandEnv();
     const char *prueba = std::getenv("ODYSSEYVK_ENTORNO_PRUEBA");
     const entorno::Visto visto = prueba ? entorno::deTexto(prueba) : entorno::mira();
     std::fputs(entorno::texto(visto, entorno::evalua(visto)).c_str(), stdout);
     return 0;
   }
-  if (cmd == "pantallas") {   /* (v1.18) las pantallas conectadas y cual hace 3D (pantallas.h) */
+  if (cmd == "pantallas") {   /* (v1.18) the connected screens and which one does 3D (pantallas.h) */
     const std::vector<pantallas::Pantalla> v = pantallas::lista();
     if (v.empty()) std::printf("no se sabe de ninguna pantalla conectada\n");
     for (const pantallas::Pantalla &p : v)
       std::printf("%-10s %-4s %-16s %4dx%-4d  %s\n", p.conector.c_str(), p.fabricante.c_str(), p.nombre.c_str(), p.ancho, p.alto,
                   p.clase == pantallas::Con3D ? "3D" : p.clase == pantallas::Candidata ? "monitor 3D sin gafas: todavia no" : "sin 3D");
     return 0;
-  }   /* (v1.18) a una version anterior guardada */
+  }   /* (v1.18) to a stored earlier version */
   if (cmd == "attrs") {
     ViewerOpts o{};
     if (!parseViewerFlags(argc - 2, argv + 2, o)) return 2;
@@ -8063,7 +8035,7 @@ int main(int argc, char **argv) {
     if (cmd == "doctor") return cmdDoctor(o, waylandSocket);
     if (cmd == "play") {
       if (o.file.empty()) {
-        /* sin archivo (el lanzador fijado en la barra de tareas, v1.05): el panel de ajustes */
+        /* without a file (the launcher pinned in the task bar, v1.05): the settings panel */
         std::fprintf(stderr, "sin archivo: se abre el panel de ajustes (para un video: odysseyvk play ARCHIVO)\n");
         char *args[] = {argv[0], (char *)"ajustes", nullptr};
         return cmdAjustes(0, args + 2);
