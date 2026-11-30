@@ -1,7 +1,6 @@
-/* panel_ajustes.cpp — el panel de ajustes (`odysseyvk ajustes`), aparte del resto (v1.16): asi lo puede llevar
-   tambien `odysseyvk-panel`, un ejecutable sin las bibliotecas del visor (onnxruntime, OpenCV, mpv...), que el
-   panel no usa y que tardaban ~45 ms en cargarse cada vez que se abria (Rodolfo: «optimize the opening and
-   closing of the layer to your best»; «Yes, do it»). */
+/* panel_ajustes.cpp — the settings panel (`odysseyvk ajustes`), apart from the rest (v1.16): that way `odysseyvk-panel` can carry it too,
+   an executable without the viewer's libraries (onnxruntime, OpenCV, mpv...), which the panel does not use and which took ~45 ms to load
+   each time it opened (Rodolfo: «optimize the opening and closing of the layer to your best»; «Yes, do it»). */
 #include "panel_ajustes.h"
 #include "marca.h"
 
@@ -17,8 +16,8 @@
 #include "ajuste.h"
 #include "barra.h"
 #include "preferencias.h"
-#include "shaderhub.h"   /* (v1.18) el modo rendimiento: sin profundidad que ensenar */
-#include "efectos.h"   /* (v1.18) la vista de los efectos */
+#include "shaderhub.h"   /* (v1.18) the performance mode: without depth to show */
+#include "efectos.h"   /* (v1.18) the effects view */
 #include "integraciones.h"
 #include "bandeja.h"
 #include "idioma.h"
@@ -63,27 +62,25 @@
 #include <unistd.h>
 #include <vector>
 
-/* ---------------- ajustes: el panel flotante (v0.84) ----------------------------------------
-   Los ajustes de todos los dias y la biblioteca de juegos, en una tarjeta translucida de esquinas
-   redondas que flota en el centro de la pantalla, encima de lo que haya: el escritorio (se abre
-   con el icono del sistema) o el video en 3D (con el engranaje de la pastilla; ahi se dibuja al
-   doble porque se ve a traves de la lente). Es la misma capa superpuesta de la tarjeta de la
-   orilla. Abrirlo cuando ya esta abierto lo cierra. `--juegos` lo abre en esa pestana y
-   `--dump F.png` deja su dibujo en un archivo. */
+/* ---------------- ajustes: the floating panel (v0.84) ----------------------------------------
+   The everyday settings and the game library, in a translucent card with rounded corners that floats in the centre of the screen, on top
+   of whatever there is: the desktop (opened with the system icon) or the 3D video (with the pill's gear; there it is drawn at double size
+   because it is seen through the lens). It is the same overlay layer as the card at the edge. Opening it when it is already open closes it.
+   `--juegos` opens it on that tab and `--dump F.png` leaves its drawing in a file. */
 static volatile sig_atomic_t g_cierraPanel = 0;
 static void alCerrarPanel(int) { g_cierraPanel = 1; }
 
 int cmdAjustes(int argc, char **argv) {
   const std::string rutaPid = ajuste::rutaPanel();
   {
-    /* ya hay uno abierto: se le pide que se cierre (el engranaje y el icono hacen de interruptor) */
+    /* one is already open: it is asked to close (the gear and the icon act as a switch) */
     FILE *f = std::fopen(rutaPid.c_str(), "re");
     long viejo = 0;
     if (f) {
       if (std::fscanf(f, "%ld", &viejo) != 1) viejo = 0;
       std::fclose(f);
     }
-    /* (v1.25) salvo que sea este mismo proceso, que se volvio a arrancar para pasar a otra pantalla (mas abajo) */
+    /* (v1.25) unless it is this same process, started again to move to another screen (below) */
     if (viejo > 1 && viejo != (long)::getpid() && ::kill((pid_t)viejo, 0) == 0) {
       char destino[512] = {0};
       const std::string enlace = "/proc/" + std::to_string(viejo) + "/exe";
@@ -95,21 +92,21 @@ int cmdAjustes(int argc, char **argv) {
     }
   }
   bool enJuegos = false, forzarGrande = false, desdePastilla = false;
-  int pestanaPedida = -1;   /* (v1.25) --pestana N: la que estaba abierta al pasar el panel a otra pantalla */
+  int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   std::string volcado, pista;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
     if (a == "--juegos") enJuegos = true;
-    else if (a == "--grande") forzarGrande = true;   /* para probar el tamano del 3D sin video */
-    else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) lo abrio el engranaje de la pastilla del visor */
+    else if (a == "--grande") forzarGrande = true;   /* to try the 3D's size without a video */
+    else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
     else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::max(0, std::min(5, std::atoi(argv[++i])));
   }
   std::signal(SIGTERM, alCerrarPanel);
   std::signal(SIGINT, alCerrarPanel);
-  /* (v1.16) lo que tarda en abrirse, paso a paso, en el registro (Rodolfo: «optimize the opening and closing of the
-     layer»): desde que arranco el proceso (su arranque en /proc, en centesimas) y desde aqui */
+  /* (v1.16) what it takes to open, step by step, in the log (Rodolfo: «optimize the opening and closing of the
+     layer»): since the process started (its start in /proc, in hundredths) and from here */
   auto relojA = [] {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -131,12 +128,12 @@ int cmdAjustes(int argc, char **argv) {
   std::vector<std::pair<const char *, double>> pasos;
   auto paso = [&](const char *que) { pasos.push_back({que, relojA()}); };
   Overlay ov;
-  if (!pista.empty()) prefs::pantallaDeAhora(pista);   /* (v1.18) la del visor: su ficha sale elegida, con su cara */
+  if (!pista.empty()) prefs::pantallaDeAhora(pista);   /* (v1.18) the viewer's: its card comes out chosen, with its face */
   if (pista.empty()) {
     const auto conf = ajuste::leerServeConf();
     if (const auto it = conf.find("pantalla"); it != conf.end()) pista = it->second;
-    /* (v1.18) la pantalla del hub (la ficha elegida arriba del panel): el panel se abre en ella, salvo con una sesion 3D
-       abierta, que entonces va sobre el 3D. Si ya no esta conectada, la capa cae en la de siempre */
+    /* (v1.18) the hub's screen (the card chosen at the top of the panel): the panel opens on it, except with an open 3D session, as then it goes
+       over the 3D. If it is no longer connected, the layer falls on the usual one */
     if (const auto it = conf.find("pantalla_hub"); it != conf.end() && !it->second.empty()) {
       std::string estado;
       readSmallFile(rutaEstadoOdyssey("hub"), estado);
@@ -154,15 +151,15 @@ int cmdAjustes(int argc, char **argv) {
     std::fprintf(f, "%ld\n", (long)::getpid());
     std::fclose(f);
   }
-  /* con un video en 3D debajo el panel se ve a traves de la lente: al doble, como la pastilla */
+  /* with a 3D video underneath the panel is seen through the lens: at double size, like the pill */
   const auto hub = ajuste::leerEstadoHub();
   const auto ses = hub.find("sesion");
   const bool haySesion = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna";
-  /* (v1.16) con el marco de vkDaedalus, tambien en el escritorio: a la misma escala que sobre un juego (Rodolfo: «desktop
-     app size does not match the overlay, adjust»). MEDIDO en el G90XF: en el escritorio dibujaba a 1,50 (la escala del
-     monitor) y sobre el juego a 2,00, asi que salia un 25 % mas chico. Se decide abajo, cuando ya se sabe si hay marco */
+  /* (v1.16) with vkDaedalus's frame, on the desktop too: at the same scale as over a game (Rodolfo: «desktop
+     app size does not match the overlay, adjust»). MEASURED on the G90XF: on the desktop it drew at 1.50 (the monitor's scale) and over the game
+     at 2.00, so it came out 25 % smaller. It is decided below, when it is known whether there is a frame */
   bool grande = haySesion || forzarGrande;
-  /* (v1.16) las caratulas se leen al entrar en Juegos (o ya, si se abre en Juegos): para lo demas basta la lista */
+  /* (v1.16) the covers are read on entering Juegos (or now, if it opens on Juegos): for the rest the list is enough */
   std::vector<prefs::Juego> juegos = prefs::juegosSteam(enJuegos);
   bool conCaratulas = enJuegos;
   auto ponCaratulas = [&] {
@@ -172,90 +169,89 @@ int cmdAjustes(int argc, char **argv) {
   };
   paso("juegos");
   std::vector<std::string> ids;
-  std::vector<std::string> menuClaves;   /* (v1.17) lo de cada opcion del menu de la tesela del cuadrito */
+  std::vector<std::string> menuClaves;   /* (v1.17) what each option of the box tile's menu does */
   Hud::State &st = ov.hud().state();
-  prefs::fuentesSolas(true);   /* (v1.18) la pestana de efectos mira las fuentes publicas sola cada 12 h */
-  /* (v1.18) en el escritorio, la pestana del pin (de fabrica, Juegos); con una sesion abierta, como siempre: la del 3D */
+  prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
+  /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
   st.pestanaInicio = pestanaInicio();
-  /* (v1.23) por donde se dejo la raya de cada vista previa */
+  /* (v1.23) where each preview's line was left */
   {
     std::string t;
-    float r[4] = {0.5f, 0.5f, 0.5f, 0.5f};   /* (v1.25) y la de ShaderBeam (el archivo de antes trae tres) */
+    float r[4] = {0.5f, 0.5f, 0.5f, 0.5f};   /* (v1.25) and ShaderBeam's (the earlier file brings three) */
     if (readSmallFile(rutaAjusteOdyssey("panel-raya"), t) && std::sscanf(t.c_str(), "%f %f %f %f", &r[0], &r[1], &r[2], &r[3]) >= 3)
       for (int k = 0; k < 4; k++) st.vistaRaya[k] = std::max(0.04f, std::min(0.96f, r[k]));
   }
   st.pestana = pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion ? 0 : st.pestanaInicio);
   st.version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
-  st.desdePastilla = desdePastilla || entornoOdyssey("ODYSSEYVK_DESDE_PASTILLA");   /* (v1.16) la flecha de volver */
-  /* (v1.16) al estilo de vkDaedalus, a pantalla completa; ODYSSEYVK_PANEL_VIEJO=1 deja el panel flotante de antes */
+  st.desdePastilla = desdePastilla || entornoOdyssey("ODYSSEYVK_DESDE_PASTILLA");   /* (v1.16) the back arrow */
+  /* (v1.16) vkDaedalus style, full screen; ODYSSEYVK_PANEL_VIEJO=1 leaves the earlier floating panel */
   st.marco = !(entornoOdyssey("ODYSSEYVK_PANEL_VIEJO") && entornoOdyssey("ODYSSEYVK_PANEL_VIEJO")[0] == '1');
-  /* (v1.18) la aparicion la hace el compositor si sabe (Overlay::aparicion): el panel se pinta una vez, ya entero, y
-     es el compositor quien lo baja y lo funde. Si no, lo de antes: `aparicion` de 0 a 1 y repintar en cada cuadro */
+  /* (v1.18) the appearance is made by the compositor if it can (Overlay::aparicion): the panel is painted once, already whole, and it is the
+     compositor that brings it down and fades it. Otherwise, the earlier way: `aparicion` from 0 to 1 and repainting on each frame */
   const bool apareceSola = st.marco && ov.puedeAparecerSola();
   st.apareceSola = apareceSola;
   float aparA = apareceSola ? 0.0f : 1.0f;
   st.aparicion = st.marco && !apareceSola ? 0.0f : 1.0f;
-  if (apareceSola) ov.aparicion(0.0f);   /* antes del primer lienzo: nace invisible */
+  if (apareceSola) ov.aparicion(0.0f);   /* before the first canvas: it is born invisible */
   if (st.marco) grande = true;
-  /* (v1.18) las animaciones (vkui.h): este bucle repinta mientras quede algo en camino (lo marca la capa, al ritmo de la
-     pantalla). ODYSSEYVK_SIN_ANIMACIONES=1 las quita sin tocar el ajuste (las pruebas que comparan volcados) */
+  /* (v1.18) the animations (vkui.h): this loop repaints while something is on its way (the layer marks it, at the screen's pace).
+     ODYSSEYVK_SIN_ANIMACIONES=1 removes them without touching the setting (the tests that compare dumps) */
   ov.hud().animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
-  /* (v1.18) y el desenfoque de lo de detras (el compositor lo hace: overlay.cpp); `desenfoque = no` en serve.conf lo quita */
-  ov.desenfoque(false);   /* se decide abajo, cuando ya se sabe si hay un juego o una sesion 3D debajo */
-  /* (v1.16) abierto con la vista de depuracion del visor ya puesta (Ctrl+Mayus+9, o se cerro el panel con ella): en la
-     columna de la izquierda y sin velo hasta que se quite. La casilla refleja lo del visor */
+  /* (v1.18) and the blur of what is behind (the compositor does it: overlay.cpp); `desenfoque = no` in serve.conf removes it */
+  ov.desenfoque(false);   /* decided below, when it is known whether there is a game or a 3D session underneath */
+  /* (v1.16) opened with the viewer's debug view already on (Ctrl+Shift+9, or the panel was closed with it): in the left column and without a veil
+     until it is removed. The checkbox reflects the viewer's */
   if (st.marco && haySesion) {
     const auto e = ajuste::leerEstado();
     const auto vp = e.find("ver_profundidad");
     st.depuracion = vp != e.end() && vp->second == "si";
   }
-  /* (v1.16) dentro de un juego (o con una sesion 3D) las pestanas se ven, pero Integraciones va en gris y en Juegos
-     solo sale en color el juego de ahora (Rodolfo: «si muestra el boton de juegos e integraciones, pero integraciones
-     en gris, que juegos deje entrar pero solo se vea de color el juego actual»). Antes, con una sesion 3D, la de
-     Juegos no salia. Las demas caratulas, en gris y quietas (no se arranca otro juego desde dentro de uno), y ninguna
-     con el engranaje que lleva a Integraciones. `juegoActual` es su appid («» = ninguno: un video) */
+  /* (v1.16) inside a game (or with a 3D session) the tabs are seen, but Integraciones goes grey and in Juegos only the current game comes out in
+     colour (Rodolfo: «si muestra el boton de juegos e integraciones, pero integraciones
+     en gris, que juegos deje entrar pero solo se vea de color el juego actual»). Before, with a 3D session, Juegos did not come out. The other
+     covers, grey and still (another game is not started from inside one), and none with the gear that leads to Integraciones. `juegoActual` is its
+     appid («» = none: a video) */
   bool sinIntegraciones = haySesion;
   std::string juegoActual;
-  bool sobreVideoPanel = false;   /* (v1.18) una sesion sin juego debajo: un video (la pestana 2 es su reescalado) */
+  bool sobreVideoPanel = false;   /* (v1.18) a session without a game underneath: a video (tab 2 is its upscaling) */
   auto rellenar = [&] {
-    /* (v1.16) el desplegable abierto se vuelve a buscar por la cabeza de su id («lista:red»): al rehacerse, las filas
-       pueden cambiar de sitio (y sus opciones, de orden: una red bajada) */
+    /* (v1.16) the open drop-down is looked for again by the head of its id («lista:red»): when remaking, the rows may change place (and its options,
+       order: a downloaded network) */
     std::string cabezaDesp;
     if (st.desplegado >= 0 && (size_t)st.desplegado < ids.size())
       cabezaDesp = ids[(size_t)st.desplegado].substr(0, ids[(size_t)st.desplegado].find('\x1f'));
-    /* (v1.18) las caratulas, siempre que se vaya a pintar Juegos y no solo al picar su pestana por un camino. Rodolfo:
-       «parece ser que no tengo imagenes en juegos». MEDIDO el 29-nov en un KWin aparte: con el clic de verdad sobre la
-       pestana (que llega por otro lado que el golpe del guion) y al volver del informe de un error, Juegos salia con las
-       cartas lisas */
+    /* (v1.18) the covers, whenever Juegos is going to be painted and not only when clicking its tab one way. Rodolfo:
+       «parece ser que no tengo imagenes en juegos». MEASURED on 29 Nov in a separate KWin: with the real click on the tab (which arrives by another
+       side than the script's hit) and on coming back from a bug report, Juegos came out with plain cards */
     if (st.pestana == 1) ponCaratulas();
     prefs::llenar(st, prefs::leer(), juegos, ids);
-    ov.hud().animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));   /* (v1.18) el ajuste, al momento */
+    ov.hud().animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));   /* (v1.18) the setting, at once */
     st.desplegado = -1;
     if (!cabezaDesp.empty())
       for (size_t k = 0; k < ids.size(); k++)
         if (ids[k].substr(0, ids[k].find('\x1f')) == cabezaDesp) st.desplegado = (int)k;
     st.pestanaGris.assign(st.pestanas.size(), false);
     if (sinIntegraciones) {
-      /* (v1.18) sobre un video esa pestana es la del reescalado de los videos, que si vale ahi */
+      /* (v1.18) over a video that tab is the videos' upscaling, which is valid there */
       if (st.pestanaGris.size() > 2) st.pestanaGris[2] = !sobreVideoPanel;
       if (st.pestana == 2 && !sobreVideoPanel) st.pestana = 0;
-      /* (v1.16) sin juego a la vista (un video en 3D) tampoco Juegos (Rodolfo: «si no se esta viendo un juego que la
+      /* (v1.16) without a game in sight (a 3D video) not Juegos either (Rodolfo: «si no se esta viendo un juego que la
          pestaña juegos tambien sea gris, por ejemplo en un video») */
       if (juegoActual.empty() && st.pestanaGris.size() > 1) st.pestanaGris[1] = true;
       if (juegoActual.empty() && st.pestana == 1) st.pestana = 0;
-      st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.16) la casilla de ODYSSEYVK es de Integraciones: en el escritorio */
+      st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.16) the ODYSSEYVK checkbox belongs to Integraciones: on the desktop */
       for (size_t k = 0; k < st.items.size() && k < ids.size(); k++)
         if (st.items[k].tipo == Hud::ItemPanel::Juego) {
           st.items[k].gris = ids[k] != "juego:" + juegoActual || juegoActual.empty();
-          /* (v1.18) sin engranaje (Integraciones, en el escritorio), pero el de ese juego si con su icono de efectos:
-             se ajustan con el juego delante */
+          /* (v1.18) without a gear (Integraciones, on the desktop), but that game's own one with its effects icon: they are adjusted with the game in
+             front */
           if (st.items[k].gris || st.items[k].ayudas.size() < 2) st.items[k].ayudas.clear();
           else st.items[k].ayudas[0].clear();
         }
     } else {
-      /* (v1.21) en el escritorio (ni un juego delante ni una sesion), Efectos y FG en gris: son de lo que se esta viendo,
-         un juego o un video (Rodolfo: «que efectos y fg esten grises en el escritorio, no toques su modo juego o video»).
-         Y las caratulas, sin el icono que lleva a los efectos de ese juego: se ajustan con el juego delante */
+      /* (v1.21) on the desktop (neither a game in front nor a session), Efectos and FG grey: they are for what is being watched, a game or a video
+         (Rodolfo: «que efectos y fg esten grises en el escritorio, no toques su modo juego o video»). And the covers, without the icon that leads
+         to that game's effects: they are adjusted with the game in front */
       for (size_t p : {(size_t)4, (size_t)5})
         if (st.pestanaGris.size() > p) st.pestanaGris[p] = true;
       if (st.pestana == 4 || st.pestana == 5) st.pestana = 1;
@@ -263,34 +259,33 @@ int cmdAjustes(int argc, char **argv) {
         if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas.resize(1);
     }
   };
-  /* al abrirse, una mirada a GitHub (v0.99): asi la pestana Programa y el boton junto al aspa estan
-     al dia sin esperar a la mirada del servicio. Es un curl aparte; si no hay red, no pasa nada. */
+  /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date without waiting for the
+     service's look. It is a separate curl; if there is no network connection, nothing happens. */
   if (prefs::leer().avisarActualizaciones) prefs::comprobarActualizacion(nullptr);
   paso("github");
   rellenar();
   paso("filas");
-  /* el cursor de los juegos (rama experimental): si la ventana activa es un juego, el panel le quita
-     el raton mientras esta abierto (el velo) y al cerrarse se lo devuelve, volviendo a hacerla la
-     ventana activa. KWin solo deja el cursor encerrado en el juego mientras el juego es la activa:
-     el teclado del panel (exclusivo) se lo quita. */
+  /* the games' cursor (experimental branch): if the active window is a game, the panel takes the mouse from it while it is open (the veil) and on
+     closing gives it back, making it the active window again. KWin only leaves the cursor locked in the game while the game is the active one: the
+     panel's keyboard (exclusive) takes it away. */
   WindowMonitor wmPanel;
   std::string juegoUuid, juegoApp;
   if (wmPanel.open(nullptr)) {
-    /* (v1.16) una vuelta con el compositor en vez de settle(60, 10): los datos de cada ventana llegan en esa vuelta.
-       MEDIDO en el escritorio de Rodolfo: las mismas 8 ventanas, con su app y la activa, en 0,2 ms en vez de 60 */
+    /* (v1.16) one round trip with the compositor instead of settle(60, 10): each window's data arrive in that round. MEASURED on Rodolfo's desktop:
+       the same 8 windows, with their app and the active one, in 0.2 ms instead of 60 */
     wmPanel.sincroniza();
     for (const WindowInfo &w : wmPanel.windows()) {
       if (!w.active() || w.pid == (uint32_t)::getpid()) continue;
       const std::string a = strLower(w.appId);
-      /* ODYSSEYVK_JUEGO=1 toma por juego la ventana activa que sea: para probarlo en un KWin aparte */
+      /* ODYSSEYVK_JUEGO=1 takes whatever window is active for a game: to test it in a separate KWin */
       const char *fingido = entornoOdyssey("ODYSSEYVK_JUEGO");
       if (a.rfind("steam_app_", 0) == 0 || a == "gamescope" || (fingido && fingido[0] == '1'))
         juegoUuid = w.uuid, juegoApp = w.appId;
       break;
     }
   }
-  /* (v1.16) el juego de ahora: el de la ventana activa o, con una sesion 3D, el de la ventana que se ve en 3D (el hub
-     apunta su uuid en `ventana`) */
+  /* (v1.16) the current game: that of the active window or, with a 3D session, that of the window seen in 3D (the hub notes its uuid in
+     `ventana`) */
   {
     auto appDe = [](const std::string &app) {
       const std::string a = strLower(app);
@@ -301,43 +296,42 @@ int cmdAjustes(int argc, char **argv) {
     if (juegoActual.empty() && haySesion && ven != hub.end() && ven->second != "-")
       for (const WindowInfo &w : wmPanel.windows())
         if (w.uuid == ven->second) juegoActual = appDe(w.appId);
-    /* (v1.18) y con una sesion 3D sobre un juego, el velo y la vuelta valen tambien para el aunque la ventana activa
-       sea otra (el visor, si le quito el cursor de la forma de antes) */
+    /* (v1.18) and with a 3D session over a game, the veil and the giving back are valid for it too even if the active window is another (the viewer,
+       if it took its cursor the earlier way) */
     if (juegoUuid.empty() && haySesion && ven != hub.end() && ven->second != "-")
       for (const WindowInfo &w : wmPanel.windows())
         if (w.uuid == ven->second && !appDe(w.appId).empty()) juegoUuid = w.uuid, juegoApp = w.appId;
     if (!juegoActual.empty()) std::printf("[ajustes] dentro del juego %s: Integraciones en gris y en Juegos solo el suyo\n", juegoActual.c_str());
-    prefs::juegoDelPanel(juegoActual);   /* (v1.18) la pestana de efectos ofrece los suyos */
-    /* (v1.18) el visor, debajo, pinta la vista de los efectos: sobre un juego y, ahora, sobre un video (que lleva los
-       suyos: la pestana Efectos se abre entonces en los de los videos) */
+    prefs::juegoDelPanel(juegoActual);   /* (v1.18) the effects tab offers its own */
+    /* (v1.18) the viewer, underneath, paints the effects view: over a game and, now, over a video (which carries its own: the Efectos tab then opens
+       on the videos') */
     st.vistaEnVivo = haySesion;
     if (haySesion && juegoActual.empty()) prefs::efectosDe(efectos::kVideos);
     sobreVideoPanel = haySesion && juegoActual.empty();
     prefs::sobreVideo(sobreVideoPanel);
   }
   if (!juegoUuid.empty() || haySesion) {
-    sinIntegraciones = true;   /* (v1.16) la ventana activa es un juego, o hay una sesion 3D */
+    sinIntegraciones = true;   /* (v1.16) the active window is a game, or there is a 3D session */
     rellenar();
   }
-  /* (v1.18) si la pestana del pin no existe aqui (una que esta version no tiene, o escondida), la primera */
+  /* (v1.18) if the pin's tab does not exist here (one this version does not have, or hidden), the first one */
   if (st.pestana < 0 || (size_t)st.pestana >= st.pestanas.size() || (st.pestana > 0 && st.pestanas[(size_t)st.pestana].empty())) {
     st.pestana = 0;
     rellenar();
   }
-  /* el pin (rama experimental): fijado encima, sin velo y con el teclado a pedido */
-  st.fijado = st.marco ? false : panelFijado();   /* (v1.16) a pantalla completa no hay pin */
-  /* (v1.16) a pantalla completa tambien en el escritorio (Rodolfo: «make the desktop version fullscreen again by
-     default»); ODYSSEYVK_PANEL_VENTANA=1 la deja en la ventana que se mueve por su barra */
+  /* the pin (experimental branch): pinned on top, without a veil and with the keyboard on demand */
+  st.fijado = st.marco ? false : panelFijado();   /* (v1.16) full screen there is no pin */
+  /* (v1.16) full screen on the desktop too (Rodolfo: «make the desktop version fullscreen again by
+     default»); ODYSSEYVK_PANEL_VENTANA=1 leaves it in the window that moves by its bar */
   st.marcoVentana = st.marco && !haySesion && juegoUuid.empty() && entornoOdyssey("ODYSSEYVK_PANEL_VENTANA");
-  /* y el acento del panel, el color de resaltado de KDE */
+  /* and the panel's accent, KDE's highlight colour */
   colorResaltadoKde(st.acentoPanel);
   const bool quiereVelo = !juegoUuid.empty() || entornoOdyssey("ODYSSEYVK_VELO") != nullptr;
-  /* ODYSSEYVK_VELO=1 lo pone sin juego: para probarlo en un KWin aparte */
+  /* ODYSSEYVK_VELO=1 sets it without a game: to test it in a separate KWin */
   paso("ventanas");
-  /* (v1.18) el desenfoque de lo de detras (lo hace el compositor: overlay.cpp), solo en el escritorio. Sobre un juego
-     KWin tiene que rehacerlo en cada cuadro del juego (MEDIDO en Cyberpunk: un 4 % de sus cuadros con el panel abierto),
-     y sobre el 3D lo que hay detras es la trama, que desenfocada no es nada. `desenfoque = siempre` en serve.conf lo
-     deja tambien ahi; `desenfoque = no` lo quita del todo */
+  /* (v1.18) the blur of what is behind (the compositor does it: overlay.cpp), only on the desktop. Over a game KWin has to redo it on each of the
+     game's frames (MEASURED in Cyberpunk: 4 % of its frames with the panel open), and over the 3D what is behind is the weave, which blurred is
+     nothing. `desenfoque = siempre` in serve.conf leaves it there too; `desenfoque = no` removes it altogether */
   ov.desenfoque(prefs::leer().desenfoque && ((juegoUuid.empty() && !haySesion) || prefs::leer().desenfoqueSiempre));
   ov.showPanel(grande, quiereVelo && !st.fijado && !st.depuracion);
   paso("puesto");
@@ -360,16 +354,16 @@ int cmdAjustes(int argc, char **argv) {
     ::unlink(rutaPid.c_str());
     return 1;
   }
-  /* el teclado entero para el panel mientras esta abierto (v1.09): el juego o el video de debajo no
-     reciben teclas, Esc lo cierra y los atajos se capturan aqui */
-  /* (v1.18) Sobre un juego, no: el teclado se queda en el juego (Rodolfo: «no puedo usar las settings mientras el juego
-     anda, el juego se pausa y quita foco, hace muchas versiones se podia»; fue asi hasta la v1.09). Con el teclado
-     exclusivo de la capa el juego deja de ser la ventana activa: se pausa, y a pantalla completa exclusiva se minimiza
-     (MEDIDO el 28-nov con Cyberpunk). El raton lo tiene el velo; el teclado solo se toma mientras se espera un atajo o
-     se escribe en un campo. Se cierra con el aspa o con un clic fuera (Esc es del juego) */
+  /* the whole keyboard for the panel while it is open (v1.09): the game or the video underneath gets no keys, Esc closes it and the shortcuts are
+     captured here */
+  /* (v1.18) Over a game, no: the keyboard stays in the game (Rodolfo: «no puedo usar las settings mientras el juego
+     anda, el juego se pausa y quita foco, hace muchas versiones se podia»; it was like that until v1.09). With the layer's exclusive keyboard the
+     game is no longer the active window: it pauses, and in exclusive full screen it minimises (MEASURED on 28 Nov with Cyberpunk). The veil has
+     the mouse; the keyboard is only taken while waiting for a shortcut or typing in a field. It closes with the cross or with a click outside (Esc
+     belongs to the game) */
   ov.modoTeclado(!juegoUuid.empty() ? 0 : st.fijado ? 2 : 1);
   if (!juegoUuid.empty() && !st.fijado) {
-    /* medido, no supuesto: el registro dice si el juego dejo de ser la ventana activa */
+    /* measured, not assumed: the log says whether the game stopped being the active window */
     for (int i = 0; i < 6; i++) {
       ov.waitAndDispatch(30);
       wmPanel.waitAndDispatch(30);
@@ -381,10 +375,10 @@ int cmdAjustes(int argc, char **argv) {
                       : "no es la ventana activa");
     std::fflush(stdout);
   }
-  /* la entrada en la barra de tareas mientras el panel esta abierto (v1.04), si no se apago */
-  /* (v1.18) Sobre un juego, no: esa entrada es una ventana normal y KWin, al aparecer, la hace la activa. MEDIDO el
-     28-nov con Cyberpunk (09:49:58): con el teclado ya en el juego, el juego dejaba de ser la activa en el mismo segundo
-     de abrirse el panel, se minimizaba y el 3D se cerraba a los 6 s */
+  /* the entry in the task bar while the panel is open (v1.04), if it was not turned off */
+  /* (v1.18) Over a game, no: that entry is a normal window and KWin, when it appears, makes it the active one. MEASURED on 28 Nov with Cyberpunk
+     (09:49:58): with the keyboard already in the game, the game stopped being the active one in the very second the panel opened, it minimised
+     and the 3D closed after 6 s */
   if (prefs::leer().enBarraTareas && juegoUuid.empty()) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
   std::printf("[ajustes] panel puesto en %s (%s) · %d juegos de Steam\n", ov.outputName().c_str(),
               haySesion ? "al doble: hay una sesion 3D" : grande ? "al doble: el marco, como sobre un juego" : "tamano de escritorio", (int)juegos.size());
@@ -399,10 +393,9 @@ int cmdAjustes(int argc, char **argv) {
     return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
   };
   double cerrarEn = -1.0, miradaHub = 0.0, miradaRend = 0.0;
-  double copiadoHasta = -1.0;   /* (v1.14) hasta cuando el boton Copiar del pie dice «Copiado» */
-  /* (v1.15) ODYSSEYVK_PANEL_GUION, para probar en un KWin aparte (sin raton ni teclado): pasos «SEGUNDOS ACCION ARG»
-     separados por «;». `golpe ID [SUB]` pica la fila de ese id; `pestana N`; `escribe TEXTO` y `tecla COMBO` son
-     pulsaciones; `volcado RUTA.png`; `fin` cierra el panel */
+  double copiadoHasta = -1.0;   /* (v1.14) until when the footer's Copiar button says «Copiado» */
+  /* (v1.15) ODYSSEYVK_PANEL_GUION, to test in a separate KWin (without mouse or keyboard): steps «SECONDS ACTION ARG» separated by «;». `golpe ID
+     [SUB]` clicks the row of that id; `pestana N`; `escribe TEXT` and `tecla COMBO` are key presses; `volcado PATH.png`; `fin` closes the panel */
   struct PasoGuion {
     double t;
     std::string accion, arg;
@@ -429,16 +422,16 @@ int cmdAjustes(int argc, char **argv) {
   std::string volcadoGuion;
   const double t0Guion = reloj();
   int idiomaDelAtlas = idioma::actual();
-  /* (v1.16) la aparicion: la interfaz sale de la pastilla y se hace opaca (ver abajo) */
+  /* (v1.16) the appearance: the interface comes out of the pill and becomes opaque (see below) */
   double t0Aparicion = reloj();
-  /* lo que dura (0,16 s); ODYSSEYVK_APARICION_SEG la estira, para verla a medias en una prueba */
+  /* what it lasts (0.16 s); ODYSSEYVK_APARICION_SEG stretches it, to see it half way in a test */
   const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
   while (!g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada()) {
-    /* (v1.18) y mientras corre solo un desplegable por grupos, a ~60 cuadros por segundo */
+    /* (v1.18) and while a grouped drop-down scrolls by itself, at ~60 frames per second */
     ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() ? 16 : (guion.empty() ? 100 : 20)));
     Overlay::Golpe g;
     bool repintar = false;
-    /* (v1.18) el raton encima de un boton de correr del desplegable por grupos: corre solo, por el tiempo que paso */
+    /* (v1.18) the mouse over a scroll button of the grouped drop-down: it scrolls by itself, by the time that has passed */
     {
       static double tAuto = -1.0;
       if (ov.hud().autodesplazando()) {
@@ -450,16 +443,16 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     if (aparA < 1.0f) {
-      /* (v1.18) la misma curva, pero sin repintar: solo se le dice al compositor donde va y cuanto se ve. El reloj no
-         corre hasta que el compositor tiene el lienzo (el primero se pinta en cuanto confirma la capa) */
+      /* (v1.18) the same curve, but without repainting: the compositor is only told where it goes and how much is seen. The clock does not run until the
+         compositor has the canvas (the first one is painted as soon as it confirms the layer) */
       if (!ov.lienzoPuesto()) t0Aparicion = reloj();
       const double t = std::min(1.0, (reloj() - t0Aparicion) / durAparicion);
       aparA = (float)(1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t));
       if (!ov.aparicion(aparA)) aparA = 1.0f;
-      if (aparA >= 1.0f) st.apareceSola = false;   /* desde aqui, el contenido de otra pestana ya hace su entrada */
+      if (aparA >= 1.0f) st.apareceSola = false;   /* from here on, another tab's content makes its entrance */
     }
     if (st.aparicion < 1.0f) {
-      /* (v1.16) en 0,16 s y saliendo deprisa (1 - (1 - t)^3): enseguida se ve casi entera */
+      /* (v1.16) in 0.16 s and coming out fast (1 - (1 - t)^3): it is seen almost whole right away */
       const double t = std::min(1.0, (reloj() - t0Aparicion) / durAparicion);
       st.aparicion = (float)(1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t));
       repintar = true;
@@ -476,24 +469,24 @@ int cmdAjustes(int argc, char **argv) {
         gg.tipo = (int)Hud::HitPanelItem;
         gg.sub = sp == std::string::npos ? 0 : std::atoi(p.arg.c_str() + sp + 1);
         for (size_t k = 0; k < ids.size(); k++)
-          if (ids[k] == id || ids[k].rfind(id + '\x1f', 0) == 0) gg.item = (int)k;   /* (v1.16) un desplegable, por su cabeza */
+          if (ids[k] == id || ids[k].rfind(id + '\x1f', 0) == 0) gg.item = (int)k;   /* (v1.16) a drop-down, by its head */
         if (gg.item < 0) std::printf("[ajustes] guion: no hay fila «%s»\n", id.c_str());
         else golpesGuion.push_back(gg);
       } else if (p.accion == "pestana") {
         Overlay::Golpe gg;
         gg.tipo = (int)Hud::HitPanelPestana, gg.sub = std::atoi(p.arg.c_str());
         golpesGuion.push_back(gg);
-      } else if (p.accion == "clic") {   /* (v1.16) un clic en x y del lienzo, como el del raton (pasa por la capa) */
+      } else if (p.accion == "clic") {   /* (v1.16) a click at x y of the canvas, like the mouse's (it goes through the layer) */
         float cx = 0.0f, cy = 0.0f;
         if (std::sscanf(p.arg.c_str(), "%f %f", &cx, &cy) == 2) ov.clicPrueba(cx, cy);
-      } else if (p.accion == "corre") {   /* (v1.16) la lista corrida N puntos, como con la rueda */
+      } else if (p.accion == "corre") {   /* (v1.16) the list scrolled N points, as with the wheel */
         st.corrida = (float)std::atof(p.arg.c_str());
         repintar = true;
-      } else if (p.accion == "aprieta" || p.accion == "mueve" || p.accion == "suelta") {   /* (v1.16) arrastrar, a mano */
+      } else if (p.accion == "aprieta" || p.accion == "mueve" || p.accion == "suelta") {   /* (v1.16) dragging, by hand */
         float cx = 0.0f, cy = 0.0f;
         std::sscanf(p.arg.c_str(), "%f %f", &cx, &cy);
         ov.ratonPrueba(p.accion == "aprieta" ? 1 : (p.accion == "mueve" ? 0 : -1), cx, cy);
-      } else if (p.accion == "tesela") {   /* (v1.16) una tesela chica: su numero (0..5) */
+      } else if (p.accion == "tesela") {   /* (v1.16) a small tile: its number (0..5) */
         Overlay::Golpe gg;
         gg.tipo = (int)Hud::HitPanelTesela, gg.sub = std::atoi(p.arg.c_str());
         golpesGuion.push_back(gg);
@@ -514,7 +507,7 @@ int cmdAjustes(int argc, char **argv) {
       golpesGuion.pop_front();
       return true;
     };
-    /* ODYSSEYVK_PIN_TRAS=S (para probar en un KWin aparte, donde no hay raton): a los S segundos se pica el pin */
+    /* ODYSSEYVK_PIN_TRAS=S (to test in a separate KWin, where there is no mouse): after S seconds the pin is clicked */
     {
       static const char *pinTras = entornoOdyssey("ODYSSEYVK_PIN_TRAS");
       static const double t0 = reloj();
@@ -528,20 +521,19 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     for (bool primero = true; (primero && g.tipo == (int)Hud::HitPanelFijar) || tomaGolpe(g); primero = false) {
-      /* un clic en el velo, fuera del panel: el panel se cierra y el juego recupera el control */
+      /* a click on the veil, outside the panel: the panel closes and the game gets control back */
       if (g.tipo == Overlay::kClicFuera) {
         std::printf("[ajustes] clic fuera del panel: se cierra y el juego recupera el control\n");
         std::fflush(stdout);
         g_cierraPanel = 1;
         break;
       }
-      /* (v1.15) escribiendo en un campo de Integraciones: un clic en otra cosa guarda lo escrito */
+      /* (v1.15) typing in an Integraciones field: a click on something else saves what was typed */
       if (prefs::editandoTexto() && g.tipo != (int)Hud::HitPanelTitulo) {
         const bool mismo = g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() &&
                            ids[(size_t)g.item] == prefs::idEditando();
         if (mismo) continue;
-        /* guardar puede quitar o poner filas (el campo de otras opciones de gamescope, vaciado): el clic se vuelve a
-           buscar por su id en la lista nueva */
+        /* saving may remove or add rows (the field of other gamescope options, emptied): the click is looked for again by its id in the new list */
         const std::string idClic = g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() ? ids[(size_t)g.item] : "";
         std::string aviso;
         prefs::terminarTexto(juegos, &aviso);
@@ -556,7 +548,7 @@ int cmdAjustes(int argc, char **argv) {
           if (g.item < 0) continue;
         }
       }
-      /* esperando un atajo: un clic en otra cosa que no sea la tecla de un atajo deja de esperar */
+      /* waiting for a shortcut: a click on something other than a shortcut's key stops waiting */
       if (!prefs::capturando().empty() && g.tipo != (int)Hud::HitPanel && g.tipo != (int)Hud::HitPanelTitulo) {
         const bool enAtajo = g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() &&
                              ids[(size_t)g.item].rfind("atajo:", 0) == 0;
@@ -567,15 +559,15 @@ int cmdAjustes(int argc, char **argv) {
           repintar = true;
         }
       }
-      /* (v1.16) una tesela chica del panel al estilo de vkDaedalus: la del idioma y la de la version hacen lo de sus
-         botones de antes; las demas son interruptores, que se aplican como su fila */
-      /* (v1.17) el menu de la tesela del cuadrito de los FPS: su flechita lo abre o lo cierra; una opcion se marca o se
-         quita y el menu se queda abierto; cualquier otro clic lo cierra */
+      /* (v1.16) a small tile of the vkDaedalus-style panel: the language one and the version one do what their earlier buttons did; the others are
+         switches, applied like their row */
+      /* (v1.17) the FPS box tile's menu: its arrow opens or closes it; an option is ticked or unticked and the menu stays open; any other click closes
+         it */
       if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 2000) {
         const size_t k = (size_t)(g.sub - 2000);
         if (k < menuClaves.size()) {
           std::string aviso;
-          /* (v1.18) las marcas se rehacen enteras: el estilo es uno de cinco, y al elegir uno se desmarca el de antes */
+          /* (v1.18) the marks are remade whole: the style is one of five, and on choosing one the earlier one is unticked */
           if (prefs::alternarMonitor(menuClaves[k], &aviso)) prefs::opcionesMonitor(st.menuOpciones, st.menuMarcadas, menuClaves);
           st.pie = aviso;
           std::printf("[ajustes] monitor %s · %s\n", menuClaves[k].c_str(), aviso.c_str());
@@ -608,13 +600,13 @@ int cmdAjustes(int argc, char **argv) {
         if (idTesela == "menu_idioma") g.tipo = (int)Hud::HitPanelIdioma;
         else if (idTesela == "buscar_actualizacion") g.tipo = (int)Hud::HitPanelActualizar;
       }
-      /* la lista de idiomas se cierra con cualquier clic que no sea en ella o en su boton */
+      /* the language list closes with any click that is not on it or on its button */
       const bool clicIdioma = g.tipo == (int)Hud::HitPanelIdioma || g.tipo == (int)Hud::HitPanelIdiomaOpcion;
       if (st.menuIdioma && !clicIdioma) {
         st.menuIdioma = false;
         repintar = true;
       }
-      /* (v1.16) y el desplegable de redes, con cualquiera que no sea en su caja o en sus opciones */
+      /* (v1.16) and the networks' drop-down, with any that is not on its box or on its options */
       if (st.desplegado >= 0 && !(g.tipo == (int)Hud::HitPanelItem && g.item == st.desplegado)) {
         st.desplegado = -1;
         repintar = true;
@@ -622,7 +614,7 @@ int cmdAjustes(int argc, char **argv) {
       if (g.tipo == (int)Hud::HitPanelCerrar) {
         g_cierraPanel = 1;
       } else if (g.tipo == (int)Hud::HitPanelVolver) {
-        /* (v1.16) volver a la pastilla: el panel se cierra y el visor la vuelve a poner (lo de `ctl capa mostrar`) */
+        /* (v1.16) back to the pill: the panel closes and the viewer puts it up again (what `ctl capa mostrar` does) */
         std::string e;
         if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"capa", "mostrar"}}, &e))
           std::fprintf(stderr, "[ajustes] volver a la pastilla: %s\n", e.c_str());
@@ -640,7 +632,7 @@ int cmdAjustes(int argc, char **argv) {
         if (!aviso.empty()) st.pie = aviso;
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelModoRed) {
-        /* el interruptor AI | Rendimiento de la cabecera: el video normal con la red o sin ella */
+        /* the header's AI | Rendimiento switch: normal video with the network or without it */
         std::string aviso;
         bool cerrar = false;
         if ((g.sub == 1) != st.sinRedPanel && prefs::aplicar("exp_sin_red", g.sub, 0.0f, true, juegos, &aviso, &cerrar)) {
@@ -651,8 +643,8 @@ int cmdAjustes(int argc, char **argv) {
         }
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelPuerto3D) {
-        /* (v1.18) «Portar el 3D de este monitor»: el primer clic lo arma y dice lo que hara; el segundo junta lo del
-           monitor y abre GitHub con el pedido escrito (preferencias.cpp, puerto3d.h) */
+        /* (v1.18) «Portar el 3D de este monitor»: the first click arms it and says what it will do; the second gathers the monitor's data and opens
+           GitHub with the request written (preferencias.cpp, puerto3d.h) */
         std::string aviso;
         bool cerrarP = false;
         prefs::aplicar("puerto3d", 0, 0.0f, true, juegos, &aviso, &cerrarP);
@@ -662,7 +654,7 @@ int cmdAjustes(int argc, char **argv) {
         std::fflush(stdout);
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelPantalla && g.sub >= 0 && (size_t)g.sub < st.pantallas.size()) {
-        /* (v1.18) otra pantalla de la barra de arriba: lo que ofrece el panel pasa a ser lo de esa */
+        /* (v1.18) another screen of the top bar: what the panel offers becomes that one's */
         prefs::elegirPantalla(g.sub);
         st.corrida = 0.0f;
         rellenar();
@@ -670,16 +662,16 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] pantalla %s: %s\n", st.pantallas[(size_t)g.sub].rotulo.c_str(), st.sin3D ? "sin 3D" : "con 3D");
         std::fflush(stdout);
         repintar = true;
-        /* (v1.25) en el escritorio, el panel se va a esa pantalla al momento (Rodolfo: «que el dar click de uno a otro
+        /* (v1.25) on the desktop, the panel goes to that screen at once (Rodolfo: «que el dar click de uno a otro
            monitor mueva la interfaz al mismo en el modo desktop, y que se ejecute todo en el monitor seleccionado, añade
-           el texto para indicarlo»). La capa se abre atada a una salida, asi que el panel se vuelve a arrancar en la
-           otra, con la misma pestana; con una sesion abierta se queda donde esta, sobre el visor. Lo que se lanza desde
-           aqui va a esa pantalla: prefs::lanzarJuego lo apunta y el servicio manda alli la ventana del juego */
+           el texto para indicarlo»). The layer opens tied to an output, so the panel starts again on the other one, with the same tab; with an open
+           session it stays where it is, over the viewer. What is launched from here goes to that screen: prefs::lanzarJuego notes it and the service
+           sends the game's window there */
         {
           const std::string conector = prefs::conectorDePantalla(g.sub);
           char exe[512] = {0};
-          /* (v1.26) `outputName` es «DP-4 (modelo) 3840x2160»: se compara su principio, o picar la pantalla en la que ya
-             esta el panel lo volvia a arrancar */
+          /* (v1.26) `outputName` is «DP-4 (model) 3840x2160»: its beginning is compared, otherwise clicking the screen the panel is already on started it
+             again */
           const std::string donde = ov.outputName();
           const bool yaEsta = donde == conector || donde.rfind(conector + " ", 0) == 0;
           if (!haySesion && volcado.empty() && !conector.empty() && !yaEsta &&
@@ -693,7 +685,7 @@ int cmdAjustes(int argc, char **argv) {
           }
         }
       } else if (g.tipo == (int)Hud::HitPanelError) {
-        /* (v1.18) «Informar de un error»: la pagina del informe, en Ajustes */
+        /* (v1.18) «Informar de un error»: the report's page, in Ajustes */
         std::string aviso;
         bool cerrarP = false;
         prefs::aplicar("informe:abrir", 0, 0.0f, true, juegos, &aviso, &cerrarP);
@@ -703,14 +695,14 @@ int cmdAjustes(int argc, char **argv) {
         std::fflush(stdout);
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelRaya) {
-        /* (v1.23) se solto la raya de una vista previa: se recuerda donde quedo */
+        /* (v1.23) a preview's line was released: where it was left is remembered */
         if (FILE *fr = std::fopen(rutaConfigOdyssey("panel-raya").c_str(), "we")) {
           std::fprintf(fr, "%.3f %.3f %.3f %.3f\n", st.vistaRaya[0], st.vistaRaya[1], st.vistaRaya[2], st.vistaRaya[3]);
           std::fclose(fr);
         }
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelPinPestana) {
-        /* (v1.18) el pin de una pestana: esa es la que se abre de entrada */
+        /* (v1.18) a tab's pin: that is the one that opens at first */
         if (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) {
           st.pestanaInicio = g.sub;
           fijarPestanaInicio(g.sub);
@@ -720,8 +712,8 @@ int cmdAjustes(int argc, char **argv) {
         }
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelFijar) {
-        /* el pin: fijado, el velo se va y el teclado pasa a pedido (un clic en el juego se lo lleva y
-           el panel se queda); suelto, vuelve el velo (encima del juego) y el teclado exclusivo */
+        /* the pin: pinned, the veil goes away and the keyboard goes on demand (a click on the game takes it and the panel stays); loose, the veil comes
+           back (over the game) and the exclusive keyboard too */
         st.fijado = !st.fijado;
         fijarPanel(st.fijado);
         if (st.fijado) ov.quitarVelo();
@@ -740,7 +732,7 @@ int cmdAjustes(int argc, char **argv) {
         if (prefs::aplicar("idioma", g.sub, 0.0f, true, juegos, &aviso, &cerrar)) st.pie = aviso;
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelCopiar && st.pieInterruptor) {
-        /* (v1.16) la casilla del pie de Juegos: ODYSSEYVK=1 para todos (lo de cada juego se queda) */
+        /* (v1.16) the checkbox at the foot of Juegos: ODYSSEYVK=1 for all (each game's own stays) */
         std::string aviso;
         prefs::alternarOdysseyTodos(juegos, &aviso);
         std::printf("[ajustes] ODYSSEYVK=1 en todos los juegos: %s · %s\n", st.pieValor ? "se quita" : "se pone", aviso.c_str());
@@ -749,7 +741,7 @@ int cmdAjustes(int argc, char **argv) {
         rellenar();
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelCopiar) {
-        /* (v1.14) el parametro de Steam al portapapeles: el boton dice «Copiado» un momento; si no se puede, el pie */
+        /* (v1.14) the Steam parameter to the clipboard: the button says «Copiado» for a moment; if it cannot be done, the footer */
         std::string e;
         if (prefs::copiarParametroSteam(&e)) {
           st.pieCopiado = true;
@@ -761,7 +753,7 @@ int cmdAjustes(int argc, char **argv) {
         std::fflush(stdout);
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelActualizar) {
-        /* el boton junto al aspa (v0.95): con una version nueva, se instala; si no, se vuelve a mirar */
+        /* the button next to the cross (v0.95): with a new version, it is installed; otherwise, it is looked at again */
         std::string e;
         if (!st.actualizacion.empty()) {
           st.pie = prefs::lanzarActualizacion(&e) ? idioma::trf("actualizando a OdysseyVK {}: se compila, se pide tu clave y el servicio se reinicia", {st.actualizacion}) : e;
@@ -771,18 +763,18 @@ int cmdAjustes(int argc, char **argv) {
         }
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelPestana && (size_t)std::max(0, g.sub) < st.pestanaGris.size() && st.pestanaGris[(size_t)g.sub]) {
-        std::printf("[ajustes] la pestana %d esta en gris: no se abre\n", g.sub);   /* (v1.16) Integraciones dentro de un juego */
+        std::printf("[ajustes] la pestana %d esta en gris: no se abre\n", g.sub);   /* (v1.16) Integraciones inside a game */
         std::fflush(stdout);
       } else if (g.tipo == (int)Hud::HitPanelPestana) {
-        st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) antes <= 3: FG (la 4) abria la de 3D */
-        if (st.pestana == 1) ponCaratulas();   /* (v1.16) la primera vez que se entra */
-        if (st.pestana == 2) prefs::integracionesDe("");   /* (v1.15) la pildora: lo de todos los juegos */
+        st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) before <= 3: FG (number 4) opened the 3D one */
+        if (st.pestana == 1) ponCaratulas();   /* (v1.16) the first time it is entered */
+        if (st.pestana == 2) prefs::integracionesDe("");   /* (v1.15) the lozenge: that of all the games */
         st.corrida = 0.0f;
         st.pie.clear();
         rellenar();
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_reescalado") {
-        /* (v1.18) la vista previa del reescalado: el panel en su columna y el video a la vista, partido por una raya */
+        /* (v1.18) the upscaling preview: the panel in its column and the video in sight, split by a line */
         if (st.vistaEfectos || st.vistaEnVivo) {
           const bool poner = !st.vistaReescalado;
           st.vistaReescalado = poner, st.vistaEfectos = poner;
@@ -797,10 +789,10 @@ int cmdAjustes(int argc, char **argv) {
           repintar = true;
         }
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_efectos") {
-        /* (v1.18) la vista previa de los efectos: como la de depuracion, el panel queda en una columna a la izquierda, sin
-           velo y con el teclado a pedido, y el visor pinta el juego en la pantalla con la raya (lo publica el bloque de
-           la vista, abajo). Quitada, vuelve todo y el visor deja de correr nada para ella */
-        if (st.vistaProfundidad) {   /* (v1.18) estaba la de profundidad: se pasa a la de los efectos */
+        /* (v1.18) the effects preview: like the debug one, the panel stays in a column on the left, without a veil and with the keyboard on demand, and the
+           viewer paints the game on the screen with the line (the view's block publishes it, below). Removed, everything comes back and the viewer stops
+           running anything for it */
+        if (st.vistaProfundidad) {   /* (v1.18) the depth one was on: it moves to the effects one */
           st.vistaProfundidad = false;
           std::string e;
           ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e);
@@ -820,10 +812,10 @@ int cmdAjustes(int argc, char **argv) {
           repintar = true;
         }
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_profundidad") {
-        /* (v1.18) la vista de profundidad de Efectos (ShaderHub): el panel en su columna, como con la vista previa, y el
-           visor ensena su mapa de profundidad (la orden `ver_profundidad`) en vez del juego con sus efectos */
+        /* (v1.18) Efectos' depth view (ShaderHub): the panel in its column, as with the preview, and the viewer shows its depth map (the order
+           `ver_profundidad`) instead of the game with its effects */
         if (!st.vistaProfundidad && shaderhub::rendimiento()) {
-          /* (v1.18) en el modo rendimiento no hay profundidad: no se pone, y se dice */
+          /* (v1.18) in the performance mode there is no depth: it is not set, and it is said */
           st.pie = idioma::tr("En el modo rendimiento no hay profundidad: quítalo para verla");
           repintar = true;
         } else if (st.vistaEfectos || st.vistaEnVivo) {
@@ -844,9 +836,9 @@ int cmdAjustes(int argc, char **argv) {
           repintar = true;
         }
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "depuracion") {
-        /* (v1.16) la vista de depuracion: el visor ensena su mapa de profundidad (la orden `ver_profundidad`, lo de
-           Ctrl+Mayus+9) y el panel deja solo las dos listas de redes en una columna a la izquierda, sin velo y con el
-           teclado a pedido, para probarlas con el video a la vista. Quitada, vuelve todo */
+        /* (v1.16) the debug view: the viewer shows its depth map (the order `ver_profundidad`, what Ctrl+Shift+9 does) and the panel leaves only the two
+           network lists in a column on the left, without a veil and with the keyboard on demand, to try them with the video in sight. Removed, everything
+           comes back */
         st.depuracion = !st.depuracion;
         st.desplegado = -1;
         st.corrida = 0.0f;
@@ -866,16 +858,16 @@ int cmdAjustes(int argc, char **argv) {
         bool cerrar = false;
         std::string id = ids[(size_t)g.item];
         int subA = g.sub;
-        /* (v1.16) un desplegable de redes: su caja lo abre o lo cierra; una opcion (sub 100 + k) hace lo de su casilla,
-           cuya orden va detras de la cabeza del id (la k-esima, separadas por \x1f). La que ya esta puesta, nada */
+        /* (v1.16) a networks' drop-down: its box opens or closes it; an option (sub 100 + k) does what its checkbox does, whose order goes behind the id's head
+           (the k-th one, separated by \x1f). The one already set, nothing */
         bool seguir = true;
         if (id.rfind("lista:", 0) == 0) {
           repintar = true;
           if (g.sub >= 50 && g.sub < 100 && g.sub != 51) {
-            seguir = false;   /* (v1.18) el fondo o un boton de correr del desplegable por grupos: nada (el 51, su aspa, lo cierra) */
+            seguir = false;   /* (v1.18) the background or a scroll button of the grouped drop-down: nothing (51, its cross, closes it) */
           } else if (g.sub < 100) {
             st.desplegado = st.desplegado == g.item ? -1 : g.item;
-            st.despCorrida[0] = st.despCorrida[1] = 0.0f;   /* (v1.18) por grupos: abre desde arriba */
+            st.despCorrida[0] = st.despCorrida[1] = 0.0f;   /* (v1.18) by groups: it opens from the top */
             std::printf("[ajustes] %s %s\n", id.substr(0, id.find('\x1f')).c_str(), st.desplegado >= 0 ? "abierto" : "cerrado");
             std::fflush(stdout);
             seguir = false;
@@ -895,17 +887,17 @@ int cmdAjustes(int argc, char **argv) {
         }
         if (seguir) {
         const bool cambio = prefs::aplicar(id, subA, g.frac, g.soltado, juegos, &aviso, &cerrar);
-        /* (v1.15) el engranaje de una caratula o un juego de la lista de Integraciones: a esa pestana, arriba */
+        /* (v1.15) the gear of a cover or a game in Integraciones' list: to that tab, at the top */
         if (const int p = prefs::tomarPestana(); p >= 0 && !(p == 2 && sinIntegraciones && !sobreVideoPanel)) {
           st.pestana = p;
           st.corrida = 0.0f;
-          /* (v1.18) fuera de Efectos (el Atras de los de un juego que se abrio desde Juegos) no hay vista previa */
-          if (p != 5 && st.vistaProfundidad) {   /* (v1.18) y la de profundidad */
+          /* (v1.18) outside Efectos (the Back of those of a game opened from Juegos) there is no preview */
+          if (p != 5 && st.vistaProfundidad) {   /* (v1.18) and the depth one */
             st.vistaProfundidad = false;
             std::string e2;
             ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e2);
           }
-          if (p != 2) st.vistaReescalado = false;   /* (v1.18) la del reescalado es de su pestana */
+          if (p != 2) st.vistaReescalado = false;   /* (v1.18) the upscaling's belongs to its tab */
           if (p != 5 && !(p == 2 && st.vistaReescalado) && st.vistaEfectos) {
             st.vistaEfectos = false;
             if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
@@ -918,17 +910,17 @@ int cmdAjustes(int argc, char **argv) {
           rellenar();
         }
         if (cambio || !aviso.empty()) repintar = true;
-        if (cerrar) cerrarEn = reloj() + 1.2;   /* que de tiempo a leer «arrancando ...» */
+        if (cerrar) cerrarEn = reloj() + 1.2;   /* to give time to read «arrancando ...» */
         }
       }
     }
-    /* fijado, el teclado va a pedido; esperando un atajo sin el «a pedido» del compositor, exclusivo */
-    if (!juegoUuid.empty())   /* (v1.18) sobre un juego el teclado es suyo, salvo esperando un atajo o escribiendo */
+    /* pinned, the keyboard goes on demand; waiting for a shortcut without the compositor's «on demand», exclusive */
+    if (!juegoUuid.empty())   /* (v1.18) over a game the keyboard is the game's, except when waiting for a shortcut or typing */
       ov.modoTeclado((!prefs::capturando().empty() || prefs::editandoTexto()) ? 1 : 0);
     else
     ov.modoTeclado(!(st.fijado || st.depuracion || st.vistaEfectos) ? 1 : (((!prefs::capturando().empty() || prefs::editandoTexto()) && !ov.tecladoAPedido()) ? 1 : 2));
-    /* el teclado: con un atajo esperando, la combinacion va a el; si no, Esc cierra el panel (y las
-       demas teclas se quedan aqui: el juego de debajo no las recibe) */
+    /* the keyboard: with a shortcut waiting, the combination goes to it; otherwise, Esc closes the panel (and the other keys stay here: the game underneath
+       does not get them) */
     {
       std::string combo, texto;
       auto tomaTecla = [&] {
@@ -938,7 +930,7 @@ int cmdAjustes(int argc, char **argv) {
         return true;
       };
       while (tomaTecla()) {
-        /* (v1.15) escribiendo en un campo de Integraciones, las teclas van a el (Esc deja de escribir, no cierra) */
+        /* (v1.15) typing in an Integraciones field, the keys go to it (Esc stops typing, it does not close) */
         if (prefs::editandoTexto()) {
           std::string aviso;
           if (prefs::teclaTexto(combo, texto, juegos, &aviso)) {
@@ -948,7 +940,7 @@ int cmdAjustes(int argc, char **argv) {
           }
           continue;
         }
-        /* las que solo valen para escribir (una letra con acento, Retroceso, Intro, Tab) no son atajos */
+        /* those only good for typing (a letter with an accent, Backspace, Return, Tab) are not shortcuts */
         if (combo.empty() || combo == "Backspace" || combo == "Return" || combo == "Tab") continue;
         if (!prefs::capturando().empty()) {
           std::string aviso;
@@ -971,8 +963,8 @@ int cmdAjustes(int argc, char **argv) {
         }
       }
     }
-    /* el idioma cambio (por el globo o por la fila de Programa): el atlas de letras se rehace con
-       las del idioma nuevo (el chino y el japones traen las suyas) y las filas se vuelven a escribir */
+    /* the language changed (through the globe or through Programa's row): the letter atlas is remade with the new language's (Chinese and Japanese bring their
+       own) and the rows are written again */
     if (idioma::actual() != idiomaDelAtlas) {
       idiomaDelAtlas = idioma::actual();
       std::string e;
@@ -983,17 +975,16 @@ int cmdAjustes(int argc, char **argv) {
       rellenar();
       repintar = true;
     }
-    /* la pestana de rendimiento se refresca sola, una vez por segundo */
-    if ((st.pestana == 3 || st.pestana == 4 || st.depuracion) && reloj() - miradaRend >= 1.0) {   /* (v1.18) y FG */   /* Programa lleva el rendimiento; (v1.16) la vista de depuracion, lo de la red */
+    /* the performance tab refreshes itself, once per second */
+    if ((st.pestana == 3 || st.pestana == 4 || st.depuracion) && reloj() - miradaRend >= 1.0) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */
       miradaRend = reloj();
       rellenar();
       repintar = true;
     }
-    /* (v1.25) la vista de depuracion de ShaderBeam, desde el panel (Rodolfo: «dentro del menu la que abre tampoco es muy
-       funcional»: el panel entero la tapaba, y con la vista previa de los efectos tampoco se veia, que esa no lleva el
-       haz). En «Otros efectos», con ShaderBeam y su vista de depuracion puestos y una sesion debajo, el panel se va a su
-       columna (solo con lo de ShaderBeam) y lo demas es el visor tal cual, con la raya que se arrastra desde aqui. Al
-       quitarla, al cambiar de pagina o de pestana, vuelve el panel entero */
+    /* (v1.25) ShaderBeam's debug view, from the panel (Rodolfo: «dentro del menu la que abre tampoco es muy
+       funcional»: the whole panel covered it, and with the effects preview it was not seen either, as that one does not carry the beam). In «Otros
+       efectos», with ShaderBeam and its debug view on and a session underneath, the panel goes to its column (only with ShaderBeam's part) and the rest is
+       the viewer as it is, with the line dragged from here. On removing it, on changing page or tab, the whole panel comes back */
     {
       const bool quiere = st.pestana == 5 && st.marco && st.vistaEnVivo && prefs::hazALaVista();
       if (quiere != st.vistaHaz) {
@@ -1001,7 +992,7 @@ int cmdAjustes(int argc, char **argv) {
         st.desplegado = -1;
         st.corrida = 0.0f;
         if (quiere) {
-          if (st.vistaProfundidad) {   /* estaba la de profundidad: se pasa a esta */
+          if (st.vistaProfundidad) {   /* the depth one was on: it moves to this one */
             st.vistaProfundidad = false;
             std::string e;
             ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e);
@@ -1019,17 +1010,16 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       }
     }
-    /* (v1.18) la vista previa de los efectos: lo que dejo el ultimo dibujo (donde va el juego y la raya), al visor, al
-       cambiar y cada segundo; sin palomearla, se suelta y el visor no corre nada para ella */
+    /* (v1.18) the effects preview: what the last drawing left (where the game goes and the line), to the viewer, on changing and every second; unticked, it is
+       released and the viewer runs nothing for it */
     {
       static std::string publicado;
       static double cuando = -10.0;
       float x = 0, y = 0, w = 0, h = 0, c = 0;
-      /* (v1.18) con la de profundidad, la pantalla es del mapa; y la del reescalado, en su pestana */
-      /* (v1.23) y la de profundidad tambien, con su raya: a la izquierda la imagen (la copia el visor) y a la derecha el
-         mapa, que es lo que pinta la trama */
+      /* (v1.18) with the depth one, the screen is the map's; and the upscaling's, in its tab */
+      /* (v1.23) and the depth one too, with its line: on the left the image (the viewer copies it) and on the right the map, which is what the weave paints */
       const bool hay = (st.pestana == 5 || (st.pestana == 2 && st.vistaReescalado)) && st.vistaEfectos && ov.hud().vistaPantalla(&x, &y, &w, &h, &c);
-      /* (v1.25) la de ShaderBeam (modo 2): no se copia nada; va lo que deja ver la columna, y la raya */
+      /* (v1.25) ShaderBeam's (modo 2): nothing is copied; what the column leaves visible goes, and the line */
       const int modoV = hay && st.vistaHaz ? 2 : hay && st.vistaProfundidad ? 1 : 0;
       if (modoV == 2) {
         const float orilla = std::max(0.0f, std::min(0.9f, ov.hud().vistaOrilla()));
@@ -1043,7 +1033,7 @@ int cmdAjustes(int argc, char **argv) {
         publicado = b, cuando = reloj();
       }
     }
-    /* (v1.18) Efectos, cada segundo: lo de las fuentes publicas que se comprueban o se bajan aparte */
+    /* (v1.18) Efectos, every second: that of the public sources being checked or downloaded apart */
     if (st.pestana == 5 && reloj() - miradaRend >= 1.0) {
       static std::string firmaEfx;
       miradaRend = reloj();
@@ -1054,9 +1044,8 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       }
     }
-    /* (v1.15) Integraciones, cada dos segundos: si Steam se abrio o se cerro, lo que falta escribir, el «Copiado».
-       Solo se rehace si cambio algo (integ::firma: unas fechas de ficheros y el steam.pid); rehacerla entera es leer
-       y analizar el localconfig.vdf de Steam */
+    /* (v1.15) Integraciones, every two seconds: whether Steam was opened or closed, what is left to write, the «Copiado». It is only remade if something
+       changed (integ::firma: some file dates and steam.pid); remaking it whole is reading and parsing Steam's localconfig.vdf */
     if (st.pestana == 2 && reloj() - miradaRend >= 2.0) {
       static std::string firmaInteg;
       miradaRend = reloj();
@@ -1067,7 +1056,7 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       }
     }
-    /* la comprobacion de la version (v0.95): al acabar se repinta con lo que haya dicho GitHub */
+    /* the version check (v0.95): when it ends it repaints with what GitHub said */
     if (prefs::comprobacionEnMarcha() && prefs::vigilarComprobacion()) {
       const prefs::Actualizacion a = prefs::estadoActualizacion();
       st.pie = a.remota.empty() ? std::string(idioma::tr("no se pudo mirar GitHub (¿hay conexión?)"))
@@ -1075,7 +1064,7 @@ int cmdAjustes(int argc, char **argv) {
       rellenar();
       repintar = true;
     }
-    /* la descarga de la red abierta (v0.92): su avance se ensena segun llega */
+    /* the open network's download (v0.92): its progress is shown as it arrives */
     if (prefs::descargaEnMarcha() && prefs::vigilarDescarga()) {
       rellenar();
       repintar = true;
@@ -1084,11 +1073,11 @@ int cmdAjustes(int argc, char **argv) {
         std::fflush(stdout);
         const std::string bajada = prefs::recogerRedBajada();
         if (!bajada.empty()) {
-          /* (v1.16) bajada y entera: queda puesta (se pico su casilla para eso). Sin ninguna red antes, el visor que haya
-             abierto la carga ya (orden `cargar_red`), el servicio la ve en su proxima mirada y este panel, que se abrio
-             para eso, se cierra solo (v0.94); con otra ya puesta, se cambia a esta y el panel se queda */
+          /* (v1.16) downloaded and whole: it is left set (its checkbox was ticked for that). Without any network before, the viewer that is open loads it now (order
+             `cargar_red`), the service sees it on its next look and this panel, which was opened for that, closes by itself (v0.94); with another already set,
+             it is changed to this one and the panel stays */
           std::string e, aviso;
-          if (esRedDeVideo(bajada)) {   /* (v1.16) la de video: queda puesta para los videos, y nada mas */
+          if (esRedDeVideo(bajada)) {   /* (v1.16) the video one: it is left set for videos, and nothing else */
             prefs::ponerRedVideo(bajada, &aviso);
             st.pie = aviso;
           } else {
@@ -1123,8 +1112,7 @@ int cmdAjustes(int argc, char **argv) {
       volcadoGuion.clear();
     }
     if (cerrarEn > 0.0 && reloj() >= cerrarEn) break;
-    /* abierto sobre un video en 3D: cuando ese video se acaba, el panel se va con el (si no, se
-       quedaba al doble de grande en medio del escritorio) */
+    /* opened over a 3D video: when that video ends, the panel goes with it (otherwise, it stayed at double size in the middle of the desktop) */
     if (haySesion && reloj() - miradaHub >= 1.0) {
       miradaHub = reloj();
       const auto h2 = ajuste::leerEstadoHub();
@@ -1132,13 +1120,12 @@ int cmdAjustes(int argc, char **argv) {
       if (s2 == h2.end() || s2->second.empty() || s2->second == "ninguna") break;
     }
   }
-  /* (v1.16) al cerrarse, de golpe (Rodolfo: «closing is still slow from a video»). Hubo una animacion de 0,10 s al
-     reves de la de abrirse: MEDIDO en 4K, cada cuadro de la pantalla entera cuesta ~50 ms en la CPU, asi que eran
-     150-165 ms con 3 cuadros a trompicones. Ahora la capa se quita en cuanto se pide */
+  /* (v1.16) on closing, at once (Rodolfo: «closing is still slow from a video»). There was an animation of 0.10 s, the reverse of the opening one: MEASURED on
+     4K, each frame of the whole screen costs ~50 ms on the CPU, so it was 150-165 ms with 3 stumbling frames. Now the layer is removed as soon as asked */
   const double t0Cierre = reloj();
   const int cuadrosCierre = 0;
   const double tFinAnim = reloj();
-  /* (v1.15) se cierra a medio escribir en un campo de Integraciones: lo escrito se guarda */
+  /* (v1.15) it closes half way through typing in an Integraciones field: what was typed is saved */
   if (prefs::editandoTexto()) {
     std::string aviso;
     prefs::terminarTexto(juegos, &aviso);
@@ -1147,7 +1134,7 @@ int cmdAjustes(int argc, char **argv) {
   }
   ov.tomarTeclado(false);
   ov.hideAsk();
-  /* el juego vuelve a ser la ventana activa: recupera el teclado y, si lo encerraba, el cursor */
+  /* the game becomes the active window again: it gets the keyboard back and, if it locked it, the cursor */
   if (!juegoUuid.empty()) {
     WindowInfo j{};
     wmPanel.waitAndDispatch(0);
@@ -1159,9 +1146,9 @@ int cmdAjustes(int argc, char **argv) {
     std::fflush(stdout);
   }
   ::unlink(rutaPid.c_str());
-  /* (v1.16) lo que tarda en cerrarse, como lo de abrirse */
-  efectos::soltarVista();   /* (v1.18) el visor deja de pintar la vista de los efectos */
-  if (st.vistaProfundidad) {   /* y la de profundidad no se queda puesta al cerrar el panel */
+  /* (v1.16) what it takes to close, like the opening one */
+  efectos::soltarVista();   /* (v1.18) the viewer stops painting the effects view */
+  if (st.vistaProfundidad) {   /* and the depth one does not stay on when the panel closes */
     std::string e2;
     ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e2);
   }

@@ -156,7 +156,7 @@ public:
      point: depth, red, green, blue). See afinar() in weave.frag. */
   bool setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *err);
   /* The depth debug view (v1.12): with it on, instead of the two views one sees flat the depth the weave uses (grey, white = near), on
-     top of it the protrusion in orange and in cyan what falls on the screen plane. `setSaliencia` uploads DepthNet's grid
+     top of it the saliency in orange and in cyan what falls on the screen plane. `setSaliencia` uploads DepthNet's grid
      (rejillaSaliencia, side x side, R8). */
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
