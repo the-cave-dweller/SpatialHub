@@ -29,6 +29,23 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.33: sin el detector de rótulos donde la profundidad es la del juego (v1.33)
+
+Rodolfo, con la 1.32 en Stray: «its better, yes» (los cuadros ya no salen); quedaban dos manchas borrosas en la barandilla.
+
+- **Con la profundidad del propio juego no corre el detector de rótulos** (`anclarTexto`). MEDIDO con el mapa guardado de
+  Stray: tomó por texto un recuadro de 274 × 119 (de 2000) en la esquina de la barandilla y lo movió hasta 59 niveles de
+  255; en su registro entra y sale, del 0 al 4,5 % del cuadro. Con la red o la imagen sigue como estaba.
+  `ODYSSEYVK_ROTULOS_JUEGO=1` lo deja como antes.
+- **Lo que se pierde**: los textos del juego que no estén en la máscara del HUD toman el relieve de lo que tienen detrás.
+  En Stray la máscara da 0,0 % («SPACE» ya salía doble con la 1.32), así que ahí los subtítulos también.
+- **Probado con un juego simulado** (la profundidad de Stray escrita en la memoria compartida): el visor la toma y el
+  detector no corre (rejilla 0 x 0; con la variable, 65 x 65; con la red, 65 x 65). En la prueba el detector no llegó a
+  marcar nada, ni antes ni con subtítulos puestos: las manchas mismas no se reprodujeron.
+- **El coste de las motas, medido ahí**: 14,1 ms por mapa con ellas y 5,8 sin ellas (+8 ms de CPU, en su hilo, sin
+  refrescos perdidos a 60 Hz). Dos intentos de abaratarlo no valieron: guardar los huecos de trabajo (8,7 ms) y crecer
+  desde los picos (220 ms).
+
 ## Versión 1.32: las motas de la profundidad del juego, fuera (v1.32)
 
 Rodolfo, con la vista de profundidad de Stray: los cuadros se ven ya en el mapa; «not pollen at all, its the glitch».

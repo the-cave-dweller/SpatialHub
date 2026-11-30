@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.32
+## Lo nuevo de la 1.33
+
+- **Con la profundidad del propio juego ya no corre el detector de rótulos**, que tomaba trozos de la escena por texto y
+  los llevaba al plano de la pantalla. Los textos que no estén en la máscara del HUD toman el relieve de la escena.
+
+### Lo nuevo de la 1.32
 
 - **Los cuadros sueltos en los juegos con profundidad nativa**: la profundidad traía puntos sueltos mucho más cercanos
   que su entorno; ahora se quitan antes de hacer el relieve. `ODYSSEYVK_MOTAS=0` lo apaga.

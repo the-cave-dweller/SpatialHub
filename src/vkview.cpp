@@ -3045,7 +3045,17 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          const int nFoto = t.red->size();
          const bool foto = ok && m.size() == (size_t)nFoto * nFoto && t.copia.size() >= m.size() * 4 && g_fotoMapa.exchange(false);
          if (foto) guardaFoto("crudo.pgm", m.data(), nFoto, 1), guardaFoto("guia.ppm", t.copia.data(), nFoto, 4);
-         if (ok && t.apoyar) {
+         /* (v1.33) Con la profundidad del propio juego, sin el detector de rotulos: esa profundidad es exacta y el HUD lleva su
+            mascara. MEDIDO con el mapa guardado de Stray: tomo por texto un recuadro de 274 x 119 (de 2000) en la esquina de
+            la barandilla y lo movio hasta 59 niveles de 255; en su registro entra y sale, del 0 al 4,5 % del cuadro.
+            ODYSSEYVK_ROTULOS_JUEGO=1 lo deja como antes */
+         static const bool kRotulosJuego = [] {
+           const char *e = entornoOdyssey("ODYSSEYVK_ROTULOS_JUEGO");
+           return e && e[0] == '1';
+         }();
+         const bool sinRotulos = ok && t.red->usandoJuego() && !kRotulosJuego;
+         if (sinRotulos) memoriaTexto = MemoriaTexto{};
+         if (ok && t.apoyar && !sinRotulos) {
            /* los subtitulos y cualquier texto: van al plano de la pantalla para que no se deslicen
               con la cabeza. Se hace aqui, con la misma foto que genero este mapa. La memoria no
               se tira en los cambios de plano: un subtitulo que cruza el corte sigue quieto y sigue

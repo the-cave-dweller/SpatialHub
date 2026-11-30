@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.32
+## New in 1.33
+
+- **The text detector no longer runs with the game's own depth**: it took parts of the scene for text and flattened them
+  to the screen plane. Text that is not in the HUD mask takes the depth of the scene behind it.
+
+### New in 1.32
 
 - **Stray blocks in games with native depth**: the depth carried isolated points much nearer than their surroundings;
   they are now removed before the relief is built. `ODYSSEYVK_MOTAS=0` turns it off.
