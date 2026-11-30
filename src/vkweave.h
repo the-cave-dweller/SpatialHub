@@ -330,6 +330,7 @@ private:
   /* (v1.26) la copia pequeña sin esperar (0 nada, 1 pedida, 2 grabada en el cuadro chicoCuadro_) y el mapa por copiar */
   int chicoEstado_ = 0;
   uint64_t chicoCuadro_ = 0;
+  size_t chicoHueco_ = 0;   /* (v1.30) el hueco de cuadro cuya orden la grabo: su valla dice cuando acabo la tarjeta */
   bool mapaPorCopiar_ = false;
   bool prepararChico(VkImageView fuente, bool entera, float anchoEntero, std::string *err);
   void grabarPaseChico(VkCommandBuffer cb);

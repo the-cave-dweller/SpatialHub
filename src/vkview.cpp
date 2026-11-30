@@ -5922,7 +5922,25 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         const double v = s.empty() ? 6.0 : std::atof(s.c_str());
         return 1.0 / ((v >= 2.0 && v <= 60.0) ? v : 6.0);
       }();
-      const bool tocaMapa = now - ultimaEstim >= kIntervaloMapas * 0.97;   /* 3 % de holgura por el reloj */
+      /* (v1.30) CON LA PROFUNDIDAD DEL JUEGO, MAS MAPAS. Rodolfo, con Stray en 3D y una captura llena de cuadros junto a
+         los postes y un contorno a escalones alrededor del gato: «pero salen estos cuadros». El tope de 6 por segundo es
+         para el ruido de la red (lo de arriba); la del juego es exacta y no tiembla, pero a 6 por segundo llega hasta
+         170 ms vieja, y el afinado de los cantos (weave.frag, «cantos finos») solo aguanta que el mapa vaya un punto
+         suyo por detras de la imagen (7 pixeles): con la camara o el personaje moviendose a 165 cuadros por segundo va
+         decenas de pixeles por detras, el canto no se encuentra y lo que se ve es la rejilla del mapa (518 puntos: un
+         cuadro cada 7 x 4 pixeles) y la silueta vieja al lado de la nueva. Hacer el mapa del juego cuesta 10 ms de CPU en
+         su hilo (su registro: «6.0 mapas/s de 10.1 ms (en la CPU)»): de fabrica van 24 por segundo, cuatro veces mas.
+         ODYSSEYVK_MAPAS_SEG_JUEGO / `mapas_por_segundo_juego` en serve.conf (2..60) */
+      static const double kIntervaloJuego = [] {
+        const char *e = entornoOdyssey("ODYSSEYVK_MAPAS_SEG_JUEGO");
+        std::string s = e ? e : "";
+        for (char &c : s)
+          if (c == ',') c = '.';
+        const double v = s.empty() ? 24.0 : std::atof(s.c_str());
+        return 1.0 / ((v >= 2.0 && v <= 60.0) ? v : 24.0);
+      }();
+      const double intervaloMapas = red.usandoJuego() ? std::min(kIntervaloMapas, kIntervaloJuego) : kIntervaloMapas;
+      const bool tocaMapa = now - ultimaEstim >= intervaloMapas * 0.97;   /* 3 % de holgura por el reloj */
       /* (v1.26) la copia pequeña ya no se lee aqui esperando a la tarjeta (VkWeave::readSmall, lo de «leer» en el
          registro): se pide, la pinta la orden del cuadro siguiente y se recoge unos cuadros despues, sin esperar */
       static bool chicoPedido = false;

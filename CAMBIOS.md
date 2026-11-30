@@ -29,6 +29,36 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.30: los cuadros junto a los cantos en los juegos (v1.30)
+
+Rodolfo, con una captura de Stray en 3D (profundidad nativa, modo rendimiento): «pero salen estos cuadros». Ampliada:
+parches rectangulares junto a los postes de la barandilla y, alrededor del gato, su silueta repetida con el borde a
+escalones.
+
+- **De dónde salen.** El mapa de profundidad tiene 518 puntos de lado: un cuadro cada 7 × 4 píxeles de pantalla. Lo que
+  pone cada canto en su sitio es el afinado de la trama («cantos finos», `weave.frag`), y su propio comentario dice
+  hasta dónde llega: aguanta que el mapa vaya **un punto suyo** (7 píxeles) por detrás de la imagen. Y el mapa se hacía
+  6 veces por segundo, también con la profundidad del juego: un tope puesto en la 0.70 para el ruido de la red, que la
+  del juego no tiene. Su registro de esa sesión: «juego 165 fps · capa 165 copias/s · 6.0 mapas/s de 10.1 ms (en la
+  CPU)». La capa mandaba 165 profundidades por segundo y el visor usaba 6: con la cámara o el gato moviéndose, el mapa
+  iba hasta 200 ms por detrás, decenas de píxeles; el afinado no encontraba el canto y se veía la rejilla del mapa y la
+  silueta vieja junto a la nueva.
+- **Con la profundidad del juego, 24 mapas por segundo** (`mapas_por_segundo_juego` en serve.conf, de 2 a 60). El tope
+  de 6 sigue para la red y para la profundidad sacada de la imagen.
+- **La copia del cuadro se recoge en cuanto la tarjeta la acaba** (`VkWeave::tomarChico`), mirando la valla de su
+  orden, en vez de esperar a la vuelta entera del hueco (4 o 5 refrescos: de 24 a 30 ms a 165 Hz). Esa copia es la imagen
+  con la que se hace el mapa: lo que tarda es lo que el mapa va por detrás.
+- **MEDIDO** en el compositor aparte (60 Hz, la profundidad de la imagen, que cuesta lo mismo que la del juego): con 24
+  pedidos salían 7,6 mapas por segundo y ahora 14,9; con 6, los 6 de siempre. Sin refrescos perdidos y con la vuelta
+  del visor en 0,4 ms en los dos casos. A 165 Hz la misma cadena son unos 25 ms, así que caben los 24. Por cuentas, la
+  edad media del mapa pasa de unos 130 ms a unos 45.
+- **Las bandas negras no se aplastan con la profundidad del juego.** En esa misma sesión, en un túnel a oscuras, el
+  detector de bandas de las películas dijo «arriba 14 % · izquierda 8 % · derecha 31 %» y dejó un tercio de la escena en
+  el plano de la pantalla, con un corte recto en su borde. La profundidad del juego es exacta ahí también.
+- **Sin probar con el juego**: aquí no hay profundidad nativa. Lo medido es el ritmo y el coste, no los cuadros. Reduce
+  el retraso a un tercio; en un giro rápido de cámara el mapa seguirá yendo más de 7 píxeles por detrás y algo se verá.
+  Si hace falta más, lo siguiente es un mapa más fino para la profundidad del juego o que el afinado aguante más.
+
 ## Versión 1.29: el modo rendimiento, sin tanta curvatura (v1.29)
 
 Rodolfo, con una captura del menú de Stray en 3D (cada rótulo doblado y las letras inclinadas): «alguna idea de mejora

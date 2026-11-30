@@ -1843,7 +1843,10 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
      MEDIDO 26-nov con una pelicula de YouTube: la red les daba 0,64-0,78 de cercania con la imagen en
      0,20-0,35, y flotaban por delante de la pelicula (pegadas al tope de fuera con la Salida 50 y
      `relieve = 2,00`). El plano es el que usa la trama (lo dice el visor), o el automatico. */
-  if (bArr_ + bAb_ + bIz_ + bDe_ > 0) {
+  /* (v1.30) Con la profundidad del juego, no: es exacta en todo el cuadro y no hay nada que corregir. MEDIDO en su
+     registro del 30-nov con Stray en un tunel a oscuras: «bandas negras: arriba 14 % · izquierda 8 % · derecha 31 %», un
+     tercio de la escena aplastado al plano de la pantalla con un corte recto en su borde */
+  if (bArr_ + bAb_ + bIz_ + bDe_ > 0 && !delJuego) {
     const float pp = planoPantalla_.load();
     const float pl = pp >= 0.0f ? pp : focusPlane();
     for (int y = 0; y < sz_; y++)

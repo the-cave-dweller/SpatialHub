@@ -4598,6 +4598,7 @@ struct ServeCfg {
   double paralaje = 999.0;  /* ganancia del paralaje de movimiento, -2..2; 999 = sin poner (apagado) (v0.67) */
   double detalle = -1.0;    /* fuerza del realce de detalle en el sujeto, 0..3; -1 = la de fabrica (0,4) (v0.68) */
   double mapasSeg = -1.0;   /* tope de mapas de profundidad por segundo, 2..60; -1 = el de fabrica (6) (v0.70) */
+  double mapasSegJuego = -1.0;   /* (v1.30) y con la profundidad del juego; -1 = el de fabrica (24) */
   std::string rastreoFino;  /* no = el rastreo de antes de la v0.74 (los ojos de YuNet restados) */
   std::string barra2d;      /* no = en el video dividido no tejer en 2D las filas de la barra del reproductor (v0.81);
                                entera = tejerlas tal cual vienen, sin la limpieza de la v0.90 */
@@ -4819,7 +4820,7 @@ static void loadServeCfg(ServeCfg &cfg) {
       cfg.hz = (d >= 50.0 && d <= 250.0) ? d : -1.0;
     }
     else if (k == "pivote" || k == "relieve_local" || k == "paralaje" || k == "detalle" ||
-             k == "mapas_por_segundo") {
+             k == "mapas_por_segundo" || k == "mapas_por_segundo_juego") {
       std::string numero = v;
       for (char &c : numero)
         if (c == ',') c = '.';
@@ -4828,6 +4829,7 @@ static void loadServeCfg(ServeCfg &cfg) {
       else if (k == "paralaje") cfg.paralaje = (d >= -2.0 && d <= 2.0) ? d : 999.0;
       else if (k == "detalle") cfg.detalle = (d >= 0.0 && d <= 3.0) ? d : -1.0;
       else if (k == "mapas_por_segundo") cfg.mapasSeg = (d >= 2.0 && d <= 60.0) ? d : -1.0;
+      else if (k == "mapas_por_segundo_juego") cfg.mapasSegJuego = (d >= 2.0 && d <= 60.0) ? d : -1.0;
       else cfg.relieveLocal = (d >= 0.0 && d <= 3.0) ? d : -1.0;
     }
     else if (k == "foco_iir") {
@@ -5239,6 +5241,10 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     if (pila->mapasSeg > 0.0) {
       std::snprintf(valor, sizeof valor, "%.2f", pila->mapasSeg);
       ::setenv("ODYSSEYVK_MAPAS_SEG", valor, 1);
+    }
+    if (pila->mapasSegJuego > 0.0) {   /* (v1.30) */
+      std::snprintf(valor, sizeof valor, "%.2f", pila->mapasSegJuego);
+      ::setenv("ODYSSEYVK_MAPAS_SEG_JUEGO", valor, 1);
     }
     if (pila->detalle >= 0.0) {
       std::snprintf(valor, sizeof valor, "%.4f", pila->detalle);

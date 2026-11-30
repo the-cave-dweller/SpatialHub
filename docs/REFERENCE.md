@@ -25,7 +25,13 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.29
+## New in 1.30
+
+- **Fewer blocks and repeated outlines next to edges in games.** With the game's own depth the map is refreshed 24
+  times per second instead of 6 and arrives sooner: it used to trail moving things by up to 200 ms.
+- **Dark areas of a game are no longer taken for the black bars** of a film.
+
+### New in 1.29
 
 - **Performance mode no longer bends the image so much.** Text and menus no longer get a bump of depth on top of them
   (letters looked doubled and slanted), and in scenes the depth is smoother: the curvature of the map drops to less than

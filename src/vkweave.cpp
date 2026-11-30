@@ -1320,7 +1320,7 @@ bool VkWeave::frame(std::string *err) {
     std::string e;
     if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, false, 0.0f, &e)) {
       grabarPaseChico(cb);
-      chicoEstado_ = 2, chicoCuadro_ = cuadro_;
+      chicoEstado_ = 2, chicoCuadro_ = cuadro_, chicoHueco_ = slotIdx;
     } else {
       chicoEstado_ = 0;
     }
@@ -1986,7 +1986,17 @@ bool VkWeave::pedirChico(std::string *err) {
 }
 bool VkWeave::tomarChico(std::vector<uint8_t> &rgba) {
   /* grabada en el cuadro chicoCuadro_: su orden ya paso cuando su hueco ha vuelto a usarse (frame() espera a su valla) */
-  if (chicoEstado_ != 2 || cuadro_ < chicoCuadro_ + slots_.size() + 1) return false;
+  if (chicoEstado_ != 2) return false;
+  bool lista = cuadro_ >= chicoCuadro_ + slots_.size() + 1;
+  /* (v1.30) o antes, en cuanto la tarjeta acabo esa orden: mientras su hueco no se haya vuelto a usar, su valla es la de
+     ese cuadro, y se mira sin esperar. Esperar a la vuelta entera del hueco eran 4 o 5 refrescos (de 24 a 30 ms a 165 Hz,
+     de 67 a 83 a 60) entre pedir la copia y tenerla: MEDIDO en el compositor aparte a 60 Hz, con 24 mapas por segundo
+     pedidos salian 7,6. La copia es la imagen con la que se hace el mapa: lo que tarda en llegar es lo que el mapa va
+     por detras de lo que se ve */
+  if (!lista && cuadro_ > chicoCuadro_ && cuadro_ < chicoCuadro_ + slots_.size() && chicoHueco_ < slots_.size() &&
+      slots_[chicoHueco_].fence && vkGetFenceStatus(dev_->device(), slots_[chicoHueco_].fence) == VK_SUCCESS)
+    lista = true;
+  if (!lista) return false;
   chicoEstado_ = 0;
   std::string e;
   return leerChico(rgba, &e);

@@ -26,7 +26,13 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.29
+## Lo nuevo de la 1.30
+
+- **Menos cuadros y siluetas repetidas junto a los cantos en los juegos.** Con la profundidad del propio juego el mapa
+  se renueva 24 veces por segundo en vez de 6 y llega antes: iba hasta 200 ms por detrás de lo que se movía.
+- **Las zonas oscuras de un juego ya no se toman por bandas negras** de una película.
+
+### Lo nuevo de la 1.29
 
 - **El modo rendimiento ya no curva tanto la imagen.** Los textos y los menús no salen con un bulto de relieve encima
   (las letras se veían dobladas e inclinadas), y en las escenas el relieve es más liso: la curvatura del mapa baja a
