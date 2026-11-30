@@ -21,6 +21,10 @@ void ponerHudPlano(bool si);
 /* (v1.45) where the game's depth comes from: 0 = the layer decides · 1 = DLSS's (by default) · 2 = the most used buffer */
 void ponerFuenteJuego(int source);
 int fuenteJuego();
+/* (v1.47) the game's depth as before 1.43, for DLSS's and the native one: the last depth, the 518 map and the two planes.
+   Rodolfo, with Raji: «mi nativa es mejor que el DLSS, pero peor que la neural», with the native one already so (1.45) and
+   DLSS's with the new treatment. ODYSSEYVK_GAME_DEPTH=new: pairing, finer map and the exact cut, to compare */
+bool gameDepthAsBefore();
 /* (v1.45) is a game with the layer open? (it exists, and its process is alive) */
 bool gameLayerPresent();
 bool hudPlano();

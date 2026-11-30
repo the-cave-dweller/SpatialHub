@@ -49,6 +49,13 @@ namespace {
 std::atomic<unsigned> g_topeCapa{0};
 }  // namespace
 std::atomic<int> g_depthSource{1};
+bool gameDepthAsBefore() {
+  static const bool kNew = [] {
+    const char *e = std::getenv("ODYSSEYVK_GAME_DEPTH");
+    return e && std::strcmp(e, "new") == 0;
+  }();
+  return !kNew;
+}
 void ponerFuenteJuego(int source) { g_depthSource.store(source < 0 || source > 2 ? 1 : source); }
 int fuenteJuego() { return g_depthSource.load(); }
 bool gameLayerPresent() {

@@ -6171,7 +6171,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           const char *e = std::getenv("ODYSSEYVK_EXACT_DEPTH");
           return !(e && e[0] == '0');
         }();
-        wv.setExactDepth(!red.usandoJuego() ? 1 : fuenteJuego() == 2 ? 3 : kExactDepth ? 2 : 1);
+        wv.setExactDepth(!red.usandoJuego() ? 1 : gameDepthAsBefore() ? 3 : kExactDepth ? 2 : 1);
         const bool subido = rgW > 0 && mapaRG.size() == (size_t)rgW * (size_t)rgH * 4u
                                 ? wv.setDepthMapGuia(mapaRG.data(), rgW, rgH, &cerr)
                                 : mapaRG.size() == mapa.size() * 2

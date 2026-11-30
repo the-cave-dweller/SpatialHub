@@ -29,6 +29,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.47: la profundidad del juego, como antes (v1.47)
+
+- **DLSS con el tratamiento de la nativa** (Rodolfo, comparando en Raji los tres modos: «mi nativa es mejor que el DLSS, pero peor
+  que la neural»). La nativa ya iba como en su Cyberpunk (la 1.24) y DLSS con lo nuevo de la 1.43 a la 1.45, que en las capturas
+  daba más separación en el poste. Ahora las dos llevan lo de antes: la última profundidad, el mapa de 518, los dos planos y el
+  corte por color. `ODYSSEYVK_GAME_DEPTH=new` vuelve al emparejado, el mapa fino y el corte exacto, para comparar. Queda por
+  averiguar por qué la red se ve mejor.
+
 ## Versión 1.46: las láminas oscuras en rendimiento, y el monitor de FPS apaga los vídeos (v1.46)
 
 - **Las láminas oscuras, planas en el modo rendimiento** (Rodolfo, con una gráfica en un vídeo: «esa seccion se movio al lado

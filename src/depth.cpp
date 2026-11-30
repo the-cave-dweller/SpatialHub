@@ -1322,8 +1322,9 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       return !(e && e[0] == '0');
     }();
     /* (v1.45) the native one (the game's most used buffer) as Rodolfo had it in their last Cyberpunk (1.24): the last depth,
-       the 518 map and the two planes, without pairing nor the finer map («esa en especifico reviertela por esa») */
-    const bool nativeAsBefore = fuenteJuego() == 2;
+       the 518 map and the two planes, without pairing nor the finer map («esa en especifico reviertela por esa»). (v1.47)
+       and DLSS's too */
+    const bool nativeAsBefore = gameDepthAsBefore();
     delJuego = juego_->leer(dJuego, sz_, kFine && still && !nativeAsBefore ? &fineDepth : nullptr, nativeAsBefore ? nullptr : &guia_);
     if (!delJuego) fineDepth = FineDepth{};
   }
@@ -1775,7 +1776,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     const char *e = entornoOdyssey("ODYSSEYVK_PLANES_GAME");
     return e && e[0] == '1';
   }();
-  if (dureza_ > 0.0f && (!delJuego || kPlanesGame || fuenteJuego() == 2)) {
+  if (dureza_ > 0.0f && (!delJuego || kPlanesGame || gameDepthAsBefore())) {
     static char bufPl[96];
     char bufMd[40];
     const Planos visto = buscarPlanos(salida.data(), sz_ * sz_);

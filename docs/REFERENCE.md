@@ -25,7 +25,11 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.46
+## New in 1.47
+
+- The game's depth (DLSS and native) goes back to the earlier treatment.
+
+### New in 1.46
 
 - Dark slides are flat in the performance mode, and “FPS monitor” off also removes the videos' box.
 

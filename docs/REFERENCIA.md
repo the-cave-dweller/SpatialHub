@@ -26,7 +26,11 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.46
+## Lo nuevo de la 1.47
+
+- La profundidad del juego (DLSS y nativa) vuelve al tratamiento de antes.
+
+### Lo nuevo de la 1.46
 
 - Las láminas oscuras van planas en el modo rendimiento, y «FPS monitor» apagado quita también el cuadro de los vídeos.
 
