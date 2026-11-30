@@ -482,7 +482,8 @@ Valores leer() {
     v.expSinRed = (antes == "si" || antes == "suelo" || antes == "imagen") ? "si" : "no";
   }
   v.vrrEn3d = si(de("vrr_en_3d"), false);
-  v.profDlss = de("fuente_profundidad") != "neural";   /* (v1.45) it commands: see main.cpp */
+  v.depthSource = de("fuente_profundidad") == "neural" ? 1 : de("fuente_profundidad") == "nativa" ? 2 : 0;   /* (v1.45) it commands: see main.cpp */
+  v.profDlss = v.depthSource != 1;
   v.hudPlano = si(de("hud_plano"), true);
   v.fpsJuego = si(de("fps_juego"), true);
   v.capaTope = std::max(0, std::min(240, std::atoi(de("capa_fps_tope").c_str())));
@@ -4141,7 +4142,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       st.pestanasNota[2] = onOff(reescala::deServeConf(ajuste::leerServeConf()).puesto);
     }
     st.teselas = {
-        {"profundidad_dlss", idioma::tr("Profundidad nativa"), onOff(v.profDlss), v.profDlss, 1},
+        {"profundidad_dlss", idioma::tr("Modo de profundidad"),   /* (v1.46) a click goes to the next of the three, like the pill */
+         v.depthSource == 0 ? std::string("DLSS") : std::string(idioma::tr(v.depthSource == 1 ? "Neural" : "Nativa")), true, 1},
         {"hud_plano", idioma::tr("HUD del juego"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
         {"rastreo", idioma::tr("Seguir la cabeza"), onOff(v.rastreo), v.rastreo, 3},
         {"fps_juego", idioma::tr("FPS monitor"), onOff(v.fpsJuego), v.fpsJuego, 4},
@@ -4200,10 +4202,11 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       sd.tipo = Hud::ItemPanel::Seccion, sd.rotulo = idioma::tr("EN LOS JUEGOS");
       pon(sd, "");
       Hud::ItemPanel pd;
-      pd.tipo = Hud::ItemPanel::Interruptor, pd.rotulo = idioma::tr("Usar la profundidad nativa");
-      pd.valor = v.profDlss;
+      pd.tipo = Hud::ItemPanel::Opciones, pd.rotulo = idioma::tr("Modo de profundidad");
+      pd.opciones = {"DLSS", idioma::tr("Neural"), idioma::tr("Nativa")};
+      pd.elegido = v.depthSource;
       pd.ayuda = idioma::tr("Con ODYSSEYVK=1 en las opciones de lanzamiento del juego, el 3D toma la profundidad exacta del propio juego (su búfer de profundidad) en vez de calcularla con la red. No hace falta DLSS ni una tarjeta NVIDIA. Se aplica al momento.");
-      if (con3D) pon(pd, "profundidad_dlss");
+      if (con3D) pon(pd, "fuente_profundidad");
       Hud::ItemPanel hp;
       hp.tipo = Hud::ItemPanel::Interruptor, hp.rotulo = idioma::tr("HUD del juego en el plano de la pantalla");
       hp.valor = v.hudPlano;
@@ -4538,7 +4541,7 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
 static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   llenarFilas(st, v, juegos, ids);
   if (!st.marco || st.teselas.empty()) return;
-  static const char *kEnTesela[] = {"profundidad_dlss", "hud_plano", "fps_juego", "rastreo", "idioma", "actualizar", "buscar_actualizacion"};
+  static const char *kEnTesela[] = {"profundidad_dlss", "fuente_profundidad", "hud_plano", "fps_juego", "rastreo", "idioma", "actualizar", "buscar_actualizacion"};
   std::vector<Hud::ItemPanel> items;
   std::vector<std::string> nids;
   for (size_t k = 0; k < st.items.size() && k < ids.size(); k++) {
@@ -4733,11 +4736,19 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   /* (v1.13) the games with DLSS */
-  if (id == "profundidad_dlss" || id == "hud_plano") {
-    const bool ahora = id == "profundidad_dlss" ? v.profDlss : v.hudPlano;
-    if (!fija(id, ahora ? "no" : "si")) return false;
-    if (id == "profundidad_dlss" && !fija("fuente_profundidad", ahora ? "neural" : "dlss")) return false;
-    avisarVisor({}, {{id, ahora ? "no" : "si"}});   /* (v1.18) at once: the viewer goes back to the network or takes DLSS's */
+  /* (v1.46) DLSS, Neural and Native, as in the pill (Rodolfo: «remember to set the 3 depth options there»): the tile goes to the
+     next one, the row picks it */
+  if (id == "profundidad_dlss" || id == "fuente_profundidad") {
+    static const char *kVal[] = {"dlss", "neural", "nativa"};
+    const int next = id == "fuente_profundidad" ? sub : (v.depthSource + 1) % 3;
+    if (next < 0 || next > 2 || !fija("fuente_profundidad", kVal[next])) return false;
+    if (!fija("profundidad_dlss", next == 1 ? "no" : "si")) return false;   /* older versions read this one */
+    avisarVisor({}, {{"fuente_profundidad", kVal[next]}});   /* at once */
+    return true;
+  }
+  if (id == "hud_plano") {
+    if (!fija(id, v.hudPlano ? "no" : "si")) return false;
+    avisarVisor({}, {{id, v.hudPlano ? "no" : "si"}});
     return true;
   }
   if (id == "capa_fps_tope") {

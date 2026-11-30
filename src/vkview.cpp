@@ -4325,6 +4325,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               std::printf("[ajustes] %s: %s\n", clave, si ? "si" : "no");
               std::fflush(stdout);
             }
+          /* (v1.46) `fuente_profundidad = dlss|neural|nativa`: the settings window's depth mode, the same as the capsule */
+          if (const auto of = palabras.find("fuente_profundidad"); of != palabras.end()) {
+            const std::string v = strLower(of->second);
+            ui.depthSourceAsked = v == "neural" ? 2 : v == "nativa" ? 3 : 1;
+          }
           /* `fps_juego = si|no` (v1.13): the settings window's switch, the pill's FPS box */
           if (const auto of = palabras.find("fps_juego"); of != palabras.end()) {
             const std::string v = strLower(of->second);

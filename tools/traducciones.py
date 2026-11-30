@@ -999,6 +999,7 @@ T = {
 "{}: reclamar el foco del cursor": ("{}: claim cursor focus", "{} : prendre le focus du curseur", "{}: Cursorfokus beanspruchen", "{}：获取光标焦点", "{}：カーソルのフォーカスを取得"),
 "Profundidad: DLSS": ("Depth: DLSS", "Profondeur : DLSS", "Tiefe: DLSS", "深度：DLSS", "奥行き：DLSS"),
 "Clic derecho: cambia el modo de profundidad": ("Right click: change the depth mode", "Clic droit : change le mode de profondeur", "Rechtsklick: Tiefenmodus wechseln", "右键：切换深度模式", "右クリック：奥行きモードを切り替え"),
+"Modo de profundidad": ("Depth mode", "Mode de profondeur", "Tiefenmodus", "深度模式", "奥行きモード"),
 }
 
 from traducciones_ru import RU

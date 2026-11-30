@@ -71,7 +71,8 @@ struct Valores {
   std::string expSinRed = "no";          /* `exp_sin_red`: no | si (suelo and imagen, from before, count as si) */
   bool vrrEn3d = false;                  /* `vrr_en_3d = si`: VRR on during the 3D */
   /* (v1.13) the games with DLSS (with ODYSSEYVK=1 in their launch options) */
-  bool profDlss = true;                  /* `profundidad_dlss = no`: the network even if DLSS's arrives */
+  bool profDlss = true;                  /* the game's own depth in some way (`fuente_profundidad` is not `neural`) */
+  int depthSource = 0;                   /* (v1.46) `fuente_profundidad`: 0 dlss · 1 neural · 2 nativa */
   bool hudPlano = true;                  /* `hud_plano = no`: the game's HUD with the relief of what is behind */
   bool fpsJuego = true;                  /* `fps_juego = no`: without the FPS box next to the pill */
   int capaTope = 0;                      /* (v1.14) `capa_fps_tope`: the layer's copies per second, 0 = no limit */
