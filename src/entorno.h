@@ -112,9 +112,10 @@ inline std::vector<Funcion> evalua(const Visto &v) {
                                    : "ni capa de encima ni notificaciones del escritorio"});
   }
   {
-    const bool si = tiene(v.bus, "org.kde.StatusNotifierWatcher");
+    /* (v1.62) the service puts it up: without the service there is none, even if the tray would take it */
+    const bool hay = tiene(v.bus, "org.kde.StatusNotifierWatcher"), si = hay && servicioPuede(v);
     f.push_back({"bandeja", "El icono de la bandeja", si ? Si : No,
-                 si ? "" : "no hay bandeja de StatusNotifierItem (en GNOME hace falta la extension AppIndicator)"});
+                 si ? "" : hay ? "lo pone el servicio, que aqui no arranca" : "no hay bandeja de StatusNotifierItem (en GNOME hace falta la extension AppIndicator)"});
   }
   {
     const bool si = tiene(v.bus, "org.kde.klipper") || tiene(v.programas, "wl-copy");

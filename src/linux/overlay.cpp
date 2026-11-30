@@ -1328,12 +1328,7 @@ struct Overlay::Impl {
     }
     else if (!std::strcmp(iface, wl_seat_interface.name)) {
       s->seat = static_cast<wl_seat *>(wl_registry_bind(reg, name, &wl_seat_interface, std::min<uint32_t>(version, 6)));
-      if (s->seat) {
-        s->pointer = wl_seat_get_pointer(s->seat);
-        if (s->pointer) wl_pointer_add_listener(s->pointer, &s->pointerListener, s);
-        s->keyboard = wl_seat_get_keyboard(s->seat);
-        if (s->keyboard) wl_keyboard_add_listener(s->keyboard, &s->keyboardListener, s);
-      }
+      if (s->seat) wl_seat_add_listener(s->seat, &s->seatListener, s);
     } else if (!std::strcmp(iface, zxdg_output_manager_v1_interface.name)) {
       s->xdgMgr = static_cast<zxdg_output_manager_v1 *>(
           wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, std::min<uint32_t>(version, 2)));
@@ -1497,6 +1492,28 @@ struct Overlay::Impl {
   }
   static const struct wp_fractional_scale_v1_listener escalaListener;
 #endif
+
+  /* (v1.62) the mouse and the keyboard are asked for when the compositor says there are ones, as the protocol wants. Until here they
+     were asked for at once: MEASURED with GNOME Shell 51 without a keyboard, that brought the whole desktop down */
+  static void seatCapabilities(void *data, wl_seat *seat, uint32_t caps) {
+    Impl *s = static_cast<Impl *>(data);
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) && !s->pointer) {
+      s->pointer = wl_seat_get_pointer(seat);
+      if (s->pointer) wl_pointer_add_listener(s->pointer, &s->pointerListener, s);
+    } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && s->pointer) {
+      wl_pointer_destroy(s->pointer);
+      s->pointer = nullptr, s->pointerIn = s->ratonEnVelo = false;
+    }
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !s->keyboard) {
+      s->keyboard = wl_seat_get_keyboard(seat);
+      if (s->keyboard) wl_keyboard_add_listener(s->keyboard, &s->keyboardListener, s);
+    } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && s->keyboard) {
+      wl_keyboard_destroy(s->keyboard);
+      s->keyboard = nullptr;
+    }
+  }
+  static void seatName(void *, wl_seat *, const char *) {}
+  static const struct wl_seat_listener seatListener;
 
   static void ptrEnter(void *data, wl_pointer *, uint32_t serial, wl_surface *sobre, wl_fixed_t sx, wl_fixed_t sy) {
     Impl *s = static_cast<Impl *>(data);
@@ -1906,6 +1923,7 @@ const struct wl_keyboard_listener Overlay::Impl::keyboardListener = {
     Overlay::Impl::kbKeymap, Overlay::Impl::kbEnter,     Overlay::Impl::kbLeave,
     Overlay::Impl::kbKey,    Overlay::Impl::kbModifiers, Overlay::Impl::kbRepeat};
 
+const struct wl_seat_listener Overlay::Impl::seatListener = {Overlay::Impl::seatCapabilities, Overlay::Impl::seatName};
 const struct wl_pointer_listener Overlay::Impl::pointerListener = {
     Impl::ptrEnter, Impl::ptrLeave, Impl::ptrMotion, Impl::ptrButton, Impl::ptrAxis,
     Impl::ptrFrame, Impl::ptrAxisSource, Impl::ptrAxisStop, Impl::ptrAxisDiscrete};

@@ -29,12 +29,23 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.62: probado en GNOME (v1.62)
+
+- **GNOME Shell 51, en un escritorio aparte sin pantalla** (Rodolfo: «me ayudas a probar en gnome?»). El servicio no arranca (lo avisa una
+  vez y sale con 3), el panel no abre (GNOME no deja poner nada encima de las ventanas) y el visor a mano abre y va a 60 por segundo.
+  Nada se ha visto en un GNOME con pantalla ni con el 3D.
+- **El panel tumbaba el escritorio entero** en un GNOME sin teclado: pedía el ratón y el teclado sin esperar a que el compositor dijera que
+  los hay, y Mutter 51 cae con eso. Ahora se piden cuando los anuncia (y vale quitar y poner un ratón con el panel abierto).
+- Abrir los ajustes desde el icono en GNOME no enseñaba nada: ahora una notificación dice por qué.
+- El menú de la bandeja (de Noa3) va con la extensión AppIndicator; la palomita de «Vídeos y YouTube en 3D» no se enteraba del cambio.
+  Pero en GNOME el icono lo pone el servicio, que no arranca: `odysseyvk environment` decía que sí había icono, y ya no.
+
 ## Versión 1.61: el menú de la bandeja y la barra del panel, de Noa3 (v1.61)
 
 - **Clic derecho en el icono de la bandeja** (PR #4, de Noa3): un menú con el 3D de la ventana actual, «Vídeos y YouTube en 3D» (los
   vídeos a pantalla completa pasan solos a 3D, aunque `modo = flat`; `videos_auto`), abrir el panel y cerrar el servicio.
   - Ajustado al juntarlo: al encender los vídeos solo se vuelven a mirar los vídeos (antes también los juegos, y uno al que se le quitó
-    el 3D lo recuperaba); con ShaderHub el 3D sale en gris; los clics en grupo (la extensión de GNOME) también valen, y el menú avisa
+    el 3D lo recuperaba); con ShaderHub el 3D sale en gris; los clics en grupo también valen, y el menú avisa
     de que cambió.
 - **La barra de la derecha del panel se arrastra con el ratón** (PR #5, de Noa3): por el pulgar, o picando en la pista. Ajustado al
   juntarlo: el cursor de arriba y abajo al volver a entrar sobre ella, y el cursor del hub no lo pisa.

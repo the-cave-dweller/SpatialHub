@@ -37,6 +37,7 @@ class Bandeja {
   void menuElegido(const std::string &como) { if (alMenu_) alMenu_(como); }
   /* the menu is not as it was: whoever shows it asks for it again */
   void menuChanged();
+  void menuStates();   /* its two switches, as they are now */
   unsigned menuRevision() const { return menuRevision_; }
 
  private:

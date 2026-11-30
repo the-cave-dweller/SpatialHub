@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.61
+## New in 1.62
+
+- **Tried on GNOME Shell 51**: opening the settings no longer brings a desktop without a keyboard down, and says why they cannot open there;
+  the tray menu's ticks are kept up to date.
+
+### New in 1.61
 
 - **A right click menu on the tray icon** (by Noa3): the current window's 3D, *Videos and YouTube in 3D* (`videos_auto`), the panel and quit.
 - **The panel's scrollbar can be dragged with the mouse** (by Noa3).

@@ -196,7 +196,7 @@ int metodoMenu(sd_bus_message *m, void *userdata, sd_bus_error *) {
     if (sd_bus_message_read(m, "is", &id, &evento) >= 0) menuEvent(b, id, evento);
     return sd_bus_reply_method_return(m, "");
   }
-  if (!std::strcmp(miembro, "EventGroup")) {   /* (v1.61) some trays (GNOME's extension) send the clicks like this */
+  if (!std::strcmp(miembro, "EventGroup")) {   /* (v1.61) some trays send the clicks like this (GNOME's extension, one by one) */
     if (sd_bus_message_enter_container(m, 'a', "(isvu)") >= 0) {
       while (sd_bus_message_enter_container(m, 'r', "isvu") > 0) {
         int32_t id = 0;
@@ -217,6 +217,7 @@ int metodoMenu(sd_bus_message *m, void *userdata, sd_bus_error *) {
     return r;
   }
   if (!std::strcmp(miembro, "AboutToShow")) {
+    if (b) b->menuStates();
     sd_bus_message *reply = nullptr;
     int r = sd_bus_message_new_method_return(m, &reply);
     if (r < 0) return r;
@@ -375,8 +376,34 @@ bool Bandeja::poner(std::string *err) {
   return true;
 }
 
+/* (v1.62) GNOME's extension only looks at the switches again when it is told which ones changed: with LayoutUpdated alone the tick of
+   the videos stayed as it was (MEASURED in GNOME Shell 51) */
+void Bandeja::menuStates() {
+  if (!bus_) return;
+  sd_bus_message *m = nullptr;
+  if (sd_bus_message_new_signal(bus_, &m, kRutaMenu, kIfaceMenu, "ItemsPropertiesUpdated") < 0) return;
+  int r = sd_bus_message_open_container(m, 'a', "(ia{sv})");
+  for (int id : {(int)kMenu3D, (int)kMenuVideos}) {
+    if (r < 0) break;
+    const int st = id == kMenu3D ? estado3DMenu() : estadoVideosMenu() ? 1 : 0;
+    r = sd_bus_message_open_container(m, 'r', "ia{sv}");
+    if (r >= 0) r = sd_bus_message_append(m, "i", id);
+    if (r >= 0) r = sd_bus_message_open_container(m, 'a', "{sv}");
+    if (r >= 0) r = propBool(m, "enabled", id != kMenu3D || st >= 0);
+    if (r >= 0) r = propEntero(m, "toggle-state", st == 1 ? 1 : 0);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+  }
+  if (r >= 0) r = sd_bus_message_close_container(m);
+  if (r >= 0) r = sd_bus_message_open_container(m, 'a', "(ias)");
+  if (r >= 0) r = sd_bus_message_close_container(m);
+  if (r >= 0) sd_bus_send(bus_, m, nullptr);
+  sd_bus_message_unref(m);
+}
+
 void Bandeja::menuChanged() {
   menuRevision_++;
+  menuStates();
   if (bus_) sd_bus_emit_signal(bus_, kRutaMenu, kIfaceMenu, "LayoutUpdated", "ui", menuRevision_, (int32_t)kMenuRaiz);
 }
 

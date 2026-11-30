@@ -148,6 +148,18 @@ int cmdAjustes(int argc, char **argv) {
   std::string err;
   if (!ov.open(&err)) {
     std::fprintf(stderr, "[ajustes] no se pudo abrir la capa superpuesta: %s\n", err.c_str());
+    /* (v1.62) opened from its icon, on GNOME nothing was seen at all */
+    if (volcado.empty() && err.find("wlr-layer-shell") != std::string::npos) {
+      const bool sin = marca::equipoSin3D();
+      const std::string title = marca::pon(idioma::tr("OdysseyVK no puede abrir sus ajustes en este escritorio"), sin);
+      const std::string body = marca::pon(idioma::tr("Este escritorio no deja poner nada encima de las ventanas, y el panel va así (en GNOME, por ejemplo). «odysseyvk environment» dice qué funciona."), sin);
+      const pid_t p = ::fork();
+      if (p == 0) {
+        ::execlp("notify-send", "notify-send", "-a", marca::nombre(sin), "-i", "odysseyvk", title.c_str(), body.c_str(), (char *)nullptr);
+        ::_exit(127);
+      }
+      if (p > 0) ::waitpid(p, nullptr, 0);
+    }
     return 1;
   }
   paso("capa");

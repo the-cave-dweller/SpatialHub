@@ -5985,7 +5985,7 @@ static int cmdServe(int argc, char **argv) {
       const std::string este = visto.escritorio.empty() ? "?" : visto.escritorio;
       if (strTrim(ya) != este) {
         avisoEscritorio(idioma::tr("OdysseyVK no puede poner el 3D solo en este escritorio"),
-                        idioma::tr("Aquí no hay cómo saber qué ventanas están a pantalla completa: solo está hecho para KDE. El visor se puede lanzar a mano; «odysseyvk entorno» dice qué funciona."));
+                        idioma::tr("Aquí no hay cómo saber qué ventanas están a pantalla completa: solo está hecho para KDE. El visor se puede lanzar a mano; «odysseyvk environment» dice qué funciona."));
         std::ofstream(marcaAviso) << este << "\n";
       }
       return 3;

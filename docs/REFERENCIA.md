@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.61
+## Lo nuevo de la 1.62
+
+- **Probado en GNOME Shell 51**: abrir los ajustes ya no tumba un escritorio sin teclado, y dice por qué no pueden abrirse ahí; las
+  palomitas del menú de la bandeja se actualizan.
+
+### Lo nuevo de la 1.61
 
 - **Un menú al clic derecho en el icono de la bandeja** (de Noa3): el 3D de la ventana actual, «Vídeos y YouTube en 3D» (`videos_auto`),
   el panel y cerrar.
