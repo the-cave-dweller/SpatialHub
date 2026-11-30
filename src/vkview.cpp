@@ -734,6 +734,17 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += std::string("tarjeta_por = ") + (g_tarjetaPor.empty() ? "-" : g_tarjetaPor) + "\n";
   /* (v1.18) the last test of what runs, after a layer change */
   s += std::string("prueba = ") + (g_prueba.empty() ? "-" : g_prueba) + "\n";
+  /* (v1.40) the FPS box as it is now, for the panel's preview: its mode, the game's (or video's) and the layer's (or
+     generated) frames, the count (measured or not, real, generated), MAKO in the game, its generation on, its multiplier,
+     adaptive or not, what reaches the screen, the pill without 3D and the interface's scale */
+  {
+    const Hud::State &hb = ui.hud.state();
+    char line[160];
+    std::snprintf(line, sizeof line, "%d %.1f %.1f %d %.1f %.1f %d %d %d %d %.1f %d %.3f", hb.fpsModo, hb.fpsJuego, hb.fpsCapa,
+                  hb.fg.medida ? 1 : 0, hb.fg.reales, hb.fg.generados, hb.fg.enJuego ? 1 : 0, hb.fg.puesta ? 1 : 0,
+                  hb.fg.multiplicador, hb.fg.adaptativa ? 1 : 0, hb.fg.enPantalla, hb.pastilla2D ? 1 : 0, ui.hud.scale());
+    s += std::string("cuadro_fps = ") + line + "\n";
+  }
   /* (v1.13) DLSS's depth: what is read, the FPS of the game and of the layer, and the game's HUD */
   s += std::string("prof_juego = ") + (g_profJuego.empty() ? "-" : g_profJuego) + "\n";
   {

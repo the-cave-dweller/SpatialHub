@@ -29,6 +29,22 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.40: el contador de FPS y su vista previa, iguales (v1.40)
+
+- **El estilo elegido vale también sobre los vídeos** (Rodolfo, con las dos cosas delante: «los preview de los estilos no
+  hacen match, arregla los modos»): sobre un vídeo el contador salía siempre en el básico, se eligiera lo que se eligiera.
+  Ahora sale completo, como la pastilla, cuadrado, compacto o básico, con los cuadros del vídeo y los generados. Lo que se
+  vigila (tarjetas, procesador…) sigue siendo solo de los juegos.
+- **La vista previa se pinta como el contador**: en la misma esquina que el visor, con su flechita y su tecla, la misma
+  separación de filas, el mismo tamaño y los mismos colores, y de ahí pasa junto al menú. Antes llevaba filas más separadas,
+  otro azul y la tecla sin la flechita. Con un vídeo o un juego debajo enseña sus cifras de verdad (el visor las deja en
+  `estado`, `cuadro_fps`); sin nada, unas de muestra.
+- **Los colores del modo**: en el modo rendimiento (ámbar) y en ShaderHub (rojo), la tesela del estilo como la pastilla y
+  las cifras de los generados salían rosas, porque el azul iba forzado. Salen ya en su color.
+- **Todos los comentarios del código, en inglés** (incidencia #6; Rodolfo: «Traduce lo de la config y lo que falte»): los
+  cinco archivos grandes (`vkui`, `preferencias`, `main`, `vkview`), la compilación, los scripts y las tablas de
+  traducción. Quedan en español los trozos que cambian las PR abiertas. `tools/same_code.py`: el código es el mismo.
+
 ## Versión 1.39: la tecla del hub, en el contador (v1.39)
 
 - **El contador de FPS dice la tecla que lleva el ratón a la pastilla** (Rodolfo: «add text as CTRL+ALT+SPACE to focus hub

@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.39
+## Lo nuevo de la 1.40
+
+- **El estilo del contador de FPS** vale también sobre los vídeos.
+- **Su vista previa** se pinta igual que el contador, con las cifras de verdad si hay un vídeo o un juego debajo.
+
+### Lo nuevo de la 1.39
 
 - **El contador de FPS** dice debajo la tecla que lleva el ratón a la pastilla.
 

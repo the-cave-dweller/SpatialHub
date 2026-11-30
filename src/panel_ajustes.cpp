@@ -1007,7 +1007,27 @@ int cmdAjustes(int argc, char **argv) {
         }
         const auto keys = atajos::combos();
         st.mouseKey = keys.count("raton") ? keys.at("raton") : std::string();
-        st.previewRows = filasMonitor(previewReadings.ultima(), chosen, 60.0f);
+        /* (v1.40) with a session open, the viewer's own figures (`cuadro_fps` in `estado`), and over a video its box */
+        Hud::State::FpsLive live;
+        live.mode = sobreVideoPanel ? 3 : 2;
+        if (haySesion) {
+          const auto viewer = ajuste::leerEstado();
+          int mode = 0, measured = 0, inGame = 0, on = 0, mult = 0, adaptive = 0, pill2D = 0;
+          float game = 0.0f, layer = 0.0f, real = 0.0f, generated = 0.0f, screen = 0.0f, scale = 0.0f;
+          const auto it = viewer.find("cuadro_fps");
+          if (it != viewer.end() &&
+              std::sscanf(it->second.c_str(), "%d %f %f %d %f %f %d %d %d %d %f %d %f", &mode, &game, &layer, &measured, &real,
+                          &generated, &inGame, &on, &mult, &adaptive, &screen, &pill2D, &scale) == 13) {
+            live.scale = scale;
+            if (mode > 0 || measured || real > 0.5f) {
+              live.on = true, live.mode = mode, live.game = game, live.layer = layer, live.pill2D = pill2D != 0;
+              live.fg.medida = measured != 0, live.fg.reales = real, live.fg.generados = generated, live.fg.enJuego = inGame != 0;
+              live.fg.puesta = on != 0, live.fg.multiplicador = mult, live.fg.adaptativa = adaptive != 0, live.fg.enPantalla = screen;
+            }
+          }
+        }
+        st.previewLive = live;
+        st.previewRows = filasMonitor(previewReadings.ultima(), chosen, !live.on ? 60.0f : live.mode != 0 ? live.game : 0.0f);
         repintar = true;
       }
     }

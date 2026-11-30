@@ -25,7 +25,12 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.39
+## New in 1.40
+
+- **The FPS box's style** also applies over videos.
+- **Its preview** is painted exactly like the box, with the real figures when a video or a game is underneath.
+
+### New in 1.39
 
 - **The FPS box** shows below it the keys that take the mouse to the pill.
 

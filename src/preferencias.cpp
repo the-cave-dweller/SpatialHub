@@ -2884,7 +2884,7 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
       const auto scv = ajuste::leerServeConf();
       const auto ifv = scv.find("fps_video");
       fv.valor = ifv != scv.end() && ifv->second == "si";
-      fv.ayuda = idioma::tr("Un cuadrito básico sobre los vídeos: los cuadros del vídeo y, con la generación puesta, los generados. Va aparte del de los juegos.");
+      fv.ayuda = idioma::tr("Un cuadrito sobre los vídeos, con el estilo del FPS monitor: los cuadros del vídeo y, con la generación puesta, los generados. Se enciende aparte del de los juegos.");
       pon(fv, "fg:fps_video");
     }
     Hud::ItemPanel n;

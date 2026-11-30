@@ -400,6 +400,14 @@ public:
          FIFO) */
       int modoPresenta = -1;
     } fg;
+    /* (v1.40) the viewer's own FPS box, read by the panel from `estado` for the preview: `on` = a session is showing it;
+       without one, `mode` says which sample to draw (2 over a game, 3 over a video) */
+    struct FpsLive {
+      bool on = false, pill2D = false;
+      int mode = 2;
+      float game = 0.0f, layer = 0.0f, scale = 0.0f;
+      Fg fg;
+    } previewLive;
     /* (v1.14) in the Juegos tab, in the middle of the panel's footer: the Steam parameter for DLSS's depth and its Copiar
        button (Rodolfo: «el parametro ahi, por el centro»). `pieParametro` empty = it does not come out. Just copied
        (`pieCopiado`), the button says `pieCopiadoTexto` for a moment; `pieAyuda`, on hovering */
@@ -805,7 +813,8 @@ private:
   void dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
                        const float dim[4], float y0 = 0.0f);
   void drawFpsHint(bool edge, const float dim[4]);   /* (v1.39) */
-  void drawFpsPreview(const Rect &menu, const float accent[3], const float ink[4], const float dim[4]);   /* (v1.38) */
+  void drawFpsPreview(const Rect &menu);   /* (v1.38) */
+  void pillAccent(float out[3]) const;     /* (v1.40) */
   std::vector<Rect> panelIdiomaOpc_;   /* the language list's rows, if it is open */
   std::vector<Rect> panelDespOpc_;   /* (v1.16) the open drop-down's options */
   std::vector<Rect> panelTeselaFlecha_, panelMenuOpc_;   /* (v1.17) the tiles' arrows and their open menu */

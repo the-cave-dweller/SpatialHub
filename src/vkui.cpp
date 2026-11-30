@@ -1177,9 +1177,9 @@ void Hud::flechaDelCuadroFps(bool orilla, const float ink[4]) {
    keyboard shortcut»). Over a game: on a video the mouse is already free */
 void Hud::drawFpsHint(bool edge, const float dim[4]) {
   const Rect &c = cuadroFps_;
-  if (c.w <= 0.0f || st_.mouseKey.empty() || st_.fpsModo == 3 || (st_.menuFg && !st_.previewFps)) return;
+  if (c.w <= 0.0f || st_.mouseKey.empty() || st_.fpsModo == 3 || st_.menuFg) return;
   const std::string hint = idioma::trf("{}: ir al hub", {st_.mouseKey});
-  const float size = 9.0f, w = textWidth(hint, size) + 14.0f, right = c.x + c.w - (edge ? 8.0f : 0.0f) - (st_.previewFps ? 0.0f : 42.0f);
+  const float size = 9.0f, w = textWidth(hint, size) + 14.0f, right = c.x + c.w - (edge ? 8.0f : 0.0f) - 42.0f;
   const float x = std::max(8.0f, right - w), y = c.y + c.h - 3.0f;
   mask9({x, y, w, 14.0f}, 1, 6.0f,   /* as thick as the arrow's tab */
         Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
@@ -1188,7 +1188,7 @@ void Hud::drawFpsHint(bool edge, const float dim[4]) {
 
 void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
                           const float dim[4], float y0) {
-  const float top = st_.previewFps ? 0.0f : 8.0f;   /* on the screen it hangs from the edge; the preview floats (v1.38) */
+  const float top = 8.0f;   /* it hangs from the edge */
   /* (v1.17) rows: the FPS ones (if there is a game) and then what was chosen to be watched in the box's tile; each one with
      its label and its values in columns (the number in white, the unit small and grey, as always) */
   struct Seg { std::string num, uni; };
@@ -1213,17 +1213,20 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   /* without the game's count (opened with a layer earlier than 1.27) and in adaptive mode, what arrives cannot be split
      with the multiplier: those that arrive come out, nothing more */
   const bool cuentaEstimada = !cuentaMedida && genera && (dlss || (st_.fpsModo == 2 && !st_.fg.adaptativa));
-  const bool cuenta = cuentaMedida || cuentaEstimada;
+  const bool deVideo = st_.fpsModo == 3;
+  const bool cuenta = deVideo || cuentaMedida || cuentaEstimada;
   float cReales = st_.fg.reales, cGenerados = st_.fg.generados;
-  if (cuentaEstimada) {
+  if (deVideo) {   /* the video's frames and, with the generation on, the generated ones shown */
+    cReales = st_.fpsJuego, cGenerados = st_.fpsCapa;
+  } else if (cuentaEstimada) {
     if (dlss) cReales = st_.fpsJuego, cGenerados = std::max(0.0f, st_.fg.enPantalla - st_.fpsJuego);
     else cReales = st_.fpsJuego / (float)st_.fg.multiplicador, cGenerados = st_.fpsJuego - cReales;
   }
   /* (v1.18) the styles (State::fpsEstilo). The pill, the square and the compact ones are only for the FPS: a main figure
      (what reaches the screen) and, next to it, where it comes from (real + generated, or the layer's with DLSS) */
-  /* (v1.18) the videos' (fpsModo 3) is always the basic one and without what is watched: its two rows, below */
-  const bool deVideo = st_.fpsModo == 3;
-  const int estilo = deVideo ? 4 : st_.fpsEstilo;
+  /* (v1.40) over a video (fpsModo 3) too: until here it was always the basic one, whatever style was chosen (Rodolfo, with
+     both in front: «los preview de los estilos no hacen match, arregla los modos»). Without what is watched, as before */
+  const int estilo = st_.fpsEstilo;
   const bool generando = cuenta && cGenerados > 0.5f;
   if (estilo >= 1 && estilo <= 3) {
     if (st_.fpsModo == 0 && !cuenta) return;
@@ -1233,6 +1236,8 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     std::snprintf(nG, sizeof nG, "%d", (int)std::lround(cGenerados));
     const float fr = Hud::canal(pal_.barra, 0), fg = Hud::canal(pal_.barra, 1), fb = Hud::canal(pal_.barra, 2);
     const float extra = orilla ? 8.0f : 0.0f;
+    /* (v1.40) lighter than the mode's accent; the blue was forced to 1, and the amber and the red came out pink */
+    const float light[3] = {std::min(1.0f, accent[0] + 0.22f), std::min(1.0f, accent[1] + 0.25f), std::min(1.0f, accent[2] + 0.22f)};
     if (estilo == 3) {   /* compact: one line against the top */
       const std::string det = generando ? std::string(nR) + " + " + nG : (dlss ? std::string(idioma::tr("Capa")) + " " + nc : std::string());
       const float tam = 13.0f, chico = 10.5f, alto = 26.0f;
@@ -1246,7 +1251,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       x += textWidth(nP, tam) + 4.0f;
       text("fps", x, y0 + 8.5f, chico, dim[0], dim[1], dim[2], dim[3]);
       x += textWidth("fps", chico) + 10.0f;
-      if (!det.empty()) text(det, x, y0 + 8.5f, chico, accent[0] + 0.22f, accent[1] + 0.25f, 1.0f, 0.95f);
+      if (!det.empty()) text(det, x, y0 + 8.5f, chico, light[0], light[1], light[2], 0.95f);
       drawFpsHint(orilla, dim);
       flechaDelCuadroFps(orilla, ink);
       return;
@@ -1259,7 +1264,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       cuadroFps_ = {bx, y0, lado + extra, lado};
       text(nP, cx, y0 + (det.empty() ? 16.0f : 9.0f), 28.0f, ink[0], ink[1], ink[2], ink[3], true);
       text("fps", cx, y0 + (det.empty() ? 50.0f : 42.0f), 11.0f, dim[0], dim[1], dim[2], dim[3], true);
-      if (!det.empty()) text(det, cx, y0 + 59.0f, 10.5f, accent[0] + 0.22f, accent[1] + 0.25f, 1.0f, 0.95f, true);
+      if (!det.empty()) text(det, cx, y0 + 59.0f, 10.5f, light[0], light[1], light[2], 0.95f, true);
       drawFpsHint(orilla, dim);
       flechaDelCuadroFps(orilla, ink);
       return;
@@ -1269,7 +1274,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     struct Tesela { std::string num, rot; bool acento; };
     std::vector<Tesela> ts;
     ts.push_back({nP, "fps", true});
-    if (generando) ts.push_back({nR, idioma::tr("Reales"), false}), ts.push_back({nG, idioma::tr("Generados"), false});
+    if (generando) ts.push_back({nR, idioma::tr(deVideo ? "Vídeo" : "Reales"), false}), ts.push_back({nG, idioma::tr("Generados"), false});
     else if (dlss) ts.push_back({nc, idioma::tr("Capa"), false});
     const float tamN2 = 15.0f, tamR2 = 11.0f, tAlto = 32.0f, margen = 12.0f, entre = 8.0f;
     std::vector<float> anchos;
@@ -1286,7 +1291,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     float x = bx + margen;
     for (size_t k = 0; k < ts.size(); k++) {
       const Tesela &t = ts[k];
-      if (t.acento) mask9({x, ty, anchos[k], tAlto}, 0, 6.0f, std::min(1.0f, accent[0] + 0.10f), std::min(1.0f, accent[1] + 0.12f), 1.0f, 0.95f);
+      if (t.acento) mask9({x, ty, anchos[k], tAlto}, 0, 6.0f, std::min(1.0f, accent[0] + 0.10f), std::min(1.0f, accent[1] + 0.12f), std::min(1.0f, accent[2] + 0.10f), 0.95f);
       else mask9({x, ty, anchos[k], tAlto}, 0, 6.0f, std::min(1.0f, fr + 0.07f), std::min(1.0f, fg + 0.08f), std::min(1.0f, fb + 0.11f), 1.0f);
       const float tr_ = t.acento ? 0.04f : ink[0], tg_ = t.acento ? 0.07f : ink[1], tb_ = t.acento ? 0.12f : ink[2];
       text(t.num, x + 12.0f, ty + 8.0f, tamN2, tr_, tg_, tb_, 1.0f);
@@ -1301,7 +1306,6 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   const bool basico = estilo == 4;
   /* (v1.18) the basic one: with generated frames, the three figures; without them, only the game's */
   if (deVideo) {
-    /* the video's frames (in `fpsJuego`) and, with the generation on, the generated ones shown (in `fpsCapa`) */
     filas.push_back({idioma::tr("Vídeo"), {{nj, "fps"}}});
     if (st_.fpsCapa > 0.5f) {
       filas.push_back({idioma::tr("Generados"), {{nc, "fps"}}});
@@ -1340,7 +1344,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     std::snprintf(nt, sizeof nt, "%d", (int)std::lround(cReales + cGenerados));
     filas.push_back({idioma::tr("En pantalla"), {{nt, "fps"}}});
   }
-  if (!basico)
+  if (!basico && !deVideo)
     for (const State::FilaMonitor &m : st_.monitor) {
       Fila f{m.rotulo, {}};
       for (const auto &v : m.valores) f.segs.push_back({v.first, v.second});
@@ -1393,36 +1397,67 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   flechaDelCuadroFps(orilla, ink);
 }
 
-/* (v1.38) the FPS box as it will be seen, next to its tile's menu: the same drawing, with sample FPS (frames being
-   generated, so that every figure shows) and the rows the panel reads */
-void Hud::drawFpsPreview(const Rect &menu, const float accent[3], const float ink[4], const float dim[4]) {
+/* the accent of the viewer's pill and FPS box: the network's blue, the performance mode's amber or ShaderHub's red */
+void Hud::pillAccent(float out[3]) const {
+  const bool amber = st_.rendimiento || (st_.panel && st_.sinRedPanel);
+  out[0] = amber ? 0xDE / 255.0f : 0.40f, out[1] = amber ? 0xAA / 255.0f : 0.72f, out[2] = amber ? 0x7C / 255.0f : 1.0f;
+  if (st_.pastilla2D || (st_.panel && st_.sin3D))
+    for (int k = 0; k < 3; k++) out[k] = marca::rojo()[k];   /* (v1.18) ShaderHub, in red */
+}
+
+/* (v1.38) the FPS box as it is seen, next to its tile's menu. (v1.40) Really the same: drawn where the viewer draws it (the
+   corner of the screen, with its arrow and its keys), with its accent and its row pitch, and then taken next to the menu
+   at the size it has on the screen. With a session open, with the viewer's own figures (`previewLive`); otherwise, sample
+   ones with frames being generated, so that every figure shows */
+void Hud::drawFpsPreview(const Rect &menu) {
   const auto fg = st_.fg;
   const auto rows = st_.monitor;
-  const Rect box = cuadroFps_;
-  const float fj = st_.fpsJuego, fc = st_.fpsCapa;
-  const int mode = st_.fpsModo, style = st_.fpsEstilo;
-  const bool menuFg = st_.menuFg;
+  const Rect box = cuadroFps_, clip = recorte_;
+  const float fj = st_.fpsJuego, fc = st_.fpsCapa, slide = desplazY_, mx = mx_, my = my_;
+  const int mode = st_.fpsModo, style = st_.fpsEstilo, font = fuente_;
+  const bool menuFg = st_.menuFg, pill2D = st_.pastilla2D, clipped = hayRecorte_;
+  const State::FpsLive &live = st_.previewLive;
   st_.fg = State::Fg();
-  st_.fg.reales = st_.fg.generados = 60.0f;
-  st_.fpsJuego = 60.0f, st_.fpsCapa = 0.0f, st_.fpsModo = 2, st_.fpsEstilo = st_.previewStyle;
-  st_.monitor = st_.previewRows;
-  st_.menuFg = true;   /* without its arrow */
-  const float gap = 16.0f, y = menu.y + 26.0f;
-  /* it goes to the left of the menu; without room there, to the right: its width is only known once drawn */
-  const int fuenteAntes = fuente_;
-  float right = menu.x - gap;
-  if (menu.x < 360.0f) right = menu.x + menu.w + gap + 340.0f;
-  cuadroFps_ = {-10.0f, -10.0f, 0.0f, 0.0f};
-  dibujaCuadroFps(right, 56.0f, false, false, accent, ink, dim, y);
-  if (cuadroFps_.w > 0.0f) {
-    const std::string label = idioma::tr("Vista previa");
-    const float w = textWidth(label, 12.0f) + 16.0f;
-    mask9({right - w, menu.y, w, 22.0f}, 0, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
-    text(label, right - w + 8.0f, menu.y + 4.5f, 12.0f, dim[0], dim[1], dim[2], dim[3]);
+  if (live.on) {
+    st_.fg = live.fg;
+    st_.fpsJuego = live.game, st_.fpsCapa = live.layer, st_.fpsModo = live.mode, st_.pastilla2D = live.pill2D;
+  } else {
+    st_.fg.reales = st_.fg.generados = 60.0f;
+    st_.fpsJuego = 60.0f, st_.fpsCapa = live.mode == 3 ? 60.0f : 0.0f, st_.fpsModo = live.mode, st_.pastilla2D = st_.sin3D;
   }
-  fuente_ = fuenteAntes;
+  st_.fpsEstilo = st_.previewStyle, st_.monitor = st_.previewRows, st_.menuFg = false;
+  mx_ = my_ = -1000.0f, desplazY_ = 0.0f;
+  fuente_ = hayBarlow_ ? 1 : 0;
+  cuadroFps_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  const float vw = (float)W_ / sc_, vh = (float)H_ / sc_;
+  recorte_ = {0.0f, 0.0f, vw, vh}, hayRecorte_ = true;   /* what goes off the edge of the screen is not seen there either */
+  float accent[3];
+  pillAccent(accent);
+  const float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f}, dim[4] = {0.68f, 0.70f, 0.74f, 0.90f};
+  const size_t first = v_.size();
+  dibujaCuadroFps(vw, 56.0f, true, true, accent, ink, dim);
+  hayRecorte_ = clipped, recorte_ = clip;
+  if (v_.size() > first) {
+    float x0 = 1e30f, x1 = -1e30f, y1 = 0.0f;
+    for (size_t i = first; i < v_.size(); i++)
+      x0 = std::min(x0, v_[i].x), x1 = std::max(x1, v_[i].x), y1 = std::max(y1, v_[i].y);
+    /* the viewer measures itself in physical pixels (x2 on 4K) and the panel in the desktop's logical ones */
+    const float viewerScale = live.scale > 0.25f ? live.scale : std::max(1.0f, std::min(2.0f, (float)H_ / 1080.0f));
+    const float k = viewerScale / sc_, w = (x1 - x0) * k / sc_, h = y1 * k / sc_, gap = 16.0f, head = 26.0f;
+    float left = menu.x - gap - w;   /* to the left of the menu; without room there, to the right */
+    if (left < 8.0f) left = std::max(8.0f, std::min(menu.x + menu.w + gap, vw - 8.0f - w));
+    const float y = std::max(8.0f, std::min(menu.y, vh - 8.0f - h - head));
+    for (size_t i = first; i < v_.size(); i++)
+      v_[i].x = left * sc_ + (v_[i].x - x0) * k, v_[i].y = (y + head + slide) * sc_ + v_[i].y * k;
+    desplazY_ = slide;
+    const std::string label = idioma::tr("Vista previa");
+    const float lw = textWidth(label, 12.0f) + 16.0f, lx = left + w - lw;
+    mask9({lx, y, lw, 22.0f}, 0, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+    text(label, lx + 8.0f, y + 4.5f, 12.0f, dim[0], dim[1], dim[2], dim[3]);
+  }
+  desplazY_ = slide, mx_ = mx, my_ = my, fuente_ = font;
   cuadroFps_ = box;
-  st_.fg = fg, st_.monitor = rows, st_.menuFg = menuFg;
+  st_.fg = fg, st_.monitor = rows, st_.menuFg = menuFg, st_.pastilla2D = pill2D;
   st_.fpsJuego = fj, st_.fpsCapa = fc, st_.fpsModo = mode, st_.fpsEstilo = style;
 }
 
@@ -1829,9 +1864,8 @@ void Hud::begin(int w, int h, float altoLogico) {
      resto de la aplicacion»): its purple with the network and its amber in the performance mode */
   /* the Neural capsule's blue for the network (Rodolfo: «el boton de encendido no tiene el azul de neural»: the power sign
      and the capsule go in the same one) and vkDaedalus's amber in the performance mode */
-  float accent[3] = {st_.rendimiento ? 0xDE / 255.0f : 0.40f, st_.rendimiento ? 0xAA / 255.0f : 0.72f,
-                     st_.rendimiento ? 0x7C / 255.0f : 1.0f};
-  if (st_.pastilla2D) accent[0] = marca::rojo()[0], accent[1] = marca::rojo()[1], accent[2] = marca::rojo()[2];   /* (v1.18) ShaderHub, in red */
+  float accent[3];
+  pillAccent(accent);
   float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f};
   float dim[4] = {0.68f, 0.70f, 0.74f, 0.90f};
   if (!st_.hazDepura.filas.empty() && !st_.panel) {   /* (v1.18) the part of ShaderBeam's debug view, with or without a pill */
@@ -4046,7 +4080,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
       textoCabe(st_.menuOpciones[k], cas.x + 30.0f, o.y + 9.0f, 14.0f, o.w - 46.0f, ink[0], ink[1], ink[2], 1.0f);
     }
-    if (st_.previewFps) drawFpsPreview(lista, accent, ink, dim);   /* (v1.38) */
+    if (st_.previewFps) drawFpsPreview(lista);   /* (v1.38) */
     alfaGlobal_ = alfaM, desplazY_ = despM;
   }
   /* the help of the value under the mouse: a box of up to 460 points, split in lines */
