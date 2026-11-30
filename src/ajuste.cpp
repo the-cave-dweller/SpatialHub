@@ -82,7 +82,10 @@ static bool esOrdenTexto(const std::string &nombre) {
          /* (v1.14) the pill's FPS box and the layer's FPS limit, at once. MEASURED when testing the limit: `fps_juego` was
             not in this list and the settings window's order never reached the viewer (the switch only counted from the next
             video) */
-         nombre == "fps_juego" || nombre == "capa_fps_tope";
+         nombre == "fps_juego" || nombre == "capa_fps_tope" ||
+         /* (v1.38) the same had happened to the style: taken for a number, it only showed up in the next session. And the
+            video box's switch, which used to take up to 2 s. tools/prueba_ordenes.cpp checks this list against vkview.cpp */
+         nombre == "fps_estilo" || nombre == "fps_video";
 }
 
 bool esPalabra(const std::string &nombre) { return esOrdenTexto(nombre); }

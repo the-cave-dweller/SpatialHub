@@ -42,6 +42,14 @@ panel de prueba: plegado, abierto y al elegir Gamescope.
   `tools/same_code.py` demuestra que un cambio solo toca comentarios. Traducidos ya `motas.h`, `fgauto.h`, `capasajenas.h`
   y `protocolo.h`, con el código idéntico.
 
+- **El menú del FPS monitor, al momento y con vista previa** (Rodolfo: «necesito que los cambios hechos en el menu de fps
+  se apliquen al contador en vivo», «y que muestre un preview para saber sin tener que salir del menu»). El estilo no llegaba
+  al visor: la orden `fps_estilo` no estaba en la lista de las que llevan palabra y se leía como un número, así que solo valía
+  en la sesión siguiente (VISTO en su registro, 02:07:44). Ya llega, y también el interruptor del monitor de los vídeos, que
+  tardaba hasta 2 s. PROBADO en el compositor aparte con un visor abierto: las cuatro órdenes llegan. Al abrir el menú sale a
+  su lado el contador tal como se verá, con el mismo dibujo, cifras de ejemplo y lo vigilado medido cada segundo. Con
+  `tools/prueba_ordenes.cpp`, que avisa si vuelve a faltar una orden.
+
 ## Versión 1.37: 16:9 / 16:10, solo en el monitor 4:3 (v1.37)
 
 Rodolfo: «16:9 and 16:10 option must only be shown if a 4:3 monitor is currently shown, not on normal scale monitor menus».

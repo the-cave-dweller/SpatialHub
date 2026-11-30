@@ -21,6 +21,7 @@
 #include "efectos.h"   /* (v1.18) the effects view */
 #include "integraciones.h"
 #include "bandeja.h"
+#include "filasmonitor.h"
 #include "idioma.h"
 #include "wm.h"
 #ifdef HAVE_WAYLAND_WM
@@ -171,6 +172,8 @@ int cmdAjustes(int argc, char **argv) {
   paso("juegos");
   std::vector<std::string> ids;
   std::vector<std::string> menuClaves;   /* (v1.17) what each option of the box tile's menu does */
+  monitor::Muestreo previewReadings;     /* (v1.38) for the box's preview next to that menu */
+  long previewSeen = -1;
   Hud::State &st = ov.hud().state();
   prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
   /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
@@ -983,6 +986,28 @@ int cmdAjustes(int argc, char **argv) {
       std::fflush(stdout);
       rellenar();
       repintar = true;
+    }
+    /* (v1.38) the FPS box's preview: its menu is open. What is watched, read once per second */
+    {
+      const bool open = st.teselaMenu >= 0 && (size_t)st.teselaMenu < st.teselas.size() && st.teselas[(size_t)st.teselaMenu].id == "fps_juego";
+      previewReadings.pedir(open);
+      if (st.previewFps != open) st.previewFps = open, previewSeen = -1, repintar = true;
+      if (open && (repintar || previewReadings.vuelta() != previewSeen)) {
+        previewSeen = previewReadings.vuelta();
+        std::set<std::string> chosen;
+        static const char *const kStyles[] = {"completo", "pastilla", "cuadrado", "compacto", "basico"};
+        for (size_t k = 0; k < menuClaves.size() && k < st.menuMarcadas.size(); k++) {
+          if (!st.menuMarcadas[k]) continue;
+          if (menuClaves[k].rfind("estilo:", 0) != 0) {
+            chosen.insert(menuClaves[k]);
+            continue;
+          }
+          for (int s = 0; s < 5; s++)
+            if (menuClaves[k].substr(7) == kStyles[s]) st.previewStyle = s;
+        }
+        st.previewRows = filasMonitor(previewReadings.ultima(), chosen, 60.0f);
+        repintar = true;
+      }
     }
     /* the performance tab refreshes itself, once per second */
     if ((st.pestana == 3 || st.pestana == 4 || st.depuracion) && reloj() - miradaRend >= 1.0) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */

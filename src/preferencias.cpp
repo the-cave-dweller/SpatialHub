@@ -2935,7 +2935,7 @@ static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
     if (aviso) *aviso = bien ? idioma::tr("instalando MAKO FG…") : idioma::trf("No se pudo instalar MAKO FG: {}", {err});
     return true;
   }
-  if (que == "fps_video") {   /* (v1.18) el monitor basico de los videos (el visor lo mira cada 2 s) */
+  if (que == "fps_video") {   /* (v1.18) the basic monitor of the videos */
     std::string e;
     const auto scv = ajuste::leerServeConf();
     const auto ifv = scv.find("fps_video");
@@ -2944,6 +2944,7 @@ static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
       return true;
     }
+    avisarVisor({}, {{"fps_video", poner ? "si" : "no"}});   /* (v1.38) at once */
     if (aviso) *aviso = idioma::tr(poner ? "monitor de FPS en vídeos: encendido" : "monitor de FPS en vídeos: apagado");
     return true;
   }

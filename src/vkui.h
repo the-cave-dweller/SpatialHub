@@ -270,6 +270,10 @@ public:
     int teselaMenu = -1;
     std::vector<std::string> menuOpciones;
     std::vector<bool> menuMarcadas;
+    /* (v1.38) the preview of the FPS box next to its menu (Rodolfo: «que muestre un preview para saber sin tener que salir
+       del menu»): the chosen style and the watched rows, drawn by the box's own code with sample FPS */
+    bool previewFps = false;
+    int previewStyle = 0;
     float corrida = 0.0f;            /* cuanto se ha corrido la lista hacia arriba, en puntos del lienzo */
     std::string pie;                 /* la frase del pie: lo ultimo que se cambio */
     std::string version;             /* "OdysseyVK 0.84", abajo a la derecha */
@@ -354,7 +358,7 @@ public:
       std::string rotulo;
       std::vector<std::pair<std::string, std::string>> valores;
     };
-    std::vector<FilaMonitor> monitor;
+    std::vector<FilaMonitor> monitor, previewRows;   /* `previewRows`: the panel's (v1.38) */
     /* (v1.18) la generacion de cuadros de MAKO desde el cuadrito: el clic derecho abre su menu (`menuFg`), como el de
        vkDaedalus (Rodolfo: «que click derecho en el contador de fps muestre opciones de generacion de frames, haz lo
        mismo que vkdaedalus»). Lo que dice el perfil del juego en el conf.toml de MAKO (ver mako.h) */
@@ -809,7 +813,8 @@ private:
   void dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]);   /* (v1.18) */
   void flechaDelCuadroFps(bool orilla, const float ink[4]);                       /* (v1.23) */
   void dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
-                       const float dim[4]);
+                       const float dim[4], float y0 = 0.0f);
+  void drawFpsPreview(const Rect &menu, const float accent[3], const float ink[4], const float dim[4]);   /* (v1.38) */
   std::vector<Rect> panelIdiomaOpc_;   /* las filas de la lista de idiomas, si esta abierta */
   std::vector<Rect> panelDespOpc_;   /* (v1.16) las opciones del desplegable abierto */
   std::vector<Rect> panelTeselaFlecha_, panelMenuOpc_;   /* (v1.17) las flechitas de las teselas y su menu abierto */

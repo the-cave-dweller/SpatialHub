@@ -1173,8 +1173,8 @@ void Hud::flechaDelCuadroFps(bool orilla, const float ink[4]) {
 }
 
 void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
-                          const float dim[4]) {
-  const float y0 = 0.0f;
+                          const float dim[4], float y0) {
+  const float top = st_.previewFps ? 0.0f : 8.0f;   /* on the screen it hangs from the edge; the preview floats (v1.38) */
   /* (v1.17) filas: las de los FPS (si hay un juego) y luego lo que se eligio vigilar en la tesela del cuadrito; cada una
      con su rotulo y sus valores en columnas (el numero en blanco, la unidad chica y gris, como siempre) */
   struct Seg { std::string num, uni; };
@@ -1223,7 +1223,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       const float w = 10.0f + textWidth(nP, tam) + 4.0f + textWidth("fps", chico) + (det.empty() ? 0.0f : 10.0f + textWidth(det, chico)) + 10.0f;
       const float bx = xDer - w;
       if (bx < 8.0f) return;
-      mask9({bx, y0 - 8.0f, w + extra, alto + 8.0f}, 1, 8.0f, fr, fg, fb, 0.94f);
+      mask9({bx, y0 - top, w + extra, alto + top}, 1, 8.0f, fr, fg, fb, 0.94f);
       cuadroFps_ = {bx, y0, w + extra, alto};
       float x = bx + 10.0f;
       text(nP, x, y0 + 6.0f, tam, ink[0], ink[1], ink[2], ink[3]);
@@ -1238,7 +1238,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       const std::string det = generando ? std::string(nR) + " + " + nG : std::string();
       const float lado = 80.0f, bx = xDer - lado, cx = bx + lado * 0.5f;
       if (bx < 8.0f) return;
-      mask9({bx, y0 - 8.0f, lado + extra, lado + 8.0f}, 1, 8.0f, fr, fg, fb, 0.94f);
+      mask9({bx, y0 - top, lado + extra, lado + top}, 1, 8.0f, fr, fg, fb, 0.94f);
       cuadroFps_ = {bx, y0, lado + extra, lado};
       text(nP, cx, y0 + (det.empty() ? 16.0f : 9.0f), 28.0f, ink[0], ink[1], ink[2], ink[3], true);
       text("fps", cx, y0 + (det.empty() ? 50.0f : 42.0f), 11.0f, dim[0], dim[1], dim[2], dim[3], true);
@@ -1263,7 +1263,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     w += margen - entre;
     const float bx = xDer - w, ty = y0 + (ph - tAlto) * 0.5f;
     if (bx < 8.0f) return;
-    mask9({bx, y0 - 8.0f, w + extra, ph + 8.0f}, 1, 8.0f, fr, fg, fb, 0.94f);
+    mask9({bx, y0 - top, w + extra, ph + top}, 1, 8.0f, fr, fg, fb, 0.94f);
     cuadroFps_ = {bx, y0, w + extra, ph};
     float x = bx + margen;
     for (size_t k = 0; k < ts.size(); k++) {
@@ -1352,7 +1352,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   const float bx = xDer - bw;
   if (bx < 8.0f) return;
   /* (v1.16) del mismo alto y color que la pastilla, pegado arriba (v1.17: mas alto si hay mas filas) */
-  mask9({bx, y0 - 8.0f, bw + (orilla ? 8.0f : 0.0f), alto + 8.0f}, 1, 8.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1),
+  mask9({bx, y0 - top, bw + (orilla ? 8.0f : 0.0f), alto + top}, 1, 8.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1),
         Hud::canal(pal_.barra, 2), 0.94f);
   cuadroFps_ = {bx, y0, bw + (orilla ? 8.0f : 0.0f), alto};   /* (v1.18) su clic derecho: la generacion de cuadros */
   if (!basico) text(titulo, bx + borde, y0 + (compacta ? 5.0f : 9.0f), 10.0f, accent[0], accent[1], accent[2], 1.0f);
@@ -1371,6 +1371,39 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     }
   }
   flechaDelCuadroFps(orilla, ink);
+}
+
+/* (v1.38) the FPS box as it will be seen, next to its tile's menu: the same drawing, with sample FPS (frames being
+   generated, so that every figure shows) and the rows the panel reads */
+void Hud::drawFpsPreview(const Rect &menu, const float accent[3], const float ink[4], const float dim[4]) {
+  const auto fg = st_.fg;
+  const auto rows = st_.monitor;
+  const Rect box = cuadroFps_;
+  const float fj = st_.fpsJuego, fc = st_.fpsCapa;
+  const int mode = st_.fpsModo, style = st_.fpsEstilo;
+  const bool menuFg = st_.menuFg;
+  st_.fg = State::Fg();
+  st_.fg.reales = st_.fg.generados = 60.0f;
+  st_.fpsJuego = 60.0f, st_.fpsCapa = 0.0f, st_.fpsModo = 2, st_.fpsEstilo = st_.previewStyle;
+  st_.monitor = st_.previewRows;
+  st_.menuFg = true;   /* without its arrow */
+  const float gap = 16.0f, y = menu.y + 26.0f;
+  /* it goes to the left of the menu; without room there, to the right: its width is only known once drawn */
+  const int fuenteAntes = fuente_;
+  float right = menu.x - gap;
+  if (menu.x < 360.0f) right = menu.x + menu.w + gap + 340.0f;
+  cuadroFps_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  dibujaCuadroFps(right, 56.0f, false, false, accent, ink, dim, y);
+  if (cuadroFps_.w > 0.0f) {
+    const std::string label = idioma::tr("Vista previa");
+    const float w = textWidth(label, 12.0f) + 16.0f;
+    mask9({right - w, menu.y, w, 22.0f}, 0, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+    text(label, right - w + 8.0f, menu.y + 4.5f, 12.0f, dim[0], dim[1], dim[2], dim[3]);
+  }
+  fuente_ = fuenteAntes;
+  cuadroFps_ = box;
+  st_.fg = fg, st_.monitor = rows, st_.menuFg = menuFg;
+  st_.fpsJuego = fj, st_.fpsCapa = fc, st_.fpsModo = mode, st_.fpsEstilo = style;
 }
 
 /* (v1.18) la vista de depuracion de ShaderBeam: el cuadro con las cuentas y el veredicto, y a cada lado de la raya, que
@@ -3993,6 +4026,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
       textoCabe(st_.menuOpciones[k], cas.x + 30.0f, o.y + 9.0f, 14.0f, o.w - 46.0f, ink[0], ink[1], ink[2], 1.0f);
     }
+    if (st_.previewFps) drawFpsPreview(lista, accent, ink, dim);   /* (v1.38) */
     alfaGlobal_ = alfaM, desplazY_ = despM;
   }
   /* la ayuda del valor bajo el raton: una caja de hasta 460 puntos, partida en renglones */
