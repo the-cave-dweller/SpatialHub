@@ -116,6 +116,26 @@ int main() {
     check(inside && apart && centred, "what is being played: the cover and its text, in the middle, apart and inside the screen");
     check(playing(2160, 600, false, 3.0).textX == 0.0 && playing(2160, 0, true, 3.0).cover.x == 0.0, "without a cover the text alone, and without a text the cover alone");
   }
+  {   /* (v1.83) no cover shows its back, however many there are and wherever the head is; and those that did not are left as they were */
+    double before = 1.0, after = 1.0, moved = 0.0, jump = 0.0;
+    for (int n = kLeast; n <= kMost; n++)
+      for (double hx : {-1.0, -0.5, 0.0, 0.5, 1.0}) {
+        double last = 1e9;
+        for (double d = -reach(n); d <= reach(n); d += 0.01) {
+          Pose p = onRing(d, 3840, 2160, n, 1.0);
+          double pitch = 0.0;
+          towardsHead(p, pitch, hx, 0.0, 2160);
+          const double was = facing(p, 2160), yaw = p.yaw;
+          keepFront(p, 2160);
+          before = std::min(before, was), after = std::min(after, facing(p, 2160));
+          if (was > 0.30) moved = std::max(moved, std::fabs(p.yaw - yaw));
+          if (last < 1e8) jump = std::max(jump, std::fabs(p.yaw - last));
+          last = p.yaw;
+        }
+      }
+    std::snprintf(t, sizeof t, "no cover shows its back: at the worst %.2f (before, %.2f); the rest turn as they did (%.4f) and without a jump (%.4f)", after, before, moved, jump);
+    check(before < 0.0 && after > 0.20 && moved < 1e-9 && jump < 0.02, t);
+  }
   std::printf("%s\n", bad ? "FAILED" : "all right");
   return bad != 0;
 }

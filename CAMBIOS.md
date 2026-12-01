@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.83: las carátulas en reposo, siempre de frente (v1.83)
+
+- Rodolfo: «se me mostraron las caratulas por detras, lo revisas porfa». CALCULADO con la misma cuenta que las dibuja: las de las orillas giraban **más de 90° respecto a quien mira** y enseñaban su reverso, con la imagen al revés: desde seis con la cabeza a un lado («Seguir la cabeza»), y con nueve o más siempre (hasta −0,41, donde 0 es de canto). Ahora se giran
+  como mucho 76° (`attract::keepFront`): la peor queda a 0,24, y las que ya se veían bien no cambian.
+- PROBADO: `tools/prueba_attract.cpp`, de 3 a 24 carátulas con la cabeza en cinco sitios; y en un KWin aparte, fotos de lo que enseña el compositor con 24 carátulas y la cabeza simulada. **Con 6 carátulas, las de Rodolfo, el reverso apenas se veía**: no es seguro que fuera esto. Lo otro que podía ser, las carátulas detrás del panel, no salió en ninguna de las pruebas
+  (dos monitores, otra ventana con el foco que se cierra, los bordes arrastrados, el cambio de pestaña, y 3840x2160 con 6 carátulas). **SIN PROBAR** en el monitor.
+
 ## Versión 1.82: «HDR sin mezclar los ojos», solo donde hace falta, y su prueba (v1.82)
 
 - Sale en una sola versión todo lo de la 1.67 a la 1.82 (cada cosa en su entrada, abajo): `VERSION` se había quedado en 1.67 y el panel compara ese número con el de GitHub.
