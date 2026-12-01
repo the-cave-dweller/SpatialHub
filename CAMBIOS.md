@@ -47,7 +47,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   BT.2020: enciende sus propios primarios. Con los del EDID, un azul sRGB enciende 0,6 % de rojo (4,3 % con BT.2020) y los tres quedan junto a los que se veían antes en el 3D.
 - Está **apagado de fábrica**, y solo actúa con la pantalla en HDR y en 3D. Sin él, el dibujo sale idéntico al de la 1.65, punto por punto. Cuesta de 0,07 a 0,17 ms.
 - `ODYSSEYVK_HDR10=3`: las tres partes. `ODYSSEYVK_HDR10_COLOUR=0..1`: cuánto se convierte (0 = sin convertir, más vivos). `ODYSSEYVK_HDR10_NITS`.
-- SIN PROBAR: en un vídeo o un juego, en otro monitor, y sin KWin. La vista previa del reescalado no pasa por la conversión.
+- En un vídeo normal a 3D, 30 s con el interruptor encendido: entró (la línea `[hdr10]`), 160 a 165 fps y 1,59 ms de tarjeta, como antes. Rodolfo: «lo que veo todo muy bien».
+- SIN PROBAR: en un juego, en otro monitor, y sin KWin. La vista previa del reescalado no pasa por la conversión.
 - Anotado, sin tocar: con HDR, una orilla oscura pegada al borde derecho (ojo derecho) y más luz en los dos bordes (ojo izquierdo).
 
 ## Versión 1.65: EdgeSync, los monitores en una tabla y la prueba por color (v1.65)
