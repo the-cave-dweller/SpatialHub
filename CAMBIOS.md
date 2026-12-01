@@ -29,6 +29,26 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.95: el servicio, con cualquier sistema de arranque (v1.95)
+
+- Rodolfo: «recuerda soportar otros sistemas de arranque populares que no son systemd». Todo lo del servicio era
+  `systemctl --user`: sin systemd, `install.sh` se paraba a medias, y ni actualizar, ni desinstalar, ni el informe sabían
+  de él. Ahora hay una sola orden para todos, `odysseyvk service status|start|stop|restart|enable|disable|log`
+  (`src/service.h`):
+  - **Con systemd** (y su gestor de usuario), igual que siempre: la misma unidad.
+  - **Sin él** (OpenRC, runit, dinit, s6, SysV): lo que todos comparten es la sesión del escritorio. Una entrada de
+    autoarranque lanza `odysseyvk service run`, que mantiene `odysseyvk serve` como lo hacía la unidad: lo vuelve a abrir a
+    los 4 s si se cae, no si salió a propósito o dijo que este escritorio no puede, guarda lo que dice en
+    `~/.local/state/odysseyvk/serve.log` y se va con la sesión. Los servicios de usuario propios de cada uno son todos
+    distintos y no todos saben cuándo ha subido el escritorio.
+  - `install.sh`, la actualización, volver a una versión, desinstalar, el informe de errores y el vigilante de Neural Forge
+    (los Xid de la tarjeta, por `dmesg` si no hay journal) pasan por ahí. Actualizar desde el panel ya no necesita
+    `systemd-run`. Sin `udevadm`, las reglas se leen al reiniciar, y no falla la instalación.
+  - La biblioteca del bus (atajos, bandeja, reproductores, avisos) se toma de systemd, de elogind o de `basu`.
+  - PROBADO aquí, que es systemd, forzando el otro camino con un programa de mentira: se cae y vuelve a los 4 s, no se abre
+    dos veces, `restart` lo cambia por el nuevo, `stop` lo para y `enable`/`disable` se respetan al reinstalar. No se ha
+    probado en una máquina con OpenRC, runit, dinit o s6 de verdad. `tools/prueba_service.cpp`.
+
 ## Versión 1.94: la pestaña 3D, solo en un monitor 3D (v1.94)
 
 - Rodolfo: «la pestaña 3d debe estar oculta si el monitor no es 3d». En una pantalla sin 3D la pestaña no sale (antes, en gris y con «Monitor 2D»): las demás se reparten su sitio. Su orden se conserva para cuando el hub está en el monitor 3D.
