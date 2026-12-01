@@ -1,0 +1,290 @@
+/* wallpaper.cpp — see wallpaper.h */
+#include "wallpaper.h"
+
+#include "bususuario.h"
+#include "pantallas.h"
+#include "util.h"
+#include "wm.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+
+namespace wallpaper {
+
+namespace {
+std::string env(const char *k) {
+  const char *v = std::getenv(k);
+  return v ? v : "";
+}
+std::string dataHome() { return !env("XDG_DATA_HOME").empty() ? env("XDG_DATA_HOME") : env("HOME") + "/.local/share"; }
+std::string keptPath() { return rutaConfigOdyssey("wallpaper"); }
+std::string logPath() { return rutaEstadoOdyssey("wallpaper-download.log"); }
+std::string readAll(const std::string &p) {
+  std::ifstream f(p, std::ios::binary);
+  std::stringstream s;
+  s << f.rdbuf();
+  return s.str();
+}
+bool inPath(const char *program) {
+  std::stringstream dirs(env("PATH"));
+  for (std::string d; std::getline(dirs, d, ':');)
+    if (!d.empty() && ::access((d + "/" + program).c_str(), X_OK) == 0) return true;
+  return false;
+}
+bool keep(const std::map<std::string, Choice> &all) {
+  std::string text;
+  for (const auto &[key, c] : all) text += lineOf(key, c) + "\n";
+  const std::string tmp = keptPath() + ".new";
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << text;
+    if (!f.good()) return false;
+  }
+  return ::rename(tmp.c_str(), keptPath().c_str()) == 0;
+}
+
+/* Plasma's script interpreter; false if it did not answer */
+bool evaluate(const std::string &script, std::string *said) {
+#ifdef HAVE_SDBUS
+  sd_bus *bus = nullptr;
+  if (abrirBusUsuario(&bus) < 0) return false;
+  sd_bus_message *call = nullptr, *reply = nullptr;
+  bool ok = sd_bus_message_new_method_call(bus, &call, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript") >= 0 &&
+            sd_bus_message_set_auto_start(call, 0) >= 0 && sd_bus_message_append(call, "s", script.c_str()) >= 0 && sd_bus_call(bus, call, 4000000, nullptr, &reply) >= 0;
+  const char *text = nullptr;
+  if (ok && said && sd_bus_message_read(reply, "s", &text) >= 0 && text) *said = text;
+  sd_bus_message_unref(reply);
+  sd_bus_message_unref(call);
+  sd_bus_flush_close_unref(bus);
+  return ok;
+#else
+  (void)script, (void)said;
+  return false;
+#endif
+}
+
+/* where the package comes from: installed, or next to the sources */
+std::string packageSource() {
+  if (!env("ODYSSEYVK_PLASMA_DIR").empty()) return env("ODYSSEYVK_PLASMA_DIR") + "/" + kPackage;
+  char buf[4096];
+  const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
+  const std::string dir = n > 0 ? std::string(buf, (size_t)n).substr(0, std::string(buf, (size_t)n).rfind('/')) : std::string("/usr/local/bin");
+  for (const std::string &p : {dir + "/../share/odysseyvk/plasma/" + kPackage, dir + "/../plasma/" + kPackage})
+    if (fs::exists(p + "/metadata.json")) return p;
+  return {};
+}
+std::string packageHome() { return dataHome() + "/plasma/wallpapers/" + kPackage; }
+/* for this user, as it is now: a package of an earlier version is replaced */
+bool putPackage(std::string *err) {
+  const std::string from = packageSource(), to = packageHome();
+  if (from.empty()) {
+    if (err) *err = "the wallpaper's package is not installed";
+    return false;
+  }
+  std::error_code ec;
+  bool same = fs::exists(to + "/metadata.json", ec);
+  for (auto it = fs::recursive_directory_iterator(from, ec); same && !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+    if (it->is_regular_file()) same = readAll(it->path().string()) == readAll(to + it->path().string().substr(from.size()));
+  if (same) return true;
+  fs::remove_all(to, ec);
+  fs::create_directories(to, ec);
+  fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+  if (ec && err) *err = ec.message();
+  return !ec;
+}
+
+bool placeOf(const std::string &connector, int &x, int &y) {
+  WindowMonitor wm;
+  if (!wm.open(nullptr)) return false;
+  wm.settle(50);
+  for (const WindowMonitor::Salida &o : wm.outputs())
+    if (o.name == connector && o.w > 0) return x = o.x, y = o.y, true;
+  return false;
+}
+}  // namespace
+
+bool possible() {
+  if (const std::string t = env("ODYSSEYVK_WALLPAPER_TEST"); !t.empty()) return t != "0";
+  static const bool there = [] {
+    std::string said;
+    return evaluate("print('ok')", &said) && said.find("ok") != std::string::npos;
+  }();
+  return there;
+}
+
+bool canPlay() {
+  if (!env("ODYSSEYVK_WALLPAPER_TEST").empty()) return true;
+  static const bool there = [] {
+    for (const char *d : {"/usr/lib/qt6/qml", "/usr/lib64/qt6/qml", "/usr/lib/x86_64-linux-gnu/qt6/qml", "/usr/lib/aarch64-linux-gnu/qt6/qml", "/usr/local/lib/qt6/qml"})
+      if (::access((std::string(d) + "/QtMultimedia/qmldir").c_str(), R_OK) == 0) return true;
+    return false;
+  }();
+  return there;
+}
+
+bool canDownload() { return inPath("yt-dlp"); }
+
+Choice of(const std::string &key) {
+  const auto all = parse(readAll(keptPath()));
+  const auto it = all.find(key);
+  return it == all.end() ? Choice{} : it->second;
+}
+
+bool choose(const std::string &connector, const std::string &key, Choice c, std::string *err) {
+  auto all = parse(readAll(keptPath()));
+  const Choice was = all.count(key) ? all[key] : Choice{};
+  c.before = was.before;
+  int x = 0, y = 0;
+  if (c.on || was.on) {
+    if (!placeOf(connector, x, y)) {
+      if (err) *err = "no screen is called " + connector;
+      return false;
+    }
+    if (c.on) {
+      if (!putPackage(err)) return false;
+      std::string said;
+      if (c.mode != kVideo || !c.file.empty()) {
+        if (!evaluate(applyScript(x, y, c), &said)) {
+          if (err) *err = "Plasma did not answer";
+          return false;
+        }
+        const std::string there = said.substr(0, said.find(';'));
+        if (!there.empty() && there != kPackage) c.before = there;
+      }
+    } else if (!evaluate(restoreScript(x, y, c.before), nullptr)) {
+      if (err) *err = "Plasma did not answer";
+      return false;
+    }
+  }
+  all[key] = c;
+  if (keep(all)) return true;
+  if (err) *err = "could not write " + keptPath();
+  return false;
+}
+
+std::string folder() {
+  std::string videosDir;
+  if (FILE *f = ::popen("xdg-user-dir VIDEOS 2>/dev/null", "r")) {
+    char b[4096];
+    if (std::fgets(b, sizeof b, f)) videosDir = b;
+    ::pclose(f);
+  }
+  while (!videosDir.empty() && (videosDir.back() == '\n' || videosDir.back() == '/')) videosDir.pop_back();
+  if (videosDir.empty() || videosDir == env("HOME")) videosDir = env("HOME") + "/Videos";
+  return videosDir + "/Wallpapers";
+}
+
+std::vector<std::string> videos() {
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (auto it = fs::directory_iterator(folder(), ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+    if (it->is_regular_file(ec) && isVideo(it->path().filename().string())) out.push_back(it->path().string());
+  std::sort(out.begin(), out.end(), [](const std::string &a, const std::string &b) { return lower(a) < lower(b); });
+  return out;
+}
+
+bool openFolder() {
+  std::error_code ec;
+  fs::create_directories(folder(), ec);
+  const std::string dir = folder();
+  const pid_t p = ::fork();
+  if (p == 0) {
+    ::setsid();
+    if (::fork() != 0) ::_exit(0);
+    ::execlp("xdg-open", "xdg-open", dir.c_str(), (char *)nullptr);
+    ::_exit(127);
+  }
+  int st = 0;
+  if (p > 0) ::waitpid(p, &st, 0);
+  return p > 0;
+}
+
+std::string copied() {
+  if (const std::string t = env("ODYSSEYVK_WALLPAPER_COPIED"); !t.empty()) return t;   /* tests */
+#ifdef HAVE_SDBUS
+  sd_bus *bus = nullptr;
+  if (abrirBusUsuario(&bus) < 0) return {};
+  sd_bus_message *reply = nullptr;
+  sd_bus_error error = SD_BUS_ERROR_NULL;
+  std::string out;
+  const char *text = nullptr;
+  if (sd_bus_call_method(bus, "org.kde.klipper", "/klipper", "org.kde.klipper.klipper", "getClipboardContents", &error, &reply, "") >= 0 &&
+      sd_bus_message_read(reply, "s", &text) >= 0 && text)
+    out = text;
+  sd_bus_error_free(&error);
+  sd_bus_message_unref(reply);
+  sd_bus_flush_close_unref(bus);
+  return out;
+#else
+  return {};
+#endif
+}
+
+bool download(const std::string &link, std::string *err) {
+  if (const Progress p = downloading(); p.percent >= 0 && !p.ended) {
+    if (err) *err = "one is already being downloaded";
+    return false;
+  }
+  std::error_code ec;
+  fs::create_directories(folder(), ec);
+  std::vector<std::string> args = downloadArgs(link, folder());
+  const std::string log = logPath();
+  const pid_t p = ::fork();
+  if (p < 0) return false;
+  if (p == 0) {   /* apart: it goes on with the panel closed; and who waits for it says how it ended */
+    ::setsid();
+    if (::fork() != 0) ::_exit(0);
+    const int out = ::open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644), null = ::open("/dev/null", O_RDONLY);
+    if (null >= 0) ::dup2(null, 0);
+    if (out >= 0) ::dup2(out, 1), ::dup2(out, 2);
+    const char first[] = "[download] 0%\n";
+    if (::write(1, first, sizeof first - 1) < 0) ::_exit(1);
+    const pid_t child = ::fork();
+    if (child == 0) {
+      std::vector<char *> v;
+      for (std::string &a : args) v.push_back(a.data());
+      v.push_back(nullptr);
+      ::execvp(v[0], v.data());
+      ::_exit(127);
+    }
+    int st = 0;
+    ::waitpid(child, &st, 0);
+    const std::string last = "\ndone " + std::to_string(WIFEXITED(st) ? WEXITSTATUS(st) : 1) + "\n";
+    if (::write(1, last.c_str(), last.size()) < 0) ::_exit(1);
+    ::_exit(0);
+  }
+  int st = 0;
+  ::waitpid(p, &st, 0);
+  return true;
+}
+
+Progress downloading() {
+  struct stat s;
+  if (::stat(logPath().c_str(), &s) != 0) return {};
+  Progress p = progress(readAll(logPath()));
+  if (!p.ended && ::time(nullptr) - s.st_mtime > 120) return {};   /* it was cut: nobody says anything any more */
+  if (p.ended && ::time(nullptr) - s.st_mtime > 20) return {};     /* it has already been said */
+  return p;
+}
+
+void restoreAll() {
+  auto all = parse(readAll(keptPath()));
+  bool any = false;
+  for (const auto &[key, c] : all) any = any || c.on;
+  if (any)   /* whatever the screens are now */
+    evaluate("for (var d of desktops()) if (d.wallpaperPlugin == " + js(kPackage) + ") d.wallpaperPlugin = 'org.kde.image';", nullptr);
+  std::error_code ec;
+  fs::remove_all(packageHome(), ec);
+}
+
+}  // namespace wallpaper

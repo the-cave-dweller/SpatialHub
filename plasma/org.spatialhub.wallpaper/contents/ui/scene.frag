@@ -10,6 +10,7 @@ layout(std140, binding = 0) uniform buf {
     float seconds;
     float ratio;     /* the screen's height over its width */
     float across;    /* and its width, in points */
+    float amount;    /* how much of what floats there is, from 0 to 1 */
 } u;
 
 vec2 sceneHash(vec2 p)
@@ -93,5 +94,5 @@ void main()
             c = min(c + tint * disc * beat, vec3(1.0));
         }
     }
-    fragColor = vec4(c, 1.0) * u.qt_Opacity;
+    fragColor = vec4(mix(ground(uv), c, u.amount), 1.0) * u.qt_Opacity;
 }

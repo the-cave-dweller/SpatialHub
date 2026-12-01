@@ -122,6 +122,13 @@ cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_contador.json" "$explicitas/
 cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_mako_contado.json" "$capas/VkLayer_odysseyvk_mako_contado.json"
 echo "capa de la profundidad de DLSS puesta: añade ODYSSEYVK=1 a las opciones de lanzamiento del juego en Steam"
 
+# (v1.96) the desktop's wallpaper, for whoever has it: its package as it is now (the program puts it when it is turned on)
+fondo=${XDG_DATA_HOME:-$HOME/.local/share}/plasma/wallpapers/org.spatialhub.wallpaper
+if [ -d "$fondo" ]; then
+  rm -rf "$fondo"
+  cp -r "$here/plasma/org.spatialhub.wallpaper" "$fondo"
+fi
+
 # --- the icon and the menu launcher (per user, without sudo) ------------------
 datos=${XDG_DATA_HOME:-$HOME/.local/share}
 for carpeta in "$here"/assets/hicolor/*x*/apps; do

@@ -5,6 +5,7 @@ Item {
     id: root
     property string mode: "bubbles"
     property bool still: false
+    property bool empty: false   /* only what is behind: what floats is drawn in 3D over it */
 
     ShaderEffect {
         anchors.fill: parent
@@ -12,9 +13,11 @@ Item {
         property real seconds: 0
         property real ratio: height / Math.max(1, width)
         property real across: width * Screen.devicePixelRatio
+        property real amount: root.empty ? 0 : 1
+        Behavior on amount { NumberAnimation { duration: 600 } }
         fragmentShader: "scene.frag.qsb"
         FrameAnimation {
-            running: !root.still && root.visible
+            running: !root.still && root.visible && !root.empty
             /* thirty times per second is enough for what floats */
             property real since: 0
             onTriggered: {

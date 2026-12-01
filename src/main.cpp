@@ -34,6 +34,7 @@
 #include "hdr_eyes.h"
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
+#include "wallpaper.h"   /* (v1.96) */
 #include "service.h"     /* (v1.95) the service under any init system */
 #include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
 #include "marca.h"       /* (v1.18) SpatialHub and ShaderHub */
@@ -2910,6 +2911,7 @@ static int cmdDesinstalar(int argc, char **argv) {
   const std::string prefijo = bindir.substr(0, bindir.rfind('/'));
   avisoEscritorio(idioma::tr("Desinstalando OdysseyVK"), idioma::tr("Se pide tu clave para quitar el programa del sistema."));
   service::removeFiles();
+  wallpaper::restoreAll();   /* (v1.96) each desktop, its own wallpaper back */
   const std::string conf = std::string(std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : (casa + "/.config"));
   const std::string datos = std::string(std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : (casa + "/.local/share"));
   std::system(("rm -f " + comilla(datos + "/applications/odysseyvk.desktop") + " " + comilla(datos + "/applications/odysseyvk-play.desktop") +
@@ -4245,7 +4247,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *pn = std::getenv("ODYSSEYVK_HUD_PANEL")) {
     hud.state().ask = false;
     hud.state().panel = true;
-    hud.state().pestana = std::max(0, std::min(5, std::atoi(pn)));   /* (v1.18) 4 = FG, 5 = effects */
+    hud.state().pestana = std::max(0, std::min(6, std::atoi(pn)));   /* (v1.18) 4 = FG, 5 = effects */
     std::vector<std::string> ids;
     /* ODYSSEYVK_HUD_CAPTURA=3d (v1.09): that shortcut waiting for its new combination */
     std::string pieCaptura;
