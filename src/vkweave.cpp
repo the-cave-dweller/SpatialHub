@@ -458,6 +458,10 @@ bool VkWeave::createPipelines(std::string *err) {
     st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     st[1].module = fs;
     st[1].pName = "main";
+    const VkBool32 withScenes = scenes_ ? VK_TRUE : VK_FALSE;   /* (2.0) the weave's only constant */
+    const VkSpecializationMapEntry entry{0, 0, sizeof(VkBool32)};
+    const VkSpecializationInfo special{1, &entry, sizeof(VkBool32), &withScenes};
+    if (sp.out == &weavePipe_) st[1].pSpecializationInfo = &special;
     gpi.stageCount = 2;
     gpi.pStages = st;
 

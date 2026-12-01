@@ -103,6 +103,31 @@ bool putPackage(std::string *err) {
   return !ec;
 }
 
+/* the picture itself, of what Plasma says it is: a file, or the folder of one with several sizes */
+std::string pictureOf(std::string said) {
+  if (said.rfind("file://", 0) == 0) said = said.substr(7);
+  std::string path;   /* as a URL it comes with its signs written as %xx */
+  for (size_t i = 0; i < said.size(); i++) {
+    if (said[i] == '%' && i + 2 < said.size() && std::isxdigit((unsigned char)said[i + 1]) && std::isxdigit((unsigned char)said[i + 2])) {
+      path += (char)std::strtol(said.substr(i + 1, 2).c_str(), nullptr, 16);
+      i += 2;
+    } else {
+      path += said[i];
+    }
+  }
+  std::error_code ec;
+  if (path.empty() || !fs::exists(path, ec)) path = "/usr/share/wallpapers/Next";   /* Plasma's own, which is the one there is when nothing is said */
+  if (!fs::is_directory(path, ec)) return fs::exists(path, ec) ? path : std::string();
+  std::string best;
+  long area = -1;
+  for (auto it = fs::directory_iterator(path + "/contents/images", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    long w = 0, h = 0;
+    std::sscanf(it->path().filename().string().c_str(), "%ldx%ld", &w, &h);
+    if (w > h && w * h > area) area = w * h, best = it->path().string();   /* not the ones of a phone */
+  }
+  return best;
+}
+
 bool placeOf(const std::string &connector, int &x, int &y) {
   WindowMonitor wm;
   if (!wm.open(nullptr)) return false;
@@ -159,14 +184,19 @@ bool choose(const std::string &connector, const std::string &key, Choice c, std:
     }
     if (c.on && c.mode != kRelief) {
       if (!putPackage(err)) return false;
-      std::string said;
+      std::string said, there, picture;
       if (c.mode != kVideo || !c.file.empty()) {
-        if (!evaluate(applyScript(x, y, c, depth), &said)) {
+        const bool looked = evaluate(lookScript(x, y, c.before), &said);
+        if (const size_t a = said.find(';'); looked && a != std::string::npos) {
+          there = said.substr(0, a);
+          const size_t b = said.find(';', a + 1);
+          picture = said.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
+        }
+        if (!there.empty() && there != kPackage) c.before = there;
+        if (!looked || !evaluate(applyScript(x, y, c, depth, pictureOf(picture)), nullptr)) {
           if (err) *err = "Plasma did not answer";
           return false;
         }
-        const std::string there = said.substr(0, said.find(';'));
-        if (!there.empty() && there != kPackage) c.before = there;
       }
     } else if (!evaluate(restoreScript(x, y, c.before), nullptr)) {   /* off, or Plasma's own in relief */
       if (err) *err = "Plasma did not answer";

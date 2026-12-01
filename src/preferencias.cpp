@@ -4484,9 +4484,20 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   if (!video) {
     Hud::ItemPanel which;
     which.tipo = Hud::ItemPanel::Opciones, which.rotulo = idioma::tr("Escena");
-    which.opciones = {idioma::tr("Burbujas"), idioma::tr("Nieve"), idioma::tr("Estrellas"), idioma::tr("Luces")};
-    which.elegido = (int)(std::find(wallpaper::scenes().begin(), wallpaper::scenes().end(), c.mode) - wallpaper::scenes().begin());
+    which.opciones = {idioma::tr("Burbujas"), idioma::tr("Nieve"), idioma::tr("Estrellas"), idioma::tr("Luces"), idioma::tr("Otros")};
+    const int scene = std::max(0, wallpaper::sceneOf(c.mode));
+    which.elegido = std::min(scene, wallpaper::kElegant);
     put(which, "scene");
+    if (scene >= wallpaper::kElegant) {   /* the rest, in their list */
+      Hud::ItemPanel rest;
+      rest.tipo = Hud::ItemPanel::Desplegable;
+      rest.opciones = {idioma::tr("Gnomos"), idioma::tr("Naves espaciales"), idioma::tr("Pan tostado volador")};
+      rest.estadosOpc.assign(rest.opciones.size(), 0), rest.ayudas.assign(rest.opciones.size(), std::string());
+      rest.elegido = scene - wallpaper::kElegant;
+      rest.valorTexto = rest.opciones[(size_t)rest.elegido];
+      rest.ayuda = idioma::tr("Andan por delante de tu fondo de Plasma");
+      put(rest, "other");
+    }
     return;
   }
   const std::vector<std::string> files = wallpaper::videos();
@@ -4560,7 +4571,10 @@ static bool applyWallpaper(const std::string &id, int sub, std::string *notice) 
     }
   } else if (id == "scene") {
     if (sub < 0 || (size_t)sub >= wallpaper::scenes().size()) return false;
-    c.mode = wallpaper::scenes()[(size_t)sub];
+    c.mode = wallpaper::scenes()[(size_t)sub];   /* «Otros» is the first one of its list */
+  } else if (id == "other") {
+    if (sub < 0 || (size_t)(sub + wallpaper::kElegant) >= wallpaper::scenes().size()) return false;
+    c.mode = wallpaper::scenes()[(size_t)(sub + wallpaper::kElegant)];
   } else if (id == "file") {
     const std::vector<std::string> files = wallpaper::videos();
     if (sub < 0 || (size_t)sub >= files.size()) return false;

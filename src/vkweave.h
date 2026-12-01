@@ -176,6 +176,7 @@ public:
      = near), on top of it the saliency in orange and in cyan what falls on the screen plane. `setSaliencia` uploads
      DepthNet's grid (rejillaSaliencia, side x side, R8). */
   /* (2.0) Full 3D mode's wallpaper in 3D (scene, in weave.frag): which (0 = none), the time and how much of it there is */
+  void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries them */
   void setScene(int which, float seconds, float amount) { scene_[0] = (float)which, scene_[1] = seconds, scene_[2] = amount; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
@@ -388,6 +389,7 @@ private:
      copied */
   float smallPart_[4] = {0, 0, 0, 0};   /* (2.0) the part of the image the requested copy is of; width 0 = all of it */
   float scene_[3] = {0.0f, 0.0f, 0.0f};
+  bool scenes_ = false;
   int chicoEstado_ = 0;
   uint64_t chicoCuadro_ = 0;
   size_t chicoHueco_ = 0;   /* (v1.30) the frame slot whose command list recorded it: its fence says when the card finished */
