@@ -4109,6 +4109,58 @@ static int cmdCapa(int argc, char **argv) {
   return 0;
 }
 
+/* (2.0) `odysseyvk ctl desk OUTPUT [--exclude UUID]... [--seconds N] [--png F]`: the capture of a whole screen without those windows */
+static int cmdDeskCapture(int argc, char **argv) {
+  if (argc < 1) return 2;
+  std::vector<std::string> out;
+  for (int i = 1; i + 1 < argc; i++)
+    if (std::string(argv[i]) == "--exclude") out.push_back(argv[i + 1]);
+  WindowMonitor wm;
+  std::string err;
+  if (!wm.open(&err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  wm.settle();
+  for (const std::string &u : out)
+    if (!wm.setState(u, WindowInfo::ExcludeFromCapture, true, &err)) std::fprintf(stderr, "%s: %s\n", u.c_str(), err.c_str());
+  wm.settle();
+  for (const WindowInfo &w : wm.windows())
+    std::printf("  %s %-18s %d,%d %ux%u %s\n", w.uuid.c_str(), w.appId.c_str(), w.x, w.y, w.w, w.h, WindowInfo::stateList(w.states).c_str());
+  WindowCapture cap;
+  cap.soloMemoria(!hasFlag(argc, argv, "--dmabuf"));
+  if (!cap.startOutput(argv[0], &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  const double seconds = std::max(1.0, std::atof(flag(argc, argv, "--seconds").c_str()));
+  const auto t0 = std::chrono::steady_clock::now();
+  auto age = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+  double first = -1.0;
+  uint64_t at = 0;
+  while (age() < seconds) {
+    cap.pump();
+    wm.dispatchPending();
+    if (first < 0.0 && cap.framesFlowing()) first = age(), at = cap.frameCount();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  std::printf("first frame at %.2f s, %.1f frames per second%s\n", first, first < 0.0 ? 0.0 : (double)(cap.frameCount() - at) / std::max(0.1, age() - first), cap.dmabufOnly() ? ", as dmabuf" : "");
+  std::vector<uint8_t> px;
+  int w = 0, h = 0, stride = 0;
+  const std::string png = flag(argc, argv, "--png");
+  if (!png.empty() && cap.copyFrame(px, w, h, stride) && w > 0) {
+    std::vector<uint8_t> rgba((size_t)w * h * 4);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) {
+        const uint8_t *s = &px[(size_t)y * stride + (size_t)x * 4];
+        uint8_t *dst = &rgba[((size_t)y * w + x) * 4];
+        dst[0] = s[2], dst[1] = s[1], dst[2] = s[0], dst[3] = 255;
+      }
+    std::printf("%dx%d to %s: %s\n", w, h, png.c_str(), glPngSave(png.c_str(), w, h, rgba.data()) ? "done" : "could not");
+  }
+  return first < 0.0 ? 1 : 0;
+}
+
 static int cmdHudSelfTest(int argc, char **argv) {
   ViewerOpts o{};
   if (!parseViewerFlags(argc, argv, o)) return 2;
@@ -8861,6 +8913,7 @@ int main(int argc, char **argv) {
     if (sub == "capture-gl") return cmdCaptureGl(argc - 3, argv + 3);
     if (sub == "vkprobe") return cmdVkProbe(argc - 3, argv + 3);
     if (sub == "hud") return cmdHudSelfTest(argc - 3, argv + 3);
+    if (sub == "desk") return cmdDeskCapture(argc - 3, argv + 3);
     if (sub == "efectos") return cmdPruebaEfectos(argc - 3, argv + 3);
     if (sub == "teclado") return Overlay::pruebaTeclado(argc > 3 ? argv[3] : "es");
     if (sub == "planos") return cmdPlanos(argc - 3, argv + 3);

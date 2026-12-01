@@ -30,6 +30,10 @@ struct WindowCapture::Impl {
   wl_display *dpy = nullptr;
   wl_registry *registry = nullptr;
   zkde_screencast_unstable_v1 *cast = nullptr;
+  /* (2.0) the screens, by their names (only looked for with startOutput) */
+  struct Out { wl_output *obj = nullptr; std::string name; };
+  std::vector<std::unique_ptr<Out>> outs;
+  bool wantOuts = false;
   zkde_screencast_stream_unstable_v1 *stream = nullptr;
   std::string uuid;
   std::chrono::steady_clock::time_point createdAt;
@@ -111,6 +115,9 @@ struct WindowCapture::Impl {
       zkde_screencast_unstable_v1_destroy(cast);
       cast = nullptr;
     }
+    for (auto &o : outs)
+      if (o->obj) wl_output_destroy(o->obj);
+    outs.clear();
     if (registry) {
       wl_registry_destroy(registry);
       registry = nullptr;
@@ -163,6 +170,18 @@ struct WindowCapture::Impl {
     if (!s->cast && std::strcmp(iface, "zkde_screencast_unstable_v1") == 0)
       s->cast = static_cast<zkde_screencast_unstable_v1 *>(
           wl_registry_bind(reg, name, &zkde_screencast_unstable_v1_interface, version < 6u ? version : 6u));
+    if (s->wantOuts && version >= 4 && std::strcmp(iface, wl_output_interface.name) == 0) {
+      s->outs.push_back(std::make_unique<Out>());
+      Out *o = s->outs.back().get();
+      o->obj = static_cast<wl_output *>(wl_registry_bind(reg, name, &wl_output_interface, 4));
+      static const wl_output_listener l = {[](void *, wl_output *, int32_t, int32_t, int32_t, int32_t, int32_t, const char *, const char *, int32_t) {},
+                                           [](void *, wl_output *, uint32_t, int32_t, int32_t, int32_t) {},
+                                           [](void *, wl_output *) {},
+                                           [](void *, wl_output *, int32_t) {},
+                                           [](void *d, wl_output *, const char *n) { static_cast<Out *>(d)->name = n ? n : ""; },
+                                           [](void *, wl_output *, const char *) {}};
+      wl_output_add_listener(o->obj, &l, o);
+    }
   }
   static void onGlobalRemove(void *, wl_registry *, uint32_t) {}
 
@@ -503,6 +522,31 @@ bool WindowCapture::start(const std::string &uuid, std::string *err) {
   }
   d->stream = zkde_screencast_unstable_v1_stream_window(d->cast, uuid.c_str(),
                                                         ZKDE_SCREENCAST_UNSTABLE_V1_POINTER_HIDDEN);
+  zkde_screencast_stream_unstable_v1_add_listener(d->stream, &Impl::streamListener, d.get());
+  wl_display_flush(d->dpy);
+  return true;
+}
+
+bool WindowCapture::startOutput(const std::string &connector, std::string *err) {
+  d->wantOuts = true;
+  const auto fail = [&](const std::string &why) {
+    err_ = why;
+    if (err) *err = why;
+    return false;
+  };
+  d->dpy = wl_display_connect(nullptr);
+  if (!d->dpy) return fail("no compositor to connect to");
+  d->registry = wl_display_get_registry(d->dpy);
+  static const wl_registry_listener rl = {&Impl::onGlobal, &Impl::onGlobalRemove};
+  wl_registry_add_listener(d->registry, &rl, d.get());
+  wl_display_roundtrip(d->dpy);
+  wl_display_roundtrip(d->dpy);   /* the screens' names */
+  if (!d->cast) return fail("the compositor does not offer zkde_screencast_unstable_v1 (KDE/KWin)");
+  wl_output *out = nullptr;
+  for (const auto &o : d->outs)
+    if (o->name == connector) out = o->obj;
+  if (!out) return fail("no screen is called " + connector);
+  d->stream = zkde_screencast_unstable_v1_stream_output(d->cast, out, ZKDE_SCREENCAST_UNSTABLE_V1_POINTER_HIDDEN);
   zkde_screencast_stream_unstable_v1_add_listener(d->stream, &Impl::streamListener, d.get());
   wl_display_flush(d->dpy);
   return true;

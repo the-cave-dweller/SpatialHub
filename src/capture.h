@@ -34,6 +34,9 @@ public:
 
   /* Asks the compositor for a stream of the window with that uuid (uuid from `ctl windows`). */
   bool start(const std::string &uuid, std::string *err = nullptr);
+  /* (2.0) The same of a whole screen, by its connector: the desktop as it is seen, without the pointer and without the windows whose
+     `exclude_from_capture` is set (ours, or it would see itself) */
+  bool startOutput(const std::string &connector, std::string *err = nullptr);
   void stop();
   bool running() const;
 
