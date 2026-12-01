@@ -29,6 +29,18 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.77 (rama `caratulas-adorno`, sin publicar): la tira, al lado del puntero, y volver a Juegos (v1.77)
+
+- Rodolfo: «que la barra se mueva al extremo mas cercano al puntero». La tira de letras y su botón pasan, con un fundido, al borde izquierdo o al derecho, el que quede más cerca del puntero (en el centro, entre el 42 % y el 58 %, se quedan donde estaban); la ola de las letras sale siempre hacia
+  fuera.
+- «y que haya un boton de back algo obvio cuando una perdona lo presione y quiera volver a sus juegos»: en Integraciones y en Efectos, cuando se llega por los botones de una carátula, **«← Juegos»** antes del título, en el color del modo. Vuelve a la lista **donde estaba** (también el «Atrás» de Efectos, que
+  volvía arriba del todo).
+- **El engranaje de la fila de arriba se escapaba**: cae en la franja que corre la lista, y al ir a pulsarlo la lista se iba. Al llevar el puntero a los botones de una carátula (o a su 2D | 3D) la lista no corre, y en la franja espera 0,15 s para no moverse de paso.
+- **Dos animaciones compartían clave**: la ola de las letras con el botón del segundo monitor (1.74), que la dejaba a medias. Cada una lleva la suya.
+- Una revisión encontró y quedó arreglado antes de publicarlo: la ola ya no pedía repintar y se quedaba quieta, la tira no cambiaba de lado yendo por los márgenes, un engranaje que pasa bajo el ratón paraba la lista, el botón de la izquierda podía caer sobre «Informar de un error», y con la
+  vista previa puesta el «Atrás» de Efectos perdía el sitio de la lista.
+- PROBADO en un KWin aparte con clics de mentira: la tira en cada lado, una letra y el botón por la izquierda, engranaje (de golpe y acercándose en 0,4 s), volver, y la lista en su sitio. El botón en Efectos, dibujado y sin pulsar. **SIN PROBAR** en el monitor.
+
 ## Versión 1.76 (rama `caratulas-adorno`, sin publicar): el panel, sin barras (v1.76)
 
 - Rodolfo: «abajo del scrollbar si pon un botoncito que active o desactive el drag por puntero, pero deja todo ya sin scrollbars». Ninguna pestaña lleva ya barra: todas corren con el puntero cerca de su borde, y con la rueda. Fuera de Juegos la franja es más estrecha (58 puntos) y espera 0,4 s, y mientras

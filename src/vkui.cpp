@@ -449,6 +449,11 @@ bool Hud::buildAtlas(std::string *err) {
       return std::min(std::fabs(lens) - 2.4f, std::hypot(x - 32.0f, y - 32.0f) - 7.0f);
     };
     dibujo([&](float x, float y) { return eye(x, y); }, &icoEye_);
+    /* (v1.77) back: a thick arrow to the left */
+    dibujo([&](float x, float y) {
+      const float d = std::min(distSegmento(x, y, 12.0f, 32.0f, 54.0f, 32.0f), std::min(distSegmento(x, y, 12.0f, 32.0f, 30.0f, 14.0f), distSegmento(x, y, 12.0f, 32.0f, 30.0f, 50.0f)));
+      return d - 4.2f;
+    }, &icoBack_);
     /* (v1.76) scrolling with the mouse near the edges: the pointer between two arrows */
     dibujo([&](float x, float y) {
       float d = std::min(distSegmento(x, y, 32.0f, 6.0f, 22.0f, 16.0f), distSegmento(x, y, 32.0f, 6.0f, 42.0f, 16.0f));
@@ -1878,10 +1883,12 @@ float Hud::anima(uint64_t clave, float objetivo, float tau, float rango, float d
 }
 
 bool Hud::ratonVivo(float mx, float my) const {
-  if (!animar_ || !st_.panel) return false;
+  if (!st_.panel) return false;
   int item = -1, sub = 0;
   float fr = 0.0f;
-  if (hitDetalle(mx, my, &item, &sub, &fr) != HitPanelItem || item < 0 || (size_t)item >= st_.items.size()) return false;
+  const Hit h = hitDetalle(mx, my, &item, &sub, &fr);
+  if (h == HitPanelLetters) return true;   /* (v1.77) the letters' wave goes with the mouse */
+  if (!animar_ || h != HitPanelItem || item < 0 || (size_t)item >= st_.items.size()) return false;
   const ItemPanel &it = st_.items[(size_t)item];
   return it.tipo == ItemPanel::Juego && !it.gris;
 }
@@ -2921,6 +2928,7 @@ void Hud::dibujaPanel(int vw, int vh) {
      (Barlow) and its measures (overlay/frame_layout.hpp: a 1280 x 720 design canvas, the 56 bar, the contents of 980 at the
      centre, the tiles from 88 and the card from 304) */
   const bool marco = st_.marco;
+  panelBack_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
   auto hex = [](uint32_t c, int k) { return (float)((c >> (16 - 8 * k)) & 0xFFu) / 255.0f; };
   float accent[3] = {st_.acentoPanel[0], st_.acentoPanel[1], st_.acentoPanel[2]};
   if (st_.sin3D) accent[0] = marca::rojo()[0], accent[1] = marca::rojo()[1], accent[2] = marca::rojo()[2];   /* (v1.18) ShaderHub, in red */
@@ -3287,11 +3295,24 @@ void Hud::dibujaPanel(int vw, int vh) {
        tamaño») the card reached the bottom and covered «Informar de un error», which falls on its left: if it does not fit
        beside it, the card leaves it its line. MEASURED by painting at 1366x768 and 1280x720 */
     const float finBotones = panelPuerto_.w > 0.0f ? panelPuerto_.x + panelPuerto_.w : panelError_.x + panelError_.w;
-    const float sitioError = (panelError_.w > 0.0f && izqC < finBotones + 12.0f * s) ? panelError_.h + 12.0f * s : 0.0f;
+    /* (v1.77) 12 of air and, outside the card on the left, the 42 of the edge scrolling button */
+    const float sitioError = (panelError_.w > 0.0f && izqC < finBotones + 54.0f * s) ? panelError_.h + 12.0f * s : 0.0f;
     const Rect tarjeta{izqC, F.y + arribaC * s, anchoC * s, std::max(160.0f, std::min(700.0f * s, F.h - arribaC * s - 16.0f * s - sitioError))};
     relleno(tarjeta, 8.0f * s, pal_.tarjeta, 0.97f);
     fuente_ = hayBarlow_ ? 2 : 0;
-    text(nombrePest(st_.pestana), tarjeta.x + 18.0f * s, tarjeta.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+    /* (v1.77) opened from a cover of Juegos (its gear or its effects): the way back, before the title and in the accent. Rodolfo: «que haya un boton
+       de back algo obvio cuando una perdona lo presione y quiera volver a sus juegos» */
+    float titleX = tarjeta.x + 18.0f * s;
+    if (!st_.backTo.empty()) {
+      const float tamB = 15.0f * s, wT = textWidth(st_.backTo, tamB);
+      panelBack_ = {tarjeta.x + 14.0f * s, tarjeta.y + 10.0f * s, 44.0f * s + wT + 16.0f * s, 34.0f * s};
+      const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
+      mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
+      icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
+      text(st_.backTo, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
+      titleX = panelBack_.x + panelBack_.w + 16.0f * s;
+    }
+    text(nombrePest(st_.pestana), titleX, tarjeta.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
     fuente_ = hayBarlow_ ? 1 : 0;
     panelCuerpo_ = {tarjeta.x + 6.0f * s, tarjeta.y + 52.0f * s, tarjeta.w - 12.0f * s, tarjeta.h - 52.0f * s - 44.0f};
     pieCaja = {tarjeta.x, tarjeta.y + tarjeta.h - 44.0f, tarjeta.w, 44.0f};
@@ -3492,7 +3513,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (running_ == 0.0f) edgeIn_ = -1.0;
     else if (edgeIn_ < 0.0) edgeIn_ = t;
-    if (running_ != 0.0f && st_.pestana != 1 && t - edgeIn_ < edge::kWait) running_ = 0.0f, animando_ = true;   /* (v1.76) not yet */
+    if (running_ != 0.0f && t - edgeIn_ < edge::wait(st_.pestana == 1)) running_ = 0.0f, animando_ = true;   /* (v1.76) not yet */
     if (running_ != 0.0f && animar_) {
       if (edgeAt_ > 0.0) st_.corrida = std::max(0.0f, std::min(tope, st_.corrida + running_ * (float)std::min(0.05, t - edgeAt_)));
       edgeAt_ = t, animando_ = true;
@@ -3995,6 +4016,7 @@ void Hud::dibujaPanel(int vw, int vh) {
            tab»), sub 3. Each one comes out if it has its help: inside a game, the gear does not (Integraciones goes in
            grey) and the effects do, in that game's */
         /* (v1.18) they come and go with the card's highlight, and go where their place falls on the tilted card */
+        if (!it.ayudas.empty()) z.gear = {cara.x + cara.w - 44.0f, cara.y + 2.0f, 42.0f, 42.0f};   /* (v1.77) where its gear is, or will be on hovering */
         if ((hov || rc > 0.004f) && !it.ayudas.empty()) {
           auto boton = [&](const Rect &b0, const Rect &ico, int cual, float seen) {
             const bool hb = hov && dentro && b0.inside(mx_, my_);
@@ -4021,6 +4043,7 @@ void Hud::dibujaPanel(int vw, int vh) {
           const Rect column{eng.x - 6.0f, eng.y - 6.0f, 42.0f, 42.0f + 36.0f * (float)below};
           if (hov && conEng && below > 0 && eng.inside(mx_, my_)) gearOpen_ = kf;
           else if (gearOpen_ == kf && !(hov && column.inside(mx_, my_))) gearOpen_ = 0;
+          if (gearOpen_ == kf) z.gear = column;
           const bool open = gearOpen_ == kf || !conEng;   /* without a gear (inside a game), what there is goes in its place */
           const float out = conEng ? anima(clv(41, kf), open ? 1.0f : 0.0f, 0.060f) : 1.0f;
           float down = conEng ? 36.0f : 0.0f;
@@ -4140,43 +4163,52 @@ void Hud::dibujaPanel(int vw, int vh) {
     panelScrollTope_ = tope;
     mask9(panelScrollPulgar_, 0, 3.0f, 1.0f, 1.0f, 1.0f, 0.30f);
   }
-  /* (v1.74) the strip of letters, outside the section's right edge: the one the list is at in the accent, and around the mouse a wave that
-     takes them out and enlarges them, as in the Niagara launcher. On pressing or dragging, the list goes to that letter */
-  lettersBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};
-  if (!letters_.empty()) {
+  /* (v1.74) the strip of letters, outside the section's edge: the one the list is at in the accent, and around the mouse a wave that
+     takes them out and enlarges them, as in the Niagara launcher. On pressing or dragging, the list goes to that letter. (v1.77) On the side
+     the mouse is nearer to, fading from one to the other (Rodolfo: «que la barra se mueva al extremo mas cercano al puntero»); and under it, the
+     button that turns on and off scrolling with the mouse near the edges (v1.76) */
+  lettersBox_ = edgeBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  const bool withEdge = marco && tope > 0.0f && !st_.depuracion && !st_.vistaEfectos;
+  if (!letters_.empty() || withEdge) {
+    stripSide();
+    const bool roomLeft = panelCuerpo_.x - 74.0f > panelCaja_.x;
+    const float toRight = anima(clv(74), stripLeft_ && roomLeft ? 0.0f : 1.0f, 0.070f);
     const int n = (int)letters_.size();
-    const float x = panelCuerpo_.x + panelCuerpo_.w + 34.0f, step = games::stripStep(n, panelCuerpo_.h);
-    const float y0 = panelCuerpo_.y + games::stripY(0, n, panelCuerpo_.h) - 0.5f * step;
-    lettersBox_ = {x - 20.0f, y0 - 8.0f, 86.0f, step * (float)n + 16.0f};
-    const bool over = lettersBox_.inside(mx_, my_);
-    const float w = anima(clv(40, 1), over ? 1.0f : 0.0f, 0.070f);
+    const float step = games::stripStep(n, panelCuerpo_.h), y0 = panelCuerpo_.y + games::stripY(0, n, panelCuerpo_.h) - 0.5f * step;
     int here = 0;
     for (int k = 0; k < n; k++)
       if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
-    const float fit = std::min(1.0f, step / 17.0f);
-    for (int k = 0; k < n; k++) {
-      const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h), near = w * games::wave(y - my_);
-      const float size = (13.0f + 13.0f * near) * fit, lit = k == here ? 1.0f : 0.0f;
-      if (letters_[(size_t)k].text == "*" || letters_[(size_t)k].text == "!") {   /* (v1.75) the top (favourites and recent) and the hidden ones */
-        const bool top = letters_[(size_t)k].text == "*";
-        icono({x + 34.0f * near - 0.5f * size - 1.0f, y - 0.5f * size - 1.0f, size + 2.0f, size + 2.0f}, top ? icoStar_ : icoEyeShut_, mezcla(ink[0], accent[0], lit), mezcla(ink[1], accent[1], lit),
-              mezcla(ink[2], accent[2], lit), std::min(1.0f, 0.42f + 0.50f * lit + 0.58f * near));
-        continue;
+    auto side = [&](bool left, float seen) {
+      if (seen < 0.01f) return;
+      const bool live = left == (stripLeft_ && roomLeft);   /* the one it is going to: what is clicked is there */
+      const float x = left ? panelCuerpo_.x - 34.0f : panelCuerpo_.x + panelCuerpo_.w + 34.0f, out = left ? -34.0f : 34.0f;
+      if (n > 0) {
+        const Rect box{left ? x - 66.0f : x - 20.0f, y0 - 8.0f, 86.0f, step * (float)n + 16.0f};
+        if (live) lettersBox_ = box;
+        const float w = anima(clv(75, left ? 2 : 1), live && box.inside(mx_, my_) ? 1.0f : 0.0f, 0.070f), fit = std::min(1.0f, step / 17.0f);
+        for (int k = 0; k < n; k++) {
+          const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h), near = w * games::wave(y - my_);
+          const float size = (13.0f + 13.0f * near) * fit, lit = k == here ? 1.0f : 0.0f, alpha = seen * std::min(1.0f, 0.42f + 0.50f * lit + 0.58f * near);
+          const float cr = mezcla(ink[0], accent[0], lit), cg = mezcla(ink[1], accent[1], lit), cb = mezcla(ink[2], accent[2], lit);
+          const std::string &t = letters_[(size_t)k].text;
+          if (t == "*" || t == "!")   /* (v1.75) the top (favourites and recent) and the hidden ones */
+            icono({x + out * near - 0.5f * size - 1.0f, y - 0.5f * size - 1.0f, size + 2.0f, size + 2.0f}, t == "*" ? icoStar_ : icoEyeShut_, cr, cg, cb, alpha);
+          else
+            text(t, x + out * near, y - 0.62f * size, size, cr, cg, cb, alpha, true);
+        }
       }
-      text(letters_[(size_t)k].text, x + 34.0f * near, y - 0.62f * size, size, mezcla(ink[0], accent[0], lit), mezcla(ink[1], accent[1], lit), mezcla(ink[2], accent[2], lit),
-           std::min(1.0f, 0.42f + 0.50f * lit + 0.58f * near), true);
-    }
-  }
-  /* (v1.76) under the strip, the button that turns on and off scrolling with the mouse near the edges */
-  edgeBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};
-  if (marco && tope > 0.0f && !st_.depuracion && !st_.vistaEfectos) {
-    const float cx = panelCuerpo_.x + panelCuerpo_.w + 34.0f;
-    edgeBox_ = {cx - 14.0f, panelCuerpo_.y + panelCuerpo_.h + 8.0f, 28.0f, 28.0f};
-    const bool he = edgeBox_.inside(mx_, my_);
-    const float re = realce(clv(42, 1), he), on = anima(clv(43, 1), st_.edgeScroll ? 1.0f : 0.0f, 0.060f);
-    mask9(edgeBox_, 0, R(14.0f), mezcla(1.0f, accent[0], on), mezcla(1.0f, accent[1], on), mezcla(1.0f, accent[2], on), 0.06f + 0.12f * on + 0.08f * re);
-    icono({edgeBox_.x + 5.0f, edgeBox_.y + 5.0f, 18.0f, 18.0f}, icoEdge_, mezcla(ink[0], accent[0], on), mezcla(ink[1], accent[1], on), mezcla(ink[2], accent[2], on), 0.45f + 0.45f * on + 0.10f * re);
-    if (he) ayudaRaton = idioma::tr(st_.edgeScroll ? "La lista corre al acercar el puntero a su borde. Pulsa para quitarlo (la rueda sigue)" : "La lista corre solo con la rueda. Pulsa para que corra al acercar el puntero a su borde");
+      if (withEdge) {
+        const Rect box{x - 14.0f, panelCuerpo_.y + panelCuerpo_.h + 8.0f, 28.0f, 28.0f};
+        if (live) edgeBox_ = box;
+        const bool he = live && box.inside(mx_, my_);
+        const float re = realce(clv(76, left ? 2 : 1), he), on = anima(clv(77), st_.edgeScroll ? 1.0f : 0.0f, 0.060f);
+        mask9(box, 0, R(14.0f), mezcla(1.0f, accent[0], on), mezcla(1.0f, accent[1], on), mezcla(1.0f, accent[2], on), (0.06f + 0.12f * on + 0.08f * re) * seen);
+        icono({box.x + 5.0f, box.y + 5.0f, 18.0f, 18.0f}, icoEdge_, mezcla(ink[0], accent[0], on), mezcla(ink[1], accent[1], on), mezcla(ink[2], accent[2], on), (0.45f + 0.45f * on + 0.10f * re) * seen);
+        if (he) ayudaRaton = idioma::tr(st_.edgeScroll ? "La lista corre al acercar el puntero a su borde. Pulsa para quitarlo (la rueda sigue)" : "La lista corre solo con la rueda. Pulsa para que corra al acercar el puntero a su borde");
+      }
+    };
+    side(false, toRight);
+    side(true, 1.0f - toRight);
   }
   /* the footer */
   solid(pieCaja.x + 20.0f, pieCaja.y + 2.0f, pieCaja.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
@@ -4625,6 +4657,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (!panelCaja_.inside(mx, my)) return HitNone;
   if (panelCerrar_.inside(mx, my)) return HitPanelCerrar;
   if (st_.marco && panelVolver_.inside(mx, my)) return HitPanelVolver;   /* (v1.16) */
+  if (st_.marco && panelBack_.w > 0.0f && panelBack_.inside(mx, my)) return HitPanelBack;   /* (v1.77) */
   if (panelFijar_.inside(mx, my)) return HitPanelFijar;
   if (panelEsquina_.inside(mx, my)) return HitPanelRedimensionar;
   if (panelLogo_.inside(mx, my)) {   /* the logo: the first tab */
@@ -4774,7 +4807,36 @@ bool Hud::vistaPantalla(float *x, float *y, float *w, float *h, float *corte) co
   return true;
 }
 
+void Hud::setMouse(float x, float y) {
+  const float nx = x / sc_, ny = y / sc_;
+  if (nx != mx_ || ny != my_) {   /* (v1.77) only when it is the mouse that moves, and not the list under it; nor when it is being scrolled with the mouse */
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    edgeHold_ = onCoverButton(nx, ny) && (edgeHold_ || edgeIn_ < 0.0 || t - edgeIn_ < edge::kApproach);
+  }
+  mx_ = nx, my_ = ny;
+}
+
+bool Hud::stripSide() {
+  const bool before = stripLeft_;
+  if (my_ >= panelCuerpo_.y - 60.0f && my_ <= panelCuerpo_.y + panelCuerpo_.h + 60.0f && mx_ >= 0.0f) {
+    const float at = (mx_ - panelCuerpo_.x) / std::max(1.0f, panelCuerpo_.w);
+    if (at < 0.42f) stripLeft_ = true;
+    else if (at > 0.58f) stripLeft_ = false;   /* in the middle it stays where it is */
+  }
+  return stripLeft_ != before;
+}
+
+bool Hud::onCoverButton(float x, float y) const {
+  for (size_t i = 0; i < zonas_.size() && i < st_.items.size(); i++) {
+    if (st_.items[i].tipo != ItemPanel::Juego) continue;
+    const ZonaItem &z = zonas_[i];
+    if (z.gear.inside(x, y) || (!z.subs.empty() && z.subs[0].inside(x, y))) return true;
+  }
+  return false;
+}
+
 float Hud::edgeSpeed() const {
+  if (edgeHold_ && st_.pestana == 1) return 0.0f;   /* (v1.77) */
   if (!st_.panel || !st_.edgeScroll || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
     return 0.0f;
   return edge::speed(my_ - panelCuerpo_.y, panelCuerpo_.h, st_.corrida, std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.pestana != 1);
@@ -4784,7 +4846,7 @@ bool Hud::autodesplazar(float dt) {
   if (const float v = edgeSpeed(); v != 0.0f && autoDir_ == 0) {
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (edgeIn_ < 0.0) edgeIn_ = t;
-    if (st_.pestana != 1 && t - edgeIn_ < edge::kWait) return false;   /* (v1.76) */
+    if (t - edgeIn_ < edge::wait(st_.pestana == 1)) return false;   /* (v1.76) */
     if (animar_) return false;   /* (v1.73) it goes in the painting itself, a frame of the compositor each time (dibujaPanel) */
     const float before = st_.corrida;
     st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), before + v * std::max(0.0f, std::min(dt, 0.1f))));

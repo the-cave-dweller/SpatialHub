@@ -1796,6 +1796,7 @@ struct Overlay::Impl {
     }
     /* (v1.18) or if what is underneath follows the mouse: a cover, which tilts towards it */
     if (hud.ratonVivo((float)ratonX, (float)ratonY)) sucio = true;
+    if (hud.stripSide()) sucio = true;   /* (v1.77) the strip changes side: the margins and the header are all the same hit */
   }
   void panelBoton(bool apretado) {
     int &arrastrando = hud.state().arrastrando;
@@ -1836,7 +1837,7 @@ struct Overlay::Impl {
       sucio = true;
       return;
     }
-    if (h == Hud::HitPanelEdge) {   /* (v1.76) */
+    if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack) {   /* (v1.76, v1.77) */
       golpes.push_back({(int)h, -1, 0, 0.0f, true});
       sucio = true;
       return;

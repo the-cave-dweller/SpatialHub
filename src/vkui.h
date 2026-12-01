@@ -163,6 +163,7 @@ public:
     int peliHz = 0;   /* (v1.18) Movie Mode set the monitor to those hertz (120): the button says so */
     /* ---- the floating settings panel (v0.84) ---- */
     bool panel = false;
+    std::string backTo;       /* (v1.77) where the card's back button leads («Juegos»); empty = there is none */
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
     std::vector<std::string> pestanas;
@@ -506,6 +507,7 @@ public:
     HitPanelFijar,        /* el pin junto al nombre: fijar el panel encima (rama experimental) */
     HitPanelPinPestana,   /* (v1.18) el pin de una pestana: `sub` = cual. Esa se abre de entrada */
     HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
+    HitPanelBack,         /* (v1.77) the way back to Juegos, before the card's title */
     HitPanelEdge,         /* (v1.76) the button under the strip: scrolling with the mouse near the edges, on and off */
     HitPanelLetters,      /* (v1.74) the strip of letters outside Juegos' list */
     HitPanelScroll,       /* (v1.61, Noa3's PR #5) the bar on the right: it is dragged with the left button */
@@ -581,7 +583,8 @@ public:
   void nudgeDepth(int delta);
   void nudgePopout(int delta);
   /* the mouse arrives in the window's real pixels and is taken to the virtual space */
-  void setMouse(float x, float y) { mx_ = x / sc_, my_ = y / sc_; }
+  void setMouse(float x, float y);
+  bool stripSide();   /* (v1.77) the strip of letters goes to the side the mouse is nearer to; true if it changes */
   bool interactive() const { return st_.overlayOn || st_.ask || st_.oemAsk; }
   bool oemAskBounds(float *x, float *y, float *w, float *h) const;   /* (v1.48) for the input region */
 
@@ -740,6 +743,10 @@ private:
   std::vector<Letter> letters_;
   Rect lettersBox_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect edgeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.76) */
+  Rect panelBack_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
+  bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
+  bool onCoverButton(float x, float y) const;   /* (v1.77) over a cover's gear, what comes out of it or its 2D | 3D switch */
+  bool edgeHold_ = false;                       /* (v1.77) the mouse went to one of those: Juegos' list does not run away from it */
   double edgeIn_ = -1.0;                       /* (v1.76) since when the mouse is in the zone (the other tabs) */
   uint64_t gearOpen_ = 0;   /* (v1.75) the cover whose gear has its other buttons out */
   bool listRuns_ = false;   /* (v1.75) Juegos' list is moving: a click on it starts nothing */
@@ -787,7 +794,7 @@ private:
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
   Rect icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
-      icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
+      icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   const Rect &iconoTesela(int k) const;
   /* (v1.16) the mode's palette (Rodolfo: «make the rest of the ui follow the yellow and blue tint on the currently purple
@@ -878,6 +885,7 @@ private:
     std::vector<Rect> subs;   /* a segmented control's options, or a row's cross */
     Rect pista;               /* a slider's track */
     Rect agarre, aspa;        /* (v1.18) an effect's drag handle and delete cross */
+    Rect gear{-1e6f, -1e6f, 0.0f, 0.0f};   /* (v1.77) a cover's buttons: the gear, and what comes out of it while it is open */
     float yCentro = 0.0f;     /* (v1.18) the middle of its height on the screen, even if it is out of sight */
   };
   Rect panelCaja_, panelActualizar_, panelCerrar_, panelCuerpo_, panelIdioma_, panelFijar_;

@@ -1396,6 +1396,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
 void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const std::string &deJuego);
 namespace {
 std::string g_integJuego;     /* the game whose integrations are shown (empty = everybody's) */
+bool g_integFromGames = false; /* (v1.77) it was opened from a cover's gear */
 int g_pestanaPedida = -1;
 double g_copiadoHasta = 0.0;  /* the line just copied: its button says «Copiado» */
 struct Edicion {
@@ -2181,7 +2182,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
   }
   const std::vector<std::string> ids = idsDe(juegos);
   if (que == "volver") {
-    g_integJuego.clear();
+    g_integJuego.clear(), g_integFromGames = false;
     g_pestanaPedida = 2;   /* at the very top */
     return true;
   }
@@ -2608,7 +2609,7 @@ int tomarPestana() {
   return p;
 }
 
-void integracionesDe(const std::string &appid) { g_integJuego = appid; }
+void integracionesDe(const std::string &appid) { g_integJuego = appid, g_integFromGames = false; }
 
 /* (v1.18) the part of the effect sources: it changes while checking or downloading (the panel remakes the tab) */
 std::string firmaEfectos() {
@@ -4108,6 +4109,10 @@ static void pantallasAlPanel(Hud::State &st) {
 }
 void fuentesSolas(bool si) { g_fuentesSolas = si; }
 void efectosDe(const std::string &que) { g_efectosDe = que; }
+void backToGames() {
+  g_integJuego.clear(), g_integFromGames = false;
+  g_efectosDe.clear(), g_efectosDesdeJuegos = false;
+}
 
 /* (v1.18) the bug report's page: the three questions, what is attached (in sight, line by line) and the buttons. Nothing
    leaves the computer until the user sends it on GitHub */
@@ -4800,6 +4805,9 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
    knob where it is. Before, it went back to the saved one half way through the drag */
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   st.edgeScroll = v.correrBorde;   /* (v1.76) */
+  /* (v1.77) */
+  if (st.pestana != 2 && st.pestana != 1) g_integFromGames = false;
+  st.backTo = (st.pestana == 2 && g_integFromGames && !g_integJuego.empty()) || (st.pestana == 5 && g_efectosDesdeJuegos && !g_efectosDe.empty()) ? std::string(idioma::tr("Juegos")) : std::string();
   pantallasAlPanel(st);   /* (v1.18) before anything: it may change the tab */
   std::string idArrastre;
   float fracArrastre = 0.0f;
@@ -4949,7 +4957,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id.rfind("reesc:", 0) == 0) return aplicarReescalado(id.substr(6), sub, frac, aviso);   /* (v1.18) the videos' upscaling */
   if (id.rfind("efx:", 0) == 0) return aplicarEfectos(id.substr(4), sub, frac, aviso);
   if (id.rfind("juego:", 0) == 0 && sub == 2) {
-    g_integJuego = id.substr(6);
+    g_integJuego = id.substr(6), g_integFromGames = true;
     g_pestanaPedida = 2;
     return true;
   }

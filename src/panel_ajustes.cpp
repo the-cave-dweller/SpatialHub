@@ -466,6 +466,26 @@ int cmdAjustes(int argc, char **argv) {
   std::vector<Overlay::RestCover> restCovers;
   bool restRead = false;
   double restWait = 0.0, restLooked = -10.0;
+  float gamesAt = 0.0f;   /* (v1.77) where Juegos' list was on leaving it by a cover's button */
+  /* going to a tab that a button asks for: at the top, except Juegos, which comes back to where it was */
+  auto openTab = [&](int p) {
+    st.pestana = p;
+    st.corrida = p == 1 ? gamesAt : 0.0f;
+    /* (v1.18) outside Efectos (the Back of those of a game opened from Juegos) there is no preview */
+    if (p != 5 && st.vistaProfundidad) {   /* (v1.18) and the depth one */
+      st.vistaProfundidad = false;
+      std::string e2;
+      ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e2);
+    }
+    if (p != 2) st.vistaReescalado = false;   /* (v1.18) the upscaling's belongs to its tab */
+    if (p != 5 && !(p == 2 && st.vistaReescalado) && st.vistaEfectos) {
+      st.vistaEfectos = false;
+      if (quiereVelo && !st.fijado) {
+        rellenar();   /* showPanel lays the panel out at once, and with the previous tab's rows it would cut `corrida` to their height */
+        ov.showPanel(grande, true);
+      }
+    }
+  };
   /* the head of whoever looks, while the covers are out and only with «Seguir la cabeza» on: it is measured by `odysseyvk headstream` (OpenCV
      and the camera, which this light panel does not carry), which says it through a pipe and lets go of the camera as soon as it is told.
      With a session open the camera is the viewer's. On a screen without 3D, only if asked for, and with whichever camera there is (Rodolfo: «que en
@@ -856,6 +876,15 @@ int cmdAjustes(int argc, char **argv) {
             std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
           }
         }
+      } else if (g.tipo == (int)Hud::HitPanelBack) {   /* (v1.77) and where the list was */
+        prefs::backToGames();
+        openTab(1);
+        st.desplegado = -1;
+        st.pie.clear();
+        rellenar();
+        std::printf("[ajustes] back to the games\n");
+        std::fflush(stdout);
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelEdge) {   /* (v1.76) */
         std::string e;
         if (ajuste::fijarEnServeConf("correr_borde", st.edgeScroll ? "no" : "si", &e)) st.edgeScroll = !st.edgeScroll;
@@ -1068,20 +1097,9 @@ int cmdAjustes(int argc, char **argv) {
         if (seguir) {
         const bool cambio = prefs::aplicar(id, subA, g.frac, g.soltado, juegos, &aviso, &cerrar);
         /* (v1.15) the gear of a cover or a game in Integraciones' list: to that tab, at the top */
+        if (st.pestana == 1) gamesAt = st.corrida;
         if (const int p = prefs::tomarPestana(); p >= 0 && !(p == 2 && sinIntegraciones && !sobreVideoPanel)) {
-          st.pestana = p;
-          st.corrida = 0.0f;
-          /* (v1.18) outside Efectos (the Back of those of a game opened from Juegos) there is no preview */
-          if (p != 5 && st.vistaProfundidad) {   /* (v1.18) and the depth one */
-            st.vistaProfundidad = false;
-            std::string e2;
-            ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e2);
-          }
-          if (p != 2) st.vistaReescalado = false;   /* (v1.18) the upscaling's belongs to its tab */
-          if (p != 5 && !(p == 2 && st.vistaReescalado) && st.vistaEfectos) {
-            st.vistaEfectos = false;
-            if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
-          }
+          openTab(p);
         }
         if (!aviso.empty()) st.pie = aviso;
         if (cambio) {
