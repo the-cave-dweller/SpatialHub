@@ -29,6 +29,24 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.96: fondos animados para el escritorio (v1.96)
+
+- Rodolfo: «que tambien se ofrezca poner videos en loop o sin loop de wallpaper (…) indicar que deben ir en la carpeta de
+  videos y Wallpapers, pon un boton para bajarlos de youtube si se quiere», «que Shaderhub tambien tenga fondos de video,
+  solo no 3d, para su pantalla», «y que haya wallpaper basicos no 3d tambien ahi» y «que el wallpaper sea opcional,
+  estructura mejor los menus en ese aspecto».
+  - **Pestaña nueva, «Fondos»**, del monitor elegido arriba: un interruptor, apagado de fábrica, y solo lo que toca según lo
+    que se elige. Sale en el escritorio y donde Plasma puede ponerlo.
+  - **Una escena** (burbujas, nieve, estrellas o luces) o **un vídeo** de `Vídeos/Wallpapers`, con o sin bucle (sin él se
+    queda en su última imagen), sin sonido. Cada monitor guarda el suyo.
+  - Es un fondo de Plasma de verdad (`plasma/org.spatialhub.wallpaper`): los iconos, los widgets y los paneles quedan encima,
+    y al apagarlo vuelve el que había. Con una ventana maximizada o a pantalla completa encima, se para.
+  - **«Bajar un vídeo de YouTube»**: se copia el enlace y se pulsa; con `yt-dlp`, solo la imagen y hasta 4K, en esa carpeta.
+    Solo acepta enlaces de YouTube, y el enlace nunca pasa por una consola.
+  - Desinstalar devuelve a cada pantalla el fondo de Plasma.
+  - PROBADO en un Plasma 6.8 aparte: poner una escena, cambiar a un vídeo con apóstrofo en el nombre y quitarlo. La bajada,
+    con un `yt-dlp` de mentira: no se ha bajado nada de YouTube. `tools/prueba_wallpaper.cpp`.
+
 ## Versión 1.95: el servicio, con cualquier sistema de arranque (v1.95)
 
 - Rodolfo: «recuerda soportar otros sistemas de arranque populares que no son systemd». Todo lo del servicio era

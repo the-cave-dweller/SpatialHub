@@ -19,7 +19,7 @@ WallpaperItem {
     }
     Loader {
         anchors.fill: parent
-        active: root.mode === "video" && root.configuration.File !== ""
+        active: root.mode === "video" && root.configuration.File !== "" && !(root.configuration.Depth && root.configuration.Stereo)
         source: active ? "Video.qml" : ""
         onLoaded: {
             item.file = Qt.binding(() => root.configuration.File)
@@ -34,6 +34,7 @@ WallpaperItem {
         source: active ? "Scene.qml" : ""
         onLoaded: {
             item.mode = Qt.binding(() => root.mode)
+            item.empty = Qt.binding(() => root.configuration.Depth)
             item.still = Qt.binding(() => root.still)
         }
     }

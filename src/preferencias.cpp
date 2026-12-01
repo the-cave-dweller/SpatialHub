@@ -35,6 +35,7 @@ extern char **environ;
 
 #include "ajuste.h"
 #include "atajos.h"
+#include "wallpaper.h" /* (v1.96) the desktop's wallpaper */
 #include "service.h"   /* (v1.95) the service under any init system */
 #include "informe.h"   /* (v1.18) the bug report for GitHub */
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
@@ -4417,6 +4418,134 @@ static void pantallasAlPanel(Hud::State &st) {
   /* without 3D the 3D tab does not open: the default becomes Juegos (or Ajustes, if Juegos is grey) */
   if (st.sin3D && st.pestana == 0) st.pestana = (st.pestanaGris.size() > 1 && st.pestanaGris[1]) ? 3 : 1;
 }
+/* ---- (v1.96) the wallpapers' tab (wallpaper.h): of the monitor chosen in the top bar ---- */
+static std::string connectorChosen(const Hud::State &st) {
+  return st.pantalla >= 0 && (size_t)st.pantalla < g_pantallasVistas.size() ? g_pantallasVistas[(size_t)st.pantalla].conector : std::string();
+}
+static std::string g_wallConnector;   /* what the rows on sight are of */
+static wallpaper::Choice wallpaperHere(const Hud::State &st) {
+  const std::string on = connectorChosen(st);
+  return on.empty() ? wallpaper::Choice{} : wallpaper::of(pantallas::keyOf(on));
+}
+static std::string homeShort(const std::string &path) {
+  const char *h = std::getenv("HOME");
+  return h && *h && path.rfind(std::string(h) + "/", 0) == 0 ? "~" + path.substr(std::strlen(h)) : path;
+}
+static std::string videoName(const std::string &path) {
+  std::string n = path.substr(path.rfind('/') + 1);
+  if (const size_t dot = n.rfind('.'); dot != std::string::npos) n.resize(dot);
+  return n;
+}
+static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
+  auto put = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id.empty() ? id : "wall:" + id);
+  };
+  g_wallConnector = connectorChosen(st);
+  const wallpaper::Choice c = wallpaperHere(st);
+  Hud::ItemPanel s;
+  s.tipo = Hud::ItemPanel::Seccion, s.talCual = true;
+  s.rotulo = st.pantalla >= 0 && (size_t)st.pantalla < st.pantallas.size() ? idioma::trf("Fondo de {}", {st.pantallas[(size_t)st.pantalla].rotulo}) : std::string(idioma::tr("Fondos"));
+  put(s, "");
+  Hud::ItemPanel on;
+  on.tipo = Hud::ItemPanel::Interruptor, on.pildora = true, on.rotulo = idioma::tr("Fondo animado"), on.valor = c.on;
+  on.ayuda = idioma::tr("Apagado, el fondo de Plasma que tenías. Encendido, uno en movimiento, con tus iconos y widgets encima; cada monitor tiene el suyo.");
+  put(on, "on");
+  if (!c.on) return;
+  const bool video = c.mode == wallpaper::kVideo;
+  Hud::ItemPanel what;
+  what.tipo = Hud::ItemPanel::Opciones, what.rotulo = idioma::tr("Qué se ve");
+  what.opciones = {idioma::tr("Una escena"), idioma::tr("Un vídeo")};
+  what.elegido = video ? 1 : 0;
+  what.estadosOpc = {0, wallpaper::canPlay() ? 0 : 2};
+  what.ayudas = {"", wallpaper::canPlay() ? std::string() : std::string(idioma::tr("Hace falta QtMultimedia (qt6-multimedia)"))};
+  put(what, "what");
+  if (!video) {
+    Hud::ItemPanel which;
+    which.tipo = Hud::ItemPanel::Opciones, which.rotulo = idioma::tr("Escena");
+    which.opciones = {idioma::tr("Burbujas"), idioma::tr("Nieve"), idioma::tr("Estrellas"), idioma::tr("Luces")};
+    which.elegido = (int)(std::find(wallpaper::scenes().begin(), wallpaper::scenes().end(), c.mode) - wallpaper::scenes().begin());
+    put(which, "scene");
+    return;
+  }
+  const std::vector<std::string> files = wallpaper::videos();
+  if (files.empty()) {
+    Hud::ItemPanel none;
+    none.tipo = Hud::ItemPanel::Info, none.rotulo = idioma::tr("Pon tus vídeos en la carpeta Wallpapers de tus vídeos");
+    none.nota = homeShort(wallpaper::folder());
+    put(none, "");
+  } else {
+    Hud::ItemPanel list;
+    list.tipo = Hud::ItemPanel::Desplegable, list.elegido = -1;
+    for (size_t k = 0; k < files.size(); k++) {
+      list.opciones.push_back(videoName(files[k]));
+      list.ayudas.push_back("");
+      list.estadosOpc.push_back(0);
+      if (files[k] == c.file) list.elegido = (int)k;
+    }
+    list.valorTexto = list.elegido >= 0 ? list.opciones[(size_t)list.elegido] : std::string(idioma::tr("Elige un vídeo"));
+    put(list, "file");
+    Hud::ItemPanel loop;
+    loop.tipo = Hud::ItemPanel::Interruptor, loop.rotulo = idioma::tr("Repetir en bucle"), loop.valor = c.loop;
+    loop.ayuda = idioma::tr("Sin él, se ve una vez y se queda en su última imagen");
+    put(loop, "loop");
+  }
+  Hud::ItemPanel open;
+  open.tipo = Hud::ItemPanel::Boton, open.rotulo = idioma::tr("Tu carpeta de vídeos de fondo"), open.nota = homeShort(wallpaper::folder());
+  open.valorTexto = idioma::tr("Abrir"), open.valor = true;
+  put(open, "folder");
+  const wallpaper::Progress p = wallpaper::downloading();
+  Hud::ItemPanel yt;
+  yt.tipo = Hud::ItemPanel::Boton, yt.rotulo = idioma::tr("Bajar un vídeo de YouTube");
+  const bool busy = p.percent >= 0 && !p.ended;
+  yt.nota = !wallpaper::canDownload() ? std::string(idioma::tr("Hace falta yt-dlp"))
+            : busy                    ? idioma::trf("Bajando… {} %", {std::to_string(p.percent)})
+            : p.ended                 ? std::string(idioma::tr(p.good ? "Bajado: ya está en la lista" : "No se pudo bajar"))
+                                      : std::string(idioma::tr("Copia su enlace y pulsa el botón"));
+  yt.valorTexto = idioma::tr("Pegar y bajar"), yt.valor = wallpaper::canDownload() && !busy;
+  yt.ayuda = idioma::tr("Solo la imagen, sin sonido, hasta 4K. Baja lo que sea tuyo o tengas permiso de usar.");
+  put(yt, "youtube");
+}
+static bool applyWallpaper(const std::string &id, int sub, std::string *notice) {
+  if (id == "folder") return wallpaper::openFolder();
+  std::string err;
+  if (id == "youtube") {
+    const std::string link = wallpaper::youtube(wallpaper::copied());
+    const bool ok = !link.empty() && wallpaper::download(link, &err);
+    if (notice) *notice = link.empty() ? std::string(idioma::tr("Copia primero el enlace de un vídeo de YouTube")) : ok ? std::string(idioma::tr("Bajando el vídeo…")) : idioma::trf("No se pudo bajar: {}", {err});
+    return true;
+  }
+  if (g_wallConnector.empty()) return false;
+  const std::string key = pantallas::keyOf(g_wallConnector);
+  wallpaper::Choice c = wallpaper::of(key);
+  if (id == "on") c.on = !c.on;
+  else if (id == "what") {
+    if (sub == 1) {
+      c.mode = wallpaper::kVideo;
+      const std::vector<std::string> files = wallpaper::videos();
+      if (c.file.empty() && !files.empty()) c.file = files.front();
+    } else {
+      c.mode = wallpaper::scenes().front();
+    }
+  } else if (id == "scene") {
+    if (sub < 0 || (size_t)sub >= wallpaper::scenes().size()) return false;
+    c.mode = wallpaper::scenes()[(size_t)sub];
+  } else if (id == "file") {
+    const std::vector<std::string> files = wallpaper::videos();
+    if (sub < 0 || (size_t)sub >= files.size()) return false;
+    c.file = files[(size_t)sub];
+  } else if (id == "loop") {
+    c.loop = !c.loop;
+  } else if (id == "stereo") {
+    if (sub < 0 || sub > 2) return false;
+    c.stereo = sub;
+  } else {
+    return false;
+  }
+  const bool ok = wallpaper::choose(g_wallConnector, key, c, &err);
+  if (notice) *notice = !ok ? idioma::trf("No se pudo poner el fondo: {}", {err}) : id == "on" ? std::string(idioma::tr(c.on ? "Fondo animado encendido" : "De vuelta el fondo de Plasma que tenías")) : std::string();
+  return ok;
+}
 void fuentesSolas(bool si) { g_fuentesSolas = si; }
 void efectosDe(const std::string &que) { g_efectosDe = que; }
 void backToGames() {
@@ -4648,7 +4777,9 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
      (2) is no longer shown (its rows go in 3); 3, formerly «Programa», is called «Ajustes». With an empty name the others
      keep their number. */
   /* (v1.15) 2, the Rendimiento one no longer shown, is now Integraciones: it stays between Juegos and Ajustes */
-  st.pestanas = {"", idioma::tr("Juegos"), idioma::tr("Integraciones"), idioma::tr("Ajustes"), "FG", idioma::tr("Efectos")};   /* (v1.18) and FG, and the effects */
+  st.pestanas = {"", idioma::tr("Juegos"), idioma::tr("Integraciones"), idioma::tr("Ajustes"), "FG", idioma::tr("Efectos"),   /* (v1.18) and FG, and the effects */
+                 /* (v1.96) the wallpapers: only on the desktop and where Plasma takes them */
+                 st.onDesktop && !st.pantallas.empty() && wallpaper::possible() ? std::string(idioma::tr("Fondos")) : std::string()};
   st.ordenPestanas = panellayout::tabOrder(tabsOrder());   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
   st.sinRedPanel = v.expSinRed == "si" || v.expSinRed == "suelo" || v.expSinRed == "imagen";
   /* (v1.59) over a game left in the OEM mode, its purple */
@@ -4680,7 +4811,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         conLoSuyo == 0 ? std::string(idioma::tr("Todos igual")) : idioma::trf("{} con lo suyo", {std::to_string(conLoSuyo)}),
         st.actualizacion.empty() ? std::string("OdysseyVK ") + ODYSSEYVK_VERSION : idioma::trf("Hay la {}", {st.actualizacion}),
         notaFg(),   /* (v1.18) FG's: the running game's multiplier (X2, X3, X4) or Apagada */
-        std::string(idioma::tr(efectosTodos ? "Encendidos" : "Apagados"))};
+        std::string(idioma::tr(efectosTodos ? "Encendidos" : "Apagados")),
+        std::string(idioma::tr(wallpaperHere(st).on ? "Encendido" : "Apagado"))};
     /* (v1.90) something was changed from Steam: the tab says so without hovering it */
     st.pestanasAviso.assign(st.pestanas.size(), false);
     if (const size_t n = integ::offersNow(idsDe(juegos)); n > 0 && !g_sobreVideo) {
@@ -5114,6 +5246,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     filasFg(st, ids);   /* (v1.18) MAKO's frame generation */
   } else if (st.pestana == 5) {
     filasEfectos(st, ids, juegos);   /* (v1.18) the ReShade effects */
+  } else if (st.pestana == 6) {
+    wallpaperRows(st, ids);   /* (v1.96) */
   } else {
     /* (v1.75) as the Niagara launcher has it: the favourites and the last played at the top, then all of them by letter, and the hidden ones
        folded at the end. Rodolfo: «adquiere el comportamiento de niagara, juegos favoritos y recientemente usados arriba, se añaden con un icono
@@ -5500,6 +5634,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     avisarVisor({}, {{"fuente_profundidad", kVal[next]}});   /* at once */
     return true;
   }
+  if (id.rfind("wall:", 0) == 0) return applyWallpaper(id.substr(5), sub, aviso);   /* (v1.96) */
   if (id == "cursor_3d") {   /* (v1.59): the viewer, the service and this panel look at serve.conf */
     if (sub != 0 && sub != 1) return false;
     if (!fija(id, sub == 1 ? "si" : "no")) return false;
