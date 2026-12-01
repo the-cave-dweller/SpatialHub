@@ -136,6 +136,39 @@ int main() {
     std::snprintf(t, sizeof t, "no cover shows its back: at the worst %.2f (before, %.2f); the rest turn as they did (%.4f) and without a jump (%.4f)", after, before, moved, jump);
     check(before < 0.0 && after > 0.20 && moved < 1e-9 && jump < 0.02, t);
   }
+  {   /* (v1.84) up and down, with the heads of Rodolfo's log: resting 4.7 cm over the middle at 69 cm, it rises 2.6 and goes back */
+    Head h;
+    auto pitchOf = [](const Head &a) {
+      Pose p;
+      double pitch = 0.0;
+      towardsHead(p, pitch, a.x, a.y, 2160);
+      return pitch * 57.2958;
+    };
+    for (int k = 0; k < 120; k++) h.follow(true, 0.0, 4.7, 69.0, 1.0 / 60.0);
+    const double still = pitchOf(h);
+    for (int k = 0; k < 60; k++) h.follow(true, 0.0, 7.3, 69.0, 1.0 / 60.0);
+    const double up = pitchOf(h);
+    for (int k = 0; k < 60; k++) h.follow(true, 0.0, 2.1, 69.0, 1.0 / 60.0);
+    const double down = pitchOf(h);
+    for (int k = 0; k < 600; k++) h.follow(true, 0.0, 40.0, 69.0, 1.0 / 60.0);
+    const double most = pitchOf(h);
+    std::snprintf(t, sizeof t, "up and down: still %.2f degrees, 2.6 cm up %.1f, 2.6 down %.1f, and never over %.1f", still, up, down, most);
+    check(std::fabs(still) < 0.1 && up > 6.5 && down < -6.0 && most < 17.3, t);
+    double lean[3] = {0.0, 0.0, 0.0};
+    for (int k = 0; k < 3; k++) {
+      Pose p = onRing((double)k, 3840, 2160, 6, 0.0);
+      towardsHead(p, lean[k], 0.0, -1.0, 2160);
+    }
+    check(lean[0] == kHeadPitch && lean[1] < lean[0] && lean[2] < 0.75 * lean[0] && lean[2] > 0.4 * lean[0], "the one in the middle carries it, and those at the sides less and less");
+    for (int k = 0; k < 600; k++) h.follow(false, 0.0, 0.0, 0.0, 1.0 / 60.0);
+    check(std::fabs(pitchOf(h)) < 0.3, "and without a face, upright again");
+    Head s;
+    s.follow(true, 0.0, 4.7, 69.0, 1.0 / 60.0);
+    double step = 0.0, last = 0.0;
+    for (int k = 0; k < 120; k++) s.follow(true, 0.0, 4.7 + 0.15 * (k % 2 ? 1.0 : -1.0), 69.0, 1.0 / 60.0), step = std::max(step, std::fabs(pitchOf(s) - last)), last = pitchOf(s);
+    std::snprintf(t, sizeof t, "a pose that trembles 1.5 mm moves it %.2f degrees a frame", step);
+    check(step < 0.15, t);
+  }
   std::printf("%s\n", bad ? "FAILED" : "all right");
   return bad != 0;
 }

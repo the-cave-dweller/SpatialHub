@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.84: las carátulas en reposo, más inclinadas arriba y abajo (v1.84)
+
+- Rodolfo: «ya salieron bien», y «conviene hacer mas marcada la inclinacion hacia arriba y abajo al subir y bajar la vista del usuario». MEDIDO en su registro (187 posturas): en un minuto la cabeza sube y baja unos 5 cm, alrededor de 4,7 por encima del centro del panel. La cuenta los repartía entre 20 cm y desde el centro: **±1,3°**, con parte del
+  recorrido gastada de entrada. Ahora va sobre el 8,5 % de la distancia (6 cm), hasta 17° (antes 10), y **desde la altura a la que descansa la cabeza**, que es la que tiene al salir las carátulas y la va siguiendo despacio (20 s): con su movimiento, ±7,5°. De lado a lado, como estaba.
+- Las de los lados se inclinan menos cuanto más de perfil están: con lo mismo que la del centro parecían caerse.
+- PROBADO: `tools/prueba_attract.cpp` (con sus medidas, los topes, una postura que tiembla 1,5 mm: 0,06° por cuadro) y fotos en un KWin aparte con la cabeza simulada. **SIN PROBAR** con su cámara.
+
 ## Versión 1.83: las carátulas en reposo, siempre de frente (v1.83)
 
 - Rodolfo: «se me mostraron las caratulas por detras, lo revisas porfa». CALCULADO con la misma cuenta que las dibuja: las de las orillas giraban **más de 90° respecto a quien mira** y enseñaban su reverso, con la imagen al revés: desde seis con la cabeza a un lado («Seguir la cabeza»), y con nueve o más siempre (hasta −0,41, donde 0 es de canto). Ahora se giran
