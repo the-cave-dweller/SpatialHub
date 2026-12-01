@@ -19,7 +19,7 @@ WallpaperItem {
     }
     Loader {
         anchors.fill: parent
-        active: root.mode === "video" && root.configuration.File !== "" && !(root.configuration.Depth && root.configuration.Stereo)
+        active: root.mode === "video" && root.configuration.File !== ""
         source: active ? "Video.qml" : ""
         onLoaded: {
             item.file = Qt.binding(() => root.configuration.File)
@@ -30,10 +30,11 @@ WallpaperItem {
     }
     Loader {
         anchors.fill: parent
-        active: ["bubbles", "snow", "stars", "lights"].indexOf(root.mode) >= 0
+        active: ["bubbles", "snow", "stars", "lights", "gnomes", "ships", "toast"].indexOf(root.mode) >= 0
         source: active ? "Scene.qml" : ""
         onLoaded: {
             item.mode = Qt.binding(() => root.mode)
+            item.behind = Qt.binding(() => root.configuration.Behind)
             item.empty = Qt.binding(() => root.configuration.Depth)
             item.still = Qt.binding(() => root.still)
         }

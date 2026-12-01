@@ -1,12 +1,11 @@
 #version 440
-/* (v1.96) the scenes of the wallpaper, in a plane. The same as scene() of shaders/weave.frag of Full 3D mode, over a colour of their own.
-   Scene.qml takes it compiled: qsb --glsl "300 es,330" --hlsl 50 --msl 12 -o scene.frag.qsb scene.frag */
+/* (v1.96) the scenes of the wallpaper, in a plane. WRITTEN BY tools/plasma_scene.py out of scene() of shaders/weave.frag: it is not edited here */
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    float kind;      /* 1 bubbles, 2 snow, 3 stars, 4 lights */
+    float kind;      /* 1 bubbles, 2 snow, 3 stars, 4 lights; 5 gnomes, 6 ships, 7 toast, which have nothing behind */
     float seconds;
     float ratio;     /* the screen's height over its width */
     float across;    /* and its width, in points */
@@ -20,6 +19,160 @@ vec2 sceneHash(vec2 p)
     return fract((a.xx + a.yz) * a.zy);
 }
 vec3 sceneHue(float h) { return 0.5 + 0.5 * cos(6.2832 * (h + vec3(0.0, 0.33, 0.67))); }
+
+/* ---- the other scenes, drawn with distances: gnomes, ships and toast. Their own drawing, after the idea of the old screen savers ---- */
+float segment(vec2 p, vec2 a, vec2 b) { vec2 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0)); }
+float boxed(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
+/* a drawing so far: its colour and how much it covers. `d` in the drawing's units, `px` what a point of the screen measures there */
+void lay(inout vec4 o, vec3 c, float d, float px)
+{
+    float a = clamp(0.5 - d / px, 0.0, 1.0);
+    o = vec4(mix(o.rgb, c, a), o.a + (1.0 - o.a) * a);
+}
+vec3 pick(float h)
+{
+    if (h < 0.2) return vec3(0.82, 0.16, 0.16);
+    if (h < 0.4) return vec3(0.16, 0.42, 0.78);
+    if (h < 0.6) return vec3(0.20, 0.58, 0.28);
+    if (h < 0.8) return vec3(0.55, 0.25, 0.66);
+    return vec3(0.90, 0.56, 0.12);
+}
+/* a gnome on its feet at 0,0, one unit tall, walking to the right; `s` is its step */
+vec4 gnome(vec2 p, vec2 r, float s, float px)
+{
+    vec4 o = vec4(0.0);
+    float lift = 0.018 * abs(sin(s));
+    p.y -= lift;
+    vec3 hat = pick(r.x), coat = pick(fract(r.x * 3.7 + r.y)), beard = r.y < 0.35 ? vec3(0.95) : r.y < 0.7 ? vec3(0.80, 0.78, 0.74) : vec3(0.85, 0.62, 0.34);
+    vec3 skin = vec3(0.96, 0.78, 0.64), dark = vec3(0.17, 0.12, 0.10);
+    float fat = 0.17 + 0.05 * r.y;
+    for (int f = 0; f < 2; f++) {                                  /* boots */
+        float q = s + 3.1416 * float(f);
+        vec2 at = vec2(0.085 * sin(q), 0.045 + 0.05 * max(0.0, cos(q)) - lift);
+        lay(o, dark, boxed(p - at - vec2(0.025, 0.0), vec2(0.075, 0.042), 0.035), px);
+    }
+    lay(o, coat, boxed(p - vec2(0.0, 0.24), vec2(fat, 0.175), 0.13), px);   /* the coat and its belt */
+    lay(o, dark, boxed(p - vec2(0.0, 0.205), vec2(fat * 0.985, 0.024), 0.004), px);
+    lay(o, vec3(0.93, 0.76, 0.24), boxed(p - vec2(fat * 0.35, 0.205), vec2(0.034, 0.032), 0.006), px);
+    if (r.y > 0.55) {                                              /* a lantern, or a stick over the shoulder */
+        lay(o, vec3(0.45, 0.30, 0.18), segment(p, vec2(0.10, 0.30), vec2(0.30, 0.34)) - 0.014, px);
+        lay(o, vec3(1.0, 0.84, 0.36), boxed(p - vec2(0.31, 0.26), vec2(0.042, 0.055), 0.016), px);
+    } else if (r.x > 0.5) {
+        lay(o, vec3(0.45, 0.30, 0.18), segment(p, vec2(-0.30, 0.56), vec2(0.16, 0.26)) - 0.015, px);
+        lay(o, pick(fract(r.y * 7.0)), length(p - vec2(-0.30, 0.50)) - 0.085, px);
+    }
+    lay(o, coat * 0.82, segment(p, vec2(-0.01, 0.34), vec2(0.11 + 0.05 * sin(s), 0.27)) - 0.048, px);   /* the near arm */
+    lay(o, skin, length(p - vec2(0.125 + 0.05 * sin(s), 0.265)) - 0.042, px);
+    lay(o, skin, length(p - vec2(0.03, 0.52)) - 0.115, px);        /* the face, the beard, the nose, the eye */
+    vec2 b = p - vec2(0.065, 0.40);
+    lay(o, beard, max(length(b * vec2(1.0, 0.72)) - 0.125, b.y - 0.085), px);
+    lay(o, vec3(0.93, 0.62, 0.52), length(p - vec2(0.135, 0.515)) - 0.040, px);
+    lay(o, dark, length(p - vec2(0.085, 0.555)) - 0.015, px);
+    vec2 h = p - vec2(0.02, 0.585);                                /* the hat, which bends at the tip */
+    float bend = h.y * h.y * (0.35 + 0.25 * sin(s * 0.5));
+    float w = 0.165 * (1.0 - h.y / 0.44);
+    lay(o, hat, max(max(abs(h.x + bend) - w, -h.y), h.y - 0.44) * 0.85, px);
+    lay(o, hat * 0.78, boxed(h - vec2(0.0, 0.008), vec2(0.172, 0.030), 0.028), px);
+    return o;
+}
+/* a ship that goes to the right, from -0.5 to 0.5 */
+vec4 ship(vec2 p, vec2 r, float t, float px)
+{
+    vec4 o = vec4(0.0);
+    vec3 hull = mix(vec3(0.74, 0.78, 0.84), pick(r.x), 0.30), trim = pick(fract(r.y * 5.3 + r.x));
+    float flame = 0.16 + 0.05 * sin(t * 31.0 + r.x * 20.0) + 0.03 * sin(t * 53.0);
+    if (r.y < 0.34) {                                              /* a rocket */
+        vec2 q = p + vec2(0.36, 0.0);
+        lay(o, vec3(1.0, 0.62, 0.16), max(abs(q.y) - 0.075 * (1.0 + q.x / flame), max(q.x, -q.x - flame)), px);
+        lay(o, vec3(1.0, 0.93, 0.62), max(abs(q.y) - 0.040 * (1.0 + q.x / (flame * 0.6)), max(q.x, -q.x - flame * 0.6)), px);
+        vec2 f = vec2(p.x + 0.24, abs(p.y));
+        lay(o, trim, max(max(f.y - 0.23 + 1.1 * max(f.x, 0.0), -f.x - 0.13), 0.05 - f.y), px);
+        float nose = 0.125 * (1.0 - smoothstep(0.10, 0.50, p.x) * smoothstep(0.10, 0.50, p.x));
+        lay(o, hull, max(abs(p.y) - nose, max(p.x - 0.485, -p.x - 0.36)), px);
+        lay(o, trim, max(max(abs(p.y) - nose, 0.27 - p.x), p.x - 0.485), px);
+        for (int k = 0; k < 2; k++) {
+            float e = length(p - vec2(0.12 - 0.20 * float(k), 0.0));
+            lay(o, vec3(0.20, 0.24, 0.30), e - 0.066, px);
+            lay(o, vec3(0.50, 0.86, 1.0), e - 0.046, px);
+        }
+    } else if (r.y < 0.67) {                                       /* a saucer */
+        float e = length(p * vec2(1.0, 1.75) - vec2(0.0, 0.17)) - 0.21;
+        lay(o, vec3(0.58, 0.90, 1.0), e, px);
+        lay(o, vec3(0.86, 0.98, 1.0), length(p - vec2(-0.06, 0.14)) - 0.030, px);
+        lay(o, hull, length(p * vec2(1.0, 3.6)) - 0.46, px);
+        lay(o, hull * 0.66, max(length(p * vec2(1.0, 3.6)) - 0.46, p.y + 0.015), px);
+        for (int k = 0; k < 5; k++) {
+            float on = step(0.5, fract(t * 1.6 + float(k) * 0.2 + r.x));
+            lay(o, mix(trim * 0.55, vec3(1.0, 0.95, 0.60), on), length(p - vec2(-0.32 + 0.16 * float(k), -0.012)) - 0.028, px);
+        }
+    } else {                                                       /* a fighter */
+        vec2 q = p + vec2(0.30, 0.0);
+        for (int k = -1; k <= 1; k += 2) {
+            vec2 e = q - vec2(0.0, 0.085 * float(k));
+            lay(o, vec3(0.36, 0.72, 1.0), max(abs(e.y) - 0.035 * (1.0 + e.x / flame), max(e.x, -e.x - flame)), px);
+        }
+        vec2 w = vec2(p.x + 0.14, abs(p.y));
+        lay(o, hull * 0.72, max(max(w.y + 1.25 * w.x - 0.36, -w.x - 0.16), -w.y), px);
+        lay(o, trim, max(max(w.y + 1.25 * w.x - 0.36, -w.x - 0.16), 0.25 - w.y), px);
+        lay(o, hull, max(abs(p.y) - 0.115 * (0.48 - p.x), max(p.x - 0.48, -p.x - 0.32)), px);
+        lay(o, vec3(0.30, 0.66, 0.95), length((p - vec2(0.10, 0.0)) * vec2(0.55, 1.6)) - 0.062, px);
+    }
+    return o;
+}
+/* a slice of toast with wings, that goes to the left and down */
+vec4 toast(vec2 p, vec2 r, float t, float px)
+{
+    vec4 o = vec4(0.0);
+    float beat = sin(t * (6.0 + 3.0 * r.x) + 6.28 * r.y);
+    for (int k = 0; k < 2; k++) {                                  /* the far wing and, after the slice, the near one */
+        if (k == 1) {
+            float c = cos(0.22 + 0.10 * r.x), s = sin(0.22 + 0.10 * r.x);
+            vec2 q = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+            float loaf = min(boxed(q - vec2(0.0, -0.04), vec2(0.215, 0.215), 0.05), min(length(q - vec2(-0.095, 0.15)) - 0.145, length(q - vec2(0.095, 0.15)) - 0.145));
+            lay(o, vec3(0.50, 0.29, 0.13), loaf, px);
+            lay(o, mix(vec3(0.95, 0.80, 0.54), vec3(0.80, 0.54, 0.27), r.y), loaf + 0.034, px);
+            for (int d = 0; d < 6; d++) {
+                vec2 at = (sceneHash(vec2(float(d) * 7.3, r.x * 91.0)) - 0.5) * vec2(0.28, 0.32);
+                lay(o, vec3(0.67, 0.43, 0.20), length(q - at) - 0.013, px);
+            }
+            if (r.x > 0.6) lay(o, vec3(1.0, 0.91, 0.42), boxed(q - vec2(0.02, 0.0), vec2(0.075, 0.060), 0.02), px);   /* some, with butter */
+        }
+        float side = k == 0 ? 0.07 : 0.0, up = 0.20 * beat * (k == 0 ? 0.8 : 1.0);
+        vec2 root = vec2(0.10 + side, 0.10 - side * 0.4);
+        for (int f = 0; f < 4; f++) {
+            float n = float(f);
+            vec2 tip = root + vec2(0.33 - 0.055 * n, 0.17 + up - 0.085 * n);
+            lay(o, vec3(0.99, 0.99, 1.0) * (k == 0 ? 0.82 : 1.0 - 0.035 * n), segment(p, root, tip) - (0.062 - 0.008 * n), px);
+        }
+    }
+    return o;
+}
+/* one thing of each cell: where it is, as a drawing of one unit; `q`, in widths of the screen with y downwards */
+vec4 walkers(int kind, vec2 q, float t, float near, float layer, float ratio, float across)
+{
+    vec4 o = vec4(0.0);
+    if (kind == 5) {                                               /* gnomes: in rows, the near ones lower and larger */
+        float tall = mix(0.040, 0.115, near), floorY = ratio * mix(0.60, 0.955, near);
+        vec2 p = vec2(q.x, floorY - q.y) / tall;
+        if (p.y < -0.05 || p.y > 1.15) return o;
+        float way = fract(layer * 0.5) < 0.25 ? 1.0 : -1.0, speed = mix(0.35, 0.55, sceneHash(vec2(layer, 3.0)).x);
+        float gap = 2.6, x = p.x - way * speed * t + layer * 11.0, id = floor(x / gap);
+        vec2 r = sceneHash(vec2(id, layer * 5.0 + 2.0));
+        if (r.x < 0.22) return o;
+        vec2 at = vec2((x - (id + 0.5) * gap - (r.y - 0.5) * 1.0) * way, p.y / (0.86 + 0.14 * r.y));
+        return gnome(at, vec2(fract(r.x * 5.0), r.y), t * speed * 9.0 + 6.28 * r.x, 1.0 / (tall * across));
+    }
+    float size = kind == 6 ? mix(0.045, 0.130, near) : mix(0.055, 0.125, near);
+    vec2 gap = kind == 6 ? vec2(3.1, 2.3) : vec2(2.3, 2.1);
+    vec2 drift = kind == 6 ? vec2(-1.0, 0.0) * mix(0.35, 1.1, near) : vec2(0.80, -0.50) * mix(0.35, 0.80, near);
+    vec2 g = (q / size + drift * t + layer * vec2(5.7, 9.1)) / gap, id = floor(g);
+    vec2 r = sceneHash(id + layer * 17.0), r2 = sceneHash(id + 5.0 + layer * 3.0);
+    if (r.x > 0.42) return o;
+    vec2 p = (fract(g) - 0.5 - (r2 - 0.5) * vec2(0.45, 0.40)) * gap;
+    p.y = -p.y + (kind == 6 ? 0.05 * sin(t * 0.8 + 6.28 * r2.x) : 0.0);
+    float px = 1.0 / (size * across);
+    return kind == 6 ? ship(p, vec2(fract(r.x * 7.0), r2.y), t, px) : toast(p, vec2(fract(r.x * 7.0), r2.y), t, px);
+}
 
 /* what is behind: a night, a dusk, a winter or a deep blue, according to the scene */
 vec3 ground(vec2 uv)
@@ -38,11 +191,20 @@ void main()
 {
     vec2 uv = qt_TexCoord0;
     float t = u.seconds, kind = u.kind;
+    if (kind >= 5.0) {   /* over the wallpaper there was: only what is drawn */
+        vec4 all = vec4(0.0);
+        for (int l = 0; l < 5; l++) {
+            vec4 w = walkers(int(kind), vec2(uv.x, uv.y * u.ratio), t, float(l) / 4.0, float(l), u.ratio, u.across);
+            all = vec4(mix(all.rgb, w.rgb, w.a), all.a + (1.0 - all.a) * w.a);
+        }
+        fragColor = vec4(all.rgb, 1.0) * all.a * u.amount * u.qt_Opacity;
+        return;
+    }
     vec3 c = ground(uv);
     for (int l = 0; l < 5; l++) {
         float near = float(l) / 4.0;
         vec2 q = vec2(uv.x, uv.y * u.ratio);
-        if (kind == 1.0) {                                   /* bubbles, rising */
+        if (kind == 1.0) {                            /* bubbles, rising */
             float cell = mix(0.085, 0.190, near);
             vec2 g = vec2(q.x, q.y + t * mix(0.010, 0.026, near)) / cell + 17.3 * float(l);
             vec2 id = floor(g), r = sceneHash(id), r2 = sceneHash(id + 71.7);

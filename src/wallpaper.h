@@ -19,10 +19,20 @@ namespace wallpaper {
 
 constexpr const char *kPackage = "org.spatialhub.wallpaper";
 constexpr const char *kVideo = "video";
+/* (2.0) Plasma's own one, in relief: only Full 3D mode gives it, so without it there is nothing of ours on the desktop */
+constexpr const char *kRelief = "relief";
 /* the scenes, by the name the package knows them */
 inline const std::vector<std::string> &scenes() {
-  static const std::vector<std::string> s = {"bubbles", "snow", "stars", "lights"};
+  static const std::vector<std::string> s = {"bubbles", "snow", "stars", "lights", "gnomes", "ships", "toast"};
   return s;
+}
+/* the first ones are the elegant ones, which go in sight; the rest, in a list apart («Otros»), over the wallpaper there was. Rodolfo: «añade uno de
+   gnomos caminando por el escritorio, variados, y uno de naves espaciales (…) y el de pan tostado volador», «pon esos separados en el pill como others, y
+   un listado», «que el pill tenga los elegantes», «si puedes quitar los fondos negros a los wallpapers viejos mejor» */
+constexpr int kElegant = 4;
+inline int sceneOf(const std::string &mode) {
+  const auto it = std::find(scenes().begin(), scenes().end(), mode);
+  return it == scenes().end() ? -1 : (int)(it - scenes().begin());
 }
 
 struct Choice {
@@ -58,7 +68,7 @@ inline std::map<std::string, Choice> parse(const std::string &text) {
     Choice c;
     c.on = f[1] == "1", c.mode = f[2], c.file = f[3], c.loop = f[4] != "0", c.before = f[6];
     c.stereo = f[5] == "1" ? 1 : f[5] == "2" ? 2 : 0;
-    if (c.mode != kVideo && std::find(scenes().begin(), scenes().end(), c.mode) == scenes().end()) c.mode = "bubbles";
+    if (c.mode != kVideo && c.mode != kRelief && std::find(scenes().begin(), scenes().end(), c.mode) == scenes().end()) c.mode = "bubbles";
     out[f[0]] = c;
   }
   return out;
@@ -157,13 +167,25 @@ inline std::string js(const std::string &s) {
   }
   return o + "'";
 }
-/* for the screen that starts at x, y: says the wallpaper there is and, with `set`, puts ours as `c` says */
-inline std::string applyScript(int x, int y, const Choice &c) {
+/* for the screen that starts at x, y: says the wallpaper there is and puts ours as `c` says. `depth`: Full 3D mode is on there, so what floats and
+   the videos of two images are drawn by it, in 3D. Rodolfo: «que los fondos se alternen de 2d a 3d dependiendo de si full 3d esta activo» */
+inline std::string depthScript(int x, int y, bool depth) {
+  return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + std::to_string(x) + " || g.y != " + std::to_string(y) +
+         ") continue; if (d.wallpaperPlugin == " + js(kPackage) + ") { d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('Depth', " +
+         (depth ? "true" : "false") + "); d.reloadConfig(); } }";
+}
+/* what there is now on that screen (or what there was, if it is ours): the wallpaper and its picture */
+inline std::string lookScript(int x, int y, const std::string &before) {
+  return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + std::to_string(x) + " || g.y != " + std::to_string(y) +
+         ") continue; var p = d.wallpaperPlugin == " + js(kPackage) + " ? " + js(before.empty() ? "org.kde.image" : before) +
+         " : d.wallpaperPlugin; d.currentConfigGroup = ['Wallpaper', p, 'General']; print(p + ';' + d.readConfig('Image') + ';'); }";
+}
+inline std::string applyScript(int x, int y, const Choice &c, bool depth = false, const std::string &behind = std::string()) {
   const std::string at = std::to_string(x) + " || g.y != " + std::to_string(y);
   return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + at + ") continue; print(d.wallpaperPlugin + ';'); "
          "d.wallpaperPlugin = " + js(kPackage) + "; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; "
          "d.writeConfig('Mode', " + js(c.mode) + "); d.writeConfig('File', " + js(c.mode == kVideo ? c.file : std::string()) + "); "
-         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.reloadConfig(); }";
+         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.writeConfig('Behind', " + js(behind) + "); d.writeConfig('Depth', " + (depth ? "true" : "false") + "); d.reloadConfig(); }";
 }
 /* the one there was, back; only if what there is now is ours */
 inline std::string restoreScript(int x, int y, const std::string &before) {
@@ -177,7 +199,11 @@ bool canPlay();         /* and what its videos need (QtMultimedia) */
 bool canDownload();     /* yt-dlp is there */
 Choice of(const std::string &key);
 /* keeps it and, if it is on (or it was), puts it on the screen of that connector; false with why */
-bool choose(const std::string &connector, const std::string &key, Choice c, std::string *err);
+bool choose(const std::string &connector, const std::string &key, Choice c, std::string *err, bool depth = false);
+/* (2.0) Full 3D mode came in on that screen, or left it */
+void depth(const std::string &connector, bool on);
+/* where the choices are kept, to notice a change */
+std::string keptFile();
 std::string folder();   /* the desktop's videos folder, and Wallpapers in it */
 std::vector<std::string> videos();   /* the paths of those in it, by name */
 bool openFolder();
