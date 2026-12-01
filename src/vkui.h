@@ -627,7 +627,9 @@ public:
   /* (v1.18) with the mouse over a scroll button of a grouped drop-down: scrolls it for `dt` seconds (it starts slowly and
      speeds up a little: from ~140 to ~320 points per second in 1.5 s). True if it moved: it has to be repainted */
   bool autodesplazar(float dt);
-  bool autodesplazando() const { return autoDir_ != 0; }
+  bool autodesplazando() const { return autoDir_ != 0 || edgeSpeed() != 0.0f; }
+  /* (v1.72) Juegos: how fast its list is going by itself, with the mouse near its top or its bottom (edge_scroll.h); 0 = still */
+  float edgeSpeed() const;
   /* How much a label measures with the interface's font: to check that a button's text fits its box without looking at the
      screen (with the letters badly measured the labels left their frame). */
   float mideTexto(const std::string &s, float px) const { return textWidth(s, px); }

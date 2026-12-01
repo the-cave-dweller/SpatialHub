@@ -43,6 +43,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   enciende la cámara al salir las carátulas y la suelta al volver. En el monitor 3D, solo con «Seguir la cabeza» encendido; en pantallas sin 3D, apagado de fábrica y con la cámara que haya («ofrece el tint with head en shaderhub igual pero con una
   camara regular»: `caratulas_camara`). Con una sesión abierta la cámara es del visor y no se inclinan.
 - **Juegos**: el marco al pasar el ratón es del color de la carátula («para estilo consistente, menos con los 2d, que siga el rojo»).
+- **Juegos, sin barra**: la lista corre sola con el ratón cerca de su borde de arriba o de abajo, más deprisa cuanto más cerca (`src/edge_scroll.h`); la rueda sigue igual. Rodolfo: «quita la barra desplazadora del menu de juegos, que el
+  desplazamiento sea ahi por lejania o cercania al borde del raton».
 - **El atajo del ratón a la pastilla** (Ctrl+Mayús+Espacio, o el que tenga), sin sesión, trae los ajustes al frente: los abre o despierta las carátulas. Sobre algo a pantalla completa no los abre. Lo registra el servicio
   mientras no hay sesión, así que en el escritorio esa combinación deja de llegar a los demás programas.
 - PROBADO sin pantalla: `tools/prueba_attract.cpp`, y en un KWin aparte la salida, el giro, la vuelta, un ratón de mentira (3 puntos no despiertan, 60 sí) y una cabeza fingida.

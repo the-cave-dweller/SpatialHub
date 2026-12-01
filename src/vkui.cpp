@@ -1,5 +1,6 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
 #include "vkui.h"
+#include "edge_scroll.h"
 #include "depth_memory.h"
 #include "edge_menu.h"
 #include "oem.h"
@@ -4048,7 +4049,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* the bar on the right, only if there is more list than box. (v1.61, Noa3's PR #5) The thumb goes where the list really is
      (`st_.corrida`), not where the animation is: held with the mouse it has to follow the cursor and not lag behind. The area it is
      taken by is wider than the thumb, so that it is easy to take, and a click on the track takes the list there */
-  if (tope > 0.0f) {
+  if (tope > 0.0f && st_.pestana != 1) {   /* (v1.72) Juegos scrolls with the mouse near its edges (edgeSpeed) */
     const float largo = std::max(30.0f, panelCuerpo_.h * panelCuerpo_.h / contenidoAlto_);
     const float der = panelCuerpo_.x + panelCuerpo_.w;
     const float corrV = std::max(0.0f, std::min(tope, st_.corrida));
@@ -4637,7 +4638,17 @@ bool Hud::vistaPantalla(float *x, float *y, float *w, float *h, float *corte) co
   return true;
 }
 
+float Hud::edgeSpeed() const {
+  if (!st_.panel || st_.pestana != 1 || st_.desplegado >= 0 || !panelCuerpo_.inside(mx_, my_)) return 0.0f;
+  return edge::speed(my_ - panelCuerpo_.y, panelCuerpo_.h, st_.corrida, std::max(0.0f, contenidoAlto_ - panelCuerpo_.h));
+}
+
 bool Hud::autodesplazar(float dt) {
+  if (const float v = edgeSpeed(); v != 0.0f && autoDir_ == 0) {
+    const float before = st_.corrida;
+    st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), before + v * std::max(0.0f, std::min(dt, 0.1f))));
+    return st_.corrida != before;
+  }
   if (autoDir_ == 0 || autoGrupo_ < 0 || autoGrupo_ > 1) return false;
   const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - autoDesde_;
   /* nor too fast (Rodolfo: «just not extremely quick»): it starts at ~4 lines per second and reaches ~10 */
