@@ -80,14 +80,32 @@ struct Focus {
 /* depth, from 0 (the farthest, the wallpaper) to 1 (the nearest), with the plane of the screen at kPlane. The first one behind is already clearly behind; the next ones,
    closer and closer to each other, so that ten windows fit as well as two */
 constexpr double kPlane = 0.78, kWallpaper = 0.0, kFirstBehind = 0.50, kLast = 0.14, kTravel = 0.22;   /* the plane is not the end: what comes out of a video has where to go */
-inline double behind(int k) { return k <= 0 ? kPlane : kLast + (kFirstBehind - kLast) * std::pow(0.62, (double)(k - 1)); }
+/* with a wallpaper in 3D the windows leave it room behind them: from kBackdropNear on they do not go farther */
+constexpr double kBackdropNear = 0.36, kFirstOver = 0.60, kLastOver = 0.44;
+inline double behind(int k, bool backdrop = false) {
+  const double first = backdrop ? kFirstOver : kFirstBehind, last = backdrop ? kLastOver : kLast;
+  return k <= 0 ? kPlane : last + (first - last) * std::pow(0.62, (double)(k - 1));
+}
 
 /* ---- what is chosen, in the 3D tab ---- Rodolfo: «3d mode options must not be in a pill, just in the main menu». serve.conf's `full3d_profundidad`
    and `full3d_cabeza`, in percent, and `full3d_videos`; to the viewer, live, the three in one order (`full3d_vista`) */
 constexpr int kMost = 200;
+/* the wallpaper. Rodolfo: «al full3d mode integra wallpapers en 3d, como de burbujas y cosas sencillas que se te ocurran, que conviva esto con plasma».
+   Plasma's stays always: as it is, with its own relief (by the network), or with something floating in front of it and behind the windows */
+enum Backdrop { kPlain, kRelief3d, kBubbles, kSnow, kStars, kLights, kBackdrops };
+inline const char *backdropKey(int b) {
+  static const char *kKey[] = {"plasma", "relieve", "burbujas", "nieve", "estrellas", "luces"};
+  return kKey[b > 0 && b < kBackdrops ? b : 0];
+}
+inline int backdropOf(const std::string &key) {
+  for (int b = 0; b < kBackdrops; b++)
+    if (key == backdropKey(b)) return b;
+  return kPlain;
+}
 struct Options {
   int depth = 100, head = 100;
   bool videos = true;
+  int backdrop = kPlain;
 };
 inline int percent(const std::string &t, int otherwise) {
   char *end = nullptr;
@@ -103,13 +121,14 @@ inline Options options(const std::map<std::string, std::string> &conf) {
   o.depth = percent(of("full3d_profundidad"), o.depth), o.head = percent(of("full3d_cabeza"), o.head);
   const std::string v = of("full3d_videos");
   o.videos = !(v == "no" || v == "0");
+  o.backdrop = backdropOf(of("full3d_fondo"));
   return o;
 }
-inline std::string order(const Options &o) { return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0"); }
+inline std::string order(const Options &o) { return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0") + "," + std::to_string(o.backdrop); }
 inline bool readOrder(const std::string &t, Options &o) {
-  int d = 0, h = 0, v = 0;
-  if (std::sscanf(t.c_str(), "%d,%d,%d", &d, &h, &v) != 3) return false;
-  o = {std::max(0, std::min(kMost, d)), std::max(0, std::min(kMost, h)), v != 0};
+  int d = 0, h = 0, v = 0, b = 0;
+  if (std::sscanf(t.c_str(), "%d,%d,%d,%d", &d, &h, &v, &b) != 4) return false;
+  o = {std::max(0, std::min(kMost, d)), std::max(0, std::min(kMost, h)), v != 0, b > 0 && b < kBackdrops ? b : kPlain};
   return true;
 }
 
@@ -120,7 +139,7 @@ inline float gain(double depth) { return (float)(kInwards / (kPlane - kWallpaper
 
 /* where each window should be. `stack`: from the bottom to the top, as the compositor gives it. What has the focus counts as the top one even if
    another was raised without it */
-inline std::map<std::string, double> places(const std::vector<Window> &stack) {
+inline std::map<std::string, double> places(const std::vector<Window> &stack, bool backdrop = false) {
   std::map<std::string, double> out;
   std::string focus;
   for (const Window &w : stack)
@@ -131,7 +150,7 @@ inline std::map<std::string, double> places(const std::vector<Window> &stack) {
       if (!stack[i].above) focus = stack[i].uuid;
   for (size_t i = stack.size(); i-- > 0;) {
     const Window &w = stack[i];
-    out[w.uuid] = w.uuid == focus || w.above ? kPlane : behind(++k);
+    out[w.uuid] = w.uuid == focus || w.above ? kPlane : behind(++k, backdrop);
   }
   return out;
 }
@@ -199,8 +218,9 @@ inline void flatten(std::vector<uint8_t> &map, double flat) {
    while it is over its own */
 /* `top`: which window is seen at each point, 1 + its place in the stack (0 = none), for paintContents */
 inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int oy, int sw, int sh, int mw, int mh, std::vector<uint8_t> &map,
-                  std::vector<uint8_t> *top = nullptr, const std::map<std::string, double> *loose = nullptr) {
-  map.assign((size_t)std::max(0, mw) * (size_t)std::max(0, mh), (uint8_t)std::lround(255.0 * kWallpaper));
+                  std::vector<uint8_t> *top = nullptr, const std::map<std::string, double> *loose = nullptr, const std::vector<uint8_t> *ground = nullptr) {
+  if (ground && (int)ground->size() == std::max(0, mw) * std::max(0, mh)) map = *ground;   /* the wallpaper's own relief */
+  else map.assign((size_t)std::max(0, mw) * (size_t)std::max(0, mh), (uint8_t)std::lround(255.0 * kWallpaper));
   if (top) top->assign(map.size(), 0);
   if (sw <= 0 || sh <= 0) return;
   for (size_t i = 0; i < stack.size(); i++) {
@@ -233,6 +253,85 @@ inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int
     for (int y = y0; y < y1; y++) {
       std::fill(map.begin() + (long)y * mw + x0, map.begin() + (long)y * mw + x1, v);
       if (top) std::fill(top->begin() + (long)y * mw + x0, top->begin() + (long)y * mw + x1, (uint8_t)std::min<size_t>(255, i + 1));
+    }
+  }
+}
+
+/* the wallpaper as it is seen little by little, between the windows: a small copy of it, from the screen's. What has never been seen is
+   filled with what is around, so that the network sees a picture and not holes */
+struct Wallpaper {
+  int side = 0;
+  std::vector<uint8_t> px;      /* side x side, RGBA */
+  std::vector<uint8_t> known;   /* 1 = seen */
+  std::vector<uint8_t> done;    /* as it was in the last map */
+  int seen = 0, seenDone = 0;
+  double doneAt = -100.0;
+  double part() const { return side > 0 ? (double)seen / (side * side) : 0.0; }
+  /* `small`: the screen's copy. `isWallpaper(x, y)`, in points of it */
+  template <class F> void look(const std::vector<uint8_t> &small, int s, F isWallpaper) {
+    if (s <= 0 || (int)small.size() < s * s * 4) return;
+    if (s != side) side = s, px.assign((size_t)s * s * 4, 0), known.assign((size_t)s * s, 0), done.clear(), seen = seenDone = 0;
+    for (int y = 0; y < s; y++)
+      for (int x = 0; x < s; x++) {
+        const size_t k = (size_t)y * s + x;
+        if (!isWallpaper(x, y)) continue;
+        for (int c = 0; c < 4; c++) px[k * 4 + c] = small[k * 4 + c];
+        if (!known[k]) known[k] = 1, seen++;
+      }
+  }
+  /* is another map due? When enough is seen, a good part more than last time, or it is another picture; not more than one every four seconds */
+  bool due(double now) const {
+    if (side == 0 || part() < 0.25 || now - doneAt < 4.0) return false;
+    if (done.size() != px.size()) return true;
+    if (seen - seenDone > side * side / 8) return true;
+    long diff = 0, n = 0;
+    for (size_t k = 0; k < known.size(); k += 7)
+      if (known[k]) n++, diff += std::abs((int)px[k * 4] - done[k * 4]) + std::abs((int)px[k * 4 + 1] - done[k * 4 + 1]) + std::abs((int)px[k * 4 + 2] - done[k * 4 + 2]);
+    return n > 0 && (double)diff / (double)n > 24.0;
+  }
+  /* the picture for the network, whole */
+  std::vector<uint8_t> whole(double now) {
+    std::vector<uint8_t> out = px, ok = known;
+    for (int pass = 0; pass < side; pass = pass ? pass * 2 : 1) {   /* from each known point outwards, farther each time */
+      const int step = std::max(1, pass);
+      const std::vector<uint8_t> from = out, was = ok;
+      bool hole = false;
+      for (int y = 0; y < side; y++)
+        for (int x = 0; x < side; x++) {
+          const size_t k = (size_t)y * side + x;
+          if (was[k]) continue;
+          hole = true;
+          int sum[3] = {0, 0, 0}, n = 0;
+          for (const auto &d : {std::pair<int, int>{-step, 0}, {step, 0}, {0, -step}, {0, step}}) {
+            const int nx = x + d.first, ny = y + d.second;
+            if (nx < 0 || ny < 0 || nx >= side || ny >= side || !was[(size_t)ny * side + nx]) continue;
+            for (int c = 0; c < 3; c++) sum[c] += from[((size_t)ny * side + nx) * 4 + c];
+            n++;
+          }
+          if (!n) continue;
+          for (int c = 0; c < 3; c++) out[k * 4 + c] = (uint8_t)(sum[c] / n);
+          out[k * 4 + 3] = 255, ok[k] = 1;
+        }
+      if (!hole) break;
+      if (pass >= side / 2 && hole) break;
+    }
+    done = px, seenDone = seen, doneAt = now;
+    return out;
+  }
+};
+/* the network's map of the wallpaper (mapSide x mapSide), as the ground of the map of depth: from the wallpaper's depth to where the windows begin */
+inline void groundOf(const std::vector<uint8_t> &map, int mapSide, int mw, int mh, double amount, std::vector<uint8_t> &ground) {
+  ground.assign((size_t)mw * mh, 0);
+  if (mapSide < 2 || (int)map.size() < mapSide * mapSide || mw < 2 || mh < 2) return;
+  for (int y = 0; y < mh; y++) {
+    const float fy = std::max(0.0f, std::min(mapSide - 1.001f, (y + 0.5f) * mapSide / mh - 0.5f));
+    const int iy = (int)fy;
+    for (int x = 0; x < mw; x++) {
+      const float fx = std::max(0.0f, std::min(mapSide - 1.001f, (x + 0.5f) * mapSide / mw - 0.5f));
+      const int ix = (int)fx;
+      const uint8_t *a = &map[(size_t)iy * mapSide + ix], *b = a + mapSide;
+      const float u = a[0] + (a[1] - a[0]) * (fx - ix), v = b[0] + (b[1] - b[0]) * (fx - ix);
+      ground[(size_t)y * mw + x] = (uint8_t)((u + (v - u) * (fy - iy)) * (float)(kBackdropNear * amount) + 0.5f);
     }
   }
 }

@@ -5064,7 +5064,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = "Full 3D mode", sf.talCual = true, sf.lado = 1;
       pon(sf, "");
       Hud::ItemPanel picture;
-      picture.tipo = Hud::ItemPanel::Escena, picture.lado = 1, picture.frac = (float)o.depth / 100.0f, picture.elegido = o.head, picture.valor = true;
+      picture.tipo = Hud::ItemPanel::Escena, picture.lado = 1, picture.frac = (float)o.depth / 100.0f, picture.elegido = o.head, picture.valor = true, picture.fondo = o.backdrop;
       pon(picture, "");
       Hud::ItemPanel gap;
       gap.tipo = Hud::ItemPanel::Seccion, gap.lado = 2;
@@ -5088,6 +5088,16 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       vd.valor = o.videos && !sinRed, vd.apagado = sinRed;
       vd.ayuda = idioma::tr(sinRed ? "Hace falta la red de profundidad, aquí abajo" : "Un vídeo dentro de una ventana lleva su propio relieve, con la red de profundidad");
       pon(vd, "full3d_videos");
+      Hud::ItemPanel bd;
+      bd.tipo = Hud::ItemPanel::Desplegable, bd.lado = 2;
+      bd.opciones = {idioma::tr("El de Plasma"), idioma::tr("El de Plasma, en relieve"), idioma::tr("Burbujas"), idioma::tr("Nieve"), idioma::tr("Estrellas"), idioma::tr("Luces")};
+      bd.elegido = o.backdrop;
+      bd.valorTexto = idioma::trf("Fondo: {}", {bd.opciones[(size_t)o.backdrop]});
+      bd.estadosOpc.assign(bd.opciones.size(), 0);
+      if (sinRed) bd.estadosOpc[desk3d::kRelief3d] = 2;   /* it is the network that gives it */
+      bd.ayudas.assign(bd.opciones.size(), std::string());
+      bd.ayuda = idioma::tr("Lo que flota va delante del fondo de Plasma, con sus iconos, y detrás de todas las ventanas · se nota al momento");
+      pon(bd, "full3d_fondo");
     }
     if (sinRed) filasDeLaRed(st, v, ids);
     Hud::ItemPanel s;
@@ -5566,6 +5576,13 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (!fija(id, v.full3d ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(v.full3d ? "Full 3D mode apagado" : "Full 3D mode encendido: el escritorio pasa a 3D");
     return true;
+  }
+  if (id == "full3d_fondo") {
+    desk3d::Options o = v.full3dOptions;
+    if (sub < 0 || sub >= desk3d::kBackdrops) return false;
+    o.backdrop = sub;
+    avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});
+    return fija(id, desk3d::backdropKey(sub));
   }
   if (id == "full3d_profundidad" || id == "full3d_cabeza" || id == "full3d_videos") {
     desk3d::Options o = v.full3dOptions;

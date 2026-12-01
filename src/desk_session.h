@@ -49,8 +49,10 @@ public:
   bool due(Part &part);
   void give(const Part &part, std::vector<uint8_t> &rgba, int side);
 
-  /* «Profundidad en los vídeos» */
-  void setVideos(bool on);
+  /* «Profundidad en los vídeos», and the wallpaper */
+  void choose(const Options &o);
+  /* part of the screen where the wallpaper is seen now, from 0 to 1 */
+  double wallpaperSeen() const;
 
   /* for the log: windows on the screen, and maps painted so far and what each one took on average */
   std::string told() const;

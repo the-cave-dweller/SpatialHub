@@ -3056,7 +3056,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   desk3d::Options deskOptions;
   if (opts.desktop) {
     deskOptions = desk3d::options(ajuste::leerServeConf());
-    std::printf("[full3d] depth %d %%, head %d %%, videos %s\n", deskOptions.depth, deskOptions.head, deskOptions.videos ? "with theirs" : "flat");
+    std::printf("[full3d] depth %d %%, head %d %%, videos %s, wallpaper %s\n", deskOptions.depth, deskOptions.head, deskOptions.videos ? "with theirs" : "flat",
+                desk3d::backdropKey(deskOptions.backdrop));
   }
   desk3d::Session desk;   /* (2.0) Full 3D mode: its windows, followed from here on; the screen is asked for when our window is out of it */
   if (opts.desktop && !desk.start(opts.output, !opts.modelPath.empty() ? opts.modelPath : fileExists(rutaRedNuestra()) ? rutaRedNuestra() : std::string(), opts.convGpu, &capErr)) {
@@ -3065,7 +3066,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     glfwTerminate();
     return 1;
   }
-  desk.setVideos(deskOptions.videos);
+  desk.choose(deskOptions);
   /* what is woven: the window or, in Full 3D mode, the whole screen */
   auto askCapture = [&](std::string *e) { return opts.desktop ? cap.startOutput(opts.output, e) : cap.start(opts.captureUuid, e); };
   if (kind == SourceKind::Capture && !opts.desktop) {
@@ -4974,7 +4975,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
           /* (2.0) Full 3D mode's settings, as they are dragged in the 3D tab */
           if (const auto fv = palabras.find("full3d_vista"); opts.desktop && fv != palabras.end() && !vistazoInicial && desk3d::readOrder(fv->second, deskOptions)) {
-            desk.setVideos(deskOptions.videos);
+            desk.choose(deskOptions);
             ui.inputChanged = true;
           }
 #endif
@@ -6421,6 +6422,23 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           if (now - lookedAt >= 1.0 / 15.0) lookedAt = now, wv.pedirChico(&e2);
           else if (desk.due(part)) partAsked = wv.pedirChico(&e2, part.at);
         }
+      }
+      /* its wallpaper in 3D: it comes and goes little by little, at sixty per second while some of it is seen */
+      {
+        static int shown = 0;
+        static float amount = 0.0f;
+        static double steppedAt = now, drawnAt = 0.0;
+        const int wanted = deskOptions.backdrop >= desk3d::kBubbles ? deskOptions.backdrop - desk3d::kBubbles + 1 : 0;
+        const float step = (float)std::min(0.1, now - steppedAt) / 0.5f;
+        steppedAt = now;
+        if (shown != wanted) {
+          amount -= step;
+          if (amount <= 0.0f) amount = 0.0f, shown = wanted;
+        } else if (shown) {
+          amount = std::min(1.0f, amount + step);
+        }
+        wv.setScene(shown, (float)std::fmod(now, 3600.0), amount);
+        if (shown && desk.wallpaperSeen() > 0.002 && now - drawnAt >= 1.0 / 60.0) drawnAt = now, algoNuevo = true;
       }
       if (desk.screenGone() && !ui.quit) {
         std::printf("[full3d] the screen is no longer there: out\n");

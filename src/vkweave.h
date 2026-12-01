@@ -29,7 +29,7 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kUboBytes = 496;
+constexpr size_t kUboBytes = 512;
 
 class VkWeave {
 public:
@@ -175,6 +175,8 @@ public:
   /* The depth debug view (v1.12): with it on, instead of the two views one sees flat the depth the weave uses (grey, white
      = near), on top of it the saliency in orange and in cyan what falls on the screen plane. `setSaliencia` uploads
      DepthNet's grid (rejillaSaliencia, side x side, R8). */
+  /* (2.0) Full 3D mode's wallpaper in 3D (scene, in weave.frag): which (0 = none), the time and how much of it there is */
+  void setScene(int which, float seconds, float amount) { scene_[0] = (float)which, scene_[1] = seconds, scene_[2] = amount; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
   /* (v1.18) in that view, how much of the image is seen over the map (0 = only the map, 1 = only the image) */
@@ -385,6 +387,7 @@ private:
   /* (v1.26) the small copy without waiting (0 nothing, 1 requested, 2 recorded in frame chicoCuadro_) and the map to be
      copied */
   float smallPart_[4] = {0, 0, 0, 0};   /* (2.0) the part of the image the requested copy is of; width 0 = all of it */
+  float scene_[3] = {0.0f, 0.0f, 0.0f};
   int chicoEstado_ = 0;
   uint64_t chicoCuadro_ = 0;
   size_t chicoHueco_ = 0;   /* (v1.30) the frame slot whose command list recorded it: its fence says when the card finished */
