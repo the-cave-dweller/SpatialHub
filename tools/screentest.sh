@@ -62,7 +62,7 @@ envs=() args=(test --sbs --sin-suavizado --track --segundos "$seconds")
 to_env() { [ -z "$2" ] || envs+=("$1=$2"); }
 to_arg() { [ -z "$2" ] || args+=("$1" "$2"); }
 # the four that were tuned against the lens field's error before 1.63 count only once the service has retired the old ones
-now() { if [ -n "${set[$1]:-}" ]; then echo "${set[$1]}"; elif [ -e "$state/campo-lente-1.63" ]; then key "$1"; fi; }
+now() { if [ -n "${set[$1]:-}" ]; then echo "${set[$1]}"; elif [ -e "${conf%/*}/campo-lente-1.63" ] || [ -e "$state/campo-lente-1.63" ]; then key "$1"; fi; }
 to_env ODYSSEYVK_ANTICIPACION "${set[exp_anticipacion]:-$(key exp_anticipacion)}"
 to_env ODYSSEYVK_LENTE "$(key lente)"
 if [ -z "${ODYSSEYVK_HDR10:-}" ] && [ "$(key hdr_sin_mezcla)" = si ]; then envs+=(ODYSSEYVK_HDR10=1); fi
