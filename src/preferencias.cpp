@@ -4434,6 +4434,7 @@ static std::string connectorChosen(const Hud::State &st) {
   return st.pantalla >= 0 && (size_t)st.pantalla < g_pantallasVistas.size() ? g_pantallasVistas[(size_t)st.pantalla].conector : std::string();
 }
 static std::string g_wallConnector;   /* what the rows on sight are of */
+static bool g_wallDepth = false;      /* (2.0) and Full 3D mode is on there */
 static wallpaper::Choice wallpaperHere(const Hud::State &st) {
   const std::string on = connectorChosen(st);
   return on.empty() ? wallpaper::Choice{} : wallpaper::of(pantallas::keyOf(on));
@@ -4453,6 +4454,7 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     ids.push_back(id.empty() ? id : "wall:" + id);
   };
   g_wallConnector = connectorChosen(st);
+  g_wallDepth = st.full3dOn;
   const wallpaper::Choice c = wallpaperHere(st);
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.talCual = true;
@@ -4463,14 +4465,22 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   on.ayuda = idioma::tr("Apagado, el fondo de Plasma que tenías. Encendido, uno en movimiento, con tus iconos y widgets encima; cada monitor tiene el suyo.");
   put(on, "on");
   if (!c.on) return;
-  const bool video = c.mode == wallpaper::kVideo;
+  const bool video = c.mode == wallpaper::kVideo, relief = c.mode == wallpaper::kRelief;
   Hud::ItemPanel what;
   what.tipo = Hud::ItemPanel::Opciones, what.rotulo = idioma::tr("Qué se ve");
   what.opciones = {idioma::tr("Una escena"), idioma::tr("Un vídeo")};
   what.elegido = video ? 1 : 0;
   what.estadosOpc = {0, wallpaper::canPlay() ? 0 : 2};
   what.ayudas = {"", wallpaper::canPlay() ? std::string() : std::string(idioma::tr("Hace falta QtMultimedia (qt6-multimedia)"))};
+  if (st.full3dCan) {   /* (2.0) on the monitor of Full 3D mode: in 3D with it, in 2D without it */
+    what.opciones.push_back(idioma::tr("El de Plasma, en relieve"));
+    what.estadosOpc.push_back(redPuesta(leer()).empty() ? 2 : 0);
+    what.ayudas.push_back(idioma::tr(redPuesta(leer()).empty() ? "Hace falta la red de profundidad (pestaña 3D)" : "Tu fondo de siempre, con el relieve que le da la red. Solo con el Full 3D mode encendido."));
+    if (relief) what.elegido = 2;
+    what.ayuda = idioma::tr("Con el Full 3D mode encendido se ve en 3D; sin él, en 2D");
+  }
   put(what, "what");
+  if (relief) return;
   if (!video) {
     Hud::ItemPanel which;
     which.tipo = Hud::ItemPanel::Opciones, which.rotulo = idioma::tr("Escena");
@@ -4500,6 +4510,14 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     loop.tipo = Hud::ItemPanel::Interruptor, loop.rotulo = idioma::tr("Repetir en bucle"), loop.valor = c.loop;
     loop.ayuda = idioma::tr("Sin él, se ve una vez y se queda en su última imagen");
     put(loop, "loop");
+    if (st.full3dCan) {   /* (2.0) two images are only of the 3D monitor */
+      Hud::ItemPanel two;
+      two.tipo = Hud::ItemPanel::Opciones, two.rotulo = idioma::tr("Dos imágenes, lado a lado (SBS)");
+      two.opciones = {idioma::tr("Por su nombre"), idioma::tr("No"), idioma::tr("Sí")};
+      two.elegido = c.stereo;
+      two.ayuda = idioma::tr("Un vídeo en 3D trae una imagen por ojo. Por su nombre: si lleva «SBS». En una pantalla sin 3D se ve una de las dos, entera.");
+      put(two, "stereo");
+    }
   }
   Hud::ItemPanel open;
   open.tipo = Hud::ItemPanel::Boton, open.rotulo = idioma::tr("Tu carpeta de vídeos de fondo"), open.nota = homeShort(wallpaper::folder());
@@ -4535,6 +4553,8 @@ static bool applyWallpaper(const std::string &id, int sub, std::string *notice) 
       c.mode = wallpaper::kVideo;
       const std::vector<std::string> files = wallpaper::videos();
       if (c.file.empty() && !files.empty()) c.file = files.front();
+    } else if (sub == 2) {
+      c.mode = wallpaper::kRelief;
     } else {
       c.mode = wallpaper::scenes().front();
     }
@@ -4553,7 +4573,7 @@ static bool applyWallpaper(const std::string &id, int sub, std::string *notice) 
   } else {
     return false;
   }
-  const bool ok = wallpaper::choose(g_wallConnector, key, c, &err);
+  const bool ok = wallpaper::choose(g_wallConnector, key, c, &err, g_wallDepth);
   if (notice) *notice = !ok ? idioma::trf("No se pudo poner el fondo: {}", {err}) : id == "on" ? std::string(idioma::tr(c.on ? "Fondo animado encendido" : "De vuelta el fondo de Plasma que tenías")) : std::string();
   return ok;
 }
@@ -5184,7 +5204,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = "Full 3D mode", sf.talCual = true, sf.lado = 1;
       pon(sf, "");
       Hud::ItemPanel picture;
-      picture.tipo = Hud::ItemPanel::Escena, picture.lado = 1, picture.frac = (float)o.depth / 100.0f, picture.elegido = o.head, picture.valor = true, picture.fondo = o.backdrop;
+      picture.tipo = Hud::ItemPanel::Escena, picture.lado = 1, picture.frac = (float)o.depth / 100.0f, picture.elegido = o.head, picture.valor = true, picture.fondo = desk3d::backdropOf(wallpaperHere(st).on, wallpaperHere(st).mode);
       pon(picture, "");
       Hud::ItemPanel gap;
       gap.tipo = Hud::ItemPanel::Seccion, gap.lado = 2;
@@ -5208,16 +5228,6 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       vd.valor = o.videos && !sinRed, vd.apagado = sinRed;
       vd.ayuda = idioma::tr(sinRed ? "Hace falta la red de profundidad, aquí abajo" : "Un vídeo dentro de una ventana lleva su propio relieve, con la red de profundidad");
       pon(vd, "full3d_videos");
-      Hud::ItemPanel bd;
-      bd.tipo = Hud::ItemPanel::Desplegable, bd.lado = 2;
-      bd.opciones = {idioma::tr("El de Plasma"), idioma::tr("El de Plasma, en relieve"), idioma::tr("Burbujas"), idioma::tr("Nieve"), idioma::tr("Estrellas"), idioma::tr("Luces")};
-      bd.elegido = o.backdrop;
-      bd.valorTexto = idioma::trf("Fondo: {}", {bd.opciones[(size_t)o.backdrop]});
-      bd.estadosOpc.assign(bd.opciones.size(), 0);
-      if (sinRed) bd.estadosOpc[desk3d::kRelief3d] = 2;   /* it is the network that gives it */
-      bd.ayudas.assign(bd.opciones.size(), std::string());
-      bd.ayuda = idioma::tr("Lo que flota va delante del fondo de Plasma, con sus iconos, y detrás de todas las ventanas · se nota al momento");
-      pon(bd, "full3d_fondo");
     }
     if (sinRed) filasDeLaRed(st, v, ids);
     Hud::ItemPanel s;
@@ -5699,13 +5709,6 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (!fija(id, v.full3d ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(v.full3d ? "Full 3D mode apagado" : "Full 3D mode encendido: el escritorio pasa a 3D");
     return true;
-  }
-  if (id == "full3d_fondo") {
-    desk3d::Options o = v.full3dOptions;
-    if (sub < 0 || sub >= desk3d::kBackdrops) return false;
-    o.backdrop = sub;
-    avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});
-    return fija(id, desk3d::backdropKey(sub));
   }
   if (id == "full3d_profundidad" || id == "full3d_cabeza" || id == "full3d_videos") {
     desk3d::Options o = v.full3dOptions;

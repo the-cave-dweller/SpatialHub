@@ -8,6 +8,8 @@
 #ifdef HAVE_CAPTURE
 #include "capture.h"
 #include "desk_session.h"   /* (2.0) Full 3D mode */
+#include "wallpaper.h"
+#include <sys/stat.h>
 #ifdef HAVE_PLASMA_SHELL
 #include "plasma-shell-client-protocol.h"
 #endif
@@ -3054,10 +3056,16 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     ~BombaCaptura() { para(); }
   } bomba;
   desk3d::Options deskOptions;
+  int deskBackdrop = desk3d::kPlain;   /* the wallpaper of its monitor, in 3D */
+  const std::string deskKey = opts.desktop ? pantallas::keyOf(opts.output) : std::string();
+  auto wallpaperNow = [&] {
+    const wallpaper::Choice c = wallpaper::of(deskKey);
+    return desk3d::backdropOf(c.on, c.mode);
+  };
   if (opts.desktop) {
     deskOptions = desk3d::options(ajuste::leerServeConf());
-    std::printf("[full3d] depth %d %%, head %d %%, videos %s, wallpaper %s\n", deskOptions.depth, deskOptions.head, deskOptions.videos ? "with theirs" : "flat",
-                desk3d::backdropKey(deskOptions.backdrop));
+    deskBackdrop = wallpaperNow();
+    std::printf("[full3d] depth %d %%, head %d %%, videos %s, wallpaper %d\n", deskOptions.depth, deskOptions.head, deskOptions.videos ? "with theirs" : "flat", deskBackdrop);
   }
   desk3d::Session desk;   /* (2.0) Full 3D mode: its windows, followed from here on; the screen is asked for when our window is out of it */
   if (opts.desktop && !desk.start(opts.output, !opts.modelPath.empty() ? opts.modelPath : fileExists(rutaRedNuestra()) ? rutaRedNuestra() : std::string(), opts.convGpu, &capErr)) {
@@ -3066,7 +3074,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     glfwTerminate();
     return 1;
   }
-  desk.choose(deskOptions);
+  desk.choose(deskOptions, deskBackdrop);
   /* what is woven: the window or, in Full 3D mode, the whole screen */
   auto askCapture = [&](std::string *e) { return opts.desktop ? cap.startOutput(opts.output, e) : cap.start(opts.captureUuid, e); };
   if (kind == SourceKind::Capture && !opts.desktop) {
@@ -4975,7 +4983,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
           /* (2.0) Full 3D mode's settings, as they are dragged in the 3D tab */
           if (const auto fv = palabras.find("full3d_vista"); opts.desktop && fv != palabras.end() && !vistazoInicial && desk3d::readOrder(fv->second, deskOptions)) {
-            desk.choose(deskOptions);
+            desk.choose(deskOptions, deskBackdrop);
             ui.inputChanged = true;
           }
 #endif
@@ -6428,7 +6436,16 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         static int shown = 0;
         static float amount = 0.0f;
         static double steppedAt = now, drawnAt = 0.0;
-        const int wanted = deskOptions.backdrop >= desk3d::kBubbles ? deskOptions.backdrop - desk3d::kBubbles + 1 : 0;
+        static double wallAt = 0.0;   /* it is chosen in the panel's tab of wallpapers: the file says it */
+        static time_t wallSeen = 0;
+        if (now - wallAt > 0.4) {
+          wallAt = now;
+          struct stat ws;
+          const time_t t = ::stat(wallpaper::keptFile().c_str(), &ws) == 0 ? ws.st_mtime : 0;
+          if (const int b = t != wallSeen || now - t0 < 5.0 ? wallpaperNow() : deskBackdrop; b != deskBackdrop) deskBackdrop = b, desk.choose(deskOptions, b);
+          wallSeen = t;
+        }
+        const int wanted = deskBackdrop >= desk3d::kBubbles && deskBackdrop <= desk3d::kLights ? deskBackdrop - desk3d::kBubbles + 1 : 0;
         const float step = (float)std::min(0.1, now - steppedAt) / 0.5f;
         steppedAt = now;
         if (shown != wanted) {

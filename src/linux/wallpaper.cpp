@@ -140,7 +140,14 @@ Choice of(const std::string &key) {
   return it == all.end() ? Choice{} : it->second;
 }
 
-bool choose(const std::string &connector, const std::string &key, Choice c, std::string *err) {
+std::string keptFile() { return keptPath(); }
+
+void depth(const std::string &connector, bool on) {
+  int x = 0, y = 0;
+  if (placeOf(connector, x, y)) evaluate(depthScript(x, y, on), nullptr);
+}
+
+bool choose(const std::string &connector, const std::string &key, Choice c, std::string *err, bool depth) {
   auto all = parse(readAll(keptPath()));
   const Choice was = all.count(key) ? all[key] : Choice{};
   c.before = was.before;
@@ -150,18 +157,18 @@ bool choose(const std::string &connector, const std::string &key, Choice c, std:
       if (err) *err = "no screen is called " + connector;
       return false;
     }
-    if (c.on) {
+    if (c.on && c.mode != kRelief) {
       if (!putPackage(err)) return false;
       std::string said;
       if (c.mode != kVideo || !c.file.empty()) {
-        if (!evaluate(applyScript(x, y, c), &said)) {
+        if (!evaluate(applyScript(x, y, c, depth), &said)) {
           if (err) *err = "Plasma did not answer";
           return false;
         }
         const std::string there = said.substr(0, said.find(';'));
         if (!there.empty() && there != kPackage) c.before = there;
       }
-    } else if (!evaluate(restoreScript(x, y, c.before), nullptr)) {
+    } else if (!evaluate(restoreScript(x, y, c.before), nullptr)) {   /* off, or Plasma's own in relief */
       if (err) *err = "Plasma did not answer";
       return false;
     }
