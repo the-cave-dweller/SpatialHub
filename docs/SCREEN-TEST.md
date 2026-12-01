@@ -20,6 +20,7 @@ tracked, or that it moved a lot, that run does not count.
 | `bars` | text and bars in fifteen cells: columns A to E are at +6, +3, 0, -4 and -9 points per eye, rows 1 to 3 are the top, the middle and the bottom | with one eye open, no second bar next to any. With both open, A and E are the deepest and may look double: that is depth that the eyes do not fuse, not an error |
 | `zones left`, `zones right` | in each of nine zones (A to C across, 1 to 3 down), thirteen columns with a phase each, 0.04 cycles apart; the seventh is the one in use. That eye has to see black | the dark centred on 7 in the nine. «Dark from 5 to 10» is centred on 7.5 |
 | `phase left`, `phase right` | the same thirteen columns over the whole screen | the dark centred on 7 |
+| `colours left`, `colours right` | the same columns, in red at the top, green in the middle and blue at the bottom | the three dark in the same columns. If red is darker further to one side than the others, its phase is another one |
 | `eye` | one eye white and the other black | the open eye sees a single tone all over the screen |
 
 ## Reading it

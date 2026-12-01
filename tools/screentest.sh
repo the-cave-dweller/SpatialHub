@@ -5,6 +5,7 @@
 #   odysseyvk screentest bars                 text and bars at five depths, at the top, the middle and the bottom: where is there a ghost?
 #   odysseyvk screentest zones left|right     thirteen columns with a phase each, in nine zones (A1 to C3): where is the dark centred?
 #   odysseyvk screentest phase left|right     the same thirteen columns, over the whole screen
+#   odysseyvk screentest colours left|right   the same thirteen columns, red at the top, green in the middle and blue at the bottom
 #   odysseyvk screentest letters              the left eye has to see an L in the nine places and the right one an R
 #   odysseyvk screentest eye                  one eye white and the other black: the open one has to see a single tone
 #
@@ -28,6 +29,7 @@ for a in "$@"; do
     bars|barras) what=bars ;;
     zones|zonas) what=zones ;;
     phase|fase) what=phase ;;
+    colours|colors|colores) what=colours ;;
     letters|letras) what=letters ;;
     eye|ojo) what=eye ;;
     left|izq|izquierdo) eye=left ;;
@@ -37,7 +39,7 @@ for a in "$@"; do
     *) what="" ; break ;;
   esac
 done
-if [ -z "$what" ]; then sed -n '5,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; fi
+if [ -z "$what" ]; then sed -n '5,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; fi
 [ -n "$seconds" ] || { [ "$what" = zones ] && seconds=90 || seconds=45; }
 
 dry="${ODYSSEYVK_SOLO_DECIR:-}"
@@ -73,11 +75,12 @@ case "$what" in
   bars|letters) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/$what.png") ;;
   # without the crosstalk's subtraction, which would hide the light that leaks
   phase) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/phase-$eye.png" ODYSSEYVK_PRUEBA=18); crosstalk=${set[crosstalk_base]:-0} ;;
+  colours) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/phase-$eye.png" ODYSSEYVK_PRUEBA=20); crosstalk=${set[crosstalk_base]:-0} ;;
   zones) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/zones-$eye.png" ODYSSEYVK_PRUEBA=19); crosstalk=${set[crosstalk_base]:-0} ;;
   eye) envs+=(ODYSSEYVK_UN_OJO=$([ "$eye" = right ] && echo 2 || echo 1)) ;;
 esac
 to_env ODYSSEYVK_CROSSTALK_BASE "$crosstalk"
-case "$what" in zones|phase) say="$what, with the $eye eye open and the other one closed" ;; *) say="$what" ;; esac
+case "$what" in zones|phase|colours) say="$what, with the $eye eye open and the other one closed" ;; *) say="$what" ;; esac
 echo "$say · $("$bin" --version | tail -1) · ${envs[*]} ${args[*]}"
 [ -z "$dry" ] || exit 0
 
