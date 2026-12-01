@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Category": "Wallpaper",
+        "Description": "Videos and simple scenes; it is chosen in SpatialHub or ShaderHub",
+        "Icon": "odysseyvk",
+        "Id": "org.spatialhub.wallpaper",
+        "License": "MIT",
+        "Name": "SpatialHub"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
