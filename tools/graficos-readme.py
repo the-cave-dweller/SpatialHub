@@ -74,6 +74,18 @@ TEXTO = {
   "hpie": "By the lens's model. Seen on a real panel: with the switch on, the red goes away (the panel's own faint crosstalk stays).",
   "h": ["On any other display", "ReShade effects over any game", "Frame generation", "Performance mode: no depth, no model",
         "Its own settings for every game"],
+  "new": "1.82: the hub, to your measure", "new2": "SpatialHub and ShaderHub",
+  "n": [("As wide as you like", "Drag its edges: the tabs", "adapt, and each monitor", "keeps its own width."),
+        ("Your games first", "Favourites and recent on top,", "the rest by letter, and an", "eye that hides the others."),
+        ("Now playing", "Leave it alone and the covers", "come forward. Inside a game,", "the one you are playing."),
+        ("ShaderBeam by itself", "It beats with the frames that", "come out, and the monitor's Hz", "go with the video.")],
+  "npie": "Also: frame generation from the right edge of the screen  ·  relief presets  ·  shortcuts you can leave without a key",
+  "fit": "A panel that fits your screen", "fit2": "drag its edges",
+  "fw": [("Narrow", "icons that open"), ("Normal", "each one with its name"), ("Wide", "and its settings in two columns")],
+  "ft": ["3D", "Games", "Effects", "Settings"], "fo": ["Depth", "HUD", "Head", "FPS", "Version", "Language"],
+  "fpie": "The options at the bottom are dragged to the order you like. What each thing has comes out with the mouse on it.",
+  "rest": "Left alone, your games take over", "rest2": "until you move the mouse",
+  "rl": "On the desktop", "rr": "Inside a game", "rnow": "Now playing", "rgame": "Your game",
   "nuevo": "NEW", "videos": "Videos get the full treatment", "videos2": "on the 3D monitor and on any other display",
   "v": [("FSR 1", "Upscaling", "144p to 1440p, brought up to", "your screen. It measures the", "video by itself. On by default."),
         ("×4", "Frame generation", "A 24 fps film at up to 96,", "generated between frames", "inside the viewer."),
@@ -117,6 +129,18 @@ TEXTO = {
   "hpie": "Según el modelo de la lente. Visto en un panel de verdad: con el interruptor, el rojo se va (queda el fantasma tenue del panel).",
   "h": ["En cualquier otra pantalla", "Efectos de ReShade sobre cualquier juego", "Generación de cuadros",
         "Modo rendimiento: sin profundidad ni modelo", "Ajustes propios para cada juego"],
+  "new": "1.82: el hub, a tu medida", "new2": "SpatialHub y ShaderHub",
+  "n": [("Del ancho que quieras", "Arrastra sus bordes: las", "pestañas se adaptan y cada", "monitor guarda el suyo."),
+        ("Tus juegos, primero", "Favoritos y recientes arriba,", "los demás por letra, y un ojo", "que esconde los que quieras."),
+        ("Jugando ahora", "Déjalo quieto y las carátulas", "pasan al frente. En un juego,", "la del que estás jugando."),
+        ("ShaderBeam, solo", "Late con los cuadros que", "salen, y los Hz del monitor", "van con el vídeo.")],
+  "npie": "Además: la generación de cuadros desde el borde derecho  ·  preajustes del relieve  ·  atajos que se pueden quedar sin tecla",
+  "fit": "Un panel a la medida de tu pantalla", "fit2": "arrastra sus bordes",
+  "fw": [("Estrecho", "iconos que se abren"), ("Normal", "cada una con su nombre"), ("Ancho", "y sus ajustes en dos columnas")],
+  "ft": ["3D", "Juegos", "Efectos", "Ajustes"], "fo": ["Profundidad", "HUD", "Cabeza", "FPS", "Versión", "Idioma"],
+  "fpie": "Las opciones de abajo se arrastran al orden que quieras. Lo que tiene cada cosa sale al pasar el ratón.",
+  "rest": "Sin tocar nada, tus juegos al frente", "rest2": "hasta que mueves el ratón",
+  "rl": "En el escritorio", "rr": "Dentro de un juego", "rnow": "Jugando ahora", "rgame": "Tu juego",
   "nuevo": "NUEVO", "videos": "Los vídeos, con todo", "videos2": "en el monitor 3D y en cualquier otra pantalla",
   "v": [("FSR 1", "Reescalado", "De 144p a 1440p, subidos a", "tu pantalla. Mide el vídeo", "solo. Encendido de fábrica."),
         ("×4", "Generación de cuadros", "Una película de 24 cuadros", "hasta a 96, generados entre", "cuadro y cuadro en el visor."),
@@ -214,6 +238,107 @@ def videos(L):
         for i, l in enumerate((l1, l2, l3)):
             c += t(x + 104, 214 + i * 20, l, 12.5, TENUE, 400, "middle")
     return svg(960, 314, c)
+
+def novedad(k, cx, cy, color):
+    """the large drawing of each card of what is new"""
+    if k == 0:   # the edges, both ways
+        return (f'<rect x="{cx - 34}" y="{cy - 22}" width="68" height="44" rx="6" fill="none" stroke="{color}" stroke-width="4"/>\n'
+                f'<path d="M{cx - 48},{cy - 11} L{cx - 60},{cy} L{cx - 48},{cy + 11} M{cx + 48},{cy - 11} L{cx + 60},{cy} L{cx + 48},{cy + 11}" fill="none" stroke="{color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>\n')
+    if k == 1:   # a star
+        import math
+        pts = " ".join(f"{cx + (28 if i % 2 == 0 else 12) * math.sin(i * math.pi / 5):.1f},{cy + 2 - (28 if i % 2 == 0 else 12) * math.cos(i * math.pi / 5):.1f}" for i in range(10))
+        return f'<polygon points="{pts}" fill="{color}"/>\n'
+    if k == 2:   # a cover and what is being played
+        return (f'<rect x="{cx - 48}" y="{cy - 26}" width="36" height="52" rx="5" fill="{color}"/>\n'
+                f'<path d="M{cx - 36},{cy - 11} L{cx - 20},{cy} L{cx - 36},{cy + 11} Z" fill="{FONDO}"/>\n'
+                f'<rect x="{cx}" y="{cy - 14}" width="30" height="6" rx="3" fill="{color}" opacity="0.55"/><rect x="{cx}" y="{cy}" width="52" height="11" rx="5.5" fill="{color}"/>\n')
+    return t(cx, cy + 18, "CRT", 52, color, 800, "middle")
+
+def novedades(L):
+    """(v1.82) what is new, as the videos' ones were announced: four cards, only what is striking (Rodolfo: «anuncia en el readme a mi estilo lo
+    importante»)"""
+    c = caja(40, 26, 76, 30, AMBAR, AMBAR, 8, 0) + t(78, 47, L["nuevo"], 15, FONDO, 800, "middle")
+    c += t(132, 50, L["new"], 28, TINTA, 800) + t(920, 50, L["new2"], 14, TENUE, 400, "end")
+    for k, ((titulo, l1, l2, l3), col) in enumerate(zip(L["n"], (AZUL, AMBAR, VERDE, ROJO))):
+        x = 40 + k * 224
+        c += caja(x, 78, 208, 212, col, TARJETA, 14, 2.2)
+        c += f'<rect x="{x}" y="78" width="208" height="6" rx="3" fill="{col}"/>\n'
+        c += novedad(k, x + 104, 134, col)
+        c += t(x + 104, 190, titulo, 17, TINTA, 700, "middle")
+        for i, l in enumerate((l1, l2, l3)):
+            c += t(x + 104, 220 + i * 20, l, 12.5, TENUE, 400, "middle")
+    c += t(480, 318, L["npie"], 13, TENUE, 400, "middle")
+    return svg(960, 340, c)
+
+def medida(L):
+    """(v1.82) the panel at three widths: what its tabs show, its two columns and the options that are dragged. A drawing, not a capture"""
+    c = caja(40, 26, 76, 30, AZUL, AZUL, 8, 0) + t(78, 47, L["nuevo"], 15, FONDO, 800, "middle")
+    c += t(132, 50, L["fit"], 28, TINTA, 800) + t(920, 50, L["fit2"], 18, AZUL, 800, "end")
+    x = 40
+    for k, w in enumerate((190, 286, 356)):
+        y, h, inner = 78, 252, w - 24
+        c += f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="14" fill="{TARJETA}" stroke="{FILO}" stroke-width="1.5"/>\n'
+        n, chosen = 4, 1
+        weights = [2.1 if k == 0 and i == chosen else 1.0 for i in range(n)]
+        tx = x + 12
+        for i in range(n):
+            tw = (inner - 4 * (n - 1)) * weights[i] / sum(weights)
+            on = i == chosen
+            c += f'<rect x="{tx:.1f}" y="{y + 12}" width="{tw:.1f}" height="34" rx="6" fill="{"#1c2c4a" if on else "#1d2530"}"/>\n'
+            if on: c += f'<rect x="{tx:.1f}" y="{y + 43}" width="{tw:.1f}" height="3" fill="{AZUL}"/>\n'
+            mark = AZUL if on else TENUE
+            if k == 0 and not on:
+                c += f'<rect x="{tx + tw / 2 - 6:.1f}" y="{y + 23}" width="12" height="12" rx="3" fill="none" stroke="{mark}" stroke-width="2"/>\n'
+            else:
+                c += f'<rect x="{tx + 5:.1f}" y="{y + 23}" width="9" height="9" rx="3" fill="none" stroke="{mark}" stroke-width="2"/>\n'
+                c += t(round(tx + 18, 1), y + 32, L["ft"][i], 9.6 if k == 1 else 11, TINTA, 700)
+            tx += tw + 4
+        cols = 2 if k == 2 else 1
+        c += f'<rect x="{x + 12}" y="{y + 54}" width="{inner}" height="134" rx="8" fill="{FONDO}"/>\n'
+        for col in range(cols):
+            cx0, cw = x + 24 + col * (inner / 2), (inner - 24) if cols == 1 else inner / 2 - 22
+            for r in range(5):
+                c += f'<rect x="{cx0:.1f}" y="{y + 68 + r * 23}" width="{cw * (0.52, 0.40, 0.58, 0.34, 0.48)[r]:.1f}" height="7" rx="3.5" fill="{FILO}"/>\n'
+                c += f'<rect x="{cx0 + cw - 24:.1f}" y="{y + 66 + r * 23}" width="24" height="11" rx="5.5" fill="{AZUL if (r + col) % 3 == 0 else FILO}"/>\n'
+        m = 6
+        ow = (inner - 3 * (m - 1)) / m
+        for i in range(m):
+            lift = k == 2 and i == 2
+            ox, oy = x + 12 + i * (ow + 3), y + 200 - (9 if lift else 0)
+            c += f'<rect x="{ox:.1f}" y="{oy}" width="{ow:.1f}" height="32" rx="6" fill="#1d2530" stroke="{AZUL if lift else "none"}" stroke-width="1.6"/>\n'
+            if k == 2: c += t(round(ox + ow / 2, 1), oy + 20, L["fo"][i], 9 if len(L["fo"][i]) > 8 else 10.5, TINTA, 600, "middle")
+            else: c += f'<rect x="{ox + ow / 2 - 8:.1f}" y="{oy + 13}" width="16" height="6" rx="3" fill="{TENUE}" opacity="0.7"/>\n'
+        for ex in (x - 8, x + w + 5):   # the edges it is dragged by
+            c += f'<rect x="{ex}" y="{y + 96}" width="3" height="50" rx="1.5" fill="{AZUL}"/>\n'
+        c += t(x + w / 2, y + h + 26, L["fw"][k][0], 15, TINTA, 700, "middle") + t(x + w / 2, y + h + 45, L["fw"][k][1], 12.5, TENUE, 400, "middle")
+        x += w + 24
+    c += t(480, 408, L["fpie"], 13, TENUE, 400, "middle")
+    return svg(960, 430, c)
+
+def portada(cx, cy, h, tone, glow=0.0, skew=0.0, op=1.0):
+    """a drawn cover, turned a little (`skew`, how much shorter its far side is)"""
+    w = h * 2 / 3 * (1 - abs(skew) * 0.9)
+    l, r = h / 2 * (1 - max(0.0, skew)), h / 2 * (1 + min(0.0, skew))
+    pts = lambda g: f"{cx - w / 2 - g:.1f},{cy - l - g:.1f} {cx + w / 2 + g:.1f},{cy - r - g:.1f} {cx + w / 2 + g:.1f},{cy + r + g:.1f} {cx - w / 2 - g:.1f},{cy + l + g:.1f}"
+    out = "".join(f'<polygon points="{pts(0)}" fill="none" stroke="{tone}" stroke-width="{g}" opacity="{glow * 0.09:.2f}" stroke-linejoin="round"/>\n' for g in (34, 26, 19, 13, 8) if glow > 0)
+    out += f'<polygon points="{pts(0)}" fill="#10151d" stroke="{tone}" stroke-width="3" stroke-linejoin="round" opacity="{op}"/>\n'
+    out += f'<circle cx="{cx}" cy="{cy - h * 0.14:.1f}" r="{w * 0.24:.1f}" fill="{tone}" opacity="{0.85 * op:.2f}"/><rect x="{cx - w * 0.30:.1f}" y="{cy + h * 0.20:.1f}" width="{w * 0.60:.1f}" height="{h * 0.055:.1f}" rx="3" fill="{tone}" opacity="{0.6 * op:.2f}"/>\n'
+    return out
+
+def reposo(L):
+    """(v1.82) the panel at rest: the covers on the desktop and, inside a game, what is being played. The covers are drawn"""
+    c = caja(40, 26, 76, 30, VERDE, VERDE, 8, 0) + t(78, 47, L["nuevo"], 15, FONDO, 800, "middle")
+    c += t(132, 50, L["rest"], 28, TINTA, 800) + t(920, 50, L["rest2"], 14, TENUE, 400, "end")
+    for k, (label, x) in enumerate(((L["rl"], 40), (L["rr"], 490))):
+        c += f'<rect x="{x}" y="78" width="430" height="252" rx="14" fill="#080a10" stroke="{FILO}" stroke-width="1.5"/>\n'
+        c += f'<ellipse cx="{x + (215, 104)[k]}" cy="306" rx="{(150, 84)[k]}" ry="11" fill="{(AZUL, VERDE)[k]}" opacity="0.22"/>\n'
+        c += t(x + 215, 356, label, 15, TINTA, 700, "middle")
+    for dx, h, tone, skew, op in ((-172, 112, MORADO, 0.12, 0.55), (172, 112, ROJO, -0.12, 0.55), (-100, 140, AMBAR, 0.09, 0.8), (100, 140, VERDE, -0.09, 0.8)):
+        c += portada(255 + dx, 198, h, tone, 0.0, skew, op)
+    c += portada(255, 194, 180, AZUL, 1.0)
+    c += portada(594, 194, 190, VERDE, 1.0, -0.06)
+    c += t(690, 178, L["rnow"], 16, VERDE, 600) + t(688, 214, L["rgame"], 32, TINTA, 800)
+    return svg(960, 380, c)
 
 def pildora(x, y, w, h):
     return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{h / 4}" fill="{MORADO}"/>\n'
@@ -340,7 +465,8 @@ def dibujos():
     for lengua, dest in (("en", "docs/img/readme"), ("es", "docs/img/readme/es")):
         L = TEXTO[lengua]
         os.makedirs(os.path.join(RAIZ, dest), exist_ok=True)
-        for nombre, f in (("banner", cabecera), ("how", como), ("depth", profundidad), ("oem", oem), ("faces", caras), ("videos", videos), ("corners", corners), ("hdr", hdr)):
+        for nombre, f in (("banner", cabecera), ("how", como), ("depth", profundidad), ("oem", oem), ("faces", caras), ("videos", videos), ("corners", corners), ("hdr", hdr),
+                          ("new", novedades), ("panel", medida), ("rest", reposo)):
             ruta = os.path.join(RAIZ, dest, nombre + ".svg")
             open(ruta, "w", encoding="utf-8").write(f(L))
             print("  ", os.path.relpath(ruta, RAIZ))
@@ -382,15 +508,14 @@ def capturas():
         def guarda(im, nombre):
             im.save(os.path.join(dd, nombre), optimize=True)
             print("  ", os.path.join(dest, nombre), im.size)
-        # the panel's header on the 3D monitor (SpatialHub, blue) and on a normal one (ShaderHub, red, with its performance
-        # mode): at the top, the connected screens; below, the tiles and the tabs
+        # the panel on the 3D monitor (SpatialHub, blue) and on a normal one (ShaderHub, red, with its performance mode): at the top, the
+        # connected screens and the tabs; (v1.82) below the card, the options. Low, so that the two fit in the page
         conf = os.path.join(casa, ".config", "odysseyvk", "serve.conf")
         def franja(im):
-            im = sobre_fondo(im, margen=0, ancho=1400)
-            return im.crop((0, 0, im.width, 232))
-        guarda(franja(pinta(casa, lengua, "p3d", ODYSSEYVK_HUD_PANEL=3)), "panel-spatialhub.png")
+            return sobre_fondo(im, margen=0, caja=(0, 0, im.width, im.height))
+        guarda(franja(pinta(casa, lengua, "p3d", 1600, 620, ODYSSEYVK_HUD_PANEL=3, ODYSSEYVK_HUD_CORRIDA=216)), "panel-spatialhub.png")
         open(conf, "a").write("pantalla_hub = HDMI-A-1\n")
-        guarda(franja(pinta(casa, lengua, "p2d", ODYSSEYVK_HUD_PANEL=3, ODYSSEYVK_SHADERHUB_RENDIMIENTO=1)), "panel-shaderhub.png")
+        guarda(franja(pinta(casa, lengua, "p2d", 1600, 620, ODYSSEYVK_HUD_PANEL=3, ODYSSEYVK_HUD_CORRIDA=158, ODYSSEYVK_SHADERHUB_RENDIMIENTO=1)), "panel-shaderhub.png")
         # the two pills, the one that floats over the game
         # (v1.49) over a game that gives its depth, with the OEM mode's pill off and on
         guarda(sobre_fondo(pinta(casa, lengua, "s3d", 2560, 1440, ODYSSEYVK_HUD_ASK=0, ODYSSEYVK_HUD_OEM=0), margen=24), "pill-spatialhub.png")

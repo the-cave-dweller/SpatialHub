@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
+<rect width="960" height="380" rx="18" fill="#0d1016"/>
+<rect x="40" y="26" width="76" height="30" rx="8" fill="#7ED6A5" stroke="#7ED6A5" stroke-width="0"/>
+<text x="78" y="47" font-size="15" fill="#0d1016" font-weight="800" text-anchor="middle">NUEVO</text>
+<text x="132" y="50" font-size="28" fill="#e8ebf0" font-weight="800" text-anchor="start">Sin tocar nada, tus juegos al frente</text>
+<text x="920" y="50" font-size="14" fill="#9aa3b2" font-weight="400" text-anchor="end">hasta que mueves el ratón</text>
+<rect x="40" y="78" width="430" height="252" rx="14" fill="#080a10" stroke="#263042" stroke-width="1.5"/>
+<ellipse cx="255" cy="306" rx="150" ry="11" fill="#66B8FF" opacity="0.22"/>
+<text x="255" y="356" font-size="15" fill="#e8ebf0" font-weight="700" text-anchor="middle">En el escritorio</text>
+<rect x="490" y="78" width="430" height="252" rx="14" fill="#080a10" stroke="#263042" stroke-width="1.5"/>
+<ellipse cx="594" cy="306" rx="84" ry="11" fill="#7ED6A5" opacity="0.22"/>
+<text x="705" y="356" font-size="15" fill="#e8ebf0" font-weight="700" text-anchor="middle">Dentro de un juego</text>
+<polygon points="49.7,148.7 116.3,142.0 116.3,254.0 49.7,247.3" fill="#10151d" stroke="#A85CF6" stroke-width="3" stroke-linejoin="round" opacity="0.55"/>
+<circle cx="83" cy="182.3" r="16.0" fill="#A85CF6" opacity="0.47"/><rect x="63.0" y="220.4" width="40.0" height="6.2" rx="3" fill="#A85CF6" opacity="0.33"/>
+<polygon points="393.7,142.0 460.3,148.7 460.3,247.3 393.7,254.0" fill="#10151d" stroke="#F2666E" stroke-width="3" stroke-linejoin="round" opacity="0.55"/>
+<circle cx="427" cy="182.3" r="16.0" fill="#F2666E" opacity="0.47"/><rect x="407.0" y="220.4" width="40.0" height="6.2" rx="3" fill="#F2666E" opacity="0.33"/>
+<polygon points="112.1,134.3 197.9,128.0 197.9,268.0 112.1,261.7" fill="#10151d" stroke="#DEAA7C" stroke-width="3" stroke-linejoin="round" opacity="0.8"/>
+<circle cx="155" cy="178.4" r="20.6" fill="#DEAA7C" opacity="0.68"/><rect x="129.3" y="226.0" width="51.5" height="7.7" rx="3" fill="#DEAA7C" opacity="0.48"/>
+<polygon points="312.1,128.0 397.9,134.3 397.9,261.7 312.1,268.0" fill="#10151d" stroke="#7ED6A5" stroke-width="3" stroke-linejoin="round" opacity="0.8"/>
+<circle cx="355" cy="178.4" r="20.6" fill="#7ED6A5" opacity="0.68"/><rect x="329.3" y="226.0" width="51.5" height="7.7" rx="3" fill="#7ED6A5" opacity="0.48"/>
+<polygon points="195.0,104.0 315.0,104.0 315.0,284.0 195.0,284.0" fill="none" stroke="#66B8FF" stroke-width="34" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="195.0,104.0 315.0,104.0 315.0,284.0 195.0,284.0" fill="none" stroke="#66B8FF" stroke-width="26" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="195.0,104.0 315.0,104.0 315.0,284.0 195.0,284.0" fill="none" stroke="#66B8FF" stroke-width="19" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="195.0,104.0 315.0,104.0 315.0,284.0 195.0,284.0" fill="none" stroke="#66B8FF" stroke-width="13" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="195.0,104.0 315.0,104.0 315.0,284.0 195.0,284.0" fill="none" stroke="#66B8FF" stroke-width="8" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="195.0,104.0 315.0,104.0 315.0,284.0 195.0,284.0" fill="#10151d" stroke="#66B8FF" stroke-width="3" stroke-linejoin="round" opacity="1.0"/>
+<circle cx="255" cy="168.8" r="28.8" fill="#66B8FF" opacity="0.85"/><rect x="219.0" y="230.0" width="72.0" height="9.9" rx="3" fill="#66B8FF" opacity="0.60"/>
+<polygon points="534.1,99.0 653.9,104.7 653.9,283.3 534.1,289.0" fill="none" stroke="#7ED6A5" stroke-width="34" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="534.1,99.0 653.9,104.7 653.9,283.3 534.1,289.0" fill="none" stroke="#7ED6A5" stroke-width="26" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="534.1,99.0 653.9,104.7 653.9,283.3 534.1,289.0" fill="none" stroke="#7ED6A5" stroke-width="19" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="534.1,99.0 653.9,104.7 653.9,283.3 534.1,289.0" fill="none" stroke="#7ED6A5" stroke-width="13" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="534.1,99.0 653.9,104.7 653.9,283.3 534.1,289.0" fill="none" stroke="#7ED6A5" stroke-width="8" opacity="0.09" stroke-linejoin="round"/>
+<polygon points="534.1,99.0 653.9,104.7 653.9,283.3 534.1,289.0" fill="#10151d" stroke="#7ED6A5" stroke-width="3" stroke-linejoin="round" opacity="1.0"/>
+<circle cx="594" cy="167.4" r="28.8" fill="#7ED6A5" opacity="0.85"/><rect x="558.1" y="232.0" width="71.9" height="10.4" rx="3" fill="#7ED6A5" opacity="0.60"/>
+<text x="690" y="178" font-size="16" fill="#7ED6A5" font-weight="600" text-anchor="start">Jugando ahora</text>
+<text x="688" y="214" font-size="32" fill="#e8ebf0" font-weight="800" text-anchor="start">Tu juego</text>
+</svg>

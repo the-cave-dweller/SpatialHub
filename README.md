@@ -7,6 +7,10 @@
 Samsung only ships software for Windows. This is a from-scratch C++/Vulkan program for **Linux** that drives the
 Odyssey 3D (G90XF) without glasses and, on any other display, puts shaders and frame generation over your games.
 
+<p align="center"><img src="docs/img/readme/new.svg" width="960" alt="New in 1.82: a panel as wide as you like, your games first, what you are playing, and ShaderBeam by itself"></p>
+
+Already have it? `odysseyvk update`, or the panel's *Version* option. [Everything in 1.82](docs/REFERENCE.md#new-in-182).
+
 <p align="center"><img src="docs/img/readme/videos.svg" width="960" alt="New: videos get FSR 1 upscaling, frame generation up to x4, ShaderBeam and ReShade effects"></p>
 
 Any fullscreen video, in the browser or a player: nothing to set up, and each piece has its own switch.
@@ -49,11 +53,22 @@ image on screen: next to the edge, 3 % of the points are wrong instead of 27 %.<
 <p align="center"><img src="docs/img/readme/hdr.svg" width="960" alt="With the monitor in HDR the desktop mixes the colours after the weave and one eye's light lights the other's subpixels: the eye in black sees dark red. Now each eye's colours are converted before the weave and it sees black"></p>
 
 With the monitor in HDR, the desktop mixes the colours after the two eyes share each point. A switch (Settings → *HDR without mixing
-the eyes*) converts each eye's colours beforehand, so the black of one eye stays black.
+the eyes*) converts each eye's colours beforehand, so the black of one eye stays black. It only comes out on the monitors it is for; on another
+glasses-free one, a quick test by eye tells.
 
 <p align="center"><img src="docs/img/readme/corners.svg" width="960" alt="The weave follows your eyes from the four corners of the screen: before, two of them were wrong and the lower part looked double; now the four are right. By the lens's model the light that reaches the wrong eye goes from 85 % to 0.7 %"></p>
 
 The double image at the bottom of the screen had a cause too: two of the four corners the weave follows your eyes from.
+
+## The hub, to your measure
+
+<p align="center"><img src="docs/img/readme/panel.svg" width="960" alt="The panel at three widths: narrow, with icons that open; normal, each tab with its name; wide, with its settings in two columns. The options at the bottom are dragged"></p>
+
+It starts as wide as your monitor asks for. Drag its edges and that monitor remembers it.
+
+<p align="center"><img src="docs/img/readme/rest.svg" width="960" alt="Left alone, the panel gives way to your games' covers; inside a game, to the one you are playing"></p>
+
+Leave it alone and your games take over; inside one, the one you are playing.
 
 ## Two faces, one program
 
@@ -119,6 +134,6 @@ Built on the work of [macdissey-3d](https://github.com/Fulviuus/macdissey-3d) an
 the [Blur Busters CRT Beam Simulator](https://github.com/blurbusters/crt-beam-simulator) as adapted in
 [ShaderBeam](https://github.com/mausimus/ShaderBeam), and the look and typeface of
 [vkDaedalus](https://github.com/Daaboulex/vkDaedalus) ([Barlow](https://github.com/jpt/barlow), SIL OFL 1.1).
-The full list is in the [reference](docs/REFERENCE.md#credits). MIT license.
+The full list is in the [reference](docs/REFERENCE.md#credits). License CC BY-NC-SA 4.0: free to use, share and change, giving credit, not for commercial purposes, and what comes from it, under the same license ([LICENSES](LICENSES/README)).
 
 The drawings and screenshots on this page are made with `python3 tools/graficos-readme.py`.

@@ -1183,5 +1183,8 @@ udev/          permissions rule
 
 ## Licence
 
-In the same way as the X11 port the protocols and the constants were taken from (MIT), this code is delivered under MIT. The original work of reverse engineering the lens's protocol and the weave's oracle comes from
-`Fulviuus/macdissey-3d` and from `m-j-tilley/Linux_3D_SBS_Player`.
+From version 1.98 on, this code is delivered under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 (CC BY-NC-SA 4.0): it may be
+used, shared and changed giving credit, never for commercial purposes, and whatever comes from it goes under the same license. The versions
+published before 1.98 were under MIT and stay so. The original work of reverse
+engineering the lens's protocol and the weave's oracle comes from `Fulviuus/macdissey-3d` and from `m-j-tilley/Linux_3D_SBS_Player`, under
+MIT: their notice is kept in `LICENSES/MIT-origins.txt`, and what comes from others, with its own (`LICENSES/README`).

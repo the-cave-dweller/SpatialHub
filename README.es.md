@@ -8,6 +8,10 @@ Samsung solo publica su programa para Windows. Este es un programa hecho desde c
 maneja el Odyssey 3D (G90XF) sin gafas y, en cualquier otra pantalla, pone sombreadores y generación de cuadros sobre
 tus juegos.
 
+<p align="center"><img src="docs/img/readme/es/new.svg" width="960" alt="Lo nuevo de la 1.82: un panel del ancho que quieras, tus juegos primero, lo que estás jugando y ShaderBeam solo"></p>
+
+¿Ya lo tienes? `odysseyvk update`, o la opción *Versión* del panel. [Todo lo de la 1.82](docs/REFERENCIA.md#lo-nuevo-de-la-182).
+
 <p align="center"><img src="docs/img/readme/es/videos.svg" width="960" alt="Nuevo: los vídeos llevan reescalado con FSR 1, generación de cuadros hasta x4, ShaderBeam y efectos de ReShade"></p>
 
 Cualquier vídeo a pantalla completa, en el navegador o en un reproductor: sin configurar nada, y cada cosa con su interruptor.
@@ -50,11 +54,22 @@ toma los colores de la imagen que se ve: junto al borde, mal el 3 % de los punto
 <p align="center"><img src="docs/img/readme/es/hdr.svg" width="960" alt="Con el monitor en HDR el escritorio mezcla los colores después de la trama y la luz de un ojo enciende subpíxeles del otro: el ojo en negro ve rojo oscuro. Ahora los colores de cada ojo se convierten antes de la trama y ve negro"></p>
 
 Con el monitor en HDR, el escritorio mezcla los colores cuando los dos ojos ya comparten cada punto. Un interruptor (Ajustes → *HDR sin
-mezclar los ojos*) convierte antes los colores de cada ojo, y lo negro de un ojo se queda negro.
+mezclar los ojos*) convierte antes los colores de cada ojo, y lo negro de un ojo se queda negro. Solo sale en los monitores a los que les hace falta; en otro
+monitor 3D sin gafas, una prueba a ojo lo dice.
 
 <p align="center"><img src="docs/img/readme/es/corners.svg" width="960" alt="La trama sigue tus ojos desde las cuatro esquinas de la pantalla: antes, dos estaban mal y la parte de abajo se veía doble; ahora están bien las cuatro. Según el modelo de la lente, la luz que llega al ojo equivocado pasa del 85 % al 0,7 %"></p>
 
 La imagen doble de la parte baja tenía también su causa: dos de las cuatro esquinas desde las que la trama sigue tus ojos.
+
+## El hub, a tu medida
+
+<p align="center"><img src="docs/img/readme/es/panel.svg" width="960" alt="El panel con tres anchos: estrecho, con iconos que se abren; normal, cada pestaña con su nombre; ancho, con sus ajustes en dos columnas. Las opciones de abajo se arrastran"></p>
+
+Empieza tan ancho como pide tu monitor. Arrastra sus bordes y ese monitor lo recuerda.
+
+<p align="center"><img src="docs/img/readme/es/rest.svg" width="960" alt="Sin tocar nada, el panel deja paso a las carátulas de tus juegos; dentro de un juego, a la del que estás jugando"></p>
+
+Déjalo quieto y tus juegos pasan al frente; dentro de uno, el que estás jugando.
 
 ## Dos caras, un programa
 
@@ -121,6 +136,6 @@ Hecho sobre el trabajo de [macdissey-3d](https://github.com/Fulviuus/macdissey-3
 el [Blur Busters CRT Beam Simulator](https://github.com/blurbusters/crt-beam-simulator) según lo adaptó
 [ShaderBeam](https://github.com/mausimus/ShaderBeam), y el aspecto y la letra de
 [vkDaedalus](https://github.com/Daaboulex/vkDaedalus) ([Barlow](https://github.com/jpt/barlow), SIL OFL 1.1).
-La lista entera está en la [referencia](docs/REFERENCIA.md). Licencia MIT.
+La lista entera está en la [referencia](docs/REFERENCIA.md). Licencia CC BY-NC-SA 4.0: se puede usar, compartir y cambiar dando el crédito, sin fines comerciales, y lo que salga de él, con la misma licencia ([LICENSES](LICENSES/README)).
 
 Los dibujos y las capturas de esta página se hacen con `python3 tools/graficos-readme.py`.

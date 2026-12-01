@@ -1518,6 +1518,10 @@ udev/          regla de permisos
 
 ## Licencia
 
-Del mismo modo que el port X11 del que se tomaron los protocolos y las constantes (MIT), este
-código se entrega bajo MIT. El trabajo original de ingeniería inversa del protocolo de la lente
-y del oráculo de trama proviene de `Fulviuus/macdissey-3d` y de `m-j-tilley/Linux_3D_SBS_Player`.
+Desde la versión 1.98 este código se entrega bajo Creative Commons Atribución-NoComercial-
+CompartirIgual 4.0 (CC BY-NC-SA 4.0): se puede usar, compartir y cambiar dando el crédito, nunca
+con fines comerciales, y lo que salga de él va con la misma licencia. Las versiones publicadas
+antes de la 1.98 eran MIT y lo siguen siendo. El trabajo original de ingeniería inversa
+del protocolo de la lente y del oráculo de trama proviene de `Fulviuus/macdissey-3d` y de
+`m-j-tilley/Linux_3D_SBS_Player`, bajo MIT: su aviso se guarda en `LICENSES/MIT-origins.txt`, y lo
+que viene de otros, con el suyo (`LICENSES/README`).
