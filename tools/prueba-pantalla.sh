@@ -11,6 +11,7 @@
 #                                             The other way round, the eyes are swapped: half a cycle of `fase`
 #   tools/prueba-pantalla.sh fase izq|der     thirteen columns with a phase each, for the left or the right eye: close the other one and
 #                                             say which columns are the darkest in each row (7 = the phase as it is)
+#   tools/prueba-pantalla.sh zonas izq|der    the same ladder, small, in each of nine zones (A1 to C3): where the dark is centred in each
 #   tools/prueba-pantalla.sh ojo              one eye white and the other black: close one, the open one has to see a single tone all
 #                                             over the screen
 set -euo pipefail
@@ -53,16 +54,17 @@ else
   pon lente ODYSSEYVK_LENTE   # the ramps, the phase and the even crosstalk are left out on purpose: the service retires them
 fi
 case "$what" in
-  barras|letras|fase)
+  barras|letras|fase|zonas)
     png=$(mktemp --suffix=.png "${TMPDIR:-/tmp}/odysseyvk-pantalla.XXXXXX"); trap 'rm -f "$png" "${log:-}"' EXIT
-    python3 "$here/tools/screen_pattern.py" "$png" $(case "$what-$when" in letras*) echo letters ;; fase-der) echo phase-right ;; fase*) echo phase-left ;; esac)
+    python3 "$here/tools/screen_pattern.py" "$png" $(case "$what-$when" in letras*) echo letters ;; fase-der) echo phase-right ;; fase*) echo phase-left ;; zonas-der) echo zones-right ;; zonas*) echo zones-left ;; esac)
     envs+=("ODYSSEYVK_FUENTE_PNG=$png")
     # without the crosstalk's subtraction, which would hide the light that leaks
-    [ "$what" != fase ] || envs+=("ODYSSEYVK_PRUEBA=18" "ODYSSEYVK_CROSSTALK_BASE=0") ;;
+    [ "$what" != fase ] || envs+=("ODYSSEYVK_PRUEBA=18" "ODYSSEYVK_CROSSTALK_BASE=0")
+    [ "$what" != zonas ] || envs+=("ODYSSEYVK_PRUEBA=19" "ODYSSEYVK_CROSSTALK_BASE=0") ;;
   ojo)
     [ "$when" != antes ] || { echo "«ojo» needs 1.63" >&2; exit 1; }
     envs+=("ODYSSEYVK_UN_OJO=1") ;;
-  *) sed -n '2,18p' "${BASH_SOURCE[0]}"; exit 2 ;;
+  *) sed -n '2,19p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
 echo "$("$bin" --version | tail -1): ${envs[*]} ${args[*]}"
 [ -z "${ODYSSEYVK_SOLO_DECIR:-}" ] || exit 0

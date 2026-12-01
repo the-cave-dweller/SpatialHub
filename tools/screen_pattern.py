@@ -1,9 +1,10 @@
 """screen_pattern.py - the picture of tools/prueba-pantalla.sh: text and bars at five depths, in fifteen places of the screen.
 
-  python3 tools/screen_pattern.py OUT.png [letters | phase-left | phase-right]
+  python3 tools/screen_pattern.py OUT.png [letters | phase-left | phase-right | zones-left | zones-right]
 
 With `letters`, another one: nine places with an L that only the left eye has to see and an R that only the right one has to.
-`phase-left` and `phase-right`: thirteen numbered columns, black for that eye and white for the other one.
+`phase-left` and `phase-right`: thirteen numbered columns, black for that eye and white for the other one. `zones-left` and
+`zones-right`: the same thirteen, small, in each of nine zones (A to C across, 1 to 3 down).
 
 Side by side, 3840x2160. Columns A to E are at +6, +3, 0, -4 and -9 points of the panel for each eye (+ comes out of the screen), the
 depths of the test that found the lens field's error on Windows; rows 1 to 3 are the top, the middle and the bottom. A double edge in one
@@ -62,7 +63,25 @@ def field(white):
     return np.asarray(im).astype(np.float32)
 
 
-if "phase-left" in sys.argv[2:] or "phase-right" in sys.argv[2:]:
+def zones(white):
+    im = Image.new("RGB", (W, H), (255, 255, 255) if white else (0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for row in range(3):
+        for cell in range(3):
+            x0, y0 = cell * W / 3, row * H / 3
+            for k in range(13):
+                x = x0 + (k + 0.5) * W / 39
+                d.text((x, y0 + 60), str(k + 1), font=font(44 if k + 1 < 10 else 36), fill=(128, 128, 128), anchor="mm")
+                if k:
+                    d.rectangle((round(x0 + k * W / 39) - 1, y0, round(x0 + k * W / 39) + 1, y0 + H / 3), fill=(128, 128, 128))
+            d.text((x0 + W / 6, y0 + H / 3 - 110), "ABC"[cell] + "123"[row], font=font(120), fill=(128, 128, 128), anchor="mm")
+            d.rectangle((x0 + 4, y0 + 4, x0 + W / 3 - 4, y0 + H / 3 - 4), outline=(128, 128, 128), width=6)
+    return np.asarray(im).astype(np.float32)
+
+
+if any(a.startswith("zones") for a in sys.argv[2:]):
+    views = [zones("zones-right" in sys.argv[2:]), zones("zones-left" in sys.argv[2:])]
+elif "phase-left" in sys.argv[2:] or "phase-right" in sys.argv[2:]:
     views = [field("phase-right" in sys.argv[2:]), field("phase-left" in sys.argv[2:])]
 else:
     views = [letters(w) for w in "LR"] if "letters" in sys.argv[2:] else [eye(s) for s in (1, -1)]

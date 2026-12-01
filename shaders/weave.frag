@@ -1129,6 +1129,8 @@ void tramar()
     /* workshop probe 18 (v1.63): thirteen columns, each with its phase, 0.04 cycles apart and the seventh as it is. It says which
        phase lets the least light into the other eye (tools/prueba-pantalla.sh fase) */
     float escalon = P.tun6.w == 18.0 ? (floor(u * 13.0) - 6.0) * 0.04 : 0.0;
+    /* probe 19: the same ladder in each third of the width, to measure the phase place by place */
+    if (P.tun6.w == 19.0) escalon = (floor(fract(u * 3.0) * 13.0) - 6.0) * 0.04;
     for (int c = 0; c < 3; c++) {
         float phase = fract(base + v4[c] * P.tun2.y + P.tun2.x - 0.25 + jr + rampa + escalon);
         float t = 2.0 * phase - 1.0;
