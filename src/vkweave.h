@@ -6,6 +6,8 @@
 
 #include "frame.h"
 #include "haz.h"
+#include "haz_clock.h"
+#include <chrono>
 #include "vkdev.h"
 #include "efectos_vk.h"
 #include "vkui.h"
@@ -206,18 +208,26 @@ public:
   /* (v1.18) ShaderBeam (haz.h): the simulator of a CRT's beam (or the simple BFI) at the end of the weave, on every refresh.
      `hzPanel` is the panel's (165 on the G90XF). With it on, `frame` counts the refreshes and paints the one due */
   void ponerHaz(const haz::Ajustes &a, double hzPanel);
-  bool hazPuesto() const { return haz_.puesto && haz_.modo != haz::Apagado; }
+  bool hazEncendido() const { return haz_.puesto && haz_.modo != haz::Apagado; }   /* its switch */
+  /* and working: (v1.70) by itself, it waits until the video's pace is known, and steps aside when about as many frames come out as the
+     panel has refreshes (the brightness goes back to the usual one and nothing is spent) */
+  bool hazPuesto() const { return hazEncendido() && (!haz_.porSiSolo() || hazDrive_.ready); }
+  /* (v1.70) by itself: at how many Hz the CRT goes, and how far it is from the frames; before each `frame` */
+  void hazPulso(const haz::Drive &d, int lost);   /* `lost`: the refreshes the viewer has not painted since the last one */
+  const haz::Drive &hazDrive() const { return hazDrive_; }
+  const haz::Beam &hazBeam() const { return hazBeam_; }
+  bool hazNuevoCiclo() const { return !hazPuesto() || (haz_.porSiSolo() ? hazBeam_.fresh : haz::fase(hazCuenta_, hazN_).cicloNuevo); }
   float hazRefrescos() const { return hazN_; }   /* panel refreshes per CRT refresh (2.75 at 165/60) */
   const haz::Ajustes &hazAjustes() const { return haz_; }
   double hazHzPanel() const { return hazHzPanel_; }   /* the panel Hz the computations were made with */
-  bool hazDepura() const { return hazPuesto() && haz_.depura; }   /* the debug view (haz.h) */
+  bool hazDepura() const { return hazEncendido() && haz_.depura; }   /* the debug view (haz.h) */
   /* (v1.25) where that view goes: the panel's hole and the line (haz::Zona). Without the panel, the whole screen and in the
      middle */
   void ponerZonaHaz(const haz::Zona &z) { hazZona_ = z; }
   const haz::Zona &zonaHaz() const { return hazZona_; }
   /* the next `frame` starts a CRT refresh: it is when the viewer takes the game's new frame (that way the beam does not
      paint half a frame of one and half of another; ShaderBeam's NewInputRequired). Without the beam, always */
-  bool hazTomaCuadro() const { return !hazPuesto() || haz::fase(hazCuenta_, hazN_).cicloNuevo; }
+  bool hazTomaCuadro() const { return !hazPuesto() || (haz_.porSiSolo() ? (hazDrive_.loose ? hazBeam_.fresh : hazBeam_.takes()) : haz::fase(hazCuenta_, hazN_).cicloNuevo); }
   /* for the dump's measurement: the refresh the next `frame` or `grab` paints (-1 = the one due) */
   void hazFijarRefresco(long long k) { hazFijo_ = k; }
   uint64_t hazCuenta() const { return hazCuenta_; }
@@ -364,6 +374,10 @@ private:
   haz::Ajustes haz_;                               /* (v1.18) ShaderBeam */
   float hazN_ = 1.0f;                              /* panel refreshes per CRT refresh, with the LCD slip */
   double hazHzPanel_ = 0.0;
+  haz::Drive hazDrive_;                            /* (v1.70) by itself */
+  haz::Beam hazBeam_;
+  std::chrono::steady_clock::time_point hazLuzAt_{};
+  float hazLuz_ = 1.0f;                            /* the gain being painted: it goes to its own little by little, and to 1 when aside */
   haz::Zona hazZona_;                              /* (v1.25) the debug view: the hole and the line */
   /* (v1.26) the small copy without waiting (0 nothing, 1 requested, 2 recorded in frame chicoCuadro_) and the map to be
      copied */

@@ -217,9 +217,10 @@ public:
       std::vector<std::pair<std::string, std::string>> filas;
       std::string veredicto, titular;
       int nivel = 0;
+      bool split = true;   /* (v1.70) the line and the two halves are on the screen (by itself, the beam may be waiting) */
       float zona[4] = {0.0f, 0.0f, 1.0f, 1.0f}, raya = 0.5f, banda[2] = {0.60f, 0.655f};
       bool operator==(const HazDepura &o) const {
-        return filas == o.filas && veredicto == o.veredicto && titular == o.titular && nivel == o.nivel && zona[0] == o.zona[0] &&
+        return filas == o.filas && veredicto == o.veredicto && titular == o.titular && nivel == o.nivel && split == o.split && zona[0] == o.zona[0] &&
                zona[1] == o.zona[1] && zona[2] == o.zona[2] && zona[3] == o.zona[3] && raya == o.raya && banda[0] == o.banda[0] &&
                banda[1] == o.banda[1];
       }

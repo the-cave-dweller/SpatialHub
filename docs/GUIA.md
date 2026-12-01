@@ -685,6 +685,11 @@ los juegos, solo dice «DLSS» mientras esa profundidad está en uso.
 La **vista de depuración de ShaderBeam** de los vídeos (desde la 1.69) se marca en la columna de la
 izquierda: Efectos → *Vista previa*, sobre el vídeo, → *Otros efectos*. En el menú de los juegos sigue igual.
 
+**ShaderBeam en automático** (desde la 1.70, de fábrica): el CRT sigue a los cuadros que salen, los del vídeo por los generados; con
+menos de 58 por segundo cada cuadro se enciende dos o tres veces, y si ya salen casi tantos como refrescos tiene el monitor el haz se aparta
+(no hay estela que quitar, y el brillo vuelve al de siempre). Quitado, se ponen a mano los Hz del CRT y la gamma. Con cine a 24, la generación
+×3 (72) o ×4 (96) enciende cada cuadro una vez; con un vídeo de 60 a ×3 o ×4 la pantalla ya recibe un cuadro por refresco.
+
 La **tarjeta de la orilla** (abajo a la derecha, la que pone el servicio al ver un vídeo a pantalla
 completa) se parece desde v0.78 a la de la aplicación oficial: tarjeta oscura de esquinas redondas con
 la pregunta «¿Qué tipo de vídeo estás viendo?», el nombre de la ventana en letra chica, dos teselas

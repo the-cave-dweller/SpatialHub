@@ -60,7 +60,7 @@ layout(set = 0, binding = 3) uniform WeaveParams {
                       beam, 2 simple BFI) · y panel refreshes per CRT refresh (165/60 = 2.75; it may not be an
                       integer) · z where the beam is on this refresh, from 0 to 1 · w gain against blur (0.5 =
                       half the brightness and less trail) */
-    vec4 tun13;    /* x panel gamma (2.2) · y scan direction (0 none, 1 from top to bottom, 2 from bottom to top, 3
+    vec4 tun13;    /* x panel gamma (2.2; (v1.70) negative = a plain power, see hazALineal) · y scan direction (0 none, 1 from top to bottom, 2 from bottom to top, 3
                       from left to right, 4 from right to left) · z = 1 in simple BFI: this refresh is lit · w the
                       debug view: 0 no, 1 + where the bars are at (from 0 to 1) */
     vec4 tun14;    /* (v1.18) the box the player painted over the split video (the thumbnail when hovering the time
@@ -1177,26 +1177,48 @@ void tramar()
    at are the same one, the last; the viewer only changes frame at the start of each CRT refresh (vkview.cpp). The
    computations are the original's (ShaderBeam's CRTBeamSimulator.hlsl), untouched.
    ------------------------------------------------------------------------------------------------------------------ */
+/* (v1.70) with the gamma negative, a plain power: it is how the desktop reads an sRGB window (and native_out.frag, the HDR10 one), so
+   the light of the refreshes of a CRT refresh adds up to the usual one at every grey. With the original's curve (below), MEASURED
+   with tools/prueba_haz.cpp, 27 % of the light of an 8/255 was lost and 44 % of a 4/255: the shadows of a film */
 float hazALineal(float c, float g)
 {
+    if (g < 0.0) return pow(max(c, 0.0), -g);
     return c > 0.04045 ? pow(c * (1.0 / 1.055) + 0.055 / 1.055, g) : c * (1.0 / 12.92);
 }
 float hazASrgb(float c, float g)
 {
     /* the original's clamp(j.x, c*j.y, ...), with min/max: in GLSL a clamp with the lower limit above the upper one is
        undefined, and in HLSL it gives this */
+    if (g < 0.0) return pow(max(c, 0.0), -1.0 / g);
     return min(max(0.0031308 * 12.92, c * 12.92), pow(c, 1.0 / g) * 1.055 - 0.055);
+}
+/* where this pixel falls in the scan, from 0 to 1 */
+float hazTubo()
+{
+    const int dir = int(P.tun13.y + 0.5);
+    if (dir == 1) return fuv.y;                 /* fuv.y = 0 is the top */
+    if (dir == 2) return 1.0 - fuv.y;
+    if (dir == 3) return fuv.x;
+    if (dir == 4) return 1.0 - fuv.x;
+    return 0.0;
+}
+/* (v1.70) not even a white is lit here on this refresh: there is nothing to weave */
+bool hazOscuro()
+{
+    if (P.tun12.x == 2.0) return P.tun13.z == 0.0;   /* simple BFI */
+    const float N = P.tun12.y, L = N * P.tun12.w, t = hazTubo() * N, a = P.tun12.z * N, b = a + 1.0;
+    for (int k = -1; k <= 1; k++) {
+        const float ini = t + float(k) * N;
+        if (min(ini + L, b) > max(ini, a)) return false;
+    }
+    return true;
 }
 vec3 haz(vec3 c)
 {
     const float g = P.tun13.x;
     const float N = P.tun12.y;                  /* panel refreshes per CRT refresh */
-    float tubo = 0.0;                           /* where this pixel falls in the scan, from 0 to 1 */
-    const int dir = int(P.tun13.y + 0.5);
-    if (dir == 1) tubo = fuv.y;                 /* fuv.y = 0 is the top */
-    else if (dir == 2) tubo = 1.0 - fuv.y;
-    else if (dir == 3) tubo = fuv.x;
-    else if (dir == 4) tubo = 1.0 - fuv.x;
+    const float tubo = hazTubo();
+    c = clamp(c, 0.0, 1.0);                     /* with a lot of ghost reduction it goes over: there is no more light than a white's */
     const vec3 L = vec3(hazALineal(c.r, g), hazALineal(c.g, g), hazALineal(c.b, g)) * (N * P.tun12.w);
     const float tuboCuadro = tubo * N;
     const float fIni = P.tun12.z * N, fFin = fIni + 1.0;
@@ -1213,6 +1235,14 @@ vec3 haz(vec3 c)
 
 void main()
 {
+    if (P.tun4.w == 1.0 || P.tun4.w == 3.0) {   /* (v1.70) the copies for the network and the refining are not for the panel: without the beam */
+        tramar();
+        return;
+    }
+    if (P.tun12.x != 0.0 && P.tun13.w < 1.0 && hazOscuro()) {
+        o = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
     tramar();
     /* (v1.18) ShaderBeam's debug view (haz.h): without the beam to the left of the line and with it to the right, and
        across both a band of white bars that advance one step per CRT refresh. Followed with the eyes, on the left they come

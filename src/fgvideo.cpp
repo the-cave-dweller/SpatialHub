@@ -462,10 +462,22 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
   return true;
 }
 
+VkImageView FgVideo::vistaEn(size_t place, bool *cambio) {
+  const VkImageView v = plan_.empty() ? VK_NULL_HANDLE : plan_[std::min(place, plan_.size() - 1)].second;
+  if (cambio) *cambio = v != ultimaVista_;
+  if (v != ultimaVista_ && v != VK_NULL_HANDLE) generadosVistos_++;
+  ultimaVista_ = v;
+  return v;
+}
+
 VkImageView FgVideo::vista(double ahora, bool *cambio) {
   VkImageView v = ultimaVista_;
   for (const auto &p : plan_)
     if (p.first <= ahora) v = p.second;
+  /* (v1.70) the turn that has just brought the batch: its first one. The batch is dated a moment after that turn's `ahora`, so until here the
+     view was the last batch's, which is «the real one»: the real one just taken was shown first, then the generated ones that go before
+     it, then it again. Simulated with this code at 165 Hz: with 24 x2 the picture went back in 718 of 719 frames */
+  if (!plan_.empty() && ahora < plan_.front().first) v = plan_.front().second;
   if (cambio) *cambio = v != ultimaVista_;
   if (v != ultimaVista_ && v != VK_NULL_HANDLE) generadosVistos_++;
   ultimaVista_ = v;

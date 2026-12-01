@@ -1581,6 +1581,7 @@ void Hud::dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]
     y += pasoV;
   }
   /* the signs on each side of the line, below the bars' band: if they do not fit on their side, they do not come out */
+  if (!d.split) return;   /* (v1.70) */
   const std::string sin = idioma::tr("sin ShaderBeam"), con = idioma::tr("con ShaderBeam");
   const float tamL = 14.0f, hl = 28.0f, ly = d.banda[1] * (float)vh + 8.0f, cx = d.raya * (float)vw;
   const float ws = textWidth(sin, tamL) + 24.0f, wc = textWidth(con, tamL) + 24.0f;

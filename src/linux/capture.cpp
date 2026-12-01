@@ -55,6 +55,7 @@ struct WindowCapture::Impl {
   int ownFd = -1;  /* our copy of the frame's descriptor */
   int lastMaxsize = 0;
   uint64_t frameCount = 0;
+  std::vector<std::chrono::steady_clock::time_point> arrivals;   /* (v1.70) since the last takeArrivals */
   bool lastDmabuf = false;
   bool soloMemoria = false;   /* (v1.18) see capture.h */
   std::vector<uint64_t> modificadores;   /* (v1.18) the ones the viewer's card can import */
@@ -468,6 +469,7 @@ struct WindowCapture::Impl {
       {
         std::lock_guard<std::mutex> g(s->mtx);
         ++s->frameCount;
+        if (s->arrivals.size() < 256) s->arrivals.push_back(std::chrono::steady_clock::now());   /* (v1.70) */
       }
     }
     pw_stream_queue_buffer(s->pwStream, b);
@@ -540,6 +542,14 @@ bool WindowCapture::framesFlowing() const {
 uint64_t WindowCapture::frameCount() const {
   std::lock_guard<std::mutex> g(d->mtx);
   return d->frameCount;
+}
+
+void WindowCapture::takeArrivals(std::vector<double> &ago) {
+  ago.clear();
+  std::lock_guard<std::mutex> g(d->mtx);
+  const auto now = std::chrono::steady_clock::now();
+  for (const auto &t : d->arrivals) ago.push_back(std::chrono::duration<double>(now - t).count());
+  d->arrivals.clear();
 }
 
 bool WindowCapture::nudge() {

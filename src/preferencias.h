@@ -217,6 +217,8 @@ std::string firmaEfectos();
 bool hazALaVista();
 /* (v1.69) the page in sight is the videos' ShaderBeam, whose debug view is only in the column */
 bool debugOnlyInColumn();
+/* (v1.70) what ShaderBeam's «Automático» row says now: the panel remakes it when it changes */
+std::string hazAutoFirma();
 /* for ctl hud: as if `texto` were being typed in the field `clave` */
 void probarEdicion(const std::string &clave, const std::string &texto);
 

@@ -418,6 +418,35 @@ static bool g_fpsVideo = [] {
 static float g_genVideoPorSeg = 0.0f;
 /* (v1.18) ShaderBeam, asked for in the settings of the game below: -1 not known yet · 0 no · 1 yes (see the loop, where it
    is read, and where the game's frame generation is turned off while it is on) */
+/* (v1.70) where a turn of the loop that takes more than a refresh spends it: with ShaderBeam each one is a flash. MEASURED in the log (30 Nov
+   and 1 Dec): from 60 s on, 48 in 40 minutes, of 14 or of 32 ms, without anything saying whose they are */
+struct Stretch {
+  double last = 0.0, worst = 0.0;
+  const char *what = "";
+  int said = 0;
+  double saidAt = -10.0;
+  void start(double t) { last = t, worst = 0.0, what = ""; }
+  void mark(const char *name) {
+    const double t = glfwGetTime();
+    if (t - last > worst) worst = t - last, what = name;
+    last = t;
+  }
+  void say(double whole, double now) {
+    if (said >= 80 || now - saidAt < 0.5) return;
+    said++, saidAt = now;
+    std::printf("[vuelta] a turn of %.1f ms: %.1f of them in %s\n", 1000.0 * whole, 1000.0 * worst, what);
+  }
+};
+static double hazFramesTaller() {
+  static const double v = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_SHADERBEAM_FRAMES");
+    return e ? std::atof(e) : 0.0;
+  }();
+  return v;
+}
+static haz::Auto g_haz;       /* (v1.70) ShaderBeam by itself (haz_clock.h): the pace of the frames that arrive and what beats the CRT */
+static double g_hazStopped = -1.0;   /* the image has stopped and is being nudged (see there): those frames are not the video's pace */
+static long g_hazGroups = 0, g_hazEmpty = 0;   /* groups of CRT refreshes (one per frame of the video), and those that found no new one */
 static int g_hazPedido = -1;
 /* (v1.18) the FPS monitor's style (Hud::State::fpsEstilo): `fps_estilo = completo|pastilla|cuadrado|compacto|basico` in
    serve.conf and the panel's `fps_estilo` order */
@@ -752,6 +781,13 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     s += std::string("fps = ") + num + "\n";
     std::snprintf(num, sizeof num, "%.0f", g_hzPanel);
     s += std::string("hz_panel = ") + num + "\n";   /* (v1.25) how far ShaderBeam's Hz slider goes */
+    /* (v1.70) ShaderBeam by itself: the frames that arrive, by how many come out of each, the CRT's Hz (0 not needed, -1 this panel cannot
+       without flicker, -2 its pace is being looked for) and how many times each one is lit */
+    if (wv.hazEncendido() && wv.hazAjustes().porSiSolo()) {
+      std::snprintf(num, sizeof num, "%.2f %d %.2f %d", g_haz.pace.known() ? g_haz.pace.fps() : g_haz.pace.mean, g_haz.mult,
+                    g_haz.beat.hz > 0.0 ? g_haz.beat.hz : g_haz.beat.needless ? 0.0 : g_haz.beat.tooSlow ? -1.0 : -2.0, g_haz.beat.flashes);
+      s += std::string("haz_auto = ") + num + "\n";
+    }
     std::snprintf(num, sizeof num, "%.1f", g_mapaMs);
     s += std::string("mapa_ms = ") + num + "\n";
     /* (v1.16) the maps that really come out per second (counted between one write and the next) and what the network alone
@@ -2627,13 +2663,19 @@ static bool pareceReproductor(const std::string &estado) {
   return false;
 }
 
-static std::string estadoVentana(const std::string &uuid, bool *viva) {
+/* (v1.70) `open`: a connection that is already there and up to date. Opening one waits 150 ms for the compositor, and in the middle of a
+   session that is 25 refreshes with the same picture: MEASURED in the log, «hueco max 152 ms» each time the flow stopped (the video
+   paused), and with ShaderBeam the beam standing still */
+static std::string estadoVentana(const std::string &uuid, bool *viva, WindowMonitor *open = nullptr) {
   if (viva) *viva = true;
 #ifdef HAVE_WAYLAND_WM
-  WindowMonitor wm;
+  WindowMonitor own;
   std::string err;
-  if (!wm.open(&err)) return "sin acceso al compositor: " + err;
-  wm.settle();
+  if (!open) {
+    if (!own.open(&err)) return "sin acceso al compositor: " + err;
+    own.settle();
+  }
+  WindowMonitor &wm = open ? *open : own;
   WindowInfo w;
   if (!wm.find(uuid, w)) {
     if (viva) *viva = false;
@@ -2666,9 +2708,10 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH, con
   }
   const int K = std::max(1, (int)std::floor((double)ciclos * N + 0.5));
   const int B = 8;   /* strips from top to bottom */
-  const double g = aj.gamma;
+  const double g = aj.porSiSolo() ? -haz::kExactGamma : aj.gamma;
   auto lineal = [g](uint8_t v) {
     const double c = v / 255.0;
+    if (g < 0.0) return std::pow(c, -g);
     return c > 0.04045 ? std::pow(c / 1.055 + 0.055 / 1.055, g) : c / 12.92;
   };
   auto franjas = [&](const std::vector<uint8_t> &px, std::vector<double> &out) {
@@ -3076,6 +3119,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   VkWeave wv;
   /* (v1.18) the videos' frame generation (fgvideo.h): `fg_video` of serve.conf (0 = no, 2 to 4 = the multiplier), looked at
      every 2 s; only with a capture that is not a game. If it fails, it is turned off for the session */
+  Stretch stretch;   /* (v1.70) */
   FgVideo fgVideo;
   int fgVideoMult = 0;
   bool fgVideoRoto = false;
@@ -3954,6 +3998,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
   uint64_t lastFrameCount = 0;
   double ultimoNuevo = 0.0;   /* moment of the compositor's last new frame */
+  double lastArrival = 0.0;   /* (v1.70) and of the last one that arrived, taken or not: with ShaderBeam by itself it is taken when its group starts */
   int avisosCorte = 0;
   int avisosFlujo = 0;
   double ultimoPresente = 0.0;
@@ -5357,6 +5402,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       continue;
     }
     double now = glfwGetTime();
+    stretch.start(now);
     {
       static double latidoCursor = -1.0;   /* (v1.18) the mark of the cursor taken from the game, fresh: see marcaCursor */
       if (ui.robando && now - latidoCursor >= 0.5) {
@@ -5627,6 +5673,45 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       }
     }
 
+    /* (v1.70) ShaderBeam by itself: what beats the CRT (haz_clock.h), before painting each refresh */
+    if (wv.hazEncendido() && wv.hazAjustes().porSiSolo()) {
+      /* ODYSSEYVK_SHADERBEAM_FRAMES=60 (workshop): as if a video of that pace arrived, to measure it without a capture */
+      if (hazFramesTaller() > 1.0) {
+        static double due = -1.0;
+        if (due < 0.0) due = now;
+        while (due <= now) g_haz.arrived(due, now, g_hzPanel), due += 1.0 / hazFramesTaller();
+      }
+      const int mult = fgVideo.abierto() && fgVideoMult >= 2 ? fgVideo.multiplicador() : 1;
+      static haz::Grid grid;
+      static uint64_t counted = 0;
+      int lost = 0;   /* only the turns that have presented count */
+      if (!wv.hazPuesto()) grid.at = -1.0;
+      else if (wv.hazCuenta() != counted) lost = grid.lost(now, g_hzPanel);
+      counted = wv.hazCuenta();
+      /* over a game without a pace, the Hz of its settings: what there was before it went by itself */
+      const haz::Drive d = g_haz.step(now, g_hzPanel, mult, ui.esJuego == 1 ? (double)wv.hazAjustes().hz : 0.0, wv.hazBeam().at());
+      static std::string said;
+      char line[200];
+      if (g_haz.byHand)
+        std::snprintf(line, sizeof line, "the frames have no pace (%.0f a second): CRT at the %.0f Hz of its settings", g_haz.pace.mean, g_haz.beat.hz);
+      else if (d.ready)
+        std::snprintf(line, sizeof line, "%.1f frames x%d: CRT at %.1f Hz, %.2f refreshes, each frame lit %d time(s)", g_haz.pace.known() ? g_haz.pace.fps() : 0.0, g_haz.mult, d.hz, d.n,
+                      g_haz.beat.flashes);
+      else if (g_haz.beat.needless)
+        std::snprintf(line, sizeof line, "each frame already lasts one refresh of the panel at %.0f Hz: the beam steps aside", g_hzPanel);
+      else if (g_haz.beat.tooSlow)
+        std::snprintf(line, sizeof line, "%.0f frames on a panel at %.0f Hz: only flickering could it be done, the beam waits", g_haz.pace.fps(), g_hzPanel);
+      else
+        std::snprintf(line, sizeof line, "looking for the pace");
+      /* each state once, and not each tenth of a Hz */
+      const std::string key = g_haz.byHand ? "hand" : d.ready ? std::to_string((int)std::lround(d.hz)) + "x" + std::to_string(g_haz.mult) : line;
+      if (key != said) said = key, std::printf("[shaderbeam] by itself: %s\n", line), std::fflush(stdout);
+      wv.hazPulso(d, lost);
+      static bool wasGoing = false;   /* from going to waiting (or back) the picture is another one: it is painted now */
+      if (wv.hazPuesto() != wasGoing) wasGoing = !wasGoing, ui.inputChanged = true;
+    }
+
+    stretch.mark("the orders, the window and the beam's pace");
     /* this frame's source */
     bool newSource = false;
     if (kind == SourceKind::Test) {
@@ -5707,10 +5792,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           pendiente = (long)cual;
           cual = (cual + 1) % cuadros.size();
           if (g_paso.activo) g_cadencia.cuadro(now), g_paso.llegada(now);
+          if (hazFramesTaller() <= 1.0) g_haz.arrived(now, now, g_hzPanel);   /* (v1.70) */
         }
         /* at a fixed pace, the frame that arrived is taken when due (paso.h); without it, as soon as it arrives */
         const bool tocaPaso = g_paso.activo ? g_paso.toca(now) : true;
-        if (pendiente >= 0 && tocaPaso) {
+        if (pendiente >= 0 && tocaPaso && wv.hazTomaCuadro()) {
           newSource = wv.sourceFromRgba(cuadros[(size_t)pendiente].data(), cw, ch, true, &err);
           pendiente = -1;
           if (newSource) fgVideoReal(VK_FORMAT_R8G8B8A8_UNORM);
@@ -5738,6 +5824,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (g_paso.activo && cap.frameCount() != lastFrameCount && cap.frameCount() != llegadaVista) {
         llegadaVista = cap.frameCount();
         g_cadencia.cuadro(now), g_paso.llegada(now);
+      }
+      {   /* (v1.70) ShaderBeam by itself: every arrival, whether it is taken or not */
+        static std::vector<double> ago;
+        cap.takeArrivals(ago);
+        if (!ago.empty()) lastArrival = now;
+        if (g_hazStopped < 0.0)
+          for (double a : ago) g_haz.arrived(now - a, now, g_hzPanel);
       }
       const bool tocaPaso = g_paso.activo ? g_paso.toca(now) : true;
       if (cap.frameCount() != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
@@ -5880,7 +5973,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           return !(e && e[0] == '0');
         }();
         static uint64_t seqSeen = 0, framesAtNudge = 0;
-        static double seqAt = -10.0, seqLook = 0.0, stoppedAt = -1.0, nudgeAt = 0.0, aloneFrom = -1.0;
+        static double seqAt = -10.0, seqLook = 0.0, &stoppedAt = g_hazStopped, nudgeAt = 0.0, aloneFrom = -1.0;
         static int nudges = 0;
         if (kNudge && now - seqLook >= 0.02) {
           seqLook = now;
@@ -5888,8 +5981,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         }
         const bool gameDraws = kNudge && now - seqAt < 0.10, live = cap.streamCreated() && ultimoNuevo > 0.0;
         if (stoppedAt < 0.0) {
-          if (gameDraws && live && now - ultimoNuevo > 0.12) {
-            stoppedAt = ultimoNuevo, nudges = 0, aloneFrom = -1.0;
+          if (gameDraws && live && now - std::max(ultimoNuevo, lastArrival) > 0.12) {
+            stoppedAt = std::max(ultimoNuevo, lastArrival), nudges = 0, aloneFrom = -1.0;
             std::printf("[captura] the image stopped with the game drawing (%s%s%s): the stream is nudged\n", cap.stateText().substr(0, 12).c_str(),
                         ui.robando ? ", the mouse is the pill's" : "", ui.hud.state().fg.puesta ? ", frame generation on" : ", frame generation off");
             std::fflush(stdout);
@@ -5918,7 +6011,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         }
 #endif
         if (stoppedAt >= 0.0) {
-          if (gameDraws && live && now - ultimoNuevo > 0.034 && now - nudgeAt > 0.030) {
+          if (gameDraws && live && now - std::max(ultimoNuevo, lastArrival) > 0.034 && now - nudgeAt > 0.030) {
             nudgeAt = now, aloneFrom = -1.0;
             if (cap.nudge()) nudges++;
             framesAtNudge = cap.frameCount();
@@ -5964,7 +6057,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             std::printf("[captura] %d s sin fotogramas nuevos del compositor (flujo: %s)\n",
                         (int)(now - ultimoNuevo), flujo.c_str());
             bool viva = true;
-            const std::string est = estadoVentana(opts.captureUuid, &viva);
+            WindowMonitor *there = nullptr;
+#ifdef HAVE_WAYLAND_WM
+            /* only if it already knows that window, whole: not finding it closes the session, and that is asked for with care */
+            if (WindowInfo known; monitorVentanas(ui) && ui.wm.find(opts.captureUuid, known) && !known.appId.empty()) there = &ui.wm;
+#endif
+            const std::string est = estadoVentana(opts.captureUuid, &viva, there);
             if (!est.empty()) std::printf("[captura] ventana capturada: %s\n", est.c_str());
             /* the browser's advice only applies if our flow is still alive: if the state is not "streaming" the broken one
               is ours (the new flow never connected), and sending people to about:config was noise. Measured on 23 Nov: with
@@ -6060,7 +6158,16 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
            pass, the beam would paint one frame above and another below (the same that is done with the capture's frame). In
            between, the one there was stays */
         static VkImageView vistaFg = VK_NULL_HANDLE;
-        if (!wv.hazPuesto() || wv.hazTomaCuadro()) vistaFg = fgVideo.vista(now, &cambio);
+        /* (v1.70) by itself: each CRT refresh of the group has its frame, by its place. Without a new real one in this group (it was lost),
+           the one there was: the batch's generated ones are from before it. While the group is not this multiplier's, or the frames come at
+           another pace, by the clock as always */
+        static bool batch = false;
+        const bool byPlace = wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && g_haz.mult == fgVideo.multiplicador() &&
+                             wv.hazBeam().group == g_haz.mult * g_haz.beat.flashes;
+        if (wv.hazPuesto() && wv.hazTomaCuadro()) batch = newSource;
+        if (byPlace) {
+          if (wv.hazNuevoCiclo()) vistaFg = batch ? fgVideo.vistaEn((size_t)(wv.hazBeam().place / std::max(1, g_haz.beat.flashes)), &cambio) : VK_NULL_HANDLE;
+        } else if (!wv.hazPuesto() || wv.hazNuevoCiclo()) vistaFg = fgVideo.vista(now, &cambio);
         const VkImageView vg = vistaFg;
         wv.setFuenteGenerada(vg, fgVideo.imagenDe(vg), fgVideo.ancho(), fgVideo.alto());
         if (cambio) algoNuevo = true;
@@ -6090,6 +6197,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         now - ultimoPresente < 1.0 / 30.0)
       continue;
     tirTrabajo0 = glfwGetTime();
+    stretch.mark("taking the frame and the generated ones");
     if (newSource) {   /* the gaps between the game's (or the video's) frames: if they are large, it is the one that stutters */
       if (tirFuenteUlt > 0.0) {
         const double g = tirTrabajo0 - tirFuenteUlt;
@@ -6103,6 +6211,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (ev.fase == EvalTarjeta::Midiendo) ev.fuente++;   /* (v1.18) measuring the network's card */
     }
 
+    stretch.mark("the new frame");
     /* the interface is redone on the CPU each frame (they are few triangles) and its geometry is uploaded */
     WeaveTuning &t = wv.tuning();
     /* Watch on the lattice's numbers. In v0.45 the CPU storage of the lattice's block stayed at 288 bytes while the block
@@ -7089,6 +7198,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
        al frente a la vez»): with vkDaedalus's menu open the pill steps aside (what the user wants of it, Ctrl+Shift+F1
        included, is kept for when it closes); and the FPS box does not come out if MangoHud or vkDaedalus's HUD already show
        them */
+    stretch.mark("the network, the tracking and the weave's settings");
     {
       static double tAjenas = 0.0;
       static bool apartada = false, queria = false;
@@ -7451,7 +7561,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       {
         static double tDep = 0.0, pintados = 0.0, perdidos = 0.0, delVisor = 0.0;
         static uint64_t cuentaDep = 0, lentosDep = 0, vueltasDep = 0;
-        static bool habia = false;
+        static bool habia = false, shownBefore = false;
         Hud::State::HazDepura d;
         if (wv.hazDepura()) {
           if (!habia) tDep = ahoraT, cuentaDep = wv.hazCuenta(), lentosDep = g_refrescosLentos, vueltasDep = g_vueltasLargas, pintados = 0.0, perdidos = 0.0, delVisor = 0.0;
@@ -7475,12 +7585,18 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           };
           /* what is left of the trail against the usual one: a point stays lit one refresh of the panel at least (1/n of
              the frame) and, with the beam, the light ones up to the whole gain */
+          const bool byItself = ha.porSiSolo(), shown = wv.hazPuesto();   /* (v1.70) by itself it may be waiting, or aside */
+          const bool wasShown = shownBefore;
+          shownBefore = shown;
+          if (shown != wasShown) tDep = ahoraT, cuentaDep = wv.hazCuenta(), lentosDep = g_refrescosLentos, vueltasDep = g_vueltasLargas, pintados = perdidos = delVisor = 0.0;
+          d.split = shown;
           const double estela = 100.0 * haz::estelaMinima(n), estelaClaros = bfi ? estela : std::min(100.0, std::max(estela, 100.0 * (double)ha.ganancia));
           d.filas.push_back({idioma::tr("Modo"), idioma::tr(bfi ? "BFI simple" : "Haz del CRT")});
-          d.filas.push_back({idioma::tr("Hz del CRT"), bfi ? idioma::trf("{} · 1 de cada {} refrescos", {num(hzCrt, 1), num(std::floor((double)n + 0.5), 0)}) : num(ha.hz, 0)});
+          d.filas.push_back({idioma::tr("Hz del CRT"), bfi ? idioma::trf("{} · 1 de cada {} refrescos", {num(hzCrt, 1), num(std::floor((double)n + 0.5), 0)})
+                                                               : byItself ? (shown ? num(hzCrt, 1) + " · " + idioma::tr("automático") : std::string("…")) : num(ha.hz, 0)});
           d.filas.push_back({idioma::tr("Hz del monitor"), num(hzP, 0)});
-          d.filas.push_back({idioma::tr("Refrescos por cuadro"), num(n, 2)});
-          d.filas.push_back({idioma::tr("Estela que queda"), estelaClaros - estela < 1.0 ? idioma::trf("{} %", {num(estela, 0)})
+          d.filas.push_back({idioma::tr("Refrescos por cuadro"), shown ? num(n, 2) : std::string("…")});
+          d.filas.push_back({idioma::tr("Estela que queda"), !shown ? std::string("…") : estelaClaros - estela < 1.0 ? idioma::trf("{} %", {num(estela, 0)})
                                                                                          : idioma::trf("del {} % (oscuros) al {} % (claros)", {num(estela, 0), num(estelaClaros, 0)})});
           d.filas.push_back({idioma::tr("Refrescos pintados por segundo"), pintados > 0.0 ? num(pintados, 0) : std::string("…")});
           d.filas.push_back({idioma::tr("Refrescos perdidos por segundo"),
@@ -7490,7 +7606,20 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           d.filas.push_back({idioma::tr("Cuadros tomados por segundo"), llegan > 0.5 ? num(llegan, 0) : std::string("…")});
           if (g_tarjetaMs > 0.0 && hz > 0)   /* what the frame costs the viewer, against what a refresh lasts */
             d.filas.push_back({idioma::tr("Tarjeta, por refresco"), idioma::trf("{} de {} ms", {num(g_tarjetaMs, 1), num(1000.0 / (double)hz, 1)})});
-          switch (haz::veredicto(n, hzP, pintados, hzCrt, llegan, perdidos)) {
+          /* (v1.70) by itself: waiting for the video's pace, or aside because there is nothing to remove; and the frames and the CRT are
+             always the same, so that is not looked at (what arrives carries extra frames) */
+          if (byItself && !shown && g_haz.beat.tooSlow) {
+            d.nivel = 1, d.titular = idioma::tr("NO SE PUEDE AQUÍ");
+            d.veredicto = idioma::trf("Con {} cuadros por segundo en un monitor de {} Hz habría que encender cada cuadro una sola vez y se vería parpadear. El haz espera.",
+                                      {num(g_haz.pace.fps() * g_haz.mult, 0), num(hzP, 0)});
+          } else if (byItself && !shown) {
+            d.nivel = g_haz.beat.needless ? 0 : 1;
+            d.titular = idioma::tr(g_haz.beat.needless ? "NO HACE FALTA" : "BUSCANDO EL RITMO");
+            d.veredicto = g_haz.beat.needless
+                              ? idioma::trf("Salen {} cuadros por segundo en un monitor de {} Hz: cada uno dura ya un refresco o poco más, casi lo mínimo. El haz se aparta. Con menos cuadros (cine, o la generación más baja) vuelve solo.",
+                                            {num((g_haz.pace.known() ? g_haz.pace.fps() : g_haz.pace.mean) * g_haz.mult, 0), num(hzP, 0)})
+                              : std::string(idioma::tr("Buscando el ritmo del vídeo o del juego: tarda dos o tres segundos. Si va a saltos y no tiene ritmo, quita el automático y pon los Hz a mano."));
+          } else switch (haz::veredicto(n, hzP, pintados, hzCrt, byItself && !wv.hazDrive().loose ? hzCrt : llegan, perdidos)) {
           case haz::SinEfecto:
             d.nivel = 2, d.titular = idioma::tr("NO FUNCIONA");
             d.veredicto = idioma::trf("No hace nada: el CRT va a los {} Hz del monitor y no queda ningún refresco que apagar. Baja los Hz del CRT: a {} ya quita la mitad de la estela.",
@@ -7511,7 +7640,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             break;
           case haz::Parcial:
             d.nivel = 1, d.titular = idioma::tr("A MEDIAS");
-            d.veredicto = idioma::trf("Funciona a medias: con {} refrescos por cuadro la estela baja al {} % en lo oscuro, y en lo claro baja menos. Con los Hz del CRT a {} o menos baja a la mitad.",
+            d.veredicto = byItself ? idioma::trf("Con {} refrescos por cuadro la estela baja al {} % en lo oscuro, y en lo claro baja menos: es lo que da este monitor a {} cuadros por segundo.",
+                                                 {num(n, 2), num(estela, 0), num(hzCrt, 0)})
+                                   : idioma::trf("Funciona a medias: con {} refrescos por cuadro la estela baja al {} % en lo oscuro, y en lo claro baja menos. Con los Hz del CRT a {} o menos baja a la mitad.",
                                       {num(n, 2), num(estela, 0), num(std::floor(hzP / 2.0), 0)});
             break;
           case haz::FuenteDistinta:
@@ -8085,6 +8216,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     ui.hud.state().rastreoVivo = false;
     ui.hud.state().rastreoNota = "sin rastreo (compilado sin OpenCV)";
 #endif
+    stretch.mark("the state and the settings");
     ui.hud.begin(fbW, fbH);   /* scale by physical pixels: see the canvas's comment above */
     /* the pill changed places or was hidden: the box that lets the mouse through is updated here */
     /* while taking the cursor away from a game, the viewer keeps the whole mouse */
@@ -8455,9 +8587,14 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     {
       const double periodo = 1.0 / (hz > 0 ? (double)hz : 120.0);
       const double trabajo = tirPresenta0 - tirTrabajo0;
+      stretch.mark("the interface and the frame's data");
+      if (tirPresenta0 - now > periodo) stretch.say(tirPresenta0 - now, now);
       tirTrabajoMax = std::max(tirTrabajoMax, trabajo);
-      if (trabajo > periodo) tirTrabajoLargos++, g_vueltasLargas++;
+      if (trabajo > periodo) {
+        tirTrabajoLargos++, g_vueltasLargas++;
+      }
     }
+    if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes()) g_hazGroups++, g_hazEmpty += !newSource;
     const bool frameBien = wv.frame(&err);
     /* (v1.18) Movie Mode: how long each of the film's frames lasts on screen, said every 5 s (measure before supposing) */
     {
@@ -8592,6 +8729,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                        trama.second, trama.first, fbW, fbH, a.c_str());
         if (kind == SourceKind::Test && !testPx.empty())
           glPngSave(opts.dumpPath + "-origen.png", fbW, fbH, testPx.data());
+        if (!wv.hazPuesto() && wv.hazEncendido()) std::printf("[shaderbeam] the beam was waiting for the pace (or aside): not measured\n");
         if (wv.hazPuesto()) {   /* (v1.18) ShaderBeam: the measurement of its refreshes */
           static const char *forzadoHaz = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
           /* (v1.18) over a video, the videos' settings: the measurement was made with the game's (none: the beam off) */
@@ -8668,9 +8806,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           static uint64_t hazAntes = 0;
           static double tHazAntes = 0.0;
           const double tH = glfwGetTime();
-          if (wv.hazPuesto() && tHazAntes > 0.0 && wv.hazCuenta() >= hazAntes)
-            std::printf("[shaderbeam] %.1f refrescos por segundo con el haz (el panel va a %d Hz)\n",
+          if (wv.hazPuesto() && tHazAntes > 0.0 && wv.hazCuenta() >= hazAntes) {
+            std::printf("[shaderbeam] %.1f refreshes per second with the beam (the panel goes at %d Hz)",
                         (double)(wv.hazCuenta() - hazAntes) / (tH - tHazAntes), hz);
+            if (wv.hazAjustes().porSiSolo())
+              std::printf(" · by itself: %.2f frames x%d, CRT at %.2f Hz, %ld of %ld frames did not come in time · gathered %.2f, seen %.2f refreshes later", g_haz.pace.fps(),
+                          g_haz.mult, g_haz.beat.hz, g_hazEmpty, g_hazGroups, g_haz.pace.gathered, g_haz.late);
+            std::printf("\n");
+          }
+          g_hazGroups = g_hazEmpty = 0;
           hazAntes = wv.hazCuenta(), tHazAntes = tH;
         }
         tirFuenteMax = tirTrabajoMax = tirPresentaMax = tirPresentaHueco = 0.0;

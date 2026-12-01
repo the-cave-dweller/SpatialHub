@@ -583,6 +583,11 @@ games, it only says “DLSS” while that depth is in use.
 **ShaderBeam's debug view** for videos (since 1.69) is ticked in the column on the left: Effects → *Preview*, over the video, → *Other effects*. In the games' menu
 it is where it was.
 
+**ShaderBeam by itself** (since 1.70, the default): the CRT follows the frames that come out, the video's times the generated ones; below 58 a second each frame is
+lit two or three times, and if almost as many come out as the monitor has refreshes the beam steps aside (there is no trail to remove, and the brightness goes back
+to the usual one). Turned off, the CRT's Hz and the gamma are set by hand. With a film at 24, generating ×3 (72) or ×4 (96) lights each frame once; with a video of 60
+at ×3 or ×4 the screen already gets one frame per refresh.
+
 The **card at the edge** (bottom right, the one the service puts on seeing a fullscreen video) has looked like the official application's since v0.78: a dark
 card with rounded corners with the question “What kind of video are you watching?”, the window's name in small letters, two tiles with their drawing —**Ordinary
 video** (a single image: the 2D to 3D converter) and **Split video** (two images side by side)—, the checkbox “Keep the kind of video and don't ask again” and, at

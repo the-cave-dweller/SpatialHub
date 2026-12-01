@@ -216,6 +216,10 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 - Game keys (registered with KDE only while the viewer is over a game): `Insert` pill, `Delete` DLSS depth or the
   chosen model, `End` MAKO frame generation, `Page Up` / `Page Down` multiplier. `End` collides with vkDaedalus's menu
   key; rebind one of them if you use both.
+- ShaderBeam by itself (`shaderbeam.auto = si`, the default since 1.70, in the effects' files): the CRT follows the frames that come out,
+  the video's times the generated ones, in frequency and phase (`src/haz_clock.h`); below 58 a second each frame is lit two or three
+  times; with almost as many frames as the panel has refreshes the beam steps aside. `no` goes back to `shaderbeam.hz` and `shaderbeam.gamma`.
+  `[shaderbeam]` in the log says what it is doing. `ODYSSEYVK_SHADERBEAM_FRAMES=60` (workshop): as if a video of that pace arrived.
 - ReShade effects (since 1.18) run in the viewer, not in the game: `CadenaEfectos` (src/efectos_vk.cpp) blits the
   captured frame to its own RGBA8 image, runs each enabled `.fx` (compiled by `third_party/reshadefx`, the ReShade FX
   compiler with vkDaedalus's patches, on a worker thread) and the weave samples the result. ReShade's depth texture is

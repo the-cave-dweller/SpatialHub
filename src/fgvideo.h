@@ -45,6 +45,9 @@ public:
   bool nuevoReal(const VkImg &src, double ahora, std::string *err);
   /* what has to be drawn now: the view of a generated one, or VK_NULL_HANDLE (the real one). `cambio` = other than before */
   VkImageView vista(double ahora, bool *cambio);
+  /* (v1.70) the same by its place in the batch (0 the first generated one, multiplicador()-1 the real one) and not by the clock: with
+     ShaderBeam by itself each CRT refresh has its frame, and by the clock a millisecond's difference skipped one or lit it twice */
+  VkImageView vistaEn(size_t place, bool *cambio);
   /* (v1.18) that view's image (in GENERAL) and its size: ReShade's effects go over the generated ones too */
   VkImage imagenDe(VkImageView v) const {
     for (const Img &im : anillo_)

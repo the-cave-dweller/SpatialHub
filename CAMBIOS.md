@@ -29,6 +29,45 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.70 (rama `haz-rapido`, sin publicar): ShaderBeam se ajusta solo (v1.70)
+
+- Rodolfo: «optimiza al maximo shaderbeam, va a ser lo que mas voy a usar».
+- **Lo que se vio primero, en su registro** (30 nov y 1 dic, sobre vídeos): de las 43 veces que se puso, 35 con el CRT a 165 Hz en el panel de 165: un refresco por cuadro, donde **no hay nada que
+  apagar y el haz no hace nada** (solo movía los casi negros, con la gamma). Con los Hz a mano y los cuadros a otro ritmo, lo que se mueve se ve doble o a tirones. El visor ya sabe lo que hace falta.
+- **Automático** (de fábrica; `shaderbeam.auto = no` para volver a los Hz y la gamma a mano): el CRT late con los cuadros que salen de verdad, los del vídeo por los que se generan, **en frecuencia y en
+  fase**. Cada cuadro se enciende las mismas veces. A menos de 58 por segundo, dos o tres veces cada uno (24 → CRT a 72, 48 → 96), que a una sola parpadea; de ahí para arriba, una (60, 72, 96, 120).
+  Con menos de 1,3 refrescos por cuadro (60 por 3 o por 4 en el panel de 165) cada uno dura ya un refresco o poco más, y lo poco que quitaría se paga en parpadeo: el haz se aparta y en un segundo el brillo
+  vuelve al de siempre (también si pasan 8 s sin ritmo). El panel lo dice en una línea. El BFI simple sigue a mano: va en refrescos enteros y no puede seguir a los cuadros.
+- **El ritmo se mide por lo que mejor peina las llegadas** de los últimos 4 s (`src/haz_clock.h`), anotadas en el hilo de PipeWire: la captura trae de 62 a 65 cuadros de un vídeo de 60 (ratón, barra del
+  reproductor), y contarlos, o ajustar un peine a la media, da 63. Cuesta de 0,7 a 2,6 ms, una vez por segundo. Tres segundos de la barra del reproductor sobre una película no mueven el CRT, y lo que llega a
+  otro ritmo (un juego a saltos, un 24 que pasa a 60) no se retiene: se toma un cuadro en cada refresco del CRT hasta saber el suyo. Sobre un juego sin ritmo van los Hz de sus ajustes.
+  Los refrescos que el visor no llega a pintar también pasan para el CRT (contra una rejilla: los giros del visor bailan sin perder ninguno).
+- **Cuándo se toma el cuadro**: a medio camino entre una llegada y la siguiente, contando lo que el visor tarda en verla. MEDIDO (simulado en el orden del visor, en seis puntos del refresco): sin contarlo se perdía
+  hasta un cuadro de cada seis con 90 por segundo en 165; ahora, 0 de 24 a 96 por segundo, y 0 con 60 en paneles de 100, 144 y 240.
+- **La generación de cuadros con el haz**: cada refresco del CRT toma el cuadro que le toca por su sitio y no por el reloj. MEDIDO en un KWin y un PipeWire aparte, con la salida a 165 Hz (164,99) y captura de verdad,
+  los cuadros del vídeo que no llegaron a tiempo y los generados que salieron por segundo:
+
+  | vídeo | CRT | fuera de sitio | generados |
+  |---|---|---|---|
+  | 24 | 72,01 Hz | 0 de 120 | |
+  | 59,94 · 60 | 59,93 · 60,00 Hz | 0 de 300 | |
+  | 24 ×4 | 96,00 Hz | 0 de 120 | 71,8 de 72 |
+  | 60 ×2 | 120,00 Hz | 0 de 300 | 60 de 60 (a mano, a 120 justos: 30) |
+
+- **La generación de cuadros de los vídeos iba hacia atrás una vez por cuadro**, con haz o sin él: en la vuelta que traía el cuadro nuevo se enseñaba ese, después los generados que van antes, y otra vez el nuevo. La
+  tanda se fechaba un momento después de la hora de esa vuelta, y por el reloj tocaba todavía la de antes, que acababa en «el de verdad». Simulado con ese código a 165 Hz: 24 ×2, 718 de 719 cuadros; 30 ×2, 898 de 899;
+  60 ×2 y ×3, 1349 de 1799. Ahora la primera vuelta enseña el primer generado. MEDIDO en el mismo banco a 165 Hz, 60 ×3 sin ShaderBeam: de 61 a 120 cuadros generados por segundo en pantalla (todos).
+- **La red de profundidad veía la franja del haz**: la copia pequeña que se le da (y la de los detectores de la barra y del tipo de vídeo) pasaba por el haz, o sea una franja encendida sobre negro. Estaba desde que hay
+  haz (a 165 Hz no se notaba, porque no hacía nada). Ahora ninguna copia pasa por él.
+- **La luz suma exacta**: con una potencia pura (2,2, como leen el escritorio y la ventana HDR10), la media de un ciclo se aparta 0,24 % como mucho en cualquier gris. Con la curva del original se perdía el 27 %
+  de un 8/255 y el 44 % de un 4/255, y la gamma movía las sombras. Con el sombreador de verdad, por franjas: 0,999 de 1,000, la que más se aparta 0,001 (antes 0,003). Con mucha reducción de fantasmas, los blancos que se pasaban de 1 ya no bandean.
+- **Los puntos que en ese refresco no encienden ni un blanco no se traman** (con la ganancia por debajo de 1).
+- **Un parón de 150 ms** cada vez que se cortaba el flujo (vídeo en pausa): el visor abría otra conexión con el escritorio y la esperaba. Son 25 refrescos con la misma franja; ahora usa la que ya tiene (parando el vídeo 9 s en el banco, ningún hueco de más de 19 ms a 60 Hz).
+- `[vuelta]` en el registro: las vueltas del visor de más de un refresco (cada una es un destello; 48 en 40 min, de 14 o 32 ms) dicen en qué se fueron. `[shaderbeam]` dice cada 5 s el ritmo, el CRT y cuántos cuadros no llegaron a tiempo.
+- **Revisado** tres veces por agentes (buscar fallos y refutarlos): 24 hallazgos, después 13 y después 8, corregidos; los más serios, que sin ritmo se quedaba el grupo del vídeo anterior, el punto de toma, la copia de la red, y
+  quedarse pegado al ritmo doble (de 60 a 30) o al del panel (la página moviéndose un momento).
+- PROBADO sin pantalla: `tools/prueba_haz_clock.cpp` (129 casos: cine, 25, 30, 50, 59,94, 60, 72, 80, 90, 96 y de 144 a 165, con baile de la captura, cuadros de más y perdidos, refrescos perdidos, cambios de ritmo, juegos sin él y la polaridad del LCD), `tools/prueba_haz.cpp` y lo de arriba.
+  **SIN PROBAR**: en el monitor, a 165 Hz, con sus ojos: cuánto parpadea a 60 y a 72, y si la estela baja lo que dice la cuenta. Y la red con el haz puesto, sobre un vídeo.
 ## Versión 1.69 (rama `borde-fg`, sin publicar): la generación de cuadros sale del borde derecho (v1.69)
 
 - Rodolfo: «que los ajustes de framegen en los videos surjan de tocar el extremo derecho de la pantalla, de forma vertical, que se oculte al pperder foco, igual en los juegos, quita la flechita, en

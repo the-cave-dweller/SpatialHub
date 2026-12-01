@@ -3157,8 +3157,32 @@ static double hzPanelDelVisor() {
   const double v = it == e.end() ? 0.0 : std::atof(it->second.c_str());
   return v >= 30.0 && v <= 1000.0 ? v : 0.0;
 }
+/* (v1.70) ShaderBeam by itself, in one line: what the viewer is beating it with (its `estado`), or what it does without a viewer */
+static std::string hazAutoDicho() {
+  const auto e = ajuste::leerEstado();
+  const auto it = e.find("haz_auto");
+  double frames = 0.0, hz = 0.0;
+  int mult = 1, flashes = 1;
+  /* nobody deletes that file: one that has not been written in the last seconds is that of a session that is gone */
+  struct stat st {};
+  const bool live = ::stat(ajuste::rutaEstado().c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime <= 3;
+  if (it == e.end() || !live) return idioma::tr("Los Hz del CRT van con los cuadros que salen y la luz suma exacta, sin franjas");
+  std::string v = it->second;
+  std::replace(v.begin(), v.end(), ',', '.');
+  if (std::sscanf(v.c_str(), "%lf %d %lf %d", &frames, &mult, &hz, &flashes) != 4) return {};
+  const std::string in = numeroHaz((float)frames, std::fabs(frames - std::round(frames)) < 0.03 ? 0 : 2) + (mult > 1 ? " x" + std::to_string(mult) : std::string());
+  if (hz < -1.5) return idioma::tr("Buscando el ritmo de los cuadros que llegan…");
+  if (hz < -0.5) return idioma::trf("{} cuadros por segundo: en este monitor habría que encender cada uno una sola vez y parpadearía. El haz espera.", {in});
+  if (hz <= 0.0) return idioma::trf("Salen {} cuadros por segundo: cada uno dura ya un refresco o poco más, casi lo mínimo de este monitor. El haz se aparta.", {in});
+  return flashes > 1 ? idioma::trf("{} cuadros por segundo · CRT a {} Hz, cada cuadro {} veces (a una sola se vería parpadear)", {in, numeroHaz((float)hz, 1), std::to_string(flashes)})
+                     : idioma::trf("{} cuadros por segundo · CRT a {} Hz", {in, numeroHaz((float)hz, 1)});
+}
 bool hazALaVista() { return g_hazALaVista; }
 bool debugOnlyInColumn() { return g_debugOnlyInColumn; }
+std::string hazAutoFirma() {
+  const efectos::Ajustes a = efectos::cargar(g_efectosDe == "*" ? std::string() : g_efectosDe);
+  return g_efectosPagina == 1 && a.haz.puesto && a.haz.porSiSolo() ? hazAutoDicho() : std::string();
+}
 template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, Pon &&pon) {
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("SHADERBEAM · NITIDEZ EN MOVIMIENTO"), s.talCual = true;
@@ -3166,7 +3190,7 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   Hud::ItemPanel p;
   p.tipo = Hud::ItemPanel::Interruptor, p.rotulo = "ShaderBeam", p.valor = h.puesto, p.pildora = true;
   p.nota = idioma::tr("Mucha menos estela al moverse, a cambio de brillo. Parpadea: cuidado si eres fotosensible");
-  p.ayuda = idioma::tr("Blur Busters CRT Beam Simulator (Mark Rejhon y Timothy Lottes), como en ShaderBeam (mausimus). Va bien con un juego fijo a 60 cuadros; con la generación de cuadros o a más de 100 no hace falta.");
+  p.ayuda = idioma::tr("Blur Busters CRT Beam Simulator (Mark Rejhon y Timothy Lottes), como en ShaderBeam (mausimus). Va bien con cine y con juegos o vídeos de cuadros fijos; si ya salen casi tantos cuadros como refrescos tiene el monitor, no hace falta.");
   pon(p, "haz:puesto");
   if (!h.puesto) return;
   Hud::ItemPanel m;
@@ -3175,6 +3199,14 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   m.elegido = h.modo == haz::BfiSimple ? 1 : 0;
   m.ayuda = idioma::tr("BFI simple: un refresco con imagen y los demás en negro. Más oscuro y parpadea más; el haz del CRT reparte la luz.");
   pon(m, "haz:modo");
+  /* (v1.70) by itself (Rodolfo: «optimiza al maximo shaderbeam, va a ser lo que mas voy a usar»): with it, neither the Hz nor the gamma are
+     asked for */
+  Hud::ItemPanel au;
+  const bool crt = h.modo != haz::BfiSimple;   /* the simple BFI goes in whole refreshes: by hand */
+  au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Automático"), au.valor = h.automatico;
+  au.nota = h.automatico ? hazAutoDicho() : std::string(idioma::tr("Los Hz del CRT y la gamma, a mano"));
+  au.ayuda = idioma::tr("Sigue solo a los cuadros que llegan (y a los generados): cada uno se enciende las mismas veces, sin verse doble ni a tirones. Con menos de 58 por segundo cada cuadro se enciende dos o tres veces, para que no parpadee. Si ya salen casi tantos como refrescos tiene el monitor, el haz se aparta.");
+  if (crt) pon(au, "haz:auto");
   Hud::ItemPanel z;
   z.tipo = Hud::ItemPanel::Deslizador, z.rotulo = idioma::tr("Hz del CRT");
   /* (v1.25) up to the monitor's Hz; and in the BFI how many it really runs at is said (an integer divisor of the
@@ -3189,7 +3221,7 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
     z.valorTexto = numeroHaz((float)haz::hzReales(hzPanel, n), 1) + " Hz";
   }
   z.ayuda = idioma::tr("Los cuadros por segundo del juego o del vídeo: iguálalos. Llega hasta los Hz del monitor; con 2 o más refrescos por cuadro (a 165 Hz, 82 o menos) es cuando más estela quita. El BFI simple va siempre a un divisor entero de los Hz del monitor.");
-  pon(z, "haz:hz");
+  if (!h.porSiSolo()) pon(z, "haz:hz");
   /* (v1.18) the debug view (haz.h; Rodolfo: «crea un modo de vista de depuracion de shaderbeam en su seccion, que
      haga mas claro si funciona o no, en todos los modos») */
   Hud::ItemPanel dv;
@@ -3211,7 +3243,7 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   a.fracDefecto = (2.2f - haz::kGammaMin) / (haz::kGammaMax - haz::kGammaMin);
   a.valorTexto = numeroHaz(h.gamma, 2);
   a.ayuda = idioma::tr("Si se ven franjas horizontales que bajan despacio, muévela hasta que se vayan.");
-  pon(a, "haz:gamma");
+  if (!h.automatico) pon(a, "haz:gamma");
   Hud::ItemPanel b;
   b.tipo = Hud::ItemPanel::Desplegable, b.rotulo = idioma::tr("Barrido");
   const std::vector<std::string> dirs = nombresBarrido();
@@ -3235,6 +3267,9 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
   if (que == "puesto") {
     h.puesto = !h.puesto;
     dicho = idioma::tr(h.puesto ? "ShaderBeam encendido" : "ShaderBeam apagado");
+  } else if (que == "auto") {
+    h.automatico = !h.automatico;
+    dicho = idioma::tr(h.automatico ? "ShaderBeam: automático" : "ShaderBeam: a mano");
   } else if (que == "depura") {
     h.depura = !h.depura;
     dicho = idioma::tr(h.depura ? "ShaderBeam: vista de depuración puesta (mira el juego o el vídeo)" : "ShaderBeam: vista de depuración quitada");

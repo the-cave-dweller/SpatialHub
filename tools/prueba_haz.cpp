@@ -93,6 +93,34 @@ int main() {
     for (int k = 0; k < 11; k++) encendidos += haz1(1.0, 0.5, N, haz::fase((uint64_t)k, N).raster, ganancia, g) > 0.0 ? 1 : 0;
     std::printf("un blanco a media altura, a 60 Hz: encendido en %d de 11 refrescos (4 ciclos)\n", encendidos);
   }
+  /* (v1.70) by itself, with a plain power (haz::kExactGamma): the light of a cycle is the usual one times the gain at every grey, the
+     near blacks of a film included, and for each gain and each pace */
+  {
+    const double ge = haz::kExactGamma;
+    double worst = 0.0, worstDark = 0.0;
+    for (double gan : {0.3, 0.5, 1.0})
+      for (double hzCrt : {47.952, 59.94, 71.928, 96.0, 120.0}) {
+        const double N = 165.0 / hzCrt;
+        const int K = (int)std::floor(400.0 * N + 0.5);
+        for (int grey : {1, 2, 4, 8, 16, 32, 64, 128, 192, 255})
+          for (int row = 0; row < 24; row++) {
+            const double c = grey / 255.0, tube = (row + 0.5) / 24.0, L = std::pow(c, ge) * N * gan;
+            double sum = 0.0;
+            for (int k = 0; k < K; k++) {
+              const double a = std::fmod((double)k, N), b = a + 1.0;
+              double r = 0.0;
+              for (int j = -1; j <= 1; j++) r += std::max(0.0, std::min(tube * N + j * N + L, b) - std::max(tube * N + j * N, a));
+              sum += std::pow(std::clamp(std::pow(r, 1.0 / ge), 0.0, 1.0), ge);
+            }
+            const double off = std::fabs(sum / K / (std::pow(c, ge) * gan) - 1.0);
+            worst = std::max(worst, off);
+            if (grey <= 16) worstDark = std::max(worstDark, off);
+          }
+      }
+    std::printf("%s  by itself: the light of a cycle is off by %.4f at most, %.4f in the near blacks (0.44 at a 4/255 with the original's curve)\n", worst < 0.004 ? "bien" : "MAL ",
+                worst, worstDark);
+    fallos += worst >= 0.004;
+  }
   /* (v1.18) the debug view's verdict and the test bars */
   {
     /* (v1.25) with the lost refreshes, the "half way" from 1 to 2 refreshes per frame and the CRT's Hz up to the monitor's */

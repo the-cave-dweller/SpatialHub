@@ -1673,7 +1673,20 @@ bool VkWeave::frame(std::string *err) {
   r = vkQueuePresentKHR(dev_->queue(), &pi);
   tiempos_.presentarMax = std::max(tiempos_.presentarMax, msDesde(tPre0));
   tiempos_.n++;
-  if (hazPuesto()) hazCuenta_++;   /* (v1.18) ShaderBeam: the next refresh, the next strip */
+  if (hazPuesto()) {   /* (v1.18) ShaderBeam: the next refresh, the next strip */
+    hazCuenta_++;
+    if (haz_.porSiSolo()) hazBeam_.tick(hazN_, hazDrive_.off);
+  }
+  if (hazEncendido() && haz_.porSiSolo()) {   /* (v1.70) the brightness: the gain with the beam, or while its pace is looked for; the usual one aside */
+    const auto t = std::chrono::steady_clock::now();
+    const float dt = std::min(0.1f, std::chrono::duration<float>(t - hazLuzAt_).count()), to = hazDrive_.aside ? 1.0f : haz_.ganancia;
+    hazLuzAt_ = t;
+    const float step = 0.5f * dt;   /* from half to whole, in a second */
+    hazLuz_ = hazLuz_ < to ? std::min(to, hazLuz_ + step) : std::max(to, hazLuz_ - step);
+  } else {   /* by hand: what is being painted, so that going to automatic starts from there */
+    hazLuz_ = !hazEncendido() ? 1.0f : haz_.modo == haz::BfiSimple ? 1.0f / std::max(1.0f, hazN_) : haz_.ganancia;
+    hazLuzAt_ = std::chrono::steady_clock::now();
+  }
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
     lost_ = true;
     return false;
@@ -1744,14 +1757,20 @@ void VkWeave::uboDelAfinado(uint8_t *dst) const {
 
 /* (v1.18) ShaderBeam (haz.h) */
 void VkWeave::ponerHaz(const haz::Ajustes &a, double hzPanel) {
-  const float n = haz::refrescosDe(a.modo, hzPanel, a.hz);   /* (v1.25) the BFI, in whole refreshes */
-  const bool antes = hazPuesto();
-  if (a == haz_ && n == hazN_) return;
+  /* (v1.25) the BFI, in whole refreshes. (v1.70) By itself, the Hz are the drive's */
+  const float n = a.porSiSolo() ? hazN_ : haz::refrescosDe(a.modo, hzPanel, a.hz);
+  const bool antes = hazEncendido();
+  if (a == haz_ && n == hazN_ && hzPanel == hazHzPanel_) return;
+  /* the slider is followed at once; only going aside and coming back is little by little */
+  if (a.porSiSolo() && haz_.porSiSolo() && a.ganancia != haz_.ganancia && !hazDrive_.aside) hazLuz_ = a.ganancia;
   haz_ = a;
   hazN_ = n;
   hazHzPanel_ = hzPanel;
-  if (hazPuesto() && !antes) hazCuenta_ = 0;   /* it starts from the top */
-  if (hazPuesto())
+  if (hazEncendido() && !antes) hazCuenta_ = 0, hazBeam_ = haz::Beam{};   /* it starts from the top */
+  if (hazEncendido() && haz_.porSiSolo())
+    std::printf("[shaderbeam] CRT beam by itself: it goes with the frames that come out, on the panel at %.0f Hz · gain %.2f · scan %d\n", hzPanel,
+                (double)haz_.ganancia, haz_.barrido);
+  else if (hazEncendido())
     std::printf("[shaderbeam] %s: CRT a %.1f Hz sobre el panel a %.0f Hz = %.3f refrescos por cuadro%s · ganancia %.2f · "
                 "gamma %.2f · barrido %d\n",
                 haz_.modo == haz::BfiSimple ? "BFI simple" : "haz del CRT", haz::hzReales(hzPanel, hazN_), hzPanel, (double)hazN_,
@@ -1763,19 +1782,35 @@ void VkWeave::ponerHaz(const haz::Ajustes &a, double hzPanel) {
   std::fflush(stdout);
 }
 
+/* (v1.70) */
+void VkWeave::hazPulso(const haz::Drive &d, int lost) {
+  if (!haz_.porSiSolo()) return;
+  hazDrive_ = d;
+  if (!d.ready) return;
+  hazN_ = (float)d.n;
+  hazBeam_.setGroup(d.group);
+  if (lost > 0) hazBeam_.skip(d.n, lost);
+}
+
 void VkWeave::hazAlUbo(uint8_t *dst) const {
   float *t12 = (float *)(dst + kOffTun12), *t13 = (float *)(dst + kOffTun13), *t15 = (float *)(dst + kOffTun15);
   t12[0] = t12[1] = t12[2] = t12[3] = 0.0f;
   t13[0] = t13[1] = t13[2] = t13[3] = 0.0f;
   t15[0] = t15[1] = t15[2] = t15[3] = 0.0f;
-  if (!hazPuesto()) return;
+  if (!hazPuesto()) {
+    /* (v1.70) by itself and waiting, or aside: without the beam, and with the brightness on its way (hazLuz_): nothing jumps. At 1 there is
+       nothing to do and nothing is spent */
+    if (hazEncendido() && haz_.porSiSolo() && hazLuz_ < 1.0f) t12[0] = (float)haz::Crt, t12[1] = 1.0f, t12[3] = hazLuz_, t13[0] = -haz::kExactGamma;
+    return;
+  }
   const uint64_t k = hazFijo_ >= 0 ? (uint64_t)hazFijo_ : hazCuenta_;
-  const haz::Fase f = haz::fase(k, hazN_);
+  haz::Fase f = haz::fase(k, hazN_);
+  if (haz_.porSiSolo() && hazFijo_ < 0) f.raster = (float)hazBeam_.phase, f.ciclo = (double)hazBeam_.cycle, f.cicloNuevo = hazBeam_.fresh;   /* (v1.70) */
   t12[0] = (float)haz_.modo;
   t12[1] = hazN_;
   t12[2] = f.raster;
-  t12[3] = haz_.ganancia;
-  t13[0] = haz_.gamma;
+  t12[3] = haz_.porSiSolo() && hazFijo_ < 0 ? hazLuz_ : haz_.ganancia;
+  t13[0] = haz_.porSiSolo() ? -haz::kExactGamma : haz_.gamma;   /* (v1.70) negative: a plain power, the light adds up exactly */
   t13[1] = (float)haz_.barrido;
   t13[2] = f.cicloNuevo ? 1.0f : 0.0f;   /* simple BFI: each frame's first refresh, lit */
   /* the debug view: 1 + where the test bars are at (one step per CRT refresh) */
@@ -2142,6 +2177,8 @@ bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero,
     float *t4 = (float *)(ub + kOffTun4);
     t4[0] = 0.0f;
     t4[3] = 1.0f;   /* pure copy: without the lens's field or weave */
+    /* (v1.70) nor the beam: until here the network and the detectors saw what ShaderBeam lit on that refresh, a strip over black */
+    memset(ub + kOffTun12, 0, 16), memset(ub + kOffTun13, 0, 16);
     if (entera) ((float *)(ub + kOffTun10))[0] = 0.0f;   /* the whole frame, even if the converter uses half the source */
     if (anchoEntero > 0.0f) {
       /* (v1.18) without deforming: the shader takes its place from gl_FragCoord / res, so it is enough to tell it another

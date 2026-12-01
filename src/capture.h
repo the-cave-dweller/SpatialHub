@@ -44,6 +44,8 @@ public:
   bool streamCreated() const;   /* the compositor has already created the PipeWire node */
   bool framesFlowing() const;   /* at least one frame arrived */
   uint64_t frameCount() const;  /* how many frames have arrived */
+  /* (v1.70) when the ones since the last call arrived, as how many seconds ago (noted in PipeWire's thread: whoever asks is late) */
+  void takeArrivals(std::vector<double> &ago);
   bool dmabufOnly() const;      /* the stream comes as dmabuf (we do not know how to use it yet) */
   /* (v1.48) pauses and resumes our side of the stream: the compositor starts sending again, with a frame of now, over the same
      buffers (under a millisecond; asking for the stream again takes half a second). False if there is no stream */

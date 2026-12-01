@@ -20,7 +20,8 @@
 
    The settings go with the effects' (efectos.h: all.conf or the game's), with these keys:
      shaderbeam = si|no   shaderbeam.modo = crt|bfi   shaderbeam.hz = 60   shaderbeam.ganancia = 0.5
-     shaderbeam.gamma = 2.2   shaderbeam.barrido = 1 (0 none, 1 top→bottom, 2 bottom→top, 3 left→right, 4 right→left) */
+     shaderbeam.gamma = 2.2   shaderbeam.barrido = 1 (0 none, 1 top→bottom, 2 bottom→top, 3 left→right, 4 right→left)
+     shaderbeam.auto = si|no (v1.70: the Hz and the gamma by themselves; `si` without a line) */
 #include <cmath>
 #include <cstdint>
 
@@ -36,9 +37,14 @@ struct Ajustes {
   float gamma = 2.2f;       /* the panel's: if it does not match, moving horizontal bands come out */
   int barrido = 1;          /* from top to bottom */
   bool depura = false;      /* the debug view (below): `shaderbeam.depura = si` */
+  /* (v1.70) by itself: the CRT beats with the frames that come out (haz_clock.h) and the light adds up exactly, with the gamma at which
+     the desktop and the HDR10 window are read (2.2, kExactGamma). Off, the Hz and the gamma are the ones above */
+  bool automatico = true;
+  /* only the CRT beam: the simple BFI goes in whole refreshes and cannot follow the frames */
+  bool porSiSolo() const { return automatico && modo == Crt; }
   bool operator==(const Ajustes &o) const {
     return puesto == o.puesto && modo == o.modo && hz == o.hz && ganancia == o.ganancia && gamma == o.gamma &&
-           barrido == o.barrido && depura == o.depura;
+           barrido == o.barrido && depura == o.depura && automatico == o.automatico;
   }
   bool operator!=(const Ajustes &o) const { return !(*this == o); }
 };
@@ -47,6 +53,7 @@ struct Ajustes {
    «eleva los frames maximos del beam a los del monitor que lo corra, porque asi no funciona bien»: with the video at 96
    frames because of frame generation, or a game above 120, the CRT could not go at the frames that arrive and each one was
    lit at the wrong time). The file accepts up to kHzMax and the slider reaches the monitor's Hz (hzTope) */
+constexpr float kExactGamma = 2.2f;
 constexpr float kHzMin = 30.0f, kHzMax = 500.0f, kGananciaMin = 0.1f, kGananciaMax = 1.0f, kGammaMin = 1.5f, kGammaMax = 3.0f;
 inline float topar(float v, float a, float b) { return std::isfinite(v) ? (v < a ? a : (v > b ? b : v)) : a; }
 /* how far the slider of the CRT's Hz goes: the Hz of the monitor running the viewer (120 if unknown) */
