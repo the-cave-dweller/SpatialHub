@@ -121,9 +121,9 @@ int main() {
     CHECK(o.depth == 150 && o.head == 0 && !o.videos, "what serve.conf says");
     CHECK(options({{"full3d_profundidad", "900"}}).depth == kMost && options({{"full3d_profundidad", "x"}}).depth == 100, "out of range and what is not a number");
     Options back;
-    o.backdrop = kSnow;
-    CHECK(options({{"full3d_fondo", "nieve"}}).backdrop == kSnow && options({{"full3d_fondo", "x"}}).backdrop == kPlain && backdropOf(backdropKey(kLights)) == kLights, "the wallpaper");
-    CHECK(readOrder(order(o), back) && back.backdrop == kSnow && back.depth == 150 && back.head == 0 && !back.videos && !readOrder("nothing", back), "the order there and back");
+    CHECK(backdropOf(true, "snow") == kSnow && backdropOf(false, "snow") == kPlain && backdropOf(true, "video") == kMoving && backdropOf(true, "x") == kPlain && backdropOf(true, "") == kPlain,
+          "the wallpaper, the monitor's own");
+    CHECK(readOrder(order(o), back) && back.depth == 150 && back.head == 0 && !back.videos && !readOrder("nothing", back), "the order there and back");
     CHECK(gain(0.0) == 0.0f && std::fabs(gain(1.0) * kPlane * 3840.0 - 9.98) < 0.01, "as it comes, the wallpaper is at the panel's limit");
   }
 
@@ -152,6 +152,7 @@ int main() {
       }
     CHECK(filled && kept, "what is seen as it is, and what is not filled with what is around");
     CHECK(!wp.due(11.0) && !wp.due(30.0), "the same one is not asked for again");
+    CHECK(!wp.due(10.05, true) && wp.due(10.2, true), "a video's, ten times per second");
     wp.look(scr, N, window(0, 0));
     CHECK(wp.due(30.0), "with much more of it seen, again");
     wp.whole(30.0);

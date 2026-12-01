@@ -4,6 +4,7 @@
 #include "bususuario.h"
 #include "pantallas.h"
 #include "video_regions.h"
+#include "wallpaper.h"
 #include "wm.h"
 #ifdef HAVE_ORT
 #include "depth.h"
@@ -261,14 +262,14 @@ void Session::Impl::run() {
     int chosen = kPlain;
     {
       std::lock_guard<std::mutex> g(lock);
-      chosen = netReady || backdrop != kRelief3d ? backdrop : kPlain;
+      chosen = netReady || (backdrop != kRelief3d && backdrop != kMoving) ? backdrop : kPlain;
     }
     if (chosen != backdropWas) backdropWas = chosen, dirty = again = true;
     const int topW = 1920, topH = screen.w > 0 ? std::max(1, 1920 * screen.h / screen.w) : 0;
-    if (chosen == kRelief3d && side > 0 && flatNow <= 0.0 && moves.loose.empty() && (int)top.size() == topW * topH) {
+    if ((chosen == kRelief3d || chosen == kMoving) && side > 0 && flatNow <= 0.0 && moves.loose.empty() && (int)top.size() == topW * topH) {
       wallpaper.look(seenSmall, side, [&](int x, int y) { return top[(size_t)(y * topH / side) * topW + (size_t)(x * topW / side)] == 0; });
       std::lock_guard<std::mutex> g(lock);
-      if (!netBusy && wallpaper.due(now)) {
+      if (!netBusy && wallpaper.due(now, chosen == kMoving)) {
         netBusy = hasWork = true;
         workPart = Part{};
         workPart.id = -1, workSide = wallpaper.side;
@@ -280,7 +281,7 @@ void Session::Impl::run() {
       std::lock_guard<std::mutex> g(lock);
       if (wallNew) wallNew = false, wallMapNow = wallMap, wallSideNow = wallSide, reliefDrawn = -1.0;
     }
-    const double reliefGoal = chosen == kRelief3d && !wallMapNow.empty() ? 1.0 : 0.0;
+    const double reliefGoal = (chosen == kRelief3d || chosen == kMoving) && !wallMapNow.empty() ? 1.0 : 0.0;
     relief += std::max(-dt / 0.6, std::min(dt / 0.6, reliefGoal - relief));
     if (relief != reliefDrawn) again = true;
     std::vector<Video> shown;
@@ -352,6 +353,7 @@ void Session::Impl::bus() {
   sd_bus *bus = nullptr;
   if (abrirBusUsuario(&bus) < 0) return;
   double panelsAt = -60.0, effectsAt = -10.0;
+  wallpaper::depth(connector, true);   /* the desktop's wallpaper leaves what floats to us; on leaving, it draws it again, in 2D */
   while (!quit.load()) {
     const double now = clockNow();
     Display screen;
@@ -386,6 +388,7 @@ void Session::Impl::bus() {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
+  wallpaper::depth(connector, false);
   sd_bus_flush_close_unref(bus);
 #endif
 }
@@ -459,9 +462,9 @@ bool Session::due(Part &part) {
   return true;
 }
 
-void Session::choose(const Options &o) {
+void Session::choose(const Options &o, int backdrop) {
   std::lock_guard<std::mutex> g(d->lock);
-  d->videosOn = o.videos, d->backdrop = o.backdrop;
+  d->videosOn = o.videos, d->backdrop = backdrop;
 }
 double Session::wallpaperSeen() const { return d->wallSeen.load(); }
 

@@ -92,20 +92,17 @@ inline double behind(int k, bool backdrop = false) {
 constexpr int kMost = 200;
 /* the wallpaper. Rodolfo: «al full3d mode integra wallpapers en 3d, como de burbujas y cosas sencillas que se te ocurran, que conviva esto con plasma».
    Plasma's stays always: as it is, with its own relief (by the network), or with something floating in front of it and behind the windows */
-enum Backdrop { kPlain, kRelief3d, kBubbles, kSnow, kStars, kLights, kBackdrops };
-inline const char *backdropKey(int b) {
-  static const char *kKey[] = {"plasma", "relieve", "burbujas", "nieve", "estrellas", "luces"};
-  return kKey[b > 0 && b < kBackdrops ? b : 0];
-}
-inline int backdropOf(const std::string &key) {
-  for (int b = 0; b < kBackdrops; b++)
-    if (key == backdropKey(b)) return b;
+enum Backdrop { kPlain, kRelief3d, kBubbles, kSnow, kStars, kLights, kMoving, kBackdrops };   /* kMoving: a video, with the relief of what it shows now */
+/* what it is, out of the monitor's wallpaper (wallpaper.h): the same one the desktop has in 2D without this mode */
+inline int backdropOf(bool on, const std::string &mode) {
+  static const char *kMode[] = {"", "relief", "bubbles", "snow", "stars", "lights", "video"};
+  for (int b = 1; on && b < kBackdrops; b++)
+    if (mode == kMode[b]) return b;
   return kPlain;
 }
 struct Options {
   int depth = 100, head = 100;
   bool videos = true;
-  int backdrop = kPlain;
 };
 inline int percent(const std::string &t, int otherwise) {
   char *end = nullptr;
@@ -121,14 +118,13 @@ inline Options options(const std::map<std::string, std::string> &conf) {
   o.depth = percent(of("full3d_profundidad"), o.depth), o.head = percent(of("full3d_cabeza"), o.head);
   const std::string v = of("full3d_videos");
   o.videos = !(v == "no" || v == "0");
-  o.backdrop = backdropOf(of("full3d_fondo"));
   return o;
 }
-inline std::string order(const Options &o) { return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0") + "," + std::to_string(o.backdrop); }
+inline std::string order(const Options &o) { return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0"); }
 inline bool readOrder(const std::string &t, Options &o) {
-  int d = 0, h = 0, v = 0, b = 0;
-  if (std::sscanf(t.c_str(), "%d,%d,%d,%d", &d, &h, &v, &b) != 4) return false;
-  o = {std::max(0, std::min(kMost, d)), std::max(0, std::min(kMost, h)), v != 0, b > 0 && b < kBackdrops ? b : kPlain};
+  int d = 0, h = 0, v = 0;
+  if (std::sscanf(t.c_str(), "%d,%d,%d", &d, &h, &v) != 3) return false;
+  o = {std::max(0, std::min(kMost, d)), std::max(0, std::min(kMost, h)), v != 0};
   return true;
 }
 
@@ -279,8 +275,10 @@ struct Wallpaper {
         if (!known[k]) known[k] = 1, seen++;
       }
   }
-  /* is another map due? When enough is seen, a good part more than last time, or it is another picture; not more than one every four seconds */
-  bool due(double now) const {
+  /* is another map due? When enough is seen, a good part more than last time, or it is another picture; not more than one every four seconds.
+     `moving`: it is a video, and what counts is what it shows now */
+  bool due(double now, bool moving = false) const {
+    if (moving) return side > 0 && part() >= 0.25 && now - doneAt >= 0.1;
     if (side == 0 || part() < 0.25 || now - doneAt < 4.0) return false;
     if (done.size() != px.size()) return true;
     if (seen - seenDone > side * side / 8) return true;

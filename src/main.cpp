@@ -6893,6 +6893,7 @@ static int cmdServe(int argc, char **argv) {
      own depth, as without this mode) and comes back with it gone. `desk`: the session in progress is that one */
   bool desk = false;
   double deskAt = 0.0, deskWait = 2.0;   /* not before; and how long after one that did not last */
+  std::string deskScreen;                /* where it is */
   bool deskEnding = false;               /* it has been told to leave */
   bool deskWaits = false;                /* it has already been said why it does not come out */
   ajuste::Lector lectorOrden;       /* the adjustment file, looked at only when it changes */
@@ -7319,6 +7320,7 @@ static int cmdServe(int argc, char **argv) {
         const bool eraForzada = forzado;   /* the desktop's one was removed on purpose */
         forzado = false;
         if (desk) {
+          if (!deskScreen.empty()) std::thread([c = deskScreen] { wallpaper::depth(c, false); }).detach();   /* in case it fell: the wallpaper, in 2D again */
           desk = deskEnding = false;
           deskWait = now - hijoDesde >= 20.0 ? 2.0 : std::min(120.0, deskWait * 2.0);   /* one that falls again and again is not insisted on */
           deskAt = now + (WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0.5 : deskWait);
@@ -7591,6 +7593,7 @@ static int cmdServe(int argc, char **argv) {
         g_full3d = false;
         if (hijo > 0) {
           forzado = desk = true;
+          deskScreen = screen;
           hijoUuid.clear(), hijoApp.clear();
           hijoDesde = now;
           std::printf("[full3d] on, over the desktop of %s\n", screen.c_str());
