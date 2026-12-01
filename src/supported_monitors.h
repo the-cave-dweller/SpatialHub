@@ -75,6 +75,7 @@ struct Monitor {
   bool lensMeasured;                       /* false: the numbers are another monitor's, a place to start from */
   bool scaler;                             /* it needs the order to its GCREADER scaler besides the lens's */
   bool correctionMaps;                     /* the 3DStackCorrection maps that come with the program are of this model */
+  bool hdrMixesEyes;                       /* (v1.82) seen on one: in HDR the eyes mix and converting before the weave cures it (hdr_eyes.h) */
 };
 
 /* The G90XF's lens. Its pitch, slant, height of the stack and index are the factory numbers of the unit the program is made with
@@ -101,7 +102,7 @@ inline const std::vector<Monitor> &all() {
        {"odyssey", "syncmaster", "g90"},
        {0x354b, 0x0116},
        {{0x04e8, 0x20d7}},
-       3840, 2160, 0.01554, kG90xfLens, true, true, true},
+       3840, 2160, 0.01554, kG90xfLens, true, true, true, true},
       /* A candidate. Guesses: the pixel pitch (a 27" 4K panel: 14 of the platform's 27" 4K profiles say 0.01554 and 7 say
          0.015525), that a GCREADER scaler is not needed, and that the four ACR codes are all of 27" (a 15.6" one has another
          pitch: see edidPitch in pantallas.h). Unknown: the lens's numbers, so the G90XF's are the place to start from */
@@ -112,7 +113,7 @@ inline const std::vector<Monitor> &all() {
        {"spatiallabs", "asv27", "psv27"},
        {0x354b, 0x0118},
        {{0x04f2, 0xb70c}, {0x04f2, 0xb779}, {0x04f2, 0xb7f4}},
-       3840, 2160, 0.01554, kG90xfLens, false, false, false},
+       3840, 2160, 0.01554, kG90xfLens, false, false, false, false},
   };
   return rows;
 }

@@ -226,6 +226,8 @@ public:
     float vistaRaya[4] = {0.5f, 0.5f, 0.5f, 0.5f};
     bool vistaHaz = false;
     bool arrastrandoRaya = false;
+    /* (v1.82) the HDR test (hdr_eyes.h): the panel in its column, with the question, and the test's picture on the rest of the screen */
+    bool hdrTest = false;
     /* (v1.18) the general switch of the effects being seen: off, the preview says so */
     bool efectosPuestos = true;
     /* (v1.18) ShaderBeam's debug view (haz.h): the box at the bottom left with its figures and the verdict (`nivel`: 0

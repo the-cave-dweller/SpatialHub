@@ -29,6 +29,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.82 (rama `pestanas-arriba`, sin publicar): «HDR sin mezclar los ojos», solo donde hace falta, y su prueba (v1.82)
+
+- Rodolfo: «la opcion del hdr sin mezclar los ojos solo puede aplicar a monitores 3d que tengan el mismo problema, para que no la muestres a los demas si no les aplica», y «hazles una prueba visual ahi mismo para saber si si, como me la hiciste». La opción sale **en el G90XF** (visto en él: columna nueva en la tabla de monitores) y en
+  ningún 2D. **En otro monitor 3D sale una prueba** en Ajustes → Monitor, «¿Se mezclan los ojos con el HDR?»: la de Rodolfo, azul para un ojo y negro para el otro, con dos lados (el 1 como lo hace el escritorio, el 2 con los colores convertidos antes de la trama) y en dos renglones, uno al revés del otro, para que valga con cualquier ojo cerrado.
+  La pregunta va en la columna del panel: «¿qué lado se ve rosado o rojizo?». **Solo el 1**: la opción sale y queda encendida. **Los dos, o ninguno**: no le pasa o no tiene arreglo, y no se vuelve a ofrecer. La respuesta se guarda con ese monitor (`~/.config/odysseyvk/hdr-ojos`; borrar su línea la vuelve a ofrecer) y el visor solo la aplica en los que la tienen.
+- `odysseyvk screentest hdr` es la misma prueba desde la terminal. Con el HDR de la pantalla apagado no se abre y lo dice. `ODYSSEYVK_HDR10=4`, los dos lados (42, sin pantalla HDR, para mirarlo en el taller). `src/hdr_eyes.h`, con su prueba.
+- PROBADO en un KWin aparte, haciéndose pasar por un Acer: las tres respuestas, el cierre por su cuenta, cerrar el panel a medias y la pantalla sin HDR; y en el volcado del visor, los dos lados (el 1 sin convertir, el 2 convertido, partidos donde dice la imagen). **SIN PROBAR** con la lente, la cámara ni una pantalla en HDR: no hay otro monitor 3D aquí, y en el G90XF no sale.
+
 ## Versión 1.81 (rama `pestanas-arriba`, sin publicar): «Jugando ahora» (v1.81)
 
 - Rodolfo: «si andas en un juego, abres el hub y esperas, en vez de la lista 3d de pestañas que te salga un currently playing con la portada actual». Con un juego delante (o su sesión 3D), el panel en reposo no saca la rueda de carátulas: **la portada de ese juego, meciéndose, y a su lado «Jugando ahora» y su nombre**. Espera lo mismo que la rueda

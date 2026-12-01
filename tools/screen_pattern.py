@@ -1,12 +1,13 @@
 """screen_pattern.py - the pictures of `odysseyvk screentest` (assets/screentest): text and bars at five depths, in fifteen places of the screen.
 
-  python3 tools/screen_pattern.py OUT.png [letters | phase-left | phase-right | zones-left | zones-right | black-left | black-right]
+  python3 tools/screen_pattern.py OUT.png [letters | phase-left | phase-right | zones-left | zones-right | black-left | black-right | hdr]
 
 With `letters`, another one: nine places with an L that only the left eye has to see and an R that only the right one has to.
 `phase-left` and `phase-right`: thirteen numbered columns, black for that eye and white for the other one. `zones-left` and
 `zones-right`: the same thirteen, small, in each of nine zones (A to C across, 1 to 3 down). `black-left` and `black-right`: all black
 for that eye; for the other one, five columns of red, green, blue and white, the second and the fourth of them black too: what those two
-look like is the black of the panel and of the eyes, and what the others have besides is what leaks.
+look like is the black of the panel and of the eyes, and what the others have besides is what leaks. `hdr`: two rows, blue for one eye and black for
+the other, and two sides: whether the eyes mix in HDR and whether converting the colours before the weave cures it (src/hdr_eyes.h).
 
 Side by side, 3840x2160. Columns A to E are at +6, +3, 0, -4 and -9 points of the panel for each eye (+ comes out of the screen), the
 depths of the test that found the lens field's error on Windows; rows 1 to 3 are the top, the middle and the bottom. A double edge in one
@@ -96,7 +97,24 @@ def black(lit):
     return np.asarray(im).astype(np.float32)
 
 
-if "black-left" in sys.argv[2:] or "black-right" in sys.argv[2:]:
+def hdr(top):
+    """two rows, blue for one eye and black for the other, the other way round below: whichever eye is open sees a dark one. Two sides, 1 and 2, the
+    split of src/hdr_eyes.h (kSplit)"""
+    im = Image.new("RGB", (W, H), (0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, W, H // 2 - 1) if top else (0, H // 2, W, H), fill=(0, 0, 255))
+    split = round(0.64 * W)
+    d.rectangle((split - 12, 0, split + 12, H), fill=(0, 0, 0))
+    d.rectangle((split - 3, 0, split + 3, H), fill=(128, 128, 128))
+    d.rectangle((0, H // 2 - 130, W, H // 2 + 130), fill=(0, 0, 0))
+    for x, n in ((0.46, "1"), (0.82, "2")):
+        d.text((x * W, H / 2), n, font=font(190), fill=(150, 150, 150), anchor="mm")
+    return np.asarray(im).astype(np.float32)
+
+
+if "hdr" in sys.argv[2:]:
+    views = [hdr(True), hdr(False)]
+elif "black-left" in sys.argv[2:] or "black-right" in sys.argv[2:]:
     views = [black("black-right" in sys.argv[2:]), black("black-left" in sys.argv[2:])]
 elif any(a.startswith("zones") for a in sys.argv[2:]):
     views = [zones("zones-right" in sys.argv[2:]), zones("zones-left" in sys.argv[2:])]

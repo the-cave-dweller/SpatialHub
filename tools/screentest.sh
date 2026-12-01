@@ -7,6 +7,7 @@
 #   odysseyvk screentest phase left|right     the same thirteen columns, over the whole screen
 #   odysseyvk screentest colours left|right   the same thirteen columns, red at the top, green in the middle and blue at the bottom
 #   odysseyvk screentest black left|right     that eye black and the other one in colours, by columns: what is left over, the panel's or the eyes'?
+#   odysseyvk screentest hdr                  with the screen in HDR: in the dark row, is side 1 pinkish and side 2 not? (Settings asks it on its own)
 #   odysseyvk screentest letters              the left eye has to see an L in the nine places and the right one an R
 #   odysseyvk screentest eye                  one eye white and the other black: the open one has to see a single tone
 #
@@ -23,7 +24,7 @@ for b in "$here/../build/odysseyvk" "$here/../../../bin/odysseyvk" "$(command -v
 conf="$HOME/.config/odysseyvk/serve.conf"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/odysseyvk"
 
-what="" eye=left seconds="${SEGUNDOS:-}"
+what="" eye=left seconds="${SEGUNDOS:-}" output=""
 declare -A set=()
 for a in "$@"; do
   case "$a" in
@@ -32,6 +33,8 @@ for a in "$@"; do
     phase|fase) what=phase ;;
     colours|colors|colores) what=colours ;;
     black|negro) what=black ;;
+    hdr) what=hdr ;;
+    output=*) output="${a#*=}" ;;
     letters|letras) what=letters ;;
     eye|ojo) what=eye ;;
     left|izq|izquierdo) eye=left ;;
@@ -42,10 +45,15 @@ for a in "$@"; do
   esac
 done
 if [ -z "$what" ]; then sed -n '5,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; fi
-[ -n "$seconds" ] || { [ "$what" = zones ] && seconds=90 || seconds=45; }
+[ -n "$seconds" ] || { [ "$what" = zones ] && seconds=90 || seconds=45; [ "$what" != hdr ] || seconds=120; }
 
 dry="${ODYSSEYVK_SOLO_DECIR:-}"
 if [ -r "$state/hub" ] && ! grep -q '^sesion = ninguna' "$state/hub"; then echo "a 3D session is open: close it first" >&2; exit 1; fi
+# (v1.82) the two sides only say something with the screen in HDR; 3 = it is not (the panel tells it apart)
+if [ "$what" = hdr ] && [ -z "$dry" ] && command -v kscreen-doctor >/dev/null; then
+  kscreen-doctor -o 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk -v want="$output" '/^Output:/ { name=$3 } /HDR: enabled/ && (want == "" || name == want) { on=1 } END { exit !on }' ||
+    { echo "the screen is not in HDR: turn it on in the system's display settings first" >&2; exit 3; }
+fi
 # one at a time: two would take the camera from each other
 other=$(for p in $(pgrep -x odysseyvk); do tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q '^[^ ]* test ' && echo "$p"; done; true)
 if [ -n "$other" ]; then echo "another test is open (PID $(echo $other)): close it first (if it was paused with Ctrl+Z: fg, then Ctrl+C)" >&2; exit 1; fi
@@ -65,7 +73,7 @@ to_arg() { [ -z "$2" ] || args+=("$1" "$2"); }
 now() { if [ -n "${set[$1]:-}" ]; then echo "${set[$1]}"; elif [ -e "${conf%/*}/campo-lente-1.63" ] || [ -e "$state/campo-lente-1.63" ]; then key "$1"; fi; }
 to_env ODYSSEYVK_ANTICIPACION "${set[exp_anticipacion]:-$(key exp_anticipacion)}"
 to_env ODYSSEYVK_LENTE "$(key lente)"
-if [ -z "${ODYSSEYVK_HDR10:-}" ] && [ "$(key hdr_sin_mezcla)" = si ]; then envs+=(ODYSSEYVK_HDR10=1); fi
+if [ "$what" != hdr ] && [ -z "${ODYSSEYVK_HDR10:-}" ] && [ "$(key hdr_sin_mezcla)" = si ]; then envs+=(ODYSSEYVK_HDR10=1); fi
 to_env ODYSSEYVK_RAMPA_X "$(now rampa_x)"
 to_env ODYSSEYVK_RAMPA_Y "$(now rampa_y)"
 to_arg --align "$(now fase)"
@@ -73,6 +81,7 @@ to_arg --filtro "${set[filtro]:-$(key filtro)}"
 to_arg --hz "$(key hz)"
 to_arg --track-suavizado "$(key suavizado)"
 to_arg --track-dev "$(key camara)"
+to_arg --output "$output"
 crosstalk=$(now crosstalk_base)
 case "$what" in
   bars|letters) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/$what.png") ;;
@@ -80,6 +89,7 @@ case "$what" in
   phase) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/phase-$eye.png" ODYSSEYVK_PRUEBA=18); crosstalk=${set[crosstalk_base]:-0} ;;
   colours) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/phase-$eye.png" ODYSSEYVK_PRUEBA=20); crosstalk=${set[crosstalk_base]:-0} ;;
   black) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/black-$eye.png"); crosstalk=${set[crosstalk_base]:-0} ;;
+  hdr) envs+=(ODYSSEYVK_HDR10=4 "ODYSSEYVK_FUENTE_PNG=$pictures/hdr.png"); crosstalk=${set[crosstalk_base]:-0} ;;
   zones) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/zones-$eye.png" ODYSSEYVK_PRUEBA=19); crosstalk=${set[crosstalk_base]:-0} ;;
   eye) envs+=(ODYSSEYVK_UN_OJO=$([ "$eye" = right ] && echo 2 || echo 1)) ;;
 esac

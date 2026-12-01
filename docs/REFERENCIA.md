@@ -709,7 +709,7 @@ pide tu clave), reinicia el servicio y reabre el vídeo o juego que estaba en 3D
 | `lente = 5,42 0,289 0,226 1,52` | los números de fábrica de la lente de tu unidad (paso en subpíxeles, inclinación, altura en cm, índice de refracción); sin la línea, los de la unidad con que se hace el programa |
 | `probar_3d = si` | probar el 3D de un monitor de la tabla que nadie ha confirmado (ver [Otros monitores 3D sin gafas](#otros-monitores-3d-sin-gafas)); sin la línea, es una pantalla normal |
 | `edgesync = si \| no` | EdgeSync: las luces de debajo de la pantalla siguen la imagen / vuelven a como estaban (Ajustes → Monitor); sin la línea, no se tocan |
-| `hdr_sin_mezcla = si` | con la pantalla en HDR, convierte los colores de cada ojo antes de la trama, para que nada los mezcle después (Ajustes → Monitor); apagado de fábrica |
+| `hdr_sin_mezcla = si` | con la pantalla en HDR, convierte los colores de cada ojo antes de la trama, para que nada los mezcle después (Ajustes → Monitor); apagado de fábrica. Solo en los monitores 3D a los que les pasa: el G90XF, y los que lo digan en la prueba (`hdr-ojos`) |
 | `foco_al_video = no` | al empezar un vídeo el teclado se queda con el visor en vez de ir al vídeo; de fábrica se le da al vídeo |
 | `crosstalk_base = 0,013` | cuánta imagen del otro ojo se resta (fantasma) |
 | `filtro = 10` | pendiente del filtro de la trama entre las dos vistas: el paso de una a otra ocupa 1/pendiente del ciclo (el 10 de Samsung es casi un escalón; lo escribe «Suavizar entre las vistas» del panel) |

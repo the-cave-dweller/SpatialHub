@@ -50,6 +50,7 @@ extern char **environ;
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
 #include "util.h"
 #include "panel_layout.h"
+#include "hdr_eyes.h"
 
 #if defined(HAVE_JPEG)
 #include <jpeglib.h>
@@ -4074,6 +4075,7 @@ std::string notaDePantalla(int clase, bool ahora) {
 std::string conectorDePantalla(int cual) {
   return cual >= 0 && (size_t)cual < g_pantallasVistas.size() ? g_pantallasVistas[(size_t)cual].conector : std::string();
 }
+std::string keyOfScreen(int which) { return pantallas::keyOf(conectorDePantalla(which), g_pantallasVistas); }
 static bool g_pantallasViejas = false;   /* read them again now (`sin_3d` was changed) */
 static std::string g_pantallaDeAhora;    /* the connector whoever opened the panel asked for (the viewer) */
 void pantallaDeAhora(const std::string &conector) { g_pantallaDeAhora = conector; }
@@ -4375,6 +4377,27 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         if (v.fpsJuego && n > 0) t.valor = idioma::trf("{} · {} más", {t.valor, std::to_string(n)});
       }
   }
+  /* (v1.82) the HDR test: its question, in the left column */
+  if (st.hdrTest && st.marco) {
+    Hud::ItemPanel head;
+    head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("Prueba del HDR"), head.talCual = true;
+    pon(head, "");
+    for (const std::string &line : {std::string(idioma::tr("Cierra un ojo, sin taparlo con la mano.")), std::string(idioma::tr("Verás un renglón azul y otro oscuro.")),
+                                    std::string(idioma::tr("Mira el oscuro: ¿qué lado se ve rosado o rojizo?"))}) {
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Info, n.rotulo = line;
+      pon(n, "");
+    }
+    auto answer = [&](const char *label, const char *button, const char *id) {
+      Hud::ItemPanel b;
+      b.tipo = Hud::ItemPanel::Boton, b.rotulo = label, b.valorTexto = button, b.valor = true;
+      pon(b, id);
+    };
+    answer(idioma::tr("Solo el lado 1"), idioma::tr("Elegir"), "hdr_test:si");
+    answer(idioma::tr("Los dos, o ninguno"), idioma::tr("Elegir"), "hdr_test:no");
+    answer(idioma::tr("No lo veo claro"), idioma::tr("Salir"), "hdr_test:salir");
+    return;
+  }
   /* (v1.16) the debug view: only the two network lists, in the left column (vkui.cpp) */
   if (st.depuracion && st.marco) {
     filasDeLaRed(st, v, ids);
@@ -4493,11 +4516,21 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       es.valor = v.edgeSync;
       pon(es, "edgesync");
       /* (v1.66) with the screen in HDR the desktop mixes the three channels after the weave: see native_out.frag */
+      /* (v1.82) only on the monitors it is for; on a 3D one it is not known of, the test that tells it (hdr_eyes.h) */
+      const hdreyes::Mixes mixes = hdreyes::of(conectorDePantalla(st.pantalla), g_pantallasVistas);
+      if (mixes == hdreyes::Mixes::Unknown) {
+        Hud::ItemPanel q;
+        q.tipo = Hud::ItemPanel::Boton, q.rotulo = idioma::tr("¿Se mezclan los ojos con el HDR?");
+        q.nota = idioma::tr("Una prueba a ojo, con el HDR de la pantalla encendido y nada en 3D");
+        q.ayuda = idioma::tr("Con el HDR encendido, algunos monitores 3D enseñan rojizo lo negro de un ojo donde el otro tiene luz. La prueba dice si a este le pasa y si tiene arreglo; si no, no se ofrece nada.");
+        q.valorTexto = idioma::tr("Probar"), q.valor = true;
+        pon(q, "hdr_test");
+      }
       Hud::ItemPanel hm;
       hm.tipo = Hud::ItemPanel::Interruptor, hm.rotulo = idioma::tr("HDR sin mezclar los ojos");
       hm.ayuda = idioma::tr("Con el HDR de la pantalla encendido, el escritorio mezcla los colores después de la trama: lo negro de un ojo se ve rojizo donde el otro tiene luz. Con esto el visor convierte los colores de cada ojo antes. Con el HDR apagado no cambia nada.");
       hm.valor = v.hdrNoMix;
-      pon(hm, "hdr_sin_mezcla");
+      if (mixes == hdreyes::Mixes::Yes) pon(hm, "hdr_sin_mezcla");
     }
     s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("PROGRAMA");
     pon(s, "");
