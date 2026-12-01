@@ -53,10 +53,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **`lente = paso inclinación d n`**, los cuatro números de fábrica de la lente de cada unidad, si se conocen. Sin la línea, los de la unidad
   de Rodolfo (en la entrada de abajo): de los de antes, que eran de otro G90XF, los separan 0,37 ciclos en el alto de la pantalla.
 - **Los ojos, en su sitio**: con el campo bien y la fase de esquina que se capturó de otra unidad, Rodolfo, tapándose un ojo en
-  la prueba de las letras: «I see L on right and R on left». La fase de esquina lleva medio ciclo más, y 0,04 más por la escalera de fases
-  (`fase izq` y `fase der`): con cada ojo lo oscuro iba de la columna 4 a la 12, o sea centrado en la 8 y no en la 7. Las pruebas se hacen con
-  `tools/prueba-pantalla.sh` (`letras`, `barras`, `ojo`) y, sin pantalla, con `tools/check_eye_views.py`: la luz que va al otro ojo
-  por el modelo de la lente es el 0,6 % en la peor zona; en la 1.62 con las rampas, el 85 %.
+  la prueba de las letras: «I see L on right and R on left». La fase de esquina lleva medio ciclo más.
+- **La fase fina, medida en su pantalla**, un ojo cada vez y a 62-67 cm (hasta ahora nadie la había medido): las escaleras (`fase`,
+  `zonas`) ponían el centro de lo oscuro una columna más allá, y en las barras la sombra del ojo izquierdo se fue de arriba hacia
+  abajo al subir la fase, hasta quedar limpias A1, A2 y A3, que eran las que tenían, con 0,04 de ciclo arriba, 0,06 en medio y 0,08 abajo: «limpias, la e3 en
+  el derecho en la 4ta barra blanca tiene un pixelito blanco al fondo, pero nada». Son 0,068 más en la esquina y 0,00003 ciclos por
+  punto más en vertical (esto último solo en la lente por defecto: quien ponga `lente` va con sus números tal cual). MEDIDO: lo
+  fijado es punto por punto lo que se probó con `--align 0.028` y `ODYSSEYVK_RAMPA_Y=0.00003`. **En otras unidades del G90XF no se
+  ha probado**: si alguien ve los ojos cambiados, es medio ciclo de `fase`. Las pruebas se hacen con
+  `tools/prueba-pantalla.sh` (`letras`, `barras`, `fase`, `zonas`, `ojo`) y, sin pantalla, con `tools/check_eye_views.py`: la luz que va al otro ojo
+  por el modelo de la lente es el 0,7 % en la peor zona; en la 1.62 con las rampas, el 85 %.
 - Lo que se ajustó a ojo antes de esto (anticipación, filtro, paralaje, modo OEM) conviene volverlo a mirar. Rodolfo lo
   juzgó en Windows sobre un vídeo («Bien, limpio»); en Linux y sobre un juego está por ver.
 
