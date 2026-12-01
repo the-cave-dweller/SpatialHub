@@ -37,6 +37,8 @@
 #include "oem.h"
 #include "cursor3d.h"
 #include "reach.h"
+#include "relief_memory.h"
+#include "relief_presets.h"
 #ifdef HAVE_ORT
 #include "depth.h"
 #include "tipovideo.h"   /* (v1.18) the kind of video: it is no longer looked at only once */
@@ -225,6 +227,10 @@ struct VkUi {
   int oemMargin = oem::kMarginDefault, oemParallax = oem::kHeadDefault;
   /* (v1.58) and over a game in the other modes: `alcance_margen_juego` and `paralaje_juego` */
   int gameMargin = oem::kMarginDefault, gameParallax = oem::kHeadDefault;
+  /* (v1.68) the strength of the relief in Auto, in percent (relief_presets.h), over a video and over a game: `relieve_fuerza` and
+     `relieve_fuerza_juego`; and the preset asked for in the menu (0 to 2) */
+  int videoStrength = relief::kStrengthDefault, gameStrength = relief::kStrengthDefault;
+  int reliefPresetAsked = -1;
   /* (v1.48) the OEM mode (oem.h): on; what it goes back to (the source and whether the game's depth was wanted); what its
      notice was answered (1 yes, 2 no); what is asked of it (1 = turn it on, with its notice first; 2 = off); and whether the
      notice came from the game's memory */
@@ -1707,6 +1713,12 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       std::printf("[rendimiento] menu del rayo %s\n", st.menuRendimiento ? "abierto" : "cerrado");
       std::fflush(stdout);
       break;
+    case Hud::HitReliefPreset1:   /* (v1.68) the loop attends to it: it knows whose they are */
+    case Hud::HitReliefPreset2:
+    case Hud::HitReliefPreset3:
+      ui.reliefPresetAsked = (int)hit - (int)Hud::HitReliefPreset1;
+      break;
+    case Hud::HitReliefStrength:
     case Hud::HitReach:   /* (v1.50) the margin of reach over a video, and the head's parallax */
     case Hud::HitHeadParallax:
     case Hud::HitRendMezcla:
@@ -3275,7 +3287,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               here, with the same photo that generated this map. The memory is not thrown away on shot changes: a subtitle
               that crosses the cut stays still and stays resting, and the rest stops being still and leaves by itself within
               two maps. */
-           frac = anclarTexto(t.copia.data(), t.sz, t.sz, m, t.red->focusPlane(), 8, &mk, &gw, &gh, &memoriaTexto,
+           frac = anclarTexto(t.copia.data(), t.sz, t.sz, m, t.red->autoPlane(), 8, &mk, &gw, &gh, &memoriaTexto,
                               t.juego, t.red->sinRed() != 0 && !t.red->usandoJuego());
          }
          if (foto) guardaFoto("rotulos.pgm", m.data(), nFoto, 1);
@@ -3286,7 +3298,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
            std::vector<uint8_t> hud;
            int hw = 0, hh = 0, fw = 0, fh = 0;
            const bool hay = t.red->mascaraHud(hud, hw, hh, &fw, &fh);
-           const float fracHud = hay ? aplicarHud(m, t.red->size(), t.red->focusPlane(), hud, hw, hh) : 0.0f;
+           const float fracHud = hay ? aplicarHud(m, t.red->size(), t.red->autoPlane(), hud, hw, hh) : 0.0f;
            t.red->setHudFrac(hay ? fracHud : -1.0f);
            const double ahoraS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
            if (hay != hudPuesto || (hay && ahoraS - hudAviso > 10.0)) {
@@ -3308,7 +3320,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
              std::lock_guard<std::mutex> g(g_ajenasMx);
              zs = g_zonasAjenas;
            }
-           if (!zs.empty()) aplanarZonas(m, t.red->size(), t.red->focusPlane(), zs);
+           if (!zs.empty()) aplanarZonas(m, t.red->size(), t.red->autoPlane(), zs);
          }
          if (foto) {
            guardaFoto("mapa.pgm", m.data(), nFoto, 1);
@@ -3367,7 +3379,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
              rg.resize(plano * 2);
              if (hoyosActivo() && !g_cantosFinos) {
                rellenarVistas(m.data(), n, t.ganancia * (float)n,
-                              t.apoyoFijo >= 0.0f ? t.apoyoFijo : t.red->focusPlane(), rg.data(), nullptr);
+                              t.apoyoFijo >= 0.0f ? t.apoyoFijo : t.red->autoPlane(), rg.data(), nullptr);
              } else {
                for (size_t i = 0; i < plano; i++) rg[2 * i] = rg[2 * i + 1] = m[i];
              }
@@ -3790,6 +3802,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     bool saliencia() const { return false; }
     void setSaliencia(bool) {}
     float focusPlane() const { return 0.5f; }
+    float autoPlane() const { return 0.5f; }
+    void setBalance(float) {}
   } red;
   constexpr double exParalaje = 1.0;
 #endif
@@ -4105,6 +4119,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (tok == "oemno") hit = Hud::HitOemNo, tiene = true;
         /* (v1.50) the two sliders over a video, as if they were dragged there: `margen:40`, `paralaje:80` */
         if (tok.rfind("margen:", 0) == 0 && ui.hud.state().reachMargin >= 0) ui.hud.state().reachMargin = std::max(0, std::min(reach::kMost, std::atoi(tok.c_str() + 7)));
+        /* (v1.68) the strength and the presets: `fuerza:120`, `relieve:0` */
+        if (tok.rfind("fuerza:", 0) == 0 && ui.hud.state().reliefStrength >= 0) ui.hud.state().reliefStrength = relief::strengthIn(std::atoi(tok.c_str() + 7));
+        if (tok.rfind("relieve:", 0) == 0) ui.reliefPresetAsked = std::max(0, std::min(2, std::atoi(tok.c_str() + 8)));
         if (tok.rfind("paralaje:", 0) == 0 && ui.hud.state().headParallax >= 0)
           ui.hud.state().headParallax = std::max(0, std::min(ui.hud.state().headParallaxMost, std::atoi(tok.c_str() + 9)));
         float ax = 0, ay = 0, aw = 0, ah = 0;
@@ -6782,7 +6799,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                         red.device().c_str(), (long long)convHechas);
           if (convHechas == 2 || convHechas % 60 == 0)
             std::printf("[conversor] apoyo %d%% del rango de profundidad (cortes %ld, mapa %d x %d)\n",
-                        (int)(red.focusPlane() * 100.0f), red.cutCount(), wv.converterSize(), wv.converterSize());
+                        (int)(red.autoPlane() * 100.0f), red.cutCount(), wv.converterSize(), wv.converterSize());
           std::fflush(stdout);
         } else {
           /* if it fails, say so instead of staying mute: it is almost always the frame that did not get imported, and it is
@@ -6916,6 +6933,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       /* without a network (performance mode) the base is the measured presets': neither Pop-out nor the global `relieve`
          count, and the screen's plane is the automatic one (rendimiento.h) */
       float ganancia = (red.sinRed() ? rendimiento::kGananciaBase : gananciaRelieve(st.popout)) * exRel;
+      /* (v1.68) the strength (relief_presets.h): above 100 the screen's plane moves (in Manual the signs go on resting
+         there, so that switching does not move them), below it the gain goes down, only in Auto; not in the OEM mode nor without a network */
+      const int strength = ui.oemOn || red.sinRed() ? relief::kStrengthDefault
+                           : seguroNoJuego(ui)                    ? ui.videoStrength
+                           : ui.esJuego == 1                      ? ui.gameStrength
+                                                                  : relief::kStrengthDefault;
+      red.setBalance(relief::balance(strength));
       /* the automatic Pop-out (experimental branch): in Auto, with the saliency's plane on the subject, the largest gain
          that leaves at most 2 % of the map stuck to each per-eye cap (the map's 2 and 98 % quantiles). MEASURED 26 Nov (5
          frames, with noise and with a sweep): with the factory caps 0.9 % is left stuck and ~28 px of relief between the
@@ -6928,35 +6952,40 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         static double tAuto = -1.0;
         /* the reach (above): half a degree of parallax at the eyes' distance */
         ui.hud.state().focoAlcance = (int)std::lround(tAlcance * 100.0f);
-        const float T = tAlcance, p = red.focusPlane();
+        const float T = tAlcance;
         const float lo = red.cuantilBajo(), hi = red.cuantilAlto();
-        float g = std::min(0.0033f * T / std::max(hi - p, 0.02f), 0.0026f * T / std::max(p - lo, 0.02f));
-        g = std::max(gananciaRelieve(0) * 0.5f, std::min(g, (0.00104f + 0.5f * 0.00972f) * 2.0f * T));
         const double dt = tAuto < 0.0 ? 1.0 : now - tAuto;
         tAuto = now;
+        const float p = red.autoPlane();
+        const float g = relief::autoGain(p, red.focusPlane(), lo, hi, T, gananciaRelieve(0) * 0.5f, (0.00104f + 0.5f * 0.00972f) * 2.0f * T,
+                                        relief::mostShared(seguroNoJuego(ui) ? ui.reachMargin : ui.gameMargin));
         /* it goes down in ~0.2 s (the scene became deeper: it must not be squashed) and up in ~2 s (it must not pump).
            MEASURED with three YouTube videos: against an even smoothing of 0.6 s, what is stuck to the cap goes down from
            2.2-3.8 % to 1.4-1.5 % (and in the worst frames, from 4-15 % to 2.4-6.2 %), with 3-8 % less relief and the same
            change per frame */
         if (gAuto < 0.0f || red.lastCut()) gAuto = g;
         else gAuto += (g - gAuto) * (float)std::min(1.0, dt / (g < gAuto ? 0.2 : 2.0));
-        ganancia = gAuto;
+        ganancia = gAuto * relief::gainFactor(strength);   /* (v1.68) after the smoothing: a preset pressed is seen at once */
         /* what the menu shows: the plane and the slider's equivalent Pop-out */
         const float esc = gananciaRelieve(0) / 0.00104f;
         ui.hud.state().focoPlano = (int)std::lround(p * 100.0f);
-        ui.hud.state().focoSalida = (int)std::lround(((gAuto / esc) - 0.00104f) / 0.00972f * 100.0f);
+        ui.hud.state().focoSalida = (int)std::lround(((ganancia / esc) - 0.00104f) / 0.00972f * 100.0f);
         /* the menu shows the relief between the eyes, not Pop-out: the automatic one may ask for more than the slider gives
            (in a film, the equivalent of Pop-out 225) */
         ui.hud.state().focoRelieve =
-            (int)std::lround(2.0 * std::min((double)(gAuto * 3840.0f * (hi - lo)), (12.67 + 9.98) * (double)T));
+            (int)std::lround(2.0 * std::min((double)(ganancia * 3840.0f * (hi - lo)), (12.67 + 9.98) * (double)T));
+        /* (v1.68) the least and the most the plane went to since the last line: the plane's own movement, which five seconds do not show */
         static double dicho = -10.0;
+        static float planeLeast = 1.0f, planeMost = 0.0f;
+        planeLeast = std::min(planeLeast, p), planeMost = std::max(planeMost, p);
         if (now - dicho >= 5.0) {
           dicho = now;
-          std::printf("[foco] auto: plano %.2f · salida %.1f px por unidad (Salida %d) · cuantiles %.2f..%.2f · alcance x%.2f "
-                      "(ojos a %.0f cm: +%.1f / -%.1f px por ojo)\n",
-                      (double)p, (double)gAuto * 3840.0, ui.hud.state().focoSalida, (double)lo, (double)hi, (double)T,
-                      wv.eye().z, 12.67 * T, 9.98 * T);
+          std::printf("[foco] auto: plane %.2f · gain %.1f px per unit (Pop-out %d) · quantiles %.2f..%.2f · reach x%.2f "
+                      "(eyes at %.0f cm: +%.1f / -%.1f px per eye) · strength %d %% · rest %.2f · plane went from %.2f to %.2f\n",
+                      (double)p, (double)ganancia * 3840.0, ui.hud.state().focoSalida, (double)lo, (double)hi, (double)T,
+                      wv.eye().z, 12.67 * T, 9.98 * T, strength, (double)red.focusPlane(), (double)planeLeast, (double)planeMost);
           std::fflush(stdout);
+          planeLeast = 1.0f, planeMost = 0.0f;
         }
       }
       /* The network follows the support plane (what stays still on the screen): it takes the peak of the already clean
@@ -6972,7 +7001,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           std::fflush(stdout);
         }
       }
-      float planoTrama = (apoyoAuto || red.sinRed()) ? red.focusPlane() : (float)st.depth / 100.0f;
+      float planoTrama = (apoyoAuto || red.sinRed()) ? red.autoPlane() : (float)st.depth / 100.0f;
       /* (v1.48) the OEM mode: the plane and the gain of its rule, and the separation by what is on screen (playing x1, the
          game's interface open x0.2, menus x0). Without the game's depth: a menu or a loading screen if it was giving it (flat);
          if it never did, the network, as in Auto */
@@ -7741,20 +7770,28 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       /* (v1.50) the margin of reach and the head's parallax over a video: what the sliders say is put to work at once and, with
          the mouse released and half a second still, it is stored */
       {
-        static double moved = -1.0;
+        static double moved = -1.0, turned = -1.0, pressed = -1.0;   /* a slider moved and not stored: margin, parallax, strength */
         static bool seeded = false;
+        /* (v1.68) the figures over a game come out of serve.conf, and of its own line once the game is known (relief_memory.h) */
+        auto gameFigures = [&](const std::map<std::string, std::string> &from) {
+          ui.oemMargin = oem::kMarginDefault, ui.oemParallax = oem::kHeadDefault;
+          ui.gameMargin = oem::kMarginDefault, ui.gameParallax = oem::kHeadDefault, ui.gameStrength = relief::kStrengthDefault;
+          const auto om = from.find("alcance_margen_oem"), op = from.find("paralaje_oem");   /* (v1.56) */
+          if (om != from.end()) ui.oemMargin = std::max(0, std::min(reach::kMost, std::atoi(om->second.c_str())));
+          if (op != from.end()) ui.oemParallax = std::max(0, std::min(oem::kHeadMost, std::atoi(op->second.c_str())));
+          const auto gm = from.find("alcance_margen_juego"), gp = from.find("paralaje_juego");   /* (v1.58) */
+          if (gm != from.end()) ui.gameMargin = std::max(0, std::min(reach::kMost, std::atoi(gm->second.c_str())));
+          if (gp != from.end()) ui.gameParallax = std::max(0, std::min(oem::kHeadMost, std::atoi(gp->second.c_str())));
+          if (const auto gs = from.find("relieve_fuerza_juego"); gs != from.end()) ui.gameStrength = relief::strengthFrom(gs->second);
+        };
         if (!seeded) {
           seeded = true;
           const auto it = conf.find("alcance_margen");
           if (it != conf.end()) ui.reachMargin = std::max(0, std::min(reach::kMost, std::atoi(it->second.c_str())));
           const auto ip = conf.find("paralaje_video");
           if (ip != conf.end()) ui.videoParallax = std::max(0, std::min(100, std::atoi(ip->second.c_str())));
-          const auto om = conf.find("alcance_margen_oem"), op = conf.find("paralaje_oem");   /* (v1.56) */
-          if (om != conf.end()) ui.oemMargin = std::max(0, std::min(reach::kMost, std::atoi(om->second.c_str())));
-          if (op != conf.end()) ui.oemParallax = std::max(0, std::min(oem::kHeadMost, std::atoi(op->second.c_str())));
-          const auto gm = conf.find("alcance_margen_juego"), gp = conf.find("paralaje_juego");   /* (v1.58) */
-          if (gm != conf.end()) ui.gameMargin = std::max(0, std::min(reach::kMost, std::atoi(gm->second.c_str())));
-          if (gp != conf.end()) ui.gameParallax = std::max(0, std::min(oem::kHeadMost, std::atoi(gp->second.c_str())));
+          if (const auto vs = conf.find("relieve_fuerza"); vs != conf.end()) ui.videoStrength = relief::strengthFrom(vs->second);
+          gameFigures(conf);
         }
         /* whose sliders they are: 1 = a video's, 2 = the OEM mode's (v1.56), 3 = a game's in the other modes (v1.58, Rodolfo: «que
            nativa y los otros modos tambien tengan su paralaje como el de samsung»), 0 = there are none */
@@ -7763,9 +7800,30 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         auto marginOf = [&](int of) -> int & { return of == 2 ? ui.oemMargin : of == 3 ? ui.gameMargin : ui.reachMargin; };
         auto headOf = [&](int of) -> int & { return of == 2 ? ui.oemParallax : of == 3 ? ui.gameParallax : ui.videoParallax; };
         static int whoseBefore = 0;
-        static double turned = -1.0;
+        /* (v1.68) over a game, its three figures go to its own line; the rest (and a game that is not known) to serve.conf */
+        static std::string readFor;   /* the game the figures are of; "" = serve.conf's */
+        auto ofTheGame = [&](int of) {
+          const std::string key = of < relief::kOem ? std::string() : reliefmem::keyOf(readFor, of == relief::kOem);
+          if (key.empty()) return false;
+          const relief::Preset now3{marginOf(of), of == relief::kOem ? relief::kStrengthDefault : ui.gameStrength, headOf(of)};
+          const bool ok = reliefmem::store(key, now3);
+          std::printf("[foco] %s, game %s: margin of reach %d %%, strength %d %%, head parallax %d %%%s\n", kWhere[of], key.c_str(), now3.margin, now3.strength, now3.parallax, ok ? "" : " · not stored");
+          std::fflush(stdout);
+          if (ok) moved = turned = pressed = -1.0;
+          return ok;
+        };
+        auto storeStrength = [&](int of) {
+          pressed = -1.0;
+          if (ofTheGame(of)) return;
+          const int v = of == relief::kGame ? ui.gameStrength : ui.videoStrength;
+          std::string e;
+          const bool ok = ajuste::fijarEnServeConf(of == relief::kGame ? "relieve_fuerza_juego" : "relieve_fuerza", std::to_string(v), &e);
+          std::printf("[foco] strength of the relief %s: %d %%%s\n", kWhere[of], v, ok ? "" : (" · not stored: " + e).c_str());
+          std::fflush(stdout);
+        };
         auto storeParallax = [&](int of) {
           turned = -1.0;
+          if (ofTheGame(of)) return;
           const int v = headOf(of);
           std::string e;
           const bool ok = ajuste::fijarEnServeConf(of == 2 ? "paralaje_oem" : of == 3 ? "paralaje_juego" : "paralaje_video", std::to_string(v), &e);
@@ -7774,6 +7832,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         };
         auto storeMargin = [&](int of) {
           moved = -1.0;
+          if (ofTheGame(of)) return;
           const int v = marginOf(of);
           std::string e;
           const bool ok = ajuste::fijarEnServeConf(of == 2 ? "alcance_margen_oem" : of == 3 ? "alcance_margen_juego" : "alcance_margen", std::to_string(v), &e);
@@ -7781,11 +7840,29 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                       of == 2 ? (double)oem::widened(v) : (double)reach::reachAt(wv.eye().z, v), ok ? "" : (" · not stored: " + e).c_str());
           std::fflush(stdout);
         };
+        /* (v1.68) another game is known (or it came late): what was moved belongs to the one before, and this one's figures are its own line's,
+           or serve.conf's. Not with a slider being dragged */
+        if (ui.gameKey != readFor && ui.dragging == Hud::HitNone) {
+          if (turned >= 0.0) storeParallax(whoseBefore);
+          if (moved >= 0.0) storeMargin(whoseBefore);
+          if (pressed >= 0.0) storeStrength(whoseBefore);
+          readFor = ui.gameKey;
+          gameFigures(ajuste::leerServeConf());
+          relief::Preset own{};
+          if (reliefmem::of(reliefmem::keyOf(readFor, false), &own)) {
+            ui.gameMargin = own.margin, ui.gameStrength = own.strength, ui.gameParallax = own.parallax;
+            std::printf("[foco] game %s: margin of reach %d %%, strength %d %%, head parallax %d %% (its own)\n", readFor.c_str(), own.margin, own.strength, own.parallax);
+            std::fflush(stdout);
+          }
+          if (reliefmem::of(reliefmem::keyOf(readFor, true), &own)) ui.oemMargin = own.margin, ui.oemParallax = own.parallax;
+          hs.reachMargin = hs.headParallax = hs.reliefStrength = -1;
+        }
         if (whose != whoseBefore) {   /* what was moved is stored in its own key, and they come out with the other's values */
           if (turned >= 0.0) storeParallax(whoseBefore);
           if (moved >= 0.0) storeMargin(whoseBefore);
+          if (pressed >= 0.0) storeStrength(whoseBefore);
           whoseBefore = whose;
-          hs.reachMargin = hs.headParallax = -1;
+          hs.reachMargin = hs.headParallax = hs.reliefStrength = -1;
           hs.headParallaxMost = whose >= 2 ? oem::kHeadMost : 100;
         }
         int &margin = marginOf(whose), &head = headOf(whose);
@@ -7805,8 +7882,48 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           head = hs.headParallax;
           turned = now;
         }
+        /* (v1.68) the strength: in Auto, over a video and over a game in the other modes */
+        const bool withStrength = (whose == relief::kVideo || whose == relief::kGame) && apoyoAuto;
+        int &strengthNow = whose == relief::kGame ? ui.gameStrength : ui.videoStrength;
+        if (!withStrength || hs.reliefStrength < 0) {
+          const int shown = withStrength ? strengthNow : -1;
+          if (hs.reliefStrength != shown) hs.reliefStrength = shown, ui.inputChanged = true;
+        } else if (hs.reliefStrength != strengthNow) {
+          strengthNow = hs.reliefStrength;
+          pressed = now;
+        }
+        /* a preset asked for: its three figures at once (the parallax, if there is a head to follow), and they are stored */
+        if (ui.reliefPresetAsked >= 0) {
+          const relief::Preset *presets = relief::presetsOf(whose);
+          if (presets && (apoyoAuto || whose == relief::kOem)) {
+            const relief::Preset &p = presets[std::min(2, ui.reliefPresetAsked)];
+            marginOf(whose) = p.margin, hs.reachMargin = p.margin;
+            if (whose != relief::kOem) strengthNow = p.strength, hs.reliefStrength = withStrength ? p.strength : -1;
+            const bool takes = relief::takesParallax(headOf(whose));
+            if (takes) {   /* over a game or in the OEM mode the line keeps it even if nothing follows the head now */
+              headOf(whose) = p.parallax;
+              if (tracked) hs.headParallax = p.parallax;
+            }
+            moved = pressed = -1.0;   /* what is pending of the parallax stays: if the preset does not change it, it is stored below */
+            if (takes) turned = -1.0;
+            if (!ofTheGame(whose)) {
+              storeMargin(whose);
+              if (whose != relief::kOem) storeStrength(whose);
+              if (takes && tracked) storeParallax(whose);
+            }
+            std::printf("[foco] preset %d %s: margin %d %%, strength %d %%, head parallax %d %%\n", std::min(2, ui.reliefPresetAsked), kWhere[whose], p.margin, p.strength, headOf(whose));
+            std::fflush(stdout);
+            ui.inputChanged = true;
+          }
+          ui.reliefPresetAsked = -1;
+        }
+        const int presetNow = relief::which(whose, marginOf(whose), strengthNow, tracked ? headOf(whose) : -1);
+        const bool parallaxTakes = tracked && relief::takesParallax(headOf(whose));
+        if (hs.reliefWhose != whose || hs.reliefPreset != presetNow || hs.reliefTakesParallax != parallaxTakes)
+          hs.reliefWhose = whose, hs.reliefPreset = presetNow, hs.reliefTakesParallax = parallaxTakes, ui.inputChanged = true;
         if (turned >= 0.0 && ui.dragging == Hud::HitNone && now - turned >= 0.5) storeParallax(whose);
         if (moved >= 0.0 && ui.dragging == Hud::HitNone && now - moved >= 0.5) storeMargin(whose);
+        if (pressed >= 0.0 && ui.dragging == Hud::HitNone && now - pressed >= 0.5) storeStrength(whose);
       }
       /* (v1.12) the Auto/Manual button's menu is valid without a converter too (only Manual): it is closed in Rendimiento,
          which has its own */
@@ -7829,7 +7946,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             /* to Manual: Depth where the subject was and the Pop-out that was being computed (if it fits in the slider), so
                that the image does not jump */
             apoyoAuto = false;
-            hs.depth = std::max(0, std::min(100, (int)std::lround(red.focusPlane() * 100.0f)));
+            hs.depth = std::max(0, std::min(100, hs.focoPlano > 0 ? hs.focoPlano : (int)std::lround(red.focusPlane() * 100.0f)));   /* (v1.68) the plane it was at, with its strength */
             valor = std::to_string(hs.depth);
             hs.popout = std::max(-50, std::min(50, hs.focoSalida));
             basePop = hs.popout;

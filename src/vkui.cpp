@@ -3,6 +3,7 @@
 #include "depth_memory.h"
 #include "oem.h"
 #include "reach.h"
+#include "relief_presets.h"
 #include "marca.h"
 
 #include <thread>
@@ -2389,7 +2390,8 @@ void Hud::begin(int w, int h, float altoLogico) {
     /* ---- the normal hub's menu (experimental branch) ---- It hangs below the pill like the bolt's: Auto | Manual; in
        Manual, Depth and Pop-out; in Auto, what was computed (the saliency's plane and the Pop-out that gives the largest
        relief without squashing the image). Below, the kind of video and the «do not ask again» checkbox. */
-    reachTrack_ = parallaxTrack_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+    reachTrack_ = parallaxTrack_ = strengthTrack_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+    for (Rect &b : btnRelief_) b = {-10.0f, -10.0f, 0.0f, 0.0f};
     if (hubNormal && st_.menuNormal && btnFoco_.w > 0.0f) {
       const float mw = std::min(400.0f, (float)vw - 48.0f), pad = 16.0f, filaAlto = 50.0f, tam = 12.0f;
       const float mx0 = x0 + pw - mw;   /* (v1.16) below the pill again, on its right */
@@ -2402,7 +2404,12 @@ void Hud::begin(int w, int h, float altoLogico) {
                          tam, mw - 2.0f * pad);
       /* without a converter the Auto | Manual row does not come out: the sliders start at the top */
       const float filaAM = conAuto ? 42.0f : 0.0f;
-      float alto = 36.0f + filaAM + (manual ? 2.0f * filaAlto : 18.0f * (float)nota.size() + 30.0f);
+      /* (v1.68) the three presets, in their own row: in Auto and in the OEM mode (in Manual the strength is Salida's) */
+      const relief::Preset *presets = relief::presetsOf(st_.reliefWhose);
+      const bool withPresets = presets && (oemMode || !manual);
+      const float presetRow = withPresets ? 42.0f : 0.0f;
+      float alto = 36.0f + filaAM + presetRow + (manual ? 2.0f * filaAlto : 18.0f * (float)nota.size() + 30.0f);
+      if (st_.reliefStrength >= 0 && withPresets) alto += filaAlto;
       if (st_.reachMargin >= 0) alto += filaAlto;
       if (st_.headParallax >= 0) alto += filaAlto;
       if (st_.modoVisible && !modosEnPastilla) alto += 46.0f;
@@ -2430,7 +2437,33 @@ void Hud::begin(int w, int h, float altoLogico) {
           ayudaY = btnAM_[k].y;
         }
       }
-      float y = my0 + 36.0f + filaAM;
+      if (withPresets) {
+        const float by = my0 + 36.0f + filaAM, w3 = (mw - 2.0f * pad - 12.0f) / 3.0f;
+        for (int k = 0; k < 3; k++) {
+          btnRelief_[k] = {mx0 + pad + (float)k * (w3 + 6.0f), by, w3, 30.0f};
+          const bool puesto = st_.reliefPreset == k, hov = btnRelief_[k].inside(mx_, my_);
+          if (puesto) mask9(btnRelief_[k], 0, 4.0f, accent[0], accent[1], accent[2], 0.95f);
+          else mask9(btnRelief_[k], 0, 4.0f, 1.0f, 1.0f, 1.0f, hov ? 0.16f : 0.07f);
+          textoCabe(nombrePre[k], btnRelief_[k].x + w3 * 0.5f, btnRelief_[k].y + 7.0f, 12.5f, w3 - 12.0f, puesto ? 0.06f : ink[0],
+                    puesto ? 0.10f : ink[1], puesto ? 0.16f : ink[2], puesto || hov ? 1.0f : 0.85f, true);
+          if (hov) {
+            /* the figures the press will really leave: the parallax only if it changes it */
+            const relief::Preset &p = presets[k];
+            ayuda = idioma::trf("Margen de alcance +{} %", {std::to_string(p.margin)});
+            if (!oemMode) ayuda += " · " + idioma::trf("fuerza {} %", {std::to_string(p.strength)});
+            if (st_.reliefTakesParallax) ayuda += " · " + idioma::trf("paralaje {} %", {std::to_string(p.parallax)});
+            ayuda += ". ";
+            ayuda += oemMode  ? idioma::tr("La regla de Samsung no cambia.")
+                     : k == 0 ? idioma::tr("Menos separación entre los ojos: para sesiones largas.")
+                     : k == 1 ? idioma::tr("El de fábrica, el relieve de siempre.")
+                     : st_.reliefWhose == relief::kVideo
+                         ? idioma::tr("Más relieve: algo más de alcance, y el plano de la pantalla se mueve para aprovechar los dos topes.")
+                         : idioma::tr("Más relieve casi sin más alcance: el plano de la pantalla se mueve para aprovechar los dos topes.");
+            ayudaY = btnRelief_[k].y;
+          }
+        }
+      }
+      float y = my0 + 36.0f + filaAM + presetRow;
       auto fila = [&](Rect *pista, const char *rotulo, float frac, const std::string &valor) {
         const float vw2 = textWidth(valor, 12.0f);
         textoCabe(rotulo, mx0 + pad, y + 6.0f, 12.0f, mw - 2.0f * pad - vw2 - 12.0f, dim[0], dim[1], dim[2], dim[3]);
@@ -2458,6 +2491,14 @@ void Hud::begin(int w, int h, float altoLogico) {
         y += 24.0f;
       }
       const bool inGame = !oemMode && st_.headParallaxMost > 100;   /* (v1.58) a game's, not a video's */
+      if (st_.reliefStrength >= 0 && withPresets) {   /* (v1.68) */
+        fila(&strengthTrack_, idioma::tr("Fuerza del relieve"), (float)(st_.reliefStrength - relief::kStrengthLeast) / (float)(relief::kStrengthMost - relief::kStrengthLeast),
+             std::to_string(st_.reliefStrength) + " %");
+        if (Rect{mx0 + pad, strengthTrack_.y - 28.0f, mw - 2.0f * pad, 44.0f}.inside(mx_, my_)) {
+          ayuda = idioma::tr("100 % es lo que da Auto. Menos aplana la escena entera; más mueve el plano de la pantalla para aprovechar los dos topes, sin dejar al sujeto detrás de ella.");
+          ayudaY = strengthTrack_.y - 28.0f;
+        }
+      }
       if (st_.reachMargin >= 0) {   /* (v1.50) over a video: Rodolfo, «un margen ligero de alcance» */
         fila(&reachTrack_, idioma::tr(oemMode || inGame ? "Margen de alcance" : "Margen de alcance en vídeos"), (float)st_.reachMargin / (float)reach::kMost, "+" + std::to_string(st_.reachMargin) + " %");
         if (Rect{mx0 + pad, reachTrack_.y - 28.0f, mw - 2.0f * pad, 44.0f}.inside(mx_, my_)) {
@@ -4690,6 +4731,10 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
         return HitDepth;
       if (popTrack_.w > 0.0f && Rect{popTrack_.x - pad, popTrack_.y - 14.0f, popTrack_.w + 2.0f * pad, 26.0f}.inside(mx, my))
         return HitPopout;
+      for (int k = 0; k < 3; k++)   /* (v1.68) */
+        if (btnRelief_[k].w > 0.0f && btnRelief_[k].inside(mx, my)) return (Hit)(HitReliefPreset1 + k);
+      if (strengthTrack_.w > 0.0f && Rect{strengthTrack_.x - pad, strengthTrack_.y - 14.0f, strengthTrack_.w + 2.0f * pad, 26.0f}.inside(mx, my))
+        return HitReliefStrength;
       if (reachTrack_.w > 0.0f && Rect{reachTrack_.x - pad, reachTrack_.y - 14.0f, reachTrack_.w + 2.0f * pad, 26.0f}.inside(mx, my))
         return HitReach;
       if (parallaxTrack_.w > 0.0f && Rect{parallaxTrack_.x - pad, parallaxTrack_.y - 14.0f, parallaxTrack_.w + 2.0f * pad, 26.0f}.inside(mx, my))
@@ -4721,6 +4766,8 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
 
 void Hud::dragTo(Hit which, float mxa) {
   const float mx = mxa / sc_;
+  if ((which == HitReliefStrength && strengthTrack_.w <= 0.0f) || (which == HitReach && reachTrack_.w <= 0.0f) ||
+      (which == HitHeadParallax && parallaxTrack_.w <= 0.0f)) return;   /* (v1.68) the menu closed with the button down: there is nothing to drag */
   if (which == HitDepth) {
     float f = (mx - depTrack_.x) / std::max(1.0f, depTrack_.w);
     const int most = st_.depthSource == depthmem::kOem ? oem::kDepthBarMax : 100;   /* (v1.48) */
@@ -4733,6 +4780,9 @@ void Hud::dragTo(Hit which, float mxa) {
   } else if (which == HitHeadParallax) {   /* (v1.50) by 5 % */
     const float f = (mx - parallaxTrack_.x) / std::max(1.0f, parallaxTrack_.w);
     st_.headParallax = std::max(0, std::min(st_.headParallaxMost, (int)std::lround(f * (float)st_.headParallaxMost / 5.0f) * 5));
+  } else if (which == HitReliefStrength) {   /* (v1.68) by 5 % */
+    const float f = (mx - strengthTrack_.x) / std::max(1.0f, strengthTrack_.w);
+    st_.reliefStrength = relief::strengthIn(relief::kStrengthLeast + (int)std::lround(f * (float)(relief::kStrengthMost - relief::kStrengthLeast) / 5.0f) * 5);
   } else if (which == HitReach) {   /* (v1.50) */
     const float f = (mx - reachTrack_.x) / std::max(1.0f, reachTrack_.w);
     st_.reachMargin = std::max(0, std::min(reach::kMost, (int)std::lround(f * (float)reach::kMost)));

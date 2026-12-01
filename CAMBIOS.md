@@ -29,6 +29,37 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.68 (rama `preajustes`, sin publicar): preajustes del relieve y prioridad por lo que se ve (v1.68)
+
+- Rodolfo: «mas ideas de mejora?, como los modos nuevos aa considerar, tu hiciste los viejos, crea estos», «los valores», «me refiero a los nuevos valores para el modo
+  neural y esas cosas», y «Mídelos y créalos». El menú del relieve tiene ahora **Suave, Medio e Intenso** con la red o con la profundidad del juego: sobre un vídeo, sobre un juego
+  (Nativa, DLSS y Neural) y en el modo OEM. Los del modo Rendimiento (26 nov) no se tocan.
+- **Qué ponen**: el margen de alcance, la **fuerza** (nueva, 60–150 %, un deslizador en Auto) y el paralaje de la cabeza. **Medio es lo que había**: con fuerza 100 la ganancia y el plano
+  salen por la misma fórmula, bit a bit (`tools/prueba_relief.cpp`). Por debajo de 100 multiplica la ganancia de Auto; por encima, el plano de la pantalla se mueve hacia el que usa los dos
+  topes por igual, sin pasar del sujeto (si no, en la tercera parte de las muestras el sujeto quedaba detrás de la pantalla).
+- **MEDIDO con su propio registro** (30 nov y 1 dic, 345 muestras útiles de vídeo en 28 sesiones; las 28 primeras de sesión son los valores iniciales y se quitan; 19 de un juego con DLSS, una
+  tanda): Auto solo usa el 72 % de los topes en vídeo (el plano está al 24 % del rango) y el 81 % en el juego. Por la fórmula, con los valores elegidos:
+
+  | | vídeo | juego | OEM |
+  |---|---|---|---|
+  | Suave | 0 / 80 / 40: 27,6 px entre ojos (hoy 39,7) | 0 / 80 / 100: 29,2 px (hoy 42,0) | 0 / 100 |
+  | Medio | 15 / 100 / 60 | 15 / 100 / 150 | 15 / 150 |
+  | Intenso | 25 / 115 / 70: 46,2 px (x1,13) | 20 / 120 / 200: 47,5 px (x1,13) | 20 / 200 (x1,04) |
+
+  (margen / fuerza / paralaje, en %; con `pivote = 0,3`, el suyo.) Con el pivote de fábrica, 0, el plano ya está en el sujeto y la fuerza por encima de 100 no hace nada en el 62 % de las
+  muestras de vídeo: ahí Intenso es casi solo su margen (x1,09); en el juego medido sí se mueve. Ninguna muestra de vídeo pasa el escalón de los bordes de x1,44 que rechazó el 26 nov, y la ganancia queda acotada: margen y fuerza juntos no pasan de x1,25 sobre
+  la que había. Tres jueces (comodidad, impacto y estabilidad) eligieron los valores y un cuarto los puso a prueba; rebajó lo que proponían (25/125 y 20/140 pasaban el escalón en parte de las muestras).
+- **El plano movido no bombea**: lo lleva la red con cada mapa (`DepthNet::autoPlane`), con los cuantiles seguidos a 2,7 s como el foco y de golpe en los cortes. MEDIDO con 600 mapas reales (10 escenas en
+  movimiento con ruido, a 20 por segundo): la imagen entera salta 0,06 px por mapa de mediana, como sin él (p99 de 0,42 a 0,45). Los textos, el HUD y las zonas de otras capas leen el **mismo** plano que la
+  trama: con el plano en otro sitio salían los subtítulos dobles (lo vieron los jueces antes de que llegara a la pantalla).
+- **Cada juego recuerda su relieve** (margen, fuerza y paralaje; el OEM aparte) en `~/.config/odysseyvk/relieve-juegos`. Rodolfo: «Remember that all user settings must always be in their .config file».
+- **La prioridad del visor en la tarjeta** depende de lo que se ve: «default realtime on videos, high on games, remember if the user changes those». Dos claves en `serve.conf`, `prioridad_video`
+  (tiempo real de fábrica) y `prioridad_juego` (alta), y dos filas en Ajustes → FLUIDEZ. La clave de antes, `exp_prioridad`, sigue valiendo para quien la escribió: `normal` y `alta` para las dos, `tiempo_real` para los
+  vídeos (en los juegos, a lo sumo alta). Un juego nativo de Linux que abre Steam cuenta como juego; otro que no se reconozca, como vídeo. Como el permiso ya no es solo de quien la eligió, `install.sh` se lo da a `odysseyvk-priority` salvo que las dos estén en `normal`.
+- **SIN MEDIR**: cómo se ven Suave e Intenso (nadie los ha visto en el panel, y hace falta `odysseyvk screentest` antes de publicarlos), Nativa (0 muestras) y Neural en un juego (0: las 9 que había son los
+  valores iniciales), el pivote 0 de fábrica, sentarse a más de 90 cm, y el cansancio tras una película. La línea `[foco] auto` lleva ahora la fuerza, el reposo y lo que se movió el plano en esos 5 s, para poder
+  medirlo. La prioridad nueva no se ha probado en el sistema: hay que instalar.
+
 ## Versión 1.66: el rojo en lo negro, con la pantalla en HDR (v1.66)
 
 - Rodolfo, con la fase ya en su sitio: «el rojo oscuro más bien, no es negro», y en la prueba por colores, rojo en una franja donde solo había azul.

@@ -1,5 +1,6 @@
 /* preferencias.cpp — see preferencias.h. */
 #include "preferencias.h"
+#include "priority_choice.h"
 
 #include "monitor.h"
 
@@ -506,8 +507,8 @@ Valores leer() {
   v.hudPlano = si(de("hud_plano"), true);
   v.fpsJuego = si(de("fps_juego"), true);
   v.capaTope = std::max(0, std::min(240, std::atoi(de("capa_fps_tope").c_str())));
-  v.expPrioridad = de("exp_prioridad");
-  if (v.expPrioridad != "alta" && v.expPrioridad != "tiempo_real") v.expPrioridad = "normal";
+  v.priorityVideo = priority::overVideo(strLower(de("prioridad_video")), strLower(de("exp_prioridad")));
+  v.priorityGame = priority::overGame(strLower(de("prioridad_juego")), strLower(de("exp_prioridad")));
   for (std::string *m : {&v.modelo, &v.nuestra, &v.modeloVideo})
     if (!m->empty() && (*m)[0] == '~') {
       const char *home = std::getenv("HOME");
@@ -4284,13 +4285,17 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       if (con3D) pon(t, "exp_tope_arrastre");
       /* the viewer's priority on the card (it came out of Experimental in 1.12): with a game filling the card, the 3D frame
          does not wait its turn */
-      Hud::ItemPanel pr;
-      pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Prioridad del visor en la tarjeta");
-      pr.opciones = {idioma::tr("Normal"), idioma::tr("Alta"), idioma::tr("Tiempo real")};
-      pr.elegido = v.expPrioridad == "alta" ? 1 : (v.expPrioridad == "tiempo_real" ? 2 : 0);
-      pr.ayuda = idioma::tr("Con un juego llenando la tarjeta, el cuadro 3D pasa por delante del juego y no espera su turno; el juego pierde un poco.") +
-                 std::string(" ") + idioma::tr("La primera vez, vuelve a instalar (odysseyvk update): el permiso se da con la clave.");
-      pon(pr, "exp_prioridad");
+      auto priorityRow = [&](const std::string &label, const std::string &chosen, const char *key) {   /* (v1.68) one over a video, one over a game */
+        Hud::ItemPanel pr;
+        pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = label;
+        pr.opciones = {idioma::tr("Normal"), idioma::tr("Alta"), idioma::tr("Tiempo real")};
+        pr.elegido = chosen == priority::kHigh ? 1 : chosen == priority::kRealTime ? 2 : 0;
+        pr.ayuda = idioma::tr("Con la tarjeta llena, el cuadro 3D pasa por delante y no espera su turno; lo que haya debajo pierde un poco.") +
+                   std::string(" ") + idioma::tr("La primera vez, vuelve a instalar (odysseyvk update): el permiso se da con la clave.");
+        pon(pr, key);
+      };
+      priorityRow(idioma::tr("Prioridad del visor en los vídeos"), v.priorityVideo, "prioridad_video");
+      priorityRow(idioma::tr("Prioridad del visor en los juegos"), v.priorityGame, "prioridad_juego");
       /* (v1.14) the DLSS layer's FPS limit (Rodolfo: «en ajustes en fluidez añade una casilla de Layer FPS cap,
          y limitala como te digan»): 0 = no limit, and from 10 to 240 in fives */
       Hud::ItemPanel tc;
@@ -4880,9 +4885,9 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (aviso) *aviso = idioma::tr("se aplica desde el siguiente vídeo");
     return true;
   }
-  if (id == "exp_prioridad") {
-    static const char *kVal[] = {"normal", "alta", "tiempo_real"};
-    if (sub < 0 || sub > 2 || !fija("exp_prioridad", kVal[sub])) return false;
+  if (id == "prioridad_video" || id == "prioridad_juego") {   /* (v1.68) */
+    static const char *kVal[] = {priority::kNormal, priority::kHigh, priority::kRealTime};
+    if (sub < 0 || sub > 2 || !fija(id == "prioridad_video" ? "prioridad_video" : "prioridad_juego", kVal[sub])) return false;
     if (aviso) *aviso = idioma::tr("se aplica desde el siguiente vídeo");
     return true;
   }

@@ -334,6 +334,10 @@ public:
     /* (v1.50) and the head's parallax over a video, in percent of the real geometry (0 to 100): the slider below it; -1 = none.
        (v1.56) both in the OEM mode too, with its own values and up to 200 %; (v1.58) and over a game in the other modes */
     int headParallax = -1, headParallaxMost = 100;
+    /* (v1.68) the relief's presets (relief_presets.h): `reliefWhose` = whose they are (relief::Whose; 0 = there are none),
+       `reliefPreset` = the set one (-1 = by hand), `reliefStrength` = the strength's slider, in Auto (-1 = there is none) */
+    int reliefWhose = 0, reliefPreset = -1, reliefStrength = -1;
+    bool reliefTakesParallax = false;   /* a preset pressed changes the parallax too (takesParallax) */
     int focoRelieve = 0;   /* the relief between the eyes Auto gives, in px (quantiles 2..98 %, with the limits) */
     float rendValor[4] = {0.35f, 1.0f, 2.75f, 2.0f};
     std::string teclasRendimiento;
@@ -507,6 +511,10 @@ public:
     HitOemBox,
     HitReach,             /* (v1.50) the margin of reach over a video */
     HitHeadParallax,      /* and the head's parallax over it */
+    HitReliefPreset1,     /* (v1.68) the relief's three presets, and its strength */
+    HitReliefPreset2,
+    HitReliefPreset3,
+    HitReliefStrength,
     HitPanelPestana,   /* `sub` = cual */
     HitPanelTitulo,    /* la cabecera: arrastrandola se mueve el panel (v0.86) */
     HitPanelItem,      /* `item` = que fila; `sub` = que opcion (o 1 = el aspa de quitar); `frac` = deslizador */
@@ -821,6 +829,7 @@ private:
   Rect btnFoco_;     /* the normal hub's «AI» chip button */
   Rect btnAM_[2];    /* its menu: Auto and Manual */
   Rect reachTrack_, parallaxTrack_;  /* (v1.50) and its margin of reach and the head's parallax, over a video */
+  Rect btnRelief_[3], strengthTrack_;   /* (v1.68) its presets and the strength */
   /* (v1.18) the FPS box and the frame generation menu: 5 rows of up to 8 options */
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
   /* (v1.25) the arrow's tab with the menu open: below the menu and pointing upwards (closes it) */

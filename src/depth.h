@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "image_motion.h"
+#include "relief_presets.h"
 
 /* --- signs and subtitles rested on the screen plane -------------------- A sign the converter gives depth to slides from
    side to side when one moves the head: it is the disparity's lever (a point 2 cm from the panel sweeps some 30 px on the
@@ -192,6 +193,13 @@ public:
      subject and the background, so the subject COMES OUT of the screen and the background sinks (v0.66). */
   float focusPlane() const { return focus_ * (1.0f - pivote_); }
   float sujeto() const { return focus_; }
+  /* (v1.68) the screen's plane in Auto: focusPlane(), and with the strength above 100 (setBalance) moved to use the two limits by
+     the same (relief_presets.h). The lattice, the signs, the HUD and other layers' zones all take this one */
+  float autoPlane() const {
+    const float off = evenOffset_.load();
+    return off == 0.0f ? focusPlane() : std::max(0.0f, std::min(1.0f, focusPlane() + off));
+  }
+  void setBalance(float share) { balance_.store(share); }
   /* Time step between estimations for the smoothings (v0.69). With <= 0 (the normal case) it is measured with the clock;
      the tools that pass pictures at full speed (`odysseyvk mapa`) fix it at kPasoRef so that a burst of frames is smoothed
      as in a video and not as if it lasted milliseconds. */
@@ -299,6 +307,9 @@ private:
   std::atomic<float> mezcla_{0.35f};   /* changed on the go (the pill's presets) */
   std::atomic<float> cuantilBajo_{0.0f}, cuantilAlto_{1.0f};
   std::atomic<float> planoPantalla_{-1.0f};
+  std::atomic<float> balance_{0.0f}, evenOffset_{0.0f};   /* (v1.68) */
+  relief::Plane even_;
+  bool oemMapBefore_ = false;
   /* the black bars, in map points from each edge (top, bottom, left, right), and the candidate that has to hold to grow */
   int bArr_ = 0, bAb_ = 0, bIz_ = 0, bDe_ = 0;
   int bCand_[4] = {0, 0, 0, 0}, bCuenta_[4] = {0, 0, 0, 0};

@@ -1204,7 +1204,10 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
   rinde poco), `paralaje` (ganancia del paralaje al mover la cabeza; 0 = apagado, negativo = invertido;
   sobre un vídeo, desde la 1.50, `paralaje_video` en tanto por ciento, el deslizador del menú del relieve;
   en el modo OEM, desde la 1.56, `paralaje_oem`, 150, y `alcance_margen_oem`, 15; en un juego en los demás modos,
-  desde la 1.58, `paralaje_juego`, 150, y `alcance_margen_juego`, 15),
+  desde la 1.58, `paralaje_juego`, 150, y `alcance_margen_juego`, 15; desde la 1.68, la fuerza en Auto, `relieve_fuerza` y
+  `relieve_fuerza_juego`, 100, de 60 a 150: por debajo de 100 aplana todo, por encima mueve el plano de la pantalla; los tres
+  preajustes del menú del relieve las ponen junto con el margen y el paralaje, y sobre un juego se recuerdan por juego en
+  `~/.config/odysseyvk/relieve-juegos`),
   `alcance_margen` (desde la 1.50: cuánto más alcance llevan los vídeos, de 0 a 50 %; 15 de fábrica),
   `detalle` (realce de nitidez del sujeto; 0,4 de fábrica), `foco_iir` (lo que tarda el plano en seguir
   al sujeto). Para medir fotos sueltas: `odysseyvk mapa FOTOS… --sueltas`.

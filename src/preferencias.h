@@ -69,7 +69,7 @@ struct Valores {
   bool expTope = false;              /* `exp_tope_arrastre = si` */
   int expAnticipacion = 0;           /* `exp_anticipacion`: ms, 0 = off */
   double expTopesRed = 1.0;          /* `exp_topes_red`: the limits per eye with the network, x1..x4 */
-  std::string expPrioridad = "normal";   /* `exp_prioridad`: normal | alta | tiempo_real */
+  std::string priorityVideo = "tiempo_real", priorityGame = "alta";   /* `prioridad_video`, `prioridad_juego`: normal | alta | tiempo_real */
   std::string expSinRed = "no";          /* `exp_sin_red`: no | si (suelo and imagen, from before, count as si) */
   bool vrrEn3d = false;                  /* `vrr_en_3d = si`: VRR on during the 3D */
   /* (v1.13) the games with DLSS (with ODYSSEYVK=1 in their launch options) */

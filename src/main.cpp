@@ -6,6 +6,8 @@
 #include "camera.h"
 #include "track.h"
 #include "atajos.h"
+#include "priority_choice.h"
+#include "relief_presets.h"
 #include "rendimiento.h"
 #include "panel.h"
 #include "mpris.h"
@@ -2848,7 +2850,7 @@ static int cmdMapa(int argc, char **argv) {
     for (size_t i = 0; i < mf.size(); i++) mf[i] = (float)m[i] / 255.0f;
     const Planos p = buscarPlanos(mf.data(), sz * sz);
     std::printf("[mapa] %d de %d %s · %.1f ms · apoyo %.3f · %s\n", (int)f + 1, (int)ficheros.size(),
-                ruta.c_str(), net.lastMs(), net.focusPlane(),
+                ruta.c_str(), net.lastMs(), net.autoPlane(),
                 p.valido ? (char *)(std::snprintf(bufTmp, sizeof bufTmp, "dos planos atras %.3f · "
                                                                  "delante %.3f · %.1f%% por delante",
                                                   p.fondo, p.frente, 100.0f * p.fraccion),
@@ -4192,8 +4194,16 @@ static int cmdHudSelfTest(int argc, char **argv) {
     /* (v1.50) ODYSSEYVK_HUD_MARGEN=15: over a video, with its margin of reach and the head's parallax */
     if (const char *mg = std::getenv("ODYSSEYVK_HUD_MARGEN")) {
       hud.state().reachMargin = std::max(0, std::min(50, std::atoi(mg)));
-      hud.state().headParallax = 50;
+      hud.state().headParallax = 60;
       hud.state().focoAlcance = 100 + hud.state().reachMargin;
+      /* (v1.68) its presets and its strength (ODYSSEYVK_HUD_FUERZA), over a game with ODYSSEYVK_HUD_JUEGO=1 */
+      const char *st = std::getenv("ODYSSEYVK_HUD_FUERZA");
+      const bool game = std::getenv("ODYSSEYVK_HUD_JUEGO") != nullptr;
+      hud.state().reliefWhose = game ? relief::kGame : relief::kVideo;
+      hud.state().reliefStrength = st ? relief::strengthFrom(st) : relief::kStrengthDefault;
+      if (game) hud.state().headParallaxMost = oem::kHeadMost, hud.state().headParallax = oem::kHeadDefault;
+      hud.state().reliefTakesParallax = true;
+      hud.state().reliefPreset = relief::which(hud.state().reliefWhose, hud.state().reachMargin, hud.state().reliefStrength, hud.state().headParallax);
     }
   }
   /* (v1.49) ODYSSEYVK_HUD_OEM=0|1: over a game that gives its depth, the capsule in Native and the OEM mode's pill, off or on */
@@ -4203,7 +4213,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().depthSource = oe[0] == '1' ? 4 : 3;
   }
   if (std::getenv("ODYSSEYVK_HUD_OEM") && hud.state().reachMargin >= 0)   /* (v1.56) the OEM mode's own two */
-    hud.state().headParallaxMost = oem::kHeadMost, hud.state().headParallax = oem::kHeadDefault, hud.state().focoVisible = false;
+    hud.state().headParallaxMost = oem::kHeadMost, hud.state().headParallax = oem::kHeadDefault, hud.state().focoVisible = false,
+    hud.state().reliefWhose = relief::kOem, hud.state().reliefStrength = -1, hud.state().reliefTakesParallax = true,   /* (v1.68) */
+    hud.state().reliefPreset = relief::which(relief::kOem, hud.state().reachMargin, relief::kStrengthDefault, hud.state().headParallax);
   /* ODYSSEYVK_HUD_ACTUALIZACION=0.99 (workshop, v0.95): the card at the edge announcing that version */
   if (const char *av = std::getenv("ODYSSEYVK_HUD_ACTUALIZACION")) {
     hud.state().ask = true;
@@ -4785,7 +4797,9 @@ struct ServeCfg {
   std::string oemPill;       /* (v1.48) `pildora_oem = no`: without the OEM mode's pill */
   int capaTope = 0;   /* (v1.14) `capa_fps_tope`: the layer's FPS cap, 0 = no cap */
   double expAnticipacion = -1.0;  /* ms of anticipation of the head; < 0 = not set (0) */
-  std::string expPrioridad;       /* normal | alta | tiempo_real: the viewer's queue on the card */
+  /* (v1.68) the viewer's queue on the card, over a video and over a game (priority_choice.h): `prioridad_video`, `prioridad_juego` and,
+     for whoever had it, `exp_prioridad` */
+  std::string priorityVideo, priorityGame, oldPriority;
   std::string hdrNoMix;           /* (v1.66) `hdr_sin_mezcla = si`: with the screen in HDR, the window in HDR10 and no mix of colours after the weave */
   std::string expSinRed;          /* no | suelo | imagen: the depth without a network (performance mode) */
   /* factory values, the most perceptible to start with (Rodolfo: «ajustalo a lo que seria mas perceptible de
@@ -4962,7 +4976,9 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "hud_plano") cfg.hudPlano = strLower(v);
     else if (k == "fps_juego") cfg.fpsJuego = strLower(v);
     else if (k == "capa_fps_tope") cfg.capaTope = std::max(0, std::min(240, std::atoi(v.c_str())));
-    else if (k == "exp_prioridad") cfg.expPrioridad = strLower(v);
+    else if (k == "exp_prioridad") cfg.oldPriority = strLower(v);
+    else if (k == "prioridad_video") cfg.priorityVideo = strLower(v);
+    else if (k == "prioridad_juego") cfg.priorityGame = strLower(v);
     else if (k == "hdr_sin_mezcla") cfg.hdrNoMix = strLower(v);
     else if (k == "exp_sin_red") cfg.expSinRed = strLower(v);
     else if (k == "exp_sin_red_mezcla") {
@@ -5127,7 +5143,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
                         const std::string &pantalla = std::string(),
                         const std::string &alterno = std::string(), bool rastreo = false,
                         float suavizado = 0.0f, ServeCfg *pila = nullptr, bool escritorio = false,
-                        const std::string &recordar = std::string(), bool recordado = false, bool video = false) {
+                        const std::string &recordar = std::string(), bool recordado = false, bool video = false, bool overGame = true) {
   /* The legacy mode is changed from the settings window without restarting the service, and the watcher read serve.conf
      only once on starting: we look at it again right before launching the viewer, so that the mode seen as set in the
      window is the one that comes out on screen. Only this value is refreshed; the others go on with the starting ones (and
@@ -5157,6 +5173,12 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
                            : (pila && (modoPedido == "sbs" || modoPedido == "suave"))
                                ? std::string(pila->divididoSuave && !pila->divididoAuto ? "suave" : "sbs")
                                : modoPedido;
+  /* (v1.68) real time over a video, high over a game, unless the user changed it (priority_choice.h). It is not the same as `video`
+     (that chooses the network, and goes by the window's app id): a native Linux game is a game here. The forced overlay of the desktop
+     goes as over a game */
+  const std::string wanted = !pila       ? std::string(priority::kNormal)
+                             : overGame  ? priority::overGame(pila->priorityGame, pila->oldPriority)
+                                         : priority::overVideo(pila->priorityVideo, pila->oldPriority);
   pid_t pid = ::fork();
   if (pid != 0) return pid;
   /* `escritorio = true` is the overlay FORCED over the monitor's desktop: there is no video window to capture (capturing
@@ -5397,10 +5419,8 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       ::setenv("ODYSSEYVK_SIN_RED_PARALAJE", valor, 1);
       /* (`exp_topes_red` is no longer passed: since 1.12 the viewer computes the reach in Auto and in Manual) */
       ::unsetenv("ODYSSEYVK_TOPES_RED");
-      if (pila->expPrioridad == "alta" || pila->expPrioridad == "tiempo_real")
-        ::setenv("ODYSSEYVK_PRIORIDAD", pila->expPrioridad.c_str(), 1);
-      else
-        ::unsetenv("ODYSSEYVK_PRIORIDAD");
+      if (wanted != priority::kNormal) ::setenv("ODYSSEYVK_PRIORIDAD", wanted.c_str(), 1);
+      else ::unsetenv("ODYSSEYVK_PRIORIDAD");
       if (pila->hdrNoMix == "si")
         ::setenv("ODYSSEYVK_HDR10", "1", 1);
       else
@@ -5496,7 +5516,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       std::fprintf(stderr, "[serve] empuje frente = %s puntos (0 = sin cambiar)\n", valor);
     }
   }
-  if (pila && (pila->expPrioridad == "alta" || pila->expPrioridad == "tiempo_real")) {
+  if (pila && wanted != priority::kNormal) {
     /* (v1.64) with a priority asked for, through the one that has the permission for it (src/linux/priority.cpp). If it is not there or
        does not start, the viewer as always */
     const size_t bar = exe.rfind("/bin/");
@@ -6356,6 +6376,10 @@ static int cmdServe(int argc, char **argv) {
   auto esJuego = [](const std::string &appId) {
     const std::string a = strLower(appId);
     return a.rfind("steam_app_", 0) == 0 || a == "gamescope";
+  };
+  /* (v1.68) for the priority on the card only: a native Linux game too, which has no steam_app_ but the environment Steam gave it */
+  auto priorityGame = [&](const WindowInfo &w) {
+    return esJuego(w.appId) || handover::isNumber(handover::envOf((long)w.pid, "SteamGameId"));
   };
   /* (v1.61) a full screen video that was left alone is looked at again (the tray's «Vídeos y YouTube en 3D»). Not the games: one whose
      3D was closed by hand would get it again */
@@ -8018,7 +8042,7 @@ static int cmdServe(int argc, char **argv) {
           cfg.oemPill = nuevo.oemPill;
           cfg.capaTope = nuevo.capaTope;
           cfg.expAnticipacion = nuevo.expAnticipacion;
-          cfg.expPrioridad = nuevo.expPrioridad;
+          cfg.priorityVideo = nuevo.priorityVideo, cfg.priorityGame = nuevo.priorityGame, cfg.oldPriority = nuevo.oldPriority;
           cfg.hdrNoMix = nuevo.hdrNoMix;
           cfg.expSinRed = nuevo.expSinRed;
           cfg.expSinRedRelieve = nuevo.expSinRedRelieve, cfg.expSinRedParalaje = nuevo.expSinRedParalaje;
@@ -8157,7 +8181,11 @@ static int cmdServe(int argc, char **argv) {
           hijo = spawnViewer(exe, avisoUuid, modoVisor, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
                              false, accionApp.empty() || modoVisor == "detectar" ? std::string() : accionApp + ":" + act,
                              accionGuardada,   /* with a video the card already remembered it: without the checkbox in the pill */
-                             !accionApp.empty() && !esJuego(accionApp));   /* (v1.16) a video: the video network, if there is one */
+                             !accionApp.empty() && !esJuego(accionApp),   /* (v1.16) a video: the video network, if there is one */
+                             [&] {   /* (v1.68) its window, if it is there */
+                               WindowInfo below{};
+                               return wm.find(avisoUuid, below) ? priorityGame(below) : accionApp.empty() || esJuego(accionApp);
+                             }());
           hijoDesde = now;
           hijoUuid = avisoUuid;
           hijoApp = accionApp;   /* (v1.16) before, it was emptied first and was always empty */
@@ -8299,7 +8327,7 @@ static int cmdServe(int argc, char **argv) {
           g_sesionSin3D = true;
           sesionSalida = salidaSin3D;
           hijo = spawnViewer(exe, w.uuid, "conv", cfg.red, cfg.cada, redActiva, salidaSin3D, redOtra, false, cfg.suavizado, &cfg, false,
-                             std::string(), false, !esJuego(w.appId));
+                             std::string(), false, !esJuego(w.appId), priorityGame(w));
           hijoDesde = now;
           hijoUuid = w.uuid;
           hijoApp = strLower(w.appId);
@@ -8330,7 +8358,7 @@ static int cmdServe(int argc, char **argv) {
         if (!reabrirUuid.empty() && w.uuid == reabrirUuid && !dry) {
           /* the session the update cut: it is reopened exactly as it was, without asking */
           hijo = spawnViewer(exe, w.uuid, reabrirModo, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
-                             false, std::string(), false, !esJuego(w.appId));
+                             false, std::string(), false, !esJuego(w.appId), priorityGame(w));
           hijoDesde = now;
           hijoUuid = w.uuid;
           hijoApp = strLower(w.appId);
@@ -8355,7 +8383,7 @@ static int cmdServe(int argc, char **argv) {
              Neither a card nor the mode kept for the application: the viewer starts as normal video, looks at the first seconds
              and, if it is a split video, changes by itself. Games go on their own way. */
           hijo = spawnViewer(exe, w.uuid, "detectar", cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo,
-                             cfg.suavizado, &cfg, false, std::string(), false, true);   /* (v1.16) a video, always */
+                             cfg.suavizado, &cfg, false, std::string(), false, true, priorityGame(w));   /* (v1.16) a video, always */
           hijoDesde = now;
           hijoUuid = w.uuid;
           hijoApp = strLower(w.appId);
@@ -8371,7 +8399,7 @@ static int cmdServe(int argc, char **argv) {
             if (unaVez) break;
           } else {
             hijo = spawnViewer(exe, w.uuid, fija->second, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
-                               false, app + ":" + fija->second, true, !esJuego(w.appId));
+                               false, app + ":" + fija->second, true, !esJuego(w.appId), priorityGame(w));
             hijoDesde = now;
             hijoUuid = w.uuid;
             hijoApp = strLower(w.appId);
@@ -8427,7 +8455,7 @@ static int cmdServe(int argc, char **argv) {
           if (unaVez) break;
         } else {
           hijo = spawnViewer(exe, w.uuid, cfg.modo, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
-                             false, std::string(), false, !esJuego(w.appId));
+                             false, std::string(), false, !esJuego(w.appId), priorityGame(w));
           hijoDesde = now;
           hijoUuid = w.uuid;
           hijoApp = strLower(w.appId);

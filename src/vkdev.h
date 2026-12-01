@@ -50,7 +50,7 @@ public:
   const std::string &deviceName() const { return devName_; }
   bool hasDmaBufImport() const { return dmaBufExt_; }
   /* the priority the driver gave our queue (experimental branch): "normal", "alta" or "tiempo real". Requested with
-     ODYSSEYVK_PRIORIDAD=alta|tiempo_real; if not granted, normal. */
+     ODYSSEYVK_PRIORIDAD=alta|tiempo_real (real time that is not granted is asked for as high); if not granted, normal. */
   const std::string &prioridad() const { return prioridad_; }
   const std::string &prioridadNota() const { return prioridadNota_; }
 

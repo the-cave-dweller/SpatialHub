@@ -1694,6 +1694,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   }
 
   const auto tPlano0 = std::chrono::steady_clock::now();
+  const bool firstPlane = !focoListo_;   /* (v1.68) below, for the even plane: nothing to come from */
   /* rest plane: the weighted histogram's peak (more weight in the centre and at the edges, which is where the subject
      usually is). With the rest there the subject stays on the screen plane and the relief opens behind, which is how it
      tires the eyes least. As a floor the median is used, so that there is never more than half the image in front of the
@@ -1848,6 +1849,17 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     }
     cuantilBajo_.store(((float)bajo + 0.5f) / 256.0f);
     cuantilAlto_.store(((float)alto + 0.5f) / 256.0f);
+    /* (v1.68) the even plane's step, with this map's own quantiles. Not in the OEM mode: its plane is its rule's, and it leaves nothing
+       behind (coming back from it, and on the first map, the share is there at once) */
+    if (oemMap) {
+      even_ = relief::Plane{};
+      evenOffset_.store(0.0f);
+    } else {
+      const bool from0 = firstPlane || oemMapBefore_;
+      if (from0) even_.share = balance_.load();
+      evenOffset_.store(even_.follow(focusPlane(), focus_, cuantilBajo_.load(), cuantilAlto_.load(), balance_.load(), pasoEst, corte_ || from0));
+    }
+    oemMapBefore_ = oemMap;
   }
 
   /* The two planes. With hardness 0 (the usual, and what the program starts with) this block does not run even once. When
@@ -1912,14 +1924,14 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
      scene squashed to the screen plane with a straight cut at its border */
   if (bArr_ + bAb_ + bIz_ + bDe_ > 0 && !delJuego) {
     const float pp = planoPantalla_.load();
-    const float pl = pp >= 0.0f ? pp : focusPlane();
+    const float pl = pp >= 0.0f ? pp : autoPlane();
     for (int y = 0; y < sz_; y++)
       for (int x = 0; x < sz_; x++)
         if (enBanda(x, y)) salida[(size_t)y * (size_t)sz_ + (size_t)x] = pl;
   }
   if (delJuego && juego_->flat()) {   /* (v1.43) a menu: the whole frame on the screen plane */
     const float pp = planoPantalla_.load();
-    std::fill(salida.begin(), salida.end(), pp >= 0.0f ? pp : focusPlane());
+    std::fill(salida.begin(), salida.end(), pp >= 0.0f ? pp : autoPlane());
     fineDepth = FineDepth{};
   }
   const auto tPlano1 = std::chrono::steady_clock::now();

@@ -67,10 +67,17 @@ funcionaba=no
 [ -n "$ver_ahora" ] && grep -qxF "$(cksum < "$prefix/bin/odysseyvk")" "${XDG_STATE_HOME:-$HOME/.local/state}/odysseyvk/funcionaba" 2>/dev/null && funcionaba=si
 guardar=":"
 [ -n "$ver_ahora" ] && guardar="sh '$here/tools/versiones.sh' guardar '$prefix' '$ver_ahora' $funcionaba || echo 'aviso: no se pudo guardar la versión anterior'"
-# (v1.64) the permission for the viewer's queue, only for whoever chose a priority in the settings (exp_prioridad). Each installation
-# replaces the file and takes it away, so it is given here, with the same password (src/linux/priority.cpp says what it does)
-permiso=":"
-if grep -qE '^[[:space:]]*exp_prioridad[[:space:]]*=[[:space:]]*(alta|tiempo_real)' "${XDG_CONFIG_HOME:-$HOME/.config}/odysseyvk/serve.conf" 2>/dev/null; then
+# (v1.64) the permission for the viewer's queue, given here with the same password (src/linux/priority.cpp says what it does): an installation
+# that replaces the file takes it away, and one that leaves it as it was does not. (v1.68) real time over a video and high over a game are
+# the defaults, so it is given unless both were taken off (src/priority_choice.h, the same rules), and then it is taken away
+permiso="setcap -r '$prefix/lib/odysseyvk/odysseyvk-priority' 2>/dev/null || true"
+elegida() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([A-Za-z_]*\).*/\1/p" "${XDG_CONFIG_HOME:-$HOME/.config}/odysseyvk/serve.conf" 2>/dev/null | tail -n 1 | tr 'A-Z' 'a-z' || true; }
+antigua=$(elegida exp_prioridad)
+video=$(elegida prioridad_video)
+juego=$(elegida prioridad_juego)
+case "$video" in normal|alta|tiempo_real) ;; *) video=$antigua ;; esac
+case "$juego" in normal|alta|tiempo_real) ;; *) juego=$antigua ;; esac
+if [ "$video" != normal ] || [ "$juego" != normal ]; then
   permiso="setcap cap_sys_nice=p '$prefix/lib/odysseyvk/odysseyvk-priority' || echo 'notice: no setcap, the viewer goes with the normal priority on the card'"
 fi
 # (v1.65) EdgeSync (the lights under the screen, over DDC/CI) needs the i2c-dev module: only for whoever turned it on
