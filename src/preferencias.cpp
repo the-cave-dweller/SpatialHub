@@ -3212,18 +3212,21 @@ static std::string hazAutoDicho() {
   const auto e = ajuste::leerEstado();
   const auto it = e.find("haz_auto");
   double frames = 0.0, hz = 0.0;
-  int mult = 1, flashes = 1, uneven = 0;
+  int mult = 1, flashes = 1, uneven = 0, made = 0;
   /* nobody deletes that file: one that has not been written in the last seconds is that of a session that is gone */
   struct stat st {};
   const bool live = ::stat(ajuste::rutaEstado().c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime <= 3;
   if (it == e.end() || !live) return idioma::tr("Los Hz del CRT van con los cuadros que salen y la luz suma exacta, sin franjas");
   std::string v = it->second;
   std::replace(v.begin(), v.end(), ',', '.');
-  if (std::sscanf(v.c_str(), "%lf %d %lf %d %d", &frames, &mult, &hz, &flashes, &uneven) < 4) return {};
+  if (std::sscanf(v.c_str(), "%lf %d %lf %d %d %d", &frames, &mult, &hz, &flashes, &uneven, &made) < 4) return {};
   const std::string in = numeroHaz((float)frames, std::fabs(frames - std::round(frames)) < 0.03 ? 0 : 2) + (mult > 1 ? " x" + std::to_string(mult) : std::string());
   if (hz < -1.5) return idioma::tr("Buscando el ritmo de los cuadros que llegan…");
   if (hz < -0.5) return idioma::trf("{} cuadros por segundo: en este monitor habría que encender cada uno una sola vez y parpadearía. El haz espera.", {in});
   if (hz <= 0.0) return idioma::trf("Salen {} cuadros por segundo: cada uno dura ya un refresco o poco más, casi lo mínimo de este monitor. El haz se aparta.", {in});
+  if (made > 0)   /* (v1.78) */
+    return idioma::trf("{} cuadros por segundo · CRT a {} Hz, con un cuadro generado para cada pasada del haz (sin temblor)",
+                       {numeroHaz((float)frames, std::fabs(frames - std::round(frames)) < 0.03 ? 0 : 2), numeroHaz((float)hz, 1)});
   if (uneven > 0)
     return idioma::trf("{} cuadros por segundo · CRT a {} Hz, cada cuadro {} o {} veces (a una sola se vería parpadear)",
                        {in, numeroHaz((float)hz, 1), std::to_string(flashes), std::to_string(flashes + 1)});

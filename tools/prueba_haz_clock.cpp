@@ -174,6 +174,76 @@ int main() {
                   100 * c.lost, 100 * c.extra, 100 * worst, changes, locked ? "" : ", NOT AT ITS PACE");
     check(locked && changes == 0 && worst <= c.most + 2.5 * c.lost + 1e-9, t);
   }
+  /* (v1.78) made to measure: a film by 2 on 165, at 82.5 and with what is shown going on evenly */
+  {
+    struct { double f; int mult; double panel, hz; bool made; } mk[] = {
+        {24, 2, 165, 82.5, true}, {23.976, 2, 164.98, 82.49, true}, {25, 2, 165, 82.5, true}, {24, 3, 165, 82.5, true}, {24, 4, 165, 82.5, true}, {30, 2, 165, 82.5, true},
+        {60, 2, 165, 120, false}, {50, 2, 165, 100, false}, {30, 2, 119.88, 60, false}, {60, 2, 119.88, 0, false}, {60, 3, 165, 0, false}, {18, 2, 165, 72, false},
+        {24, 2, 240, 80, true}, {24, 2, 60, 0, false}, {24, 2, 144, 72, true}};
+    for (const auto &m : mk) {
+      const Beat b = beatFor(m.f * m.mult, m.panel, true, kUnevenFlashes, m.f);
+      std::snprintf(t, sizeof t, "%.3f x%d on %.2f, made to measure: CRT at %.2f Hz%s", m.f, m.mult, m.panel, b.hz, b.made ? ", one generated for each refresh" : "");
+      check(std::fabs(b.hz - m.hz) < 0.02 && b.made == m.made, t);
+    }
+    check(!beatFor(48, 165, true).made, "whoever cannot generate at any moment does not get it");
+    struct { double f, dance, lost, extra, turnDance, lose; double most; } run[] = {
+        {23.976, 0.002, 0, 0, 0.0, 0, 0.06}, {24, 0.004, 0, 0.05, 0.2, 0, 0.12}, {25, 0.004, 0, 0.3, 0.2, 0, 0.14}, {24, 0.004, 0, 0.6, 0.2, 0, 0.14}, {30, 0.004, 0, 0.0, 0.2, 0, 0.14},
+        {24, 0.004, 0, 0.0, 0.2, 400, 0.14}};
+    for (const auto &r : run) {
+      double worst = 0.0, light = 0.0, off = 0.0;
+      bool on = true;
+      for (double phase : {0.05, 0.35, 0.65, 0.95}) {
+        Auto a;
+        a.make = true;
+        Beam beam;
+        Grid grid;
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<double> u(0.0, 1.0);
+        const auto arr = video(r.f, 0.123, 40.0, r.dance, r.lost, r.extra, 3, 165.0);
+        size_t next = 0;
+        int newest = 0, taken = 0;
+        bool batch = false, presented = false;
+        double from = 0.0, last = -1.0, lastAt = -1.0;
+        std::vector<float> times;
+        std::vector<double> err;
+        for (long k = 0; (double)k / 165.0 < 39.0; k++) {
+          if (r.lose > 0.0 && u(rng) < 1.0 / r.lose) continue;
+          const double now = ((double)k + phase + r.turnDance * (2.0 * u(rng) - 1.0)) / 165.0;
+          while (next < arr.size() && arr[next].t <= now) newest = std::max(newest, arr[next].id), a.arrived(arr[next].t, now, 165.0), next++;
+          const Drive d = a.step(now, 165.0, 2, 0.0, beam.at());
+          if (!d.ready) {
+            on = on && now < 8.0;
+            presented = false, grid.at = -1.0;
+            continue;
+          }
+          beam.setGroup(d.group);
+          if (const int lost = presented ? grid.lost(now, 165.0) : 0; lost > 0) beam.skip(d.n, lost);
+          presented = true;
+          beam.follow(d.counted, d.frame);
+          beam.onSide(d.side, d.takeOn);
+          beam.plan(d.n, d.off);
+          if (now > 12.0) on = on && d.made && !d.loose && std::fabs(d.hz - 82.5) < 0.01;
+          const bool takes = d.loose ? beam.fresh : beam.takes();
+          if (takes) batch = newest != taken, taken = newest, from = d.into, times = madeTimes(d.into, d.each);
+          if (beam.fresh && d.made && now > 12.0) {
+            const size_t p = madePlace(d.into, from, d.each);
+            const double shown = (double)taken - 1.0 + (batch && p < times.size() ? (double)times[p] : 1.0);
+            if (last >= 0.0) err.push_back((shown - last) - ((double)k - lastAt) / 165.0 * r.f);   /* in frames of the video */
+            last = shown, lastAt = (double)k;
+          }
+          beam.tick();
+        }
+        double sum = 0.0, most = 0.0;
+        for (double e : err) sum += e * e, most = std::max(most, std::fabs(e));
+        const double step = r.f / 82.5;
+        off = std::max(off, most / step), worst = std::max(worst, std::sqrt(sum / std::max<size_t>(1, err.size())) / step);
+        (void)light;
+      }
+      std::snprintf(t, sizeof t, "%.3f frames, dancing %.0f ms, %.0f %% extra%s: each one goes on what it should, off by %.1f %% of a step (the worst, %.0f %%)", r.f, 1000 * r.dance, 100 * r.extra,
+                    r.lose > 0.0 ? ", refreshes lost" : "", 100 * worst, 100 * off);
+      check(on && worst < r.most, t);
+    }
+  }
   /* (v1.71) no tremor: with a whole number of refreshes per CRT refresh, nothing under its own rate. A dark grey, half gain, the shader's way */
   {
     auto tremor = [](double n, double panel, double crt) {

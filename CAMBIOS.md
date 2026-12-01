@@ -29,6 +29,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.78 (rama `caratulas-adorno`, sin publicar): ShaderBeam en automático, sin temblor en el cine con generación (v1.78)
+
+- Rodolfo: «el modo auto del crt parpadea, solo lo veo bien cuando lo muevo a 165». MEDIDO en su registro: la película a 24 ×2 sobre el monitor a 165, y el automático con el CRT a 96 Hz, **1,71 refrescos por cuadro**. CALCULADO con la aritmética del sombreador a su ganancia (1,0): la luz de un gris medio
+  va y viene un **25 % a 27,5 Hz** (hasta un 29 %). A mano a 165 no parpadea porque hay un refresco por cuadro y **el haz no apaga nada**.
+- Ahora, con la generación de cuadros en un vídeo de 24, 25 o 30, si ningún ritmo sale en refrescos justos, el CRT va a **la mitad del monitor** (82,5 Hz, dos refrescos: 0 % por debajo de su propio ritmo) y se genera **un cuadro para cada pasada del haz, en su momento exacto** entre dos del vídeo (3,44 por
+  cada uno a 24), en vez de los de ×2, ×3 o ×4 (`haz::madeTimes`, `FgVideo::nuevoReal`). El menú sigue diciendo el multiplicador elegido; el renglón de ShaderBeam y `[shaderbeam]` dicen lo que hace.
+- MEDIDO: MAKO FG deja la imagen a menos de 0,3 px (de 24) de donde se le pide; en el visor, sobre un KWin aparte a 165 con un vídeo de 24: 82 generados por segundo, 165,0 refrescos pintados, 0 de 120 cuadros tarde. La 4090 pasa de 66 a 79 W en esa prueba. El avance de lo que se ve es parejo a un 2–5 % de
+  paso (`tools/prueba_haz_clock.cpp`), también con muchos cuadros de más (el ratón y el panel). La imagen va unos 14 ms más tarde que con ×2.
+- El monitor de FPS cuenta lo que de verdad sale en pantalla (82, y no 24 + 82): así, el cuadro del vídeo no se enseña, solo los hechos a medida. Lo encontró una revisión.
+- Sigue temblando lo que no se puede hacer así: 50 o 60 por segundo con generación y sin cambiar los Hz del monitor, y los juegos a ritmos que no dan refrescos justos. `ODYSSEYVK_SHADERBEAM_MADE=0` (taller): como antes. **SIN PROBAR** en el monitor.
+
 ## Versión 1.77 (rama `caratulas-adorno`, sin publicar): la tira, al lado del puntero, y volver a Juegos (v1.77)
 
 - Rodolfo: «que la barra se mueva al extremo mas cercano al puntero». La tira de letras y su botón pasan, con un fundido, al borde izquierdo o al derecho, el que quede más cerca del puntero (en el centro, entre el 42 % y el 58 %, se quedan donde estaban); la ola de las letras sale siempre hacia

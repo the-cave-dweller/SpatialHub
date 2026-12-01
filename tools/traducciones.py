@@ -1151,6 +1151,7 @@ T = {
 "La lista corre solo con la rueda. Pulsa para que corra al acercar el puntero a su borde": ("The list runs with the wheel only. Press for it to run when the pointer nears its edge", "La liste ne défile qu'à la molette. Appuyez pour qu'elle défile près du bord", "Die Liste läuft nur mit dem Rad. Klicken, damit sie am Rand mitläuft", "列表仅用滚轮滚动。点按后靠近边缘会自动滚动", "一覧はホイールだけで動きます。押すと端に近づけたときも動きます"),
 "la lista corre al acercar el puntero a su borde": ("the list runs when the pointer nears its edge", "la liste défile quand le pointeur approche du bord", "die Liste läuft, wenn der Zeiger an ihren Rand kommt", "指针靠近边缘时列表滚动", "ポインターが端に近づくと一覧が動きます"),
 "la lista corre solo con la rueda": ("the list runs with the wheel only", "la liste ne défile qu'à la molette", "die Liste läuft nur mit dem Rad", "列表仅用滚轮滚动", "一覧はホイールだけで動きます"),
+"{} cuadros por segundo · CRT a {} Hz, con un cuadro generado para cada pasada del haz (sin temblor)": ("{} frames per second · CRT at {} Hz, with one frame generated for each pass of the beam (no tremor)", "{} images par seconde · CRT à {} Hz, avec une image générée pour chaque passage du faisceau (sans tremblement)", "{} Bilder pro Sekunde · CRT mit {} Hz, mit einem erzeugten Bild für jeden Durchgang des Strahls (ohne Zittern)", "每秒 {} 帧 · CRT {} Hz，每次扫描生成一帧（无抖动）", "毎秒 {} フレーム · CRT {} Hz、ビームの走査ごとに1フレームを生成（ちらつきなし）"),
 }
 
 from traducciones_ru import RU

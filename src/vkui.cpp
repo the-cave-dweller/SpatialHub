@@ -1314,7 +1314,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   if (estilo >= 1 && estilo <= 3) {
     if (st_.fpsModo == 0 && !cuenta) return;
     char nP[16], nR[16], nG[16];
-    std::snprintf(nP, sizeof nP, "%d", (int)std::lround(cuenta ? cReales + cGenerados : st_.fpsJuego));
+    std::snprintf(nP, sizeof nP, "%d", (int)std::lround(deVideo && generando ? st_.fg.enPantalla : cuenta ? cReales + cGenerados : st_.fpsJuego));
     std::snprintf(nR, sizeof nR, "%d", (int)std::lround(cReales));
     std::snprintf(nG, sizeof nG, "%d", (int)std::lround(cGenerados));
     const float fr = Hud::canal(pal_.barra, 0), fg = Hud::canal(pal_.barra, 1), fb = Hud::canal(pal_.barra, 2);
@@ -1391,7 +1391,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       filas.push_back({idioma::tr("Generados"), {{nc, "fps"}}});
       /* (Rodolfo: «recuerda los cuadros totales en pantalla tambien, no solo video y generados») */
       char nt[16];
-      std::snprintf(nt, sizeof nt, "%d", (int)std::lround(st_.fpsJuego + st_.fpsCapa));
+      std::snprintf(nt, sizeof nt, "%d", (int)std::lround(st_.fg.enPantalla));
       filas.push_back({idioma::tr("En pantalla"), {{nt, "fps"}}});
     }
   } else if (basico && cuenta && !generando) {
@@ -1515,6 +1515,7 @@ void Hud::drawFpsPreview(const Rect &menu) {
     st_.fpsJuego = live.game, st_.fpsCapa = live.layer, st_.fpsModo = live.mode, st_.pastilla2D = live.pill2D;
   } else {
     st_.fg.reales = st_.fg.generados = 60.0f;
+    st_.fg.enPantalla = 120.0f;
     st_.fpsJuego = 60.0f, st_.fpsCapa = live.mode == 3 ? 60.0f : 0.0f, st_.fpsModo = live.mode, st_.pastilla2D = st_.sin3D;
   }
   st_.fpsEstilo = st_.previewStyle, st_.monitor = st_.previewRows;

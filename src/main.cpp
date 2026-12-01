@@ -4054,7 +4054,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *pa = std::getenv("ODYSSEYVK_HUD_PASTILLA")) hud.state().overlayOn = pa[0] != '0';
   /* (v1.17) ODYSSEYVK_HUD_FPS=1|2: the FPS box (1 = with DLSS, 2 = with the network over a game) */
   if (const char *fp = std::getenv("ODYSSEYVK_HUD_FPS"))
-    hud.state().fpsModo = std::atoi(fp), hud.state().fpsJuego = 118.0f, hud.state().fpsCapa = 59.0f;
+    hud.state().fpsModo = std::atoi(fp), hud.state().fpsJuego = 118.0f, hud.state().fpsCapa = 59.0f, hud.state().fg.enPantalla = 177.0f;
   /* (v1.69) ODYSSEYVK_HUD_DLSS=1: with DLSS's depth in use (the word under the box) */
   if (std::getenv("ODYSSEYVK_HUD_DLSS")) hud.state().dlssLive = true, hud.state().depthSource = 1;
   /* (v1.18) ODYSSEYVK_HUD_FPS_ESTILO=0..4: the FPS monitor's style (Hud::State::fpsEstilo) */

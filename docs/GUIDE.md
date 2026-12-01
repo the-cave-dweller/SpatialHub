@@ -219,6 +219,8 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 - ShaderBeam by itself (`shaderbeam.auto = si`, the default since 1.70, in the effects' files): the CRT follows the frames that come out,
   the video's times the generated ones, in frequency and phase (`src/haz_clock.h`); below 58 a second each frame is lit several
   times; with almost as many frames as the panel has refreshes the beam steps aside. `no` goes back to `shaderbeam.hz` and `shaderbeam.gamma`.
+  Since 1.78, with frame generation on a film that does not come out whole, the CRT goes at half the panel with a frame generated for each of
+  its refreshes (`ODYSSEYVK_SHADERBEAM_MADE=0`: as before).
   `[shaderbeam]` in the log says what it is doing. `ODYSSEYVK_SHADERBEAM_FRAMES=60` (workshop): as if a video of that pace arrived.
 - `shaderbeam.monitor = si` (the default since 1.71): by itself and over a video, the monitor goes to the mode of its size with a whole number of
   refreshes per CRT refresh (`modeFor` and `RateKeeper` in `src/haz_clock.h`), through kscreen-doctor, and back. Without such a mode (a film at 24 on

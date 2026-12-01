@@ -576,7 +576,7 @@ static bool g_fpsVideo = [] {
   const char *e = std::getenv("ODYSSEYVK_FPS_VIDEO");
   return e && e[0] == '1';
 }();
-static float g_genVideoPorSeg = 0.0f;
+static float g_genVideoPorSeg = 0.0f, g_shownPerSec = 0.0f;   /* (v1.78) the second one, the pictures on screen: made to measure, the real one is not shown */
 /* (v1.18) ShaderBeam, asked for in the settings of the game below: -1 not known yet · 0 no · 1 yes (see the loop, where it
    is read, and where the game's frame generation is turned off while it is on) */
 /* (v1.70) where a turn of the loop that takes more than a refresh spends it: with ShaderBeam each one is a flash. MEASURED in the log (30 Nov
@@ -945,8 +945,8 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     /* (v1.70) ShaderBeam by itself: the frames that arrive, by how many come out of each, the CRT's Hz (0 not needed, -1 this panel cannot
        without flicker, -2 its pace is being looked for) and how many times each one is lit */
     if (wv.hazEncendido() && wv.hazAjustes().porSiSolo()) {
-      std::snprintf(num, sizeof num, "%.2f %d %.2f %d %d", g_haz.pace.known() ? g_haz.pace.fps() : g_haz.pace.mean, g_haz.mult,
-                    g_haz.beat.hz > 0.0 ? g_haz.beat.hz : g_haz.beat.needless ? 0.0 : g_haz.beat.tooSlow ? -1.0 : -2.0, g_haz.beat.flashes, g_haz.beat.uneven);
+      std::snprintf(num, sizeof num, "%.2f %d %.2f %d %d %d", g_haz.pace.known() ? g_haz.pace.fps() : g_haz.pace.mean, g_haz.mult,
+                    g_haz.beat.hz > 0.0 ? g_haz.beat.hz : g_haz.beat.needless ? 0.0 : g_haz.beat.tooSlow ? -1.0 : -2.0, g_haz.beat.flashes, g_haz.beat.uneven, g_haz.beat.made ? 1 : 0);   /* (v1.78) the last one, made to measure */
       s += std::string("haz_auto = ") + num + "\n";
       /* (v1.71) the monitor's Hz now and its own (0 = not known), and whether they may be changed here */
       std::snprintf(num, sizeof num, "%.2f %.2f %d", g_beamHz.hz, g_beamHz.ownHz, g_beamHzMay ? 1 : 0);
@@ -3293,8 +3293,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     if (fgVideoMult < 2 || fgVideoRoto || !seguroNoJuego(ui)) return;
     std::string efg;
     const VkImg *real = wv.fuenteReal();
-    bool bien = real && fgVideo.preparar(dev, real->w, real->h, fgVideoMult, formato, &efg);
-    if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg);
+    /* (v1.78) with ShaderBeam by itself, room for the ones made to measure (haz::madeTimes) */
+    const bool byItself = wv.hazEncendido() && wv.hazAjustes().porSiSolo();
+    bool bien = real && fgVideo.preparar(dev, real->w, real->h, fgVideoMult, formato, &efg, byItself ? haz::kMostMade : 0);
+    const std::vector<float> made = wv.hazPuesto() && byItself && wv.hazDrive().made ? haz::madeTimes(wv.hazDrive().into, wv.hazDrive().each) : std::vector<float>();
+    if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made);
     if (!bien) {
       fgVideoRoto = true;
       fgVideo.cerrar();
@@ -5853,6 +5856,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         while (due <= now) g_haz.arrived(due, now, g_hzPanel), due += 1.0 / hazFramesTaller();
       }
       const int mult = fgVideo.abierto() && fgVideoMult >= 2 ? fgVideo.multiplicador() : 1;
+      static const bool mayMake = !entornoOdyssey("ODYSSEYVK_SHADERBEAM_MADE") || entornoOdyssey("ODYSSEYVK_SHADERBEAM_MADE")[0] != '0';   /* workshop: =0, as before */
+      g_haz.make = mayMake && mult > 1 && fgVideo.room() >= haz::kMostMade;   /* (v1.78) */
       static haz::Grid grid;
       static uint64_t counted = 0;
       int lost = 0;   /* only the turns that have presented count */
@@ -5863,7 +5868,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       const haz::Drive d = g_haz.step(now, g_hzPanel, mult, ui.esJuego == 1 ? (double)wv.hazAjustes().hz : 0.0, wv.hazBeam().at());
       static std::string said;
       char line[200];
-      if (g_haz.byHand)
+      if (d.ready && g_haz.beat.made)
+        std::snprintf(line, sizeof line, "%.1f frames, and one generated for each CRT refresh (%.2f each): CRT at %.1f Hz, %.2f refreshes", g_haz.pace.known() ? g_haz.pace.fps() : 0.0,
+                      g_haz.pace.known() ? d.hz / g_haz.pace.fps() : 0.0, d.hz, d.n);
+      else if (g_haz.byHand)
         std::snprintf(line, sizeof line, "the frames have no pace (%.0f a second): CRT at the %.0f Hz of its settings", g_haz.pace.mean, g_haz.beat.hz);
       else if (d.ready)
         std::snprintf(line, sizeof line, "%.1f frames x%d: CRT at %.1f Hz, %.2f refreshes, each frame lit %d%s time(s)", g_haz.pace.known() ? g_haz.pace.fps() : 0.0, g_haz.mult, d.hz, d.n,
@@ -5875,7 +5883,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       else
         std::snprintf(line, sizeof line, "looking for the pace");
       /* each state once, and not each tenth of a Hz */
-      const std::string key = g_haz.byHand ? "hand" : d.ready ? std::to_string((int)std::lround(d.hz)) + "x" + std::to_string(g_haz.mult) : line;
+      const std::string key = g_haz.byHand ? "hand" : d.ready ? std::to_string((int)std::lround(d.hz)) + "x" + std::to_string(g_haz.mult) + (g_haz.beat.made ? "m" : "") : line;
       if (key != said) said = key, std::printf("[shaderbeam] by itself: %s\n", line), std::fflush(stdout);
       wv.hazPulso(d, lost);
       {   /* (v1.71) the monitor's Hz, over a video; not in ShaderHub nor with `--no-panel`. ODYSSEYVK_SHADERBEAM_MONITOR=0 (or 1, workshop) */
@@ -6349,8 +6357,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         static bool batch = false;
         const bool byPlace = wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && g_haz.mult == fgVideo.multiplicador() &&
                              wv.hazBeam().group == g_haz.mult * g_haz.beat.flashes;
-        if (wv.hazPuesto() && wv.hazTomaCuadro()) batch = newSource;
-        if (byPlace) {
+        /* (v1.78) made to measure: each CRT refresh since the frame was taken, its own; after the last, the real one */
+        static double madeFrom = 0.0;
+        if (wv.hazPuesto() && wv.hazTomaCuadro()) batch = newSource, madeFrom = wv.hazDrive().into;
+        if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && wv.hazDrive().made) {
+          if (wv.hazNuevoCiclo()) vistaFg = batch ? fgVideo.vistaEn(haz::madePlace(wv.hazDrive().into, madeFrom, wv.hazDrive().each), &cambio) : VK_NULL_HANDLE;
+        } else if (byPlace) {
           if (wv.hazNuevoCiclo()) vistaFg = batch ? fgVideo.vistaEn((size_t)(wv.hazBeam().place / std::max(1, g_haz.beat.flashes)), &cambio) : VK_NULL_HANDLE;
         } else if (!wv.hazPuesto() || wv.hazNuevoCiclo()) {
           /* (v1.71) as many frames as refreshes (60 by 2 at 119.88): the batch is dated a moment after this turn's `now`, and by that moment each
@@ -6363,9 +6375,14 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (cambio) algoNuevo = true;
         {   /* (v1.18) for the videos' monitor: the generated ones shown, each second */
           static double tGen = 0.0;
-          static long gen0 = 0;
-          if (tGen <= 0.0 || now - tGen > 5.0) tGen = now, gen0 = fgVideo.generados();
-          else if (now - tGen >= 1.0) g_genVideoPorSeg = (float)((double)(fgVideo.generados() - gen0) / (now - tGen)), tGen = now, gen0 = fgVideo.generados();
+          static long gen0 = 0, shown = 0, shown0 = 0;
+          static VkImageView before = VK_NULL_HANDLE;
+          if (vg != before || (newSource && vg == VK_NULL_HANDLE)) shown++, before = vg;
+          if (tGen <= 0.0 || now - tGen > 5.0) tGen = now, gen0 = fgVideo.generados(), shown0 = shown;
+          else if (now - tGen >= 1.0) {
+            g_genVideoPorSeg = (float)((double)(fgVideo.generados() - gen0) / (now - tGen)), g_shownPerSec = (float)((double)(shown - shown0) / (now - tGen));
+            tGen = now, gen0 = fgVideo.generados(), shown0 = shown;
+          }
         }
         static double tCuenta = 0.0;
         static long r0 = 0, g0 = 0, e0 = 0;
@@ -7743,7 +7760,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (shown != hs.centerHint) hs.centerHint = shown, ui.inputChanged = true;
       }
       if (hs.fpsEstilo != g_fpsEstilo) hs.fpsEstilo = g_fpsEstilo, ui.inputChanged = true;
-      hs.fg.enPantalla = fuenteFps;   /* (v1.18) with the frame generation, those that arrive (the generated ones too) */
+      hs.fg.enPantalla = deVideo && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps;   /* (v1.18) with the frame generation, those that arrive (the generated ones too) */
       g_fpsJuego = fj, g_fpsCapa = fc, g_hudJuego = red.hudFrac();
       g_profJuego = red.descJuego();
       /* (v1.18) ShaderBeam's debug view (haz.h): the beam's arithmetic and whether it is working, twice per second. The
@@ -7767,7 +7784,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           const float n = wv.hazRefrescos();
           const bool bfi = ha.modo == haz::BfiSimple;
           /* (v1.25) the Hz it really goes at: in BFI, the whole divisor of the panel's (haz::refrescosDe) */
-          const double hzP = wv.hazHzPanel(), hzCrt = haz::hzReales(hzP, n), llegan = (double)fuenteFps + (double)g_genVideoPorSeg;
+          const double hzP = wv.hazHzPanel(), hzCrt = haz::hzReales(hzP, n), llegan = g_genVideoPorSeg > 0.5f ? (double)g_shownPerSec : (double)fuenteFps;
           auto num = [](double v, int dec) {
             char t[32];
             std::snprintf(t, sizeof t, "%.*f", dec, v);

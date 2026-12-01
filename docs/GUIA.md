@@ -697,6 +697,9 @@ los escondidos. Al ponerse en el engranaje de una carátula salen la estrella (f
 salen al frente hasta que se mueve el ratón. `caratulas_reposo = no|12|30|60` en `serve.conf` (Ajustes → «Carátulas al frente sin tocar nada»). En el monitor 3D se
 inclinan con la cabeza si «Seguir la cabeza» está encendido; en otras pantallas, con `caratulas_camara = si`. Ctrl+Mayús+Espacio, sin sesión, abre los ajustes.
 
+**Con la generación de cuadros** (desde la 1.78), un vídeo de 24, 25 o 30 sobre un monitor a 165 lleva el CRT a la mitad (82,5 Hz) y un cuadro generado para cada pasada del haz, en su momento: no tiembla.
+Antes iba a 96 Hz con ×2 y la luz temblaba a 27 Hz. A 165 a mano el haz no apaga nada, y por eso no parpadea.
+
 **Los Hz del monitor con ShaderBeam** (desde la 1.71): con un número justo de refrescos cada vez que se enciende la imagen, la luz no tiembla. Sobre un
 vídeo, si el monitor tiene un modo del mismo tamaño que lo da, el visor lo pone (un vídeo de 60 o de 30, o uno de 60 generado ×2: 119,88 Hz en el G90XF) cuando
 lleva 4 s a su ritmo, y devuelve el de antes al quitar ShaderBeam, al cambiar de vídeo o al salir; la pantalla se queda negra un momento en cada

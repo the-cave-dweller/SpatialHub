@@ -595,6 +595,9 @@ hidden ones at the end. On a cover's gear the star (favourite), the effects and 
 until the mouse moves. `caratulas_reposo = no|12|30|60` in `serve.conf` (Settings → “Covers to the front when idle”). On the 3D monitor they tilt with the head if “Follow
 the head” is on; on other screens, with `caratulas_camara = si`. Ctrl+Shift+Space, with no session, opens the settings.
 
+**With frame generation** (since 1.78), a video of 24, 25 or 30 on a monitor at 165 takes the CRT to half of it (82.5 Hz), with one frame generated for each pass of the beam, at its own moment: it does
+not tremble. Before, by 2, it went at 96 Hz and the light trembled at 27 Hz. At 165 by hand the beam darkens nothing, which is why it does not flicker.
+
 **The monitor's Hz with ShaderBeam** (since 1.71): with a whole number of refreshes each time the picture is lit, the light does not tremble. Over a video, if the monitor has a mode of the
 same size that gives it, the viewer sets it (a video of 60 or 30, or one of 60 generated ×2: 119.88 Hz on the G90XF) once it has kept its pace for 4 s, and gives the earlier
 one back on turning ShaderBeam off, on changing video or on leaving; the screen goes black for a moment at each change. A film at 24 does not come out whole in any of its modes (at

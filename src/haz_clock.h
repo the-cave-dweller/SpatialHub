@@ -234,6 +234,7 @@ struct Beat {
   bool needless = false;   /* about as many frames come out as the panel has refreshes: each one already lasts one, or little more */
   bool tooSlow = false;    /* the panel has not enough of them to light each frame twice, and once would flicker */
   int uneven = 0;          /* (v1.71) so many refreshes of the panel per CRT refresh, whatever the frames: each one is lit `flashes` times or one more */
+  bool made = false;       /* (v1.78) with `uneven`: a frame is generated for each CRT refresh, at its moment (madeTimes) */
   double frames = 0.0;     /* the ones it is for */
 };
 constexpr double kFlickerFloor = 58.0;   /* below it whole-screen flicker is seen: each frame is lit again, as a cinema's shutter does */
@@ -263,16 +264,32 @@ inline int ownRefreshes(double hzPanel) {
   for (int m = 3; hzPanel / m >= 70.0; m++) best = m;
   return best;
 }
+/* (v1.78) with frame generation, the frames can be made to measure: the CRT at half the panel's Hz, where nothing trembles, and one generated
+   for each of its refreshes, at its own moment between two of the video's. Rodolfo, with a film by 2 on 165: «el modo auto del crt parpadea,
+   solo lo veo bien cuando lo muevo a 165» (where the beam does nothing). WORKED OUT with the shader's arithmetic at his gain of 1: 96.25 on
+   165, 25 % at 27.5 Hz in a 40 % grey and up to 29 %; 82.5, nothing. So many at most of each one that arrives: 82.5 from 24 are 3.44 */
+constexpr int kMostMade = 4;
+/* and the refreshes each one that arrives has to last, over those of a CRT refresh: only the newest is kept, so each one has to be taken after
+   it has come, whatever its arrival and the viewer's turn dance, and before the next one does (films and 30 on 165; not 60) */
+constexpr double kMadeRoom = 2.2;
 constexpr double kUnevenFlashes = 2.6;   /* fewer times each frame, and one more or less is a stumble: a film at 82.5 is lit 3.4 times */
 /* `generated`: of each frame that arrives more than one comes out, and each one is lit the same number of times · `least`: kUnevenFlashes, with
-   some room for the beat there is not to come and go */
-inline Beat beatFor(double frames, double hzPanel, bool generated = false, double least = kUnevenFlashes) {
+   some room for the beat there is not to come and go · `arriving`: (v1.78) the frames that come, when the others can be generated at any
+   moment between two of them (0 = they cannot) */
+inline Beat beatFor(double frames, double hzPanel, bool generated = false, double least = kUnevenFlashes, double arriving = 0.0) {
   Beat b;
   if (!(frames > 9.0) || !(hzPanel > 30.0)) return b;
   b.frames = frames;
   if (const int k = wholeFlashes(frames, hzPanel); k > 0) {
     b.flashes = k, b.hz = frames * k;
     return b;
+  }
+  if (const int m = ownRefreshes(hzPanel); m > 0 && generated && arriving > 9.0 && hzPanel / frames >= kMinRefreshes) {   /* (v1.78) */
+    const double crt = hzPanel / m, each = crt / arriving;
+    if (each > 1.02 && each <= (double)kMostMade && hzPanel / arriving >= (double)m + kMadeRoom) {
+      b.uneven = m, b.hz = crt, b.made = true;
+      return b;
+    }
   }
   /* (v1.71) a film on a panel at 165: no number of flashes is whole. The CRT at half the panel's and each frame lit three times or four: it
      lasts six refreshes or eight (36 or 48 ms), when without the beam it lasts six or seven; a television of 60 Hz gives it 33 and 50 ms */
@@ -463,9 +480,27 @@ struct Drive {
   int side = 0, takeOn = -1;   /* (v1.71) two refreshes of the panel per frame: the panel sets the pace (Beam::onSide) */
   bool counted = false;    /* (v1.71) the frames are taken by count (Beam::follow), and not by the group's place */
   long long frame = 0;
+  bool made = false;       /* (v1.78) a frame generated for each CRT refresh (madeTimes) */
+  double into = 0.0;       /* how far into its frame this refresh is (0 to 1) */
+  double each = 1.0;       /* and how much of it a CRT refresh lasts */
   bool loose = false;      /* the frames come at another pace than the beat's (it has just changed, or there is none): one is taken at every
                               CRT refresh, so that nothing holds them back */
 };
+
+/* (v1.78) the moments to generate, between the frame before (0) and the one just taken (1): that of each CRT refresh until the next one is
+   taken. They go on evenly from one batch to the next, as they come out of one clock: the last of this one and the first of the next are
+   `each` apart */
+inline std::vector<float> madeTimes(double into, double each) {
+  std::vector<float> at;
+  for (double u = std::max(0.0, into); u < 0.998 && (int)at.size() < kMostMade && each > 0.05; u += each) at.push_back((float)std::max(0.004, u));
+  return at;
+}
+
+/* which of those goes on this CRT refresh, `into` its frame, when the batch was asked for at `from`: by where it is and not by counting, as the
+   refreshes the viewer loses go by just the same */
+inline size_t madePlace(double into, double from, double each) {
+  return each > 0.05 ? (size_t)std::max(0.0, std::floor((into - from) / each + 0.5)) : 0;
+}
 
 /* which refresh of the panel this one is: the viewer presents one a turn, and the ones it does not come to paint go by just the same. Against
    a grid and not from turn to turn, as the turns dance by almost half a refresh without any being lost */
@@ -548,6 +583,15 @@ struct Auto {
   bool byHand = false;     /* without a pace for a while, over a game: at the Hz of its settings, as before it went by itself */
   double panel = 0.0;      /* (v1.71) the panel's Hz the beat is for */
   Taking taking;           /* (v1.71) */
+  bool make = false;       /* (v1.78) whoever generates the frames can do it at any moment between two of them */
+  double evenAt = -1.0;    /* (v1.78) the turns' clock without their dance, against the panel's refreshes: a millisecond of it is a fortieth of a
+                              film's frame, which would be seen as unevenness in what is generated */
+  double evenClock(double now, double hzPanel) {
+    const double k = evenAt < 0.0 || !(hzPanel > 30.0) ? 0.0 : std::floor((now - evenAt) * hzPanel + 0.5);
+    const double due = evenAt + k / std::max(30.0, hzPanel);
+    evenAt = evenAt < 0.0 || k < 0.0 || k > 8.0 ? now : due + 0.04 * (now - due);
+    return evenAt;
+  }
   /* the refresh that is lit: it changes every 20 s, or it would always fall on the same polarity of an LCD and the image would stay in it */
   int side = -1;
   double sideAt = -1.0;
@@ -559,7 +603,7 @@ struct Auto {
 
   static bool same(const Beat &x, const Beat &y) {
     return x.flashes == y.flashes && x.needless == y.needless && x.tooSlow == y.tooSlow && (x.hz > 0.0) == (y.hz > 0.0) &&
-           x.uneven == y.uneven && std::fabs(x.hz - y.hz) <= 0.02 * std::max(1.0, y.hz) && std::fabs(x.frames - y.frames) <= 0.02 * std::max(1.0, y.frames);
+           x.uneven == y.uneven && x.made == y.made && std::fabs(x.hz - y.hz) <= 0.02 * std::max(1.0, y.hz) && std::fabs(x.frames - y.frames) <= 0.02 * std::max(1.0, y.frames);
   }
   /* the viewer takes a frame now (once per group) */
   bool taken(double now, const Drive &d) { return taking.taken(now, panel, d.takeOn >= 0); }
@@ -576,15 +620,16 @@ struct Auto {
   /* `frames`: how many come out of each (frame generation), 1 without it · `handHz`: the settings' own, 0 = do not fall back to it */
   Drive step(double now, double hzPanel, int frames, double handHz, double at) {
     pace.look(now, hzPanel);
+    const double even = evenClock(now, hzPanel);
     /* the monitor has changed its Hz: what was chosen for the others is of no use, not even for a moment */
     const bool moved = panel > 0.0 && std::fabs(hzPanel - panel) > 0.01 * panel;
     panel = hzPanel;
     /* so many that each one already lasts about a refresh, even if at that rate the refreshes no longer let the pace be seen */
     const bool flood = !pace.known() && pace.none && pace.mean * frames > 0.85 * hzPanel;
-    Beat b = beatFor(pace.fps() * frames, hzPanel, frames > 1, kUnevenFlashes + (beat.uneven ? -0.1 : 0.1));
+    Beat b = beatFor(pace.fps() * frames, hzPanel, frames > 1, kUnevenFlashes + (beat.uneven ? -0.1 : 0.1), make ? pace.fps() : 0.0);
     if (flood) b = Beat{}, b.needless = true;
     /* aside and back, with room between the two */
-    if (beat.needless && !moved && b.hz > 0.0 && hzPanel / b.hz < kBackRefreshes) b = beat;
+    if (beat.needless && !moved && b.hz > 0.0 && hzPanel / (b.made ? b.frames : b.hz) < kBackRefreshes) b = beat;
     const bool handy = handHz >= kFlickerFloor && hzPanel / handHz >= kMinRefreshes;
     if (!pace.known()) knownSince = -1.0;
     else if (knownSince < 0.0) knownSince = now;
@@ -619,8 +664,10 @@ struct Auto {
     if (!d.ready) return d;
     d.hz = beat.hz, d.n = hzPanel / beat.hz, d.group = byHand || beat.uneven ? 1 : mult * beat.flashes;
     /* what arrives now against what the beat expects: a 24 that becomes a 60 is not held at 24 until it is sure of it */
-    const double expected = beat.uneven ? beat.frames : beat.hz / (double)std::max(1, d.group), coming = pace.rateNow(now, 0.5);
-    d.loose = byHand || !pace.known() || (coming > 1.45 * expected && coming - expected > 8.0);
+    const double expected = beat.made ? beat.frames / (double)std::max(1, mult) : beat.uneven ? beat.frames : beat.hz / (double)std::max(1, d.group), coming = pace.rateNow(now, 0.5);
+    /* (v1.78) made to measure, the extra ones harm nothing (the newest is taken, and it is the same picture), and letting go of it is seen: over
+       a film of 24 the log has up to 38 a second, with the mouse and the panel */
+    d.loose = byHand || !pace.known() || (coming > (beat.made ? 2.2 : 1.45) * expected && coming - expected > (beat.made ? 24.0 : 8.0));
     /* without the frames' phase nothing moves the lit refresh: the slip of haz.h, against the LCD's retention */
     if (const double even = 2.0 * std::floor(0.5 * d.n + 0.5); (d.loose || beat.uneven) && even >= 2.0 && std::fabs(d.n - even) < 1e-3) d.n = even + 0.001;
     if (!d.loose && beat.uneven) {
@@ -628,7 +675,9 @@ struct Auto {
          and the next */
       const double perFrame = hzPanel * pace.period;
       d.counted = true;
-      d.frame = pace.teeth + (long long)std::floor((now - pace.tooth) / pace.period - (0.5 + (late - 1.0 - 0.5 * d.n) / perFrame));
+      const double turns = ((beat.made ? even : now) - pace.tooth) / pace.period - (0.5 + (late - 1.0 - 0.5 * d.n) / perFrame);
+      d.frame = pace.teeth + (long long)std::floor(turns);
+      if (beat.made) d.made = true, d.into = turns - std::floor(turns), d.each = d.n / perFrame;   /* (v1.78) */
     } else if (!d.loose && d.group == 1 && isWhole(d.n, 2) && d.n < 2.5) {
       /* two refreshes per frame: nothing to lock to, as the arrivals only fall on one or on the other. The CRT goes with the panel, half way
          between two of its refreshes, and takes what there is each time */
