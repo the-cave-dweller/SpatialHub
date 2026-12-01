@@ -1308,3 +1308,8 @@
 {"La primera vez se graba: unos 45 segundos, sin que se vea", {"The first time it is recorded: some 45 seconds, out of sight", "La première fois, il est enregistré : environ 45 secondes, hors de vue", "Beim ersten Mal wird aufgenommen: etwa 45 Sekunden, unsichtbar", "首次使用会录制：约 45 秒，不会显示", "初回は録画します：約45秒、画面には出ません", "В первый раз записывается: около 45 секунд, незаметно"}},
 {"Grabando {}… {} %", {"Recording {}… {} %", "Enregistrement de {}… {} %", "Nehme {} auf… {} %", "正在录制 {}… {} %", "{} を録画中… {} %", "Запись {}… {} %"}},
 {"No se pudo grabar {}", {"{} could not be recorded", "Impossible d'enregistrer {}", "{} konnte nicht aufgenommen werden", "无法录制 {}", "{} を録画できませんでした", "Не удалось записать {}"}},
+{"Pelotas", {"Bouncing balls", "Balles", "Bälle", "弹跳球", "弾むボール", "Мячи"}},
+{"Gatitos", {"Kittens", "Chatons", "Kätzchen", "小猫", "子猫", "Котята"}},
+{"Esqueletos bailando", {"Dancing skeletons", "Squelettes dansants", "Tanzende Skelette", "跳舞的骷髅", "踊るガイコツ", "Танцующие скелеты"}},
+{"Cuántos", {"How many", "Combien", "Wie viele", "数量", "数", "Сколько"}},
+{"Velocidad", {"Speed", "Vitesse", "Tempo", "速度", "速さ", "Скорость"}},

@@ -30,7 +30,7 @@
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
 constexpr size_t kFolk = 24;   /* (2.0) penguins at once */
-constexpr size_t kUboBytes = 512 + 16 * kFolk;
+constexpr size_t kUboBytes = 528 + 16 * kFolk;
 
 class VkWeave {
 public:
@@ -184,6 +184,8 @@ public:
   void setFolk(const std::vector<float> &f) {
     for (size_t i = 0; i < kFolk * 4; i++) folk_[i] = i < f.size() ? f[i] : (i % 4 == 2 ? -1.0f : 0.0f);
   }
+  /* how many there are (1 = as it comes), and whether what floats in a screen saver goes in front of the windows too */
+  void setSceneMany(float many, bool front) { sceneMany_ = many, sceneFront_ = front; }
   void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries them */
   void setScene(int which, float seconds, float amount, bool over) { scene_[0] = (float)which + (which > 0 && !over ? 0.5f : 0.0f), scene_[1] = seconds, scene_[2] = amount; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
@@ -399,6 +401,8 @@ private:
   float scene_[3] = {0.0f, 0.0f, 0.0f};
   bool scenes_ = false;
   float folk_[kFolk * 4] = {};
+  float sceneMany_ = 1.0f;
+  bool sceneFront_ = false;
   VkImg wall_;
   VkBuffer wallStage_ = VK_NULL_HANDLE;
   VkDeviceMemory wallStageMem_ = VK_NULL_HANDLE;

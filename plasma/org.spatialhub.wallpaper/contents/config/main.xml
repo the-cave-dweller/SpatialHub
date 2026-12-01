@@ -12,6 +12,9 @@
     <entry name="Behind" type="String"><default></default></entry>
     <!-- the video goes without its black, over that picture -->
     <entry name="Key" type="Bool"><default>false</default></entry>
+    <!-- of a scene, in percent: how many there are, and how fast they go -->
+    <entry name="Many" type="Int"><default>100</default></entry>
+    <entry name="Speed" type="Int"><default>100</default></entry>
     <!-- Full 3D mode is on: what floats is drawn by it, in 3D, and here stays what is behind -->
     <entry name="Depth" type="Bool"><default>false</default></entry>
   </group>

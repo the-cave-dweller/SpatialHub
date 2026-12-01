@@ -19,11 +19,12 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    float kind;      /* 1 bubbles, 2 snow, 3 stars, 4 lights; 5 gnomes, 6 ships, 7 toast, which have nothing behind */
+    float kind;      /* 1 bubbles, 2 snow, 3 stars, 4 lights, 11 balls; 5 gnomes, 6 ships, 7 toast, 12 skeletons, which have nothing behind */
     float seconds;
     float ratio;     /* the screen's height over its width */
     float across;    /* and its width, in points */
     float amount;    /* how much of what floats there is, from 0 to 1 */
+    float many;      /* how many, 1 = as it comes */
 } u;
 
 """
@@ -45,16 +46,39 @@ MAIN = """void main()
 {
     vec2 uv = qt_TexCoord0;
     float t = u.seconds, kind = u.kind;
-    if (kind >= 5.0) {   /* over the wallpaper there was: only what is drawn */
+    float many = u.many;
+    if (kind >= 5.0 && kind != 11.0) {   /* over the wallpaper there was: only what is drawn */
         vec4 all = vec4(0.0);
         for (int l = 0; l < 5; l++) {
-            vec4 w = walkers(int(kind), vec2(uv.x, uv.y * u.ratio), t, float(l) / 4.0, float(l), u.ratio, u.across);
+            vec4 w = walkers(int(kind), vec2(uv.x, uv.y * u.ratio), t, float(l) / 4.0, float(l), u.ratio, u.across, many);
             all = vec4(mix(all.rgb, w.rgb, w.a), all.a + (1.0 - all.a) * w.a);
         }
         fragColor = vec4(all.rgb, 1.0) * all.a * u.amount * u.qt_Opacity;
         return;
     }
     vec3 c = ground(uv);
+    if (kind == 11.0) {
+        int n = int(clamp(8.0 * many + 0.5, 1.0, 16.0));
+        vec2 q = vec2(uv.x, uv.y * u.ratio);
+        for (int pass = 0; pass < 2; pass++)
+            for (int k = 0; k < n; k++) {
+                vec4 b = ballAt(k, t, u.ratio);
+                if (pass == 0) {
+                    vec2 s = (q - vec2(b.x, u.ratio * mix(0.66, 0.955, b.z))) / (b.w * vec2(1.3, 0.34));
+                    c *= 1.0 - 0.34 * exp(-dot(s, s) * 1.6);
+                }
+            }
+        for (int step8 = 0; step8 < 8; step8++)      /* from the far ones to the near ones */
+            for (int k = 0; k < n; k++) {
+                vec4 b = ballAt(k, t, u.ratio);
+                if (int(min(7.0, b.z * 8.0)) != step8) continue;
+                vec2 p = (q - b.xy) / b.w;
+                float e = length(p), edge = 1.5 / (b.w * u.across);
+                if (e < 1.0) c = mix(c, gloss(p, 0.12 + 0.88 * sceneHue(0.13 * float(k) + 0.05), 0.0), 1.0 - smoothstep(1.0 - edge, 1.0, e));
+            }
+        fragColor = vec4(mix(ground(uv), c, u.amount), 1.0) * u.qt_Opacity;
+        return;
+    }
 %s    fragColor = vec4(mix(ground(uv), c, u.amount), 1.0) * u.qt_Opacity;
 }
 """
@@ -84,7 +108,7 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    float rodent;
+    float kind;
     float doing;
     float look;
     float way;
@@ -97,7 +121,7 @@ void main()
 {
     vec2 p = vec2((qt_TexCoord0.x - 0.5) * 1.6 * u.way, 1.45 - qt_TexCoord0.y * 1.6);
     float px = 1.6 / u.across;
-    vec4 w = u.rodent > 0.5 ? rodent(p, int(u.doing + 0.5), u.turn, int(u.look + 0.5), px) : penguin(p, int(u.doing + 0.5), u.turn, int(u.look + 0.5), px);
+    vec4 w = u.kind > 1.5 ? kitten(p, int(u.doing + 0.5), u.turn, int(u.look + 0.5), px) : u.kind > 0.5 ? rodent(p, int(u.doing + 0.5), u.turn, int(u.look + 0.5), px) : penguin(p, int(u.doing + 0.5), u.turn, int(u.look + 0.5), px);
     fragColor = vec4(w.rgb, 1.0) * w.a * u.qt_Opacity;
 }
 """
@@ -106,20 +130,58 @@ void main()
 def folk():
     src = open(os.path.join(ROOT, "shaders", "weave.frag"), encoding="utf-8").read()
     tools = src[src.index("float segment(vec2 p"):src.index("vec3 pick(float h)")]
-    return FOLK % (tools + src[src.index("/* a penguin on its feet"):src.index("/* one thing of each cell")])
+    hashes = src[src.index("vec2 sceneHash(vec2 p)"):src.index("/* ---- the other scenes")]
+    return FOLK % (hashes + tools + src[src.index("/* a penguin on its feet"):src.index("/* a skeleton that dances")])
+
+
+PEEK = """#version 440
+/* (2.0) one that peeks from behind a window (Peek.qml). WRITTEN BY tools/plasma_scene.py out of shaders/weave.frag: it is not edited here */
+layout(location = 0) in vec2 qt_TexCoord0;
+layout(location = 0) out vec4 fragColor;
+layout(std140, binding = 0) uniform buf {
+    mat4 qt_Matrix;
+    float qt_Opacity;
+    float code;
+    float out_;
+    float across;
+} u;
+
+%s
+void main()
+{
+    int code = int(u.code + 0.5);
+    vec2 p = vec2((qt_TexCoord0.x - 0.5) * 1.6, 0.8 - qt_TexCoord0.y * 1.6);
+    if ((code & 64) == 0) p.x = -p.x;
+    vec4 w = peeker(p, code, u.out_, false, 1.6 / u.across);
+    fragColor = vec4(w.rgb, 1.0) * w.a * u.qt_Opacity;
+}
+"""
+
+
+def peek():
+    src = open(os.path.join(ROOT, "shaders", "weave.frag"), encoding="utf-8").read()
+    tools = src[src.index("float segment(vec2 p"):src.index("vec3 pick(float h)")]
+    pick = src[src.index("vec3 pick(float h)"):]
+    pick = pick[:pick.index("\n}\n") + 3]
+    far = src[src.index("/* how far from a triangle */"):src.index("/* a kitten on its feet")]
+    return PEEK % (tools + pick + far + src[src.index("/* those that peek from behind a window:"):src.index("/* the balls of the bouncing one")])
+
+
+WRITTEN = (("scene.frag", built), ("folk.frag", folk), ("peek.frag", peek))
 
 
 def main():
-    path, text = os.path.join(UI, "scene.frag"), built()
     if "-n" in sys.argv:
-        other = os.path.join(UI, "folk.frag")
-        same = os.path.exists(path) and open(path, encoding="utf-8").read() == text and os.path.exists(other) and open(other, encoding="utf-8").read() == folk()
-        print("scene.frag is as it should be" if same else "scene.frag has to be written again: python3 tools/plasma_scene.py")
+        same = True
+        for name, make in WRITTEN:
+            path = os.path.join(UI, name)
+            same = same and os.path.exists(path) and open(path, encoding="utf-8").read() == make()
+        print("the scenes are as they should be" if same else "the scenes have to be written again: python3 tools/plasma_scene.py")
         return 0 if same else 1
-    open(path, "w", encoding="utf-8").write(text)
-    open(os.path.join(UI, "folk.frag"), "w", encoding="utf-8").write(folk())
+    for name, make in WRITTEN:
+        open(os.path.join(UI, name), "w", encoding="utf-8").write(make())
     qsb = next((q for q in ("/usr/lib/qt6/bin/qsb", "/usr/lib64/qt6/bin/qsb", "/usr/bin/qsb", "/usr/bin/qsb6") if os.path.exists(q)), "qsb")
-    for name in ("scene.frag", "key.frag", "folk.frag"):
+    for name in [name for name, _ in WRITTEN] + ["key.frag"]:
         if subprocess.call([qsb, "--glsl", "300 es,330", "--hlsl", "50", "--msl", "12", "-o", os.path.join(UI, name + ".qsb"), os.path.join(UI, name)]):
             return 1
     return 0

@@ -50,7 +50,7 @@ public:
   void give(const Part &part, std::vector<uint8_t> &rgba, int side);
 
   /* «Profundidad en los vídeos», and the wallpaper */
-  void choose(const Options &o, int backdrop);
+  void choose(const Options &o, int backdrop, int many = 100, int speed = 100);
   /* part of the screen where the wallpaper is seen now, from 0 to 1 */
   double wallpaperSeen() const;
   /* something is at full screen there: nothing of the wallpaper goes in front of it */
