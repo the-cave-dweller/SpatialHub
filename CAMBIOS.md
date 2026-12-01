@@ -29,6 +29,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.94: la pestaña 3D, solo en un monitor 3D (v1.94)
+
+- Rodolfo: «la pestaña 3d debe estar oculta si el monitor no es 3d». En una pantalla sin 3D la pestaña no sale (antes, en gris y con «Monitor 2D»): las demás se reparten su sitio. Su orden se conserva para cuando el hub está en el monitor 3D.
+
 ## Versión 1.93: «Desinstalar todo», y las líneas de Steam limpias al desinstalar (v1.93)
 
 - Rodolfo: «da un boton aparte que se llame desinstalar todo y quite cualquier complemento instalado por el hub, como mako». En Ajustes → Desinstalar, debajo del de siempre (y `odysseyvk uninstall all`): además del programa, MAKO (su paquete, con la misma clave, o su propio desinstalador), MAKO FG, los efectos bajados de las fuentes (solo los que siguen como vinieron: los tuyos y los que cambiaste se quedan) y las cachés. Dos clics en 12 s; tu configuración se queda en `~/.config/spatialhub`. `--dry` dice lo que haría sin tocar nada.
