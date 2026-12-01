@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <unistd.h>
+
 static uint32_t leWord(const std::vector<uint8_t> &b, size_t off) {
   return (uint32_t)b[off] | ((uint32_t)b[off + 1] << 8) | ((uint32_t)b[off + 2] << 16) |
          ((uint32_t)b[off + 3] << 24);
@@ -74,24 +76,52 @@ static bool loadPair(const std::string &dir, CameraCalibration *cam, TrackerTran
          readBinaryFile(dir + "/SR+CALET.bin", trackBlob) && track->fromBlob(trackBlob);
 }
 
-static std::vector<std::string> cameraDirs(const std::string &dir) {
+std::vector<std::string> defaultCalibDirs() {
+  if (const char *only = entornoOdyssey("ODYSSEYVK_DEFAULT_CALIB"); only && *only) return {only};
+  std::vector<std::string> dirs;
+  char buf[4096];
+  const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
+  if (n > 0) {
+    const std::string exe(buf, (size_t)n);
+    const std::string folder = exe.substr(0, exe.rfind('/'));
+    for (const char *d : {"/../share/odysseyvk/calib", "/calib", "/../calib"}) dirs.push_back(folder + d);
+  }
+  dirs.push_back("/usr/share/odysseyvk/calib");
+  dirs.push_back("/usr/local/share/odysseyvk/calib");
+  return dirs;
+}
+
+bool isDefaultCalib(const std::string &dir) {
+  for (const std::string &d : defaultCalibDirs())
+    if (d == dir) return true;
+  return false;
+}
+
+std::vector<std::string> calibDirs(const std::string &dir) {
   std::vector<std::string> dirs;
   if (!dir.empty()) dirs.push_back(dir);
   for (const std::string &d : unitCalibDirs()) dirs.push_back(d);
+  for (const std::string &d : defaultCalibDirs()) dirs.push_back(d);
   return dirs;
 }
 
 bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTransform *track,
                       std::string *err) {
   if (err) err->clear();
-  const std::vector<std::string> dirs = cameraDirs(dir);
-  for (const std::string &d : dirs)
-    if (loadPair(d, cam, track)) return true;
+  const std::vector<std::string> dirs = calibDirs(dir);
+  static bool said = false;   /* the log says it once */
+  for (const std::string &d : dirs) {
+    if (!loadPair(d, cam, track)) continue;
+    if (!said && isDefaultCalib(d))
+      std::fprintf(stderr, "[calib] the camera's default calibration, %s (another unit's): `odysseyvk ctl calib` reads this "
+                           "monitor's own\n", d.c_str());
+    said = true;
+    return true;
+  }
   *cam = CameraCalibration{};
   *track = TrackerTransform{};
   if (err) *err = idioma::tr("falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»");
-  /* the notice ends up in the panel and the pill; where it was looked for goes to the log, once */
-  static bool said = false;
+  /* the notice ends up in the panel and the pill; where it was looked for goes to the log */
   if (!said) {
     said = true;
     std::string where;
@@ -100,7 +130,7 @@ bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTra
       where += d;
       if (fileExists(d + "/SR+CALCAM.bin") || fileExists(d + "/SR+CALET.bin")) where += " (incomplete)";
     }
-    std::fprintf(stderr, "[calib] no SR+CALCAM.bin and SR+CALET.bin of this board in: %s\n", where.c_str());
+    std::fprintf(stderr, "[calib] no SR+CALCAM.bin and SR+CALET.bin in: %s\n", where.c_str());
   }
   return false;
 }
@@ -108,7 +138,7 @@ bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTra
 std::string cameraCalibDir(const std::string &dir) {
   CameraCalibration cam;
   TrackerTransform track;
-  for (const std::string &d : cameraDirs(dir))
+  for (const std::string &d : calibDirs(dir))
     if (loadPair(d, &cam, &track)) return d;
   return {};
 }

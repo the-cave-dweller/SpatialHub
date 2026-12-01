@@ -65,8 +65,9 @@ sudo cmake --install build
 ```
 
 El binario queda en `build/odysseyvk` (o `/usr/local/bin/odysseyvk` si se instala) y busca la calibración
-de la cámara y los mapas de corrección del panel en `~/.config/odysseyvk/calib`. Son de fábrica por unidad y
-no vienen con el programa: la de la cámara la lee `odysseyvk ctl calib` de tu propio monitor, una vez.
+de la cámara y los mapas de corrección del panel en `~/.config/odysseyvk/calib`; si no están, usa los de por
+defecto, que vienen con el programa (`calib/`). Son de fábrica por unidad: la de la cámara de tu propio monitor
+la lee `odysseyvk ctl calib`, una vez.
 
 **Desde v0.57 el proyecto se llama OdysseyVK** (antes `odyssey3d`): el repo es
 `~/Documentos/LU agent/odysseyvk-linux`, los binarios `odysseyvk` y `odysseyvk-ajustes`, la unidad
@@ -1085,21 +1086,21 @@ puntos del panel, y la ventana del vídeo llega igual a 3840×2160. `escala_3d =
 a lo de antes, por si la trama no saliera punto a punto con la escala del escritorio.
 
 **Los mapas de corrección son de fábrica por unidad.** Cada G90XF tiene los suyos, escritos en su
-línea de montaje, y desde fuera son idénticos (480×270, un PNG en escala de grises). Los de otra unidad
-no valen: midiendo dos, la correlación del mapa A es 0,39. Por eso el programa no trae ninguno (los trajo
-hasta la 1.63) y el visor solo mira en `~/.config/odysseyvk/calib`. En la salida dice de dónde salieron y cómo
-son:
+línea de montaje, y desde fuera son idénticos (480×270, un PNG en escala de grises). Midiendo
+los de dos, la correlación del mapa A es 0,39. El visor busca primero los tuyos, en `~/.config/odysseyvk/calib`, y
+si no están usa los de por defecto, que son los de la unidad con que se hace el programa. En la salida dice de
+dónde salieron (`the default ones`) y cómo son:
 
 ```
-[correccion] de /home/rodolfo/.config/odysseyvk/calib/3DStackCorrection_A.png y …B.png
+[correccion] from ~/.config/odysseyvk/calib/3DStackCorrection_A.png and …B.png
 [correccion] mapas 480x270 y 480x270
 [correccion] mapa A: 0..255 media 23,5
 [correccion] mapa B: 117..136 media 127,2
 ```
 
 Los tuyos los deja el programa de Samsung para Windows en `C:\ProgramData\Simulated Reality\Devices\SERIE\`:
-copia los dos `3DStackCorrection_*.png` a `~/.config/odysseyvk/calib/`. Sin ellos la trama va con unos lisos,
-puestos en la media de fábrica (A 27, B 128). MEDIDO con las dos unidades que se conocen, el error de fase que
+copia los dos `3DStackCorrection_*.png` a `~/.config/odysseyvk/calib/`. Si tampoco están los de por defecto, la
+trama va con unos lisos, puestos en la media de fábrica (A 27, B 128). MEDIDO con las dos unidades que se conocen, el error de fase que
 dejan los lisos es de 0,028 y 0,032 ciclos de media (p95 0,094 y 0,082); el que dejan los mapas de la otra
 unidad, 0,037 (0,087). Con A a 0, que es lo que se ponía antes cuando faltaban, era de 0,086 y 0,118.
 
@@ -1168,12 +1169,13 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
   * **la calibración en disco**. Se saca del propio monitor con `odysseyvk ctl calib`, una vez (habla con
     `/dev/ttyACM0`, no toca la pantalla), y queda en `~/.config/odysseyvk/calib`: `SR+CALCAM.bin` y
     `SR+CALET.bin`, que son las que usa el rastreo, y `SR+CAL3D.bin` y `chip.bin`. Son **de fábrica por
-    unidad** y no vienen con el programa. Si faltan, la cámara no se abre y la trama va con la posición de
-    fábrica: lo dicen un aviso del servicio (una vez), la pastilla, la fila «Cámara» del panel, `odysseyvk
-    doctor` y el registro (`[calib] no SR+CALCAM.bin and SR+CALET.bin of this board in: …`). Se buscan, las dos
-    en la misma carpeta, en `~/.config/odysseyvk/calib`, `~/.config/odyssey3d/calib` y `~/calib` (donde quedaban
-    si `ctl calib` se lanzaba desde la carpeta personal, hasta la 1.63). `doctor` avisa si las que hay se leyeron
-    de otro monitor.
+    unidad**; quien no las lee va con las de por defecto, que son las de la unidad con que se hace el programa (el
+    registro lo dice: `[calib] the camera's default calibration…`). Cuánto se aparta el rastreo con las de otra
+    unidad no está medido: solo se conocen unas. Se buscan, las dos en la misma carpeta, en
+    `~/.config/odysseyvk/calib`, `~/.config/odyssey3d/calib`, `~/calib` (donde quedaban si `ctl calib` se lanzaba
+    desde la carpeta personal, hasta la 1.62) y las de por defecto. Si no hay ningunas, la cámara no se abre, la
+    trama va con la posición de fábrica y lo dicen la pastilla, la fila «Cámara» del panel, `odysseyvk doctor` y el
+    registro. `doctor` avisa si las tuyas se leyeron de otro monitor.
   * que le contesten los controles UVC: si `ctl camera` falla con `VIDIOC_S_FMT ... Input/output
     error`, en `dmesg` verás `Failed to set UVC probe control : -110`: la interfaz de flujo de la
     cámara dejó de responder a los controles UVC. Suele empezar por una suspensión USB (el kernel la
@@ -1468,6 +1470,7 @@ docs/          `odyssey-3d-hub-ui.md` (la interfaz oficial analizada) y `metodo-
 config/        `serve.conf`, plantilla de ~/.config/odysseyvk/serve.conf
 src/main.*     subcomandos y banderas
 tools/         verificación numérica de la trama contra el oráculo
+calib/         calibración por defecto: la cámara y los mapas de corrección de una unidad
 udev/          regla de permisos
 ```
 

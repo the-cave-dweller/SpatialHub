@@ -31,6 +31,8 @@ What you get:
   bottom, since the first Vulkan viewer. That is the double image. The ramps, the phase and the even crosstalk, which made up for it in one
   place, are taken out of `serve.conf` once (the earlier file stays in `serve.conf.antes-1.63`).
 - `lente = pitch slant d n`: the factory numbers of your unit's lens, if you know them.
+- **Nothing to calibrate**: the camera's calibration now comes by default, so the eye tracking works on a new install. Your own monitor's, read with
+  `odysseyvk ctl calib`, rules over it.
 
 ### New in 1.62
 
@@ -442,16 +444,14 @@ git clone https://github.com/the-cave-dweller/SpatialHub.git && cd SpatialHub &&
 ```
 
 `install.sh` compiles (quietly: the details go to `build/compilacion.log`, shown if something fails), asks for your
-password once (binary, udev rule and face model), installs the menu entry and starts the user service. Then check that the monitor is seen,
-and read the calibration of its camera, once (it is from the factory, per unit; without it the 3D does not follow your eyes):
+password once (binary, udev rule and calibration data), installs the menu entry and starts the user service. Then check that the monitor is seen:
 
 ```bash
 odysseyvk doctor
 ```
 
-```bash
-odysseyvk ctl calib
-```
+There is nothing to calibrate: it comes with a default calibration. If the 3D does not follow your head well, `odysseyvk ctl calib` reads the
+factory one of your own monitor's camera, once, and that one is used from then on.
 
 `doctor` must list the lens (`/dev/ttyACM0`), the scaler (`/dev/sgN`, vendor `GCREADER`), the
 camera (`04e8:20d7`) and the panel in 4K. If it doesn't see them, **unplug and plug the monitor's

@@ -32,6 +32,8 @@ Lo que tienes:
   Vulkan. Es la imagen doble. Las rampas, la fase y el fantasma parejo, que lo compensaban en un sitio, salen de `serve.conf` una vez (el
   fichero de antes queda en `serve.conf.antes-1.63`).
 - `lente = paso inclinación d n`: los números de fábrica de la lente de tu unidad, si los sabes.
+- **Nada que calibrar**: la calibración de la cámara viene ya por defecto, así que el seguimiento de los ojos funciona recién instalado. La de tu
+  propio monitor, leída con `odysseyvk ctl calib`, manda sobre ella.
 
 ### Lo nuevo de la 1.62
 
@@ -450,16 +452,14 @@ git clone https://github.com/the-cave-dweller/SpatialHub.git && cd SpatialHub &&
 ```
 
 `install.sh` compila (en silencio: el detalle va a `build/compilacion.log` y sale si algo falla), pide tu clave una
-vez (binario, regla udev y modelo de cara), instala la entrada del menú y arranca el servicio de usuario. Luego comprueba que el monitor se ve,
-y lee la calibración de su cámara, una sola vez (es de fábrica por unidad; sin ella el 3D no sigue tus ojos):
+vez (binario, regla udev y datos de calibración), instala la entrada del menú y arranca el servicio de usuario. Luego comprueba que el monitor se ve:
 
 ```bash
 odysseyvk doctor
 ```
 
-```bash
-odysseyvk ctl calib
-```
+No hay nada que calibrar: trae una calibración por defecto. Si el 3D no sigue bien tu cabeza, `odysseyvk ctl calib` lee la de fábrica de la
+cámara de tu propio monitor, una vez, y desde entonces se usa esa.
 
 `doctor` tiene que listar la lente (`/dev/ttyACM0`), el scaler (`/dev/sgN`, vendor `GCREADER`), la
 cámara (`04e8:20d7`) y el panel en 4K. Si no los ve, **desenchufa y vuelve a enchufar el cable USB-B

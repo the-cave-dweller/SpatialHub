@@ -7,9 +7,13 @@ build*/
 *.onnx
 !modelos/face_detection_yunet_2023mar.onnx
 
-# Factory data of one unit (`ctl calib`, the panel's correction maps): each installation keeps its own in
-# ~/.config/odysseyvk/calib
-calib/
+# calib/ is the default calibration and nothing else: what identifies a unit (its board's number, its factory package) stays out
+calib/*
+!calib/3DStackCorrection_A.png
+!calib/3DStackCorrection_B.png
+!calib/SR+CALCAM.bin
+!calib/SR+CALET.bin
+port/calib/
 
 # Salidas de pruebas
 samples/chk*

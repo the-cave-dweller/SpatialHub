@@ -60,8 +60,8 @@ sudo cmake --install build
 ```
 
 The binary is left in `build/odysseyvk` (or `/usr/local/bin/odysseyvk` if it is installed) and looks for the camera's calibration and the
-panel's correction maps in `~/.config/odysseyvk/calib`. They are from the factory, per unit, and do not come with the program: the camera's is
-read by `odysseyvk ctl calib` from your own monitor, once.
+panel's correction maps in `~/.config/odysseyvk/calib`; if they are not there, it uses the default ones, which come with the program (`calib/`).
+They are from the factory, per unit: your own monitor's camera's is read by `odysseyvk ctl calib`, once.
 
 **Since v0.57 the project is called OdysseyVK** (before, `odyssey3d`): the repository is `odysseyvk-linux`, the binaries `odysseyvk`
 and `odysseyvk-ajustes`, the unit `odysseyvk-serve.service`, the udev rule `70-odysseyvk.rules` and the data `~/.config/odysseyvk`,
@@ -861,18 +861,18 @@ back to it, so on entering it took the video out of fullscreen and on leaving it
 the panel's 3840×2160 points, and the video's window reaches 3840×2160 all the same. `escala_3d = 1` in `serve.conf` goes back to the earlier way, in case the weave did not come out point to point with the
 desktop's scale.
 
-**The correction maps are from the factory, per unit.** Each G90XF has its own, written on its assembly line, and from outside they are identical (480×270, a greyscale PNG). Another
-unit's are no good: measuring two, map A's correlation is 0.39. That is why the program brings none (it did until 1.63) and the viewer only looks in `~/.config/odysseyvk/calib`. The output says where they
-came from and what they are like:
+**The correction maps are from the factory, per unit.** Each G90XF has its own, written on its assembly line, and from outside they are identical (480×270, a greyscale PNG). Measuring
+two units', map A's correlation is 0.39. The viewer looks for yours first, in `~/.config/odysseyvk/calib`, and if they are not there it uses the default ones, those of the unit the program is made with. The
+output says where they came from (`the default ones`) and what they are like:
 
 ```
-[correccion] de ~/.config/odysseyvk/calib/3DStackCorrection_A.png y …B.png
+[correccion] from ~/.config/odysseyvk/calib/3DStackCorrection_A.png and …B.png
 [correccion] mapas 480x270 y 480x270
 [correccion] mapa A: 0..255 media 23,5
 [correccion] mapa B: 117..136 media 127,2
 ```
 
-Samsung's program for Windows leaves yours in `C:\ProgramData\Simulated Reality\Devices\SERIAL\`: copy the two `3DStackCorrection_*.png` to `~/.config/odysseyvk/calib/`. Without them the weave goes with flat
+Samsung's program for Windows leaves yours in `C:\ProgramData\Simulated Reality\Devices\SERIAL\`: copy the two `3DStackCorrection_*.png` to `~/.config/odysseyvk/calib/`. If the default ones are missing too, the weave goes with flat
 ones, set at the factory average (A 27, B 128). MEASURED with the two units that are known, the phase error the flat ones leave is 0.028 and 0.032 cycles on average (p95 0.094 and 0.082); what the other
 unit's maps leave, 0.037 (0.087). With A at 0, which is what was used before when they were missing, it was 0.086 and 0.118.
 
@@ -916,10 +916,11 @@ To look at the stream without opening anything on top: `odysseyvk ctl flujo --uu
   G90XF's factory values), the same as the X11 port's “static” mode, and that is why the sweet spot is the normal working position. Moving the head horizontally gives a phase change you can follow with
   `←`/`→`. The tracking is implemented (`--track`, `ctl track`: IR camera + YuNet + triangulation with the factory calibration `SR+CALCAM` reads), but it needs two things from the camera:
   * **the calibration on disk**. It is got from the monitor itself with `odysseyvk ctl calib`, once (it talks to `/dev/ttyACM0`, it does not touch the screen), and stays in `~/.config/odysseyvk/calib`:
-    `SR+CALCAM.bin` and `SR+CALET.bin`, the ones the tracking uses, and `SR+CAL3D.bin` and `chip.bin`. They are **from the factory, per unit** and do not come with the program. If they are missing, the camera
-    is not opened and the weave goes with the factory position: a notice from the service (once), the pill, the panel's “Camera” row, `odysseyvk doctor` and the log (`[calib] no SR+CALCAM.bin and
-    SR+CALET.bin of this board in: …`) say so. They are looked for, both in the same folder, in `~/.config/odysseyvk/calib`, `~/.config/odyssey3d/calib` and `~/calib` (where they stayed if `ctl calib` was run
-    from the home folder, until 1.63). `doctor` warns if the ones there are were read from another monitor.
+    `SR+CALCAM.bin` and `SR+CALET.bin`, the ones the tracking uses, and `SR+CAL3D.bin` and `chip.bin`. They are **from the factory, per unit**; whoever does not read them goes with the default
+    ones, those of the unit the program is made with (the log says so: `[calib] the camera's default calibration…`). How far off the tracking is with another unit's is not measured: only one unit's are known.
+    They are looked for, both in the same folder, in `~/.config/odysseyvk/calib`, `~/.config/odyssey3d/calib`, `~/calib` (where they stayed if `ctl calib` was run from the home folder, until 1.62) and the
+    default ones. If there are none, the camera is not opened, the weave goes with the factory position and the pill, the panel's “Camera” row, `odysseyvk doctor` and the log say so. `doctor` warns if yours
+    were read from another monitor.
   * that its UVC controls answer: if `ctl camera` fails with `VIDIOC_S_FMT ... Input/output error`, in `dmesg` you will see `Failed to set UVC probe control : -110`: the camera's streaming interface stopped
     answering the UVC controls. It usually starts with a USB suspend (the kernel suspends it after 2 s and the resume does not arrive behind the hubs of the monitor's cable), which is why the rule
     `udev/70-odysseyvk.rules` sets `power/control=on` on the camera and on the lens. `odysseyvk doctor` and `ctl camera` say the state (`control=... estado=...`). Since v0.44 the tracking thread **reopens the
@@ -1139,6 +1140,7 @@ docs/          `odyssey-3d-hub-ui.md` (the official interface analysed) and `met
 config/        `serve.conf`, the template of ~/.config/odysseyvk/serve.conf
 src/main.*     subcommands and flags
 tools/         numerical verification of the weave against the oracle
+calib/         the default calibration: the camera and the correction maps of one unit
 udev/          permissions rule
 ```
 

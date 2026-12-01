@@ -108,8 +108,8 @@ static const char *kUsage =
     "  odysseyvk ctl lens   [info|auth|on|off|state] [--port /dev/ttyACM0]\n"
     "  odysseyvk ctl scaler [on|off] [--dev /dev/sg1]\n"
     "  odysseyvk ctl ir     [on|off] [--dev /dev/video2]\n"
-    "  odysseyvk ctl calib  [--out DIR]     leer del monitor la calibracion de su camara (hace falta una vez\n"
-    "                                para el rastreo); queda en ~/.config/odysseyvk/calib\n"
+    "  odysseyvk ctl calib  [--out DIR]     leer del monitor la calibracion de su propia camara (sin ella vale la\n"
+    "                                de por defecto); queda en ~/.config/odysseyvk/calib\n"
     "  odysseyvk ctl camera [--dev N] [--size 1280x480] [--format MJPG]   probar la camara\n"
     "  odysseyvk ctl vista  [--dev /dev/videoN] [--fps 8] [--segundos 25]  la camara suelta, sin rastreo:\n"
     "                                        vuelca lo que ve a ~/.local/state/odysseyvk/camara.jpg unas 8\n"
@@ -1698,18 +1698,17 @@ static int cmdVkProbe(int argc, char **argv) {
 
 /* ---------------- helpers for options and data ---------------- */
 
-/* Looks for one of the panel's correction maps. They are from the factory PER UNIT: each G90XF's are written on its own
-   assembly line and are only valid for THAT panel, so only the user's folders are looked at (until 1.63 one unit's came
-   with the program and everybody wove with them). Without them the weave uses flat ones: kFlatCorrA in weave.h. */
-static std::string findDataFile(const std::string &name, const std::string &calibDir) {
-  std::vector<std::string> bases;
-  if (!calibDir.empty()) bases.push_back(calibDir);
-  for (const std::string &b : unitCalibDirs()) bases.push_back(b);
-  for (const std::string &b : bases) {
-    std::string p = b + "/" + name;
-    if (fileExists(p)) return p;
+/* The panel's correction maps, the two from the same folder. They are from the factory PER UNIT: each G90XF's are written on
+   its own assembly line, so the user's come first and then the default ones (calib.h). Without any the weave uses flat ones:
+   kFlatCorrA in weave.h. */
+static bool findPanelMaps(const std::string &calibDir, std::string &a, std::string &b) {
+  for (const std::string &d : calibDirs(calibDir)) {
+    a = d + "/3DStackCorrection_A.png";
+    b = d + "/3DStackCorrection_B.png";
+    if (fileExists(a) && fileExists(b)) return true;
   }
-  return {};
+  a.clear(), b.clear();
+  return false;
 }
 
 /* A number written with a point or with a comma: in this house both forms are normal and a "0,6" read as 0 would have
@@ -1863,20 +1862,13 @@ static bool parseViewerFlags(int argc, char **argv, ViewerOpts &o) {
      service passes them with split video too, so that the pill's normal video button opens serve.conf's network, and there
      the converter has to wait off. */
   if (enEspera) o.conver = false;
-  o.corrA = findDataFile("3DStackCorrection_A.png", o.corrDir);
-  o.corrB = findDataFile("3DStackCorrection_B.png", o.corrDir);
-  if (o.corrA.empty() || o.corrB.empty()) {
-    /* `calib = DIR` in serve.conf with the folder gone (the program's own calib/, until 1.63) is no reason not to start */
-    if (!o.noCorr)
-      std::fprintf(stderr, "[correccion] no correction maps of this panel%s%s: flat ones are used. Samsung's program for "
-                           "Windows leaves yours in C:\\ProgramData\\Simulated Reality\\Devices\\SERIAL: copy the two "
-                           "3DStackCorrection_*.png to %s\n",
-                   o.corrDir.empty() ? "" : " in ", o.corrDir.c_str(), ownCalibDir().c_str());
-    o.corrA.clear(); o.corrB.clear();
-  }
+  /* `calib = DIR` in serve.conf with the folder gone is no reason not to start: there are the others */
+  if (!findPanelMaps(o.corrDir, o.corrA, o.corrB) && !o.noCorr)
+    std::fprintf(stderr, "[correccion] no correction maps: flat ones are used\n");
   if (!o.corrA.empty() && !o.corrB.empty() && !o.noCorr) {
     /* the correction maps are a serial number: saying where they came from is the only way to see whose they are */
-    std::printf("[correccion] de %s y %s\n", o.corrA.c_str(), o.corrB.c_str());
+    std::printf("[correccion] from %s and %s%s\n", o.corrA.c_str(), o.corrB.c_str(),
+                isDefaultCalib(o.corrA.substr(0, o.corrA.rfind('/'))) ? " (the default ones)" : "");
   }
   return true;
 }
@@ -2988,9 +2980,7 @@ static int cmdWeavePng(const ViewerOpts &o) {
   t.topBottom = o.topBottom;
   weave.setTuning(t);
   if (!o.noCorr) {
-    std::string a = o.corrA.empty() ? findDataFile("3DStackCorrection_A.png", o.corrDir) : o.corrA;
-    std::string b = o.corrB.empty() ? findDataFile("3DStackCorrection_B.png", o.corrDir) : o.corrB;
-    weave.setCorrectionsFromPng(a, b);
+    weave.setCorrectionsFromPng(o.corrA, o.corrB);   /* parseViewerFlags looked for them */
   } else {
     std::printf("[aviso] mapas de correccion desactivados (neutros)\n");
   }
@@ -4596,10 +4586,11 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
   }
 
   std::printf("== datos ==\n");
-  std::string a = findDataFile("3DStackCorrection_A.png", o.corrDir);
-  std::string b = findDataFile("3DStackCorrection_B.png", o.corrDir);
-  std::printf("  correccion A  : %s\n", a.empty() ? "(not found: flat)" : a.c_str());
-  std::printf("  correccion B  : %s\n", b.empty() ? "(not found: flat)" : b.c_str());
+  std::string a, b;
+  const bool maps = findPanelMaps(o.corrDir, a, b);
+  const char *dflt = maps && isDefaultCalib(a.substr(0, a.rfind('/'))) ? "  (the default one)" : "";
+  std::printf("  correccion A  : %s%s\n", maps ? a.c_str() : "(not found: flat)", dflt);
+  std::printf("  correccion B  : %s%s\n", maps ? b.c_str() : "(not found: flat)", dflt);
   const std::string camDir = cameraCalibDir(o.trackCalibDir);
   if (camDir.empty() && cams.empty()) {
     std::printf("  camera        : (not found)\n");
@@ -4607,7 +4598,8 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
     std::printf("  ! %s\n", idioma::tr("falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»"));
     problems++;
   } else {
-    std::printf("  camera        : %s\n", camDir.c_str());
+    std::printf("  camera        : %s%s\n", camDir.c_str(),
+                isDefaultCalib(camDir) ? "  (the default one; `odysseyvk ctl calib` reads this monitor's own)" : "");
     if (calibOfThisBoard(camDir, chip) == 0)
       std::printf("  ! %s\n", idioma::tr("esa calibración se leyó de otro monitor: léela de este con «odysseyvk ctl calib»"));
   }
@@ -6605,22 +6597,6 @@ static int cmdServe(int argc, char **argv) {
                 cfg.rastreo ? "activo (la camara IR sigue los ojos)"
                             : "apagado (trama para la posicion de ojo nominal de fabrica)",
                 aviso.c_str());
-    /* The calibration of this monitor's camera does not come with the program: whoever has not read it yet is told, once
-       (the mark goes away when it is there) */
-    const std::string mark = rutaEstadoOdyssey("calibration-notice");
-    if (!cameraCalibDir().empty()) {
-      ::unlink(mark.c_str());
-    } else if (cfg.rastreo && cfg.camara.empty() && cfg.mono != "si" && !IrCam::findDevices().empty()) {
-      std::printf("[serve]   the camera's calibration is missing: no tracking until `odysseyvk ctl calib` reads it\n");
-      if (!fileExists(mark)) {
-        if (FILE *f = std::fopen(mark.c_str(), "we")) std::fclose(f);
-        const std::string title = idioma::tr("Falta la calibración de la cámara");
-        const std::string why = idioma::tr("Sin ella el 3D no sigue tus ojos.");
-        const std::string how = idioma::tr("Se lee una sola vez, de tu propio monitor:");
-        if (!hayTarjeta || !ajuste::pedirAviso(title, {why, how, "odysseyvk ctl calib"}, 0))
-          avisoEscritorio(title, why + " " + how + " odysseyvk ctl calib");
-      }
-    }
   }
   std::printf("[serve] vigilando ventanas a pantalla completa (%s) · modo=%s · espera=%d s\n",
               dry ? "sin ejecutar, --dry" : "ejecutando", cfg.modo.c_str(), cfg.esperaSeg);

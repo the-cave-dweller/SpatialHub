@@ -37,13 +37,21 @@ struct TrackerTransform {
 std::string ownCalibDir();
 
 /* The folders where this installation's own data can be, best first. The camera's calibration and the panel's correction
-   maps are from the factory PER UNIT, so nothing that comes with the program is looked at: only the user's folders. */
+   maps are from the factory PER UNIT, so the user's folders come before the default ones. */
 std::vector<std::string> unitCalibDirs();
 
-/* Loads SR+CALCAM.bin and SR+CALET.bin, both from the same folder: DIR or, if it has not the two, the first of
-   unitCalibDirs() that does. Half of one unit and half of another, or one without the other (the camera would count as
-   being in the middle of the panel), is worse than no tracking. Without the pair it returns false and leaves in `err` the
-   notice for the user. */
+/* The folders of what comes with the program, for whoever has not read their own: the calibration of the unit it is made
+   with (Rodolfo: «pon mis valores de calibracion como la default, es incomodo pedir a gente que calibre si no saben»). Beside
+   the program or installed with it, never the current folder. ODYSSEYVK_DEFAULT_CALIB=DIR (workshop): that one only. */
+std::vector<std::string> defaultCalibDirs();
+bool isDefaultCalib(const std::string &dir);
+
+/* All of them in order: DIR if it is given, the installation's own, the default ones. */
+std::vector<std::string> calibDirs(const std::string &dir = {});
+
+/* Loads SR+CALCAM.bin and SR+CALET.bin, both from the same folder: the first of calibDirs(DIR) that has the two. Half of
+   one unit and half of another, or one without the other (the camera would count as being in the middle of the panel), is
+   worse than no tracking. Without the pair it returns false and leaves in `err` the notice for the user. */
 bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTransform *track,
                       std::string *err);
 

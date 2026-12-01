@@ -123,8 +123,7 @@ inline LensField lensOfThisUnit() {
   return f;
 }
 
-/* What is woven with when this panel's correction maps are missing. They are from the factory per unit and no other unit's
-   are shipped. Map A is a phase (255 = one turn) and its mean is not zero: 23 and 31 in the two units known, so with A=0
+/* What is woven with when there are no correction maps, neither this panel's nor the default ones (calib.h). Map A is a phase (255 = one turn) and its mean is not zero: 23 and 31 in the two units known, so with A=0
    the whole picture would be 0.09 to 0.12 turns off. Measured on the two units, the phase error flat maps leave is 0.028
    and 0.032 turns on average (p95 0.094 and 0.082); the other unit's maps leave 0.037 (0.087). */
 constexpr uint8_t kFlatCorrA = 27, kFlatCorrB = 128;

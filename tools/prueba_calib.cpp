@@ -1,5 +1,5 @@
-/* Where the calibration is looked for and what happens without it: each installation uses its own board's data and nothing
-   that comes with the program (calib.cpp). Everything in a made-up home, with made-up numbers.
+/* Where the calibration is looked for and what happens without it: each installation's own comes first, then the default one
+   (calib.cpp). Everything in a made-up home, with made-up numbers.
    g++ -std=c++17 -Isrc tools/prueba_calib.cpp src/calib.cpp src/util.cpp src/idioma.cpp -o /tmp/p && /tmp/p */
 #include "calib.h"
 
@@ -35,6 +35,8 @@ int main() {
   const fs::path base = tmpl, home = base / "home", own = home / ".config/odysseyvk/calib";
   fs::create_directories(home);
   ::setenv("HOME", home.c_str(), 1);
+  const fs::path dflt = base / "default";
+  ::setenv("ODYSSEYVK_DEFAULT_CALIB", dflt.c_str(), 1);   /* empty until the end */
   CameraCalibration cam;
   TrackerTransform tr;
   std::string err;
@@ -44,7 +46,7 @@ int main() {
   OK(!loadFactoryCalib({}, &cam, &tr, &err) && err.find("odysseyvk ctl calib") != std::string::npos);
   OK(!cam.valid && !tr.valid && cameraCalibDir().empty());
 
-  /* what is in the current folder, next to it or beside the program is not this board's */
+  /* what is in the current folder or next to it is nobody's */
   const fs::path clone = base / "clone";
   for (const char *d : {"calib", "build/calib", "."}) pair(clone / d, 7.0);
   fs::create_directories(clone / "build");
@@ -86,6 +88,18 @@ int main() {
   std::ofstream(own / "chip.bin") << "01AB";
   OK(calibOfThisBoard(own.string(), {}) == -1 && calibOfThisBoard(own.string(), mine) == 1);
   OK(calibOfThisBoard(own.string(), other) == 0);
+
+  /* the default one, for whoever has none: the two of them, never half of it with half of one's own */
+  blob(own / "SR+CALCAM.bin", 248, 5.0);
+  blob(own / "SR+CALET.bin", 56, 5.0);
+  pair(dflt, 9.0);
+  OK(loadFactoryCalib({}, &cam, &tr, &err) && cam.leftIntrinsics[0] == 5.0 && !isDefaultCalib(cameraCalibDir()));
+  fs::remove(own / "SR+CALET.bin");
+  OK(loadFactoryCalib({}, &cam, &tr, &err) && cam.leftIntrinsics[0] == 9.0 && tr.translationCentimetres[0] == 9.0 && err.empty());
+  OK(cameraCalibDir() == dflt.string() && isDefaultCalib(cameraCalibDir()) && calibOfThisBoard(dflt.string(), mine) == -1);
+  OK(calibDirs("/x").front() == "/x" && calibDirs().front() == own.string() && calibDirs().back() == dflt.string());
+  ::unsetenv("ODYSSEYVK_DEFAULT_CALIB");
+  for (const std::string &d : defaultCalibDirs()) OK(d[0] == '/');   /* never the current folder */
 
   fs::current_path("/");
   fs::remove_all(base);

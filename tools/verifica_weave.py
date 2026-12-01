@@ -83,7 +83,7 @@ def main():
 
     suv_x = (X + 0.5) / W
     suv_y = 1.0 - (Y + 0.5) / H
-    calib = os.path.expanduser("~/.config/odysseyvk/calib")   # this panel's own maps: the repository ships none
+    calib = os.path.join(ROOT, "calib")
     if use_corr:
         corrA = sample_gray(os.path.join(calib, "3DStackCorrection_A.png"), suv_x, suv_y) * CAS
         corrB = sample_gray(os.path.join(calib, "3DStackCorrection_B.png"), suv_x, suv_y)
