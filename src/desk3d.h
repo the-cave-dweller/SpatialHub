@@ -13,6 +13,10 @@
    the videos (video_regions.h), with the network run on them alone. And «que al lanzar un juego debe pasar el plano de profundidad al que se
    elija ahi»: a game goes with what is chosen for it (its 2D | 3D and its depth: native, DLSS, neural, OEM or performance); in a window, inside
    it; at full screen it is no longer the desktop but that game, as without this mode, and on leaving it the desktop comes back.
+
+   Only on the 3D monitor: «recuerda que los monitores 2d deben excluirse del modo, si hay dos monitores puede seguir activo pero solo en el 3d».
+   What is on another monitor is neither captured nor counted, and working there (the focus, a video, a game at full screen) moves nothing on
+   this one: it stays as it was left. Without a 3D monitor connected the mode waits, and comes back with it.
    Alone: tools/prueba_desk3d.cpp */
 #pragma once
 
@@ -29,6 +33,46 @@ struct Window {
   std::string uuid;
   int x = 0, y = 0, w = 0, h = 0;
   bool active = false, above = false;   /* it has the focus; it is always on top (it stays on the plane) */
+};
+
+/* ---- the screens ---- */
+struct Display {
+  std::string connector;
+  bool is3D = false;   /* as pantallas.h says: the confirmed ones, the one whose 3D was asked to be tried, and none with «sin 3D» */
+  int x = 0, y = 0, w = 0, h = 0;
+};
+/* the only one it works on (its place in the list); -1: there is none, it waits */
+inline int only3D(const std::vector<Display> &all) {
+  for (size_t i = 0; i < all.size(); i++)
+    if (all[i].is3D && all[i].w > 0 && all[i].h > 0) return (int)i;
+  return -1;
+}
+inline double areaOn(const Window &w, const Display &d) {
+  const double a = std::min(w.x + w.w, d.x + d.w) - std::max(w.x, d.x), b = std::min(w.y + w.h, d.y + d.h) - std::max(w.y, d.y);
+  return a > 0.0 && b > 0.0 ? a * b : 0.0;
+}
+/* the windows that are seen on that display, and which of them counts as the focused one there */
+struct Focus {
+  std::string last;
+
+  std::vector<Window> on(const std::vector<Window> &all, const Display &d) {
+    std::vector<Window> out;
+    bool lastThere = false;
+    std::string now;
+    for (const Window &w : all) {
+      const double here = areaOn(w, d);
+      if (here <= 0.0) continue;
+      out.push_back(w);
+      const bool mine = here * 2.0 > (double)w.w * w.h;   /* most of it: one half way between two is of the one with more */
+      if (w.active && mine) now = w.uuid;
+      lastThere = lastThere || (w.uuid == last && mine);
+    }
+    /* the focus is on another monitor, or on nothing: what had it here keeps its place */
+    if (!now.empty()) last = now;
+    else if (!lastThere) last.clear();
+    for (Window &w : out) w.active = !last.empty() && w.uuid == last;
+    return out;
+  }
 };
 
 /* depth, from 0 (the farthest, the wallpaper) to 1 (the nearest), with the plane of the screen at kPlane. The first one behind is already clearly behind; the next ones,

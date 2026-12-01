@@ -4111,10 +4111,9 @@ static int cmdCapa(int argc, char **argv) {
   return 0;
 }
 
-/* (2.0) `odysseyvk ctl desk OUTPUT [--exclude UUID]... [--seconds N] [--png F] [--net MODEL] [--map F]`: the capture of a whole screen without
+/* (2.0) `odysseyvk ctl desk [OUTPUT] [--exclude UUID]... [--seconds N] [--png F] [--net MODEL] [--map F]`: the capture of a whole screen without
    those windows, the videos that are seen in the others and, with a network, the desktop's map of depth (desk3d.h, video_regions.h) */
 static int cmdDeskCapture(int argc, char **argv) {
-  if (argc < 1) return 2;
   std::vector<std::string> out;
   for (int i = 1; i + 1 < argc; i++)
     if (std::string(argv[i]) == "--exclude") out.push_back(argv[i + 1]);
@@ -4130,9 +4129,30 @@ static int cmdDeskCapture(int argc, char **argv) {
   wm.settle();
   for (const WindowInfo &w : wm.windows())
     std::printf("  %s %-18s %d,%d %ux%u %s\n", w.uuid.c_str(), w.appId.c_str(), w.x, w.y, w.w, w.h, WindowInfo::stateList(w.states).c_str());
+  /* only the 3D monitor (desk3d.h): without saying which, that one; and another one is refused, unless it is to look at it (--any) */
+  std::vector<desk3d::Display> displays;
+  for (const WindowMonitor::Salida &o : wm.outputs()) {
+    desk3d::Display d{o.name, false, o.x, o.y, o.w, o.h};
+    for (const pantallas::Pantalla &p : pantallas::lista())
+      if (p.conector == o.name) d.is3D = p.clase == pantallas::Con3D;
+    displays.push_back(d);
+    std::printf("%s %dx%d at %d,%d%s\n", d.connector.c_str(), d.w, d.h, d.x, d.y, d.is3D ? " · 3D" : "");
+  }
+  const std::string asked = argc > 0 && argv[0][0] != '-' ? argv[0] : "";
+  const int the3D = desk3d::only3D(displays);
+  const desk3d::Display *screen = asked.empty() && the3D >= 0 ? &displays[(size_t)the3D] : nullptr;
+  for (const desk3d::Display &d : displays)
+    if (!asked.empty() && d.connector == asked && (d.is3D || hasFlag(argc, argv, "--any"))) screen = &d;
+  if (!screen) {
+    std::fprintf(stderr, "%s\n", asked.empty() ? "there is no 3D monitor: Full 3D mode waits for one" : (asked + " is not a 3D monitor: it is left out of Full 3D mode").c_str());
+    return 1;
+  }
+  const std::string connector = screen->connector;
+  const int ox = screen->x, oy = screen->y, ow = screen->w, oh = screen->h;
+  desk3d::Focus focus;
   WindowCapture cap;
   cap.soloMemoria(!hasFlag(argc, argv, "--dmabuf"));
-  if (!cap.startOutput(argv[0], &err)) {
+  if (!cap.startOutput(connector, &err)) {
     std::fprintf(stderr, "%s\n", err.c_str());
     return 1;
   }
@@ -4145,10 +4165,7 @@ static int cmdDeskCapture(int argc, char **argv) {
   videoregions::Finder finder;
   std::vector<uint8_t> px;
   int w = 0, h = 0, stride = 0;
-  int ox = 0, oy = 0, ow = 0, oh = 0;
-  bool where = false;
-  for (const WindowMonitor::Salida &o : wm.outputs())
-    if (o.name == argv[0]) ox = o.x, oy = o.y, ow = o.w, oh = o.h, where = ow > 0 && oh > 0;
+  const bool where = true;
   std::vector<desk3d::Window> stack;
   auto lookAtWindows = [&] {
     stack.clear();
@@ -4159,6 +4176,7 @@ static int cmdDeskCapture(int argc, char **argv) {
       if (!wm.find(u, i) || i.minimized() || (i.states & WindowInfo::ExcludeFromCapture) || i.w == 0 || i.h == 0) continue;
       stack.push_back({i.uuid, i.x, i.y, (int)i.w, (int)i.h, i.active(), (i.states & WindowInfo::KeepAbove) != 0});
     }
+    stack = focus.on(stack, *screen);
   };
   while (age() < seconds) {
     cap.pump();
