@@ -3398,6 +3398,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       std::printf("[hdr10] the screen's EDID does not say its colours: converted to BT.2020\n");
     }
   }
+  wv.withScenes(opts.desktop);
   if (!wv.init(dev, surface, fbW, fbH, &err)) {
     std::fprintf(stderr, "[error] trazador Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -6445,7 +6446,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           if (const int b = t != wallSeen || now - t0 < 5.0 ? wallpaperNow() : deskBackdrop; b != deskBackdrop) deskBackdrop = b, desk.choose(deskOptions, b);
           wallSeen = t;
         }
-        const int wanted = deskBackdrop >= desk3d::kBubbles && deskBackdrop <= desk3d::kLights ? deskBackdrop - desk3d::kBubbles + 1 : 0;
+        const int wanted = deskBackdrop >= desk3d::kBubbles && deskBackdrop <= desk3d::kToast ? deskBackdrop - desk3d::kBubbles + 1 : 0;
         const float step = (float)std::min(0.1, now - steppedAt) / 0.5f;
         steppedAt = now;
         if (shown != wanted) {

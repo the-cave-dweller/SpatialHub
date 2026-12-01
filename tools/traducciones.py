@@ -1311,6 +1311,11 @@ T = {
 "Hace falta la red de profundidad (pestaña 3D)": ("It needs the depth network (3D tab)", "Il faut le réseau de profondeur (onglet 3D)", "Braucht das Tiefennetz (3D-Tab)", "需要深度网络（3D 标签页）", "奥行きネットワークが必要です（3D タブ）"),
 "Tu fondo de siempre, con el relieve que le da la red. Solo con el Full 3D mode encendido.": ("Your usual wallpaper, with the relief the network gives it. Only with Full 3D mode on.", "Votre fond habituel, avec le relief que lui donne le réseau. Uniquement avec Full 3D mode activé.", "Dein üblicher Hintergrund, mit dem Relief, das ihm das Netz gibt. Nur mit eingeschaltetem Full 3D mode.", "您平常的壁纸，由网络赋予立体感。仅在 Full 3D mode 开启时。", "いつもの壁紙に、ネットワークが立体感を与えます。Full 3D mode がオンのときのみ。"),
 "Con el Full 3D mode encendido se ve en 3D; sin él, en 2D": ("With Full 3D mode on it is seen in 3D; without it, in 2D", "Avec Full 3D mode activé, il se voit en 3D ; sans lui, en 2D", "Mit eingeschaltetem Full 3D mode in 3D, sonst in 2D", "Full 3D mode 开启时以 3D 显示，否则为 2D", "Full 3D mode オンなら 3D、オフなら 2D で表示"),
+"Otros": ("Others", "Autres", "Andere", "其他", "その他"),
+"Gnomos": ("Gnomes", "Gnomes", "Gartenzwerge", "小矮人", "ノーム"),
+"Naves espaciales": ("Spaceships", "Vaisseaux spatiaux", "Raumschiffe", "宇宙飞船", "宇宙船"),
+"Pan tostado volador": ("Flying toast", "Pain grillé volant", "Fliegender Toast", "飞翔的吐司", "空飛ぶトースト"),
+"Andan por delante de tu fondo de Plasma": ("They go about in front of your Plasma wallpaper", "Ils se promènent devant votre fond Plasma", "Sie sind vor deinem Plasma-Hintergrund unterwegs", "它们在您的 Plasma 壁纸前活动", "Plasma の壁紙の前を動き回ります"),
 }
 
 from traducciones_ru import RU

@@ -47,6 +47,8 @@ int main() {
   CHECK(script.find("g.x != 2560 || g.y != 0") != std::string::npos && script.find("'/v/it\\'s \\\\ here.mp4'") != std::string::npos, "Plasma's script, with the path quoted");
   CHECK(applyScript(0, 0, s, true).find("'Depth', true") != std::string::npos && script.find("'Depth', false") != std::string::npos && depthScript(5, 6, true).find("g.x != 5 || g.y != 6") != std::string::npos,
         "in 3D or in 2D, as Full 3D mode is on or off");
+  CHECK(sceneOf("bubbles") == 0 && sceneOf("gnomes") == kElegant && sceneOf("toast") == 6 && sceneOf("video") == -1 && scenes().size() == 7, "the elegant ones first, and the others");
+  CHECK(lookScript(0, 0, "").find("'org.kde.image'") != std::string::npos && applyScript(0, 0, c, false, "/a/b.png").find("'Behind', '/a/b.png'") != std::string::npos, "the picture there was");
   CHECK(parse("k\t1\trelief\t\t1\t0\t").at("k").mode == kRelief, "Plasma's own, in relief");
   CHECK(restoreScript(0, 0, "").find("org.kde.image") != std::string::npos && restoreScript(0, 0, "org.kde.potd").find("'org.kde.potd'") != std::string::npos, "the one there was, back");
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
