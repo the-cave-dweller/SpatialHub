@@ -1294,6 +1294,11 @@ T = {
 "No se pudo poner el fondo: {}": ("The wallpaper could not be set: {}", "Le fond n'a pas pu être mis : {}", "Der Hintergrund konnte nicht gesetzt werden: {}", "无法设置壁纸：{}", "壁紙を設定できませんでした：{}"),
 "Fondo animado encendido": ("Animated wallpaper on", "Fond animé activé", "Animierter Hintergrund an", "动态壁纸已开启", "動く壁紙オン"),
 "De vuelta el fondo de Plasma que tenías": ("Back to the Plasma wallpaper you had", "Retour au fond de Plasma que vous aviez", "Zurück zu deinem Plasma-Hintergrund", "已恢复原有的 Plasma 壁纸", "元の Plasma の壁紙に戻しました"),
+"Otros": ("Others", "Autres", "Andere", "其他", "その他"),
+"Gnomos": ("Gnomes", "Gnomes", "Gartenzwerge", "小矮人", "ノーム"),
+"Naves espaciales": ("Spaceships", "Vaisseaux spatiaux", "Raumschiffe", "宇宙飞船", "宇宙船"),
+"Pan tostado volador": ("Flying toast", "Pain grillé volant", "Fliegender Toast", "飞翔的吐司", "空飛ぶトースト"),
+"Andan por delante de tu fondo de Plasma": ("They go about in front of your Plasma wallpaper", "Ils se promènent devant votre fond Plasma", "Sie sind vor deinem Plasma-Hintergrund unterwegs", "它们在您的 Plasma 壁纸前活动", "Plasma の壁紙の前を動き回ります"),
 }
 
 from traducciones_ru import RU

@@ -29,6 +29,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.97: más fondos, y los de escenas se mueven (v1.97)
+
+- **Arreglado**: las escenas de «Fondos» de la 1.96 salían quietas. Su reloj escribía en un objeto que no existía; visto en
+  el registro del Plasma aparte. COMPROBADO con dos capturas separadas: en burbujas cambia el 30 % de los puntos.
+- Rodolfo: «añade uno de gnomos caminando por el escritorio, variados, y uno de naves espaciales (…) y el de pan tostado
+  volador», «pon esos separados en el pill como others, y un listado», «que el pill tenga los elegantes» y «si puedes quitar
+  los fondos negros a los wallpapers viejos mejor». En la píldora quedan burbujas, nieve, estrellas y luces, y **«Otros»**,
+  que abre su listado: **gnomos** de varios tipos caminando en filas, **naves** (cohetes, platillos y cazas) y **pan tostado
+  con alas**. Son dibujos propios, hechos con distancias, sin nada detrás: andan por delante del fondo de Plasma que había.
+
 ## Versión 1.96: fondos animados para el escritorio (v1.96)
 
 - Rodolfo: «que tambien se ofrezca poner videos en loop o sin loop de wallpaper (…) indicar que deben ir en la carpeta de
