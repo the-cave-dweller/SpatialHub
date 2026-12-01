@@ -56,6 +56,7 @@
 #include "config_dir.h"
 #include "panel_layout.h"
 #include "desk3d.h"
+#include "desk_session.h"
 #include "util.h"
 #include "video_regions.h"
 #include "panel_ajustes.h"
@@ -4247,8 +4248,9 @@ static int cmdDeskCapture(int argc, char **argv) {
   if (!mapTo.empty() && where) {
     std::vector<uint8_t> map;
     const int mw = 960, mh = std::max(1, 960 * oh / std::max(1, ow));
-    desk3d::paint(stack, depths, ox, oy, ow, oh, mw, mh, map);
-    desk3d::paintContents(stack, depths, contents, ox, oy, ow, oh, mw, mh, map);
+    std::vector<uint8_t> top;
+    desk3d::paint(stack, depths, ox, oy, ow, oh, mw, mh, map, &top);
+    desk3d::paintContents(stack, depths, contents, ox, oy, ow, oh, mw, mh, map, top);
     std::vector<uint8_t> out((size_t)mw * mh * 4);
     for (size_t k = 0; k < map.size(); k++) out[k * 4] = out[k * 4 + 1] = out[k * 4 + 2] = map[k], out[k * 4 + 3] = 255;
     std::printf("the map to %s: %s\n", mapTo.c_str(), glPngSave(mapTo.c_str(), mw, mh, out.data()) ? "done" : "could not");
@@ -5113,6 +5115,7 @@ struct ServeCfg {
   /* (v1.13) the games with DLSS: `no` turns each thing off (the settings window, JUEGOS CON DLSS section) */
   std::string profDlss, hudPlano, fpsJuego;
   std::string depthSource;   /* (v1.45) `fuente_profundidad`: no longer used since each game remembers its own (v1.48) */
+  bool full3d = false;       /* (2.0) `full3d = si`: Full 3D mode (desk_session.h) */
   std::string oemPill;       /* (v1.48) `pildora_oem = no`: without the OEM mode's pill */
   int capaTope = 0;   /* (v1.14) `capa_fps_tope`: the layer's FPS cap, 0 = no cap */
   double expAnticipacion = -1.0;  /* ms of anticipation of the head; < 0 = not set (0) */
@@ -5291,6 +5294,7 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "profundidad_dlss") cfg.profDlss = strLower(v);
     else if (k == "fuente_profundidad") cfg.depthSource = strLower(v);
     else if (k == "pildora_oem") cfg.oemPill = strLower(v);
+    else if (k == "full3d") cfg.full3d = strLower(v) == "si" || v == "1" || strLower(v) == "on";   /* (2.0) */
     else if (k == "hud_plano") cfg.hudPlano = strLower(v);
     else if (k == "fps_juego") cfg.fpsJuego = strLower(v);
     else if (k == "capa_fps_tope") cfg.capaTope = std::max(0, std::min(240, std::atoi(v.c_str())));
@@ -5456,6 +5460,7 @@ static std::string g_modoVisor;   /* the mode of the last launched viewer (sbs, 
    without touching the panel, the lens or the scaler, and without tracking: it captures the game, passes the effects over
    it and presents it with its pill */
 static bool g_sesionSin3D = false;
+static bool g_full3d = false;   /* (2.0) the one being launched is Full 3D mode's */
 static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const std::string &modoPedido, int red = 0,
                         int cada = 3, const std::string &modelo = std::string(),
                         const std::string &pantalla = std::string(),
@@ -5504,7 +5509,8 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
      pattern. It is the same path as `odysseyvk test`: panel in 3D, lens, pill and tracking included, only without a video
      image behind. */
   std::vector<std::string> args =
-      escritorio ? std::vector<std::string>{exe, "test", "--siempre"}
+      escritorio && g_full3d ? std::vector<std::string>{exe, "full3d"}
+      : escritorio ? std::vector<std::string>{exe, "test", "--siempre"}
                  : std::vector<std::string>{exe, "capture3d", "--uuid", uuid};
   if (!pantalla.empty()) { args.push_back("--output"); args.push_back(pantalla); }
   if (modo == "sbs") args.push_back("--sbs");
@@ -5616,6 +5622,15 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       args.push_back("--track-cara");
       args.push_back(valor);
     }
+  }
+  /* tests of the service in a compositor apart: what its viewers must not touch (`--no-panel --no-lens --no-scaler`) */
+  if (const char *extra = std::getenv("ODYSSEYVK_SERVE_VIEWER_ARGS")) {
+    std::stringstream words(extra);
+    for (std::string one; words >> one;) args.push_back(one);
+  }
+  if (escritorio && g_full3d) {   /* (2.0) the network of the videos inside the windows */
+    if (!modelo.empty()) args.insert(args.end(), {"--modelo", modelo});
+    args.insert(args.end(), {"--red", red < 0 ? std::string("auto") : std::to_string(red)});
   }
   /* normal video: the depth network decides how far to displace each eye */
   if (modo == "conv") args.push_back("--conver");
@@ -6834,6 +6849,12 @@ static int cmdServe(int argc, char **argv) {
      file and when what it asks for is not already done, so the same button removes it (`overlay = 0`) and one click too
      many does not put it up again. */
   bool forzado = false;             /* the session in progress is the desktop's forced one */
+  /* (2.0) Full 3D mode: a permanent one over the desktop of the 3D monitor, that steps aside for a game at full screen there (it goes with its
+     own depth, as without this mode) and comes back with it gone. `desk`: the session in progress is that one */
+  bool desk = false;
+  double deskAt = 0.0, deskWait = 2.0;   /* not before; and how long after one that did not last */
+  bool deskEnding = false;               /* it has been told to leave */
+  bool deskWaits = false;                /* it has already been said why it does not come out */
   ajuste::Lector lectorOrden;       /* the adjustment file, looked at only when it changes */
   bool primerOrden = true;          /* the first read is not an order: it may be old */
   double hubEstadoDesde = 0.0;      /* how often we tell in the `hub` file which session we have */
@@ -7222,7 +7243,7 @@ static int cmdServe(int argc, char **argv) {
     {
       static double deskTried = -100.0;
       static std::string deskCombo;
-      const bool wanted = !dry && hijo <= 0 && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
+      const bool wanted = !dry && (hijo <= 0 || desk) && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
       if (!wanted && deskKey.abierto()) deskKey.letGo(), deskTried = now;
       if (wanted && now - deskTried >= 3.0) {
         deskTried = now;
@@ -7257,6 +7278,11 @@ static int cmdServe(int argc, char **argv) {
       if (r == hijo) {
         const bool eraForzada = forzado;   /* the desktop's one was removed on purpose */
         forzado = false;
+        if (desk) {
+          desk = deskEnding = false;
+          deskWait = now - hijoDesde >= 20.0 ? 2.0 : std::min(120.0, deskWait * 2.0);   /* one that falls again and again is not insisted on */
+          deskAt = now + (WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0.5 : deskWait);
+        }
         const bool porElUsuario = salioDePantallaCompleta;
         salioDePantallaCompleta = false;
         /* (v1.18) ShaderHub's one that left on its own (the pill's cross, its shortcut, or us when the window left full
@@ -7418,7 +7444,7 @@ static int cmdServe(int argc, char **argv) {
            it does make sense. */
         if (it != ordenes.end() && !primerOrden) {
           const bool quiere = it->second >= 0.5;
-          if (quiere && !forzado) {
+          if (quiere && (!forzado || desk)) {
             if (hijo > 0) {
               std::printf("[serve] el overlay del escritorio espera: ya hay una sesion 3D abierta (%s)\n",
                           hijoUuid.empty() ? "sin ventana de video" : hijoUuid.c_str());
@@ -7445,7 +7471,7 @@ static int cmdServe(int argc, char **argv) {
                 std::fflush(stderr);
               }
             }
-          } else if (!quiere && forzado && hijo > 0) {
+          } else if (!quiere && forzado && !desk && hijo > 0) {
             ajuste::registrar("overlay", "1", "0", redActiva, "el boton del overlay (o ctl escritorio)");
             std::printf("[serve] quitamos el overlay del escritorio (lo pidio la ventana de ajustes)\n");
             std::fflush(stdout);
@@ -7492,6 +7518,49 @@ static int cmdServe(int argc, char **argv) {
             ajuste::registrar("mono", antesMono, cfg.mono, redActiva, "la ventana de ajustes");
         }
         primerOrden = false;
+      }
+    }
+
+    /* (2.0) Full 3D mode. What it needs of the desktop is looked at once; the monitor and the games, all the time */
+    if (!dry && (cfg.full3d || desk)) {
+      static const bool possible = entorno::full3d(entorno::mira());
+      std::string screen;   /* the 3D one it works on */
+      int sx = 0, sy = 0, sw = 0, sh = 0;
+      static std::vector<pantallas::Pantalla> known;
+      static double knownAt = -10.0;
+      if (now - knownAt > 1.0) knownAt = now, known = pantallas::lista();
+      for (const pantallas::Pantalla &p : known)
+        for (const WindowMonitor::Salida &o : wm.outputs())
+          if (screen.empty() && p.clase == pantallas::Con3D && p.conector == o.name && o.w > 0 && (cfg.pantalla.empty() || cfg.pantalla == o.name))
+            screen = o.name, sx = o.x, sy = o.y, sw = o.w, sh = o.h;
+      std::string game;   /* at full screen there: the screen is its own */
+      for (const WindowInfo &w : wm.windows()) {
+        const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
+        if (w.usable() && esJuego(w.appId) && cx >= sx && cx < sx + sw && cy >= sy && cy < sy + sh) game = w.appId;
+      }
+      const bool wanted = cfg.full3d && possible && !screen.empty() && game.empty();
+      if (desk && hijo > 0 && !wanted && !deskEnding) {
+        deskEnding = true;
+        std::printf("[full3d] %s\n", !cfg.full3d ? "turned off" : screen.empty() ? "there is no 3D monitor now: it waits" : ("the screen is for " + game).c_str());
+        std::fflush(stdout);
+        ::kill(hijo, SIGTERM);
+        hijoDesde = now - 60.0;   /* it is not one that fell */
+      } else if (!desk && wanted && hijo <= 0 && now >= deskAt && now >= enfriadoHasta && avisoId.empty() && !gameMove.busy()) {
+        g_full3d = true;
+        hijo = spawnViewer(exe, std::string(), std::string(), cfg.red, cfg.cada, redActiva, screen, redOtra, cfg.rastreo, cfg.suavizado, &cfg, true);
+        g_full3d = false;
+        if (hijo > 0) {
+          forzado = desk = true;
+          hijoUuid.clear(), hijoApp.clear();
+          hijoDesde = now;
+          std::printf("[full3d] on, over the desktop of %s\n", screen.c_str());
+          std::fflush(stdout);
+        }
+        deskWaits = false;
+      } else if (cfg.full3d && !desk && !deskWaits && (!possible || screen.empty())) {
+        deskWaits = true;
+        std::printf("[full3d] %s\n", !possible ? "this desktop cannot do it (odysseyvk entorno says why)" : "there is no 3D monitor: it waits");
+        std::fflush(stdout);
       }
     }
 
@@ -7571,7 +7640,7 @@ static int cmdServe(int argc, char **argv) {
         {
           std::string e8;
           const bool fueraBarra = (w.states & WindowInfo::SkipTaskbar) != 0;
-          if (fueraBarra == cfg.barraTareas) wm.setState(w.uuid, WindowInfo::SkipTaskbar, !cfg.barraTareas, &e8);
+          if (!desk && fueraBarra == cfg.barraTareas) wm.setState(w.uuid, WindowInfo::SkipTaskbar, !cfg.barraTareas, &e8);
         }
         hayVisor = true;
       }
@@ -8412,6 +8481,7 @@ static int cmdServe(int argc, char **argv) {
           cfg.expRed = nuevo.expRed, cfg.expMapa = nuevo.expMapa, cfg.expTope = nuevo.expTope;
           cfg.profDlss = nuevo.profDlss, cfg.depthSource = nuevo.depthSource, cfg.hudPlano = nuevo.hudPlano, cfg.fpsJuego = nuevo.fpsJuego;
           cfg.oemPill = nuevo.oemPill;
+          cfg.full3d = nuevo.full3d;
           cfg.capaTope = nuevo.capaTope;
           cfg.expAnticipacion = nuevo.expAnticipacion;
           cfg.priorityVideo = nuevo.priorityVideo, cfg.priorityGame = nuevo.priorityGame, cfg.oldPriority = nuevo.oldPriority;
@@ -8852,7 +8922,7 @@ static int cmdServe(int argc, char **argv) {
       std::string txt = "# Lo que esta haciendo el vigilante (lo escribe el hub, no el visor).\n";
       txt += std::string("hora = ") + hora + "\n";
       txt += "servicio = corriendo\n";
-      txt += std::string("sesion = ") + (hijo > 0 ? (forzado ? "escritorio" : "video") : "ninguna") + "\n";
+      txt += std::string("sesion = ") + (hijo > 0 ? (desk ? "full3d" : forzado ? "escritorio" : "video") : "ninguna") + "\n";
       txt += "ventana = " + (hijoUuid.empty() ? std::string("-") : hijoUuid) + "\n";
       txt += "sesion_modo = " + (hijo > 0 && !g_modoVisor.empty() ? g_modoVisor : std::string("-")) + "\n";
       txt += "pantalla = " + (cfg.pantalla.empty() ? std::string("(la del panel)") : cfg.pantalla) + "\n";
@@ -9174,6 +9244,32 @@ int main(int argc, char **argv) {
     o.captureUuid = uuid;
     return hasFlag(argc - 2, argv + 2, "--gl") ? runViewer(o, SourceKind::Capture)
                                                : runViewerVk(o, SourceKind::Capture);
+#endif
+  }
+  if (cmd == "full3d") {   /* (2.0, in the making) Full 3D mode: the desktop of the 3D monitor (desk3d.h) */
+#ifndef HAVE_CAPTURE
+    std::fprintf(stderr, "built without capture: Full 3D mode needs it\n");
+    return 1;
+#else
+    ViewerOpts o{};
+    std::vector<char *> rest;
+    for (int i = 2; i < argc; i++)
+      if (std::strcmp(argv[i], "--any")) rest.push_back(argv[i]);   /* for tests: on a screen that is not a 3D one too */
+    if (!parseViewerFlags((int)rest.size(), rest.data(), o)) return 2;
+    const entorno::Visto seen = entorno::mira();
+    if (!entorno::full3d(seen)) {
+      std::fprintf(stderr, "Full 3D mode cannot be done on this desktop (odysseyvk entorno says why)\n");
+      return 1;
+    }
+    std::string why;
+    o.output = desk3d::Session::pick(o.output, hasFlag(argc - 2, argv + 2, "--any"), &why);
+    if (o.output.empty()) {
+      std::fprintf(stderr, "%s\n", why.c_str());
+      return 1;
+    }
+    o.desktop = true, o.fmtGiven = true;
+    o.conver = false;   /* --model is the videos' network here: the screen is not converted whole */
+    return runViewerVk(o, SourceKind::Capture);
 #endif
   }
   if (cmd == "test" || cmd == "play" || cmd == "doctor") {

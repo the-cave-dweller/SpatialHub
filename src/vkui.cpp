@@ -3169,6 +3169,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
       panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = fuera;
       panelPantallas_.clear();
+      panelFull3d_ = {-1e6f, -1e6f, 0.0f, 0.0f};
       panelPestanas_.assign(st_.pestanas.size(), fuera);
       panelPinPestana_.assign(st_.pestanas.size(), fuera), pinPestanaHov_ = -1;
       panelTeselas_.assign(st_.teselas.size(), fuera);
@@ -3235,6 +3236,7 @@ void Hud::dibujaPanel(int vw, int vh) {
          chosen one, filled. Clicking another changes what the panel offers (without 3D: the 3D's tab and its tiles, in
          grey) */
       panelPantallas_.assign(st_.pantallas.size(), fuera);
+      panelFull3d_ = fuera;
       float px = finTitulo + 28.0f * s;
       const float tope = F.x + F.w - 64.0f * s, alto = 30.0f * s, tam = 12.5f * s, tamC = 10.5f * s;
       for (size_t k = 0; k < st_.pantallas.size(); k++) {
@@ -3253,6 +3255,31 @@ void Hud::dibujaPanel(int vw, int vh) {
              pv.clase == 1 ? 0.07f : dim[2], 1.0f, true);
         text(pv.rotulo, c.x + c.w + 8.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], elegida ? 1.0f : 0.72f);
         px += ancho + 8.0f * s;
+      }
+      /* (2.0) Full 3D mode's switch, after the screens: it is of the whole desktop, so it is at hand from every tab. Rodolfo: «decide tu donde
+         conviene tener las opciones, tienes espacio libre abajo y arriba, o si en los menus tambien esta bien, pero que se vea elegante». What
+         there is to choose in it, in the 3D tab */
+      if (st_.full3dCan) {
+        const std::string name = "Full 3D mode";
+        const float wn = textWidth(name, tam), wide = 12.0f * s + 16.0f * s + 8.0f * s + wn + 12.0f * s + 32.0f * s + 8.0f * s;
+        px += 10.0f * s;
+        if (px + wide <= tope) {
+          const Rect r{px, F.y + (56.0f * s - alto) * 0.5f, wide, alto};
+          panelFull3d_ = r;
+          const bool over = r.inside(mx_, my_);
+          const float on = anima(clv(44), st_.full3dOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(45), over);
+          if (on > 0.004f) mask9({r.x - s, r.y - s, r.w + 2.0f * s, r.h + 2.0f * s}, 1, 7.0f * s, accent[0], accent[1], accent[2], 0.55f * on);
+          relleno(r, 6.0f * s, pal_.elevado, 1.0f);
+          if (on > 0.004f) mask9(r, 1, 6.0f * s, accent[0], accent[1], accent[2], 0.16f * on);
+          if (lit > 0.004f) mask9(r, 1, 6.0f * s, 1.0f, 1.0f, 1.0f, 0.06f * lit);
+          auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
+          icono({r.x + 12.0f * s, r.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s}, icoCapas_, mix(dim[0], accent[0], on), mix(dim[1], accent[1], on),
+                mix(dim[2], accent[2], on), 0.95f);
+          text(name, r.x + 36.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], 0.78f + 0.22f * std::max(on, lit));
+          const Rect sw{r.x + r.w - 8.0f * s - 32.0f * s, r.y + (alto - 18.0f * s) * 0.5f, 32.0f * s, 18.0f * s};
+          mask9(sw, 0, 9.0f * s, mix(0.28f, accent[0], on), mix(0.29f, accent[1], on), mix(0.33f, accent[2], on), 1.0f);
+          mask9({sw.x + 2.0f * s + on * 14.0f * s, sw.y + 2.0f * s, 14.0f * s, 14.0f * s}, 0, 7.0f * s, 0.97f, 0.97f, 0.99f, 1.0f);
+        }
       }
     }
     panelCerrar_ = {F.x + F.w - 16.0f * s - 32.0f * s, F.y + 12.0f * s, 32.0f * s, 32.0f * s};
@@ -3673,6 +3700,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Fila: return 42.0f;
       case ItemPanel::Juego: return 56.0f;
       case ItemPanel::Nota: return 32.0f;
+      case ItemPanel::Escena: return 196.0f;   /* (2.0) */
       case ItemPanel::Info: return it.nota.empty() ? 36.0f : 54.0f;
       case ItemPanel::Atajo: return it.nota.empty() ? 44.0f : 60.0f;   /* (v1.80) */
       default: return it.nota.empty() ? 46.0f : 60.0f;
@@ -3895,6 +3923,45 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (it.plegable && !it.nota.empty())
           text(it.nota, der - 26.0f - textWidth(it.nota, 12.5f), y + 15.0f, 12.5f, dim[0], dim[1], dim[2], 0.90f);
         break;
+      case ItemPanel::Escena: {   /* (2.0) the desktop, as Full 3D mode shows it */
+        const Rect card{izq, y + 4.0f, der - izq, h - 16.0f};
+        mask9(card, 1, 10.0f, 0x1B / 255.0f, 0x21 / 255.0f, 0x2B / 255.0f, 1.0f);
+        const bool follows = it.valor && card.inside(mx_, my_);
+        const float lean = anima(clv(46, kf), follows ? (mx_ - card.x) / card.w * 2.0f - 1.0f : 0.0f, 0.12f) * (float)it.elegido / 100.0f;
+        const float apart = anima(clv(47, kf), it.frac, 0.10f), cx = card.x + card.w * 0.5f, cy = card.y + card.h * 0.5f;
+        /* from the wallpaper to the one in use: how far it is, where it is and what it measures, in parts of the card */
+        const struct { float far, x, y, w, h; } kThere[] = {{2.6f, 0.0f, 0.0f, 1.12f, 1.16f}, {1.7f, -0.20f, -0.14f, 0.34f, 0.50f}, {1.0f, 0.21f, -0.04f, 0.36f, 0.56f}, {0.0f, -0.02f, 0.10f, 0.38f, 0.58f}};
+        for (int k = 0; k < 4; k++) {
+          const float far = kThere[k].far * apart, size = 1.0f / (1.0f + 0.10f * far);
+          const float w = kThere[k].w * card.w * size, hh = kThere[k].h * card.h * size;
+          const float x = cx + (kThere[k].x * size + lean * 0.022f * far) * card.w - w * 0.5f, yy = cy + (kThere[k].y * size) * card.h - hh * 0.5f;
+          if (k == 0) {   /* the wallpaper: two soft lights, within the card */
+            for (int l = 0; l < 2; l++) {
+              const float lw = card.w * (l ? 0.34f : 0.46f), lx = std::max(card.x, std::min(card.x + card.w - lw, cx + (l ? 0.10f : -0.40f) * card.w + lean * 0.022f * far * card.w));
+              mask9({lx, card.y + card.h * (l ? 0.16f : 0.10f), lw, card.h * (l ? 0.72f : 0.80f)}, 0, card.h * 0.34f, accent[0], accent[1], accent[2], l ? 0.07f : 0.10f);
+            }
+            continue;
+          }
+          const bool used = k == 3;
+          const float dark = 1.0f / (1.0f + 0.34f * far);
+          const Rect win{x, yy, w, hh};
+          mask9({win.x - 5.0f, win.y - 2.0f, win.w + 10.0f, win.h + 12.0f}, 0, 12.0f, 0.0f, 0.0f, 0.0f, 0.26f);   /* its shadow */
+          mask9({win.x - 1.2f, win.y - 1.2f, win.w + 2.4f, win.h + 2.4f}, 1, 7.0f, used ? accent[0] : 0.42f * dark, used ? accent[1] : 0.45f * dark, used ? accent[2] : 0.52f * dark, 1.0f);
+          mask9(win, 1, 6.0f, 0.115f * dark, 0.130f * dark, 0.160f * dark, 1.0f);
+          const float bar = 17.0f * size;
+          mask9({win.x, win.y, win.w, bar}, 1, 6.0f, 0.22f * dark, 0.24f * dark, 0.29f * dark, 1.0f);
+          solid(win.x, win.y + bar * 0.6f, win.w, bar * 0.4f, 0.22f * dark, 0.24f * dark, 0.29f * dark, 1.0f);
+          for (int b = 0; b < 3; b++)
+            mask9({win.x + win.w - (10.0f + 11.0f * (float)b) * size - 3.0f, win.y + bar * 0.5f - 2.5f, 5.0f, 5.0f}, 0, 2.5f, 0.60f * dark, 0.62f * dark, 0.68f * dark, 1.0f);
+          for (int line = 0; line < 4; line++) {   /* what it has written */
+            const float lw = win.w * (line == 0 ? 0.42f : line == 1 ? 0.70f : line == 2 ? 0.58f : 0.33f), ly = win.y + bar + (12.0f + 12.0f * (float)line) * size;
+            if (ly + 5.0f > win.y + win.h - 6.0f) break;
+            mask9({win.x + 10.0f * size, ly, lw, 4.5f * size}, 0, 2.2f, used && line == 0 ? accent[0] : 0.40f * dark, used && line == 0 ? accent[1] : 0.42f * dark,
+                  used && line == 0 ? accent[2] : 0.48f * dark, used ? 0.95f : 0.75f);
+          }
+        }
+        break;
+      }
       case ItemPanel::Nota:
         textoCabe(it.rotulo, izq, y + 8.0f, 12.5f, der - izq, dim[0], dim[1], dim[2], 0.85f);
         break;
@@ -5015,6 +5082,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   }
   if (st_.marco && panelError_.inside(mx, my)) return HitPanelError;   /* (v1.18) in the frame, outside the card */
   if (st_.marco && panelPuerto_.inside(mx, my)) return HitPanelPuerto3D;
+  if (st_.marco && panelFull3d_.inside(mx, my)) return HitPanelFull3d;   /* (2.0) */
   if (st_.marco)   /* (v1.18) the top bar's screens */
     for (size_t k = 0; k < panelPantallas_.size(); k++)
       if (panelPantallas_[k].inside(mx, my)) {

@@ -113,6 +113,48 @@ int main() {
     CHECK(screenOf(b.on(both, deep), here).game && screenOf(b.on(both, deep), here).source == Source::Dlss, "and goes on having it while one works on the 2D one");
   }
 
+  /* ---- what is chosen in the 3D tab ---- */
+  {
+    Options o = options({});
+    CHECK(o.depth == 100 && o.head == 100 && o.videos, "as it comes");
+    o = options({{"full3d_profundidad", "150"}, {"full3d_cabeza", "0"}, {"full3d_videos", "no"}});
+    CHECK(o.depth == 150 && o.head == 0 && !o.videos, "what serve.conf says");
+    CHECK(options({{"full3d_profundidad", "900"}}).depth == kMost && options({{"full3d_profundidad", "x"}}).depth == 100, "out of range and what is not a number");
+    Options back;
+    CHECK(readOrder(order(o), back) && back.depth == 150 && back.head == 0 && !back.videos && !readOrder("nothing", back), "the order there and back");
+    CHECK(gain(0.0) == 0.0f && std::fabs(gain(1.0) * kPlane * 3840.0 - 9.98) < 0.01, "as it comes, the wallpaper is at the panel's limit");
+  }
+
+  /* ---- what KWin draws out of its place ---- */
+  {
+    Moves mv;
+    std::vector<Window> st = three;
+    CHECK(!mv.step(st, 1.0), "nothing has moved");
+    st[2].x += 30;
+    CHECK(mv.step(st, 2.0) && mv.loose.size() == 1 && mv.loose["c"] == 1.0, "the one that moves has no hard edge");
+    CHECK(mv.step(st, 2.0 + kLooseHold - 0.01) && mv.loose["c"] == 1.0 && mv.step(st, 2.0 + kLooseHold + kLooseOut / 2) && mv.loose["c"] < 0.7 && !mv.step(st, 2.0 + kLooseHold + kLooseOut + 0.01),
+          "a while after, it comes back little by little");
+    st[2].x += 30;
+    mv.step(st, 9.0);
+    Depths dl;
+    dl.step(places(st), 10.0);
+    std::vector<uint8_t> hard, soft;
+    paint(st, dl, 0, 0, 1920, 1080, 960, 540, hard);
+    paint(st, dl, 0, 0, 1920, 1080, 960, 540, soft, nullptr, &mv.loose);
+    const int row = 320;   /* y = 640: under the two others, beside c there is only the wallpaper */
+    bool inside = true;
+    for (int y = 60; y < 290; y++) inside = inside && soft[(size_t)y * 960 + 600] == hard[(size_t)y * 960 + 600];
+    const bool outside = soft[(size_t)row * 960 + 940] == 0;
+    CHECK(inside && outside, "inside it and far from it nothing changes");
+    CHECK(soft[(size_t)200 * 960 + 800] > hard[(size_t)200 * 960 + 800] && soft[(size_t)200 * 960 + 800] < soft[(size_t)200 * 960 + 700], "beside it, a ramp");
+    std::vector<uint8_t> f = hard;
+    flatten(f, 0.0);
+    CHECK(f == hard, "not flat");
+    flatten(f, 1.0);
+    CHECK(std::all_of(f.begin(), f.end(), [](uint8_t v) { return std::abs((int)v - (int)std::lround(255 * kPlane)) <= 1; }), "flat: all on the plane");
+    CHECK(flattens("overview") && flattens("cube") && !flattens("wobblywindows") && !flattens("blur"), "the effects that take the windows out of their place");
+  }
+
   /* ---- what each game has chosen ---- */
   CHECK(ofGame(true, "nativa", true) == Source::Native && ofGame(true, "dlss", true) == Source::Dlss && ofGame(true, "neural", true) == Source::Neural && ofGame(true, "oem", true) == Source::Oem &&
             ofGame(true, "rendimiento", true) == Source::Performance && ofGame(true, "", true) == Source::Native,
@@ -135,10 +177,11 @@ int main() {
     std::vector<uint8_t> vid(64 * 36);
     for (int y = 0; y < 36; y++)
       for (int x = 0; x < 64; x++) vid[(size_t)y * 64 + x] = (uint8_t)(x < 20 ? 40 : x < 44 ? 128 : 230);
-    paint(two, dd, 0, 0, 1920, 1080, 480, 270, m);
+    std::vector<uint8_t> top;
+    paint(two, dd, 0, 0, 1920, 1080, 480, 270, m, &top);
     const std::vector<uint8_t> flat = m;
     Content c{"back", 400, 200, 1360, 740, vid.data(), 64, 36, 1.0};
-    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m);
+    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m, top);
     auto at = [&](int x, int y) { return (int)m[(size_t)(y / 4) * 480 + (size_t)(x / 4)]; };
     auto was = [&](int x, int y) { return (int)flat[(size_t)(y / 4) * 480 + (size_t)(x / 4)]; };
     CHECK(at(880, 470) == was(880, 470) && at(600, 470) < was(600, 470) - 20 && at(1150, 680) > was(1150, 680) + 20, "a video: its middle on its window, the near comes out, the far goes in");
@@ -146,14 +189,24 @@ int main() {
     CHECK(at(1300, 300) == was(1300, 300) && at(1300, 300) == (int)std::lround(255 * kPlane), "what covers it is not touched");
     CHECK(at(200, 900) == was(200, 900), "nor what is around it");
     m = flat, c.amount = 0.5;
-    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m);
+    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m, top);
     const int half = at(600, 470);
     m = flat, c.amount = 0.0;
-    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m);
+    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m, top);
     CHECK(half < was(600, 470) && m == flat, "it comes and goes little by little");
     c.amount = 1.0, c.map = nullptr;
-    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m);
+    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m, top);
     CHECK(m == flat, "without a map, nothing");
+  }
+
+  {
+    using namespace videoregions;
+    Finder moved;
+    moved.regions.push_back({"w", {0.2, 0.2, 0.5, 0.5}, true, 0.0, 0.0, {0.1, 0.1, 0.6, 0.6}});
+    moved.follow({"w"}, {{0.3, 0.2, 0.8, 0.7}});
+    CHECK(std::fabs(moved.regions[0].box.x0 - 0.4) < 1e-9 && std::fabs(moved.regions[0].box.y1 - 0.6) < 1e-9, "a window that moves takes its video along");
+    moved.follow({"w"}, {{0.3, 0.2, 0.9, 0.7}});
+    CHECK(std::fabs(moved.regions[0].box.x0 - 0.4) < 1e-9, "one that changes size does not: it is looked for again");
   }
 
   /* ---- telling the videos ---- */

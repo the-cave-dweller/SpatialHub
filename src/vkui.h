@@ -59,7 +59,9 @@ public:
        clicked, the list of `opciones` hangs below, each one with its tag on the right (`ayudas[k]`) in blue
        (`estadosOpc[k]` 0: it is there) or in grey (1: it is downloaded on clicking it; 2: not possible now). `elegido`, the
        set one (-1 = none) */
-    enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable };
+    /* Escena (2.0): a drawing of the desktop in 3D, `frac` = how far apart its windows are (0..2), `valor` = it follows the mouse as the
+       desktop follows the head (as much as `elegido` says, in percent) */
+    enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable, Escena };
     Tipo tipo = Nota;
     std::string rotulo, nota;
     std::string valorTexto;          /* on the right: the slider's number, a row's mode... */
@@ -276,6 +278,8 @@ public:
     std::vector<PantallaVista> pantallas;
     int pantalla = -1;
     bool sin3D = false;
+    /* (2.0) Full 3D mode's switch, in the top bar next to the screens: the chosen one is 3D and this desktop can do it */
+    bool full3dCan = false, full3dOn = false;
     /* (v1.18) «Portar el 3D de este monitor», next to «Informar de un error»: it comes out with a 3D monitor not supported
        yet connected (puerto3d.h); armed, it asks for the second click */
     bool puerto3d = false, puerto3dArmado = false;
@@ -546,6 +550,7 @@ public:
     HitPanelScroll,       /* (v1.61, Noa3's PR #5) the bar on the right: it is dragged with the left button */
     HitPanelError,        /* (v1.18) el boton de abajo a la izquierda del marco: informar de un error (informe.h) */
     HitPanelPantalla,     /* (v1.18) una pantalla de la barra de arriba: `sub` = cual (State::pantallas) */
+    HitPanelFull3d,       /* (2.0) Full 3D mode's switch, in the top bar */
     HitPanelPuerto3D,     /* (v1.18) «Portar el 3D de este monitor», junto al de informar de un error */
     HitPanelRedimensionar, /* la esquina de abajo a la derecha: cambiar el tamano del panel (rama experimental) */
     HitPanelModoRed,      /* el interruptor AI | Rendimiento: `sub` 0 = AI (con la red), 1 = Rendimiento (sin red) */
@@ -944,6 +949,7 @@ private:
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
   int pinPestanaHov_ = -1;
   Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error», at the bottom left of the frame */
+  Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch */
   std::vector<Rect> panelPantallas_;              /* (v1.18) the screens of the top bar */
   Rect panelPuerto_{-10.0f, -10.0f, 0.0f, 0.0f};  /* (v1.18) «Portar el 3D de este monitor» */
   Rect panelCopiar_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.14) the footer's Copiar button (Juegos tab) */

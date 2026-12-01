@@ -1276,7 +1276,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
   ((float *)(dst + kOffTun10))[0] = mediaFuente_ ? 1.0f : 0.0f;
   ((float *)(dst + kOffTun10))[1] = cantosFinos_ ? 1.0f : 0.0f;
   ((float *)(dst + kOffTun10))[2] = finoEnUso_ ? 1.0f : 0.0f;                 /* the refined depth is in uFino */
-  ((float *)(dst + kOffTun10))[3] = (cantosFinos_ && depthCanales_ == 4) ? exactDepth_ : 0.0f;   /* the map brings its image's colour */
+  ((float *)(dst + kOffTun10))[3] = !cantosFinos_ ? 0.0f : exactDepth_ == 5.0f || depthCanales_ == 4 ? exactDepth_ : 0.0f;   /* the map brings its image's colour */
   float *t11 = (float *)(dst + kOffTun11);
   t11[0] = franjaEntera_ ? 1.0f : 0.0f;
   t11[1] = verProfundidad_ ? 1.0f : 0.0f;   /* the debug view (v1.12) */
@@ -1557,7 +1557,7 @@ bool VkWeave::frame(std::string *err) {
   if (mapaPorCopiar_ && depth_.valid() && mapStage_) grabarMapa(cb), mapaPorCopiar_ = false;
   if (chicoEstado_ == 1) {
     std::string e;
-    if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, false, 0.0f, &e)) {
+    if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, false, 0.0f, &e, smallPart_[2] > 0.0f ? smallPart_ : nullptr)) {
       grabarPaseChico(cb);
       chicoEstado_ = 2, chicoCuadro_ = cuadro_, chicoHueco_ = slotIdx;
     } else {
@@ -2171,7 +2171,7 @@ bool VkWeave::tomarRecortes(std::vector<uint8_t> &rgba) {
    same list copies it before anything reads it. The network gets the frame some 4 refreshes later (24 ms at 165 Hz). The
    usual reading (`readSmall`) is left for whoever asks for it on its own (the kind of video), and cancels the requested one
    if there was one */
-bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero, std::string *err) {
+bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero, std::string *err, const float *part) {
   /* the same parameters as the large pass, but with the copy's window, the weave off and the converter off: that way the
      copy comes out clean and with the same orientation as the source */
   {
@@ -2184,6 +2184,7 @@ bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero,
     float *t4 = (float *)(ub + kOffTun4);
     t4[0] = 0.0f;
     t4[3] = 1.0f;   /* pure copy: without the lens's field or weave */
+    if (part) t4[3] = 4.0f, memcpy(ub + kOffTun7, part, 4 * sizeof(float));   /* (2.0) */
     /* (v1.70) nor the beam: until here the network and the detectors saw what ShaderBeam lit on that refresh, a strip over black */
     memset(ub + kOffTun12, 0, 16), memset(ub + kOffTun13, 0, 16);
     if (entera) ((float *)(ub + kOffTun10))[0] = 0.0f;   /* the whole frame, even if the converter uses half the source */
@@ -2261,12 +2262,15 @@ bool VkWeave::leerChico(std::vector<uint8_t> &rgba, std::string *err) {
   vkUnmapMemory(dev_->device(), smallStageMem_);
   return true;
 }
-bool VkWeave::pedirChico(std::string *err) {
+bool VkWeave::pedirChico(std::string *err, const float *part) {
   if (!dev_ || !small_.valid() || !smallSet_) {
     if (err) *err = "el conversor no está preparado";
     return false;
   }
-  if (chicoEstado_ == 0) chicoEstado_ = 1;
+  if (chicoEstado_ == 0) {
+    chicoEstado_ = 1;
+    for (int i = 0; i < 4; i++) smallPart_[i] = part ? part[i] : 0.0f;
+  }
   return true;
 }
 bool VkWeave::tomarChico(std::vector<uint8_t> &rgba) {

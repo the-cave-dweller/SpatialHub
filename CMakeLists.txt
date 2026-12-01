@@ -131,6 +131,12 @@ if(WAYLAND_CLIENT_FOUND)
     get_filename_component(PLASMA_PROTO_DIR ${PLASMA_WM_XML} DIRECTORY)
     set(PROTO_XML_plasma-window-management ${PLASMA_PROTO_DIR}/plasma-window-management.xml)
     set(PROTO_XML_zkde-screencast-unstable-v1 ${PLASMA_PROTO_DIR}/zkde-screencast-unstable-v1.xml)
+    # (2.0) Plasma's shell: the place of Full 3D mode's window, above what is at full screen too
+    if(EXISTS ${PLASMA_PROTO_DIR}/plasma-shell.xml)
+      set(PROTO_XML_plasma-shell ${PLASMA_PROTO_DIR}/plasma-shell.xml)
+      list(APPEND PROTO_PROTOCOLS plasma-shell)
+      add_compile_definitions(HAVE_PLASMA_SHELL=1)
+    endif()
     # KWin's blur behind the pill and the settings panel (v0.91)
     if(EXISTS ${PLASMA_PROTO_DIR}/blur.xml)
       set(PROTO_XML_blur ${PLASMA_PROTO_DIR}/blur.xml)
@@ -286,7 +292,7 @@ add_dependencies(odysseyvk shaders fuentes)
 target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 
 if(WAYLAND_CLIENT_FOUND)
-  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
+  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/desk_session.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
     target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)
@@ -429,7 +435,7 @@ install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 # it if it is next to `odysseyvk`; otherwise, `odysseyvk ajustes`.
 if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
-                 src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
+                 src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
                  src/efectos.cpp
                  ${PROTO_GEN})
   add_dependencies(odysseyvk-panel fuentes)

@@ -1,0 +1,63 @@
+/* desk_session.h — (2.0, in the making) the running side of Full 3D mode (desk3d.h has the rules): it follows the windows of the 3D screen
+   and paints the map of depth the weave takes, in a thread of its own, so that the viewer's loop never waits for the compositor.
+
+   It also finds the videos inside the windows (video_regions.h) and runs the network on each one's part of the screen, in another thread:
+   the viewer brings the small copies of the image, of the whole screen to find them and of the part that is due.
+
+   It also looks after the viewer's own window, which covers the whole screen: left out of the captures (or it would see itself, again and
+   again), always on top, and never with the focus, which goes back to the window that had it. */
+#pragma once
+
+#include "desk3d.h"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace desk3d {
+
+class Session {
+public:
+  Session();
+  ~Session();
+  Session(const Session &) = delete;
+  Session &operator=(const Session &) = delete;
+
+  /* the screen to work on, by its connector: the 3D one, or `asked` if it is 3D (`any`, for tests: even if it is not). Empty, with why, if
+     there is none */
+  static std::string pick(const std::string &asked, bool any, std::string *err);
+  /* where that screen is and what it measures, in the desktop's points */
+  static bool where(const std::string &connector, Display &screen);
+
+  /* `model`: the depth network for the videos (empty: without it), `gpu`: its card */
+  bool start(const std::string &connector, const std::string &model, int gpu, std::string *err);
+  void stop();
+
+  /* our window is already left out of the captures: from then on the screen can be asked for without seeing itself */
+  bool leftOut() const;
+  /* the screen is no longer there: the session is over */
+  bool screenGone() const;
+  /* the map, if it changed since the last call: two bytes per point, as the weave takes it. `w` x `h` is half the screen's own points */
+  bool take(std::vector<uint8_t> &rg, int &w, int &h);
+  /* ---- the videos ---- */
+  struct Part { int id = 0; float at[4] = {0, 0, 0, 0}; };   /* x, y, width and height, from 0 to 1 of the screen */
+  /* a small copy of the whole screen, `side` x `side`, RGBA: about 15 times per second, while the screen changes */
+  void look(const std::vector<uint8_t> &rgba, int side);
+  /* a video's depth is due: the small copy of that part is for give() */
+  bool due(Part &part);
+  void give(const Part &part, std::vector<uint8_t> &rgba, int side);
+
+  /* «Profundidad en los vídeos» */
+  void setVideos(bool on);
+
+  /* for the log: windows on the screen, and maps painted so far and what each one took on average */
+  std::string told() const;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> d;
+};
+
+}  // namespace desk3d

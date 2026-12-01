@@ -37,6 +37,7 @@ extern char **environ;
 #include "atajos.h"
 #include "informe.h"   /* (v1.18) the bug report for GitHub */
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
+#include "entorno.h"     /* (2.0) where Full 3D mode can be done */
 #include "pantallas.h"   /* (v1.18) the connected screens and which one does 3D */
 #include "puerto3d.h"    /* (v1.18) the request to port a monitor's 3D */
 #include "plataforma.h"  /* (v1.18) what is asked of the system, through its interface */
@@ -288,6 +289,7 @@ std::string textoRelieve(float f) { return conDecimal(relieveDe(f), 2); }
 int g_verMezcla = -1;
 std::string textoVerMezcla(float f) { return std::to_string((int)std::lround(std::max(0.0f, std::min(1.0f, f)) * 100.0f)) + " %"; }
 std::string textoFantasma(float f) { return conDecimal(fantasmaDe(f) * 100.0, 1) + " %"; }
+std::string textoFull3d(float f) { return std::to_string((int)std::lround(f * (float)desk3d::kMost)) + " %"; }   /* (2.0) */
 std::string textoMezcla(float f) { return std::to_string((int)std::lround(mezclaDe(f) * 100.0)) + " %"; }
 std::string textoTopeCapa(float f) {
   const int n = topeCapaDe(f);
@@ -553,6 +555,8 @@ Valores leer() {
   }
   v.profDlss = v.depthSource != 2;
   v.oemPill = si(de("pildora_oem"), true);
+  v.full3d = si(de("full3d"), false);   /* (2.0) */
+  v.full3dOptions = desk3d::options(ajuste::leerServeConf());
   v.hubCursor = si(de("cursor_3d"), true);
   v.hudPlano = si(de("hud_plano"), true);
   v.fpsJuego = si(de("fps_juego"), true);
@@ -1137,7 +1141,7 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
   if (st.marco) {
     const auto hub = ajuste::leerEstadoHub();
     const auto ses = hub.find("sesion");
-    const bool abierta = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna";
+    const bool abierta = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna" && ses->second != "full3d";
     Hud::ItemPanel d;
     d.tipo = Hud::ItemPanel::Interruptor;
     d.rotulo = idioma::tr("Vista de depuración");
@@ -1294,7 +1298,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
   if (!st.sin3D) pon(s, "");   /* (v1.18) on a 2D monitor the 3D viewer's part does not come out */
   const auto hub = ajuste::leerEstadoHub();
   const auto ses = hub.find("sesion");
-  const bool abierta = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna";
+  const bool abierta = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna" && ses->second != "full3d";
   if (st.sin3D) {
   } else if (!abierta) {
     Hud::ItemPanel n;
@@ -4426,6 +4430,13 @@ static void pantallasAlPanel(Hud::State &st) {
   st.puerto3d = std::any_of(v.begin(), v.end(), canBePorted);
   st.puerto3dArmado = st.puerto3d && g_puertoHasta > ::time(nullptr);
   st.sin3D = !v.empty() && v[(size_t)g_pantallaElegida].clase != pantallas::Con3D;
+  /* (2.0) Full 3D mode: with the 3D monitor chosen, and only where it can be done */
+  static const bool canFull3d = [] {
+    const char *fake = std::getenv("ODYSSEYVK_ENTORNO_PRUEBA");
+    return entorno::full3d(fake ? entorno::deTexto(fake) : entorno::mira());
+  }();
+  st.full3dCan = canFull3d && !v.empty() && !st.sin3D;
+  st.full3dOn = st.full3dCan && leer().full3d;
   /* without 3D the 3D tab does not open: the default becomes Juegos (or Ajustes, if Juegos is grey) */
   if (st.sin3D && st.pestana == 0) st.pestana = (st.pestanaGris.size() > 1 && st.pestanaGris[1]) ? 3 : 1;
 }
@@ -5045,6 +5056,39 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   if (st.pestana == 0) {
     /* without any depth network there is no normal video to 3D: the first thing seen is how to download it; with any, */
     const bool sinRed = redPuesta(v).empty();   /* (v1.16) it goes after Pantalla */
+    /* (2.0) Full 3D mode, with its switch on (the top bar's): a drawing of what it does and, beside it, its three settings. Rodolfo: «3d mode
+       options must not be in a pill, just in the main menu» */
+    if (st.full3dCan && st.full3dOn) {
+      const desk3d::Options &o = v.full3dOptions;
+      Hud::ItemPanel sf;
+      sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = "Full 3D mode", sf.talCual = true, sf.lado = 1;
+      pon(sf, "");
+      Hud::ItemPanel picture;
+      picture.tipo = Hud::ItemPanel::Escena, picture.lado = 1, picture.frac = (float)o.depth / 100.0f, picture.elegido = o.head, picture.valor = true;
+      pon(picture, "");
+      Hud::ItemPanel gap;
+      gap.tipo = Hud::ItemPanel::Seccion, gap.lado = 2;
+      pon(gap, "");
+      auto percent = [](int p) { return std::to_string(p) + " %"; };
+      Hud::ItemPanel dp;
+      dp.tipo = Hud::ItemPanel::Deslizador, dp.lado = 2, dp.rotulo = idioma::tr("Profundidad entre ventanas");
+      dp.ayuda = idioma::tr("Cuánto se separan las ventanas de atrás y el fondo de la que usas, que se queda en el plano de la pantalla · se nota al momento");
+      dp.frac = (float)o.depth / (float)desk3d::kMost, dp.valorTexto = percent(o.depth), dp.textoFraccion = textoFull3d;
+      dp.fracDefecto = o.depth == 100 ? -1.0f : 100.0f / (float)desk3d::kMost;
+      pon(dp, "full3d_profundidad");
+      Hud::ItemPanel hd = dp;
+      hd.rotulo = idioma::tr("Movimiento con la cabeza");
+      hd.ayuda = idioma::tr(v.rastreo ? "Al moverte, lo que está detrás se desliza y asomas entre ventanas. 100 % es la geometría de verdad y 0 % lo deja quieto · se nota al momento"
+                                      : "Hace falta «Seguir la cabeza» (en Ajustes): sin ella no se sabe dónde estás");
+      hd.frac = (float)o.head / (float)desk3d::kMost, hd.valorTexto = percent(o.head);
+      hd.fracDefecto = o.head == 100 ? -1.0f : 100.0f / (float)desk3d::kMost;
+      pon(hd, "full3d_cabeza");
+      Hud::ItemPanel vd;
+      vd.tipo = Hud::ItemPanel::Interruptor, vd.lado = 2, vd.rotulo = idioma::tr("Profundidad en los vídeos");
+      vd.valor = o.videos && !sinRed, vd.apagado = sinRed;
+      vd.ayuda = idioma::tr(sinRed ? "Hace falta la red de profundidad, aquí abajo" : "Un vídeo dentro de una ventana lleva su propio relieve, con la red de profundidad");
+      pon(vd, "full3d_videos");
+    }
     if (sinRed) filasDeLaRed(st, v, ids);
     Hud::ItemPanel s;
     s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("VÍDEO");
@@ -5517,6 +5561,21 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (!fija(id, sub == 1 ? "si" : "no")) return false;
     if (aviso) *aviso = idioma::tr(sub == 1 ? "Cursor: el del hub" : "Cursor: el del escritorio");
     return true;
+  }
+  if (id == "full3d") {   /* (2.0): the service looks at serve.conf */
+    if (!fija(id, v.full3d ? "no" : "si")) return false;
+    if (aviso) *aviso = idioma::tr(v.full3d ? "Full 3D mode apagado" : "Full 3D mode encendido: el escritorio pasa a 3D");
+    return true;
+  }
+  if (id == "full3d_profundidad" || id == "full3d_cabeza" || id == "full3d_videos") {
+    desk3d::Options o = v.full3dOptions;
+    const int value = (int)std::lround(std::max(0.0f, std::min(1.0f, frac)) * (float)desk3d::kMost);
+    if (id == "full3d_profundidad") o.depth = value;
+    else if (id == "full3d_cabeza") o.head = value;
+    else o.videos = !o.videos;
+    avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});   /* at once, while dragging too */
+    if (id != "full3d_videos" && !soltado) return false;
+    return fija(id, id == "full3d_videos" ? (o.videos ? "si" : "no") : std::to_string(value));
   }
   if (id == "pildora_oem") {   /* (v1.48) */
     if (!fija(id, v.oemPill ? "no" : "si")) return false;

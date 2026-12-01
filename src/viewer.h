@@ -114,6 +114,8 @@ struct ViewerOpts {
   std::string corrA, corrB, corrDir;
   std::string file;
   std::string captureUuid;   /* window to capture (SourceKind::Capture) */
+  /* (2.0) Full 3D mode (desk_session.h): instead of a window, the whole screen of `output`, each window at its depth */
+  bool desktop = false;
   std::string outPath;     /* output of `weave` */
   std::string dumpPath;    /* save PNG frames (diagnosis) and exit */
   bool dumpKeep = false;   /* ... but go on: the hub uses it when `volcado` is in serve.conf */
