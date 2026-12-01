@@ -29,6 +29,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.76 (rama `caratulas-adorno`, sin publicar): el panel, sin barras (v1.76)
+
+- Rodolfo: «abajo del scrollbar si pon un botoncito que active o desactive el drag por puntero, pero deja todo ya sin scrollbars». Ninguna pestaña lleva ya barra: todas corren con el puntero cerca de su borde, y con la rueda. Fuera de Juegos la franja es más estrecha (58 puntos) y espera 0,4 s, y mientras
+  la lista se mueve bajo el ratón no se pica nada. El botón va fuera del borde, bajo la tira de letras, en todas las pestañas con más lista que sitio (`correr_borde = no`). El panel flotante de antes conserva la suya.
+- PROBADO en un KWin aparte: en Ajustes la lista baja sola hasta el final; con el botón quitado, quieta. **SIN PROBAR** en el monitor.
+
 ## Versión 1.75 (rama `caratulas-adorno`, sin publicar): Juegos como el lanzador Niagara (v1.75)
 
 - Rodolfo, con la 1.74: «dar click a ocultar esta abriendo el juego». Al leer el clic, la carátula solo conocía tres de sus iconos y el ojo caía en «abrir». (En la 1.74 el ojo se probó por la orden interna y no con un clic.) Ahora se miran todos, **solo el clic en la carátula misma abre el

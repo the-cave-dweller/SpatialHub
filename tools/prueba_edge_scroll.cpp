@@ -25,6 +25,8 @@ int main() {
   check(faster && even, "the nearer the faster, and the same up as down");
   check(edge::speed(0, h, 0, most) == 0.0f && edge::speed(h, h, most, most) == 0.0f, "at the end of the list it stops");
   check(edge::speed(h, h, 0, 0) == 0.0f && edge::speed(-1, h, 300, most) == 0.0f && edge::speed(h + 1, h, 300, most) == 0.0f && edge::speed(0, 0, 0, most) == 0.0f, "without more list, or with the mouse outside, nothing");
+  check(edge::speed(80, h, 300, most) < 0.0f && edge::speed(80, h, 300, most, true) == 0.0f && edge::speed(0, h, 300, most, true) == -edge::kFastest && edge::speed(20, h, 300, most, true) < 0.0f,
+        "in the other tabs, only close to the edge");
   float at = 0.0f;
   int frames = 0;
   for (; at < most && frames < 600; frames++) at = std::min(most, at + edge::speed(h - 20.0f, h, at, most) / 60.0f);

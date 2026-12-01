@@ -163,6 +163,7 @@ public:
     int peliHz = 0;   /* (v1.18) Movie Mode set the monitor to those hertz (120): the button says so */
     /* ---- the floating settings panel (v0.84) ---- */
     bool panel = false;
+    bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
     std::vector<std::string> pestanas;
     /* (v1.16) the vkDaedalus-style panel (Rodolfo: «la interfaz del resto siga un estilo como el de vkdaedalus ... misma
@@ -505,6 +506,7 @@ public:
     HitPanelFijar,        /* el pin junto al nombre: fijar el panel encima (rama experimental) */
     HitPanelPinPestana,   /* (v1.18) el pin de una pestana: `sub` = cual. Esa se abre de entrada */
     HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
+    HitPanelEdge,         /* (v1.76) the button under the strip: scrolling with the mouse near the edges, on and off */
     HitPanelLetters,      /* (v1.74) the strip of letters outside Juegos' list */
     HitPanelScroll,       /* (v1.61, Noa3's PR #5) the bar on the right: it is dragged with the left button */
     HitPanelError,        /* (v1.18) el boton de abajo a la izquierda del marco: informar de un error (informe.h) */
@@ -737,6 +739,8 @@ private:
   struct Letter { std::string text; float y = 0.0f; };   /* y: where its section starts, from the list's top */
   std::vector<Letter> letters_;
   Rect lettersBox_{-10.0f, -10.0f, 0.0f, 0.0f};
+  Rect edgeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.76) */
+  double edgeIn_ = -1.0;                       /* (v1.76) since when the mouse is in the zone (the other tabs) */
   uint64_t gearOpen_ = 0;   /* (v1.75) the cover whose gear has its other buttons out */
   bool listRuns_ = false;   /* (v1.75) Juegos' list is moving: a click on it starts nothing */
   struct ImagenCpu {
@@ -783,7 +787,7 @@ private:
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
   Rect icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
-      icoEfectos_, icoEye_, icoEyeShut_, icoStar_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
+      icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   const Rect &iconoTesela(int k) const;
   /* (v1.16) the mode's palette (Rodolfo: «make the rest of the ui follow the yellow and blue tint on the currently purple

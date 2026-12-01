@@ -856,6 +856,13 @@ int cmdAjustes(int argc, char **argv) {
             std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
           }
         }
+      } else if (g.tipo == (int)Hud::HitPanelEdge) {   /* (v1.76) */
+        std::string e;
+        if (ajuste::fijarEnServeConf("correr_borde", st.edgeScroll ? "no" : "si", &e)) st.edgeScroll = !st.edgeScroll;
+        st.pie = e.empty() ? std::string(idioma::tr(st.edgeScroll ? "la lista corre al acercar el puntero a su borde" : "la lista corre solo con la rueda")) : idioma::trf("no se pudo guardar: {}", {e});
+        std::printf("[ajustes] scrolling by the edges: %s\n", st.edgeScroll ? "on" : "off");
+        std::fflush(stdout);
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelError) {
         /* (v1.18) «Informar de un error»: the report's page, in Ajustes */
         std::string aviso;

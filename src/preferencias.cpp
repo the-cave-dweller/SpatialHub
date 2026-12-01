@@ -513,6 +513,7 @@ Valores leer() {
   };
   appids("juegos_ocultos", v.juegosOcultos);
   appids("juegos_favoritos", v.juegosFavoritos);
+  v.correrBorde = si(de("correr_borde"), true);
   v.caratulasCamara = si(de("caratulas_camara"), false);
   {   /* (v1.72) */
     const std::string cr = strLower(de("caratulas_reposo"));
@@ -4798,6 +4799,7 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
    slider is being dragged: the one held is kept, by its id (if rows come out or go above, it changes place) and with the
    knob where it is. Before, it went back to the saved one half way through the drag */
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+  st.edgeScroll = v.correrBorde;   /* (v1.76) */
   pantallasAlPanel(st);   /* (v1.18) before anything: it may change the tab */
   std::string idArrastre;
   float fracArrastre = 0.0f;

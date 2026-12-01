@@ -63,6 +63,7 @@ struct Valores {
   bool enBarraTareas = true;           /* `barra_tareas = no`: the 3D viewer does not appear in the task bar (v1.02) */
   std::vector<std::string> juegosFavoritos; /* (v1.75) `juegos_favoritos`: those with the star, in the order they were given it */
   std::vector<std::string> juegosOcultos;   /* (v1.74) `juegos_ocultos`: the appids its eye hides, separated by spaces */
+  bool correrBorde = true;             /* (v1.76) `correr_borde = no`: the lists scroll with the wheel only */
   bool caratulasCamara = false;        /* (v1.72) `caratulas_camara = si`: on a screen without 3D, the covers tilt with the head, with whichever camera there is */
   int caratulasReposo = 12;            /* (v1.72) `caratulas_reposo`: seconds without touching the panel for the covers to come to the front; 0 = never */
   bool animaciones = true;             /* `animaciones = no`: the interface changes at once, without transitions (v1.18) */

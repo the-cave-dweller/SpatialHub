@@ -1836,6 +1836,11 @@ struct Overlay::Impl {
       sucio = true;
       return;
     }
+    if (h == Hud::HitPanelEdge) {   /* (v1.76) */
+      golpes.push_back({(int)h, -1, 0, 0.0f, true});
+      sucio = true;
+      return;
+    }
     if (h == Hud::HitPanelLetters) {   /* (v1.74) the strip of letters: pressed or dragged, the list goes to that letter */
       draggingLetters = true;
       hud.toLetter((float)ratonY);
