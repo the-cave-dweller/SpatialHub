@@ -491,6 +491,7 @@ Valores leer() {
   }
   v.vrrEn3d = si(de("vrr_en_3d"), false);
   v.edgeSync = si(de("edgesync"), false);
+  v.hdrNoMix = si(de("hdr_sin_mezcla"), false);
   /* (v1.48) the mode of the game that is open, or the one new ones get (`*`): see depth_memory.h */
   {
     const std::string mode = [] {
@@ -4333,6 +4334,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       es.ayuda = idioma::tr("Las luces de debajo de la pantalla toman los colores de lo que se ve. Lo hace el propio monitor: OdysseyVK se lo pide por DDC/CI y lo vuelve a comprobar al arrancar y al salir del 3D. Al apagarlo, las luces vuelven a como estaban.");
       es.valor = v.edgeSync;
       pon(es, "edgesync");
+      /* (v1.66) with the screen in HDR the desktop mixes the three channels after the weave: see native_out.frag */
+      Hud::ItemPanel hm;
+      hm.tipo = Hud::ItemPanel::Interruptor, hm.rotulo = idioma::tr("HDR sin mezclar los ojos");
+      hm.ayuda = idioma::tr("Con el HDR de la pantalla encendido, el escritorio mezcla los colores después de la trama: lo negro de un ojo se ve rojizo donde el otro tiene luz. Con esto el visor convierte los colores de cada ojo antes. Con el HDR apagado no cambia nada.");
+      hm.valor = v.hdrNoMix;
+      pon(hm, "hdr_sin_mezcla");
     }
     s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("PROGRAMA");
     pon(s, "");
@@ -4861,6 +4868,11 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     /* (v1.65) it stays written and the service sends it to the monitor as soon as it sees serve.conf change (a second) */
     if (!fija("edgesync", v.edgeSync ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(v.edgeSync ? "EdgeSync apagado: las luces vuelven a como estaban" : "EdgeSync encendido: las luces siguen la imagen");
+    return true;
+  }
+  if (id == "hdr_sin_mezcla") {
+    if (!fija("hdr_sin_mezcla", v.hdrNoMix ? "no" : "si")) return false;
+    if (aviso) *aviso = idioma::tr("se aplica desde el siguiente vídeo");
     return true;
   }
   if (id == "vrr_en_3d") {

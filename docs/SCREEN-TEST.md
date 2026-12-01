@@ -32,6 +32,7 @@ tracked, or that it moved a lot, that run does not count.
 | the ghost goes away from the top and stays at the bottom (or the other way round) | the vertical slope | `rampa_y=0.00002` more or less, taking away half of what it adds in the middle: 1080 points times it |
 | the ghost grows from left to right | the horizontal slope, or the distance | `rampa_x=` in steps of 0.00001 |
 | a ghost that moves to the other eye when there is more `crosstalk_base` | it was not crosstalk: it is the phase | leave the crosstalk |
+| dark red or pink where it should be black, with the screen in HDR | the desktop's conversion of colours, after the weave | Settings → *HDR without mixing the eyes* (1.66) |
 | a faint even ghost everywhere, in both eyes | the panel's own crosstalk | `crosstalk_base=0.02` (0.0129 from the factory); with too much it turns dark |
 
 Any of them can be tried without changing a setting:

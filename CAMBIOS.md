@@ -29,6 +29,24 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.66: el rojo en lo negro, con la pantalla en HDR (v1.66)
+
+- Rodolfo, con la fase ya en su sitio: «el rojo oscuro más bien, no es negro», y en la prueba por colores, rojo en una franja donde solo había azul.
+- **La causa**: con el HDR de la pantalla encendido, KWin toma la ventana por sRGB y convierte sus colores con una matriz que mezcla los tres canales. Eso
+  pasa **después de la trama**, cuando los tres subpíxeles de un punto ya pueden ser de ojos distintos: la luz de un ojo enciende subpíxeles del otro. Con el
+  modelo de la lente, un blanco para un ojo deja en lo negro del otro 0,32 de rojo, 0,14 de verde y 0,19 de azul: rosado, que es lo que se ve.
+- **Cómo se supo** (1 dic, en su G90XF, a ojo): `screentest black` (nueva) deja un ojo en negro y le pone al otro columnas de rojo, verde, azul y blanco, con dos columnas
+  negras para los dos. Las negras salían negras: no era el párpado ni el negro del panel. En la fila azul, con tres tratamientos lado a lado: la matriz del
+  escritorio, rosa; los primarios del EDID, rojo; **sin matriz ninguna, azul**. O sea, el monitor en HDR enciende cada subpíxel con el canal BT.2020 de su nombre, o casi.
+- **El arreglo**: con `hdr_sin_mezcla = si` (Ajustes → MONITOR → «HDR sin mezclar los ojos») la ventana del visor es HDR10, la matriz se aplica a los colores de **cada ojo antes
+  de la trama** (`toPanel`, en `weave.frag`; también los textos, los botones y el cursor) y la última pasada solo escribe PQ (`native_out.frag`). Con
+  `VK_EXT_hdr_metadata`, para que el escritorio no lo comprima. **PROBADO por Rodolfo** con las tres partes lado a lado: «sigue con rosa, pero nada más a la izquierda. Las otras dos ya
+  son un azul más oscurito».
+- Está **apagado de fábrica**, y solo actúa con la pantalla en HDR y en 3D. Sin él, el dibujo sale idéntico al de la 1.65, punto por punto. Cuesta de 0,07 a 0,17 ms.
+- `ODYSSEYVK_HDR10=3`: las tres partes. `ODYSSEYVK_HDR10_COLOUR=0..1`: cuánto se convierte (0 = los colores del panel tal cual, más vivos). `ODYSSEYVK_HDR10_NITS`.
+- SIN PROBAR: en un vídeo o un juego, en otro monitor, y sin KWin. La vista previa del reescalado no pasa por la conversión.
+- Anotado, sin tocar: con HDR, una orilla oscura pegada al borde derecho (ojo derecho) y más luz en los dos bordes (ojo izquierdo).
+
 ## Versión 1.65: EdgeSync, los monitores en una tabla y la prueba por color (v1.65)
 
 - Rodolfo: «sigue con los ultimos 3» (las ramas sin juntar, el rojo y lo ajustado con la lente mal).

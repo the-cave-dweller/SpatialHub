@@ -397,7 +397,7 @@ void VkWeave::destroySwapchain() {
 }
 
 bool VkWeave::createPipelines(std::string *err) {
-  VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT, 0, 8};
+  VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT, 0, 12};
   VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   pli.setLayoutCount = 1;
   pli.pSetLayouts = &srcSetLay_;
@@ -520,6 +520,14 @@ bool VkWeave::createPipelines(std::string *err) {
   return true;
 }
 
+/* (v1.66) weave.frag's toPanel, for a colour that is given from here */
+static void toPanel(float *c, float k) {
+  static const float m[9] = {0.6274f, 0.3293f, 0.0433f, 0.0691f, 0.9195f, 0.0114f, 0.0164f, 0.0880f, 0.8956f};
+  float l[3];
+  for (int i = 0; i < 3; i++) l[i] = std::pow(std::max(c[i], 0.0f), 2.2f);
+  for (int i = 0; i < 3; i++) c[i] = std::pow(l[i] + k * (m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2] - l[i]), 1.0f / 2.2f);
+}
+
 /* (v1.58) the woven cursor, on top of what is painted: a small box, once per channel */
 void VkWeave::drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAttachmentInfo &att, VkDescriptorSet set, VkExtent2D ext) {
   const float s = cursor_.at[2];
@@ -541,6 +549,7 @@ void VkWeave::drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAtt
   for (int c = 0; c < 3; c++) {
     CursorPush p = cursor_;
     p.channel = c;
+    if (nativeOut_) toPanel(p.colour, nativeColour_);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cursorPipe_[c]);
     vkCmdPushConstants(cb, cursorLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
     vkCmdDraw(cb, 3, 1, 0, 0);
@@ -1614,7 +1623,7 @@ bool VkWeave::frame(std::string *err) {
     vkCmdBeginRendering(cb, &ri);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe_);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudLay_, 0, 1, &s.hud, 0, nullptr);
-    float pc[2] = {(float)ext_.width, (float)ext_.height};
+    float pc[3] = {(float)ext_.width, (float)ext_.height, nativeOut_ ? nativeColour_ : 0.0f};
     vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
     VkDeviceSize off = 0;
     vkCmdBindVertexBuffers(cb, 0, 1, &s.vbo, &off);
@@ -1920,7 +1929,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
       vkCmdBeginRendering(cb, &ri);
       vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe_);
       vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudLay_, 0, 1, &hset, 0, nullptr);
-      float pc[2] = {(float)ext.width, (float)ext.height};
+      float pc[3] = {(float)ext.width, (float)ext.height, nativeOut_ ? nativeColour_ : 0.0f};
       vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
       VkDeviceSize off = 0;
       vkCmdBindVertexBuffers(cb, 0, 1, &vbo, &off);
