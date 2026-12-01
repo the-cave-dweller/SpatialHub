@@ -252,7 +252,7 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
     if (s.caption || std::fabs(dd) <= attract::reach(n)) order.push_back({dd, k});
   }
   std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return std::fabs(a.first) > std::fabs(b.first); });
-  const double far = 1.7 * s.h, floorY = 0.295 * s.h;
+  const double far = attract::kEye * s.h, floorY = 0.295 * s.h;
   glUniform1f(s.uFar, (float)far);
   for (int pass = 2; pass >= 1; pass--)
     for (const auto &it : order) {
@@ -263,6 +263,7 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
       attract::Pose p = attract::between(from, ring, amount, it.first);
       double pitch = 0.0;
       attract::towardsHead(p, pitch, headX_ * amount, headY_ * amount, s.h);
+      attract::keepFront(p, s.h);
       if (p.alpha <= 0.002 || p.z > 0.8 * far) continue;
       const float ch = (float)p.h, cw = ch * 2.0f / 3.0f, glow = cw * 0.22f;
       glUniform1i(s.uWhat, pass);

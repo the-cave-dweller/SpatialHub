@@ -152,6 +152,18 @@ inline void towardsHead(Pose &p, double &pitch, double hx, double hy, double H) 
   const double depth = 0.35 + std::max(-1.2, std::min(0.6, p.z / std::max(1.0, H)));
   p.x -= kHeadShift * H * hx * depth, p.y -= 0.6 * kHeadShift * H * hy * depth;
 }
+/* (v1.83) whoever looks is in front of the middle, kEye screen heights away, and a cover at the side that turns away enough shows them its back,
+   with its picture the other way round (Rodolfo: «se me mostraron las caratulas por detras»): from six covers with the head to one side, and
+   with nine or more always. It is turned only up to where it is still seen from the front, edge on at the most */
+constexpr double kEye = 1.7, kMostTurn = 1.33;   /* 76 degrees from facing them */
+inline double facing(const Pose &p, double H) {   /* 1 = straight at them, 0 = edge on, under it its back */
+  const double ex = -p.x, ez = kEye * H - p.z;
+  return (-std::sin(p.yaw) * ex + std::cos(p.yaw) * ez) / std::max(1e-9, std::hypot(ex, ez));
+}
+inline void keepFront(Pose &p, double H) {
+  const double eye = std::atan2(-p.x, kEye * H - p.z), off = std::max(-kMostTurn, std::min(kMostTurn, -p.yaw - eye));
+  p.yaw = -(eye + off);
+}
 /* from the pose (centimetres from the panel's middle: x to the right, y upwards, z the distance) to that, following it little by little:
    whoever looks at a panel moves some 25 cm to each side. `seen` false (no face): back to the middle, slowly */
 struct Head {
