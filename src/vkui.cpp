@@ -3935,6 +3935,32 @@ void Hud::dibujaPanel(int vw, int vh) {
           const float far = kThere[k].far * apart, size = 1.0f / (1.0f + 0.10f * far);
           const float w = kThere[k].w * card.w * size, hh = kThere[k].h * card.h * size;
           const float x = cx + (kThere[k].x * size + lean * 0.022f * far) * card.w - w * 0.5f, yy = cy + (kThere[k].y * size) * card.h - hh * 0.5f;
+          if (k == 0 && it.fondo >= 1) {   /* the wallpaper in 3D: what floats, at three distances, or the hills of its relief */
+            static const float kSpots[][4] = {{0.07f, 0.30f, 2.5f, 1.0f}, {0.15f, 0.78f, 1.6f, 0.7f}, {0.24f, 0.16f, 1.4f, 0.5f}, {0.36f, 0.10f, 2.6f, 0.4f}, {0.46f, 0.88f, 1.8f, 0.8f}, {0.55f, 0.12f, 1.3f, 0.7f},
+                                             {0.68f, 0.90f, 2.4f, 0.5f}, {0.80f, 0.16f, 1.7f, 0.9f}, {0.90f, 0.62f, 1.4f, 1.0f}, {0.94f, 0.22f, 2.5f, 0.5f}, {0.04f, 0.62f, 1.5f, 0.6f}, {0.87f, 0.86f, 2.0f, 0.6f},
+                                             {0.12f, 0.50f, 2.2f, 0.4f}, {0.30f, 0.92f, 2.4f, 0.5f}, {0.62f, 0.06f, 2.2f, 0.3f}, {0.97f, 0.45f, 2.0f, 0.4f}};
+            if (it.fondo == 1) {
+              for (int l = 0; l < 3; l++) {
+                const float lw = card.w * (0.62f - 0.10f * (float)l), lh = card.h * (0.34f + 0.16f * (float)l), shift = lean * 0.022f * (2.6f - 0.6f * (float)l) * apart * card.w;
+                const float lx = std::max(card.x + 2.0f, std::min(card.x + card.w - lw - 2.0f, card.x + card.w * (l == 1 ? 0.36f : l ? 0.02f : 0.16f) + shift));
+                mask9({lx, card.y + card.h - lh, lw, lh}, 1, std::min(10.0f, lh * 0.5f), accent[0], accent[1], accent[2], 0.08f + 0.07f * (float)l);
+              }
+              continue;
+            }
+            for (const auto &p : kSpots) {
+              const float r = (it.fondo == 2 ? 9.0f : it.fondo == 5 ? 13.0f : it.fondo == 3 ? 3.4f : 1.9f) * (0.5f + p[3]) / (1.0f + 0.10f * p[2] * apart);
+              const float x = card.x + p[0] * card.w + lean * 0.022f * p[2] * apart * card.w, yy2 = card.y + p[1] * card.h;
+              if (x - r < card.x + 1.0f || x + r > card.x + card.w - 1.0f || yy2 - r < card.y + 1.0f || yy2 + r > card.y + card.h - 1.0f) continue;
+              const bool ring = it.fondo == 2, soft = it.fondo == 5, white = it.fondo == 3;
+              const float cr = white ? 0.95f : ring || soft ? accent[0] : 0.86f, cg = white ? 0.96f : ring || soft ? accent[1] : 0.91f, cb = white ? 1.0f : ring || soft ? accent[2] : 1.0f;
+              mask9({x - r, yy2 - r, 2.0f * r, 2.0f * r}, 0, r, cr, cg, cb, soft ? 0.20f : ring ? 0.62f : 0.80f);
+              if (ring) {
+                mask9({x - r + 1.4f, yy2 - r + 1.4f, 2.0f * r - 2.8f, 2.0f * r - 2.8f}, 0, r - 1.4f, 0.12f, 0.17f, 0.25f, 0.92f);
+                mask9({x - r * 0.52f, yy2 - r * 0.58f, r * 0.42f, r * 0.42f}, 0, r * 0.21f, 0.95f, 0.97f, 1.0f, 0.85f);
+              }
+            }
+            continue;
+          }
           if (k == 0) {   /* the wallpaper: two soft lights, within the card */
             for (int l = 0; l < 2; l++) {
               const float lw = card.w * (l ? 0.34f : 0.46f), lx = std::max(card.x, std::min(card.x + card.w - lw, cx + (l ? 0.10f : -0.40f) * card.w + lean * 0.022f * far * card.w));

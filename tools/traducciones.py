@@ -1269,6 +1269,14 @@ T = {
 "Un vídeo dentro de una ventana lleva su propio relieve, con la red de profundidad": ("A video inside a window has its own relief, with the depth network", "Une vidéo dans une fenêtre a son propre relief, avec le réseau de profondeur", "Ein Video in einem Fenster hat sein eigenes Relief, mit dem Tiefennetz", "窗口中的视频借助深度网络拥有自己的立体感", "ウィンドウ内の動画は奥行きネットワークで独自の立体感を持ちます"),
 "Full 3D mode apagado": ("Full 3D mode off", "Full 3D mode désactivé", "Full 3D mode aus", "Full 3D mode 已关闭", "Full 3D mode オフ"),
 "Full 3D mode encendido: el escritorio pasa a 3D": ("Full 3D mode on: the desktop goes into 3D", "Full 3D mode activé : le bureau passe en 3D", "Full 3D mode an: der Desktop geht in 3D", "Full 3D mode 已开启：桌面进入 3D", "Full 3D mode オン：デスクトップが 3D になります"),
+"Fondo: {}": ("Wallpaper: {}", "Fond : {}", "Hintergrund: {}", "壁纸：{}", "壁紙：{}"),
+"El de Plasma": ("Plasma's", "Celui de Plasma", "Der von Plasma", "Plasma 的壁纸", "Plasma の壁紙"),
+"El de Plasma, en relieve": ("Plasma's, in relief", "Celui de Plasma, en relief", "Der von Plasma, mit Relief", "Plasma 壁纸（立体）", "Plasma の壁紙（立体）"),
+"Burbujas": ("Bubbles", "Bulles", "Seifenblasen", "气泡", "シャボン玉"),
+"Nieve": ("Snow", "Neige", "Schnee", "雪", "雪"),
+"Estrellas": ("Stars", "Étoiles", "Sterne", "星星", "星"),
+"Luces": ("Lights", "Lumières", "Lichter", "光斑", "光"),
+"Lo que flota va delante del fondo de Plasma, con sus iconos, y detrás de todas las ventanas · se nota al momento": ("What floats goes in front of Plasma's wallpaper, with its icons, and behind every window · seen at once", "Ce qui flotte passe devant le fond de Plasma, avec ses icônes, et derrière toutes les fenêtres · visible aussitôt", "Was schwebt, liegt vor Plasmas Hintergrund mit seinen Symbolen und hinter allen Fenstern · sofort sichtbar", "漂浮物位于 Plasma 壁纸及其图标之前、所有窗口之后 · 立即生效", "浮かぶものは Plasma の壁紙とアイコンの前、すべてのウィンドウの後ろ · すぐに反映"),
 }
 
 from traducciones_ru import RU

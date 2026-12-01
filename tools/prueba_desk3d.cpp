@@ -121,8 +121,52 @@ int main() {
     CHECK(o.depth == 150 && o.head == 0 && !o.videos, "what serve.conf says");
     CHECK(options({{"full3d_profundidad", "900"}}).depth == kMost && options({{"full3d_profundidad", "x"}}).depth == 100, "out of range and what is not a number");
     Options back;
-    CHECK(readOrder(order(o), back) && back.depth == 150 && back.head == 0 && !back.videos && !readOrder("nothing", back), "the order there and back");
+    o.backdrop = kSnow;
+    CHECK(options({{"full3d_fondo", "nieve"}}).backdrop == kSnow && options({{"full3d_fondo", "x"}}).backdrop == kPlain && backdropOf(backdropKey(kLights)) == kLights, "the wallpaper");
+    CHECK(readOrder(order(o), back) && back.backdrop == kSnow && back.depth == 150 && back.head == 0 && !back.videos && !readOrder("nothing", back), "the order there and back");
     CHECK(gain(0.0) == 0.0f && std::fabs(gain(1.0) * kPlane * 3840.0 - 9.98) < 0.01, "as it comes, the wallpaper is at the panel's limit");
+  }
+
+  /* ---- the wallpaper in 3D ---- */
+  {
+    bool over = true;
+    for (int k = 1; k < 30; k++) over = over && behind(k, true) > kBackdropNear && behind(k + 1, true) < behind(k, true);
+    CHECK(over && behind(0, true) == kPlane && places(three, true)["b"] == kFirstOver, "with one, the windows leave it room behind them");
+    Wallpaper wp;
+    const int N = 40;
+    std::vector<uint8_t> scr((size_t)N * N * 4, 0);
+    for (int y = 0; y < N; y++)
+      for (int x = 0; x < N; x++) scr[((size_t)y * N + x) * 4] = (uint8_t)(x * 5), scr[((size_t)y * N + x) * 4 + 1] = (uint8_t)(y * 5), scr[((size_t)y * N + x) * 4 + 3] = 255;
+    auto window = [&](int x0, int x1) { return [=](int x, int) { return x < x0 || x >= x1; }; };
+    wp.look(scr, N, window(4, 39));
+    CHECK(!wp.due(10.0), "almost all covered: not yet");
+    wp.look(scr, N, window(16, 40));
+    CHECK(wp.due(10.0), "with enough of it seen, it is due");
+    const std::vector<uint8_t> w1 = wp.whole(10.0);
+    bool filled = true, kept = true;
+    for (int y = 0; y < N; y++)
+      for (int x = 0; x < N; x++) {
+        const uint8_t *p = &w1[((size_t)y * N + x) * 4];
+        filled = filled && p[3] == 255;
+        if (x < 4) kept = kept && p[0] == x * 5 && p[1] == y * 5;
+      }
+    CHECK(filled && kept, "what is seen as it is, and what is not filled with what is around");
+    CHECK(!wp.due(11.0) && !wp.due(30.0), "the same one is not asked for again");
+    wp.look(scr, N, window(0, 0));
+    CHECK(wp.due(30.0), "with much more of it seen, again");
+    wp.whole(30.0);
+    for (uint8_t &c : scr) c = (uint8_t)(c + 90);
+    wp.look(scr, N, window(0, 0));
+    CHECK(wp.due(40.0), "another picture, again");
+    std::vector<uint8_t> netMap(16 * 16), gr;
+    for (int k = 0; k < 256; k++) netMap[(size_t)k] = (uint8_t)(k % 16 * 17);
+    groundOf(netMap, 16, 64, 36, 1.0, gr);
+    CHECK(gr[0] == 0 && gr[63] == (uint8_t)std::lround(255 * kBackdropNear) && gr[40] > gr[20], "its relief, from the wallpaper's depth to where the windows begin");
+    Depths dg;
+    dg.step(places(three, true), 10.0);
+    std::vector<uint8_t> mg;
+    paint(three, dg, 0, 0, 1920, 1080, 64, 36, mg, nullptr, nullptr, &gr);
+    CHECK(mg[35 * 64 + 60] == gr[35 * 64 + 60] && mg[10 * 64 + 40] == (uint8_t)std::lround(255 * kPlane), "behind the windows, and only there");
   }
 
   /* ---- what KWin draws out of its place ---- */

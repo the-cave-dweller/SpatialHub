@@ -60,7 +60,7 @@ public:
        (`estadosOpc[k]` 0: it is there) or in grey (1: it is downloaded on clicking it; 2: not possible now). `elegido`, the
        set one (-1 = none) */
     /* Escena (2.0): a drawing of the desktop in 3D, `frac` = how far apart its windows are (0..2), `valor` = it follows the mouse as the
-       desktop follows the head (as much as `elegido` says, in percent) */
+       desktop follows the head (as much as `elegido` says, in percent), `fondo` = its wallpaper (desk3d::Backdrop) */
     enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable, Escena };
     Tipo tipo = Nota;
     std::string rotulo, nota;
@@ -108,6 +108,7 @@ public:
     /* (v1.16) half of the width: 0 = whole, 1 = the left one, 2 = the right one (consecutive ones go side by side; with the
        debug view, at the top and bottom of the column). `centrado`: the checkbox and its label in the middle of the row */
     int lado = 0;
+    int fondo = 0;
     bool centrado = false;
     std::vector<int> estadosOpc;   /* Desplegable; (v1.86) and Opciones: 2 = in grey, it cannot be chosen (its help says why) */
     /* (v1.18) the ReShade effects (Rodolfo: «the shaders must have a toggle pill»): `pildora`, an Interruptor with the

@@ -108,6 +108,11 @@ struct Session::Impl {
   std::vector<Video> videos;
   int nextId = 1, lastGiven = 0;
   bool netReady = false, netBusy = false, videosMoved = false, videosOn = true;
+  int backdrop = kPlain;
+  std::vector<uint8_t> wallMap;   /* the network's, of the wallpaper */
+  int wallSide = 0;
+  bool wallNew = false;
+  std::atomic<double> wallSeen{1.0};
   long netMaps = 0;
   double netMs = 0.0;
   std::string model;
@@ -176,6 +181,10 @@ void Session::Impl::run() {
   std::vector<Window> panelsNow;
   Moves moves;
   double flatNow = 0.0;
+  Wallpaper wallpaper;
+  std::vector<uint8_t> ground, wallMapNow;
+  int wallSideNow = 0, backdropWas = kPlain;
+  double relief = 0.0, reliefDrawn = -1.0;
   bool wasLoose = false;
   videoregions::Finder finder;
   std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
@@ -211,7 +220,7 @@ void Session::Impl::run() {
         }
         stack = focus.on(seen, screen);
         stack.insert(stack.end(), panelsNow.begin(), panelsNow.end());
-        std::map<std::string, double> places = desk3d::places(stack);
+        std::map<std::string, double> places = desk3d::places(stack, backdropWas != kPlain);
         again = true;
         to.swap(places);
       }
@@ -248,6 +257,32 @@ void Session::Impl::run() {
       finder.follow(names, boxes);
     }
     const double dt = std::max(0.0, now - steppedAt);
+    /* the wallpaper: where it is seen, and its own relief if that is what is chosen */
+    int chosen = kPlain;
+    {
+      std::lock_guard<std::mutex> g(lock);
+      chosen = netReady || backdrop != kRelief3d ? backdrop : kPlain;
+    }
+    if (chosen != backdropWas) backdropWas = chosen, dirty = again = true;
+    const int topW = 1920, topH = screen.w > 0 ? std::max(1, 1920 * screen.h / screen.w) : 0;
+    if (chosen == kRelief3d && side > 0 && flatNow <= 0.0 && moves.loose.empty() && (int)top.size() == topW * topH) {
+      wallpaper.look(seenSmall, side, [&](int x, int y) { return top[(size_t)(y * topH / side) * topW + (size_t)(x * topW / side)] == 0; });
+      std::lock_guard<std::mutex> g(lock);
+      if (!netBusy && wallpaper.due(now)) {
+        netBusy = hasWork = true;
+        workPart = Part{};
+        workPart.id = -1, workSide = wallpaper.side;
+        workPx = wallpaper.whole(now);
+        work.notify_all();
+      }
+    }
+    {
+      std::lock_guard<std::mutex> g(lock);
+      if (wallNew) wallNew = false, wallMapNow = wallMap, wallSideNow = wallSide, reliefDrawn = -1.0;
+    }
+    const double reliefGoal = chosen == kRelief3d && !wallMapNow.empty() ? 1.0 : 0.0;
+    relief += std::max(-dt / 0.6, std::min(dt / 0.6, reliefGoal - relief));
+    if (relief != reliefDrawn) again = true;
     std::vector<Video> shown;
     bool changing = false;
     {
@@ -294,7 +329,12 @@ void Session::Impl::run() {
         if (!v.map.empty())
           contents.push_back({v.window, screen.x + v.box.x0 * screen.w, screen.y + v.box.y0 * screen.h, screen.x + v.box.x1 * screen.w, screen.y + v.box.y1 * screen.h,
                               v.map.data(), v.side, v.side, v.amount});
-      paint(stack, depths, screen.x, screen.y, screen.w, screen.h, w, h, grounds, &top, &moves.loose);
+      if (relief > 0.0 && relief != reliefDrawn) groundOf(wallMapNow, wallSideNow, w, h, relief, ground);
+      reliefDrawn = relief;
+      paint(stack, depths, screen.x, screen.y, screen.w, screen.h, w, h, grounds, &top, &moves.loose, relief > 0.0 ? &ground : nullptr);
+      size_t open = 0;
+      for (size_t k = 0; k < top.size(); k += 3) open += top[k] == 0;
+      wallSeen = top.empty() ? 0.0 : 3.0 * (double)open / (double)top.size();
       paintContents(stack, depths, contents, screen.x, screen.y, screen.w, screen.h, w, h, grounds, top);
       flatten(grounds, flatNow);
       rg.resize(grounds.size() * 2);
@@ -385,6 +425,10 @@ void Session::Impl::net() {
       told = true;
       continue;
     }
+    if (part.id < 0) {   /* the wallpaper's */
+      wallMap.swap(out), wallSide = depth.size(), wallNew = true;
+      continue;
+    }
     netMaps++, netMs += depth.lastMs();
     for (Video &v : videos)
       if (v.id == part.id) v.map.swap(out), v.side = depth.size(), videosMoved = true;
@@ -415,10 +459,11 @@ bool Session::due(Part &part) {
   return true;
 }
 
-void Session::setVideos(bool on) {
+void Session::choose(const Options &o) {
   std::lock_guard<std::mutex> g(d->lock);
-  d->videosOn = on;
+  d->videosOn = o.videos, d->backdrop = o.backdrop;
 }
+double Session::wallpaperSeen() const { return d->wallSeen.load(); }
 
 void Session::give(const Part &part, std::vector<uint8_t> &rgba, int side) {
   std::lock_guard<std::mutex> g(d->lock);
