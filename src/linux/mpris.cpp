@@ -2,7 +2,7 @@
 #include "bususuario.h"
 
 #ifdef HAVE_SDBUS
-#include <systemd/sd-bus.h>
+#include "sdbus.h"
 
 #include <cstring>
 #include <vector>

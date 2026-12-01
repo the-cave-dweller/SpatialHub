@@ -47,6 +47,16 @@ pkg_check_modules(ATTRACT egl glesv2 wayland-egl)   # optional: the covers of th
 pkg_check_modules(WAYLAND_CURSOR wayland-cursor)   # optional: the theme's arrow over the panel and its veil
 pkg_check_modules(PIPEWIRE libpipewire-0.3)        # optional: the capture's frames
 pkg_check_modules(LIBSYSTEMD libsystemd)           # optional: notice through the portal (sd-bus)
+# (v1.95) without systemd, the same library comes with elogind or on its own (basu)
+if(NOT LIBSYSTEMD_FOUND)
+  pkg_check_modules(LIBSYSTEMD libelogind)
+endif()
+if(NOT LIBSYSTEMD_FOUND)
+  pkg_check_modules(LIBSYSTEMD basu)
+  if(LIBSYSTEMD_FOUND)
+    add_compile_definitions(HAVE_BASU=1)
+  endif()
+endif()
 pkg_check_modules(XKBCOMMON xkbcommon)             # optional: which symbol Shift+number gives (global shortcuts)
 pkg_check_modules(VULKAN REQUIRED vulkan)          # all the drawing goes through Vulkan
 pkg_check_modules(OPENCV opencv5)   # optional: head tracking (face, eyes, triangulation)
@@ -244,7 +254,7 @@ target_compile_options(reshadefx PRIVATE -w)
 add_executable(odysseyvk
   src/main.cpp
   src/profjuego.cpp
-  src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/entorno.cpp
+  src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/entorno.cpp ${PLAT}/service.cpp
   src/ajuste.cpp
   src/sha3.c
   ${PLAT_LENS}
@@ -292,7 +302,7 @@ add_dependencies(odysseyvk shaders fuentes)
 target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 
 if(WAYLAND_CLIENT_FOUND)
-  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/desk_session.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
+  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/desk_session.cpp ${PLAT}/wallpaper.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
     target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)
@@ -435,7 +445,7 @@ install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 # it if it is next to `odysseyvk`; otherwise, `odysseyvk ajustes`.
 if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
-                 src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
+                 src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
                  src/efectos.cpp
                  ${PROTO_GEN})
   add_dependencies(odysseyvk-panel fuentes)
@@ -480,6 +490,8 @@ if(WAYLAND_CLIENT_FOUND)
   install(TARGETS odysseyvk-panel RUNTIME DESTINATION bin)
 endif()
 install(FILES udev/70-odysseyvk.rules DESTINATION /etc/udev/rules.d)
+# (v1.96) the desktop's wallpaper; each user's copy is put when it is turned on (src/wallpaper.h)
+install(DIRECTORY plasma/org.spatialhub.wallpaper DESTINATION share/odysseyvk/plasma)
 # the default calibration (src/calib.cpp): one unit's, for whoever has not read their own
 install(FILES calib/3DStackCorrection_A.png calib/3DStackCorrection_B.png calib/SR+CALCAM.bin calib/SR+CALET.bin
         DESTINATION share/odysseyvk/calib)

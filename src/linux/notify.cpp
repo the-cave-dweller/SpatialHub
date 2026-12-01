@@ -1,7 +1,7 @@
 #include "notify.h"
 #include "bususuario.h"
 
-#include <systemd/sd-bus.h>
+#include "sdbus.h"
 
 #include <cerrno>
 #include <cstring>

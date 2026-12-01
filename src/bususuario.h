@@ -9,7 +9,7 @@
 #ifdef HAVE_SDBUS
 #include <cstdlib>
 #include <string>
-#include <systemd/sd-bus.h>
+#include "sdbus.h"
 
 inline int abrirBusUsuario(sd_bus **bus) {
   int r = sd_bus_open_user(bus);

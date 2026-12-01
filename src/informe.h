@@ -21,6 +21,7 @@
 #pragma once
 
 #include "monitor.h"
+#include "service.h"
 #include "supported_monitors.h"
 #include "util.h"
 
@@ -217,7 +218,7 @@ inline std::string diagnostico() {
   }
   {
     std::string reg;
-    runCapture("journalctl --user -u odysseyvk-serve -b --no-pager -o cat -n 1500 2>/dev/null", reg);
+    runCapture(service::logCommand(1500).c_str(), reg);   /* (v1.95) the journal's or, without systemd, its own log */
     const std::vector<std::string> v = filtrarRegistro(reg);
     t += "Registro del servicio (" + std::to_string(v.size()) + " renglones):\n";
     for (const std::string &l : v) t += "  " + l + "\n";

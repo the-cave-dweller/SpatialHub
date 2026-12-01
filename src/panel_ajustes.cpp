@@ -1386,7 +1386,7 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     /* the performance tab refreshes itself, once per second */
-    if ((st.pestana == 3 || st.pestana == 4 || st.depuracion) && reloj() - miradaRend >= 1.0) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */
+    if ((st.pestana == 3 || st.pestana == 4 || st.pestana == 6 || st.depuracion) && reloj() - miradaRend >= 1.0) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */
       miradaRend = reloj();
       rellenar();
       repintar = true;
