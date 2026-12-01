@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.73 (rama `caratulas-adorno`, sin publicar): Juegos corre sin parpadear (v1.73)
+
+- Rodolfo, con la 1.72: «se sienten parpadeos en el desplazamiento de los juegos», «es al hacer scroll up o down». MEDIDO en un KWin aparte a 4K: 128 de 987 pintadas se escribieron en un lienzo que el compositor todavía enseñaba; el desplazamiento por el borde
+  repintaba sin esperarlo. Ahora corre con los cuadros del compositor y, si los tres lienzos están ocupados, espera uno: 0 de 1516, a un cuadro cada 6,9 ms. Los trozos repintados son iguales que el cuadro entero (196 de 196). Y con la lista en marcha las carátulas que pasan por
+  debajo de un ratón quieto ya no se encienden y apagan una tras otra.
+- **Las carátulas al frente, a los 12 s** («12 seg»; `caratulas_reposo`), y en cada refresco de la pantalla (uno de cada dos por encima de 100 Hz): el tope de 60 por segundo enseñaba algunos dos veces (a 85 Hz, 42 por segundo). El registro dice cuántos cuadros, el hueco mayor y los tardíos.
+
 ## Versión 1.72 (rama `caratulas-adorno`, sin publicar): las carátulas al frente cuando nadie toca el panel (v1.72)
 
 - Rodolfo: «luego de un tiempo sin tocar la pantalla en windows se esconde la interfaz y las caratulas de juego toman control al frente [...] se mantienen ahi hazta que el usuario mueve el mouse y ya vuelven a su

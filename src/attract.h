@@ -1,7 +1,8 @@
 /* attract.h — (v1.72) the panel at rest: after a while without anybody touching it the interface hides and the games' covers come to the
    front, turning slowly, until the mouse moves and everything goes back to its place. Rodolfo: «luego de un tiempo sin tocar la pantalla
    se esconde la interfaz y las caratulas de juego toman control al frente [...] se mantienen ahi hasta que el usuario mueve el mouse y ya
-   vuelven a su lugar para uso normal, son como con fin de adornar»; and about the time: «como 15 seg estara bien?».
+   vuelven a su lugar para uso normal, son como con fin de adornar»; and about the time: «como 15 seg estara bien?», and
+   then «12 seg».
 
    Here, when, and where each cover is; it is drawn on the card by src/linux/attract_gl.cpp (the panel is painted on the CPU: MEASURED,
    some 50 ms per whole frame on 4K). Alone, without a window: tools/prueba_attract.cpp */

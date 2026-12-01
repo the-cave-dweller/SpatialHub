@@ -506,7 +506,7 @@ Valores leer() {
   v.caratulasCamara = si(de("caratulas_camara"), false);
   {   /* (v1.72) */
     const std::string cr = strLower(de("caratulas_reposo"));
-    v.caratulasReposo = cr.empty() ? 15 : cr == "no" ? 0 : std::max(0, std::min(3600, std::atoi(cr.c_str())));
+    v.caratulasReposo = cr.empty() ? 12 : cr == "no" ? 0 : std::max(0, std::min(3600, std::atoi(cr.c_str())));
   }
   v.desenfoqueSiempre = de("desenfoque") == "siempre";
   v.desenfoque = v.desenfoqueSiempre || si(de("desenfoque"), true);
@@ -4515,7 +4515,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     /* (v1.72) the panel at rest (attract.h) */
     Hud::ItemPanel cr;
     cr.tipo = Hud::ItemPanel::Opciones, cr.rotulo = idioma::tr("Carátulas al frente sin tocar nada");
-    cr.opciones = {idioma::tr("No"), "15 s", "30 s", "60 s"};
+    cr.opciones = {idioma::tr("No"), "12 s", "30 s", "60 s"};
     cr.elegido = v.caratulasReposo <= 0 ? 0 : v.caratulasReposo <= 20 ? 1 : v.caratulasReposo <= 45 ? 2 : 3;
     cr.ayuda = idioma::tr("Al rato sin tocar el panel, la interfaz se esconde y las carátulas de tus juegos pasan al frente; al mover el ratón vuelven a su sitio. Ese es el tiempo en Juegos; en las otras pestañas, nunca antes de un minuto.");
     if (v.animaciones) pon(cr, "caratulas_reposo");
@@ -5136,7 +5136,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id == "caratulas_reposo") {
-    static const char *const kChoice[] = {"no", "15", "30", "60"};
+    static const char *const kChoice[] = {"no", "12", "30", "60"};
     if (sub < 0 || sub > 3 || !fija("caratulas_reposo", kChoice[sub])) return false;
     if (aviso) *aviso = sub == 0 ? std::string(idioma::tr("las carátulas no salen al frente")) : idioma::trf("las carátulas salen al frente a los {} s", {kChoice[sub]});
     return true;

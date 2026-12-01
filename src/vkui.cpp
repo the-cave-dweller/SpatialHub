@@ -3451,7 +3451,20 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
   }
   /* the list scrolls smoothly: the wheel says where to (`corrida`) and what is seen follows it */
+  /* (v1.73) Juegos, by its edges: by the time since the last painting, and while it runs there is something animating, so whoever paints
+     does it once per frame of the compositor */
+  const float running_ = edgeSpeed();
+  {
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (running_ != 0.0f && animar_) {
+      if (edgeAt_ > 0.0) st_.corrida = std::max(0.0f, std::min(tope, st_.corrida + running_ * (float)std::min(0.05, t - edgeAt_)));
+      edgeAt_ = t, animando_ = true;
+    } else {
+      edgeAt_ = -1.0;
+    }
+  }
   const float corr = anima(clv(5, (uint64_t)st_.pestana), st_.corrida, 0.055f, 320.0f);
+  const bool running = st_.pestana == 1 && (running_ != 0.0f || std::fabs(corr - st_.corrida) > 3.0f);
   /* and on changing tabs the contents come in: they rise ten points and become opaque. The clipping comes down with them,
      so that what is seen is still the body's box */
   /* (not when the panel opens: it already appears whole, and the contents coming in would force repainting it every
@@ -3841,7 +3854,8 @@ void Hud::dibujaPanel(int vw, int vh) {
            into 3D by itself. */
         const Rect cara{z.caja.x, y, z.caja.w, z.caja.w * 1.5f};
         /* (v1.16) inside a game, the other covers in grey and still: only that game's in colour */
-        const bool hov = hovFila && !it.gris;
+        /* (v1.73) with the list running, the covers that pass under a still mouse do not light up and go out one after another */
+        const bool hov = hovFila && !it.gris && !running;
         const float tenue = it.gris ? 0.40f : 1.0f;
         if (cara.y + 0.5f * cara.h > panelCuerpo_.y && cara.y + 0.5f * cara.h < panelCuerpo_.y + panelCuerpo_.h) coverBoxes_.push_back({(int)i, cara});
         /* (v1.18) the card tilts towards the mouse (Rodolfo: «una inclinacion de las tarjetas de juego hacia la posicion
@@ -4036,6 +4050,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         for (size_t k = 0; k < z.subs.size() && k < it.ayudas.size(); k++)
           if (z.subs[k].inside(mx_, my_)) ayudaRaton = it.ayudas[k];
       /* (v1.15) a cover's gear: its help goes in ayudas[0] */
+      if (it.tipo == ItemPanel::Juego && running) break;
       if (it.tipo == ItemPanel::Juego && z.subs.size() > 1 && !it.ayudas.empty() && z.subs[1].inside(mx_, my_))
         ayudaRaton = it.ayudas[0];
       if (it.tipo == ItemPanel::Juego && z.subs.size() > 2 && it.ayudas.size() > 1 && z.subs[2].inside(mx_, my_))
@@ -4645,6 +4660,7 @@ float Hud::edgeSpeed() const {
 
 bool Hud::autodesplazar(float dt) {
   if (const float v = edgeSpeed(); v != 0.0f && autoDir_ == 0) {
+    if (animar_) return false;   /* (v1.73) it goes in the painting itself, a frame of the compositor each time (dibujaPanel) */
     const float before = st_.corrida;
     st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), before + v * std::max(0.0f, std::min(dt, 0.1f))));
     return st_.corrida != before;

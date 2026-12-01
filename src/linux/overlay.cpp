@@ -260,6 +260,7 @@ struct Overlay::Impl {
      measured with one scale and the window with another: the hits fell 20 % off (the cross did not close and the slider
      jumped to its limit; Rodolfo saw it with 0.84). */
   double escalaMonGeom = 0.0;
+  double busySince = -1.0;        /* (v1.73) since when all the canvases are the compositor's */
   bool sucio = false;             /* the panel asks to be painted: it is painted ONCE per batch of events */
   /* the veil (experimental branch): with the panel open over a game, a transparent layer that covers the whole screen under
      the panel. It keeps the mouse: the game sees neither movement nor clicks, its locked cursor is released, and a click on
@@ -572,6 +573,12 @@ struct Overlay::Impl {
   attract::Head restFace;
   bool headSeen = false;
   double headCm[3] = {0.0, 0.0, 60.0};
+  /* what it drew, for the log (measure before supposing): frames, the longest gap between two, how many took over a refresh and a half more
+     than the usual one, and how many times the compositor called */
+  double restCall = 0.0, restCalled = -1.0;
+  int restSkip = 0;
+  long restFrames = 0, restCalls = 0, restLate = 0;
+  double restGap = 0.0, restUsual = 0.0;
   bool restHere = false;          /* the mouse is on it */
   double restX = 0.0, restY = 0.0, restAt = 0.0, restDrawn = -1.0, touched = clockNow();
   static void restConfigure(void *data, zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h) {
@@ -615,10 +622,23 @@ struct Overlay::Impl {
     if (!rest.shown()) return;
     restFrame = wl_surface_frame(restSurf);
     wl_callback_add_listener(restFrame, &restFrameListener, this);
-    if (restDrawn >= 0.0 && now - restDrawn < 1.0 / 62.0) {   /* 60 a second are enough for an ornament */
+    restCalls++;
+    /* each refresh of the screen, or one of every two (three, four) over 100 Hz: always the same number, as a cap in between shows some
+       twice. `restCall` is the compositor's own pace */
+    if (restCalled > 0.0) restCall = restCall > 0.0 ? restCall + 0.1 * (std::min(now - restCalled, 2.0 * restCall) - restCall) : now - restCalled;
+    restCalled = now;
+    const int each = restCall > 0.0 ? std::max(1, (int)std::ceil(0.0099 / restCall - 0.05)) : 1;
+    if (restDrawn >= 0.0 && ++restSkip < each) {   /* 60 a second are enough for an ornament */
       wl_surface_commit(restSurf);
       return;
     }
+    if (restDrawn >= 0.0) {
+      const double gap = now - restDrawn;
+      restUsual = restUsual > 0.0 ? restUsual + 0.05 * (std::min(gap, 2.0 * restUsual) - restUsual) : gap;
+      restGap = std::max(restGap, gap), restLate += gap > 1.5 * restUsual;
+    }
+    restFrames++;
+    restSkip = 0;
     restFace.follow(headSeen, headCm[0], headCm[1], headCm[2], restDrawn >= 0.0 ? now - restDrawn : 0.0);
     restGl->head(restFace.x, restFace.y);
     restDrawn = now;
@@ -644,6 +664,12 @@ struct Overlay::Impl {
   /* outside the callbacks: what has gone is taken away */
   void restTick() {
     if (!restSurf || rest.shown()) return;
+    if (restFrames > 1) {
+      std::printf("[rest] %ld frames in %.1f s (%ld calls of the compositor): the usual gap %.1f ms, the longest %.1f, %ld late\n", restFrames, clockNow() - restAt, restCalls, 1000.0 * restUsual,
+                  1000.0 * restGap, restLate);
+      std::fflush(stdout);
+    }
+    restFrames = restCalls = restLate = 0, restGap = restUsual = restCall = 0.0, restCalled = -1.0, restSkip = 0;
     restGl.reset();
     restCovers.clear();
     if (restFrame) wl_callback_destroy(restFrame);
@@ -1038,6 +1064,20 @@ struct Overlay::Impl {
                   escalaGeom, hud.scale());
       ajustaGeometria();
     }
+    /* (v1.73) all the canvases of this size are still the compositor's: it waits for one, and paints nothing meanwhile. Writing on one of
+       them is seen as a flicker. MEASURED scrolling Juegos on 4K (Rodolfo: «se sienten parpadeos en el desplazamiento de los juegos»): 128 of
+       987 frames went on a canvas being shown. After 100 ms without any (the layer covered), as before */
+    if (lienzoPuesto) {
+      int ofThis = 0, loose = 0;
+      for (Bloque *b : bloques)
+        if (b->ancho == bufAncho && b->alto == altoLienzo()) ofThis++, loose += b->libre ? 1 : 0;
+      if (ofThis < 3 || loose > 0) busySince = -1.0;
+      else if (busySince < 0.0) busySince = ahoraSeg();
+      if (busySince >= 0.0 && ahoraSeg() - busySince < 0.1) {
+        sucio = true;
+        return;
+      }
+    }
     if (entornoOdyssey("ODYSSEYVK_DEBUG_UI"))
       std::printf("[depurar capa] al dibujar: hud %.2f | recorte ox=%.0f buf=%dx%d\n",
                   hud.scale(), ox, bufAncho, bufAlto);
@@ -1058,6 +1098,7 @@ struct Overlay::Impl {
 
     /* ARGB8888 not premultiplied (wl_shm asks for it like that) */
     Bloque *bl = nullptr;
+    bool tomadoOcupado = false;
     std::string err;
     for (Bloque *candidato : bloques)
       if (candidato->libre && candidato->ancho == bufAncho && candidato->alto == altoLienzo()) {
@@ -1072,7 +1113,7 @@ struct Overlay::Impl {
       for (Bloque *b : bloques) deEste += b->ancho == bufAncho && b->alto == altoLienzo() ? 1 : 0;
       if (deEste >= 3)
         for (Bloque *b : bloques)
-          if (!bl && b != ultimoBloque && b->ancho == bufAncho && b->alto == altoLienzo()) bl = b, bl->pintado = false;
+          if (!bl && b != ultimoBloque && b->ancho == bufAncho && b->alto == altoLienzo()) bl = b, bl->pintado = false, tomadoOcupado = true;
     }
     if (!bl) {
       /* if the card's size changed, the old canvases are no longer any use */
@@ -1235,9 +1276,9 @@ struct Overlay::Impl {
       const auto tP2 = std::chrono::steady_clock::now();
       static double tAnterior = 0.0;
       const double tAhora = ahoraSeg();
-      std::printf("[depurar capa] cuadro de %dx%d, zona de %dx%d: pintado %.1f ms, conversion y envio %.1f ms · a %.1f ms del anterior%s\n", bufAncho,
+      std::printf("[depurar capa] cuadro de %dx%d, zona de %dx%d: pintado %.1f ms, conversion y envio %.1f ms · a %.1f ms del anterior%s%s\n", bufAncho,
                   bufAlto, tw, th, std::chrono::duration<double, std::milli>(tP1 - tP0).count(),
-                  std::chrono::duration<double, std::milli>(tP2 - tP1).count(), (tAhora - tAnterior) * 1000.0, hud.animando() ? " · algo en camino" : "");
+                  std::chrono::duration<double, std::milli>(tP2 - tP1).count(), (tAhora - tAnterior) * 1000.0, hud.animando() ? " · algo en camino" : "", tomadoOcupado ? " · A CANVAS THE COMPOSITOR STILL HAD" : "");
       tAnterior = tAhora;
     }
   }

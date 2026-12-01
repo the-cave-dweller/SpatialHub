@@ -630,6 +630,7 @@ public:
   bool autodesplazando() const { return autoDir_ != 0 || edgeSpeed() != 0.0f; }
   /* (v1.72) Juegos: how fast its list is going by itself, with the mouse near its top or its bottom (edge_scroll.h); 0 = still */
   float edgeSpeed() const;
+  double edgeAt_ = -1.0;   /* (v1.73) when it last ran */
   /* How much a label measures with the interface's font: to check that a button's text fits its box without looking at the
      screen (with the letters badly measured the labels left their frame). */
   float mideTexto(const std::string &s, float px) const { return textWidth(s, px); }
