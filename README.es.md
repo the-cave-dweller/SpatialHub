@@ -81,13 +81,6 @@ git clone https://github.com/the-cave-dweller/SpatialHub.git && cd SpatialHub &&
 odysseyvk doctor
 ```
 
-Una vez, con el cable USB del monitor enchufado: lee la calibración de la cámara de tu propio monitor, que hace falta para
-el seguimiento de los ojos.
-
-```bash
-odysseyvk ctl calib
-```
-
 Con una tarjeta de AMD, cambia `onnxruntime-cuda cuda cudnn` por `onnxruntime-rocm`. La orden y el servicio se siguen
 llamando `odysseyvk`, el nombre del proyecto hasta la v1.18.
 
@@ -98,7 +91,7 @@ llamando `odysseyvk`, el nombre del proyecto hasta la v1.18.
 | **Escritorio** | KDE Plasma con Wayland: todo. En los demás, `odysseyvk environment` dice qué funciona. [Detalles](docs/ESCRITORIOS.md) (en inglés) |
 | **Tarjeta gráfica** | Hecho y probado en NVIDIA. En AMD, la lectura de la profundidad del juego está probada con el controlador de AMD en una escena de prueba, aún no con juegos de verdad |
 | **Monitor 3D** | Samsung Odyssey 3D G90XF. Para otro monitor 3D sin gafas, el panel tiene un botón para pedirlo |
-| **Windows y macOS** | Todavía no. El código se está preparando: [Windows](docs/PORT-WINDOWS.md), [macOS](docs/PORT-MAC.md), en inglés |
+| **Windows y macOS** | Todavía no. El código se está preparando: [Windows](docs/PORT-WINDOWS.md), [macOS](docs/PORT-MAC.md), en inglés · [cómo se gestionan las variantes](docs/PLATFORMS.md) |
 
 Las cifras de arriba se midieron en una RTX 4090 y una RTX 5080. Cómo se midieron está en [CAMBIOS.md](CAMBIOS.md).
 

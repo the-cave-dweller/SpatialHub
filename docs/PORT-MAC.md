@@ -1,7 +1,8 @@
 # Porting to macOS: the map
 
 Status: **prepared, nothing written** (v1.18). The program is still Linux only. This guide goes with
-[PORT-WINDOWS.md](PORT-WINDOWS.md), which explains how the code is split; here goes what is different on macOS.
+[PORT-WINDOWS.md](PORT-WINDOWS.md), which explains how the code is split, and with [PLATFORMS.md](PLATFORMS.md), how the variants
+are kept together; here goes what is different on macOS.
 
 ## The difference with Windows: macOS is POSIX
 

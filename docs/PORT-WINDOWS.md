@@ -1,7 +1,8 @@
 # Porting to Windows: the map
 
-Status: **first step done** (v1.18). The program is still Linux only; what changes is that the part that talks to the desktop and
-to the devices is apart and counted, so that a port knows what it has to write.
+Status: **first step done** (v1.18). What is published is Linux only; the part that talks to the desktop and to the devices is apart
+and counted, so that a port knows what it has to write. There is a Windows variant that runs on one PC, not published: how it and
+the others are kept together is in [PLATFORMS.md](PLATFORMS.md).
 
 ## How the code is split
 
