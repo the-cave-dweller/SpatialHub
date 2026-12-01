@@ -88,7 +88,7 @@ log=$(mktemp "${TMPDIR:-/tmp}/odysseyvk-screentest.XXXXXX"); trap 'rm -f "$log"'
 echo "(it closes by itself in $seconds s; Ctrl+C in this terminal closes it, not Ctrl+Z)"
 env "${envs[@]}" "$bin" "${args[@]}" > "$log" 2>&1 || echo "the viewer ended with status $?"
 [ -z "${LARGO:-}" ] || cat "$log"
-grep -aE '^\[(aviso|error)\]|\[rastreo\] (no arranco|the camera)' "$log" || true
+grep -aE '^\[(aviso|error|hdr10)\]|\[rastreo\] (no arranco|the camera)' "$log" || true
 # what the tracking saw: without it the test says nothing
 sed -nE 's/.*panel \( *([-0-9.]+), *([-0-9.]+), *([-0-9.]+)\) cm.*/\1 \2 \3/p' "$log" | awk '
   { x=$1; z=$3; if (NR==1) { a=b=x; c=d=z } if (x<a) a=x; if (x>b) b=x; if (z<c) c=z; if (z>d) d=z; sx+=x; sy+=$2; sz+=z }
