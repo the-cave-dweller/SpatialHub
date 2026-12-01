@@ -17,8 +17,10 @@
 namespace entorno {
 
 #ifdef HAVE_WAYLAND_WM
-static void alGlobal(void *data, wl_registry *, uint32_t, const char *iface, uint32_t) {
-  static_cast<std::set<std::string> *>(data)->insert(iface);
+static void alGlobal(void *data, wl_registry *, uint32_t, const char *iface, uint32_t version) {
+  Visto *v = static_cast<Visto *>(data);
+  v->globales.insert(iface);
+  v->versions[iface] = version;
 }
 static void alQuitar(void *, wl_registry *, uint32_t) {}
 #endif
@@ -57,7 +59,7 @@ Visto mira() {
     v.wayland = true;
     wl_registry *reg = wl_display_get_registry(dpy);
     static const wl_registry_listener oye = {alGlobal, alQuitar};
-    wl_registry_add_listener(reg, &oye, &v.globales);
+    wl_registry_add_listener(reg, &oye, &v);
     wl_display_roundtrip(dpy);
     wl_registry_destroy(reg);
     wl_display_disconnect(dpy);

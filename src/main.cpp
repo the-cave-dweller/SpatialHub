@@ -55,7 +55,9 @@
 #include "vkui.h"
 #include "config_dir.h"
 #include "panel_layout.h"
+#include "desk3d.h"
 #include "util.h"
+#include "video_regions.h"
 #include "panel_ajustes.h"
 #include "viewer.h"
 #include "depth.h"
@@ -4109,7 +4111,8 @@ static int cmdCapa(int argc, char **argv) {
   return 0;
 }
 
-/* (2.0) `odysseyvk ctl desk OUTPUT [--exclude UUID]... [--seconds N] [--png F]`: the capture of a whole screen without those windows */
+/* (2.0) `odysseyvk ctl desk OUTPUT [--exclude UUID]... [--seconds N] [--png F] [--net MODEL] [--map F]`: the capture of a whole screen without
+   those windows, the videos that are seen in the others and, with a network, the desktop's map of depth (desk3d.h, video_regions.h) */
 static int cmdDeskCapture(int argc, char **argv) {
   if (argc < 1) return 2;
   std::vector<std::string> out;
@@ -4136,27 +4139,101 @@ static int cmdDeskCapture(int argc, char **argv) {
   const double seconds = std::max(1.0, std::atof(flag(argc, argv, "--seconds").c_str()));
   const auto t0 = std::chrono::steady_clock::now();
   auto age = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
-  double first = -1.0;
+  double first = -1.0, looked = -1.0, lookMs = 0.0;
   uint64_t at = 0;
+  int looks = 0;
+  videoregions::Finder finder;
+  std::vector<uint8_t> px;
+  int w = 0, h = 0, stride = 0;
+  int ox = 0, oy = 0, ow = 0, oh = 0;
+  bool where = false;
+  for (const WindowMonitor::Salida &o : wm.outputs())
+    if (o.name == argv[0]) ox = o.x, oy = o.y, ow = o.w, oh = o.h, where = ow > 0 && oh > 0;
+  std::vector<desk3d::Window> stack;
+  auto lookAtWindows = [&] {
+    stack.clear();
+    std::vector<std::string> order;
+    wm.stackingOrder(&order);
+    for (const std::string &u : order) {
+      WindowInfo i;
+      if (!wm.find(u, i) || i.minimized() || (i.states & WindowInfo::ExcludeFromCapture) || i.w == 0 || i.h == 0) continue;
+      stack.push_back({i.uuid, i.x, i.y, (int)i.w, (int)i.h, i.active(), (i.states & WindowInfo::KeepAbove) != 0});
+    }
+  };
   while (age() < seconds) {
     cap.pump();
     wm.dispatchPending();
     if (first < 0.0 && cap.framesFlowing()) first = age(), at = cap.frameCount();
+    /* (the videos) a small grey copy, 15 times per second */
+    if (where && first >= 0.0 && age() - looked >= 1.0 / 15.0 && cap.copyFrame(px, w, h, stride) && w >= 480) {
+      looked = age();
+      const auto a = std::chrono::steady_clock::now();
+      const int gw = 480, gh = std::max(1, h * 480 / w);
+      std::vector<uint8_t> grey((size_t)gw * gh);
+      for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++) {
+          const uint8_t *s = &px[(size_t)(y * h / gh) * stride + (size_t)(x * w / gw) * 4];
+          grey[(size_t)y * gw + x] = (uint8_t)((s[2] * 54 + s[1] * 183 + s[0] * 19) >> 8);
+        }
+      lookAtWindows();
+      std::vector<std::string> names;
+      std::vector<videoregions::Box> boxes;
+      for (const desk3d::Window &v : stack)
+        names.push_back(v.uuid), boxes.push_back({(double)(v.x - ox) / ow, (double)(v.y - oy) / oh, (double)(v.x + v.w - ox) / ow, (double)(v.y + v.h - oy) / oh});
+      finder.look(grey.data(), gw, gh, videoregions::seenIn(gw / videoregions::kCell, gh / videoregions::kCell, boxes), names, boxes, {}, age());
+      lookMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(), looks++;
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   std::printf("first frame at %.2f s, %.1f frames per second%s\n", first, first < 0.0 ? 0.0 : (double)(cap.frameCount() - at) / std::max(0.1, age() - first), cap.dmabufOnly() ? ", as dmabuf" : "");
-  std::vector<uint8_t> px;
-  int w = 0, h = 0, stride = 0;
-  const std::string png = flag(argc, argv, "--png");
-  if (!png.empty() && cap.copyFrame(px, w, h, stride) && w > 0) {
-    std::vector<uint8_t> rgba((size_t)w * h * 4);
-    for (int y = 0; y < h; y++)
-      for (int x = 0; x < w; x++) {
+  std::printf("%d looks for videos, %.2f ms each\n", looks, looks ? lookMs / looks : 0.0);
+  const bool got = cap.copyFrame(px, w, h, stride) && w > 0;
+  auto rgbaOf = [&](int x0, int y0, int x1, int y1) {
+    std::vector<uint8_t> out((size_t)(x1 - x0) * (y1 - y0) * 4);
+    for (int y = y0; y < y1; y++)
+      for (int x = x0; x < x1; x++) {
         const uint8_t *s = &px[(size_t)y * stride + (size_t)x * 4];
-        uint8_t *dst = &rgba[((size_t)y * w + x) * 4];
+        uint8_t *dst = &out[((size_t)(y - y0) * (x1 - x0) + (x - x0)) * 4];
         dst[0] = s[2], dst[1] = s[1], dst[2] = s[0], dst[3] = 255;
       }
-    std::printf("%dx%d to %s: %s\n", w, h, png.c_str(), glPngSave(png.c_str(), w, h, rgba.data()) ? "done" : "could not");
+    return out;
+  };
+  const std::string png = flag(argc, argv, "--png"), mapTo = flag(argc, argv, "--map"), model = flag(argc, argv, "--net");
+  if (!png.empty() && got) std::printf("%dx%d to %s: %s\n", w, h, png.c_str(), glPngSave(png.c_str(), w, h, rgbaOf(0, 0, w, h).data()) ? "done" : "could not");
+  desk3d::Depths depths;
+  depths.step(desk3d::places(stack), 10.0);
+  for (const desk3d::Window &v : stack) {
+    WindowInfo i;
+    wm.find(v.uuid, i);
+    std::printf("  %-18s %d,%d %dx%d depth %.2f%s\n", i.appId.c_str(), v.x, v.y, v.w, v.h, depths.now[v.uuid], v.active ? " (focus)" : "");
+  }
+  DepthNet net;
+  std::vector<std::vector<uint8_t>> maps;
+  std::vector<desk3d::Content> contents;
+  if (got && !model.empty() && !finder.regions.empty() && !net.init(model, &err, 0)) std::fprintf(stderr, "the network: %s\n", err.c_str());
+  maps.reserve(finder.regions.size());
+  for (const videoregions::Region &r : finder.regions) {
+    WindowInfo i;
+    wm.find(r.window, i);
+    const int x0 = std::max(0, (int)(r.box.x0 * w)), y0 = std::max(0, (int)(r.box.y0 * h)), x1 = std::min(w, (int)(r.box.x1 * w)), y1 = std::min(h, (int)(r.box.y1 * h));
+    std::printf("video in %s%s: %d,%d %dx%d\n", i.appId.c_str(), r.sure ? "" : " (not sure yet)", x0, y0, x1 - x0, y1 - y0);
+    if (!got || !r.sure || !net.ready() || x1 - x0 < 32 || y1 - y0 < 32) continue;
+    maps.emplace_back();
+    if (!net.estimate(rgbaOf(x0, y0, x1, y1).data(), x1 - x0, y1 - y0, maps.back(), &err)) {
+      std::fprintf(stderr, "the network: %s\n", err.c_str());
+      continue;
+    }
+    std::printf("  its depth: %dx%d in %.0f ms, %s\n", net.size(), net.size(), net.lastMs(), net.device().c_str());
+    contents.push_back({r.window, ox + r.box.x0 * ow, oy + r.box.y0 * oh, ox + r.box.x1 * ow, oy + r.box.y1 * oh, maps.back().data(), net.size(), net.size(), 1.0});
+  }
+  if (!mapTo.empty() && where) {
+    std::vector<uint8_t> map;
+    const int mw = 960, mh = std::max(1, 960 * oh / std::max(1, ow));
+    desk3d::paint(stack, depths, ox, oy, ow, oh, mw, mh, map);
+    desk3d::paintContents(stack, depths, contents, ox, oy, ow, oh, mw, mh, map);
+    std::vector<uint8_t> out((size_t)mw * mh * 4);
+    for (size_t k = 0; k < map.size(); k++) out[k * 4] = out[k * 4 + 1] = out[k * 4 + 2] = map[k], out[k * 4 + 3] = 255;
+    std::printf("the map to %s: %s\n", mapTo.c_str(), glPngSave(mapTo.c_str(), mw, mh, out.data()) ? "done" : "could not");
   }
   return first < 0.0 ? 1 : 0;
 }

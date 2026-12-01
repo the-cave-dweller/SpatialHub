@@ -1,8 +1,10 @@
 /* prueba_desk3d.cpp — Full 3D mode (src/desk3d.h), without windows or card: where each window goes, how it travels and the map of depth.
    g++ -std=c++17 -O1 -Isrc tools/prueba_desk3d.cpp -o /tmp/desk3d && /tmp/desk3d   */
 #include "desk3d.h"
+#include "video_regions.h"
 
 #include <cstdio>
+#include <functional>
 
 static int failures = 0;
 #define CHECK(c, what)                                         \
@@ -51,7 +53,7 @@ int main() {
   auto more = to;
   more["new"] = kPlane;
   d.step(more, 0.0);
-  CHECK(d.now["new"] > 0.8 && d.now["new"] < kPlane, "a new one comes from just behind its place");
+  CHECK(d.now["new"] > kFirstBehind && d.now["new"] < kPlane, "a new one comes from just behind its place");
   more.erase("new"), more.erase("b");
   d.step(more, 0.01);
   CHECK(!d.now.count("new") && !d.now.count("b"), "those that were closed are forgotten");
@@ -61,7 +63,7 @@ int main() {
   std::vector<uint8_t> m;
   paint(three, at, 0, 0, 1920, 1080, 192, 108, m);
   auto px = [&](int x, int y) { return (int)m[(size_t)(y / 10) * 192 + (size_t)(x / 10)]; };
-  CHECK(m.size() == 192u * 108u && px(1000, 300) == 255 && px(700, 400) == (int)std::lround(255 * kFirstBehind) && px(100, 100) == (int)std::lround(255 * behind(2)) && px(1800, 1000) == 0,
+  CHECK(m.size() == 192u * 108u && px(1000, 300) == (int)std::lround(255 * kPlane) && px(700, 400) == (int)std::lround(255 * kFirstBehind) && px(100, 100) == (int)std::lround(255 * behind(2)) && px(1800, 1000) == 0,
         "the map: each one's depth where it is seen, the top one over the others, the wallpaper around");
   paint(three, at, 1920, 0, 1920, 1080, 192, 108, m);
   CHECK(std::all_of(m.begin(), m.end(), [](uint8_t v) { return v == 0; }), "those of another screen are not in this one's");
@@ -69,9 +71,162 @@ int main() {
   Depths o;
   o.step(places(out), 10.0);
   paint(out, o, 0, 0, 1920, 1080, 192, 108, m);
-  CHECK(px(100, 100) == 255 && px(600, 100) == 0 && px(100, 400) == 0, "one that leaves the screen is cut");
+  CHECK(px(100, 100) == (int)std::lround(255 * kPlane) && px(600, 100) == 0 && px(100, 400) == 0, "one that leaves the screen is cut");
   paint(out, o, 0, 0, 0, 0, 0, 0, m);
   CHECK(m.empty(), "without a screen, nothing");
+  /* ---- what each game has chosen ---- */
+  CHECK(ofGame(true, "nativa", true) == Source::Native && ofGame(true, "dlss", true) == Source::Dlss && ofGame(true, "neural", true) == Source::Neural && ofGame(true, "oem", true) == Source::Oem &&
+            ofGame(true, "rendimiento", true) == Source::Performance && ofGame(true, "", true) == Source::Native,
+        "a game goes with the depth that is chosen for it");
+  CHECK(ofGame(false, "nativa", true) == Source::Flat && ofGame(false, "oem", true) == Source::Flat, "one in 2D stays in 2D");
+  CHECK(ofGame(true, "nativa", false) == Source::Neural && ofGame(true, "dlss", false) == Source::Neural && ofGame(true, "oem", false) == Source::Flat, "without its own depth, the network; the OEM one, nothing");
+  {
+    std::vector<Window> g = three;
+    const std::vector<GameWindow> in{{"c", false, Source::Native}}, full{{"c", true, Source::Dlss}}, other{{"b", true, Source::Dlss}};
+    CHECK(!screenOf(g, in).game && screenOf(g, full).game && screenOf(g, full).source == Source::Dlss && screenOf(g, full).window == "c" && !screenOf(g, other).game, "at full screen and with the focus the screen is the game's, with its own; in a window, or without the focus, the desktop");
+    g[2].active = false, g[0].active = true;
+    CHECK(!screenOf(g, full).game, "on leaving it, the desktop comes back");
+  }
+
+  /* ---- a video inside a window ---- */
+  {
+    const std::vector<Window> two = {{"back", 0, 0, 1920, 1080, false, false}, {"front", 1200, 100, 600, 500, true, false}};
+    Depths dd;
+    dd.step(places(two), 10.0);
+    std::vector<uint8_t> vid(64 * 36);
+    for (int y = 0; y < 36; y++)
+      for (int x = 0; x < 64; x++) vid[(size_t)y * 64 + x] = (uint8_t)(x < 20 ? 40 : x < 44 ? 128 : 230);
+    paint(two, dd, 0, 0, 1920, 1080, 480, 270, m);
+    const std::vector<uint8_t> flat = m;
+    Content c{"back", 400, 200, 1360, 740, vid.data(), 64, 36, 1.0};
+    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m);
+    auto at = [&](int x, int y) { return (int)m[(size_t)(y / 4) * 480 + (size_t)(x / 4)]; };
+    auto was = [&](int x, int y) { return (int)flat[(size_t)(y / 4) * 480 + (size_t)(x / 4)]; };
+    CHECK(at(880, 470) == was(880, 470) && at(600, 470) < was(600, 470) - 20 && at(1150, 680) > was(1150, 680) + 20, "a video: its middle on its window, the near comes out, the far goes in");
+    CHECK(at(402, 470) == was(402, 470) || std::abs(at(402, 470) - was(402, 470)) < 3, "at its edge it is back at its window's depth");
+    CHECK(at(1300, 300) == was(1300, 300) && at(1300, 300) == (int)std::lround(255 * kPlane), "what covers it is not touched");
+    CHECK(at(200, 900) == was(200, 900), "nor what is around it");
+    m = flat, c.amount = 0.5;
+    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m);
+    const int half = at(600, 470);
+    m = flat, c.amount = 0.0;
+    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m);
+    CHECK(half < was(600, 470) && m == flat, "it comes and goes little by little");
+    c.amount = 1.0, c.map = nullptr;
+    paintContents(two, dd, {c}, 0, 0, 1920, 1080, 480, 270, m);
+    CHECK(m == flat, "without a map, nothing");
+  }
+
+  /* ---- telling the videos ---- */
+  {
+    using namespace videoregions;
+    const int W = 480, H = 270;
+    const std::vector<std::string> names = {"browser", "editor"};
+    const std::vector<Box> boxes = {{0.05, 0.05, 0.75, 0.95}, {0.60, 0.40, 0.98, 0.98}};
+    unsigned seed = 7;
+    auto rnd = [&] { return seed = seed * 1103515245u + 12345u, (int)((seed >> 16) & 255); };
+    /* a page with text that stands still; `draw` paints what changes over it */
+    auto play = [&](double seconds, const std::function<void(std::vector<uint8_t> &, double)> &draw, Finder &f, double &now, const std::vector<std::string> &paused = {}) {
+      std::vector<uint8_t> page((size_t)W * H);
+      for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) page[(size_t)y * W + x] = (uint8_t)(((x / 3 + y / 5) % 4) ? 235 : 60);
+      for (double end = now + seconds; now < end; now += 1.0 / 15.0) {
+        std::vector<uint8_t> g = page;
+        draw(g, now);
+        f.look(g.data(), W, H, seenIn(W / kCell, H / kCell, boxes), names, boxes, paused, now);
+      }
+    };
+    auto film = [&](std::vector<uint8_t> &g, double t, int x0, int y0, int x1, int y1, double still = 0.0) {   /* moving blobs; `still`: the bottom part that does not move */
+      for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+          const bool moves = y < y1 - still * (y1 - y0);
+          const double s = moves ? t : 0.0;
+          g[(size_t)y * W + x] = (uint8_t)(128 + 90 * std::sin(0.11 * x + 5.0 * s) * std::cos(0.09 * y - 4.0 * s));
+        }
+    };
+    Finder f;
+    double now = 0.0;
+    play(1.2, [&](std::vector<uint8_t> &g, double t) { film(g, t, 64, 40, 256, 148); }, f, now);
+    CHECK(std::none_of(f.regions.begin(), f.regions.end(), [](const Region &r) { return r.sure; }), "a second of movement is not a video yet");
+    play(2.5, [&](std::vector<uint8_t> &g, double t) { film(g, t, 64, 40, 256, 148); }, f, now);
+    const Box want{64.0 / W, 40.0 / H, 256.0 / W, 148.0 / H};
+    CHECK(f.regions.size() == 1 && f.regions[0].sure && f.regions[0].window == "browser" && overlap(f.regions[0].box, want) > 0.85, "a video in a page: found, in its place and of its window");
+    play(3.0, [](std::vector<uint8_t> &, double) {}, f, now);
+    CHECK(f.regions.size() == 1 && f.regions[0].sure, "a still shot does not lose it");
+    play(3.0, [](std::vector<uint8_t> &, double) {}, f, now, {"browser"});
+    CHECK(f.regions.size() == 1, "nor does pausing it, while the player says so");
+    play(5.0, [](std::vector<uint8_t> &, double) {}, f, now);
+    CHECK(f.regions.empty(), "ended, it is forgotten");
+
+    Finder half;
+    now = 0.0;
+    play(2.0, [&](std::vector<uint8_t> &g, double t) { film(g, t, 64, 40, 256, 148, 0.5); }, half, now);
+    play(4.0, [&](std::vector<uint8_t> &g, double t) { film(g, t, 64, 40, 256, 148); }, half, now);
+    CHECK(half.regions.size() == 1 && overlap(half.regions[0].box, want) > 0.85, "with half of it still at first, the box grows to the whole");
+
+    Finder type;
+    now = 0.0;
+    play(6.0, [&](std::vector<uint8_t> &g, double t) {
+      for (int y = 60; y < 68; y++)
+        for (int x = 80; x < 80 + (int)(t * 10) % 140; x++) g[(size_t)y * W + x] = (uint8_t)rnd();
+      for (int y = 200; y < 216; y++)
+        for (int x = 300; x < 316; x++) g[(size_t)y * W + x] = (uint8_t)rnd();   /* a spinner */
+    }, type, now);
+    CHECK(std::none_of(type.regions.begin(), type.regions.end(), [](const Region &r) { return r.sure; }), "typing and a spinner are not videos");
+
+    Finder scroll;
+    now = 0.0;
+    for (int k = 0; k < 4; k++) {
+      play(1.0, [&](std::vector<uint8_t> &g, double t) {
+        for (int y = 20; y < 250; y++)
+          for (int x = 30; x < 350; x++) g[(size_t)y * W + x] = (uint8_t)(((x / 3 + (y + (int)(t * 300)) / 5) % 4) ? 235 : 60);
+      }, scroll, now);
+      play(1.5, [](std::vector<uint8_t> &, double) {}, scroll, now);
+    }
+    CHECK(std::none_of(scroll.regions.begin(), scroll.regions.end(), [](const Region &r) { return r.sure; }), "nor is scrolling a page, one second each time");
+
+    Finder covered;
+    now = 0.0;
+    play(4.0, [&](std::vector<uint8_t> &g, double t) { film(g, t, 296, 116, 460, 250); }, covered, now);
+    CHECK(covered.regions.size() == 1 && covered.regions[0].window == "editor" && covered.regions[0].box.x0 >= boxes[1].x0 - 1e-9, "what is seen is of the window on top, and does not leave it");
+
+    Finder whole;
+    now = 0.0;
+    play(4.0, [&](std::vector<uint8_t> &g, double t) { film(g, t, 288, 112, 470, 264); }, whole, now);
+    CHECK(whole.regions.size() == 1 && whole.regions[0].box.x1 == boxes[1].x1 && whole.regions[0].box.y0 == boxes[1].y0, "one that fills its window takes it whole");
+
+    /* another window in front, leaving a strip on each side */
+    const std::vector<std::string> three2 = {"player", "over"};
+    const std::vector<Box> strips = {{0.20, 0.20, 0.70, 0.80}, {0.27, 0.18, 0.63, 0.84}};
+    auto cover = [&](Finder &fi, double &t0, double seconds, bool covered2) {
+      const std::vector<Box> now2 = covered2 ? strips : std::vector<Box>{strips[0], {0.80, 0.80, 0.95, 0.95}};
+      for (double end = t0 + seconds; t0 < end; t0 += 1.0 / 15.0) {
+        std::vector<uint8_t> g((size_t)W * H, 220);
+        film(g, t0, 96, 54, 336, 216);
+        if (covered2)
+          for (int y = 49; y < 227; y++)
+            for (int x = 130; x < 302; x++) g[(size_t)y * W + x] = 30;
+        fi.look(g.data(), W, H, seenIn(W / kCell, H / kCell, now2), three2, now2, {}, t0);
+      }
+    };
+    Finder side;
+    now = 0.0;
+    cover(side, now, 4.0, true);
+    CHECK(side.regions.size() == 1 && side.regions[0].sure && overlap(side.regions[0].box, strips[0]) > 0.85, "one that another window covers in the middle is told by its two sides");
+    Finder later;
+    now = 0.0;
+    cover(later, now, 4.0, false);
+    cover(later, now, 8.0, true);
+    CHECK(later.regions.size() == 1 && later.regions[0].sure && overlap(later.regions[0].box, strips[0]) > 0.85, "and one that was known goes on being it when it is covered");
+
+    Finder moved;
+    now = 0.0;
+    play(4.0, [&](std::vector<uint8_t> &g, double t) { film(g, t, 64, 40, 256, 148); }, moved, now);
+    const std::vector<Box> elsewhere = {{0.10, 0.10, 0.80, 0.99}, boxes[1]};
+    std::vector<uint8_t> blank((size_t)W * H, 200);
+    moved.look(blank.data(), W, H, seenIn(W / kCell, H / kCell, elsewhere), names, elsewhere, {}, now);
+    CHECK(moved.regions.empty() || !moved.regions[0].sure, "its window moved: it is looked for again");
+  }
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;
 }
