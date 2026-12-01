@@ -6455,8 +6455,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         } else if (shown) {
           amount = std::min(1.0f, amount + step);
         }
-        wv.setScene(shown, (float)std::fmod(now, 3600.0), amount);
-        if (shown && desk.wallpaperSeen() > 0.002 && now - drawnAt >= 1.0 / 60.0) drawnAt = now, algoNuevo = true;
+        wv.setScene(shown, (float)std::fmod(now, 3600.0), amount, !desk.fullScreen());
+        if (shown && !desk.fullScreen() && now - drawnAt >= 1.0 / 60.0) drawnAt = now, algoNuevo = true;
       }
       if (desk.screenGone() && !ui.quit) {
         std::printf("[full3d] the screen is no longer there: out\n");
