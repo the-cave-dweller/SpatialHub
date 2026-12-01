@@ -1246,6 +1246,7 @@ T = {
 "{} está en tu lista: enciéndelo donde quieras": ("{} is in your list: turn it on wherever you like", "{} est dans votre liste : activez-le où vous voulez", "{} steht in deiner Liste: einschalten, wo du willst", "{} 已在列表中：可在任意游戏启用", "{} を一覧に追加しました。好きな所でオンにできます"),
 "1 cambio en Steam": ("1 change in Steam", "1 changement dans Steam", "1 Änderung in Steam", "Steam 中有 1 处更改", "Steam で変更 1 件"),
 "{} cambios en Steam": ("{} changes in Steam", "{} changements dans Steam", "{} Änderungen in Steam", "Steam 中有 {} 处更改", "Steam で変更 {} 件"),
+"{} en este monitor; en los demás, {}": ("{} on this monitor; on the others, {}", "{} sur cet écran ; sur les autres, {}", "{} auf diesem Monitor; auf den anderen {}", "在此显示器上为 {}；在其他显示器上为 {}", "このモニターでは {}、ほかでは {}"),
 }
 
 from traducciones_ru import RU
