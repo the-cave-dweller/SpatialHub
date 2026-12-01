@@ -37,6 +37,7 @@ fi
 # a key of serve.conf (the program's own comment and decimal rules); empty without it
 valor() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "${2:-$conf}" 2>/dev/null | tail -1 | sed 's/[[:space:]]#.*//; s/[[:space:]]*$//; s/,/./g'; }
 envs=() args=(test --sbs --sin-suavizado --track --segundos "${SEGUNDOS:-45}")
+read -ra extra <<< "${EXTRA:-}"; args+=("${extra[@]}")   # more of the viewer's arguments, to try a value: EXTRA="--align 0.045"
 [ -z "${CONGELA:-}" ] || envs+=("ODYSSEYVK_CONGELA=$CONGELA")
 pon() { local v; v=$(valor "$1" "${3:-$conf}"); [ -z "$v" ] || envs+=("$2=$v"); }
 pasa() { local v; v=$(valor "$1" "${3:-$conf}"); [ -z "$v" ] || args+=("$2" "$v"); }
