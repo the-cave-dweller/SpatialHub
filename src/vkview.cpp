@@ -8010,8 +8010,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             if (fs.good != seenSamples) {
               seenSamples = fs.good;
               if (!m.predicted) {
-                predictX.addSample(now - fs.age, m.rawPanelCentimetres[0]);
-                predictY.addSample(now - fs.age, m.rawPanelCentimetres[1]);
+                predictX.addSample(now - fs.sampleAge, m.rawPanelCentimetres[0]);
+                predictY.addSample(now - fs.sampleAge, m.rawPanelCentimetres[1]);
               }
             }
             x = predictX.at(now, x, kAnticipacion / 1000.0);
@@ -8094,20 +8094,24 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         ultimoRastreo = now;
         const TrackSample &m = fs.sample;
         std::printf("[rastreo] camara (%6.1f, %6.1f, %6.1f) mm · panel (%6.2f, %6.2f, %6.2f) cm · ipd %.1f mm · "
-                    "%lld/%lld cuadros (%.1f fps) · error %.2f px · hace %.2f s · %s · fino %lld (%.2f/%.2f)\n",
+                    "%lld/%lld cuadros (%.1f fps) · error %.2f px · hace %.2f s · %s · fino %lld (%.2f/%.2f) · de la imagen a la pose %.1f ms (peor %.1f)\n",
                     m.eyeMillimetres[0], m.eyeMillimetres[1], m.eyeMillimetres[2], m.panelCentimetres[0],
                     m.panelCentimetres[1], m.panelCentimetres[2], m.ipdMillimetres, fs.frames, fs.good,
                     fs.cameraFps, m.reprojectionPx, fs.age,
                     fresco ? "siguiendo" : (fs.note.empty() ? "sin pose valida" : fs.note.c_str()), fs.finos,
-                    m.puntajeFranja, m.puntajeDisparidad);
+                    m.puntajeFranja, m.puntajeDisparidad, fs.latencyMs, fs.latencyWorstMs);
         std::fflush(stdout);
       }
       /* the camera's view: the raw frame exactly as it gave it, so that the settings window shows it without opening the
-         device (the monitor's camera cannot be open twice). The cadence depends on what the window asks for: one every two
-         seconds by default, and eight per second while the Preview checkbox is ticked (`vista = 1`), which is when that
-         image is really being looked at. If the tracking did not get to open the camera, there is nothing to dump and the
+         device (the monitor's camera cannot be open twice). Eight per second while the Preview checkbox is ticked (`vista = 1`),
+         which is when that image is being looked at, and none without it. If the tracking did not get to open the camera, there is nothing to dump and the
          window says so with what there is in `estado`. */
-      if (now - ultimoCuadroVisto >= (g_vistaRapida ? 0.12 : 2.0)) {
+      /* (v1.64) only while somebody is looking: it is a picture of whoever sits in front, and it was written every two seconds in
+         every session with nobody asking for it. The one left from before goes away */
+      static bool shownBefore = true;
+      if (!g_vistaRapida && shownBefore) std::remove(ajuste::rutaCamaraVista().c_str());
+      shownBefore = g_vistaRapida;
+      if (g_vistaRapida && now - ultimoCuadroVisto >= 0.12) {
         ultimoCuadroVisto = now;
         std::vector<uint8_t> crudo;
         if (feed.ultimoCuadro(&crudo)) {

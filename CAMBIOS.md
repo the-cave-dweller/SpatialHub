@@ -29,6 +29,31 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.64: la prioridad que se perdía, y la hora de la cámara (v1.64)
+
+- Rodolfo: «queria ver si lo analizado de windows te brinda algunas oportunidades mas de mejora … o de optimizacion». Se compararon las notas de
+  Windows con el código y con su registro (1502 lecturas de 5 s desde el 29 nov).
+- **La prioridad del visor en la tarjeta no se concedía**: con `exp_prioridad = alta`, las 33 sesiones desde el 30 nov salieron con «cola de
+  prioridad normal · sin permiso (hace falta CAP_SYS_NICE)». El `setcap` del 26 nov se perdía en cada instalación, sin avisar, y además arrancaba el
+  visor en «modo seguro» (KWin no podía leer quién era). Ahora lo lleva **`odysseyvk-priority`** (`src/linux/priority.cpp`), que solo hace una cosa:
+  pasarle el permiso al visor de al lado como «ambient», que no arranca el modo seguro, y solo para `capture3d`, `test` y `play`. El visor lo suelta al
+  tener su cola, se la den o no (antes, si se la negaban, se lo quedaba), y lo que lance el programa no lo hereda. `install.sh` (y `odysseyvk update`) se lo
+  da con la misma clave, **solo a quien eligió una prioridad**. Sin él, el visor arranca igual.
+  PROBADO sin permiso (el visor sale normal) y, en un espacio de usuario aparte, que el permiso llega, `AT_SECURE` es 0 y el proceso sigue
+  legible. **Falta medir** con él puesto y un juego llenando la tarjeta: en Windows, con la tarjeta llena, la alta dejó el parón en 193 ms (182 sin
+  ella) y la de tiempo real en 28; la alta abarató nuestro cuadro (8,5 → 2,4 ms) pero no su entrega. Aquí, nuestro cuadro tarda 1,96 ms de media en la
+  tarjeta y solo 28 de las 1502 lecturas esperaron más de 20 ms por una imagen libre.
+- **La hora de cada imagen de la cámara**: la pose se fechaba al acabar de calcularla, así que una imagen que tardaba más que las otras se leía como
+  movimiento de la cabeza. Ahora se fecha con la hora que pone el controlador más el retraso de costumbre, de modo que `exp_anticipacion` quiere decir
+  lo mismo. SIMULADO con la cabeza a 20 cm/s: con 2 ms de irregularidad y retrasos de hasta 15 ms en 1 de cada 20, el error del peor 1 % pasa de 0,070 a
+  0,035 ciclos; si va parejo, no cambia nada. El registro lo dice cada segundo («de la imagen a la pose … (peor …)») y `odysseyvk screentest` lo resume:
+  con eso se sabrá cuánto es de verdad.
+- **`camara.jpg` solo con la vista previa abierta**: se escribía una foto de quien está delante cada dos segundos en todas las sesiones, sin que nadie la
+  pidiera. La que hubiera de antes se borra al empezar.
+- No se hizo lo de salir de la zona (Windows: 3 s sin cara y volver al frente en 2,5 s): a quien se queda en su sitio con la cara tapada le movería la
+  trama; aquí se queda la última pose.
+- `odysseyvk screentest` admite `exp_anticipacion=`.
+
 ## Versión 1.63: las cuatro esquinas de la lente (v1.63)
 
 - Rodolfo, con los parches que dejó el agente de Windows: «resulta que se detectaban 2 bordes de pantalla y son los 4».

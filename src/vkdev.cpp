@@ -301,12 +301,15 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
   } else if (quiereAlta || quiereTR) {
     prioridadNota_ = "la tarjeta no ofrece VK_KHR_global_priority";
   }
-  if (rDev == VK_SUCCESS) {
-    /* The queue already has its priority: the permission (CAP_SYS_NICE from `setcap`) is not needed for anything else. It
-       is dropped, and the process becomes readable again (/proc, debugger) like any other. */
+  {
+    /* The queue already has its priority, or it is not going to have it: the permission (CAP_SYS_NICE, from odysseyvk-priority) is not
+       needed for anything else. It is dropped, and the process becomes readable again (/proc, debugger) like any other.
+       (v1.64) also when the card refused it: before, it stayed */
     __user_cap_header_struct cab{_LINUX_CAPABILITY_VERSION_3, 0};
     __user_cap_data_struct datos[2]{};
-    if (syscall(SYS_capset, &cab, datos) == 0) prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
+    const bool held = syscall(SYS_capget, &cab, datos) == 0 && datos[0].permitted != 0;
+    std::memset(datos, 0, sizeof datos);
+    if (held && ::geteuid() != 0 && syscall(SYS_capset, &cab, datos) == 0) prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
   }
   if (rDev != VK_SUCCESS) {
     qci.pNext = nullptr;

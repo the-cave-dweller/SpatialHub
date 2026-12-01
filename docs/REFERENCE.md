@@ -25,7 +25,14 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.63
+## New in 1.64
+
+- **The viewer's priority on the card works again** for whoever chose it (Settings → *Viewer priority on the card*): each installation was taking
+  its permission away without saying so. Install once more after choosing it (`odysseyvk update`).
+- **Each camera picture is dated by the camera**: one that takes longer to be worked out is no longer read as the head moving.
+- The picture of the camera is only written while its preview is open.
+
+### New in 1.63
 
 - **The four corners of the lens**: the part of the weave that follows your eyes was right at the top of the screen and missing at the
   bottom, since the first Vulkan viewer. That is the double image. The ramps, the phase and the even crosstalk, which made up for it in one

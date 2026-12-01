@@ -23,6 +23,8 @@ public:
   /* returns the frame in the driver's own buffer; release() must be called before the next read. */
   bool read(const uint8_t **data, size_t *size, int timeout_ms, std::string *err = nullptr);
   void release();
+  /* (v1.64) when the picture last read was taken, by the camera's driver, in the steady clock's seconds; -1 if it does not say */
+  double capturedAt() const { return captured_; }
 
   int width() const { return w_; }
   int height() const { return h_; }
@@ -86,6 +88,7 @@ private:
 
   int fd_ = -1, w_ = 0, h_ = 0, held_ = -1;
   bool mjpeg_ = false, running_ = false;
+  double captured_ = -1.0;
   std::string err_, note_, path_;
   std::vector<void *> maps_;
   std::vector<size_t> sizes_;

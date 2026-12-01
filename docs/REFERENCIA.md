@@ -26,7 +26,14 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.63
+## Lo nuevo de la 1.64
+
+- **La prioridad del visor en la tarjeta vuelve a valer** para quien la eligió (Ajustes → *Prioridad del visor en la tarjeta*): cada instalación le
+  quitaba el permiso sin avisar. Instala otra vez después de elegirla (`odysseyvk update`).
+- **Cada imagen de la cámara se fecha con su hora**: una que tarda más en calcularse ya no se lee como movimiento de la cabeza.
+- La foto de la cámara solo se escribe con su vista previa abierta.
+
+### Lo nuevo de la 1.63
 
 - **Las cuatro esquinas de la lente**: la parte de la trama que sigue a tus ojos estaba bien arriba y faltaba abajo, desde el primer visor de
   Vulkan. Es la imagen doble. Las rampas, la fase y el fantasma parejo, que lo compensaban en un sitio, salen de `serve.conf` una vez (el

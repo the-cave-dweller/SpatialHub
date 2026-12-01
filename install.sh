@@ -67,7 +67,13 @@ funcionaba=no
 [ -n "$ver_ahora" ] && grep -qxF "$(cksum < "$prefix/bin/odysseyvk")" "${XDG_STATE_HOME:-$HOME/.local/state}/odysseyvk/funcionaba" 2>/dev/null && funcionaba=si
 guardar=":"
 [ -n "$ver_ahora" ] && guardar="sh '$here/tools/versiones.sh' guardar '$prefix' '$ver_ahora' $funcionaba || echo 'aviso: no se pudo guardar la versión anterior'"
-$su sh -c "$guardar; cmake --install '$here/build' && udevadm control --reload-rules"
+# (v1.64) the permission for the viewer's queue, only for whoever chose a priority in the settings (exp_prioridad). Each installation
+# replaces the file and takes it away, so it is given here, with the same password (src/linux/priority.cpp says what it does)
+permiso=":"
+if grep -qE '^[[:space:]]*exp_prioridad[[:space:]]*=[[:space:]]*(alta|tiempo_real)' "${XDG_CONFIG_HOME:-$HOME/.config}/odysseyvk/serve.conf" 2>/dev/null; then
+  permiso="setcap cap_sys_nice=p '$prefix/lib/odysseyvk/odysseyvk-priority' || echo 'notice: no setcap, the viewer goes with the normal priority on the card'"
+fi
+$su sh -c "$guardar; cmake --install '$here/build' && udevadm control --reload-rules && { $permiso; }"
 
 # --- background service (per user, without sudo) -----------------------------
 prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")

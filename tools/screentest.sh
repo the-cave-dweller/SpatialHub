@@ -9,7 +9,7 @@
 #   odysseyvk screentest eye                  one eye white and the other black: the open one has to see a single tone
 #
 # Close an eye, do not cover it with the hand: the tracking goes on with one closed. Each test ends by itself (45 s; 90 in zones).
-# Values to try, with the words of serve.conf: fase=0.028 rampa_x=... rampa_y=0.00003 crosstalk_base=0.02; and seconds=N.
+# Values to try, with the words of serve.conf: fase=0.028 rampa_x=... rampa_y=0.00003 crosstalk_base=0.02 exp_anticipacion=35; and seconds=N.
 # The names in Spanish are valid too: barras, zonas izq|der, fase, letras, ojo.
 set -euo pipefail
 
@@ -33,7 +33,7 @@ for a in "$@"; do
     left|izq|izquierdo) eye=left ;;
     right|der|derecho) eye=right ;;
     seconds=*|segundos=*) seconds="${a#*=}" ;;
-    fase=*|rampa_x=*|rampa_y=*|crosstalk_base=*|filtro=*) set[${a%%=*}]=$(echo "${a#*=}" | tr , .) ;;
+    fase=*|rampa_x=*|rampa_y=*|crosstalk_base=*|filtro=*|exp_anticipacion=*) set[${a%%=*}]=$(echo "${a#*=}" | tr , .) ;;
     *) what="" ; break ;;
   esac
 done
@@ -59,7 +59,7 @@ to_env() { [ -z "$2" ] || envs+=("$1=$2"); }
 to_arg() { [ -z "$2" ] || args+=("$1" "$2"); }
 # the four that were tuned against the lens field's error before 1.63 count only once the service has retired the old ones
 now() { if [ -n "${set[$1]:-}" ]; then echo "${set[$1]}"; elif [ -e "$state/campo-lente-1.63" ]; then key "$1"; fi; }
-to_env ODYSSEYVK_ANTICIPACION "$(key exp_anticipacion)"
+to_env ODYSSEYVK_ANTICIPACION "${set[exp_anticipacion]:-$(key exp_anticipacion)}"
 to_env ODYSSEYVK_LENTE "$(key lente)"
 to_env ODYSSEYVK_RAMPA_X "$(now rampa_x)"
 to_env ODYSSEYVK_RAMPA_Y "$(now rampa_y)"
@@ -92,3 +92,6 @@ sed -nE 's/.*panel \( *([-0-9.]+), *([-0-9.]+), *([-0-9.]+)\) cm.*/\1 \2 \3/p' "
   END { if (!NR) print "head: NOT TRACKED, this run does not count";
         else { printf "head: tracked %d s, on average %.1f cm to the side, %.1f up, %.1f away; it moved %.1f cm sideways and %.1f in distance\n", NR, sx/NR, sy/NR, sz/NR, b-a, d-c;
                if (b-a > 8 || d-c > 12) print "      that is a lot: somebody else or a change of place, do not count it" } }'
+# how long the camera's picture takes to become a pose: when it is uneven, a head that moves is followed worse
+sed -nE 's/.*de la imagen a la pose ([-0-9.]+) ms \(peor ([-0-9.]+)\).*/\1 \2/p' "$log" | awk '$1>0 { n++; s+=$1; if ($2>w) w=$2; if ($2>$1+10) late++ }
+  END { if (n) printf "camera: %.1f ms from the picture to the pose, %.1f at most; %d seconds of %d with one more than 10 ms late\n", s/n, w, late, n }'

@@ -26,6 +26,10 @@ struct TrackFeedState {
   bool seen = false;             /* there has been a valid pose at some point */
   TrackSample sample;            /* last pose delivered (measured or held) */
   double age = -1.0;             /* seconds since that pose (-1 = never) */
+  /* (v1.64) the same, for the anticipation: with the pose dated by the camera's own clock plus the usual delay, so that a picture that
+     took longer to be worked out than the others is not read as the head's movement */
+  double sampleAge = -1.0;
+  double latencyMs = -1.0, latencyWorstMs = -1.0;   /* from the picture to its pose: the usual one, and the longest of the last second */
   long long frames = 0;          /* frames read from the camera */
   long long good = 0;            /* frames with an accepted pose */
   long long finos = 0;           /* of those, the ones that came from the fine tracking (v0.74) */
@@ -76,6 +80,7 @@ private:
   std::atomic<bool> stop_{false};
   bool running_ = false;
   double startedAt_ = 0.0, acceptedAt_ = -1.0;
+  double sampleAt_ = -1.0, usualLatency_ = -1.0, worstLatency_ = 0.0, worstSince_ = 0.0;
   bool mono_ = false;
   CameraCalibration calib_;   /* start() loads them before opening the camera */
   TrackerTransform xform_;

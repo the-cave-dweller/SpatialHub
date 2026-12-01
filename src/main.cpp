@@ -64,6 +64,9 @@
 #include <set>
 #include <dirent.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/wait.h>
 
 #include <algorithm>
@@ -5382,6 +5385,13 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       std::fprintf(stderr, "[serve] empuje frente = %s puntos (0 = sin cambiar)\n", valor);
     }
   }
+  if (pila && (pila->expPrioridad == "alta" || pila->expPrioridad == "tiempo_real")) {
+    /* (v1.64) with a priority asked for, through the one that has the permission for it (src/linux/priority.cpp). If it is not there or
+       does not start, the viewer as always */
+    const size_t bar = exe.rfind("/bin/");
+    const std::string helper = bar == std::string::npos ? std::string() : exe.substr(0, bar) + "/lib/odysseyvk/odysseyvk-priority";
+    if (!helper.empty() && ::access(helper.c_str(), X_OK) == 0) ::execv(helper.c_str(), av.data());
+  }
   ::execv(exe.c_str(), av.data());
   ::_exit(127);
 }
@@ -8292,6 +8302,10 @@ static int cmdScreenTest(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+#ifdef __linux__
+  /* (v1.64) the permission that odysseyvk-priority passes on is this process's, until it has its queue: not that of what it starts */
+  prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+#endif
   if (argc < 2) {
     std::fputs(kUsage, stdout);
     return 2;

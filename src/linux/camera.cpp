@@ -307,6 +307,9 @@ bool Camera::read(const uint8_t **data, size_t *size, int timeout_ms, std::strin
     return false;
   }
   held_ = (int)buf.index;
+  captured_ = (buf.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC
+                  ? (double)buf.timestamp.tv_sec + (double)buf.timestamp.tv_usec * 1e-6
+                  : -1.0;
   if (data) *data = (const uint8_t *)maps_[buf.index];
   if (size) *size = buf.bytesused;
   return true;

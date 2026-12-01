@@ -4285,7 +4285,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Prioridad del visor en la tarjeta");
       pr.opciones = {idioma::tr("Normal"), idioma::tr("Alta"), idioma::tr("Tiempo real")};
       pr.elegido = v.expPrioridad == "alta" ? 1 : (v.expPrioridad == "tiempo_real" ? 2 : 0);
-      pr.ayuda = idioma::tr("Con un juego llenando la tarjeta, el cuadro 3D pasa por delante del juego y no espera su turno; el juego pierde un poco.");
+      pr.ayuda = idioma::tr("Con un juego llenando la tarjeta, el cuadro 3D pasa por delante del juego y no espera su turno; el juego pierde un poco.") +
+                 std::string(" ") + idioma::tr("La primera vez, vuelve a instalar (odysseyvk update): el permiso se da con la clave.");
       pon(pr, "exp_prioridad");
       /* (v1.14) the DLSS layer's FPS limit (Rodolfo: «en ajustes en fluidez añade una casilla de Layer FPS cap,
          y limitala como te digan»): 0 = no limit, and from 10 to 240 in fives */

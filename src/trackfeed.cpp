@@ -173,6 +173,7 @@ void TrackFeed::run() {
       continue;
     }
     sinCuadro = 0;
+    const double taken = cam_.capturedAt();
     {
       uint64_t h = 1469598103934665603ull ^ (uint64_t)bytes;
       for (size_t i = 0; i + 8 <= bytes; i += 8) {
@@ -242,8 +243,17 @@ void TrackFeed::run() {
       st_.seen = true;
       st_.good++;
       if (muestra.fino && !muestra.predicted) st_.finos++;
-      acceptedAt_ = t;
+      acceptedAt_ = sampleAt_ = t;
       st_.note.clear();
+      if (taken > 0.0 && t >= taken && t - taken < 0.25 && !muestra.predicted) {
+        const double latency = t - taken;
+        usualLatency_ = usualLatency_ < 0.0 ? latency : usualLatency_ + 0.02 * (latency - usualLatency_);
+        sampleAt_ = taken + usualLatency_;   /* (a moment after the pose itself when this one was quicker than usual) */
+        if (t - worstSince_ > 1.0) worstSince_ = t, worstLatency_ = 0.0;
+        worstLatency_ = std::max(worstLatency_, latency);
+        st_.latencyMs = usualLatency_ * 1000.0;
+        st_.latencyWorstMs = worstLatency_ * 1000.0;
+      }
     } else if (!muestra.reason.empty()) {
       st_.note = muestra.reason;
       /* Five seconds of camera and not one face: it is almost always that the face is out of the field, not that the camera
@@ -278,6 +288,6 @@ bool TrackFeed::ultimoCuadro(std::vector<uint8_t> *out) {
 TrackFeedState TrackFeed::state() const {
   std::lock_guard<std::mutex> guard(mu_);
   TrackFeedState copia = st_;
-  if (acceptedAt_ >= 0.0) copia.age = reloj() - acceptedAt_;
+  if (acceptedAt_ >= 0.0) copia.age = reloj() - acceptedAt_, copia.sampleAge = reloj() - sampleAt_;
   return copia;
 }
