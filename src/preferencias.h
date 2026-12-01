@@ -200,6 +200,9 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso);
 void cancelarTexto();
 /* the tab requested by the last thing clicked (a cover's gear opens its game's Integraciones), only once; -1 = none */
 int tomarPestana();
+/* (v1.88) whether something was just opened in the browser (a report, the request for a monitor's 3D): the hub leaves, as it would cover it.
+   Rodolfo: «que al intentar mandar un informe a github al momento de dar enviar se oculte el hub para el navegador» */
+bool takeBrowser();
 /* the Integraciones of all the games (on clicking their lozenge), or one's (`ODYSSEYVK_HUD_INTEG` in ctl hud) */
 void integracionesDe(const std::string &appid);
 /* (v1.18) the game the panel was opened over: the effects tab offers its own */

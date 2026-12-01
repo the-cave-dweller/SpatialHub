@@ -1401,6 +1401,7 @@ namespace {
 std::string g_integJuego;     /* the game whose integrations are shown (empty = everybody's) */
 bool g_integFromGames = false; /* (v1.77) it was opened from a cover's gear */
 int g_pestanaPedida = -1;
+bool g_browser = false;   /* (v1.88) see takeBrowser() */
 double g_copiadoHasta = 0.0;  /* the line just copied: its button says «Copiado» */
 struct Edicion {
   std::string id, texto;      /* id = "integ:<key>" */
@@ -2730,6 +2731,11 @@ bool teclaTexto(const std::string &combo, const std::string &texto, const std::v
   return false;
 }
 
+bool takeBrowser() {
+  const bool b = g_browser;
+  g_browser = false;
+  return b;
+}
 int tomarPestana() {
   const int p = g_pestanaPedida;
   g_pestanaPedida = -1;
@@ -4440,6 +4446,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
   const std::string u = informe::url(kRepoGitHub, g_informeDatos, g_informeDiag);
   if (prueba) {
     std::printf("[informe] %zu letras de direccion: %.90s...\n", u.size(), u.c_str());
+    g_browser = true;
     return true;
   }
   const pid_t pid = ::fork();
@@ -4455,6 +4462,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     int stt = 0;
     ::waitpid(pid, &stt, 0);
   }
+  g_browser = pid > 0;
   if (aviso) *aviso = pid > 0 ? std::string(idioma::tr("abierto en el navegador: revísalo y pulsa «Submit new issue»"))
                               : std::string(idioma::tr("no se pudo abrir el navegador: el informe está en el portapapeles"));
   return pid > 0;
@@ -5477,6 +5485,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       copiarAlPortapapeles(texto, &e2);
       plat::abrirDireccion(u);   /* through the platform's interface (plataforma.h) */
     }
+    g_browser = true;
     if (aviso) *aviso = idioma::tr("pedido abierto en GitHub: léelo, añade lo que sepas y envíalo (quedó copiado)");
     return true;
   }
