@@ -166,6 +166,7 @@ struct Overlay::Impl {
   wl_display *dpy = nullptr;
   wl_registry *registry = nullptr;
   wl_compositor *comp = nullptr;
+  wl_subcompositor *subComp = nullptr;   /* the covers at rest, on top of the panel (restShow) */
   wl_shm *shm = nullptr;
   zwlr_layer_shell_v1 *shell = nullptr;
   xdg_wm_base *wmBase = nullptr;         /* the normal window of the task bar entry (v1.04) */
@@ -572,6 +573,7 @@ struct Overlay::Impl {
 
   /* ---------- (v1.72) the panel at rest: the covers (attract.h), in a layer of their own drawn on the card ---------- */
   wl_surface *restSurf = nullptr;
+  wl_subsurface *restSub = nullptr;           /* of the panel's surface; a layer of its own only without wl_subcompositor */
   zwlr_layer_surface_v1 *restLayer = nullptr;
   wl_callback *restFrame = nullptr;
 #ifdef HAVE_FRACTIONAL_SCALE
@@ -593,29 +595,32 @@ struct Overlay::Impl {
   bool restHere = false;          /* the mouse is on it */
   double restX = 0.0, restY = 0.0, restAt = 0.0, restDrawn = -1.0, touched = clockNow();
   static void restConfigure(void *data, zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h) {
-    Impl *s = static_cast<Impl *>(data);
     zwlr_layer_surface_v1_ack_configure(ls, serial);
-    if (s->restGl || w == 0 || h == 0) return;
-    int pw = (int)w, ph = (int)h;
+    static_cast<Impl *>(data)->restOpen((int)w, (int)h);
+  }
+  /* `w` x `h`: the size of the whole monitor in the compositor's points */
+  void restOpen(int w, int h) {
+    if (restGl || w <= 0 || h <= 0) return;
+    int pw = w, ph = h;
 #ifdef HAVE_FRACTIONAL_SCALE
-    if (s->viewporter) {
-      if (!s->restViewport) s->restViewport = wp_viewporter_get_viewport(s->viewporter, s->restSurf);
-      wp_viewport_set_destination(s->restViewport, (int)w, (int)h);
-      pw = std::max((int)w, s->anchoE), ph = std::max((int)h, s->altoE);
+    if (viewporter) {
+      if (!restViewport) restViewport = wp_viewporter_get_viewport(viewporter, restSurf);
+      wp_viewport_set_destination(restViewport, w, h);
+      pw = std::max(w, anchoE), ph = std::max(h, altoE);
     }
 #endif
     std::string e;
     auto gl = std::make_unique<AttractGl>();
-    if (!gl->open(s->dpy, s->restSurf, pw, ph, s->restCovers, &e, s->restCaption.w > 0 ? &s->restCaption : nullptr)) {
+    if (!gl->open(dpy, restSurf, pw, ph, restCovers, &e, restCaption.w > 0 ? &restCaption : nullptr)) {
       std::printf("[rest] the covers cannot be drawn: %s\n", e.c_str());
       std::fflush(stdout);
-      s->rest.phase = attract::Rest::Off;
-      return;   /* it is taken away outside this callback (restTick) */
+      rest.phase = attract::Rest::Off;
+      return;   /* it is taken away outside the callback (restTick) */
     }
-    s->restCovers.clear(), s->restCaption = AttractGl::Cover{};
-    s->restGl = std::move(gl);
-    s->restAt = clockNow(), s->rest.since = s->restAt;
-    s->restPaint();
+    restCovers.clear(), restCaption = AttractGl::Cover{};
+    restGl = std::move(gl);
+    restAt = clockNow(), rest.since = restAt;
+    restPaint();
   }
   static void restClosed(void *data, zwlr_layer_surface_v1 *) { static_cast<Impl *>(data)->rest.phase = attract::Rest::Off; }
   static const struct zwlr_layer_surface_v1_listener restListener;
@@ -689,9 +694,10 @@ struct Overlay::Impl {
     if (restViewport) wp_viewport_destroy(restViewport);
     restViewport = nullptr;
 #endif
+    if (restSub) wl_subsurface_destroy(restSub);
     if (restLayer) zwlr_layer_surface_v1_destroy(restLayer);
     if (restSurf) wl_surface_destroy(restSurf);
-    restLayer = nullptr, restSurf = nullptr, restHere = false, restDrawn = -1.0;
+    restSub = nullptr, restLayer = nullptr, restSurf = nullptr, restHere = false, restDrawn = -1.0;
     touched = clockNow();
     if (dpy) wl_display_flush(dpy);
   }
@@ -1360,6 +1366,7 @@ struct Overlay::Impl {
   }
 
   void quitaEscuchaLayer() {
+    if (restSub) rest.phase = attract::Rest::Off;   /* the covers are the panel's surface's and go with its layer; restTick takes them away */
     if (layer) {
       zwlr_layer_surface_v1_destroy(layer);
       layer = nullptr;
@@ -1471,6 +1478,8 @@ struct Overlay::Impl {
     if (!std::strcmp(iface, wl_compositor_interface.name))
       s->comp = static_cast<wl_compositor *>(
           wl_registry_bind(reg, name, &wl_compositor_interface, s->compVersion = std::min<uint32_t>(version, 4)));
+    else if (!std::strcmp(iface, wl_subcompositor_interface.name))
+      s->subComp = static_cast<wl_subcompositor *>(wl_registry_bind(reg, name, &wl_subcompositor_interface, 1));
     else if (!std::strcmp(iface, wl_shm_interface.name))
       s->shm = static_cast<wl_shm *>(wl_registry_bind(reg, name, &wl_shm_interface, std::min<uint32_t>(version, 1)));
     else if (!std::strcmp(iface, xdg_wm_base_interface.name))
@@ -1968,6 +1977,7 @@ struct Overlay::Impl {
       if (std::hypot(wl_fixed_to_double(sx) - s->restX, wl_fixed_to_double(sy) - s->restY) >= attract::kStill) s->restOut();
       return;
     }
+    if (s->restLayer) s->restOut();   /* on the panel, with the covers out: their layer has been left behind it */
     s->touched = clockNow();
     if (s->ratonEnVelo && s->veloCrudo) {   /* (v1.18) the veil alone: the movement, raw (the last one overwrites the previous) */
       s->veloX = wl_fixed_to_double(sx), s->veloY = wl_fixed_to_double(sy);
@@ -2414,10 +2424,29 @@ bool Overlay::restShow(const std::vector<RestCover> &covers, std::string *err, c
     s.restCovers.push_back(std::move(q));
   }
   s.restSurf = wl_compositor_create_surface(s.comp);
+  s.restFace = attract::Head{}, s.headSeen = false;
+  s.rest.phase = attract::Rest::Entering, s.rest.since = s.restAt = Impl::clockNow();
+  s.restDrawn = -1.0;
+  /* a subsurface of the panel's, always on top of it. In a layer of its own KWin put it UNDER the panel as soon as the panel had been clicked:
+     what appears without taking the focus goes under the active window, also in the same layer. SEEN in a separate KWin (6.8.3): the covers
+     turning behind the settings, and the mouse, which was on the panel, did not wake them (Rodolfo: «el sistema acaba de mostrar el 3d view de
+     los juegos detras de la pantalla principal de settings») */
+  if (s.subComp && s.layer && s.lienzoPuesto && s.logAncho > 0 && s.logAlto > 0) {
+    s.restSub = wl_subcompositor_get_subsurface(s.subComp, s.restSurf, s.surf);
+    wl_subsurface_set_position(s.restSub, -s.margenIzq, -s.margenArr);
+    wl_subsurface_set_desync(s.restSub);   /* it draws at its own pace: the panel is not painted meanwhile */
+    wl_surface_commit(s.surf);             /* its place takes effect with the panel's commit */
+    s.restOpen(s.logAncho, s.logAlto);
+    wl_display_flush(s.dpy);
+    if (s.rest.shown()) return true;
+    s.restTick();
+    return (err && (*err = "the covers cannot be drawn", true)), false;
+  }
   s.restLayer = zwlr_layer_shell_v1_get_layer_surface(s.shell, s.restSurf, s.elegido ? s.elegido->obj : nullptr, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "odysseyvk-rest");
   if (!s.restLayer) {
     wl_surface_destroy(s.restSurf);
     s.restSurf = nullptr;
+    s.rest.phase = attract::Rest::Off;
     return (err && (*err = "no layer", true)), false;
   }
   zwlr_layer_surface_v1_add_listener(s.restLayer, &Impl::restListener, &s);
@@ -2425,9 +2454,6 @@ bool Overlay::restShow(const std::vector<RestCover> &covers, std::string *err, c
   zwlr_layer_surface_v1_set_size(s.restLayer, 0, 0);
   zwlr_layer_surface_v1_set_exclusive_zone(s.restLayer, -1);
   zwlr_layer_surface_v1_set_keyboard_interactivity(s.restLayer, 0);   /* the keyboard stays the panel's */
-  s.restFace = attract::Head{}, s.headSeen = false;
-  s.rest.phase = attract::Rest::Entering, s.rest.since = s.restAt = Impl::clockNow();
-  s.restDrawn = -1.0;
   wl_surface_commit(s.restSurf);
   wl_display_flush(s.dpy);
   return true;
