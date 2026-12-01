@@ -1,4 +1,6 @@
 #include "ircam.h"
+#include "supported_monitors.h"
+#include "usb_sysfs.h"
 #include "util.h"
 
 #include <algorithm>
@@ -13,32 +15,22 @@
 
 namespace fs = std::filesystem;
 
-static const uint16_t CAM_VID = 0x04E8;
-static const uint16_t CAM_PID = 0x20D7;
-
 IrCam::~IrCam() { close(); }
 
-std::vector<std::string> IrCam::findDevices() {
+std::vector<std::string> IrCam::findDevices(const std::string &sysVideo) {
   std::vector<std::string> out;
   std::error_code ec;
-  fs::path base("/sys/class/video4linux");
+  fs::path base(sysVideo);
   if (!fs::is_directory(base, ec)) return out;
   std::vector<std::string> names;
   for (const auto &e : fs::directory_iterator(base, ec)) names.push_back(e.path().filename().string());
   std::sort(names.begin(), names.end());
+  std::vector<std::string> ofCandidates;
   for (const auto &n : names) {
-    std::error_code ec2;
-    fs::path dev = fs::canonical(base / n / "device", ec2);
-    for (int depth = 0; depth < 8 && dev != fs::path("/"); depth++, dev = dev.parent_path()) {
-      std::string vid, pid;
-      if (!readSmallFile((dev / "idVendor").string(), vid) || !readSmallFile((dev / "idProduct").string(), pid))
-        continue;
-      if (strLower(strTrim(vid)) == usbIdToHex(CAM_VID) && strLower(strTrim(pid)) == usbIdToHex(CAM_PID)) {
-        out.push_back("/dev/" + n);
-        break;
-      }
-    }
+    const supported::Monitor *m = supported::byCamera(usbIdBehind(base / n));
+    if (m && supported::usable(*m)) (m->confirmed ? out : ofCandidates).push_back("/dev/" + n);
   }
+  out.insert(out.end(), ofCandidates.begin(), ofCandidates.end());
   return out;
 }
 

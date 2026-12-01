@@ -3967,7 +3967,8 @@ static void pantallasAlPanel(Hud::State &st) {
   for (const pantallas::Pantalla &p : v) st.pantallas.push_back({p.rotulo(), (int)p.clase});
   st.pantalla = v.empty() ? -1 : g_pantallaElegida;
   /* (v1.18) with an unsupported 3D monitor connected, the button to ask for it to be ported */
-  st.puerto3d = std::any_of(v.begin(), v.end(), [](const pantallas::Pantalla &p) { return p.clase == pantallas::Candidata; });
+  auto canBePorted = [](const pantallas::Pantalla &p) { return p.clase == pantallas::Candidata || p.trial; };
+  st.puerto3d = std::any_of(v.begin(), v.end(), canBePorted);
   st.puerto3dArmado = st.puerto3d && g_puertoHasta > ::time(nullptr);
   st.sin3D = !v.empty() && v[(size_t)g_pantallaElegida].clase != pantallas::Con3D;
   /* without 3D the 3D tab does not open: the default becomes Juegos (or Ajustes, if Juegos is grey) */
@@ -4376,6 +4377,15 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     s3.ayuda = idioma::tr("Si el 3D de tu monitor no funciona o aún no está soportado: todo pasa a ShaderHub (2D), sin lente ni trama");
     s3.valor = pantallas::forzado2D();
     pon(s3, "sin_3d");
+    /* a candidate of the table (supported_monitors.h): its 3D is only used if the user asks here (`probar_3d = si`). With the
+       Odyssey, or with any other display, the row does not come out */
+    if (pantallas::candidateOf(g_pantallasVistas)) {
+      Hud::ItemPanel trial;
+      trial.tipo = Hud::ItemPanel::Interruptor, trial.rotulo = idioma::tr("Probar el 3D de este monitor (sin confirmar)");
+      trial.ayuda = idioma::tr("Tu monitor parece de la misma plataforma que el Odyssey 3D, pero nadie ha probado aún su 3D: enciende su lente y la trama parte de los números de otro monitor");
+      trial.valor = supported::askedToTry();
+      pon(trial, "probar_3d");
+    }
     /* (v1.18) Rodolfo: «la profundidad gasta mucho rendimiento en el modo no 3d?, si lo hace considera un modo rendimiento
        en shaderhub sin elka». `shaderhub_rendimiento = si` in serve.conf (shaderhub.h): the same as its pill's button */
     Hud::ItemPanel sr;
@@ -4887,14 +4897,22 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (aviso) *aviso = idioma::tr(ahora ? "el 3D de tu monitor vuelve: SpatialHub" : "tu monitor pasa a ShaderHub (2D): sin lente ni trama");
     return true;
   }
+  if (id == "probar_3d") {   /* a candidate's 3D, on trial: supported_monitors.h */
+    const bool now = supported::askedToTry();
+    if (!fija("probar_3d", now ? "no" : "si")) return false;
+    g_pantallasViejas = true;
+    if (aviso) *aviso = idioma::tr(now ? "tu monitor vuelve a tratarse como una pantalla normal" : "el 3D de tu monitor queda en pruebas: si se ve mal, quítalo aquí");
+    return true;
+  }
   if (id == "puerto3d") {   /* (v1.18) asking for a monitor's 3D to be ported: see puerto3d.h */
     if (g_pantallasVistas.empty()) g_pantallasVistas = pantallas::lista();   /* the panel had not been filled in yet */
     const pantallas::Pantalla *p = nullptr;
+    auto canBePorted = [](const pantallas::Pantalla &q) { return q.clase == pantallas::Candidata || q.trial; };
     if (g_pantallaElegida >= 0 && (size_t)g_pantallaElegida < g_pantallasVistas.size() &&
-        g_pantallasVistas[(size_t)g_pantallaElegida].clase == pantallas::Candidata)
+        canBePorted(g_pantallasVistas[(size_t)g_pantallaElegida]))
       p = &g_pantallasVistas[(size_t)g_pantallaElegida];
     for (const pantallas::Pantalla &q : g_pantallasVistas)
-      if (!p && q.clase == pantallas::Candidata) p = &q;
+      if (!p && canBePorted(q)) p = &q;
     if (!p) {
       if (aviso) *aviso = idioma::tr("no hay ningún monitor 3D sin soporte conectado");
       return false;

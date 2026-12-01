@@ -28,7 +28,9 @@ struct Rig {
   bool lensOk = false;
   /* Original positions of the other outputs we moved when enlarging the panel: shutDown() restores them. */
   std::vector<Placement> otras;
-  int hud() const { return (lensOk ? 1 : 0) + (scalerOn ? 2 : 0); }
+  /* the monitor this session goes by has no scaler to switch (supported_monitors.h): with the lens alone it is ready */
+  bool noScalerInMonitor = false;
+  int hud() const { return (lensOk ? 1 : 0) + (scalerOn || (noScalerInMonitor && lensOk) ? 2 : 0); }
   std::string output;
 
   /* bringUp() sets the panel and leaves the lens and the scaler to a separate thread (v1.12: 215 + 180 ms that run while

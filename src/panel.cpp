@@ -1,4 +1,5 @@
 #include "panel.h"
+#include "pantallas.h"
 #include "util.h"
 
 #include <algorithm>
@@ -207,13 +208,20 @@ std::vector<Placement> Panel::despejar(const std::vector<PanelState> &todos, con
   return movidas;
 }
 
+/* "3840x2160@119.88": of the native size of a monitor whose 3D may be used (supported_monitors.h) */
+static bool nativeMode(const std::string &mode) {
+  int w = 0, h = 0;
+  char at = 0;
+  return std::sscanf(mode.c_str(), "%dx%d%c", &w, &h, &at) == 3 && at == '@' && supported::nativeSize(w, h);
+}
+
 int Panel::pickMode(const PanelState &st, double preferHz) {
-  int best = -1;            /* -1 = this monitor does not have the Odyssey's native mode */
+  int best = -1;            /* -1 = this monitor does not have the native mode of a 3D monitor */
   double bestDiff = 1e9;
   for (const auto &m : st.modes) {
     double hz = hzOf(m.second);
     if (hz <= 0) continue;
-    if (m.second.rfind("3840x2160@", 0) != 0) continue; /* only the panel's native mode */
+    if (!nativeMode(m.second)) continue; /* only the panel's native mode */
     double diff = preferHz > 0 ? std::abs(hz - preferHz) : std::abs(hz - 120.0);
     if (hz > preferHz + 0.5 && preferHz > 0) diff += 100.0; /* penalises exceeding the requested rate */
     if (diff < bestDiff) {
@@ -394,7 +402,9 @@ bool Panel::clearSnapshot(std::string *path) {
 
 std::string Panel::resolveOutput(const std::string &want) {
   if (!want.empty()) return want;
-  /* Only a monitor with the Odyssey's native mode (3840x2160) is valid: the first one in the list used to be returned even
+  /* a candidate whose 3D is being tried, with no confirmed monitor connected: its output is known by its EDID */
+  if (const std::string c = pantallas::trialConnector(); !c.empty()) return c;
+  /* Only a monitor with the native mode of a 3D monitor (3840x2160) is valid: the first one in the list used to be returned even
      without it, and with two monitors connected the viewer ended up on the normal one, where the weave's dots look like a
      blurry image. */
   std::string porNombre, porModo;
@@ -402,12 +412,7 @@ std::string Panel::resolveOutput(const std::string &want) {
     PanelState st{};
     if (!query(o, st)) continue;
     if (pickMode(st, 1e9) < 0) continue;
-    std::string pista = o;
-    for (char &c : pista) c = (char)std::tolower((unsigned char)c);
-    const bool esOdyssey = pista.find("odyssey") != std::string::npos ||
-                           pista.find("syncmaster") != std::string::npos ||
-                           pista.find("g90") != std::string::npos;
-    if (esOdyssey && porNombre.empty()) porNombre = o;
+    if (porNombre.empty() && supported::outputNamed(o)) porNombre = o;
     if (porModo.empty()) porModo = o;
   }
   if (!porNombre.empty() || !porModo.empty()) return porNombre.empty() ? porModo : porNombre;

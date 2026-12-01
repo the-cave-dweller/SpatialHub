@@ -68,9 +68,11 @@ inline std::vector<std::string> usbDelMonitor(const std::string &fabricantePnp, 
     for (const auto &i : std::filesystem::directory_iterator(d.path(), ec))
       if (lee(i.path() / "bInterfaceClass") == "0e") camara = true;
     const bool dimenco = vid == "354b";
-    if (!(camara || dimenco || (!suya.empty() && vid == suya))) continue;
+    const bool maybeOldBoard = supported::neverALens(vid + ":" + pid);   /* it is only named: nothing is ever sent to it */
+    if (!(camara || dimenco || maybeOldBoard || (!suya.empty() && vid == suya))) continue;
     v.push_back(vid + ":" + pid + " " + lee(d.path() / "manufacturer") + " " + lee(d.path() / "product") +
-                (dimenco ? " (placa de lente SR de Dimenco)" : camara ? " (camara)" : ""));
+                (dimenco ? " (placa de lente SR de Dimenco)" : camara ? " (camara)"
+                         : maybeOldBoard ? " (identificador genérico: puede ser una placa de lente antigua o cualquier otro aparato)" : ""));
   }
   std::sort(v.begin(), v.end());
   return v;
@@ -91,6 +93,16 @@ inline std::string cuerpo(const pantallas::Pantalla &p, const std::vector<std::s
   t += "- Nombre: " + (p.nombre.empty() ? std::string("(el EDID no lo trae)") : p.nombre) + "\n";
   t += "- Conector: " + p.conector + " · nativa " + std::to_string(p.ancho) + "x" + std::to_string(p.alto) + "\n";
   if (p.forzada) t += "- OdysseyVK lo reconoce como monitor 3D, pero se puso «Monitor 3D sin soporte» en Ajustes\n";
+  if (p.row && !p.row->confirmed) {
+    t += std::string("- En la tabla de OdysseyVK: ") + p.row->name + ", candidato" + (p.trial ? " (su 3D se está probando)\n" : "\n");
+    auto cm = [](double v) {
+      char b[24];
+      std::snprintf(b, sizeof b, "%.5f", v);
+      return std::string(b);
+    };
+    t += "- Píxel: " + cm(p.row->pxPcm) + " cm según la tabla, " + cm(p.edidPitch) + " según su EDID";
+    t += pantallas::pitchMismatch(p) ? " (no cuadran)\n" : "\n";
+  }
   t += "\n## Cómo declara su 3D\n";
   if (p.estereo.empty()) t += "- Nada en el EDID (ni en el detalle de tiempos, ni en el bloque de HDMI, ni en DisplayID)\n";
   for (const std::string &m : p.estereo) t += "- " + m + "\n";

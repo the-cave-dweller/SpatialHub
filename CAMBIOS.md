@@ -56,6 +56,27 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   trama; aquí se queda la última pose.
 - `odysseyvk screentest` admite `exp_anticipacion=`.
 
+## Una sola tabla de monitores, y el Acer SpatialLabs 27 de candidato (rama `monitores`, sin versión todavía)
+
+- Rodolfo: si se puede dar soporte a los Acer SpatialLabs. Es la misma plataforma (Simulated Reality), pero aquí no hay ninguno: esto es solo la
+  preparación (la fase A de `soporte-acer.md`).
+- **`src/supported_monitors.h`**: una fila por monitor con su EDID, la placa de la lente, la cámara, el modo nativo, el paso del píxel, los números de
+  la lente y si lleva escalador. Antes estaban repartidos por una docena de ficheros. La primera fila es el G90XF con lo mismo de siempre; `LensField`
+  saca de ella sus ocho números, el paso del píxel incluido. Las reglas udev no la pueden incluir: la prueba comprueba que nombran los mismos aparatos.
+- **Acer SpatialLabs 27**, candidato: ACR0000 a ACR0003 e ICD2708, lente `354b:0118`, cámaras `04f2:b70c`, `b779` y `b7f4`. Se reconoce, y se
+  trata como una pantalla normal hasta que se pide: `probar_3d = si` o su interruptor en Ajustes, que solo sale con un candidato conectado. Sin eso no
+  se le manda ninguna orden que cambie nada: `doctor` y `ctl lens info` le preguntan quién es, `ctl lens off` lo apaga, y `ctl lens on`
+  se niega y dice por qué. `sin_3d` manda sobre la prueba.
+  SUPUESTO: que su píxel es de 0,01554 cm y que no necesita escalador. SIN SABER: los cuatro números de su lente (parte de los del Odyssey),
+  si su placa acepta el mismo `SR+AUTH` y si los cuatro códigos ACR son de 27 pulgadas; si el tamaño que dice su EDID no cuadra con la fila, se dice.
+- **`04d8:eb50` no es una lente**: está en la lista del instalador de Acer, pero es un identificador genérico de Microchip. `Lens::open` lo rechaza
+  aunque se le dé a mano con `--port`, y el informe de «Portar el 3D» solo lo nombra.
+- A un candidato no se le aplican los mapas de corrección que vienen con el programa, que son de un G90XF.
+- PROBADO, sin monitor: `tools/prueba_pantallas.cpp` (57 comprobaciones; la clasificación de 1.63 copiada al lado y comparada en 1368 combinaciones:
+  solo cambian los códigos de Acer, de normal a candidata; doce errores puestos a propósito y los doce se notan). Con el Odyssey de verdad
+  (`--here`, que solo lee `/sys`): la misma placa, las mismas cámaras y la misma clase que con el código de 1.63. `attrs`, `displays`, `environment` y
+  la ayuda del programa dan lo mismo, byte a byte, que los de la 1.63. SIN PROBAR: nada de Acer, y una sesión 3D en el Odyssey con esto.
+
 ## Versión 1.63: las cuatro esquinas de la lente (v1.63)
 
 - Rodolfo, con los parches que dejó el agente de Windows: «resulta que se detectaban 2 bordes de pantalla y son los 4».

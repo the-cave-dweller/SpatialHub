@@ -3,6 +3,7 @@
    macOS; what changes is finding it: Lens::findPort is in each platform's folder (src/linux/lens_puerto.cpp). */
 #include "lens.h"
 #include "sha3.h"
+#include "supported_monitors.h"
 #include "util.h"
 
 #include <algorithm>
@@ -25,6 +26,10 @@ Lens::~Lens() { close(); }
 
 bool Lens::open(const std::string &port) {
   port_ = port;
+  if (const std::string usb = usbOf(port); supported::neverALens(usb)) {
+    last_error_ = port + " is " + usb + ", a generic id: no lens command is sent to it";
+    return false;
+  }
   fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
   if (fd_ < 0) {
     last_error_ = "no se pudo abrir " + port + ": " + std::strerror(errno);

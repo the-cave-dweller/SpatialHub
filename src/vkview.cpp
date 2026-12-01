@@ -23,6 +23,7 @@
 #include "head_predictor.h"
 #endif
 #include "session.h"
+#include "pantallas.h"
 #include "ajuste.h"
 #include "barra.h"
 #include "mpris.h"
@@ -3039,11 +3040,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     const auto sc = ajuste::leerServeConf();
     if (const auto it = sc.find("lente"); it != sc.end()) ::setenv("ODYSSEYVK_LENTE", it->second.c_str(), 1);
   }
+  const supported::Monitor &row = *pantallas::monitorOf(opts.output.empty() ? rig.output : opts.output);
   bool lensGiven = false;
-  wv.setField(lensOfThisUnit(&lensGiven), EyePose{opts.eyeX, opts.eyeY, opts.eyeZ});
+  wv.setField(lensOfThisUnit(&lensGiven, row), EyePose{opts.eyeX, opts.eyeY, opts.eyeZ});
   if (std::getenv("ODYSSEYVK_LENTE"))
     std::printf("[trama] lente = %s: %s\n", std::getenv("ODYSSEYVK_LENTE"),
                 lensGiven ? "the lens of this unit" : "not understood, the one of the code goes on");
+  if (!row.lensMeasured)
+    std::printf("[trama] %s is on trial: nobody has measured its lens, so the weave starts from the Odyssey's numbers with a "
+                "pixel of %.5f cm; `lente = pitch slant d n` in serve.conf changes them\n", row.name, row.pxPcm);
 
   /* converter of normal video to 3D: the depth network runs in this same thread, but only every several frames. Measured:
      some 7 milliseconds with the NVIDIA card, and the budget per frame in 3D mode is 8, so doing it every frame would sink

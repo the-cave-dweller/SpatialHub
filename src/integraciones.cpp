@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "ajuste.h"
+#include "pantallas.h"
 #include "util.h"
 
 namespace integ {
@@ -1281,7 +1282,10 @@ std::string pciPrincipal() {
     }
   }
   if (const std::string p = pciDeConector(salida); !p.empty()) return p;
-  if (const std::string p = pciDeConector(conectorConEdid("G90XF")); !p.empty()) return p;
+  for (const supported::Monitor &m : supported::all())
+    if (m.edidText)
+      if (const std::string p = pciDeConector(conectorConEdid(m.edidText)); !p.empty()) return p;
+  if (const std::string p = pciDeConector(pantallas::trialConnector()); !p.empty()) return p;
   std::error_code ec;
   for (const fs::directory_entry &d : fs::directory_iterator("/sys/bus/pci/devices", ec))
     if (leeSys(d.path().string() + "/boot_vga") == "1") return d.path().filename().string();

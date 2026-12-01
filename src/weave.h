@@ -6,6 +6,7 @@
 #define ODYSSEY_WEAVE_H
 
 #include "glutil.h"
+#include "supported_monitors.h"
 
 #include <cmath>
 #include <cstdint>
@@ -92,25 +93,29 @@ struct CornerAttrs {
 struct LensField;
 CornerAttrs lensCorner(const LensField &f, const EyePose &e, int W, int H, double ndcX, double ndcY);
 
-/* Analytical model of the lens's field. The lens's are the factory numbers of the unit the program is made with (pitch
-   5.415583495 subpixels, slant 0.2892290216, height of the stack 0.2262112749 cm, index 1.52), as lensFromNumbers works them
-   out; the phase at the corner, the pixel and the nominal distance were captured from another G90XF (see README).
-   (v1.63) The phase at the corner carries 0.568 of a cycle more than what was captured (0.2305, 0.4150 and 0.5996), and ky 0.00003
-   cycles per pixel more than the factory numbers give (0.1602204205). Half a cycle: with the field right and that phase, Rodolfo
-   saw the left eye's letter with the right one and the other way round (odysseyvk screentest letters); before, the field's
-   error and the ramps tuned by eye had it turned. The rest, on the panel at 62 to 67 cm, one eye at a time: the ladders (`phase`,
-   `zonas`) put the dark's middle one column further, and with the bars the left eye's ghost went away from the top downwards as
-   the phase went up, until it was clean everywhere with 0.04 at the top, 0.06 in the middle and 0.08 at the bottom */
+/* Analytical model of the lens's field: a monitor's numbers, from its row of the table (supported_monitors.h, which says where the
+   Odyssey's come from); the Odyssey's, if it is not said whose */
 struct LensField {
-  double kx = 0.5539569287;      /* phase cycles per pixel in x */
-  double ky = 0.1602504205;      /* phase cycles per pixel in y (the lens's slope) */
-  double c00[3] = {0.79846875, 0.9830390625, 1.167609375}; /* phase at the top left corner */
-  double pxPcm = 0.01554;        /* pixel pitch, cm */
-  double slant = 0.2892290216;   /* lenticular slope */
-  double ezEffRef = 86.45655881; /* effective depth of the stack at the nominal distance */
-  double optZ = 65.11129;        /* nominal working distance, cm */
-  double fxOverFy = 5.30512527;  /* ratio stack_height/lens_pitch (geometric constant) */
+  double kx = supported::standard().lensNumbers.kx;      /* phase cycles per pixel in x */
+  double ky = supported::standard().lensNumbers.ky;      /* phase cycles per pixel in y (the lens's slope) */
+  double c00[3] = {supported::standard().lensNumbers.c00[0], supported::standard().lensNumbers.c00[1],
+                   supported::standard().lensNumbers.c00[2]};   /* phase at the top left corner */
+  double pxPcm = supported::standard().pxPcm;            /* pixel pitch, cm */
+  double slant = supported::standard().lensNumbers.slant;         /* lenticular slope */
+  double ezEffRef = supported::standard().lensNumbers.ezEffRef;   /* effective depth of the stack at the nominal distance */
+  double optZ = supported::standard().lensNumbers.optZ;           /* nominal working distance, cm */
+  double fxOverFy = supported::standard().lensNumbers.fxOverFy;   /* ratio stack_height/lens_pitch (geometric constant) */
 };
+
+inline LensField lensFieldOf(const supported::Monitor &m) {
+  LensField f;
+  f.kx = m.lensNumbers.kx, f.ky = m.lensNumbers.ky;
+  for (int i = 0; i < 3; i++) f.c00[i] = m.lensNumbers.c00[i];
+  f.pxPcm = m.pxPcm;
+  f.slant = m.lensNumbers.slant, f.ezEffRef = m.lensNumbers.ezEffRef;
+  f.optZ = m.lensNumbers.optZ, f.fxOverFy = m.lensNumbers.fxOverFy;
+  return f;
+}
 
 /* (v1.63) a lens's four factory numbers, "pitch slant d n" (the pitch in subpixels, the height of the stack in cm, its
    refractive index). False, and F as it was, if they are not understood */
@@ -128,10 +133,10 @@ inline bool lensFromNumbers(std::string text, LensField &f) {
   return true;
 }
 
-/* (v1.63) the lens of this unit: ODYSSEYVK_LENTE (`lente` in serve.conf) if it is set, and if not the one above. `given`:
+/* (v1.63) the lens of this unit: ODYSSEYVK_LENTE (`lente` in serve.conf) if it is set, and if not its monitor's row. `given`:
    whether it was set and understood */
-inline LensField lensOfThisUnit(bool *given = nullptr) {
-  LensField f;
+inline LensField lensOfThisUnit(bool *given = nullptr, const supported::Monitor &m = supported::standard()) {
+  LensField f = lensFieldOf(m);
   const char *e = std::getenv("ODYSSEYVK_LENTE");
   const bool ok = e && lensFromNumbers(e, f);
   if (given) *given = ok;

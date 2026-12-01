@@ -1,5 +1,7 @@
 #include "camera.h"
 
+#include "supported_monitors.h"
+
 #include <fcntl.h>
 #include <linux/videodev2.h>
 #include <poll.h>
@@ -372,6 +374,13 @@ static bool nombreEsDelMonitor(const std::string &nombre) {
   return bajo.find("stereo") != std::string::npos || bajo.find("3d") != std::string::npos;
 }
 
+/* By its USB id it is known to be a stereo one: the confirmed monitors'. A candidate's has to show it with its modes (a size
+   twice as wide as tall), which also works without knowing it. */
+static bool stereoById(const std::string &usb) {
+  const supported::Monitor *m = supported::byCamera(usb);
+  return m && m->confirmed;
+}
+
 bool Camera::usbIds(const std::string &device, std::string *id) {
   std::string dir;
   if (!usbSysfs(device, &dir)) return false;
@@ -396,7 +405,7 @@ bool Camera::describe(const std::string &device, Info *out) {
   usbIds(device, &i.usb);
   /* First the name and the id: nothing has to be opened to know whether it is the monitor's, and opening a busy node may
      give EBUSY. */
-  i.esMonitor = nombreEsDelMonitor(i.nombre) || i.usb == "04e8:20d7";
+  i.esMonitor = nombreEsDelMonitor(i.nombre) || stereoById(i.usb);
   int fd = ::open(device.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) {
     /* Busy (the viewer has it) or no permission. If the node exists and has a name it is shown anyway: it is the case of
@@ -471,7 +480,7 @@ bool Camera::esEstereoDelMonitor(const std::string &device) {
         std::string v(vid), p(pid);
         while (!v.empty() && isspace((unsigned char)v.back())) v.pop_back();
         while (!p.empty() && isspace((unsigned char)p.back())) p.pop_back();
-        if (v == "04e8" && p == "20d7") return true;
+        if (stereoById(v + ":" + p)) return true;
       }
       const size_t barra = ruta.find_last_of('/');
       ruta = barra == std::string::npos ? std::string() : ruta.substr(0, barra);
@@ -485,7 +494,7 @@ bool Camera::esEstereoDelMonitor(const std::string &device) {
 
 bool Camera::pickDevice(std::string &dev, std::string *err) {
   if (!dev.empty()) return true;
-  std::string alterno;
+  std::string alterno, ofCandidate;   /* the camera of a candidate on trial: its name is not known, its USB id is */
   for (int i = 0; i < 10; i++) {
     const std::string node = "/dev/video" + std::to_string(i);
     const std::string sys = "/sys/class/video4linux/video" + std::to_string(i) + "/name";
@@ -504,8 +513,14 @@ bool Camera::pickDevice(std::string &dev, std::string *err) {
       dev = node;
       return true;
     }
+    if (ofCandidate.empty()) {
+      std::string usb;
+      const supported::Monitor *m = usbIds(node, &usb) ? supported::byCamera(usb) : nullptr;
+      if (m && !m->confirmed && supported::usable(*m) && !modes(node).empty()) ofCandidate = node;
+    }
     if (alterno.empty() && !modes(node).empty()) alterno = node;
   }
+  if (!ofCandidate.empty()) alterno = ofCandidate;
   if (!alterno.empty()) {
     dev = alterno;
     return true;

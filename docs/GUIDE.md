@@ -267,6 +267,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `actualizar_auto` | `no` | install updates automatically |
 | `actualizaciones_cada` | 6 | hours between update checks |
 | `lente` | — | the factory numbers of your unit's lens: pitch, slant, d, n |
+| `probar_3d` | `no` | try the 3D of an unconfirmed monitor of the table (REFERENCE.md, Other glasses-free monitors) |
 | `rampa_x`, `rampa_y`, `fase` | — | fine touch of the pitch by eye; not needed since 1.63 in the unit this was made with (see MANUAL.md) |
 
 ## Troubleshooting

@@ -12,10 +12,9 @@ import numpy as np
 from PIL import Image
 
 W, H, PX = 3840, 2160, 0.01554
-src = re.search(r"struct LensField \{(.*?)\n\};", open("src/weave.h").read(), re.S).group(1)
-num = lambda k: float(re.search(r"double %s = ([0-9.]+)" % k, src).group(1))
-C00 = [float(x) for x in re.search(r"c00\[3\] = \{([^}]*)\}", src).group(1).split(",")]
-kx, ky, slant, ez0, fx, optz = (num(k) for k in ("kx", "ky", "slant", "ezEffRef", "fxOverFy", "optZ"))
+src = re.search(r"kG90xfLens = \{([^;]*)\};", open("src/supported_monitors.h").read(), re.S).group(1)
+kx, ky, c0, c1, c2, slant, ez0, optz, fx = (float(v) for v in re.findall(r"[0-9.]+", src))
+C00 = [c0, c1, c2]
 x, y, z = (float(v) for v in sys.argv[2:5]) if len(sys.argv) > 4 and not sys.argv[2].startswith("--") else (0.0, 8.3916, 65.1113)
 X, Y = np.meshgrid(np.arange(W) + 0.5, np.arange(H) + 0.5)
 corr = lambda n: np.asarray(Image.open("calib/3DStackCorrection_%s.png" % n).convert("L").resize((W, H), Image.BILINEAR)).astype(float) / 255

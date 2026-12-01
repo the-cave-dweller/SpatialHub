@@ -207,15 +207,34 @@ static bool hasFlag(int argc, char **argv, const char *name) {
   return false;
 }
 
+/* the lens board was not found: what was looked for, and that a candidate's is there if it is */
+static void sayNoLensPort() {
+  std::fprintf(stderr, "lens port not found (looked for USB %s)\n", supported::lensIds().c_str());
+  const supported::Monitor *whose = nullptr;
+  if (!Lens::findAnyPort(&whose).empty())
+    std::fprintf(stderr, "there is %s's, %s, which nobody has tried yet: `probar_3d = si` in serve.conf to try it\n", whose->name,
+                 whose->lens.text().c_str());
+}
+
 static int cmdLens(int argc, char **argv) {
   std::string what = argc > 0 ? argv[0] : "info";
   std::string port = flag(argc, argv, "--port");
+  const supported::Monitor *whose = nullptr;
   if (port.empty()) {
-    port = Lens::findPort();
+    port = Lens::findAnyPort(&whose);
     if (port.empty()) {
-      std::fprintf(stderr, "no se encontro el puerto de la lente (buscado por USB 354b:0116)\n");
+      sayNoLensPort();
       return 1;
     }
+  } else {
+    whose = supported::byLens(Lens::usbOf(port));
+  }
+  /* a candidate's board that nobody asked to try: it is only looked at (info, state) or turned off */
+  const bool onlyLook = whose && !supported::usable(*whose);
+  if (onlyLook && (what == "auth" || what == "on")) {
+    std::fprintf(stderr, "%s's lens board (USB %s) has not been tried by anybody: `probar_3d = si` in serve.conf first\n",
+                 whose->name, whose->lens.text().c_str());
+    return 1;
   }
   Lens lens;
   if (!lens.open(port)) {
@@ -223,6 +242,7 @@ static int cmdLens(int argc, char **argv) {
     return 1;
   }
   std::printf("puerto: %s\n", port.c_str());
+  if (whose && !whose->confirmed) std::printf("  monitor  : %s (candidate)\n", whose->name);
   if (what == "info") {
     for (auto &kv : lens.info())
       std::printf("  %-10s: %s\n", kv.first.c_str(), kv.second.c_str());
@@ -238,7 +258,7 @@ static int cmdLens(int argc, char **argv) {
   }
   if (what == "on" || what == "off") {
     bool on = what == "on";
-    if (!lens.authenticate()) std::fprintf(stderr, "aviso: auth fallo: %s\n", lens.lastError().c_str());
+    if (!onlyLook && !lens.authenticate()) std::fprintf(stderr, "aviso: auth fallo: %s\n", lens.lastError().c_str());
     bool ok = on ? lens.on() : lens.off();
     std::printf("lente %s: %s\n", on ? "on" : "off", ok ? "ok" : "fallo");
     if (!ok) std::fprintf(stderr, "%s\n", lens.lastError().c_str());
@@ -276,7 +296,7 @@ static int cmdCalib(int argc, char **argv) {
   if (port.empty()) {
     port = Lens::findPort();
     if (port.empty()) {
-      std::fprintf(stderr, "no se encontro el puerto de la lente (buscado por USB 354b:0116)\n");
+      sayNoLensPort();
       return 1;
     }
   }
@@ -1093,7 +1113,7 @@ static int cmdIr(int argc, char **argv) {
   if (dev.empty()) {
     auto devs = IrCam::findDevices();
     if (devs.empty()) {
-      std::fprintf(stderr, "no se encontro la camara 3D Stereo WebCam (04e8:20d7)\n");
+      std::fprintf(stderr, "the monitor's camera was not found (looked for USB %s)\n", supported::cameraIds().c_str());
       return 1;
     }
     dev = devs.front();
@@ -1705,9 +1725,10 @@ static int cmdVkProbe(int argc, char **argv) {
 
 /* The panel's correction maps, the two from the same folder. They are from the factory PER UNIT: each G90XF's are written on
    its own assembly line, so the user's come first and then the default ones (calib.h). Without any the weave uses flat ones:
-   kFlatCorrA in weave.h. */
-static bool findPanelMaps(const std::string &calibDir, std::string &a, std::string &b) {
+   kFlatCorrA in weave.h. `ownOnly`: not the default ones, which are a G90XF's and are no good for another monitor */
+static bool findPanelMaps(const std::string &calibDir, std::string &a, std::string &b, bool ownOnly = false) {
   for (const std::string &d : calibDirs(calibDir)) {
+    if (ownOnly && d != calibDir && isDefaultCalib(d)) continue;
     a = d + "/3DStackCorrection_A.png";
     b = d + "/3DStackCorrection_B.png";
     if (fileExists(a) && fileExists(b)) return true;
@@ -1868,7 +1889,7 @@ static bool parseViewerFlags(int argc, char **argv, ViewerOpts &o) {
      the converter has to wait off. */
   if (enEspera) o.conver = false;
   /* `calib = DIR` in serve.conf with the folder gone is no reason not to start: there are the others */
-  if (!findPanelMaps(o.corrDir, o.corrA, o.corrB) && !o.noCorr)
+  if (!findPanelMaps(o.corrDir, o.corrA, o.corrB, !pantallas::monitorOf(o.output)->correctionMaps) && !o.noCorr)
     std::fprintf(stderr, "[correccion] no correction maps: flat ones are used\n");
   if (!o.corrA.empty() && !o.corrB.empty() && !o.noCorr) {
     /* the correction maps are a serial number: saying where they came from is the only way to see whose they are */
@@ -2930,7 +2951,7 @@ static int cmdAttrs(const ViewerOpts &o) {
   Weave w; /* fill() needs no GL context */
   w.setPanelSize(o.w > 0 ? o.w : 3840, o.h > 0 ? o.h : 2160);
   w.setEye(EyePose{o.eyeX, o.eyeY, o.eyeZ});
-  const LensField f = lensOfThisUnit();
+  const LensField f = lensOfThisUnit(nullptr, *pantallas::monitorOf(o.output));
   w.setField(f);
   static const double ndc[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
   static const char *name[4] = {"TL", "TR", "BL", "BR"};
@@ -4520,11 +4541,16 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
 
   std::printf("== lente lenticular ==\n");
   std::vector<uint8_t> chip;   /* whose board it is: for the camera's calibration, below */
-  std::string port = Lens::findPort();
+  const supported::Monitor *whose = nullptr;
+  std::string port = Lens::findAnyPort(&whose);
   if (port.empty()) {
-    std::printf("  ! no aparece USB 354b:0116 (¿cable USB-B del monitor desconectado?)\n");
+    std::printf("  ! USB %s does not show up (is the monitor's USB-B cable unplugged?)\n", supported::lensIds().c_str());
     problems++;
   } else {
+    if (!whose->confirmed)
+      std::printf("  monitor: %s, USB %s: a candidate%s\n", whose->name, whose->lens.text().c_str(),
+                  supported::usable(*whose) ? ", on trial (`probar_3d = si`)"
+                                            : ", it is only looked at; `probar_3d = si` in serve.conf tries its 3D");
     std::printf("  puerto : %s  (accesible: %s)\n", port.c_str(), access(port.c_str(), R_OK | W_OK) == 0 ? "si" : "NO");
     Lens lens;
     if (!lens.open(port)) {
@@ -4540,7 +4566,10 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
 
   std::printf("== scaler del monitor ==\n");
   std::string dev = Scaler::findDevice();
-  if (dev.empty()) {
+  const supported::Monitor &monitor3d = *pantallas::monitorOf(o.output);
+  if (!monitor3d.scaler) {
+    std::printf("  %s: none known (a GCREADER device: %s)\n", monitor3d.name, dev.empty() ? "no" : dev.c_str());
+  } else if (dev.empty()) {
     std::printf("  ! no aparece el disco SCSI vendor GCREADER\n");
     problems++;
   } else {
@@ -4550,7 +4579,7 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
   std::printf("== camara de seguimiento ==\n");
   std::vector<std::string> cams = IrCam::findDevices();
   if (cams.empty()) {
-    std::printf("  ! no aparece la camara 04e8:20d7 (3D Stereo WebCam)\n");
+    std::printf("  ! the monitor's camera does not show up (USB %s)\n", supported::cameraIds().c_str());
     std::printf("    si antes estaba: su USB se quedo colgado (dmesg: \"device descriptor read/64,\n");
     std::printf("    error -110\") y vuelve solo apagando y encendiendo el monitor\n");
     std::string alterna;
@@ -5912,7 +5941,7 @@ static void devolverPanelHuerfano(const char *motivo) {
     if (!lens.authenticated()) lens.authenticate();
     if (lens.off()) std::printf("[lente] devuelta a 2D\n");
   }
-  const std::string sd = Scaler::findDevice();
+  const std::string sd = pantallas::monitorOf(snap.name)->scaler ? Scaler::findDevice() : std::string();
   Scaler sc;
   if (!sd.empty() && sc.open(sd)) {
     if (sc.set3d(false)) std::printf("[scaler] modo 3D apagado\n");
@@ -6601,10 +6630,10 @@ static int cmdServe(int argc, char **argv) {
   {
     std::string aviso;
     if (cfg.rastreo && IrCam::findDevices().empty()) {
-      aviso = " · ojo: no aparece la camara 04e8:20d7 (3D Stereo WebCam)";
+      aviso = " · the monitor's camera does not show up (USB " + supported::cameraIds() + ")";
       std::string alterna;
       if (pickCameraDevice(alterna, nullptr) && !alterna.empty())
-        aviso += "; en su lugar se usara " + alterna + " midiendo el tamano de la cara";
+        aviso += "; " + alterna + " is used instead, measuring the size of the face";
     }
     std::printf("[serve]   rastreo %s%s\n",
                 cfg.rastreo ? "activo (la camara IR sigue los ojos)"
@@ -7703,11 +7732,12 @@ static int cmdServe(int argc, char **argv) {
            was until it left full screen. Now it is closed and that window is looked at again: it is ShaderHub's turn (or,
            the other way round, the 3D's) */
         {
-          static int sin3dAntes = -1;
-          const int sin3dAhora = pantallas::forzado2D() ? 1 : 0;
+          static int sin3dAntes = -1;   /* and the same with «Probar el 3D» (`probar_3d`), the other switch on which displays do 3D */
+          const int sin3dAhora = (pantallas::forzado2D() ? 1 : 0) + (supported::askedToTry() ? 2 : 0);
           if (sin3dAntes >= 0 && sin3dAhora != sin3dAntes && hijo > 0 && !hijoUuid.empty()) {
-            std::printf("[serve] «Monitor 3D sin soporte» %s con una sesion %s abierta: se cierra y se abre la que toca ahora\n",
-                        sin3dAhora ? "puesto" : "quitado", g_sesionSin3D ? "de ShaderHub" : "3D");
+            std::printf("[serve] «Monitor 3D sin soporte» %s, «Probar el 3D» %s, with a %s session open: it is closed and the one "
+                        "due now is opened\n",
+                        sin3dAhora & 1 ? "on" : "off", sin3dAhora & 2 ? "on" : "off", g_sesionSin3D ? "ShaderHub" : "3D");
             std::fflush(stdout);
             reofrecerUuid = hijoUuid;
             ::kill(hijo, SIGTERM);
@@ -8494,9 +8524,17 @@ int main(int argc, char **argv) {
   if (cmd == "pantallas") {   /* (v1.18) the connected screens and which one does 3D (pantallas.h) */
     const std::vector<pantallas::Pantalla> v = pantallas::lista();
     if (v.empty()) std::printf("no se sabe de ninguna pantalla conectada\n");
-    for (const pantallas::Pantalla &p : v)
+    for (const pantallas::Pantalla &p : v) {
       std::printf("%-10s %-4s %-16s %4dx%-4d  %s\n", p.conector.c_str(), p.fabricante.c_str(), p.nombre.c_str(), p.ancho, p.alto,
                   p.clase == pantallas::Con3D ? "3D" : p.clase == pantallas::Candidata ? "monitor 3D sin gafas: todavia no" : "sin 3D");
+      if (p.row && !p.row->confirmed) {   /* a candidate of the table: what is known of it */
+        std::printf("           %s (%s%04x), %s\n", p.row->name, p.fabricante.c_str(), p.producto,
+                    p.trial ? "on trial: `probar_3d = si`" : "its 3D can be tried: `probar_3d = si` in serve.conf, at your own risk");
+        if (pantallas::pitchMismatch(p))
+          std::printf("           by its EDID a pixel is %.5f cm and the table says %.5f: it is another model, its 3D will not come out well\n",
+                      p.edidPitch, p.row->pxPcm);
+      }
+    }
     return 0;
   }   /* (v1.18) to a stored earlier version */
   if (cmd == "attrs") {

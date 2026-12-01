@@ -688,6 +688,7 @@ pide tu clave), reinicia el servicio y reabre el vídeo o juego que estaba en 3D
 | `relieve = 1,00` | fuerza del relieve del conversor (0,5 … 2) |
 | `dividido_suavizado = si \| auto \| no` | suavizar los vídeos divididos: siempre / si hace falta / nunca |
 | `lente = 5,42 0,289 0,226 1,52` | los números de fábrica de la lente de tu unidad (paso en subpíxeles, inclinación, altura en cm, índice de refracción); sin la línea, los de la unidad con que se hace el programa |
+| `probar_3d = si` | probar el 3D de un monitor de la tabla que nadie ha confirmado (ver [Otros monitores 3D sin gafas](#otros-monitores-3d-sin-gafas)); sin la línea, es una pantalla normal |
 | `crosstalk_base = 0,013` | cuánta imagen del otro ojo se resta (fantasma) |
 | `filtro = 10` | pendiente del filtro de la trama entre las dos vistas: el paso de una a otra ocupa 1/pendiente del ciclo (el 10 de Samsung es casi un escalón; lo escribe «Suavizar entre las vistas» del panel) |
 | `profundidad_conv = 75` / `salida_conv = 50` | Profundidad y Salida con que arranca el vídeo normal (`_suave` el dividido suavizado, `_sbs` el dividido); se escriben al mover los deslizadores; `profundidad_conv = auto` = plano automático |
@@ -835,6 +836,29 @@ un clic en cualquier parte del juego, se lo devuelve. El panel de ajustes hace l
 abierto sobre un juego: un clic fuera de él lo cierra y devuelve el control, salvo que lo fijes con el
 pin a la izquierda de su nombre: fijado, se queda encima y un clic en el juego solo le devuelve el
 ratón y el teclado.
+
+## Otros monitores 3D sin gafas
+
+El Odyssey 3D es con el que se hizo y se prueba esto. El Acer SpatialLabs 27 lleva la misma plataforma (Simulated Reality) y el programa lo
+reconoce, pero **nadie lo ha probado todavía**: es candidato y se trata como una pantalla normal hasta que pides probar su 3D. Si tienes uno:
+
+1. `odysseyvk displays`. Debajo de tu monitor tiene que decir *Acer SpatialLabs 27 (ACR000n), its 3D can be tried*. Si no lo dice, o dice que el
+   tamaño del píxel no cuadra, manda solo el informe del paso 2.
+2. El informe: abre el panel de ajustes (`odysseyvk settings`), elige el monitor arriba y pulsa **Portar el 3D de este monitor**, el botón junto al del informe de
+   fallos. Se abre GitHub con el EDID de tu monitor y sus aparatos USB escritos, sin números de serie; lo lees y lo envías.
+3. `odysseyvk ctl lens info` pregunta a la placa de la lente quién es. No cambia nada en el monitor. Añade lo que diga al informe, sin los renglones
+   `ChipID` y `SEChipID`, que son de tu unidad.
+4. Desde aquí es una prueba, por tu cuenta. Ajustes → Programa → **Probar el 3D de este monitor (sin confirmar)**, o `probar_3d = si` en
+   `serve.conf`. Después `odysseyvk ctl lens auth`, `odysseyvk ctl lens on` (el texto debería verse doble o con rayas verticales) y
+   `odysseyvk ctl lens off`. Di qué contestó cada una.
+5. `odysseyvk ctl camera` da los modos de la cámara: lo que importa es si hay uno el doble de ancho que de alto (1280x480).
+6. `odysseyvk ctl calib --out ~/.config/odysseyvk/calib` lee la calibración de la cámara de tu unidad. No publiques esos ficheros; di solo si los
+   entendió.
+7. `odysseyvk test`, y con un ojo cerrado pulsa `b`: el patrón de un solo ojo. Los números de la lente son los de otro monitor, así que se esperan
+   bandas; cuántas son y hacia dónde se inclinan es lo que hace falta para sacar los tuyos.
+
+Si algo se ve mal, quita el interruptor o `odysseyvk ctl lens off`; apagar y encender el monitor deja la lente como estaba. Una placa con el
+identificador USB `04d8:eb50` no se usa: es genérico y no se le manda ninguna orden.
 
 ## Documentación
 

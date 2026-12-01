@@ -1065,6 +1065,10 @@ T = {
  "Beim ersten Mal neu installieren (odysseyvk update): Die Berechtigung wird mit dem Passwort erteilt.",
  "第一次需要重新安装（odysseyvk update）：用密码授予权限。",
  "最初は再インストールしてください（odysseyvk update）。権限はパスワードで与えられます。"),
+"Probar el 3D de este monitor (sin confirmar)": ("Try this monitor's 3D (unconfirmed)", "Essayer la 3D de ce moniteur (non confirmée)", "Das 3D dieses Monitors ausprobieren (unbestätigt)", "试用此显示器的 3D（未经确认）", "このモニターの 3D を試す（未確認）"),
+"Tu monitor parece de la misma plataforma que el Odyssey 3D, pero nadie ha probado aún su 3D: enciende su lente y la trama parte de los números de otro monitor": ("Your monitor looks like the same platform as the Odyssey 3D, but nobody has tried its 3D yet: it turns its lens on and the weave starts from another monitor's numbers", "Votre moniteur semble de la même plateforme que l'Odyssey 3D, mais personne n'a encore essayé sa 3D : sa lentille s'allume et la trame part des valeurs d'un autre moniteur", "Dein Monitor scheint von derselben Plattform wie der Odyssey 3D zu sein, aber sein 3D hat noch niemand ausprobiert: Seine Linse wird eingeschaltet und das Raster startet mit den Werten eines anderen Monitors", "您的显示器似乎与 Odyssey 3D 属于同一平台，但还没有人试过它的 3D：会打开其镜片，交织图案先使用另一台显示器的数值", "お使いのモニターは Odyssey 3D と同じプラットフォームのようですが、その 3D はまだ誰も試していません。レンズをオンにし、織り込みは別のモニターの値から始めます"),
+"el 3D de tu monitor queda en pruebas: si se ve mal, quítalo aquí": ("your monitor's 3D is on trial: if it looks wrong, turn it off here", "la 3D de votre moniteur est à l'essai : si le rendu est mauvais, désactivez-la ici", "das 3D deines Monitors ist im Test: Wenn es schlecht aussieht, hier ausschalten", "您的显示器的 3D 正在试用：如果效果不好，请在此关闭", "モニターの 3D は試用中です。見え方がおかしければここでオフにしてください"),
+"tu monitor vuelve a tratarse como una pantalla normal": ("your monitor is treated as a normal screen again", "votre moniteur est de nouveau traité comme un écran normal", "dein Monitor wird wieder als normaler Bildschirm behandelt", "您的显示器重新作为普通屏幕处理", "モニターは再び通常の画面として扱われます"),
 }
 
 from traducciones_ru import RU
