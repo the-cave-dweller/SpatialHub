@@ -4769,6 +4769,7 @@ struct ServeCfg {
   std::string actualizaciones;  /* no = do not say with the card when there is a new version on GitHub (v0.95) */
   std::string actualizarAuto;   /* si = with a new version, `odysseyvk actualizar` without asking (v0.95) */
   bool barraTareas = true;   /* the viewer in the task bar (v1.02) */
+  bool videoFocus = true;    /* (v1.67) `foco_al_video = no`: at the start of a video the keyboard stays with the viewer, as before */
   bool bandeja = true;       /* the icon in the system tray (v1.03) */
   /* (v1.65) `edgesync = si|no`: EdgeSync, the lights under the screen following the picture (ddc.h). Empty = the service sends nothing to
      the monitor over DDC/CI */
@@ -4940,6 +4941,7 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "actualizaciones") cfg.actualizaciones = v;
     else if (k == "actualizar_auto") cfg.actualizarAuto = v;
     else if (k == "barra_tareas") cfg.barraTareas = !(strLower(v) == "no" || v == "0");
+    else if (k == "foco_al_video") cfg.videoFocus = !(strLower(v) == "no" || v == "0");
     else if (k == "bandeja") cfg.bandeja = !(strLower(v) == "no" || v == "0");
     else if (k == "edgesync") {
       const std::string t = strLower(v);
@@ -6467,6 +6469,7 @@ static int cmdServe(int argc, char **argv) {
   /* (v1.18) the game's focus while the viewer starts: see «the viewer is born active» further down */
   double focoJuegoT = 0.0;
   bool focoJuegoDicho = false;
+  bool videoFocusDone = false;   /* (v1.67) the keyboard was already handed to this session's video */
   /* The video's window of a session that closed BECAUSE THE VIDEO LEFT. There it is fair to take the full screen away from
      the browser (not when one chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC: in those
      cases the video is still playing and the full screen is its own). */
@@ -6886,6 +6889,7 @@ static int cmdServe(int argc, char **argv) {
            19:30:50 and 19:31:03: «la sesion se cerro apenas empezo: esperamos un minuto») */
         const bool shaderHubLimpia = g_sesionSin3D && WIFEXITED(st) && WEXITSTATUS(st) == 0;
         focoJuegoDicho = false;
+        videoFocusDone = false;
         /* (v1.18) the brake for the game that loses its full screen each time the 3D comes in (frenojuego.h): after two
            short closings in a row it is not launched by itself on that window for a while, and why is said */
         /* (v1.18) this version works: there was a 3D of one minute. install.sh looks at it when storing it
@@ -7218,6 +7222,22 @@ static int cmdServe(int argc, char **argv) {
                         jg.minimized() ? " (y se le saca de minimizado)" : "", pudo ? "" : ": no se pudo, ", pudo ? "" : e9.c_str());
             std::fflush(stdout);
           }
+        }
+      }
+      /* (v1.67) and over a video: until now the viewer kept the keyboard until somebody clicked on the video. Rodolfo: «inicia en el hub
+         con el cursor y todo, pero debo dar un click para pausa». Once, in the session's first seconds and only when the video is already
+         below the viewer (with that, activating it does not put it on top of the lattice, see below). What is lost are the loose keys of the
+         viewer until the pill is clicked; the desktop's shortcuts go on, so without them it is not done */
+      if (hayVisor && cfg.videoFocus && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0" && !videoFocusDone && !g_sesionSin3D && !esJuego(hijoApp) && hijoDesde > 0.0 &&
+          now - hijoDesde < 8.0 && visor.active()) {
+        WindowInfo vd{};
+        if (wm.find(hijoUuid, vd) && vd.mapped && !vd.active() && !vd.minimized() && (vd.states & WindowInfo::KeepBelow)) {
+          std::string e9;
+          const bool could = wm.setState(hijoUuid, WindowInfo::Active, true, &e9);
+          wm.flush();
+          videoFocusDone = true;
+          std::printf("[ventana] the keyboard goes to the video at %.2f s of the session%s%s\n", now - hijoDesde, could ? "" : ": could not, ", could ? "" : e9.c_str());
+          std::fflush(stdout);
         }
       }
       if (hayVisor) {
@@ -7976,6 +7996,7 @@ static int cmdServe(int argc, char **argv) {
           }
           cfg.actualizaciones = nuevo.actualizaciones;
           cfg.barraTareas = nuevo.barraTareas;
+          cfg.videoFocus = nuevo.videoFocus;
           if (nuevo.bandeja && !cfg.bandeja) bandejaIntento = -100.0;   /* turned on in the panel: put it up right away, without waiting for the retry */
           cfg.bandeja = nuevo.bandeja;
           /* (v1.65) EdgeSync: the settings' switch is valid at once */

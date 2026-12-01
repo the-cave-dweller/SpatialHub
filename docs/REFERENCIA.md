@@ -26,7 +26,12 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.66
+## Lo nuevo de la 1.67
+
+- **El vídeo manda desde el principio**: mientras la pastilla se presenta, los clics van al vídeo y el teclado se le devuelve, así que un clic o la barra espaciadora
+  lo pausan sin tocar antes el hub. Con `foco_al_video = no`, el teclado se queda con el visor, como antes.
+
+### Lo nuevo de la 1.66
 
 - **El rojo en lo negro, con la pantalla en HDR**: el escritorio mezcla los colores después de la trama y la luz de un ojo enciende subpíxeles del otro. Ajustes →
   *HDR sin mezclar los ojos* convierte los colores de cada ojo antes de la trama (apagado de fábrica; solo con el HDR de la pantalla encendido).
@@ -703,6 +708,7 @@ pide tu clave), reinicia el servicio y reabre el vídeo o juego que estaba en 3D
 | `probar_3d = si` | probar el 3D de un monitor de la tabla que nadie ha confirmado (ver [Otros monitores 3D sin gafas](#otros-monitores-3d-sin-gafas)); sin la línea, es una pantalla normal |
 | `edgesync = si \| no` | EdgeSync: las luces de debajo de la pantalla siguen la imagen / vuelven a como estaban (Ajustes → Monitor); sin la línea, no se tocan |
 | `hdr_sin_mezcla = si` | con la pantalla en HDR, convierte los colores de cada ojo antes de la trama, para que nada los mezcle después (Ajustes → Monitor); apagado de fábrica |
+| `foco_al_video = no` | al empezar un vídeo el teclado se queda con el visor en vez de ir al vídeo; de fábrica se le da al vídeo |
 | `crosstalk_base = 0,013` | cuánta imagen del otro ojo se resta (fantasma) |
 | `filtro = 10` | pendiente del filtro de la trama entre las dos vistas: el paso de una a otra ocupa 1/pendiente del ciclo (el 10 de Samsung es casi un escalón; lo escribe «Suavizar entre las vistas» del panel) |
 | `profundidad_conv = 75` / `salida_conv = 50` | Profundidad y Salida con que arranca el vídeo normal (`_suave` el dividido suavizado, `_sbs` el dividido); se escriben al mover los deslizadores; `profundidad_conv = auto` = plano automático |
