@@ -7,7 +7,6 @@
 #include "frame.h"
 #include "haz.h"
 #include "vkdev.h"
-#include "native_colour.h"
 #include "efectos_vk.h"
 #include "vkui.h"
 #include "weave.h"
@@ -28,7 +27,7 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kUboBytes = 448;
+constexpr size_t kUboBytes = 464;
 
 class VkWeave {
 public:
@@ -295,7 +294,7 @@ private:
   VkFormat fmt_ = VK_FORMAT_UNDEFINED;
   VkColorSpaceKHR cs_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
   /* (v1.66) with the monitor in HDR and ODYSSEYVK_HDR10=1: everything is drawn as always into `present_` (fmt_) and a last pass
-     converts it to the screen's own terms (native_colour.h). `swFmt_`: the swapchain's format, the same as fmt_ otherwise */
+     writes it in PQ (native_out.frag). `swFmt_`: the swapchain's format, the same as fmt_ otherwise */
   bool nativeOut_ = false;
   VkFormat swFmt_ = VK_FORMAT_UNDEFINED;
   VkImg present_;
@@ -304,7 +303,8 @@ private:
   VkDescriptorSet outSet_ = VK_NULL_HANDLE;
   VkPipelineLayout outLay_ = VK_NULL_HANDLE;
   VkPipeline outPipe_ = VK_NULL_HANDLE;
-  nativecolour::Colour colour_;
+  float nativeColour_ = 1.0f;   /* how much of each eye's colour is converted to BT.2020 before the weave */
+  bool nativeThirds_ = false;   /* the workshop's three parts */
   bool nativeOff_ = false;   /* its pass could not be made: not tried again */
   bool createNativeOut(std::string *err);
   bool prepareNativeOut(int w, int h, std::string *err);

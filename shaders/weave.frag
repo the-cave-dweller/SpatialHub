@@ -69,10 +69,27 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 tun15;    /* (v1.25) ShaderBeam's debug view (haz.h, Zona): x the line (to its left without the beam, to its
                       right with it) · y, z from where to where the bars' band goes · w from which x they are painted
                       (the edge of the hole the panel leaves). All in parts of the screen */
+    vec4 tun16;    /* (v1.66) with the window in HDR10 (native_out.frag): x how much of each eye's colour is taken from sRGB
+                      to BT.2020, 0 = nothing · y = 1 the workshop's three parts (ODYSSEYVK_HDR10=3) */
 } P;
 
 layout(location = 0) in vec2 fuv;
 layout(location = 0) out vec4 o;
+
+/* (v1.66) the colour of one eye, in what the window asks for in HDR10. It is done here, with each eye on its own, and not afterwards:
+   in the woven image the three channels of a point may belong to different eyes, and any mix of them lights one eye with the other's */
+vec3 toPanel(vec3 c)
+{
+    float k = P.tun16.x;
+    if (P.tun16.y == 1.0) {
+        float part = fract(gl_FragCoord.x * 5.0 / P.res.x) * 3.0;
+        k = part >= 1.0 && part < 2.0 ? k : 0.0;
+    }
+    if (k == 0.0) return c;
+    vec3 l = pow(max(c, 0.0), vec3(2.2));
+    vec3 m = vec3(dot(vec3(0.6274, 0.3293, 0.0433), l), dot(vec3(0.0691, 0.9195, 0.0114), l), dot(vec3(0.0164, 0.0880, 0.8956), l));
+    return pow(mix(l, m, k), vec3(1.0 / 2.2));
+}
 
 /* The source image as the converter (and flat 2D) sees it. Normally it is the whole frame. With tun10.x = 1 the frame
    brings two images side by side (a split video) and here only the left one exists, stretched to the full width: that way
@@ -856,7 +873,7 @@ void tramar()
                 if (P.tun3.z == 1.0) qf.y = 1.0 - qf.y;
                 c2 = mix(c2, texture(uSrc, qf).rgb, clamp(P.tun11.z, 0.0, 1.0));
             }
-            o = vec4(c2, 1.0);
+            o = vec4(toPanel(c2), 1.0);
             return;
         }
         vec2 q2 = fuv;
@@ -869,7 +886,7 @@ void tramar()
         if (franja && P.tun10.x == 1.0)
             plano = P.tun11.x == 1.0 ? cuadroEntero(fuv) : mix(plano, franjaBarra(fuv, fundidoFranja), fundidoFranja);
         if (P.tun10.x == 1.0 && enRecuadro(fuv)) plano = cuadroEntero(fuv);   /* (v1.18) the box, as it is and in its place */
-        o = vec4(plano, 1.0);
+        o = vec4(toPanel(plano), 1.0);
         return;
     }
 
@@ -906,7 +923,7 @@ void tramar()
         /* (v1.18) and the source's image on top, as much as tun11.z says (0 = only the map, as always; 1 = only the image):
            half way one sees whether the map's edges fall on the image's edges */
         if (P.tun11.z > 0.0) c = mix(c, fuente(fuv), clamp(P.tun11.z, 0.0, 1.0));
-        o = vec4(c, 1.0);
+        o = vec4(toPanel(c), 1.0);
         return;
     }
 
@@ -1086,6 +1103,8 @@ void tramar()
     if (P.tun6.w == 2.0) { o = vec4(R, 1.0); return; }
     L = (L - 0.5) * P.tun1.y + 0.5;
     R = (R - 0.5) * P.tun1.y + 0.5;
+    L = toPanel(L);
+    R = toPanel(R);
     vec3 dRL = R - L;
     float xt = ((1.0 + dot(v3, v3)) * v2.y * v2.y) * P.tun1.x + P.res.w;
     /* Guard: the divisor vanishes if xt reaches 1 and that lets out an infinity that spreads to both eyes (a flat frame, no

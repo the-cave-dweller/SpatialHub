@@ -2720,6 +2720,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
 
   Rig rig;
   rig.bringUp(opts);
+  /* (v1.66) the window in HDR10 only serves with the screen in HDR and in 3D: with an SDR screen it would be the desktop that mixes the
+     channels when converting it */
+  if (entornoOdyssey("ODYSSEYVK_HDR10") && (rig.panelHdr == 0 || (opts.no3d && opts.noLens))) {
+    std::printf("[hdr10] %s: drawing as always\n", rig.panelHdr == 0 ? "the screen is not in HDR" : "without 3D");
+    ::unsetenv("ODYSSEYVK_HDR10");
+    ::unsetenv("ODYSSEY3D_HDR10");
+  }
   glfwPollEvents(); /* so that GLFW sees the panel's mode change */
 #ifdef HAVE_CAPTURE
   /* (v1.12) The window's capture is asked for right away, as soon as the panel is set, and a thread pumps it while the rest
@@ -2934,7 +2941,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   std::vector<const char *> instExts;
   for (uint32_t i = 0; i < nec; i++) instExts.push_back(glfwExts[i]);
   instExts.push_back("VK_KHR_get_surface_capabilities2");
-  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && (e[0] == '1' || e[0] == '3')) {   /* (v1.66) the HDR10 formats of a surface */
+  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] != '0') {   /* (v1.66) the HDR10 formats of a surface */
     uint32_t n = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> have(n);

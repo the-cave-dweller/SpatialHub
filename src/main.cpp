@@ -4786,6 +4786,7 @@ struct ServeCfg {
   int capaTope = 0;   /* (v1.14) `capa_fps_tope`: the layer's FPS cap, 0 = no cap */
   double expAnticipacion = -1.0;  /* ms of anticipation of the head; < 0 = not set (0) */
   std::string expPrioridad;       /* normal | alta | tiempo_real: the viewer's queue on the card */
+  std::string expHdr10;           /* (v1.66) si = with the screen in HDR, the window in HDR10: no mix of colours after the weave */
   std::string expSinRed;          /* no | suelo | imagen: the depth without a network (performance mode) */
   /* factory values, the most perceptible to start with (Rodolfo: «ajustalo a lo que seria mas perceptible de
      inicio»): relief and parallax doubled, and 35 % of hints from the image over the floor */
@@ -4962,6 +4963,7 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "fps_juego") cfg.fpsJuego = strLower(v);
     else if (k == "capa_fps_tope") cfg.capaTope = std::max(0, std::min(240, std::atoi(v.c_str())));
     else if (k == "exp_prioridad") cfg.expPrioridad = strLower(v);
+    else if (k == "exp_hdr10") cfg.expHdr10 = strLower(v);
     else if (k == "exp_sin_red") cfg.expSinRed = strLower(v);
     else if (k == "exp_sin_red_mezcla") {
       std::string t = v;
@@ -5399,6 +5401,10 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
         ::setenv("ODYSSEYVK_PRIORIDAD", pila->expPrioridad.c_str(), 1);
       else
         ::unsetenv("ODYSSEYVK_PRIORIDAD");
+      if (pila->expHdr10 == "si")
+        ::setenv("ODYSSEYVK_HDR10", "1", 1);
+      else
+        ::unsetenv("ODYSSEYVK_HDR10");
       if (pila->expAnticipacion > 0.0) {
         std::snprintf(valor, sizeof valor, "%.1f", pila->expAnticipacion);
         ::setenv("ODYSSEYVK_ANTICIPACION", valor, 1);
@@ -8013,6 +8019,7 @@ static int cmdServe(int argc, char **argv) {
           cfg.capaTope = nuevo.capaTope;
           cfg.expAnticipacion = nuevo.expAnticipacion;
           cfg.expPrioridad = nuevo.expPrioridad;
+          cfg.expHdr10 = nuevo.expHdr10;
           cfg.expSinRed = nuevo.expSinRed;
           cfg.expSinRedRelieve = nuevo.expSinRedRelieve, cfg.expSinRedParalaje = nuevo.expSinRedParalaje;
           cfg.expSinRedTopes = nuevo.expSinRedTopes;

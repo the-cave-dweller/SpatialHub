@@ -7,7 +7,6 @@
 #include "hud_vert_sp.h"
 #include "weave_frag_sp.h"
 #include "native_out_frag_sp.h"
-#include "native_colour.h"
 #include "weave_vert_sp.h"
 
 #include <algorithm>
@@ -29,11 +28,11 @@ constexpr size_t kMaxHudVerts = 65536;
 constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 = 208, kOffTun2 = 224,
                  kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
-                 kOffTun14 = 416, kOffTun15 = 432;
+                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448;
 /* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
    kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
    the block. */
-static_assert(kOffTun15 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
+static_assert(kOffTun16 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
 
 /* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
 const double kNdc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
@@ -119,6 +118,16 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   return createFrames(err);
 }
 
+/* the desktop puts the PQ reference white (203 nits) where its SDR white is: what is 1 here goes there (ODYSSEYVK_HDR10_NITS=N) */
+static float hdrNits() {
+  static const float nits = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_HDR10_NITS");
+    const float v = e ? (float)std::atof(e) : 0.0f;
+    return v >= 20.0f && v <= 1000.0f ? v : 203.0f;
+  }();
+  return nits;
+}
+
 bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   VkSurfaceCapabilitiesKHR caps{};
   VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(dev_->phys(), surface_, &caps);
@@ -143,9 +152,12 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   swFmt_ = fmt_;
   nativeOut_ = false;
   /* workshop: the surface in HDR10 (BT.2020, PQ), if the desktop offers it. 2 = the pass over an ordinary surface (the colours come out
-     wrong), to check it without a screen in HDR. 3 = 1 with each fifth of the width in three parts: what the desktop does with an
-     sRGB window, the panel's primaries and nothing at all, to see side by side which one leaves the other eye's black alone */
+     wrong), to check it without a screen in HDR. 3 = 1 with each fifth of the width in three parts: the colours mixed after the weave,
+     as the desktop does with an sRGB window; converted before it; and not converted. ODYSSEYVK_HDR10_COLOUR: how much, 0 to 1 */
   if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] >= '1' && e[0] <= '3' && !nativeOff_) {
+    nativeThirds_ = e[0] == '3';
+    nativeColour_ = 1.0f;
+    if (const char *c = entornoOdyssey("ODYSSEYVK_HDR10_COLOUR")) nativeColour_ = std::max(0.0f, std::min(1.0f, (float)std::atof(c)));
     if (e[0] == '2') {
       nativeOut_ = true;
     } else {
@@ -223,6 +235,16 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
     if (err) *err = std::string("vkCreateSwapchainKHR: ") + vkResultName(r);
     return false;
   }
+  /* nothing in it goes above its white: without saying so, the desktop may take it for a picture of up to 10 000 nits and compress it,
+     which is another mix of channels after the weave */
+  if (nativeOut_ && cs_ == VK_COLOR_SPACE_HDR10_ST2084_EXT && dev_->hdrMetadata()) {
+    VkHdrMetadataEXT md{VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
+    md.displayPrimaryRed = {0.708f, 0.292f}, md.displayPrimaryGreen = {0.170f, 0.797f}, md.displayPrimaryBlue = {0.131f, 0.046f};
+    md.whitePoint = {0.3127f, 0.3290f};
+    md.maxLuminance = md.maxContentLightLevel = md.maxFrameAverageLightLevel = hdrNits();
+    md.minLuminance = 0.0f;
+    if (auto set = (PFN_vkSetHdrMetadataEXT)vkGetDeviceProcAddr(dev_->device(), "vkSetHdrMetadataEXT")) set(dev_->device(), 1, &sc_, &md);
+  }
   uint32_t n = 0;
   vkGetSwapchainImagesKHR(dev_->device(), sc_, &n, nullptr);
   imgs_.assign(n, VK_NULL_HANDLE);
@@ -258,11 +280,6 @@ bool VkWeave::prepareNativeOut(int w, int h, std::string *err) {
 
 bool VkWeave::createNativeOut(std::string *err) {
   std::string e;
-  const nativecolour::Colour colour = nativecolour::ofConnector("G90XF");
-  if (!colour.ok) {
-    if (err) *err = "the monitor's EDID does not say its colours";
-    return false;
-  }
   if (!dev_->createImage((int)ext_.width, (int)ext_.height, fmt_, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, present_, &e)) {
     if (err) *err = "the image to convert: " + e;
     return false;
@@ -275,7 +292,7 @@ bool VkWeave::createNativeOut(std::string *err) {
     VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = 1, pi.poolSizeCount = 1, pi.pPoolSizes = &ps;
-    VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48};
+    VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 12};
     VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     if (vkCreateDescriptorSetLayout(dev_->device(), &li, nullptr, &outSetLay_) != VK_SUCCESS ||
@@ -329,9 +346,7 @@ bool VkWeave::createNativeOut(std::string *err) {
   VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
   w.dstSet = outSet_, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w.pImageInfo = &ii;
   vkUpdateDescriptorSets(dev_->device(), 1, &w, 0, nullptr);
-  colour_ = colour;
-  std::printf("[hdr10] drawing in the panel's own colours: R(%.3f,%.3f) G(%.3f,%.3f) B(%.3f,%.3f), %s %s\n", colour.rx, colour.ry, colour.gx, colour.gy,
-              colour.bx, colour.by, VkDev::vkFormatName(swFmt_), "HDR10");
+  std::printf("[hdr10] the window in HDR10, each eye's colour converted before the weave (%s)\n", VkDev::vkFormatName(swFmt_));
   return true;
 }
 
@@ -362,18 +377,7 @@ void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx) {
   vkCmdBeginRendering(cb, &ri);
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outPipe_);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outLay_, 0, 1, &outSet_, 0, nullptr);
-  /* the desktop puts the PQ reference white (203 nits) where its SDR white is: what is 1 here goes there (ODYSSEYVK_HDR10_NITS=N) */
-  static const float nits = [] {
-    const char *e = entornoOdyssey("ODYSSEYVK_HDR10_NITS");
-    const float v = e ? (float)std::atof(e) : 0.0f;
-    return v >= 20.0f && v <= 1000.0f ? v : 203.0f;
-  }();
-  static const float thirds = [] {
-    const char *e = entornoOdyssey("ODYSSEYVK_HDR10");
-    return e && e[0] == '3' ? 1.0f : 0.0f;
-  }();
-  const float gamma = 2.2f;
-  const float pc[12] = {colour_.m[0], colour_.m[1], colour_.m[2], nits / 10000.0f, colour_.m[3], colour_.m[4], colour_.m[5], gamma, colour_.m[6], colour_.m[7], colour_.m[8], thirds};
+  const float pc[3] = {hdrNits() / 10000.0f, 2.2f, nativeThirds_ ? 1.0f : 0.0f};
   vkCmdPushConstants(cb, outLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
   vkCmdDraw(cb, 3, 1, 0, 0);
   vkCmdEndRendering(cb);
@@ -1263,6 +1267,8 @@ void VkWeave::fillUbo(uint8_t *dst) {
   t11[3] = proporcion_;                     /* (v1.18) the full split one, at its proportion */
   hazAlUbo(dst);   /* (v1.18) ShaderBeam: tun12 and tun13 */
   memcpy(dst + kOffTun14, recuadro_, sizeof recuadro_);   /* (v1.18) the player's box */
+  ((float *)(dst + kOffTun16))[0] = nativeOut_ ? nativeColour_ : 0.0f;
+  ((float *)(dst + kOffTun16))[1] = nativeOut_ && nativeThirds_ ? 1.0f : 0.0f;
   /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
      crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even
      GREY screen (the sampler's neutral) instead of an image, which is exactly the "I see the viewer grey, no image". None
@@ -1272,7 +1278,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
   {
     static const char *kMiembro[] = {"campo v2", "campo v3", "rampa v4", "res",      "tun1",
                                      "tun2",      "tun3",       "tun4",       "tun5", "tun6",
-                                     "tun7",      "tun8",       "tun9", "tun10", "tun11", "tun12", "tun13", "tun14", "tun15"};   /* one per vec4: if it is missing, a NaN there read out of bounds */
+                                     "tun7",      "tun8",       "tun9", "tun10", "tun11", "tun12", "tun13", "tun14", "tun15", "tun16"};   /* one per vec4: if it is missing, a NaN there read out of bounds */
     const float *fl = (float *)dst;
     int malos = 0, primero = -1;
     for (int i = 0; i < (int)(kUboBytes / 4); i++)

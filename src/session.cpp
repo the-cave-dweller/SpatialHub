@@ -30,6 +30,7 @@ void Rig::bringUp(const ViewerOpts &o) {
                      err.empty() ? "sin salidas" : err.c_str());
       } else {
         output = name;
+        panelHdr = st.hdr ? 1 : 0;
         int idx = Panel::pickMode(st, o.hz);
         if (idx < 0) {
           std::fprintf(stderr, "[aviso] %s no tiene modo 3840x2160: no se cambia el modo\n", name.c_str());

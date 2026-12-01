@@ -44,6 +44,7 @@ public:
   VkInstance instance() const { return inst_; }
   VkPhysicalDevice phys() const { return phys_; }
   VkDevice device() const { return device_; }
+  bool hdrMetadata() const { return hdrMetadata_; }
   VkQueue queue() const { return queue_; }
   uint32_t queueFamily() const { return qFamily_; }
   const std::string &deviceName() const { return devName_; }
@@ -110,6 +111,7 @@ private:
   VkPhysicalDeviceMemoryProperties memProps_{};
   std::string devName_;
   mutable std::string err_;
+  bool hdrMetadata_ = false;   /* (v1.66) VK_EXT_hdr_metadata is on */
   bool dmaBufExt_ = false;
 };
 

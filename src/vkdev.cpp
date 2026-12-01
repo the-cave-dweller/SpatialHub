@@ -239,6 +239,8 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
                        "VK_KHR_external_memory_fd", "VK_EXT_queue_family_foreign", "VK_KHR_external_semaphore_fd"};
   for (const char *o : opt)
     if (has(o)) names.push_back(o);
+  /* (v1.66) the window in HDR10: to say how bright it gets */
+  if (std::getenv("ODYSSEYVK_HDR10") && has("VK_EXT_hdr_metadata")) names.push_back("VK_EXT_hdr_metadata"), hdrMetadata_ = true;
 
   float prio = 1.0f;
   VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
