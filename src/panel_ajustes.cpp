@@ -273,7 +273,7 @@ int cmdAjustes(int argc, char **argv) {
           /* (v1.18) without a gear (Integraciones, on the desktop), but that game's own one with its effects icon: they are
              adjusted with the game in front */
           if (st.items[k].gris || st.items[k].ayudas.size() < 2) st.items[k].ayudas.clear();
-          else st.items[k].ayudas[0].clear();
+          else st.items[k].ayudas[0].clear(), st.items[k].ayudas.resize(2);   /* (v1.74) nor is it hidden from inside a game */
         }
     } else {
       /* (v1.21) on the desktop (neither a game in front nor a session), Efectos and FG grey: they are for what is being
@@ -284,7 +284,7 @@ int cmdAjustes(int argc, char **argv) {
         if (st.pestanaGris.size() > p) st.pestanaGris[p] = true;
       if (st.pestana == 4 || st.pestana == 5) st.pestana = 1;
       for (Hud::ItemPanel &it : st.items)
-        if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas.resize(1);
+        if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
     }
   };
   /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date
@@ -462,7 +462,7 @@ int cmdAjustes(int argc, char **argv) {
   int idiomaDelAtlas = idioma::actual();
   /* (v1.72) the panel at rest: the covers, whole, are read on another thread a moment before they are needed */
   std::future<std::vector<Overlay::RestCover>> restJob;
-  std::vector<std::string> restIds;
+  std::vector<std::string> restIds, restHidden;
   std::vector<Overlay::RestCover> restCovers;
   bool restRead = false;
   double restWait = 0.0, restLooked = -10.0;
@@ -547,8 +547,9 @@ int cmdAjustes(int argc, char **argv) {
       if (free && restWait > 0.0 && !ov.restShown()) {
         if (!restRead && !restJob.valid() && quiet >= std::max(0.0, restWait - 3.0)) {
           restIds.clear();
+          restHidden = prefs::leer().juegosOcultos;
           for (const prefs::Juego &j : juegos)
-            if ((int)restIds.size() < attract::kMost) restIds.push_back(j.id);
+            if ((int)restIds.size() < attract::kMost && std::find(restHidden.begin(), restHidden.end(), j.id) == restHidden.end()) restIds.push_back(j.id);
           const std::vector<std::string> idsNow = restIds;
           restJob = std::async(std::launch::async, [idsNow] {
             std::vector<Overlay::RestCover> out;
@@ -561,6 +562,7 @@ int cmdAjustes(int argc, char **argv) {
           });
         }
         if (restJob.valid() && restJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) restCovers = restJob.get(), restRead = true;
+        if (restRead && prefs::leer().juegosOcultos != restHidden) restRead = false;   /* (v1.74) one has been hidden, or is back */
         if (restRead && quiet >= restWait) {
           std::vector<Overlay::RestCover> put;
           for (size_t k = 0; k < restCovers.size(); k++) {

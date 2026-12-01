@@ -1,6 +1,7 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
 #include "vkui.h"
 #include "edge_scroll.h"
+#include "games_order.h"
 #include "depth_memory.h"
 #include "edge_menu.h"
 #include "oem.h"
@@ -442,6 +443,16 @@ bool Hud::buildAtlas(std::string *err) {
       };
       return std::min(destello(x - 27.0f, y - 37.0f, 22.0f), destello(x - 48.0f, y - 15.0f, 10.0f));
     }, &icoEfectos_);
+    /* (v1.74) the eye that hides a game, and the crossed one that brings it back */
+    auto eye = [](float x, float y) {
+      const float lens = std::max(std::hypot(x - 32.0f, y - 51.0f) - 33.0f, std::hypot(x - 32.0f, y - 13.0f) - 33.0f);   /* two arcs */
+      return std::min(std::fabs(lens) - 2.4f, std::hypot(x - 32.0f, y - 32.0f) - 7.0f);
+    };
+    dibujo([&](float x, float y) { return eye(x, y); }, &icoEye_);
+    dibujo([&](float x, float y) {
+      const float bar = distSegmento(x, y, 14.0f, 50.0f, 50.0f, 14.0f);
+      return std::min(std::max(eye(x, y), 5.6f - bar), bar - 2.4f);
+    }, &icoEyeShut_);
     /* the tracking's head: the head and the shoulders */
     dibujo([&](float x, float y) {
       float d = std::fabs(std::hypot(x - 32, y - 22) - 10.0f) - 2.4f;
@@ -3438,6 +3449,10 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   const float tope = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
   st_.corrida = std::max(0.0f, std::min(tope, st_.corrida));
+  letters_.clear();
+  if (st_.pestana == 1)
+    for (size_t k = 0; k < st_.items.size(); k++)
+      if (!st_.items[k].letter.empty()) letters_.push_back({st_.items[k].letter, sitio[k].y});
   zonas_.assign(st_.items.size(), ZonaItem{});
   /* (v1.18) the rows' animations. Each row has its name for its own things (its highlight, its knob): the tab, its type,
      its label and, if it repeats, which of them it is; so a row that changes place (an effect being dragged) takes its own
@@ -3978,8 +3993,13 @@ void Hud::dibujaPanel(int vw, int vh) {
             z.subs.push_back(conEng ? eng : Rect{-1e6f, -1e6f, 0.0f, 0.0f});
             z.subs.push_back(conEf ? efx : Rect{-1e6f, -1e6f, 0.0f, 0.0f});
           }
+          /* (v1.74) and at the top left the eye: it hides the game, or brings it back from the hidden ones. Sub 4 */
+          const bool withEye = it.ayudas.size() > 2 && !it.ayudas[2].empty();
+          const Rect eyeBox{cara.x + 8.0f, cara.y + 8.0f, 30.0f, 30.0f};
+          if (hov) z.subs.push_back(withEye ? eyeBox : Rect{-1e6f, -1e6f, 0.0f, 0.0f});
           if (conEng) boton(eng, icoEngranaje_, 0);
           if (conEf) boton(efx, icoEfectos_, 1);
+          if (withEye) boton(eyeBox, it.hidden ? icoEye_ : icoEyeShut_, 2);
         }
         break;
       }
@@ -4055,6 +4075,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         ayudaRaton = it.ayudas[0];
       if (it.tipo == ItemPanel::Juego && z.subs.size() > 2 && it.ayudas.size() > 1 && z.subs[2].inside(mx_, my_))
         ayudaRaton = it.ayudas[1];   /* (v1.18) the effects' one */
+      if (it.tipo == ItemPanel::Juego && z.subs.size() > 3 && it.ayudas.size() > 2 && z.subs[3].inside(mx_, my_))
+        ayudaRaton = it.ayudas[2];   /* (v1.74) the eye's */
       /* (v1.16, PR #1) a slider's arrow: which value it goes back to */
       if (it.tipo == ItemPanel::Deslizador && it.textoFraccion && it.fracDefecto >= 0.0f && !z.subs.empty() && z.subs[0].inside(mx_, my_))
         ayudaRaton = idioma::trf("Volver a {}", {it.textoFraccion(it.fracDefecto)});
@@ -4074,6 +4096,27 @@ void Hud::dibujaPanel(int vw, int vh) {
     panelScrollTope_ = tope;
     mask9(panelScrollPulgar_, 0, 3.0f, 1.0f, 1.0f, 1.0f, 0.30f);
   }
+  /* (v1.74) the strip of letters, outside the section's right edge: the one the list is at in the accent, and around the mouse a wave that
+     takes them out and enlarges them, as in the Niagara launcher. On pressing or dragging, the list goes to that letter */
+  lettersBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  if (!letters_.empty()) {
+    const int n = (int)letters_.size();
+    const float x = panelCuerpo_.x + panelCuerpo_.w + 34.0f, step = games::stripStep(n, panelCuerpo_.h);
+    const float y0 = panelCuerpo_.y + games::stripY(0, n, panelCuerpo_.h) - 0.5f * step;
+    lettersBox_ = {x - 20.0f, y0 - 8.0f, 86.0f, step * (float)n + 16.0f};
+    const bool over = lettersBox_.inside(mx_, my_);
+    const float w = anima(clv(40, 1), over ? 1.0f : 0.0f, 0.070f);
+    int here = 0;
+    for (int k = 0; k < n; k++)
+      if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
+    const float fit = std::min(1.0f, step / 17.0f);
+    for (int k = 0; k < n; k++) {
+      const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h), near = w * games::wave(y - my_);
+      const float size = (13.0f + 13.0f * near) * fit, lit = k == here ? 1.0f : 0.0f;
+      text(letters_[(size_t)k].text, x + 34.0f * near, y - 0.62f * size, size, mezcla(ink[0], accent[0], lit), mezcla(ink[1], accent[1], lit), mezcla(ink[2], accent[2], lit),
+           std::min(1.0f, 0.42f + 0.50f * lit + 0.58f * near), true);
+    }
+  }
   /* the footer */
   solid(pieCaja.x + 20.0f, pieCaja.y + 2.0f, pieCaja.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
   float pieMax = pieCaja.w - 56.0f - textWidth(st_.version, 12.0f) - 20.0f;
@@ -4084,12 +4127,14 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (v1.16) the ODYSSEYVK=1 for all checkbox, in the middle of the footer: checkbox and label are clicked together */
     const float tamP = 13.0f, ty = pieCaja.y + 14.0f;
     const float wP = textWidth(st_.pieParametro, tamP), grupo = 18.0f + 10.0f + wP;
-    /* the checkbox stays still (at the centre, minus a bit): if the count beside it changes, only the label grows */
-    const float gx = std::max(pieCaja.x + 200.0f, pieCaja.x + pieCaja.w * 0.5f - 130.0f);
+    /* (v1.74) at the right edge, in the version's place (which has its tile at the top). Rodolfo: «tambien el pill se odysseyvk en todos los
+       juegos si lo consideras mejor en otro lado me dices, como mas al borde». The checkbox stays still: if the count changes, the label grows
+       towards the left */
+    const float gx = pieCaja.x + pieCaja.w - 28.0f - grupo;
     panelCopiar_ = {gx - 8.0f, ty - 6.0f, grupo + 16.0f, 28.0f};
     const bool hb = panelCopiar_.inside(mx_, my_);
     if (hb) mask9(panelCopiar_, 0, R(4.0f), 1.0f, 1.0f, 1.0f, 0.06f);
-    const Rect cas{gx, ty - 1.0f, 18.0f, 18.0f};
+    const Rect cas{gx + wP + 10.0f, ty - 1.0f, 18.0f, 18.0f};
     if (st_.pieValor) {
       mask9(cas, 1, 4.0f, accent[0], accent[1], accent[2], 1.0f);
       icono({cas.x + 2.0f, cas.y + 2.0f, 14.0f, 14.0f}, icoPalomita_, 0.07f, 0.06f, 0.10f, 1.0f);
@@ -4098,7 +4143,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       mask9({cas.x + 1.5f, cas.y + 1.5f, cas.w - 3.0f, cas.h - 3.0f}, 1, 3.0f, Hud::canal(pal_.pozo, 0), Hud::canal(pal_.pozo, 1),
             Hud::canal(pal_.pozo, 2), 1.0f);
     }
-    text(st_.pieParametro, gx + 28.0f, ty - 0.5f, tamP, ink[0], ink[1], ink[2], hb ? 1.0f : 0.90f);
+    text(st_.pieParametro, gx, ty - 0.5f, tamP, ink[0], ink[1], ink[2], hb ? 1.0f : 0.90f);
     if (hb && !st_.pieAyuda.empty()) ayudaRaton = st_.pieAyuda;   /* the reminder, only on hovering */
     pieMax = std::min(pieMax, gx - (pieCaja.x + 28.0f) - 16.0f);
   } else if (!st_.pieParametro.empty()) {
@@ -4120,7 +4165,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   if (!st_.pie.empty() && pieMax > 40.0f)
     textoCabe(st_.pie, pieCaja.x + 28.0f, pieCaja.y + 14.0f, 12.5f, pieMax, ink[0], ink[1], ink[2], 0.88f);
-  if (!st_.version.empty())
+  if (!st_.version.empty() && (st_.pieParametro.empty() || !st_.pieInterruptor))
     text(st_.version, pieCaja.x + pieCaja.w - 28.0f - textWidth(st_.version, 12.0f), pieCaja.y + 14.0f, 12.0f, dim[0], dim[1], dim[2],
          0.75f);
   /* the languages' list, hanging from the button and on top of the rows */
@@ -4444,6 +4489,13 @@ void Hud::arrastraScroll(float mya, float agarre) {
   st_.corrida = t * panelScrollTope_;
 }
 
+/* (v1.74) */
+void Hud::toLetter(float my) {
+  const int k = games::stripAt(my / sc_ - panelCuerpo_.y, (int)letters_.size(), panelCuerpo_.h);
+  if (k < 0) return;
+  st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), letters_[(size_t)k].y));
+}
+
 bool Hud::panelBounds(float *x, float *y, float *w, float *h) const {
   if (!st_.panel || panelCaja_.w <= 0.0f) return false;
   if (x) *x = panelCaja_.x * sc_;
@@ -4536,6 +4588,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
         if (sub) *sub = k < panelTeselaFlecha_.size() && panelTeselaFlecha_[k].inside(mx, my) ? 1000 + (int)k : (int)k;
         return HitPanelTesela;
       }
+  if (!letters_.empty() && lettersBox_.inside(mx, my)) return HitPanelLetters;   /* (v1.74) */
   if (!st_.marco && my < panelCaja_.y + 106.0f) return HitPanelTitulo;
   if (st_.marco && st_.marcoVentana && my < panelCaja_.y + 56.0f) return HitPanelTitulo;   /* (v1.16) the window, by its bar */
   if (!panelCuerpo_.inside(mx, my)) return HitPanel;

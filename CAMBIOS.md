@@ -29,6 +29,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.74 (rama `caratulas-adorno`, sin publicar): Juegos, con escondidos y por nombre (v1.74)
+
+- Rodolfo: «pon un icono de ojito que los esconda tambien, y que haya una pestaña de ocultos, tambien divide la seccion de juegos por letra y añade un scrill fuera del borde de la seccion que sea justo por letra, como en android con el lanzador
+  niagara»; «o bueno, no por default, que haya un boton de sort by name»; «ahi mismo en la lista de juegos».
+- **El ojo**: al pasar el ratón, arriba a la izquierda de la carátula; la esconde, y en «Ver → Ocultos (n)» el mismo ojo la devuelve. Las escondidas tampoco salen con las carátulas al frente. Se guardan en `juegos_ocultos` (`serve.conf`). Desde dentro de un juego no sale.
+- **Orden**: «Recientes» (de fábrica) o «Por nombre» (`juegos_orden = nombre`), que parte la lista por letra (sin contar acentos; los que no empiezan por letra, al final, en #). Con él, a la derecha y **fuera del borde**, la tira de letras: la de donde va la lista, en
+  el color del modo; junto al ratón crecen y se salen en una ola, y pulsando o arrastrando la lista va a esa letra (`src/games_order.h`).
+- **La casilla «ODYSSEYVK=1 en todos los juegos»**, al borde derecho del pie, en el sitio de la versión (que ya está arriba en su tesela): «si lo consideras mejor en otro lado me dices, como mas al borde».
+- PROBADO sin pantalla: `tools/prueba_games_order.cpp` y, en un KWin aparte a 4K, un clic de mentira en la R con 36 juegos. **SIN PROBAR** en el monitor.
+
 ## Versión 1.73 (rama `caratulas-adorno`, sin publicar): Juegos corre sin parpadear (v1.73)
 
 - Rodolfo, con la 1.72: «se sienten parpadeos en el desplazamiento de los juegos», «es al hacer scroll up o down». MEDIDO en un KWin aparte a 4K: 128 de 987 pintadas se escribieron en un lienzo que el compositor todavía enseñaba; el desplazamiento por el borde

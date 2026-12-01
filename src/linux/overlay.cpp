@@ -387,6 +387,7 @@ struct Overlay::Impl {
   /* (v1.61, Noa3's PR #5) the panel's bar on the right: held with the left button, where it was taken inside the thumb, and whether the
      pointer is on it (for the up and down cursor) */
   bool arrastrandoScroll = false, cursorBarra = false;
+  bool draggingLetters = false;   /* (v1.74) */
   float scrollAgarre = 0.0f;
   float agarreAncho = 0.0f, agarreAlto = 0.0f;
   uint32_t serialPuntero = 0;
@@ -1276,9 +1277,9 @@ struct Overlay::Impl {
       const auto tP2 = std::chrono::steady_clock::now();
       static double tAnterior = 0.0;
       const double tAhora = ahoraSeg();
-      std::printf("[depurar capa] cuadro de %dx%d, zona de %dx%d: pintado %.1f ms, conversion y envio %.1f ms · a %.1f ms del anterior%s%s\n", bufAncho,
+      std::printf("[depurar capa] frame of %dx%d, area of %dx%d: painting %.1f ms, conversion and sending %.1f ms · %.1f ms after the previous one%s%s\n", bufAncho,
                   bufAlto, tw, th, std::chrono::duration<double, std::milli>(tP1 - tP0).count(),
-                  std::chrono::duration<double, std::milli>(tP2 - tP1).count(), (tAhora - tAnterior) * 1000.0, hud.animando() ? " · algo en camino" : "", tomadoOcupado ? " · A CANVAS THE COMPOSITOR STILL HAD" : "");
+                  std::chrono::duration<double, std::milli>(tP2 - tP1).count(), (tAhora - tAnterior) * 1000.0, hud.animando() ? " · something on its way" : "", tomadoOcupado ? " · A CANVAS THE COMPOSITOR STILL HAD" : "");
       tAnterior = tAhora;
     }
   }
@@ -1755,6 +1756,11 @@ struct Overlay::Impl {
       wl_surface_commit(surf);
       return;
     }
+    if (draggingLetters) {   /* (v1.74) */
+      hud.toLetter((float)ratonY);
+      sucio = true;
+      return;
+    }
     /* (v1.18) dragging an effect by its handle: it is only repainted (the line of where it would fall follows the mouse) */
     if (hud.state().moviendoFila >= 0) {
       sucio = true;
@@ -1801,6 +1807,7 @@ struct Overlay::Impl {
         golpes.push_back({(int)Hud::HitPanelRaya, -1, 0, 0.0f, true});
         sucio = true;
       }
+      draggingLetters = false;   /* (v1.74) */
       if (arrastrandoScroll) {   /* (v1.61) the bar is let go: the panel already has the list scrolled */
         arrastrandoScroll = false;
         sucio = true;
@@ -1826,6 +1833,12 @@ struct Overlay::Impl {
     if (h == Hud::HitPanelRaya) {   /* (v1.23) the preview's line is grabbed */
       hud.state().arrastrandoRaya = true;
       hud.arrastraRaya((float)ratonX);
+      sucio = true;
+      return;
+    }
+    if (h == Hud::HitPanelLetters) {   /* (v1.74) the strip of letters: pressed or dragged, the list goes to that letter */
+      draggingLetters = true;
+      hud.toLetter((float)ratonY);
       sucio = true;
       return;
     }
