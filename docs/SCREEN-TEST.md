@@ -42,7 +42,7 @@ Any of them can be tried without changing a setting:
 odysseyvk screentest bars fase=0.028 rampa_y=0.00003
 ```
 
-What is left right goes in `~/.config/odysseyvk/serve.conf` with the same words (`fase = 0,028`).
+What is left right goes in `~/.config/spatialhub/serve.conf` with the same words (`fase = 0,028`).
 
 ## How the default was measured
 

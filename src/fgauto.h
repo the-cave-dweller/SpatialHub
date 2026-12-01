@@ -7,7 +7,7 @@
    `performance_mode` one after another in the running game (each takes effect live: MAKO re-reads its conf.toml), measures
    the frames MAKO outputs with each one (the layer's counter: real + generated) and keeps the HIGHEST QUALITY one that
    does not cost frames, not the fastest. The choice goes into the game's MAKO profile (what MAKO uses) and is noted in
-   ~/.config/odysseyvk/fg-auto.conf, so it is not tried again the next time that multiplier is picked in that game
+   ~/.config/spatialhub/fg-auto.conf, so it is not tried again the next time that multiplier is picked in that game
    (clicking the multiplier already selected tries it again).
 
    Quality order: without performance mode before with it (it is another model, lighter and worse), and within each one,

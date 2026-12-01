@@ -11,7 +11,7 @@
      - how much of the other eye's image is subtracted (the ghost) and the strength of the converter's relief
      - the applications that go straight without asking, to be able to forget them
 
-   Everything lives in ~/.config/odysseyvk/serve.conf, which is what the service reads; what has an immediate effect is also
+   Everything lives in ~/.config/spatialhub/serve.conf, which is what the service reads; what has an immediate effect is also
    sent to the open viewer through the settings channel.
 
    And the first stone of the game launcher: Steam's library read from its own files (libraryfolders.vdf and the

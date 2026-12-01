@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include "config_dir.h"
+
 namespace supported {
 
 inline std::string lower(std::string s) {
@@ -125,10 +127,8 @@ inline const Monitor &standard() { return all().front(); }
    it is set, rules */
 inline bool confSwitch(const char *key, const char *env) {
   if (const char *e = std::getenv(env)) return e[0] == '1';
-  const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
-  const std::string path = (x && *x ? std::string(x) : std::string(h ? h : "") + "/.config") + "/odysseyvk/serve.conf";
   const std::string k = key;
-  std::ifstream f(path);
+  std::ifstream f(confdir::ofXdg() + "/serve.conf");
   std::string l;
   bool on = false;
   while (std::getline(f, l)) {

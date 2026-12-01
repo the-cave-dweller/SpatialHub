@@ -3,7 +3,7 @@
    (it paints its own bars, or ignores the change), in 16:10, which leaves smaller bars than 16:9. Off the 4:3 monitor, what its Steam
    line says.
    Whether it fills 4:3 is not written anywhere: the viewer measures the image's bars once per second (Watch) and it is remembered, one
-   line per game in ~/.config/odysseyvk/proporcion-juegos (before, in ~/.local/state): «730390 = auto no fijo». The first word is
+   line per game in ~/.config/spatialhub/proporcion-juegos (before, in ~/.local/state): «730390 = auto no fijo». The first word is
    what was chosen in Integraciones (auto, 4:3, 16:10, 16:9); then, whether it fills 4:3 (si | no) and whether it takes a change of shape while it is
    open (sigue | alterna | fijo, and «fijo?» while Alt+Enter has not been tried yet).
    (v1.59) Many do not: Proton gives an Unreal game an emulated mode of the size it started with, and Raji went on drawing at 3840x2160

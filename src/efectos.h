@@ -10,12 +10,12 @@
    have its depth buffer. They also go over the frames MAKO generates, which reach the viewer through the capture.
 
    The compiler is ReShade's (ReShade FX → SPIR-V, by crosire, BSD-3), in vkDaedalus's version with its fixes
-   (third_party/reshadefx). The .fx and their textures (the LUTs) are read from our own folder, ~/.config/odysseyvk/reshade
+   (third_party/reshadefx). The .fx and their textures (the LUTs) are read from our own folder, ~/.config/spatialhub/reshade
    (Shaders/ and Textures/, with their subfolders; the first time it is copied from vkDaedalus's or vkBasalt's), or from
    serve.conf's `efectos_carpeta`. The public sources download there.
 
-   The settings: ~/.config/odysseyvk/effects/all.conf (General → Efectos: those of all the games) and
-   ~/.config/odysseyvk/effects/APPID.conf (the effects icon on the cover: those of that game). A game without its own uses
+   The settings: ~/.config/spatialhub/effects/all.conf (General → Efectos: those of all the games) and
+   ~/.config/spatialhub/effects/APPID.conf (the effects icon on the cover: those of that game). A game without its own uses
    everybody's. Inside, like vkBasalt's: `effects = A:B`, `disabledEffects = B`, `A.Valor = 1.5`, `A.Vector[1] = 0.2`,
    `A@DEFINE = 1`; and `puestos = si|no` (all off at once). */
 #include <cstdint>
@@ -40,7 +40,7 @@ std::string carpeta();
    it stops appearing in the list; it is recovered from there by hand). The public sources count what is in the bin as «you
    already have it» and do not download it again. Leaves in *destino where it ended up */
 bool aLaPapelera(const std::string &ruta, std::string *destino, std::string *err);
-std::string carpetaPropia();   /* (v1.18) ~/.config/odysseyvk/reshade */
+std::string carpetaPropia();   /* (v1.18) ~/.config/spatialhub/reshade */
 /* its shader and texture folders (Shaders/ and Textures/ with all their subfolders) */
 std::vector<std::string> carpetasSombreadores();
 std::vector<std::string> carpetasTexturas();
@@ -83,7 +83,7 @@ bool guardar(const std::string &appid, const Ajustes &a, std::string *err = null
 bool quitarPropios(const std::string &appid);
 /* (v1.18) PROFILES. Rodolfo: «crea un sistema de guardado de perfiles, con perfiles en juegos y perfiles en videos, que se
    puedan borrar y crear». A profile is a named copy of some settings (the list, each value, the general switch):
-   ~/.config/odysseyvk/effects/perfiles/juegos/NAME.conf or .../videos/NAME.conf, with the usual format. The games' are
+   ~/.config/spatialhub/effects/perfiles/juegos/NAME.conf or .../videos/NAME.conf, with the usual format. The games' are
    loaded into those of all the games or into one's; the videos', into the videos' */
 std::string nombrePerfil(const std::string &escrito);   /* the clean name, or empty if it is not valid (without / \ : or dots; up to 40) */
 std::vector<std::string> perfiles(bool videos);         /* the ones there are, in order */

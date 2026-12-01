@@ -64,14 +64,14 @@ sudo cmake --install build
 ```
 
 El binario queda en `build/odysseyvk` (o `/usr/local/bin/odysseyvk` si se instala) y busca la calibración
-de la cámara y los mapas de corrección del panel en `~/.config/odysseyvk/calib`; si no están, usa los de por
+de la cámara y los mapas de corrección del panel en `~/.config/spatialhub/calib`; si no están, usa los de por
 defecto, que vienen con el programa (`calib/`). Son de fábrica por unidad: la de la cámara de tu propio monitor
 la lee `odysseyvk ctl calib`, una vez.
 
 **Desde v0.57 el proyecto se llama OdysseyVK** (antes `odyssey3d`): el repo es
 `~/Documentos/LU agent/odysseyvk-linux`, los binarios `odysseyvk` y `odysseyvk-ajustes`, la unidad
 `odysseyvk-serve.service`, la regla udev `70-odysseyvk.rules` y los datos
-`~/.config/odysseyvk`, `~/.local/state/odysseyvk` y `~/.local/share/odysseyvk`. `install.sh` además de
+`~/.config/spatialhub`, `~/.local/state/odysseyvk` y `~/.local/share/odysseyvk`. `install.sh` además de
 compilar e instalar mete el **icono** (`assets/hicolor/…/apps/odysseyvk.png`, ocho tamaños de 16 a 512)
 y **dos lanzadores** en `~/.local/share/applications`: `odysseyvk.desktop`, que al pulsarlo abre la
 ventana de ajustes (`Exec=odysseyvk-ajustes`), y `odysseyvk-play.desktop` (`NoDisplay=true`, no sale en
@@ -630,7 +630,7 @@ uso, la memoria y la temperatura de cada tarjeta gráfica):
   cada juego (desde v0.91 un interruptor con la bola a la izquierda en 2D y a la derecha en 3D) dice si entra solo en 3D al ponerse a pantalla completa o se deja como está: se guarda
   como `auto = steam_app_ID:conv` o `:flat`, que es como se llama la ventana de un juego de Steam.
 
-Todo se escribe en `~/.config/odysseyvk/serve.conf` y el servicio lo relee solo cuando cambia (ya
+Todo se escribe en `~/.config/spatialhub/serve.conf` y el servicio lo relee solo cuando cambia (ya
 no hace falta reiniciarlo para esas claves). La ventana de siempre, con los veinte números de la
 trama, los perfiles por red y la vista de la cámara, sigue existiendo como banco de taller:
 `odysseyvk-ajustes`, o clic derecho en el icono del lanzador → «Ajustes de taller».
@@ -702,7 +702,7 @@ Antes iba a 96 Hz con ×2 y la luz temblaba a 27 Hz. A 165 a mano el haz no apag
 
 **El ancho y el orden del panel** (desde la 1.79): las pestañas van arriba y las opciones rápidas (Profundidad, HUD, Cabeza, FPS monitor, Versión e Idioma) abajo, las dos filas tan anchas como la interfaz. Con las rayitas de los lados se ensancha o se
 estrecha (doble clic en una: el ancho inicial) y las pestañas se adaptan: solo iconos, o icono y nombre. Lo que tiene cada pestaña y cada opción sale al pasar el ratón; una versión nueva se ve siempre. Las opciones se arrastran al orden que quieras. El ancho inicial sale del tamaño de la pantalla y
-el que pongas es de ese monitor (`~/.config/odysseyvk/panel-ancho`, una línea por monitor); el orden va en `panel-opciones`, y el de las pestañas, que también se arrastran (desde la 1.86), en `panel-pestanas`. Borrando esos archivos vuelve lo de fábrica. En Ajustes → Atajos de teclado, la tachita de un atajo lo deja sin tecla (`atajo_… = no`) y la flechita le devuelve la suya.
+el que pongas es de ese monitor (`~/.config/spatialhub/panel-ancho`, una línea por monitor); el orden va en `panel-opciones`, y el de las pestañas, que también se arrastran (desde la 1.86), en `panel-pestanas`. Borrando esos archivos vuelve lo de fábrica. En Ajustes → Atajos de teclado, la tachita de un atajo lo deja sin tecla (`atajo_… = no`) y la flechita le devuelve la suya.
 
 **Los Hz del monitor con ShaderBeam** (desde la 1.71): con un número justo de refrescos cada vez que se enciende la imagen, la luz no tiembla. Sobre un
 vídeo, si el monitor tiene un modo del mismo tamaño que lo da, el visor lo pone (un vídeo de 60 o de 30, o uno de 60 generado ×2: 119,88 Hz en el G90XF) cuando
@@ -1000,7 +1000,7 @@ trama y la pantalla se veía otra vez en 2D (`ctl apilamiento` lo comprueba: el 
 abajo). Al terminar la sesión le quita esa marca y el vídeo vuelve a su sitio. Si el visor se muere de
 golpe (o se detiene el servicio), el servicio recupera el panel con la copia que quedó guardada.
 
-Se configura en `~/.config/odysseyvk/serve.conf`: `ignore` (aplicaciones que nunca se ofrecen; nuestra
+Se configura en `~/.config/spatialhub/serve.conf`: `ignore` (aplicaciones que nunca se ofrecen; nuestra
 propia ventana entra siempre en la lista, con el nombre nuevo y con el viejo, para que el vigilante no
 se ofrezca 3D a sí mismo),
 `espera` (segundos que queda la tarjeta), `modo` (`ask`, `sbs`, `tb`, `flat`, `conv`), `red` (en qué
@@ -1014,7 +1014,7 @@ y `cara` (ancho de cara de oreja a oreja en milímetros, por defecto 150); para 
 redes de profundidad se eligen con `modelo` (botón **1**, la de Samsung: cualquier `.onnx` llamada
 `mde_*` o `disp_*`) y `nuestra` (botón **2**, la nuestra: `depth_anything_v2_small.onnx`); en el visor
 se cambia de una a otra con las teclas sueltas `1` y `2` sin cerrar nada (el botón de la pastilla salió en v0.78),
-y la elección queda en `~/.config/odysseyvk/red-elegida`, aunque **al arrancar se vuelve siempre a la
+y la elección queda en `~/.config/spatialhub/red-elegida`, aunque **al arrancar se vuelve siempre a la
 de Samsung** (desde v0.34): el archivo recuerda tu último cambio, pero el arranque empieza por la 1.
 
 Y para la trama, cuatro claves más (desde v0.40), que son lo mismo que se mueve en marcha con las
@@ -1126,19 +1126,19 @@ a lo de antes, por si la trama no saliera punto a punto con la escala del escrit
 
 **Los mapas de corrección son de fábrica por unidad.** Cada G90XF tiene los suyos, escritos en su
 línea de montaje, y desde fuera son idénticos (480×270, un PNG en escala de grises). Midiendo
-los de dos, la correlación del mapa A es 0,39. El visor busca primero los tuyos, en `~/.config/odysseyvk/calib`, y
+los de dos, la correlación del mapa A es 0,39. El visor busca primero los tuyos, en `~/.config/spatialhub/calib`, y
 si no están usa los de por defecto, que son los de la unidad con que se hace el programa. En la salida dice de
 dónde salieron (`the default ones`) y cómo son:
 
 ```
-[correccion] from ~/.config/odysseyvk/calib/3DStackCorrection_A.png and …B.png
+[correccion] from ~/.config/spatialhub/calib/3DStackCorrection_A.png and …B.png
 [correccion] mapas 480x270 y 480x270
 [correccion] mapa A: 0..255 media 23,5
 [correccion] mapa B: 117..136 media 127,2
 ```
 
 Los tuyos los deja el programa de Samsung para Windows en `C:\ProgramData\Simulated Reality\Devices\SERIE\`:
-copia los dos `3DStackCorrection_*.png` a `~/.config/odysseyvk/calib/`. Si tampoco están los de por defecto, la
+copia los dos `3DStackCorrection_*.png` a `~/.config/spatialhub/calib/`. Si tampoco están los de por defecto, la
 trama va con unos lisos, puestos en la media de fábrica (A 27, B 128). MEDIDO con las dos unidades que se conocen, el error de fase que
 dejan los lisos es de 0,028 y 0,032 ciclos de media (p95 0,094 y 0,082); el que dejan los mapas de la otra
 unidad, 0,037 (0,087). Con A a 0, que es lo que se ponía antes cuando faltaban, era de 0,086 y 0,118.
@@ -1206,12 +1206,12 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
   El rastreo está implementado (`--track`, `ctl track`: cámara IR + YuNet + triangulación con la
   calibración de fábrica que lee `SR+CALCAM`), pero necesita dos cosas de la cámara:
   * **la calibración en disco**. Se saca del propio monitor con `odysseyvk ctl calib`, una vez (habla con
-    `/dev/ttyACM0`, no toca la pantalla), y queda en `~/.config/odysseyvk/calib`: `SR+CALCAM.bin` y
+    `/dev/ttyACM0`, no toca la pantalla), y queda en `~/.config/spatialhub/calib`: `SR+CALCAM.bin` y
     `SR+CALET.bin`, que son las que usa el rastreo, y `SR+CAL3D.bin` y `chip.bin`. Son **de fábrica por
     unidad**; quien no las lee va con las de por defecto, que son las de la unidad con que se hace el programa (el
     registro lo dice: `[calib] the camera's default calibration…`). Cuánto se aparta el rastreo con las de otra
     unidad no está medido: solo se conocen unas. Se buscan, las dos en la misma carpeta, en
-    `~/.config/odysseyvk/calib`, `~/.config/odyssey3d/calib`, `~/calib` (donde quedaban si `ctl calib` se lanzaba
+    `~/.config/spatialhub/calib`, `~/.config/odyssey3d/calib`, `~/calib` (donde quedaban si `ctl calib` se lanzaba
     desde la carpeta personal, hasta la 1.62) y las de por defecto. Si no hay ningunas, la cámara no se abre, la
     trama va con la posición de fábrica y lo dicen la pastilla, la fila «Cámara» del panel, `odysseyvk doctor` y el
     registro. `doctor` avisa si las tuyas se leyeron de otro monitor.
@@ -1247,7 +1247,7 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
   desde la 1.58, `paralaje_juego`, 150, y `alcance_margen_juego`, 15; desde la 1.68, la fuerza en Auto, `relieve_fuerza` y
   `relieve_fuerza_juego`, 100, de 60 a 150: por debajo de 100 aplana todo, por encima mueve el plano de la pantalla; los tres
   preajustes del menú del relieve las ponen junto con el margen y el paralaje, y sobre un juego se recuerdan por juego en
-  `~/.config/odysseyvk/relieve-juegos`),
+  `~/.config/spatialhub/relieve-juegos`),
   `alcance_margen` (desde la 1.50: cuánto más alcance llevan los vídeos, de 0 a 50 %; 15 de fábrica),
   `detalle` (realce de nitidez del sujeto; 0,4 de fábrica), `foco_iir` (lo que tarda el plano en seguir
   al sujeto). Para medir fotos sueltas: `odysseyvk mapa FOTOS… --sueltas`.
@@ -1509,7 +1509,7 @@ src/vkprobe.*  diagnóstico: importar un DMA-BUF y dibujarlo en Vulkan
 systemd/       unidad `odysseyvk-serve.service` (arranca con la sesion)
 assets/        icono de la app: `icono-odysseyvk.png` (608x608) y las ocho tallas de `hicolor/`
 docs/          `odyssey-3d-hub-ui.md` (la interfaz oficial analizada) y `metodo-legado.md` (el modo de legado)
-config/        `serve.conf`, plantilla de ~/.config/odysseyvk/serve.conf
+config/        `serve.conf`, plantilla de ~/.config/spatialhub/serve.conf
 src/main.*     subcomandos y banderas
 tools/         verificación numérica de la trama contra el oráculo
 calib/         calibración por defecto: la cámara y los mapas de corrección de una unidad

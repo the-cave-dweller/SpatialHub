@@ -1,6 +1,6 @@
 /* prueba_aspect.cpp — the shape of a game on a 4:3 monitor (src/aspect.h): what size it is given on each monitor, what is told from
    the bars of the image, and gamescope's line. Without windows or card, and in a home of its own, made and deleted here: what is
-   kept goes to ~/.config/odysseyvk, and with the real one it would be written there.
+   kept goes to ~/.config/spatialhub, and with the real one it would be written there.
    g++ -std=c++17 -O1 -Isrc tools/prueba_aspect.cpp src/util.cpp -o /tmp/aspect && /tmp/aspect   */
 #include "aspect.h"
 

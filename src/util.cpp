@@ -1,5 +1,7 @@
 #include "util.h"
 
+#include "config_dir.h"
+
 #include <array>
 #include <algorithm>
 #include <map>
@@ -130,7 +132,7 @@ static int migrarCarpetaDeRedes(const std::string &h) {
   }
   int rutas = 0;
   const std::string a = "/odysseyvk/modelos/", b = "/odysseyvk/models/";
-  for (const std::string &f : {h + "/.config/odysseyvk/serve.conf", rutaEstadoOdyssey("ajuste"), rutaAjusteOdyssey("perfiles")}) {
+  for (const std::string &f : {rutaConfigOdyssey("serve.conf"), rutaEstadoOdyssey("ajuste"), rutaAjusteOdyssey("perfiles")}) {
     std::string t;
     if (!readSmallFile(f, t) || t.find(a) == std::string::npos) continue;
     for (size_t p = t.find(a); p != std::string::npos; p = t.find(a, p + b.size())) t.replace(p, a.size(), b), rutas++;
@@ -152,10 +154,19 @@ int migrarDatosDeViejoNombre() {
   if (hecho >= 0) return hecho;
   const char *home = std::getenv("HOME");
   const std::string h = home ? home : "/home";
+  /* (v1.87) the settings' folder, with its new name (config_dir.h). Before anything reads or writes there */
+  {
+    std::string err;
+    const confdir::Moved m = confdir::move(h + "/.config", &err);
+    if (m == confdir::Moved::Whole) std::printf("[config] the settings are now in %s/.config/%s (and %s leads there)\n", h.c_str(), confdir::kName, confdir::kOldName);
+    else if (m == confdir::Moved::Missing) std::printf("[config] what was missing in %s/.config/%s went there from %s\n", h.c_str(), confdir::kName, confdir::kOldName);
+    else if (m == confdir::Moved::Failed) std::fprintf(stderr, "[config] the settings stay in %s/.config/%s (%s)\n", h.c_str(), confdir::kOldName, err.c_str());
+    if (m != confdir::Moved::Nothing) std::fflush(stdout);
+  }
   const char *xdgState = std::getenv("XDG_STATE_HOME");
   struct Pareja { std::string viejo, nuevo; };
   const Pareja carpetas[] = {
-      {h + "/.config/odyssey3d", h + "/.config/odysseyvk"},
+      {h + "/.config/odyssey3d", confdir::in(h + "/.config")},
       {(xdgState && *xdgState ? std::string(xdgState) + "/odyssey3d" : h + "/.local/state/odyssey3d"),
        (xdgState && *xdgState ? std::string(xdgState) + "/odysseyvk" : h + "/.local/state/odysseyvk")},
       {h + "/.local/share/odyssey3d", h + "/.local/share/odysseyvk"},
@@ -189,7 +200,7 @@ const char *entornoOdyssey(const char *nombre) {
 
 std::string rutaConfigOdyssey(const char *nombre) {
   const char *home = std::getenv("HOME");
-  return std::string(home ? home : "/home") + "/.config/odysseyvk/" + nombre;
+  return confdir::in(std::string(home ? home : "/home") + "/.config") + "/" + nombre;
 }
 
 std::string rutaAjusteOdyssey(const char *nombre) {

@@ -36,7 +36,7 @@ What you get:
 - **Relief presets** (Gentle, Medium, Intense) and a viewer priority for videos and another for games.
 - **Shortcuts** can be left without a key; Ctrl+Shift+Space shows and hides the hub on the desktop too.
 - **HDR without mixing the eyes** only on the 3D monitors it is for, with a test that tells it on the others.
-- **Everything you choose is in `~/.config/odysseyvk`**: it moves there by itself. A `rollback` to an earlier version does not see what was moved.
+- **Everything you choose is in `~/.config/odysseyvk`** (since 1.87, `~/.config/spatialhub`): it moves there by itself. A `rollback` to an earlier version does not see what was moved.
 
 ### New in 1.67
 
@@ -391,9 +391,9 @@ What you get:
   reports an Xid in the game's processes, Neural Forge is turned off for that game and the game reopens without it; it
   shows off in that game's Integrations until turned back on.
 - **ReShade effects, in the 3D viewer.** An **Effects** tab next to Games and an effects icon on each game's cover:
-  ReShade `.fx` effects from OdysseyVK's own folder, `~/.config/odysseyvk/reshade` (copied once from vkDaedalus's or vkBasalt's the first time), run on every game frame before the 3D, with the 3D's depth
+  ReShade `.fx` effects from OdysseyVK's own folder, `~/.config/spatialhub/reshade` (copied once from vkDaedalus's or vkBasalt's the first time), run on every game frame before the 3D, with the 3D's depth
   as ReShade's depth buffer (so depth effects work in any game). Each effect has its toggle pill and its sliders; all
-  games share one set and any game can have its own (`~/.config/odysseyvk/effects/`). The tab is split in two halves (your effects on the left; adding one and
+  games share one set and any game can have its own (`~/.config/spatialhub/effects/`). The tab is split in two halves (your effects on the left; adding one and
   the public sources on the right) with a *Preview* checkbox on top: ticked over a game in 3D, the panel becomes a column
   on the left, like the debug view, and the viewer shows the game full screen with its effects (none if the main switch
   is off), drawn on the GPU every frame. Unticked, nothing extra runs. Drag an effect by its dotted handle to reorder
@@ -598,7 +598,7 @@ on each side three small tiles that work at a click: DLSS depth, the game's HUD,
 version (check for an update or install it) and the language. Each option takes one row: its explanation shows when
 the mouse rests on it. Inside a game Integrations is grey and in Games only that game is in colour; over a video
 Games is grey too. The colours follow the mode: blue with the network, amber in Performance. Everything is also in
-`~/.config/odysseyvk/serve.conf`; the service picks up changes without restarting.
+`~/.config/spatialhub/serve.conf`; the service picks up changes without restarting.
 
 ### Language
 
@@ -658,7 +658,7 @@ soft and dimmed behind them; when the bar hides, the cut goes away with it.
 
 **Games.** The Games tab lists your Steam library with covers; each game has a 2D | 3D switch.
 Launch from the tab and the game enters 3D on its own when it goes fullscreen. With `modo = flat` in
-`~/.config/odysseyvk/serve.conf`, fullscreen windows and games that aren't switched on stay in 2D (the
+`~/.config/spatialhub/serve.conf`, fullscreen windows and games that aren't switched on stay in 2D (the
 switches show it). Games must run in
 **borderless window** mode (also under gamescope): in exclusive fullscreen the desktop puts the
 game above the 3D. If a game in 3D covers the viewer or closes within 20 seconds of entering 3D,
@@ -686,7 +686,7 @@ in 3D. The **Settings** tab also has "Update automatically" (off by default) and
 
 ## Configuration
 
-`~/.config/odysseyvk/serve.conf`, one `key = value` per line. The ones you may want:
+`~/.config/spatialhub/serve.conf` (since 1.87; before, `~/.config/odysseyvk`, which stays as a link to the new one for earlier versions), one `key = value` per line. The ones you may want:
 
 | Key | Meaning |
 |---|---|
@@ -816,7 +816,7 @@ The panel's **Integrations** tab puts together each game's Steam launch options 
 instead of typing them: the layers (`ODYSSEYVK`, `MANGOHUD`, `ENABLE_VKDAEDALUS`, `NEURAL_FORGE_ENABLE`,
 `ENABLE_VKBASALT`), `vkdaedalus-run` and four lists of your own (since 1.86): parameters, commands in front of the game, options after it
 and gamescope's options, each with its checkbox, its cross and a field to add one (several can be typed at once); *Detect* offers other programs' ones and those in your lines. The lists are in
-`~/.config/odysseyvk/integraciones-propias`, `-comandos`, `-opciones` and `-gamescope`. Everything about the size is in *Resolution*, folded: the game's and the final one by abbreviation (the final one only with more than one screen to choose from), stretch or bars when they do not match,
+`~/.config/spatialhub/integraciones-propias`, `-comandos`, `-opciones` and `-gamescope`. Everything about the size is in *Resolution*, folded: the game's and the final one by abbreviation (the final one only with more than one screen to choose from), stretch or bars when they do not match,
 and upscaling (you choose what does it ("Upscale with": nothing, gamescope with FSR or NIS, which turns gamescope on, or MAKO, which does it inside the game without gamescope and lives in that game's MAKO profile: MAKO or LS1 method —greyed out without Lossless Scaling— and sharpness; the factor comes from the resolutions), and only the chosen one's settings show; the gamescope section stays folded while unused). Inside gamescope games run with `DISABLE_GAMESCOPE_WSI=1` (without it gamescope crashes with MAKO and with some programs; `ENABLE_GAMESCOPE_WSI=1` in your parameters removes it). And HDR: one button turns on whichever applies — gamescope's (`--hdr-enabled`, with its WSI layer and `__NV_DISABLE_EXPLICIT_SYNC=1` on the game instead of `DISABLE_GAMESCOPE_WSI=1`; works with any filter and with MAKO) when the game runs inside gamescope, and the game's (`PROTON_ENABLE_HDR=1 DXVK_HDR=1`, plus `PROTON_ENABLE_WAYLAND=1` outside gamescope: there is no HDR through X11) — with both as separate switches below it. The screen the game opens on must have HDR enabled in the system; and through Wayland the game's window is not called `steam_app_N`, so the 3D does not recognise it as a Steam game. What you set on the tab applies to every installed
 game; the gear on a cover (Games tab) opens that game's own settings, marked with a dot. With Neural Forge
 on, the game's `NEURAL_FORGE_TARGET_EXE` is taken from Neural Forge itself (a game missing from Neural Forge's list
@@ -861,7 +861,7 @@ recognises it, but **nobody has tried it yet**: it is a candidate, treated as a 
    `serve.conf`. Then `odysseyvk ctl lens auth`, `odysseyvk ctl lens on` (text should look doubled or with vertical stripes) and
    `odysseyvk ctl lens off`. Say what each one answered.
 5. `odysseyvk ctl camera` lists the camera's modes: what matters is whether there is one twice as wide as tall (1280x480).
-6. `odysseyvk ctl calib --out ~/.config/odysseyvk/calib` reads the calibration of your unit's camera. Do not publish those files; say only
+6. `odysseyvk ctl calib --out ~/.config/spatialhub/calib` reads the calibration of your unit's camera. Do not publish those files; say only
    whether it understood them.
 7. `odysseyvk test`, and with one eye closed press `b`: the pattern of a single eye. The lens's numbers are another monitor's, so bands are to be
    expected; how many and which way they lean is what is needed to work yours out.

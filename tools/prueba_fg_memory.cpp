@@ -1,5 +1,5 @@
 /* prueba_fg_memory.cpp — frame generation off by default and remembered per game (src/fg_memory.h), with a home and a MAKO conf.toml
-   of its own, made and deleted here: never the real ones (what each game keeps goes to ~/.config/odysseyvk).
+   of its own, made and deleted here: never the real ones (what each game keeps goes to ~/.config/spatialhub).
 
      g++ -std=c++17 -O1 -Isrc tools/prueba_fg_memory.cpp src/mako.cpp src/util.cpp src/idioma.cpp -o /tmp/prueba_fg_memory -lpthread
      /tmp/prueba_fg_memory */

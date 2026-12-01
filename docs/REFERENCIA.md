@@ -37,7 +37,7 @@ Lo que tienes:
 - **Preajustes del relieve** (Suave, Medio, Intenso) y una prioridad del visor para los vídeos y otra para los juegos.
 - **Los atajos** se pueden quedar sin tecla; Ctrl+Mayús+Espacio también muestra y oculta el hub en el escritorio.
 - **HDR sin mezclar los ojos**, solo en los monitores 3D a los que les hace falta, con una prueba que lo dice en los demás.
-- **Todo lo que eliges está en `~/.config/odysseyvk`**: se mueve solo. Un `rollback` a una versión anterior no ve lo que se movió.
+- **Todo lo que eliges está en `~/.config/odysseyvk`** (desde la 1.87, `~/.config/spatialhub`): se mueve solo. Un `rollback` a una versión anterior no ve lo que se movió.
 
 ### Lo nuevo de la 1.67
 
@@ -388,10 +388,10 @@ Lo que tienes:
   debajo de MAKO y la de OdysseyVK encima, así que el cuadrito dice «Reales» y «Generados» (`ODYSSEYVK_CONTAR_MAKO=1`,
   que Integraciones pone junto a `ODYSSEYVK=1` y `ENABLE_MAKO=1`).
 - **Los efectos de ReShade, en el visor 3D.** Una pestaña **Efectos** junto a Juegos y un icono de efectos en cada
-  carátula: los `.fx` de ReShade de la carpeta de OdysseyVK, `~/.config/odysseyvk/reshade` (la primera vez se copian de la de vkDaedalus o vkBasalt), corren sobre cada cuadro del juego antes del 3D, con
+  carátula: los `.fx` de ReShade de la carpeta de OdysseyVK, `~/.config/spatialhub/reshade` (la primera vez se copian de la de vkDaedalus o vkBasalt), corren sobre cada cuadro del juego antes del 3D, con
   la profundidad del 3D como bufer de profundidad de ReShade (así los de profundidad valen en cualquier juego). Cada
   efecto con su pastilla y sus deslizadores; todos los juegos comparten unos y cualquiera puede tener los suyos
-  (`~/.config/odysseyvk/effects/`). La pestaña va en dos mitades (tus efectos a la izquierda; añadir uno y las
+  (`~/.config/spatialhub/effects/`). La pestaña va en dos mitades (tus efectos a la izquierda; añadir uno y las
   fuentes públicas a la derecha) con la casilla *Vista previa* arriba: palomeada sobre un juego en 3D, el panel queda en
   una columna a la izquierda, como la vista de depuración, y el visor enseña el juego a pantalla completa con sus
   efectos (sin ellos si el interruptor general está apagado), pintado en la tarjeta gráfica a cada cuadro. Sin
@@ -617,7 +617,7 @@ quieras. Las rayitas de los lados hacen la interfaz más ancha o más estrecha (
 las pestañas enseñan más o menos. Cada opción ocupa una fila: su explicación sale
 al dejar el ratón encima. Dentro de un juego Integraciones va en gris y en Juegos solo ese juego va en color; sobre
 un vídeo Juegos también va en gris. Los colores siguen al modo: azul con la red, ámbar en Rendimiento. Todo está
-también en `~/.config/odysseyvk/serve.conf`; el servicio toma los cambios sin reiniciarse.
+también en `~/.config/spatialhub/serve.conf`; el servicio toma los cambios sin reiniciarse.
 
 ### Idioma
 
@@ -678,7 +678,7 @@ que sigue suave y atenuado detrás; cuando la barra se esconde, el corte se va c
 ![La barra del reproductor sobre un vídeo dividido](img/es/player-bar.png)
 
 **Juegos.** La pestaña Juegos lista tu biblioteca de Steam con carátulas; cada juego tiene su
-interruptor 2D | 3D (con `modo = flat` en `~/.config/odysseyvk/serve.conf`, las ventanas a pantalla completa y
+interruptor 2D | 3D (con `modo = flat` en `~/.config/spatialhub/serve.conf`, las ventanas a pantalla completa y
 los juegos sin el interruptor puesto se quedan en 2D, y los interruptores lo dicen). Arráncalo desde ahí y el juego
 entra solo en 3D al ponerse a pantalla
 completa. Los juegos tienen que ir en **ventana sin bordes** (borderless, también con gamescope):
@@ -708,7 +708,7 @@ pide tu clave), reinicia el servicio y reabre el vídeo o juego que estaba en 3D
 
 ## Configuración
 
-`~/.config/odysseyvk/serve.conf`, una `clave = valor` por línea. Las que te pueden interesar:
+`~/.config/spatialhub/serve.conf` (desde la 1.87; antes `~/.config/odysseyvk`, que queda como enlace a la nueva para las versiones anteriores), una `clave = valor` por línea. Las que te pueden interesar:
 
 | Clave | Qué hace |
 |---|---|
@@ -843,7 +843,7 @@ La pestaña **Integraciones** del panel arma las opciones de lanzamiento de Stea
 juego por piezas, en vez de escribirlas: las capas (`ODYSSEYVK`, `MANGOHUD`, `ENABLE_VKDAEDALUS`,
 `NEURAL_FORGE_ENABLE`, `ENABLE_VKBASALT`), `vkdaedalus-run` y cuatro listas tuyas (desde la 1.86): parámetros, comandos delante del juego, opciones
 detrás y opciones de gamescope, cada una con su casilla, su aspa y un campo para añadir (se pueden escribir varias a la vez); *Detectar* ofrece las de otros programas y las de tus líneas. Las listas van en
-`~/.config/odysseyvk/integraciones-propias`, `-comandos`, `-opciones` y `-gamescope`. En *Resolución*, plegada, va todo lo del tamaño: la del juego y la final por abreviatura (la final, solo con más de una pantalla a elegir), estirar o con barras si no cuadran, y el reescalado: se elige con qué («Reescalar con»: nada, gamescope con FSR o NIS, que enciende gamescope, o MAKO, que lo hace dentro del juego sin gamescope y va en el perfil de MAKO de ese juego: método MAKO o LS1 —en gris sin Lossless Scaling— y nitidez; el factor sale de las resoluciones) y solo salen los ajustes del elegido; la sección de gamescope queda plegada mientras no se use. Dentro de gamescope los juegos van con `DISABLE_GAMESCOPE_WSI=1` (sin ella gamescope se cae con MAKO y con algunos programas; `ENABLE_GAMESCOPE_WSI=1` en tus parámetros la quita). Y el HDR: un botón que enciende el que toque —el de gamescope (`--hdr-enabled`, con su capa WSI y `__NV_DISABLE_EXPLICIT_SYNC=1` en el juego en vez de `DISABLE_GAMESCOPE_WSI=1`; vale con cualquier filtro y con MAKO) si el juego va dentro de gamescope, y el del juego (`PROTON_ENABLE_HDR=1 DXVK_HDR=1`, y fuera de gamescope `PROTON_ENABLE_WAYLAND=1`: por X11 no hay HDR)— y los dos sueltos debajo. Hace falta que la pantalla donde se abre el juego tenga el HDR encendido en el sistema; y por Wayland la ventana del juego no se llama `steam_app_N`, así que el 3D no lo reconoce como juego de Steam. Lo que se
+`~/.config/spatialhub/integraciones-propias`, `-comandos`, `-opciones` y `-gamescope`. En *Resolución*, plegada, va todo lo del tamaño: la del juego y la final por abreviatura (la final, solo con más de una pantalla a elegir), estirar o con barras si no cuadran, y el reescalado: se elige con qué («Reescalar con»: nada, gamescope con FSR o NIS, que enciende gamescope, o MAKO, que lo hace dentro del juego sin gamescope y va en el perfil de MAKO de ese juego: método MAKO o LS1 —en gris sin Lossless Scaling— y nitidez; el factor sale de las resoluciones) y solo salen los ajustes del elegido; la sección de gamescope queda plegada mientras no se use. Dentro de gamescope los juegos van con `DISABLE_GAMESCOPE_WSI=1` (sin ella gamescope se cae con MAKO y con algunos programas; `ENABLE_GAMESCOPE_WSI=1` en tus parámetros la quita). Y el HDR: un botón que enciende el que toque —el de gamescope (`--hdr-enabled`, con su capa WSI y `__NV_DISABLE_EXPLICIT_SYNC=1` en el juego en vez de `DISABLE_GAMESCOPE_WSI=1`; vale con cualquier filtro y con MAKO) si el juego va dentro de gamescope, y el del juego (`PROTON_ENABLE_HDR=1 DXVK_HDR=1`, y fuera de gamescope `PROTON_ENABLE_WAYLAND=1`: por X11 no hay HDR)— y los dos sueltos debajo. Hace falta que la pantalla donde se abre el juego tenga el HDR encendido en el sistema; y por Wayland la ventana del juego no se llama `steam_app_N`, así que el 3D no lo reconoce como juego de Steam. Lo que se
 pone en la pestaña vale para todos los juegos instalados; el engranaje de una carátula (pestaña Juegos) abre
 lo propio de ese juego, marcado con un punto. Con Neural Forge puesto, el `NEURAL_FORGE_TARGET_EXE` del juego
 se toma del propio Neural Forge (si el juego no está en su lista, lo dice: se añade en su pestaña Setup), y un
@@ -887,7 +887,7 @@ reconoce, pero **nadie lo ha probado todavía**: es candidato y se trata como un
    `serve.conf`. Después `odysseyvk ctl lens auth`, `odysseyvk ctl lens on` (el texto debería verse doble o con rayas verticales) y
    `odysseyvk ctl lens off`. Di qué contestó cada una.
 5. `odysseyvk ctl camera` da los modos de la cámara: lo que importa es si hay uno el doble de ancho que de alto (1280x480).
-6. `odysseyvk ctl calib --out ~/.config/odysseyvk/calib` lee la calibración de la cámara de tu unidad. No publiques esos ficheros; di solo si los
+6. `odysseyvk ctl calib --out ~/.config/spatialhub/calib` lee la calibración de la cámara de tu unidad. No publiques esos ficheros; di solo si los
    entendió.
 7. `odysseyvk test`, y con un ojo cerrado pulsa `b`: el patrón de un solo ojo. Los números de la lente son los de otro monitor, así que se esperan
    bandas; cuántas son y hacia dónde se inclinan es lo que hace falta para sacar los tuyos.

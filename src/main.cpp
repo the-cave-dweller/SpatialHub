@@ -53,6 +53,7 @@
 #include "session.h"
 #include "testsrc.h"
 #include "vkui.h"
+#include "config_dir.h"
 #include "util.h"
 #include "panel_ajustes.h"
 #include "viewer.h"
@@ -122,7 +123,7 @@ static const char *kUsage =
     "  odysseyvk ctl edgesync [on|off|estado] [--dev /dev/i2c-N]  EdgeSync: las luces de debajo de la pantalla\n"
     "                                siguen la imagen (por DDC/CI, lo hace el monitor); on y off quedan en serve.conf\n"
     "  odysseyvk ctl calib  [--out DIR]     leer del monitor la calibracion de su propia camara (sin ella vale la\n"
-    "                                de por defecto); queda en ~/.config/odysseyvk/calib\n"
+    "                                de por defecto); queda en ~/.config/spatialhub/calib\n"
     "  odysseyvk ctl camera [--dev N] [--size 1280x480] [--format MJPG]   probar la camara\n"
     "  odysseyvk ctl vista  [--dev /dev/videoN] [--fps 8] [--segundos 25]  la camara suelta, sin rastreo:\n"
     "                                        vuelca lo que ve a ~/.local/state/odysseyvk/camara.jpg unas 8\n"
@@ -2789,7 +2790,7 @@ static int cmdVolver(int argc, char **argv) {
 
 /* ---- `odysseyvk desinstalar` (v0.95) ---------------------------------------------------------- Removes the service, the
    menu launcher and the icon, the depth network and the downloaded source, and through pkexec the binary, the udev rule and
-   the system's data. The configuration and the calibration in ~/.config/odysseyvk stay, in case it is installed again. */
+   the system's data. The configuration and the calibration in ~/.config/spatialhub stay, in case it is installed again. */
 static int cmdDesinstalar(int argc, char **argv) {
   (void)argc, (void)argv;
   const char *home = std::getenv("HOME");
@@ -2825,10 +2826,10 @@ static int cmdDesinstalar(int argc, char **argv) {
   if (left.empty())
     std::system(("rm -rf " + comilla(std::filesystem::path(rutaEstadoOdyssey("ajuste")).parent_path().string())).c_str());
   else
-    std::fprintf(stderr, "[uninstall] %zu settings could not be moved to ~/.config/odysseyvk (%s...): the state folder stays\n", left.size(), left[0].c_str());
+    std::fprintf(stderr, "[uninstall] %zu settings could not be moved to the settings' folder (%s...): the state folder stays\n", left.size(), left[0].c_str());
   /* ours is always under HOME: XDG_CONFIG_HOME, which `conf` follows, has no say in rutaConfigOdyssey */
   avisoEscritorio(idioma::tr(rc == 0 ? "OdysseyVK desinstalado" : "OdysseyVK: quedó el programa del sistema"),
-                  rc == 0 ? idioma::trf("Tu configuración sigue en {}/odysseyvk.", {casa + "/.config"}) : idioma::trf("No se dio la clave: queda {} y la regla udev.", {bin}));
+                  rc == 0 ? idioma::trf("Tu configuración sigue en {}.", {confdir::in(casa + "/.config")}) : idioma::trf("No se dio la clave: queda {} y la regla udev.", {bin}));
   return rc == 0 ? 0 : 1;
 }
 
@@ -4973,14 +4974,12 @@ static std::string expansionRuta(std::string r) {
   return r;
 }
 
-/* ~/.config/odysseyvk/serve.conf: lines of key=value (ignore=, espera=, modo=, pantalla=, modelo= button 1's network,
+/* ~/.config/spatialhub/serve.conf: lines of key=value (ignore=, espera=, modo=, pantalla=, modelo= button 1's network,
    nuestra= button 2's native one, rastreo= si/no, suavizado= 0,35, calib= folder of this panel's correction maps, fase=
    paso= filtro= the lattice's adjustment). */
 static void loadServeCfg(ServeCfg &cfg) {
-  const char *home = std::getenv("HOME");
-  if (!home) return;
   std::string txt;
-  if (!readSmallFile(std::string(home) + "/.config/odysseyvk/serve.conf", txt)) return;
+  if (!std::getenv("HOME") || !readSmallFile(rutaConfigOdyssey("serve.conf"), txt)) return;
   std::string line;
   auto eat = [&](bool last) {
     std::string l = strTrim(line);
@@ -6378,7 +6377,7 @@ static int cmdServe(int argc, char **argv) {
     std::printf("[serve] tarjeta superpuesta en %s (escala %.2f)\n", ov->outputName().c_str(), ov->scale());
     if (!ov->pantallaReconocida())
       std::printf("[serve] OJO: esa no parece la pantalla del Odyssey. Fija cual es con "
-                  "pantalla=DP-4 en ~/.config/odysseyvk/serve.conf\n");
+                  "pantalla=DP-4 en ~/.config/spatialhub/serve.conf\n");
   }
   else
     std::fprintf(stderr, "[serve] sin capa superpuesta: %s\n", err.c_str());
@@ -6894,7 +6893,7 @@ static int cmdServe(int argc, char **argv) {
   /* The two networks of the viewer's button 1 / 2, each one in its button according to the file's name: 1 = those the
      Samsung program brought (mde_*, Disp_*), 2 = the native one (Depth Anything). If the native one was put in modelo= it
      is recognised and moves by itself to button 2. The choice the user made is kept by the viewer in
-     ~/.config/odysseyvk/red-elegida and read here to start with that one. */
+     ~/.config/spatialhub/red-elegida and read here to start with that one. */
   auto disponible = [](const std::string &r) { return !r.empty() && fileExists(r); };
   std::string redActiva, redOtra;
   int redElegida = 2;

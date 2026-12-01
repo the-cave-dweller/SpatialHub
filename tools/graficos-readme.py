@@ -502,15 +502,15 @@ def sobre_fondo(im, caja=None, margen=40, ancho=None):
 def capturas():
     for lengua, dest in (("en", "docs/img/readme"), ("es", "docs/img/readme/es")):
         casa = tempfile.mkdtemp(prefix="graficos-")
-        for d in (".config/odysseyvk", "estado/odysseyvk", "run"): os.makedirs(os.path.join(casa, d))
-        open(os.path.join(casa, ".config", "odysseyvk", "serve.conf"), "w").write("bandeja = si\nbarra_tareas = si\n")
+        for d in (".config/spatialhub", "estado/odysseyvk", "run"): os.makedirs(os.path.join(casa, d))
+        open(os.path.join(casa, ".config", "spatialhub", "serve.conf"), "w").write("bandeja = si\nbarra_tareas = si\n")
         dd = os.path.join(RAIZ, dest)
         def guarda(im, nombre):
             im.save(os.path.join(dd, nombre), optimize=True)
             print("  ", os.path.join(dest, nombre), im.size)
         # the panel on the 3D monitor (SpatialHub, blue) and on a normal one (ShaderHub, red, with its performance mode): at the top, the
         # connected screens and the tabs; (v1.82) below the card, the options. Low, so that the two fit in the page
-        conf = os.path.join(casa, ".config", "odysseyvk", "serve.conf")
+        conf = os.path.join(casa, ".config", "spatialhub", "serve.conf")
         def franja(im):
             return sobre_fondo(im, margen=0, caja=(0, 0, im.width, im.height))
         guarda(franja(pinta(casa, lengua, "p3d", 1600, 620, ODYSSEYVK_HUD_PANEL=3, ODYSSEYVK_HUD_CORRIDA=216)), "panel-spatialhub.png")

@@ -1,4 +1,4 @@
-/* prueba_ajustes_config.cpp — what the user chooses lives in ~/.config/odysseyvk, and what was in ~/.local/state/odysseyvk is moved
+/* prueba_ajustes_config.cpp — what the user chooses lives in ~/.config/spatialhub, and what was in ~/.local/state/odysseyvk is moved
    there once (rutaAjusteOdyssey and moveSettingsToConfig, src/util.cpp). In homes of its own, made and deleted here: never the real
    one. Without windows or card. Run it from the repository root (it looks for the names in src/).
 
@@ -45,7 +45,7 @@ static fs::path newHome(const std::string &state = {}) {
   if (!state.empty()) ::setenv("XDG_STATE_HOME", state.c_str(), 1);
   return t;
 }
-static fs::path config(const fs::path &home) { return home / ".config/odysseyvk"; }
+static fs::path config(const fs::path &home) { return home / ".config/spatialhub"; }
 static fs::path state(const fs::path &home) { return home / ".local/state/odysseyvk"; }
 
 /* nothing was left half way (the temporary of a copy) */

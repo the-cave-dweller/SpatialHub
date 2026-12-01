@@ -30,7 +30,7 @@ int migrarDatosDeViejoNombre();
    (ODYSSEY3D_...), for the usual shortcuts and scripts. */
 const char *entornoOdyssey(const char *nombre);
 
-/* Preference of the 2D to 3D converter's network, saved in ~/.config/odysseyvk/red-elegida:
+/* Preference of the 2D to 3D converter's network, saved in ~/.config/spatialhub/red-elegida:
    1 = Samsung's network (mde_*.onnx), 2 = the native one (depth_anything_v2_small.onnx).
    leerRedPreferida() returns 0 if none has been chosen yet. */
 std::string rutaConfigOdyssey(const char *nombre);
@@ -39,7 +39,7 @@ std::string rutaConfigOdyssey(const char *nombre);
    deletes that folder (Rodolfo: «Remember that all user settings must always be in their .config file»). */
 std::string rutaEstadoOdyssey(const char *nombre);
 /* (v1.18) a setting of ours that used to live in ~/.local/state/odysseyvk (Rodolfo: «todo lo tuyo que tenga un setting debe
-   estar en tu carpeta, lo que no te sirva en otra»): its path in ~/.config/odysseyvk; the first time it is not there and is
+   estar en tu carpeta, lo que no te sirva en otra»): its path in ~/.config/spatialhub; the first time it is not there and is
    in the old one, it is taken over (moved). With both, the one in ~/.config rules and the old one stays as it is. The folder
    is created, so that a new home can be written to. A new setting that never lived in the state goes with rutaConfigOdyssey */
 std::string rutaAjusteOdyssey(const char *nombre);
@@ -91,10 +91,10 @@ std::string rutaRedVideo();
    log's clock, which groups lines in batches). `resumenArranque` gives the line with what each step took. */
 void marcaArranque(const char *paso);
 std::string resumenArranque();
-/* the settings panel's pin (experimental branch): pinned on top or not, in ~/.config/odysseyvk/panel-fijado (v1.18; before
+/* the settings panel's pin (experimental branch): pinned on top or not, in ~/.config/spatialhub/panel-fijado (v1.18; before
    in ~/.local/state) */
 bool panelFijado();
-/* (v1.18) the tab the panel opens with on the desktop (its pin): in ~/.config/odysseyvk/panel-pestana. By default, Juegos
+/* (v1.18) the tab the panel opens with on the desktop (its pin): in ~/.config/spatialhub/panel-pestana. By default, Juegos
    (number 1) */
 int pestanaInicio();
 /* (v1.79) the panel: how wide its interface was left (0 = as it comes; v1.80, on each monitor: pantallas::keyOf) and the order its options were

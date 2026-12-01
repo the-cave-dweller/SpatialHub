@@ -910,7 +910,7 @@ bool versionMasNueva(const std::string &a, const std::string &b) {
 namespace {
 std::string g_capturando;   /* the action waiting for its new shortcut (v1.09) */
 /* Ajustes' foldable sections that are unfolded (experimental branch): folded by default. They are remembered between one
-   opening of the panel and the next in ~/.config/odysseyvk/panel-secciones, with the rest of how the panel is left
+   opening of the panel and the next in ~/.config/spatialhub/panel-secciones, with the rest of how the panel is left
    (panel-ventana, panel-fijado, panel-pestana); before, in ~/.local/state. */
 std::set<std::string> &seccionesAbiertas() {
   static std::set<std::string> abiertas = [] {
@@ -3696,7 +3696,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   if (carpeta.empty()) {
     Hud::ItemPanel in;
     in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("No encontré la carpeta de los efectos");
-    in.nota = idioma::tr("Van en ~/.config/odysseyvk/reshade (Shaders/ y Textures/); otra, con efectos_carpeta en serve.conf.");
+    in.nota = idioma::tr("Van en ~/.config/spatialhub/reshade (Shaders/ y Textures/); otra, con efectos_carpeta en serve.conf.");
     pon(in, "");
   }
   /* (v1.18) the two pages */

@@ -19,6 +19,8 @@
 #include <sstream>
 #include <string>
 
+#include "config_dir.h"
+
 namespace shaderhub {
 
 /* what a serve.conf's text says: the last `shaderhub_rendimiento = ...` line rules; without it, no */
@@ -43,9 +45,7 @@ inline bool rendimientoEn(const std::string &texto) {
 /* performance mode is on. ODYSSEYVK_SHADERHUB_RENDIMIENTO=1|0 fixes it for the tests */
 inline bool rendimiento() {
   if (const char *e = std::getenv("ODYSSEYVK_SHADERHUB_RENDIMIENTO")) return e[0] == '1';
-  const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
-  const std::string ruta = (x && *x ? std::string(x) : std::string(h ? h : "") + "/.config") + "/odysseyvk/serve.conf";
-  std::ifstream f(ruta);
+  std::ifstream f(confdir::ofXdg() + "/serve.conf");
   std::stringstream t;
   t << f.rdbuf();
   return rendimientoEn(t.str());

@@ -1,6 +1,8 @@
 /* idioma.cpp — the translation table and the current language (v1.07). */
 #include "idioma.h"
 
+#include "config_dir.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -89,7 +91,7 @@ void poner(int l) { g_actual = (l >= 0 && l < kLenguas) ? l : EN; }
 int leerDeConfig() {
   const char *home = std::getenv("HOME");
   if (!home) return -1;
-  std::ifstream f(std::string(home) + "/.config/odysseyvk/serve.conf");
+  std::ifstream f(confdir::in(std::string(home) + "/.config") + "/serve.conf");
   std::string linea;
   int r = -1;
   while (std::getline(f, linea)) {

@@ -33,7 +33,7 @@ struct TrackerTransform {
   bool fromBlob(const std::vector<uint8_t> &blob);
 };
 
-/* ~/.config/odysseyvk/calib: where `ctl calib` leaves what it reads from the board, and the first place looked in. */
+/* ~/.config/spatialhub/calib: where `ctl calib` leaves what it reads from the board, and the first place looked in. */
 std::string ownCalibDir();
 
 /* The folders where this installation's own data can be, best first. The camera's calibration and the panel's correction

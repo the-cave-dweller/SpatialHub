@@ -19,7 +19,7 @@ int deCodigo(const std::string &c);
 
 int actual();
 void poner(int l);
-/* reads ODYSSEYVK_IDIOMA or, without it, `idioma =` from ~/.config/odysseyvk/serve.conf, and sets it */
+/* reads ODYSSEYVK_IDIOMA or, without it, `idioma =` from ~/.config/spatialhub/serve.conf, and sets it */
 int cargar();
 /* what serve.conf says right now (to notice a change made from the panel) */
 int leerDeConfig();

@@ -21,7 +21,7 @@ enum Kind { kVariables = 0, kCommands, kOptions, kGamescope, kKinds };
 
 struct About {
   const char *key;    /* the one of integraciones.conf where what is set goes */
-  const char *file;   /* the list, in ~/.config/odysseyvk */
+  const char *file;   /* the list, in ~/.config/spatialhub */
 };
 inline const About &about(Kind k) {
   static const About a[kKinds] = {{"otros", "integraciones-propias"},

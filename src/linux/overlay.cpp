@@ -868,7 +868,7 @@ struct Overlay::Impl {
 #endif
   }
   /* the panel's place and size, for next time (experimental branch): logical margins and size in canvas points, in
-     ~/.config/odysseyvk/panel-ventana (v1.18; before in ~/.local/state) */
+     ~/.config/spatialhub/panel-ventana (v1.18; before in ~/.local/state) */
   void guardaVentana() {
     if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-ventana").c_str(), "we")) {
       std::fprintf(f, "%d %d %.0f %.0f\n", margenIzq, margenArr, (double)hud.panelAnchoVisto(), (double)hud.panelAltoVisto());
@@ -1387,7 +1387,7 @@ struct Overlay::Impl {
      pixels" was enough while there was only one, but with two screens connected (or when the compositor announces the
      output again after changing the lens's mode) that put the card on the wrong monitor. The words that recognise the panel
      are the table's (supported_monitors.h); if they do not match, it is fixed with pantalla=DP-4 in
-     ~/.config/odysseyvk/serve.conf or with ODYSSEYVK_PANTALLA=DP-4. */
+     ~/.config/spatialhub/serve.conf or with ODYSSEYVK_PANTALLA=DP-4. */
   static bool esPanelOdyssey(const Monitor &m) { return supported::outputNamed(m.modelo) || supported::outputNamed(m.nombre); }
   static long areaDe(const Monitor &m) {
     const long a = m.anchoFis > 0 ? m.anchoFis : m.ancho;

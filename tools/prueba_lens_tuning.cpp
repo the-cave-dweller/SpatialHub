@@ -38,8 +38,8 @@ int main() {
   OK(lenstuning::retireOnce(conf, mark, &err).empty() && fs::exists(mark));   /* a new install */
 
   /* where the mark is kept, in a home of its own: never the real one */
-  const fs::path home = fs::path(dir) / "home", now2 = home / ".config/odysseyvk" / lenstuning::kMark, before = home / ".local/state/odysseyvk" / lenstuning::kMark;
-  const std::string serve = (home / ".config/odysseyvk/serve.conf").string();
+  const fs::path home = fs::path(dir) / "home", now2 = home / ".config/spatialhub" / lenstuning::kMark, before = home / ".local/state/odysseyvk" / lenstuning::kMark;
+  const std::string serve = (home / ".config/spatialhub/serve.conf").string();
   ::setenv("HOME", home.c_str(), 1);
   ::unsetenv("XDG_STATE_HOME");
   const auto chosen = [&] { fs::create_directories(fs::path(serve).parent_path()); std::ofstream(serve) << "fase = 0,01\n"; };
