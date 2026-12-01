@@ -60,9 +60,9 @@ def guarda(im, ruta, ancho=None):
 def interfaz(lengua, destino):
     tmp = tempfile.mkdtemp(prefix="capturas-")
     casa, estado = os.path.join(tmp, "home"), os.path.join(tmp, "state")
-    os.makedirs(os.path.join(casa, ".config", "odysseyvk"))
+    os.makedirs(os.path.join(casa, ".config", "spatialhub"))
     os.makedirs(os.path.join(estado, "odysseyvk"))
-    with open(os.path.join(casa, ".config", "odysseyvk", "serve.conf"), "w") as f:
+    with open(os.path.join(casa, ".config", "spatialhub", "serve.conf"), "w") as f:
         f.write("bandeja = si\nbarra_tareas = si\n")
     version = open(os.path.join(RAIZ, "VERSION")).read().strip()
     # (v1.12) GitHub with one version more: the version row in Ajustes and the card say the same
@@ -118,7 +118,7 @@ def interfaz(lengua, destino):
         video = os.path.join(modelos, "video_depth_anything_small_fp32.onnx")
         with open(video, "wb") as f:
             f.truncate(116528885)
-        with open(os.path.join(casa, ".config", "odysseyvk", "serve.conf"), "a") as f:
+        with open(os.path.join(casa, ".config", "spatialhub", "serve.conf"), "a") as f:
             f.write("modelo_video = %s\n" % video)
         im = pinta(casa, estado, lengua, "redes", ODYSSEYVK_HUD_PANEL=0, ODYSSEYVK_HUD_CORRIDA=CORRIDA_REDES)
         guarda(sobre(im, contenido, 0), os.path.join(destino, "networks.png"), 1400)
@@ -146,7 +146,7 @@ def interfaz(lengua, destino):
         except Exception:
             uuids = []
         claves = [l.split(",")[0].strip() for l in uuids if "4090" in l or "5080" in l]
-        with open(os.path.join(casa, ".config", "odysseyvk", "serve.conf"), "a") as f:
+        with open(os.path.join(casa, ".config", "spatialhub", "serve.conf"), "a") as f:
             f.write("monitor = %s\n" % ",".join(["gpu:" + c for c in claves] + ["temp", "vram", "vatios", "cpu", "cputemp", "ram", "ms"]))
         im = pinta(casa, estado, lengua, "menu-monitor", ODYSSEYVK_HUD_PANEL=0, ODYSSEYVK_HUD_MENU_TESELA="fps_juego")
         menu = sobre(im, (1800, 950, 2360, 2148), 0)   # (v1.79) upwards, over its option

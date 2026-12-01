@@ -13,7 +13,7 @@
 # panel, lens or scaler: there is no monitor in there). The canvas comes out at 3840x2160.
 #
 # The settings: STATE_FOLDER/home is a home where everything is a link to the real one (the networks, the caches, the fonts)
-# except ~/.config/odysseyvk and MAKO's ~/.config/mako-render, which are copies: what the test viewer chooses, remembers or
+# except ~/.config/spatialhub and MAKO's ~/.config/mako-render, which are copies: what the test viewer chooses, remembers or
 # moves there does not reach the real ones. What it writes in any other folder does. With -e the folder and its copy are kept
 # and used again (delete FOLDER/home for a new copy); without it the copy is deleted at the end. With HOME=... among the VAR the
 # home is the one given, as it is. To send orders to the test viewer (`ctl ...`), with both:
@@ -62,10 +62,11 @@ if [ -z "$dada" ]; then
     de="${XDG_CONFIG_HOME:-$HOME/.config}"
     nueva="$casa.$$"   # whole or not at all: one cut half way is not taken for the copy the next time
     link_all "$HOME" "$nueva" .config .local
-    link_all "$de" "$nueva/.config" odysseyvk mako-render
+    link_all "$de" "$nueva/.config" spatialhub odysseyvk mako-render
     link_all "$HOME/.local" "$nueva/.local" state
-    mkdir -p "$nueva/.config/odysseyvk"
-    [ ! -d "$HOME/.config/odysseyvk" ] || cp -a --reflink=auto "$HOME/.config/odysseyvk/." "$nueva/.config/odysseyvk/"
+    mkdir -p "$nueva/.config/spatialhub"
+    suya="$HOME/.config/spatialhub"; [ -d "$suya" ] || suya="$HOME/.config/odysseyvk"   # (v1.87) with the old name until the new version starts
+    [ ! -d "$suya" ] || cp -a --reflink=auto "$suya/." "$nueva/.config/spatialhub/"
     [ ! -d "$de/mako-render" ] || cp -a --reflink=auto "$de/mako-render" "$nueva/.config/"
     mv "$nueva" "$casa"
   fi

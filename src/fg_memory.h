@@ -2,7 +2,7 @@
    with Stray in jerks again with the generated frames: «desactiva framegen por defecto y que se recuerde tambien por juego».
    MAKO keeps the switch in its profile of each executable, but that profile may be an old one, may come from another program
    and may name several games at once: what rules is what was chosen in THIS game, one line per executable in
-   ~/.config/odysseyvk/generacion-juegos (before, in ~/.local/state), «Stray-Win64-Shipping.exe = si | no». The viewer (the FPS
+   ~/.config/spatialhub/generacion-juegos (before, in ~/.local/state), «Stray-Win64-Shipping.exe = si | no». The viewer (the FPS
    box's menu, End, ShaderHub's pill) and the panel (the FG tab, the game's Integraciones) write it when it is turned on or off, and the viewer
    too if the profile changes from elsewhere with the game open. Without a line, off. It is put in the profile when the game
    appears under the viewer and, with the launcher in its Steam line, before the game starts.

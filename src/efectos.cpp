@@ -36,7 +36,7 @@ namespace efectos {
 /* ---- the folder ---- */
 /* (v1.18) ours (Rodolfo: «los shaders deben ir en una carpeta tuya [...] si no tienes muevelos y ajustate», copied, not
    moved: vkDaedalus keeps reading them from its own, and «todo lo tuyo que tenga un setting debe estar en tu
-   carpeta»): ~/.config/odysseyvk/reshade, next to the effects' settings */
+   carpeta»): ~/.config/spatialhub/reshade, next to the effects' settings */
 std::string carpetaPropia() { return rutaConfigOdyssey("reshade"); }
 /* the first time it is not there: it is copied from vkDaedalus's or vkBasalt's (whatever there is), once and whole, to a
    separate folder that is then renamed (another process never sees a half-done one). After that theirs is not looked at */

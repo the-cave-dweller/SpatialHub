@@ -335,8 +335,7 @@ std::vector<std::string> historial(int n) {
 std::string rutaServeConf() {
   /* the same path the watcher reads (src/main.cpp), so that "factory" means the same here and there: what the program
      brings, corrected with what the user put in serve.conf. */
-  const char *home = std::getenv("HOME");
-  return std::string(home ? home : "") + "/.config/odysseyvk/serve.conf";
+  return rutaConfigOdyssey("serve.conf");
 }
 
 std::map<std::string, double> valoresFabrica() {
@@ -409,7 +408,7 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
   std::filesystem::create_directories(std::filesystem::path(ruta).parent_path(), ec);
   if (existia) {
     /* The backup's name has carried a "u" (auterior) since it exists and that is how the README and the settings window
-       announce it; here ".anterior" was written, so from v0.57 on there were two files in ~/.config/odysseyvk: the new
+       announce it; here ".anterior" was written, so from v0.57 on there were two files in ~/.config/spatialhub: the new
        little backup and the old one the documentation promised. The usual name is written. (`preferencias.log` does rotate
        to `.anterior`: they are different things and no other name was promised there.) */
     std::filesystem::copy_file(ruta, ruta + ".auterior",
@@ -591,7 +590,7 @@ int diferencias(const std::map<std::string, double> &numeros, const std::map<std
   return n;
 }
 
-std::string rutaPerfiles() { return rutaAjusteOdyssey("perfiles"); }   /* (v1.18) a setting: in ~/.config/odysseyvk */
+std::string rutaPerfiles() { return rutaAjusteOdyssey("perfiles"); }   /* (v1.18) a setting: in ~/.config/spatialhub */
 
 std::map<std::string, std::map<std::string, double>> leerPerfiles() {
   std::map<std::string, std::map<std::string, double>> todo;
@@ -671,7 +670,7 @@ bool borrarPerfil(const std::string &modelo, std::string *err) {
   return escribirPerfiles(todo, err);
 }
 
-std::string rutaSeleccion() { return rutaAjusteOdyssey("seleccion"); }   /* (v1.18) a setting: in ~/.config/odysseyvk */
+std::string rutaSeleccion() { return rutaAjusteOdyssey("seleccion"); }   /* (v1.18) a setting: in ~/.config/spatialhub */
 
 std::vector<std::string> leerSeleccion() {
   std::vector<std::string> rutas;

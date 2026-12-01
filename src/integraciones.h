@@ -6,7 +6,7 @@
    juego tenga su herramientita para personalizar esto»; and when asked how to carry it: «Write the whole line to
    Steam».
 
-   What goes for all the games and each one's own live in ~/.config/odysseyvk/integraciones.conf: each game takes
+   What goes for all the games and each one's own live in ~/.config/spatialhub/integraciones.conf: each game takes
    everybody's except what it has of its own. The whole line is written in Steam's localconfig.vdf, which Steam only reads
    on starting and rewrites on exiting: with Steam open it stays pending and the service writes it when it closes (a copy of
    the file is kept first). What was changed from outside (by hand in Steam, or Neural Forge) is taken as the game's own:

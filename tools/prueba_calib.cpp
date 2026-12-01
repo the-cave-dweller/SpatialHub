@@ -32,7 +32,7 @@ static void pair(const fs::path &dir, double first) {
 int main() {
   char tmpl[] = "/tmp/prueba-calib-XXXXXX";
   if (!mkdtemp(tmpl)) return 2;
-  const fs::path base = tmpl, home = base / "home", own = home / ".config/odysseyvk/calib";
+  const fs::path base = tmpl, home = base / "home", own = home / ".config/spatialhub/calib";
   fs::create_directories(home);
   ::setenv("HOME", home.c_str(), 1);
   const fs::path dflt = base / "default";

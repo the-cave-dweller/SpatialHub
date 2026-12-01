@@ -3,7 +3,7 @@
    que el usuario lo añada de un listado, y si no les agrada que los quiten de esa lista, que solo puedan quitar los que
    ellos añadan, tambien que deje añadir personalizados».
    Each one is a `VARIABLE=value` piece. The list (those added, detected or typed by hand) lives in
-   ~/.config/odysseyvk/integraciones-propias, one per line. When on, the piece goes in «Otros parametros» (`otros`) of the
+   ~/.config/spatialhub/integraciones-propias, one per line. When on, the piece goes in «Otros parametros» (`otros`) of the
    settings for all or for one game, which the Steam line already knows how to write and read: there are no new keys in
    integraciones.conf, nor anything the line could not carry. Here, only what touches neither Steam nor the panel, to test
    it alone: tools/prueba_params.cpp */

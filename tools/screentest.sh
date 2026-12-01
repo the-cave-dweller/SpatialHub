@@ -21,7 +21,7 @@ pictures="$here"; [ -r "$pictures/bars.png" ] || pictures="$here/../assets/scree
 bin="${ODYSSEYVK_BIN:-}"
 for b in "$here/../build/odysseyvk" "$here/../../../bin/odysseyvk" "$(command -v odysseyvk || true)"; do [ -n "$bin" ] || { [ -x "$b" ] && bin="$b"; }; done
 [ -x "$bin" ] || { echo "odysseyvk is not there: build it or install it" >&2; exit 1; }
-conf="$HOME/.config/odysseyvk/serve.conf"
+conf="$HOME/.config/spatialhub/serve.conf"; [ -r "$conf" ] || conf="$HOME/.config/odysseyvk/serve.conf"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/odysseyvk"
 
 what="" eye=left seconds="${SEGUNDOS:-}" output=""

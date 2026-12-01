@@ -71,7 +71,10 @@ guardar=":"
 # that replaces the file takes it away, and one that leaves it as it was does not. (v1.68) real time over a video and high over a game are
 # the defaults, so it is given unless both were taken off (src/priority_choice.h, the same rules), and then it is taken away
 permiso="setcap -r '$prefix/lib/odysseyvk/odysseyvk-priority' 2>/dev/null || true"
-elegida() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([A-Za-z_]*\).*/\1/p" "${XDG_CONFIG_HOME:-$HOME/.config}/odysseyvk/serve.conf" 2>/dev/null | tail -n 1 | tr 'A-Z' 'a-z' || true; }
+# (v1.87) the settings are in spatialhub; where they still have the old name, they are read from there: the program moves them on starting
+conf_dir=${XDG_CONFIG_HOME:-$HOME/.config}/spatialhub
+[ -d "$conf_dir" ] || [ ! -d "${conf_dir%/*}/odysseyvk" ] || conf_dir=${conf_dir%/*}/odysseyvk
+elegida() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([A-Za-z_]*\).*/\1/p" "$conf_dir/serve.conf" 2>/dev/null | tail -n 1 | tr 'A-Z' 'a-z' || true; }
 antigua=$(elegida exp_prioridad)
 video=$(elegida prioridad_video)
 juego=$(elegida prioridad_juego)
@@ -82,7 +85,7 @@ if [ "$video" != normal ] || [ "$juego" != normal ]; then
 fi
 # (v1.65) EdgeSync (the lights under the screen, over DDC/CI) needs the i2c-dev module: only for whoever turned it on
 luces=":"
-if grep -qE '^[[:space:]]*edgesync[[:space:]]*=[[:space:]]*(si|on|1)' "${XDG_CONFIG_HOME:-$HOME/.config}/odysseyvk/serve.conf" 2>/dev/null; then
+if grep -qE '^[[:space:]]*edgesync[[:space:]]*=[[:space:]]*(si|on|1)' "$conf_dir/serve.conf" 2>/dev/null; then
   luces="install -m 644 '$here/config/modules-load-odysseyvk.conf' /etc/modules-load.d/odysseyvk.conf; modprobe i2c-dev || true"
 fi
 $su sh -c "$guardar; cmake --install '$here/build' && udevadm control --reload-rules && { $permiso; } && { $luces; }"
@@ -91,7 +94,6 @@ $su sh -c "$guardar; cmake --install '$here/build' && udevadm control --reload-r
 prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
 prefix=${prefix:-/usr/local}
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
-conf_dir=${XDG_CONFIG_HOME:-$HOME/.config}/odysseyvk
 
 mkdir -p "$unit_dir" "$conf_dir"
 sed "s|@BINDIR@|$prefix/bin|g" "$here/systemd/odysseyvk-serve.service" > "$unit_dir/odysseyvk-serve.service"
@@ -186,5 +188,5 @@ Servicio de ventanas (avisa cuando algo se pone a pantalla completa y lo pone en
   systemctl --user stop odysseyvk-serve       # pararlo
   systemctl --user disable odysseyvk-serve    # que no arranque con la sesión
   journalctl --user -u odysseyvk-serve -f     # ver lo que hace
-  ~/.config/odysseyvk/serve.conf              # ignorar apps, tiempo del aviso, modo
+  ~/.config/spatialhub/serve.conf              # ignorar apps, tiempo del aviso, modo
 EOF

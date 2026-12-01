@@ -60,11 +60,11 @@ sudo cmake --install build
 ```
 
 The binary is left in `build/odysseyvk` (or `/usr/local/bin/odysseyvk` if it is installed) and looks for the camera's calibration and the
-panel's correction maps in `~/.config/odysseyvk/calib`; if they are not there, it uses the default ones, which come with the program (`calib/`).
+panel's correction maps in `~/.config/spatialhub/calib`; if they are not there, it uses the default ones, which come with the program (`calib/`).
 They are from the factory, per unit: your own monitor's camera's is read by `odysseyvk ctl calib`, once.
 
 **Since v0.57 the project is called OdysseyVK** (before, `odyssey3d`): the repository is `odysseyvk-linux`, the binaries `odysseyvk`
-and `odysseyvk-ajustes`, the unit `odysseyvk-serve.service`, the udev rule `70-odysseyvk.rules` and the data `~/.config/odysseyvk`,
+and `odysseyvk-ajustes`, the unit `odysseyvk-serve.service`, the udev rule `70-odysseyvk.rules` and the data `~/.config/spatialhub`,
 `~/.local/state/odysseyvk` and `~/.local/share/odysseyvk`. Besides building and installing, `install.sh` puts in the **icon**
 (`assets/hicolor/…/apps/odysseyvk.png`, eight sizes from 16 to 512) and **two launchers** in `~/.local/share/applications`:
 `odysseyvk.desktop`, which opens the settings window when clicked (`Exec=odysseyvk-ajustes`), and `odysseyvk-play.desktop`
@@ -542,7 +542,7 @@ how long the converter takes and each graphics card's use, memory and temperatur
   says whether it goes into 3D by itself on going fullscreen or is left as it is: it is stored as `auto = steam_app_ID:conv` or `:flat`, which is what a Steam
   game's window is called.
 
-Everything is written in `~/.config/odysseyvk/serve.conf` and the service reads it again by itself when it changes (it no longer has to be restarted for those
+Everything is written in `~/.config/spatialhub/serve.conf` and the service reads it again by itself when it changes (it no longer has to be restarted for those
 keys). The usual window, with the weave's twenty numbers, the profiles per network and the camera's view, still exists as a workshop bench:
 `odysseyvk-ajustes`, or right click on the icon → “Workshop settings”.
 
@@ -600,7 +600,7 @@ not tremble. Before, by 2, it went at 96 Hz and the light trembled at 27 Hz. At 
 
 **The panel's width and order** (since 1.79): the tabs go at the top and the quick options (Depth, HUD, Head, FPS monitor, Version and Language) at the bottom, both rows as wide as the interface. The short lines at its sides make it wider or narrower (double
 click on one: the initial width) and the tabs adapt: icons alone, or icon and name. What each tab and each option has comes out with the mouse on it; a new version is always seen. The options are dragged to the order you like. The initial width comes from the size of the screen and
-the one you set is that monitor's (`~/.config/odysseyvk/panel-ancho`, a line for each monitor); the order goes in `panel-opciones`, and that of the tabs, which are dragged too (since 1.86), in `panel-pestanas`. Deleting those files brings the defaults back. In Settings → Keyboard shortcuts, a shortcut's little cross leaves it without a key (`atajo_… = no`) and the arrow gives it its own back.
+the one you set is that monitor's (`~/.config/spatialhub/panel-ancho`, a line for each monitor); the order goes in `panel-opciones`, and that of the tabs, which are dragged too (since 1.86), in `panel-pestanas`. Deleting those files brings the defaults back. In Settings → Keyboard shortcuts, a shortcut's little cross leaves it without a key (`atajo_… = no`) and the arrow gives it its own back.
 
 **The monitor's Hz with ShaderBeam** (since 1.71): with a whole number of refreshes each time the picture is lit, the light does not tremble. Over a video, if the monitor has a mode of the
 same size that gives it, the viewer sets it (a video of 60 or 30, or one of 60 generated ×2: 119.88 Hz on the G90XF) once it has kept its pace for 4 s, and gives the earlier
@@ -825,14 +825,14 @@ reacomodamos`). While the session lasts the service also leaves the video's wind
 YouTube's time bar put the video back on top of the weave and the screen was seen in 2D again (`ctl apilamiento` checks it: the viewer above, the video below). On ending the session it
 takes that mark off and the video goes back to its place. If the viewer dies suddenly (or the service is stopped), the service recovers the panel with the copy that was kept.
 
-It is configured in `~/.config/odysseyvk/serve.conf`: `ignore` (applications that are never offered; our own window always goes in the list, with the new name and with the old one, so
+It is configured in `~/.config/spatialhub/serve.conf`: `ignore` (applications that are never offered; our own window always goes in the list, with the new name and with the old one, so
 that the watcher does not offer 3D to itself), `espera` (seconds the card stays), `modo` (`ask`, `sbs`, `tb`, `flat`, `conv`), `red` (which GPU the converter's network runs on), `cada`
 (every how many frames the depth is computed), `rastreo` (`si` so that the monitor's IR camera follows your eyes and the weave is recomputed; `no` for the factory nominal position) and
 `suavizado` (`0,35`: how much that following is damped; smaller answers sooner and moves more; since v0.60 it only counts with the One-Euro off, see below). For the camera: `camara`
 (`/dev/video0`, empty = choose the best one), `mono` (`auto`, `si`, `no`; below), `campo` (the webcam's horizontal field in degrees, 65 by default) and `cara` (width of the face from ear
 to ear in millimetres, 150 by default); for the converter also `texto` (`no` leaves the signs with the depth the network gives them instead of resting them on the screen). The two depth
 networks are chosen with `modelo` (button **1**, Samsung's: any `.onnx` called `mde_*` or `disp_*`) and `nuestra` (button **2**, ours: `depth_anything_v2_small.onnx`); in the viewer one
-goes from one to the other with the loose keys `1` and `2` without closing anything (the pill's button went in v0.78), and the choice is kept in `~/.config/odysseyvk/red-elegida`,
+goes from one to the other with the loose keys `1` and `2` without closing anything (the pill's button went in v0.78), and the choice is kept in `~/.config/spatialhub/red-elegida`,
 although **on starting it always goes back to Samsung's** (since v0.34): the file remembers your last change, but the start begins with 1.
 
 And for the weave, four more keys (since v0.40), which are the same that is moved live with the keys but is kept for every session: `fase` (cycles, keys `←` `→`), `paso` (multiplier of
@@ -899,17 +899,17 @@ the panel's 3840×2160 points, and the video's window reaches 3840×2160 all the
 desktop's scale.
 
 **The correction maps are from the factory, per unit.** Each G90XF has its own, written on its assembly line, and from outside they are identical (480×270, a greyscale PNG). Measuring
-two units', map A's correlation is 0.39. The viewer looks for yours first, in `~/.config/odysseyvk/calib`, and if they are not there it uses the default ones, those of the unit the program is made with. The
+two units', map A's correlation is 0.39. The viewer looks for yours first, in `~/.config/spatialhub/calib`, and if they are not there it uses the default ones, those of the unit the program is made with. The
 output says where they came from (`the default ones`) and what they are like:
 
 ```
-[correccion] from ~/.config/odysseyvk/calib/3DStackCorrection_A.png and …B.png
+[correccion] from ~/.config/spatialhub/calib/3DStackCorrection_A.png and …B.png
 [correccion] mapas 480x270 y 480x270
 [correccion] mapa A: 0..255 media 23,5
 [correccion] mapa B: 117..136 media 127,2
 ```
 
-Samsung's program for Windows leaves yours in `C:\ProgramData\Simulated Reality\Devices\SERIAL\`: copy the two `3DStackCorrection_*.png` to `~/.config/odysseyvk/calib/`. If the default ones are missing too, the weave goes with flat
+Samsung's program for Windows leaves yours in `C:\ProgramData\Simulated Reality\Devices\SERIAL\`: copy the two `3DStackCorrection_*.png` to `~/.config/spatialhub/calib/`. If the default ones are missing too, the weave goes with flat
 ones, set at the factory average (A 27, B 128). MEASURED with the two units that are known, the phase error the flat ones leave is 0.028 and 0.032 cycles on average (p95 0.094 and 0.082); what the other
 unit's maps leave, 0.037 (0.087). With A at 0, which is what was used before when they were missing, it was 0.086 and 0.118.
 
@@ -952,10 +952,10 @@ To look at the stream without opening anything on top: `odysseyvk ctl flujo --uu
   `rastreo = si` and the camera opens, the camera rules; if it does not open, the row says so and the weave goes with the factory pose. Without it, the weave is computed for the nominal eye position (the
   G90XF's factory values), the same as the X11 port's “static” mode, and that is why the sweet spot is the normal working position. Moving the head horizontally gives a phase change you can follow with
   `←`/`→`. The tracking is implemented (`--track`, `ctl track`: IR camera + YuNet + triangulation with the factory calibration `SR+CALCAM` reads), but it needs two things from the camera:
-  * **the calibration on disk**. It is got from the monitor itself with `odysseyvk ctl calib`, once (it talks to `/dev/ttyACM0`, it does not touch the screen), and stays in `~/.config/odysseyvk/calib`:
+  * **the calibration on disk**. It is got from the monitor itself with `odysseyvk ctl calib`, once (it talks to `/dev/ttyACM0`, it does not touch the screen), and stays in `~/.config/spatialhub/calib`:
     `SR+CALCAM.bin` and `SR+CALET.bin`, the ones the tracking uses, and `SR+CAL3D.bin` and `chip.bin`. They are **from the factory, per unit**; whoever does not read them goes with the default
     ones, those of the unit the program is made with (the log says so: `[calib] the camera's default calibration…`). How far off the tracking is with another unit's is not measured: only one unit's are known.
-    They are looked for, both in the same folder, in `~/.config/odysseyvk/calib`, `~/.config/odyssey3d/calib`, `~/calib` (where they stayed if `ctl calib` was run from the home folder, until 1.62) and the
+    They are looked for, both in the same folder, in `~/.config/spatialhub/calib`, `~/.config/odyssey3d/calib`, `~/calib` (where they stayed if `ctl calib` was run from the home folder, until 1.62) and the
     default ones. If there are none, the camera is not opened, the weave goes with the factory position and the pill, the panel's “Camera” row, `odysseyvk doctor` and the log say so. `doctor` warns if yours
     were read from another monitor.
   * that its UVC controls answer: if `ctl camera` fails with `VIDIOC_S_FMT ... Input/output error`, in `dmesg` you will see `Failed to set UVC probe control : -110`: the camera's streaming interface stopped
@@ -1174,7 +1174,7 @@ src/vkprobe.*  diagnosis: importing a DMA-BUF and drawing it in Vulkan
 systemd/       the `odysseyvk-serve.service` unit (starts with the session)
 assets/        the app's icon: `icono-odysseyvk.png` (608x608) and the eight sizes of `hicolor/`
 docs/          `odyssey-3d-hub-ui.md` (the official interface analysed) and `metodo-legado.md` (the legacy mode)
-config/        `serve.conf`, the template of ~/.config/odysseyvk/serve.conf
+config/        `serve.conf`, the template of ~/.config/spatialhub/serve.conf
 src/main.*     subcommands and flags
 tools/         numerical verification of the weave against the oracle
 calib/         the default calibration: the camera and the correction maps of one unit

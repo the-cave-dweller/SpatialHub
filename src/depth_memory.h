@@ -1,5 +1,5 @@
 /* depth_memory.h — (v1.48) the depth mode each game was left in. Rodolfo: «que cada juego recuerde su ultima profundidad».
-   One line per game in ~/.config/odysseyvk/profundidad-juegos (before, in ~/.local/state): «730390 = neural», with the Steam
+   One line per game in ~/.config/spatialhub/profundidad-juegos (before, in ~/.local/state): «730390 = neural», with the Steam
    appid (or, without Steam, the executable) and nativa, dlss, neural, oem or rendimiento. The viewer writes it when the mode is changed over the
    game (the capsule, its keys) and reads it when the game appears; the settings window does the same with its tile. Without a
    line the game goes with the one of `*` (what the tile says with no game open) and, without that one, with the native depth */

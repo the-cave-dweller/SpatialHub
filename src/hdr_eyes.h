@@ -4,7 +4,7 @@
    la muestres a los demas», and «hazles una prueba visual ahi mismo para saber si si, como me la hiciste».
 
    The table says it of those it was seen on; of the others, what whoever looks at it answered in the test (`odysseyvk screentest hdr`, from
-   Ajustes), kept for each monitor in ~/.config/odysseyvk/hdr-ojos: a line with its key (pantallas::keyOf) and si or no. Alone:
+   Ajustes), kept for each monitor in ~/.config/spatialhub/hdr-ojos: a line with its key (pantallas::keyOf) and si or no. Alone:
    tools/prueba_hdr_eyes.cpp */
 #pragma once
 

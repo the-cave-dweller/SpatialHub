@@ -1,5 +1,5 @@
 /* relief_memory.h — the relief each game was left with (relief_presets.h), as depth_memory.h does with its mode. One line per game in
-   ~/.config/odysseyvk/relieve-juegos: «730390 = 15 100 150», the margin of reach, the strength and the head's parallax over it
+   ~/.config/spatialhub/relieve-juegos: «730390 = 15 100 150», the margin of reach, the strength and the head's parallax over it
    in Native, DLSS and Neural; and «730390:oem = 15 100 150» in the OEM mode. The viewer writes it when one of the three is moved over
    the game or a preset is chosen, and reads it when the game appears. Without a line the game goes with serve.conf's */
 #pragma once

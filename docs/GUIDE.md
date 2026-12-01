@@ -155,14 +155,14 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 - Existing lines are read first, and so are later changes made outside (by hand in Steam, or by Neural Forge):
   they become that game's own settings, so nothing is lost. A line that can't be split into pieces (`;`, pipes,
   redirections, `$(...)`) is left alone until you choose "Use OdysseyVK's".
-- Stored in `~/.config/odysseyvk/integraciones.conf`: `[todos]` for every game, `[appid]` for each game's own.
+- Stored in `~/.config/spatialhub/integraciones.conf`: `[todos]` for every game, `[appid]` for each game's own.
 
 ## Depth modes over a game (since 1.48)
 
 - Over a game with `ODYSSEYVK=1`, the pill's capsule picks where the depth comes from: **Native** (the game's most used depth
   buffer, the default), **DLSS** (the one the game gives DLSS), **Neural** (the network) and **Performance** (no network). A left
   click goes to the next one; a right click, among the first three. Without the chosen one, the network.
-- Each game keeps the mode it was left in (`~/.config/odysseyvk/profundidad-juegos`, by its Steam appid or its executable; a
+- Each game keeps the mode it was left in (`~/.config/spatialhub/profundidad-juegos`, by its Steam appid or its executable; a
   line for `*` is the one for new games). The *Depth mode* tile changes that of the game that is open.
 - **OEM**, the purple pill to its right, does what Samsung's program does with games on Windows: the engine's own geometry, almost
   everything behind the screen, the separation at a fifth with the game's interface open and at zero in its menus, the weave's
@@ -189,7 +189,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   games, for when the mouse has been taken with the key. Before (since 1.18) the menu opened from the FPS box.
 - In a game that menu is MAKO's frame generation for the game underneath: on/off, model (LSFG,
   Lossless Scaling's, or MAKO FG, MAKO's own), x2 to x4, flow and performance mode (by hand again since 1.48). Since 1.49 it is off in every game until you turn it on
-  there, and each game remembers it (`~/.config/odysseyvk/generacion-juegos`). It is written into the game's
+  there, and each game remembers it (`~/.config/spatialhub/generacion-juegos`). It is written into the game's
   `[[profile]]` in MAKO's `conf.toml` (backed up, checked with `mako-cli validate`). Changes apply on the fly; a model
   switch applies when the game is reopened. MAKO generates below the OdysseyVK layer, in the game: the layer still
   sees only real frames. There is no card choice: MAKO doesn't generate on another card than the game's.
@@ -229,7 +229,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   captured frame to its own RGBA8 image, runs each enabled `.fx` (compiled by `third_party/reshadefx`, the ReShade FX
   compiler with vkDaedalus's patches, on a worker thread) and the weave samples the result. ReShade's depth texture is
   the 3D depth map (R8G8, 255 = near) stretched into a 16-bit image, with `RESHADE_DEPTH_INPUT_IS_REVERSED=1` and
-  `RESHADE_DEPTH_LINEARIZATION_FAR_PLANE=1.0`. Settings: `~/.config/odysseyvk/effects/all.conf` and `<appid>.conf`
+  `RESHADE_DEPTH_LINEARIZATION_FAR_PLANE=1.0`. Settings: `~/.config/spatialhub/effects/all.conf` and `<appid>.conf`
   (vkBasalt syntax plus `puestos = si|no`); folder: `efectos_carpeta` in serve.conf or `~/.config/vkdaedalus/reshade`.
   Not supported: compute passes, 3D textures, stencil. Tests: `odysseyvk efectos compilar NAME`, `odysseyvk ctl
   efectos IN.png OUT.png [--prof DEPTH.png] [NAME...]`, and `ODYSSEYVK_EFECTOS_JUEGO=APPID|todos` to force a game's
@@ -272,7 +272,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `pildora_oem` | `si` | the OEM mode's purple pill over a game with `ODYSSEYVK=1` (since 1.48, Settings → 3D); `no` takes it away. `profundidad_oem` (0–20, 10) and `salida_oem` (−50–50, −45) keep its two bars; since 1.56 `alcance_margen_oem` (0–50 %, 15) and `paralaje_oem` (0–200 %, 150), its margin of reach and head parallax |
 | `alcance_margen` / `paralaje_video` | `15` / (none) | over a video, since 1.50: how much more reach it has (percent, 0–50) and the head's parallax (percent of the real geometry; without a line, `paralaje`): the two sliders at the foot of the relief menu |
 | `alcance_margen_juego` / `paralaje_juego` | `15` / `150` | the same two over a game in Native, DLSS and Neural, since 1.58 |
-| `relieve_fuerza` / `relieve_fuerza_juego` | `100` / `100` | since 1.68, the strength of the relief in Auto (60–150 %), over a video and over a game: below 100 everything gets flatter, above 100 the screen plane moves to use both per-eye limits. The relief menu's Gentle / Medium / Intense set it with the margin and the parallax. Over a game, what you choose is remembered for that game (`~/.config/odysseyvk/relieve-juegos`) instead of in `serve.conf` |
+| `relieve_fuerza` / `relieve_fuerza_juego` | `100` / `100` | since 1.68, the strength of the relief in Auto (60–150 %), over a video and over a game: below 100 everything gets flatter, above 100 the screen plane moves to use both per-eye limits. The relief menu's Gentle / Medium / Intense set it with the margin and the parallax. Over a game, what you choose is remembered for that game (`~/.config/spatialhub/relieve-juegos`) instead of in `serve.conf` |
 | `borde_fg_juegos` | `si` | since 1.69, over a game too the right edge of the screen brings out the frame generation menu; `no` = only with the mouse taken from the game (its key, or the pill in sight) |
 | `videos_auto` | `no` | full screen videos, YouTube included, go to 3D by themselves even with `modo = flat`; what an application has in `auto` rules (since 1.61, the tray icon's right click menu) |
 | `cursor_3d` | `si` | the hub's own cursor, big and woven in 3D (since 1.58); `no` = the theme's |
