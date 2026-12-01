@@ -1,11 +1,12 @@
-/* wallpaper.h — (v1.96) the desktop's wallpaper, per monitor: a video or a simple scene. Rodolfo: «que tambien se ofrezca poner videos en loop o sin
+/* wallpaper.h — (v1.96) the desktop's wallpaper, per monitor: the system's, or a video. Rodolfo: «que tambien se ofrezca poner videos en loop o sin
    loop de wallpaper, para que puedan poner de los sbs 3d si quieren, indicar que deben ir en la carpeta de videos y Wallpapers, pon un boton para
-   bajarlos de youtube si se quiere», «que Shaderhub tambien tenga fondos de video, solo no 3d, para su pantalla», «y que haya wallpaper basicos no 3d
-   tambien ahi», «que el wallpaper sea opcional», «recuerda que en shaderhub no van a ocupar sbs»: a video in 3D is of the 3D monitor, so here nothing is
-   asked about it; if one by its name is put on a screen without 3D, its left image is seen.
+   bajarlos de youtube si se quiere», «que Shaderhub tambien tenga fondos de video, solo no 3d, para su pantalla», «o pon fondo de pantalla del sistema
+   para respettarlo», «como opcion», «bubbles and moving elements are not wallpapers, they are and must always be screensaver» (screensavers.h); «recuerda
+   que en shaderhub no van a ocupar sbs»: a video in 3D is of the 3D monitor, so here nothing is asked about it; if one by its name is put on a screen
+   without 3D, its left image is seen.
 
    It is a wallpaper of Plasma (plasma/org.spatialhub.wallpaper), so the icons, the widgets and the panels stay on top of it as always. Plasma keeps
-   what each of its wallpapers had, so turning ours off is giving it back the one there was. Off is how it comes.
+   what each of its wallpapers had, so turning ours off is giving it back the one there was. Off, the system's, is how it comes.
    The part here does not touch the system (tools/prueba_wallpaper.cpp); what does, in src/linux/wallpaper.cpp */
 #pragma once
 
@@ -22,31 +23,11 @@ constexpr const char *kPackage = "org.spatialhub.wallpaper";
 constexpr const char *kVideo = "video";
 /* (2.0) Plasma's own one, in relief: only Full 3D mode gives it, so without it there is nothing of ours on the desktop */
 constexpr const char *kRelief = "relief";
-/* one of XScreenSaver's, with its own art and without its black: the ones that are installed. Rodolfo, of the originals: «its the one you found, the
-   toast one», «Sí, los originales». They are X11 programs, which have no place on a Wayland desktop: one is run in an X server without a
-   screen (Xvfb), recorded (ffmpeg) and, from then on, it is a video in a loop. `file` is its name */
-constexpr const char *kSaver = "xsaver";
-/* the scenes, by the name the package knows them */
-inline const std::vector<std::string> &scenes() {
-  static const std::vector<std::string> s = {"bubbles", "snow", "stars", "lights", "ball", "gnomes", "penguins", "rodents", "cats", "skeletons", "ships", "toast"};
-  return s;
-}
-/* the first ones are the elegant ones, which go in sight; the rest, in a list apart («Otros»), over the wallpaper there was. Rodolfo: «añade uno de
-   gnomos caminando por el escritorio, variados, y uno de naves espaciales (…) y el de pan tostado volador», «pon esos separados en el pill como others, y
-   un listado», «que el pill tenga los elegantes», «si puedes quitar los fondos negros a los wallpapers viejos mejor» */
-constexpr int kElegant = 5;
-inline int sceneOf(const std::string &mode) {
-  const auto it = std::find(scenes().begin(), scenes().end(), mode);
-  return it == scenes().end() ? -1 : (int)(it - scenes().begin());
-}
-
-constexpr int kLeastOf = 20, kMostOf = 200;   /* percent */
 struct Choice {
-  bool on = false;
-  std::string mode = "bubbles";   /* one of the scenes, or kVideo */
+  bool on = false;                /* off = the system's */
+  std::string mode = kVideo;      /* or kRelief */
   std::string file;               /* the video's, its whole path */
   bool loop = true;
-  int many = 100, speed = 100;    /* of a scene, in percent: how many there are, and how fast they go */
   int stereo = 0;                 /* two images side by side: 0 = by its name, 1 = no, 2 = yes */
   std::string before;             /* Plasma's wallpaper there was: what is given back */
 };
@@ -58,8 +39,7 @@ inline std::string clean(std::string s) {
   return s;
 }
 inline std::string lineOf(const std::string &key, const Choice &c) {
-  return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.stereo) + "\t" + clean(c.before) + "\t" + std::to_string(c.many) + "\t" +
-         std::to_string(c.speed);
+  return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.stereo) + "\t" + clean(c.before);
 }
 inline std::map<std::string, Choice> parse(const std::string &text) {
   std::map<std::string, Choice> out;
@@ -76,12 +56,7 @@ inline std::map<std::string, Choice> parse(const std::string &text) {
     Choice c;
     c.on = f[1] == "1", c.mode = f[2], c.file = f[3], c.loop = f[4] != "0", c.before = f[6];
     c.stereo = f[5] == "1" ? 1 : f[5] == "2" ? 2 : 0;
-    auto percent = [](const std::string &s, int least) {
-      const int v = std::atoi(s.c_str());
-      return s.empty() || v <= 0 ? 100 : std::max(least, std::min(kMostOf, v));
-    };
-    if (f.size() > 8) c.many = percent(f[7], kLeastOf), c.speed = percent(f[8], kLeastOf);
-    if (c.mode != kVideo && c.mode != kRelief && c.mode != kSaver && std::find(scenes().begin(), scenes().end(), c.mode) == scenes().end()) c.mode = "bubbles";
+    if (c.mode != kVideo && c.mode != kRelief) c.mode = kVideo, c.on = false;
     out[f[0]] = c;
   }
   return out;
@@ -115,7 +90,9 @@ inline bool namedStereo(const std::string &name) {
 }
 inline bool isStereo(const Choice &c) { return c.mode == kVideo && (c.stereo == 2 || (c.stereo == 0 && namedStereo(c.file.substr(c.file.rfind('/') + 1)))); }
 
-/* ---- XScreenSaver ---- */
+/* ---- XScreenSaver, for the screen savers ---- they are X11 programs, which have no place on a Wayland desktop: one is run in an X server without a
+   screen (Xvfb), recorded (ffmpeg) and, from then on, it is a video in a loop. Rodolfo, of the originals: «its the one you found, the toast one», «Sí, los
+   originales» */
 /* those that are not for this: they go out to the network, take pictures of the screen or of the folders, or are not a drawing */
 inline bool saverLeftOut(const std::string &name) {
   static const char *kOut[] = {"webcollage", "sonar", "vidwhacker", "carousel", "glslideshow", "photopile", "slidescreen", "slidescreen", "decayscreen", "distort", "zoom", "twang", "rotzoomer", "spotlight",
@@ -211,8 +188,8 @@ inline std::string js(const std::string &s) {
   }
   return o + "'";
 }
-/* for the screen that starts at x, y: says the wallpaper there is and puts ours as `c` says. `depth`: Full 3D mode is on there, so what floats and
-   the videos of two images are drawn by it, in 3D. Rodolfo: «que los fondos se alternen de 2d a 3d dependiendo de si full 3d esta activo» */
+/* for the screen that starts at x, y: says the wallpaper there is and puts ours as `c` says. `depth`: Full 3D mode is on there, so the videos of two
+   images are drawn by it, in 3D. Rodolfo: «que los fondos se alternen de 2d a 3d dependiendo de si full 3d esta activo» */
 inline std::string depthScript(int x, int y, bool depth) {
   return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + std::to_string(x) + " || g.y != " + std::to_string(y) +
          ") continue; if (d.wallpaperPlugin == " + js(kPackage) + ") { d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('Depth', " +
@@ -224,13 +201,11 @@ inline std::string lookScript(int x, int y, const std::string &before) {
          ") continue; var p = d.wallpaperPlugin == " + js(kPackage) + " ? " + js(before.empty() ? "org.kde.image" : before) +
          " : d.wallpaperPlugin; d.currentConfigGroup = ['Wallpaper', p, 'General']; print(p + ';' + d.readConfig('Image') + ';'); }";
 }
-inline std::string applyScript(int x, int y, const Choice &c, bool depth = false, const std::string &behind = std::string()) {
+inline std::string applyScript(int x, int y, const Choice &c, bool depth = false) {
   const std::string at = std::to_string(x) + " || g.y != " + std::to_string(y);
   return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + at + ") continue; print(d.wallpaperPlugin + ';'); "
-         "d.wallpaperPlugin = " + js(kPackage) + "; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; "
-         "d.writeConfig('Mode', " + js(c.mode == kSaver ? kVideo : c.mode) + "); d.writeConfig('File', " + js(c.mode == kVideo || c.mode == kSaver ? c.file : std::string()) +
-         "); d.writeConfig('Key', " + (c.mode == kSaver ? "true" : "false") + "); "
-         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.writeConfig('Many', " + std::to_string(c.many) + "); d.writeConfig('Speed', " + std::to_string(c.speed) + "); d.writeConfig('Behind', " + js(behind) + "); d.writeConfig('Depth', " + (depth ? "true" : "false") + "); d.reloadConfig(); }";
+         "d.wallpaperPlugin = " + js(kPackage) + "; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('File', " + js(c.file) + "); "
+         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.writeConfig('Depth', " + (depth ? "true" : "false") + "); d.reloadConfig(); }";
 }
 /* the one there was, back; only if what there is now is ours */
 inline std::string restoreScript(int x, int y, const std::string &before) {
@@ -255,6 +230,8 @@ bool openFolder();
 std::string copied();   /* what there is in the clipboard */
 bool download(const std::string &link, std::string *err);
 Progress downloading();
+/* the picture of the system's wallpaper there, for the screen savers that go over it; empty if it has none */
+std::string systemPicture(const std::string &connector, const std::string &key);
 /* ---- XScreenSaver, in this machine ---- */
 struct Saver {
   std::string name, label;

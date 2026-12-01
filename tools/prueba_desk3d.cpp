@@ -121,8 +121,8 @@ int main() {
     CHECK(o.depth == 150 && o.head == 0 && !o.videos, "what serve.conf says");
     CHECK(options({{"full3d_profundidad", "900"}}).depth == kMost && options({{"full3d_profundidad", "x"}}).depth == 100, "out of range and what is not a number");
     Options back;
-    CHECK(backdropOf(true, "snow") == kSnow && backdropOf(false, "snow") == kPlain && backdropOf(true, "video") == kMoving && backdropOf(true, "x") == kPlain && backdropOf(true, "") == kPlain,
-          "the wallpaper, the monitor's own");
+    CHECK(backdropOf(true, "relief") == kRelief3d && backdropOf(false, "relief") == kPlain && backdropOf(true, "video") == kMoving && backdropOf(true, "x") == kPlain,
+          "the wallpaper: the system's, in relief, or a video");
     CHECK(readOrder(order(o), back) && back.depth == 150 && back.head == 0 && !back.videos && !readOrder("nothing", back), "the order there and back");
     CHECK(gain(0.0) == 0.0f && std::fabs(gain(1.0) * kPlane * 3840.0 - 9.98) < 0.01, "as it comes, the wallpaper is at the panel's limit");
   }

@@ -54,6 +54,9 @@ inline bool full3d(const Visto &v) {
   return servicioPuede(v) && tiene(v.globales, "zkde_screencast_unstable_v1") && tiene(v.globales, "zwlr_layer_shell_v1") && it != v.versions.end() && it->second >= kExcludeVersion;
 }
 
+/* (2.0) the wallpapers and the screen savers: Plasma, and knowing where the windows are */
+inline bool desktop(const Visto &v) { return servicioPuede(v) && tiene(v.globales, "zwlr_layer_shell_v1"); }
+
 inline std::vector<Funcion> evalua(const Visto &v) {
   std::vector<Funcion> f;
   const auto &g = v.globales;

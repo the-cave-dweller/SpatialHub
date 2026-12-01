@@ -4,6 +4,7 @@
 #include "bususuario.h"
 #include "pantallas.h"
 #include "penguins.h"
+#include "screensavers.h"
 #include "video_regions.h"
 #include "wallpaper.h"
 #include "wm.h"
@@ -111,6 +112,9 @@ struct Session::Impl {
   int nextId = 1, lastGiven = 0;
   bool netReady = false, netBusy = false, videosMoved = false, videosOn = true;
   int backdrop = kPlain, many = 100, speed = 100;
+  std::string saverId;
+  bool saverCovers = false, watch = false;
+  std::vector<Box> boxesNow;
   std::vector<uint8_t> wallMap;   /* the network's, of the wallpaper */
   int wallSide = 0;
   bool wallNew = false;
@@ -186,16 +190,17 @@ void Session::Impl::run() {
   Moves moves;
   double flatNow = 0.0;
   Wallpaper wallpaper;
+  int folkWas = 0;   /* who goes about on the windows now (screensavers::One) */
   penguins::Crowd crowd;
   penguins::Hider hiders[2];
   std::vector<uint8_t> ground, wallMapNow;
   int wallSideNow = 0, backdropWas = kPlain;
   double relief = 0.0, reliefDrawn = -1.0;
-  bool wasLoose = false;
+  bool wasLoose = false, saverWas = false;
   videoregions::Finder finder;
   std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
   while (!quit.load()) {
-    wm.waitAndDispatch(moving ? 4 : isFolk(backdropWas) || backdropWas == kSkeletons ? 12 : 25);
+    wm.waitAndDispatch(moving ? 4 : folkWas ? 12 : 25);
     const double now = clockNow();
     if (now - screensAt > 1.0) {   /* where the screen is, and whether it still is */
       screensAt = now;
@@ -229,7 +234,7 @@ void Session::Impl::run() {
         full = anyFull;
         stack = focus.on(seen, screen);
         stack.insert(stack.end(), panelsNow.begin(), panelsNow.end());
-        std::map<std::string, double> places = desk3d::places(stack, backdropWas != kPlain);
+        std::map<std::string, double> places = desk3d::places(stack, backdropWas != kPlain || saverWas);
         again = true;
         to.swap(places);
       }
@@ -267,12 +272,14 @@ void Session::Impl::run() {
     }
     const double dt = std::max(0.0, now - steppedAt);
     /* the wallpaper: where it is seen, and its own relief if that is what is chosen */
-    int chosen = kPlain;
+    int chosen = kPlain, folkNow = 0, manyNow = 100, speedNow = 100;
+    bool saverNow = false, covers = false;
     {
       std::lock_guard<std::mutex> g(lock);
+      saverNow = !saverId.empty(), covers = saverCovers, folkNow = screensavers::folkOf(saverId), manyNow = many, speedNow = speed;
       chosen = netReady || (backdrop != kRelief3d && backdrop != kMoving) ? backdrop : kPlain;
     }
-    if (chosen != backdropWas) backdropWas = chosen, dirty = again = true;
+    if (chosen != backdropWas || saverNow != saverWas) backdropWas = chosen, saverWas = saverNow, dirty = again = true;
     const int topW = 1920, topH = screen.w > 0 ? std::max(1, 1920 * screen.h / screen.w) : 0;
     if ((chosen == kRelief3d || chosen == kMoving) && side > 0 && flatNow <= 0.0 && moves.loose.empty() && (int)top.size() == topW * topH) {
       wallpaper.look(seenSmall, side, [&](int x, int y) { return top[(size_t)(y * topH / side) * topW + (size_t)(x * topW / side)] == 0; });
@@ -289,23 +296,24 @@ void Session::Impl::run() {
       std::lock_guard<std::mutex> g(lock);
       if (wallNew) wallNew = false, wallMapNow = wallMap, wallSideNow = wallSide, reliefDrawn = -1.0;
     }
-    if (isFolk(chosen) || chosen == kSkeletons) {
+    folkWas = folkNow;
+    if (folkNow >= 1 && folkNow <= 4) {
       penguins::World world;
       world.w = screen.w, world.h = screen.h, world.floorY = screen.h, world.size = 0.030 * screen.w;
       for (const Window &p : panelsNow)
-        if (p.y > screen.y + screen.h / 2 && p.w > screen.w / 2) world.floorY = std::min(world.floorY, (double)(p.y - screen.y));
+        if (!covers && p.y > screen.y + screen.h / 2 && p.w > screen.w / 2) world.floorY = std::min(world.floorY, (double)(p.y - screen.y));
       for (const Window &v : stack)
-        if (!v.above)
+        if (!v.above && !covers)
           if (const auto it = depths.now.find(v.uuid); it != depths.now.end()) world.ledges.push_back({v.uuid, (double)(v.x - screen.x), (double)(v.y - screen.y), (double)v.w, (double)v.h, it->second});
-      const int what = chosen == kRodents ? 1 : chosen == kCats ? 2 : 0, peeking = chosen != kSkeletons && chosen != kCats ? 0 : many < 60 ? 1 : 2;
+      const int what = folkNow == 2 ? 1 : folkNow == 3 ? 2 : 0, peeking = folkNow < 3 ? 0 : manyNow < 60 ? 1 : 2;
       for (int k = 0; k < peeking; k++) {   /* each one at its own moment, and not two behind the same window */
         penguins::Hider &h = hiders[k];
-        h.kind = chosen == kCats ? 1 : 0;
+        h.kind = folkNow == 3 ? 1 : 0;
         if (h.time == 0) h.seed += 7919u * (uint32_t)k, h.rest += 2.3 * k;
         h.step(world, dt, (h.kind == 1 ? 0.30 * 0.030 : 0.20 * 0.110) * screen.w, peeking > 1 ? &hiders[1 - k] : nullptr);
       }
-      if (what != crowd.kind || chosen == kSkeletons) crowd = penguins::Crowd{}, crowd.kind = what, crowd.march = what == 1, crowd.visits = what == 2;
-      if (chosen != kSkeletons) crowd.step(world, dt * speed / 100.0, std::max(1, std::min(22, many * 12 / 100)));
+      if (what != crowd.kind || folkNow == 4) crowd = penguins::Crowd{}, crowd.kind = what, crowd.march = what == 1, crowd.visits = what == 2;
+      if (folkNow != 4) crowd.step(world, dt * speedNow / 100.0, std::max(1, std::min(22, manyNow * 12 / 100)));
       std::lock_guard<std::mutex> g(lock);
       folk = penguins::packed(crowd, 0, 0, screen.w);
       for (int k = 0; k < peeking; k++) penguins::addHider(hiders[k], 0, 0, screen.w, folk);
@@ -351,6 +359,15 @@ void Session::Impl::run() {
     flatNow += std::max(-dt / 0.25, std::min(dt / 0.12, flatGoal - flatNow));   /* flat at once, back more slowly */
     if (flatNow != flatWas) moving = true;
     steppedAt = now;
+    if (watch && screen.w > 0) {   /* a screen saver without 3D hides things behind them by itself */
+      std::vector<Box> b;
+      for (const Window &v : stack)
+        if (const auto it = depths.now.find(v.uuid); it != depths.now.end())
+          b.push_back({(float)(v.x - screen.x) / (float)screen.w, (float)(v.y - screen.y) / (float)screen.w, (float)v.w / (float)screen.w, (float)v.h / (float)screen.w, (float)it->second});
+      std::lock_guard<std::mutex> g(lock);
+      boxesNow.swap(b);
+    }
+    if (watch) continue;
     if ((moving || again) && screen.w > 0 && screen.h > 0) {
       again = moving;
       const auto a = std::chrono::steady_clock::now();
@@ -387,7 +404,7 @@ void Session::Impl::bus() {
   sd_bus *bus = nullptr;
   if (abrirBusUsuario(&bus) < 0) return;
   double panelsAt = -60.0, effectsAt = -10.0;
-  wallpaper::depth(connector, true);   /* the desktop's wallpaper leaves what floats to us; on leaving, it draws it again, in 2D */
+  if (!watch) wallpaper::depth(connector, true);   /* the desktop's wallpaper leaves the videos of two images to us; on leaving, it plays them again, flat */
   while (!quit.load()) {
     const double now = clockNow();
     Display screen;
@@ -422,7 +439,7 @@ void Session::Impl::bus() {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
-  wallpaper::depth(connector, false);
+  if (!watch) wallpaper::depth(connector, false);
   sd_bus_flush_close_unref(bus);
 #endif
 }
@@ -496,10 +513,17 @@ bool Session::due(Part &part) {
   return true;
 }
 
-void Session::choose(const Options &o, int backdrop, int many, int speed) {
+void Session::choose(const Options &o, int backdrop) {
   std::lock_guard<std::mutex> g(d->lock);
   d->videosOn = o.videos, d->backdrop = backdrop;
-  d->many = many, d->speed = speed;
+}
+void Session::saver(const std::string &id, int many, int speed, bool covers) {
+  std::lock_guard<std::mutex> g(d->lock);
+  d->saverId = id, d->many = many, d->speed = speed, d->saverCovers = covers;
+}
+std::vector<Session::Box> Session::boxes() const {
+  std::lock_guard<std::mutex> g(d->lock);
+  return d->boxesNow;
 }
 std::vector<float> Session::folk() const {
   std::lock_guard<std::mutex> g(d->lock);
@@ -548,7 +572,8 @@ bool Session::where(const std::string &connector, Display &screen) {
   return false;
 }
 
-bool Session::start(const std::string &connector, const std::string &model, int gpu, std::string *err) {
+bool Session::start(const std::string &connector, const std::string &model, int gpu, std::string *err, bool watch) {
+  d->watch = watch;
   if (!d->wm.open(err)) return false;
   d->wm.settle(50);
   d->connector = connector;

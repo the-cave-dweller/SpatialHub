@@ -105,6 +105,15 @@ foreach(entry ${SP_FILES})
     COMMENT "compilando shaders/${archivo} a SPIR-V")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
+# (2.0) the screen savers that go inside the program: already compiled (tools/screensavers.py)
+foreach(n bubbles snow stars lights ball recorded)
+  set(hdr "${SP_DIR}/${n}_spv.h")
+  add_custom_command(
+    OUTPUT "${hdr}"
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/screensavers/1/${n}.spv -DNAME=${n}Spv -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/screensavers/1/${n}.spv" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake")
+  list(APPEND SP_GEN "${hdr}")
+endforeach()
 add_custom_target(shaders ALL DEPENDS ${SP_GEN})
 
 # --- (v1.16) the letters of the vkDaedalus-style interface: Barlow (SIL Open Font License, see
@@ -218,6 +227,14 @@ if(WAYLAND_CLIENT_FOUND)
     else()
       message(STATUS "sin fractional-scale/viewporter: la superposicion usara la escala entera del monitor")
     endif()
+    # (2.0) how long the computer has not been used, for the screen savers
+    find_file(EXT_IDLE_XML NAMES ext-idle-notify-v1.xml
+              PATHS /usr/share/wayland-protocols/staging/ext-idle-notify /usr/local/share/wayland-protocols/staging/ext-idle-notify)
+    if(EXT_IDLE_XML)
+      set(PROTO_XML_ext-idle-notify-v1 ${EXT_IDLE_XML})
+      list(APPEND PROTO_PROTOCOLS ext-idle-notify-v1)
+      add_compile_definitions(HAVE_IDLE_NOTIFY=1)
+    endif()
     foreach(p ${PROTO_PROTOCOLS})
       add_custom_command(
         OUTPUT ${PROTO_DIR}/${p}-client-protocol.h ${PROTO_DIR}/${p}-protocol.c
@@ -275,6 +292,7 @@ add_executable(odysseyvk
   src/vkdev.cpp
   src/vkprobe.cpp
   src/vkweave.cpp
+  src/scene_pass.cpp
   src/vkui.cpp
   src/session.cpp
   src/vkview.cpp
@@ -303,7 +321,7 @@ add_dependencies(odysseyvk shaders fuentes)
 target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 
 if(WAYLAND_CLIENT_FOUND)
-  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/desk_session.cpp ${PLAT}/wallpaper.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
+  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/desk_session.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
     target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)

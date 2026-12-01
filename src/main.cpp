@@ -59,6 +59,7 @@
 #include "panel_layout.h"
 #include "desk3d.h"
 #include "desk_session.h"
+#include "saver.h"
 #include "util.h"
 #include "video_regions.h"
 #include "panel_ajustes.h"
@@ -7563,6 +7564,34 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
+    /* (2.0) the screen savers (saver.h), in a thread of their own */
+    if (!dry) {
+      static std::atomic<bool> busy{false};
+      static std::mutex ownLock;
+      static std::string own;
+      static SaverKeeper keeper;
+      static int keeping = 0;   /* 0 not yet, 1 yes, -1 it cannot be done here */
+      busy = hijo > 0 && !desk;
+      {
+        std::lock_guard<std::mutex> g(ownLock);
+        own = desk && hijo > 0 ? deskScreen : std::string();
+      }
+      if (keeping == 0) {
+        std::string why;
+        keeping = keeper.start(
+                      [] {
+                        std::vector<SaverKeeper::Screen> out;
+                        std::lock_guard<std::mutex> g(ownLock);
+                        for (const pantallas::Pantalla &p : pantallas::lista()) out.push_back({p.conector, pantallas::keyOf(p.conector), p.conector == own});
+                        return out;
+                      },
+                      [] { return busy.load(); }, &why)
+                      ? 1
+                      : -1;
+        if (keeping < 0) std::printf("[screensaver] %s\n", why.c_str()), std::fflush(stdout);
+      }
+    }
+
     /* (2.0) Full 3D mode. What it needs of the desktop is looked at once; the monitor and the games, all the time */
     if (!dry && (cfg.full3d || desk)) {
       static const bool possible = entorno::full3d(entorno::mira());
@@ -9289,6 +9318,13 @@ int main(int argc, char **argv) {
     return hasFlag(argc - 2, argv + 2, "--gl") ? runViewer(o, SourceKind::Capture)
                                                : runViewerVk(o, SourceKind::Capture);
 #endif
+  }
+  if (cmd == "screensaver") {   /* (2.0) saver.h */
+    if (!entorno::desktop(entorno::mira())) {
+      std::fprintf(stderr, "the screen savers cannot be done on this desktop (odysseyvk entorno says why)\n");
+      return 1;
+    }
+    return cmdSaver(argc - 2, argv + 2);
   }
   if (cmd == "full3d") {   /* (2.0, in the making) Full 3D mode: the desktop of the 3D monitor (desk3d.h) */
 #ifndef HAVE_CAPTURE

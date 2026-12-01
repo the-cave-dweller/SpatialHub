@@ -10,6 +10,7 @@
 #include <chrono>
 #include "vkdev.h"
 #include "efectos_vk.h"
+#include "scene_pass.h"
 #include "vkui.h"
 #include "weave.h"
 #include "util.h"
@@ -29,8 +30,7 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kFolk = 24;   /* (2.0) penguins at once */
-constexpr size_t kUboBytes = 528 + 16 * kFolk;
+constexpr size_t kUboBytes = 512;   /* (2.0) tun19 */
 
 class VkWeave {
 public:
@@ -176,18 +176,17 @@ public:
   /* The depth debug view (v1.12): with it on, instead of the two views one sees flat the depth the weave uses (grey, white
      = near), on top of it the saliency in orange and in cyan what falls on the screen plane. `setSaliencia` uploads
      DepthNet's grid (rejillaSaliencia, side x side, R8). */
-  /* (2.0) Full 3D mode's wallpaper in 3D (scene, in weave.frag): which (0 = none), the time and how much of it there is */
-  /* (2.0) the wallpaper's video, when it is drawn here: RGBA, w x h. It takes the place of the saliency's texture, which Full 3D mode does not use */
+  /* (2.0) the video that is drawn here, a wallpaper's or a screen saver's: RGBA, w x h. It takes the place of the saliency's texture, which Full 3D mode
+     does not use */
   bool setWall(const uint8_t *rgba, int w, int h, std::string *err);
   bool hasWall() const { return wall_.valid(); }
-  /* (2.0) the penguins: four numbers each (see folk in weave.frag) */
-  void setFolk(const std::vector<float> &f) {
-    for (size_t i = 0; i < kFolk * 4; i++) folk_[i] = i < f.size() ? f[i] : (i % 4 == 2 ? -1.0f : 0.0f);
-  }
-  /* how many there are (1 = as it comes), and whether what floats in a screen saver goes in front of the windows too */
-  void setSceneMany(float many, bool front) { sceneMany_ = many, sceneFront_ = front; }
-  void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries them */
-  void setScene(int which, float seconds, float amount, bool over) { scene_[0] = (float)which + (which > 0 && !over ? 0.5f : 0.0f), scene_[1] = seconds, scene_[2] = amount; }
+  void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries what follows */
+  /* (2.0) what there is on the desktop besides its windows (scene, in weave.frag): 0 nothing of ours, 9 the video of two images, 13 the screen saver;
+     and how much of it there is */
+  void setScene(int which, float amount) { scene_[0] = (float)which, scene_[1] = amount; }
+  /* the screen saver's drawing (SPIR-V), and what it takes: the weave puts the size, the eye and the shifts */
+  bool setSaver(const std::vector<uint32_t> &spirv, std::string *err);
+  SceneBlock &saverBlock() { return saver_; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
   /* (v1.18) in that view, how much of the image is seen over the map (0 = only the map, 1 = only the image) */
@@ -398,11 +397,15 @@ private:
   /* (v1.26) the small copy without waiting (0 nothing, 1 requested, 2 recorded in frame chicoCuadro_) and the map to be
      copied */
   float smallPart_[4] = {0, 0, 0, 0};   /* (2.0) the part of the image the requested copy is of; width 0 = all of it */
-  float scene_[3] = {0.0f, 0.0f, 0.0f};
+  float scene_[2] = {0.0f, 0.0f};
   bool scenes_ = false;
-  float folk_[kFolk * 4] = {};
-  float sceneMany_ = 1.0f;
-  bool sceneFront_ = false;
+  SceneBlock saver_;
+  ScenePass saverPass_;
+  bool saverInit_ = false;
+  VkImg saverC_, saverD_;   /* its colour and how near it is, one eye per half */
+  bool saverOn() const { return scene_[0] == 13.0f && scene_[1] > 0.0f && saverPass_.ready() && saverC_.valid(); }
+  bool ensureSaver(int w, int h);
+  void drawSaver(VkCommandBuffer cb, int use, VkImageView src);
   VkImg wall_;
   VkBuffer wallStage_ = VK_NULL_HANDLE;
   VkDeviceMemory wallStageMem_ = VK_NULL_HANDLE;

@@ -295,6 +295,14 @@ bool record(const std::string &name, std::string *err) {
 
 std::string keptFile() { return keptPath(); }
 
+std::string systemPicture(const std::string &connector, const std::string &key) {
+  int x = 0, y = 0;
+  std::string said;
+  if (!placeOf(connector, x, y) || !evaluate(lookScript(x, y, of(key).before), &said)) return {};
+  const size_t a = said.find(';'), b = a == std::string::npos ? a : said.find(';', a + 1);
+  return pictureOf(a == std::string::npos ? std::string() : said.substr(a + 1, b == std::string::npos ? b : b - a - 1));
+}
+
 void depth(const std::string &connector, bool on) {
   int x = 0, y = 0;
   if (placeOf(connector, x, y)) evaluate(depthScript(x, y, on), nullptr);
@@ -312,18 +320,12 @@ bool choose(const std::string &connector, const std::string &key, Choice c, std:
     }
     if (c.on && c.mode != kRelief) {
       if (!putPackage(err)) return false;
-      std::string said, there, picture;
-      Choice shown = c;   /* of a screen saver, what is played is its video: until it is recorded, nothing is put */
-      if (c.mode == kSaver) shown.file = recorded(c.file);
-      if ((c.mode != kVideo && c.mode != kSaver) || !shown.file.empty()) {
+      std::string said, there;
+      if (!c.file.empty()) {
         const bool looked = evaluate(lookScript(x, y, c.before), &said);
-        if (const size_t a = said.find(';'); looked && a != std::string::npos) {
-          there = said.substr(0, a);
-          const size_t b = said.find(';', a + 1);
-          picture = said.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
-        }
+        if (const size_t k = said.find(';'); looked && k != std::string::npos) there = said.substr(0, k);
         if (!there.empty() && there != kPackage) c.before = there;
-        if (!looked || !evaluate(applyScript(x, y, shown, depth, pictureOf(picture)), nullptr)) {
+        if (!looked || !evaluate(applyScript(x, y, c, depth), nullptr)) {
           if (err) *err = "Plasma did not answer";
           return false;
         }
