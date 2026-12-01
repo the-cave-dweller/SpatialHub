@@ -7013,7 +7013,7 @@ muevo el cursor y esta en modo bfi».
   ninguna línea, así que de ahí no sale el paso del programa oficial. No se usaron para calibrar: el
   paso se midió contra la lente con el patrón de un ojo (v0.59).
 - MEDIDO: `calib/3DStackCorrection_A.png` y `_B.png` son, byte a byte, los de
-  `C:\ProgramData\Simulated Reality\Devices\VN022514ET0194\` (SHA-256 `5e14a614…` y `7b5074e4…`).
+  `C:\ProgramData\Simulated Reality\Devices\SERIE\` (SHA-256 `5e14a614…` y `7b5074e4…`).
   Abierto tal cual, el A se ve negro (0 a 55) y el B gris liso (117 a 136): son datos, no fotos.
 - MEDIDO sin panel (`ODYSSEYVK_PRUEBA=9` con `--dump`): el sombreador lee el A con media 22,90 y el B con
   127,17, sin voltear, a 0,07 y 0,08 niveles del PNG. El patrón de un ojo (`b`) deja 45,7 % de
@@ -8858,7 +8858,7 @@ medidas dentro de su hueco (usado / hueco): `Plano de apoyo` 96,9 / 120 · `3D S
   van con el video y con la cabeza.
 - Medido aparte, y era un fallo real: los mapas de correccion que llevamos instalados NO son los de
   este panel. Comparados con los volcados de `C:\ProgramData\Simulated Reality\Devices\` de la unidad
-  `VN022514ET0194` (480x270, misma pinta, tamano identico):
+  `SERIE` (480x270, misma pinta, tamano identico):
   * A instalado 1..57 media 31,2 frente al de la unidad 0..255 media 23,5 · correlacion 0,39 ·
     diferencia media 10,2 niveles y maxima 237.
   * B instalado 120..142 frente al de la unidad 117..136 media 127,2 · correlacion 0,83 ·
