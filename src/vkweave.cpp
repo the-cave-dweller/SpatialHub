@@ -143,8 +143,9 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   swFmt_ = fmt_;
   nativeOut_ = false;
   /* workshop: the surface in HDR10 (BT.2020, PQ), if the desktop offers it. 2 = the pass over an ordinary surface (the colours come out
-     wrong), to check it without a screen in HDR */
-  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && (e[0] == '1' || e[0] == '2') && !nativeOff_) {
+     wrong), to check it without a screen in HDR. 3 = 1 with each fifth of the width in three parts: what the desktop does with an
+     sRGB window, the panel's primaries and nothing at all, to see side by side which one leaves the other eye's black alone */
+  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] >= '1' && e[0] <= '3' && !nativeOff_) {
     if (e[0] == '2') {
       nativeOut_ = true;
     } else {
@@ -367,8 +368,12 @@ void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx) {
     const float v = e ? (float)std::atof(e) : 0.0f;
     return v >= 20.0f && v <= 1000.0f ? v : 203.0f;
   }();
+  static const float thirds = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_HDR10");
+    return e && e[0] == '3' ? 1.0f : 0.0f;
+  }();
   const float gamma = 2.2f;
-  const float pc[12] = {colour_.m[0], colour_.m[1], colour_.m[2], nits / 10000.0f, colour_.m[3], colour_.m[4], colour_.m[5], gamma, colour_.m[6], colour_.m[7], colour_.m[8], 0.0f};
+  const float pc[12] = {colour_.m[0], colour_.m[1], colour_.m[2], nits / 10000.0f, colour_.m[3], colour_.m[4], colour_.m[5], gamma, colour_.m[6], colour_.m[7], colour_.m[8], thirds};
   vkCmdPushConstants(cb, outLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
   vkCmdDraw(cb, 3, 1, 0, 0);
   vkCmdEndRendering(cb);
