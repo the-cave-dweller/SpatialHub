@@ -26,7 +26,13 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.64
+## Lo nuevo de la 1.65
+
+- **EdgeSync**: las luces de debajo de la pantalla siguen la imagen (Ajustes → *EdgeSync*; lo hace el monitor, OdysseyVK lo enciende y lo apaga por DDC/CI).
+- **Otros monitores 3D sin gafas** se pueden preparar: los monitores están en una tabla y el Acer SpatialLabs 27 es un candidato, apagado salvo que se pida.
+- `odysseyvk screentest colours`: si cada color se cuela a la misma fase.
+
+### Lo nuevo de la 1.64
 
 - **La prioridad del visor en la tarjeta vuelve a valer** para quien la eligió (Ajustes → *Prioridad del visor en la tarjeta*): cada instalación le
   quitaba el permiso sin avisar. Instala otra vez después de elegirla (`odysseyvk update`).
@@ -689,6 +695,7 @@ pide tu clave), reinicia el servicio y reabre el vídeo o juego que estaba en 3D
 | `dividido_suavizado = si \| auto \| no` | suavizar los vídeos divididos: siempre / si hace falta / nunca |
 | `lente = 5,42 0,289 0,226 1,52` | los números de fábrica de la lente de tu unidad (paso en subpíxeles, inclinación, altura en cm, índice de refracción); sin la línea, los de la unidad con que se hace el programa |
 | `probar_3d = si` | probar el 3D de un monitor de la tabla que nadie ha confirmado (ver [Otros monitores 3D sin gafas](#otros-monitores-3d-sin-gafas)); sin la línea, es una pantalla normal |
+| `edgesync = si \| no` | EdgeSync: las luces de debajo de la pantalla siguen la imagen / vuelven a como estaban (Ajustes → Monitor); sin la línea, no se tocan |
 | `crosstalk_base = 0,013` | cuánta imagen del otro ojo se resta (fantasma) |
 | `filtro = 10` | pendiente del filtro de la trama entre las dos vistas: el paso de una a otra ocupa 1/pendiente del ciclo (el 10 de Samsung es casi un escalón; lo escribe «Suavizar entre las vistas» del panel) |
 | `profundidad_conv = 75` / `salida_conv = 50` | Profundidad y Salida con que arranca el vídeo normal (`_suave` el dividido suavizado, `_sbs` el dividido); se escriben al mover los deslizadores; `profundidad_conv = auto` = plano automático |

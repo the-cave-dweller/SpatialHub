@@ -29,6 +29,42 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.65: EdgeSync, los monitores en una tabla y la prueba por color (v1.65)
+
+- Rodolfo: «sigue con los ultimos 3» (las ramas sin juntar, el rojo y lo ajustado con la lente mal).
+- **EdgeSync: las luces de debajo de la pantalla siguen la imagen** (Rodolfo, el 28 nov, con las luces encendidas desde Linux: «Sí, siguen la imagen»).
+  Lo hace el propio monitor; OdysseyVK lo enciende y lo apaga por DDC/CI (`src/ddc.cpp`), y al apagarlo devuelve las luces como estaban. Ajustes →
+  MONITOR → «EdgeSync», `edgesync = si|no` o `odysseyvk ctl edgesync on|off|estado`. El servicio lo manda al cambiar el ajuste, al arrancar y 4 s
+  después de salir del 3D, mirando antes cómo está, y **durante el 3D no le habla al monitor**. Está apagado hasta que se enciende: sin la clave no se le
+  manda nada, y el módulo `i2c-dev` se carga solo a quien lo tiene encendido (al instalar). Es la rama `edgesync` (95d54fa) traída a la 1.64 con los comentarios y
+  los mensajes en inglés; lo medido en el monitor está en la entrada de la 1.18 de esa rama. SIN PROBAR desde entonces con el programa instalado.
+- **Los monitores, en una tabla** (la entrada de abajo): la rama `monitores` juntada con la lente de la 1.63. PROBADO: `attrs`, `displays` y los números de la
+  lente son los de la 1.64 letra a letra, y la trama también (0 puntos de 8,3 millones cambian más de 2 niveles); `tools/prueba_pantallas.cpp` pasa con ellos.
+  A un candidato no se le ponen los mapas de corrección de un G90XF.
+- **`odysseyvk screentest colours`**: la escalera de fases con el rojo arriba, el verde en medio y el azul abajo, para ver si los tres se cuelan a la misma fase
+  (Rodolfo: «el rojo oscuro más bien, no es negro»). PROBADO aparte: en el modelo los tres salen centrados en la 7.
+
+## Versión 1.65, también: una sola tabla de monitores, y el Acer SpatialLabs 27 de candidato (v1.65)
+
+- Rodolfo: si se puede dar soporte a los Acer SpatialLabs. Es la misma plataforma (Simulated Reality), pero aquí no hay ninguno: esto es solo la
+  preparación (la fase A de `soporte-acer.md`).
+- **`src/supported_monitors.h`**: una fila por monitor con su EDID, la placa de la lente, la cámara, el modo nativo, el paso del píxel, los números de
+  la lente y si lleva escalador. Antes estaban repartidos por una docena de ficheros. La primera fila es el G90XF con lo mismo de siempre; `LensField`
+  saca de ella sus ocho números, el paso del píxel incluido. Las reglas udev no la pueden incluir: la prueba comprueba que nombran los mismos aparatos.
+- **Acer SpatialLabs 27**, candidato: ACR0000 a ACR0003 e ICD2708, lente `354b:0118`, cámaras `04f2:b70c`, `b779` y `b7f4`. Se reconoce, y se
+  trata como una pantalla normal hasta que se pide: `probar_3d = si` o su interruptor en Ajustes, que solo sale con un candidato conectado. Sin eso no
+  se le manda ninguna orden que cambie nada: `doctor` y `ctl lens info` le preguntan quién es, `ctl lens off` lo apaga, y `ctl lens on`
+  se niega y dice por qué. `sin_3d` manda sobre la prueba.
+  SUPUESTO: que su píxel es de 0,01554 cm y que no necesita escalador. SIN SABER: los cuatro números de su lente (parte de los del Odyssey),
+  si su placa acepta el mismo `SR+AUTH` y si los cuatro códigos ACR son de 27 pulgadas; si el tamaño que dice su EDID no cuadra con la fila, se dice.
+- **`04d8:eb50` no es una lente**: está en la lista del instalador de Acer, pero es un identificador genérico de Microchip. `Lens::open` lo rechaza
+  aunque se le dé a mano con `--port`, y el informe de «Portar el 3D» solo lo nombra.
+- A un candidato no se le aplican los mapas de corrección que vienen con el programa, que son de un G90XF.
+- PROBADO, sin monitor: `tools/prueba_pantallas.cpp` (57 comprobaciones; la clasificación de 1.63 copiada al lado y comparada en 1368 combinaciones:
+  solo cambian los códigos de Acer, de normal a candidata; doce errores puestos a propósito y los doce se notan). Con el Odyssey de verdad
+  (`--here`, que solo lee `/sys`): la misma placa, las mismas cámaras y la misma clase que con el código de 1.63. `attrs`, `displays`, `environment` y
+  la ayuda del programa dan lo mismo, byte a byte, que los de la 1.63. SIN PROBAR: nada de Acer, y una sesión 3D en el Odyssey con esto.
+
 ## Versión 1.64: la prioridad que se perdía, y la hora de la cámara (v1.64)
 
 - Rodolfo: «queria ver si lo analizado de windows te brinda algunas oportunidades mas de mejora … o de optimizacion». Se compararon las notas de
@@ -55,27 +91,6 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - No se hizo lo de salir de la zona (Windows: 3 s sin cara y volver al frente en 2,5 s): a quien se queda en su sitio con la cara tapada le movería la
   trama; aquí se queda la última pose.
 - `odysseyvk screentest` admite `exp_anticipacion=`.
-
-## Una sola tabla de monitores, y el Acer SpatialLabs 27 de candidato (rama `monitores`, sin versión todavía)
-
-- Rodolfo: si se puede dar soporte a los Acer SpatialLabs. Es la misma plataforma (Simulated Reality), pero aquí no hay ninguno: esto es solo la
-  preparación (la fase A de `soporte-acer.md`).
-- **`src/supported_monitors.h`**: una fila por monitor con su EDID, la placa de la lente, la cámara, el modo nativo, el paso del píxel, los números de
-  la lente y si lleva escalador. Antes estaban repartidos por una docena de ficheros. La primera fila es el G90XF con lo mismo de siempre; `LensField`
-  saca de ella sus ocho números, el paso del píxel incluido. Las reglas udev no la pueden incluir: la prueba comprueba que nombran los mismos aparatos.
-- **Acer SpatialLabs 27**, candidato: ACR0000 a ACR0003 e ICD2708, lente `354b:0118`, cámaras `04f2:b70c`, `b779` y `b7f4`. Se reconoce, y se
-  trata como una pantalla normal hasta que se pide: `probar_3d = si` o su interruptor en Ajustes, que solo sale con un candidato conectado. Sin eso no
-  se le manda ninguna orden que cambie nada: `doctor` y `ctl lens info` le preguntan quién es, `ctl lens off` lo apaga, y `ctl lens on`
-  se niega y dice por qué. `sin_3d` manda sobre la prueba.
-  SUPUESTO: que su píxel es de 0,01554 cm y que no necesita escalador. SIN SABER: los cuatro números de su lente (parte de los del Odyssey),
-  si su placa acepta el mismo `SR+AUTH` y si los cuatro códigos ACR son de 27 pulgadas; si el tamaño que dice su EDID no cuadra con la fila, se dice.
-- **`04d8:eb50` no es una lente**: está en la lista del instalador de Acer, pero es un identificador genérico de Microchip. `Lens::open` lo rechaza
-  aunque se le dé a mano con `--port`, y el informe de «Portar el 3D» solo lo nombra.
-- A un candidato no se le aplican los mapas de corrección que vienen con el programa, que son de un G90XF.
-- PROBADO, sin monitor: `tools/prueba_pantallas.cpp` (57 comprobaciones; la clasificación de 1.63 copiada al lado y comparada en 1368 combinaciones:
-  solo cambian los códigos de Acer, de normal a candidata; doce errores puestos a propósito y los doce se notan). Con el Odyssey de verdad
-  (`--here`, que solo lee `/sys`): la misma placa, las mismas cámaras y la misma clase que con el código de 1.63. `attrs`, `displays`, `environment` y
-  la ayuda del programa dan lo mismo, byte a byte, que los de la 1.63. SIN PROBAR: nada de Acer, y una sesión 3D en el Odyssey con esto.
 
 ## Versión 1.63: las cuatro esquinas de la lente (v1.63)
 

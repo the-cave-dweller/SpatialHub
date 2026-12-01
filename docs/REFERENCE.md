@@ -25,7 +25,13 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.64
+## New in 1.65
+
+- **EdgeSync**: the lights under the screen follow the picture (Settings → *EdgeSync*; the monitor does it, OdysseyVK turns it on and off over DDC/CI).
+- **Other glasses-free monitors** can be prepared: the monitors are in one table, and the Acer SpatialLabs 27 is a candidate, off unless asked for.
+- `odysseyvk screentest colours`: whether each colour leaks at the same phase.
+
+### New in 1.64
 
 - **The viewer's priority on the card works again** for whoever chose it (Settings → *Viewer priority on the card*): each installation was taking
   its permission away without saying so. Install once more after choosing it (`odysseyvk update`).
@@ -667,6 +673,7 @@ in 3D. The **Settings** tab also has "Update automatically" (off by default) and
 | `rastreo = si` | follow your eyes with the monitor's IR camera (Settings → Head tracking) |
 | `relieve = 1,00` | strength of the converter's relief (0,5 … 2) |
 | `dividido_suavizado = si \| auto \| no` | smooth split videos: always / when needed / never |
+| `edgesync = si \| no` | EdgeSync: the lights under the screen follow the picture / back to how they were (Settings → Monitor); without the line, they are left alone |
 | `crosstalk_base = 0,013` | how much of the other eye's image to subtract (ghosting) |
 | `lente = 5,42 0,289 0,226 1,52` | the factory numbers of your unit's lens (pitch in subpixels, slant, height of the stack in cm, refractive index); without the line, the ones of the unit the program is made with |
 | `probar_3d = si` | try the 3D of a monitor of the table that nobody has confirmed (see [Other glasses-free monitors](#other-glasses-free-monitors)); without it, it is a normal screen |
