@@ -269,6 +269,7 @@ int cmdAjustes(int argc, char **argv) {
        (which arrives by another side than the script's hit) and on coming back from a bug report, Juegos came out with
        plain cards */
     st.onDesktop = !sinIntegraciones;   /* (v1.89) */
+    st.modes = ov.modes();   /* (v1.92) */
     wideFilled = st.ultrawide;
     if (st.pestana == 1 || st.ultrawide) ponCaratulas();
     prefs::llenar(st, prefs::leer(), juegos, ids);

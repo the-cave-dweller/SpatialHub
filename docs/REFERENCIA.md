@@ -118,7 +118,7 @@ Lo que tienes:
 ### Lo nuevo de la 1.57
 
 - **En un monitor 4:3, un juego con gamescope va en 4:3 y, si no lo llena, en 16:10**, también con el juego abierto; de vuelta en uno de
-  16:9, el suyo. Se aprende por juego; «Proporción en este monitor» (Auto, 4:3, 16:10, 16:9) en Integraciones lo fija a mano.
+  16:9, el suyo. Se aprende por juego; «Proporción a la que se reescala» (Auto, 4:3, 16:10, 16:9; antes «Proporción en este monitor») en Integraciones → Resolución lo fija a mano.
 - **ShaderBeam y los efectos vuelven a ir en los juegos con gamescope**: el panel escribía los de los vídeos.
 
 ### Lo nuevo de la 1.56

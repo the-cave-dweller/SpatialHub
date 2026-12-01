@@ -183,6 +183,13 @@ inline Size inner(Size own, int outW, int outH, const Kept &k, bool starting = t
   return {w, even(c == k1610 ? w * 10.0 / 16.0 : w * 9.0 / 16.0)};
 }
 
+/* (v1.92) what an image of that shape is upscaled to on a screen in that mode: as big as it goes without cutting it */
+inline Size upscaled(Size image, int outW, int outH) {
+  if (!image.valid() || outW <= 0 || outH <= 0) return {};
+  const double k = std::min((double)outW / image.w, (double)outH / image.h);
+  return {(int)std::lround(image.w * k / 2.0) * 2, (int)std::lround(image.h * k / 2.0) * 2};
+}
+
 /* gamescope's scaler (2 = fit, 3 = fill) that shows an image of that size whole and as big as it can be. gamescope does not fit it in
    the monitor but in the shape of its line (-w -h) and then that in the monitor, so in another shape «fit» leaves it small: MEASURED,
    1920x1440 with a line of 1920x1080 came out at 1536x1152 on a 2048x1536 one; with «fill», whole */

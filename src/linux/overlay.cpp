@@ -228,6 +228,7 @@ struct Overlay::Impl {
     uint32_t global = 0;                      /* the global's name: that way it is known if it disappears */
     int32_t x = 0, y = 0, ancho = 0, alto = 0;   /* in logical pixels */
     int anchoFis = 0, altoFis = 0;               /* in real pixels */
+    int modeW = 0, modeH = 0;                    /* (v1.92) the mode it is in now */
     int anchoLog = 0, altoLog = 0;               /* logical size announced by xdg_output */
     zxdg_output_v1 *xdg = nullptr;
     int escala = 1;
@@ -1559,8 +1560,9 @@ struct Overlay::Impl {
     m->y = y;
     m->transformacion = (uint32_t)transform;
   }
-  static void outMode(void *data, wl_output *, uint32_t, int32_t w, int32_t h, int32_t) {
+  static void outMode(void *data, wl_output *, uint32_t flags, int32_t w, int32_t h, int32_t) {
     Monitor *m = static_cast<Monitor *>(data);
+    if (flags & WL_OUTPUT_MODE_CURRENT) m->modeW = (int)w, m->modeH = (int)h;
     if ((long)w * (long)h > (long)m->anchoFis * (long)m->altoFis) {
       m->anchoFis = (int)w;
       m->altoFis = (int)h;
@@ -2736,6 +2738,13 @@ bool Overlay::ponSoloVelo() {
 }
 void Overlay::ratonPruebaVelo(const Raton &r) {
   if (d && d->veloCrudo) d->ratones.push_back(r);
+}
+std::vector<std::pair<std::string, std::pair<int, int>>> Overlay::modes() const {
+  std::vector<std::pair<std::string, std::pair<int, int>>> v;
+  if (d)
+    for (const Impl::Monitor *m : d->monitores)
+      if (!m->nombre.empty() && m->modeW > 0 && m->modeH > 0) v.push_back({m->nombre, (m->transformacion & 1) ? std::make_pair(m->modeH, m->modeW) : std::make_pair(m->modeW, m->modeH)});
+  return v;
 }
 bool Overlay::veloPuesto() const { return d && d->veloSurf && d->veloConfigurado; }
 bool Overlay::ratonEnVelo() const { return d && d->ratonEnVelo; }
