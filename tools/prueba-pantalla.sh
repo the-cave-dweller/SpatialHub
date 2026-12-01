@@ -23,6 +23,12 @@ if [ -r "$hub" ] && ! grep -q '^sesion = ninguna' "$hub"; then echo "a 3D sessio
 other=$(pgrep -f 'odysseyvk test ' || true)
 if [ -n "$other" ]; then echo "another test is open (PID $(echo $other)): close it first (if it was paused with Ctrl+Z: fg, then Ctrl+C)" >&2; exit 1; fi
 
+# and with the camera free: without the tracking the weave follows nobody and the test says nothing
+if [ -z "${ODYSSEYVK_SOLO_DECIR:-}" ] && command -v fuser >/dev/null; then
+  cam=$(sed -n 's/^[[:space:]]*camara[[:space:]]*=[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$HOME/.config/odysseyvk/serve.conf" 2>/dev/null | tail -1)
+  for i in 1 2 3 4 5 6; do fuser -s "${cam:-/dev/video0}" 2>/dev/null || break; [ "$i" -lt 6 ] || { echo "the camera is taken by: $(fuser -v "${cam:-/dev/video0}" 2>&1 | tail -n +2)" >&2; exit 1; }; sleep 1; done
+fi
+
 # a key of serve.conf (the program's own comment and decimal rules); empty without it
 valor() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "${2:-$conf}" 2>/dev/null | tail -1 | sed 's/[[:space:]]#.*//; s/[[:space:]]*$//; s/,/./g'; }
 envs=() args=(test --sbs --sin-suavizado --track --segundos "${SEGUNDOS:-45}")
