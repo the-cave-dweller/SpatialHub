@@ -5,7 +5,7 @@
 > **Dos caras, un programa.** En el Odyssey 3D es **SpatialHub**: todo lo de abajo. En cualquier otra pantalla es
 > **ShaderHub** (en rojo): la lista de juegos, los efectos de ReShade, las integraciones y la generación de cuadros, con
 > lo del 3D apagado. Las fichas de arriba del panel eligen cuál se ve. La orden, el servicio y las carpetas se siguen
-> llamando `odysseyvk` (el nombre del proyecto hasta la v1.18): lo que ya tenías puesto no se mueve.
+> llamando `odysseyvk` (el nombre del proyecto hasta la v1.18), menos la de los ajustes, que desde la 1.87 es `~/.config/spatialhub`.
 
 
 [English](REFERENCE.md) · **Español**
@@ -25,6 +25,18 @@ Lo que tienes:
   desinstalación con un clic.
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
+
+## Lo nuevo de la 1.89
+
+- **Ultrawide** (desde el doble de ancho que de alto, en el escritorio): Juegos queda fija en una mitad del hub, con sus letras en medio, y las demás pestañas van en la
+  otra; el engranaje de una carátula abre sus ajustes al lado. Ajustes → Interfaz → *Juegos, en esta pantalla ancha*: izquierda, derecha o como pestaña, por monitor
+  (`~/.config/spatialhub/panel-juegos`). Las carátulas al frente son más pequeñas y más. Las vistas previas y la de depuración siguen a pantalla completa con su columna.
+- **Integraciones**: parámetros, comandos, opciones del juego y de gamescope en listas con casilla y aspa; la resolución, en un solo sitio; lo que depende de otra cosa solo sale
+  con ella.
+- **Las pestañas se arrastran** al orden que quieras, y el cuadrito de Idioma también. Los atajos de teclado están en Ajustes.
+- **Los ajustes están en `~/.config/spatialhub`** (1.87); `~/.config/odysseyvk` queda como enlace para las versiones anteriores.
+- **Las carátulas al frente** a los 8 s, nunca de espaldas y más inclinadas al subir y bajar la vista.
+- **Informar de un error** aparta el hub para el navegador.
 
 ## Lo nuevo de la 1.82
 

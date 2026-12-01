@@ -100,6 +100,9 @@ int pestanaInicio();
 /* (v1.79) the panel: how wide its interface was left (0 = as it comes; v1.80, on each monitor: pantallas::keyOf) and the order its options were
    left in (their ids) */
 float panelWidth(const std::string &monitor);
+/* (v1.89) on a wide screen, the half Juegos goes in on that monitor: izquierda, derecha or pestana; empty = not chosen (the left one) */
+std::string gamesHalf(const std::string &monitor);
+void setGamesHalf(const std::string &monitor, const std::string &which);
 void setPanelWidth(const std::string &monitor, float w);
 std::vector<std::string> optionsOrder();
 /* (v1.86) and the tabs', by their names (panellayout::kTabNames) */

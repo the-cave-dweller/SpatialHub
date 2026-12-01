@@ -71,6 +71,10 @@ Empieza tan ancho como pide tu monitor. Arrastra sus bordes y ese monitor lo rec
 
 Déjalo quieto y tus juegos pasan al frente; dentro de uno, el que estás jugando.
 
+<p align="center"><img src="docs/img/readme/es/wide.svg" width="960" alt="En un monitor ultrawide, 21:9 o 32:9, tus juegos van siempre a la vista en una mitad del hub y las demás pestañas en la otra; sin tocar nada, 9 carátulas en 16:9, 11 en 21:9 y 15 en 32:9; resoluciones a la forma de tu pantalla, y la vista previa sigue entera"></p>
+
+¿Un monitor ultrawide? Tus juegos se quedan a la vista en una mitad y todo lo demás va en la otra, sin cambiar de pestaña.
+
 ## Dos caras, un programa
 
 <p align="center"><img src="docs/img/readme/es/faces.svg" width="960" alt="SpatialHub en el Odyssey 3D, ShaderHub en cualquier otra pantalla"></p>

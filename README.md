@@ -70,6 +70,10 @@ It starts as wide as your monitor asks for. Drag its edges and that monitor reme
 
 Leave it alone and your games take over; inside one, the one you are playing.
 
+<p align="center"><img src="docs/img/readme/wide.svg" width="960" alt="On an ultrawide monitor, 21:9 or 32:9, your games are always in sight in one half of the hub and the other tabs go in the other half; left alone, 9 covers at 16:9, 11 at 21:9 and 15 at 32:9; resolutions in your screen's shape, and the preview stays whole"></p>
+
+An ultrawide monitor? Your games stay in sight in one half and everything else goes in the other, without changing tabs.
+
 ## Two faces, one program
 
 <p align="center"><img src="docs/img/readme/faces.svg" width="960" alt="SpatialHub on the Odyssey 3D, ShaderHub on any other display"></p>

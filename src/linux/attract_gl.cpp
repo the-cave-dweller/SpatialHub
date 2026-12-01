@@ -249,7 +249,7 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
   std::vector<std::pair<double, int>> order;
   for (int k = 0; k < n; k++) {
     const double dd = s.caption ? 0.0 : attract::away(k, turned, n);
-    if (s.caption || std::fabs(dd) <= attract::reach(n)) order.push_back({dd, k});
+    if (s.caption || std::fabs(dd) <= attract::reach(n, attract::wide(s.w, s.h))) order.push_back({dd, k});
   }
   std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return std::fabs(a.first) > std::fabs(b.first); });
   const double far = attract::kEye * s.h, floorY = 0.295 * s.h;

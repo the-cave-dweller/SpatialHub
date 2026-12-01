@@ -305,6 +305,13 @@ public:
     float centerHint = 0.0f;   /* (v1.45) how visible its notice in the middle of the screen is, 0..1 */
     int previewStyle = 0;
     float corrida = 0.0f;            /* how much the list has scrolled upwards, in canvas points */
+    /* (v1.89) a wide screen (panel_layout.h): `ultrawide`, the canvas is (the painting says it); `onDesktop`, nothing in front (whoever opens the
+       panel says it); `halves`, Juegos goes in its half, with its rows, their ids and its scroll here (what fills the rows says it); which half */
+    bool ultrawide = false, onDesktop = true, halves = false, gamesRight = false;
+    std::vector<ItemPanel> games;
+    std::vector<std::string> gamesIds;
+    float gamesScroll = 0.0f;
+    std::string monitorKey;   /* whose screen it is, for what is kept per monitor */
     std::string pie;                 /* the footer's sentence: the last thing that changed */
     std::string version;             /* "OdysseyVK 0.84", at the bottom right */
     /* the update (v0.95): `actualizacion` = new version on GitHub (empty = none); `alDia` = already checked and it is the
@@ -660,7 +667,9 @@ public:
   /* (v1.18) with the mouse over a scroll button of a grouped drop-down: scrolls it for `dt` seconds (it starts slowly and
      speeds up a little: from ~140 to ~320 points per second in 1.5 s). True if it moved: it has to be repainted */
   bool autodesplazar(float dt);
-  bool autodesplazando() const { return autoDir_ != 0 || edgeSpeed() != 0.0f; }
+  static constexpr int kGamesRow = 100000;   /* (v1.89) a row of Juegos' half: this, plus its place in State::games */
+  bool overGames() const { return gamesHalf_.on && gamesHalf_.card.inside(mx_, my_); }
+  bool autodesplazando() const;
   /* (v1.72) Juegos: how fast its list is going by itself, with the mouse near its top or its bottom (edge_scroll.h); 0 = still */
   float edgeSpeed() const;
   /* (v1.79) an edge of the interface is taken and dragged; an option is taken, and the place it would fall in (window pixels) */
@@ -776,6 +785,8 @@ private:
   std::vector<std::pair<int, Rect>> coverBoxes_;   /* (v1.72) */
   struct Letter { std::string text; float y = 0.0f; };   /* y: where its section starts, from the list's top */
   std::vector<Letter> letters_;
+  Hit stripHit(float mx, float my) const;
+  Hit rowsHit(float mx, float my, int *item, int *sub, float *frac) const;
   Rect lettersBox_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect edgeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.76) */
   Rect panelBack_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
@@ -981,10 +992,33 @@ private:
      that start the right-hand column */
   Rect panelGrip_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};
   float contentW_ = 1160.0f, contentX_ = 0.0f, contentS_ = 1.0f, canvasW_ = 1280.0f;
+  float totalW_ = 1160.0f;   /* (v1.89) the whole interface's: the same, or both halves' */
   float widthFrom_ = 1160.0f, widthAt_ = 0.0f, movingGrab_ = 0.0f;
   std::vector<int> tabsSeen_;   /* (v1.86) the tabs' numbers as they are seen */
   std::unordered_map<int, std::string> split_;
   int splitTab_ = -1;
+  /* (v1.89) the half of Juegos on a wide screen: the list's things, which are swapped for the usual ones to lay it out, paint it and hit it with the
+     same code */
+  struct GamesHalf {
+    bool on = false;
+    Rect card{-10.0f, -10.0f, 0.0f, 0.0f}, body{-10.0f, -10.0f, 0.0f, 0.0f}, foot{-10.0f, -10.0f, 0.0f, 0.0f};
+    std::vector<ZonaItem> zones;
+    float content = 0.0f;
+    std::vector<Letter> letters;
+    Rect lettersBox{-10.0f, -10.0f, 0.0f, 0.0f}, edgeBox{-10.0f, -10.0f, 0.0f, 0.0f};
+    double edgeAt = -1.0, edgeIn = -1.0;
+    bool edgeHold = false, listRuns = false;
+    std::unordered_map<int, std::string> split;
+    int splitTab = -1, tab = 1, desplegado = -1, arrastrando = -1, moviendoFila = -1;
+  } gamesHalf_;
+  void swapHalves();
+  template <class F> auto inGames(F &&f) const {
+    Hud *self = const_cast<Hud *>(this);
+    self->swapHalves();
+    auto r = f(self);
+    self->swapHalves();
+    return r;
+  }
   Rect panelVolver_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) the arrow back to the pill */
   std::vector<ZonaItem> zonas_;
   float contenidoAlto_ = 0.0f;

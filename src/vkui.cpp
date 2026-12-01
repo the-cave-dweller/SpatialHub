@@ -3103,8 +3103,13 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (v1.16) the middle part, of 1160 (before, 980): the two halves of the depth network fit with their letters (Rodolfo:
       «make the main hub a bit bigger if needed»). On the minimum canvas of 1280 there are 60 of margin left on each side.
       (v1.79) full screen, as wide as its edges were left (panel_layout.h) */
-    const float anchoC = ventana ? panellayout::kWidth : panellayout::width(st_.contentW, (float)vw / s);
-    contentW_ = anchoC, contentS_ = s, canvasW_ = (float)vw / s;
+    /* (v1.89) on a wide screen, Juegos in one half and the rest in the other (panel_layout.h) */
+    st_.ultrawide = !ventana && panellayout::ultrawide((float)vw, (float)vh);
+    const bool halves = st_.halves && st_.ultrawide && !st_.depuracion && !st_.vistaEfectos && !st_.hdrTest;
+    gamesHalf_.on = halves;
+    const float total = halves ? panellayout::halvesWidth(st_.contentW, (float)vw / s) : ventana ? panellayout::kWidth : panellayout::width(st_.contentW, (float)vw / s);
+    const float anchoC = halves ? panellayout::half(total) : total;
+    contentW_ = anchoC, contentS_ = s, canvasW_ = (float)vw / s, totalW_ = total;
     Rect F{0.0f, 0.0f, (float)vw, (float)vh};
     float arribaT = 88.0f;
     if (ventana) {
@@ -3300,7 +3305,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* the tabs, those that do not come out (like Juegos over a game) taking no room. (v1.79) Low, with their icon on the left, and the whole row
        as wide as the interface; what they show follows that width (Rodolfo: «que abarquen toda el área de la interfaz», «pestañas pequeñas con
        un icono a la izquierda») */
-    const float izqC = F.x + std::floor((F.w - anchoC * s) * 0.5f), arriba = F.y + arribaT * s;
+    const float leftAll = F.x + std::floor((F.w - total * s) * 0.5f), otherHalf = (anchoC + panellayout::kHalfGap) * s;
+    const float izqC = halves && !st_.gamesRight ? leftAll + otherHalf : leftAll, arriba = F.y + arribaT * s;
     contentX_ = izqC;
     const float still = st_.resizingWidth ? 0.001f : 0.075f;   /* with an edge in the hand everything goes with it */
     std::vector<int> vistas;
@@ -3310,7 +3316,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (orden.empty())
       for (size_t i = 0; i < st_.pestanas.size(); i++) orden.push_back((int)i);
     for (int i : orden)
-      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty())) vistas.push_back(i);
+      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1)) vistas.push_back(i);
     const int nT = (int)vistas.size();
     const panellayout::Tabs how = panellayout::tabs(anchoC, nT);
     /* (v1.86) they are dragged to another place, like the options at the bottom; with one in the hand all are as wide */
@@ -3418,7 +3424,7 @@ void Hud::dibujaPanel(int vw, int vh) {
        tamaño») the card reached the bottom and covered «Informar de un error», which falls on its left: if it does not fit
        beside it, the card leaves it its line. MEASURED by painting at 1366x768 and 1280x720 */
     const float finBotones = panelPuerto_.w > 0.0f ? panelPuerto_.x + panelPuerto_.w : panelError_.x + panelError_.w;
-    const float sitioError = (panelError_.w > 0.0f && izqC < finBotones + 12.0f * s) ? panelError_.h + 12.0f * s : 0.0f;
+    const float sitioError = (panelError_.w > 0.0f && leftAll < finBotones + 12.0f * s) ? panelError_.h + 12.0f * s : 0.0f;
     const int nO = (int)st_.teselas.size();
     const float optionsH = nO > 0 ? (panellayout::kOptions + panellayout::kGap) * s : 0.0f;
     const Rect tarjeta{izqC, F.y + arribaC * s, anchoC * s, std::max(160.0f, std::min(900.0f * s, F.h - arribaC * s - 16.0f * s - sitioError - optionsH))};
@@ -3505,9 +3511,9 @@ void Hud::dibujaPanel(int vw, int vh) {
 
     /* (v1.79) the edges the interface is widened and narrowed by, just outside the card: a short line that lights up as the mouse comes near */
     panelGrip_[0] = panelGrip_[1] = fuera;
-    if (!ventana && panellayout::widest(canvasW_) > panellayout::kNarrowest + 1.0f)
+    if (!ventana && (halves ? panellayout::widestHalves(canvasW_) > 2.0f * panellayout::kHalfLeast + panellayout::kHalfGap + 1.0f : panellayout::widest(canvasW_) > panellayout::kNarrowest + 1.0f))
       for (int g = 0; g < 2; g++) {
-        const float edge = g == 0 ? tarjeta.x : tarjeta.x + tarjeta.w;
+        const float edge = g == 0 ? leftAll : leftAll + total * s;
         panelGrip_[g] = {g == 0 ? edge - 8.0f * s : edge - 2.0f * s, tarjeta.y, 10.0f * s, tarjeta.h};
         const bool mine = st_.resizingWidth && st_.resizingSide == g, hg = held < 0 && (mine || (!st_.resizingWidth && panelGrip_[g].inside(mx_, my_)));
         const bool close = hg || (my_ >= tarjeta.y && my_ <= tarjeta.y + tarjeta.h && std::fabs(mx_ - edge) < 26.0f * s);
@@ -3534,6 +3540,17 @@ void Hud::dibujaPanel(int vw, int vh) {
     fuente_ = hayBarlow_ ? 1 : 0;
     panelCuerpo_ = {tarjeta.x + 6.0f * s, tarjeta.y + 52.0f * s, tarjeta.w - 12.0f * s, tarjeta.h - 52.0f * s - 44.0f};
     pieCaja = {tarjeta.x, tarjeta.y + tarjeta.h - 44.0f, tarjeta.w, 44.0f};
+    if (halves) {   /* (v1.89) Juegos, as tall as the tabs, the card and the options together */
+      const Rect g{st_.gamesRight ? leftAll + otherHalf : leftAll, arriba, anchoC * s, tarjeta.y + tarjeta.h + optionsH - arriba};
+      gamesHalf_.card = g;
+      relleno(g, 8.0f * s, pal_.tarjeta, 0.97f);
+      icono({g.x + 18.0f * s, g.y + 14.0f * s, 24.0f * s, 24.0f * s}, icoMando_, accent[0], accent[1], accent[2], 1.0f);
+      fuente_ = hayBarlow_ ? 2 : 0;
+      text(nombrePest(1), g.x + 54.0f * s, g.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+      fuente_ = hayBarlow_ ? 1 : 0;
+      gamesHalf_.body = {g.x + 6.0f * s, g.y + 52.0f * s, g.w - 12.0f * s, g.h - 52.0f * s - 44.0f};
+      gamesHalf_.foot = {g.x, g.y + g.h - 44.0f, g.w, 44.0f};
+    }
     }   /* (v1.16) end of what does not come out with the debug view */
   } else {
     mask9(panelCaja_, 1, 22.0f, 0.42f, 0.43f, 0.50f, 0.80f);                                   /* the edge */
@@ -3626,6 +3643,13 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* the body: the rows, clipped against their box and scrolled by what the wheel says */
     panelCuerpo_ = {px + 12.0f, py + 114.0f, pw - 24.0f, ph - 114.0f - 44.0f};
   }
+  if (!gamesHalf_.on) gamesHalf_.card = gamesHalf_.body = gamesHalf_.foot = {-10.0f, -10.0f, 0.0f, 0.0f};
+  /* the help of what is under the mouse (it is painted at the end, on top of everything) */
+  std::string ayudaRaton;
+  float helpX0 = 0.0f, helpX1 = 0.0f;   /* (v1.75) the column the help goes beside of, if there is one */
+  Rect despCaja{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) the open drop-down's box, to hang its list from it */
+  for (int pane = 0; pane < (gamesHalf_.on ? 2 : 1); pane++) {   /* (v1.89) the list in sight and, on a wide screen, that of Juegos */
+  if (pane == 1) swapHalves();
   const float izq0 = panelCuerpo_.x + 16.0f, der0 = panelCuerpo_.x + panelCuerpo_.w - 22.0f;
   /* (v1.15) the box of a Linea: what it measures in width (to split it the same way when measuring it and when painting
      it) */
@@ -3653,7 +3677,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   };
   /* where each row goes (y counted from the start of the list). The games do not go in rows but in a grid of five covers
      (v0.88): consecutive ones are placed from left to right. */
-  const int kCols = marco ? panellayout::covers(contentW_) : 5;   /* (v1.79) as many as fit in the width it has been given */
+  const int kCols = pane == 1 ? panellayout::coversHalf(contentW_) : marco ? panellayout::covers(contentW_) : 5;   /* (v1.79) as many as fit in the width it has been given */
   const float hueco = 14.0f, anchoCarta = (panelCuerpo_.w - 32.0f - 10.0f - hueco * (float)(kCols - 1)) / (float)kCols;
   const float altoCarta = anchoCarta * 1.5f + 40.0f;
   std::vector<Rect> sitio(st_.items.size());
@@ -3821,7 +3845,6 @@ void Hud::dibujaPanel(int vw, int vh) {
   recorte_ = {panelCuerpo_.x, panelCuerpo_.y - subeEntra, panelCuerpo_.w, panelCuerpo_.h};
   hayRecorte_ = true;
   const bool dentro = panelCuerpo_.inside(mx_, my_);
-  Rect despCaja{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) the open drop-down's box, to hang its list from it */
   for (size_t i = 0; i < st_.items.size(); i++) {
     const ItemPanel &it = st_.items[i];
     const float h = sitio[i].h, y = panelCuerpo_.y - corr + sitio[i].y;
@@ -4398,9 +4421,6 @@ void Hud::dibujaPanel(int vw, int vh) {
         solid(panelCuerpo_.x, panelCuerpo_.y + panelCuerpo_.h - (float)(k + 1) * h1, panelCuerpo_.w, h1, fr, fg, fb, al * abajoV);
     }
   }
-  /* the help of what is under the mouse (it is painted at the end, on top of everything) */
-  std::string ayudaRaton;
-  float helpX0 = 0.0f, helpX1 = 0.0f;   /* (v1.75) the column the help goes beside of, if there is one */
   if (dentro && !st_.menuIdioma && st_.desplegado < 0 && st_.arrastrando < 0)   /* (v1.16, PR #1) while dragging, without help on top; (v1.16) nor with an open drop-down */
     for (size_t i = 0; i < st_.items.size() && i < zonas_.size(); i++) {
       const ItemPanel &it = st_.items[i];
@@ -4444,11 +4464,13 @@ void Hud::dibujaPanel(int vw, int vh) {
      the mouse is nearer to, fading from one to the other (Rodolfo: «que la barra se mueva al extremo mas cercano al puntero»); and under it, the
      button that turns on and off scrolling with the mouse near the edges (v1.76) */
   lettersBox_ = edgeBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};
-  const bool withEdge = marco && tope > 0.0f && !st_.depuracion && !st_.vistaEfectos && !st_.hdrTest;
+  /* (v1.89) in halves, the strip goes between the two, and the button on the other's outer side */
+  const bool fixedLeft = gamesHalf_.on && st_.gamesRight;
+  const bool withEdge = marco && tope > 0.0f && pane == 0 && !st_.depuracion && !st_.vistaEfectos && !st_.hdrTest;
   if (!letters_.empty() || withEdge) {
-    stripSide();
-    const bool roomLeft = panelCuerpo_.x - 74.0f > panelCaja_.x;
-    const float toRight = anima(clv(74), stripLeft_ && roomLeft ? 0.0f : 1.0f, 0.070f);
+    if (!gamesHalf_.on) stripSide();
+    const bool onLeft = gamesHalf_.on ? fixedLeft : stripLeft_ && panelCuerpo_.x - 74.0f > panelCaja_.x;
+    const float toRight = gamesHalf_.on ? (onLeft ? 0.0f : 1.0f) : anima(clv(74), onLeft ? 0.0f : 1.0f, 0.070f);
     const int n = (int)letters_.size();
     const float step = games::stripStep(n, panelCuerpo_.h), y0 = panelCuerpo_.y + games::stripY(0, n, panelCuerpo_.h) - 0.5f * step;
     int here = 0;
@@ -4456,7 +4478,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
     auto side = [&](bool left, float seen) {
       if (seen < 0.01f) return;
-      const bool live = left == (stripLeft_ && roomLeft);   /* the one it is going to: what is clicked is there */
+      const bool live = left == onLeft;   /* the one it is going to: what is clicked is there */
       const float x = left ? panelCuerpo_.x - 34.0f : panelCuerpo_.x + panelCuerpo_.w + 34.0f, out = left ? -34.0f : 34.0f;
       if (n > 0) {
         const Rect box{left ? x - 66.0f : x - 20.0f, y0 - 8.0f, 86.0f, step * (float)n + 16.0f};
@@ -4486,20 +4508,24 @@ void Hud::dibujaPanel(int vw, int vh) {
     side(false, toRight);
     side(true, 1.0f - toRight);
   }
+  if (pane == 1) swapHalves();
+  }
   /* the footer */
   solid(pieCaja.x + 20.0f, pieCaja.y + 2.0f, pieCaja.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
   float pieMax = pieCaja.w - 56.0f - textWidth(st_.version, 12.0f) - 20.0f;
   /* (v1.14) in the Juegos tab, in the middle: Steam's parameter and its Copiar button (just copied, in green and saying
      «Copiado» for a moment); the footer's sentence stays on its left */
   panelCopiar_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  if (gamesHalf_.on) solid(gamesHalf_.foot.x + 20.0f, gamesHalf_.foot.y + 2.0f, gamesHalf_.foot.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
   if (!st_.pieParametro.empty() && st_.pieInterruptor) {
+    const Rect &footP = gamesHalf_.on ? gamesHalf_.foot : pieCaja;   /* (v1.89) in halves, under its games */
     /* (v1.16) the ODYSSEYVK=1 for all checkbox, in the middle of the footer: checkbox and label are clicked together */
-    const float tamP = 13.0f, ty = pieCaja.y + 14.0f;
+    const float tamP = 13.0f, ty = footP.y + 14.0f;
     const float wP = textWidth(st_.pieParametro, tamP), grupo = 18.0f + 10.0f + wP;
     /* (v1.74) at the right edge, in the version's place (which has its tile at the top). Rodolfo: «tambien el pill se odysseyvk en todos los
        juegos si lo consideras mejor en otro lado me dices, como mas al borde». The checkbox stays still: if the count changes, the label grows
        towards the left */
-    const float gx = pieCaja.x + pieCaja.w - 28.0f - grupo;
+    const float gx = footP.x + footP.w - 28.0f - grupo;
     panelCopiar_ = {gx - 8.0f, ty - 6.0f, grupo + 16.0f, 28.0f};
     const bool hb = panelCopiar_.inside(mx_, my_);
     if (hb) mask9(panelCopiar_, 0, R(4.0f), 1.0f, 1.0f, 1.0f, 0.06f);
@@ -4514,7 +4540,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     text(st_.pieParametro, gx, ty - 0.5f, tamP, ink[0], ink[1], ink[2], hb ? 1.0f : 0.90f);
     if (hb && !st_.pieAyuda.empty()) ayudaRaton = st_.pieAyuda;   /* the reminder, only on hovering */
-    pieMax = std::min(pieMax, gx - (pieCaja.x + 28.0f) - 16.0f);
+    if (!gamesHalf_.on) pieMax = std::min(pieMax, gx - (pieCaja.x + 28.0f) - 16.0f);
   } else if (!st_.pieParametro.empty()) {
     const float tamP = 13.0f, tamB = 12.5f, ty = pieCaja.y + 14.0f;
     const std::string &etq = st_.pieCopiado ? st_.pieCopiadoTexto : st_.pieCopiar;
@@ -4534,7 +4560,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   if (!st_.pie.empty() && pieMax > 40.0f)
     textoCabe(st_.pie, pieCaja.x + 28.0f, pieCaja.y + 14.0f, 12.5f, pieMax, ink[0], ink[1], ink[2], 0.88f);
-  if (!st_.version.empty() && (st_.pieParametro.empty() || !st_.pieInterruptor))
+  if (!st_.version.empty() && (st_.pieParametro.empty() || !st_.pieInterruptor || gamesHalf_.on))
     text(st_.version, pieCaja.x + pieCaja.w - 28.0f - textWidth(st_.version, 12.0f), pieCaja.y + 14.0f, 12.0f, dim[0], dim[1], dim[2],
          0.75f);
   /* the languages' list, hanging from the button and on top of the rows */
@@ -4868,13 +4894,30 @@ void Hud::arrastraScroll(float mya, float agarre) {
   st_.corrida = t * panelScrollTope_;
 }
 
+/* (v1.89) what the list in sight has of its own goes for what Juegos' half has, and back */
+void Hud::swapHalves() {
+  GamesHalf &g = gamesHalf_;
+  std::swap(st_.items, st_.games), std::swap(st_.corrida, st_.gamesScroll), std::swap(st_.pestana, g.tab);
+  std::swap(st_.desplegado, g.desplegado), std::swap(st_.arrastrando, g.arrastrando), std::swap(st_.moviendoFila, g.moviendoFila);
+  std::swap(zonas_, g.zones), std::swap(panelCuerpo_, g.body), std::swap(contenidoAlto_, g.content);
+  std::swap(letters_, g.letters), std::swap(lettersBox_, g.lettersBox), std::swap(edgeBox_, g.edgeBox);
+  std::swap(edgeAt_, g.edgeAt), std::swap(edgeIn_, g.edgeIn), std::swap(edgeHold_, g.edgeHold), std::swap(listRuns_, g.listRuns);
+  std::swap(split_, g.split), std::swap(splitTab_, g.splitTab);
+}
+bool Hud::autodesplazando() const {
+  return autoDir_ != 0 || edgeSpeed() != 0.0f || (gamesHalf_.on && inGames([](Hud *h) { return h->edgeSpeed(); }) != 0.0f);
+}
+
 /* (v1.79) */
 void Hud::grabEdge(int side, float mx) {
   st_.resizingWidth = true, st_.resizingSide = side;
-  widthFrom_ = contentW_, widthAt_ = mx / sc_;
+  widthFrom_ = totalW_, widthAt_ = mx / sc_;
 }
 void Hud::dragEdge(float mx) {
-  if (st_.resizingWidth) st_.contentW = panellayout::dragged(widthFrom_, st_.resizingSide == 0 ? -1 : 1, (mx / sc_ - widthAt_) / std::max(0.01f, contentS_), canvasW_);
+  if (!st_.resizingWidth) return;
+  const float by = (mx / sc_ - widthAt_) / std::max(0.01f, contentS_);
+  if (gamesHalf_.on) st_.contentW = panellayout::halvesWidth(std::max(1.0f, widthFrom_ + 2.0f * (st_.resizingSide == 0 ? -by : by)), canvasW_);
+  else st_.contentW = panellayout::dragged(widthFrom_, st_.resizingSide == 0 ? -1 : 1, by, canvasW_);
 }
 void Hud::grabTile(int k, float mx) {
   if (k < 0 || (size_t)k >= panelTeselas_.size()) return;
@@ -4905,6 +4948,10 @@ int Hud::tileSlot() const {
 
 /* (v1.74) */
 void Hud::toLetter(float my) {
+  if (gamesHalf_.on && st_.pestana != 1) {   /* (v1.89) its letters are in its half */
+    inGames([my](Hud *h) { return h->toLetter(my), 0; });
+    return;
+  }
   const int k = games::stripAt(my / sc_ - panelCuerpo_.y, (int)letters_.size(), panelCuerpo_.h);
   if (k < 0) return;
   st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), letters_[(size_t)k].y));
@@ -5011,10 +5058,30 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
         if (sub) *sub = g;
         return HitPanelWidth;
       }
-  if (edgeBox_.w > 0.0f && edgeBox_.inside(mx, my)) return HitPanelEdge;   /* (v1.76) */
-  if (!letters_.empty() && lettersBox_.inside(mx, my)) return HitPanelLetters;   /* (v1.74) */
+  if (gamesHalf_.on) {   /* (v1.89) Juegos' half, with the same code */
+    int row = -1;
+    const Hit h = inGames([&](Hud *self) {
+      const Hit s = self->stripHit(mx, my);
+      return s != HitNone ? s : self->panelCuerpo_.inside(mx, my) ? self->rowsHit(mx, my, &row, sub, frac) : HitNone;
+    });
+    if (h != HitNone) {
+      if (item) *item = row < 0 ? -1 : kGamesRow + row;
+      return h;
+    }
+  }
+  if (const Hit s = stripHit(mx, my); s != HitNone) return s;
   if (!st_.marco && my < panelCaja_.y + 106.0f) return HitPanelTitulo;
   if (st_.marco && st_.marcoVentana && my < panelCaja_.y + 56.0f) return HitPanelTitulo;   /* (v1.16) the window, by its bar */
+  return rowsHit(mx, my, item, sub, frac);
+}
+
+Hud::Hit Hud::stripHit(float mx, float my) const {
+  if (edgeBox_.w > 0.0f && edgeBox_.inside(mx, my)) return HitPanelEdge;   /* (v1.76) */
+  if (!letters_.empty() && lettersBox_.inside(mx, my)) return HitPanelLetters;   /* (v1.74) */
+  return HitNone;
+}
+
+Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) const {
   if (!panelCuerpo_.inside(mx, my)) return HitPanel;
   /* (v1.61) the bar on the right, before the rows: the area it is taken by is wider than the thumb and steps a little on the row's edge,
      but there is no button there */
@@ -5138,7 +5205,9 @@ void Hud::setMouse(float x, float y) {
   const float nx = x / sc_, ny = y / sc_;
   if (nx != mx_ || ny != my_) {   /* (v1.77) only when it is the mouse that moves, and not the list under it; nor when it is being scrolled with the mouse */
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    edgeHold_ = onCoverButton(nx, ny) && (edgeHold_ || edgeIn_ < 0.0 || t - edgeIn_ < edge::kApproach);
+    auto hold = [&](Hud *h) { return h->edgeHold_ = h->onCoverButton(nx, ny) && (h->edgeHold_ || h->edgeIn_ < 0.0 || t - h->edgeIn_ < edge::kApproach); };
+    hold(this);
+    if (gamesHalf_.on) inGames(hold);   /* (v1.89) */
   }
   mx_ = nx, my_ = ny;
 }
@@ -5170,6 +5239,7 @@ float Hud::edgeSpeed() const {
 }
 
 bool Hud::autodesplazar(float dt) {
+  if (overGames() && st_.pestana != 1) return inGames([dt](Hud *h) { return h->autodesplazar(dt); });   /* (v1.89) */
   if (const float v = edgeSpeed(); v != 0.0f && autoDir_ == 0) {
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (edgeIn_ < 0.0) edgeIn_ = t;
@@ -5194,6 +5264,10 @@ void Hud::correr(float cuanto) {
   if (st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && !st_.items[(size_t)st_.desplegado].grupos.empty()) {
     for (int g = 0; g < 2; g++)
       if (despGrupo_[g].inside(mx_, my_)) st_.despCorrida[g] = std::max(0.0f, std::min(despTope_[g], st_.despCorrida[g] + cuanto));
+    return;
+  }
+  if (overGames() && st_.pestana != 1) {   /* (v1.89) the wheel, in the half the mouse is on */
+    inGames([cuanto](Hud *h) { return h->correr(cuanto), 0; });
     return;
   }
   const float tope = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
