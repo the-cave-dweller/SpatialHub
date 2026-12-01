@@ -702,7 +702,7 @@ Antes iba a 96 Hz con ×2 y la luz temblaba a 27 Hz. A 165 a mano el haz no apag
 
 **El ancho y el orden del panel** (desde la 1.79): las pestañas van arriba y las opciones rápidas (Profundidad, HUD, Cabeza, FPS monitor, Versión e Idioma) abajo, las dos filas tan anchas como la interfaz. Con las rayitas de los lados se ensancha o se
 estrecha (doble clic en una: el ancho inicial) y las pestañas se adaptan: solo iconos, o icono y nombre. Lo que tiene cada pestaña y cada opción sale al pasar el ratón; una versión nueva se ve siempre. Las opciones se arrastran al orden que quieras. El ancho inicial sale del tamaño de la pantalla y
-el que pongas es de ese monitor (`~/.config/odysseyvk/panel-ancho`, una línea por monitor); el orden va en `panel-opciones`. Borrando esos archivos vuelve lo de fábrica. En 3D → Atajos de teclado, la tachita de un atajo lo deja sin tecla (`atajo_… = no`) y la flechita le devuelve la suya.
+el que pongas es de ese monitor (`~/.config/odysseyvk/panel-ancho`, una línea por monitor); el orden va en `panel-opciones`, y el de las pestañas, que también se arrastran (desde la 1.86), en `panel-pestanas`. Borrando esos archivos vuelve lo de fábrica. En Ajustes → Atajos de teclado, la tachita de un atajo lo deja sin tecla (`atajo_… = no`) y la flechita le devuelve la suya.
 
 **Los Hz del monitor con ShaderBeam** (desde la 1.71): con un número justo de refrescos cada vez que se enciende la imagen, la luz no tiembla. Sobre un
 vídeo, si el monitor tiene un modo del mismo tamaño que lo da, el visor lo pone (un vídeo de 60 o de 30, o uno de 60 generado ×2: 119,88 Hz en el G90XF) cuando

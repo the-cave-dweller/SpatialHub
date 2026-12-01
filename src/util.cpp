@@ -625,20 +625,24 @@ void setPanelWidth(const std::string &monitor, float w) {
     std::fclose(f);
   }
 }
-std::vector<std::string> optionsOrder() {
+static std::vector<std::string> wordsOf(const char *file) {
   std::string t, one;
   std::vector<std::string> out;
-  readSmallFile(rutaConfigOdyssey("panel-opciones"), t);
+  readSmallFile(rutaConfigOdyssey(file), t);
   std::stringstream ss(t);
   while (ss >> one && out.size() < 32) out.push_back(one);
   return out;
 }
-void setOptionsOrder(const std::vector<std::string> &ids) {
-  if (FILE *f = writeConfig("panel-opciones")) {
+static void setWordsOf(const char *file, const std::vector<std::string> &ids) {
+  if (FILE *f = writeConfig(file)) {
     for (const std::string &i : ids) std::fprintf(f, "%s\n", i.c_str());
     std::fclose(f);
   }
 }
+std::vector<std::string> optionsOrder() { return wordsOf("panel-opciones"); }
+void setOptionsOrder(const std::vector<std::string> &ids) { setWordsOf("panel-opciones", ids); }
+std::vector<std::string> tabsOrder() { return wordsOf("panel-pestanas"); }
+void setTabsOrder(const std::vector<std::string> &names) { setWordsOf("panel-pestanas", names); }
 void fijarPanel(bool si) {
   if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-fijado").c_str(), "we")) {
     std::fputs(si ? "si\n" : "no\n", f);

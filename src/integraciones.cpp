@@ -1758,4 +1758,31 @@ std::vector<Detectado> detectarParametros(const Estado &e) {
   return v;
 }
 
+/* (v1.86) see integraciones.h */
+std::vector<Detectado> detect(ownlist::Kind k, const Estado &e) {
+  if (k == ownlist::kVariables) return detectarParametros(e);
+  std::vector<Detectado> v;
+  auto add = [&](const std::string &piece, const std::string &origin) {
+    if (ownlist::check(k, piece) != ownlist::kOk) return;
+    for (const Detectado &d : v)
+      if (d.pieza == piece) return;
+    v.push_back({piece, origin});
+  };
+  if (k == ownlist::kCommands) {
+    /* those that work alone, without having to be told anything */
+    static const struct { const char *command, *what; } kAlone[] = {{"gamemoderun", "GameMode"}, {"game-performance", "CachyOS"}, {"prime-run", "NVIDIA PRIME"},
+                                                                    {"obs-gamecapture", "OBS"}, {"dlss-swapper", "CachyOS"}, {"zink-run", "Zink"}};
+    for (const auto &a : kAlone)
+      if (hayComando(a.command)) add(a.command, a.what);
+  }
+  auto written = [&](const Ajustes &a) {
+    const auto it = a.find(ownlist::about(k).key);
+    if (it == a.end()) return;
+    for (const ownlist::Piece &p : ownlist::pieces(k, it->second, {})) add(p.text, "Steam");
+  };
+  written(e.todos);
+  for (const auto &j : e.juegos) written(j.second.propios);
+  return v;
+}
+
 }  // namespace integ

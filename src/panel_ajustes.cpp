@@ -979,6 +979,23 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] interface width on %s: %.0f\n", widthOn.c_str(), (double)st.contentW);
         std::fflush(stdout);
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelTabMoved) {   /* (v1.86) a tab was let go in another place */
+        std::vector<std::string> all, seen;
+        for (int i : panellayout::tabOrder(tabsOrder())) all.push_back(panellayout::tabName(i));
+        int from = -1;
+        for (int i : ov.hud().tabsSeen()) {
+          if (i == g.item) from = (int)seen.size();
+          seen.push_back(panellayout::tabName(i));
+        }
+        st.movingTab = -1;
+        if (from >= 0 && g.sub >= 0 && g.sub < (int)seen.size() && from != g.sub) {
+          setTabsOrder(panellayout::moved(all, seen, from, g.sub));
+          rellenar();
+          st.pie = idioma::tr("el orden de las pestañas queda así");
+          std::printf("[ajustes] tab %s: from %d to %d\n", panellayout::tabName(g.item), from, g.sub);
+          std::fflush(stdout);
+        }
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelTileMoved) {   /* (v1.79) an option was let go in another place */
         std::vector<std::string> seen;
         for (const Hud::State::Tesela &t : st.teselas) seen.push_back(t.id);

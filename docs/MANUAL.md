@@ -600,7 +600,7 @@ not tremble. Before, by 2, it went at 96 Hz and the light trembled at 27 Hz. At 
 
 **The panel's width and order** (since 1.79): the tabs go at the top and the quick options (Depth, HUD, Head, FPS monitor, Version and Language) at the bottom, both rows as wide as the interface. The short lines at its sides make it wider or narrower (double
 click on one: the initial width) and the tabs adapt: icons alone, or icon and name. What each tab and each option has comes out with the mouse on it; a new version is always seen. The options are dragged to the order you like. The initial width comes from the size of the screen and
-the one you set is that monitor's (`~/.config/odysseyvk/panel-ancho`, a line for each monitor); the order goes in `panel-opciones`. Deleting those files brings the defaults back. In 3D → Keyboard shortcuts, a shortcut's little cross leaves it without a key (`atajo_… = no`) and the arrow gives it its own back.
+the one you set is that monitor's (`~/.config/odysseyvk/panel-ancho`, a line for each monitor); the order goes in `panel-opciones`, and that of the tabs, which are dragged too (since 1.86), in `panel-pestanas`. Deleting those files brings the defaults back. In Settings → Keyboard shortcuts, a shortcut's little cross leaves it without a key (`atajo_… = no`) and the arrow gives it its own back.
 
 **The monitor's Hz with ShaderBeam** (since 1.71): with a whole number of refreshes each time the picture is lit, the light does not tremble. Over a video, if the monitor has a mode of the
 same size that gives it, the viewer sets it (a video of 60 or 30, or one of 60 generated ×2: 119.88 Hz on the G90XF) once it has kept its pace for 4 s, and gives the earlier
