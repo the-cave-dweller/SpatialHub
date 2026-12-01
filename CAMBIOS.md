@@ -29,20 +29,6 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Versión 1.67: las luces del monitor, más vivas (v1.67)
-
-- Rodolfo, con EdgeSync ya puesto: «las luces en edgesync se ven algo apagadas, hay forma de exagerar sus colores primordiales?».
-- **El monitor no da con qué**: por DDC/CI solo se enciende, se elige el efecto y el color fijo; ni saturación ni brillo (ni en el menú del monitor, dice Rodolfo).
-- **Qué mira EdgeSync, medido con él** (imágenes fijas con mpv, con el visor en 3D por encima, 1 dic): saca **un solo color** para toda la tira (izquierda roja y derecha azul dan
-  morado), de **los últimos 120 a 200 puntos** de la imagen: una franja de 20 puntos sobre negro basta para el rojo, pero sobre gris hacen falta unos 240, y una banda roja a 200 puntos del borde
-  ya no la enciende. El centro no cuenta. Copia lo que hay: un rojo pálido sale pálido.
-- **Lo que se hizo**: `luces_vivas = 0..1` (Ajustes → MONITOR → «Luces del monitor más vivas», en vivo, apagado de fábrica). En los últimos 180 puntos se mezcla el color hacia
-  el que se inclina la imagen, al máximo de su pureza y más cerca del borde (`bandColour` y `vivid`, en `weave.frag`). Cada punto cuenta con un tope, para que no lo decida un icono de la interfaz,
-  y si los colores se contradicen o la imagen es gris, no se mezcla nada. La saturación media de la franja pasa, con todo, del 52 al 78 % (atardecer) y del 55 al 79 % (bosque); gris y calle de neón, igual.
-  Cuesta 0,03 ms. Se probó primero saturar cada punto: la media de un cuadro de Cyberpunk solo pasaba del 3 al 6 %, porque sus colores se anulan.
-- **Se ve en la imagen**: el borde de abajo se tiñe, y con el 100 % es una franja de color liso. Con 30 a 50 % se nota menos. Solo funciona en el visor (3D y efectos): en el escritorio
-  no hay imagen que tocar. Probado aparte; SIN PROBAR en las luces.
-
 ## Versión 1.66: el rojo en lo negro, con la pantalla en HDR (v1.66)
 
 - Rodolfo, con la fase ya en su sitio: «el rojo oscuro más bien, no es negro», y en la prueba por colores, rojo en una franja donde solo había azul.

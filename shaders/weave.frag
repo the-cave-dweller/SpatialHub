@@ -72,46 +72,11 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 tun16;    /* (v1.66) with the window in HDR10 (native_out.frag): xyz, the matrix from sRGB to the panel's colours
                       (panel_colour.h), row by row in tun16, tun17 and tun18 · w how much of it is applied, 0 = nothing */
     vec4 tun17;    /* w = 1 the workshop's three parts (ODYSSEYVK_HDR10=3) */
-    vec4 tun18;    /* w: how vivid the bottom of the picture goes, 0..1, for the lights under the screen (v1.67, see vivid) */
+    vec4 tun18;
 } P;
 
 layout(location = 0) in vec2 fuv;
 layout(location = 0) out vec4 o;
-
-/* (v1.67) EdgeSync's lights, under the screen, copy one colour: the mean of about the last 180 rows of the picture (seen on the
-   monitor: a red strip over black or grey lights them red if it is in that band, and nothing above it counts; left and right are added up). A picture
-   is usually greyish there, and so are they: its colours cancel out, and making each point more vivid hardly moves the mean. So what is
-   mixed in is the colour the band leans to, taken to its purest. Each point counts with a limit, or a small icon of the interface would decide it, and
-   how much they agree decides how much it is mixed in: where they cancel out, or with a grey picture, nothing is made up. xyz the colour, w how much */
-vec4 bandColour()
-{
-    vec3 sum = vec3(0.0);
-    float length_ = 0.0, light = 0.0, taps = 0.0;
-    for (int j = 0; j < 6; j++)
-        for (int i = 0; i < 18; i++) {
-            vec2 q = vec2((float(i) + 0.5) / 18.0, 1.0 - 0.083 * (float(j) + 0.5) / 6.0);
-            if (P.tun3.z == 1.0) q.y = 1.0 - q.y;
-            vec3 c = textureLod(uSrc, q, 0.0).rgb;
-            vec3 d = c - dot(c, vec3(0.2126, 0.7152, 0.0722));
-            float l = length(d);
-            sum += l > 0.0 ? d * min(1.0, 0.15 / l) : vec3(0.0);
-            length_ += min(l, 0.15);
-            light += max(c.r, max(c.g, c.b));
-            taps += 1.0;
-        }
-    float lead = length(sum), agree = length_ > 0.0 ? lead / length_ : 0.0;
-    float there = smoothstep(0.20, 0.55, agree) * smoothstep(0.008, 0.05, length_ / taps);
-    if (there <= 0.0) return vec4(0.0);
-    float low = min(sum.r, min(sum.g, sum.b)), high = max(sum.r, max(sum.g, sum.b));
-    vec3 pure = (sum - low) / max(high - low, 1e-5);      /* the hue, fully saturated */
-    return vec4(mix(vec3(1.0), pure, 0.9) * clamp(1.2 * light / taps, 0.45, 1.0), there);
-}
-
-vec3 vivid(vec3 c, float v, vec4 tint)
-{
-    if (tint.w <= 0.0) return c;
-    return mix(c, tint.rgb, 0.85 * P.tun18.w * tint.w * smoothstep(0.917, 0.958, v));
-}
 
 /* (v1.66) the colour of one eye, in what the window asks for in HDR10. It is done here, with each eye on its own, and not afterwards:
    in the woven image the three channels of a point may belong to different eyes, and any mix of them lights one eye with the other's */
@@ -923,7 +888,7 @@ void tramar()
         if (franja && P.tun10.x == 1.0)
             plano = P.tun11.x == 1.0 ? cuadroEntero(fuv) : mix(plano, franjaBarra(fuv, fundidoFranja), fundidoFranja);
         if (P.tun10.x == 1.0 && enRecuadro(fuv)) plano = cuadroEntero(fuv);   /* (v1.18) the box, as it is and in its place */
-        o = vec4(toPanel(vivid(plano, v, P.tun18.w > 0.0 && v > 0.917 ? bandColour() : vec4(0.0))), 1.0);
+        o = vec4(toPanel(plano), 1.0);
         return;
     }
 
@@ -1140,9 +1105,8 @@ void tramar()
     if (P.tun6.w == 2.0) { o = vec4(R, 1.0); return; }
     L = (L - 0.5) * P.tun1.y + 0.5;
     R = (R - 0.5) * P.tun1.y + 0.5;
-    vec4 tint = P.tun18.w > 0.0 && v > 0.917 ? bandColour() : vec4(0.0);
-    L = toPanel(vivid(L, v, tint));
-    R = toPanel(vivid(R, v, tint));
+    L = toPanel(L);
+    R = toPanel(R);
     vec3 dRL = R - L;
     float xt = ((1.0 + dot(v3, v3)) * v2.y * v2.y) * P.tun1.x + P.res.w;
     /* Guard: the divisor vanishes if xt reaches 1 and that lets out an infinity that spreads to both eyes (a flat frame, no

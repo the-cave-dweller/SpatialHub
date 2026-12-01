@@ -25,12 +25,7 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.67
-
-- **More vivid monitor lights**: EdgeSync's lights copy the mean of the last rows of the picture, which is usually greyish. Settings → *More vivid monitor lights* mixes the
-  colour the picture leans to into its bottom edge, so the lights copy that (off by default, live; the bottom edge is tinted; only in the viewer).
-
-### New in 1.66
+## New in 1.66
 
 - **Red in the black, with the screen in HDR**: the desktop mixes the colours after the weave and one eye's light lights the other one's subpixels. Settings →
   *HDR without mixing the eyes* converts each eye's colours before the weave instead (off by default; only with the screen's HDR on).
@@ -686,7 +681,6 @@ in 3D. The **Settings** tab also has "Update automatically" (off by default) and
 | `dividido_suavizado = si \| auto \| no` | smooth split videos: always / when needed / never |
 | `edgesync = si \| no` | EdgeSync: the lights under the screen follow the picture / back to how they were (Settings → Monitor); without the line, they are left alone |
 | `hdr_sin_mezcla = si` | with the screen in HDR, convert each eye's colours before the weave, so that nothing mixes them after (Settings → Monitor); off by default |
-| `luces_vivas = 0,4` | 0 to 1: how much of the picture's own colour is mixed into its bottom edge, for EdgeSync's lights (Settings → Monitor); 0 = off |
 | `crosstalk_base = 0,013` | how much of the other eye's image to subtract (ghosting) |
 | `lente = 5,42 0,289 0,226 1,52` | the factory numbers of your unit's lens (pitch in subpixels, slant, height of the stack in cm, refractive index); without the line, the ones of the unit the program is made with |
 | `probar_3d = si` | try the 3D of a monitor of the table that nobody has confirmed (see [Other glasses-free monitors](#other-glasses-free-monitors)); without it, it is a normal screen |

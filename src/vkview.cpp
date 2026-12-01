@@ -632,7 +632,6 @@ static std::map<std::string, double> ajusteActual(const VkUi &ui, const VkWeave 
   v["empuje_fondo"] = t.empFondo;
   v["empuje_frente"] = t.empFrente;
   v["planos"] = t.planos;
-  v["luces_vivas"] = t.vividLights;
   v["muestras"] = t.muestras;
   v["temblor"] = wv.temblor();
   v["canto"] = wv.canto();
@@ -674,7 +673,6 @@ static void aplicarAjuste(VkUi &ui, VkWeave &wv, const std::string &k, double v)
   else if (k == "empuje_fondo") { antes = fmtNumero(t.empFondo); t.empFondo = (float)v; }
   else if (k == "empuje_frente") { antes = fmtNumero(t.empFrente); t.empFrente = (float)v; }
   else if (k == "planos") { antes = fmtNumero(t.planos); t.planos = (float)v; }
-  else if (k == "luces_vivas") { antes = fmtNumero(t.vividLights); t.vividLights = (float)std::max(0.0, std::min(1.0, v)); }
   else if (k == "muestras") { antes = fmtNumero(t.muestras); t.muestras = (int)(v + 0.5); }
   else if (k == "temblor") { antes = fmtNumero(wv.temblor()); wv.setTemblor((float)v); }
   else if (k == "canto") { antes = fmtNumero(wv.canto()); wv.setCanto((float)v); }
@@ -2884,16 +2882,6 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   /* The even compensation of the crosstalk (`crosstalk_base` in serve.conf, v0.83). By default it is 0.0128535: 1.3 % of
      the other eye's image is subtracted. If the lens lets through more than that, the excess is seen as a ghost, set apart
      by whatever the video separates its two images there. */
-  if (const char *e = entornoOdyssey("ODYSSEYVK_LUCES_VIVAS")) {   /* (v1.67) `luces_vivas`: the lights under the screen */
-    std::string num = e;
-    for (char &c : num)
-      if (c == ',') c = '.';
-    const double n = std::atof(num.c_str());
-    if (n > 0.0 && n <= 1.0) {
-      ui.tune.vividLights = (float)n;
-      std::printf("[trama] the bottom of the picture more vivid for the lights: %.2f\n", n);
-    }
-  }
   if (const char *e = entornoOdyssey("ODYSSEYVK_CROSSTALK_BASE")) {
     std::string num = e;
     for (char &c : num)
@@ -6178,7 +6166,6 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     t.empFondo = ui.tune.empFondo;
     t.empFrente = ui.tune.empFrente;
     t.capaTocada = ui.tune.capaTocada;
-    t.vividLights = ui.tune.vividLights;   /* (v1.67) */
     const Hud::State &st = ui.hud.state();
     t.conv = ui.convBase + (float)st.popout / 50.0f * 0.004f;
     vezAnterior = t;

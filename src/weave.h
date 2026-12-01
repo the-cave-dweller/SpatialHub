@@ -64,7 +64,6 @@ struct WeaveTuning {
      front), `h`/`l` and `y`/`o` (fixed push of each sheet). It is not a weave number: it is applied on the map, on the CPU,
      and that is why it does not go in the weave's block nor spend bandwidth. Keys: `g` raises the hardness and `v` lowers
      it, 0.1 at a time. */
-  float vividLights = 0.0f;   /* (v1.67) 0..1: the bottom of the picture more vivid, for the lights under the screen (`luces_vivas`) */
   float planos = 0.0f;
   /* Intermediate samples between the two sheets (v0.50). With the two sheets and low hardness the middle stretch is a ramp:
      the gradient between one layer and the other is noticeable. Each sample adds a level half way with its own plateau, so

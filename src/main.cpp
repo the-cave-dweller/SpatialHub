@@ -4801,7 +4801,6 @@ struct ServeCfg {
   double relieveLocal = -1.0; /* the local relief's alpha; -1 = the factory one (1.0), 0 = off (v0.66) */
   double focoIir = -1.0;    /* how far the support plane moves per estimation; -1 = the factory one (0.06) */
   double temblor = -1.0;    /* pixels of shake of the displacement; -1 = the factory one (0.25) */
-  double vividLights = -1.0;   /* (v1.67) `luces_vivas`, 0..1; -1 = not set (0) */
   double crosstalkBase = -1.0;   /* even compensation of the crosstalk, 0..0.25; -1 = the factory one (0.0129) (v0.83) */
   /* Split videos are seen SMOOTHED (one of their two images and the converter's relief) unless told otherwise here (v0.84).
      It is the only place where it is removed: `dividido_suavizado = no`, or the switch in the program's settings. (Plain
@@ -5026,10 +5025,6 @@ static void loadServeCfg(ServeCfg &cfg) {
         if (c == ',') c = '.';
       const double d = std::atof(numero.c_str());
       cfg.crosstalkBase = (d >= 0.0 && d <= 0.25) ? d : -1.0;
-    }
-    else if (k == "luces_vivas") {
-      const double d = leerNumero(v.c_str());
-      cfg.vividLights = (d >= 0.0 && d <= 1.0) ? d : -1.0;
     }
     else if (k == "fase" || k == "paso" || k == "filtro" ||
              k == "relieve" || k == "temblor" || k == "canto" || k == "fase_temblor" ||
@@ -5444,12 +5439,6 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     if (pila->focoIir > 0.0) {
       std::snprintf(valor, sizeof valor, "%.4f", pila->focoIir);
       ::setenv("ODYSSEYVK_FOCO_IIR", valor, 1);
-    }
-    if (pila->vividLights > 0.0) {
-      std::snprintf(valor, sizeof valor, "%.3f", pila->vividLights);
-      ::setenv("ODYSSEYVK_LUCES_VIVAS", valor, 1);
-    } else {
-      ::unsetenv("ODYSSEYVK_LUCES_VIVAS");
     }
     if (pila->crosstalkBase >= 0.0) {
       std::snprintf(valor, sizeof valor, "%.5f", pila->crosstalkBase);
@@ -8038,7 +8027,6 @@ static int cmdServe(int argc, char **argv) {
           cfg.expSinRedMezcla = nuevo.expSinRedMezcla;
           cfg.vrrEn3d = nuevo.vrrEn3d;   /* the performance mode's VRR is valid from the next video */
           cfg.crosstalkBase = nuevo.crosstalkBase;
-          cfg.vividLights = nuevo.vividLights;
           cfg.relieve = nuevo.relieve;
           cfg.divididoSuave = nuevo.divididoSuave;
           cfg.divididoAuto = nuevo.divididoAuto;

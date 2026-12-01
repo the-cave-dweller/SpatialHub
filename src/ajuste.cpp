@@ -35,7 +35,6 @@ const std::vector<Clave> &claves() {
       {"empuje_fondo", "empuje del fondo", -20.0, 20.0, 0.5, false},
       {"empuje_frente", "empuje del frente", -20.0, 20.0, 0.5, false},
       {"planos", "dureza de los dos planos", 0.0, 1.0, 0.05, false},
-      {"luces_vivas", "colores de las luces mas vivos", 0.0, 1.0, 0.05, false},
       {"muestras", "muestras intermedias", 0.0, 3.0, 1.0, true},
       {"temblor", "temblor del desplazamiento", 0.0, 2.0, 0.01, false},
       {"canto", "ancho del puente del canto", 0.0005, 0.05, 0.0005, false},
@@ -349,7 +348,7 @@ std::map<std::string, double> valoresFabrica() {
       {"crosstalk", 0.0},     {"crosstalk_base", 0.0128535}, {"conv", 0.0}, {"rampa_x", 0.0},
       {"rampa_y", 0.0},       {"rampa_x_teclas", 0.0}, {"rampa_y_teclas", 0.0},
       {"fondo", 1.0},         {"frente", 1.0},        {"empuje_fondo", 0.0},
-      {"empuje_frente", 0.0}, {"planos", 0.0},        {"luces_vivas", 0.0},   {"muestras", 0.0},
+      {"empuje_frente", 0.0}, {"planos", 0.0},        {"muestras", 0.0},
       {"temblor", 0.25},      {"canto", 0.004},       {"fase_temblor", 0.0},
       {"relieve", 50.0},      {"apoyo", 55.0},
   };
