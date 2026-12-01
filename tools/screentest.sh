@@ -6,12 +6,13 @@
 #   odysseyvk screentest zones left|right     thirteen columns with a phase each, in nine zones (A1 to C3): where is the dark centred?
 #   odysseyvk screentest phase left|right     the same thirteen columns, over the whole screen
 #   odysseyvk screentest colours left|right   the same thirteen columns, red at the top, green in the middle and blue at the bottom
+#   odysseyvk screentest black left|right     that eye black and the other one in colours, by columns: what is left over, the panel's or the eyes'?
 #   odysseyvk screentest letters              the left eye has to see an L in the nine places and the right one an R
 #   odysseyvk screentest eye                  one eye white and the other black: the open one has to see a single tone
 #
 # Close an eye, do not cover it with the hand: the tracking goes on with one closed. Each test ends by itself (45 s; 90 in zones).
 # Values to try, with the words of serve.conf: fase=0.028 rampa_x=... rampa_y=0.00003 crosstalk_base=0.02 exp_anticipacion=35; and seconds=N.
-# The names in Spanish are valid too: barras, zonas izq|der, fase, letras, ojo.
+# The names in Spanish are valid too: barras, zonas izq|der, fase, colores, negro izq|der, letras, ojo.
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
@@ -30,6 +31,7 @@ for a in "$@"; do
     zones|zonas) what=zones ;;
     phase|fase) what=phase ;;
     colours|colors|colores) what=colours ;;
+    black|negro) what=black ;;
     letters|letras) what=letters ;;
     eye|ojo) what=eye ;;
     left|izq|izquierdo) eye=left ;;
@@ -39,7 +41,7 @@ for a in "$@"; do
     *) what="" ; break ;;
   esac
 done
-if [ -z "$what" ]; then sed -n '5,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; fi
+if [ -z "$what" ]; then sed -n '5,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; fi
 [ -n "$seconds" ] || { [ "$what" = zones ] && seconds=90 || seconds=45; }
 
 dry="${ODYSSEYVK_SOLO_DECIR:-}"
@@ -76,11 +78,12 @@ case "$what" in
   # without the crosstalk's subtraction, which would hide the light that leaks
   phase) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/phase-$eye.png" ODYSSEYVK_PRUEBA=18); crosstalk=${set[crosstalk_base]:-0} ;;
   colours) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/phase-$eye.png" ODYSSEYVK_PRUEBA=20); crosstalk=${set[crosstalk_base]:-0} ;;
+  black) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/black-$eye.png"); crosstalk=${set[crosstalk_base]:-0} ;;
   zones) envs+=("ODYSSEYVK_FUENTE_PNG=$pictures/zones-$eye.png" ODYSSEYVK_PRUEBA=19); crosstalk=${set[crosstalk_base]:-0} ;;
   eye) envs+=(ODYSSEYVK_UN_OJO=$([ "$eye" = right ] && echo 2 || echo 1)) ;;
 esac
 to_env ODYSSEYVK_CROSSTALK_BASE "$crosstalk"
-case "$what" in zones|phase|colours) say="$what, with the $eye eye open and the other one closed" ;; *) say="$what" ;; esac
+case "$what" in zones|phase|colours|black) say="$what, with the $eye eye open and the other one closed" ;; *) say="$what" ;; esac
 echo "$say · $("$bin" --version | tail -1) · ${envs[*]} ${args[*]}"
 [ -z "$dry" ] || exit 0
 

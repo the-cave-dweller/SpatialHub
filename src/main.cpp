@@ -93,7 +93,7 @@ static const char *kUsage =
     "\n"
     "  odysseyvk play ARCHIVO        reproducir un video side-by-side en 3D sin gafas\n"
     "  odysseyvk test                patron de calibracion (disparidades, barras RGB) sobre el panel\n"
-    "  odysseyvk screentest [bars|zones|phase|letters|eye] [left|right]   que ve cada ojo, para afinar la lente\n"
+    "  odysseyvk screentest [bars|zones|phase|colours|black|letters|eye] [left|right]   que ve cada ojo, para afinar la lente\n"
     "                                (docs/SCREEN-TEST.md): barras a cinco profundidades, escaleras de fase por zonas...\n"
     "  odysseyvk doctor              diagnostico: lente, scaler, camara IR, panel, permisos\n"
     "  odysseyvk environment         que ofrece este escritorio (KDE, GNOME, Sway...) y que funciona en el\n"

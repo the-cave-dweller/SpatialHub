@@ -1,10 +1,12 @@
 """screen_pattern.py - the pictures of `odysseyvk screentest` (assets/screentest): text and bars at five depths, in fifteen places of the screen.
 
-  python3 tools/screen_pattern.py OUT.png [letters | phase-left | phase-right | zones-left | zones-right]
+  python3 tools/screen_pattern.py OUT.png [letters | phase-left | phase-right | zones-left | zones-right | black-left | black-right]
 
 With `letters`, another one: nine places with an L that only the left eye has to see and an R that only the right one has to.
 `phase-left` and `phase-right`: thirteen numbered columns, black for that eye and white for the other one. `zones-left` and
-`zones-right`: the same thirteen, small, in each of nine zones (A to C across, 1 to 3 down).
+`zones-right`: the same thirteen, small, in each of nine zones (A to C across, 1 to 3 down). `black-left` and `black-right`: all black
+for that eye; for the other one, five columns of red, green, blue and white, the second and the fourth of them black too: what those two
+look like is the black of the panel and of the eyes, and what the others have besides is what leaks.
 
 Side by side, 3840x2160. Columns A to E are at +6, +3, 0, -4 and -9 points of the panel for each eye (+ comes out of the screen), the
 depths of the test that found the lens field's error on Windows; rows 1 to 3 are the top, the middle and the bottom. A double edge in one
@@ -79,7 +81,24 @@ def zones(white):
     return np.asarray(im).astype(np.float32)
 
 
-if any(a.startswith("zones") for a in sys.argv[2:]):
+def black(lit):
+    im = Image.new("RGB", (W, H), (0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for col in range(5):
+        x0 = round(col * W / 5)
+        for row, colour in enumerate(((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255))):
+            if lit and col % 2 == 0:
+                d.rectangle((x0, row * H // 4, x0 + W // 5 - 1, (row + 1) * H // 4 - 1), fill=colour)
+    for col in range(5):      # the same in both eyes, small and at the edges
+        for y in (34, H - 34):
+            d.rectangle((col * W / 5 + W / 10 - 50, y - 34, col * W / 5 + W / 10 + 50, y + 34), fill=(0, 0, 0))
+            d.text((col * W / 5 + W / 10, y), str(col + 1), font=font(54), fill=(128, 128, 128), anchor="mm")
+    return np.asarray(im).astype(np.float32)
+
+
+if "black-left" in sys.argv[2:] or "black-right" in sys.argv[2:]:
+    views = [black("black-right" in sys.argv[2:]), black("black-left" in sys.argv[2:])]
+elif any(a.startswith("zones") for a in sys.argv[2:]):
     views = [zones("zones-right" in sys.argv[2:]), zones("zones-left" in sys.argv[2:])]
 elif "phase-left" in sys.argv[2:] or "phase-right" in sys.argv[2:]:
     views = [field("phase-right" in sys.argv[2:]), field("phase-left" in sys.argv[2:])]

@@ -21,6 +21,7 @@ tracked, or that it moved a lot, that run does not count.
 | `zones left`, `zones right` | in each of nine zones (A to C across, 1 to 3 down), thirteen columns with a phase each, 0.04 cycles apart; the seventh is the one in use. That eye has to see black | the dark centred on 7 in the nine. «Dark from 5 to 10» is centred on 7.5 |
 | `phase left`, `phase right` | the same thirteen columns over the whole screen | the dark centred on 7 |
 | `colours left`, `colours right` | the same columns, in red at the top, green in the middle and blue at the bottom | the three dark in the same columns. If red is darker further to one side than the others, its phase is another one |
+| `black left`, `black right` | that eye all black; for the other one, columns 1, 3 and 5 in red, green, blue and white, and 2 and 4 black as well | 2 and 4 are the black of the panel (and of the eyes: light goes through a closed eyelid, in red); what 1, 3 and 5 have besides is what leaks |
 | `eye` | one eye white and the other black | the open eye sees a single tone all over the screen |
 
 ## Reading it
