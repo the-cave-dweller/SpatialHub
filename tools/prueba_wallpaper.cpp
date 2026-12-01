@@ -22,12 +22,7 @@ int main() {
   CHECK(back.size() == 2 && back.at("IVM-1234").on && back.at("IVM-1234").file == "/v/My video with tab.mp4" && !back.at("IVM-1234").loop && back.at("IVM-1234").stereo == 2 &&
             back.at("IVM-1234").before == "org.kde.slideshow" && !back.at("SAM-1").on,
         "each monitor's, there and back");
-  Choice mn;
-  mn.many = 160, mn.speed = 40;
-  CHECK(parse(lineOf("k", mn)).at("k").many == 160 && parse(lineOf("k", mn)).at("k").speed == 40 && parse("k\t1\tsnow\t\t1\t0\t").at("k").many == 100 && parse("k\t1\tsnow\t\t1\t0\t\t9000\t1").at("k").many == kMostOf &&
-            parse("k\t1\tsnow\t\t1\t0\t\t9000\t1").at("k").speed == kLeastOf,
-        "how many and how fast; a line of before, as it comes");
-  CHECK(parse("k\t1\tnothing\t\t1\t0\t").at("k").mode == "bubbles", "a scene that is not there");
+  CHECK(!parse("k\t1\tsnow\t\t1\t0\t").at("k").on, "what moves is not a wallpaper");
   CHECK(isVideo("a.MP4") && isVideo("b.webm") && !isVideo("c.jpg") && !isVideo(".mp4") && !isVideo("mp4"), "what is a video");
   CHECK(namedStereo("Deep sea 3D SBS.mp4") && namedStereo("x_HSBS_1080p.mkv") && namedStereo("Reef (side-by-side) 4K.webm") && !namedStereo("absbsolute.mp4") && !namedStereo("3D render.mp4"),
         "two images side by side, by its name");
@@ -39,10 +34,6 @@ int main() {
             !saverName("../x") && !saverName(""),
         "XScreenSaver's, those that are for this");
   CHECK(saverLabel("<?xml?>\n<screensaver name=\"flyingtoasters\" _label=\"FlyingToasters\" gl=\"yes\">", "flyingtoasters") == "FlyingToasters" && saverLabel("", "pipes") == "pipes", "its name");
-  Choice sv;
-  sv.on = true, sv.mode = kSaver, sv.file = "/d/flyingtoasters.mp4";
-  CHECK(applyScript(0, 0, sv).find("'Mode', 'video'") != std::string::npos && applyScript(0, 0, sv).find("'Key', true") != std::string::npos && applyScript(0, 0, sv).find("flyingtoasters.mp4") != std::string::npos,
-        "for Plasma it is a video without its black");
   const std::string y = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
   CHECK(youtube("https://youtu.be/dQw4w9WgXcQ?si=abc") == y && youtube("  https://www.youtube.com/watch?list=PL1&v=dQw4w9WgXcQ&t=4s\n") == y && youtube("https://m.youtube.com/shorts/dQw4w9WgXcQ") == y,
         "a YouTube link, clean");
@@ -60,8 +51,7 @@ int main() {
   CHECK(script.find("g.x != 2560 || g.y != 0") != std::string::npos && script.find("'/v/it\\'s \\\\ here.mp4'") != std::string::npos, "Plasma's script, with the path quoted");
   CHECK(applyScript(0, 0, s, true).find("'Depth', true") != std::string::npos && script.find("'Depth', false") != std::string::npos && depthScript(5, 6, true).find("g.x != 5 || g.y != 6") != std::string::npos,
         "in 3D or in 2D, as Full 3D mode is on or off");
-  CHECK(sceneOf("bubbles") == 0 && sceneOf("gnomes") == kElegant && sceneOf("toast") == 11 && sceneOf("ball") == 4 && sceneOf("video") == -1 && scenes().size() == 12, "the elegant ones first, and the others");
-  CHECK(lookScript(0, 0, "").find("'org.kde.image'") != std::string::npos && applyScript(0, 0, c, false, "/a/b.png").find("'Behind', '/a/b.png'") != std::string::npos, "the picture there was");
+  CHECK(lookScript(0, 0, "").find("'org.kde.image'") != std::string::npos, "the picture there was");
   CHECK(parse("k\t1\trelief\t\t1\t0\t").at("k").mode == kRelief, "Plasma's own, in relief");
   CHECK(restoreScript(0, 0, "").find("org.kde.image") != std::string::npos && restoreScript(0, 0, "org.kde.potd").find("'org.kde.potd'") != std::string::npos, "the one there was, back");
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");

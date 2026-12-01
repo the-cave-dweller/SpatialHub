@@ -31,8 +31,9 @@ public:
   /* where that screen is and what it measures, in the desktop's points */
   static bool where(const std::string &connector, Display &screen);
 
-  /* `model`: the depth network for the videos (empty: without it), `gpu`: its card */
-  bool start(const std::string &connector, const std::string &model, int gpu, std::string *err);
+  /* `model`: the depth network for the videos (empty: without it), `gpu`: its card. `watch`: only to know where the windows are, for a screen saver
+     without 3D: nothing of the desktop changes for it */
+  bool start(const std::string &connector, const std::string &model, int gpu, std::string *err, bool watch = false);
   void stop();
 
   /* our window is already left out of the captures: from then on the screen can be asked for without seeing itself */
@@ -50,12 +51,17 @@ public:
   void give(const Part &part, std::vector<uint8_t> &rgba, int side);
 
   /* «Profundidad en los vídeos», and the wallpaper */
-  void choose(const Options &o, int backdrop, int many = 100, int speed = 100);
+  void choose(const Options &o, int backdrop);
+  /* the screen saver that is out now (screensavers.h; empty = none), in percent how many there are and how fast, and whether it covers the windows */
+  void saver(const std::string &id, int many = 100, int speed = 100, bool covers = false);
+  /* where the windows and the panels are, from the bottom to the top, in widths of the screen, and how near each one is */
+  struct Box { float x = 0, y = 0, w = 0, h = 0, depth = 0; };
+  std::vector<Box> boxes() const;
   /* part of the screen where the wallpaper is seen now, from 0 to 1 */
   double wallpaperSeen() const;
-  /* something is at full screen there: nothing of the wallpaper goes in front of it */
+  /* something is at full screen there: nothing goes in front of it */
   bool fullScreen() const;
-  /* the penguins, or the rodents, as the weave takes them; empty if there are none */
+  /* the screen saver's penguins and the like, as its drawing takes them; empty if there are none */
   std::vector<float> folk() const;
 
   /* for the log: windows on the screen, and maps painted so far and what each one took on average */
