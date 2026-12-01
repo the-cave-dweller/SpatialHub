@@ -592,7 +592,9 @@ struct Overlay::Impl {
   int restSkip = 0;
   long restFrames = 0, restCalls = 0, restLate = 0;
   double restGap = 0.0, restUsual = 0.0;
-  bool restHere = false;          /* the mouse is on it */
+  bool restHere = false;          /* the mouse is on it (with a layer of its own) */
+  bool restMouse = false;         /* (subsurface) the mouse is still the panel's, hidden and without hovering anything */
+  int restW = 0, restH = 0;
   double restX = 0.0, restY = 0.0, restAt = 0.0, restDrawn = -1.0, touched = clockNow();
   static void restConfigure(void *data, zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h) {
     zwlr_layer_surface_v1_ack_configure(ls, serial);
@@ -665,12 +667,32 @@ struct Overlay::Impl {
       rest.phase = attract::Rest::Off;
     }
   }
+  /* as a subsurface it never takes the mouse (KWin sends no enter for one that appears under a mouse that is still, nor another one for the
+     panel when it goes): it stays on the panel, which wakes it. These are what that enter and that leave did */
+  bool restRules() const { return restSub && (rest.phase == attract::Rest::Entering || rest.phase == attract::Rest::On); }
+  void restTakesMouse() {
+    restMouse = true;
+    restX = restY = -1.0;
+    if (ratonDentro && escala > 0.0) restX = (ratonX - ox) / escala, restY = (ratonY - oy) / escala;
+    hud.setMouse(-1.0f, -1.0f);
+    firmaVista = -1;
+    if (pointer && pointerIn && !ratonEnVelo) wl_pointer_set_cursor(pointer, serialPuntero, nullptr, 0, 0);
+  }
+  void restGivesMouse() {
+    if (!restMouse) return;
+    restMouse = false;
+    if (ratonDentro) hud.setMouse((float)ratonX, (float)ratonY);
+    firmaVista = -1;
+    cursorEsquina = cursorBarra = false, cursorShape = 0;
+    if (pointerIn && !ratonEnVelo) ponCursor(serialPuntero);
+  }
   /* they go back; from now on the mouse is the panel's again */
   void restOut() {
     touched = clockNow();
     if (rest.phase != attract::Rest::Entering && rest.phase != attract::Rest::On) return;
     rest.wake(touched);
-    if (restSurf && comp) {
+    restGivesMouse();
+    if (restLayer && restSurf && comp) {
       wl_region *none = wl_compositor_create_region(comp);
       wl_surface_set_input_region(restSurf, none);
       wl_region_destroy(none);
@@ -679,7 +701,9 @@ struct Overlay::Impl {
   }
   /* outside the callbacks: what has gone is taken away */
   void restTick() {
+    if (restRules() && elegido && elegido->anchoLog > 0 && (elegido->anchoLog != restW || elegido->altoLog != restH)) restOut();   /* the monitor's scale or mode has changed */
     if (!restSurf || rest.shown()) return;
+    restGivesMouse();
     if (restFrames > 1) {
       std::printf("[rest] %ld frames in %.1f s (%ld calls of the compositor): the usual gap %.1f ms, the longest %.1f, %ld late\n", restFrames, clockNow() - restAt, restCalls, 1000.0 * restUsual,
                   1000.0 * restGap, restLate);
@@ -811,7 +835,7 @@ struct Overlay::Impl {
   }
   /* the ring, while it opens, and the colour if the mode changed */
   void cursorTick() {
-    if (!pointerIn || cursorOculto || cursorEsquina || cursorBarra) return;
+    if (!pointerIn || cursorOculto || cursorEsquina || cursorBarra || restMouse) return;
     if (const bool big = Overlay::bigCursor(); big != bigShown) {   /* (v1.59) the setting was changed */
       bigShown = big;
       ponCursor(serialPuntero);
@@ -1687,6 +1711,13 @@ struct Overlay::Impl {
       wl_pointer_set_cursor(s->pointer, serial, nullptr, 0, 0);
       return;
     }
+    if (s->restRules() && sobre == s->surf) {   /* the covers are out and the mouse comes in, from another monitor */
+      s->pointerIn = s->ratonDentro = true, s->ratonEnVelo = false;
+      s->restX = wl_fixed_to_double(sx), s->restY = wl_fixed_to_double(sy);
+      s->ratonX = s->ox + s->restX * s->escala, s->ratonY = s->oy + s->restY * s->escala;
+      wl_pointer_set_cursor(s->pointer, serial, nullptr, 0, 0);
+      return;
+    }
     if (s->restSurf == nullptr) s->touched = clockNow();
     s->cursorEsquina = s->cursorBarra = false;   /* it has just come in with the arrow: what it is on decides in the next movement */
     s->pointerIn = true;
@@ -1975,6 +2006,13 @@ struct Overlay::Impl {
     Impl *s = static_cast<Impl *>(data);
     if (s->restHere) {
       if (std::hypot(wl_fixed_to_double(sx) - s->restX, wl_fixed_to_double(sy) - s->restY) >= attract::kStill) s->restOut();
+      return;
+    }
+    if (s->restRules() && !s->ratonEnVelo) {
+      const double x = wl_fixed_to_double(sx), y = wl_fixed_to_double(sy);
+      s->ratonX = s->ox + x * s->escala, s->ratonY = s->oy + y * s->escala;
+      if (s->restX < 0.0) s->restX = x, s->restY = y;
+      if (std::hypot(x - s->restX, y - s->restY) >= attract::kStill) s->restOut();
       return;
     }
     if (s->restLayer) s->restOut();   /* on the panel, with the covers out: their layer has been left behind it */
@@ -2431,12 +2469,18 @@ bool Overlay::restShow(const std::vector<RestCover> &covers, std::string *err, c
      what appears without taking the focus goes under the active window, also in the same layer. SEEN in a separate KWin (6.8.3): the covers
      turning behind the settings, and the mouse, which was on the panel, did not wake them (Rodolfo: «el sistema acaba de mostrar el 3d view de
      los juegos detras de la pantalla principal de settings») */
-  if (s.subComp && s.layer && s.lienzoPuesto && s.logAncho > 0 && s.logAlto > 0) {
+  /* the monitor's size now, not that of when the panel was opened */
+  s.restW = s.elegido && s.elegido->anchoLog > 0 ? s.elegido->anchoLog : s.logAncho, s.restH = s.elegido && s.elegido->altoLog > 0 ? s.elegido->altoLog : s.logAlto;
+  if (s.subComp && s.layer && s.lienzoPuesto && s.restW > 0 && s.restH > 0) {
     s.restSub = wl_subcompositor_get_subsurface(s.subComp, s.restSurf, s.surf);
     wl_subsurface_set_position(s.restSub, -s.margenIzq, -s.margenArr);
     wl_subsurface_set_desync(s.restSub);   /* it draws at its own pace: the panel is not painted meanwhile */
+    wl_region *none = wl_compositor_create_region(s.comp);
+    wl_surface_set_input_region(s.restSurf, none);   /* the mouse goes through it: see restRules */
+    wl_region_destroy(none);
     wl_surface_commit(s.surf);             /* its place takes effect with the panel's commit */
-    s.restOpen(s.logAncho, s.logAlto);
+    s.restTakesMouse();
+    s.restOpen(s.restW, s.restH);
     wl_display_flush(s.dpy);
     if (s.rest.shown()) return true;
     s.restTick();
