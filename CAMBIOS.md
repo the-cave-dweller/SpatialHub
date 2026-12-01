@@ -56,6 +56,9 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **La prioridad del visor en la tarjeta** depende de lo que se ve: «default realtime on videos, high on games, remember if the user changes those». Dos claves en `serve.conf`, `prioridad_video`
   (tiempo real de fábrica) y `prioridad_juego` (alta), y dos filas en Ajustes → FLUIDEZ. La clave de antes, `exp_prioridad`, sigue valiendo para quien la escribió: `normal` y `alta` para las dos, `tiempo_real` para los
   vídeos (en los juegos, a lo sumo alta). Un juego nativo de Linux que abre Steam cuenta como juego; otro que no se reconozca, como vídeo. Como el permiso ya no es solo de quien la eligió, `install.sh` se lo da a `odysseyvk-priority` salvo que las dos estén en `normal`.
+- **La mancha de `3DStackCorrection_A.png`**: Rodolfo, «esa mancha que llevo pidiendo años limpiar aquí» y «solo el mapa negro». Limpia: los 311 puntos de 253–255 de la esquina de abajo a la izquierda son
+  ahora 0, que es lo que el visor de Vulkan ya leía desde la v0.59; el resto del fichero es igual punto por punto. En `odysseyvk play` (OpenGL) y en las herramientas de prueba, que leían el fichero tal cual,
+  la mancha ya no está. Su copia en uso (`~/.config/odysseyvk/calib`) también, con respaldo al lado (`.con-la-mancha`).
 - **SIN MEDIR**: cómo se ven Suave e Intenso (nadie los ha visto en el panel, y hace falta `odysseyvk screentest` antes de publicarlos), Nativa (0 muestras) y Neural en un juego (0: las 9 que había son los
   valores iniciales), el pivote 0 de fábrica, sentarse a más de 90 cm, y el cansancio tras una película. La línea `[foco] auto` lleva ahora la fuerza, el reposo y lo que se movió el plano en esos 5 s, para poder
   medirlo. La prioridad nueva no se ha probado en el sistema: hay que instalar.
