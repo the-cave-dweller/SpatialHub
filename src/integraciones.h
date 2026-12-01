@@ -63,6 +63,7 @@ struct Juego {
   bool propia = false;      /* its line cannot be read: it is left as it is */
   std::string nfExe;        /* the NEURAL_FORGE_TARGET_EXE its line brought (if Neural Forge does not give it) */
   std::string nfGpu;        /* (v1.18) the NEURAL_FORGE_OFFLOAD_GPU its line brought, if it is not secundariaNf's */
+  std::vector<std::pair<int, std::string>> offers;   /* (v1.90) what was added to its line from Steam and is offered for the lists: ownlist::Kind and the piece */
 };
 struct Estado {
   Ajustes todos;            /* complete: the defaults with what was changed on top */
@@ -86,6 +87,14 @@ std::string sinCapa(const std::string &appid);
   The upscaling turns gamescope on; turning gamescope off turns the upscaling off (Rodolfo: «la casilla de reescalado
   Gamescope, que al activarla se active lo de gamescope») */
 void fijar(Estado &e, const std::string &appid, const std::string &clave, const std::string &valor);
+/* (v1.90) how many pieces are offered, of all the games. It is looked at again only if Steam's file or ours changes */
+struct Offer {
+  std::string appid;
+  ownlist::Kind kind;
+  std::string piece;
+};
+std::vector<Offer> offers(const Estado &e);
+size_t offersNow(const std::vector<std::string> &appids);
 /* the game takes everything from everybody's again (and if its line could not be read, OdysseyVK starts carrying it) */
 void comoTodos(Estado &e, const std::string &appid);
 

@@ -1766,6 +1766,26 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   Hud::ItemPanel sec;
   sec.tipo = Hud::ItemPanel::Seccion;
 
+  /* (v1.90) what was changed from Steam, offered for the lists (ownlist.h, integ::offers) */
+  auto offerRows = [&] {
+    std::vector<integ::Offer> news;
+    for (const integ::Offer &o : integ::offers(e))
+      if (jid.empty() || o.appid == jid) news.push_back(o);
+    if (news.empty()) return;
+    Hud::ItemPanel so;
+    so.tipo = Hud::ItemPanel::Seccion, so.rotulo = idioma::tr("CAMBIASTE EN STEAM");
+    pon(so, "");
+    const std::string what[ownlist::kKinds] = {idioma::tr("Parámetro"), idioma::tr("Comando"), idioma::tr("Opción del juego"), idioma::tr("Opción de gamescope")};
+    for (const integ::Offer &o : news) {
+      Hud::ItemPanel b;
+      b.tipo = Hud::ItemPanel::Boton, b.rotulo = o.piece, b.nota = what[o.kind] + " · " + nombreDeJuego(juegos, o.appid);
+      b.valorTexto = idioma::tr("Añadir a mi lista"), b.valor = true, b.borrable = true;
+      b.ayuda = idioma::tr("Lo pusiste en las opciones de lanzamiento de Steam y ya va en ese juego. Añadirlo lo deja en tu lista, para encenderlo en otros; el aspa deja de ofrecerlo.");
+      pon(b, "integ:offer:" + std::to_string((int)o.kind) + ":" + o.appid + ":" + o.piece);
+    }
+  };
+  if (jid.empty()) offerRows();
+
   /* a game's: its name at the top and the button to go back to everybody's */
   if (!jid.empty()) {
     Hud::ItemPanel b;
@@ -1775,6 +1795,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
                                                        : idioma::tr("Como todos los juegos: lo que cambies aquí será solo de este");
     b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;
     pon(b, "integ:volver");
+    offerRows();
     if (hayJuego && jj->second.propia) {
       Hud::ItemPanel in;
       in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Su línea de Steam no la sé leer, así que OdysseyVK no la toca");
@@ -2366,6 +2387,30 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     g_edit = Edicion{};
     g_edit.id = "integ:" + que;
     if (aviso) *aviso = idioma::tr("escribe y pulsa Intro para guardarlo (Esc lo deja como estaba)");
+    return true;
+  }
+  if (que.rfind("offer:", 0) == 0) {   /* (v1.90) something added from Steam: to the list, or not to be offered any more */
+    const size_t a = que.find(':', 6), b = a == std::string::npos ? a : que.find(':', a + 1);
+    const int n = std::atoi(que.c_str() + 6);
+    if (b == std::string::npos || n < 0 || n >= ownlist::kKinds) return false;
+    const std::string id = que.substr(a + 1, b - a - 1), piece = que.substr(b + 1);
+    const auto j = e.juegos.find(id);
+    if (j == e.juegos.end()) return false;
+    if (sub != 3) {
+      std::vector<std::string> list = readOwn((ownlist::Kind)n);
+      if (std::find(list.begin(), list.end(), piece) == list.end()) list.push_back(piece);
+      if (!saveOwn((ownlist::Kind)n, list)) return false;
+    }
+    /* in the list it is in it for all the games that had it; not offered, only for this one */
+    for (auto &one : e.juegos)
+      if (sub != 3 || one.first == id)
+        one.second.offers.erase(std::remove(one.second.offers.begin(), one.second.offers.end(), std::make_pair(n, piece)), one.second.offers.end());
+    std::string err;
+    if (!integ::guardar(e, &err)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
+      return true;
+    }
+    if (aviso) *aviso = sub == 3 ? idioma::trf("{} no se vuelve a ofrecer", {piece}) : idioma::trf("{} está en tu lista: enciéndelo donde quieras", {piece});
     return true;
   }
   if (que.rfind("ownnew:", 0) == 0) {
@@ -4566,6 +4611,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         st.actualizacion.empty() ? std::string("OdysseyVK ") + ODYSSEYVK_VERSION : idioma::trf("Hay la {}", {st.actualizacion}),
         notaFg(),   /* (v1.18) FG's: the running game's multiplier (X2, X3, X4) or Apagada */
         std::string(idioma::tr(efectosTodos ? "Encendidos" : "Apagados"))};
+    /* (v1.90) something was changed from Steam: the tab says so without hovering it */
+    st.pestanasAviso.assign(st.pestanas.size(), false);
+    if (const size_t n = integ::offersNow(idsDe(juegos)); n > 0 && !g_sobreVideo) {
+      st.pestanasNota[2] = n == 1 ? std::string(idioma::tr("1 cambio en Steam")) : idioma::trf("{} cambios en Steam", {std::to_string(n)});
+      st.pestanasAviso[2] = true;
+    }
     auto onOff = [](bool b) { return std::string(idioma::tr(b ? "Encendido" : "Apagado")); };
     /* (v1.18) over a video, in the place of Integraciones (the games' Steam line: no use there) goes the videos' upscaling.
        Rodolfo: «en videos se puede mostrar una seccion de upscaling en lugar de integraciones?» */

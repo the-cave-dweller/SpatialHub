@@ -207,6 +207,16 @@ inline std::vector<std::string> typed(Kind k, const std::string &text) {
   return v;
 }
 
+/* (v1.90) what a Steam line changed by hand carries that it did not before, in pieces that can go in the list. Rodolfo: «que se detecten
+   modificaciones a la linea de lanzamiento de lado de steam y se ofrezca añadir el cambio como comando personalizado» */
+inline std::vector<std::string> added(Kind k, const std::string &before, const std::string &now) {
+  std::vector<std::string> v;
+  const std::vector<Piece> old = pieces(k, before, {});
+  for (const Piece &p : pieces(k, now, {}))
+    if (check(k, p.text) == kOk && std::none_of(old.begin(), old.end(), [&](const Piece &o) { return o.text == p.text; }) && std::find(v.begin(), v.end(), p.text) == v.end()) v.push_back(p.text);
+  return v;
+}
+
 /* ---- the list ---- */
 inline std::vector<std::string> fromText(Kind k, const std::string &t) {
   std::vector<std::string> v;

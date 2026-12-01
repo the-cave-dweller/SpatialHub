@@ -1235,6 +1235,17 @@ T = {
 "Juegos vuelve a ser una pestaña en esta pantalla": ("Games is a tab again on this screen", "Jeux redevient un onglet sur cet écran", "Spiele ist auf diesem Bildschirm wieder ein Tab", "在此屏幕上游戏恢复为标签页", "この画面ではゲームがタブに戻りました"),
 "Juegos, en la mitad derecha de esta pantalla": ("Games, in the right half of this screen", "Jeux, dans la moitié droite de cet écran", "Spiele, in der rechten Hälfte dieses Bildschirms", "游戏在此屏幕右半边", "ゲームをこの画面の右半分に表示"),
 "Juegos, en la mitad izquierda de esta pantalla": ("Games, in the left half of this screen", "Jeux, dans la moitié gauche de cet écran", "Spiele, in der linken Hälfte dieses Bildschirms", "游戏在此屏幕左半边", "ゲームをこの画面の左半分に表示"),
+"CAMBIASTE EN STEAM": ("YOU CHANGED IN STEAM", "MODIFIÉ DANS STEAM", "IN STEAM GEÄNDERT", "你在 STEAM 中的更改", "STEAM での変更"),
+"Parámetro": ("Parameter", "Paramètre", "Parameter", "参数", "パラメーター"),
+"Comando": ("Command", "Commande", "Befehl", "命令", "コマンド"),
+"Opción del juego": ("Game option", "Option du jeu", "Spieloption", "游戏选项", "ゲームのオプション"),
+"Opción de gamescope": ("gamescope option", "Option de gamescope", "Gamescope-Option", "gamescope 选项", "gamescope のオプション"),
+"Añadir a mi lista": ("Add to my list", "Ajouter à ma liste", "Zu meiner Liste", "添加到我的列表", "一覧に追加"),
+"Lo pusiste en las opciones de lanzamiento de Steam y ya va en ese juego. Añadirlo lo deja en tu lista, para encenderlo en otros; el aspa deja de ofrecerlo.": ("You put it in Steam's launch options and that game already has it. Adding it leaves it in your list, to turn it on in others; the cross stops offering it.", "Vous l'avez mis dans les options de lancement de Steam et ce jeu l'a déjà. L'ajouter le laisse dans votre liste, pour l'activer ailleurs ; la croix cesse de le proposer.", "Du hast es in Steams Startoptionen gesetzt, dieses Spiel hat es schon. Hinzufügen legt es in deine Liste, um es anderswo einzuschalten; das Kreuz bietet es nicht mehr an.", "你在 Steam 启动选项中设置了它，该游戏已在使用。添加后会留在列表中，可在其他游戏启用；点叉号则不再提示。", "Steam の起動オプションで設定済みで、そのゲームにはすでに適用されています。追加すると一覧に残り、ほかのゲームでもオンにできます。×で今後は表示しません。"),
+"{} no se vuelve a ofrecer": ("{} will not be offered again", "{} ne sera plus proposé", "{} wird nicht mehr angeboten", "不再提示 {}", "{} は今後表示しません"),
+"{} está en tu lista: enciéndelo donde quieras": ("{} is in your list: turn it on wherever you like", "{} est dans votre liste : activez-le où vous voulez", "{} steht in deiner Liste: einschalten, wo du willst", "{} 已在列表中：可在任意游戏启用", "{} を一覧に追加しました。好きな所でオンにできます"),
+"1 cambio en Steam": ("1 change in Steam", "1 changement dans Steam", "1 Änderung in Steam", "Steam 中有 1 处更改", "Steam で変更 1 件"),
+"{} cambios en Steam": ("{} changes in Steam", "{} changements dans Steam", "{} Änderungen in Steam", "Steam 中有 {} 处更改", "Steam で変更 {} 件"),
 }
 
 from traducciones_ru import RU

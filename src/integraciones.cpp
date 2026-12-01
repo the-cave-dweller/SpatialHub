@@ -411,6 +411,11 @@ Estado cargar() {
       else if (k == ".propia") j.propia = v == "1";
       else if (k == ".nf_exe") j.nfExe = v;
       else if (k == ".nf_gpu") j.nfGpu = v;
+      else if (k == ".nuevo") {   /* (v1.90) «1 gamemoderun» */
+        const int kind = std::atoi(v.c_str());
+        const size_t sp = v.find(' ');
+        if (sp != std::string::npos && kind >= 0 && kind < ownlist::kKinds) j.offers.emplace_back(kind, strTrim(v.substr(sp + 1)));
+      }
       else if (deFabrica().count(k)) j.propios[k] = v;
     }
   }
@@ -435,6 +440,7 @@ bool guardar(const Estado &e, std::string *err) {
     if (j.propia) t += ".propia = 1\n";
     if (!j.nfExe.empty()) t += ".nf_exe = " + j.nfExe + "\n";
     if (!j.nfGpu.empty()) t += ".nf_gpu = " + j.nfGpu + "\n";
+    for (const auto &o : j.offers) t += ".nuevo = " + std::to_string(o.first) + " " + o.second + "\n";
   }
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(rutaConf()).parent_path(), ec);
@@ -1412,6 +1418,33 @@ double factorMako(const Ajustes &a) {
   return std::max(1.0, std::min(2.0, s / r));
 }
 
+/* (v1.90) see integraciones.h. Not those that are in the user's lists already */
+std::vector<Offer> offers(const Estado &e) {
+  std::vector<Offer> v;
+  std::vector<std::string> lists[ownlist::kKinds];
+  for (int k = 0; k < ownlist::kKinds; k++) {
+    std::string t;
+    readSmallFile(rutaConfigOdyssey(ownlist::about((ownlist::Kind)k).file), t);
+    lists[k] = ownlist::fromText((ownlist::Kind)k, t);
+  }
+  for (const auto &[id, j] : e.juegos)
+    for (const auto &o : j.offers)
+      if (std::find(lists[o.first].begin(), lists[o.first].end(), o.second) == lists[o.first].end()) v.push_back({id, (ownlist::Kind)o.first, o.second});
+  return v;
+}
+size_t offersNow(const std::vector<std::string> &appids) {
+  static std::string seen;
+  static size_t n = 0;
+  std::string now = std::to_string(appids.size()) + sello(rutaLocalconfig()) + sello(rutaConf());
+  for (int k = 0; k < ownlist::kKinds; k++) now += sello(rutaConfigOdyssey(ownlist::about((ownlist::Kind)k).file));
+  if (now == seen) return n;
+  seen = now;
+  Estado e = cargar();
+  std::map<std::string, std::string> steam;
+  if (leerSteam(steam, nullptr)) sincronizar(e, appids, steam);
+  return n = offers(e).size();
+}
+
 /* ---- bringing up to date and writing ---- */
 bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::map<std::string, std::string> &steam) {
   bool cambio = false;
@@ -1436,6 +1469,17 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
       const auto t = e.todos.find(k);
       if ((t != e.todos.end() ? t->second : deFabrica().at(k)) == v) j.propios.erase(k);
       else j.propios[k] = v;
+    }
+    /* (v1.90) what was added there is offered for the lists; what is no longer in the line, not any more */
+    for (int k = 0; k < ownlist::kKinds; k++) {
+      const char *key = ownlist::about((ownlist::Kind)k).key;
+      const auto now = nueva.ajustes.find(key);
+      const std::string text = now == nueva.ajustes.end() ? std::string() : now->second;
+      j.offers.erase(std::remove_if(j.offers.begin(), j.offers.end(), [&](const auto &o) { return o.first == k && !ownlist::isSet((ownlist::Kind)k, text, {}, o.second); }), j.offers.end());
+      if (!hayVieja) continue;
+      const auto old = vieja.ajustes.find(key);
+      for (const std::string &p : ownlist::added((ownlist::Kind)k, old == vieja.ajustes.end() ? std::string() : old->second, text))
+        if (std::find(j.offers.begin(), j.offers.end(), std::make_pair(k, p)) == j.offers.end()) j.offers.emplace_back(k, p);
     }
     if (!nueva.nfExe.empty()) j.nfExe = nueva.nfExe;
     if (nueva.ajustes.count("nf_offload") && nueva.ajustes.at("nf_offload") == "1") j.nfGpu = nueva.nfGpu;   /* (v1.18) */
