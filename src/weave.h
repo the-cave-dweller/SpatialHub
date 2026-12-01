@@ -94,11 +94,14 @@ CornerAttrs lensCorner(const LensField &f, const EyePose &e, int W, int H, doubl
 
 /* Analytical model of the lens's field. The lens's are the factory numbers of the unit the program is made with (pitch
    5.415583495 subpixels, slant 0.2892290216, height of the stack 0.2262112749 cm, index 1.52), as lensFromNumbers works them
-   out; the phase at the corner, the pixel and the nominal distance were captured from another G90XF (see README). */
+   out; the phase at the corner, the pixel and the nominal distance were captured from another G90XF (see README).
+   (v1.63) The phase at the corner carries half a cycle more than what was captured (0.2305, 0.4150 and 0.5996). With the field right
+   and that phase, Rodolfo saw the left eye's letter with the right one and the other way round (tools/prueba-pantalla.sh letras):
+   before, the field's error and the ramps tuned by eye had it turned */
 struct LensField {
   double kx = 0.5539569287;      /* phase cycles per pixel in x */
   double ky = 0.1602204205;      /* phase cycles per pixel in y (the lens's slope) */
-  double c00[3] = {0.23046875, 0.4150390625, 0.599609375}; /* phase at the top left corner */
+  double c00[3] = {0.73046875, 0.9150390625, 1.099609375}; /* phase at the top left corner */
   double pxPcm = 0.01554;        /* pixel pitch, cm */
   double slant = 0.2892290216;   /* lenticular slope */
   double ezEffRef = 86.45655881; /* effective depth of the stack at the nominal distance */

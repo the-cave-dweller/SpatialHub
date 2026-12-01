@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The screen tests that found the lens field's error (1.63), on the real panel: it turns the lens and the tracking on, as a video would.
-# With no 3D open. ESC ends each one.
+# With no 3D open. Each one ends by itself after 45 s (SEGUNDOS=N for another time), or with Ctrl+C in this terminal: not Ctrl+Z, which
+# leaves the camera and the lens taken.
 #
 #   tools/prueba-pantalla.sh barras           text and bars at five depths, at the top, the middle and the bottom
 #   tools/prueba-pantalla.sh barras antes     the same with the INSTALLED program and serve.conf's ramps, to compare
@@ -18,9 +19,13 @@ hub="${XDG_STATE_HOME:-$HOME/.local/state}/odysseyvk/hub"
 what="${1:-barras}" when="${2:-ahora}"
 if [ -r "$hub" ] && ! grep -q '^sesion = ninguna' "$hub"; then echo "a 3D session is open: close it first" >&2; exit 1; fi
 
+# one at a time: two would take the camera from each other
+other=$(pgrep -f 'odysseyvk test ' || true)
+if [ -n "$other" ]; then echo "another test is open (PID $(echo $other)): close it first (if it was paused with Ctrl+Z: fg, then Ctrl+C)" >&2; exit 1; fi
+
 # a key of serve.conf (the program's own comment and decimal rules); empty without it
 valor() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "${2:-$conf}" 2>/dev/null | tail -1 | sed 's/[[:space:]]#.*//; s/[[:space:]]*$//; s/,/./g'; }
-envs=() args=(test --sbs --sin-suavizado --track)
+envs=() args=(test --sbs --sin-suavizado --track --segundos "${SEGUNDOS:-45}")
 [ "$what" != letras ] || envs+=(ODYSSEYVK_CONGELA=8)   # the pose stays still 8 s after the face is seen
 pon() { local v; v=$(valor "$1" "${3:-$conf}"); [ -z "$v" ] || envs+=("$2=$v"); }
 pasa() { local v; v=$(valor "$1" "${3:-$conf}"); [ -z "$v" ] || args+=("$2" "$v"); }
@@ -45,7 +50,7 @@ case "$what" in
   ojo)
     [ "$when" != antes ] || { echo "«ojo» needs 1.63" >&2; exit 1; }
     envs+=("ODYSSEYVK_UN_OJO=1" "ODYSSEYVK_CONGELA=6") ;;
-  *) sed -n '2,12p' "${BASH_SOURCE[0]}"; exit 2 ;;
+  *) sed -n '2,13p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
 echo "$("$bin" --version | tail -1): ${envs[*]} ${args[*]}"
 [ -z "${ODYSSEYVK_SOLO_DECIR:-}" ] || exit 0

@@ -52,6 +52,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   (`src/lens_tuning.h`, `tools/prueba_lens_tuning.cpp`); lo que se ponga después es de cada uno y no se vuelve a tocar.
 - **`lente = paso inclinación d n`**, los cuatro números de fábrica de la lente de cada unidad, si se conocen. Sin la línea, los de la unidad
   de Rodolfo (en la entrada de abajo): de los de antes, que eran de otro G90XF, los separan 0,37 ciclos en el alto de la pantalla.
+- **Los ojos, en su sitio**: con el campo bien y la fase de esquina que se capturó de otra unidad, Rodolfo, tapándose un ojo en
+  la prueba de las letras: «I see L on right and R on left». La fase de esquina lleva medio ciclo más. Las pruebas se hacen con
+  `tools/prueba-pantalla.sh` (`letras`, `barras`, `ojo`) y, sin pantalla, con `tools/check_eye_views.py`: la luz que va al otro ojo
+  por el modelo de la lente es el 0,6 % en la peor zona; en la 1.62 con las rampas, el 85 %.
 - Lo que se ajustó a ojo antes de esto (anticipación, filtro, paralaje, modo OEM) conviene volverlo a mirar. Rodolfo lo
   juzgó en Windows sobre un vídeo («Bien, limpio»); en Linux y sobre un juego está por ver.
 
