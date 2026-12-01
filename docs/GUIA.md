@@ -20,11 +20,10 @@ Qué hace:
 El entrelazado usa el modelo analítico del oráculo de Dimenco (`FillAttributes`) capturado y
 validado en el repositorio `Linux_3D_SBS_Player`, reimplementado en C++ y verificado contra él
 (desviación < 2e-6 en los cuatro atributos de los esquinas, en la posición de ojo de trabajo y
-desplazada). Las constantes del panel (`kx`, `ky`, rampa de fase por canal, paso de lente,
-inclinación) son las capturadas de **otro** G90XF. Lo propio de cada unidad lo guarda el monitor en
-`3dstack.eini` (va dentro de lo que contesta a `SR+CAL3D`, un 7z cifrado, junto a los dos mapas de
-corrección), y ese archivo no se puede leer; por eso el paso de esta unidad se afina contra la
-lente con `rampa_x` y `rampa_y` (ver «Calibrar el paso contra la lente»).
+desplazada). Desde la 1.63 los números de la lente (paso, inclinación, altura
+e índice) son por defecto los de fábrica de la unidad con que se hace el programa; la fase de la
+esquina por canal sigue siendo la capturada de **otro** G90XF. Quien sepa los de su unidad los pone en `serve.conf`
+(`lente = paso inclinación d n`). Los que se usaban antes son `lente = 5,415783 0,288933 0,222743 1,515519`.
 
 ## Requisitos
 

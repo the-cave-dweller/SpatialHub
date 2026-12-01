@@ -53,7 +53,9 @@ def main():
     args = [os.path.join(ROOT, "build", "odysseyvk"), "weave", "--solid"]
     if not use_corr:
         args.append("--no-corr")
-    subprocess.run(args + ["--out", PNG], check=True, cwd=ROOT)
+    # the oracle is of another G90XF: its lens, written as `lente`
+    lens = dict(os.environ, ODYSSEYVK_LENTE="5.415783087 0.2889328503 0.222742569201 1.51551876435")
+    subprocess.run(args + ["--out", PNG], check=True, cwd=ROOT, env=lens)
     img = png_to_array(PNG)
 
     o = LinuxOracle(W, H, parametric=True)

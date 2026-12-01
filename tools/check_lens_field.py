@@ -11,7 +11,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-PX, FX, SLANT = 0.01554, 5.23903, 0.28893          # LensField's own
+PX, FX, SLANT = 0.01554, 5.30512527, 0.2892290216   # LensField's own
 if os.environ.get("ODYSSEYVK_LENTE"):              # as lensOfThisUnit()
     pitch, SLANT, d, n = (float(x.replace(",", ".")) for x in os.environ["ODYSSEYVK_LENTE"].split())
     FX = d / (n * pitch / 3.0 * PX)

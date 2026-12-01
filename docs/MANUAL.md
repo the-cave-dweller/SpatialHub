@@ -19,10 +19,10 @@ What it does:
 
 The interlacing uses the analytical model of Dimenco's oracle (`FillAttributes`), captured and validated in the
 `Linux_3D_SBS_Player` repository, reimplemented in C++ and checked against it (deviation < 2e-6 in the corners' four attributes, at
-the working eye position and displaced). The panel's constants (`kx`, `ky`, phase ramp per channel, lens pitch, slant) are those
-captured from **another** G90XF. Each unit's own are kept by the monitor in `3dstack.eini` (it goes inside what it answers to
-`SR+CAL3D`, an encrypted 7z, next to the two correction maps), and that file cannot be read; that is why this unit's pitch is
-refined against the lens with `rampa_x` and `rampa_y` (see “Calibrating the pitch against the lens”).
+the working eye position and displaced). Since 1.63 the lens's numbers (pitch, slant, height and
+index) are by default the factory ones of the unit the program is made with; the phase at the corner, per channel, is still the one captured
+from **another** G90XF. Whoever knows their unit's puts them in `serve.conf` (`lente = pitch slant d n`). The ones used before are
+`lente = 5,415783 0,288933 0,222743 1,515519`.
 
 ## Requirements
 

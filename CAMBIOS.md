@@ -50,8 +50,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   pantalla y a una distancia (faltaban -0,00115 y +0,00066; a ojo se había llegado a -0,00124 y +0,0006) y con el campo
   bien estropean la imagen. El servicio deja esas líneas como comentario y el fichero de antes en `serve.conf.antes-1.63`
   (`src/lens_tuning.h`, `tools/prueba_lens_tuning.cpp`); lo que se ponga después es de cada uno y no se vuelve a tocar.
-- **`lente = paso inclinación d n`**, los cuatro números de fábrica de la lente de cada unidad, si se conocen. Sin la línea
-  siguen los del G90XF con que se hizo. Con los de otra unidad la diferencia es de 0,37 ciclos en el alto de la pantalla.
+- **`lente = paso inclinación d n`**, los cuatro números de fábrica de la lente de cada unidad, si se conocen. Sin la línea, los de la unidad
+  de Rodolfo (en la entrada de abajo): de los de antes, que eran de otro G90XF, los separan 0,37 ciclos en el alto de la pantalla.
 - Lo que se ajustó a ojo antes de esto (anticipación, filtro, paralaje, modo OEM) conviene volverlo a mirar. Rodolfo lo
   juzgó en Windows sobre un vídeo («Bien, limpio»); en Linux y sobre un juego está por ver.
 
@@ -86,6 +86,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   | lisos, A 27 | 0,028 y 0,032 | 0,094 y 0,082 |
   | neutros, A 0 (lo que se ponía si faltaban) | 0,086 y 0,118 | 0,132 y 0,186 |
 
+- **Los cuatro números de la lente también** (Rodolfo: «Sí, también»): `LensField` lleva los de fábrica de su unidad (5,415583495 · 0,2892290216 ·
+  0,2262112749 · 1,52) y quien ponga `lente` manda. MEDIDO: el campo por defecto es el que daba `lente` con esos números (diferencia relativa de 7,5e-10 en las
+  cuatro esquinas) y el sombreador de Vulkan lo lee bien (`check_lens_field.py`, las doce). La fase de la esquina sigue siendo la capturada de otro G90XF. En
+  Windows, con ellos, la portadora cae donde la de Samsung en este panel; en Linux sobre la lente está por mirar, y en otras unidades, por medir. Para volver a
+  los de antes: `lente = 5,415783 0,288933 0,222743 1,515519`. El registro decía «not understood» si `lente` era igual a la de por defecto: arreglado.
+- **Lo que dejó Claude en Windows para Linux** (`windows-port/linux-improvements`): los cinco están tomados. 01 (la cabeza), 02 (los bordes) y 03 (los planos) en la
+  1.42, y el 02 apagado desde la 1.43 (`ODYSSEYVK_DEPTH_EDGES`); 04 y 05 (la lente), en la 1.63.
 - **Lo que le cuesta a otro la cámara de esta unidad no está medido**: no hay otra calibración con la que comparar.
 - `calib = CARPETA` en `serve.conf` con la carpeta borrada ya no impide arrancar el visor.
 - **La historia de git no se toca**: los commits viejos, la etiqueta v1.50 y la bifurcación siguen llevando `chip.bin`. Quien lanzara `ctl calib`

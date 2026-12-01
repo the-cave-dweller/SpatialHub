@@ -44,7 +44,7 @@ The same on every platform (`src/calib.cpp`, `calibDirs`), in this order:
 | `3DStackCorrection_A.png`, `_B.png` | the weave's fine correction | yes | Samsung's program for Windows leaves them in `C:\ProgramData\Simulated Reality\Devices\SERIAL`: they are copied |
 | `chip.bin` | which board the calibration was read from (`doctor`) | **never**: it is a serial number | `ctl calib` leaves it |
 | `SR+CAL3D.bin` | nobody reads it | **never** | `ctl calib` leaves it |
-| `lente = pitch slant d n` in `serve.conf` | the lens's four factory numbers | in the code (`LensField`) | only if they are known |
+| `lente = pitch slant d n` in `serve.conf` | the lens's four factory numbers | the same unit's, in the code (`LensField`) | if they are known |
 
 | | Default one | Reading one's own |
 |---|---|---|
@@ -78,6 +78,8 @@ another and `build.py` asks for exact context: **if one does not apply, the buil
 - A patch that is good for Linux too is not a Windows patch: it is taken to the common code (that is how the lens field of 1.63 came)
   and, **with the version that brings it, it is deleted from `patches`**.
 - The others are to disappear one by one, through `plataforma.h` or through an interface.
+- `linux-improvements/` is the other direction: what was found on Windows and is for the common code. All five are in it: 01 to 03 since
+  1.42 (02 off by default since 1.43), 04 and 05 since 1.63.
 
 | Version | Which apply (checked with `build.py`'s own rule) |
 |---|---|

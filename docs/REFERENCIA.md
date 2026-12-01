@@ -33,7 +33,7 @@ Lo que tienes:
   fichero de antes queda en `serve.conf.antes-1.63`).
 - `lente = paso inclinación d n`: los números de fábrica de la lente de tu unidad, si los sabes.
 - **Nada que calibrar**: la calibración de la cámara viene ya por defecto, así que el seguimiento de los ojos funciona recién instalado. La de tu
-  propio monitor, leída con `odysseyvk ctl calib`, manda sobre ella.
+  propio monitor, leída con `odysseyvk ctl calib`, manda sobre ella. Los cuatro números de la lente son, por defecto, los de la misma unidad.
 
 ### Lo nuevo de la 1.62
 
@@ -678,7 +678,7 @@ pide tu clave), reinicia el servicio y reabre el vídeo o juego que estaba en 3D
 | `rastreo = si` | seguir tus ojos con la cámara infrarroja del monitor (Ajustes → Seguimiento de la cabeza) |
 | `relieve = 1,00` | fuerza del relieve del conversor (0,5 … 2) |
 | `dividido_suavizado = si \| auto \| no` | suavizar los vídeos divididos: siempre / si hace falta / nunca |
-| `lente = 5,42 0,289 0,226 1,52` | los números de fábrica de la lente de tu unidad (paso en subpíxeles, inclinación, altura en cm, índice de refracción); sin la línea, los de la unidad con que se hizo |
+| `lente = 5,42 0,289 0,226 1,52` | los números de fábrica de la lente de tu unidad (paso en subpíxeles, inclinación, altura en cm, índice de refracción); sin la línea, los de la unidad con que se hace el programa |
 | `crosstalk_base = 0,013` | cuánta imagen del otro ojo se resta (fantasma) |
 | `filtro = 10` | pendiente del filtro de la trama entre las dos vistas: el paso de una a otra ocupa 1/pendiente del ciclo (el 10 de Samsung es casi un escalón; lo escribe «Suavizar entre las vistas» del panel) |
 | `profundidad_conv = 75` / `salida_conv = 50` | Profundidad y Salida con que arranca el vídeo normal (`_suave` el dividido suavizado, `_sbs` el dividido); se escriben al mover los deslizadores; `profundidad_conv = auto` = plano automático |

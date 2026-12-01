@@ -92,34 +92,43 @@ struct CornerAttrs {
 struct LensField;
 CornerAttrs lensCorner(const LensField &f, const EyePose &e, int W, int H, double ndcX, double ndcY);
 
-/* Analytical model of the lens's field. Values captured from a G90XF (see README). */
+/* Analytical model of the lens's field. The lens's are the factory numbers of the unit the program is made with (pitch
+   5.415583495 subpixels, slant 0.2892290216, height of the stack 0.2262112749 cm, index 1.52), as lensFromNumbers works them
+   out; the phase at the corner, the pixel and the nominal distance were captured from another G90XF (see README). */
 struct LensField {
-  double kx = 0.5539365133;      /* phase cycles per pixel in x */
-  double ky = 0.1600504557;      /* phase cycles per pixel in y (the lens's slope) */
+  double kx = 0.5539569287;      /* phase cycles per pixel in x */
+  double ky = 0.1602204205;      /* phase cycles per pixel in y (the lens's slope) */
   double c00[3] = {0.23046875, 0.4150390625, 0.599609375}; /* phase at the top left corner */
   double pxPcm = 0.01554;        /* pixel pitch, cm */
-  double slant = 0.28893;        /* lenticular slope */
-  double ezEffRef = 86.6526;     /* effective depth of the stack at the nominal distance */
+  double slant = 0.2892290216;   /* lenticular slope */
+  double ezEffRef = 86.45655881; /* effective depth of the stack at the nominal distance */
   double optZ = 65.11129;        /* nominal working distance, cm */
-  double fxOverFy = 5.23903;     /* ratio stack_height/lens_pitch (geometric constant) */
+  double fxOverFy = 5.30512527;  /* ratio stack_height/lens_pitch (geometric constant) */
 };
 
-/* (v1.63) the lens of this unit, if its four factory numbers are known: ODYSSEYVK_LENTE="pitch slant d n" (the pitch in subpixels, the height
-   of the stack in cm, its refractive index). Without them, another G90XF's, which are above */
-inline LensField lensOfThisUnit() {
-  LensField f;
-  const char *e = std::getenv("ODYSSEYVK_LENTE");
-  std::string text = e ? e : "";
+/* (v1.63) a lens's four factory numbers, "pitch slant d n" (the pitch in subpixels, the height of the stack in cm, its
+   refractive index). False, and F as it was, if they are not understood */
+inline bool lensFromNumbers(std::string text, LensField &f) {
   for (char &c : text)
     if (c == ',') c = '.';   /* serve.conf's decimals */
   double pitch = 0.0, slant = 0.0, d = 0.0, n = 0.0;
-  if (std::sscanf(text.c_str(), "%lf %lf %lf %lf", &pitch, &slant, &d, &n) != 4) return f;
-  if (!(pitch > 3.0 && pitch < 9.0 && std::fabs(slant) < 1.0 && d > 0.05 && d < 1.0 && n > 1.1 && n < 2.0)) return f;
+  if (std::sscanf(text.c_str(), "%lf %lf %lf %lf", &pitch, &slant, &d, &n) != 4) return false;
+  if (!(pitch > 3.0 && pitch < 9.0 && std::fabs(slant) < 1.0 && d > 0.05 && d < 1.0 && n > 1.1 && n < 2.0)) return false;
   f.kx = 3.0 / pitch;
   f.ky = f.kx * slant;
   f.slant = slant;
   f.fxOverFy = d / (n * pitch / 3.0 * f.pxPcm);
   f.ezEffRef = f.optZ / std::sqrt(1.0 - 1.0 / (n * n));
+  return true;
+}
+
+/* (v1.63) the lens of this unit: ODYSSEYVK_LENTE (`lente` in serve.conf) if it is set, and if not the one above. `given`:
+   whether it was set and understood */
+inline LensField lensOfThisUnit(bool *given = nullptr) {
+  LensField f;
+  const char *e = std::getenv("ODYSSEYVK_LENTE");
+  const bool ok = e && lensFromNumbers(e, f);
+  if (given) *given = ok;
   return f;
 }
 

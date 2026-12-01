@@ -3038,10 +3038,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     const auto sc = ajuste::leerServeConf();
     if (const auto it = sc.find("lente"); it != sc.end()) ::setenv("ODYSSEYVK_LENTE", it->second.c_str(), 1);
   }
-  wv.setField(lensOfThisUnit(), EyePose{opts.eyeX, opts.eyeY, opts.eyeZ});
+  bool lensGiven = false;
+  wv.setField(lensOfThisUnit(&lensGiven), EyePose{opts.eyeX, opts.eyeY, opts.eyeZ});
   if (std::getenv("ODYSSEYVK_LENTE"))
     std::printf("[trama] lente = %s: %s\n", std::getenv("ODYSSEYVK_LENTE"),
-                wv.field().kx != LensField{}.kx ? "the lens of this unit" : "not understood, the one of the code goes on");
+                lensGiven ? "the lens of this unit" : "not understood, the one of the code goes on");
 
   /* converter of normal video to 3D: the depth network runs in this same thread, but only every several frames. Measured:
      some 7 milliseconds with the NVIDIA card, and the budget per frame in 3D mode is 8, so doing it every frame would sink

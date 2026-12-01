@@ -2972,6 +2972,7 @@ static int cmdWeavePng(const ViewerOpts &o) {
     return 1;
   }
   weave.setPanelSize(W, H);
+  weave.setField(lensOfThisUnit());   /* tools/verifica_weave.py gives it the oracle's */
   weave.setEye(EyePose{o.eyeX, o.eyeY, o.eyeZ});
   WeaveTuning t{};
   t.align = o.align;
