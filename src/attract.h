@@ -144,11 +144,18 @@ inline Pose between(const Pose &a, const Pose &b, double amount, double d) {
 }
 
 /* (Rodolfo: «las portadas animadas se inclinan con la cabeza de quien las ve en esa seccion») the head, from -1 to 1 each way: the cover
-   turns up to 16 degrees sideways and 10 up and down to face it, and shifts against it as it is nearer, as what comes out of a window does */
-constexpr double kHeadYaw = 0.28, kHeadPitch = 0.175, kHeadShift = 0.050;
+   turns up to 16 degrees sideways and (v1.84) 17 up and down, before 10, to face it, and shifts against it as it is nearer, as what comes out
+   of a window does */
+constexpr double kHeadYaw = 0.28, kHeadPitch = 0.30, kHeadShift = 0.050;
+/* (v1.84) up and down a head moves little (MEASURED in Rodolfo's log: 5 cm in a minute, around 4.7 over the panel's middle), and it was counted
+   over 20 cm and from the middle: 1.3 degrees each way. Now over 8.5 % of the distance, 6 cm, and from the height it rests at, which is the
+   one it has when the covers come and follows it slowly. Rodolfo: «hacer mas marcada la inclinacion hacia arriba y abajo al subir y bajar la vista» */
+constexpr double kHeadUp = 0.085, kHeadSettle = 20.0;
 inline void towardsHead(Pose &p, double &pitch, double hx, double hy, double H) {
   hx = std::max(-1.0, std::min(1.0, hx)), hy = std::max(-1.0, std::min(1.0, hy));
-  p.yaw -= kHeadYaw * hx, pitch = -kHeadPitch * hy;
+  /* (v1.84) those at the sides, seen from the side, less: tilted as much as the middle one they look as if they were falling over */
+  const double side = std::cos(p.yaw);
+  p.yaw -= kHeadYaw * hx, pitch = -kHeadPitch * hy * side * side;
   const double depth = 0.35 + std::max(-1.2, std::min(0.6, p.z / std::max(1.0, H)));
   p.x -= kHeadShift * H * hx * depth, p.y -= 0.6 * kHeadShift * H * hy * depth;
 }
@@ -168,9 +175,13 @@ inline void keepFront(Pose &p, double H) {
    whoever looks at a panel moves some 25 cm to each side. `seen` false (no face): back to the middle, slowly */
 struct Head {
   double x = 0.0, y = 0.0;
+  double restY = 0.0;
+  bool settled = false;
   void follow(bool seen, double cmX, double cmY, double cmZ, double dt) {
-    const double reach = 0.42 * std::max(30.0, cmZ);
-    const double tx = seen ? std::max(-1.0, std::min(1.0, cmX / reach)) : 0.0, ty = seen ? std::max(-1.0, std::min(1.0, -cmY / (0.7 * reach))) : 0.0;
+    const double away = std::max(30.0, cmZ), reach = 0.42 * away;
+    if (seen && !settled) restY = cmY, settled = true;
+    if (seen) restY += (1.0 - std::exp(-std::max(0.0, dt) / kHeadSettle)) * (cmY - restY);
+    const double tx = seen ? std::max(-1.0, std::min(1.0, cmX / reach)) : 0.0, ty = seen ? std::max(-1.0, std::min(1.0, -(cmY - restY) / (kHeadUp * away))) : 0.0;
     const double k = 1.0 - std::exp(-std::max(0.0, dt) / (seen ? 0.12 : 0.9));
     x += k * (tx - x), y += k * (ty - y);
   }
