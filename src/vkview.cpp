@@ -7,6 +7,10 @@
 
 #ifdef HAVE_CAPTURE
 #include "capture.h"
+#include "desk_session.h"   /* (2.0) Full 3D mode */
+#ifdef HAVE_PLASMA_SHELL
+#include "plasma-shell-client-protocol.h"
+#endif
 #include "wm.h"
 #endif
 #ifdef HAVE_WAYLAND_WM
@@ -112,6 +116,10 @@ namespace {
    behind. The keys keep going to the window that has the focus: a click on the video keeps it and a click on the pill gives
    the control back to the viewer. --sin-pasar-raton turns it off. */
 struct RegionEntrada {
+#ifdef HAVE_PLASMA_SHELL
+  struct org_kde_plasma_shell *shell = nullptr;   /* (2.0) */
+  struct org_kde_plasma_surface *place = nullptr;
+#endif
   struct wl_compositor *comp = nullptr;  /* who makes the region's boxes */
   struct wl_surface *surf = nullptr;     /* the surface of the viewer's window */
   std::string firma = "?";              /* what was sent last time, so as not to repeat each frame. It starts with an impossible value: the empty region (without a pill) also has an empty signature and has to be sent just the same. */
@@ -1363,6 +1371,7 @@ static bool clicFuera(VkUi &ui, Hud::Hit hit, double x, double y) {
 }
 
 static void cambioCapa(VkUi &ui, bool puesta, const char *fuente) {
+  if (puesta && ui.opts && ui.opts->desktop) return;   /* (2.0) */
   const bool antes = ui.hud.overlayVisible();
   if (puesta == antes) {
     std::printf("[capa] la pastilla ya estaba %s (%s)\n", puesta ? "a la vista" : "ocultada", fuente);
@@ -2497,10 +2506,33 @@ void alRegistrar(void *dat, struct wl_registry *reg, uint32_t id, const char *if
   RegionEntrada *re = (RegionEntrada *)dat;
   if (!re->comp && !std::strcmp(iface, "wl_compositor"))
     re->comp = (struct wl_compositor *)wl_registry_bind(reg, id, &wl_compositor_interface, ver > 1u ? 1u : ver);
+#ifdef HAVE_PLASMA_SHELL
+  if (!re->shell && !std::strcmp(iface, "org_kde_plasma_shell"))
+    re->shell = (struct org_kde_plasma_shell *)wl_registry_bind(reg, id, &org_kde_plasma_shell_interface, ver > 5u ? 5u : ver);
+#endif
 }
 void alQuitarRegistro(void *, struct wl_registry *, uint32_t) {}
 const struct wl_registry_listener oyenteDelRegistro = {alRegistrar, alQuitarRegistro};
 #endif
+
+/* (2.0) Full 3D mode's window goes where the on screen displays go: above the panels, the notifications and what is at full screen with the focus
+   (a video's player), and it never takes the keyboard. MEASURED on 1 Dec in a separate KWin 6.8: as a window that is always on top, a full screen
+   one with the focus covered it. `x`, `y`: where the screen starts, in the desktop's points. False: the compositor does not offer it */
+bool placeOverDesktop(RegionEntrada *re, int x, int y) {
+#if defined(HAVE_WAYLAND_WM) && defined(HAVE_PLASMA_SHELL)
+  if (!re->shell || !re->surf) return false;
+  re->place = org_kde_plasma_shell_get_surface(re->shell, re->surf);
+  if (!re->place) return false;
+  org_kde_plasma_surface_set_role(re->place, ORG_KDE_PLASMA_SURFACE_ROLE_ONSCREENDISPLAY);
+  org_kde_plasma_surface_set_position(re->place, x, y);
+  if (org_kde_plasma_surface_get_version(re->place) >= 2) org_kde_plasma_surface_set_skip_taskbar(re->place, 1);
+  if (org_kde_plasma_surface_get_version(re->place) >= 5) org_kde_plasma_surface_set_skip_switcher(re->place, 1);
+  return true;
+#else
+  (void)re, (void)x, (void)y;
+  return false;
+#endif
+}
 
 void abrirRegionEntrada(GLFWwindow *win, RegionEntrada *re) {
 #ifdef HAVE_WAYLAND_WM
@@ -2536,7 +2568,8 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
   if (!re->activo) return;
   /* while dragging a slider we need to keep the whole mouse, otherwise the pointer leaves the box halfway through the drag
      and the slider stays put */
-  const bool pleno = !dejarPasar || ui->dragging != Hud::HitNone;
+  const bool desktop = ui->opts && ui->opts->desktop;   /* (2.0) Full 3D mode: nothing of it can be clicked, all the mouse goes through */
+  const bool pleno = !desktop && (!dejarPasar || ui->dragging != Hud::HitNone);
   float kx = 1.0f, ky = 1.0f;
   pointerScale(win, ui, kx, ky);
   int cajas[6][4];
@@ -2556,7 +2589,7 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
      pointer arrives, and whoever hid it from the video (which has the focus) no longer had a way to bring it back. We leave
      the right tip of its usual place clickable: the pointer that enters there brings it back, and the click also gives the
      keyboard back to the viewer. */
-  if (!pleno && n == 0 && ui->hud.huecoDeLaPastilla(&px, &py, &pw, &ph)) {
+  if (!pleno && !desktop && n == 0 && ui->hud.huecoDeLaPastilla(&px, &py, &pw, &ph)) {
     re->hogar[0] = px;
     re->hogar[1] = py;
     re->hogar[2] = pw;
@@ -2578,12 +2611,13 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
   /* (v1.18) after the hidden pill's corner (which only goes without other boxes): the frame generation menu and (v1.69) the strip of
      the right edge that brings it out. One point more to the right: the box is rounded and the mouse stops at the very edge. The FPS
      box is no longer here: the clicks go through it */
-  if (!pleno && n < 5 && ui->hud.menuFgBounds(&px, &py, &pw, &ph)) {
+  if (desktop) n = 0;
+  if (!pleno && !desktop && n < 5 && ui->hud.menuFgBounds(&px, &py, &pw, &ph)) {
     cajaEnLogico(kx, ky, px, py, pw + kx, ph, cajas[n]);
     n++;
   }
   const int withoutStrip = n;
-  if (!pleno && n < 6 && ui->hud.fgStripBounds(&px, &py, &pw, &ph)) {
+  if (!pleno && !desktop && n < 6 && ui->hud.fgStripBounds(&px, &py, &pw, &ph)) {
     cajaEnLogico(kx, ky, px, py, pw + kx, ph, cajas[n]);
     n++;
   }
@@ -3019,7 +3053,22 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     }
     ~BombaCaptura() { para(); }
   } bomba;
-  if (kind == SourceKind::Capture) {
+  desk3d::Options deskOptions;
+  if (opts.desktop) {
+    deskOptions = desk3d::options(ajuste::leerServeConf());
+    std::printf("[full3d] depth %d %%, head %d %%, videos %s\n", deskOptions.depth, deskOptions.head, deskOptions.videos ? "with theirs" : "flat");
+  }
+  desk3d::Session desk;   /* (2.0) Full 3D mode: its windows, followed from here on; the screen is asked for when our window is out of it */
+  if (opts.desktop && !desk.start(opts.output, !opts.modelPath.empty() ? opts.modelPath : fileExists(rutaRedNuestra()) ? rutaRedNuestra() : std::string(), opts.convGpu, &capErr)) {
+    std::fprintf(stderr, "[full3d] %s\n", capErr.c_str());
+    rig.rateOwed = !monitorHzBack(), rig.shutDown();
+    glfwTerminate();
+    return 1;
+  }
+  desk.setVideos(deskOptions.videos);
+  /* what is woven: the window or, in Full 3D mode, the whole screen */
+  auto askCapture = [&](std::string *e) { return opts.desktop ? cap.startOutput(opts.output, e) : cap.start(opts.captureUuid, e); };
+  if (kind == SourceKind::Capture && !opts.desktop) {
     capPedida = cap.start(opts.captureUuid, &capErr);
     if (capPedida) {
       marcaArranque("pedir la captura");
@@ -3051,7 +3100,22 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
      keyboard, or on the video being activated), and on bringing it back the swapchain and the capture were redone and the
      browser paused the video. MEASURED in a separate KWin: see «el video quedo activo encima del visor» in main.cpp */
   glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
+  /* (2.0) Full 3D mode's, as large as its screen in the desktop's points, without asking for full screen (see placeOverDesktop) */
+  int deskX = 0, deskY = 0;
+  bool overDesktop = false;
+#if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL)
+  desk3d::Display deskScreen;
+  if (opts.desktop && desk3d::Session::where(opts.output, deskScreen)) {
+    const char *e = entornoOdyssey("ODYSSEYVK_FULL3D_PLACE");   /* workshop: 0 = at full screen and always on top */
+    overDesktop = !(e && e[0] == '0');
+    deskX = deskScreen.x, deskY = deskScreen.y;
+  }
+  if (overDesktop) glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+  GLFWwindow *win = overDesktop ? glfwCreateWindow(deskScreen.w, deskScreen.h, NOMBRE_APP, nullptr, nullptr)
+                                : glfwCreateWindow(W, H, NOMBRE_APP, (opts.windowed || opts.borderless) ? nullptr : mon, nullptr);
+#else
   GLFWwindow *win = glfwCreateWindow(W, H, NOMBRE_APP, (opts.windowed || opts.borderless) ? nullptr : mon, nullptr);
+#endif
   marcaArranque("ventana");
   if (!win) {
     const char *desc = nullptr;
@@ -3061,7 +3125,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     glfwTerminate();
     return 1;
   }
-  if (!opts.windowed && !opts.borderless) glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
+  if (!opts.windowed && !opts.borderless && !overDesktop) glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
   if (opts.borderless) {
     /* maximised is no good: Plasma's panel keeps a strip and the window would end up 42 px lower, so we put it at the
        output's origin with the mode's size. */
@@ -3073,6 +3137,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   }
   int fbW = 0, fbH = 0;
   glfwGetFramebufferSize(win, &fbW, &fbH);
+  if (overDesktop) fbW = W, fbH = H;   /* the mode's points: the window's viewport takes them to its size, pixel by pixel */
   float sx = 1.0f, sy = 1.0f;
   glfwGetWindowContentScale(win, &sx, &sy);
   /* what matters is that the CANVAS measures what the panel's mode does; the desktop's scale does not matter (v0.76): at
@@ -3158,7 +3223,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   /* The "which format does the video have" card is only of use if nobody chose it before: if the hub or the command line
      already said it (--sbs, --tb, --2d), we do not paint it again on top of the video. */
   ui.hud.state().ask = (kind == SourceKind::Capture) && !opts.noHud && !opts.fmtGiven;
-  ui.hud.state().overlayOn = !opts.noHud;
+  ui.hud.state().overlayOn = !opts.noHud && !opts.desktop;   /* (2.0) Full 3D mode goes without a pill: what there is to choose is in the panel */
   /* the «do not ask again» checkbox only comes out if the service said which application the video is of */
   ui.hud.state().recordarVisible = !opts.recordarApp.empty() && !opts.recordarModo.empty();
   ui.modoElegido = !opts.recordarModo.empty() ? opts.recordarModo
@@ -3193,6 +3258,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   glfwSetMouseButtonCallback(win, onButtonVK);
   glfwSetWindowFocusCallback(win, onFocusVK);
   abrirRegionEntrada(win, &ui.region);
+  if (overDesktop && !placeOverDesktop(&ui.region, deskX, deskY)) {
+    std::printf("[full3d] the compositor gives no place over the desktop: at full screen and always on top\n");
+    overDesktop = false;
+    glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
+  }
   /* visible cursor, as in the official hub */
   GLFWcursor *arrow = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
   if (arrow) glfwSetCursor(win, arrow);
@@ -4178,7 +4248,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   double nextMediaCheck = 0.0;
   double reanudaHasta = -1.0;        /* until when a stopped video is resumed by itself (on coming back from Tab) */
   int reanudados = 0;
-  if (kind == SourceKind::Capture) {
+  if (kind == SourceKind::Capture && !opts.desktop) {
     bomba.para();   /* (v1.12) from here on the loop pumps it */
     if (!capPedida) {
       err = capErr;
@@ -4262,7 +4332,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     const bool aLaFuerza = e && e[0] == '1';   /* in the workshop without a panel, only if asked for: to try them */
     /* (v1.18) and in ShaderHub's session, which goes without a panel on purpose: its pill comes and goes with the same
        shortcut */
-    if (quiere && (!opts.noPanel || aLaFuerza || ui.hud.state().pastilla2D)) {
+    if (quiere && !opts.desktop && (!opts.noPanel || aLaFuerza || ui.hud.state().pastilla2D)) {   /* (2.0) in Full 3D mode the service keeps them: they open the panel */
       std::string eA;
       if (atajos.abrir(&eA))
         std::printf("[atajos] globales del escritorio puestos (valen con el teclado en el video o en el juego): %s\n",
@@ -4901,6 +4971,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               if (red.sinRed() != 0 && sobreJuego(ui)) ui.modoRedPedido = 2;
             }
           }
+#ifdef HAVE_CAPTURE
+          /* (2.0) Full 3D mode's settings, as they are dragged in the 3D tab */
+          if (const auto fv = palabras.find("full3d_vista"); opts.desktop && fv != palabras.end() && !vistazoInicial && desk3d::readOrder(fv->second, deskOptions)) {
+            desk.setVideos(deskOptions.videos);
+            ui.inputChanged = true;
+          }
+#endif
           /* (v1.48) `pildora_oem = si|no`: the 3D tab's switch, the OEM mode's pill (with it off, the mode too) */
           if (const auto op = palabras.find("pildora_oem"); op != palabras.end()) {
             const std::string v = strLower(op->second);
@@ -5699,7 +5776,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (apartado) {
         apartado = false;
         glfwRestoreWindow(win);
-        if (!opts.windowed && !opts.borderless && mon) glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
+        if (!opts.windowed && !opts.borderless && !overDesktop && mon) glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
         /* (v1.18) Over a game the viewer comes back without asking for the focus (unless the pill has its cursor taken
            away). MEASURED on 28 Nov with Cyberpunk (09:11:06 to 09:11:13): on being given the cursor back the game is
            unminimised going through a window for one second, the service marks the viewer hidden, and on coming back the
@@ -5724,7 +5801,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           ultimoNuevo = 0.0;
           reintentos = 0;
           std::string e2;
-          if (!cap.start(opts.captureUuid, &e2)) std::fprintf(stderr, "[captura] al volver: %s\n", e2.c_str());
+          if (!askCapture(&e2)) std::fprintf(stderr, "[captura] al volver: %s\n", e2.c_str());
           reanudaHasta = glfwGetTime() + 8.0;   /* the comeback's mode change may stop it too */
         }
 #endif
@@ -5745,7 +5822,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          the other monitor's scale for an instant, the canvas was remade at 2560x1440 and, with the window back at 3840x2160,
          nothing remade it: the grid went stretched 1.5 times and no eye saw its view until the 3D was closed (Rodolfo: «se
          estanco el trackeo de ojos, cuando pase puedes reiniciarlo solito?») */
-      if (!opts.windowed && !opts.borderless && mon) {
+      if (!opts.windowed && !opts.borderless && !overDesktop && mon) {
         static double awaySince = -1.0;
         static int awayTries = 0;
         static bool wasRight = false;
@@ -6009,6 +6086,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         haveTest = true;
       }
 #ifdef HAVE_CAPTURE
+    } else if (kind == SourceKind::Capture && opts.desktop && !haveCap) {
+      /* (2.0) the screen, as soon as our window is out of the captures (before, it would see itself) */
+      if (desk.leftOut()) {
+        std::string e2;
+        haveCap = askCapture(&e2);
+        if (haveCap) std::printf("[full3d] the whole screen of %s is asked for\n", opts.output.c_str());
+        else std::fprintf(stderr, "[full3d] %s\n", e2.c_str()), ui.quit = true;
+        std::fflush(stdout);
+      }
     } else if (kind == SourceKind::Capture && haveCap) {
       cap.pump();
       /* (v1.18) with ShaderBeam, the game's new frame is only taken when a CRT refresh begins: if it comes in halfway
@@ -6071,7 +6157,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
               lastFrameCount = 0;
               ultimoNuevo = 0.0;
               std::string e2;
-              if (!cap.start(opts.captureUuid, &e2)) std::fprintf(stderr, "[captura] en memoria: %s\n", e2.c_str());
+              if (!askCapture(&e2)) std::fprintf(stderr, "[captura] en memoria: %s\n", e2.c_str());
               continue;
             }
           }
@@ -6228,7 +6314,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
              the panel is given back to 2D and the lens is turned off. Without this the session stayed alive showing the
              last frame, with the pill behind the active window. */
           bool viva = true;
-          estadoVentana(opts.captureUuid, &viva);
+          if (!opts.desktop) estadoVentana(opts.captureUuid, &viva);
           if (!viva) {
             std::printf("[captura] la ventana del video cerro sin dejar flujo: se cierra la sesion"
                         " y se devuelve el panel a 2D\n");
@@ -6236,7 +6322,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             ui.quit = true;
           }
         } else if ((lastFrameCount == 0 && now - t0 > 5.0 && reintentos < 12) ||
-                   (ultimoNuevo > 0.0 && now - ultimoNuevo > 2.0 && !ui.robando)) {
+                   (ultimoNuevo > 0.0 && now - ultimoNuevo > 2.0 && !ui.robando &&
+                    /* (2.0) a desktop in which nothing moves sends nothing: only if the stream itself was cut */
+                    !(opts.desktop && cap.stateText().rfind("streaming", 0) == 0))) {
           /* (v1.18) not with the cursor taken away from the game: one that is minimised on losing the focus stops painting,
              and asking for the flow every 3 s does not bring it (MEASURED on 28 Nov: «ventana capturada: steam_app_1091500
              · minimizada», attempt after attempt). The last frame stays until the cursor goes back to the game */
@@ -6256,7 +6344,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             /* only if it already knows that window, whole: not finding it closes the session, and that is asked for with care */
             if (WindowInfo known; monitorVentanas(ui) && ui.wm.find(opts.captureUuid, known) && !known.appId.empty()) there = &ui.wm;
 #endif
-            const std::string est = estadoVentana(opts.captureUuid, &viva, there);
+            const std::string est = opts.desktop ? std::string() : estadoVentana(opts.captureUuid, &viva, there);
             if (!est.empty()) std::printf("[captura] ventana capturada: %s\n", est.c_str());
             /* the browser's advice only applies if our flow is still alive: if the state is not "streaming" the broken one
               is ours (the new flow never connected), and sending people to about:config was noise. Measured on 23 Nov: with
@@ -6290,7 +6378,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             lastFrameCount = 0;
             ultimoNuevo = 0.0;
             std::string e2;
-            if (!cap.start(opts.captureUuid, &e2)) std::fprintf(stderr, "[captura] reintentar: %s\n", e2.c_str());
+            if (!askCapture(&e2)) std::fprintf(stderr, "[captura] reintentar: %s\n", e2.c_str());
           }
         }
       }
@@ -6307,6 +6395,45 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
        4K60 video in the browser that extra GPU was precisely what was missing for the flow not to choke. Without --siempre
        we present at 30 per second as a ceiling when the frame does not change (the panel already shows the same). */
     bool algoNuevo = newSource || ui.inputChanged;
+#ifdef HAVE_CAPTURE
+    if (opts.desktop) {   /* (2.0) Full 3D mode: where its windows are now */
+      static std::vector<uint8_t> deskMap;
+      int dw = 0, dh = 0;
+      std::string e2;
+      if (desk.take(deskMap, dw, dh)) {
+        wv.setExactDepth(5.0f);
+        if (wv.setDepthMapRG(deskMap.data(), dw, dh, &e2)) algoNuevo = true;
+        else std::fprintf(stderr, "[full3d] the map could not be uploaded: %s\n", e2.c_str());
+      }
+      /* its videos: the small copy of the screen to find them and, in between, the part of the one whose depth is due */
+      static std::vector<uint8_t> deskSmall;
+      static desk3d::Session::Part part;
+      static bool partAsked = false;
+      static double lookedAt = 0.0;
+      if (lastFrameCount > 0 && !wv.converterReady() && !wv.prepareConverter(518, &e2)) std::fprintf(stderr, "[full3d] the small copy: %s\n", e2.c_str());
+      if (wv.converterReady()) {
+        if (wv.tomarChico(deskSmall)) {
+          if (partAsked) desk.give(part, deskSmall, wv.converterSize());
+          else desk.look(deskSmall, wv.converterSize());
+          partAsked = false;
+        }
+        if (!wv.chicoPendiente() && newSource) {
+          if (now - lookedAt >= 1.0 / 15.0) lookedAt = now, wv.pedirChico(&e2);
+          else if (desk.due(part)) partAsked = wv.pedirChico(&e2, part.at);
+        }
+      }
+      if (desk.screenGone() && !ui.quit) {
+        std::printf("[full3d] the screen is no longer there: out\n");
+        std::fflush(stdout);
+        ui.quit = true;
+      }
+      static double deskTold = 0.0;
+      if (now - deskTold > 20.0) {
+        if (deskTold > 0.0) std::printf("[full3d] %s\n", desk.told().c_str()), std::fflush(stdout);
+        deskTold = now;
+      }
+    }
+#endif
     /* (v1.18) the videos' frame generation: the setting (every 2 s) and the frame due now (the test source is valid for the
        workshop) */
     if (kind == SourceKind::Capture || kind == SourceKind::Test) {
@@ -6604,7 +6731,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       /* the window brings two images side by side: either they are woven as they are (without a converter) or the converter
          works with the left one alone (the smoothed one). In the smoothed one it is also valid with the 3D off: there the
          2D is the left image stretched and the bar would come out halved. */
-      const bool fuenteDividida = wv.mediaFuente() || (!ui.convInfo && !wv.converterOn());
+      const bool fuenteDividida = !opts.desktop && (wv.mediaFuente() || (!ui.convInfo && !wv.converterOn()));
       const bool dividido = kBarra && (st.weaveOn || wv.mediaFuente()) && !st.ask && fuenteDividida &&
                             !ui.tune.topBottom && opts.mapaFijo.empty();
       if (dividido && kProporcionFija > 0.0f) wv.setProporcion(kProporcionFija);
@@ -7395,11 +7522,19 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
        said "apagado" and on screen the normal video with relief was still there, not the two halves. MEASURED off the
        panel: after the button, the lattice looked like the converter's (17.98 % of pixels different from the side by side
        one; the converter, 18.52 %). */
-    if (!convActivo && wv.converterOn() && opts.mapaFijo.empty())
+    if (!convActivo && wv.converterOn() && opts.mapaFijo.empty() && !opts.desktop)
       wv.setConverter(wv.converterGain(), wv.converterRef(), false);
     /* With the map come from a file (--mapa-fijo) there is no network to command the relief, and without relief the map
        moves nothing: it is sent through the usual path, with the support --apoyo says (that is why that flag asks for the
        written support: there is no network to get it from the scene). */
+#ifdef HAVE_CAPTURE
+    if (opts.desktop) {   /* workshop: the head that much to one side, in half eye distances, to see the parallax without a camera */
+      static const char *head = entornoOdyssey("ODYSSEYVK_FULL3D_HEAD");
+      if (head) wv.setParalaje((float)std::atof(head), 1.5f);
+    }
+    if (opts.desktop && wv.hasDepthMap())   /* (2.0) what has the focus, on the plane of the screen */
+      wv.setConverter(desk3d::gain(deskOptions.depth / 100.0), (float)desk3d::kPlane, true);
+#endif
     if (!opts.mapaFijo.empty() && wv.hasDepthMap())
       wv.setConverter(gananciaRelieve(st.popout), (float)(opts.apoyo >= 0.0 ? opts.apoyo : 0.5), true);
     /* (v1.15) the other layers, four times per second over a game (Rodolfo: «que no choquen los overlay, que solo uno esté
@@ -7992,7 +8127,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     /* the Facetracking row only exists in the viewer: the hub does not track. It is not a button: it says with which camera
        the face is being followed and what it is seeing. */
     /* the icon buttons: which of the two kinds of 3D is really set (the converter says so) */
-    ui.hud.state().modoVisible = (kind == SourceKind::Capture) && !ui.hud.state().legado;
+    ui.hud.state().modoVisible = (kind == SourceKind::Capture) && !ui.hud.state().legado && !opts.desktop;
     ui.hud.state().modo3d = ui.convInfo ? (wv.mediaFuente() ? 3 : 1) : 2;
     /* the performance pill: with the converter on and without a network */
 #ifdef HAVE_ORT
@@ -8136,8 +8271,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     static const bool valoresEnTaller = entornoOdyssey("ODYSSEYVK_VALORES") != nullptr;   /* to try it without a video */
     ui.hud.state().focoVisible = false;
     ui.hud.state().focoAuto = apoyoAuto;
-    if (opts.apoyo < 0.0 && opts.relieve < 0 && !ui.hud.state().legado &&
+    if (opts.apoyo < 0.0 && opts.relieve < 0 && !ui.hud.state().legado && !opts.desktop &&
         (kind == SourceKind::Capture || valoresEnTaller)) {
+      /* (2.0) Full 3D mode has its own, `salida_full3d`; its plane is always that of the window with the focus */
       static int modoValores = -1;
       static int baseDepth = 0, basePop = 0;
       static double cambioDepth = -1.0, cambioPop = -1.0;
@@ -8635,8 +8771,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         /* (v1.48) the OEM mode: the real geometry. (v1.56) with its own slider, Rodolfo: «igual ponle algo de parallax al modo oem» */
         /* (v1.58) and over a game in every mode, as in the OEM one: its slider (in the performance mode, the one of its menu), the
            OEM's dead zone and its limit */
-        const bool sinRed = convActivo && red.sinRed() && !ui.oemOn, overGame = ui.oemOn || ui.esJuego == 1;
-        const double paralaje = ui.oemOn ? (gain < 0.0 ? -1.0 : 1.0) * ui.oemParallax / 100.0
+        /* (2.0) in Full 3D mode, its own slider, 100 % = the real geometry: the head is what separates the windows */
+#ifdef HAVE_CAPTURE
+        const int headOfDesktop = deskOptions.head;
+#else
+        const int headOfDesktop = 100;
+#endif
+        const bool sinRed = convActivo && red.sinRed() && !ui.oemOn, overGame = ui.oemOn || ui.esJuego == 1 || opts.desktop;
+        const double paralaje = opts.desktop ? (gain < 0.0 ? -1.0 : 1.0) * headOfDesktop / 100.0
+                                : ui.oemOn ? (gain < 0.0 ? -1.0 : 1.0) * ui.oemParallax / 100.0
                                 : ui.esJuego == 1 && !sinRed ? (gain < 0.0 ? -1.0 : 1.0) * ui.gameParallax / 100.0 : ofVideo;
         const double zona = overGame ? 0.25 : 0.6;
         const double most = overGame ? oem::headLimit(paralaje * (sinRed ? exParalaje : 1.0)) : 1.0;   /* what the weave is given */

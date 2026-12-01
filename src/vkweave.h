@@ -155,7 +155,8 @@ public:
   bool tomarRecortes(std::vector<uint8_t> &rgba);   /* true when they are ready (and takes them) */
   /* (v1.26) the small copy for the network, the same: it is requested, the next frame's command list paints and copies it
      and it is picked up a few frames later. See readSmall in vkweave.cpp */
-  bool pedirChico(std::string *err);
+  /* (2.0) `part`, x, y, width and height from 0 to 1: the copy is of that part of the image alone */
+  bool pedirChico(std::string *err, const float *part = nullptr);
   bool tomarChico(std::vector<uint8_t> &rgba);
   bool chicoPendiente() const { return chicoEstado_ != 0; }
   int fuenteAncho() const;
@@ -167,7 +168,8 @@ public:
   bool setDepthMapRG(const uint8_t *rg, int w, int h, std::string *err);
   /* fine edges (v0.89): the map exactly as the network gives it and, with it, the colour of the image that gave it (four
      bytes per point: depth, red, green, blue). See afinar() in weave.frag. */
-  /* (v1.45) what the map put next is: 1 = a network's · 2, 3, 4 = the game's own depth, see exactDepth_ */
+  /* (v1.45) what the map put next is: 1 = a network's · 2, 3, 4 = the game's own depth, see exactDepth_ · 5 = (2.0) the desktop's, with its
+     edges in their place and without colours */
   void setExactDepth(float what) { exactDepth_ = what; }
   bool setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *err);
   /* The depth debug view (v1.12): with it on, instead of the two views one sees flat the depth the weave uses (grey, white
@@ -382,11 +384,12 @@ private:
   haz::Zona hazZona_;                              /* (v1.25) the debug view: the hole and the line */
   /* (v1.26) the small copy without waiting (0 nothing, 1 requested, 2 recorded in frame chicoCuadro_) and the map to be
      copied */
+  float smallPart_[4] = {0, 0, 0, 0};   /* (2.0) the part of the image the requested copy is of; width 0 = all of it */
   int chicoEstado_ = 0;
   uint64_t chicoCuadro_ = 0;
   size_t chicoHueco_ = 0;   /* (v1.30) the frame slot whose command list recorded it: its fence says when the card finished */
   bool mapaPorCopiar_ = false;
-  bool prepararChico(VkImageView fuente, bool entera, float anchoEntero, std::string *err);
+  bool prepararChico(VkImageView fuente, bool entera, float anchoEntero, std::string *err, const float *part = nullptr);
   void grabarPaseChico(VkCommandBuffer cb);
   bool leerChico(std::vector<uint8_t> &rgba, std::string *err);
   void grabarMapa(VkCommandBuffer cb);

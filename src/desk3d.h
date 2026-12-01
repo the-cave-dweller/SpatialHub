@@ -23,6 +23,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <vector>
@@ -80,6 +82,42 @@ struct Focus {
 constexpr double kPlane = 0.78, kWallpaper = 0.0, kFirstBehind = 0.50, kLast = 0.14, kTravel = 0.22;   /* the plane is not the end: what comes out of a video has where to go */
 inline double behind(int k) { return k <= 0 ? kPlane : kLast + (kFirstBehind - kLast) * std::pow(0.62, (double)(k - 1)); }
 
+/* ---- what is chosen, in the 3D tab ---- Rodolfo: «3d mode options must not be in a pill, just in the main menu». serve.conf's `full3d_profundidad`
+   and `full3d_cabeza`, in percent, and `full3d_videos`; to the viewer, live, the three in one order (`full3d_vista`) */
+constexpr int kMost = 200;
+struct Options {
+  int depth = 100, head = 100;
+  bool videos = true;
+};
+inline int percent(const std::string &t, int otherwise) {
+  char *end = nullptr;
+  const long v = std::strtol(t.c_str(), &end, 10);
+  return end == t.c_str() ? otherwise : (int)std::max(0L, std::min((long)kMost, v));
+}
+inline Options options(const std::map<std::string, std::string> &conf) {
+  Options o;
+  auto of = [&](const char *k) {
+    const auto it = conf.find(k);
+    return it == conf.end() ? std::string() : it->second;
+  };
+  o.depth = percent(of("full3d_profundidad"), o.depth), o.head = percent(of("full3d_cabeza"), o.head);
+  const std::string v = of("full3d_videos");
+  o.videos = !(v == "no" || v == "0");
+  return o;
+}
+inline std::string order(const Options &o) { return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0"); }
+inline bool readOrder(const std::string &t, Options &o) {
+  int d = 0, h = 0, v = 0;
+  if (std::sscanf(t.c_str(), "%d,%d,%d", &d, &h, &v) != 3) return false;
+  o = {std::max(0, std::min(kMost, d)), std::max(0, std::min(kMost, h)), v != 0};
+  return true;
+}
+
+/* how much each eye shifts per unit of depth, as a part of the screen's width: as it comes the wallpaper goes to the panel's
+   own limit inwards (9.98 of 3840 points), and from there on the weave squashes it. `depth`, «Profundidad entre ventanas», 1 = as it comes */
+constexpr double kInwards = 9.98 / 3840.0;
+inline float gain(double depth) { return (float)(kInwards / (kPlane - kWallpaper) * std::max(0.0, depth)); }
+
 /* where each window should be. `stack`: from the bottom to the top, as the compositor gives it. What has the focus counts as the top one even if
    another was raised without it */
 inline std::map<std::string, double> places(const std::vector<Window> &stack) {
@@ -117,20 +155,85 @@ struct Depths {
   }
 };
 
+constexpr double kOutline = 1.0;
+/* ---- what KWin draws out of its place ---- Rodolfo: «checa que no se rompa con wobbly windows». While a window moves or changes size its picture is
+   not where its rectangle says: the wobbly windows bend and lag behind it, and a maximize travels. A cut along the rectangle would go through the
+   picture. So while it moves, and a while after, its edge is not a cut but a ramp that goes out of it: what is drawn outside is bent a
+   little instead of torn. `loose`: how much, from 0 (still, the edge is a cut) to 1 */
+constexpr double kLooseHold = 0.75, kLooseOut = 0.35, kLooseReach = 110.0;   /* the desktop's points the ramp reaches */
+struct Moves {
+  struct Seen { int x, y, w, h; double at; };
+  std::map<std::string, Seen> seen;
+  std::map<std::string, double> loose;
+  /* true while some edge is not a cut */
+  bool step(const std::vector<Window> &stack, double now) {
+    for (auto it = seen.begin(); it != seen.end();)
+      it = std::any_of(stack.begin(), stack.end(), [&](const Window &w) { return w.uuid == it->first; }) ? std::next(it) : seen.erase(it);
+    loose.clear();
+    for (const Window &w : stack) {
+      if (w.above) continue;
+      const auto it = seen.find(w.uuid);
+      if (it == seen.end()) seen[w.uuid] = {w.x, w.y, w.w, w.h, -10.0};
+      else if (it->second.x != w.x || it->second.y != w.y || it->second.w != w.w || it->second.h != w.h) it->second = {w.x, w.y, w.w, w.h, now};
+      const double still = now - seen[w.uuid].at, l = 1.0 - (still - kLooseHold) / kLooseOut;
+      if (l > 0.0) loose[w.uuid] = std::min(1.0, l);
+    }
+    return !loose.empty();
+  }
+};
+/* the effects that take the windows out of their place all at once: with them the desktop goes flat, and comes back after */
+inline bool flattens(const std::string &effect) {
+  static const char *kThose[] = {"overview", "windowview", "desktopgrid", "cube", "slide", "fadedesktop", "zoom", "screentransform", "magnifier"};
+  for (const char *k : kThose)
+    if (effect == k) return true;
+  return false;
+}
+/* the map taken towards the plane, as much as `flat` (0..1) */
+inline void flatten(std::vector<uint8_t> &map, double flat) {
+  if (flat <= 0.0) return;
+  const int f = (int)std::lround(256.0 * std::min(1.0, flat)), plane = (int)std::lround(255.0 * kPlane);
+  for (uint8_t &v : map) v = (uint8_t)((v * (256 - f) + plane * f) >> 8);
+}
 /* the map, `mw` x `mh`, of a screen at `ox`,`oy` of `sw` x `sh`: 255 = the nearest. From the bottom to the top, so that each one covers what it has
    under; where there is none, the wallpaper. A menu that leaves its window takes the depth of what it is over: it is on the plane with it
    while it is over its own */
-inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int oy, int sw, int sh, int mw, int mh, std::vector<uint8_t> &map) {
+/* `top`: which window is seen at each point, 1 + its place in the stack (0 = none), for paintContents */
+inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int oy, int sw, int sh, int mw, int mh, std::vector<uint8_t> &map,
+                  std::vector<uint8_t> *top = nullptr, const std::map<std::string, double> *loose = nullptr) {
   map.assign((size_t)std::max(0, mw) * (size_t)std::max(0, mh), (uint8_t)std::lround(255.0 * kWallpaper));
+  if (top) top->assign(map.size(), 0);
   if (sw <= 0 || sh <= 0) return;
-  for (const Window &w : stack) {
+  for (size_t i = 0; i < stack.size(); i++) {
+    const Window &w = stack[i];
     const auto it = d.now.find(w.uuid);
     if (it == d.now.end() || w.w <= 0 || w.h <= 0) continue;
-    auto at = [](double v, int size) { return std::max(0, std::min(size, (int)std::lround(v))); };
-    const int x0 = at((double)(w.x - ox) * mw / sw, mw), x1 = at((double)(w.x + w.w - ox) * mw / sw, mw);
-    const int y0 = at((double)(w.y - oy) * mh / sh, mh), y1 = at((double)(w.y + w.h - oy) * mh / sh, mh);
+    /* outwards, and with the line the decoration draws around its frame, which is outside it (MEASURED on 1 Dec in a separate KWin: without it, what
+       a window uncovers beside it was filled with that line's grey). A line of what is behind that goes with the window is not seen */
+    auto at = [](double v, int size) { return std::max(0, std::min(size, (int)v)); };
+    const int x0 = at(std::floor((w.x - kOutline - ox) * mw / sw + 1e-6), mw), x1 = at(std::ceil((w.x + w.w + kOutline - ox) * mw / sw - 1e-6), mw);
+    const int y0 = at(std::floor((w.y - kOutline - oy) * mh / sh + 1e-6), mh), y1 = at(std::ceil((w.y + w.h + kOutline - oy) * mh / sh - 1e-6), mh);
     const uint8_t v = (uint8_t)std::lround(255.0 * std::max(0.0, std::min(1.0, it->second)));
-    for (int y = y0; y < y1; y++) std::fill(map.begin() + (long)y * mw + x0, map.begin() + (long)y * mw + x1, v);
+    if (const auto l = loose ? loose->find(w.uuid) : std::map<std::string, double>::const_iterator(); loose && l != loose->end()) {   /* the ramp around it */
+      const double rx = kLooseReach * l->second * mw / sw, ry = kLooseReach * l->second * mh / sh;
+      const int ix = (int)std::ceil(rx), iy = (int)std::ceil(ry);
+      for (int y = std::max(0, y0 - iy); y < std::min(mh, y1 + iy); y++) {
+        const double dy = y < y0 ? (y0 - y) / std::max(1e-6, ry) : y >= y1 ? (y - y1 + 1) / std::max(1e-6, ry) : 0.0;
+        for (int x = std::max(0, x0 - ix); x < std::min(mw, x1 + ix); x++) {
+          if (y >= y0 && y < y1 && x == x0) x = std::max(x, x1);   /* inside it there is no ramp */
+          if (x >= std::min(mw, x1 + ix)) break;
+          const double dx = x < x0 ? (x0 - x) / std::max(1e-6, rx) : x >= x1 ? (x - x1 + 1) / std::max(1e-6, rx) : 0.0;
+          const double far = std::sqrt(dx * dx + dy * dy);
+          if (far >= 1.0) continue;
+          uint8_t &under = map[(size_t)y * mw + x];
+          const double s = 1.0 - far * far * (3.0 - 2.0 * far);
+          if (v > under) under = (uint8_t)std::lround(under + (v - under) * s);
+        }
+      }
+    }
+    for (int y = y0; y < y1; y++) {
+      std::fill(map.begin() + (long)y * mw + x0, map.begin() + (long)y * mw + x1, v);
+      if (top) std::fill(top->begin() + (long)y * mw + x0, top->begin() + (long)y * mw + x1, (uint8_t)std::min<size_t>(255, i + 1));
+    }
   }
 }
 
@@ -177,8 +280,8 @@ constexpr double kRelief = 0.34, kFeather = 0.045;   /* how much depth it takes 
    window's depth: what is nearer than that comes out of it and the rest goes in, without going over what there is, and at its edge it is
    back at the window's, or the frame would cut what comes out */
 inline void paintContents(const std::vector<Window> &stack, const Depths &d, const std::vector<Content> &contents, int ox, int oy, int sw, int sh, int mw, int mh,
-                          std::vector<uint8_t> &map) {
-  if (sw <= 0 || sh <= 0 || (int)map.size() != mw * mh) return;
+                          std::vector<uint8_t> &map, const std::vector<uint8_t> &top) {
+  if (sw <= 0 || sh <= 0 || (int)map.size() != mw * mh || top.size() != map.size()) return;
   for (const Content &c : contents) {
     const auto own = d.now.find(c.window);
     if (!c.map || c.mw < 2 || c.mh < 2 || c.x1 <= c.x0 || c.y1 <= c.y0 || own == d.now.end() || c.amount <= 0.0) continue;
@@ -189,26 +292,35 @@ inline void paintContents(const std::vector<Window> &stack, const Depths &d, con
     size_t level = 0;
     for (size_t i = 0; i < stack.size(); i++)
       if (stack[i].uuid == c.window) level = i + 1;
-    if (level == 0) continue;
+    if (level == 0 || level > 254) continue;
     const int px0 = std::max(0, (int)std::ceil((c.x0 - ox) * mw / sw - 0.5)), px1 = std::min(mw, (int)std::ceil((c.x1 - ox) * mw / sw - 0.5));
     const int py0 = std::max(0, (int)std::ceil((c.y0 - oy) * mh / sh - 0.5)), py1 = std::min(mh, (int)std::ceil((c.y1 - oy) * mh / sh - 0.5));
-    for (int y = py0; y < py1; y++)
+    /* the columns' part once: a video that fills the screen is two million points, fifteen times per second */
+    struct Column { int i; float t, soft; };
+    std::vector<Column> cols((size_t)std::max(0, px1 - px0));
+    auto step = [](double a, int size, double box) {
+      const double f = std::max(0.0, std::min(size - 1.001, a * size - 0.5));
+      return Column{(int)f, (float)(f - (int)f), (float)std::max(0.0, std::min(1.0, box / kFeather))};
+    };
+    for (int x = px0; x < px1; x++) {
+      const double u = (ox + (x + 0.5) * sw / mw - c.x0) / (c.x1 - c.x0);
+      cols[(size_t)(x - px0)] = step(u, c.mw, std::min(u, 1.0 - u));
+    }
+    const float base = (float)(255.0 * own->second), amount = (float)(kRelief * c.amount);
+    for (int y = py0; y < py1; y++) {
+      const double v = (oy + (y + 0.5) * sh / mh - c.y0) / (c.y1 - c.y0);
+      const Column r = step(v, c.mh, std::min(v, 1.0 - v));
+      const uint8_t *m0 = c.map + (size_t)r.i * c.mw, *m1 = m0 + c.mw;
       for (int x = px0; x < px1; x++) {
-        const double sx = ox + (x + 0.5) * sw / mw, sy = oy + (y + 0.5) * sh / mh;
-        bool covered = false;
-        for (size_t i = level; i < stack.size() && !covered; i++)
-          covered = sx >= stack[i].x && sx < stack[i].x + stack[i].w && sy >= stack[i].y && sy < stack[i].y + stack[i].h;
-        if (covered) continue;
-        const double u = (sx - c.x0) / (c.x1 - c.x0), v = (sy - c.y0) / (c.y1 - c.y0);
-        const double fx = std::max(0.0, std::min(c.mw - 1.001, u * c.mw - 0.5)), fy = std::max(0.0, std::min(c.mh - 1.001, v * c.mh - 0.5));
-        const int ix = (int)fx, iy = (int)fy;
-        const double tx = fx - ix, ty = fy - iy;
-        auto at = [&](int a, int b) { return (double)c.map[(size_t)(iy + b) * c.mw + ix + a]; };
-        const double near = (at(0, 0) * (1 - tx) + at(1, 0) * tx) * (1 - ty) + (at(0, 1) * (1 - tx) + at(1, 1) * tx) * ty;
-        const double edge = std::min(std::min(u, 1.0 - u), std::min(v, 1.0 - v)), soft = std::max(0.0, std::min(1.0, edge / kFeather));
-        const double out = own->second + kRelief * ((near - middle) / 255.0) * c.amount * soft * soft * (3.0 - 2.0 * soft);
-        map[(size_t)y * mw + x] = (uint8_t)std::lround(255.0 * std::max(0.0, std::min(1.0, out)));
+        const size_t k = (size_t)y * mw + x;
+        if (top[k] != level) continue;   /* another one covers it */
+        const Column &l = cols[(size_t)(x - px0)];
+        const float a = m0[l.i] + (m0[l.i + 1] - m0[l.i]) * l.t, b = m1[l.i] + (m1[l.i + 1] - m1[l.i]) * l.t;
+        const float soft = std::min(l.soft, r.soft);
+        const float out = base + amount * (a + (b - a) * r.t - (float)middle) * soft * soft * (3.0f - 2.0f * soft);
+        map[k] = (uint8_t)(std::max(0.0f, std::min(255.0f, out)) + 0.5f);
       }
+    }
   }
 }
 

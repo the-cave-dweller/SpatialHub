@@ -312,6 +312,14 @@ vec2 afinar(vec2 uv, float gF, float gN) {
         }
     }
     float zona = smoothstep(2.0, 3.0, salto);
+    /* (2.0) Full 3D mode: the map is painted with the windows' rectangles, so its edge is already where the window's is and there is nothing
+       to look for in the colour: the nearest point of the map, and between points only where it is smooth (a video's relief) */
+    if (P.tun10.w == 5.0) {
+        float own = D[(f.y < 0.5 ? 4 : 8) + (f.x < 0.5 ? 1 : 2)];
+        float jump = step(0.5, zona);
+        float side = hi - lo > 1e-4 ? clamp((desplazTotal(own, gF, gN) * P.res.x - lo) / (hi - lo), 0.0, 1.0) : 0.0;
+        return vec2(mix(bil, own, jump), jump * step(0.5, side));
+    }
     /* (v1.47) the game's depth with a fast image: no cut (tun10.w goes from 4 to 4.99) */
     if (P.tun10.w > 3.5) zona *= 1.0 - clamp((P.tun10.w - 4.0) / 0.99, 0.0, 1.0);
     if (zona <= 0.0)
@@ -831,8 +839,9 @@ void tramar()
 
     /* pure copy pass (the converter uses it to feed itself): neither the lens's field nor weave, the image as it is. With
        the lens's field the weave's subpixel shifts become coloured bands and the network sees a false image. */
-    if (P.tun4.w == 1.0) {
+    if (P.tun4.w == 1.0 || P.tun4.w == 4.0) {
         vec2 qc = vec2(u, v);
+        if (P.tun4.w == 4.0) qc = P.tun7.xy + qc * P.tun7.zw;   /* (2.0) only that part of the image */
         if (P.tun3.z == 1.0)
             qc.y = 1.0 - qc.y;          /* the source may come with the first row at the bottom */
         o = vec4(fuente(qc), 1.0);     /* with tun10.x the network sees only the left image */
@@ -1237,7 +1246,7 @@ vec3 haz(vec3 c)
 
 void main()
 {
-    if (P.tun4.w == 1.0 || P.tun4.w == 3.0) {   /* (v1.70) the copies for the network and the refining are not for the panel: without the beam */
+    if (P.tun4.w == 1.0 || P.tun4.w == 3.0 || P.tun4.w == 4.0) {   /* (v1.70) the copies for the network and the refining are not for the panel: without the beam */
         tramar();
         return;
     }

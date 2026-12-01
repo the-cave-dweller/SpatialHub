@@ -60,10 +60,23 @@ struct Finder {
 
   void forget() { *this = Finder{}; }
 
+  /* a window that moves takes its videos along (its size is the same) */
+  void follow(const std::vector<std::string> &names, const std::vector<Box> &boxes) {
+    for (Region &r : regions)
+      for (size_t i = 0; i < names.size() && i < boxes.size(); i++) {
+        const Box &b = boxes[i], &was = r.windowBox;
+        if (names[i] != r.window || std::fabs((b.x1 - b.x0) - (was.x1 - was.x0)) > 0.002 || std::fabs((b.y1 - b.y0) - (was.y1 - was.y0)) > 0.002) continue;
+        const double dx = b.x0 - was.x0, dy = b.y0 - was.y0;
+        r.box = {r.box.x0 + dx, r.box.y0 + dy, r.box.x1 + dx, r.box.y1 + dy};
+        r.windowBox = b;
+      }
+  }
+
   /* a look. `grey`: w x h. `who`: for each cell (cellsW() x cellsH()), which window is seen there (an index of `names`; -1 = none). `boxes`: where
      each window is, from 0 to 1. `paused`: the windows whose player says it is paused */
   void look(const uint8_t *grey, int nw, int nh, const std::vector<int> &who, const std::vector<std::string> &names, const std::vector<Box> &boxes,
             const std::vector<std::string> &paused, double now) {
+    follow(names, boxes);
     if (nw != w || nh != h || (int)last.size() != nw * nh) {
       w = nw, h = nh, cw = nw / kCell, ch = nh / kCell;
       last.assign(grey, grey + (size_t)nw * nh);
@@ -89,7 +102,7 @@ struct Finder {
       }
     std::copy(grey, grey + (size_t)w * h, last.begin());
 
-    /* the windows that moved, changed size or went: their videos are looked for again */
+    /* the windows that changed size or went: their videos are looked for again (those that moved, see follow) */
     auto indexOf = [&](const std::string &n) { return (int)(std::find(names.begin(), names.end(), n) - names.begin()); };
     regions.erase(std::remove_if(regions.begin(), regions.end(),
                                  [&](const Region &r) {

@@ -1,0 +1,504 @@
+/* desk_session.cpp — see desk_session.h */
+#include "desk_session.h"
+
+#include "bususuario.h"
+#include "pantallas.h"
+#include "video_regions.h"
+#include "wm.h"
+#ifdef HAVE_ORT
+#include "depth.h"
+#endif
+
+#include <unistd.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+namespace desk3d {
+
+namespace {
+double clockNow() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+std::vector<Display> displaysOf(WindowMonitor &wm) {
+  std::vector<Display> all;
+  const std::vector<pantallas::Pantalla> known = pantallas::lista();
+  for (const WindowMonitor::Salida &o : wm.outputs()) {
+    Display d{o.name, false, o.x, o.y, o.w, o.h};
+    for (const pantallas::Pantalla &p : known)
+      if (p.conector == o.name) d.is3D = p.clase == pantallas::Con3D;
+    all.push_back(d);
+  }
+  return all;
+}
+
+/* Plasma's panels are not in the window list (they are layers): where they are is asked of plasmashell. Those that are always in sight stay on
+   the plane with what has the focus; the ones that hide or go under the windows are not counted */
+std::vector<Window> panelsOn(const Display &screen) {
+  std::vector<Window> out;
+#ifdef HAVE_SDBUS
+  sd_bus *bus = nullptr;
+  if (abrirBusUsuario(&bus) < 0) return out;
+  static const char *kScript =
+      "for (var p of panels()) { var g = screenGeometry(p.screen); print(p.location + ' ' + p.hiding + ' ' + p.height + ' ' + (p.floating ? 1 : 0) + ' ' + "
+      "g.x + ' ' + g.y + ' ' + g.width + ' ' + g.height + ';'); }";
+  sd_bus_message *call = nullptr, *reply = nullptr;
+  if (sd_bus_message_new_method_call(bus, &call, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript") >= 0 &&
+      sd_bus_message_set_auto_start(call, 0) >= 0 && sd_bus_message_append(call, "s", kScript) >= 0 && sd_bus_call(bus, call, 300000, nullptr, &reply) >= 0) {
+    const char *text = nullptr;
+    if (sd_bus_message_read(reply, "s", &text) >= 0 && text) {
+      std::string all = text;
+      size_t from = 0;
+      for (size_t end = all.find(';'); end != std::string::npos; from = end + 1, end = all.find(';', from)) {
+        char where[16] = "", hiding[24] = "";
+        int thick = 0, floating = 0, x = 0, y = 0, w = 0, h = 0;
+        if (std::sscanf(all.c_str() + from, " %15s %23s %d %d %d %d %d %d", where, hiding, &thick, &floating, &x, &y, &w, &h) != 8) continue;
+        if (std::strcmp(hiding, "none") || x != screen.x || y != screen.y || thick <= 0) continue;
+        thick += floating ? 16 : 0;   /* what it leaves around when it floats */
+        Window p{std::string("panel ") + where, x, y, w, h, false, true};
+        if (!std::strcmp(where, "top")) p.h = thick;
+        else if (!std::strcmp(where, "bottom")) p.y = y + h - thick, p.h = thick;
+        else if (!std::strcmp(where, "left")) p.w = thick;
+        else if (!std::strcmp(where, "right")) p.x = x + w - thick, p.w = thick;
+        else continue;
+        out.push_back(p);
+      }
+    }
+  }
+  sd_bus_message_unref(reply);
+  sd_bus_message_unref(call);
+  sd_bus_flush_close_unref(bus);
+#else
+  (void)screen;
+#endif
+  return out;
+}
+}  // namespace
+
+struct Session::Impl {
+  WindowMonitor wm;
+  std::string connector;
+  std::thread thread;
+  std::atomic<bool> quit{false}, out{false}, gone{false};
+
+  mutable std::mutex lock;   /* what follows is also of the viewer's thread */
+  std::vector<uint8_t> map;
+  int mw = 0, mh = 0;
+  bool fresh = false;
+  int windows = 0;
+  long painted = 0;
+  double paintMs = 0.0;
+
+  /* ---- the videos ---- */
+  std::vector<uint8_t> small;   /* the last small copy, not looked at yet */
+  int smallSide = 0;
+  struct Video {
+    int id = 0;
+    std::string window;
+    videoregions::Box box;   /* where it is now, from 0 to 1 */
+    std::vector<uint8_t> map;
+    int side = 0;
+    double askedAt = -10.0, amount = 0.0;
+    bool here = true;
+  };
+  std::vector<Video> videos;
+  int nextId = 1, lastGiven = 0;
+  bool netReady = false, netBusy = false, videosMoved = false, videosOn = true;
+  long netMaps = 0;
+  double netMs = 0.0;
+  std::string model;
+  int gpu = 0;
+  std::thread netThread;
+  std::condition_variable work;
+  bool hasWork = false;
+  Part workPart;
+  std::vector<uint8_t> workPx;
+  int workSide = 0;
+  void net();
+
+  /* what is asked of Plasma and KWin over the bus, in a thread of its own: an answer can take long */
+  std::thread busThread;
+  std::atomic<bool> flat{false};   /* an effect has the windows out of their place (desk3d::flattens) */
+  std::vector<Window> panels;      /* under `lock` */
+  bool panelsNew = false;
+  Display busScreen;               /* under `lock` */
+  void bus();
+
+  void run();
+  bool lookAfterOwn(const std::vector<WindowInfo> &all, const std::string &back, double now);
+  double orderedAt = -10.0, activeAt = -10.0;
+  bool said = false;
+};
+
+/* the viewer's window. True when it is left out */
+bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::string &back, double now) {
+  for (const WindowInfo &w : all) {
+    if (w.pid != (uint32_t)::getpid()) continue;
+    const bool excluded = (w.states & WindowInfo::ExcludeFromCapture) != 0;
+    std::string err;
+    if (now - orderedAt > 0.25) {
+      bool asked = false;
+      /* left out of the captures, on top of everything, and neither in the task bar nor in Alt+Tab: it is not a window to go to */
+      for (uint32_t s : {(uint32_t)WindowInfo::ExcludeFromCapture, (uint32_t)WindowInfo::KeepAbove, (uint32_t)WindowInfo::SkipTaskbar, (uint32_t)WindowInfo::SkipSwitcher})
+        if (!(w.states & s)) wm.setState(w.uuid, s, true, &err), asked = true;
+      if (asked) orderedAt = now, wm.flush();
+    }
+    if (w.active() && !back.empty() && now - activeAt > 0.25) {
+      activeAt = now;
+      wm.setState(back, WindowInfo::Active, true, &err);
+      wm.flush();
+    }
+    if (excluded && !said) {
+      said = true;
+      std::printf("[full3d] our window is left out of the captures\n");
+      std::fflush(stdout);
+    }
+    return excluded;
+  }
+  return false;
+}
+
+void Session::Impl::run() {
+  bool dirty = true;
+  wm.setOnChange([&] { dirty = true; });
+  Focus focus;
+  Depths depths;
+  Display screen;
+  std::vector<Window> stack;
+  std::map<std::string, double> to;
+  std::string back;   /* the last window that had the focus, ours aside */
+  double lookedAt = -10.0, screensAt = -10.0, steppedAt = clockNow();
+  bool moving = true, again = true;
+  std::vector<Window> panelsNow;
+  Moves moves;
+  double flatNow = 0.0;
+  bool wasLoose = false;
+  videoregions::Finder finder;
+  std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
+  while (!quit.load()) {
+    wm.waitAndDispatch(moving ? 4 : 25);
+    const double now = clockNow();
+    if (now - screensAt > 1.0) {   /* where the screen is, and whether it still is */
+      screensAt = now;
+      bool there = false;
+      for (const WindowMonitor::Salida &o : wm.outputs()) {
+        if (o.name != connector || o.w <= 0 || o.h <= 0) continue;
+        there = true;
+        if (o.x != screen.x || o.y != screen.y || o.w != screen.w || o.h != screen.h) again = true;
+        screen = {o.name, true, o.x, o.y, o.w, o.h};
+      }
+      gone = !there;
+      std::lock_guard<std::mutex> g(lock);
+      busScreen = screen;
+      if (panelsNew) panelsNow = panels, panelsNew = false, again = true;
+    }
+    if ((dirty && now - lookedAt > 0.010) || now - lookedAt > 0.2) {
+      lookedAt = now, dirty = false;
+      const std::vector<WindowInfo> all = wm.windows();
+      for (const WindowInfo &w : all)
+        if (w.active() && w.pid != (uint32_t)::getpid()) back = w.uuid;
+      std::vector<std::string> order;
+      std::vector<Window> seen;
+      if (wm.stackingOrder(&order)) {
+        for (const std::string &u : order) {
+          WindowInfo i;
+          if (!wm.find(u, i) || i.minimized() || i.pid == (uint32_t)::getpid() || (i.states & WindowInfo::ExcludeFromCapture) || i.w == 0 || i.h == 0) continue;
+          seen.push_back({i.uuid, i.x, i.y, (int)i.w, (int)i.h, i.active(), (i.states & WindowInfo::KeepAbove) != 0});
+        }
+        stack = focus.on(seen, screen);
+        stack.insert(stack.end(), panelsNow.begin(), panelsNow.end());
+        std::map<std::string, double> places = desk3d::places(stack);
+        again = true;
+        to.swap(places);
+      }
+      if (back.empty() && !stack.empty()) back = stack.back().uuid;
+      out = lookAfterOwn(all, back, now);
+      std::lock_guard<std::mutex> g(lock);
+      windows = (int)stack.size();
+    }
+    /* the videos: what a new small copy says, and how much of each one's depth there is now */
+    int side = 0;
+    {
+      std::lock_guard<std::mutex> g(lock);
+      if (!small.empty()) seenSmall.swap(small), small.clear(), side = smallSide;
+    }
+    std::vector<std::string> names;
+    std::vector<videoregions::Box> boxes;
+    if (screen.w > 0 && screen.h > 0)
+      for (const Window &v : stack) {
+        if (v.above) continue;
+        names.push_back(v.uuid);
+        boxes.push_back({(double)(v.x - screen.x) / screen.w, (double)(v.y - screen.y) / screen.h, (double)(v.x + v.w - screen.x) / screen.w,
+                         (double)(v.y + v.h - screen.y) / screen.h});
+      }
+    if (side > 0) {
+      const int gw = 480, gh = std::max(videoregions::kCell, screen.w > 0 ? 480 * screen.h / screen.w : 270);
+      grey.resize((size_t)gw * gh);
+      for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++) {
+          const uint8_t *s = &seenSmall[((size_t)(y * side / gh) * side + (size_t)(x * side / gw)) * 4];
+          grey[(size_t)y * gw + x] = (uint8_t)((s[0] * 54 + s[1] * 183 + s[2] * 19) >> 8);
+        }
+      finder.look(grey.data(), gw, gh, videoregions::seenIn(gw / videoregions::kCell, gh / videoregions::kCell, boxes), names, boxes, {}, now);
+    } else {
+      finder.follow(names, boxes);
+    }
+    const double dt = std::max(0.0, now - steppedAt);
+    std::vector<Video> shown;
+    bool changing = false;
+    {
+      std::lock_guard<std::mutex> g(lock);
+      for (Video &v : videos) v.here = false;
+      for (const videoregions::Region &r : finder.regions) {
+        if (!r.sure || !videosOn) continue;
+        Video *known = nullptr;
+        for (Video &v : videos)
+          if (!v.here && v.window == r.window && videoregions::overlap(v.box, r.box) > 0.3) known = &v;
+        if (!known) videos.push_back({}), known = &videos.back(), known->id = nextId++, known->window = r.window;
+        if (known->box.x0 != r.box.x0 || known->box.y0 != r.box.y0 || known->box.x1 != r.box.x1 || known->box.y1 != r.box.y1) changing = true;
+        known->box = r.box, known->here = true;
+      }
+      for (Video &v : videos) {
+        const double goal = v.here && !v.map.empty() ? 1.0 : 0.0, was = v.amount;
+        v.amount += std::max(-dt / 0.5, std::min(dt / 0.5, goal - v.amount));
+        changing = changing || v.amount != was;
+      }
+      videos.erase(std::remove_if(videos.begin(), videos.end(), [](const Video &v) { return !v.here && v.amount <= 0.0; }), videos.end());
+      changing = changing || videosMoved;
+      videosMoved = false;
+      if (changing) shown = videos;
+    }
+    again = again || changing;
+    moving = depths.step(to, dt) || changing;
+    const bool isLoose = moves.step(stack, now);
+    if (isLoose || wasLoose) moving = true;
+    wasLoose = isLoose;
+    const double flatGoal = flat.load() ? 1.0 : 0.0, flatWas = flatNow;
+    flatNow += std::max(-dt / 0.25, std::min(dt / 0.12, flatGoal - flatNow));   /* flat at once, back more slowly */
+    if (flatNow != flatWas) moving = true;
+    steppedAt = now;
+    if ((moving || again) && screen.w > 0 && screen.h > 0) {
+      again = moving;
+      const auto a = std::chrono::steady_clock::now();
+      const int w = 1920, h = std::max(1, 1920 * screen.h / screen.w);
+      if (shown.empty()) {
+        std::lock_guard<std::mutex> g(lock);
+        shown = videos;
+      }
+      std::vector<Content> contents;
+      for (const Video &v : shown)
+        if (!v.map.empty())
+          contents.push_back({v.window, screen.x + v.box.x0 * screen.w, screen.y + v.box.y0 * screen.h, screen.x + v.box.x1 * screen.w, screen.y + v.box.y1 * screen.h,
+                              v.map.data(), v.side, v.side, v.amount});
+      paint(stack, depths, screen.x, screen.y, screen.w, screen.h, w, h, grounds, &top, &moves.loose);
+      paintContents(stack, depths, contents, screen.x, screen.y, screen.w, screen.h, w, h, grounds, top);
+      flatten(grounds, flatNow);
+      rg.resize(grounds.size() * 2);
+      for (size_t k = 0; k < grounds.size(); k++) rg[k * 2] = rg[k * 2 + 1] = grounds[k];
+      std::lock_guard<std::mutex> g(lock);
+      if (mw != w || mh != h || map != rg) map.swap(rg), mw = w, mh = h, fresh = true;
+      painted++, paintMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
+    }
+  }
+}
+
+/* the panels, every fifteen seconds; and ten times per second, whether an effect has the windows out of their place */
+void Session::Impl::bus() {
+#ifdef HAVE_SDBUS
+  sd_bus *bus = nullptr;
+  if (abrirBusUsuario(&bus) < 0) return;
+  double panelsAt = -60.0, effectsAt = -10.0;
+  while (!quit.load()) {
+    const double now = clockNow();
+    Display screen;
+    {
+      std::lock_guard<std::mutex> g(lock);
+      screen = busScreen;
+    }
+    if (screen.w > 0 && now - panelsAt > 15.0) {
+      panelsAt = now;
+      const std::vector<Window> found = panelsOn(screen);
+      std::lock_guard<std::mutex> g(lock);
+      panels = found, panelsNew = true;
+    }
+    if (now - effectsAt > 0.1) {
+      effectsAt = now;
+      char **names = nullptr;
+      bool any = false;
+      sd_bus_error error = SD_BUS_ERROR_NULL;
+      if (sd_bus_get_property_strv(bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects", "activeEffects", &error, &names) >= 0 && names) {
+        for (char **n = names; *n; n++) {
+          any = any || flattens(*n);
+          std::free(*n);
+        }
+        std::free(names);
+      }
+      sd_bus_error_free(&error);
+      if (any != flat.load()) {
+        flat = any;
+        std::printf("[full3d] %s\n", any ? "an effect takes the windows out of their place: flat" : "back from the effect");
+        std::fflush(stdout);
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  sd_bus_flush_close_unref(bus);
+#endif
+}
+
+/* the network, on each video's part of the screen */
+void Session::Impl::net() {
+#ifdef HAVE_ORT
+  DepthNet depth;
+  std::string err;
+  if (!depth.init(model, &err, gpu)) {
+    std::fprintf(stderr, "[full3d] the videos go without depth: %s\n", err.c_str());
+    return;
+  }
+  std::printf("[full3d] the network of the videos: %s\n", depth.device().c_str());
+  std::fflush(stdout);
+  std::unique_lock<std::mutex> g(lock);
+  netReady = true;
+  int last = 0;
+  while (!quit.load()) {
+    work.wait(g, [this] { return hasWork || quit.load(); });
+    if (quit.load()) break;
+    const Part part = workPart;
+    std::vector<uint8_t> px;
+    px.swap(workPx);
+    const int side = workSide;
+    hasWork = false;
+    g.unlock();
+    std::vector<uint8_t> out;
+    if (part.id != last) depth.olvidar();   /* it is another video: nothing of the previous one's map */
+    last = part.id;
+    const bool ok = depth.estimate(px.data(), side, side, out, &err);
+    g.lock();
+    netBusy = false;
+    if (!ok) {
+      static bool told = false;
+      if (!told) std::fprintf(stderr, "[full3d] the network: %s\n", err.c_str());
+      told = true;
+      continue;
+    }
+    netMaps++, netMs += depth.lastMs();
+    for (Video &v : videos)
+      if (v.id == part.id) v.map.swap(out), v.side = depth.size(), videosMoved = true;
+  }
+#endif
+}
+
+void Session::look(const std::vector<uint8_t> &rgba, int side) {
+  if (side <= 0 || rgba.size() < (size_t)side * side * 4) return;
+  std::lock_guard<std::mutex> g(d->lock);
+  d->small = rgba, d->smallSide = side;
+}
+
+bool Session::due(Part &part) {
+  std::lock_guard<std::mutex> g(d->lock);
+  if (!d->netReady || d->netBusy || !d->videosOn) return false;
+  const double now = clockNow();
+  Impl::Video *next = nullptr;   /* the one that has waited the longest */
+  for (Impl::Video &v : d->videos)
+    if (v.here && now - v.askedAt > 1.0 / 15.0 && (!next || v.askedAt < next->askedAt)) next = &v;
+  if (!next) return false;
+  next->askedAt = now;
+  d->netBusy = true;
+  part.id = next->id;
+  const videoregions::Box &b = next->box;
+  const double x0 = std::max(0.0, b.x0), y0 = std::max(0.0, b.y0);
+  part.at[0] = (float)x0, part.at[1] = (float)y0, part.at[2] = (float)(std::min(1.0, b.x1) - x0), part.at[3] = (float)(std::min(1.0, b.y1) - y0);
+  return true;
+}
+
+void Session::setVideos(bool on) {
+  std::lock_guard<std::mutex> g(d->lock);
+  d->videosOn = on;
+}
+
+void Session::give(const Part &part, std::vector<uint8_t> &rgba, int side) {
+  std::lock_guard<std::mutex> g(d->lock);
+  d->workPart = part, d->workSide = side;
+  d->workPx = rgba;
+  d->hasWork = true;
+  d->work.notify_all();
+}
+
+Session::Session() : d(new Impl) {}
+Session::~Session() { stop(); }
+
+std::string Session::pick(const std::string &asked, bool any, std::string *err) {
+  WindowMonitor wm;
+  std::string why;
+  if (!wm.open(&why)) {
+    if (err) *err = why;
+    return {};
+  }
+  wm.settle(50);
+  const std::vector<Display> all = displaysOf(wm);
+  if (asked.empty()) {
+    const int i = only3D(all);
+    if (i < 0 && err) *err = "there is no 3D monitor: Full 3D mode waits for one";
+    return i < 0 ? std::string() : all[(size_t)i].connector;
+  }
+  for (const Display &d : all)
+    if (d.connector == asked && (d.is3D || any)) return d.connector;
+  if (err) *err = asked + " is not a 3D monitor: it is left out of Full 3D mode";
+  return {};
+}
+
+bool Session::where(const std::string &connector, Display &screen) {
+  WindowMonitor wm;
+  if (!wm.open(nullptr)) return false;
+  wm.settle(50);
+  for (const Display &d : displaysOf(wm))
+    if (d.connector == connector && d.w > 0 && d.h > 0) return screen = d, true;
+  return false;
+}
+
+bool Session::start(const std::string &connector, const std::string &model, int gpu, std::string *err) {
+  if (!d->wm.open(err)) return false;
+  d->wm.settle(50);
+  d->connector = connector;
+  d->model = model, d->gpu = gpu;
+  d->thread = std::thread([this] { d->run(); });
+  d->busThread = std::thread([this] { d->bus(); });
+  if (!model.empty()) d->netThread = std::thread([this] { d->net(); });
+  return true;
+}
+
+void Session::stop() {
+  d->quit = true;
+  {
+    std::lock_guard<std::mutex> g(d->lock);
+    d->work.notify_all();
+  }
+  if (d->thread.joinable()) d->thread.join();
+  if (d->netThread.joinable()) d->netThread.join();
+  if (d->busThread.joinable()) d->busThread.join();
+}
+
+bool Session::leftOut() const { return d->out.load(); }
+bool Session::screenGone() const { return d->gone.load(); }
+
+bool Session::take(std::vector<uint8_t> &rg, int &w, int &h) {
+  std::lock_guard<std::mutex> g(d->lock);
+  if (!d->fresh) return false;
+  d->fresh = false;
+  rg = d->map, w = d->mw, h = d->mh;
+  return true;
+}
+
+std::string Session::told() const {
+  std::lock_guard<std::mutex> g(d->lock);
+  char t[200];
+  std::snprintf(t, sizeof t, "%d windows, %ld maps of %dx%d, %.2f ms each · %zu videos, %ld of their maps, %.1f ms each", d->windows, d->painted, d->mw, d->mh,
+                d->painted ? d->paintMs / (double)d->painted : 0.0, d->videos.size(), d->netMaps, d->netMaps ? d->netMs / (double)d->netMaps : 0.0);
+  return t;
+}
+
+}  // namespace desk3d

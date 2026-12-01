@@ -4,6 +4,8 @@
 
 #include <pipewire/pipewire.h>
 #include <spa/buffer/buffer.h>
+#include <spa/buffer/meta.h>
+#include <spa/param/buffers.h>
 #include <spa/param/video/format-utils.h>
 #include <wayland-client.h>
 
@@ -398,6 +400,14 @@ struct WindowCapture::Impl {
     s->fmtName = cc;
     std::fprintf(stderr, "[captura] formato del flujo: %s %dx%d modificador 0x%016llx\n", cc, s->fmtW,
                  s->fmtH, (unsigned long long)s->fmtModifier);
+    if (s->wantOuts && s->pwStream) {   /* (2.0) of a whole screen, what changed in each frame is asked for (see pwProcess) */
+      uint8_t store[256];
+      struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(store, sizeof store);
+      const struct spa_pod *meta[1] = {(const struct spa_pod *)spa_pod_builder_add_object(
+          &pb, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoDamage), SPA_PARAM_META_size,
+          SPA_POD_CHOICE_RANGE_Int((int)sizeof(struct spa_meta_region) * 16, (int)sizeof(struct spa_meta_region), (int)sizeof(struct spa_meta_region) * 64))};
+      pw_stream_update_params(s->pwStream, meta, 1);
+    }
   }
   static void pwAddBuffer(void *, pw_buffer *) {}
   static void pwRemoveBuffer(void *, pw_buffer *) {}
@@ -433,6 +443,22 @@ struct WindowCapture::Impl {
     pw_buffer *b = pw_stream_dequeue_buffer(s->pwStream);
     if (!b) return;
     spa_buffer *buf = b->buffer;
+    /* (2.0) a whole screen's frames come also when only our own window, which is not in them, was drawn: with nothing changed in them. Taking
+       them as new, the viewer and the compositor fed each other: MEASURED on 1 Dec in a separate KWin 6.8, with nothing moving on the
+       desktop, 60 frames per second, 1163 of 1164 of them without changes */
+    if (buf && s->wantOuts && s->frameCount > 0)
+      if (struct spa_meta *m = spa_buffer_find_meta(buf, SPA_META_VideoDamage)) {
+        struct spa_meta_region *r;
+        bool changed = false;
+        spa_meta_for_each(r, m) {
+          if (!spa_meta_region_is_valid(r)) break;
+          changed = true;
+        }
+        if (!changed) {
+          pw_stream_queue_buffer(s->pwStream, b);
+          return;
+        }
+      }
     if (buf && buf->n_datas > 0) {
       if (buf->n_datas > 1) {
         static int avisan = 3;
