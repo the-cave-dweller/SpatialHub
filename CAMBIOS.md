@@ -42,6 +42,9 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   a la vieja: copiarlos de `~/.config/odysseyvk` a `~/.local/state/odysseyvk`.
 - **El desinstalador** pasa antes a `~/.config` lo que aún no se hubiera movido (también lo de la 1.18); si algo no se puede mover, no borra el estado. Y dice la carpeta
   de verdad: con `XDG_CONFIG_HOME` puesto nombraba una que no era.
+- **La marca `campo-lente-1.63`** va ahora junto a `serve.conf` (Rodolfo: «Sí, muévela»). No es una elección, pero sin ella se vuelven a comentar la `fase`, las dos rampas y el
+  `crosstalk_base`, también los que se pusieran después de la 1.63, y el desinstalador la borraba con el estado. La de antes **se copia y se deja**: las versiones 1.63 a 1.66 la buscan
+  allí, y al volver a una habría pasado lo mismo. `tools/prueba_lens_tuning.cpp`.
 - De paso, en `rutaAjusteOdyssey`: en una casa nueva creaba la carpeta solo al mover, y lo primero que se elegía no se guardaba; y entre dos discos, una copia cortada a
   medias (disco lleno) quedaba como si fuera el ajuste. Ahora se copia aparte y se pone entera.
 - **Las pruebas no tocan la casa de verdad**: `prueba_aspect` y `prueba_fg_memory` se hacen la suya; `tools/prueba-aparte.sh` da al visor una casa de enlaces con una copia

@@ -2765,7 +2765,9 @@ static int cmdDesinstalar(int argc, char **argv) {
   const int rc = std::system(raiz.c_str());
   /* the state goes away, but nothing the user chose goes with it: a setting that had not been used since it changed folder is
      moved now, and if it cannot be, the state stays */
-  if (const std::vector<std::string> left = moveSettingsToConfig(); left.empty())
+  std::vector<std::string> left = moveSettingsToConfig();
+  if (lenstuning::markPath() != rutaConfigOdyssey(lenstuning::kMark)) left.push_back(lenstuning::kMark);
+  if (left.empty())
     std::system(("rm -rf " + comilla(std::filesystem::path(rutaEstadoOdyssey("ajuste")).parent_path().string())).c_str());
   else
     std::fprintf(stderr, "[uninstall] %zu settings could not be moved to ~/.config/odysseyvk (%s...): the state folder stays\n", left.size(), left[0].c_str());
@@ -6162,7 +6164,7 @@ static int cmdServe(int argc, char **argv) {
   cfg.ignore = {"odysseyvk", "plasmashell", "plasma", "kscreen", "polkit", "xwayland", "krunner", "dolphin"};
   {
     std::string err;
-    const std::string done = lenstuning::retireOnce(ajuste::rutaServeConf(), rutaEstadoOdyssey("campo-lente-1.63"), &err);
+    const std::string done = lenstuning::retireOnce(ajuste::rutaServeConf(), lenstuning::markPath(), &err);
     if (!done.empty())
       std::printf("[serve] the lens field is right since 1.63 and these made up for its error: out of serve.conf (%s); the earlier file is in serve.conf.antes-1.63\n", done.c_str());
     if (!err.empty()) std::fprintf(stderr, "[serve] the lens settings from before 1.63 stay in serve.conf: %s\n", err.c_str());
