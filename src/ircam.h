@@ -1,4 +1,4 @@
-/* ircam.h — control of the IR stereo camera "3D Stereo WebCam" (04e8:20d7).
+/* ircam.h — control of the IR stereo camera "3D Stereo WebCam" (its USB id, in supported_monitors.h).
    The IR illuminator is not a standard V4L2 control: it is a UVC Extension Unit (unit 3, selector 2, 1 byte). It is used
    for eye/head tracking. */
 #ifndef ODYSSEY_IRCAM_H
@@ -12,8 +12,9 @@ class IrCam {
 public:
   ~IrCam();
 
-  /* /dev/videoN of the 04e8:20d7 camera (there may be two nodes). */
-  static std::vector<std::string> findDevices();
+  /* /dev/videoN of the camera of the monitors whose 3D may be used, the confirmed ones first (there may be two nodes).
+     `sysVideo`: another /sys/class/video4linux, to test it */
+  static std::vector<std::string> findDevices(const std::string &sysVideo = "/sys/class/video4linux");
 
   bool open(const std::string &dev);
   void close();

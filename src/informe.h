@@ -21,6 +21,7 @@
 #pragma once
 
 #include "monitor.h"
+#include "supported_monitors.h"
 #include "util.h"
 
 #include <sys/stat.h>
@@ -190,7 +191,16 @@ inline std::string diagnostico() {
       if (readSmallFile((e.path() / "device" / "vendor").string(), v) && v.find("GCREADER") != std::string::npos) scaler = true;
     }
     auto sn = [](bool b) { return std::string(b ? "sí" : "no"); };
-    renglon("Monitor 3D", "lente " + sn(hayUsb("354b", "0116")) + " · scaler " + sn(scaler) + " · cámara " + sn(hayUsb("04e8", "20d7")));
+    /* the confirmed monitors' as a plain yes; a candidate's says whose it is */
+    std::string lens = "no", camera = "no";
+    auto has = [](const supported::UsbId &u) { return hayUsb(u.text().substr(0, 4).c_str(), u.text().substr(5).c_str()); };
+    for (const supported::Monitor &m : supported::all()) {
+      const std::string whose = m.confirmed ? std::string() : std::string(" (") + m.name + ", candidato)";
+      if (lens == "no" && has(m.lens)) lens = sn(true) + whose;
+      for (const supported::UsbId &c : m.cameras)
+        if (camera == "no" && has(c)) camera = sn(true) + whose;
+    }
+    renglon("Monitor 3D", "lente " + lens + " · scaler " + sn(scaler) + " · cámara " + camera);
   }
   {
     std::string hub;

@@ -6,8 +6,9 @@
    They are read from the kernel (/sys/class/drm/cardN-CONNECTOR: `status` and `edid`), without the compositor: it works in
    the panel, in the service and on the command line. From each EDID, the maker (the three PNP letters), the monitor's name
    (descriptor 0xFC) and its native resolution (the first detailed timing).
-   The classes:
-     Con3D       the Odyssey 3D (SAM · «Odyssey G90XF»): what OdysseyVK knows how to put in 3D;
+   The classes (which monitor is which: the table of supported_monitors.h):
+     Con3D       the confirmed ones, today the Odyssey 3D (SAM · «Odyssey G90XF»): what OdysseyVK knows how to put in 3D; and
+                 a candidate of the table if the user asked to try its 3D (`probar_3d = si`, `trial`);
      Candidata   a glasses-free 3D monitor not supported yet (Acer SpatialLabs, Sony Spatial Reality Display): it is said,
                  and it is treated as a normal display;
      Normal      the others: nothing of the 3D.
@@ -15,7 +16,7 @@
    card0-DP-7 = SUN «X7149A» 1600x1200; and over USB the lens board is 354b:0116 «Dimenco BV SR Lens Switch Board»: the
    Odyssey 3D carries Dimenco's SR platform, the same as the Acer SpatialLabs ones (see CAMBIOS.md). To test it without
    monitors: ODYSSEYVK_PANTALLAS_PRUEBA="DP-4|SAM|Odyssey G90XF|3840x2160;HDMI-A-1|GSM|LG ULTRAGEAR|2560x1440" (or empty:
-   none), and tools/prueba_pantallas.cpp */
+   none; a fifth field is the product code in hex: «DP-1|ACR||3840x2160|0002»), and tools/prueba_pantallas.cpp */
 #pragma once
 
 #include <algorithm>
@@ -27,6 +28,8 @@
 #include <iterator>
 #include <string>
 #include <vector>
+
+#include "supported_monitors.h"
 
 namespace pantallas {
 
@@ -43,6 +46,9 @@ struct Pantalla {
   std::vector<std::string> estereo;
   std::string edid;
   bool forzada = false;     /* it does 3D, but it was asked to be treated as a normal one (`sin_3d = si`) */
+  const supported::Monitor *row = nullptr;   /* its row of the table, if it has one */
+  bool trial = false;       /* a candidate whose 3D the user asked to try (`probar_3d = si`) */
+  double edidPitch = 0.0;   /* pixel pitch in cm by the size the EDID declares, which is rounded; 0 = it does not say */
   std::string rotulo() const {
     return conector + (nombre.empty() ? (fabricante.empty() ? std::string() : " · " + fabricante) : " · " + nombre);
   }
@@ -53,14 +59,14 @@ inline std::string minusculas(std::string s) {
   return s;
 }
 
-/* which class of display it is, by its maker and its name. The Odyssey 3D is the G90XF (the other Odysseys carry no lens);
-  «3D» in a Samsung's name is also valid for the one that comes next */
-inline Clase clasifica(const std::string &fabricante, const std::string &nombre) {
-  const std::string f = minusculas(fabricante), n = minusculas(nombre);
+/* which class of display it is, by its maker, its name and its product code (`producto` < 0 = not known): its row of the table,
+   and besides those, the 3D monitors that are known but have no row */
+inline Clase clasifica(const std::string &fabricante, const std::string &nombre, int producto = -1) {
+  if (const supported::Monitor *m = supported::byEdid(fabricante, nombre, producto)) return m->confirmed ? Con3D : Candidata;
+  const std::string n = minusculas(nombre);
   auto tiene = [&](const char *t) { return n.find(t) != std::string::npos; };
-  if (tiene("g90xf") || (f == "sam" && tiene("odyssey") && tiene("3d"))) return Con3D;
-  if (tiene("spatiallabs") || tiene("asv15") || tiene("asv27") || tiene("psv27")) return Candidata;   /* Acer SpatialLabs View */
-  if (tiene("elf-sr")) return Candidata;                                                             /* Sony Spatial Reality Display */
+  if (tiene("spatiallabs") || tiene("asv15")) return Candidata;   /* Acer SpatialLabs View, the 15.6" one */
+  if (tiene("elf-sr")) return Candidata;                          /* Sony Spatial Reality Display */
   return Normal;
 }
 
@@ -138,24 +144,7 @@ inline std::vector<std::string> estereoDeEdid(const std::string &edid) {
 /* (v1.18) `sin_3d = si` in serve.conf (the «Monitor 3D sin soporte» switch in Ajustes): the 3D display is treated as a
    normal one, and everything goes to ShaderHub. It is read here, without more dependencies, because the panel, the service
    and the command line look at it */
-inline bool forzado2D() {
-  if (const char *e = std::getenv("ODYSSEYVK_SIN_3D")) return e[0] == '1';
-  const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
-  const std::string ruta = (x && *x ? std::string(x) : std::string(h ? h : "") + "/.config") + "/odysseyvk/serve.conf";
-  std::ifstream f(ruta);
-  std::string l;
-  bool si = false;
-  while (std::getline(f, l)) {
-    const size_t a = l.find_first_not_of(" \t");
-    if (a == std::string::npos || l.compare(a, 6, "sin_3d") != 0) continue;
-    const size_t ig = l.find('=', a);
-    if (ig == std::string::npos) continue;
-    std::string v = minusculas(l.substr(ig + 1));
-    v = v.substr(0, v.find('#'));
-    si = v.find("si") != std::string::npos || v.find('1') != std::string::npos || v.find("on") != std::string::npos;
-  }
-  return si;
-}
+inline bool forzado2D() { return supported::confSwitch("sin_3d", "ODYSSEYVK_SIN_3D"); }
 
 /* a display, from its EDID (the 128-byte base block; the rest is not needed) */
 inline Pantalla deEdid(const std::string &conector, const std::string &edid) {
@@ -179,18 +168,21 @@ inline Pantalla deEdid(const std::string &conector, const std::string &edid) {
     } else if (p.ancho == 0) {
       p.ancho = b[2] | ((b[4] & 0xF0) << 4);
       p.alto = b[5] | ((b[7] & 0xF0) << 4);
+      const int mm = b[12] | ((b[14] & 0xF0) << 4);
+      if (mm > 0 && p.ancho > 0) p.edidPitch = mm / 10.0 / p.ancho;
     }
   }
   p.producto = (unsigned)e[10] | ((unsigned)e[11] << 8);
   p.edid = edid;
   p.estereo = estereoDeEdid(edid);
-  p.clase = clasifica(p.fabricante, p.nombre);
+  p.row = supported::byEdid(p.fabricante, p.nombre, (int)p.producto);
+  p.clase = clasifica(p.fabricante, p.nombre, (int)p.producto);
   /* the one that declares a 3D in its EDID and is not the Odyssey: a 3D monitor not supported yet */
   if (p.clase == Normal && !p.estereo.empty()) p.clase = Candidata;
   return p;
 }
 
-/* the test's: «CONNECTOR|MAKER|NAME|WIDTHxHEIGHT» separated by «;» */
+/* the test's: «CONNECTOR|MAKER|NAME|WIDTHxHEIGHT|PRODUCT» separated by «;» (the last two may be missing) */
 inline std::vector<Pantalla> deTexto(const std::string &t) {
   std::vector<Pantalla> v;
   size_t a = 0;
@@ -213,19 +205,29 @@ inline std::vector<Pantalla> deTexto(const std::string &t) {
     if (c.size() > 1) p.fabricante = c[1];
     if (c.size() > 2) p.nombre = c[2];
     if (c.size() > 3) std::sscanf(c[3].c_str(), "%dx%d", &p.ancho, &p.alto);
-    p.clase = clasifica(p.fabricante, p.nombre);
+    const bool code = c.size() > 4 && std::sscanf(c[4].c_str(), "%x", &p.producto) == 1;
+    p.row = supported::byEdid(p.fabricante, p.nombre, code ? (int)p.producto : -1);
+    p.clase = clasifica(p.fabricante, p.nombre, code ? (int)p.producto : -1);
     v.push_back(p);
   }
   return v;
 }
 
-/* the connected ones, the 3D one first and the others by their connector. `raiz`: /sys/class/drm (another, to test it) */
+/* the user's two switches: the candidates of the table, with 3D (`probar_3d = si`); and after it, none with 3D (`sin_3d = si`) */
+inline void applySwitches(std::vector<Pantalla> &v) {
+  for (Pantalla &p : v)
+    if (p.clase == Candidata && p.row && supported::askedToTry()) p.clase = Con3D, p.trial = true;
+  if (forzado2D())
+    for (Pantalla &p : v)
+      if (p.clase == Con3D) p.clase = Candidata, p.forzada = true, p.trial = false;
+}
+
+/* the connected ones, the 3D one first (a confirmed one before one on trial) and the others by their connector. `raiz`:
+   /sys/class/drm (another, to test it) */
 inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
   if (const char *p = std::getenv("ODYSSEYVK_PANTALLAS_PRUEBA")) {
     std::vector<Pantalla> t = deTexto(p);
-    if (forzado2D())
-      for (Pantalla &q : t)
-        if (q.clase == Con3D) q.clase = Candidata, q.forzada = true;
+    applySwitches(t);
     return t;
   }
   namespace fs = std::filesystem;
@@ -243,11 +245,10 @@ inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
     const std::string edid((std::istreambuf_iterator<char>(ed)), std::istreambuf_iterator<char>());
     v.push_back(deEdid(n.substr(g + 1), edid));
   }
-  if (forzado2D())
-    for (Pantalla &p : v)
-      if (p.clase == Con3D) p.clase = Candidata, p.forzada = true;
+  applySwitches(v);
   std::stable_sort(v.begin(), v.end(), [](const Pantalla &a, const Pantalla &b) {
     if ((a.clase == Con3D) != (b.clase == Con3D)) return a.clase == Con3D;
+    if (a.trial != b.trial) return b.trial;
     return a.conector < b.conector;
   });
   return v;
@@ -255,6 +256,42 @@ inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
 
 inline bool hay3D(const std::vector<Pantalla> &v) {
   return std::any_of(v.begin(), v.end(), [](const Pantalla &p) { return p.clase == Con3D; });
+}
+
+/* the row of the table a 3D session on that output goes by: its own, if its 3D may be used; otherwise that of the 3D monitor
+   there is (a confirmed one before one on trial); and knowing of none, the Odyssey's, as always. It is never null */
+inline const supported::Monitor *monitorOf(const std::string &connector, const std::vector<Pantalla> &v = lista()) {
+  const supported::Monitor *other = nullptr;
+  bool otherOnTrial = false;
+  for (const Pantalla &p : v) {
+    if (p.clase != Con3D || !p.row) continue;
+    if (p.conector == connector) return p.row;
+    if (!other || (otherOnTrial && !p.trial)) other = p.row, otherOnTrial = p.trial;
+  }
+  return other ? other : &supported::standard();
+}
+
+/* the output of the candidate whose 3D is being tried, if there is no confirmed monitor connected; empty otherwise */
+inline std::string trialConnector(const std::vector<Pantalla> &v = lista()) {
+  std::string c;
+  for (const Pantalla &p : v) {
+    if (p.clase == Con3D && !p.trial) return {};
+    if (p.trial && c.empty()) c = p.conector;
+  }
+  return c;
+}
+
+/* a connected candidate of the table, on trial or not; nullptr: there is none */
+inline const Pantalla *candidateOf(const std::vector<Pantalla> &v) {
+  for (const Pantalla &p : v)
+    if (p.row && !p.row->confirmed) return &p;
+  return nullptr;
+}
+
+/* the size its EDID declares does not go with the pixel pitch of its row (the EDID rounds to the centimetre, so 5 % is given):
+   it is another model with the same code and its 3D cannot come out well with that row */
+inline bool pitchMismatch(const Pantalla &p) {
+  return p.row && p.edidPitch > 0.0 && (p.edidPitch < p.row->pxPcm * 0.95 || p.edidPitch > p.row->pxPcm * 1.05);
 }
 
 }  // namespace pantallas

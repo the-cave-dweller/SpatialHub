@@ -1,3 +1,4 @@
+# The 3D monitors' devices; which is whose, in the table of src/supported_monitors.h (tools/prueba_pantallas.cpp compares them).
 # Samsung Odyssey 3D (G90XF): lenticular lens, MediaTek scaler and tracking camera.
 # Lenticular lens (CDC-ACM, 354b:0116)
 SUBSYSTEM=="tty", ATTRS{idVendor}=="354b", ATTRS{idProduct}=="0116", MODE="0660", GROUP="uucp", TAG+="uaccess", TAG+="odysseyvk"
@@ -12,3 +13,11 @@ SUBSYSTEM=="video4linux", ATTRS{idVendor}=="04e8", ATTRS{idProduct}=="20d7", MOD
 # are not suspended either.
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="04e8", ATTR{idProduct}=="20d7", ATTR{power/control}="on"
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="354b", ATTR{idProduct}=="0116", ATTR{power/control}="on"
+# Acer SpatialLabs 27, a candidate (src/supported_monitors.h): its lens board (354b:0118), awake like the other one, and its
+# cameras (04f2:b70c, b779, b7f4), which are only given access. They are Chicony's: the autosuspend of a laptop's webcam is
+# nobody's business here. Its installer also names 04d8:eb50, a generic Microchip id: it goes in no rule.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="354b", ATTRS{idProduct}=="0118", MODE="0660", GROUP="uucp", TAG+="uaccess", TAG+="odysseyvk"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="354b", ATTR{idProduct}=="0118", ATTR{power/control}="on"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="04f2", ATTRS{idProduct}=="b70c", MODE="0660", GROUP="video", TAG+="uaccess"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="04f2", ATTRS{idProduct}=="b779", MODE="0660", GROUP="video", TAG+="uaccess"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="04f2", ATTRS{idProduct}=="b7f4", MODE="0660", GROUP="video", TAG+="uaccess"

@@ -8,6 +8,7 @@
 #include "glimport.h"
 #endif
 #include "panel.h"
+#include "pantallas.h"
 #include "scaler.h"
 #include "session.h"
 #include "testsrc.h"
@@ -175,6 +176,7 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
     return 1;
   }
   weave.setPanelSize(fbW, fbH);
+  weave.setField(lensFieldOf(*pantallas::monitorOf(opts.output.empty() ? rig.output : opts.output)));
   weave.setEye(EyePose{opts.eyeX, opts.eyeY, opts.eyeZ});
   if (!opts.corrA.empty() && !opts.corrB.empty()) weave.setCorrectionsFromPng(opts.corrA, opts.corrB);
 

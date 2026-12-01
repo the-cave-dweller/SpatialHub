@@ -1,4 +1,4 @@
-/* V4L2 capture for the monitor's stereo IR camera (04e8:20d7) or any normal webcam. It only moves bytes: the JPEG decoding
+/* V4L2 capture for the monitor's stereo IR camera (its USB id, in supported_monitors.h) or any normal webcam. It only moves bytes: the JPEG decoding
    and the detection are in track.cpp. The Odyssey's camera delivers a single frame with the two views side by side
    (1280x480 = left | right). */
 #pragma once
@@ -47,11 +47,11 @@ public:
   /* "control=auto estado=suspended" for diagnostics. */
   static std::string powerState(const std::string &device);
 
-  /* Chooses the capture device: it prefers the monitor camera's name "3D Stereo WebCam" and otherwise the first
-     /dev/videoN that announces modes. */
+  /* Chooses the capture device: it prefers the monitor camera's name "3D Stereo WebCam", then the camera of a candidate on
+     trial (supported_monitors.h) and otherwise the first /dev/videoN that announces modes. */
   static bool pickDevice(std::string &dev, std::string *err = nullptr);
 
-  /* True if the node is the monitor's stereo camera (04e8:20d7): it delivers a single frame with the two views side by
+  /* True if the node is the monitor's stereo camera (04e8:20d7 in the Odyssey): it delivers a single frame with the two views side by
      side and is factory calibrated. Any other webcam is ONE single view, and there the tracking cannot triangulate: it has
      to go by the face (HeadTracker::processMono). */
   static bool esEstereoDelMonitor(const std::string &device);

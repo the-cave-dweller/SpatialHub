@@ -1,6 +1,7 @@
 /* session.cpp — the monitor's hardware, display and keys shared by the two viewers. */
 #include "session.h"
 
+#include "pantallas.h"
 #include "util.h"
 
 #include <cmath>
@@ -154,13 +155,16 @@ void Rig::bringUp(const ViewerOpts &o) {
      that comes after, so they run while the viewer creates the window, Vulkan and the network. The viewer waits for them
      (esperar) before painting the first 3D frame. */
   const ViewerOpts op = o;
-  hilo_ = std::thread([this, op]() {
+  /* which monitor: its lens board, and whether it has a scaler, are its row's */
+  const supported::Monitor *mon = pantallas::monitorOf(o.output.empty() ? output : o.output);
+  noScalerInMonitor = !mon->scaler;
+  hilo_ = std::thread([this, op, mon]() {
     const ViewerOpts &o = op;
     /* 2) lenticular lens: HMAC-SHA3 authentication and switch to 3D. */
     if (!o.noLens) {
-      std::string port = Lens::findPort();
+      std::string port = Lens::findPort(*mon);
       if (port.empty()) {
-        std::fprintf(stderr, "[aviso] no se encontro la lente (USB 354b:0116): ¿falta el cable USB-B del monitor?\n");
+        std::fprintf(stderr, "[aviso] lens not found (USB %s): is the monitor's USB-B cable missing?\n", mon->lens.text().c_str());
       } else if (!lens.open(port)) {
         std::fprintf(stderr, "[aviso] lente: %s\n", lens.lastError().c_str());
       } else {
@@ -174,7 +178,9 @@ void Rig::bringUp(const ViewerOpts &o) {
 
     marcaArranque("lente");
     /* 3) MediaTek scaler: the monitor board's 3D mode. */
-    if (!o.noScaler) {
+    if (!o.noScaler && !mon->scaler) {
+      std::printf("[scaler] %s: no scaler known, none is touched\n", mon->name);
+    } else if (!o.noScaler) {
       std::string dev = Scaler::findDevice();
       if (dev.empty()) {
         std::fprintf(stderr, "[aviso] no se encontro el scaler (dispositivo SCSI con vendor GCREADER)\n");
@@ -242,7 +248,7 @@ GLFWmonitor *pickMonitor(const std::string &output) {
     int nm = 0;
     const GLFWvidmode *modes = glfwGetVideoModes(ms[i], &nm);
     for (int j = 0; j < nm; j++)
-      if (modes[j].width == 3840 && modes[j].height == 2160) return ms[i];
+      if (supported::nativeSize(modes[j].width, modes[j].height)) return ms[i];
   }
   return glfwGetPrimaryMonitor();
 }

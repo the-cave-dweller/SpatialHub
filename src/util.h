@@ -105,9 +105,6 @@ bool readBinaryFile(const std::string &path, std::vector<uint8_t> &out);
 /* Runs a command and captures stdout+stderr. Returns the exit code. */
 int runCapture(const std::string &cmd, std::string &out);
 
-/* The form "aaaa-bbbb" from an integer 0xNNNN. */
-std::string usbIdToHex(uint16_t v);
-
 /* Makes sure XDG_RUNTIME_DIR + WAYLAND_DISPLAY are in the process's environment.
    Returns the socket's name ("wayland-1") or empty if there is no Wayland session. */
 std::string ensureWaylandEnv();

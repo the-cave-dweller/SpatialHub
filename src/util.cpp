@@ -485,12 +485,6 @@ int runCapture(const std::string &cmd, std::string &out) {
   return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
 }
 
-std::string usbIdToHex(uint16_t v) {
-  char b[8];
-  snprintf(b, sizeof b, "%04x", v);
-  return b;
-}
-
 #include <cstdlib>
 #include <filesystem>
 #include <unistd.h>

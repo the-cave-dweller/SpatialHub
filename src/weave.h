@@ -6,6 +6,7 @@
 #define ODYSSEY_WEAVE_H
 
 #include "glutil.h"
+#include "supported_monitors.h"
 
 #include <cmath>
 #include <cstdio>
@@ -91,22 +92,34 @@ struct CornerAttrs {
 struct LensField;
 CornerAttrs lensCorner(const LensField &f, const EyePose &e, int W, int H, double ndcX, double ndcY);
 
-/* Analytical model of the lens's field. Values captured from a G90XF (see README). */
+/* Analytical model of the lens's field: a monitor's numbers, from its row of the table (supported_monitors.h); the Odyssey's,
+   if it is not said whose */
 struct LensField {
-  double kx = 0.5539365133;      /* phase cycles per pixel in x */
-  double ky = 0.1600504557;      /* phase cycles per pixel in y (the lens's slope) */
-  double c00[3] = {0.23046875, 0.4150390625, 0.599609375}; /* phase at the top left corner */
-  double pxPcm = 0.01554;        /* pixel pitch, cm */
-  double slant = 0.28893;        /* lenticular slope */
-  double ezEffRef = 86.6526;     /* effective depth of the stack at the nominal distance */
-  double optZ = 65.11129;        /* nominal working distance, cm */
-  double fxOverFy = 5.23903;     /* ratio stack_height/lens_pitch (geometric constant) */
+  double kx = supported::standard().lensNumbers.kx;      /* phase cycles per pixel in x */
+  double ky = supported::standard().lensNumbers.ky;      /* phase cycles per pixel in y (the lens's slope) */
+  double c00[3] = {supported::standard().lensNumbers.c00[0], supported::standard().lensNumbers.c00[1],
+                   supported::standard().lensNumbers.c00[2]};   /* phase at the top left corner */
+  double pxPcm = supported::standard().pxPcm;            /* pixel pitch, cm */
+  double slant = supported::standard().lensNumbers.slant;         /* lenticular slope */
+  double ezEffRef = supported::standard().lensNumbers.ezEffRef;   /* effective depth of the stack at the nominal distance */
+  double optZ = supported::standard().lensNumbers.optZ;           /* nominal working distance, cm */
+  double fxOverFy = supported::standard().lensNumbers.fxOverFy;   /* ratio stack_height/lens_pitch (geometric constant) */
 };
 
-/* (v1.63) the lens of this unit, if its four factory numbers are known: ODYSSEYVK_LENTE="pitch slant d n" (the pitch in subpixels, the height
-   of the stack in cm, its refractive index). Without them, another G90XF's, which are above */
-inline LensField lensOfThisUnit() {
+inline LensField lensFieldOf(const supported::Monitor &m) {
   LensField f;
+  f.kx = m.lensNumbers.kx, f.ky = m.lensNumbers.ky;
+  for (int i = 0; i < 3; i++) f.c00[i] = m.lensNumbers.c00[i];
+  f.pxPcm = m.pxPcm;
+  f.slant = m.lensNumbers.slant, f.ezEffRef = m.lensNumbers.ezEffRef;
+  f.optZ = m.lensNumbers.optZ, f.fxOverFy = m.lensNumbers.fxOverFy;
+  return f;
+}
+
+/* (v1.63) the lens of this unit, if its four factory numbers are known: ODYSSEYVK_LENTE="pitch slant d n" (the pitch in subpixels, the height
+   of the stack in cm, its refractive index). Without them, those of its monitor's row, which are another unit's */
+inline LensField lensOfThisUnit(const supported::Monitor &m = supported::standard()) {
+  LensField f = lensFieldOf(m);
   const char *e = std::getenv("ODYSSEYVK_LENTE");
   std::string text = e ? e : "";
   for (char &c : text)

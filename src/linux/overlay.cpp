@@ -9,6 +9,7 @@
    (vkui.cpp) are reused, so the card is identical to the one seen inside the viewer. Each square of the interface is an
    aligned rectangle that multiplies its colour by an atlas mask, so the rasteriser needed is four lines. */
 #include "overlay.h"
+#include "supported_monitors.h"
 
 #include <deque>
 
@@ -1225,17 +1226,12 @@ struct Overlay::Impl {
     for (char &c : v) c = (char)std::tolower(c);
     return v;
   }
-  /* The Odyssey's panel is the only one that can do 3D, so the card has to land there ALWAYS. "The monitor with most
+  /* The 3D monitor's panel is the only one that can do 3D, so the card has to land there ALWAYS. "The monitor with most
      pixels" was enough while there was only one, but with two screens connected (or when the compositor announces the
-     output again after changing the lens's mode) that put the card on the wrong monitor. These words recognise the panel;
-     if they do not match, it is fixed with pantalla=DP-4 in ~/.config/odysseyvk/serve.conf or with
-     ODYSSEYVK_PANTALLA=DP-4. */
-  static bool esPanelOdyssey(const Monitor &m) {
-    const std::string n = minusc(m.nombre), d = minusc(m.modelo);
-    for (const char *aguja : {"odyssey", "syncmaster", "g90xf", "g90xc", "g90"})
-      if (d.find(aguja) != std::string::npos || n.find(aguja) != std::string::npos) return true;
-    return false;
-  }
+     output again after changing the lens's mode) that put the card on the wrong monitor. The words that recognise the panel
+     are the table's (supported_monitors.h); if they do not match, it is fixed with pantalla=DP-4 in
+     ~/.config/odysseyvk/serve.conf or with ODYSSEYVK_PANTALLA=DP-4. */
+  static bool esPanelOdyssey(const Monitor &m) { return supported::outputNamed(m.modelo) || supported::outputNamed(m.nombre); }
   static long areaDe(const Monitor &m) {
     const long a = m.anchoFis > 0 ? m.anchoFis : m.ancho;
     const long b = m.altoFis > 0 ? m.altoFis : m.alto;
