@@ -7,6 +7,10 @@ build*/
 *.onnx
 !modelos/face_detection_yunet_2023mar.onnx
 
+# Factory data of one unit (`ctl calib`, the panel's correction maps): each installation keeps its own in
+# ~/.config/odysseyvk/calib
+calib/
+
 # Salidas de pruebas
 samples/chk*
 samples/pat*
