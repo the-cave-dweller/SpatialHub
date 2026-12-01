@@ -575,6 +575,16 @@ bool Hud::buildAtlas(std::string *err) {
       };
       return std::min(destello(x - 27.0f, y - 37.0f, 22.0f), destello(x - 48.0f, y - 15.0f, 10.0f));
     }, &icoEfectos_);
+    /* (v1.96) Fondos': a frame with its hills and its sun */
+    dibujo([&](float x, float y) {
+      float d = std::fabs(cajaRedonda(x, y, 32, 32, 24, 19, 5)) - 2.4f;
+      d = std::min(d, distSegmento(x, y, 13, 44, 26, 30) - 2.2f);
+      d = std::min(d, distSegmento(x, y, 26, 30, 36, 40) - 2.2f);
+      d = std::min(d, distSegmento(x, y, 36, 40, 42, 34) - 2.2f);
+      d = std::min(d, distSegmento(x, y, 42, 34, 51, 44) - 2.2f);
+      d = std::min(d, std::hypot(x - 43, y - 23) - 3.8f);
+      return d;
+    }, &icoFondos_);
     /* (v1.74) the eye that hides a game, and the crossed one that brings it back */
     auto eye = [](float x, float y) {
       const float lens = std::max(std::hypot(x - 32.0f, y - 51.0f) - 33.0f, std::hypot(x - 32.0f, y - 13.0f) - 33.0f);   /* two arcs */
@@ -3361,7 +3371,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     const std::vector<panellayout::Span> spans = panellayout::spread(anchoC, nT, how, heldT >= 0 ? -1 : chosenT, underT);
     panelPestanas_.assign(st_.pestanas.size(), fuera);
     panelPinPestana_.assign(st_.pestanas.size(), fuera), pinPestanaHov_ = -1;
-    const Rect *iconoPest[6] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_};   /* (v1.18) and the effects */
+    const Rect *iconoPest[7] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_};   /* (v1.18) and the effects */
     auto nombrePest = [&](int i) { return i == 0 ? std::string(idioma::tr("3D")) : st_.pestanas[(size_t)i]; };
     Rect rayaPuesta{-10.0f, -10.0f, 0.0f, 0.0f};
     auto tab = [&](int k) {
@@ -3409,7 +3419,7 @@ void Hud::dibujaPanel(int vw, int vh) {
           for (int fx = 0; fx < 2; fx++)
             mask9({d.x + (4.0f + 4.0f * (float)fx) * s, d.y + (19.5f + 5.5f * (float)fy) * s, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2], (moving ? 0.90f : 0.40f) * rd);
       if (puesta) rayaPuesta = {d.x, d.y + d.h - 3.0f * s, d.w, 3.0f * s};
-      if (i < 6) {
+      if (i < 7) {
         const float ix = d.x + mezcla((d.w - 24.0f * s) * 0.5f, 16.0f * s, open);
         icono({ix, d.y + (d.h - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s}, *iconoPest[i], mezcla(hex(0xC9D0D7u, 0), accent[0], rp),
               mezcla(hex(0xC9D0D7u, 1), accent[1], rp), mezcla(hex(0xC9D0D7u, 2), accent[2], rp), (0.85f + 0.15f * std::max(rh, rp)) * tenueT);

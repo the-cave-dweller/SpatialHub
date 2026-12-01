@@ -1,0 +1,190 @@
+/* wallpaper.h — (v1.96) the desktop's wallpaper, per monitor: a video or a simple scene. Rodolfo: «que tambien se ofrezca poner videos en loop o sin
+   loop de wallpaper, para que puedan poner de los sbs 3d si quieren, indicar que deben ir en la carpeta de videos y Wallpapers, pon un boton para
+   bajarlos de youtube si se quiere», «que Shaderhub tambien tenga fondos de video, solo no 3d, para su pantalla», «y que haya wallpaper basicos no 3d
+   tambien ahi», «que el wallpaper sea opcional», «recuerda que en shaderhub no van a ocupar sbs»: a video in 3D is of the 3D monitor, so here nothing is
+   asked about it; if one by its name is put on a screen without 3D, its left image is seen.
+
+   It is a wallpaper of Plasma (plasma/org.spatialhub.wallpaper), so the icons, the widgets and the panels stay on top of it as always. Plasma keeps
+   what each of its wallpapers had, so turning ours off is giving it back the one there was. Off is how it comes.
+   The part here does not touch the system (tools/prueba_wallpaper.cpp); what does, in src/linux/wallpaper.cpp */
+#pragma once
+
+#include <algorithm>
+#include <cctype>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace wallpaper {
+
+constexpr const char *kPackage = "org.spatialhub.wallpaper";
+constexpr const char *kVideo = "video";
+/* the scenes, by the name the package knows them */
+inline const std::vector<std::string> &scenes() {
+  static const std::vector<std::string> s = {"bubbles", "snow", "stars", "lights"};
+  return s;
+}
+
+struct Choice {
+  bool on = false;
+  std::string mode = "bubbles";   /* one of the scenes, or kVideo */
+  std::string file;               /* the video's, its whole path */
+  bool loop = true;
+  int stereo = 0;                 /* two images side by side: 0 = by its name, 1 = no, 2 = yes */
+  std::string before;             /* Plasma's wallpaper there was: what is given back */
+};
+
+/* ---- what is kept, one line per monitor (its key, pantallas::keyOf): fields between tabs ---- */
+inline std::string clean(std::string s) {
+  for (char &c : s)
+    if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+  return s;
+}
+inline std::string lineOf(const std::string &key, const Choice &c) {
+  return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.stereo) + "\t" + clean(c.before);
+}
+inline std::map<std::string, Choice> parse(const std::string &text) {
+  std::map<std::string, Choice> out;
+  size_t from = 0;
+  while (from < text.size()) {
+    const size_t end = std::min(text.find('\n', from), text.size());
+    std::vector<std::string> f(1);
+    for (size_t i = from; i < end; i++) {
+      if (text[i] == '\t') f.emplace_back();
+      else f.back().push_back(text[i]);
+    }
+    from = end + 1;
+    if (f.size() < 7 || f[0].empty()) continue;
+    Choice c;
+    c.on = f[1] == "1", c.mode = f[2], c.file = f[3], c.loop = f[4] != "0", c.before = f[6];
+    c.stereo = f[5] == "1" ? 1 : f[5] == "2" ? 2 : 0;
+    if (c.mode != kVideo && std::find(scenes().begin(), scenes().end(), c.mode) == scenes().end()) c.mode = "bubbles";
+    out[f[0]] = c;
+  }
+  return out;
+}
+
+/* ---- the videos ---- */
+inline std::string lower(std::string s) {
+  for (char &c : s) c = (char)std::tolower((unsigned char)c);
+  return s;
+}
+inline bool isVideo(const std::string &name) {
+  static const char *kThose[] = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ogv"};
+  const std::string n = lower(name);
+  for (const char *k : kThose) {
+    const std::string e = k;
+    if (n.size() > e.size() && n.compare(n.size() - e.size(), e.size(), e) == 0 && n[0] != '.') return true;
+  }
+  return false;
+}
+/* two images side by side, by what its name says: the word on its own, not inside another one */
+inline bool namedStereo(const std::string &name) {
+  std::string n = " " + lower(name) + " ";
+  for (char &c : n)
+    if (!std::isalnum((unsigned char)c) && (unsigned char)c < 128) c = ' ';
+  std::string one;   /* with a single space between words */
+  for (char c : n)
+    if (c != ' ' || one.empty() || one.back() != ' ') one.push_back(c);
+  for (const char *k : {" sbs ", " hsbs ", " fsbs ", " h sbs ", " f sbs ", " 3dsbs ", " sbs3d ", " side by side ", " lado a lado ", " 3dh "})
+    if (one.find(k) != std::string::npos) return true;
+  return false;
+}
+inline bool isStereo(const Choice &c) { return c.stereo == 2 || (c.stereo == 0 && namedStereo(c.file.substr(c.file.rfind('/') + 1))); }
+
+/* ---- YouTube ---- */
+/* the link, clean, if it is one of a YouTube video; empty if not. What it carries besides the video (a list, the second) is left out */
+inline std::string youtube(std::string t) {
+  while (!t.empty() && std::isspace((unsigned char)t.back())) t.pop_back();
+  size_t from = 0;
+  while (from < t.size() && std::isspace((unsigned char)t[from])) from++;
+  t = t.substr(from);
+  std::string rest;
+  for (const char *p : {"https://", "http://"})
+    if (t.rfind(p, 0) == 0) rest = t.substr(std::string(p).size());
+  if (rest.empty()) return {};
+  for (const char *p : {"www.", "m.", "music."})
+    if (rest.rfind(p, 0) == 0) rest = rest.substr(std::string(p).size());
+  std::string id;
+  auto after = [&](const std::string &p) {
+    if (rest.rfind(p, 0) != 0 || !id.empty()) return;
+    for (size_t i = p.size(); i < rest.size() && (std::isalnum((unsigned char)rest[i]) || rest[i] == '-' || rest[i] == '_'); i++) id += rest[i];
+  };
+  after("youtu.be/"), after("youtube.com/shorts/"), after("youtube.com/live/"), after("youtube.com/embed/");
+  if (id.empty() && rest.rfind("youtube.com/watch?", 0) == 0)
+    for (const char *p : {"?v=", "&v="})
+      if (const size_t at = rest.find(p); at != std::string::npos && id.empty())
+        for (size_t i = at + 3; i < rest.size() && (std::isalnum((unsigned char)rest[i]) || rest[i] == '-' || rest[i] == '_'); i++) id += rest[i];
+  return id.size() == 11 ? "https://www.youtube.com/watch?v=" + id : std::string();
+}
+/* the order: the picture alone, up to 4K, in the folder and with its title */
+inline std::vector<std::string> downloadArgs(const std::string &link, const std::string &folder) {
+  return {"yt-dlp", "--no-playlist", "--newline", "--no-mtime", "--no-overwrites", "-f", "bv*[height<=2160]/bv*/b", "-P", folder, "-o", "%(title).80B [%(id)s].%(ext)s", "--", link};
+}
+/* how far it is, by what yt-dlp says: 0..100, or -1; and whether it ended («done 0», which is added after it) */
+struct Progress {
+  int percent = -1;
+  bool ended = false, good = false;
+};
+inline Progress progress(const std::string &log) {
+  Progress p;
+  size_t from = 0;
+  while (from < log.size()) {
+    const size_t end = std::min(log.find('\n', from), log.size());
+    const std::string l = log.substr(from, end - from);
+    from = end + 1;
+    if (l.rfind("[download]", 0) == 0) {
+      size_t i = 10;
+      while (i < l.size() && l[i] == ' ') i++;
+      int v = 0;
+      bool digits = false;
+      for (; i < l.size() && std::isdigit((unsigned char)l[i]); i++) v = v * 10 + (l[i] - '0'), digits = true;
+      if (digits && l.find('%') != std::string::npos) p.percent = std::min(100, v);
+    } else if (l.rfind("done ", 0) == 0) {
+      p.ended = true, p.good = l == "done 0";
+    }
+  }
+  return p;
+}
+
+/* ---- Plasma's script ---- */
+inline std::string js(const std::string &s) {
+  std::string o = "'";
+  for (char c : s) {
+    if (c == '\\' || c == '\'') o += '\\';
+    if (c == '\n' || c == '\r') continue;
+    o += c;
+  }
+  return o + "'";
+}
+/* for the screen that starts at x, y: says the wallpaper there is and, with `set`, puts ours as `c` says */
+inline std::string applyScript(int x, int y, const Choice &c) {
+  const std::string at = std::to_string(x) + " || g.y != " + std::to_string(y);
+  return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + at + ") continue; print(d.wallpaperPlugin + ';'); "
+         "d.wallpaperPlugin = " + js(kPackage) + "; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; "
+         "d.writeConfig('Mode', " + js(c.mode) + "); d.writeConfig('File', " + js(c.mode == kVideo ? c.file : std::string()) + "); "
+         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.reloadConfig(); }";
+}
+/* the one there was, back; only if what there is now is ours */
+inline std::string restoreScript(int x, int y, const std::string &before) {
+  return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + std::to_string(x) + " || g.y != " + std::to_string(y) +
+         ") continue; if (d.wallpaperPlugin == " + js(kPackage) + ") d.wallpaperPlugin = " + js(before.empty() ? "org.kde.image" : before) + "; }";
+}
+
+/* ---- what touches the system (src/linux/wallpaper.cpp) ---- */
+bool possible();        /* Plasma is there to take it */
+bool canPlay();         /* and what its videos need (QtMultimedia) */
+bool canDownload();     /* yt-dlp is there */
+Choice of(const std::string &key);
+/* keeps it and, if it is on (or it was), puts it on the screen of that connector; false with why */
+bool choose(const std::string &connector, const std::string &key, Choice c, std::string *err);
+std::string folder();   /* the desktop's videos folder, and Wallpapers in it */
+std::vector<std::string> videos();   /* the paths of those in it, by name */
+bool openFolder();
+std::string copied();   /* what there is in the clipboard */
+bool download(const std::string &link, std::string *err);
+Progress downloading();
+/* every screen, its own wallpaper back; before uninstalling */
+void restoreAll();
+
+}  // namespace wallpaper

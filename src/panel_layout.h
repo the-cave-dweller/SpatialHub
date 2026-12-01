@@ -113,15 +113,15 @@ inline std::vector<std::string> moved(const std::vector<std::string> &all, const
 /* ---- the tabs' order (v1.86) ---- */
 /* Rodolfo: «tambien permite cambiar el orden de las pestañas». Each tab keeps its number, which is what the rest of the panel knows it by;
    the file keeps names, so that it can be read */
-constexpr int kTabsThereAre = 6;
+constexpr int kTabsThereAre = 7;
 inline const char *tabName(int i) {
-  static const char *const n[kTabsThereAre] = {"3d", "juegos", "integraciones", "ajustes", "fg", "efectos"};
+  static const char *const n[kTabsThereAre] = {"3d", "juegos", "integraciones", "ajustes", "fg", "efectos", "fondos"};
   return i >= 0 && i < kTabsThereAre ? n[i] : "";
 }
 /* the numbers in the order of `kept`; by default, the one they have always had */
 inline std::vector<int> tabOrder(const std::vector<std::string> &kept) {
   std::vector<std::string> names;
-  for (int i : {0, 1, 5, 2, 3, 4}) names.push_back(tabName(i));
+  for (int i : {0, 1, 5, 6, 2, 3, 4}) names.push_back(tabName(i));
   std::vector<int> out;
   for (const std::string &name : ordered(names, kept))
     for (int i = 0; i < kTabsThereAre; i++)

@@ -88,24 +88,25 @@ luces=":"
 if grep -qE '^[[:space:]]*edgesync[[:space:]]*=[[:space:]]*(si|on|1)' "$conf_dir/serve.conf" 2>/dev/null; then
   luces="install -m 644 '$here/config/modules-load-odysseyvk.conf' /etc/modules-load.d/odysseyvk.conf; modprobe i2c-dev || true"
 fi
-$su sh -c "$guardar; cmake --install '$here/build' && udevadm control --reload-rules && { $permiso; } && { $luces; }"
+# (v1.95) without udev's tool (another device manager) the rules are read at the next start
+reglas="{ ! command -v udevadm >/dev/null 2>&1 || udevadm control --reload-rules || true; }"
+$su sh -c "$guardar; cmake --install '$here/build' && $reglas && { $permiso; } && { $luces; }"
 
 # --- background service (per user, without sudo) -----------------------------
 prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
 prefix=${prefix:-/usr/local}
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 
-mkdir -p "$unit_dir" "$conf_dir"
-sed "s|@BINDIR@|$prefix/bin|g" "$here/systemd/odysseyvk-serve.service" > "$unit_dir/odysseyvk-serve.service"
+mkdir -p "$conf_dir"
 [ -f "$conf_dir/serve.conf" ] || cp "$here/config/serve.conf" "$conf_dir/serve.conf"
-systemctl --user daemon-reload
-systemctl --user enable odysseyvk-serve.service
+# (v1.95) under any init system (src/service.h): with systemd, its unit; without it (OpenRC, runit, dinit, s6...), with the desktop's session
+como=$("$prefix/bin/odysseyvk" service install --unit "$here/systemd/odysseyvk-serve.service") || true
 # and running already, with the version just installed (v0.97: before, it stayed stopped until the next login or until
 # somebody started it by hand; if it was running, it restarts with the new one)
-if systemctl --user restart odysseyvk-serve.service 2>/dev/null; then
-  echo "servicio instalado, activado y en marcha: $unit_dir/odysseyvk-serve.service"
+if "$prefix/bin/odysseyvk" service restart >/dev/null 2>&1; then
+  echo "service installed, enabled and running (${como:-?})"
 else
-  echo "servicio instalado y activado para la próxima sesión (no se pudo arrancar ahora: systemctl --user start odysseyvk-serve)"
+  echo "service installed and enabled for the next session (it could not be started now: odysseyvk service start)"
 fi
 
 # --- the Vulkan layer of DLSS's depth (v1.13): its manifest, per user -------------
@@ -120,6 +121,13 @@ mkdir -p "$explicitas"
 cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_contador.json" "$explicitas/VkLayer_odysseyvk_contador.json"
 cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_mako_contado.json" "$capas/VkLayer_odysseyvk_mako_contado.json"
 echo "capa de la profundidad de DLSS puesta: añade ODYSSEYVK=1 a las opciones de lanzamiento del juego en Steam"
+
+# (v1.96) the desktop's wallpaper, for whoever has it: its package as it is now (the program puts it when it is turned on)
+fondo=${XDG_DATA_HOME:-$HOME/.local/share}/plasma/wallpapers/org.spatialhub.wallpaper
+if [ -d "$fondo" ]; then
+  rm -rf "$fondo"
+  cp -r "$here/plasma/org.spatialhub.wallpaper" "$fondo"
+fi
 
 # --- the icon and the menu launcher (per user, without sudo) ------------------
 datos=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -146,7 +154,7 @@ echo "icono y dos lanzadores del menú puestos en $datos (Icon=odysseyvk)"
 # Since v0.57 everything is called odysseyvk. The old service has to be turned off: two watchers looking at the same
 # windows fight over the lens and the panel. The rest is kept apart.
 if [ -f "$unit_dir/odyssey3d-serve.service" ]; then
-  systemctl --user disable --now odyssey3d-serve.service >/dev/null 2>&1 || true
+  systemctl --user disable --now odyssey3d-serve.service >/dev/null 2>&1 || true   # (only systemd ever had it)
   rm -f "$unit_dir/odyssey3d-serve.service"
   echo "servicio viejo apagado y quitado: odyssey3d-serve.service"
 fi
@@ -184,9 +192,10 @@ Comprueba con:  odysseyvk doctor
 Reproduce con:  odysseyvk play tu_video_sbs.mkv
 
 Servicio de ventanas (avisa cuando algo se pone a pantalla completa y lo pone en 3D):
-  systemctl --user start odysseyvk-serve      # arrancarlo ahora
-  systemctl --user stop odysseyvk-serve       # pararlo
-  systemctl --user disable odysseyvk-serve    # que no arranque con la sesión
-  journalctl --user -u odysseyvk-serve -f     # ver lo que hace
-  ~/.config/spatialhub/serve.conf              # ignorar apps, tiempo del aviso, modo
+  odysseyvk service start      # start it now
+  odysseyvk service stop       # stop it
+  odysseyvk service disable    # not with the session
+  odysseyvk service log -f     # what it does
+  odysseyvk service status     # what starts it (systemd, OpenRC, runit, dinit, s6...)
+  ~/.config/spatialhub/serve.conf   # ignorar apps, tiempo del aviso, modo
 EOF
