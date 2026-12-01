@@ -72,6 +72,7 @@ public:
     std::shared_ptr<const std::vector<uint8_t>> img;
     int imgW = 0, imgH = 0;
     std::string letter;      /* (v1.74) a Seccion of Juegos by name: its letter, which goes in the strip */
+    bool favourite = false;  /* (v1.75) its star is lit */
     bool hidden = false;     /* (v1.74) a cover of the hidden ones: its eye brings it back */
     float glow[3] = {0.0f, 0.0f, 0.0f};   /* (v1.72) its colour, for its frame; all 0 = the accent's */
     int cursor = -1;          /* Texto: typing, where the cursor is (in bytes) */
@@ -736,6 +737,8 @@ private:
   struct Letter { std::string text; float y = 0.0f; };   /* y: where its section starts, from the list's top */
   std::vector<Letter> letters_;
   Rect lettersBox_{-10.0f, -10.0f, 0.0f, 0.0f};
+  uint64_t gearOpen_ = 0;   /* (v1.75) the cover whose gear has its other buttons out */
+  bool listRuns_ = false;   /* (v1.75) Juegos' list is moving: a click on it starts nothing */
   struct ImagenCpu {
     Rect caja, recorte;      /* in points of the virtual canvas */
     const uint8_t *px = nullptr;
@@ -780,7 +783,7 @@ private:
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
   Rect icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
-      icoEfectos_, icoEye_, icoEyeShut_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
+      icoEfectos_, icoEye_, icoEyeShut_, icoStar_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   const Rect &iconoTesela(int k) const;
   /* (v1.16) the mode's palette (Rodolfo: «make the rest of the ui follow the yellow and blue tint on the currently purple

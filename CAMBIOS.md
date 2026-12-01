@@ -29,6 +29,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.75 (rama `caratulas-adorno`, sin publicar): Juegos como el lanzador Niagara (v1.75)
+
+- Rodolfo, con la 1.74: «dar click a ocultar esta abriendo el juego». Al leer el clic, la carátula solo conocía tres de sus iconos y el ojo caía en «abrir». (En la 1.74 el ojo se probó por la orden interna y no con un clic.) Ahora se miran todos, **solo el clic en la carátula misma abre el
+  juego**, un icono que no se conozca no hace nada, y con la lista en marcha no se abre ninguno.
+- «adquiere el comportamiento de niagara, juegos favoritos y recientemente usados arriba, se añaden con un icono de estrellita, asi no hay botones ni text fields»: arriba **Favoritos** (`juegos_favoritos`) y **Recientes** (una fila), después todos por letra, y al final «Ocultos (n)», plegado.
+  Los dos botones de la 1.74 («Ver» y «Orden», `juegos_orden`) ya no están. En la tira, una estrella arriba y un ojo abajo.
+- **Solo el engranaje a la vista** al pasar por una carátula: al ponerse en él salen los demás hacia abajo (la estrella, los efectos y el ojo), con su ayuda al lado y no encima.
+- **Un segundo Ctrl+Mayús+Espacio** en el escritorio esconde los ajustes (con las carátulas al frente, los trae), y el servicio ya no espera 0,2 s para atenderlo.
+- PROBADO en un KWin aparte con clics de mentira y un `steam` de mentira: estrella y ojo hacen lo suyo y Steam no se llamó ninguna vez. **SIN PROBAR** en el monitor; el atajo, por su señal y no con el teclado.
+
 ## Versión 1.74 (rama `caratulas-adorno`, sin publicar): Juegos, con escondidos y por nombre (v1.74)
 
 - Rodolfo: «pon un icono de ojito que los esconda tambien, y que haya una pestaña de ocultos, tambien divide la seccion de juegos por letra y añade un scrill fuera del borde de la seccion que sea justo por letra, como en android con el lanzador

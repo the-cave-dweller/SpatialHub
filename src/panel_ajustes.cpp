@@ -516,8 +516,11 @@ int cmdAjustes(int argc, char **argv) {
     bool repintar = false;
     if (g_wakePanel) {
       g_wakePanel = 0;
-      ov.restWake();
-      std::printf("[ajustes] brought to the front by the shortcut\n"), std::fflush(stdout);
+      /* with the covers out it brings the settings back; with them in sight it puts them away (Rodolfo: «que un segundo ctrl shift space esconda
+         el hub») */
+      if (ov.restShown()) ov.restWake();
+      else g_cierraPanel = 1;
+      std::printf("[ajustes] %s by the shortcut\n", g_cierraPanel ? "closed" : "brought to the front"), std::fflush(stdout);
     }
     /* (v1.72) attract.h. Not with something half done, nor with a preview, in which the image underneath is being looked at */
     {
@@ -570,7 +573,7 @@ int cmdAjustes(int argc, char **argv) {
             if (c.rgba.empty()) continue;
             if (st.pestana == 1)
               for (size_t i = 0; i < ids.size(); i++)
-                if (ids[i] == "juego:" + restIds[k]) c.inGrid = ov.hud().coverBox((int)i, &c.x, &c.y, &c.gw, &c.gh);
+                if (ids[i] == "juego:" + restIds[k] && !c.inGrid) c.inGrid = ov.hud().coverBox((int)i, &c.x, &c.y, &c.gw, &c.gh);
             put.push_back(std::move(c));
           }
           std::string e;

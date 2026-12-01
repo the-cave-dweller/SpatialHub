@@ -506,12 +506,13 @@ Valores leer() {
   v.actualizarAuto = si(de("actualizar_auto"), false);
   v.enBarraTareas = si(de("barra_tareas"), true);
   v.animaciones = si(de("animaciones"), true);
-  v.juegosPorNombre = strLower(de("juegos_orden")) == "nombre";
-  {   /* (v1.74) */
-    std::istringstream ids(de("juegos_ocultos"));
+  auto appids = [&](const char *key, std::vector<std::string> &to) {   /* (v1.74) */
+    std::istringstream ids(de(key));
     for (std::string one; ids >> one;)
-      if (one != "no") v.juegosOcultos.push_back(one);
-  }
+      if (one != "no") to.push_back(one);
+  };
+  appids("juegos_ocultos", v.juegosOcultos);
+  appids("juegos_favoritos", v.juegosFavoritos);
   v.caratulasCamara = si(de("caratulas_camara"), false);
   {   /* (v1.72) */
     const std::string cr = strLower(de("caratulas_reposo"));
@@ -4695,51 +4696,18 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   } else if (st.pestana == 5) {
     filasEfectos(st, ids, juegos);   /* (v1.18) the ReShade effects */
   } else {
-    /* (v1.74) the hidden ones, apart, and the order (Rodolfo: «pon un icono de ojito que los esconda tambien, y que haya una pestaña de
-       ocultos», «que haya un boton de sort by name», «ahi mismo en la lista de juegos») */
-    auto isHidden = [&](const std::string &app) { return std::find(v.juegosOcultos.begin(), v.juegosOcultos.end(), app) != v.juegosOcultos.end(); };
-    int hiddenOnes = 0;
-    for (const Juego &j : juegos) hiddenOnes += isHidden(j.id);
-    if (hiddenOnes == 0) g_seeHidden = false;
-    if (!juegos.empty()) {
-      Hud::ItemPanel see, order;
-      see.tipo = order.tipo = Hud::ItemPanel::Opciones;
-      see.rotulo = idioma::tr("Ver"), see.lado = 1;
-      see.opciones = {idioma::tr("Juegos"), idioma::trf("Ocultos ({})", {std::to_string(hiddenOnes)})};
-      see.elegido = g_seeHidden ? 1 : 0;
-      see.ayuda = idioma::tr("El ojo de cada carátula la esconde; aquí están las escondidas, y el mismo ojo las devuelve.");
-      pon(see, "juegos_ver");
-      order.rotulo = idioma::tr("Orden"), order.lado = 2;
-      order.opciones = {idioma::tr("Recientes"), idioma::tr("Por nombre")};
-      order.elegido = v.juegosPorNombre ? 1 : 0;
-      order.ayuda = idioma::tr("Por nombre, la lista se parte por letra; las letras de fuera del borde llevan a cada una, pulsando o arrastrando.");
-      pon(order, "juegos_orden");
-    }
-    std::vector<const Juego *> shown;
-    for (const Juego &j : juegos)
-      if (isHidden(j.id) == g_seeHidden) shown.push_back(&j);
-    if (v.juegosPorNombre) std::stable_sort(shown.begin(), shown.end(), [](const Juego *a, const Juego *b) { return games::before(a->nombre, b->nombre); });
-    if (!v.juegosPorNombre || shown.empty()) {
-      Hud::ItemPanel s;
-      s.tipo = Hud::ItemPanel::Seccion, s.rotulo = "STEAM";
-      pon(s, "");
-    }
-    if (juegos.empty()) {
-      Hud::ItemPanel n;
-      n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("No encontré juegos instalados en las bibliotecas de Steam.");
-      pon(n, "");
-    }
-    std::string letter;
-    for (const Juego *game : shown) {
-      const Juego &j = *game;
-      if (v.juegosPorNombre && games::letterOf(j.nombre) != letter) {
-        letter = games::letterOf(j.nombre);
-        Hud::ItemPanel cut;
-        cut.tipo = Hud::ItemPanel::Seccion, cut.rotulo = cut.letter = letter, cut.talCual = true;
-        pon(cut, "");
-      }
+    /* (v1.75) as the Niagara launcher has it: the favourites and the last played at the top, then all of them by letter, and the hidden ones
+       folded at the end. Rodolfo: «adquiere el comportamiento de niagara, juegos favoritos y recientemente usados arriba, se añaden con un icono
+       de estrellita, asi no hay botones ni text fields» */
+    auto in = [](const std::vector<std::string> &list, const std::string &app) { return std::find(list.begin(), list.end(), app) != list.end(); };
+    auto section = [&](const std::string &text, const std::string &mark) {
+      Hud::ItemPanel cut;
+      cut.tipo = Hud::ItemPanel::Seccion, cut.rotulo = text, cut.letter = mark, cut.talCual = true;
+      pon(cut, "");
+    };
+    auto cover = [&](const Juego &j, bool hidden) {
       Hud::ItemPanel fila;
-      fila.hidden = g_seeHidden;
+      fila.hidden = hidden, fila.favourite = in(v.juegosFavoritos, j.id);
       fila.tipo = Hud::ItemPanel::Juego, fila.rotulo = j.nombre;
       fila.img = j.cara, fila.imgW = j.caraW, fila.imgH = j.caraH;
       for (int c = 0; c < 3; c++) fila.glow[c] = j.glow[c];   /* (v1.72) */
@@ -4748,8 +4716,46 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       /* (v1.15) the cover's gear (on hovering) opens its integrations: its help */
       fila.ayudas = {idioma::tr("Integraciones de este juego: sus opciones de lanzamiento de Steam"),
                      idioma::tr("Efectos de este juego (ReShade)"),   /* (v1.18) its effects' icon */
-                     idioma::tr(g_seeHidden ? "Devolver este juego a la lista" : "Esconder este juego de la lista")};   /* (v1.74) the eye */
+                     idioma::tr(hidden ? "Devolver este juego a la lista" : "Esconder este juego de la lista"),   /* (v1.74) the eye */
+                     hidden ? std::string() : std::string(idioma::tr(fila.favourite ? "Quitar de favoritos" : "Añadir a favoritos"))};   /* (v1.75) the star */
       pon(fila, "juego:" + j.id);
+    };
+    std::vector<const Juego *> shown, hidden;
+    for (const Juego &j : juegos) (in(v.juegosOcultos, j.id) ? hidden : shown).push_back(&j);
+    if (juegos.empty()) {
+      section("STEAM", "");
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("No encontré juegos instalados en las bibliotecas de Steam.");
+      pon(n, "");
+    }
+    std::vector<const Juego *> stars, last;
+    for (const std::string &app : v.juegosFavoritos)
+      for (const Juego *j : shown)
+        if (j->id == app) stars.push_back(j);
+    for (const Juego *j : shown)   /* they come with the last played first: a row of them */
+      if (j->ultimaVez > 0 && (int)last.size() < 5 && !in(v.juegosFavoritos, j->id)) last.push_back(j);
+    if (!stars.empty()) {
+      section(idioma::tr("Favoritos"), "*");
+      for (const Juego *j : stars) cover(*j, false);
+    }
+    if (!last.empty()) {
+      section(idioma::tr("Recientes"), stars.empty() ? "*" : "");
+      for (const Juego *j : last) cover(*j, false);
+    }
+    std::stable_sort(shown.begin(), shown.end(), [](const Juego *a, const Juego *b) { return games::before(a->nombre, b->nombre); });
+    std::string letter;
+    for (const Juego *j : shown) {
+      if (games::letterOf(j->nombre) != letter) letter = games::letterOf(j->nombre), section(letter, letter);
+      cover(*j, false);
+    }
+    if (hidden.empty()) g_seeHidden = false;
+    else {
+      Hud::ItemPanel cut;
+      cut.tipo = Hud::ItemPanel::Seccion, cut.rotulo = idioma::trf("Ocultos ({})", {std::to_string(hidden.size())}), cut.letter = "!", cut.talCual = true;
+      cut.plegable = true, cut.valor = g_seeHidden;
+      pon(cut, "juegos_ver");
+      if (g_seeHidden)
+        for (const Juego *j : hidden) cover(*j, true);
     }
     Hud::ItemPanel n;
     n.tipo = Hud::ItemPanel::Nota;
@@ -4909,34 +4915,27 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   }
   /* (v1.15) a cover's gear: that game's Integraciones */
   /* (v1.18) a cover's effects icon: that game's effects, in their tab */
-  if (id == "juegos_ver") {   /* (v1.74) */
-    g_seeHidden = sub == 1;
-    if (aviso && g_seeHidden && leer().juegosOcultos.empty()) *aviso = idioma::tr("no hay ningún juego escondido: el ojo de una carátula la esconde");
+  if (id == "juegos_ver") {   /* (v1.74) the hidden ones, unfolded or folded */
+    g_seeHidden = !g_seeHidden;
     return true;
   }
-  if (id == "juegos_orden") {
-    std::string err;
-    if (!ajuste::fijarEnServeConf("juegos_orden", sub == 1 ? "nombre" : "reciente", &err)) {
-      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
-      return false;
-    }
-    if (aviso) *aviso = idioma::tr(sub == 1 ? "los juegos, por nombre" : "los juegos, los últimos primero");
-    return true;
-  }
-  if (id.rfind("juego:", 0) == 0 && sub >= 4) {   /* the eye. Never further down: there it is started */
-    std::vector<std::string> now = leer().juegosOcultos;
+  if (id.rfind("juego:", 0) == 0 && sub >= 4) {   /* 4 the eye, 5 the star */
+    if (sub > 5) return false;
+    const Valores now = leer();
+    std::vector<std::string> list = sub == 4 ? now.juegosOcultos : now.juegosFavoritos;
     const std::string app = id.substr(6);
-    const auto at = std::find(now.begin(), now.end(), app);
-    const bool hide = at == now.end();
-    if (hide) now.push_back(app);
-    else now.erase(at);
+    const auto at = std::find(list.begin(), list.end(), app);
+    const bool add = at == list.end();
+    if (add) list.push_back(app);
+    else list.erase(at);
     std::string all, err;
-    for (const std::string &one : now) all += (all.empty() ? "" : " ") + one;
-    if (!ajuste::fijarEnServeConf("juegos_ocultos", all.empty() ? "no" : all, &err)) {
+    for (const std::string &one : list) all += (all.empty() ? "" : " ") + one;
+    if (!ajuste::fijarEnServeConf(sub == 4 ? "juegos_ocultos" : "juegos_favoritos", all.empty() ? "no" : all, &err)) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
       return false;
     }
-    if (aviso) *aviso = idioma::tr(hide ? "escondido: está en Ocultos" : "de vuelta en la lista");
+    if (aviso)
+      *aviso = sub == 4 ? idioma::tr(add ? "escondido: está en Ocultos, al final" : "de vuelta en la lista") : idioma::tr(add ? "favorito: está arriba del todo" : "ya no es favorito");
     return true;
   }
   if (id.rfind("juego:", 0) == 0 && sub == 3) {
@@ -5317,6 +5316,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       if (aviso) *aviso = idioma::tr(en3d ? "ese juego se queda en 2D" : "ese juego entra solo en 3D");
       return true;
     }
+    if (sub != 0) return false;   /* (v1.75) only the cover itself starts the game: an icon that is not known here does nothing */
     /* on starting it what its little lozenge says is noted, so that the service does not ask */
     ajuste::fijarAutoEnServeConf("steam_app_" + ap, en3d ? "conv" : "flat", &e);
     std::string nombre = ap;

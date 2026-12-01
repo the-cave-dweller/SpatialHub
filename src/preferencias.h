@@ -61,7 +61,7 @@ struct Valores {
   bool avisarActualizaciones = true;   /* `actualizaciones = no` turns the new version's card off (v0.95) */
   bool actualizarAuto = false;         /* `actualizar_auto = si`: a new version is installed by itself (v0.95) */
   bool enBarraTareas = true;           /* `barra_tareas = no`: the 3D viewer does not appear in the task bar (v1.02) */
-  bool juegosPorNombre = false;        /* (v1.74) `juegos_orden = nombre`: Juegos by name and cut by letter; otherwise, the last played first */
+  std::vector<std::string> juegosFavoritos; /* (v1.75) `juegos_favoritos`: those with the star, in the order they were given it */
   std::vector<std::string> juegosOcultos;   /* (v1.74) `juegos_ocultos`: the appids its eye hides, separated by spaces */
   bool caratulasCamara = false;        /* (v1.72) `caratulas_camara = si`: on a screen without 3D, the covers tilt with the head, with whichever camera there is */
   int caratulasReposo = 12;            /* (v1.72) `caratulas_reposo`: seconds without touching the panel for the covers to come to the front; 0 = never */

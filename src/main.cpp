@@ -6934,11 +6934,12 @@ static int cmdServe(int argc, char **argv) {
               dry ? "sin ejecutar, --dry" : "ejecutando", cfg.modo.c_str(), cfg.esperaSeg);
   std::fflush(stdout);
 
+  AtajosGlobales deskKey;   /* (v1.72) the settings' shortcut on the desktop (further down) */
   while (!g_stopServe) {
     if (hayTarjeta) {
-      /* two open Wayland connections: neither can block the other */
-      struct pollfd ojea[2] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}};
-      ::poll(ojea, 2, 200);
+      /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
+      struct pollfd ojea[3] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0}};
+      ::poll(ojea, 3, 200);
       wm.waitAndDispatch(0);
       ov->waitAndDispatch(0);
       /* the compositor sometimes places the layer on another screen: it is checked and redone */
@@ -6978,7 +6979,6 @@ static int cmdServe(int argc, char **argv) {
        definido en este caso ctrl shift expacio, solo en el escritorio traiga al frente las settings». Over something full screen it does
        nothing. While a session is open it is the viewer's: it is let go before the viewer registers it */
     {
-      static AtajosGlobales deskKey;
       static double deskTried = -100.0;
       static std::string deskCombo;
       const bool wanted = !dry && hijo <= 0 && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";

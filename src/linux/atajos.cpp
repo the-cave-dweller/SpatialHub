@@ -507,6 +507,14 @@ void AtajosGlobales::cerrar() {
 #endif
 }
 
+int AtajosGlobales::fd() const {
+#ifdef HAVE_SDBUS
+  return bus_ ? sd_bus_get_fd(bus_) : -1;
+#else
+  return -1;
+#endif
+}
+
 void AtajosGlobales::letGo() {
 #ifdef HAVE_SDBUS
   if (!bus_) return;

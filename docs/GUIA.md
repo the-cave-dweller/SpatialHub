@@ -690,8 +690,8 @@ menos de 58 por segundo cada cuadro se enciende varias veces, y si ya salen casi
 (no hay estela que quitar, y el brillo vuelve al de siempre). Quitado, se ponen a mano los Hz del CRT y la gamma. Con cine a 24, la generación
 ×3 (72) o ×4 (96) enciende cada cuadro una vez; con un vídeo de 60 a ×3 o ×4 la pantalla ya recibe un cuadro por refresco.
 
-**Juegos** (desde la 1.74): el ojo de cada carátula la esconde («Ver → Ocultos» las enseña y las devuelve) y «Orden → Por nombre» parte la lista por letra, con una tira
-de letras fuera del borde derecho que lleva a cada una. En `serve.conf`: `juegos_ocultos` y `juegos_orden = nombre`.
+**Juegos** (desde la 1.75): arriba los favoritos y los últimos jugados, después todos por letra, con una tira de letras fuera del borde derecho que lleva a cada una, y al final
+los escondidos. Al ponerse en el engranaje de una carátula salen la estrella (favorito), los efectos y el ojo (esconder). En `serve.conf`: `juegos_favoritos` y `juegos_ocultos`.
 
 **Las carátulas al frente** (desde la 1.72): a los 12 s sin tocar el panel en Juegos (un minuto en las otras pestañas) la interfaz se esconde y las carátulas
 salen al frente hasta que se mueve el ratón. `caratulas_reposo = no|12|30|60` en `serve.conf` (Ajustes → «Carátulas al frente sin tocar nada»). En el monitor 3D se

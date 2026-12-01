@@ -588,8 +588,8 @@ lit several times, and if almost as many come out as the monitor has refreshes t
 to the usual one). Turned off, the CRT's Hz and the gamma are set by hand. With a film at 24, generating ×3 (72) or ×4 (96) lights each frame once; with a video of 60
 at ×3 or ×4 the screen already gets one frame per refresh.
 
-**Games** (since 1.74): the eye on each cover hides it (“Show → Hidden” shows them and brings them back) and “Order → By name” cuts the list by letter, with a strip of letters
-outside the right edge that takes you to each one. In `serve.conf`: `juegos_ocultos` and `juegos_orden = nombre`.
+**Games** (since 1.75): the favourites and the last played at the top, then all of them by letter, with a strip of letters outside the right edge that takes you to each one, and the
+hidden ones at the end. On a cover's gear the star (favourite), the effects and the eye (hide) come out. In `serve.conf`: `juegos_favoritos` and `juegos_ocultos`.
 
 **The covers at the front** (since 1.72): after 12 s without touching the panel in Games (a minute in the other tabs) the interface hides and the covers come to the front
 until the mouse moves. `caratulas_reposo = no|12|30|60` in `serve.conf` (Settings → “Covers to the front when idle”). On the 3D monitor they tilt with the head if “Follow

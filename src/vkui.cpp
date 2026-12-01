@@ -449,6 +449,19 @@ bool Hud::buildAtlas(std::string *err) {
       return std::min(std::fabs(lens) - 2.4f, std::hypot(x - 32.0f, y - 32.0f) - 7.0f);
     };
     dibujo([&](float x, float y) { return eye(x, y); }, &icoEye_);
+    /* (v1.75) the favourites' star: the distance to a five-pointed one, folded onto one of its ten halves */
+    dibujo([&](float x, float y) {
+      float px = std::fabs(x - 32.0f), py = 34.0f - y;
+      const float kx = 0.80901699f, ky = -0.58778525f, r = 27.0f;
+      float m = 2.0f * std::max(kx * px + ky * py, 0.0f);
+      px -= m * kx, py -= m * ky;
+      m = 2.0f * std::max(-kx * px + ky * py, 0.0f);
+      px = std::fabs(px + m * kx), py -= m * ky;
+      py -= r;
+      const float bx = 0.45f * -ky, by = 0.45f * kx - 1.0f, h = std::max(0.0f, std::min(r, (px * bx + py * by) / (bx * bx + by * by)));
+      const float d = std::hypot(px - bx * h, py - by * h);
+      return py * bx - px * by < 0.0f ? -d : d;
+    }, &icoStar_);
     dibujo([&](float x, float y) {
       const float bar = distSegmento(x, y, 14.0f, 50.0f, 50.0f, 14.0f);
       return std::min(std::max(eye(x, y), 5.6f - bar), bar - 2.4f);
@@ -3479,7 +3492,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
   }
   const float corr = anima(clv(5, (uint64_t)st_.pestana), st_.corrida, 0.055f, 320.0f);
-  const bool running = st_.pestana == 1 && (running_ != 0.0f || std::fabs(corr - st_.corrida) > 3.0f);
+  const bool running = listRuns_ = st_.pestana == 1 && (running_ != 0.0f || std::fabs(corr - st_.corrida) > 3.0f);
   /* and on changing tabs the contents come in: they rise ten points and become opaque. The clipping comes down with them,
      so that what is seen is still the body's box */
   /* (not when the panel opens: it already appears whole, and the contents coming in would force repainting it every
@@ -3974,7 +3987,7 @@ void Hud::dibujaPanel(int vw, int vh) {
            grey) and the effects do, in that game's */
         /* (v1.18) they come and go with the card's highlight, and go where their place falls on the tilted card */
         if ((hov || rc > 0.004f) && !it.ayudas.empty()) {
-          auto boton = [&](const Rect &b0, const Rect &ico, int cual) {
+          auto boton = [&](const Rect &b0, const Rect &ico, int cual, float seen) {
             const bool hb = hov && dentro && b0.inside(mx_, my_);
             const float rb = realce(clv(25 + cual, kf), hb);
             float sx = b0.x + b0.w * 0.5f, sy = b0.y + b0.h * 0.5f;
@@ -3982,24 +3995,42 @@ void Hud::dibujaPanel(int vw, int vh) {
             donde.caja.y -= desplazY_;   /* the card already carries what the interface rises; the squares carry it apart */
             proyecta(donde, sx, sy, &sx, &sy);
             const Rect b{sx - b0.w * 0.5f, sy - b0.h * 0.5f, b0.w, b0.h};
-            mask9(b, 0, R(15.0f), 0.0f, 0.0f, 0.0f, (0.66f + 0.22f * rb) * rc);
-            if (rb > 0.004f) mask9({b.x - 1.0f, b.y - 1.0f, b.w + 2.0f, b.h + 2.0f}, 0, R(16.0f), accent[0], accent[1], accent[2], 0.55f * rb * rc);
-            icono({b.x + 6.0f, b.y + 6.0f, 18.0f, 18.0f}, ico, 1.0f, 1.0f, 1.0f, (0.88f + 0.12f * rb) * rc);
+            mask9(b, 0, R(15.0f), 0.0f, 0.0f, 0.0f, (0.66f + 0.22f * rb) * rc * seen);
+            if (rb > 0.004f) mask9({b.x - 1.0f, b.y - 1.0f, b.w + 2.0f, b.h + 2.0f}, 0, R(16.0f), accent[0], accent[1], accent[2], 0.55f * rb * rc * seen);
+            const bool gold = cual == 3 && it.favourite;
+            icono({b.x + 6.0f, b.y + 6.0f, 18.0f, 18.0f}, ico, 1.0f, gold ? 0.80f : 1.0f, gold ? 0.30f : 1.0f, (cual == 3 && !gold ? 0.60f + 0.40f * rb : 0.88f + 0.12f * rb) * rc * seen);
           };
+          /* (v1.75) only the gear is in sight, at the top right. The others (the star, lit if it is a favourite; the effects; and the eye, which
+             hides the game or brings it back) come out of it, downwards, while the mouse is on it or on them. Rodolfo: «en la herramienta de
+             settings», «que el hover ahi muestre los otros botones, hacia abajo», «si, solo el engranaje al frente». Subs: 2 the gear, 3 the
+             effects, 4 the eye, 5 the star */
+          const Rect gone{-1e6f, -1e6f, 0.0f, 0.0f};
           const Rect eng{cara.x + cara.w - 38.0f, cara.y + 8.0f, 30.0f, 30.0f};
           const bool conEng = !it.ayudas[0].empty(), conEf = it.ayudas.size() > 1 && !it.ayudas[1].empty();
-          const Rect efx{conEng ? eng.x - 36.0f : eng.x, eng.y, 30.0f, 30.0f};
+          const bool withEye = it.ayudas.size() > 2 && !it.ayudas[2].empty(), withStar = it.ayudas.size() > 3 && !it.ayudas[3].empty();
+          const int below = (withStar ? 1 : 0) + (conEf ? 1 : 0) + (withEye ? 1 : 0);
+          const Rect column{eng.x - 6.0f, eng.y - 6.0f, 42.0f, 42.0f + 36.0f * (float)below};
+          if (hov && conEng && below > 0 && eng.inside(mx_, my_)) gearOpen_ = kf;
+          else if (gearOpen_ == kf && !(hov && column.inside(mx_, my_))) gearOpen_ = 0;
+          const bool open = gearOpen_ == kf || !conEng;   /* without a gear (inside a game), what there is goes in its place */
+          const float out = conEng ? anima(clv(41, kf), open ? 1.0f : 0.0f, 0.060f) : 1.0f;
+          float down = conEng ? 36.0f : 0.0f;
+          auto place = [&](bool there) {
+            const Rect r = there ? Rect{eng.x, eng.y + down * out, 30.0f, 30.0f} : gone;
+            if (there) down += 36.0f;
+            return r;
+          };
+          const Rect starBox = place(withStar), efx = place(conEf), eyeBox = place(withEye);
           if (hov) {
-            z.subs.push_back(conEng ? eng : Rect{-1e6f, -1e6f, 0.0f, 0.0f});
-            z.subs.push_back(conEf ? efx : Rect{-1e6f, -1e6f, 0.0f, 0.0f});
+            z.subs.push_back(conEng ? eng : gone);
+            z.subs.push_back(conEf && open ? efx : gone);
+            z.subs.push_back(withEye && open ? eyeBox : gone);
+            z.subs.push_back(withStar && open ? starBox : gone);
           }
-          /* (v1.74) and at the top left the eye: it hides the game, or brings it back from the hidden ones. Sub 4 */
-          const bool withEye = it.ayudas.size() > 2 && !it.ayudas[2].empty();
-          const Rect eyeBox{cara.x + 8.0f, cara.y + 8.0f, 30.0f, 30.0f};
-          if (hov) z.subs.push_back(withEye ? eyeBox : Rect{-1e6f, -1e6f, 0.0f, 0.0f});
-          if (conEng) boton(eng, icoEngranaje_, 0);
-          if (conEf) boton(efx, icoEfectos_, 1);
-          if (withEye) boton(eyeBox, it.hidden ? icoEye_ : icoEyeShut_, 2);
+          if (withEye && out > 0.01f) boton(eyeBox, it.hidden ? icoEye_ : icoEyeShut_, 2, out);
+          if (conEf && out > 0.01f) boton(efx, icoEfectos_, 1, out);
+          if (withStar && out > 0.01f) boton(starBox, icoStar_, 3, out);
+          if (conEng) boton(eng, icoEngranaje_, 0, 1.0f);
         }
         break;
       }
@@ -4061,6 +4092,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   /* the help of what is under the mouse (it is painted at the end, on top of everything) */
   std::string ayudaRaton;
+  float helpX0 = 0.0f, helpX1 = 0.0f;   /* (v1.75) the column the help goes beside of, if there is one */
   if (dentro && !st_.menuIdioma && st_.desplegado < 0 && st_.arrastrando < 0)   /* (v1.16, PR #1) while dragging, without help on top; (v1.16) nor with an open drop-down */
     for (size_t i = 0; i < st_.items.size() && i < zonas_.size(); i++) {
       const ItemPanel &it = st_.items[i];
@@ -4071,12 +4103,15 @@ void Hud::dibujaPanel(int vw, int vh) {
           if (z.subs[k].inside(mx_, my_)) ayudaRaton = it.ayudas[k];
       /* (v1.15) a cover's gear: its help goes in ayudas[0] */
       if (it.tipo == ItemPanel::Juego && running) break;
+      if (it.tipo == ItemPanel::Juego && z.subs.size() > 1 && z.subs[1].w > 0.0f) helpX0 = z.subs[1].x - 6.0f, helpX1 = z.subs[1].x + 36.0f;   /* (v1.75) */
       if (it.tipo == ItemPanel::Juego && z.subs.size() > 1 && !it.ayudas.empty() && z.subs[1].inside(mx_, my_))
         ayudaRaton = it.ayudas[0];
       if (it.tipo == ItemPanel::Juego && z.subs.size() > 2 && it.ayudas.size() > 1 && z.subs[2].inside(mx_, my_))
         ayudaRaton = it.ayudas[1];   /* (v1.18) the effects' one */
       if (it.tipo == ItemPanel::Juego && z.subs.size() > 3 && it.ayudas.size() > 2 && z.subs[3].inside(mx_, my_))
         ayudaRaton = it.ayudas[2];   /* (v1.74) the eye's */
+      if (it.tipo == ItemPanel::Juego && z.subs.size() > 4 && it.ayudas.size() > 3 && z.subs[4].inside(mx_, my_))
+        ayudaRaton = it.ayudas[3];   /* (v1.75) the star's */
       /* (v1.16, PR #1) a slider's arrow: which value it goes back to */
       if (it.tipo == ItemPanel::Deslizador && it.textoFraccion && it.fracDefecto >= 0.0f && !z.subs.empty() && z.subs[0].inside(mx_, my_))
         ayudaRaton = idioma::trf("Volver a {}", {it.textoFraccion(it.fracDefecto)});
@@ -4113,6 +4148,12 @@ void Hud::dibujaPanel(int vw, int vh) {
     for (int k = 0; k < n; k++) {
       const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h), near = w * games::wave(y - my_);
       const float size = (13.0f + 13.0f * near) * fit, lit = k == here ? 1.0f : 0.0f;
+      if (letters_[(size_t)k].text == "*" || letters_[(size_t)k].text == "!") {   /* (v1.75) the top (favourites and recent) and the hidden ones */
+        const bool top = letters_[(size_t)k].text == "*";
+        icono({x + 34.0f * near - 0.5f * size - 1.0f, y - 0.5f * size - 1.0f, size + 2.0f, size + 2.0f}, top ? icoStar_ : icoEyeShut_, mezcla(ink[0], accent[0], lit), mezcla(ink[1], accent[1], lit),
+              mezcla(ink[2], accent[2], lit), std::min(1.0f, 0.42f + 0.50f * lit + 0.58f * near));
+        continue;
+      }
       text(letters_[(size_t)k].text, x + 34.0f * near, y - 0.62f * size, size, mezcla(ink[0], accent[0], lit), mezcla(ink[1], accent[1], lit), mezcla(ink[2], accent[2], lit),
            std::min(1.0f, 0.42f + 0.50f * lit + 0.58f * near), true);
     }
@@ -4390,6 +4431,10 @@ void Hud::dibujaPanel(int vw, int vh) {
     w += 24.0f;
     const float h = 14.0f + 19.0f * (float)lineas.size();
     float bx = std::min(mx_ + 14.0f, px + pw - 12.0f - w), by = my_ + 18.0f;
+    if (helpX1 > helpX0 && mx_ >= helpX0 && mx_ <= helpX1) {   /* (v1.75) a cover's column of buttons: beside it, not over the next one */
+      bx = helpX1 + 6.0f + w <= px + pw - 12.0f ? helpX1 + 6.0f : helpX0 - 6.0f - w;
+      by = my_ - 0.5f * h;
+    }
     if (by + h > py + ph - 8.0f) by = my_ - 10.0f - h;   /* with no room below: above the mouse */
     bx = std::max(px + 12.0f, bx);
     /* (v1.18) it appears little by little: each text, from zero */
@@ -4620,10 +4665,11 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
       case ItemPanel::Seccion:
         return it.plegable ? HitPanelItem : HitPanel;
       case ItemPanel::Juego:
-        if (it.gris) return HitPanel;   /* (v1.16) in grey, still */
-        if (!z.subs.empty() && z.subs[0].inside(mx, my) && sub) *sub = 1;
-        else if (z.subs.size() > 1 && z.subs[1].inside(mx, my) && sub) *sub = 2;   /* (v1.15) the gear */
-        else if (z.subs.size() > 2 && z.subs[2].inside(mx, my) && sub) *sub = 3;   /* (v1.18) the effects */
+        if (it.gris || listRuns_) return HitPanel;   /* (v1.16) in grey, still; (v1.75) nor with the list moving under the mouse */
+        /* 1 the little pill, 2 the gear, 3 the effects, 4 the eye, 5 the star: whichever there is. (v1.75) All of them, and not the first three:
+           the eye's click fell through to the cover and started the game (Rodolfo: «dar click a ocultar esta abriendo el juego») */
+        for (size_t k = 0; k < z.subs.size(); k++)
+          if (z.subs[k].inside(mx, my) && sub) *sub = (int)k + 1;
         return HitPanelItem;
       case ItemPanel::Texto:   /* (v1.15) the whole row starts typing in the field */
         return HitPanelItem;

@@ -62,6 +62,7 @@ public:
   void cerrar();
   /* (v1.72) lets go of the bus and leaves the keys as they are: whoever comes next (the viewer) registers them */
   void letGo();
+  int fd() const;   /* (v1.75) for poll(); -1 without a bus */
   /* (v1.18) a game's ones (Insert, Del, End, PgUp, PgDn): registered once 3D is known to be over a game and left inactive
      otherwise; outside a game those keys are taken from nobody */
   void ponerJuego(bool juego);
