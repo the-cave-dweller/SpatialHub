@@ -928,6 +928,7 @@ std::set<std::string> &seccionesAbiertas() {
   return abiertas;
 }
 long g_confirmarDesinstalar = 0;   /* the uninstaller asks for two clicks in a row: until when the first one holds */
+long g_confirmAll = 0;   /* (v1.93) «Desinstalar todo»: until when its second click is valid */
 long g_confirmarMako = 0, g_confirmarMakoFg = 0;   /* (v1.18) MAKO's, the same */
 struct Comprobacion {
   pid_t pid = 0;
@@ -1038,7 +1039,7 @@ bool lanzarAparte(const char *orden, std::string *err, const char *arg = nullptr
 }  // namespace
 
 bool lanzarActualizacion(std::string *err) { return lanzarAparte("actualizar", err); }
-bool lanzarDesinstalacion(std::string *err) { return lanzarAparte("desinstalar", err); }
+bool lanzarDesinstalacion(std::string *err, bool all) { return lanzarAparte("desinstalar", err, all ? "todo" : nullptr); }
 
 namespace {
 /* The depth network (v1.16): the FP32 (the recommended one since 1.18), the FP16 and any .onnx put in the folder, each with
@@ -5032,6 +5033,13 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     d.valor = true;
     d.peligro = true;
     pon(d, "desinstalar");
+    /* (v1.93) Rodolfo: «da un boton aparte que se llame desinstalar todo y quite cualquier complemento instalado por el hub, como mako» */
+    Hud::ItemPanel all = d;
+    all.rotulo = idioma::tr("Desinstalar todo");
+    all.nota = idioma::tr("Además, MAKO y MAKO FG, y los efectos bajados de las fuentes (pide tu clave); tu configuración se queda.");
+    all.ayuda = idioma::tr("El programa y todo lo que el hub instaló o maneja. Las opciones de lanzamiento de Steam se limpian: los efectos que pusiste o cambiaste tú no se tocan.");
+    all.valorTexto = idioma::tr(g_confirmAll > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar todo");
+    pon(all, "desinstalar_todo");
     return;
   }
   if (st.pestana == 0) {
@@ -5709,15 +5717,22 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (cerrar) *cerrar = true;
     return true;
   }
-  if (id == "desinstalar") {
+  if (id == "desinstalar" || id == "desinstalar_todo") {
     const long ahora = (long)::time(nullptr);
-    if (g_confirmarDesinstalar <= ahora) {
-      g_confirmarDesinstalar = ahora + 12;
+    const bool all = id == "desinstalar_todo";   /* (v1.93) */
+    long &until = all ? g_confirmAll : g_confirmarDesinstalar;
+    /* without the program, the games whose line goes through it do not start: they are cleaned first, with Steam closed */
+    if (integ::steamAbierto() && !integ::linesWithoutUs(all).empty()) {
+      if (aviso) *aviso = idioma::tr("cierra Steam antes: las opciones de lanzamiento de tus juegos pasan por OdysseyVK y hay que limpiarlas");
+      return true;
+    }
+    if (until <= ahora) {
+      until = ahora + 12;
       if (aviso) *aviso = idioma::tr("¿seguro? pica otra vez en los próximos 12 segundos para desinstalar");
       return true;
     }
-    g_confirmarDesinstalar = 0;
-    if (!lanzarDesinstalacion(&e)) {
+    until = 0;
+    if (!lanzarDesinstalacion(&e, all)) {
       if (aviso) *aviso = e;
       return false;
     }

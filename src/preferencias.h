@@ -158,7 +158,7 @@ Actualizacion estadoActualizacion();
 /* `odysseyvk actualizar` / `odysseyvk desinstalar` in a transient systemd unit (outside the service, which is going to be
    restarted or removed) */
 bool lanzarActualizacion(std::string *err);
-bool lanzarDesinstalacion(std::string *err);
+bool lanzarDesinstalacion(std::string *err, bool all = false);   /* (v1.93) `all`: with the add-ons */
 /* (v1.14) the Steam parameter for DLSS's depth (`ODYSSEYVK=1 %command%`) to the clipboard: the Copiar button at the foot of
    the Juegos tab. False with the reason if there is neither KDE's clipboard nor wl-copy */
 bool copiarParametroSteam(std::string *err);

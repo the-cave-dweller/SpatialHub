@@ -87,6 +87,8 @@ std::string sinCapa(const std::string &appid);
   The upscaling turns gamescope on; turning gamescope off turns the upscaling off (Rodolfo: «la casilla de reescalado
   Gamescope, que al activarla se active lo de gamescope») */
 void fijar(Estado &e, const std::string &appid, const std::string &clave, const std::string &valor);
+/* (v1.93) the lines of Steam that carry something of ours, without it (ownlist::withoutUs): what goes there before uninstalling */
+std::map<std::string, std::string> linesWithoutUs(bool mako);
 /* (v1.90) how many pieces are offered, of all the games. It is looked at again only if Steam's file or ours changes */
 struct Offer {
   std::string appid;

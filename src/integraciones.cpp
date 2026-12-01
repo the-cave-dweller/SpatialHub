@@ -1418,6 +1418,13 @@ double factorMako(const Ajustes &a) {
   return std::max(1.0, std::min(2.0, s / r));
 }
 
+std::map<std::string, std::string> linesWithoutUs(bool mako) {
+  std::map<std::string, std::string> steam, out;
+  if (!leerSteam(steam, nullptr)) return out;
+  for (const auto &[id, line] : steam)
+    if (const std::string clean = ownlist::withoutUs(line, mako); clean != strTrim(line)) out[id] = clean;
+  return out;
+}
 /* (v1.90) see integraciones.h. Not those that are in the user's lists already */
 std::vector<Offer> offers(const Estado &e) {
   std::vector<Offer> v;

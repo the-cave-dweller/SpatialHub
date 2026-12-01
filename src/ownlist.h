@@ -31,9 +31,9 @@ inline const About &about(Kind k) {
   return a[k];
 }
 
-/* the words of a text, as they are written (with their quotes). False = the Steam line could not carry it (see partir() in
-   integraciones.cpp): a pipe, a ; or a redirection outside quotes, an open quote, a comment, $( ) or %command% */
-inline bool words(const std::string &s, std::vector<std::string> &out) {
+/* the words of a text, as they are written (with their quotes). False = it cannot be read in pieces (see partir() in
+   integraciones.cpp): a pipe, a ; or a redirection outside quotes, an open quote, a comment or $( ) */
+inline bool split(const std::string &s, std::vector<std::string> &out) {
   out.clear();
   size_t i = 0;
   while (i < s.size()) {
@@ -65,8 +65,10 @@ inline bool words(const std::string &s, std::vector<std::string> &out) {
     }
     out.push_back(s.substr(from, i - from));
   }
-  return s.find("%command%") == std::string::npos;
+  return true;
 }
+/* the same of what goes in a list: without %command%, which is the line's */
+inline bool words(const std::string &s, std::vector<std::string> &out) { return split(s, out) && s.find("%command%") == std::string::npos; }
 
 inline std::string joined(const std::vector<std::string> &w, size_t from, size_t to) {
   std::string t;
@@ -169,6 +171,34 @@ inline std::string with(Kind k, const std::string &value, const std::vector<std:
   }
   if (on) r += (r.empty() ? "" : " ") + t;
   return r;
+}
+
+/* (v1.93) a launch line without what only works with OdysseyVK installed: its wrapper (`odysseyvk juego`, without which the game does not
+   start), its variables and the generator it installed; with `mako`, MAKO's too. A line that cannot be read in pieces only loses the wrapper */
+inline std::string withoutUs(const std::string &line, bool mako) {
+  std::vector<std::string> w;
+  if (!split(line, w)) {
+    std::string t = line;
+    for (const char *s : {"/usr/local/bin/odysseyvk juego ", "/usr/bin/odysseyvk juego ", "odysseyvk juego "})
+      for (size_t i = t.find(s); i != std::string::npos; i = t.find(s)) t.erase(i, std::strlen(s));
+    return t;
+  }
+  std::string r;
+  bool other = false, front = true;
+  for (size_t i = 0; i < w.size(); i++) {
+    const std::string name = w[i].substr(0, w[i].find('='));
+    const bool assigns = w[i].find('=') != std::string::npos && w[i][0] != '-';
+    if (w[i] == "%command%") front = false;
+    if (front && i + 1 < w.size() && baseName(w[i]) == "odysseyvk" && w[i + 1] == "juego") {
+      i++;
+      continue;
+    }
+    if (front && assigns && (name.rfind("ODYSSEYVK", 0) == 0 || (name == "MAKO_FG_HOST" && w[i].find("/odysseyvk/mako-fg/") != std::string::npos))) continue;
+    if (front && assigns && mako && (name == "ENABLE_MAKO" || name == "MAKO_FG_HOST" || name == "DISABLE_LSFGVK")) continue;
+    other = other || w[i] != "%command%";
+    r += (r.empty() ? "" : " ") + w[i];
+  }
+  return other ? r : std::string();
 }
 
 /* ---- adding one by hand ---- */
