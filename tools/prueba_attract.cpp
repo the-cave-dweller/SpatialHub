@@ -48,6 +48,30 @@ int main() {
     for (double x = 0.0; x < 200.0; x += 0.1) came = came || n.step(x, 0.0, 0.0, true) || n.step(x, 0.0, 15.0, false);
     check(!came, "never with 0 seconds nor when it may not");
   }
+  {   /* (v1.89) a wide screen: smaller covers, more of them and further to the sides; up to 16:9, as it was */
+    const double H = 1440.0;
+    double tall[3], far[3], seen[3], ratios[3] = {16.0 / 9.0, 3440.0 / 1440.0, 5120.0 / 1440.0};
+    bool front = true, grows = true;
+    for (int a = 0; a < 3; a++) {
+      const double W = ratios[a] * H, r = reach(24, wide(W, H));
+      tall[a] = onRing(0.0, W, H, 24, 0.0).h, far[a] = 0.0, seen[a] = 0.0;
+      double last = -1.0;
+      for (double d = 0.0; d <= r; d += 0.05) {
+        Pose p = onRing(d, W, H, 24, 0.0);
+        const double sx = p.x * kEye * H / (kEye * H - p.z);
+        far[a] = std::max(far[a], sx / (0.5 * W));
+        if (d <= 1.0) grows = grows && sx > last, last = sx;
+        keepFront(p, H);
+        front = front && facing(p, H) >= -1e-6;
+      }
+      for (int k = 0; k < 24; k++) seen[a] += onRing(away(k, 0.0, 24), W, H, 24, 0.0).alpha > 0.0;
+    }
+    std::snprintf(t, sizeof t, "16:9, 21:9, 32:9: covers of %.2f, %.2f, %.2f of the height, %.0f, %.0f, %.0f of them, out to %.2f, %.2f, %.2f of the half", tall[0] / H, tall[1] / H, tall[2] / H, seen[0], seen[1],
+                  seen[2], far[0], far[1], far[2]);
+    check(std::fabs(tall[0] / H - 0.56) < 1e-9 && tall[0] > tall[1] && tall[1] > tall[2] && seen[0] <= seen[1] && seen[1] < seen[2] && far[1] > 0.78 && far[2] > 0.78 && far[2] < 1.0, t);
+    check(front && grows, "and none shows its back, with the middle ones one after the other");
+    check(std::fabs(wide(3840, 2160)) < 1e-9 && wide(2048, 1536) == 0.0 && wide(5120, 1440) == 1.0 && std::fabs(reach(24) - 4.6) < 1e-9, "a 16:9 or a 4:3 screen, as always");
+  }
   {   /* the turn: still, and then to the next one, without jumps */
     double last = 0.0, fastest = 0.0;
     bool back = false;

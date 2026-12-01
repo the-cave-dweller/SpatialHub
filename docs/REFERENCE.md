@@ -25,6 +25,18 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
+## New in 1.89
+
+- **Ultrawide** (from twice as wide as tall, on the desktop): Games stays in one half of the hub, with its letters in between, and the other tabs go in the other
+  half; a cover's gear opens its settings beside it. Settings → Interface → *Games, on this wide screen*: left, right or as a tab, for each monitor
+  (`~/.config/spatialhub/panel-juegos`). The covers at the front are smaller and more. The previews and the debug view stay full screen with their column.
+- **Integrations**: parameters, commands, game options and gamescope's in lists with a checkbox and a cross; the resolution in one place; what depends on something else only
+  comes out with it.
+- **The tabs are dragged** to the order you like, and the Language option too. The keyboard shortcuts are in Settings.
+- **The settings are in `~/.config/spatialhub`** (1.87); `~/.config/odysseyvk` stays as a link for earlier versions.
+- **The covers at the front** after 8 s, never showing their back and tilting more as you look up and down.
+- **Reporting a bug** takes the hub out of the browser's way.
+
 ## New in 1.82
 
 - **The panel, rearranged**: the tabs in a low row at the top and the quick options in another at the bottom, dragged to the order you like. The short lines at

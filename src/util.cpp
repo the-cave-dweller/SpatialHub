@@ -636,6 +636,31 @@ void setPanelWidth(const std::string &monitor, float w) {
     std::fclose(f);
   }
 }
+static std::map<std::string, std::string> gamesHalves() {
+  std::map<std::string, std::string> out;
+  std::string t, key, which;
+  readSmallFile(rutaConfigOdyssey("panel-juegos"), t);
+  std::stringstream ss(t);
+  for (std::string line; std::getline(ss, line);) {
+    std::stringstream l(line);
+    if (l >> key >> which) out[key] = which;
+  }
+  return out;
+}
+std::string gamesHalf(const std::string &monitor) {
+  const std::map<std::string, std::string> all = gamesHalves();
+  const auto it = all.find(monitor);
+  return it == all.end() ? std::string() : it->second;
+}
+void setGamesHalf(const std::string &monitor, const std::string &which) {
+  if (monitor.empty()) return;
+  std::map<std::string, std::string> all = gamesHalves();
+  all[monitor] = which;
+  if (FILE *f = writeConfig("panel-juegos")) {
+    for (const auto &one : all) std::fprintf(f, "%s %s\n", one.first.c_str(), one.second.c_str());
+    std::fclose(f);
+  }
+}
 static std::vector<std::string> wordsOf(const char *file) {
   std::string t, one;
   std::vector<std::string> out;

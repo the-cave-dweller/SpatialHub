@@ -91,8 +91,12 @@ inline double away(int k, double turned, int n) {
   d -= (double)n * std::floor(d / (double)n + 0.5);
   return d;
 }
+/* (v1.89) how wide the screen is for the ring: 0 up to 16:9, 1 from 32:9 on. Rodolfo, of a wide screen: «considera tambien reestructurar las
+   portadas [...] para que sean consistentes con ese modo, se verian muy grandes»: there the covers are smaller and more, and the ring opens
+   towards the sides, which were left empty */
+inline double wide(double W, double H) { return std::max(0.0, std::min(1.0, (W / std::max(1.0, H) - 16.0 / 9.0) / (16.0 / 9.0))); }
 /* how many are seen on each side */
-inline double reach(int n) { return std::min(4.6, 0.5 * (double)n); }
+inline double reach(int n, double wideness = 0.0) { return std::min(4.6 + 3.0 * wideness, 0.5 * (double)n); }
 
 /* where a cover is: its centre from the middle of the screen (x to the right, y downwards, z towards whoever looks), its height, how much
    it is turned (radians, about the vertical) and its light. In pixels of the screen */
@@ -101,15 +105,15 @@ struct Pose {
 };
 inline Pose onRing(double d, double W, double H, int n, double t) {
   Pose p;
-  p.h = 0.56 * H;
-  const double w = p.h * 2.0 / 3.0, step = 0.36, R = 1.28 * w / std::sin(step), th = d * step, near = std::max(0.0, 1.0 - std::fabs(d));
+  const double k = wide(W, H);
+  p.h = (0.56 - 0.10 * k) * H;
+  const double w = p.h * 2.0 / 3.0, step = 0.36 - 0.14 * k, R = (1.28 + 0.25 * k) * w / std::sin(step), th = d * step, near = std::max(0.0, 1.0 - std::fabs(d));
   p.x = R * std::sin(th);
-  p.z = -1.15 * R * (1.0 - std::cos(th)) + 0.10 * H * smooth(near);
+  p.z = -(1.15 - 0.75 * std::min(1.0, 1.6 * k)) * R * (1.0 - std::cos(th)) + 0.10 * H * smooth(near);
   p.y = -0.045 * H + 0.006 * H * std::sin(0.9 * t + 1.7 * d);   /* they breathe */
   p.yaw = -0.80 * th;
   p.light = 1.0 - 0.17 * std::min(4.0, std::fabs(d));
-  p.alpha = std::max(0.0, std::min(1.0, (reach(n) - std::fabs(d)) / 0.6));
-  (void)W;
+  p.alpha = std::max(0.0, std::min(1.0, (reach(n, k) - std::fabs(d)) / 0.6));
   return p;
 }
 /* (v1.81) inside a game, instead of the ring, its cover alone and beside it what is being played (Rodolfo: «si andas en un juego, abres el hub

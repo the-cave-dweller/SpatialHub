@@ -62,6 +62,15 @@ int main() {
   const auto b = moved(a, ordered(in2d, a), 0, 3);
   check(ordered(in2d, b).back() == "perf" && ordered(in3d, b) == ordered(in3d, a), "moving those of a 2D screen does not touch the order of the 3D ones");
   check(moved(all, in3d, 2, 2) == all && moved(all, in3d, -1, 2) == all && moved(all, in3d, 1, 9) == all, "what is not a move changes nothing");
+  check(!ultrawide(3840, 2160) && !ultrawide(2048, 1536) && !ultrawide(1920, 1080) && ultrawide(2560, 1080) && ultrawide(3440, 1440) && ultrawide(5120, 1440) && !ultrawide(10, 0), "which screens are wide");
+  bool halvesOk = true;
+  for (float canvas : {1706.0f, 1720.0f, 2560.0f, 2580.0f, 3840.0f})
+    for (float chosen : {0.0f, 1.0f, 1400.0f, 1800.0f, 9000.0f}) {
+      const float w = halvesWidth(chosen, canvas), h = half(w);
+      halvesOk = halvesOk && w <= widestHalves(canvas) + 0.01f && h >= kHalfLeast - 0.01f && std::fabs(2.0f * h + kHalfGap - w) < 0.01f && (canvas < 1392.0f || w <= canvas - 2.0f * kHalfSide + 0.01f);
+    }
+  check(halvesOk && halvesWidth(0, 2580) == 2452.0f && halvesWidth(0, 3840) == 3302.0f && halvesWidth(1800, 2580) == 1800.0f, "the halves fit, are as wide as each other and keep the width that was chosen");
+  check(coversHalf(764) == 4 && coversHalf(1194) == 6 && coversHalf(1619) == 8 && coversHalf(100) == 3, "covers in a row of Juegos' half");
   check(tabOrder({}) == std::vector<int>({0, 1, 5, 2, 3, 4}), "the tabs, with no order kept: the one they have always had");
   check(tabOrder({"fg", "juegos", "gone"}) == std::vector<int>({4, 1, 0, 5, 2, 3}), "the tabs as they were left; the unknown behind, what does not exist left out");
   check(tabName(0) == std::string("3d") && tabName(5) == std::string("efectos") && std::string(tabName(6)).empty(), "each tab's name");

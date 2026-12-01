@@ -86,6 +86,13 @@ TEXTO = {
   "fpie": "The options at the bottom are dragged to the order you like. What each thing has comes out with the mouse on it.",
   "rest": "Left alone, your games take over", "rest2": "until you move the mouse",
   "rl": "On the desktop", "rr": "Inside a game", "rnow": "Now playing", "rgame": "Your game",
+  "wide": "Ultrawide: your games, always in sight", "wide2": "21:9 and 32:9", "wgames": "Games",
+  "wcap": "Your library in one half, everything else in the other",
+  "wrest": "Left alone, smaller covers and more of them", "wr": ["16:9 · 9 covers", "21:9 · 11 covers", "32:9 · 15 covers"],
+  "w": [("Two things at once", "A cover's gear opens its", "settings right beside it."),
+        ("Your half", "Left, right or a tab: each", "monitor remembers its own."),
+        ("Games in its shape", "Resolutions as wide as", "your screen, not stretched."),
+        ("The preview, whole", "It stays full screen: the", "menu takes a narrow column.")],
   "nuevo": "NEW", "videos": "Videos get the full treatment", "videos2": "on the 3D monitor and on any other display",
   "v": [("FSR 1", "Upscaling", "144p to 1440p, brought up to", "your screen. It measures the", "video by itself. On by default."),
         ("×4", "Frame generation", "A 24 fps film at up to 96,", "generated between frames", "inside the viewer."),
@@ -141,6 +148,13 @@ TEXTO = {
   "fpie": "Las opciones de abajo se arrastran al orden que quieras. Lo que tiene cada cosa sale al pasar el ratón.",
   "rest": "Sin tocar nada, tus juegos al frente", "rest2": "hasta que mueves el ratón",
   "rl": "En el escritorio", "rr": "Dentro de un juego", "rnow": "Jugando ahora", "rgame": "Tu juego",
+  "wide": "Ultrawide: tus juegos, siempre a la vista", "wide2": "21:9 y 32:9", "wgames": "Juegos",
+  "wcap": "Tu biblioteca en una mitad y todo lo demás en la otra",
+  "wrest": "Sin tocar nada, carátulas más pequeñas y más de ellas", "wr": ["16:9 · 9 carátulas", "21:9 · 11 carátulas", "32:9 · 15 carátulas"],
+  "w": [("Dos cosas a la vez", "El engranaje de una carátula", "abre sus ajustes ahí al lado."),
+        ("Tu mitad", "Izquierda, derecha o pestaña:", "cada monitor recuerda la suya."),
+        ("Juegos a su forma", "Resoluciones tan anchas como", "tu pantalla, sin estirar."),
+        ("La vista previa, entera", "Sigue a pantalla completa: el", "menú va en una columna.")],
   "nuevo": "NUEVO", "videos": "Los vídeos, con todo", "videos2": "en el monitor 3D y en cualquier otra pantalla",
   "v": [("FSR 1", "Reescalado", "De 144p a 1440p, subidos a", "tu pantalla. Mide el vídeo", "solo. Encendido de fábrica."),
         ("×4", "Generación de cuadros", "Una película de 24 cuadros", "hasta a 96, generados entre", "cuadro y cuadro en el visor."),
@@ -340,6 +354,78 @@ def reposo(L):
     c += t(690, 178, L["rnow"], 16, VERDE, 600) + t(688, 214, L["rgame"], 32, TINTA, 800)
     return svg(960, 380, c)
 
+def ancha(L):
+    """(v1.89) the hub on a wide screen: Juegos in one half, its letters between the two, and the covers at rest for each shape of screen. How many
+    there are and how tall is tools/prueba_attract.cpp's. Rodolfo: «anuncia las ventajas de ultrawide»"""
+    import math
+    tones = (AZUL, MORADO, VERDE, AMBAR, ROJO, "#4FD1C5")
+    c = caja(40, 26, 76, 30, AZUL, AZUL, 8, 0) + t(78, 47, L["nuevo"], 15, FONDO, 800, "middle")
+    c += t(132, 50, L["wide"], 28, TINTA, 800) + t(920, 50, L["wide2"], 18, AZUL, 800, "end")
+    # the screen
+    x, y, w, h = 40, 78, 880, 252
+    c += f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="14" fill="#080a10" stroke="{FILO}" stroke-width="1.5"/>\n'
+    hw, gap = 400, 40
+    gx, rx0 = x + 20, x + 20 + hw + gap
+    c += f'<rect x="{gx}" y="{y + 18}" width="{hw}" height="{h - 36}" rx="10" fill="{TARJETA}"/>\n' + t(gx + 18, y + 45, L["wgames"], 17, TINTA, 800)
+    for r in range(2):
+        for k in range(6):
+            cw, ch = 50, 75
+            cx, cy = gx + 18 + k * 63, y + 58 + r * 88
+            tone = tones[(k * 2 + r * 3) % 6]
+            over = r == 0 and k == 5
+            if over:
+                for g in (18, 12, 7): c += f'<rect x="{cx - 3}" y="{cy - 4}" width="{cw + 6}" height="{ch + 8}" rx="7" fill="none" stroke="{tone}" stroke-width="{g}" opacity="0.10"/>\n'
+                cx, cy, cw, ch = cx - 3, cy - 4, cw + 6, ch + 8
+            c += f'<rect x="{cx}" y="{cy}" width="{cw}" height="{ch}" rx="6" fill="#10151d" stroke="{tone}" stroke-width="{3 if over else 1.6}"/>\n'
+            c += f'<circle cx="{cx + cw / 2}" cy="{cy + ch * 0.38:.1f}" r="{cw * 0.22:.1f}" fill="{tone}" opacity="0.85"/><rect x="{cx + cw * 0.2:.1f}" y="{cy + ch * 0.72:.1f}" width="{cw * 0.6:.1f}" height="4" rx="2" fill="{tone}" opacity="0.6"/>\n'
+            if over:
+                c += f'<circle cx="{cx + cw - 10}" cy="{cy + 11}" r="7" fill="{FONDO}" stroke="{TINTA}" stroke-width="2"/><circle cx="{cx + cw - 10}" cy="{cy + 11}" r="2" fill="{TINTA}"/>\n'
+                gear = (cx + cw - 2, cy + 11)
+    for k, s in enumerate("ABCDEFGHIJKLM"):   # the letters, between the two
+        c += t(x + 20 + hw + gap / 2, y + 40 + k * 15.4, s, 11 if s != "E" else 16, AZUL if s == "E" else TENUE, 700, "middle")
+    tabs = [L["ft"][0]] + L["ft"][2:]
+    tw = (hw - 8) / 3
+    for k, s in enumerate(tabs):
+        on = k == 2
+        c += f'<rect x="{rx0 + k * (tw + 4):.1f}" y="{y + 18}" width="{tw:.1f}" height="32" rx="6" fill="{"#1c2c4a" if on else "#1d2530"}"/>\n'
+        if on: c += f'<rect x="{rx0 + k * (tw + 4):.1f}" y="{y + 47}" width="{tw:.1f}" height="3" fill="{AZUL}"/>\n'
+        c += t(round(rx0 + k * (tw + 4) + tw / 2, 1), y + 39, s, 13, TINTA, 700, "middle")
+    c += f'<rect x="{rx0}" y="{y + 58}" width="{hw}" height="136" rx="8" fill="{TARJETA}"/>\n'
+    for col in range(2):
+        for r in range(5):
+            c += f'<rect x="{rx0 + 18 + col * 194}" y="{y + 74 + r * 24}" width="{(104, 78, 116, 66, 96)[(r + col) % 5]}" height="7" rx="3.5" fill="{FILO}"/>\n'
+            c += f'<rect x="{rx0 + 162 + col * 194}" y="{y + 72 + r * 24}" width="26" height="11" rx="5.5" fill="{AZUL if (r + col) % 3 == 0 else FILO}"/>\n'
+    ow = (hw - 15) / 6
+    for k in range(6):
+        c += f'<rect x="{rx0 + k * (ow + 3):.1f}" y="{y + 202}" width="{ow:.1f}" height="32" rx="6" fill="#1d2530"/><rect x="{rx0 + k * (ow + 3) + ow / 2 - 9:.1f}" y="{y + 215}" width="18" height="6" rx="3" fill="{TENUE}" opacity="0.7"/>\n'
+    c += f'<path d="M{gear[0] + 8},{gear[1]} L{rx0 + 4},{gear[1]}" fill="none" stroke="{AZUL}" stroke-width="2.5" stroke-dasharray="5 5"/><path d="M{rx0 + 1},{gear[1] - 7} L{rx0 + 13},{gear[1]} L{rx0 + 1},{gear[1] + 7} Z" fill="{AZUL}"/>\n'
+    c += t(480, 356, L["wcap"], 16, TINTA, 700, "middle")
+    # at rest, for each shape: what attract.h does (the same arithmetic)
+    sx = 40
+    for k, (ratio, n) in enumerate(((16 / 9, 9), (3440 / 1440, 11), (32 / 9, 15))):
+        sh = 108
+        sw = sh * ratio
+        c += f'<rect x="{sx:.1f}" y="382" width="{sw:.1f}" height="{sh}" rx="10" fill="#080a10" stroke="{FILO}" stroke-width="1.5"/>\n'
+        wide, cov = max(0.0, min(1.0, (ratio - 16 / 9) / (16 / 9))), ""
+        tall = (0.56 - 0.10 * wide) * sh
+        step = 0.36 - 0.14 * wide
+        R = (1.28 + 0.25 * wide) * tall * 2 / 3 / math.sin(step)
+        for d in sorted(range(-(n // 2), n // 2 + 1), key=lambda v: -abs(v)):
+            th = d * step
+            rx, rz = R * math.sin(th), -(1.15 - 0.75 * min(1.0, 1.6 * wide)) * R * (1 - math.cos(th)) + (0.10 * sh if d == 0 else 0)
+            near = 1.7 * sh / (1.7 * sh - rz)
+            turned = min(1.33, abs(0.80 * th))
+            skew = math.copysign(min(0.42, (1 - math.cos(turned)) / 0.9), -d) if d else 0.0
+            cov += portada(round(sx + sw / 2 + rx * near, 1), 434, tall * near, tones[d % 6], 0.6 if d == 0 else 0.0, skew, 1.0 - 0.17 * min(4.0, abs(d)))
+        c += cov + t(round(sx + sw / 2, 1), 514, L["wr"][k], 14, TINTA if k else TENUE, 700, "middle")
+        sx += sw + (880 - 108 * (16 / 9 + 3440 / 1440 + 32 / 9)) / 2
+    c += t(480, 544, L["wrest"], 16, TINTA, 700, "middle")
+    for k, ((titulo, l1, l2), col) in enumerate(zip(L["w"], (AZUL, VERDE, AMBAR, MORADO))):
+        bx = 40 + k * 224
+        c += caja(bx, 566, 208, 96, col, TARJETA, 14, 2.2)
+        c += t(bx + 104, 598, titulo, 16, col, 700, "middle") + t(bx + 104, 624, l1, 12.5, TENUE, 400, "middle") + t(bx + 104, 643, l2, 12.5, TENUE, 400, "middle")
+    return svg(960, 686, c)
+
 def pildora(x, y, w, h):
     return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{h / 4}" fill="{MORADO}"/>\n'
             + t(x + w / 2, y + h / 2 + 5, "OEM", 14, "#ffffff", 800, "middle"))
@@ -466,7 +552,7 @@ def dibujos():
         L = TEXTO[lengua]
         os.makedirs(os.path.join(RAIZ, dest), exist_ok=True)
         for nombre, f in (("banner", cabecera), ("how", como), ("depth", profundidad), ("oem", oem), ("faces", caras), ("videos", videos), ("corners", corners), ("hdr", hdr),
-                          ("new", novedades), ("panel", medida), ("rest", reposo)):
+                          ("new", novedades), ("panel", medida), ("rest", reposo), ("wide", ancha)):
             ruta = os.path.join(RAIZ, dest, nombre + ".svg")
             open(ruta, "w", encoding="utf-8").write(f(L))
             print("  ", os.path.relpath(ruta, RAIZ))

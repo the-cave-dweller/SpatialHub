@@ -33,6 +33,20 @@ inline float width(float chosen, float canvas) {
 /* dragging an edge (-1 the left one, 1 the right one) `by` points: the interface stays centred, so the other edge moves as much */
 inline float dragged(float from, int side, float by, float canvas) { return width(std::max(1.0f, from + 2.0f * (float)side * by), canvas); }
 
+/* ---- (v1.89) a wide screen ---- Rodolfo: «que en un display ultrawide la pestaña de juegos vaya fija en una de las mitades». On the desktop, from
+   twice as wide as tall on, Juegos is always in sight in one half and the other tabs go in the other one. The gap between the two has room for
+   its strip of letters, and `total` is what both and the gap take */
+constexpr float kUltrawide = 2.0f, kHalfGap = 64.0f, kHalfSide = 64.0f, kHalfLeast = 600.0f, kHalfMost = 1220.0f, kHalvesOf = 0.86f;
+inline bool ultrawide(float w, float h) { return h > 0.0f && w / h >= kUltrawide; }
+inline float half(float total) { return (total - kHalfGap) * 0.5f; }
+inline float widestHalves(float canvas) { return std::max(2.0f * kHalfLeast + kHalfGap, canvas - 2.0f * kHalfSide); }
+inline float halvesWidth(float chosen, float canvas) {
+  const float most = widestHalves(canvas), least = 2.0f * kHalfLeast + kHalfGap;
+  return std::min(most, std::max(least, chosen > 0.0f ? chosen : std::max(2.0f * kHalfMost + kHalfGap, std::round(canvas * kHalvesOf))));
+}
+/* the covers in a row of that half: smaller ones, or three would fill it (Rodolfo: «se verian muy grandes») */
+inline int coversHalf(float w) { return std::max(3, (int)std::floor((w + 8.0f) / 184.0f)); }
+
 enum class Tabs { Icons, Names };
 inline float share(float w, int n) { return n < 1 ? w : (w - kBetween * (float)(n - 1)) / (float)n; }
 inline Tabs tabs(float w, int n) { return share(w, n) >= kNames ? Tabs::Names : Tabs::Icons; }

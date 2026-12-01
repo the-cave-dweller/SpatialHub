@@ -54,6 +54,7 @@
 #include "testsrc.h"
 #include "vkui.h"
 #include "config_dir.h"
+#include "panel_layout.h"
 #include "util.h"
 #include "panel_ajustes.h"
 #include "viewer.h"
@@ -4187,6 +4188,10 @@ static int cmdHudSelfTest(int argc, char **argv) {
     }
     /* (v1.16) ODYSSEYVK_HUD_DEPURACION=1: the debug view (the two lists of networks in a column on the left) */
     hud.state().depuracion = std::getenv("ODYSSEYVK_HUD_DEPURACION") != nullptr;
+    /* (v1.89) a wide canvas (--w 3440 --h 1440) goes in halves, unless there is something in front; ODYSSEYVK_HUD_MONITOR_CLAVE: whose screen it is */
+    hud.state().ultrawide = panellayout::ultrawide((float)W, (float)H);
+    hud.state().onDesktop = !std::getenv("ODYSSEYVK_HUD_SESION") && !std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL");
+    if (const char *mk = std::getenv("ODYSSEYVK_HUD_MONITOR_CLAVE")) hud.state().monitorKey = mk;
     prefs::llenar(hud.state(), prefs::leer(), prefs::juegosSteam(), ids);
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);

@@ -1402,6 +1402,7 @@ std::string g_integJuego;     /* the game whose integrations are shown (empty = 
 bool g_integFromGames = false; /* (v1.77) it was opened from a cover's gear */
 int g_pestanaPedida = -1;
 bool g_browser = false;   /* (v1.88) see takeBrowser() */
+std::string g_monitorKey; /* (v1.89) the monitor the panel is on, for what is kept for each one */
 double g_copiadoHasta = 0.0;  /* the line just copied: its button says «Copiado» */
 struct Edicion {
   std::string id, texto;      /* id = "integ:<key>" */
@@ -4849,6 +4850,16 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     /* (v1.85) 8 s by default (Rodolfo: «baja el tiempo para que se muestre, 8 segundos los sientes bien?»); 12 stays for whoever has it */
     cr.opciones = {idioma::tr("No"), "8 s", "12 s", "30 s", "60 s"};
     cr.elegido = v.caratulasReposo <= 0 ? 0 : v.caratulasReposo <= 9 ? 1 : v.caratulasReposo <= 20 ? 2 : v.caratulasReposo <= 45 ? 3 : 4;
+    /* (v1.89) Rodolfo: «que en un display ultrawide la pestaña de juegos vaya fija en una de las mitades». Only there */
+    if (st.ultrawide && st.onDesktop && st.marco && !st.marcoVentana) {
+      const std::string half = gamesHalf(st.monitorKey);
+      Hud::ItemPanel gh;
+      gh.tipo = Hud::ItemPanel::Opciones, gh.rotulo = idioma::tr("Juegos, en esta pantalla ancha");
+      gh.opciones = {idioma::tr("Mitad izquierda"), idioma::tr("Mitad derecha"), idioma::tr("Pestaña")};
+      gh.elegido = half == "derecha" ? 1 : half == "pestana" ? 2 : 0;
+      gh.ayuda = idioma::tr("Tus juegos, siempre a la vista en una mitad, y las demás pestañas en la otra. Cada monitor recuerda la suya.");
+      pon(gh, "juegos_mitad");
+    }
     cr.ayuda = idioma::tr("Al rato sin tocar el panel, la interfaz se esconde y las carátulas de tus juegos pasan al frente; al mover el ratón vuelven a su sitio. Ese es el tiempo en Juegos; en las otras pestañas, nunca antes de un minuto.");
     if (v.animaciones) pon(cr, "caratulas_reposo");
     /* Rodolfo: «ofrece el tint with head en shaderhub igual pero con una camara regular, la que haya en el sistema». Off: it turns a camera on */
@@ -5081,14 +5092,38 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
   st.edgeScroll = v.correrBorde;   /* (v1.76) */
   /* (v1.77) */
   if (st.pestana != 2 && st.pestana != 1) g_integFromGames = false;
-  st.backTo = (st.pestana == 2 && g_integFromGames && !g_integJuego.empty()) || (st.pestana == 5 && g_efectosDesdeJuegos && !g_efectosDe.empty()) ? std::string(idioma::tr("Juegos")) : std::string();
   pantallasAlPanel(st);   /* (v1.18) before anything: it may change the tab */
+  /* (v1.89) on a wide screen and with nothing in front, Juegos in its half and out of the tabs (panel_layout.h) */
+  g_monitorKey = st.monitorKey;
+  {
+    const std::string half = gamesHalf(st.monitorKey);
+    st.halves = st.ultrawide && st.onDesktop && st.marco && !st.marcoVentana && half != "pestana";
+    st.gamesRight = half == "derecha";
+  }
+  if (st.halves && st.pestana == 1)
+    for (int i : panellayout::tabOrder(tabsOrder()))
+      if (i == 2 || i == 3 || (i == 0 && !st.sin3D)) {
+        st.pestana = i;
+        break;
+      }
+  st.backTo = !st.halves && ((st.pestana == 2 && g_integFromGames && !g_integJuego.empty()) || (st.pestana == 5 && g_efectosDesdeJuegos && !g_efectosDe.empty())) ? std::string(idioma::tr("Juegos")) : std::string();
   std::string idArrastre;
   float fracArrastre = 0.0f;
   if (st.arrastrando >= 0 && (size_t)st.arrastrando < ids.size() && (size_t)st.arrastrando < st.items.size())
     idArrastre = ids[(size_t)st.arrastrando], fracArrastre = st.items[(size_t)st.arrastrando].frac;
   st.arrastrando = -1;
   llenarSinArrastre(st, v, juegos, ids);
+  st.games.clear(), st.gamesIds.clear();
+  if (st.halves) {   /* Juegos' rows, as if its tab were open; behind the others, as the footer's checkbox is its own */
+    std::vector<Hud::ItemPanel> others;
+    others.swap(st.items);
+    const int tab = st.pestana;
+    st.pestana = 1;
+    llenarFilas(st, v, juegos, st.gamesIds);
+    st.pestana = tab;
+    st.games.swap(st.items);
+    st.items.swap(others);
+  }
   if (idArrastre.empty()) return;
   for (size_t k = 0; k < st.items.size() && k < ids.size(); k++)
     if (ids[k] == idArrastre && st.items[k].tipo == Hud::ItemPanel::Deslizador) {
@@ -5494,6 +5529,13 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (!fija(id, ahora ? "no" : "si")) return false;
     if (aviso) *aviso = id == "barra_tareas" ? idioma::tr(ahora ? "OdysseyVK ya no sale en la barra de tareas" : "OdysseyVK vuelve a salir en la barra de tareas")
                                              : idioma::tr(ahora ? "sin icono en la bandeja del sistema" : "con icono en la bandeja del sistema");
+    return true;
+  }
+  if (id == "juegos_mitad") {   /* (v1.89) */
+    static const char *const kHalves[] = {"izquierda", "derecha", "pestana"};
+    if (sub < 0 || sub > 2 || g_monitorKey.empty()) return false;
+    setGamesHalf(g_monitorKey, kHalves[sub]);
+    if (aviso) *aviso = idioma::tr(sub == 2 ? "Juegos vuelve a ser una pestaña en esta pantalla" : sub == 1 ? "Juegos, en la mitad derecha de esta pantalla" : "Juegos, en la mitad izquierda de esta pantalla");
     return true;
   }
   if (id == "caratulas_camara") {

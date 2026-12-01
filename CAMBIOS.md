@@ -29,6 +29,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.89: ultrawide, con Juegos fija en una mitad (v1.89)
+
+- Rodolfo: «que en un display ultrawide la pestaña de juegos vaya fija en una de las mitades». Desde el doble de ancho que de alto, en el escritorio y sin nada delante, Juegos sale siempre en una mitad, con su lista, su corrida, sus letras (entre las dos mitades) y la casilla de ODYSSEYVK=1 a su pie; las demás pestañas y los cuadritos, en la otra. El engranaje de una carátula abre lo suyo al lado. Ajustes → Interfaz → «Juegos, en esta pantalla ancha»: mitad izquierda (de fábrica), derecha o como pestaña, por monitor (`~/.config/spatialhub/panel-juegos`). Las dos mitades se ensanchan con los bordes de siempre. La lista de la mitad se coloca, se pinta y se pica con el mismo código que la otra (`Hud::swapHalves`). En 16:9, 16:10 y 4:3 nada cambia: comparado punto a punto con la 1.88 en 1920×1080, 2048×1536 y 1280×720, en cinco pestañas (solo cambian las cifras de las tarjetas, que son de ese momento).
+- «considera tambien reestructurar las portadas en el hover para que sean consistentes con ese modo, se verian muy grandes»: en la mitad van 4 por fila en un 3440×1440 (167 puntos de ancho en vez de 225) y 6 u 8 en las más anchas; y en reposo el anillo se abre hacia los lados con carátulas más pequeñas y más: 9 en 16:9 (como siempre), 11 en 21:9 y 15 en 32:9, al 0,56, 0,53 y 0,46 del alto. Con el ratón sobre la mitad de Juegos salen a su tiempo (8 s); sobre la otra, al minuto.
+- «checa si en ultrawide los debugging y previews conviene que corran en una mitad»: no. La columna mide 500 puntos: el 29 % del ancho en 21:9 y el 20 % en 32:9, y se aparta al quitar el ratón; una mitad taparía el 50 %, o habría que encoger la imagen, y es justo la imagen lo que se mira. Con un vídeo 16:9 en 32:9 la columna cae entera en la banda negra. Siguen a pantalla completa.
+- **Resolución** en una pantalla ancha: ofrece las de su forma (1720×720, 2150×900 y 2580×1080 para 3440×1440), no las 16:9.
+- «anuncia las ventajas de ultrawide»: dibujo nuevo en los dos README (`wide.svg`, de `tools/graficos-readme.py`).
+
 ## Versión 1.88: al enviar un informe, el hub deja paso al navegador (v1.88)
 
 - Rodolfo: «que al intentar mandar un informe a github al momento de dar enviar se oculte el hub para el navegador». Al abrir GitHub con el informe escrito, el hub se cierra al momento (una décima): tapaba la ventana del navegador. Lo mismo con «Portar el 3D de este monitor». Sin nada escrito, o si no se pudo abrir, se queda y dice por qué; el informe sigue yendo también al portapapeles.

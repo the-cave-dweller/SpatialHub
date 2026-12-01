@@ -210,6 +210,9 @@ int cmdAjustes(int argc, char **argv) {
     if (on == widthOn || st.resizingWidth) return;
     widthOn = on, widthKey = pantallas::keyOf(on);
     st.contentW = panelWidth(widthKey);
+    st.monitorKey = widthKey;   /* (v1.89) and whether it is a wide screen, until the painting says it */
+    for (const pantallas::Pantalla &p : pantallas::lista())
+      if (p.conector == on) st.ultrawide = panellayout::ultrawide((float)p.ancho, (float)p.alto);
   };
   widthHere();
   /* (v1.23) where each preview's line was left */
@@ -254,6 +257,7 @@ int cmdAjustes(int argc, char **argv) {
   bool sinIntegraciones = haySesion;
   std::string juegoActual;
   bool sobreVideoPanel = false;   /* (v1.18) a session without a game underneath: a video (tab 2 is its upscaling) */
+  bool wideFilled = false;   /* (v1.89) the rows were put for a wide screen */
   auto rellenar = [&] {
     /* (v1.16) the open drop-down is looked for again by the head of its id («lista:red»): when remaking, the rows may
        change place (and its options, order: a downloaded network) */
@@ -264,7 +268,9 @@ int cmdAjustes(int argc, char **argv) {
        «parece ser que no tengo imagenes en juegos». MEASURED on 29 Nov in a separate KWin: with the real click on the tab
        (which arrives by another side than the script's hit) and on coming back from a bug report, Juegos came out with
        plain cards */
-    if (st.pestana == 1) ponCaratulas();
+    st.onDesktop = !sinIntegraciones;   /* (v1.89) */
+    wideFilled = st.ultrawide;
+    if (st.pestana == 1 || st.ultrawide) ponCaratulas();
     prefs::llenar(st, prefs::leer(), juegos, ids);
     ov.hud().animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));   /* (v1.18) the setting, at once */
     st.desplegado = -1;
@@ -296,9 +302,10 @@ int cmdAjustes(int argc, char **argv) {
          front */
       for (size_t p : {(size_t)4, (size_t)5})
         if (st.pestanaGris.size() > p) st.pestanaGris[p] = true;
-      if (st.pestana == 4 || st.pestana == 5) st.pestana = 1;
-      for (Hud::ItemPanel &it : st.items)
-        if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
+      if (st.pestana == 4 || st.pestana == 5) st.pestana = st.halves ? 3 : 1;
+      for (std::vector<Hud::ItemPanel> *list : {&st.items, &st.games})
+        for (Hud::ItemPanel &it : *list)
+          if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
     }
   };
   /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date
@@ -484,6 +491,7 @@ int cmdAjustes(int argc, char **argv) {
   float gamesAt = 0.0f;   /* (v1.77) where Juegos' list was on leaving it by a cover's button */
   /* going to a tab that a button asks for: at the top, except Juegos, which comes back to where it was */
   auto openTab = [&](int p) {
+    if (p == 1 && st.halves) return;   /* (v1.89) it is already in sight */
     st.pestana = p;
     st.corrida = p == 1 ? gamesAt : 0.0f;
     /* (v1.18) outside Efectos (the Back of those of a game opened from Juegos) there is no preview */
@@ -611,7 +619,7 @@ int cmdAjustes(int argc, char **argv) {
       if (now - restLooked >= 2.0) {
         restLooked = now;
         const prefs::Valores v = prefs::leer();
-        restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1) : 0.0;
+        restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1 || ov.hud().overGames()) : 0.0;   /* (v1.89) with the mouse on Juegos' half, its time */
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
       const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !st.depuracion && !st.vistaEfectos && !st.hdrTest && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 &&
@@ -677,9 +685,10 @@ int cmdAjustes(int argc, char **argv) {
           for (size_t k = 0; k < restCovers.size(); k++) {
             Overlay::RestCover c = restCovers[k];
             if (c.rgba.empty()) continue;
-            if (st.pestana == 1)
-              for (size_t i = 0; i < ids.size(); i++)
-                if (ids[i] == "juego:" + restIds[k] && !c.inGrid) c.inGrid = ov.hud().coverBox((int)i, &c.x, &c.y, &c.gw, &c.gh);
+            const std::vector<std::string> &shown = st.halves ? st.gamesIds : ids;
+            if (st.pestana == 1 || st.halves)
+              for (size_t i = 0; i < shown.size(); i++)
+                if (shown[i] == "juego:" + restIds[k] && !c.inGrid) c.inGrid = ov.hud().coverBox((int)i, &c.x, &c.y, &c.gw, &c.gh);
             put.push_back(std::move(c));
           }
           std::string e;
@@ -739,6 +748,8 @@ int cmdAjustes(int argc, char **argv) {
         gg.sub = sp == std::string::npos ? 0 : std::atoi(p.arg.c_str() + sp + 1);
         for (size_t k = 0; k < ids.size(); k++)
           if (ids[k] == id || ids[k].rfind(id + '\x1f', 0) == 0) gg.item = (int)k;   /* (v1.16) a drop-down, by its head */
+        for (size_t k = 0; k < st.gamesIds.size() && gg.item < 0; k++)
+          if (st.gamesIds[k] == id) gg.item = Hud::kGamesRow + (int)k;   /* (v1.89) in Juegos' half */
         if (gg.item < 0) std::printf("[ajustes] guion: no hay fila «%s»\n", id.c_str());
         else golpesGuion.push_back(gg);
       } else if (p.accion == "pestana") {
@@ -1209,10 +1220,10 @@ int cmdAjustes(int argc, char **argv) {
         miradaRend = reloj();
         rellenar();
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size()) {
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && ((size_t)g.item < ids.size() || (g.item >= Hud::kGamesRow && (size_t)(g.item - Hud::kGamesRow) < st.gamesIds.size()))) {
         std::string aviso;
         bool cerrar = false;
-        std::string id = ids[(size_t)g.item];
+        std::string id = g.item >= Hud::kGamesRow ? st.gamesIds[(size_t)(g.item - Hud::kGamesRow)] : ids[(size_t)g.item];   /* (v1.89) */
         int subA = g.sub;
         /* (v1.16) a networks' drop-down: its box opens or closes it; an option (sub 100 + k) does what its checkbox does,
            whose order goes behind the id's head (the k-th one, separated by \x1f). The one already set, nothing */
@@ -1505,6 +1516,7 @@ int cmdAjustes(int argc, char **argv) {
       std::fflush(stdout);
       volcadoGuion.clear();
     }
+    if (st.ultrawide != wideFilled) rellenar(), ov.repaint();   /* (v1.89) the canvas is wide, or no longer is */
     if (prefs::takeBrowser()) cerrarEn = reloj() + 0.1;   /* (v1.88) at once: the browser is under it */
     if (cerrarEn > 0.0 && reloj() >= cerrarEn) break;
     /* opened over a 3D video: when that video ends, the panel goes with it (otherwise, it stayed at double size in the
