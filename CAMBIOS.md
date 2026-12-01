@@ -29,6 +29,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.85: las carátulas al frente, a los 8 s (v1.85)
+
+- Rodolfo: «baja el tiempo para que se muestre, 8 segundos los sientes bien?». De fábrica salen a los 8 s en Juegos (antes 12); en Ajustes, «Carátulas al frente sin tocar nada» lleva No, 8, 12, 30 y 60 s, y quien tenía 12 elegido lo conserva. En las otras pestañas sigue siendo un minuto como poco: ahí se lee.
+
 ## Versión 1.84: las carátulas en reposo, más inclinadas arriba y abajo (v1.84)
 
 - Rodolfo: «ya salieron bien», y «conviene hacer mas marcada la inclinacion hacia arriba y abajo al subir y bajar la vista del usuario». MEDIDO en su registro (187 posturas): en un minuto la cabeza sube y baja unos 5 cm, alrededor de 4,7 por encima del centro del panel. La cuenta los repartía entre 20 cm y desde el centro: **±1,3°**, con parte del

@@ -591,8 +591,8 @@ at ×3 or ×4 the screen already gets one frame per refresh.
 **Games** (since 1.75): the favourites and the last played at the top, then all of them by letter, with a strip of letters outside the right edge that takes you to each one, and the
 hidden ones at the end. On a cover's gear the star (favourite), the effects and the eye (hide) come out. In `serve.conf`: `juegos_favoritos` and `juegos_ocultos`.
 
-**The covers at the front** (since 1.72): after 12 s without touching the panel in Games (a minute in the other tabs) the interface hides and the covers come to the front
-until the mouse moves. `caratulas_reposo = no|12|30|60` in `serve.conf` (Settings → “Covers to the front when idle”). On the 3D monitor they tilt with the head if “Follow
+**The covers at the front** (since 1.72): after 8 s without touching the panel in Games (a minute in the other tabs) the interface hides and the covers come to the front
+until the mouse moves. `caratulas_reposo = no|8|12|30|60` in `serve.conf` (Settings → “Covers to the front when idle”). On the 3D monitor they tilt with the head if “Follow
 the head” is on; on other screens, with `caratulas_camara = si`. Inside a game (since 1.81) only its cover comes out, with “Now playing”. Ctrl+Shift+Space, with no session, opens and closes the settings.
 
 **With frame generation** (since 1.78), a video of 24, 25 or 30 on a monitor at 165 takes the CRT to half of it (82.5 Hz), with one frame generated for each pass of the beam, at its own moment: it does

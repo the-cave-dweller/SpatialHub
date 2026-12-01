@@ -693,8 +693,8 @@ menos de 58 por segundo cada cuadro se enciende varias veces, y si ya salen casi
 **Juegos** (desde la 1.75): arriba los favoritos y los últimos jugados, después todos por letra, con una tira de letras fuera del borde derecho que lleva a cada una, y al final
 los escondidos. Al ponerse en el engranaje de una carátula salen la estrella (favorito), los efectos y el ojo (esconder). En `serve.conf`: `juegos_favoritos` y `juegos_ocultos`.
 
-**Las carátulas al frente** (desde la 1.72): a los 12 s sin tocar el panel en Juegos (un minuto en las otras pestañas) la interfaz se esconde y las carátulas
-salen al frente hasta que se mueve el ratón. `caratulas_reposo = no|12|30|60` en `serve.conf` (Ajustes → «Carátulas al frente sin tocar nada»). En el monitor 3D se
+**Las carátulas al frente** (desde la 1.72): a los 8 s sin tocar el panel en Juegos (un minuto en las otras pestañas) la interfaz se esconde y las carátulas
+salen al frente hasta que se mueve el ratón. `caratulas_reposo = no|8|12|30|60` en `serve.conf` (Ajustes → «Carátulas al frente sin tocar nada»). En el monitor 3D se
 inclinan con la cabeza si «Seguir la cabeza» está encendido; en otras pantallas, con `caratulas_camara = si`. Dentro de un juego (desde la 1.81) salen solo su portada y «Jugando ahora». Ctrl+Mayús+Espacio, sin sesión, abre y cierra los ajustes.
 
 **Con la generación de cuadros** (desde la 1.78), un vídeo de 24, 25 o 30 sobre un monitor a 165 lleva el CRT a la mitad (82,5 Hz) y un cuadro generado para cada pasada del haz, en su momento: no tiembla.
