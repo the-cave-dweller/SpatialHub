@@ -29,6 +29,18 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Sin publicar (rama `reposo-encima`): las carátulas en reposo, siempre delante del panel
+
+- Rodolfo: «el sistema acaba de mostrar el 3d view de los juegos detras de la pantalla principal de settings». **Arreglado**.
+  Las carátulas iban en una capa aparte, y KWin pone lo que aparece sin pedir el foco por debajo de la ventana activa, también
+  dentro de la misma capa: bastaba un clic en el panel para que después salieran detrás de él. Y como el ratón seguía sobre el
+  panel, moverlo no las quitaba.
+  - Ahora son una subsuperficie del panel, que va siempre encima. Sin `wl_subcompositor` queda la capa de antes, y entonces
+    mover el ratón sobre el panel las quita.
+  - COMPROBADO en un KWin 6.8.3 aparte. Con la 1.84 instalada, tras un clic, las carátulas quedan detrás y el ratón no las
+    despierta; con el cambio tapan el panel, se van al mover el ratón y vuelven. También con clics mientras se van, y con el
+    panel en un segundo monitor a escala 1,25. FALTA verlo en el monitor de Rodolfo, con la cámara y sobre un juego.
+
 ## Versión 1.97: más fondos, y los de escenas se mueven (v1.97)
 
 - **Arreglado**: las escenas de «Fondos» de la 1.96 salían quietas. Su reloj escribía en un objeto que no existía; visto en
