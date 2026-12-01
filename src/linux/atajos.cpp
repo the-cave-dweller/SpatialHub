@@ -11,7 +11,7 @@
 #include <fstream>
 
 #ifdef HAVE_SDBUS
-#include <systemd/sd-bus.h>
+#include "sdbus.h"
 #endif
 #ifdef HAVE_XKBCOMMON
 #include <xkbcommon/xkbcommon.h>

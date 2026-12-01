@@ -34,6 +34,7 @@
 #include "hdr_eyes.h"
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
+#include "service.h"     /* (v1.95) the service under any init system */
 #include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
 #include "marca.h"       /* (v1.18) SpatialHub and ShaderHub */
 #include "idioma.h"
@@ -2289,8 +2290,8 @@ bool pngLoadRGBA(const std::string &path, int &w, int &h, std::vector<uint8_t> &
 /* ---- `odysseyvk actualizar` (v0.95) ------------------------------------------------------------ Downloads the
    repository's main branch to ~/.local/share/odysseyvk/fuente (git), builds and installs it with the usual install.sh (the
    root part goes through pkexec, which asks for the password in a window), notes down the 3D session there is so that the
-   new service reopens it, and restarts the service. It runs in its own systemd unit (the panel or the card launches it with
-   systemd-run), so the restart does not take it away. Everything it says is left in
+   new service reopens it, and restarts the service. It runs apart from it (service::apart: with systemd, in its own unit), so the restart
+   does not take it away. Everything it says is left in
    ~/.local/state/odysseyvk/actualizar.log. */
 static std::string conCasa(const std::string &ruta) {
   const char *home = std::getenv("HOME");
@@ -2314,7 +2315,7 @@ static void avisoEscritorio(const std::string &titulo, const std::string &cuerpo
    propio»): they are left for the service, which shows them (the «installed» one, the new service on starting). If the
    service is not running or it could not be left, the earlier desktop notification */
 static void avisoPropio(const std::string &titulo, const std::vector<std::string> &lineas, int cuenta) {
-  const bool sirve = std::system("systemctl --user is-active --quiet odysseyvk-serve.service") == 0;
+  const bool sirve = service::active();
   if (sirve && ajuste::pedirAviso(titulo, lineas, cuenta)) return;
   std::string cuerpo;
   for (const std::string &l : lineas) cuerpo += (cuerpo.empty() ? "" : " ") + l;
@@ -2367,15 +2368,11 @@ void nombresDelJuego(const std::string &appid, std::set<std::string> &nombres) {
 /* the card's Xid (kernel log) of one of those processes since `desde`; empty if there was none */
 std::string xidDelJuego(time_t desde, const std::set<std::string> &nombres) {
   std::string hallado;
-  if (FILE *f = ::popen(("journalctl -k -q --no-pager --since @" + std::to_string((long)desde) + " 2>/dev/null").c_str(), "r")) {
-    char b[1024];
-    while (std::fgets(b, sizeof b, f)) {
-      const std::string l = b;
-      if (l.find("NVRM: Xid") == std::string::npos) continue;
-      for (const std::string &n : nombres)
-        if (l.find("name=" + n + ",") != std::string::npos) hallado = strTrim(l);
-    }
-    ::pclose(f);
+  std::stringstream kernel(service::kernelSince((long)(::time(nullptr) - desde) + 1));   /* (v1.95) the journal's, or dmesg's */
+  for (std::string l; std::getline(kernel, l);) {
+    if (l.find("NVRM: Xid") == std::string::npos) continue;
+    for (const std::string &n : nombres)
+      if (l.find("name=" + n + ",") != std::string::npos) hallado = strTrim(l);
   }
   return hallado;
 }
@@ -2663,6 +2660,48 @@ static std::string comilla(const std::string &s) {
   for (char c : s) o += (c == '\'') ? std::string("'\\''") : std::string(1, c);
   return o + "'";
 }
+static std::string selfPath();
+/* ---- `odysseyvk service` (v1.95, service.h) ---- */
+static int cmdService(int argc, char **argv) {
+  const std::string what = argc > 0 ? argv[0] : "status";
+  std::string err;
+  auto said = [&](bool ok, const char *done) {
+    if (ok) std::printf("%s\n", done);
+    else std::fprintf(stderr, "could not be done%s%s\n", err.empty() ? "" : ": ", err.c_str());
+    return ok ? 0 : 1;
+  };
+  if (what == "run") return service::run(selfPath());
+  if (what == "start") return said(service::start(&err), "running");
+  if (what == "stop") return said(service::stop(), "stopped");
+  if (what == "restart") return said(service::restart(&err), "running");
+  if (what == "enable") return said(service::enable(true, &err), "it starts with the session");
+  if (what == "disable") return said(service::enable(false, &err), "it does not start with the session");
+  if (what == "remove") {
+    service::removeFiles();
+    return 0;
+  }
+  if (what == "install") {   /* install.sh: `install --unit FILE` (the unit's template, for systemd) */
+    std::string unit;
+    for (int i = 1; i + 1 < argc; i++)
+      if (std::string(argv[i]) == "--unit") unit = argv[i + 1];
+    const std::string exe = selfPath();
+    return said(service::install(exe.substr(0, exe.rfind('/')), unit, &err), service::kind() == service::Kind::Systemd ? "systemd unit" : "with the desktop's session");
+  }
+  if (what == "log") {
+    const bool follow = argc > 1 && std::string(argv[1]) == "-f";
+    return std::system(service::logCommand(follow ? 40 : 200, follow).c_str()) == 0 ? 0 : 1;
+  }
+  if (what == "status") {
+    std::printf("init      %s\n", service::initNow().c_str());
+    std::printf("started   %s\n", service::kind() == service::Kind::Systemd ? "by systemd (--user)" : "by the desktop's session (autostart), which keeps it running");
+    std::printf("running   %s\n", service::active() ? "yes" : "no");
+    std::printf("enabled   %s\n", service::enabled() ? "yes" : "no");
+    return service::active() ? 0 : 3;
+  }
+  std::fprintf(stderr, "odysseyvk service status|start|stop|restart|enable|disable|log [-f]\n");
+  return 2;
+}
+
 static int cmdActualizar(int argc, char **argv) {
   bool soloBajar = false;   /* --solo-bajar (workshop): download and build, without installing or restarting anything */
   for (int i = 0; i < argc; i++)
@@ -2721,9 +2760,9 @@ static int cmdActualizar(int argc, char **argv) {
     return 1;
   }
   /* install.sh already restarted the service (v0.97); here it is only checked that it runs */
-  const int rc = std::system("systemctl --user is-active --quiet odysseyvk-serve.service");
+  const int rc = service::active() ? 0 : 1;
   avisoPropio(idioma::trf("OdysseyVK {} instalado", {nueva}),
-              {idioma::tr(rc == 0 ? "El servicio se ha reiniciado con la versión nueva." : "Instalado, pero el servicio no corre: systemctl --user restart odysseyvk-serve")},
+              {idioma::tr(rc == 0 ? "El servicio se ha reiniciado con la versión nueva." : "Instalado, pero el servicio no corre: odysseyvk service restart")},
               10);
   std::printf("[actualizar] hecho (%d)\n", rc);
   return rc == 0 ? 0 : 1;
@@ -2782,7 +2821,7 @@ static int cmdVolver(int argc, char **argv) {
     std::fclose(f);
   }
   if (!std::getenv("ODYSSEYVK_PRUEBA_SIN_SERVICIO")) {
-    std::system("systemctl --user restart odysseyvk-serve.service 2>/dev/null");
+    service::restart();
     avisoEscritorio(idioma::tr("OdysseyVK volvió a una versión anterior"), idioma::trf("Ahora corre la {} ({}).", {g.version, g.fecha}));
   }
   std::printf("de vuelta OdysseyVK %s (%s)\n", g.version.c_str(), g.fecha.c_str());
@@ -2870,12 +2909,11 @@ static int cmdDesinstalar(int argc, char **argv) {
   const std::string bindir = bin.substr(0, bin.rfind('/'));
   const std::string prefijo = bindir.substr(0, bindir.rfind('/'));
   avisoEscritorio(idioma::tr("Desinstalando OdysseyVK"), idioma::tr("Se pide tu clave para quitar el programa del sistema."));
-  std::system("systemctl --user disable --now odysseyvk-serve.service 2>/dev/null");
+  service::removeFiles();
   const std::string conf = std::string(std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : (casa + "/.config"));
   const std::string datos = std::string(std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : (casa + "/.local/share"));
-  std::system(("rm -f " + comilla(conf + "/systemd/user/odysseyvk-serve.service") + " " +
-               comilla(datos + "/applications/odysseyvk.desktop") + " " + comilla(datos + "/applications/odysseyvk-play.desktop") +
-               "; rm -f " + comilla(datos) + "/icons/hicolor/*/apps/odysseyvk.png; systemctl --user daemon-reload").c_str());
+  std::system(("rm -f " + comilla(datos + "/applications/odysseyvk.desktop") + " " + comilla(datos + "/applications/odysseyvk-play.desktop") +
+               "; rm -f " + comilla(datos) + "/icons/hicolor/*/apps/odysseyvk.png").c_str());
   std::system(("rm -rf " + comilla(datos + "/odysseyvk/models") + " " + comilla(datos + "/odysseyvk/modelos") + " " +
                comilla(datos + "/odysseyvk/fuente")).c_str());   /* (v1.16) models; modelos in case it was left */
   /* DLSS's depth Vulkan layer (v1.13): its manifest; the library goes with the root part */
@@ -3506,7 +3544,7 @@ static int cmdEscritorio(int argc, char **argv) {
                                    std::filesystem::file_time_type::clock::now() - mt).count();
       std::printf("  %-10s %lld segundos\n", "hace", viejos);
       if (viejos > 5)
-        std::printf("  (viene viejo: el servicio se paro; lo arrancas con `systemctl --user restart odysseyvk-serve`)\n");
+        std::printf("  (it is old: the service stopped; `odysseyvk service restart` starts it)\n");
     }
     return 0;
   }
@@ -8970,6 +9008,7 @@ int main(int argc, char **argv) {
     return cmdPlanos(argc - 2, argv + 2);
   if (cmd == "mapa")
     return cmdMapa(argc - 2, argv + 2);
+  if (cmd == "service") return cmdService(argc - 2, argv + 2);   /* (v1.95) */
   if (cmd == "actualizar") return cmdActualizar(argc - 2, argv + 2);
   if (cmd == "desinstalar") return cmdDesinstalar(argc - 2, argv + 2);
   if (cmd == "volver") return cmdVolver(argc - 2, argv + 2);

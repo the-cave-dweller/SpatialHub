@@ -35,6 +35,7 @@ extern char **environ;
 
 #include "ajuste.h"
 #include "atajos.h"
+#include "service.h"   /* (v1.95) the service under any init system */
 #include "informe.h"   /* (v1.18) the bug report for GitHub */
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "pantallas.h"   /* (v1.18) the connected screens and which one does 3D */
@@ -1010,31 +1011,18 @@ Actualizacion estadoActualizacion() {
 }
 
 namespace {
-/* an order of ours in a transient systemd unit, outside the service: `systemd-run --user` */
+/* an order of ours apart from the service (service::apart: with systemd, in a transient unit) */
 bool lanzarAparte(const char *orden, std::string *err, const char *arg = nullptr) {   /* (v1.18) `arg`: «volver 1» */
   /* (v1.22) the main program, not this one: from the light panel, /proc/self/exe is `odysseyvk-panel`, which does not have
      those commands (the update button did nothing since the panel became a separate program, v1.16) */
   const std::string exe = rutaProgramaPrincipal();
   const std::string unidad = std::string("odysseyvk-") + orden + "-" + std::to_string((long)::time(nullptr));
-  const pid_t pid = ::fork();
-  if (pid < 0) {
-    if (err) *err = std::string("no se pudo arrancar: ") + std::strerror(errno);
-    return false;
-  }
-  if (pid == 0) {
-    const int nulo = ::open("/dev/null", O_RDWR);
-    if (nulo >= 0) { ::dup2(nulo, 0); ::dup2(nulo, 1); ::dup2(nulo, 2); }
-    ::execlp("systemd-run", "systemd-run", "--user", "--collect", "--quiet", ("--unit=" + unidad).c_str(),
-             exe.c_str(), orden, arg, (char *)nullptr);
-    ::_exit(127);
-  }
-  int estado = 0;
-  ::waitpid(pid, &estado, 0);
-  if (!(WIFEXITED(estado) && WEXITSTATUS(estado) == 0)) {
-    if (err) *err = std::string("systemd-run no pudo arrancar `odysseyvk ") + orden + "`";
-    return false;
-  }
-  return true;
+  std::vector<std::string> todo = {exe, orden};
+  if (arg) todo.push_back(arg);
+  std::string why;
+  if (service::apart(todo, unidad, &why)) return true;
+  if (err) *err = std::string("no se pudo arrancar: ") + why;
+  return false;
 }
 }  // namespace
 

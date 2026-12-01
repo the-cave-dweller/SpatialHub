@@ -1582,7 +1582,7 @@ int main(int argc, char **argv) {
           ? QString::fromUtf8("El vigilante (odysseyvk serve) no escribe en %1: no hay servicio corriendo "
                               "que pueda montar el overlay.").arg(QString::fromStdString(ajuste::rutaHub()))
           : QString::fromUtf8("El vigilante dejo de escribir hace %1 segundos: el servicio se fue, hay que "
-                              "arrancarlo otra vez (`systemctl --user restart odysseyvk-serve`).").arg(hubViejo));
+                              "arrancarlo otra vez (`odysseyvk service restart`).").arg(hubViejo));
     } else {
       botonEscritorio->setEnabled(true);
       const bool puesto = (sesionHub == "escritorio");

@@ -1,0 +1,294 @@
+/* service.cpp — see service.h */
+#include "service.h"
+
+#include "util.h"
+
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <sys/file.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace service {
+
+namespace {
+const char *const kUnit = "odysseyvk-serve.service";
+
+std::string env(const char *k) {
+  const char *v = std::getenv(k);
+  return v ? v : "";
+}
+bool exists(const std::string &p) {
+  struct stat s;
+  return ::stat(p.c_str(), &s) == 0;
+}
+std::string configHome() { return !env("XDG_CONFIG_HOME").empty() ? env("XDG_CONFIG_HOME") : env("HOME") + "/.config"; }
+std::string unitPath() { return configHome() + "/systemd/user/" + kUnit; }
+std::string autostartPath() { return configHome() + "/autostart/odysseyvk-serve.desktop"; }
+std::string lockPath() { return rutaEstadoOdyssey("service.lock"); }
+std::string logPath() { return rutaEstadoOdyssey("serve.log"); }
+std::string quoted(const std::string &s) {
+  std::string o = "'";
+  for (char c : s) o += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return o + "'";
+}
+std::string readAll(const std::string &p) {
+  std::ifstream f(p, std::ios::binary);
+  std::stringstream s;
+  s << f.rdbuf();
+  return s.str();
+}
+bool writeAll(const std::string &p, const std::string &text, std::string *err) {
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
+  std::ofstream f(p, std::ios::binary | std::ios::trunc);
+  f << text;
+  f.close();
+  if (!f.good() && err) *err = "could not write " + p;
+  return f.good();
+}
+int systemctl(const std::string &what) { return std::system(("systemctl --user " + what + " 2>/dev/null").c_str()); }
+
+std::string ownProgram() {
+  char buf[4096];
+  const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
+  std::string p = n > 0 ? std::string(buf, (size_t)n) : std::string("odysseyvk");
+  const std::string gone = " (deleted)";   /* it was just updated: the new one is at the same place */
+  if (p.size() > gone.size() && p.compare(p.size() - gone.size(), gone.size(), gone) == 0) p.resize(p.size() - gone.size());
+  const size_t slash = p.rfind('/');   /* from the panel, the main program next to it */
+  const std::string main = slash == std::string::npos ? "odysseyvk" : p.substr(0, slash) + "/odysseyvk";
+  return exists(main) ? main : p;
+}
+
+/* the one that keeps the service, if there is one: it holds the lock while it lives and left its number in it */
+pid_t keeper() {
+  const int fd = ::open(lockPath().c_str(), O_RDWR | O_CLOEXEC);
+  if (fd < 0) return 0;
+  const bool free = ::flock(fd, LOCK_EX | LOCK_NB) == 0;
+  char b[32] = {0};
+  const ssize_t n = ::read(fd, b, sizeof b - 1);
+  ::close(fd);
+  return free || n <= 0 ? 0 : (pid_t)std::atol(b);
+}
+
+/* can the compositor this session came up with still be reached? Without a session there is nothing to keep */
+bool sessionThere() {
+  const std::string display = env("WAYLAND_DISPLAY");
+  if (display.empty()) return true;   /* not known: `serve` looks for it */
+  const std::string p = display[0] == '/' ? display : env("XDG_RUNTIME_DIR") + "/" + display;
+  sockaddr_un a{};
+  a.sun_family = AF_UNIX;
+  if (p.size() >= sizeof a.sun_path) return true;
+  std::memcpy(a.sun_path, p.c_str(), p.size());
+  const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return true;
+  const bool ok = ::connect(fd, (sockaddr *)&a, sizeof a) == 0;
+  ::close(fd);
+  return ok;
+}
+
+volatile std::sig_atomic_t g_stop = 0, g_again = 0;
+void onStop(int) { g_stop = 1; }
+void onAgain(int) { g_again = 1; }
+}  // namespace
+
+Kind kind() {
+  return kindOf(exists("/run/systemd/system"), exists(env("XDG_RUNTIME_DIR") + "/systemd"), env("ODYSSEYVK_SERVICE"));
+}
+
+std::string initNow() {
+  std::string comm = readAll("/proc/1/comm");
+  while (!comm.empty() && std::isspace((unsigned char)comm.back())) comm.pop_back();
+  return initName(exists("/run/systemd/system"), exists("/run/openrc"), comm);
+}
+
+bool active() { return kind() == Kind::Systemd ? systemctl(std::string("is-active --quiet ") + kUnit) == 0 : keeper() > 0; }
+
+bool enabled() {
+  if (kind() == Kind::Systemd) return systemctl(std::string("is-enabled --quiet ") + kUnit) == 0;
+  return exists(autostartPath()) && !isHidden(readAll(autostartPath()));
+}
+
+bool apart(const std::vector<std::string> &args, const std::string &unitName, std::string *err) {
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    if (err) *err = std::strerror(errno);
+    return false;
+  }
+  if (pid == 0) {
+    const int null = ::open("/dev/null", O_RDWR);
+    if (null >= 0) ::dup2(null, 0), ::dup2(null, 1), ::dup2(null, 2);
+    std::vector<std::string> full;
+    if (kind() == Kind::Systemd && !unitName.empty()) full = {"systemd-run", "--user", "--collect", "--quiet", "--unit=" + unitName};
+    const bool own = full.empty();
+    full.insert(full.end(), args.begin(), args.end());
+    std::vector<char *> v;
+    for (std::string &a : full) v.push_back(a.data());
+    v.push_back(nullptr);
+    if (own) {   /* a session of its own and an orphan: neither the service's end nor the panel's takes it away */
+      ::setsid();
+      const pid_t second = ::fork();
+      if (second != 0) ::_exit(second > 0 ? 0 : 127);
+    }
+    ::execvp(v[0], v.data());
+    ::_exit(127);
+  }
+  int st = 0;
+  ::waitpid(pid, &st, 0);
+  const bool ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+  if (!ok && err) *err = "could not start " + (args.empty() ? std::string() : args[0]);
+  return ok;
+}
+
+bool start(std::string *err) {
+  if (kind() == Kind::Systemd) return systemctl(std::string("start ") + kUnit) == 0;
+  if (keeper() > 0) return true;
+  if (!apart({ownProgram(), "service", "run"}, "", err)) return false;
+  for (int i = 0; i < 40; i++) {
+    if (keeper() > 0) return true;
+    ::usleep(50000);
+  }
+  if (err) *err = "it did not start: see " + logPath();
+  return false;
+}
+
+bool stop() {
+  if (kind() == Kind::Systemd) return systemctl(std::string("stop ") + kUnit) == 0;
+  const pid_t p = keeper();
+  if (p <= 0) return true;
+  ::kill(p, SIGTERM);
+  for (int i = 0; i < 240; i++) {   /* the viewer gives the panel and the lens back first */
+    if (keeper() <= 0) return true;
+    ::usleep(50000);
+  }
+  return false;
+}
+
+bool restart(std::string *err) {
+  if (kind() == Kind::Systemd) return systemctl(std::string("restart ") + kUnit) == 0;
+  return stop() && start(err);
+}
+
+bool enable(bool on, std::string *err) {
+  if (kind() == Kind::Systemd) return systemctl(std::string(on ? "enable " : "disable ") + kUnit) == 0;
+  std::string text = exists(autostartPath()) ? readAll(autostartPath()) : autostartText(ownProgram());
+  return writeAll(autostartPath(), autostartHidden(text, !on), err);
+}
+
+bool install(const std::string &bindir, const std::string &unitFile, std::string *err) {
+  std::error_code ec;
+  if (kind() == Kind::Systemd) {
+    const std::string text = readAll(unitFile);
+    if (text.empty()) {
+      if (err) *err = "could not read " + unitFile;
+      return false;
+    }
+    std::filesystem::remove(autostartPath(), ec);   /* from before, under another init system: there would be two */
+    if (!writeAll(unitPath(), unitText(text, bindir), err)) return false;
+    systemctl("daemon-reload");
+    return systemctl(std::string("enable ") + kUnit) == 0;
+  }
+  std::filesystem::remove(unitPath(), ec);
+  const bool off = exists(autostartPath()) && isHidden(readAll(autostartPath()));   /* turned off by hand: it stays so */
+  return writeAll(autostartPath(), autostartHidden(autostartText(bindir + "/odysseyvk"), off), err);
+}
+
+void removeFiles() {
+  std::error_code ec;
+  if (kind() == Kind::Systemd) systemctl(std::string("disable --now ") + kUnit);
+  else stop();
+  std::filesystem::remove(unitPath(), ec);
+  std::filesystem::remove(autostartPath(), ec);
+  if (kind() == Kind::Systemd) systemctl("daemon-reload");
+}
+
+std::string logCommand(int lines, bool follow) {
+  if (kind() == Kind::Systemd)
+    return std::string("journalctl --user -u odysseyvk-serve ") + (follow ? "-f" : "-b --no-pager -o cat") + " -n " + std::to_string(lines) + " 2>/dev/null";
+  return std::string("tail ") + (follow ? "-F " : "") + "-n " + std::to_string(lines) + " " + quoted(logPath()) + " 2>/dev/null";
+}
+
+std::string kernelSince(long seconds) {
+  std::string out;
+  auto take = [&](const std::string &order) {
+    if (FILE *f = ::popen(order.c_str(), "r")) {
+      char b[4096];
+      for (size_t n; (n = std::fread(b, 1, sizeof b, f)) > 0;) out.append(b, n);
+      ::pclose(f);
+    }
+  };
+  if (exists("/run/systemd/journal")) {
+    take("journalctl -k -q --no-pager --since '" + std::to_string(seconds) + " seconds ago' 2>/dev/null");
+    return out;
+  }
+  take("dmesg 2>/dev/null");   /* it may need kernel.dmesg_restrict = 0: without it there is nothing to say */
+  double uptime = 0.0;
+  if (std::sscanf(readAll("/proc/uptime").c_str(), "%lf", &uptime) != 1) return {};
+  std::string lines;
+  for (const std::string &l : since(out, uptime, (double)seconds)) lines += l + "\n";
+  return lines;
+}
+
+int run(const std::string &program) {
+  const int lock = ::open(lockPath().c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  if (lock < 0 || ::flock(lock, LOCK_EX | LOCK_NB) != 0) {
+    std::fprintf(stderr, "[service] there is already one running\n");
+    return 1;
+  }
+  const std::string me = std::to_string((long)::getpid()) + "\n";
+  if (::ftruncate(lock, 0) != 0 || ::pwrite(lock, me.c_str(), me.size(), 0) < 0) std::fprintf(stderr, "[service] %s\n", std::strerror(errno));
+  struct sigaction sa {};
+  sa.sa_handler = onStop;
+  ::sigaction(SIGTERM, &sa, nullptr), ::sigaction(SIGINT, &sa, nullptr);
+  sa.sa_handler = onAgain;
+  ::sigaction(SIGHUP, &sa, nullptr);
+  const rlimit noCore{0, 0};   /* the unit's LimitCORE=0 */
+  ::setrlimit(RLIMIT_CORE, &noCore);
+  while (!g_stop) {
+    struct stat s;
+    if (::stat(logPath().c_str(), &s) == 0 && s.st_size > kLogMost) ::rename(logPath().c_str(), (logPath() + ".1").c_str());
+    const pid_t child = ::fork();
+    if (child == 0) {
+      const int log = ::open(logPath().c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644), null = ::open("/dev/null", O_RDONLY);
+      if (null >= 0) ::dup2(null, 0);
+      if (log >= 0) ::dup2(log, 1), ::dup2(log, 2);
+      for (int sig : {SIGTERM, SIGINT, SIGHUP}) ::signal(sig, SIG_DFL);
+      ::execlp(program.c_str(), program.c_str(), "serve", (char *)nullptr);
+      ::_exit(127);
+    }
+    if (child < 0) return 1;
+    int st = 0;
+    bool told = false;
+    for (;;) {
+      const pid_t r = ::waitpid(child, &st, 0);
+      if (r == child) break;
+      if (r < 0 && errno != EINTR) break;
+      if ((g_stop || g_again) && !told) told = true, ::kill(child, SIGTERM);
+    }
+    if (g_stop) break;
+    if (g_again) {   /* the program may be a new one */
+      g_again = 0;
+      ::execl(program.c_str(), program.c_str(), "service", "run", (char *)nullptr);
+    }
+    if (after(WIFSIGNALED(st), WIFEXITED(st) ? WEXITSTATUS(st) : 0) == Next::End) break;
+    if (!sessionThere()) break;
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 127 && !exists(program)) break;   /* it was uninstalled */
+    for (int i = 0; i < kWaitSeconds * 10 && !g_stop; i++) ::usleep(100000);
+    if (!sessionThere()) break;
+  }
+  ::unlink(lockPath().c_str());
+  return 0;
+}
+
+}  // namespace service
