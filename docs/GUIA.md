@@ -686,9 +686,16 @@ La **vista de depuración de ShaderBeam** de los vídeos (desde la 1.69) se marc
 izquierda: Efectos → *Vista previa*, sobre el vídeo, → *Otros efectos*. En el menú de los juegos sigue igual.
 
 **ShaderBeam en automático** (desde la 1.70, de fábrica): el CRT sigue a los cuadros que salen, los del vídeo por los generados; con
-menos de 58 por segundo cada cuadro se enciende dos o tres veces, y si ya salen casi tantos como refrescos tiene el monitor el haz se aparta
+menos de 58 por segundo cada cuadro se enciende varias veces, y si ya salen casi tantos como refrescos tiene el monitor el haz se aparta
 (no hay estela que quitar, y el brillo vuelve al de siempre). Quitado, se ponen a mano los Hz del CRT y la gamma. Con cine a 24, la generación
 ×3 (72) o ×4 (96) enciende cada cuadro una vez; con un vídeo de 60 a ×3 o ×4 la pantalla ya recibe un cuadro por refresco.
+
+**Los Hz del monitor con ShaderBeam** (desde la 1.71): con un número justo de refrescos cada vez que se enciende la imagen, la luz no tiembla. Sobre un
+vídeo, si el monitor tiene un modo del mismo tamaño que lo da, el visor lo pone (un vídeo de 60 o de 30, o uno de 60 generado ×2: 119,88 Hz en el G90XF) cuando
+lleva 4 s a su ritmo, y devuelve el de antes al quitar ShaderBeam, al cambiar de vídeo o al salir; la pantalla se queda negra un momento en cada
+cambio. Con una película de 24 no sale justo en ninguno de sus modos (a 119,88 cada cuadro dura cinco refrescos, que no se reparten en encendidos de dos):
+el monitor se queda a 165, el CRT va a la mitad (82,5) y cada cuadro se enciende tres o cuatro veces. Con «Movie Mode · 120 Hz» el haz se aparta. Se quita en Efectos → *Otros efectos* → «Hz del monitor a la medida del vídeo» (`shaderbeam.monitor = no`). En los juegos y en
+ShaderHub no se toca el monitor.
 
 La **tarjeta de la orilla** (abajo a la derecha, la que pone el servicio al ver un vídeo a pantalla
 completa) se parece desde v0.78 a la de la aplicación oficial: tarjeta oscura de esquinas redondas con

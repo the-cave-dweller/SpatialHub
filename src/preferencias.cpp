@@ -3162,28 +3162,53 @@ static std::string hazAutoDicho() {
   const auto e = ajuste::leerEstado();
   const auto it = e.find("haz_auto");
   double frames = 0.0, hz = 0.0;
-  int mult = 1, flashes = 1;
+  int mult = 1, flashes = 1, uneven = 0;
   /* nobody deletes that file: one that has not been written in the last seconds is that of a session that is gone */
   struct stat st {};
   const bool live = ::stat(ajuste::rutaEstado().c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime <= 3;
   if (it == e.end() || !live) return idioma::tr("Los Hz del CRT van con los cuadros que salen y la luz suma exacta, sin franjas");
   std::string v = it->second;
   std::replace(v.begin(), v.end(), ',', '.');
-  if (std::sscanf(v.c_str(), "%lf %d %lf %d", &frames, &mult, &hz, &flashes) != 4) return {};
+  if (std::sscanf(v.c_str(), "%lf %d %lf %d %d", &frames, &mult, &hz, &flashes, &uneven) < 4) return {};
   const std::string in = numeroHaz((float)frames, std::fabs(frames - std::round(frames)) < 0.03 ? 0 : 2) + (mult > 1 ? " x" + std::to_string(mult) : std::string());
   if (hz < -1.5) return idioma::tr("Buscando el ritmo de los cuadros que llegan…");
   if (hz < -0.5) return idioma::trf("{} cuadros por segundo: en este monitor habría que encender cada uno una sola vez y parpadearía. El haz espera.", {in});
   if (hz <= 0.0) return idioma::trf("Salen {} cuadros por segundo: cada uno dura ya un refresco o poco más, casi lo mínimo de este monitor. El haz se aparta.", {in});
+  if (uneven > 0)
+    return idioma::trf("{} cuadros por segundo · CRT a {} Hz, cada cuadro {} o {} veces (a una sola se vería parpadear)",
+                       {in, numeroHaz((float)hz, 1), std::to_string(flashes), std::to_string(flashes + 1)});
   return flashes > 1 ? idioma::trf("{} cuadros por segundo · CRT a {} Hz, cada cuadro {} veces (a una sola se vería parpadear)", {in, numeroHaz((float)hz, 1), std::to_string(flashes)})
                      : idioma::trf("{} cuadros por segundo · CRT a {} Hz", {in, numeroHaz((float)hz, 1)});
+}
+/* (v1.71) what the monitor is doing for the beam, in the row's note */
+static std::string hazMonitorDicho(bool puesto) {
+  const auto e = ajuste::leerEstado();
+  const auto it = e.find("haz_monitor");
+  struct stat st {};
+  const bool live = ::stat(ajuste::rutaEstado().c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime <= 3;
+  double now = 0.0, own = 0.0;
+  int may = 1;
+  if (live && it != e.end()) {
+    std::string v = it->second;
+    std::replace(v.begin(), v.end(), ',', '.');
+    if (std::sscanf(v.c_str(), "%lf %lf %d", &now, &own, &may) < 2) now = own = 0.0, may = 1;
+  }
+  const bool changed = own > 1.0 && now > 1.0 && std::fabs(now - own) > 1.0;
+  if (!puesto) return changed ? idioma::trf("Vuelve a {} Hz, los suyos", {numeroHaz((float)own, 0)}) : std::string(idioma::tr("El monitor se queda con los Hz que tiene"));
+  if (live && it != e.end()) {
+    if (changed)
+      return idioma::trf("Ahora a {} Hz, por este vídeo; al acabar vuelve a {}", {numeroHaz((float)now, 0), numeroHaz((float)own, 0)});
+    if (!may) return idioma::tr("Aquí el monitor no se toca: es para los vídeos en 3D, sin Movie Mode a 120 Hz");
+  }
+  return idioma::tr("Cambia de Hz con el vídeo si así salen refrescos justos (la pantalla se queda negra un momento)");
 }
 bool hazALaVista() { return g_hazALaVista; }
 bool debugOnlyInColumn() { return g_debugOnlyInColumn; }
 std::string hazAutoFirma() {
   const efectos::Ajustes a = efectos::cargar(g_efectosDe == "*" ? std::string() : g_efectosDe);
-  return g_efectosPagina == 1 && a.haz.puesto && a.haz.porSiSolo() ? hazAutoDicho() : std::string();
+  return g_efectosPagina == 1 && a.haz.puesto && a.haz.porSiSolo() ? hazAutoDicho() + hazMonitorDicho(a.haz.monitor) : std::string();
 }
-template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, Pon &&pon) {
+template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, bool videos, Pon &&pon) {
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("SHADERBEAM · NITIDEZ EN MOVIMIENTO"), s.talCual = true;
   pon(s, "");
@@ -3205,8 +3230,14 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   const bool crt = h.modo != haz::BfiSimple;   /* the simple BFI goes in whole refreshes: by hand */
   au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Automático"), au.valor = h.automatico;
   au.nota = h.automatico ? hazAutoDicho() : std::string(idioma::tr("Los Hz del CRT y la gamma, a mano"));
-  au.ayuda = idioma::tr("Sigue solo a los cuadros que llegan (y a los generados): cada uno se enciende las mismas veces, sin verse doble ni a tirones. Con menos de 58 por segundo cada cuadro se enciende dos o tres veces, para que no parpadee. Si ya salen casi tantos como refrescos tiene el monitor, el haz se aparta.");
+  au.ayuda = idioma::tr("Sigue solo a los cuadros que llegan (y a los generados), sin verse doble ni a tirones. Con menos de 58 por segundo cada cuadro se enciende varias veces, para que no parpadee. Si ya salen casi tantos como refrescos tiene el monitor, el haz se aparta.");
   if (crt) pon(au, "haz:auto");
+  /* (v1.71) Rodolfo: «Sigue con los Hz» */
+  Hud::ItemPanel mo;
+  mo.tipo = Hud::ItemPanel::Interruptor, mo.rotulo = idioma::tr("Hz del monitor a la medida del vídeo"), mo.valor = h.monitor;
+  mo.nota = hazMonitorDicho(h.monitor);
+  mo.ayuda = idioma::tr("Con un número justo de refrescos cada vez que se enciende la imagen, no tiembla. Un vídeo de 60 o de 30 pone el monitor a 120 Hz (2 refrescos en vez de 2,75) y al quitar ShaderBeam o salir vuelve a los suyos. Solo cambia cuando el vídeo lleva unos segundos a su ritmo.");
+  if (h.porSiSolo() && videos) pon(mo, "haz:monitor");
   Hud::ItemPanel z;
   z.tipo = Hud::ItemPanel::Deslizador, z.rotulo = idioma::tr("Hz del CRT");
   /* (v1.25) up to the monitor's Hz; and in the BFI how many it really runs at is said (an integer divisor of the
@@ -3270,6 +3301,9 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
   } else if (que == "auto") {
     h.automatico = !h.automatico;
     dicho = idioma::tr(h.automatico ? "ShaderBeam: automático" : "ShaderBeam: a mano");
+  } else if (que == "monitor") {
+    h.monitor = !h.monitor;
+    dicho = idioma::tr(h.monitor ? "ShaderBeam: el monitor, a la medida del vídeo" : "ShaderBeam: el monitor, con sus Hz");
   } else if (que == "depura") {
     h.depura = !h.depura;
     dicho = idioma::tr(h.depura ? "ShaderBeam: vista de depuración puesta (mira el juego o el vídeo)" : "ShaderBeam: vista de depuración quitada");
@@ -3459,7 +3493,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     lado = 1;
     /* (v1.69) Rodolfo: «en los videos quita la vista de depuracion de shaderbeam en su menu, solo deja la de la barra lateral»: in the
        videos', only in the column on the left («Vista previa», over the video); the earlier panel has no column */
-    filasHaz(a.haz, previa || !g_debugOnlyInColumn, pon);
+    filasHaz(a.haz, previa || !g_debugOnlyInColumn, app == efectos::kVideos, pon);
     if (previa) return;
     lado = 2;
     Hud::ItemPanel in;
@@ -3785,7 +3819,9 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     }
     efectos::Ajustes pf;
     std::string err;
-    if (!efectos::cargarPerfil(deVideos, n, pf) || !efectos::guardar(appP, pf, &err)) {
+    const bool read = efectos::cargarPerfil(deVideos, n, pf);
+    pf.haz.monitor = efectos::cargar(appP).haz.monitor;   /* (v1.71) a permission over the monitor, and not a look: a profile does not change it */
+    if (!read || !efectos::guardar(appP, pf, &err)) {
       if (aviso) *aviso = idioma::trf("no se pudo: {}", {err.empty() ? n : err});
       return false;
     }

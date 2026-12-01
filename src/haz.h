@@ -21,7 +21,8 @@
    The settings go with the effects' (efectos.h: all.conf or the game's), with these keys:
      shaderbeam = si|no   shaderbeam.modo = crt|bfi   shaderbeam.hz = 60   shaderbeam.ganancia = 0.5
      shaderbeam.gamma = 2.2   shaderbeam.barrido = 1 (0 none, 1 top→bottom, 2 bottom→top, 3 left→right, 4 right→left)
-     shaderbeam.auto = si|no (v1.70: the Hz and the gamma by themselves; `si` without a line) */
+     shaderbeam.auto = si|no (v1.70: the Hz and the gamma by themselves; `si` without a line)
+     shaderbeam.monitor = si|no (v1.71: by itself over a video, the monitor's Hz too; `si` without a line) */
 #include <cmath>
 #include <cstdint>
 
@@ -40,11 +41,12 @@ struct Ajustes {
   /* (v1.70) by itself: the CRT beats with the frames that come out (haz_clock.h) and the light adds up exactly, with the gamma at which
      the desktop and the HDR10 window are read (2.2, kExactGamma). Off, the Hz and the gamma are the ones above */
   bool automatico = true;
+  bool monitor = true;      /* (v1.71) by itself and over a video, the monitor goes to the rate with whole refreshes per frame (haz_clock.h, modeFor) */
   /* only the CRT beam: the simple BFI goes in whole refreshes and cannot follow the frames */
   bool porSiSolo() const { return automatico && modo == Crt; }
   bool operator==(const Ajustes &o) const {
     return puesto == o.puesto && modo == o.modo && hz == o.hz && ganancia == o.ganancia && gamma == o.gamma &&
-           barrido == o.barrido && depura == o.depura && automatico == o.automatico;
+           barrido == o.barrido && depura == o.depura && automatico == o.automatico && monitor == o.monitor;
   }
   bool operator!=(const Ajustes &o) const { return !(*this == o); }
 };

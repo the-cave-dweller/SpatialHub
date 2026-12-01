@@ -25,6 +25,7 @@ struct Rig {
   bool panelApplied = false;
   int panelHdr = -1;   /* (v1.66) the panel's HDR on entering: 1 on, 0 off, -1 not read */
   bool panelSinGeometria = false;   /* 3D changed neither mode, scale nor positions: on leaving they are not touched either (v0.76) */
+  bool rateOwed = false;   /* (v1.71) ShaderBeam changed the monitor's rate and could not give it back: shutDown() tries, and if it cannot either the snapshot stays */
   bool scalerOn = false;
   bool lensOk = false;
   /* Original positions of the other outputs we moved when enlarging the panel: shutDown() restores them. */

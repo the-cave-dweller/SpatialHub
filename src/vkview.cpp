@@ -368,6 +368,167 @@ static void peliHzQuitar() {
   }
   g_peliHz = PeliHz{};
 }
+/* (v1.71) ShaderBeam by itself, over a video: the monitor's rate. Rodolfo: «Sigue con los Hz». Which one and when, haz_clock.h (modeFor,
+   RateKeeper); here it is put and given back, with kscreen-doctor on another thread: each order takes tenths of a second and the beam paints
+   every refresh. The modes are told apart by their name: kscreen-doctor's numbers run over all the monitors, and they change if another one
+   goes away. What is put is noted on disk (Panel::noteRate) and the mode there was is given back on leaving (beamHzBack); if it cannot be, or
+   the viewer dies, the panel's snapshot stays for the service or for the next session */
+struct BeamHz {
+  struct Answer {
+    bool read = false, put = true, sent = false, byUser = false;
+    PanelState st;
+    std::string err, asked;
+  };
+  std::future<Answer> job;
+  haz::RateKeeper keeper;
+  std::vector<haz::Mode> modes;       /* those of the present size; `index` is the place in `names` */
+  std::vector<std::string> names;
+  std::string output, own, now;       /* the names of the mode it had and of the one it has (empty: not known) */
+  double ownHz = 0.0, hz = 0.0;       /* their exact Hz, 0 = not known */
+  bool asked = false, touched = false;   /* touched: the viewer has ordered another rate, and its own has not been seen back */
+  int tries = 0;
+  double nextRead = 0.0;
+  std::string refused;                /* the last mode it would not take, so as to say it once */
+  int at(const std::string &name) const {
+    for (size_t i = 0; i < names.size(); i++)
+      if (names[i] == name) return (int)i;
+    return -1;
+  }
+  bool changed() const { return touched && now != own; }
+};
+static BeamHz g_beamHz;
+static double g_hzOwn = 0.0;   /* the rate the monitor has been given back, until the viewer's loop notes it */
+static bool g_beamHzMay = false;   /* it may change it here and now (for the panel) */
+static double hzDeModo(const std::string &name) {
+  const size_t at = name.find('@');
+  return at == std::string::npos ? 0.0 : std::atof(name.c_str() + at + 1);
+}
+/* puts that mode (empty = none, it only reads) and reads how it was left. `believed` is the one it is thought to have: if it has another, the
+   user has changed it, and nothing is sent. `own`: giving its own back is not noted */
+static BeamHz::Answer beamHzOrder(const std::string &output, const std::string &mode, const std::string &believed, const std::string &own) {
+  BeamHz::Answer a;
+  a.asked = mode;
+  a.read = Panel::query(output, a.st, &a.err) && !a.st.modeRes.empty();
+  if (mode.empty() || !a.read) return a.put = mode.empty(), a;
+  if (a.st.modeRes == mode) return a;
+  if (!believed.empty() && a.st.modeRes != believed) return a.byUser = true, a.put = false, a;
+  const int number = Panel::modeNumber(a.st, mode);
+  if (number < 0) return a.put = false, a.err = "it no longer has the mode " + mode, a;
+  if (mode != own) Panel::noteRate(output, mode);
+  a.sent = true;
+  a.put = Panel::soloModo(output, number, &a.err);
+  std::string err;
+  a.read = Panel::query(output, a.st, &err) && !a.st.modeRes.empty();
+  if (!a.read && a.err.empty()) a.err = err;
+  return a;
+}
+static void beamHzTake(const BeamHz::Answer &a) {
+  BeamHz &b = g_beamHz;
+  if (!a.read) {
+    if (a.sent) b.now.clear(), b.hz = 0.0;   /* it may be at the new one: it is not known, and it is read again */
+    return;
+  }
+  if (b.own.empty()) {   /* the first time: the modes of the size it is in */
+    const std::string size = a.st.modeRes.substr(0, a.st.modeRes.find('@') + 1);
+    int w = 0, h = 0;
+    if (size.empty() || std::sscanf(size.c_str(), "%dx%d@", &w, &h) != 2 || !supported::nativeSize(w, h)) return;
+    for (const auto &m : a.st.modes)
+      if (m.second.rfind(size, 0) == 0 && b.at(m.second) < 0) b.modes.push_back({(int)b.names.size(), hzDeModo(m.second)}), b.names.push_back(m.second);
+    b.own = a.st.modeRes, b.ownHz = hzDeModo(b.own);
+  }
+  if (a.byUser) b.own = a.st.modeRes, b.ownHz = hzDeModo(b.own);   /* what the user puts is its own from now on */
+  b.now = a.st.modeRes, b.hz = hzDeModo(b.now);
+  if (b.touched && b.now == b.own) b.touched = false, Panel::clearRate();
+}
+/* the monitor's own rate back: on leaving, or on letting go of the panel. False if it could not be */
+static bool beamHzBack() {
+  BeamHz &b = g_beamHz;
+  if (b.job.valid()) beamHzTake(b.job.get());
+  bool done = true;
+  if (b.touched) {
+    const BeamHz::Answer a = beamHzOrder(b.output, b.own, b.now, b.own);
+    beamHzTake(a);
+    done = !b.touched;
+    if (done) g_hzOwn = b.hz;
+    std::printf("[shaderbeam] the monitor %s %s%s\n", b.output.c_str(), a.byUser ? ("was put at " + b.now + " by hand: it is left so").c_str() : done ? ("is back at " + b.now).c_str() : ("could NOT go back to " + b.own).c_str(),
+                done || a.err.empty() ? "" : (": " + a.err).c_str());
+    std::fflush(stdout);
+  }
+  b = BeamHz{};
+  return done;
+}
+/* the exact ones (119.88, 164.98) when they are known: GLFW rounds them */
+static double exactHz(int hz) {
+  const double rounded = hz > 0 ? (double)hz : 60.0;
+  for (double exact : {g_peliHz.puesto ? g_peliHz.hz : 0.0, g_beamHz.hz})
+    if (exact > 1.0 && std::fabs(exact - rounded) < 0.6) return exact;
+  return rounded;
+}
+/* everything the viewer changed in the monitor's mode. False if something could not be given back */
+static bool monitorHzBack() {
+  peliHzQuitar();
+  return beamHzBack();
+}
+/* each turn: the order under way and, if it is time, the next one. `may`: the beam goes by itself over a video and is allowed to change it ·
+   `frames`: the ones that come out, at their pace (0 = not known now). It says in `*hz` the monitor's, and in `*said` what to tell the user */
+static void beamHzStep(double now, bool may, double frames, int *hz, std::string *said) {
+  BeamHz &b = g_beamHz;
+  g_beamHzMay = may;
+  if (b.job.valid()) {
+    if (b.job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const BeamHz::Answer a = b.job.get();
+    beamHzTake(a);
+    if (a.read && b.hz > 30.0) *hz = (int)std::lround(b.hz);
+    if (a.byUser) {
+      b.keeper = haz::RateKeeper{};
+      std::printf("[shaderbeam] the monitor %s has been put at %s by hand: that is its own now\n", b.output.c_str(), b.now.c_str());
+    } else if (!a.asked.empty() && !a.read) {
+      b.nextRead = now + 2.0;
+      std::printf("[shaderbeam] the monitor %s: it is not known how it was left (%s)\n", b.output.c_str(), a.err.c_str());
+    } else if (!a.asked.empty()) {
+      const bool there = a.put && b.now == a.asked;
+      std::printf("[shaderbeam] the monitor %s: %s%s\n", b.output.c_str(), there ? ("at " + b.now).c_str() : ("it stays at " + b.now).c_str(),
+                  there ? "" : (" and not at " + a.asked + (a.err.empty() ? std::string() : " (" + a.err + ")")).c_str());
+      if (there) b.refused.clear();
+      else if (b.refused != a.asked) b.refused = a.asked, *said = idioma::trf("El monitor no quiso cambiar a {} Hz", {std::to_string((int)std::lround(hzDeModo(a.asked)))});
+      if (!there && a.asked != b.own) {   /* that mode is not asked for again */
+        const int i = b.at(a.asked);
+        b.modes.erase(std::remove_if(b.modes.begin(), b.modes.end(), [&](const haz::Mode &m) { return m.index == i; }), b.modes.end());
+      }
+    } else if (!a.read) {
+      b.nextRead = now + 5.0;
+      if (b.own.empty() && ++b.tries < 6) b.asked = false;
+      std::printf("[shaderbeam] the monitor %s could not be read: %s\n", b.output.c_str(), a.err.c_str());
+    } else {
+      std::string list;
+      for (const haz::Mode &m : b.modes) list += (list.empty() ? "" : ", ") + b.names[(size_t)m.index];
+      std::printf("[shaderbeam] the monitor %s is at %s; of that size it has %s\n", b.output.c_str(), a.st.modeRes.c_str(), list.empty() ? "none that can be used" : list.c_str());
+    }
+    std::fflush(stdout);
+    return;
+  }
+  if (!b.asked) {
+    if (!may || now < b.nextRead) return;
+    b.asked = true;
+    b.output = g_pantallaVisor;
+    b.job = std::async(std::launch::async, beamHzOrder, b.output, std::string(), std::string(), std::string());
+    return;
+  }
+  if (b.own.empty()) return;
+  if (b.now.empty()) {   /* the last order's result could not be read */
+    if (now >= b.nextRead) b.nextRead = now + 5.0, b.job = std::async(std::launch::async, beamHzOrder, b.output, std::string(), std::string(), std::string());
+    return;
+  }
+  const int own = b.at(b.own), present = b.at(b.now), put = b.keeper.step(now, may, frames, b.modes, own, present);
+  if (put < 0 || put == present) return;
+  const std::string name = b.names[(size_t)put];
+  std::printf("[shaderbeam] %.2f frames: the monitor goes from %s to %s\n", frames, b.now.c_str(), name.c_str());
+  std::fflush(stdout);
+  const std::string n = std::to_string((int)std::lround(hzDeModo(name)));
+  if (b.refused != name) *said = name == b.own ? idioma::trf("ShaderBeam: el monitor vuelve a {} Hz", {n}) : idioma::trf("ShaderBeam: el monitor pasa a {} Hz, a la medida del vídeo", {n});
+  if (name != b.own) b.touched = true;
+  b.job = std::async(std::launch::async, beamHzOrder, b.output, name, b.now, b.own);
+}
 static double g_redMs = 0.0;
 static std::string g_modeloEnUso;   /* the .onnx the converter has open, for the notices */
 /* (v1.13) DLSS's depth, for the `estado` (the settings window) and the box next to the pill: the FPS of the game and of the
@@ -784,9 +945,12 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     /* (v1.70) ShaderBeam by itself: the frames that arrive, by how many come out of each, the CRT's Hz (0 not needed, -1 this panel cannot
        without flicker, -2 its pace is being looked for) and how many times each one is lit */
     if (wv.hazEncendido() && wv.hazAjustes().porSiSolo()) {
-      std::snprintf(num, sizeof num, "%.2f %d %.2f %d", g_haz.pace.known() ? g_haz.pace.fps() : g_haz.pace.mean, g_haz.mult,
-                    g_haz.beat.hz > 0.0 ? g_haz.beat.hz : g_haz.beat.needless ? 0.0 : g_haz.beat.tooSlow ? -1.0 : -2.0, g_haz.beat.flashes);
+      std::snprintf(num, sizeof num, "%.2f %d %.2f %d %d", g_haz.pace.known() ? g_haz.pace.fps() : g_haz.pace.mean, g_haz.mult,
+                    g_haz.beat.hz > 0.0 ? g_haz.beat.hz : g_haz.beat.needless ? 0.0 : g_haz.beat.tooSlow ? -1.0 : -2.0, g_haz.beat.flashes, g_haz.beat.uneven);
       s += std::string("haz_auto = ") + num + "\n";
+      /* (v1.71) the monitor's Hz now and its own (0 = not known), and whether they may be changed here */
+      std::snprintf(num, sizeof num, "%.2f %.2f %d", g_beamHz.hz, g_beamHz.ownHz, g_beamHzMay ? 1 : 0);
+      s += std::string("haz_monitor = ") + num + "\n";
     }
     std::snprintf(num, sizeof num, "%.1f", g_mapaMs);
     s += std::string("mapa_ms = ") + num + "\n";
@@ -2866,7 +3030,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   GLFWmonitor *mon = pickMonitor(opts.output.empty() ? rig.output : opts.output);
   if (!mon) {
     std::fprintf(stderr, "[error] no hay ninguna salida de pantalla\n");
-    peliHzQuitar(), rig.shutDown();
+    rig.rateOwed = !monitorHzBack(), rig.shutDown();
     glfwTerminate();
     return 1;
   }
@@ -2892,7 +3056,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     const char *desc = nullptr;
     int code = glfwGetError(&desc);
     std::fprintf(stderr, "[error] no se pudo crear la ventana (glfw %d): %s\n", code, desc ? desc : "?");
-    peliHzQuitar(), rig.shutDown();
+    rig.rateOwed = !monitorHzBack(), rig.shutDown();
     glfwTerminate();
     return 1;
   }
@@ -3052,7 +3216,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   if (!dev.init(instExts, &err)) {
     std::fprintf(stderr, "[error] Vulkan: %s\n", err.c_str());
     glfwDestroyWindow(win);
-    peliHzQuitar(), rig.shutDown();
+    rig.rateOwed = !monitorHzBack(), rig.shutDown();
     glfwTerminate();
     return 1;
   }
@@ -3060,7 +3224,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   if (glfwCreateWindowSurface(dev.instance(), win, nullptr, &surface) != VK_SUCCESS) {
     std::fprintf(stderr, "[error] GLFW no pudo crear la superficie Vulkan de la ventana\n");
     glfwDestroyWindow(win);
-    peliHzQuitar(), rig.shutDown();
+    rig.rateOwed = !monitorHzBack(), rig.shutDown();
     glfwTerminate();
     return 1;
   }
@@ -3081,7 +3245,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     std::fprintf(stderr, "[error] dispositivo Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
     glfwDestroyWindow(win);
-    peliHzQuitar(), rig.shutDown();
+    rig.rateOwed = !monitorHzBack(), rig.shutDown();
     glfwTerminate();
     return 1;
   }
@@ -3156,7 +3320,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
     glfwDestroyWindow(win);
     dev.destroy();
-    peliHzQuitar(), rig.shutDown();
+    rig.rateOwed = !monitorHzBack(), rig.shutDown();
     glfwTerminate();
     return 1;
   }  marcaArranque("vulkan");
@@ -4019,7 +4183,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
       glfwDestroyWindow(win);
       dev.destroy();
-      peliHzQuitar(), rig.shutDown();
+      rig.rateOwed = !monitorHzBack(), rig.shutDown();
       glfwTerminate();
       return 1;
     }
@@ -5374,7 +5538,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       ui.entregar = false;
       ui.entregada = true;
       escribirEntregada();
-      peliHzQuitar(), rig.shutDown();
+      rig.rateOwed = !monitorHzBack(), rig.shutDown();
       glfwIconifyWindow(win);
       std::printf("[pantalla] entregada: el panel vuelve a su modo normal y esta ventana se minimiza."
                   "  Vuelve a ella con Meta+Alt+Tab (el cambio de ventanas que tambien muestra las minimizadas)"
@@ -5523,7 +5687,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
            back. */
         if (!panelApagado && !elHubDiceOculto && now - desdeApartado > 2.0) {
           panelApagado = true;
-          peliHzQuitar(), rig.shutDown(); /* without a hub and without a window of our own: the panel, to 2D */
+          rig.rateOwed = !monitorHzBack(), rig.shutDown(); /* without a hub and without a window of our own: the panel, to 2D */
         }
         glfwWaitEventsTimeout(0.15);
         continue;
@@ -5628,6 +5792,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       }
     }
 
+    if (g_hzOwn > 30.0) hz = (int)std::lround(g_hzOwn), g_hzOwn = 0.0;   /* (v1.71) back from having let go of the panel */
     /* (v1.18) ShaderBeam (haz.h): its settings go with those of the effects of what is below, looked at every half second
        like the effects: the game's (its own or everyone's) or, over a video, the videos'. Before, over what was not a game,
        off: with the effects already in the videos, their ShaderBeam could be turned on in the panel and here it did nothing
@@ -5668,11 +5833,17 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           const double v = e ? std::atof(e) : 0.0;
           return (v >= 30.0 && v <= 1000.0) ? v : 0.0;
         }();
-        g_hzPanel = kHzPanelHaz > 0.0 ? kHzPanelHaz : (hz > 0 ? (double)hz : 60.0);
+        /* (v1.71) by hand and in the simple BFI, the rounded ones: the BFI's divisor and the panel's text come from them */
+        g_hzPanel = kHzPanelHaz > 0.0 ? kHzPanelHaz : hazLeido.porSiSolo() ? exactHz(hz) : hz > 0 ? (double)hz : 60.0;
         wv.ponerHaz(hazLeido, g_hzPanel);
       }
     }
 
+    if (!(wv.hazEncendido() && wv.hazAjustes().porSiSolo()) && g_beamHz.asked && !g_peliHz.puesto) {   /* (v1.71) off: the monitor goes back to its own */
+      std::string told;
+      beamHzStep(now, false, 0.0, &hz, &told);
+      if (!told.empty()) ui.extraInfo = told, ui.extraHasta = now + 4.0, ui.inputChanged = true;
+    }
     /* (v1.70) ShaderBeam by itself: what beats the CRT (haz_clock.h), before painting each refresh */
     if (wv.hazEncendido() && wv.hazAjustes().porSiSolo()) {
       /* ODYSSEYVK_SHADERBEAM_FRAMES=60 (workshop): as if a video of that pace arrived, to measure it without a capture */
@@ -5695,8 +5866,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (g_haz.byHand)
         std::snprintf(line, sizeof line, "the frames have no pace (%.0f a second): CRT at the %.0f Hz of its settings", g_haz.pace.mean, g_haz.beat.hz);
       else if (d.ready)
-        std::snprintf(line, sizeof line, "%.1f frames x%d: CRT at %.1f Hz, %.2f refreshes, each frame lit %d time(s)", g_haz.pace.known() ? g_haz.pace.fps() : 0.0, g_haz.mult, d.hz, d.n,
-                      g_haz.beat.flashes);
+        std::snprintf(line, sizeof line, "%.1f frames x%d: CRT at %.1f Hz, %.2f refreshes, each frame lit %d%s time(s)", g_haz.pace.known() ? g_haz.pace.fps() : 0.0, g_haz.mult, d.hz, d.n,
+                      g_haz.beat.flashes, g_haz.beat.uneven ? " or one more" : "");
       else if (g_haz.beat.needless)
         std::snprintf(line, sizeof line, "each frame already lasts one refresh of the panel at %.0f Hz: the beam steps aside", g_hzPanel);
       else if (g_haz.beat.tooSlow)
@@ -5707,6 +5878,20 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       const std::string key = g_haz.byHand ? "hand" : d.ready ? std::to_string((int)std::lround(d.hz)) + "x" + std::to_string(g_haz.mult) : line;
       if (key != said) said = key, std::printf("[shaderbeam] by itself: %s\n", line), std::fflush(stdout);
       wv.hazPulso(d, lost);
+      {   /* (v1.71) the monitor's Hz, over a video; not in ShaderHub nor with `--no-panel`. ODYSSEYVK_SHADERBEAM_MONITOR=0 (or 1, workshop) */
+        static const int kMonitor = [] {
+          const char *e = entornoOdyssey("ODYSSEYVK_SHADERBEAM_MONITOR");
+          return !e ? -1 : (e[0] == '0' || e[0] == 'n') ? 0 : 1;
+        }();
+        const bool may = kMonitor != 0 && !entornoOdyssey("ODYSSEYVK_SHADERBEAM_HZ_PANEL") && (kMonitor == 1 || !opts.noPanel) && !esShaderHub && wv.hazAjustes().monitor && seguroNoJuego(ui) && !ui.peliHz && !g_peliHz.puesto;
+        if (!g_peliHz.puesto) {
+          std::string told;
+          const int before = hz;
+          beamHzStep(now, may, g_haz.steady(now, mult), &hz, &told);
+          if (hz != before) g_hzPanel = exactHz(hz);   /* at once, and not when the settings are looked at */
+          if (!told.empty()) ui.extraInfo = told, ui.extraHasta = now + 4.0, ui.inputChanged = true;
+        }
+      }
       static bool wasGoing = false;   /* from going to waiting (or back) the picture is another one: it is painted now */
       if (wv.hazPuesto() != wasGoing) wasGoing = !wasGoing, ui.inputChanged = true;
     }
@@ -6167,7 +6352,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (wv.hazPuesto() && wv.hazTomaCuadro()) batch = newSource;
         if (byPlace) {
           if (wv.hazNuevoCiclo()) vistaFg = batch ? fgVideo.vistaEn((size_t)(wv.hazBeam().place / std::max(1, g_haz.beat.flashes)), &cambio) : VK_NULL_HANDLE;
-        } else if (!wv.hazPuesto() || wv.hazNuevoCiclo()) vistaFg = fgVideo.vista(now, &cambio);
+        } else if (!wv.hazPuesto() || wv.hazNuevoCiclo()) {
+          /* (v1.71) as many frames as refreshes (60 by 2 at 119.88): the batch is dated a moment after this turn's `now`, and by that moment each
+             one missed its refresh (simulated: 62 pictures a second of 120). Half a refresh ahead, each one has its own */
+          const bool onePer = wv.hazEncendido() && wv.hazAjustes().porSiSolo() && g_haz.beat.needless && g_hzPanel > 30.0;
+          vistaFg = fgVideo.vista(now + (onePer ? 0.5 / g_hzPanel : 0.0), &cambio);
+        }
         const VkImageView vg = vistaFg;
         wv.setFuenteGenerada(vg, fgVideo.imagenDe(vg), fgVideo.ancho(), fgVideo.alto());
         if (cambio) algoNuevo = true;
@@ -7594,7 +7784,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           d.filas.push_back({idioma::tr("Modo"), idioma::tr(bfi ? "BFI simple" : "Haz del CRT")});
           d.filas.push_back({idioma::tr("Hz del CRT"), bfi ? idioma::trf("{} · 1 de cada {} refrescos", {num(hzCrt, 1), num(std::floor((double)n + 0.5), 0)})
                                                                : byItself ? (shown ? num(hzCrt, 1) + " · " + idioma::tr("automático") : std::string("…")) : num(ha.hz, 0)});
-          d.filas.push_back({idioma::tr("Hz del monitor"), num(hzP, 0)});
+          d.filas.push_back({idioma::tr("Hz del monitor"), g_beamHz.changed() ? idioma::trf("{} · a la medida del vídeo (los suyos: {})", {num(hzP, 0), num(g_beamHz.ownHz, 0)}) : num(hzP, 0)});
           d.filas.push_back({idioma::tr("Refrescos por cuadro"), shown ? num(n, 2) : std::string("…")});
           d.filas.push_back({idioma::tr("Estela que queda"), !shown ? std::string("…") : estelaClaros - estela < 1.0 ? idioma::trf("{} %", {num(estela, 0)})
                                                                                          : idioma::trf("del {} % (oscuros) al {} % (claros)", {num(estela, 0), num(estelaClaros, 0)})});
@@ -8527,7 +8717,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       sp.peliVisible = (g_cadencia.pelicula || ui.peli) && !sobreJuego(ui);
       sp.peli = ui.peli;
       /* (v1.18) the monitor at a multiple of the film's pace: it is set when asked for and given back when removed */
-      if (ui.peliHz && ui.peli && !g_peliHz.puesto) {
+      if (ui.peliHz && ui.peli && !g_peliHz.puesto && !g_beamHz.job.valid()) {
         std::string dicho;
         if (peliHzPoner(opts.output.empty() ? rig.output : opts.output, g_cadencia.fps > 1.0 ? g_cadencia.fps : 23.976, dicho)) {
           hz = (int)std::lround(g_peliHz.hz);
@@ -8594,7 +8784,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         tirTrabajoLargos++, g_vueltasLargas++;
       }
     }
-    if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes()) g_hazGroups++, g_hazEmpty += !newSource;
+    if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes() && g_haz.taken(now, wv.hazDrive())) g_hazGroups++, g_hazEmpty += !newSource;
     const bool frameBien = wv.frame(&err);
     /* (v1.18) Movie Mode: how long each of the film's frames lasts on screen, said every 5 s (measure before supposing) */
     {
@@ -8865,7 +9055,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   if (arrow) glfwDestroyCursor(arrow);
   glfwDestroyWindow(win);
   borrarEntregada();   /* if we left minimised, the notice is no longer worth anything */
-  peliHzQuitar(), rig.shutDown();
+  rig.rateOwed = !monitorHzBack(), rig.shutDown();
   glfwTerminate();
   return hardwareListo ? 0 : 1;   /* (v1.16, PR #2) 1 if the scaler did not confirm the 3D */
 }

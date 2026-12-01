@@ -69,6 +69,8 @@ public:
   /* (v1.18) Only that output's mode (the Hz): neither scale, position, HDR nor sync. "Movie Mode" sets the monitor to
      119.88 Hz this way and restores it */
   static bool soloModo(const std::string &out, int modeIndex, std::string *err = nullptr);
+  /* (v1.71) the mode is looked up by its name: kscreen's numbers run over all the monitors and change if another one goes away. False, with
+     nothing sent, if the output is not there */
   static bool restore(const PanelState &st, std::string *err = nullptr,
                       const std::vector<Placement> *otras = nullptr, bool sinGeometria = false);
   /* The word kscreen-doctor accepts; nullptr if the value is not recognised. */
@@ -81,6 +83,13 @@ public:
   static bool loadSnapshot(PanelState &st, std::string *path = nullptr, std::string *err = nullptr,
                            std::vector<Placement> *otras = nullptr);
   static bool clearSnapshot(std::string *path = nullptr);
+  /* (v1.71) the rate ShaderBeam has put on that output, noted before putting it and deleted when the monitor has its own back: who finds the
+     monitor like that afterwards knows it is not the user's choice */
+  static void noteRate(const std::string &out, const std::string &mode);
+  static bool notedRate(const std::string &out, const std::string &mode);
+  static void clearRate();
+  /* kscreen's number of the mode with that name, -1 if it is not there */
+  static int modeNumber(const PanelState &st, const std::string &name);
   /* Name of the output that has a 3840x2160 mode (the G90XF panel). Empty if there is none. */
   static std::string resolveOutput(const std::string &want);
 };

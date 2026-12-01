@@ -29,6 +29,43 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.71 (rama `haz-monitor`, sin publicar): el monitor, a la medida de ShaderBeam (v1.71)
+
+- Rodolfo, a «¿sigo con que el haz cambie los Hz del monitor?»: «Sigue con los Hz».
+- **Cuánto temblaba**, con las cuentas del sombreador (un gris oscuro, ganancia 0,5): con un número de refrescos por refresco del CRT que no es entero, la luz de cada uno cae unas veces en tantos refrescos del
+  panel y otras en uno menos. De 6 a 52 Hz, lo que más tiembla: 60 en 165, el 66 %; 72 en 165 (una película), el 38 %; 96, el 26 %. De 15 a 25 Hz se ve desde el 1 %. Con 2 enteros, menos del 0,1 %. (En la 1.70 se le dijo a Rodolfo
+  «un temblor leve»: era más.)
+- **El monitor**: sobre un vídeo, con el automático, el visor pone el modo del mismo tamaño que da refrescos enteros (60 y 30: 119,88 Hz, dos por refresco del CRT; 60 ×2: 119,88, uno justo y el haz se aparta). Espera 4 s al mismo
+  ritmo, deja 12 s entre cambios y cada vez más si se siguen unos a otros, y en pausa no toca nada. Las órdenes van a kscreen-doctor en otro hilo y los modos se reconocen por su nombre (los números de kscreen cambian si se va otro
+  monitor). Si el usuario cambia los Hz a mano, son los suyos desde entonces. Ni en juegos ni en ShaderHub, y «Movie Mode · 120 Hz» manda. Se quita con «Hz del monitor a la medida del vídeo» (`shaderbeam.monitor = no`); un perfil no lo cambia.
+- **Y lo devuelve**: al quitar ShaderBeam, al soltar el panel y al salir. Lo que se pone queda anotado antes (`beam-rate`, en la carpeta de estado): si no se puede devolver (el monitor apagado) o el visor se muere, la foto del panel se queda para el
+  servicio o para la sesión siguiente, que ya no toma esos Hz por los del usuario. `ctl panel restore` y el servicio devuelven el modo por su nombre, y no borran la foto si la salida no está.
+- **El cine de 24 y 25**: el G90XF no tiene 144 Hz en 4K (kscreen: 60, 59,94, 119,88 y 164,98), y en ninguno sale entero. El CRT va a la mitad del panel (82,49 Hz, dos refrescos) y cada cuadro se enciende tres veces o cuatro: dura seis refrescos u
+  ocho (36 o 48 ms), cuando sin haz dura seis o siete; una tele de 60 Hz le da 33 y 50. Si el monitor tuviera un modo a 144, lo elegiría solo. Con «Movie Mode · 120 Hz» (cinco refrescos por cuadro) el haz se aparta: cualquier otro o temblaba a 24 Hz o le quitaba el paso justo.
+- **Con dos refrescos por cuadro manda el panel** (`Taking` en `src/haz_clock.h`): las llegadas caen en un refresco o en el siguiente y no hay fase a la que pegarse; se toma un cuadro cada dos refrescos. De los dos posibles, cuando los relojes difieren (60,00 en
+  119,88 se desliza un refresco cada 8 s) solo uno recoge todos los cuadros mientras bailan, y se elige antes por hacia dónde se deslizan. SIMULADO (60,00 en 119,88, 1 ms de baile): de 4,8 % de cuadros fuera de sitio a 0,0. El refresco que se enciende cambia aparte, cada
+  20 s, contra la retención del LCD. Si las llegadas se reparten entre los dos refrescos, el ritmo se sabe por cuántas son.
+- **60 ×2 a 119,88**: con un cuadro por refresco justo, la tanda de generados se fechaba un momento tarde y cada uno perdía su refresco (simulado: 62 imágenes por segundo de 120). Ahora mira medio refresco adelante.
+- **Los empujones de fase ya no cambian la luz**: el sombreador pinta justo lo que el haz avanza en ese refresco. Ahora pueden ser cuatro veces mayores.
+- **Los Hz exactos** (119,88, 164,98) en las cuentas del haz automático: GLFW los redondea.
+- Banco en un KWin y un PipeWire aparte, con cambio de modo de verdad (164,99 ↔ 119,86) y captura:
+
+  | vídeo | monitor | CRT | fuera de sitio, cada 5 s |
+  |---|---|---|---|
+  | 59,93 | 119,86 | 59,93 | 0 de 300 (en una pasada anterior, hasta 6) |
+  | 60 (se desliza) | 119,86 | 59,93 | de 0 a 3 de 300 (hasta 7; antes del arreglo, de 7 a 14) |
+  | 29,97 | 119,86 | 59,93 | 0 de 150 |
+  | 23,976 | 164,99 | 82,50 | 0 de 120 |
+  | 60 ×2 | 119,86 | aparte, un refresco por cuadro | 60 reales y 60 generados por segundo |
+
+  Y el monitor devuelto en los cinco casos: matado el visor y `ctl panel restore`, matado y otra sesión, cerrado con SIGTERM, los Hz cambiados a mano (se quedan los del usuario) y ShaderBeam quitado a media película.
+
+- **Revisado** por ocho agentes (cuatro buscan y cuatro refutan): 26 hallazgos, 24 confirmados y corregidos. Los más serios: el monitor se podía quedar a 120 si fallaba la orden de devolverlo, 60 ×2 enseñaba la mitad de los generados, y cerca de la frontera entre refrescos
+  el haz se apagaba y encendía con unos pocos repintados.
+- PROBADO sin pantalla: `tools/prueba_haz_clock.cpp` (238 casos: los de antes, qué modo para cada vídeo, las órdenes al monitor, el temblor con las cuentas del sombreador, los deslizamientos, el cambio de Hz en marcha y la polaridad del LCD desde ocho sitios).
+  **SIN PROBAR**: en el monitor. Lo que tarda en negro cada cambio, si el 3D y el HDR siguen igual a 119,88 y si el parpadeo a 60 Hz molesta. «Movie Mode · 120 Hz» cambia el modo igual, pero en el registro no consta que se haya usado nunca.
+  Lo que falta: el cine con generación de cuadros (72 y 96 en 165) sigue temblando; la generación tendría que dar 82,5 cuadros por segundo.
+
 ## Versión 1.70 (rama `haz-rapido`, sin publicar): ShaderBeam se ajusta solo (v1.70)
 
 - Rodolfo: «optimiza al maximo shaderbeam, va a ser lo que mas voy a usar».

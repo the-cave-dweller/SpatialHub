@@ -235,6 +235,7 @@ static bool leerArchivo(const std::string &ruta, Ajustes &a) {
     else if (k == "shaderbeam.gamma") a.haz.gamma = haz::topar(numeroDe(v, a.haz.gamma), haz::kGammaMin, haz::kGammaMax);
     else if (k == "shaderbeam.barrido") a.haz.barrido = (int)haz::topar(numeroDe(v, (float)a.haz.barrido), 0.0f, 4.0f);
     else if (k == "shaderbeam.auto") a.haz.automatico = !(v == "no" || v == "0" || v == "false");   /* (v1.70) */
+    else if (k == "shaderbeam.monitor") a.haz.monitor = !(v == "no" || v == "0" || v == "false");   /* (v1.71) */
     else if (k == "shaderbeam.depura") a.haz.depura = v == "si" || v == "1" || v == "true";
     else if (k == "effects") orden = partir(v, ':');
     else if (k == "disabledEffects") apagados = partir(v, ':');
@@ -278,11 +279,11 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
   o << "puestos = " << (a.puestos ? "si" : "no") << "\n";
   /* (v1.18) ShaderBeam (haz.h) */
   {
-    char t[240];
+    char t[280];
     std::snprintf(t, sizeof t, "shaderbeam = %s\nshaderbeam.modo = %s\nshaderbeam.hz = %.1f\nshaderbeam.ganancia = %.2f\n"
-                               "shaderbeam.gamma = %.2f\nshaderbeam.barrido = %d\nshaderbeam.auto = %s\n",
+                               "shaderbeam.gamma = %.2f\nshaderbeam.barrido = %d\nshaderbeam.auto = %s\nshaderbeam.monitor = %s\n",
                   a.haz.puesto ? "si" : "no", a.haz.modo == haz::BfiSimple ? "bfi" : "crt", (double)a.haz.hz,
-                  (double)a.haz.ganancia, (double)a.haz.gamma, a.haz.barrido, a.haz.automatico ? "si" : "no");
+                  (double)a.haz.ganancia, (double)a.haz.gamma, a.haz.barrido, a.haz.automatico ? "si" : "no", a.haz.monitor ? "si" : "no");
     o << t;
     if (a.haz.depura) o << "shaderbeam.depura = si\n";   /* the debug view: only written when on */
   }

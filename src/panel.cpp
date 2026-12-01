@@ -278,7 +278,14 @@ bool Panel::soloModo(const std::string &out, int modeIndex, std::string *err) {
 bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Placement> *otras, bool sinGeometria) {
   if (st.name.empty()) return true;
   std::ostringstream args;
-  args << "output." << st.name << ".mode." << st.modeIndex << " output." << st.name << ".scale." << st.scale;
+  if (!sinGeometria) {
+    PanelState now;
+    if (!query(st.name, now, err)) return false;
+    const int mode = st.modeRes.empty() ? st.modeIndex : modeNumber(now, st.modeRes);
+    if (mode >= 0) args << "output." << st.name << ".mode." << mode << " ";
+    else std::fprintf(stderr, "[panel] %s no longer has the mode %s: it stays at %s\n", st.name.c_str(), st.modeRes.c_str(), now.modeRes.c_str());
+  }
+  args << "output." << st.name << ".scale." << st.scale;
   if (const char *rot = rotationWord(st.rotation))
     args << " output." << st.name << ".rotation." << rot;
   if (otras)
@@ -304,6 +311,28 @@ static std::string stateDir() {
 }
 
 static std::string snapshotPath() { return stateDir() + "/panel.state"; }
+
+int Panel::modeNumber(const PanelState &st, const std::string &name) {
+  for (const auto &m : st.modes)
+    if (m.second == name) return m.first;
+  return -1;
+}
+
+static std::string ratePath() { return stateDir() + "/beam-rate"; }
+void Panel::noteRate(const std::string &out, const std::string &mode) {
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(ratePath()).parent_path(), ec);
+  std::ofstream(ratePath(), std::ios::trunc) << out << " " << mode << "\n";
+}
+bool Panel::notedRate(const std::string &out, const std::string &mode) {
+  std::ifstream is(ratePath());
+  std::string o, m;
+  return (is >> o >> m) && o == out && m == mode;
+}
+void Panel::clearRate() {
+  std::error_code ec;
+  std::filesystem::remove(ratePath(), ec);
+}
 
 bool Panel::saveSnapshot(const PanelState &st, std::string *path, std::string *err,
                          const std::vector<Placement> *otras) {

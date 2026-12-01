@@ -217,7 +217,8 @@ public:
   const haz::Drive &hazDrive() const { return hazDrive_; }
   const haz::Beam &hazBeam() const { return hazBeam_; }
   bool hazNuevoCiclo() const { return !hazPuesto() || (haz_.porSiSolo() ? hazBeam_.fresh : haz::fase(hazCuenta_, hazN_).cicloNuevo); }
-  float hazRefrescos() const { return hazN_; }   /* panel refreshes per CRT refresh (2.75 at 165/60) */
+  /* panel refreshes per CRT refresh (2.75 at 165/60); (v1.71) by itself, without the nudges of this refresh (hazN_) */
+  float hazRefrescos() const { return haz_.porSiSolo() && hazDrive_.ready ? (float)hazDrive_.n : hazN_; }
   const haz::Ajustes &hazAjustes() const { return haz_; }
   double hazHzPanel() const { return hazHzPanel_; }   /* the panel Hz the computations were made with */
   bool hazDepura() const { return hazEncendido() && haz_.depura; }   /* the debug view (haz.h) */

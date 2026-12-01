@@ -41,12 +41,14 @@ void Rig::bringUp(const ViewerOpts &o) {
           std::vector<Placement> staleOtras;   /* original places saved by that cut session */
           const bool hayStale = Panel::loadSnapshot(stale, nullptr, nullptr, &staleOtras) &&
                                 stale.name == name &&
-                                (stale.modeIndex != st.modeIndex || stale.scale != st.scale ||
+                                (stale.modeRes != st.modeRes || stale.scale != st.scale ||
                                  stale.rotation != st.rotation);
           /* If besides the panel is exactly in our 3D configuration, what we see is not the user's state but the residue of
              a session that died half way: the real state is the snapshot's, and the file must not be overwritten with the
              residue. */
-          const bool residual = hayStale && st.modeIndex == idx && st.scale == 1.0 && st.rotation == RotNone;
+          /* (v1.71) or at the rate ShaderBeam had put (Panel::noteRate) */
+          const bool beamRate = hayStale && Panel::notedRate(name, st.modeRes) && stale.scale == st.scale && stale.rotation == st.rotation;
+          const bool residual = beamRate || (hayStale && st.modeIndex == idx && st.scale == 1.0 && st.rotation == RotNone);
           const std::string nombreModo = Panel::modeName(st, idx);  /* the name is lost if we replace st */
           if (hayStale) {
             if (residual)
@@ -123,6 +125,7 @@ void Rig::bringUp(const ViewerOpts &o) {
                the moved desktop of the session that was cut. */
             otras = (residual && !staleOtras.empty()) ? staleOtras : originales;
             panelApplied = true;
+            Panel::clearRate();
             std::printf("[panel] %s: modo %d %s, escala %g%s, rotacion normal, HDR %s\n", name.c_str(), idx,
                         nombreModo.c_str(), escala3d,
                         yaEsta ? " (la del escritorio: no se cambia nada)" : "",
@@ -220,8 +223,9 @@ void Rig::shutDown() {
   }
   if (panelApplied) {
     std::string err;
-    if (Panel::restore(saved, &err, otras.empty() ? nullptr : &otras, panelSinGeometria)) {
-      if (panelSinGeometria)
+    if (Panel::restore(saved, &err, otras.empty() ? nullptr : &otras, panelSinGeometria && !rateOwed)) {
+      Panel::clearRate();
+      if (panelSinGeometria && !rateOwed)
         std::printf("[panel] el modo y la escala no se tocaron: nada que devolver (solo HDR y sincronizacion, si cambiaron)\n");
       else
       std::printf("[panel] restaurado: modo %d %s, escala %g, rotacion %s\n", saved.modeIndex, saved.modeRes.c_str(),
@@ -235,6 +239,7 @@ void Rig::shutDown() {
                            "recuperelo con `odysseyvk ctl panel restore`\n");
     }
     panelApplied = false;
+    rateOwed = false;
   }
 }
 

@@ -7,10 +7,12 @@
 #include "haz_clock.h"
 
 #include <algorithm>
+#include <complex>
 #include <chrono>
 #include <cstdio>
 #include <functional>
 #include <random>
+#include <string>
 #include <vector>
 
 static int bad = 0;
@@ -22,8 +24,10 @@ static void check(bool ok, const char *what) {
 struct Arrival { double t; int id; };
 struct Out {
   std::vector<int> times;          /* how many CRT refreshes each frame was lit */
+  std::vector<int> refreshes;      /* and how many of the panel's it stayed */
   std::vector<double> takenAt;     /* when each new one was taken */
-  double hz = 0.0, lightMin = 9.0, lightMax = 0.0;
+  double hz = 0.0;
+  double seam = 0.0;               /* the widest gap or overlap between what one refresh paints and the next, in turns */
   int changes = 0;                 /* how many times the CRT changed or went out and in */
   bool ready = false, needless = false;
   double firstReady = -1.0;
@@ -34,31 +38,36 @@ struct Out {
 struct Trouble { double lostOneIn = 0.0, dance = 0.0; };
 
 /* the viewer on a panel at hzPanel: `phase` is how far (in refreshes) its turns are behind the compositor's, which is when the arrivals land */
-static Out viewer(const std::vector<Arrival> &arrivals, double total, double hzPanel, int mult, double phase, double settle, double handHz = 0.0, Trouble tr = {}) {
+static Out viewer(const std::vector<Arrival> &arrivals, double total, double hzPanel, int mult, double phase, double settle, double handHz = 0.0, Trouble tr = {},
+                  const std::function<double(double)> &hzAt = {}) {
   haz::Auto a;
   haz::Beam beam;
   Out o;
   int last = 0;
   for (const Arrival &x : arrivals) last = std::max(last, x.id);
-  o.times.assign((size_t)last + 2, 0);
-  const double dt = 1.0 / hzPanel;
+  o.times.assign((size_t)last + 2, 0), o.refreshes.assign((size_t)last + 2, 0);
+  double dt = 1.0 / hzPanel, clock = 0.0;
   size_t next = 0;
   int newest = 0, taken = 0;
-  double unit = 0.0, hzBefore = 0.0;
-  long cycles = 0, on = 0, turns = 0;
+  double hzBefore = 0.0;
+  long on = 0, turns = 0;
   haz::Grid grid;
   std::mt19937 rng(77);
   std::uniform_real_distribution<double> u(0.0, 1.0);
   std::vector<double> rows[2] = {std::vector<double>(21, 0.0), std::vector<double>(21, 0.0)};
   bool presented = false;
-  for (long k = 0; (double)k * dt < total; k++) {
+  for (long k = 0; clock < total; k++, clock = hzAt ? clock + dt : (double)k * dt) {
+    if (hzAt) hzPanel = hzAt(clock), dt = 1.0 / hzPanel;
     if (tr.lostOneIn > 0.0 && u(rng) < 1.0 / tr.lostOneIn) continue;
-    const double t = ((double)k + phase + tr.dance * (2.0 * u(rng) - 1.0)) * dt;
+    const double t = clock + (phase + tr.dance * (2.0 * u(rng) - 1.0)) * dt;
     while (next < arrivals.size() && arrivals[next].t <= t) newest = std::max(newest, arrivals[next].id), a.arrived(arrivals[next].t, t, hzPanel), next++;
     const haz::Drive d = a.step(t, hzPanel, mult, handHz, beam.at());
     if (d.ready) {
       beam.setGroup(d.group);
       if (const int lost = presented ? grid.lost(t, hzPanel) : 0; lost > 0) beam.skip(d.n, lost);
+      beam.follow(d.counted, d.frame);
+      beam.onSide(d.side, d.takeOn);
+      beam.plan(d.n, d.off);
       presented = true;
     } else {
       grid.at = -1.0, presented = false;
@@ -70,23 +79,23 @@ static Out viewer(const std::vector<Arrival> &arrivals, double total, double hzP
     else if (t > settle && hzNow > 0.0 && std::fabs(hzNow - hzBefore) > 0.02 * hzNow) o.changes++;
     hzBefore = hzNow;
     const bool take = !d.ready || (d.loose ? beam.fresh : beam.takes());
+    if (d.ready && !d.loose && beam.takes()) a.taken(t, d);
     if (take && newest != taken) taken = newest, o.takenAt.push_back(t);
     /* what is lit on this refresh */
-    if (d.ready && beam.fresh && t > settle) o.times[(size_t)taken]++;
+    if (d.ready && (d.takeOn >= 0 ? beam.takes() : beam.fresh) && t > settle) o.times[(size_t)taken]++;
+    if (t > settle) o.refreshes[(size_t)taken]++;
     if (d.ready && t > settle)
       for (int row = 0; row < 21; row++) {   /* a mid grey at half gain, as the shader does it */
-        const double L = 0.2176 * d.n * 0.5, tube = (row + 0.5) / 21.0 * d.n, a0 = beam.phase * d.n, b0 = a0 + 1.0;
-        for (int j = -1; j <= 1; j++) rows[k & 1][(size_t)row] += std::max(0.0, std::min(tube + j * d.n + L, b0) - std::max(tube + j * d.n, a0));
+        const double n = beam.refreshes(), L = 0.2176 * n * 0.5, tube = (row + 0.5) / 21.0 * n, a0 = beam.phase * n, b0 = a0 + 1.0;
+        for (int j = -1; j <= 1; j++) rows[k & 1][(size_t)row] += std::max(0.0, std::min(tube + j * n + L, b0) - std::max(tube + j * n, a0));
       }
     o.ready = d.ready, o.needless = a.beat.needless, o.hz = hzNow;
     if (d.ready) {
-      unit += 1.0;
-      const uint64_t c = beam.cycle;
-      beam.tick(d.n, d.off);
-      if (beam.cycle != c) {
-        if (t > settle && ++cycles > 2) o.lightMin = std::min(o.lightMin, unit / d.n), o.lightMax = std::max(o.lightMax, unit / d.n);
-        unit = 0.0;
-      }
+      /* what is painted is this stretch of the turn, from the phase: the next one has to start where it ends */
+      const double paintedTo = beam.phase + 1.0 / beam.refreshes();
+      beam.tick();
+      const double seam = std::fabs(paintedTo - std::floor(paintedTo) - beam.phase);
+      o.seam = std::max(o.seam, std::min(seam, 1.0 - seam));
     }
   }
   for (int row = 0; row < 21; row++) {
@@ -121,14 +130,17 @@ int main() {
   char t[240];
   /* which CRT for each video */
   struct { double f, panel, hz; int flashes; bool needless, slow; } want[] = {
-      {23.976, 165, 71.928, 3, false, false}, {24, 165, 72, 3, false, false}, {25, 165, 75, 3, false, false}, {30, 165, 60, 2, false, false}, {47.952, 165, 95.904, 2, false, false},
+      {23.976, 165, 82.5, 3, false, false}, {24, 165, 82.5, 3, false, false}, {25, 165, 82.5, 3, false, false}, {30, 165, 82.5, 2, false, false}, {47.952, 165, 95.904, 2, false, false},
       {48, 165, 96, 2, false, false}, {50, 165, 100, 2, false, false}, {59.94, 165, 59.94, 1, false, false}, {60, 165, 60, 1, false, false}, {72, 165, 72, 1, false, false},
       {96, 165, 96, 1, false, false}, {120, 165, 120, 1, false, false}, {144, 165, 0, 1, true, false}, {165, 165, 0, 1, true, false}, {180, 165, 0, 1, true, false},
       {240, 165, 0, 1, true, false}, {60, 75, 0, 1, true, false}, {24, 75, 0, 1, false, true}, {75, 75, 0, 1, true, false}, {60, 60, 0, 1, true, false}, {30, 60, 0, 1, false, true},
-      {25, 75, 0, 1, false, true}, {24, 60, 0, 1, false, true}, {60, 100, 60, 1, false, false}, {60, 144, 60, 1, false, false}, {24, 120, 72, 3, false, false}};
+      {25, 75, 0, 1, false, true}, {24, 60, 0, 1, false, true}, {60, 100, 60, 1, false, false}, {60, 144, 60, 1, false, false}, {24, 120, 0, 1, false, true},
+      {59.94, 119.88, 59.94, 1, false, false}, {60, 119.88, 60, 1, false, false}, {29.97, 119.88, 59.94, 2, false, false}, {24, 144, 72, 3, false, false}, {24, 240, 120, 5, false, false},
+      {23.976, 240, 119.88, 5, false, false}, {23.976, 119.88, 0, 1, false, true}, {36, 164.98, 72, 2, false, false}, {25, 240, 80, 3, false, false}, {60, 240, 60, 1, false, false}};
   for (const auto &w : want) {
     const Beat b = beatFor(w.f, w.panel);
-    std::snprintf(t, sizeof t, "%.3f frames on a panel at %.0f: CRT at %.2f Hz, each one lit %d time(s)%s%s", w.f, w.panel, b.hz, b.flashes, b.needless ? " (nothing to remove)" : "",
+    std::snprintf(t, sizeof t, "%.3f frames on a panel at %.2f: CRT at %.2f Hz, each one lit %d time(s)%s%s%s", w.f, w.panel, b.hz, b.flashes, b.uneven ? " or one more" : "",
+                  b.needless ? " (nothing to remove)" : "",
                   b.tooSlow ? " (not without flicker)" : "");
     check(std::fabs(b.hz - w.hz) < 0.01 && b.flashes == w.flashes && b.needless == w.needless && b.tooSlow == w.slow, t);
   }
@@ -146,13 +158,13 @@ int main() {
       for (double phase : {0.02, 0.2, 0.4, 0.6, 0.8, 0.98}) {
         const auto arr = video(c.fps, 0.123, 40.0, c.dance, c.lost, c.extra, s, 165.0);
         const Out o = viewer(arr, 39.0, 165.0, c.mult, phase, 12.0);
-        const Beat b = beatFor(c.fps * c.mult, 165.0);
+        const Beat b = beatFor(c.fps * c.mult, 165.0, c.mult > 1);
         const int each = c.mult * b.flashes;
         int wrong = 0, all = 0;
         for (int id = 1; id < (int)o.times.size(); id++) {
           const double due = 0.123 + (id - 1) / c.fps;
           if (due < 13.0 || due > 37.0) continue;
-          all++, wrong += o.times[(size_t)id] != each;
+          all++, wrong += o.times[(size_t)id] != each && !(b.uneven && o.times[(size_t)id] == each + 1);
         }
         worst = std::max(worst, (double)wrong / std::max(1, all));
         locked = locked && o.ready && std::fabs(o.hz - b.hz) < 0.01 * b.hz;
@@ -162,8 +174,224 @@ int main() {
                   100 * c.lost, 100 * c.extra, 100 * worst, changes, locked ? "" : ", NOT AT ITS PACE");
     check(locked && changes == 0 && worst <= c.most + 2.5 * c.lost + 1e-9, t);
   }
+  /* (v1.71) no tremor: with a whole number of refreshes per CRT refresh, nothing under its own rate. A dark grey, half gain, the shader's way */
+  {
+    auto tremor = [](double n, double panel, double crt) {
+      double worst = 0.0;
+      const int K = 1 << 14;
+      for (double tube : {0.13, 0.5, 0.77}) {
+        Beam be;
+        std::vector<std::complex<double>> x((size_t)K);
+        double mean = 0.0;
+        for (int k = 0; k < K; k++) {
+          be.plan(n, 0.0);
+          const double m = be.refreshes(), L = 0.05 * m * 0.5, a0 = be.phase * m, b0 = a0 + 1.0;
+          double light = 0.0;
+          for (int j = -1; j <= 1; j++) light += std::max(0.0, std::min(tube * m + j * m + L, b0) - std::max(tube * m + j * m, a0));
+          x[(size_t)k] = light, mean += light / K;
+          be.tick();
+        }
+        double w = 0.0;
+        for (int k = 0; k < K; k++) {
+          const double win = 0.5 - 0.5 * std::cos(6.283185307179586 * k / K);
+          x[(size_t)k] = (x[(size_t)k] - mean) * win, w += win;
+        }
+        for (int i = 1, j = 0; i < K; i++) {   /* a plain FFT: every line, and not some */
+          int bit = K >> 1;
+          for (; j & bit; bit >>= 1) j ^= bit;
+          j ^= bit;
+          if (i < j) std::swap(x[(size_t)i], x[(size_t)j]);
+        }
+        for (int len = 2; len <= K; len <<= 1) {
+          const std::complex<double> wl = std::polar(1.0, -6.283185307179586 / len);
+          for (int i = 0; i < K; i += len) {
+            std::complex<double> q(1.0);
+            for (int k = 0; k < len / 2; k++, q *= wl) {
+              const auto e = x[(size_t)(i + k)], o = x[(size_t)(i + k + len / 2)] * q;
+              x[(size_t)(i + k)] = e + o, x[(size_t)(i + k + len / 2)] = e - o;
+            }
+          }
+        }
+        for (int i = 1; i < K / 2; i++) {
+          const double f = panel * i / K;
+          if (f >= 6.0 && f < std::min(52.0, crt - 6.0)) worst = std::max(worst, 2.0 * std::abs(x[(size_t)i]) / w / mean);
+        }
+      }
+      return worst;
+    };
+    struct { double f, panel; bool whole; } c[] = {{59.94, 119.88, true}, {60, 119.88, true}, {29.97, 119.88, true}, {23.976, 164.98, true}, {25, 164.98, true}, {24, 144, true}, {60, 164.98, false}, {72, 164.98, false}, {96, 164.98, false}};
+    for (const auto &q : c) {
+      const Beat b = beatFor(q.f, q.panel);
+      check(b.hz > 0.0, "there is a CRT to look at");
+      const double w = tremor(b.uneven ? b.uneven + 0.001 : q.panel / b.hz, q.panel, b.hz);
+      std::snprintf(t, sizeof t, "%.3f on a panel at %.2f: the light trembles %.1f %% at most between 6 and 52 Hz (CRT at %.2f)%s", q.f, q.panel, 100.0 * w, b.hz, q.whole ? "" : ", as there is no whole number");
+      check(q.whole ? w < 0.01 : w > 0.1, t);
+    }
+  }
+  /* (v1.71) which rate of the monitor goes with each video */
+  {
+    const std::vector<Mode> g90xf = {{0, 60.0}, {1, 164.98}, {2, 119.88}, {3, 59.94}}, with144 = {{0, 60.0}, {1, 164.98}, {2, 119.88}, {3, 144.0}}, fast = {{0, 60.0}, {1, 239.76}, {2, 119.88}};
+    struct { const std::vector<Mode> *m; double f; int want; } c[] = {
+        {&g90xf, 60, 2}, {&g90xf, 59.94, 2}, {&g90xf, 30, 2}, {&g90xf, 29.97, 2}, {&g90xf, 120, 2}, {&g90xf, 119.88, 2}, {&g90xf, 15, 2}, {&g90xf, 24, -1}, {&g90xf, 23.976, -1}, {&g90xf, 25, -1},
+        {&g90xf, 48, -1}, {&g90xf, 50, -1}, {&g90xf, 72, -1}, {&g90xf, 90, -1}, {&g90xf, 96, -1}, {&g90xf, 180, -1}, {&g90xf, 240, -1}, {&g90xf, 57, -1}, {&g90xf, 82.49, 1}, {&g90xf, 165, 1}, {&with144, 24, 3},
+        {&with144, 23.976, 3}, {&with144, 72, 3}, {&with144, 60, 2}, {&fast, 60, 1}, {&fast, 24, 1}, {&fast, 120, 1}};
+    for (const auto &q : c) {
+      const Mode got = modeFor(*q.m, q.f);
+      std::snprintf(t, sizeof t, "%.3f frames on a monitor of %d modes: %s", q.f, (int)q.m->size(), got.index < 0 ? "as it is" : std::to_string(got.hz).c_str());
+      check(got.index == q.want, t);
+    }
+    /* when it is asked for: the orders there have been, as «second:mode» */
+    auto orders = [&](const std::vector<std::pair<double, double>> &plan, double total, const std::function<bool(double)> &may) {
+      RateKeeper k;
+      int present = 1;
+      std::string o;
+      for (double x = 0.0; x < total; x += 1.0 / 60.0) {
+        double f = 0.0;
+        for (const auto &p : plan) if (x >= p.first) f = p.second;
+        const int put = k.step(x, may(x), f, g90xf, 1, present);
+        if (put >= 0) {
+          std::snprintf(t, sizeof t, "%s%.0f:%d", o.empty() ? "" : " ", x, put);
+          o += t, present = put;
+        }
+      }
+      return o;
+    };
+    auto always = [](double) { return true; };
+    {   /* turned off and the monitor does not take its own back: not one order after another */
+      RateKeeper k;
+      int n = 0;
+      for (double x = 0.0; x < 120.0; x += 1.0 / 60.0) n += k.step(x, false, 0.0, g90xf, 1, 2) >= 0;
+      std::snprintf(t, sizeof t, "turned off, and the monitor does not go back: %d orders in two minutes", n);
+      check(n >= 2 && n <= 6, t);
+    }
+    struct { const char *what; std::string got, want; } k[] = {
+        {"a video of 60", orders({{0, 60}}, 60, always), "4:2"},
+        {"a film", orders({{0, 24}}, 60, always), ""},
+        {"its pace known after 10 s", orders({{0, 0}, {10, 59.94}}, 60, always), "14:2"},
+        {"60, and paused half a minute", orders({{0, 60}, {20, 0}, {50, 60}}, 90, always), "4:2"},
+        {"60 and then a film", orders({{0, 60}, {30, 24}}, 90, always), "4:2 34:1"},
+        {"a film with 2 s of 60 (the player's bar)", orders({{0, 24}, {20, 60}, {22, 24}}, 60, always), ""},
+        {"three seconds of each, over and over", orders({{0, 60}, {3, 24}, {6, 60}, {9, 24}, {12, 60}, {15, 24}, {18, 60}, {21, 24}}, 24, always), ""},
+        {"ten seconds of each: less and less", orders({{0, 60}, {10, 24}, {20, 60}, {30, 24}, {40, 60}, {50, 24}, {60, 60}, {70, 24}}, 80, always), "4:2 16:1 44:2"},
+        {"turned off", orders({{0, 60}}, 60, [](double x) { return x < 30.0; }), "4:2 34:1"},
+        {"turned off and on at once", orders({{0, 60}}, 60, [](double x) { return x < 30.0 || x > 32.0; }), "4:2"},
+        {"never allowed", orders({{0, 60}}, 60, [](double) { return false; }), ""}};
+    for (const auto &q : k) {
+      std::snprintf(t, sizeof t, "the monitor's orders with %s: «%s»", q.what, q.got.c_str());
+      check(q.got == q.want, t);
+    }
+  }
+  /* (v1.71) two refreshes per frame and a clock of its own: 60 on 119.88 slips one every 8 s, and while the arrivals dance between two refreshes
+     no more than one in fifty is lost; and a phase that never leaves that border (59.94 on 119.88 starting on it) does not lose the pace */
+  for (const auto &q : std::vector<std::pair<double, double>>{{60, 119.88}, {59.94, 120}, {60.05, 119.88}, {59.94, 119.88}})
+    for (double dance : {0.0002, 0.001}) {
+      double worst = 0.0;
+      int changes = 0;
+      for (double phase : {0.05, 0.5, 0.95}) {
+        const Out o = viewer(video(q.first, 0.1, 100.0, dance, 0, 0, 3, q.second), 99.0, q.second, 1, phase, 12.0);
+        int wrong = 0, all = 0;
+        for (int id = 1; id < (int)o.times.size(); id++) {
+          const double due = 0.1 + (id - 1) / q.first;
+          if (due < 13.0 || due > 97.0) continue;
+          all++, wrong += o.times[(size_t)id] != 1;
+        }
+        worst = std::max(worst, (double)wrong / std::max(1, all)), changes += o.changes;
+      }
+      std::snprintf(t, sizeof t, "%.2f on a panel at %.2f, dancing %.1f ms: %.2f %% of the frames not lit once, %d changes", q.first, q.second, 1000 * dance, 100 * worst, changes);
+      check(worst < 0.03 && changes == 0, t);
+    }
+  /* repaints and lost frames on that border do not turn the beam off; a game that averages half the panel is not a video */
+  for (const auto &q : std::vector<std::pair<double, double>>{{0.0, 0.02}, {0.0, 0.05}, {0.01, 0.0}, {0.02, 0.0}}) {
+    int changes = 0;
+    double on = 1.0;
+    for (unsigned s = 1; s <= 3; s++) {
+      /* as it is: the pace is found at the monitor's own rate, and then it goes to 119.88 */
+      auto a = video(59.94, 0.1, 10.0, 0.001, 0, 0, s, 164.98);
+      const auto b = video(59.94, 0.1 + 12.0 * 60.0 / 59.94, 186.0, 0.001, q.first, q.second, s, 119.88, (int)a.size() + 60);
+      for (const auto &x : video(59.94, 10.0, 0.1 + 12.0 * 60.0 / 59.94, 0.001, 0, 0, s + 7, 164.98, (int)a.size() + 1)) a.push_back(x);
+      const double to = b.front().t;
+      a.insert(a.end(), b.begin(), b.end());
+      const Out o = viewer(a, 185.0, 164.98, 1, 0.5, 16.0, 0.0, {}, [to](double x) { return x < to ? 164.98 : 119.88; });
+      changes += o.changes, on = std::min(on, o.onShare);
+    }
+    std::snprintf(t, sizeof t, "59.94 on a panel at 119.88 from the border, %.0f %% lost, %.0f %% extra: the beam goes %.0f %% of the time, %d changes", 100 * q.first, 100 * q.second, 100 * on, changes);
+    check(changes == 0 && on > 0.99, t);
+  }
+  for (double hand : {60.0, 0.0}) {
+    int changes = 0;
+    for (unsigned s = 1; s <= 3; s++) {
+      std::mt19937 rng(s);
+      std::normal_distribution<double> g(0.0, 1.0);
+      std::vector<Arrival> a;
+      int id = 1;
+      for (double x = 0.1; x < 165.0; x += std::max(0.002, (1.0 + 0.25 * g(rng)) / 82.5)) a.push_back({std::ceil(x * 164.98) / 164.98, id++});
+      changes += viewer(a, 164.0, 164.98, 1, 0.4, 15.0, hand).changes;
+    }
+    std::snprintf(t, sizeof t, "a game averaging 82.5 on a panel at 164.98, at %.0f by hand: %d changes in 8 minutes", hand, changes);
+    check(changes <= 3, t);
+  }
+  for (const auto &q : std::vector<std::pair<double, double>>{{35.87, 164.98}, {36.2, 164.98}, {31.7, 164.98}}) {
+    int changes = 0;
+    for (unsigned s = 1; s <= 3; s++) {
+      std::mt19937 rng(s);
+      std::normal_distribution<double> g(0.0, 1.0);
+      std::vector<Arrival> a;
+      int id = 1;
+      double off = 0.0;
+      for (double x = 0.1; x < 120.0; x += 1.0 / (q.first * (1.0 + off))) {
+        off += -off / 60.0 + 0.005 * std::sqrt(2.0 / 60.0) * g(rng);
+        a.push_back({std::ceil(x * q.second) / q.second, id++});
+      }
+      changes += viewer(a, 119.0, q.second, 1, 0.4, 15.0).changes;
+    }
+    std::snprintf(t, sizeof t, "a game of %.2f on a panel at %.2f, wobbling 0.5 %%: %d changes in 5 minutes", q.first, q.second, changes);
+    check(changes <= 2, t);
+  }
+  /* the change of side does not skip a frame */
+  for (const auto &q : std::vector<std::pair<double, double>>{{30, 119.88}, {29.97, 119.88}, {20, 119.88}, {15, 119.88}, {30, 120}}) {
+    const Out o = viewer(video(q.first, 0.123, 300.0, 0.001, 0, 0, 5, q.second), 299.0, q.second, 1, 0.4, 12.0);
+    const int each = beatFor(q.first, q.second).flashes;
+    int never = 0, wrong = 0;
+    for (int id = 1; id < (int)o.times.size(); id++) {
+      const double due = 0.123 + (id - 1) / q.first;
+      if (due > 13.0 && due < 297.0) never += o.times[(size_t)id] == 0, wrong += o.times[(size_t)id] != each;
+    }
+    std::snprintf(t, sizeof t, "%.2f on a panel at %.2f for 5 minutes: %d never shown, %d not lit %d times, widest seam %.4f", q.first, q.second, never, wrong, each, o.seam);
+    check(never == 0 && wrong == 0 && o.seam < 1e-9, t);
+  }
+  /* a film lasts on the screen what its CRT gives it, and no more */
+  for (double f : {23.976, 24.0, 25.0}) {
+    const Out o = viewer(video(f, 0.123, 60.0, 0.002, 0, 0, 2, 164.98), 59.0, 164.98, 1, 0.4, 12.0);
+    int six = 0, eight = 0, all = 0;
+    for (int id = 1; id < (int)o.refreshes.size(); id++) {
+      const double due = 0.123 + (id - 1) / f;
+      if (due > 13.0 && due < 57.0) all++, six += o.refreshes[(size_t)id] == 6, eight += o.refreshes[(size_t)id] == 8;
+    }
+    std::snprintf(t, sizeof t, "%.3f on a panel at 164.98: %d frames stay 6 refreshes, %d stay 8 and %d another number", f, six, eight, all - six - eight);
+    check(six + eight >= all * 98 / 100 && six > 0 && eight > 0, t);
+  }
+  /* the monitor changes its Hz under it: the beam goes on at once, with the new arithmetic */
+  {
+    const auto hzAt = [](double x) { return x > 20.0 && x < 40.0 ? 119.88 : 164.98; };
+    std::vector<Arrival> a = video(60, 0.1, 60.0, 0.0005, 0, 0, 3, 164.98);
+    const Out o = viewer(a, 59.0, 164.98, 1, 0.4, 10.0, 0.0, {}, hzAt);
+    std::snprintf(t, sizeof t, "a monitor that goes from 164.98 to 119.88 and back: the beam goes %.0f %% of the time, %.1f and %.1f frames a second taken", 100 * o.onShare, perSecond(o, 22.0, 39.0),
+                  perSecond(o, 42.0, 58.0));
+    check(o.onShare > 0.99 && perSecond(o, 22.0, 39.0) > 59.0 && perSecond(o, 42.0, 58.0) > 59.0 && o.seam < 1e-9, t);
+    Auto au;
+    for (double x = 0.0; x < 8.0; x += 1.0 / 120.0) {
+      if (std::fmod(x, 1.0 / 60.0) < 1.0 / 120.0) au.arrived(x, x, 120.0);
+      au.step(x, 120.0, 2, 0.0, 0.0);
+    }
+    const double go = au.steady(8.0, 2), stop = au.steady(12.0, 2);
+    std::snprintf(t, sizeof t, "60 by 2, arriving and paused: %.1f and %.1f frames that come out", go, stop);
+    check(std::fabs(go - 120.0) < 1.0 && stop == 0.0, t);
+    const Beat g3 = beatFor(72, 164.98, true), g1 = beatFor(30, 164.98, true), n1 = beatFor(30, 164.98);
+    check(g3.uneven == 0 && g1.uneven == 0 && g1.flashes == 2 && n1.uneven == 2, "generated frames are all lit the same number of times");
+  }
   /* on other panels */
-  for (const auto &c : std::vector<std::pair<double, double>>{{60, 144}, {60, 240}, {24, 120}, {60, 100}, {30, 120}, {24, 144}, {60, 120}}) {
+  for (const auto &c : std::vector<std::pair<double, double>>{{60, 144}, {60, 240}, {60, 100}, {30, 120}, {24, 144}, {60, 120}, {59.94, 119.88}, {60, 119.88}, {29.97, 119.88}, {30, 119.88},
+                                                              {24, 240}, {23.976, 164.98}, {25, 164.98}}) {
     double worst = 0.0;
     bool ready = true;
     for (double phase : {0.05, 0.35, 0.65, 0.95}) {
@@ -174,11 +402,11 @@ int main() {
       for (int id = 1; id < (int)o.times.size(); id++) {
         const double due = 0.123 + (id - 1) / c.first;
         if (due < 13.0 || due > 37.0) continue;
-        all++, wrong += o.times[(size_t)id] != b.flashes;
+        all++, wrong += o.times[(size_t)id] != b.flashes && !(b.uneven && o.times[(size_t)id] == b.flashes + 1);
       }
       worst = std::max(worst, (double)wrong / std::max(1, all)), ready = ready && o.ready;
     }
-    std::snprintf(t, sizeof t, "%.0f on a panel at %.0f: %.2f %% of the frames not lit what they should%s", c.first, c.second, 100 * worst, ready ? "" : ", the beam does not go");
+    std::snprintf(t, sizeof t, "%.3f on a panel at %.2f: %.2f %% of the frames not lit what they should%s", c.first, c.second, 100 * worst, ready ? "" : ", the beam does not go");
     check(ready && worst <= 0.02, t);
   }
   /* as many as the panel has refreshes: aside, and nothing held back */
@@ -297,7 +525,7 @@ int main() {
         const auto b = video(q.b, 0.1 + q.secs, q.secs + 50.0, 0.001, 0, 0, s + 20, 165.0, (int)a.size() + 5);
         a.insert(a.end(), b.begin(), b.end());
         const Out o = viewer(a, q.secs + 49.0, 165.0, q.mult, 0.4, q.secs + 25.0);
-        const Beat w = beatFor(q.b * q.mult, 165.0);
+        const Beat w = beatFor(q.b * q.mult, 165.0, q.mult > 1);
         right += w.hz > 0.0 ? o.ready && std::fabs(o.hz - w.hz) < 0.02 * w.hz : o.needless;
       }
       std::snprintf(t, sizeof t, "%.0f for %.0f s and then %.0f, x%d: at the right CRT %d of 4", q.a, q.secs, q.b, q.mult, right);
@@ -351,11 +579,18 @@ int main() {
   }
   /* the LCD: the lit refresh does not always fall on the same polarity */
   {
-    struct { double f, panel, hand; } c[] = {{60, 120, 0}, {60, 240, 0}, {72, 144, 0}, {30, 120, 0}, {60, 165, 0}};
+    struct { double f, panel, hand; } c[] = {{60, 120, 0}, {60, 240, 0}, {72, 144, 0}, {30, 120, 0}, {60, 165, 0}, {60, 119.88, 0}, {59.94, 119.88, 0}, {29.97, 119.88, 0}, {23.976, 164.98, 0}, {25, 164.98, 0}};
     for (const auto &q : c) {
       const Out o = viewer(video(q.f, 0.1, 170.0, 0.0003, 0, 0, 1, q.panel), 169.0, q.panel, 1, 0.4, 9.0);
-      std::snprintf(t, sizeof t, "%.0f on a panel at %.0f: the even and the odd refreshes differ by %.2f at most", q.f, q.panel, o.parity);
+      std::snprintf(t, sizeof t, "%.3f on a panel at %.2f: the even and the odd refreshes differ by %.2f at most", q.f, q.panel, o.parity);
       check(o.parity < 0.35, t);
+    }
+    /* wherever the arrivals fall among the panel's refreshes, and however they dance */
+    for (double dance : {0.0003, 0.001, 0.004}) {
+      double worst = 0.0;
+      for (int k = 0; k < 8; k++) worst = std::max(worst, viewer(video(59.94, 0.1 + k / 8.0 / 119.88, 170.0, dance, 0, 0, 1, 119.88), 169.0, 119.88, 1, 0.4, 9.0).parity);
+      std::snprintf(t, sizeof t, "59.94 on a panel at 119.88 from 8 places, dancing %.1f ms: %.2f at most", 1000 * dance, worst);
+      check(worst < 0.35, t);
     }
     auto a = irregular(0.1, 170.0, 35, 80, 4, 1);
     for (Arrival &x : a) x.t = std::ceil(x.t * 120.0) / 120.0;
@@ -395,16 +630,18 @@ int main() {
   {
     Beam be;
     const double n = 165.0 / 59.94;
-    double worst = 0.0;
+    double worst = 0.0, apart = 0.0;
     for (int k = 0; k < 20000; k++) {
       const double p0 = be.phase;
-      be.tick(n, (k / 3000) % 2 ? 0.5 : -0.5);
+      be.plan(n, (k / 3000) % 2 ? 0.45 : -0.45);
+      const double painted = 1.0 / be.refreshes();
+      be.tick();
       double step = be.phase - p0;
       if (step < 0.0) step += 1.0;
-      worst = std::max(worst, std::fabs(step * n - 1.0));
+      worst = std::max(worst, std::fabs(step * n - 1.0)), apart = std::max(apart, std::fabs(step - painted));
     }
-    std::snprintf(t, sizeof t, "at its fastest nudge the beam moves %.2f %% more or less than a refresh's worth", 100.0 * worst);
-    check(worst < 0.006, t);
+    std::snprintf(t, sizeof t, "at its fastest nudge the beam moves %.2f %% more or less than a refresh's worth, and paints the same (%.1e apart)", 100.0 * worst, apart);
+    check(worst < 0.02 && worst > 0.01 && apart < 1e-9, t);
   }
   /* a pause: the pace stays, and it goes on where it comes back */
   {

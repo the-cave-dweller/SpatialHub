@@ -584,9 +584,16 @@ games, it only says “DLSS” while that depth is in use.
 it is where it was.
 
 **ShaderBeam by itself** (since 1.70, the default): the CRT follows the frames that come out, the video's times the generated ones; below 58 a second each frame is
-lit two or three times, and if almost as many come out as the monitor has refreshes the beam steps aside (there is no trail to remove, and the brightness goes back
+lit several times, and if almost as many come out as the monitor has refreshes the beam steps aside (there is no trail to remove, and the brightness goes back
 to the usual one). Turned off, the CRT's Hz and the gamma are set by hand. With a film at 24, generating ×3 (72) or ×4 (96) lights each frame once; with a video of 60
 at ×3 or ×4 the screen already gets one frame per refresh.
+
+**The monitor's Hz with ShaderBeam** (since 1.71): with a whole number of refreshes each time the picture is lit, the light does not tremble. Over a video, if the monitor has a mode of the
+same size that gives it, the viewer sets it (a video of 60 or 30, or one of 60 generated ×2: 119.88 Hz on the G90XF) once it has kept its pace for 4 s, and gives the earlier
+one back on turning ShaderBeam off, on changing video or on leaving; the screen goes black for a moment at each change. A film at 24 does not come out whole in any of its modes (at
+119.88 each frame lasts five refreshes, which do not split into flashes of two): the monitor stays at 165, the CRT goes at half of it (82.5) and each frame is lit three or
+four times. With “Movie Mode · 120 Hz” the beam steps aside. It is turned off in Effects → *Other effects* → “Monitor Hz to fit the
+video” (`shaderbeam.monitor = no`). Over games and in ShaderHub the monitor is not touched.
 
 The **card at the edge** (bottom right, the one the service puts on seeing a fullscreen video) has looked like the official application's since v0.78: a dark
 card with rounded corners with the question “What kind of video are you watching?”, the window's name in small letters, two tiles with their drawing —**Ordinary

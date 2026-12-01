@@ -1675,7 +1675,7 @@ bool VkWeave::frame(std::string *err) {
   tiempos_.n++;
   if (hazPuesto()) {   /* (v1.18) ShaderBeam: the next refresh, the next strip */
     hazCuenta_++;
-    if (haz_.porSiSolo()) hazBeam_.tick(hazN_, hazDrive_.off);
+    if (haz_.porSiSolo()) hazBeam_.tick();
   }
   if (hazEncendido() && haz_.porSiSolo()) {   /* (v1.70) the brightness: the gain with the beam, or while its pace is looked for; the usual one aside */
     const auto t = std::chrono::steady_clock::now();
@@ -1790,6 +1790,10 @@ void VkWeave::hazPulso(const haz::Drive &d, int lost) {
   hazN_ = (float)d.n;
   hazBeam_.setGroup(d.group);
   if (lost > 0) hazBeam_.skip(d.n, lost);
+  hazBeam_.follow(d.counted, d.frame);
+  hazBeam_.onSide(d.side, d.takeOn);
+  hazBeam_.plan(d.n, d.off);
+  hazN_ = (float)hazBeam_.refreshes();   /* (v1.71) the stretch it paints is what it advances, nudge and all */
 }
 
 void VkWeave::hazAlUbo(uint8_t *dst) const {
@@ -1804,10 +1808,11 @@ void VkWeave::hazAlUbo(uint8_t *dst) const {
     return;
   }
   const uint64_t k = hazFijo_ >= 0 ? (uint64_t)hazFijo_ : hazCuenta_;
-  haz::Fase f = haz::fase(k, hazN_);
+  const float n = hazFijo_ >= 0 ? hazRefrescos() : hazN_;   /* (v1.71) the measurement goes with the nominal one, without nudges */
+  haz::Fase f = haz::fase(k, n);
   if (haz_.porSiSolo() && hazFijo_ < 0) f.raster = (float)hazBeam_.phase, f.ciclo = (double)hazBeam_.cycle, f.cicloNuevo = hazBeam_.fresh;   /* (v1.70) */
   t12[0] = (float)haz_.modo;
-  t12[1] = hazN_;
+  t12[1] = n;
   t12[2] = f.raster;
   t12[3] = haz_.porSiSolo() && hazFijo_ < 0 ? hazLuz_ : haz_.ganancia;
   t13[0] = haz_.porSiSolo() ? -haz::kExactGamma : haz_.gamma;   /* (v1.70) negative: a plain power, the light adds up exactly */

@@ -1659,7 +1659,7 @@ static int cmdPanel(int argc, char **argv) {
       std::fprintf(stderr, "%s\n", err.c_str());
       return 1;
     }
-    Panel::clearSnapshot();
+    Panel::clearSnapshot(), Panel::clearRate();
     std::printf("panel restaurado\n");
     return 0;
   }
@@ -6075,7 +6075,7 @@ static void devolverPanelHuerfano(const char *motivo) {
     if (sc.set3d(false)) std::printf("[scaler] modo 3D apagado\n");
   }
   if (Panel::restore(snap, &e, otras.empty() ? nullptr : &otras)) {
-    Panel::clearSnapshot();
+    Panel::clearSnapshot(), Panel::clearRate();
     std::printf("[panel] restaurado\n");
     for (const Placement &q : otras)
       std::printf("[panel] %s devuelta a %d,%d\n", q.name.c_str(), q.x, q.y);
