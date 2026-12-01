@@ -219,6 +219,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   valores iniciales), el pivote 0 de fábrica, sentarse a más de 90 cm, y el cansancio tras una película. La línea `[foco] auto` lleva ahora la fuerza, el reposo y lo que se movió el plano en esos 5 s, para poder
   medirlo. La prioridad nueva no se ha probado en el sistema: hay que instalar.
 
+## Versión 1.67: el vídeo manda desde el principio (v1.67)
+
+- Rodolfo: «inicia en el hub con el cursor y todo, pero debo dar un click para pausa». Al entrar en el 3D de un vídeo, la pastilla sale sola 5 segundos y, mientras,
+  el visor se quedaba **todos los clics** de la ventana (v1.23: «que dar click directo al juego o video esconda directamente el pill») y el teclado. El primer clic se gastaba en ocultarla,
+  y para pausar había que dar otro.
+- Ahora, en la presentación de un vídeo, el visor solo oye la pastilla: el clic llega al vídeo desde el principio. La pastilla sacada a mano sigue como antes: un clic fuera la oculta. Y
+  el servicio **devuelve el teclado al vídeo** una vez, en los primeros 8 segundos, cuando el vídeo ya está por debajo del visor (como ya hacía con los juegos). Lo que se pierde son las teclas
+  sueltas del visor (3, F, C, M…) hasta hacer clic en la pastilla: los atajos del escritorio siguen. Con los atajos globales apagados o `foco_al_video = no`, el teclado se queda como antes.
+- PROBADO aparte: la zona que oye el visor al empezar pasa de «la ventana entera» a la caja de la pastilla. SIN PROBAR el teclado con un vídeo de verdad.
+
 ## Versión 1.66: el rojo en lo negro, con la pantalla en HDR (v1.66)
 
 - Rodolfo, con la fase ya en su sitio: «el rojo oscuro más bien, no es negro», y en la prueba por colores, rojo en una franja donde solo había azul.

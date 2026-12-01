@@ -8413,7 +8413,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     /* (v1.23) with the pill in sight, the viewer hears the whole window's clicks: one outside it hides it (clicFuera).
        Hidden, the mouse goes through it again as always. Not with the question's card or with one of the box's menus
        open */
-    ui.oyeClicFuera = !opts.noPassthrough && !ui.robando && ui.hud.overlayVisible() && !ui.hud.state().ask && !ui.hud.state().menuFg;
+    /* (v1.67) except for the presentation of a video: the pill comes out by itself for a few seconds and the click has to reach the video, not be
+       spent on hiding it («inicia en el hub con el cursor y todo, pero debo dar un click para pausa»). Brought by hand, as always */
+    ui.oyeClicFuera = !opts.noPassthrough && !ui.robando && ui.hud.overlayVisible() && !ui.hud.state().ask && !ui.hud.state().menuFg &&
+                      (ui.esJuego == 1 || ui.presentacionHecha);
     aplicarRegionEntrada(win, &ui.region, &ui, !opts.noPassthrough && !ui.robando && !ui.oyeClicFuera);
     /* (v1.17) with the pill hidden too, if the FPS box is there (it stays in the corner) */
     wv.setHud(ui.hud.overlayVisible() || ui.hud.cuadroFps() || ui.hud.fgMenuShown() ? ui.hud.vertices() : std::vector<HudVertex>{});
