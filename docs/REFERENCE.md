@@ -25,7 +25,20 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.67
+## New in 1.82
+
+- **The panel, rearranged**: the tabs in a low row at the top and the quick options in another at the bottom, dragged to the order you like. The short lines at
+  the sides make it wider or narrower, on each monitor; what each tab and option has comes out with the mouse on it.
+- **Games**: favourites and recent at the top, then by letter, and an eye that hides. No bars: the lists scroll with the mouse near their edges. Left alone, the
+  covers come to the front; inside a game, *Now playing*.
+- **Frame generation** comes out of the right edge of the screen, over videos and games.
+- **ShaderBeam goes by itself**: the CRT beats with the frames that come out, the monitor's Hz go with the video, and films with frame generation no longer tremble.
+- **Relief presets** (Gentle, Medium, Intense) and a viewer priority for videos and another for games.
+- **Shortcuts** can be left without a key; Ctrl+Shift+Space shows and hides the hub on the desktop too.
+- **HDR without mixing the eyes** only on the 3D monitors it is for, with a test that tells it on the others.
+- **Everything you choose is in `~/.config/odysseyvk`**: it moves there by itself. A `rollback` to an earlier version does not see what was moved.
+
+### New in 1.67
 
 - **A video obeys from the start**: while the pill shows itself, clicks go to the video and the keyboard is handed back to it, so a click or the space bar
   pauses it without touching the hub first. `foco_al_video = no` keeps the keyboard with the viewer, as before.

@@ -26,7 +26,20 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.67
+## Lo nuevo de la 1.82
+
+- **El panel, reordenado**: las pestañas en una fila baja arriba y las opciones rápidas en otra abajo, que se arrastran al orden que quieras. Las rayitas de los
+  lados lo hacen más ancho o más estrecho, en cada monitor; lo que tiene cada pestaña y cada opción sale al pasar el ratón.
+- **Juegos**: favoritos y recientes arriba, después por letra, y un ojo que esconde. Sin barras: las listas corren con el ratón cerca de su borde. Sin tocar nada,
+  las carátulas pasan al frente; dentro de un juego, «Jugando ahora».
+- **La generación de cuadros** sale del borde derecho de la pantalla, en vídeos y en juegos.
+- **ShaderBeam va solo**: el CRT late con los cuadros que salen, los Hz del monitor van con el vídeo y el cine con generación ya no tiembla.
+- **Preajustes del relieve** (Suave, Medio, Intenso) y una prioridad del visor para los vídeos y otra para los juegos.
+- **Los atajos** se pueden quedar sin tecla; Ctrl+Mayús+Espacio también muestra y oculta el hub en el escritorio.
+- **HDR sin mezclar los ojos**, solo en los monitores 3D a los que les hace falta, con una prueba que lo dice en los demás.
+- **Todo lo que eliges está en `~/.config/odysseyvk`**: se mueve solo. Un `rollback` a una versión anterior no ve lo que se movió.
+
+### Lo nuevo de la 1.67
 
 - **El vídeo manda desde el principio**: mientras la pastilla se presenta, los clics van al vídeo y el teclado se le devuelve, así que un clic o la barra espaciadora
   lo pausan sin tocar antes el hub. Con `foco_al_video = no`, el teclado se queda con el visor, como antes.
