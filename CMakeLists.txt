@@ -269,6 +269,7 @@ add_executable(odysseyvk
   src/weave.cpp
   src/testsrc.cpp
   src/mpvsrc.cpp
+  src/wallvideo.cpp
   src/glimport.cpp
   src/viewer.cpp
   src/vkdev.cpp

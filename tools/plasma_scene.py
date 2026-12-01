@@ -62,8 +62,9 @@ MAIN = """void main()
 
 def built():
     src = open(os.path.join(ROOT, "shaders", "weave.frag"), encoding="utf-8").read()
-    start, sig = src.index("vec2 sceneHash(vec2 p)"), src.index("/* `c`, the colour that eye sees")
-    body = src[src.index("    for (int l = 0; l < 5; l++) {", sig):src.index("    return c;\n}", sig)]
+    start, sig = src.index("vec2 sceneHash(vec2 p)"), src.index("/* how near each layer is")
+    sig2 = src.index("vec3 scene(vec3 c", sig)
+    body = src[src.index("    for (int l = 0; l < 5; l++) {", sig2):src.index("    return c;\n}", sig)]
     drop = "        if (kind >= 5.0) {"
     first = "        } else if (kind == 1.0) {"
     body = body[:body.index(drop)] + "        if (kind == 1.0) {" + body[body.index(first) + len(first):]
@@ -76,15 +77,52 @@ def built():
     return HEAD + src[start:sig].rstrip() + "\n\n" + GROUND + MAIN % body
 
 
+FOLK = """#version 440
+/* (2.0) one penguin, or one rodent (Folk.qml). WRITTEN BY tools/plasma_scene.py out of shaders/weave.frag: it is not edited here */
+layout(location = 0) in vec2 qt_TexCoord0;
+layout(location = 0) out vec4 fragColor;
+layout(std140, binding = 0) uniform buf {
+    mat4 qt_Matrix;
+    float qt_Opacity;
+    float rodent;
+    float doing;
+    float look;
+    float way;
+    float turn;
+    float across;
+} u;
+
+%s
+void main()
+{
+    vec2 p = vec2((qt_TexCoord0.x - 0.5) * 1.6 * u.way, 1.45 - qt_TexCoord0.y * 1.6);
+    float px = 1.6 / u.across;
+    vec4 w = u.rodent > 0.5 ? rodent(p, int(u.doing + 0.5), u.turn, int(u.look + 0.5), px) : penguin(p, int(u.doing + 0.5), u.turn, int(u.look + 0.5), px);
+    fragColor = vec4(w.rgb, 1.0) * w.a * u.qt_Opacity;
+}
+"""
+
+
+def folk():
+    src = open(os.path.join(ROOT, "shaders", "weave.frag"), encoding="utf-8").read()
+    tools = src[src.index("float segment(vec2 p"):src.index("vec3 pick(float h)")]
+    return FOLK % (tools + src[src.index("/* a penguin on its feet"):src.index("/* one thing of each cell")])
+
+
 def main():
     path, text = os.path.join(UI, "scene.frag"), built()
     if "-n" in sys.argv:
-        same = os.path.exists(path) and open(path, encoding="utf-8").read() == text
+        other = os.path.join(UI, "folk.frag")
+        same = os.path.exists(path) and open(path, encoding="utf-8").read() == text and os.path.exists(other) and open(other, encoding="utf-8").read() == folk()
         print("scene.frag is as it should be" if same else "scene.frag has to be written again: python3 tools/plasma_scene.py")
         return 0 if same else 1
     open(path, "w", encoding="utf-8").write(text)
+    open(os.path.join(UI, "folk.frag"), "w", encoding="utf-8").write(folk())
     qsb = next((q for q in ("/usr/lib/qt6/bin/qsb", "/usr/lib64/qt6/bin/qsb", "/usr/bin/qsb", "/usr/bin/qsb6") if os.path.exists(q)), "qsb")
-    return subprocess.call([qsb, "--glsl", "300 es,330", "--hlsl", "50", "--msl", "12", "-o", os.path.join(UI, "scene.frag.qsb"), path])
+    for name in ("scene.frag", "key.frag", "folk.frag"):
+        if subprocess.call([qsb, "--glsl", "300 es,330", "--hlsl", "50", "--msl", "12", "-o", os.path.join(UI, name + ".qsb"), os.path.join(UI, name)]):
+            return 1
+    return 0
 
 
 sys.exit(main())

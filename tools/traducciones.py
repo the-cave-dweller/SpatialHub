@@ -1316,6 +1316,17 @@ T = {
 "Naves espaciales": ("Spaceships", "Vaisseaux spatiaux", "Raumschiffe", "宇宙飞船", "宇宙船"),
 "Pan tostado volador": ("Flying toast", "Pain grillé volant", "Fliegender Toast", "飞翔的吐司", "空飛ぶトースト"),
 "Andan por delante de tu fondo de Plasma": ("They go about in front of your Plasma wallpaper", "Ils se promènent devant votre fond Plasma", "Sie sind vor deinem Plasma-Hintergrund unterwegs", "它们在您的 Plasma 壁纸前活动", "Plasma の壁紙の前を動き回ります"),
+"Pingüinos": ("Penguins", "Pingouins", "Pinguine", "企鹅", "ペンギン"),
+"Roedores en fila": ("Rodents in file", "Rongeurs en file", "Nager im Gänsemarsch", "列队的小鼠", "行列するネズミ"),
+"Los de XScreenSaver": ("XScreenSaver's", "Ceux de XScreenSaver", "Die von XScreenSaver", "XScreenSaver 屏保", "XScreenSaver のもの"),
+"Hace falta el paquete xscreensaver": ("It needs the xscreensaver package", "Il faut le paquet xscreensaver", "Braucht das Paket xscreensaver", "需要 xscreensaver 软件包", "xscreensaver パッケージが必要です"),
+"Hacen falta Xvfb y ffmpeg": ("It needs Xvfb and ffmpeg", "Il faut Xvfb et ffmpeg", "Braucht Xvfb und ffmpeg", "需要 Xvfb 和 ffmpeg", "Xvfb と ffmpeg が必要です"),
+"Son programas de X11: se graba un bucle del que elijas y ese es el fondo, sin su negro": ("They are X11 programs: a loop of the one you choose is recorded and that is the wallpaper, without its black", "Ce sont des programmes X11 : une boucle de celui choisi est enregistrée et sert de fond, sans son noir", "Es sind X11-Programme: vom gewählten wird eine Schleife aufgenommen, die der Hintergrund ist, ohne das Schwarz", "它们是 X11 程序：录制所选程序的循环作为壁纸，并去除黑色背景", "X11 のプログラムです：選んだもののループを録画し、黒を抜いて壁紙にします"),
+"Grabado": ("Recorded", "Enregistré", "Aufgenommen", "已录制", "録画済み"),
+"Elige uno": ("Choose one", "Choisissez-en un", "Wähle eines", "选择一个", "1つ選択"),
+"La primera vez se graba: unos 45 segundos, sin que se vea": ("The first time it is recorded: some 45 seconds, out of sight", "La première fois, il est enregistré : environ 45 secondes, hors de vue", "Beim ersten Mal wird aufgenommen: etwa 45 Sekunden, unsichtbar", "首次使用会录制：约 45 秒，不会显示", "初回は録画します：約45秒、画面には出ません"),
+"Grabando {}… {} %": ("Recording {}… {} %", "Enregistrement de {}… {} %", "Nehme {} auf… {} %", "正在录制 {}… {} %", "{} を録画中… {} %"),
+"No se pudo grabar {}": ("{} could not be recorded", "Impossible d'enregistrer {}", "{} konnte nicht aufgenommen werden", "无法录制 {}", "{} を録画できませんでした"),
 }
 
 from traducciones_ru import RU

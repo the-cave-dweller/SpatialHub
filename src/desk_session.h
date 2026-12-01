@@ -55,6 +55,8 @@ public:
   double wallpaperSeen() const;
   /* something is at full screen there: nothing of the wallpaper goes in front of it */
   bool fullScreen() const;
+  /* the penguins, or the rodents, as the weave takes them; empty if there are none */
+  std::vector<float> folk() const;
 
   /* for the log: windows on the screen, and maps painted so far and what each one took on average */
   std::string told() const;
