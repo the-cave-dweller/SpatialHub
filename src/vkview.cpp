@@ -9,6 +9,7 @@
 #include "capture.h"
 #include "desk_session.h"   /* (2.0) Full 3D mode */
 #include "wallpaper.h"
+#include "wallvideo.h"
 #include <sys/stat.h>
 #ifdef HAVE_PLASMA_SHELL
 #include "plasma-shell-client-protocol.h"
@@ -3058,9 +3059,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   desk3d::Options deskOptions;
   int deskBackdrop = desk3d::kPlain;   /* the wallpaper of its monitor, in 3D */
   const std::string deskKey = opts.desktop ? pantallas::keyOf(opts.output) : std::string();
+  std::string deskVideo;               /* and the video of it that is drawn here */
+  bool deskLoop = true;
+  WallVideo wallVideo;
   auto wallpaperNow = [&] {
     const wallpaper::Choice c = wallpaper::of(deskKey);
-    return desk3d::backdropOf(c.on, c.mode);
+    deskVideo = !c.on ? std::string() : c.mode == wallpaper::kSaver ? wallpaper::recorded(c.file) : c.mode == wallpaper::kVideo && wallpaper::isStereo(c) ? c.file : std::string();
+    deskLoop = c.loop || c.mode == wallpaper::kSaver;
+    const int b = desk3d::backdropOf(c.on, c.mode);
+    return b == desk3d::kMoving && !deskVideo.empty() ? (int)desk3d::kStereo : b;   /* the network has nothing to do with it */
   };
   if (opts.desktop) {
     deskOptions = desk3d::options(ajuste::leerServeConf());
@@ -6443,10 +6450,27 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           wallAt = now;
           struct stat ws;
           const time_t t = ::stat(wallpaper::keptFile().c_str(), &ws) == 0 ? ws.st_mtime : 0;
-          if (const int b = t != wallSeen || now - t0 < 5.0 ? wallpaperNow() : deskBackdrop; b != deskBackdrop) deskBackdrop = b, desk.choose(deskOptions, b);
+          if (t != wallSeen || now - t0 < 5.0)
+            if (const int b = wallpaperNow(); b != deskBackdrop) deskBackdrop = b, desk.choose(deskOptions, b);
           wallSeen = t;
         }
-        const int wanted = deskBackdrop >= desk3d::kBubbles && deskBackdrop <= desk3d::kToast ? deskBackdrop - desk3d::kBubbles + 1 : 0;
+        const bool folk = deskBackdrop == desk3d::kPenguins || deskBackdrop == desk3d::kRodents;
+        const int wanted = deskBackdrop >= desk3d::kBubbles && deskBackdrop <= desk3d::kToast ? deskBackdrop - desk3d::kBubbles + 1
+                           : folk ? 8 : !deskVideo.empty() ? (deskBackdrop == desk3d::kSaver ? 10 : 9) : 0;
+        if (folk) wv.setFolk(desk.folk());
+        {   /* the video that is drawn here: the one of two images, and the screen saver's */
+          static std::vector<uint8_t> picture;
+          static std::string failed;
+          int vw = 0, vh = 0;
+          std::string e3;
+          if (deskVideo.empty()) wallVideo.close();
+          else if (wallVideo.path() != deskVideo && failed != deskVideo && !wallVideo.open(deskVideo, deskLoop, &e3)) {
+            failed = deskVideo;
+            std::fprintf(stderr, "[full3d] the wallpaper's video: %s\n", e3.c_str());
+          }
+          wallVideo.pause(desk.fullScreen() || (wanted == 9 && desk.wallpaperSeen() < 0.002));
+          if (wallVideo.take(picture, vw, vh) && wv.setWall(picture.data(), vw, vh, &e3)) algoNuevo = true;
+        }
         const float step = (float)std::min(0.1, now - steppedAt) / 0.5f;
         steppedAt = now;
         if (shown != wanted) {

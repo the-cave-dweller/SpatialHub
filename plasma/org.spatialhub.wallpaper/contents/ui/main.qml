@@ -19,12 +19,26 @@ WallpaperItem {
     }
     Loader {
         anchors.fill: parent
-        active: root.mode === "video" && root.configuration.File !== ""
+        active: root.mode === "video" && root.configuration.File !== "" && !(root.configuration.Depth && root.configuration.Stereo)
         source: active ? "Video.qml" : ""
         onLoaded: {
             item.file = Qt.binding(() => root.configuration.File)
             item.loop = Qt.binding(() => root.configuration.Loop)
             item.stereo = Qt.binding(() => root.configuration.Stereo)
+            item.key = Qt.binding(() => root.configuration.Key)
+            item.behind = Qt.binding(() => root.configuration.Behind)
+            item.empty = Qt.binding(() => root.configuration.Depth && root.configuration.Key)
+            item.still = Qt.binding(() => root.still)
+        }
+    }
+    Loader {
+        anchors.fill: parent
+        active: root.mode === "penguins" || root.mode === "rodents"
+        source: active ? "Folk.qml" : ""
+        onLoaded: {
+            item.rodents = Qt.binding(() => root.mode === "rodents")
+            item.behind = Qt.binding(() => root.configuration.Behind)
+            item.empty = Qt.binding(() => root.configuration.Depth)
             item.still = Qt.binding(() => root.still)
         }
     }

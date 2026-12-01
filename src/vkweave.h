@@ -29,7 +29,8 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kUboBytes = 512;
+constexpr size_t kFolk = 24;   /* (2.0) penguins at once */
+constexpr size_t kUboBytes = 512 + 16 * kFolk;
 
 class VkWeave {
 public:
@@ -176,6 +177,13 @@ public:
      = near), on top of it the saliency in orange and in cyan what falls on the screen plane. `setSaliencia` uploads
      DepthNet's grid (rejillaSaliencia, side x side, R8). */
   /* (2.0) Full 3D mode's wallpaper in 3D (scene, in weave.frag): which (0 = none), the time and how much of it there is */
+  /* (2.0) the wallpaper's video, when it is drawn here: RGBA, w x h. It takes the place of the saliency's texture, which Full 3D mode does not use */
+  bool setWall(const uint8_t *rgba, int w, int h, std::string *err);
+  bool hasWall() const { return wall_.valid(); }
+  /* (2.0) the penguins: four numbers each (see folk in weave.frag) */
+  void setFolk(const std::vector<float> &f) {
+    for (size_t i = 0; i < kFolk * 4; i++) folk_[i] = i < f.size() ? f[i] : (i % 4 == 2 ? -1.0f : 0.0f);
+  }
   void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries them */
   void setScene(int which, float seconds, float amount, bool over) { scene_[0] = (float)which + (which > 0 && !over ? 0.5f : 0.0f), scene_[1] = seconds, scene_[2] = amount; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
@@ -390,6 +398,13 @@ private:
   float smallPart_[4] = {0, 0, 0, 0};   /* (2.0) the part of the image the requested copy is of; width 0 = all of it */
   float scene_[3] = {0.0f, 0.0f, 0.0f};
   bool scenes_ = false;
+  float folk_[kFolk * 4] = {};
+  VkImg wall_;
+  VkBuffer wallStage_ = VK_NULL_HANDLE;
+  VkDeviceMemory wallStageMem_ = VK_NULL_HANDLE;
+  int wallW_ = 0, wallH_ = 0;
+  bool wallToCopy_ = false;
+  void recordWall(VkCommandBuffer cb);
   int chicoEstado_ = 0;
   uint64_t chicoCuadro_ = 0;
   size_t chicoHueco_ = 0;   /* (v1.30) the frame slot whose command list recorded it: its fence says when the card finished */

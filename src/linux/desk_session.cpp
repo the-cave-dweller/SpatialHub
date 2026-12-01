@@ -3,6 +3,7 @@
 
 #include "bususuario.h"
 #include "pantallas.h"
+#include "penguins.h"
 #include "video_regions.h"
 #include "wallpaper.h"
 #include "wm.h"
@@ -115,6 +116,7 @@ struct Session::Impl {
   bool wallNew = false;
   std::atomic<double> wallSeen{1.0};
   std::atomic<bool> full{false};
+  std::vector<float> folk;   /* under `lock` */
   long netMaps = 0;
   double netMs = 0.0;
   std::string model;
@@ -184,6 +186,7 @@ void Session::Impl::run() {
   Moves moves;
   double flatNow = 0.0;
   Wallpaper wallpaper;
+  penguins::Crowd crowd;
   std::vector<uint8_t> ground, wallMapNow;
   int wallSideNow = 0, backdropWas = kPlain;
   double relief = 0.0, reliefDrawn = -1.0;
@@ -191,7 +194,7 @@ void Session::Impl::run() {
   videoregions::Finder finder;
   std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
   while (!quit.load()) {
-    wm.waitAndDispatch(moving ? 4 : 25);
+    wm.waitAndDispatch(moving ? 4 : backdropWas == kPenguins || backdropWas == kRodents ? 12 : 25);
     const double now = clockNow();
     if (now - screensAt > 1.0) {   /* where the screen is, and whether it still is */
       screensAt = now;
@@ -284,6 +287,23 @@ void Session::Impl::run() {
     {
       std::lock_guard<std::mutex> g(lock);
       if (wallNew) wallNew = false, wallMapNow = wallMap, wallSideNow = wallSide, reliefDrawn = -1.0;
+    }
+    if (chosen == kPenguins || chosen == kRodents) {
+      penguins::World world;
+      world.w = screen.w, world.h = screen.h, world.floorY = screen.h, world.size = 0.024 * screen.w;
+      for (const Window &p : panelsNow)
+        if (p.y > screen.y + screen.h / 2 && p.w > screen.w / 2) world.floorY = std::min(world.floorY, (double)(p.y - screen.y));
+      for (const Window &v : stack)
+        if (!v.above)
+          if (const auto it = depths.now.find(v.uuid); it != depths.now.end()) world.ledges.push_back({v.uuid, (double)(v.x - screen.x), (double)(v.y - screen.y), (double)v.w, (double)v.h, it->second});
+      if (crowd.march != (chosen == kRodents)) crowd = penguins::Crowd{}, crowd.march = chosen == kRodents;
+      crowd.step(world, dt, 20);
+      std::lock_guard<std::mutex> g(lock);
+      folk = penguins::packed(crowd, 0, 0, screen.w);
+    } else if (!crowd.all.empty()) {
+      crowd.all.clear();
+      std::lock_guard<std::mutex> g(lock);
+      folk.clear();
     }
     const double reliefGoal = (chosen == kRelief3d || chosen == kMoving) && !wallMapNow.empty() ? 1.0 : 0.0;
     relief += std::max(-dt / 0.6, std::min(dt / 0.6, reliefGoal - relief));
@@ -469,6 +489,10 @@ bool Session::due(Part &part) {
 void Session::choose(const Options &o, int backdrop) {
   std::lock_guard<std::mutex> g(d->lock);
   d->videosOn = o.videos, d->backdrop = backdrop;
+}
+std::vector<float> Session::folk() const {
+  std::lock_guard<std::mutex> g(d->lock);
+  return d->folk;
 }
 bool Session::fullScreen() const { return d->full.load(); }
 double Session::wallpaperSeen() const { return d->wallSeen.load(); }

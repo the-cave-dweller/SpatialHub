@@ -4434,6 +4434,7 @@ static std::string connectorChosen(const Hud::State &st) {
   return st.pantalla >= 0 && (size_t)st.pantalla < g_pantallasVistas.size() ? g_pantallasVistas[(size_t)st.pantalla].conector : std::string();
 }
 static std::string g_wallConnector;   /* what the rows on sight are of */
+static std::string g_wallRecorded;    /* the screen saver that has already been put after being recorded */
 static bool g_wallDepth = false;      /* (2.0) and Full 3D mode is on there */
 static wallpaper::Choice wallpaperHere(const Hud::State &st) {
   const std::string on = connectorChosen(st);
@@ -4481,22 +4482,57 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   }
   put(what, "what");
   if (relief) return;
+  const bool saver = c.mode == wallpaper::kSaver;
   if (!video) {
     Hud::ItemPanel which;
     which.tipo = Hud::ItemPanel::Opciones, which.rotulo = idioma::tr("Escena");
     which.opciones = {idioma::tr("Burbujas"), idioma::tr("Nieve"), idioma::tr("Estrellas"), idioma::tr("Luces"), idioma::tr("Otros")};
-    const int scene = std::max(0, wallpaper::sceneOf(c.mode));
+    const int scene = saver ? (int)wallpaper::scenes().size() : std::max(0, wallpaper::sceneOf(c.mode));
     which.elegido = std::min(scene, wallpaper::kElegant);
     put(which, "scene");
     if (scene >= wallpaper::kElegant) {   /* the rest, in their list */
       Hud::ItemPanel rest;
       rest.tipo = Hud::ItemPanel::Desplegable;
-      rest.opciones = {idioma::tr("Gnomos"), idioma::tr("Naves espaciales"), idioma::tr("Pan tostado volador")};
+      rest.opciones = {idioma::tr("Gnomos"), idioma::tr("Pingüinos"), idioma::tr("Roedores en fila"), idioma::tr("Naves espaciales"), idioma::tr("Pan tostado volador"), idioma::tr("Los de XScreenSaver")};
       rest.estadosOpc.assign(rest.opciones.size(), 0), rest.ayudas.assign(rest.opciones.size(), std::string());
       rest.elegido = scene - wallpaper::kElegant;
       rest.valorTexto = rest.opciones[(size_t)rest.elegido];
       rest.ayuda = idioma::tr("Andan por delante de tu fondo de Plasma");
       put(rest, "other");
+    }
+    if (saver) {   /* the originals: those that are installed */
+      const std::vector<wallpaper::Saver> all = wallpaper::savers();
+      const wallpaper::Recording r = wallpaper::recording();
+      const bool busy = r.percent >= 0 && !r.ended;
+      if (all.empty() || !wallpaper::canRecord()) {
+        Hud::ItemPanel none;
+        none.tipo = Hud::ItemPanel::Info;
+        none.rotulo = idioma::tr(all.empty() ? "Hace falta el paquete xscreensaver" : "Hacen falta Xvfb y ffmpeg");
+        none.nota = idioma::tr("Son programas de X11: se graba un bucle del que elijas y ese es el fondo, sin su negro");
+        put(none, "");
+        return;
+      }
+      Hud::ItemPanel list;
+      list.tipo = Hud::ItemPanel::Desplegable, list.elegido = -1;
+      for (size_t k = 0; k < all.size(); k++) {
+        list.opciones.push_back(all[k].label);
+        list.ayudas.push_back(all[k].recorded ? idioma::tr("Grabado") : "");
+        list.estadosOpc.push_back(0);
+        if (all[k].name == c.file) list.elegido = (int)k;
+      }
+      list.valorTexto = list.elegido >= 0 ? list.opciones[(size_t)list.elegido] : std::string(idioma::tr("Elige uno"));
+      list.ayuda = idioma::tr("La primera vez se graba: unos 45 segundos, sin que se vea");
+      put(list, "saver");
+      if (busy || (r.ended && !r.good)) {
+        Hud::ItemPanel say;
+        say.tipo = Hud::ItemPanel::Nota;
+        say.rotulo = busy ? idioma::trf("Grabando {}… {} %", {r.name, std::to_string(r.percent)}) : idioma::trf("No se pudo grabar {}", {r.name});
+        put(say, "");
+      } else if (r.ended && r.good && r.name == c.file && g_wallRecorded != r.name) {   /* it is ready: it is put */
+        g_wallRecorded = r.name;
+        std::string e;
+        wallpaper::choose(g_wallConnector, pantallas::keyOf(g_wallConnector), c, &e, g_wallDepth);
+      }
     }
     return;
   }
@@ -4563,18 +4599,37 @@ static bool applyWallpaper(const std::string &id, int sub, std::string *notice) 
     if (sub == 1) {
       c.mode = wallpaper::kVideo;
       const std::vector<std::string> files = wallpaper::videos();
-      if (c.file.empty() && !files.empty()) c.file = files.front();
+      if ((c.file.empty() || c.file[0] != '/') && !files.empty()) c.file = files.front();
     } else if (sub == 2) {
       c.mode = wallpaper::kRelief;
     } else {
       c.mode = wallpaper::scenes().front();
+      if (!c.file.empty() && c.file[0] != '/') c.file.clear();
     }
   } else if (id == "scene") {
     if (sub < 0 || (size_t)sub >= wallpaper::scenes().size()) return false;
     c.mode = wallpaper::scenes()[(size_t)sub];   /* «Otros» is the first one of its list */
   } else if (id == "other") {
-    if (sub < 0 || (size_t)(sub + wallpaper::kElegant) >= wallpaper::scenes().size()) return false;
-    c.mode = wallpaper::scenes()[(size_t)(sub + wallpaper::kElegant)];
+    if (sub < 0 || (size_t)(sub + wallpaper::kElegant) > wallpaper::scenes().size()) return false;
+    if ((size_t)(sub + wallpaper::kElegant) == wallpaper::scenes().size()) {   /* XScreenSaver's, of which the first one is the toasters */
+      c.mode = wallpaper::kSaver;
+      const std::vector<wallpaper::Saver> all = wallpaper::savers();
+      if (std::none_of(all.begin(), all.end(), [&](const wallpaper::Saver &s) { return s.name == c.file; })) c.file = "flyingtoasters";
+      g_wallRecorded.clear();
+      if (!all.empty() && wallpaper::recorded(c.file).empty()) wallpaper::record(c.file, &err);
+      err.clear();
+    } else {
+      c.mode = wallpaper::scenes()[(size_t)(sub + wallpaper::kElegant)];
+    }
+  } else if (id == "saver") {
+    const std::vector<wallpaper::Saver> all = wallpaper::savers();
+    if (sub < 0 || (size_t)sub >= all.size()) return false;
+    c.mode = wallpaper::kSaver, c.file = all[(size_t)sub].name;
+    g_wallRecorded.clear();
+    if (!all[(size_t)sub].recorded && !wallpaper::record(c.file, &err)) {
+      if (notice) *notice = idioma::trf("No se pudo grabar {}", {c.file});
+      return true;
+    }
   } else if (id == "file") {
     const std::vector<std::string> files = wallpaper::videos();
     if (sub < 0 || (size_t)sub >= files.size()) return false;

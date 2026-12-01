@@ -29,11 +29,11 @@ constexpr size_t kMaxHudVerts = 65536;
 constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 = 208, kOffTun2 = 224,
                  kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
-                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496;
+                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496, kOffFolk = 512;
 /* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
    kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
    the block. */
-static_assert(kOffTun19 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
+static_assert(kOffFolk + 16 * kFolk == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
 
 /* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
 const double kNdc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
@@ -579,7 +579,7 @@ void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer u
                                  {samp, corrB_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, depth_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, finoView ? finoView : black_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, sal_.valid() ? sal_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL}};
+                                 {samp, wall_.valid() ? wall_.view : sal_.valid() ? sal_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL}};
   VkDescriptorBufferInfo bi{ubo, 0, kUboBytes};
   VkWriteDescriptorSet wr[7]{};
   for (int i = 0; i < 3; i++) {
@@ -799,6 +799,10 @@ void VkWeave::destroy() {
   finoFirma_.clear();
   finoPintado_ = false;
   dev_->destroyImg(sal_);
+  dev_->destroyImg(wall_);
+  if (wallStage_) vkDestroyBuffer(dev_->device(), wallStage_, nullptr);
+  if (wallStageMem_) vkFreeMemory(dev_->device(), wallStageMem_, nullptr);
+  wallStage_ = VK_NULL_HANDLE, wallStageMem_ = VK_NULL_HANDLE;
   sal_ = VkImg{};
   salLado_ = 0;
   if (salStage_) vkDestroyBuffer(dev_->device(), salStage_, nullptr);
@@ -1295,7 +1299,9 @@ void VkWeave::fillUbo(uint8_t *dst) {
   }
   {   /* (2.0) */
     float *t19 = (float *)(dst + kOffTun19);
-    t19[0] = scene_[2] > 0.0f ? scene_[0] : 0.0f, t19[1] = scene_[1], t19[2] = pw_ > 0 ? (float)ph_ / (float)pw_ : 0.5625f, t19[3] = scene_[2];
+    t19[0] = scene_[2] > 0.0f ? scene_[0] : 0.0f, t19[1] = scene_[1];
+    memcpy(dst + kOffFolk, folk_, sizeof folk_);
+    t19[2] = pw_ > 0 ? (float)ph_ / (float)pw_ : 0.5625f, t19[3] = scene_[2];
   }
   /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
      crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even
@@ -1319,7 +1325,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
     if (malos && avisos < 4) {
       avisos++;
       const int off = primero * 4;
-      const char *cual = kMiembro[off < 192 ? off / 64 : (off < 208 ? 3 : 4 + (off - 208) / 16)];
+      const char *cual = off >= (int)kOffFolk ? "folk" : kMiembro[off < 192 ? off / 64 : (off < 208 ? 3 : 4 + (off - 208) / 16)];
       std::fprintf(stderr,
                    "[trama vk] %d parametros de la trama no eran un numero (el primero en %s, "
                    "offset %d): se pusieron en 0 · cuadro %dx%d · conversor %.1f %.1f\n",
@@ -1563,6 +1569,7 @@ bool VkWeave::frame(std::string *err) {
   if (recEstado_ == 1 && fuenteImg && fuenteImg->valid() && recorte_.valid()) grabarRecortes(cb, *fuenteImg);
   /* (v1.26) the network's new map, before anything reads it; and the small copy requested for the next pass */
   if (mapaPorCopiar_ && depth_.valid() && mapStage_) grabarMapa(cb), mapaPorCopiar_ = false;
+  if (wallToCopy_ && wall_.valid() && wallStage_) recordWall(cb), wallToCopy_ = false;   /* (2.0) */
   if (chicoEstado_ == 1) {
     std::string e;
     if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, false, 0.0f, &e, smallPart_[2] > 0.0f ? smallPart_ : nullptr)) {
@@ -1946,6 +1953,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
   if (ok) {
     /* (v1.26) the map not copied yet (each frame's command list does it): the dump wants it now */
     if (mapaPorCopiar_ && depth_.valid() && mapStage_) grabarMapa(cb), mapaPorCopiar_ = false;
+  if (wallToCopy_ && wall_.valid() && wallStage_) recordWall(cb), wallToCopy_ = false;   /* (2.0) */
     barrier(cb, tgt.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     if (finoEnUso_) pasoFino(cb, wsetPre);
@@ -2377,6 +2385,39 @@ bool VkWeave::setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *er
     return false;
   }
   return subirMapaRG(rgba, w, h, err, 4);
+}
+
+/* (2.0) like the depth map: the image and its buffer stay, and only bytes are moved; the copy goes in the next frame's list */
+void VkWeave::recordWall(VkCommandBuffer cb) {
+  barrier(cb, wall_.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkBufferImageCopy reg{};
+  reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  reg.imageExtent = {(uint32_t)wallW_, (uint32_t)wallH_, 1};
+  vkCmdCopyBufferToImage(cb, wallStage_, wall_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  barrier(cb, wall_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+bool VkWeave::setWall(const uint8_t *rgba, int w, int h, std::string *err) {
+  if (!dev_ || !rgba || w <= 0 || h <= 0) return false;
+  const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
+  if (!wall_.valid() || w != wallW_ || h != wallH_) {
+    waitIdle();
+    wallToCopy_ = false;
+    if (wallStage_) {
+      vkDestroyBuffer(dev_->device(), wallStage_, nullptr);
+      vkFreeMemory(dev_->device(), wallStageMem_, nullptr);
+      wallStage_ = VK_NULL_HANDLE, wallStageMem_ = VK_NULL_HANDLE;
+    }
+    if (!uploadRgba8(rgba, w, h, wall_, err)) return false;
+    if (!dev_->createBuffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, wallStage_, wallStageMem_, err)) return false;
+    wallW_ = w, wallH_ = h;
+    return true;
+  }
+  void *p = nullptr;
+  if (vkMapMemory(dev_->device(), wallStageMem_, 0, n, 0, &p) != VK_SUCCESS) return false;
+  memcpy(p, rgba, (size_t)n);
+  vkUnmapMemory(dev_->device(), wallStageMem_);
+  wallToCopy_ = true;
+  return true;
 }
 
 bool VkWeave::subirMapaRG(const uint8_t *rg, int w, int h, std::string *err, int canales) {
