@@ -27,7 +27,7 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kUboBytes = 464;
+constexpr size_t kUboBytes = 496;
 
 class VkWeave {
 public:
@@ -89,6 +89,8 @@ public:
   void setAtlas(const std::vector<uint8_t> &px, int w, int h);
   void setHud(const std::vector<HudVertex> &v) { hud_ = v; }
   void setHudState(int st) { hudState_ = st; }
+  /* (v1.66) with the window in HDR10: the matrix from sRGB to the panel's colours, by rows (panel_colour.h). Before init */
+  void setPanelColours(const float m[9]) { for (int i = 0; i < 9; i++) colourM_[i] = m[i]; }
   /* (v1.58) the hub's cursor, on top of everything and woven: its tip and its length in pixels (0 = none), its colour, how much each
      eye shifts at its end and 0..1 of its ring (< 0 without it) */
   void setCursor(float x, float y, float size, const float rgb[3], float depthPx, float pulse) {
@@ -303,7 +305,8 @@ private:
   VkDescriptorSet outSet_ = VK_NULL_HANDLE;
   VkPipelineLayout outLay_ = VK_NULL_HANDLE;
   VkPipeline outPipe_ = VK_NULL_HANDLE;
-  float nativeColour_ = 1.0f;   /* how much of each eye's colour is converted to BT.2020 before the weave */
+  float nativeColour_ = 1.0f;   /* how much of each eye's colour is converted before the weave */
+  float colourM_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   /* to what: panel_colour.h, by rows */
   bool nativeThirds_ = false;   /* the workshop's three parts */
   bool nativeOff_ = false;   /* its pass could not be made: not tried again */
   bool createNativeOut(std::string *err);
@@ -326,6 +329,11 @@ private:
     float colour[4] = {0, 0, 0, 0};
     int channel = 0;
   } cursor_;
+  struct HudPush {   /* hud.vert's block */
+    float w = 0, h = 0, hdr = 0, pad = 0;
+    float m[3][4] = {};
+  };
+  HudPush hudPush(VkExtent2D ext) const;
   void drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAttachmentInfo &att, VkDescriptorSet set, VkExtent2D ext);
   VkDescriptorPool pool_ = VK_NULL_HANDLE;
 

@@ -28,11 +28,11 @@ constexpr size_t kMaxHudVerts = 65536;
 constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 = 208, kOffTun2 = 224,
                  kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
-                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448;
+                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480;
 /* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
    kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
    the block. */
-static_assert(kOffTun16 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
+static_assert(kOffTun18 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
 
 /* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
 const double kNdc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
@@ -397,7 +397,7 @@ void VkWeave::destroySwapchain() {
 }
 
 bool VkWeave::createPipelines(std::string *err) {
-  VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT, 0, 12};
+  VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(HudPush)};
   VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   pli.setLayoutCount = 1;
   pli.pSetLayouts = &srcSetLay_;
@@ -520,12 +520,18 @@ bool VkWeave::createPipelines(std::string *err) {
   return true;
 }
 
+VkWeave::HudPush VkWeave::hudPush(VkExtent2D ext) const {
+  HudPush p;
+  p.w = (float)ext.width, p.h = (float)ext.height, p.hdr = nativeOut_ ? nativeColour_ : 0.0f;
+  for (int i = 0; i < 9; i++) p.m[i / 3][i % 3] = colourM_[i];
+  return p;
+}
+
 /* (v1.66) weave.frag's toPanel, for a colour that is given from here */
-static void toPanel(float *c, float k) {
-  static const float m[9] = {0.6274f, 0.3293f, 0.0433f, 0.0691f, 0.9195f, 0.0114f, 0.0164f, 0.0880f, 0.8956f};
+static void toPanel(float *c, const float m[9], float k) {
   float l[3];
   for (int i = 0; i < 3; i++) l[i] = std::pow(std::max(c[i], 0.0f), 2.2f);
-  for (int i = 0; i < 3; i++) c[i] = std::pow(l[i] + k * (m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2] - l[i]), 1.0f / 2.2f);
+  for (int i = 0; i < 3; i++) c[i] = std::pow(std::max(0.0f, l[i] + k * (m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2] - l[i])), 1.0f / 2.2f);
 }
 
 /* (v1.58) the woven cursor, on top of what is painted: a small box, once per channel */
@@ -549,7 +555,7 @@ void VkWeave::drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAtt
   for (int c = 0; c < 3; c++) {
     CursorPush p = cursor_;
     p.channel = c;
-    if (nativeOut_) toPanel(p.colour, nativeColour_);
+    if (nativeOut_) toPanel(p.colour, colourM_, nativeColour_);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cursorPipe_[c]);
     vkCmdPushConstants(cb, cursorLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
     vkCmdDraw(cb, 3, 1, 0, 0);
@@ -1276,8 +1282,11 @@ void VkWeave::fillUbo(uint8_t *dst) {
   t11[3] = proporcion_;                     /* (v1.18) the full split one, at its proportion */
   hazAlUbo(dst);   /* (v1.18) ShaderBeam: tun12 and tun13 */
   memcpy(dst + kOffTun14, recuadro_, sizeof recuadro_);   /* (v1.18) the player's box */
-  ((float *)(dst + kOffTun16))[0] = nativeOut_ ? nativeColour_ : 0.0f;
-  ((float *)(dst + kOffTun16))[1] = nativeOut_ && nativeThirds_ ? 1.0f : 0.0f;
+  if (nativeOut_) {
+    memcpy(dst + kOffTun16, colourM_, 12), memcpy(dst + kOffTun17, colourM_ + 3, 12), memcpy(dst + kOffTun18, colourM_ + 6, 12);
+    ((float *)(dst + kOffTun16))[3] = nativeColour_;
+    ((float *)(dst + kOffTun17))[3] = nativeThirds_ ? 1.0f : 0.0f;
+  }
   /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
      crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even
      GREY screen (the sampler's neutral) instead of an image, which is exactly the "I see the viewer grey, no image". None
@@ -1287,7 +1296,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
   {
     static const char *kMiembro[] = {"campo v2", "campo v3", "rampa v4", "res",      "tun1",
                                      "tun2",      "tun3",       "tun4",       "tun5", "tun6",
-                                     "tun7",      "tun8",       "tun9", "tun10", "tun11", "tun12", "tun13", "tun14", "tun15", "tun16"};   /* one per vec4: if it is missing, a NaN there read out of bounds */
+                                     "tun7",      "tun8",       "tun9", "tun10", "tun11", "tun12", "tun13", "tun14", "tun15", "tun16", "tun17", "tun18"};   /* one per vec4: if it is missing, a NaN there read out of bounds */
     const float *fl = (float *)dst;
     int malos = 0, primero = -1;
     for (int i = 0; i < (int)(kUboBytes / 4); i++)
@@ -1623,8 +1632,8 @@ bool VkWeave::frame(std::string *err) {
     vkCmdBeginRendering(cb, &ri);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe_);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudLay_, 0, 1, &s.hud, 0, nullptr);
-    float pc[3] = {(float)ext_.width, (float)ext_.height, nativeOut_ ? nativeColour_ : 0.0f};
-    vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
+    const HudPush pc = hudPush(ext_);
+    vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, &pc);
     VkDeviceSize off = 0;
     vkCmdBindVertexBuffers(cb, 0, 1, &s.vbo, &off);
     vkCmdDraw(cb, (uint32_t)hud_.size(), 1, 0, 0);
@@ -1929,8 +1938,8 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
       vkCmdBeginRendering(cb, &ri);
       vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe_);
       vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudLay_, 0, 1, &hset, 0, nullptr);
-      float pc[3] = {(float)ext.width, (float)ext.height, nativeOut_ ? nativeColour_ : 0.0f};
-      vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
+      const HudPush pc = hudPush(ext);
+      vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, &pc);
       VkDeviceSize off = 0;
       vkCmdBindVertexBuffers(cb, 0, 1, &vbo, &off);
       vkCmdDraw(cb, (uint32_t)hud_.size(), 1, 0, 0);

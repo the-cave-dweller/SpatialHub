@@ -69,8 +69,10 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 tun15;    /* (v1.25) ShaderBeam's debug view (haz.h, Zona): x the line (to its left without the beam, to its
                       right with it) · y, z from where to where the bars' band goes · w from which x they are painted
                       (the edge of the hole the panel leaves). All in parts of the screen */
-    vec4 tun16;    /* (v1.66) with the window in HDR10 (native_out.frag): x how much of each eye's colour is taken from sRGB
-                      to BT.2020, 0 = nothing · y = 1 the workshop's three parts (ODYSSEYVK_HDR10=3) */
+    vec4 tun16;    /* (v1.66) with the window in HDR10 (native_out.frag): xyz, the matrix from sRGB to the panel's colours
+                      (panel_colour.h), row by row in tun16, tun17 and tun18 · w how much of it is applied, 0 = nothing */
+    vec4 tun17;    /* w = 1 the workshop's three parts (ODYSSEYVK_HDR10=3) */
+    vec4 tun18;
 } P;
 
 layout(location = 0) in vec2 fuv;
@@ -80,15 +82,15 @@ layout(location = 0) out vec4 o;
    in the woven image the three channels of a point may belong to different eyes, and any mix of them lights one eye with the other's */
 vec3 toPanel(vec3 c)
 {
-    float k = P.tun16.x;
-    if (P.tun16.y == 1.0) {
+    float k = P.tun16.w;
+    if (P.tun17.w == 1.0) {
         float part = fract(gl_FragCoord.x * 5.0 / P.res.x) * 3.0;
         k = part >= 1.0 && part < 2.0 ? k : 0.0;
     }
     if (k == 0.0) return c;
     vec3 l = pow(max(c, 0.0), vec3(2.2));
-    vec3 m = vec3(dot(vec3(0.6274, 0.3293, 0.0433), l), dot(vec3(0.0691, 0.9195, 0.0114), l), dot(vec3(0.0164, 0.0880, 0.8956), l));
-    return pow(mix(l, m, k), vec3(1.0 / 2.2));
+    vec3 m = vec3(dot(P.tun16.xyz, l), dot(P.tun17.xyz, l), dot(P.tun18.xyz, l));
+    return pow(max(mix(l, m, k), 0.0), vec3(1.0 / 2.2));
 }
 
 /* The source image as the converter (and flat 2D) sees it. Normally it is the whole frame. With tun10.x = 1 the frame

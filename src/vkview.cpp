@@ -22,6 +22,7 @@
 #include "trackfeed.h"
 #include "head_predictor.h"
 #endif
+#include "panel_colour.h"
 #include "session.h"
 #include "pantallas.h"
 #include "ajuste.h"
@@ -3040,6 +3041,18 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       std::fflush(stdout);
     }
   };
+  if (entornoOdyssey("ODYSSEYVK_HDR10")) {   /* (v1.66) the panel's colours, those of its EDID */
+    float m[9];
+    const std::string output = opts.output.empty() ? rig.output : opts.output;
+    if (panelcolour::ofOutput(output.empty() ? conectorConEdid("G90XF") : output, m)) {
+      wv.setPanelColours(m);
+      std::printf("[hdr10] sRGB red, green and blue in this panel: %.3f %.3f %.3f · %.3f %.3f %.3f · %.3f %.3f %.3f\n", m[0], m[3], m[6], m[1], m[4], m[7], m[2],
+                  m[5], m[8]);
+    } else {
+      wv.setPanelColours(panelcolour::kToBt2020);
+      std::printf("[hdr10] the screen's EDID does not say its colours: converted to BT.2020\n");
+    }
+  }
   if (!wv.init(dev, surface, fbW, fbH, &err)) {
     std::fprintf(stderr, "[error] trazador Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);

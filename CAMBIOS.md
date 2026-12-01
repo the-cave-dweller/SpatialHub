@@ -42,8 +42,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   de la trama** (`toPanel`, en `weave.frag`; también los textos, los botones y el cursor) y la última pasada solo escribe PQ (`native_out.frag`). Con
   `VK_EXT_hdr_metadata`, para que el escritorio no lo comprima. **PROBADO por Rodolfo** con las tres partes lado a lado: «sigue con rosa, pero nada más a la izquierda. Las otras dos ya
   son un azul más oscurito».
+- **A qué colores**: a los del panel, con los primarios de su EDID (`src/panel_colour.h`); sin ellos, a BT.2020. La primera versión convertía siempre a BT.2020, como el escritorio, y Rodolfo
+  lo notó con el ojo que ve la imagen: «en el verde como verde más claro, en el rojo como rojo más claro», el azul «tirando moradito», los blancos limpios. El monitor no deshace el
+  BT.2020: enciende sus propios primarios. Con los del EDID, un azul sRGB enciende 0,6 % de rojo (4,3 % con BT.2020) y los tres quedan junto a los que se veían antes en el 3D.
 - Está **apagado de fábrica**, y solo actúa con la pantalla en HDR y en 3D. Sin él, el dibujo sale idéntico al de la 1.65, punto por punto. Cuesta de 0,07 a 0,17 ms.
-- `ODYSSEYVK_HDR10=3`: las tres partes. `ODYSSEYVK_HDR10_COLOUR=0..1`: cuánto se convierte (0 = los colores del panel tal cual, más vivos). `ODYSSEYVK_HDR10_NITS`.
+- `ODYSSEYVK_HDR10=3`: las tres partes. `ODYSSEYVK_HDR10_COLOUR=0..1`: cuánto se convierte (0 = sin convertir, más vivos). `ODYSSEYVK_HDR10_NITS`.
 - SIN PROBAR: en un vídeo o un juego, en otro monitor, y sin KWin. La vista previa del reescalado no pasa por la conversión.
 - Anotado, sin tocar: con HDR, una orilla oscura pegada al borde derecho (ojo derecho) y más luz en los dos bordes (ojo izquierdo).
 
