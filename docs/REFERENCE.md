@@ -655,6 +655,7 @@ in 3D. The **Settings** tab also has "Update automatically" (off by default) and
 | `dividido_suavizado = si \| auto \| no` | smooth split videos: always / when needed / never |
 | `crosstalk_base = 0,013` | how much of the other eye's image to subtract (ghosting) |
 | `lente = 5,42 0,289 0,226 1,52` | the factory numbers of your unit's lens (pitch in subpixels, slant, height of the stack in cm, refractive index); without the line, the ones of the unit this was made with |
+| `probar_3d = si` | try the 3D of a monitor of the table that nobody has confirmed (see [Other glasses-free monitors](#other-glasses-free-monitors)); without it, it is a normal screen |
 | `filtro = 10` | slope of the weave filter between the two views: the change from one view to the other takes 1/slope of the cycle (Samsung's 10 is almost a step; the panel's "Smooth between the views" writes it) |
 | `profundidad_conv = 75` / `salida_conv = 50` | starting Depth and Pop-out for normal video (`_suave` smoothed split, `_sbs` split); written when you move the sliders; `profundidad_conv = auto` = automatic screen plane |
 | `hz = 165` | panel refresh rate in 3D (default 120; the G90XF also runs at 165) |
@@ -796,6 +797,29 @@ hiding it again, or clicking anywhere on the game, gives the cursor back. The se
 the same while it is open over a game: a click outside it closes it and returns control, unless you
 pin it with the pin left of its name: pinned, it stays on top and a click on the game just gives the
 game the mouse and keyboard back.
+
+## Other glasses-free monitors
+
+The Odyssey 3D is the one this was made and tested with. The Acer SpatialLabs 27 carries the same platform (Simulated Reality) and the program
+recognises it, but **nobody has tried it yet**: it is a candidate, treated as a normal screen until you ask to try its 3D. If you have one:
+
+1. `odysseyvk displays`. Under your monitor it has to say *Acer SpatialLabs 27 (ACR000n), its 3D can be tried*. If it does not, or it says that
+   the pixel size does not match, send only the report of step 2.
+2. The report: open the settings panel (`odysseyvk settings`), choose the monitor at the top and press **Port this monitor's 3D**, the button next to the bug
+   report's. GitHub opens with your monitor's EDID and its USB devices written, without serial numbers; you read it and send it.
+3. `odysseyvk ctl lens info` asks the lens board who it is. It changes nothing in the monitor. Add its output to the report, without the
+   `ChipID` and `SEChipID` lines, which are your unit's.
+4. From here on it is a trial, at your own risk. Settings → Program → **Try this monitor's 3D (unconfirmed)**, or `probar_3d = si` in
+   `serve.conf`. Then `odysseyvk ctl lens auth`, `odysseyvk ctl lens on` (text should look doubled or with vertical stripes) and
+   `odysseyvk ctl lens off`. Say what each one answered.
+5. `odysseyvk ctl camera` lists the camera's modes: what matters is whether there is one twice as wide as tall (1280x480).
+6. `odysseyvk ctl calib --out ~/.config/odysseyvk/calib` reads the calibration of your unit's camera. Do not publish those files; say only
+   whether it understood them.
+7. `odysseyvk test`, and with one eye closed press `b`: the pattern of a single eye. The lens's numbers are another monitor's, so bands are to be
+   expected; how many and which way they lean is what is needed to work yours out.
+
+If anything looks wrong, turn the switch off or `odysseyvk ctl lens off`; turning the monitor off and on leaves the lens as it was. A lens board with
+the USB id `04d8:eb50` is not used: it is a generic id and no command is sent to it.
 
 ## Documentation
 
