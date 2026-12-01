@@ -590,7 +590,7 @@ automáticamente» (apagado de fábrica) y **Desinstalar**.
 Actualizar baja la rama main a `~/.local/share/odysseyvk/fuente`, compila, instala (polkit pide tu
 clave en una ventana: es lo único que no puede hacer solo) y reinicia el servicio; el vídeo o juego
 que estuviera en 3D se reabre. Desde la terminal: `odysseyvk update` (registro en
-`~/.local/state/odysseyvk/actualizar.log`) y `odysseyvk uninstall` (hasta la 1.22, `actualizar` y `desinstalar`, que
+`~/.local/state/odysseyvk/actualizar.log`) y `odysseyvk uninstall` (desde la 1.93, `uninstall all` quita también MAKO, MAKO FG y los efectos de las fuentes, `--dry` solo lo dice, y antes se limpian las líneas de Steam, con Steam cerrado; hasta la 1.22, `actualizar` y `desinstalar`, que
 siguen valiendo). En `serve.conf`:
 `actualizaciones = no` apaga la tarjeta, `actualizar_auto = si` instala sin preguntar.
 

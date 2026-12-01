@@ -510,7 +510,7 @@ the factory) and **Uninstall**.
 
 Updating downloads the main branch to `~/.local/share/odysseyvk/fuente`, builds, installs (polkit asks for your password in a window: it is the only thing
 it cannot do by itself) and restarts the service; the video or game that was in 3D is reopened. From the terminal: `odysseyvk update` (log in
-`~/.local/state/odysseyvk/actualizar.log`) and `odysseyvk uninstall` (up to 1.22, `actualizar` and `desinstalar`, which are still valid). In `serve.conf`:
+`~/.local/state/odysseyvk/actualizar.log`) and `odysseyvk uninstall` (since 1.93, `uninstall all` also removes MAKO, MAKO FG and the effects of the sources, `--dry` only says it, and Steam's lines are cleaned first, with Steam closed; up to 1.22, `actualizar` and `desinstalar`, which are still valid). In `serve.conf`:
 `actualizaciones = no` turns the card off, `actualizar_auto = si` installs without asking.
 
 ## Which is the corner's indicator

@@ -22,6 +22,7 @@ odysseyvk ctl barra guardar [N]      # keep N small frames to tune the player-ba
 odysseyvk mapa frame.png --sueltas   # depth maps of still images, to inspect
 odysseyvk update                     # download, build, install the latest version, restart
 odysseyvk uninstall                  # remove program, service and network (config stays)
+odysseyvk uninstall all              # also MAKO, MAKO FG and the effects of the sources (--dry: only say it)
                                      # (up to 1.22 these are `actualizar` and `desinstalar`, which still work)
 ```
 

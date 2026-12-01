@@ -29,6 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.93: «Desinstalar todo», y las líneas de Steam limpias al desinstalar (v1.93)
+
+- Rodolfo: «da un boton aparte que se llame desinstalar todo y quite cualquier complemento instalado por el hub, como mako». En Ajustes → Desinstalar, debajo del de siempre (y `odysseyvk uninstall all`): además del programa, MAKO (su paquete, con la misma clave, o su propio desinstalador), MAKO FG, los efectos bajados de las fuentes (solo los que siguen como vinieron: los tuyos y los que cambiaste se quedan) y las cachés. Dos clics en 12 s; tu configuración se queda en `~/.config/spatialhub`. `--dry` dice lo que haría sin tocar nada.
+- **Al desinstalar, también con el botón de antes, se limpian las líneas de Steam**: con MAKO o Neural Forge pasan por `odysseyvk juego`, y sin el programa esos juegos no arrancaban. Se quitan solo lo nuestro y, con todo, lo de MAKO (`ownlist::withoutUs`); lo demás queda igual, con copia de lo que había. Con Steam abierto se pide cerrarlo antes (al cerrarse volvería a escribir las de antes).
+- El desinstalador de antes dejaba `odysseyvk-panel` en el sistema: ya lo quita.
+- No se ha ejecutado una desinstalación de verdad: probado en seco y la limpieza de las líneas, aparte (`tools/prueba_ownlist.cpp`).
+
 ## Versión 1.92: en el CRT, la proporción del monitor es la del sistema; la que se elige es la del reescalado (v1.92)
 
 - Rodolfo, de la 1.91: «recuerda que proporcion de este monitor en un crt siempre es la del sistema, pero es la proporcion a la que se desea hacer upscale la que debe ser dinamica». La del monitor sale del modo en que lo tiene el sistema en ese momento (lo dice el compositor, también si el CRT está en 1600×1200, en 1280×1024 —5:4— o en un modo que no es 4:3, y entonces es una pantalla como las demás), no de su EDID. «Proporción en este monitor» pasa a llamarse «Proporción a la que se reescala», y dice a qué tamaño sale cada una en ese modo: en 2048×1536, 4:3 a 2048×1536, 16:10 a 2048×1280 y 16:9 a 2048×1152 (`aspect::upscaled`). «Resolución del juego» ofrece las de esa proporción y dice a qué se reescala cada una; con FSR o NIS, solo las menores. El resumen de la sección también: «1600×1000 → 2048×1280».

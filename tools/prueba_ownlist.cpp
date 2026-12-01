@@ -68,6 +68,16 @@ int main() {
   CHECK(typed(kVariables, "DXVK_HUD=fps PROTON_LOG=1 DXVK_HUD=fps").size() == 2 && typed(kCommands, "gamemoderun mangohud").size() == 2 && typed(kOptions, "-w 2560 -h 1440").size() == 2,
         "several typed at once are added one by one");
 
+  /* uninstalling */
+  CHECK(withoutUs("ODYSSEYVK=1 ENABLE_MAKO=1 MAKO_FG_HOST=/home/u/.local/share/odysseyvk/mako-fg/mako-fg-host odysseyvk juego %command%", false) == "ENABLE_MAKO=1 %command%", "without us: the wrapper, our variables and our generator");
+  CHECK(withoutUs("ODYSSEYVK=1 ENABLE_MAKO=1 DISABLE_LSFGVK=1 MAKO_FG_HOST=/opt/x odysseyvk juego %command%", true).empty(), "and MAKO's: nothing is left");
+  CHECK(withoutUs("gamescope -f -- env ODYSSEYVK=1 DXVK_HUD=fps /usr/local/bin/odysseyvk juego gamemoderun %command% -dx12 odysseyvk juego", false) ==
+            "gamescope -f -- env DXVK_HUD=fps gamemoderun %command% -dx12 odysseyvk juego",
+        "the rest stays as it was, and what the game is handed is not touched");
+  CHECK(withoutUs("MANGOHUD=1 %command% --x", true) == "MANGOHUD=1 %command% --x" && withoutUs("", true).empty() && withoutUs("%command%", true).empty(), "a line without us stays the same");
+  CHECK(withoutUs("odysseyvk juego %command%; echo hi", false) == "%command%; echo hi", "one that cannot be read only loses the wrapper");
+  CHECK(withoutUs("WINEDLLOVERRIDES=\"a=n;b=n\" ODYSSEYVK_FPS=60 odysseyvk juego %command%", false) == "WINEDLLOVERRIDES=\"a=n;b=n\" %command%", "with its quotes");
+
   /* what was changed in Steam */
   auto all = [](const std::vector<std::string> &v) {
     std::string t;

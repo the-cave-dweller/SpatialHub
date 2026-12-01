@@ -2792,8 +2792,76 @@ static int cmdVolver(int argc, char **argv) {
 /* ---- `odysseyvk desinstalar` (v0.95) ---------------------------------------------------------- Removes the service, the
    menu launcher and the icon, the depth network and the downloaded source, and through pkexec the binary, the udev rule and
    the system's data. The configuration and the calibration in ~/.config/spatialhub stay, in case it is installed again. */
+/* (v1.93) the pacman packages that bring MAKO's layer (and the 32-bit one if it is there); empty = nobody knows who put it */
+static std::string makoPackages() {
+  std::string packages;
+  for (const std::string &l : {mako::biblioteca(), std::string("/usr/lib32/libmako-render.so")}) {
+    if (l.empty() || !fileExists(l)) continue;
+    if (FILE *f = ::popen(("pacman -Qqo " + comilla(l) + " 2>/dev/null").c_str(), "r")) {
+      char b[256];
+      while (std::fgets(b, sizeof b, f)) {
+        const std::string p = strTrim(b);
+        if (!p.empty() && packages.find(" " + p + " ") == std::string::npos) packages += " " + p + " ";
+      }
+      ::pclose(f);
+    }
+  }
+  return strTrim(packages);
+}
+/* (v1.93) `all` (or `todo`): with what the hub installed or manages besides itself (MAKO and its generator, the effects of the public
+   sources, the downloads' caches). Rodolfo: «da un boton aparte que se llame desinstalar todo y quite cualquier complemento instalado por el
+   hub, como mako». `--dry`: only what would be done. And always, first, Steam's lines without our wrapper: without the program, a game whose
+   line says `odysseyvk juego %command%` does not start. With Steam open they cannot be written (it would put them back on closing), so it is
+   asked to be closed; `--force` goes on */
 static int cmdDesinstalar(int argc, char **argv) {
-  (void)argc, (void)argv;
+  bool all = false, dry = false, force = false;
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    all = all || a == "all" || a == "todo", dry = dry || a == "--dry", force = force || a == "--force";
+  }
+  const std::map<std::string, std::string> lines = integ::linesWithoutUs(all);
+  if (!lines.empty()) {
+    std::printf("[uninstall] %zu Steam launch lines carry something of OdysseyVK%s\n", lines.size(), all ? " or MAKO" : "");
+    if (dry) {
+      for (const auto &[id, line] : lines) std::printf("  %s  %s\n", id.c_str(), line.empty() ? "(nothing)" : line.c_str());
+    } else if (integ::steamAbierto() && !force) {
+      std::fprintf(stderr, "[uninstall] close Steam first: its launch lines go through `odysseyvk`, and without it those games do not start (--force to go on)\n");
+      avisoEscritorio(idioma::tr("Cierra Steam antes de desinstalar"), idioma::tr("Las opciones de lanzamiento de tus juegos pasan por OdysseyVK y sin él no arrancarían: con Steam cerrado se limpian solas."));
+      return 3;
+    } else {
+      std::string copy, err;
+      if (!integ::steamAbierto() && !integ::escribirSteam(lines, &copy, &err)) std::fprintf(stderr, "[uninstall] Steam's lines: %s\n", err.c_str());
+      else if (!copy.empty()) std::printf("[uninstall] Steam's lines are clean (what there was: %s)\n", copy.c_str());
+    }
+  }
+  std::string makoRoot;   /* MAKO's package, with the same password */
+  if (all) {
+    const char *h = std::getenv("HOME");
+    const std::string own = std::string(h ? h : "") + "/.local/bin/mako-installer";
+    if (fileExists(own)) {
+      std::printf("[uninstall] MAKO: %s --uninstall\n", own.c_str());
+      if (!dry && std::system((comilla(own) + " --uninstall").c_str()) != 0) std::fprintf(stderr, "[uninstall] MAKO's uninstaller did not end well\n");
+    } else if (const std::string packages = makoPackages(); !packages.empty()) {
+      std::printf("[uninstall] MAKO: pacman -R %s\n", packages.c_str());
+      makoRoot = "pacman -R --noconfirm " + packages + "; ";
+    } else if (!mako::biblioteca().empty()) {
+      std::fprintf(stderr, "[uninstall] MAKO stays: nobody knows who put %s\n", mako::biblioteca().c_str());
+    }
+    /* the effects of the public sources: those whose content is theirs (what was edited, or put by hand, stays) */
+    for (const auto &[id, state] : efectos::leerFuentes()) {
+      if (!state.error.empty() || state.total <= state.nuevos) continue;
+      std::printf("[uninstall] effects of %s: %d files\n", id.c_str(), state.total - state.nuevos);
+      if (dry) continue;
+      int n = 0;
+      std::string err;
+      if (!efectos::quitarFuente(id, &n, &err)) std::fprintf(stderr, "[uninstall] the effects of %s stay: %s\n", id.c_str(), err.c_str());
+      else std::system(("rm -rf " + comilla(efectos::carpeta() + "/Quitadas/" + id)).c_str());
+    }
+  }
+  if (dry) {
+    std::printf("[uninstall] and the program, its service, its layers, the networks, MAKO FG and the kept versions%s. The settings stay in %s\n", all ? ", with the caches" : "", confdir::ofHome().c_str());
+    return 0;
+  }
   const char *home = std::getenv("HOME");
   const std::string casa = home ? home : "/tmp";
   char propio[512] = {0};
@@ -2816,7 +2884,11 @@ static int cmdDesinstalar(int argc, char **argv) {
   std::system(("rm -f " + comilla(datos + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_mako_contado.json") + " " +
                comilla(datos + "/vulkan/explicit_layer.d/VkLayer_odysseyvk_contador.json") + "; rm -rf " +
                comilla(datos + "/odysseyvk/mako-fg")).c_str());
-  const std::string raiz = "pkexec sh -c " + comilla("rm -f " + comilla(bindir + "/odysseyvk") + " " + comilla(bindir + "/odysseyvk-ajustes") +
+  if (all) {   /* the caches of what was downloaded, and what MAKO FG left half way */
+    const char *xc = std::getenv("XDG_CACHE_HOME");
+    std::system(("rm -rf " + comilla((xc && *xc ? std::string(xc) : casa + "/.cache") + "/odysseyvk") + " " + comilla(datos + "/odysseyvk")).c_str());
+  }
+  const std::string raiz = "pkexec sh -c " + comilla(makoRoot + "rm -f " + comilla(bindir + "/odysseyvk") + " " + comilla(bindir + "/odysseyvk-panel") + " " + comilla(bindir + "/odysseyvk-ajustes") +
                                                       " /etc/udev/rules.d/70-odysseyvk.rules /etc/modules-load.d/odysseyvk.conf; rm -rf " + comilla(prefijo + "/share/odysseyvk") +
                                                       " " + comilla(prefijo + "/lib/odysseyvk"));
   const int rc = std::system(raiz.c_str());
@@ -3857,22 +3929,10 @@ static int cmdMako(int argc, char **argv) {
       como = suyo + " --uninstall";
       rc = std::system((comilla(suyo) + " --uninstall").c_str());
     } else if (!lib.empty()) {
-      /* the pacman packages that bring its library (and the 32-bit one if it is there) */
-      std::string paquetes;
-      for (const std::string &l : {lib, std::string("/usr/lib32/libmako-render.so")}) {
-        if (!fileExists(l)) continue;
-        if (FILE *f = ::popen(("pacman -Qqo " + comilla(l) + " 2>/dev/null").c_str(), "r")) {
-          char b[256];
-          while (std::fgets(b, sizeof b, f)) {
-            std::string p = strTrim(b);
-            if (!p.empty() && paquetes.find(" " + p + " ") == std::string::npos) paquetes += " " + p + " ";
-          }
-          ::pclose(f);
-        }
-      }
-      if (!strTrim(paquetes).empty()) {
-        como = "pacman -R" + paquetes;
-        rc = std::system(("pkexec pacman -R --noconfirm" + paquetes).c_str());
+      const std::string paquetes = makoPackages();
+      if (!paquetes.empty()) {
+        como = "pacman -R " + paquetes;
+        rc = std::system(("pkexec pacman -R --noconfirm " + paquetes).c_str());
       } else {
         como = "no se sabe quien puso " + lib;
         rc = 1;
