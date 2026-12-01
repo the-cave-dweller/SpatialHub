@@ -1,0 +1,1761 @@
+/* integraciones.cpp — see integraciones.h */
+#include "integraciones.h"
+
+#include "anticheat.h"
+#include "paramspropios.h"
+#include "mako.h"   /* (v1.18) MAKO_FG_HOST, the MAKO generator OdysseyVK installs */
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <fcntl.h>
+#include <filesystem>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "ajuste.h"
+#include "pantallas.h"
+#include "util.h"
+
+namespace integ {
+namespace {
+
+/* the variables with a switch of their own, in the order they go in the line */
+struct Variable {
+  const char *clave, *nombre;
+};
+const Variable kVariables[] = {{"odysseyvk", "ODYSSEYVK"},
+                               {"mangohud", "MANGOHUD"},
+                               {"vkdaedalus", "ENABLE_VKDAEDALUS"},
+                               {"neural_forge", "NEURAL_FORGE_ENABLE"},
+                               {"vkbasalt", "ENABLE_VKBASALT"},
+                               {"mako", "ENABLE_MAKO"}};   /* (v1.18) MAKO's frame generation */
+
+bool esAppid(const std::string &s) {
+  return !s.empty() && s.size() < 12 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
+}
+bool esNumero(const std::string &s) { return esAppid(s) && s.size() < 6; }
+
+std::string unir(const std::vector<std::string> &v) {
+  std::string s;
+  for (const std::string &x : v) {
+    if (x.empty()) continue;
+    if (!s.empty()) s += ' ';
+    s += x;
+  }
+  return s;
+}
+
+/* «2048x1536» → 2048 and 1536 */
+bool medida(const std::string &s, std::string &w, std::string &h) {
+  const size_t x = s.find('x');
+  if (x == std::string::npos) return false;
+  w = s.substr(0, x), h = s.substr(x + 1);
+  return esNumero(w) && esNumero(h);
+}
+
+/* a value the Steam line carries as it is or between double quotes */
+bool sinComillas(const std::string &v) {
+  if (v.empty()) return false;
+  for (unsigned char c : v)
+    if (!(std::isalnum(c) || std::strchr("._,+-/:@%=^~", c) || c >= 0x80)) return false;
+  return true;
+}
+std::string citar(const std::string &v) {
+  if (sinComillas(v)) return v;
+  std::string s = "\"";
+  for (char c : v) {
+    if (c == '"' || c == '\\' || c == '$' || c == '`') s += '\\';
+    s += c;
+  }
+  return s + "\"";
+}
+
+/* ---- the launch line, split the way a shell splits it ---- */
+struct Pieza {
+  std::string texto;   /* without quotes */
+  size_t ini = 0, fin = 0;   /* where it is in the line, with its quotes */
+};
+/* false if the line carries something not modelled: `;`, `&`, `|`, redirections, `$(...)`, unclosed quotes */
+bool partir(const std::string &s, std::vector<Pieza> &out) {
+  out.clear();
+  size_t i = 0;
+  while (i < s.size()) {
+    while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
+    if (i >= s.size()) break;
+    Pieza p;
+    p.ini = i;
+    if (s[i] == '#') return false;   /* a comment */
+    while (i < s.size() && !std::isspace((unsigned char)s[i])) {
+      const char c = s[i];
+      if (c == '\'') {
+        const size_t q = s.find('\'', i + 1);
+        if (q == std::string::npos) return false;
+        p.texto += s.substr(i + 1, q - i - 1);
+        i = q + 1;
+      } else if (c == '"') {
+        i++;
+        while (i < s.size() && s[i] != '"') {
+          if (s[i] == '\\' && i + 1 < s.size() && std::strchr("\"\\$`", s[i + 1])) {
+            p.texto += s[i + 1];
+            i += 2;
+            continue;
+          }
+          if (s[i] == '`' || (s[i] == '$' && i + 1 < s.size() && s[i + 1] == '(')) return false;
+          p.texto += s[i++];
+        }
+        if (i >= s.size()) return false;
+        i++;
+      } else if (c == '\\') {
+        if (i + 1 < s.size()) p.texto += s[i + 1];
+        i += 2;
+      } else if (std::strchr(";&|<>()`", c) || (c == '$' && i + 1 < s.size() && s[i + 1] == '(')) {
+        return false;
+      } else {
+        p.texto += c;
+        i++;
+      }
+    }
+    p.fin = std::min(i, s.size());
+    out.push_back(p);
+  }
+  return true;
+}
+
+bool esAsignacion(const std::string &x) {
+  const size_t ig = x.find('=');
+  if (ig == std::string::npos || ig == 0) return false;
+  if (!(std::isalpha((unsigned char)x[0]) || x[0] == '_')) return false;
+  for (size_t k = 1; k < ig; k++)
+    if (!(std::isalnum((unsigned char)x[k]) || x[k] == '_')) return false;
+  return true;
+}
+
+std::string nombreBase(const std::string &s) {
+  const size_t b = s.rfind('/');
+  return b == std::string::npos ? s : s.substr(b + 1);
+}
+
+/* ---- VDF (Steam's text files), with where each thing is so that it can be changed ---- */
+struct NodoVdf {
+  std::string clave;
+  bool objeto = false;
+  std::string valor;               /* without escapes */
+  size_t valIni = 0, valFin = 0;   /* the value between its quotes */
+  size_t abre = 0, cierra = 0;     /* the braces */
+  std::vector<NodoVdf> hijos;
+  const NodoVdf *hijo(const std::string &k) const {
+    for (const NodoVdf &h : hijos)
+      if (strLower(h.clave) == strLower(k)) return &h;
+    return nullptr;
+  }
+};
+
+struct LectorVdf {
+  const std::string &t;
+  size_t i = 0;
+  enum Tipo { Fin, Texto, Abre, Cierra };
+  struct Ficha {
+    Tipo tipo = Fin;
+    std::string texto;
+    size_t ini = 0, fin = 0;
+  };
+  explicit LectorVdf(const std::string &txt) : t(txt) {}
+  Ficha siguiente() {
+    for (;;) {
+      while (i < t.size() && std::isspace((unsigned char)t[i])) i++;
+      if (i + 1 < t.size() && t[i] == '/' && t[i + 1] == '/') {
+        while (i < t.size() && t[i] != '\n') i++;
+        continue;
+      }
+      break;
+    }
+    Ficha f;
+    f.ini = i;
+    if (i >= t.size()) return f;
+    if (t[i] == '{' || t[i] == '}') {
+      f.tipo = t[i] == '{' ? Abre : Cierra;
+      f.fin = ++i;
+      return f;
+    }
+    f.tipo = Texto;
+    if (t[i] == '"') {
+      i++;
+      while (i < t.size() && t[i] != '"') {
+        if (t[i] == '\\' && i + 1 < t.size()) {
+          const char e = t[i + 1];
+          f.texto += e == 'n' ? '\n' : (e == 't' ? '\t' : e);
+          i += 2;
+          continue;
+        }
+        f.texto += t[i++];
+      }
+      if (i < t.size()) i++;
+    } else {
+      while (i < t.size() && !std::isspace((unsigned char)t[i]) && t[i] != '{' && t[i] != '}' && t[i] != '"') f.texto += t[i++];
+    }
+    f.fin = i;
+    return f;
+  }
+  /* an object's pairs, up to its closing brace (or the end) */
+  bool objeto(NodoVdf &n, bool raiz, std::string *err) {
+    for (;;) {
+      Ficha k = siguiente();
+      if (k.tipo == Fin) {
+        if (raiz) return true;
+        if (err) *err = "el fichero se corta a medio objeto";
+        return false;
+      }
+      if (k.tipo == Cierra) {
+        if (raiz) {
+          if (err) *err = "una llave de cierre de mas";
+          return false;
+        }
+        n.cierra = k.ini;
+        return true;
+      }
+      if (k.tipo != Texto) {
+        if (err) *err = "una llave donde iba una clave";
+        return false;
+      }
+      NodoVdf h;
+      h.clave = k.texto;
+      Ficha v = siguiente();
+      if (v.tipo == Abre) {
+        h.objeto = true;
+        h.abre = v.ini;
+        if (!objeto(h, false, err)) return false;
+      } else if (v.tipo == Texto) {
+        h.valor = v.texto;
+        h.valIni = v.ini, h.valFin = v.fin;
+        /* a platform condition behind the value ([$WIN32]): skipped */
+        const size_t guarda = i;
+        Ficha c = siguiente();
+        if (!(c.tipo == Texto && !c.texto.empty() && c.texto[0] == '[')) i = guarda;
+      } else {
+        if (err) *err = "una clave sin valor";
+        return false;
+      }
+      n.hijos.push_back(std::move(h));
+    }
+  }
+};
+
+bool parsearVdf(const std::string &txt, NodoVdf &raiz, std::string *err) {
+  raiz = NodoVdf{};
+  raiz.objeto = true;
+  LectorVdf l(txt);
+  return l.objeto(raiz, true, err);
+}
+
+std::string escaparVdf(const std::string &s) {
+  std::string o;
+  for (char c : s) {
+    if (c == '"' || c == '\\') o += '\\';
+    o += c;
+  }
+  return o;
+}
+
+/* localconfig.vdf's apps object: UserLocalConfigStore → Software → Valve → Steam → apps */
+const NodoVdf *appsDe(const NodoVdf &raiz) {
+  const NodoVdf *n = raiz.hijo("UserLocalConfigStore");
+  for (const char *k : {"Software", "Valve", "Steam", "apps"}) {
+    if (!n) return nullptr;
+    n = n->hijo(k);
+  }
+  return n && n->objeto ? n : nullptr;
+}
+
+/* (v1.34) what each game has besides its launch options: UserLocalConfigStore/apps */
+const NodoVdf *ajustesDeApps(const NodoVdf &raiz) {
+  const NodoVdf *n = raiz.hijo("UserLocalConfigStore");
+  n = n ? n->hijo("apps") : nullptr;
+  return n && n->objeto ? n : nullptr;
+}
+const NodoVdf *superposicionDe(const NodoVdf &raiz, const std::string &id) {
+  const NodoVdf *as = ajustesDeApps(raiz);
+  const NodoVdf *a = as ? as->hijo(id) : nullptr;
+  const NodoVdf *o = a && a->objeto ? a->hijo("OverlayAppEnable") : nullptr;
+  return o && !o->objeto ? o : nullptr;
+}
+
+/* the indentation of the line where `pos` is (the tabs at the beginning) */
+std::string sangriaDe(const std::string &t, size_t pos) {
+  size_t ini = t.rfind('\n', pos == 0 ? 0 : pos - 1);
+  ini = ini == std::string::npos ? 0 : ini + 1;
+  size_t k = ini;
+  while (k < t.size() && (t[k] == '\t' || t[k] == ' ')) k++;
+  return t.substr(ini, k - ini);
+}
+size_t inicioDeLinea(const std::string &t, size_t pos) {
+  const size_t p = t.rfind('\n', pos == 0 ? 0 : pos - 1);
+  return p == std::string::npos ? 0 : p + 1;
+}
+
+bool leerFichero(const std::string &ruta, std::string &txt, struct stat *sb = nullptr) {
+  if (sb && ::stat(ruta.c_str(), sb) != 0) return false;
+  return readSmallFile(ruta, txt);
+}
+
+/* writes apart and changes the file in one go, with the permissions it had */
+bool escribirDeGolpe(const std::string &ruta, const std::string &txt, mode_t modo, std::string *err) {
+  const std::string tmp = ruta + ".odysseyvk-nuevo";
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, modo);
+  if (fd < 0) {
+    if (err) *err = tmp + ": " + std::strerror(errno);
+    return false;
+  }
+  size_t hecho = 0;
+  while (hecho < txt.size()) {
+    const ssize_t n = ::write(fd, txt.data() + hecho, txt.size() - hecho);
+    if (n <= 0) {
+      if (err) *err = tmp + ": " + std::strerror(errno);
+      ::close(fd);
+      ::unlink(tmp.c_str());
+      return false;
+    }
+    hecho += (size_t)n;
+  }
+  ::fchmod(fd, modo);
+  ::fsync(fd);
+  ::close(fd);
+  if (::rename(tmp.c_str(), ruta.c_str()) != 0) {
+    if (err) *err = ruta + ": " + std::strerror(errno);
+    ::unlink(tmp.c_str());
+    return false;
+  }
+  return true;
+}
+
+std::string rutaMarca() { return rutaEstadoOdyssey("integraciones-pendiente"); }
+
+}  // namespace
+
+/* ------------------------------------------------------------------------------------------------ */
+
+const std::vector<std::string> &claves() {
+  static const std::vector<std::string> k = {"odysseyvk", "mangohud",   "vkdaedalus", "neural_forge", "nf_offload", "juego_tarjeta", "vkbasalt", "mako",
+                                             "otros",     "vkdaedalus_run", "comando", "gamescope",  "reescalado",
+                                             "filtro",    "render",     "salida",     "escala",       "pantalla_completa",
+                                             "cursor",    "gs_otros",   "opciones",   "hdr_gamescope", "hdr_juego",
+                                             "fps",       "vrr",        "superposicion"};   /* (v1.27) gamescope's FPS limit and adaptive sync */
+  return k;
+}
+
+const Ajustes &deFabrica() {
+  /* (v1.16) ODYSSEYVK=1 was always on and then became an option again (Rodolfo: «stop putting the odyssey
+     parameter by yourself, return it as an option»): by default, off */
+  static const Ajustes a = {{"odysseyvk", "0"},       {"mangohud", "0"},        {"vkdaedalus", "0"},
+                            {"neural_forge", "0"},    {"nf_offload", "0"},      {"juego_tarjeta", ""},    {"vkbasalt", "0"},        {"mako", "0"},        {"otros", ""},
+                            {"vkdaedalus_run", "0"},  {"comando", ""},          {"gamescope", "0"},
+                            {"reescalado", "0"},      {"filtro", "fsr"},        {"render", "2048x1536"},
+                            {"salida", "3840x2160"},  {"escala", "stretch"},    {"pantalla_completa", "1"},
+                            {"cursor", "1"},          {"gs_otros", ""},         {"opciones", ""},
+                            {"hdr_gamescope", "0"},   {"hdr_juego", "0"},   /* (v1.18) HDR: see linea() */
+                            {"fps", "auto"},          {"vrr", "0"},
+                            /* (v1.36) Steam's overlay, with gamescope: on by default (see superposicionApagada) */
+                            {"superposicion", "1"}};
+  return a;
+}
+
+bool esInterruptor(const std::string &c) {
+  return c == "odysseyvk" || c == "mangohud" || c == "vkdaedalus" || c == "neural_forge" || c == "nf_offload" || c == "vkbasalt" || c == "mako" ||
+         c == "vkdaedalus_run" || c == "gamescope" || c == "reescalado" || c == "pantalla_completa" || c == "cursor" ||
+         c == "hdr_gamescope" || c == "hdr_juego" || c == "vrr" || c == "superposicion";
+}
+
+const std::vector<Resolucion> &resoluciones() {
+  /* (v1.18) and 6K and 8K (Rodolfo: «para Gamescope tambien añade resolucion 6K y 8K, porque creo que llegamos hasta 4K»):
+     as render they are supersampling (the game draws larger than the screen and gamescope brings it down); as output, for a
+     screen that has them */
+  static const std::vector<Resolucion> r = {{"HD", "1280x720"},   {"HD+", "1600x900"},  {"FHD", "1920x1080"},
+                                            {"QXGA", "2048x1536"}, {"QHD", "2560x1440"}, {"4K", "3840x2160"},
+                                            {"6K", "5760x3240"},   {"8K", "7680x4320"}};
+  return r;
+}
+
+/* ---- integraciones.conf ---- */
+std::string rutaConf() { return rutaConfigOdyssey("integraciones.conf"); }
+
+Estado cargar() {
+  Estado e;
+  e.todos = deFabrica();
+  std::string txt;
+  if (!readSmallFile(rutaConf(), txt)) return e;
+  std::string seccion;
+  size_t p = 0;
+  while (p < txt.size()) {
+    size_t q = txt.find('\n', p);
+    if (q == std::string::npos) q = txt.size();
+    const std::string t = strTrim(txt.substr(p, q - p));
+    p = q + 1;
+    if (t.empty() || t[0] == '#') continue;
+    if (t.front() == '[' && t.back() == ']') {
+      seccion = strTrim(t.substr(1, t.size() - 2));
+      continue;
+    }
+    const size_t ig = t.find('=');
+    if (ig == std::string::npos) continue;
+    const std::string k = strTrim(t.substr(0, ig)), v = strTrim(t.substr(ig + 1));
+    if (seccion == "todos") {
+      if (deFabrica().count(k)) e.todos[k] = v;
+    } else if (esAppid(seccion)) {
+      Juego &j = e.juegos[seccion];
+      if (k == ".linea_steam") j.lineaSteam = v, j.visto = true;
+      else if (k == ".propia") j.propia = v == "1";
+      else if (k == ".nf_exe") j.nfExe = v;
+      else if (k == ".nf_gpu") j.nfGpu = v;
+      else if (deFabrica().count(k)) j.propios[k] = v;
+    }
+  }
+  return e;
+}
+
+bool guardar(const Estado &e, std::string *err) {
+  std::string t =
+      "# OdysseyVK · Integraciones (the panel's tab): what goes in the Steam launch options.\n"
+      "# [todos] holds for every game; each [appid] carries its own (what differs from [todos]) and, behind a dot, the\n"
+      "# last thing seen in its Steam line. It can be edited by hand with the panel closed.\n\n[todos]\n";
+  for (const std::string &k : claves()) {
+    const auto it = e.todos.find(k);
+    t += k + " = " + (it == e.todos.end() ? deFabrica().at(k) : it->second) + "\n";
+  }
+  for (const auto &[id, j] : e.juegos) {
+    if (!j.visto && j.propios.empty()) continue;
+    t += "\n[" + id + "]\n";
+    for (const std::string &k : claves())
+      if (const auto it = j.propios.find(k); it != j.propios.end()) t += k + " = " + it->second + "\n";
+    if (j.visto) t += ".linea_steam = " + j.lineaSteam + "\n";
+    if (j.propia) t += ".propia = 1\n";
+    if (!j.nfExe.empty()) t += ".nf_exe = " + j.nfExe + "\n";
+    if (!j.nfGpu.empty()) t += ".nf_gpu = " + j.nfGpu + "\n";
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(rutaConf()).parent_path(), ec);
+  return escribirDeGolpe(rutaConf(), t, 0644, err);
+}
+
+Ajustes efectivo(const Estado &e, const std::string &appid) {
+  Ajustes a = deFabrica();
+  for (const auto &[k, v] : e.todos) a[k] = v;
+  if (!appid.empty())
+    if (const auto it = e.juegos.find(appid); it != e.juegos.end()) {
+      for (const auto &[k, v] : it->second.propios) a[k] = v;
+      /* (v1.25) «Reescalar con: Nada» (or MAKO) in a game, with gamescope set in «todos» because of its upscaling: the game
+         only said `reescalado = 0` and kept inheriting gamescope, so it opened inside gamescope at the render resolution
+         and stretched without a filter (SEEN on 29 Nov in what was pending to be written: Cyberpunk, «lo suyo:
+         reescalado=0», came out with `gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch`). The game that removes the
+         upscaling and says nothing about gamescope goes without it; to have it without upscaling its switch is set in the
+         game (fijar() notes it even if it matches everybody's) */
+      const auto &pr = it->second.propios;
+      const auto r = pr.find("reescalado");
+      if (r != pr.end() && r->second == "0" && !pr.count("gamescope")) a["gamescope"] = "0";
+    }
+  /* (v1.18) Rodolfo: «los juegos con dlss que tienen anticheat deberían usar una alternativa para la profundidad y que no
+     se detecte». In a game with anticheat our layer does not go in, however its switch is (everybody's or its own): its
+     line comes out without ODYSSEYVK=1 (nor ODYSSEYVK_CONTAR_MAKO=1, which comes from it) and the depth is set by the
+     network, from outside. What the user left on is kept as it is, in case the game loses the anticheat */
+  if (a["odysseyvk"] == "1" && !sinCapa(appid).empty()) a["odysseyvk"] = "0";
+  return a;
+}
+
+std::string sinCapa(const std::string &appid) { return appid.empty() ? std::string() : anticheat::deJuego(appid); }
+
+/* (v1.25) see integraciones.h and linea() */
+bool makoGenera(const Estado &e, const std::string &appid) {
+  if (appid.empty() || !mako::instalado()) return false;
+  const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
+  if (exe.empty()) return false;
+  const mako::Perfil p = mako::leer(exe);
+  return p.existe && p.puesta;
+}
+Ajustes paraLinea(const Estado &e, const std::string &appid) {
+  Ajustes a = efectivo(e, appid);
+  if (!mako::instalado()) a["mako"] = "0";
+  else if (a["gamescope"] != "1") a["mako"] = "1";
+  else a["mako"] = makoGenera(e, appid) || sinCapa(appid).empty() ? "1" : "0";   /* (v1.53) x0: in the game, generating nothing */
+  return a;
+}
+
+void fijar(Estado &e, const std::string &appid, const std::string &clave, const std::string &valor) {
+  auto pon = [&](const std::string &k, const std::string &v) {
+    if (appid.empty()) {
+      e.todos[k] = v;
+      return;
+    }
+    Juego &j = e.juegos[appid];
+    const auto t = e.todos.find(k);
+    if ((t != e.todos.end() ? t->second : deFabrica().at(k)) == v) j.propios.erase(k);
+    else j.propios[k] = v;
+  };
+  pon(clave, valor);
+  /* (v1.25) gamescope set by hand in a game that does not upscale: it is noted even if it matches everybody's (see
+     efectivo()) */
+  if (clave == "gamescope" && valor == "1" && !appid.empty()) {
+    Juego &j = e.juegos[appid];
+    if (const auto r = j.propios.find("reescalado"); r != j.propios.end() && r->second == "0") j.propios["gamescope"] = "1";
+  }
+  if (valor == "1")
+    if (const char *otra = excluyente(clave); otra[0]) pon(otra, "0");   /* one or the other */
+  if (clave == "reescalado" && valor == "1") pon("gamescope", "1");
+  /* (v1.36) Rodolfo: «en las opciones del hub, si se usa gamescope y se ocupa eso, siempre que se encienda junto» */
+  if ((clave == "gamescope" || clave == "reescalado") && valor == "1") pon("superposicion", "1");
+  if (clave == "gamescope" && valor == "0") pon("reescalado", "0");
+  if (clave == "nf_offload" && valor == "1") pon("neural_forge", "1");   /* (v1.18) the offloading is Neural Forge's */
+  if (clave == "neural_forge" && valor == "0") pon("nf_offload", "0");
+}
+
+void comoTodos(Estado &e, const std::string &appid) {
+  Juego &j = e.juegos[appid];
+  j.propios.clear();
+  j.propia = false;
+}
+
+/* ---- the line ---- */
+/* (v1.27) the gamescope options written by hand, without `--framerate-limit N` (see linea()) */
+static std::string sinLimiteDeGamescope(const std::string &otros) {
+  std::istringstream is(otros);
+  std::string x, sale;
+  while (is >> x) {
+    if (x == "--framerate-limit") {
+      is >> x;
+      continue;
+    }
+    if (x.rfind("--framerate-limit=", 0) == 0) continue;
+    sale += (sale.empty() ? "" : " ") + x;
+  }
+  return sale;
+}
+
+std::string linea(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu, bool makoEscala) {
+  auto si = [&](const char *k) {
+    const auto it = a.find(k);
+    return it != a.end() && it->second == "1";
+  };
+  auto val = [&](const char *k) -> std::string {
+    const auto it = a.find(k);
+    return it == a.end() ? std::string() : strTrim(it->second);
+  };
+  std::vector<std::string> partes;
+  const bool gs = si("gamescope");
+  /* (v1.18) HDR (Rodolfo: «añade el poder activar y apagar hdr con un boton, detecta en automatico si activas el de
+     gamescope o el del juego de acuerdo a lo que aplique, y que tambien se pueda desactivar o activar individualmente»).
+     Two settings, `hdr_gamescope` and `hdr_juego`; the panel's button sets or removes both, and here what applies comes out:
+       - gamescope's, only inside gamescope: `--hdr-enabled`. Its help says: «needs Gamescope WSI layer enabled
+         for support from clients», so then the game does NOT carry DISABLE_GAMESCOPE_WSI=1 and, instead, carries
+         __NV_DISABLE_EXPLICIT_SYNC=1 (see below, where they are set): it is valid with MAKO and with any filter;
+       - the game's: PROTON_ENABLE_HDR=1 (GE-Proton11's `proton` sets DXVK_HDR=1 with it) and DXVK_HDR=1 for the Protons
+         that do not know it. Outside gamescope, besides, PROTON_ENABLE_WAYLAND=1: over X11 (Xwayland) there is no HDR, the
+         game has to go over Wayland.
+     What «Otros parametros» already says about those variables rules */
+  const bool hdrGs = gs && si("hdr_gamescope");
+  /* (v1.25) GAMESCOPE AND MAKO. Rodolfo, with Raji and Harold Halibut blank inside gamescope: «si algo se abre con
+     gamescope debes desactivar el enable mako en ese juego», «el parametro, de hecho escondelo», «el toggle debe depender
+     del que incluye gamescope o sin escalar» (the «Reescalar con» selector: Nada, Gamescope, MAKO), «cualquier cosa que
+     tenga conflictos entre si debe desactivar a la otra, y viceversa» and, in the end, «con gamescope solo sirve el framegen
+     de mako creo, pero no el upscale».
+     The log (22:03, Raji; the Steam line was the earlier one, without DISABLE_GAMESCOPE_WSI=1, with the «pending» mark
+     since 17:55): inside gamescope 3.17.0, with its WSI layer, MAKO 5.0.0 and Neural Forge, the game created and destroyed
+     its swapchain every 70 ms («[Gamescope WSI] Created swapchain», «MAKO Renderer: upstream presentation fence observed»,
+     «Destroying swapchain») without presenting: gamescope's window gave 3 frames in 4 s and none more. And Raji had its
+     frame generation off: MAKO was there without being needed.
+     What is left:
+       - ENABLE_MAKO is no longer decided by its switch (the panel does not show it): `paraLinea` decides it. Without
+         gamescope it is set; with gamescope, only in the game that has its frame generation on (which does work there);
+       - MAKO's upscaling never goes with gamescope: no more gamescope at the output resolution with MAKO upscaling inside
+         (ODYSSEYVK_RENDER). Choosing one in the panel removes the other, both ways;
+       - and `odysseyvk juego` applies it on launching too, as the lines are only written with Steam closed */
+  const bool ataMako = false;
+  (void)makoEscala;
+  if (gs) {
+    partes.push_back("gamescope");
+    std::string w, h;
+    /* (v1.18) with MAKO's upscaling the game opens at the output resolution: the one that upscales is MAKO
+       (integraciones.h) */
+    if (ataMako && medida(val("salida"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
+    else if (medida(val("render"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
+    if (medida(val("salida"), w, h)) partes.insert(partes.end(), {"-W", w, "-H", h});
+    if (!val("escala").empty()) partes.insert(partes.end(), {"-S", val("escala")});
+    if (si("reescalado")) partes.insert(partes.end(), {"-F", val("filtro").empty() ? std::string("fsr") : val("filtro")});
+    if (hdrGs) partes.push_back("--hdr-enabled");
+    if (si("pantalla_completa")) partes.push_back("-f");
+    if (si("cursor")) partes.push_back("--force-grab-cursor");
+    /* (v1.27) adaptive sync: gamescope follows it only if the outer compositor has it at that moment */
+    if (si("vrr") && val("gs_otros").find("--adaptive-sync") == std::string::npos) partes.push_back("--adaptive-sync");
+    /* (v1.27) `--framerate-limit` never comes out in the line: MEASURED on 29 Nov, it does not limit the game (it goes
+       without gamescope's WSI layer) and the limit that counts is the layer's (ODYSSEYVK_FPS, below). One written by hand
+       is removed */
+    if (const std::string go = sinLimiteDeGamescope(val("gs_otros")); !go.empty()) partes.push_back(go);
+    partes.push_back("--");
+  }
+  std::vector<std::string> vars;
+  if (ataMako) vars.push_back("ODYSSEYVK_RENDER=" + val("render"));
+  for (const Variable &v : kVariables) {
+    if (!si(v.clave)) continue;
+    vars.push_back(std::string(v.nombre) + "=1");
+    if (std::strcmp(v.clave, "neural_forge") == 0 && !strTrim(nfExe).empty())
+      vars.push_back("NEURAL_FORGE_TARGET_EXE=" + citar(strTrim(nfExe)));
+    /* (v1.18) the MAKO generator OdysseyVK installed (MAKO only looks for its own next to its library: see mako.h), unless
+       the game already brings one of its own in the other variables: that one rules */
+    if (std::strcmp(v.clave, "mako") == 0 && val("otros").find("MAKO_FG_HOST=") == std::string::npos)
+      if (const std::string h = mako::hostParaJuegos(); !h.empty()) vars.push_back("MAKO_FG_HOST=" + citar(h));
+    /* (v1.18) with OdysseyVK's layer and MAKO, the meta-layer that counts the generated frames (the layer on top of MAKO
+       and its counter below: see the counter in capa/odysseyvk_capa.cpp) */
+    /* (v1.18) But not with Neural Forge (Rodolfo: «layering issues it seems, please help me fix»). MEASURED on 27 Nov
+       inside Stray's Steam container: the loader puts the implicit layers in the order it finds them (00 OdysseyVK's, 01
+       the counter's meta-layer, 02 Neural Forge... 10 MAKO), and the first is the nearest to the game. Without the counter:
+       game → OdysseyVK → Neural Forge → MAKO, and Neural Forge only sees the real frames. With the counter, the meta-layer
+       (01) brings MAKO above Neural Forge, which would then run its model on each generated frame, double or triple the
+       work on the same card. Without the counter, the box splits the FPS with the multiplier */
+    if (std::strcmp(v.clave, "mako") == 0 && si("odysseyvk") && !si("neural_forge")) vars.push_back("ODYSSEYVK_CONTAR_MAKO=1");
+    /* (v1.18) where MAKO rules, lsfg-vk's layer (Linux's Lossless Scaling) off, as GOverlay does: see
+       mako::lsfgVkInstalado. Only if it is installed, and unless the game already says so in the other variables */
+    if (std::strcmp(v.clave, "mako") == 0 && val("otros").find("DISABLE_LSFGVK=") == std::string::npos && mako::lsfgVkInstalado())
+      vars.push_back("DISABLE_LSFGVK=1");
+    /* (v1.18) Neural Forge's model on the second card: the one its line brought or secundariaNf's */
+    if (std::strcmp(v.clave, "neural_forge") == 0 && si("nf_offload")) {
+      Secundaria s;
+      const std::string g = !strTrim(nfGpu).empty() ? strTrim(nfGpu) : (secundariaNf(s, val("juego_tarjeta")) ? s.valor() : std::string());
+      if (!g.empty()) vars.push_back("NEURAL_FORGE_OFFLOAD_GPU=" + citar(g));
+    }
+  }
+  /* (v1.27) the game's FPS limit: OdysseyVK's layer applies it inside the game, on top of MAKO and gamescope (limitarFps in
+     capa/odysseyvk_capa.cpp), so it only comes out with ODYSSEYVK=1 */
+  /* «pantalla»: synchronised with the screen it runs on (ODYSSEYVK_FIFO=1: the layer forces FIFO presentation, which is one
+     frame per refresh of THAT screen, without having to know its figure); a number: the same and, besides, that limit; «0»
+     (no limit): ODYSSEYVK_FIFO=0, stated, so that it is not confused with «auto», which is the default and puts nothing in
+     the line (`odysseyvk juego` decides it on launching, according to the screen the game goes to) */
+  if (si("odysseyvk") && (val("fps") == "pantalla" || std::atoi(val("fps").c_str()) >= 10)) {
+    vars.push_back("ODYSSEYVK_FIFO=1");
+    if (std::atoi(val("fps").c_str()) >= 10) vars.push_back("ODYSSEYVK_FPS=" + std::to_string(std::atoi(val("fps").c_str())));
+  } else if (si("odysseyvk") && val("fps") == "0") {
+    vars.push_back("ODYSSEYVK_FIFO=0");
+  }
+  /* (v1.18) inside gamescope the game goes without gamescope's WSI layer. At first it was only with MAKO (Rodolfo: «se
+     rompio stray», «prioriza que se mantenga corriendo gamescope a menos que no haya otra»). MEASURED on 27 and 28 Nov with
+     Stray (gamescope 3.17.0, MAKO 5.0.0): with both, when MAKO opens its generator gamescope says «timeline:
+     SyncobjFdToHandle failed» and «vkImportSemaphoreFdKHR failed» and crashes in its xwm thread (gamescope + 0x1462d5),
+     four out of four, 14 s after launching the game. The same order with DISABLE_GAMESCOPE_WSI=1 (MAKO announces it:
+     «gamescope_wsi=isolated»): 50 s inside gamescope at 160 fps, with MAKO open and the 3D on top. Again on 29 Nov: 75 s
+     with it, a crash after 13 s without it. The game then presents through gamescope's Xwayland.
+     And since 29 Nov, with gamescope always (Rodolfo: «Esa linea prevendria errores en varios juegos no?, mejor hazla
+     default»). MEASURED that day: the same crash, without MAKO, with `vkcube` inside gamescope with -F fsr or -F nis (four
+     out of four; with the variable, none of six). With Raji (Proton, DXVK) gamescope held without it with FSR, NIS and
+     linear, and with it too: it is not known beforehand which game crashes, and with it none has.
+     If the other variables already say something about that layer (ENABLE_GAMESCOPE_WSI=1, DISABLE_GAMESCOPE_WSI=0), that
+     rules. With gamescope's HDR, which needs that layer, what is removed is the crash's cause (Rodolfo: «halla la forma de
+     que el boton active y desactive sin importar el escalador en uso, o la falta de el»): the NVIDIA driver's explicit sync
+     between the game and gamescope («wlserver: Using explicit sync when available», and the error is a `timeline` one).
+     MEASURED on 29 Nov (NVIDIA 620.73, gamescope 3.17.0) with __NV_DISABLE_EXPLICIT_SYNC=1 in the game and the WSI layer
+     on: `vkcube` with -F fsr and -F nis, three out of three hold (without it, an instant crash); Stray with MAKO, -F fsr
+     and --hdr-enabled, 80 s without an error, with MAKO generating in HDR10 («gamescope_wsi=allowed; hdr_exposure=allowed»,
+     «encoding=hdr10-pq-packed»), where without it it crashed after 13 s. The variable is the NVIDIA driver's: the others do
+     not look at it */
+  if (hdrGs) {
+    if ((" " + val("otros")).find(" __NV_DISABLE_EXPLICIT_SYNC=") == std::string::npos) vars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
+  } else if (gs && val("otros").find("GAMESCOPE_WSI=") == std::string::npos) {
+    vars.push_back("DISABLE_GAMESCOPE_WSI=1");
+  }
+  if (si("hdr_juego")) {
+    auto falta = [&](const char *n) { return (" " + val("otros")).find(std::string(" ") + n + "=") == std::string::npos; };
+    if (!gs && falta("PROTON_ENABLE_WAYLAND")) vars.push_back("PROTON_ENABLE_WAYLAND=1");
+    if (falta("PROTON_ENABLE_HDR")) vars.push_back("PROTON_ENABLE_HDR=1");
+    if (falta("DXVK_HDR")) vars.push_back("DXVK_HDR=1");
+  }
+  /* (v1.18) the game on a card other than the 3D monitor's (see tarjetasParaJuego) */
+  if (const std::string pj = val("juego_tarjeta"); !pj.empty())
+    for (const TarjetaJuego &tj : tarjetasParaJuego())
+      if (tj.pci == pj && !tj.predeterminada) {
+        if (!tj.filtro.empty()) {
+          vars.push_back("DXVK_FILTER_DEVICE_NAME=" + citar(tj.filtro));
+          vars.push_back("VKD3D_FILTER_DEVICE_NAME=" + citar(tj.filtro));
+        }
+        vars.push_back("MESA_VK_DEVICE_SELECT=" + tj.ids);
+      }
+  if (!val("otros").empty()) vars.push_back(val("otros"));
+  std::vector<std::string> delante;
+  /* (v1.18) with Neural Forge, the wrapper that turns it off and opens the game again if it crashes with it (odysseyvk
+     juego) */
+  /* (v1.25) and with MAKO installed: ENABLE_MAKO is set or removed there on launching (frame generation is turned on and
+     off in its menu, and this line is only written with Steam closed) */
+  if (si("neural_forge") || mako::instalado()) delante.push_back("odysseyvk juego");
+  if (si("vkdaedalus_run")) delante.push_back("vkdaedalus-run");
+  if (!val("comando").empty()) delante.push_back(val("comando"));
+  const std::string opc = val("opciones");
+  if (!gs && vars.empty() && delante.empty() && opc.empty()) return "";
+  /* Rodolfo's format: «gamescope ... -- env (los parametros) (un comando) %command% (un flag)» */
+  if (gs && !vars.empty()) partes.push_back("env");
+  partes.insert(partes.end(), vars.begin(), vars.end());
+  partes.insert(partes.end(), delante.begin(), delante.end());
+  partes.push_back("%command%");
+  if (!opc.empty()) partes.push_back(opc);
+  return unir(partes);
+}
+
+bool leerLinea(const std::string &lin, Leida &l) {
+  l = Leida{};
+  std::vector<Pieza> t;
+  if (!partir(lin, t)) return false;
+  Ajustes &a = l.ajustes;
+  for (const Variable &v : kVariables) a[v.clave] = "0";
+  a["nf_offload"] = "0", a["juego_tarjeta"] = "";
+  a["otros"] = "", a["vkdaedalus_run"] = "0", a["comando"] = "", a["gamescope"] = "0", a["opciones"] = "";
+  a["hdr_juego"] = "0";   /* (v1.18) not gamescope's: outside gamescope the line says nothing about it */
+  if (t.empty()) return true;
+  auto crudoDe = [&](const Pieza &p) { return lin.substr(p.ini, p.fin - p.ini); };
+  auto crudo = [&](size_t de, size_t a0) {
+    return de >= a0 ? std::string() : strTrim(lin.substr(t[de].ini, t[a0 - 1].fin - t[de].ini));
+  };
+  long cmd = -1;
+  for (size_t i = 0; i < t.size(); i++) {
+    if (t[i].texto.find("%command%") == std::string::npos) continue;
+    if (cmd >= 0 || t[i].texto != "%command%" || crudoDe(t[i]) != "%command%") return false;
+    cmd = (long)i;
+  }
+  if (cmd < 0) {
+    /* without %command%, Steam puts the game in front: all of it is game options */
+    a["opciones"] = strTrim(lin);
+    return true;
+  }
+  const size_t c = (size_t)cmd;
+  a["opciones"] = crudo(c + 1, t.size());
+  size_t i = 0;
+  a["fps"] = "auto";    /* (v1.27) with nothing in the line saying so, the default */
+  bool gsHdr = false;   /* (v1.18) gamescope brings --hdr-enabled */
+  if (c > 0 && nombreBase(t[0].texto) == "gamescope") {
+    a["gamescope"] = "1", a["reescalado"] = "0", a["pantalla_completa"] = "0", a["cursor"] = "0";
+    std::string w, h, W, H, escala, filtro;
+    std::vector<std::string> otros;
+    bool fin = false;
+    gsHdr = false;
+    i = 1;
+    while (i < c) {
+      const std::string &x = t[i].texto;
+      if (x == "--") {
+        fin = true;
+        i++;
+        break;
+      }
+      auto conValor = [&](const char *corta, const char *larga, std::string &dest) {
+        if (x == corta || x == larga) {
+          if (i + 1 < c && t[i + 1].texto != "--") {
+            dest = t[i + 1].texto;
+            i += 2;
+            return true;
+          }
+          return false;
+        }
+        const std::string pre = std::string(larga) + "=";
+        if (x.rfind(pre, 0) == 0) {
+          dest = x.substr(pre.size());
+          i++;
+          return true;
+        }
+        return false;
+      };
+      if (conValor("-w", "--nested-width", w) || conValor("-h", "--nested-height", h) ||
+          conValor("-W", "--output-width", W) || conValor("-H", "--output-height", H) ||
+          conValor("-S", "--scaler", escala) || conValor("-F", "--filter", filtro))
+        continue;
+      if (x == "-f" || x == "--fullscreen") a["pantalla_completa"] = "1";
+      else if (x == "--force-grab-cursor") a["cursor"] = "1";
+      else if (x == "--hdr-enabled") gsHdr = true;   /* (v1.18) */
+      else if (x == "--adaptive-sync") a["vrr"] = "1";   /* (v1.27) */
+      else if (x == "--framerate-limit" && i + 1 < c && t[i + 1].texto != "--") {   /* (v1.27) it becomes the layer's limit */
+        if (std::atoi(t[i + 1].texto.c_str()) >= 10) a["fps"] = std::to_string(std::atoi(t[i + 1].texto.c_str()));
+        i++;
+      }
+      else if (x == "-U") filtro = "fsr";   /* those from before -F */
+      else if (x == "-Y") filtro = "nis";
+      else otros.push_back(crudoDe(t[i]));
+      i++;
+    }
+    if (!fin) return false;   /* without `--` it is not known where the game starts */
+    auto par = [&](const std::string &x, const std::string &y, const char *cx, const char *cy, const char *clave) {
+      if (esNumero(x) && esNumero(y)) {
+        a[clave] = x + "x" + y;
+        return;
+      }
+      a[clave] = "";
+      if (!x.empty()) otros.push_back(std::string(cx) + " " + citar(x));
+      if (!y.empty()) otros.push_back(std::string(cy) + " " + citar(y));
+    };
+    par(w, h, "-w", "-h", "render");
+    par(W, H, "-W", "-H", "salida");
+    a["escala"] = escala;
+    if (filtro == "fsr" || filtro == "nis") a["reescalado"] = "1", a["filtro"] = filtro;
+    else if (!filtro.empty()) otros.push_back("-F " + citar(filtro));
+    a["gs_otros"] = unir(otros);
+  }
+  /* what is in front of the game: [env] VARIABLES... [command...] */
+  size_t r = i;
+  if (r < c && t[r].texto == "env") {
+    r++;
+    if (r < c && !t[r].texto.empty() && t[r].texto[0] == '-') return false;   /* env -u ...: not modelled */
+  }
+  std::vector<std::string> otrosVars;
+  std::string exe, gpu, host;
+  bool contar = false, sinWsi = false, sinLsfgVk = false;
+  bool hdrVar = false, dxvkHdr = false, wayland = false;   /* (v1.18) those of the game's HDR: shared out at the end */
+  bool sinSync = false;                                    /* (v1.18) __NV_DISABLE_EXPLICIT_SYNC=1: with gamescope's HDR */
+  for (; r < c && esAsignacion(t[r].texto); r++) {
+    const std::string &x = t[r].texto;
+    const size_t ig = x.find('=');
+    const std::string nombre = x.substr(0, ig), valor = x.substr(ig + 1);
+    bool nuestra = false;
+    for (const Variable &v : kVariables)
+      if (nombre == v.nombre && valor == "1" && a[v.clave] == "0") {
+        a[v.clave] = "1";
+        nuestra = true;
+        break;
+      }
+    if (!nuestra && nombre == "NEURAL_FORGE_TARGET_EXE" && exe.empty()) {
+      exe = valor;
+      nuestra = true;
+    }
+    if (!nuestra && nombre == "NEURAL_FORGE_OFFLOAD_GPU" && gpu.empty() && !valor.empty()) {   /* (v1.18) */
+      gpu = valor;
+      nuestra = true;
+    }
+    if (!nuestra && nombre == "ODYSSEYVK_FPS" && std::atoi(valor.c_str()) >= 10) {   /* (v1.27) */
+      a["fps"] = std::to_string(std::atoi(valor.c_str()));
+      nuestra = true;
+    }
+    if (!nuestra && nombre == "ODYSSEYVK_FIFO" && (valor == "1" || valor == "0")) {   /* (v1.27) alone: «pantalla», or no limit */
+      if (std::atoi(a["fps"].c_str()) < 10) a["fps"] = valor == "1" ? "pantalla" : "0";
+      nuestra = true;
+    }
+    if (!nuestra && nombre == "ODYSSEYVK_CONTAR_MAKO" && valor == "1" && !contar) {   /* (v1.18) */
+      contar = true;
+      nuestra = true;
+    }
+    if (!nuestra && nombre == "DISABLE_GAMESCOPE_WSI" && valor == "1" && !sinWsi) {   /* (v1.18) */
+      sinWsi = true;
+      nuestra = true;
+    }
+    if (!nuestra && nombre == "DISABLE_LSFGVK" && valor == "1" && !sinLsfgVk) {   /* (v1.18) */
+      sinLsfgVk = true;
+      nuestra = true;
+    }
+    if (!nuestra && valor == "1" && nombre == "PROTON_ENABLE_HDR" && !hdrVar) hdrVar = nuestra = true;   /* (v1.18) */
+    if (!nuestra && valor == "1" && nombre == "DXVK_HDR" && !dxvkHdr) dxvkHdr = nuestra = true;
+    if (!nuestra && valor == "1" && nombre == "PROTON_ENABLE_WAYLAND" && !wayland) wayland = nuestra = true;
+    if (!nuestra && valor == "1" && nombre == "__NV_DISABLE_EXPLICIT_SYNC" && !sinSync) sinSync = nuestra = true;
+    if (!nuestra && nombre == "MAKO_FG_HOST" && host.empty() && !valor.empty()) {   /* (v1.18) */
+      host = valor;
+      nuestra = true;
+    }
+    /* (v1.18) the game's card: only if it names one of ours (and the same one in all three) */
+    if (!nuestra && (nombre == "DXVK_FILTER_DEVICE_NAME" || nombre == "VKD3D_FILTER_DEVICE_NAME" || nombre == "MESA_VK_DEVICE_SELECT"))
+      for (const TarjetaJuego &tj : tarjetasParaJuego()) {
+        const bool es = nombre == "MESA_VK_DEVICE_SELECT" ? strLower(valor) == tj.ids : (!tj.filtro.empty() && valor == tj.filtro);
+        if (es && (a["juego_tarjeta"].empty() || a["juego_tarjeta"] == tj.pci)) {
+          a["juego_tarjeta"] = tj.pci;
+          nuestra = true;
+        }
+      }
+    if (!nuestra) otrosVars.push_back(crudoDe(t[r]));
+  }
+  /* (v1.18) ODYSSEYVK_RENDER=AxB with gamescope: the render resolution (gamescope goes to the output one and MAKO upscales) */
+  for (size_t k = 0; k < otrosVars.size(); k++) {
+    std::string mw, mh;
+    if (otrosVars[k].rfind("ODYSSEYVK_RENDER=", 0) != 0 || a["gamescope"] != "1" || !medida(otrosVars[k].substr(17), mw, mh)) continue;
+    a["render"] = otrosVars[k].substr(17);
+    l.makoRender = true;
+    otrosVars.erase(otrosVars.begin() + (long)k);
+    break;
+  }
+  /* NEURAL_FORGE_TARGET_EXE without NEURAL_FORGE_ENABLE=1 is not ours: it stays with the others */
+  if (!exe.empty() && a["neural_forge"] != "1") otrosVars.push_back("NEURAL_FORGE_TARGET_EXE=" + citar(exe)), exe.clear();
+  l.nfExe = exe;
+  /* (v1.18) and the offloading: Neural Forge's only with NEURAL_FORGE_ENABLE=1. secundariaNf's card is not kept (empty =
+     ours, which is looked at again); another one set by hand (a number, «same») is: it is not stepped on */
+  if (!gpu.empty() && a["neural_forge"] != "1") otrosVars.push_back("NEURAL_FORGE_OFFLOAD_GPU=" + citar(gpu)), gpu.clear();
+  if (!gpu.empty()) {
+    a["nf_offload"] = "1";
+    Secundaria s;
+    if (!(secundariaNf(s, a["juego_tarjeta"]) && strLower(gpu) == strLower(s.valor()))) l.nfGpu = gpu;
+  }
+  /* (v1.18) MAKO_FG_HOST is ours only if it leads to our generator and goes with ENABLE_MAKO=1 (it comes from there:
+     linea() sets it while installed). Another one set by hand stays with the others and is not stepped on */
+  if (!host.empty() && (a["mako"] != "1" || host != mako::carpetaGenerador() + "/mako-fg-host"))
+    otrosVars.push_back("MAKO_FG_HOST=" + citar(host));
+  /* ODYSSEYVK_CONTAR_MAKO=1 comes from ODYSSEYVK=1 with ENABLE_MAKO=1 (and without Neural Forge): without both, it stays
+     with the others. With both and Neural Forge it is removed: OdysseyVK put it before Neural Forge's rule */
+  if (contar && (a["mako"] != "1" || a["odysseyvk"] != "1")) otrosVars.push_back("ODYSSEYVK_CONTAR_MAKO=1");
+  /* (v1.18) DISABLE_LSFGVK=1 comes from ENABLE_MAKO=1 with lsfg-vk installed: without MAKO (or without lsfg-vk: the user
+     put it), it stays with the others */
+  if (sinLsfgVk && (a["mako"] != "1" || !mako::lsfgVkInstalado())) otrosVars.push_back("DISABLE_LSFGVK=1");
+  /* (v1.18) DISABLE_GAMESCOPE_WSI=1 comes from gamescope (linea() sets it; before 29 Nov, only with ENABLE_MAKO=1): without
+     gamescope, it stays with the others. And the line that carries gamescope without it is the one that may crash:
+     `faltaWsi`, so that it is rewritten */
+  const bool enGamescope = a["gamescope"] == "1";
+  /* (v1.18) HDR. The game's is seen in any line: it is PROTON_ENABLE_HDR=1, and with it DXVK_HDR=1 and, outside gamescope,
+     PROTON_ENABLE_WAYLAND=1 are ours (on their own, they stay with the others). Gamescope's is only seen inside gamescope:
+     outside, nothing is said about it and it stays as it was. With it goes __NV_DISABLE_EXPLICIT_SYNC=1 instead of
+     DISABLE_GAMESCOPE_WSI=1 (see linea()): the one that does not apply stays with the others, and the line with gamescope
+     that does not carry its own is the one that may crash (`faltaWsi`) */
+  a["hdr_juego"] = hdrVar ? "1" : "0";
+  if (dxvkHdr && !hdrVar) otrosVars.push_back("DXVK_HDR=1");
+  if (wayland && !(hdrVar && !enGamescope)) otrosVars.push_back("PROTON_ENABLE_WAYLAND=1");
+  if (enGamescope) a["hdr_gamescope"] = gsHdr ? "1" : "0";
+  const bool hdrGs = enGamescope && gsHdr;   /* as in linea(): then it goes with the WSI layer */
+  if (sinWsi && (!enGamescope || hdrGs)) otrosVars.push_back("DISABLE_GAMESCOPE_WSI=1");
+  if (sinSync && !hdrGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
+  l.faltaWsi = enGamescope && (hdrGs ? !sinSync : !sinWsi);
+  for (const std::string &o : otrosVars)   /* set by hand: that rules */
+    if (o.find(hdrGs ? "__NV_DISABLE_EXPLICIT_SYNC=" : "GAMESCOPE_WSI=") != std::string::npos) l.faltaWsi = false;
+  a["otros"] = unir(otrosVars);
+  /* (v1.18) Neural Forge's wrapper: it comes from NEURAL_FORGE_ENABLE=1 (linea() puts it), it is not a command of one's own */
+  if (r + 1 < c && nombreBase(t[r].texto) == "odysseyvk" && t[r + 1].texto == "juego") r += 2;
+  if (r < c && nombreBase(t[r].texto) == "vkdaedalus-run") {
+    a["vkdaedalus_run"] = "1";
+    r++;
+  }
+  a["comando"] = crudo(r, c);
+  return true;
+}
+
+/* ---- Steam ---- */
+std::string raizSteam() {
+  if (const char *r = std::getenv("ODYSSEYVK_STEAM_RAIZ")) return r;   /* for the tests */
+  const char *home = std::getenv("HOME");
+  if (!home) return {};
+  for (const char *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
+    const std::string b = std::string(home) + rel;
+    std::error_code ec;
+    if (std::filesystem::is_directory(b + "/userdata", ec) || std::filesystem::is_directory(b + "/steamapps", ec)) return b;
+  }
+  return {};
+}
+
+namespace {
+std::string buscarLocalconfig(const std::string &raiz);
+/* a file's date and size, to see whether it changed ("" if it is not there) */
+std::string sello(const std::string &ruta) {
+  struct stat sb {};
+  if (ruta.empty() || ::stat(ruta.c_str(), &sb) != 0) return "-";
+  return std::to_string((long long)sb.st_mtim.tv_sec) + "." + std::to_string((long)sb.st_mtim.tv_nsec) + ":" +
+         std::to_string((long long)sb.st_size);
+}
+}  // namespace
+
+std::string rutaLocalconfig() {
+  if (const char *r = std::getenv("ODYSSEYVK_STEAM_LOCALCONFIG")) return r;   /* for the tests */
+  const std::string raiz = raizSteam();
+  if (raiz.empty()) return {};
+  /* last time's while loginusers.vdf stays the same (looked at every two seconds with the panel open) */
+  static std::string clave, ruta;
+  const std::string c = raiz + "|" + sello(raiz + "/config/loginusers.vdf");
+  if (c != clave || !fileExists(ruta)) clave = c, ruta = buscarLocalconfig(raiz);
+  return ruta;
+}
+
+namespace {
+std::string buscarLocalconfig(const std::string &raiz) {
+  /* the last used account: MostRecent = 1, or the automatic login's, or the one with the newest timestamp */
+  std::string txt;
+  NodoVdf n;
+  if (readSmallFile(raiz + "/config/loginusers.vdf", txt) && parsearVdf(txt, n, nullptr)) {
+    if (const NodoVdf *us = n.hijo("users")) {
+      std::string mejor;
+      long long marcaMejor = -1;
+      int puntos = -1;
+      for (const NodoVdf &u : us->hijos) {
+        if (!u.objeto || u.clave.size() < 16 ||
+            !std::all_of(u.clave.begin(), u.clave.end(), [](unsigned char ch) { return std::isdigit(ch); }))
+          continue;
+        auto val = [&](const char *k) {
+          const NodoVdf *h = u.hijo(k);
+          return h ? h->valor : std::string();
+        };
+        const int p = val("MostRecent") == "1" ? 2 : (val("AutoLogin") == "1" || val("AllowAutoLogin") == "1" ? 1 : 0);
+        const long long m = std::atoll((val("Timestamp").empty() ? val("timestamp") : val("Timestamp")).c_str());
+        if (p > puntos || (p == puntos && m > marcaMejor)) mejor = u.clave, puntos = p, marcaMejor = m;
+      }
+      if (!mejor.empty()) {
+        const unsigned long long id64 = std::strtoull(mejor.c_str(), nullptr, 10);
+        if (id64 > 76561197960265728ULL) {
+          const std::string r = raiz + "/userdata/" + std::to_string(id64 - 76561197960265728ULL) + "/config/localconfig.vdf";
+          if (fileExists(r)) return r;
+        }
+      }
+    }
+  }
+  std::string mejor;
+  long long marca = -1;
+  std::error_code ec;
+  for (const auto &d : std::filesystem::directory_iterator(raiz + "/userdata", ec)) {
+    const std::string r = d.path().string() + "/config/localconfig.vdf";
+    struct stat sb {};
+    if (::stat(r.c_str(), &sb) == 0 && (long long)sb.st_mtime > marca) mejor = r, marca = (long long)sb.st_mtime;
+  }
+  return mejor;
+}
+
+/* process `pid` is this user's Steam */
+bool esSteam(long pid) {
+  if (pid <= 0) return false;
+  const std::string base = "/proc/" + std::to_string(pid);
+  struct stat sb {};
+  if (::stat(base.c_str(), &sb) != 0 || sb.st_uid != ::getuid()) return false;
+  std::string comm;
+  if (!readSmallFile(base + "/comm", comm)) return false;
+  comm = strTrim(comm);
+  return comm == "steam" || comm == "steamwebhelper";
+}
+
+/* a Steam of this user in the whole /proc (some 600 processes): for when there is no steam.pid and before writing */
+bool recorrerProc(long *pid) {
+  DIR *d = ::opendir("/proc");
+  if (!d) return false;
+  bool hay = false;
+  while (dirent *e = ::readdir(d)) {
+    if (!std::isdigit((unsigned char)e->d_name[0])) continue;
+    const long p = std::atol(e->d_name);
+    if (esSteam(p)) {
+      if (pid) *pid = p;
+      hay = true;
+      break;
+    }
+  }
+  ::closedir(d);
+  return hay;
+}
+
+/* before writing, the whole look: steam.pid might lie */
+bool steamAbiertoSeguro() {
+  if (std::getenv("ODYSSEYVK_STEAM_ABIERTO")) return steamAbierto();
+  return steamAbierto() || recorrerProc(nullptr);
+}
+}  // namespace
+
+bool steamAbierto() {
+  if (const char *f = std::getenv("ODYSSEYVK_STEAM_ABIERTO")) return f[0] == '1';   /* for the tests */
+  /* the last one seen, if it is still there: one look */
+  static long visto = 0;
+  if (esSteam(visto)) return true;
+  visto = 0;
+  /* the one in ~/.steam/steam.pid, which Steam writes on starting: if that one is gone, Steam is closed (it is what
+     steam.sh looks at). In Flatpak the number is its sandbox's, so there it is no use and /proc is walked */
+  const std::string raiz = raizSteam();
+  const char *home = std::getenv("HOME");
+  if (home && raiz.find("/.var/app/") == std::string::npos) {
+    std::string t;
+    if (readSmallFile(std::string(home) + "/.steam/steam.pid", t)) {
+      const long pid = std::atol(strTrim(t).c_str());
+      if (esSteam(pid)) visto = pid;
+      return visto != 0;
+    }
+  }
+  return recorrerProc(&visto);
+}
+
+bool leerSteam(std::map<std::string, std::string> &opciones, std::string *err) {
+  opciones.clear();
+  const std::string ruta = rutaLocalconfig();
+  std::string txt;
+  if (ruta.empty() || !readSmallFile(ruta, txt)) {
+    if (err) *err = "no encontré el localconfig.vdf de Steam";
+    return false;
+  }
+  NodoVdf raiz;
+  std::string e;
+  if (!parsearVdf(txt, raiz, &e)) {
+    if (err) *err = ruta + ": " + e;
+    return false;
+  }
+  const NodoVdf *apps = appsDe(raiz);
+  if (!apps) return true;   /* no options for anybody yet */
+  for (const NodoVdf &a : apps->hijos)
+    if (a.objeto)
+      if (const NodoVdf *lo = a.hijo("LaunchOptions"); lo && !lo->objeto) opciones[a.clave] = lo->valor;
+  return true;
+}
+
+bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string *respaldo, std::string *err,
+                   const std::vector<std::string> &superposicion) {
+  if (lineas.empty() && superposicion.empty()) return true;
+  if (steamAbiertoSeguro()) {
+    if (err) *err = "Steam está abierto";
+    return false;
+  }
+  const std::string ruta = rutaLocalconfig();
+  std::string txt;
+  struct stat sb {};
+  if (ruta.empty() || !leerFichero(ruta, txt, &sb)) {
+    if (err) *err = "no encontré el localconfig.vdf de Steam";
+    return false;
+  }
+  NodoVdf raiz;
+  std::string e;
+  if (!parsearVdf(txt, raiz, &e)) {
+    if (err) *err = ruta + ": " + e;
+    return false;
+  }
+  const NodoVdf *apps = appsDe(raiz);
+  if (!apps) {
+    if (err) *err = "localconfig.vdf no tiene la lista de juegos (apps)";
+    return false;
+  }
+  /* the changes, from back to front so that the positions stay valid */
+  struct Cambio {
+    size_t pos, largo;
+    std::string texto;
+  };
+  std::vector<Cambio> cambios;
+  std::string nuevosJuegos;
+  const std::string sangriaApps = sangriaDe(txt, apps->cierra);
+  for (const auto &[id, lin] : lineas) {
+    const std::string valor = "\"" + escaparVdf(lin) + "\"";
+    const NodoVdf *app = nullptr;
+    for (const NodoVdf &h : apps->hijos)
+      if (h.objeto && h.clave == id) app = &h;
+    if (!app) {
+      const std::string s = sangriaApps + "\t";
+      nuevosJuegos += s + "\"" + id + "\"\n" + s + "{\n" + s + "\t\"LaunchOptions\"\t\t" + valor + "\n" + s + "}\n";
+      continue;
+    }
+    if (const NodoVdf *lo = app->hijo("LaunchOptions"); lo && !lo->objeto) {
+      cambios.push_back({lo->valIni, lo->valFin - lo->valIni, valor});
+    } else {
+      const size_t en = inicioDeLinea(txt, app->cierra);
+      cambios.push_back({en, 0, sangriaDe(txt, app->cierra) + "\t\"LaunchOptions\"\t\t" + valor + "\n"});
+    }
+  }
+  for (const std::string &id : superposicion)
+    if (const NodoVdf *o = superposicionDe(raiz, id)) cambios.push_back({o->valIni, o->valFin - o->valIni, "\"1\""});
+  if (!nuevosJuegos.empty()) cambios.push_back({inicioDeLinea(txt, apps->cierra), 0, nuevosJuegos});
+  std::sort(cambios.begin(), cambios.end(), [](const Cambio &a, const Cambio &b) { return a.pos > b.pos; });
+  std::string nuevo = txt;
+  for (const Cambio &c : cambios) nuevo.replace(c.pos, c.largo, c.texto);
+  /* before touching anything: that the new one can be read and says exactly what is wanted */
+  {
+    NodoVdf r2;
+    std::map<std::string, std::string> leidas;
+    const NodoVdf *a2 = parsearVdf(nuevo, r2, &e) ? appsDe(r2) : nullptr;
+    if (a2)
+      for (const NodoVdf &a : a2->hijos)
+        if (a.objeto)
+          if (const NodoVdf *lo = a.hijo("LaunchOptions"); lo && !lo->objeto) leidas[a.clave] = lo->valor;
+    for (const auto &[id, lin] : lineas)
+      if (!a2 || leidas[id] != lin) {
+        if (err) *err = "lo escrito no se leía bien de vuelta (" + id + "): no se tocó nada";
+        return false;
+      }
+  }
+  for (const std::string &id : superposicion) {
+    NodoVdf r3;
+    const NodoVdf *o = parsearVdf(nuevo, r3, &e) ? superposicionDe(r3, id) : nullptr;
+    if (!o || o->valor != "1") {
+      if (err) *err = "la superposición no se leía bien de vuelta (" + id + "): no se tocó nada";
+      return false;
+    }
+  }
+  /* the copy: the first one of all stays; of the others, the last eight */
+  const std::string dir = rutaEstadoOdyssey("steam");
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  const std::string original = dir + "/localconfig-antes-de-odysseyvk.vdf";
+  if (!fileExists(original) && !escribirDeGolpe(original, txt, 0600, err)) return false;
+  char cuando[32] = {0};
+  const time_t ahora = ::time(nullptr);
+  std::strftime(cuando, sizeof cuando, "%Y%m%d-%H%M%S", std::localtime(&ahora));
+  const std::string copia = dir + "/localconfig-" + cuando + ".vdf";
+  if (!escribirDeGolpe(copia, txt, 0600, err)) return false;
+  if (respaldo) *respaldo = copia;
+  {
+    std::vector<std::string> copias;
+    for (const auto &d : std::filesystem::directory_iterator(dir, ec)) {
+      const std::string n = d.path().filename().string();
+      if (n.rfind("localconfig-2", 0) == 0) copias.push_back(d.path().string());
+    }
+    std::sort(copias.begin(), copias.end());
+    for (size_t k = 0; k + 8 < copias.size(); k++) std::filesystem::remove(copias[k], ec);
+  }
+  /* if Steam (or somebody else) changed it meanwhile, it is not stepped on */
+  struct stat sb2 {};
+  if (::stat(ruta.c_str(), &sb2) != 0 || sb2.st_size != sb.st_size || sb2.st_mtim.tv_sec != sb.st_mtim.tv_sec ||
+      sb2.st_mtim.tv_nsec != sb.st_mtim.tv_nsec) {
+    if (err) *err = "localconfig.vdf cambió mientras tanto: no se tocó";
+    return false;
+  }
+  if (steamAbiertoSeguro()) {
+    if (err) *err = "Steam está abierto";
+    return false;
+  }
+  return escribirDeGolpe(ruta, nuevo, sb.st_mode & 07777, err);
+}
+
+const std::map<std::string, std::string> &exesNeuralForge() {
+  static std::map<std::string, std::string> exes;
+  static bool mirado = false;
+  if (mirado) return exes;
+  mirado = true;
+  std::string cli;
+  if (const char *c = std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI")) cli = c;
+  else if (const char *home = std::getenv("HOME"); home && fileExists(std::string(home) + "/.local/share/neural-forge/bin/neural-forge-cli"))
+    cli = std::string(home) + "/.local/share/neural-forge/bin/neural-forge-cli";
+  else if (const char *path = std::getenv("PATH")) {
+    std::string p = path;
+    size_t a = 0;
+    while (a <= p.size() && cli.empty()) {
+      size_t b = p.find(':', a);
+      if (b == std::string::npos) b = p.size();
+      const std::string r = p.substr(a, b - a) + "/neural-forge-cli";
+      if (b > a && ::access(r.c_str(), X_OK) == 0) cli = r;
+      a = b + 1;
+    }
+  }
+  if (cli.empty() || cli == "-") return exes;
+  std::string orden = "timeout 15 '";
+  for (char ch : cli) orden += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
+  orden += "' games 2>/dev/null";
+  std::string sal;
+  runCapture(orden, sal);
+  /* «   appid  on   name  (library)  target executable», e.g.
+     « 1091500  no   Cyberpunk 2077  (/run/media/.../SteamLibrary)  Cyberpunk2077.exe (chosen by hand)  [tested: ...]» */
+  size_t p = 0;
+  while (p < sal.size()) {
+    size_t q = sal.find('\n', p);
+    if (q == std::string::npos) q = sal.size();
+    const std::string l = strTrim(sal.substr(p, q - p));
+    p = q + 1;
+    size_t k = 0;
+    while (k < l.size() && std::isdigit((unsigned char)l[k])) k++;
+    if (k == 0 || k >= l.size() || !std::isspace((unsigned char)l[k])) continue;
+    const std::string id = l.substr(0, k);
+    const size_t lib = l.find("  (", k);
+    if (lib == std::string::npos) continue;
+    const size_t finLib = l.find(")  ", lib);
+    if (finLib == std::string::npos) continue;
+    std::string exe = l.substr(finLib + 3);
+    if (const size_t cor = exe.find("  ["); cor != std::string::npos) exe = exe.substr(0, cor);
+    exe = strTrim(exe);
+    if (!exe.empty() && exe.back() == ')') {
+      const size_t par = exe.rfind(" (");
+      if (par != std::string::npos) exe = strTrim(exe.substr(0, par));
+    }
+    if (!exe.empty() && exe != "-" && exe != "?") exes[id] = exe;
+  }
+  return exes;
+}
+
+std::string exeDe(const Estado &e, const std::string &appid) {
+  const auto &nf = exesNeuralForge();
+  if (const auto it = nf.find(appid); it != nf.end()) return it->second;
+  if (const auto it = e.juegos.find(appid); it != e.juegos.end()) return it->second.nfExe;
+  return {};
+}
+
+std::string gpuDe(const Estado &e, const std::string &appid) {
+  if (const auto it = e.juegos.find(appid); it != e.juegos.end()) return it->second.nfGpu;
+  return {};
+}
+
+namespace {
+std::string leeSys(const std::string &ruta) {
+  std::string s;
+  return readSmallFile(ruta, s) ? strTrim(s) : std::string();
+}
+/* «16.0 GT/s PCIe» → 4 */
+int genDe(const std::string &velocidad) {
+  const double gts = std::atof(velocidad.c_str());
+  return gts >= 60 ? 6 : gts >= 30 ? 5 : gts >= 15 ? 4 : gts >= 7 ? 3 : gts >= 4 ? 2 : gts > 0 ? 1 : 0;
+}
+/* the PCI address of the 3D monitor's card (see secundariaNf) */
+std::string pciPrincipal() {
+  namespace fs = std::filesystem;
+  std::string salida;
+  for (const auto &m : {ajuste::leerServeConf(), ajuste::leerEstadoHub()}) {
+    if (const auto it = m.find("pantalla"); it != m.end() && salida.empty()) {
+      salida = it->second;
+      if (const size_t h = salida.find(" #"); h != std::string::npos) salida = salida.substr(0, h);
+      salida = strTrim(salida);
+      if (salida == "-") salida.clear();
+    }
+  }
+  if (const std::string p = pciDeConector(salida); !p.empty()) return p;
+  for (const supported::Monitor &m : supported::all())
+    if (m.edidText)
+      if (const std::string p = pciDeConector(conectorConEdid(m.edidText)); !p.empty()) return p;
+  if (const std::string p = pciDeConector(pantallas::trialConnector()); !p.empty()) return p;
+  std::error_code ec;
+  for (const fs::directory_entry &d : fs::directory_iterator("/sys/bus/pci/devices", ec))
+    if (leeSys(d.path().string() + "/boot_vga") == "1") return d.path().filename().string();
+  return {};
+}
+}  // namespace
+
+namespace {
+/* (v1.18) the computer's graphics cards (NVIDIA and AMD), with their name, their real link and whether they drive the 3D
+   monitor; looked at once per process */
+struct Grafica {
+  std::string pci, ids, nombre, filtro;
+  bool nvidia = false, dedicada = true, delMonitor = false;
+  int gen = 0, ancho = 0, anchoTarjeta = 0;
+};
+const std::vector<Grafica> &graficas() {
+  static const std::vector<Grafica> v = [] {
+    namespace fs = std::filesystem;
+    std::vector<Grafica> todas;
+    const std::string principal = pciPrincipal();
+    const std::vector<TarjetaAmd> amd = tarjetasAmd();
+    long amdGrande = 0;
+    for (const TarjetaAmd &a : amd) amdGrande = std::max(amdGrande, a.totalMiB);
+    std::error_code ec;
+    for (const fs::directory_entry &d : fs::directory_iterator("/sys/bus/pci/devices", ec)) {
+      const std::string p = d.path().string(), pci = d.path().filename().string();
+      const std::string fab = strLower(leeSys(p + "/vendor"));
+      if ((fab != "0x10de" && fab != "0x1002") || leeSys(p + "/class").rfind("0x03", 0) != 0) continue;
+      Grafica x;
+      x.pci = pci, x.nvidia = fab == "0x10de", x.delMonitor = pci == principal;
+      std::string modelo = strLower(leeSys(p + "/device"));
+      if (modelo.rfind("0x", 0) == 0) modelo = modelo.substr(2);
+      x.ids = fab.substr(2) + ":" + modelo;
+      x.nombre = nombrePciIds(fab.substr(2), modelo);
+      for (const char *q : {"GeForce ", "NVIDIA "})
+        if (x.nombre.rfind(q, 0) == 0) x.nombre = x.nombre.substr(std::strlen(q));
+      /* what DXVK and vkd3d-proton look for in the Vulkan name («NVIDIA GeForce RTX 4090»): only if it is the name of one
+         card (pci.ids sometimes joins several with «/»: «Radeon RX 7900 XT/7900 XTX»), otherwise only Mesa's order */
+      if (!x.nombre.empty() && x.nombre.find('/') == std::string::npos) x.filtro = x.nombre;
+      if (x.nombre.empty()) x.nombre = (x.nvidia ? "NVIDIA " : "AMD ") + x.ids;
+      if (!x.nvidia)
+        for (const TarjetaAmd &a : amd)
+          if (a.pci == pci && a.totalMiB >= 0 && (a.totalMiB < 4096 || (amdGrande > 0 && a.totalMiB * 4 < amdGrande)))
+            x.dedicada = false;   /* the processor's: the same rule as the network */
+      /* the real link: the lesser of the card and its slot (the port above); the width, the negotiated one */
+      const fs::path puerto = fs::canonical(d.path(), ec).parent_path();
+      int gen = genDe(leeSys(p + "/max_link_speed"));
+      const int genPuerto = genDe(leeSys(puerto.string() + "/max_link_speed"));
+      if (genPuerto > 0 && (gen == 0 || genPuerto < gen)) gen = genPuerto;
+      int ancho = std::atoi(leeSys(p + "/current_link_width").c_str());
+      const int anchoPuerto = std::atoi(leeSys(puerto.string() + "/max_link_width").c_str());
+      if (anchoPuerto > 0 && (ancho == 0 || anchoPuerto < ancho)) ancho = anchoPuerto;
+      x.gen = gen, x.ancho = ancho, x.anchoTarjeta = std::atoi(leeSys(p + "/max_link_width").c_str());
+      todas.push_back(x);
+    }
+    /* a filter that also matches another card («RTX 4090» and «RTX 4090 D») is no use: two equal ones, the same */
+    for (Grafica &x : todas)
+      for (const Grafica &y : todas)
+        if (&x != &y && !x.filtro.empty() && y.nombre.find(x.filtro) != std::string::npos) x.filtro.clear();
+    std::sort(todas.begin(), todas.end(), [](const Grafica &a, const Grafica &b) { return a.pci < b.pci; });
+    return todas;
+  }();
+  return v;
+}
+long enlace(int gen, int ancho) { return (long)ancho << std::max(0, gen); }
+}  // namespace
+
+std::string pciMonitor3d() {
+  for (const Grafica &g : graficas())
+    if (g.delMonitor) return g.pci;
+  return pciPrincipal();
+}
+
+bool secundariaNf(Secundaria &fuera, const std::string &pciJuego) {
+  /* the game's: the one chosen for it or, without choosing, the default one (where Proton puts it) */
+  std::string juego = pciJuego;
+  if (juego.empty())
+    for (const TarjetaJuego &tj : tarjetasParaJuego())
+      if (tj.predeterminada) juego = tj.pci;
+  if (juego.empty()) juego = pciMonitor3d();
+  const Grafica *mejor = nullptr;
+  for (const Grafica &g : graficas()) {
+    if (!g.nvidia || g.pci == juego) continue;
+    if (!mejor || enlace(g.gen, g.ancho) > enlace(mejor->gen, mejor->ancho)) mejor = &g;
+  }
+  if (!mejor) return false;
+  fuera.pci = mejor->pci, fuera.ids = mejor->ids, fuera.nombre = mejor->nombre;
+  fuera.gen = mejor->gen, fuera.ancho = mejor->ancho, fuera.anchoTarjeta = mejor->anchoTarjeta;
+  fuera.delMonitor = mejor->delMonitor;
+  return true;
+}
+
+const std::vector<TarjetaJuego> &tarjetasParaJuego() {
+  static const std::vector<TarjetaJuego> v = [] {
+    std::vector<TarjetaJuego> r;
+    for (const Grafica &g : graficas()) {   /* graficas() goes by PCI address: the first discrete one is the default */
+      if (!g.dedicada) continue;
+      TarjetaJuego t;
+      t.pci = g.pci, t.ids = g.ids, t.nombre = g.nombre, t.filtro = g.filtro, t.delMonitor = g.delMonitor;
+      t.predeterminada = r.empty();
+      t.gen = g.gen, t.ancho = g.ancho;
+      r.push_back(t);
+    }
+    std::stable_sort(r.begin(), r.end(), [](const TarjetaJuego &a, const TarjetaJuego &b) { return a.delMonitor && !b.delMonitor; });
+    return r;
+  }();
+  return v;
+}
+
+bool makoEscalaDe(const Estado &e, const std::string &appid) {
+  if (appid.empty() || !mako::instalado()) return false;
+  const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
+  return !exe.empty() && mako::leer(exe).escala;
+}
+
+double factorMako(const Ajustes &a) {
+  auto alto = [&](const char *clave) {
+    const auto it = a.find(clave);
+    std::string w, h;
+    return it != a.end() && medida(strTrim(it->second), w, h) ? std::atof(h.c_str()) : 0.0;
+  };
+  const double s = alto("salida"), r = alto("render");
+  if (s <= 0.0 || r <= 0.0) return 0.0;
+  return std::max(1.0, std::min(2.0, s / r));
+}
+
+/* ---- bringing up to date and writing ---- */
+bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::map<std::string, std::string> &steam) {
+  bool cambio = false;
+  for (const std::string &id : appids) {
+    const auto s = steam.find(id);
+    const std::string cur = s == steam.end() ? std::string() : s->second;
+    Juego &j = e.juegos[id];
+    if (j.visto && strTrim(cur) == strTrim(j.lineaSteam)) continue;
+    cambio = true;
+    Leida nueva;
+    if (!leerLinea(cur, nueva)) {
+      /* it cannot be read: it is left as it is */
+      j.propia = true, j.visto = true, j.lineaSteam = cur;
+      continue;
+    }
+    Leida vieja;
+    const bool hayVieja = j.visto && !j.propia && leerLinea(j.lineaSteam, vieja);
+    for (const auto &[k, v] : nueva.ajustes) {
+      /* only what changed from outside: the rest stays as it was (everybody's, or what is pending to be written) */
+      if (hayVieja)
+        if (const auto it = vieja.ajustes.find(k); it != vieja.ajustes.end() && it->second == v) continue;
+      const auto t = e.todos.find(k);
+      if ((t != e.todos.end() ? t->second : deFabrica().at(k)) == v) j.propios.erase(k);
+      else j.propios[k] = v;
+    }
+    if (!nueva.nfExe.empty()) j.nfExe = nueva.nfExe;
+    if (nueva.ajustes.count("nf_offload") && nueva.ajustes.at("nf_offload") == "1") j.nfGpu = nueva.nfGpu;   /* (v1.18) */
+    j.propia = false, j.visto = true, j.lineaSteam = cur;
+  }
+  return cambio;
+}
+
+std::map<std::string, std::string> porEscribir(const Estado &e, const std::vector<std::string> &appids,
+                                               const std::map<std::string, std::string> &steam) {
+  std::map<std::string, std::string> sal;
+  for (const std::string &id : appids) {
+    if (const auto it = e.juegos.find(id); it != e.juegos.end() && it->second.propia) continue;
+    const auto s = steam.find(id);
+    const std::string cur = s == steam.end() ? std::string() : s->second;
+    const std::string quiero = linea(paraLinea(e, id), exeDe(e, id), gpuDe(e, id), makoEscalaDe(e, id));   /* (v1.25) */
+    Leida l;
+    if (!leerLinea(cur, l)) {
+      /* one that cannot be read is only stepped on if it was already seen and asked to be carried (`comoTodos`, «Usar la de
+         OdysseyVK») */
+      const auto it = e.juegos.find(id);
+      if (it != e.juegos.end() && it->second.visto && !it->second.propia && strTrim(cur) != quiero) sal[id] = quiero;
+      continue;
+    }
+    /* what the current one says, with what it does not decide taken from everybody's: if the same line comes out, it is not
+       touched (even if Steam's is in another order or carries an extra `env`) */
+    Ajustes comoEsta = efectivo(e, "");
+    for (const auto &[k, v] : l.ajustes) comoEsta[k] = v;
+    /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one,
+       but it is the one that brings gamescope down, and it has to be written with the variable */
+    if (!l.faltaWsi && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) continue;
+    if (strTrim(cur) == quiero) continue;
+    sal[id] = quiero;
+  }
+  return sal;
+}
+
+Resultado aplicar(const std::vector<std::string> &appids, bool escribir) {
+  Resultado r;
+  std::map<std::string, std::string> steam;
+  if (!leerSteam(steam, &r.error)) {
+    r.ok = false;
+    return r;
+  }
+  Estado e = cargar();
+  if (sincronizar(e, appids, steam)) guardar(e, nullptr);
+  const std::map<std::string, std::string> pend = porEscribir(e, appids, steam);
+  for (const auto &par : pend) r.cuales.push_back(par.first);
+  r.pendientes = (int)pend.size();
+  r.steamAbierto = escribir ? steamAbiertoSeguro() : steamAbierto();
+  /* (v1.35) Rodolfo: «siempre que se añada gamescope recuerda encenderla». With Steam closed, right here (the service only
+     looks at it once per closing); with Steam open, when it closes */
+  if (escribir && !r.steamAbierto) {
+    std::string resp, errS;
+    for (const std::string &id : encenderSuperposicion(appids, &resp, &errS)) r.superposicion.push_back(id);
+    if (!errS.empty()) std::fprintf(stderr, "[integraciones] no se pudo encender la superposicion: %s\n", errS.c_str());
+  }
+  if (pend.empty()) {
+    quitarMarca();
+    return r;
+  }
+  if (!escribir) return r;
+  if (r.steamAbierto) {
+    ponerMarca();
+    return r;
+  }
+  if (!escribirSteam(pend, &r.respaldo, &r.error)) {
+    r.ok = false;
+    ponerMarca();   /* let the service try again */
+    return r;
+  }
+  for (const auto &[id, lin] : pend) {
+    Juego &j = e.juegos[id];
+    j.lineaSteam = lin, j.visto = true, j.propia = false;
+  }
+  guardar(e, nullptr);
+  r.escritos = r.pendientes;
+  r.pendientes = 0;
+  quitarMarca();
+  return r;
+}
+
+bool vigilar(Vigia &v, const std::vector<std::string> &(*appids)(), Resultado &r) {
+  r = Resultado{};
+  if (!hayMarca()) {
+    v = Vigia{};
+    return false;
+  }
+  if (steamAbierto()) {
+    v.sinSteam = 0;
+    return false;
+  }
+  if (++v.sinSteam < 2) return false;
+  v.sinSteam = 0;
+  r = aplicar(appids(), true);
+  if (r.ok) {
+    v.fallos = 0;
+  } else if (++v.fallos >= 5) {
+    quitarMarca();
+    v.fallos = 0;
+  }
+  return true;
+}
+
+std::vector<std::string> superposicionApagada(const std::vector<std::string> &appids) {
+  std::vector<std::string> sal;
+  std::string txt, e;
+  NodoVdf raiz;
+  if (!readSmallFile(rutaLocalconfig(), txt) || !parsearVdf(txt, raiz, &e)) return sal;
+  const Estado est = cargar();
+  for (const std::string &id : appids) {
+    const NodoVdf *o = superposicionDe(raiz, id);
+    if (!o || o->valor != "0") continue;
+    if (const auto it = est.juegos.find(id); it != est.juegos.end() && it->second.propia) continue;
+    const Ajustes a = efectivo(est, id);
+    const auto s = a.find("superposicion");
+    if (s != a.end() && s->second != "1") continue;   /* (v1.36) it was turned off in the hub: not touched */
+    if (const auto g = a.find("gamescope"); g != a.end() && g->second == "1") sal.push_back(id);
+  }
+  return sal;
+}
+
+std::vector<std::string> encenderSuperposicion(const std::vector<std::string> &appids, std::string *respaldo, std::string *err) {
+  const auto conf = ajuste::leerServeConf();
+  if (const auto it = conf.find("superposicion_gamescope"); it != conf.end() && strLower(strTrim(it->second)) == "no") return {};
+  const std::vector<std::string> cuales = superposicionApagada(appids);
+  if (cuales.empty() || !escribirSteam({}, respaldo, err, cuales)) return {};
+  return cuales;
+}
+
+bool hayMarca() { return fileExists(rutaMarca()); }
+void ponerMarca() {
+  if (FILE *f = std::fopen(rutaMarca().c_str(), "we")) {
+    std::fprintf(f, "%ld\n", (long)::time(nullptr));
+    std::fclose(f);
+  }
+}
+void quitarMarca() { ::unlink(rutaMarca().c_str()); }
+
+/* ---- what is installed ---- */
+namespace {
+/* where the Vulkan loader looks for the implicit layers (those turned on with a variable), and the PATH's folders: if any
+   changes, it is looked at again */
+std::vector<std::string> carpetasCapas() {
+  std::vector<std::string> v;
+  auto lista = [&](const char *var, const char *defecto, const char *sufijo) {
+    const char *e = std::getenv(var);
+    std::string t = e && *e ? e : defecto;
+    size_t i = 0;
+    while (i <= t.size()) {
+      const size_t j = std::min(t.find(':', i), t.size());
+      if (j > i) v.push_back(t.substr(i, j - i) + sufijo);
+      i = j + 1;
+    }
+  };
+  const char *home = std::getenv("HOME");
+  const std::string h = home ? home : "";
+  const char *xc = std::getenv("XDG_CONFIG_HOME");
+  v.push_back((xc && *xc ? std::string(xc) : h + "/.config") + "/vulkan/implicit_layer.d");
+  lista("XDG_CONFIG_DIRS", "/etc/xdg", "/vulkan/implicit_layer.d");
+  v.push_back("/etc/vulkan/implicit_layer.d");
+  const char *xd = std::getenv("XDG_DATA_HOME");
+  v.push_back((xd && *xd ? std::string(xd) : h + "/.local/share") + "/vulkan/implicit_layer.d");
+  lista("XDG_DATA_DIRS", "/usr/local/share:/usr/share", "/vulkan/implicit_layer.d");
+  for (const char *d : {"/usr/local/share/vulkan/implicit_layer.d", "/usr/share/vulkan/implicit_layer.d"})
+    if (std::find(v.begin(), v.end(), d) == v.end()) v.push_back(d);
+  return v;
+}
+std::vector<std::string> carpetasPath() {
+  std::vector<std::string> v;
+  const char *p = std::getenv("PATH");
+  const std::string t = p ? p : "";
+  size_t i = 0;
+  while (i <= t.size()) {
+    const size_t j = std::min(t.find(':', i), t.size());
+    if (j > i) v.push_back(t.substr(i, j - i));
+    i = j + 1;
+  }
+  /* the service may start with a short PATH */
+  const char *home = std::getenv("HOME");
+  for (const std::string &d : {std::string(home ? home : "") + "/.local/bin", std::string("/usr/local/bin"), std::string("/usr/bin")})
+    if (std::find(v.begin(), v.end(), d) == v.end()) v.push_back(d);
+  return v;
+}
+
+std::string sellosCarpetas() {
+  std::string s;
+  for (const std::string &d : carpetasCapas()) s += sello(d) + "|";
+  for (const std::string &d : carpetasPath()) s += sello(d) + "|";
+  return s;
+}
+
+/* the variables that turn some implicit layer on: the inside of each "enable_environment" */
+std::vector<std::string> variablesDeCapas() {
+  std::vector<std::string> vars;
+  for (const std::string &d : carpetasCapas()) {
+    std::error_code ec;
+    for (const auto &f : std::filesystem::directory_iterator(d, ec)) {
+      if (f.path().extension() != ".json") continue;
+      std::string t;
+      if (!readSmallFile(f.path().string(), t)) continue;
+      for (size_t i = t.find("\"enable_environment\""); i != std::string::npos; i = t.find("\"enable_environment\"", i + 1)) {
+        const size_t a = t.find('{', i), b = a == std::string::npos ? a : t.find('}', a);
+        if (b == std::string::npos) break;
+        /* the keys: what is between quotes right before each ':' */
+        size_t k = a;
+        while ((k = t.find('"', k + 1)) != std::string::npos && k < b) {
+          const size_t fin = t.find('"', k + 1);
+          if (fin == std::string::npos || fin > b) break;
+          size_t m = fin + 1;
+          while (m < b && std::isspace((unsigned char)t[m])) m++;
+          if (m < b && t[m] == ':') vars.push_back(t.substr(k + 1, fin - k - 1));
+          k = fin;
+        }
+      }
+    }
+  }
+  return vars;
+}
+
+bool hayComando(const std::string &nombre) {
+  for (const std::string &d : carpetasPath()) {
+    const std::string r = d + "/" + nombre;
+    struct stat sb {};
+    if (::stat(r.c_str(), &sb) == 0 && S_ISREG(sb.st_mode) && ::access(r.c_str(), X_OK) == 0) return true;
+  }
+  return false;
+}
+}  // namespace
+
+bool instalado(const std::string &clave) {
+  static std::string sellos;
+  static std::map<std::string, bool> hay;
+  const std::string ahora = sellosCarpetas();
+  if (ahora != sellos || hay.empty()) {
+    sellos = ahora;
+    hay.clear();
+    const std::vector<std::string> vars = variablesDeCapas();
+    for (const Variable &v : kVariables) hay[v.clave] = std::find(vars.begin(), vars.end(), v.nombre) != vars.end();
+    hay["vkdaedalus_run"] = hayComando("vkdaedalus-run");
+    hay["gamescope"] = hay["reescalado"] = hay["hdr_gamescope"] = hayComando("gamescope");
+    Secundaria s;
+    hay["nf_offload"] = hay["neural_forge"] && secundariaNf(s);   /* (v1.18) Neural Forge's layer and a second NVIDIA */
+  }
+  const auto it = hay.find(clave);
+  return it == hay.end() || it->second;
+}
+
+const char *excluyente(const std::string &clave) {
+  if (clave == "vkdaedalus") return "vkdaedalus_run";
+  if (clave == "vkdaedalus_run") return "vkdaedalus";
+  return "";
+}
+
+std::string firma() {
+  return sello(rutaLocalconfig()) + "|" + sello(rutaConf()) + "|" + sello(rutaMarca()) + "|" + (steamAbierto() ? "A" : "C") +
+         "|" + sellosCarpetas();
+}
+
+/* (v1.18) see integraciones.h */
+std::vector<Detectado> detectarParametros(const Estado &e) {
+  std::vector<Detectado> v;
+  /* those that already have their switch or are set by something else by itself */
+  auto conocida = [](const std::string &var) {
+    for (const char *k : {"ODYSSEYVK", "MANGOHUD", "ENABLE_VKDAEDALUS", "NEURAL_FORGE_", "ENABLE_VKBASALT", "ENABLE_MAKO", "MAKO_FG_HOST",
+                          "ENABLE_VK_LAYER_VALVE_", "ENABLE_GAMESCOPE_WSI", "DISABLE_GAMESCOPE_WSI", "SteamAppId", "STEAM_"})
+      if (var.rfind(k, 0) == 0) return true;
+    return false;
+  };
+  auto pon = [&](const std::string &pieza, const std::string &origen) {
+    if (!paramspropios::valida(pieza) || conocida(paramspropios::variableDe(pieza))) return;
+    for (const Detectado &d : v)
+      if (d.pieza == pieza) return;
+    v.push_back({pieza, origen});
+  };
+  /* the layers: each "enable_environment": { "VAR": "value" }, with the manifest's "name" */
+  for (const std::string &d : carpetasCapas()) {
+    std::error_code ec;
+    for (const auto &f : std::filesystem::directory_iterator(d, ec)) {
+      if (f.path().extension() != ".json") continue;
+      std::string t;
+      if (!readSmallFile(f.path().string(), t)) continue;
+      for (size_t i = t.find("\"enable_environment\""); i != std::string::npos; i = t.find("\"enable_environment\"", i + 1)) {
+        const size_t a = t.find('{', i), b = a == std::string::npos ? a : t.find('}', a);
+        if (b == std::string::npos) break;
+        /* its layer's name: the nearest "name" in front (a manifest may bring several) */
+        std::string nombre = f.path().stem().string();
+        if (const size_t n = t.rfind("\"name\"", i); n != std::string::npos) {
+          const size_t dp = t.find(':', n);
+          const size_t c1 = dp == std::string::npos ? dp : t.find('"', dp);
+          const size_t c2 = c1 == std::string::npos ? c1 : t.find('"', c1 + 1);
+          if (c2 != std::string::npos && c2 < i) nombre = t.substr(c1 + 1, c2 - c1 - 1);
+        }
+        size_t k = a;
+        while ((k = t.find('"', k + 1)) != std::string::npos && k < b) {
+          const size_t fin = t.find('"', k + 1);
+          if (fin == std::string::npos || fin > b) break;
+          size_t m = fin + 1;
+          while (m < b && std::isspace((unsigned char)t[m])) m++;
+          if (m >= b || t[m] != ':') {
+            k = fin;
+            continue;
+          }
+          const size_t v1 = t.find('"', m), v2 = v1 == std::string::npos ? v1 : t.find('"', v1 + 1);
+          if (v2 == std::string::npos || v2 > b) break;
+          pon(t.substr(k + 1, fin - k - 1) + "=" + t.substr(v1 + 1, v2 - v1 - 1), nombre);
+          k = v2;
+        }
+      }
+    }
+  }
+  /* and what there is written in «Otros parametros» */
+  auto deOtros = [&](const Ajustes &a) {
+    const auto it = a.find("otros");
+    if (it == a.end()) return;
+    for (const std::string &p : paramspropios::piezas(it->second)) pon(p, "Steam");
+  };
+  deOtros(e.todos);
+  for (const auto &j : e.juegos) deOtros(j.second.propios);
+  return v;
+}
+
+}  // namespace integ

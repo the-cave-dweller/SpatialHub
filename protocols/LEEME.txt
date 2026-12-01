@@ -1,0 +1,8 @@
+Wayland protocols that do not come in the distribution's wayland-protocols package.
+
+wlr-layer-shell-unstable-v1.xml  — a copy of the swaybg project's (MIT), which is the same
+one wlroots and KWin implement (KWin announces it as zwlr_layer_shell_v1, version 5).
+src/linux/overlay.cpp uses it to put the hub's interface ON TOP of a full-screen video:
+Wayland has no "keep on top" order, and this protocol's "overlay" layer is what is needed
+(KDE's notifications end up behind the video).
+It is generated with wayland-scanner when building; it is not shipped with the program.

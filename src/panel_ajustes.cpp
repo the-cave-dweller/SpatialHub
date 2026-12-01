@@ -1,0 +1,1540 @@
+/* panel_ajustes.cpp — the settings panel (`odysseyvk ajustes`), apart from the rest (v1.16): that way `odysseyvk-panel` can
+   carry it too, an executable without the viewer's libraries (onnxruntime, OpenCV, mpv...), which the panel does not use
+   and which took ~45 ms to load each time it opened (Rodolfo: «optimize the opening and closing of the layer to your best»;
+   «Yes, do it»). */
+#include "attract.h"   /* (v1.72) the panel at rest */
+#include "panel_ajustes.h"
+#include "marca.h"
+
+#include "ircam.h"
+#include "lens.h"
+#include "calib.h"
+#include "camera.h"
+#include "track.h"
+#include "atajos.h"
+#include "rendimiento.h"
+#include "panel.h"
+#include "mpris.h"
+#include "ajuste.h"
+#include "barra.h"
+#include "preferencias.h"
+#include "panel_layout.h"
+#include "pantallas.h"
+#include "hdr_eyes.h"
+#include "handover.h"
+#include "gamescope_mode.h"
+#include "shaderhub.h"   /* (v1.18) the performance mode: without depth to show */
+#include "efectos.h"   /* (v1.18) the effects view */
+#include "integraciones.h"
+#include "bandeja.h"
+#include "filasmonitor.h"
+#include "idioma.h"
+#include "wm.h"
+#ifdef HAVE_WAYLAND_WM
+#include "overlay.h"
+#endif
+#include "capture.h"
+#include "glimport.h"
+#include "vkdev.h"
+#include "vkprobe.h"
+#include <future>
+#include <fcntl.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include "notify.h"
+#include "scaler.h"
+#include "session.h"
+#include "testsrc.h"
+#include "vkui.h"
+#include "util.h"
+#include "viewer.h"
+#include "depth.h"
+#include "weave.h"
+#include <GLFW/glfw3.h>
+#include <poll.h>
+#include <csignal>
+#include <deque>
+#include <functional>
+#include <map>
+#include <set>
+#include <tuple>
+#include <utility>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+/* ---------------- ajustes: the floating panel (v0.84) ---------------------------------------- The everyday settings and
+   the game library, in a translucent card with rounded corners that floats in the centre of the screen, on top of whatever
+   there is: the desktop (opened with the system icon) or the 3D video (with the pill's gear; there it is drawn at double
+   size because it is seen through the lens). It is the same overlay layer as the card at the edge. Opening it when it is
+   already open closes it. `--juegos` opens it on that tab and `--dump F.png` leaves its drawing in a file. */
+static volatile sig_atomic_t g_cierraPanel = 0;
+static void alCerrarPanel(int) { g_cierraPanel = 1; }
+static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcut, with the panel already open */
+static void onWakePanel(int) { g_wakePanel = 1; }
+
+int cmdAjustes(int argc, char **argv) {
+  const std::string rutaPid = ajuste::rutaPanel();
+  {
+    /* one is already open: it is asked to close (the gear and the icon act as a switch) */
+    FILE *f = std::fopen(rutaPid.c_str(), "re");
+    long viejo = 0;
+    if (f) {
+      if (std::fscanf(f, "%ld", &viejo) != 1) viejo = 0;
+      std::fclose(f);
+    }
+    /* (v1.25) unless it is this same process, started again to move to another screen (below) */
+    if (viejo > 1 && viejo != (long)::getpid() && ::kill((pid_t)viejo, 0) == 0) {
+      char destino[512] = {0};
+      const std::string enlace = "/proc/" + std::to_string(viejo) + "/exe";
+      const ssize_t n = ::readlink(enlace.c_str(), destino, sizeof destino - 1);
+      if (n > 0 && std::string(destino, (size_t)n).find("odysseyvk") != std::string::npos) {
+        ::kill((pid_t)viejo, SIGTERM);
+        return 0;
+      }
+    }
+  }
+  bool enJuegos = false, forzarGrande = false, desdePastilla = false;
+  int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
+  std::string volcado, pista;
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    if (a == "--juegos") enJuegos = true;
+    else if (a == "--grande") forzarGrande = true;   /* to try the 3D's size without a video */
+    else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
+    else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
+    else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
+    else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::max(0, std::min(5, std::atoi(argv[++i])));
+  }
+  std::signal(SIGTERM, alCerrarPanel);
+  std::signal(SIGINT, alCerrarPanel);
+  std::signal(SIGUSR1, onWakePanel);
+  /* (v1.16) what it takes to open, step by step, in the log (Rodolfo: «optimize the opening and closing of the
+     layer»): since the process started (its start in /proc, in hundredths) and from here */
+  auto relojA = [] {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+  };
+  const double tA0 = relojA();
+  double msArranque = -1.0;
+  {
+    std::string st;
+    struct timespec tb{};
+    if (readSmallFile("/proc/self/stat", st) && clock_gettime(CLOCK_BOOTTIME, &tb) == 0) {
+      const size_t p = st.rfind(')');
+      std::istringstream in(p == std::string::npos ? std::string() : st.substr(p + 2));
+      std::string campo;
+      for (int k = 3; k <= 22 && (in >> campo); k++)
+        if (k == 22) msArranque = ((double)tb.tv_sec + 1e-9 * (double)tb.tv_nsec - std::atof(campo.c_str()) / (double)sysconf(_SC_CLK_TCK)) * 1000.0;
+    }
+  }
+  std::vector<std::pair<const char *, double>> pasos;
+  auto paso = [&](const char *que) { pasos.push_back({que, relojA()}); };
+  Overlay ov;
+  if (!pista.empty()) prefs::pantallaDeAhora(pista);   /* (v1.18) the viewer's: its card comes out chosen, with its face */
+  if (pista.empty()) {
+    const auto conf = ajuste::leerServeConf();
+    if (const auto it = conf.find("pantalla"); it != conf.end()) pista = it->second;
+    /* (v1.18) the hub's screen (the card chosen at the top of the panel): the panel opens on it, except with an open 3D
+       session, as then it goes over the 3D. If it is no longer connected, the layer falls on the usual one */
+    if (const auto it = conf.find("pantalla_hub"); it != conf.end() && !it->second.empty()) {
+      std::string estado;
+      readSmallFile(rutaEstadoOdyssey("hub"), estado);
+      if (estado.find("sesion = ninguna") != std::string::npos || estado.find("sesion =") == std::string::npos) pista = it->second;
+    }
+  }
+  if (!pista.empty()) ov.setPantalla(pista);
+  std::string err;
+  if (!ov.open(&err)) {
+    std::fprintf(stderr, "[ajustes] no se pudo abrir la capa superpuesta: %s\n", err.c_str());
+    /* (v1.62) opened from its icon, on GNOME nothing was seen at all */
+    if (volcado.empty() && err.find("wlr-layer-shell") != std::string::npos) {
+      const bool sin = marca::equipoSin3D();
+      const std::string title = marca::pon(idioma::tr("OdysseyVK no puede abrir sus ajustes en este escritorio"), sin);
+      const std::string body = marca::pon(idioma::tr("Este escritorio no deja poner nada encima de las ventanas, y el panel va así (en GNOME, por ejemplo). «odysseyvk environment» dice qué funciona."), sin);
+      const pid_t p = ::fork();
+      if (p == 0) {
+        ::execlp("notify-send", "notify-send", "-a", marca::nombre(sin), "-i", "odysseyvk", title.c_str(), body.c_str(), (char *)nullptr);
+        ::_exit(127);
+      }
+      if (p > 0) ::waitpid(p, nullptr, 0);
+    }
+    return 1;
+  }
+  paso("capa");
+  if (FILE *f = std::fopen(rutaPid.c_str(), "we")) {
+    std::fprintf(f, "%ld\n", (long)::getpid());
+    std::fclose(f);
+  }
+  /* with a 3D video underneath the panel is seen through the lens: at double size, like the pill */
+  const auto hub = ajuste::leerEstadoHub();
+  const auto ses = hub.find("sesion");
+  const bool haySesion = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna";
+  /* (v1.16) with vkDaedalus's frame, on the desktop too: at the same scale as over a game (Rodolfo: «desktop app size does
+     not match the overlay, adjust»). MEASURED on the G90XF: on the desktop it drew at 1.50 (the monitor's scale) and over
+     the game at 2.00, so it came out 25 % smaller. It is decided below, when it is known whether there is a frame */
+  bool grande = haySesion || forzarGrande;
+  /* (v1.16) the covers are read on entering Juegos (or now, if it opens on Juegos): for the rest the list is enough */
+  std::vector<prefs::Juego> juegos = prefs::juegosSteam(enJuegos);
+  bool conCaratulas = enJuegos;
+  auto ponCaratulas = [&] {
+    if (conCaratulas) return;
+    juegos = prefs::juegosSteam(true);
+    conCaratulas = true;
+  };
+  paso("juegos");
+  std::vector<std::string> ids;
+  std::vector<std::string> menuClaves;   /* (v1.17) what each option of the box tile's menu does */
+  monitor::Muestreo previewReadings;     /* (v1.38) for the box's preview next to that menu */
+  long previewSeen = -1;
+  Hud::State &st = ov.hud().state();
+  prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
+  /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
+  st.pestanaInicio = pestanaInicio();
+  /* (v1.79) the interface as wide as it was left; (v1.80) on this monitor */
+  std::string widthOn, widthKey;
+  auto widthHere = [&] {
+    const std::string on = ov.connector();
+    if (on == widthOn || st.resizingWidth) return;
+    widthOn = on, widthKey = pantallas::keyOf(on);
+    st.contentW = panelWidth(widthKey);
+  };
+  widthHere();
+  /* (v1.23) where each preview's line was left */
+  {
+    std::string t;
+    float r[4] = {0.5f, 0.5f, 0.5f, 0.5f};   /* (v1.25) and ShaderBeam's (the earlier file brings three) */
+    if (readSmallFile(rutaAjusteOdyssey("panel-raya"), t) && std::sscanf(t.c_str(), "%f %f %f %f", &r[0], &r[1], &r[2], &r[3]) >= 3)
+      for (int k = 0; k < 4; k++) st.vistaRaya[k] = std::max(0.04f, std::min(0.96f, r[k]));
+  }
+  st.pestana = pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion ? 0 : st.pestanaInicio);
+  st.version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
+  st.desdePastilla = desdePastilla || entornoOdyssey("ODYSSEYVK_DESDE_PASTILLA");   /* (v1.16) the back arrow */
+  /* (v1.16) vkDaedalus style, full screen; ODYSSEYVK_PANEL_VIEJO=1 leaves the earlier floating panel */
+  st.marco = !(entornoOdyssey("ODYSSEYVK_PANEL_VIEJO") && entornoOdyssey("ODYSSEYVK_PANEL_VIEJO")[0] == '1');
+  /* (v1.18) the appearance is made by the compositor if it can (Overlay::aparicion): the panel is painted once, already
+     whole, and it is the compositor that brings it down and fades it. Otherwise, the earlier way: `aparicion` from 0 to 1
+     and repainting on each frame */
+  const bool apareceSola = st.marco && ov.puedeAparecerSola();
+  st.apareceSola = apareceSola;
+  float aparA = apareceSola ? 0.0f : 1.0f;
+  st.aparicion = st.marco && !apareceSola ? 0.0f : 1.0f;
+  if (apareceSola) ov.aparicion(0.0f);   /* before the first canvas: it is born invisible */
+  if (st.marco) grande = true;
+  /* (v1.18) the animations (vkui.h): this loop repaints while something is on its way (the layer marks it, at the screen's
+     pace). ODYSSEYVK_SIN_ANIMACIONES=1 removes them without touching the setting (the tests that compare dumps) */
+  ov.hud().animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
+  /* (v1.18) and the blur of what is behind (the compositor does it: overlay.cpp); `desenfoque = no` in serve.conf removes
+     it */
+  ov.desenfoque(false);   /* decided below, when it is known whether there is a game or a 3D session underneath */
+  /* (v1.16) opened with the viewer's debug view already on (Ctrl+Shift+9, or the panel was closed with it): in the left
+     column and without a veil until it is removed. The checkbox reflects the viewer's */
+  if (st.marco && haySesion) {
+    const auto e = ajuste::leerEstado();
+    const auto vp = e.find("ver_profundidad");
+    st.depuracion = vp != e.end() && vp->second == "si";
+  }
+  /* (v1.16) inside a game (or with a 3D session) the tabs are seen, but Integraciones goes grey and in Juegos only the
+     current game comes out in colour (Rodolfo: «si muestra el boton de juegos e integraciones, pero integraciones en gris,
+     que juegos deje entrar pero solo se vea de color el juego actual»). Before, with a 3D session, Juegos did not come out.
+     The other covers, grey and still (another game is not started from inside one), and none with the gear that leads to
+     Integraciones. `juegoActual` is its appid («» = none: a video) */
+  bool sinIntegraciones = haySesion;
+  std::string juegoActual;
+  bool sobreVideoPanel = false;   /* (v1.18) a session without a game underneath: a video (tab 2 is its upscaling) */
+  auto rellenar = [&] {
+    /* (v1.16) the open drop-down is looked for again by the head of its id («lista:red»): when remaking, the rows may
+       change place (and its options, order: a downloaded network) */
+    std::string cabezaDesp;
+    if (st.desplegado >= 0 && (size_t)st.desplegado < ids.size())
+      cabezaDesp = ids[(size_t)st.desplegado].substr(0, ids[(size_t)st.desplegado].find('\x1f'));
+    /* (v1.18) the covers, whenever Juegos is going to be painted and not only when clicking its tab one way. Rodolfo:
+       «parece ser que no tengo imagenes en juegos». MEASURED on 29 Nov in a separate KWin: with the real click on the tab
+       (which arrives by another side than the script's hit) and on coming back from a bug report, Juegos came out with
+       plain cards */
+    if (st.pestana == 1) ponCaratulas();
+    prefs::llenar(st, prefs::leer(), juegos, ids);
+    ov.hud().animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));   /* (v1.18) the setting, at once */
+    st.desplegado = -1;
+    if (!cabezaDesp.empty())
+      for (size_t k = 0; k < ids.size(); k++)
+        if (ids[k].substr(0, ids[k].find('\x1f')) == cabezaDesp) st.desplegado = (int)k;
+    st.pestanaGris.assign(st.pestanas.size(), false);
+    if (sinIntegraciones) {
+      /* (v1.18) over a video that tab is the videos' upscaling, which is valid there */
+      if (st.pestanaGris.size() > 2) st.pestanaGris[2] = !sobreVideoPanel;
+      if (st.pestana == 2 && !sobreVideoPanel) st.pestana = 0;
+      /* (v1.16) without a game in sight (a 3D video) not Juegos either (Rodolfo: «si no se esta viendo un juego que la
+         pestaña juegos tambien sea gris, por ejemplo en un video») */
+      if (juegoActual.empty() && st.pestanaGris.size() > 1) st.pestanaGris[1] = true;
+      if (juegoActual.empty() && st.pestana == 1) st.pestana = 0;
+      st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.16) the ODYSSEYVK checkbox belongs to Integraciones: on the desktop */
+      for (size_t k = 0; k < st.items.size() && k < ids.size(); k++)
+        if (st.items[k].tipo == Hud::ItemPanel::Juego) {
+          st.items[k].gris = ids[k] != "juego:" + juegoActual || juegoActual.empty();
+          /* (v1.18) without a gear (Integraciones, on the desktop), but that game's own one with its effects icon: they are
+             adjusted with the game in front */
+          if (st.items[k].gris || st.items[k].ayudas.size() < 2) st.items[k].ayudas.clear();
+          else st.items[k].ayudas[0].clear(), st.items[k].ayudas.resize(2);   /* (v1.74) nor is it hidden from inside a game */
+        }
+    } else {
+      /* (v1.21) on the desktop (neither a game in front nor a session), Efectos and FG grey: they are for what is being
+         watched, a game or a video (Rodolfo: «que efectos y fg esten grises en el escritorio, no toques su modo juego o
+         video»). And the covers, without the icon that leads to that game's effects: they are adjusted with the game in
+         front */
+      for (size_t p : {(size_t)4, (size_t)5})
+        if (st.pestanaGris.size() > p) st.pestanaGris[p] = true;
+      if (st.pestana == 4 || st.pestana == 5) st.pestana = 1;
+      for (Hud::ItemPanel &it : st.items)
+        if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
+    }
+  };
+  /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date
+     without waiting for the service's look. It is a separate curl; if there is no network connection, nothing happens. */
+  if (prefs::leer().avisarActualizaciones) prefs::comprobarActualizacion(nullptr);
+  paso("github");
+  rellenar();
+  paso("filas");
+  /* the games' cursor (experimental branch): if the active window is a game, the panel takes the mouse from it while it is
+     open (the veil) and on closing gives it back, making it the active window again. KWin only leaves the cursor locked in
+     the game while the game is the active one: the panel's keyboard (exclusive) takes it away. */
+  WindowMonitor wmPanel;
+  std::string juegoUuid, juegoApp;
+  if (wmPanel.open(nullptr)) {
+    /* (v1.16) one round trip with the compositor instead of settle(60, 10): each window's data arrive in that round.
+       MEASURED on Rodolfo's desktop: the same 8 windows, with their app and the active one, in 0.2 ms instead of 60 */
+    wmPanel.sincroniza();
+    for (const WindowInfo &w : wmPanel.windows()) {
+      if (!w.active() || w.pid == (uint32_t)::getpid()) continue;
+      const std::string a = strLower(w.appId);
+      /* ODYSSEYVK_JUEGO=1 takes whatever window is active for a game: to test it in a separate KWin */
+      const char *fingido = entornoOdyssey("ODYSSEYVK_JUEGO");
+      if (a.rfind("steam_app_", 0) == 0 || a == "gamescope" || (fingido && fingido[0] == '1'))
+        juegoUuid = w.uuid, juegoApp = w.appId;
+      break;
+    }
+  }
+  /* (v1.16) the current game: that of the active window or, with a 3D session, that of the window seen in 3D (the hub notes
+     its uuid in `ventana`) */
+  {
+    /* (v1.57) a gamescope window is the game inside it: without its appid the panel took itself to be over a video, and what was
+       set (effects, ShaderBeam) went to the videos (Rodolfo, over Raji: «no me sirvio shaderbeam», «ningun shader de hecho») */
+    auto appDe = [](const std::string &app, long pid) {
+      const std::string a = strLower(app);
+      return a.rfind("steam_app_", 0) == 0 ? a.substr(10) : a == "gamescope" ? gsmode::steamAppInside(pid) : std::string();
+    };
+    WindowInfo wJuego{};
+    juegoActual = !juegoUuid.empty() && wmPanel.find(juegoUuid, wJuego) ? appDe(juegoApp, (long)wJuego.pid) : appDe(juegoApp, 0);
+    const auto ven = hub.find("ventana");
+    bool sesionDeJuego = false;   /* the session is over a game, whether its appid is known or not */
+    if (haySesion && ven != hub.end() && ven->second != "-")
+      for (const WindowInfo &w : wmPanel.windows())
+        if (w.uuid == ven->second) {
+          const std::string a = strLower(w.appId);
+          sesionDeJuego = a.rfind("steam_app_", 0) == 0 || a == "gamescope";
+          if (juegoActual.empty()) juegoActual = appDe(w.appId, (long)w.pid);
+        }
+    /* (v1.18) and with a 3D session over a game, the veil and the giving back are valid for it too even if the active
+       window is another (the viewer, if it took its cursor the earlier way) */
+    if (juegoUuid.empty() && haySesion && ven != hub.end() && ven->second != "-")
+      for (const WindowInfo &w : wmPanel.windows())
+        if (w.uuid == ven->second && sesionDeJuego) juegoUuid = w.uuid, juegoApp = w.appId;
+    if (!juegoActual.empty()) std::printf("[ajustes] dentro del juego %s: Integraciones en gris y en Juegos solo el suyo\n", juegoActual.c_str());
+    prefs::juegoDelPanel(juegoActual);   /* (v1.18) the effects tab offers its own */
+    /* (v1.18) the viewer, underneath, paints the effects view: over a game and, now, over a video (which carries its own:
+       the Efectos tab then opens on the videos') */
+    st.vistaEnVivo = haySesion;
+    if (haySesion && juegoActual.empty() && !sesionDeJuego) prefs::efectosDe(efectos::kVideos);
+    sobreVideoPanel = haySesion && juegoActual.empty() && !sesionDeJuego;
+    prefs::sobreVideo(sobreVideoPanel);
+  }
+  if (!juegoUuid.empty() || haySesion) {
+    sinIntegraciones = true;   /* (v1.16) the active window is a game, or there is a 3D session */
+    rellenar();
+  }
+  /* (v1.18) if the pin's tab does not exist here (one this version does not have, or hidden), the first one */
+  if (st.pestana < 0 || (size_t)st.pestana >= st.pestanas.size() || (st.pestana > 0 && st.pestanas[(size_t)st.pestana].empty())) {
+    st.pestana = 0;
+    rellenar();
+  }
+  /* the pin (experimental branch): pinned on top, without a veil and with the keyboard on demand */
+  st.fijado = st.marco ? false : panelFijado();   /* (v1.16) full screen there is no pin */
+  /* (v1.16) full screen on the desktop too (Rodolfo: «make the desktop version fullscreen again by
+     default»); ODYSSEYVK_PANEL_VENTANA=1 leaves it in the window that moves by its bar */
+  st.marcoVentana = st.marco && !haySesion && juegoUuid.empty() && entornoOdyssey("ODYSSEYVK_PANEL_VENTANA");
+  /* and the panel's accent, KDE's highlight colour */
+  colorResaltadoKde(st.acentoPanel);
+  const bool quiereVelo = !juegoUuid.empty() || entornoOdyssey("ODYSSEYVK_VELO") != nullptr;
+  /* ODYSSEYVK_VELO=1 sets it without a game: to test it in a separate KWin */
+  paso("ventanas");
+  /* (v1.18) the blur of what is behind (the compositor does it: overlay.cpp), only on the desktop. Over a game KWin has to
+     redo it on each of the game's frames (MEASURED in Cyberpunk: 4 % of its frames with the panel open), and over the 3D
+     what is behind is the weave, which blurred is nothing. `desenfoque = siempre` in serve.conf leaves it there too;
+     `desenfoque = no` removes it altogether */
+  ov.desenfoque(prefs::leer().desenfoque && ((juegoUuid.empty() && !haySesion) || prefs::leer().desenfoqueSiempre));
+  ov.showPanel(grande, quiereVelo && !st.fijado && !st.depuracion);
+  paso("puesto");
+  {
+    std::string t;
+    double antes = tA0;
+    for (const auto &[que, cuando] : pasos) {
+      char b[48];
+      std::snprintf(b, sizeof b, "%s%s %.0f", t.empty() ? "" : " · ", que, (cuando - antes) * 1000.0);
+      t += b;
+      antes = cuando;
+    }
+    std::printf("[ajustes] abierto en %.0f ms desde aqui%s: %s\n", (relojA() - tA0) * 1000.0,
+                msArranque >= 0.0 ? (std::string(" (") + std::to_string((int)msArranque) + " desde que arranco el proceso)").c_str() : "",
+                t.c_str());
+    std::fflush(stdout);
+  }
+  if (!ov.askVisible()) {
+    std::fprintf(stderr, "[ajustes] el compositor no puso el panel: %s\n", ov.lastError().c_str());
+    ::unlink(rutaPid.c_str());
+    return 1;
+  }
+  /* the whole keyboard for the panel while it is open (v1.09): the game or the video underneath gets no keys, Esc closes it
+     and the shortcuts are captured here */
+  /* (v1.18) Over a game, no: the keyboard stays in the game (Rodolfo: «no puedo usar las settings mientras el juego anda,
+     el juego se pausa y quita foco, hace muchas versiones se podia»; it was like that until v1.09). With the layer's
+     exclusive keyboard the game is no longer the active window: it pauses, and in exclusive full screen it minimises
+     (MEASURED on 28 Nov with Cyberpunk). The veil has the mouse; the keyboard is only taken while waiting for a shortcut or
+     typing in a field. It closes with the cross or with a click outside (Esc belongs to the game) */
+  ov.modoTeclado(!juegoUuid.empty() ? 0 : st.fijado ? 2 : 1);
+  if (!juegoUuid.empty() && !st.fijado) {
+    /* measured, not assumed: the log says whether the game stopped being the active window */
+    for (int i = 0; i < 6; i++) {
+      ov.waitAndDispatch(30);
+      wmPanel.waitAndDispatch(30);
+    }
+    WindowInfo j{};
+    const bool sigue = wmPanel.find(juegoUuid, j) && j.active();
+    std::printf("[ajustes] sobre el juego %s: %s\n", juegoApp.c_str(),
+                sigue ? "sigue siendo la ventana activa (no se pausa): el raton es del velo y el teclado, del juego"
+                      : "no es la ventana activa");
+    std::fflush(stdout);
+  }
+  /* the entry in the task bar while the panel is open (v1.04), if it was not turned off */
+  /* (v1.18) Over a game, no: that entry is a normal window and KWin, when it appears, makes it the active one. MEASURED on
+     28 Nov with Cyberpunk (09:49:58): with the keyboard already in the game, the game stopped being the active one in the
+     very second the panel opened, it minimised and the 3D closed after 6 s */
+  if (prefs::leer().enBarraTareas && juegoUuid.empty()) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
+  std::printf("[ajustes] panel puesto en %s (%s) · %d juegos de Steam\n", ov.outputName().c_str(),
+              haySesion ? "al doble: hay una sesion 3D" : grande ? "al doble: el marco, como sobre un juego" : "tamano de escritorio", (int)juegos.size());
+  std::fflush(stdout);
+  if (!volcado.empty()) {
+    ov.waitAndDispatch(150);
+    std::printf("[ajustes] volcado a %s: %s\n", volcado.c_str(), ov.dumpPng(volcado, &err) ? "hecho" : err.c_str());
+  }
+  auto reloj = [] {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+  };
+  double cerrarEn = -1.0, miradaHub = 0.0, miradaRend = 0.0;
+  double copiadoHasta = -1.0;   /* (v1.14) until when the footer's Copiar button says «Copiado» */
+  /* (v1.15) ODYSSEYVK_PANEL_GUION, to test in a separate KWin (without mouse or keyboard): steps «SECONDS ACTION ARG»
+     separated by «;». `golpe ID [SUB]` clicks the row of that id; `pestana N`; `escribe TEXT` and `tecla COMBO` are key
+     presses; `volcado PATH.png`; `fin` closes the panel */
+  struct PasoGuion {
+    double t;
+    std::string accion, arg;
+  };
+  std::vector<PasoGuion> guion;
+  if (const char *gu = entornoOdyssey("ODYSSEYVK_PANEL_GUION")) {
+    std::string todo = gu;
+    size_t a = 0;
+    while (a < todo.size()) {
+      size_t b = todo.find(';', a);
+      if (b == std::string::npos) b = todo.size();
+      const std::string paso = strTrim(todo.substr(a, b - a));
+      a = b + 1;
+      const size_t e1 = paso.find(' ');
+      if (e1 == std::string::npos) continue;
+      const size_t e2 = paso.find(' ', e1 + 1);
+      PasoGuion p{std::atof(paso.substr(0, e1).c_str()), paso.substr(e1 + 1, e2 == std::string::npos ? std::string::npos : e2 - e1 - 1),
+                  e2 == std::string::npos ? std::string() : paso.substr(e2 + 1)};
+      guion.push_back(p);
+    }
+  }
+  std::deque<Overlay::Golpe> golpesGuion;
+  std::deque<std::pair<std::string, std::string>> teclasGuion;
+  std::string volcadoGuion;
+  const double t0Guion = reloj();
+  int idiomaDelAtlas = idioma::actual();
+  /* (v1.72) the panel at rest: the covers, whole, are read on another thread a moment before they are needed */
+  std::future<std::pair<std::vector<Overlay::RestCover>, Overlay::RestCover>> restJob;
+  std::vector<std::string> restIds, restHidden;
+  std::vector<Overlay::RestCover> restCovers;
+  Overlay::RestCover restCaption;   /* (v1.81) inside a game: what is being played */
+  bool restRead = false;
+  double restWait = 0.0, restLooked = -10.0;
+  float gamesAt = 0.0f;   /* (v1.77) where Juegos' list was on leaving it by a cover's button */
+  /* going to a tab that a button asks for: at the top, except Juegos, which comes back to where it was */
+  auto openTab = [&](int p) {
+    st.pestana = p;
+    st.corrida = p == 1 ? gamesAt : 0.0f;
+    /* (v1.18) outside Efectos (the Back of those of a game opened from Juegos) there is no preview */
+    if (p != 5 && st.vistaProfundidad) {   /* (v1.18) and the depth one */
+      st.vistaProfundidad = false;
+      std::string e2;
+      ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e2);
+    }
+    if (p != 2) st.vistaReescalado = false;   /* (v1.18) the upscaling's belongs to its tab */
+    if (p != 5 && !(p == 2 && st.vistaReescalado) && st.vistaEfectos) {
+      st.vistaEfectos = false;
+      if (quiereVelo && !st.fijado) {
+        rellenar();   /* showPanel lays the panel out at once, and with the previous tab's rows it would cut `corrida` to their height */
+        ov.showPanel(grande, true);
+      }
+    }
+  };
+  /* the head of whoever looks, while the covers are out and only with «Seguir la cabeza» on: it is measured by `odysseyvk headstream` (OpenCV
+     and the camera, which this light panel does not carry), which says it through a pipe and lets go of the camera as soon as it is told.
+     With a session open the camera is the viewer's. On a screen without 3D, only if asked for, and with whichever camera there is (Rodolfo: «que en
+     monitor no 3d si no sigan la cabeza, solo que se vean bien», and then: «ofrece el tint with head en shaderhub igual pero con una camara
+     regular») */
+  pid_t headPid = -1;
+  int headFd = -1;
+  std::string headLine;
+  double headAt = -1.0;
+  auto headStop = [&] {
+    if (headPid > 0) {
+      ::kill(headPid, SIGTERM);
+      int how = 0;
+      for (int k = 0; k < 40 && ::waitpid(headPid, &how, WNOHANG) == 0; k++) ::usleep(5000);
+    }
+    if (headFd >= 0) ::close(headFd);
+    headPid = -1, headFd = -1, headAt = -1.0;
+    headLine.clear();
+  };
+  auto headStart = [&] {
+    char exe[512] = {0};
+    const ssize_t len = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
+    int p[2];
+    if (len <= 0 || ::pipe2(p, O_CLOEXEC | O_NONBLOCK) != 0) return;
+    const std::string dir = std::string(exe, (size_t)len).substr(0, std::string(exe, (size_t)len).rfind('/'));
+    const std::string bin = dir + "/odysseyvk";
+    const bool fake = entornoOdyssey("ODYSSEYVK_CABEZA_FALSA") != nullptr;   /* (tests: without the camera) */
+    headPid = ::fork();
+    if (headPid == 0) {
+      ::dup2(p[1], 1);
+      const int null = ::open("/dev/null", O_RDWR);
+      if (null >= 0) ::dup2(null, 0), ::dup2(null, 2);
+      ::execl(bin.c_str(), "odysseyvk", "headstream", fake ? "--fake" : st.sin3D ? "--webcam" : "--live", (char *)nullptr);
+      ::_exit(127);
+    }
+    ::close(p[1]);
+    if (headPid < 0) ::close(p[0]);
+    else headFd = p[0];
+  };
+  /* (v1.82) the HDR test (hdr_eyes.h): `odysseyvk screentest hdr`, in a group of its own, and the panel in its column with the question */
+  pid_t hdrPid = -1;
+  double hdrAsked = -1.0;
+  auto hdrStop = [&] {   /* as Ctrl+C in its terminal: the viewer gives the monitor back, which takes it a moment; nobody waits for it here */
+    if (hdrPid > 0 && hdrAsked < 0.0) ::kill(-hdrPid, SIGINT), hdrAsked = reloj();
+  };
+  auto hdrLeave = [&](const std::string &foot) {
+    st.hdrTest = false;
+    st.corrida = 0.0f, st.pie = foot;
+    rellenar();
+    if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+  };
+  auto hdrStart = [&]() -> bool {
+    char exe[512] = {0};
+    const ssize_t len = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (len <= 0 || hdrPid > 0) return false;
+    const std::string bin = std::string(exe, (size_t)len).substr(0, std::string(exe, (size_t)len).rfind('/')) + "/odysseyvk", out = "output=" + prefs::conectorDePantalla(st.pantalla);
+    const char *fake = entornoOdyssey("ODYSSEYVK_HDR_TEST_FALSA");   /* (tests: another program in its place) */
+    hdrPid = ::fork();
+    if (hdrPid == 0) {
+      ::setpgid(0, 0);
+      const int null = ::open("/dev/null", O_RDWR);
+      if (null >= 0) ::dup2(null, 0);
+      if (fake) ::execl("/bin/sh", "sh", "-c", fake, (char *)nullptr);
+      else ::execl(bin.c_str(), "odysseyvk", "screentest", "hdr", out.c_str(), (char *)nullptr);
+      ::_exit(127);
+    }
+    if (hdrPid > 0) ::setpgid(hdrPid, hdrPid);
+    return hdrPid > 0;
+  };
+  /* (v1.16) the appearance: the interface comes out of the pill and becomes opaque (see below) */
+  double t0Aparicion = reloj();
+  /* what it lasts (0.16 s); ODYSSEYVK_APARICION_SEG stretches it, to see it half way in a test */
+  const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
+  while (!g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada()) {
+    /* (v1.18) and while a grouped drop-down scrolls by itself, at ~60 frames per second */
+    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 ? 16 : (guion.empty() ? 100 : 20)));
+    Overlay::Golpe g;
+    bool repintar = false;
+    if (hdrPid > 0) {   /* (v1.82) the test ended by itself: its time, or it could not open */
+      int how = 0;
+      if (::waitpid(hdrPid, &how, WNOHANG) == hdrPid) {
+        hdrPid = -1, hdrAsked = -1.0;
+        const int code = WIFEXITED(how) ? WEXITSTATUS(how) : -1;
+        std::printf("[ajustes] hdr test: ended by itself (%d)\n", code);
+        std::fflush(stdout);
+        if (st.hdrTest) {
+          hdrLeave(code == 3 ? idioma::tr("enciende el HDR de la pantalla en el sistema y vuelve a probar")
+                   : code == 0 ? idioma::tr("la prueba terminó sin respuesta")
+                               : idioma::tr("la prueba no se pudo abrir: cierra el 3D y lo que use la cámara"));
+          repintar = true;
+        }
+      } else if (hdrAsked >= 0.0 && reloj() - hdrAsked > 6.0) {
+        ::kill(-hdrPid, SIGTERM), hdrAsked = reloj();
+      }
+    }
+    widthHere();   /* (v1.80) the compositor may have put it on another monitor */
+    if (g_wakePanel) {
+      g_wakePanel = 0;
+      /* with the covers out it brings the settings back; with them in sight it puts them away (Rodolfo: «que un segundo ctrl shift space esconda
+         el hub») */
+      if (ov.restShown()) ov.restWake();
+      else g_cierraPanel = 1;
+      std::printf("[ajustes] %s by the shortcut\n", g_cierraPanel ? "closed" : "brought to the front"), std::fflush(stdout);
+    }
+    /* (v1.72) attract.h. Not with something half done, nor with a preview, in which the image underneath is being looked at */
+    {
+      const double now = reloj();
+      if (now - restLooked >= 2.0) {
+        restLooked = now;
+        const prefs::Valores v = prefs::leer();
+        restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1) : 0.0;
+        if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
+      }
+      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !st.depuracion && !st.vistaEfectos && !st.hdrTest && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 &&
+                        !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
+                        !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
+      const double quiet = now - ov.lastTouch();
+      if (ov.restShown() && headPid < 0 && headAt < 0.0 && !haySesion && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo)) headAt = now, headStart();
+      if (!ov.restShown() && (headPid > 0 || headAt >= 0.0)) headStop();
+      if (headFd >= 0) {
+        char buf[512];
+        for (ssize_t got; (got = ::read(headFd, buf, sizeof buf)) > 0;) headLine.append(buf, (size_t)got);
+        for (size_t nl; (nl = headLine.find('\n')) != std::string::npos; headLine.erase(0, nl + 1)) {
+          double x = 0.0, y = 0.0, z = 60.0;
+          int seen = 0;
+          if (std::sscanf(headLine.c_str(), "%d %lf %lf %lf", &seen, &x, &y, &z) == 4) ov.restHead(seen != 0, x, y, z);
+        }
+        if (headLine.size() > 4096) headLine.clear();
+      }
+      if (free && restWait > 0.0 && !ov.restShown()) {
+        if (!restRead && !restJob.valid() && quiet >= std::max(0.0, restWait - 3.0)) {
+          restIds.clear();
+          restHidden = prefs::leer().juegosOcultos;
+          /* (v1.81) inside a game, its own alone and its name */
+          const bool playing = !juegoUuid.empty() || !juegoActual.empty();
+          std::string name;
+          if (playing) {
+            if (!juegoActual.empty()) restIds.push_back(juegoActual);
+            for (const prefs::Juego &j : juegos)
+              if (j.id == juegoActual) name = j.nombre;
+            WindowInfo at{};
+            if (name.empty() && !juegoUuid.empty() && wmPanel.find(juegoUuid, at)) name = at.title;
+          }
+          for (const prefs::Juego &j : juegos)
+            if (!playing && (int)restIds.size() < attract::kMost && std::find(restHidden.begin(), restHidden.end(), j.id) == restHidden.end()) restIds.push_back(j.id);
+          const std::vector<std::string> idsNow = restIds;
+          int cw = 0, ch = 0;
+          ov.canvas(&cw, &ch);
+          const std::string heading = idioma::tr("Jugando ahora");
+          restJob = std::async(std::launch::async, [idsNow, playing, name, heading, cw, ch] {
+            std::vector<Overlay::RestCover> out;
+            Overlay::RestCover caption;
+            for (const std::string &id : idsNow) {
+              Overlay::RestCover c;
+              prefs::coverWhole(id, c.rgba, c.w, c.h);
+              out.push_back(std::move(c));
+            }
+            if (playing && ch > 0) {
+              float glow[3] = {0.28f, 0.46f, 1.0f};
+              if (!out.empty() && !out[0].rgba.empty()) attract::coverGlow(out[0].rgba.data(), out[0].w, out[0].h, glow);
+              TextLine top, title;
+              top.text = heading, top.px = 0.026f * (float)ch, top.after = 0.012f * (float)ch;
+              for (int k = 0; k < 3; k++) top.color[k] = 0.35f + 0.65f * glow[k];
+              title.text = name, title.px = 0.060f * (float)ch, title.bold = true, title.most = 4;
+              textImage({top, title}, (float)attract::playingTextRoom(cw, ch), caption.rgba, &caption.w, &caption.h);
+            }
+            return std::make_pair(std::move(out), std::move(caption));
+          });
+        }
+        if (restJob.valid() && restJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) std::tie(restCovers, restCaption) = restJob.get(), restRead = true;
+        if (restRead && prefs::leer().juegosOcultos != restHidden) restRead = false;   /* (v1.74) one has been hidden, or is back */
+        if (restRead && quiet >= restWait) {
+          std::vector<Overlay::RestCover> put;
+          for (size_t k = 0; k < restCovers.size(); k++) {
+            Overlay::RestCover c = restCovers[k];
+            if (c.rgba.empty()) continue;
+            if (st.pestana == 1)
+              for (size_t i = 0; i < ids.size(); i++)
+                if (ids[i] == "juego:" + restIds[k] && !c.inGrid) c.inGrid = ov.hud().coverBox((int)i, &c.x, &c.y, &c.gw, &c.gh);
+            put.push_back(std::move(c));
+          }
+          std::string e;
+          const bool playing = restCaption.w > 0;
+          const bool ok = playing ? ov.restShow(put, &e, &restCaption) : (int)put.size() >= attract::kLeast && ov.restShow(put, &e);
+          std::printf("[rest] %s: %zu covers, %.0f s without touching the panel%s%s\n", !ok ? "nothing to put" : playing ? "what is being played" : "the covers come to the front", put.size(), quiet,
+                      e.empty() ? "" : ": ", e.c_str());
+          std::fflush(stdout);
+          if (!ok) restWait = 0.0, restLooked = now + 3600.0;   /* it is not tried over and over */
+        }
+      } else if (!free && ov.restShown()) {
+        ov.restWake();
+      }
+    }
+    /* (v1.18) the mouse over a scroll button of the grouped drop-down: it scrolls by itself, by the time that has passed */
+    {
+      static double tAuto = -1.0;
+      if (ov.hud().autodesplazando()) {
+        const double ahora = reloj();
+        if (tAuto > 0.0 && ov.hud().autodesplazar((float)(ahora - tAuto))) repintar = true;
+        tAuto = ahora;
+      } else {
+        tAuto = -1.0;
+      }
+    }
+    if (aparA < 1.0f) {
+      /* (v1.18) the same curve, but without repainting: the compositor is only told where it goes and how much is seen. The
+         clock does not run until the compositor has the canvas (the first one is painted as soon as it confirms the layer) */
+      if (!ov.lienzoPuesto()) t0Aparicion = reloj();
+      const double t = std::min(1.0, (reloj() - t0Aparicion) / durAparicion);
+      aparA = (float)(1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t));
+      if (!ov.aparicion(aparA)) aparA = 1.0f;
+      if (aparA >= 1.0f) st.apareceSola = false;   /* from here on, another tab's content makes its entrance */
+    }
+    if (st.aparicion < 1.0f) {
+      /* (v1.16) in 0.16 s and coming out fast (1 - (1 - t)^3): it is seen almost whole right away */
+      const double t = std::min(1.0, (reloj() - t0Aparicion) / durAparicion);
+      st.aparicion = (float)(1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t));
+      repintar = true;
+    }
+    while (!guion.empty() && reloj() - t0Guion >= guion.front().t) {
+      const PasoGuion p = guion.front();
+      guion.erase(guion.begin());
+      std::printf("[ajustes] guion: %s %s\n", p.accion.c_str(), p.arg.c_str());
+      std::fflush(stdout);
+      if (p.accion == "reposo") {   /* (v1.72) what is seen at rest, to a PNG; without a path, it is woken */
+        std::string e;
+        if (p.arg.empty() || p.arg == "-") ov.restWake();
+        else std::printf("[ajustes] guion: reposo a %s: %s\n", p.arg.c_str(), ov.restPng(p.arg, &e) ? "hecho" : e.c_str());
+        std::fflush(stdout);
+      }
+      if (p.accion == "golpe") {
+        const size_t sp = p.arg.find(' ');
+        const std::string id = p.arg.substr(0, sp);
+        Overlay::Golpe gg;
+        gg.tipo = (int)Hud::HitPanelItem;
+        gg.sub = sp == std::string::npos ? 0 : std::atoi(p.arg.c_str() + sp + 1);
+        for (size_t k = 0; k < ids.size(); k++)
+          if (ids[k] == id || ids[k].rfind(id + '\x1f', 0) == 0) gg.item = (int)k;   /* (v1.16) a drop-down, by its head */
+        if (gg.item < 0) std::printf("[ajustes] guion: no hay fila «%s»\n", id.c_str());
+        else golpesGuion.push_back(gg);
+      } else if (p.accion == "pestana") {
+        Overlay::Golpe gg;
+        gg.tipo = (int)Hud::HitPanelPestana, gg.sub = std::atoi(p.arg.c_str());
+        golpesGuion.push_back(gg);
+      } else if (p.accion == "clic") {   /* (v1.16) a click at x y of the canvas, like the mouse's (it goes through the layer) */
+        float cx = 0.0f, cy = 0.0f;
+        if (std::sscanf(p.arg.c_str(), "%f %f", &cx, &cy) == 2) ov.clicPrueba(cx, cy);
+      } else if (p.accion == "corre") {   /* (v1.16) the list scrolled N points, as with the wheel */
+        st.corrida = (float)std::atof(p.arg.c_str());
+        repintar = true;
+      } else if (p.accion == "aprieta" || p.accion == "mueve" || p.accion == "suelta") {   /* (v1.16) dragging, by hand */
+        float cx = 0.0f, cy = 0.0f;
+        std::sscanf(p.arg.c_str(), "%f %f", &cx, &cy);
+        ov.ratonPrueba(p.accion == "aprieta" ? 1 : (p.accion == "mueve" ? 0 : -1), cx, cy);
+      } else if (p.accion == "tesela") {   /* (v1.16) a small tile: its number (0..5) */
+        Overlay::Golpe gg;
+        gg.tipo = (int)Hud::HitPanelTesela, gg.sub = std::atoi(p.arg.c_str());
+        golpesGuion.push_back(gg);
+      } else if (p.accion == "escribe") {
+        teclasGuion.push_back({"", p.arg});
+      } else if (p.accion == "tecla") {
+        teclasGuion.push_back({p.arg, ""});
+      } else if (p.accion == "volcado") {
+        volcadoGuion = p.arg;
+        repintar = true;
+      } else if (p.accion == "fin") {
+        g_cierraPanel = 1;
+      }
+    }
+    auto tomaGolpe = [&](Overlay::Golpe &gg) {
+      if (golpesGuion.empty()) return ov.takeGolpe(gg);
+      gg = golpesGuion.front();
+      golpesGuion.pop_front();
+      return true;
+    };
+    /* ODYSSEYVK_PIN_TRAS=S (to test in a separate KWin, where there is no mouse): after S seconds the pin is clicked */
+    {
+      static const char *pinTras = entornoOdyssey("ODYSSEYVK_PIN_TRAS");
+      static const double t0 = reloj();
+      static bool hecho = false;
+      if (pinTras && !hecho && reloj() - t0 >= std::atof(pinTras)) {
+        hecho = true;
+        Overlay::Golpe gp;
+        gp.tipo = (int)Hud::HitPanelFijar;
+        g = gp;
+        std::printf("[ajustes] prueba: se pica el pin\n");
+      }
+    }
+    for (bool primero = true; (primero && g.tipo == (int)Hud::HitPanelFijar) || tomaGolpe(g); primero = false) {
+      /* a click on the veil, outside the panel: the panel closes and the game gets control back */
+      if (g.tipo == Overlay::kClicFuera) {
+        std::printf("[ajustes] clic fuera del panel: se cierra y el juego recupera el control\n");
+        std::fflush(stdout);
+        g_cierraPanel = 1;
+        break;
+      }
+      /* (v1.15) typing in an Integraciones field: a click on something else saves what was typed */
+      if (prefs::editandoTexto() && g.tipo != (int)Hud::HitPanelTitulo) {
+        const bool mismo = g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() &&
+                           ids[(size_t)g.item] == prefs::idEditando();
+        if (mismo) continue;
+        /* saving may remove or add rows (the field of other gamescope options, emptied): the click is looked for again by
+           its id in the new list */
+        const std::string idClic = g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() ? ids[(size_t)g.item] : "";
+        std::string aviso;
+        prefs::terminarTexto(juegos, &aviso);
+        if (!aviso.empty()) st.pie = aviso;
+        rellenar();
+        repintar = true;
+        if (g.tipo == (int)Hud::HitPanel) continue;
+        if (!idClic.empty()) {
+          g.item = -1;
+          for (size_t k = 0; k < ids.size(); k++)
+            if (ids[k] == idClic) g.item = (int)k;
+          if (g.item < 0) continue;
+        }
+      }
+      /* waiting for a shortcut: a click on something other than a shortcut's key stops waiting */
+      if (!prefs::capturando().empty() && g.tipo != (int)Hud::HitPanel && g.tipo != (int)Hud::HitPanelTitulo) {
+        const bool enAtajo = g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() &&
+                             ids[(size_t)g.item].rfind("atajo:", 0) == 0;
+        if (!enAtajo) {
+          prefs::cancelarCaptura();
+          st.pie = idioma::tr("sin cambios");
+          rellenar();
+          repintar = true;
+        }
+      }
+      /* (v1.16) a small tile of the vkDaedalus-style panel: the language one and the version one do what their earlier
+         buttons did; the others are switches, applied like their row */
+      /* (v1.17) the FPS box tile's menu: its arrow opens or closes it; an option is ticked or unticked and the menu stays
+         open; any other click closes it */
+      if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 2000) {
+        const size_t k = (size_t)(g.sub - 2000);
+        if (k < menuClaves.size()) {
+          std::string aviso;
+          /* (v1.18) the marks are remade whole: the style is one of five, and on choosing one the earlier one is unticked */
+          if (prefs::alternarMonitor(menuClaves[k], &aviso)) prefs::opcionesMonitor(st.menuOpciones, st.menuMarcadas, menuClaves);
+          st.pie = aviso;
+          std::printf("[ajustes] monitor %s · %s\n", menuClaves[k].c_str(), aviso.c_str());
+          std::fflush(stdout);
+          rellenar();
+        }
+        repintar = true;
+        continue;
+      }
+      if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 1000) {
+        const int k = g.sub - 1000;
+        if (st.teselaMenu == k) {
+          st.teselaMenu = -1;
+        } else {
+          prefs::opcionesMonitor(st.menuOpciones, st.menuMarcadas, menuClaves);
+          st.teselaMenu = k;
+        }
+        std::printf("[ajustes] menu del cuadrito %s (%zu opciones)\n", st.teselaMenu >= 0 ? "abierto" : "cerrado", menuClaves.size());
+        std::fflush(stdout);
+        repintar = true;
+        continue;
+      }
+      if (st.teselaMenu >= 0) {
+        st.teselaMenu = -1;
+        repintar = true;
+      }
+      std::string idTesela;
+      if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 0 && (size_t)g.sub < st.teselas.size()) {
+        idTesela = st.teselas[(size_t)g.sub].id;
+        if (idTesela == "menu_idioma") g.tipo = (int)Hud::HitPanelIdioma;
+        else if (idTesela == "buscar_actualizacion") g.tipo = (int)Hud::HitPanelActualizar;
+      }
+      /* the language list closes with any click that is not on it or on its button */
+      const bool clicIdioma = g.tipo == (int)Hud::HitPanelIdioma || g.tipo == (int)Hud::HitPanelIdiomaOpcion;
+      if (st.menuIdioma && !clicIdioma) {
+        st.menuIdioma = false;
+        repintar = true;
+      }
+      /* (v1.16) and the networks' drop-down, with any that is not on its box or on its options */
+      if (st.desplegado >= 0 && !(g.tipo == (int)Hud::HitPanelItem && g.item == st.desplegado)) {
+        st.desplegado = -1;
+        repintar = true;
+      }
+      if (g.tipo == (int)Hud::HitPanelCerrar) {
+        g_cierraPanel = 1;
+      } else if (g.tipo == (int)Hud::HitPanelVolver) {
+        /* (v1.16) back to the pill: the panel closes and the viewer puts it up again (what `ctl capa mostrar` does) */
+        std::string e;
+        if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"capa", "mostrar"}}, &e))
+          std::fprintf(stderr, "[ajustes] volver a la pastilla: %s\n", e.c_str());
+        std::printf("[ajustes] volver a la pastilla\n");
+        std::fflush(stdout);
+        g_cierraPanel = 1;
+      } else if (g.tipo == (int)Hud::HitPanelTesela && !idTesela.empty()) {
+        std::string aviso;
+        bool cerrar = false;
+        if (prefs::aplicar(idTesela, 0, 0.0f, true, juegos, &aviso, &cerrar)) {
+          std::printf("[ajustes] tesela %s%s%s\n", idTesela.c_str(), aviso.empty() ? "" : " · ", aviso.c_str());
+          std::fflush(stdout);
+          rellenar();
+        }
+        if (!aviso.empty()) st.pie = aviso;
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelModoRed) {
+        /* the header's AI | Rendimiento switch: normal video with the network or without it */
+        std::string aviso;
+        bool cerrar = false;
+        if ((g.sub == 1) != st.sinRedPanel && prefs::aplicar("exp_sin_red", g.sub, 0.0f, true, juegos, &aviso, &cerrar)) {
+          st.pie = aviso;
+          rellenar();
+          std::printf("[ajustes] %s\n", g.sub == 1 ? "modo rendimiento (sin red)" : "AI (con la red)");
+          std::fflush(stdout);
+        }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelPuerto3D) {
+        /* (v1.18) «Portar el 3D de este monitor»: the first click arms it and says what it will do; the second gathers the
+           monitor's data and opens GitHub with the request written (preferencias.cpp, puerto3d.h) */
+        std::string aviso;
+        bool cerrarP = false;
+        prefs::aplicar("puerto3d", 0, 0.0f, true, juegos, &aviso, &cerrarP);
+        rellenar();
+        st.pie = aviso;
+        std::printf("[ajustes] portar el 3D: %s\n", aviso.c_str());
+        std::fflush(stdout);
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelPantalla && g.sub >= 0 && (size_t)g.sub < st.pantallas.size()) {
+        /* (v1.18) another screen of the top bar: what the panel offers becomes that one's */
+        prefs::elegirPantalla(g.sub);
+        st.corrida = 0.0f;
+        rellenar();
+        st.pie = prefs::notaDePantalla(st.pantallas[(size_t)g.sub].clase, !haySesion);
+        std::printf("[ajustes] pantalla %s: %s\n", st.pantallas[(size_t)g.sub].rotulo.c_str(), st.sin3D ? "sin 3D" : "con 3D");
+        std::fflush(stdout);
+        repintar = true;
+        /* (v1.25) on the desktop, the panel goes to that screen at once (Rodolfo: «que el dar click de uno a otro monitor
+           mueva la interfaz al mismo en el modo desktop, y que se ejecute todo en el monitor seleccionado, añade el texto
+           para indicarlo»). The layer opens tied to an output, so the panel starts again on the other one, with the same
+           tab; with an open session it stays where it is, over the viewer. What is launched from here goes to that screen:
+           prefs::lanzarJuego notes it and the service sends the game's window there */
+        {
+          const std::string conector = prefs::conectorDePantalla(g.sub);
+          char exe[512] = {0};
+          /* (v1.26) `outputName` is «DP-4 (model) 3840x2160»: its beginning is compared, otherwise clicking the screen the
+             panel is already on started it again */
+          const std::string donde = ov.outputName();
+          const bool yaEsta = donde == conector || donde.rfind(conector + " ", 0) == 0;
+          /* (v1.55) and with a game open, the game goes there too (handover.h): the service moves it and the panel leaves (over a
+             session, when that one closes) */
+          const auto hubNow = ajuste::leerEstadoHub();
+          const auto gameAt = hubNow.find("juego_en");
+          const bool moves = volcado.empty() && !conector.empty() && gameAt != hubNow.end() && gameAt->second != conector;
+          if (moves && handover::order(conector)) {
+            st.pie = idioma::tr("El juego pasa a esta pantalla; si no se deja, se avisa, se cierra y se abre en ella");
+            std::printf("[ajustes] the game (on %s) goes to %s\n", gameAt->second.c_str(), conector.c_str());
+            std::fflush(stdout);
+            if (!haySesion) cerrarEn = reloj() + 1.5;
+          } else if (!haySesion && volcado.empty() && !conector.empty() && !yaEsta &&
+              ::readlink("/proc/self/exe", exe, sizeof exe - 1) > 0) {
+            std::printf("[ajustes] el panel pasa a %s (estaba en %s)\n", conector.c_str(), ov.outputName().c_str());
+            std::fflush(stdout);
+            const std::string pest = std::to_string(st.pestana);
+            char *const av[] = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str(), nullptr};
+            ::execv(exe, av);
+            std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
+          }
+        }
+      } else if (g.tipo == (int)Hud::HitPanelBack) {   /* (v1.77) and where the list was */
+        prefs::backToGames();
+        openTab(1);
+        st.desplegado = -1;
+        st.pie.clear();
+        rellenar();
+        std::printf("[ajustes] back to the games\n");
+        std::fflush(stdout);
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelWidth) {   /* (v1.79) an edge of the interface was let go */
+        setPanelWidth(widthKey, st.contentW);
+        st.pie = st.contentW > 0.0f ? idioma::trf("ancho en este monitor: {}", {std::to_string((int)std::lround(st.contentW))}) : std::string(idioma::tr("ancho en este monitor: el inicial"));
+        std::printf("[ajustes] interface width on %s: %.0f\n", widthOn.c_str(), (double)st.contentW);
+        std::fflush(stdout);
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelTileMoved) {   /* (v1.79) an option was let go in another place */
+        std::vector<std::string> seen;
+        for (const Hud::State::Tesela &t : st.teselas) seen.push_back(t.id);
+        st.movingTile = -1;
+        if (g.item >= 0 && g.item < (int)seen.size() && g.sub >= 0 && g.sub < (int)seen.size() && g.item != g.sub) {
+          setOptionsOrder(panellayout::moved(panellayout::ordered(prefs::allOptions(), optionsOrder()), seen, g.item, g.sub));
+          rellenar();
+          st.pie = idioma::tr("el orden de las opciones queda así");
+          std::printf("[ajustes] option %s: from %d to %d\n", seen[(size_t)g.item].c_str(), g.item, g.sub);
+          std::fflush(stdout);
+        }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelEdge) {   /* (v1.76) */
+        std::string e;
+        if (ajuste::fijarEnServeConf("correr_borde", st.edgeScroll ? "no" : "si", &e)) st.edgeScroll = !st.edgeScroll;
+        st.pie = e.empty() ? std::string(idioma::tr(st.edgeScroll ? "la lista corre al acercar el puntero a su borde" : "la lista corre solo con la rueda")) : idioma::trf("no se pudo guardar: {}", {e});
+        std::printf("[ajustes] scrolling by the edges: %s\n", st.edgeScroll ? "on" : "off");
+        std::fflush(stdout);
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelError) {
+        /* (v1.18) «Informar de un error»: the report's page, in Ajustes */
+        std::string aviso;
+        bool cerrarP = false;
+        prefs::aplicar("informe:abrir", 0, 0.0f, true, juegos, &aviso, &cerrarP);
+        if (const int p = prefs::tomarPestana(); p >= 0) st.pestana = p, st.corrida = 0.0f;
+        st.pie = aviso;
+        std::printf("[ajustes] informe de un error: abierto\n");
+        std::fflush(stdout);
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelRaya) {
+        /* (v1.23) a preview's line was released: where it was left is remembered */
+        if (FILE *fr = std::fopen(rutaConfigOdyssey("panel-raya").c_str(), "we")) {
+          std::fprintf(fr, "%.3f %.3f %.3f %.3f\n", st.vistaRaya[0], st.vistaRaya[1], st.vistaRaya[2], st.vistaRaya[3]);
+          std::fclose(fr);
+        }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelPinPestana) {
+        /* (v1.18) a tab's pin: that is the one that opens at first */
+        if (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) {
+          st.pestanaInicio = g.sub;
+          fijarPestanaInicio(g.sub);
+          st.pie = idioma::tr("El panel se abrirá en esta pestaña");
+          std::printf("[ajustes] la pestana %d se abre de entrada\n", g.sub);
+          std::fflush(stdout);
+        }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelFijar) {
+        /* the pin: pinned, the veil goes away and the keyboard goes on demand (a click on the game takes it and the panel
+           stays); loose, the veil comes back (over the game) and the exclusive keyboard too */
+        st.fijado = !st.fijado;
+        fijarPanel(st.fijado);
+        if (st.fijado) ov.quitarVelo();
+        else if (quiereVelo) ov.showPanel(grande, true);
+        std::printf("[ajustes] panel %s\n", st.fijado ? "fijado encima: un clic en el juego ya no lo cierra"
+                                                      : "suelto: un clic fuera lo cierra");
+        std::fflush(stdout);
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelIdioma) {
+        st.menuIdioma = !st.menuIdioma;
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelIdiomaOpcion) {
+        st.menuIdioma = false;
+        std::string aviso;
+        bool cerrar = false;
+        if (prefs::aplicar("idioma", g.sub, 0.0f, true, juegos, &aviso, &cerrar)) st.pie = aviso;
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelCopiar && st.pieInterruptor) {
+        /* (v1.16) the checkbox at the foot of Juegos: ODYSSEYVK=1 for all (each game's own stays) */
+        std::string aviso;
+        prefs::alternarOdysseyTodos(juegos, &aviso);
+        std::printf("[ajustes] ODYSSEYVK=1 en todos los juegos: %s · %s\n", st.pieValor ? "se quita" : "se pone", aviso.c_str());
+        std::fflush(stdout);
+        st.pie = aviso;
+        rellenar();
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelCopiar) {
+        /* (v1.14) the Steam parameter to the clipboard: the button says «Copiado» for a moment; if it cannot be done, the
+           footer */
+        std::string e;
+        if (prefs::copiarParametroSteam(&e)) {
+          st.pieCopiado = true;
+          copiadoHasta = reloj() + 2.5;
+        } else {
+          st.pie = idioma::trf("no se pudo copiar ({}): escríbelo a mano", {e});
+        }
+        std::printf("[ajustes] copiar el parametro de Steam: %s\n", e.empty() ? "copiado" : e.c_str());   /* (v1.16) */
+        std::fflush(stdout);
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelActualizar) {
+        /* the button next to the cross (v0.95): with a new version, it is installed; otherwise, it is looked at again */
+        std::string e;
+        if (!st.actualizacion.empty()) {
+          st.pie = prefs::lanzarActualizacion(&e) ? idioma::trf("actualizando a OdysseyVK {}: se compila, se pide tu clave y el servicio se reinicia", {st.actualizacion}) : e;
+          if (e.empty()) cerrarEn = reloj() + 2.5;
+        } else {
+          st.pie = prefs::comprobarActualizacion(&e) ? std::string(idioma::tr("mirando la versión de GitHub…")) : e;
+        }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelPestana && (size_t)std::max(0, g.sub) < st.pestanaGris.size() && st.pestanaGris[(size_t)g.sub]) {
+        std::printf("[ajustes] la pestana %d esta en gris: no se abre\n", g.sub);   /* (v1.16) Integraciones inside a game */
+        std::fflush(stdout);
+      } else if (g.tipo == (int)Hud::HitPanelPestana) {
+        st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) before <= 3: FG (number 4) opened the 3D one */
+        if (st.pestana == 1) ponCaratulas();   /* (v1.16) the first time it is entered */
+        if (st.pestana == 2) prefs::integracionesDe("");   /* (v1.15) the lozenge: that of all the games */
+        st.corrida = 0.0f;
+        st.pie.clear();
+        rellenar();
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item].rfind("hdr_test", 0) == 0) {
+        /* (v1.82) the HDR test: opened from its row, and its answers in the column */
+        const std::string id = ids[(size_t)g.item];
+        if (id == "hdr_test") {
+          if (haySesion) {
+            st.pie = idioma::tr("la prueba no se pudo abrir: cierra el 3D y lo que use la cámara");
+          } else if (hdrStart()) {
+            st.hdrTest = true, st.desplegado = -1, st.corrida = 0.0f;
+            st.pie = idioma::tr("prueba del HDR: se cierra sola en dos minutos");
+            ov.quitarVelo();
+            rellenar();
+          }
+        } else {
+          const std::string answer = id.substr(9), key = prefs::keyOfScreen(st.pantalla);
+          hdrStop();
+          std::string foot = idioma::tr("la prueba terminó sin respuesta"), e;
+          if (answer != "salir" && !hdreyes::tell(key, answer == "si")) foot = idioma::trf("no se pudo guardar: {}", {"hdr-ojos"});
+          else if (answer == "si") foot = ajuste::fijarEnServeConf("hdr_sin_mezcla", "si", &e) ? std::string(idioma::tr("«HDR sin mezclar los ojos» queda encendido: se aplica desde el siguiente vídeo")) : idioma::trf("no se pudo guardar: {}", {e});
+          else if (answer == "no") foot = idioma::tr("este monitor no lo necesita: no se vuelve a ofrecer");
+          std::printf("[ajustes] hdr test: %s on %s\n", answer.c_str(), key.c_str());
+          std::fflush(stdout);
+          hdrLeave(foot);
+        }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_reescalado") {
+        /* (v1.18) the upscaling preview: the panel in its column and the video in sight, split by a line */
+        if (st.vistaEfectos || st.vistaEnVivo) {
+          const bool poner = !st.vistaReescalado;
+          st.vistaReescalado = poner, st.vistaEfectos = poner;
+          st.desplegado = -1;
+          st.corrida = 0.0f;
+          if (poner) ov.quitarVelo();
+          else if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+          st.pie = idioma::tr(poner ? "vista previa: a la izquierda el vídeo como llega, a la derecha reescalado" : "vista previa quitada");
+          std::printf("[ajustes] vista previa del reescalado %s\n", poner ? "puesta" : "quitada");
+          std::fflush(stdout);
+          rellenar();
+          repintar = true;
+        }
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_efectos") {
+        /* (v1.18) the effects preview: like the debug one, the panel stays in a column on the left, without a veil and with
+           the keyboard on demand, and the viewer paints the game on the screen with the line (the view's block publishes
+           it, below). Removed, everything comes back and the viewer stops running anything for it */
+        if (st.vistaProfundidad) {   /* (v1.18) the depth one was on: it moves to the effects one */
+          st.vistaProfundidad = false;
+          std::string e;
+          ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e);
+          st.pie = idioma::tr("vista previa: el juego con sus efectos, a pantalla completa");
+          rellenar();
+          repintar = true;
+        } else if (st.vistaEfectos || st.vistaEnVivo) {
+          st.vistaEfectos = !st.vistaEfectos;
+          st.desplegado = -1;
+          st.corrida = 0.0f;
+          if (st.vistaEfectos) ov.quitarVelo();
+          else if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+          st.pie = idioma::tr(st.vistaEfectos ? "vista previa: el juego con sus efectos, a pantalla completa" : "vista previa quitada");
+          std::printf("[ajustes] vista previa de los efectos %s\n", st.vistaEfectos ? "puesta" : "quitada");
+          std::fflush(stdout);
+          rellenar();
+          repintar = true;
+        }
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_profundidad") {
+        /* (v1.18) Efectos' depth view (ShaderHub): the panel in its column, as with the preview, and the viewer shows its
+           depth map (the order `ver_profundidad`) instead of the game with its effects */
+        if (!st.vistaProfundidad && shaderhub::rendimiento()) {
+          /* (v1.18) in the performance mode there is no depth: it is not set, and it is said */
+          st.pie = idioma::tr("En el modo rendimiento no hay profundidad: quítalo para verla");
+          repintar = true;
+        } else if (st.vistaEfectos || st.vistaEnVivo) {
+          const bool poner = !st.vistaProfundidad;
+          const bool habiaColumna = st.vistaEfectos;
+          st.vistaProfundidad = poner, st.vistaEfectos = poner;
+          st.desplegado = -1;
+          st.corrida = 0.0f;
+          std::string e;
+          if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", poner ? "1" : "0"}}, &e))
+            std::fprintf(stderr, "[ajustes] vista de profundidad: %s\n", e.c_str());
+          if (poner && !habiaColumna) ov.quitarVelo();
+          else if (!poner && quiereVelo && !st.fijado) ov.showPanel(grande, true);
+          st.pie = idioma::tr(poner ? "vista de profundidad: el mapa que leen los efectos, a pantalla completa" : "vista de profundidad quitada");
+          std::printf("[ajustes] vista de profundidad (efectos) %s\n", poner ? "puesta" : "quitada");
+          std::fflush(stdout);
+          rellenar();
+          repintar = true;
+        }
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "depuracion") {
+        /* (v1.16) the debug view: the viewer shows its depth map (the order `ver_profundidad`, what Ctrl+Shift+9 does) and
+           the panel leaves only the two network lists in a column on the left, without a veil and with the keyboard on
+           demand, to try them with the video in sight. Removed, everything comes back */
+        st.depuracion = !st.depuracion;
+        st.desplegado = -1;
+        st.corrida = 0.0f;
+        std::string e;
+        if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", st.depuracion ? "1" : "0"}}, &e))
+          std::fprintf(stderr, "[ajustes] vista de depuracion: %s\n", e.c_str());
+        if (st.depuracion) ov.quitarVelo();
+        else if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+        st.pie = idioma::tr(st.depuracion ? "vista de depuración: prueba las redes con el vídeo a la vista" : "vista de depuración quitada");
+        std::printf("[ajustes] vista de depuracion %s\n", st.depuracion ? "puesta" : "quitada");
+        std::fflush(stdout);
+        miradaRend = reloj();
+        rellenar();
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size()) {
+        std::string aviso;
+        bool cerrar = false;
+        std::string id = ids[(size_t)g.item];
+        int subA = g.sub;
+        /* (v1.16) a networks' drop-down: its box opens or closes it; an option (sub 100 + k) does what its checkbox does,
+           whose order goes behind the id's head (the k-th one, separated by \x1f). The one already set, nothing */
+        bool seguir = true;
+        if (id.rfind("lista:", 0) == 0) {
+          repintar = true;
+          if (g.sub >= 50 && g.sub < 100 && g.sub != 51) {
+            seguir = false;   /* (v1.18) the background or a scroll button of the grouped drop-down: nothing (51, its cross, closes it) */
+          } else if (g.sub < 100) {
+            st.desplegado = st.desplegado == g.item ? -1 : g.item;
+            st.despCorrida[0] = st.despCorrida[1] = 0.0f;   /* (v1.18) by groups: it opens from the top */
+            std::printf("[ajustes] %s %s\n", id.substr(0, id.find('\x1f')).c_str(), st.desplegado >= 0 ? "abierto" : "cerrado");
+            std::fflush(stdout);
+            seguir = false;
+          } else {
+            const int k = g.sub - 100;
+            st.desplegado = -1;
+            std::vector<std::string> partes;
+            for (size_t a = 0; a <= id.size();) {
+              size_t b = id.find('\x1f', a);
+              if (b == std::string::npos) b = id.size();
+              partes.push_back(id.substr(a, b - a));
+              a = b + 1;
+            }
+            if (k == st.items[(size_t)g.item].elegido || k < 0 || (size_t)k + 1 >= partes.size()) seguir = false;
+            else id = partes[(size_t)k + 1], subA = 0;
+          }
+        }
+        if (seguir) {
+        const bool cambio = prefs::aplicar(id, subA, g.frac, g.soltado, juegos, &aviso, &cerrar);
+        /* (v1.15) the gear of a cover or a game in Integraciones' list: to that tab, at the top */
+        if (st.pestana == 1) gamesAt = st.corrida;
+        if (const int p = prefs::tomarPestana(); p >= 0 && !(p == 2 && sinIntegraciones && !sobreVideoPanel)) {
+          openTab(p);
+        }
+        if (!aviso.empty()) st.pie = aviso;
+        if (cambio) {
+          std::printf("[ajustes] %s%s%s\n", id.c_str(), aviso.empty() ? "" : " · ", aviso.c_str());
+          std::fflush(stdout);
+          rellenar();
+        }
+        if (cambio || !aviso.empty()) repintar = true;
+        if (cerrar) cerrarEn = reloj() + 1.2;   /* to give time to read «arrancando ...» */
+        }
+      }
+    }
+    /* pinned, the keyboard goes on demand; waiting for a shortcut without the compositor's «on demand», exclusive */
+    if (!juegoUuid.empty())   /* (v1.18) over a game the keyboard is the game's, except when waiting for a shortcut or typing */
+      ov.modoTeclado((!prefs::capturando().empty() || prefs::editandoTexto()) ? 1 : 0);
+    else
+    ov.modoTeclado(!(st.fijado || st.depuracion || st.vistaEfectos || st.hdrTest) ? 1 : (((!prefs::capturando().empty() || prefs::editandoTexto()) && !ov.tecladoAPedido()) ? 1 : 2));
+    /* the keyboard: with a shortcut waiting, the combination goes to it; otherwise, Esc closes the panel (and the other
+       keys stay here: the game underneath does not get them) */
+    {
+      std::string combo, texto;
+      auto tomaTecla = [&] {
+        if (teclasGuion.empty()) return ov.takeTecla(combo, texto);
+        combo = teclasGuion.front().first, texto = teclasGuion.front().second;
+        teclasGuion.pop_front();
+        return true;
+      };
+      while (tomaTecla()) {
+        /* (v1.15) typing in an Integraciones field, the keys go to it (Esc stops typing, it does not close) */
+        if (prefs::editandoTexto()) {
+          std::string aviso;
+          if (prefs::teclaTexto(combo, texto, juegos, &aviso)) {
+            if (!aviso.empty()) st.pie = aviso;
+            rellenar();
+            repintar = true;
+          }
+          continue;
+        }
+        /* those only good for typing (a letter with an accent, Backspace, Return, Tab) are not shortcuts */
+        if (combo.empty() || combo == "Backspace" || combo == "Return" || combo == "Tab") continue;
+        if (!prefs::capturando().empty()) {
+          std::string aviso;
+          if (prefs::teclaCapturada(combo, &aviso)) {
+            if (!aviso.empty()) st.pie = aviso;
+            std::printf("[ajustes] atajo: %s · %s\n", combo.c_str(), aviso.c_str());
+            std::fflush(stdout);
+            rellenar();
+            repintar = true;
+          }
+        } else if (combo == "Escape") {
+          if (st.menuIdioma || st.desplegado >= 0 || st.teselaMenu >= 0) {
+            st.menuIdioma = false;
+            st.desplegado = -1;
+            st.teselaMenu = -1;
+            repintar = true;
+          } else {
+            g_cierraPanel = 1;
+          }
+        }
+      }
+    }
+    /* the language changed (through the globe or through Programa's row): the letter atlas is remade with the new
+       language's (Chinese and Japanese bring their own) and the rows are written again */
+    if (idioma::actual() != idiomaDelAtlas) {
+      idiomaDelAtlas = idioma::actual();
+      std::string e;
+      if (!ov.hud().buildAtlas(&e)) std::fprintf(stderr, "[ajustes] atlas: %s\n", e.c_str());
+      if (prefs::leer().enBarraTareas && juegoUuid.empty()) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
+      std::printf("[ajustes] idioma: %s\n", idioma::codigo(idiomaDelAtlas));
+      std::fflush(stdout);
+      rellenar();
+      repintar = true;
+    }
+    /* (v1.38) the FPS box's preview: its menu is open. What is watched, read once per second */
+    {
+      const bool open = st.teselaMenu >= 0 && (size_t)st.teselaMenu < st.teselas.size() && st.teselas[(size_t)st.teselaMenu].id == "fps_juego";
+      previewReadings.pedir(open);
+      if (st.previewFps != open) st.previewFps = open, previewSeen = -1, repintar = true;
+      if (open && (repintar || previewReadings.vuelta() != previewSeen)) {
+        previewSeen = previewReadings.vuelta();
+        std::set<std::string> chosen;
+        static const char *const kStyles[] = {"completo", "pastilla", "cuadrado", "compacto", "basico"};
+        for (size_t k = 0; k < menuClaves.size() && k < st.menuMarcadas.size(); k++) {
+          if (!st.menuMarcadas[k]) continue;
+          if (menuClaves[k].rfind("estilo:", 0) != 0) {
+            chosen.insert(menuClaves[k]);
+            continue;
+          }
+          for (int s = 0; s < 5; s++)
+            if (menuClaves[k].substr(7) == kStyles[s]) st.previewStyle = s;
+        }
+        const auto keys = atajos::combos();
+        st.mouseKey = keys.count("raton") ? keys.at("raton") : std::string();
+        /* (v1.40) with a session open, the viewer's own figures (`cuadro_fps` in `estado`), and over a video its box */
+        Hud::State::FpsLive live;
+        live.mode = sobreVideoPanel ? 3 : 2;
+        if (haySesion) {
+          const auto viewer = ajuste::leerEstado();
+          int mode = 0, measured = 0, inGame = 0, on = 0, mult = 0, adaptive = 0, pill2D = 0;
+          float game = 0.0f, layer = 0.0f, real = 0.0f, generated = 0.0f, screen = 0.0f, scale = 0.0f;
+          const auto it = viewer.find("cuadro_fps");
+          if (it != viewer.end() &&
+              std::sscanf(it->second.c_str(), "%d %f %f %d %f %f %d %d %d %d %f %d %f", &mode, &game, &layer, &measured, &real,
+                          &generated, &inGame, &on, &mult, &adaptive, &screen, &pill2D, &scale) == 13) {
+            live.scale = scale;
+            if (mode > 0 || measured || real > 0.5f) {
+              live.on = true, live.mode = mode, live.game = game, live.layer = layer, live.pill2D = pill2D != 0;
+              live.fg.medida = measured != 0, live.fg.reales = real, live.fg.generados = generated, live.fg.enJuego = inGame != 0;
+              live.fg.puesta = on != 0, live.fg.multiplicador = mult, live.fg.adaptativa = adaptive != 0, live.fg.enPantalla = screen;
+            }
+          }
+        }
+        st.previewLive = live;
+        st.previewRows = filasMonitor(previewReadings.ultima(), chosen, !live.on ? 60.0f : live.mode != 0 ? live.game : 0.0f);
+        repintar = true;
+      }
+    }
+    /* the performance tab refreshes itself, once per second */
+    if ((st.pestana == 3 || st.pestana == 4 || st.depuracion) && reloj() - miradaRend >= 1.0) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */
+      miradaRend = reloj();
+      rellenar();
+      repintar = true;
+    }
+    /* (v1.25) ShaderBeam's debug view, from the panel (Rodolfo: «dentro del menu la que abre tampoco es muy funcional»: the
+       whole panel covered it, and with the effects preview it was not seen either, as that one does not carry the beam). In
+       «Otros efectos», with ShaderBeam and its debug view on and a session underneath, the panel goes to its column (only
+       with ShaderBeam's part) and the rest is the viewer as it is, with the line dragged from here. On removing it, on
+       changing page or tab, the whole panel comes back. (v1.69) over a video, where it is only in this column, removing it stays in
+       the column */
+    {
+      const bool quiere = st.pestana == 5 && st.marco && st.vistaEnVivo && prefs::hazALaVista();
+      if (quiere != st.vistaHaz) {
+        st.vistaHaz = quiere;
+        st.desplegado = -1;
+        st.corrida = 0.0f;
+        if (quiere) {
+          if (st.vistaProfundidad) {   /* the depth one was on: it moves to this one */
+            st.vistaProfundidad = false;
+            std::string e;
+            ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e);
+          }
+          st.vistaEfectos = true;
+          ov.quitarVelo();
+          st.pie = idioma::tr("vista de depuración: a la izquierda de la raya sin ShaderBeam, a la derecha con él");
+        } else if (st.vistaEfectos && !(st.pestana == 5 && prefs::debugOnlyInColumn())) {
+          st.vistaEfectos = false;
+          if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+        }
+        std::printf("[ajustes] vista de depuracion de ShaderBeam %s\n", quiere ? "a la vista" : "quitada de la vista");
+        std::fflush(stdout);
+        rellenar();
+        repintar = true;
+      }
+    }
+    /* (v1.18) the effects preview: what the last drawing left (where the game goes and the line), to the viewer, on
+       changing and every second; unticked, it is released and the viewer runs nothing for it */
+    {
+      static std::string publicado;
+      static double cuando = -10.0;
+      float x = 0, y = 0, w = 0, h = 0, c = 0;
+      /* (v1.18) with the depth one, the screen is the map's; and the upscaling's, in its tab */
+      /* (v1.23) and the depth one too, with its line: on the left the image (the viewer copies it) and on the right the
+         map, which is what the weave paints */
+      const bool hay = (st.pestana == 5 || (st.pestana == 2 && st.vistaReescalado)) && st.vistaEfectos && ov.hud().vistaPantalla(&x, &y, &w, &h, &c);
+      /* (v1.25) ShaderBeam's (modo 2): nothing is copied; what the column leaves visible goes, and the line */
+      const int modoV = hay && st.vistaHaz ? 2 : hay && st.vistaProfundidad ? 1 : 0;
+      if (modoV == 2) {
+        const float orilla = std::max(0.0f, std::min(0.9f, ov.hud().vistaOrilla()));
+        x = orilla, w = 1.0f - orilla;
+      }
+      char b[128] = "";
+      if (hay) std::snprintf(b, sizeof b, "%.4f %.4f %.4f %.4f %.4f %d", x, y, w, h, c, modoV);
+      if (b != publicado || (hay && reloj() - cuando >= 1.0)) {
+        if (hay) efectos::pedirVista(x, y, w, h, c, modoV);
+        else if (!publicado.empty()) efectos::soltarVista();
+        publicado = b, cuando = reloj();
+      }
+    }
+    /* (v1.18) Efectos, every second: that of the public sources being checked or downloaded apart */
+    if (st.pestana == 5 && reloj() - miradaRend >= 1.0) {
+      static std::string firmaEfx;
+      miradaRend = reloj();
+      std::string f = prefs::firmaEfectos() + prefs::hazAutoFirma();
+      if (f != firmaEfx) {
+        firmaEfx = std::move(f);
+        rellenar();
+        repintar = true;
+      }
+    }
+    /* (v1.15) Integraciones, every two seconds: whether Steam was opened or closed, what is left to write, the «Copiado».
+       It is only remade if something changed (integ::firma: some file dates and steam.pid); remaking it whole is reading
+       and parsing Steam's localconfig.vdf */
+    if (st.pestana == 2 && reloj() - miradaRend >= 2.0) {
+      static std::string firmaInteg;
+      miradaRend = reloj();
+      std::string f = prefs::firmaIntegraciones();
+      if (f != firmaInteg) {
+        firmaInteg = std::move(f);
+        rellenar();
+        repintar = true;
+      }
+    }
+    /* the version check (v0.95): when it ends it repaints with what GitHub said */
+    if (prefs::comprobacionEnMarcha() && prefs::vigilarComprobacion()) {
+      const prefs::Actualizacion a = prefs::estadoActualizacion();
+      st.pie = a.remota.empty() ? std::string(idioma::tr("no se pudo mirar GitHub (¿hay conexión?)"))
+                                : idioma::trf(a.pendiente ? "hay una versión nueva: OdysseyVK {}" : "estás al día (OdysseyVK {})", {a.remota});
+      rellenar();
+      repintar = true;
+    }
+    /* the open network's download (v0.92): its progress is shown as it arrives */
+    if (prefs::descargaEnMarcha() && prefs::vigilarDescarga()) {
+      rellenar();
+      repintar = true;
+      if (!prefs::descargaEnMarcha()) {
+        std::printf("[ajustes] red abierta: %s\n", prefs::textoDescarga().c_str());
+        std::fflush(stdout);
+        const std::string bajada = prefs::recogerRedBajada();
+        if (!bajada.empty()) {
+          /* (v1.16) downloaded and whole: it is left set (its checkbox was ticked for that). Without any network before,
+             the viewer that is open loads it now (order `cargar_red`), the service sees it on its next look and this panel,
+             which was opened for that, closes by itself (v0.94); with another already set, it is changed to this one and
+             the panel stays */
+          std::string e, aviso;
+          if (esRedDeVideo(bajada)) {   /* (v1.16) the video one: it is left set for videos, and nothing else */
+            prefs::ponerRedVideo(bajada, &aviso);
+            st.pie = aviso;
+          } else {
+            prefs::ponerRed(bajada, &aviso);
+            if (!prefs::descargaHabiaRed()) {
+              ajuste::escribir(std::map<std::string, double>(), bajada, {{"cargar_red", "si"}}, &e);
+              st.pie = idioma::tr("red descargada: el 3D de vídeo normal ya puede calcular la profundidad");
+              cerrarEn = reloj() + 2.5;
+            } else {
+              st.pie = aviso;
+            }
+          }
+          rellenar();
+        } else {
+          st.pie = prefs::textoDescarga();
+        }
+      }
+    }
+    if (copiadoHasta > 0.0 && reloj() >= copiadoHasta) {
+      copiadoHasta = -1.0;
+      if (st.pieCopiado) {
+        st.pieCopiado = false;
+        repintar = true;
+      }
+    }
+    if (repintar) ov.repaint();
+    if (!volcadoGuion.empty()) {
+      std::string e;
+      std::printf("[ajustes] guion: volcado a %s: %s · pie: %s\n", volcadoGuion.c_str(), ov.dumpPng(volcadoGuion, &e) ? "hecho" : e.c_str(),
+                  st.pie.c_str());
+      std::fflush(stdout);
+      volcadoGuion.clear();
+    }
+    if (cerrarEn > 0.0 && reloj() >= cerrarEn) break;
+    /* opened over a 3D video: when that video ends, the panel goes with it (otherwise, it stayed at double size in the
+       middle of the desktop) */
+    if (haySesion && reloj() - miradaHub >= 1.0) {
+      miradaHub = reloj();
+      const auto h2 = ajuste::leerEstadoHub();
+      const auto s2 = h2.find("sesion");
+      if (s2 == h2.end() || s2->second.empty() || s2->second == "ninguna") break;
+    }
+  }
+  /* (v1.16) on closing, at once (Rodolfo: «closing is still slow from a video»). There was an animation of 0.10 s, the
+     reverse of the opening one: MEASURED on 4K, each frame of the whole screen costs ~50 ms on the CPU, so it was 150-165
+     ms with 3 stumbling frames. Now the layer is removed as soon as asked */
+  const double t0Cierre = reloj();
+  headStop();   /* (v1.72) the camera is let go */
+  hdrStop();    /* (v1.82) and the HDR test */
+  const int cuadrosCierre = 0;
+  const double tFinAnim = reloj();
+  /* (v1.15) it closes half way through typing in an Integraciones field: what was typed is saved */
+  if (prefs::editandoTexto()) {
+    std::string aviso;
+    prefs::terminarTexto(juegos, &aviso);
+    std::printf("[ajustes] integraciones: %s\n", aviso.c_str());
+    std::fflush(stdout);
+  }
+  ov.tomarTeclado(false);
+  ov.hideAsk();
+  /* the game becomes the active window again: it gets the keyboard back and, if it locked it, the cursor */
+  if (!juegoUuid.empty()) {
+    WindowInfo j{};
+    wmPanel.waitAndDispatch(0);
+    std::string e;
+    const bool ok = wmPanel.find(juegoUuid, j) && wmPanel.setState(juegoUuid, WindowInfo::Active, true, &e);
+    wmPanel.flush();
+    std::printf("[ajustes] panel cerrado: %s\n", ok ? ("el control vuelve a " + juegoApp).c_str()
+                                                     : ("no se pudo devolver el control al juego: " + e).c_str());
+    std::fflush(stdout);
+  }
+  ::unlink(rutaPid.c_str());
+  /* (v1.16) what it takes to close, like the opening one */
+  efectos::soltarVista();   /* (v1.18) the viewer stops painting the effects view */
+  if (st.vistaProfundidad) {   /* and the depth one does not stay on when the panel closes */
+    std::string e2;
+    ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e2);
+  }
+  std::printf("[ajustes] cerrado en %.0f ms: animacion %.0f ms (%d cuadros), lo demas %.0f ms\n", (reloj() - t0Cierre) * 1000.0,
+              (tFinAnim - t0Cierre) * 1000.0, cuadrosCierre, (reloj() - tFinAnim) * 1000.0);
+  std::fflush(stdout);
+  return 0;
+}

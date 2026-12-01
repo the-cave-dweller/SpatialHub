@@ -1,0 +1,113 @@
+/* profjuego.h — the game's depth, the one DLSS receives, read from the shared memory written by OdysseyVK's Vulkan layer
+   inside the game (v1.13, phase 2; see capa/protocolo.h).
+
+   Rodolfo: «I actually want my users to be able to use this without neural forge, just with the game
+   dlss itself». DepthNet uses it instead of the network when the viewer is over a game and it arrives fresh: it is exact
+   (the game's geometry), it does not flicker and it does not cost the network. If it stops arriving (the game closed, the
+   layer is not there, another game without DLSS), it goes back to the network by itself. */
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "oem.h"
+
+/* (v1.14, protocol v6) the layer's FPS cap requested by the viewer (Settings → Smoothness, `capa_fps_tope`): it is written
+   to the layer with the heartbeat. 0 = no cap. From any thread */
+void ponerTopeCapa(unsigned fps);
+/* (v1.18) «El HUD al plano de la pantalla» (`hud_plano`), live: initially ODYSSEYVK_HUD_PLANO=0 turns it off, and the
+   settings window's `hud_plano` command changes it while running. Off, the layer does not even copy the HUD mask */
+void ponerHudPlano(bool si);
+/* (v1.45) where the game's depth comes from: 0 = the layer decides (its most used buffer and, without it, DLSS's) · 1 = DLSS's ·
+   2 = the most used buffer (v1.48: by default) */
+void ponerFuenteJuego(int source);
+int fuenteJuego();
+/* (v1.47) how the game's depth (DLSS's and the native one) is treated. By default, kNow: the last depth, the 518 map, the two
+   planes and, in the refining, the colours of the image of now. Rodolfo, with Raji: «mi nativa es mejor que el DLSS, pero peor
+   que la neural» and «DLSS in movement looks terrible». ODYSSEYVK_GAME_DEPTH=before (as before 1.43: with the map's colours) or
+   new (1.45's: pairing by frame, finer map and the exact cut), to compare */
+enum class GameDepth { kNow, kBefore, kNew };
+GameDepth gameDepthMode();
+/* (v1.45) is a game with the layer open? (it exists, and its process is alive) */
+bool gameLayerPresent();
+/* (v1.47) the number of the last depth the layer has written (0 = none): from any thread */
+uint64_t gameDepthSeq();
+bool hudPlano();
+
+/* (v1.43) the same nearness with more points (about 1282 across, in the game's own aspect ratio) */
+struct FineDepth {
+  int w = 0, h = 0;
+  std::vector<float> v;
+};
+
+class ProfundidadJuego {
+public:
+  ProfundidadJuego() = default;
+  ~ProfundidadJuego();
+  ProfundidadJuego(const ProfundidadJuego &) = delete;
+  ProfundidadJuego &operator=(const ProfundidadJuego &) = delete;
+
+  /* The last whole frame, as nearness 0..1 (1 = near, the sky at 0) on a lado x lado grid (that of the network's map: the
+     frame squashed into a square, like the small copy). False if no game is writing, if the latest is over half a second
+     old or if the frame came out half written. Each call tells the layer that someone is reading (its heartbeat): without
+     it, the layer does not copy. */
+  bool leer(std::vector<float> &cercania, int lado, struct FineDepth *fine = nullptr, const std::vector<float> *guide = nullptr);
+  /* (v1.45) with `guide` (the luminance of the image the map is for, lado x lado), it is paired by frame: of the last three
+     depths, the one whose edges fall best on the image's edges is taken (pairFrame); without it, the last one. How many
+     frames back it is taken now, for the log */
+  int framesBack() const { return pairBack_; }
+  /* what was read last time, for the log: «1920x1080 D32_SFLOAT, Z invertida» */
+  const std::string &descripcion() const { return desc_; }
+  /* (v1.43) the last thing read has no scene (a menu, a loading screen): it goes flat */
+  bool flat() const { return flat_; }
+  /* (v1.48) the OEM mode (oem.h): from the next leer(), the nearness in the engine's own scale (d / (2.5 dc)) instead of each
+     map's percentiles. `behind` = the share of the scene behind the screen; `cut` = a shot change: dc, at once */
+  void setEngineScale(bool on, float behind, bool cut) {
+    if (!on) conv_ = oem::Convergence{};
+    engine_ = on, engineBehind_ = behind, engineCut_ = on && (engineCut_ || cut);
+  }
+  float convergence() const { return conv_.dc; }
+  /* (v1.18) the last thing read is not what the game gives DLSS, but its most used depth buffer (the layer, without DLSS:
+     with FSR, with another card...). It arrives one frame late */
+  bool porUso() const { return porUso_; }
+  /* (phase 3c) the game's HUD mask: the alpha of its HUD layer reduced to w x h (960 x 540, the whole frame; 0 = no HUD);
+     if the frame had two layers (a menu on top), their union. False if the layer does not write it (another game,
+     ODYSSEYVK_HUD=0), if the latest is over half a second old or if it came out half written. After leer(), on the same
+     thread. */
+  bool leerHud(std::vector<uint8_t> &alfa, int &w, int &h);
+  /* the size of the game's HUD image, for the log */
+  void fuenteHud(int &w, int &h) const;
+  /* (protocol v4) the game's FPS (its presented frames) and the layer's (the depths it sends), measured over one-second
+     windows in leer(); 0 until the first one */
+  void tasas(float &juego, float &capa) const { juego = fpsJuego_, capa = fpsCapa_; }
+
+private:
+  bool abrir();
+  void cerrar();
+  int fd_ = -1;
+  uint8_t *base_ = nullptr;
+  size_t tam_ = 0;
+  uint64_t inodo_ = 0;
+  uint64_t ultimoSeq_ = 0;
+  bool porUso_ = false, flat_ = false;
+  bool engine_ = false, engineCut_ = false;   /* (v1.48) */
+  float engineBehind_ = 0.96f;
+  double engineAt_ = 0.0;
+  oem::Convergence conv_;
+  double cuandoCambio_ = 0.0, ultimoIntento_ = -10.0, avisoDescarte_ = -10.0;
+  uint64_t descartados_ = 0;   /* frames discarded for not being a depth (see leer) */
+  uint64_t hudSeq_ = 0;
+  double hudCambio_ = 0.0;
+  int pairFrame(uint64_t seq, uint32_t w, uint32_t h, uint32_t bpp, uint32_t huecos, uint64_t tamHueco, uint32_t formato, int lado,
+                const std::vector<float> &guide);
+  int pairBack_ = 0, pairVotes_ = 0, pairNext_ = 0;
+  float pairScore_[3] = {0.0f, 0.0f, 0.0f};
+  double tasaDesde_ = 0.0;
+  uint64_t tasaSeq0_ = 0, tasaPres0_ = 0;
+  float fpsJuego_ = 0.0f, fpsCapa_ = 0.0f;
+  std::vector<float> dep_;   /* (v1.47) the whole depth, 0..1 (kept between maps: filling 15 MB of new memory cost more than copying it) */
+  std::vector<float> fila_;
+  std::string desc_;
+};

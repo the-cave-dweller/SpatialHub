@@ -1,0 +1,91 @@
+/* trackfeed.h — a thread that looks at the monitor's infrared camera and keeps the latest head position ready. Looking at
+   the face takes tens of milliseconds and the panel runs at 120 fps, so the tracking runs apart from the drawing loop: the
+   drawing asks and uses the latest that arrived. */
+#pragma once
+
+#include "camera.h"
+#include "track.h"
+
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+struct TrackFeedOptions {
+  std::string device;    /* empty = find the camera by itself */
+  std::string model;     /* YuNet's .onnx */
+  std::string calibDir;  /* empty = look for the factory calibration */
+  /* -1 = look at the device and decide; 0 = force the two views of the monitor's camera; 1 = force the single-view path
+     (any webcam). */
+  int fuerzaMono = -1;
+  TrackSettings set;
+};
+
+struct TrackFeedState {
+  bool seen = false;             /* there has been a valid pose at some point */
+  TrackSample sample;            /* last pose delivered (measured or held) */
+  double age = -1.0;             /* seconds since that pose (-1 = never) */
+  /* (v1.64) the same, for the anticipation: with the pose dated by the camera's own clock plus the usual delay, so that a picture that
+     took longer to be worked out than the others is not read as the head's movement */
+  double sampleAge = -1.0;
+  double latencyMs = -1.0, latencyWorstMs = -1.0;   /* from the picture to its pose: the usual one, and the longest of the last second */
+  long long frames = 0;          /* frames read from the camera */
+  long long good = 0;            /* frames with an accepted pose */
+  long long finos = 0;           /* of those, the ones that came from the fine tracking (v0.74) */
+  double cameraFps = 0.0;        /* frames per second read */
+  std::string camera;            /* device in use (/dev/videoN) */
+  std::string nombre;            /* what the driver announces: "3D Stereo WebCam" */
+  bool esMonitor = false;        /* the Odyssey's built-in stereo one (what we call 3D Studio) */
+  bool cara = false;             /* there was a face in the last frame, accepted or not */
+  bool jpeg = false;             /* the last frame arrives as JPEG: it can be shown */
+  bool mono = false;             /* it goes by the face in a single view (normal webcam) */
+  std::string mode;              /* camera mode, e.g. MJPG 1280x480 @ 60 */
+  std::string note;              /* last problem: no face, no camera... */
+  bool uncalibrated = false;     /* the monitor's camera, and no calibration of its own: it was not even opened */
+  int restarts = 0;              /* (v1.49) times it started over by itself, and why the last one */
+  std::string restartWhy;
+};
+
+class TrackFeed {
+public:
+  ~TrackFeed() { stop(); }
+
+  /* Starts the thread. Returns false if there is no camera, calibration or model; the reason is left in `err` (and in
+     state().note). */
+  bool start(const TrackFeedOptions &opts, std::string *err = nullptr);
+  void stop();
+  bool running() const { return running_; }
+
+  /* Short copy of the latest state; it can be called every frame. */
+  TrackFeedState state() const;
+
+  /* Copies the last frame as the camera delivered it (raw JPEG) and clears the flag. False if there is none or if the
+     camera does not send MJPG. The viewer uses it to dump a preview to ~/.local/state/odysseyvk/camara.jpg so that the
+     settings window can show it without opening the camera itself (which would be busy). */
+  bool ultimoCuadro(std::vector<uint8_t> *out);
+
+private:
+  void run();
+  void note(const std::string &text);
+  /* Reopens the device with the last mode that worked. The only decent way to revive a camera that stops sending frames:
+     a USB reset is NEVER sent, as it leaves the monitor's 04e8:20d7 dead until the monitor is power cycled. */
+  bool reabrirCamara(std::string *err);
+
+  TrackFeedOptions opts_;
+  Camera cam_;
+  std::thread th_;
+  mutable std::mutex mu_;
+  TrackFeedState st_;
+  std::atomic<bool> stop_{false};
+  bool running_ = false;
+  double startedAt_ = 0.0, acceptedAt_ = -1.0;
+  double sampleAt_ = -1.0, usualLatency_ = -1.0, worstLatency_ = 0.0, worstSince_ = 0.0;
+  bool mono_ = false;
+  CameraCalibration calib_;   /* start() loads them before opening the camera */
+  TrackerTransform xform_;
+  int modoW_ = 0, modoH_ = 0, modoFps_ = 0;   /* the mode start() chose */
+  std::string modoCuatro_;
+  std::vector<uint8_t> ultimo_;              /* last raw frame (MJPG), for the preview */
+  bool ultimoNuevo_ = false;
+};

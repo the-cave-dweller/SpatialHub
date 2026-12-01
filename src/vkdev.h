@@ -1,0 +1,121 @@
+/* vkdev.h — Vulkan instance, device and queues + DMA-BUF import.
+   All the drawing of the project goes through Vulkan: the frame KWin delivers arrives as a DMA-BUF (with NVIDIA's modifier)
+   and is imported straight into a VkImage, without going through the CPU. */
+#ifndef ODYSSEY_VKDEV_H
+#define ODYSSEY_VKDEV_H
+
+#include <vulkan/vulkan.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct GpuFrame; /* see glimport.h: fd, width, height, stride, offset, modifier, fourcc */
+
+struct VkImg {
+  VkImage img = VK_NULL_HANDLE;
+  VkDeviceMemory mem = VK_NULL_HANDLE;
+  VkImageView view = VK_NULL_HANDLE;
+  int w = 0, h = 0;
+  bool imported = false;
+  bool valid() const { return img != VK_NULL_HANDLE; }
+};
+
+class VkDev {
+public:
+  VkDev() = default;
+  ~VkDev();
+  VkDev(const VkDev &) = delete;
+  VkDev &operator=(const VkDev &) = delete;
+
+  /* Creates the instance. extraInstExts: surface extensions (GLFW asks for them). */
+  bool init(const std::vector<const char *> &extraInstExts, std::string *err = nullptr);
+  /* Chooses the GPU: discrete, with DMA-BUF import and (if given) able to present on that surface. Returns the name in
+     deviceName(). */
+  /* gpuIndex >= 0 forces that GPU (for tests); -1 = the best one. */
+  /* (v1.18) pciPreferida («0000:01:00.0»): the card driving the 3D monitor's output. Otherwise, with the monitor on
+     another card the viewer would draw on the first discrete one and every 3D frame (4K at 165 Hz) would cross PCIe to the
+     monitor's. It rules over the rest except gpuIndex */
+  bool createDevice(const std::vector<const char *> &extraDevExts, VkSurfaceKHR surface, std::string *err = nullptr,
+                    int gpuIndex = -1, const std::string &pciPreferida = std::string());
+  void destroy();
+  bool ok() const { return device_ != VK_NULL_HANDLE; }
+
+  VkInstance instance() const { return inst_; }
+  VkPhysicalDevice phys() const { return phys_; }
+  VkDevice device() const { return device_; }
+  bool hdrMetadata() const { return hdrMetadata_; }
+  VkQueue queue() const { return queue_; }
+  uint32_t queueFamily() const { return qFamily_; }
+  const std::string &deviceName() const { return devName_; }
+  bool hasDmaBufImport() const { return dmaBufExt_; }
+  /* the priority the driver gave our queue (experimental branch): "normal", "alta" or "tiempo real". Requested with
+     ODYSSEYVK_PRIORIDAD=alta|tiempo_real (real time that is not granted is asked for as high); if not granted, normal. */
+  const std::string &prioridad() const { return prioridad_; }
+  const std::string &prioridadNota() const { return prioridadNota_; }
+
+  /* DRM FourCC -> VkFormat (XR24 = B8G8R8A8, XB24 = R8G8B8A8, ...). */
+  static VkFormat vkFormatFor(uint32_t fourcc);
+  static const char *vkFormatName(VkFormat f);
+  static std::string modifierName(uint64_t m);
+
+  /* DRM modifiers this GPU supports for that format (for diagnostics). */
+  std::string describeModifiers(VkFormat f) const;
+  /* Which external handles it supports for that format (OPAQUE_FD / DMA-BUF). */
+  std::string describeExternal(VkFormat f) const;
+  /* Can this frame be imported as it is? Leaves the format to use in *fmt. */
+  bool canImport(const GpuFrame &f, VkFormat *fmt, std::string *err = nullptr) const;
+  /* (v1.18) the DRM modifiers with which this card imports an image of that format for sampling, its own before the
+     linear one: what is offered to the compositor in the capture */
+  std::vector<uint64_t> modificadoresDe(VkFormat fmt) const;
+
+  /* DMA-BUF -> VkImage with tiling VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT.
+     The fd is duplicated: the image owns its reference.
+     exigirConsulta = false tries the import even if the formal query says no (NVIDIA does not report the external handles
+     in the query but does accept the fd). */
+  bool importImage(const GpuFrame &f, VkImg &out, std::string *err = nullptr, bool exigirConsulta = true);
+  /* Second attempt: "implicit" DMA-BUF (OPTIMAL tiling, no modifier chain).
+     It is the path NVIDIA's drivers use when they do not recognise the modifier. */
+  bool importImageImplicit(const GpuFrame &f, VkImg &out, std::string *info, std::string *err = nullptr);
+  void destroyImg(VkImg &i);
+
+  /* Own linear image (for the drawing's result / CPU reads). */
+  bool createImage(int w, int h, VkFormat f, VkImageUsageFlags usage, VkImg &out, std::string *err = nullptr);
+
+  bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, VkBuffer &buf,
+                    VkDeviceMemory &mem, std::string *err = nullptr);
+  bool uploadBytes(const void *data, VkDeviceSize n, VkBuffer &buf, VkDeviceMemory &mem, std::string *err = nullptr);
+
+  VkSampler sampler() const { return sampler_; }
+  VkDescriptorPool descPool() const { return descPool_; }
+  bool ensurePool(uint32_t sets, std::string *err = nullptr);
+
+  VkCommandBuffer beginOneTime(std::string *err = nullptr);
+  bool endOneTime(VkCommandBuffer cb, std::string *err = nullptr);
+
+private:
+  /* Leaves the reason of the failure in the pointer the caller passed. */
+  static void setErr(const std::string &s, std::string *e) {
+    if (e) *e = s;
+  }
+
+  VkInstance inst_ = VK_NULL_HANDLE;
+  VkPhysicalDevice phys_ = VK_NULL_HANDLE;
+  VkDevice device_ = VK_NULL_HANDLE;
+  VkQueue queue_ = VK_NULL_HANDLE;
+  uint32_t qFamily_ = 0;
+  std::string prioridad_ = "normal", prioridadNota_;
+  VkCommandPool cmdPool_ = VK_NULL_HANDLE;
+  VkSampler sampler_ = VK_NULL_HANDLE;
+  VkDescriptorPool descPool_ = VK_NULL_HANDLE;
+  VkPhysicalDeviceMemoryProperties memProps_{};
+  std::string devName_;
+  mutable std::string err_;
+  bool hdrMetadata_ = false;   /* (v1.66) VK_EXT_hdr_metadata is on */
+  bool dmaBufExt_ = false;
+};
+
+/* Readable name of a VkResult. */
+const char *vkResultName(VkResult r);
+
+#endif

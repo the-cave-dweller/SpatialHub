@@ -1,0 +1,70 @@
+/* session.h — what the OpenGL viewer and the Vulkan viewer share: bringing up the monitor's hardware (lens, scaler, panel
+   mode), choosing the display and the weave tuning keys. It is here so that both paths use exactly the same numbers. */
+#ifndef ODYSSEY_SESSION_H
+#define ODYSSEY_SESSION_H
+
+#include "lens.h"
+#include "panel.h"
+#include "scaler.h"
+#include "viewer.h"
+#include "weave.h"
+
+#include <GLFW/glfw3.h>
+
+#include <cstdint>
+#include <string>
+#include <atomic>
+#include <thread>
+#include <vector>
+
+/* Lens + scaler + panel mode. bringUp() stores the previous state and shutDown() restores it. */
+struct Rig {
+  Lens lens;
+  Scaler scaler;
+  PanelState saved{};
+  bool panelApplied = false;
+  int panelHdr = -1;   /* (v1.66) the panel's HDR on entering: 1 on, 0 off, -1 not read */
+  bool panelSinGeometria = false;   /* 3D changed neither mode, scale nor positions: on leaving they are not touched either (v0.76) */
+  bool rateOwed = false;   /* (v1.71) ShaderBeam changed the monitor's rate and could not give it back: shutDown() tries, and if it cannot either the snapshot stays */
+  bool scalerOn = false;
+  bool lensOk = false;
+  /* Original positions of the other outputs we moved when enlarging the panel: shutDown() restores them. */
+  std::vector<Placement> otras;
+  /* the monitor this session goes by has no scaler to switch (supported_monitors.h): with the lens alone it is ready */
+  bool noScalerInMonitor = false;
+  int hud() const { return (lensOk ? 1 : 0) + (scalerOn || (noScalerInMonitor && lensOk) ? 2 : 0); }
+  std::string output;
+
+  /* bringUp() sets the panel and leaves the lens and the scaler to a separate thread (v1.12: 215 + 180 ms that run while
+     the window, Vulkan and the network are created); esperar() joins it. shutDown() and the destructor wait on their own. */
+  void bringUp(const ViewerOpts &o);
+  void esperar();
+  void shutDown();
+  /* (v1.16, from Noa3's PR #2) the scaler's 3D was ordered on and was not confirmed: the viewer does not go on (it would
+     weave on a 2D panel) and on leaving it is ordered off anyway, in case the monitor did get it. It is checked without
+     waiting */
+  bool fallo() const { return scalerIncierto_.load(); }
+  Rig() = default;
+  Rig(const Rig &) = delete;
+  Rig &operator=(const Rig &) = delete;
+  ~Rig() { esperar(); }
+
+private:
+  std::thread hilo_;
+  std::atomic<bool> scalerIncierto_{false};
+};
+
+/* Chooses the panel's output by name (DP-4) or by looking for the 4K mode. */
+GLFWmonitor *pickMonitor(const std::string &output);
+/* Frequency of the mode nearest to wantHz. */
+int refreshOf(GLFWmonitor *mon, double wantHz);
+
+/* Weave tuning keys (both viewers respond the same). Returns the action's label in *tag if the key was consumed. `mods` are
+   GLFW's modifiers: with Shift the ramps go at a fine step (v0.59); the GL viewer does not pass them and stays coarse. */
+bool tuningKey(WeaveTuning &t, int key, const char **tag, int mods = 0);
+
+/* Side-by-side test pattern in RGBA by CPU (top row first). Each eye sees the same drawing shifted by `parallax` pixels:
+   with the lens on that does give real depth. */
+void makeTestSbs(std::vector<uint8_t> &rgba, int w, int h, double t, double parallax);
+
+#endif

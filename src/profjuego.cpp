@@ -1,0 +1,513 @@
+/* profjuego.cpp — see profjuego.h and capa/protocolo.h */
+#include "profjuego.h"
+#include "motas.h"
+#include "depth_reduce.h"
+
+#include "../capa/protocolo.h"
+
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace {
+std::string nombreShm() {
+  if (const char *e = std::getenv("ODYSSEYVK_PROFUNDIDAD_SHM")) return e;
+  return "/odysseyvk-profundidad-" + std::to_string((long)getuid());
+}
+uint64_t monotonoNs() {
+  timespec t{};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+double segundos() { return (double)monotonoNs() / 1e9; }
+/* the depth VkFormats (without including Vulkan here) */
+const char *nombreFormato(uint32_t f) {
+  switch (f) {
+    case 124: return "D16_UNORM";
+    case 125: return "X8_D24_UNORM";
+    case 126: return "D32_SFLOAT";
+    case 128: return "D16_UNORM_S8_UINT";
+    case 129: return "D24_UNORM_S8_UINT";
+    case 130: return "D32_SFLOAT_S8_UINT";
+    default: return "formato desconocido";
+  }
+}
+}  // namespace
+
+namespace {
+std::atomic<unsigned> g_topeCapa{0};
+}  // namespace
+std::atomic<int> g_depthSource{2};   /* (v1.48) the native one by default: Rodolfo, «que sea en orden nativa, dlss y neural» */
+GameDepth gameDepthMode() {
+  static const GameDepth kMode = [] {
+    const char *e = std::getenv("ODYSSEYVK_GAME_DEPTH");
+    return e && std::strcmp(e, "new") == 0 ? GameDepth::kNew : e && std::strcmp(e, "before") == 0 ? GameDepth::kBefore : GameDepth::kNow;
+  }();
+  return kMode;
+}
+void ponerFuenteJuego(int source) { g_depthSource.store(source < 0 || source > 2 ? 2 : source); }
+int fuenteJuego() { return g_depthSource.load(); }
+uint64_t gameDepthSeq() {
+  const int fd = shm_open(nombreShm().c_str(), O_RDONLY, 0);
+  if (fd < 0) return 0;
+  OdvkProfCabecera h{};
+  const bool ok = ::pread(fd, &h, sizeof h, 0) == (ssize_t)sizeof h;
+  ::close(fd);
+  return ok && h.magia == ODVK_PROF_MAGIA && h.version == ODVK_PROF_VERSION ? h.ultimoSeq : 0;
+}
+bool gameLayerPresent() {
+  const int fd = shm_open(nombreShm().c_str(), O_RDONLY, 0);
+  if (fd < 0) return false;
+  OdvkProfCabecera h{};
+  const bool ok = ::pread(fd, &h, sizeof h, 0) == (ssize_t)sizeof h;
+  ::close(fd);
+  return ok && h.magia == ODVK_PROF_MAGIA && h.version == ODVK_PROF_VERSION && h.pid > 0 && !(::kill((pid_t)h.pid, 0) != 0 && errno == ESRCH);
+}
+void ponerTopeCapa(unsigned fps) { g_topeCapa.store(fps > 500 ? 500 : fps); }
+std::atomic<int> g_hudPlano{-1};   /* -1 = what the environment says */
+void ponerHudPlano(bool si) { g_hudPlano.store(si ? 1 : 0); }
+bool hudPlano() {
+  static const bool kEntorno = [] {
+    const char *e = std::getenv("ODYSSEYVK_HUD_PLANO");
+    return !(e && e[0] == '0');
+  }();
+  const int v = g_hudPlano.load();
+  return v < 0 ? kEntorno : v != 0;
+}
+
+ProfundidadJuego::~ProfundidadJuego() { cerrar(); }
+
+void ProfundidadJuego::cerrar() {
+  if (base_) munmap(base_, tam_);
+  if (fd_ >= 0) ::close(fd_);
+  base_ = nullptr;
+  fd_ = -1;
+  tam_ = 0;
+  inodo_ = 0;
+  ultimoSeq_ = 0;
+}
+
+bool ProfundidadJuego::abrir() {
+  const std::string nombre = nombreShm();
+  /* open: is it still the same one? (the game remakes it if the size changes, and deletes it on closing) */
+  if (base_) {
+    struct stat st{};
+    const std::string ruta = "/dev/shm" + nombre;
+    if (::stat(ruta.c_str(), &st) == 0 && (uint64_t)st.st_ino == inodo_ && (size_t)st.st_size == tam_) return true;
+    cerrar();
+  }
+  /* without a game, it is not looked at more than once per second */
+  const double t = segundos();
+  if (t - ultimoIntento_ < 1.0) return false;
+  ultimoIntento_ = t;
+  fd_ = shm_open(nombre.c_str(), O_RDWR, 0);
+  if (fd_ < 0) return false;
+  struct stat st{};
+  if (fstat(fd_, &st) != 0 || (size_t)st.st_size < ODVK_PROF_CABECERA) {
+    cerrar();
+    return false;
+  }
+  tam_ = (size_t)st.st_size;
+  inodo_ = (uint64_t)st.st_ino;
+  void *p = mmap(nullptr, tam_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
+  if (p == MAP_FAILED) {
+    base_ = nullptr;
+    cerrar();
+    return false;
+  }
+  base_ = (uint8_t *)p;
+  return true;
+}
+
+/* (v1.45) Which of the last three depths is the one of this image. The image reaches us later than the depth: the frame
+   generation holds each real frame until the next one, and then it goes through the compositor and the capture; the depth
+   comes out as soon as the frame is done. Reading always the last one, depth and image were of different frames, and in motion
+   the edge of each object came out where it was not: teeth on the moving posts (Rodolfo, with Raji, 30 Nov: «en movimiento no es
+   tan limpia», and it got better with the network, whose depth is of the very same image).
+   The score of each one is how strong the image's edges are where that depth has its own (the same number of points for the
+   three, the steepest 4 %); it takes the best one, and changes only if another wins for three maps in a row */
+int ProfundidadJuego::pairFrame(uint64_t seq, uint32_t w, uint32_t h, uint32_t bpp, uint32_t huecos, uint64_t tamHueco, uint32_t formato,
+                                int lado, const std::vector<float> &guide) {
+  const size_t L = (size_t)lado, n = L * L;
+  if (guide.size() != n || L < 64) return 0;
+  std::vector<float> edges(n, 0.0f);
+#pragma omp parallel for schedule(static)
+  for (long y = 1; y < (long)L - 1; y++)
+    for (size_t x = 1; x < L - 1; x++) {
+      const float gx = guide[(size_t)y * L + x + 1] - guide[(size_t)y * L + x - 1];
+      const float gy = guide[((size_t)y + 1) * L + x] - guide[((size_t)y - 1) * L + x];
+      edges[(size_t)y * L + x] = std::min(0.25f, std::fabs(gx) + std::fabs(gy));
+    }
+  float score[3] = {-1.0f, -1.0f, -1.0f};
+  for (int k = 0; k < 3; k++) {
+    if (seq <= (uint64_t)k) break;
+    const uint64_t s = seq - (uint64_t)k;
+    const uint8_t *hueco = base_ + ODVK_PROF_CABECERA + (s % huecos) * tamHueco;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != s) continue;
+    const uint8_t *data = hueco + ODVK_PROF_DATOS;
+    std::vector<float> dep(n);
+#pragma omp parallel for schedule(static)
+    for (long y = 0; y < (long)L; y++) {
+      const size_t sy = std::min<size_t>(h - 1, ((size_t)y * 2 + 1) * h / (2 * L));
+      for (size_t x = 0; x < L; x++) {
+        const size_t i = sy * w + std::min<size_t>(w - 1, (x * 2 + 1) * w / (2 * L));
+        float v;
+        if (bpp == 2) v = ((const uint16_t *)data)[i] / 65535.0f;
+        else if (formato == 125 || formato == 129) v = (((const uint32_t *)data)[i] & 0xFFFFFFu) / 16777215.0f;
+        else v = ((const float *)data)[i];
+        dep[(size_t)y * L + x] = v >= 0.0f && v <= 1.0f ? v : 0.0f;
+      }
+    }
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (*(volatile const uint64_t *)hueco != s) continue;   /* the card was already stepping on it */
+    std::vector<float> slope(n, 0.0f);
+#pragma omp parallel for schedule(static)
+    for (long y = 2; y < (long)L - 2; y++)
+      for (size_t x = 2; x < L - 2; x++) {
+        const float gx = dep[(size_t)y * L + x + 1] - dep[(size_t)y * L + x - 1];
+        const float gy = dep[((size_t)y + 1) * L + x] - dep[((size_t)y - 1) * L + x];
+        slope[(size_t)y * L + x] = std::fabs(gx) + std::fabs(gy);
+      }
+    std::vector<float> sorted;
+    sorted.reserve(n / 4 + 1);
+    for (size_t i = 0; i < n; i += 4) sorted.push_back(slope[i]);
+    const size_t cut = sorted.size() - sorted.size() / 25;   /* the steepest 4 % */
+    std::nth_element(sorted.begin(), sorted.begin() + (long)cut, sorted.end());
+    const float thr = sorted[cut];
+    if (!(thr > 0.0f)) continue;
+    double sum = 0.0;
+    size_t count = 0;
+    for (size_t i = 0; i < n; i++)
+      if (slope[i] >= thr) sum += edges[i], count++;
+    if (count < n / 200) continue;
+    score[k] = (float)(sum / (double)count);
+  }
+  for (int k = 0; k < 3; k++)
+    if (score[k] >= 0.0f) pairScore_[k] = pairScore_[k] > 0.0f ? pairScore_[k] * 0.7f + score[k] * 0.3f : score[k];
+  int best = pairBack_;
+  for (int k = 0; k < 3; k++)
+    if (score[k] >= 0.0f && pairScore_[k] > pairScore_[best] * 1.02f) best = k;
+  if (best == pairBack_) {
+    pairVotes_ = 0, pairNext_ = best;
+  } else if (best != pairNext_) {
+    pairNext_ = best, pairVotes_ = 1;
+  } else if (++pairVotes_ >= 3) {
+    pairBack_ = best, pairVotes_ = 0;
+    std::printf("[pair] the game's depth is taken %d frames back: its edges fall on the image's (%.4f / %.4f / %.4f for 0, 1 and 2)\n",
+                pairBack_, pairScore_[0], pairScore_[1], pairScore_[2]);
+    std::fflush(stdout);
+  }
+  return pairBack_;
+}
+
+bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *fine, const std::vector<float> *guide) {
+  if (lado < 2 || !abrir()) return false;
+  volatile OdvkProfCabecera *c = (volatile OdvkProfCabecera *)base_;
+  if (c->magia != ODVK_PROF_MAGIA || c->version != ODVK_PROF_VERSION) return false;
+  /* the game is alive. If it died without deleting it (Cyberpunk exits without destroying its Vulkan device: MEASURED, 24 MB
+     were left in /dev/shm), the viewer deletes it */
+  if (c->pid <= 0 || (::kill((pid_t)c->pid, 0) != 0 && errno == ESRCH)) {
+    cerrar();
+    shm_unlink(nombreShm().c_str());
+    return false;
+  }
+  c->lectorLatido = monotonoNs();   /* «I am reading»: the layer copies while this is less than 2 s old */
+  /* (protocol v5) and whether I want the HUD mask: `hud_plano = no` in the settings (ODYSSEYVK_HUD_PLANO=0) turns it off in
+     the game too (the layer does not even touch its HUD image) */
+  c->lectorQuiereHud = hudPlano() ? 1u : 0u;
+  c->lectorTopeFps = g_topeCapa.load();   /* (protocol v6) */
+  /* (v1.45) DLSS's or the most used buffer, as the button says. What is already in the memory may still be from the other
+     one: it is not taken */
+  const int source = g_depthSource.load();
+  c->lectorFuente = (uint32_t)source;
+  if (c->ultimoSeq != 0 && ((source == 1 && c->origen == 1) || (source == 2 && c->origen == 0))) return false;
+  const uint32_t w = c->ancho, h = c->alto, bpp = c->bytesPunto, huecos = c->huecos;
+  const uint64_t tamHueco = c->tamHueco;
+  if (w < 2 || h < 2 || (bpp != 2 && bpp != 4) || huecos == 0 ||
+      ODVK_PROF_CABECERA + (uint64_t)huecos * tamHueco > tam_ || ODVK_PROF_DATOS + (uint64_t)w * h * bpp + 8 > tamHueco)
+    return false;
+  const uint64_t seq = c->ultimoSeq;
+  const double t = segundos();
+  /* (protocol v4) the FPS of the game and of the layer, per second: what their two counters advanced */
+  {
+    const uint64_t pres = c->presentes;
+    if (tasaDesde_ <= 0.0 || seq < tasaSeq0_ || pres < tasaPres0_ || t - tasaDesde_ > 5.0) {
+      tasaDesde_ = t, tasaSeq0_ = seq, tasaPres0_ = pres;
+    } else if (t - tasaDesde_ >= 1.0) {
+      fpsCapa_ = (float)((double)(seq - tasaSeq0_) / (t - tasaDesde_));
+      fpsJuego_ = (float)((double)(pres - tasaPres0_) / (t - tasaDesde_));
+      tasaDesde_ = t, tasaSeq0_ = seq, tasaPres0_ = pres;
+    }
+  }
+  if (seq == 0) return false;
+  if (seq != ultimoSeq_) {
+    ultimoSeq_ = seq;
+    cuandoCambio_ = t;
+  } else if (t - cuandoCambio_ > 0.5) {
+    return false;   /* nothing new in half a second: the game is paused or the layer stopped copying */
+  }
+  /* that number's slot, with its check (see protocolo.h) */
+  const size_t n = (size_t)w * h;
+  const uint32_t formato = c->formato;
+  dep_.resize(n);
+  /* (v1.47) straight from the shared memory to floats, in four threads: 12 ms in one went for copying the 15 MB, then making
+     them floats, then walking over them again. In a float depth, only what is in 0..1 is valid: see below */
+  auto take = [&](uint64_t s, size_t &bad) {
+    const uint8_t *hueco = base_ + ODVK_PROF_CABECERA + (s % huecos) * tamHueco;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != s) return false;
+    const uint8_t *data = hueco + ODVK_PROF_DATOS;
+    size_t malos = 0;
+    if (bpp == 2) {
+      const uint16_t *src = (const uint16_t *)data;
+#pragma omp parallel for schedule(static)
+      for (long i = 0; i < (long)n; i++) dep_[(size_t)i] = src[i] / 65535.0f;
+    } else if (formato == 125 || formato == 129) {
+      const uint32_t *src = (const uint32_t *)data;
+#pragma omp parallel for schedule(static)
+      for (long i = 0; i < (long)n; i++) dep_[(size_t)i] = (src[i] & 0xFFFFFFu) / 16777215.0f;
+    } else {
+      /* (v1.13) in float, only what is in 0..1 is valid: a real depth does not leave it (D3D12 and Vulkan clip it on writing).
+         MEASURED in Cyberpunk, 26 Nov 15:54: in the frame in which DLSS remade its images (new numbers 32 to 39), the depth
+         one the layer copied was unwritten memory: 10 595 NaN, values of +-3.4e38 and 1.7 million points outside 0..1. The
+         viewer took it («Z normal») and crashed in DepthNet::estimate (SIGSEGV): a NaN that goes through the clamps. Such a
+         frame is thrown away whole (for that map the network comes back) and the few odd points of a good one go to the
+         background. */
+      const float *src = (const float *)data;
+#pragma omp parallel for schedule(static) reduction(+ : malos)
+      for (long i = 0; i < (long)n; i++) {
+        const float v = src[i];
+        const bool bueno = v >= 0.0f && v <= 1.0f;   /* false for NaN too */
+        malos += !bueno;
+        dep_[(size_t)i] = bueno ? v : 0.0f;
+      }
+    }
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (*(volatile const uint64_t *)hueco != s) return false;   /* the card was already stepping on it */
+    bad = malos;
+    return true;
+  };
+  /* (v1.45) ODYSSEYVK_DEPTH_PAIR: auto (by default, with ODYSSEYVK_GAME_DEPTH=new) · 0, 1 or 2 = always that many frames back */
+  static const int kPair = [] {
+    const char *e = std::getenv("ODYSSEYVK_DEPTH_PAIR");
+    return e && e[0] >= '0' && e[0] <= '2' && e[1] == '\0' ? e[0] - '0' : -1;
+  }();
+  int back = 0;
+  if (kPair >= 0) back = kPair;
+  else if (guide && seq > 2) back = pairFrame(seq, w, h, bpp, huecos, tamHueco, formato, lado, *guide);
+  size_t malos = 0;
+  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back, malos)) {
+    if (back == 0 || !take(seq, malos)) return false;
+  }
+  if (malos > n / 1000) {
+    descartados_++;
+    const double ahora = segundos();
+    if (ahora - avisoDescarte_ > 5.0) {
+      avisoDescarte_ = ahora;
+      std::printf("[red] the game's depth is discarded: %zu of %zu points outside 0..1 (a half made DLSS image; "
+                  "%llu frames like this so far)\n",
+                  malos, n, (unsigned long long)descartados_);
+      std::fflush(stdout);
+    }
+    return false;
+  }
+  const std::vector<float> &dep = dep_;
+  /* reversed or normal Z: the sky is cleared to the far end (0 with reversed Z, 1 with normal); without sky, the ground
+     (below) is usually nearer than what is above. Both are linear in 1/distance, like the disparity the network gives: the
+     near and far planes are not needed. */
+  size_t ceros = 0, unos = 0;
+#pragma omp parallel for schedule(static) reduction(+ : ceros, unos)
+  for (long k = 0; k < (long)((n + 6) / 7); k++) {
+    const size_t i = (size_t)k * 7;
+    ceros += dep[i] <= 0.0f;
+    unos += dep[i] >= 1.0f;
+  }
+  bool invertida;
+  if (std::max(ceros, unos) * 7 > n / 500 && ceros != unos) {
+    invertida = ceros > unos;
+  } else {
+    double ab = 0.0, ar = 0.0;
+    for (uint32_t x = 0; x < w; x += 4) ab += dep[(size_t)(h - 1 - h / 8) * w + x], ar += dep[(size_t)(h / 8) * w + x];
+    invertida = ab > ar;
+  }
+  /* (v1.13) first to the map's grid, by areas (each point, the average of what falls inside: a thin thing does not disappear
+     between two samples), and then the nearness and its scale on the small grid: the scale is linear, so it comes to the
+     same, and it is 268,000 points instead of 2 million. MEASURED in Cyberpunk doing it the other way round: 15 ms per map,
+     most of it here. */
+  const size_t L = (size_t)lado;
+  /* (v1.43) The average by areas again. 1.42 gave a cell across an edge one of its two depths (depth_reduce.h), and Rodolfo
+     saw it: «bordes un poco irregulares / raspados». MEASURED with the weave's own refining (probe 15): the line of a post's
+     edge wanders 1.78 px with it and 0.87 with the average, which keeps inside the cell where the edge is, and the refining
+     pass already decides the side by colour. The invented depth of the average does not reach the screen; what was measured
+     in 1.42 was the map alone. ODYSSEYVK_DEPTH_EDGES=<share> (0.25 was 1.42's) tries it again */
+  static const float kNearShare = [] {
+    const char *e = std::getenv("ODYSSEYVK_DEPTH_EDGES");
+    const float v = e ? (float)std::atof(e) : 0.0f;
+    return v >= 0.0f && v <= 1.0f ? v : 0.0f;
+  }();
+  if (kNearShare > 0.0f) {
+    depthreduce::Settings edges;
+    edges.nearShare = kNearShare;
+    depthreduce::reduce(dep.data(), w, h, L, invertida, edges, cercania);
+  } else {
+    fila_.resize((size_t)h * L);
+#pragma omp parallel for schedule(static)
+    for (long yy = 0; yy < (long)h; yy++) {
+      const float *src = &dep[(size_t)yy * w];
+      for (size_t x = 0; x < L; x++) {
+        const double a = (double)x * w / L, b = (double)(x + 1) * w / L;
+        const size_t i0 = (size_t)a, i1 = std::min((size_t)std::ceil(b), (size_t)w);
+        double sum = 0.0, peso = 0.0;
+        for (size_t k = i0; k < i1; k++) {
+          const double p = std::min(b, (double)k + 1) - std::max(a, (double)k);
+          sum += src[k] * p;
+          peso += p;
+        }
+        fila_[(size_t)yy * L + x] = peso > 0.0 ? (float)(sum / peso) : 0.0f;
+      }
+    }
+    cercania.assign(L * L, 0.0f);
+#pragma omp parallel for schedule(static)
+    for (long yy = 0; yy < (long)L; yy++) {
+      const size_t y = (size_t)yy;
+      const double a = (double)y * h / L, b = (double)(y + 1) * h / L;
+      const size_t j0 = (size_t)a, j1 = std::min((size_t)std::ceil(b), (size_t)h);
+      for (size_t x = 0; x < L; x++) {
+        double sum = 0.0, peso = 0.0;
+        for (size_t k = j0; k < j1; k++) {
+          const double p = std::min(b, (double)k + 1) - std::max(a, (double)k);
+          sum += fila_[k * L + x] * p;
+          peso += p;
+        }
+        cercania[y * L + x] = peso > 0.0 ? (float)(sum / peso) : 0.0f;
+      }
+    }
+  }
+  /* the nearness (1 = near) and its scale, with percentiles 1 and 99 of what is not background */
+  const size_t m = L * L;
+  std::vector<float> muestra;
+  muestra.reserve(m / 3 + 1);
+  for (size_t k = 0; k < m; k += 3) {
+    const float v = invertida ? cercania[k] : 1.0f - cercania[k];
+    if (v > 0.0f) muestra.push_back(v);
+  }
+  /* (v1.43) almost all sky: a menu or a loading screen, with no scene behind. Everything fell on the far limit, 54 px apart
+     between the eyes with the strong preset (Rodolfo, with Stray's save menu). It is said and the map goes flat. Out at 14 %
+     so that it does not come and go */
+  const float scene = (float)muestra.size() / (float)(m / 3 + 1);
+  flat_ = scene < (flat_ ? 0.14f : 0.08f);
+  if (flat_) {
+    std::fill(cercania.begin(), cercania.end(), 0.0f);
+    desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", sin escena";
+    engineCut_ = engine_;   /* (v1.48) when the menu closes, the screen's plane is the scene's at once */
+    return true;
+  }
+  if (muestra.size() < 64) return false;
+  const auto nearnessAt = [&muestra](size_t k) {
+    std::nth_element(muestra.begin(), muestra.begin() + (long)k, muestra.end());
+    return muestra[k];
+  };
+  float lo, hi;
+  if (engine_) {   /* (v1.48) the OEM mode: the engine's scale, that of what is left on the screen (oem.h) */
+    const float median = nearnessAt(muestra.size() / 2), near = nearnessAt((size_t)((float)(muestra.size() - 1) * engineBehind_));
+    conv_.follow(oem::wantedConvergence(near, median), engineAt_ > 0.0 ? t - engineAt_ : 0.0, engineCut_);
+    engineAt_ = t, engineCut_ = false;
+    lo = 0.0f, hi = std::max(oem::kSpan * conv_.dc, 1e-9f);
+  } else {
+    lo = nearnessAt(muestra.size() / 100);
+    hi = std::max(nearnessAt(muestra.size() - 1 - muestra.size() / 100), lo + 1e-9f);
+  }
+  const float inv = 1.0f / (hi - lo);
+  for (size_t k = 0; k < m; k++) {
+    const float v = invertida ? cercania[k] : 1.0f - cercania[k];
+    const float q = (v - lo) * inv;
+    cercania[k] = v <= 0.0f ? 0.0f : (q < 0.0f ? 0.0f : (q > 1.0f ? 1.0f : q));
+  }
+  /* (v1.32) the specks (motas.h). ODYSSEYVK_MOTAS=<points>: up to how many it is a speck (default 12; 0 = not removed) */
+  static const int kMotas = [] {
+    const char *e = std::getenv("ODYSSEYVK_MOTAS");
+    const int v = e ? std::atoi(e) : 12;
+    return v >= 0 && v <= 200 ? v : 12;
+  }();
+  motas::quitar(cercania, lado, kMotas);
+  /* (v1.43) the same nearness, with more points: for the edges of a still image (see DepthNet::fineMap) */
+  if (fine) {
+    const size_t k = std::max<size_t>(1, (w + 640) / 1282);
+    const size_t fw = w / k, fh = h / k;
+    fine->w = (int)fw, fine->h = (int)fh;
+    fine->v.resize(fw * fh);
+    const float part = 1.0f / (float)(k * k);
+#pragma omp parallel for schedule(static)
+    for (long yy = 0; yy < (long)fh; yy++)
+      for (size_t x = 0; x < fw; x++) {
+        float sum = 0.0f;
+        for (size_t j = 0; j < k; j++) {
+          const float *src = &dep[((size_t)yy * k + j) * w + x * k];
+          for (size_t i = 0; i < k; i++) sum += src[i];
+        }
+        const float v = invertida ? sum * part : 1.0f - sum * part;
+        const float q = (v - lo) * inv;
+        fine->v[(size_t)yy * fw + x] = v <= 0.0f ? 0.0f : (q < 0.0f ? 0.0f : (q > 1.0f ? 1.0f : q));
+      }
+  }
+  desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", Z " +
+          (invertida ? "invertida" : "normal");
+  porUso_ = ((const volatile OdvkProfCabecera *)base_)->origen == 1;   /* (v1.18) without DLSS: protocolo.h */
+  return true;
+}
+
+bool ProfundidadJuego::leerHud(std::vector<uint8_t> &alfa, int &w, int &h) {
+  if (!base_) return false;
+  volatile OdvkProfCabecera *c = (volatile OdvkProfCabecera *)base_;
+  if (c->magia != ODVK_PROF_MAGIA || c->version != ODVK_PROF_VERSION) return false;
+  const uint32_t hw = c->hudAncho, hh = c->hudAlto, bpp = c->hudBytesPunto, huecos = c->hudHuecos;
+  const uint32_t capasMax = c->hudCapasMax;
+  const uint64_t inicio = c->hudInicio, tamHueco = c->hudTamHueco;
+  if (hw < 2 || hh < 2 || bpp != 4 || huecos == 0 || capasMax == 0 || capasMax > 8 || inicio < ODVK_PROF_CABECERA ||
+      inicio + (uint64_t)huecos * tamHueco > tam_ || ODVK_PROF_DATOS + (uint64_t)capasMax * hw * hh * 4 + 8 > tamHueco)
+    return false;
+  const uint64_t seq = c->hudUltimoSeq;
+  const double t = segundos();
+  if (seq == 0) return false;
+  if (seq != hudSeq_) {
+    hudSeq_ = seq;
+    hudCambio_ = t;
+  } else if (t - hudCambio_ > 0.5) {
+    return false;   /* the game no longer draws its HUD (or is paused) */
+  }
+  const uint8_t *hueco = base_ + inicio + (seq % huecos) * tamHueco;
+  std::atomic_thread_fence(std::memory_order_acquire);
+  if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != seq) return false;
+  const size_t n = (size_t)hw * hh;
+  /* (version 3) the layers of the same frame (in Cyberpunk's menus, the HUD and the menu): their union */
+  uint32_t capas = *(volatile const uint32_t *)(hueco + ODVK_HUD_CUANTAS);
+  capas = capas < 1 ? 1 : (capas > capasMax ? capasMax : capas);
+  alfa.assign(n, 0);
+  for (uint32_t k = 0; k < capas; k++) {
+    const uint8_t *s = hueco + ODVK_PROF_DATOS + (size_t)k * n * 4 + 3;   /* RGBA8: alpha is the fourth */
+    for (size_t i = 0; i < n; i++) alfa[i] = std::max(alfa[i], s[i * 4]);
+  }
+  std::atomic_thread_fence(std::memory_order_acquire);
+  if (*(volatile const uint64_t *)hueco != seq) return false;   /* the card was already stepping on it */
+  w = (int)hw, h = (int)hh;
+  return true;
+}
+
+void ProfundidadJuego::fuenteHud(int &w, int &h) const {
+  w = h = 0;
+  if (!base_) return;
+  const volatile OdvkProfCabecera *c = (const volatile OdvkProfCabecera *)base_;
+  w = (int)c->hudFuenteAncho, h = (int)c->hudFuenteAlto;
+}

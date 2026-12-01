@@ -1,0 +1,181 @@
+/* entorno.h — (v1.18) what this desktop offers and what works on it.
+   Rodolfo: «tambien prepara o revisa que tan bien corren en linux otros entornos de escritorio como gnome».
+   OdysseyVK was made on KDE Plasma and several pieces speak protocols only KWin has. MEASURED on 28 Nov inside gamescope (a
+   compositor that is not KWin): `serve` quit with «el compositor no ofrece org_kde_plasma_window_management» and systemd
+   launched it again every 4 seconds, endlessly and telling the user nothing.
+   Here, from what is seen of the desktop (the interfaces the compositor announces, the names on the user's bus and some
+   programs), what works, what does not and what there is instead that could be used. It serves three things: the command
+   `odysseyvk entorno`, which anyone can run on their desktop and paste; the service, which where it cannot work says so
+   once and stays quiet; and the table in docs/ESCRITORIOS.md.
+   The part here does not touch the system (tools/prueba_entorno.cpp); looking at it belongs to each platform:
+   src/linux/entorno.cpp */
+#pragma once
+
+#include <set>
+#include <string>
+#include <vector>
+
+namespace entorno {
+
+struct Visto {
+  std::string escritorio;            /* XDG_CURRENT_DESKTOP */
+  bool wayland = false;              /* a Wayland compositor could be reached */
+  bool busUsuario = false;           /* the user's bus could be opened */
+  std::set<std::string> globales;    /* the interfaces the compositor announces */
+  std::set<std::string> bus;         /* the names on the user's bus: owned or activatable */
+  std::set<std::string> programas;   /* of those looked for, the ones in PATH */
+};
+
+enum Estado { Si, AMedias, No };
+struct Funcion {
+  std::string id, nombre;
+  Estado estado;
+  std::string detalle;   /* why not, or under which condition; empty if it just works */
+};
+
+/* what is seen of this desktop (src/linux/entorno.cpp) */
+Visto mira();
+
+inline bool tiene(const std::set<std::string> &s, const char *k) { return s.count(k) > 0; }
+
+/* the service (turning 3D on by itself) needs to know which windows there are, and that is only done for KWin */
+inline bool servicioPuede(const Visto &v) { return v.wayland && tiene(v.globales, "org_kde_plasma_window_management"); }
+
+inline std::vector<Funcion> evalua(const Visto &v) {
+  std::vector<Funcion> f;
+  const auto &g = v.globales;
+  const bool kwin = tiene(g, "org_kde_plasma_window_management");
+  const bool capa = v.wayland && tiene(g, "zwlr_layer_shell_v1");
+  const bool portal = tiene(v.bus, "org.freedesktop.portal.Desktop");
+
+  {
+    std::string d;
+    if (!kwin) {
+      d = "solo sabe que ventanas hay con KWin (org_kde_plasma_window_management)";
+      if (tiene(g, "zwlr_foreign_toplevel_manager_v1"))
+        d += "; este compositor ofrece zwlr_foreign_toplevel_manager_v1: se podria escribir";
+      else if (tiene(g, "ext_foreign_toplevel_list_v1"))
+        d += "; este compositor ofrece ext_foreign_toplevel_list_v1 (la lista de ventanas, sin poder mandar sobre ellas)";
+      else
+        d += "; este compositor no ofrece ningun protocolo para eso";
+    }
+    f.push_back({"servicio", "El 3D solo al poner algo a pantalla completa (el servicio)", servicioPuede(v) ? Si : No, d});
+  }
+  {
+    const bool si = v.wayland && tiene(g, "zkde_screencast_unstable_v1");
+    std::string d;
+    if (!si) {
+      d = "solo captura con KWin (zkde_screencast_unstable_v1)";
+      if (tiene(g, "ext_image_copy_capture_manager_v1"))
+        d += "; este compositor ofrece ext_image_copy_capture_manager_v1: se podria escribir";
+      else if (portal)
+        d += "; queda el portal de captura (org.freedesktop.portal.ScreenCast), que le pregunta al usuario: sin escribir";
+    }
+    f.push_back({"captura", "Capturar una ventana (un juego a 3D, ShaderHub)", si ? Si : No, d});
+  }
+  f.push_back({"capa", "La tarjeta, la pastilla y el panel encima del juego", capa ? Si : No,
+               capa ? "" : "este compositor no ofrece zwlr_layer_shell_v1: no hay como poner nada encima de un juego sin ser una ventana mas"});
+  f.push_back({"cursor", "Usar el panel sin que el juego pierda el foco", !capa ? No : kwin ? Si : AMedias,
+               !capa ? "va con la capa de encima"
+                     : kwin ? "" : "sin medir fuera de KWin: depende de que el compositor suelte el cursor atrapado al pasar por una capa"});
+  {
+    /* KGlobalAccel gets the keys from KWin: its name being on the bus (KDE installed alongside, or a nested session) is
+       not enough. MEASURED inside gamescope with Plasma's bus: the name was there and nobody gives it keys */
+    const bool nombre = tiene(v.bus, "org.kde.kglobalaccel");
+    const bool si = nombre && kwin;
+    std::string d;
+    if (!si) {
+      d = nombre ? "KGlobalAccel esta en el bus, pero sin KWin no recibe las teclas" : "solo con KGlobalAccel (KDE)";
+      if (portal) d += "; queda el portal de atajos (org.freedesktop.portal.GlobalShortcuts), si este escritorio lo tiene: sin escribir";
+    }
+    f.push_back({"atajos", "Los atajos globales", si ? Si : No, d});
+  }
+  bool modo = false;
+  {
+    modo = tiene(v.programas, "kscreen-doctor") && tiene(g, "kde_output_management_v2");
+    std::string d;
+    if (!modo) {
+      d = "a mano antes de entrar en 3D: 3840x2160, escala 1 y sin rotar (solo esta hecho con kscreen-doctor, de KDE)";
+      if (tiene(g, "zwlr_output_manager_v1")) d += "; este compositor ofrece zwlr_output_manager_v1: se podria escribir";
+    }
+    f.push_back({"modo", "Poner el panel en su modo nativo al entrar en 3D", modo ? Si : AMedias, d});
+  }
+  {
+    const bool si = v.wayland && tiene(g, "wl_compositor") && tiene(g, "xdg_wm_base");
+    f.push_back({"visor", "El visor 3D lanzado a mano (odysseyvk play, odysseyvk test)", si ? Si : No,
+                 !si ? "no hay un compositor de Wayland con xdg_wm_base" : modo ? "" : "con el panel puesto a mano en su modo nativo"});
+  }
+  {
+    const bool otros = portal || tiene(v.bus, "org.freedesktop.Notifications") || tiene(v.programas, "notify-send");
+    f.push_back({"avisos", "Los avisos", capa ? Si : otros ? AMedias : No,
+                 capa ? "" : otros ? "sin la tarjeta propia: por las notificaciones del escritorio, que quedan debajo de un juego a pantalla completa"
+                                   : "ni capa de encima ni notificaciones del escritorio"});
+  }
+  {
+    /* (v1.62) the service puts it up: without the service there is none, even if the tray would take it */
+    const bool hay = tiene(v.bus, "org.kde.StatusNotifierWatcher"), si = hay && servicioPuede(v);
+    f.push_back({"bandeja", "El icono de la bandeja", si ? Si : No,
+                 si ? "" : hay ? "lo pone el servicio, que aqui no arranca" : "no hay bandeja de StatusNotifierItem (en GNOME hace falta la extension AppIndicator)"});
+  }
+  {
+    const bool si = tiene(v.bus, "org.kde.klipper") || tiene(v.programas, "wl-copy");
+    f.push_back({"portapapeles", "Copiar y pegar en el panel", si ? Si : No, si ? "" : "ni Klipper (KDE) ni wl-copy (paquete wl-clipboard)"});
+  }
+  return f;
+}
+
+/* the table, for the command and for the service's log */
+inline std::string texto(const Visto &v, const std::vector<Funcion> &f) {
+  std::string t = "escritorio: " + (v.escritorio.empty() ? std::string("(sin XDG_CURRENT_DESKTOP)") : v.escritorio) +
+                  " · Wayland: " + (v.wayland ? "si" : "NO") + " · bus del usuario: " + (v.busUsuario ? "si" : "NO") + "\n";
+  for (const Funcion &x : f) {
+    t += std::string("  ") + (x.estado == Si ? "si        " : x.estado == AMedias ? "a medias  " : "NO        ") + x.nombre + "\n";
+    if (!x.detalle.empty()) t += "            " + x.detalle + "\n";
+  }
+  return t;
+}
+
+/* in one line: «todo», or what is missing and what half works (by its id) */
+inline std::string resumen(const std::vector<Funcion> &f) {
+  std::string no, medias;
+  for (const Funcion &x : f) {
+    if (x.estado == No) no += (no.empty() ? "" : ", ") + x.id;
+    if (x.estado == AMedias) medias += (medias.empty() ? "" : ", ") + x.id;
+  }
+  if (no.empty() && medias.empty()) return "todo";
+  std::string r;
+  if (!no.empty()) r = "falta " + no;
+  if (!medias.empty()) r += (r.empty() ? "" : " · ") + std::string("a medias ") + medias;
+  return r;
+}
+
+/* to test it without that desktop: "DESKTOP|global,global|bus.name,other|program,program" */
+inline Visto deTexto(const std::string &t) {
+  Visto v;
+  std::vector<std::string> campo(1);
+  for (char c : t) {
+    if (c == '|') campo.emplace_back();
+    else campo.back().push_back(c);
+  }
+  campo.resize(4);
+  auto lista = [](const std::string &s, std::set<std::string> &a) {
+    std::string p;
+    for (size_t i = 0; i <= s.size(); i++) {
+      if (i == s.size() || s[i] == ',' || s[i] == ' ') {
+        if (!p.empty()) a.insert(p);
+        p.clear();
+      } else {
+        p.push_back(s[i]);
+      }
+    }
+  };
+  v.escritorio = campo[0];
+  lista(campo[1], v.globales);
+  lista(campo[2], v.bus);
+  lista(campo[3], v.programas);
+  v.wayland = !v.globales.empty();
+  v.busUsuario = !v.bus.empty();
+  return v;
+}
+
+}  // namespace entorno

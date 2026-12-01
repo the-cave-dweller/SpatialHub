@@ -1,0 +1,8979 @@
+/* odysseyvk — glasses-free 3D viewer/player for the Samsung Odyssey 3D (G90XF) on Wayland. Hardware control side:
+   lenticular lens, MediaTek scaler, IR illuminator and the panel's mode. */
+#include "plataforma.h"
+#include "trackfeed.h"
+#include "ircam.h"
+#include "lens.h"
+#include "calib.h"
+#include "camera.h"
+#include "track.h"
+#include "atajos.h"
+#include "priority_choice.h"
+#include "relief_presets.h"
+#include "rendimiento.h"
+#include "panel.h"
+#include "mpris.h"
+#include "ajuste.h"
+#include "lens_tuning.h"
+#include "barra.h"
+#include "preferencias.h"
+#include "integraciones.h"
+#include "fg_memory.h"
+#include "mako.h"   /* (v1.18) `odysseyvk mako`: MAKO FG */
+#include "efectos.h"   /* (v1.18) `odysseyvk efectos`: the ReShade effects */
+#include "efectos_vk.h"
+#include "bandeja.h"
+#include "ddc.h"
+#include "frenojuego.h"
+#include "handover.h"
+#include "aspect.h"
+#include "depth_memory.h"
+#include "oem.h"
+#include "capasajenas.h"
+#include "versiones.h"   /* (v1.18) going back to an earlier version */
+#include "hdr_eyes.h"
+#include "pantallas.h"   /* (v1.18) the connected screens */
+#include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
+#include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
+#include "marca.h"       /* (v1.18) SpatialHub and ShaderHub */
+#include "idioma.h"
+#include "wm.h"
+#ifdef HAVE_WAYLAND_WM
+#include "overlay.h"
+#endif
+#include "capture.h"
+#include "glimport.h"
+#include "vkdev.h"
+#include "vkprobe.h"
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include "notify.h"
+#include "scaler.h"
+#include "session.h"
+#include "testsrc.h"
+#include "vkui.h"
+#include "util.h"
+#include "panel_ajustes.h"
+#include "viewer.h"
+#include "depth.h"
+#include "weave.h"
+
+#include <GLFW/glfw3.h>
+
+#include <poll.h>
+
+#include <csignal>
+#include <deque>
+#include <functional>
+#include <map>
+#include <set>
+#include <dirent.h>
+#include <sys/stat.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
+#include <sys/wait.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+static const char *rotW(int r) {
+  const char *w = Panel::rotationWord(r);
+  return w ? w : "desconocida";
+}
+
+static const char *kUsage =
+    "odysseyvk — 3D sin gafas en el Samsung Odyssey 3D (G90XF) bajo Wayland\n"
+    "\n"
+    "  odysseyvk play ARCHIVO        reproducir un video side-by-side en 3D sin gafas\n"
+    "  odysseyvk test                patron de calibracion (disparidades, barras RGB) sobre el panel\n"
+    "  odysseyvk screentest [bars|zones|phase|colours|black|hdr|letters|eye] [left|right]   que ve cada ojo, para afinar la lente\n"
+    "                                (docs/SCREEN-TEST.md): barras a cinco profundidades, escaleras de fase por zonas...\n"
+    "  odysseyvk doctor              diagnostico: lente, scaler, camara IR, panel, permisos\n"
+    "  odysseyvk environment         que ofrece este escritorio (KDE, GNOME, Sway...) y que funciona en el\n"
+    "  odysseyvk weave               escribe un PNG con la trama calculada (sin tocar el panel)\n"
+    "  odysseyvk attrs               atributos de trama calculados (para validar el modelo)\n"
+    "  odysseyvk texto-detect PPM    que considera texto el apoyo de los rotulos (foto del --volcado)\n"
+    "  odysseyvk barra-detect PNG..  en un video dividido, que filas tapa la barra del reproductor\n"
+    "  odysseyvk update              baja, compila e instala la ultima version, y reinicia el servicio\n"
+    "  odysseyvk rollback [N]        las dos versiones anteriores guardadas, y volver a una\n"
+    "  odysseyvk uninstall           quita el programa, el servicio y las redes (los ajustes se quedan)\n"
+    "  odysseyvk settings [--juegos] el panel flotante de ajustes y juegos (otra vez lo cierra)\n"
+    "  odysseyvk integrations [ver|escribir]  las opciones de lanzamiento de Steam de cada juego (pestana\n"
+    "                                Integraciones): ver lo que hay y lo que falta; escribir, con Steam cerrado\n"
+    "  odysseyvk mako [estado|instalar|quitar|desinstalar]  MAKO FG, el generador de cuadros propio de MAKO: instalar lo baja\n"
+    "                                (19 MB, V1.24 de Hugging Face, SHA-256 comprobado) a ~/.local/share/odysseyvk/mako-fg\n"
+    "                                sin root, y los juegos con MAKO lo reciben con MAKO_FG_HOST (CC BY-NC 4.0);\n"
+    "                                desinstalar quita MAKO entero (pide la clave para su paquete)\n"
+    "  odysseyvk ctl lens   [info|auth|on|off|state] [--port /dev/ttyACM0]\n"
+    "  odysseyvk ctl scaler [on|off] [--dev /dev/sg1]\n"
+    "  odysseyvk ctl ir     [on|off] [--dev /dev/video2]\n"
+    "  odysseyvk ctl edgesync [on|off|estado] [--dev /dev/i2c-N]  EdgeSync: las luces de debajo de la pantalla\n"
+    "                                siguen la imagen (por DDC/CI, lo hace el monitor); on y off quedan en serve.conf\n"
+    "  odysseyvk ctl calib  [--out DIR]     leer del monitor la calibracion de su propia camara (sin ella vale la\n"
+    "                                de por defecto); queda en ~/.config/odysseyvk/calib\n"
+    "  odysseyvk ctl camera [--dev N] [--size 1280x480] [--format MJPG]   probar la camara\n"
+    "  odysseyvk ctl vista  [--dev /dev/videoN] [--fps 8] [--segundos 25]  la camara suelta, sin rastreo:\n"
+    "                                        vuelca lo que ve a ~/.local/state/odysseyvk/camara.jpg unas 8\n"
+    "                                        veces por segundo. Es lo que levanta la casilla Previsualizacion\n"
+    "                                        de la ventana de ajustes cuando no hay sesion 3D abierta; cede la\n"
+    "                                        camara en cuanto el visor la pide (codigo 3) y se cierra solo.\n"
+    "  odysseyvk ctl track  [--segundos 20] [--dump foto.jpg]   rastreo de cabeza (cara y ojos)\n"
+    "                     [--foto IMAGEN] revisa la deteccion en un archivo; [--sintetico] prueba la geometria\n"
+    "  odysseyvk ctl panel  [status|apply|restore] [--output DP-4] [--hz 120] [--dry] [--sin-despejar]\n"
+    "                                        status dice tambien el sitio de la salida; apply mueve lo que se\n"
+    "                                        monte encima del panel y restore lo devuelve (apply/restore --dry\n"
+    "                                        imprimen el comando de kscreen-doctor completo, con posiciones)\n"
+    "  odysseyvk ctl windows [--watch]\n"
+    "  odysseyvk ctl ventana [fullscreen|normal|maximizar|minimizar|aparecer|sobre|debajo|libre|salida NOMBRE|cerrar] [--uuid ID]\n"
+    "                                        como esta la ventana del video; `salida DP-4` la devuelve al Odyssey\n"
+    "  odysseyvk ctl aparece   la ventana del visor otra vez a la vista (para atarla a la tecla PB)\n"
+    "  odysseyvk ctl moveto DP-7   el juego abierto pasa a esa pantalla (como al picarla en los ajustes)\n"
+    "  odysseyvk ctl salidas   cada pantalla con su posicion y tamano logicos en el espacio global\n"
+    "  odysseyvk ctl apilamiento  el orden arriba/abajo que ve el compositor (el ultimo esta arriba)\n"
+    "  odysseyvk ctl capture [--uuid X] [--out F] [--segundos N]\n"
+    "  odysseyvk ctl capture-gl [--uuid X] [--out F] [--segundos N]\n"
+    "  odysseyvk ctl vkprobe [--gpu N] [--solamente-gpu] [--verboso] [--uuid X] [--out F]\n"
+      "                                        muestra y guarda un fotograma leido en Vulkan\n"
+    "  odysseyvk ctl notify [--wait N]\n"
+    "  odysseyvk ctl flujo [--uuid ID] [--segundos N]  medir si el compositor manda fotogramas nuevos\n"
+    "  odysseyvk ctl video  [status|pause|play|toggle]   pausar y reanudar el video sin quitar la capa\n"
+    "  odysseyvk ctl overlay [--segundos 12] [--dump F.png] [--titulo T] [--cuerpo T]\n"
+    "                                        poner la tarjeta del hub por encima de todo (capa superpuesta)\n"
+    "  odysseyvk ctl escritorio [poner|quitar|estado]   el overlay FORZADO en el escritorio del monitor:\n"
+    "                                        trama y lente encendidas con patron de prueba, sin video (lo mismo que el boton de la ventana de ajustes)\n"
+    "  odysseyvk ctl 3d     [encender|apagar|alternar|estado]  lo mismo que el interruptor ON/OFF de la\n"
+    "                                        pastilla (Ctrl+Shift+1 con el visor enfocado)\n"
+    "  odysseyvk ctl capa   [ocultar|mostrar|alternar|estado]  quitar o poner la pastilla sin tocar el\n"
+    "                                        teclado (es Ctrl+Shift+F1 mandado por fichero; la trama sigue)\n"
+    "  odysseyvk ctl legado [encender|apagar|alternar|estado]  el modo de LEGADO: video que ya viene en dos\n"
+    "                                        vistas, sin conversor y con la pastilla sencilla (lo mismo que el\n"
+    "                                        interruptor de la ventana de ajustes; se recuerda en serve.conf)\n"
+    "  odysseyvk ctl ajuste [clave valor ...]  mandar numeros vivos al visor (fase, paso, conv, planos, ...)\n"
+    "  odysseyvk ctl ajuste limpiar | fabrica  vaciar el canal | mandar los numeros DE FABRICA (revertir)\n"
+    "  odysseyvk ctl atajos [probar|quitar]    los atajos del hub como globales del escritorio (KDE): probarlos sin teclado\n"
+    "  odysseyvk-ajustes                la ventana de ajustes: redes disponibles/seleccionadas, guardados y sus numeros\n"
+    "  odysseyvk capture3d [--uuid X]   capturar una ventana a pantalla completa y tramarla en 3D\n"
+    "  odysseyvk test [--windowed]      patron de prueba con la interfaz (raton y teclas)\n"
+    "  odysseyvk serve [--dry]          servicio: avisa cuando algo se pone a pantalla completa y lo pone en 3D\n"
+    "\n"
+    "opciones:\n"
+    "  --output NOMBRE   salida del panel (por defecto, la que tenga modo 3840x2160)\n"
+    "  --hz N            frecuencia objetivo del modo (por defecto 120)\n"
+    "  --windowed        ventana en lugar de pantalla completa\n"
+    "  --no-panel        no tocar el modo / la escala / la rotacion del panel\n"
+    "  --sin-pasar-raton el visor se traga todos los clics (como antes); por defecto el\n"
+    "                    raton atraviesa la ventana fuera de la pastilla\n"
+    "  --no-lens         no tocar la lente lenticular\n"
+    "  --no-scaler       no tocar el modo 3D del scaler del monitor\n"
+    "  --2d              arrancar en pase 2D (sin tramar)\n"
+    "  --tb              video arriba/abajo (por defecto: lado a lado)\n"
+    "  --hwdec M         decodificacion de mpv: auto, nvdec, no (prueba `no` si hay artefactos)\n"
+    "  --eye-x/--eye-y/--eye-z CM   posicion del ojo (por defecto 0, 8.39, 65.11 cm)\n"
+    "  --track                      rastrear la cabeza con la camara IR del monitor\n"
+    "  --track-dev DEV  --track-model ONNX  --track-calib-dir DIR   (se solos por separado)\n"
+    "  --track-offset-x/y/z CM      corregir lo medido · --track-flip-x/-y invertir un eje\n"
+    "  --track-score 0.6            umbral de cara · --track-suavizado 0.35 · --track-fixed\n"
+    "  --track-mono si|no|auto      cualquier webcam, midiendo el tamano de la cara (sin calibrar)\n"
+    "  --track-campo 65  --track-cara 140   campo horizontal (grados) y ancho de cara (mm) de esa via\n"
+    "  --texto-panel si|no          apoyar rotulos y subtitulos en el plano de la pantalla\n"
+    "  --align CICLOS    desfase de fase inicial   --pitch F  escala de la rampa de fase\n"
+    "  --filtro F        pendiente del filtro de la trama (10 de fabrica; 0 corte seco, 3 suave)\n"
+    "  --calib-dir DIR   mapas de correccion del panel (3DStackCorrection_A/B.png)\n"
+    "  --solid / --no-corr / --out ARCHIVO   solo `weave`: fuente plana, sin correcciones, salida\n"
+    "  --sin-interfaz    no dibujar la superposicion del hub (solo Vulkan)\n"
+    "  --ui-escala X     tamano de la pastilla: 1 pequena, 2 grande (por defecto x2 en 4K)\n"
+    "  --sin-borde       ventana sin bordes maximada en vez de pantalla completa\n"
+    "  --siempre         representar a ritmo de panel aunque no llegue video nuevo\n"
+    "  --pos X,Y         colocar la ventana en una esquina de la salida capturada\n"
+    "  --gl              usar el camino OpenGL de siempre (por defecto todo se dibuja con Vulkan)\n"
+    "\n"
+    "teclas: ESC salir · 3 2D/3D · F invertir profundidad · flechas fase/paso/crosstalk · , . filtro\n"
+    "        9/0 convergencia · 8 reiniciar ajuste · espacio pausa · - = saltar 5 s · [ ] cuadro\n"
+    "        con Vulkan: raton sobre la pastilla · Ctrl+Shift 1..6 como el hub oficial · 7/8 tamano de la pastilla\n";
+
+static std::string flag(int argc, char **argv, const char *name) {
+  for (int i = 0; i < argc; i++)
+    if (std::string(argv[i]) == name && i + 1 < argc) return argv[i + 1];
+  return {};
+}
+
+static bool hasFlag(int argc, char **argv, const char *name) {
+  for (int i = 0; i < argc; i++)
+    if (std::string(argv[i]) == name) return true;
+  return false;
+}
+
+/* the lens board was not found: what was looked for, and that a candidate's is there if it is */
+static void sayNoLensPort() {
+  std::fprintf(stderr, "lens port not found (looked for USB %s)\n", supported::lensIds().c_str());
+  const supported::Monitor *whose = nullptr;
+  if (!Lens::findAnyPort(&whose).empty())
+    std::fprintf(stderr, "there is %s's, %s, which nobody has tried yet: `probar_3d = si` in serve.conf to try it\n", whose->name,
+                 whose->lens.text().c_str());
+}
+
+static int cmdLens(int argc, char **argv) {
+  std::string what = argc > 0 ? argv[0] : "info";
+  std::string port = flag(argc, argv, "--port");
+  const supported::Monitor *whose = nullptr;
+  if (port.empty()) {
+    port = Lens::findAnyPort(&whose);
+    if (port.empty()) {
+      sayNoLensPort();
+      return 1;
+    }
+  } else {
+    whose = supported::byLens(Lens::usbOf(port));
+  }
+  /* a candidate's board that nobody asked to try: it is only looked at (info, state) or turned off */
+  const bool onlyLook = whose && !supported::usable(*whose);
+  if (onlyLook && (what == "auth" || what == "on")) {
+    std::fprintf(stderr, "%s's lens board (USB %s) has not been tried by anybody: `probar_3d = si` in serve.conf first\n",
+                 whose->name, whose->lens.text().c_str());
+    return 1;
+  }
+  Lens lens;
+  if (!lens.open(port)) {
+    std::fprintf(stderr, "%s\n", lens.lastError().c_str());
+    return 1;
+  }
+  std::printf("puerto: %s\n", port.c_str());
+  if (whose && !whose->confirmed) std::printf("  monitor  : %s (candidate)\n", whose->name);
+  if (what == "info") {
+    for (auto &kv : lens.info())
+      std::printf("  %-10s: %s\n", kv.first.c_str(), kv.second.c_str());
+    std::printf("  auth     : %s\n", lens.authenticated() ? "si" : "no");
+    return 0;
+  }
+  if (what == "auth") {
+    bool ok = lens.authenticate();
+    std::printf("authenticate: %s\n", ok ? "ok" : "fallo");
+    if (!ok) std::fprintf(stderr, "%s\n", lens.lastError().c_str());
+    std::printf("  auth     : %s\n", lens.authenticated() ? "si" : "no");
+    return ok ? 0 : 1;
+  }
+  if (what == "on" || what == "off") {
+    bool on = what == "on";
+    if (!onlyLook && !lens.authenticate()) std::fprintf(stderr, "aviso: auth fallo: %s\n", lens.lastError().c_str());
+    bool ok = on ? lens.on() : lens.off();
+    std::printf("lente %s: %s\n", on ? "on" : "off", ok ? "ok" : "fallo");
+    if (!ok) std::fprintf(stderr, "%s\n", lens.lastError().c_str());
+    std::printf("  estado   : %s\n", lens.state() ? "on" : "off");
+    return ok ? 0 : 1;
+  }
+  if (what == "state") {
+    std::printf("  estado   : %s\n", lens.state() ? "on" : "off");
+    std::printf("  auth     : %s\n", lens.authenticated() ? "si" : "no");
+    return 0;
+  }
+  std::fprintf(stderr, "subcomando de lens desconocido: %s\n", what.c_str());
+  return 2;
+}
+
+static bool saveBlobFile(const std::string &dir, const char *name, const std::vector<uint8_t> &blob) {
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  const std::string path = dir + "/" + name;
+  std::ofstream f(path, std::ios::binary | std::ios::trunc);
+  if (!f) {
+    std::fprintf(stderr, "no se pudo escribir %s\n", path.c_str());
+    return false;
+  }
+  f.write((const char *)blob.data(), (std::streamsize)blob.size());
+  f.close();
+  std::printf("  %-14s %6zu bytes -> %s\n", name, blob.size(), path.c_str());
+  return true;
+}
+
+static int cmdCalib(int argc, char **argv) {
+  std::string port = flag(argc, argv, "--port");
+  std::string out = flag(argc, argv, "--out");
+  if (out.empty()) out = ownCalibDir();   /* it used to be ./calib: whoever ran it elsewhere than in the home went without */
+  if (port.empty()) {
+    port = Lens::findPort();
+    if (port.empty()) {
+      sayNoLensPort();
+      return 1;
+    }
+  }
+  Lens lens;
+  if (!lens.open(port)) {
+    std::fprintf(stderr, "%s\n", lens.lastError().c_str());
+    return 1;
+  }
+  std::printf("puerto: %s\n", port.c_str());
+  if (!lens.authenticated() && !lens.authenticate()) {
+    std::fprintf(stderr, "hace falta autenticar el tablero para leer la calibracion: %s\n",
+                 lens.lastError().c_str());
+    return 1;
+  }
+  struct Pedido {
+    const char *cmd;
+    size_t tam;
+    int ms;
+    const char *archivo;
+  };
+  const Pedido pedidos[] = {
+      {"SR+CHIP", 32, 2000, "chip.bin"},
+      {"SR+CALCAM", 256, 2000, "SR+CALCAM.bin"},
+      {"SR+CALET", 256, 2000, "SR+CALET.bin"},
+      {"SR+CAL3D", 0x20000, 10000, "SR+CAL3D.bin"},
+  };
+  int fallos = 0;
+  std::vector<uint8_t> camBlob, letBlob;
+  std::vector<std::pair<const char *, std::vector<uint8_t>>> read;
+  for (const auto &p : pedidos) {
+    std::vector<uint8_t> blob;
+    if (!lens.readFixed(p.cmd, p.tam, p.ms, blob)) {
+      std::fprintf(stderr, "%s: %s\n", p.cmd, lens.lastError().c_str());
+      ++fallos;
+      continue;
+    }
+    read.emplace_back(p.archivo, blob);
+    if (std::string(p.cmd) == "SR+CALCAM") camBlob = blob;
+    if (std::string(p.cmd) == "SR+CALET") letBlob = blob;
+  }
+  CameraCalibration cam;
+  if (cam.fromBlob(camBlob)) {
+    for (int v = 0; v < 2; v++) {
+      const double *k = v ? cam.rightIntrinsics : cam.leftIntrinsics;
+      std::printf("  camara %-9s fx=%.3f fy=%.3f cx=%.3f cy=%.3f\n", v ? "derecha" : "izquierda", k[0],
+                  k[1], k[2], k[3]);
+    }
+    std::printf("  distorsion izquierda:");
+    for (int i = 0; i < 8; i++) std::printf(" %.6f", cam.leftDistortion[i]);
+    std::printf("\n  distorsion derecha :");
+    for (int i = 0; i < 8; i++) std::printf(" %.6f", cam.rightDistortion[i]);
+    std::printf("\n  rotacion vector: %.6f %.6f %.6f\n", cam.rotationVector[0], cam.rotationVector[1],
+                cam.rotationVector[2]);
+    std::printf("  traslacion     : %.4f %.4f %.4f\n", cam.translation[0], cam.translation[1],
+                cam.translation[2]);
+  } else if (!camBlob.empty()) {
+    std::fprintf(stderr, "SR+CALCAM no tiene la forma esperada\n");
+    ++fallos;
+  }
+  TrackerTransform tr;
+  if (tr.fromBlob(letBlob)) {
+    std::printf("  camara->panel: X=%.4f Y=%.4f Z=%.4f cm   giros X=%.4f Y=%.4f Z=%.4f grados\n",
+                tr.translationCentimetres[0], tr.translationCentimetres[1],
+                tr.translationCentimetres[2], tr.rotationDegrees[0], tr.rotationDegrees[1],
+                tr.rotationDegrees[2]);
+  } else if (!letBlob.empty()) {
+    std::fprintf(stderr, "SR+CALET no tiene la forma esperada\n");
+    ++fallos;
+  }
+  /* both or none: what is there may be another board's */
+  if (!cam.valid || !tr.valid) {
+    std::fprintf(stderr, "the board did not give the two of them: nothing was saved, try again\n");
+    return 1;
+  }
+  for (const auto &r : read)
+    if (!saveBlobFile(out, r.first, r.second)) ++fallos;
+  if (!fallos && out == ownCalibDir()) std::printf("calibration of this monitor saved: the next 3D session uses it\n");
+  return fallos ? 1 : 0;
+}
+
+/* path of the face model, looked for next to the program and in the usual places */
+static std::string defaultModelPath() {
+  std::vector<std::string> bases;
+  bases.push_back(".");
+  bases.push_back("..");
+  char link[4096];
+  ssize_t n = readlink("/proc/self/exe", link, sizeof link - 1);
+  if (n > 0) {
+    link[n] = 0;
+    std::string dir = link;
+    size_t slash = dir.find_last_of('/');
+    if (slash != std::string::npos) dir = dir.substr(0, slash);
+    bases.push_back(dir);
+    bases.push_back(dir + "/..");
+    bases.push_back(dir + "/../share/odysseyvk");
+    bases.push_back("/usr/local/share/odysseyvk");
+    bases.push_back("/usr/share/odysseyvk");
+  }
+  for (const auto &b : bases) {
+    const std::string p = b + "/modelos/face_detection_yunet_2023mar.onnx";
+    if (fileExists(p)) return p;
+  }
+  return std::string();
+}
+
+static bool pickCameraDevice(std::string &dev, std::string *err) {
+  if (!dev.empty()) return true;
+  auto devs = IrCam::findDevices();
+  if (!devs.empty()) {
+    dev = devs.front();
+    return true;
+  }
+  for (int i = 0; i < 10; i++) {
+    const std::string p = "/dev/video" + std::to_string(i);
+    auto modes = Camera::modes(p);
+    if (!modes.empty()) {
+      dev = p;
+      return true;
+    }
+  }
+  if (err) *err = "no se encontro ninguna camara de video (/dev/video*)";
+  return false;
+}
+
+static int cmdCamera(int argc, char **argv) {
+  std::string dev = flag(argc, argv, "--dev");
+  std::string err;
+  if (!pickCameraDevice(dev, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  std::printf("camara: %s\n", dev.c_str());
+  std::string nota;
+  Camera::keepAwake(dev, &nota);
+  std::printf("  energia %s  (%s)\n", Camera::powerState(dev).c_str(), nota.c_str());
+  for (const auto &m : Camera::modes(dev))
+    std::printf("  modo   %s %dx%d @ %d fps\n", m.fourcc.c_str(), m.width, m.height, m.fps);
+  if (hasFlag(argc, argv, "--solo-modos")) return 0;
+
+  const std::string sizeS = flag(argc, argv, "--size");
+  const std::string format = flag(argc, argv, "--format").empty() ? "MJPG" : flag(argc, argv, "--format");
+  int fps = atoi(flag(argc, argv, "--fps").c_str());
+  if (fps <= 0) fps = 60;
+  int wanted = atoi(flag(argc, argv, "--frames").c_str());
+  if (wanted <= 0) wanted = 5;
+  int width = 1280, height = 480;
+  if (!sizeS.empty()) {
+    if (std::sscanf(sizeS.c_str(), "%dx%d", &width, &height) != 2) {
+      std::fprintf(stderr, "--size quiere decir WxH\n");
+      return 2;
+    }
+  }
+  Camera cam;
+  if (!cam.open(dev, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  if (!cam.setFormat(width, height, format, fps, &err)) {
+    std::fprintf(stderr, "ajuste de formato: %s\n", err.c_str());
+    return 1;
+  }
+  std::printf("formato  %dx%d %s @ %d fps\n", cam.width(), cam.height(), format.c_str(), fps);
+  if (!cam.start(&err)) {
+    std::fprintf(stderr, "arranque del flujo: %s\n", err.c_str());
+    return 1;
+  }
+  const std::string out = flag(argc, argv, "--out");
+  int ok = 0;
+  for (int i = 0; i < wanted; i++) {
+    const uint8_t *data = nullptr;
+    size_t size = 0;
+    std::string why;
+    if (!cam.read(&data, &size, 4000, &why)) {
+      std::fprintf(stderr, "fotograma %d: %s\n", i + 1, why.c_str());
+      break;
+    }
+    ok++;
+    std::printf("fotograma %d: %zu bytes\n", i + 1, size);
+    if (!out.empty()) {
+      const std::string path = out + "." + (cam.mjpeg() ? "jpg" : "yuyv");
+      FILE *f = std::fopen(path.c_str(), "wb");
+      if (f) {
+        std::fwrite(data, 1, size, f);
+        std::fclose(f);
+        std::printf("         guardado en %s\n", path.c_str());
+      }
+    }
+    cam.release();
+  }
+  cam.stop();
+  std::printf("%d de %d fotogramas\n", ok, wanted);
+  return ok > 0 ? 0 : 1;
+}
+
+/* ---------------- the camera's stand-alone view: `odysseyvk ctl vista` --------------------------- It opens the camera and
+   dumps the last frame to `camara.jpg` some eight times per second, without tracking and without a network. What it is for:
+   the Preview checkbox of the settings window's Camera sheet wants to show what the camera sees even if there is NO 3D
+   session open, and the only one that usually opens the camera is the viewer. The window starts this process as a child and
+   closes it when the checkbox is unticked, and here there are three ways out so as never to leave the camera grabbed:
+     - if the viewer is writing its `estado` and that session wants the camera (`camara_pedida = si`) it withdraws with code
+       3: that way the preview gives the camera back to the tracking in half a second, and the viewer reopens it (it tries a
+       few times when the session starts);
+     - if its standard input is closed, or any key is sent to it, it stops at once (it goes away even if the window that
+       started it has its process die);
+     - and it stops by itself after `--segundos` (25 by default), just in case.
+   The frame is stored exactly as the camera gives it (MJPG). If the camera does not know about JPEG, it goes from YUYV to
+   PPM, which the window reads without decoders. */
+/* What the viewer did with the camera, read from its `estado` file: how many seconds ago it touched it (-1 if never) and
+   whether that session wants the camera (`camara_pedida = si`). The age alone is not enough to yield: there may be a
+   session open without tracking (`rastreo = no` in serve.conf) and there the camera is free, so the preview is still
+   welcome. And waiting for it to say `facetracking = abierto` is no use either: if we have the camera, the viewer never
+   manages to open it and would never say so, so both sides would wait for each other for ever. It yields by INTENTION, not
+   by success. */
+static void estadoVisor(double *edad, bool *quiereCamara) {
+  if (edad) *edad = -1.0;
+  if (quiereCamara) *quiereCamara = false;
+  const std::string ruta = ajuste::rutaEstado();
+  struct stat st{};
+  if (stat(ruta.c_str(), &st) != 0) return;   /* it does not exist: there was never a viewer */
+  const double ahora = (double)std::chrono::duration<double>(
+                           std::chrono::system_clock::now().time_since_epoch()).count();
+  if (edad) *edad = ahora - (double)st.st_mtim.tv_sec - (double)st.st_mtim.tv_nsec / 1e9;
+  std::ifstream in(ruta);
+  std::string linea;
+  while (std::getline(in, linea)) {
+    if (linea.rfind("camara_pedida = ", 0) == 0) {
+      if (quiereCamara) *quiereCamara = linea.compare(16, 2, "si") == 0;
+      break;
+    }
+  }
+}
+
+/* YUYV422 -> PPM (P6). The monitor's camera sends JPEG, but an old webcam does not, and the settings window has to be able
+   to paint something without decoders. Returns empty if the frame does not add up. */
+static std::vector<uint8_t> yuyvAPpm(const uint8_t *p, size_t size, int w, int h) {
+  if (w <= 0 || h <= 0 || size < (size_t)w * (size_t)h * 2u) return {};
+  std::vector<uint8_t> out;
+  out.reserve((size_t)w * (size_t)h * 3u + 64u);
+  char cabecera[64];
+  const int largo = std::snprintf(cabecera, sizeof cabecera, "P6\n%d %d\n255\n", w, h);
+  out.insert(out.end(), cabecera, cabecera + largo);
+  const auto tope = [](int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); };
+  for (int i = 0; i < w * h; i++) {
+    const size_t par = (size_t)i * 2u;
+    const size_t base = par & ~(size_t)1;
+    const int y = p[par], cb = p[base + 1], cr = p[base + 3];
+    out.push_back((uint8_t)tope(y + (int)(1.402 * (cr - 128))));
+    out.push_back((uint8_t)tope(y - (int)(0.344 * (cb - 128) + 0.714 * (cr - 128))));
+    out.push_back((uint8_t)tope(y + (int)(1.772 * (cb - 128))));
+  }
+  return out;
+}
+
+static int cmdVistaCamara(int argc, char **argv) {
+  std::string err;
+  std::string dev = flag(argc, argv, "--dev");
+  if (!pickCameraDevice(dev, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  double fps = std::atof(flag(argc, argv, "--fps").c_str());
+  if (fps <= 0.0) fps = 8.0;
+  fps = fps < 1.0 ? 1.0 : (fps > 30.0 ? 30.0 : fps);
+  double limite = std::atof(flag(argc, argv, "--segundos").c_str());
+  if (limite <= 0.0) limite = 25.0;
+  if (limite > 600.0) limite = 600.0;
+  bool vigilarEntrada = !hasFlag(argc, argv, "--sin-entrada");
+
+  /* The mode: JPEG first (the window paints it as it is) and within that format the one that gives the most pixels, without
+     going too far; if it does not know about JPEG, YUYV. Huge modes are skipped: a preview does not need to bring 4K over
+     the USB. The list is queried BEFORE opening, just as `ctl camera` does: querying and opening on the same closed node is
+     what leaves the 04e8:20d7 quiet. */
+  std::vector<Camera::Mode> modos = Camera::modes(dev);
+  const auto puntua = [](const Camera::Mode &m) {
+    const long bonus = m.fourcc == "MJPG" ? 4000000L : (m.fourcc == "YUYV" ? 0L : -4000000L);
+    return bonus + (long)m.width * (long)m.height / 1000L;
+  };
+  std::sort(modos.begin(), modos.end(),
+            [&](const Camera::Mode &a, const Camera::Mode &b) { return puntua(a) > puntua(b); });
+
+  double edad = -1.0;
+  bool quiereCamara = false;
+  estadoVisor(&edad, &quiereCamara);
+  Camera cam;
+  if (!cam.open(dev, &err)) {
+    if (edad >= 0.0 && edad < 2.5 && quiereCamara)
+      std::fprintf(stderr, "%s: hay una sesion 3D abierta y la camara la tiene el visor; marca la "
+                           "casilla otra vez cuando se cierre\n", err.c_str());
+    else
+      std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  bool listo = false;
+  for (const Camera::Mode &m : modos) {
+    if ((long)m.width * (long)m.height > 1920L * 1200L) continue;
+    if (cam.setFormat(m.width, m.height, m.fourcc, m.fps, &err)) { listo = true; break; }
+  }
+  if (!listo) {
+    const int fijos[][3] = {{1280, 480, 60}, {1280, 720, 30}, {640, 480, 30}};
+    for (const auto &f : fijos) {
+      if (cam.setFormat(f[0], f[1], "MJPG", f[2], &err)) { listo = true; break; }
+      if (cam.setFormat(f[0], f[1], "YUYV", f[2], &err)) { listo = true; break; }
+    }
+  }
+  if (!listo) {
+    std::fprintf(stderr, "ningun modo de %s sirvio para la vista: %s\n", dev.c_str(), err.c_str());
+    return 1;
+  }
+  if (!cam.start(&err)) {
+    std::fprintf(stderr, "arranque del flujo: %s\n", err.c_str());
+    return 1;
+  }
+  std::printf("vista      %s %dx%d %s · %g cuadros por segundo · hasta %g s\n", dev.c_str(), cam.width(),
+              cam.height(), cam.mjpeg() ? "MJPG" : "YUYV", fps, limite);
+  std::fflush(stdout);
+
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto instantes = [&t0]() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  };
+  long long leidos = 0, volcados = 0, sinCuadros = 0;
+  double marcaCuadro = -1e9, marcaInfo = -1e9, marcaCeso = -1e9;
+  std::string nota;
+  int salida = 0;
+  for (;;) {
+    const double visto = instantes();
+    if (visto >= limite) { nota = "se acabo el tiempo pedido"; break; }
+    if (vigilarEntrada) {
+      /* The input is the off button: the window that started this process writes a line to it or closes its pipe when it
+         unticks the checkbox, and then the process goes away by itself, releasing the camera in its own closing. An end of
+         file is not always an order: if the input is neither a pipe nor a terminal (started with the input closed or
+         pointing at /dev/null) there is nobody who can write, and it stops looking at the input instead of leaving after
+         zero seconds. */
+      struct pollfd p{0, POLLIN, 0};
+      const int pr = poll(&p, 1, 0);
+      if (pr > 0 && (p.revents & (POLLIN | POLLHUP | POLLERR))) {
+        char descarte = 0;
+        const ssize_t leido = (p.revents & POLLIN) ? ::read(0, &descarte, 1) : 0;
+        if (leido > 0) { nota = "me mandaron algo por la entrada: suelto la camara"; break; }
+        /* the input ended. If it was a pipe or a terminal, that IS an order: the window that started us closed its side (or
+           someone pressed Ctrl-D), and the camera has to be released. If it was /dev/null or a file, there is simply nobody
+           on the other side who can send anything. */
+        struct stat stEntrada;
+        const bool delante = fstat(0, &stEntrada) == 0 && (S_ISFIFO(stEntrada.st_mode) || isatty(0));
+        if (delante) {
+          nota = "se cerro la entrada (se fue la ventana que nos levanto): suelto la camara";
+          break;
+        }
+        vigilarEntrada = false;
+        std::printf("vista      la entrada no es una tuberia ni una terminal: no hay boton de apagar por ahi\n");
+        std::fflush(stdout);
+      }
+    }
+    if (visto - marcaCeso >= 0.4) {
+      marcaCeso = visto;
+      double edad = -1.0;
+      bool quiereCamara = false;
+      estadoVisor(&edad, &quiereCamara);
+      if (edad >= 0.0 && edad < 2.5 && quiereCamara) {
+        nota = "el visor quiere la camara para su sesion: le cedo";
+        salida = 3;
+        break;
+      }
+    }
+    const uint8_t *data = nullptr;
+    size_t size = 0;
+    std::string why;
+    if (!cam.read(&data, &size, 400, &why)) {
+      if (++sinCuadros > 20) { nota = "la camara dejo de mandar cuadros: " + why; salida = 1; break; }
+      /* after two seconds without a single frame the reason is reported: if the camera sends nothing, that is what has to
+         be read, and there is no need to wait for the summary at the end (nor for the eight-second cut) */
+      if (sinCuadros == 5) {
+        std::printf("vista      %s no mando ningun cuadro en dos segundos: %s\n", dev.c_str(), why.c_str());
+        std::fflush(stdout);
+      }
+      continue;
+    }
+    sinCuadros = 0;
+    leidos++;
+    if (visto - marcaCuadro >= 1.0 / fps) {
+      marcaCuadro = visto;
+      const std::vector<uint8_t> cuadro =
+          cam.mjpeg() ? std::vector<uint8_t>(data, data + size) : yuyvAPpm(data, size, cam.width(), cam.height());
+      if (cuadro.empty())
+        nota = "el cuadro no tiene el tamano esperado";
+      else if (!ajuste::escribirCamaraVista(cuadro, &err))
+        nota = err;
+      else
+        volcados++;
+    }
+    cam.release();
+    if (visto - marcaInfo >= 1.0) {
+      marcaInfo = visto;
+      const std::string colofon = nota.empty() ? std::string() : " · " + nota;
+      std::printf("vista      %lld cuadros, %lld guardados · %.1f por segundo%s\n", leidos, volcados,
+                  leidos / std::max(visto, 0.001), colofon.c_str());
+      std::fflush(stdout);
+    }
+  }
+  cam.stop();
+  std::printf("vista      parada: %lld cuadros, %lld guardados · %s\n", leidos, volcados,
+              nota.empty() ? "sin motivo" : nota.c_str());
+  std::fflush(stdout);
+  return salida;
+}
+
+#ifdef HAVE_OPENCV
+/* One line per frame with everything the tracking measures (v0.74): with this the noise of each piece is seen (the pixels
+   of each eye in each view, each eye's 3D point, the raw pose and the filtered one) without having to guess it from the
+   viewer's line per second. */
+static void csvCabecera(FILE *f) {
+  std::fprintf(f, "t,cara,valida,mantenida,camX,camY,camZ,crudoX,crudoY,crudoZ,panelX,panelY,panelZ,ipd,error,"
+                  "dIzqX,dIzqY,dDerX,dDerY,iIzqX,iIzqY,iDerX,iDerY,dX,dY,dZ,iX,iY,iZ,"
+                  "fino,parFranja,parDisp,mIzqX,mIzqY,mDerX,mDerY\n");
+}
+static void csvLinea(FILE *f, double t, const TrackSample &m) {
+  std::fprintf(f, "%.4f,%d,%d,%d,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f", t, m.detected ? 1 : 0,
+               m.accepted ? 1 : 0, m.predicted ? 1 : 0, m.eyeMillimetres[0], m.eyeMillimetres[1],
+               m.eyeMillimetres[2], m.rawPanelCentimetres[0], m.rawPanelCentimetres[1],
+               m.rawPanelCentimetres[2], m.panelCentimetres[0], m.panelCentimetres[1], m.panelCentimetres[2],
+               m.ipdMillimetres, m.reprojectionPx);
+  for (int e = 0; e < 2; e++)
+    for (int k = 0; k < 4; k++) std::fprintf(f, ",%.2f", m.ojoPx[e][k]);
+  for (int e = 0; e < 2; e++)
+    for (int k = 0; k < 3; k++) std::fprintf(f, ",%.2f", m.ojoMm[e][k]);
+  std::fprintf(f, ",%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n", m.fino ? 1 : 0, m.puntajeFranja, m.puntajeDisparidad,
+               m.medioPx[0], m.medioPx[1], m.medioPx[2], m.medioPx[3]);
+}
+
+/* (v1.72) where the head is, a line each 16 ms («SEEN X Y Z», centimetres from the panel's middle), for the settings panel's covers; it
+   opens the camera as the viewer does and lets go of it when it is told to stop or whoever asked is gone. `--webcam`: by the face in a single view, with
+   whichever camera there is. `--fake`, without any */
+static volatile std::sig_atomic_t g_headStop = 0;
+static void onHeadStop(int) { g_headStop = 1; }
+static int cmdHeadStream(int argc, char **argv) {
+  ::prctl(PR_SET_PDEATHSIG, SIGTERM);
+  std::signal(SIGTERM, onHeadStop);
+  std::signal(SIGINT, onHeadStop);
+  std::signal(SIGPIPE, SIG_IGN);
+  const bool fake = hasFlag(argc, argv, "--fake");
+  auto say = [](int seen, double x, double y, double z) {
+    char line[96];
+    const int n = std::snprintf(line, sizeof line, "%d %.2f %.2f %.2f\n", seen, x, y, z);
+    if (::write(1, line, (size_t)n) < 0 && errno != EAGAIN) g_headStop = 1;
+  };
+#ifdef HAVE_OPENCV
+  TrackFeed feed;
+  if (!fake) {
+    TrackFeedOptions fo;
+    fo.model = fo.set.model = defaultModelPath();
+    if (hasFlag(argc, argv, "--webcam")) fo.fuerzaMono = 1;   /* a normal camera, by the face's width */
+    std::string e;
+    if (!feed.start(fo, &e)) {
+      std::fprintf(stderr, "[rastreo] %s\n", e.c_str());
+      return 1;
+    }
+  }
+#else
+  if (!fake) return 1;
+#endif
+  for (int k = 0; !g_headStop; k++) {
+    if (fake) {
+      say(1, 18.0 * std::sin(k * 0.016 * 1.3), 8.0 * std::sin(k * 0.016 * 0.9), 60.0);
+    }
+#ifdef HAVE_OPENCV
+    else {
+      const TrackFeedState st = feed.state();
+      const double *c = st.sample.panelCentimetres;
+      say(st.seen && st.age >= 0.0 && st.age < 0.6 ? 1 : 0, c[0], c[1], c[2]);
+    }
+#endif
+    ::usleep(16000);
+  }
+#ifdef HAVE_OPENCV
+  feed.stop();
+#endif
+  return 0;
+}
+
+static int cmdTrack(int argc, char **argv) {
+  TrackSettings set;
+  /* --mono: si = use the ordinary webcam through the single-view path; no = demand the two views of the monitor's camera;
+     auto (by default) = look at the device. The single-view path needs no factory calibration. */
+  const std::string pedidoMono = flag(argc, argv, "--mono").empty() ? "auto" : flag(argc, argv, "--mono");
+  if (!flag(argc, argv, "--campo").empty()) set.hFovDegrees = atof(flag(argc, argv, "--campo").c_str());
+  if (!flag(argc, argv, "--cara").empty()) set.faceWidthMillimetres = atof(flag(argc, argv, "--cara").c_str());
+  if (hasFlag(argc, argv, "--mono-simulacro")) {
+    /* The mono path's arithmetic, without a camera or a network: a 150 mm face at 650 mm with an ordinary webcam's field.
+       If the inverse does not give the same back, the formula or the units went astray. */
+    std::printf("via mono sin camara (cara de %.0f mm, campo de %.0f grados)\n",
+                set.faceWidthMillimetres, set.hFovDegrees);
+    std::printf("ancho de imagen  cara medida   distancia recuperada\n");
+    bool ok = true;
+    for (const int ancho : {640, 1280}) {
+      for (const double dist : {400.0, 650.0, 900.0}) {
+        double px = 0.0, rec = 0.0;
+        HeadTracker::monoSimular(set.hFovDegrees, ancho, set.faceWidthMillimetres, dist, &px, &rec);
+        const double error = std::fabs(rec - dist);
+        if (error > 0.01) ok = false;
+        std::printf("      %4d px        %6.1f px          %8.1f mm  (error %.3f)\n", ancho, px, rec, error);
+      }
+    }
+    std::printf("%s\n", ok ? "la cuenta cuadra" : "MAL: la distancia no vuelve");
+    return ok ? 0 : 1;
+  }
+  set.model = flag(argc, argv, "--track-model");
+  if (set.model.empty()) set.model = defaultModelPath();
+  if (set.model.empty()) {
+    std::fprintf(stderr, "falta el modelo de cara: descarga face_detection_yunet_2023mar.onnx en "
+                         "modelos/ o usa --track-model RUTA\n");
+    return 1;
+  }
+  if (!flag(argc, argv, "--score").empty()) set.score = (float)atof(flag(argc, argv, "--score").c_str());
+  if (!flag(argc, argv, "--suavizado").empty()) set.smoothing = atof(flag(argc, argv, "--suavizado").c_str());
+  if (!flag(argc, argv, "--salto").empty()) set.maxJumpCentimetres = atof(flag(argc, argv, "--salto").c_str());
+  if (!flag(argc, argv, "--realce").empty()) set.realce = flag(argc, argv, "--realce") != "no";
+  if (!flag(argc, argv, "--fino").empty()) set.fino = flag(argc, argv, "--fino") != "no";
+  if (!flag(argc, argv, "--euro").empty()) {
+    /* --euro MIN[;BETA]: the pose's filter, to compare it on a recording */
+    std::string e = flag(argc, argv, "--euro");
+    for (char &c : e)
+      if (c == ',') c = '.';
+    std::sscanf(e.c_str(), "%lf;%lf", &set.euroMinCorte, &set.euroBeta);
+    set.euroMinCorteFino = set.euroMinCorte;
+    set.euroBetaFino = set.euroBeta;
+  }
+
+  std::string err;
+  CameraCalibration calib;
+  TrackerTransform xform;
+  const std::string dir = flag(argc, argv, "--calib-dir");
+  bool calibVale = loadFactoryCalib(dir, &calib, &xform, &err);
+  const std::string calibFallo = err;
+  const bool pedidoFoto = !flag(argc, argv, "--foto").empty();
+  /* --grabar DIR stores each frame exactly as the camera gives it (and its clock in tiempos.txt); --repetir DIR passes that
+     recording through the tracking without opening the camera, with the same times; --csv ARCHIVO leaves one line per
+     frame. That way a change in the tracking is measured on the SAME frames, before and after. */
+  const std::string grabar = flag(argc, argv, "--grabar");
+  const std::string repetir = flag(argc, argv, "--repetir");
+  const std::string csvRuta = flag(argc, argv, "--csv");
+  const bool pedidoSintetico = hasFlag(argc, argv, "--sintetico") || !repetir.empty();
+  bool mono = false;
+  std::string dev = flag(argc, argv, "--dev");
+  bool delMonitor = false;
+  if (pedidoFoto || pedidoSintetico) {
+    /* The photo and the geometry's test work on the two views: what is plugged in now does not change what is being
+       tested. */
+    mono = (pedidoMono == "si" || pedidoMono == "1");
+  } else {
+    if (!pickCameraDevice(dev, &err)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    delMonitor = Camera::esEstereoDelMonitor(dev);
+    if (pedidoMono == "si" || pedidoMono == "1") mono = true;
+    else if (pedidoMono == "no" || pedidoMono == "0") mono = false;
+    else mono = !delMonitor;   /* auto: any other webcam goes through the face */
+  }
+  set.mono = mono;
+  if (mono) {
+    if (!pedidoFoto && !pedidoSintetico)
+      std::printf("camara       %s: una sola vista, la distancia sale del ancho de la cara (no hace falta calibracion)\n",
+                  dev.c_str());
+  } else if (!calibVale) {
+    std::fprintf(stderr, "%s\n", calibFallo.c_str());
+    return 1;
+  } else {
+    std::printf("calibracion  %s\n", cameraCalibDir(dir).c_str());
+    if (!pedidoFoto && !pedidoSintetico && !delMonitor) {
+      std::printf("aviso      %s no es la camara del monitor: sus dos mitades no son dos vistas de lo mismo\n",
+                  dev.c_str());
+      std::printf("             (usa --mono si, o auto, para rastrear por el tamano de la cara)\n");
+    }
+  }
+  std::printf("modelo       %s\n", set.model.c_str());
+
+  const std::string dump = flag(argc, argv, "--dump");
+  const std::string volcar = flag(argc, argv, "--volcar-crudo");
+  const std::string foto = flag(argc, argv, "--foto");
+  if (pedidoFoto) {
+    if (mono) {
+      std::fprintf(stderr, "--foto trabaja sobre las dos vistas de la camara del monitor; con una webcam"
+                           " normal usa --dev y mira las lineas de rastreo\n");
+      return 1;
+    }
+    HeadTracker tracker;
+    if (!tracker.init(calib, xform, set, &err)) {
+      std::fprintf(stderr, "rastreador: %s\n", err.c_str());
+      return 1;
+    }
+    TrackSample sample;
+    std::string info;
+    if (!HeadTracker::describeStill(foto, set, dump, tracker, &sample, &info, &err)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    std::printf("%s\n", info.c_str());
+    if (!dump.empty()) std::printf("anotado      %s\n", dump.c_str());
+    return sample.accepted ? 0 : 1;
+  }
+
+  HeadTracker tracker;
+  if (!tracker.init(calib, xform, set, &err)) {
+    std::fprintf(stderr, "rastreador: %s\n", err.c_str());
+    return 1;
+  }
+  if (pedidoSintetico && mono) {
+    std::fprintf(stderr, "--sintetico prueba la geometria de las dos vistas: no vale --mono si\n");
+    return 1;
+  }
+  if (!repetir.empty()) {
+    std::ifstream ft(repetir + "/tiempos.txt");
+    std::vector<double> tiempos;
+    for (double tt; ft >> tt;) tiempos.push_back(tt);
+    if (tiempos.empty()) {
+      std::fprintf(stderr, "--repetir: no hay tiempos en %s/tiempos.txt\n", repetir.c_str());
+      return 1;
+    }
+    FILE *csv = csvRuta.empty() ? nullptr : std::fopen(csvRuta.c_str(), "w");
+    if (csv) csvCabecera(csv);
+    int validas = 0, conCara = 0;
+    for (size_t n = 0; n < tiempos.size(); n++) {
+      char nombre[32];
+      std::snprintf(nombre, sizeof nombre, "/%06zu.jpg", n);
+      std::ifstream fc(repetir + nombre, std::ios::binary);
+      const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(fc)), std::istreambuf_iterator<char>());
+      std::vector<uint8_t> left, right;
+      int vw = 0, vh = 0;
+      std::string why;
+      TrackSample sample;
+      if (!bytes.empty() &&
+          HeadTracker::decodeFrame(bytes.data(), bytes.size(), 1280, 480, true, left, right, vw, vh, &why)) {
+        tracker.fijarReloj(tiempos[n]);
+        tracker.process(left.data(), right.data(), vw, vh, sample, &why);
+      }
+      if (sample.detected) conCara++;
+      if (sample.accepted && !sample.predicted) validas++;
+      if (csv) csvLinea(csv, tiempos[n], sample);
+    }
+    if (csv) std::fclose(csv);
+    std::printf("%zu cuadros repetidos, %d con cara, %d poses validas\n", tiempos.size(), conCara, validas);
+    return 0;
+  }
+  if (hasFlag(argc, argv, "--sintetico")) {
+    /* A known 3D point is compressed into the two views and returned through the whole chain: that way it is seen whether
+       the geometry and the signs add up without a camera. */
+    const double puntos[][3] = {{0, 0, 600},  {0, 0, 500},   {0, 0, 700},  {30, 0, 600},
+                                {-30, 0, 600}, {0, 30, 600}, {0, -30, 600}, {60, 0, 600},
+                                {-60, 0, 600}, {0, 60, 600}, {0, -60, 600}, {0, 0, 900}};
+    std::printf("punto pedido (mm)        pixeles izq/der                recuperado (mm)        panel (cm)\n");
+    for (const auto &p : puntos) {
+      double px[4];
+      if (!tracker.projectPoint(p, px, &err)) {
+        std::fprintf(stderr, "proyeccion: %s\n", err.c_str());
+        return 1;
+      }
+      tracker.reset();
+      TrackSample sample;
+      tracker.submitEyes(px, sample, &err);
+      std::printf("(%7.1f %7.1f %7.1f)  (%7.1f,%7.1f) (%7.1f,%7.1f)  (%7.1f %7.1f %7.1f)  (%6.2f %6.2f %6.2f)  %.3f px %s\n",
+                  p[0], p[1], p[2], px[0], px[1], px[2], px[3], sample.eyeMillimetres[0],
+                  sample.eyeMillimetres[1], sample.eyeMillimetres[2], sample.panelCentimetres[0],
+                  sample.panelCentimetres[1], sample.panelCentimetres[2], sample.reprojectionPx,
+                  sample.accepted ? "" : (sample.reason.empty() ? "descartada" : sample.reason.c_str()));
+    }
+    return 0;
+  }
+
+  if (dev.empty() && !pickCameraDevice(dev, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  Camera cam;
+  if (!cam.open(dev, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  std::printf("energia      %s\n", Camera::powerState(dev).c_str());
+  if (!cam.lastNote().empty()) std::printf("             %s\n", cam.lastNote().c_str());
+  struct Intento {
+    int w, h, fps;
+    const char *fourcc;
+  };
+  Intento listaEstereo[] = {{1280, 480, 60, "MJPG"}, {1280, 480, 15, "YUYV"}, {640, 480, 30, "YUYV"}};
+  Intento listaMono[] = {{1280, 720, 30, "MJPG"}, {640, 480, 30, "MJPG"}, {640, 480, 60, "MJPG"},
+                         {640, 480, 30, "YUYV"}, {320, 240, 30, "YUYV"}};
+  const Intento *intentos = mono ? listaMono : listaEstereo;
+  const size_t cuenta = mono ? sizeof listaMono / sizeof listaMono[0] : sizeof listaEstereo / sizeof listaEstereo[0];
+  bool listo = false;
+  for (size_t numero = 0; numero < cuenta && !listo; numero++) {
+    const Intento &it = intentos[numero];
+    if (cam.setFormat(it.w, it.h, it.fourcc, it.fps, &err)) {
+      std::printf("camara       %s %dx%d %s @ %d\n", dev.c_str(), it.w, it.h, it.fourcc, it.fps);
+      listo = true;
+      break;
+    }
+    std::fprintf(stderr, "aviso: %dx%d %s no fue posible (%s)\n", it.w, it.h, it.fourcc, err.c_str());
+  }
+  if (!listo) return 1;
+  if (!cam.start(&err)) {
+    std::fprintf(stderr, "arranque del flujo: %s\n", err.c_str());
+    return 1;
+  }
+  const int segundos = atoi(flag(argc, argv, "--segundos").c_str());
+  const int segundosLimite = segundos > 0 ? segundos : 20;
+  const int mostrarCada = std::max(1, atoi(flag(argc, argv, "--cada").c_str()) ? atoi(flag(argc, argv, "--cada").c_str()) : 15);
+  auto t0 = std::chrono::steady_clock::now();
+  int leidos = 0, aceptados = 0;
+  int sinCara = 0, ojosMal = 0, geoMal = 0, porRealce = 0;
+  FILE *csvVivo = csvRuta.empty() ? nullptr : std::fopen(csvRuta.c_str(), "w");
+  if (csvVivo) csvCabecera(csvVivo);
+  std::ofstream tiemposGrabados;
+  if (!grabar.empty()) tiemposGrabados.open(grabar + "/tiempos.txt");
+  bool dumpHecho = false;
+  double marcaCuadro = -10.0;   /* the last raw frame that was stored for the view */
+  while (true) {
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration<double>(now - t0).count() >= (double)segundosLimite) break;
+    const uint8_t *data = nullptr;
+    size_t size = 0;
+    std::string why;
+    if (!cam.read(&data, &size, 2000, &why)) {
+      std::fprintf(stderr, "lectura: %s\n", why.c_str());
+      break;
+    }
+    leidos++;
+    const double tCuadro = std::chrono::duration<double>(now - t0).count();
+    if (!grabar.empty() && cam.mjpeg()) {
+      char nombre[32];
+      std::snprintf(nombre, sizeof nombre, "/%06d.jpg", leidos - 1);
+      std::ofstream fc(grabar + nombre, std::ios::binary);
+      fc.write((const char *)data, (std::streamsize)size);
+      tiemposGrabados << std::fixed << tCuadro << "\n";
+    }
+    std::vector<uint8_t> left, right;
+    /* the probing leaves the last raw frame in the same place as the viewer (camara.jpg), so the window's camera sheet has
+       something to show without having to put up the overlay or open the monitor's camera twice */
+    const double vistos = std::chrono::duration<double>(now - t0).count();
+    if (vistos - marcaCuadro >= 2.0) {
+      marcaCuadro = vistos;
+      std::string errVista;
+      if (!ajuste::escribirCamaraVista(std::vector<uint8_t>(data, data + size), &errVista))
+        std::fprintf(stderr, "aviso: %s\n", errVista.c_str());
+    }
+    int vw = 0, vh = 0;
+    bool dec = false;
+    if (mono) {
+      dec = HeadTracker::decodeMono(data, size, cam.width(), cam.height(), cam.mjpeg(), left, &why);
+      vw = cam.width();
+      vh = cam.height();
+    } else {
+      dec = HeadTracker::decodeFrame(data, size, cam.width(), cam.height(), cam.mjpeg(), left, right, vw,
+                                     vh, &why);
+    }
+    if (!dec) {
+      cam.release();
+      std::fprintf(stderr, "decodificacion: %s\n", why.c_str());
+      continue;
+    }
+    const uint8_t *lp = left.data(), *rp = right.data();
+    /* --volcar-crudo: notes the FIRST live frame even if there is no face, to compare the frame that arrives through V4L2
+       with the same frame saved to disk */
+    if (!volcar.empty() && (leidos == 1 || leidos == 30)) {
+      double brillo = 0, saturados = 0;
+      HeadTracker::brilloDeVista(left.data(), vw, vh, &brillo, &saturados);
+      std::printf("cuadro %-4d %zu bytes, vista %dx%d, mjpeg=%d, brillo %.1f, saturados %.1f%%\n",
+                  leidos, size, vw, vh, cam.mjpeg() ? 1 : 0, brillo, saturados);
+      std::string d3;
+      const std::string png = volcar + "." + std::to_string(leidos) + ".png";
+      if (HeadTracker::saveAnnotated(lp, rp, vw, vh, set, png, &d3))
+        std::printf("anotado vivo %s\n", png.c_str());
+      else
+        std::fprintf(stderr, "volcar: %s\n", d3.c_str());
+      const std::string crudo = volcar + "." + std::to_string(leidos) + ".jpg";
+      std::ofstream flujo(crudo, std::ios::binary);
+      flujo.write((const char *)data, (std::streamsize)size);
+      std::printf("crudo vivo   %s\n", crudo.c_str());
+      /* A/B inside the same process: the SAME frame, through the file's path */
+      TrackSample muestra2;
+      std::string info2;
+      if (HeadTracker::describeStill(crudo, set, volcar + "." + std::to_string(leidos) + ".anot.jpg",
+                                     tracker, &muestra2, &info2))
+        std::printf("via archivo  %s\n", info2.c_str());
+      else
+        std::printf("via archivo  fallo: %s\n", info2.c_str());
+    }
+    TrackSample sample;
+    if (mono)
+      tracker.processMono(lp, vw, vh, sample, &why);
+    else
+      tracker.process(lp, rp, vw, vh, sample, &why);
+    if (csvVivo) csvLinea(csvVivo, tCuadro, sample);
+    if (sample.accepted && !sample.predicted) aceptados++;
+    if (!sample.detected) {
+      if (sample.reason == "sin cara") sinCara++;
+      else if (sample.eyesRejected) ojosMal++;
+      else geoMal++;
+    }
+    if (sample.enhanced) porRealce++;
+    if (!dump.empty() && !dumpHecho && sample.detected && !mono) {
+      std::string d2;
+      if (HeadTracker::saveAnnotated(lp, rp, vw, vh, set, dump, &d2))
+        std::printf("anotado      %s\n", dump.c_str());
+      else
+        std::fprintf(stderr, "anotado: %s\n", d2.c_str());
+      dumpHecho = true;
+    }
+    cam.release();
+    if (leidos % mostrarCada == 0) {
+      std::string detalle;
+      if (mono)
+        detalle = sample.faceWidthPx > 0 ? "cara " + std::to_string((int)sample.faceWidthPx) + " px" : "sin cara";
+      else {
+        char ipd[32];
+        std::snprintf(ipd, sizeof ipd, "ipd %5.1f", sample.ipdMillimetres);
+        detalle = ipd;
+      }
+      std::printf("cara %s  panel %7.2f %7.2f %7.2f cm  %-14s  error %4.2f px  %5.1f ms  %s\n",
+                  sample.detected ? "si " : "no ", sample.panelCentimetres[0],
+                  sample.panelCentimetres[1], sample.panelCentimetres[2], detalle.c_str(),
+                  sample.reprojectionPx, sample.latencyMs,
+                  sample.accepted ? (sample.predicted ? "mantenida" : "valida")
+                                  : (sample.reason.empty() ? "sin usar" : sample.reason.c_str()));
+      std::fflush(stdout);
+    }
+  }
+  cam.stop();
+  if (csvVivo) std::fclose(csvVivo);
+  std::printf("%d fotogramas leidos, %d poses validas\n", leidos, aceptados);
+  std::printf("careos       sin cara %d, cara descartada por los ojos %d, geometria rechazada %d"
+              " (a las %d las saco el reintento con CLAHE)\n",
+              sinCara, ojosMal, geoMal, porRealce);
+  return aceptados > 0 ? 0 : 1;
+}
+#endif
+
+static int cmdScaler(int argc, char **argv) {
+  std::string what = argc > 0 ? argv[0] : "off";
+  std::string dev = flag(argc, argv, "--dev");
+  if (dev.empty()) {
+    dev = Scaler::findDevice();
+    if (dev.empty()) {
+      std::fprintf(stderr, "no se encontro el dispositivo scaler (buscado por vendor GCREADER)\n");
+      return 1;
+    }
+  }
+  Scaler sc;
+  if (!sc.open(dev)) {
+    std::fprintf(stderr, "%s\n", sc.lastError().c_str());
+    return 1;
+  }
+  bool on = what == "on";
+  int status = -1, host = -1;
+  bool ok = sc.set3d(on, &status, &host);
+  std::printf("scaler %s sobre %s: %s (status=%d host=%d)\n", on ? "on" : "off", dev.c_str(),
+              ok ? "ok" : "fallo", status, host);
+  if (!ok) std::fprintf(stderr, "%s\n", sc.lastError().c_str());
+  return ok ? 0 : 1;
+}
+
+/* (v1.65) `ctl edgesync [on|off|estado]`: EdgeSync, the lights under the screen following the picture. It goes over DDC/CI
+   (ddc.h); `estado` only reads. on and off also leave it written in serve.conf (`edgesync = si|no`), which is what the service looks
+   at to set it again: with `--sin-guardar` it is only sent to the monitor. */
+static int cmdEdgeSyncVigia(int argc, char **argv);   /* the service's part, alone: below, next to it */
+static int cmdEdgeSync(int argc, char **argv) {
+  const std::string que = argc > 0 && argv[0][0] != '-' ? strLower(argv[0]) : std::string("estado");
+  if (que == "vigia") return cmdEdgeSyncVigia(argc - 1, argv + 1);
+  const std::string dev = flag(argc, argv, "--dev");
+  auto pinta = [](const ddc::luces::Estado &e) {
+    std::printf("  DDC/CI bus   : %s\n", e.bus.c_str());
+    std::printf("  orders       : %s (0xEB = 0x%02X)\n", e.habilitado ? "enabled" : "not enabled", e.modo & 0xff);
+    std::printf("  light        : %s\n", e.luz ? "on" : "off");
+    std::printf("  EdgeSync     : %s (0xF8 = 0x%02X)\n", e.sincronia ? "on" : "off", e.crudo & 0xff);
+    if (e.efecto >= 0) std::printf("  effect       : %d%s\n", e.efecto, e.efecto == 3 ? " (static)" : "");
+    if (e.color >= 0) std::printf("  colour       : %d\n", e.color);
+  };
+  std::string err;
+  ddc::luces::Estado e;
+  if (que == "estado" || que == "status") {
+    if (!ddc::luces::leerEstado(e, &err, dev)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    pinta(e);
+    return 0;
+  }
+  const bool encender = que == "on" || que == "encender" || que == "si";
+  if (!encender && que != "off" && que != "apagar" && que != "no") {
+    std::printf("usage: odysseyvk ctl edgesync [on|off|estado] [--dev /dev/i2c-N] [--sin-guardar]\n");
+    return 2;
+  }
+  std::string hecho;
+  const bool ok = ddc::luces::edgeSync(encender, &e, &err, &hecho, dev);
+  if (!ok) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    if (!e.bus.empty()) pinta(e);
+    return 1;
+  }
+  std::printf("EdgeSync %s%s\n", encender ? "on" : "off",
+              hecho.empty() ? " (it already was)" : (" · sent: " + hecho).c_str());
+  pinta(e);
+  if (!hasFlag(argc, argv, "--sin-guardar")) {
+    if (!ajuste::fijarEnServeConf("edgesync", encender ? "si" : "no", &err))
+      std::fprintf(stderr, "[edgesync] in the monitor yes, but serve.conf could not be written: %s\n", err.c_str());
+    else
+      std::printf("it stays written in serve.conf (edgesync = %s)\n", encender ? "si" : "no");
+  }
+  return 0;
+}
+
+static int cmdIr(int argc, char **argv) {
+  std::string what = argc > 0 ? argv[0] : "on";
+  std::string dev = flag(argc, argv, "--dev");
+  if (dev.empty()) {
+    auto devs = IrCam::findDevices();
+    if (devs.empty()) {
+      std::fprintf(stderr, "the monitor's camera was not found (looked for USB %s)\n", supported::cameraIds().c_str());
+      return 1;
+    }
+    dev = devs.front();
+    std::fprintf(stderr, "usando %s\n", dev.c_str());
+  }
+  /* This camera's UVC control endpoint only answers after authenticating the lens. */
+  {
+    Lens lens;
+    std::string port = Lens::findPort();
+    if (!port.empty() && lens.open(port)) {
+      if (!lens.authenticated() && !lens.authenticate())
+        std::fprintf(stderr, "aviso: auth de lente fallo (%s); el IR puede no responder\n",
+                     lens.lastError().c_str());
+    }
+  }
+  IrCam cam;
+  if (!cam.open(dev)) {
+    std::fprintf(stderr, "%s\n", cam.lastError().c_str());
+    return 1;
+  }
+  /* The IR illuminator needs no order: the camera turns it on by itself when it sends video. The control we tried (unit 3,
+     selector 2 of the XU) makes the UVC control endpoint stop answering (timeout -110) and then S_FMT / STREAMON return EIO
+     until the monitor's USB is unplugged. That is why it is only sent if asked for explicitly with --unit and --sel. */
+  const std::string unitS = flag(argc, argv, "--unit"), selS = flag(argc, argv, "--sel"),
+                      bytesS = flag(argc, argv, "--bytes");
+  if (unitS.empty() || selS.empty()) {
+    std::printf("ir %s: no enviado a proposito\n", what.c_str());
+    std::printf("  la unidad 3 no responde a GET_LEN y el puerto de control se bloquea; la camara\n");
+    std::printf("  ya enciende el IR sola al mandar video.\n");
+    std::printf("  para experimentar: ctl ir %s --unit N --sel N [--bytes 01]\n", what.c_str());
+    return 0;
+  }
+  const int unit = atoi(unitS.c_str()), sel = atoi(selS.c_str());
+  std::vector<uint8_t> payload = bytesS.empty() ? std::vector<uint8_t>{(uint8_t)(what == "off" ? 0 : 1)}
+                                                : unhex(bytesS);
+  if (payload.empty()) {
+    std::fprintf(stderr, "--bytes vacio\n");
+    return 2;
+  }
+  const bool ok = cam.setCur(unit, sel, payload);
+  std::printf("ir %s (unidad %d selector %d): %s\n", what.c_str(), unit, sel, ok ? "ok" : "fallo");
+  if (!ok) std::fprintf(stderr, "%s\n", cam.lastError().c_str());
+  return ok ? 0 : 1;
+}
+
+#ifdef HAVE_CAPTURE
+/* Chooses the window to capture: --uuid's one or, if it was not given, the first full-screen one. */
+static bool pickWindow(int argc, char **argv, std::string &uuid, WindowInfo &win, bool &haveWin) {
+  uuid = flag(argc, argv, "--uuid");
+  haveWin = false;
+  if (!uuid.empty()) return true;
+  WindowMonitor wm;
+  std::string err;
+  if (!wm.open(&err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return false;
+  }
+  wm.settle();
+  if (!wm.fullscreenCandidate(win, {})) {
+    std::fprintf(stderr, "no hay ventana a pantalla completa (usa --uuid con `ctl windows`)\n");
+    return false;
+  }
+  uuid = win.uuid;
+  haveWin = true;
+  std::printf("ventana: %s | %s | %ux%u uuid=%s\n", win.appId.c_str(), win.title.c_str(), win.w, win.h,
+              uuid.c_str());
+  return true;
+}
+#endif
+
+static int cmdCapture(int argc, char **argv) {
+#ifndef HAVE_CAPTURE
+  (void)argc; (void)argv;
+  std::fprintf(stderr, "compilado sin soporte de captura (hace falta libpipewire-0.3 y plasma-wayland-protocols)\n");
+  return 1;
+#else
+  std::string out = flag(argc, argv, "--out");
+  if (out.empty()) out = "captura.png";
+  int secs = 4;
+  std::string sd = flag(argc, argv, "--segundos");
+  if (!sd.empty()) secs = std::atoi(sd.c_str());
+
+  std::string uuid;
+  WindowInfo win;
+  bool haveWin = false;
+  if (!pickWindow(argc, argv, uuid, win, haveWin)) return 1;
+
+  std::string err;
+  WindowCapture cap;
+  std::string cls = flag(argc, argv, "--clase");
+  if (!cls.empty()) cap.setStreamClass(cls);
+  if (!cap.start(uuid, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  std::printf("pidiendo el flujo de la ventana...\n");
+  for (int i = 0; i < secs * 2; ++i) {
+    struct pollfd pfd{cap.fd(), POLLIN, 0};
+    poll(&pfd, 1, 500);
+    cap.pump();
+    std::printf("%s\n", cap.describe().c_str());
+    std::fflush(stdout);
+    if (cap.framesFlowing()) break;
+  }
+  std::vector<uint8_t> px;
+  int w = 0, h = 0, stride = 0;
+  if (!cap.copyFrame(px, w, h, stride)) {
+    std::fprintf(stderr, "han llegado %llu fotogramas pero no se pueden leer con la CPU: %s\n",
+                  static_cast<unsigned long long>(cap.frameCount()), cap.lastError().c_str());
+    std::fprintf(stderr, "prueba `ctl capture-gl`, que usa el fotograma directamente en la GPU\n");
+    cap.stop();
+    return 1;
+  }
+  std::printf("fotograma: %dx%d paso %d (%zu bytes)\n", w, h, stride, px.size());
+  if (haveWin && win.w && w && (static_cast<int>(win.w) != w || static_cast<int>(win.h) != h))
+    std::printf("(ojo: la ventana mide %ux%u)\n", win.w, win.h);
+#ifndef HAVE_PNG
+  std::fprintf(stderr, "sin libpng: no se puede guardar el PNG\n");
+  cap.stop();
+  return 0;
+#else
+  std::vector<uint8_t> rgba(px.size());
+  for (size_t i = 0; i + 3 < px.size(); i += 4) {
+    rgba[i] = px[i + 2];
+    rgba[i + 1] = px[i + 1];
+    rgba[i + 2] = px[i];
+    rgba[i + 3] = px[i + 3];
+  }
+  if (!glPngSave(out, w, h, rgba.data())) {
+    std::fprintf(stderr, "no se pudo escribir %s\n", out.c_str());
+    cap.stop();
+    return 1;
+  }
+  std::printf("guardado %s\n", out.c_str());
+#endif
+  cap.stop();
+  return 0;
+#endif
+}
+
+#ifdef HAVE_CAPTURE
+/* Test of the GPU's path: captures the window, imports the DMA-BUF as an OpenGL texture and dumps it to PNG. It serves to
+   check that the compositor and the driver cooperate. */
+static int cmdCaptureGl(int argc, char **argv) {
+  std::string uuid;
+  WindowInfo win;
+  bool haveWin = false;
+  if (!pickWindow(argc, argv, uuid, win, haveWin)) return 1;
+  std::string out = flag(argc, argv, "--out");
+  if (out.empty()) out = "captura-gl.png";
+  int secs = 4;
+  std::string sd = flag(argc, argv, "--segundos");
+  if (!sd.empty()) secs = std::atoi(sd.c_str());
+
+  if (!glfwInit()) {
+    std::fprintf(stderr, "glfwInit fallo\n");
+    return 1;
+  }
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+  glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+  glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+  glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+  GLFWwindow *winGl = glfwCreateWindow(320, 240, "odysseyvk-gl", nullptr, nullptr);
+  if (!winGl) {
+    std::fprintf(stderr, "no se pudo crear el contexto OpenGL\n");
+    glfwTerminate();
+    return 1;
+  }
+  glfwMakeContextCurrent(winGl);
+  std::printf("GL: %s | %s\n", reinterpret_cast<const char *>(glGetString(GL_VENDOR)),
+              reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
+  if (flag(argc, argv, "--verboso") == "1" || hasFlag(argc, argv, "--verboso")) {
+    std::string glx;
+    GLint nExt = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &nExt);
+    for (GLint i = 0; i < nExt; ++i) {
+      const char *e = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, static_cast<GLuint>(i)));
+      if (e) glx += std::string(e) + " ";
+    }
+    std::printf("extensiones GL (%d): %s\n", nExt, glx.c_str());
+    for (const char *needle : {"GL_OES_EGL_image", "GL_EXT_EGL_image_storage", "GL_OES_EGL_image_external"})
+      std::printf("  %s: %s\n", needle, glx.find(needle) != std::string::npos ? "sí" : "no");
+    const char *ee = eglQueryString(eglGetCurrentDisplay(), EGL_EXTENSIONS);
+    std::string egx = ee ? ee : "";
+    for (const char *needle : {"EGL_EXT_image_dma_buf_import", "EGL_EXT_image_dma_buf_import_modifiers",
+                               "EGL_EXT_gl_colorspace", "EGL_KHR_image_base"})
+      std::printf("  %s: %s\n", needle, egx.find(needle) != std::string::npos ? "sí" : "no");
+    std::fflush(stdout);
+  }
+
+  GpuImporter imp;
+  std::string err;
+  if (!imp.init(&err)) {
+    std::fprintf(stderr, "importación DMA-BUF no disponible: %s\n", err.c_str());
+    glfwDestroyWindow(winGl);
+    glfwTerminate();
+    return 1;
+  }
+  std::printf("ruta de importación: %s\n", imp.method().c_str());
+
+  WindowCapture cap;
+  std::string cls = flag(argc, argv, "--clase");
+  if (!cls.empty()) cap.setStreamClass(cls);
+  if (!cap.start(uuid, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    glfwDestroyWindow(winGl);
+    glfwTerminate();
+    return 1;
+  }
+  std::printf("pidiendo el flujo de la ventana...\n");
+  for (int i = 0; i < secs * 2; ++i) {
+    struct pollfd pfd{cap.fd(), POLLIN, 0};
+    poll(&pfd, 1, 500);
+    cap.pump();
+    glfwPollEvents();
+    if (cap.framesFlowing()) break;
+    if (i % 2 == 1) std::printf("%s\n", cap.describe().c_str());
+    std::fflush(stdout);
+  }
+  CapturedFrame cf;
+  if (!cap.lastFrame(cf)) {
+    std::fprintf(stderr, "no llegó ningún fotograma (%s)\n", cap.lastError().c_str());
+    cap.stop();
+    glfwDestroyWindow(winGl);
+    glfwTerminate();
+    return 1;
+  }
+  GpuFrame gf;
+  gf.fd = cf.fd;
+  gf.w = cf.w;
+  gf.h = cf.h;
+  gf.stride = cf.stride;
+  gf.offset = cf.offset;
+  gf.modifier = cf.modifier;
+  gf.fourcc = cf.fourcc;
+  gf.dmabuf = cf.dmabuf;
+  std::printf("fotograma: %dx%d paso %d fd %d modificador 0x%llx%s\n", gf.w, gf.h, gf.stride, gf.fd,
+              static_cast<unsigned long long>(gf.modifier), gf.dmabuf ? "" : " (memoria compartida)");
+
+  GLuint tex = imp.upload(gf, &err);
+  if (!tex) {
+    std::fprintf(stderr, "no se pudo importar: %s\n", err.c_str());
+    cap.stop();
+    glfwDestroyWindow(winGl);
+    glfwTerminate();
+    return 1;
+  }
+  std::printf("textura OpenGL %u importada\n", tex);
+  std::vector<uint8_t> rgba;
+  if (!glImportReadback(tex, gf.w, gf.h, rgba, &err)) {
+    std::fprintf(stderr, "no se pudo leer la textura: %s\n", err.c_str());
+    cap.stop();
+    glfwDestroyWindow(winGl);
+    glfwTerminate();
+    return 1;
+  }
+#ifdef HAVE_PNG
+  if (!glPngSave(out, gf.w, gf.h, rgba.data())) {
+    std::fprintf(stderr, "no se pudo escribir %s\n", out.c_str());
+    cap.stop();
+    glfwDestroyWindow(winGl);
+    glfwTerminate();
+    return 1;
+  }
+  std::printf("guardado %s (%d fotogramas recibidos)\n", out.c_str(), static_cast<int>(cap.frameCount()));
+#else
+  (void)out;
+  std::printf("leídos %zu bytes de la textura (sin libpng no se guarda el PNG)\n", rgba.size());
+#endif
+  cap.stop();
+  glfwDestroyWindow(winGl);
+  glfwTerminate();
+  return 0;
+}
+#endif
+
+static int cmdNotify(int argc, char **argv) {
+#ifndef HAVE_SDBUS
+  (void)argc; (void)argv;
+  std::fprintf(stderr, "compilado sin libsystemd (sd-bus): hace falta el paquete systemd-libs\n");
+  return 1;
+#else
+  int waitSecs = 30;
+  std::string w = flag(argc, argv, "--wait");
+  if (!w.empty()) waitSecs = std::atoi(w.c_str());
+  std::string err;
+  Notifier n;
+  if (!n.open(&err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  std::printf("portal de avisos: version %u\n", n.version());
+  std::vector<std::pair<std::string, std::string>> botones = {
+      {"sbs", "3D lado a lado"}, {"tb", "3D arriba/abajo"}, {"conv", "Video normal a 3D"},
+      {"flat", "Solo lente"}, {"no", "No"}};
+  if (!n.send("odysseyvk-prueba", "Video a pantalla completa detectado",
+              "Elige como quieres verlo en el Odyssey 3D", botones, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  std::printf("aviso enviado; esperando la pulsacion (%d s, Ctrl+C para salir)\n", waitSecs);
+  fflush(stdout);
+  bool picked = false;
+  n.setOnAction([&](const std::string &id, const std::string &action) {
+    std::printf("accion: id=%s accion=%s\n", id.c_str(), action.c_str());
+    fflush(stdout);
+    picked = true;
+  });
+  for (int i = 0; !picked && i < waitSecs * 4; ++i) {
+    struct pollfd pfd{n.fd(), POLLIN, 0};
+    poll(&pfd, 1, 250);
+    if (pfd.revents & POLLIN) n.process();
+  }
+  n.remove("odysseyvk-prueba");
+  if (!picked) std::printf("no pulso nadie ningun boton\n");
+  return picked ? 0 : 3;
+#endif
+}
+
+static int cmdWindows(int argc, char **argv) {
+#ifndef HAVE_WAYLAND_WM
+  (void)argc; (void)argv;
+  std::fprintf(stderr, "compilado sin soporte de ventanas (hace falta wayland-client y plasma-wayland-protocols)\n");
+  return 1;
+#else
+  bool watch = hasFlag(argc, argv, "--watch");
+  std::string err;
+  WindowMonitor wm;
+  if (!wm.open(&err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  wm.settle();
+  std::printf("%-34s  %-20s  %-30s  %-24s  %-17s  %s\n", "uuid", "app_id", "titulo", "estado", "posicion y tamano",
+              "pid");
+  for (const auto &w : wm.windows()) {
+    std::string t = w.title;
+    if (t.size() > 28) t = t.substr(0, 27) + "\xe2\x80\xa6";
+    char geo[32];
+    std::snprintf(geo, sizeof geo, "%5d,%-4d %ux%u", w.x, w.y, w.w, w.h);
+    std::printf("%-34s  %-20s  %-30s  %-24s  %-17s  %u\n", w.uuid.c_str(), w.appId.c_str(), t.c_str(),
+                WindowInfo::stateList(w.states).c_str(), geo, w.pid);
+  }
+  WindowInfo cand;
+  if (wm.fullscreenCandidate(cand, {}))
+    std::printf("\ncandidata a pantalla completa: %s (%s) uuid=%s\n", cand.appId.c_str(), cand.title.c_str(),
+                cand.uuid.c_str());
+  else
+    std::printf("\nno hay ninguna ventana a pantalla completa\n");
+  if (!watch) return 0;
+
+  std::printf("\n(vigilando cambios, Ctrl+C para salir)\n");
+  std::string prev;
+  wm.setOnChange([&]() {
+    WindowInfo c;
+    std::string now = wm.fullscreenCandidate(c, {}) ? c.uuid : std::string();
+    if (now == prev) return;
+    prev = now;
+    if (now.empty())
+      std::printf("[%zu ventanas] ya no hay pantalla completa\n", wm.windows().size());
+    else
+      std::printf("[%zu ventanas] pantalla completa: %s | %s | uuid=%s\n", wm.windows().size(), c.appId.c_str(),
+                  c.title.c_str(), c.uuid.c_str());
+    fflush(stdout);
+  });
+  for (;;) wm.waitAndDispatch(1000);
+#endif
+}
+
+static int cmdPanel(int argc, char **argv) {
+  std::string what = argc > 0 ? argv[0] : "status";
+  std::string out = flag(argc, argv, "--output");
+  double hz = atof(flag(argc, argv, "--hz").c_str());
+  if (hz <= 0) hz = 120.0;
+  if (!Panel::available()) {
+    std::fprintf(stderr, "kscreen-doctor no esta disponible (hace falta KDE/kscreen)\n");
+    return 1;
+  }
+  if (out.empty()) {
+    std::string err;
+    auto names = Panel::outputs(&err);
+    if (names.empty()) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    out = names.front();
+    if (names.size() > 1)
+      std::fprintf(stderr, "usando output %s\n", out.c_str());
+  }
+  PanelState st;
+  std::string err;
+  if (!Panel::query(out, st, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  if (what == "status") {
+    std::printf("output   : %s\n", st.name.c_str());
+    std::printf("  modo   : %d (%s)\n", st.modeIndex, st.modeRes.c_str());
+    std::printf("  escala : %g\n", st.scale);
+    std::printf("  rotacion: %d (%s)\n", st.rotation, rotW(st.rotation));
+    if (st.geom)
+      std::printf("  sitio  : %d,%d  %dx%d logico\n", st.x, st.y, st.w, st.h);
+    std::printf("  vrr    : %s\n", st.vrr.empty() ? "?" : st.vrr.c_str());
+    std::printf("  hdr    : %s\n", st.hdr ? "on" : "off");
+    std::printf("  modos  : ");
+    for (auto &m : st.modes)
+      if (m.second.rfind("3840x2160@", 0) == 0) std::printf("%d:%s  ", m.first, m.second.c_str());
+    std::printf("\n");
+    std::printf("  objetivo: modo %d, escala 1, rotacion none\n", Panel::pickMode(st, hz));
+    return 0;
+  }
+  if (what == "apply") {
+    bool dry = hasFlag(argc, argv, "--dry");
+    bool sinDespejar = hasFlag(argc, argv, "--sin-despejar");
+    int mode = Panel::pickMode(st, hz);
+    /* Clearing: if setting the panel to scale 1 makes its logical area grow on top of the other monitor, that monitor is
+       moved in the same atomic order (and its original place is stored). */
+    std::vector<Placement> movidas, originales;
+    if (!sinDespejar) {
+      std::vector<PanelState> todos;
+      int nw = 0, nh = 0;
+      if (Panel::allOutputs(todos) && Panel::modeSize(st, mode, 1.0, nw, nh)) {
+        movidas = Panel::despejar(todos, out, nw, nh);
+        for (const Placement &q : movidas) {
+          int ox = q.x, oy = q.y;
+          for (const PanelState &s : todos)
+            if (s.name == q.name && s.geom) {
+              ox = s.x; oy = s.y;
+              originales.push_back(Placement{s.name, s.x, s.y});
+            }
+          std::printf("  %s: de %d,%d a %d,%d para no montar %dx%d con el panel nuevo\n", q.name.c_str(),
+                      ox, oy, q.x, q.y, nw, nh);
+        }
+      }
+    }
+    if (!dry) {
+      std::string snapPath;
+      if (Panel::saveSnapshot(st, &snapPath, &err, originales.empty() ? nullptr : &originales))
+        std::printf("  estado actual guardado en %s (para `ctl panel restore`)\n", snapPath.c_str());
+    }
+    if (!Panel::apply(out, mode, 1.0, RotNone, true, &err, dry, movidas.empty() ? nullptr : &movidas)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    std::printf("%s\n", dry ? err.c_str() : "panel aplicado");
+    if (!dry) {
+      PanelState after;
+      if (Panel::query(out, after))
+        std::printf("  ahora: %s escala %g rotacion %d (%s)\n", after.modeRes.c_str(), after.scale, after.rotation, rotW(after.rotation));
+    }
+    return 0;
+  }
+  if (what == "snapshot") {
+    std::string snapPath;
+    if (!Panel::saveSnapshot(st, &snapPath, &err)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    std::printf("estado guardado en %s: modo %d %s, escala %g, rotacion %d (%s)\n", snapPath.c_str(), st.modeIndex,
+                st.modeRes.c_str(), st.scale, st.rotation, rotW(st.rotation));
+    return 0;
+  }
+  if (what == "restore") {
+    PanelState snap{};
+    std::vector<Placement> otras;
+    std::string snapPath;
+    if (!Panel::loadSnapshot(snap, &snapPath, &err, &otras)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    std::printf("  instantanea: %s  modo %d %s, escala %g, rotacion %d (%s)\n", snapPath.c_str(), snap.modeIndex,
+                snap.modeRes.c_str(), snap.scale, snap.rotation, rotW(snap.rotation));
+    for (const Placement &q : otras)
+      std::printf("  sitio de origen de %s: %d,%d\n", q.name.c_str(), q.x, q.y);
+    if (hasFlag(argc, argv, "--dry")) {
+      std::printf("  ejecutaría: kscreen-doctor output.%s.mode.%d output.%s.scale.%g", snap.name.c_str(),
+                  snap.modeIndex, snap.name.c_str(), snap.scale);
+      if (const char *w = Panel::rotationWord(snap.rotation))
+        std::printf(" output.%s.rotation.%s", snap.name.c_str(), w);
+      for (const Placement &q : otras)
+        std::printf(" output.%s.position.%d,%d", q.name.c_str(), q.x, q.y);
+      std::printf("\n");
+      return 0;
+    }
+    if (!Panel::restore(snap, &err, otras.empty() ? nullptr : &otras)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    Panel::clearSnapshot(), Panel::clearRate();
+    std::printf("panel restaurado\n");
+    return 0;
+  }
+  std::fprintf(stderr, "subcomando de panel desconocido: %s\n", what.c_str());
+  return 2;
+}
+
+/* ---------------- Vulkan tests ---------------- */
+/* Checks, without opening a window, whether this GPU can import the DMA-BUF KWin delivers and sample it. It is the step
+   that decides how the viewer is ported to Vulkan. */
+static int cmdVkProbe(int argc, char **argv) {
+  std::string err;
+  bool verboso = hasFlag(argc, argv, "--verboso");
+  std::string out = flag(argc, argv, "--out");
+  bool soloGpu = hasFlag(argc, argv, "--solamente-gpu");
+  int secs = 4;
+  if (std::string s = flag(argc, argv, "--segundos"); !s.empty()) secs = std::atoi(s.c_str());
+
+  VkDev dev;
+  if (!dev.init({}, &err)) {
+    std::fprintf(stderr, "[vulkan] no se pudo crear la instancia: %s\n", err.c_str());
+    return 1;
+  }
+  int gpuElegida = -1;
+  if (std::string g = flag(argc, argv, "--gpu"); !g.empty()) gpuElegida = std::atoi(g.c_str());
+  if (!dev.createDevice({}, VK_NULL_HANDLE, &err, gpuElegida)) {
+    std::fprintf(stderr, "[vulkan] %s\n", err.c_str());
+    return 1;
+  }
+  std::printf("[vulkan] gpu: %s · importación DMA-BUF: %s\n", dev.deviceName().c_str(),
+              dev.hasDmaBufImport() ? "sí" : "no");
+  std::fflush(stdout);
+  if (verboso) {
+    std::printf("[vulkan] %s\n", dev.describeModifiers(VK_FORMAT_B8G8R8A8_UNORM).c_str());
+    std::printf("[vulkan] %s\n", dev.describeModifiers(VK_FORMAT_R8G8B8A8_UNORM).c_str());
+    std::printf("[vulkan] %s\n", dev.describeExternal(VK_FORMAT_B8G8R8A8_UNORM).c_str());
+    std::printf("[vulkan] %s\n", dev.describeExternal(VK_FORMAT_R8G8B8A8_UNORM).c_str());
+    std::fflush(stdout);
+  }
+  if (soloGpu) return 0;
+
+#ifndef HAVE_CAPTURE
+  (void)out; (void)secs;
+  std::fprintf(stderr, "compilado sin soporte de captura: usa --gpu para mirar sólo la GPU\n");
+  return 1;
+#else
+  std::string uuid;
+  WindowInfo win;
+  bool haveWin = false;
+  if (!pickWindow(argc, argv, uuid, win, haveWin)) return 1;
+
+  WindowCapture cap;
+  std::string cls = flag(argc, argv, "--clase");
+  if (!cls.empty()) cap.setStreamClass(cls);
+  if (!cap.start(uuid, &err)) {
+    std::fprintf(stderr, "[vulkan] %s\n", err.c_str());
+    return 1;
+  }
+  std::printf("[vulkan] pidiendo el flujo de la ventana a KWin...\n");
+  std::fflush(stdout);
+  for (int i = 0; i < secs * 2; ++i) {
+    struct pollfd pfd{cap.fd(), POLLIN, 0};
+    poll(&pfd, 1, 500);
+    cap.pump();
+    if (cap.framesFlowing()) break;
+    if (i % 2 == 1) std::printf("%s\n", cap.describe().c_str());
+    std::fflush(stdout);
+  }
+  CapturedFrame cf;
+  if (!cap.lastFrame(cf)) {
+    std::fprintf(stderr, "[vulkan] no llegó ningún fotograma: %s\n", cap.lastError().c_str());
+    cap.stop();
+    return 1;
+  }
+  GpuFrame gf;
+  gf.fd = cf.fd;
+  gf.w = cf.w;
+  gf.h = cf.h;
+  gf.stride = cf.stride;
+  gf.offset = cf.offset;
+  gf.modifier = cf.modifier;
+  gf.fourcc = cf.fourcc;
+  gf.dmabuf = cf.dmabuf;
+
+  std::string info;
+  std::vector<uint8_t> rgba;
+  bool ok = vkProbeFrame(dev, gf, rgba, info, &err);
+  cap.stop();
+  std::printf("%s", info.c_str());
+  if (!ok) {
+    std::fprintf(stderr, "[vulkan] %s\n", err.c_str());
+    return 1;
+  }
+  /* summary to know whether there really is an image (not all black) */
+  unsigned long sumR = 0, sumG = 0, sumB = 0;
+  int muestras = 0;
+  for (size_t i = 0; i + 3 < rgba.size(); i += 4 * 97) {
+    sumR += rgba[i];
+    sumG += rgba[i + 1];
+    sumB += rgba[i + 2];
+    muestras++;
+  }
+  if (muestras)
+    std::printf("promedio muestreado: R %lu G %lu B %lu sobre %d puntos\n", sumR / (unsigned long)muestras,
+                sumG / (unsigned long)muestras, sumB / (unsigned long)muestras, muestras);
+  if (out.empty()) out = "captura-vk.png";
+  if (!glPngSave(out, gf.w, gf.h, rgba.data())) {
+    std::fprintf(stderr, "[vulkan] no se pudo escribir %s\n", out.c_str());
+    return 1;
+  }
+  std::printf("guardado %s (%llu fotogramas recibidos)\n", out.c_str(),
+              static_cast<unsigned long long>(cap.frameCount()));
+  return 0;
+#endif
+}
+
+/* ---------------- helpers for options and data ---------------- */
+
+/* The panel's correction maps, the two from the same folder. They are from the factory PER UNIT: each G90XF's are written on
+   its own assembly line, so the user's come first and then the default ones (calib.h). Without any the weave uses flat ones:
+   kFlatCorrA in weave.h. `ownOnly`: not the default ones, which are a G90XF's and are no good for another monitor */
+static bool findPanelMaps(const std::string &calibDir, std::string &a, std::string &b, bool ownOnly = false) {
+  for (const std::string &d : calibDirs(calibDir)) {
+    if (ownOnly && d != calibDir && isDefaultCalib(d)) continue;
+    a = d + "/3DStackCorrection_A.png";
+    b = d + "/3DStackCorrection_B.png";
+    if (fileExists(a) && fileExists(b)) return true;
+  }
+  a.clear(), b.clear();
+  return false;
+}
+
+/* A number written with a point or with a comma: in this house both forms are normal and a "0,6" read as 0 would have
+   looked as if the new control did nothing. */
+static double leerNumero(const char *s) {
+  char tmp[64];
+  size_t k = 0;
+  for (; s[k] && k + 1 < sizeof tmp; k++) tmp[k] = (s[k] == ',') ? '.' : s[k];
+  tmp[k] = '\0';
+  return std::atof(tmp);
+}
+
+static bool parseViewerFlags(int argc, char **argv, ViewerOpts &o) {
+  bool enEspera = false;   /* --conversor-en-espera: the network travels, but the converter starts off */
+  for (int i = 0; i < argc; i++) {
+    std::string a = argv[i];
+    auto need = [&](const char *what) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "falta el valor de %s\n", a.c_str());
+        return false;
+      }
+      return true;
+    };
+    if (a == "--output") { if (!need("output")) return false; o.output = argv[++i]; }
+    else if (a == "--hz") { if (!need("hz")) return false; o.hz = atof(argv[++i]); }
+    else if (a == "--w") { if (!need("w")) return false; o.w = atoi(argv[++i]); }
+    else if (a == "--h") { if (!need("h")) return false; o.h = atoi(argv[++i]); }
+    else if (a == "--windowed") o.windowed = true;
+    else if (a == "--no-panel") o.noPanel = true;
+    else if (a == "--sin-despejar") o.noLayout = true;
+    else if (a == "--sin-pasar-raton") o.noPassthrough = true;
+    else if (a == "--no-lens") o.noLens = true;
+    else if (a == "--no-scaler") o.noScaler = true;
+    else if (a == "--2d") { o.no3d = true; o.fmtGiven = true; }
+    else if (a == "--tb" || a == "--top-bottom") { o.topBottom = true; o.fmtGiven = true; }
+    else if (a == "--sbs" || a == "--side-by-side") o.fmtGiven = true;
+    else if (a == "--detectar") o.detectar = true;
+    else if (a == "--conver" || a == "--convert") {
+      o.conver = true;
+      o.fmtGiven = true;   /* the format is already chosen: there is no need to ask again */
+    }
+    else if (a == "--modelo" || a == "--model") {
+      if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita una ruta\n", a.c_str()); return 2; }
+      o.modelPath = argv[++i];
+      o.conver = true;
+    } else if (a == "--modelo-video") {   /* (v1.16) the videos-only network */
+      if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita una ruta\n", a.c_str()); return 2; }
+      o.modeloVideo = argv[++i];
+    } else if (a == "--alterno" || a == "--alternativa") {
+      if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita una ruta\n", a.c_str()); return 2; }
+      o.altModel = argv[++i];
+      o.conver = true;   /* the other network of the viewer's button 1 / 2 */
+    }
+    else if (a == "--red" || a == "--red-gpu") {
+      if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita un numero\n", a.c_str()); return 2; }
+      const std::string v = strLower(argv[++i]);
+      o.redAuto = v == "auto";   /* (v1.18) the network's card, measured */
+      o.convGpu = o.redAuto ? 0 : std::max(0, std::atoi(v.c_str()));
+    } else if (a == "--cada") {
+      if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita un numero\n", a.c_str()); return 2; }
+      o.convEach = std::max(1, std::atoi(argv[++i]));
+    }
+    else if (a == "--ui-escala" || a == "--ui-scale") {
+      if (!need("ui-escala")) return false;
+      o.uiScale = (float)std::atof(argv[++i]);
+    }
+    else if (a == "--sin-interfaz") o.noHud = true;
+    else if (a == "--sin-borde") o.borderless = true;
+    else if (a == "--siempre") o.alwaysRender = true;
+    else if (a == "--pos") {
+      if (!need("pos")) return false;
+      const char *v = argv[++i];
+      const char *c = std::strchr(v, ',');
+      if (c) { o.posX = std::atoi(v); o.posY = std::atoi(c + 1); }
+    }
+    else if (a == "--cpu-patron") o.cpuPattern = true;
+    else if (a == "--no-corr") o.noCorr = true;
+    else if (a == "--solid") o.solid = true;
+    else if (a == "--out") { if (!need("out")) return false; o.outPath = argv[++i]; }
+    else if (a == "--dump") { if (!need("dump")) return false; o.dumpPath = argv[++i]; }
+    else if (a == "--hwdec") { if (!need("hwdec")) return false; setenv("ODYSSEY_HWDEC", argv[++i], 1); }
+    else if (a == "--eye-x") { if (!need("eye-x")) return false; o.eyeX = atof(argv[++i]); }
+    else if (a == "--eye-y") { if (!need("eye-y")) return false; o.eyeY = atof(argv[++i]); }
+    else if (a == "--eye-z") { if (!need("eye-z")) return false; o.eyeZ = atof(argv[++i]); }
+    else if (a == "--track") o.track = true;
+    else if (a == "--legado") o.legado = true;
+    else if (a == "--track-fixed") o.trackFixed = true;
+    else if (a == "--track-flip-x") o.trackFlipX = true;
+    else if (a == "--track-flip-y") o.trackFlipY = true;
+    else if (a == "--track-dev") { if (!need("track-dev")) return false; o.trackDevice = argv[++i]; }
+    else if (a == "--track-model") { if (!need("track-model")) return false; o.trackModel = argv[++i]; }
+    else if (a == "--track-calib-dir") { if (!need("track-calib-dir")) return false; o.trackCalibDir = argv[++i]; }
+    else if (a == "--track-offset-x") { if (!need("track-offset-x")) return false; o.trackOffsetX = atof(argv[++i]); }
+    else if (a == "--track-offset-y") { if (!need("track-offset-y")) return false; o.trackOffsetY = atof(argv[++i]); }
+    else if (a == "--track-offset-z") { if (!need("track-offset-z")) return false; o.trackOffsetZ = atof(argv[++i]); }
+    else if (a == "--track-score") { if (!need("track-score")) return false; o.trackScore = (float)atof(argv[++i]); }
+    else if (a == "--track-suavizado") { if (!need("track-suavizado")) return false; o.trackSmoothing = atof(argv[++i]); }
+    else if (a == "--track-mono") {
+      if (!need("track-mono")) return false;
+      const std::string v = argv[++i];
+      if (v == "si" || v == "1") o.trackMono = 1;
+      else if (v == "no" || v == "0") o.trackMono = 0;
+      else if (v == "auto") o.trackMono = -1;
+      else { std::fprintf(stderr, "--track-mono quiere si, no o auto\n"); return false; }
+    }
+    else if (a == "--track-campo") { if (!need("track-campo")) return false; o.trackCampo = atof(argv[++i]); }
+    else if (a == "--track-cara") { if (!need("track-cara")) return false; o.trackCara = atof(argv[++i]); }
+    else if (a == "--texto-panel") {
+      if (!need("texto-panel")) return false;
+      const std::string v = argv[++i];
+      if (v == "si" || v == "1") o.textoPanel = 1;
+      else if (v == "no" || v == "0") o.textoPanel = 0;
+      else if (v == "auto") o.textoPanel = -1;
+      else { std::fprintf(stderr, "--texto-panel quiere si, no o auto\n"); return false; }
+    }
+    else if (a == "--align") { if (!need("align")) return false; o.align = atof(argv[++i]); }
+    else if (a == "--pitch") { if (!need("pitch")) return false; o.pitch = atof(argv[++i]); }
+    else if (a == "--filtro") { if (!need("filtro")) return false; o.filtro = atof(argv[++i]); }
+    else if (a == "--planos") { if (!need("planos")) return false; o.planos = (float)leerNumero(argv[++i]); }
+    else if (a == "--muestras") { if (!need("muestras")) return false; o.muestras = (int)leerNumero(argv[++i]); }
+    else if (a == "--mapa-fijo") { if (!need("mapa-fijo")) return false; o.mapaFijo = argv[++i]; }
+    else if (a == "--apoyo") { if (!need("apoyo")) return false; o.apoyo = leerNumero(argv[++i]); }
+    else if (a == "--relieve") { if (!need("relieve")) return false; o.relieve = (int)leerNumero(argv[++i]); }
+    else if (a == "--calib-dir") { if (!need("calib-dir")) return false; o.corrDir = argv[++i]; }
+    else if (a == "--volcado-seguir") o.dumpKeep = true;
+    else if (a == "--uuid") { if (!need("uuid")) return false; o.captureUuid = argv[++i]; }
+    else if (a == "--recordar") {
+      if (!need("recordar")) return false;
+      const std::string par = argv[++i];
+      const size_t dd = par.rfind(':');
+      if (dd != std::string::npos) o.recordarApp = par.substr(0, dd), o.recordarModo = par.substr(dd + 1);
+    }
+    else if (a == "--recordado") o.recordado = true;
+    else if (a == "--conversor-en-espera") enEspera = true;
+    else if (a == "--sin-suavizado") o.suavizado = false;
+    else if (a == "--suavizado-auto") o.suavizadoAuto = true;
+    else if (a == "--suave") {
+      /* smoothed split video: one of its two images and the converter's relief */
+      o.suave = true;
+      o.conver = true;
+      o.fmtGiven = true;
+    }
+    else if (a == "--segundos") { if (!need("segundos")) return false; o.segundos = atoi(argv[++i]); }
+    else if (a == "--help" || a == "-h") { std::fputs(kUsage, stdout); exit(0); }
+    else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "opcion desconocida: %s\n", a.c_str()); return false; }
+    else if (o.file.empty()) o.file = a;
+    else { std::fprintf(stderr, "solo se admite un archivo; ignorando %s\n", a.c_str()); }
+  }
+  if (o.track && o.trackModel.empty()) o.trackModel = defaultModelPath();
+  /* `--modelo` and `--alterno` turn the converter on by themselves (it is what whoever writes them by hand expects). The
+     service passes them with split video too, so that the pill's normal video button opens serve.conf's network, and there
+     the converter has to wait off. */
+  if (enEspera) o.conver = false;
+  /* `calib = DIR` in serve.conf with the folder gone is no reason not to start: there are the others */
+  if (!findPanelMaps(o.corrDir, o.corrA, o.corrB, !pantallas::monitorOf(o.output)->correctionMaps) && !o.noCorr)
+    std::fprintf(stderr, "[correccion] no correction maps: flat ones are used\n");
+  if (!o.corrA.empty() && !o.corrB.empty() && !o.noCorr) {
+    /* the correction maps are a serial number: saying where they came from is the only way to see whose they are */
+    std::printf("[correccion] from %s and %s%s\n", o.corrA.c_str(), o.corrB.c_str(),
+                isDefaultCalib(o.corrA.substr(0, o.corrA.rfind('/'))) ? " (the default ones)" : "");
+  }
+  return true;
+}
+
+/* ---------------- the lattice's attributes (to validate the model) ---------------- */
+
+/* ---------------- barra-detect: the player's bar in a split video ----------------- The same the viewer does every four
+   frames, but with captures in files: each PNG is reduced to 518 x 518 as the card reduces it (one point per cell,
+   interpolated: without averaging) and goes through the detector, in order and with a tenth of a second between one and the
+   next, to see the memory too (two analyses to set the band, half a second to remove it). `--filas` shows the residue of
+   each row of the top and bottom areas. */
+static int cmdBarra(int argc, char **argv) {
+  bool filas = false;
+  std::vector<std::string> fotos;
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    if (a == "--filas") filas = true;
+    else if (!a.empty() && a[0] != '-') fotos.push_back(a);
+  }
+  if (fotos.empty()) {
+    std::fprintf(stderr, "uso: odysseyvk barra-detect [--filas] CUADRO.png [OTRO.png ...]\n");
+    return 2;
+  }
+  DetectorBarra detector;
+  const int lado = 518;
+  std::vector<uint8_t> chica((size_t)lado * lado * 4u);
+  double t = 0.0;
+  for (const std::string &f : fotos) {
+    int w = 0, h = 0;
+    std::vector<uint8_t> px;
+    if (!pngLoadRGBA(f, w, h, px) || w < 64 || h < 64) {
+      std::fprintf(stderr, "no se pudo leer %s\n", f.c_str());
+      return 1;
+    }
+    for (int y = 0; y < lado; y++)
+      for (int x = 0; x < lado; x++) {
+        const float fx = ((float)x + 0.5f) / (float)lado * (float)w - 0.5f, fy = ((float)y + 0.5f) / (float)lado * (float)h - 0.5f;
+        const int x0 = std::max(0, std::min(w - 1, (int)std::floor(fx))), y0 = std::max(0, std::min(h - 1, (int)std::floor(fy)));
+        const int x1 = std::min(w - 1, x0 + 1), y1 = std::min(h - 1, y0 + 1);
+        const float tx = std::max(0.0f, fx - (float)x0), ty = std::max(0.0f, fy - (float)y0);
+        for (int c = 0; c < 4; c++) {
+          const float a = (float)px[((size_t)y0 * w + x0) * 4u + c] * (1.0f - tx) + (float)px[((size_t)y0 * w + x1) * 4u + c] * tx;
+          const float b = (float)px[((size_t)y1 * w + x0) * 4u + c] * (1.0f - tx) + (float)px[((size_t)y1 * w + x1) * 4u + c] * tx;
+          chica[((size_t)y * lado + x) * 4u + c] = (uint8_t)std::lround(a * (1.0f - ty) + b * ty);
+        }
+      }
+    DetectorBarra::Medida med;
+    const auto antes = std::chrono::steady_clock::now();
+    const Filas2D r = detector.analizar(chica.data(), lado, lado, t, &med);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - antes).count();
+    t += 0.1;
+    std::printf("%s (%dx%d): %.2f ms · centro %.1f · umbral %.1f · %s · abajo %d filas (max %.0f) · arriba %d filas (max %.0f)"
+                "  ->  en 2D: abajo %.1f %% · arriba %.1f %%\n", f.c_str(), w, h, ms, med.centro, med.umbral,
+                med.dividido ? "dividido" : "NO dividido", med.filasAbajo, med.maxAbajo, med.filasArriba, med.maxArriba,
+                100.0 * r.abajo, 100.0 * r.arriba);
+    {
+      /* and how far the video itself separates its two images, in millimetres of this panel (59.8 cm) */
+      const auto t0 = std::chrono::steady_clock::now();
+      const Separacion sp = medirSeparacion(chica.data(), lado, lado);
+      const double msSep = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      if (sp.valida)
+        std::printf("    separacion del video (%.2f ms, %d bloques): normal %+.1f mm · lo mas cercano %+.1f mm · lo mas "
+                    "lejano %+.1f mm\n", msSep, sp.bloques, 598.0 * sp.normal, 598.0 * sp.cerca, 598.0 * sp.lejos);
+      else
+        std::printf("    separacion del video: sin bloques que casen (%d)\n", sp.bloques);
+    }
+    if (filas) {
+      const std::vector<float> res = residuoPorFila(chica.data(), lado, lado, 4);
+      for (int y = 0; y < lado; y++)
+        if (res[(size_t)y] >= 0.0f && (y < lado * 16 / 100 || y >= lado * 74 / 100))
+          std::printf("  fila %3d (%.1f %%)  %6.1f %s\n", y, 100.0 * y / lado, res[(size_t)y],
+                      res[(size_t)y] > med.umbral ? "<--" : "");
+    }
+  }
+  return 0;
+}
+
+/* ---------------- texto-detect: adjusting the signs' support without sitting in front ----------- The viewer detects the
+   areas that are text to rest them on the screen's plane (so that the subtitles do not slide when the head moves). To see
+   what it is detecting, it is given the small photo the viewer itself dumps with --volcado (-chico.ppm) and, if the effect
+   is wanted, the map of the same frame (-profundidad.pgm). It writes the detection grid and the rested map. */
+static bool leerPpm(const std::string &ruta, int &w, int &h, std::vector<uint8_t> &rgb, std::string *err) {
+  FILE *f = std::fopen(ruta.c_str(), "rb");
+  if (!f) {
+    if (err) *err = "no se pudo abrir " + ruta;
+    return false;
+  }
+  int maxv = 0;
+  if (std::fscanf(f, "P6 %d %d %d", &w, &h, &maxv) != 3 || w <= 0 || h <= 0 || maxv != 255) {
+    std::fclose(f);
+    if (err) *err = "no es un PPM binario (P6) de 8 bits: " + ruta;
+    return false;
+  }
+  std::fgetc(f);   /* the only space that goes after the maximum */
+  rgb.assign((size_t)w * (size_t)h * 3, 0);
+  const size_t leido = std::fread(rgb.data(), 1, rgb.size(), f);
+  std::fclose(f);
+  if (leido != rgb.size()) {
+    if (err) *err = "el PPM esta truncado: " + ruta;
+    return false;
+  }
+  return true;
+}
+
+static bool leerPgm(const std::string &ruta, int &w, int &h, std::vector<uint8_t> &g, std::string *err) {
+  FILE *f = std::fopen(ruta.c_str(), "rb");
+  if (!f) {
+    if (err) *err = "no se pudo abrir " + ruta;
+    return false;
+  }
+  int maxv = 0;
+  if (std::fscanf(f, "P5 %d %d %d", &w, &h, &maxv) != 3 || w <= 0 || h <= 0 || maxv != 255) {
+    std::fclose(f);
+    if (err) *err = "no es un PGM binario (P5) de 8 bits: " + ruta;
+    return false;
+  }
+  std::fgetc(f);
+  g.assign((size_t)w * (size_t)h, 0);
+  const size_t leido = std::fread(g.data(), 1, g.size(), f);
+  std::fclose(f);
+  if (leido != g.size()) {
+    if (err) *err = "el PGM esta truncado: " + ruta;
+    return false;
+  }
+  return true;
+}
+
+static void escribirPgm(const std::string &ruta, int w, int h, const std::vector<uint8_t> &g) {
+  FILE *f = std::fopen(ruta.c_str(), "wb");
+  if (!f) {
+    std::fprintf(stderr, "no se pudo escribir %s\n", ruta.c_str());
+    return;
+  }
+  std::fprintf(f, "P5\n%d %d\n255\n", w, h);
+  std::fwrite(g.data(), 1, g.size(), f);
+  std::fclose(f);
+  std::printf("escrito %s\n", ruta.c_str());
+}
+
+/* Looking at the TWO PLANES of a stored depth map, without sitting in front of the panel. The viewer dumps each frame's map
+   with `--dump /ruta` (it ends in -profundidad.pgm), so with this it is seen where the background and the foregrounds fall,
+   how many points go to each sheet and, if it is given several maps in a row, how much flicker there is from one frame to
+   the next (the "change of side": points that in one pass are on the front sheet and in the next go back). The sheets'
+   positions are followed here just as in the viewer, so that what is measured looks like what really happens in the
+   film. */
+static int cmdPlanos(int argc, char **argv) {
+  float dureza = 0.6f;
+  int muestras = 0;
+  bool hist = false;
+  std::string out;
+  std::vector<std::string> ficheros;
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    if (a == "--dureza" && i + 1 < argc) dureza = (float)leerNumero(argv[++i]);
+    else if (a == "--muestras" && i + 1 < argc) muestras = (int)leerNumero(argv[++i]);
+    else if (a == "--out" && i + 1 < argc) out = argv[++i];
+    else if (a == "--hist") hist = true;
+    else if (a == "--ayuda" || a == "-h") {
+      std::printf("odysseyvk planos mapa.pgm [mapa2.pgm ...] [--dureza 0,6] [--muestras 1] "
+                  "[--out lamina.pgm] [--hist]\n");
+      return 0;
+    } else ficheros.push_back(a);
+  }
+  if (ficheros.empty()) {
+    std::fprintf(stderr, "uso: odysseyvk planos mapa.pgm [mapa2.pgm ...] [--dureza 0,6] [--muestras 1] "
+                         "[--out lamina.pgm] [--hist]\n");
+    return 2;
+  }
+  float pAtras = -1.0f, pDelante = -1.0f;   /* positions followed, as in DepthNet */
+  char bufTmp[64];
+  std::vector<uint8_t> bandaAnterior;
+  int wAnt = 0, hAnt = 0;
+  double sumaCambio = 0.0;
+  int conCambio = 0;
+  for (size_t f = 0; f < ficheros.size(); f++) {
+    int w = 0, h = 0;
+    std::vector<uint8_t> g;
+    std::string err;
+    if (!leerPgm(ficheros[f], w, h, g, &err)) {
+      std::fprintf(stderr, "%s: %s\n", ficheros[f].c_str(), err.c_str());
+      return 1;
+    }
+    const int n = w * h;
+    std::vector<float> m((size_t)n);
+    for (int i = 0; i < n; i++) m[(size_t)i] = (float)g[(size_t)i] / 255.0f;
+    const Planos visto = buscarPlanos(m.data(), n);
+    if (hist) {
+      int hist2[32] = {0};
+      for (int i = 0; i < n; i++) hist2[(int)(m[(size_t)i] * 31.99f)]++;
+      int maximo = 1;
+      for (int i = 0; i < 32; i++) maximo = std::max(maximo, hist2[i]);
+      for (int i = 0; i < 32; i++) {
+        const int barras = (int)(40.0 * (double)hist2[i] / (double)maximo);
+        std::printf("  %.2f-%.2f |%.*s %d\n", (float)i / 32.0f, (float)(i + 1) / 32.0f, barras,
+                    std::string((size_t)barras, '#').c_str(), hist2[i]);
+      }
+    }
+    if (!visto.valido) {
+      std::printf("[planos] %d de %d · %d x %d · un solo plano claro: se deja el relieve continuo\n",
+                  (int)f + 1, (int)ficheros.size(), w, h);
+      pAtras = -1.0f, pDelante = -1.0f;
+      bandaAnterior.clear();
+      continue;
+    }
+    if (pAtras < 0.0f || std::fabs(visto.fondo - pAtras) >= 0.15f ||
+        std::fabs(visto.frente - pDelante) >= 0.15f) {
+      pAtras = visto.fondo;
+      pDelante = visto.frente;
+    } else {
+      pAtras += (visto.fondo - pAtras) * 0.08f;
+      pDelante += (visto.frente - pDelante) * 0.08f;
+    }
+    /* which sheet each point goes to: the cut falls right in the middle of the two positions, which is also where the soft
+       strip of `aplicarPlanos` crosses */
+    const float medio = 0.5f * (pAtras + pDelante);
+    std::vector<uint8_t> banda((size_t)n);
+    for (int i = 0; i < n; i++) banda[(size_t)i] = m[(size_t)i] > medio ? 1 : 0;
+    float cambio = 0.0f;
+    if (bandaAnterior.size() == banda.size() && w == wAnt && h == hAnt) {
+      int flips = 0;
+      for (int i = 0; i < n; i++) flips += banda[(size_t)i] != bandaAnterior[(size_t)i];
+      cambio = (float)flips / (float)n;
+      sumaCambio += cambio;
+      conCambio++;
+    }
+    bandaAnterior = std::move(banda);
+    wAnt = w, hAnt = h;
+    Planos seguidas;
+    seguidas.valido = true;
+    seguidas.fondo = pAtras;
+    seguidas.frente = pDelante;
+    const float fraccion = aplicarPlanos(m.data(), n, seguidas, dureza, muestras);
+    std::printf("[planos] %d de %d · %d x %d · atras %.3f · delante %.3f · separacion %.3f · "
+                "%.1f%% del cuadro por delante · cambio de bando %.1f%%%s\n",
+                (int)f + 1, (int)ficheros.size(), w, h, pAtras, pDelante, pDelante - pAtras,
+                100.0f * fraccion, 100.0f * cambio,
+                muestras >= 1 ? (char *)(std::snprintf(bufTmp, sizeof bufTmp, " · %d muestra%s "
+                                                       "intermedia%s", muestras, muestras > 1 ? "s" : "",
+                                        muestras > 1 ? "s" : ""), bufTmp) : "");
+    if (hist) {
+      /* the histogram AFTER squashing: there the plateaus (the step's peaks) are seen against the continuous ramp, which is
+         what `--muestras` is asked about */
+      int hist2[32] = {0};
+      for (int i = 0; i < n; i++) {
+        const float v = m[(size_t)i] < 0.0f ? 0.0f : (m[(size_t)i] > 1.0f ? 1.0f : m[(size_t)i]);
+        hist2[(int)(v * 31.99f)]++;
+      }
+      int maximo = 1;
+      for (int i = 0; i < 32; i++) maximo = std::max(maximo, hist2[i]);
+      std::printf("  despues de aplastar (dureza %.2f, %d muestra%s):\n", dureza, muestras,
+                  muestras > 1 ? "s" : "");
+      for (int i = 0; i < 32; i++) {
+        if (hist2[i] == 0) continue;
+        const int barras = (int)(40.0 * (double)hist2[i] / (double)maximo);
+        std::printf("  %.2f-%.2f |%.*s %d\n", (float)i / 32.0f, (float)(i + 1) / 32.0f, barras,
+                    std::string((size_t)barras, '#').c_str(), hist2[i]);
+      }
+    }
+    if (!out.empty() && f + 1 == ficheros.size()) {
+      std::vector<uint8_t> gris((size_t)n);
+      for (int i = 0; i < n; i++) {
+        const float v = m[(size_t)i] < 0.0f ? 0.0f : (m[(size_t)i] > 1.0f ? 1.0f : m[(size_t)i]);
+        gris[(size_t)i] = (uint8_t)(v * 255.0f + 0.5f);
+      }
+      escribirPgm(out, w, h, gris);
+    }
+  }
+  if (conCambio > 0)
+    std::printf("[planos] parpadeo medio de la costura: %.2f%% de los puntos cambian de lamina "
+                "cada cuadro (dureza %.2f)\n",
+                100.0f * sumaCambio / (float)conCambio, dureza);
+  return 0;
+}
+
+/* Passing real photos through the depth network and leaving the map in a PGM, without opening the panel. With this the test
+   bench of what the converter does with a real film is set up: frames are taken with ffmpeg (`ffmpeg -i pelicula.mkv -vf
+   fps=2 cuadro%%04d.png`), they go through here in order and the output is looked at with `odysseyvk planos
+   cuadro*-mapa.pgm`. The network smooths in time just as in the session, so the sequence behaves as in the film. */
+/* Read in glutil.h; it is declared again here so as not to drag the OpenGL headers into this file. Without libpng it
+   returns false and that is it. */
+bool pngLoadRGBA(const std::string &path, int &w, int &h, std::vector<uint8_t> &rgba);
+/* ---- `odysseyvk actualizar` (v0.95) ------------------------------------------------------------ Downloads the
+   repository's main branch to ~/.local/share/odysseyvk/fuente (git), builds and installs it with the usual install.sh (the
+   root part goes through pkexec, which asks for the password in a window), notes down the 3D session there is so that the
+   new service reopens it, and restarts the service. It runs in its own systemd unit (the panel or the card launches it with
+   systemd-run), so the restart does not take it away. Everything it says is left in
+   ~/.local/state/odysseyvk/actualizar.log. */
+static std::string conCasa(const std::string &ruta) {
+  const char *home = std::getenv("HOME");
+  return home && *home && ruta.rfind(std::string(home) + "/", 0) == 0 ? "~" + ruta.substr(std::strlen(home)) : ruta;
+}
+static void avisoEscritorio(const std::string &titulo, const std::string &cuerpo) {
+  const pid_t p = ::fork();
+  if (p == 0) {
+    /* (v1.18) with the current name: SpatialHub, or ShaderHub on a machine without a 3D monitor (marca.h) */
+    const bool sin = marca::equipoSin3D();
+    ::execlp("notify-send", "notify-send", "-a", marca::nombre(sin), "-i", "odysseyvk", marca::pon(titulo, sin).c_str(),
+             marca::pon(cuerpo, sin).c_str(), (char *)nullptr);
+    ::_exit(127);
+  }
+  if (p > 0) {
+    int st = 0;
+    ::waitpid(p, &st, 0);
+  }
+}
+/* (v1.18) the updater's notices with OdysseyVK's card (Rodolfo: «que la notificación de la app ... también tenga el estilo
+   propio»): they are left for the service, which shows them (the «installed» one, the new service on starting). If the
+   service is not running or it could not be left, the earlier desktop notification */
+static void avisoPropio(const std::string &titulo, const std::vector<std::string> &lineas, int cuenta) {
+  const bool sirve = std::system("systemctl --user is-active --quiet odysseyvk-serve.service") == 0;
+  if (sirve && ajuste::pedirAviso(titulo, lineas, cuenta)) return;
+  std::string cuerpo;
+  for (const std::string &l : lineas) cuerpo += (cuerpo.empty() ? "" : " ") + l;
+  avisoEscritorio(titulo, cuerpo);
+}
+/* ---- (v1.18) `odysseyvk juego -- COMANDO`: the game, with Neural Forge watched ---- Rodolfo: «If a game crashes and
+   neural forge is enabled disable it and reslaunch the game». The Integraciones put it in the Steam line of the games with
+   Neural Forge (`odysseyvk juego %command%`): it runs the game and waits for it. If while it ran the card gave an Xid in
+   one of its processes (MEASURED on 27 Nov with Stray: Xid 13 «Graphics Exception» and Neural Forge unable to build its
+   network, VK_ERROR_DEVICE_LOST, and the game closed after 23 s), it notes Neural Forge as off for that game
+   (~/.local/state/odysseyvk/nf-apagado-APPID), says so and opens it again once without it. The next times it goes without
+   Neural Forge until it is set again in the game's Integraciones. Other closings (Steam's overlay on leaving, an ordinary
+   closing) do not count: only the card's failure, which is what may come from its model */
+namespace {
+std::string marcaNfApagado(const std::string &appid) { return rutaEstadoOdyssey(("nf-apagado-" + appid).c_str()); }
+void quitarNeuralForge() {
+  ::unsetenv("NEURAL_FORGE_ENABLE");
+  ::unsetenv("NEURAL_FORGE_TARGET_EXE");
+  ::unsetenv("NEURAL_FORGE_OFFLOAD_GPU");
+  ::setenv("NEURAL_FORGE_DISABLE", "1", 1);   /* its layer's disable_environment */
+}
+/* the names (comm, 15 letters as the kernel gives them) of this game's processes: those that carry its SteamAppId */
+void nombresDelJuego(const std::string &appid, std::set<std::string> &nombres) {
+  const std::string marca = "SteamAppId=" + appid;
+  DIR *d = ::opendir("/proc");
+  if (!d) return;
+  while (dirent *e = ::readdir(d)) {
+    if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+    const std::string base = std::string("/proc/") + e->d_name;
+    std::string env;
+    {
+      std::ifstream f(base + "/environ", std::ios::binary);
+      env.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    }
+    bool es = false;
+    for (size_t i = 0; i < env.size() && !es;) {
+      const size_t z = std::min(env.find('\0', i), env.size());
+      es = env.compare(i, z - i, marca) == 0;
+      i = z + 1;
+    }
+    if (!es) continue;
+    std::string comm;
+    if (readSmallFile(base + "/comm", comm)) {
+      comm = strTrim(comm);
+      if (!comm.empty()) nombres.insert(comm);
+    }
+  }
+  ::closedir(d);
+}
+/* the card's Xid (kernel log) of one of those processes since `desde`; empty if there was none */
+std::string xidDelJuego(time_t desde, const std::set<std::string> &nombres) {
+  std::string hallado;
+  if (FILE *f = ::popen(("journalctl -k -q --no-pager --since @" + std::to_string((long)desde) + " 2>/dev/null").c_str(), "r")) {
+    char b[1024];
+    while (std::fgets(b, sizeof b, f)) {
+      const std::string l = b;
+      if (l.find("NVRM: Xid") == std::string::npos) continue;
+      for (const std::string &n : nombres)
+        if (l.find("name=" + n + ",") != std::string::npos) hallado = strTrim(l);
+    }
+    ::pclose(f);
+  }
+  return hallado;
+}
+}  // namespace
+
+/* (v1.25) does this process run inside gamescope? Its environment says so (GAMESCOPE_WAYLAND_DISPLAY) or, if not, one of
+   its parents being gamescope (`gamescope ... -- env ... odysseyvk juego %command%`) */
+static bool dentroDeGamescope() {
+  if (const char *g = std::getenv("GAMESCOPE_WAYLAND_DISPLAY"); g && *g) return true;
+  pid_t p = ::getppid();
+  for (int k = 0; k < 8 && p > 1; k++) {
+    std::string comm, st;
+    if (!readSmallFile("/proc/" + std::to_string((long)p) + "/comm", comm)) break;
+    if (strTrim(comm).rfind("gamescope", 0) == 0) return true;
+    if (!readSmallFile("/proc/" + std::to_string((long)p) + "/stat", st)) break;
+    const size_t fin = st.rfind(')');   /* «pid (comm) state ppid ...»: the name may carry spaces and parentheses */
+    long pp = 0;
+    char estado = 0;
+    if (fin == std::string::npos || std::sscanf(st.c_str() + fin + 1, " %c %ld", &estado, &pp) != 2) break;
+    p = (pid_t)pp;
+  }
+  return false;
+}
+/* (v1.25) What the Steam line decides about gamescope and MAKO (integ::linea, integ::paraLinea), applied here too, at
+   launch: the lines are only written with Steam closed, and the earlier one (gamescope with its WSI layer and with
+   ENABLE_MAKO=1 without need) is the one that left Raji and Harold Halibut blank on 29 Nov, with the «pending» mark set
+   since 17:55. So it is valid from the game's next start, without closing Steam; and turning the frame generation of a game
+   with gamescope on or off is also valid on opening it again */
+/* (v1.27) The refresh of the screen the launched game goes to, or 0 if unknown (Rodolfo: «siempre considera el max de cada
+   monitor», «en un monitor moderno no me afecta pero en un crt si»). The screen: the one the panel noted when launching it
+   (`lanzado-en`, up to 3 minutes before) or, if not, KWin's active one, which is where it opens new windows. Its refresh:
+   the one KWin says (over D-Bus, which works inside gamescope too, where there is no other way to ask) */
+static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43, gsmode::Size *size = nullptr) {
+  std::string conector;
+  {
+    const std::string ruta = rutaEstadoOdyssey("lanzado-en");
+    struct stat sb{};
+    std::string txt;
+    if (::stat(ruta.c_str(), &sb) == 0 && ::time(nullptr) - sb.st_mtime < 180 && readSmallFile(ruta, txt)) {
+      std::istringstream in(txt);
+      std::string c, a;
+      std::getline(in, c);
+      std::getline(in, a);
+      if (strTrim(a) == appid) conector = strTrim(c);
+    }
+  }
+  const char *qd = "qdbus6";
+  std::string out;
+  if (runCapture("command -v qdbus6 >/dev/null 2>&1 && echo si || echo no", out) != 0 || strTrim(out) != "si") qd = "qdbus";
+  if (conector.empty()) {
+    out.clear();
+    if (runCapture(std::string(qd) + " org.kde.KWin /KWin org.kde.KWin.activeOutputName 2>/dev/null", out) == 0) conector = strTrim(out);
+  }
+  if (conector.empty()) return 0.0;
+  out.clear();
+  if (runCapture(std::string(qd) + " org.kde.KWin /KWin org.kde.KWin.supportInformation 2>/dev/null", out) != 0) return 0.0;
+  /* «Name: DP-7» and, some lines later, «Refresh Rate: 74959» (millihertz) */
+  std::istringstream in(out);
+  std::string l;
+  bool esta = false;
+  while (std::getline(in, l)) {
+    l = strTrim(l);
+    if (l.rfind("Name:", 0) == 0) esta = strTrim(l.substr(5)) == conector;
+    else if (esta && l.rfind("Geometry:", 0) == 0) {   /* «Geometry: 2560,0,2048x1536»: its aspect ratio */
+      int gx = 0, gy = 0, gw = 0, gh = 0;
+      if (std::sscanf(l.c_str() + 9, " %d,%d,%dx%d", &gx, &gy, &gw, &gh) == 4 && gh > 0) {
+        if (es43) *es43 = gw * 10 < gh * 15;
+        if (size) *size = {gw, gh};
+      }
+    } else if (esta && l.rfind("Refresh Rate:", 0) == 0) {
+      if (cual) *cual = conector;
+      return std::atof(l.c_str() + 13) / 1000.0;
+    }
+  }
+  return 0.0;
+}
+
+static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv) {
+  const bool gs = dentroDeGamescope();
+  const integ::Estado e = integ::cargar();
+  /* (v1.49) frame generation as this game was left, off until it is turned on in it (fg_memory.h), before the game starts:
+     from its first frame and, with gamescope, so that MAKO only goes in with it on (further below) */
+  std::string exeFg = appid.empty() ? std::string() : mako::exeDeJuego(appid, integ::exeDe(e, appid));
+  if (exeFg.empty()) exeFg = fgmem::exeOfCommand(argv);
+  /* (v1.53) x0: its profile, ready before it starts (not in a game with an anticheat); ODYSSEYVK_MAKO_X0=0, as before */
+  const char *x0e = std::getenv("ODYSSEYVK_MAKO_X0");
+  const bool x0 = !(x0e && x0e[0] == '0') && integ::sinCapa(appid).empty();
+  if (mako::instalado() && !appid.empty()) {
+    const std::string exe = exeFg;
+    std::string errP;
+    if (x0 && fgmem::provision(exe, &errP)) std::fprintf(stderr, "[odysseyvk] game %s (%s): its MAKO profile is ready, in x0\n", appid.c_str(), exe.c_str());
+    else if (!errP.empty()) std::fprintf(stderr, "[odysseyvk] game %s (%s): MAKO did not take its profile: %s\n", appid.c_str(), exe.c_str(), errP.c_str());
+    const fgmem::Applied a = fgmem::apply(exe);
+    if (a.changed)
+      std::fprintf(stderr, "[odysseyvk] game %s (%s): frame generation %s, %s\n", appid.c_str(), exe.c_str(), a.on ? "on" : "off",
+                   a.choice < 0 ? "nothing was chosen in it and off is the default" : "as it was left");
+    else if (!a.err.empty())
+      std::fprintf(stderr, "[odysseyvk] game %s (%s): MAKO did not take the frame generation it was left with: %s\n", appid.c_str(), exe.c_str(), a.err.c_str());
+  }
+  /* gamescope's WSI layer, off (integ::linea's business), unless the game's other variables say something about it or it
+     goes with gamescope's HDR, which needs it (then it goes with __NV_DISABLE_EXPLICIT_SYNC=1). (v1.26) That is looked at
+     in what the game has set in Integraciones, NOT in whether ENABLE_GAMESCOPE_WSI exists in the environment: gamescope
+     itself sets ENABLE_GAMESCOPE_WSI=1 for what it launches. 1.25 looked at it in the environment, believed that «the line
+     already said something» and set nothing: MEASURED on 29 Nov at 22:40 with Harold Halibut and 1.25 just installed, the
+     wrapper removed MAKO but did not set DISABLE_GAMESCOPE_WSI=1, and gamescope crashed after 7 s with the usual
+     («timeline: SyncobjFdToHandle failed», «vkImportSemaphoreFdKHR failed»). The off variable rules over the on one (the
+     layer's disable_environment) */
+  if (gs && !std::getenv("DISABLE_GAMESCOPE_WSI") && !std::getenv("__NV_DISABLE_EXPLICIT_SYNC")) {
+    const integ::Ajustes a = integ::efectivo(e, appid);
+    const auto de = [&](const char *k) { const auto it = a.find(k); return it == a.end() ? std::string() : it->second; };
+    if (de("otros").find("GAMESCOPE_WSI=") != std::string::npos) {
+      std::fprintf(stderr, "[odysseyvk] dentro de gamescope: sus demas variables ya dicen algo de la capa WSI, no se toca\n");
+    } else if (de("hdr_gamescope") == "1") {
+      std::fprintf(stderr, "[odysseyvk] dentro de gamescope con su HDR: el juego va con __NV_DISABLE_EXPLICIT_SYNC=1\n");
+      ::setenv("__NV_DISABLE_EXPLICIT_SYNC", "1", 1);
+    } else {
+      std::fprintf(stderr, "[odysseyvk] dentro de gamescope: el juego va con DISABLE_GAMESCOPE_WSI=1\n");
+      ::setenv("DISABLE_GAMESCOPE_WSI", "1", 1);
+    }
+  }
+  /* (v1.57) to a 4:3 monitor: the shape that is due inside gamescope (aspect.h), before the game starts, so that it already sees it */
+  if (gs && !appid.empty() && aspect::enabled()) {
+    const long g = gsmode::gamescopeAbove((long)::getppid());
+    const char *display = std::getenv("DISPLAY");
+    gsmode::Size out, now;
+    std::string where;
+    if (g > 0 && display && refrescoDeLaPantallaDelJuego(appid, &where, nullptr, &out) > 0.0 &&
+        aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now, true) == 1)
+      std::fprintf(stderr, "[odysseyvk] game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
+  }
+  /* (v1.27) this game's FPS limit (Integraciones), for the layer: the one it says now, not the line's */
+  if (!appid.empty()) {
+    const integ::Ajustes a = integ::efectivo(e, appid);
+    const auto f = a.find("fps");
+    const std::string v = f == a.end() ? std::string() : f->second;
+    const int n = std::atoi(v.c_str());
+    /* (v1.27) Rodolfo: «lsfg no soporta fifo sin VKD3D_SWAPCHAIN_PRESENT_MODE=MAILBOX». With the Lossless Scaling model on
+       in this game's MAKO profile: the game goes with that variable (if its line does not already say something else) and
+       FIFO is NOT forced; the numeric limit, which does not depend on the present mode, is still valid */
+    bool lsfg = false;
+    if (mako::instalado()) {
+      const std::string exe = mako::exeDeJuego(appid, integ::exeDe(e, appid));
+      const mako::Perfil p = exe.empty() ? mako::Perfil{} : mako::leer(exe);
+      lsfg = p.existe && p.puesta && p.modelo == "lossless-scaling";
+    }
+    if (lsfg) {
+      if (!std::getenv("VKD3D_SWAPCHAIN_PRESENT_MODE")) ::setenv("VKD3D_SWAPCHAIN_PRESENT_MODE", "MAILBOX", 1);
+      std::fprintf(stderr, "[odysseyvk] el juego %s genera con LSFG: va con VKD3D_SWAPCHAIN_PRESENT_MODE=%s y sin FIFO forzado\n", appid.c_str(),
+                   std::getenv("VKD3D_SWAPCHAIN_PRESENT_MODE"));
+      ::unsetenv("ODYSSEYVK_FIFO");
+      if (n >= 10) ::setenv("ODYSSEYVK_FPS", std::to_string(n).c_str(), 1);
+      else ::unsetenv("ODYSSEYVK_FPS");
+    } else if (n >= 10 || v == "pantalla") {
+      std::fprintf(stderr, "[odysseyvk] el juego %s presenta sincronizado con su pantalla (FIFO)%s\n", appid.c_str(),
+                   n >= 10 ? (", limitado a " + std::to_string(n) + " cuadros por segundo").c_str() : "");
+      ::setenv("ODYSSEYVK_FIFO", "1", 1);
+      if (n >= 10) ::setenv("ODYSSEYVK_FPS", std::to_string(n).c_str(), 1);
+      else ::unsetenv("ODYSSEYVK_FPS");
+    } else if (v == "0") {
+      ::unsetenv("ODYSSEYVK_FPS");
+      ::setenv("ODYSSEYVK_FIFO", "0", 1);
+    } else {
+      /* «auto», the factory one: FIFO only where it is needed, on a CRT (a frame out of its refresh is seen in jumps); on a
+         modern monitor the game presents as it likes. The CRT is recognised (Rodolfo: «nota el crt por las resoluciones»,
+         «son 4:3 o mi upscale a 16:10») by the screen the game goes to, if it is 4:3 or under 100 Hz, or because the game
+         goes with gamescope in 16:10 with a 4:3 screen connected (the ratio that is set for it) */
+      std::string cual;
+      bool es43 = false;
+      const double hz = refrescoDeLaPantallaDelJuego(appid, &cual, &es43);
+      bool para43 = false;
+      {
+        const auto de = [&](const char *k) { const auto it = a.find(k); return it == a.end() ? std::string() : it->second; };
+        const auto es1610 = [](const std::string &m) {
+          int w = 0, h = 0;
+          return std::sscanf(m.c_str(), "%dx%d", &w, &h) == 2 && h > 0 && w * 10 == h * 16;
+        };
+        if (de("gamescope") == "1" && (es1610(de("render")) || es1610(de("salida"))))
+          for (const pantallas::Pantalla &pq : pantallas::lista())
+            if (pq.alto > 0 && pq.ancho * 10 < pq.alto * 15) para43 = true;
+      }
+      ::unsetenv("ODYSSEYVK_FPS");
+      if (es43 || para43 || (hz > 10.0 && hz < 100.0)) {
+        std::fprintf(stderr, "[odysseyvk] el juego %s va a un CRT (%s%s%s): presenta sincronizado con su refresco (FIFO)\n", appid.c_str(),
+                     cual.empty() ? "" : (cual + ", ").c_str(), es43 ? "de 4:3" : para43 ? "gamescope en 16:10 para la de 4:3" : "",
+                     hz > 10.0 ? ((es43 || para43 ? ", " : "") + std::to_string((int)std::lround(hz)) + " Hz").c_str() : "");
+        ::setenv("ODYSSEYVK_FIFO", "1", 1);
+      } else {
+        if (hz > 10.0) std::fprintf(stderr, "[odysseyvk] el juego %s va a %s, a %.0f Hz: presenta como el quiera\n", appid.c_str(), cual.c_str(), hz);
+        ::unsetenv("ODYSSEYVK_FIFO");
+      }
+    }
+  }
+  /* MAKO, as integ::paraLinea decides it: set. (v1.53) With gamescope too, in x0 (before, only with this game's frame generation
+     on, and then it could not be turned on with the game open), except in a game with an anticheat. And inside gamescope, without its upscaling (a profile that had it set is left without it) */
+  if (!mako::instalado() || appid.empty()) return;
+  bool quiere = !gs;
+  if (gs) {
+    const std::string exe = exeFg;
+    const mako::Perfil p = exe.empty() ? mako::Perfil{} : mako::leer(exe);
+    quiere = p.existe && (p.puesta || x0);
+    if (p.existe && p.escala) {
+      std::string err;
+      if (mako::fijar(exe, {{"scaling_enabled", "false"}}, &err))
+        std::fprintf(stderr, "[odysseyvk] dentro de gamescope: el reescalado de MAKO de %s, apagado (no van a la vez)\n", exe.c_str());
+    }
+  }
+  const char *mk = std::getenv("ENABLE_MAKO");
+  const bool puesto = mk && std::strcmp(mk, "1") == 0;
+  if (quiere && !puesto) {
+    std::fprintf(stderr, "[odysseyvk] el juego %s va con MAKO (ENABLE_MAKO=1 puesto al lanzar)\n", appid.c_str());
+    ::setenv("ENABLE_MAKO", "1", 1);
+    ::unsetenv("DISABLE_MAKO");
+    if (!std::getenv("MAKO_FG_HOST"))
+      if (const std::string host = mako::hostParaJuegos(); !host.empty()) ::setenv("MAKO_FG_HOST", host.c_str(), 1);
+    const char *oc = std::getenv("ODYSSEYVK"), *nf = std::getenv("NEURAL_FORGE_ENABLE");
+    if (oc && std::strcmp(oc, "1") == 0 && !(nf && std::strcmp(nf, "1") == 0)) ::setenv("ODYSSEYVK_CONTAR_MAKO", "1", 1);
+    if (!std::getenv("DISABLE_LSFGVK") && mako::lsfgVkInstalado()) ::setenv("DISABLE_LSFGVK", "1", 1);
+  } else if (!quiere && mk && *mk) {
+    std::fprintf(stderr, "[odysseyvk] dentro de gamescope y sin la generacion de cuadros encendida: el juego %s va sin MAKO\n", appid.c_str());
+    ::unsetenv("ENABLE_MAKO");
+    ::unsetenv("ODYSSEYVK_CONTAR_MAKO");
+    ::setenv("DISABLE_MAKO", "1", 1);   /* its layer's disable_environment */
+  }
+}
+
+static int cmdJuego(int argc, char **argv) {
+  int i0 = argc > 0 && std::strcmp(argv[0], "--") == 0 ? 1 : 0;
+  if (argc - i0 <= 0) {
+    std::fprintf(stderr, "uso: odysseyvk juego [--] COMANDO...   (lo pone Integraciones delante de %%command%%)\n");
+    return 2;
+  }
+  std::vector<char *> orden(argv + i0, argv + argc);
+  orden.push_back(nullptr);
+  idioma::cargar();   /* for the notice: we get here before main loads it */
+  const char *ap = std::getenv("SteamAppId");
+  const std::string appid = ap ? ap : "";
+  arreglarEntornoDelJuego(appid, orden.data());   /* (v1.25) gamescope and MAKO */
+  if (!appid.empty() && fileExists(marcaNfApagado(appid))) {
+    quitarNeuralForge();
+    std::fprintf(stderr, "[odysseyvk] Neural Forge apagado para el juego %s: se cayo con el (%s)\n", appid.c_str(),
+                 marcaNfApagado(appid).c_str());
+  }
+  int rc = 0;
+  for (int vez = 0; vez < 2; vez++) {
+    const char *nf = std::getenv("NEURAL_FORGE_ENABLE");
+    const bool conNf = nf && std::strcmp(nf, "1") == 0 && !appid.empty();
+    const time_t desde = ::time(nullptr);
+    const pid_t p = ::fork();
+    if (p < 0) return 1;
+    if (p == 0) {
+      ::execvp(orden[0], orden.data());
+      ::_exit(127);
+    }
+    std::set<std::string> nombres;
+    double ultima = -10.0;
+    int st = 0;
+    for (;;) {
+      const pid_t r = ::waitpid(p, &st, WNOHANG);
+      if (r == p || (r < 0 && errno != EINTR)) break;
+      const double t = (double)::time(nullptr);
+      if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
+      ::usleep(500000);
+    }
+    rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+    if (!conNf || vez == 1) break;
+    const std::string xid = xidDelJuego(desde, nombres);
+    if (xid.empty()) break;
+    /* the card crashed with Neural Forge: off for this game and again */
+    if (FILE *f = std::fopen(marcaNfApagado(appid).c_str(), "we")) {
+      std::fprintf(f, "# Neural Forge apagado para este juego por OdysseyVK: el juego se cayo con el (fallo de la tarjeta)\nhora = %ld\nxid = %s\n",
+                   (long)::time(nullptr), xid.c_str());
+      std::fclose(f);
+    }
+    std::fprintf(stderr, "[odysseyvk] el juego %s se cayo con Neural Forge (%s): se vuelve a abrir sin el\n", appid.c_str(), xid.c_str());
+    avisoPropio(idioma::tr("El juego se cerró con Neural Forge"),
+                {idioma::tr("La tarjeta dio un fallo (Xid). Se vuelve a abrir sin Neural Forge; en Integraciones se puede volver a poner.")}, 0);
+    quitarNeuralForge();
+    ::sleep(2);
+  }
+  return rc;
+}
+
+static std::string comilla(const std::string &s) {
+  std::string o = "'";
+  for (char c : s) o += (c == '\'') ? std::string("'\\''") : std::string(1, c);
+  return o + "'";
+}
+static int cmdActualizar(int argc, char **argv) {
+  bool soloBajar = false;   /* --solo-bajar (workshop): download and build, without installing or restarting anything */
+  for (int i = 0; i < argc; i++)
+    if (std::string(argv[i]) == "--solo-bajar") soloBajar = true;
+  const std::string registro = rutaEstadoOdyssey("actualizar.log");
+  std::printf("lo que pase queda en %s\n", registro.c_str());
+  std::fflush(stdout);
+  if (!std::freopen(registro.c_str(), "w", stdout)) return 1;
+  ::dup2(1, 2);
+  setvbuf(stdout, nullptr, _IOLBF, 0);
+  const char *home = std::getenv("HOME");
+  const std::string fuente = std::string(home ? home : "/tmp") + "/.local/share/odysseyvk/fuente";
+  std::printf("[actualizar] OdysseyVK %s · fuente en %s\n", ODYSSEYVK_VERSION, fuente.c_str());
+  avisoPropio(idioma::tr("Actualizando OdysseyVK"), {idioma::tr("Se baja de GitHub y se compila; luego se pide tu clave para instalar.")}, 8);
+  std::string orden;
+  if (fileExists(fuente + "/.git/HEAD"))
+    orden = "git -C " + comilla(fuente) + " fetch -q origin main && git -C " + comilla(fuente) + " reset -q --hard origin/main";
+  else
+    orden = "git clone -q --depth 1 " + std::string(prefs::kRepoGitHub) + " " + comilla(fuente);
+  std::printf("[actualizar] %s\n", orden.c_str());
+  if (std::system(orden.c_str()) != 0) {
+    avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo bajar el repositorio (¿hay conexión y git?)."),
+                                                         idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
+    return 1;
+  }
+  std::string nueva;
+  readSmallFile(fuente + "/VERSION", nueva);
+  nueva = strTrim(nueva);
+  std::printf("[actualizar] version bajada: %s\n", nueva.c_str());
+  /* the installation: it builds with all the cores; the root part (binary, udev rule, data) is asked for by pkexec in a
+     desktop window */
+  /* the 3D session there is right now, so that the new service reopens it (install.sh restarts it, v0.97) */
+  {
+    const std::map<std::string, std::string> hub = ajuste::leerEstadoHub();
+    const auto ses = hub.find("sesion"), ven = hub.find("ventana"), md = hub.find("sesion_modo");
+    if (ses != hub.end() && ses->second == "video" && ven != hub.end() && md != hub.end() && md->second != "-") {
+      if (FILE *f = std::fopen(rutaEstadoOdyssey("reabrir").c_str(), "we")) {
+        std::fprintf(f, "%s\n%s\n%ld\n", ven->second.c_str(), md->second.c_str(), (long)std::time(nullptr));
+        std::fclose(f);
+        std::printf("[actualizar] se reabrira %s en %s\n", ven->second.c_str(), md->second.c_str());
+      }
+    }
+  }
+  orden = "cd " + comilla(fuente) + " && ODYSSEYVK_SUDO=pkexec bash ./install.sh";
+  if (soloBajar) {
+    orden = "cmake -S " + comilla(fuente) + " -B " + comilla(fuente + "/build") + " -DCMAKE_BUILD_TYPE=Release > /dev/null && cmake --build " +
+            comilla(fuente + "/build") + " -j";
+    std::printf("[actualizar] (solo bajar y compilar) %s\n", orden.c_str());
+    const int rc = std::system(orden.c_str());
+    std::printf("[actualizar] hecho (%d)\n", rc);
+    return rc == 0 ? 0 : 1;
+  }
+  std::printf("[actualizar] %s\n", orden.c_str());
+  if (std::system(orden.c_str()) != 0) {
+    avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo compilar o instalar."), idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
+    return 1;
+  }
+  /* install.sh already restarted the service (v0.97); here it is only checked that it runs */
+  const int rc = std::system("systemctl --user is-active --quiet odysseyvk-serve.service");
+  avisoPropio(idioma::trf("OdysseyVK {} instalado", {nueva}),
+              {idioma::tr(rc == 0 ? "El servicio se ha reiniciado con la versión nueva." : "Instalado, pero el servicio no corre: systemctl --user restart odysseyvk-serve")},
+              10);
+  std::printf("[actualizar] hecho (%d)\n", rc);
+  return rc == 0 ? 0 : 1;
+}
+
+/* ---- `odysseyvk volver` (v1.18) ---------------------------------------------------------------- The versions install.sh
+   stored before installing over them (tools/versiones.sh, two at most). Without a number it lists them; with 1 (the newest)
+   or 2, it puts it back in its place with pkexec, notes the version being left so that the automatic update does not put it
+   back by itself, and restarts the service. One that never got to work (no 3D of one minute with it) only comes back with
+   --forzar. */
+static int cmdVolver(int argc, char **argv) {
+  int cual = 0;
+  bool forzar = false;
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    if (a == "--forzar") forzar = true;
+    else if (a == "--apuntar") {   /* workshop: what the service does after a 3D of one minute */
+      versiones::apuntarFuncionaba(rutaEstadoOdyssey("funcionaba"));
+      return 0;
+    } else cual = std::atoi(a.c_str());
+  }
+  const std::vector<versiones::Guardada> v = versiones::lista();
+  if (v.empty()) {
+    std::printf("no hay ninguna version anterior guardada (se guardan al instalar encima, desde la 1.18)\n");
+    return cual > 0 ? 1 : 0;
+  }
+  if (cual <= 0) {
+    std::printf("instalada: OdysseyVK %s\n", ODYSSEYVK_VERSION);
+    for (size_t k = 0; k < v.size(); k++)
+      std::printf("  %zu  OdysseyVK %s · guardada el %s · %s\n", k + 1, v[k].version.c_str(), v[k].fecha.c_str(),
+                  v[k].funcionaba ? "funcionaba" : "no llego a usarse un minuto en 3D");
+    std::printf("para volver a una:  odysseyvk rollback 1\n");
+    return 0;
+  }
+  if ((size_t)cual > v.size()) {
+    std::fprintf(stderr, "solo hay %zu guardadas\n", v.size());
+    return 2;
+  }
+  const versiones::Guardada &g = v[(size_t)cual - 1];
+  if (!g.funcionaba && !forzar) {
+    std::fprintf(stderr, "OdysseyVK %s (%s) no llego a usarse un minuto en 3D: no consta que funcionara. Con --forzar vuelve igual.\n",
+                 g.version.c_str(), g.fecha.c_str());
+    return 3;
+  }
+  const char *su = std::getenv("ODYSSEYVK_SUDO");
+  const std::string orden = std::string(su ? su : "pkexec") + " sh " + versiones::comillas(versiones::guion()) + " volver " +
+                            versiones::comillas(versiones::prefijo()) + " " + versiones::comillas(g.carpeta);
+  const int rc = std::system(orden.c_str());
+  if (rc != 0) {
+    std::fprintf(stderr, "no se pudo volver (%d)\n", rc);
+    return 1;
+  }
+  /* so that the automatic one does not reinstall by itself the version just left */
+  if (FILE *f = std::fopen(rutaEstadoOdyssey("actualizacion-avisada").c_str(), "we")) {
+    std::fprintf(f, "%s\n", ODYSSEYVK_VERSION);
+    std::fclose(f);
+  }
+  if (!std::getenv("ODYSSEYVK_PRUEBA_SIN_SERVICIO")) {
+    std::system("systemctl --user restart odysseyvk-serve.service 2>/dev/null");
+    avisoEscritorio(idioma::tr("OdysseyVK volvió a una versión anterior"), idioma::trf("Ahora corre la {} ({}).", {g.version, g.fecha}));
+  }
+  std::printf("de vuelta OdysseyVK %s (%s)\n", g.version.c_str(), g.fecha.c_str());
+  return 0;
+}
+
+/* ---- `odysseyvk desinstalar` (v0.95) ---------------------------------------------------------- Removes the service, the
+   menu launcher and the icon, the depth network and the downloaded source, and through pkexec the binary, the udev rule and
+   the system's data. The configuration and the calibration in ~/.config/odysseyvk stay, in case it is installed again. */
+static int cmdDesinstalar(int argc, char **argv) {
+  (void)argc, (void)argv;
+  const char *home = std::getenv("HOME");
+  const std::string casa = home ? home : "/tmp";
+  char propio[512] = {0};
+  const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
+  std::string bin = n > 0 ? std::string(propio, (size_t)n) : std::string("/usr/local/bin/odysseyvk");
+  const std::string bindir = bin.substr(0, bin.rfind('/'));
+  const std::string prefijo = bindir.substr(0, bindir.rfind('/'));
+  avisoEscritorio(idioma::tr("Desinstalando OdysseyVK"), idioma::tr("Se pide tu clave para quitar el programa del sistema."));
+  std::system("systemctl --user disable --now odysseyvk-serve.service 2>/dev/null");
+  const std::string conf = std::string(std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : (casa + "/.config"));
+  const std::string datos = std::string(std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : (casa + "/.local/share"));
+  std::system(("rm -f " + comilla(conf + "/systemd/user/odysseyvk-serve.service") + " " +
+               comilla(datos + "/applications/odysseyvk.desktop") + " " + comilla(datos + "/applications/odysseyvk-play.desktop") +
+               "; rm -f " + comilla(datos) + "/icons/hicolor/*/apps/odysseyvk.png; systemctl --user daemon-reload").c_str());
+  std::system(("rm -rf " + comilla(datos + "/odysseyvk/models") + " " + comilla(datos + "/odysseyvk/modelos") + " " +
+               comilla(datos + "/odysseyvk/fuente")).c_str());   /* (v1.16) models; modelos in case it was left */
+  /* DLSS's depth Vulkan layer (v1.13): its manifest; the library goes with the root part */
+  std::system(("rm -f " + comilla(datos + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_capa.json")).c_str());
+  /* (v1.18) MAKO's counter and its meta-layer, and the MAKO FG that was installed from OdysseyVK */
+  std::system(("rm -f " + comilla(datos + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_mako_contado.json") + " " +
+               comilla(datos + "/vulkan/explicit_layer.d/VkLayer_odysseyvk_contador.json") + "; rm -rf " +
+               comilla(datos + "/odysseyvk/mako-fg")).c_str());
+  const std::string raiz = "pkexec sh -c " + comilla("rm -f " + comilla(bindir + "/odysseyvk") + " " + comilla(bindir + "/odysseyvk-ajustes") +
+                                                      " /etc/udev/rules.d/70-odysseyvk.rules /etc/modules-load.d/odysseyvk.conf; rm -rf " + comilla(prefijo + "/share/odysseyvk") +
+                                                      " " + comilla(prefijo + "/lib/odysseyvk"));
+  const int rc = std::system(raiz.c_str());
+  /* the state goes away, but nothing the user chose goes with it: a setting that had not been used since it changed folder is
+     moved now, and if it cannot be, the state stays */
+  std::vector<std::string> left = moveSettingsToConfig();
+  if (lenstuning::markPath() != rutaConfigOdyssey(lenstuning::kMark)) left.push_back(lenstuning::kMark);
+  if (left.empty())
+    std::system(("rm -rf " + comilla(std::filesystem::path(rutaEstadoOdyssey("ajuste")).parent_path().string())).c_str());
+  else
+    std::fprintf(stderr, "[uninstall] %zu settings could not be moved to ~/.config/odysseyvk (%s...): the state folder stays\n", left.size(), left[0].c_str());
+  /* ours is always under HOME: XDG_CONFIG_HOME, which `conf` follows, has no say in rutaConfigOdyssey */
+  avisoEscritorio(idioma::tr(rc == 0 ? "OdysseyVK desinstalado" : "OdysseyVK: quedó el programa del sistema"),
+                  rc == 0 ? idioma::trf("Tu configuración sigue en {}/odysseyvk.", {casa + "/.config"}) : idioma::trf("No se dio la clave: queda {} y la regla udev.", {bin}));
+  return rc == 0 ? 0 : 1;
+}
+
+static int cmdMapa(int argc, char **argv) {
+  std::string modelo;
+  int gpu = 0;
+  bool sueltas = false;   /* each photo on its own: without dragging anything from the previous one */
+  std::vector<std::string> ficheros;
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    if ((a == "--modelo" || a == "--model") && i + 1 < argc) modelo = argv[++i];
+    else if (a == "--red" && i + 1 < argc) gpu = std::max(0, std::atoi(argv[++i]));
+    else if (a == "--sueltas") sueltas = true;
+    else if (a == "--ayuda" || a == "-h") {
+      std::printf("odysseyvk mapa foto.png [foto2.png ...] [--modelo F.onnx] [--red 0] [--sueltas]\n"
+                  "  sin --sueltas las fotos se tratan como cuadros SEGUIDOS de un video (el mapa se suaviza\n"
+                  "  en el tiempo); con --sueltas cada una se mide por separado\n");
+      return 0;
+    } else ficheros.push_back(a);
+  }
+  if (ficheros.empty()) {
+    std::fprintf(stderr, "uso: odysseyvk mapa foto.png [foto2.png ...] [--modelo F.onnx] [--red 0]\n");
+    return 2;
+  }
+  DepthNet net;
+  std::string err;
+  char bufTmp[128];
+  if (!net.init(modelo, &err, gpu)) {
+    std::fprintf(stderr, "no se pudo abrir la red: %s\n", err.c_str());
+    std::fprintf(stderr, "(las .onnx viven en ~/.local/share/odysseyvk/models/)\n");
+    return 1;
+  }
+  /* the photos go by in a hurry: so that the smoothing does not notice. ODYSSEYVK_PASO_FIJO (seconds) says at what pace
+     they are supposed to arrive, to check the smoothings over time without a video. */
+  {
+    const char *pf = entornoOdyssey("ODYSSEYVK_PASO_FIJO");
+    const double v = pf ? std::atof(pf) : 0.0;
+    net.setPasoFijo(v > 0.0 ? v : DepthNet::kPasoRef);
+  }
+  std::printf("[mapa] red %s por %s · salida %d x %d\n", net.modelPath().c_str(), net.device().c_str(),
+              net.size(), net.size());
+  for (size_t f = 0; f < ficheros.size(); f++) {
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+    const std::string &ruta = ficheros[f];
+    if (ruta.size() > 4 && ruta.compare(ruta.size() - 4, 4, ".png") == 0) {
+      if (!pngLoadRGBA(ruta, w, h, rgba)) {
+        std::fprintf(stderr, "%s: no se pudo leer el PNG\n", ruta.c_str());
+        return 1;
+      }
+    } else {
+      std::vector<uint8_t> rgb;
+      if (!leerPpm(ruta, w, h, rgb, &err)) {
+        std::fprintf(stderr, "%s: %s\n", ruta.c_str(), err.c_str());
+        std::fprintf(stderr, "(mapa lee PNG o PPM binario; convert foto.jpg foto.ppm)\n");
+        return 1;
+      }
+      rgba.resize((size_t)w * (size_t)h * 4);
+      for (size_t p = 0, q = 0; p + 2 < rgb.size(); p += 3, q += 4) {
+        rgba[q] = rgb[p];
+        rgba[q + 1] = rgb[p + 1];
+        rgba[q + 2] = rgb[p + 2];
+        rgba[q + 3] = 255;
+      }
+    }
+    std::vector<uint8_t> m;
+    if (sueltas) net.olvidar();
+    /* (v1.18, workshop) ODYSSEYVK_MAPA_ESPERA_MS: that wait before each photo, to measure the network at a video's pace
+       (one map every 125 ms) and not in a hurry: MEASURED on 29 Nov, FP16 gives 10 ms in a row and 35 ms with waits */
+    if (const char *es = entornoOdyssey("ODYSSEYVK_MAPA_ESPERA_MS"); es && std::atoi(es) > 0)
+      std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(es)));
+    if (!net.estimate(rgba.data(), w, h, m, &err)) {
+      std::fprintf(stderr, "%s: %s\n", ruta.c_str(), err.c_str());
+      return 1;
+    }
+    const int sz = net.size();
+    /* the support plane and the two planes come out on the same line: it is what the viewer sends to the shader, measured
+       here without sitting in front of the panel */
+    std::vector<float> mf((size_t)sz * (size_t)sz);
+    for (size_t i = 0; i < mf.size(); i++) mf[i] = (float)m[i] / 255.0f;
+    const Planos p = buscarPlanos(mf.data(), sz * sz);
+    std::printf("[mapa] %d de %d %s · %.1f ms · apoyo %.3f · %s\n", (int)f + 1, (int)ficheros.size(),
+                ruta.c_str(), net.lastMs(), net.autoPlane(),
+                p.valido ? (char *)(std::snprintf(bufTmp, sizeof bufTmp, "dos planos atras %.3f · "
+                                                                 "delante %.3f · %.1f%% por delante",
+                                                  p.fondo, p.frente, 100.0f * p.fraccion),
+                              bufTmp)
+                         : "un solo plano claro");
+    const size_t punto = ruta.find_last_of('.');
+    escribirPgm((punto != std::string::npos ? ruta.substr(0, punto) : ruta) + "-mapa.pgm", sz, sz, m);
+  }
+  return 0;
+}
+
+static int cmdTexto(int argc, char **argv) {
+  std::string foto, mapa, salida;
+  float plano = 0.45f;
+  int celda = 8;
+  /* --secuencia A.ppm B.ppm ... : several frames in a row through the detector WITH the support's memory (v0.74), as in the
+     viewer; it leaves each one's grid in <frame>-rotulos.pgm. To measure the flicker without sitting in front. */
+  std::vector<std::string> secuencia;
+  bool enSecuencia = false, juego = false, flat = false;
+  /* the dispatch passes the arguments without a program slot, so they are walked from 0 */
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    if (a == "--plano" && i + 1 < argc) plano = (float)std::atof(argv[++i]);
+    else if (a == "--celda" && i + 1 < argc) celda = std::atoi(argv[++i]);
+    else if (a == "--mapa" && i + 1 < argc) mapa = argv[++i];
+    else if (a == "--out" && i + 1 < argc) salida = argv[++i];
+    else if (a == "--secuencia") enSecuencia = true;
+    else if (a == "--sin-red") flat = true;   /* (v1.43) the performance mode */
+    else if (a == "--juego") juego = true;   /* v1.13: the games' rule (see anclarTexto) */
+    else if (!a.empty() && a[0] != '-' && enSecuencia) secuencia.push_back(a);
+    else if (!a.empty() && a[0] != '-') foto = a;
+    else {
+      std::fprintf(stderr, "no entiendo %s\n", a.c_str());
+      return 2;
+    }
+  }
+  if (!secuencia.empty()) {
+    MemoriaTexto memoria;
+    for (const std::string &ruta : secuencia) {
+      int sw = 0, sh = 0;
+      std::string e2;
+      std::vector<uint8_t> rgb2;
+      if (!leerPpm(ruta, sw, sh, rgb2, &e2)) {
+        std::fprintf(stderr, "%s: %s\n", ruta.c_str(), e2.c_str());
+        return 1;
+      }
+      std::vector<uint8_t> rgba2((size_t)sw * (size_t)sh * 4, 255);
+      for (size_t p = 0, q = 0; p < rgb2.size(); p += 3, q += 4) {
+        rgba2[q] = rgb2[p];
+        rgba2[q + 1] = rgb2[p + 1];
+        rgba2[q + 2] = rgb2[p + 2];
+      }
+      std::vector<uint8_t> m2((size_t)sw * (size_t)sh, (uint8_t)(plano * 255.0f + 0.5f)), rej;
+      int cw2 = 0, ch2 = 0;
+      const float frac2 = anclarTexto(rgba2.data(), sw, sh, m2, plano, celda, &rej, &cw2, &ch2, &memoria, juego, flat);
+      std::printf("%s: apoyados %.1f%%\n", ruta.c_str(), frac2 * 100.0f);
+      const int es = 8;
+      std::vector<uint8_t> g((size_t)cw2 * es * ch2 * es, 0);
+      for (int y = 0; y < ch2 * es; y++)
+        for (int x = 0; x < cw2 * es; x++)
+          g[(size_t)y * cw2 * es + x] = rej[(size_t)(y / es) * cw2 + x / es];
+      escribirPgm(ruta + "-rotulos.pgm", cw2 * es, ch2 * es, g);
+    }
+    return 0;
+  }
+  if (foto.empty()) {
+    std::fprintf(stderr, "uso: odysseyvk texto-detect FOTO.ppm [--plano 0,45] [--celda 8] "
+                         "[--mapa MAPA.pgm] [--out ROTULOS.pgm]\n"
+                         "     odysseyvk texto-detect --secuencia A.ppm B.ppm ...   (con la memoria del apoyo)\n");
+    return 2;
+  }
+  int w = 0, h = 0;
+  std::string err;
+  std::vector<uint8_t> rgba;
+  std::vector<uint8_t> rgb;
+  if (leerPpm(foto, w, h, rgb, &err)) {
+    rgba.resize((size_t)w * (size_t)h * 4);
+    for (size_t p = 0, q = 0; p < rgb.size(); p += 3, q += 4) {
+      rgba[q] = rgb[p];
+      rgba[q + 1] = rgb[p + 1];
+      rgba[q + 2] = rgb[p + 2];
+      rgba[q + 3] = 255;
+    }
+  } else {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    std::fprintf(stderr, "(texto-detect lee PPM binario; si viene de otro formato: convert foto.png foto.ppm)\n");
+    return 1;
+  }
+  std::vector<uint8_t> m((size_t)w * (size_t)h, (uint8_t)(plano * 255.0f + 0.5f));
+  std::vector<uint8_t> antes;
+  if (!mapa.empty()) {
+    int dw = 0, dh = 0;
+    if (!leerPgm(mapa, dw, dh, m, &err) || dw != w || dh != h) {
+      std::fprintf(stderr, "--mapa quiere un PGM (P5) del mismo tamano que la foto (%d x %d): %s\n", w, h,
+                   err.c_str());
+      return 1;
+    }
+    antes = m;
+  }
+  std::vector<uint8_t> rejilla;
+  int cw = 0, ch = 0;
+  const float frac = anclarTexto(rgba.data(), w, h, m, plano, celda, &rejilla, &cw, &ch, nullptr, juego, flat);
+  std::printf("foto %d x %d · plano de apoyo %.2f · celda %d · rejilla %d x %d\n", w, h, plano, celda, cw, ch);
+  std::printf("apoyados en la pantalla: %.1f%% de la rejilla\n", frac * 100.0f);
+  for (int y = 0; y < ch; y++) {
+    int n = 0;
+    for (int x = 0; x < cw; x++)
+      if (rejilla[(size_t)y * cw + x] >= 128)
+        n++;
+    if (!n)
+      continue;
+    std::printf("  fila %2d (%4.1f%% del alto) %3d celdas ", y, 100.0f * (y + 0.5f) / (float)ch, n);
+    for (int x = 0; x < cw; x++)
+      std::putchar(rejilla[(size_t)y * cw + x] >= 128 ? '#' : '.');
+    std::putchar('\n');
+  }
+  if (!antes.empty()) {
+    int maximo = 0, sumados = 0;
+    long diferencia = 0;
+    for (size_t i = 0; i < m.size(); i++) {
+      const int d = std::abs((int)m[i] - (int)antes[i]);
+      if (d > maximo) maximo = d;
+      if (d > 6) {
+        sumados++;
+        diferencia += d;
+      }
+    }
+    std::printf("mapa tocado en %.1f%% de los puntos · el mas movido %d de 255 · media de los movidos %d\n",
+                100.0 * (double)sumados / (double)m.size(), maximo,
+                sumados ? (int)((double)diferencia / (double)sumados) : 0);
+    escribirPgm((mapa.size() > 4 ? mapa.substr(0, mapa.size() - 4) : mapa) + "-apoyado.pgm", w, h, m);
+  }
+  if (salida.empty() && rejilla.size()) {
+    /* the grid enlarged x8, to see it in an image viewer on top of the photo */
+    const int es = 8;
+    std::vector<uint8_t> g((size_t)cw * es * ch * es, 0);
+    for (int y = 0; y < ch * es; y++)
+      for (int x = 0; x < cw * es; x++)
+        g[(size_t)y * cw * es + x] = rejilla[(size_t)(y / es) * cw + x / es];
+    escribirPgm(foto + "-rotulos.pgm", cw * es, ch * es, g);
+  } else if (!salida.empty() && rejilla.size()) {
+    const int es = 8;
+    std::vector<uint8_t> g((size_t)cw * es * ch * es, 0);
+    for (int y = 0; y < ch * es; y++)
+      for (int x = 0; x < cw * es; x++)
+        g[(size_t)y * cw * es + x] = rejilla[(size_t)(y / es) * cw + x / es];
+    escribirPgm(salida, cw * es, ch * es, g);
+  }
+  return 0;
+}
+
+static int cmdAttrs(const ViewerOpts &o) {
+  Weave w; /* fill() needs no GL context */
+  w.setPanelSize(o.w > 0 ? o.w : 3840, o.h > 0 ? o.h : 2160);
+  w.setEye(EyePose{o.eyeX, o.eyeY, o.eyeZ});
+  const LensField f = lensOfThisUnit(nullptr, *pantallas::monitorOf(o.output));
+  w.setField(f);
+  static const double ndc[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+  static const char *name[4] = {"TL", "TR", "BL", "BR"};
+  std::printf("ojo = %.4f %.4f %.4f cm, panel %dx%d\n", o.eyeX, o.eyeY, o.eyeZ, o.w > 0 ? o.w : 3840,
+              o.h > 0 ? o.h : 2160);
+  std::printf("kx=%.10g ky=%.10g c00=%.10g,%.10g,%.10g px=%.10g slant=%.10g ezEffRef=%.10g fxOverFy=%.10g\n", f.kx,
+              f.ky, f.c00[0], f.c00[1], f.c00[2], f.pxPcm, f.slant, f.ezEffRef, f.fxOverFy);
+  for (int i = 0; i < 4; i++) {
+    CornerAttrs a = w.fill(ndc[i][0], ndc[i][1]);
+    std::printf("%s v2=%.10g,%.10g v3=%.10g,%.10g v4=%.10g,%.10g,%.10g\n", name[i], a.v2[0], a.v2[1], a.v3[0],
+                a.v3[1], a.v4[0], a.v4[1], a.v4[2]);
+  }
+  return 0;
+}
+
+/* ---------------- interlacing computed off screen (without touching the panel) ---------------- */
+
+static int cmdWeavePng(const ViewerOpts &o) {
+  int W = o.w > 0 ? o.w : 3840, H = o.h > 0 ? o.h : 2160;
+  if (!glfwInit()) {
+    std::fprintf(stderr, "[error] glfwInit fallo\n");
+    return 1;
+  }
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+  glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+  glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+  GLFWwindow *win = glfwCreateWindow(64, 64, "odysseyvk-weave", nullptr, nullptr);
+  if (!win) {
+    std::fprintf(stderr, "[error] no se pudo crear un contexto GL\n");
+    glfwTerminate();
+    return 1;
+  }
+  glfwMakeContextCurrent(win);
+  std::printf("[gl] %s / %s\n", (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER));
+
+  std::string err;
+  Weave weave;
+  if (!weave.init(&err)) {
+    std::fprintf(stderr, "[error] shader de trama: %s\n", err.c_str());
+    glfwDestroyWindow(win);
+    glfwTerminate();
+    return 1;
+  }
+  weave.setPanelSize(W, H);
+  weave.setField(lensOfThisUnit());   /* tools/verifica_weave.py gives it the oracle's */
+  weave.setEye(EyePose{o.eyeX, o.eyeY, o.eyeZ});
+  WeaveTuning t{};
+  t.align = o.align;
+  t.pitch = o.pitch;
+  t.weave = !o.no3d;
+  t.topBottom = o.topBottom;
+  weave.setTuning(t);
+  if (!o.noCorr) {
+    weave.setCorrectionsFromPng(o.corrA, o.corrB);   /* parseViewerFlags looked for them */
+  } else {
+    std::printf("[aviso] mapas de correccion desactivados (neutros)\n");
+  }
+
+  GLuint tex = 0;
+  TestSrc pat;
+  bool havePat = false;
+  std::vector<uint8_t> cpu;
+  if (o.solid) {   /* left half of the file red, right one green: the lattice must alternate them */
+    const uint8_t px[16] = {255, 0, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255};
+    tex = glTexFromRGBA(2, 2, px, false);
+  } else if (o.cpuPattern) {   /* same pattern the Vulkan path uses: the output must match */
+    makeTestSbs(cpu, W, H, 0.0, 34.0);
+    tex = glTexFromRGBA(W, H, cpu.data(), true);
+  } else if (!pat.init(&err)) {
+    std::fprintf(stderr, "[error] patron: %s\n", err.c_str());
+    weave.destroy();
+    glfwDestroyWindow(win);
+    glfwTerminate();
+    return 1;
+  } else {
+    havePat = true;
+    pat.createFbo(W, H);
+    tex = pat.render(0.0, 0, 0);
+  }
+  Fbo dst;
+  dst.create(W, H);
+  dst.bind();
+  weave.refreshCorners();
+  weave.draw(tex);
+  glCheckErr("weave.draw");
+  std::vector<uint8_t> buf((size_t)W * (size_t)H * 4u);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
+  glPixelStorei(GL_PACK_ALIGNMENT, 4);
+  std::vector<uint8_t> top((size_t)W * (size_t)H * 4u);
+  for (int y = 0; y < H; y++)
+    std::memcpy(&top[(size_t)y * W * 4u], &buf[(size_t)(H - 1 - y) * W * 4u], (size_t)W * 4u);
+  std::string out = o.outPath.empty() ? "trama.png" : o.outPath;
+  bool ok = glPngSave(out, W, H, top.data());
+  std::printf("[trama] %s (%dx%d)%s\n", out.c_str(), W, H, ok ? "" : "  <-- fallo al escribir");
+  dst.destroy();
+  if (havePat) pat.destroy();
+  weave.destroy();
+  glfwDestroyWindow(win);
+  glfwTerminate();
+  return ok ? 0 : 1;
+}
+
+/* ---------------- the interface's test without a screen ---------------- */
+
+/* ---- the live adjustment channel (see src/ajuste.h) --------------------------------------------- The viewer keeps the
+   keyboard of the panel's screen, and the settings window (another process) talks to it through files. These verbs are the
+   same door from the terminal: they serve to send a number or a network without opening the window, and to read what the
+   viewer is using and what was changed (which is what can be gone over aloud afterwards). There is no socket: they are
+   three files in ~/.local/state/odysseyvk, and the viewer looks at them once every tenth of a second. */
+static void imprimirAjusteYEstado() {
+  const std::string ajuste = ajuste::textoAjuste();
+  if (ajuste.empty())
+    std::printf("no hay canal de ajuste escrito (%s)\n", ajuste::rutaAjuste().c_str());
+  else
+    std::fputs(ajuste.c_str(), stdout);
+  std::string est;
+  if (readSmallFile(ajuste::rutaEstado(), est)) {
+    std::printf("--- lo que el visor esta usando ahora mismo (%s) ---\n", ajuste::rutaEstado().c_str());
+    std::fputs(est.c_str(), stdout);
+  } else {
+    std::printf("--- el visor no ha escrito estado: no hay sesion 3D abierta ---\n");
+  }
+}
+
+static void imprimirModelos() {
+  std::vector<std::string> dirs;
+  const char *home = std::getenv("HOME");
+  const std::string h(home ? home : "/home");
+  dirs.push_back(h + "/.local/share/odysseyvk/models");
+  dirs.push_back("/run/media/rodolfo/067ABD417ABD2DF5/AnalisisOdyssey/modelos");
+  if (const char *e = entornoOdyssey("ODYSSEYVK_MODELOS")) {
+    std::string d;
+    for (char c : std::string(e)) {
+      if (c == ':') { if (!d.empty()) dirs.push_back(d); d.clear(); } else d += c;
+    }
+    if (!d.empty()) dirs.push_back(d);
+  }
+  std::string puesto;
+  for (const auto &kv : ajuste::leerEstado())
+    if (kv.first == "modelo") puesto = kv.second;
+  std::printf("redes que hay en el disco (para `ctl ajuste modelo=RUTA` o la ventana de ajustes):\n");
+  int cont = 0;
+  for (const std::string &d : dirs) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(d, ec)) continue;
+    for (const auto &ent : std::filesystem::directory_iterator(d, ec)) {
+      if (ent.path().extension() != ".onnx") continue;
+      const std::string ruta = ent.path().string();
+      std::printf("  %s  %lld KB%s\n", ruta.c_str(), (long long)(ent.file_size(ec) / 1024),
+                  ruta == puesto ? "   <- puesta ahora mismo" : "");
+      cont++;
+    }
+  }
+  if (!cont) std::printf("  (ninguna: baja alguna con tools/descargar-modelo.sh)\n");
+}
+
+static int cmdEstado() {
+  std::string est;
+  if (!readSmallFile(ajuste::rutaEstado(), est)) {
+    std::printf("el visor no ha escrito estado: no hay sesion 3D abierta (%s)\n", ajuste::rutaEstado().c_str());
+    return 1;
+  }
+  std::fputs(est.c_str(), stdout);
+  return 0;
+}
+
+static int cmdModelos() {
+  imprimirModelos();
+  return 0;
+}
+
+static int cmdAjuste(int argc, char **argv) {
+  if (argc == 0) { imprimirAjusteYEstado(); return 0; }
+  const std::string uno = strLower(argv[0]);
+  if (uno == "limpiar" || uno == "borrar") {
+    std::string err;
+    if (!ajuste::escribir(std::map<std::string, double>(), std::string(), &err)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    std::printf("canal de ajuste vaciado: vuelven a mandar las teclas y la linea de mando\n");
+    return 0;
+  }
+  if (uno == "fabrica" || uno == "revertir" || uno == "reset") {
+    /* the same the «Revertir los cambios de esta red» button of the settings window does, but without a window: it sends
+       ALL the factory numbers to the viewer and removes the note of the network that was set. Factory = what the program
+       brings, corrected with what serve.conf says. */
+    const std::map<std::string, double> base = ajuste::valoresFabrica();
+    std::string err;
+    if (!ajuste::escribir(base, std::string(), &err)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    std::printf("mandados los %d numeros de fabrica (la tabla del programa corregida con %s):\n",
+                (int)base.size(), ajuste::rutaServeConf().c_str());
+    for (const auto &kv : base) std::printf("  %-16s %g\n", kv.first.c_str(), kv.second);
+    /* and the note of the network that was set stops making sense */
+    const std::map<std::string, std::string> est = ajuste::leerEstado();
+    const auto it = est.find("modelo");
+    if (it != est.end() && !it->second.empty() && ajuste::leerPerfiles().count(it->second)) {
+      ajuste::borrarPerfil(it->second, &err);
+      std::printf("quitado el guardado de %s\n", it->second.c_str());
+    }
+    std::printf("si hay una sesion abierta los toma en una decima; si no, esperan a que se abra\n");
+    return 0;
+  }
+  if (uno == "estado") {
+    std::string est;
+    if (!readSmallFile(ajuste::rutaEstado(), est)) {
+      std::printf("el visor no ha escrito estado: no hay sesion 3D abierta\n");
+      return 1;
+    }
+    std::fputs(est.c_str(), stdout);
+    return 0;
+  }
+  if (uno == "modelos" || uno == "redes") { imprimirModelos(); return 0; }
+  std::map<std::string, double> numeros;
+  std::map<std::string, std::string> palabras;
+  std::string modelo;
+  std::string dicho;
+  for (int i = 0; i < argc;) {
+    /* it can be written both ways: `fase 0,004` or `fase=0,004` (as it goes in the file) */
+    std::string k = strLower(argv[i]), valor;
+    const size_t eq = k.find('=');
+    if (eq != std::string::npos) {
+      valor = std::string(argv[i]).substr(eq + 1);
+      k = k.substr(0, eq);
+      i++;
+    } else {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "a %s le falta el valor\n", k.c_str());
+        return 2;
+      }
+      valor = argv[i + 1];
+      i += 2;
+    }
+    if (k == "modelo" || k == "red") {
+      modelo = valor;
+      dicho += "  modelo = " + modelo + "\n";
+      continue;
+    }
+    if (ajuste::esPalabra(k) && !ajuste::esOrden(k)) {
+      /* a word order for the viewer (`dividido_suavizado=no`, `capa=ocultar`...) */
+      palabras[k] = valor;
+      dicho += "  " + k + " = " + valor + "\n";
+      continue;
+    }
+    if (ajuste::esOrden(k)) {
+      /* it is not a number of the viewer's: it is an order for the watcher (`overlay = 1` puts up the desktop overlay,
+         `overlay = 0` removes it). There is also `ctl escritorio poner|quitar`, which is the same */
+      const double num = leerNumero(valor.c_str());
+      numeros[k] = num >= 0.5 ? 1.0 : 0.0;
+      dicho += std::string("  ") + k + " = " + (numeros[k] >= 0.5 ? "1" : "0") +
+               "   /* overlay del escritorio " + std::string(numeros[k] >= 0.5 ? "PUESTO" : "QUITADO") +
+               ": lo atiende el hub, no el visor */\n";
+      continue;
+    }
+    const ajuste::Clave *c = ajuste::buscarClave(k);
+    if (!c) {
+      std::fprintf(stderr, "no conozco ese numero: %s\n", k.c_str());
+      std::fprintf(stderr, "se pueden:");
+      for (const ajuste::Clave &cc : ajuste::claves()) std::fprintf(stderr, " %s", cc.nombre);
+      std::fprintf(stderr, " (y `modelo RUTA.onnx`, o todo con `=`: `fase=0,004`)\n");
+      return 2;
+    }
+    const double num = leerNumero(valor.c_str());
+    double v = num;
+    if (v < c->minimo) v = c->minimo;
+    if (v > c->maximo) v = c->maximo;
+    if (c->entero) v = std::floor(v + 0.5);
+    numeros[k] = v;
+    char b[32];
+    std::snprintf(b, sizeof b, c->entero ? "%.0f" : "%.5f", v);
+    if (v != num) dicho += "  (" + k + " topado a " + c->nombre + ": estaba fuera de " + std::to_string(c->minimo) + ".." + std::to_string(c->maximo) + "  )\n";
+    dicho += std::string("  ") + c->nombre + " = " + b + "   /* " + c->etiqueta + " */\n";
+  }
+  std::string err;
+  if (!ajuste::escribir(numeros, modelo, palabras, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  std::printf("escrito en %s:\n%s", ajuste::rutaAjuste().c_str(), dicho.c_str());
+  std::printf("el visor lo lee en una decima de segundo si esta abierto; si esta cerrado, queda "
+              "esperando a la siguiente sesion\n");
+  return 0;
+}
+
+/* `ctl atajos probar`: registers the hub's global shortcuts, asks the desktop to fire each one (without a keyboard) and
+   checks that they arrive; at the end it leaves them inactive. That way it is known whether the desktop accepts them
+   without putting up a 3D session. `ctl atajos quitar` just leaves them inactive. */
+static int cmdAtajos(int argc, char **argv) {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "probar";
+  if (uno == "quitar" || uno == "soltar") {
+    AtajosGlobales::desactivar();
+    std::printf("atajos globales del hub: inactivos (las teclas vuelven a las aplicaciones)\n");
+    return 0;
+  }
+  AtajosGlobales at;
+  std::string err;
+  if (!at.abrir(&err)) {
+    std::printf("no se pudieron registrar: %s\n", err.c_str());
+    return 1;
+  }
+  std::printf("registrados: %s\n", at.resumen().c_str());
+  int bien = 0;
+  for (const std::string &n : AtajosGlobales::nombres()) {
+    const bool mandado = at.invocar(n);
+    bool llego = false;
+    for (int i = 0; i < 40 && !llego; i++) {   /* up to 400 ms */
+      for (const std::string &p : at.pulsados())
+        if (p == n) llego = true;
+      if (!llego) usleep(10000);
+    }
+    std::printf("  %-10s %s\n", n.c_str(), !mandado ? "el escritorio no acepto la orden de prueba"
+                                           : (llego ? "llega" : "NO llega"));
+    if (llego) bien++;
+  }
+  at.cerrar();
+  std::printf("%d de %zu atajos llegan; quedan inactivos hasta la proxima sesion 3D\n", bien,
+              AtajosGlobales::nombres().size());
+  return bien == (int)AtajosGlobales::nombres().size() ? 0 : 1;
+}
+
+static int cmdPreferencias(int argc, char **argv) {
+  int n = 40;
+  for (int i = 0; i + 1 < argc; i++)
+    if (strLower(argv[i]) == "--ultimos") n = std::atoi(argv[++i]);
+  const std::vector<std::string> lineas = ajuste::historial(n);
+  if (lineas.empty()) {
+    std::printf("todavia no se apunto ningun cambio (%s)\n", ajuste::rutaHistorial().c_str());
+    return 0;
+  }
+  std::printf("ultimos %d cambios guardados en %s:\n", (int)lineas.size(), ajuste::rutaHistorial().c_str());
+  for (const std::string &l : lineas) std::printf("  %s\n", l.c_str());
+  return 0;
+}
+
+/* The overlay FORCED on the monitor's desktop: the same the settings window's button does. `poner` writes `overlay = 1` in
+   the adjustment file and the hub puts up the viewer with its lattice pattern over the desktop (panel in 3D, lens, pill and
+   tracking); `quitar` writes `overlay = 0` and the hub dismisses it through the front door. `estado` tells what the hub is
+   doing. Careful: the adjustment file is an ORDER and is rewritten WHOLE, so this order takes away the loose numbers that
+   were written (the viewer already applied them, it does not miss them). */
+static int cmdEscritorio(int argc, char **argv) {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "estado";
+  if (uno == "estado" || uno == "status" || uno == "info") {
+    const std::map<std::string, std::string> hub = ajuste::leerEstadoHub();
+    if (hub.empty()) {
+      std::printf("el vigilante no ha escrito nada en %s: no hay `odysseyvk serve` corriendo, o es una\n"
+                  "version vieja que aun no cuenta lo suyo (instala la nueva con `make install`)\n",
+                  ajuste::rutaHub().c_str());
+      return 1;
+    }
+    for (const auto &kv : hub) std::printf("  %-10s %s\n", kv.first.c_str(), kv.second.c_str());
+    /* the hub writes there once per second: if the file is old, the service is gone and what it tells is a memory */
+    std::error_code ec;
+    const auto mt = std::filesystem::last_write_time(ajuste::rutaHub(), ec);
+    if (!ec) {
+      const long long viejos = (long long)std::chrono::duration_cast<std::chrono::seconds>(
+                                   std::filesystem::file_time_type::clock::now() - mt).count();
+      std::printf("  %-10s %lld segundos\n", "hace", viejos);
+      if (viejos > 5)
+        std::printf("  (viene viejo: el servicio se paro; lo arrancas con `systemctl --user restart odysseyvk-serve`)\n");
+    }
+    return 0;
+  }
+  double valor = -1.0;
+  if (uno == "poner" || uno == "montar" || uno == "1" || uno == "si") valor = 1.0;
+  else if (uno == "quitar" || uno == "bajar" || uno == "0" || uno == "no") valor = 0.0;
+  else {
+    std::printf("uso: odysseyvk ctl escritorio [poner|quitar|estado]\n");
+    return 2;
+  }
+  std::string err;
+  if (!ajuste::escribir({{"overlay", valor}}, std::string(), &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  std::printf("orden enviada al vigilante: overlay del escritorio %s\n", valor >= 0.5 ? "PUESTO" : "QUITADO");
+  return 0;
+}
+
+/* Turning the 3D off or on from outside: it is the pill's ON/OFF switch sent through a file, the same as clicking the track
+   with the mouse or pressing Ctrl+Shift+1 with the viewer in front. With the lattice off the window stays in its place and
+   the panel goes back to 2D. */
+static int cmd3D(int argc, char **argv) {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "alternar";
+  if (uno == "estado" || uno == "status" || uno == "info") {
+    const std::map<std::string, std::string> est = ajuste::leerEstado();
+    if (est.empty()) {
+      std::printf("no hay visor abierto: %s esta vacio o no existe\n", ajuste::rutaEstado().c_str());
+      return 1;
+    }
+    for (const char *k : {"trama", "capa"}) {
+      const auto it = est.find(k);
+      if (it != est.end()) std::printf("  %-12s %s\n", k, it->second.c_str());
+    }
+    return 0;
+  }
+  std::string valor;
+  if (uno == "apagar" || uno == "quitar" || uno == "0" || uno == "no" || uno == "off") valor = "apagar";
+  else if (uno == "encender" || uno == "poner" || uno == "1" || uno == "si" || uno == "on") valor = "encender";
+  else if (uno == "alternar" || uno == "toggle") valor = "alternar";
+  else {
+    std::printf("uso: odysseyvk ctl 3d [encender|apagar|alternar|estado]\n");
+    return 2;
+  }
+  std::string err;
+  if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"3d", valor}}, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  std::printf("orden enviada al visor: 3D %s (con el visor enfocado es Ctrl+Shift+1, o picar el"
+              " interruptor de la pastilla)\n", valor.c_str());
+  return 0;
+}
+
+/* The legacy mode, through a file. It is the same door as the switch in the settings window's General tab: the lattice goes
+   to the factory numbers, the converter that takes two views out of one is closed and the pill keeps just enough (switch,
+   3D pop-out and support plane). It neither closes nor opens anything: the session that was open goes on, only how the
+   image is put together changes. The value is written in serve.conf, so the next session starts the same way. */
+static int cmdLegado(int argc, char **argv) {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "alternar";
+  if (uno == "estado" || uno == "status" || uno == "info") {
+    const std::map<std::string, std::string> conf = ajuste::leerServeConf();
+    const auto itC = conf.find("legado");
+    std::printf("modo de legado pedido en serve.conf: %s\n",
+                itC == conf.end() ? "no (los numeros finos de siempre mandan)" : itC->second.c_str());
+    const std::map<std::string, std::string> est = ajuste::leerEstado();
+    const auto itV = est.find("legado");
+    if (itV != est.end())
+      std::printf("modo de legado en el visor que esta en la pantalla: %s\n", itV->second.c_str());
+    else
+      std::printf("modo de legado en el visor: no hay visor leyendo el canal (o es de otra version)\n");
+    return 0;
+  }
+  std::string valor;
+  if (uno == "apagar" || uno == "quitar" || uno == "0" || uno == "no" || uno == "off") valor = "apagar";
+  else if (uno == "encender" || uno == "poner" || uno == "1" || uno == "si" || uno == "on") valor = "encender";
+  else if (uno == "alternar" || uno == "toggle") valor = "alternar";
+  else {
+    std::printf("uso: odysseyvk ctl legado [encender|apagar|alternar|estado]\n");
+    return 2;
+  }
+  std::string err;
+  if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"legado", valor}}, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  /* so that it is written for the next session: the watcher reads serve.conf when starting each viewer */
+  if (valor != "alternar") {
+    if (!ajuste::fijarEnServeConf("legado", valor == "encender" ? "si" : "no", &err))
+      std::fprintf(stderr, "[legado] en el visor si, pero no se pudo escribir serve.conf: %s\n", err.c_str());
+    else
+      std::printf("ademas queda escrito en serve.conf (legado = %s) para la proxima sesion\n",
+                  valor == "encender" ? "si" : "no");
+  } else {
+    std::printf("(con `alternar` no se escribe serve.conf: di encender o apagar para que quede para siempre)\n");
+  }
+  std::printf("orden enviada al visor: legado %s\n", valor.c_str());
+  return 0;
+}
+
+/* Showing or hiding the pill without touching the keyboard. It is the same order the Ctrl+Shift+F1 key gives inside the
+   viewer, but sent through a file, and that is why it arrives even if another window kept the screen's keyboard (a
+   full-screen page that piled up on top of the viewer, a game that grabs the keyboard, or the viewer minimised with `Tab`).
+   The lattice and the tracking keep working: the only thing removed is the interface. */
+/* the settings panel and its `cmdAjustes`: in panel_ajustes.cpp (v1.16) */
+
+/* (v1.15) the appids of the installed games (without covers), for integ::vigilar */
+static const std::vector<std::string> &idsJuegosSteam() {
+  static std::vector<std::string> ids;
+  ids.clear();
+  for (const prefs::Juego &j : prefs::juegosSteam(false)) ids.push_back(j.id);
+  return ids;
+}
+
+/* (v1.15) the integrations from the terminal: `ver` (the default) lists each game with its Steam line, what OdysseyVK would
+   put in it and whether it still has to be written, without touching anything; `escribir` does what the panel does: with
+   Steam closed it writes what is missing (with a copy of the file), with Steam open it leaves it for the service */
+/* ---- (v1.18) `odysseyvk mako`: MAKO FG, MAKO's frame generator (see mako.h) ----
+   The FPS menu's and Integraciones' buttons do it (mako::lanzarInstalacion), and it can be done by hand */
+/* (v1.18) `odysseyvk efectos [lista|describir NOMBRE|compilar NOMBRE|ajustes [APPID]]`: the ReShade effects (efectos.h) */
+static int cmdEfectos(int argc, char **argv) {
+  const std::string que = argc > 0 ? argv[0] : "lista";
+  const auto disp = efectos::disponibles();
+  if (que == "lista") {
+    std::printf("carpeta: %s\n", efectos::carpeta().empty() ? "(ninguna)" : efectos::carpeta().c_str());
+    for (const auto &[n, r] : disp) std::printf("  %-34s %s\n", n.c_str(), r.c_str());
+    std::printf("%zu efectos\n", disp.size());
+    return 0;
+  }
+  if (que == "ajustes") {
+    const std::string app = argc > 1 ? argv[1] : "";
+    const efectos::Ajustes a = efectos::cargar(app);
+    std::printf("%s (%s) · puestos: %s\n", efectos::rutaAjustes(app).c_str(), a.propio ? "del juego" : "de todos", a.puestos ? "si" : "no");
+    for (const efectos::Efecto &e : a.lista) {
+      std::printf("  %s %s\n", e.activo ? "[x]" : "[ ]", e.nombre.c_str());
+      for (const auto &kv : e.valores) std::printf("      %s = %s\n", kv.first.c_str(), kv.second.c_str());
+    }
+    return 0;
+  }
+  if ((que == "describir" || que == "compilar") && argc > 1) {
+    const auto it = disp.find(argv[1]);
+    if (it == disp.end()) {
+      std::fprintf(stderr, "no hay %s.fx en %s\n", argv[1], efectos::carpeta().c_str());
+      return 1;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    if (que == "compilar") {
+      auto c = efectos::compilar(it->second, 3840, 2160, {});
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      if (!c->ok) {
+        std::printf("%s: NO compila (%.0f ms)\n%s\n", argv[1], ms, c->error.c_str());
+        return 1;
+      }
+      size_t palabras = 0;
+      for (const auto &kv : c->spirv) palabras += kv.second.size();
+      std::printf("%s: compila en %.0f ms · %zu puntos de entrada, %zu palabras de SPIR-V\n", argv[1], ms, c->spirv.size(), palabras);
+      return 0;
+    }
+    const efectos::Descripcion d = efectos::describir(it->second);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("%s (%.0f ms): %s%s%s\n", argv[1], ms, d.ok ? "bien" : d.error.c_str(), d.usaProfundidad ? " · usa la profundidad" : "",
+                d.computo ? " · con pases de computo" : "");
+    for (const efectos::Control &c : d.controles)
+      std::printf("  %-22s %-6s x%d  %g..%g paso %g  de fabrica %g %g  «%s»%s\n", c.nombre.c_str(),
+                  c.tipo == efectos::Control::Bool ? "bool" : c.tipo == efectos::Control::Entero ? "entero" : c.tipo == efectos::Control::Lista ? "lista" : "real",
+                  c.componentes, c.minimo, c.maximo, c.paso, c.defecto[0], c.defecto[1], c.rotulo.c_str(),
+                  c.opciones.empty() ? "" : (" · " + std::to_string(c.opciones.size()) + " opciones").c_str());
+    return d.ok ? 0 : 1;
+  }
+  /* (v1.18) the public sources: checking what is missing from each one and downloading only that (efectos_fuentes.cpp) */
+  if (que == "fuentes") {
+    std::vector<std::string> ids(argv + 1, argv + argc);
+    return efectos::comprobarFuentes(ids, true);
+  }
+  if (que == "limpiar") {
+    std::printf("%d duplicados borrados de lo bajado\n", efectos::limpiarDuplicados(true));
+    return 0;
+  }
+  if (que == "quitar" && argc > 1) {   /* (v1.18) a public source's files, to Quitadas/ID */
+    std::string err;
+    int n = 0;
+    if (!efectos::quitarFuente(argv[1], &n, &err)) {
+      std::fprintf(stderr, "no se pudo: %s\n", err.c_str());
+      return 1;
+    }
+    std::printf("%d archivos de %s quitados (estan en %s/Quitadas/%s)\n", n, argv[1], efectos::carpeta().c_str(), argv[1]);
+    return 0;
+  }
+  if (que == "bajar" && argc > 1) {
+    std::string err;
+    if (!efectos::bajarFuente(argv[1], &err)) {
+      std::fprintf(stderr, "no se pudo: %s\n", err.c_str());
+      return 1;
+    }
+    return 0;
+  }
+  std::fprintf(stderr, "uso: odysseyvk efectos [lista | describir NOMBRE | compilar NOMBRE | ajustes [APPID] | fuentes [ID...] | bajar ID | quitar ID | limpiar]\n");
+  return 2;
+}
+
+/* (v1.18) `odysseyvk ctl efectos ENTRADA.png SALIDA.png [--prof PROF.png] [--veces N] [EFECTO...]`: the effects chain on
+   the card, without a window: the image as if it were a frame of the game (in BGRA, as it arrives from KWin) and the depth
+   from a greyscale PNG (white = near, like the 3D's map). Without named effects, those of all the games (set even if they
+   are not). It writes the output and how long it takes */
+static int cmdPruebaEfectos(int argc, char **argv) {
+  if (argc < 2) {
+    std::fprintf(stderr, "uso: odysseyvk ctl efectos ENTRADA.png SALIDA.png [--prof PROF.png] [--veces N] [EFECTO...]\n");
+    return 2;
+  }
+  const std::string entrada = argv[0], salida = argv[1];
+  std::string rutaProf;
+  int veces = 1, salW = 0, salH = 0;
+  std::vector<std::string> nombres;
+  for (int i = 2; i < argc; i++) {
+    const std::string a = argv[i];
+    if (a == "--prof" && i + 1 < argc) rutaProf = argv[++i];
+    else if (a == "--veces" && i + 1 < argc) veces = std::max(1, std::atoi(argv[++i]));
+    else if (a == "--salida" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &salW, &salH);   /* (v1.23) the background, larger than the input */
+    else nombres.push_back(a);
+  }
+  int w = 0, h = 0;
+  std::vector<uint8_t> rgba;
+  if (!pngLoadRGBA(entrada, w, h, rgba)) {
+    std::fprintf(stderr, "no se pudo leer %s\n", entrada.c_str());
+    return 1;
+  }
+  efectos::Ajustes aj;
+  if (nombres.empty()) {
+    aj = efectos::cargar("");
+  } else {
+    const efectos::Ajustes fab = efectos::deFabrica();
+    for (const std::string &escrito : nombres) {
+      /* (v1.18) with values: NOMBRE:Clave=valor,Clave=valor (the upscaling: OdysseyVK_Reescalado:Paso=2,Nitidez=0.5) */
+      const size_t dp = escrito.find(':');
+      const std::string n = escrito.substr(0, dp);
+      efectos::Efecto e;
+      e.nombre = n;
+      for (const efectos::Efecto &f : fab.lista)
+        if (f.nombre == n) e = f;
+      for (size_t i = dp == std::string::npos ? escrito.size() : dp + 1; i < escrito.size();) {
+        const size_t fin = std::min(escrito.find(',', i), escrito.size()), ig = escrito.find('=', i);
+        if (ig != std::string::npos && ig < fin) e.fijar(escrito.substr(i, ig - i), escrito.substr(ig + 1, fin - ig - 1));
+        i = fin + 1;
+      }
+      e.activo = true;
+      aj.lista.push_back(e);
+    }
+  }
+  aj.puestos = true;
+  VkDev dev;
+  std::string err;
+  if (!dev.init({}, &err) || !dev.createDevice({}, VK_NULL_HANDLE, &err)) {
+    std::fprintf(stderr, "Vulkan: %s\n", err.c_str());
+    return 1;
+  }
+  std::printf("tarjeta: %s · %dx%d\n", dev.deviceName().c_str(), w, h);
+  /* uploads an RGBA image to an image on the card (in GENERAL), with its format */
+  auto subir = [&](const std::vector<uint8_t> &px, int iw, int ih, VkFormat f, size_t bpp, VkImg &out) -> bool {
+    if (!dev.createImage(iw, ih, f, VK_IMAGE_USAGE_SAMPLED_BIT, out, &err)) return false;
+    VkBuffer b = VK_NULL_HANDLE;
+    VkDeviceMemory m = VK_NULL_HANDLE;
+    if (!dev.createBuffer((VkDeviceSize)iw * ih * bpp, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, b, m, &err))
+      return false;
+    void *p = nullptr;
+    vkMapMemory(dev.device(), m, 0, VK_WHOLE_SIZE, 0, &p);
+    std::memcpy(p, px.data(), (size_t)iw * ih * bpp);
+    vkUnmapMemory(dev.device(), m);
+    VkCommandBuffer cb = dev.beginOneTime(&err);
+    VkImageMemoryBarrier ba{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    ba.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, ba.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ba.srcQueueFamilyIndex = ba.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    ba.image = out.img, ba.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, ba.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ba);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.imageExtent = {(uint32_t)iw, (uint32_t)ih, 1};
+    vkCmdCopyBufferToImage(cb, b, out.img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    const bool ok = dev.endOneTime(cb, &err);
+    vkDestroyBuffer(dev.device(), b, nullptr);
+    vkFreeMemory(dev.device(), m, nullptr);
+    return ok;
+  };
+  std::vector<uint8_t> bgra = rgba;
+  for (size_t k = 0; k < bgra.size(); k += 4) std::swap(bgra[k], bgra[k + 2]);
+  VkImg fuente, prof;
+  if (!subir(bgra, w, h, VK_FORMAT_B8G8R8A8_UNORM, 4, fuente)) {
+    std::fprintf(stderr, "fuente: %s\n", err.c_str());
+    return 1;
+  }
+  int pw = 0, ph = 0;
+  if (!rutaProf.empty()) {
+    std::vector<uint8_t> pr;
+    if (!pngLoadRGBA(rutaProf, pw, ph, pr)) {
+      std::fprintf(stderr, "no se pudo leer %s\n", rutaProf.c_str());
+      return 1;
+    }
+    std::vector<uint8_t> rg((size_t)pw * ph * 2);
+    for (size_t k = 0; k < (size_t)pw * ph; k++) rg[k * 2] = rg[k * 2 + 1] = pr[k * 4];
+    if (!subir(rg, pw, ph, VK_FORMAT_R8G8_UNORM, 2, prof)) {
+      std::fprintf(stderr, "profundidad: %s\n", err.c_str());
+      return 1;
+    }
+  }
+  int rc = 0;
+  {
+    CadenaEfectos cadena;
+    cadena.iniciar(&dev);
+    cadena.ajustar(aj);
+    cadena.fijarSalida(salW, salH);
+    const int ow = salW > 0 && salH > 0 ? salW : w, oh = salW > 0 && salH > 0 ? salH : h;
+    VkImageView vista = VK_NULL_HANDLE;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (!cadena.preparar(w, h, &vista) && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(20)) ::usleep(5000);
+    const double msArmar = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("%s (lista en %.0f ms)\n", cadena.resumen().c_str(), msArmar);
+    if (!vista) {
+      std::fprintf(stderr, "la cadena no quedo lista\n");
+      rc = 1;
+    } else {
+      double mejor = 1e9;
+      for (int v = 0; v < veces; v++) {
+        VkCommandBuffer cb = dev.beginOneTime(&err);
+        const auto t1 = std::chrono::steady_clock::now();
+        cadena.grabar(cb, fuente.img, w, h, prof.img, pw, ph);
+        dev.endOneTime(cb, &err);
+        vkDeviceWaitIdle(dev.device());
+        mejor = std::min(mejor, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count());
+      }
+      std::printf("una pasada: %.2f ms (la mejor de %d, con el envio)\n", mejor, veces);
+      VkBuffer b = VK_NULL_HANDLE;
+      VkDeviceMemory m = VK_NULL_HANDLE;
+      dev.createBuffer((VkDeviceSize)ow * oh * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, b, m, &err);
+      VkCommandBuffer cb = dev.beginOneTime(&err);
+      VkBufferImageCopy c{};
+      c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+      c.imageExtent = {(uint32_t)ow, (uint32_t)oh, 1};
+      vkCmdCopyImageToBuffer(cb, cadena.imagenSalida(), VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
+      dev.endOneTime(cb, &err);
+      vkDeviceWaitIdle(dev.device());
+      void *p = nullptr;
+      vkMapMemory(dev.device(), m, 0, VK_WHOLE_SIZE, 0, &p);
+      std::vector<uint8_t> out((size_t)ow * oh * 4);
+      std::memcpy(out.data(), p, out.size());
+      vkUnmapMemory(dev.device(), m);
+      vkDestroyBuffer(dev.device(), b, nullptr);
+      vkFreeMemory(dev.device(), m, nullptr);
+      for (size_t k = 3; k < out.size(); k += 4) out[k] = 255;
+      if (!glPngSave(salida, ow, oh, out.data())) rc = 1;
+      double dif = 0.0;
+      if (ow == w && oh == h)
+        for (size_t k = 0; k < out.size(); k++)
+          if (k % 4 != 3) dif += std::abs((int)out[k] - (int)rgba[k]);
+      std::printf("salida: %s (%dx%d) · diferencia media con la entrada %.2f/255\n", salida.c_str(), ow, oh, dif / ((double)w * h * 3));
+    }
+    cadena.destruir();
+  }
+  dev.destroyImg(fuente);
+  if (prof.valid()) dev.destroyImg(prof);
+  return rc;
+}
+
+static int cmdMako(int argc, char **argv) {
+  const std::string que = argc > 0 ? argv[0] : "estado";
+  /* (v1.18) `odysseyvk mako dll`: Lossless Scaling's DLL noted in [global] of MAKO's conf.toml, if it is in Steam */
+  if (que == "dll") {
+    bool escrita = false;
+    std::string err;
+    const std::string dll = mako::asegurarDll(&escrita, &err);
+    if (dll.empty()) std::printf("Lossless Scaling no esta en Steam: no hay DLL que apuntar\n");
+    else if (!err.empty()) std::printf("%s\n  no se pudo apuntar en %s: %s\n", dll.c_str(), mako::rutaConf().c_str(), err.c_str());
+    else std::printf("%s\n  %s en %s\n", dll.c_str(), escrita ? "apuntada" : "ya estaba apuntada", mako::rutaConf().c_str());
+    std::printf("lsfg-vk (el Lossless Scaling de Linux): %s\n", mako::lsfgVkInstalado() ? "instalado; donde manda MAKO se apaga con DISABLE_LSFGVK=1" : "no esta instalado");
+    return dll.empty() || !err.empty() ? 1 : 0;
+  }
+  if (que == "instalar") {
+    std::printf("MAKO FG %s: %ld bytes de %s\n  a %s\n", mako::kVersionGenerador, mako::bytesGenerador(),
+                mako::origenGenerador().c_str(), mako::carpetaGenerador().c_str());
+    std::fflush(stdout);
+    int dicho = -1;
+    std::string err;
+    const bool bien = mako::instalarGenerador(&err, [&](long h, long t) {
+      const int pc = t > 0 ? (int)(100 * h / t) : 0;
+      if (pc / 10 != dicho / 10) {
+        dicho = pc;
+        std::printf("  %d %%\n", pc);
+        std::fflush(stdout);
+      }
+    });
+    if (!bien) {
+      std::fprintf(stderr, "no se pudo instalar MAKO FG: %s\n", err.c_str());
+      return 1;
+    }
+    std::printf("listo: %s\n", mako::hostPropio().c_str());
+    return 0;
+  }
+  if (que == "quitar") {
+    std::string err;
+    if (!mako::quitarGenerador(&err)) {
+      std::fprintf(stderr, "no se pudo quitar: %s\n", err.c_str());
+      return 1;
+    }
+    std::printf("quitado: %s\n", mako::carpetaGenerador().c_str());
+    return 0;
+  }
+  /* (v1.18) Rodolfo: «tambien añade desinstalador de mako». The whole MAKO: OdysseyVK's MAKO FG and MAKO's layer (its
+     package with pacman, which asks for the password with pkexec, or its uninstaller if it was installed per user). Its
+     configuration (~/.config/mako-render) stays */
+  if (que == "desinstalar") {
+    avisoEscritorio(idioma::tr("Desinstalando MAKO"), idioma::tr("Se pide tu clave para quitar su paquete del sistema."));
+    std::string err;
+    if (!mako::hostPropio().empty() && !mako::quitarGenerador(&err)) std::fprintf(stderr, "MAKO FG: %s\n", err.c_str());
+    const char *home = std::getenv("HOME");
+    const std::string suyo = std::string(home ? home : "") + "/.local/bin/mako-installer";
+    const std::string lib = mako::biblioteca();
+    int rc = 0;
+    std::string como = "nada que quitar";
+    if (fileExists(suyo)) {
+      como = suyo + " --uninstall";
+      rc = std::system((comilla(suyo) + " --uninstall").c_str());
+    } else if (!lib.empty()) {
+      /* the pacman packages that bring its library (and the 32-bit one if it is there) */
+      std::string paquetes;
+      for (const std::string &l : {lib, std::string("/usr/lib32/libmako-render.so")}) {
+        if (!fileExists(l)) continue;
+        if (FILE *f = ::popen(("pacman -Qqo " + comilla(l) + " 2>/dev/null").c_str(), "r")) {
+          char b[256];
+          while (std::fgets(b, sizeof b, f)) {
+            std::string p = strTrim(b);
+            if (!p.empty() && paquetes.find(" " + p + " ") == std::string::npos) paquetes += " " + p + " ";
+          }
+          ::pclose(f);
+        }
+      }
+      if (!strTrim(paquetes).empty()) {
+        como = "pacman -R" + paquetes;
+        rc = std::system(("pkexec pacman -R --noconfirm" + paquetes).c_str());
+      } else {
+        como = "no se sabe quien puso " + lib;
+        rc = 1;
+      }
+    }
+    std::printf("MAKO: %s → %s\n", como.c_str(), rc == 0 ? "hecho" : "no se quito");
+    avisoEscritorio(idioma::tr(rc == 0 ? "MAKO desinstalado" : "MAKO no se quitó"),
+                    rc == 0 ? std::string(idioma::tr("Su configuración sigue en ~/.config/mako-render."))
+                            : idioma::trf("No se dio la clave o no se pudo: {}", {como}));
+    return rc == 0 ? 0 : 1;
+  }
+  if (que != "estado") {
+    std::fprintf(stderr, "uso: odysseyvk mako [estado|instalar|quitar|desinstalar]\n");
+    return 2;
+  }
+  const std::string sis = mako::hostSistema(), propio = mako::hostPropio(), juegos = mako::hostParaJuegos();
+  std::printf("la capa de MAKO: %s\n", mako::instalado() ? "instalada" : "no esta");
+  std::printf("su generador (junto a su biblioteca): %s\n", sis.empty() ? "no esta" : sis.c_str());
+  std::printf("el de OdysseyVK (%s): %s\n", mako::carpetaGenerador().c_str(), propio.empty() ? "no esta" : propio.c_str());
+  std::printf("a los juegos con MAKO: %s\n",
+              !juegos.empty() ? ("MAKO_FG_HOST=" + juegos).c_str() : (sis.empty() ? "nada (no hay generador)" : "nada (MAKO tiene el suyo)"));
+  const mako::Instalacion in = mako::leerInstalacion();
+  if (in.enMarcha) std::printf("instalando: %ld de %ld bytes\n", in.hecho, in.total);
+  else if (!in.error.empty()) std::printf("la ultima instalacion fallo: %s\n", in.error.c_str());
+  return 0;
+}
+
+static int cmdIntegraciones(int argc, char **argv) {
+  const std::string que = argc > 0 ? argv[0] : "ver";
+  std::vector<std::string> ids;
+  std::map<std::string, std::string> nombres;
+  for (const prefs::Juego &j : prefs::juegosSteam(false)) ids.push_back(j.id), nombres[j.id] = j.nombre;
+  if (que == "detectar") {   /* (v1.18) what the tab's «Detectar» button finds (integ::detectarParametros) */
+    const std::vector<integ::Detectado> v = integ::detectarParametros(integ::cargar());
+    for (const integ::Detectado &d : v) std::printf("  %-40s %s\n", d.pieza.c_str(), d.origen.c_str());
+    std::printf("%zu parametros de otros programas\n", v.size());
+    return 0;
+  }
+  if (que == "escribir") {
+    const integ::Resultado r = integ::aplicar(ids, true);
+    if (!r.ok) {
+      std::fprintf(stderr, "no se pudo escribir en Steam: %s\n", r.error.c_str());
+      return 1;
+    }
+    if (r.escritos > 0) {
+      std::printf("escritas las opciones de lanzamiento de %d juegos en Steam (copia de antes: %s):\n", r.escritos,
+                  r.respaldo.c_str());
+      for (const std::string &id : r.cuales) std::printf("  %s  %s\n", id.c_str(), nombres[id].c_str());
+    } else if (r.pendientes > 0) {
+      std::printf("%d juegos por escribir, pero Steam esta abierto: el servicio los escribe al cerrarlo\n", r.pendientes);
+    } else {
+      std::printf("Steam ya tiene lo de las integraciones: nada que escribir\n");
+    }
+    return 0;
+  }
+  if (que == "esperar") {
+    /* what the service does, here and with the log in sight: every two seconds, until it writes or 30 s */
+    integ::Vigia v;
+    for (int k = 0; k < 15; k++) {
+      integ::Resultado r;
+      const bool hizo = integ::vigilar(v, idsJuegosSteam, r);
+      std::printf("[%2ds] marca %s · Steam %s · cerrado %d %s\n", 2 * k, integ::hayMarca() ? "puesta" : "no",
+                  integ::steamAbierto() ? "abierto" : "cerrado", v.sinSteam,
+                  hizo ? (r.ok ? ("· escritos " + std::to_string(r.escritos)).c_str() : ("· error: " + r.error).c_str()) : "");
+      std::fflush(stdout);
+      if (hizo && r.ok) return 0;
+      ::sleep(2);
+    }
+    return 1;
+  }
+  if (que == "linea" && argc > 1) {
+    /* how a Steam line is read and how OdysseyVK would write it again (with everyone's for what it does not say) */
+    integ::Leida l;
+    if (!integ::leerLinea(argv[1], l)) {
+      std::printf("no se sabe leer: se dejaria como esta\n");
+      return 0;
+    }
+    integ::Ajustes a = integ::efectivo(integ::cargar(), "");
+    for (const auto &[k, v] : l.ajustes) {
+      std::printf("  %-18s %s\n", k.c_str(), v.c_str());
+      a[k] = v;
+    }
+    if (!l.nfExe.empty()) std::printf("  %-18s %s\n", "(nf_exe)", l.nfExe.c_str());
+    if (!l.nfGpu.empty()) std::printf("  %-18s %s\n", "(nf_gpu)", l.nfGpu.c_str());
+    for (const integ::TarjetaJuego &tj : integ::tarjetasParaJuego())
+      std::printf("  %-18s %s · %s · %s · PCIe %d.0 x%d%s\n", "(una tarjeta)", tj.pci.c_str(), tj.ids.c_str(), tj.nombre.c_str(),
+                  tj.gen, tj.ancho, (std::string(tj.delMonitor ? " · la del monitor 3D" : "") + (tj.predeterminada ? " · la predeterminada" : "") +
+                   (tj.filtro.empty() ? " · sin un nombre seguro" : "")).c_str());
+    integ::Secundaria s;
+    if (integ::secundariaNf(s, a.count("juego_tarjeta") ? a.at("juego_tarjeta") : std::string()))
+      std::printf("  %-18s %s · %s · PCIe %d.0 x%d (la tarjeta puede x%d)%s\n", "(la segunda)", s.valor().c_str(), s.nombre.c_str(),
+                  s.gen, s.ancho, s.anchoTarjeta, s.delMonitor ? " · da tambien el monitor 3D" : "");
+    std::printf("OdysseyVK: %s\n", integ::linea(a, l.nfExe, l.nfGpu, l.makoRender).c_str());
+    return 0;
+  }
+  /* (v1.34) `integraciones superposicion`: turns it on now, with Steam closed */
+  if (que == "superposicion" || que == "overlay") {
+    std::string resp, errS;
+    const std::vector<std::string> ap = integ::superposicionApagada(idsJuegosSteam());
+    const std::vector<std::string> cuales = integ::encenderSuperposicion(idsJuegosSteam(), &resp, &errS);
+    std::printf("con gamescope y la superposicion apagada: %zu · encendidas: %zu%s%s\n", ap.size(), cuales.size(), errS.empty() ? "" : " · ", errS.c_str());
+    return errS.empty() ? 0 : 1;
+  }
+  if (que != "ver") {
+    std::fprintf(stderr, "uso: odysseyvk integraciones [ver|escribir|linea TEXTO]\n");
+    return 2;
+  }
+  std::map<std::string, std::string> steam;
+  std::string err;
+  if (!integ::leerSteam(steam, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  integ::Estado e = integ::cargar();
+  integ::sincronizar(e, ids, steam);   /* only to look: it is not stored */
+  const auto pend = integ::porEscribir(e, ids, steam);
+  std::printf("%s · Steam %s · %zu juegos · %zu por escribir\n", integ::rutaLocalconfig().c_str(),
+              integ::steamAbierto() ? "abierto" : "cerrado", ids.size(), pend.size());
+  for (const std::string &id : ids) {
+    const auto s = steam.find(id);
+    const std::string cur = s == steam.end() ? std::string() : s->second;
+    const auto j = e.juegos.find(id);
+    std::printf("%s  %s\n    en Steam:  %s\n", id.c_str(), nombres[id].c_str(), cur.empty() ? "(nada)" : cur.c_str());
+    if (j != e.juegos.end() && j->second.propia) {
+      std::printf("    no se sabe leer: se deja como esta\n");
+      continue;
+    }
+    if (j != e.juegos.end() && !j->second.propios.empty()) {
+      std::string p;
+      for (const auto &[k, v] : j->second.propios) p += (p.empty() ? "" : " · ") + k + "=" + v;
+      std::printf("    lo suyo:   %s\n", p.c_str());
+    }
+    /* (v1.18) with anticheat, OdysseyVK's layer does not go into the game (integ::efectivo) */
+    if (const std::string ac = integ::sinCapa(id); !ac.empty())
+      std::printf("    anticheat: %s → sin la capa de OdysseyVK (la profundidad, de la red)\n", ac.c_str());
+    const std::string l = integ::linea(integ::paraLinea(e, id), integ::exeDe(e, id), integ::gpuDe(e, id), integ::makoEscalaDe(e, id));
+    std::printf("    OdysseyVK: %s%s\n", l.empty() ? "(nada)" : l.c_str(), pend.count(id) ? "   ← por escribir" : "");
+  }
+  return 0;
+}
+
+
+static int cmdCapa(int argc, char **argv) {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "alternar";
+  if (uno == "estado" || uno == "status" || uno == "info") {
+    const std::map<std::string, std::string> est = ajuste::leerEstado();
+    if (est.empty()) {
+      std::printf("no hay visor abierto: %s esta vacio o no existe\n", ajuste::rutaEstado().c_str());
+      return 1;
+    }
+    for (const char *k : {"capa", "trama", "facetracking"}) {
+      const auto it = est.find(k);
+      if (it != est.end()) std::printf("  %-12s %s\n", k, it->second.c_str());
+    }
+    std::printf("  (se oculta y se muestra con Ctrl+Shift+F1 si el visor tiene el teclado, o con este"
+                " mismo comando)\n");
+    return 0;
+  }
+  std::string valor;
+  if (uno == "ocultar" || uno == "quitar" || uno == "0" || uno == "no" || uno == "off") valor = "ocultar";
+  else if (uno == "mostrar" || uno == "poner" || uno == "1" || uno == "si" || uno == "on") valor = "mostrar";
+  else if (uno == "alternar" || uno == "toggle") valor = "alternar";
+  else {
+    std::printf("uso: odysseyvk ctl capa [ocultar|mostrar|alternar|estado]\n");
+    return 2;
+  }
+  std::string err;
+  if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"capa", valor}}, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  std::printf("orden enviada al visor: pastilla %s (la trama sigue tejiendose; con el viso enfocado es"
+              " la tecla Ctrl+Shift+F1)\n", valor.c_str());
+  return 0;
+}
+
+static int cmdHudSelfTest(int argc, char **argv) {
+  ViewerOpts o{};
+  if (!parseViewerFlags(argc, argv, o)) return 2;
+  Hud hud;
+  std::string err;
+  if (!hud.buildAtlas(&err)) {
+    std::fprintf(stderr, "[interfaz] no se pudo armar el atlas: %s\n", err.c_str());
+    return 1;
+  }
+  const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
+  /* (v1.16) ODYSSEYVK_HUD_ASK=0: without the question's card (the pill and its menus alone) */
+  hud.state().ask = !(std::getenv("ODYSSEYVK_HUD_ASK") && std::getenv("ODYSSEYVK_HUD_ASK")[0] == '0');
+  /* (v1.16) ODYSSEYVK_HUD_PASTILLA=0: without the pill (as in the service, which only puts up the card) */
+  if (const char *pa = std::getenv("ODYSSEYVK_HUD_PASTILLA")) hud.state().overlayOn = pa[0] != '0';
+  /* (v1.17) ODYSSEYVK_HUD_FPS=1|2: the FPS box (1 = with DLSS, 2 = with the network over a game) */
+  if (const char *fp = std::getenv("ODYSSEYVK_HUD_FPS"))
+    hud.state().fpsModo = std::atoi(fp), hud.state().fpsJuego = 118.0f, hud.state().fpsCapa = 59.0f, hud.state().fg.enPantalla = 177.0f;
+  /* (v1.69) ODYSSEYVK_HUD_DLSS=1: with DLSS's depth in use (the word under the box) */
+  if (std::getenv("ODYSSEYVK_HUD_DLSS")) hud.state().dlssLive = true, hud.state().depthSource = 1;
+  /* (v1.18) ODYSSEYVK_HUD_FPS_ESTILO=0..4: the FPS monitor's style (Hud::State::fpsEstilo) */
+  if (const char *fe = std::getenv("ODYSSEYVK_HUD_FPS_ESTILO")) hud.state().fpsEstilo = std::max(0, std::min(4, std::atoi(fe)));
+  /* (v1.17) ODYSSEYVK_HUD_MONITOR=1: the box with example watched rows (what was measured here on 27 Nov) */
+  if (std::getenv("ODYSSEYVK_HUD_MONITOR"))
+    hud.state().monitor = {{"RTX 4090", {{"95", "%"}, {"73", "°C"}, {"8,3", "GB"}, {"366", "W"}}},
+                           {"RTX 5080", {{"12", "%"}, {"38", "°C"}, {"1,2", "GB"}, {"28", "W"}}},
+                           {"CPU", {{"40", "%"}, {"79", "°C"}}},
+                           {"RAM", {{"38,9", "GB"}}},
+                           {idioma::tr("Cuadro"), {{"8,5", "ms"}}}};
+  /* (v1.18) with the frame time row: without DLSS, the box splits the FPS into real, generated and on screen */
+  if (std::getenv("ODYSSEYVK_HUD_MONITOR")) hud.state().fg.tiempoCuadro = true;
+  /* (v1.69) ODYSSEYVK_HUD_BORDE=Y: the right edge can be touched, and it was at that height (window pixels) */
+  if (const char *bo = std::getenv("ODYSSEYVK_HUD_BORDE")) hud.state().fgEdge = true, hud.state().fgEdgeY = (float)std::atof(bo);
+  /* (v1.18) ODYSSEYVK_HUD_MENU_FG=1..10: the frame generation menu open (1 = MAKO in the game, x3 on with MAKO FG; 2 = MAKO
+     not loaded in the game; 3 = without MAKO; 4 = without MAKO FG installed, with LSFG, as on Rodolfo's machine, with its
+     install button; 5 = installing it, at 40 %; 6 = installed, but the game was opened without it; 7 = without MAKO FG or
+     LSFG and without a game below) */
+  if (const char *mf = std::getenv("ODYSSEYVK_HUD_MENU_FG")) {
+    Hud::State::Fg &g = hud.state().fg;
+    const int caso = std::atoi(mf);
+    hud.state().menuFg = true;
+    g.mako = caso != 3, g.generador = caso != 4 && caso != 5 && caso != 7, g.lsfg = caso != 7;
+    g.enJuego = caso == 1 || caso == 4 || caso == 5 || caso == 6, g.exe = caso == 7 ? "" : "Raji-Win64-Shipping.exe";
+    g.puesta = caso == 1, g.multiplicador = 3, g.flujo = 85, g.rendimiento = true, g.modelo = caso == 4 || caso == 5 ? 0 : 1;
+    g.generadorJuego = caso != 6, g.instalando = caso == 5, g.avance = 0.4f;
+    g.enPantalla = 180.0f;
+    /* (v1.18) 8 = without Lossless Scaling (without a model row) and the automatic part already tested; 9 = the test in
+       progress; 10 = over a video (the videos' generation, x3 on) */
+    if (caso == 1 || caso == 8) g.automatico = "Flujo 85 % · sin modo rendimiento · probado solo";
+    if (caso == 8 || caso == 9) g.lsfg = false, g.enJuego = true, g.puesta = true;
+    if (caso == 9) g.automatico = "probando Flujo 75 % · sin modo rendimiento (3 de 4)…";
+    if (caso == 10) g.video = true, g.videoPuesta = true, g.videoMult = 3, g.exe.clear(), g.lsfg = false, g.reescala = true, g.reescalaDicho = "1080p → 3840×2160 · FSR 1", g.reescalaFinal = 0;
+  }
+  /* (v1.18) ODYSSEYVK_HUD_FG_CUENTA=reales,generados: what MAKO's counter gives in the FPS box */
+  if (const char *fc = std::getenv("ODYSSEYVK_HUD_FG_CUENTA")) {
+    float r = 0.0f, g = 0.0f;
+    if (std::sscanf(fc, "%f,%f", &r, &g) == 2) hud.state().fg.reales = r, hud.state().fg.generados = g;
+  }
+  hud.state().controlOjo = true;
+  hud.state().rastreoVivo = true;
+  hud.state().hud = 3;
+  hud.state().legado = o.legado;   /* `--legado` in the test: the left slider changes name */
+  /* the pill's «do not ask again» checkbox: in sight and ticked, which is the wide case. ODYSSEYVK_HUD_RECORDAR=0 removes
+     it (viewer launched by hand) and =2 leaves it in sight unticked. */
+  const char *rec = std::getenv("ODYSSEYVK_HUD_RECORDAR");
+  hud.state().recordarVisible = !(rec && rec[0] == '0');
+  hud.state().recordar = !(rec && rec[0] == '2');
+  hud.state().remember = rec && rec[0] == '1';
+  /* the icon buttons: ODYSSEYVK_HUD_MODO=0 removes them, 1 = normal video set, 2 = split, 3 = smoothed split */
+  /* (v1.18) ODYSSEYVK_HUD_PASTILLA2D=EFECTOS[,MULT]: the pill of a screen without 3D, with the effects set (1) or not (0)
+     and MAKO's generation at that multiplier (0 = off; without it, there is no MAKO or game) */
+  if (const char *p2 = std::getenv("ODYSSEYVK_HUD_PASTILLA2D")) {
+    hud.state().pastilla2D = true;
+    hud.state().engranaje = true;
+    hud.state().efectosPuestos = p2[0] == '1';
+    hud.state().p2dRendimiento = shaderhub::rendimiento();   /* (v1.18) its button: ODYSSEYVK_SHADERHUB_RENDIMIENTO=1 */
+    if (const char *c = std::strchr(p2, ',')) {
+      hud.state().fg.mako = true, hud.state().fg.exe = "Juego.exe";
+      hud.state().fg.puesta = std::atoi(c + 1) >= 2;
+      if (hud.state().fg.puesta) hud.state().fg.multiplicador = std::atoi(c + 1);
+    }
+  }
+  const char *modo = std::getenv("ODYSSEYVK_HUD_MODO");
+  hud.state().modoVisible = !(modo && modo[0] == '0');
+  hud.state().modo3d = (modo && modo[0] >= '2' && modo[0] <= '3') ? modo[0] - '0' : 1;
+  if (const char *linea = std::getenv("ODYSSEYVK_HUD_LINEA")) hud.setInfo(linea);
+  if (const char *cuerpo = std::getenv("ODYSSEYVK_HUD_CUERPO")) hud.setAskText("", cuerpo);
+  /* ODYSSEYVK_HUD_PANEL=0|1: the settings panel instead of the card, on that tab (0 = Ajustes, 1 = Juegos), with what there
+     really is in serve.conf and in the Steam library */
+  hud.state().engranaje = true;
+  hud.state().marco = !(std::getenv("ODYSSEYVK_PANEL_VIEJO") && std::getenv("ODYSSEYVK_PANEL_VIEJO")[0] == '1');
+  hud.state().desdePastilla = std::getenv("ODYSSEYVK_DESDE_PASTILLA") != nullptr;
+  /* (v1.16) full screen; in the desktop's window with ODYSSEYVK_PANEL_VENTANA=1 (without ODYSSEYVK_HUD_SESION) */
+  hud.state().marcoVentana = hud.state().marco && !std::getenv("ODYSSEYVK_HUD_SESION") && std::getenv("ODYSSEYVK_PANEL_VENTANA");
+  /* ODYSSEYVK_HUD_APARICION=0..1: the panel half appeared (how much it has risen) */
+  if (const char *ap = std::getenv("ODYSSEYVK_HUD_APARICION")) hud.state().aparicion = (float)std::atof(ap);
+  if (const char *pn = std::getenv("ODYSSEYVK_HUD_PANEL")) {
+    hud.state().ask = false;
+    hud.state().panel = true;
+    hud.state().pestana = std::max(0, std::min(5, std::atoi(pn)));   /* (v1.18) 4 = FG, 5 = effects */
+    std::vector<std::string> ids;
+    /* ODYSSEYVK_HUD_CAPTURA=3d (v1.09): that shortcut waiting for its new combination */
+    std::string pieCaptura;
+    if (const char *cap = std::getenv("ODYSSEYVK_HUD_CAPTURA")) {
+      bool cerrar = false;
+      prefs::aplicar(std::string("atajo:") + cap, 0, 0.0f, true, {}, &pieCaptura, &cerrar);
+    }
+    /* (v1.15) ODYSSEYVK_HUD_INTEG=APPID: that game's Integraciones (with ODYSSEYVK_HUD_PANEL=2);
+       ODYSSEYVK_HUD_EDITA=clave=texto: typing that text in that field */
+    if (const char *ij = std::getenv("ODYSSEYVK_HUD_INTEG")) prefs::integracionesDe(ij);
+    /* (v1.18) ODYSSEYVK_HUD_EFECTOS=*|APPID: the effects page (with ODYSSEYVK_HUD_PANEL=5);
+       ODYSSEYVK_HUD_JUEGO_PANEL=APPID: the panel open over that game */
+    if (const char *ef = std::getenv("ODYSSEYVK_HUD_EFECTOS")) prefs::efectosDe(ef);
+    if (const char *jp = std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL")) prefs::juegoDelPanel(jp);
+    /* (v1.18) ODYSSEYVK_HUD_VISTA_EN_VIVO=1: the panel over a game's 3D; ODYSSEYVK_HUD_VISTA_PREVIA=1, with the effects'
+       preview ticked (the column and the labels on each side of the line) */
+    hud.state().vistaEnVivo = std::getenv("ODYSSEYVK_HUD_VISTA_EN_VIVO") != nullptr;
+    hud.state().vistaEfectos = std::getenv("ODYSSEYVK_HUD_VISTA_PREVIA") != nullptr;
+    /* (v1.18) ODYSSEYVK_HUD_APLICAR=id|sub|frac;...: those hits on the panel before painting it (what a click would do) */
+    if (const char *ap = std::getenv("ODYSSEYVK_HUD_APLICAR")) {
+      std::string todo = ap, uno;
+      std::stringstream ss(todo);
+      while (std::getline(ss, uno, ';')) {
+        const size_t b1 = uno.find('|'), b2 = b1 == std::string::npos ? b1 : uno.find('|', b1 + 1);
+        const std::string id = uno.substr(0, b1);
+        const int sub = b1 == std::string::npos ? 0 : std::atoi(uno.c_str() + b1 + 1);
+        const float frac = b2 == std::string::npos ? 0.0f : (float)std::atof(uno.c_str() + b2 + 1);
+        std::string aviso;
+        bool cerrar = false;
+        const bool ok = prefs::aplicar(id, sub, frac, true, prefs::juegosSteam(), &aviso, &cerrar);
+        std::printf("  aplicar %s: %s%s%s\n", id.c_str(), ok ? "si" : "no", aviso.empty() ? "" : " · ", aviso.c_str());
+      }
+    }
+    if (const char *ed = std::getenv("ODYSSEYVK_HUD_EDITA")) {
+      const std::string t = ed;
+      const size_t ig = t.find('=');
+      if (ig != std::string::npos) prefs::probarEdicion(t.substr(0, ig), t.substr(ig + 1));
+    }
+    /* (v1.16) ODYSSEYVK_HUD_DEPURACION=1: the debug view (the two lists of networks in a column on the left) */
+    hud.state().depuracion = std::getenv("ODYSSEYVK_HUD_DEPURACION") != nullptr;
+    prefs::llenar(hud.state(), prefs::leer(), prefs::juegosSteam(), ids);
+    /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
+    if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
+    /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open */
+    if (const char *mt = std::getenv("ODYSSEYVK_HUD_MENU_TESELA"))
+      for (size_t k = 0; k < hud.state().teselas.size(); k++)
+        if (hud.state().teselas[k].id == mt) {
+          std::vector<std::string> claves;
+          prefs::opcionesMonitor(hud.state().menuOpciones, hud.state().menuMarcadas, claves);
+          hud.state().teselaMenu = (int)k;
+        }
+    /* (v1.16) ODYSSEYVK_HUD_DESPLEGADO=lista:red (or lista:redvid): that drop-down open */
+    if (const char *dp = std::getenv("ODYSSEYVK_HUD_DESPLEGADO"))
+      for (size_t k = 0; k < ids.size(); k++)
+        if (ids[k].substr(0, ids[k].find('\x1f')) == dp) hud.state().desplegado = (int)k;
+    hud.state().fijado = panelFijado();   /* the pin, as the panel left it (experimental branch) */
+    colorResaltadoKde(hud.state().acentoPanel);   /* KDE's accent; ODYSSEYVK_HUD_ACENTO=r,g,b sets it by hand */
+    if (const char *ac = std::getenv("ODYSSEYVK_HUD_ACENTO")) {
+      int r = 0, g = 0, b = 0;
+      if (std::sscanf(ac, "%d,%d,%d", &r, &g, &b) == 3)
+        hud.state().acentoPanel[0] = r / 255.0f, hud.state().acentoPanel[1] = g / 255.0f, hud.state().acentoPanel[2] = b / 255.0f;
+    }
+    /* ODYSSEYVK_HUD_TAMANO=ANCHOxALTO: the panel with that size, as if its corner had been dragged */
+    if (const char *tm = std::getenv("ODYSSEYVK_HUD_TAMANO")) {
+      float an = 0, al = 0;
+      if (std::sscanf(tm, "%fx%f", &an, &al) == 2) hud.state().panelAncho = an, hud.state().panelAlto = al;
+    }
+    /* ODYSSEYVK_HUD_SESION=1: as with a video or a game in 3D below (without the Juegos tab) */
+    /* (v1.16) inside a game: Integraciones in grey and in Juegos only ODYSSEYVK_HUD_JUEGO=appid's in colour */
+    if (std::getenv("ODYSSEYVK_HUD_SESION") && hud.state().pestanas.size() > 2) {
+      hud.state().pestanaGris.assign(hud.state().pestanas.size(), false);
+      hud.state().pestanaGris[2] = true;
+      const char *jA = std::getenv("ODYSSEYVK_HUD_JUEGO");
+      if (!jA) hud.state().pestanaGris[1] = true;   /* without a game (a video): Juegos in grey too */
+      for (size_t k = 0; k < hud.state().items.size() && k < ids.size(); k++)
+        if (hud.state().items[k].tipo == Hud::ItemPanel::Juego) {
+          hud.state().items[k].ayudas.clear();
+          hud.state().items[k].gris = !jA || ids[k] != std::string("juego:") + jA;
+        }
+    }
+    hud.state().pie = pieCaptura.empty() ? std::string(idioma::tr("se aplica desde el siguiente vídeo")) : pieCaptura;
+    hud.state().version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
+    if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co);
+    /* ODYSSEYVK_HUD_COPIADO=1 (v1.14): the Copiar button of Juegos' footer just clicked («Copiado») */
+    if (std::getenv("ODYSSEYVK_HUD_COPIADO")) hud.state().pieCopiado = true;
+    /* ODYSSEYVK_HUD_MENU_IDIOMA=1 (v1.07): with the languages' list open */
+    if (std::getenv("ODYSSEYVK_HUD_MENU_IDIOMA")) hud.state().menuIdioma = true;
+  }
+  /* ODYSSEYVK_HUD_RENDIMIENTO=0|1|2 (experimental branch): the performance mode's pill with that preset set (-1 = values by
+     hand); with ODYSSEYVK_HUD_MENU_RENDIMIENTO=1, its menu open */
+  if (const char *r = std::getenv("ODYSSEYVK_HUD_RENDIMIENTO")) {
+    hud.state().rendimiento = true;
+    hud.state().preajuste = std::atoi(r);
+    if (hud.state().preajuste >= 0 && hud.state().preajuste < 3) {
+      const rendimiento::Preajuste &p = rendimiento::kPreajustes[hud.state().preajuste];
+      const float v[4] = {p.mezcla, p.ganancia, p.topes, p.paralaje};
+      for (int k = 0; k < 4; k++) hud.state().rendValor[k] = v[k];
+    }
+    const char *m = std::getenv("ODYSSEYVK_HUD_MENU_RENDIMIENTO");
+    hud.state().menuRendimiento = m && m[0] == '1';
+  }
+  /* the pill with serve.conf's shortcuts (v1.09), as the viewer sets it */
+  hud.state().teclas = atajos::renglonPastilla(o.legado);
+  hud.state().teclasRendimiento = atajos::renglonPastilla(o.legado, true);
+  /* ODYSSEYVK_HUD_FOCO=0|1 (experimental branch): the pill with the automatic Focus's chip, removed or set */
+  /* the Auto/Manual button's menu open (without a converter too, v1.12) */
+  hud.state().menuNormal = std::getenv("ODYSSEYVK_HUD_MENU_NORMAL") != nullptr;
+  if (const char *fo = std::getenv("ODYSSEYVK_HUD_FOCO")) {
+    hud.state().focoVisible = true;
+    hud.state().focoAuto = fo[0] == '1';
+    hud.state().focoPlano = 70, hud.state().focoSalida = 32, hud.state().focoAlcance = 144;   /* what was measured */
+    hud.state().focoRelieve = 81;
+    /* (v1.50) ODYSSEYVK_HUD_MARGEN=15: over a video, with its margin of reach and the head's parallax */
+    if (const char *mg = std::getenv("ODYSSEYVK_HUD_MARGEN")) {
+      hud.state().reachMargin = std::max(0, std::min(50, std::atoi(mg)));
+      hud.state().headParallax = 60;
+      hud.state().focoAlcance = 100 + hud.state().reachMargin;
+      /* (v1.68) its presets and its strength (ODYSSEYVK_HUD_FUERZA), over a game with ODYSSEYVK_HUD_JUEGO=1 */
+      const char *st = std::getenv("ODYSSEYVK_HUD_FUERZA");
+      const bool game = std::getenv("ODYSSEYVK_HUD_JUEGO") != nullptr;
+      hud.state().reliefWhose = game ? relief::kGame : relief::kVideo;
+      hud.state().reliefStrength = st ? relief::strengthFrom(st) : relief::kStrengthDefault;
+      if (game) hud.state().headParallaxMost = oem::kHeadMost, hud.state().headParallax = oem::kHeadDefault;
+      hud.state().reliefTakesParallax = true;
+      hud.state().reliefPreset = relief::which(hud.state().reliefWhose, hud.state().reachMargin, hud.state().reliefStrength, hud.state().headParallax);
+    }
+  }
+  /* (v1.49) ODYSSEYVK_HUD_OEM=0|1: over a game that gives its depth, the capsule in Native and the OEM mode's pill, off or on */
+  if (const char *oe = std::getenv("ODYSSEYVK_HUD_OEM")) {
+    hud.state().focoVisible = hud.state().focoAuto = true;
+    hud.state().oemPill = true, hud.state().oemBase = 3;
+    hud.state().depthSource = oe[0] == '1' ? 4 : 3;
+  }
+  if (std::getenv("ODYSSEYVK_HUD_OEM") && hud.state().reachMargin >= 0)   /* (v1.56) the OEM mode's own two */
+    hud.state().headParallaxMost = oem::kHeadMost, hud.state().headParallax = oem::kHeadDefault, hud.state().focoVisible = false,
+    hud.state().reliefWhose = relief::kOem, hud.state().reliefStrength = -1, hud.state().reliefTakesParallax = true,   /* (v1.68) */
+    hud.state().reliefPreset = relief::which(relief::kOem, hud.state().reachMargin, relief::kStrengthDefault, hud.state().headParallax);
+  /* ODYSSEYVK_HUD_ACTUALIZACION=0.99 (workshop, v0.95): the card at the edge announcing that version */
+  if (const char *av = std::getenv("ODYSSEYVK_HUD_ACTUALIZACION")) {
+    hud.state().ask = true;
+    hud.state().panel = false;
+    hud.state().askActualizacion = av;
+    hud.state().version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
+  }
+  /* ODYSSEYVK_HUD_AVISO=1 (workshop, v1.00): the notice card, with the crash detector's text */
+  if (std::getenv("ODYSSEYVK_HUD_AVISO")) {
+    hud.state().ask = true;
+    hud.state().panel = false;
+    hud.state().askAviso = idioma::trf("El juego se cerró a los {} s de entrar en 3D", {"48"});
+    hud.state().askAvisoLineas = {idioma::tr("Si se cayó, ábrelo en ventana sin bordes (borderless) y vuelve a probar."),
+                                  idioma::tr("A pantalla completa exclusiva choca con el visor al cambiar de modo."),
+                                  idioma::tr("Para dejarlo en 2D, cambia su interruptor en la pestaña Juegos.")};
+    /* ODYSSEYVK_HUD_AVISO=tapa (v1.12): the «the game covers the 3D» one, with its countdown at 4 (or at
+       ODYSSEYVK_HUD_AVISO_CUENTA) */
+    /* (v1.18) ODYSSEYVK_HUD_AVISO=steam: the one about the launch options written in Steam */
+    if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "steam")) {
+      hud.state().askAviso = idioma::tr("Opciones de lanzamiento escritas en Steam");
+      hud.state().askAvisoLineas = {idioma::trf("{} juegos de Steam llevan ya lo de Integraciones.", {"3"}),
+                                    idioma::tr("Se escribieron al cerrarse Steam; queda una copia de lo de antes.")};
+      hud.state().askAvisoCuenta = 8;
+    }
+    /* (v1.55) ODYSSEYVK_HUD_AVISO=traspaso: the game that cannot be moved to another monitor */
+    if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "traspaso")) {
+      hud.state().askAviso = idioma::trf("El juego no se deja pasar a {}", {"DP-7 · SONY"});
+      hud.state().askAvisoLineas = {idioma::tr("Se cierra y se vuelve a abrir en esa pantalla."), idioma::tr("Lo que no tengas guardado en el juego se pierde.")};
+      hud.state().askAvisoReabrir = true;
+      hud.state().askAvisoCuenta = 15;
+    }
+    /* (v1.59) ODYSSEYVK_HUD_AVISO=proporcion: the game that does not change of shape while it is open */
+    if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "proporcion")) {
+      hud.state().askAviso = idioma::tr("El juego no cambia de proporción en marcha");
+      hud.state().askAvisoLineas = {idioma::trf("Para verlo en {} hay que cerrarlo y volver a abrirlo.", {"16:10"}), idioma::tr("Lo que no tengas guardado en el juego se pierde.")};
+      hud.state().askAvisoReabrir = hud.state().askAvisoDejar = true;
+      hud.state().askAvisoCuenta = 25;
+    }
+    if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "tapa")) {
+      hud.state().askAviso = idioma::tr("El juego tapa el 3D");
+      hud.state().askAvisoLineas = {idioma::tr("A pantalla completa exclusiva el escritorio pone al juego sobre el visor."),
+                                    idioma::tr("Ponlo en ventana sin bordes (borderless): así el 3D se ve encima."),
+                                    idioma::tr("Con gamescope igual: también tiene que ir sin bordes.")};
+      const char *c = std::getenv("ODYSSEYVK_HUD_AVISO_CUENTA");
+      hud.state().askAvisoCuenta = c ? std::atoi(c) : 4;
+    }
+  }
+  /* ODYSSEYVK_HUD_RATON=x,y leaves the pointer still at that point: the highlight of what it has below is seen */
+  if (const char *raton = std::getenv("ODYSSEYVK_HUD_RATON")) {
+    float rx = -1.0f, ry = -1.0f;
+    if (std::sscanf(raton, "%f,%f", &rx, &ry) == 2) {
+      hud.begin(W, H);   /* the scale comes out of the first layout */
+      hud.setMouse(rx, ry);
+    }
+  }
+  hud.begin(W, H);
+  /* (v1.18) ODYSSEYVK_HUD_AUTOCORRER=S: S seconds with the mouse still (ODYSSEYVK_HUD_RATON) on a scroll button of a
+     drop-down by groups, at 60 frames per second, like the panel's loop; it says how far each group scrolled */
+  if (const char *ac = std::getenv("ODYSSEYVK_HUD_AUTOCORRER")) {
+    const int cuadros = (int)(std::atof(ac) * 60.0);
+    int movidos = 0;
+    for (int k = 0; k < cuadros; k++) {
+      if (hud.autodesplazar(1.0f / 60.0f)) movidos++;
+      hud.begin(W, H);
+    }
+    std::printf("  autocorrer: %d de %d cuadros movieron · grupos corridos %.0f y %.0f puntos · corriendo %s\n", movidos, cuadros,
+                hud.state().despCorrida[0], hud.state().despCorrida[1], hud.autodesplazando() ? "si" : "no");
+  }
+  /* (v1.18) ODYSSEYVK_HUD_ANIMA="MS x,y; MS pestana N; MS rueda PUNTOS; MS pica; MS fg": the animations, frame by frame and with
+     the clock by hand (60 per second). Each step lasts MS milliseconds: `x,y` takes the mouse there in that time; `pestana
+     N` goes to that tab and waits; `rueda PUNTOS` scrolls the list and waits; `pica` changes what is under the mouse (a
+     switch, an option, the little 2D | 3D pill) only in what is seen, without storing anything, and waits. In each frame
+     only the area that changed is repainted (Hud::zonaCambiada), as the Wayland layer does, and it is compared with the
+     frame painted whole: they have to come out equal. ODYSSEYVK_HUD_ANIMA_PNG=PREFIJO leaves each frame in PREFIJO000.png
+     (ODYSSEYVK_HUD_ANIMA_RECORTE=x,y,ancho,alto: only that piece; ODYSSEYVK_HUD_ANIMA_CADA=N: one out of every N) */
+  if (const char *an = std::getenv("ODYSSEYVK_HUD_ANIMA")) {
+    hud.animaciones(!(std::getenv("ODYSSEYVK_HUD_ANIMA_SIN") != nullptr));
+    double t = 100.0;
+    hud.relojDePrueba(t);
+    float rx = -1.0f, ry = -1.0f;
+    if (const char *raton = std::getenv("ODYSSEYVK_HUD_RATON")) std::sscanf(raton, "%f,%f", &rx, &ry);
+    hud.begin(W, H);
+    std::vector<float> lienzo, trozo, entero;
+    float zx = 0, zy = 0, zw = 0, zh = 0;
+    hud.zonaCambiada(&zx, &zy, &zw, &zh);
+    hud.pintarCpu(0.0f, 0.0f, W, H, lienzo);
+    const char *prefijo = std::getenv("ODYSSEYVK_HUD_ANIMA_PNG");
+    int rc[4] = {0, 0, W, H};
+    if (const char *r = std::getenv("ODYSSEYVK_HUD_ANIMA_RECORTE")) std::sscanf(r, "%d,%d,%d,%d", &rc[0], &rc[1], &rc[2], &rc[3]);
+    rc[0] = std::max(0, std::min(W - 1, rc[0])), rc[1] = std::max(0, std::min(H - 1, rc[1]));
+    rc[2] = std::max(1, std::min(W - rc[0], rc[2])), rc[3] = std::max(1, std::min(H - rc[1], rc[3]));
+    const int cada = std::max(1, std::getenv("ODYSSEYVK_HUD_ANIMA_CADA") ? std::atoi(std::getenv("ODYSSEYVK_HUD_ANIMA_CADA")) : 1);
+    int cuadro = 0, guardados = 0, conCambio = 0, animados = 0;
+    double areaSuma = 0.0, msParcial = 0.0, msEntero = 0.0;
+    float peor = 0.0f;
+    auto unCuadro = [&] {
+      t += 1.0 / 60.0;
+      hud.relojDePrueba(t);
+      hud.setMouse(rx, ry);
+      hud.begin(W, H);
+      if (hud.animando()) animados++;
+      const auto t0 = std::chrono::steady_clock::now();
+      if (hud.zonaCambiada(&zx, &zy, &zw, &zh)) {
+        const int x0 = (int)zx, y0 = (int)zy, w = (int)zw, h = (int)zh;
+        hud.pintarCpu((float)x0, (float)y0, w, h, trozo);
+        for (int fy = 0; fy < h; fy++)
+          std::memcpy(&lienzo[((size_t)(y0 + fy) * (size_t)W + (size_t)x0) * 4u], &trozo[(size_t)fy * (size_t)w * 4u], (size_t)w * 4u * sizeof(float));
+        conCambio++;
+        areaSuma += (double)w * (double)h / ((double)W * (double)H);
+      }
+      const auto t1 = std::chrono::steady_clock::now();
+      hud.pintarCpu(0.0f, 0.0f, W, H, entero);
+      const auto t2 = std::chrono::steady_clock::now();
+      msParcial += std::chrono::duration<double, std::milli>(t1 - t0).count();
+      msEntero += std::chrono::duration<double, std::milli>(t2 - t1).count();
+      for (size_t p = 0; p < entero.size(); p++) peor = std::max(peor, std::fabs(entero[p] - lienzo[p]));
+      if (prefijo && cuadro % cada == 0) {
+        std::vector<uint8_t> rgba((size_t)rc[2] * (size_t)rc[3] * 4u);
+        for (int fy = 0; fy < rc[3]; fy++)
+          for (int fx = 0; fx < rc[2]; fx++) {
+            const float *o = &lienzo[((size_t)(rc[1] + fy) * (size_t)W + (size_t)(rc[0] + fx)) * 4u];
+            uint8_t *d = &rgba[((size_t)fy * (size_t)rc[2] + (size_t)fx) * 4u];
+            /* on a desktop's dark grey, to see it as it is seen */
+            const float fondo[3] = {40.0f / 255.0f, 44.0f / 255.0f, 52.0f / 255.0f};
+            for (int k = 0; k < 3; k++) d[k] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, o[k] + fondo[k] * (1.0f - o[3]))));
+            d[3] = 255;
+          }
+        char ruta[600];
+        std::snprintf(ruta, sizeof ruta, "%s%03d.png", prefijo, guardados);
+        glPngSave(ruta, rc[2], rc[3], rgba.data());
+        std::printf("  anima: cuadro %03d, raton en %.0f,%.0f\n", guardados++, rx, ry);   /* to draw it when putting the sample together */
+      }
+      cuadro++;
+    };
+    std::string todo = an, paso;
+    std::stringstream ss(todo);
+    while (std::getline(ss, paso, ';')) {
+      std::stringstream sp(paso);
+      double ms = 0.0;
+      std::string que, arg;
+      sp >> ms >> que >> arg;
+      const int n = std::max(1, (int)std::lround(ms * 60.0 / 1000.0));
+      float ax = rx, ay = ry, bx = rx, by = ry;
+      if (que == "pestana") {
+        hud.state().pestana = std::atoi(arg.c_str());
+        hud.state().corrida = 0.0f;
+        std::vector<std::string> ids;
+        prefs::llenar(hud.state(), prefs::leer(), prefs::juegosSteam(), ids);
+      } else if (que == "rueda") {
+        hud.correr((float)std::atof(arg.c_str()));
+      } else if (que == "pica") {
+        int item = -1, sub = 0;
+        float frac = 0.0f;
+        if (hud.hitDetalle(rx, ry, &item, &sub, &frac) == Hud::HitPanelItem && item >= 0 && (size_t)item < hud.state().items.size()) {
+          Hud::ItemPanel &it = hud.state().items[(size_t)item];
+          if (it.tipo == Hud::ItemPanel::Opciones) it.elegido = sub;
+          else if (it.tipo == Hud::ItemPanel::Deslizador) it.frac = frac;
+          else it.valor = !it.valor;
+          std::printf("  anima: pica la fila %d (%s), sub %d\n", item, it.rotulo.c_str(), sub);
+        } else {
+          std::printf("  anima: pica en %.0f,%.0f: ahi no hay fila\n", rx, ry);
+        }
+      } else if (que == "fg") {   /* (v1.69) the frame generation menu, out of the right edge or back into it */
+        hud.state().menuFg = !hud.state().menuFg;
+      } else if (std::sscanf(que.c_str(), "%f,%f", &bx, &by) == 2) {
+        if (ax < 0.0f) ax = bx, ay = by;
+      }
+      for (int k = 1; k <= n; k++) {
+        const float f = (float)k / (float)n;
+        rx = ax + (bx - ax) * f, ry = ay + (by - ay) * f;
+        unCuadro();
+      }
+    }
+    /* and still until everything ends (two seconds at most) */
+    int cola = 0;
+    while (hud.animando() && cola < 120) unCuadro(), cola++;
+    std::printf("  anima: %d cuadros (%d con algo en camino, %d de cola hasta parar%s) · %d repintaron, de media el %.1f %% de la ventana\n",
+                cuadro, animados, cola, hud.animando() ? ": NO PARO" : "", conCambio, conCambio ? 100.0 * areaSuma / conCambio : 0.0);
+    std::printf("  anima: repintar la zona %.2f ms por cuadro · el cuadro entero %.2f ms · diferencia maxima entre los dos %.5f (%s)\n",
+                msParcial / std::max(1, cuadro), msEntero / std::max(1, cuadro), peor, peor < 0.004f ? "iguales" : "DISTINTOS");
+    if (prefijo) std::printf("  anima: %d cuadros en %s*.png\n", guardados, prefijo);
+    hud.relojDePrueba(-1.0);
+  }
+  /* (v1.79) ODYSSEYVK_HUD_ARRASTRA_OPCION=K,X: the option K taken at X, with the mouse at ODYSSEYVK_HUD_RATON */
+  if (const char *ao = std::getenv("ODYSSEYVK_HUD_ARRASTRA_OPCION")) {
+    int k = -1;
+    float x = 0.0f;
+    if (std::sscanf(ao, "%d,%f", &k, &x) == 2) {
+      hud.grabTile(k, x);
+      hud.begin(W, H);
+      std::printf("  option %d taken: it would fall in %d\n", k, hud.tileSlot());
+    }
+  }
+  /* (v1.18) ODYSSEYVK_HUD_MOVIENDO=fila: dragging that effect by its handle, with the mouse at ODYSSEYVK_HUD_RATON; it says
+     in which place it would fall (and the image carries the line) */
+  if (const char *mv = std::getenv("ODYSSEYVK_HUD_MOVIENDO")) {
+    hud.state().moviendoFila = std::atoi(mv);
+    hud.begin(W, H);
+    hud.begin(W, H);
+    std::printf("  moviendo la fila %d: caeria en el puesto %d\n", hud.state().moviendoFila, hud.destinoFila());
+  }
+  /* (v1.18) ODYSSEYVK_HUD_CLIC=x,y;x,y...: what a click at each point would get (the type, the row with its label and the
+     sub), without doing it: to see where each control falls */
+  if (const char *cl = std::getenv("ODYSSEYVK_HUD_CLIC")) {
+    std::string todo = cl, uno;
+    std::stringstream ss(todo);
+    while (std::getline(ss, uno, ';')) {
+      float cx = -1.0f, cy = -1.0f;
+      if (std::sscanf(uno.c_str(), "%f,%f", &cx, &cy) != 2) continue;
+      int item = -1, sub = 0;
+      float frac = 0.0f;
+      const int h = (int)hud.hitDetalle(cx, cy, &item, &sub, &frac);
+      const std::string rot = item >= 0 && (size_t)item < hud.state().items.size() ? hud.state().items[(size_t)item].rotulo : std::string("-");
+      std::printf("  clic %.0f,%.0f: golpe %d · fila %d (%s) · sub %d\n", cx, cy, h, item, rot.c_str(), sub);
+    }
+  }
+  /* (v1.61, Noa3's PR #5) ODYSSEYVK_HUD_ARRASTRA=x,y,y2: takes the bar on the right at x,y and drags it to y2, as with the mouse; it
+     says how far the list scrolls. Without a compositor, to test the arithmetic */
+  if (const char *ar = std::getenv("ODYSSEYVK_HUD_ARRASTRA")) {
+    float ax = -1.0f, ay = -1.0f, by = -1.0f;
+    if (std::sscanf(ar, "%f,%f,%f", &ax, &ay, &by) == 3) {
+      int item = -1, sub = 0;
+      float frac = 0.0f;
+      const Hud::Hit h = hud.hitDetalle(ax, ay, &item, &sub, &frac);
+      std::printf("  arrastra %.0f,%.0f -> %.0f: golpe %d", ax, ay, by, (int)h);
+      if (h == Hud::HitPanelScroll) {
+        hud.arrastraScroll(by, hud.agarreScroll(ay));
+        std::printf(" · la lista queda en %.0f puntos", (double)hud.state().corrida);
+      }
+      std::printf("\n");
+    }
+  }
+  std::printf("[interfaz] ventana %dx%d · atlas %dx%d · texto %s · %d vertices\n", W, H, hud.atlasW(), hud.atlasH(),
+              hud.hasText() ? "si" : "no", hud.vertexCount());
+  /* ODYSSEYVK_HUD_PNG=ruta leaves the interface painted in a file (transparent background), with the same CPU painting the
+     card at the edge uses: it serves to look at it without the panel in front. */
+  if (const char *png = std::getenv("ODYSSEYVK_HUD_PNG")) {
+    std::vector<float> acum;
+    const auto tPinta = std::chrono::steady_clock::now();
+    hud.pintarCpu(0.0f, 0.0f, W, H, acum);
+    std::printf("  pintado en CPU de %dx%d: %.1f ms\n", W, H,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tPinta).count());
+    std::vector<uint8_t> rgba((size_t)W * (size_t)H * 4u);
+    for (size_t p = 0; p < (size_t)W * (size_t)H; p++) {
+      const float A = acum[p * 4u + 3u];
+      for (int c = 0; c < 3; c++)
+        rgba[p * 4u + (size_t)c] =
+            (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, A > 0.0001f ? acum[p * 4u + (size_t)c] / A : 0.0f)));
+      rgba[p * 4u + 3u] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, A)));
+    }
+    std::printf("  volcado a %s: %s\n", png, glPngSave(png, W, H, rgba.data()) ? "hecho" : "NO SE PUDO");
+  }
+  if (hud.state().panel) {
+    /* the settings panel: how many mouse cells each clickable thing has, and with which marks */
+    struct Cuenta { int celdas = 0, subs = 0; float fmin = 9.0f, fmax = -9.0f; };
+    std::vector<Cuenta> porFila(hud.state().items.size());
+    int cerrar = 0, errorCeldas = 0, pestanas[8] = {0, 0, 0, 0, 0, 0, 0, 0};   /* (v1.18) five with FG */
+    for (int y = 0; y < H; y += 2)
+      for (int x = 0; x < W; x += 2) {
+        int item = -1, sub = 0;
+        float fr = 0.0f;
+        const Hud::Hit g = hud.hitDetalle((float)x, (float)y, &item, &sub, &fr);
+        if (g == Hud::HitNone || g == Hud::HitPanel) continue;   /* outside the panel, or in a gap */
+        if (g == Hud::HitPanelError) errorCeldas++;   /* (v1.18) «Informar de un error», at the bottom left */
+        if (g == Hud::HitPanelCerrar) cerrar++;
+        else if (g == Hud::HitPanelPestana) pestanas[sub & 7]++;
+        else if (g == Hud::HitPanelItem && item >= 0 && (size_t)item < porFila.size()) {
+          Cuenta &c = porFila[(size_t)item];
+          c.celdas++;
+          c.subs |= 1 << (sub & 7);
+          c.fmin = std::min(c.fmin, fr), c.fmax = std::max(c.fmax, fr);
+        }
+      }
+    std::printf("  informar de un error: %d celdas\n", errorCeldas);
+    float bx = 0, by = 0, bw = 0, bh = 0;
+    hud.panelBounds(&bx, &by, &bw, &bh);
+    std::printf("  panel de ajustes: %.0f x %.0f px en %.0f,%.0f (escala %.2f) · aspa %d celdas · pestanas %d / %d / %d / %d / %d\n",
+                (double)bw, (double)bh, (double)bx, (double)by, (double)hud.scale(), cerrar, pestanas[0], pestanas[1],
+                pestanas[2], pestanas[3], pestanas[4]);
+    static const char *kTipo[] = {"seccion", "interruptor", "opciones", "deslizador", "fila", "juego",
+                                  "nota",    "boton",       "info",     "atajo",      "texto", "linea", "desplegable"};
+    for (size_t i = 0; i < porFila.size(); i++) {
+      const Hud::ItemPanel &it = hud.state().items[i];
+      const Cuenta &c = porFila[i];
+      std::printf("    %-11s %5d celdas", kTipo[(int)it.tipo], c.celdas);
+      if (it.tipo == Hud::ItemPanel::Opciones) std::printf(" · opciones vistas %d%d%d", c.subs & 1, (c.subs >> 1) & 1, (c.subs >> 2) & 1);
+      if (it.tipo == Hud::ItemPanel::Deslizador && c.celdas) std::printf(" · recorrido %.2f..%.2f", (double)c.fmin, (double)c.fmax);
+      if (it.tipo == Hud::ItemPanel::Fila) std::printf(" · aspa %s", (c.subs & 2) ? "si" : "no");
+      std::printf("  %s\n", it.rotulo.c_str());
+    }
+    hud.correr(10000.0f);
+    hud.begin(W, H);
+    std::printf("    la rueda: la lista corre hasta %.0f puntos\n", (double)hud.state().corrida);
+    return 0;
+  }
+  /* the list of mouse hits: nothing, switch, two sliders, (the network's button, which no longer exists and has to give
+     zero), the card's tiles, its checkbox, the cross, the "?" and the pill's checkbox */
+  static const char *nom[] = {"nada",                "interruptor 3D",      "deslizador profundidad",
+                              "deslizador salida",   "boton red (quitado)", "tesela video dividido",
+                              "tesela arriba/abajo", "tesela plana",        "tesela video normal",
+                              "casilla de la tarjeta", "cerrar la tarjeta", "ayuda de la tarjeta",
+                              "casilla de la pastilla", "boton video normal", "boton video dividido",
+                              "boton dividido suavizado"};
+  const int casos = 15;
+  int cuenta[16] = {0}, px0[16] = {0}, py0[16] = {0};
+  for (int y = 0; y < H; y += 2)
+    for (int x = 0; x < W; x += 2) {
+      int h = (int)hud.hit((float)x, (float)y);
+      if (h < 0 || h > casos) continue;
+      if (!cuenta[h]) {
+        px0[h] = x;
+        py0[h] = y;
+      }
+      cuenta[h]++;
+    }
+  for (int h = 1; h <= casos; h++)
+    std::printf("  %-24s %6d celdas de raton · primer golpe (%d,%d)\n", nom[h], cuenta[h], px0[h], py0[h]);
+  /* (v1.69) the frame generation menu and the strip of the right edge: where they are, how many of its options can be hit, and that
+     nothing of it is hit outside its box */
+  {
+    float mx = 0, my = 0, mw = 0, mh = 0, sx = 0, sy = 0, sw = 0, sh = 0;
+    const bool menu = hud.menuFgBounds(&mx, &my, &mw, &mh), strip = hud.fgStripBounds(&sx, &sy, &sw, &sh);
+    std::set<int> options;
+    long outside = 0, background = 0, onStrip = 0;
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) {
+        const int h = (int)hud.hit((float)x, (float)y);
+        if (hud.onFgStrip((float)x, (float)y)) onStrip++;
+        if (h < (int)Hud::HitFgFondo || h > (int)Hud::HitFgOpcionFin) continue;
+        if (h == (int)Hud::HitFgFondo) background++;
+        else options.insert(h - (int)Hud::HitFgOpcion0);
+        outside += !hud.onFgMenu((float)x, (float)y);
+      }
+    std::printf("  right edge: strip %s%.0f,%.0f %.0fx%.0f (%ld px) · FG menu %s%.0f,%.0f %.0fx%.0f · %zu options · background %ld px · hits outside it %ld\n",
+                strip ? "" : "none ", (double)sx, (double)sy, (double)sw, (double)sh, onStrip, menu ? "" : "hidden ", (double)mx, (double)my, (double)mw,
+                (double)mh, options.size(), background, outside);
+  }
+
+  /* Labels, with the real box where they are drawn. If the letters measure more than their box they go out of the frame.
+     The pill: the switch measures 100 (60 are left for the word), each slider 140 (label on the left and number on the
+     right) and the keys' line shrinks by itself if it does not fit. The card: 500 wide with 26 of border; each tile
+     measures 217. */
+  struct Medida {
+    const char *texto;
+    float px, caja;
+  };
+  const float tesela = (500.0f - 52.0f - 14.0f) * 0.5f - 16.0f;
+  const Medida med[] = {{"ON", 15.0f, 60.0f},
+                        {"OFF", 15.0f, 60.0f},
+                        {"Profundidad  100", 12.0f, 140.0f},
+                        {"Plano de apoyo  100", 12.0f, 140.0f},
+                        {"Salida  -50", 12.0f, 140.0f},
+                        {"Ctrl+Shift+  1 el 3D · 3/4 profundidad · 5/6 salida · F1 oculta · Esc sale", 10.5f,
+                         hud.panelW() - 32.0f},
+                        {"¿Qué tipo de vídeo estás viendo?", 18.0f, 500.0f - 26.0f - 92.0f},
+                        {"Elige la opción correcta para la conversión 3D.", 13.5f, 448.0f},
+                        {"Vídeo normal: una sola imagen; se convierte a 3D.", 12.5f, 448.0f},
+                        {"Vídeo dividido: trae dos imágenes, una al lado de la otra.", 12.5f, 448.0f},
+                        {"Vídeo normal", 15.0f, tesela},
+                        {"Vídeo dividido", 15.0f, tesela},
+                        {"una sola imagen", 11.5f, tesela},
+                        {"dos imágenes lado a lado", 11.5f, tesela},
+                        {"Guardar el tipo de vídeo y no volver a preguntar", 13.0f, 448.0f - 30.0f}};
+  for (const Medida &m : med) {
+    const float w = hud.mideTexto(m.texto, m.px);
+    std::printf("  letra  %4.0fpx %6.1f px de %5.0f  %s  %s\n", (double)m.px, (double)w, (double)m.caja,
+                w <= m.caja ? "cabe    " : "SE SALE ", m.texto);
+  }
+
+  /* how large the pill came out: 462 x 76 without the checkbox and some 650 with it (before v0.78 they were 824 x 134). If
+     the window ends up narrow, the pill shrinks with it. */
+  std::printf("  pastilla dibujada: %.0f x %.0f px en ventana de %dx%d (%s, %s)\n", (double)hud.panelW(),
+              (double)hud.panelH(), W, H, o.legado ? "modo de legado" : "modo completo",
+              hud.state().recordarVisible ? "con la casilla" : "sin la casilla");
+  {
+    float ax = 0, ay = 0, aw = 0, ah = 0;
+    if (hud.askBounds(&ax, &ay, &aw, &ah))
+      std::printf("  tarjeta dibujada: %.0f x %.0f px reales en %.0f,%.0f (escala %.2f)\n", (double)aw, (double)ah,
+                  (double)ax, (double)ay, (double)hud.scale());
+  }
+
+  const int d0 = hud.state().depth, p0 = hud.state().popout;
+  hud.dragTo(Hud::HitDepth, (float)(W - 1));
+  hud.dragTo(Hud::HitPopout, (float)(W - 1));
+  std::printf("  arrastre a la derecha: profundidad %d -> %d · salida %d -> %d\n", d0, hud.state().depth, p0,
+              hud.state().popout);
+  hud.dragTo(Hud::HitDepth, 0.0f);
+  hud.dragTo(Hud::HitPopout, 0.0f);
+  std::printf("  arrastre a la izquierda: profundidad %d · salida %d\n", hud.state().depth, hud.state().popout);
+  const bool w0 = hud.state().weaveOn;
+  hud.toggle3D();
+  std::printf("  interruptor ON/OFF: tramado %s -> %s\n", w0 ? "activo" : "apagado",
+              hud.state().weaveOn ? "activo" : "apagado");
+  const bool o0 = hud.state().overlayOn;
+  hud.toggleOverlay();   /* the Ctrl+Shift+F1 key and `ctl capa` fall in here */
+  std::printf("  pastilla con Ctrl+Shift+F1: superposicion %s -> %s\n", o0 ? "visible" : "oculta",
+              hud.state().overlayOn ? "visible" : "oculta");
+  /* with the layer hidden a clickable corner has to be left in its usual place, otherwise whoever hid it from the video no
+     longer has a way to bring it back */
+  float hx = 0.0f, hy = 0.0f, hw = 0.0f, hh = 0.0f;
+  const bool rincon = hud.huecoDeLaPastilla(&hx, &hy, &hw, &hh);
+  std::printf("  rincon para traer la pastilla de vuelta: %.0f,%.0f %.0fx%.0f  %s\n", (double)hx, (double)hy,
+              (double)hw, (double)hh, (rincon && hw >= 40.0f && hh >= 20.0f) ? "vale" : "NO VALE");
+  hud.showOverlay();
+  std::printf("  la pastilla vuelve con la tecla PB: %s\n", hud.state().overlayOn ? "si" : "no");
+  return 0;
+}
+
+/* ---------------- diagnostics ---------------- */
+
+static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
+  int problems = 0;
+  std::string s;
+  std::printf("== sesion ==\n");
+  std::printf("  WAYLAND_DISPLAY : %s\n", getenv("WAYLAND_DISPLAY") ? getenv("WAYLAND_DISPLAY") : "(sin definir)");
+  if (!getenv("WAYLAND_DISPLAY") && !waylandSock.empty()) std::printf("  (detectado: %s)\n", waylandSock.c_str());
+  std::printf("  XDG_RUNTIME_DIR : %s\n", getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "(sin definir)");
+  std::printf("  XDG_SESSION_TYPE: %s\n", getenv("XDG_SESSION_TYPE") ? getenv("XDG_SESSION_TYPE") : "(sin definir)");
+  if (!getenv("WAYLAND_DISPLAY")) { std::printf("  ! estas fuera de una sesion Wayland\n"); problems++; }
+
+  std::printf("== lente lenticular ==\n");
+  std::vector<uint8_t> chip;   /* whose board it is: for the camera's calibration, below */
+  const supported::Monitor *whose = nullptr;
+  std::string port = Lens::findAnyPort(&whose);
+  if (port.empty()) {
+    std::printf("  ! USB %s does not show up (is the monitor's USB-B cable unplugged?)\n", supported::lensIds().c_str());
+    problems++;
+  } else {
+    if (!whose->confirmed)
+      std::printf("  monitor: %s, USB %s: a candidate%s\n", whose->name, whose->lens.text().c_str(),
+                  supported::usable(*whose) ? ", on trial (`probar_3d = si`)"
+                                            : ", it is only looked at; `probar_3d = si` in serve.conf tries its 3D");
+    std::printf("  puerto : %s  (accesible: %s)\n", port.c_str(), access(port.c_str(), R_OK | W_OK) == 0 ? "si" : "NO");
+    Lens lens;
+    if (!lens.open(port)) {
+      std::printf("  ! %s\n", lens.lastError().c_str());
+      problems++;
+    } else {
+      for (auto &kv : lens.info()) std::printf("  %-10s: %s\n", kv.first.c_str(), kv.second.c_str());
+      std::printf("  %-10s: %s\n", "auth", lens.authenticated() ? "si" : "no");
+      std::printf("  %-10s: %s\n", "estado", lens.state() ? "3D" : "2D");
+      if (!lens.readFixed("SR+CHIP", 32, 1000, chip)) chip.clear();
+    }
+  }
+
+  std::printf("== scaler del monitor ==\n");
+  std::string dev = Scaler::findDevice();
+  const supported::Monitor &monitor3d = *pantallas::monitorOf(o.output);
+  if (!monitor3d.scaler) {
+    std::printf("  %s: none known (a GCREADER device: %s)\n", monitor3d.name, dev.empty() ? "no" : dev.c_str());
+  } else if (dev.empty()) {
+    std::printf("  ! no aparece el disco SCSI vendor GCREADER\n");
+    problems++;
+  } else {
+    std::printf("  dispositivo : %s  (accesible: %s)\n", dev.c_str(), access(dev.c_str(), R_OK | W_OK) == 0 ? "si" : "NO");
+  }
+
+  /* (v1.65) the lights under the screen: it is only read, and their not answering does not count as a problem (the 3D does not need
+     them) */
+  std::printf("== luces del monitor (DDC/CI) ==\n");
+  {
+    ddc::luces::Estado luces;
+    std::string e;
+    if (!ddc::luces::leerEstado(luces, &e)) {
+      std::printf("  not available: %s\n", e.c_str());
+    } else {
+      std::printf("  bus      : %s\n", luces.bus.c_str());
+      std::printf("  light    : %s\n", luces.luz ? "on" : "off");
+      std::printf("  EdgeSync : %s%s\n", luces.sincronia ? "on" : "off",
+                  luces.habilitado ? "" : "  (the monitor does not heed orders yet: it is enabled with the first one)");
+    }
+  }
+
+  std::printf("== camara de seguimiento ==\n");
+  std::vector<std::string> cams = IrCam::findDevices();
+  if (cams.empty()) {
+    std::printf("  ! the monitor's camera does not show up (USB %s)\n", supported::cameraIds().c_str());
+    std::printf("    si antes estaba: su USB se quedo colgado (dmesg: \"device descriptor read/64,\n");
+    std::printf("    error -110\") y vuelve solo apagando y encendiendo el monitor\n");
+    std::string alterna;
+    if (pickCameraDevice(alterna, nullptr) && !alterna.empty()) {
+      std::printf("    hay otra camara (%s): el rastreo puede ir con ella por el tamano de la cara\n",
+                  alterna.c_str());
+      std::printf("    (aproximado: la distancia sale del ancho de la cara; se ajusta con --track-cara)\n");
+    }
+    problems++;
+  } else {
+    for (const std::string &c : cams)
+      std::printf("  %s  (accesible: %s)\n", c.c_str(), access(c.c_str(), R_OK | W_OK) == 0 ? "si" : "NO");
+    std::string nota;
+    Camera::keepAwake(cams.front(), &nota);
+    std::printf("  energia    : %s  (%s)\n", Camera::powerState(cams.front()).c_str(), nota.c_str());
+  }
+
+  std::printf("== panel ==\n");
+  if (!Panel::available()) {
+    std::printf("  ! kscreen-doctor no esta instalado (kmlload/kscreen): no se puede cambiar el modo\n");
+  } else {
+    std::string name = Panel::resolveOutput(o.output);
+    PanelState st{};
+    std::string err;
+    if (name.empty() || !Panel::query(name, st, &err)) {
+      std::printf("  ! no se pudo leer el estado del panel\n");
+      problems++;
+    } else {
+      std::printf("  salida        : %s\n", st.name.c_str());
+      std::printf("  modo activo   : %d %s\n", st.modeIndex, st.modeRes.c_str());
+      std::printf("  escala        : %g  (la trama necesita 1)\n", st.scale);
+      std::printf("  rotacion      : %s  (la trama necesita normal)\n", rotW(st.rotation));
+      std::printf("  HDR           : %s\n", st.hdr ? "activado (se queda asi en el 3D)" : "apagado");
+      std::printf("  sincron. adap.: %s\n", st.vrr.empty() ? "(sin dato)" : st.vrr.c_str());
+      int idx = Panel::pickMode(st, o.hz);
+      std::printf("  modo elegido  : %s\n", idx < 0 ? "(ninguno 3840x2160)" : Panel::modeName(st, idx).c_str());
+      if (st.scale != 1.0 || !Panel::isLandscape(st.rotation)) { std::printf("  ! el panel no esta a pixel a pixel: usa `odysseyvk ctl panel apply`\n"); }
+    }
+  }
+
+  std::printf("== datos ==\n");
+  std::string a, b;
+  const bool maps = findPanelMaps(o.corrDir, a, b);
+  const char *dflt = maps && isDefaultCalib(a.substr(0, a.rfind('/'))) ? "  (the default one)" : "";
+  std::printf("  correccion A  : %s%s\n", maps ? a.c_str() : "(not found: flat)", dflt);
+  std::printf("  correccion B  : %s%s\n", maps ? b.c_str() : "(not found: flat)", dflt);
+  const std::string camDir = cameraCalibDir(o.trackCalibDir);
+  if (camDir.empty() && cams.empty()) {
+    std::printf("  camera        : (not found)\n");
+  } else if (camDir.empty()) {
+    std::printf("  ! %s\n", idioma::tr("falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»"));
+    problems++;
+  } else {
+    std::printf("  camera        : %s%s\n", camDir.c_str(),
+                isDefaultCalib(camDir) ? "  (the default one; `odysseyvk ctl calib` reads this monitor's own)" : "");
+    if (calibOfThisBoard(camDir, chip) == 0)
+      std::printf("  ! %s\n", idioma::tr("esa calibración se leyó de otro monitor: léela de este con «odysseyvk ctl calib»"));
+  }
+  std::printf("\n%s\n", problems ? "hay problemas: revisa las lineas con !" : "todo lo esencial esta presente");
+  return problems ? 1 : 0;
+}
+
+/* ---------------- background service ---------------- */
+
+static volatile sig_atomic_t g_stopServe = 0;
+static void onServeSignal(int) { g_stopServe = 1; }
+
+struct ServeCfg {
+  std::vector<std::string> ignore;
+  int esperaSeg = 40;
+  std::string pantalla;           /* dónde poner la tarjeta (DP-4); vacio = reconocer solo */
+  bool shaderHub = true;          /* (v1.18) `shaderhub = no`: sin la pastilla de ShaderHub en las pantallas sin 3D */
+  std::string modelo;             /* .onnx de profundidad; vacio = la red de siempre */
+  std::string nuestra;            /* la otra red (.onnx), la nativa, la del boton 2 del visor */
+  std::string modeloVideo;        /* (v1.16) `modelo_video =`: la red solo para videos (vacio = la de siempre tambien) */
+  std::string modo = "ask";   /* ask = preguntar; sbs/tb/flat/conv = arrancar sin preguntar */
+  /* (v1.61, Noa3's PR #4) `videos_auto = si`: full screen videos (YouTube and the other browsers included) go to 3D by themselves,
+     without a card, even with `modo = flat`; what is noted as flat 2D for an application rules. It is turned on and off in the
+     tray icon's right click menu */
+  bool videosAuto = false;
+  int red = -1;               /* GPU donde vive la red que convierte video normal a 3D; -1 = `red = auto` (v1.18): la
+                                 secundaria, o la que gane al medir (ver EvalTarjeta en vkview.cpp). Lo de fabrica */
+  int cada = 3;               /* cada cuantos cuadros se calcula la profundidad */
+  bool rastreo = false;       /* pasar --track al visor: la camara IR del monitor sigue los ojos */
+  float suavizado = 0.0f;     /* 0 = el valor de fabrica del visor (0,35); menor = responde antes */
+  std::string camara;         /* dispositivo concreto; vacio = elegir el mejor */
+  std::string mono = "auto";  /* si = webcam normal por la cara; no = la camara del monitor; auto = mirar cual es */
+  double campo = 65.0;        /* campo horizontal de la webcam, en grados */
+  double cara = 140.0;        /* ancho de cara de oreja a oreja: el numero de Samsung (tracker-ft_
+                                   user.ini, FaceWidth_mm=140). Ojo: el hub pasa este valor al visor, asi que
+                                   mientras estuviera en 150 la correccion del visor no llegaba a ninguna sesion. */
+  std::string texto = "auto";  /* rotulos apoyados en la pantalla: si / no / auto (auto = si) */
+  /* Modo de legado: el video ya llega en dos vistas, asi que la trama trabaja con los numeros de
+     fabrica, no entra el conversor que saca dos vistas de una y la pastilla sale sencilla (interruptor,
+     salida 3D y plano de apoyo). Se enciende y se apaga desde la pestana General de la ventana de
+     ajustes o con `ctl legado`, y queda escrito en serve.conf para la siguiente sesion. */
+  bool legado = false;
+  /* The lattice's adjustment against THIS unit's lens: they are the same numbers moved live with the keys, but here they
+     stay stored and are passed to all sessions. */
+  double fase = 0.0;        /* the lattice's phase shift, in cycles (left and right arrows) */
+  double paso = 1.0;        /* scale of the lens's pitch (PgUp and PgDn) */
+  double filtro = -1.0;     /* the filter's slope (comma and full stop); -1 = the factory one, which is 10 (Samsung's) */
+  std::string calib;        /* folder with THIS panel's correction maps */
+  std::string volcado;      /* if set, the viewer stores -trama / -profundidad / -origen there */
+  /* Three numbers to measure without rebuilding (the viewer reads them from environment variables). They serve to tell the
+     causes of a band apart: `relieve = 0` leaves the image completely FLAT, which is not achieved with Ctrl+Shift+5 because
+     at 0 of "3D Salida" there are 4 px of separation between the eyes left. */
+  double relieve = -1.0;    /* scale of the relief's gain; 0 = no relief at all */
+  std::string saliencia;    /* si / no: choosing the support plane with the Hub's saliency (v0.65) */
+  std::string cantos;       /* `viejo` = the per-eye distribution of the map from before v0.89; empty = fine edges */
+  double pivote = -1.0;     /* 0..0.9: how much the screen's plane is set back from the subject (v0.66) */
+  double paralaje = 999.0;  /* gain of the motion parallax, -2..2; 999 = not set (off) (v0.67) */
+  double detalle = -1.0;    /* strength of the detail enhancement on the subject, 0..3; -1 = the factory one (0.4) (v0.68) */
+  double mapasSeg = -1.0;   /* cap on depth maps per second, 2..60; -1 = the factory one (6) (v0.70) */
+  double mapasSegJuego = -1.0;   /* (v1.30) and with the game's depth; -1 = the factory one (24) */
+  std::string rastreoFino;  /* no = the tracking from before v0.74 (YuNet's eyes subtracted) */
+  std::string barra2d;      /* no = in split video do not weave the rows of the player's bar in 2D (v0.81); entera = weave them as they come, without v0.90's cleaning */
+  std::string actualizaciones;  /* no = do not say with the card when there is a new version on GitHub (v0.95) */
+  std::string actualizarAuto;   /* si = with a new version, `odysseyvk actualizar` without asking (v0.95) */
+  bool barraTareas = true;   /* the viewer in the task bar (v1.02) */
+  bool videoFocus = true;    /* (v1.67) `foco_al_video = no`: at the start of a video the keyboard stays with the viewer, as before */
+  bool bandeja = true;       /* the icon in the system tray (v1.03) */
+  /* (v1.65) `edgesync = si|no`: EdgeSync, the lights under the screen following the picture (ddc.h). Empty = the service sends nothing to
+     the monitor over DDC/CI */
+  std::string edgeSync;
+  double actualizacionesCada = 6.0;   /* hours between looks at GitHub (v0.99: `actualizaciones_cada`, 0.25..168) */
+  std::string atajosGlobales; /* no = do not register the hub's shortcuts as the desktop's global ones (v0.75) */
+  /* the experimental branch (the panel's Experimental tab): each test is passed to the viewer through the environment */
+  std::string expRed;             /* the network's input: cuadrado (factory) | 518 | 770 | 1022 (16:9, long side) */
+  std::string expMapa;            /* points across the map: 518 (factory) | 770 | 1022 */
+  std::string expTope;            /* si = cap on the drag in the smoothing over time */
+  /* (v1.13) the games with DLSS: `no` turns each thing off (the settings window, JUEGOS CON DLSS section) */
+  std::string profDlss, hudPlano, fpsJuego;
+  std::string depthSource;   /* (v1.45) `fuente_profundidad`: no longer used since each game remembers its own (v1.48) */
+  std::string oemPill;       /* (v1.48) `pildora_oem = no`: without the OEM mode's pill */
+  int capaTope = 0;   /* (v1.14) `capa_fps_tope`: the layer's FPS cap, 0 = no cap */
+  double expAnticipacion = -1.0;  /* ms of anticipation of the head; < 0 = not set (0) */
+  /* (v1.68) the viewer's queue on the card, over a video and over a game (priority_choice.h): `prioridad_video`, `prioridad_juego` and,
+     for whoever had it, `exp_prioridad` */
+  std::string priorityVideo, priorityGame, oldPriority;
+  std::string hdrNoMix;           /* (v1.66) `hdr_sin_mezcla = si`: with the screen in HDR, the window in HDR10 and no mix of colours after the weave */
+  std::string expSinRed;          /* no | suelo | imagen: the depth without a network (performance mode) */
+  /* factory values, the most perceptible to start with (Rodolfo: «ajustalo a lo que seria mas perceptible de
+     inicio»): relief and parallax doubled, and 35 % of hints from the image over the floor */
+  double expSinRedRelieve = 1.0;  /* x0.5..x2: the gain of the relief without a network (medium preset: x1) */
+  double expSinRedTopes = 2.75;   /* x1..x4: the per-eye caps without a network (medium: x2.75) */
+  double expTopesRed = 1.0;       /* x1..x4: the per-eye caps WITH the network (`exp_topes_red`; x1 = Samsung's) */
+  double expSinRedMezcla = 0.35;  /* 0..1: floor <-> hints from the image */
+  double expSinRedParalaje = 2.0; /* x1..x4: the head's parallax, exaggerated without a network */
+  std::string escala3d;       /* 1 = set the panel to scale 1 on entering 3D, as before v0.76 */
+  std::string vrrEn3d;      /* si = leave the adaptive sync on during the 3D; by default it is turned off (v1.11) */
+  double hz = -1.0;         /* the panel's refresh rate in 3D; -1 = the factory one (120) (v0.71) */
+  double relieveLocal = -1.0; /* the local relief's alpha; -1 = the factory one (1.0), 0 = off (v0.66) */
+  double focoIir = -1.0;    /* how far the support plane moves per estimation; -1 = the factory one (0.06) */
+  double temblor = -1.0;    /* pixels of shake of the displacement; -1 = the factory one (0.25) */
+  double crosstalkBase = -1.0;   /* even compensation of the crosstalk, 0..0.25; -1 = the factory one (0.0129) (v0.83) */
+  /* Split videos are seen SMOOTHED (one of their two images and the converter's relief) unless told otherwise here (v0.84).
+     It is the only place where it is removed: `dividido_suavizado = no`, or the switch in the program's settings. (Plain
+     `suavizado` was already something else: the filter of the head's tracking.) */
+  bool divididoSuave = true;
+  bool divididoAuto = false;   /* dividido_suavizado = auto: only while the video sticks out (v0.88) */
+  double canto = -1.0;      /* width of the edge's bridge; -1 = the factory one (0.004) */
+  double faseTemblor = -1.0;/* shake of the lattice's phase, in cycles; -1 = off (0) */
+  double rampaX = 999.0;    /* phase ramp in x, cycles per panel pixel; 999 = not adjusted */
+  double rampaY = 999.0;    /* the same in y (downwards on the screen) */
+  /* Layers by depth: `fondo` how much what is behind the support plane is stretched and `frente` what pops out in front. -1
+     = not adjusted (1.0 in both, as always). They move the same as the j/k and u/i keys, but left in writing to compare
+     whole mornings. */
+  double ganFondo = -1.0;
+  double ganFrente = -1.0;
+  /* push per layer, in panel points; 999 = not set (0 is valid: it is the neutral one) */
+  double empFondo = 999.0;
+  double empFrente = 999.0;
+  /* Two planes: strength with which the depth map is squashed towards the frame's background and foregrounds. -1 = not
+     adjusted (off, the usual continuous relief); from 0.0 to 1.0. It is the same that the `g` key raises and lowers, but
+     left in writing. */
+  double planos = -1.0;
+  /* Samples between the two sheets. -1 = not adjusted (0 = the usual continuous ramp); from 0 to 3. With 1 the frame's
+     centre has its own plateau instead of a gradient. */
+  int muestras = -1;
+  /* How long the browser has to say "Parado" to close the session (seconds). 0 turns the MPRIS watch off. It is needed
+     because on leaving a YouTube video the browser's page usually stays full screen: through the window one does not notice
+     the video left, and the lattice stays woven over the browser. */
+  int paradoSeg = 4;
+  /* When the video leaves, the browser's window does NOT stay full screen. Measured on 24/11 at 20:53: we closed the
+     session because the video's window left full screen and ONE second later Firefox put it back by itself (it was not us:
+     our notice of "we give it back" had only come out on starting). It is turned off with `devolver_fullscreen = no`. */
+  bool devolverFull = true;
+  std::map<std::string, std::string> porApp;   /* app_id -> mode, so as not to ask again */
+};
+
+static void splitList(const std::string &text, std::vector<std::string> &out) {
+  std::string item;
+  for (char c : text) {
+    if (c == ',' || c == ' ' || c == '\t') {
+      if (!item.empty()) out.push_back(strLower(strTrim(item)));
+      item.clear();
+    } else {
+      item += c;
+    }
+  }
+  if (!item.empty()) out.push_back(strLower(strTrim(item)));
+}
+
+/* "~" at the start of a model path, to be able to write it by hand in the configuration. */
+static std::string expansionRuta(std::string r) {
+  const char *h = std::getenv("HOME");
+  const std::string casa = h ? h : "";
+  if (!casa.empty() && (r == "~" || (r.size() > 1 && r.compare(0, 2, "~/") == 0)))
+    r = casa + r.substr(1);
+  return r;
+}
+
+/* ~/.config/odysseyvk/serve.conf: lines of key=value (ignore=, espera=, modo=, pantalla=, modelo= button 1's network,
+   nuestra= button 2's native one, rastreo= si/no, suavizado= 0,35, calib= folder of this panel's correction maps, fase=
+   paso= filtro= the lattice's adjustment). */
+static void loadServeCfg(ServeCfg &cfg) {
+  const char *home = std::getenv("HOME");
+  if (!home) return;
+  std::string txt;
+  if (!readSmallFile(std::string(home) + "/.config/odysseyvk/serve.conf", txt)) return;
+  std::string line;
+  auto eat = [&](bool last) {
+    std::string l = strTrim(line);
+    line.clear();
+    if (l.empty() || l[0] == '#') return;
+    size_t eq = l.find('=');
+    if (eq == std::string::npos) return;
+    std::string k = strLower(strTrim(l.substr(0, eq))), v = strTrim(l.substr(eq + 1));
+    /* a comment at the end of the line («vrr_en_3d = no   # prueba») is not part of the value. Without this the value was
+       «no   # prueba», which is not «no»: MEASURED 26 Nov, VRR stayed on in the 3D. */
+    for (size_t h = v.find('#'); h != std::string::npos; h = v.find('#', h + 1))
+      if (h > 0 && (v[h - 1] == ' ' || v[h - 1] == '\t')) {
+        v = strTrim(v.substr(0, h));
+        break;
+      }
+    if (k == "ignore") splitList(v, cfg.ignore);
+    else if (k == "espera") cfg.esperaSeg = std::max(5, std::atoi(v.c_str()));
+    else if (k == "red") cfg.red = strLower(v) == "auto" ? -1 : std::max(0, std::atoi(v.c_str()));
+    else if (k == "cada") cfg.cada = std::max(1, std::atoi(v.c_str()));
+    else if (k == "modo") cfg.modo = strLower(v);
+    else if (k == "videos_auto") cfg.videosAuto = (strLower(v) == "si" || strLower(v) == "on" || v == "1");
+    else if (k == "pantalla") cfg.pantalla = v;
+    else if (k == "shaderhub") cfg.shaderHub = !(strLower(v) == "no" || v == "0" || strLower(v) == "off");
+    else if (k == "modelo") cfg.modelo = expansionRuta(v);
+    else if (k == "modelo_video") cfg.modeloVideo = v.empty() ? std::string() : expansionRuta(v);
+    else if (k == "nuestra") cfg.nuestra = expansionRuta(v);
+    else if (k == "rastreo") cfg.rastreo = (v == "si" || v == "on" || v == "1" || v == "track");
+    else if (k == "camara") cfg.camara = v;
+    else if (k == "mono") {
+      const std::string m = strLower(v);
+      cfg.mono = (m == "si" || m == "no" || m == "auto") ? m : "auto";
+    }
+    else if (k == "texto") {
+      const std::string t = strLower(v);
+      cfg.texto = (t == "si" || t == "no" || t == "auto") ? t : "auto";
+    }
+    else if (k == "legado") {
+      const std::string s = strLower(v);
+      cfg.legado = (s == "si" || s == "on" || s == "1" || s == "encendido" || s == "puesto");
+    }
+    else if (k == "devolver_fullscreen") {
+      const std::string s = strLower(v);
+      cfg.devolverFull = !(s == "no" || s == "off" || s == "0" || s == "apagado");
+    }
+    else if (k == "campo") {
+      std::string numero = v;
+      for (char &c : numero)
+        if (c == ',') c = '.';
+      const double d = std::atof(numero.c_str());
+      cfg.campo = (d >= 20.0 && d <= 170.0) ? d : 65.0;
+    }
+    else if (k == "cara") {
+      std::string numero = v;
+      for (char &c : numero)
+        if (c == ',') c = '.';
+      const double d = std::atof(numero.c_str());
+      cfg.cara = (d >= 80.0 && d <= 260.0) ? d : 140.0;
+    }
+    else if (k == "suavizado") {
+      std::string numero = v;
+      for (char &c : numero)
+        if (c == ',') c = '.';
+      cfg.suavizado = (float)std::atof(numero.c_str());
+    }
+    else if (k == "calib") cfg.calib = expansionRuta(v);
+    else if (k == "volcado") cfg.volcado = expansionRuta(v);
+    else if (k == "saliencia") cfg.saliencia = v;
+    else if (k == "cantos") cfg.cantos = v;
+    else if (k == "rastreo_fino") cfg.rastreoFino = v;
+    else if (k == "barra_2d") cfg.barra2d = v;
+    else if (k == "actualizaciones") cfg.actualizaciones = v;
+    else if (k == "actualizar_auto") cfg.actualizarAuto = v;
+    else if (k == "barra_tareas") cfg.barraTareas = !(strLower(v) == "no" || v == "0");
+    else if (k == "foco_al_video") cfg.videoFocus = !(strLower(v) == "no" || v == "0");
+    else if (k == "bandeja") cfg.bandeja = !(strLower(v) == "no" || v == "0");
+    else if (k == "edgesync") {
+      const std::string t = strLower(v);
+      cfg.edgeSync = (t == "si" || t == "on" || t == "1") ? "si" : ((t == "no" || t == "off" || t == "0") ? "no" : "");
+    }
+    else if (k == "actualizaciones_cada") {
+      std::string numero = v;
+      for (char &c : numero)
+        if (c == ',') c = '.';
+      const double d = std::atof(numero.c_str());
+      cfg.actualizacionesCada = (d >= 0.25 && d <= 168.0) ? d : 6.0;
+    }
+    else if (k == "atajos_globales") cfg.atajosGlobales = v;
+    else if (k == "exp_red") cfg.expRed = strLower(v);
+    else if (k == "exp_mapa") cfg.expMapa = v;
+    else if (k == "exp_tope_arrastre") cfg.expTope = strLower(v);
+    else if (k == "profundidad_dlss") cfg.profDlss = strLower(v);
+    else if (k == "fuente_profundidad") cfg.depthSource = strLower(v);
+    else if (k == "pildora_oem") cfg.oemPill = strLower(v);
+    else if (k == "hud_plano") cfg.hudPlano = strLower(v);
+    else if (k == "fps_juego") cfg.fpsJuego = strLower(v);
+    else if (k == "capa_fps_tope") cfg.capaTope = std::max(0, std::min(240, std::atoi(v.c_str())));
+    else if (k == "exp_prioridad") cfg.oldPriority = strLower(v);
+    else if (k == "prioridad_video") cfg.priorityVideo = strLower(v);
+    else if (k == "prioridad_juego") cfg.priorityGame = strLower(v);
+    else if (k == "hdr_sin_mezcla") cfg.hdrNoMix = strLower(v);
+    else if (k == "exp_sin_red") cfg.expSinRed = strLower(v);
+    else if (k == "exp_sin_red_mezcla") {
+      std::string t = v;
+      for (char &c : t) if (c == ',') c = '.';
+      cfg.expSinRedMezcla = std::max(0.0, std::min(1.0, std::atof(t.c_str())));
+    }
+    else if (k == "exp_sin_red_relieve" || k == "exp_sin_red_paralaje" || k == "exp_sin_red_topes") {
+      std::string t = v;
+      for (char &c : t) if (c == ',') c = '.';
+      const double x = std::atof(t.c_str());
+      if (k == "exp_sin_red_relieve") cfg.expSinRedRelieve = std::max(0.5, std::min(2.0, x));
+      else if (k == "exp_sin_red_topes") cfg.expSinRedTopes = std::max(1.0, std::min(4.0, x));
+      else cfg.expSinRedParalaje = std::max(1.0, std::min(4.0, x));
+    }
+    else if (k == "exp_topes_red") {
+      std::string t = v;
+      for (char &c : t) if (c == ',') c = '.';
+      cfg.expTopesRed = std::max(1.0, std::min(4.0, std::atof(t.c_str())));
+    }
+    else if (k == "exp_anticipacion") {
+      std::string t = v;
+      for (char &c : t) if (c == ',') c = '.';
+      cfg.expAnticipacion = std::max(0.0, std::min(60.0, std::atof(t.c_str())));
+    }
+    else if (k == "escala_3d") cfg.escala3d = v;
+    else if (k == "vrr_en_3d") cfg.vrrEn3d = v;
+    else if (k == "hz") {
+      const double d = std::atof(v.c_str());
+      cfg.hz = (d >= 50.0 && d <= 250.0) ? d : -1.0;
+    }
+    else if (k == "pivote" || k == "relieve_local" || k == "paralaje" || k == "detalle" ||
+             k == "mapas_por_segundo" || k == "mapas_por_segundo_juego") {
+      std::string numero = v;
+      for (char &c : numero)
+        if (c == ',') c = '.';
+      const double d = std::atof(numero.c_str());
+      if (k == "pivote") cfg.pivote = (d >= 0.0 && d <= 0.9) ? d : -1.0;
+      else if (k == "paralaje") cfg.paralaje = (d >= -2.0 && d <= 2.0) ? d : 999.0;
+      else if (k == "detalle") cfg.detalle = (d >= 0.0 && d <= 3.0) ? d : -1.0;
+      else if (k == "mapas_por_segundo") cfg.mapasSeg = (d >= 2.0 && d <= 60.0) ? d : -1.0;
+      else if (k == "mapas_por_segundo_juego") cfg.mapasSegJuego = (d >= 2.0 && d <= 60.0) ? d : -1.0;
+      else cfg.relieveLocal = (d >= 0.0 && d <= 3.0) ? d : -1.0;
+    }
+    else if (k == "foco_iir") {
+      std::string numero = v;
+      for (char &c : numero)
+        if (c == ',') c = '.';
+      const double d = std::atof(numero.c_str());
+      cfg.focoIir = (d > 0.0 && d <= 1.0) ? d : -1.0;
+    }
+    else if (k == "dividido_suavizado") {
+      const std::string s = strLower(v);
+      cfg.divididoAuto = (s == "auto" || s == "automatico");
+      cfg.divididoSuave = !(s == "no" || s == "0" || s == "off" || s == "apagado" || s == "quitado");
+    }
+    else if (k == "crosstalk_base") {
+      std::string numero = v;
+      for (char &c : numero)
+        if (c == ',') c = '.';
+      const double d = std::atof(numero.c_str());
+      cfg.crosstalkBase = (d >= 0.0 && d <= 0.25) ? d : -1.0;
+    }
+    else if (k == "fase" || k == "paso" || k == "filtro" ||
+             k == "relieve" || k == "temblor" || k == "canto" || k == "fase_temblor" ||
+             k == "rampa_x" || k == "rampa_y" || k == "fondo" || k == "frente" ||
+             k == "empuje_fondo" || k == "empuje_frente" || k == "planos" || k == "muestras" ||
+             k == "video_parado") {
+      /* the lattice goes out of line with half a percent, so these numbers carry decimals */
+      std::string numero = v;
+      for (char &c : numero)
+        if (c == ',') c = '.';
+      const double d = std::atof(numero.c_str());
+      if (k == "fase") cfg.fase = d;
+      else if (k == "paso") cfg.paso = (d > 0.5 && d < 2.0) ? d : 1.0;
+      else if (k == "filtro") cfg.filtro = d;
+      else if (k == "relieve") cfg.relieve = d;
+      else if (k == "temblor") cfg.temblor = d;
+      else if (k == "canto") cfg.canto = d;
+      else if (k == "rampa_x") cfg.rampaX = (d > -0.05 && d < 0.05) ? d : 999.0;
+      else if (k == "rampa_y") cfg.rampaY = (d > -0.05 && d < 0.05) ? d : 999.0;
+      else if (k == "fondo") cfg.ganFondo = (d >= 0.2 && d <= 2.0) ? d : -1.0;
+      else if (k == "frente") cfg.ganFrente = (d >= 0.2 && d <= 2.0) ? d : -1.0;
+      /* push of each layer, in panel points (positive = out of the screen) */
+      else if (k == "empuje_fondo") cfg.empFondo = (d >= -15.0 && d <= 15.0) ? d : 999.0;
+      else if (k == "empuje_frente") cfg.empFrente = (d >= -15.0 && d <= 15.0) ? d : 999.0;
+      /* hardness of the two planes: 0 = off, 1 = flat sheets; outside that range it is not used */
+      else if (k == "planos") cfg.planos = (d >= 0.0 && d <= 1.0) ? d : -1.0;
+      /* samples in between: 0 = continuous ramp, 1..3 extra levels between the sheets */
+      else if (k == "muestras") cfg.muestras = (d >= 0.0 && d <= 3.0) ? (int)d : -1;
+      /* seconds the browser has to say "Parado" to close the session; 0 = off */
+      else if (k == "video_parado") cfg.paradoSeg = (d >= 0.0 && d <= 600.0) ? (int)d : 4;
+      else cfg.faseTemblor = d;
+    }
+    else if (k == "auto") {
+      /* auto = mpv:sbs, haruna:tb  -> those windows go straight in, without asking */
+      std::vector<std::string> pares;
+      splitList(v, pares);
+      for (const std::string &par : pares) {
+        size_t dd = par.find(':');
+        if (dd == std::string::npos) continue;
+        std::string app = strLower(strTrim(par.substr(0, dd))), md = strLower(strTrim(par.substr(dd + 1)));
+        if (!app.empty() && (md == "sbs" || md == "tb" || md == "flat" || md == "conv" || md == "suave")) cfg.porApp[app] = md;
+      }
+    }
+    (void)last;
+  };
+  for (char c : txt) {
+    if (c == '\n') eat(false);
+    else line += c;
+  }
+  eat(true);
+  /* The file's `ignore` list brings the old name (odyssey3d) and since v0.57 the app is called odysseyvk: if only what is
+     written were looked at, our own viewer would not be ignored and the watcher would launch a 3D on top of itself. Both
+     names always go. */
+  for (const char *propia : {"odysseyvk", "odyssey3d"}) {
+    bool puesta = false;
+    for (const std::string &ig : cfg.ignore)
+      if (ig == propia) puesta = true;
+    if (!puesta) cfg.ignore.push_back(propia);
+  }
+}
+
+static std::string selfPath() {
+  char buf[4096];
+  ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+  if (n <= 0) return "odysseyvk";
+  buf[n] = 0;
+  return buf;
+}
+
+static bool ignoredApp(const WindowInfo &w, const std::vector<std::string> &list) {
+  std::string app = strLower(w.appId), title = strLower(w.title);
+  /* We set our windows' title ourselves: "OdysseyVK" since v0.57 and the long name before. Both are checked so as not to go
+     blind with the old name. */
+  if (title.find("odysseyvk") != std::string::npos || title.find("odyssey 3d") != std::string::npos)
+    return true;
+  for (const std::string &ig : list) {
+    if (ig.empty()) continue;
+    if (app == ig || app.find(ig) != std::string::npos) return true;
+  }
+  /* (v1.16) those that capture or record the screen never go into 3D (Rodolfo: «excluye las aplicaciones de captura de
+     pantalla del 3d»): Spectacle, for instance, covers the whole screen while the area is chosen. They are fixed, apart
+     from `ignore` in serve.conf. OBS goes by its whole name (plain «obs» would also catch Obsidian) */
+  if (app == "obs" || app == "com.obsproject.studio") return true;
+  static const char *kCaptura[] = {"spectacle", "flameshot", "ksnip", "obsproject", "org.gnome.screenshot", "gnome-screenshot",
+                                   "kooha", "gpu-screen-recorder", "gpu_screen_recorder", "simplescreenrecorder", "peek",
+                                   "vokoscreen", "kazam", "shutter", "satty", "swappy", "xdg-desktop-portal"};
+  for (const char *c : kCaptura)
+    if (app.find(c) != std::string::npos) return true;
+  return false;
+}
+
+static std::string g_modoVisor;   /* the mode of the last launched viewer (sbs, conv...), to reopen it after updating (v0.95) */
+/* (v1.18) The session being launched is ShaderHub's: the game is on a screen without 3D (Rodolfo: «ya sin el modo 3d
+   tambien escrube un pill hub para operar todo lo de los shaders y el framegen»). The viewer goes without a lattice,
+   without touching the panel, the lens or the scaler, and without tracking: it captures the game, passes the effects over
+   it and presents it with its pill */
+static bool g_sesionSin3D = false;
+static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const std::string &modoPedido, int red = 0,
+                        int cada = 3, const std::string &modelo = std::string(),
+                        const std::string &pantalla = std::string(),
+                        const std::string &alterno = std::string(), bool rastreo = false,
+                        float suavizado = 0.0f, ServeCfg *pila = nullptr, bool escritorio = false,
+                        const std::string &recordar = std::string(), bool recordado = false, bool video = false, bool overGame = true) {
+  /* The legacy mode is changed from the settings window without restarting the service, and the watcher read serve.conf
+     only once on starting: we look at it again right before launching the viewer, so that the mode seen as set in the
+     window is the one that comes out on screen. Only this value is refreshed; the others go on with the starting ones (and
+     with the command line's flags), which is what the README says: those numbers ask for restarting the service. */
+  /* `detectar` (experimental branch): it starts as normal video and the viewer decides in the first seconds */
+  const bool detectar = modoPedido == "detectar";
+  g_modoVisor = detectar ? std::string("conv") : modoPedido;
+  if (pila) {
+    const std::map<std::string, std::string> conf = ajuste::leerServeConf();
+    if (const auto it = conf.find("legado"); it != conf.end()) {
+      const std::string v = strLower(it->second);
+      pila->legado = (v == "si" || v == "on" || v == "1" || v == "encendido" || v == "puesto");
+    }
+    /* and the same with the smoothing of split videos, which is also changed from the settings */
+    if (const auto it = conf.find("dividido_suavizado"); it != conf.end()) {
+      const std::string v = strLower(it->second);
+      pila->divididoAuto = (v == "auto" || v == "automatico");
+      pila->divididoSuave = !(v == "no" || v == "0" || v == "off" || v == "apagado" || v == "quitado");
+    } else {
+      pila->divididoSuave = true;
+      pila->divididoAuto = false;
+    }
+  }
+  /* The mode that is really launched. «Split» (`sbs`, and the `suave` that 0.83 stored) is ONE choice; whether it comes out
+     smoothed or as it is, the program's settings say. */
+  const std::string modo = detectar ? std::string("conv")
+                           : (pila && (modoPedido == "sbs" || modoPedido == "suave"))
+                               ? std::string(pila->divididoSuave && !pila->divididoAuto ? "suave" : "sbs")
+                               : modoPedido;
+  /* (v1.68) real time over a video, high over a game, unless the user changed it (priority_choice.h). It is not the same as `video`
+     (that chooses the network, and goes by the window's app id): a native Linux game is a game here. The forced overlay of the desktop
+     goes as over a game */
+  const std::string wanted = !pila       ? std::string(priority::kNormal)
+                             : overGame  ? priority::overGame(pila->priorityGame, pila->oldPriority)
+                                         : priority::overVideo(pila->priorityVideo, pila->oldPriority);
+  pid_t pid = ::fork();
+  if (pid != 0) return pid;
+  /* `escritorio = true` is the overlay FORCED over the monitor's desktop: there is no video window to capture (capturing
+     the monitor's output would bite its own tail: it would weave its own lattice), so the viewer weaves its usual lattice
+     pattern. It is the same path as `odysseyvk test`: panel in 3D, lens, pill and tracking included, only without a video
+     image behind. */
+  std::vector<std::string> args =
+      escritorio ? std::vector<std::string>{exe, "test", "--siempre"}
+                 : std::vector<std::string>{exe, "capture3d", "--uuid", uuid};
+  if (!pantalla.empty()) { args.push_back("--output"); args.push_back(pantalla); }
+  if (modo == "sbs") args.push_back("--sbs");
+  if (modo == "tb") args.push_back("--tb");
+  if (modo == "flat") args.push_back("--2d");
+  /* without a lattice (`--2d`), without touching the panel, the lens or the scaler; and with the depth network (the mode is
+     `conv`: Rodolfo, «considera que solo necesita profundidad, ya no un grid 3d»): the depth is for the effects, not for
+     two views */
+  if (g_sesionSin3D) args.insert(args.end(), {"--2d", "--no-panel", "--no-lens", "--no-scaler"});
+  if (detectar) args.push_back("--detectar");
+  /* the «do not ask again» checkbox inside the video: `aplicacion:modo`, and whether it is already noted */
+  if (!recordar.empty()) {
+    args.push_back("--recordar");
+    args.push_back(recordar);
+    if (recordado) args.push_back("--recordado");
+  }
+  /* the legacy mode: the viewer puts the lattice together with the factory numbers, does not open the converter that takes
+     two views out of one and paints the simple pill. Up here neither the phase, nor the pitch, nor the filter, nor the
+     planes are passed on purpose: there the lattice carries the factory ones. */
+  const bool legadoPuesto = pila && pila->legado;
+  if (legadoPuesto) {
+    args.push_back("--legado");
+    if (modo == "conv" || modo == "suave")
+      std::fprintf(stderr, "[serve] modo de legado: `modo = conv` no va ahi (aqui el video ya llega en"
+                           " dos vistas); se pregunta el formato al arrancar\n");
+    else
+      std::fprintf(stderr, "[serve] modo de legado puesto: trama de fabrica, sin conversor y pastilla sencilla\n");
+  }
+  if (pila && !legadoPuesto) {
+    char valor[32];
+    /* the lattice's fine adjustment against this unit's lens, if it is in serve.conf. In legacy mode this is not passed:
+       there the lattice carries the factory numbers. */
+    if (pila->fase != 0.0) {
+      std::snprintf(valor, sizeof valor, "%.6f", pila->fase);
+      args.push_back("--align");
+      args.push_back(valor);
+    }
+    if (pila->paso != 1.0) {
+      std::snprintf(valor, sizeof valor, "%.6f", pila->paso);
+      args.push_back("--pitch");
+      args.push_back(valor);
+    }
+    if (pila->filtro >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.3f", pila->filtro);
+      args.push_back("--filtro");
+      args.push_back(valor);
+    }
+    if (pila->planos >= 0.0) {
+      /* `planos = 0,6` in serve.conf: the image comes out in two sheets with their own displacement instead of the
+         continuous relief; 0 leaves it as always */
+      std::snprintf(valor, sizeof valor, "%.3f", pila->planos);
+      args.push_back("--planos");
+      args.push_back(valor);
+      std::fprintf(stderr, "[serve] dos planos = %s (0 = relieve continuo, 1 = laminas planas)\n", valor);
+    }
+    if (pila->muestras >= 0) {
+      /* `muestras = 1` in serve.conf: the centre's stretch gets its own sample, so it is seen solid instead of graded; 0 is
+         the usual continuous ramp */
+      const std::string vm = std::to_string(pila->muestras);
+      args.push_back("--muestras");
+      args.push_back(vm);
+      std::fprintf(stderr, "[serve] muestras intermedias = %s (0 = rampa continua)\n", vm.c_str());
+    }
+  }
+  if (pila) {
+    /* the folder of this panel's correction maps and the debug dump if they are in serve.conf: those two are not numbers of
+       the lattice, so they also go in legacy mode */
+    if (!pila->calib.empty()) { args.push_back("--calib-dir"); args.push_back(pila->calib); }
+    /* the panel's refresh rate during the 3D: `hz = 165` in serve.conf (the viewer chooses the 4K mode closest to it
+       without going over). Without the line, 120 as always. */
+    if (pila->hz > 0.0) {
+      char hzTxt[24];
+      std::snprintf(hzTxt, sizeof hzTxt, "%.2f", pila->hz);
+      args.push_back("--hz");
+      args.push_back(hzTxt);
+    }
+    if (!pila->volcado.empty()) {
+      /* `volcado = /tmp/chk` in serve.conf: the viewer stores the lattice, the depth map and the source, and does NOT
+         leave: the session stays on the panel while it is being looked at. */
+      args.push_back("--dump");
+      args.push_back(pila->volcado);
+      args.push_back("--volcado-seguir");
+    }
+  }
+  if (rastreo && !g_sesionSin3D) {
+    /* the monitor's IR camera follows the eyes and the lattice is recomputed; without this the lattice lives for the
+       factory's nominal eye position */
+    args.push_back("--track");
+    if (suavizado > 0.0f) {
+      char valor[32];
+      std::snprintf(valor, sizeof valor, "%.3f", suavizado);
+      args.push_back("--track-suavizado");
+      args.push_back(valor);
+    }
+    if (pila) {
+      if (!pila->camara.empty()) { args.push_back("--track-dev"); args.push_back(pila->camara); }
+    }
+    if (pila && !legadoPuesto) {
+      /* with an ordinary webcam the distance comes from the face's size: the field and the face width can be adjusted from
+         serve.conf without rebuilding. In legacy mode none of this is passed: there the face is measured with the two views
+         of the monitor's camera, with the wide margin of reprojection error. */
+      if (!pila->camara.empty()) { args.push_back("--track-dev"); args.push_back(pila->camara); }
+      if (!pila->mono.empty() && pila->mono != "auto") { args.push_back("--track-mono"); args.push_back(pila->mono); }
+      char valor[32];
+      std::snprintf(valor, sizeof valor, "%.1f", pila->campo);
+      args.push_back("--track-campo");
+      args.push_back(valor);
+      std::snprintf(valor, sizeof valor, "%.1f", pila->cara);
+      args.push_back("--track-cara");
+      args.push_back(valor);
+    }
+  }
+  /* normal video: the depth network decides how far to displace each eye */
+  if (modo == "conv") args.push_back("--conver");
+  /* smoothed split video (v0.83): the converter, but only with the window's left image */
+  if (modo == "suave") args.push_back("--suave");
+  /* and the pill's split video button does the same as the settings */
+  if (pila && !pila->divididoSuave) args.push_back("--sin-suavizado");
+  if (pila && pila->divididoAuto) args.push_back("--suavizado-auto");
+  /* The network and its numbers also travel with split video (v0.79): from the pill it is possible to go to normal video
+     live, and without this the viewer opened the other network, not serve.conf's. Passing them opens nothing: the network
+     is only loaded when the converter is turned on. */
+  if (modo == "conv" || modo == "suave" || ((modo == "sbs" || modo == "tb") && !legadoPuesto)) {
+    /* `--modelo` turns the converter on by itself: with split video it has to wait off (this was missing in 0.79 and split
+       video started converted as if it were normal) */
+    if (modo != "conv" && modo != "suave") args.push_back("--conversor-en-espera");
+    args.push_back("--cada");
+    args.push_back(std::to_string(cada));
+    args.push_back("--red");
+    args.push_back(red < 0 ? std::string("auto") : std::to_string(red));
+    if (!modelo.empty()) {
+      args.push_back("--modelo");
+      args.push_back(modelo);
+    }
+    if (!alterno.empty()) {   /* the other network, for the viewer's button 1 / 2 */
+      args.push_back("--alterno");
+      args.push_back(alterno);
+    }
+    /* (v1.16) the video network, only if what is below is a video (not a game): whoever calls decides it, as they know
+       which application the window is of */
+    if (video && pila && !pila->modeloVideo.empty() && fileExists(pila->modeloVideo)) {
+      args.push_back("--modelo-video");
+      args.push_back(pila->modeloVideo);
+    }
+    if (pila && !pila->texto.empty() && pila->texto != "auto") {
+      /* texto = no in serve.conf leaves the signs with the depth the network gives them; it serves to compare the
+         subtitles' sliding on the panel */
+      args.push_back("--texto-panel");
+      args.push_back(pila->texto);
+    }
+  }
+  std::vector<char *> av;
+  for (std::string &a : args) av.push_back(const_cast<char *>(a.c_str()));
+  av.push_back(nullptr);
+  ::setenv("GLFW_APPLICATION_ID", "odysseyvk", 1);
+  if (pila) {
+    /* the measuring numbers go through the environment because the viewer already reads them that way; there is no need to
+       rebuild or to launch the viewer by hand to try an A/B on the panel */
+    char valor[32];
+    if (pila->relieve >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.4f", pila->relieve);
+      ::setenv("ODYSSEYVK_RELIEVE", valor, 1);
+    }
+    if (!pila->saliencia.empty())
+      ::setenv("ODYSSEYVK_SALIENCIA", (pila->saliencia == "si" || pila->saliencia == "1") ? "1" : "0", 1);
+    /* fine edges (v0.89): the default. `cantos = viejo` goes back to the earlier path, to compare */
+    if (!pila->cantos.empty()) ::setenv("ODYSSEYVK_CANTOS", pila->cantos.c_str(), 1);
+    /* v1.11: adaptive sync is turned OFF by default during the 3D. MEASURED 26 Nov with Cyberpunk: with VRR on, the refresh
+       followed the game and the viewer waited for its free image for 15-35 ms; 25 % of the presentations were late with the
+       game under 100 frames. Off: a fixed 165 Hz, 0.1 % late, and Rodolfo noticed it fluid. `vrr_en_3d = si` leaves it as
+       on the desktop. */
+    /* experimental branch: with the performance mode (`exp_sin_red`) VRR stays as the desktop has it; without it, whatever
+       `vrr_en_3d` says (off by default). The key is not touched, so on removing the performance mode what the user had
+       comes back. */
+    const bool rendimientoPuesto = pila->expSinRed == "si" || pila->expSinRed == "suelo" || pila->expSinRed == "imagen";
+    ::setenv("ODYSSEYVK_VRR_3D", (rendimientoPuesto || pila->vrrEn3d == "si" || pila->vrrEn3d == "1") ? "1" : "0", 1);
+    if (!pila->barra2d.empty())
+      ::setenv("ODYSSEYVK_BARRA_2D",
+               (pila->barra2d == "no" || pila->barra2d == "0") ? "0" : (pila->barra2d == "entera" ? "entera" : "1"), 1);
+    if (!pila->rastreoFino.empty())
+      ::setenv("ODYSSEYVK_RASTREO_FINO", (pila->rastreoFino == "no" || pila->rastreoFino == "0") ? "0" : "1", 1);
+    if (!pila->escala3d.empty())
+      ::setenv("ODYSSEYVK_ESCALA_3D", (pila->escala3d == "1" || pila->escala3d == "1,0" || pila->escala3d == "1.0") ? "1" : "escritorio", 1);
+    if (!pila->atajosGlobales.empty())
+      ::setenv("ODYSSEYVK_ATAJOS", (pila->atajosGlobales == "no" || pila->atajosGlobales == "0") ? "0" : "1", 1);
+    /* the experimental branch: what is not set is REMOVED from the environment, as the service is the same process from one
+       session to the next and a test turned off in the panel has to stop arriving */
+    {
+      const int L = std::atoi(pila->expRed.c_str());
+      if (L >= 294) {
+        const int w = (L / 14) * 14, h = (int)std::lround((double)L * 9.0 / 16.0 / 14.0) * 14;
+        std::snprintf(valor, sizeof valor, "%dx%d", w, h);
+        ::setenv("ODYSSEYVK_RED_ENTRADA", valor, 1);
+      } else {
+        ::unsetenv("ODYSSEYVK_RED_ENTRADA");
+      }
+      const int M = std::atoi(pila->expMapa.c_str());
+      if (M >= 294 && M != 518) ::setenv("ODYSSEYVK_MAPA", std::to_string((M / 14) * 14).c_str(), 1);
+      else ::unsetenv("ODYSSEYVK_MAPA");
+      if (pila->expTope == "si" || pila->expTope == "1") ::setenv("ODYSSEYVK_TOPE_ARRASTRE", "1", 1);
+      else ::unsetenv("ODYSSEYVK_TOPE_ARRASTRE");
+      /* (v1.13) the games with DLSS: what was turned off in the settings */
+      auto apagado = [](const std::string &v) { return v == "no" || v == "0"; };
+      /* (v1.48) neither `fuente_profundidad` nor the old `profundidad_dlss` command any more: each game remembers its own mode
+         (depth_memory.h) */
+      ::unsetenv("ODYSSEYVK_PROFUNDIDAD_JUEGO"), ::unsetenv("ODYSSEYVK_FUENTE_PROF");
+      if (apagado(pila->oemPill)) ::setenv("ODYSSEYVK_PILDORA_OEM", "0", 1);
+      else ::unsetenv("ODYSSEYVK_PILDORA_OEM");
+      if (apagado(pila->hudPlano)) ::setenv("ODYSSEYVK_HUD_PLANO", "0", 1);
+      else ::unsetenv("ODYSSEYVK_HUD_PLANO");
+      if (apagado(pila->fpsJuego)) ::setenv("ODYSSEYVK_FPS_JUEGO", "0", 1);
+      else ::unsetenv("ODYSSEYVK_FPS_JUEGO");
+      if (pila->capaTope > 0) ::setenv("ODYSSEYVK_CAPA_TOPE", std::to_string(pila->capaTope).c_str(), 1);
+      else ::unsetenv("ODYSSEYVK_CAPA_TOPE");
+      if (pila->expSinRed == "si" || pila->expSinRed == "suelo" || pila->expSinRed == "imagen")
+        ::setenv("ODYSSEYVK_SIN_RED", pila->expSinRed == "si" ? "imagen" : pila->expSinRed.c_str(), 1);
+      else
+        ::unsetenv("ODYSSEYVK_SIN_RED");
+      if (pila->expSinRedMezcla >= 0.0) {
+        std::snprintf(valor, sizeof valor, "%.2f", pila->expSinRedMezcla);
+        ::setenv("ODYSSEYVK_SIN_RED_MEZCLA", valor, 1);
+      } else {
+        ::unsetenv("ODYSSEYVK_SIN_RED_MEZCLA");
+      }
+      std::snprintf(valor, sizeof valor, "%.2f", pila->expSinRedRelieve);
+      ::setenv("ODYSSEYVK_SIN_RED_RELIEVE", valor, 1);
+      std::snprintf(valor, sizeof valor, "%.2f", pila->expSinRedTopes);
+      ::setenv("ODYSSEYVK_SIN_RED_TOPES", valor, 1);
+      std::snprintf(valor, sizeof valor, "%.2f", pila->expSinRedParalaje);
+      ::setenv("ODYSSEYVK_SIN_RED_PARALAJE", valor, 1);
+      /* (`exp_topes_red` is no longer passed: since 1.12 the viewer computes the reach in Auto and in Manual) */
+      ::unsetenv("ODYSSEYVK_TOPES_RED");
+      if (wanted != priority::kNormal) ::setenv("ODYSSEYVK_PRIORIDAD", wanted.c_str(), 1);
+      else ::unsetenv("ODYSSEYVK_PRIORIDAD");
+      if (pila->hdrNoMix == "si" && hdreyes::here())   /* (v1.82) only for the monitors it is for */
+        ::setenv("ODYSSEYVK_HDR10", "1", 1);
+      else
+        ::unsetenv("ODYSSEYVK_HDR10");
+      if (pila->expAnticipacion > 0.0) {
+        std::snprintf(valor, sizeof valor, "%.1f", pila->expAnticipacion);
+        ::setenv("ODYSSEYVK_ANTICIPACION", valor, 1);
+      } else {
+        ::unsetenv("ODYSSEYVK_ANTICIPACION");
+      }
+    }
+    if (pila->pivote >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.4f", pila->pivote);
+      ::setenv("ODYSSEYVK_PIVOTE", valor, 1);
+    }
+    if (pila->relieveLocal >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.4f", pila->relieveLocal);
+      ::setenv("ODYSSEYVK_RELIEVE_LOCAL", valor, 1);
+    }
+    if (pila->mapasSeg > 0.0) {
+      std::snprintf(valor, sizeof valor, "%.2f", pila->mapasSeg);
+      ::setenv("ODYSSEYVK_MAPAS_SEG", valor, 1);
+    }
+    if (pila->mapasSegJuego > 0.0) {   /* (v1.30) */
+      std::snprintf(valor, sizeof valor, "%.2f", pila->mapasSegJuego);
+      ::setenv("ODYSSEYVK_MAPAS_SEG_JUEGO", valor, 1);
+    }
+    if (pila->detalle >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.4f", pila->detalle);
+      ::setenv("ODYSSEYVK_DETALLE", valor, 1);
+    }
+    if (pila->paralaje < 900.0) {
+      std::snprintf(valor, sizeof valor, "%.4f", pila->paralaje);
+      ::setenv("ODYSSEYVK_PARALAJE", valor, 1);
+    }
+    if (pila->focoIir > 0.0) {
+      std::snprintf(valor, sizeof valor, "%.4f", pila->focoIir);
+      ::setenv("ODYSSEYVK_FOCO_IIR", valor, 1);
+    }
+    if (pila->crosstalkBase >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.5f", pila->crosstalkBase);
+      ::setenv("ODYSSEYVK_CROSSTALK_BASE", valor, 1);
+    }
+    if (pila->temblor >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.4f", pila->temblor);
+      ::setenv("ODYSSEYVK_DITHER", valor, 1);
+    }
+    if (pila->canto > 0.0) {
+      std::snprintf(valor, sizeof valor, "%.5f", pila->canto);
+      ::setenv("ODYSSEYVK_CANTO", valor, 1);
+    }
+    if (pila->faseTemblor >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.4f", pila->faseTemblor);
+      ::setenv("ODYSSEYVK_FASE_TEMBLOR", valor, 1);
+    }
+    /* `rampa_x` / `rampa_y`: tightens or loosens the pitch of the written grid, in cycles per panel pixel. It serves to
+       match it with the real pitch of THIS panel's lens; the value measured for ours is -0.00283 (see
+       tools/paso_rejilla.py). It is not the same as `paso`. */
+    if (pila->rampaX < 900.0) {
+      std::snprintf(valor, sizeof valor, "%.6f", pila->rampaX);
+      ::setenv("ODYSSEYVK_RAMPA_X", valor, 1);
+      std::fprintf(stderr, "[serve] rampa_x = %s ciclos por pixel de panel\n", valor);
+    }
+    if (pila->rampaY < 900.0) {
+      std::snprintf(valor, sizeof valor, "%.6f", pila->rampaY);
+      ::setenv("ODYSSEYVK_RAMPA_Y", valor, 1);
+      std::fprintf(stderr, "[serve] rampa_y = %s ciclos por pixel de panel\n", valor);
+    }
+    /* `fondo` / `frente`: how much the relief is stretched on each side of the support plane (1 = as always). With `fondo =
+       1,4` the background goes further back without touching the foregrounds; it is the pair the Windows program carries
+       inside, in the bands of its config. */
+    if (pila->ganFondo >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.3f", pila->ganFondo);
+      ::setenv("ODYSSEYVK_GAN_FONDO", valor, 1);
+      std::fprintf(stderr, "[serve] capa fondo = %s (1 = sin cambiar)\n", valor);
+    }
+    if (pila->ganFrente >= 0.0) {
+      std::snprintf(valor, sizeof valor, "%.3f", pila->ganFrente);
+      ::setenv("ODYSSEYVK_GAN_FRENTE", valor, 1);
+      std::fprintf(stderr, "[serve] capa frente = %s (1 = sin cambiar)\n", valor);
+    }
+    /* `empuje_fondo` / `empuje_frente`: fixed displacement of each layer, in panel points. It is what in the Windows config
+       is `far_diff_popup` in the bands and `depth_offset` in the overlaid graphics layer: taking a whole band to a given
+       plane. */
+    if (pila->empFondo <= 15.0) {
+      std::snprintf(valor, sizeof valor, "%.3f", pila->empFondo);
+      ::setenv("ODYSSEYVK_EMP_FONDO", valor, 1);
+      std::fprintf(stderr, "[serve] empuje fondo = %s puntos (0 = sin cambiar)\n", valor);
+    }
+    if (pila->empFrente <= 15.0) {
+      std::snprintf(valor, sizeof valor, "%.3f", pila->empFrente);
+      ::setenv("ODYSSEYVK_EMP_FRENTE", valor, 1);
+      std::fprintf(stderr, "[serve] empuje frente = %s puntos (0 = sin cambiar)\n", valor);
+    }
+  }
+  if (pila && wanted != priority::kNormal) {
+    /* (v1.64) with a priority asked for, through the one that has the permission for it (src/linux/priority.cpp). If it is not there or
+       does not start, the viewer as always */
+    const size_t bar = exe.rfind("/bin/");
+    const std::string helper = bar == std::string::npos ? std::string() : exe.substr(0, bar) + "/lib/odysseyvk/odysseyvk-priority";
+    if (!helper.empty() && ::access(helper.c_str(), X_OK) == 0) ::execv(helper.c_str(), av.data());
+  }
+  ::execv(exe.c_str(), av.data());
+  ::_exit(127);
+}
+
+#ifdef HAVE_WAYLAND_WM
+/* Leaves the hub's card on top of any window, full-screen ones included, and leaves it in sight for a while. With --dump it
+   stores the canvas exactly as it was painted, so the drawing can be checked without looking at the screen. */
+/* Measures at what pace the compositor sends new frames of a window, without opening any window of ours. It serves to tell
+   two different things apart: the compositor's flow being cut, versus the image freezing inside our window. */
+/* An order for the compositor about a desktop window. */
+static int cmdVentana(int argc, char **argv) {
+  const char *act = argc > 0 ? argv[0] : "";
+  std::string uuid = flag(argc, argv, "--uuid");
+  WindowMonitor wm;
+  std::string err;
+  if (!wm.open(&err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  wm.settle();
+  WindowInfo wi;
+  std::string u = uuid;
+  if (u.empty()) {
+    if (!wm.fullscreenCandidate(wi, {})) {
+      std::fprintf(stderr, "no hay ventana a pantalla completa (usa --uuid con `ctl windows`)\n");
+      return 1;
+    }
+    u = wi.uuid;
+  } else if (!wm.find(u, wi)) {
+    std::fprintf(stderr, "no se encontró la ventana %s\n", u.c_str());
+    return 1;
+  }
+  std::printf("ventana: %s | %s | %s uuid=%s\n", wi.appId.c_str(), wi.title.c_str(),
+              WindowInfo::stateList(wi.states).c_str(), u.c_str());
+  bool ok = false;
+  if (!std::strcmp(act, "fullscreen")) ok = wm.setState(u, WindowInfo::Fullscreen, true, &err);
+  else if (!std::strcmp(act, "normal")) ok = wm.setState(u, WindowInfo::Fullscreen, false, &err);
+  else if (!std::strcmp(act, "maximizar")) ok = wm.setState(u, WindowInfo::Maximized, true, &err);
+  /* aparecer: unminimise it. It is what `ctl aparece` does with the viewer's window, and it serves to tie the PB key to a
+     global shortcut of the desktop. */
+  else if (!std::strcmp(act, "aparecer")) ok = wm.setState(u, WindowInfo::Minimized, false, &err);
+  else if (!std::strcmp(act, "minimizar")) ok = wm.setState(u, WindowInfo::Minimized, true, &err);
+  /* sobre / debajo: the compositor has no order to "bring to the front", but it does have one to keep the window always
+     above (KeepAbove). It is what prevents the viewer from coming back BEHIND the video after the window manager minimised
+     it. */
+  else if (!std::strcmp(act, "sobre")) ok = wm.setState(u, WindowInfo::KeepAbove, true, &err);
+  else if (!std::strcmp(act, "debajo")) {
+    wm.setState(u, WindowInfo::KeepAbove, false, &err);
+    ok = wm.setState(u, WindowInfo::KeepBelow, true, &err);
+  } else if (!std::strcmp(act, "libre")) {
+    wm.setState(u, WindowInfo::KeepAbove, false, &err);
+    ok = wm.setState(u, WindowInfo::KeepBelow, false, &err);
+  }
+  /* salida DP-4: giving the window back to THE Odyssey's output. KWin places it where it pleases and the lattice needs the
+     panel's output pixel by pixel. */
+  else if (!std::strcmp(act, "salida")) {
+    std::string nom = flag(argc, argv, "--salida");
+    if (nom.empty() && argc > 1) nom = argv[1];
+    if (nom.empty()) {
+      std::fprintf(stderr, "falta el nombre de la salida: ctl ventana salida DP-4 [--uuid ID]\n");
+      for (const std::string &p : wm.outputNames()) std::fprintf(stderr, "  salida: %s\n", p.c_str());
+      return 2;
+    }
+    ok = wm.sendToOutput(u, nom, &err);
+  }
+  else if (!std::strcmp(act, "cerrar")) ok = wm.close(u, &err);
+  else {
+    std::fprintf(stderr,
+                 "uso: ctl ventana [fullscreen|normal|maximizar|minimizar|aparecer|sobre|debajo|libre|salida"
+                 " NOMBRE|cerrar] [--uuid ID]\n");
+    return 2;
+  }
+  if (!ok) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  wm.settle(120, 12);
+  WindowInfo desp;
+  if (wm.find(u, desp))
+    std::printf("estado ahora: %s\n", WindowInfo::stateList(desp.states).c_str());
+  else
+    std::printf("la ventana ya no está\n");
+  return 0;
+}
+
+/* ctl aparece: the viewer's window in sight again, whoever has the focus. It is the answer to the PB key when the video is
+   the one in command: no key of ours reaches the viewer, but the hub can order the compositor to bring the window back. It
+   can be tied to a global shortcut of the desktop (System Settings -> Keyboard shortcuts -> new action) with the command
+   `odysseyvk ctl aparece`. */
+static int cmdAparece(int, char **) {
+  WindowMonitor wm;
+  std::string err;
+  if (!wm.open(&err)) {
+    std::fprintf(stderr, "[aparece] %s\n", err.c_str());
+    return 1;
+  }
+  wm.settle();
+  WindowInfo nuestra{};
+  bool encontrada = false;
+  for (const WindowInfo &w : wm.windows()) {
+    if (w.appId != "odysseyvk" || w.title != NOMBRE_APP) continue;  /* the viewer, not the card */
+    nuestra = w;
+    encontrada = true;
+  }
+  if (!encontrada) {
+    std::fprintf(stderr, "[aparece] no hay ninguna sesion del visor abierta\n");
+    return 1;
+  }
+  if (!nuestra.minimized()) {
+    std::printf("[aparece] la ventana del visor ya estaba a la vista (%s)\n",
+                WindowInfo::stateList(nuestra.states).c_str());
+    return 0;
+  }
+  if (!wm.setState(nuestra.uuid, WindowInfo::Minimized, false, &err)) {
+    std::fprintf(stderr, "[aparece] %s\n", err.c_str());
+    return 1;
+  }
+  /* KWin does not activate the window when unminimising it, so it stays behind the video: we put it on top. (This protocol
+     brings no order to activate windows.) */
+  wm.setState(nuestra.uuid, WindowInfo::KeepAbove, true, &err);
+  /* We also give it back to ITS output and full screen: KWin places it where it pleases, and if it lands on another screen
+     or its full-screen state is taken away the lattice stops being pixel by pixel and the panel comes out with loose
+     pieces. */
+  ServeCfg cfg;
+  loadServeCfg(cfg);
+  if (!nuestra.fullscreen()) wm.setState(nuestra.uuid, WindowInfo::Fullscreen, true, &err);
+  if (!cfg.pantalla.empty()) {
+    if (!wm.sendToOutput(nuestra.uuid, cfg.pantalla, &err))
+      std::fprintf(stderr, "[aparece] %s\n", err.c_str());
+  }
+  wm.settle(120, 12);
+  WindowInfo desp;
+  if (wm.find(nuestra.uuid, desp) && desp.minimized()) {
+    std::fprintf(stderr, "[aparece] el compositor no quiso devolver la ventana: prueba con la barra de tareas\n");
+    return 1;
+  }
+  std::printf("[aparece] la ventana del visor vuelve a la vista\n");
+  return 0;
+}
+
+/* ctl apilamiento: the stacking order the compositor has, from bottom to top (or the other way round: it is checked with
+   the window one knows to be in front). It is the only way to really check whether the viewer ended up above the video. */
+static int cmdApilamiento(int, char **) {
+  WindowMonitor wm;
+  std::string err;
+  if (!wm.open(&err)) {
+    std::fprintf(stderr, "[apilamiento] %s\n", err.c_str());
+    return 1;
+  }
+  wm.settle();
+  std::vector<std::string> orden;
+  if (!wm.stackingOrder(&orden, &err)) {
+    std::fprintf(stderr, "[apilamiento] %s\n", err.c_str());
+    return 1;
+  }
+  /* Measured on this machine with KWin 6.8: the list goes from BOTTOM to TOP. With `ctl ventana sobre` the window jumps to
+     the last place and with `libre` it goes back to its gap, and the desktop's background is always the first. */
+  std::printf("[apilamiento] %zu ventanas, de abajo (1) hacia arriba (%zu), en el orden que manda el compositor\n",
+              orden.size(), orden.size());
+  for (size_t i = 0; i < orden.size(); ++i) {
+    WindowInfo w{};
+    const bool sab = wm.find(orden[i], w);
+    std::printf("  %2zu  %-34s  %-20s  %-24s  %s\n", i + 1, orden[i].c_str(),
+                sab ? w.appId.c_str() : "?", sab ? WindowInfo::stateList(w.states).c_str() : "?",
+                sab ? w.title.c_str() : "?");
+  }
+  return 0;
+}
+
+/* ctl salidas: names and geometries of the outputs, to know where each monitor is in the compositor's global space (the
+   position windows then report). */
+static int cmdSalidas(int, char **) {
+  WindowMonitor wm;
+  std::string err;
+  if (!wm.open(&err)) {
+    std::fprintf(stderr, "[salidas] %s\n", err.c_str());
+    return 1;
+  }
+  wm.settle();
+  std::vector<WindowMonitor::Salida> salidas = wm.outputs();
+  std::printf("[salidas] %zu salidas (posicion y tamano logicos en el espacio global)\n", salidas.size());
+  for (const WindowMonitor::Salida &s : salidas)
+    std::printf("  %-10s %d,%d  %dx%d\n", s.name.c_str(), s.x, s.y, s.w, s.h);
+  return 0;
+}
+
+/* (v1.55) ctl moveto CONNECTOR: the order the settings leave on clicking another monitor (handover.h). The service carries it out */
+static int cmdMoveTo(int argc, char **argv) {
+  if (argc < 1 || !argv[0] || argv[0][0] == '-') {
+    std::fprintf(stderr, "%s\n", idioma::tr("uso: odysseyvk ctl moveto PANTALLA   (las pantallas: odysseyvk ctl salidas)"));
+    return 2;
+  }
+  if (!handover::order(argv[0])) {
+    std::fprintf(stderr, "[traspaso] %s: %s\n", handover::orderPath().c_str(), std::strerror(errno));
+    return 1;
+  }
+  return 0;
+}
+
+/* (v1.57) ctl gamescope [WxH]: the size the game of each gamescope sees, and to change it (gamescope_mode.h) */
+static int cmdGamescope(int argc, char **argv) {
+  gsmode::Size s;
+  if (argc > 0 && argv[0]) std::sscanf(argv[0], "%dx%d", &s.w, &s.h);
+  int n = 0;
+  std::error_code ec;
+  for (const auto &e : std::filesystem::directory_iterator("/proc", ec)) {
+    const long pid = std::atol(e.path().filename().c_str());
+    if (pid <= 0 || !gsmode::isGamescope(pid)) continue;
+    const std::string display = gsmode::displayOf(pid);
+    if (display.empty()) continue;
+    n++;
+    const gsmode::Size before = gsmode::get(display);
+    std::printf("%ld %s: %dx%d (line %dx%d%s%s)", pid, display.c_str(), before.w, before.h, gsmode::lineOfPid(pid).own.w, gsmode::lineOfPid(pid).own.h,
+                gsmode::lineOfPid(pid).scaler.empty() ? "" : ", ", gsmode::lineOfPid(pid).scaler.c_str());
+    if (s.valid()) std::printf(" -> %dx%d: %s", s.w, s.h, gsmode::set(display, s) ? "asked" : "it does not answer");
+    std::printf("\n");
+  }
+  if (!n) std::printf("no gamescope\n");
+  return n ? 0 : 1;
+}
+
+/* ctl video [status|pause|play|toggle] · pausing and resuming the video without removing the 3D layer. Zen, Firefox and
+   Chrome publish an MPRIS player in the session, and that is the only way left while the viewer keeps the screen's keyboard
+   and mouse. */
+static int cmdVideo(int argc, char **argv) {
+  std::string accion = "status";
+  if (argc > 0 && argv[0] && argv[0][0] != '-') accion = argv[0];
+  Mpris m;
+  std::string err;
+  if (!m.open(&err)) {
+    std::fprintf(stderr, "[video] %s\n", err.c_str());
+    return 1;
+  }
+  std::string st;
+  if (accion == "status") {
+    if (!m.status(&st, &err)) {
+      std::fprintf(stderr, "[video] %s\n", err.c_str());
+      return 1;
+    }
+    std::printf("[video] %s · %s\n", m.playerName().c_str(), st.c_str());
+    return 0;
+  }
+  if (accion == "toggle") {
+    if (!m.playPause(&err)) {
+      std::fprintf(stderr, "[video] %s\n", err.c_str());
+      return 1;
+    }
+    m.status(&st);
+    std::printf("[video] %s · %s\n", m.playerName().c_str(), st.empty() ? "cambiado" : st.c_str());
+    return 0;
+  }
+  if (accion == "play" || accion == "reanudar") {
+    if (!m.status(&st, &err)) {
+      std::fprintf(stderr, "[video] %s\n", err.c_str());
+      return 1;
+    }
+    if (st == "Playing") {
+      std::printf("[video] ya estaba en marcha (%s)\n", m.playerName().c_str());
+      return 0;
+    }
+    if (!m.resumeIfNeeded(&err)) {
+      std::fprintf(stderr, "[video] %s\n", err.c_str());
+      return 1;
+    }
+    std::printf("[video] en marcha (%s)\n", m.playerName().c_str());
+    return 0;
+  }
+  if (accion == "pause" || accion == "pausa") {
+    if (m.status(&st) && st != "Playing") {
+      std::printf("[video] ya estaba parado (%s)\n", st.c_str());
+      return 0;
+    }
+    if (!m.playPause(&err)) {
+      std::fprintf(stderr, "[video] %s\n", err.c_str());
+      return 1;
+    }
+    std::printf("[video] en pausa (%s)\n", m.playerName().c_str());
+    return 0;
+  }
+  std::fprintf(stderr, "accion desconocida: %s (status|pause|play|toggle)\n", accion.c_str());
+  return 2;
+}
+
+static int cmdFlujo(int argc, char **argv) {
+#ifndef HAVE_CAPTURE
+  (void)argc; (void)argv;
+  std::fprintf(stderr, "compilado sin soporte de captura (hace falta libpipewire-0.3 y plasma-wayland-protocols)\n");
+  return 1;
+#else
+  int secs = 12;
+  if (std::string v = flag(argc, argv, "--segundos"); !v.empty()) secs = std::max(2, std::atoi(v.c_str()));
+  std::string uuid;
+  WindowInfo win;
+  bool haveWin = false;
+  if (!pickWindow(argc, argv, uuid, win, haveWin)) return 1;
+
+  std::signal(SIGTERM, onServeSignal);
+  std::signal(SIGINT, onServeSignal);
+
+  std::string err;
+  WindowCapture cap;
+  std::string cls = flag(argc, argv, "--clase");
+  if (!cls.empty()) cap.setStreamClass(cls);
+  if (!cap.start(uuid, &err)) {
+    std::fprintf(stderr, "[flujo] %s\n", err.c_str());
+    return 1;
+  }
+  std::printf("[flujo] midiendo %s | %s\n", win.appId.c_str(), win.title.c_str());
+  std::fflush(stdout);
+
+  auto reloj = [] {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+  };
+  const double inicio = reloj();
+  double ultimo = inicio;
+  uint64_t previo = 0;
+  while (!g_stopServe && reloj() - inicio < (double)secs) {
+    struct pollfd pfd{cap.fd(), POLLIN, 0};
+    ::poll(&pfd, 1, 100);
+    cap.pump();
+    double ahora = reloj();
+    if (ahora - ultimo >= 1.0) {
+      const uint64_t n = cap.frameCount();
+      std::printf("[flujo] %5.1f s  acumulado %6llu  ultimo segundo %4llu  flujo %s\n", ahora - inicio,
+                  (unsigned long long)n, (unsigned long long)(n - previo), cap.stateText().c_str());
+      if (!cap.streamCreated()) std::printf("[flujo] still: %s\n", cap.describe().c_str());
+      std::fflush(stdout);
+      previo = n;
+      ultimo = ahora;
+    }
+  }
+  const uint64_t total = cap.frameCount();
+  const double dur = reloj() - inicio;
+  std::printf("[flujo] %llu fotogramas en %.1f s = %.1f fotogramas por segundo\n", (unsigned long long)total, dur,
+              dur > 0 ? (double)total / dur : 0.0);
+  cap.stop();
+  return total > 0 ? 0 : 1;
+#endif
+}
+
+/* (v1.18) `odysseyvk ctl velo-prueba [SEGUNDOS]`: what KWin does with a confined cursor when the veil is put on top of it,
+   without a game. A full-screen window that confines the cursor like a game (GLFW_CURSOR_DISABLED: Wayland's pointer
+   constraints, the same XWayland asks for a Proton game); after 2 s the veil is put up alone (Overlay::ponSoloVelo, the
+   pill's) and after SEGUNDOS it is removed. It says whether the window keeps the focus and whether the mouse went to the
+   veil. For the question of «no puedo usar las settings mientras el juego anda» */
+static int cmdVeloPrueba(int argc, char **argv) {
+  const double dura = argc > 0 ? std::max(1.0, std::atof(argv[0])) : 4.0;
+  if (!glfwInit()) {
+    std::fprintf(stderr, "sin GLFW\n");
+    return 1;
+  }
+  GLFWmonitor *mon = glfwGetPrimaryMonitor();
+  if (const char *pista = entornoOdyssey("ODYSSEYVK_PANTALLA")) {
+    int n = 0;
+    GLFWmonitor **todos = glfwGetMonitors(&n);
+    for (int i = 0; i < n; i++)
+      if (std::strstr(glfwGetMonitorName(todos[i]), pista)) mon = todos[i];
+  }
+  const GLFWvidmode *vm = mon ? glfwGetVideoMode(mon) : nullptr;
+  if (!vm) {
+    std::fprintf(stderr, "sin monitor\n");
+    glfwTerminate();
+    return 1;
+  }
+  glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
+  GLFWwindow *w = glfwCreateWindow(vm->width, vm->height, "OdysseyVK: prueba del velo", mon, nullptr);
+  if (!w) {
+    std::fprintf(stderr, "sin ventana\n");
+    glfwTerminate();
+    return 1;
+  }
+  glfwMakeContextCurrent(w);
+  static int entradas = 0, salidas = 0, focos = 0, desenfoques = 0, movimientos = 0;
+  glfwSetCursorEnterCallback(w, [](GLFWwindow *, int dentro) { dentro ? ++entradas : ++salidas; });
+  glfwSetWindowFocusCallback(w, [](GLFWwindow *, int f) { f ? ++focos : ++desenfoques; });
+  glfwSetCursorPosCallback(w, [](GLFWwindow *, double, double) { ++movimientos; });
+  glfwSetInputMode(w, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+  Overlay velo;
+  velo.setPantalla(glfwGetMonitorName(mon));
+  std::string e;
+  const bool hayCapa = velo.open(&e);
+  std::printf("[velo-prueba] ventana en %s %dx%d · capa %s\n", glfwGetMonitorName(mon), vm->width, vm->height, hayCapa ? "si" : e.c_str());
+  const double t0 = glfwGetTime();
+  int fase = 0;
+  auto cuenta = [&](const char *que) {
+    std::printf("[velo-prueba] %-22s foco %d (ganado %d, perdido %d) · el raton entro %d, salio %d · movimientos %d · velo: %s\n", que,
+                glfwGetWindowAttrib(w, GLFW_FOCUSED), focos, desenfoques, entradas, salidas, movimientos,
+                velo.veloPuesto() ? (velo.ratonEnVelo() ? "puesto, con el raton" : "puesto, sin el raton") : "no");
+    std::fflush(stdout);
+  };
+  while (!glfwWindowShouldClose(w)) {
+    glfwSwapBuffers(w);
+    glfwPollEvents();
+    if (hayCapa) velo.waitAndDispatch(0);
+    for (Overlay::Raton r; hayCapa && velo.takeRaton(r);) std::printf("[velo-prueba] the veil's mouse: %d at %.1f,%.1f\n", r.que, r.x, r.y);
+    const double t = glfwGetTime() - t0;
+    if (fase == 0 && t >= 2.0) {
+      cuenta("antes del velo:");
+      if (hayCapa && argc > 1 && !std::strcmp(argv[1], "centro")) velo.cursorToCentre();   /* (v1.59) */
+      if (hayCapa) velo.ponSoloVelo();
+      fase = 1;
+    } else if (fase == 1 && t >= 2.6) {
+      cuenta("con el velo (0,6 s):");
+      fase = 2;
+    } else if (fase == 2 && t >= 2.0 + dura) {
+      cuenta("antes de quitarlo:");
+      velo.quitarVelo();
+      fase = 3;
+    } else if (fase == 3 && t >= 3.0 + dura) {
+      cuenta("un segundo despues:");
+      break;
+    }
+  }
+  glfwDestroyWindow(w);
+  glfwTerminate();
+  return 0;
+}
+
+static int cmdOverlay(int argc, char **argv) {
+  int segundos = 12;
+  if (std::string v = flag(argc, argv, "--segundos"); !v.empty()) segundos = std::max(1, std::atoi(v.c_str()));
+  const std::string volcado = flag(argc, argv, "--dump");
+  std::string titulo;   /* empty = the card's factory question */
+  std::string cuerpo = "Nombre del vídeo de prueba — Navegador";
+  if (std::string v = flag(argc, argv, "--titulo"); !v.empty()) titulo = v;
+  if (std::string v = flag(argc, argv, "--cuerpo"); !v.empty()) cuerpo = v;
+
+  std::signal(SIGTERM, onServeSignal);
+  std::signal(SIGINT, onServeSignal);
+
+  const std::string pista = flag(argc, argv, "--pantalla");
+  Overlay ov;
+  if (!pista.empty()) ov.setPantalla(pista);
+  std::string err;
+  if (!ov.open(&err)) {
+    std::fprintf(stderr, "[capa] %s\n", err.c_str());
+    return 1;
+  }
+  std::printf("[capa] %s · escala %.2f%s\n", ov.outputName().c_str(), ov.scale(),
+              ov.pantallaReconocida() ? "" : "  (no reconocido como el Odyssey)");
+  for (const std::string &p : ov.pantallas()) std::printf("[capa] pantalla anunciada: %s\n", p.c_str());
+  std::fflush(stdout);
+  ov.showAsk(titulo, cuerpo);
+  if (!ov.askVisible()) {
+    std::fprintf(stderr, "[capa] el compositor no puso la tarjeta: %s\n", ov.lastError().c_str());
+    return 1;
+  }
+  std::printf("[capa] tarjeta puesta %d s · mueve el ratón sobre los botones\n", segundos);
+  std::fflush(stdout);
+
+  auto reloj = [] {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+  };
+  const double inicio = reloj();
+  bool volcadoHecho = false;
+  while (!g_stopServe && reloj() - inicio < (double)segundos) {
+    ov.waitAndDispatch(100);
+    if (ov.corrigeColocacion() && ov.hayAvisoColocacion())
+      std::printf("[capa] %s\n", ov.lastError().c_str());
+    if (std::string a = ov.takeAction(); !a.empty()) {
+      std::printf("[capa] elegido: %s\n", a.c_str());
+      std::fflush(stdout);
+      if (a != "close") break;
+    }
+    if (!volcadoHecho && !volcado.empty() && reloj() - inicio > 1.0) {
+      if (ov.dumpPng(volcado, &err))
+        std::printf("[capa] lienzo guardado en %s\n", volcado.c_str());
+      else
+        std::fprintf(stderr, "[capa] %s\n", err.c_str());
+      volcadoHecho = true;
+    }
+  }
+  ov.hideAsk();
+  return 0;
+}
+#endif
+
+/* The viewer cannot see what the window manager does with its own window: that protocol only admits one client at a time
+   and the hub has it. We tell it through a file in ~/.local/state/odysseyvk with the monotonic clock's time; it expires, so
+   if the hub leaves the viewer draws on its own again. With "oculta" the viewer stops drawing and asking for frames, and on
+   going to "visible" it hooks the capture up again, which is what removes the misplaced pieces. */
+static void escribirMarcaVentana(const char *estado, double ahora) {
+  std::ofstream os(rutaEstadoOdyssey("ventana"), std::ios::trunc);
+  if (os) os << estado << ' ' << ahora << "\n";
+}
+/* (v1.18) The viewer has taken the cursor away from the game on purpose (the pill or the panel in use): it leaves it said
+   in cursor-visor and refreshes its time every half second (vkview.cpp, marcaCursor). If the viewer leaves abruptly, it
+   expires */
+static bool visorTieneElCursor() {
+  struct stat st {};
+  if (::stat(rutaEstadoOdyssey("cursor-visor").c_str(), &st) != 0) return false;
+  return std::time(nullptr) - st.st_mtime <= 3;
+}
+static void borrarMarcaVentana() {
+  std::error_code ec;
+  std::filesystem::remove(rutaEstadoOdyssey("ventana"), ec);
+}
+
+/* Giving the panel back to 2D if there is a snapshot left unconsumed. The viewer creates the snapshot when it sets the
+   monitor to 3D mode and deletes it when restoring, so if it still exists a session left abruptly: the viewer crashed, we
+   killed it, or the service stopped too soon. Without this the monitor stays in 3D mode, with the lens on and the scaler in
+   3D until someone closes it by hand. */
+static void devolverPanelHuerfano(const char *motivo) {
+  PanelState snap{};
+  std::vector<Placement> otras;
+  std::string snapPath, e;
+  if (!Panel::loadSnapshot(snap, &snapPath, &e, &otras)) return;
+  std::printf("[serve] %s: quedaba el panel guardado en modo 3D (modo %d %s, escala %g): lo devolvemos\n",
+              motivo, snap.modeIndex, snap.modeRes.c_str(), snap.scale);
+  std::fflush(stdout);
+  const std::string lp = Lens::findPort();
+  Lens lens;
+  if (!lp.empty() && lens.open(lp)) {
+    if (!lens.authenticated()) lens.authenticate();
+    if (lens.off()) std::printf("[lente] devuelta a 2D\n");
+  }
+  const std::string sd = pantallas::monitorOf(snap.name)->scaler ? Scaler::findDevice() : std::string();
+  Scaler sc;
+  if (!sd.empty() && sc.open(sd)) {
+    if (sc.set3d(false)) std::printf("[scaler] modo 3D apagado\n");
+  }
+  if (Panel::restore(snap, &e, otras.empty() ? nullptr : &otras)) {
+    Panel::clearSnapshot(), Panel::clearRate();
+    std::printf("[panel] restaurado\n");
+    for (const Placement &q : otras)
+      std::printf("[panel] %s devuelta a %d,%d\n", q.name.c_str(), q.x, q.y);
+  } else {
+    std::fprintf(stderr, "[aviso] no se pudo restaurar el panel: %s\n", e.c_str());
+  }
+  std::fflush(stdout);
+  std::fflush(stderr);
+}
+
+/* (v1.65) EdgeSync from the service. With `edgesync = si` in serve.conf (the settings' switch) the monitor is asked over DDC/CI for the
+   lights under the screen to follow the picture; with `no` it is turned off and they go back to how they were. It is sent when the
+   setting changes, when starting and some seconds after leaving the 3D; and each time it is first looked at how it is: if it is already
+   as asked nothing is written. MEASURED on 28 Nov: the monitor keeps it when it is turned off and on (what it loses is the Enable) and with
+   the scaler in 3D mode, so during the 3D session it is not spoken to: not when entering nor every so often, as a DDC
+   conversation (half a second of bus) is not wanted in the middle of a game. It goes in a thread of its own (turning it on
+   takes a second and a half) so as not to stop the loop. */
+struct LucesServe {
+  std::atomic<bool> ocupado{false};
+  std::atomic<bool> fallo{false};   /* the settings' order could not be carried out: the loop says so */
+  int pedido = -1;                  /* -1 nothing; 0 off; 1 on */
+  bool conAviso = false;
+  double desde = 0.0;
+  const char *motivo = "";
+  bool arrancado = false, enSesion = false;
+  void pedir(bool encender, double cuando, bool avisar, const char *porQue) {
+    /* over an order of the settings that is still waiting, the new one takes away neither its notice nor its haste */
+    if (pedido >= 0 && conAviso) avisar = true, cuando = std::min(cuando, desde);
+    pedido = encender ? 1 : 0, desde = cuando, conAviso = avisar, motivo = porQue;
+  }
+  /* the setting changed (serve.conf): it is valid at once. Empty = leave the monitor as it is */
+  void cambio(double now, const std::string &quiere) {
+    if (!quiere.empty()) pedir(quiere == "si", now, true, "asked for in the settings");
+  }
+  /* once per turn of the loop: `quiere` is serve.conf's, `hijo` the viewer (> 0 = there is a 3D session) */
+  void vuelta(double now, const std::string &quiere, pid_t hijo) {
+    const bool sesion = hijo > 0;
+    if (!arrancado) {
+      arrancado = true, enSesion = sesion;
+      if (quiere == "si") pedir(true, now + 6.0, false, "at the start");
+    }
+    if (sesion != enSesion) {
+      enSesion = sesion;
+      if (!sesion && quiere == "si") pedir(true, now + 4.0, false, "on leaving the 3D");
+    }
+    if (pedido < 0 || now < desde || ocupado.load()) return;
+    const bool encender = pedido == 1, avisar = conAviso;
+    const std::string por = motivo;
+    pedido = -1, conAviso = false;
+    ocupado.store(true);
+    std::thread([this, encender, avisar, por] {
+      std::string err, hecho;
+      ddc::luces::Estado e;
+      const bool ok = ddc::luces::edgeSync(encender, &e, &err, &hecho);
+      if (ok && hecho.empty())
+        std::printf("[edgesync] %s: it was already %s (0xF8 = 0x%02X)\n", por.c_str(), encender ? "on" : "off", e.crudo & 0xff);
+      else if (ok)
+        std::printf("[edgesync] %s: %s on %s (%s; 0xF8 = 0x%02X)\n", por.c_str(), encender ? "on" : "off",
+                    e.bus.c_str(), hecho.c_str(), e.crudo & 0xff);
+      else
+        std::printf("[edgesync] %s: could not turn it %s: %s%s%s\n", por.c_str(), encender ? "on" : "off", err.c_str(),
+                    hecho.empty() ? "" : " · sent: ", hecho.c_str());
+      std::fflush(stdout);
+      if (!ok && avisar) fallo.store(true);
+      ocupado.store(false);
+    }).detach();
+  }
+};
+static LucesServe g_luces;
+
+/* (v1.65) `ctl edgesync vigia [--segundos N] [--sesion A,B]`: EdgeSync's part of the service, alone. It reads serve.conf as the service does
+   and sends the monitor the same it would send (it is the same code), without windows or cards: to test it without
+   starting another service. `--sesion A,B` fakes a 3D session between seconds A and B. */
+static int cmdEdgeSyncVigia(int argc, char **argv) {
+  const std::string seg = flag(argc, argv, "--segundos"), ses = flag(argc, argv, "--sesion");
+  const double tope = seg.empty() ? 60.0 : std::max(1.0, std::atof(seg.c_str()));
+  double sesA = -1.0, sesB = -1.0;
+  if (!ses.empty() && std::sscanf(ses.c_str(), "%lf,%lf", &sesA, &sesB) != 2) sesA = sesB = -1.0;
+  ServeCfg cfg;
+  loadServeCfg(cfg);
+  auto ahora = [] {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+  };
+  auto marcaDe = [] {
+    struct stat sb {};
+    return ::stat(ajuste::rutaServeConf().c_str(), &sb) == 0
+               ? (long long)sb.st_mtim.tv_sec * 1000000000LL + (long long)sb.st_mtim.tv_nsec + (long long)sb.st_size
+               : -1LL;
+  };
+  long long marcaConf = marcaDe();
+  const double t0 = ahora();
+  std::printf("[vigia] edgesync = %s in %s; %.0f s\n", cfg.edgeSync.empty() ? "(not set)" : cfg.edgeSync.c_str(),
+              ajuste::rutaServeConf().c_str(), tope);
+  std::fflush(stdout);
+  for (double now = t0; now - t0 < tope || g_luces.ocupado.load(); now = ahora()) {
+    const double t = now - t0;
+    g_luces.vuelta(now, cfg.edgeSync, (sesA >= 0.0 && t >= sesA && t < sesB) ? 1 : -1);
+    if (g_luces.fallo.exchange(false)) std::printf("[vigia] (here the service says so on the desktop)\n");
+    if (const long long marca = marcaDe(); marca != marcaConf) {
+      marcaConf = marca;
+      ServeCfg nuevo;
+      loadServeCfg(nuevo);
+      if (nuevo.edgeSync != cfg.edgeSync) {
+        cfg.edgeSync = nuevo.edgeSync;
+        std::printf("[vigia] %.1f s: serve.conf changed, edgesync = %s\n", t, cfg.edgeSync.empty() ? "(not set)" : cfg.edgeSync.c_str());
+        g_luces.cambio(now, cfg.edgeSync);
+      }
+    }
+    std::fflush(stdout);
+    ::usleep(250000);
+  }
+  return 0;
+}
+
+static int cmdServe(int argc, char **argv) {
+#ifndef HAVE_WAYLAND_WM
+  (void)argc; (void)argv;
+  std::fprintf(stderr, "compilado sin soporte de ventanas Wayland (hace falta wayland-client)\n");
+  return 1;
+#else
+  ServeCfg cfg;
+  cfg.ignore = {"odysseyvk", "plasmashell", "plasma", "kscreen", "polkit", "xwayland", "krunner", "dolphin"};
+  {
+    std::string err;
+    const std::string done = lenstuning::retireOnce(ajuste::rutaServeConf(), lenstuning::markPath(), &err);
+    if (!done.empty())
+      std::printf("[serve] the lens field is right since 1.63 and these made up for its error: out of serve.conf (%s); the earlier file is in serve.conf.antes-1.63\n", done.c_str());
+    if (!err.empty()) std::fprintf(stderr, "[serve] the lens settings from before 1.63 stay in serve.conf: %s\n", err.c_str());
+  }
+  loadServeCfg(cfg);
+  bool dry = hasFlag(argc, argv, "--dry");
+  bool unaVez = hasFlag(argc, argv, "--once");
+  if (std::string v = flag(argc, argv, "--espera"); !v.empty()) cfg.esperaSeg = std::max(5, std::atoi(v.c_str()));
+  if (std::string v = flag(argc, argv, "--red"); !v.empty()) cfg.red = strLower(v) == "auto" ? -1 : std::max(0, std::atoi(v.c_str()));
+  if (std::string v = flag(argc, argv, "--cada"); !v.empty()) cfg.cada = std::max(1, std::atoi(v.c_str()));
+  if (std::string v = flag(argc, argv, "--modo"); !v.empty()) cfg.modo = strLower(v);
+  if (std::string v = flag(argc, argv, "--pantalla"); !v.empty()) cfg.pantalla = v;
+  if (std::string v = flag(argc, argv, "--modelo"); !v.empty()) cfg.modelo = expansionRuta(v);
+  if (std::string v = flag(argc, argv, "--nuestra"); !v.empty()) cfg.nuestra = expansionRuta(v);
+  if (std::string v = flag(argc, argv, "--ignore"); !v.empty()) splitList(v, cfg.ignore);
+  if (cfg.modo == "preguntar") cfg.modo = "ask";
+
+  /* Which lattice numbers the service has read, so as not to have to guess whether serve.conf's last line got in or a range
+     cap ate it. -1 in the raw ones means not adjusted. */
+  {
+    char rx[32], ry[32], pl[32], mu[32];
+    if (cfg.rampaX < 900.0) std::snprintf(rx, sizeof rx, "%.6f", cfg.rampaX); else std::snprintf(rx, sizeof rx, "sin ajustar");
+    if (cfg.rampaY < 900.0) std::snprintf(ry, sizeof ry, "%.6f", cfg.rampaY); else std::snprintf(ry, sizeof ry, "sin ajustar");
+    if (cfg.planos >= 0.0) std::snprintf(pl, sizeof pl, "%.2f", cfg.planos); else std::snprintf(pl, sizeof pl, "apagado");
+    if (cfg.muestras >= 0) std::snprintf(mu, sizeof mu, "%d", cfg.muestras); else std::snprintf(mu, sizeof mu, "sin ajustar");
+    std::printf("[serve] trama cruda (-1 = sin ajustar): fase %.4f paso %.4f filtro %.4f temblor %.4f"
+                " canto %.4f fase_temblor %.4f · rampa_x %s rampa_y %s · dos planos %s muestras %s\n",
+                cfg.fase, cfg.paso, cfg.filtro, cfg.temblor, cfg.canto, cfg.faseTemblor, rx, ry, pl, mu);
+    std::fflush(stdout);
+  }
+
+  ensureWaylandEnv();
+  std::signal(SIGTERM, onServeSignal);
+  std::signal(SIGINT, onServeSignal);
+  std::signal(SIGPIPE, SIG_IGN);
+
+  WindowMonitor wm;
+  std::string err;
+  if (!wm.open(&err)) {
+    std::fprintf(stderr, "[serve] %s\n", err.c_str());
+    /* (v1.18) Rodolfo: «revisa que tan bien corren en linux otros entornos de escritorio como gnome». If there is a
+       compositor but it is not KWin, trying again changes nothing: MEASURED inside gamescope, systemd relaunched the
+       service every 4 seconds without end. What works here and what does not is said, it is announced once per desktop and
+       it leaves with 3, which the unit does not retry (RestartPreventExitStatus). Without a compositor (the session still
+       starting) it still leaves with 1 */
+    const entorno::Visto visto = entorno::mira();
+    if (visto.wayland && !entorno::servicioPuede(visto)) {
+      std::fputs(entorno::texto(visto, entorno::evalua(visto)).c_str(), stderr);
+      const std::string marcaAviso = rutaEstadoOdyssey("entorno-avisado");
+      std::string ya;
+      readSmallFile(marcaAviso, ya);
+      const std::string este = visto.escritorio.empty() ? "?" : visto.escritorio;
+      if (strTrim(ya) != este) {
+        avisoEscritorio(idioma::tr("OdysseyVK no puede poner el 3D solo en este escritorio"),
+                        idioma::tr("Aquí no hay cómo saber qué ventanas están a pantalla completa: solo está hecho para KDE. El visor se puede lanzar a mano; «odysseyvk environment» dice qué funciona."));
+        std::ofstream(marcaAviso) << este << "\n";
+      }
+      return 3;
+    }
+    return 1;
+  }
+  /* Starting with the monitor in 3D mode and without any live viewer means that the previous session left abruptly (service
+     restart, killed viewer). We give the panel back before starting to look at windows, otherwise the desktop stays in 3D
+     with nobody to turn it off. */
+  {
+    wm.settle(120, 12);
+    bool visorVivo = false;
+    for (const WindowInfo &w : wm.windows())
+      if (w.mapped && w.appId == "odysseyvk") visorVivo = true;
+    if (!visorVivo) devolverPanelHuerfano("el monitor seguia en modo 3D de una sesion anterior");
+  }
+  /* Our own card goes above the full-screen video; KDE's notification portal ends up below, so we only use it as a
+     fallback. */
+  /* The card lives on its own Wayland connection. If the compositor closes it (there was a bad moment with the canvas's
+     size), the card stops coming out for ever: it is opened again by itself so that the full-screen notice is not lost. */
+  std::unique_ptr<Overlay> ov;
+  auto abrirTarjeta = [&]() {
+    std::unique_ptr<Overlay> nueva(new Overlay());
+    if (!cfg.pantalla.empty()) nueva->setPantalla(cfg.pantalla);
+    std::string e2;
+    if (!nueva->open(&e2)) {
+      std::fprintf(stderr, "[serve] sin capa superpuesta: %s\n", e2.c_str());
+      std::fflush(stderr);
+      return false;
+    }
+    ov = std::move(nueva);
+    return true;
+  };
+  /* (v1.16) the service's cards (the 3D's question, the update, the notices) with the colour of the settings' mode, like
+     the pill and the panel (Rodolfo: «recuerda que el layout debe hacer match con el amarillo o azul de las settings»):
+     amber with «sin red» (performance mode), blue with the network. It is looked at when putting them up: serve.conf
+     changes */
+  auto colorDelModo = [&]() {
+    if (ov) ov->hud().state().sinRedPanel = cfg.expSinRed == "si" || cfg.expSinRed == "suelo" || cfg.expSinRed == "imagen";
+  };
+  bool hayTarjeta = abrirTarjeta();
+  if (hayTarjeta) {
+    std::printf("[serve] tarjeta superpuesta en %s (escala %.2f)\n", ov->outputName().c_str(), ov->scale());
+    if (!ov->pantallaReconocida())
+      std::printf("[serve] OJO: esa no parece la pantalla del Odyssey. Fija cual es con "
+                  "pantalla=DP-4 en ~/.config/odysseyvk/serve.conf\n");
+  }
+  else
+    std::fprintf(stderr, "[serve] sin capa superpuesta: %s\n", err.c_str());
+  Notifier nt;
+  bool hayAvisos = hayTarjeta ? false : nt.open(&err);
+  if (!hayTarjeta && !hayAvisos) std::fprintf(stderr, "[serve] sin portal de avisos: %s\n", err.c_str());
+  if (cfg.modo == "ask" && !hayAvisos && !hayTarjeta) {
+    std::fprintf(stderr, "[serve] para preguntar hace falta la capa superpuesta o las notificaciones; usa --modo sbs|tb|flat\n");
+    return 1;
+  }
+
+  const std::string exe = selfPath();
+  std::map<std::string, std::string> idUuid;   /* notice's id -> window's uuid */
+  std::set<std::string> preguntadas;           /* windows we already asked about or acted on */
+  std::string avisoId, avisoUuid, accion;      /* pending notice and the user's answer */
+  std::string accionApp;                       /* which application the answered card was of */
+  bool accionGuardada = false;                 /* and whether «do not ask again» was ticked */
+  double avisoT = 0.0;
+  std::string tarjetaUuid, tarjetaApp;         /* window we put the card on */
+  double tarjetaT = 0.0;
+  /* the tray icon (v1.03): click = the settings panel, middle click = its Games tab. (v1.61, Noa3's PR #4) The right click opens a
+     menu: the current window's 3D, the videos by themselves, the panel and quitting the service */
+  Bandeja bandeja;
+  double bandejaIntento = -100.0;
+  std::function<void()> lookAtVideosAgain;   /* further down: it needs to know what a game is */
+  auto abrirPanel = [&](bool juegos, const char *como) {
+    const pid_t p = ::fork();
+    if (p == 0) {
+      ::setsid();
+      /* (v1.16) the light panel (odysseyvk-panel) if it is there */
+      if (juegos) execPanelDeAjustes({"--juegos"});
+      else execPanelDeAjustes({});
+      ::_exit(127);
+    }
+    std::printf("[bandeja] %s: the settings panel\n", como);
+    std::fflush(stdout);
+  };
+  bandeja.alPicar([&](const std::string &como) { abrirPanel(como == "medio", como.c_str()); });
+  bandeja.alMenu([&](const std::string &que) {
+    if (que == "3d") {
+      /* the same as Ctrl+Shift+1 or the pill's switch: the viewer reads it from the settings channel */
+      std::string e;
+      if (g_sesionSin3D) return;   /* ShaderHub weaves nothing */
+      if (!ajuste::escribir({}, std::string(), {{"3d", "alternar"}}, &e))
+        std::fprintf(stderr, "[bandeja] 3D: %s\n", e.c_str());
+      else
+        std::printf("[bandeja] menu: the current window's 3D, the other way round\n");
+    } else if (que == "videos") {
+      const bool nuevo = !cfg.videosAuto;
+      std::string e;
+      if (!ajuste::fijarEnServeConf("videos_auto", nuevo ? "si" : "no", &e)) {
+        std::fprintf(stderr, "[bandeja] videos_auto: %s\n", e.c_str());
+      } else {
+        cfg.videosAuto = nuevo;
+        if (nuevo && lookAtVideosAgain) lookAtVideosAgain();
+        std::printf("[bandeja] menu: videos and YouTube in 3D by themselves, %s\n", nuevo ? "on" : "off");
+      }
+    } else if (que == "hub") {
+      abrirPanel(false, "menu");
+    } else if (que == "salir") {
+      std::printf("[bandeja] menu: quit\n");
+      g_stopServe = 1;
+    }
+    std::fflush(stdout);
+  });
+  bandeja.alEstado3D([&]() -> int {
+    /* -1 = there is no viewer (or its state is old) or it is ShaderHub's, 0 = the 3D is off, 1 = on */
+    if (g_sesionSin3D) return -1;
+    std::error_code ec;
+    const auto escrito = std::filesystem::last_write_time(ajuste::rutaEstado(), ec);
+    if (ec) return -1;
+    if (std::filesystem::file_time_type::clock::now() - escrito > std::chrono::seconds(5)) return -1;
+    const std::map<std::string, std::string> est = ajuste::leerEstado();
+    const auto it = est.find("trama");
+    if (it == est.end()) return -1;
+    return it->second == "activa" ? 1 : 0;
+  });
+  bandeja.alEstadoVideos([&] { return cfg.videosAuto; });
+  /* la actualizacion (v0.95): se mira la version de GitHub medio minuto despues de arrancar y luego
+     cada seis horas; con una mas nueva, la tarjeta de la orilla lo avisa (una vez por version) */
+  double proximaComprobacion = 0.0;
+  bool tarjetaActualizacion = false;
+  double tarjetaActT = 0.0;
+  std::string versionAvisada;
+  readSmallFile(rutaEstadoOdyssey("actualizacion-avisada"), versionAvisada);
+  versionAvisada = strTrim(versionAvisada);
+  /* the viewer that is reopened after an update: `odysseyvk actualizar` leaves here the window and the mode of the session
+     it cut on restarting the service; it is valid for three minutes */
+  std::string reabrirUuid, reabrirModo;
+  /* Games (steam_app_*) on starting go through their launcher, an error or notice window, and their own one, which goes
+     full screen, is minimised and comes back in a couple of seconds (MEASURED with Cyberpunk, 26 Nov 00:11: full screen, 3D
+     launched after a second, minimised a second later, session closed, and again; and at the end the service took the
+     game's full screen away as if it were a browser). Since v0.98: a game only gets the 3D launched when it has been full
+     screen for 4 s in a row, a minimisation of less than 6 s does not close the session, and its full screen is never taken
+     away. */
+  auto esJuego = [](const std::string &appId) {
+    const std::string a = strLower(appId);
+    return a.rfind("steam_app_", 0) == 0 || a == "gamescope";
+  };
+  /* (v1.68) for the priority on the card only: a native Linux game too, which has no steam_app_ but the environment Steam gave it */
+  auto priorityGame = [&](const WindowInfo &w) {
+    return esJuego(w.appId) || handover::isNumber(handover::envOf((long)w.pid, "SteamGameId"));
+  };
+  /* (v1.61) a full screen video that was left alone is looked at again (the tray's «Vídeos y YouTube en 3D»). Not the games: one whose
+     3D was closed by hand would get it again */
+  lookAtVideosAgain = [&]() {
+    for (const WindowInfo &w : wm.windows())
+      if (!esJuego(w.appId)) preguntadas.erase(w.uuid);
+  };
+  /* The card's notice (v1.00): a title, lines and «Entendido». The detector of a game's crashes uses it, and so does that
+     of the viewer a full-screen game sends behind. */
+  bool tarjetaAviso = false;
+  double tarjetaAvisoT = 0.0;
+  double avisoCuenta = 0.0;     /* (v1.12) > 0: the notice closes by itself after those seconds, with the count on the button */
+  std::string hijoApp;          /* the application of the session in progress */
+  int visorEscondidas = 0;      /* how many times a game sent the viewer behind in this session */
+  /* v1.07: the notice's text is kept as a recipe (the Spanish texts and their data), not already translated: if the
+     language is changed with the card up, it is written again in the new one. Before, «了解» came out on the button and the
+     title and the lines stayed in Spanish. */
+  std::function<void(std::string &, std::vector<std::string> &)> avisoTexto;
+  auto mostrarAviso = [&](std::function<void(std::string &, std::vector<std::string> &)> texto, double ahora,
+                          double cuenta = 0.0) {
+    if (!hayTarjeta || !ov || ov->askVisible()) return;
+    avisoCuenta = cuenta;
+    ov->hud().state().askAvisoCuenta = (int)std::ceil(cuenta);
+    avisoTexto = std::move(texto);
+    std::string titulo;
+    std::vector<std::string> lineas;
+    avisoTexto(titulo, lineas);
+    ov->hud().state().askAviso = titulo;
+    ov->hud().state().askAvisoLineas = lineas;
+    colorDelModo(), ov->showAsk(std::string(), std::string());
+    tarjetaAviso = true;
+    tarjetaAvisoT = ahora;
+    std::printf("[serve] tarjeta de aviso: %s\n", titulo.c_str());
+    std::fflush(stdout);
+  };
+  /* (v1.55) the notice's card that asks (handover.h): what is done with its answer */
+  std::function<void(bool)> noticeAnswer;
+  auto clearNotice = [&]() {
+    ov->hideAsk();
+    ov->hud().state().askAviso.clear();
+    ov->hud().state().askAvisoLineas.clear();
+    ov->hud().state().askAvisoCuenta = 0;
+    ov->hud().state().askAvisoReabrir = ov->hud().state().askAvisoDejar = false;
+    avisoCuenta = 0.0;
+    tarjetaAviso = false;
+    if (noticeAnswer) ov->quitarVelo(), ov->setPantalla(cfg.pantalla);   /* it came out where the game is */
+    noticeAnswer = nullptr;
+  };
+  std::map<std::string, double> fullVisto;   /* since when each window has been full screen */
+  double videoMinimizadaDesde = 0.0;
+  std::string sesionSalida;   /* (v1.18) the screen of ShaderHub's session (empty: the 3D's) */
+  {
+    std::string txt;
+    if (readSmallFile(rutaEstadoOdyssey("reabrir"), txt)) {
+      ::unlink(rutaEstadoOdyssey("reabrir").c_str());
+      std::vector<std::string> l;
+      size_t ini = 0;
+      while (ini <= txt.size()) {
+        size_t fin = txt.find('\n', ini);
+        if (fin == std::string::npos) fin = txt.size();
+        l.push_back(strTrim(txt.substr(ini, fin - ini)));
+        ini = fin + 1;
+      }
+      if (l.size() >= 3 && std::time(nullptr) - std::atol(l[2].c_str()) < 180 && !l[0].empty() && l[0] != "-") {
+        reabrirUuid = l[0];
+        reabrirModo = l[1];
+        std::printf("[serve] tras la actualizacion: si %s sigue a pantalla completa se reabre en %s\n", reabrirUuid.c_str(),
+                    reabrirModo.c_str());
+      }
+    }
+  }
+  pid_t hijo = -1;
+  std::string hijoUuid;
+  double intentoAparecer = 0.0;   /* when we last tried to bring the minimised window back */
+  bool avisoAparecerHecho = false;
+  double intentoEncima = 0.0;     /* when we reinforced the viewer's "on top of everything" */
+  double tapadoDesde = 0.0;       /* (v1.17) since when the video (active, full screen) covers the viewer */
+  double intentoFoco = 0.0;       /* (v1.17) when we last gave the focus back to the viewer */
+  bool avisoFocoHecho = false;
+  bool avisoEncimaHecho = false;
+  double fueraVideoDesde = 0.0;   /* when the video started being out of its place */
+  bool cerrandoSesion = false;    /* we already told the viewer to leave; we are waiting for it to die */
+  double hijoDesde = 0.0;         /* when the session in progress started */
+  int reafirmadas = 0;            /* times we gave the full screen back to the video in this session */
+  double reacomodoDesde = 0.0;    /* when the last retry was: do not hammer the compositor */
+  bool avisoChicoHecho = false;   /* the "the video does not cover the canvas" notice goes only once */
+  bool videoActivaAntes = false;  /* the video had the focus in the previous tick */
+  double pilaDesde = 0.0;         /* last moment we asked for the stacking order */
+  int apilados = 0;               /* times we put the viewer back above the video */
+  bool avisoPilaHecho = false;    /* the "it did not want to put it on top" notice goes only once */
+  double debajoDesde = 0.0;       /* last moment we set KeepBelow on the video */
+  bool debajoAvisado = false;     /* the "the video goes below" notice goes only once */
+  std::string firmaVideo;         /* states and size of the video the last time we looked at it, to account for any change with its clock */
+  /* Watch on the browser over MPRIS (see the block that uses it further down). */
+  Mpris navegador;               /* MPRIS player of the browser's window, if there is one */
+  bool navegadorAbierto = false; /* we already tried to open the bus in this session */
+  bool navegadorAvisado = false; /* the "there is no MPRIS player" notice goes only once */
+  std::string estadoNavegador;   /* last state the browser told us ("Playing", "Paused"...) */
+  double paradoDesde = 0.0;      /* when it started saying "Parado" (0 = it is not saying it) */
+  /* Other windows we lower with KeepBelow while the session lasts: we keep their uuid and whether they had KeepAbove set,
+     to give it back to them as it was. */
+  std::vector<std::pair<std::string, bool>> bajadas;
+  double otrosDesde = 0.0;        /* last moment we took care of the other windows */
+  bool otrosAvisado = false;      /* the notice of why we lower them goes only once */
+  double enfriadoHasta = 0.0;     /* we closed a session a short while ago: until here no other one is offered */
+  std::string reofrecerUuid;      /* (v1.18) the session was closed because «Monitor 3D sin soporte» changed: that window is looked at again right away */
+  int muertesSeguidas = 0;        /* sessions that died as soon as they started */
+  FrenoJuego freno;               /* (v1.18) the game that loses its full screen when the 3D comes in: frenojuego.h */
+  /* (v1.18) the game's focus while the viewer starts: see «the viewer is born active» further down */
+  double focoJuegoT = 0.0;
+  bool focoJuegoDicho = false;
+  bool videoFocusDone = false;   /* (v1.67) the keyboard was already handed to this session's video */
+  /* The video's window of a session that closed BECAUSE THE VIDEO LEFT. There it is fair to take the full screen away from
+     the browser (not when one chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC: in those
+     cases the video is still playing and the full screen is its own). */
+  bool videoSeFue = false;
+  /* (v1.12) the session was closed by leaving full screen with the session already settled: the user (or the application)
+     removed it, the viewer did not crash; on collecting it, it does not count as a death (see the cooling) */
+  bool salioDePantallaCompleta = false;
+  int reposoW = 0, reposoH = 0;   /* logical size of the panel WITHOUT a 3D session (to know whether the 3D changes it) */
+  bool vueltaPendiente = false;   /* the window was left full screen on closing: take it away when the monitor comes back */
+  std::string caidaUuid;          /* browser window KWin took out of full screen when starting */
+  double caidaHora = -1e9;        /* and when: if it repeats soon, it is put back as before */
+  std::string seFueUuid;          /* the window the state has to be given back to */
+  double seFueDesde = 0.0;        /* when the session closed */
+  double fullDesde = 0.0;         /* when we last took its full screen away */
+  int fullQuitadas = 0;           /* attempts made: do not fight with the browser for ever */
+  bool fullAvisado = false;       /* the "the browser puts it back" notice goes only once */
+
+  /* The overlay FORCED on the monitor's desktop. The settings window asks for it (the button writes `overlay = 1` in the
+     adjustment file) or `odysseyvk ctl escritorio poner`: the panel goes to 3D and the viewer weaves its lattice pattern,
+     without a video behind. It serves to look at and tune the lattice, the bands and the ramps with the desktop in front,
+     without having to open any video. It is an ORDER, not the truth: we only do something when the number CHANGES in the
+     file and when what it asks for is not already done, so the same button removes it (`overlay = 0`) and one click too
+     many does not put it up again. */
+  bool forzado = false;             /* the session in progress is the desktop's forced one */
+  ajuste::Lector lectorOrden;       /* the adjustment file, looked at only when it changes */
+  bool primerOrden = true;          /* the first read is not an order: it may be old */
+  double hubEstadoDesde = 0.0;      /* how often we tell in the `hub` file which session we have */
+
+  /* Lowering the other windows while the session lasts. The video goes with KeepBelow so that a click on its time bar does
+     not bring the browser above the lattice, but KeepBelow sends it to the bottom of the WHOLE stack: if there is also
+     another ordinary window, the click the viewer lets through is kept by THAT window and the video answers nothing
+     (measured with `ctl apilamiento`: the game launcher's maximised window ended up in position 9 of 10, above the already
+     lowered video). Lowering the others too, the video ends up at the top of the bottom group —it was the active window,
+     that is, the last of its group— and the click still reaches its time bar. At the end everything is given back. */
+  auto bajarDemas = [&]() -> int {
+    int hechas = 0;
+    for (const WindowInfo &w : wm.windows()) {
+      if (!w.mapped || w.minimized() || w.uuid == hijoUuid) continue;
+      if (w.appId == "odysseyvk") continue;              /* not the viewer or the card */
+      if (w.states & (WindowInfo::KeepBelow | WindowInfo::KeepAbove)) continue;  /* it already has an order of its own */
+      std::string e7;
+      if (wm.setState(w.uuid, WindowInfo::KeepBelow, true, &e7)) {
+        bajadas.emplace_back(w.uuid, (w.states & WindowInfo::KeepAbove) != 0);
+        ++hechas;
+      }
+    }
+    return hechas;
+  };
+  auto devolverDemas = [&]() {
+    std::string e7;
+    for (const auto &u : bajadas) {
+      if (!wm.setState(u.first, WindowInfo::KeepBelow, false, &e7))
+        std::printf("[ventana] no se le pudo quitar el debajo a %s: %s\n", u.first.c_str(), e7.c_str());
+      else if (u.second && !wm.setState(u.first, WindowInfo::KeepAbove, true, &e7))
+        std::printf("[ventana] no se le pudo devolver el encima a %s: %s\n", u.first.c_str(), e7.c_str());
+    }
+    bajadas.clear();
+    std::fflush(stdout);
+  };
+
+  /* (v1.55) the open game goes to the monitor clicked in the settings: handover.h */
+  handover::Handover gameMove;
+  double handNow = 0.0;
+  std::function<void(const WindowInfo &)> fitShape;   /* (v1.57) further down */
+  std::string shapeName;                              /* (v1.59) the shape it is asked to be opened again in */
+  std::set<std::string> shapeLeft;                    /* the game and the output where it was told to leave it */
+  std::set<std::string> shapeMoved;                   /* the ones sent there from the settings: there it is closed and opened again by itself */
+  auto outputOf = [&](const WindowInfo &w) {
+    const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
+    for (const WindowMonitor::Salida &s : wm.outputs())
+      if (cx >= s.x && cx < s.x + s.w && cy >= s.y && cy < s.y + s.h) return s.name;
+    return std::string();
+  };
+  /* the game there is: the session's, or the full screen one, or the active one, or the biggest. A game that is not Proton's nor
+     gamescope's is known by the environment Steam gave it */
+  auto gameWindow = [&](WindowInfo &out, const std::string &onlySteamId = std::string()) {
+    double best = 0.0;
+    for (const WindowInfo &w : wm.windows()) {
+      if (!w.mapped || w.appId.empty()) continue;
+      const std::string a = strLower(w.appId);
+      if (a == "steam" || a.rfind("odysseyvk", 0) == 0) continue;
+      if (!esJuego(a) && !(w.fullscreen() && handover::isNumber(handover::envOf((long)w.pid, "SteamGameId")))) continue;
+      if (!onlySteamId.empty() && handover::steamIdOf(a, (long)w.pid, (long)ajenas::juegoDeLaVentana((pid_t)w.pid)) != onlySteamId) continue;
+      const double score = 1.0 + (w.uuid == hijoUuid ? 8.0 : 0.0) + (w.fullscreen() ? 4.0 : 0.0) + (w.active() ? 2.0 : 0.0) -
+                           (w.minimized() ? 0.5 : 0.0) + std::min(0.4, (double)w.w * (double)w.h * 1e-8);
+      if (score > best) best = score, out = w;
+    }
+    return best > 0.0;
+  };
+  auto gameOf = [&](const WindowInfo &w) {
+    handover::Game g;
+    g.uuid = w.uuid, g.appId = w.appId, g.title = w.title, g.pid = (long)w.pid;
+    g.steamId = handover::steamIdOf(w.appId, (long)w.pid, (long)ajenas::juegoDeLaVentana((pid_t)w.pid));
+    g.output = outputOf(w);
+    return g;
+  };
+  auto screenLabel = [](const std::string &connector) {
+    for (const pantallas::Pantalla &p : pantallas::lista())
+      if (p.conector == connector) return p.rotulo();
+    return connector;
+  };
+  const bool handoverTest = std::getenv("ODYSSEYVK_TRASPASO_PRUEBA") != nullptr;   /* with --dry: it moves, it does not open Steam */
+  handover::Hands hands;
+  hands.find = [&](const std::string &uuid, WindowInfo &out) { return wm.find(uuid, out) && out.mapped; };
+  hands.again = [&](const handover::Game &g, handover::Game &out) {
+    WindowInfo w{};
+    if (g.steamId.empty() || !gameWindow(w, g.steamId)) return false;
+    out = gameOf(w);
+    return true;
+  };
+  hands.outputOf = outputOf;
+  hands.fills = [&](const WindowInfo &w, const std::string &output) {
+    for (const WindowMonitor::Salida &s : wm.outputs())
+      if (s.name == output)
+        return std::abs(w.x - s.x) <= 3 && std::abs(w.y - s.y) <= 3 && std::abs((int)w.w - s.w) <= 3 && std::abs((int)w.h - s.h) <= 3;
+    return false;
+  };
+  hands.send = [&](const std::string &uuid, const std::string &output) {
+    std::string e;
+    const bool ok = wm.sendToOutput(uuid, output, &e);
+    if (!ok) std::printf("[traspaso] %s\n", e.c_str());
+    return ok;
+  };
+  hands.set = [&](const std::string &uuid, uint32_t state, bool on) {
+    std::string e;
+    if (!wm.setState(uuid, state, on, &e)) std::printf("[traspaso] %s\n", e.c_str());
+  };
+  hands.close = [&](const std::string &uuid) {
+    std::string e;
+    if (!wm.close(uuid, &e)) std::printf("[traspaso] %s\n", e.c_str());
+  };
+  hands.terminate = [](long pid) {
+    if (pid > 1) ::kill((pid_t)pid, SIGTERM);
+  };
+  hands.sessionOver = [&](const std::string &uuid) { return hijo > 0 && hijoUuid == uuid; };
+  hands.endSession = [&]() {
+    cerrandoSesion = true;
+    std::printf("[traspaso] the session over the game is closed to move it\n");
+    std::fflush(stdout);
+    if (hijo > 0) ::kill(hijo, SIGTERM);
+  };
+  hands.running = [](const std::string &steamId) { return handover::steamHasItOpen(steamId); };
+  hands.launch = [&](const std::string &steamId, const std::string &output) {
+    if (dry) {
+      std::printf("[traspaso] (dry) steam://rungameid/%s on %s\n", steamId.c_str(), output.c_str());
+      return;
+    }
+    std::string e;
+    if (!prefs::lanzarJuego(steamId, &e, output)) std::fprintf(stderr, "[traspaso] %s\n", e.c_str());
+  };
+  hands.ask = [&](const handover::Game &g, const std::string &output) {
+    const std::string to = screenLabel(output);
+    if (!hayTarjeta || !ov) {
+      avisoEscritorio(idioma::trf("El juego no se deja pasar a {}", {to}), idioma::tr("Ciérralo y ábrelo desde el panel: se abre en esa pantalla."));
+      gameMove.answer(false, handNow, hands);
+      return true;
+    }
+    if (ov->askVisible()) return false;
+    /* on the screen the game is on, and over a veil: the game may hold the mouse, and with the veil KWin lets it go without taking
+       the focus from the game */
+    ov->setPantalla(g.output);
+    ov->ponSoloVelo();
+    ov->hud().state().askAvisoReabrir = true;
+    /* (v1.59) because of the shape: sent there from the settings, the count closes it and opens it again (Rodolfo: «game on crt must
+       show the small 16:10 bars, not the big 16:9 black bars», and «que si no se puede advierta lo cierre y lo reabra alla»);
+       otherwise, nothing is closed without a click */
+    const bool shape = gameMove.why() == handover::Handover::kShape;
+    const bool leaves = shape && !shapeMoved.count(g.uuid + " " + output);
+    ov->hud().state().askAvisoDejar = leaves;
+    const std::string name = shapeName;
+    mostrarAviso([to, shape, name](std::string &t, std::vector<std::string> &l) {
+      t = shape ? std::string(idioma::tr("El juego no cambia de proporción en marcha")) : idioma::trf("El juego no se deja pasar a {}", {to});
+      l = {shape ? idioma::trf("Para verlo en {} hay que cerrarlo y volver a abrirlo.", {name}) : std::string(idioma::tr("Se cierra y se vuelve a abrir en esa pantalla.")),
+           idioma::tr("Lo que no tengas guardado en el juego se pierde.")};
+    }, handNow, leaves ? 25.0 : 15.0);
+    noticeAnswer = [&](bool reopen) {
+      std::printf("[traspaso] %s\n", reopen ? "close it and open it again" : "left where it is");
+      if (!reopen && gameMove.why() == handover::Handover::kShape) shapeLeft.insert(gameMove.game().uuid + " " + gameMove.target());
+      gameMove.answer(reopen, handNow, hands);
+    };
+    return true;
+  };
+  hands.tell = [&](const handover::Game &, const std::string &output, int what) {
+    const std::string to = screenLabel(output);
+    auto text = [to, what](std::string &t, std::vector<std::string> &l) {
+      if (what == handover::kStillOpen) {
+        t = idioma::tr("El juego no se cierra");
+        l = {idioma::trf("Ciérralo tú: en cuanto salga se abre en {}.", {to})};
+      } else {
+        t = idioma::trf("El juego no se deja pasar a {}", {to});
+        l = {idioma::tr("Este no lo abrió Steam: ciérralo y ábrelo tú en esa pantalla.")};
+      }
+    };
+    if (hayTarjeta && ov && !ov->askVisible()) {
+      mostrarAviso(text, handNow, 12.0);
+    } else {
+      std::string t;
+      std::vector<std::string> l;
+      text(t, l);
+      avisoEscritorio(t, l[0]);
+    }
+  };
+  hands.settled = [&](const handover::Game &g, bool moved) {
+    /* what opens there is looked at at once: the 3D on the 3D monitor, ShaderHub on the others */
+    preguntadas.erase(g.uuid);
+    freno.hasta.erase(g.uuid);
+    muertesSeguidas = 0;
+    enfriadoHasta = handNow;
+    std::printf("[traspaso] %s\n", moved ? "done" : "the game stays");
+    std::fflush(stdout);
+    if (moved && gameMove.why() == handover::Handover::kMove) shapeMoved.insert(g.uuid + " " + gameMove.target());
+    if (WindowInfo w{}; moved && wm.find(g.uuid, w)) fitShape(w);   /* its shape there, before the session opens */
+  };
+
+  /* (v1.57) the shape of the game inside its gamescope, by the monitor it is on (aspect.h): looked at once per second, done again
+     when the monitor or what is kept of the game changes */
+  std::string shapeSeen;
+  int shapeTries = 0;
+  gsmode::Size shapeNow, shapeStarted;
+  /* (v1.60) Alt+Enter twice, for the game that only takes the new shape on going back to full screen: 0 = not asked, 1 = to be sent,
+     2 = sent once, 3 = sent twice */
+  int toggleStep = 0;
+  double toggleAt = 0.0;
+  std::string toggleDisplay;
+  fitShape = [&](const WindowInfo &w) {
+    if (dry && !handoverTest) return;
+    if (!aspect::enabled() || strLower(w.appId) != "gamescope" || !w.fullscreen()) return;
+    WindowMonitor::Salida on;
+    for (const WindowMonitor::Salida &s : wm.outputs())
+      if (s.name == outputOf(w)) on = s;
+    if (on.w <= 0) return;
+    struct stat sb{};
+    const long long mark = ::stat(aspect::path().c_str(), &sb) == 0 ? (long long)sb.st_mtim.tv_sec * 1000000000LL + sb.st_mtim.tv_nsec : 0;
+    const std::string seen = w.uuid + " " + on.name + " " + std::to_string(on.w) + "x" + std::to_string(on.h) + " " + std::to_string(mark);
+    if (seen != shapeSeen) {
+      const std::string place = w.uuid + " " + on.name;
+      if (shapeSeen.compare(0, place.size(), place) != 0) toggleStep = 0;   /* another monitor: what was sent there is not worth here */
+      shapeSeen = seen, shapeTries = 0, shapeNow = shapeStarted = {};
+    }
+    if (toggleStep == 1 || toggleStep == 2) {
+      if (handNow >= toggleAt) {
+        const bool sent = gsmode::altEnter(toggleDisplay);
+        std::printf("[proporcion] Alt+Enter (%d of 2)%s\n", toggleStep, sent ? "" : ": its gamescope does not take it");
+        std::fflush(stdout);
+        toggleStep++, toggleAt = handNow + 2.0;
+      }
+      return;
+    }
+    if (shapeTries >= 6) return;
+    const long game = (long)ajenas::juegoDeLaVentana((pid_t)w.pid);
+    const std::string key = game == (long)w.pid ? std::string() : depthmem::keyOf(game);
+    if (key.empty()) return;   /* the game has not started in there yet */
+    shapeTries++;
+    const aspect::Kept k = aspect::of(key);
+    const std::string display = gsmode::displayOf((long)w.pid);
+    gsmode::Size now;
+    const int r = display.empty() ? -1 : aspect::fit((long)w.pid, display, on.w, on.h, k, &now);
+    if (r == 0) {   /* as it should be, or nothing to do with it */
+      aspect::Held h = aspect::heldOf((long)w.pid);
+      shapeNow = now, shapeTries = 6;
+      if (k.rigid == aspect::kTogglesIt && h.valid() && toggleStep >= 3 && !aspect::sameShape(h.started, now)) {
+        h.started = now;   /* with Alt+Enter it took it: it is what it draws in from here */
+        aspect::hold((long)w.pid, h);
+      }
+      if (h.valid()) shapeStarted = h.started;
+      /* (v1.60) it does not follow: Alt+Enter, if it is known to do it or it has not been tried */
+      if ((k.rigid == aspect::kTryToggle || k.rigid == aspect::kTogglesIt) && h.valid() && !aspect::sameShape(h.started, now) && toggleStep == 0) {
+        toggleStep = 1, toggleAt = handNow + 1.0, toggleDisplay = display;
+        shapeTries = 0;
+        return;
+      }
+      /* (v1.59) a game that keeps the shape it started with: it is asked, once per monitor, whether to open it again */
+      if (k.rigid == aspect::kRigidIt && !k.forces && h.valid() && !aspect::sameShape(h.started, now) && !shapeLeft.count(w.uuid + " " + on.name)) {
+        const double a = (double)now.w / now.h;
+        shapeName = a < 1.5 ? "4:3" : a < 1.7 ? "16:10" : "16:9";
+        if (gameMove.reopen(gameOf(w), handNow))
+          std::printf("[proporcion] %s started in %dx%d and does not change while it is open: it is asked\n", key.c_str(), h.started.w, h.started.h);
+        else
+          shapeTries = 5;   /* the card cannot come out yet */
+      }
+    } else if (r > 0 || shapeTries == 6) {
+      std::printf("[proporcion] %s on %s (%dx%d): %s · %s%s\n", key.c_str(), on.name.c_str(), on.w, on.h,
+                  r > 0 ? ("gamescope gives it " + std::to_string(now.w) + "x" + std::to_string(now.h)).c_str() : "its gamescope does not answer",
+                  aspect::nameOf(k.choice), (std::string(k.fills > 0 ? ", it fills 4:3" : k.fills < 0 ? ", it does not fill 4:3" : "") + (k.rigid == aspect::kRigidIt ? ", it does not change while open" : k.rigid == aspect::kTogglesIt ? ", with Alt+Enter" : k.rigid < 0 ? ", it follows" : "")).c_str());
+      std::fflush(stdout);
+      if (r > 0) shapeNow = now, toggleStep = 0;
+    }
+  };
+
+  nt.setOnAction([&](const std::string &id, const std::string &action) {
+    auto it = idUuid.find(id);
+    if (it == idUuid.end()) return;
+    accion = strLower(action);
+    avisoUuid = it->second;
+    std::printf("[serve] respuesta %s -> %s\n", action.c_str(), it->second.c_str());
+    std::fflush(stdout);
+  });
+
+  /* The two networks of the viewer's button 1 / 2, each one in its button according to the file's name: 1 = those the
+     Samsung program brought (mde_*, Disp_*), 2 = the native one (Depth Anything). If the native one was put in modelo= it
+     is recognised and moves by itself to button 2. The choice the user made is kept by the viewer in
+     ~/.config/odysseyvk/red-elegida and read here to start with that one. */
+  auto disponible = [](const std::string &r) { return !r.empty() && fileExists(r); };
+  std::string redActiva, redOtra;
+  int redElegida = 2;
+  /* It is done again when `modelo =` changes in serve.conf (the settings panel changes it, v0.92): it is valid for the next
+     viewer. Without `modelo =`, or with the open one in it, it starts with the open one (Depth Anything V2): it is the
+     factory one. With Samsung's put there, with that one. */
+  auto elegirRedes = [&] {
+    /* The two networks, without anyone having to say anything (v0.94): the open one is the usual one (Depth Anything V2)
+       and, if the Samsung program's one is in the same folder (`mde_large.onnx`), it is detected by itself and it starts
+       with that one (button 1); the open one stays on button 2. `modelo =` is still valid for a path by hand: according to
+       the file's name it goes to one button or the other. */
+    const std::string carpeta = rutaRedNuestra().substr(0, rutaRedNuestra().rfind('/'));
+    std::string rSamsung = carpeta + "/mde_large.onnx";
+    std::string rNuestra = cfg.nuestra.empty() ? rutaRedNuestra() : cfg.nuestra;
+    if (!cfg.modelo.empty()) (slotRed(cfg.modelo) == 1 ? rSamsung : rNuestra) = cfg.modelo;
+    const std::string ruta1 = disponible(rSamsung) ? rSamsung : std::string();
+    const std::string ruta2 = disponible(rNuestra) ? rNuestra : std::string();
+    redElegida = ruta1.empty() ? 2 : 1;
+    /* (v1.16) the one ticked in the panel (it goes to `modelo =`) rules, even if Samsung's is in the folder */
+    if (disponible(cfg.modelo)) redElegida = slotRed(cfg.modelo);   /* its button: that is where it was set above */
+    redActiva = redElegida == 1 ? ruta1 : ruta2;
+    redOtra = redElegida == 1 ? ruta2 : ruta1;
+    std::printf("[serve] redes de profundidad: boton 1 = %s · boton 2 = %s\n",
+                ruta1.empty() ? "no hay" : ruta1.c_str(), ruta2.empty() ? "no hay" : ruta2.c_str());
+    if (redActiva.empty())
+      std::printf("[serve]   sin ninguna red no hay video normal a 3D (el dividido si)\n");
+    else
+      std::printf("[serve]   arrancamos con la %d (%s); en el visor se cambia con las teclas 1 y 2 o con el boton\n",
+                  redElegida, redElegida == 1 ? "la de Samsung, encontrada en la carpeta" : "abierta");
+  };
+  elegirRedes();
+  /* Without any network there is no normal video to 3D: the settings panel is opened, which at the very top says it has to
+     be downloaded to have depth data and brings the button that does it (v0.92; since v0.94 each time the service starts
+     without a network, not only the first one). */
+  if (redActiva.empty()) {
+    std::printf("[serve] no hay ninguna red de profundidad: %s el panel de ajustes para descargar la abierta "
+                "(o `odysseyvk ctl net download`)\n", dry ? "(dry) se abriria" : "se abre");
+    std::fflush(stdout);
+    if (!dry) {
+      const pid_t p = ::fork();
+      if (p == 0) {
+        execPanelDeAjustes({});   /* (v1.16) the light one if it is there */
+        ::_exit(127);
+      }
+    }
+  }
+  {
+    std::string aviso;
+    if (cfg.rastreo && IrCam::findDevices().empty()) {
+      aviso = " · the monitor's camera does not show up (USB " + supported::cameraIds() + ")";
+      std::string alterna;
+      if (pickCameraDevice(alterna, nullptr) && !alterna.empty())
+        aviso += "; " + alterna + " is used instead, measuring the size of the face";
+    }
+    std::printf("[serve]   rastreo %s%s\n",
+                cfg.rastreo ? "activo (la camara IR sigue los ojos)"
+                            : "apagado (trama para la posicion de ojo nominal de fabrica)",
+                aviso.c_str());
+  }
+  std::printf("[serve] vigilando ventanas a pantalla completa (%s) · modo=%s · espera=%d s\n",
+              dry ? "sin ejecutar, --dry" : "ejecutando", cfg.modo.c_str(), cfg.esperaSeg);
+  std::fflush(stdout);
+
+  AtajosGlobales deskKey;   /* (v1.72) the settings' shortcut on the desktop (further down) */
+  while (!g_stopServe) {
+    if (hayTarjeta) {
+      /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
+      struct pollfd ojea[3] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0}};
+      ::poll(ojea, 3, 200);
+      wm.waitAndDispatch(0);
+      ov->waitAndDispatch(0);
+      /* the compositor sometimes places the layer on another screen: it is checked and redone */
+      if (ov->corrigeColocacion() && ov->hayAvisoColocacion()) {
+        std::printf("[serve] %s\n", ov->lastError().c_str());
+        std::printf("[serve] la tarjeta vuelve a intentarse en %s\n", ov->outputName().c_str());
+        std::fflush(stdout);
+      }
+      if (ov->conexionCaida()) {
+        std::printf("[serve] %s\n", ov->lastError().c_str());
+        ov.reset();                       /* the dead connection is released */
+        if (noticeAnswer) {   /* (v1.55) and the card that asked with it: nothing was said, nothing is closed */
+          const auto answered = noticeAnswer;
+          noticeAnswer = nullptr, tarjetaAviso = false, avisoCuenta = 0.0;
+          answered(false);
+        }
+        hayTarjeta = abrirTarjeta();
+        if (hayTarjeta)
+          std::printf("[serve] capa superpuesta reabierta en %s\n", ov->outputName().c_str());
+        std::fflush(stdout);
+      }
+    } else {
+      wm.waitAndDispatch(500);
+    }
+    if (hayAvisos) {
+      nt.process();
+      nt.flush();
+    }
+    bandeja.atender();
+    double now = 0.0;
+    {
+      struct timespec ts;
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+    }
+    /* (v1.72) the shortcut that takes the mouse to the pill, with no session, brings the settings to the front. Rodolfo: «que el atajo
+       definido en este caso ctrl shift expacio, solo en el escritorio traiga al frente las settings». Over something full screen it does
+       nothing. While a session is open it is the viewer's: it is let go before the viewer registers it */
+    {
+      static double deskTried = -100.0;
+      static std::string deskCombo;
+      const bool wanted = !dry && hijo <= 0 && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
+      if (!wanted && deskKey.abierto()) deskKey.letGo(), deskTried = now;
+      if (wanted && now - deskTried >= 3.0) {
+        deskTried = now;
+        const auto keys = atajos::combos();
+        const std::string combo = keys.count("raton") ? keys.at("raton") : std::string();
+        if (deskKey.abierto() && combo != deskCombo) deskKey.cerrar();
+        if (!deskKey.abierto() && !combo.empty()) {   /* (v1.80) without a key there is nothing to listen to */
+          std::string e;
+          deskCombo = combo;
+          if (deskKey.abrir(&e, "raton")) std::printf("[desktop] the settings' shortcut: %s\n", deskKey.resumen().c_str()), std::fflush(stdout);
+          else deskTried = now + 30.0;
+        }
+      }
+      if (deskKey.abierto())
+        for (const std::string &name : deskKey.pulsados()) {
+          if (name != "raton") continue;
+          bool covered = false;
+          for (const WindowInfo &w : wm.windows()) covered = covered || (w.active() && w.usable());
+          long open = 0;
+          if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
+            if (std::fscanf(f, "%ld", &open) != 1) open = 0;
+            std::fclose(f);
+          }
+          if (open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk")) ::kill((pid_t)open, SIGUSR1);
+          else if (!covered) abrirPanel(false, "shortcut");
+        }
+    }
+
+    if (hijo > 0) {
+      int st = 0;
+      pid_t r = ::waitpid(hijo, &st, WNOHANG);
+      if (r == hijo) {
+        const bool eraForzada = forzado;   /* the desktop's one was removed on purpose */
+        forzado = false;
+        const bool porElUsuario = salioDePantallaCompleta;
+        salioDePantallaCompleta = false;
+        /* (v1.18) ShaderHub's one that left on its own (the pill's cross, its shortcut, or us when the window left full
+           screen): it is not a crash. It counted as one: two crosses in a row and one minute without a pill (Rodolfo's log,
+           19:30:50 and 19:31:03: «la sesion se cerro apenas empezo: esperamos un minuto») */
+        const bool shaderHubLimpia = g_sesionSin3D && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+        focoJuegoDicho = false;
+        videoFocusDone = false;
+        /* (v1.18) the brake for the game that loses its full screen each time the 3D comes in (frenojuego.h): after two
+           short closings in a row it is not launched by itself on that window for a while, and why is said */
+        /* (v1.18) this version works: there was a 3D of one minute. install.sh looks at it when storing it
+           (tools/versiones.sh) and `odysseyvk volver` only offers without further ado those that have it */
+        {
+          static bool apuntado = false;
+          if (!apuntado && hijoDesde > 0.0 && now - hijoDesde >= 60.0)
+            apuntado = true, versiones::apuntarFuncionaba(rutaEstadoOdyssey("funcionaba"));
+        }
+        if (hijoDesde > 0.0 && !eraForzada) {
+          const double espera = freno.cierre(hijoUuid, now - hijoDesde, porElUsuario, esJuego(hijoApp), now);
+          if (espera > 0.0) {
+            std::printf("[serve] el juego perdio la pantalla completa al entrar el 3D %d veces seguidas (la ultima"
+                        " sesion duro %.1f s): a esa ventana no se le lanza el 3D solo en %.0f s\n",
+                        freno.cortasSeguidas, now - hijoDesde, espera);
+            std::fflush(stdout);
+            mostrarAviso([](std::string &t, std::vector<std::string> &l) {
+              t = idioma::tr("El juego sale de pantalla completa");
+              l = {idioma::tr("Al entrar el 3D el juego pierde la pantalla completa y el 3D se cierra."),
+                   idioma::tr("Ponlo en ventana sin bordes (borderless): así el 3D se queda."),
+                   idioma::tr("El 3D no vuelve solo a este juego por un rato.")};
+            }, now, 8.0);
+          }
+        }
+        std::printf("[serve] sesion %s terminada (%s)\n", g_sesionSin3D ? "de ShaderHub" : "3D",
+                    hijoUuid.empty() ? "el overlay del escritorio" : hijoUuid.c_str());
+        g_sesionSin3D = false;
+        sesionSalida.clear();
+        std::fflush(stdout);
+        /* If the session closed because the video left, that window stays noted for a few seconds: it is the one that has
+           to be given back to its normal state (why is explained below). Except if it was closed by leaving full screen
+           (v1.12): there the full screen was removed by the user, and if they put it back it is to return to the video.
+           With the watch armed, whoever left a video, chose another and set it full screen within those 6 s was thrown out
+           up to three times («al salir de un video ya no puedo entrar», Rodolfo; their log: «se la quitamos (1/3)»,
+           «(2/3)», «(3/3)» at 10:32:03-05). The watch is still there for the video that leaves (the browser says there is
+           no video) and for the monitor's change. */
+        if (videoSeFue && !hijoUuid.empty() && !porElUsuario) {
+          if (seFueUuid != hijoUuid) {   /* if the watch already began when the monitor came back, the count is not restarted */
+            seFueUuid = hijoUuid;
+            fullDesde = 0.0;
+            fullQuitadas = 0;
+            fullAvisado = false;
+          }
+          seFueDesde = now;              /* the 6 s count from when the viewer is gone */
+        }
+        videoSeFue = false;
+        vueltaPendiente = false;
+        AtajosGlobales::desactivar();    /* in case the viewer died without releasing the global shortcuts */
+        /* The video was below everything so that a click did not cover the lattice: when the session ends it goes back to
+           its place, otherwise the user is left with the video hidden behind the windows. */
+        {
+          std::string e6;
+          WindowInfo videoAntes{};
+          if (wm.find(hijoUuid, videoAntes) && videoAntes.mapped &&
+              (videoAntes.states & WindowInfo::KeepBelow) &&
+              !wm.setState(hijoUuid, WindowInfo::KeepBelow, false, &e6))
+            std::printf("[ventana] no se le pudo quitar el debajo al video %s: %s\n",
+                        hijoUuid.c_str(), e6.c_str());
+          std::fflush(stdout);
+        }
+        devolverDemas();          /* the other windows go back to their place in the stack */
+        hijo = -1;
+        hijoUuid.clear();
+        fueraVideoDesde = 0.0;
+        cerrandoSesion = false;
+        reafirmadas = 0;          /* the next session starts with its three attempts fresh */
+        reacomodoDesde = 0.0;
+        avisoChicoHecho = false;
+        videoActivaAntes = false;
+        pilaDesde = 0.0;
+        apilados = 0;
+        avisoPilaHecho = false;
+        debajoDesde = 0.0;
+        debajoAvisado = false;
+        otrosDesde = 0.0;
+        otrosAvisado = false;
+        firmaVideo.clear();
+        estadoNavegador.clear();
+        paradoDesde = 0.0;
+        navegadorAbierto = false;
+        navegadorAvisado = false;
+        /* Backoff: on changing the panel's mode KWin stirs the video's window and there are moments when it is not listed
+           as full screen. If we have just closed a session and launch it again at once, we enter a launch/close loop that
+           leaves the monitor flickering. */
+        if (eraForzada) {
+          /* We removed the desktop's overlay ourselves with the button: it is not an odd death, there is no reason to cool
+             anything and the button can put it up again at once. */
+          muertesSeguidas = 0;
+          enfriadoHasta = now;
+        } else if (shaderHubLimpia) {
+          /* (v1.18) ShaderHub does not change the monitor: there is no shuffle to wait for. The window stays noted while it
+             is still full screen (it is not opened again by itself); on leaving and coming back in, the pill comes out at
+             once */
+          muertesSeguidas = 0;
+          enfriadoHasta = now + 1.0;
+        } else if (porElUsuario) {
+          /* (v1.12) The video left full screen with the session already settled (outside the panel's mode change): the user
+             or the application did it, the viewer did not crash. Before, it counted as a death if the session had lasted
+             less than 20 s, and two in a row cost one minute without 3D («ya arranco pero super lento», Rodolfo: two exits
+             after 11 and 12 s and the 3D came back after exactly 60 s). Now it does not count as a death. First 1.5 s with
+             the full screen watch armed was tried, and it was a loop: the 3D was relaunched right when the watch took the
+             browser's full screen away, and the session closed (four turns in their log, 10:18:53-10:19:12). Now after this
+             exit the watch is not armed (see above): nothing takes the browser's full screen away, so the loop cannot
+             happen, and 3 s are enough. */
+          muertesSeguidas = 0;
+          enfriadoHasta = now + 3.0;
+          /* (v1.18) except with a game that loses it each time the 3D comes in: there it was a loop (the brake, above) */
+        } else {
+          if (hijoDesde > 0.0 && now - hijoDesde < 20.0) ++muertesSeguidas;
+          else muertesSeguidas = 0;
+          enfriadoHasta = now + 8.0;
+          if (muertesSeguidas >= 2) {
+            muertesSeguidas = 0;
+            enfriadoHasta = now + 60.0;
+            std::printf("[serve] la sesion se cerro apenas empezo: esperamos un minuto antes de volver"
+                        " a ofrecer 3D\n");
+            std::fflush(stdout);
+          }
+        }
+        hijoDesde = 0.0;
+        /* (v1.18) we closed it because «Monitor 3D sin soporte» changed: neither cooling nor counting deaths, and the
+           window stops being asked about so that what is below opens for it the session it is now due */
+        if (!reofrecerUuid.empty()) {
+          preguntadas.erase(reofrecerUuid);
+          reofrecerUuid.clear();
+          muertesSeguidas = 0;
+          enfriadoHasta = now + 1.0;
+        }
+        /* Safety net: the viewer, on leaving on its own, restores the panel and deletes the snapshot. If the snapshot is
+           still there the viewer left abruptly (SIGKILL, hang) and the monitor stayed in 3D mode with the lens on. */
+        devolverPanelHuerfano("la sesion 3D se termino");
+        if (gameMove.busy()) muertesSeguidas = 0, enfriadoHasta = now;   /* (v1.55) it closed because the game changes monitor */
+      }
+    }
+
+    /* The settings window (or `odysseyvk ctl escritorio poner`) can ask for the overlay put up ON THE monitor's DESKTOP,
+      without waiting for anyone to go full screen: the panel goes to 3D and the viewer weaves its lattice pattern (the same
+      path as `odysseyvk test`), so the lattice, the bands and the ramps are seen and tuned with the desktop in front. We do
+      NOT capture the monitor's output: our own window would be there and the lattice would weave itself. A second click on
+      the button writes `overlay = 0` and removes it; if it is already as asked, we do nothing else. */
+    {
+      std::map<std::string, double> ordenes;
+      std::string modeloCanal;
+      std::map<std::string, std::string> palabras;   /* the orders that carry a word: camara, mono */
+      if (lectorOrden.cambio(ordenes, modeloCanal, &palabras)) {
+        const auto it = ordenes.find("overlay");
+        /* The FIRST time we look at the file when the service starts is not a change: it may bring an old order from when
+           the machine was turned off or from a service that is gone. Putting up the desktop's overlay without anyone having
+           asked for it in this start would be a surprise (it changes the panel to 3D in the middle of the desk), so the
+           first read is let pass. The viewer's numbers are let through: those are applied when the viewer opens, and there
+           it does make sense. */
+        if (it != ordenes.end() && !primerOrden) {
+          const bool quiere = it->second >= 0.5;
+          if (quiere && !forzado) {
+            if (hijo > 0) {
+              std::printf("[serve] el overlay del escritorio espera: ya hay una sesion 3D abierta (%s)\n",
+                          hijoUuid.empty() ? "sin ventana de video" : hijoUuid.c_str());
+              std::fflush(stdout);
+            } else if (dry) {
+              std::printf("[serve] (dry) habria puesto el overlay del escritorio (patron de trama sin"
+                          " video)\n");
+              std::fflush(stdout);
+            } else {
+              /* without a mode and without a uuid: the lattice pattern needs no format and there is no video window to
+                 watch; the rest (panel, lens, pill, tracking) is the usual */
+              hijo = spawnViewer(exe, std::string(), std::string(), cfg.red, cfg.cada, redActiva,
+                                 cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg, true);
+              if (hijo > 0) {
+                forzado = true;
+                ajuste::registrar("overlay", "0", "1", redActiva, "el boton del overlay (o ctl escritorio)");
+                hijoDesde = now;
+                std::printf("[serve] overlay puesto en el escritorio de %s: patron de trama sin video."
+                            " Se quita con el mismo boton, con ESC en la ventana o con `ctl escritorio"
+                            " quitar`\n", cfg.pantalla.empty() ? "la pantalla del panel" : cfg.pantalla.c_str());
+                std::fflush(stdout);
+              } else {
+                std::fprintf(stderr, "[serve] no se pudo lanzar el overlay del escritorio\n");
+                std::fflush(stderr);
+              }
+            }
+          } else if (!quiere && forzado && hijo > 0) {
+            ajuste::registrar("overlay", "1", "0", redActiva, "el boton del overlay (o ctl escritorio)");
+            std::printf("[serve] quitamos el overlay del escritorio (lo pidio la ventana de ajustes)\n");
+            std::fflush(stdout);
+            ::kill(hijo, SIGTERM);
+          }
+        }
+        /* The Facetracking's camera: `camara = /dev/videoN` and, if needed, `mono = si|no|auto`. The settings window also
+           leaves the choice written in serve.conf, so here it is only necessary for the watcher to remember it for the next
+           session: the viewer has the camera open, and changing it in the middle of a session would mean closing it and
+           opening another with the tracking on top. */
+        bool elegida = false;
+        std::string antesCamara = cfg.camara, antesMono = cfg.mono;
+        const auto ic = palabras.find("camara");
+        if (ic != palabras.end() && ic->second != cfg.camara) { cfg.camara = ic->second; elegida = true; }
+        const auto im = palabras.find("mono");
+        if (im != palabras.end()) {
+          const std::string m = strLower(im->second);
+          const std::string fijo = (m == "si" || m == "no") ? m : "auto";
+          if (fijo != cfg.mono) { cfg.mono = fijo; elegida = true; }
+        }
+        if (elegida && !primerOrden) {
+          Camera::Info info;
+          const bool sabe = !cfg.camara.empty() && Camera::describe(cfg.camara, &info);
+          std::string como = cfg.camara.empty() ? "la que encuentre el visor" : cfg.camara;
+          if (sabe) {
+            como += " (" + (info.nombre.empty() ? std::string("sin nombre") : info.nombre);
+            if (!info.usb.empty()) como += " " + info.usb;
+            if (!info.modos.empty()) {
+              char dim[48];
+              std::snprintf(dim, sizeof dim, ", %dx%d", info.modos.front().width, info.modos.front().height);
+              como += dim;
+            }
+            como += info.esMonitor ? ", estereo del monitor)" : ", webcam aparte)";
+          } else if (!cfg.camara.empty()) {
+            como += " · ojo: no se pudo abrir)";
+          }
+          std::printf("[serve] camara del Facetracking ahora %s. Vale para la PROXIMA sesion: la actual"
+                      " sigue con la que tenia abierta (%s)\n", como.c_str(),
+                      cfg.rastreo ? "el visor la tiene cogida" : "sin rastreo pedido");
+          std::fflush(stdout);
+          ajuste::registrar("camara", antesCamara.empty() ? "-" : antesCamara,
+                            cfg.camara.empty() ? "-" : cfg.camara, redActiva, "la ventana de ajustes");
+          if (antesMono != cfg.mono)
+            ajuste::registrar("mono", antesMono, cfg.mono, redActiva, "la ventana de ajustes");
+        }
+        primerOrden = false;
+      }
+    }
+
+    /* No browser stays full screen without a video. Measured on 24/11 at 20:53: the session closed because the video's
+       window left full screen and ONE second later Firefox put it back by itself, so the desktop was taken by a full-screen
+       page with nothing to watch. We only do it with the window of a session that closed BECAUSE THE VIDEO LEFT: when one
+       chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC, the video is still playing and the
+       full screen is its own, it is not touched there. Nor do we fight with the browser: three attempts 1.2 s apart within
+       the following 6 seconds; if it puts it back after that, it is announced only once and left to it. It is turned off
+       with `devolver_fullscreen = no` in serve.conf. */
+    if (hijo <= 0) {
+      const std::string nombrePanel =
+          !cfg.pantalla.empty() ? cfg.pantalla : (hayTarjeta && ov ? ov->outputName() : std::string());
+      for (const WindowMonitor::Salida &sal : wm.outputs())
+        if (sal.name == nombrePanel && sal.w > 0 && sal.h > 0) { reposoW = sal.w; reposoH = sal.h; }
+    }
+    if (cfg.devolverFull && !seFueUuid.empty()) {
+      WindowInfo v{};
+      const bool viva = wm.find(seFueUuid, v) && v.mapped;
+      /* Careful: when the session closes the window is ALREADY at its normal size (that is why we closed it), and one
+         second LATER the page puts it back. Measured on 24/11 at 20:53 with Firefox and measured again at 22:04 with mpv:
+         if one gives up at the first glance because "it is already normal", one never gets to see the page putting it back.
+         While the watch lasts we do NOT leave because it is normal: we wait to see whether it is put back. */
+      /* v0.73: the watch lasts 6 s and expires even if the window is normal. Before, it only expired on seeing it full
+         screen, that is, it stayed armed for ever: measured on 25 Nov, it fired six times minutes later ("sigue a pantalla
+         completa despues de 0 intento(s)") when Rodolfo put the video back, and with less than 20 s it would have taken
+         away the full screen they had just asked for. Firefox putting it back, which is what this watches, comes one second
+         after the closing. */
+      const bool yaFuera = now - seFueDesde > 6.0 || fullQuitadas >= 3;
+      if (!viva) {
+        seFueUuid.clear();     /* the window closed: there is nothing left to give back */
+      } else if (!v.fullscreen()) {
+        if (yaFuera) seFueUuid.clear();   /* it stayed normal: end of the watch */
+      } else if (yaFuera && fullQuitadas == 0) {
+        seFueUuid.clear();     /* the user put it after the watch: it is theirs, without a notice */
+      } else if (yaFuera) {
+        if (!fullAvisado) {
+          fullAvisado = true;
+          std::printf("[ventana] %s sigue a pantalla completa despues de %d intento(s) y no insistimos"
+                      " mas: la pagina se la sigue poniendo ella. En serve.conf puede apagarse con"
+                      " devolver_fullscreen = no.\n", seFueUuid.c_str(), fullQuitadas);
+          std::fflush(stdout);
+        }
+        seFueUuid.clear();
+      } else if (WindowInfo vj{}; wm.find(seFueUuid, vj) && esJuego(vj.appId)) {
+        std::printf("[ventana] %s es un juego: no se le toca la pantalla completa\n", vj.appId.c_str());
+        std::fflush(stdout);
+        seFueUuid.clear();
+      } else if (now - fullDesde >= 1.2) {
+        fullDesde = now;
+        ++fullQuitadas;
+        std::string e9;
+        const bool pudo = wm.setState(seFueUuid, WindowInfo::Fullscreen, false, &e9);
+        std::printf("[ventana] el video se fue y la ventana del navegador sigue a pantalla completa:"
+                    " se la quitamos (%d/3)%s\n", fullQuitadas,
+                    pudo ? "" : ("  El compositor dijo: " + e9).c_str());
+        std::fflush(stdout);
+      }
+    }
+
+    /* If the window manager minimises the viewer's window (Meta+F9, a click in the task bar, a touchpad gesture) the
+       lattice disappears, but the monitor stays in 3D mode and nobody can command the pill any more: we bring it back. On
+       bringing it back KWin does not activate it (it stays BEHIND the video) and places it on whichever output it pleases:
+       that is why we also ask for "on top of everything", full screen and the panel's output. The only minimisation we
+       leave alone is ours, Tab's, which the viewer announces by writing ~/.local/state/odysseyvk/entregada with its process
+       number. */
+    if (hijo > 0) {
+      const std::string panelSalida = !sesionSalida.empty() ? sesionSalida :   /* (v1.18) that of ShaderHub's session */
+          !cfg.pantalla.empty() ? cfg.pantalla : (hayTarjeta && ov ? ov->outputName() : std::string());
+      WindowInfo visor{};
+      bool hayVisor = false;
+      for (const WindowInfo &w : wm.windows()) {
+        if (w.appId != "odysseyvk" || w.title != NOMBRE_APP) continue;   /* the viewer, not the card */
+        visor = w;
+        /* the task bar and Alt+Tab (v1.02): it is set each time it does not match serve.conf, so a change in the panel is
+           valid at once, in the session in progress too */
+        {
+          std::string e8;
+          const bool fueraBarra = (w.states & WindowInfo::SkipTaskbar) != 0;
+          if (fueraBarra == cfg.barraTareas) wm.setState(w.uuid, WindowInfo::SkipTaskbar, !cfg.barraTareas, &e8);
+        }
+        hayVisor = true;
+      }
+      /* (v1.18) The viewer is born active: when it puts its first frame KWin gives it the focus, and the game, full screen
+         and below, is left without it. The viewer gives it back, but it looks every so often from its loop, and Cyberpunk
+         was minimised in that gap (MEASURED on 27 Nov: it loses «active» at 18:26:54.65, the viewer gives it back at 55.15
+         and it was already minimised). The service wakes up with each window change, so in the session's first seconds it
+         is the one that gives it back, as soon as it sees the viewer active. Only when starting: afterwards the pill may
+         take the cursor away from the game on purpose (the viewer activates itself) and the service does not know about
+         that */
+      if (hayVisor && esJuego(hijoApp) && hijoDesde > 0.0 && now - hijoDesde < 4.0 && visor.active() && now - focoJuegoT >= 0.1 &&
+          !visorTieneElCursor()) {
+        WindowInfo jg{};
+        if (wm.find(hijoUuid, jg) && jg.mapped && !jg.active()) {
+          focoJuegoT = now;
+          std::string e9;
+          if (jg.minimized()) wm.setState(hijoUuid, WindowInfo::Minimized, false, &e9);
+          const bool pudo = wm.setState(hijoUuid, WindowInfo::Active, true, &e9);
+          wm.flush();
+          if (!focoJuegoDicho) {
+            focoJuegoDicho = true;
+            std::printf("[ventana] el visor nacio activo: el foco vuelve al juego a los %.2f s de la sesion%s%s%s\n", now - hijoDesde,
+                        jg.minimized() ? " (y se le saca de minimizado)" : "", pudo ? "" : ": no se pudo, ", pudo ? "" : e9.c_str());
+            std::fflush(stdout);
+          }
+        }
+      }
+      /* (v1.67) and over a video: until now the viewer kept the keyboard until somebody clicked on the video. Rodolfo: «inicia en el hub
+         con el cursor y todo, pero debo dar un click para pausa». Once, in the session's first seconds and only when the video is already
+         below the viewer (with that, activating it does not put it on top of the lattice, see below). What is lost are the loose keys of the
+         viewer until the pill is clicked; the desktop's shortcuts go on, so without them it is not done */
+      if (hayVisor && cfg.videoFocus && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0" && !videoFocusDone && !g_sesionSin3D && !esJuego(hijoApp) && hijoDesde > 0.0 &&
+          now - hijoDesde < 8.0 && visor.active()) {
+        WindowInfo vd{};
+        if (wm.find(hijoUuid, vd) && vd.mapped && !vd.active() && !vd.minimized() && (vd.states & WindowInfo::KeepBelow)) {
+          std::string e9;
+          const bool could = wm.setState(hijoUuid, WindowInfo::Active, true, &e9);
+          wm.flush();
+          videoFocusDone = true;
+          std::printf("[ventana] the keyboard goes to the video at %.2f s of the session%s%s\n", now - hijoDesde, could ? "" : ": could not, ", could ? "" : e9.c_str());
+          std::fflush(stdout);
+        }
+      }
+      if (hayVisor) {
+        std::string marca;
+        bool nuestra = readSmallFile(rutaEstadoOdyssey("entregada"), marca);
+        if (nuestra) {
+          /* the notice is only valid while the process that wrote it is still alive: a slammed door halfway cannot leave
+             the hub with the window hidden for ever */
+          const long pid = std::atol(marca.c_str());
+          nuestra = pid > 0 && ::kill((pid_t)pid, 0) == 0;
+        }
+        if (visor.minimized() && !nuestra) {
+          escribirMarcaVentana("oculta", now);   /* the viewer stops drawing while it is hidden */
+          if (now - intentoAparecer >= 2.0) {
+            intentoAparecer = now;
+            std::string e3;
+            const bool pudo = wm.setState(visor.uuid, WindowInfo::Minimized, false, &e3);
+            /* without activating it (it is not in this protocol) KWin places it behind the video: fixed on top */
+            wm.setState(visor.uuid, WindowInfo::KeepAbove, true, &e3);
+            /* and back to ITS output, full screen: if it is left on the other monitor the lattice does not match pixel by
+               pixel and the panel comes out with broken graphics */
+            if (!visor.fullscreen()) wm.setState(visor.uuid, WindowInfo::Fullscreen, true, &e3);
+            if (!panelSalida.empty() && !wm.sendToOutput(visor.uuid, panelSalida, &e3) && !avisoEncimaHecho) {
+              avisoEncimaHecho = true;
+              std::printf("[ventana] %s\n", e3.c_str());
+            }
+            /* With a game in EXCLUSIVE full screen this happens over and over: KWin puts the active full-screen window in
+               its top layer, above even those with «fixed on top», and the viewer cannot be activated (it would take the
+               keyboard and the mouse away from the game). MEASURED with Cyberpunk and with gamescope (26 Nov 00:22): the
+               viewer brought back twice per session and the game always in front. The way out is for the game to go
+               borderless: it is announced with the card the second time. */
+            /* (v1.12) it closes by itself after 4 s, with the count on the button (Rodolfo: «autoclose this game covers the
+               3d warning, 4 second countdown»): it covered the game until Entendido was pressed */
+            if (esJuego(hijoApp) && ++visorEscondidas == 2)
+              mostrarAviso([](std::string &t, std::vector<std::string> &l) {
+                t = idioma::tr("El juego tapa el 3D");
+                l = {idioma::tr("A pantalla completa exclusiva el escritorio pone al juego sobre el visor."),
+                     idioma::tr("Ponlo en ventana sin bordes (borderless): así el 3D se ve encima."),
+                     idioma::tr("Con gamescope igual: también tiene que ir sin bordes.")};
+              }, now, 4.0);
+            if (!avisoAparecerHecho) {
+              avisoAparecerHecho = true;
+              std::printf("[ventana] %s\n", pudo
+                  ? "el gestor de ventanas minimizo el visor: la devolvemos por encima del video y en la"
+                    " salida del panel. Para estar aparte usa Tab (y ESC para salir del todo)"
+                  : ("el visor esta minimizado y el compositor no lo devolvio: " + e3).c_str());
+              std::fflush(stdout);
+            }
+          }
+        } else {
+          /* And the other way round: if the video is no longer where it should be, the lattice stops making sense on top of
+             whatever is seen now. The hub takes some 2.5 s to decide the closing (so as not to close over a blink), and in
+             that gap bands were seen over the desktop: with the hidden mark the viewer stops weaving at once and, if the
+             video comes back, we put "visible" again and it goes on as if nothing had happened. */
+          escribirMarcaVentana(fueraVideoDesde > 0.0 ? "oculta" : "visible", now);
+          avisoAparecerHecho = false;
+          /* (v1.17) The active full-screen video goes up to KWin's layer of the active ones, above the viewer's «fixed on
+             top» (a click on the browser, as the mouse goes through the viewer outside the pill). Until 1.17 the viewer
+             minimised itself on losing the focus (GLFW's auto-iconify) and it was given back above: its swapchain and its
+             capture were redone (the image «se recargaba») and Firefox paused the video, and it also happened on opening or
+             closing the panel. MEASURED in a separate KWin with a GLFW window like the viewer's: with auto-iconify, opening
+             the panel minimises it and on closing it the focus goes to the video, which ends up on top; without it, the
+             viewer is not minimised and the focus comes back to it. This case remains: with a video the focus is given back
+             to the viewer; with a game it is not (it would take the keyboard and the mouse away from it), and if it covers
+             it for 2 s it is announced as before */
+          if (!nuestra) {
+            WindowInfo vid;
+            bool tapado = false;
+            if (wm.find(hijoUuid, vid) && vid.active() && vid.fullscreen() && !vid.minimized()) {
+              std::vector<std::string> orden;
+              tapado = true;
+              if (wm.stackingOrder(&orden, nullptr)) {
+                const auto pv = std::find(orden.begin(), orden.end(), visor.uuid), pj = std::find(orden.begin(), orden.end(), vid.uuid);
+                if (pv != orden.end() && pj != orden.end()) tapado = pj > pv;
+              }
+            }
+            if (!tapado) {
+              tapadoDesde = 0.0;
+            } else {
+              if (tapadoDesde <= 0.0) tapadoDesde = now;
+              if (esJuego(hijoApp)) {
+                if (now - tapadoDesde >= 2.0 && visorEscondidas < 2) {
+                  visorEscondidas = 2;
+                  mostrarAviso([](std::string &t, std::vector<std::string> &l) {
+                    t = idioma::tr("El juego tapa el 3D");
+                    l = {idioma::tr("A pantalla completa exclusiva el escritorio pone al juego sobre el visor."),
+                         idioma::tr("Ponlo en ventana sin bordes (borderless): así el 3D se ve encima."),
+                         idioma::tr("Con gamescope igual: también tiene que ir sin bordes.")};
+                  }, now, 4.0);
+                }
+              } else if (now - intentoFoco >= 0.5) {
+                intentoFoco = now;
+                std::string e4;
+                const bool pudo = wm.setState(visor.uuid, WindowInfo::Active, true, &e4);
+                wm.flush();
+                if (!avisoFocoHecho) {
+                  avisoFocoHecho = true;
+                  std::printf("[ventana] el video quedo activo encima del visor: %s\n",
+                              pudo ? "se le devuelve el foco al visor (sin minimizarlo)" : ("no se pudo: " + e4).c_str());
+                  std::fflush(stdout);
+                }
+              }
+            }
+          }
+          /* in case the compositor lost the "on top" or the "full screen" when repositioning the window */
+          if (!visor.minimized() && now - intentoEncima >= 5.0 &&
+              (!(visor.states & WindowInfo::KeepAbove) || !visor.fullscreen())) {
+            intentoEncima = now;
+            std::string e3;
+            if (!visor.fullscreen()) wm.setState(visor.uuid, WindowInfo::Fullscreen, true, &e3);
+            if (!wm.setState(visor.uuid, WindowInfo::KeepAbove, true, &e3) && !avisoEncimaHecho) {
+              avisoEncimaHecho = true;
+              std::printf("[ventana] el compositor no quiso poner el visor por encima: %s\n", e3.c_str());
+              std::fflush(stdout);
+            }
+          }
+        }
+      }
+      /* Stacking is the other half of "on top", and it was the one that broke with a click: KWin brings to the front the
+         full-screen window that gets the focus. If the user touches the video (YouTube's time bar) the browser recovers the
+         focus and covers the lattice, the screen is seen in 2D again and "it starts looking bad". Measured with `ctl
+         apilamiento` (from bottom to top): with the video active the viewer goes down from 11 to 10 keeping its KeepAbove,
+         and no combination of the viewer's KeepAbove / full screen brings it back up; this protocol
+         (plasma-window-management, rev 21) has no "raise" or "activate" request, so there is no way to bring the viewer to
+         the front. What does work, measured: putting the VIDEO with KeepBelow. There the video ends up in position 1 of the
+         stack, the viewer in 11, and activating the video again no longer brings it above the viewer. When the session ends
+         we take it off. */
+      if (hayVisor && !cerrandoSesion) {
+        WindowInfo foco{};
+        const bool videoVivo = wm.find(hijoUuid, foco) && foco.mapped;
+        if (videoVivo && !(foco.states & WindowInfo::KeepBelow) && now - debajoDesde >= 1.0) {
+          debajoDesde = now;
+          std::string e5;
+          if (!wm.setState(hijoUuid, WindowInfo::KeepBelow, true, &e5) && !avisoPilaHecho) {
+            avisoPilaHecho = true;
+            std::printf("[ventana] el compositor no quiso dejar el video por debajo del visor: %s\n",
+                        e5.c_str());
+            std::fflush(stdout);
+          } else if (!debajoAvisado) {
+            debajoAvisado = true;
+            std::printf("[ventana] el video pasa por debajo del visor: un click en el video (la barra de"
+                        " tiempos) ya no tapa la trama\n");
+            std::fflush(stdout);
+          }
+        }
+        /* The other windows, below too: otherwise the click the viewer lets through falls on whichever window is on top at
+           that point and the video does not notice. Every five seconds, in case something was opened during the session. */
+        if (videoVivo && (foco.states & WindowInfo::KeepBelow) && now - otrosDesde >= 5.0) {
+          otrosDesde = now;
+          const int hechas = bajarDemas();
+          if (hechas > 0 && !otrosAvisado) {
+            otrosAvisado = true;
+            std::printf("[ventana] %d ventana(s) mas pasaron por debajo del visor: asi el click que el"
+                        " visor deja pasar llega al video y no a otra ventana. Las devolvemos al"
+                        " terminar la sesion.\n", hechas);
+            std::fflush(stdout);
+          }
+        }
+        /* The net: if in spite of that the compositor put the video above the viewer, we put it below again (removing and
+           setting it: resending the same state does nothing) and check. */
+        const bool focoMovido = videoVivo && foco.active() && !videoActivaAntes;
+        videoActivaAntes = videoVivo && foco.active();
+        if ((focoMovido || now - pilaDesde >= 5.0) && now - pilaDesde >= 0.5) {
+          pilaDesde = now;
+          std::vector<std::string> pila;
+          std::string e5;
+          if (wm.stackingOrder(&pila, &e5)) {
+            int lugarVisor = -1, lugarVideo = -1;
+            for (size_t i = 0; i < pila.size(); ++i) {
+              if (pila[i] == visor.uuid) lugarVisor = (int)i + 1;
+              else if (pila[i] == hijoUuid) lugarVideo = (int)i + 1;
+            }
+            if (lugarVisor > 0 && lugarVideo > 0 && lugarVisor < lugarVideo) {
+              wm.setState(hijoUuid, WindowInfo::KeepBelow, false, &e5);
+              ++apilados;
+              if (!wm.setState(hijoUuid, WindowInfo::KeepBelow, true, &e5)) {
+                if (!avisoPilaHecho) {
+                  avisoPilaHecho = true;
+                  std::printf("[ventana] el video tapa la trama y el compositor no quiso meterlo debajo:"
+                              " %s\n", e5.c_str());
+                  std::fflush(stdout);
+                }
+              } else if (apilados <= 3 || apilados % 20 == 0) {
+                std::printf("[ventana] el video se habia puesto encima del visor (visor en %d de %zu,"
+                            " video en %d): lo volvemos a meter debajo\n", lugarVisor, pila.size(),
+                            lugarVideo);
+                std::fflush(stdout);
+              }
+            }
+          } else if (!avisoPilaHecho) {
+            avisoPilaHecho = true;
+            std::printf("[ventana] %s\n", e5.c_str());
+            std::fflush(stdout);
+          }
+        }
+      }
+      /* The other side of the lattice is the video, and the video's full screen is lost for two reasons that have to be
+         treated differently:
+         - The panel's mode change. KWin drops the video window's full screen and leaves it shrunk and shifted. Measured
+           window by second with `ctl windows`: in 2D it is at 0,0 2560x1440, and when the session starts it goes to 640,360
+           without the state. In the real session the flow kept arriving at 2560x1440 while the panel was at 3840x2160, that
+           is, the video did not cover the canvas and the lattice looked bad. Our own mode change causes that, so we give it
+           back to the video.
+         - The user, who leaves the video (ESC, changing tabs, minimising, closing the window). There the window ends up
+           without full screen and does not come back: leaving the video is the off button, and we send SIGTERM to the
+           viewer so that it leaves through the front door (it gives the panel back to 2D, turns the lens and the scaler
+           off). Before, we fought with this and the session did not close.
+         What tells them apart is the clock: while the session is young (the seconds of the mode change's shuffle) we insist
+         on full screen; with the session settled, if the video lacks the state or does not cover the panel's output, we
+         close the session. */
+      if (!hijoUuid.empty()) {
+        WindowInfo video{};
+        const char *motivo = nullptr;
+        double paciencia = 1.5;   /* how long the sign has to last before closing */
+        const bool asentada = hijoDesde > 0.0 && now - hijoDesde >= 12.0;
+        /* Full screen is only put back while our mode change lasts. v0.73, measured on 25 Nov in 20 sessions: what the mode
+           change does to the video's window ends 2 s after launching the session, and not once did it take the state away.
+           The day's only putting back (09:04:19, an 11 s session) was Rodolfo leaving the video: we put it back and the
+           browser ended up full screen without a video, with the lattice on top for another 7 s. After 5 s, losing the
+           state is leaving the video and closes the session. */
+        const bool enCambioDeModo = hijoDesde > 0.0 && now - hijoDesde < 5.0;
+        int sx = 0, sy = 0, sw = 0, sh = 0;
+        bool salidaVista = false;
+        for (const WindowMonitor::Salida &s : wm.outputs()) {
+          if (s.name != panelSalida || s.w <= 0 || s.h <= 0) continue;
+          sx = s.x; sy = s.y; sw = s.w; sh = s.h; salidaVista = true;
+          break;
+        }
+        if (vueltaPendiente && cerrandoSesion && salidaVista && sw == reposoW && sh == reposoH) {
+          /* the monitor is already as always: the full screen we left set on closing is unneeded. It does not wait for the
+             viewer to finish dying (half a second more of a full-screen window in sight). */
+          vueltaPendiente = false;
+          seFueUuid = hijoUuid;
+          seFueDesde = now;
+          fullDesde = 0.0;
+          fullQuitadas = 0;
+          fullAvisado = false;
+        }
+        if (!wm.find(hijoUuid, video) || !video.mapped) motivo = "la ventana del video ya no esta";
+        else if (video.minimized()) {
+          if (videoMinimizadaDesde == 0.0) videoMinimizadaDesde = now;
+          /* (v1.18) The game that is minimised because the pill took its cursor away (the viewer becomes the active window
+             and one in exclusive full screen is minimised on losing the focus) has not left: the count does not run while
+             the viewer has the cursor. MEASURED on 28 Nov with Cyberpunk: shortcut at 09:11:15.68, settings panel open at
+             18.45 and the 3D closed because of this at 23.38, with the panel in use; and again at 09:11:44. On giving the
+             cursor back the viewer unminimises it; if it stays like that, the 6 s count from then on */
+          if (esJuego(video.appId) && visorTieneElCursor()) {
+            videoMinimizadaDesde = now;
+            static std::set<std::string> avisados;
+            if (avisados.insert(video.appId).second) {
+              std::printf("[ventana] %s se minimizo al quitarle el cursor la pastilla: el 3D sigue con el ultimo cuadro hasta que"
+                          " vuelva (en ventana sin bordes no se minimiza)\n", video.appId.c_str());
+              std::fflush(stdout);
+              if (hayTarjeta && ov)
+                mostrarAviso([](std::string &t, std::vector<std::string> &l) {
+                  t = idioma::tr("El juego se minimiza al perder el foco");
+                  l = {idioma::tr("Mientras usas la pastilla o el panel se queda la última imagen; al volver, sigue."),
+                       idioma::tr("En ventana sin bordes (borderless) no se minimiza.")};
+                }, now, 4.0);
+            }
+          }
+          if (!esJuego(video.appId) || now - videoMinimizadaDesde >= 6.0) motivo = "la ventana del video esta minimizada";
+        } else {
+          videoMinimizadaDesde = 0.0;
+          const std::string firma = WindowInfo::stateList(video.states) + " " +
+                                    std::to_string((int)video.x) + "," + std::to_string((int)video.y) +
+                                    " " + std::to_string((int)video.w) + "x" + std::to_string((int)video.h);
+          if (!firmaVideo.empty() && firma != firmaVideo) {
+            /* each change of the video's window is noted with its clock: that way it is seen who caused it (our mode
+               change, the compositor, or the player itself) */
+            std::printf("[ventana] video: %s -> %s  (sesion de %.0f s)%s\n", firmaVideo.c_str(),
+                        firma.c_str(), hijoDesde > 0.0 ? now - hijoDesde : 0.0,
+                        asentada ? "" : ", sesion joven");
+            std::fflush(stdout);
+          }
+          firmaVideo = firma;
+          const bool sinEstado = !video.fullscreen();
+          /* the 3D changed the panel's logical size: only then can KWin have moved the window. Without that change (v0.76),
+             losing full screen is always the user leaving. (v1.18) Nor in a ShaderHub session: it does not touch the
+             monitor, and besides the arithmetic always came out as yes on the second monitor (its size was compared with
+             the 3D monitor's resting one). Rodolfo: «shaderhub da problemas entrando y saliendo de su modo en el segundo
+             monitor»; their log of 29 Nov at 19:30:40: they leave the video, «queda a pantalla completa un instante», the
+             window stays full screen and the pill comes back after 3 s */
+          const bool cambioPanel = !g_sesionSin3D && reposoW > 0 && salidaVista && (sw != reposoW || sh != reposoH);
+          /* "chica" = the window keeps the size the output had in 2D. It is the case most often seen after our mode change:
+             the flow arrived at 2560x1440 with the panel at 3840x2160. */
+          const bool chica = salidaVista && ((int)video.w < sw || (int)video.h < sh);
+          /* We do NOT take the video's full screen away to enlarge it. Before, if the video had the state set but still
+             measured what the output measured in 2D, we took it away and put it back so that KWin stretched it again.
+             Measured at 03:38 with the browser: that coming and going makes the browser LEAVE the full-screen video, that
+             is, the page goes back to the small player inside the tab and the lattice is seen over the whole page. The old
+             notice confirms it: "(2560x1440 en una salida de 3840x2160, pantalla completa si): lo reacomodamos (1/8)" right
+             before it looked like that. With the state set nothing has to be touched: KWin already has it full screen and,
+             after our mode change, the new size arrives by itself (measured: the browser's flow went from 2560x1440 to
+             3840x2160 seven seconds into the session). Meanwhile the lattice is stretched: it looks somewhat less sharp,
+             but not broken and it does not break the video. */
+          /* With a BROWSER its full screen is not put back (v0.75). When KWin takes it away on changing the monitor, the
+             browser already let go of the video (it went back to its slot in the page), and if we put it ourselves it ends
+             up in ITS OWN full screen, F11's: the lattice is woven over the page, the video's button has to be pressed
+             again and then ESC no longer gets out of there (what Rodolfo told on 25 Nov: «al salir del video se quedaba la
+             ventana en el modo 3D»). The session is closed cleanly, it is announced and on putting the video full screen
+             again it starts well, because on closing we leave the window as KWin has to remember it (see below). If within
+             three minutes it happens again with the same window, that was not enough: there it is put back, as before, so
+             as not to leave the user without 3D. */
+          static const char *kNavegadores[] = {"firefox", "zen", "chrom", "brave", "epiphany", "midori",
+                                               "edge", "vivaldi", "opera", "librewolf", "floorp"};
+          bool esNavegadorVideo = false;
+          for (const char *nav : kNavegadores)
+            if (strLower(video.appId).find(nav) != std::string::npos) esNavegadorVideo = true;
+          const bool yaPaso = caidaUuid == hijoUuid && now - caidaHora < 180.0;
+          if (enCambioDeModo && cambioPanel && !cerrandoSesion && sinEstado && esNavegadorVideo && !yaPaso && reafirmadas == 0) {
+            caidaUuid = hijoUuid;
+            caidaHora = now;
+            motivo = "el escritorio saco al video de pantalla completa al cambiar el monitor";
+            videoSeFue = true;
+            paciencia = 0.0;
+            std::printf("[ventana] %s: con un navegador no se la reponemos (quedaria en la pantalla completa"
+                        " de F11, con la trama sobre la pagina). Cerramos y avisamos: al volver a poner el"
+                        " video a pantalla completa arranca bien\n", motivo);
+            std::fflush(stdout);
+            /* (v1.18) with OdysseyVK's card (and translated); without a layer or with another card, the earlier
+               notification */
+            auto texto = [](std::string &t, std::vector<std::string> &l) {
+              t = idioma::tr("El 3D no llegó a empezar");
+              l = {idioma::tr("Al cambiar el monitor, el escritorio sacó el vídeo de pantalla completa."),
+                   idioma::tr("Vuelve a ponerlo a pantalla completa y ya entra.")};
+            };
+            if (hayTarjeta && ov && !ov->askVisible()) {
+              mostrarAviso(texto, now, 10.0);
+            } else {
+              static Notifier avisoCaida;
+              static bool avisoCaidaAbierto = false;
+              if (!avisoCaidaAbierto) avisoCaidaAbierto = avisoCaida.open(nullptr);
+              std::string t;
+              std::vector<std::string> l;
+              texto(t, l);
+              if (avisoCaidaAbierto) avisoCaida.send("odysseyvk-caida", t, l[0] + " " + l[1], {}, nullptr);
+            }
+          } else if (enCambioDeModo && cambioPanel && !cerrandoSesion && sinEstado && reafirmadas < 3 && now - reacomodoDesde >= 0.6) {
+            reacomodoDesde = now;
+            ++reafirmadas;
+            std::string e4;
+            const bool pudo = wm.setState(hijoUuid, WindowInfo::Fullscreen, true, &e4);
+            if (reafirmadas == 1 || reafirmadas == 3 || !pudo)
+              std::printf("[ventana] el cambio de modo dejo al video sin pantalla completa (%ux%u en una"
+                          " salida de %dx%d): se la devolvemos (%d/3)%s. Si el video volvio a su"
+                          " reproductor dentro de la pagina, volvé a ponerlo a pantalla completa.\n",
+                          (unsigned)video.w, (unsigned)video.h, sw, sh, reafirmadas,
+                          pudo ? "" : ("  El compositor dijo: " + e4).c_str());
+            std::fflush(stdout);
+            fueraVideoDesde = 0.0;   /* we cause this ourselves, it is not leaving the video */
+          } else if (!asentada && chica && now - hijoDesde >= 2.5 && !avisoChicoHecho) {
+            avisoChicoHecho = true;  /* announce it once: the window is not touched */
+            std::printf("[ventana] el video todavia esta a %ux%u en una salida de %dx%d despues del cambio"
+                        " de modo: la trama se estira un poco mientras la ventana vuelve a llenar la"
+                        " salida. No le tocamos la pantalla completa, porque eso saca al video de su"
+                        " propio modo a pantalla completa.%s\n",
+                        (unsigned)video.w, (unsigned)video.h, sw, sh,
+                        " Ctrl+Shift+1 sale del 3D si lo queres ver.");
+            std::fflush(stdout);
+          } else if ((!enCambioDeModo || !cambioPanel) && sinEstado) {
+            motivo = "la ventana del video salio de pantalla completa";
+            /* the video left by itself: the window need not stay full screen. (v1.18) With a game it is noted on closing
+               (below): if within its margin it goes back to full screen, it did not leave */
+            if (!esJuego(hijoApp)) videoSeFue = true;
+            /* A shorter wait than before: the lattice is already removed at once with the hidden mark, and while the
+               session is still open the panel is in 3D mode over a 2D desktop. v0.63: 1.2 -> 0.4 s. Measured on 25 Nov
+               07:24: Firefox left full screen at 07.09 and the panel did not go back to 2D until 08.77, and 1.2 s of that
+               was this wait. The false exits that called for it are those of the start (our mode change), and this branch
+               only runs with the session already settled; 0.4 s are two turns of the loop (200 ms).
+               (v1.18) With a game, 3 s: a Wine one that comes back from being minimised goes through a window before
+               recovering full screen. MEASURED on 27 Nov with Cyberpunk: 2554x1408 from 18:26:55.71 to 56.80 and from
+               18:27:03.21 to 04.31 (1.1 s both times), and after 0.4 s the 3D was already closed. Meanwhile the viewer does
+               not weave (the hidden mark) and, if it comes back, it goes on */
+            paciencia = esJuego(hijoApp) ? 3.0 : 0.4;
+          } else if (asentada && chica && !avisoChicoHecho) {
+            avisoChicoHecho = true;   /* we no longer insist: we announce it once and let it be watched */
+            std::printf("[ventana] el video sigue a %ux%u en una salida de %dx%d: la trama no va a ser"
+                        " pixel a pixel. Volvé a poner pantalla completa en la aplicación.\n",
+                        (unsigned)video.w, (unsigned)video.h, sw, sh);
+            std::fflush(stdout);
+          } else if (asentada && salidaVista) {
+            const int cx = video.x + (int)video.w / 2, cy = video.y + (int)video.h / 2;
+            if (cx < sx || cx >= sx + sw || cy < sy || cy >= sy + sh)
+              motivo = "la ventana del video se fue de la salida del panel";
+            paciencia = 1.2;
+          }
+        }
+        if (motivo) {
+          if (fueraVideoDesde <= 0.0) fueraVideoDesde = now;
+          if (!cerrandoSesion && now - fueraVideoDesde >= paciencia && hijo > 0) {
+            cerrandoSesion = true;
+            /* (v1.12) if leaving full screen closes it, there is no wait on collecting it */
+            salioDePantallaCompleta = std::strcmp(motivo, "la ventana del video salio de pantalla completa") == 0;
+            if (salioDePantallaCompleta) videoSeFue = true;
+            if (g_sesionSin3D)
+              std::printf("[ventana] %s (%s): cerramos la sesion de ShaderHub (la ventana se queda como esta)\n", motivo, hijoUuid.c_str());
+            else
+              std::printf("[ventana] %s (%s): cerramos la sesion 3D y devolvemos el panel a 2D\n",
+                          motivo, hijoUuid.c_str());
+            std::fflush(stdout);
+            /* a game whose window disappears a few seconds after going into 3D: most likely it crashed (v1.00). It is
+               announced with what usually fixes it. (v1.17) Before, it was valid up to 5 minutes and it also came out on
+               closing the game by hand (Rodolfo, with the «se cerró a los 112 s» card: «que esto solo se abra a los pocos
+               segundos, como para crashes»); the crash it announces, that of exclusive full screen on changing mode, is at
+               the beginning: 20 s */
+            constexpr double kCaidaHasta = 20.0;
+            if (esJuego(hijoApp) && std::string(motivo) == "la ventana del video ya no esta" && hijoDesde > 0.0 && now - hijoDesde < kCaidaHasta) {
+              const std::string segundos = std::to_string((long)std::lround(now - hijoDesde));
+              mostrarAviso([segundos](std::string &t, std::vector<std::string> &l) {
+                t = idioma::trf("El juego se cerró a los {} s de entrar en 3D", {segundos});
+                l = {idioma::tr("Si se cayó, ábrelo en ventana sin bordes (borderless) y vuelve a probar."),
+                     idioma::tr("A pantalla completa exclusiva choca con el visor al cambiar de modo."),
+                     idioma::tr("Para dejarlo en 2D, cambia su interruptor en la pestaña Juegos.")};
+              }, now);
+            }
+            /* KWin keeps, for each configuration of screens, how each window was, and on going back to that configuration
+               it puts it back (v0.75). Measured on 25 Nov: at 11:25:32, in the same second the viewer gave the monitor back
+               its scale, the video's window went by itself from «maximised» to «full screen» (what it had when the session
+               started); and the next three sessions STARTED with the video taken out of full screen (11:14:49, 11:17:28,
+               11:29:32), because the last time the monitor was in the 3D configuration the window no longer was: the user
+               had just left. With the browser that is serious: on having its full screen taken away it lets go of the
+               video, and if we put it back ourselves it ends up in ITS OWN full screen (F11's), which ESC no longer leaves,
+               with the lattice on top.
+               That is why, before giving the monitor back, the window is left full screen again for an instant: that is how
+               KWin remembers it for the 3D configuration and the next session does not start by taking the video out. On
+               reaching the usual configuration it is taken away (the watch below). Only if the 3D really changed the
+               panel's logical size: with the desktop already at scale 1 there is no configuration change nor anything to
+               remember. */
+            if (videoSeFue && !g_sesionSin3D && cfg.devolverFull && reposoW > 0 && salidaVista && (sw != reposoW || sh != reposoH)) {
+              std::string e7;
+              if (wm.setState(hijoUuid, WindowInfo::Fullscreen, true, &e7)) {
+                wm.flush();
+                wm.waitAndDispatch(80);
+                vueltaPendiente = true;
+                std::printf("[ventana] antes de devolver el monitor la ventana del video queda a pantalla"
+                            " completa un instante (asi la recuerda el escritorio para la proxima sesion);"
+                            " se le quita al volver\n");
+              } else {
+                std::printf("[ventana] no se pudo dejar la ventana a pantalla completa antes de devolver el"
+                            " monitor: %s\n", e7.c_str());
+              }
+              std::fflush(stdout);
+            }
+            ::kill(hijo, SIGTERM);
+          }
+        } else {
+          fueraVideoDesde = 0.0;
+        }
+      }
+    } else {
+      borrarMarcaVentana();
+    }
+
+    /* The browser says over MPRIS whether the page's video is Playing, Paused or Stopped, and that is the only sign missing
+       to remove the lattice on leaving the video. It is needed because on YouTube the page holds the full screen (the video
+       is an element of the page), so that on leaving the video the browser's window is still full screen and there is no
+       way to notice through the window: measured in the real session, the lattice stayed woven over the browser until the
+       page left full screen. Rules: only with browser windows and with the browser's own MPRIS player (so the "Stopped" of
+       an open music player does not close the session). "Paused" closes nothing, because a pause is a pause and the lattice
+       stays there being watched. "Stopped" for video_parado seconds, or the player disappearing from the bus (the page was
+       left without a video), closes the session through the front door: SIGTERM to the viewer, which gives the panel back
+       to 2D and turns the lens off. */
+    if (hijo > 0 && !cerrandoSesion && cfg.paradoSeg > 0 && hijoDesde > 0.0 && now - hijoDesde >= 3.0) {
+      static const char *navegadores[] = {"firefox", "zen", "chrom", "brave", "epiphany", "midori",
+                                          "edge", "vivaldi", "opera"};
+      auto esNavegador = [](const char *s) {
+        if (!s || !*s) return false;
+        for (const char *p : navegadores)
+          if (std::strstr(s, p)) return true;
+        return false;
+      };
+      WindowInfo ventanaVideo{};
+      if (wm.find(hijoUuid, ventanaVideo) && esNavegador(ventanaVideo.appId.c_str())) {
+        std::string errM, estado;
+        if (!navegadorAbierto) {
+          navegador.pista(ventanaVideo.appId);   /* let the player of THAT window win (v0.60) */
+          navegadorAbierto = navegador.open(&errM) && esNavegador(navegador.playerName().c_str());
+          if (!navegadorAbierto && !navegadorAvisado) {
+            navegadorAvisado = true;
+            std::printf("[video] %s: no vemos el estado del video por MPRIS (%s), asi que la trama se quita"
+                        " solo cuando la pagina salga de pantalla completa\n",
+                        ventanaVideo.appId.c_str(), errM.empty() ? "el reproductor que aparece no es del navegador"
+                                                                : errM.c_str());
+            std::fflush(stdout);
+          }
+        }
+        if (navegadorAbierto) {
+          bool parado = false;
+          const bool leido = navegador.status(&estado, &errM);
+          if (leido && !estado.empty()) {
+            parado = (estado == "Stopped");
+            if (estado != estadoNavegador) {
+              std::printf("[video] %s dice %s (sesion de %.0f s)\n", navegador.playerName().c_str(),
+                          estado.c_str(), now - hijoDesde);
+              std::fflush(stdout);
+              estadoNavegador = estado;
+            }
+          } else if (!estadoNavegador.empty()) {
+            parado = true;   /* the player disappeared from the bus: the page was left without a video */
+            estado = "sin reproductor";
+          }
+          if (parado) {
+            if (paradoDesde <= 0.0) {
+              paradoDesde = now;
+              std::printf("[video] %s: puede ser un cambio de pestana; si dura %d s quitamos la trama\n",
+                          estado.c_str(), cfg.paradoSeg);
+              std::fflush(stdout);
+            }
+            if (now - paradoDesde >= (double)cfg.paradoSeg) {
+              cerrandoSesion = true;
+              videoSeFue = true;   /* the browser says there is no video: the full screen is unneeded */
+              std::printf("[ventana] el navegador dice %s: el video se fue, cerramos la sesion 3D y"
+                          " devolvemos el panel a 2D (%s)\n", estado.c_str(), hijoUuid.c_str());
+              std::fflush(stdout);
+              ::kill(hijo, SIGTERM);
+            }
+          } else {
+            paradoDesde = 0.0;
+          }
+        }
+      }
+    }
+
+    /* the tray icon: put up or removed according to serve.conf; if the tray does not accept it (KDE's panel has not started
+       yet), it is retried every half minute */
+    if ((!dry || handoverTest) && cfg.bandeja && !bandeja.puesta() && now - bandejaIntento >= 30.0) {
+      bandejaIntento = now;
+      std::string eb;
+      if (bandeja.poner(&eb)) std::printf("[bandeja] icono puesto en la bandeja del sistema\n");
+      else std::printf("[bandeja] %s (se reintenta)\n", eb.c_str());
+      std::fflush(stdout);
+    } else if (!cfg.bandeja && bandeja.puesta()) {
+      bandeja.quitar();
+      std::printf("[bandeja] icono quitado\n");
+      std::fflush(stdout);
+    }
+
+    /* The update (v0.95): looking at GitHub from time to time and, with a new version, the card */
+    if (proximaComprobacion == 0.0) proximaComprobacion = now + 30.0;
+    if (cfg.actualizaciones != "no" && now >= proximaComprobacion && !prefs::comprobacionEnMarcha()) {
+      proximaComprobacion = now + cfg.actualizacionesCada * 3600.0;
+      /* with GitHub's version equal to the installed one, the next look sooner (one hour at most): that way a just uploaded
+         version does not wait six hours to be seen (v1.01) */
+      if (prefs::estadoActualizacion().alDia) proximaComprobacion = now + std::min(cfg.actualizacionesCada, 1.0) * 3600.0;
+      prefs::comprobarActualizacion(nullptr);
+    }
+    if (prefs::comprobacionEnMarcha() && prefs::vigilarComprobacion()) {
+      const prefs::Actualizacion a = prefs::estadoActualizacion();
+      std::printf("[serve] version en GitHub: %s (instalada %s)%s\n", a.remota.empty() ? "no se pudo mirar" : a.remota.c_str(),
+                  ODYSSEYVK_VERSION, a.pendiente ? " · hay una actualizacion" : "");
+      std::fflush(stdout);
+      const bool sola = a.pendiente && !dry && (cfg.actualizarAuto == "si" || cfg.actualizarAuto == "1") && versionAvisada != a.remota;
+      if (sola) {
+        /* actualizar_auto: without a card, it is installed right away (pkexec asks for the password in a window) */
+        versionAvisada = a.remota;
+        if (FILE *f = std::fopen(rutaEstadoOdyssey("actualizacion-avisada").c_str(), "we")) {
+          std::fprintf(f, "%s\n", a.remota.c_str());
+          std::fclose(f);
+        }
+        std::string e;
+        std::printf("[serve] actualizacion automatica a %s: %s\n", a.remota.c_str(),
+                    prefs::lanzarActualizacion(&e) ? "arrancada aparte" : e.c_str());
+        std::fflush(stdout);
+      } else if (a.pendiente && !dry && cfg.actualizaciones != "no" && hayTarjeta && !ov->askVisible() && versionAvisada != a.remota) {
+        versionAvisada = a.remota;
+        if (FILE *f = std::fopen(rutaEstadoOdyssey("actualizacion-avisada").c_str(), "we")) {
+          std::fprintf(f, "%s\n", a.remota.c_str());
+          std::fclose(f);
+        }
+        ov->hud().state().askActualizacion = a.remota;
+        ov->hud().state().version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
+        colorDelModo(), ov->showAsk(std::string(), std::string());
+        tarjetaActualizacion = true;
+        tarjetaActT = now;
+        std::printf("[serve] tarjeta de actualizacion puesta (%s)\n", a.remota.c_str());
+        std::fflush(stdout);
+      }
+    }
+    if (tarjetaAviso) {
+      std::string acto = ov->takeAction();
+      if (acto.empty() && now - tarjetaAvisoT > 60.0) acto = "luego";
+      /* the countdown (v1.12): the button's number goes down each second and at zero it closes */
+      if (acto.empty() && avisoCuenta > 0.0) {
+        const int quedan = (int)std::ceil(avisoCuenta - (now - tarjetaAvisoT));
+        if (quedan <= 0) {
+          acto = "cuenta";
+        } else if (quedan != ov->hud().state().askAvisoCuenta) {
+          ov->hud().state().askAvisoCuenta = quedan;
+          ov->repaint();
+        }
+      }
+      if (!acto.empty()) {
+        if (acto == "cuenta") std::printf("[serve] la tarjeta de aviso se cierra sola (%.0f s)\n", avisoCuenta);
+        const auto answered = noticeAnswer;
+        const bool leaves = ov->hud().state().askAvisoDejar;
+        clearNotice();
+        if (answered) answered(acto == "actualizar" || (acto == "cuenta" && !leaves));
+      }
+    }
+    if (tarjetaActualizacion) {
+      std::string acto = ov->takeAction();
+      if (acto.empty() && now - tarjetaActT > 180.0) acto = "luego";
+      if (!acto.empty()) {
+        ov->hideAsk();
+        ov->hud().state().askActualizacion.clear();
+        tarjetaActualizacion = false;
+        std::string e;
+        if (acto == "actualizar") {
+          std::printf("[serve] tarjeta -> actualizar: %s\n", prefs::lanzarActualizacion(&e) ? "arrancada aparte" : e.c_str());
+        } else if (acto == "noavisar") {
+          cfg.actualizaciones = "no";
+          if (!ajuste::fijarEnServeConf("actualizaciones", "no", &e)) std::fprintf(stderr, "[serve] %s\n", e.c_str());
+          std::printf("[serve] tarjeta -> no avisar mas de actualizaciones (el boton junto al aspa las sigue marcando)\n");
+        } else {
+          std::printf("[serve] tarjeta de actualizacion cerrada (%s)\n", acto.c_str());
+        }
+        std::fflush(stdout);
+      }
+    }
+
+    /* (v1.15) the pending Integraciones: what was changed with Steam open is written in its localconfig.vdf as soon as
+       Steam closes (see integ::vigilar) */
+    {
+      static double miradaInteg = 0.0;
+      static integ::Vigia vigia;
+      /* (v1.18) a notice left by another process (the updater) is shown with the card, as soon as there is no other one */
+      if (hayTarjeta && ov && !ov->askVisible()) {
+        std::string t;
+        std::vector<std::string> l;
+        int cuenta = 0;
+        if (ajuste::tomarAviso(t, l, cuenta))
+          mostrarAviso([t, l](std::string &tt, std::vector<std::string> &ll) { tt = t, ll = l; }, now, (double)cuenta);
+      }
+      /* (v1.16) the service no longer writes the lines on its own (Rodolfo: «stop putting the odyssey parameter by
+         yourself»): only what was left pending from a change made with Steam open, when it closes (below) */
+      if (now - miradaInteg >= 2.0) {
+        miradaInteg = now;
+        /* (v1.34) when Steam closes (or if it was already closed on starting), once: the overlay of the games with
+           gamescope */
+        {
+          static int sinSteam = 0;
+          if (integ::steamAbierto()) sinSteam = 0;
+          else if (sinSteam < 100 && ++sinSteam == 3) {
+            std::string resp, errS;
+            const std::vector<std::string> cuales = integ::encenderSuperposicion(idsJuegosSteam(), &resp, &errS);
+            for (const std::string &id : cuales)
+              std::printf("[serve] integraciones: superposicion de Steam encendida en %s (va con gamescope y sin ella Steam no le activa el mando)\n",
+                          id.c_str());
+            if (!errS.empty()) std::printf("[serve] integraciones: no se pudo encender la superposicion: %s\n", errS.c_str());
+            std::fflush(stdout);
+          }
+        }
+        integ::Resultado r;
+        if (integ::vigilar(vigia, idsJuegosSteam, r)) {
+          if (!r.ok) {
+            std::printf("[serve] integraciones: no se pudo escribir en Steam: %s\n", r.error.c_str());
+          } else if (r.escritos > 0) {
+            std::printf("[serve] integraciones: Steam se cerro y se escribieron las opciones de lanzamiento de %d juegos "
+                        "(copia de antes: %s)\n", r.escritos, r.respaldo.c_str());
+            /* (v1.18) with our own card, not with the desktop's notification (Rodolfo: «que la notificacion ... tambien
+               tenga el estilo propio», «la de los parametros de steam»); it closes by itself after 8 s. If there is already
+               another card in sight (or there is no layer), the desktop's as before, so as not to lose it */
+            const int n = r.escritos;
+            auto texto = [n](std::string &t, std::vector<std::string> &l) {
+              t = idioma::tr("Opciones de lanzamiento escritas en Steam");
+              l = {n == 1 ? std::string(idioma::tr("Un juego de Steam lleva ya lo de Integraciones."))
+                          : idioma::trf("{} juegos de Steam llevan ya lo de Integraciones.", {std::to_string(n)}),
+                   idioma::tr("Se escribieron al cerrarse Steam; queda una copia de lo de antes.")};
+            };
+            if (hayTarjeta && ov && !ov->askVisible()) {
+              mostrarAviso(texto, now, 8.0);
+            } else {
+              std::string t;
+              std::vector<std::string> l;
+              texto(t, l);
+              avisoEscritorio(t, l[0]);
+            }
+          }
+          std::fflush(stdout);
+        }
+      }
+    }
+
+    /* (v1.65) EdgeSync: at the start and on leaving the 3D (the viewer changes the monitor's mode) */
+    if (!dry) {
+      g_luces.vuelta(now, cfg.edgeSync, hijo);
+      if (g_luces.fallo.exchange(false))
+        avisoEscritorio(idioma::tr("EdgeSync no se pudo cambiar"),
+                        idioma::tr("El monitor no contestó por DDC/CI. `odysseyvk ctl edgesync estado` dice por qué."));
+    }
+
+    /* The panel's settings (`odysseyvk ajustes`) are written in serve.conf. Before, the service had to be restarted for
+       them to be valid; now, when the file changes, those the panel touches are read again. The others (camera, screen, the
+       lattice's numbers) are still starting ones. */
+    {
+      static long long marcaConf = -2;
+      static double ultimaMirada = 0.0;
+      if (now - ultimaMirada >= 1.0) {
+        ultimaMirada = now;
+        struct stat sb {};
+        const long long marca = ::stat(ajuste::rutaServeConf().c_str(), &sb) == 0
+                                    ? (long long)sb.st_mtim.tv_sec * 1000000000LL + (long long)sb.st_mtim.tv_nsec + (long long)sb.st_size
+                                    : -1;
+        if (marcaConf == -2) marcaConf = marca;   /* the first time it is only noted */
+        /* (v1.18) «Monitor 3D sin soporte» changed with an open session. Rodolfo, who clicked it from the pill's panel with
+           a video in 3D: «it took me to the regular 3d pill when clicking x the first time»: the 3D session went on as it
+           was until it left full screen. Now it is closed and that window is looked at again: it is ShaderHub's turn (or,
+           the other way round, the 3D's) */
+        {
+          static int sin3dAntes = -1;   /* and the same with «Probar el 3D» (`probar_3d`), the other switch on which displays do 3D */
+          const int sin3dAhora = (pantallas::forzado2D() ? 1 : 0) + (supported::askedToTry() ? 2 : 0);
+          if (sin3dAntes >= 0 && sin3dAhora != sin3dAntes && hijo > 0 && !hijoUuid.empty()) {
+            std::printf("[serve] «Monitor 3D sin soporte» %s, «Probar el 3D» %s, with a %s session open: it is closed and the one "
+                        "due now is opened\n",
+                        sin3dAhora & 1 ? "on" : "off", sin3dAhora & 2 ? "on" : "off", g_sesionSin3D ? "ShaderHub" : "3D");
+            std::fflush(stdout);
+            reofrecerUuid = hijoUuid;
+            ::kill(hijo, SIGTERM);
+          }
+          sin3dAntes = sin3dAhora;
+        }
+        /* without any network on starting: as soon as the open one appears in its folder (the panel's download button), it
+           is taken for the next viewer (v0.94) */
+        if (redActiva.empty() && fileExists(rutaRedNuestra())) elegirRedes();
+        /* and with the usual one set, as soon as the light one (fp16) is downloaded it changes to it (experimental
+           branch) */
+        if (!redActiva.empty() && cfg.nuestra.empty() && (cfg.modelo.empty() || slotRed(cfg.modelo) == 1) &&
+            redActiva != rutaRedNuestra() && redOtra != rutaRedNuestra() && fileExists(rutaRedNuestra())) {
+          std::printf("[serve] la red recomendada ya esta en su carpeta (%s): el siguiente visor la usa\n", rutaRedNuestra().c_str());
+          elegirRedes();
+        }
+        if (marca != marcaConf) {
+          marcaConf = marca;
+          ServeCfg nuevo;
+          loadServeCfg(nuevo);
+          const bool cambio = nuevo.modo != cfg.modo || nuevo.videosAuto != cfg.videosAuto ||
+                              nuevo.rastreo != cfg.rastreo ||
+                              nuevo.atajosGlobales != cfg.atajosGlobales || nuevo.crosstalkBase != cfg.crosstalkBase ||
+                              nuevo.relieve != cfg.relieve || nuevo.divididoSuave != cfg.divididoSuave ||
+                              nuevo.divididoAuto != cfg.divididoAuto ||
+                              nuevo.porApp != cfg.porApp || nuevo.modelo != cfg.modelo ||
+                              nuevo.actualizaciones != cfg.actualizaciones || nuevo.actualizarAuto != cfg.actualizarAuto;
+          /* the language (v1.07): the card at the edge and the tray icon go to the new one right away; the layer's letters
+             atlas is redone with the language's (the Chinese and Japanese ones apart) */
+          if (const int l = idioma::leerDeConfig(); !std::getenv("ODYSSEYVK_IDIOMA") && (l < 0 ? idioma::EN : l) != idioma::actual()) {
+            idioma::poner(l < 0 ? idioma::EN : l);
+            if (ov) {
+              std::string e2;
+              if (!ov->hud().buildAtlas(&e2)) std::fprintf(stderr, "[serve] atlas: %s\n", e2.c_str());
+              if (tarjetaAviso && avisoTexto) avisoTexto(ov->hud().state().askAviso, ov->hud().state().askAvisoLineas);
+              if (ov->askVisible()) ov->repaint();
+            }
+            std::printf("[serve] idioma: %s\n", idioma::codigo(idioma::actual()));
+            std::fflush(stdout);
+          }
+          cfg.actualizaciones = nuevo.actualizaciones;
+          cfg.barraTareas = nuevo.barraTareas;
+          cfg.videoFocus = nuevo.videoFocus;
+          if (nuevo.bandeja && !cfg.bandeja) bandejaIntento = -100.0;   /* turned on in the panel: put it up right away, without waiting for the retry */
+          cfg.bandeja = nuevo.bandeja;
+          /* (v1.65) EdgeSync: the settings' switch is valid at once */
+          if (nuevo.edgeSync != cfg.edgeSync) {
+            cfg.edgeSync = nuevo.edgeSync;
+            if (!dry) g_luces.cambio(now, cfg.edgeSync);
+          }
+          cfg.actualizarAuto = nuevo.actualizarAuto;
+          if (nuevo.actualizacionesCada != cfg.actualizacionesCada) {
+            cfg.actualizacionesCada = nuevo.actualizacionesCada;
+            proximaComprobacion = now + 5.0;   /* with the new interval, a look right away */
+          }
+          if (nuevo.modelo != cfg.modelo) {
+            cfg.modelo = nuevo.modelo;
+            elegirRedes();
+          }
+          if (nuevo.modeloVideo != cfg.modeloVideo) {   /* (v1.16) valid from the next video */
+            std::printf("[serve] red para videos: %s\n", nuevo.modeloVideo.empty() ? "la de siempre" : nuevo.modeloVideo.c_str());
+            cfg.modeloVideo = nuevo.modeloVideo;
+          }
+          cfg.modo = nuevo.modo;
+          if (nuevo.videosAuto != cfg.videosAuto) {
+            cfg.videosAuto = nuevo.videosAuto;
+            if (cfg.videosAuto && lookAtVideosAgain) lookAtVideosAgain();
+            std::printf("[serve] videos_auto: %s\n", cfg.videosAuto ? "on (the full screen videos are looked at again)" : "off");
+            std::fflush(stdout);
+          }
+          cfg.rastreo = nuevo.rastreo;
+          cfg.atajosGlobales = nuevo.atajosGlobales;
+          /* the network's card (`red = 1`): valid from the next viewer, without restarting the service */
+          if (nuevo.red != cfg.red) {
+            if (nuevo.red < 0)
+              std::printf("[serve] la tarjeta de la red de profundidad, sola (red = auto) desde el siguiente video\n");
+            else
+              std::printf("[serve] la red de profundidad pasa a la tarjeta %d desde el siguiente video\n", nuevo.red);
+            cfg.red = nuevo.red;
+          }
+          cfg.expRed = nuevo.expRed, cfg.expMapa = nuevo.expMapa, cfg.expTope = nuevo.expTope;
+          cfg.profDlss = nuevo.profDlss, cfg.depthSource = nuevo.depthSource, cfg.hudPlano = nuevo.hudPlano, cfg.fpsJuego = nuevo.fpsJuego;
+          cfg.oemPill = nuevo.oemPill;
+          cfg.capaTope = nuevo.capaTope;
+          cfg.expAnticipacion = nuevo.expAnticipacion;
+          cfg.priorityVideo = nuevo.priorityVideo, cfg.priorityGame = nuevo.priorityGame, cfg.oldPriority = nuevo.oldPriority;
+          cfg.hdrNoMix = nuevo.hdrNoMix;
+          cfg.expSinRed = nuevo.expSinRed;
+          cfg.expSinRedRelieve = nuevo.expSinRedRelieve, cfg.expSinRedParalaje = nuevo.expSinRedParalaje;
+          cfg.expSinRedTopes = nuevo.expSinRedTopes;
+          cfg.expTopesRed = nuevo.expTopesRed;
+          cfg.expSinRedMezcla = nuevo.expSinRedMezcla;
+          cfg.vrrEn3d = nuevo.vrrEn3d;   /* the performance mode's VRR is valid from the next video */
+          cfg.crosstalkBase = nuevo.crosstalkBase;
+          cfg.relieve = nuevo.relieve;
+          cfg.divididoSuave = nuevo.divididoSuave;
+          cfg.divididoAuto = nuevo.divididoAuto;
+          cfg.porApp = nuevo.porApp;
+          if (cambio) {
+            std::printf("[serve] serve.conf cambio: modo=%s · rastreo %s · dividido %s · %d aplicacion(es) sin preguntar\n",
+                        cfg.modo.c_str(), cfg.rastreo ? "si" : "no", cfg.divididoAuto ? "suavizado si hace falta" : (cfg.divididoSuave ? "suavizado" : "tal cual"),
+                        (int)cfg.porApp.size());
+            std::fflush(stdout);
+          }
+        }
+      }
+    }
+
+    /* The «do not ask again» checkbox of the viewer's pill leaves its message here: it is applied to the service's memory
+       and to serve.conf. Unticked, the application goes through the card again the next time it goes full screen. */
+    {
+      std::string rApp, rModo;
+      if (ajuste::tomarRecordar(rApp, rModo)) {
+        if (rModo.empty()) cfg.porApp.erase(rApp);
+        else cfg.porApp[rApp] = rModo;
+        std::string e;
+        if (!ajuste::fijarAutoEnServeConf(rApp, rModo, &e))
+          std::fprintf(stderr, "[serve] no se pudo cambiar serve.conf: %s\n", e.c_str());
+        if (rModo.empty())
+          std::printf("[serve] desde la pastilla: se vuelve a preguntar por %s\n", rApp.c_str());
+        else
+          std::printf("[serve] desde la pastilla: %s pasa directo a %s sin preguntar\n", rApp.c_str(), rModo.c_str());
+        std::fflush(stdout);
+      }
+    }
+
+    /* the notice expires: if nobody clicks, it is removed and that window is not asked about again */
+    /* the same with the card: if nobody clicks, it withdraws */
+    if (!tarjetaUuid.empty()) {
+      /* The card only withdraws if THAT window in particular stopped being full screen. Before, "the best candidate" was
+         asked about again: as soon as the card appeared the browser stopped being the active window for an instant, the
+         candidacy changed windows, the card withdrew by itself after a few seconds and came out again (an oscillation that
+         left no time to click). */
+      WindowInfo actual{};
+      bool sigue = wm.find(tarjetaUuid, actual) && actual.usable();
+      if (!sigue) {
+        std::printf("[serve] %s ya no está a pantalla completa (%s), se quita la tarjeta\n",
+                    tarjetaUuid.c_str(),
+                    actual.uuid.empty() ? "desapareció" : WindowInfo::stateList(actual.states).c_str());
+        std::fflush(stdout);
+        ov->hideAsk();
+        preguntadas.erase(tarjetaUuid);   /* if it goes back to full screen, it is offered again */
+        tarjetaUuid.clear();
+        tarjetaApp.clear();
+      }
+    }
+
+    if (!tarjetaUuid.empty() && now - tarjetaT > (double)cfg.esperaSeg) {
+      std::printf("[serve] tarjeta sin respuesta, se retira (%s)\n", tarjetaUuid.c_str());
+      std::fflush(stdout);
+      ov->hideAsk();
+      tarjetaUuid.clear();
+    }
+
+    if (hayTarjeta && !tarjetaActualizacion && !tarjetaAviso) {
+      /* (v1.16) ODYSSEYVK_TARJETA_PRUEBA=3d|2d|close: the card is answered by itself after one second (tests with --dry) */
+      if (static const char *pr = entornoOdyssey("ODYSSEYVK_TARJETA_PRUEBA"); pr && !tarjetaUuid.empty() && now - tarjetaT > 1.0)
+        ov->contestaPrueba(pr);
+      if (std::string acto = ov->takeAction(); !acto.empty()) {
+        ov->hideAsk();
+        if (acto == "close") {
+          std::printf("[serve] tarjeta cerrada sin elegir (%s)\n", tarjetaUuid.c_str());
+        } else {
+          accion = acto;
+          avisoUuid = tarjetaUuid;
+          accionApp = tarjetaApp;
+          accionGuardada = ov->remember() && !tarjetaApp.empty() && acto != "flat";
+          std::printf("[serve] tarjeta -> %s (%s)\n", acto.c_str(), avisoUuid.c_str());
+          /* (v1.16) the 2D too: the application is left alone the next times (it is removed in the 3D tab, in Aplicaciones
+             que no preguntan) */
+          if (ov->remember() && !tarjetaApp.empty()) {
+            cfg.porApp[tarjetaApp] = acto;
+            if (std::string e; !ajuste::fijarAutoEnServeConf(tarjetaApp, acto, &e))
+              std::fprintf(stderr, "[serve] no se pudo apuntar en serve.conf: %s\n", e.c_str());
+            std::printf("[serve] apuntado: %s %s sin preguntar\n", tarjetaApp.c_str(),
+                        acto == "flat" ? "se queda en 2D" : ("pasa a " + acto).c_str());
+          }
+        }
+        tarjetaApp.clear();
+        ov->setRemember(false);
+        tarjetaUuid.clear();
+        std::fflush(stdout);
+      }
+    }
+
+    if (!avisoId.empty() && now - avisoT > (double)cfg.esperaSeg) {
+      std::printf("[serve] aviso sin respuesta, se retira (%s)\n", avisoUuid.c_str());
+      std::fflush(stdout);
+      nt.remove(avisoId);
+      idUuid.erase(avisoId);
+      avisoId.clear();
+      avisoUuid.clear();
+    }
+
+    if (!accion.empty()) {
+      std::string act = accion;
+      accion.clear();
+      if (!avisoId.empty()) {
+        nt.remove(avisoId);
+        idUuid.erase(avisoId);
+        avisoId.clear();
+      }
+      if (act == "flat") {
+        /* flat 2D does NOT touch the panel, the lens or the scaler: if there was an open 3D session, it is closed to give
+           the monitor back to 2D; if not, nothing is done. */
+        if (hijo > 0) {
+          std::printf("[serve] 2D plano: cerrando la sesion 3D en curso (%s)\n", hijoUuid.c_str());
+          ::kill(hijo, SIGTERM);
+        } else {
+          std::printf("[serve] 2D plano: se deja el video normal, sin lente ni scaler ni cambio de modo\n");
+        }
+        std::fflush(stdout);
+      } else if (act != "no" && act != "cancel" && act != "close" && hijo < 0) {
+        if (dry) {
+          std::printf("[serve] (dry) habria lanzado capture3d --uuid %s modo=%s\n", avisoUuid.c_str(), act.c_str());
+          std::fflush(stdout);
+          if (unaVez) break;
+        } else {
+          /* (v1.16) the card's 3D, with a video: the viewer looks by itself at whether it is normal or split, as without a
+             card */
+          const std::string modoVisor = act == "conv" && !accionApp.empty() && !esJuego(accionApp) ? std::string("detectar") : act;
+          hijo = spawnViewer(exe, avisoUuid, modoVisor, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+                             false, accionApp.empty() || modoVisor == "detectar" ? std::string() : accionApp + ":" + act,
+                             accionGuardada,   /* with a video the card already remembered it: without the checkbox in the pill */
+                             !accionApp.empty() && !esJuego(accionApp),   /* (v1.16) a video: the video network, if there is one */
+                             [&] {   /* (v1.68) its window, if it is there */
+                               WindowInfo below{};
+                               return wm.find(avisoUuid, below) ? priorityGame(below) : accionApp.empty() || esJuego(accionApp);
+                             }());
+          hijoDesde = now;
+          hijoUuid = avisoUuid;
+          hijoApp = accionApp;   /* (v1.16) before, it was emptied first and was always empty */
+          accionApp.clear();
+          accionGuardada = false;
+          visorEscondidas = 0;
+          std::printf("[serve] lanzando 3D (%s) para %s\n", act.c_str(), hijoUuid.c_str());
+          std::fflush(stdout);
+          if (hijo > 0 && unaVez) break;
+        }
+      }
+      avisoUuid.clear();
+    }
+
+    /* (v1.18) the brake of a window that no longer exists is forgotten (the one that only left full screen keeps it) */
+    if (!freno.hasta.empty() || !freno.cortasUuid.empty()) {
+      std::set<std::string> estan;
+      for (const WindowInfo &w : wm.windows()) estan.insert(w.uuid);
+      freno.podar(estan);
+    }
+    /* (v1.25) what is launched from the panel opens on the screen chosen in it (Rodolfo: «que se ejecute todo en el monitor
+       seleccionado»). The panel notes the screen and the game in `lanzado-en` (prefs::lanzarJuego); during the following
+       three minutes, each NEW window of that game (steam_app_APPID) or of gamescope is sent to that output, once. KWin
+       opens windows on the active screen, which is usually that same one (the panel and the mouse are there): this is for
+       when it is not */
+    /* (v1.26) 1.25 took the window as seen the first time it appeared, and it appears without a name (the `appId` arrives a
+       moment later): MEASURED on 29 Nov at 22:44, Stray launched with the panel on DP-7 stayed on DP-4 and this block said
+       nothing. Now a window is only taken as looked at once it already brings its name */
+    {
+      static std::set<std::string> miradas;
+      static bool primera = true;
+      std::string conector, appid;
+      {
+        const std::string ruta = rutaEstadoOdyssey("lanzado-en");
+        struct stat sb{};
+        std::string txt;
+        if (::stat(ruta.c_str(), &sb) == 0 && ::time(nullptr) - sb.st_mtime < 180 && readSmallFile(ruta, txt)) {
+          std::istringstream in(txt);
+          std::getline(in, conector);
+          std::getline(in, appid);
+          conector = strTrim(conector), appid = strTrim(appid);
+        }
+      }
+      std::set<std::string> estan;
+      for (const WindowInfo &w : wm.windows()) {
+        estan.insert(w.uuid);
+        if (miradas.count(w.uuid)) continue;
+        if (primera) {   /* those that were already there when the service started are not moved */
+          miradas.insert(w.uuid);
+          continue;
+        }
+        if (w.appId.empty()) continue;   /* still without a name: it is looked at again in the next turn */
+        miradas.insert(w.uuid);
+        const std::string app = strLower(w.appId);
+        if (conector.empty() || !(app == "gamescope" || (!appid.empty() && app == "steam_app_" + appid))) continue;
+        std::string err;
+        const bool ok = wm.sendToOutput(w.uuid, conector, &err);
+        std::printf("[serve] lanzado desde el panel: la ventana de %s va a %s%s%s\n", w.appId.c_str(), conector.c_str(),
+                    ok ? "" : " · no se pudo: ", ok ? "" : err.c_str());
+        std::fflush(stdout);
+      }
+      for (auto it = miradas.begin(); it != miradas.end();) it = estan.count(*it) ? std::next(it) : miradas.erase(it);
+      primera = false;
+    }
+    /* (v1.55) and the game that is open goes to the monitor clicked in the settings (handover.h) */
+    handNow = now;
+    if (const std::string to = handover::takeOrder(); !to.empty() && (!dry || handoverTest)) {
+      WindowInfo w{};
+      const bool there = gameMove.busy() ? hands.find(gameMove.game().uuid, w) : gameWindow(w);
+      if (!there && gameMove.step() != handover::Handover::Closing) {
+        std::printf("[traspaso] order to %s: there is no game open\n", to.c_str());
+      } else {
+        if (noticeAnswer) clearNotice();
+        const handover::Game g = there ? gameOf(w) : gameMove.game();
+        const bool any = gameMove.start(g, to, w.fullscreen(), now, hands);
+        std::printf("[traspaso] order: %s (Steam %s) from %s to %s%s\n", g.appId.c_str(), g.steamId.empty() ? "-" : g.steamId.c_str(),
+                    g.output.c_str(), to.c_str(), any ? "" : ": it is already there");
+      }
+      std::fflush(stdout);
+    }
+    gameMove.tick(now, hands);
+    if (gameMove.busy()) preguntadas.insert(gameMove.game().uuid);
+    /* since when each window has been full screen (so as not to launch the 3D on a game that is still opening) */
+    {
+      std::set<std::string> aun;
+      for (const WindowInfo &w : wm.windows())
+        if (w.usable()) {
+          aun.insert(w.uuid);
+          if (!fullVisto.count(w.uuid)) fullVisto[w.uuid] = now;
+        }
+      for (auto it = fullVisto.begin(); it != fullVisto.end();)
+        it = aun.count(it->first) ? std::next(it) : fullVisto.erase(it);
+    }
+    /* prune: if the window stopped being full screen or was closed, it is forgotten */
+    if (!preguntadas.empty()) {
+      std::set<std::string> vivas;
+      for (const WindowInfo &w : wm.windows())
+        if (w.usable()) vivas.insert(w.uuid);
+      for (auto it = preguntadas.begin(); it != preguntadas.end();) {
+        if (vivas.count(*it) == 0) it = preguntadas.erase(it);
+        else ++it;
+      }
+    }
+
+    if (hijo < 0 && avisoId.empty() && (!gameMove.busy() || gameMove.step() == handover::Handover::Closing)) {
+      WindowInfo w{};
+      /* (v1.18) First of all, which screen the candidate is on. On one without 3D (or without any 3D monitor connected) the
+         3D is not offered: a game gets ShaderHub's session (the viewer without a lattice with its pill: effects and frame
+         generation) and the rest is left as it is. If nothing is known about any screen (the kernel could not be read),
+         everything goes on as always. `shaderhub = no` in serve.conf removes it */
+      std::string salidaSin3D;
+      bool sin3D = false, forzadaEn = false;   /* forzadaEn: it is the 3D monitor, marked «sin soporte» */
+      if (wm.fullscreenCandidate(w, {}) && !preguntadas.count(w.uuid)) {
+        const std::vector<pantallas::Pantalla> pv = pantallas::lista();
+        if (!pv.empty()) {
+          const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
+          std::string en;
+          for (const WindowMonitor::Salida &s : wm.outputs())
+            if (cx >= s.x && cx < s.x + s.w && cy >= s.y && cy < s.y + s.h) en = s.name;
+          bool vista = false, con3D = false;
+          for (const pantallas::Pantalla &p : pv)
+            if (p.conector == en) vista = true, con3D = p.clase == pantallas::Con3D, forzadaEn = p.forzada;
+          sin3D = vista ? !con3D : !pantallas::hay3D(pv);
+          if (sin3D) salidaSin3D = en;
+        }
+      }
+      if (sin3D && !ignoredApp(w, cfg.ignore) && now >= enfriadoHasta &&
+          (!esJuego(w.appId) || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) && !freno.frenada(w.uuid, now)) {
+        preguntadas.insert(w.uuid);
+        /* (v1.18) and videos too, on any screen without 3D: the effects and the frame generation are valid for them. First
+           it was only on the 3D monitor marked «sin soporte» (Rodolfo: «pressing monitor without 3d support spatialhub
+           makes the pill not show anymore»; their log: «zen esta a pantalla completa en DP-4, que no tiene 3D: no se ofrece
+           el 3D») and then on all of them: «poner un video a pantalla completa en el segundo monitor no muestra su pill».
+           What is noted as flat 2D (`flat`) for that application is left alone */
+        const auto fijaSin3D = cfg.porApp.find(strLower(w.appId));
+        const bool planoSin3D = !esJuego(w.appId) && fijaSin3D != cfg.porApp.end() && fijaSin3D->second == "flat";
+        (void)forzadaEn;
+        if (!planoSin3D && cfg.shaderHub && !dry && !salidaSin3D.empty()) {
+          g_sesionSin3D = true;
+          sesionSalida = salidaSin3D;
+          hijo = spawnViewer(exe, w.uuid, "conv", cfg.red, cfg.cada, redActiva, salidaSin3D, redOtra, false, cfg.suavizado, &cfg, false,
+                             std::string(), false, !esJuego(w.appId), priorityGame(w));
+          hijoDesde = now;
+          hijoUuid = w.uuid;
+          hijoApp = strLower(w.appId);
+          visorEscondidas = 0;
+          std::printf("[serve] ShaderHub: la pastilla sin 3D para %s en %s (una pantalla sin 3D)\n", w.appId.c_str(), salidaSin3D.c_str());
+        } else {
+          std::printf("[serve] %s esta a pantalla completa en %s, que no tiene 3D: no se ofrece el 3D%s\n", w.appId.c_str(),
+                      salidaSin3D.empty() ? "una pantalla" : salidaSin3D.c_str(),
+                      planoSin3D ? " (y esa aplicacion esta apuntada como 2D plano: tampoco la pastilla de ShaderHub)"
+                                 : !cfg.shaderHub ? " (y la pastilla de ShaderHub esta apagada: shaderhub = no)" : "");
+        }
+        std::fflush(stdout);
+        if (hijo > 0 && unaVez) break;
+      } else if (sin3D) {
+        /* not yet (the game just put full screen, the cooling): it is looked at again */
+      } else
+      if (wm.fullscreenCandidate(w, {}) && !ignoredApp(w, cfg.ignore) && !preguntadas.count(w.uuid) &&
+          now >= enfriadoHasta && (!esJuego(w.appId) || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) &&
+          !freno.frenada(w.uuid, now)) {   /* (v1.18) the brake of the game that loses full screen */
+        preguntadas.insert(w.uuid);
+        const std::string app = strLower(w.appId);
+        if (tarjetaActualizacion || tarjetaAviso) {   /* the video's question rules over the notices */
+          clearNotice();
+          ov->hud().state().askActualizacion.clear();
+          tarjetaActualizacion = false;
+        }
+        auto fija = cfg.porApp.find(app);
+        if (!reabrirUuid.empty() && w.uuid == reabrirUuid && !dry) {
+          /* the session the update cut: it is reopened exactly as it was, without asking */
+          hijo = spawnViewer(exe, w.uuid, reabrirModo, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+                             false, std::string(), false, !esJuego(w.appId), priorityGame(w));
+          hijoDesde = now;
+          hijoUuid = w.uuid;
+          hijoApp = strLower(w.appId);
+          visorEscondidas = 0;
+          std::printf("[serve] reabierto en %s tras la actualizacion (%s)\n", reabrirModo.c_str(), app.c_str());
+          std::fflush(stdout);
+          reabrirUuid.clear();
+        } else if (fija != cfg.porApp.end() && fija->second == "flat") {
+          std::printf("[serve] %s esta marcada como 2D plano: no se hace nada\n", app.c_str());
+          std::fflush(stdout);
+        } else if (!esJuego(w.appId) &&
+                   ((cfg.videosAuto && fija == cfg.porApp.end()) ||
+                    (cfg.modo != "flat" && !(fija == cfg.porApp.end() && cfg.modo == "ask" && hayTarjeta))) &&
+                   !dry) {
+          /* experimental branch: always automatic (Rodolfo: «it should override, will always be auto now»), except with `modo = flat`
+             set by hand (v1.16, PR #2): then what is not noted stays in 2D. (v1.61, Noa3's PR #4) With `videos_auto = si` (the switch of
+             the tray's menu) videos and YouTube go by themselves even with `modo = flat`; what that application has noted by hand
+             rules. (v1.16) And the first time of a video application (with nothing noted), before it the card at the top right: 3D or
+             2D, and whether it is remembered (Rodolfo, about Noa3's PR #2: «he is right, it must be a popup first so that the overlay
+             appears only after selecting ... and remembering, please make a consistent option to the pill»). Until it is chosen
+             nothing is touched: neither viewer, nor lens, nor scaler, nor the panel's mode.
+             Neither a card nor the mode kept for the application: the viewer starts as normal video, looks at the first seconds
+             and, if it is a split video, changes by itself. Games go on their own way. */
+          hijo = spawnViewer(exe, w.uuid, "detectar", cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo,
+                             cfg.suavizado, &cfg, false, std::string(), false, true, priorityGame(w));   /* (v1.16) a video, always */
+          hijoDesde = now;
+          hijoUuid = w.uuid;
+          hijoApp = strLower(w.appId);
+          visorEscondidas = 0;
+          std::printf("[serve] lanzando 3D por %s | %s: el tipo de video lo decide el visor en los primeros segundos\n",
+                      w.appId.c_str(), w.title.c_str());
+          std::fflush(stdout);
+          if (hijo > 0 && unaVez) break;
+        } else if (fija != cfg.porApp.end()) {
+          if (dry) {
+            std::printf("[serve] (dry) %s ya está ajustada a %s, no se pregunta\n", app.c_str(), fija->second.c_str());
+            std::fflush(stdout);
+            if (unaVez) break;
+          } else {
+            hijo = spawnViewer(exe, w.uuid, fija->second, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+                               false, app + ":" + fija->second, true, !esJuego(w.appId), priorityGame(w));
+            hijoDesde = now;
+            hijoUuid = w.uuid;
+            hijoApp = strLower(w.appId);
+            visorEscondidas = 0;
+          hijoApp = strLower(w.appId);
+          visorEscondidas = 0;
+            std::printf("[serve] lanzando 3D (%s) sin preguntar por %s\n", fija->second.c_str(), app.c_str());
+            std::fflush(stdout);
+            if (hijo > 0 && unaVez) break;
+          }
+        } else if (cfg.modo == "ask" && hayTarjeta) {
+          /* the title is the card's factory one («¿Qué tipo de vídeo estás viendo?»); below, in small letters, the window
+             being asked about */
+          std::string titulo;
+          std::string cuerpo = w.title.empty() ? w.appId : w.title;
+          ov->setRemember(true);   /* (v1.16) «Recordar» comes set: what is chosen is valid for the next times */
+          colorDelModo(), ov->showAsk(titulo, cuerpo);
+          tarjetaUuid = w.uuid;
+          tarjetaApp = app;
+          tarjetaT = now;
+          std::printf("[serve] tarjeta puesta por %s | %s (%s) · pantalla %s\n", w.appId.c_str(),
+                      w.title.c_str(), w.uuid.c_str(), ov->outputName().c_str());
+          if (!ov->askVisible())
+            std::printf("[serve] el compositor no llego a poner la tarjeta: %s\n", ov->lastError().c_str());
+          std::fflush(stdout);
+        } else if (cfg.modo == "ask") {
+          std::string id = "odysseyvk-" + w.uuid.substr(0, 8);
+          std::vector<std::pair<std::string, std::string>> botones = {
+              {"sbs", "3D lado a lado"}, {"tb", "3D arriba y abajo"}, {"conv", "Vídeo normal a 3D"},
+              {"flat", "2D plano"}};
+          std::string titulo = "¿Poner en 3D?";
+          std::string cuerpo = w.title.empty() ? w.appId : w.title;
+          cuerpo += "  ·  " + std::to_string(w.w) + "x" + std::to_string(w.h);
+          if (nt.send(id, titulo, cuerpo, botones, &err)) {
+            idUuid[id] = w.uuid;
+            avisoId = id;
+            avisoUuid = w.uuid;
+            avisoT = now;
+            std::printf("[serve] avisando por %s | %s (%s)\n", w.appId.c_str(), w.title.c_str(), w.uuid.c_str());
+            std::fflush(stdout);
+          } else {
+            std::fprintf(stderr, "[serve] aviso rechazado: %s\n", err.c_str());
+            std::fflush(stderr);
+          }
+        } else if (cfg.modo == "flat") {
+          std::printf("[serve] 2D plano: sin lente, scaler ni cambio de modo (%s)\n", w.appId.c_str());
+          std::fflush(stdout);
+          if (unaVez) break;
+        } else if (dry) {
+          std::printf("[serve] (dry) habria lanzado modo %s por %s | %s\n", cfg.modo.c_str(), w.appId.c_str(),
+                      w.title.c_str());
+          std::fflush(stdout);
+          if (unaVez) break;
+        } else {
+          hijo = spawnViewer(exe, w.uuid, cfg.modo, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+                             false, std::string(), false, !esJuego(w.appId), priorityGame(w));
+          hijoDesde = now;
+          hijoUuid = w.uuid;
+          hijoApp = strLower(w.appId);
+          visorEscondidas = 0;
+          std::printf("[serve] lanzando 3D (%s) por %s | %s\n", cfg.modo.c_str(), w.appId.c_str(), w.title.c_str());
+          std::fflush(stdout);
+          if (hijo > 0 && unaVez) break;
+        }
+      }
+    }
+
+    /* The watcher tells its own things —which session it has open, on which screen and with which network— in its own file,
+       so that the settings window knows whether its overlay button is set or removed. The viewer tells its own in `estado`;
+       here goes what only the hub knows. */
+    if (now - hubEstadoDesde >= 1.0) {
+      hubEstadoDesde = now;
+      char hora[32] = {0};
+      const std::time_t t = std::time(nullptr);
+      std::tm tmLocal{};
+      localtime_r(&t, &tmLocal);
+      std::strftime(hora, sizeof hora, "%Y-%m-%d %H:%M:%S", &tmLocal);
+      std::string txt = "# Lo que esta haciendo el vigilante (lo escribe el hub, no el visor).\n";
+      txt += std::string("hora = ") + hora + "\n";
+      txt += "servicio = corriendo\n";
+      txt += std::string("sesion = ") + (hijo > 0 ? (forzado ? "escritorio" : "video") : "ninguna") + "\n";
+      txt += "ventana = " + (hijoUuid.empty() ? std::string("-") : hijoUuid) + "\n";
+      txt += "sesion_modo = " + (hijo > 0 && !g_modoVisor.empty() ? g_modoVisor : std::string("-")) + "\n";
+      txt += "pantalla = " + (cfg.pantalla.empty() ? std::string("(la del panel)") : cfg.pantalla) + "\n";
+      txt += "modo = " + cfg.modo + "\n";
+      if (WindowInfo w{}; gameWindow(w)) {   /* (v1.55) the panel says that the game moves with the monitor */
+        txt += "juego = " + w.appId + "\n";
+        txt += "juego_en = " + outputOf(w) + "\n";
+        if (!gameMove.busy()) fitShape(w);
+        if (shapeNow.valid() && shapeStarted.valid() && strLower(w.appId) == "gamescope")
+          txt += "interior = " + std::to_string(shapeNow.w) + "x" + std::to_string(shapeNow.h) + "\narranco = " + std::to_string(shapeStarted.w) + "x" +
+                 std::to_string(shapeStarted.h) + "\nalterno = " + (toggleStep >= 3 ? "si" : "no") + "\n";
+      }
+      txt += "red = " + std::to_string(redElegida) + "\n";   /* 1 or 2, the same words as the pill and the viewer */
+      txt += "modelo = " + (redActiva.empty() ? std::string("(la de la pastilla)") : redActiva) + "\n";
+      ajuste::escribirEstadoHub(txt);
+    }
+  }
+
+  if (!avisoId.empty()) nt.remove(avisoId);
+  if (hayTarjeta) ov->hideAsk();
+  if (hijo > 0) {
+    ::kill(hijo, SIGTERM);
+    int st = 0;
+    ::waitpid(hijo, &st, 0);
+  }
+  /* and the video goes back to its place in the stack: we had it with KeepBelow so that a click did not cover the lattice,
+     and if it stays like that the user sees their desktop with the video hidden. */
+  if (!hijoUuid.empty()) {
+    WindowInfo videoAntes{};
+    std::string e6;
+    if (wm.find(hijoUuid, videoAntes) && videoAntes.mapped &&
+        (videoAntes.states & WindowInfo::KeepBelow) &&
+        !wm.setState(hijoUuid, WindowInfo::KeepBelow, false, &e6))
+      std::printf("[ventana] no se le pudo quitar el debajo al video %s: %s\n",
+                  hijoUuid.c_str(), e6.c_str());
+    std::fflush(stdout);
+  }
+  devolverDemas();              /* and the other windows we lowered, all back to their place */
+  /* When the service stops the viewer goes with us and restores the panel by itself; if it did not get to do it (systemd
+     killed it, or it crashed before), the monitor stayed in 3D mode until the restart. */
+  /* And we remove our informer from the disk: while the service lives we write in `hub` once per second, and if the file
+     stayed after stopping, the settings window would believe there is still a watcher with some open session. */
+  {
+    std::error_code ec;
+    std::filesystem::remove(ajuste::rutaHub(), ec);
+  }
+  devolverPanelHuerfano("el servicio se detuvo");
+  std::printf("[serve] detenido\n");
+  std::fflush(stdout);
+  return 0;
+#endif
+}
+
+/* (v1.63) the screen tests of the lens. Rodolfo: «guarda estas pruebas para tenerlas siempre». The script is installed with their
+   pictures next to it (share/odysseyvk/screentest); from the build, the repository's */
+static int cmdScreenTest(int argc, char **argv) {
+#ifdef _WIN32
+  (void)argc; (void)argv;
+  std::fprintf(stderr, "the screen tests are not on Windows yet\n");
+  return 1;
+#else
+  char buf[4096];
+  const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
+  if (n <= 0) return 1;
+  const std::string exe(buf, (size_t)n), folder = exe.substr(0, exe.rfind('/'));
+  for (const char *d : {"/../share/odysseyvk/screentest/screentest.sh", "/../tools/screentest.sh", "/../arbol/tools/screentest.sh"}) {
+    const std::string script = folder + d;
+    if (::access(script.c_str(), R_OK) != 0) continue;
+    ::setenv("ODYSSEYVK_BIN", exe.c_str(), 1);
+    std::vector<char *> args = {const_cast<char *>("bash"), const_cast<char *>(script.c_str())};
+    for (int i = 0; i < argc; i++) args.push_back(argv[i]);
+    args.push_back(nullptr);
+    ::execvp("bash", args.data());
+    break;
+  }
+  std::fprintf(stderr, "screentest.sh is not installed: run install.sh again\n");
+  return 1;
+#endif
+}
+
+int main(int argc, char **argv) {
+#ifdef __linux__
+  /* (v1.64) the permission that odysseyvk-priority passes on is this process's, until it has its queue: not that of what it starts */
+  prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+#endif
+  if (argc < 2) {
+    std::fputs(kUsage, stdout);
+    return 2;
+  }
+  /* Since v0.57 the project is called OdysseyVK: if the user still has their data in the old name's folder, we copy them
+     before touching anything (we do not delete the old ones). */
+  /* (v1.18) `juego` goes before everything: it is the game's wrapper in the Steam line, and it must not touch its
+     environment (ensureWaylandEnv) or do anything but run it */
+  if (argc >= 2 && std::strcmp(argv[1], "juego") == 0) return cmdJuego(argc - 2, argv + 2);
+  migrarDatosDeViejoNombre();
+  /* the interface's language (v1.07): `idioma =` of serve.conf, English if it is not there */
+  idioma::cargar();
+  /* The panel's orders talk to KWin over Wayland: we make sure of the socket in the environment. */
+  const std::string waylandSocket = ensureWaylandEnv();
+
+  std::string cmd = argv[1];
+  /* (v1.23) the orders of whoever uses the program, in English (Rodolfo, after having to write `odysseyvk actualizar`: «en
+     siguientes versiones debe ser comando en ingles»). The earlier ones are still valid: the panel and the card of earlier
+     versions launch `actualizar`, `desinstalar` and `volver`, and there are Steam lines and scripts that carry them */
+  {
+    static const std::pair<const char *, const char *> kEnIngles[] = {
+        {"update", "actualizar"},     {"uninstall", "desinstalar"},       {"rollback", "volver"},
+        {"settings", "ajustes"},      {"integrations", "integraciones"},  {"effects", "efectos"},
+        {"displays", "pantallas"},    {"environment", "entorno"},         {"depthmap", "mapa"}};
+    for (const auto &par : kEnIngles)
+      if (cmd == par.first) cmd = par.second;
+  }
+  if (cmd == "-h" || cmd == "--help" || cmd == "help") {
+    std::fputs(kUsage, stdout);
+    return 0;
+  }
+  if (cmd == "screentest" || cmd == "prueba-pantalla") return cmdScreenTest(argc - 2, argv + 2);
+#ifdef HAVE_OPENCV
+  if (cmd == "headstream") return cmdHeadStream(argc - 2, argv + 2);
+#endif
+  if (cmd == "ctl") {
+    if (argc < 3) {
+      std::fputs(kUsage, stdout);
+      return 2;
+    }
+    std::string sub = argv[2];
+    if (sub == "lens") return cmdLens(argc - 3, argv + 3);
+    if (sub == "scaler") return cmdScaler(argc - 3, argv + 3);
+    if (sub == "edgesync") return cmdEdgeSync(argc - 3, argv + 3);
+    if (sub == "ir") return cmdIr(argc - 3, argv + 3);
+    if (sub == "calib") return cmdCalib(argc - 3, argv + 3);
+    if (sub == "camera") return cmdCamera(argc - 3, argv + 3);
+    if (sub == "vista") return cmdVistaCamara(argc - 3, argv + 3);
+#ifdef HAVE_OPENCV
+    if (sub == "track") return cmdTrack(argc - 3, argv + 3);
+#endif
+    if (sub == "panel") return cmdPanel(argc - 3, argv + 3);
+    if (sub == "windows") return cmdWindows(argc - 3, argv + 3);
+    if (sub == "notify") return cmdNotify(argc - 3, argv + 3);
+#ifdef HAVE_WAYLAND_WM
+    if (sub == "video") return cmdVideo(argc - 3, argv + 3);
+    if (sub == "flujo") return cmdFlujo(argc - 3, argv + 3);
+    if (sub == "ventana") return cmdVentana(argc - 3, argv + 3);
+    if (sub == "aparece") return cmdAparece(argc - 3, argv + 3);
+    if (sub == "apilamiento") return cmdApilamiento(argc - 3, argv + 3);
+    if (sub == "salidas") return cmdSalidas(argc - 3, argv + 3);
+    if (sub == "moveto") return cmdMoveTo(argc - 3, argv + 3);
+    if (sub == "gamescope") return cmdGamescope(argc - 3, argv + 3);
+    if (sub == "overlay") return cmdOverlay(argc - 3, argv + 3);
+    if (sub == "velo-prueba") return cmdVeloPrueba(argc - 3, argv + 3);
+#endif
+    if (sub == "capture") return cmdCapture(argc - 3, argv + 3);
+    if (sub == "capture-gl") return cmdCaptureGl(argc - 3, argv + 3);
+    if (sub == "vkprobe") return cmdVkProbe(argc - 3, argv + 3);
+    if (sub == "hud") return cmdHudSelfTest(argc - 3, argv + 3);
+    if (sub == "efectos") return cmdPruebaEfectos(argc - 3, argv + 3);
+    if (sub == "teclado") return Overlay::pruebaTeclado(argc > 3 ? argv[3] : "es");
+    if (sub == "planos") return cmdPlanos(argc - 3, argv + 3);
+    if (sub == "ajuste") return cmdAjuste(argc - 3, argv + 3);
+    if (sub == "atajos") return cmdAtajos(argc - 3, argv + 3);
+    if (sub == "estado") return cmdEstado();
+    if (sub == "modelos") return cmdModelos();
+    if (sub == "preferencias") return cmdPreferencias(argc - 3, argv + 3);
+    if (sub == "escritorio") return cmdEscritorio(argc - 3, argv + 3);
+    if (sub == "capa") return cmdCapa(argc - 3, argv + 3);
+    if (sub == "barra") {
+      /* `ctl barra guardar [N]`: asks the open viewer to leave N small copies of the frame (16 if not said) to tune the
+         player's bar detector; `ctl barra` says where. */
+      const std::string que = argc > 3 ? strLower(argv[3]) : std::string();
+      if (que != "guardar") {
+        std::printf("uso: odysseyvk ctl barra guardar [N]   (las deja en %s)\n", ajuste::rutaBarra().c_str());
+        return que.empty() ? 0 : 2;
+      }
+      const int cuantas = argc > 4 ? std::max(1, std::min(60, std::atoi(argv[4]))) : 16;
+      /* with its time: the viewer only attends to the order if it is less than five minutes old */
+      const std::string n = std::to_string(cuantas) + "@" + std::to_string((long long)std::time(nullptr));
+      std::string err;
+      if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"barra", n}}, &err)) {
+        std::fprintf(stderr, "%s\n", err.c_str());
+        return 1;
+      }
+      std::printf("pedido: el visor guardara copias chicas del cuadro en %s mientras este en video dividido\n",
+                  ajuste::rutaBarra().c_str());
+      return 0;
+    }
+    if (sub == "red" || sub == "net" || sub == "network") {
+      /* `ctl red`: which depth network there is; `ctl red descargar`: downloads the open one to its folder, through the
+         same path as the settings panel's button (v0.92), and waits for it to end. (v1.16) In English, `ctl net download
+         [fp16|fp32]` (Rodolfo: «change to english in this command»); the usual one is still valid */
+      std::string que = argc > 3 ? strLower(argv[3]) : std::string();
+      if (que == "download") que = "descargar";
+      const bool hay = prefs::redAbiertaPresente();
+      if (que != "descargar") {
+        /* (v1.18) the one used by default is FP32 if it is there; if not, FP16 */
+        std::printf("red abierta (Depth Anything V2 pequena%s): %s\n  %s\n", prefs::redFp32Presente() ? ", fp32" : (prefs::redLigeraPresente() ? ", fp16" : ""),
+                    hay ? "en su sitio" : "FALTA", rutaRedNuestra().c_str());
+        std::printf("se baja de %s\n", prefs::kUrlRedFp32);
+        if (!prefs::redFp32Presente())
+          std::printf("  odysseyvk ctl net download   deja ahi la recomendada (fp32, 99 MB)\n");
+        if (!prefs::redLigeraPresente())
+          std::printf("  odysseyvk ctl net download fp16   y la ligera (50 MB: mas rapida con su tarjeta despierta)\n");
+        /* (v1.16) the video one */
+        const prefs::Valores vv = prefs::leer();
+        std::printf("red para videos: %s\n", vv.modeloVideo.empty() ? (prefs::redVideoPresente() ? "bajada, sin poner" : "ninguna")
+                                                                  : vv.modeloVideo.c_str());
+        if (!prefs::redVideoPresente())
+          std::printf("  odysseyvk ctl net download video   Video Depth Anything pequena (117 MB, solo para videos, experimental)\n");
+        return hay ? 0 : 1;
+      }
+      /* (v1.16) `ctl red descargar fp32`: the full precision one (99 MB); anything else, the usage (from Noa3's PR #2) */
+      const std::string precision = argc > 4 ? strLower(argv[4]) : std::string("fp32");   /* (v1.18) the default one, FP32 */
+      if (argc > 5 || (precision != "fp16" && precision != "fp32" && precision != "video")) {
+        std::fprintf(stderr, "uso: odysseyvk ctl net download [fp16|fp32|video]\n");
+        return 2;
+      }
+      /* (v1.16) `video`: the videos-only network (small Video Depth Anything, 117 MB); it stays set for videos */
+      const int cual = precision == "video" ? 2 : (precision == "fp32" ? 1 : 0);
+      auto presente = [cual] { return cual == 2 ? prefs::redVideoPresente() : (cual == 1 ? prefs::redFp32Presente() : prefs::redLigeraPresente()); };
+      const std::string destino = cual == 2 ? rutaRedVideo() : (cual == 1 ? rutaRedVieja() : rutaRedLigera());
+      const bool fp32 = cual == 1;
+      if (presente()) {
+        std::printf("ya esta: %s\n", destino.c_str());
+        return 0;
+      }
+      std::string err;
+      if (!prefs::descargar(cual, &err)) {
+        std::fprintf(stderr, "%s\n", err.c_str());
+        return 1;
+      }
+      std::printf("descargando %s\n", cual == 2 ? prefs::kUrlRedVideo : (fp32 ? prefs::kUrlRedFp32 : prefs::kUrlRedAbierta));
+      while (prefs::descargaEnMarcha()) {
+        if (prefs::vigilarDescarga()) {
+          std::printf("  %s\n", prefs::textoDescarga().c_str());
+          std::fflush(stdout);
+        }
+        ::usleep(500000);
+      }
+      if (cual == 2 && presente()) {   /* downloaded: it stays set for videos, as from the panel */
+        std::string aviso;
+        prefs::ponerRedVideo(destino, &aviso);
+        std::printf("%s\n", aviso.c_str());
+      }
+      return presente() ? 0 : 1;
+    }
+    if (sub == "3d") return cmd3D(argc - 3, argv + 3);
+    if (sub == "legado") return cmdLegado(argc - 3, argv + 3);
+    if (sub == "mapa") return cmdMapa(argc - 3, argv + 3);
+    std::fprintf(stderr, "subcomando desconocido: %s\n", sub.c_str());
+    return 2;
+  }
+  if (cmd == "texto-detect")
+    return cmdTexto(argc - 2, argv + 2);
+  if (cmd == "barra-detect")
+    return cmdBarra(argc - 2, argv + 2);
+  if (cmd == "ajustes")
+    return cmdAjustes(argc - 2, argv + 2);
+  if (cmd == "integraciones")
+    return cmdIntegraciones(argc - 2, argv + 2);
+  if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
+  if (cmd == "efectos") return cmdEfectos(argc - 2, argv + 2);
+  if (cmd == "planos")
+    return cmdPlanos(argc - 2, argv + 2);
+  if (cmd == "mapa")
+    return cmdMapa(argc - 2, argv + 2);
+  if (cmd == "actualizar") return cmdActualizar(argc - 2, argv + 2);
+  if (cmd == "desinstalar") return cmdDesinstalar(argc - 2, argv + 2);
+  if (cmd == "volver") return cmdVolver(argc - 2, argv + 2);
+  if (cmd == "entorno") {   /* (v1.18) what this desktop offers and what works on it (entorno.h) */
+    ensureWaylandEnv();
+    const char *prueba = std::getenv("ODYSSEYVK_ENTORNO_PRUEBA");
+    const entorno::Visto visto = prueba ? entorno::deTexto(prueba) : entorno::mira();
+    std::fputs(entorno::texto(visto, entorno::evalua(visto)).c_str(), stdout);
+    return 0;
+  }
+  if (cmd == "pantallas") {   /* (v1.18) the connected screens and which one does 3D (pantallas.h) */
+    const std::vector<pantallas::Pantalla> v = pantallas::lista();
+    if (v.empty()) std::printf("no se sabe de ninguna pantalla conectada\n");
+    for (const pantallas::Pantalla &p : v) {
+      std::printf("%-10s %-4s %-16s %4dx%-4d  %s\n", p.conector.c_str(), p.fabricante.c_str(), p.nombre.c_str(), p.ancho, p.alto,
+                  p.clase == pantallas::Con3D ? "3D" : p.clase == pantallas::Candidata ? "monitor 3D sin gafas: todavia no" : "sin 3D");
+      if (p.row && !p.row->confirmed) {   /* a candidate of the table: what is known of it */
+        std::printf("           %s (%s%04x), %s\n", p.row->name, p.fabricante.c_str(), p.producto,
+                    p.trial ? "on trial: `probar_3d = si`" : "its 3D can be tried: `probar_3d = si` in serve.conf, at your own risk");
+        if (pantallas::pitchMismatch(p))
+          std::printf("           by its EDID a pixel is %.5f cm and the table says %.5f: it is another model, its 3D will not come out well\n",
+                      p.edidPitch, p.row->pxPcm);
+      }
+    }
+    return 0;
+  }   /* (v1.18) to a stored earlier version */
+  if (cmd == "attrs") {
+    ViewerOpts o{};
+    if (!parseViewerFlags(argc - 2, argv + 2, o)) return 2;
+    return cmdAttrs(o);
+  }
+  if (cmd == "weave") {
+    ViewerOpts o{};
+    if (!parseViewerFlags(argc - 2, argv + 2, o)) return 2;
+    return cmdWeavePng(o);
+  }
+  if (cmd == "--version" || cmd == "-v" || cmd == "version") {
+    std::printf("odysseyvk %s\n", ODYSSEYVK_VERSION);
+    return 0;
+  }
+  if (cmd == "serve") return cmdServe(argc - 1, argv + 1);
+  if (cmd == "capture3d") {
+#ifndef HAVE_CAPTURE
+    (void)argc; (void)argv;
+    std::fprintf(stderr, "compilado sin soporte de captura (hace falta libpipewire-0.3 y plasma-wayland-protocols)\n");
+    return 1;
+#else
+    ViewerOpts o{};
+    if (!parseViewerFlags(argc - 2, argv + 2, o)) return 2;
+    std::string uuid;
+    WindowInfo wi{};
+    bool haveWin = false;
+    if (!pickWindow(argc - 2, argv + 2, uuid, wi, haveWin)) return 1;
+    o.captureUuid = uuid;
+    return hasFlag(argc - 2, argv + 2, "--gl") ? runViewer(o, SourceKind::Capture)
+                                               : runViewerVk(o, SourceKind::Capture);
+#endif
+  }
+  if (cmd == "test" || cmd == "play" || cmd == "doctor") {
+    ViewerOpts o{};
+    if (!parseViewerFlags(argc - 2, argv + 2, o)) return 2;
+    if (cmd == "doctor") return cmdDoctor(o, waylandSocket);
+    if (cmd == "play") {
+      if (o.file.empty()) {
+        /* without a file (the launcher pinned in the task bar, v1.05): the settings panel */
+        std::fprintf(stderr, "sin archivo: se abre el panel de ajustes (para un video: odysseyvk play ARCHIVO)\n");
+        char *args[] = {argv[0], (char *)"ajustes", nullptr};
+        return cmdAjustes(0, args + 2);
+      }
+      return runViewer(o, SourceKind::Mpv);
+    }
+    return hasFlag(argc - 2, argv + 2, "--gl") ? runViewer(o, SourceKind::Test)
+                                               : runViewerVk(o, SourceKind::Test);
+  }
+  std::fputs(kUsage, stderr);
+  return 2;
+}

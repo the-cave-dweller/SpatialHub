@@ -1,0 +1,20 @@
+OdysseyVK / SpatialHub
+Copyright (C) 2026 the-cave-dweller
+
+From version 1.98 on, under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International license
+(CC BY-NC-SA 4.0; its text is ../LICENSE). Anybody may use it, share it and change it, as long as:
+- they give credit: the name of its author and a link to it (https://github.com/the-cave-dweller/SpatialHub);
+- it is not for commercial purposes: it cannot be sold, nor be part of something that is sold or charged for;
+- whatever they share that comes from it goes under this same license.
+For a use that the license does not allow, ask its author. Its author may take voluntary donations from whoever wants to
+help: that is not selling it, and the license is the same for everybody.
+
+The versions published before 1.98 were under the MIT license and stay so for whoever has them.
+
+What comes from others keeps its license and its notice, which are kept here and next to it:
+- The work this one began from, under MIT, and the contributions received under MIT: MIT-origins.txt.
+- third_party/ (each folder says it): the ReShade FX compiler, BSD-3-Clause.
+- The Barlow letters, SIL Open Font License 1.1: assets/fuentes/OFL-Barlow.txt.
+- The wlr-layer-shell protocol (swaybg's copy, MIT): protocols/LEEME.txt.
+- The toasters' models and pictures of XScreenSaver: screensavers/COPYING.toasters.
+- What is credited in docs/REFERENCE.md (models, shaders adapted from others), with the license each one says there.

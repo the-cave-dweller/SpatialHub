@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
+<rect width="960" height="430" rx="18" fill="#0d1016"/>
+<rect x="40" y="26" width="76" height="30" rx="8" fill="#66B8FF" stroke="#66B8FF" stroke-width="0"/>
+<text x="78" y="47" font-size="15" fill="#0d1016" font-weight="800" text-anchor="middle">NUEVO</text>
+<text x="132" y="50" font-size="28" fill="#e8ebf0" font-weight="800" text-anchor="start">Un panel a la medida de tu pantalla</text>
+<text x="920" y="50" font-size="18" fill="#66B8FF" font-weight="800" text-anchor="end">arrastra sus bordes</text>
+<rect x="40" y="78" width="190" height="252" rx="14" fill="#151a23" stroke="#263042" stroke-width="1.5"/>
+<rect x="52.0" y="90" width="30.2" height="34" rx="6" fill="#1d2530"/>
+<rect x="61.1" y="101" width="12" height="12" rx="3" fill="none" stroke="#9aa3b2" stroke-width="2"/>
+<rect x="86.2" y="90" width="63.4" height="34" rx="6" fill="#1c2c4a"/>
+<rect x="86.2" y="121" width="63.4" height="3" fill="#66B8FF"/>
+<rect x="91.2" y="101" width="9" height="9" rx="3" fill="none" stroke="#66B8FF" stroke-width="2"/>
+<text x="104.2" y="110" font-size="11" fill="#e8ebf0" font-weight="700" text-anchor="start">Juegos</text>
+<rect x="153.6" y="90" width="30.2" height="34" rx="6" fill="#1d2530"/>
+<rect x="162.7" y="101" width="12" height="12" rx="3" fill="none" stroke="#9aa3b2" stroke-width="2"/>
+<rect x="187.8" y="90" width="30.2" height="34" rx="6" fill="#1d2530"/>
+<rect x="196.9" y="101" width="12" height="12" rx="3" fill="none" stroke="#9aa3b2" stroke-width="2"/>
+<rect x="52" y="132" width="166" height="134" rx="8" fill="#0d1016"/>
+<rect x="64.0" y="146" width="73.8" height="7" rx="3.5" fill="#263042"/>
+<rect x="182.0" y="144" width="24" height="11" rx="5.5" fill="#66B8FF"/>
+<rect x="64.0" y="169" width="56.8" height="7" rx="3.5" fill="#263042"/>
+<rect x="182.0" y="167" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="64.0" y="192" width="82.4" height="7" rx="3.5" fill="#263042"/>
+<rect x="182.0" y="190" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="64.0" y="215" width="48.3" height="7" rx="3.5" fill="#263042"/>
+<rect x="182.0" y="213" width="24" height="11" rx="5.5" fill="#66B8FF"/>
+<rect x="64.0" y="238" width="68.2" height="7" rx="3.5" fill="#263042"/>
+<rect x="182.0" y="236" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="52.0" y="278" width="25.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="56.6" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="80.2" y="278" width="25.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="84.8" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="108.3" y="278" width="25.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="112.9" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="136.5" y="278" width="25.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="141.1" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="164.7" y="278" width="25.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="169.3" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="192.8" y="278" width="25.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="197.4" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="32" y="174" width="3" height="50" rx="1.5" fill="#66B8FF"/>
+<rect x="235" y="174" width="3" height="50" rx="1.5" fill="#66B8FF"/>
+<text x="135.0" y="356" font-size="15" fill="#e8ebf0" font-weight="700" text-anchor="middle">Estrecho</text>
+<text x="135.0" y="375" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">iconos que se abren</text>
+<rect x="254" y="78" width="286" height="252" rx="14" fill="#151a23" stroke="#263042" stroke-width="1.5"/>
+<rect x="266.0" y="90" width="62.5" height="34" rx="6" fill="#1d2530"/>
+<rect x="271.0" y="101" width="9" height="9" rx="3" fill="none" stroke="#9aa3b2" stroke-width="2"/>
+<text x="284" y="110" font-size="9.6" fill="#e8ebf0" font-weight="700" text-anchor="start">3D</text>
+<rect x="332.5" y="90" width="62.5" height="34" rx="6" fill="#1c2c4a"/>
+<rect x="332.5" y="121" width="62.5" height="3" fill="#66B8FF"/>
+<rect x="337.5" y="101" width="9" height="9" rx="3" fill="none" stroke="#66B8FF" stroke-width="2"/>
+<text x="350.5" y="110" font-size="9.6" fill="#e8ebf0" font-weight="700" text-anchor="start">Juegos</text>
+<rect x="399.0" y="90" width="62.5" height="34" rx="6" fill="#1d2530"/>
+<rect x="404.0" y="101" width="9" height="9" rx="3" fill="none" stroke="#9aa3b2" stroke-width="2"/>
+<text x="417.0" y="110" font-size="9.6" fill="#e8ebf0" font-weight="700" text-anchor="start">Efectos</text>
+<rect x="465.5" y="90" width="62.5" height="34" rx="6" fill="#1d2530"/>
+<rect x="470.5" y="101" width="9" height="9" rx="3" fill="none" stroke="#9aa3b2" stroke-width="2"/>
+<text x="483.5" y="110" font-size="9.6" fill="#e8ebf0" font-weight="700" text-anchor="start">Ajustes</text>
+<rect x="266" y="132" width="262" height="134" rx="8" fill="#0d1016"/>
+<rect x="278.0" y="146" width="123.8" height="7" rx="3.5" fill="#263042"/>
+<rect x="492.0" y="144" width="24" height="11" rx="5.5" fill="#66B8FF"/>
+<rect x="278.0" y="169" width="95.2" height="7" rx="3.5" fill="#263042"/>
+<rect x="492.0" y="167" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="278.0" y="192" width="138.0" height="7" rx="3.5" fill="#263042"/>
+<rect x="492.0" y="190" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="278.0" y="215" width="80.9" height="7" rx="3.5" fill="#263042"/>
+<rect x="492.0" y="213" width="24" height="11" rx="5.5" fill="#66B8FF"/>
+<rect x="278.0" y="238" width="114.2" height="7" rx="3.5" fill="#263042"/>
+<rect x="492.0" y="236" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="266.0" y="278" width="41.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="278.6" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="310.2" y="278" width="41.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="322.8" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="354.3" y="278" width="41.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="366.9" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="398.5" y="278" width="41.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="411.1" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="442.7" y="278" width="41.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="455.2" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="486.8" y="278" width="41.2" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<rect x="499.4" y="291" width="16" height="6" rx="3" fill="#9aa3b2" opacity="0.7"/>
+<rect x="246" y="174" width="3" height="50" rx="1.5" fill="#66B8FF"/>
+<rect x="545" y="174" width="3" height="50" rx="1.5" fill="#66B8FF"/>
+<text x="397.0" y="356" font-size="15" fill="#e8ebf0" font-weight="700" text-anchor="middle">Normal</text>
+<text x="397.0" y="375" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">cada una con su nombre</text>
+<rect x="564" y="78" width="356" height="252" rx="14" fill="#151a23" stroke="#263042" stroke-width="1.5"/>
+<rect x="576.0" y="90" width="80.0" height="34" rx="6" fill="#1d2530"/>
+<rect x="581.0" y="101" width="9" height="9" rx="3" fill="none" stroke="#9aa3b2" stroke-width="2"/>
+<text x="594" y="110" font-size="11" fill="#e8ebf0" font-weight="700" text-anchor="start">3D</text>
+<rect x="660.0" y="90" width="80.0" height="34" rx="6" fill="#1c2c4a"/>
+<rect x="660.0" y="121" width="80.0" height="3" fill="#66B8FF"/>
+<rect x="665.0" y="101" width="9" height="9" rx="3" fill="none" stroke="#66B8FF" stroke-width="2"/>
+<text x="678.0" y="110" font-size="11" fill="#e8ebf0" font-weight="700" text-anchor="start">Juegos</text>
+<rect x="744.0" y="90" width="80.0" height="34" rx="6" fill="#1d2530"/>
+<rect x="749.0" y="101" width="9" height="9" rx="3" fill="none" stroke="#9aa3b2" stroke-width="2"/>
+<text x="762.0" y="110" font-size="11" fill="#e8ebf0" font-weight="700" text-anchor="start">Efectos</text>
+<rect x="828.0" y="90" width="80.0" height="34" rx="6" fill="#1d2530"/>
+<rect x="833.0" y="101" width="9" height="9" rx="3" fill="none" stroke="#9aa3b2" stroke-width="2"/>
+<text x="846.0" y="110" font-size="11" fill="#e8ebf0" font-weight="700" text-anchor="start">Ajustes</text>
+<rect x="576" y="132" width="332" height="134" rx="8" fill="#0d1016"/>
+<rect x="588.0" y="146" width="74.9" height="7" rx="3.5" fill="#263042"/>
+<rect x="708.0" y="144" width="24" height="11" rx="5.5" fill="#66B8FF"/>
+<rect x="588.0" y="169" width="57.6" height="7" rx="3.5" fill="#263042"/>
+<rect x="708.0" y="167" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="588.0" y="192" width="83.5" height="7" rx="3.5" fill="#263042"/>
+<rect x="708.0" y="190" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="588.0" y="215" width="49.0" height="7" rx="3.5" fill="#263042"/>
+<rect x="708.0" y="213" width="24" height="11" rx="5.5" fill="#66B8FF"/>
+<rect x="588.0" y="238" width="69.1" height="7" rx="3.5" fill="#263042"/>
+<rect x="708.0" y="236" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="754.0" y="146" width="74.9" height="7" rx="3.5" fill="#263042"/>
+<rect x="874.0" y="144" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="754.0" y="169" width="57.6" height="7" rx="3.5" fill="#263042"/>
+<rect x="874.0" y="167" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="754.0" y="192" width="83.5" height="7" rx="3.5" fill="#263042"/>
+<rect x="874.0" y="190" width="24" height="11" rx="5.5" fill="#66B8FF"/>
+<rect x="754.0" y="215" width="49.0" height="7" rx="3.5" fill="#263042"/>
+<rect x="874.0" y="213" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="754.0" y="238" width="69.1" height="7" rx="3.5" fill="#263042"/>
+<rect x="874.0" y="236" width="24" height="11" rx="5.5" fill="#263042"/>
+<rect x="576.0" y="278" width="52.8" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<text x="602.4" y="298" font-size="9" fill="#e8ebf0" font-weight="600" text-anchor="middle">Profundidad</text>
+<rect x="631.8" y="278" width="52.8" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<text x="658.2" y="298" font-size="10.5" fill="#e8ebf0" font-weight="600" text-anchor="middle">HUD</text>
+<rect x="687.7" y="269" width="52.8" height="32" rx="6" fill="#1d2530" stroke="#66B8FF" stroke-width="1.6"/>
+<text x="714.1" y="289" font-size="10.5" fill="#e8ebf0" font-weight="600" text-anchor="middle">Cabeza</text>
+<rect x="743.5" y="278" width="52.8" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<text x="769.9" y="298" font-size="10.5" fill="#e8ebf0" font-weight="600" text-anchor="middle">FPS</text>
+<rect x="799.3" y="278" width="52.8" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<text x="825.8" y="298" font-size="10.5" fill="#e8ebf0" font-weight="600" text-anchor="middle">Versión</text>
+<rect x="855.2" y="278" width="52.8" height="32" rx="6" fill="#1d2530" stroke="none" stroke-width="1.6"/>
+<text x="881.6" y="298" font-size="10.5" fill="#e8ebf0" font-weight="600" text-anchor="middle">Idioma</text>
+<rect x="556" y="174" width="3" height="50" rx="1.5" fill="#66B8FF"/>
+<rect x="925" y="174" width="3" height="50" rx="1.5" fill="#66B8FF"/>
+<text x="742.0" y="356" font-size="15" fill="#e8ebf0" font-weight="700" text-anchor="middle">Ancho</text>
+<text x="742.0" y="375" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">y sus ajustes en dos columnas</text>
+<text x="480" y="408" font-size="13" fill="#9aa3b2" font-weight="400" text-anchor="middle">Las opciones de abajo se arrastran al orden que quieras. Lo que tiene cada cosa sale al pasar el ratón.</text>
+</svg>

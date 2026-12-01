@@ -1,0 +1,2449 @@
+/* vkweave.cpp — swapchain, weave and interface pipelines, and the frame cycle.
+   It rests on VkDev (instance, queue, DMA-BUF import) and Hud (geometry on the CPU). */
+#include "hdr_eyes.h"
+#include "vkweave.h"
+
+#include "cursor_frag_sp.h"
+#include "hud_frag_sp.h"
+#include "hud_vert_sp.h"
+#include "weave_frag_sp.h"
+#include "native_out_frag_sp.h"
+#include "weave_vert_sp.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "hoyos.h"
+
+namespace {
+constexpr size_t kMaxHudVerts = 65536;
+/* std140: vec2 v2c[4] at 0, vec2 v3c[4] at 64, vec3 v4c[4] at 128 (stride 16, not 12), vec4 res at 192, tun1 at 208, tun2
+   at 224, tun3 at 240. */
+/* weave.frag's std140 block: each vec2 or vec3 array takes 64 bytes (an array's alignment is rounded to 16) and then come
+   eight vec4: the fifth is the 2D/3D converter's, the sixth its fine settings (jitter and limits per eye), the seventh the
+   weave's measurement and the eighth the layers by depth (how much the background and the front are stretched). */
+constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 = 208, kOffTun2 = 224,
+                 kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
+                 kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
+                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480;
+/* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
+   kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
+   the block. */
+static_assert(kOffTun18 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
+
+/* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
+const double kNdc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
+
+VkShaderModule makeModule(VkDevice dev, const unsigned char *spv, size_t n, std::string *err) {
+  VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+  ci.codeSize = n;
+  ci.pCode = (const uint32_t *)spv;
+  VkShaderModule m = VK_NULL_HANDLE;
+  VkResult r = vkCreateShaderModule(dev, &ci, nullptr, &m);
+  if (r != VK_SUCCESS && err) *err = std::string("vkCreateShaderModule: ") + vkResultName(r);
+  return m;
+}
+}  // namespace
+
+/* ------------------------------------------------------------------ start-up
+   ------------------------------------------------------------------ */
+
+bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *err) {
+  dev_ = &dev;
+  efectos_.iniciar(&dev);
+  surface_ = surface;
+  if (!createSwapchain(w, h, err)) return false;
+  if (!prepareNativeOut(w, h, err)) return false;
+
+  /* the weave's set: 0 source · 1 corrA · 2 corrB · 3 parameters · 4 depth · 5 refined depth (v0.89) · 6 saliency grid
+     (v1.12, debug view) */
+  VkDescriptorSetLayoutBinding b[7]{};
+  for (int i : {0, 1, 2, 4, 5, 6}) {
+    b[i].binding = (uint32_t)i;
+    b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    b[i].descriptorCount = 1;
+    b[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  }
+  b[3].binding = 3;
+  b[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  b[3].descriptorCount = 1;
+  b[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  dli.bindingCount = 7;
+  dli.pBindings = b;
+  if (vkCreateDescriptorSetLayout(dev.device(), &dli, nullptr, &srcSetLay_) != VK_SUCCESS) {
+    if (err) *err = "vkCreateDescriptorSetLayout de la trama falló";
+    return false;
+  }
+  VkDescriptorSetLayoutBinding hb{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+  VkDescriptorSetLayoutCreateInfo hdli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  hdli.bindingCount = 1;
+  hdli.pBindings = &hb;
+  if (vkCreateDescriptorSetLayout(dev.device(), &hdli, nullptr, &hudSetLay_) != VK_SUCCESS) {
+    if (err) *err = "vkCreateDescriptorSetLayout de la interfaz falló";
+    return false;
+  }
+
+  /* three sets per swapchain slot (weave, refining and interface), plus the small copy's and the three an off-screen frame
+     asks for */
+  /* six images per weave set since v1.12 (two per slot) and one for the interface */
+  VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 14 * (uint32_t)imgs_.size() + 28},
+                                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * (uint32_t)imgs_.size() + 6}};
+  VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  pci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+  pci.maxSets = 4 * (uint32_t)imgs_.size() + 10;
+  pci.poolSizeCount = 2;
+  pci.pPoolSizes = ps;
+  if (vkCreateDescriptorPool(dev.device(), &pci, nullptr, &pool_) != VK_SUCCESS) {
+    if (err) *err = "vkCreateDescriptorPool falló";
+    return false;
+  }
+
+  if (!createPipelines(err)) return false;
+
+  /* black spare and neutral correction (A = 0, B = mid grey) until the maps arrive */
+  std::string e2;
+  static const uint8_t negro[4] = {0, 0, 0, 255};
+  static const uint8_t cero[1] = {0}, medio[1] = {128}, medio2[2] = {128, 128};
+  uploadRgba8(negro, 1, 1, black_, &e2);
+  static const uint8_t blanco[4] = {255, 255, 255, 255};
+  uploadRgba8(blanco, 1, 1, blanco_, &e2);   /* (v1.18) the effects view's middle line */
+  uploadR8(cero, 1, 1, corrA_, &e2);
+  uploadR8(medio, 1, 1, corrB_, &e2);
+  /* the shader always needs a valid texture, and its own carries one channel per eye */
+  uploadR8(medio2, 1, 1, depth_, &e2, VK_FORMAT_R8G8_UNORM, 2);
+  return createFrames(err);
+}
+
+/* the desktop puts the PQ reference white (203 nits) where its SDR white is: what is 1 here goes there (ODYSSEYVK_HDR10_NITS=N) */
+static float hdrNits() {
+  static const float nits = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_HDR10_NITS");
+    const float v = e ? (float)std::atof(e) : 0.0f;
+    return v >= 20.0f && v <= 1000.0f ? v : 203.0f;
+  }();
+  return nits;
+}
+
+bool VkWeave::createSwapchain(int w, int h, std::string *err) {
+  VkSurfaceCapabilitiesKHR caps{};
+  VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(dev_->phys(), surface_, &caps);
+  if (r != VK_SUCCESS) {
+    if (err) *err = std::string("capacidades de la superficie: ") + vkResultName(r);
+    return false;
+  }
+  uint32_t nf = 0;
+  vkGetPhysicalDeviceSurfaceFormatsKHR(dev_->phys(), surface_, &nf, nullptr);
+  std::vector<VkSurfaceFormatKHR> fmts(nf);
+  vkGetPhysicalDeviceSurfaceFormatsKHR(dev_->phys(), surface_, &nf, fmts.data());
+  bool picked = false;
+  for (const VkSurfaceFormatKHR &sf : fmts) {
+    if ((sf.format == VK_FORMAT_B8G8R8A8_UNORM || sf.format == VK_FORMAT_R8G8B8A8_UNORM) &&
+        sf.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+      fmt_ = sf.format, cs_ = sf.colorSpace;
+      picked = true;
+      break;
+    }
+  }
+  if (!picked && nf) fmt_ = fmts[0].format, cs_ = fmts[0].colorSpace;
+  swFmt_ = fmt_;
+  nativeOut_ = false;
+  /* workshop: the surface in HDR10 (BT.2020, PQ), if the desktop offers it. 2 = the pass over an ordinary surface (the colours come out
+     wrong), to check it without a screen in HDR. 3 = 1 with each fifth of the width in three parts: the colours mixed after the weave,
+     as the desktop does with an sRGB window; converted before it; and not converted. ODYSSEYVK_HDR10_COLOUR: how much, 0 to 1 */
+  /* (v1.82) 4 = the test's two sides (hdr_eyes.h): as the desktop does it, and converted before; 42, the same over an ordinary surface */
+  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] >= '1' && e[0] <= '4' && !nativeOff_) {
+    nativeParts_ = e[0] == '3' ? 1.0f : e[0] == '4' ? 1.0f + (float)hdreyes::kSplit : 0.0f;
+    nativeColour_ = 1.0f;
+    if (const char *c = entornoOdyssey("ODYSSEYVK_HDR10_COLOUR")) nativeColour_ = std::max(0.0f, std::min(1.0f, (float)std::atof(c)));
+    if (e[0] == '2' || (e[0] == '4' && e[1] == '2')) {
+      nativeOut_ = true;
+    } else {
+      for (const VkSurfaceFormatKHR &sf : fmts)
+        if (sf.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT &&
+            (sf.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || sf.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32)) {
+          swFmt_ = sf.format, cs_ = sf.colorSpace, nativeOut_ = true;
+          break;
+        }
+    }
+    if (!nativeOut_) std::fprintf(stderr, "[hdr10] the desktop does not offer HDR10 for this window (is the screen in HDR?): drawing as always\n");
+  }
+  if (fmt_ == VK_FORMAT_UNDEFINED) {
+    if (err) *err = "la superficie no ofrece formato de color";
+    return false;
+  }
+
+  uint32_t np = 0;
+  vkGetPhysicalDeviceSurfacePresentModesKHR(dev_->phys(), surface_, &np, nullptr);
+  std::vector<VkPresentModeKHR> modes(np);
+  vkGetPhysicalDeviceSurfacePresentModesKHR(dev_->phys(), surface_, &np, modes.data());
+  pm_ = VK_PRESENT_MODE_FIFO_KHR; /* at the panel's pace: it is what the weave needs */
+  bool haveFifo = false;
+  for (VkPresentModeKHR m : modes)
+    if (m == VK_PRESENT_MODE_FIFO_KHR) haveFifo = true;
+  if (!haveFifo && np) pm_ = modes[0];
+  /* ODYSSEYVK_SIN_VSYNC=1 (workshop, v0.71): drawing without waiting for the refresh, ONLY to measure how many frames per
+     second the program gives when the panel does not hold it back. It is no good for looking at: without the panel's pace
+     the weave breaks. */
+  if (entornoOdyssey("ODYSSEYVK_SIN_VSYNC")) {
+    for (VkPresentModeKHR m : modes)
+      if (m == VK_PRESENT_MODE_MAILBOX_KHR) pm_ = m;
+    if (pm_ == VK_PRESENT_MODE_FIFO_KHR)
+      for (VkPresentModeKHR m : modes)
+        if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) pm_ = m;
+  }
+
+  ext_ = caps.currentExtent;
+  if (ext_.width == 0xFFFFFFFFu) {
+    ext_.width = std::min<std::uint32_t>((uint32_t)w, caps.maxImageExtent.width);
+    ext_.height = std::min<std::uint32_t>((uint32_t)h, caps.maxImageExtent.height);
+    ext_.width = std::max(ext_.width, caps.minImageExtent.width);
+    ext_.height = std::max(ext_.height, caps.minImageExtent.height);
+  }
+  uint32_t nImg = caps.minImageCount + 1;
+  if (caps.maxImageCount > 0 && nImg > caps.maxImageCount) nImg = caps.maxImageCount;
+
+  VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+  sci.surface = surface_;
+  sci.minImageCount = nImg;
+  sci.imageFormat = swFmt_;
+  sci.imageColorSpace = cs_;
+  sci.imageExtent = ext_;
+  sci.imageArrayLayers = 1;
+  sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  /* (v1.18) and copying to it, for the panel's effects view (if the surface allows it) */
+  swapCopiable_ = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
+  if (swapCopiable_) sci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  sci.preTransform = caps.currentTransform;
+  if (!(caps.supportedTransforms & caps.currentTransform)) sci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+  /* KWin does not accept INHERIT: we choose the first one the surface supports. */
+  VkSurfaceCapabilitiesKHR cap{};
+  vkGetPhysicalDeviceSurfaceCapabilitiesKHR(dev_->phys(), surface_, &cap);
+  VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+  for (VkCompositeAlphaFlagBitsKHR bit : {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+                                          VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR})
+    if (cap.supportedCompositeAlpha & bit) { alpha = bit; break; }
+  sci.compositeAlpha = alpha;
+  sci.presentMode = pm_;
+  sci.clipped = VK_TRUE;
+  sci.oldSwapchain = VK_NULL_HANDLE;
+  r = vkCreateSwapchainKHR(dev_->device(), &sci, nullptr, &sc_);
+  if (r != VK_SUCCESS) {
+    if (err) *err = std::string("vkCreateSwapchainKHR: ") + vkResultName(r);
+    return false;
+  }
+  /* nothing in it goes above its white: without saying so, the desktop may take it for a picture of up to 10 000 nits and compress it,
+     which is another mix of channels after the weave */
+  if (nativeOut_ && cs_ == VK_COLOR_SPACE_HDR10_ST2084_EXT && dev_->hdrMetadata()) {
+    VkHdrMetadataEXT md{VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
+    md.displayPrimaryRed = {0.708f, 0.292f}, md.displayPrimaryGreen = {0.170f, 0.797f}, md.displayPrimaryBlue = {0.131f, 0.046f};
+    md.whitePoint = {0.3127f, 0.3290f};
+    md.maxLuminance = md.maxContentLightLevel = md.maxFrameAverageLightLevel = hdrNits();
+    md.minLuminance = 0.0f;
+    if (auto set = (PFN_vkSetHdrMetadataEXT)vkGetDeviceProcAddr(dev_->device(), "vkSetHdrMetadataEXT")) set(dev_->device(), 1, &sc_, &md);
+  }
+  uint32_t n = 0;
+  vkGetSwapchainImagesKHR(dev_->device(), sc_, &n, nullptr);
+  imgs_.assign(n, VK_NULL_HANDLE);
+  vkGetSwapchainImagesKHR(dev_->device(), sc_, &n, imgs_.data());
+  views_.assign(n, VK_NULL_HANDLE);
+  for (uint32_t i = 0; i < n; i++) {
+    VkImageViewCreateInfo iv{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    iv.image = imgs_[i];
+    iv.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    iv.format = swFmt_;
+    iv.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(dev_->device(), &iv, nullptr, &views_[i]) != VK_SUCCESS) {
+      if (err) *err = "vkCreateImageView del intercambio falló";
+      return false;
+    }
+  }
+  std::printf("[vulkan] intercambio %ux%u · %u imágenes · %s · %s\n", ext_.width, ext_.height, n,
+              VkDev::vkFormatName(fmt_), pm_ == VK_PRESENT_MODE_FIFO_KHR ? "fifo" : "otro modo");
+  return true;
+}
+
+/* after the swapchain: if HDR10 was asked for and its pass cannot be made, the swapchain is made again as always */
+bool VkWeave::prepareNativeOut(int w, int h, std::string *err) {
+  if (!nativeOut_) return true;
+  std::string e;
+  if (createNativeOut(&e)) return true;
+  std::fprintf(stderr, "[hdr10] %s: drawing as always\n", e.c_str());
+  destroyNativeOut();
+  destroySwapchain();
+  nativeOff_ = true;
+  return createSwapchain(w, h, err);
+}
+
+bool VkWeave::createNativeOut(std::string *err) {
+  std::string e;
+  if (!dev_->createImage((int)ext_.width, (int)ext_.height, fmt_, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, present_, &e)) {
+    if (err) *err = "the image to convert: " + e;
+    return false;
+  }
+  if (!outSetLay_) {
+    VkDescriptorSetLayoutBinding b{};
+    b.binding = 0, b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, b.descriptorCount = 1, b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.bindingCount = 1, li.pBindings = &b;
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pi.maxSets = 1, pi.poolSizeCount = 1, pi.pPoolSizes = &ps;
+    VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 12};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    if (vkCreateDescriptorSetLayout(dev_->device(), &li, nullptr, &outSetLay_) != VK_SUCCESS ||
+        vkCreateDescriptorPool(dev_->device(), &pi, nullptr, &outPool_) != VK_SUCCESS) {
+      if (err) *err = "the conversion's descriptors";
+      return false;
+    }
+    pli.setLayoutCount = 1, pli.pSetLayouts = &outSetLay_, pli.pushConstantRangeCount = 1, pli.pPushConstantRanges = &pc;
+    ai.descriptorPool = outPool_, ai.descriptorSetCount = 1, ai.pSetLayouts = &outSetLay_;
+    if (vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &outLay_) != VK_SUCCESS || vkAllocateDescriptorSets(dev_->device(), &ai, &outSet_) != VK_SUCCESS) {
+      if (err) *err = "the conversion's layout";
+      return false;
+    }
+    VkShaderModule vs = makeModule(dev_->device(), weaveVertSpv, weaveVertSpv_len, err);
+    VkShaderModule fs = makeModule(dev_->device(), nativeOutFragSpv, nativeOutFragSpv_len, err);
+    VkPipelineShaderStageCreateInfo st[2]{};
+    st[0].sType = st[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT, st[0].module = vs, st[0].pName = "main";
+    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT, st[1].module = fs, st[1].pName = "main";
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = 1, ri.pColorAttachmentFormats = &swFmt_;
+    VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL, rs.cullMode = VK_CULL_MODE_NONE, rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba{};
+    cba.colorWriteMask = 0xF;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1, cb.pAttachments = &cba;
+    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dsi.dynamicStateCount = 2, dsi.pDynamicStates = dyn;
+    VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gpi.pNext = &ri, gpi.stageCount = 2, gpi.pStages = st, gpi.pVertexInputState = &vin, gpi.pInputAssemblyState = &ia, gpi.pViewportState = &vp;
+    gpi.pRasterizationState = &rs, gpi.pMultisampleState = &ms, gpi.pDepthStencilState = &ds, gpi.pColorBlendState = &cb, gpi.pDynamicState = &dsi, gpi.layout = outLay_;
+    const VkResult r = vs && fs ? vkCreateGraphicsPipelines(dev_->device(), VK_NULL_HANDLE, 1, &gpi, nullptr, &outPipe_) : VK_ERROR_UNKNOWN;
+    if (vs) vkDestroyShaderModule(dev_->device(), vs, nullptr);
+    if (fs) vkDestroyShaderModule(dev_->device(), fs, nullptr);
+    if (r != VK_SUCCESS) {
+      if (err) *err = std::string("the conversion's pipeline: ") + vkResultName(r);
+      return false;
+    }
+  }
+  VkDescriptorImageInfo ii{dev_->sampler(), present_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  w.dstSet = outSet_, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w.pImageInfo = &ii;
+  vkUpdateDescriptorSets(dev_->device(), 1, &w, 0, nullptr);
+  std::printf("[hdr10] the window in HDR10, each eye's colour converted before the weave (%s)\n", VkDev::vkFormatName(swFmt_));
+  return true;
+}
+
+void VkWeave::destroyNativeOut() {
+  if (!dev_) return;
+  dev_->destroyImg(present_);
+  present_ = VkImg{};
+  if (outPipe_) vkDestroyPipeline(dev_->device(), outPipe_, nullptr);
+  if (outLay_) vkDestroyPipelineLayout(dev_->device(), outLay_, nullptr);
+  if (outPool_) vkDestroyDescriptorPool(dev_->device(), outPool_, nullptr);
+  if (outSetLay_) vkDestroyDescriptorSetLayout(dev_->device(), outSetLay_, nullptr);
+  outPipe_ = VK_NULL_HANDLE, outLay_ = VK_NULL_HANDLE, outPool_ = VK_NULL_HANDLE, outSetLay_ = VK_NULL_HANDLE, outSet_ = VK_NULL_HANDLE;
+}
+
+/* the last pass: what was drawn (in SHADER_READ_ONLY) -> the swapchain's image `idx`, in HDR10 */
+void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx) {
+  barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  barrier(cb, present_.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+          VK_ACCESS_SHADER_READ_BIT);
+  VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  att.imageView = views_[idx];
+  att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  ri.renderArea = {{0, 0}, ext_};
+  ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &att;
+  vkCmdBeginRendering(cb, &ri);
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outPipe_);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outLay_, 0, 1, &outSet_, 0, nullptr);
+  const float pc[3] = {hdrNits() / 10000.0f, 2.2f, nativeParts_};
+  vkCmdPushConstants(cb, outLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
+  vkCmdDraw(cb, 3, 1, 0, 0);
+  vkCmdEndRendering(cb);
+  barrier(cb, present_.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
+void VkWeave::destroySwapchain() {
+  if (!dev_) return;
+  destroyNativeOut();
+  for (VkImageView v : views_)
+    if (v) vkDestroyImageView(dev_->device(), v, nullptr);
+  views_.clear();
+  imgs_.clear();
+  if (sc_) vkDestroySwapchainKHR(dev_->device(), sc_, nullptr);
+  sc_ = VK_NULL_HANDLE;
+}
+
+bool VkWeave::createPipelines(std::string *err) {
+  VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(HudPush)};
+  VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  pli.setLayoutCount = 1;
+  pli.pSetLayouts = &srcSetLay_;
+  if (vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &weaveLay_) != VK_SUCCESS) {
+    if (err) *err = "vkCreatePipelineLayout de la trama falló";
+    return false;
+  }
+  pli.pPushConstantRanges = &pc;
+  pli.pushConstantRangeCount = 1;
+  pli.pSetLayouts = &hudSetLay_;
+  if (vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &hudLay_) != VK_SUCCESS) {
+    if (err) *err = "vkCreatePipelineLayout de la interfaz falló";
+    return false;
+  }
+
+  VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+  ri.colorAttachmentCount = 1;
+  ri.pColorAttachmentFormats = &fmt_;
+
+  if (!cursorLay_) {
+    VkPushConstantRange pcc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, (uint32_t)sizeof(CursorPush)};
+    pli.pPushConstantRanges = &pcc;
+    pli.pSetLayouts = &srcSetLay_;
+    if (vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &cursorLay_) != VK_SUCCESS) {
+      if (err) *err = "vkCreatePipelineLayout of the cursor failed";
+      return false;
+    }
+  }
+
+  struct Spec {
+    const unsigned char *vert, *frag;
+    size_t vlen, flen;
+    VkPipelineLayout lay;
+    VkPipeline *out;
+    bool attribs, blend;
+    VkColorComponentFlags mask = 0xF;   /* (v1.58) the cursor: a channel each, premultiplied */
+  };
+  const Spec specs[5] = {{weaveVertSpv, weaveFragSpv, weaveVertSpv_len, weaveFragSpv_len, weaveLay_, &weavePipe_, false,
+                          false},
+                         {hudVertSpv, hudFragSpv, hudVertSpv_len, hudFragSpv_len, hudLay_, &hudPipe_, true, true},
+                         {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[0], false, true, VK_COLOR_COMPONENT_R_BIT},
+                         {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[1], false, true, VK_COLOR_COMPONENT_G_BIT},
+                         {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[2], false, true, VK_COLOR_COMPONENT_B_BIT}};
+  for (const Spec &sp : specs) {
+    VkShaderModule vs = makeModule(dev_->device(), sp.vert, sp.vlen, err);
+    VkShaderModule fs = makeModule(dev_->device(), sp.frag, sp.flen, err);
+    if (!vs || !fs) return false;
+    VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gpi.pNext = &ri;
+    VkPipelineShaderStageCreateInfo st[2]{};
+    st[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    st[0].module = vs;
+    st[0].pName = "main";
+    st[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    st[1].module = fs;
+    st[1].pName = "main";
+    gpi.stageCount = 2;
+    gpi.pStages = st;
+
+    /* the weave has no vertices in memory; the interface uses position, uv and colour */
+    VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkVertexInputBindingDescription bind{0, (uint32_t)sizeof(HudVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputAttributeDescription attr[3] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
+                                                 {1, 0, VK_FORMAT_R32G32_SFLOAT, 8},
+                                                 {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}};
+    if (sp.attribs) {
+      vin.vertexBindingDescriptionCount = 1;
+      vin.pVertexBindingDescriptions = &bind;
+      vin.vertexAttributeDescriptionCount = 3;
+      vin.pVertexAttributeDescriptions = attr;
+    }
+    gpi.pVertexInputState = &vin;
+
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    gpi.pInputAssemblyState = &ia;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = 1;
+    vp.scissorCount = 1;
+    gpi.pViewportState = &vp;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.frontFace = VK_FRONT_FACE_CLOCKWISE;
+    rs.lineWidth = 1.0f;
+    gpi.pRasterizationState = &rs;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    gpi.pMultisampleState = &ms;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    gpi.pDepthStencilState = &ds;
+    VkPipelineColorBlendAttachmentState cba{};
+    cba.blendEnable = sp.blend ? VK_TRUE : VK_FALSE;
+    cba.srcColorBlendFactor = sp.mask == 0xF ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+    cba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    cba.colorBlendOp = VK_BLEND_OP_ADD;
+    cba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    cba.colorWriteMask = sp.mask;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1;
+    cb.pAttachments = &cba;
+    gpi.pColorBlendState = &cb;
+    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dsi.dynamicStateCount = 2;
+    dsi.pDynamicStates = dyn;
+    gpi.pDynamicState = &dsi;
+    gpi.layout = sp.lay;
+    VkResult r2 = vkCreateGraphicsPipelines(dev_->device(), VK_NULL_HANDLE, 1, &gpi, nullptr, sp.out);
+    vkDestroyShaderModule(dev_->device(), vs, nullptr);
+    vkDestroyShaderModule(dev_->device(), fs, nullptr);
+    if (r2 != VK_SUCCESS) {
+      if (err) *err = std::string("vkCreateGraphicsPipelines: ") + vkResultName(r2);
+      return false;
+    }
+  }
+  return true;
+}
+
+VkWeave::HudPush VkWeave::hudPush(VkExtent2D ext) const {
+  HudPush p;
+  p.w = (float)ext.width, p.h = (float)ext.height, p.hdr = nativeOut_ ? nativeColour_ : 0.0f;
+  for (int i = 0; i < 9; i++) p.m[i / 3][i % 3] = colourM_[i];
+  return p;
+}
+
+/* (v1.66) weave.frag's toPanel, for a colour that is given from here */
+static void toPanel(float *c, const float m[9], float k) {
+  float l[3];
+  for (int i = 0; i < 3; i++) l[i] = std::pow(std::max(c[i], 0.0f), 2.2f);
+  for (int i = 0; i < 3; i++) c[i] = std::pow(std::max(0.0f, l[i] + k * (m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2] - l[i])), 1.0f / 2.2f);
+}
+
+/* (v1.58) the woven cursor, on top of what is painted: a small box, once per channel */
+void VkWeave::drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAttachmentInfo &att, VkDescriptorSet set, VkExtent2D ext) {
+  const float s = cursor_.at[2];
+  if (!(s > 0.0f) || !cursorPipe_[0]) return;
+  const float before = s * (cursor_.at[3] >= 0.0f ? 1.25f : 0.30f) + cursor_.colour[3] * 1.3f, after = s * 1.35f + cursor_.colour[3] * 1.3f;
+  const int x0 = std::max(0, (int)(cursor_.at[0] - before)), y0 = std::max(0, (int)(cursor_.at[1] - before));
+  const int x1 = std::min((int)ext.width, (int)(cursor_.at[0] + after) + 1), y1 = std::min((int)ext.height, (int)(cursor_.at[1] + after) + 1);
+  if (x1 <= x0 || y1 <= y0) return;
+  VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
+  att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+  vkCmdBeginRendering(cb, &ri);
+  const VkRect2D box{{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}}, whole{{0, 0}, ext};
+  vkCmdSetScissor(cb, 0, 1, &box);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cursorLay_, 0, 1, &set, 0, nullptr);
+  for (int c = 0; c < 3; c++) {
+    CursorPush p = cursor_;
+    p.channel = c;
+    if (nativeOut_) toPanel(p.colour, colourM_, nativeColour_);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cursorPipe_[c]);
+    vkCmdPushConstants(cb, cursorLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+  }
+  vkCmdSetScissor(cb, 0, 1, &whole);
+  vkCmdEndRendering(cb);
+}
+
+void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView) {
+  const VkSampler samp = dev_->sampler();
+  /* without a refining pass binding 5 carries the spare black image: the shader does not read it, but a binding always has
+     to point to something valid */
+  VkDescriptorImageInfo si[6] = {{samp, srcView, VK_IMAGE_LAYOUT_GENERAL},
+                                 {samp, corrA_.view, VK_IMAGE_LAYOUT_GENERAL},
+                                 {samp, corrB_.view, VK_IMAGE_LAYOUT_GENERAL},
+                                 {samp, depth_.view, VK_IMAGE_LAYOUT_GENERAL},
+                                 {samp, finoView ? finoView : black_.view, VK_IMAGE_LAYOUT_GENERAL},
+                                 {samp, sal_.valid() ? sal_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL}};
+  VkDescriptorBufferInfo bi{ubo, 0, kUboBytes};
+  VkWriteDescriptorSet wr[7]{};
+  for (int i = 0; i < 3; i++) {
+    wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    wr[i].dstSet = set;
+    wr[i].dstBinding = (uint32_t)i;
+    wr[i].descriptorCount = 1;
+    wr[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    wr[i].pImageInfo = &si[i];
+  }
+  wr[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  wr[3].dstSet = set;
+  wr[3].dstBinding = 3;
+  wr[3].descriptorCount = 1;
+  wr[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  wr[3].pBufferInfo = &bi;
+  wr[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  wr[4].dstSet = set;
+  wr[4].dstBinding = 4;
+  wr[4].descriptorCount = 1;
+  wr[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  wr[4].pImageInfo = &si[3];
+  wr[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  wr[5].dstSet = set;
+  wr[5].dstBinding = 5;
+  wr[5].descriptorCount = 1;
+  wr[5].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  wr[5].pImageInfo = &si[4];
+  wr[6].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  wr[6].dstSet = set;
+  wr[6].dstBinding = 6;
+  wr[6].descriptorCount = 1;
+  wr[6].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  wr[6].pImageInfo = &si[5];
+  vkUpdateDescriptorSets(dev_->device(), 7, wr, 0, nullptr);
+}
+
+void VkWeave::writeHudSet(VkDescriptorSet set, VkImageView atlasView) {
+  VkDescriptorImageInfo ai{dev_->sampler(), atlasView, VK_IMAGE_LAYOUT_GENERAL};
+  VkWriteDescriptorSet hw{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  hw.dstSet = set;
+  hw.dstBinding = 0;
+  hw.descriptorCount = 1;
+  hw.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  hw.pImageInfo = &ai;
+  vkUpdateDescriptorSets(dev_->device(), 1, &hw, 0, nullptr);
+}
+
+VkDescriptorSet VkWeave::newSet(VkDescriptorSetLayout lay) {
+  VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  ai.descriptorPool = pool_;
+  ai.descriptorSetCount = 1;
+  ai.pSetLayouts = &lay;
+  VkDescriptorSet s = VK_NULL_HANDLE;
+  if (vkAllocateDescriptorSets(dev_->device(), &ai, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
+  return s;
+}
+
+bool VkWeave::createFrames(std::string *err) {
+  if (cmdPool_ == VK_NULL_HANDLE) {
+    VkCommandPoolCreateInfo cpi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    cpi.queueFamilyIndex = dev_->queueFamily();
+    cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    if (vkCreateCommandPool(dev_->device(), &cpi, nullptr, &cmdPool_) != VK_SUCCESS) {
+      if (err) *err = "vkCreateCommandPool falló";
+      return false;
+    }
+  }
+  slots_.assign(imgs_.size(), FrameSlot{});
+  /* the card's timestamps (experimental branch): two per slot */
+  {
+    VkPhysicalDeviceProperties pp{};
+    vkGetPhysicalDeviceProperties(dev_->phys(), &pp);
+    uint32_t qn = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(dev_->phys(), &qn, nullptr);
+    std::vector<VkQueueFamilyProperties> qp(qn);
+    vkGetPhysicalDeviceQueueFamilyProperties(dev_->phys(), &qn, qp.data());
+    const bool validas = dev_->queueFamily() < qn && qp[dev_->queueFamily()].timestampValidBits > 0;
+    periodoMarcaNs_ = validas ? (double)pp.limits.timestampPeriod : 0.0;
+    if (marcas_ == VK_NULL_HANDLE && validas) {
+      VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+      qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+      qpi.queryCount = 16;   /* plenty: the swapchain has 3 images */
+      if (vkCreateQueryPool(dev_->device(), &qpi, nullptr, &marcas_) != VK_SUCCESS) {
+        marcas_ = VK_NULL_HANDLE;
+        periodoMarcaNs_ = 0.0;
+      }
+    }
+    marcasPuestas_.assign(slots_.size(), false);
+  }
+  for (size_t i = 0; i < slots_.size(); i++) {
+    FrameSlot &s = slots_[i];
+    std::string e2;
+    VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cai.commandPool = cmdPool_;
+    cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cai.commandBufferCount = 1;
+    if (vkAllocateCommandBuffers(dev_->device(), &cai, &s.cmd) != VK_SUCCESS) {
+      if (err) *err = "vkAllocateCommandBuffers falló";
+      return false;
+    }
+    VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    if (vkCreateFence(dev_->device(), &fci, nullptr, &s.fence) != VK_SUCCESS) {
+      if (err) *err = "vkCreateFence falló";
+      return false;
+    }
+    VkSemaphoreCreateInfo smi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    if (vkCreateSemaphore(dev_->device(), &smi, nullptr, &s.sem) != VK_SUCCESS) {
+      if (err) *err = "vkCreateSemaphore falló";
+      return false;
+    }
+    s.weave = newSet(srcSetLay_);
+    s.weavePre = newSet(srcSetLay_);
+    s.hud = newSet(hudSetLay_);
+    if (!s.weave || !s.weavePre || !s.hud) {
+      if (err) *err = "el charco de descriptores se quedó vacío";
+      return false;
+    }
+    if (!dev_->createBuffer(kUboBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.ubo,
+                            s.uboMem, &e2)) {
+      if (err) *err = "buffer de parámetros: " + e2;
+      return false;
+    }
+    if (!dev_->createBuffer(kUboBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.uboPre,
+                            s.uboPreMem, &e2)) {
+      if (err) *err = "buffer de parámetros del afinado: " + e2;
+      return false;
+    }
+    if (!dev_->createBuffer(kMaxHudVerts * sizeof(HudVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.vbo,
+                            s.vboMem, &e2)) {
+      if (err) *err = "buffer de la interfaz: " + e2;
+      return false;
+    }
+    s.vboSize = kMaxHudVerts * sizeof(HudVertex);
+  }
+  return true;
+}
+
+void VkWeave::destroyFrames() {
+  if (!dev_) return;
+  for (FrameSlot &s : slots_) {
+    if (s.cmd && cmdPool_) vkFreeCommandBuffers(dev_->device(), cmdPool_, 1, &s.cmd);
+    if (s.fence) vkDestroyFence(dev_->device(), s.fence, nullptr);
+    if (s.sem) vkDestroySemaphore(dev_->device(), s.sem, nullptr);
+    if (s.weave && pool_) vkFreeDescriptorSets(dev_->device(), pool_, 1, &s.weave);
+    if (s.weavePre && pool_) vkFreeDescriptorSets(dev_->device(), pool_, 1, &s.weavePre);
+    if (s.uboPre) vkDestroyBuffer(dev_->device(), s.uboPre, nullptr);
+    if (s.uboPreMem) vkFreeMemory(dev_->device(), s.uboPreMem, nullptr);
+    if (s.hud && pool_) vkFreeDescriptorSets(dev_->device(), pool_, 1, &s.hud);
+    if (s.ubo) vkDestroyBuffer(dev_->device(), s.ubo, nullptr);
+    if (s.uboMem) vkFreeMemory(dev_->device(), s.uboMem, nullptr);
+    if (s.vbo) vkDestroyBuffer(dev_->device(), s.vbo, nullptr);
+    if (s.vboMem) vkFreeMemory(dev_->device(), s.vboMem, nullptr);
+    s = FrameSlot{};
+  }
+  slots_.clear();
+  marcasPuestas_.clear();
+  if (marcas_) {
+    vkDestroyQueryPool(dev_->device(), marcas_, nullptr);
+    marcas_ = VK_NULL_HANDLE;
+  }
+  if (cmdPool_) {
+    vkDestroyCommandPool(dev_->device(), cmdPool_, nullptr);
+    cmdPool_ = VK_NULL_HANDLE;
+  }
+}
+
+/* A buffer the CPU is going to READ (what comes down from the card). It has to be requested with HOST_CACHED: without that
+   NVIDIA gives the first memory type that meets "visible and coherent", which is the write-combined one, without cache, and
+   reading it point by point is extremely slow. MEASURED on 25 Nov (v0.69): bringing down the 518 x 518 copy (1 MB) for the
+   network took 75 ms per estimation in the drawing thread, nine panel refreshes stopped each time, and that is why the
+   viewer ran at ~80 frames per second with the converter and only ~8 maps per second came out. If the card has no cached
+   memory, it falls to the earlier type. */
+static bool crearBufferDeLectura(VkDev *dev, VkDeviceSize bytes, VkBuffer &buf, VkDeviceMemory &mem,
+                                 std::string *err) {
+  const VkMemoryPropertyFlags base = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  std::string e1;
+  if (dev->createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, base | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, buf,
+                        mem, &e1))
+    return true;
+  return dev->createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, base, buf, mem, err);
+}
+
+void VkWeave::waitIdle() {
+  if (dev_ && dev_->device()) vkDeviceWaitIdle(dev_->device());
+}
+
+void VkWeave::destroy() {
+  if (!dev_) return;
+  waitIdle();
+  if (dev_->device()) {   /* (v1.18) the staging buffer of the frames in memory */
+    if (memPasoMapa_) vkUnmapMemory(dev_->device(), memPasoMem_);
+    if (memPaso_) vkDestroyBuffer(dev_->device(), memPaso_, nullptr);
+    if (memPasoMem_) vkFreeMemory(dev_->device(), memPasoMem_, nullptr);
+    memPaso_ = VK_NULL_HANDLE, memPasoMem_ = VK_NULL_HANDLE, memPasoMapa_ = nullptr, memPasoCabe_ = 0;
+  }
+  efectos_.destruir();   /* (v1.18) */
+  dev_->destroyImg(blanco_);
+  destroyFrames();
+  for (Keep &k : keep_) dev_->destroyImg(k.img);
+  keep_.clear();
+  dev_->destroyImg(next_);
+  next_ = VkImg{};
+  dev_->destroyImg(black_);
+  dev_->destroyImg(corrA_);
+  dev_->destroyImg(corrB_);
+  dev_->destroyImg(atlas_);
+  dev_->destroyImg(small_);
+  dev_->destroyImg(depth_);
+  dev_->destroyImg(fino_);
+  fino_ = VkImg{};
+  finoW_ = finoH_ = 0;
+  finoFirma_.clear();
+  finoPintado_ = false;
+  dev_->destroyImg(sal_);
+  sal_ = VkImg{};
+  salLado_ = 0;
+  if (salStage_) vkDestroyBuffer(dev_->device(), salStage_, nullptr);
+  if (salStageMem_) vkFreeMemory(dev_->device(), salStageMem_, nullptr);
+  salStage_ = VK_NULL_HANDLE;
+  salStageMem_ = VK_NULL_HANDLE;
+  if (smallStage_) vkDestroyBuffer(dev_->device(), smallStage_, nullptr);
+  if (smallStageMem_) vkFreeMemory(dev_->device(), smallStageMem_, nullptr);
+  if (recorte_.valid()) dev_->destroyImg(recorte_);   /* (v1.18) */
+  recEstado_ = 0;
+  if (recorteStage_) vkDestroyBuffer(dev_->device(), recorteStage_, nullptr);
+  if (recorteStageMem_) vkFreeMemory(dev_->device(), recorteStageMem_, nullptr);
+  recorteStage_ = VK_NULL_HANDLE, recorteStageMem_ = VK_NULL_HANDLE;
+  if (mapStage_) vkDestroyBuffer(dev_->device(), mapStage_, nullptr);
+  if (mapStageMem_) vkFreeMemory(dev_->device(), mapStageMem_, nullptr);
+  mapStage_ = VK_NULL_HANDLE;
+  mapStageMem_ = VK_NULL_HANDLE;
+  depthW_ = depthH_ = 0;
+  if (smallUbo_) vkDestroyBuffer(dev_->device(), smallUbo_, nullptr);
+  if (smallUboMem_) vkFreeMemory(dev_->device(), smallUboMem_, nullptr);
+  smallStage_ = smallUbo_ = VK_NULL_HANDLE;
+  smallStageMem_ = smallUboMem_ = VK_NULL_HANDLE;
+  smallSet_ = VK_NULL_HANDLE;
+  smallW_ = smallH_ = 0;
+  depthUsable_ = false;
+  if (weavePipe_) vkDestroyPipeline(dev_->device(), weavePipe_, nullptr);
+  if (hudPipe_) vkDestroyPipeline(dev_->device(), hudPipe_, nullptr);
+  for (VkPipeline &p : cursorPipe_)
+    if (p) vkDestroyPipeline(dev_->device(), p, nullptr), p = VK_NULL_HANDLE;
+  if (cursorLay_) vkDestroyPipelineLayout(dev_->device(), cursorLay_, nullptr), cursorLay_ = VK_NULL_HANDLE;
+  if (weaveLay_) vkDestroyPipelineLayout(dev_->device(), weaveLay_, nullptr);
+  if (hudLay_) vkDestroyPipelineLayout(dev_->device(), hudLay_, nullptr);
+  if (srcSetLay_) vkDestroyDescriptorSetLayout(dev_->device(), srcSetLay_, nullptr);
+  if (hudSetLay_) vkDestroyDescriptorSetLayout(dev_->device(), hudSetLay_, nullptr);
+  if (pool_) vkDestroyDescriptorPool(dev_->device(), pool_, nullptr);
+  pool_ = VK_NULL_HANDLE;
+  destroySwapchain();
+  dev_ = nullptr;
+}
+
+bool VkWeave::resize(int w, int h) {
+  if (!dev_) return false;
+  waitIdle();
+  destroyFrames();
+  for (Keep &k : keep_) dev_->destroyImg(k.img);
+  keep_.clear();
+  dev_->destroyImg(next_);
+  next_ = VkImg{};
+  /* the refining's image goes with the swapchain's format: it is remade when needed */
+  dev_->destroyImg(fino_);
+  fino_ = VkImg{};
+  finoW_ = finoH_ = 0;
+  finoFirma_.clear();
+  finoPintado_ = false;
+  destroySwapchain();
+  if (weavePipe_) vkDestroyPipeline(dev_->device(), weavePipe_, nullptr), weavePipe_ = VK_NULL_HANDLE;
+  if (hudPipe_) vkDestroyPipeline(dev_->device(), hudPipe_, nullptr), hudPipe_ = VK_NULL_HANDLE;
+  for (VkPipeline &p : cursorPipe_)
+    if (p) vkDestroyPipeline(dev_->device(), p, nullptr), p = VK_NULL_HANDLE;
+  std::string err;
+  if (!createSwapchain(w, h, &err) || !prepareNativeOut(w, h, &err) || !createPipelines(&err) || !createFrames(&err)) {
+    std::fprintf(stderr, "[vulkan] no se pudo rehacer el dibujado: %s\n", err.c_str());
+    return false;
+  }
+  lost_ = false;
+  return true;
+}
+
+/* ------------------------------------------------------------------ images
+   ------------------------------------------------------------------ */
+
+void VkWeave::barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags srcA,
+                      VkAccessFlags dstA) {
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.srcAccessMask = srcA;
+  b.dstAccessMask = dstA;
+  b.oldLayout = from;
+  b.newLayout = to;
+  b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  b.image = img;
+  b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
+                       nullptr, 1, &b);
+}
+
+bool VkWeave::uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string *err, VkFormat fmt, int canales) {
+  if (!px || w <= 0 || h <= 0 || canales < 1) {
+    if (err) *err = "imagen de 8 bits sin datos";
+    return false;
+  }
+  std::string e2;
+  dev_->destroyImg(out);
+  const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * (VkDeviceSize)canales;
+  if (!dev_->createImage(w, h, fmt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, out,
+                         &e2)) {
+    if (err) *err = "imagen R8: " + e2;
+    return false;
+  }
+  VkBuffer stage = VK_NULL_HANDLE;
+  VkDeviceMemory stageMem = VK_NULL_HANDLE;
+  bool ok = dev_->createBuffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stage,
+                               stageMem, &e2);
+  if (ok) ok = dev_->uploadBytes(px, n, stage, stageMem, &e2);
+  if (!ok) {
+    if (err) *err = "buffer de paso: " + e2;
+    if (stage) vkDestroyBuffer(dev_->device(), stage, nullptr);
+    if (stageMem) vkFreeMemory(dev_->device(), stageMem, nullptr);
+    return false;
+  }
+  VkCommandBuffer cb = dev_->beginOneTime(&e2);
+  if (!cb) {
+    if (err) *err = "buffer de mando: " + e2;
+    vkDestroyBuffer(dev_->device(), stage, nullptr);
+    vkFreeMemory(dev_->device(), stageMem, nullptr);
+    return false;
+  }
+  barrier(cb, out.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+          VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkBufferImageCopy reg{};
+  reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  reg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+  vkCmdCopyBufferToImage(cb, stage, out.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  barrier(cb, out.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+          VK_ACCESS_SHADER_READ_BIT);
+  ok = dev_->endOneTime(cb, &e2);
+  vkDestroyBuffer(dev_->device(), stage, nullptr);
+  vkFreeMemory(dev_->device(), stageMem, nullptr);
+  if (!ok && err) *err = e2;
+  return ok;
+}
+
+bool VkWeave::uploadRgba8(const uint8_t *px, int w, int h, VkImg &out, std::string *err) {
+  if (!px || w <= 0 || h <= 0) {
+    if (err) *err = "imagen RGBA sin datos";
+    return false;
+  }
+  std::string e2;
+  dev_->destroyImg(out);
+  VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
+  if (!dev_->createImage(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         out, &e2)) {
+    if (err) *err = "imagen RGBA: " + e2;
+    return false;
+  }
+  VkBuffer stage = VK_NULL_HANDLE;
+  VkDeviceMemory stageMem = VK_NULL_HANDLE;
+  bool ok = dev_->createBuffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stage,
+                               stageMem, &e2);
+  if (ok) ok = dev_->uploadBytes(px, n, stage, stageMem, &e2);
+  if (!ok) {
+    if (err) *err = "buffer de paso: " + e2;
+    if (stage) vkDestroyBuffer(dev_->device(), stage, nullptr);
+    if (stageMem) vkFreeMemory(dev_->device(), stageMem, nullptr);
+    return false;
+  }
+  VkCommandBuffer cb = dev_->beginOneTime(&e2);
+  if (!cb) {
+    if (err) *err = "buffer de mando: " + e2;
+    vkDestroyBuffer(dev_->device(), stage, nullptr);
+    vkFreeMemory(dev_->device(), stageMem, nullptr);
+    return false;
+  }
+  barrier(cb, out.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkBufferImageCopy reg{};
+  reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  reg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+  vkCmdCopyBufferToImage(cb, stage, out.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  barrier(cb, out.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+          VK_ACCESS_SHADER_READ_BIT);
+  ok = dev_->endOneTime(cb, &e2);
+  vkDestroyBuffer(dev_->device(), stage, nullptr);
+  vkFreeMemory(dev_->device(), stageMem, nullptr);
+  if (!ok && err) *err = e2;
+  return ok;
+}
+
+bool VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err) {
+  if (!px || w <= 0 || h <= 0 || stride < w * 4) {
+    if (err) *err = "cuadro en memoria sin datos";
+    return false;
+  }
+  std::string e2;
+  const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
+  if (n > memPasoCabe_) {   /* the staging buffer: one, of the frame's size, mapped for ever */
+    if (memPasoMapa_) vkUnmapMemory(dev_->device(), memPasoMem_);
+    if (memPaso_) vkDestroyBuffer(dev_->device(), memPaso_, nullptr);
+    if (memPasoMem_) vkFreeMemory(dev_->device(), memPasoMem_, nullptr);
+    memPaso_ = VK_NULL_HANDLE, memPasoMem_ = VK_NULL_HANDLE, memPasoMapa_ = nullptr, memPasoCabe_ = 0;
+    if (!dev_->createBuffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                            memPaso_, memPasoMem_, &e2) ||
+        vkMapMemory(dev_->device(), memPasoMem_, 0, n, 0, &memPasoMapa_) != VK_SUCCESS) {
+      if (err) *err = "buffer de paso: " + e2;
+      return false;
+    }
+    memPasoCabe_ = n;
+  }
+  if (stride == w * 4) {
+    std::memcpy(memPasoMapa_, px, (size_t)n);
+  } else {
+    for (int y = 0; y < h; y++)
+      std::memcpy((uint8_t *)memPasoMapa_ + (size_t)y * (size_t)w * 4u, px + (size_t)y * (size_t)stride, (size_t)w * 4u);
+  }
+  VkImg img{};
+  if (!dev_->createImage(w, h, rgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM,
+                         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, img, &e2)) {
+    if (err) *err = "imagen del cuadro: " + e2;
+    return false;
+  }
+  VkCommandBuffer cb = dev_->beginOneTime(&e2);
+  if (!cb) {
+    if (err) *err = "buffer de mando: " + e2;
+    dev_->destroyImg(img);
+    return false;
+  }
+  barrier(cb, img.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkBufferImageCopy reg{};
+  reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  reg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+  vkCmdCopyBufferToImage(cb, memPaso_, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  barrier(cb, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+  if (!dev_->endOneTime(cb, &e2)) {
+    if (err) *err = e2;
+    dev_->destroyImg(img);
+    return false;
+  }
+  dev_->destroyImg(next_);
+  next_ = img;
+  return true;
+}
+
+const VkImg *VkWeave::fuenteReal() const {
+  if (next_.valid()) return &next_;
+  return keep_.empty() ? nullptr : &keep_.back().img;
+}
+
+bool VkWeave::sourceFromDma(const GpuFrame &f, std::string *err) {
+  VkImg img{};
+  /* (v1.18) First with its modifier (the memory's order, stated); only if the card does not accept it, without. Without the
+     modifier the image is read in the order the card would choose for that size, which only matches sometimes: MEASURED on
+     28 Nov, a 3840x2160 window looked fine and one of 2048x1536 (Rodolfo's second screen: «se ve hortruible en la seguna
+     pantalla») or of 750x792 came out scrambled in blocks. What the first attempt says is left in the log, once */
+  std::string e1;
+  if (!dev_->importImage(f, img, &e1, false)) {
+    static bool dicho = false;
+    if (!dicho) {
+      dicho = true;
+      std::printf("[captura] el cuadro no se importo con su modificador (%s): se intenta sin el\n", e1.c_str());
+      std::fflush(stdout);
+    }
+    if (!dev_->importImageImplicit(f, img, err, err)) return false;
+  }
+  dev_->destroyImg(next_);
+  next_ = img;
+  return true;
+}
+
+bool VkWeave::sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, std::string *err) {
+  std::vector<uint8_t> buf;
+  const uint8_t *src = rgba;
+  if (!topFirst) {
+    buf.assign((size_t)w * (size_t)h * 4u, 0);
+    for (int y = 0; y < h; y++)
+      memcpy(&buf[(size_t)y * (size_t)w * 4u], rgba + (size_t)(h - 1 - y) * (size_t)w * 4u, (size_t)w * 4u);
+    src = buf.data();
+  }
+  VkImg img{};
+  if (!uploadRgba8(src, w, h, img, err)) return false;
+  dev_->destroyImg(next_);
+  next_ = img;
+  return true;
+}
+
+void VkWeave::setCorrections(const uint8_t *a, int aw, int ah, const uint8_t *b, int bw, int bh) {
+  if (!dev_ || (!a && !b)) return;
+  waitIdle();
+  std::string err;
+  if (a && !uploadR8(a, aw, ah, corrA_, &err)) std::fprintf(stderr, "[trama vk] mapa A: %s\n", err.c_str());
+  if (b && !uploadR8(b, bw, bh, corrB_, &err)) std::fprintf(stderr, "[trama vk] mapa B: %s\n", err.c_str());
+}
+
+void VkWeave::setAtlas(const std::vector<uint8_t> &px, int w, int h) {
+  atlasPx_ = px;
+  atlasW_ = w;
+  atlasH_ = h;
+  atlasDirty_ = true;
+}
+
+/* ------------------------------------------------------------------ frame
+   ------------------------------------------------------------------ */
+
+void VkWeave::fillUbo(uint8_t *dst) {
+  memset(dst, 0, kUboBytes);
+  CornerAttrs fa[4];
+  float mn = 1e30f;
+  for (int i = 0; i < 4; i++) {
+    fa[i] = lensCorner(field_, eye_, pw_, ph_, kNdc[i][0], kNdc[i][1]);
+    for (int c = 0; c < 3; c++) mn = mn < fa[i].v4[c] ? mn : fa[i].v4[c];
+  }
+  int v4min = (int)std::floor((double)mn);
+  float *v2 = (float *)(dst + kOffV2), *v3 = (float *)(dst + kOffV3), *v4 = (float *)(dst + kOffV4);
+  float *res = (float *)(dst + kOffRes), *t1 = (float *)(dst + kOffTun1), *t2 = (float *)(dst + kOffTun2),
+        *t3 = (float *)(dst + kOffTun3);
+  for (int i = 0; i < 4; i++) {
+    /* (v1.63) std140 gives each vec2 of an array 16 bytes too. Packed every 8 (since v0.7), the shader read TL, BL and two zeros: the part of the phase
+       that follows the eye was lost towards the bottom of the screen and had another slope (it read -0.000102 and -0.001021 cycles per
+       pixel, for -0.001250 and -0.000361) */
+    v2[i * 4 + 0] = fa[i].v2[0];
+    v2[i * 4 + 1] = fa[i].v2[1];
+    v3[i * 4 + 0] = fa[i].v3[0];
+    v3[i * 4 + 1] = fa[i].v3[1];
+    /* a vec3 in std140 takes 16 bytes: the fourth slot is unused */
+    for (int c = 0; c < 3; c++) v4[i * 4 + c] = fa[i].v4[c] - (float)v4min;
+  }
+  res[0] = (float)ext_.width;
+  res[1] = (float)ext_.height;
+  res[2] = tune_.filterSlope;
+  res[3] = tune_.xtalkFac;
+  t1[0] = tune_.xtalkDyn;
+  t1[1] = tune_.contrast;
+  t1[2] = tune_.corrAScale;
+  t1[3] = tune_.conv;
+  t2[0] = tune_.align;
+  t2[1] = tune_.pitch;
+  t2[2] = tune_.weave ? 1.0f : 0.0f;
+  t2[3] = tune_.swapLR ? 1.0f : 0.0f;
+  t3[0] = filasAbajo_;   /* it was the state of the corner indicator, which is no longer painted (v0.78) */
+  t3[1] = tune_.topBottom ? 1.0f : 0.0f;
+  t3[2] = srcFlipY_ ? 1.0f : 0.0f;
+  t3[3] = depthShift_;
+  float *t4 = (float *)(dst + kOffTun4);
+  t4[0] = (convOn_ && depthUsable_) ? 1.0f : 0.0f;   /* converter really active */
+  t4[1] = convGain_;                                 /* how much each eye shifts */
+  t4[2] = convRef_;                                  /* plane that stays still */
+  /* converter on but without a map yet (the first frame, or if the network fails): the shader has to paint the image WHOLE
+     and flat. If it falls in the side by side branch, two halves of the screen are seen next to each other, which was the
+     first thing noticed on turning the converter on. */
+  t4[3] = (convOn_ && !depthUsable_) ? 2.0f : 0.0f;
+  /* fine converter: what Samsung's program does after the map and was missing here.
+     ODYSSEYVK_DITHER  jitter of the shift in pixels (0.35 by default; 0 turns it off). Theirs is 0.25 px (dither_strength
+     0.01 over 25 px of
+                       travel).
+     ODYSSEYVK_TOPE    by default it limits each eye to what theirs limits: +12.67 px outwards and -9.98 px inwards (fraction of the width, read
+                       from the official config: virt.max_disparity 0.0033 / min_disparity -0.0026). With ODYSSEYVK_TOPE=0
+                       the limit is removed. */
+  float *t5 = (float *)(dst + kOffTun5);
+  /* Since v0.51 these two numbers are members of the viewer, not constants read once: the development window
+     (`odysseyvk-ajustes`, or `ctl ajuste`) moves them with the weave running. */
+  /* ODYSSEYVK_CANTO  width of the edge's bridge (0.004 by default). The smaller it is, the less shift is taken from an edge
+     where the map changes a lot: with the hole filling the map sets more edge, so this number is the one that decides how
+     much relief an object's border keeps. 0 in the shader means "the default", that is why it is always sent positive. */
+  t5[0] = temblorPx_;
+  /* (the workshop) ODYSSEYVK_TOPE_ESCALA=<x>: the limits by that factor, with --mapa-fijo too (which does not go through
+     the presets); the gain, with ODYSSEYVK_RELIEVE */
+  static const float topeTaller = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_TOPE_ESCALA");
+    return e ? (float)std::atof(e) : 0.0f;
+  }();
+  const float topeX = topeTaller > 0.0f ? topeTaller : topeEscala_;
+  t5[1] = conTope_ ? 12.67f * topeX : 0.0f;
+  t5[2] = conTope_ ? 9.98f * topeX : 0.0f;
+  t5[3] = cantoS_;
+  /* ODYSSEYVK_FASE_TEMBLOR  jitter of the weave's own phase, in lens cycles. 0 by default (as it came). With 0.1 the
+     weave's 4.3 px band goes down some five times (measured in tools/mide_franjas.py on the shader's very formula) and the
+     3D hardly moves, because the fundamental loses only 7 %. It serves to see whether the fine bands left with the relief
+     off come from the filter's sharp cut. */
+  float *t6 = (float *)(dst + kOffTun6);
+  t6[0] = faseTemblor_;
+  /* ODYSSEYVK_RAMPA_X and ODYSSEYVK_RAMPA_Y  clean phase ramp in cycles per panel pixel, the same for the three channels.
+     It moves the pitch of the written grid without touching anything else. Measured on the written frame
+     (tools/paso_rejilla.py, `weave --solid`, solid 3840x2160 frame; the target is what the Windows converter writes, kx
+     0.4501 = 2.2217 px = 0.34530 mm):
+       ramp 0         kx 0.4473  ky -0.1598  2.2358 px = 0.34744 mm  beat every 353 px = 54.9 mm
+       ramp -0.00283  kx 0.4501  ky -0.1598  2.2219 px = 0.34529 mm  beat every 3492 mm
+     "--pitch" (paso) also matches the pitch (0.995 -> kx 0.4500) but scales the whole lens ramp, and the offsets between
+     the red/green/blue channels go in there: it loosens the slant (ky -0.1589 instead of -0.1598). The ramp leaves the
+     slant exact, so that is the key. Limit +/-0.05 cycles per pixel: beyond that it is no longer fine tuning, it is another
+     grid. */
+  /* The keys `[` `]` (x) and `;` `'` (y) add rampaDX/rampaDY on top of what the configuration says, to be able to tune the
+     pitch looking at the screen without restarting anything. The total is still limited to +/-0.05. */
+  const auto topaRampa = [](float v) { return (v > -0.05f && v < 0.05f) ? v : (v >= 0.05f ? 0.05f : -0.05f); };
+  const float rrX = topaRampa(rampaBaseX_ + tune_.rampaDX);
+  const float rrY = topaRampa(rampaBaseY_ + tune_.rampaDY);
+  t6[1] = rrX;
+  t6[2] = rrY;
+  /* Workshop probe (ODYSSEYVK_PRUEBA): a free slot of the block, 0 = normal. With 1 the shader outputs the left eye's
+     sample, with 3 the same texture but with the 2D pass's coordinate, with 4 the filter's weight and with 6 the base
+     phase. It serves to see at which point of the computation an image with content becomes a sheet of a single colour. */
+  static const float kPruebaSombra = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_PRUEBA");
+    return e ? (float)std::atof(e) : 0.0f;
+  }();
+  /* The single-eye pattern (key `b`, v0.59) goes through the same slot with codes 12 and 13; the workshop probe, if
+     requested through the environment, rules over it. */
+  t6[3] = kPruebaSombra != 0.0f ? kPruebaSombra
+        : (tune_.unOjo == 1 ? 12.0f : (tune_.unOjo == 2 ? 13.0f : 0.0f));
+  /* Layers by depth. `tun7.x` how much what lies BEHIND the rest plane is stretched and `tun7.y` what comes out IN FRONT; 0
+     in the slot = without scaling (as always). The viewer starts these values from ODYSSEYVK_GAN_FONDO /
+     ODYSSEYVK_GAN_FRENTE (which come from `fondo` and `frente` in serve.conf) and the keys `j`/`k` and `u`/`i` move them on
+     the go, 0.05 at a time. The scaling goes before the limits per eye (+12.67 out / 9.98 in), so however much the
+     background is raised it never leaves Samsung's budget. */
+  static const float ganBaseFondo = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_GAN_FONDO");
+    const float v = e ? (float)std::atof(e) : 0.0f;
+    return (v >= 0.2f && v <= 2.0f) ? v : 0.0f;
+  }();
+  static const float ganBaseFrente = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_GAN_FRENTE");
+    const float v = e ? (float)std::atof(e) : 0.0f;
+    return (v >= 0.2f && v <= 2.0f) ? v : 0.0f;
+  }();
+  static const float empBaseFondo = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_EMP_FONDO");
+    const float v = e ? (float)std::atof(e) : 0.0f;
+    return (v >= -15.0f && v <= 15.0f) ? v : 0.0f;
+  }();
+  static const float empBaseFrente = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_EMP_FRENTE");
+    const float v = e ? (float)std::atof(e) : 0.0f;
+    return (v >= -15.0f && v <= 15.0f) ? v : 0.0f;
+  }();
+  float *t7 = (float *)(dst + kOffTun7);
+  /* As soon as a layer key is pressed the viewer's values rule; while none has been touched, serve.conf's rule.
+     `capaTocada` avoids the trap of going back to 0 with the key: without it, a push lowered to 0 would fall back on the
+     starting value. */
+  const bool capa = tune_.capaTocada;
+  t7[0] = (capa || tune_.ganFondo > 0.0f) ? tune_.ganFondo : ganBaseFondo;
+  t7[1] = (capa || tune_.ganFrente > 0.0f) ? tune_.ganFrente : ganBaseFrente;
+  t7[2] = capa ? tune_.empFondo : empBaseFondo;
+  t7[3] = capa ? tune_.empFrente : empBaseFrente;
+  /* The map's guided upscaling (v0.62, see mapaGuiado in weave.frag). ODYSSEYVK_JBU=0 turns it off and the cubic with the
+     usual edge trimming comes back; ODYSSEYVK_JBU_COLOR changes how much the colour of a map point has to resemble the
+     pixel's to count (0.06 in RGB 0..1). */
+  static const bool kJbu = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_JBU");
+    return !e || e[0] != '0';
+  }();
+  static const float kJbuColor = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_JBU_COLOR");
+    const float v = e ? (float)std::atof(e) : 0.06f;
+    return (v > 0.005f && v < 1.0f) ? v : 0.06f;
+  }();
+  float *t8 = (float *)(dst + kOffTun8);
+  t8[0] = kJbu ? 1.0f : 0.0f;
+  t8[1] = kJbuColor;
+  t8[2] = 0.8f;   /* width of the distance weight, in map points */
+  /* Smooth compression at the limits (v0.64, compSuave in weave.frag). ODYSSEYVK_COMPRESION=0 goes back to the usual clamp. */
+  static const bool kCompresion = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_COMPRESION");
+    return !e || e[0] != '0';
+  }();
+  t8[3] = kCompresion ? 1.0f : 0.0f;
+  /* Motion parallax (v0.67): set by the viewer on each frame with setParalaje. For the workshop, ODYSSEYVK_PARALAJE_FIJO
+     forces a value (-1..1) without tracking: with +1 the left view is the unshifted image and the right one carries double,
+     which is how it is checked with --dump. */
+  static const float kParalajeFijo = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_PARALAJE_FIJO");
+    const float v = e ? (float)std::atof(e) : 99.0f;
+    return (v >= -1.0f && v <= 1.0f) ? v : 99.0f;
+  }();
+  float *t9 = (float *)(dst + kOffTun9);
+  t9[0] = kParalajeFijo < 50.0f ? kParalajeFijo : paralaje_;
+  /* Detail enhancement on the subject (v0.68, realceSujeto in weave.frag). Strength 0.4, the Hub's default
+     (inpaint.detail.de_strength, which comes on there). ODYSSEYVK_DETALLE / `detalle` in serve.conf change it; 0 turns it
+     off. Limit 3, like the Hub's. */
+  static const float kDetalle = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_DETALLE");
+    std::string s = e ? e : "";
+    for (char &c : s)
+      if (c == ',') c = '.';
+    const float v = s.empty() ? 0.4f : (float)std::atof(s.c_str());
+    return (v >= 0.0f && v <= 3.0f) ? v : 0.4f;
+  }();
+  t9[1] = sujeto_;
+  t9[2] = kDetalle;
+  t9[3] = filasArriba_;
+  ((float *)(dst + kOffTun10))[0] = mediaFuente_ ? 1.0f : 0.0f;
+  ((float *)(dst + kOffTun10))[1] = cantosFinos_ ? 1.0f : 0.0f;
+  ((float *)(dst + kOffTun10))[2] = finoEnUso_ ? 1.0f : 0.0f;                 /* the refined depth is in uFino */
+  ((float *)(dst + kOffTun10))[3] = (cantosFinos_ && depthCanales_ == 4) ? exactDepth_ : 0.0f;   /* the map brings its image's colour */
+  float *t11 = (float *)(dst + kOffTun11);
+  t11[0] = franjaEntera_ ? 1.0f : 0.0f;
+  t11[1] = verProfundidad_ ? 1.0f : 0.0f;   /* the debug view (v1.12) */
+  t11[2] = verMezcla_;                      /* (v1.18) and how much of the image is seen over the map */
+  t11[3] = proporcion_;                     /* (v1.18) the full split one, at its proportion */
+  hazAlUbo(dst);   /* (v1.18) ShaderBeam: tun12 and tun13 */
+  memcpy(dst + kOffTun14, recuadro_, sizeof recuadro_);   /* (v1.18) the player's box */
+  if (nativeOut_) {
+    memcpy(dst + kOffTun16, colourM_, 12), memcpy(dst + kOffTun17, colourM_ + 3, 12), memcpy(dst + kOffTun18, colourM_ + 6, 12);
+    ((float *)(dst + kOffTun16))[3] = nativeColour_;
+    ((float *)(dst + kOffTun17))[3] = nativeParts_;
+  }
+  /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
+     crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even
+     GREY screen (the sampler's neutral) instead of an image, which is exactly the "I see the viewer grey, no image". None
+     should come out here (the lens's field, the keys and the network deliver finite numbers), but if one ever slips in, we
+     change it for the neutral and give notice: without this net the failure is silent and afterwards there is no way to
+     know where it came from. */
+  {
+    static const char *kMiembro[] = {"campo v2", "campo v3", "rampa v4", "res",      "tun1",
+                                     "tun2",      "tun3",       "tun4",       "tun5", "tun6",
+                                     "tun7",      "tun8",       "tun9", "tun10", "tun11", "tun12", "tun13", "tun14", "tun15", "tun16", "tun17", "tun18"};   /* one per vec4: if it is missing, a NaN there read out of bounds */
+    const float *fl = (float *)dst;
+    int malos = 0, primero = -1;
+    for (int i = 0; i < (int)(kUboBytes / 4); i++)
+      if (!std::isfinite((double)fl[i])) {
+        if (primero < 0) primero = i;
+        *(float *)(dst + i * 4) = 0.0f;
+        malos++;
+      }
+    static int avisos = 0;
+    if (malos && avisos < 4) {
+      avisos++;
+      const int off = primero * 4;
+      const char *cual = kMiembro[off < 192 ? off / 64 : (off < 208 ? 3 : 4 + (off - 208) / 16)];
+      std::fprintf(stderr,
+                   "[trama vk] %d parametros de la trama no eran un numero (el primero en %s, "
+                   "offset %d): se pusieron en 0 · cuadro %dx%d · conversor %.1f %.1f\n",
+                   malos, cual, off, pw_, ph_, t4[0], t4[3]);
+    }
+  }
+  if (std::getenv("ODYSSEY_UBO")) {
+    std::fprintf(stderr, "[ubo %p] res %.0fx%.0f slope %.6f xt %.6f xtD %.6f cons %.4f · paso %.6f tramado %.1f · ind %.1f · rampa %.5f %.5f · capas %.2f %.2f · empuje %+.1f %+.1f · v4 TL %.2f %.2f %.2f · conv %.4f plano %.4f dep %.4f · v2 %.4f %.4f corrA %.4f\n",
+                 this, res[0], res[1], res[2], res[3], t1[0], t1[1], t2[1], t2[2], t3[0], rrX, rrY, t7[0], t7[1], t7[2], t7[3], v4[0], v4[1], v4[2],
+                 t1[3], t4[2], t3[3], v2[0], v2[1], t1[2]);
+  }
+}
+
+/* (v1.18) the effects view: in the hole (in pixels of the swapchain image) the whole game at its proportion, black in what
+   is left over, the left half from the source and the right one from the effects' output (or from the source, without
+   them), and a white line in the middle. All copies on the card */
+void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo, const VkImg &fuente, VkImage conEfectos) {
+  const float W = (float)lienzo.width, H = (float)lienzo.height;
+  int rx = (int)std::lround(vista_[0] * W), ry = (int)std::lround(vista_[1] * H);
+  int rw = (int)std::lround(vista_[2] * W), rh = (int)std::lround(vista_[3] * H);
+  rx = std::max(0, std::min(rx, (int)W - 2)), ry = std::max(0, std::min(ry, (int)H - 2));
+  rw = std::max(2, std::min(rw, (int)W - rx)), rh = std::max(2, std::min(rh, (int)H - ry));
+  /* the game at its proportion, in the middle of the hole */
+  const float prop = (float)fuente.w / (float)std::max(1, fuente.h);
+  int iw = rw, ih = (int)std::lround(rw / prop);
+  if (ih > rh) ih = rh, iw = (int)std::lround(rh * prop);
+  iw &= ~1;
+  const int ix = rx + (rw - iw) / 2, iy = ry + (rh - ih) / 2;
+  /* the line (if there is one, `corte` > 0): to its left the source, to its right the effects' output, each one in its
+     place */
+  const int md = std::max(ix + 2, std::min(ix + iw - 2, (int)std::lround(vista_[4] * W)));
+  const int mf = std::max(1, std::min(fuente.w - 1, (int)std::lround((double)(md - ix) * fuente.w / std::max(1, iw))));
+  barrier(cb, destino, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+          VK_ACCESS_TRANSFER_WRITE_BIT);
+  auto copia = [&](VkImage desde, int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, VkFilter filtro) {
+    VkImageBlit bl{};
+    bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    bl.srcOffsets[0] = {sx0, sy0, 0}, bl.srcOffsets[1] = {sx1, sy1, 1};
+    bl.dstOffsets[0] = {dx0, dy0, 0}, bl.dstOffsets[1] = {dx1, dy1, 1};
+    vkCmdBlitImage(cb, desde, VK_IMAGE_LAYOUT_GENERAL, destino, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, filtro);
+  };
+  if (vistaSoloIzq_) {
+    /* (v1.23) the depth view with its line: on the left the source, on the right what the weave already painted */
+    copia(fuente.img, 0, 0, mf, fuente.h, ix, iy, md, iy + ih, VK_FILTER_LINEAR);
+    if (blanco_.valid()) copia(blanco_.img, 0, 0, 1, 1, md - 1, iy, md + 1, iy + ih, VK_FILTER_NEAREST);
+    barrier(cb, destino, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    return;
+  }
+  if (iw != rw || ih != rh) copia(black_.img, 0, 0, 1, 1, rx, ry, rx + rw, ry + rh, VK_FILTER_NEAREST);
+  /* (v1.23) the effects' output may measure more than the source (upscaling to 6K or 8K): its coordinates, in its own */
+  const int ew = conEfectos ? std::max(1, efectos_.anchoSalida()) : fuente.w, eh = conEfectos ? std::max(1, efectos_.altoSalida()) : fuente.h;
+  const int me = std::max(1, std::min(ew - 1, (int)std::lround((double)mf * ew / std::max(1, fuente.w))));
+  if (vista_[4] <= 0.0f) {
+    /* without a line (the panel's since the view is full screen): the whole game, with its effects if there are any */
+    copia(conEfectos ? conEfectos : fuente.img, 0, 0, ew, eh, ix, iy, ix + iw, iy + ih, VK_FILTER_LINEAR);
+  } else {
+    copia(fuente.img, 0, 0, mf, fuente.h, ix, iy, md, iy + ih, VK_FILTER_LINEAR);
+    copia(conEfectos ? conEfectos : fuente.img, me, 0, ew, eh, md, iy, ix + iw, iy + ih, VK_FILTER_LINEAR);
+    if (blanco_.valid()) copia(blanco_.img, 0, 0, 1, 1, md - 1, iy, md + 1, iy + ih, VK_FILTER_NEAREST);
+  }
+  barrier(cb, destino, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+          VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
+bool VkWeave::frame(std::string *err) {
+  if (!dev_ || !sc_ || lost_) return false;
+  if (atlasDirty_ && atlasW_ > 0) {
+    waitIdle();
+    std::string e2;
+    if (uploadR8(atlasPx_.data(), atlasW_, atlasH_, atlas_, &e2))
+      atlasDirty_ = false;
+    else
+      std::fprintf(stderr, "[interfaz] no se pudo subir el atlas: %s\n", e2.c_str());
+  }
+  if (!atlas_.valid()) { /* the HUD always needs a valid texture, even if there is no text */
+    static const uint8_t blanco[1] = {255};
+    std::string e3;
+    uploadR8(blanco, 1, 1, atlas_, &e3);
+  }
+  finoEnUso_ = cantosFinos_ && convOn_ && depthUsable_ && asegurarFino((int)ext_.width, (int)ext_.height);
+  fillUbo(uboData_);
+  cornersDirty_ = false;
+  if (hud_.size() > kMaxHudVerts) hud_.resize(kMaxHudVerts);
+
+  /* the slot due: the semaphore and the command buffer go with the slot, not with the image */
+  size_t slotIdx = frameNo_ % slots_.size();
+  FrameSlot &s = slots_[slotIdx];
+  /* first we wait for this slot's previous frame: that way the semaphore we pass to vkAcquireNextImageKHR is free
+     (VUID-vkAcquireNextImageKHR-semaphore-01779) */
+  auto msDesde = [](std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  };
+  const auto tValla0 = std::chrono::steady_clock::now();
+  vkWaitForFences(dev_->device(), 1, &s.fence, VK_TRUE, UINT64_MAX);
+  tiempos_.vallaMax = std::max(tiempos_.vallaMax, msDesde(tValla0));
+
+  vkResetFences(dev_->device(), 1, &s.fence);
+  /* this slot's previous frame has finished: its two timestamps are ready */
+  const uint32_t marca0 = (uint32_t)(slotIdx * 2);
+  if (marcas_ && marca0 + 1 < 16 && slotIdx < marcasPuestas_.size() && marcasPuestas_[slotIdx]) {
+    uint64_t m[2] = {0, 0};
+    if (vkGetQueryPoolResults(dev_->device(), marcas_, marca0, 2, sizeof m, m, sizeof(uint64_t),
+                              VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
+        m[1] >= m[0]) {
+      const double ms = (double)(m[1] - m[0]) * periodoMarcaNs_ / 1e6;
+      if (ms < 1000.0) {
+        tiempos_.gpuMax = std::max(tiempos_.gpuMax, ms);
+        gpuSuma_ += ms;
+        tiempos_.gpuN++;
+      }
+    }
+  }
+
+  uint32_t idx = 0;
+  const auto tAdq0 = std::chrono::steady_clock::now();
+  VkResult r = vkAcquireNextImageKHR(dev_->device(), sc_, UINT64_MAX, s.sem, VK_NULL_HANDLE, &idx);
+  tiempos_.adquirirMax = std::max(tiempos_.adquirirMax, msDesde(tAdq0));
+  if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
+    lost_ = true;
+    return false;
+  }
+  if (r != VK_SUCCESS) {
+    if (err) *err = std::string("vkAcquireNextImageKHR: ") + vkResultName(r);
+    if (r == VK_ERROR_SURFACE_LOST_KHR) lost_ = true;
+    return false;
+  }
+  if (idx >= imgs_.size()) return false;
+
+  /* the new source comes in; the previous one is released only if no other slot is using it */
+  if (next_.valid()) keep_.push_back({next_, (int)(gen_++)}), next_ = VkImg{};
+  int prevGen = s.gen;
+  int useGen = keep_.empty() ? -1 : keep_.back().gen;
+  s.gen = useGen;
+  if (prevGen >= 0) {
+    bool otros = false;
+    for (size_t i = 0; i < slots_.size(); i++)
+      if ((int)i != (int)slotIdx && slots_[i].gen == prevGen) otros = true;
+    if (!otros) {
+      for (size_t i = 0; i < keep_.size(); i++)
+        if (keep_[i].gen == prevGen) {
+          dev_->destroyImg(keep_[i].img);
+          keep_.erase(keep_.begin() + (long)i);
+          break;
+        }
+    }
+  }
+  VkImageView srcView = black_.view;
+  const VkImg *fuenteImg = nullptr;
+  for (const Keep &k : keep_)
+    if (k.gen == useGen) srcView = k.img.view, fuenteImg = &k.img;
+  if (fuenteGenerada_) srcView = fuenteGenerada_;   /* (v1.18) a generated frame of the video */
+  /* (v1.18) the ReShade effects: the weave reads their output. They are run with each new frame of the source, or if a
+     setting changed or an effect carries time. And over the video's generated frames too (not before: «son solo de juegos»,
+     and with effects on videos the real one came out with them and the generated ones without: it flickered) */
+  bool correrEfectos = false;
+  const bool genConImg = fuenteGenerada_ && fuenteGeneradaImg_ && fuenteGeneradaW_ > 0 && fuenteGeneradaH_ > 0;
+  const int efW = genConImg ? fuenteGeneradaW_ : (fuenteImg ? fuenteImg->w : 0), efH = genConImg ? fuenteGeneradaH_ : (fuenteImg ? fuenteImg->h : 0);
+  if (genConImg || (!fuenteGenerada_ && fuenteImg && fuenteImg->valid())) {
+    VkImageView salidaEf = VK_NULL_HANDLE;
+    if (efectos_.preparar(efW, efH, &salidaEf)) {
+      /* (v1.18) and with a new map if some effect reads the depth: MEASURED on 28 Nov with a photo as the source, the chain
+         ran once, before the first map, and DisplayDepth stayed «sin profundidad del 3D» for ever (the same with a paused
+         game) */
+      /* (the last thing that went through the chain has to be what is going to be shown: this generated one, or the real
+         one and not a generated one) */
+      correrEfectos = (genConImg ? fuenteGenerada_ != efectosDeGenerada_ : (useGen != efectosGen_ || efectosDeGenerada_ != VK_NULL_HANDLE)) ||
+                      efectos_.sucia() || (efectos_.conProfundidad() && depthUsable_ && mapaGen_ != efectosMapaGen_);
+      if (efectosEnPantalla_) srcView = salidaEf;   /* (v1.18) otherwise, only for the effects view */
+    } else {
+      efectosGen_ = -1;
+    }
+  }
+
+  /* the slot's descriptors */
+  writeWeaveSet(s.weave, srcView, s.ubo, finoEnUso_ ? fino_.view : VK_NULL_HANDLE);
+  writeHudSet(s.hud, atlas_.view);
+  /* The refining pass is only repeated if something it depends on changed (the image, the map or the relief's numbers):
+     with a 30 fps video on a 120 Hz panel it is three out of four frames saved, and with the image still, all of them. */
+  bool pintarFino = false;
+  if (finoEnUso_) {
+    uint8_t pre[kUboBytes];
+    uboDelAfinado(pre);
+    std::vector<uint8_t> firma;
+    firma.insert(firma.end(), pre + kOffRes, pre + kOffRes + 8);
+    firma.insert(firma.end(), pre + kOffTun3, pre + kOffTun9);
+    firma.insert(firma.end(), pre + kOffTun10, pre + kOffTun10 + 16);
+    firma.insert(firma.end(), pre + kOffTun11 + 12, pre + kOffTun11 + 16);   /* (v1.18) the split one's proportion */
+    firma.insert(firma.end(), pre + kOffTun14, pre + kOffTun14 + 16);        /* (v1.18) and the player's box */
+    const uint64_t marcas[3] = {(uint64_t)(int64_t)useGen, mapaGen_, (uint64_t)(uintptr_t)fuenteGenerada_};
+    firma.insert(firma.end(), (const uint8_t *)marcas, (const uint8_t *)marcas + sizeof marcas);
+    static const bool kSiempre = entornoOdyssey("ODYSSEYVK_AFINAR_SIEMPRE") != nullptr;
+    pintarFino = kSiempre || firma != finoFirma_;
+    if (pintarFino) {
+      finoFirma_ = std::move(firma);
+      writeWeaveSet(s.weavePre, srcView, s.uboPre);
+      void *p = nullptr;
+      if (vkMapMemory(dev_->device(), s.uboPreMem, 0, kUboBytes, 0, &p) == VK_SUCCESS) {
+        memcpy(p, pre, kUboBytes);
+        vkUnmapMemory(dev_->device(), s.uboPreMem);
+      }
+      finoHechos_++;
+    } else {
+      finoAhorrados_++;
+    }
+  }
+
+  /* parameters and geometry, written in the slot's mapped memory (we already waited for its fence) */
+  {
+    void *p = nullptr;
+    if (vkMapMemory(dev_->device(), s.uboMem, 0, kUboBytes, 0, &p) == VK_SUCCESS) {
+      memcpy(p, uboData_, kUboBytes);
+      vkUnmapMemory(dev_->device(), s.uboMem);
+    }
+    if (!hud_.empty() &&
+        vkMapMemory(dev_->device(), s.vboMem, 0, (VkDeviceSize)hud_.size() * sizeof(HudVertex), 0, &p) == VK_SUCCESS) {
+      memcpy(p, hud_.data(), hud_.size() * sizeof(HudVertex));
+      vkUnmapMemory(dev_->device(), s.vboMem);
+    }
+  }
+
+  VkCommandBuffer cb = s.cmd;
+  vkResetCommandBuffer(cb, 0);
+  VkCommandBufferBeginInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  if (vkBeginCommandBuffer(cb, &cbi) != VK_SUCCESS) {
+    if (err) *err = "vkBeginCommandBuffer falló";
+    return false;
+  }
+  const bool conMarcas = marcas_ && marca0 + 1 < 16 && slotIdx < marcasPuestas_.size();
+  if (conMarcas) {
+    vkCmdResetQueryPool(cb, marcas_, marca0, 2);
+    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, marcas_, marca0);
+  }
+  barrier(cb, nativeOut_ ? present_.img : imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+
+  /* (v1.24) the source's crops that were requested (the upscaling measures with them): their copy, in this same command
+     list */
+  cuadro_++;
+  if (recEstado_ == 1 && fuenteImg && fuenteImg->valid() && recorte_.valid()) grabarRecortes(cb, *fuenteImg);
+  /* (v1.26) the network's new map, before anything reads it; and the small copy requested for the next pass */
+  if (mapaPorCopiar_ && depth_.valid() && mapStage_) grabarMapa(cb), mapaPorCopiar_ = false;
+  if (chicoEstado_ == 1) {
+    std::string e;
+    if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, false, 0.0f, &e)) {
+      grabarPaseChico(cb);
+      chicoEstado_ = 2, chicoCuadro_ = cuadro_, chicoHueco_ = slotIdx;
+    } else {
+      chicoEstado_ = 0;
+    }
+  }
+
+  /* (v1.18) the effects, before anything that reads the source */
+  if (correrEfectos) {
+    /* (v1.18) the effects' depth: the previous frame's refined one if there is one (with the map's edge on the image's edge
+       and in two bytes; this frame's is painted later, below) and the source fills the screen (the refining goes at screen
+       size); otherwise, the map. MEASURED on 28 Nov with the map alone: around Cyberpunk's weapon the occlusion
+       (qUINT_mxao) left stains on the street, because the map's edge does not fall on the weapon's */
+    const VkImage efEntrada = genConImg ? fuenteGeneradaImg_ : fuenteImg->img;   /* (v1.18) the generated one, or the real one */
+    const bool conFino = finoEnUso_ && finoPintado_ && fino_.valid() && depthUsable_ && efW == finoW_ && efH == finoH_;
+    if (conFino)
+      efectos_.grabar(cb, efEntrada, efW, efH, fino_.img, finoW_, finoH_, true);
+    else
+      efectos_.grabar(cb, efEntrada, efW, efH, depthUsable_ && depth_.valid() ? depth_.img : VK_NULL_HANDLE, depthW_, depthH_);
+    if (genConImg) efectosDeGenerada_ = fuenteGenerada_, efectosEnGenerados_++;
+    else efectosGen_ = useGen, efectosDeGenerada_ = VK_NULL_HANDLE;
+    efectosMapaGen_ = mapaGen_;
+  }
+
+  /* pass 0: the source's depth with the edge in its place (only with the fine edges) */
+  if (pintarFino) pasoFino(cb, s.weavePre), finoPintado_ = true;
+
+  VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  att.imageView = nativeOut_ ? present_.view : views_[idx];
+  att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  ri.renderArea = {{0, 0}, ext_};
+  ri.layerCount = 1;
+  ri.colorAttachmentCount = 1;
+  ri.pColorAttachments = &att;
+
+  VkViewport vpc{0.0f, 0.0f, (float)ext_.width, (float)ext_.height, 0.0f, 1.0f};
+  VkRect2D scis{{0, 0}, ext_};
+  vkCmdSetViewport(cb, 0, 1, &vpc);
+  vkCmdSetScissor(cb, 0, 1, &scis);
+
+  /* (v1.18) the effects preview: on top of the weave and under the interface; if it covers the whole screen, the weave is
+     not painted (it is not rendered twice) */
+  /* (v1.18) with a generated frame of the video in front too (not before: with frame generation the view only came out on
+     the real frame, one in four) */
+  const bool conVista = swapCopiable_ && vista_[2] > 0.0f && vista_[3] > 0.0f && (genConImg || (!fuenteGenerada_ && fuenteImg && fuenteImg->valid()));
+  const bool vistaTapa = conVista && !vistaSoloIzq_ && vista_[0] <= 0.001f && vista_[1] <= 0.001f && vista_[0] + vista_[2] >= 0.999f && vista_[1] + vista_[3] >= 0.999f;
+
+  /* pass 1: the weave, a full-screen triangle */
+  vkCmdBeginRendering(cb, &ri);
+  if (!vistaTapa) {
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weavePipe_);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &s.weave, 0, nullptr);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+  }
+  vkCmdEndRendering(cb);
+
+  if (conVista) {
+    VkImg generado;   /* the generated frame, as the view's source: its image and its size */
+    generado.img = fuenteGeneradaImg_, generado.w = fuenteGeneradaW_, generado.h = fuenteGeneradaH_;
+    pintarVista(cb, nativeOut_ ? present_.img : imgs_[idx], ext_, genConImg ? generado : *fuenteImg, efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
+  }
+
+  /* pass 2: the interface on top, keeping what was drawn */
+  if (!hud_.empty() && atlas_.valid()) {
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe_);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudLay_, 0, 1, &s.hud, 0, nullptr);
+    const HudPush pc = hudPush(ext_);
+    vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, &pc);
+    VkDeviceSize off = 0;
+    vkCmdBindVertexBuffers(cb, 0, 1, &s.vbo, &off);
+    vkCmdDraw(cb, (uint32_t)hud_.size(), 1, 0, 0);
+    vkCmdEndRendering(cb);
+  }
+  drawCursor(cb, ri, att, s.weave, ext_);   /* (v1.58) */
+  if (nativeOut_) drawNativeOut(cb, idx);   /* (v1.66) */
+
+  barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0);
+  if (conMarcas) {
+    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marcas_, marca0 + 1);
+    marcasPuestas_[slotIdx] = true;
+  }
+  if (vkEndCommandBuffer(cb) != VK_SUCCESS) {
+    if (err) *err = "vkEndCommandBuffer falló";
+    return false;
+  }
+
+  VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  sub.waitSemaphoreCount = 1;
+  sub.pWaitSemaphores = &s.sem;
+  sub.pWaitDstStageMask = &waitStage;
+  sub.commandBufferCount = 1;
+  sub.pCommandBuffers = &cb;
+  r = vkQueueSubmit(dev_->queue(), 1, &sub, s.fence);
+  if (r != VK_SUCCESS) {
+    if (err) *err = std::string("vkQueueSubmit: ") + vkResultName(r);
+    return false;
+  }
+  VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+  pi.swapchainCount = 1;
+  pi.pSwapchains = &sc_;
+  pi.pImageIndices = &idx;
+  const auto tPre0 = std::chrono::steady_clock::now();
+  r = vkQueuePresentKHR(dev_->queue(), &pi);
+  tiempos_.presentarMax = std::max(tiempos_.presentarMax, msDesde(tPre0));
+  tiempos_.n++;
+  if (hazPuesto()) {   /* (v1.18) ShaderBeam: the next refresh, the next strip */
+    hazCuenta_++;
+    if (haz_.porSiSolo()) hazBeam_.tick();
+  }
+  if (hazEncendido() && haz_.porSiSolo()) {   /* (v1.70) the brightness: the gain with the beam, or while its pace is looked for; the usual one aside */
+    const auto t = std::chrono::steady_clock::now();
+    const float dt = std::min(0.1f, std::chrono::duration<float>(t - hazLuzAt_).count()), to = hazDrive_.aside ? 1.0f : haz_.ganancia;
+    hazLuzAt_ = t;
+    const float step = 0.5f * dt;   /* from half to whole, in a second */
+    hazLuz_ = hazLuz_ < to ? std::min(to, hazLuz_ + step) : std::max(to, hazLuz_ - step);
+  } else {   /* by hand: what is being painted, so that going to automatic starts from there */
+    hazLuz_ = !hazEncendido() ? 1.0f : haz_.modo == haz::BfiSimple ? 1.0f / std::max(1.0f, hazN_) : haz_.ganancia;
+    hazLuzAt_ = std::chrono::steady_clock::now();
+  }
+  if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
+    lost_ = true;
+    return false;
+  }
+  if (r != VK_SUCCESS) {
+    if (err) *err = std::string("vkQueuePresentKHR: ") + vkResultName(r);
+    return false;
+  }
+  frameNo_++;
+  return true;
+}
+
+VkWeave::TiemposCuadro VkWeave::tomaTiempos() {
+  TiemposCuadro t = tiempos_;
+  t.gpuMedia = t.gpuN ? gpuSuma_ / (double)t.gpuN : 0.0;
+  tiempos_ = TiemposCuadro{};
+  gpuSuma_ = 0.0;
+  return t;
+}
+
+/* ---------------- the map's refining pass (v0.89) ---------------- The image where the refined depth is drawn: of the size
+   of what is going to be painted and with the swapchain's format (that way the same weave pipeline is valid). It always
+   lives in the GENERAL layout: it is written in one pass and read in the next one of the same frame, with a barrier in
+   between, without changing its layout. */
+bool VkWeave::asegurarFino(int w, int h) {
+  if (fino_.valid() && finoW_ == w && finoH_ == h) return true;
+  if (!dev_ || w <= 0 || h <= 0) return false;
+  waitIdle();
+  dev_->destroyImg(fino_);
+  fino_ = VkImg{};
+  finoW_ = finoH_ = 0;
+  finoFirma_.clear();
+  finoPintado_ = false;
+  std::string e;
+  bool ok = dev_->createImage(w, h, fmt_, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, fino_, &e);
+  if (ok) {
+    VkCommandBuffer cb = dev_->beginOneTime(&e);
+    ok = cb != VK_NULL_HANDLE;
+    if (ok) {
+      barrier(cb, fino_.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_READ_BIT);
+      ok = dev_->endOneTime(cb, &e);
+    }
+  }
+  if (!ok) {
+    dev_->destroyImg(fino_);
+    fino_ = VkImg{};
+    if (!finoAvisado_) {
+      std::fprintf(stderr, "[conversor] no hay imagen para afinar el mapa (%s): los cantos se afinan dentro de la "
+                           "propia trama, que cuesta bastante mas\n", e.c_str());
+      finoAvisado_ = true;
+    }
+    return false;
+  }
+  finoW_ = w, finoH_ = h;
+  return true;
+}
+
+/* The refining pass's parameters: the frame's, with the «refining pass» flag (tun4.w = 3), the window of its image's size
+   and without the flag that the refined depth is already done. */
+void VkWeave::uboDelAfinado(uint8_t *dst) const {
+  memcpy(dst, uboData_, kUboBytes);
+  float *res = (float *)(dst + kOffRes);
+  res[0] = (float)finoW_, res[1] = (float)finoH_;
+  ((float *)(dst + kOffTun4))[3] = 3.0f;
+  ((float *)(dst + kOffTun10))[2] = 0.0f;
+  ((float *)(dst + kOffTun12))[0] = 0.0f;   /* (v1.18) the beam only on the output: the refining writes the depth */
+}
+
+/* (v1.18) ShaderBeam (haz.h) */
+void VkWeave::ponerHaz(const haz::Ajustes &a, double hzPanel) {
+  /* (v1.25) the BFI, in whole refreshes. (v1.70) By itself, the Hz are the drive's */
+  const float n = a.porSiSolo() ? hazN_ : haz::refrescosDe(a.modo, hzPanel, a.hz);
+  const bool antes = hazEncendido();
+  if (a == haz_ && n == hazN_ && hzPanel == hazHzPanel_) return;
+  /* the slider is followed at once; only going aside and coming back is little by little */
+  if (a.porSiSolo() && haz_.porSiSolo() && a.ganancia != haz_.ganancia && !hazDrive_.aside) hazLuz_ = a.ganancia;
+  haz_ = a;
+  hazN_ = n;
+  hazHzPanel_ = hzPanel;
+  if (hazEncendido() && !antes) hazCuenta_ = 0, hazBeam_ = haz::Beam{};   /* it starts from the top */
+  if (hazEncendido() && haz_.porSiSolo())
+    std::printf("[shaderbeam] CRT beam by itself: it goes with the frames that come out, on the panel at %.0f Hz · gain %.2f · scan %d\n", hzPanel,
+                (double)haz_.ganancia, haz_.barrido);
+  else if (hazEncendido())
+    std::printf("[shaderbeam] %s: CRT a %.1f Hz sobre el panel a %.0f Hz = %.3f refrescos por cuadro%s · ganancia %.2f · "
+                "gamma %.2f · barrido %d\n",
+                haz_.modo == haz::BfiSimple ? "BFI simple" : "haz del CRT", haz::hzReales(hzPanel, hazN_), hzPanel, (double)hazN_,
+                std::fabs(hazN_ - std::floor(hazN_ + 0.5f)) > 1e-4f && std::fabs(hazN_ - std::floor(hazN_ + 0.5f)) < 0.002f
+                    ? " (con el desliz contra la retencion del LCD)" : "",
+                (double)haz_.ganancia, (double)haz_.gamma, haz_.barrido);
+  else if (antes)
+    std::printf("[shaderbeam] apagado\n");
+  std::fflush(stdout);
+}
+
+/* (v1.70) */
+void VkWeave::hazPulso(const haz::Drive &d, int lost) {
+  if (!haz_.porSiSolo()) return;
+  hazDrive_ = d;
+  if (!d.ready) return;
+  hazN_ = (float)d.n;
+  hazBeam_.setGroup(d.group);
+  if (lost > 0) hazBeam_.skip(d.n, lost);
+  hazBeam_.follow(d.counted, d.frame);
+  hazBeam_.onSide(d.side, d.takeOn);
+  hazBeam_.plan(d.n, d.off);
+  hazN_ = (float)hazBeam_.refreshes();   /* (v1.71) the stretch it paints is what it advances, nudge and all */
+}
+
+void VkWeave::hazAlUbo(uint8_t *dst) const {
+  float *t12 = (float *)(dst + kOffTun12), *t13 = (float *)(dst + kOffTun13), *t15 = (float *)(dst + kOffTun15);
+  t12[0] = t12[1] = t12[2] = t12[3] = 0.0f;
+  t13[0] = t13[1] = t13[2] = t13[3] = 0.0f;
+  t15[0] = t15[1] = t15[2] = t15[3] = 0.0f;
+  if (!hazPuesto()) {
+    /* (v1.70) by itself and waiting, or aside: without the beam, and with the brightness on its way (hazLuz_): nothing jumps. At 1 there is
+       nothing to do and nothing is spent */
+    if (hazEncendido() && haz_.porSiSolo() && hazLuz_ < 1.0f) t12[0] = (float)haz::Crt, t12[1] = 1.0f, t12[3] = hazLuz_, t13[0] = -haz::kExactGamma;
+    return;
+  }
+  const uint64_t k = hazFijo_ >= 0 ? (uint64_t)hazFijo_ : hazCuenta_;
+  const float n = hazFijo_ >= 0 ? hazRefrescos() : hazN_;   /* (v1.71) the measurement goes with the nominal one, without nudges */
+  haz::Fase f = haz::fase(k, n);
+  if (haz_.porSiSolo() && hazFijo_ < 0) f.raster = (float)hazBeam_.phase, f.ciclo = (double)hazBeam_.cycle, f.cicloNuevo = hazBeam_.fresh;   /* (v1.70) */
+  t12[0] = (float)haz_.modo;
+  t12[1] = n;
+  t12[2] = f.raster;
+  t12[3] = haz_.porSiSolo() && hazFijo_ < 0 ? hazLuz_ : haz_.ganancia;
+  t13[0] = haz_.porSiSolo() ? -haz::kExactGamma : haz_.gamma;   /* (v1.70) negative: a plain power, the light adds up exactly */
+  t13[1] = (float)haz_.barrido;
+  t13[2] = f.cicloNuevo ? 1.0f : 0.0f;   /* simple BFI: each frame's first refresh, lit */
+  /* the debug view: 1 + where the test bars are at (one step per CRT refresh) */
+  t13[3] = haz_.depura ? 1.0f + haz::corrimientoBarras(f.ciclo) : 0.0f;
+  /* (v1.25) and where it goes: the line, the band of the bars and from where they are painted (the panel's hole) */
+  t15[0] = hazZona_.raya, t15[1] = hazZona_.bandaY0(), t15[2] = hazZona_.bandaY1(), t15[3] = hazZona_.x;
+}
+
+void VkWeave::pasoFino(VkCommandBuffer cb, VkDescriptorSet set) {
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.oldLayout = b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+  b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  b.image = fino_.img;
+  b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  /* what the previous frame's weave read is no longer needed: now it is written over */
+  b.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
+                       nullptr, 0, nullptr, 1, &b);
+  VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  att.imageView = fino_.view;
+  att.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+  att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  const VkExtent2D ext{(uint32_t)finoW_, (uint32_t)finoH_};
+  VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  ri.renderArea = {{0, 0}, ext};
+  ri.layerCount = 1;
+  ri.colorAttachmentCount = 1;
+  ri.pColorAttachments = &att;
+  VkViewport vp{0.0f, 0.0f, (float)finoW_, (float)finoH_, 0.0f, 1.0f};
+  VkRect2D sc{{0, 0}, ext};
+  vkCmdSetViewport(cb, 0, 1, &vp);
+  vkCmdSetScissor(cb, 0, 1, &sc);
+  vkCmdBeginRendering(cb, &ri);
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weavePipe_);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &set, 0, nullptr);
+  vkCmdDraw(cb, 3, 1, 0, 0);
+  vkCmdEndRendering(cb);
+  /* and what was just written is read by the weave in the next pass */
+  b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                       nullptr, 0, nullptr, 1, &b);
+}
+
+/* Off-screen frame. Draws the weave and the interface in an image of the panel's size and copies it to the CPU. It presents
+   nothing: it serves for --dump and to compare Vulkan's drawing with OpenGL's frame by frame. */
+bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) {
+  if (!dev_ || pw_ <= 0 || ph_ <= 0) {
+    if (err) *err = "el trazador no está listo";
+    return false;
+  }
+  waitIdle();
+  if (!atlas_.valid()) {
+    static const uint8_t blanco[1] = {255};
+    uploadR8(blanco, 1, 1, atlas_, nullptr);
+  }
+  finoEnUso_ = !copiaPura && cantosFinos_ && convOn_ && depthUsable_ && asegurarFino(pw_, ph_);
+  fillUbo(uboData_);
+  if (copiaPura) {
+    /* the shader's copy pass outputs the source as it is, without the lens's field or weave: that way one sees whether a
+       flat frame comes from the incoming image or from the weave's computations */
+    ((float *)(uboData_ + kOffTun4))[3] = 1.0f;
+    ((float *)(uboData_ + kOffTun12))[0] = 0.0f;   /* (v1.18) and without ShaderBeam's beam */
+  }
+  cornersDirty_ = false;
+
+  VkExtent2D ext{(uint32_t)pw_, (uint32_t)ph_};
+  VkImg tgt{};
+  if (!dev_->createImage(pw_, ph_, fmt_,
+                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         tgt, err))
+    return false;
+
+  const VkDeviceSize pxBytes = (VkDeviceSize)pw_ * (VkDeviceSize)ph_ * 4u;
+  VkBuffer stage = VK_NULL_HANDLE, ubo = VK_NULL_HANDLE, vbo = VK_NULL_HANDLE;
+  VkDeviceMemory stageMem = VK_NULL_HANDLE, uboMem = VK_NULL_HANDLE, vboMem = VK_NULL_HANDLE;
+  bool ok = crearBufferDeLectura(dev_, pxBytes, stage, stageMem, err);
+  ok = ok && dev_->uploadBytes(uboData_, kUboBytes, ubo, uboMem, err);
+  HudVertex vacio{};
+  const void *hv = hud_.empty() ? (const void *)&vacio : (const void *)hud_.data();
+  VkDeviceSize hbytes = hud_.empty() ? sizeof(HudVertex) : (VkDeviceSize)hud_.size() * sizeof(HudVertex);
+  ok = ok && dev_->uploadBytes(hv, hbytes, vbo, vboMem, err);
+
+  VkImageView srcView = keep_.empty() ? black_.view : keep_.back().img.view;
+  /* (v1.18) with the effects already run on this source, the capture comes out like the screen: with them */
+  if (efectosEnPantalla_ && !keep_.empty() && keep_.back().gen == efectosGen_ && efectos_.vistaSalida()) srcView = efectos_.vistaSalida();
+  VkDescriptorSet wset = ok ? newSet(srcSetLay_) : VK_NULL_HANDLE;
+  VkDescriptorSet hset = ok ? newSet(hudSetLay_) : VK_NULL_HANDLE;
+  if (ok && (!wset || !hset)) {
+    if (err) *err = "el charco de descriptores no da para un cuadro fuera de pantalla";
+    ok = false;
+  }
+  /* this loose frame's refining pass, with its own bindings and parameters */
+  VkDescriptorSet wsetPre = VK_NULL_HANDLE;
+  VkBuffer uboPre = VK_NULL_HANDLE;
+  VkDeviceMemory uboPreMem = VK_NULL_HANDLE;
+  if (ok && finoEnUso_) {
+    uint8_t pre[kUboBytes];
+    uboDelAfinado(pre);
+    wsetPre = newSet(srcSetLay_);
+    if (!wsetPre || !dev_->uploadBytes(pre, kUboBytes, uboPre, uboPreMem, err)) {
+      if (err && err->empty()) *err = "el charco de descriptores no da para el pase de afinado";
+      ok = false;
+    } else {
+      writeWeaveSet(wsetPre, srcView, uboPre);
+    }
+    finoFirma_.clear();   /* what is left in the image belongs to this loose frame: the next real one repaints it */
+  }
+  if (ok) {
+    writeWeaveSet(wset, srcView, ubo, finoEnUso_ ? fino_.view : VK_NULL_HANDLE);
+    writeHudSet(hset, atlas_.view);
+  }
+
+  VkCommandBuffer cb = ok ? dev_->beginOneTime(err) : VK_NULL_HANDLE;
+  if (!cb) ok = false;
+  if (ok) {
+    /* (v1.26) the map not copied yet (each frame's command list does it): the dump wants it now */
+    if (mapaPorCopiar_ && depth_.valid() && mapStage_) grabarMapa(cb), mapaPorCopiar_ = false;
+    barrier(cb, tgt.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    if (finoEnUso_) pasoFino(cb, wsetPre);
+
+    VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    att.imageView = tgt.view;
+    att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, ext};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &att;
+
+    VkViewport vpc{0.0f, 0.0f, (float)ext.width, (float)ext.height, 0.0f, 1.0f};
+    VkRect2D scis{{0, 0}, ext};
+    vkCmdSetViewport(cb, 0, 1, &vpc);
+    vkCmdSetScissor(cb, 0, 1, &scis);
+
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weavePipe_);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &wset, 0, nullptr);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRendering(cb);
+
+    /* (v1.18) the effects view comes out in the capture too, as on the screen */
+    if (!copiaPura && vista_[2] > 0.0f && vista_[3] > 0.0f && !fuenteGenerada_ && !keep_.empty() && keep_.back().img.valid())
+      pintarVista(cb, tgt.img, ext, keep_.back().img,
+                  keep_.back().gen == efectosGen_ && efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
+
+    if (!hud_.empty() && atlas_.valid()) {
+      VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+      mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+      mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+      vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0,
+                           nullptr, 0, nullptr);
+      att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+      vkCmdBeginRendering(cb, &ri);
+      vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe_);
+      vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudLay_, 0, 1, &hset, 0, nullptr);
+      const HudPush pc = hudPush(ext);
+      vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, &pc);
+      VkDeviceSize off = 0;
+      vkCmdBindVertexBuffers(cb, 0, 1, &vbo, &off);
+      vkCmdDraw(cb, (uint32_t)hud_.size(), 1, 0, 0);
+      vkCmdEndRendering(cb);
+    }
+    drawCursor(cb, ri, att, wset, ext);   /* (v1.58) */
+
+    barrier(cb, tgt.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    VkBufferImageCopy cp{};
+    cp.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    cp.imageExtent = {ext.width, ext.height, 1};
+    vkCmdCopyImageToBuffer(cb, tgt.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stage, 1, &cp);
+    if (!dev_->endOneTime(cb, err)) ok = false;
+  }
+
+  if (ok) {
+    void *p = nullptr;
+    if (vkMapMemory(dev_->device(), stageMem, 0, pxBytes, 0, &p) != VK_SUCCESS) {
+      if (err) *err = "no se pudo leer el cuadro";
+      ok = false;
+    } else {
+      out.assign((size_t)pxBytes, 0);
+      const uint8_t *src = (const uint8_t *)p;
+      /* the panel's swapchain is B8G8R8A8: we convert it to RGBA for the PNG */
+      const bool bgra = (fmt_ == VK_FORMAT_B8G8R8A8_UNORM || fmt_ == VK_FORMAT_B8G8R8A8_SRGB);
+      for (size_t i = 0; i < (size_t)pxBytes; i += 4) {
+        if (bgra) {
+          out[i] = src[i + 2];
+          out[i + 1] = src[i + 1];
+          out[i + 2] = src[i];
+        } else {
+          out[i] = src[i];
+          out[i + 1] = src[i + 1];
+          out[i + 2] = src[i + 2];
+        }
+        out[i + 3] = 255;
+      }
+      vkUnmapMemory(dev_->device(), stageMem);
+    }
+  }
+
+  /* release what was borrowed */
+  if (dev_) {
+    VkDescriptorSet par[2] = {wset, hset};
+    if (wset && hset) vkFreeDescriptorSets(dev_->device(), pool_, 2, par);
+    if (wsetPre) vkFreeDescriptorSets(dev_->device(), pool_, 1, &wsetPre);
+    if (uboPre) vkDestroyBuffer(dev_->device(), uboPre, nullptr);
+    if (uboPreMem) vkFreeMemory(dev_->device(), uboPreMem, nullptr);
+    if (stage) vkDestroyBuffer(dev_->device(), stage, nullptr);
+    if (stageMem) vkFreeMemory(dev_->device(), stageMem, nullptr);
+    if (ubo) vkDestroyBuffer(dev_->device(), ubo, nullptr);
+    if (uboMem) vkFreeMemory(dev_->device(), uboMem, nullptr);
+    if (vbo) vkDestroyBuffer(dev_->device(), vbo, nullptr);
+    if (vboMem) vkFreeMemory(dev_->device(), vboMem, nullptr);
+    dev_->destroyImg(tgt);
+  }
+  return ok;
+}
+
+/* ---------------- converter of normal video to 3D ---------------- The depth model works with a small copy of the image.
+   Reducing it here, on the GPU itself, costs almost nothing and avoids bringing down the whole frame's 33 MB: it brings
+   down one MB. */
+
+bool VkWeave::prepareConverter(int sz, std::string *err) {
+  if (!dev_) {
+    if (err) *err = "el trazador no está listo";
+    return false;
+  }
+  if (sz < 16) sz = 16;
+  if (small_.valid() && smallW_ == sz) return true;
+  waitIdle();
+  chicoEstado_ = 0;   /* (v1.26) */
+  std::string e2;
+  if (!dev_->createImage(sz, sz, fmt_,
+                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, small_, &e2)) {
+    if (err) *err = "imagen pequena del conversor: " + e2;
+    return false;
+  }
+  const VkDeviceSize pxBytes = (VkDeviceSize)sz * (VkDeviceSize)sz * 4u;
+  if (!crearBufferDeLectura(dev_, pxBytes, smallStage_, smallStageMem_, &e2)) {
+    if (err) *err = "buffer de paso del conversor: " + e2;
+    return false;
+  }
+  /* this fixed pass's parameters are always the same: window of the copy's size and weave off (in that mode the program
+     passes the whole image, without halves) */
+  uint8_t ub[kUboBytes];
+  memset(ub, 0, sizeof ub);
+  float *res = (float *)(ub + kOffRes);
+  res[0] = (float)sz, res[1] = (float)sz;
+  ((float *)(ub + kOffTun4))[3] = 1.0f;   /* pure copy from the beginning */
+  (void)0;   /* the fine parameters are set in readSmall, frame by frame */
+  if (!dev_->uploadBytes(ub, sizeof ub, smallUbo_, smallUboMem_, &e2)) {
+    if (err) *err = "buffer uniforme del conversor: " + e2;
+    return false;
+  }
+  smallSet_ = newSet(srcSetLay_);
+  if (!smallSet_) {
+    if (err) *err = "no hay sitio en el charco de descriptores para el conversor";
+    return false;
+  }
+  writeWeaveSet(smallSet_, black_.view, smallUbo_);   /* leave them written from the beginning */
+  smallW_ = sz, smallH_ = sz;
+  return true;
+}
+
+int VkWeave::fuenteAncho() const {
+  const VkImg *f = next_.valid() ? &next_ : (!keep_.empty() ? &keep_.back().img : nullptr);
+  return f && f->valid() ? f->w : 0;
+}
+int VkWeave::fuenteAlto() const {
+  const VkImg *f = next_.valid() ? &next_ : (!keep_.empty() ? &keep_.back().img : nullptr);
+  return f && f->valid() ? f->h : 0;
+}
+
+/* (v1.18) each crop is copied from the source (which is in GENERAL) to its place in an RGBA8 image of our own, without a
+   filter and at its size (the copy converts the format: from BGRA or 10 bits RGBA8 comes out), and from there it comes down
+   to the CPU.
+   (v1.24) In three steps and without waiting for the card: pedirRecortes notes which ones; frame() records the copy in that
+   frame's command list (grabarRecortes); tomarRecortes reads them when that list has finished (the frame slots are few and
+   before using one again its fence is waited for: once as many frames as slots plus one have gone by, it is done) */
+bool VkWeave::pedirRecortes(const int *x0, const int *y0, int n, int lado, std::string *err) {
+  if (!dev_ || n <= 0 || lado <= 0 || recEstado_ != 0) return false;
+  const int aw = lado * n, ah = lado;
+  if (!recorte_.valid() || recorte_.w != aw || recorte_.h != ah) {
+    waitIdle();   /* only the first time (or if the size changes): the image and the buffer are created */
+    if (recorte_.valid()) dev_->destroyImg(recorte_);
+    if (recorteStage_) vkDestroyBuffer(dev_->device(), recorteStage_, nullptr);
+    if (recorteStageMem_) vkFreeMemory(dev_->device(), recorteStageMem_, nullptr);
+    recorteStage_ = VK_NULL_HANDLE, recorteStageMem_ = VK_NULL_HANDLE;
+    if (!dev_->createImage(aw, ah, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT, recorte_, err)) return false;
+    if (!crearBufferDeLectura(dev_, (VkDeviceSize)aw * (VkDeviceSize)ah * 4u, recorteStage_, recorteStageMem_, err)) return false;
+  }
+  recX_.assign(x0, x0 + n), recY_.assign(y0, y0 + n);
+  recN_ = n, recLado_ = lado, recEstado_ = 1;
+  return true;
+}
+
+void VkWeave::grabarRecortes(VkCommandBuffer cb, const VkImg &fuente) {
+  const int lado = recLado_, aw = lado * recN_;
+  if (fuente.w < lado || fuente.h < lado) return;
+  barrier(cb, recorte_.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+  for (int k = 0; k < recN_; k++) {
+    const int x = std::max(0, std::min(fuente.w - lado, recX_[(size_t)k])), y = std::max(0, std::min(fuente.h - lado, recY_[(size_t)k]));
+    VkImageBlit bl{};
+    bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    bl.srcOffsets[0] = {x, y, 0}, bl.srcOffsets[1] = {x + lado, y + lado, 1};
+    bl.dstOffsets[0] = {k * lado, 0, 0}, bl.dstOffsets[1] = {(k + 1) * lado, lado, 1};
+    vkCmdBlitImage(cb, fuente.img, VK_IMAGE_LAYOUT_GENERAL, recorte_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+  }
+  barrier(cb, recorte_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+          VK_ACCESS_TRANSFER_READ_BIT);
+  VkBufferImageCopy cp{};
+  cp.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  cp.imageExtent = {(uint32_t)aw, (uint32_t)lado, 1};
+  vkCmdCopyImageToBuffer(cb, recorte_.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, recorteStage_, 1, &cp);
+  recEstado_ = 2, recCuadro_ = cuadro_;
+}
+
+bool VkWeave::tomarRecortes(std::vector<uint8_t> &rgba) {
+  if (recEstado_ != 2 || cuadro_ < recCuadro_ + (uint64_t)slots_.size() + 1) return false;
+  const int lado = recLado_, n = recN_, aw = lado * n;
+  const VkDeviceSize bytes = (VkDeviceSize)aw * (VkDeviceSize)lado * 4u;
+  recEstado_ = 0;
+  void *p = nullptr;
+  if (vkMapMemory(dev_->device(), recorteStageMem_, 0, bytes, 0, &p) != VK_SUCCESS) return false;
+  /* from the row of crops to one after another */
+  rgba.resize((size_t)bytes);
+  const uint8_t *src = (const uint8_t *)p;
+  const size_t fila = (size_t)lado * 4;
+  for (int k = 0; k < n; k++)
+    for (int y = 0; y < lado; y++)
+      memcpy(&rgba[((size_t)k * (size_t)lado + (size_t)y) * fila], src + ((size_t)y * (size_t)aw + (size_t)k * (size_t)lado) * 4, fila);
+  vkUnmapMemory(dev_->device(), recorteStageMem_);
+  return true;
+}
+
+/* (v1.26) THE SMALL COPY AND THE MAP, WITHOUT STOPPING THE DRAWING. Rodolfo: «el framegen da stutters si esta junto al
+   upscaling en videos» (and before, «noto pequeños stutters en el video»). The log of 29 Nov, in stretches of 5 s at 165 Hz
+   (a refresh every 6.06 ms): without frame generation, the viewer's loop did not go past one refresh in 91 to 100 % of the
+   stretches («leer» 1.6 to 2.4 ms); with it, only in 0 to 40 % («leer» 2.8 to 4.0 ms, «subir» 3), with upscaling or without
+   it, and worse at 6K. The two things that get longer are these two, six times per second each: reading the small copy for
+   the network and uploading the map it returns. Both waited for the whole card (`vkDeviceWaitIdle`) and then sent their
+   command list and waited for it, in the drawing thread; with the card also generating frames and upscaling, the wait
+   grows. Now they go like the upscaling's crops (v1.24): the small copy is painted and copied INSIDE the next frame's
+   command list and picked up a few frames later (`pedirChico`, `tomarChico`), and the map is left in its buffer and that
+   same list copies it before anything reads it. The network gets the frame some 4 refreshes later (24 ms at 165 Hz). The
+   usual reading (`readSmall`) is left for whoever asks for it on its own (the kind of video), and cancels the requested one
+   if there was one */
+bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero, std::string *err) {
+  /* the same parameters as the large pass, but with the copy's window, the weave off and the converter off: that way the
+     copy comes out clean and with the same orientation as the source */
+  {
+    uint8_t ub[kUboBytes];
+    memcpy(ub, uboData_, sizeof ub);
+    float *res = (float *)(ub + kOffRes);
+    res[0] = (float)smallW_, res[1] = (float)smallH_;
+    float *t2 = (float *)(ub + kOffTun2);
+    t2[2] = 0.0f;
+    float *t4 = (float *)(ub + kOffTun4);
+    t4[0] = 0.0f;
+    t4[3] = 1.0f;   /* pure copy: without the lens's field or weave */
+    /* (v1.70) nor the beam: until here the network and the detectors saw what ShaderBeam lit on that refresh, a strip over black */
+    memset(ub + kOffTun12, 0, 16), memset(ub + kOffTun13, 0, 16);
+    if (entera) ((float *)(ub + kOffTun10))[0] = 0.0f;   /* the whole frame, even if the converter uses half the source */
+    if (anchoEntero > 0.0f) {
+      /* (v1.18) without deforming: the shader takes its place from gl_FragCoord / res, so it is enough to tell it another
+         width */
+      res[0] = anchoEntero;
+      ((float *)(ub + kOffTun11))[3] = 0.0f;
+      memset(ub + kOffTun14, 0, 16);
+    }
+    void *q = nullptr;
+    if (vkMapMemory(dev_->device(), smallUboMem_, 0, kUboBytes, 0, &q) != VK_SUCCESS) {
+      if (err) *err = "no se pudo actualizar los parametros de la copia pequena";
+      return false;
+    }
+    memcpy(q, ub, kUboBytes);
+    vkUnmapMemory(dev_->device(), smallUboMem_);
+  }
+  /* we write the complete set of bindings, not only the image: the corrections and the depth map change over time and an
+     unwritten binding lets garbage be read in the parameters */
+  writeWeaveSet(smallSet_, srcView, smallUbo_);
+  return true;
+}
+void VkWeave::grabarPaseChico(VkCommandBuffer cb) {
+  barrier(cb, small_.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  att.imageView = small_.view;
+  att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  ri.renderArea = {{0, 0}, {(uint32_t)smallW_, (uint32_t)smallH_}};
+  ri.layerCount = 1;
+  ri.colorAttachmentCount = 1;
+  ri.pColorAttachments = &att;
+  VkViewport vpc{0.0f, 0.0f, (float)smallW_, (float)smallH_, 0.0f, 1.0f};
+  VkRect2D scis{{0, 0}, {(uint32_t)smallW_, (uint32_t)smallH_}};
+  vkCmdSetViewport(cb, 0, 1, &vpc);
+  vkCmdSetScissor(cb, 0, 1, &scis);
+  vkCmdBeginRendering(cb, &ri);
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weavePipe_);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &smallSet_, 0, nullptr);
+  vkCmdDraw(cb, 3, 1, 0, 0);
+  vkCmdEndRendering(cb);
+  barrier(cb, small_.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+  VkBufferImageCopy cp{};
+  cp.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  cp.imageExtent = {(uint32_t)smallW_, (uint32_t)smallH_, 1};
+  vkCmdCopyImageToBuffer(cb, small_.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, smallStage_, 1, &cp);
+}
+bool VkWeave::leerChico(std::vector<uint8_t> &rgba, std::string *err) {
+  const VkDeviceSize pxBytes = (VkDeviceSize)smallW_ * (VkDeviceSize)smallH_ * 4u;
+  void *p = nullptr;
+  if (vkMapMemory(dev_->device(), smallStageMem_, 0, pxBytes, 0, &p) != VK_SUCCESS) {
+    if (err) *err = "no se pudo leer la copia pequena";
+    return false;
+  }
+  rgba.resize((size_t)pxBytes);
+  const uint8_t *src = (const uint8_t *)p;
+  const bool bgra = (fmt_ == VK_FORMAT_B8G8R8A8_UNORM || fmt_ == VK_FORMAT_B8G8R8A8_SRGB);
+  for (size_t i = 0; i < (size_t)pxBytes; i += 4) {
+    if (bgra) {
+      rgba[i] = src[i + 2];
+      rgba[i + 1] = src[i + 1];
+      rgba[i + 2] = src[i];
+    } else {
+      rgba[i] = src[i];
+      rgba[i + 1] = src[i + 1];
+      rgba[i + 2] = src[i + 2];
+    }
+    rgba[i + 3] = 255;
+  }
+  vkUnmapMemory(dev_->device(), smallStageMem_);
+  return true;
+}
+bool VkWeave::pedirChico(std::string *err) {
+  if (!dev_ || !small_.valid() || !smallSet_) {
+    if (err) *err = "el conversor no está preparado";
+    return false;
+  }
+  if (chicoEstado_ == 0) chicoEstado_ = 1;
+  return true;
+}
+bool VkWeave::tomarChico(std::vector<uint8_t> &rgba) {
+  /* recorded in frame chicoCuadro_: its command list has finished when its slot has been used again (frame() waits for its
+     fence) */
+  if (chicoEstado_ != 2) return false;
+  bool lista = cuadro_ >= chicoCuadro_ + slots_.size() + 1;
+  /* (v1.30) or before, as soon as the card finished that list: while its slot has not been used again, its fence is that
+     frame's, and it is looked at without waiting. Waiting for the slot's whole turn was 4 or 5 refreshes (24 to 30 ms at
+     165 Hz, 67 to 83 at 60) between requesting the copy and having it: MEASURED in the separate compositor at 60 Hz, with
+     24 maps per second requested 7.6 came out. The copy is the image the map is made with: what it takes to arrive is how
+     far the map is behind what is seen */
+  if (!lista && cuadro_ > chicoCuadro_ && cuadro_ < chicoCuadro_ + slots_.size() && chicoHueco_ < slots_.size() &&
+      slots_[chicoHueco_].fence && vkGetFenceStatus(dev_->device(), slots_[chicoHueco_].fence) == VK_SUCCESS)
+    lista = true;
+  if (!lista) return false;
+  chicoEstado_ = 0;
+  std::string e;
+  return leerChico(rgba, &e);
+}
+void VkWeave::grabarMapa(VkCommandBuffer cb) {
+  barrier(cb, depth_.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+          VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkBufferImageCopy reg{};
+  reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  reg.imageExtent = {(uint32_t)depthW_, (uint32_t)depthH_, 1};
+  vkCmdCopyBufferToImage(cb, mapStage_, depth_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  barrier(cb, depth_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+          VK_ACCESS_SHADER_READ_BIT);
+}
+
+bool VkWeave::readSmall(std::vector<uint8_t> &rgba, std::string *err, bool entera, float anchoEntero) {
+  if (!dev_ || !small_.valid() || !smallSet_) {
+    if (err) *err = "el conversor no está preparado";
+    return false;
+  }
+  chicoEstado_ = 0;   /* (v1.26) the one requested without waiting, if there was one, is cancelled: this one uses its same image and its same buffer */
+  /* we read on the CPU: first we make sure the card is not using any of this */
+  waitIdle();
+  /* the picture the network is due is the same one that is going to be drawn: it may be a frame that has not yet gone
+     through frame() (next_) or the last one that did (keep_) */
+  const VkImg *fuente = next_.valid() ? &next_ : (!keep_.empty() ? &keep_.back().img : &black_);
+  if (!prepararChico(fuente->view, entera, anchoEntero, err)) return false;
+  VkCommandBuffer cb = dev_->beginOneTime(err);
+  if (!cb) return false;
+  grabarPaseChico(cb);
+  if (!dev_->endOneTime(cb, err)) return false;
+  return leerChico(rgba, err);
+}
+
+bool VkWeave::setDepthMap(const uint8_t *g, int w, int h, std::string *err) {
+  if (!dev_ || !g || w <= 0 || h <= 0) {
+    if (err) *err = "mapa de profundidad vacio";
+    return false;
+  }
+  const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h;
+  const VkDeviceSize nrg = n * 2;
+
+  /* Before uploading anything, each eye gets its own map: the parallax shift leaves behind an object's edge a hole without
+     colour (in Samsung's program it is covered by warp.least_hole, warp.hole_edge and inpaint.push/pull). Here the MAP is
+     filled in the destination place and with the guard that the nearest surface wins, which is what removes the smeared
+     edge. See src/hoyos.cpp and tools/prueba_hoyos.cpp, which measures it without looking at the panel. ODYSSEYVK_HOYOS=0
+     turns it off: the two channels then carry the raw map, which is exactly what v0.35 did. */
+  static const bool conHoyos = hoyosActivo();
+  mapRG_.resize((size_t)nrg);
+  int huecos = 0;
+  const auto tHoyos0 = std::chrono::steady_clock::now();
+  if (conHoyos && !cantosFinos_) {
+    /* convGain_ is in screen units; multiplied by the map's width it becomes points of the map itself, which is the measure
+       we spread in */
+    rellenarVistas(g, w, convGain_ * (float)w, convRef_, mapRG_.data(), &huecos);
+  } else {
+    for (VkDeviceSize i = 0; i < n; i++) { mapRG_[2 * i] = g[i]; mapRG_[2 * i + 1] = g[i]; }
+  }
+  msHoyos_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tHoyos0).count();
+  if (entornoOdyssey("ODYSSEYVK_MEDIR") && (++mapasContados_ % 30 == 1))
+    std::fprintf(stderr, "[medir] huecos rellenados %d de %lld puntos (%.2f%%) en %.1f ms\n", huecos,
+                 (long long)(2 * n), 100.0 * (double)huecos / (double)(2 * n), msHoyos_);
+  return subirMapaRG(mapRG_.data(), w, h, err);
+}
+
+/* The map already spread in its two channels (one per eye, with the holes filled). Since v0.69 the viewer brings it done
+   from the network's thread: filling the holes here, in the drawing thread, took from 0.5 to 17 ms depending on whether it
+   fought the network for the CPU, and each time it went past 8 a refresh was lost. */
+bool VkWeave::setDepthMapRG(const uint8_t *rg, int w, int h, std::string *err) {
+  if (!dev_ || !rg || w <= 0 || h <= 0) {
+    if (err) *err = "mapa de profundidad vacio";
+    return false;
+  }
+  return subirMapaRG(rg, w, h, err);
+}
+
+bool VkWeave::setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *err) {
+  if (!dev_ || !rgba || w <= 0 || h <= 0) {
+    if (err) *err = "mapa de profundidad vacio";
+    return false;
+  }
+  return subirMapaRG(rgba, w, h, err, 4);
+}
+
+bool VkWeave::subirMapaRG(const uint8_t *rg, int w, int h, std::string *err, int canales) {
+  const VkDeviceSize nrg = (VkDeviceSize)w * (VkDeviceSize)h * (VkDeviceSize)canales;
+  mapaGen_++;
+  if (!depth_.valid() || depthW_ != w || depthH_ != h || depthCanales_ != canales) {
+    /* the first time, or if the model's size changes: new image and staging buffer to its measure */
+    waitIdle();   /* (v1.26) only here: the previous image may be in the hands of a frame in flight */
+    mapaPorCopiar_ = false;
+    if (mapStage_) {
+      vkDestroyBuffer(dev_->device(), mapStage_, nullptr);
+      vkFreeMemory(dev_->device(), mapStageMem_, nullptr);
+      mapStage_ = VK_NULL_HANDLE;
+      mapStageMem_ = VK_NULL_HANDLE;
+    }
+    if (!uploadR8(rg, w, h, depth_, err, canales == 4 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8_UNORM, canales))
+      return false;
+    depthCanales_ = canales;
+    if (!dev_->createBuffer(nrg, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, mapStage_,
+                            mapStageMem_, err))
+      return false;
+    depthW_ = w, depthH_ = h;
+  } else {
+    /* and now we only move bytes inside the same image: creating and deleting an image on each frame ended up leaving the
+       card without device memory */
+    void *p = nullptr;
+    if (vkMapMemory(dev_->device(), mapStageMem_, 0, nrg, 0, &p) != VK_SUCCESS) {
+      if (err) *err = "no se pudo preparar el mapa de profundidad";
+      return false;
+    }
+    memcpy(p, rg, (size_t)nrg);
+    vkUnmapMemory(dev_->device(), mapStageMem_);
+    /* (v1.26) and its copy to the image goes in the next frame's command list (grabarMapa), without waiting for the card
+       here */
+    mapaPorCopiar_ = true;
+  }
+  depthUsable_ = true;
+  return true;
+}
+
+/* The saliency grid for the debug view (v1.12). Like the map: the image is created the first time (or if the side changes)
+   and then only bytes are copied through a fixed staging buffer. */
+bool VkWeave::setSaliencia(const uint8_t *s, int lado, std::string *err) {
+  if (!dev_ || !s || lado <= 0) {
+    if (err) *err = "rejilla de saliencia vacia";
+    return false;
+  }
+  waitIdle();   /* the previous one may be in the hands of a frame in flight */
+  const VkDeviceSize n = (VkDeviceSize)lado * (VkDeviceSize)lado;
+  if (!sal_.valid() || salLado_ != lado) {
+    if (salStage_) vkDestroyBuffer(dev_->device(), salStage_, nullptr);
+    if (salStageMem_) vkFreeMemory(dev_->device(), salStageMem_, nullptr);
+    salStage_ = VK_NULL_HANDLE;
+    salStageMem_ = VK_NULL_HANDLE;
+    if (!uploadR8(s, lado, lado, sal_, err)) return false;
+    if (!dev_->createBuffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, salStage_,
+                            salStageMem_, err))
+      return false;
+    salLado_ = lado;
+    return true;
+  }
+  void *p = nullptr;
+  if (vkMapMemory(dev_->device(), salStageMem_, 0, n, 0, &p) != VK_SUCCESS) {
+    if (err) *err = "no se pudo preparar la rejilla de saliencia";
+    return false;
+  }
+  memcpy(p, s, (size_t)n);
+  vkUnmapMemory(dev_->device(), salStageMem_);
+  VkCommandBuffer cb = dev_->beginOneTime(err);
+  if (!cb) return false;
+  barrier(cb, sal_.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+          VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkBufferImageCopy reg{};
+  reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  reg.imageExtent = {(uint32_t)lado, (uint32_t)lado, 1};
+  vkCmdCopyBufferToImage(cb, salStage_, sal_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  barrier(cb, sal_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+          VK_ACCESS_SHADER_READ_BIT);
+  return dev_->endOneTime(cb, err);
+}

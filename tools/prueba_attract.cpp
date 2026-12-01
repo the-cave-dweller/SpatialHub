@@ -1,0 +1,121 @@
+/* prueba_attract.cpp — the panel at rest (src/attract.h), without a window: when the covers come and go, where each one is, and the head.
+
+     g++ -std=c++17 -O2 -Isrc tools/prueba_attract.cpp -o /tmp/prueba_attract && /tmp/prueba_attract */
+#include "attract.h"
+
+#include <cstdio>
+
+static int bad = 0;
+static void check(bool ok, const char *what) {
+  std::printf("%s %s\n", ok ? "ok  " : "BAD ", what);
+  bad += !ok;
+}
+
+int main() {
+  using namespace attract;
+  char t[200];
+  check(waitFor(15, true) == 15 && waitFor(15, false) == 60 && waitFor(0, true) == 0 && waitFor(0, false) == 0 && waitFor(90, false) == 90, "15 s in Juegos, a minute at least in the others, 0 is never");
+  {   /* it comes after the wait, not before, and goes when it is woken */
+    Rest r;
+    double came = -1.0;
+    for (double x = 0.0; x < 30.0; x += 0.01) if (r.step(x, 2.0, 15.0, true)) came = x;
+    std::snprintf(t, sizeof t, "touched at 2 s, it comes at %.2f", came);
+    check(std::fabs(came - 17.0) < 0.02 && r.phase == Rest::On, t);
+    r.wake(30.0);
+    check(r.phase == Rest::Leaving && std::fabs(r.amount(30.0) - 1.0) < 1e-9, "woken, it leaves from where it was");
+    r.step(30.0 + kLeave + 0.01, 30.0, 15.0, true);
+    check(r.phase == Rest::Off && r.amount(31.0) == 0.0, "and it is gone");
+  }
+  {   /* half way in */
+    Rest r;
+    r.step(15.0, 0.0, 15.0, true);
+    const double half = r.amount(15.0 + 0.5 * kEnter);
+    r.wake(15.0 + 0.5 * kEnter);
+    const double after = r.amount(15.0 + 0.5 * kEnter);
+    std::snprintf(t, sizeof t, "woken half way in: %.3f and %.3f", half, after);
+    check(std::fabs(half - after) < 1e-9 && half > 0.3 && half < 0.7, t);
+    r.wake(15.0 + 0.5 * kEnter + 0.1);
+    check(r.amount(15.0 + 0.5 * kEnter + 0.1) < after, "waking it again does not bring it back");
+  }
+  {   /* something opens while it is out */
+    Rest r;
+    r.step(15.0, 0.0, 15.0, true);
+    r.step(20.0, 0.0, 15.0, true);
+    r.step(20.1, 0.0, 15.0, false);
+    check(r.phase == Rest::Leaving, "with something half done it goes");
+    Rest n;
+    bool came = false;
+    for (double x = 0.0; x < 200.0; x += 0.1) came = came || n.step(x, 0.0, 0.0, true) || n.step(x, 0.0, 15.0, false);
+    check(!came, "never with 0 seconds nor when it may not");
+  }
+  {   /* the turn: still, and then to the next one, without jumps */
+    double last = 0.0, fastest = 0.0;
+    bool back = false;
+    for (double x = 0.0; x < 120.0; x += 1.0 / 60.0) {
+      const double a = turn(x);
+      back = back || a < last - 1e-12, fastest = std::max(fastest, (a - last) * 60.0), last = a;
+    }
+    std::snprintf(t, sizeof t, "the turn never goes back and passes %.2f covers a second at most", fastest);
+    check(!back && fastest < 1.2, t);
+    check(turn(kStay * 0.9) == 0.0 && std::fabs(turn((kStay + kPass) * 3.0) - 3.0) < 1e-9, "it stays on each one");
+  }
+  for (int n : {3, 4, 5, 6, 14, 24}) {   /* the ring: one in the middle, the nearest the biggest, none twice */
+    const double W = 3840, H = 2160;
+    int seen = 0, middle = 0;
+    bool order = true, inside = true;
+    double lastZ = 1e9;
+    for (double d = 0.0; d <= reach(n); d += 0.25) {
+      const Pose p = onRing(d, W, H, n, 0.0);
+      order = order && p.z <= lastZ + 1e-9, lastZ = p.z;
+    }
+    for (int k = 0; k < n; k++) {
+      const double d = away(k, 7.0, n);
+      inside = inside && d >= -0.5 * n - 1e-9 && d <= 0.5 * n + 1e-9;
+      seen += onRing(d, W, H, n, 0.0).alpha > 0.0, middle += std::fabs(d) < 1e-9;
+    }
+    std::snprintf(t, sizeof t, "%d covers: %d seen, %d in the middle", n, seen, middle);
+    check(middle == 1 && order && inside && seen >= std::min(n, 3) - 1 && seen <= 10, t);
+  }
+  {   /* from the grid and back to it, exactly */
+    Pose grid, ring = onRing(1.0, 3840, 2160, 6, 3.0);
+    grid.x = -900, grid.y = 300, grid.h = 480;
+    const Pose a = between(grid, ring, 0.0, 1.0), b = between(grid, ring, 1.0, 1.0);
+    check(a.x == grid.x && a.y == grid.y && a.h == grid.h && std::fabs(b.x - ring.x) < 1e-9 && std::fabs(b.yaw - ring.yaw) < 1e-9, "it leaves from its box in the grid and goes back to it");
+  }
+  {   /* the head */
+    Head h;
+    double step = 0.0, last = 0.0;
+    for (int k = 0; k < 120; k++) h.follow(true, 25.0, 0.0, 60.0, 1.0 / 60.0), step = std::max(step, std::fabs(h.x - last)), last = h.x;
+    std::snprintf(t, sizeof t, "a head 25 cm to the right: %.2f, at most %.3f a frame", h.x, step);
+    check(h.x > 0.9 && h.x <= 1.0 && step < 0.15, t);
+    for (int k = 0; k < 30; k++) h.follow(false, 0, 0, 0, 1.0 / 60.0);
+    const double soon = h.x;
+    for (int k = 0; k < 600; k++) h.follow(false, 0, 0, 0, 1.0 / 60.0);
+    check(soon > 0.4 && std::fabs(h.x) < 0.01, "without a face, back to the middle and slowly");
+    Pose p, q;
+    double pitch = 0.0, pitch2 = 0.0;
+    towardsHead(p, pitch, 0.0, 0.0, 2160);
+    check(p.x == 0.0 && p.yaw == 0.0 && pitch == 0.0, "in the middle nothing is tilted");
+    towardsHead(q, pitch2, 5.0, -5.0, 2160);
+    check(std::fabs(q.yaw + kHeadYaw) < 1e-12 && std::fabs(pitch2 - kHeadPitch) < 1e-12 && q.x < 0.0, "and it has a limit");
+  }
+  {   /* (v1.81) what is being played: its cover and its text, the two in the middle and inside any screen */
+    bool inside = true, apart = true, centred = true;
+    const double sizes[5][2] = {{3840, 2160}, {1600, 1200}, {3440, 1440}, {1280, 720}, {5120, 1440}};
+    for (const auto &s : sizes)
+      for (double part : {0.1, 0.5, 1.0}) {
+        const double W = s[0], H = s[1], tw = part * playingTextRoom(W, H);
+        for (double u = 0.0; u < 30.0; u += 0.37) {
+          const Playing p = playing(H, tw, true, u);
+          const double w = p.cover.h * 2.0 / 3.0, left = p.cover.x - 0.5 * w, right = p.textX + 0.5 * tw;
+          inside = inside && left > -0.5 * W + 0.04 * H && right < 0.5 * W - 0.04 * H && std::fabs(p.cover.y) + 0.5 * p.cover.h < 0.40 * H;
+          apart = apart && p.textX - 0.5 * tw - (p.cover.x + 0.5 * w) > 0.05 * H;
+          centred = centred && std::fabs(left + right) < 1.0;
+        }
+      }
+    check(inside && apart && centred, "what is being played: the cover and its text, in the middle, apart and inside the screen");
+    check(playing(2160, 600, false, 3.0).textX == 0.0 && playing(2160, 0, true, 3.0).cover.x == 0.0, "without a cover the text alone, and without a text the cover alone");
+  }
+  std::printf("%s\n", bad ? "FAILED" : "all right");
+  return bad != 0;
+}

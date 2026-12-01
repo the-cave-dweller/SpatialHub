@@ -1,0 +1,162 @@
+#pragma once
+/* haz.h — (v1.18) ShaderBeam in the 3D viewer: the "Blur Busters CRT Beam Simulator" on every panel refresh.
+   Rodolfo, pointing at https://github.com/mausimus/ShaderBeam: «create this one too».
+
+   ShaderBeam (mausimus, MIT) is a Windows program that captures the desktop and repaints it full screen on every refresh of
+   the monitor with Mark Rejhon's (Blur Busters) and Timothy Lottes's CRT beam simulator (MIT 2024), or with a simple BFI
+   (one refresh with the image and the rest black). An LCD or OLED panel keeps each frame still for its whole time (sample
+   and hold) and the eye, which follows what moves, sees it smeared: at 60 frames, 16.7 ms of trail. The simulator lights on
+   each refresh only the band the beam would be crossing and spreads what does not fit (the bright pixels) over the
+   following refreshes: much less trail, at the cost of brightness.
+
+   It is not a ReShade effect: effects run once per game frame and this has to run once per panel refresh (2.75 refreshes
+   per frame with a game at 60 on the G90XF at 165 Hz). That is why it is in the weave (shaders/weave.frag, haz()), which
+   the viewer already presents at the panel's pace (FIFO), and not in the effect chain.
+   From ShaderBeam it takes: both modes, the gain against blur, the gamma, the scan direction, the slip against LCD
+   retention (only when the refreshes per frame are an even integer, as its "Auto" does) and changing the frame only at the
+   start of each CRT refresh (its NewInputRequired). Its "frame-ahead" mode: the three frames the shader reads are the same
+   one, the last. Not taken: its capture (here the image is already in the viewer), the slow motion, the benchmark or the
+   use of a second card.
+
+   The settings go with the effects' (efectos.h: all.conf or the game's), with these keys:
+     shaderbeam = si|no   shaderbeam.modo = crt|bfi   shaderbeam.hz = 60   shaderbeam.ganancia = 0.5
+     shaderbeam.gamma = 2.2   shaderbeam.barrido = 1 (0 none, 1 top→bottom, 2 bottom→top, 3 left→right, 4 right→left)
+     shaderbeam.auto = si|no (v1.70: the Hz and the gamma by themselves; `si` without a line)
+     shaderbeam.monitor = si|no (v1.71: by itself over a video, the monitor's Hz too; `si` without a line) */
+#include <cmath>
+#include <cstdint>
+
+namespace haz {
+
+enum Modo { Apagado = 0, Crt = 1, BfiSimple = 2 };
+
+struct Ajustes {
+  bool puesto = false;      /* its switch in the Effects tab */
+  int modo = Crt;           /* Crt or BfiSimple */
+  float hz = 60.0f;         /* the Hz of the simulated CRT: the game's frames per second */
+  float ganancia = 0.5f;    /* ShaderBeam's "Gain vs Blur": 1 = the usual brightness (the bright pixels without less trail) */
+  float gamma = 2.2f;       /* the panel's: if it does not match, moving horizontal bands come out */
+  int barrido = 1;          /* from top to bottom */
+  bool depura = false;      /* the debug view (below): `shaderbeam.depura = si` */
+  /* (v1.70) by itself: the CRT beats with the frames that come out (haz_clock.h) and the light adds up exactly, with the gamma at which
+     the desktop and the HDR10 window are read (2.2, kExactGamma). Off, the Hz and the gamma are the ones above */
+  bool automatico = true;
+  bool monitor = true;      /* (v1.71) by itself and over a video, the monitor goes to the rate with whole refreshes per frame (haz_clock.h, modeFor) */
+  /* only the CRT beam: the simple BFI goes in whole refreshes and cannot follow the frames */
+  bool porSiSolo() const { return automatico && modo == Crt; }
+  bool operator==(const Ajustes &o) const {
+    return puesto == o.puesto && modo == o.modo && hz == o.hz && ganancia == o.ganancia && gamma == o.gamma &&
+           barrido == o.barrido && depura == o.depura && automatico == o.automatico && monitor == o.monitor;
+  }
+  bool operator!=(const Ajustes &o) const { return !(*this == o); }
+};
+
+/* the limits of the sliders and of what is read from the file. (v1.25) The CRT's Hz no longer stop at 120 (Rodolfo:
+   «eleva los frames maximos del beam a los del monitor que lo corra, porque asi no funciona bien»: with the video at 96
+   frames because of frame generation, or a game above 120, the CRT could not go at the frames that arrive and each one was
+   lit at the wrong time). The file accepts up to kHzMax and the slider reaches the monitor's Hz (hzTope) */
+constexpr float kExactGamma = 2.2f;
+constexpr float kHzMin = 30.0f, kHzMax = 500.0f, kGananciaMin = 0.1f, kGananciaMax = 1.0f, kGammaMin = 1.5f, kGammaMax = 3.0f;
+inline float topar(float v, float a, float b) { return std::isfinite(v) ? (v < a ? a : (v > b ? b : v)) : a; }
+/* how far the slider of the CRT's Hz goes: the Hz of the monitor running the viewer (120 if unknown) */
+inline float hzTope(double hzPanel) {
+  if (!(hzPanel >= 50.0)) return 120.0f;
+  return topar((float)std::floor(hzPanel + 0.5), 60.0f, kHzMax);
+}
+
+/* panel refreshes per CRT refresh (the shader's FRAMES_PER_HZ; it does not have to be an integer). On an LCD (the G90XF is
+   one) with an EVEN integer, the lit refresh always coincides with the same polarity of the panel's inversion and leaves the
+   image burnt in: ShaderBeam adds 0.001 ("LCD Anti-retention", Auto) and the pattern slowly slips. With 165/60 = 2.75 it is
+   not needed; with 82.5 Hz (2 refreshes) it is */
+inline float refrescosPorCrt(double hzPanel, double hzCrt) {
+  if (!(hzPanel > 0.0) || !(hzCrt > 0.0)) return 1.0f;
+  double n = hzPanel / hzCrt;
+  if (n < 1.0) n = 1.0;
+  const double r = std::floor(n + 0.5);
+  if (std::fabs(n - r) < 1e-4 && ((long long)r % 2) == 0) n = r + 0.001;
+  return (float)n;
+}
+
+/* (v1.25) The refreshes per frame of each mode. The CRT beam is fine with any number (it spreads the light). The simple
+   BFI is not: it is one lit refresh and the rest black, and with a non-integer the count slips (MEASURED in the 29 Nov log:
+   at 84 Hz on 165, 1.964 refreshes per frame, two lit in a row come out every 55 refreshes, a flash three times per second;
+   at 120 Hz, 1.375, the cadence is lit-black-lit-lit and it flickers at 45 Hz). So the BFI always goes to the nearest
+   integer divisor of the panel's Hz, from 2 up: at 165 Hz, 82.5 (1 in 2), 55 (1 in 3), 41.25... */
+inline float refrescosDe(int modo, double hzPanel, double hzCrt) {
+  if (modo != BfiSimple) return refrescosPorCrt(hzPanel, hzCrt);
+  if (!(hzPanel > 0.0) || !(hzCrt > 0.0)) return 2.0f;
+  double r = std::floor(hzPanel / hzCrt + 0.5);
+  if (r < 2.0) r = 2.0;
+  return refrescosPorCrt(hzPanel, hzPanel / r);
+}
+/* the Hz it really runs at (the panel's divided by its refreshes per frame): in the BFI they are not the slider's */
+inline double hzReales(double hzPanel, float n) { return n > 0.0f && hzPanel > 0.0 ? hzPanel / (double)n : 0.0; }
+
+/* what the shader needs for panel refresh number `k` (counted since it was turned on), as ShaderBeam computes it in
+   CRTBeamSimulatorShader::Render: in doubles, because with floats fmod and floor fail on some stray frame (its note:
+   "frame 3910") */
+struct Fase {
+  float raster = 0.0f;      /* where the beam is, from 0 (top) to 1 */
+  double ciclo = 0.0;       /* the CRT refresh it is in (crtHzCounter) */
+  bool cicloNuevo = true;   /* this refresh starts a CRT one: that is when the game's new frame is taken */
+};
+inline Fase fase(uint64_t k, float n) {
+  Fase f;
+  const double N = n > 0.0f ? (double)n : 1.0;
+  const double x = (double)k;
+  f.raster = (float)(std::fmod(x, N) / N);
+  f.ciclo = std::floor(x / N);
+  f.cicloNuevo = k == 0 || std::floor((x - 1.0) / N) != f.ciclo;
+  return f;
+}
+
+/* The debug view (Rodolfo: «crea un modo de vista de depuracion de shaderbeam en su seccion, que haga mas claro si
+   funciona o no, en todos los modos»). With it on, the shader splits the screen along a line: without the beam to its left
+   and with it to its right, and across both runs a band of white bars that advance one step per CRT refresh (the same as a
+   game at those frames): followed with the eye, they look smeared on the left and thin on the right. And the interface
+   shows a box with the figures and a verdict, which is this */
+constexpr double kPasoBarras = 0.004;   /* how far the bars advance per CRT refresh, in screen widths (15 px out of 3840) */
+inline float corrimientoBarras(double ciclo) { return (float)(ciclo * kPasoBarras - std::floor(ciclo * kPasoBarras)); }
+
+/* (v1.25) Rodolfo: «la vista de depuracion en shaderbeam se ve mal». Among other things the verdict said «No funciona» with
+   fewer than two refreshes per frame, and that is not true of the CRT beam: from 1 to 2 it removes trail, less of it (each
+   point stays lit at least a whole panel refresh, 1/n of the frame). Now that is "half way", and only with the CRT at the
+   panel's Hz (one refresh per frame) does it do nothing. And the refreshes really lost are counted (the viewer's frames
+   taking over a refresh and a half): with one or two per second the average painted does not fall below 93 % and the verdict
+   said «Funciona» while the flashes were visible */
+enum Veredicto {
+  Bien = 0,
+  SinEfecto = 1,         /* one panel refresh per CRT one: there is no refresh to leave dark */
+  VisorLento = 2,        /* the viewer does not paint every panel refresh: the beam skips bands and flickers */
+  FuenteDistinta = 3,    /* it works, but the frames that arrive are not the CRT's Hz */
+  Parcial = 4,           /* between one and two refreshes per frame: it removes trail, but less than with two or more */
+  PierdeRefrescos = 5,   /* stray refreshes are lost (the compositor or the viewer): each one is a flash */
+};
+/* `n`: panel refreshes per CRT refresh · `pintados`: those the viewer presented per second (0 = not known yet) · `hzCrt`:
+   the Hz it really runs at (hzReales) · `fuente`: new frames per second that arrive (0 = unknown) · `perdidos`: refreshes
+   lost per second (frames of over a refresh and a half) */
+inline Veredicto veredicto(float n, double hzPanel, double pintados, double hzCrt, double fuente, double perdidos = 0.0) {
+  if (n < 1.05f) return SinEfecto;
+  if (hzPanel > 0.0 && pintados > 0.0 && pintados < 0.93 * hzPanel) return VisorLento;
+  if (perdidos >= 1.5) return PierdeRefrescos;
+  if (n < 1.9f) return Parcial;
+  if (hzCrt > 0.0 && fuente > 5.0 && (fuente < 0.88 * hzCrt || fuente > 1.12 * hzCrt)) return FuenteDistinta;
+  return Bien;
+}
+/* the least a point stays lit, in parts of the CRT frame: one panel refresh (the trail left, against the usual one, which
+   is the whole frame) */
+inline double estelaMinima(float n) { return n > 1.0f ? 1.0 / (double)n : 1.0; }
+
+/* (v1.25) where the debug view goes: the line (without the beam to its left, with it to its right) and the band of test
+   bars, in parts of the screen. The line is dragged from the panel; without it, at mid screen */
+struct Zona {
+  float x = 0.0f, y = 0.0f, w = 1.0f, h = 1.0f;   /* the gap the panel leaves (the whole screen without it) */
+  float raya = 0.5f;                               /* from 0 to 1 on the screen */
+  bool operator==(const Zona &o) const { return x == o.x && y == o.y && w == o.w && h == o.h && raya == o.raya; }
+  bool operator!=(const Zona &o) const { return !(*this == o); }
+  /* the band of bars: thin, so that it covers little of the image; below it, at the bottom left, goes the box */
+  float bandaY0() const { return y + h * 0.60f; }
+  float bandaY1() const { return y + h * 0.655f; }
+};
+
+}  // namespace haz

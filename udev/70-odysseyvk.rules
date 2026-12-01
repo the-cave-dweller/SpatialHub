@@ -1,0 +1,26 @@
+# The 3D monitors' devices; which is whose, in the table of src/supported_monitors.h (tools/prueba_pantallas.cpp compares them).
+# Samsung Odyssey 3D (G90XF): lenticular lens, MediaTek scaler and tracking camera.
+# Lenticular lens (CDC-ACM, 354b:0116)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="354b", ATTRS{idProduct}=="0116", MODE="0660", GROUP="uucp", TAG+="uaccess", TAG+="odysseyvk"
+# Panel scaler (SCSI device, vendor GCREADER, /dev/sgN)
+SUBSYSTEM=="scsi_generic", SUBSYSTEMS=="scsi", ATTRS{vendor}=="GCREADER*", MODE="0660", TAG+="uaccess", TAG+="odysseyvk"
+SUBSYSTEM=="bsg", SUBSYSTEMS=="scsi", ATTRS{vendor}=="GCREADER*", MODE="0660", TAG+="uaccess"
+# IR stereo camera (04e8:20d7)
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="04e8", ATTRS{idProduct}=="20d7", MODE="0660", GROUP="video", TAG+="uaccess"
+# Autosuspend: the camera and the lens hang from the hubs of the monitor's cable. If the kernel suspends the camera (2 s
+# delay) the resume does not always arrive and its streaming interface stops answering the UVC controls: dmesg shows
+# "Failed to set UVC probe control : -110" and VIDIOC_S_FMT returns EIO. With the device always awake the hubs in between
+# are not suspended either.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="04e8", ATTR{idProduct}=="20d7", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="354b", ATTR{idProduct}=="0116", ATTR{power/control}="on"
+# Acer SpatialLabs 27, a candidate (src/supported_monitors.h): its lens board (354b:0118), awake like the other one, and its
+# cameras (04f2:b70c, b779, b7f4), which are only given access. They are Chicony's: the autosuspend of a laptop's webcam is
+# nobody's business here. Its installer also names 04d8:eb50, a generic Microchip id: it goes in no rule.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="354b", ATTRS{idProduct}=="0118", MODE="0660", GROUP="uucp", TAG+="uaccess", TAG+="odysseyvk"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="354b", ATTR{idProduct}=="0118", ATTR{power/control}="on"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="04f2", ATTRS{idProduct}=="b70c", MODE="0660", GROUP="video", TAG+="uaccess"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="04f2", ATTRS{idProduct}=="b779", MODE="0660", GROUP="video", TAG+="uaccess"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="04f2", ATTRS{idProduct}=="b7f4", MODE="0660", GROUP="video", TAG+="uaccess"
+# (v1.65) EdgeSync: the lights under the screen are ordered over DDC/CI, by the graphics card's i2c buses (PCI class 0x03). It is the same
+# rule ddcutil brings; the /dev/i2c-N come from the i2c-dev module, which is loaded only for whoever turned it on (install.sh).
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x03*", TAG+="uaccess"

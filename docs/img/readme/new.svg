@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" width="960" height="340" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
+<rect width="960" height="340" rx="18" fill="#0d1016"/>
+<rect x="40" y="26" width="76" height="30" rx="8" fill="#DEAA7C" stroke="#DEAA7C" stroke-width="0"/>
+<text x="78" y="47" font-size="15" fill="#0d1016" font-weight="800" text-anchor="middle">NEW</text>
+<text x="132" y="50" font-size="28" fill="#e8ebf0" font-weight="800" text-anchor="start">1.82: the hub, to your measure</text>
+<text x="920" y="50" font-size="14" fill="#9aa3b2" font-weight="400" text-anchor="end">SpatialHub and ShaderHub</text>
+<rect x="40" y="78" width="208" height="212" rx="14" fill="#151a23" stroke="#66B8FF" stroke-width="2.2"/>
+<rect x="40" y="78" width="208" height="6" rx="3" fill="#66B8FF"/>
+<rect x="110" y="112" width="68" height="44" rx="6" fill="none" stroke="#66B8FF" stroke-width="4"/>
+<path d="M96,123 L84,134 L96,145 M192,123 L204,134 L192,145" fill="none" stroke="#66B8FF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="144" y="190" font-size="17" fill="#e8ebf0" font-weight="700" text-anchor="middle">As wide as you like</text>
+<text x="144" y="220" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">Drag its edges: the tabs</text>
+<text x="144" y="240" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">adapt, and each monitor</text>
+<text x="144" y="260" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">keeps its own width.</text>
+<rect x="264" y="78" width="208" height="212" rx="14" fill="#151a23" stroke="#DEAA7C" stroke-width="2.2"/>
+<rect x="264" y="78" width="208" height="6" rx="3" fill="#DEAA7C"/>
+<polygon points="368.0,108.0 375.1,126.3 394.6,127.3 379.4,139.7 384.5,158.7 368.0,148.0 351.5,158.7 356.6,139.7 341.4,127.3 360.9,126.3" fill="#DEAA7C"/>
+<text x="368" y="190" font-size="17" fill="#e8ebf0" font-weight="700" text-anchor="middle">Your games first</text>
+<text x="368" y="220" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">Favourites and recent on top,</text>
+<text x="368" y="240" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">the rest by letter, and an</text>
+<text x="368" y="260" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">eye that hides the others.</text>
+<rect x="488" y="78" width="208" height="212" rx="14" fill="#151a23" stroke="#7ED6A5" stroke-width="2.2"/>
+<rect x="488" y="78" width="208" height="6" rx="3" fill="#7ED6A5"/>
+<rect x="544" y="108" width="36" height="52" rx="5" fill="#7ED6A5"/>
+<path d="M556,123 L572,134 L556,145 Z" fill="#0d1016"/>
+<rect x="592" y="120" width="30" height="6" rx="3" fill="#7ED6A5" opacity="0.55"/><rect x="592" y="134" width="52" height="11" rx="5.5" fill="#7ED6A5"/>
+<text x="592" y="190" font-size="17" fill="#e8ebf0" font-weight="700" text-anchor="middle">Now playing</text>
+<text x="592" y="220" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">Leave it alone and the covers</text>
+<text x="592" y="240" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">come forward. Inside a game,</text>
+<text x="592" y="260" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">the one you are playing.</text>
+<rect x="712" y="78" width="208" height="212" rx="14" fill="#151a23" stroke="#F2666E" stroke-width="2.2"/>
+<rect x="712" y="78" width="208" height="6" rx="3" fill="#F2666E"/>
+<text x="816" y="152" font-size="52" fill="#F2666E" font-weight="800" text-anchor="middle">CRT</text>
+<text x="816" y="190" font-size="17" fill="#e8ebf0" font-weight="700" text-anchor="middle">ShaderBeam by itself</text>
+<text x="816" y="220" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">It beats with the frames that</text>
+<text x="816" y="240" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">come out, and the monitor's Hz</text>
+<text x="816" y="260" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">go with the video.</text>
+<text x="480" y="318" font-size="13" fill="#9aa3b2" font-weight="400" text-anchor="middle">Also: frame generation from the right edge of the screen  ·  relief presets  ·  shortcuts you can leave without a key</text>
+</svg>

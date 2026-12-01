@@ -1,0 +1,28 @@
+[Unit]
+Description=OdysseyVK: full-screen window watcher
+Documentation=https://github.com/Fulviuus/macdissey-3d
+# Starts with the user's graphical session (KDE Plasma uses graphical-session.target).
+PartOf=graphical-session.target
+After=graphical-session.target
+Wants=graphical-session.target
+
+[Service]
+Type=simple
+# The service only watches windows and sends notices: it starts the 3D in a separate
+# process (@BINDIR@ capture3d), which turns the lens, the scaler and the panel on.
+ExecStart=@BINDIR@/odysseyvk serve
+Restart=on-failure
+RestartSec=4
+# (v1.18) It exits with 3 when the desktop is not KDE Plasma: it cannot tell which windows there are and trying again
+# changes nothing. It says so in the log and with a notice; `odysseyvk environment` gives the detail.
+RestartPreventExitStatus=3
+# No core dump. The viewer is this service's child: when it crashed, systemd-coredump collected a
+# 300 MB core and only then did waitpid tell the hub that the child had died. Measured on 23 Nov:
+# 22 seconds with the monitor in 3D mode and nobody drawing anything. The viewer's handler prints
+# the crash's stack all the same, so the diagnosis is not lost.
+LimitCORE=0
+# The binary works WAYLAND_DISPLAY out by scanning $XDG_RUNTIME_DIR, so the unit does not
+# need to export it.
+
+[Install]
+WantedBy=graphical-session.target
