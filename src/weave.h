@@ -7,6 +7,9 @@
 
 #include "glutil.h"
 
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 
 struct EyePose {
@@ -99,6 +102,25 @@ struct LensField {
   double optZ = 65.11129;        /* nominal working distance, cm */
   double fxOverFy = 5.23903;     /* ratio stack_height/lens_pitch (geometric constant) */
 };
+
+/* (v1.63) the lens of this unit, if its four factory numbers are known: ODYSSEYVK_LENTE="pitch slant d n" (the pitch in subpixels, the height
+   of the stack in cm, its refractive index). Without them, another G90XF's, which are above */
+inline LensField lensOfThisUnit() {
+  LensField f;
+  const char *e = std::getenv("ODYSSEYVK_LENTE");
+  std::string text = e ? e : "";
+  for (char &c : text)
+    if (c == ',') c = '.';   /* serve.conf's decimals */
+  double pitch = 0.0, slant = 0.0, d = 0.0, n = 0.0;
+  if (std::sscanf(text.c_str(), "%lf %lf %lf %lf", &pitch, &slant, &d, &n) != 4) return f;
+  if (!(pitch > 3.0 && pitch < 9.0 && std::fabs(slant) < 1.0 && d > 0.05 && d < 1.0 && n > 1.1 && n < 2.0)) return f;
+  f.kx = 3.0 / pitch;
+  f.ky = f.kx * slant;
+  f.slant = slant;
+  f.fxOverFy = d / (n * pitch / 3.0 * f.pxPcm);
+  f.ezEffRef = f.optZ / std::sqrt(1.0 - 1.0 / (n * n));
+  return f;
+}
 
 class Weave {
 public:

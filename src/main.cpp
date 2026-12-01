@@ -10,6 +10,7 @@
 #include "panel.h"
 #include "mpris.h"
 #include "ajuste.h"
+#include "lens_tuning.h"
 #include "barra.h"
 #include "preferencias.h"
 #include "integraciones.h"
@@ -2947,7 +2948,8 @@ static int cmdAttrs(const ViewerOpts &o) {
   Weave w; /* fill() needs no GL context */
   w.setPanelSize(o.w > 0 ? o.w : 3840, o.h > 0 ? o.h : 2160);
   w.setEye(EyePose{o.eyeX, o.eyeY, o.eyeZ});
-  const LensField f{};
+  const LensField f = lensOfThisUnit();
+  w.setField(f);
   static const double ndc[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
   static const char *name[4] = {"TL", "TR", "BL", "BR"};
   std::printf("ojo = %.4f %.4f %.4f cm, panel %dx%d\n", o.eyeX, o.eyeY, o.eyeZ, o.w > 0 ? o.w : 3840,
@@ -5935,6 +5937,13 @@ static int cmdServe(int argc, char **argv) {
 #else
   ServeCfg cfg;
   cfg.ignore = {"odysseyvk", "plasmashell", "plasma", "kscreen", "polkit", "xwayland", "krunner", "dolphin"};
+  {
+    std::string err;
+    const std::string done = lenstuning::retireOnce(ajuste::rutaServeConf(), rutaEstadoOdyssey("campo-lente-1.63"), &err);
+    if (!done.empty())
+      std::printf("[serve] the lens field is right since 1.63 and these made up for its error: out of serve.conf (%s); the earlier file is in serve.conf.antes-1.63\n", done.c_str());
+    if (!err.empty()) std::fprintf(stderr, "[serve] the lens settings from before 1.63 stay in serve.conf: %s\n", err.c_str());
+  }
   loadServeCfg(cfg);
   bool dry = hasFlag(argc, argv, "--dry");
   bool unaVez = hasFlag(argc, argv, "--once");

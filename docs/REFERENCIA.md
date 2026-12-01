@@ -26,7 +26,14 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
-## Lo nuevo de la 1.62
+## Lo nuevo de la 1.63
+
+- **Las cuatro esquinas de la lente**: la parte de la trama que sigue a tus ojos estaba bien arriba y faltaba abajo, desde el primer visor de
+  Vulkan. Es la imagen doble. Las rampas, la fase y el fantasma parejo, que lo compensaban en un sitio, salen de `serve.conf` una vez (el
+  fichero de antes queda en `serve.conf.antes-1.63`).
+- `lente = paso inclinación d n`: los números de fábrica de la lente de tu unidad, si los sabes.
+
+### Lo nuevo de la 1.62
 
 - **Probado en GNOME Shell 51**: abrir los ajustes ya no tumba un escritorio sin teclado, y dice por qué no pueden abrirse ahí; las
   palomitas del menú de la bandeja se actualizan.
@@ -666,6 +673,7 @@ pide tu clave), reinicia el servicio y reabre el vídeo o juego que estaba en 3D
 | `rastreo = si` | seguir tus ojos con la cámara infrarroja del monitor (Ajustes → Seguimiento de la cabeza) |
 | `relieve = 1,00` | fuerza del relieve del conversor (0,5 … 2) |
 | `dividido_suavizado = si \| auto \| no` | suavizar los vídeos divididos: siempre / si hace falta / nunca |
+| `lente = 5,42 0,289 0,226 1,52` | los números de fábrica de la lente de tu unidad (paso en subpíxeles, inclinación, altura en cm, índice de refracción); sin la línea, los de la unidad con que se hizo |
 | `crosstalk_base = 0,013` | cuánta imagen del otro ojo se resta (fantasma) |
 | `filtro = 10` | pendiente del filtro de la trama entre las dos vistas: el paso de una a otra ocupa 1/pendiente del ciclo (el 10 de Samsung es casi un escalón; lo escribe «Suavizar entre las vistas» del panel) |
 | `profundidad_conv = 75` / `salida_conv = 50` | Profundidad y Salida con que arranca el vídeo normal (`_suave` el dividido suavizado, `_sbs` el dividido); se escriben al mover los deslizadores; `profundidad_conv = auto` = plano automático |

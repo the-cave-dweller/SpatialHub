@@ -25,7 +25,14 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
-## New in 1.62
+## New in 1.63
+
+- **The four corners of the lens**: the part of the weave that follows your eyes was right at the top of the screen and missing at the
+  bottom, since the first Vulkan viewer. That is the double image. The ramps, the phase and the even crosstalk, which made up for it in one
+  place, are taken out of `serve.conf` once (the earlier file stays in `serve.conf.antes-1.63`).
+- `lente = pitch slant d n`: the factory numbers of your unit's lens, if you know them.
+
+### New in 1.62
 
 - **Tried on GNOME Shell 51**: opening the settings no longer brings a desktop without a keyboard down, and says why they cannot open there;
   the tray menu's ticks are kept up to date.
@@ -647,6 +654,7 @@ in 3D. The **Settings** tab also has "Update automatically" (off by default) and
 | `relieve = 1,00` | strength of the converter's relief (0,5 … 2) |
 | `dividido_suavizado = si \| auto \| no` | smooth split videos: always / when needed / never |
 | `crosstalk_base = 0,013` | how much of the other eye's image to subtract (ghosting) |
+| `lente = 5,42 0,289 0,226 1,52` | the factory numbers of your unit's lens (pitch in subpixels, slant, height of the stack in cm, refractive index); without the line, the ones of the unit this was made with |
 | `filtro = 10` | slope of the weave filter between the two views: the change from one view to the other takes 1/slope of the cycle (Samsung's 10 is almost a step; the panel's "Smooth between the views" writes it) |
 | `profundidad_conv = 75` / `salida_conv = 50` | starting Depth and Pop-out for normal video (`_suave` smoothed split, `_sbs` split); written when you move the sliders; `profundidad_conv = auto` = automatic screen plane |
 | `hz = 165` | panel refresh rate in 3D (default 120; the G90XF also runs at 165) |

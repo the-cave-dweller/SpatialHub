@@ -29,6 +29,32 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.63: las cuatro esquinas de la lente (v1.63)
+
+- Rodolfo, con los parches que dejó el agente de Windows: «resulta que se detectaban 2 bordes de pantalla y son los 4».
+  **El campo de la lente llegaba mal al shader desde el primer visor de Vulkan (v0.7).** `VkWeave::fillUbo` escribía las
+  cuatro esquinas de `v2c` y `v3c` seguidas, una cada 8 bytes; el bloque es std140 y el shader las lee cada 16: leía la de
+  arriba a la izquierda, la de abajo a la izquierda y dos ceros. La parte de la fase que sigue al ojo estaba entera arriba,
+  no estaba abajo y tenía otra pendiente: la cabeza se seguía a medias, y distinto en cada sitio. Es la imagen doble.
+- MEDIDO aquí, en Linux y en la 4090 (`ODYSSEYVK_PRUEBA=7`, gamescope aparte, ojo a 65,1 cm), en ciclos por punto:
+
+  | pendiente de v2.x | en x | en y |
+  |---|---|---|
+  | la que tiene que ser (`lensCorner`) | -0,001250 | -0,000361 |
+  | la 1.62 instalada | -0,000102 | -0,001021 |
+  | la 1.63 | -0,001250 | -0,000361 |
+
+  Con la 1.62 fallan las doce comprobaciones de `tools/check_lens_field.py`; con la 1.63, ninguna. El camino de OpenGL
+  (`verifica_weave.py`) siempre estuvo bien y por eso no se vio. El cursor en 3D lee el mismo bloque y se arregla también.
+- **Las rampas, la fase y el fantasma parejo salen de `serve.conf` una sola vez**: compensaban ese error en un sitio de la
+  pantalla y a una distancia (faltaban -0,00115 y +0,00066; a ojo se había llegado a -0,00124 y +0,0006) y con el campo
+  bien estropean la imagen. El servicio deja esas líneas como comentario y el fichero de antes en `serve.conf.antes-1.63`
+  (`src/lens_tuning.h`, `tools/prueba_lens_tuning.cpp`); lo que se ponga después es de cada uno y no se vuelve a tocar.
+- **`lente = paso inclinación d n`**, los cuatro números de fábrica de la lente de cada unidad, si se conocen. Sin la línea
+  siguen los del G90XF con que se hizo. Con los de otra unidad la diferencia es de 0,37 ciclos en el alto de la pantalla.
+- Lo que se ajustó a ojo antes de esto (anticipación, filtro, paralaje, modo OEM) conviene volverlo a mirar. Rodolfo lo
+  juzgó en Windows sobre un vídeo («Bien, limpio»); en Linux y sobre un juego está por ver.
+
 ## Versión 1.62: probado en GNOME (v1.62)
 
 - **GNOME Shell 51, en un escritorio aparte sin pantalla** (Rodolfo: «me ayudas a probar en gnome?»). El servicio no arranca (lo avisa una

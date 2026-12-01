@@ -921,10 +921,13 @@ void VkWeave::fillUbo(uint8_t *dst) {
   float *res = (float *)(dst + kOffRes), *t1 = (float *)(dst + kOffTun1), *t2 = (float *)(dst + kOffTun2),
         *t3 = (float *)(dst + kOffTun3);
   for (int i = 0; i < 4; i++) {
-    v2[i * 2 + 0] = fa[i].v2[0];
-    v2[i * 2 + 1] = fa[i].v2[1];
-    v3[i * 2 + 0] = fa[i].v3[0];
-    v3[i * 2 + 1] = fa[i].v3[1];
+    /* (v1.63) std140 gives each vec2 of an array 16 bytes too. Packed every 8 (since v0.7), the shader read TL, BL and two zeros: the part of the phase
+       that follows the eye was lost towards the bottom of the screen and had another slope (it read -0.000102 and -0.001021 cycles per
+       pixel, for -0.001250 and -0.000361) */
+    v2[i * 4 + 0] = fa[i].v2[0];
+    v2[i * 4 + 1] = fa[i].v2[1];
+    v3[i * 4 + 0] = fa[i].v3[0];
+    v3[i * 4 + 1] = fa[i].v3[1];
     /* a vec3 in std140 takes 16 bytes: the fourth slot is unused */
     for (int c = 0; c < 3; c++) v4[i * 4 + c] = fa[i].v4[c] - (float)v4min;
   }
