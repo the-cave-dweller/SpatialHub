@@ -43,6 +43,7 @@ pkg_check_modules(MPV mpv)          # optional: SBS video playback
 pkg_check_modules(PNG libpng)      # optional: the panel's correction maps
 pkg_check_modules(FREETYPE freetype2)  # optional: font atlas for the interface
 pkg_check_modules(WAYLAND_CLIENT wayland-client)   # window watching / capture
+pkg_check_modules(ATTRACT egl glesv2 wayland-egl)   # optional: the covers of the panel at rest (src/linux/attract_gl.cpp)
 pkg_check_modules(WAYLAND_CURSOR wayland-cursor)   # optional: the theme's arrow over the panel and its veil
 pkg_check_modules(PIPEWIRE libpipewire-0.3)        # optional: the capture's frames
 pkg_check_modules(LIBSYSTEMD libsystemd)           # optional: notice through the portal (sd-bus)
@@ -285,7 +286,7 @@ add_dependencies(odysseyvk shaders fuentes)
 target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 
 if(WAYLAND_CLIENT_FOUND)
-  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/overlay.cpp ${PROTO_GEN})
+  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
     target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)
@@ -427,7 +428,7 @@ install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 # sd-bus): without onnxruntime, OpenCV, mpv or ffmpeg, which loaded ~45 ms on each opening. Whoever opens the panel uses
 # it if it is next to `odysseyvk`; otherwise, `odysseyvk ajustes`.
 if(WAYLAND_CLIENT_FOUND)
-  add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
+  add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
                  src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
                  src/efectos.cpp
                  ${PROTO_GEN})
@@ -435,6 +436,11 @@ if(WAYLAND_CLIENT_FOUND)
   target_compile_definitions(odysseyvk-panel PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}" HAVE_WAYLAND_WM=1)
   target_include_directories(odysseyvk-panel PRIVATE src ${PROTO_DIR} ${SP_DIR} ${WAYLAND_CLIENT_INCLUDE_DIRS})
   target_link_libraries(odysseyvk-panel PRIVATE reshadefx ${WAYLAND_CLIENT_LIBRARIES} pthread m)
+  if(ATTRACT_FOUND)
+    target_include_directories(odysseyvk-panel PRIVATE ${ATTRACT_INCLUDE_DIRS})
+    target_link_libraries(odysseyvk-panel PRIVATE ${ATTRACT_LIBRARIES})
+    target_compile_definitions(odysseyvk-panel PRIVATE HAVE_ATTRACT=1)
+  endif()
   if(WAYLAND_CURSOR_FOUND)
     target_include_directories(odysseyvk-panel PRIVATE ${WAYLAND_CURSOR_INCLUDE_DIRS})
     target_link_libraries(odysseyvk-panel PRIVATE ${WAYLAND_CURSOR_LIBRARIES})

@@ -77,6 +77,20 @@ public:
   bool lienzoPuesto() const;   /* the compositor already has a whole frame of the panel */
   bool aparicion(float a);
   bool takeGolpe(Golpe &g);
+  /* (v1.72) the panel at rest (attract.h): the last time the mouse or the keyboard did something here (CLOCK_MONOTONIC), and the games'
+     covers in a layer of their own over everything. `cover.x...`: its box in the grid, in pixels of the canvas. False if it could not be put */
+  double lastTouch() const;
+  struct RestCover {
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    bool inGrid = false;
+    float x = 0.0f, y = 0.0f, gw = 0.0f, gh = 0.0f;
+  };
+  bool restShow(const std::vector<RestCover> &covers, std::string *err = nullptr);
+  void restHead(bool seen, double cmX, double cmY, double cmZ);   /* the head of whoever looks (attract.h, Head) */
+  void restWake();            /* they go back to their place */
+  bool restShown() const;     /* also while they go back */
+  bool restPng(const std::string &path, std::string *err = nullptr);   /* (the tests) what is on the screen now */
   /* The keyboard (v1.09): with `tomarTeclado(true)` the layer keeps the whole keyboard while it is on (the game or the video
      underneath gets no keys). `takeTecla` gives each combination pressed, written like the shortcuts ("Ctrl+Shift+K",
      "Alt+F5") or "Escape". */

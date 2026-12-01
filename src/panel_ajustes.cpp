@@ -2,6 +2,7 @@
    carry it too, an executable without the viewer's libraries (onnxruntime, OpenCV, mpv...), which the panel does not use
    and which took ~45 ms to load each time it opened (Rodolfo: «optimize the opening and closing of the layer to your best»;
    «Yes, do it»). */
+#include "attract.h"   /* (v1.72) the panel at rest */
 #include "panel_ajustes.h"
 #include "marca.h"
 
@@ -33,6 +34,8 @@
 #include "glimport.h"
 #include "vkdev.h"
 #include "vkprobe.h"
+#include <future>
+#include <fcntl.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include "notify.h"
@@ -73,6 +76,8 @@
    already open closes it. `--juegos` opens it on that tab and `--dump F.png` leaves its drawing in a file. */
 static volatile sig_atomic_t g_cierraPanel = 0;
 static void alCerrarPanel(int) { g_cierraPanel = 1; }
+static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcut, with the panel already open */
+static void onWakePanel(int) { g_wakePanel = 1; }
 
 int cmdAjustes(int argc, char **argv) {
   const std::string rutaPid = ajuste::rutaPanel();
@@ -109,6 +114,7 @@ int cmdAjustes(int argc, char **argv) {
   }
   std::signal(SIGTERM, alCerrarPanel);
   std::signal(SIGINT, alCerrarPanel);
+  std::signal(SIGUSR1, onWakePanel);
   /* (v1.16) what it takes to open, step by step, in the log (Rodolfo: «optimize the opening and closing of the
      layer»): since the process started (its start in /proc, in hundredths) and from here */
   auto relojA = [] {
@@ -454,15 +460,127 @@ int cmdAjustes(int argc, char **argv) {
   std::string volcadoGuion;
   const double t0Guion = reloj();
   int idiomaDelAtlas = idioma::actual();
+  /* (v1.72) the panel at rest: the covers, whole, are read on another thread a moment before they are needed */
+  std::future<std::vector<Overlay::RestCover>> restJob;
+  std::vector<std::string> restIds;
+  std::vector<Overlay::RestCover> restCovers;
+  bool restRead = false;
+  double restWait = 0.0, restLooked = -10.0;
+  /* the head of whoever looks, while the covers are out and only with «Seguir la cabeza» on: it is measured by `odysseyvk headstream` (OpenCV
+     and the camera, which this light panel does not carry), which says it through a pipe and lets go of the camera as soon as it is told.
+     With a session open the camera is the viewer's. On a screen without 3D, only if asked for, and with whichever camera there is (Rodolfo: «que en
+     monitor no 3d si no sigan la cabeza, solo que se vean bien», and then: «ofrece el tint with head en shaderhub igual pero con una camara
+     regular») */
+  pid_t headPid = -1;
+  int headFd = -1;
+  std::string headLine;
+  double headAt = -1.0;
+  auto headStop = [&] {
+    if (headPid > 0) {
+      ::kill(headPid, SIGTERM);
+      int how = 0;
+      for (int k = 0; k < 40 && ::waitpid(headPid, &how, WNOHANG) == 0; k++) ::usleep(5000);
+    }
+    if (headFd >= 0) ::close(headFd);
+    headPid = -1, headFd = -1, headAt = -1.0;
+    headLine.clear();
+  };
+  auto headStart = [&] {
+    char exe[512] = {0};
+    const ssize_t len = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
+    int p[2];
+    if (len <= 0 || ::pipe2(p, O_CLOEXEC | O_NONBLOCK) != 0) return;
+    const std::string dir = std::string(exe, (size_t)len).substr(0, std::string(exe, (size_t)len).rfind('/'));
+    const std::string bin = dir + "/odysseyvk";
+    const bool fake = entornoOdyssey("ODYSSEYVK_CABEZA_FALSA") != nullptr;   /* (tests: without the camera) */
+    headPid = ::fork();
+    if (headPid == 0) {
+      ::dup2(p[1], 1);
+      const int null = ::open("/dev/null", O_RDWR);
+      if (null >= 0) ::dup2(null, 0), ::dup2(null, 2);
+      ::execl(bin.c_str(), "odysseyvk", "headstream", fake ? "--fake" : st.sin3D ? "--webcam" : "--live", (char *)nullptr);
+      ::_exit(127);
+    }
+    ::close(p[1]);
+    if (headPid < 0) ::close(p[0]);
+    else headFd = p[0];
+  };
   /* (v1.16) the appearance: the interface comes out of the pill and becomes opaque (see below) */
   double t0Aparicion = reloj();
   /* what it lasts (0.16 s); ODYSSEYVK_APARICION_SEG stretches it, to see it half way in a test */
   const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
   while (!g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada()) {
     /* (v1.18) and while a grouped drop-down scrolls by itself, at ~60 frames per second */
-    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() ? 16 : (guion.empty() ? 100 : 20)));
+    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 ? 16 : (guion.empty() ? 100 : 20)));
     Overlay::Golpe g;
     bool repintar = false;
+    if (g_wakePanel) {
+      g_wakePanel = 0;
+      ov.restWake();
+      std::printf("[ajustes] brought to the front by the shortcut\n"), std::fflush(stdout);
+    }
+    /* (v1.72) attract.h. Not with something half done, nor with a preview, in which the image underneath is being looked at */
+    {
+      const double now = reloj();
+      if (now - restLooked >= 2.0) {
+        restLooked = now;
+        const prefs::Valores v = prefs::leer();
+        restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1) : 0.0;
+        if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
+      }
+      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !st.depuracion && !st.vistaEfectos && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 &&
+                        !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
+                        !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
+      const double quiet = now - ov.lastTouch();
+      if (ov.restShown() && headPid < 0 && headAt < 0.0 && !haySesion && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo)) headAt = now, headStart();
+      if (!ov.restShown() && (headPid > 0 || headAt >= 0.0)) headStop();
+      if (headFd >= 0) {
+        char buf[512];
+        for (ssize_t got; (got = ::read(headFd, buf, sizeof buf)) > 0;) headLine.append(buf, (size_t)got);
+        for (size_t nl; (nl = headLine.find('\n')) != std::string::npos; headLine.erase(0, nl + 1)) {
+          double x = 0.0, y = 0.0, z = 60.0;
+          int seen = 0;
+          if (std::sscanf(headLine.c_str(), "%d %lf %lf %lf", &seen, &x, &y, &z) == 4) ov.restHead(seen != 0, x, y, z);
+        }
+        if (headLine.size() > 4096) headLine.clear();
+      }
+      if (free && restWait > 0.0 && !ov.restShown()) {
+        if (!restRead && !restJob.valid() && quiet >= std::max(0.0, restWait - 3.0)) {
+          restIds.clear();
+          for (const prefs::Juego &j : juegos)
+            if ((int)restIds.size() < attract::kMost) restIds.push_back(j.id);
+          const std::vector<std::string> idsNow = restIds;
+          restJob = std::async(std::launch::async, [idsNow] {
+            std::vector<Overlay::RestCover> out;
+            for (const std::string &id : idsNow) {
+              Overlay::RestCover c;
+              prefs::coverWhole(id, c.rgba, c.w, c.h);
+              out.push_back(std::move(c));
+            }
+            return out;
+          });
+        }
+        if (restJob.valid() && restJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) restCovers = restJob.get(), restRead = true;
+        if (restRead && quiet >= restWait) {
+          std::vector<Overlay::RestCover> put;
+          for (size_t k = 0; k < restCovers.size(); k++) {
+            Overlay::RestCover c = restCovers[k];
+            if (c.rgba.empty()) continue;
+            if (st.pestana == 1)
+              for (size_t i = 0; i < ids.size(); i++)
+                if (ids[i] == "juego:" + restIds[k]) c.inGrid = ov.hud().coverBox((int)i, &c.x, &c.y, &c.gw, &c.gh);
+            put.push_back(std::move(c));
+          }
+          std::string e;
+          const bool ok = (int)put.size() >= attract::kLeast && ov.restShow(put, &e);
+          std::printf("[rest] %s: %zu covers, %.0f s without touching the panel%s%s\n", ok ? "the covers come to the front" : "nothing to put", put.size(), quiet, e.empty() ? "" : ": ", e.c_str());
+          std::fflush(stdout);
+          if (!ok) restWait = 0.0, restLooked = now + 3600.0;   /* it is not tried over and over */
+        }
+      } else if (!free && ov.restShown()) {
+        ov.restWake();
+      }
+    }
     /* (v1.18) the mouse over a scroll button of the grouped drop-down: it scrolls by itself, by the time that has passed */
     {
       static double tAuto = -1.0;
@@ -494,6 +612,12 @@ int cmdAjustes(int argc, char **argv) {
       guion.erase(guion.begin());
       std::printf("[ajustes] guion: %s %s\n", p.accion.c_str(), p.arg.c_str());
       std::fflush(stdout);
+      if (p.accion == "reposo") {   /* (v1.72) what is seen at rest, to a PNG; without a path, it is woken */
+        std::string e;
+        if (p.arg.empty() || p.arg == "-") ov.restWake();
+        else std::printf("[ajustes] guion: reposo a %s: %s\n", p.arg.c_str(), ov.restPng(p.arg, &e) ? "hecho" : e.c_str());
+        std::fflush(stdout);
+      }
       if (p.accion == "golpe") {
         const size_t sp = p.arg.find(' ');
         const std::string id = p.arg.substr(0, sp);
@@ -1218,6 +1342,7 @@ int cmdAjustes(int argc, char **argv) {
      reverse of the opening one: MEASURED on 4K, each frame of the whole screen costs ~50 ms on the CPU, so it was 150-165
      ms with 3 stumbling frames. Now the layer is removed as soon as asked */
   const double t0Cierre = reloj();
+  headStop();   /* (v1.72) the camera is let go */
   const int cuadrosCierre = 0;
   const double tFinAnim = reloj();
   /* (v1.15) it closes half way through typing in an Integraciones field: what was typed is saved */

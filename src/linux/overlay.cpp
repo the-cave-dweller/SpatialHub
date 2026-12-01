@@ -9,6 +9,8 @@
    (vkui.cpp) are reused, so the card is identical to the one seen inside the viewer. Each square of the interface is an
    aligned rectangle that multiplies its colour by an atlas mask, so the rasteriser needed is four lines. */
 #include "overlay.h"
+#include "attract.h"
+#include "attract_gl.h"
 #include "supported_monitors.h"
 
 #include <deque>
@@ -52,6 +54,7 @@
 #include <linux/input-event-codes.h>
 
 #include <algorithm>
+#include <memory>
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
@@ -405,6 +408,8 @@ struct Overlay::Impl {
   std::string pistaMonitor;
 
   ~Impl() {
+    rest.phase = attract::Rest::Off;
+    restTick();
     quitaVelo();
 #ifdef HAVE_WAYLAND_CURSOR
     if (temaCursor) wl_cursor_theme_destroy(temaCursor);
@@ -553,6 +558,106 @@ struct Overlay::Impl {
     s->veloConfigurado = true;
   }
   static void veloCerrado(void *data, zwlr_layer_surface_v1 *) { static_cast<Impl *>(data)->quitaVelo(); }
+
+  /* ---------- (v1.72) the panel at rest: the covers (attract.h), in a layer of their own drawn on the card ---------- */
+  wl_surface *restSurf = nullptr;
+  zwlr_layer_surface_v1 *restLayer = nullptr;
+  wl_callback *restFrame = nullptr;
+#ifdef HAVE_FRACTIONAL_SCALE
+  wp_viewport *restViewport = nullptr;
+#endif
+  std::unique_ptr<AttractGl> restGl;
+  std::vector<AttractGl::Cover> restCovers;
+  attract::Rest rest;
+  attract::Head restFace;
+  bool headSeen = false;
+  double headCm[3] = {0.0, 0.0, 60.0};
+  bool restHere = false;          /* the mouse is on it */
+  double restX = 0.0, restY = 0.0, restAt = 0.0, restDrawn = -1.0, touched = clockNow();
+  static void restConfigure(void *data, zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h) {
+    Impl *s = static_cast<Impl *>(data);
+    zwlr_layer_surface_v1_ack_configure(ls, serial);
+    if (s->restGl || w == 0 || h == 0) return;
+    int pw = (int)w, ph = (int)h;
+#ifdef HAVE_FRACTIONAL_SCALE
+    if (s->viewporter) {
+      if (!s->restViewport) s->restViewport = wp_viewporter_get_viewport(s->viewporter, s->restSurf);
+      wp_viewport_set_destination(s->restViewport, (int)w, (int)h);
+      pw = std::max((int)w, s->anchoE), ph = std::max((int)h, s->altoE);
+    }
+#endif
+    std::string e;
+    auto gl = std::make_unique<AttractGl>();
+    if (!gl->open(s->dpy, s->restSurf, pw, ph, s->restCovers, &e)) {
+      std::printf("[rest] the covers cannot be drawn: %s\n", e.c_str());
+      std::fflush(stdout);
+      s->rest.phase = attract::Rest::Off;
+      return;   /* it is taken away outside this callback (restTick) */
+    }
+    s->restCovers.clear();
+    s->restGl = std::move(gl);
+    s->restAt = clockNow(), s->rest.since = s->restAt;
+    s->restPaint();
+  }
+  static void restClosed(void *data, zwlr_layer_surface_v1 *) { static_cast<Impl *>(data)->rest.phase = attract::Rest::Off; }
+  static const struct zwlr_layer_surface_v1_listener restListener;
+  static void restDone(void *data, wl_callback *cb, uint32_t) {
+    Impl *s = static_cast<Impl *>(data);
+    wl_callback_destroy(cb);
+    s->restFrame = nullptr;
+    if (s->rest.shown()) s->restPaint();
+  }
+  static const struct wl_callback_listener restFrameListener;
+  void restPaint() {
+    if (!restGl || !restSurf) return;
+    const double now = clockNow();
+    rest.step(now, now, 1.0, true);   /* from one phase to the next */
+    if (!rest.shown()) return;
+    restFrame = wl_surface_frame(restSurf);
+    wl_callback_add_listener(restFrame, &restFrameListener, this);
+    if (restDrawn >= 0.0 && now - restDrawn < 1.0 / 62.0) {   /* 60 a second are enough for an ornament */
+      wl_surface_commit(restSurf);
+      return;
+    }
+    restFace.follow(headSeen, headCm[0], headCm[1], headCm[2], restDrawn >= 0.0 ? now - restDrawn : 0.0);
+    restGl->head(restFace.x, restFace.y);
+    restDrawn = now;
+    std::string e;
+    if (!restGl->draw(rest.amount(now), now - restAt, &e)) {
+      std::printf("[rest] %s\n", e.c_str());
+      std::fflush(stdout);
+      rest.phase = attract::Rest::Off;
+    }
+  }
+  /* they go back; from now on the mouse is the panel's again */
+  void restOut() {
+    touched = clockNow();
+    if (rest.phase != attract::Rest::Entering && rest.phase != attract::Rest::On) return;
+    rest.wake(touched);
+    if (restSurf && comp) {
+      wl_region *none = wl_compositor_create_region(comp);
+      wl_surface_set_input_region(restSurf, none);
+      wl_region_destroy(none);
+      wl_surface_commit(restSurf);
+    }
+  }
+  /* outside the callbacks: what has gone is taken away */
+  void restTick() {
+    if (!restSurf || rest.shown()) return;
+    restGl.reset();
+    restCovers.clear();
+    if (restFrame) wl_callback_destroy(restFrame);
+    restFrame = nullptr;
+#ifdef HAVE_FRACTIONAL_SCALE
+    if (restViewport) wp_viewport_destroy(restViewport);
+    restViewport = nullptr;
+#endif
+    if (restLayer) zwlr_layer_surface_v1_destroy(restLayer);
+    if (restSurf) wl_surface_destroy(restSurf);
+    restLayer = nullptr, restSurf = nullptr, restHere = false, restDrawn = -1.0;
+    touched = clockNow();
+    if (dpy) wl_display_flush(dpy);
+  }
   static const struct zwlr_layer_surface_v1_listener veloListener;
   void ponVelo() {
     if (veloSurf || !comp || !shell || !shm) return;
@@ -1515,6 +1620,12 @@ struct Overlay::Impl {
   static void ptrEnter(void *data, wl_pointer *, uint32_t serial, wl_surface *sobre, wl_fixed_t sx, wl_fixed_t sy) {
     Impl *s = static_cast<Impl *>(data);
     s->serialPuntero = serial;
+    if (sobre && sobre == s->restSurf) {   /* (v1.72) the covers came out under the mouse, which has not moved */
+      s->restHere = true, s->restX = wl_fixed_to_double(sx), s->restY = wl_fixed_to_double(sy);
+      wl_pointer_set_cursor(s->pointer, serial, nullptr, 0, 0);
+      return;
+    }
+    if (s->restSurf == nullptr) s->touched = clockNow();
     s->cursorEsquina = s->cursorBarra = false;   /* it has just come in with the arrow: what it is on decides in the next movement */
     s->pointerIn = true;
     if (s->pulsePending) s->pulsePending = false, s->pulseFrom = clockNow();   /* (v1.58) the mouse has just been taken */
@@ -1541,6 +1652,10 @@ struct Overlay::Impl {
   }
   static void ptrLeave(void *data, wl_pointer *, uint32_t, wl_surface *sobre) {
     Impl *s = static_cast<Impl *>(data);
+    if (sobre && sobre == s->restSurf) {
+      s->restHere = false;
+      return;
+    }
     s->pointerIn = false;
     if (sobre && sobre == s->veloSurf) {
       s->ratonEnVelo = false;
@@ -1719,6 +1834,11 @@ struct Overlay::Impl {
   }
   static void ptrMotion(void *data, wl_pointer *, uint32_t, wl_fixed_t sx, wl_fixed_t sy) {
     Impl *s = static_cast<Impl *>(data);
+    if (s->restHere) {
+      if (std::hypot(wl_fixed_to_double(sx) - s->restX, wl_fixed_to_double(sy) - s->restY) >= attract::kStill) s->restOut();
+      return;
+    }
+    s->touched = clockNow();
     if (s->ratonEnVelo && s->veloCrudo) {   /* (v1.18) the veil alone: the movement, raw (the last one overwrites the previous) */
       s->veloX = wl_fixed_to_double(sx), s->veloY = wl_fixed_to_double(sy);
       if (!s->ratones.empty() && s->ratones.back().que == 0) s->ratones.back() = {0, 0, s->veloX, s->veloY};
@@ -1752,6 +1872,11 @@ struct Overlay::Impl {
   }
   static void ptrButton(void *data, wl_pointer *, uint32_t, uint32_t, uint32_t boton, uint32_t estado) {
     Impl *s = static_cast<Impl *>(data);
+    s->touched = clockNow();
+    if (s->restSurf && s->rest.phase != attract::Rest::Leaving) {   /* the click that wakes it clicks nothing */
+      s->restOut();
+      return;
+    }
     if (s->ratonEnVelo && s->veloCrudo) {   /* (v1.18) the veil alone: the button, raw */
       s->ratones.push_back({estado == WL_POINTER_BUTTON_STATE_PRESSED ? 1 : -1, boton == BTN_LEFT ? 0 : boton == BTN_RIGHT ? 1 : 2,
                             s->veloX, s->veloY});
@@ -1786,6 +1911,11 @@ struct Overlay::Impl {
   static void ptrAxis(void *data, wl_pointer *, uint32_t, uint32_t eje, wl_fixed_t v) {
     /* the wheel scrolls the settings panel's list (axis 0 = vertical) */
     Impl *s = static_cast<Impl *>(data);
+    s->touched = clockNow();
+    if (s->restSurf && s->rest.phase != attract::Rest::Leaving) {
+      s->restOut();
+      return;
+    }
     if (!s->tarjetaPuesta || !s->hud.state().panel || eje != 0 || s->ratonEnVelo) return;
     s->hud.correr((float)wl_fixed_to_double(v) * 2.5f);
     s->firmaVista = -1;
@@ -1849,6 +1979,11 @@ struct Overlay::Impl {
     }
     if (s->tecladoPedido == 0) return;
     s->repTecla = 0;
+    s->touched = clockNow();
+    if (s->restSurf && s->rest.phase != attract::Rest::Leaving) {   /* nor does the key do anything else, not even Escape */
+      s->restOut();
+      return;
+    }
     if (tecla == KEY_ESC) {   /* without xkb too: Esc closes or cancels */
       s->ponTecla("Escape", "");
       return;
@@ -1916,6 +2051,8 @@ const struct zwlr_layer_surface_v1_listener Overlay::Impl::layerListener = {Impl
                                                                             Impl::layerClosed};
 const struct zwlr_layer_surface_v1_listener Overlay::Impl::veloListener = {Impl::veloConfigure, Impl::veloCerrado};
 
+const struct zwlr_layer_surface_v1_listener Overlay::Impl::restListener = {Overlay::Impl::restConfigure, Overlay::Impl::restClosed};
+const struct wl_callback_listener Overlay::Impl::restFrameListener = {Overlay::Impl::restDone};
 const struct wl_keyboard_listener Overlay::Impl::keyboardListener = {
     Overlay::Impl::kbKeymap, Overlay::Impl::kbEnter,     Overlay::Impl::kbLeave,
     Overlay::Impl::kbKey,    Overlay::Impl::kbModifiers, Overlay::Impl::kbRepeat};
@@ -2014,6 +2151,7 @@ int Overlay::dispatchPending() {
 
 int Overlay::waitAndDispatch(int ms) {
   if (!d->dpy) return -1;
+  d->restTick();   /* (v1.72) */
   d->cursorTick();   /* (v1.58) */
   /* with the connection broken, `prepare_read` does not stop failing and neither does `dispatch_pending`: the earlier loop
      kept turning for ever (the panel did not close even with SIGTERM; seen in a separate KWin on remaking the layer with
@@ -2121,6 +2259,52 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 }
 
 Hud &Overlay::hud() { return d->hud; }
+
+/* (v1.72) */
+double Overlay::lastTouch() const { return d ? d->touched : 0.0; }
+bool Overlay::restShown() const { return d && d->restSurf != nullptr; }
+void Overlay::restHead(bool seen, double cmX, double cmY, double cmZ) {
+  if (d) d->headSeen = seen, d->headCm[0] = cmX, d->headCm[1] = cmY, d->headCm[2] = cmZ;
+}
+void Overlay::restWake() {
+  if (d) d->restOut();
+}
+bool Overlay::restShow(const std::vector<RestCover> &covers, std::string *err) {
+  if (!available() || d->restSurf) return false;
+  Impl &s = *d;
+  s.restCovers.clear();
+  for (const RestCover &c : covers) {
+    AttractGl::Cover q;
+    q.rgba = c.rgba, q.w = c.w, q.h = c.h, q.inGrid = c.inGrid, q.x = c.x, q.y = c.y, q.gw = c.gw, q.gh = c.gh;
+    s.restCovers.push_back(std::move(q));
+  }
+  s.restSurf = wl_compositor_create_surface(s.comp);
+  s.restLayer = zwlr_layer_shell_v1_get_layer_surface(s.shell, s.restSurf, s.elegido ? s.elegido->obj : nullptr, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "odysseyvk-rest");
+  if (!s.restLayer) {
+    wl_surface_destroy(s.restSurf);
+    s.restSurf = nullptr;
+    return (err && (*err = "no layer", true)), false;
+  }
+  zwlr_layer_surface_v1_add_listener(s.restLayer, &Impl::restListener, &s);
+  zwlr_layer_surface_v1_set_anchor(s.restLayer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+  zwlr_layer_surface_v1_set_size(s.restLayer, 0, 0);
+  zwlr_layer_surface_v1_set_exclusive_zone(s.restLayer, -1);
+  zwlr_layer_surface_v1_set_keyboard_interactivity(s.restLayer, 0);   /* the keyboard stays the panel's */
+  s.restFace = attract::Head{}, s.headSeen = false;
+  s.rest.phase = attract::Rest::Entering, s.rest.since = s.restAt = Impl::clockNow();
+  s.restDrawn = -1.0;
+  wl_surface_commit(s.restSurf);
+  wl_display_flush(s.dpy);
+  return true;
+}
+bool Overlay::restPng(const std::string &path, std::string *err) {
+  std::vector<uint8_t> px;
+  int w = 0, h = 0;
+  if (!d || !d->restGl || !d->restGl->draw(d->rest.amount(Impl::clockNow()), Impl::clockNow() - d->restAt, err, false) || !d->restGl->read(px, &w, &h)) return false;
+  if (glPngSave(path, w, h, px.data())) return true;
+  if (err) *err = "the PNG could not be written";
+  return false;
+}
 
 void Overlay::desenfoque(bool si) {
   if (d) d->desenfoqueQuerido = si;

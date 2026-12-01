@@ -378,7 +378,7 @@ void AtajosGlobales::anotar(const char *nombre) { cola_.push_back(nombre); }
 
 AtajosGlobales::~AtajosGlobales() { cerrar(); }
 
-bool AtajosGlobales::abrir(std::string *err) {
+bool AtajosGlobales::abrir(std::string *err, const char *only) {
 #ifdef HAVE_SDBUS
   if (bus_) return true;
   if (abrirBusUsuario(&bus_) < 0) {
@@ -389,12 +389,14 @@ bool AtajosGlobales::abrir(std::string *err) {
   std::string capa;
   simboloConMayus(1, &capa);
   resumen_.clear();
+  only_ = only ? only : "";
   int hechas = 0;
   const std::map<std::string, std::string> puestas = atajos::combos();
   std::map<std::string, std::string> fabrica;
   for (const atajos::Def &d : kDefs) fabrica[d.nombre] = d.defecto;
   for (const Accion &a : kAcciones) {
     if (a.juego) continue;   /* (v1.18) a game's, with ponerJuego */
+    if (!only_.empty() && only_ != a.nombre) continue;   /* (v1.72) */
     const std::vector<int32_t> teclas = teclasDe(comboDeAccion(puestas, a));
     const std::vector<int32_t> deFabrica = teclasDe(comboDeAccion(fabrica, a));
     std::vector<int32_t> quedaron;
@@ -499,7 +501,15 @@ bool AtajosGlobales::invocar(const std::string &nombre) {
 void AtajosGlobales::cerrar() {
 #ifdef HAVE_SDBUS
   if (!bus_) return;
-  for (const Accion &a : kAcciones) llamar(bus_, "setInactive", a, nullptr, 0, nullptr);
+  for (const Accion &a : kAcciones)
+    if (only_.empty() || only_ == a.nombre) llamar(bus_, "setInactive", a, nullptr, 0, nullptr);
+  letGo();
+#endif
+}
+
+void AtajosGlobales::letGo() {
+#ifdef HAVE_SDBUS
+  if (!bus_) return;
   sd_bus_flush_close_unref(bus_);
   bus_ = nullptr;
   escucha_ = false;

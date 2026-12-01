@@ -29,6 +29,25 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.72 (rama `caratulas-adorno`, sin publicar): las carátulas al frente cuando nadie toca el panel (v1.72)
+
+- Rodolfo: «luego de un tiempo sin tocar la pantalla en windows se esconde la interfaz y las caratulas de juego toman control al frente [...] se mantienen ahi hazta que el usuario mueve el mouse y ya vuelven a su
+  lugar para uso normal, son como con fin de adornar», con un vídeo de ejemplo; «como 15 seg estara bien?»; «que se muestre en la app de escritorio tambien claro».
+- **Qué hace**: a los 15 s sin tocar el panel en Juegos (en las otras pestañas, un minuto, que ahí se lee), la interfaz se apaga y las carátulas salen de su sitio en la rejilla a un arco que gira despacio: la del centro, de frente y más
+  grande; el filo de neón, la luz del suelo y el reflejo son del color de cada una. Al mover el ratón (6 puntos: un golpe en la mesa no), picar o teclear, vuelven a su sitio en 0,4 s; ese clic o esa tecla no hacen nada más. No salen con
+  algo a medias (un desplegable, escribiendo, una descarga), con una vista previa ni con el panel fijado. Con menos de tres carátulas no hay arco. Ajustes: «Carátulas al frente sin tocar nada» (No, 15, 30 o 60 s; `caratulas_reposo`); sin
+  animaciones, nunca.
+- **En la tarjeta**: el panel se pinta en la CPU y a 4K un cuadro entero cuesta unos 50 ms. Las carátulas van en una capa propia con OpenGL ES 3 (`src/linux/attract_gl.cpp`), a 60 por segundo como mucho, con la carátula entera de Steam (600 × 900). Sin
+  EGL al compilar, no hay adorno y lo demás va igual. MEDIDO en un KWin aparte a 4K: el 17 % de un núcleo y la 4090 al 38 % (con el panel solo, al 33 %).
+- **Con la cabeza** (Rodolfo: «las portadas animadas se inclinan con la cabeza de quien las ve en esa seccion»): hasta 16 grados de lado y 10 de arriba abajo, y las de delante se corren más. La mide `odysseyvk headstream`, aparte, que
+  enciende la cámara al salir las carátulas y la suelta al volver. En el monitor 3D, solo con «Seguir la cabeza» encendido; en pantallas sin 3D, apagado de fábrica y con la cámara que haya («ofrece el tint with head en shaderhub igual pero con una
+  camara regular»: `caratulas_camara`). Con una sesión abierta la cámara es del visor y no se inclinan.
+- **Juegos**: el marco al pasar el ratón es del color de la carátula («para estilo consistente, menos con los 2d, que siga el rojo»).
+- **El atajo del ratón a la pastilla** (Ctrl+Mayús+Espacio, o el que tenga), sin sesión, trae los ajustes al frente: los abre o despierta las carátulas. Sobre algo a pantalla completa no los abre. Lo registra el servicio
+  mientras no hay sesión, así que en el escritorio esa combinación deja de llegar a los demás programas.
+- PROBADO sin pantalla: `tools/prueba_attract.cpp`, y en un KWin aparte la salida, el giro, la vuelta, un ratón de mentira (3 puntos no despiertan, 60 sí) y una cabeza fingida.
+  **SIN PROBAR**: en el monitor; con la cámara de verdad (la de los ojos del monitor y una normal); y el atajo, con el teclado.
+
 ## Versión 1.71 (rama `haz-monitor`, sin publicar): el monitor, a la medida de ShaderBeam (v1.71)
 
 - Rodolfo, a «¿sigo con que el haz cambie los Hz del monitor?»: «Sigue con los Hz».

@@ -35,10 +35,13 @@ struct Juego {
   /* the cover from Steam's cache, already reduced to RGBA of caraW x caraH (empty if there is none) */
   std::shared_ptr<const std::vector<uint8_t>> cara;
   int caraW = 0, caraH = 0;
+  float glow[3] = {0.0f, 0.0f, 0.0f};   /* (v1.72) its cover's own colour (attract.h) */
 };
 /* The games installed in all of Steam's libraries, the most recently played first. The tools are not included (Proton, the
    Steam Linux Runtimes, the redistributables). Without `conCaratulas` (the service, v1.15) the images are not loaded. */
 std::vector<Juego> juegosSteam(bool conCaratulas = true);
+/* (v1.72) the cover as Steam keeps it (600 x 900), RGBA; false if there is none (or without libjpeg). It may go on another thread */
+bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h);
 /* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. */
 bool lanzarJuego(const std::string &id, std::string *err = nullptr, const std::string &connector = std::string());
 
@@ -58,6 +61,8 @@ struct Valores {
   bool avisarActualizaciones = true;   /* `actualizaciones = no` turns the new version's card off (v0.95) */
   bool actualizarAuto = false;         /* `actualizar_auto = si`: a new version is installed by itself (v0.95) */
   bool enBarraTareas = true;           /* `barra_tareas = no`: the 3D viewer does not appear in the task bar (v1.02) */
+  bool caratulasCamara = false;        /* (v1.72) `caratulas_camara = si`: on a screen without 3D, the covers tilt with the head, with whichever camera there is */
+  int caratulasReposo = 15;            /* (v1.72) `caratulas_reposo`: seconds without touching the panel for the covers to come to the front; 0 = never */
   bool animaciones = true;             /* `animaciones = no`: the interface changes at once, without transitions (v1.18) */
   bool desenfoque = true;              /* `desenfoque = no`: without blurring what is behind the settings panel (v1.18) */
   bool desenfoqueSiempre = false;      /* `desenfoque = siempre`: over a game or over the 3D too (by default, only on the desktop) */

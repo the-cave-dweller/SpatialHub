@@ -588,6 +588,10 @@ lit several times, and if almost as many come out as the monitor has refreshes t
 to the usual one). Turned off, the CRT's Hz and the gamma are set by hand. With a film at 24, generating ×3 (72) or ×4 (96) lights each frame once; with a video of 60
 at ×3 or ×4 the screen already gets one frame per refresh.
 
+**The covers at the front** (since 1.72): after 15 s without touching the panel in Games (a minute in the other tabs) the interface hides and the covers come to the front
+until the mouse moves. `caratulas_reposo = no|15|30|60` in `serve.conf` (Settings → “Covers to the front when idle”). On the 3D monitor they tilt with the head if “Follow
+the head” is on; on other screens, with `caratulas_camara = si`. Ctrl+Shift+Space, with no session, opens the settings.
+
 **The monitor's Hz with ShaderBeam** (since 1.71): with a whole number of refreshes each time the picture is lit, the light does not tremble. Over a video, if the monitor has a mode of the
 same size that gives it, the viewer sets it (a video of 60 or 30, or one of 60 generated ×2: 119.88 Hz on the G90XF) once it has kept its pace for 4 s, and gives the earlier
 one back on turning ShaderBeam off, on changing video or on leaving; the screen goes black for a moment at each change. A film at 24 does not come out whole in any of its modes (at

@@ -1,0 +1,145 @@
+/* attract.h — (v1.72) the panel at rest: after a while without anybody touching it the interface hides and the games' covers come to the
+   front, turning slowly, until the mouse moves and everything goes back to its place. Rodolfo: «luego de un tiempo sin tocar la pantalla
+   se esconde la interfaz y las caratulas de juego toman control al frente [...] se mantienen ahi hasta que el usuario mueve el mouse y ya
+   vuelven a su lugar para uso normal, son como con fin de adornar»; and about the time: «como 15 seg estara bien?».
+
+   Here, when, and where each cover is; it is drawn on the card by src/linux/attract_gl.cpp (the panel is painted on the CPU: MEASURED,
+   some 50 ms per whole frame on 4K). Alone, without a window: tools/prueba_attract.cpp */
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+namespace attract {
+
+/* a cover's own colour, for its edge and its light (here and in Juegos): its pixels, the more vivid the more they count, at a steady
+   brightness and with some of the program's blue */
+inline void coverGlow(const uint8_t *rgba, int w, int h, float out[3]) {
+  double sum[3] = {0.0, 0.0, 0.0}, all = 1e-6;
+  const int step = std::max(1, w / 100);
+  for (int y = 0; y < h; y += step)
+    for (int x = 0; x < w; x += step) {
+      const uint8_t *q = rgba + ((size_t)y * (size_t)w + (size_t)x) * 4u;
+      const double mx = std::max(q[0], std::max(q[1], q[2])) / 255.0, mn = std::min(q[0], std::min(q[1], q[2])) / 255.0, v = (mx - mn) * (mx - mn) + 0.004;
+      for (int k = 0; k < 3; k++) sum[k] += v * q[k] / 255.0;
+      all += v;
+    }
+  double mx = 1e-3;
+  for (int k = 0; k < 3; k++) sum[k] /= all, mx = std::max(mx, sum[k]);
+  const double blue[3] = {0.28, 0.46, 1.0};
+  for (int k = 0; k < 3; k++) out[k] = (float)(0.68 * sum[k] / mx + 0.32 * blue[k]);
+}
+
+constexpr double kEnter = 1.10, kLeave = 0.40;   /* seconds it takes to come and to go */
+constexpr double kOtherTabs = 60.0;              /* out of Juegos something is being read: never before this */
+constexpr double kStill = 6.0;                   /* what the mouse has to move to wake it, in points: a nudge of the table is not */
+constexpr int kLeast = 3, kMost = 24;            /* with fewer covers there is no ring; more are memory for nothing */
+
+/* how long without touching it: `chosen` is the setting (seconds, 0 = never) */
+inline double waitFor(double chosen, bool gamesTab) { return chosen <= 0.0 ? 0.0 : gamesTab ? chosen : std::max(chosen, kOtherTabs); }
+
+inline double smooth(double t) {
+  t = std::max(0.0, std::min(1.0, t));
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+/* what it does: from the last touch and whether it may, when it comes and when it goes */
+struct Rest {
+  enum Phase { Off, Entering, On, Leaving } phase = Off;
+  double since = 0.0;
+
+  bool shown() const { return phase != Off; }
+  /* how much of it there is, from 0 to 1 */
+  double amount(double now) const {
+    if (phase == Entering) return smooth((now - since) / kEnter);
+    if (phase == Leaving) return (1.0 - smooth((now - since) / kLeave)) * from;
+    return phase == On ? 1.0 : 0.0;
+  }
+  /* `lastTouch`: the last time anybody touched the panel · `wait`: see waitFor · `may`: there are covers, and nothing is half done.
+     True when it has to be put up now */
+  bool step(double now, double lastTouch, double wait, bool may) {
+    if (phase == Entering && now - since >= kEnter) phase = On;
+    if (phase == Leaving && now - since >= kLeave) phase = Off;
+    if ((phase == Entering || phase == On) && (!may || wait <= 0.0)) wake(now);
+    if (phase != Off || !may || wait <= 0.0 || now - lastTouch < wait) return false;
+    phase = Entering, since = now;
+    return true;
+  }
+  void wake(double now) {
+    if (phase != Entering && phase != On) return;
+    from = amount(now);   /* from where it was, also half way in */
+    phase = Leaving, since = now;
+  }
+
+ private:
+  double from = 1.0;
+};
+
+/* which cover is in the middle `t` seconds after it came, counted in covers: it stays still and then passes to the next */
+constexpr double kStay = 3.4, kPass = 1.8;
+inline double turn(double t) {
+  if (t <= 0.0) return 0.0;
+  const double lap = kStay + kPass, whole = std::floor(t / lap), in = t - whole * lap;
+  return whole + smooth((in - kStay) / kPass);
+}
+/* how far cover `k` of `n` is from the middle, the short way round: negative on the left */
+inline double away(int k, double turned, int n) {
+  double d = (double)k - std::fmod(turned, (double)n);
+  d -= (double)n * std::floor(d / (double)n + 0.5);
+  return d;
+}
+/* how many are seen on each side */
+inline double reach(int n) { return std::min(4.6, 0.5 * (double)n); }
+
+/* where a cover is: its centre from the middle of the screen (x to the right, y downwards, z towards whoever looks), its height, how much
+   it is turned (radians, about the vertical) and its light. In pixels of the screen */
+struct Pose {
+  double x = 0.0, y = 0.0, z = 0.0, h = 0.0, yaw = 0.0, light = 1.0, alpha = 1.0;
+};
+inline Pose onRing(double d, double W, double H, int n, double t) {
+  Pose p;
+  p.h = 0.56 * H;
+  const double w = p.h * 2.0 / 3.0, step = 0.36, R = 1.28 * w / std::sin(step), th = d * step, near = std::max(0.0, 1.0 - std::fabs(d));
+  p.x = R * std::sin(th);
+  p.z = -1.15 * R * (1.0 - std::cos(th)) + 0.10 * H * smooth(near);
+  p.y = -0.045 * H + 0.006 * H * std::sin(0.9 * t + 1.7 * d);   /* they breathe */
+  p.yaw = -0.80 * th;
+  p.light = 1.0 - 0.17 * std::min(4.0, std::fabs(d));
+  p.alpha = std::max(0.0, std::min(1.0, (reach(n) - std::fabs(d)) / 0.6));
+  (void)W;
+  return p;
+}
+/* from its place in the grid to the ring and back: those further from the middle leave a little later */
+inline Pose between(const Pose &a, const Pose &b, double amount, double d) {
+  const double late = 0.05 * std::min(4.0, std::fabs(d)), t = smooth((amount - late) / (1.0 - 0.2));
+  Pose p;
+  auto mix = [t](double u, double v) { return u + (v - u) * t; };
+  p.x = mix(a.x, b.x), p.y = mix(a.y, b.y), p.z = mix(a.z, b.z), p.h = mix(a.h, b.h), p.yaw = mix(a.yaw, b.yaw);
+  p.light = mix(a.light, b.light), p.alpha = mix(a.alpha, b.alpha);
+  return p;
+}
+
+/* (Rodolfo: «las portadas animadas se inclinan con la cabeza de quien las ve en esa seccion») the head, from -1 to 1 each way: the cover
+   turns up to 16 degrees sideways and 10 up and down to face it, and shifts against it as it is nearer, as what comes out of a window does */
+constexpr double kHeadYaw = 0.28, kHeadPitch = 0.175, kHeadShift = 0.050;
+inline void towardsHead(Pose &p, double &pitch, double hx, double hy, double H) {
+  hx = std::max(-1.0, std::min(1.0, hx)), hy = std::max(-1.0, std::min(1.0, hy));
+  p.yaw -= kHeadYaw * hx, pitch = -kHeadPitch * hy;
+  const double depth = 0.35 + std::max(-1.2, std::min(0.6, p.z / std::max(1.0, H)));
+  p.x -= kHeadShift * H * hx * depth, p.y -= 0.6 * kHeadShift * H * hy * depth;
+}
+/* from the pose (centimetres from the panel's middle: x to the right, y upwards, z the distance) to that, following it little by little:
+   whoever looks at a panel moves some 25 cm to each side. `seen` false (no face): back to the middle, slowly */
+struct Head {
+  double x = 0.0, y = 0.0;
+  void follow(bool seen, double cmX, double cmY, double cmZ, double dt) {
+    const double reach = 0.42 * std::max(30.0, cmZ);
+    const double tx = seen ? std::max(-1.0, std::min(1.0, cmX / reach)) : 0.0, ty = seen ? std::max(-1.0, std::min(1.0, -cmY / (0.7 * reach))) : 0.0;
+    const double k = 1.0 - std::exp(-std::max(0.0, dt) / (seen ? 0.12 : 0.9));
+    x += k * (tx - x), y += k * (ty - y);
+  }
+};
+
+}  // namespace attract

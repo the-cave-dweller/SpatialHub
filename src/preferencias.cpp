@@ -45,6 +45,7 @@ extern char **environ;
 #include "integraciones.h"
 #include "paramspropios.h"   /* (v1.18) the parameters the user adds in Integraciones */
 #include "mako.h"   /* (v1.18) MAKO FG: its install button, next to ENABLE_MAKO */
+#include "attract.h"   /* (v1.72) the covers' colour */
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
 #include "util.h"
 
@@ -110,9 +111,8 @@ std::vector<std::string> todosVdf(const std::string &txt, const std::string &cla
 
 /* A game's vertical cover in Steam's cache: `library_600x900.jpg`, loose or inside a folder named after a hash; otherwise,
    `library_capsule.jpg`, which in the new cache is the same. */
-void cargaCaratula(const std::string &raizSteam, Juego &j) {
-#if defined(HAVE_JPEG) || defined(HAVE_OPENCV)
-  const std::string dir = raizSteam + "/appcache/librarycache/" + j.id;
+std::string coverFile(const std::string &raizSteam, const std::string &id) {
+  const std::string dir = raizSteam + "/appcache/librarycache/" + id;
   std::error_code ec;
   std::string mejor, segunda;
   for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); !ec && it != std::filesystem::recursive_directory_iterator();
@@ -121,20 +121,21 @@ void cargaCaratula(const std::string &raizSteam, Juego &j) {
     if (n == "library_600x900.jpg") mejor = it->path().string();
     else if (n == "library_capsule.jpg") segunda = it->path().string();
   }
-  const std::string ruta = !mejor.empty() ? mejor : segunda;
-  if (ruta.empty()) return;
+  return !mejor.empty() ? mejor : segunda;
+}
 #if defined(HAVE_JPEG)
+/* `whole`: as it is, and not at half or less */
+bool readJpeg(const std::string &ruta, bool whole, std::vector<uint8_t> &src, int &sw, int &sh) {
   /* (v1.16) with libjpeg, without OpenCV: that way the light panel (odysseyvk-panel) does not load OpenCV. It is already
      decompressed at half or less (Steam's measures 600 x 900: it comes out 300 x 450) and brought down to 280 x 420 with
      each block's average, like the earlier INTER_AREA */
   FILE *f = std::fopen(ruta.c_str(), "rbe");
-  if (!f) return;
+  if (!f) return false;
   jpeg_decompress_struct cinfo{};
   jpeg_error_mgr jerr{};
   cinfo.err = jpeg_std_error(&jerr);
   jerr.error_exit = [](j_common_ptr c) { throw std::runtime_error(c->err->jpeg_message_table[c->err->msg_code]); };
-  std::vector<uint8_t> src;
-  int sw = 0, sh = 0;
+  sw = sh = 0;
   try {
     jpeg_create_decompress(&cinfo);
     jpeg_stdio_src(&cinfo, f);
@@ -146,7 +147,7 @@ void cargaCaratula(const std::string &raizSteam, Juego &j) {
     cinfo.out_color_space = cmyk ? JCS_CMYK : JCS_RGB;
     cinfo.scale_num = 1;
     cinfo.scale_denom = 1;
-    while (cinfo.scale_denom < 8 && (int)cinfo.image_width / (int)(cinfo.scale_denom * 2) >= 280 &&
+    while (!whole && cinfo.scale_denom < 8 && (int)cinfo.image_width / (int)(cinfo.scale_denom * 2) >= 280 &&
            (int)cinfo.image_height / (int)(cinfo.scale_denom * 2) >= 420)
       cinfo.scale_denom *= 2;
     jpeg_start_decompress(&cinfo);
@@ -172,7 +173,17 @@ void cargaCaratula(const std::string &raizSteam, Juego &j) {
   }
   jpeg_destroy_decompress(&cinfo);
   std::fclose(f);
-  if (sw < 16 || sh < 16) return;
+  return sw >= 16 && sh >= 16;
+}
+#endif
+void cargaCaratula(const std::string &raizSteam, Juego &j) {
+#if defined(HAVE_JPEG) || defined(HAVE_OPENCV)
+  const std::string ruta = coverFile(raizSteam, j.id);
+  if (ruta.empty()) return;
+#if defined(HAVE_JPEG)
+  std::vector<uint8_t> src;
+  int sw = 0, sh = 0;
+  if (!readJpeg(ruta, false, src, sw, sh)) return;
   const int dw = 280, dh = 420;
   auto px = std::make_shared<std::vector<uint8_t>>((size_t)dw * dh * 4u);
   for (int y = 0; y < dh; y++) {
@@ -190,6 +201,7 @@ void cargaCaratula(const std::string &raizSteam, Juego &j) {
   }
   j.cara = px;
   j.caraW = dw, j.caraH = dh;
+  attract::coverGlow(px->data(), dw, dh, j.glow);
 #else
   cv::Mat m = cv::imread(ruta, cv::IMREAD_COLOR);
   if (m.empty() || m.cols < 16 || m.rows < 16) return;
@@ -200,6 +212,7 @@ void cargaCaratula(const std::string &raizSteam, Juego &j) {
   for (int y = 0; y < rgba.rows; y++) std::memcpy(px->data() + (size_t)y * rgba.cols * 4u, rgba.ptr(y), (size_t)rgba.cols * 4u);
   j.cara = px;
   j.caraW = rgba.cols, j.caraH = rgba.rows;
+  attract::coverGlow(px->data(), rgba.cols, rgba.rows, j.glow);
 #endif
 #else
   (void)raizSteam;
@@ -353,6 +366,26 @@ bool leerPortapapeles(std::string &texto) {
 
 }  // namespace
 
+bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h) {
+#if defined(HAVE_JPEG)
+  const char *home = std::getenv("HOME");
+  if (!home) return false;
+  for (const char *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
+    std::error_code ec;
+    if (!std::filesystem::exists(std::string(home) + rel + "/steamapps/libraryfolders.vdf", ec)) continue;
+    const std::string file = coverFile(std::string(home) + rel, id);   /* Steam's cache is in the first one, as in juegosSteam */
+    std::vector<uint8_t> rgb;
+    if (file.empty() || !readJpeg(file, true, rgb, w, h)) return false;
+    rgba.resize((size_t)w * h * 4u);
+    for (size_t k = 0; k < (size_t)w * h; k++) rgba[4 * k] = rgb[3 * k], rgba[4 * k + 1] = rgb[3 * k + 1], rgba[4 * k + 2] = rgb[3 * k + 2], rgba[4 * k + 3] = 255;
+    return true;
+  }
+#else
+  (void)id, (void)rgba, (void)w, (void)h;
+#endif
+  return false;
+}
+
 std::vector<Juego> juegosSteam(bool conCaratulas) {
   std::vector<Juego> sal;
   const char *home = std::getenv("HOME");
@@ -470,6 +503,11 @@ Valores leer() {
   v.actualizarAuto = si(de("actualizar_auto"), false);
   v.enBarraTareas = si(de("barra_tareas"), true);
   v.animaciones = si(de("animaciones"), true);
+  v.caratulasCamara = si(de("caratulas_camara"), false);
+  {   /* (v1.72) */
+    const std::string cr = strLower(de("caratulas_reposo"));
+    v.caratulasReposo = cr.empty() ? 15 : cr == "no" ? 0 : std::max(0, std::min(3600, std::atoi(cr.c_str())));
+  }
   v.desenfoqueSiempre = de("desenfoque") == "siempre";
   v.desenfoque = v.desenfoqueSiempre || si(de("desenfoque"), true);
   v.enBandeja = si(de("bandeja"), true);
@@ -4474,6 +4512,19 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     an.ayuda = idioma::tr("Transiciones suaves al pasar el ratón, cambiar de pestaña o mover un interruptor, y las carátulas que se inclinan hacia el ratón");
     an.valor = v.animaciones;
     pon(an, "animaciones");
+    /* (v1.72) the panel at rest (attract.h) */
+    Hud::ItemPanel cr;
+    cr.tipo = Hud::ItemPanel::Opciones, cr.rotulo = idioma::tr("Carátulas al frente sin tocar nada");
+    cr.opciones = {idioma::tr("No"), "15 s", "30 s", "60 s"};
+    cr.elegido = v.caratulasReposo <= 0 ? 0 : v.caratulasReposo <= 20 ? 1 : v.caratulasReposo <= 45 ? 2 : 3;
+    cr.ayuda = idioma::tr("Al rato sin tocar el panel, la interfaz se esconde y las carátulas de tus juegos pasan al frente; al mover el ratón vuelven a su sitio. Ese es el tiempo en Juegos; en las otras pestañas, nunca antes de un minuto.");
+    if (v.animaciones) pon(cr, "caratulas_reposo");
+    /* Rodolfo: «ofrece el tint with head en shaderhub igual pero con una camara regular, la que haya en el sistema». Off: it turns a camera on */
+    Hud::ItemPanel cc;
+    cc.tipo = Hud::ItemPanel::Interruptor, cc.rotulo = idioma::tr("Las carátulas se inclinan con tu cabeza (cámara)");
+    cc.ayuda = idioma::tr("Mientras están al frente enciende la cámara que haya en el equipo y la suelta al volver; la imagen no se guarda ni sale de aquí. En el monitor 3D va con «Seguir la cabeza».");
+    cc.valor = v.caratulasCamara;
+    if (v.animaciones && v.caratulasReposo > 0 && st.sin3D) pon(cc, "caratulas_camara");
     /* (v1.18) Rodolfo: «also add an unsupported 3d monitor button that fallbacks everything to be Shaderhub 2d in those
        monitors», «that button in settings». `sin_3d = si` in serve.conf: the 3D screen is treated as a normal one
        (pantallas.h) and the service gives it ShaderHub's session instead of the 3D */
@@ -4647,6 +4698,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       Hud::ItemPanel fila;
       fila.tipo = Hud::ItemPanel::Juego, fila.rotulo = j.nombre;
       fila.img = j.cara, fila.imgW = j.caraW, fila.imgH = j.caraH;
+      for (int c = 0; c < 3; c++) fila.glow[c] = j.glow[c];   /* (v1.72) */
       /* 3D unless it is noted as «sin 3D»: its window is called steam_app_<id> */
       fila.valor = juegoEn3D(v, j.id);
       /* (v1.15) the cover's gear (on hovering) opens its integrations: its help */
@@ -5076,6 +5128,17 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (!fija(id, ahora ? "no" : "si")) return false;
     if (aviso) *aviso = id == "barra_tareas" ? idioma::tr(ahora ? "OdysseyVK ya no sale en la barra de tareas" : "OdysseyVK vuelve a salir en la barra de tareas")
                                              : idioma::tr(ahora ? "sin icono en la bandeja del sistema" : "con icono en la bandeja del sistema");
+    return true;
+  }
+  if (id == "caratulas_camara") {
+    if (!fija("caratulas_camara", v.caratulasCamara ? "no" : "si")) return false;
+    if (aviso) *aviso = idioma::tr(v.caratulasCamara ? "las carátulas, sin cámara" : "las carátulas se inclinan con la cabeza, con la cámara");
+    return true;
+  }
+  if (id == "caratulas_reposo") {
+    static const char *const kChoice[] = {"no", "15", "30", "60"};
+    if (sub < 0 || sub > 3 || !fija("caratulas_reposo", kChoice[sub])) return false;
+    if (aviso) *aviso = sub == 0 ? std::string(idioma::tr("las carátulas no salen al frente")) : idioma::trf("las carátulas salen al frente a los {} s", {kChoice[sub]});
     return true;
   }
   if (id == "animaciones") {

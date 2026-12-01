@@ -690,6 +690,10 @@ menos de 58 por segundo cada cuadro se enciende varias veces, y si ya salen casi
 (no hay estela que quitar, y el brillo vuelve al de siempre). Quitado, se ponen a mano los Hz del CRT y la gamma. Con cine a 24, la generación
 ×3 (72) o ×4 (96) enciende cada cuadro una vez; con un vídeo de 60 a ×3 o ×4 la pantalla ya recibe un cuadro por refresco.
 
+**Las carátulas al frente** (desde la 1.72): a los 15 s sin tocar el panel en Juegos (un minuto en las otras pestañas) la interfaz se esconde y las carátulas
+salen al frente hasta que se mueve el ratón. `caratulas_reposo = no|15|30|60` en `serve.conf` (Ajustes → «Carátulas al frente sin tocar nada»). En el monitor 3D se
+inclinan con la cabeza si «Seguir la cabeza» está encendido; en otras pantallas, con `caratulas_camara = si`. Ctrl+Mayús+Espacio, sin sesión, abre los ajustes.
+
 **Los Hz del monitor con ShaderBeam** (desde la 1.71): con un número justo de refrescos cada vez que se enciende la imagen, la luz no tiembla. Sobre un
 vídeo, si el monitor tiene un modo del mismo tamaño que lo da, el visor lo pone (un vídeo de 60 o de 30, o uno de 60 generado ×2: 119,88 Hz en el G90XF) cuando
 lleva 4 s a su ritmo, y devuelve el de antes al quitar ShaderBeam, al cambiar de vídeo o al salir; la pantalla se queda negra un momento en cada

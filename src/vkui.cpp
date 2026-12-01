@@ -1952,6 +1952,7 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
 void Hud::begin(int w, int h, float altoLogico) {
   v_.clear();
   imagenes_.clear();
+  coverBoxes_.clear();
   {
     /* (v1.18) the animations' clock: what went by since the previous `begin` (at most one frame at 30 per second: after a
        while still, the interface does not jump) and out with what the previous `begin` no longer used */
@@ -3841,6 +3842,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         /* (v1.16) inside a game, the other covers in grey and still: only that game's in colour */
         const bool hov = hovFila && !it.gris;
         const float tenue = it.gris ? 0.40f : 1.0f;
+        if (cara.y + 0.5f * cara.h > panelCuerpo_.y && cara.y + 0.5f * cara.h < panelCuerpo_.y + panelCuerpo_.h) coverBoxes_.push_back({(int)i, cara});
         /* (v1.18) the card tilts towards the mouse (Rodolfo: «una inclinacion de las tarjetas de juego hacia la posicion
            del mouse»): the side that has the mouse goes away, as if pressed there, up to 7 degrees sideways and 5 up and
            down; it grows (2 %; since v1.19, 5 %), the accent's frame comes out and a soft reflection where the mouse is.
@@ -3872,7 +3874,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         carta.incY = tx * 0.192f, carta.incX = -ty * 0.140f;
         carta.escala = 1.0f + 0.08f * rc * incl;
         carta.filo = 3.0f, carta.filoAlfa = rc;
-        for (int k = 0; k < 3; k++) carta.filoColor[k] = conChip ? mezcla(rojo2d[k], accent[k], pb) : accent[k];
+        /* (v1.72) and in 3D, the cover's own colour, as at rest (Rodolfo: «los colores de bordes de tus portadas en ese modo los define el
+           juego, que en el tab normal de juegos tambien porfa, para estilo consistente, menos con los 2d, que siga el rojo») */
+        const bool own = it.glow[0] + it.glow[1] + it.glow[2] > 0.0f;
+        for (int k = 0; k < 3; k++) carta.filoColor[k] = conChip ? mezcla(rojo2d[k], own ? it.glow[k] : accent[k], pb) : own ? it.glow[k] : accent[k];
         carta.brilloX = 0.5f + 0.5f * tx, carta.brilloY = 0.5f + 0.5f * ty, carta.brillo = 0.17f * rc * incl;
         if (it.img && it.imgW > 0 && it.imgH > 0) {
           /* (v1.16) with the interface rising, the cover rises with it */

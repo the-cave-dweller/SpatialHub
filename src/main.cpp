@@ -1,5 +1,7 @@
 /* odysseyvk — glasses-free 3D viewer/player for the Samsung Odyssey 3D (G90XF) on Wayland. Hardware control side:
    lenticular lens, MediaTek scaler, IR illuminator and the panel's mode. */
+#include "plataforma.h"
+#include "trackfeed.h"
 #include "ircam.h"
 #include "lens.h"
 #include "calib.h"
@@ -729,6 +731,56 @@ static void csvLinea(FILE *f, double t, const TrackSample &m) {
     for (int k = 0; k < 3; k++) std::fprintf(f, ",%.2f", m.ojoMm[e][k]);
   std::fprintf(f, ",%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n", m.fino ? 1 : 0, m.puntajeFranja, m.puntajeDisparidad,
                m.medioPx[0], m.medioPx[1], m.medioPx[2], m.medioPx[3]);
+}
+
+/* (v1.72) where the head is, a line each 16 ms («SEEN X Y Z», centimetres from the panel's middle), for the settings panel's covers; it
+   opens the camera as the viewer does and lets go of it when it is told to stop or whoever asked is gone. `--webcam`: by the face in a single view, with
+   whichever camera there is. `--fake`, without any */
+static volatile std::sig_atomic_t g_headStop = 0;
+static void onHeadStop(int) { g_headStop = 1; }
+static int cmdHeadStream(int argc, char **argv) {
+  ::prctl(PR_SET_PDEATHSIG, SIGTERM);
+  std::signal(SIGTERM, onHeadStop);
+  std::signal(SIGINT, onHeadStop);
+  std::signal(SIGPIPE, SIG_IGN);
+  const bool fake = hasFlag(argc, argv, "--fake");
+  auto say = [](int seen, double x, double y, double z) {
+    char line[96];
+    const int n = std::snprintf(line, sizeof line, "%d %.2f %.2f %.2f\n", seen, x, y, z);
+    if (::write(1, line, (size_t)n) < 0 && errno != EAGAIN) g_headStop = 1;
+  };
+#ifdef HAVE_OPENCV
+  TrackFeed feed;
+  if (!fake) {
+    TrackFeedOptions fo;
+    fo.model = fo.set.model = defaultModelPath();
+    if (hasFlag(argc, argv, "--webcam")) fo.fuerzaMono = 1;   /* a normal camera, by the face's width */
+    std::string e;
+    if (!feed.start(fo, &e)) {
+      std::fprintf(stderr, "[rastreo] %s\n", e.c_str());
+      return 1;
+    }
+  }
+#else
+  if (!fake) return 1;
+#endif
+  for (int k = 0; !g_headStop; k++) {
+    if (fake) {
+      say(1, 18.0 * std::sin(k * 0.016 * 1.3), 8.0 * std::sin(k * 0.016 * 0.9), 60.0);
+    }
+#ifdef HAVE_OPENCV
+    else {
+      const TrackFeedState st = feed.state();
+      const double *c = st.sample.panelCentimetres;
+      say(st.seen && st.age >= 0.0 && st.age < 0.6 ? 1 : 0, c[0], c[1], c[2]);
+    }
+#endif
+    ::usleep(16000);
+  }
+#ifdef HAVE_OPENCV
+  feed.stop();
+#endif
+  return 0;
 }
 
 static int cmdTrack(int argc, char **argv) {
@@ -6922,6 +6974,41 @@ static int cmdServe(int argc, char **argv) {
       clock_gettime(CLOCK_MONOTONIC, &ts);
       now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
     }
+    /* (v1.72) the shortcut that takes the mouse to the pill, with no session, brings the settings to the front. Rodolfo: «que el atajo
+       definido en este caso ctrl shift expacio, solo en el escritorio traiga al frente las settings». Over something full screen it does
+       nothing. While a session is open it is the viewer's: it is let go before the viewer registers it */
+    {
+      static AtajosGlobales deskKey;
+      static double deskTried = -100.0;
+      static std::string deskCombo;
+      const bool wanted = !dry && hijo <= 0 && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
+      if (!wanted && deskKey.abierto()) deskKey.letGo(), deskTried = now;
+      if (wanted && now - deskTried >= 3.0) {
+        deskTried = now;
+        const auto keys = atajos::combos();
+        const std::string combo = keys.count("raton") ? keys.at("raton") : std::string();
+        if (deskKey.abierto() && combo != deskCombo) deskKey.cerrar();
+        if (!deskKey.abierto()) {
+          std::string e;
+          deskCombo = combo;
+          if (deskKey.abrir(&e, "raton")) std::printf("[desktop] the settings' shortcut: %s\n", deskKey.resumen().c_str()), std::fflush(stdout);
+          else deskTried = now + 30.0;
+        }
+      }
+      if (deskKey.abierto())
+        for (const std::string &name : deskKey.pulsados()) {
+          if (name != "raton") continue;
+          bool covered = false;
+          for (const WindowInfo &w : wm.windows()) covered = covered || (w.active() && w.usable());
+          long open = 0;
+          if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
+            if (std::fscanf(f, "%ld", &open) != 1) open = 0;
+            std::fclose(f);
+          }
+          if (open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk")) ::kill((pid_t)open, SIGUSR1);
+          else if (!covered) abrirPanel(false, "shortcut");
+        }
+    }
 
     if (hijo > 0) {
       int st = 0;
@@ -8624,6 +8711,9 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (cmd == "screentest" || cmd == "prueba-pantalla") return cmdScreenTest(argc - 2, argv + 2);
+#ifdef HAVE_OPENCV
+  if (cmd == "headstream") return cmdHeadStream(argc - 2, argv + 2);
+#endif
   if (cmd == "ctl") {
     if (argc < 3) {
       std::fputs(kUsage, stdout);

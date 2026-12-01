@@ -53,12 +53,15 @@ public:
   AtajosGlobales &operator=(const AtajosGlobales &) = delete;
 
   /* Registers the actions and starts listening. False if there is no bus or it is not KDE. */
-  bool abrir(std::string *err = nullptr);
+  /* `only` (v1.72): just that action (the service's, on the desktop: «raton»), and the others are not touched */
+  bool abrir(std::string *err = nullptr, const char *only = nullptr);
   bool abierto() const { return bus_ != nullptr && escucha_; }
   /* Every frame: the names of the actions pressed since the last time ("3d", "prof+", ...). */
   std::vector<std::string> pulsados();
   /* Leaves the shortcuts inactive (the keys go back to the applications) and lets go of the bus. */
   void cerrar();
+  /* (v1.72) lets go of the bus and leaves the keys as they are: whoever comes next (the viewer) registers them */
+  void letGo();
   /* (v1.18) a game's ones (Insert, Del, End, PgUp, PgDn): registered once 3D is known to be over a game and left inactive
      otherwise; outside a game those keys are taken from nobody */
   void ponerJuego(bool juego);
@@ -80,6 +83,7 @@ private:
   struct sd_bus *bus_ = nullptr;
   bool escucha_ = false;
   bool juego_ = false;
+  std::string only_;
   std::string ruta_;   /* the component's one in kglobalaccel */
   std::vector<std::string> cola_;
   std::string resumen_;

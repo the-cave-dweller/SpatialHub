@@ -71,6 +71,7 @@ public:
        painting (the panel's) paints them. */
     std::shared_ptr<const std::vector<uint8_t>> img;
     int imgW = 0, imgH = 0;
+    float glow[3] = {0.0f, 0.0f, 0.0f};   /* (v1.72) its colour, for its frame; all 0 = the accent's */
     int cursor = -1;          /* Texto: typing, where the cursor is (in bytes) */
     bool seleccion = false;   /* Texto: all marked */
     /* (v1.15) in a game's integrations: this value is its own, not everybody's (an accent dot in front) */
@@ -640,6 +641,15 @@ public:
     return true;
   }
   bool pillBounds(float *x, float *y, float *w, float *h) const;
+  /* (v1.72) the box, in window pixels, of the cover of row `item` (Juegos) in the last painting, if its middle is in sight */
+  bool coverBox(int item, float *x, float *y, float *w, float *h) const {
+    for (const auto &c : coverBoxes_)
+      if (c.first == item) {
+        *x = c.second.x * sc_, *y = c.second.y * sc_, *w = c.second.w * sc_, *h = c.second.h * sc_;
+        return true;
+      }
+    return false;
+  }
 
   /* ---- (v1.18) the animations ----
      Rodolfo: «crea animaciones discretas y elegantes para todo elemento de la interfaz que consideres apropiado, como por
@@ -714,6 +724,7 @@ private:
   /* clipping of everything painted while it is on (the panel's list, which scrolls) */
   Rect recorte_;
   bool hayRecorte_ = false;
+  std::vector<std::pair<int, Rect>> coverBoxes_;   /* (v1.72) */
   struct ImagenCpu {
     Rect caja, recorte;      /* in points of the virtual canvas */
     const uint8_t *px = nullptr;
