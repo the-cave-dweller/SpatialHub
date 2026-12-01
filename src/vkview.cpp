@@ -820,6 +820,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
       s += std::string("camara_tipo = ") + (hs.rastreoEstudio ? "3D Studio" : "externa") + "\n";
     s += std::string("camara_cara = ") + (hs.rastreoCara ? "si" : "no") + "\n";
     s += std::string("camara_nota = ") + (hs.rastreoNota.empty() ? "-" : hs.rastreoNota) + "\n";
+    s += std::string("camara_sin_calibrar = ") + (hs.uncalibrated ? "si" : "no") + "\n";
     /* whether this session wants the camera, even if it does not have it open right now (it found it busy and is retrying):
        `ctl vista` looks at it to yield it at once, and the settings window to know whether the preview has to get out of
        the way or can go on with the camera free. */
@@ -845,7 +846,8 @@ std::string infoLine(const Hud::State &st, const std::string &extra) {
   };
   if (st.weaveOn && !(st.hud & 1)) suma(idioma::tr("la lente 3D no respondió"));
   if (st.weaveOn && !st.legado && !(st.hud & 2)) suma(idioma::tr("el scaler del monitor no respondió"));
-  if (st.controlOjo && !st.rastreoVivo) suma(idioma::tr("sin cámara: la trama va con la posición de fábrica"));
+  if (st.controlOjo && !st.rastreoVivo)
+    suma(st.uncalibrated ? st.rastreoNota : std::string(idioma::tr("sin cámara: la trama va con la posición de fábrica")));
   size_t i = 0;
   while (i < extra.size() && (extra[i] == ' ' || (unsigned char)extra[i] == 0xC2 || (unsigned char)extra[i] == 0xB7)) i++;
   suma(extra.substr(i));   /* the old sentences came with their " · " in front */
@@ -3852,6 +3854,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       std::printf("[correccion] mapas %dx%d y %dx%d\n", aw, ah, bw, bh);
       estad(a, "A");
       estad(b, "B");
+    } else {
+      /* no maps of this panel: the flat ones (weave.h) */
+      wv.setCorrections(&kFlatCorrA, 1, 1, &kFlatCorrB, 1, 1);
     }
   }
 
@@ -7820,7 +7825,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       hs.rastreoEstudio = fs.esMonitor;
       hs.rastreoCara = fs.cara;
       hs.rastreoCamara = fs.nombre.empty() ? fs.camera : fs.nombre;
-      if (!rastreoVivo)
+      hs.uncalibrated = !rastreoVivo && fs.uncalibrated;
+      if (hs.uncalibrated)
+        hs.rastreoNota = fs.note;
+      else if (!rastreoVivo)
         hs.rastreoNota = "camara sin abrir: la trama va con la pose de fabrica";
       else if (!fs.note.empty())
         hs.rastreoNota = fs.note;
@@ -7928,11 +7936,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (feed.start(fo, &trk)) {
         rastreoVivo = true;
         const TrackFeedState arr = feed.state();
-        std::printf("[rastreo] la camara estaba ocupada (la vista previa de la ventana de ajustes?): "
-                    "ya abrio, %s en %s\n", arr.camera.c_str(), arr.mode.c_str());
+        std::printf("[rastreo] the camera was busy (the settings window's preview?) or its calibration was missing: "
+                    "open now, %s in %s\n", arr.camera.c_str(), arr.mode.c_str());
         std::fflush(stdout);
-      } else if (intentosCamara == 6) {
-        std::fprintf(stderr, "[rastreo] la camara sigue ocupada tras %d intentos: %s\n", intentosCamara,
+      } else if (intentosCamara == 6 && !feed.state().uncalibrated) {
+        std::fprintf(stderr, "[rastreo] the camera is still busy after %d attempts: %s\n", intentosCamara,
                      trk.c_str());
         std::fflush(stderr);
       }

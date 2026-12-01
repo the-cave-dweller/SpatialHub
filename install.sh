@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and installs odysseyvk (binary, udev rule and calibration data).
+# Builds and installs odysseyvk (binary, udev rule and the face model).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -54,7 +54,7 @@ echo
 # ODYSSEYVK_SUDO=pkexec is used by `odysseyvk actualizar` (v0.95): it asks for the password in a desktop window instead
 # of the terminal. A single request for the binary, the udev rule and the data.
 su=${ODYSSEYVK_SUDO:-sudo}
-echo "se va a pedir la clave ($su) para instalar el binario, la regla udev y los datos de calibración"
+echo "se va a pedir la clave ($su) para instalar el binario, la regla udev y el modelo de cara"
 prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
 prefix=${prefix:-/usr/local}
 # (v1.18) before installing, what is there now is kept to be able to go back (tools/versiones.sh: the last two stay in
@@ -170,3 +170,18 @@ Servicio de ventanas (avisa cuando algo se pone a pantalla completa y lo pone en
   journalctl --user -u odysseyvk-serve -f     # ver lo que hace
   ~/.config/odysseyvk/serve.conf              # ignorar apps, tiempo del aviso, modo
 EOF
+
+# the camera's calibration is from the factory per unit: each one reads that of their own monitor (src/calib.cpp)
+hay_calib=no
+for d in "$HOME/.config/odysseyvk/calib" "$HOME/.config/odyssey3d/calib" "$HOME/calib"; do
+  if [ -s "$d/SR+CALCAM.bin" ] && [ -s "$d/SR+CALET.bin" ]; then hay_calib=si; fi
+done
+if [ "$hay_calib" = no ]; then
+  cat <<'EOF'
+
+Falta la calibración de la cámara de tu monitor: sin ella el 3D no sigue tus ojos.
+Se lee una sola vez, de tu propio monitor:
+
+  odysseyvk ctl calib
+EOF
+fi

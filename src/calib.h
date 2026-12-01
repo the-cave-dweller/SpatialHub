@@ -33,12 +33,25 @@ struct TrackerTransform {
   bool fromBlob(const std::vector<uint8_t> &blob);
 };
 
-/* Loads SR+CALCAM.bin and SR+CALET.bin from DIR. Skips whatever is missing. */
+/* ~/.config/odysseyvk/calib: where `ctl calib` leaves what it reads from the board, and the first place looked in. */
+std::string ownCalibDir();
+
+/* The folders where this installation's own data can be, best first. The camera's calibration and the panel's correction
+   maps are from the factory PER UNIT, so nothing that comes with the program is looked at: only the user's folders. */
+std::vector<std::string> unitCalibDirs();
+
+/* Loads SR+CALCAM.bin and SR+CALET.bin, both from the same folder: DIR or, if it has not the two, the first of
+   unitCalibDirs() that does. Half of one unit and half of another, or one without the other (the camera would count as
+   being in the middle of the panel), is worse than no tracking. Without the pair it returns false and leaves in `err` the
+   notice for the user. */
 bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTransform *track,
                       std::string *err);
 
-/* Path of the calibration folder (looks in the executable's tree and in /usr/share/odysseyvk/calib). Empty if there is
-   nothing. */
-std::string defaultCalibDir();
+/* The folder loadFactoryCalib would take the pair from. Empty if none has it. */
+std::string cameraCalibDir(const std::string &dir = {});
+
+/* Whether the calibration in DIR was read from the board that is connected: its chip.bin against the board's USB serial
+   number, which is the same text. 1 = yes, 0 = it is another board's, -1 = not known (no chip.bin or no board). */
+int calibOfThisBoard(const std::string &dir, const std::string &boardSerial);
 
 #endif

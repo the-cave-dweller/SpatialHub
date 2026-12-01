@@ -81,6 +81,13 @@ git clone https://github.com/the-cave-dweller/SpatialHub.git && cd SpatialHub &&
 odysseyvk doctor
 ```
 
+Una vez, con el cable USB del monitor enchufado: lee la calibración de la cámara de tu propio monitor, que hace falta para
+el seguimiento de los ojos.
+
+```bash
+odysseyvk ctl calib
+```
+
 Con una tarjeta de AMD, cambia `onnxruntime-cuda cuda cudnn` por `onnxruntime-rocm`. La orden y el servicio se siguen
 llamando `odysseyvk`, el nombre del proyecto hasta la v1.18.
 

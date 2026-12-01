@@ -29,6 +29,45 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Sin versión aún: cada monitor con su calibración
+
+- Salió al repasar el análisis de los monitores Acer: el repositorio público llevaba la calibración de fábrica y el número
+  de serie del tablero de la lente de la unidad de Rodolfo (`calib/`). Además de lo suyo, era un fallo para los demás.
+- **Quién leía cada archivo, y qué pasa sin él** (MEDIDO en una caja sin dispositivos y con HOME de prueba):
+
+  | archivo | quién lo lee | hasta ahora, a otro usuario | sin él, ahora |
+  |---|---|---|---|
+  | `3DStackCorrection_A/B.png` | la trama (Vulkan y OpenGL) | **los de la unidad de Rodolfo, siempre**: `install.sh` los instalaba | mapas lisos |
+  | `SR+CALCAM.bin`, `SR+CALET.bin` | el rastreo de los ojos | los de Rodolfo solo si se lanzaba desde el clon (`./calib`, `build/../calib`); instalado no, se quedaba sin rastreo | aviso, y la trama con la posición de fábrica |
+  | `SR+CAL3D.bin` | nadie (un 7z cifrado) | — | — |
+  | `chip.bin` | nadie | — | lo compara `doctor` |
+
+- **Ahora cada instalación usa lo de su tablero**: se busca solo en `~/.config/odysseyvk/calib` (y en las dos carpetas donde
+  quedaba antes, `~/.config/odyssey3d/calib` y `~/calib`), nunca junto al programa ni en la carpeta en que se esté. Las dos de
+  la cámara, de la misma carpeta: antes podían salir de dos, y con `CALCAM` sin `CALET` el rastreo tomaba la cámara por el
+  centro del panel. `odysseyvk ctl calib` las deja ahí (antes, en `./calib`), y solo si el tablero dio las dos.
+- **Si falta, se dice**: un aviso del servicio (una vez), la pastilla, la fila «Cámara» del panel, `doctor`, el registro y el
+  final de `install.sh`, con la orden que la lee. La cámara ya no se abre en balde. `doctor` avisa también si la que hay se
+  leyó de otro monitor: `chip.bin` contra el número de serie USB del tablero, que en el de Rodolfo son el mismo.
+- **Sin los mapas, la trama va con unos lisos en la media de fábrica** (A 27, B 128), no con A a 0. El mapa A es una fase y su
+  media no es cero: 23 y 31 en las dos unidades que se conocen. MEDIDO con ellas, error de fase en ciclos:
+
+  | con qué se trama | media | p95 |
+  |---|---|---|
+  | los mapas de otra unidad (lo que se hacía) | 0,037 | 0,087 |
+  | lisos, A 27 | 0,028 y 0,032 | 0,094 y 0,082 |
+  | neutros, A 0 (lo que se ponía si faltaban) | 0,086 y 0,118 | 0,132 y 0,186 |
+
+  O sea que dejar de repartirlos no le cuesta nada a nadie. Los propios solo los da el programa de Samsung en Windows.
+- `calib = CARPETA` en `serve.conf` con la carpeta borrada ya no impide arrancar el visor.
+- `calib/` sale del repositorio y queda en `.gitignore`. **La historia de git no se toca**: los commits viejos, la etiqueta
+  v1.50 y la bifurcación los siguen llevando. Quien lanzara `ctl calib` dentro de su clon tiene esos archivos cambiados y
+  `git pull` se parará: los suyos van a `~/.config/odysseyvk/calib` y luego `git checkout calib`.
+- PROBADO: `tools/prueba_calib.cpp`; y en la caja, con un tablero de mentira en un pty, `ctl calib` entera, a medias y sin
+  tablero; el visor en un gamescope aparte sin mapas, con uno solo, con uno roto y con los suyos; el servicio en un KWin
+  aparte. Al tablero, a la cámara y al HOME de verdad no se les ha tocado: `ctl calib` contra un tablero real con este
+  cambio está por probar, y los mapas lisos en un panel, por mirar.
+
 ## Versión 1.63: las cuatro esquinas de la lente (v1.63)
 
 - Rodolfo, con los parches que dejó el agente de Windows: «resulta que se detectaban 2 bordes de pantalla y son los 4».

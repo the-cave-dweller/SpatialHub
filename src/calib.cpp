@@ -1,12 +1,11 @@
 #include "calib.h"
+#include "idioma.h"
 #include "util.h"
 
-#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
-#include <filesystem>
-
-namespace fs = std::filesystem;
 
 static uint32_t leWord(const std::vector<uint8_t> &b, size_t off) {
   return (uint32_t)b[off] | ((uint32_t)b[off + 1] << 8) | ((uint32_t)b[off + 2] << 16) |
@@ -57,76 +56,65 @@ bool TrackerTransform::fromBlob(const std::vector<uint8_t> &blob) {
   return valid;
 }
 
-static std::string exeDirForCalib() {
-  std::error_code ec;
-  fs::path p = fs::read_symlink("/proc/self/exe", ec);
-  if (ec || p.empty()) return {};
-  return p.parent_path().string();
+std::string ownCalibDir() { return rutaConfigOdyssey("calib"); }
+
+std::vector<std::string> unitCalibDirs() {
+  std::vector<std::string> dirs{ownCalibDir()};
+  if (const char *h = std::getenv("HOME"); h && *h) {
+    dirs.push_back(std::string(h) + "/.config/odyssey3d/calib");
+    /* `ctl calib` used to write in ./calib and the service, whose current folder is the home, read it from there */
+    dirs.push_back(std::string(h) + "/calib");
+  }
+  return dirs;
 }
 
-static std::vector<std::string> calibBases() {
-  std::vector<std::string> bases;
-  /* SR+CALCAM and SR+CALET are factory data PER UNIT: the owner gets them from their own board with `ctl calib` and they
-     are stored in ~/.config/odysseyvk/calib. They had to be looked for there too, and until now they were not: only next
-     to the binary and in paths RELATIVE to the current directory. Launched from the systemd unit the current directory is
-     the home, so those relative paths led nowhere and the tracking was left without calibration. Measured on 2026-11-25
-     a 95 s session launched by the service: it got NOT ONE camera frame (0/0, note "sin SR+CALCAM.bin en ."), while 3,768
-     lines from sessions started from the repository did have frames (up to 59.8 fps). From the repository it worked
-     because of `./calib`, which is relative. */
-  if (const char *h = std::getenv("HOME"); h && *h) {
-    bases.push_back(std::string(h) + "/.config/odysseyvk/calib");
-    bases.push_back(std::string(h) + "/.config/odyssey3d/calib");
-  }
-  for (const char *b : {".", "./calib", "../calib"}) bases.push_back(b);
-  std::string ed = exeDirForCalib();
-  if (!ed.empty()) {
-    bases.push_back(ed + "/calib");
-    bases.push_back(ed + "/../share/odysseyvk/calib");
-    bases.push_back(ed + "/../calib");
-  }
-  bases.push_back("/usr/share/odysseyvk/calib");
-  bases.push_back("/usr/local/share/odysseyvk/calib");
-  return bases;
+static bool loadPair(const std::string &dir, CameraCalibration *cam, TrackerTransform *track) {
+  std::vector<uint8_t> camBlob, trackBlob;
+  return readBinaryFile(dir + "/SR+CALCAM.bin", camBlob) && cam->fromBlob(camBlob) &&
+         readBinaryFile(dir + "/SR+CALET.bin", trackBlob) && track->fromBlob(trackBlob);
+}
+
+static std::vector<std::string> cameraDirs(const std::string &dir) {
+  std::vector<std::string> dirs;
+  if (!dir.empty()) dirs.push_back(dir);
+  for (const std::string &d : unitCalibDirs()) dirs.push_back(d);
+  return dirs;
 }
 
 bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTransform *track,
                       std::string *err) {
-  std::vector<std::string> bases;
-  if (!dir.empty()) bases.push_back(dir);
-  for (const std::string &b : calibBases()) bases.push_back(b);
-  bool camOk = false, trackOk = false;
-  for (const std::string &b : bases) {
-    if (!camOk && cam) {
-      std::vector<uint8_t> blob;
-      if (readBinaryFile(b + "/SR+CALCAM.bin", blob) && cam->fromBlob(blob)) {
-        camOk = true;
-        if (err) err->clear();
-      }
+  if (err) err->clear();
+  const std::vector<std::string> dirs = cameraDirs(dir);
+  for (const std::string &d : dirs)
+    if (loadPair(d, cam, track)) return true;
+  *cam = CameraCalibration{};
+  *track = TrackerTransform{};
+  if (err) *err = idioma::tr("falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»");
+  /* the notice ends up in the panel and the pill; where it was looked for goes to the log, once */
+  static bool said = false;
+  if (!said) {
+    said = true;
+    std::string where;
+    for (const std::string &d : dirs) {
+      if (!where.empty()) where += ", ";
+      where += d;
+      if (fileExists(d + "/SR+CALCAM.bin") || fileExists(d + "/SR+CALET.bin")) where += " (incomplete)";
     }
-    if (!trackOk && track) {
-      std::vector<uint8_t> blob;
-      if (readBinaryFile(b + "/SR+CALET.bin", blob) && track->fromBlob(blob)) {
-        trackOk = true;
-      }
-    }
-    if ((!cam || camOk) && (!track || trackOk)) break;
+    std::fprintf(stderr, "[calib] no SR+CALCAM.bin and SR+CALET.bin of this board in: %s\n", where.c_str());
   }
-  /* The warning ends up in the viewer's state (`camara_nota`) and in the tracking: naming only the first folder made one
-     believe the others were not searched. All the ones tried are listed. */
-  if (err && ((!camOk && cam) || (!trackOk && track))) {
-    std::string donde;
-    for (size_t i = 0; i < bases.size(); ++i) {
-      if (i) donde += ", ";
-      donde += bases[i];
-    }
-    *err = std::string("sin ") + ((!camOk && cam) ? "SR+CALCAM.bin" : "SR+CALET.bin") +
-           " (buscado en " + donde + ")";
-  }
-  return camOk || trackOk;
+  return false;
 }
 
-std::string defaultCalibDir() {
-  for (const std::string &b : calibBases())
-    if (fileExists(b + "/SR+CALCAM.bin") || fileExists(b + "/SR+CALET.bin")) return b;
+std::string cameraCalibDir(const std::string &dir) {
+  CameraCalibration cam;
+  TrackerTransform track;
+  for (const std::string &d : cameraDirs(dir))
+    if (loadPair(d, &cam, &track)) return d;
   return {};
+}
+
+int calibOfThisBoard(const std::string &dir, const std::string &boardSerial) {
+  std::string chip;
+  if (boardSerial.empty() || !readSmallFile(dir + "/chip.bin", chip)) return -1;
+  return strLower(strTrim(chip)) == strLower(boardSerial) ? 1 : 0;
 }

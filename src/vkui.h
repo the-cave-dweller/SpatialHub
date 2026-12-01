@@ -353,6 +353,7 @@ public:
     bool rastreoEstudio = false; /* the camera is the monitor's built-in one: "3D Studio" */
     bool rastreoCara = false;    /* in the last frame there was a face in front */
     std::string rastreoNota;     /* what the camera reports: "sin cara", "sin pose valida"... */
+    bool uncalibrated = false;   /* the camera was not opened because its calibration is missing (rastreoNota says so) */
     std::string rastreoCamara;   /* what the driver announces: "3D Stereo WebCam" */
     /* (v1.13) the box to the left of the pill with the game's FPS. `fpsModo` 1 = with DLSS: «DLSS», the game's and the
        layer's (the depths it sends); 2 = without DLSS, with the network over a game: «Modelo de serie», the game's new

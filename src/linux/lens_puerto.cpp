@@ -10,7 +10,8 @@ namespace fs = std::filesystem;
 static const uint16_t FPC_VID = 0x354B;
 static const uint16_t FPC_PID = 0x0116;
 
-std::string Lens::findPort() {
+/* the USB folder of the board in sysfs, and the name of its tty; empty if it is not connected */
+static fs::path boardFolder(std::string *tty) {
   std::error_code ec;
   fs::path base("/sys/class/tty");
   if (!fs::is_directory(base, ec)) return {};
@@ -23,9 +24,23 @@ std::string Lens::findPort() {
       std::string vid, pid;
       if (!readSmallFile((dev / "idVendor").string(), vid) || !readSmallFile((dev / "idProduct").string(), pid))
         continue;
-      if (strLower(strTrim(vid)) == usbIdToHex(FPC_VID) && strLower(strTrim(pid)) == usbIdToHex(FPC_PID))
-        return "/dev/" + name;
+      if (strLower(strTrim(vid)) == usbIdToHex(FPC_VID) && strLower(strTrim(pid)) == usbIdToHex(FPC_PID)) {
+        if (tty) *tty = name;
+        return dev;
+      }
     }
   }
   return {};
+}
+
+std::string Lens::findPort() {
+  std::string tty;
+  return boardFolder(&tty).empty() ? std::string() : "/dev/" + tty;
+}
+
+std::string Lens::boardSerial() {
+  const fs::path dev = boardFolder(nullptr);
+  std::string serial;
+  if (dev.empty() || !readSmallFile((dev / "serial").string(), serial)) return {};
+  return strTrim(serial);
 }

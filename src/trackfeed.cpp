@@ -47,6 +47,15 @@ bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
   mono_ = opts_.fuerzaMono >= 0 ? opts_.fuerzaMono == 1 : !Camera::esEstereoDelMonitor(opts_.device);
   opts_.set.mono = mono_;
   st_.mono = mono_;
+  /* Without its calibration the two views are of no use. The camera is not opened for nothing: the 04e8:20d7 does not take
+     well a stream set up with nobody reading it (it stops answering S_FMT and the monitor has to be turned off to revive
+     it). */
+  if (!mono_ && !loadFactoryCalib(opts_.calibDir, &calib_, &xform_, &local)) {
+    note(local);
+    st_.uncalibrated = true;
+    if (err) *err = local;
+    return false;
+  }
   if (!cam_.open(opts_.device, &local)) {
     if (err) *err = "abrir " + opts_.device + ": " + local;
     return false;
@@ -119,23 +128,13 @@ bool TrackFeed::reabrirCamara(std::string *err) {
 }
 
 void TrackFeed::run() {
-  CameraCalibration calib;
-  TrackerTransform xform;
   std::string err;
-  if (!mono_ && !loadFactoryCalib(opts_.calibDir, &calib, &xform, &err)) {
-    note("calibracion: " + err);
-    /* Important: if we leave without reading, the camera is left with the stream set up and nobody consuming it. The
-       04e8:20d7 does not take it well (it stops answering S_FMT and the monitor has to be turned off to revive it), so the
-       stream is released before leaving. */
-    cam_.stop();
-    cam_.close();
-    return;
-  }
   if (mono_)
     note("webcam normal: la distancia sale del ancho de la cara (aproximada)");
   HeadTracker tracker;
-  if (!tracker.init(calib, xform, opts_.set, &err)) {
+  if (!tracker.init(calib_, xform_, opts_.set, &err)) {
     note("rastreador: " + err);
+    /* if we leave without reading, the stream is released first (see start) */
     cam_.stop();
     cam_.close();
     return;

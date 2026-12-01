@@ -38,6 +38,7 @@ struct TrackFeedState {
   bool mono = false;             /* it goes by the face in a single view (normal webcam) */
   std::string mode;              /* camera mode, e.g. MJPG 1280x480 @ 60 */
   std::string note;              /* last problem: no face, no camera... */
+  bool uncalibrated = false;     /* the monitor's camera, and no calibration of its own: it was not even opened */
   int restarts = 0;              /* (v1.49) times it started over by itself, and why the last one */
   std::string restartWhy;
 };
@@ -76,6 +77,8 @@ private:
   bool running_ = false;
   double startedAt_ = 0.0, acceptedAt_ = -1.0;
   bool mono_ = false;
+  CameraCalibration calib_;   /* start() loads them before opening the camera */
+  TrackerTransform xform_;
   int modoW_ = 0, modoH_ = 0, modoFps_ = 0;   /* the mode start() chose */
   std::string modoCuatro_;
   std::vector<uint8_t> ultimo_;              /* last raw frame (MJPG), for the preview */

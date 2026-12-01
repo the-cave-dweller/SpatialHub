@@ -1281,7 +1281,8 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
       fila(idioma::tr("HUD del juego"), hud != "-" ? idioma::trf("en el plano de la pantalla · {} % de la imagen", {coma(hud)})
                                                    : std::string(idioma::tr("no se encontró su capa")));
     }
-    fila(idioma::tr("Cámara"), de("facetracking") == "abierto" ? de("camara_nota") : std::string(idioma::tr("sin abrir")));
+    fila(idioma::tr("Cámara"), de("facetracking") == "abierto" || de("camara_sin_calibrar") == "si" ? de("camara_nota")
+                                                                                                   : std::string(idioma::tr("sin abrir")));
   }
   /* (v1.16) the depth network is no longer repeated here: it goes in the 3D tab, with its checkboxes */
   s.rotulo = idioma::tr("TARJETAS GRÁFICAS");

@@ -442,10 +442,15 @@ git clone https://github.com/the-cave-dweller/SpatialHub.git && cd SpatialHub &&
 ```
 
 `install.sh` compiles (quietly: the details go to `build/compilacion.log`, shown if something fails), asks for your
-password once (binary, udev rule and calibration data), installs the menu entry and starts the user service. Then check that the monitor is seen:
+password once (binary, udev rule and face model), installs the menu entry and starts the user service. Then check that the monitor is seen,
+and read the calibration of its camera, once (it is from the factory, per unit; without it the 3D does not follow your eyes):
 
 ```bash
 odysseyvk doctor
+```
+
+```bash
+odysseyvk ctl calib
 ```
 
 `doctor` must list the lens (`/dev/ttyACM0`), the scaler (`/dev/sgN`, vendor `GCREADER`), the
