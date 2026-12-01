@@ -569,6 +569,11 @@ void fijarPestanaInicio(int cual) {
   }
 }
 /* (v1.79) Rodolfo: «que se pueda hacer más ancha de forma dinámica», and of the options, «que se puedan arrastrar estaría muy bien» */
+static FILE *writeConfig(const char *name) {   /* with its folder, in a new home */
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(rutaConfigOdyssey(name)).parent_path(), ec);
+  return std::fopen(rutaConfigOdyssey(name).c_str(), "we");
+}
 /* (v1.80) and of the width, «debe ser por monitor, porque si no se guarda por monitor, puedes afectar monitores que no tengan nada que ver»:
    a line for each one, its key and its width */
 static std::map<std::string, float> panelWidths() {
@@ -593,7 +598,7 @@ void setPanelWidth(const std::string &monitor, float w) {
   std::map<std::string, float> all = panelWidths();
   if (w > 0.0f) all[monitor] = w;
   else all.erase(monitor);
-  if (FILE *f = std::fopen(rutaConfigOdyssey("panel-ancho").c_str(), "we")) {
+  if (FILE *f = writeConfig("panel-ancho")) {
     for (const auto &one : all) std::fprintf(f, "%s %.0f\n", one.first.c_str(), (double)one.second);
     std::fclose(f);
   }
@@ -607,7 +612,7 @@ std::vector<std::string> optionsOrder() {
   return out;
 }
 void setOptionsOrder(const std::vector<std::string> &ids) {
-  if (FILE *f = std::fopen(rutaConfigOdyssey("panel-opciones").c_str(), "we")) {
+  if (FILE *f = writeConfig("panel-opciones")) {
     for (const std::string &i : ids) std::fprintf(f, "%s\n", i.c_str());
     std::fclose(f);
   }
