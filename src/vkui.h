@@ -257,6 +257,7 @@ public:
     /* (v1.18) the effect being dragged by its handle (its row, -1 = none): destinoFila() says where it would fall */
     int moviendoFila = -1;
     std::vector<std::string> pestanasNota;
+    std::vector<bool> pestanasAviso;   /* (v1.90) its note is seen without hovering it (and a dot, with icons alone) */
     struct Tesela {
       std::string id, titulo, valor;
       bool puesta = false;   /* the value, in the accent */

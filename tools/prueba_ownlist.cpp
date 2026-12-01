@@ -68,6 +68,17 @@ int main() {
   CHECK(typed(kVariables, "DXVK_HUD=fps PROTON_LOG=1 DXVK_HUD=fps").size() == 2 && typed(kCommands, "gamemoderun mangohud").size() == 2 && typed(kOptions, "-w 2560 -h 1440").size() == 2,
         "several typed at once are added one by one");
 
+  /* what was changed in Steam */
+  auto all = [](const std::vector<std::string> &v) {
+    std::string t;
+    for (const std::string &p : v) t += (t.empty() ? "" : " | ") + p;
+    return t;
+  };
+  CHECK(all(added(kCommands, "gamemoderun", "gamemoderun mangohud --dlsym")) == "mangohud --dlsym", "a command that was added");
+  CHECK(all(added(kOptions, "", "-dx12 -w 2560")) == "-dx12 | -w 2560" && all(added(kOptions, "-w 2560", "-w 1920")) == "-w 1920", "options: from nothing, and another value");
+  CHECK(all(added(kVariables, "A=1", "B=2 A=1")) == "B=2" && added(kVariables, "A=1 B=2", "B=2 A=1").empty() && added(kVariables, "A=1", "").empty(), "variables: only what is new; another order or taking one away is nothing to add");
+  CHECK(added(kVariables, "", "MANGOHUD=0").empty() && added(kGamescope, "", "-f").empty() && added(kOptions, "", "a | b").empty(), "not what has its own setting, nor what cannot be carried");
+
   /* the lists */
   const std::vector<std::string> l = fromText(kCommands, "# note\ngamemoderun\n\n  taskset   -c 0-7  \nbad | one\ngamemoderun\n");
   CHECK(l.size() == 2 && l[0] == "gamemoderun" && l[1] == "taskset -c 0-7", "the list: without comments, what cannot be carried or repeats");

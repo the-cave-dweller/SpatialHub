@@ -3361,7 +3361,8 @@ void Hud::dibujaPanel(int vw, int vh) {
       const std::string nota = gris ? std::string(idioma::tr(st_.sin3D && i == 0 ? "Monitor 2D" : (i == 4 || i == 5) ? "Con un juego o un vídeo" : "En el escritorio"))
                                     : ((size_t)i < st_.pestanasNota.size() ? st_.pestanasNota[(size_t)i] : std::string());
       /* (v1.80) what it has, only with the mouse on it (Rodolfo: «ya es más práctico meterlo en la mayoría, si no es que en todas») */
-      const float says = anima(clv(103, (uint64_t)i), !nota.empty() && over ? 1.0f : 0.0f, 0.060f);
+      const bool news = !gris && (size_t)i < st_.pestanasAviso.size() && st_.pestanasAviso[(size_t)i];   /* (v1.90) */
+      const float says = anima(clv(103, (uint64_t)i), !nota.empty() && (over || news) ? 1.0f : 0.0f, 0.060f);
       if (gris) {
         relleno(d, 6.0f * s, pal_.gris, 0.97f);
       } else {
@@ -3384,6 +3385,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         const float ix = d.x + mezcla((d.w - 24.0f * s) * 0.5f, 16.0f * s, open);
         icono({ix, d.y + (d.h - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s}, *iconoPest[i], mezcla(hex(0xC9D0D7u, 0), accent[0], rp),
               mezcla(hex(0xC9D0D7u, 1), accent[1], rp), mezcla(hex(0xC9D0D7u, 2), accent[2], rp), (0.85f + 0.15f * std::max(rh, rp)) * tenueT);
+        if (news) mask9({ix + 19.0f * s, d.y + (d.h - 24.0f * s) * 0.5f - 3.0f * s, 8.0f * s, 8.0f * s}, 0, 4.0f * s, 0.98f, 0.76f, 0.18f, 1.0f);
       }
       /* (v1.18) the entry tab's pin, at the top right of the tile: lit on the one that has it, and faint on the one under
          the mouse, to put it there (Rodolfo: «un pequeño pin en la pestaña que quieres por defecto») */
