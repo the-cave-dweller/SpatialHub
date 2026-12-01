@@ -2990,10 +2990,7 @@ static int cmdWeavePng(const ViewerOpts &o) {
   if (!o.noCorr) {
     std::string a = o.corrA.empty() ? findDataFile("3DStackCorrection_A.png", o.corrDir) : o.corrA;
     std::string b = o.corrB.empty() ? findDataFile("3DStackCorrection_B.png", o.corrDir) : o.corrB;
-    if (!a.empty() && !b.empty())
-      weave.setCorrectionsFromPng(a, b);
-    else
-      weave.setFlatCorrections();
+    weave.setCorrectionsFromPng(a, b);
   } else {
     std::printf("[aviso] mapas de correccion desactivados (neutros)\n");
   }
@@ -4526,6 +4523,7 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
   if (!getenv("WAYLAND_DISPLAY")) { std::printf("  ! estas fuera de una sesion Wayland\n"); problems++; }
 
   std::printf("== lente lenticular ==\n");
+  std::vector<uint8_t> chip;   /* whose board it is: for the camera's calibration, below */
   std::string port = Lens::findPort();
   if (port.empty()) {
     std::printf("  ! no aparece USB 354b:0116 (¿cable USB-B del monitor desconectado?)\n");
@@ -4540,6 +4538,7 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
       for (auto &kv : lens.info()) std::printf("  %-10s: %s\n", kv.first.c_str(), kv.second.c_str());
       std::printf("  %-10s: %s\n", "auth", lens.authenticated() ? "si" : "no");
       std::printf("  %-10s: %s\n", "estado", lens.state() ? "3D" : "2D");
+      if (!lens.readFixed("SR+CHIP", 32, 1000, chip)) chip.clear();
     }
   }
 
@@ -4609,7 +4608,7 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
     problems++;
   } else {
     std::printf("  camera        : %s\n", camDir.c_str());
-    if (calibOfThisBoard(camDir, Lens::boardSerial()) == 0)
+    if (calibOfThisBoard(camDir, chip) == 0)
       std::printf("  ! %s\n", idioma::tr("esa calibración se leyó de otro monitor: léela de este con «odysseyvk ctl calib»"));
   }
   std::printf("\n%s\n", problems ? "hay problemas: revisa las lineas con !" : "todo lo esencial esta presente");

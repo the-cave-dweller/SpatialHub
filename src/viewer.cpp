@@ -176,8 +176,7 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
   }
   weave.setPanelSize(fbW, fbH);
   weave.setEye(EyePose{opts.eyeX, opts.eyeY, opts.eyeZ});
-  if (!opts.corrA.empty() && !opts.corrB.empty()) weave.setCorrectionsFromPng(opts.corrA, opts.corrB);
-  else if (!opts.noCorr) weave.setFlatCorrections();
+  if (!opts.noCorr || (!opts.corrA.empty() && !opts.corrB.empty())) weave.setCorrectionsFromPng(opts.corrA, opts.corrB);
 
   Ui ui{};
   ui.tune.weave = !opts.no3d;

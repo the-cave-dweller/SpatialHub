@@ -48,7 +48,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   centro del panel. `odysseyvk ctl calib` las deja ahí (antes, en `./calib`), y solo si el tablero dio las dos.
 - **Si falta, se dice**: un aviso del servicio (una vez), la pastilla, la fila «Cámara» del panel, `doctor`, el registro y el
   final de `install.sh`, con la orden que la lee. La cámara ya no se abre en balde. `doctor` avisa también si la que hay se
-  leyó de otro monitor: `chip.bin` contra el número de serie USB del tablero, que en el de Rodolfo son el mismo.
+  leyó de otro monitor: `chip.bin` contra lo que contesta el tablero a `SR+CHIP`, que es de donde salió.
 - **Sin los mapas, la trama va con unos lisos en la media de fábrica** (A 27, B 128), no con A a 0. El mapa A es una fase y su
   media no es cero: 23 y 31 en las dos unidades que se conocen. MEDIDO con ellas, error de fase en ciclos:
 

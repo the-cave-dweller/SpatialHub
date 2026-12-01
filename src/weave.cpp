@@ -144,10 +144,14 @@ void Weave::setPanelSize(int w, int h) {
 void Weave::setCorrectionsFromPng(const std::string &a, const std::string &b) {
   int wa = 0, ha = 0, wb = 0, hb = 0;
   std::vector<uint8_t> ra, rb;
-  if (!pngLoadRGBA(a, wa, ha, ra) || !pngLoadRGBA(b, wb, hb, rb)) {
-    std::fprintf(stderr, "[weave] sin mapas de corrección del panel (%s / %s): se usa corrección neutra\n",
-                 a.c_str(), b.c_str());
-    setFlatCorrections();
+  if (a.empty() || b.empty() || !pngLoadRGBA(a, wa, ha, ra) || !pngLoadRGBA(b, wb, hb, rb)) {
+    std::fprintf(stderr, "[weave] no correction maps of this panel (%s / %s): flat ones\n", a.c_str(), b.c_str());
+    const std::vector<uint8_t> fa(64 * 64, kFlatCorrA), fb(64 * 64, kFlatCorrB);
+    glDeleteTextures(1, &corrA_);
+    glDeleteTextures(1, &corrB_);
+    corrA_ = glTexFromR8(64, 64, fa.data(), true);
+    corrB_ = glTexFromR8(64, 64, fb.data(), true);
+    corrReal_ = false;
     return;
   }
   std::vector<uint8_t> ga((size_t)wa * ha), gb((size_t)wb * hb);
@@ -159,15 +163,6 @@ void Weave::setCorrectionsFromPng(const std::string &a, const std::string &b) {
   corrB_ = glTexFromR8(wb, hb, gb.data(), true);
   corrReal_ = true;
   std::fprintf(stderr, "[weave] mapas de corrección del panel cargados (%dx%d)\n", wa, ha);
-}
-
-void Weave::setFlatCorrections() {
-  const std::vector<uint8_t> a(64 * 64, kFlatCorrA), b(64 * 64, kFlatCorrB);
-  glDeleteTextures(1, &corrA_);
-  glDeleteTextures(1, &corrB_);
-  corrA_ = glTexFromR8(64, 64, a.data(), true);
-  corrB_ = glTexFromR8(64, 64, b.data(), true);
-  corrReal_ = false;
 }
 
 CornerAttrs lensCorner(const LensField &field_, const EyePose &eye_, int W_, int H_, double ndcX, double ndcY) {

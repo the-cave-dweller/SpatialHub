@@ -113,8 +113,8 @@ std::string cameraCalibDir(const std::string &dir) {
   return {};
 }
 
-int calibOfThisBoard(const std::string &dir, const std::string &boardSerial) {
-  std::string chip;
-  if (boardSerial.empty() || !readSmallFile(dir + "/chip.bin", chip)) return -1;
-  return strLower(strTrim(chip)) == strLower(boardSerial) ? 1 : 0;
+int calibOfThisBoard(const std::string &dir, const std::vector<uint8_t> &chip) {
+  std::vector<uint8_t> saved;
+  if (chip.empty() || !readBinaryFile(dir + "/chip.bin", saved) || saved.empty()) return -1;
+  return saved == chip ? 1 : 0;
 }

@@ -19,9 +19,6 @@ public:
      each platform (src/linux/lens_puerto.cpp); the rest is POSIX (src/posix/lens.cpp). */
   static std::string findPort();
 
-  /* The board's USB serial number, from sysfs (nothing is asked of the board). Empty if it is not connected. */
-  static std::string boardSerial();
-
   bool open(const std::string &port);
   void close();
   bool isOpen() const { return fd_ >= 0; }

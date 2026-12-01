@@ -50,8 +50,8 @@ bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTra
 /* The folder loadFactoryCalib would take the pair from. Empty if none has it. */
 std::string cameraCalibDir(const std::string &dir = {});
 
-/* Whether the calibration in DIR was read from the board that is connected: its chip.bin against the board's USB serial
-   number, which is the same text. 1 = yes, 0 = it is another board's, -1 = not known (no chip.bin or no board). */
-int calibOfThisBoard(const std::string &dir, const std::string &boardSerial);
+/* Whether the calibration in DIR was read from the board that is connected: its chip.bin, which is what the board answered
+   to SR+CHIP, against what it answers now. 1 = yes, 0 = it is another board's, -1 = not known (one of the two is missing). */
+int calibOfThisBoard(const std::string &dir, const std::vector<uint8_t> &chip);
 
 #endif

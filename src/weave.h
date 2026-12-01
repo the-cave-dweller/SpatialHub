@@ -146,10 +146,9 @@ public:
   void setField(const LensField &f) { field_ = f; }
   const LensField &field() const { return field_; }
 
-  /* The panel's correction maps (greys). With files that cannot be read, the flat ones. */
+  /* The panel's correction maps (greys). Without files, or with ones that cannot be read, the flat ones (kFlatCorrA and
+     kFlatCorrB). Until it is called, A=0 and B=128 (--no-corr). */
   void setCorrectionsFromPng(const std::string &a, const std::string &b);
-  /* kFlatCorrA and kFlatCorrB all over the panel. Until something is set, A=0 and B=128 (--no-corr). */
-  void setFlatCorrections();
   bool correctionsLoaded() const { return corrReal_; }
 
   /* Computes the attributes of the 4 corners for the current eye and uploads the VBO. */

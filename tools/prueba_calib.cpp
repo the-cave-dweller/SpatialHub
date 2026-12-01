@@ -81,10 +81,11 @@ int main() {
   OK(loadFactoryCalib({}, &cam, &tr, &err));
 
   /* whose it is: the chip.bin `ctl calib` leaves next to it, against the board that is connected */
-  OK(calibOfThisBoard(own.string(), "0123ABCD") == -1);
-  std::ofstream(own / "chip.bin") << "0123ABCD";
-  OK(calibOfThisBoard(own.string(), "") == -1 && calibOfThisBoard(own.string(), "0123abcd") == 1);
-  OK(calibOfThisBoard(own.string(), "FFFF0000") == 0);
+  const std::vector<uint8_t> mine{'0', '1', 'A', 'B'}, other{'F', 'F', '0', '0'};
+  OK(calibOfThisBoard(own.string(), mine) == -1);
+  std::ofstream(own / "chip.bin") << "01AB";
+  OK(calibOfThisBoard(own.string(), {}) == -1 && calibOfThisBoard(own.string(), mine) == 1);
+  OK(calibOfThisBoard(own.string(), other) == 0);
 
   fs::current_path("/");
   fs::remove_all(base);
