@@ -53,7 +53,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **`lente = paso inclinación d n`**, los cuatro números de fábrica de la lente de cada unidad, si se conocen. Sin la línea, los de la unidad
   de Rodolfo (en la entrada de abajo): de los de antes, que eran de otro G90XF, los separan 0,37 ciclos en el alto de la pantalla.
 - **Los ojos, en su sitio**: con el campo bien y la fase de esquina que se capturó de otra unidad, Rodolfo, tapándose un ojo en
-  la prueba de las letras: «I see L on right and R on left». La fase de esquina lleva medio ciclo más. Las pruebas se hacen con
+  la prueba de las letras: «I see L on right and R on left». La fase de esquina lleva medio ciclo más, y 0,04 más por la escalera de fases
+  (`fase izq` y `fase der`): con cada ojo lo oscuro iba de la columna 4 a la 12, o sea centrado en la 8 y no en la 7. Las pruebas se hacen con
   `tools/prueba-pantalla.sh` (`letras`, `barras`, `ojo`) y, sin pantalla, con `tools/check_eye_views.py`: la luz que va al otro ojo
   por el modelo de la lente es el 0,6 % en la peor zona; en la 1.62 con las rampas, el 85 %.
 - Lo que se ajustó a ojo antes de esto (anticipación, filtro, paralaje, modo OEM) conviene volverlo a mirar. Rodolfo lo

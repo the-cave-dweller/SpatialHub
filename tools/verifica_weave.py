@@ -20,7 +20,7 @@ W, H = 3840, 2160
 PNG = os.path.join(ROOT, "samples", "trama_solid.png")
 
 FS, XTF, XTD, CONTRAST, CAS, CONV = 10.0, 0.0128535, 0.0, 1.0, 1.0, 0.0
-ALIGN, PITCH = 0.5, 1.0   # the half cycle of weave.h's c00 (1.63): the oracle's phase is the captured one
+ALIGN, PITCH = 0.54, 1.0   # what weave.h's c00 carries more (1.63): the oracle's phase is the captured one
 
 
 def png_to_array(path):
