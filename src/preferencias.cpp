@@ -4328,7 +4328,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       st.pestanasNota[2] = onOff(reescala::deServeConf(ajuste::leerServeConf()).puesto);
     }
     st.teselas = {
-        /* (v1.78) with their short names, as they go in a row (Rodolfo: «sería como profundidad, HUD, cabeza, versión, idioma y FPS monitor») */
+        /* (v1.79) with their short names, as they go in a row (Rodolfo: «sería como profundidad, HUD, cabeza, versión, idioma y FPS monitor») */
         {"profundidad_dlss", idioma::tr("Profundidad"),   /* (v1.46) a click goes to the next of the three, like the pill */
          v.depthSource == 1 ? std::string("DLSS") : v.depthSource == 3 ? std::string("OEM") : std::string(idioma::tr(v.depthSource == 2 ? "Neural" : "Nativa")),
          true, 1},
@@ -4357,7 +4357,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
                         Hud::State::Tesela{"shaderhub_rendimiento", idioma::tr("Rendimiento"),
                                            rd ? std::string(idioma::tr("Sin profundidad")) : onOff(false), rd, 9});
     }
-    /* (v1.78) in the order they were dragged to */
+    /* (v1.79) in the order they were dragged to */
     {
       std::vector<std::string> seen;
       for (const Hud::State::Tesela &t : st.teselas) seen.push_back(t.id);
@@ -4677,7 +4677,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     const std::map<std::string, std::string> puestos = atajos::combos();
     /* (v1.38) those of the depth, in a drop-down of their own inside this one (Rodolfo: «que dentro del dropdown haya un
        segundo dropdown que contenga profundidad y dentro todas las opciones que ahorita estan de profundidad») */
-    /* (v1.79) and the others by what they are for, so that the list is short (Rodolfo: «el listado es muy grande»): in sight, those of always */
+    /* (v1.80) and the others by what they are for, so that the list is short (Rodolfo: «el listado es muy grande»): in sight, those of always */
     struct Group {
       const char *title, *key;
       std::set<std::string> names;
@@ -4693,10 +4693,10 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       at.valor = g_capturando == d.nombre;
       at.valorTexto = at.valor ? std::string(idioma::tr("Pulsa las teclas…")) : combo.empty() ? std::string(idioma::tr("Sin tecla")) : combo;
       at.apagado = combo.empty() && !at.valor;
-      at.borrable = !combo.empty();   /* (v1.79) its cross leaves it without a key */
+      at.borrable = !combo.empty();   /* (v1.80) its cross leaves it without a key */
       at.nested = grouped(d.nombre);
       at.quitar = combo != d.defecto;
-      /* (v1.79) Rodolfo: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio» */
+      /* (v1.80) Rodolfo: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio» */
       if (std::string(d.nombre) == "raton") at.nota = idioma::tr("En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.");
       pon(at, std::string("atajo:") + d.nombre);
     };
@@ -5063,7 +5063,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       if (aviso) *aviso = idioma::trf("«{}» vuelve a {}", {idioma::tr(d->texto), d->defecto});
       return true;
     }
-    if (sub == 3) {   /* (v1.79) the cross: without a key */
+    if (sub == 3) {   /* (v1.80) the cross: without a key */
       g_capturando.clear();
       if (!fija(std::string("atajo_") + d->clave, "no")) return false;
       avisarVisor({}, {{"atajos", "recargar"}});

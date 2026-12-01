@@ -2230,7 +2230,7 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
 static void cargaAtajos(VkUi &ui) {
   ui.atajosPuestos.clear();
   for (const auto &par : atajos::combos())
-    if (!par.second.empty()) ui.atajosPuestos[par.second] = par.first;   /* (v1.79) */
+    if (!par.second.empty()) ui.atajosPuestos[par.second] = par.first;   /* (v1.80) */
   if (!ui.atajosPuestos.count("Ctrl+Shift+2") && !atajos::combos().at("capa").empty()) ui.atajosPuestos["Ctrl+Shift+2"] = "capa2";
   ui.hud.state().teclas = atajos::renglonPastilla(ui.hud.state().legado);
   ui.hud.state().teclasRendimiento = atajos::renglonPastilla(ui.hud.state().legado, true);

@@ -4178,7 +4178,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     /* (v1.16) ODYSSEYVK_HUD_DEPURACION=1: the debug view (the two lists of networks in a column on the left) */
     hud.state().depuracion = std::getenv("ODYSSEYVK_HUD_DEPURACION") != nullptr;
     prefs::llenar(hud.state(), prefs::leer(), prefs::juegosSteam(), ids);
-    /* (v1.78) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
+    /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
     /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open */
     if (const char *mt = std::getenv("ODYSSEYVK_HUD_MENU_TESELA"))
@@ -4457,7 +4457,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (prefijo) std::printf("  anima: %d cuadros en %s*.png\n", guardados, prefijo);
     hud.relojDePrueba(-1.0);
   }
-  /* (v1.78) ODYSSEYVK_HUD_ARRASTRA_OPCION=K,X: the option K taken at X, with the mouse at ODYSSEYVK_HUD_RATON */
+  /* (v1.79) ODYSSEYVK_HUD_ARRASTRA_OPCION=K,X: the option K taken at X, with the mouse at ODYSSEYVK_HUD_RATON */
   if (const char *ao = std::getenv("ODYSSEYVK_HUD_ARRASTRA_OPCION")) {
     int k = -1;
     float x = 0.0f;
@@ -7000,7 +7000,7 @@ static int cmdServe(int argc, char **argv) {
         const auto keys = atajos::combos();
         const std::string combo = keys.count("raton") ? keys.at("raton") : std::string();
         if (deskKey.abierto() && combo != deskCombo) deskKey.cerrar();
-        if (!deskKey.abierto() && !combo.empty()) {   /* (v1.79) without a key there is nothing to listen to */
+        if (!deskKey.abierto() && !combo.empty()) {   /* (v1.80) without a key there is nothing to listen to */
           std::string e;
           deskCombo = combo;
           if (deskKey.abrir(&e, "raton")) std::printf("[desktop] the settings' shortcut: %s\n", deskKey.resumen().c_str()), std::fflush(stdout);

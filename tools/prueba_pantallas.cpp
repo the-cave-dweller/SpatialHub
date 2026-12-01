@@ -418,7 +418,7 @@ int main(int argc, char **argv) {
     MIRA(estereoDeEdid(d).size() == 1 && estereoDeEdid(d)[0].find("lado a lado") != std::string::npos, "DisplayID: la interfaz estereo y su metodo");
     MIRA(deEdid("DP-4", edid("SAM", "Odyssey G90XF", 3840, 2160)).producto == 0, "y el producto sale del EDID");
   }
-  {   /* (v1.79) what a monitor's settings are kept by */
+  {   /* (v1.80) what a monitor's settings are kept by */
     auto with = [](const char *c, unsigned char serial) {
       std::string e = edid("SAM", "Odyssey G90XF", 3840, 2160);
       e[12] = (char)serial, e[13] = (char)(serial ? 7 : 0);

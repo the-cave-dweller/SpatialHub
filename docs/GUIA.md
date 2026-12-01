@@ -695,12 +695,12 @@ los escondidos. Al ponerse en el engranaje de una carátula salen la estrella (f
 
 **Las carátulas al frente** (desde la 1.72): a los 12 s sin tocar el panel en Juegos (un minuto en las otras pestañas) la interfaz se esconde y las carátulas
 salen al frente hasta que se mueve el ratón. `caratulas_reposo = no|12|30|60` en `serve.conf` (Ajustes → «Carátulas al frente sin tocar nada»). En el monitor 3D se
-inclinan con la cabeza si «Seguir la cabeza» está encendido; en otras pantallas, con `caratulas_camara = si`. Ctrl+Mayús+Espacio, sin sesión, abre y cierra los ajustes.
+inclinan con la cabeza si «Seguir la cabeza» está encendido; en otras pantallas, con `caratulas_camara = si`. Dentro de un juego (desde la 1.81) salen solo su portada y «Jugando ahora». Ctrl+Mayús+Espacio, sin sesión, abre y cierra los ajustes.
 
 **Con la generación de cuadros** (desde la 1.78), un vídeo de 24, 25 o 30 sobre un monitor a 165 lleva el CRT a la mitad (82,5 Hz) y un cuadro generado para cada pasada del haz, en su momento: no tiembla.
 Antes iba a 96 Hz con ×2 y la luz temblaba a 27 Hz. A 165 a mano el haz no apaga nada, y por eso no parpadea.
 
-**El ancho y el orden del panel** (desde la 1.78): las pestañas van arriba y las opciones rápidas (Profundidad, HUD, Cabeza, FPS monitor, Versión e Idioma) abajo, las dos filas tan anchas como la interfaz. Con las rayitas de los lados se ensancha o se
+**El ancho y el orden del panel** (desde la 1.79): las pestañas van arriba y las opciones rápidas (Profundidad, HUD, Cabeza, FPS monitor, Versión e Idioma) abajo, las dos filas tan anchas como la interfaz. Con las rayitas de los lados se ensancha o se
 estrecha (doble clic en una: el ancho inicial) y las pestañas se adaptan: solo iconos, o icono y nombre. Lo que tiene cada pestaña y cada opción sale al pasar el ratón; una versión nueva se ve siempre. Las opciones se arrastran al orden que quieras. El ancho inicial sale del tamaño de la pantalla y
 el que pongas es de ese monitor (`~/.config/odysseyvk/panel-ancho`, una línea por monitor); el orden va en `panel-opciones`. Borrando esos archivos vuelve lo de fábrica. En 3D → Atajos de teclado, la tachita de un atajo lo deja sin tecla (`atajo_… = no`) y la flechita le devuelve la suya.
 

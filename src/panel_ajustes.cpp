@@ -56,6 +56,8 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <tuple>
+#include <utility>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <algorithm>
@@ -200,7 +202,7 @@ int cmdAjustes(int argc, char **argv) {
   prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
   /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
   st.pestanaInicio = pestanaInicio();
-  /* (v1.78) the interface as wide as it was left; (v1.79) on this monitor */
+  /* (v1.79) the interface as wide as it was left; (v1.80) on this monitor */
   std::string widthOn, widthKey;
   auto widthHere = [&] {
     const std::string on = ov.connector();
@@ -472,9 +474,10 @@ int cmdAjustes(int argc, char **argv) {
   const double t0Guion = reloj();
   int idiomaDelAtlas = idioma::actual();
   /* (v1.72) the panel at rest: the covers, whole, are read on another thread a moment before they are needed */
-  std::future<std::vector<Overlay::RestCover>> restJob;
+  std::future<std::pair<std::vector<Overlay::RestCover>, Overlay::RestCover>> restJob;
   std::vector<std::string> restIds, restHidden;
   std::vector<Overlay::RestCover> restCovers;
+  Overlay::RestCover restCaption;   /* (v1.81) inside a game: what is being played */
   bool restRead = false;
   double restWait = 0.0, restLooked = -10.0;
   float gamesAt = 0.0f;   /* (v1.77) where Juegos' list was on leaving it by a cover's button */
@@ -545,7 +548,7 @@ int cmdAjustes(int argc, char **argv) {
     ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 ? 16 : (guion.empty() ? 100 : 20)));
     Overlay::Golpe g;
     bool repintar = false;
-    widthHere();   /* (v1.79) the compositor may have put it on another monitor */
+    widthHere();   /* (v1.80) the compositor may have put it on another monitor */
     if (g_wakePanel) {
       g_wakePanel = 0;
       /* with the covers out it brings the settings back; with them in sight it puts them away (Rodolfo: «que un segundo ctrl shift space esconda
@@ -583,20 +586,43 @@ int cmdAjustes(int argc, char **argv) {
         if (!restRead && !restJob.valid() && quiet >= std::max(0.0, restWait - 3.0)) {
           restIds.clear();
           restHidden = prefs::leer().juegosOcultos;
+          /* (v1.81) inside a game, its own alone and its name */
+          const bool playing = !juegoUuid.empty() || !juegoActual.empty();
+          std::string name;
+          if (playing) {
+            if (!juegoActual.empty()) restIds.push_back(juegoActual);
+            for (const prefs::Juego &j : juegos)
+              if (j.id == juegoActual) name = j.nombre;
+            WindowInfo at{};
+            if (name.empty() && !juegoUuid.empty() && wmPanel.find(juegoUuid, at)) name = at.title;
+          }
           for (const prefs::Juego &j : juegos)
-            if ((int)restIds.size() < attract::kMost && std::find(restHidden.begin(), restHidden.end(), j.id) == restHidden.end()) restIds.push_back(j.id);
+            if (!playing && (int)restIds.size() < attract::kMost && std::find(restHidden.begin(), restHidden.end(), j.id) == restHidden.end()) restIds.push_back(j.id);
           const std::vector<std::string> idsNow = restIds;
-          restJob = std::async(std::launch::async, [idsNow] {
+          int cw = 0, ch = 0;
+          ov.canvas(&cw, &ch);
+          const std::string heading = idioma::tr("Jugando ahora");
+          restJob = std::async(std::launch::async, [idsNow, playing, name, heading, cw, ch] {
             std::vector<Overlay::RestCover> out;
+            Overlay::RestCover caption;
             for (const std::string &id : idsNow) {
               Overlay::RestCover c;
               prefs::coverWhole(id, c.rgba, c.w, c.h);
               out.push_back(std::move(c));
             }
-            return out;
+            if (playing && ch > 0) {
+              float glow[3] = {0.28f, 0.46f, 1.0f};
+              if (!out.empty() && !out[0].rgba.empty()) attract::coverGlow(out[0].rgba.data(), out[0].w, out[0].h, glow);
+              TextLine top, title;
+              top.text = heading, top.px = 0.026f * (float)ch, top.after = 0.012f * (float)ch;
+              for (int k = 0; k < 3; k++) top.color[k] = 0.35f + 0.65f * glow[k];
+              title.text = name, title.px = 0.060f * (float)ch, title.bold = true, title.most = 4;
+              textImage({top, title}, (float)attract::playingTextRoom(cw, ch), caption.rgba, &caption.w, &caption.h);
+            }
+            return std::make_pair(std::move(out), std::move(caption));
           });
         }
-        if (restJob.valid() && restJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) restCovers = restJob.get(), restRead = true;
+        if (restJob.valid() && restJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) std::tie(restCovers, restCaption) = restJob.get(), restRead = true;
         if (restRead && prefs::leer().juegosOcultos != restHidden) restRead = false;   /* (v1.74) one has been hidden, or is back */
         if (restRead && quiet >= restWait) {
           std::vector<Overlay::RestCover> put;
@@ -609,8 +635,10 @@ int cmdAjustes(int argc, char **argv) {
             put.push_back(std::move(c));
           }
           std::string e;
-          const bool ok = (int)put.size() >= attract::kLeast && ov.restShow(put, &e);
-          std::printf("[rest] %s: %zu covers, %.0f s without touching the panel%s%s\n", ok ? "the covers come to the front" : "nothing to put", put.size(), quiet, e.empty() ? "" : ": ", e.c_str());
+          const bool playing = restCaption.w > 0;
+          const bool ok = playing ? ov.restShow(put, &e, &restCaption) : (int)put.size() >= attract::kLeast && ov.restShow(put, &e);
+          std::printf("[rest] %s: %zu covers, %.0f s without touching the panel%s%s\n", !ok ? "nothing to put" : playing ? "what is being played" : "the covers come to the front", put.size(), quiet,
+                      e.empty() ? "" : ": ", e.c_str());
           std::fflush(stdout);
           if (!ok) restWait = 0.0, restLooked = now + 3600.0;   /* it is not tried over and over */
         }
@@ -897,13 +925,13 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] back to the games\n");
         std::fflush(stdout);
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelWidth) {   /* (v1.78) an edge of the interface was let go */
+      } else if (g.tipo == (int)Hud::HitPanelWidth) {   /* (v1.79) an edge of the interface was let go */
         setPanelWidth(widthKey, st.contentW);
         st.pie = st.contentW > 0.0f ? idioma::trf("ancho en este monitor: {}", {std::to_string((int)std::lround(st.contentW))}) : std::string(idioma::tr("ancho en este monitor: el inicial"));
         std::printf("[ajustes] interface width on %s: %.0f\n", widthOn.c_str(), (double)st.contentW);
         std::fflush(stdout);
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelTileMoved) {   /* (v1.78) an option was let go in another place */
+      } else if (g.tipo == (int)Hud::HitPanelTileMoved) {   /* (v1.79) an option was let go in another place */
         std::vector<std::string> seen;
         for (const Hud::State::Tesela &t : st.teselas) seen.push_back(t.id);
         st.movingTile = -1;

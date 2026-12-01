@@ -568,8 +568,8 @@ void fijarPestanaInicio(int cual) {
     std::fclose(f);
   }
 }
-/* (v1.78) Rodolfo: «que se pueda hacer más ancha de forma dinámica», and of the options, «que se puedan arrastrar estaría muy bien» */
-/* (v1.79) and of the width, «debe ser por monitor, porque si no se guarda por monitor, puedes afectar monitores que no tengan nada que ver»:
+/* (v1.79) Rodolfo: «que se pueda hacer más ancha de forma dinámica», and of the options, «que se puedan arrastrar estaría muy bien» */
+/* (v1.80) and of the width, «debe ser por monitor, porque si no se guarda por monitor, puedes afectar monitores que no tengan nada que ver»:
    a line for each one, its key and its width */
 static std::map<std::string, float> panelWidths() {
   std::map<std::string, float> out;

@@ -22,7 +22,8 @@ public:
   AttractGl(const AttractGl &) = delete;
   AttractGl &operator=(const AttractGl &) = delete;
 
-  bool open(wl_display *dpy, wl_surface *surf, int w, int h, const std::vector<Cover> &covers, std::string *err);
+  /* `caption` (v1.81): what is being played, with the colour already multiplied by its opacity; then there is one cover or none, and no ring */
+  bool open(wl_display *dpy, wl_surface *surf, int w, int h, const std::vector<Cover> &covers, std::string *err, const Cover *caption = nullptr);
   /* a frame, with that much of it in (0 to 1) and `t` seconds since it came. It attaches and commits the surface */
   bool draw(double amount, double t, std::string *err = nullptr, bool show = true);
   /* where the head of whoever looks is, from the middle (-1 to 1 each way: left and right, up and down): the covers turn towards it and the

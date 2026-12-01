@@ -209,7 +209,7 @@ void juegoDelPanel(const std::string &appid);
 void sobreVideo(bool si);
 /* (v1.18) the screens of the top bar (pantallas.h): choosing one, and what the footer says about it */
 void elegirPantalla(int cual);
-/* (v1.78) the ids of all the options of the row under the card, the 2D screens' too, as they come */
+/* (v1.79) the ids of all the options of the row under the card, the 2D screens' too, as they come */
 std::vector<std::string> allOptions();
 /* the screen the panel opens on this time (by its connector), without saving it: the one the viewer tells it */
 void pantallaDeAhora(const std::string &conector);

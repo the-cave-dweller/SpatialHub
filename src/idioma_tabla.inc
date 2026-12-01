@@ -1145,3 +1145,4 @@
 {"En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.", {"On the desktop it opens and closes it. With 3D, it brings out the pill and takes the mouse to it.", "Sur le bureau, l'ouvre et le ferme. En 3D, sort la pastille et y amène la souris.", "Auf dem Desktop öffnet und schließt es ihn. Mit 3D holt es die Pille und die Maus dorthin.", "在桌面上打开和关闭它。在 3D 中，调出胶囊面板并把鼠标移到上面。", "デスクトップでは開閉します。3D 中はピルを出してマウスを移します。", "На рабочем столе открывает и закрывает его. В 3D показывает панель-пилюлю и ведёт к ней мышь."}},
 {"En los juegos", {"In games", "Dans les jeux", "In Spielen", "在游戏中", "ゲーム内", "В играх"}},
 {"Tamaño de la pastilla", {"Size of the pill", "Taille de la pastille", "Größe der Pille", "胶囊面板大小", "ピルの大きさ", "Размер пилюли"}},
+{"Jugando ahora", {"Now playing", "En cours de jeu", "Läuft gerade", "正在游玩", "プレイ中", "Сейчас идёт игра"}},

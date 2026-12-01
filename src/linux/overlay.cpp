@@ -388,7 +388,7 @@ struct Overlay::Impl {
      pointer is on it (for the up and down cursor) */
   bool arrastrandoScroll = false, cursorBarra = false;
   bool draggingLetters = false;   /* (v1.74) */
-  /* (v1.78) an option pressed (-1 = none): let go where it was it is a click, and moved it is dragged to another place; where it was pressed.
+  /* (v1.79) an option pressed (-1 = none): let go where it was it is a click, and moved it is dragged to another place; where it was pressed.
      And the interface's edges: when one was last let go without moving it (the second time, the width it comes with) */
   int tilePressed = -1;
   bool edgeMoved = false;
@@ -576,6 +576,7 @@ struct Overlay::Impl {
 #endif
   std::unique_ptr<AttractGl> restGl;
   std::vector<AttractGl::Cover> restCovers;
+  AttractGl::Cover restCaption;   /* (v1.81) */
   attract::Rest rest;
   attract::Head restFace;
   bool headSeen = false;
@@ -602,13 +603,13 @@ struct Overlay::Impl {
 #endif
     std::string e;
     auto gl = std::make_unique<AttractGl>();
-    if (!gl->open(s->dpy, s->restSurf, pw, ph, s->restCovers, &e)) {
+    if (!gl->open(s->dpy, s->restSurf, pw, ph, s->restCovers, &e, s->restCaption.w > 0 ? &s->restCaption : nullptr)) {
       std::printf("[rest] the covers cannot be drawn: %s\n", e.c_str());
       std::fflush(stdout);
       s->rest.phase = attract::Rest::Off;
       return;   /* it is taken away outside this callback (restTick) */
     }
-    s->restCovers.clear();
+    s->restCovers.clear(), s->restCaption = AttractGl::Cover{};
     s->restGl = std::move(gl);
     s->restAt = clockNow(), s->rest.since = s->restAt;
     s->restPaint();
@@ -1767,7 +1768,7 @@ struct Overlay::Impl {
       sucio = true;
       return;
     }
-    if (hud.state().resizingWidth) {   /* (v1.78) */
+    if (hud.state().resizingWidth) {   /* (v1.79) */
       edgeMoved = edgeMoved || std::fabs(ratonX - edgeX) > 3.0 * hud.scale();   /* a click with a shaky hand does not move it */
       if (edgeMoved) hud.dragEdge((float)ratonX);
       sucio = true;
@@ -1826,7 +1827,7 @@ struct Overlay::Impl {
         sucio = true;
       }
       draggingLetters = false;   /* (v1.74) */
-      if (hud.state().resizingWidth) {   /* (v1.78) an edge of the interface is let go: the panel notes the width */
+      if (hud.state().resizingWidth) {   /* (v1.79) an edge of the interface is let go: the panel notes the width */
         const bool still = !edgeMoved;
         hud.state().resizingWidth = false;
         if (still && clockNow() - edgeClick < 0.45) hud.state().contentW = 0.0f, edgeClick = -1.0;   /* twice: the one it comes with */
@@ -1874,7 +1875,7 @@ struct Overlay::Impl {
       sucio = true;
       return;
     }
-    if (h == Hud::HitPanelWidth) {   /* (v1.78) an edge of the interface is taken */
+    if (h == Hud::HitPanelWidth) {   /* (v1.79) an edge of the interface is taken */
       edgeX = ratonX, edgeMoved = false;
       hud.grabEdge(sub, (float)ratonX);
       sucio = true;
@@ -1962,7 +1963,7 @@ struct Overlay::Impl {
       const bool esquina = s->redimensionando || h == Hud::HitPanelRedimensionar;
       /* (v1.61) the bar on the right: the up and down cursor, also while it is dragged */
       const bool barra = !esquina && (s->arrastrandoScroll || h == Hud::HitPanelScroll);
-      /* (v1.78) the edges of the interface, and an option being dragged */
+      /* (v1.79) the edges of the interface, and an option being dragged */
       const int shape = s->hud.state().resizingWidth || (h == Hud::HitPanelWidth && s->tilePressed < 0) ? 1 : s->hud.state().movingTile >= 0 ? 2 : 0;
       if (esquina != s->cursorEsquina || barra != s->cursorBarra || shape != s->cursorShape) {
         s->cursorEsquina = esquina;
@@ -2379,10 +2380,12 @@ void Overlay::restHead(bool seen, double cmX, double cmY, double cmZ) {
 void Overlay::restWake() {
   if (d) d->restOut();
 }
-bool Overlay::restShow(const std::vector<RestCover> &covers, std::string *err) {
+void Overlay::canvas(int *w, int *h) const { *w = d ? d->anchoE : 0, *h = d ? d->altoE : 0; }
+bool Overlay::restShow(const std::vector<RestCover> &covers, std::string *err, const RestCover *caption) {
   if (!available() || d->restSurf) return false;
   Impl &s = *d;
-  s.restCovers.clear();
+  s.restCovers.clear(), s.restCaption = AttractGl::Cover{};
+  if (caption) s.restCaption.rgba = caption->rgba, s.restCaption.w = caption->w, s.restCaption.h = caption->h;
   for (const RestCover &c : covers) {
     AttractGl::Cover q;
     q.rgba = c.rgba, q.w = c.w, q.h = c.h, q.inGrid = c.inGrid, q.x = c.x, q.y = c.y, q.gw = c.gw, q.gh = c.gh;

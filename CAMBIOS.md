@@ -29,7 +29,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Versión 1.79 (rama `pestanas-arriba`, sin publicar): el ancho de cada monitor, el detalle al pasar el ratón y los atajos que se quitan (v1.79)
+## Versión 1.81 (rama `pestanas-arriba`, sin publicar): «Jugando ahora» (v1.81)
+
+- Rodolfo: «si andas en un juego, abres el hub y esperas, en vez de la lista 3d de pestañas que te salga un currently playing con la portada actual». Con un juego delante (o su sesión 3D), el panel en reposo no saca la rueda de carátulas: **la portada de ese juego, meciéndose, y a su lado «Jugando ahora» y su nombre**. Espera lo mismo que la rueda
+  (12 s en Juegos, un minuto en las otras pestañas) y se va al mover el ratón. Un juego sin portada en Steam lleva solo el nombre (el de su ventana si no está en la biblioteca). En el escritorio y sobre un vídeo sigue la rueda. El texto se pinta a su tamaño con las letras del programa (`textImage`), no con las de la interfaz, que a ese tamaño saldrían borrosas.
+- PROBADO en un KWin aparte con una ventana que se hace pasar por juego: uno con portada, uno de nombre largo (tres renglones), uno que no está en Steam, y sin juego (la rueda); 60 cuadros por segundo. `prueba_attract`, con las medidas en cinco pantallas. **SIN PROBAR** sobre un juego de verdad.
+
+## Versión 1.80 (rama `pestanas-arriba`, sin publicar): el ancho de cada monitor, el detalle al pasar el ratón y los atajos que se quitan (v1.80)
 
 - Rodolfo, del ancho: «que se decida el ancho inicial en base al tamaño del monitor», y «si hay un ancho personalizado, debe ser por monitor, porque si no se guarda por monitor, puedes afectar monitores que no tengan nada que ver». **De entrada es el 74 % de la pantalla**, entre 1160 y 1760 puntos: 1421
   en una 16:9 (con las secciones ya en dos columnas), 1160 en una 4:3 o pequeña, 1760 en una muy ancha. **El que se pone se guarda con el monitor** (fabricante, producto y número de serie de su EDID, así que lo sigue a otro conector; sin número de serie, o con dos iguales a la vez, también el conector), una línea por monitor en `panel-ancho`.
@@ -38,7 +44,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - De los atajos: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio». Ctrl+Mayús+Espacio se llama ahora **«Mostrar u ocultar el hub»**, con lo que hace en el escritorio y con 3D debajo. «Que se puedan eliminar atajos existentes y quedar sin tecla algunas cosas con un tachecito»:
   **cada atajo lleva su tachita** y queda «Sin tecla» (`atajo_… = no`); la flechita se la devuelve. Sin tecla no se pide nada al escritorio; y sin la de la pastilla se suelta también la de antes, Ctrl+Mayús+2. «El listado es muy grande»: no sobra ninguno, pero **a la vista quedan tres** y los otros van plegados en «Profundidad», «En los juegos» y «Tamaño de la pastilla».
 - PROBADO: `prueba_panel_layout` y `prueba_pantallas`; dibujado en 16:9 y 4:3; en un KWin aparte, el ancho de dos monitores (cambiar el de uno no toca el del otro), el clic en una tachita y la versión nueva; y con los atajos de KDE de ese KWin, que los quitados no se registran y los demás sí. **SIN PROBAR** en los monitores de verdad, ni un atajo quitado con 3D en marcha.
-## Versión 1.78 (rama `pestanas-arriba`, sin publicar): las pestañas arriba, las opciones abajo y el ancho a tu gusto (v1.78)
+## Versión 1.79 (rama `pestanas-arriba`, sin publicar): las pestañas arriba, las opciones abajo y el ancho a tu gusto (v1.79)
 
 - Rodolfo: «Quiero que arriba o abajo, como lo sientas más conveniente, estén las opciones más pequeñas, como de pestañas», «que se puedan arrastrar estaría muy bien», y las pestañas «que abarquen toda el área de la interfaz», «pestañas pequeñas con un icono a la izquierda».
   Con tres propuestas dibujadas: «me gusta lo de las pestañas arriba». El bloque de 200 puntos de alto es ahora **una fila de 52 arriba** (icono, nombre y lo que tiene cada una), y lo que iba a los lados es **otra fila abajo**: Profundidad, HUD, Cabeza, FPS monitor, Versión e

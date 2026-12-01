@@ -254,7 +254,7 @@ inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
   return v;
 }
 
-/* (v1.79) what a monitor's own settings are kept by: its maker, product and serial number, so that they go with it to another connector;
+/* (v1.80) what a monitor's own settings are kept by: its maker, product and serial number, so that they go with it to another connector;
    without a serial number (or with one like it plugged in as well) the connector too, and without an EDID the connector alone */
 inline std::string keyOf(const std::string &connector, const std::vector<Pantalla> &v = lista()) {
   auto own = [](const Pantalla &p) {

@@ -1,4 +1,4 @@
-/* panel_layout.h — (v1.78) how the framed panel shares its room: the tabs at the top and the options at the bottom, both as wide as the
+/* panel_layout.h — (v1.79) how the framed panel shares its room: the tabs at the top and the options at the bottom, both as wide as the
    interface, which is widened or narrowed by its edges; how much the tabs show follows that width. Rodolfo: «que abarquen toda el área de la
    interfaz», «que se pueda hacer más ancha de forma dinámica y que los tamaños de las pestañas se adapten con ella», and of the options
    «que se puedan arrastrar estaría muy bien». All in points of the design (those of a 1280 x 720 canvas). Alone: tools/prueba_panel_layout.cpp */
@@ -12,7 +12,7 @@
 namespace panellayout {
 
 constexpr float kWidth = 1160.0f;       /* the least it comes with on a screen where it fits */
-constexpr float kOfScreen = 0.74f, kMostFirst = 1760.0f;   /* (v1.79) what it comes with: that part of the screen, up to there */
+constexpr float kOfScreen = 0.74f, kMostFirst = 1760.0f;   /* (v1.80) what it comes with: that part of the screen, up to there */
 constexpr float kNarrowest = 760.0f;
 constexpr float kMargin = 84.0f;        /* on each side: the strip of letters of Juegos and the button under it */
 constexpr float kTabs = 52.0f, kOptions = 52.0f, kGap = 10.0f, kBetween = 2.0f;
@@ -22,7 +22,7 @@ constexpr float kTwoColumns = 1400.0f;  /* from here on the sections go in two c
 
 /* the widest the interface may be on a canvas `canvas` wide: leaving its margins, but never less than the one it comes with */
 inline float widest(float canvas) { return std::max(std::min(kWidth, canvas - 24.0f), canvas - 2.0f * kMargin); }
-/* (v1.79) the one it comes with, by the screen (Rodolfo: «que se decida el ancho inicial en base al tamaño del monitor»): on a wide one it is
+/* (v1.80) the one it comes with, by the screen (Rodolfo: «que se decida el ancho inicial en base al tamaño del monitor»): on a wide one it is
    worth more room, with the sections in two columns; on a small or a 4:3 one, the usual */
 inline float initial(float canvas) { return std::min(widest(canvas), std::max(kWidth, std::min(kMostFirst, std::round(canvas * kOfScreen)))); }
 /* the width that was chosen (0 = none), as it goes on that canvas */

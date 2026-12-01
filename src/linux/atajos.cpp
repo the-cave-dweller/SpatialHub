@@ -56,7 +56,7 @@ const Accion kAcciones[] = {
     {"fg-", "Menos cuadros generados (en un juego)", true},
     /* (v1.18) Rodolfo: «pon en los atajos los efectos y asignalo a tecla»: Home, the one left free next to the others */
     {"efectos", "Efectos encendidos o apagados (en un juego)", true},
-    {"raton", "Mostrar u ocultar el hub"},   /* (v1.38; v1.79 its name says what it does on the desktop too) */
+    {"raton", "Mostrar u ocultar el hub"},   /* (v1.38; v1.80 its name says what it does on the desktop too) */
 };
 
 /* the ones that can be changed in the panel (v1.09). `capa2` (Ctrl+Shift+2) cannot: it is the old one for hiding the pill
@@ -289,7 +289,7 @@ std::vector<int32_t> teclasDe(const std::string &combo) {
 std::string comboDeAccion(const std::map<std::string, std::string> &c, const Accion &a) {
   if (std::string(a.nombre) == "capa2") {
     const auto pill = c.find("capa");
-    if (pill != c.end() && pill->second.empty()) return "";   /* (v1.79) its key was taken away: the old one goes with it */
+    if (pill != c.end() && pill->second.empty()) return "";   /* (v1.80) its key was taken away: the old one goes with it */
     for (const auto &par : c)
       if (par.second == kCapa2) return "";   /* another action took Ctrl+Shift+2 */
     return kCapa2;
@@ -298,10 +298,9 @@ std::string comboDeAccion(const std::map<std::string, std::string> &c, const Acc
   return it == c.end() ? std::string() : it->second;
 }
 
-/* (v1.79) its key was taken away in the panel: nothing is asked of the desktop for it */
+/* (v1.80) its key was taken away in the panel: nothing is asked of the desktop for it */
 bool withoutKey(const std::map<std::string, std::string> &c, const Accion &a) {
-  const auto it = c.find(a.nombre);
-  return it != c.end() && it->second.empty();
+  return comboDeAccion(c, a).empty();
 }
 
 std::string nombreTecla(int32_t t) {
@@ -405,7 +404,7 @@ bool AtajosGlobales::abrir(std::string *err, const char *only) {
   for (const Accion &a : kAcciones) {
     if (a.juego) continue;   /* (v1.18) a game's, with ponerJuego */
     if (!only_.empty() && only_ != a.nombre) continue;   /* (v1.72) */
-    if (withoutKey(puestas, a)) {   /* (v1.79) */
+    if (withoutKey(puestas, a)) {   /* (v1.80) */
       if (llamar(bus_, "setInactive", a, nullptr, 0, nullptr) >= 0) hechas++;
       continue;
     }
@@ -576,7 +575,7 @@ std::map<std::string, std::string> combos() {
     std::string v;
     const auto it = conf.find(std::string("atajo_") + d.clave);
     if (it != conf.end()) v = normaliza(it->second);
-    c[d.nombre] = it != conf.end() && it->second == "no" ? std::string() : v.empty() ? d.defecto : v;   /* (v1.79) */
+    c[d.nombre] = it != conf.end() && it->second == "no" ? std::string() : v.empty() ? d.defecto : v;   /* (v1.80) */
   }
   return c;
 }
@@ -587,7 +586,7 @@ std::string renglonPastilla(bool legado, bool rendimiento) {
   for (const Def &d : kDefs)
     if (c.at(d.nombre) != d.defecto) todasDeFabrica = false;
   if (todasDeFabrica) return "";
-  /* (v1.79) those without a key are not named */
+  /* (v1.80) those without a key are not named */
   auto de = [&](const char *n) { return c.at(n); };
   auto one = [&](const std::string &keys, const std::string &what) { return keys.empty() ? std::string() : keys + " " + what + " · "; };
   /* a pair with the same modifiers is written together: «Ctrl+Shift+3/4» */

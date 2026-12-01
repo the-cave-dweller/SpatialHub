@@ -22,6 +22,19 @@
 #include <utility>
 #include <vector>
 
+/* (v1.81) some lines of text by themselves, with the program's letters at their own size (the interface's atlas is of 26 px: it blurs on a
+   caption). Each one is split where it does not fit in `room` pixels, in `most` lines. RGBA with the colour already multiplied by its
+   opacity, as big as they need; false without FreeType, or with nothing to write */
+struct TextLine {
+  std::string text;
+  float px = 24.0f;
+  float color[3] = {1.0f, 1.0f, 1.0f};
+  bool bold = false;
+  int most = 1;
+  float after = 0.0f;   /* the gap below, in pixels */
+};
+bool textImage(const std::vector<TextLine> &lines, float room, std::vector<uint8_t> &rgba, int *w, int *h);
+
 struct HudVertex {
   float x, y;   /* pixels, (0,0) top left */
   float u, v;   /* coordinate inside the atlas */
@@ -117,7 +130,7 @@ public:
        the same one), to paint where it would fall */
     bool arrastrable = false;
     bool borrable = false;
-    bool nested = false;   /* (v1.79) a section inside the one above (it does not go to the other column by itself), or a row of it */
+    bool nested = false;   /* (v1.80) a section inside the one above (it does not go to the other column by itself), or a row of it */
     bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
     int bloque = -1;
   };
@@ -264,7 +277,7 @@ public:
        yet connected (puerto3d.h); armed, it asks for the second click */
     bool puerto3d = false, puerto3dArmado = false;
     std::vector<Tesela> teselas;
-    /* (v1.78) how wide the interface was left (0 = as it comes) and whether an edge is being dragged (0 the left one, 1 the right one); the
+    /* (v1.79) how wide the interface was left (0 = as it comes) and whether an edge is being dragged (0 the left one, 1 the right one); the
        option in the hand, being taken to another place (-1 = none) */
     float contentW = 0.0f;
     bool resizingWidth = false;
@@ -514,8 +527,8 @@ public:
     HitPanelPinPestana,   /* (v1.18) el pin de una pestana: `sub` = cual. Esa se abre de entrada */
     HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
     HitPanelBack,         /* (v1.77) the way back to Juegos, before the card's title */
-    HitPanelWidth,        /* (v1.78) an edge of the interface, to make it wider or narrower: `sub` = 0 left, 1 right */
-    HitPanelTileMoved,    /* (v1.78) an option was let go in another place: `item` = which one, `sub` = where */
+    HitPanelWidth,        /* (v1.79) an edge of the interface, to make it wider or narrower: `sub` = 0 left, 1 right */
+    HitPanelTileMoved,    /* (v1.79) an option was let go in another place: `item` = which one, `sub` = where */
     HitPanelEdge,         /* (v1.76) the button under the strip: scrolling with the mouse near the edges, on and off */
     HitPanelLetters,      /* (v1.74) the strip of letters outside Juegos' list */
     HitPanelScroll,       /* (v1.61, Noa3's PR #5) the bar on the right: it is dragged with the left button */
@@ -647,7 +660,7 @@ public:
   bool autodesplazando() const { return autoDir_ != 0 || edgeSpeed() != 0.0f; }
   /* (v1.72) Juegos: how fast its list is going by itself, with the mouse near its top or its bottom (edge_scroll.h); 0 = still */
   float edgeSpeed() const;
-  /* (v1.78) an edge of the interface is taken and dragged; an option is taken, and the place it would fall in (window pixels) */
+  /* (v1.79) an edge of the interface is taken and dragged; an option is taken, and the place it would fall in (window pixels) */
   void grabEdge(int side, float mx);
   void dragEdge(float mx);
   float contentWidth() const { return contentW_; }
@@ -956,7 +969,7 @@ private:
   double autoDesde_ = 0.0;
   std::vector<Rect> panelPestanas_;
   std::vector<Rect> panelTeselas_;   /* (v1.16) the small tiles, in State::teselas's order */
-  /* (v1.78) the interface's edges; how wide it is, where it starts, its scale and the canvas it is on; what was taken of it; and the sections
+  /* (v1.79) the interface's edges; how wide it is, where it starts, its scale and the canvas it is on; what was taken of it; and the sections
      that start the right-hand column */
   Rect panelGrip_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};
   float contentW_ = 1160.0f, contentX_ = 0.0f, contentS_ = 1.0f, canvasW_ = 1280.0f;

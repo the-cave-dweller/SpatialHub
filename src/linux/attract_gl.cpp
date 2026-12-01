@@ -19,7 +19,7 @@
 struct AttractGl::Impl {};
 AttractGl::AttractGl() : d(nullptr) {}
 AttractGl::~AttractGl() {}
-bool AttractGl::open(wl_display *, wl_surface *, int, int, const std::vector<Cover> &, std::string *err) {
+bool AttractGl::open(wl_display *, wl_surface *, int, int, const std::vector<Cover> &, std::string *err, const Cover *) {
   if (err) *err = "made without EGL";
   return false;
 }
@@ -60,7 +60,7 @@ precision highp float;
 in vec2 vAt;
 in vec2 vScreen;
 out vec4 o;
-uniform int uWhat;         // 0 background, 1 card, 2 its reflection
+uniform int uWhat;         // 0 background, 1 card, 2 its reflection, 3 text
 uniform sampler2D uTex;
 uniform vec2 uCard, uScreen;
 uniform vec3 uGlow;
@@ -78,6 +78,10 @@ void main() {
     c *= 1.0 - 0.45 * smoothstep(0.7, 1.6, length(p));
     c += (noise(gl_FragCoord.xy) - 0.5) / 255.0;
     o = vec4(max(c, 0.0) * uAlpha, uAlpha);
+    return;
+  }
+  if (uWhat == 3) {
+    o = texture(uTex, clamp(vAt / uCard + 0.5, 0.0, 1.0)) * uAlpha;
     return;
   }
   float r = uCard.x * 0.030;
@@ -116,12 +120,15 @@ struct AttractGl::Impl {
     attract::Pose grid;
   };
   std::vector<Tex> tex;
+  GLuint caption = 0;   /* (v1.81) and its size */
+  int capW = 0, capH = 0;
   GLint at(const char *n) const { return glGetUniformLocation(prog, n); }
   GLint uScreen = -1, uCentre = -1, uCard = -1, uMore = -1, uYaw = -1, uPitch = -1, uMirror = -1, uFar = -1, uWhat = -1, uGlow = -1, uLight = -1, uAlpha = -1, uTime = -1, uFront = -1;
   ~Impl() {
     if (dpy != EGL_NO_DISPLAY) {
       if (ctx != EGL_NO_CONTEXT && surf != EGL_NO_SURFACE && eglMakeCurrent(dpy, surf, surf, ctx)) {
         for (Tex &t : tex) glDeleteTextures(1, &t.id);
+        if (caption) glDeleteTextures(1, &caption);
         if (vao) glDeleteVertexArrays(1, &vao);
         if (prog) glDeleteProgram(prog);
       }
@@ -137,7 +144,7 @@ struct AttractGl::Impl {
 AttractGl::AttractGl() : d(new Impl) {}
 AttractGl::~AttractGl() { delete d; }
 
-bool AttractGl::open(wl_display *dpy, wl_surface *surf, int w, int h, const std::vector<Cover> &covers, std::string *err) {
+bool AttractGl::open(wl_display *dpy, wl_surface *surf, int w, int h, const std::vector<Cover> &covers, std::string *err, const Cover *caption) {
   auto fails = [&](const char *m) { return (err && (*err = m, true)), false; };
   Impl &s = *d;
   s.w = w, s.h = h;
@@ -194,7 +201,19 @@ bool AttractGl::open(wl_display *dpy, wl_surface *surf, int w, int h, const std:
     t.grid.x = c.x + 0.5 * c.gw - 0.5 * w, t.grid.y = c.y + 0.5 * c.gh - 0.5 * h, t.grid.h = c.gh;
     s.tex.push_back(t);
   }
-  if ((int)s.tex.size() < attract::kLeast) return fails("too few covers");
+  if (caption && caption->w > 0 && caption->h > 0 && caption->rgba.size() >= (size_t)caption->w * caption->h * 4u) {
+    glGenTextures(1, &s.caption);
+    glBindTexture(GL_TEXTURE_2D, s.caption);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, caption->w, caption->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, caption->rgba.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    s.capW = caption->w, s.capH = caption->h;
+    if (s.tex.size() > 1) return fails("more than one cover with a caption");
+  } else if ((int)s.tex.size() < attract::kLeast) {
+    return fails("too few covers");
+  }
   return true;
 }
 
@@ -202,7 +221,8 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
   Impl &s = *d;
   if (!s.prog || !eglMakeCurrent(s.dpy, s.surf, s.surf, s.ctx)) return (err && (*err = "no context", true)), false;
   const int n = (int)s.tex.size();
-  const double turned = attract::turn(t);
+  const double turned = s.caption ? 0.0 : attract::turn(t);
+  const attract::Playing now = attract::playing(s.h, s.capW, n > 0, t);
   glViewport(0, 0, s.w, s.h);
   glDisable(GL_DEPTH_TEST), glDisable(GL_CULL_FACE);
   glClearColor(0, 0, 0, 0);
@@ -219,6 +239,7 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
     const double near = std::max(0.0, 1.0 - std::fabs(attract::away(k, turned, n)));
     for (int c = 0; c < 3; c++) light[c] += (float)near * s.tex[(size_t)k].glow[c];
   }
+  if (s.caption && n == 0) light[0] = 0.28f, light[1] = 0.46f, light[2] = 1.0f;   /* without a cover, the program's blue */
   glUniform1i(s.uWhat, 0);
   glUniform1f(s.uFar, 0.0f);
   glUniform3fv(s.uGlow, 1, light);
@@ -227,8 +248,8 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
   /* from the furthest to the nearest */
   std::vector<std::pair<double, int>> order;
   for (int k = 0; k < n; k++) {
-    const double dd = attract::away(k, turned, n);
-    if (std::fabs(dd) <= attract::reach(n)) order.push_back({dd, k});
+    const double dd = s.caption ? 0.0 : attract::away(k, turned, n);
+    if (s.caption || std::fabs(dd) <= attract::reach(n)) order.push_back({dd, k});
   }
   std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return std::fabs(a.first) > std::fabs(b.first); });
   const double far = 1.7 * s.h, floorY = 0.295 * s.h;
@@ -236,7 +257,7 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
   for (int pass = 2; pass >= 1; pass--)
     for (const auto &it : order) {
       const Impl::Tex &tx = s.tex[(size_t)it.second];
-      const attract::Pose ring = attract::onRing(it.first, s.w, s.h, n, t);
+      const attract::Pose ring = s.caption ? now.cover : attract::onRing(it.first, s.w, s.h, n, t);
       attract::Pose from = tx.grid;
       if (!tx.inGrid) from = ring, from.alpha = 0.0, from.z -= 0.5 * s.h, from.y += 0.10 * s.h;
       attract::Pose p = attract::between(from, ring, amount, it.first);
@@ -265,6 +286,19 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
       }
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
+  if (s.caption) {   /* (v1.81) what is being played, beside it: it comes in from a little to the right */
+    const float in = (float)attract::smooth(2.0 * amount - 1.0);
+    glUniform1i(s.uWhat, 3);
+    glUniform2f(s.uCard, (float)s.capW, (float)s.capH);
+    glUniform4f(s.uMore, 0.0f, 0.0f, 0.0f, 0.0f);
+    glUniform1f(s.uYaw, 0.0f), glUniform1f(s.uPitch, 0.0f), glUniform1f(s.uMirror, 0.0f);
+    glUniform1f(s.uAlpha, in);
+    /* on whole pixels when it is still: the letters stay sharp */
+    const double left = std::floor(0.5 * s.w + now.textX - 0.5 * s.capW + 0.5) + 0.5 * s.capW - 0.5 * s.w, top = std::floor(0.5 * s.h + now.textY - 0.5 * s.capH + 0.5) + 0.5 * s.capH - 0.5 * s.h;
+    glUniform3f(s.uCentre, (float)(left + (1.0 - in) * 0.03 * s.h), (float)top, 0.0f);
+    glBindTexture(GL_TEXTURE_2D, s.caption);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  }
   if (show && !eglSwapBuffers(s.dpy, s.surf)) return (err && (*err = "eglSwapBuffers", true)), false;
   return true;
 }
