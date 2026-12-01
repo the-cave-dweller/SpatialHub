@@ -1,8 +1,9 @@
 """screen_pattern.py - the picture of tools/prueba-pantalla.sh: text and bars at five depths, in fifteen places of the screen.
 
-  python3 tools/screen_pattern.py OUT.png [letters]
+  python3 tools/screen_pattern.py OUT.png [letters | phase-left | phase-right]
 
 With `letters`, another one: nine places with an L that only the left eye has to see and an R that only the right one has to.
+`phase-left` and `phase-right`: thirteen numbered columns, black for that eye and white for the other one.
 
 Side by side, 3840x2160. Columns A to E are at +6, +3, 0, -4 and -9 points of the panel for each eye (+ comes out of the screen), the
 depths of the test that found the lens field's error on Windows; rows 1 to 3 are the top, the middle and the bottom. A double edge in one
@@ -49,6 +50,21 @@ def letters(which):
     return np.asarray(im).astype(np.float32)
 
 
-views = [letters(w) for w in "LR"] if "letters" in sys.argv[2:] else [eye(s) for s in (1, -1)]
+def field(white):
+    im = Image.new("RGB", (W, H), (255, 255, 255) if white else (0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for col in range(13):
+        x0 = round(col * W / 13)
+        if col:
+            d.rectangle((x0 - 3, 0, x0 + 3, H), fill=(128, 128, 128))
+        for y in (90, H // 2, H - 90):
+            d.text((x0 + W / 26, y), str(col + 1), font=font(110), fill=(128, 128, 128), anchor="mm")
+    return np.asarray(im).astype(np.float32)
+
+
+if "phase-left" in sys.argv[2:] or "phase-right" in sys.argv[2:]:
+    views = [field("phase-right" in sys.argv[2:]), field("phase-left" in sys.argv[2:])]
+else:
+    views = [letters(w) for w in "LR"] if "letters" in sys.argv[2:] else [eye(s) for s in (1, -1)]
 halves = [v.reshape(H, W // 2, 2, 3).mean(2) for v in views]
 Image.fromarray(np.concatenate(halves, 1).round().astype(np.uint8)).save(sys.argv[1])

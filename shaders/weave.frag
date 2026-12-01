@@ -1126,8 +1126,11 @@ void tramar()
        goes downwards in Vulkan; the lab instrument's GL copy compensates for it so that the same number means the same. */
     float rampa = (P.tun6.y != 0.0 || P.tun6.z != 0.0)
                 ? fract(P.tun6.y * px.x + P.tun6.z * px.y) : 0.0;
+    /* workshop probe 18 (v1.63): thirteen columns, each with its phase, 0.04 cycles apart and the seventh as it is. It says which
+       phase lets the least light into the other eye (tools/prueba-pantalla.sh fase) */
+    float escalon = P.tun6.w == 18.0 ? (floor(u * 13.0) - 6.0) * 0.04 : 0.0;
     for (int c = 0; c < 3; c++) {
-        float phase = fract(base + v4[c] * P.tun2.y + P.tun2.x - 0.25 + jr + rampa);
+        float phase = fract(base + v4[c] * P.tun2.y + P.tun2.x - 0.25 + jr + rampa + escalon);
         float t = 2.0 * phase - 1.0;
         float w = clamp(-abs(t) * P.res.z + P.res.z * 0.5 + 0.5, 0.0, 1.0);
         if (P.tun6.w == 4.0) { outc[c] = w; continue; }
