@@ -7000,7 +7000,7 @@ static int cmdServe(int argc, char **argv) {
         const auto keys = atajos::combos();
         const std::string combo = keys.count("raton") ? keys.at("raton") : std::string();
         if (deskKey.abierto() && combo != deskCombo) deskKey.cerrar();
-        if (!deskKey.abierto()) {
+        if (!deskKey.abierto() && !combo.empty()) {   /* (v1.79) without a key there is nothing to listen to */
           std::string e;
           deskCombo = combo;
           if (deskKey.abrir(&e, "raton")) std::printf("[desktop] the settings' shortcut: %s\n", deskKey.resumen().c_str()), std::fflush(stdout);

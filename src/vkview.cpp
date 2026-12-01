@@ -2229,8 +2229,9 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
 /* reads serve.conf's shortcuts (v1.09): the local key's map and the pill's line */
 static void cargaAtajos(VkUi &ui) {
   ui.atajosPuestos.clear();
-  for (const auto &par : atajos::combos()) ui.atajosPuestos[par.second] = par.first;
-  if (!ui.atajosPuestos.count("Ctrl+Shift+2")) ui.atajosPuestos["Ctrl+Shift+2"] = "capa2";
+  for (const auto &par : atajos::combos())
+    if (!par.second.empty()) ui.atajosPuestos[par.second] = par.first;   /* (v1.79) */
+  if (!ui.atajosPuestos.count("Ctrl+Shift+2") && !atajos::combos().at("capa").empty()) ui.atajosPuestos["Ctrl+Shift+2"] = "capa2";
   ui.hud.state().teclas = atajos::renglonPastilla(ui.hud.state().legado);
   ui.hud.state().teclasRendimiento = atajos::renglonPastilla(ui.hud.state().legado, true);
   {   /* (v1.39) for the FPS box; without the global shortcuts the key does not arrive from the game */

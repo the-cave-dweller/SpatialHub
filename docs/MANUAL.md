@@ -593,13 +593,14 @@ hidden ones at the end. On a cover's gear the star (favourite), the effects and 
 
 **The covers at the front** (since 1.72): after 12 s without touching the panel in Games (a minute in the other tabs) the interface hides and the covers come to the front
 until the mouse moves. `caratulas_reposo = no|12|30|60` in `serve.conf` (Settings → “Covers to the front when idle”). On the 3D monitor they tilt with the head if “Follow
-the head” is on; on other screens, with `caratulas_camara = si`. Ctrl+Shift+Space, with no session, opens the settings.
+the head” is on; on other screens, with `caratulas_camara = si`. Ctrl+Shift+Space, with no session, opens and closes the settings.
 
 **With frame generation** (since 1.78), a video of 24, 25 or 30 on a monitor at 165 takes the CRT to half of it (82.5 Hz), with one frame generated for each pass of the beam, at its own moment: it does
 not tremble. Before, by 2, it went at 96 Hz and the light trembled at 27 Hz. At 165 by hand the beam darkens nothing, which is why it does not flicker.
 
 **The panel's width and order** (since 1.78): the tabs go at the top and the quick options (Depth, HUD, Head, FPS monitor, Version and Language) at the bottom, both rows as wide as the interface. The short lines at its sides make it wider or narrower (double
-click on one: the default width) and the tabs adapt: icons alone, icon and name, or everything. The options are dragged to the order you like. It is kept in `~/.config/odysseyvk/panel-ancho` and `panel-opciones`; deleting those files brings the defaults back.
+click on one: the initial width) and the tabs adapt: icons alone, or icon and name. What each tab and each option has comes out with the mouse on it; a new version is always seen. The options are dragged to the order you like. The initial width comes from the size of the screen and
+the one you set is that monitor's (`~/.config/odysseyvk/panel-ancho`, a line for each monitor); the order goes in `panel-opciones`. Deleting those files brings the defaults back. In 3D → Keyboard shortcuts, a shortcut's little cross leaves it without a key (`atajo_… = no`) and the arrow gives it its own back.
 
 **The monitor's Hz with ShaderBeam** (since 1.71): with a whole number of refreshes each time the picture is lit, the light does not tremble. Over a video, if the monitor has a mode of the
 same size that gives it, the viewer sets it (a video of 60 or 30, or one of 60 generated ×2: 119.88 Hz on the G90XF) once it has kept its pace for 4 s, and gives the earlier

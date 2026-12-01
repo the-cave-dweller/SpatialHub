@@ -2845,6 +2845,8 @@ bool Overlay::hayAvisoColocacion() {
   return true;
 }
 
+std::string Overlay::connector() const { return d->elegido ? d->elegido->nombre : std::string(); }
+
 std::string Overlay::outputName() const {
   if (!d->elegido) return "ninguno";
   std::string out = d->elegido->nombre;

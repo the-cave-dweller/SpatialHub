@@ -18,7 +18,7 @@
 #include <vector>
 
 /* The customisable shortcuts (v1.09). Each action has its default combination and the one chosen in the settings panel
-   (section ATAJOS DE TECLADO), stored in serve.conf as `atajo_<key> = Ctrl+Shift+1`. Combinations are always written the
+   (section ATAJOS DE TECLADO), stored in serve.conf as `atajo_<key> = Ctrl+Shift+1` (v1.79: `no` = without a key). Combinations are always written the
    same way: the modifiers in the order Ctrl, Alt, Shift, Meta and the key (A..Z, 0..9, F1..F12, Left, Right, Up, Down, PgUp,
    PgDown, Home, End, Insert, Delete, Space, Plus or the sign). */
 namespace atajos {
@@ -31,7 +31,8 @@ struct Def {
 };
 /* the actions that can be changed (nine since v1.12), in the panel's order */
 const std::vector<Def> &lista();
-/* the combination set for each action (serve.conf or the default): name -> combination */
+/* the combination set for each action (serve.conf or the default): name -> combination. (v1.79) Empty = none, its key was taken away
+   (`atajo_<key> = no`) */
 std::map<std::string, std::string> combos();
 /* "ctrl + shift + k" -> "Ctrl+Shift+K"; empty if not understood */
 std::string normaliza(const std::string &combo);

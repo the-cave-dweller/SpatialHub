@@ -254,6 +254,28 @@ inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
   return v;
 }
 
+/* (v1.79) what a monitor's own settings are kept by: its maker, product and serial number, so that they go with it to another connector;
+   without a serial number (or with one like it plugged in as well) the connector too, and without an EDID the connector alone */
+inline std::string keyOf(const std::string &connector, const std::vector<Pantalla> &v = lista()) {
+  auto own = [](const Pantalla &p) {
+    if (p.fabricante.empty() || p.edid.size() < 128) return std::string();
+    const unsigned char *e = (const unsigned char *)p.edid.data();
+    const unsigned serial = (unsigned)e[12] | ((unsigned)e[13] << 8) | ((unsigned)e[14] << 16) | ((unsigned)e[15] << 24);
+    char b[48];
+    std::snprintf(b, sizeof b, "%s-%04x-%08x", p.fabricante.c_str(), p.producto, serial);
+    return std::string(b);
+  };
+  for (const Pantalla &p : v) {
+    if (p.conector != connector) continue;
+    const std::string k = own(p);
+    if (k.empty()) break;
+    bool alone = k.substr(k.size() - 8) != "00000000" && k.substr(k.size() - 8) != "01010101";
+    for (const Pantalla &q : v) alone = alone && (&q == &p || own(q) != k);
+    return alone ? k : k + "-" + connector;
+  }
+  return connector;
+}
+
 inline bool hay3D(const std::vector<Pantalla> &v) {
   return std::any_of(v.begin(), v.end(), [](const Pantalla &p) { return p.clase == Con3D; });
 }

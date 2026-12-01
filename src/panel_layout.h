@@ -11,31 +11,31 @@
 
 namespace panellayout {
 
-constexpr float kWidth = 1160.0f;       /* the one it comes with */
+constexpr float kWidth = 1160.0f;       /* the least it comes with on a screen where it fits */
+constexpr float kOfScreen = 0.74f, kMostFirst = 1760.0f;   /* (v1.79) what it comes with: that part of the screen, up to there */
 constexpr float kNarrowest = 760.0f;
 constexpr float kMargin = 84.0f;        /* on each side: the strip of letters of Juegos and the button under it */
 constexpr float kTabs = 52.0f, kOptions = 52.0f, kGap = 10.0f, kBetween = 2.0f;
 constexpr float kNames = 178.0f;        /* a tab this wide carries its name beside the icon */
-constexpr float kNotes = 248.0f;        /* and this wide, what it has as well, always */
 constexpr float kOpen = 2.4f;           /* with icons alone, the chosen tab and the one under the mouse, times the others */
 constexpr float kTwoColumns = 1400.0f;  /* from here on the sections go in two columns */
 
 /* the widest the interface may be on a canvas `canvas` wide: leaving its margins, but never less than the one it comes with */
 inline float widest(float canvas) { return std::max(std::min(kWidth, canvas - 24.0f), canvas - 2.0f * kMargin); }
+/* (v1.79) the one it comes with, by the screen (Rodolfo: «que se decida el ancho inicial en base al tamaño del monitor»): on a wide one it is
+   worth more room, with the sections in two columns; on a small or a 4:3 one, the usual */
+inline float initial(float canvas) { return std::min(widest(canvas), std::max(kWidth, std::min(kMostFirst, std::round(canvas * kOfScreen)))); }
 /* the width that was chosen (0 = none), as it goes on that canvas */
 inline float width(float chosen, float canvas) {
   const float most = widest(canvas);
-  return std::min(most, std::max(std::min(kNarrowest, most), chosen > 0.0f ? chosen : std::min(kWidth, most)));
+  return std::min(most, std::max(std::min(kNarrowest, most), chosen > 0.0f ? chosen : initial(canvas)));
 }
 /* dragging an edge (-1 the left one, 1 the right one) `by` points: the interface stays centred, so the other edge moves as much */
 inline float dragged(float from, int side, float by, float canvas) { return width(std::max(1.0f, from + 2.0f * (float)side * by), canvas); }
 
-enum class Tabs { Icons, Names, Notes };
+enum class Tabs { Icons, Names };
 inline float share(float w, int n) { return n < 1 ? w : (w - kBetween * (float)(n - 1)) / (float)n; }
-inline Tabs tabs(float w, int n) {
-  const float each = share(w, n);
-  return each >= kNotes ? Tabs::Notes : each >= kNames ? Tabs::Names : Tabs::Icons;
-}
+inline Tabs tabs(float w, int n) { return share(w, n) >= kNames ? Tabs::Names : Tabs::Icons; }
 
 struct Span {
   float x = 0.0f, w = 0.0f;
@@ -69,7 +69,7 @@ inline int place(float x, float w, int n) {
   if (n < 1) return 0;
   return std::max(0, std::min(n - 1, (int)std::floor(x / (share(w, n) + kBetween))));
 }
-/* the covers in a row: five with the width it comes with */
+/* the covers in a row: five with the usual width */
 inline int covers(float w) { return std::max(3, (int)std::floor((w + 8.0f) / 232.0f)); }
 
 /* ---- the options' order ---- */

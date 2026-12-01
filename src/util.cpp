@@ -569,28 +569,45 @@ void fijarPestanaInicio(int cual) {
   }
 }
 /* (v1.78) Rodolfo: «que se pueda hacer más ancha de forma dinámica», and of the options, «que se puedan arrastrar estaría muy bien» */
-float panelWidth() {
-  std::string t;
-  if (!readSmallFile(rutaAjusteOdyssey("panel-ancho"), t)) return 0.0f;
-  const double w = std::atof(strTrim(t).c_str());
-  return w >= 100.0 && w <= 20000.0 ? (float)w : 0.0f;
+/* (v1.79) and of the width, «debe ser por monitor, porque si no se guarda por monitor, puedes afectar monitores que no tengan nada que ver»:
+   a line for each one, its key and its width */
+static std::map<std::string, float> panelWidths() {
+  std::map<std::string, float> out;
+  std::string t, key;
+  readSmallFile(rutaConfigOdyssey("panel-ancho"), t);
+  std::stringstream ss(t);
+  for (std::string line; std::getline(ss, line);) {
+    std::stringstream l(line);
+    double w = 0.0;
+    if (l >> key >> w && w >= 100.0 && w <= 20000.0) out[key] = (float)w;
+  }
+  return out;
 }
-void setPanelWidth(float w) {
-  if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-ancho").c_str(), "we")) {
-    std::fprintf(f, "%.0f\n", (double)w);
+float panelWidth(const std::string &monitor) {
+  const std::map<std::string, float> all = panelWidths();
+  const auto it = all.find(monitor);
+  return it == all.end() ? 0.0f : it->second;
+}
+void setPanelWidth(const std::string &monitor, float w) {
+  if (monitor.empty() || monitor.find_first_of(" \t\n") != std::string::npos) return;
+  std::map<std::string, float> all = panelWidths();
+  if (w > 0.0f) all[monitor] = w;
+  else all.erase(monitor);
+  if (FILE *f = std::fopen(rutaConfigOdyssey("panel-ancho").c_str(), "we")) {
+    for (const auto &one : all) std::fprintf(f, "%s %.0f\n", one.first.c_str(), (double)one.second);
     std::fclose(f);
   }
 }
 std::vector<std::string> optionsOrder() {
   std::string t, one;
   std::vector<std::string> out;
-  readSmallFile(rutaAjusteOdyssey("panel-opciones"), t);
+  readSmallFile(rutaConfigOdyssey("panel-opciones"), t);
   std::stringstream ss(t);
   while (ss >> one && out.size() < 32) out.push_back(one);
   return out;
 }
 void setOptionsOrder(const std::vector<std::string> &ids) {
-  if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-opciones").c_str(), "we")) {
+  if (FILE *f = std::fopen(rutaConfigOdyssey("panel-opciones").c_str(), "we")) {
     for (const std::string &i : ids) std::fprintf(f, "%s\n", i.c_str());
     std::fclose(f);
   }

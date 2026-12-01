@@ -3211,7 +3211,8 @@ void Hud::dibujaPanel(int vw, int vh) {
       const float open = anima(clv(102, (uint64_t)i), how != panellayout::Tabs::Icons || puesta || over ? 1.0f : 0.0f, 0.060f);
       const std::string nota = gris ? std::string(idioma::tr(st_.sin3D && i == 0 ? "Monitor 2D" : (i == 4 || i == 5) ? "Con un juego o un vídeo" : "En el escritorio"))
                                     : ((size_t)i < st_.pestanasNota.size() ? st_.pestanasNota[(size_t)i] : std::string());
-      const float says = anima(clv(103, (uint64_t)i), !nota.empty() && (how == panellayout::Tabs::Notes || puesta || over) ? 1.0f : 0.0f, 0.060f);
+      /* (v1.79) what it has, only with the mouse on it (Rodolfo: «ya es más práctico meterlo en la mayoría, si no es que en todas») */
+      const float says = anima(clv(103, (uint64_t)i), !nota.empty() && over ? 1.0f : 0.0f, 0.060f);
       if (gris) {
         relleno(d, 6.0f * s, pal_.gris, 0.97f);
       } else {
@@ -3315,8 +3316,9 @@ void Hud::dibujaPanel(int vw, int vh) {
       /* (v1.18) ShaderHub's performance mode one, lit, in the performance amber, like its button of the pill */
       const bool ambarT = nueva || (te.id == "shaderhub_rendimiento" && te.puesta);
       const bool withIcon = !(te.menu && optionW < 140.0f * s);   /* in a narrow one with its arrow as well, the letters first */
-      if (withIcon) icono({t.x + 17.0f * s, t.y + 17.0f * s, 18.0f * s, 18.0f * s}, iconoTesela(te.icono), ambarT ? hex(0xDEAA7Cu, 0) : hex(0xC9D0D7u, 0),
-            ambarT ? hex(0xDEAA7Cu, 1) : hex(0xC9D0D7u, 1), ambarT ? hex(0xDEAA7Cu, 2) : hex(0xC9D0D7u, 2), ambarT ? 1.0f : 0.85f + 0.15f * rt);
+      const float lit = anima(clv(108, clvTexto(te.id)), te.puesta ? 1.0f : 0.0f, 0.060f);   /* (v1.79) on: in the accent */
+      if (withIcon) icono({t.x + 17.0f * s, t.y + 17.0f * s, 18.0f * s, 18.0f * s}, iconoTesela(te.icono), ambarT ? hex(0xDEAA7Cu, 0) : mezcla(hex(0xC9D0D7u, 0), accent[0], lit),
+            ambarT ? hex(0xDEAA7Cu, 1) : mezcla(hex(0xC9D0D7u, 1), accent[1], lit), ambarT ? hex(0xDEAA7Cu, 2) : mezcla(hex(0xC9D0D7u, 2), accent[2], lit), ambarT ? 1.0f : 0.85f + 0.15f * rt);
       /* (v1.17) with a menu (the FPS box's): an arrow on the right that opens it; (v1.78) upwards, as it is at the bottom */
       const float wFlecha = te.menu ? 28.0f * s : 0.0f;
       if (te.menu) {
@@ -3329,11 +3331,15 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (st_.teselaMenu == k) panelMenuAncla_ = slot;
       }
       const float tx = t.x + (withIcon ? 45.0f : 17.0f) * s, room = t.x + t.w - 6.0f * s - wFlecha - tx;
-      textoCabe(te.titulo, tx, t.y + 9.0f * s, 11.5f * s, room, dim[0], dim[1], dim[2], 1.0f);
+      /* (v1.79) what it is worth, like the tabs', only with the mouse on it: the icon says whether it is on. A new version is always seen
+         (Rodolfo: «si sale una nueva versión, esa ya se muestra a fuerza. Y que si no hay nueva versión también se esconda») */
+      const float says = anima(clv(107, clvTexto(te.id)), (hov || nueva || st_.teselaMenu == k) && !te.valor.empty() ? 1.0f : 0.0f, 0.060f);
+      textoCabe(te.titulo, tx, t.y + mezcla(18.5f, 9.0f, says) * s, 13.0f * s, room, mezcla(ink[0], dim[0], says), mezcla(ink[1], dim[1], says), mezcla(ink[2], dim[2], says), 1.0f);
       const bool ambarV = te.id == "shaderhub_rendimiento" && te.puesta;
-      textoCabe(te.valor, tx, t.y + 25.0f * s, 14.0f * s, room,
-                ambarV ? hex(0xDEAA7Cu, 0) : te.puesta ? accent[0] : ink[0], ambarV ? hex(0xDEAA7Cu, 1) : te.puesta ? accent[1] : ink[1],
-                ambarV ? hex(0xDEAA7Cu, 2) : te.puesta ? accent[2] : ink[2], 1.0f);
+      if (says > 0.01f)
+        textoCabe(te.valor, tx, t.y + (30.0f - 4.0f * (1.0f - says)) * s, 12.5f * s, room,
+                  ambarV ? hex(0xDEAA7Cu, 0) : te.puesta ? accent[0] : ink[0], ambarV ? hex(0xDEAA7Cu, 1) : te.puesta ? accent[1] : ink[1],
+                  ambarV ? hex(0xDEAA7Cu, 2) : te.puesta ? accent[2] : ink[2], says);
       if (te.id == "menu_idioma") panelIdioma_ = slot;   /* the languages' list hangs from it */
       if (te.apagada) relleno(t, 6.0f * s, pal_.ventana, 0.62f);   /* (v1.18) faint: the 3D's things on a screen without 3D */
     };
@@ -3485,7 +3491,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Juego: return 56.0f;
       case ItemPanel::Nota: return 32.0f;
       case ItemPanel::Info: return it.nota.empty() ? 36.0f : 54.0f;
-      case ItemPanel::Atajo: return 44.0f;
+      case ItemPanel::Atajo: return it.nota.empty() ? 44.0f : 60.0f;   /* (v1.79) */
       default: return it.nota.empty() ? 46.0f : 60.0f;
     }
   };
@@ -3505,7 +3511,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   auto sectionEnd = [&](size_t i) {   /* past the last row of the section that starts at `i`; `i` itself if it cannot go on one side */
     if (st_.items[i].tipo != ItemPanel::Seccion || st_.items[i].lado != 0) return i;
     size_t j = i + 1;
-    for (; j < st_.items.size() && st_.items[j].tipo != ItemPanel::Seccion && st_.items[j].lado == 0; j++)
+    for (; j < st_.items.size() && (st_.items[j].tipo != ItemPanel::Seccion || st_.items[j].nested) && st_.items[j].lado == 0; j++)
       if (st_.items[j].tipo == ItemPanel::Juego || st_.items[j].tipo == ItemPanel::Linea) return i;
     return j;
   };
@@ -3664,7 +3670,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     const ItemPanel &it = st_.items[i];
     const float h = sitio[i].h, y = panelCuerpo_.y - corr + sitio[i].y;
     /* (v1.16) this row's margins, those of its place: the half ones go in their half (the covers, the usual ones) */
-    const float izq = it.tipo == ItemPanel::Juego ? izq0 : sitio[i].x + 12.0f;
+    const float izq = it.tipo == ItemPanel::Juego ? izq0 : sitio[i].x + 12.0f + (it.nested && it.tipo != ItemPanel::Seccion ? 24.0f : 0.0f);
     const float der = it.tipo == ItemPanel::Juego ? der0 : sitio[i].x + sitio[i].w - 12.0f;
     ZonaItem &z = zonas_[i];
     z.caja = {sitio[i].x, y, sitio[i].w, h};
@@ -3694,7 +3700,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Seccion:
         if (marco) {   /* (v1.16) like vkDaedalus's groups: in sentence case, semibold and light */
           fuente_ = hayBarlow_ ? 2 : 0;
-          text(it.talCual ? it.rotulo : enFrase(it.rotulo), izq, y + 13.0f, 15.0f, 1.0f, 1.0f, 1.0f, 0.95f);
+          text(it.talCual ? it.rotulo : enFrase(it.rotulo), izq + (it.nested ? 12.0f : 0.0f), y + 13.0f, it.nested ? 14.0f : 15.0f, 1.0f, 1.0f, 1.0f, it.nested ? 0.85f : 0.95f);
           fuente_ = hayBarlow_ ? 1 : 0;
         } else {
           text(it.rotulo, izq, y + 17.0f, 11.5f, accent[0] + 0.22f, accent[1] + 0.25f, 1.0f, 0.95f);
@@ -3859,17 +3865,27 @@ void Hud::dibujaPanel(int vw, int vh) {
           mask9(c, 0, R(9.0f), 0.42f, 0.43f, 0.50f, hc2 ? 0.95f : 0.70f);
           mask9({c.x + 1.0f, c.y + 1.0f, c.w - 2.0f, c.h - 3.0f}, 0, R(8.0f), 0.15f, 0.155f, 0.19f, 1.0f);
         }
-        text(it.valorTexto, c.x + c.w * 0.5f, c.y + 6.5f, 13.5f, ink[0], ink[1], ink[2], it.valor || hc2 ? 1.0f : 0.90f, true);
+        text(it.valorTexto, c.x + c.w * 0.5f, c.y + 6.5f, 13.5f, ink[0], ink[1], ink[2], it.apagado ? (hc2 ? 0.80f : 0.45f) : it.valor || hc2 ? 1.0f : 0.90f, true);
         float izqControl = c.x;
+        /* (v1.79) the little cross that leaves it without a key (Rodolfo: «que se puedan eliminar atajos existentes y quedar sin tecla algunas
+           cosas con un tachecito»), and to its left the arrow, always in their places */
+        z.aspa = {c.x - 8.0f - 24.0f, c.y + 3.0f, 24.0f, 24.0f};
+        if (it.borrable) {
+          const bool hx = dentro && z.aspa.inside(mx_, my_);
+          if (hx) mask9(z.aspa, 0, R(12.0f), 0.86f, 0.33f, 0.33f, 0.22f);
+          icono({z.aspa.x + 6.0f, z.aspa.y + 6.0f, 12.0f, 12.0f}, icoCerrar_, hx ? 1.0f : ink[0], hx ? 0.55f : ink[1], hx ? 0.55f : ink[2], hx ? 1.0f : 0.55f);
+          izqControl = z.aspa.x;
+        }
         if (it.quitar) {
-          const Rect r{c.x - 8.0f - 30.0f, c.y, 30.0f, 30.0f};
+          const Rect r{c.x - 8.0f - 24.0f - 6.0f - 30.0f, c.y, 30.0f, 30.0f};
           z.subs.push_back(r);
           const bool hr = dentro && r.inside(mx_, my_);
           if (hr) mask9(r, 0, R(15.0f), 1.0f, 1.0f, 1.0f, 0.14f);
           text("\u21BA", r.x + 15.0f, r.y + 5.0f, 16.0f, ink[0], ink[1], ink[2], hr ? 1.0f : 0.65f, true);
           izqControl = r.x;
         }
-        textoCabe(it.rotulo, izq, y + (h - 20.0f) * 0.5f, 15.0f, izqControl - 14.0f - izq, ink[0], ink[1], ink[2], 1.0f);
+        textoCabe(it.rotulo, izq, yr, 15.0f, izqControl - 14.0f - izq, ink[0], ink[1], ink[2], 1.0f);
+        if (!it.nota.empty()) textoCabe(it.nota, izq, y + 34.0f, 11.5f, izqControl - 14.0f - izq, dim[0], dim[1], dim[2], 0.85f);
         break;
       }
       case ItemPanel::Opciones: {
@@ -4582,7 +4598,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (st_.previewFps) drawFpsPreview(lista);   /* (v1.38) */
     alfaGlobal_ = alfaM, desplazY_ = despM;
   }
-  if (gripHelp && ayudaRaton.empty()) ayudaRaton = idioma::tr("Arrastra para cambiar el ancho. Doble clic: el de fábrica");   /* (v1.78) */
+  if (gripHelp && ayudaRaton.empty()) ayudaRaton = idioma::tr("Arrastra para cambiar el ancho en este monitor. Doble clic: el inicial");   /* (v1.78) */
   /* the help of the value under the mouse: a box of up to 460 points, split in lines */
   if (!ayudaRaton.empty()) {
     const float tam = 12.5f;
@@ -4897,8 +4913,9 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
         }
         return HitPanel;
       case ItemPanel::Atajo:
-        /* the arrow to go back to the factory one is 1; the rest of the row, the key (0) */
-        if (sub) *sub = (z.subs.size() > 1 && z.subs[1].inside(mx, my)) ? 1 : 0;
+        /* the arrow to go back to the factory one is 1; (v1.79) the cross, 3; the rest of the row, the key (0) */
+        if (!it.borrable && z.aspa.inside(mx, my)) return HitPanel;   /* where the cross was: a second click does not start waiting for a key */
+        if (sub) *sub = z.aspa.inside(mx, my) ? 3 : (z.subs.size() > 1 && z.subs[1].inside(mx, my)) ? 1 : 0;
         return HitPanelItem;
       case ItemPanel::Boton:
         if (it.borrable && z.aspa.inside(mx, my)) {   /* (v1.18) its little cross, even if the button is in grey */

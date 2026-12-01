@@ -171,6 +171,7 @@ public:
 
   /* Monitor where the card was placed and its scale, for the messages. */
   std::string outputName() const;
+  std::string connector() const;   /* (v1.79) its connector alone («DP-4»); empty without one */
   double scale() const;
 
   const std::string &lastError() const { return err_; }

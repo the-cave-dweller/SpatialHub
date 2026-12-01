@@ -14,16 +14,20 @@ static void check(bool ok, const char *what) {
 }
 
 int main() {
-  check(width(0, 1920) == kWidth && width(0, 1280) == kWidth && width(0, 3840) == kWidth, "with nothing chosen, the usual width on any screen");
+  check(width(0, 1280) == kWidth && width(0, 1366) == kWidth && width(0, 1440) == kWidth, "with nothing chosen: on a small screen or a 4:3 one, the usual width");
+  check(width(0, 1920) == 1421.0f && width(0, 1728) == 1279.0f, "on a 16:9 one, three quarters of it, with the sections in two columns");
+  check(width(0, 2520) == kMostFirst && width(0, 3840) == kMostFirst && width(0, 1920) >= kTwoColumns, "on a very wide one, no more than it can be read");
+  bool fits = true;
+  for (float c = 300.0f; c < 4000.0f; c += 7.0f) fits = fits && initial(c) <= widest(c) && width(0, c) == initial(c);
+  check(fits, "and it always fits");
   check(width(5000, 1920) == 1752.0f && width(5000, 1280) == kWidth && width(10, 1920) == kNarrowest, "never over the margins, nor under the narrowest");
   check(width(1500, 1280) == kWidth && width(1500, 1920) == 1500.0f, "a width chosen on a wide screen, on a narrow one, is cut and not lost");
   check(width(0, 600) == 576.0f && width(900, 600) == 576.0f, "and on one narrower than the narrowest, it still fits");
   check(dragged(1160, 1, 50, 1920) == 1260.0f && dragged(1160, -1, 50, 1920) == 1060.0f && dragged(1160, -1, -50, 1920) == 1260.0f, "the edge follows the mouse and the other one goes as much");
   check(dragged(1160, 1, -5000, 1920) == kNarrowest && dragged(1160, 1, 5000, 1920) == 1752.0f, "and stops at the ends");
 
-  check(tabs(1160, 6) == Tabs::Names && tabs(1000, 6) == Tabs::Icons && tabs(1500, 6) == Tabs::Notes, "six tabs: icons, names, everything");
-  check(tabs(1080, 6) == Tabs::Names && tabs(1070, 6) == Tabs::Icons && tabs(1498, 6) == Tabs::Notes && tabs(1490, 6) == Tabs::Names, "where it changes");
-  check(tabs(1160, 4) == Tabs::Notes, "with fewer tabs there is more room for each");
+  check(tabs(1160, 6) == Tabs::Names && tabs(1000, 6) == Tabs::Icons && tabs(1752, 6) == Tabs::Names, "six tabs: icons, or with their names");
+  check(tabs(1080, 6) == Tabs::Names && tabs(1070, 6) == Tabs::Icons && tabs(900, 4) == Tabs::Names, "where it changes; with fewer tabs there is more room for each");
 
   bool whole = true, inside = true, holds = true;
   for (float w : {760.0f, 900.0f, 1160.0f, 1500.0f, 1752.0f})

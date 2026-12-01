@@ -117,6 +117,7 @@ public:
        the same one), to paint where it would fall */
     bool arrastrable = false;
     bool borrable = false;
+    bool nested = false;   /* (v1.79) a section inside the one above (it does not go to the other column by itself), or a row of it */
     bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
     int bloque = -1;
   };

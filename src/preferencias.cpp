@@ -4677,24 +4677,40 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     const std::map<std::string, std::string> puestos = atajos::combos();
     /* (v1.38) those of the depth, in a drop-down of their own inside this one (Rodolfo: «que dentro del dropdown haya un
        segundo dropdown que contenga profundidad y dentro todas las opciones que ahorita estan de profundidad») */
-    static const std::set<std::string> kDepth = {"prof-", "prof+", "relieve-", "relieve+", "verprof", "modelo"};
+    /* (v1.79) and the others by what they are for, so that the list is short (Rodolfo: «el listado es muy grande»): in sight, those of always */
+    struct Group {
+      const char *title, *key;
+      std::set<std::string> names;
+    };
+    static const std::vector<Group> kGroups = {{"Profundidad", "atajos-profundidad", {"prof-", "prof+", "relieve-", "relieve+", "verprof", "modelo"}},
+                                               {"En los juegos", "atajos-juegos", {"capa3", "fg", "fg+", "fg-", "efectos"}},
+                                               {"Tamaño de la pastilla", "atajos-pastilla", {"pastilla-", "pastilla+"}}};
+    auto grouped = [&](const std::string &n) { return std::any_of(kGroups.begin(), kGroups.end(), [&](const Group &g) { return g.names.count(n) > 0; }); };
     auto shortcut = [&](const atajos::Def &d) {
+      const std::string &combo = puestos.at(d.nombre);
       Hud::ItemPanel at;
       at.tipo = Hud::ItemPanel::Atajo, at.rotulo = idioma::tr(d.texto);
       at.valor = g_capturando == d.nombre;
-      at.valorTexto = at.valor ? std::string(idioma::tr("Pulsa las teclas…")) : puestos.at(d.nombre);
-      at.quitar = puestos.at(d.nombre) != d.defecto;
+      at.valorTexto = at.valor ? std::string(idioma::tr("Pulsa las teclas…")) : combo.empty() ? std::string(idioma::tr("Sin tecla")) : combo;
+      at.apagado = combo.empty() && !at.valor;
+      at.borrable = !combo.empty();   /* (v1.79) its cross leaves it without a key */
+      at.nested = grouped(d.nombre);
+      at.quitar = combo != d.defecto;
+      /* (v1.79) Rodolfo: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio» */
+      if (std::string(d.nombre) == "raton") at.nota = idioma::tr("En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.");
       pon(at, std::string("atajo:") + d.nombre);
     };
     for (const atajos::Def &d : atajos::lista())
-      if (!kDepth.count(d.nombre)) shortcut(d);
-    Hud::ItemPanel sub;
-    sub.tipo = Hud::ItemPanel::Seccion, sub.rotulo = idioma::tr("Profundidad"), sub.plegable = true;
-    sub.valor = kDepth.count(g_capturando) > 0 || seccionesAbiertas().count("atajos-profundidad") > 0;
-    pon(sub, "plegar:atajos-profundidad");
-    if (sub.valor)
-      for (const atajos::Def &d : atajos::lista())
-        if (kDepth.count(d.nombre)) shortcut(d);
+      if (!grouped(d.nombre)) shortcut(d);
+    for (const Group &g : kGroups) {
+      Hud::ItemPanel sub;
+      sub.tipo = Hud::ItemPanel::Seccion, sub.rotulo = idioma::tr(g.title), sub.plegable = sub.nested = true;
+      sub.valor = g.names.count(g_capturando) > 0 || seccionesAbiertas().count(g.key) > 0;
+      pon(sub, std::string("plegar:") + g.key);
+      if (sub.valor)
+        for (const atajos::Def &d : atajos::lista())
+          if (g.names.count(d.nombre)) shortcut(d);
+    }
     }
 
     if (plegable("APLICACIONES QUE NO PREGUNTAN", "apps", false)) {
@@ -5045,6 +5061,13 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       if (!fija(std::string("atajo_") + d->clave, "")) return false;
       avisarVisor({}, {{"atajos", "recargar"}});
       if (aviso) *aviso = idioma::trf("«{}» vuelve a {}", {idioma::tr(d->texto), d->defecto});
+      return true;
+    }
+    if (sub == 3) {   /* (v1.79) the cross: without a key */
+      g_capturando.clear();
+      if (!fija(std::string("atajo_") + d->clave, "no")) return false;
+      avisarVisor({}, {{"atajos", "recargar"}});
+      if (aviso) *aviso = idioma::trf("«{}» se queda sin tecla", {idioma::tr(d->texto)});
       return true;
     }
     if (g_capturando == d->nombre) {   /* clicking the same key again: stop waiting */

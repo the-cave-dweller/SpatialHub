@@ -710,7 +710,7 @@ pide tu clave), reinicia el servicio y reabre el vídeo o juego que estaba en 3D
 | `profundidad_conv = 75` / `salida_conv = 50` | Profundidad y Salida con que arranca el vídeo normal (`_suave` el dividido suavizado, `_sbs` el dividido); se escriben al mover los deslizadores; `profundidad_conv = auto` = plano automático |
 | `hz = 165` | frecuencia del panel en 3D (120 de fábrica; el G90XF también va a 165) |
 | `vrr_en_3d = si` | dejar la frecuencia variable (VRR) durante el 3D; de fábrica se apaga mientras dura el 3D (con ella puesta, los juegos por debajo del refresco daban tirones) |
-| `atajo_3d = Ctrl+Shift+1` | un atajo (los escribe el panel): `atajo_profundidad_menos`, `atajo_profundidad_mas`, `atajo_salida_menos`, `atajo_salida_mas`, `atajo_pastilla_menos`, `atajo_pastilla_mas`, `atajo_pastilla` |
+| `atajo_3d = Ctrl+Shift+1` | un atajo (los escribe el panel; `no` = sin tecla): `atajo_profundidad_menos`, `atajo_profundidad_mas`, `atajo_salida_menos`, `atajo_salida_mas`, `atajo_pastilla_menos`, `atajo_pastilla_mas`, `atajo_pastilla` |
 | `barra_tareas = no` / `bandeja = no` | quitar OdysseyVK de la barra de tareas / de la bandeja |
 | `desenfoque = no` \| `siempre` | `no`: sin desenfocar lo que hay detrás del panel de ajustes; `siempre`: también sobre un juego o sobre el 3D (de fábrica solo en el escritorio, porque sobre un juego le quita cuadros). Lo hace el compositor, si tiene `ext-background-effect-v1` (el KWin de Plasma 6.8 lo trae) |
 | `animaciones = no` | la interfaz sin animaciones: nada de transiciones ni de carátulas que se inclinan hacia el ratón (Ajustes → Programa → «Animaciones de la interfaz») |

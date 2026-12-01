@@ -56,14 +56,14 @@ const Accion kAcciones[] = {
     {"fg-", "Menos cuadros generados (en un juego)", true},
     /* (v1.18) Rodolfo: «pon en los atajos los efectos y asignalo a tecla»: Home, the one left free next to the others */
     {"efectos", "Efectos encendidos o apagados (en un juego)", true},
-    {"raton", "Llevar el ratón a la pastilla"},   /* (v1.38) */
+    {"raton", "Mostrar u ocultar el hub"},   /* (v1.38; v1.79 its name says what it does on the desktop too) */
 };
 
 /* the ones that can be changed in the panel (v1.09). `capa2` (Ctrl+Shift+2) cannot: it is the old one for hiding the pill
    and stays fixed, unless another action takes that combination. */
 const std::vector<atajos::Def> kDefs = {
     /* (v1.38) Rodolfo: «quiero recuperar el focus al hub con ctrl+shift+space», «del puro mouse al overlay» */
-    {"raton", "raton", "Llevar el ratón a la pastilla", "Ctrl+Shift+Space"},
+    {"raton", "raton", "Mostrar u ocultar el hub", "Ctrl+Shift+Space"},
     {"3d", "3d", "3D encendido o apagado", "Ctrl+Shift+1"},
     {"prof-", "profundidad_menos", "Menos profundidad", "Ctrl+Shift+3"},
     {"prof+", "profundidad_mas", "Más profundidad", "Ctrl+Shift+4"},
@@ -288,12 +288,20 @@ std::vector<int32_t> teclasDe(const std::string &combo) {
 /* the combination each kglobalaccel action has right now */
 std::string comboDeAccion(const std::map<std::string, std::string> &c, const Accion &a) {
   if (std::string(a.nombre) == "capa2") {
+    const auto pill = c.find("capa");
+    if (pill != c.end() && pill->second.empty()) return "";   /* (v1.79) its key was taken away: the old one goes with it */
     for (const auto &par : c)
       if (par.second == kCapa2) return "";   /* another action took Ctrl+Shift+2 */
     return kCapa2;
   }
   const auto it = c.find(a.nombre);
   return it == c.end() ? std::string() : it->second;
+}
+
+/* (v1.79) its key was taken away in the panel: nothing is asked of the desktop for it */
+bool withoutKey(const std::map<std::string, std::string> &c, const Accion &a) {
+  const auto it = c.find(a.nombre);
+  return it != c.end() && it->second.empty();
 }
 
 std::string nombreTecla(int32_t t) {
@@ -397,6 +405,10 @@ bool AtajosGlobales::abrir(std::string *err, const char *only) {
   for (const Accion &a : kAcciones) {
     if (a.juego) continue;   /* (v1.18) a game's, with ponerJuego */
     if (!only_.empty() && only_ != a.nombre) continue;   /* (v1.72) */
+    if (withoutKey(puestas, a)) {   /* (v1.79) */
+      if (llamar(bus_, "setInactive", a, nullptr, 0, nullptr) >= 0) hechas++;
+      continue;
+    }
     const std::vector<int32_t> teclas = teclasDe(comboDeAccion(puestas, a));
     const std::vector<int32_t> deFabrica = teclasDe(comboDeAccion(fabrica, a));
     std::vector<int32_t> quedaron;
@@ -454,7 +466,7 @@ void AtajosGlobales::ponerJuego(bool juego) {
   for (const atajos::Def &d : kDefs) fabrica[d.nombre] = d.defecto;
   for (const Accion &a : kAcciones) {
     if (!a.juego) continue;
-    if (!juego) {
+    if (!juego || withoutKey(puestas, a)) {
       llamar(bus_, "setInactive", a, nullptr, 0, nullptr);
       continue;
     }
@@ -564,7 +576,7 @@ std::map<std::string, std::string> combos() {
     std::string v;
     const auto it = conf.find(std::string("atajo_") + d.clave);
     if (it != conf.end()) v = normaliza(it->second);
-    c[d.nombre] = v.empty() ? d.defecto : v;
+    c[d.nombre] = it != conf.end() && it->second == "no" ? std::string() : v.empty() ? d.defecto : v;   /* (v1.79) */
   }
   return c;
 }
@@ -575,19 +587,22 @@ std::string renglonPastilla(bool legado, bool rendimiento) {
   for (const Def &d : kDefs)
     if (c.at(d.nombre) != d.defecto) todasDeFabrica = false;
   if (todasDeFabrica) return "";
+  /* (v1.79) those without a key are not named */
   auto de = [&](const char *n) { return c.at(n); };
+  auto one = [&](const std::string &keys, const std::string &what) { return keys.empty() ? std::string() : keys + " " + what + " · "; };
   /* a pair with the same modifiers is written together: «Ctrl+Shift+3/4» */
   auto par = [&](const char *a, const char *b) {
     const std::string x = de(a), y = de(b);
+    if (x.empty() || y.empty()) return x + y;
     const size_t px = x.rfind('+'), py = y.rfind('+');
     if (px != std::string::npos && py != std::string::npos && x.compare(0, px + 1, y, 0, py + 1) == 0)
       return x + "/" + y.substr(py + 1);
     return x + " / " + y;
   };
-  if (rendimiento) return de("3d") + " 3D · " + de("capa") + " " + idioma::tr("oculta") + " · Esc " + idioma::tr("sale");
-  return de("3d") + " 3D · " + par("prof-", "prof+") + " " + idioma::tr(legado ? "plano" : "profundidad") + " · " +
-         par("relieve-", "relieve+") + " " + idioma::tr("salida") + " · " + de("capa") + " " + idioma::tr("oculta") +
-         " · Esc " + idioma::tr("sale");
+  std::string line = one(de("3d"), "3D");
+  if (!rendimiento)
+    line += one(par("prof-", "prof+"), idioma::tr(legado ? "plano" : "profundidad")) + one(par("relieve-", "relieve+"), idioma::tr("salida"));
+  return line + one(de("capa"), idioma::tr("oculta")) + "Esc " + idioma::tr("sale");
 }
 
 }  // namespace atajos

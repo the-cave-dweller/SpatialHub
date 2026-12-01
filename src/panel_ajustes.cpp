@@ -19,6 +19,7 @@
 #include "barra.h"
 #include "preferencias.h"
 #include "panel_layout.h"
+#include "pantallas.h"
 #include "handover.h"
 #include "gamescope_mode.h"
 #include "shaderhub.h"   /* (v1.18) the performance mode: without depth to show */
@@ -199,7 +200,15 @@ int cmdAjustes(int argc, char **argv) {
   prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
   /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
   st.pestanaInicio = pestanaInicio();
-  st.contentW = panelWidth();   /* (v1.78) */
+  /* (v1.78) the interface as wide as it was left; (v1.79) on this monitor */
+  std::string widthOn, widthKey;
+  auto widthHere = [&] {
+    const std::string on = ov.connector();
+    if (on == widthOn || st.resizingWidth) return;
+    widthOn = on, widthKey = pantallas::keyOf(on);
+    st.contentW = panelWidth(widthKey);
+  };
+  widthHere();
   /* (v1.23) where each preview's line was left */
   {
     std::string t;
@@ -536,6 +545,7 @@ int cmdAjustes(int argc, char **argv) {
     ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 ? 16 : (guion.empty() ? 100 : 20)));
     Overlay::Golpe g;
     bool repintar = false;
+    widthHere();   /* (v1.79) the compositor may have put it on another monitor */
     if (g_wakePanel) {
       g_wakePanel = 0;
       /* with the covers out it brings the settings back; with them in sight it puts them away (Rodolfo: «que un segundo ctrl shift space esconda
@@ -888,9 +898,9 @@ int cmdAjustes(int argc, char **argv) {
         std::fflush(stdout);
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelWidth) {   /* (v1.78) an edge of the interface was let go */
-        setPanelWidth(st.contentW);
-        st.pie = st.contentW > 0.0f ? idioma::trf("ancho de la interfaz: {}", {std::to_string((int)std::lround(st.contentW))}) : std::string(idioma::tr("ancho de la interfaz: el de fábrica"));
-        std::printf("[ajustes] interface width: %.0f\n", (double)st.contentW);
+        setPanelWidth(widthKey, st.contentW);
+        st.pie = st.contentW > 0.0f ? idioma::trf("ancho en este monitor: {}", {std::to_string((int)std::lround(st.contentW))}) : std::string(idioma::tr("ancho en este monitor: el inicial"));
+        std::printf("[ajustes] interface width on %s: %.0f\n", widthOn.c_str(), (double)st.contentW);
         std::fflush(stdout);
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelTileMoved) {   /* (v1.78) an option was let go in another place */

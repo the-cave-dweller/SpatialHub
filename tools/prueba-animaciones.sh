@@ -20,7 +20,7 @@ corre() {   # NAME [VAR=value ...]
   local nombre=$1; shift
   local sal
   sal=$(env HOME="$casa" XDG_CONFIG_HOME="$casa/.config" XDG_STATE_HOME="$casa/.local/state" XDG_DATA_HOME="$casa/.local/share" \
-        XDG_RUNTIME_DIR="$casa" ODYSSEYVK_IDIOMA=es ODYSSEYVK_STEAM_ABIERTO=0 "$@" "$bin" ctl hud --w 1920 --h 1080 2>&1 | grep "anima:" || true)
+        XDG_RUNTIME_DIR="$casa" ODYSSEYVK_IDIOMA=es ODYSSEYVK_STEAM_ABIERTO=0 ODYSSEYVK_HUD_ANCHO=1160 "$@" "$bin" ctl hud --w 1920 --h 1080 2>&1 | grep "anima:" || true)
   if ! grep -q "(iguales)" <<<"$sal"; then echo "MAL  $nombre: la zona repintada no sale igual que el cuadro entero"; mal=1
   elif grep -q "NO PARO" <<<"$sal"; then echo "MAL  $nombre: algo se queda animandose para siempre"; mal=1
   else echo "bien $nombre: $(grep -o '[0-9]* cuadros ([0-9]* con algo en camino' <<<"$sal" | head -1)) · $(grep -o 'de media el [0-9.]* % de la ventana' <<<"$sal")"; fi

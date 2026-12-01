@@ -30,7 +30,7 @@ def fondo(w, h):
 def pinta(casa, estado, lengua, nombre, **env):
     salida = os.path.join(casa, nombre + ".png")
     e = dict(os.environ, HOME=casa, XDG_CONFIG_HOME=os.path.join(casa, ".config"), XDG_STATE_HOME=estado,
-             ODYSSEYVK_IDIOMA=lengua, ODYSSEYVK_HUD_PNG=salida)
+             ODYSSEYVK_IDIOMA=lengua, ODYSSEYVK_HUD_PNG=salida, ODYSSEYVK_HUD_ANCHO="1160")
     e.update({k: str(v) for k, v in env.items()})
     subprocess.run([BIN, "ctl", "hud", "--w", str(W), "--h", str(H)], env=e, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
