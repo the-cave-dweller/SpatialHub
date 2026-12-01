@@ -2850,6 +2850,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   ui.tune.align = (float)opts.align;
   ui.tune.pitch = (float)opts.pitch;
   ui.tune.filterSlope = (float)opts.filtro;
+  if (const char *e = entornoOdyssey("ODYSSEYVK_UN_OJO")) ui.tune.unOjo = std::atoi(e);   /* workshop: the B key's pattern from the start */
   ui.tune.planos = (float)opts.planos;   /* two planes: 0 = the usual continuous relief */
   ui.tune.muestras = opts.muestras;      /* samples between the two sheets */
   if (opts.apoyo >= 0.0) {
@@ -7978,7 +7979,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           }
         }
       }
-      if (fresco && !opts.trackFixed) {
+      /* workshop: ODYSSEYVK_CONGELA=6 keeps the pose of 6 s after the first face, to cover one eye without the tracking noticing */
+      static const double kFreeze = [] { const char *e = entornoOdyssey("ODYSSEYVK_CONGELA"); return e ? std::atof(e) : 0.0; }();
+      static double firstFace = -1.0;
+      if (fresco && firstFace < 0.0) firstFace = now;
+      const bool frozen = kFreeze > 0.0 && firstFace >= 0.0 && now - firstFace > kFreeze;
+      if (fresco && !opts.trackFixed && !frozen) {
         const TrackSample &m = fs.sample;
         double x = m.panelCentimetres[0], y = m.panelCentimetres[1], z = m.panelCentimetres[2];
         /* Anticipation of the head: Leia's weaver computes the lattice for where the eyes will be when the frame reaches the

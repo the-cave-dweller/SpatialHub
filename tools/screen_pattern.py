@@ -1,0 +1,54 @@
+"""screen_pattern.py - the picture of tools/prueba-pantalla.sh: text and bars at five depths, in fifteen places of the screen.
+
+  python3 tools/screen_pattern.py OUT.png [letters]
+
+With `letters`, another one: nine places with an L that only the left eye has to see and an R that only the right one has to.
+
+Side by side, 3840x2160. Columns A to E are at +6, +3, 0, -4 and -9 points of the panel for each eye (+ comes out of the screen), the
+depths of the test that found the lens field's error on Windows; rows 1 to 3 are the top, the middle and the bottom. A double edge in one
+row only is an error of the field; in column E only, what the panel itself lets through."""
+import sys
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+W, H, SHIFTS = 3840, 2160, (6, 3, 0, -4, -9)
+
+
+def font(size):
+    for f in ("/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "DejaVuSans-Bold.ttf"):
+        try:
+            return ImageFont.truetype(f, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
+
+
+def eye(sign):
+    im = Image.new("RGB", (W, H), (58, 62, 70))
+    d = ImageDraw.Draw(im)
+    big, small = font(150), font(44)
+    for row in range(3):
+        for col, s in enumerate(SHIFTS):
+            x = col * W // 5 + 70 + sign * s      # the left eye sees what comes out further to the right
+            y = row * H // 3 + 60
+            d.text((x, y), "ABCDE"[col] + "123"[row], font=big, fill=(255, 255, 255))
+            d.text((x + 300, y + 30), "lee esto", font=small, fill=(255, 255, 255))
+            d.text((x + 300, y + 90), "read this", font=small, fill=(20, 20, 20))
+            for k, w in enumerate((3, 6, 12, 24)):      # bars, light and dark
+                d.rectangle((x + k * 70, y + 220, x + k * 70 + w, y + 520), fill=(255, 255, 255))
+                d.rectangle((x + 300 + k * 70, y + 220, x + 300 + k * 70 + w, y + 520), fill=(10, 10, 10))
+    return np.asarray(im).astype(np.float32)
+
+
+def letters(which):
+    im = Image.new("RGB", (W, H), (58, 62, 70))
+    d = ImageDraw.Draw(im)
+    for row in range(3):
+        for col in range(3):
+            d.text(((col + 0.5) * W / 3, (row + 0.5) * H / 3), which, font=font(420), fill=(255, 255, 255), anchor="mm")
+    return np.asarray(im).astype(np.float32)
+
+
+views = [letters(w) for w in "LR"] if "letters" in sys.argv[2:] else [eye(s) for s in (1, -1)]
+halves = [v.reshape(H, W // 2, 2, 3).mean(2) for v in views]
+Image.fromarray(np.concatenate(halves, 1).round().astype(np.uint8)).save(sys.argv[1])
