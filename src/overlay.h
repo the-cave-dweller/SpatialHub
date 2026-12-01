@@ -89,6 +89,7 @@ public:
   /* `caption` (v1.81): inside a game, what is being played beside its cover (attract.h, playing); its pixels, those of the screen: see canvas */
   bool restShow(const std::vector<RestCover> &covers, std::string *err = nullptr, const RestCover *caption = nullptr);
   void canvas(int *w, int *h) const;   /* the screen it is on, in pixels */
+  std::vector<std::pair<std::string, std::pair<int, int>>> modes() const;   /* (v1.92) each screen's connector and the mode the system has it in */
   void restHead(bool seen, double cmX, double cmY, double cmZ);   /* the head of whoever looks (attract.h, Head) */
   void restWake();            /* they go back to their place */
   bool restShown() const;     /* also while they go back */

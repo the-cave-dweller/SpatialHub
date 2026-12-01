@@ -116,6 +116,9 @@ int main() {
   hold((long)::getpid(), {{3840, 2160}, {2560, 1600}});
   hold(1, {{1280, 720}, {1280, 720}});
   check(str(heldOf((long)::getpid()).original) == "3840x2160" && str(heldOf((long)::getpid()).started) == "2560x1600" && !heldOf(99999999).valid(), "lo que tenia y con lo que arranco un gamescope");
+  check(upscaled({1600, 1000}, 2048, 1536) == Size{2048, 1280} && upscaled({2560, 1600}, 2048, 1536) == Size{2048, 1280} && upscaled({1280, 960}, 2048, 1536) == Size{2048, 1536} &&
+            upscaled({1920, 1080}, 2048, 1536) == Size{2048, 1152} && upscaled({1280, 960}, 1600, 1200) == Size{1600, 1200} && !upscaled({0, 0}, 10, 10).valid(),
+        "what each shape is upscaled to, by the mode the monitor is in");
   std::filesystem::remove_all(home);
   std::printf("%s\n", bad ? "HAY FALLOS" : "todo bien");
   return bad ? 1 : 0;

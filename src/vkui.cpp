@@ -2124,7 +2124,6 @@ void Hud::begin(int w, int h, float altoLogico) {
   v_.clear();
   imagenes_.clear();
   coverBoxes_.clear();
-  st_.canvasW = w, st_.canvasH = h;
   {
     /* (v1.18) the animations' clock: what went by since the previous `begin` (at most one frame at 30 per second: after a
        while still, the interface does not jump) and out with what the previous `begin` no longer used */

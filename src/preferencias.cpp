@@ -1508,11 +1508,22 @@ static std::string sizeText(const std::string &m) {
 }
 static const std::vector<pantallas::Pantalla> &seenScreens();   /* further down */
 static const pantallas::Pantalla *chosenScreen();
+std::vector<std::pair<std::string, std::pair<int, int>>> g_modes;   /* each screen's, as the system has it */
+static gsmode::Size modeOf(const std::string &connector) {
+  for (const auto &m : g_modes)
+    if (m.first == connector) return {m.second.first, m.second.second};
+  return {};
+}
+static std::string textOf(gsmode::Size s) { return std::to_string(s.w) + "x" + std::to_string(s.h); }
 /* a connected screen's: the one of its EDID and, if it has a bigger one of the same shape (a CRT), the biggest */
 static std::vector<std::string> sizesOfScreen(const pantallas::Pantalla &p) {
   std::vector<std::string> v;
   if (p.ancho <= 0 || p.alto <= 0) return v;
   const std::string own = std::to_string(p.ancho) + "x" + std::to_string(p.alto);
+  if (const gsmode::Size now = modeOf(p.conector); now.valid() && textOf(now) != own) {   /* (v1.92) the one the system has it in, and the others of its shape */
+    v.push_back(textOf(now));
+    if (!sameShape(textOf(now), own)) return v;
+  }
   v.push_back(own);
   std::error_code ec;
   std::string biggest = own;
@@ -1530,23 +1541,35 @@ static std::vector<std::string> sizesOfScreen(const pantallas::Pantalla &p) {
   if (biggest != own) v.push_back(biggest);
   return v;
 }
-/* (v1.91) the screen the hub is on, if it is 4:3 (a CRT): its size, the one in use if the panel is on it. Rodolfo: «ajusta las opciones de
-   resolucion que se le muestran al crt en gamescope a las proporciones del monitor, porque se mantienen igual sin importar la proporcion».
-   The line is the same on every screen, and on a 4:3 one the game goes in the shape that was chosen (aspect.h): there the row says what the
-   game will really draw at */
-gsmode::Size g_canvas43;   /* what the panel's canvas says, when it is on that screen */
+/* (v1.91) the screen the hub is on, if it is 4:3 (a CRT): its size. Rodolfo: «ajusta las opciones de resolucion que se le muestran al crt en
+   gamescope a las proporciones del monitor, porque se mantienen igual sin importar la proporcion».
+   (v1.92) And: «proporcion de este monitor en un crt siempre es la del sistema, pero es la proporcion a la que se desea hacer upscale la que
+   debe ser dinamica». The monitor's is the one of the mode the system has it in; what is chosen is the shape that is upscaled to (aspect.h),
+   and the sizes, and what they are upscaled to, follow it. The Steam line is the same on every screen */
 static gsmode::Size chosen43();   /* further down */
-static std::string textOf(gsmode::Size s) { return std::to_string(s.w) + "x" + std::to_string(s.h); }
+static std::string shapeName(gsmode::Size s) {   /* 4:3, 5:4... as the mode says */
+  int a = s.w, b = s.h;
+  while (b) std::swap(a, b), b %= std::max(1, a);
+  const int w = a > 0 ? s.w / a : 0, h = a > 0 ? s.h / a : 0;
+  return w > 0 && w < 30 && h < 30 ? std::to_string(w) + ":" + std::to_string(h) : std::string("4:3");
+}
 static std::string plainSize(const std::string &m) {
   std::string t = m;
   if (const size_t x = t.find('x'); x != std::string::npos) t.replace(x, 1, "×");
   return t;
 }
-/* what a game whose line says `m` draws at on that screen */
-static std::string drawnOn(const std::string &m, gsmode::Size screen, const std::string &appid) {
+/* what a game whose line says `m` draws at on that screen, and what that is upscaled to; `shape` >= 0, with that one chosen */
+static std::string drawnOn(const std::string &m, gsmode::Size screen, const std::string &appid, int shape = -1) {
   gsmode::Size own;
   if (!screen.valid() || !sizeOf(m, own.w, own.h)) return m;
-  return textOf(aspect::inner(own, screen.w, screen.h, aspect::of(appid)));
+  aspect::Kept k = aspect::of(appid);
+  if (shape >= 0) k.choice = (aspect::Choice)shape;
+  return textOf(aspect::inner(own, screen.w, screen.h, k));
+}
+static std::string upscaledOn(const std::string &m, gsmode::Size screen, const std::string &appid, int shape = -1) {
+  gsmode::Size d;
+  if (!sizeOf(drawnOn(m, screen, appid, shape), d.w, d.h)) return m;
+  return textOf(aspect::upscaled(d, screen.w, screen.h));
 }
 /* where it can be shown: the hub's screen's sizes, from the smallest, and the one that is set. (v1.91) Only that screen's: the others are chosen
    with the hub on them */
@@ -1590,13 +1613,15 @@ static std::vector<std::string> renderSizes(const std::string &current, const st
   return v;
 }
 /* (v1.91) on a 4:3 screen, with gamescope: a line for each different size the game ends up drawing at, the one that is set among them */
-static std::vector<std::string> renderSizes43(const std::string &current, gsmode::Size screen, const std::string &appid) {
+static std::vector<std::string> renderSizes43(const std::string &current, gsmode::Size screen, const std::string &appid, bool upscaling) {
   std::vector<std::string> v, drawn;
   const std::string now = drawnOn(current, screen, appid);
   for (const integ::Resolucion &x : integ::resoluciones()) {
     const std::string d = drawnOn(x.medida, screen, appid);
     int w = 0, h = 0;
-    if (!sizeOf(d, w, h) || (double)screen.h / h > 2.501 || std::find(drawn.begin(), drawn.end(), d) != drawn.end()) continue;
+    int uw = 0, uh = 0;
+    if (!sizeOf(d, w, h) || !sizeOf(upscaledOn(x.medida, screen, appid), uw, uh) || (double)uh / h > 2.501 || std::find(drawn.begin(), drawn.end(), d) != drawn.end()) continue;
+    if (upscaling && w >= uw && d != now) continue;   /* (v1.92) nothing to upscale */
     drawn.push_back(d);
     v.push_back(d == now && !current.empty() ? current : x.medida);
   }
@@ -1874,7 +1899,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     const mako::Perfil pe = exeEsc.empty() ? mako::Perfil{} : mako::leer(exeEsc);
     const bool conGs = val("reescalado") == "1", conMako = !conGs && scalesWithMako(exesEsc), gsOn = val("gamescope") == "1";
     const gsmode::Size crt = gsOn ? chosen43() : gsmode::Size{};   /* (v1.91) */
-    const std::string sizes = crt.valid() ? plainSize(drawnOn(val("render"), crt, jid)) + " → " + plainSize(textOf(crt)) : gsOn || conMako ? sizeName(val("render")) + " → " + sizeName(val("salida")) : std::string();
+    const std::string sizes = crt.valid() ? plainSize(drawnOn(val("render"), crt, jid)) + " → " + plainSize(upscaledOn(val("render"), crt, jid)) : gsOn || conMako ? sizeName(val("render")) + " → " + sizeName(val("salida")) : std::string();
     Hud::ItemPanel se;
     se.tipo = Hud::ItemPanel::Seccion, se.rotulo = idioma::tr("RESOLUCIÓN"), se.plegable = true;
     se.valor = seccionesAbiertas().count("integ-reescalado") > 0;
@@ -1901,7 +1926,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
           if (m == val(key)) x.elegido = (int)x.opciones.size();
           if (crt.valid()) {   /* (v1.91) what it will be here, and what its line says for the others */
             x.opciones.push_back(plainSize(drawnOn(m, crt, jid)));
-            x.ayudas.push_back(idioma::trf("{} en este monitor; en los demás, {}", {sizeText(drawnOn(m, crt, jid)), sizeText(m)}));
+            x.ayudas.push_back(idioma::trf("{} aquí, reescalada a {}; en los demás monitores, {}", {sizeText(drawnOn(m, crt, jid)), sizeText(upscaledOn(m, crt, jid)), sizeText(m)}));
             continue;
           }
           x.opciones.push_back(sizeName(m));
@@ -1916,17 +1941,19 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
         Hud::ItemPanel pr;
         /* (v1.57) the shape on the 4:3 monitor, apart from the Steam line (aspect.h): it changes with the monitor, also with the
            game open. Before, 16:9 and 16:10 were written in the line and went with it to the other monitor */
-        pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Proporción en este monitor"), pr.opciones = {"Auto", "4:3", "16:10", "16:9"};
-        pr.ayudas = {idioma::tr("4:3 si el juego lo llena; si no, 16:10. Se mira la primera vez y se recuerda"),
-                     idioma::tr("El juego dibuja en 4:3 y llena el monitor"),
+        pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Proporción a la que se reescala"), pr.opciones = {"Auto", shapeName(crt), "16:10", "16:9"};
+        pr.ayuda = idioma::trf("El monitor está en {} ({}), como lo tiene el sistema", {sizeText(textOf(crt)), shapeName(crt)});
+        pr.ayudas = {idioma::tr("La del monitor si el juego la llena; si no, 16:10. Se mira la primera vez y se recuerda"),
+                     idioma::tr("El juego dibuja en la proporción del monitor y lo llena"),
                      idioma::tr("Más alto que en 16:9 y encajado sin deformar: barras más pequeñas"),
                      idioma::tr("Lo que diga su línea de Steam, con sus barras")};
+        for (size_t c = 0; c < pr.ayudas.size(); c++) pr.ayudas[c] += " · " + idioma::trf("se reescala a {}", {sizeText(upscaledOn(val("render"), crt, jid, (int)c))});
         const auto kept = aspect::load();
         const auto own = kept.find(jid);
         pr.elegido = (int)aspect::of(jid).choice, pr.propio = !jid.empty() && own != kept.end() && own->second.choice != aspect::kAuto;
         pon(pr, "integ:proporcion");
       }
-      sizeRow("render", idioma::tr("Resolución del juego"), crt.valid() ? renderSizes43(val("render"), crt, jid) : renderSizes(val("render"), val("salida"), conGs, conMako), idioma::tr("A la que dibuja el juego"));
+      sizeRow("render", idioma::tr("Resolución del juego"), crt.valid() ? renderSizes43(val("render"), crt, jid, conGs) : renderSizes(val("render"), val("salida"), conGs, conMako), idioma::tr("A la que dibuja el juego"));
       /* only with more than one to choose from: the screen's and the one it carries. (v1.91) On a 4:3 one the game always fills the mode that
          is set, and what the line says is for the others */
       const std::vector<std::string> outs = outputSizes(val("salida"));
@@ -2657,7 +2684,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     const bool withGs = ef.count("reescalado") && ef.at("reescalado") == "1";
     const bool withMako = !withGs && scalesWithMako(exesDeMako(e, g_integJuego, juegos));
     const gsmode::Size crt = ef.count("gamescope") && ef.at("gamescope") == "1" ? chosen43() : gsmode::Size{};
-    const std::vector<std::string> rs = que != "render" ? outputSizes(ef.at("salida")) : crt.valid() ? renderSizes43(ef.at("render"), crt, g_integJuego) : renderSizes(ef.at("render"), ef.at("salida"), withGs, withMako);
+    const std::vector<std::string> rs = que != "render" ? outputSizes(ef.at("salida")) : crt.valid() ? renderSizes43(ef.at("render"), crt, g_integJuego, withGs) : renderSizes(ef.at("render"), ef.at("salida"), withGs, withMako);
     if (sub < 0 || (size_t)sub >= rs.size()) return false;
     nuevo = rs[(size_t)sub];
     if (withMako && nuevo != ahora) {   /* (v1.18) its factor goes with them (ataFactorMako) */
@@ -4359,8 +4386,9 @@ static const pantallas::Pantalla *chosenScreen() {
 }
 static gsmode::Size chosen43() {
   const pantallas::Pantalla *p = chosenScreen();
-  if (!p || !aspect::squarer(p->ancho, p->alto)) return {};
-  if (g_canvas43.valid()) return g_canvas43;
+  if (!p) return {};
+  if (const gsmode::Size now = modeOf(p->conector); now.valid()) return aspect::squarer(now.w, now.h) ? now : gsmode::Size{};   /* (v1.92) as the system has it */
+  if (!aspect::squarer(p->ancho, p->alto)) return {};
   const std::vector<std::string> v = sizesOfScreen(*p);
   gsmode::Size s;
   return !v.empty() && sizeOf(v.back(), s.w, s.h) ? s : gsmode::Size{p->ancho, p->alto};
@@ -5199,11 +5227,7 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
   pantallasAlPanel(st);   /* (v1.18) before anything: it may change the tab */
   /* (v1.89) on a wide screen and with nothing in front, Juegos in its half and out of the tabs (panel_layout.h) */
   g_monitorKey = st.monitorKey;
-  {   /* (v1.91) the mode in use of the 4:3 screen, if the panel is on it */
-    const pantallas::Pantalla *here = chosenScreen();
-    const bool on = here && !st.monitorKey.empty() && pantallas::keyOf(here->conector, seenScreens()) == st.monitorKey && aspect::squarer(st.canvasW, st.canvasH);
-    g_canvas43 = on ? gsmode::Size{st.canvasW, st.canvasH} : gsmode::Size{};
-  }
+  g_modes = st.modes;   /* (v1.92) */
   {
     const std::string half = gamesHalf(st.monitorKey);
     st.halves = st.ultrawide && st.onDesktop && st.marco && !st.marcoVentana && half != "pestana";

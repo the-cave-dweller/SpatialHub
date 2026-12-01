@@ -4192,6 +4192,12 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().ultrawide = panellayout::ultrawide((float)W, (float)H);
     hud.state().onDesktop = !std::getenv("ODYSSEYVK_HUD_SESION") && !std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL");
     if (const char *mk = std::getenv("ODYSSEYVK_HUD_MONITOR_CLAVE")) hud.state().monitorKey = mk;
+    /* (v1.92) ODYSSEYVK_HUD_MODO=DP-7=1600x1200: the mode the system has that screen in */
+    if (const char *mo = std::getenv("ODYSSEYVK_HUD_MODO")) {
+      const std::string m = mo;
+      int mw = 0, mh = 0;
+      if (const size_t eq = m.find('='); eq != std::string::npos && std::sscanf(m.c_str() + eq + 1, "%dx%d", &mw, &mh) == 2) hud.state().modes.push_back({m.substr(0, eq), {mw, mh}});
+    }
     prefs::llenar(hud.state(), prefs::leer(), prefs::juegosSteam(), ids);
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);

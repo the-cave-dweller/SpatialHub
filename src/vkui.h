@@ -313,7 +313,7 @@ public:
     std::vector<std::string> gamesIds;
     float gamesScroll = 0.0f;
     std::string monitorKey;   /* whose screen it is, for what is kept per monitor */
-    int canvasW = 0, canvasH = 0;   /* (v1.91) the canvas of the last painting, in the screen's pixels */
+    std::vector<std::pair<std::string, std::pair<int, int>>> modes;   /* (v1.92) each screen's connector and the mode the system has it in */
     std::string pie;                 /* the footer's sentence: the last thing that changed */
     std::string version;             /* "OdysseyVK 0.84", at the bottom right */
     /* the update (v0.95): `actualizacion` = new version on GitHub (empty = none); `alDia` = already checked and it is the
