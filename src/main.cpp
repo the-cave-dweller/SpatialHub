@@ -19,6 +19,7 @@
 #include "efectos.h"   /* (v1.18) `odysseyvk efectos`: the ReShade effects */
 #include "efectos_vk.h"
 #include "bandeja.h"
+#include "ddc.h"
 #include "frenojuego.h"
 #include "handover.h"
 #include "aspect.h"
@@ -113,6 +114,8 @@ static const char *kUsage =
     "  odysseyvk ctl lens   [info|auth|on|off|state] [--port /dev/ttyACM0]\n"
     "  odysseyvk ctl scaler [on|off] [--dev /dev/sg1]\n"
     "  odysseyvk ctl ir     [on|off] [--dev /dev/video2]\n"
+    "  odysseyvk ctl edgesync [on|off|estado] [--dev /dev/i2c-N]  EdgeSync: las luces de debajo de la pantalla\n"
+    "                                siguen la imagen (por DDC/CI, lo hace el monitor); on y off quedan en serve.conf\n"
     "  odysseyvk ctl calib  [--out DIR]     leer del monitor la calibracion de su propia camara (sin ella vale la\n"
     "                                de por defecto); queda en ~/.config/odysseyvk/calib\n"
     "  odysseyvk ctl camera [--dev N] [--size 1280x480] [--format MJPG]   probar la camara\n"
@@ -1105,6 +1108,56 @@ static int cmdScaler(int argc, char **argv) {
               ok ? "ok" : "fallo", status, host);
   if (!ok) std::fprintf(stderr, "%s\n", sc.lastError().c_str());
   return ok ? 0 : 1;
+}
+
+/* (v1.65) `ctl edgesync [on|off|estado]`: EdgeSync, the lights under the screen following the picture. It goes over DDC/CI
+   (ddc.h); `estado` only reads. on and off also leave it written in serve.conf (`edgesync = si|no`), which is what the service looks
+   at to set it again: with `--sin-guardar` it is only sent to the monitor. */
+static int cmdEdgeSyncVigia(int argc, char **argv);   /* the service's part, alone: below, next to it */
+static int cmdEdgeSync(int argc, char **argv) {
+  const std::string que = argc > 0 && argv[0][0] != '-' ? strLower(argv[0]) : std::string("estado");
+  if (que == "vigia") return cmdEdgeSyncVigia(argc - 1, argv + 1);
+  const std::string dev = flag(argc, argv, "--dev");
+  auto pinta = [](const ddc::luces::Estado &e) {
+    std::printf("  DDC/CI bus   : %s\n", e.bus.c_str());
+    std::printf("  orders       : %s (0xEB = 0x%02X)\n", e.habilitado ? "enabled" : "not enabled", e.modo & 0xff);
+    std::printf("  light        : %s\n", e.luz ? "on" : "off");
+    std::printf("  EdgeSync     : %s (0xF8 = 0x%02X)\n", e.sincronia ? "on" : "off", e.crudo & 0xff);
+    if (e.efecto >= 0) std::printf("  effect       : %d%s\n", e.efecto, e.efecto == 3 ? " (static)" : "");
+    if (e.color >= 0) std::printf("  colour       : %d\n", e.color);
+  };
+  std::string err;
+  ddc::luces::Estado e;
+  if (que == "estado" || que == "status") {
+    if (!ddc::luces::leerEstado(e, &err, dev)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 1;
+    }
+    pinta(e);
+    return 0;
+  }
+  const bool encender = que == "on" || que == "encender" || que == "si";
+  if (!encender && que != "off" && que != "apagar" && que != "no") {
+    std::printf("usage: odysseyvk ctl edgesync [on|off|estado] [--dev /dev/i2c-N] [--sin-guardar]\n");
+    return 2;
+  }
+  std::string hecho;
+  const bool ok = ddc::luces::edgeSync(encender, &e, &err, &hecho, dev);
+  if (!ok) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    if (!e.bus.empty()) pinta(e);
+    return 1;
+  }
+  std::printf("EdgeSync %s%s\n", encender ? "on" : "off",
+              hecho.empty() ? " (it already was)" : (" · sent: " + hecho).c_str());
+  pinta(e);
+  if (!hasFlag(argc, argv, "--sin-guardar")) {
+    if (!ajuste::fijarEnServeConf("edgesync", encender ? "si" : "no", &err))
+      std::fprintf(stderr, "[edgesync] in the monitor yes, but serve.conf could not be written: %s\n", err.c_str());
+    else
+      std::printf("it stays written in serve.conf (edgesync = %s)\n", encender ? "si" : "no");
+  }
+  return 0;
 }
 
 static int cmdIr(int argc, char **argv) {
@@ -2707,7 +2760,7 @@ static int cmdDesinstalar(int argc, char **argv) {
                comilla(datos + "/vulkan/explicit_layer.d/VkLayer_odysseyvk_contador.json") + "; rm -rf " +
                comilla(datos + "/odysseyvk/mako-fg")).c_str());
   const std::string raiz = "pkexec sh -c " + comilla("rm -f " + comilla(bindir + "/odysseyvk") + " " + comilla(bindir + "/odysseyvk-ajustes") +
-                                                      " /etc/udev/rules.d/70-odysseyvk.rules; rm -rf " + comilla(prefijo + "/share/odysseyvk") +
+                                                      " /etc/udev/rules.d/70-odysseyvk.rules /etc/modules-load.d/odysseyvk.conf; rm -rf " + comilla(prefijo + "/share/odysseyvk") +
                                                       " " + comilla(prefijo + "/lib/odysseyvk"));
   const int rc = std::system(raiz.c_str());
   std::system(("rm -rf " + comilla(std::string(std::getenv("XDG_STATE_HOME") ? std::getenv("XDG_STATE_HOME") : (casa + "/.local/state")) + "/odysseyvk")).c_str());
@@ -4576,6 +4629,22 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
     std::printf("  dispositivo : %s  (accesible: %s)\n", dev.c_str(), access(dev.c_str(), R_OK | W_OK) == 0 ? "si" : "NO");
   }
 
+  /* (v1.65) the lights under the screen: it is only read, and their not answering does not count as a problem (the 3D does not need
+     them) */
+  std::printf("== luces del monitor (DDC/CI) ==\n");
+  {
+    ddc::luces::Estado luces;
+    std::string e;
+    if (!ddc::luces::leerEstado(luces, &e)) {
+      std::printf("  not available: %s\n", e.c_str());
+    } else {
+      std::printf("  bus      : %s\n", luces.bus.c_str());
+      std::printf("  light    : %s\n", luces.luz ? "on" : "off");
+      std::printf("  EdgeSync : %s%s\n", luces.sincronia ? "on" : "off",
+                  luces.habilitado ? "" : "  (the monitor does not heed orders yet: it is enabled with the first one)");
+    }
+  }
+
   std::printf("== camara de seguimiento ==\n");
   std::vector<std::string> cams = IrCam::findDevices();
   if (cams.empty()) {
@@ -4701,6 +4770,9 @@ struct ServeCfg {
   std::string actualizarAuto;   /* si = with a new version, `odysseyvk actualizar` without asking (v0.95) */
   bool barraTareas = true;   /* the viewer in the task bar (v1.02) */
   bool bandeja = true;       /* the icon in the system tray (v1.03) */
+  /* (v1.65) `edgesync = si|no`: EdgeSync, the lights under the screen following the picture (ddc.h). Empty = the service sends nothing to
+     the monitor over DDC/CI */
+  std::string edgeSync;
   double actualizacionesCada = 6.0;   /* hours between looks at GitHub (v0.99: `actualizaciones_cada`, 0.25..168) */
   std::string atajosGlobales; /* no = do not register the hub's shortcuts as the desktop's global ones (v0.75) */
   /* the experimental branch (the panel's Experimental tab): each test is passed to the viewer through the environment */
@@ -4868,6 +4940,10 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "actualizar_auto") cfg.actualizarAuto = v;
     else if (k == "barra_tareas") cfg.barraTareas = !(strLower(v) == "no" || v == "0");
     else if (k == "bandeja") cfg.bandeja = !(strLower(v) == "no" || v == "0");
+    else if (k == "edgesync") {
+      const std::string t = strLower(v);
+      cfg.edgeSync = (t == "si" || t == "on" || t == "1") ? "si" : ((t == "no" || t == "off" || t == "0") ? "no" : "");
+    }
     else if (k == "actualizaciones_cada") {
       std::string numero = v;
       for (char &c : numero)
@@ -5956,6 +6032,112 @@ static void devolverPanelHuerfano(const char *motivo) {
   }
   std::fflush(stdout);
   std::fflush(stderr);
+}
+
+/* (v1.65) EdgeSync from the service. With `edgesync = si` in serve.conf (the settings' switch) the monitor is asked over DDC/CI for the
+   lights under the screen to follow the picture; with `no` it is turned off and they go back to how they were. It is sent when the
+   setting changes, when starting and some seconds after leaving the 3D; and each time it is first looked at how it is: if it is already
+   as asked nothing is written. MEASURED on 28 Nov: the monitor keeps it when it is turned off and on (what it loses is the Enable) and with
+   the scaler in 3D mode, so during the 3D session it is not spoken to: not when entering nor every so often, as a DDC
+   conversation (half a second of bus) is not wanted in the middle of a game. It goes in a thread of its own (turning it on
+   takes a second and a half) so as not to stop the loop. */
+struct LucesServe {
+  std::atomic<bool> ocupado{false};
+  std::atomic<bool> fallo{false};   /* the settings' order could not be carried out: the loop says so */
+  int pedido = -1;                  /* -1 nothing; 0 off; 1 on */
+  bool conAviso = false;
+  double desde = 0.0;
+  const char *motivo = "";
+  bool arrancado = false, enSesion = false;
+  void pedir(bool encender, double cuando, bool avisar, const char *porQue) {
+    /* over an order of the settings that is still waiting, the new one takes away neither its notice nor its haste */
+    if (pedido >= 0 && conAviso) avisar = true, cuando = std::min(cuando, desde);
+    pedido = encender ? 1 : 0, desde = cuando, conAviso = avisar, motivo = porQue;
+  }
+  /* the setting changed (serve.conf): it is valid at once. Empty = leave the monitor as it is */
+  void cambio(double now, const std::string &quiere) {
+    if (!quiere.empty()) pedir(quiere == "si", now, true, "asked for in the settings");
+  }
+  /* once per turn of the loop: `quiere` is serve.conf's, `hijo` the viewer (> 0 = there is a 3D session) */
+  void vuelta(double now, const std::string &quiere, pid_t hijo) {
+    const bool sesion = hijo > 0;
+    if (!arrancado) {
+      arrancado = true, enSesion = sesion;
+      if (quiere == "si") pedir(true, now + 6.0, false, "at the start");
+    }
+    if (sesion != enSesion) {
+      enSesion = sesion;
+      if (!sesion && quiere == "si") pedir(true, now + 4.0, false, "on leaving the 3D");
+    }
+    if (pedido < 0 || now < desde || ocupado.load()) return;
+    const bool encender = pedido == 1, avisar = conAviso;
+    const std::string por = motivo;
+    pedido = -1, conAviso = false;
+    ocupado.store(true);
+    std::thread([this, encender, avisar, por] {
+      std::string err, hecho;
+      ddc::luces::Estado e;
+      const bool ok = ddc::luces::edgeSync(encender, &e, &err, &hecho);
+      if (ok && hecho.empty())
+        std::printf("[edgesync] %s: it was already %s (0xF8 = 0x%02X)\n", por.c_str(), encender ? "on" : "off", e.crudo & 0xff);
+      else if (ok)
+        std::printf("[edgesync] %s: %s on %s (%s; 0xF8 = 0x%02X)\n", por.c_str(), encender ? "on" : "off",
+                    e.bus.c_str(), hecho.c_str(), e.crudo & 0xff);
+      else
+        std::printf("[edgesync] %s: could not turn it %s: %s%s%s\n", por.c_str(), encender ? "on" : "off", err.c_str(),
+                    hecho.empty() ? "" : " · sent: ", hecho.c_str());
+      std::fflush(stdout);
+      if (!ok && avisar) fallo.store(true);
+      ocupado.store(false);
+    }).detach();
+  }
+};
+static LucesServe g_luces;
+
+/* (v1.65) `ctl edgesync vigia [--segundos N] [--sesion A,B]`: EdgeSync's part of the service, alone. It reads serve.conf as the service does
+   and sends the monitor the same it would send (it is the same code), without windows or cards: to test it without
+   starting another service. `--sesion A,B` fakes a 3D session between seconds A and B. */
+static int cmdEdgeSyncVigia(int argc, char **argv) {
+  const std::string seg = flag(argc, argv, "--segundos"), ses = flag(argc, argv, "--sesion");
+  const double tope = seg.empty() ? 60.0 : std::max(1.0, std::atof(seg.c_str()));
+  double sesA = -1.0, sesB = -1.0;
+  if (!ses.empty() && std::sscanf(ses.c_str(), "%lf,%lf", &sesA, &sesB) != 2) sesA = sesB = -1.0;
+  ServeCfg cfg;
+  loadServeCfg(cfg);
+  auto ahora = [] {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+  };
+  auto marcaDe = [] {
+    struct stat sb {};
+    return ::stat(ajuste::rutaServeConf().c_str(), &sb) == 0
+               ? (long long)sb.st_mtim.tv_sec * 1000000000LL + (long long)sb.st_mtim.tv_nsec + (long long)sb.st_size
+               : -1LL;
+  };
+  long long marcaConf = marcaDe();
+  const double t0 = ahora();
+  std::printf("[vigia] edgesync = %s in %s; %.0f s\n", cfg.edgeSync.empty() ? "(not set)" : cfg.edgeSync.c_str(),
+              ajuste::rutaServeConf().c_str(), tope);
+  std::fflush(stdout);
+  for (double now = t0; now - t0 < tope || g_luces.ocupado.load(); now = ahora()) {
+    const double t = now - t0;
+    g_luces.vuelta(now, cfg.edgeSync, (sesA >= 0.0 && t >= sesA && t < sesB) ? 1 : -1);
+    if (g_luces.fallo.exchange(false)) std::printf("[vigia] (here the service says so on the desktop)\n");
+    if (const long long marca = marcaDe(); marca != marcaConf) {
+      marcaConf = marca;
+      ServeCfg nuevo;
+      loadServeCfg(nuevo);
+      if (nuevo.edgeSync != cfg.edgeSync) {
+        cfg.edgeSync = nuevo.edgeSync;
+        std::printf("[vigia] %.1f s: serve.conf changed, edgesync = %s\n", t, cfg.edgeSync.empty() ? "(not set)" : cfg.edgeSync.c_str());
+        g_luces.cambio(now, cfg.edgeSync);
+      }
+    }
+    std::fflush(stdout);
+    ::usleep(250000);
+  }
+  return 0;
 }
 
 static int cmdServe(int argc, char **argv) {
@@ -7714,6 +7896,14 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
+    /* (v1.65) EdgeSync: at the start and on leaving the 3D (the viewer changes the monitor's mode) */
+    if (!dry) {
+      g_luces.vuelta(now, cfg.edgeSync, hijo);
+      if (g_luces.fallo.exchange(false))
+        avisoEscritorio(idioma::tr("EdgeSync no se pudo cambiar"),
+                        idioma::tr("El monitor no contestó por DDC/CI. `odysseyvk ctl edgesync estado` dice por qué."));
+    }
+
     /* The panel's settings (`odysseyvk ajustes`) are written in serve.conf. Before, the service had to be restarted for
        them to be valid; now, when the file changes, those the panel touches are read again. The others (camera, screen, the
        lattice's numbers) are still starting ones. */
@@ -7782,6 +7972,11 @@ static int cmdServe(int argc, char **argv) {
           cfg.barraTareas = nuevo.barraTareas;
           if (nuevo.bandeja && !cfg.bandeja) bandejaIntento = -100.0;   /* turned on in the panel: put it up right away, without waiting for the retry */
           cfg.bandeja = nuevo.bandeja;
+          /* (v1.65) EdgeSync: the settings' switch is valid at once */
+          if (nuevo.edgeSync != cfg.edgeSync) {
+            cfg.edgeSync = nuevo.edgeSync;
+            if (!dry) g_luces.cambio(now, cfg.edgeSync);
+          }
           cfg.actualizarAuto = nuevo.actualizarAuto;
           if (nuevo.actualizacionesCada != cfg.actualizacionesCada) {
             cfg.actualizacionesCada = nuevo.actualizacionesCada;
@@ -8376,6 +8571,7 @@ int main(int argc, char **argv) {
     std::string sub = argv[2];
     if (sub == "lens") return cmdLens(argc - 3, argv + 3);
     if (sub == "scaler") return cmdScaler(argc - 3, argv + 3);
+    if (sub == "edgesync") return cmdEdgeSync(argc - 3, argv + 3);
     if (sub == "ir") return cmdIr(argc - 3, argv + 3);
     if (sub == "calib") return cmdCalib(argc - 3, argv + 3);
     if (sub == "camera") return cmdCamera(argc - 3, argv + 3);

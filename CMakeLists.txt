@@ -243,6 +243,7 @@ add_executable(odysseyvk
   ${PLAT}/scaler.cpp
   ${PLAT}/ircam.cpp
   src/calib.cpp
+  src/ddc.cpp
   ${PLAT}/camera.cpp
   src/panel.cpp
   src/glutil.cpp

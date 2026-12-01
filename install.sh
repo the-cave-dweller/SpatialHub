@@ -73,7 +73,12 @@ permiso=":"
 if grep -qE '^[[:space:]]*exp_prioridad[[:space:]]*=[[:space:]]*(alta|tiempo_real)' "${XDG_CONFIG_HOME:-$HOME/.config}/odysseyvk/serve.conf" 2>/dev/null; then
   permiso="setcap cap_sys_nice=p '$prefix/lib/odysseyvk/odysseyvk-priority' || echo 'notice: no setcap, the viewer goes with the normal priority on the card'"
 fi
-$su sh -c "$guardar; cmake --install '$here/build' && udevadm control --reload-rules && { $permiso; }"
+# (v1.65) EdgeSync (the lights under the screen, over DDC/CI) needs the i2c-dev module: only for whoever turned it on
+luces=":"
+if grep -qE '^[[:space:]]*edgesync[[:space:]]*=[[:space:]]*(si|on|1)' "${XDG_CONFIG_HOME:-$HOME/.config}/odysseyvk/serve.conf" 2>/dev/null; then
+  luces="install -m 644 '$here/config/modules-load-odysseyvk.conf' /etc/modules-load.d/odysseyvk.conf; modprobe i2c-dev || true"
+fi
+$su sh -c "$guardar; cmake --install '$here/build' && udevadm control --reload-rules && { $permiso; } && { $luces; }"
 
 # --- background service (per user, without sudo) -----------------------------
 prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
