@@ -2934,6 +2934,14 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   std::vector<const char *> instExts;
   for (uint32_t i = 0; i < nec; i++) instExts.push_back(glfwExts[i]);
   instExts.push_back("VK_KHR_get_surface_capabilities2");
+  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] == '1') {   /* (v1.66) the HDR10 formats of a surface */
+    uint32_t n = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
+    std::vector<VkExtensionProperties> have(n);
+    vkEnumerateInstanceExtensionProperties(nullptr, &n, have.data());
+    for (const VkExtensionProperties &x : have)
+      if (!std::strcmp(x.extensionName, "VK_EXT_swapchain_colorspace")) instExts.push_back("VK_EXT_swapchain_colorspace");
+  }
 
   VkDev dev;
   if (!dev.init(instExts, &err)) {

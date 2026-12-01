@@ -7,6 +7,7 @@
 #include "frame.h"
 #include "haz.h"
 #include "vkdev.h"
+#include "native_colour.h"
 #include "efectos_vk.h"
 #include "vkui.h"
 #include "weave.h"
@@ -293,6 +294,22 @@ private:
   VkSwapchainKHR sc_ = VK_NULL_HANDLE;
   VkFormat fmt_ = VK_FORMAT_UNDEFINED;
   VkColorSpaceKHR cs_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+  /* (v1.66) with the monitor in HDR and ODYSSEYVK_HDR10=1: everything is drawn as always into `present_` (fmt_) and a last pass
+     converts it to the screen's own terms (native_colour.h). `swFmt_`: the swapchain's format, the same as fmt_ otherwise */
+  bool nativeOut_ = false;
+  VkFormat swFmt_ = VK_FORMAT_UNDEFINED;
+  VkImg present_;
+  VkDescriptorSetLayout outSetLay_ = VK_NULL_HANDLE;
+  VkDescriptorPool outPool_ = VK_NULL_HANDLE;
+  VkDescriptorSet outSet_ = VK_NULL_HANDLE;
+  VkPipelineLayout outLay_ = VK_NULL_HANDLE;
+  VkPipeline outPipe_ = VK_NULL_HANDLE;
+  nativecolour::Colour colour_;
+  bool nativeOff_ = false;   /* its pass could not be made: not tried again */
+  bool createNativeOut(std::string *err);
+  bool prepareNativeOut(int w, int h, std::string *err);
+  void destroyNativeOut();
+  void drawNativeOut(VkCommandBuffer cb, uint32_t idx);
   VkPresentModeKHR pm_ = VK_PRESENT_MODE_FIFO_KHR;
   VkExtent2D ext_{};
   std::vector<VkImage> imgs_;

@@ -73,6 +73,7 @@ set(SP_FILES
   "hud.vert|hudVertSpv"
   "hud.frag|hudFragSpv"
   "cursor.frag|cursorFragSpv"
+  "native_out.frag|nativeOutFragSpv"
   "efx_prof.frag|efxProfFragSpv"
 )
 set(SP_GEN "")

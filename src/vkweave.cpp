@@ -6,6 +6,8 @@
 #include "hud_frag_sp.h"
 #include "hud_vert_sp.h"
 #include "weave_frag_sp.h"
+#include "native_out_frag_sp.h"
+#include "native_colour.h"
 #include "weave_vert_sp.h"
 
 #include <algorithm>
@@ -55,6 +57,7 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   efectos_.iniciar(&dev);
   surface_ = surface;
   if (!createSwapchain(w, h, err)) return false;
+  if (!prepareNativeOut(w, h, err)) return false;
 
   /* the weave's set: 0 source · 1 corrA · 2 corrB · 3 parameters · 4 depth · 5 refined depth (v0.89) · 6 saliency grid
      (v1.12, debug view) */
@@ -137,6 +140,23 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
     }
   }
   if (!picked && nf) fmt_ = fmts[0].format, cs_ = fmts[0].colorSpace;
+  swFmt_ = fmt_;
+  nativeOut_ = false;
+  /* workshop: the surface in HDR10 (BT.2020, PQ), if the desktop offers it. 2 = the pass over an ordinary surface (the colours come out
+     wrong), to check it without a screen in HDR */
+  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && (e[0] == '1' || e[0] == '2') && !nativeOff_) {
+    if (e[0] == '2') {
+      nativeOut_ = true;
+    } else {
+      for (const VkSurfaceFormatKHR &sf : fmts)
+        if (sf.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT &&
+            (sf.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || sf.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32)) {
+          swFmt_ = sf.format, cs_ = sf.colorSpace, nativeOut_ = true;
+          break;
+        }
+    }
+    if (!nativeOut_) std::fprintf(stderr, "[hdr10] the desktop does not offer HDR10 for this window (is the screen in HDR?): drawing as always\n");
+  }
   if (fmt_ == VK_FORMAT_UNDEFINED) {
     if (err) *err = "la superficie no ofrece formato de color";
     return false;
@@ -175,7 +195,7 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
   sci.surface = surface_;
   sci.minImageCount = nImg;
-  sci.imageFormat = fmt_;
+  sci.imageFormat = swFmt_;
   sci.imageColorSpace = cs_;
   sci.imageExtent = ext_;
   sci.imageArrayLayers = 1;
@@ -211,7 +231,7 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
     VkImageViewCreateInfo iv{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     iv.image = imgs_[i];
     iv.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    iv.format = fmt_;
+    iv.format = swFmt_;
     iv.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     if (vkCreateImageView(dev_->device(), &iv, nullptr, &views_[i]) != VK_SUCCESS) {
       if (err) *err = "vkCreateImageView del intercambio falló";
@@ -223,8 +243,142 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   return true;
 }
 
+/* after the swapchain: if HDR10 was asked for and its pass cannot be made, the swapchain is made again as always */
+bool VkWeave::prepareNativeOut(int w, int h, std::string *err) {
+  if (!nativeOut_) return true;
+  std::string e;
+  if (createNativeOut(&e)) return true;
+  std::fprintf(stderr, "[hdr10] %s: drawing as always\n", e.c_str());
+  destroyNativeOut();
+  destroySwapchain();
+  nativeOff_ = true;
+  return createSwapchain(w, h, err);
+}
+
+bool VkWeave::createNativeOut(std::string *err) {
+  std::string e;
+  const nativecolour::Colour colour = nativecolour::ofConnector("G90XF");
+  if (!colour.ok) {
+    if (err) *err = "the monitor's EDID does not say its colours";
+    return false;
+  }
+  if (!dev_->createImage((int)ext_.width, (int)ext_.height, fmt_, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, present_, &e)) {
+    if (err) *err = "the image to convert: " + e;
+    return false;
+  }
+  if (!outSetLay_) {
+    VkDescriptorSetLayoutBinding b{};
+    b.binding = 0, b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, b.descriptorCount = 1, b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.bindingCount = 1, li.pBindings = &b;
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pi.maxSets = 1, pi.poolSizeCount = 1, pi.pPoolSizes = &ps;
+    VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    if (vkCreateDescriptorSetLayout(dev_->device(), &li, nullptr, &outSetLay_) != VK_SUCCESS ||
+        vkCreateDescriptorPool(dev_->device(), &pi, nullptr, &outPool_) != VK_SUCCESS) {
+      if (err) *err = "the conversion's descriptors";
+      return false;
+    }
+    pli.setLayoutCount = 1, pli.pSetLayouts = &outSetLay_, pli.pushConstantRangeCount = 1, pli.pPushConstantRanges = &pc;
+    ai.descriptorPool = outPool_, ai.descriptorSetCount = 1, ai.pSetLayouts = &outSetLay_;
+    if (vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &outLay_) != VK_SUCCESS || vkAllocateDescriptorSets(dev_->device(), &ai, &outSet_) != VK_SUCCESS) {
+      if (err) *err = "the conversion's layout";
+      return false;
+    }
+    VkShaderModule vs = makeModule(dev_->device(), weaveVertSpv, weaveVertSpv_len, err);
+    VkShaderModule fs = makeModule(dev_->device(), nativeOutFragSpv, nativeOutFragSpv_len, err);
+    VkPipelineShaderStageCreateInfo st[2]{};
+    st[0].sType = st[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT, st[0].module = vs, st[0].pName = "main";
+    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT, st[1].module = fs, st[1].pName = "main";
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = 1, ri.pColorAttachmentFormats = &swFmt_;
+    VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL, rs.cullMode = VK_CULL_MODE_NONE, rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba{};
+    cba.colorWriteMask = 0xF;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1, cb.pAttachments = &cba;
+    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dsi.dynamicStateCount = 2, dsi.pDynamicStates = dyn;
+    VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gpi.pNext = &ri, gpi.stageCount = 2, gpi.pStages = st, gpi.pVertexInputState = &vin, gpi.pInputAssemblyState = &ia, gpi.pViewportState = &vp;
+    gpi.pRasterizationState = &rs, gpi.pMultisampleState = &ms, gpi.pDepthStencilState = &ds, gpi.pColorBlendState = &cb, gpi.pDynamicState = &dsi, gpi.layout = outLay_;
+    const VkResult r = vs && fs ? vkCreateGraphicsPipelines(dev_->device(), VK_NULL_HANDLE, 1, &gpi, nullptr, &outPipe_) : VK_ERROR_UNKNOWN;
+    if (vs) vkDestroyShaderModule(dev_->device(), vs, nullptr);
+    if (fs) vkDestroyShaderModule(dev_->device(), fs, nullptr);
+    if (r != VK_SUCCESS) {
+      if (err) *err = std::string("the conversion's pipeline: ") + vkResultName(r);
+      return false;
+    }
+  }
+  VkDescriptorImageInfo ii{dev_->sampler(), present_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  w.dstSet = outSet_, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w.pImageInfo = &ii;
+  vkUpdateDescriptorSets(dev_->device(), 1, &w, 0, nullptr);
+  colour_ = colour;
+  std::printf("[hdr10] drawing in the panel's own colours: R(%.3f,%.3f) G(%.3f,%.3f) B(%.3f,%.3f), %s %s\n", colour.rx, colour.ry, colour.gx, colour.gy,
+              colour.bx, colour.by, VkDev::vkFormatName(swFmt_), "HDR10");
+  return true;
+}
+
+void VkWeave::destroyNativeOut() {
+  if (!dev_) return;
+  dev_->destroyImg(present_);
+  present_ = VkImg{};
+  if (outPipe_) vkDestroyPipeline(dev_->device(), outPipe_, nullptr);
+  if (outLay_) vkDestroyPipelineLayout(dev_->device(), outLay_, nullptr);
+  if (outPool_) vkDestroyDescriptorPool(dev_->device(), outPool_, nullptr);
+  if (outSetLay_) vkDestroyDescriptorSetLayout(dev_->device(), outSetLay_, nullptr);
+  outPipe_ = VK_NULL_HANDLE, outLay_ = VK_NULL_HANDLE, outPool_ = VK_NULL_HANDLE, outSetLay_ = VK_NULL_HANDLE, outSet_ = VK_NULL_HANDLE;
+}
+
+/* the last pass: what was drawn (in SHADER_READ_ONLY) -> the swapchain's image `idx`, in HDR10 */
+void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx) {
+  barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  barrier(cb, present_.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+          VK_ACCESS_SHADER_READ_BIT);
+  VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  att.imageView = views_[idx];
+  att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  ri.renderArea = {{0, 0}, ext_};
+  ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &att;
+  vkCmdBeginRendering(cb, &ri);
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outPipe_);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outLay_, 0, 1, &outSet_, 0, nullptr);
+  /* the desktop puts the PQ reference white (203 nits) where its SDR white is: what is 1 here goes there (ODYSSEYVK_HDR10_NITS=N) */
+  static const float nits = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_HDR10_NITS");
+    const float v = e ? (float)std::atof(e) : 0.0f;
+    return v >= 20.0f && v <= 1000.0f ? v : 203.0f;
+  }();
+  const float gamma = 2.2f;
+  const float pc[12] = {colour_.m[0], colour_.m[1], colour_.m[2], nits / 10000.0f, colour_.m[3], colour_.m[4], colour_.m[5], gamma, colour_.m[6], colour_.m[7], colour_.m[8], 0.0f};
+  vkCmdPushConstants(cb, outLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
+  vkCmdDraw(cb, 3, 1, 0, 0);
+  vkCmdEndRendering(cb);
+  barrier(cb, present_.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
 void VkWeave::destroySwapchain() {
   if (!dev_) return;
+  destroyNativeOut();
   for (VkImageView v : views_)
     if (v) vkDestroyImageView(dev_->device(), v, nullptr);
   views_.clear();
@@ -675,7 +829,7 @@ bool VkWeave::resize(int w, int h) {
   for (VkPipeline &p : cursorPipe_)
     if (p) vkDestroyPipeline(dev_->device(), p, nullptr), p = VK_NULL_HANDLE;
   std::string err;
-  if (!createSwapchain(w, h, &err) || !createPipelines(&err) || !createFrames(&err)) {
+  if (!createSwapchain(w, h, &err) || !prepareNativeOut(w, h, &err) || !createPipelines(&err) || !createFrames(&err)) {
     std::fprintf(stderr, "[vulkan] no se pudo rehacer el dibujado: %s\n", err.c_str());
     return false;
   }
@@ -1361,7 +1515,7 @@ bool VkWeave::frame(std::string *err) {
     vkCmdResetQueryPool(cb, marcas_, marca0, 2);
     vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, marcas_, marca0);
   }
-  barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
+  barrier(cb, nativeOut_ ? present_.img : imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 
   /* (v1.24) the source's crops that were requested (the upscaling measures with them): their copy, in this same command
@@ -1401,7 +1555,7 @@ bool VkWeave::frame(std::string *err) {
   if (pintarFino) pasoFino(cb, s.weavePre), finoPintado_ = true;
 
   VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-  att.imageView = views_[idx];
+  att.imageView = nativeOut_ ? present_.view : views_[idx];
   att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
   att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
   att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1435,7 +1589,7 @@ bool VkWeave::frame(std::string *err) {
   if (conVista) {
     VkImg generado;   /* the generated frame, as the view's source: its image and its size */
     generado.img = fuenteGeneradaImg_, generado.w = fuenteGeneradaW_, generado.h = fuenteGeneradaH_;
-    pintarVista(cb, imgs_[idx], ext_, genConImg ? generado : *fuenteImg, efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
+    pintarVista(cb, nativeOut_ ? present_.img : imgs_[idx], ext_, genConImg ? generado : *fuenteImg, efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
   }
 
   /* pass 2: the interface on top, keeping what was drawn */
@@ -1457,6 +1611,7 @@ bool VkWeave::frame(std::string *err) {
     vkCmdEndRendering(cb);
   }
   drawCursor(cb, ri, att, s.weave, ext_);   /* (v1.58) */
+  if (nativeOut_) drawNativeOut(cb, idx);   /* (v1.66) */
 
   barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0);
