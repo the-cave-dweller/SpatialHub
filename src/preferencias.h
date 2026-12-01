@@ -67,7 +67,7 @@ struct Valores {
   std::vector<std::string> juegosOcultos;   /* (v1.74) `juegos_ocultos`: the appids its eye hides, separated by spaces */
   bool correrBorde = true;             /* (v1.76) `correr_borde = no`: the lists scroll with the wheel only */
   bool caratulasCamara = false;        /* (v1.72) `caratulas_camara = si`: on a screen without 3D, the covers tilt with the head, with whichever camera there is */
-  int caratulasReposo = 12;            /* (v1.72) `caratulas_reposo`: seconds without touching the panel for the covers to come to the front; 0 = never */
+  int caratulasReposo = 8;             /* (v1.72) `caratulas_reposo`: seconds without touching the panel for the covers to come to the front; 0 = never */
   bool animaciones = true;             /* `animaciones = no`: the interface changes at once, without transitions (v1.18) */
   bool desenfoque = true;              /* `desenfoque = no`: without blurring what is behind the settings panel (v1.18) */
   bool desenfoqueSiempre = false;      /* `desenfoque = siempre`: over a game or over the 3D too (by default, only on the desktop) */
