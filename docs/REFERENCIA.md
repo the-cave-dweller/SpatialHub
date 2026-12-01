@@ -31,6 +31,8 @@ Lo que tienes:
 - **Las cuatro esquinas de la lente**: la parte de la trama que sigue a tus ojos estaba bien arriba y faltaba abajo, desde el primer visor de
   Vulkan. Es la imagen doble. Las rampas, la fase y el fantasma parejo, que lo compensaban en un sitio, salen de `serve.conf` una vez (el
   fichero de antes queda en `serve.conf.antes-1.63`).
+- **Los ojos en su sitio y la fase fina de la lente**, medidas en la pantalla. `odysseyvk screentest`: las pruebas con que se midió, para quien vea
+  un fantasma ([cómo se leen](SCREEN-TEST.md), en inglés). No escriben ningún ajuste y a nadie le hacen falta.
 - `lente = paso inclinación d n`: los números de fábrica de la lente de tu unidad, si los sabes.
 - **Nada que calibrar**: la calibración de la cámara viene ya por defecto, así que el seguimiento de los ojos funciona recién instalado. La de tu
   propio monitor, leída con `odysseyvk ctl calib`, manda sobre ella. Los cuatro números de la lente son, por defecto, los de la misma unidad.

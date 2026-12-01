@@ -1,4 +1,4 @@
-"""screen_pattern.py - the picture of tools/prueba-pantalla.sh: text and bars at five depths, in fifteen places of the screen.
+"""screen_pattern.py - the pictures of `odysseyvk screentest` (assets/screentest): text and bars at five depths, in fifteen places of the screen.
 
   python3 tools/screen_pattern.py OUT.png [letters | phase-left | phase-right | zones-left | zones-right]
 

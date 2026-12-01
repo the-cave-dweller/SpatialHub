@@ -273,6 +273,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 
 - **`doctor` doesn't see lens / scaler / camera** → replug the monitor's USB-B cable. Never
   `udevadm trigger` on it.
+- **A ghost or a double image** → update to 1.63 first. If it is still there, `odysseyvk screentest bars` and [SCREEN-TEST.md](SCREEN-TEST.md).
 - **Vertical fine stripes all over** → the lens pitch of your unit: tune `rampa_x` / `rampa_y`
   with the one-eye pattern (`b` key in the viewer); the procedure is in MANUAL.md ("Calibrating the pitch against the lens").
 - **Ghosting** → lower `crosstalk_base` and `relieve` in the panel; check the IR camera is tracking.

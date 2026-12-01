@@ -1127,7 +1127,7 @@ void tramar()
     float rampa = (P.tun6.y != 0.0 || P.tun6.z != 0.0)
                 ? fract(P.tun6.y * px.x + P.tun6.z * px.y) : 0.0;
     /* workshop probe 18 (v1.63): thirteen columns, each with its phase, 0.04 cycles apart and the seventh as it is. It says which
-       phase lets the least light into the other eye (tools/prueba-pantalla.sh fase) */
+       phase lets the least light into the other eye (odysseyvk screentest phase) */
     float escalon = P.tun6.w == 18.0 ? (floor(u * 13.0) - 6.0) * 0.04 : 0.0;
     /* probe 19: the same ladder in each third of the width, to measure the phase place by place */
     if (P.tun6.w == 19.0) escalon = (floor(fract(u * 3.0) * 13.0) - 6.0) * 0.04;

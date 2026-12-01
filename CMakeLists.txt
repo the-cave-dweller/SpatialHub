@@ -464,6 +464,11 @@ install(FILES udev/70-odysseyvk.rules DESTINATION /etc/udev/rules.d)
 # the default calibration (src/calib.cpp): one unit's, for whoever has not read their own
 install(FILES calib/3DStackCorrection_A.png calib/3DStackCorrection_B.png calib/SR+CALCAM.bin calib/SR+CALET.bin
         DESTINATION share/odysseyvk/calib)
+# the screen tests (v1.63): `odysseyvk screentest`
+install(PROGRAMS tools/screentest.sh DESTINATION share/odysseyvk/screentest)
+install(FILES assets/screentest/bars.png assets/screentest/letters.png assets/screentest/phase-left.png assets/screentest/phase-right.png
+              assets/screentest/zones-left.png assets/screentest/zones-right.png
+        DESTINATION share/odysseyvk/screentest)
 if(EXISTS "${CMAKE_SOURCE_DIR}/modelos/face_detection_yunet_2023mar.onnx")
   install(FILES modelos/face_detection_yunet_2023mar.onnx DESTINATION share/odysseyvk/modelos)
 endif()

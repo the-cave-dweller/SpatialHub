@@ -89,6 +89,8 @@ static const char *kUsage =
     "\n"
     "  odysseyvk play ARCHIVO        reproducir un video side-by-side en 3D sin gafas\n"
     "  odysseyvk test                patron de calibracion (disparidades, barras RGB) sobre el panel\n"
+    "  odysseyvk screentest [bars|zones|phase|letters|eye] [left|right]   que ve cada ojo, para afinar la lente\n"
+    "                                (docs/SCREEN-TEST.md): barras a cinco profundidades, escaleras de fase por zonas...\n"
     "  odysseyvk doctor              diagnostico: lente, scaler, camara IR, panel, permisos\n"
     "  odysseyvk environment         que ofrece este escritorio (KDE, GNOME, Sway...) y que funciona en el\n"
     "  odysseyvk weave               escribe un PNG con la trama calculada (sin tocar el panel)\n"
@@ -8262,6 +8264,33 @@ static int cmdServe(int argc, char **argv) {
 #endif
 }
 
+/* (v1.63) the screen tests of the lens. Rodolfo: «guarda estas pruebas para tenerlas siempre». The script is installed with their
+   pictures next to it (share/odysseyvk/screentest); from the build, the repository's */
+static int cmdScreenTest(int argc, char **argv) {
+#ifdef _WIN32
+  (void)argc; (void)argv;
+  std::fprintf(stderr, "the screen tests are not on Windows yet\n");
+  return 1;
+#else
+  char buf[4096];
+  const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
+  if (n <= 0) return 1;
+  const std::string exe(buf, (size_t)n), folder = exe.substr(0, exe.rfind('/'));
+  for (const char *d : {"/../share/odysseyvk/screentest/screentest.sh", "/../tools/screentest.sh", "/../arbol/tools/screentest.sh"}) {
+    const std::string script = folder + d;
+    if (::access(script.c_str(), R_OK) != 0) continue;
+    ::setenv("ODYSSEYVK_BIN", exe.c_str(), 1);
+    std::vector<char *> args = {const_cast<char *>("bash"), const_cast<char *>(script.c_str())};
+    for (int i = 0; i < argc; i++) args.push_back(argv[i]);
+    args.push_back(nullptr);
+    ::execvp("bash", args.data());
+    break;
+  }
+  std::fprintf(stderr, "screentest.sh is not installed: run install.sh again\n");
+  return 1;
+#endif
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     std::fputs(kUsage, stdout);
@@ -8294,6 +8323,7 @@ int main(int argc, char **argv) {
     std::fputs(kUsage, stdout);
     return 0;
   }
+  if (cmd == "screentest" || cmd == "prueba-pantalla") return cmdScreenTest(argc - 2, argv + 2);
   if (cmd == "ctl") {
     if (argc < 3) {
       std::fputs(kUsage, stdout);

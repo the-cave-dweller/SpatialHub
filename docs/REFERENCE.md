@@ -30,6 +30,8 @@ What you get:
 - **The four corners of the lens**: the part of the weave that follows your eyes was right at the top of the screen and missing at the
   bottom, since the first Vulkan viewer. That is the double image. The ramps, the phase and the even crosstalk, which made up for it in one
   place, are taken out of `serve.conf` once (the earlier file stays in `serve.conf.antes-1.63`).
+- **The eyes in their place and the lens's fine phase**, measured on the panel. `odysseyvk screentest`: the tests it was measured with, for whoever
+  sees a ghost ([how they are read](SCREEN-TEST.md)). They write no setting and nobody needs them.
 - `lente = pitch slant d n`: the factory numbers of your unit's lens, if you know them.
 - **Nothing to calibrate**: the camera's calibration now comes by default, so the eye tracking works on a new install. Your own monitor's, read with
   `odysseyvk ctl calib`, rules over it. The lens's four numbers are, by default, those of the same unit.

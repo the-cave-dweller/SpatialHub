@@ -60,9 +60,15 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   el derecho en la 4ta barra blanca tiene un pixelito blanco al fondo, pero nada». Son 0,068 más en la esquina y 0,00003 ciclos por
   punto más en vertical (esto último solo en la lente por defecto: quien ponga `lente` va con sus números tal cual). MEDIDO: lo
   fijado es punto por punto lo que se probó con `--align 0.028` y `ODYSSEYVK_RAMPA_Y=0.00003`. **En otras unidades del G90XF no se
-  ha probado**: si alguien ve los ojos cambiados, es medio ciclo de `fase`. Las pruebas se hacen con
-  `tools/prueba-pantalla.sh` (`letras`, `barras`, `fase`, `zonas`, `ojo`) y, sin pantalla, con `tools/check_eye_views.py`: la luz que va al otro ojo
+  ha probado**: si alguien ve los ojos cambiados, es medio ciclo de `fase`. Las pruebas son
+  `odysseyvk screentest` y, sin pantalla, `tools/check_eye_views.py`: la luz que va al otro ojo
   por el modelo de la lente es el 0,7 % en la peor zona; en la 1.62 con las rampas, el 85 %.
+- **`odysseyvk screentest`**: las pruebas con que se midió, para tenerlas siempre (Rodolfo: «guarda estas pruebas para tenerlas siempre, me
+  gusto la de muchos segmentos … y estas ultimas de barra doble»). `bars` (texto y barras a cinco profundidades en quince sitios),
+  `zones left|right` (la escalera de trece fases en nueve zonas), `phase`, `letters` y `eye`; con los dibujos instalados
+  (`assets/screentest`), una a la vez, se cierran solas y al final dicen cuánto se movió la cabeza. No escriben ningún ajuste; los valores se
+  prueban en la misma orden (`odysseyvk screentest bars fase=0.028 rampa_y=0.00003`). Cómo se leen: `docs/SCREEN-TEST.md`. **No hace falta que
+  nadie calibre** (Rodolfo: «no puedes hacer que el usuario calibre verdad?, mucho tema … que se quede mi pura calibracion de stock»).
 - Lo que se ajustó a ojo antes de esto (anticipación, filtro, paralaje, modo OEM) conviene volverlo a mirar. Rodolfo lo
   juzgó en Windows sobre un vídeo («Bien, limpio»); en Linux y sobre un juego está por ver.
 
