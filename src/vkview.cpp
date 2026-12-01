@@ -33,6 +33,7 @@
 #include "capasajenas.h"
 #include "profjuego.h"   /* (v1.16) DLSS's layer does not depend on the network: without ONNX Runtime too */
 #include "depth_memory.h"
+#include "edge_menu.h"   /* (v1.69) the frame generation menu, at the right edge */
 #include "fg_memory.h"
 #include "oem.h"
 #include "cursor3d.h"
@@ -56,7 +57,7 @@
 #include "rendimiento.h"
 #include "monitor.h"
 #include "filasmonitor.h"
-#include "mako.h"   /* (v1.18) MAKO's frame generation, from the FPS box */
+#include "mako.h"   /* (v1.18) MAKO's frame generation, from its menu */
 #include "efectos.h"   /* (v1.18) each game's ReShade effects */
 #include "fgvideo.h"   /* (v1.18) and the videos' one, inside the viewer */
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
@@ -186,8 +187,10 @@ struct VkUi {
   int esJuego = -1;
   std::string appJuego;   /* (v1.18) the Steam appid of the game below (from its steam_app_N window), or empty */
   bool robando = false;
-  /* (v1.45) the mouse was taken for the FPS box's menu, opened with the pill hidden: it goes back when the menu closes */
-  bool menuTookMouse = false;
+  /* (v1.45) the mouse was taken for the frame generation menu: it goes back when the menu closes. (v1.69) when that menu comes out
+     of the right edge and when it hides */
+  bool menuTookMouse = false, veilReached = false, fgMenuWas = false;
+  edgemenu::Watch edge;
   /* (v1.45) the mouse was taken by the shortcut with the FPS box up and the pill hidden: it is for going to the corner, where
      the pill comes out by proximity; the last time it moved */
   bool mouseForHub = false;
@@ -434,6 +437,9 @@ static int g_fpsEstilo = [] {
   return it == conf.end() ? 0 : estiloFpsDe(it->second);
 }();
 /* (v1.17) what the box watches besides the FPS: `monitor = ...` in serve.conf and the panel's `monitor` order */
+/* (v1.69) `borde_fg_juegos = no` in serve.conf: over a game the right edge only brings the menu out with the mouse already taken (games
+   that scroll at the edge of the screen) */
+static bool g_edgeInGames = true;
 static std::set<std::string> g_monitor = [] {
   const auto conf = ajuste::leerServeConf();
   const auto it = conf.find("monitor");
@@ -1035,7 +1041,8 @@ static void marcaCursor(bool puesta) {
   }
 }
 
-static void robarCursor(VkUi &ui, const char *fuente) {
+/* (v1.69) `veilOnly`: without the veil, nothing is taken. What the mouse does on passing by cannot make the viewer the active window */
+static void robarCursor(VkUi &ui, const char *fuente, bool veilOnly = false) {
   if (ui.robando || !sobreJuego(ui)) return;
   ui.robando = true;
   ui.mouseTaken = glfwGetTime();   /* (v1.58) */
@@ -1069,6 +1076,13 @@ static void robarCursor(VkUi &ui, const char *fuente) {
       como = "con el velo: el raton es de la pastilla y el juego sigue siendo la ventana activa";
     }
   }
+  if (veilOnly && !ui.conVelo) {
+    ui.robando = false;
+    marcaCursor(false);
+    std::printf("[raton] %s: without the veil the mouse stays with the game\n", fuente);
+    std::fflush(stdout);
+    return;
+  }
   if (monitorVentanas(ui)) {
     std::string propia, activa;
     for (const WindowInfo &w : ui.wm.windows()) {
@@ -1089,9 +1103,12 @@ static void robarCursor(VkUi &ui, const char *fuente) {
   std::printf("[raton] %s: la pastilla le quita el cursor al juego (%s)\n", fuente, como.c_str());
   std::fflush(stdout);
 }
-static void devolverCursor(VkUi &ui, const char *fuente) {
+/* (v1.69) `veilOff`: only the veil is taken off. With it the game never stopped being the active one, so if another window is now it
+   is the user's doing: what hides by itself does not take them back to the game */
+static void devolverCursor(VkUi &ui, const char *fuente, bool veilOff = false) {
   if (!ui.robando) return;
   ui.robando = false;
+  ui.hud.state().menuFg = false;   /* (v1.69) it does not outlive its veil: a click on it would make the viewer the active window */
   marcaCursor(false);
   ui.inputChanged = true;
   ui.robadoMirar = -1.0;
@@ -1100,7 +1117,9 @@ static void devolverCursor(VkUi &ui, const char *fuente) {
 #ifdef HAVE_WAYLAND_WM
   if (ui.velo) ui.velo->quitarVelo();   /* (v1.18) the mouse goes back to what is below: the game, which never stopped being the active one */
   ui.conVelo = false;
-  if (ui.wmAbierto && !ui.devolverA.empty()) {
+  if (veilOff) {
+    ok = true;
+  } else if (ui.wmAbierto && !ui.devolverA.empty()) {
     /* (v1.18) the one that was minimised on being left without the focus comes back in sight before being activated */
     for (const WindowInfo &w : ui.wm.windows())
       if (w.uuid == ui.devolverA && w.minimized()) ui.wm.setState(ui.devolverA, WindowInfo::Minimized, false, &e);
@@ -1124,7 +1143,8 @@ static bool clicFuera(VkUi &ui, Hud::Hit hit, double x, double y) {
      click directo al juego o video esconda directamente el pill» */
   if ((!ui.robando && !ui.oyeClicFuera) || hit != Hud::HitNone) return false;
   if (ui.hud.state().oemAsk) ui.oemAnswer = 2;   /* (v1.48) outside the OEM mode's notice: its no */
-  if (ui.mouseForHub && !ui.hud.overlayVisible() && !ui.hud.state().menuFg) {   /* (v1.45) the mouse was for the corner: back to the game */
+  if (ui.mouseForHub && !ui.hud.overlayVisible()) {   /* (v1.45) the mouse was for the corner (v1.69: or the right edge): back to the game */
+    ui.hud.state().menuFg = false;
     ui.mouseForHub = false;
     devolverCursor(ui, "clic en el juego");
     return true;
@@ -1136,6 +1156,7 @@ static bool clicFuera(VkUi &ui, Hud::Hit hit, double x, double y) {
   }
   float px = 0, py = 0, pw = 0, ph = 0;
   if (ui.hud.pillBounds(&px, &py, &pw, &ph) && x >= px && x <= px + pw && y >= py && y <= py + ph) return false;
+  ui.hud.state().menuFg = false;   /* (v1.69) */
   if (ui.robando && !panelFijado()) cerrarPanelDeAjustes();   /* pinned on top (the panel's pin), it stays */
   cambioCapa(ui, false, ui.robando ? "clic en el juego" : "clic fuera de la pastilla");
   return true;
@@ -1151,7 +1172,7 @@ static void cambioCapa(VkUi &ui, bool puesta, const char *fuente) {
   ui.hud.state().overlayOn = puesta;
   ui.inputChanged = true;
   ui.presentacionHecha = true;   /* touched by hand (or already gone): the presentation does not remove it again */
-  if (!puesta) ui.hud.state().menuRendimiento = ui.hud.state().menuNormal = false;
+  if (!puesta) ui.hud.state().menuRendimiento = ui.hud.state().menuNormal = ui.hud.state().menuFg = false;
   ajuste::registrar("capa", antes ? "puesta" : "oculta", puesta ? "puesta" : "oculta",
                     nombreCorto(g_modeloEnUso), fuente);
   std::printf("[capa] la pastilla %s (%s)\n", puesta ? "a la vista" : "ocultada", fuente);
@@ -1501,7 +1522,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
       return;
     }
     if (!bien) g.aviso = idioma::trf("no se pudo guardar: {}", {err});
-    std::printf("[fg-video] menu del cuadrito: %s%s\n",
+    std::printf("[fg-video] menu: %s%s\n",
                 fila == 4 ? "resolucion final del reescalado" : fila == 3 ? (k == 1 ? "reescalado encendido" : "reescalado apagado") : fila == 0 ? (k == 1 ? "encendida" : "apagada") : ("x" + std::to_string(k + 2)).c_str(),
                 bien ? "" : (" · no se pudo guardar: " + err).c_str());
     std::fflush(stdout);
@@ -1596,31 +1617,39 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   ui.inputChanged = true;
 }
 
+/* (v1.69) the frame generation menu, out of the right edge or back into it (edge_menu.h).
+   (v1.45) Over a game a click on it would make the viewer the active window, the loop would give the focus back to the game and the
+   game would catch the mouse again: the menu stayed open and out of reach (Rodolfo: «se pierde el foco del mismo, se va al juego»).
+   With the veil the mouse is the menu's and the game goes on being the active one; the loop returns it when the menu closes, however it
+   closes. Without the veil it does not come out */
+static void fgMenu(VkUi &ui, bool open, const char *source) {
+  Hud::State &st = ui.hud.state();
+  if (st.menuFg == open) return;
+  if (open && !ui.robando && sobreJuego(ui)) {
+    robarCursor(ui, "frame generation menu", true);
+    if (!ui.robando) return;
+    ui.menuTookMouse = true;
+  }
+  st.menuFg = open;
+  ui.inputChanged = true;
+  if (open) st.menuNormal = st.menuRendimiento = false, leerFg(st.fg);
+  std::printf("[fg] frame generation menu %s (%s)\n", open ? "open" : "closed", source);
+  std::fflush(stdout);
+}
+
 static void atajoHub(VkUi &ui, const std::string &accion, const char *origen);
 void applyHit(VkUi &ui, Hud::Hit hit) {
   Hud::State &st = ui.hud.state();
   WeaveTuning &t = ui.tune;
-  /* (v1.18) the frame generation menu: the box opens and closes it (with the left click too), its options go to the MAKO
-     profile, and a click elsewhere closes it */
+  /* (v1.18) the frame generation menu: its options go to the MAKO profile (or to the videos' settings), and a click elsewhere closes
+     it. (v1.69) it comes out of the right edge (fgMenu) */
+  if (hit >= Hud::HitFgFondo && hit <= Hud::HitFgOpcionFin) ui.edge.moved = glfwGetTime();   /* (v1.69) a click is using it too */
   if (hit >= Hud::HitFgOpcion0 && hit <= Hud::HitFgOpcionFin) {
     const int n = (int)hit - (int)Hud::HitFgOpcion0;
     aplicarFg(ui, n / 8, n % 8);
     return;
   }
   if (hit == Hud::HitFgFondo) return;
-  if (hit == Hud::HitFgCuadro) {
-    st.menuFg = !st.menuFg;
-    if (st.menuFg) st.menuNormal = st.menuRendimiento = false, st.fg.aviso.clear(), leerFg(st.fg);
-    ui.inputChanged = true;
-    std::printf("[fg] menu de la generacion de cuadros %s\n", st.menuFg ? "abierto" : "cerrado");
-    std::fflush(stdout);
-    /* (v1.45) Over a game the click makes the viewer the active window, the loop gives the focus back to the game and the game
-       catches the mouse again: the menu stayed open and out of reach (Rodolfo: «se pierde el foco del mismo, se va al
-       juego»). With the veil the mouse is the menu's and the game goes on being the active one; the loop returns it when the
-       menu closes, however it closes */
-    if (st.menuFg && !ui.robando && sobreJuego(ui)) robarCursor(ui, "menu de FPS"), ui.menuTookMouse = ui.robando;
-    return;
-  }
   if (st.menuFg) st.menuFg = false, ui.inputChanged = true;
   switch (hit) {
     case Hud::Hit3D:
@@ -2309,7 +2338,7 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
   const bool pleno = !dejarPasar || ui->dragging != Hud::HitNone;
   float kx = 1.0f, ky = 1.0f;
   pointerScale(win, ui, kx, ky);
-  int cajas[5][4];
+  int cajas[6][4];
   int n = 0;
   const Hud::State &st = ui->hud.state();
   float px = 0.0f, py = 0.0f, pw = 0.0f, ph = 0.0f;
@@ -2345,14 +2374,16 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
     cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
     n++;
   }
-  /* (v1.18) after the hidden pill's corner (which only goes without other boxes): the FPS box (its right click) and, open,
-     the frame generation menu */
-  if (!pleno && n < 5 && ui->hud.cuadroFpsBounds(&px, &py, &pw, &ph)) {
-    cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
+  /* (v1.18) after the hidden pill's corner (which only goes without other boxes): the frame generation menu and (v1.69) the strip of
+     the right edge that brings it out. One point more to the right: the box is rounded and the mouse stops at the very edge. The FPS
+     box is no longer here: the clicks go through it */
+  if (!pleno && n < 5 && ui->hud.menuFgBounds(&px, &py, &pw, &ph)) {
+    cajaEnLogico(kx, ky, px, py, pw + kx, ph, cajas[n]);
     n++;
   }
-  if (!pleno && n < 5 && ui->hud.menuFgBounds(&px, &py, &pw, &ph)) {
-    cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
+  const int withoutStrip = n;
+  if (!pleno && n < 6 && ui->hud.fgStripBounds(&px, &py, &pw, &ph)) {
+    cajaEnLogico(kx, ky, px, py, pw + kx, ph, cajas[n]);
     n++;
   }
   std::string firma;
@@ -2379,7 +2410,8 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
                                   : ui->robando ? "la pastilla le quito el cursor al juego: el raton entero es del visor"
                                   : ui->oyeClicFuera ? "la pastilla esta a la vista: un clic fuera de ella la oculta"
                                                 : "el visor se queda todos los clics (--sin-pasar-raton)")
-                    : (re->hayHogar ? "pastilla oculta: solo se pica su rincon de arriba a la derecha"
+                    : (re->hayHogar ? (n > withoutStrip ? "the pill is hidden: only its top right corner and the right edge can be clicked"
+                                                        : "pastilla oculta: solo se pica su rincon de arriba a la derecha")
                                     : (n ? "el raton atraviesa el visor fuera de la pastilla"
                                          : "sin pastilla ni aviso: el raton pasa entero")),
               firma.empty() ? " ninguna" : (" " + firma).c_str());
@@ -2425,6 +2457,19 @@ void onCursorVK(GLFWwindow *win, double x, double y) {
 void onEnterVK(GLFWwindow *win, int entered) {
   VkUi *ui = (VkUi *)glfwGetWindowUserPointer(win);
   if (!ui) return;
+  /* (v1.69) the leave of this window may be read after the veil's enter, which comes through another connection: the mouse is on the veil */
+#ifdef HAVE_WAYLAND_WM
+  if (!entered && ui->robando && ui->conVelo && ui->velo && ui->velo->ratonEnVelo()) return;
+  /* (v1.69) GLFW (3.5) says where the mouse enters, except if it is the very point where it last was: thrown twice against the right
+     edge at the same height, nothing said it was there */
+  if (entered && ui->mx < 0.0 && !(ui->robando && ui->conVelo)) {
+    int major = 0, minor = 0, rev = 0;
+    glfwGetVersion(&major, &minor, &rev);
+    double x = -1.0, y = -1.0;
+    glfwGetCursorPos(win, &x, &y);
+    if ((major > 3 || minor >= 5) && x >= 0.0 && y >= 0.0) onCursorVK(win, x, y);
+  }
+#endif
   /* with the input region the pointer "leaves" the window as soon as it goes off the pill: if we do not clear the position,
      the button stays highlighted even though the mouse is handling the video */
   if (!entered && ui->dragging == Hud::HitNone) {
@@ -2440,12 +2485,9 @@ void onEnterVK(GLFWwindow *win, int entered) {
 
 void onButtonVK(GLFWwindow *win, int button, int action, int) {
   VkUi *ui = (VkUi *)glfwGetWindowUserPointer(win);
-  /* (v1.18) the right click on the FPS box (or on its menu): the frame generation menu */
   if (ui && button == GLFW_MOUSE_BUTTON_RIGHT) {
     if (action != GLFW_PRESS) return;
     const Hud::Hit h = ui->hud.hit((float)ui->mx, (float)ui->my);
-    if (h == Hud::HitFgCuadro || h == Hud::HitFgFondo || (h >= Hud::HitFgOpcion0 && h <= Hud::HitFgOpcionFin))
-      applyHit(*ui, Hud::HitFgCuadro);
     /* (v1.45) on the depth capsule, over a game (Rodolfo: «que click derecho cambia el Depth mode»): (v1.48) Native → DLSS →
        Neural → Native; from the performance mode or the OEM one, to Native */
     if (h == Hud::HitModoRed && ui->hud.state().depthSource > 0 && !ui->hud.state().oemAsk) {
@@ -5332,10 +5374,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           devolverCursor(ui, "8 s sin acercarse al rincon");
         }
       }
-      /* (v1.45) the menu that took the mouse has closed (its box, an option elsewhere, a click outside, Esc...) */
+      /* (v1.45) the menu that took the mouse has closed (the mouse left it, an option elsewhere, a click outside, Esc...) */
       if (ui.menuTookMouse && !ui.hud.state().menuFg) {
         ui.menuTookMouse = false;
-        if (ui.robando && !ui.hud.overlayVisible()) devolverCursor(ui, "menu de FPS");
+        if (ui.robando && !ui.hud.overlayVisible()) devolverCursor(ui, "frame generation menu", ui.conVelo);
       }
     }
 #ifdef HAVE_WAYLAND_WM
@@ -5988,10 +6030,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           const auto iv = sc.find("fps_video");
           g_fpsVideo = iv != sc.end() && iv->second == "si";
         }
+        const auto eg = sc.find("borde_fg_juegos");
+        g_edgeInGames = eg == sc.end() || eg->second != "no";
         const int m0 = it == sc.end() ? 0 : std::atoi(it->second.c_str());
         const int m = m0 >= 2 && m0 <= 4 ? m0 : 2;
         const bool activa = ia != sc.end() ? ia->second == "si" : (m0 >= 2 && m0 <= 4);
-        {   /* (v1.18) what the box's menu shows over a video */
+        {   /* (v1.18) what the menu shows over a video */
           Hud::State::Fg &fgV = ui.hud.state().fg;
           if (fgV.videoPuesta != activa || fgV.videoMult != m) fgV.videoPuesta = activa, fgV.videoMult = m, ui.inputChanged = true;
         }
@@ -7163,7 +7207,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           fg.exe = e.exe;
           fg.enJuego = e.mako;
           fg.hzPantalla = (float)g_hzPanel, fg.enGamescope = pidVentana > 0 && ajenas::juegoDeLaVentana(pidVentana) != pidVentana;   /* (v1.27) */
-          /* (v1.18) over a video, the box's menu is the videos' generation one */
+          /* (v1.18) over a video, the menu is the videos' generation one */
           {
             const bool video = fg.exe.empty() && ui.esJuego == 0;
             if (video != fg.video) fg.video = video, fg.aviso.clear(), ui.inputChanged = true;
@@ -7179,7 +7223,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                 std::printf("[fg] %s · frame generation %s: %s\n", fg.exe.c_str(), a.on ? "on" : "off",
                             a.choice < 0 ? "nothing was chosen in this game and off is the default" : "as this game was left");
                 if (a.choice < 0) {
-                  ui.extraInfo = idioma::tr("Generación de cuadros apagada: se enciende en el menú de los FPS y este juego lo recuerda");
+                  ui.extraInfo = idioma::tr("Generación de cuadros apagada: se enciende tocando el borde derecho de la pantalla y este juego lo recuerda");
                   ui.extraHasta = glfwGetTime() + 8.0;
                 }
               } else if (!a.err.empty()) {
@@ -7556,6 +7600,56 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                   "  (Ctrl+Shift+2 la oculta otra vez)\n");
       std::fflush(stdout);
     }
+    /* (v1.69) the frame generation menu comes out on touching the right edge of the screen and hides when the mouse leaves it: over a
+       video or a game, with the pill in sight or hidden, and not under what is on top (the question's card, the OEM mode's notice, the
+       pill's own menus, vkDaedalus's menu) */
+    {
+      Hud::State &hs = ui.hud.state();
+      const bool game = sobreJuego(ui), below = hs.fg.video || !hs.fg.exe.empty() || game;
+      hs.fgEdge = below && !opts.noHud && !hs.ask && !hs.oemAsk && !hs.panel && !hs.menuNormal && !hs.menuRendimiento && !g_ajenas.menuVkd &&
+                  ui.dragging == Hud::HitNone && (!game || g_edgeInGames || ui.robando);
+      const float mx = (float)ui.mx, my = (float)ui.my;
+      /* the mouse taken from the game, which has not got to the veil yet (once it has, leaving it is leaving the menu) */
+      bool onItsWay = false;
+#ifdef HAVE_WAYLAND_WM
+      const bool onVeil = ui.conVelo && ui.velo && ui.velo->ratonEnVelo();
+      ui.veilReached = ui.menuTookMouse && (ui.veilReached || onVeil);
+      onItsWay = ui.menuTookMouse && ui.conVelo && !ui.veilReached;
+#endif
+      /* a monitor on that side: the mouse is held a moment at the edge on crossing to it (KWin's edge barrier), and that is not touching */
+      static double monitorsSeen = -10.0;
+      static bool neighbour = false;
+      if (now - monitorsSeen >= 2.0) {
+        monitorsSeen = now, neighbour = false;
+        int count = 0, x0 = 0, y0 = 0;
+        GLFWmonitor **all = glfwGetMonitors(&count), *own = glfwGetWindowMonitor(win);
+        if (own) glfwGetMonitorPos(own, &x0, &y0);
+        for (int k = 0; own && k < count; k++) {
+          int x = 0, y = 0;
+          if (all[k] != own) glfwGetMonitorPos(all[k], &x, &y), neighbour = neighbour || x > x0;
+        }
+      }
+      ui.edge.dwell = neighbour ? edgemenu::kDwellNeighbour : edgemenu::kDwell;
+      if (hs.fg.instalando) ui.edge.moved = now;   /* the progress bar is being looked at */
+      switch (ui.edge.step(hs.fgEdge, hs.menuFg, ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my), ui.mx >= 0.0 && ui.hud.onFgMenu(mx, my), onItsWay,
+                           ui.mx, ui.my, now)) {
+        case edgemenu::Open:
+          hs.fgEdgeY = my;
+          fgMenu(ui, true, "the right edge");
+          ui.edge.opened = ui.edge.moved = glfwGetTime();   /* putting the veil takes its time */
+          break;
+        case edgemenu::Close:
+          fgMenu(ui, false, "the mouse left it, or lay still on it");
+          /* the mouse taken with its key and used here: it goes back to the game with the menu (passing by on the way to the pill's
+             corner does not count) */
+          if (ui.mouseForHub && ui.robando && !ui.hud.overlayVisible() && now - ui.edge.opened >= 1.0)
+            ui.mouseForHub = false, devolverCursor(ui, "frame generation menu", ui.conVelo);
+          break;
+        case edgemenu::Stay: break;
+      }
+      if (ui.fgMenuWas && !hs.menuFg) hs.fg.aviso.clear();   /* what happened with it hidden is said on opening it */
+      ui.fgMenuWas = hs.menuFg;
+    }
     /* the Facetracking row only exists in the viewer: the hub does not track. It is not a button: it says with which camera
        the face is being followed and what it is seeing. */
     /* the icon buttons: which of the two kinds of 3D is really set (the converter says so) */
@@ -7615,12 +7709,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (!arranqueVisto && !fija) {
           const bool contador = (ui.esJuego == 1 && g_fpsCuadro) || ui.hud.cuadroFps();
           if (now - desde > 3.0) arranqueVisto = true;
-          else if (contador && ui.hud.overlayVisible() && !cerca && !hsP.menuRendimiento && !hsP.menuNormal && !hsP.panel && !panelVivo) {
+          else if (contador && ui.hud.overlayVisible() && !cerca && !hsP.menuRendimiento && !hsP.menuNormal && !hsP.menuFg && !hsP.panel && !panelVivo) {
             arranqueVisto = true;
             cambioCapa(ui, false, "el contador de FPS esta puesto: la pastilla sale al acercar el raton");
           }
         }
-        if (fija || !ui.hud.overlayVisible() || cerca || hsP.menuRendimiento || hsP.menuNormal || hsP.panel || panelVivo || hsP.oemAsk) usada = now;
+        if (fija || !ui.hud.overlayVisible() || cerca || hsP.menuRendimiento || hsP.menuNormal || hsP.menuFg || hsP.panel || panelVivo || hsP.oemAsk) usada = now;
         else if (now - usada >= 5.0) cambioCapa(ui, false, "se oculto sola a los 5 s sin usarla");
       }
       (void)desde;
@@ -8000,7 +8094,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     ui.oyeClicFuera = !opts.noPassthrough && !ui.robando && ui.hud.overlayVisible() && !ui.hud.state().ask && !ui.hud.state().menuFg;
     aplicarRegionEntrada(win, &ui.region, &ui, !opts.noPassthrough && !ui.robando && !ui.oyeClicFuera);
     /* (v1.17) with the pill hidden too, if the FPS box is there (it stays in the corner) */
-    wv.setHud(ui.hud.overlayVisible() || ui.hud.cuadroFps() ? ui.hud.vertices() : std::vector<HudVertex>{});
+    wv.setHud(ui.hud.overlayVisible() || ui.hud.cuadroFps() || ui.hud.fgMenuShown() ? ui.hud.vertices() : std::vector<HudVertex>{});
     wv.setHudState(rig.hud());
     /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the
        same colour (cursor3d.h) */

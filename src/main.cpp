@@ -4003,6 +4003,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
   /* (v1.17) ODYSSEYVK_HUD_FPS=1|2: the FPS box (1 = with DLSS, 2 = with the network over a game) */
   if (const char *fp = std::getenv("ODYSSEYVK_HUD_FPS"))
     hud.state().fpsModo = std::atoi(fp), hud.state().fpsJuego = 118.0f, hud.state().fpsCapa = 59.0f;
+  /* (v1.69) ODYSSEYVK_HUD_DLSS=1: with DLSS's depth in use (the word under the box) */
+  if (std::getenv("ODYSSEYVK_HUD_DLSS")) hud.state().dlssLive = true, hud.state().depthSource = 1;
   /* (v1.18) ODYSSEYVK_HUD_FPS_ESTILO=0..4: the FPS monitor's style (Hud::State::fpsEstilo) */
   if (const char *fe = std::getenv("ODYSSEYVK_HUD_FPS_ESTILO")) hud.state().fpsEstilo = std::max(0, std::min(4, std::atoi(fe)));
   /* (v1.17) ODYSSEYVK_HUD_MONITOR=1: the box with example watched rows (what was measured here on 27 Nov) */
@@ -4014,7 +4016,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
                            {idioma::tr("Cuadro"), {{"8,5", "ms"}}}};
   /* (v1.18) with the frame time row: without DLSS, the box splits the FPS into real, generated and on screen */
   if (std::getenv("ODYSSEYVK_HUD_MONITOR")) hud.state().fg.tiempoCuadro = true;
-  /* (v1.18) ODYSSEYVK_HUD_MENU_FG=1..7: the frame generation menu open (1 = MAKO in the game, x3 on with MAKO FG; 2 = MAKO
+  /* (v1.69) ODYSSEYVK_HUD_BORDE=Y: the right edge can be touched, and it was at that height (window pixels) */
+  if (const char *bo = std::getenv("ODYSSEYVK_HUD_BORDE")) hud.state().fgEdge = true, hud.state().fgEdgeY = (float)std::atof(bo);
+  /* (v1.18) ODYSSEYVK_HUD_MENU_FG=1..10: the frame generation menu open (1 = MAKO in the game, x3 on with MAKO FG; 2 = MAKO
      not loaded in the game; 3 = without MAKO; 4 = without MAKO FG installed, with LSFG, as on Rodolfo's machine, with its
      install button; 5 = installing it, at 40 %; 6 = installed, but the game was opened without it; 7 = without MAKO FG or
      LSFG and without a game below) */
@@ -4284,7 +4288,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     std::printf("  autocorrer: %d de %d cuadros movieron · grupos corridos %.0f y %.0f puntos · corriendo %s\n", movidos, cuadros,
                 hud.state().despCorrida[0], hud.state().despCorrida[1], hud.autodesplazando() ? "si" : "no");
   }
-  /* (v1.18) ODYSSEYVK_HUD_ANIMA="MS x,y; MS pestana N; MS rueda PUNTOS; MS pica": the animations, frame by frame and with
+  /* (v1.18) ODYSSEYVK_HUD_ANIMA="MS x,y; MS pestana N; MS rueda PUNTOS; MS pica; MS fg": the animations, frame by frame and with
      the clock by hand (60 per second). Each step lasts MS milliseconds: `x,y` takes the mouse there in that time; `pestana
      N` goes to that tab and waits; `rueda PUNTOS` scrolls the list and waits; `pica` changes what is under the mouse (a
      switch, an option, the little 2D | 3D pill) only in what is seen, without storing anything, and waits. In each frame
@@ -4378,6 +4382,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
         } else {
           std::printf("  anima: pica en %.0f,%.0f: ahi no hay fila\n", rx, ry);
         }
+      } else if (que == "fg") {   /* (v1.69) the frame generation menu, out of the right edge or back into it */
+        hud.state().menuFg = !hud.state().menuFg;
       } else if (std::sscanf(que.c_str(), "%f,%f", &bx, &by) == 2) {
         if (ax < 0.0f) ax = bx, ay = by;
       }
@@ -4521,6 +4527,26 @@ static int cmdHudSelfTest(int argc, char **argv) {
     }
   for (int h = 1; h <= casos; h++)
     std::printf("  %-24s %6d celdas de raton · primer golpe (%d,%d)\n", nom[h], cuenta[h], px0[h], py0[h]);
+  /* (v1.69) the frame generation menu and the strip of the right edge: where they are, how many of its options can be hit, and that
+     nothing of it is hit outside its box */
+  {
+    float mx = 0, my = 0, mw = 0, mh = 0, sx = 0, sy = 0, sw = 0, sh = 0;
+    const bool menu = hud.menuFgBounds(&mx, &my, &mw, &mh), strip = hud.fgStripBounds(&sx, &sy, &sw, &sh);
+    std::set<int> options;
+    long outside = 0, background = 0, onStrip = 0;
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) {
+        const int h = (int)hud.hit((float)x, (float)y);
+        if (hud.onFgStrip((float)x, (float)y)) onStrip++;
+        if (h < (int)Hud::HitFgFondo || h > (int)Hud::HitFgOpcionFin) continue;
+        if (h == (int)Hud::HitFgFondo) background++;
+        else options.insert(h - (int)Hud::HitFgOpcion0);
+        outside += !hud.onFgMenu((float)x, (float)y);
+      }
+    std::printf("  right edge: strip %s%.0f,%.0f %.0fx%.0f (%ld px) · FG menu %s%.0f,%.0f %.0fx%.0f · %zu options · background %ld px · hits outside it %ld\n",
+                strip ? "" : "none ", (double)sx, (double)sy, (double)sw, (double)sh, onStrip, menu ? "" : "hidden ", (double)mx, (double)my, (double)mw,
+                (double)mh, options.size(), background, outside);
+  }
 
   /* Labels, with the real box where they are drawn. If the letters measure more than their box they go out of the frame.
      The pill: the switch measures 100 (60 are left for the word), each slider 140 (label on the left and number on the

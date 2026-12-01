@@ -589,6 +589,7 @@ struct Overlay::Impl {
     veloLayer = nullptr, veloSurf = nullptr;
     veloConfigurado = false, ratonEnVelo = false;
     veloCrudo = false;
+    warpPending = false;   /* (v1.69) a «to the centre» nobody came in for is not the next veil's */
     ratones.clear();
     if (veloBloque) {
       wl_buffer_destroy(veloBloque->buf);

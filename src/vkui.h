@@ -379,10 +379,13 @@ public:
       std::vector<std::pair<std::string, std::string>> valores;
     };
     std::vector<FilaMonitor> monitor, previewRows;   /* `previewRows`: the panel's (v1.38) */
-    /* (v1.18) MAKO's frame generation from the box: the right click opens its menu (`menuFg`), like vkDaedalus's (Rodolfo:
-       «que click derecho en el contador de fps muestre opciones de generacion de frames, haz lo mismo que vkdaedalus»).
-       What the game's profile says in MAKO's conf.toml (see mako.h) */
+    /* (v1.18) MAKO's frame generation and its menu (`menuFg`), like vkDaedalus's (Rodolfo: «que click derecho en el contador de
+       fps muestre opciones de generacion de frames, haz lo mismo que vkdaedalus»; since 1.69, at the right edge). What the game's profile says in MAKO's conf.toml (see mako.h) */
     bool menuFg = false;
+    /* (v1.69) it comes out of the right edge of the screen (edge_menu.h): whether that edge can be touched now, and at what height
+       it was (window pixels; negative, half way up) */
+    bool fgEdge = false;
+    float fgEdgeY = -1.0f;
     struct Fg {
       bool mako = false;          /* MAKO is on the computer */
       bool generador = false;     /* its own model, MAKO FG (mako-fg-host): MAKO's or the one OdysseyVK installed */
@@ -521,9 +524,8 @@ public:
     HitPanelCopiar,    /* (v1.14) el boton Copiar del pie de la pestana Juegos: el parametro de Steam */
     HitPanelTesela,    /* (v1.16) una tesela chica de los lados: `sub` = cual (State::teselas) */
     HitPanelVolver,    /* (v1.16) la flecha de volver a la pastilla, junto al aspa */
-    /* (v1.18) la generacion de cuadros: el cuadrito (su clic derecho abre el menu), el menu, y sus opciones: fila * 8 +
-       la opcion, desde HitFgOpcion0. La fila 5 es el boton de instalar MAKO FG */
-    HitFgCuadro,
+    /* (v1.18) the frame generation: the menu, and its options: row * 8 + the option, from HitFgOpcion0. Row 5 is the button that
+       installs MAKO FG. (v1.69) the FPS box is only looked at: the menu comes out of the right edge of the screen */
     HitFgFondo,
     HitFgOpcion0,
     HitFgOpcionFin = HitFgOpcion0 + 55
@@ -579,10 +581,14 @@ public:
   bool overlayVisible() const { return st_.overlayOn; }
   /* (v1.17) the game's FPS box in sight (it comes out even if the pill is hidden) */
   bool cuadroFps() const { return st_.fpsCuadro && (st_.fpsModo != 0 || !st_.monitor.empty() || st_.fg.medida || st_.fg.reales > 0.5f); }
-  /* (v1.18) where the box and the frame generation menu were left (canvas pixels), for the input region: the right click on
-     the box has to reach the viewer */
-  bool cuadroFpsBounds(float *x, float *y, float *w, float *h) const;
+  /* (v1.18) where the frame generation menu was left (window pixels), for the input region. (v1.69) and the strip of the right edge
+     that brings it out; the box no longer: the clicks go through it */
   bool menuFgBounds(float *x, float *y, float *w, float *h) const;
+  bool fgStripBounds(float *x, float *y, float *w, float *h) const;
+  bool onFgStrip(float mx, float my) const;
+  bool onFgMenu(float mx, float my) const;
+  /* it is out, or still on its way in */
+  bool fgMenuShown() const { return st_.menuFg || fgShown_ > 0.0f; }
 
   /* Square taken by the notice / the pill in the current layout, in the window's real pixels (the same the vertices carry).
      The Wayland overlay uses it to trim its window exactly to that corner. */
@@ -747,7 +753,7 @@ private:
   /* the card's drawings: cross, tick, ring of the "?", the `hueco` that rounds corners and the two silhouettes of the
      landscape (all in atlas pixels) */
   Rect icoCerrar_, icoPalomita_, icoAnillo_, hueco_, monteLejos_, monteCerca_, icoEngranaje_, icoFlecha_, icoGlobo_,
-      icoRayo_, icoBajar_, icoSubir_, icoDerecha_, icoPin_, icoChip_, icoLlave_, icoLogo_, icoEncender_;
+      icoRayo_, icoBajar_, icoDerecha_, icoPin_, icoChip_, icoLlave_, icoLogo_, icoEncender_;
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
   Rect icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
@@ -832,10 +838,10 @@ private:
   Rect btnRelief_[3], strengthTrack_;   /* (v1.68) its presets and the strength */
   /* (v1.18) the FPS box and the frame generation menu: 5 rows of up to 8 options */
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
-  /* (v1.25) the arrow's tab with the menu open: below the menu and pointing upwards (closes it) */
-  Rect fgLengua_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect fgOpc_[7][8];
-  void dibujaMenuFg(const float accent[3], const float ink[4], const float dim[4]);
+  float fgShown_ = 0.0f, fgTop_ = -1.0f;   /* (v1.69) how much of it is out, from 0 to 1, and the height it opened at */
+  bool fgWasOpen_ = false;
+  void dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4], const float dim[4]);
   /* the settings panel: its box, the cross, the tabs, the scrolling body and each row's box */
   struct ZonaItem {
     Rect caja;
@@ -865,7 +871,6 @@ public:
   float panelAltoVisto() const { return panelCaja_.h; }
 private:
   void dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]);   /* (v1.18) */
-  void flechaDelCuadroFps(bool orilla, const float ink[4]);                       /* (v1.23) */
   void dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
                        const float dim[4], float y0 = 0.0f);
   void drawFpsHint(bool edge);   /* (v1.39; v1.45: «DLSS» while its depth is the one in use) */

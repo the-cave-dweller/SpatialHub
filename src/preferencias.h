@@ -215,6 +215,8 @@ std::string firmaEfectos();
 /* (v1.25) the Efectos tab is on «Otros efectos» with ShaderBeam and its debug view on (according to what was last filled):
    the panel goes to its column and leaves the viewer with the line and the bars in sight */
 bool hazALaVista();
+/* (v1.69) the page in sight is the videos' ShaderBeam, whose debug view is only in the column */
+bool debugOnlyInColumn();
 /* for ctl hud: as if `texto` were being typed in the field `clave` */
 void probarEdicion(const std::string &clave, const std::string &texto);
 

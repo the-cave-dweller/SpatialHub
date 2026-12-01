@@ -133,8 +133,8 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   real PCIe link (the lower of the card and its slot: an RTX 5080 that can do 5.0 x16 in a 4.0 x4 slot shows
   `PCIe 4.0 x4`), warning at x4 or x8. Turning it on turns Neural Forge on; turning Neural Forge off turns it off. A
   value already in the game's line (`=1`, `same`) is kept. `odysseyvk integraciones linea TEXT` shows the card found.
-- Since 1.18, `ENABLE_MAKO` (MAKO's frame generation layer) is one of the layer switches, and a right-click on the FPS
-  box in the 3D opens its menu for the game underneath (see below).
+- Since 1.18, `ENABLE_MAKO` (MAKO's frame generation layer) is one of the layer switches; since 1.69, touching
+  the right edge of the screen in the 3D brings out its menu for the game underneath (see below).
 - Since 1.18, *Game's card* (`juego_tarjeta`, with two or more dedicated cards): sends the game to one card with
   `DXVK_FILTER_DEVICE_NAME` and `VKD3D_FILTER_DEVICE_NAME` (DX9 to DX12, by the name the game sees) and
   `MESA_VK_DEVICE_SELECT` (native Vulkan, the card order; not `_FORCE_DEFAULT_DEVICE`, which would also hide the other
@@ -178,7 +178,16 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   `vkdaedalus-run`. The OdysseyVK layer sits above MAKO, so it sees the game's real frames. **Don't use
   `mako-launch`**: it sets `VK_IMPLICIT_LAYER_PATH` to MAKO's own folder, which leaves out the OdysseyVK layer (and
   Neural Forge).
-- Since 1.18, a right-click on the FPS box opens MAKO's frame generation for the game underneath: on/off, model (LSFG,
+- Since 1.69, touching the right edge of the screen with the mouse (0.1 s on it; 0.35 s with a monitor on that side, so
+  that crossing to it does not count) brings out the frame generation menu as a vertical panel there, and it hides when
+  the mouse leaves it (or is left still on it for 8 s). Over a video it is the videos' (generation, multiplier,
+  upscaling); over a game, MAKO's. With the menu hidden the viewer only has a strip 4 points wide on that edge, free at
+  the top and at the bottom; the FPS box lets the clicks through and shows, below it, only the word *DLSS* while that
+  depth is in use. Over a game it only comes out with the veil (the game goes on being the active window). A game that
+  locks the mouse lends it with the key that takes it to the pill; one that only confines it (strategy games, which
+  scroll at the edge) loses it to the menu at the edge: `borde_fg_juegos = no` in `serve.conf` leaves the edge, over
+  games, for when the mouse has been taken with the key. Before (since 1.18) the menu opened from the FPS box.
+- In a game that menu is MAKO's frame generation for the game underneath: on/off, model (LSFG,
   Lossless Scaling's, or MAKO FG, MAKO's own), x2 to x4, flow and performance mode (by hand again since 1.48). Since 1.49 it is off in every game until you turn it on
   there, and each game remembers it (`~/.local/state/odysseyvk/generacion-juegos`). It is written into the game's
   `[[profile]]` in MAKO's `conf.toml` (backed up, checked with `mako-cli validate`). Changes apply on the fly; a model
@@ -255,6 +264,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `alcance_margen` / `paralaje_video` | `15` / (none) | over a video, since 1.50: how much more reach it has (percent, 0–50) and the head's parallax (percent of the real geometry; without a line, `paralaje`): the two sliders at the foot of the relief menu |
 | `alcance_margen_juego` / `paralaje_juego` | `15` / `150` | the same two over a game in Native, DLSS and Neural, since 1.58 |
 | `relieve_fuerza` / `relieve_fuerza_juego` | `100` / `100` | since 1.68, the strength of the relief in Auto (60–150 %), over a video and over a game: below 100 everything gets flatter, above 100 the screen plane moves to use both per-eye limits. The relief menu's Gentle / Medium / Intense set it with the margin and the parallax. Over a game, what you choose is remembered for that game (`~/.config/odysseyvk/relieve-juegos`) instead of in `serve.conf` |
+| `borde_fg_juegos` | `si` | since 1.69, over a game too the right edge of the screen brings out the frame generation menu; `no` = only with the mouse taken from the game (its key, or the pill in sight) |
 | `videos_auto` | `no` | full screen videos, YouTube included, go to 3D by themselves even with `modo = flat`; what an application has in `auto` rules (since 1.61, the tray icon's right click menu) |
 | `cursor_3d` | `si` | the hub's own cursor, big and woven in 3D (since 1.58); `no` = the theme's |
 | `hud_plano` / `fps_juego` | `si` / `si` | games with `ODYSSEYVK=1` in their launch options (since 1.14, Settings → Games with DLSS): keep the game's HUD flat on the screen (`no` also stops the layer from touching the HUD in the game); the small FPS box next to the pill |

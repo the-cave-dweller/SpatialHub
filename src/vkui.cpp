@@ -1,6 +1,7 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
 #include "vkui.h"
 #include "depth_memory.h"
+#include "edge_menu.h"
 #include "oem.h"
 #include "reach.h"
 #include "relief_presets.h"
@@ -305,8 +306,6 @@ bool Hud::buildAtlas(std::string *err) {
     static const float kDerecha[][2] = {{22, 8}, {46, 32}, {22, 56}, {14, 48}, {30, 32}, {14, 16}};
     cupo = poligono(kRayo, 7, &icoRayo_) && cupo;
     cupo = poligono(kBajar, 6, &icoBajar_) && cupo;
-    static const float kSubir[][2] = {{8, 42}, {16, 50}, {32, 34}, {48, 50}, {56, 42}, {32, 18}};   /* (v1.25) the down one, upside down */
-    cupo = poligono(kSubir, 6, &icoSubir_) && cupo;
     cupo = poligono(kDerecha, 6, &icoDerecha_) && cupo;
     /* the panel's pin: head, collar and needle */
     static const float kPin[][2] = {{22, 6}, {42, 6}, {42, 30}, {50, 30}, {50, 37}, {35, 37}, {32, 60}, {29, 37}, {14, 37}, {14, 30}, {22, 30}};
@@ -1160,37 +1159,18 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   }
 }
 
-/* (v1.23) the FPS box's arrow: a tab below its right corner, so that it is seen that it is clickable and opens its menu
-   (Rodolfo: «en el fps viewer muestra una flecha para indicar que se puede dar click para los otros menus»). It goes into
-   the clickable area (cuadroFps_) and the menu hangs from below it */
-void Hud::flechaDelCuadroFps(bool orilla, const float ink[4]) {
-  Rect &c = cuadroFps_;
-  if (c.w <= 0.0f) return;
-  /* (v1.25) with the menu open the tab does not go here: it goes down to the foot of the menu and points upwards (Rodolfo:
-     «que la flechita se mueva hacia arriba y hacia abajo dependiendo del submenu»); dibujaMenuFg paints it, as it knows
-     what it measures */
-  if (st_.menuFg) return;
-  const float tw = 30.0f, th = 14.0f, der = c.x + c.w - (orilla ? 8.0f : 0.0f);
-  const Rect leng{der - tw - 8.0f, c.y + c.h - 3.0f, tw, th};
-  const bool hov = c.inside(mx_, my_) || leng.inside(mx_, my_) || st_.menuFg;
-  mask9(leng, 1, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
-  icono({leng.x + (tw - 11.0f) * 0.5f, leng.y + 2.0f, 11.0f, 11.0f}, icoBajar_, ink[0], ink[1], ink[2], hov ? 1.0f : 0.65f);
-  c.h += th - 3.0f;
-}
-
-/* (v1.39) under the FPS box, to the left of its arrow. (v1.45) while the depth is DLSS's, «DLSS», in NVIDIA's green and bold
-   (Rodolfo: «que la solapita de fps muestre cuando corre el DLSS, en texto verde NVIDIA en negritas»); the keys that were
-   here are in the middle of the screen, on opening */
+/* (v1.39) under the FPS box. (v1.45) while the depth is DLSS's, «DLSS», in NVIDIA's green and bold (Rodolfo: «que la solapita de
+   fps muestre cuando corre el DLSS, en texto verde NVIDIA en negritas»). (v1.69) the word alone and centred: the arrow that opened
+   the frame generation menu was next to it (Rodolfo: «quita la flechita, en el de juegos, deja la palabra DLSS solo centrala») */
 void Hud::drawFpsHint(bool edge) {
   const Rect &c = cuadroFps_;
-  if (c.w <= 0.0f || !st_.dlssLive || st_.fpsModo == 3 || st_.menuFg) return;
+  if (c.w <= 0.0f || !st_.dlssLive || st_.fpsModo == 3) return;
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 2 : 0;
   const std::string label = "DLSS";
-  const float size = 9.0f, w = textWidth(label, size) + 14.0f, right = c.x + c.w - (edge ? 8.0f : 0.0f) - 42.0f;
-  const float x = std::max(8.0f, right - w), y = c.y + c.h - 3.0f;
-  mask9({x, y, w, 14.0f}, 1, 6.0f,   /* as thick as the arrow's tab */
-        Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+  const float size = 9.0f, tw = textWidth(label, size), w = tw + 14.0f;
+  const float x = c.x + 0.5f * (c.w - (edge ? 8.0f : 0.0f) - w), y = c.y + c.h - 3.0f;   /* 8 of the box are off the screen */
+  mask9({x, y, w, 14.0f}, 1, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
   text(label, x + 7.0f, y + 1.7f, size, 0x76 / 255.0f, 0xB9 / 255.0f, 0.0f, 1.0f);
   fuente_ = font;
 }
@@ -1320,7 +1300,6 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       x += textWidth("fps", chico) + 10.0f;
       if (!det.empty()) text(det, x, y0 + 8.5f, chico, light[0], light[1], light[2], 0.95f);
       drawFpsHint(orilla);
-      flechaDelCuadroFps(orilla, ink);
       return;
     }
     if (estilo == 2) {   /* square: the large figure, «fps» below and, if frames are generated, where they come from */
@@ -1333,7 +1312,6 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       text("fps", cx, y0 + (det.empty() ? 50.0f : 42.0f), 11.0f, dim[0], dim[1], dim[2], dim[3], true);
       if (!det.empty()) text(det, cx, y0 + 59.0f, 10.5f, light[0], light[1], light[2], 0.95f, true);
       drawFpsHint(orilla);
-      flechaDelCuadroFps(orilla, ink);
       return;
     }
     /* like the pill: a bar of its height, the main figure in a tile of the accent's blue (like the mode's) and the others
@@ -1367,7 +1345,6 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       x += anchos[k] + entre;
     }
     drawFpsHint(orilla);
-    flechaDelCuadroFps(orilla, ink);
     return;
   }
   const bool basico = estilo == 4;
@@ -1444,7 +1421,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   /* (v1.16) of the same height and colour as the pill, against the top (v1.17: taller if there are more rows) */
   mask9({bx, y0 - top, bw + (orilla ? 8.0f : 0.0f), alto + top}, 1, 8.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1),
         Hud::canal(pal_.barra, 2), 0.94f);
-  cuadroFps_ = {bx, y0, bw + (orilla ? 8.0f : 0.0f), alto};   /* (v1.18) its right click: the frame generation */
+  cuadroFps_ = {bx, y0, bw + (orilla ? 8.0f : 0.0f), alto};
   if (!basico) text(titulo, bx + borde, y0 + (compacta ? 5.0f : 9.0f), 10.0f, accent[0], accent[1], accent[2], 1.0f);
   for (size_t i = 0; i < filas.size(); i++) {
     /* a single row (the FPS without DLSS), half way up as before */
@@ -1461,7 +1438,6 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     }
   }
   drawFpsHint(orilla);
-  flechaDelCuadroFps(orilla, ink);
 }
 
 /* the accent of the viewer's pill and FPS box: the network's blue, the performance mode's amber, DLSS's green, the OEM mode's
@@ -1486,16 +1462,16 @@ void Hud::cursorAccent(float out[3]) const {
 }
 
 /* (v1.38) the FPS box as it is seen, next to its tile's menu. (v1.40) Really the same: drawn where the viewer draws it (the
-   corner of the screen, with its arrow and its keys), with its accent and its row pitch, and then taken next to the menu
+   corner of the screen), with its accent and its row pitch, and then taken next to the menu
    at the size it has on the screen. With a session open, with the viewer's own figures (`previewLive`); otherwise, sample
    ones with frames being generated, so that every figure shows */
 void Hud::drawFpsPreview(const Rect &menu) {
   const auto fg = st_.fg;
   const auto rows = st_.monitor;
   const Rect box = cuadroFps_, clip = recorte_;
-  const float fj = st_.fpsJuego, fc = st_.fpsCapa, slide = desplazY_, mx = mx_, my = my_;
+  const float fj = st_.fpsJuego, fc = st_.fpsCapa, slide = desplazY_;
   const int mode = st_.fpsModo, style = st_.fpsEstilo, font = fuente_;
-  const bool menuFg = st_.menuFg, pill2D = st_.pastilla2D, clipped = hayRecorte_;
+  const bool pill2D = st_.pastilla2D, clipped = hayRecorte_;
   const State::FpsLive &live = st_.previewLive;
   st_.fg = State::Fg();
   if (live.on) {
@@ -1505,8 +1481,8 @@ void Hud::drawFpsPreview(const Rect &menu) {
     st_.fg.reales = st_.fg.generados = 60.0f;
     st_.fpsJuego = 60.0f, st_.fpsCapa = live.mode == 3 ? 60.0f : 0.0f, st_.fpsModo = live.mode, st_.pastilla2D = st_.sin3D;
   }
-  st_.fpsEstilo = st_.previewStyle, st_.monitor = st_.previewRows, st_.menuFg = false;
-  mx_ = my_ = -1000.0f, desplazY_ = 0.0f;
+  st_.fpsEstilo = st_.previewStyle, st_.monitor = st_.previewRows;
+  desplazY_ = 0.0f;
   fuente_ = hayBarlow_ ? 1 : 0;
   cuadroFps_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   const float vw = (float)W_ / sc_, vh = (float)H_ / sc_;
@@ -1535,9 +1511,9 @@ void Hud::drawFpsPreview(const Rect &menu) {
     mask9({lx, y, lw, 22.0f}, 0, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
     text(label, lx + 8.0f, y + 4.5f, 12.0f, dim[0], dim[1], dim[2], dim[3]);
   }
-  desplazY_ = slide, mx_ = mx, my_ = my, fuente_ = font;
+  desplazY_ = slide, fuente_ = font;
   cuadroFps_ = box;
-  st_.fg = fg, st_.monitor = rows, st_.menuFg = menuFg, st_.pastilla2D = pill2D;
+  st_.fg = fg, st_.monitor = rows, st_.pastilla2D = pill2D;
   st_.fpsJuego = fj, st_.fpsCapa = fc, st_.fpsModo = mode, st_.fpsEstilo = style;
 }
 
@@ -1618,14 +1594,21 @@ void Hud::dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]
   }
 }
 
-/* (v1.18) the frame generation menu, below the FPS box and with its right edge: like vkDaedalus's, this game's MAKO profile
-   (see mako.h). Five rows of buttons; with something that does not allow it (no MAKO, no game), in grey and the footer says
-   why */
-void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float dim[4]) {
+/* (v1.18) the frame generation menu: like vkDaedalus's, this game's MAKO profile (see mako.h), or the videos' generation. With
+   something that does not allow it (no MAKO, no game), in grey and the footer says why. (v1.69) It comes out of the right edge of
+   the screen, at the height it was touched, as a vertical panel against it (edge_menu.h): each row is its label and its buttons
+   below. Before, it hung from the FPS box, by its arrow */
+void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4], const float dim[4]) {
   for (auto &fila : fgOpc_)
     for (Rect &r : fila) r = {-10.0f, -10.0f, 0.0f, 0.0f};
-  menuFg_ = fgLengua_ = {-10.0f, -10.0f, 0.0f, 0.0f};
-  if (!st_.menuFg || cuadroFps_.w <= 0.0f) return;
+  menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  fgShown_ = fgMenuShown() ? anima(clv(95), st_.menuFg ? 1.0f : 0.0f, st_.menuFg ? 0.060f : 0.045f, 1.0f, 0.0f) : 0.0f;
+  if (!fgMenuShown()) {
+    fgWasOpen_ = false;
+    return;
+  }
+  const int font = fuente_;
+  fuente_ = hayBarlow_ ? 1 : 0;
   const State::Fg &g = st_.fg;
   /* (v1.18) over a video: the videos' generation, which is the viewer's and not MAKO's */
   const bool deVideo = g.video;
@@ -1648,8 +1631,9 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
        aqui») */
     filas.push_back({3, idioma::tr("Reescalado"), {idioma::tr("Apagado"), idioma::tr("Encendido")}, g.reescala ? 1 : 0});
     /* (v1.23) and to which resolution (Rodolfo, with this menu in front: «mete la opcion de reescalado a otras resoluciones
-       aqui tambien en los videos»): the Reescalado tab's. Only with the upscaling on */
-    if (g.reescala) filas.push_back({4, idioma::tr("Resolución final"), {idioma::tr("Pantalla"), "1080p", "1440p", "4K", "6K", "8K"}, g.reescalaFinal});
+       aqui tambien en los videos»): the Reescalado tab's. In grey without the upscaling: (v1.69) always there, because a row that
+       comes out would move what is under the mouse */
+    filas.push_back({4, idioma::tr("Resolución final"), {idioma::tr("Pantalla"), "1080p", "1440p", "4K", "6K", "8K"}, g.reescalaFinal});
   } else {
     filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0});
     if (g.lsfg) filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo});
@@ -1673,17 +1657,18 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
        consideres para hacerlo mas simple»): what is turned on or chosen here is left adaptive, and a fixed profile from
        elsewhere is said in the footer */
   }
-  auto disponible = [&](int id, size_t k) { return id != 1 || (k == 0 ? g.lsfg : g.generador); };
+  auto disponible = [&](int id, size_t k) { return deVideo ? id != 4 || g.reescala : id != 1 || (k == 0 ? g.lsfg : g.generador); };
   /* the line below the rows: with a game, what was adjusted by itself; with a video, what its upscaling does */
   const std::string renglon = deVideo ? (g.reescala ? g.reescalaDicho : std::string()) : g.automatico;
   const bool renglonAuto = vale && !renglon.empty();
-  /* (v1.23) over a video, wider: its final resolution row carries six buttons */
-  const float mw = deVideo ? 560.0f : 440.0f, pad = 16.0f, filaAlto = 38.0f, rotW = 150.0f, tam = 12.0f;
+  const float mw = 300.0f, pad = 16.0f, inner = mw - 2.0f * pad, tam = 12.0f, gap = 6.0f, buttonH = 28.0f, labelH = 20.0f, after = 12.0f;
+  const float line = 16.0f, edge = 8.0f;
+  /* up to four buttons in a row; more (the videos' final resolution), in rows of three */
+  auto perRow = [](size_t n) { return n > 4 ? (size_t)3 : std::max<size_t>(1, n); };
+  auto rowsOf = [&](const Fila &f) { return (f.opc.size() + perRow(f.opc.size()) - 1) / perRow(f.opc.size()); };
   /* (v1.18) without MAKO FG, its button below the options (Rodolfo: «offer an install button»): it downloads and installs
      it without root (see mako.h); while downloading, the same button is the progress bar */
   const bool botonInstalar = !deVideo && g.mako && (!g.generador || g.instalando);
-  const size_t nFilas = filas.size() + (botonInstalar ? 1 : 0);
-  const float altoAuto = renglonAuto ? 22.0f : 0.0f;
   std::string pie = g.aviso;
   if (pie.empty() && deVideo)
     pie = idioma::tr("Los cuadros los genera el visor entre cuadro y cuadro del vídeo (con Movie Mode, ninguno). El reescalado es por shader (FSR 1): sus ajustes, en la pestaña Reescalado del panel.");
@@ -1711,46 +1696,70 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
     if (botonInstalar && !g.instalando)
       pie += std::string(" ") + idioma::tr("MAKO FG V1.24 es de uso no comercial (licencia CC BY-NC 4.0).");
   }
-  const std::vector<std::string> lineasPie = renglones(pie, 11.5f, mw - 2.0f * pad);
-  const float alto = 40.0f + filaAlto * (float)nFilas + altoAuto + 6.0f + 16.0f * (float)lineasPie.size() + 12.0f;
-  /* with the box against the edge (the pill hidden), the menu stays 8 from it: its corners are seen */
-  const float der = std::min(cuadroFps_.x + cuadroFps_.w, (float)W_ / sc_ - 8.0f);
-  const float mx0 = std::max(8.0f, der - mw), my0 = cuadroFps_.y + cuadroFps_.h + 6.0f;
-  menuFg_ = {mx0, my0, mw, alto};
-  {   /* (v1.25) the arrow's tab, at the foot of whichever submenu is open (each measures its own) and upwards */
-    const float tw = 30.0f, th = 14.0f;
-    fgLengua_ = {mx0 + mw - tw - 8.0f, my0 + alto - 3.0f, tw, th};
-    const bool hov = fgLengua_.inside(mx_, my_);
-    mask9(fgLengua_, 1, 6.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
-    icono({fgLengua_.x + (tw - 11.0f) * 0.5f, fgLengua_.y + 2.0f, 11.0f, 11.0f}, icoSubir_, ink[0], ink[1], ink[2], hov ? 1.0f : 0.75f);
+  std::vector<std::string> title = renglones(idioma::tr(deVideo ? "VÍDEO · GENERACIÓN DE CUADROS Y REESCALADO" : "GENERACIÓN DE CUADROS · MAKO"), 11.0f, inner);
+  const std::vector<std::string> autoLines = renglonAuto ? renglones(renglon, tam, inner) : std::vector<std::string>();
+  std::vector<std::string> lineasPie = renglones(pie, 11.5f, inner);
+  float body = 14.0f + line * (float)title.size() + (g.exe.empty() ? 0.0f : line) + 10.0f;
+  for (const Fila &f : filas) body += labelH + (buttonH + gap) * (float)rowsOf(f) - gap + after;
+  if (botonInstalar) body += buttonH + after;
+  if (renglonAuto) body += labelH + line * (float)autoLines.size() + after;
+  /* on a small canvas the footer is what gives way: the buttons go first */
+  const float most = (float)vh - 2.0f * edge;
+  bool cut = false;
+  while (lineasPie.size() > 1 && body + line * (float)lineasPie.size() + 10.0f > most) lineasPie.pop_back(), cut = true;
+  if (cut) lineasPie.back() += "…";
+  const float alto = body + line * (float)lineasPie.size() + 10.0f;
+  /* where: the middle of the panel at the height that was touched, below the FPS box (what changes there is seen) or the pill if it
+     fits, and always with that height inside: the mouse is there */
+  if (st_.menuFg && !fgWasOpen_) {
+    const float touched = st_.fgEdgeY >= 0.0f ? st_.fgEdgeY / sc_ : 0.5f * (float)vh;
+    float top = edge;
+    if (st_.overlayOn && pillPanel_.w > 0.0f) top = pillPanel_.y + pillPanel_.h + edge;
+    else if (cuadroFps_.w > 0.0f) top = cuadroFps_.y + cuadroFps_.h + (st_.dlssLive ? 14.0f : 0.0f) + edge;
+    top = std::min(top, std::max(edge, touched - 6.0f));
+    if (top + alto > (float)vh - edge) top = std::max(edge, (float)vh - edge - alto);
+    fgTop_ = std::max(top, std::min(touched - 0.5f * alto, (float)vh - edge - alto));
   }
-  mask9(menuFg_, 1, 8.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
-  solid(mx0, my0, mw, 2.0f, accent[0], accent[1], accent[2], 0.9f);
-  text(idioma::tr(deVideo ? "VÍDEO · GENERACIÓN DE CUADROS Y REESCALADO" : "GENERACIÓN DE CUADROS · MAKO"), mx0 + pad, my0 + 13.0f, 11.0f, accent[0], accent[1], accent[2], 1.0f);
+  if (st_.menuFg && st_.overlayOn && pillPanel_.w > 0.0f) fgTop_ = std::max(fgTop_, pillPanel_.y + pillPanel_.h + edge);   /* the pill came out with it open */
+  fgWasOpen_ = st_.menuFg;
+  const float x0 = (float)vw - mw, y0 = std::max(edge, std::min(fgTop_, (float)vh - edge - alto));
+  if (st_.menuFg) menuFg_ = {x0, y0, mw, alto};
+  const size_t first = v_.size();
+  const float alpha = alfaGlobal_;
+  alfaGlobal_ = alpha * fgShown_;
+  /* against the edge, like the pill: only its left corners are round */
+  mask9({x0, y0, mw + 8.0f, alto}, 1, 8.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
+  solid(x0, y0 + 8.0f, 2.0f, alto - 16.0f, accent[0], accent[1], accent[2], 0.9f);
+  float y = y0 + 14.0f;
+  for (const std::string &l : title) {
+    text(l, x0 + pad, y, 11.0f, accent[0], accent[1], accent[2], 1.0f);
+    y += line;
+  }
   if (!g.exe.empty()) {
-    const float we = std::min(mw * 0.42f, textWidth(g.exe, 10.5f));
-    textoCabe(g.exe, mx0 + mw - pad - we, my0 + 14.0f, 10.5f, we, dim[0], dim[1], dim[2], dim[3]);
+    textoCabe(g.exe, x0 + pad, y, 10.5f, inner, dim[0], dim[1], dim[2], dim[3]);
+    y += line;
   }
-  for (size_t f = 0; f < filas.size() && f < 7; f++) {
-    const float y = my0 + 38.0f + filaAlto * (float)f;
-    textoCabe(filas[f].rot, mx0 + pad, y + 8.0f, tam, rotW - 8.0f, dim[0], dim[1], dim[2], dim[3]);
-    const size_t n = std::min<size_t>(filas[f].opc.size(), 8);
-    const float x0b = mx0 + pad + rotW, wTot = mw - pad - (x0b - mx0), bw = (wTot - 6.0f * (float)(n - 1)) / (float)n;
+  y += 10.0f;
+  for (const Fila &f : filas) {
+    textoCabe(f.rot, x0 + pad, y, tam, inner, dim[0], dim[1], dim[2], dim[3]);
+    y += labelH;
+    const size_t n = std::min<size_t>(f.opc.size(), 8), cols = perRow(f.opc.size());
+    const float bw = (inner - gap * (float)(cols - 1)) / (float)cols;
     for (size_t k = 0; k < n; k++) {
-      Rect r{x0b + (float)k * (bw + 6.0f), y + 2.0f, bw, 28.0f};
-      const bool puede = vale && disponible(filas[f].id, k);
-      fgOpc_[filas[f].id][k] = puede ? r : Rect{-10.0f, -10.0f, 0.0f, 0.0f};
-      const bool elegida = (int)k == filas[f].elegida, hov = puede && r.inside(mx_, my_);
+      const Rect r{x0 + pad + (float)(k % cols) * (bw + gap), y + (float)(k / cols) * (buttonH + gap), bw, buttonH};
+      const bool puede = vale && disponible(f.id, k);
+      if (st_.menuFg && puede && f.id >= 0 && f.id < 7) fgOpc_[f.id][k] = r;
+      const bool elegida = (int)k == f.elegida, hov = st_.menuFg && puede && r.inside(mx_, my_);
       if (elegida && puede) mask9(r, 0, 4.0f, accent[0], accent[1], accent[2], 0.95f);
       else mask9(r, 0, 4.0f, 1.0f, 1.0f, 1.0f, !puede ? 0.04f : (hov ? 0.16f : 0.07f));
       const float a = !puede ? 0.40f : (elegida || hov ? 1.0f : 0.85f);
-      textoCabe(filas[f].opc[k], r.x + bw * 0.5f, r.y + 7.0f, 12.0f, bw - 10.0f, elegida && puede ? 0.06f : ink[0],
+      textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + 7.0f, 12.0f, bw - 10.0f, elegida && puede ? 0.06f : ink[0],
                 elegida && puede ? 0.10f : ink[1], elegida && puede ? 0.16f : ink[2], a, true);
     }
+    y += (buttonH + gap) * (float)rowsOf(f) - gap + after;
   }
   if (botonInstalar) {
-    const float y = my0 + 38.0f + filaAlto * (float)filas.size();
-    const Rect r{mx0 + pad, y + 2.0f, mw - 2.0f * pad, 28.0f};
+    const Rect r{x0 + pad, y, inner, buttonH};
     std::string rotulo;
     if (g.instalando) {
       const float a = std::max(0.0f, std::min(1.0f, g.avance));
@@ -1759,36 +1768,56 @@ void Hud::dibujaMenuFg(const float accent[3], const float ink[4], const float di
       rotulo = idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string((long)std::lround(a * (float)g.megas)), std::to_string(g.megas)});
       textoCabe(rotulo, r.x + r.w * 0.5f, r.y + 7.0f, 12.0f, r.w - 10.0f, ink[0], ink[1], ink[2], 1.0f, true);
     } else {
-      fgOpc_[5][0] = r;
-      const bool hov = r.inside(mx_, my_);
+      if (st_.menuFg) fgOpc_[5][0] = r;
+      const bool hov = st_.menuFg && r.inside(mx_, my_);
       mask9(r, 0, 4.0f, accent[0], accent[1], accent[2], hov ? 1.0f : 0.85f);
       rotulo = idioma::trf("Instalar MAKO FG · {} MB", {std::to_string(g.megas)});
       textoCabe(rotulo, r.x + r.w * 0.5f, r.y + 7.0f, 12.0f, r.w - 10.0f, 0.06f, 0.10f, 0.16f, 1.0f, true);
     }
+    y += buttonH + after;
   }
   if (renglonAuto) {   /* (v1.18) what was adjusted by itself, or how the test is going */
-    const float y = my0 + 38.0f + filaAlto * (float)nFilas + 3.0f;
-    textoCabe(idioma::tr(deVideo ? "Resolución" : "Automático"), mx0 + pad, y, tam, rotW - 8.0f, dim[0], dim[1], dim[2], dim[3]);
-    textoCabe(renglon, mx0 + pad + rotW, y, tam, mw - 2.0f * pad - rotW, accent[0], accent[1], accent[2], 1.0f);
+    textoCabe(idioma::tr(deVideo ? "Resolución" : "Automático"), x0 + pad, y, tam, inner, dim[0], dim[1], dim[2], dim[3]);
+    y += labelH - 2.0f;
+    for (const std::string &l : autoLines) {
+      text(l, x0 + pad, y, tam, accent[0], accent[1], accent[2], 1.0f);
+      y += line;
+    }
+    y += after + 2.0f;
   }
-  float yp = my0 + 38.0f + filaAlto * (float)nFilas + altoAuto + 6.0f;
   for (const std::string &l : lineasPie) {
-    text(l, mx0 + pad, yp, 11.5f, dim[0], dim[1], dim[2], dim[3]);
-    yp += 16.0f;
+    text(l, x0 + pad, y, 11.5f, dim[0], dim[1], dim[2], dim[3]);
+    y += line;
   }
-}
-
-bool Hud::cuadroFpsBounds(float *x, float *y, float *w, float *h) const {
-  if (cuadroFps_.w <= 0.0f) return false;
-  *x = cuadroFps_.x * sc_, *y = cuadroFps_.y * sc_, *w = cuadroFps_.w * sc_, *h = cuadroFps_.h * sc_;
-  return true;
+  alfaGlobal_ = alpha;
+  fuente_ = font;
+  /* it slides in from the edge (and out to it) */
+  const float shift = (1.0f - fgShown_) * (1.0f - fgShown_) * 60.0f * sc_;
+  for (size_t i = first; i < v_.size(); i++) v_[i].x += shift;
 }
 
 bool Hud::menuFgBounds(float *x, float *y, float *w, float *h) const {
   if (!st_.menuFg || menuFg_.w <= 0.0f) return false;
-  /* (v1.25) with the arrow's tab, which hangs from its foot */
-  *x = menuFg_.x * sc_, *y = menuFg_.y * sc_, *w = menuFg_.w * sc_, *h = (menuFg_.h + (fgLengua_.w > 0.0f ? fgLengua_.h : 0.0f)) * sc_;
+  *x = menuFg_.x * sc_, *y = menuFg_.y * sc_, *w = menuFg_.w * sc_, *h = menuFg_.h * sc_;
   return true;
+}
+
+bool Hud::fgStripBounds(float *x, float *y, float *w, float *h) const {
+  if (!st_.fgEdge || W_ <= 0 || sc_ <= 0.0f) return false;
+  const float vw = (float)W_ / sc_, vh = (float)H_ / sc_, tall = vh - edgemenu::kTop - edgemenu::kBottom;
+  if (tall <= 0.0f) return false;
+  *x = (vw - edgemenu::kStrip) * sc_, *y = edgemenu::kTop * sc_, *w = edgemenu::kStrip * sc_, *h = tall * sc_;
+  return true;
+}
+
+bool Hud::onFgStrip(float mx, float my) const {
+  float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+  return fgStripBounds(&x, &y, &w, &h) && mx >= x && mx <= x + w + 1.0f && my >= y && my <= y + h;
+}
+
+bool Hud::onFgMenu(float mx, float my) const {
+  float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+  return menuFgBounds(&x, &y, &w, &h) && mx >= x && mx <= x + w + 1.0f && my >= y && my <= y + h;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1945,7 +1974,8 @@ void Hud::begin(int w, int h, float altoLogico) {
                            : std::max(1.0f, std::min(2.0f, (float)h / 1080.0f));
   const int vw = (int)std::lround((float)w / sc_), vh = (int)std::lround((float)h / sc_);
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
-  if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty()) return;
+  menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
+  if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown()) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
 
   /* v0.79: the accent is the purple of the card's landscape (before, green) and the pill's background is the card's almost
@@ -1978,13 +2008,12 @@ void Hud::begin(int w, int h, float altoLogico) {
   btnRayo_ = menuRend_ = btnFoco_ = btnAM_[0] = btnAM_[1] = {-10.0f, -10.0f, 0.0f, 0.0f};
   for (int k = 0; k < 4; k++) rendTrack_[k] = rendFila_[k] = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnRed_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* there is no network button any more */
-  cuadroFps_ = menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) */
+  cuadroFps_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) */
   p2dCerrar_ = p2dEfectos_ = p2dRend_ = p2dFg_ = p2dFgMenos_ = p2dFgMas_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) */
   /* (v1.17) the pill hidden: the FPS box stays, in the corner */
   if (!st_.overlayOn && !st_.panel && cuadroFps()) {
     fuente_ = hayBarlow_ ? 1 : 0;
     dibujaCuadroFps((float)vw, st_.legado ? 76.0f : 56.0f, !st_.legado, true, accent, ink, dim);
-    dibujaMenuFg(accent, ink, dim);
   }
   drawCenterHint(vw, vh);
   /* (v1.18) the pill, on being shown again, becomes opaque little by little (what is no longer painted is forgotten: each
@@ -2540,6 +2569,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
   }
   alfaGlobal_ = 1.0f;
+  if (!st_.panel) dibujaMenuFg(vw, vh, accent, ink, dim);   /* (v1.69) with the pill in sight or hidden */
   drawOemAsk(vw, vh);   /* (v1.48) on top of the pill and its menus */
 
   accent[0] = 0.46f, accent[1] = 0.37f, accent[2] = 0.92f;   /* the card, in its purple */
@@ -2766,8 +2796,9 @@ void Hud::begin(int w, int h, float altoLogico) {
      itself. */
   if (!info_.empty() && st_.overlayOn) {
     const float tam = 12.0f, tw = textWidth(info_, tam);
-    const float der = pillPanel_.x + pillPanel_.w;
     const float arriba = menuRend_.w > 0.0f ? menuRend_.y + menuRend_.h + 6.0f : pillPanel_.y + pillPanel_.h + 6.0f;
+    /* (v1.69) beside the frame generation menu if they would meet */
+    const float der = menuFg_.w > 0.0f && menuFg_.y < arriba + 24.0f ? menuFg_.x - 8.0f : pillPanel_.x + pillPanel_.w;
     solid(der - tw - 20.0f, arriba, tw + 20.0f, 24.0f, 0.0f, 0.0f, 0.0f, 0.82f);
     text(info_, der - tw - 10.0f, arriba + 5.0f, tam, ink[0], ink[1], ink[2], 0.92f);
   }
@@ -4694,15 +4725,13 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
     if (askSbs_.inside(mx, my)) return HitAskSbs;
     if (askDont_.inside(mx, my)) return HitAskDont;
   }
-  /* (v1.18) the frame generation menu and the box (with the pill hidden too) */
-  if (st_.menuFg && fgLengua_.w > 0.0f && fgLengua_.inside(mx, my)) return HitFgCuadro;   /* (v1.25) the arrow closes it */
+  /* (v1.18) the frame generation menu (with the pill hidden too) */
   if (st_.menuFg && menuFg_.inside(mx, my)) {
     for (int f = 0; f < 7; f++)
       for (int k = 0; k < 8; k++)
         if (fgOpc_[f][k].w > 0.0f && fgOpc_[f][k].inside(mx, my)) return (Hit)(HitFgOpcion0 + f * 8 + k);
     return HitFgFondo;
   }
-  if (cuadroFps_.w > 0.0f && cuadroFps_.inside(mx, my)) return HitFgCuadro;
   if (!st_.overlayOn) return HitNone;
   if (sw3D_.inside(mx, my)) return Hit3D;   /* the power button */
   if (pillModo_.w > 0.0f && pillModo_.inside(mx, my)) return HitModoRed;   /* Neural | Rendimiento, live */

@@ -671,6 +671,20 @@ mejor mide; las teclas sueltas `1` y `2` la siguen cambiando, y `ctl ajuste mode
 **Facetracking** (informaba, no mandaba), los avisos de teclas repartidos y el letrero del hardware.
 La pastilla sigue con las esquinas cuadradas (v0.56); las únicas curvas son la pista y la bola.
 
+El **menú de la generación de cuadros** (desde la 1.69) sale al tocar con el ratón el borde derecho de la
+pantalla: un panel vertical pegado a él, a la altura que se tocó, que se esconde cuando el ratón se va (o si
+se queda quieto encima 8 s). Basta con 0,1 s en el borde, o 0,35 s si hay otro monitor a ese lado, para que
+cruzar hacia él no cuente. Sobre un vídeo lleva la generación, el multiplicador y el reescalado; sobre un
+juego, lo de MAKO. Escondido, el visor solo se queda con una franja de 4 puntos de ancho en ese borde, libre
+arriba y abajo: los clics siguen siendo del vídeo o del juego. A un juego que captura el ratón se lo pide
+antes la tecla que lo lleva a la pastilla; uno que solo lo encierra en su ventana (los de estrategia, que
+mueven el mapa en el borde) lo pierde al tocarlo: `borde_fg_juegos = no` en `serve.conf` deja el borde, en
+los juegos, para cuando el ratón se ha pedido con la tecla. El cuadrito de los FPS ya no se pica; debajo, en
+los juegos, solo dice «DLSS» mientras esa profundidad está en uso.
+
+La **vista de depuración de ShaderBeam** de los vídeos (desde la 1.69) se marca en la columna de la
+izquierda: Efectos → *Vista previa*, sobre el vídeo, → *Otros efectos*. En el menú de los juegos sigue igual.
+
 La **tarjeta de la orilla** (abajo a la derecha, la que pone el servicio al ver un vídeo a pantalla
 completa) se parece desde v0.78 a la de la aplicación oficial: tarjeta oscura de esquinas redondas con
 la pregunta «¿Qué tipo de vídeo estás viendo?», el nombre de la ventana en letra chica, dos teselas

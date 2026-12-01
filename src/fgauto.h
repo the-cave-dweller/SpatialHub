@@ -3,7 +3,7 @@
    Rodolfo: «en el de mako solo pregunte la cifra de multiplicacion, el resto de los valores se prueban solos y se
    almacenan en un perfil automaticamente en el fondo» and «que si se considere la calidad al definir el valor de flujo».
 
-   What the user picks in the FPS box menu is the multiplier. With it, the viewer tries the combinations of `flow_scale` and
+   What the user picks in the frame generation menu is the multiplier. With it, the viewer tries the combinations of `flow_scale` and
    `performance_mode` one after another in the running game (each takes effect live: MAKO re-reads its conf.toml), measures
    the frames MAKO outputs with each one (the layer's counter: real + generated) and keeps the HIGHEST QUALITY one that
    does not cost frames, not the fastest. The choice goes into the game's MAKO profile (what MAKO uses) and is noted in

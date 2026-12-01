@@ -1,5 +1,5 @@
 #pragma once
-/* mako.h — (v1.18) MAKO's frame generation from the FPS box (Rodolfo: «ahora que click derecho en el
+/* mako.h — (v1.18) MAKO's frame generation from its menu in the 3D (Rodolfo: «ahora que click derecho en el
    contador de fps muestre opciones de generacion de frames, haz lo mismo que vkdaedalus»).
 
    MAKO (mako-render, GPL-3.0, eugeniosegala.github.io/MAKO) is a Vulkan layer that generates frames with Lossless Scaling's

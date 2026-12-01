@@ -1073,7 +1073,8 @@ int cmdAjustes(int argc, char **argv) {
        whole panel covered it, and with the effects preview it was not seen either, as that one does not carry the beam). In
        «Otros efectos», with ShaderBeam and its debug view on and a session underneath, the panel goes to its column (only
        with ShaderBeam's part) and the rest is the viewer as it is, with the line dragged from here. On removing it, on
-       changing page or tab, the whole panel comes back */
+       changing page or tab, the whole panel comes back. (v1.69) over a video, where it is only in this column, removing it stays in
+       the column */
     {
       const bool quiere = st.pestana == 5 && st.marco && st.vistaEnVivo && prefs::hazALaVista();
       if (quiere != st.vistaHaz) {
@@ -1089,7 +1090,7 @@ int cmdAjustes(int argc, char **argv) {
           st.vistaEfectos = true;
           ov.quitarVelo();
           st.pie = idioma::tr("vista de depuración: a la izquierda de la raya sin ShaderBeam, a la derecha con él");
-        } else if (st.vistaEfectos) {
+        } else if (st.vistaEfectos && !(st.pestana == 5 && prefs::debugOnlyInColumn())) {
           st.vistaEfectos = false;
           if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
         }

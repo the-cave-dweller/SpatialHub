@@ -2589,7 +2589,7 @@ void probarEdicion(const std::string &clave, const std::string &texto) {
 /* ---- (v1.18) the FG tab: MAKO's frame generation ---- Rodolfo: «quiero una pestaña de framegen aqui arriba», «que diga FG
    y en base a la activa cambie a X2 X3 y X4», «que dentro de su menu se instalen» and «puedes poner solo mako?». The tile
    says the running game's multiplier; inside, MAKO, its generator (MAKO FG, with its install button) and the game's
-   profile, like the right click menu on the FPS box. The game comes from the viewer's `estado` (fg_exe) */
+   profile, like the right edge's menu in the 3D. The game comes from the viewer's `estado` (fg_exe) */
 namespace {
 struct JuegoFg {
   std::string exe;
@@ -2735,7 +2735,7 @@ static void filasReescalado(Hud::State &st, std::vector<std::string> &ids) {
   o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Resolución del vídeo");
   o.opciones = {idioma::tr("Auto"), "144p", "360p", "480p", "720p", "1080p"};
   o.elegido = a.origen == 144 ? 1 : a.origen == 360 ? 2 : a.origen == 480 ? 3 : a.origen == 720 ? 4 : a.origen == 1080 ? 5 : 0;
-  o.ayuda = idioma::tr("En Auto el visor la mide sola en la imagen, cada segundo. Si no acierta (lo dice el menú del cuadrito de los FPS), ponla a mano.");
+  o.ayuda = idioma::tr("En Auto el visor la mide sola en la imagen, cada segundo. Si no acierta (lo dice el menú del borde derecho), ponla a mano.");
   pon(o, "reesc:origen");
   Hud::ItemPanel n;
   n.tipo = Hud::ItemPanel::Deslizador, n.rotulo = idioma::tr("Nitidez");
@@ -3077,6 +3077,7 @@ bool g_efectosDesdeJuegos = false;     /* it was opened from a cover: Volver lea
    list, adding and the public sources) · 1 = the other effects, which are not shaders (ShaderBeam). Before, ShaderBeam went
    between «Añadir un efecto» and the sources, and could not be found */
 int g_efectosPagina = 0;
+bool g_debugOnlyInColumn = false;     /* (v1.69) see debugOnlyInColumn() in preferencias.h */
 bool g_hazALaVista = false;            /* (v1.25) see hazALaVista() in preferencias.h: filasEfectos notes it */
 /* (v1.18) the effect just removed from the list with its cross (Rodolfo: «que la lista de shaders deje borrarlos con un
    tachesito y confirme luego del mismo tache si desea borrar el archivo»): a line with the cross in red stays in its place,
@@ -3157,7 +3158,8 @@ static double hzPanelDelVisor() {
   return v >= 30.0 && v <= 1000.0 ? v : 0.0;
 }
 bool hazALaVista() { return g_hazALaVista; }
-template <class Pon> static void filasHaz(const haz::Ajustes &h, Pon &&pon) {
+bool debugOnlyInColumn() { return g_debugOnlyInColumn; }
+template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, Pon &&pon) {
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("SHADERBEAM · NITIDEZ EN MOVIMIENTO"), s.talCual = true;
   pon(s, "");
@@ -3194,7 +3196,7 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, Pon &&pon) {
   dv.tipo = Hud::ItemPanel::Interruptor, dv.rotulo = idioma::tr("Vista de depuración"), dv.valor = h.depura;
   dv.nota = idioma::tr("A un lado de la raya sin ShaderBeam y al otro con él, barras en movimiento y un cuadro que dice si funciona");
   dv.ayuda = idioma::tr("Sigue las barras con la vista: a la izquierda de la raya (sin ShaderBeam) se ven corridas y a la derecha finas. La raya se arrastra. Abajo, las cuentas del haz, los refrescos que se pierden y si está funcionando con este monitor. Vale en 3D, en ShaderHub, con juegos y con vídeos; se queda puesta hasta que la quites.");
-  pon(dv, "haz:depura");
+  if (debugRow) pon(dv, "haz:depura");
   if (h.modo == haz::BfiSimple) return;
   Hud::ItemPanel g;
   g.tipo = Hud::ItemPanel::Deslizador, g.rotulo = idioma::tr("Brillo contra estela");
@@ -3298,8 +3300,12 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     d.valor = previa && !st.vistaProfundidad && !st.vistaHaz;
     d.centrado = !previa;
     d.apagado = !st.vistaEnVivo && !previa;
-    if (previa && !st.vistaProfundidad) d.nota = idioma::tr("El juego con sus efectos, a pantalla completa");
-    d.ayuda = idioma::tr(st.vistaEnVivo ? "El juego a pantalla completa con sus efectos, y la lista a un lado para ajustarlos."
+    const bool videos = g_efectosDe == efectos::kVideos;
+    if (previa && !st.vistaProfundidad) d.nota = idioma::tr(videos ? "El vídeo con sus efectos, a pantalla completa" : "El juego con sus efectos, a pantalla completa");
+    /* (v1.69) over the videos' page, of videos: it is also where ShaderBeam's debug view is */
+    if (videos) d.ayuda = idioma::tr(st.vistaEnVivo ? "El vídeo a pantalla completa con sus efectos, y la lista a un lado para ajustarlos. Ahí está también la vista de depuración de ShaderBeam."
+                                                    : "Hace falta un vídeo en 3D abierto: enseña el vídeo con sus efectos.");
+    else d.ayuda = idioma::tr(st.vistaEnVivo ? "El juego a pantalla completa con sus efectos, y la lista a un lado para ajustarlos."
                                         : "Hace falta un juego en 3D abierto: enseña el juego con sus efectos.");
     pon(d, "vista_efectos");
     /* (v1.18) and, on a screen without 3D, the depth one: there only the effects read the map and there was nowhere to see
@@ -3327,6 +3333,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   const efectos::Ajustes a = efectos::cargar(app);
   st.efectosPuestos = a.puestos;   /* (v1.18) the preview says whether they are off */
   g_hazALaVista = g_efectosPagina == 1 && a.haz.puesto && a.haz.depura;   /* (v1.25) */
+  g_debugOnlyInColumn = g_efectosPagina == 1 && st.marco && app == efectos::kVideos;   /* (v1.69) */
   const auto disp = efectos::disponibles();
   const std::string carpeta = efectos::carpeta();
   Hud::ItemPanel s;
@@ -3415,7 +3422,9 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   }
   if (g_efectosPagina == 1) {
     lado = 1;
-    filasHaz(a.haz, pon);
+    /* (v1.69) Rodolfo: «en los videos quita la vista de depuracion de shaderbeam en su menu, solo deja la de la barra lateral»: in the
+       videos', only in the column on the left («Vista previa», over the video); the earlier panel has no column */
+    filasHaz(a.haz, previa || !g_debugOnlyInColumn, pon);
     if (previa) return;
     lado = 2;
     Hud::ItemPanel in;

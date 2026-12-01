@@ -29,6 +29,32 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.69 (rama `borde-fg`, sin publicar): la generación de cuadros sale del borde derecho (v1.69)
+
+- Rodolfo: «que los ajustes de framegen en los videos surjan de tocar el extremo derecho de la pantalla, de forma vertical, que se oculte al pperder foco, igual en los juegos, quita la flechita, en
+  el de juegos, deja la palabra DLSS solo centrala» y «Y en los videos quita la vista de depuracion de shaderbeam en su menu, solo deja la de la barra lateral».
+- **El menú de la generación de cuadros, en vídeos y en juegos**: sale al tocar con el ratón el borde derecho de la pantalla, como un panel vertical pegado a él (300 puntos de ancho, cada fila con su
+  rótulo arriba y sus botones debajo), a la altura que se tocó y, si cabe, por debajo del cuadrito de los FPS o de la pastilla. Ya no depende del cuadrito: con él apagado también sale. Lleva las mismas
+  opciones que antes; en los vídeos, «Resolución final» está siempre (en gris sin el reescalado): al encenderlo, el panel cambiaba de alto y el segundo clic caía en 8K.
+- **Se esconde al irse el ratón** (0,2 s fuera), o si se queda quieto encima 8 s (apartado en ese borde, o un juego con el mando). Para salir hay que estar 0,1 s en el borde, o 0,35 s si hay otro monitor a
+  ese lado: la barrera de KWin retiene el puntero 100 px al cruzar, y así cruzar hacia el CRT no lo saca salvo muy despacio. Un ratón que ya estaba aparcado ahí al abrirse el 3D no cuenta: hay que
+  apartarlo del borde y volver. Las reglas, solas, en `src/edge_menu.h`.
+- **Los clics**: con el menú escondido el visor solo pide la franja del borde, de 4 puntos (8 px en 4K), y la deja libre arriba (84 puntos: la pastilla y su rincón) y abajo (96: el botón de pantalla completa
+  de los reproductores). **El cuadrito de los FPS ya no se pica**: antes se quedaba con los clics que le caían; ahora pasan al vídeo o al juego.
+- **En los juegos**, con el menú fuera el ratón es suyo con el velo de siempre (el juego sigue siendo la ventana activa) y se le devuelve al esconderse, sin activar el juego si mientras tanto se pasó a otra
+  ventana. Sin velo no sale. Un juego que captura el ratón lo presta con la tecla de siempre, y al esconderse el menú vuelve al juego. Uno que solo lo encierra en su ventana (los de estrategia, que mueven el
+  mapa en el borde) lo pierde al tocarlo: `borde_fg_juegos = no` en `serve.conf` deja el borde, en los juegos, para cuando el ratón se ha pedido con la tecla.
+- **Esconder la pastilla con su tecla** cierra también el menú: se quedaba abierto sin el velo y el clic siguiente hacía del visor la ventana activa.
+- **La flechita fuera.** Debajo del cuadrito, en los juegos, solo queda «DLSS», centrado, mientras esa profundidad está en uso; en los vídeos, nada.
+- **ShaderBeam en los vídeos**: su «Vista de depuración» ya no está en el menú completo; solo en la columna de la izquierda (Efectos → «Vista previa» → Otros efectos). Al quitarla se queda en esa columna
+  (antes volvía el panel entero). En los juegos, y con el panel viejo, que no tiene columna, igual que estaba.
+- PROBADO sin pantalla: las reglas con `tools/prueba_edge_menu.cpp` (27 casos) y las imágenes de `ctl hud` (nuevas `ODYSSEYVK_HUD_BORDE` y `ODYSSEYVK_HUD_DLSS`) en vídeo, juego con DLSS y sin él, con y sin
+  pastilla, en los cinco estilos del cuadrito. **PROBADO con el visor entero en un KWin virtual** (dos pantallas, un puntero simulado y una ventana debajo que apunta lo que le llega): con el menú escondido
+  llegan abajo todos los clics, también sobre el cuadrito; rozar el borde no lo saca; con él fuera, los clics del panel son suyos y sus opciones quedan en `serve.conf`; al salir, el primer clic llega al vídeo
+  o al juego (el juego no pierde el foco); 8 s quieto lo esconden; con la pastilla a la vista, con la tecla del ratón y al esconder la pastilla con el menú fuera. Un clic fuera en los 0,2 s en que aún se ve,
+  sobre un juego, lo cierra y no llega al juego.
+- **SIN PROBAR**: con un ratón de verdad, en el monitor, sobre un vídeo y sobre un juego; la barrera de KWin (el puntero simulado la salta) y un juego que encierre el ratón.
+
 ## Versión 1.68 (rama `preajustes`, sin publicar): preajustes del relieve y prioridad por lo que se ve (v1.68)
 
 - Rodolfo: «mas ideas de mejora?, como los modos nuevos aa considerar, tu hiciste los viejos, crea estos», «los valores», «me refiero a los nuevos valores para el modo

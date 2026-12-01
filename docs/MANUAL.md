@@ -572,6 +572,17 @@ These left the pill (v0.78): the **network button** (Samsung's is always used, a
 and `ctl ajuste modelo=PATH`), the **Facetracking** row (it informed, it did not command), the scattered key notices and the hardware's sign. The pill keeps
 its square corners (v0.56); the only curves are the track and the ball.
 
+The **frame generation menu** (since 1.69) comes out on touching the right edge of the screen with the mouse: a vertical panel against it, at the height that was
+touched, which hides when the mouse leaves it (or is left still on it for 8 s). 0.1 s on the edge is enough, or 0.35 s with another monitor on that side, so that
+crossing to it does not count. Over a video it carries the generation, the multiplier and the upscaling; over a game, MAKO's. Hidden, the viewer only keeps a strip
+4 points wide on that edge, free at the top and at the bottom: the clicks are still the video's or the game's. A game that locks the mouse lends it with the key
+that takes it to the pill; one that only confines it to its window (strategy games, which scroll the map at the edge) loses it on touching the edge:
+`borde_fg_juegos = no` in `serve.conf` leaves the edge, over games, for when the mouse has been taken with the key. The FPS box is no longer clicked; below it, in
+games, it only says “DLSS” while that depth is in use.
+
+**ShaderBeam's debug view** for videos (since 1.69) is ticked in the column on the left: Effects → *Preview*, over the video, → *Other effects*. In the games' menu
+it is where it was.
+
 The **card at the edge** (bottom right, the one the service puts on seeing a fullscreen video) has looked like the official application's since v0.78: a dark
 card with rounded corners with the question “What kind of video are you watching?”, the window's name in small letters, two tiles with their drawing —**Ordinary
 video** (a single image: the 2D to 3D converter) and **Split video** (two images side by side)—, the checkbox “Keep the kind of video and don't ask again” and, at
