@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <vector>
@@ -27,23 +28,25 @@ constexpr const char *kRelief = "relief";
 constexpr const char *kSaver = "xsaver";
 /* the scenes, by the name the package knows them */
 inline const std::vector<std::string> &scenes() {
-  static const std::vector<std::string> s = {"bubbles", "snow", "stars", "lights", "gnomes", "penguins", "rodents", "ships", "toast"};
+  static const std::vector<std::string> s = {"bubbles", "snow", "stars", "lights", "ball", "gnomes", "penguins", "rodents", "cats", "skeletons", "ships", "toast"};
   return s;
 }
 /* the first ones are the elegant ones, which go in sight; the rest, in a list apart («Otros»), over the wallpaper there was. Rodolfo: «añade uno de
    gnomos caminando por el escritorio, variados, y uno de naves espaciales (…) y el de pan tostado volador», «pon esos separados en el pill como others, y
    un listado», «que el pill tenga los elegantes», «si puedes quitar los fondos negros a los wallpapers viejos mejor» */
-constexpr int kElegant = 4;
+constexpr int kElegant = 5;
 inline int sceneOf(const std::string &mode) {
   const auto it = std::find(scenes().begin(), scenes().end(), mode);
   return it == scenes().end() ? -1 : (int)(it - scenes().begin());
 }
 
+constexpr int kLeastOf = 20, kMostOf = 200;   /* percent */
 struct Choice {
   bool on = false;
   std::string mode = "bubbles";   /* one of the scenes, or kVideo */
   std::string file;               /* the video's, its whole path */
   bool loop = true;
+  int many = 100, speed = 100;    /* of a scene, in percent: how many there are, and how fast they go */
   int stereo = 0;                 /* two images side by side: 0 = by its name, 1 = no, 2 = yes */
   std::string before;             /* Plasma's wallpaper there was: what is given back */
 };
@@ -55,7 +58,8 @@ inline std::string clean(std::string s) {
   return s;
 }
 inline std::string lineOf(const std::string &key, const Choice &c) {
-  return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.stereo) + "\t" + clean(c.before);
+  return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.stereo) + "\t" + clean(c.before) + "\t" + std::to_string(c.many) + "\t" +
+         std::to_string(c.speed);
 }
 inline std::map<std::string, Choice> parse(const std::string &text) {
   std::map<std::string, Choice> out;
@@ -72,6 +76,11 @@ inline std::map<std::string, Choice> parse(const std::string &text) {
     Choice c;
     c.on = f[1] == "1", c.mode = f[2], c.file = f[3], c.loop = f[4] != "0", c.before = f[6];
     c.stereo = f[5] == "1" ? 1 : f[5] == "2" ? 2 : 0;
+    auto percent = [](const std::string &s, int least) {
+      const int v = std::atoi(s.c_str());
+      return s.empty() || v <= 0 ? 100 : std::max(least, std::min(kMostOf, v));
+    };
+    if (f.size() > 8) c.many = percent(f[7], kLeastOf), c.speed = percent(f[8], kLeastOf);
     if (c.mode != kVideo && c.mode != kRelief && c.mode != kSaver && std::find(scenes().begin(), scenes().end(), c.mode) == scenes().end()) c.mode = "bubbles";
     out[f[0]] = c;
   }
@@ -221,7 +230,7 @@ inline std::string applyScript(int x, int y, const Choice &c, bool depth = false
          "d.wallpaperPlugin = " + js(kPackage) + "; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; "
          "d.writeConfig('Mode', " + js(c.mode == kSaver ? kVideo : c.mode) + "); d.writeConfig('File', " + js(c.mode == kVideo || c.mode == kSaver ? c.file : std::string()) +
          "); d.writeConfig('Key', " + (c.mode == kSaver ? "true" : "false") + "); "
-         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.writeConfig('Behind', " + js(behind) + "); d.writeConfig('Depth', " + (depth ? "true" : "false") + "); d.reloadConfig(); }";
+         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.writeConfig('Many', " + std::to_string(c.many) + "); d.writeConfig('Speed', " + std::to_string(c.speed) + "); d.writeConfig('Behind', " + js(behind) + "); d.writeConfig('Depth', " + (depth ? "true" : "false") + "); d.reloadConfig(); }";
 }
 /* the one there was, back; only if what there is now is ours */
 inline std::string restoreScript(int x, int y, const std::string &before) {

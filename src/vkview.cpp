@@ -3060,12 +3060,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   int deskBackdrop = desk3d::kPlain;   /* the wallpaper of its monitor, in 3D */
   const std::string deskKey = opts.desktop ? pantallas::keyOf(opts.output) : std::string();
   std::string deskVideo;               /* and the video of it that is drawn here */
-  bool deskLoop = true;
+  bool deskLoop = true, deskFront = false;
+  int deskMany = 100, deskSpeed = 100;
   WallVideo wallVideo;
   auto wallpaperNow = [&] {
     const wallpaper::Choice c = wallpaper::of(deskKey);
     deskVideo = !c.on ? std::string() : c.mode == wallpaper::kSaver ? wallpaper::recorded(c.file) : c.mode == wallpaper::kVideo && wallpaper::isStereo(c) ? c.file : std::string();
     deskLoop = c.loop || c.mode == wallpaper::kSaver;
+    deskFront = c.mode == wallpaper::kSaver && c.file == "flyingtoasters";   /* solid things on their own; one that fills the screen would be in the way */
+    deskMany = c.many, deskSpeed = c.speed;
     const int b = desk3d::backdropOf(c.on, c.mode);
     return b == desk3d::kMoving && !deskVideo.empty() ? (int)desk3d::kStereo : b;   /* the network has nothing to do with it */
   };
@@ -3081,7 +3084,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     glfwTerminate();
     return 1;
   }
-  desk.choose(deskOptions, deskBackdrop);
+  desk.choose(deskOptions, deskBackdrop, deskMany, deskSpeed);
   /* what is woven: the window or, in Full 3D mode, the whole screen */
   auto askCapture = [&](std::string *e) { return opts.desktop ? cap.startOutput(opts.output, e) : cap.start(opts.captureUuid, e); };
   if (kind == SourceKind::Capture && !opts.desktop) {
@@ -4991,7 +4994,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
           /* (2.0) Full 3D mode's settings, as they are dragged in the 3D tab */
           if (const auto fv = palabras.find("full3d_vista"); opts.desktop && fv != palabras.end() && !vistazoInicial && desk3d::readOrder(fv->second, deskOptions)) {
-            desk.choose(deskOptions, deskBackdrop);
+            desk.choose(deskOptions, deskBackdrop, deskMany, deskSpeed);
             ui.inputChanged = true;
           }
 #endif
@@ -6451,13 +6454,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           struct stat ws;
           const time_t t = ::stat(wallpaper::keptFile().c_str(), &ws) == 0 ? ws.st_mtime : 0;
           if (t != wallSeen || now - t0 < 5.0)
-            if (const int b = wallpaperNow(); b != deskBackdrop) deskBackdrop = b, desk.choose(deskOptions, b);
+            deskBackdrop = wallpaperNow(), desk.choose(deskOptions, deskBackdrop, deskMany, deskSpeed);
           wallSeen = t;
         }
-        const bool folk = deskBackdrop == desk3d::kPenguins || deskBackdrop == desk3d::kRodents;
-        const int wanted = deskBackdrop >= desk3d::kBubbles && deskBackdrop <= desk3d::kToast ? deskBackdrop - desk3d::kBubbles + 1
-                           : folk ? 8 : !deskVideo.empty() ? (deskBackdrop == desk3d::kSaver ? 10 : 9) : 0;
-        if (folk) wv.setFolk(desk.folk());
+        const bool folk = desk3d::isFolk(deskBackdrop);
+        const int own = desk3d::sceneKind(deskBackdrop), wanted = own ? own : !deskVideo.empty() ? (deskBackdrop == desk3d::kSaver ? 10 : 9) : 0;
+        wv.setSceneMany((float)deskMany / 100.0f, deskFront);
+        if (folk || deskBackdrop == desk3d::kSkeletons) wv.setFolk(desk.folk());
         {   /* the video that is drawn here: the one of two images, and the screen saver's */
           static std::vector<uint8_t> picture;
           static std::string failed;
@@ -6479,7 +6482,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         } else if (shown) {
           amount = std::min(1.0f, amount + step);
         }
-        wv.setScene(shown, (float)std::fmod(now, 3600.0), amount, !desk.fullScreen());
+        static double sceneTime = 0.0, sceneAt = now;
+        sceneTime = std::fmod(sceneTime + (now - sceneAt) * deskSpeed / 100.0, 3600.0);
+        sceneAt = now;
+        wv.setScene(shown, (float)sceneTime, amount, !desk.fullScreen());
         if (shown && !desk.fullScreen() && now - drawnAt >= 1.0 / 60.0) drawnAt = now, algoNuevo = true;
       }
       if (desk.screenGone() && !ui.quit) {

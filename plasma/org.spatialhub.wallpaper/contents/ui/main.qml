@@ -33,10 +33,12 @@ WallpaperItem {
     }
     Loader {
         anchors.fill: parent
-        active: root.mode === "penguins" || root.mode === "rodents"
+        active: ["penguins", "rodents", "cats"].indexOf(root.mode) >= 0
         source: active ? "Folk.qml" : ""
         onLoaded: {
-            item.rodents = Qt.binding(() => root.mode === "rodents")
+            item.kind = Qt.binding(() => ["penguins", "rodents", "cats"].indexOf(root.mode))
+            item.many = Qt.binding(() => root.configuration.Many)
+            item.speed = Qt.binding(() => root.configuration.Speed)
             item.behind = Qt.binding(() => root.configuration.Behind)
             item.empty = Qt.binding(() => root.configuration.Depth)
             item.still = Qt.binding(() => root.still)
@@ -44,11 +46,24 @@ WallpaperItem {
     }
     Loader {
         anchors.fill: parent
-        active: ["bubbles", "snow", "stars", "lights", "gnomes", "ships", "toast"].indexOf(root.mode) >= 0
+        active: ["bubbles", "snow", "stars", "lights", "ball", "gnomes", "skeletons", "ships", "toast"].indexOf(root.mode) >= 0
         source: active ? "Scene.qml" : ""
         onLoaded: {
             item.mode = Qt.binding(() => root.mode)
+            item.many = Qt.binding(() => root.configuration.Many)
+            item.speed = Qt.binding(() => root.configuration.Speed)
             item.behind = Qt.binding(() => root.configuration.Behind)
+            item.empty = Qt.binding(() => root.configuration.Depth)
+            item.still = Qt.binding(() => root.still)
+        }
+    }
+    Loader {   /* those that peek from behind the windows */
+        anchors.fill: parent
+        active: root.mode === "skeletons" || root.mode === "cats"
+        source: active ? "Peek.qml" : ""
+        onLoaded: {
+            item.kind = Qt.binding(() => root.mode === "cats" ? 1 : 0)
+            item.many = Qt.binding(() => root.configuration.Many)
             item.empty = Qt.binding(() => root.configuration.Depth)
             item.still = Qt.binding(() => root.still)
         }

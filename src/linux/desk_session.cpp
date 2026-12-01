@@ -110,7 +110,7 @@ struct Session::Impl {
   std::vector<Video> videos;
   int nextId = 1, lastGiven = 0;
   bool netReady = false, netBusy = false, videosMoved = false, videosOn = true;
-  int backdrop = kPlain;
+  int backdrop = kPlain, many = 100, speed = 100;
   std::vector<uint8_t> wallMap;   /* the network's, of the wallpaper */
   int wallSide = 0;
   bool wallNew = false;
@@ -187,6 +187,7 @@ void Session::Impl::run() {
   double flatNow = 0.0;
   Wallpaper wallpaper;
   penguins::Crowd crowd;
+  penguins::Hider hiders[2];
   std::vector<uint8_t> ground, wallMapNow;
   int wallSideNow = 0, backdropWas = kPlain;
   double relief = 0.0, reliefDrawn = -1.0;
@@ -194,7 +195,7 @@ void Session::Impl::run() {
   videoregions::Finder finder;
   std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
   while (!quit.load()) {
-    wm.waitAndDispatch(moving ? 4 : backdropWas == kPenguins || backdropWas == kRodents ? 12 : 25);
+    wm.waitAndDispatch(moving ? 4 : isFolk(backdropWas) || backdropWas == kSkeletons ? 12 : 25);
     const double now = clockNow();
     if (now - screensAt > 1.0) {   /* where the screen is, and whether it still is */
       screensAt = now;
@@ -288,19 +289,28 @@ void Session::Impl::run() {
       std::lock_guard<std::mutex> g(lock);
       if (wallNew) wallNew = false, wallMapNow = wallMap, wallSideNow = wallSide, reliefDrawn = -1.0;
     }
-    if (chosen == kPenguins || chosen == kRodents) {
+    if (isFolk(chosen) || chosen == kSkeletons) {
       penguins::World world;
-      world.w = screen.w, world.h = screen.h, world.floorY = screen.h, world.size = 0.024 * screen.w;
+      world.w = screen.w, world.h = screen.h, world.floorY = screen.h, world.size = 0.030 * screen.w;
       for (const Window &p : panelsNow)
         if (p.y > screen.y + screen.h / 2 && p.w > screen.w / 2) world.floorY = std::min(world.floorY, (double)(p.y - screen.y));
       for (const Window &v : stack)
         if (!v.above)
           if (const auto it = depths.now.find(v.uuid); it != depths.now.end()) world.ledges.push_back({v.uuid, (double)(v.x - screen.x), (double)(v.y - screen.y), (double)v.w, (double)v.h, it->second});
-      if (crowd.march != (chosen == kRodents)) crowd = penguins::Crowd{}, crowd.march = chosen == kRodents;
-      crowd.step(world, dt, 20);
+      const int what = chosen == kRodents ? 1 : chosen == kCats ? 2 : 0, peeking = chosen != kSkeletons && chosen != kCats ? 0 : many < 60 ? 1 : 2;
+      for (int k = 0; k < peeking; k++) {   /* each one at its own moment, and not two behind the same window */
+        penguins::Hider &h = hiders[k];
+        h.kind = chosen == kCats ? 1 : 0;
+        if (h.time == 0) h.seed += 7919u * (uint32_t)k, h.rest += 2.3 * k;
+        h.step(world, dt, (h.kind == 1 ? 0.30 * 0.030 : 0.20 * 0.110) * screen.w, peeking > 1 ? &hiders[1 - k] : nullptr);
+      }
+      if (what != crowd.kind || chosen == kSkeletons) crowd = penguins::Crowd{}, crowd.kind = what, crowd.march = what == 1, crowd.visits = what == 2;
+      if (chosen != kSkeletons) crowd.step(world, dt * speed / 100.0, std::max(1, std::min(22, many * 12 / 100)));
       std::lock_guard<std::mutex> g(lock);
       folk = penguins::packed(crowd, 0, 0, screen.w);
-    } else if (!crowd.all.empty()) {
+      for (int k = 0; k < peeking; k++) penguins::addHider(hiders[k], 0, 0, screen.w, folk);
+      penguins::sortFolk(folk);
+    } else if (!crowd.all.empty() || !folk.empty()) {
       crowd.all.clear();
       std::lock_guard<std::mutex> g(lock);
       folk.clear();
@@ -486,9 +496,10 @@ bool Session::due(Part &part) {
   return true;
 }
 
-void Session::choose(const Options &o, int backdrop) {
+void Session::choose(const Options &o, int backdrop, int many, int speed) {
   std::lock_guard<std::mutex> g(d->lock);
   d->videosOn = o.videos, d->backdrop = backdrop;
+  d->many = many, d->speed = speed;
 }
 std::vector<float> Session::folk() const {
   std::lock_guard<std::mutex> g(d->lock);

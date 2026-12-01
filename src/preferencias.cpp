@@ -4440,6 +4440,7 @@ static wallpaper::Choice wallpaperHere(const Hud::State &st) {
   const std::string on = connectorChosen(st);
   return on.empty() ? wallpaper::Choice{} : wallpaper::of(pantallas::keyOf(on));
 }
+static std::string textoWall(float f) { return std::to_string(wallpaper::kLeastOf + (int)std::lround(f * (float)(wallpaper::kMostOf - wallpaper::kLeastOf))) + " %"; }
 static std::string homeShort(const std::string &path) {
   const char *h = std::getenv("HOME");
   return h && *h && path.rfind(std::string(h) + "/", 0) == 0 ? "~" + path.substr(std::strlen(h)) : path;
@@ -4486,19 +4487,31 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   if (!video) {
     Hud::ItemPanel which;
     which.tipo = Hud::ItemPanel::Opciones, which.rotulo = idioma::tr("Escena");
-    which.opciones = {idioma::tr("Burbujas"), idioma::tr("Nieve"), idioma::tr("Estrellas"), idioma::tr("Luces"), idioma::tr("Otros")};
+    which.opciones = {idioma::tr("Burbujas"), idioma::tr("Nieve"), idioma::tr("Estrellas"), idioma::tr("Luces"), idioma::tr("Pelotas"), idioma::tr("Otros")};
     const int scene = saver ? (int)wallpaper::scenes().size() : std::max(0, wallpaper::sceneOf(c.mode));
     which.elegido = std::min(scene, wallpaper::kElegant);
     put(which, "scene");
     if (scene >= wallpaper::kElegant) {   /* the rest, in their list */
       Hud::ItemPanel rest;
       rest.tipo = Hud::ItemPanel::Desplegable;
-      rest.opciones = {idioma::tr("Gnomos"), idioma::tr("Pingüinos"), idioma::tr("Roedores en fila"), idioma::tr("Naves espaciales"), idioma::tr("Pan tostado volador"), idioma::tr("Los de XScreenSaver")};
+      rest.opciones = {idioma::tr("Gnomos"), idioma::tr("Pingüinos"), idioma::tr("Roedores en fila"), idioma::tr("Gatitos"), idioma::tr("Esqueletos bailando"), idioma::tr("Naves espaciales"), idioma::tr("Pan tostado volador"), idioma::tr("Los de XScreenSaver")};
       rest.estadosOpc.assign(rest.opciones.size(), 0), rest.ayudas.assign(rest.opciones.size(), std::string());
       rest.elegido = scene - wallpaper::kElegant;
       rest.valorTexto = rest.opciones[(size_t)rest.elegido];
       rest.ayuda = idioma::tr("Andan por delante de tu fondo de Plasma");
       put(rest, "other");
+    }
+    if (!saver) {   /* how many there are, and how fast they go */
+      auto slider = [&](const char *name, int value, const char *id) {
+        Hud::ItemPanel sl;
+        sl.tipo = Hud::ItemPanel::Deslizador, sl.rotulo = idioma::tr(name);
+        sl.frac = (float)(value - wallpaper::kLeastOf) / (float)(wallpaper::kMostOf - wallpaper::kLeastOf);
+        sl.valorTexto = std::to_string(value) + " %", sl.textoFraccion = textoWall;
+        sl.fracDefecto = value == 100 ? -1.0f : (float)(100 - wallpaper::kLeastOf) / (float)(wallpaper::kMostOf - wallpaper::kLeastOf);
+        put(sl, id);
+      };
+      slider("Cuántos", c.many, "many");
+      slider("Velocidad", c.speed, "speed");
     }
     if (saver) {   /* the originals: those that are installed */
       const std::vector<wallpaper::Saver> all = wallpaper::savers();
@@ -4582,7 +4595,7 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   yt.ayuda = idioma::tr("Solo la imagen, sin sonido, hasta 4K. Baja lo que sea tuyo o tengas permiso de usar.");
   put(yt, "youtube");
 }
-static bool applyWallpaper(const std::string &id, int sub, std::string *notice) {
+static bool applyWallpaper(const std::string &id, int sub, float frac, bool released, std::string *notice) {
   if (id == "folder") return wallpaper::openFolder();
   std::string err;
   if (id == "youtube") {
@@ -4634,6 +4647,9 @@ static bool applyWallpaper(const std::string &id, int sub, std::string *notice) 
     const std::vector<std::string> files = wallpaper::videos();
     if (sub < 0 || (size_t)sub >= files.size()) return false;
     c.file = files[(size_t)sub];
+  } else if (id == "many" || id == "speed") {
+    if (!released) return false;
+    (id == "many" ? c.many : c.speed) = wallpaper::kLeastOf + (int)std::lround(std::max(0.0f, std::min(1.0f, frac)) * (float)(wallpaper::kMostOf - wallpaper::kLeastOf));
   } else if (id == "loop") {
     c.loop = !c.loop;
   } else if (id == "stereo") {
@@ -5767,7 +5783,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     avisarVisor({}, {{"fuente_profundidad", kVal[next]}});   /* at once */
     return true;
   }
-  if (id.rfind("wall:", 0) == 0) return applyWallpaper(id.substr(5), sub, aviso);   /* (v1.96) */
+  if (id.rfind("wall:", 0) == 0) return applyWallpaper(id.substr(5), sub, frac, soltado, aviso);   /* (v1.96) */
   if (id == "cursor_3d") {   /* (v1.59): the viewer, the service and this panel look at serve.conf */
     if (sub != 0 && sub != 1) return false;
     if (!fija(id, sub == 1 ? "si" : "no")) return false;

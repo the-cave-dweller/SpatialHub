@@ -92,10 +92,13 @@ inline double behind(int k, bool backdrop = false) {
 constexpr int kMost = 200;
 /* the wallpaper. Rodolfo: «al full3d mode integra wallpapers en 3d, como de burbujas y cosas sencillas que se te ocurran, que conviva esto con plasma».
    Plasma's stays always: as it is, with its own relief (by the network), or with something floating in front of it and behind the windows */
-enum Backdrop { kPlain, kRelief3d, kBubbles, kSnow, kStars, kLights, kGnomes, kShips, kToast, kPenguins, kRodents, kMoving, kSaver, kBackdrops, kStereo };   /* kMoving: a video, with the relief of what it shows now */
+enum Backdrop { kPlain, kRelief3d, kBubbles, kSnow, kStars, kLights, kGnomes, kShips, kToast, kPenguins, kRodents, kCats, kBall, kSkeletons, kMoving, kSaver, kBackdrops, kStereo };   /* kMoving: a video, with the relief of what it shows now */
+inline bool isFolk(int b) { return b == kPenguins || b == kRodents || b == kCats; }
+/* the number the weave's shader knows each one by (scene, in weave.frag); 0 = none of its own */
+inline int sceneKind(int b) { return b >= kBubbles && b <= kToast ? b - kBubbles + 1 : isFolk(b) ? 8 : b == kBall ? 11 : b == kSkeletons ? 12 : 0; }
 /* what it is, out of the monitor's wallpaper (wallpaper.h): the same one the desktop has in 2D without this mode */
 inline int backdropOf(bool on, const std::string &mode) {
-  static const char *kMode[] = {"", "relief", "bubbles", "snow", "stars", "lights", "gnomes", "ships", "toast", "penguins", "rodents", "video", "xsaver"};
+  static const char *kMode[] = {"", "relief", "bubbles", "snow", "stars", "lights", "gnomes", "ships", "toast", "penguins", "rodents", "cats", "ball", "skeletons", "video", "xsaver"};
   for (int b = 1; on && b < kBackdrops; b++)
     if (mode == kMode[b]) return b;
   return kPlain;

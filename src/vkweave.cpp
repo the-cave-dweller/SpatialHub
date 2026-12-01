@@ -29,7 +29,7 @@ constexpr size_t kMaxHudVerts = 65536;
 constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 = 208, kOffTun2 = 224,
                  kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
-                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496, kOffFolk = 512;
+                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496, kOffTun20 = 512, kOffFolk = 528;
 /* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
    kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
    the block. */
@@ -1301,6 +1301,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
     float *t19 = (float *)(dst + kOffTun19);
     t19[0] = scene_[2] > 0.0f ? scene_[0] : 0.0f, t19[1] = scene_[1];
     memcpy(dst + kOffFolk, folk_, sizeof folk_);
+    ((float *)(dst + kOffTun20))[0] = sceneMany_, ((float *)(dst + kOffTun20))[1] = sceneFront_ ? 1.0f : 0.0f;
     t19[2] = pw_ > 0 ? (float)ph_ / (float)pw_ : 0.5625f, t19[3] = scene_[2];
   }
   /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader

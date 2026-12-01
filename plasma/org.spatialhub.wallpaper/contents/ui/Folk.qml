@@ -1,16 +1,19 @@
-/* penguins, or rodents, that come down from the top and go about on the windows: the same as src/penguins.h does for Full 3D mode, here behind the
+/* penguins, rodents or kittens that come down from the top and go about on the windows: the same as src/penguins.h does for Full 3D mode, here behind the
    windows, as a wallpaper is: they are seen where nothing covers them */
 import QtQuick
 import org.kde.plasma.plasmoid
-import org.kde.taskmanager as TaskManager
 
 Item {
     id: root
-    property bool rodents: false
+    property int kind: 0         /* 0 penguins, 1 rodents, 2 kittens */
+    readonly property bool rodents: kind === 1
+    readonly property bool visits: kind === 2   /* they come and go */
+    property int many: 100
+    property int speed: 100
     property bool still: false
     property bool empty: false   /* Full 3D mode draws them */
     property string behind: ""
-    readonly property real tall: 0.024 * width
+    readonly property real tall: 0.030 * width
     property real time: 0
     clip: true
 
@@ -30,35 +33,9 @@ Item {
         cache: false
     }
 
-    TaskManager.VirtualDesktopInfo { id: desktops }
-    TaskManager.TasksModel {
-        id: tasks
-        groupMode: TaskManager.TasksModel.GroupDisabled
-        screenGeometry: Plasmoid.containment ? Plasmoid.containment.screenGeometry : Qt.rect(0, 0, 0, 0)
-        virtualDesktop: desktops.currentDesktop
-        filterByScreen: true
-        filterByVirtualDesktop: true
-        filterMinimized: true
-    }
-    /* the windows, from the top of the pile to the bottom */
-    function ledges() {
-        const at = tasks.screenGeometry
-        let all = []
-        for (let i = 0; i < tasks.count; i++) {
-            const index = tasks.index(i, 0), g = tasks.data(index, TaskManager.AbstractTasksModel.Geometry)
-            if (!g || g.width <= 0 || tasks.data(index, TaskManager.AbstractTasksModel.IsFullScreen)) continue
-            all.push({ id: String(tasks.data(index, TaskManager.AbstractTasksModel.WinIdList)), x: g.x - at.x, y: g.y - at.y, w: g.width, h: g.height,
-                       z: Number(tasks.data(index, TaskManager.AbstractTasksModel.StackingOrder) || 0) })
-        }
-        all.sort((a, b) => b.z - a.z)
-        return all
-    }
-    function seen(all, k, x) {
-        const y = all[k].y - 2
-        for (let j = 0; j < k; j++)
-            if (x >= all[j].x && x < all[j].x + all[j].w && y >= all[j].y && y < all[j].y + all[j].h) return false
-        return true
-    }
+    Windows { id: windows }
+    function ledges() { return windows.ledges() }
+    function seen(all, k, x) { return windows.seen(all, k, x, all[k].y - 2) }
     readonly property real floorY: {
         const free = Plasmoid.containment && Plasmoid.containment.availableScreenRect ? Plasmoid.containment.availableScreenRect : Qt.rect(0, 0, width, height)
         return Math.min(height, free.y + free.height)
@@ -83,6 +60,11 @@ Item {
             p.x = gateX; p.way = gateWay; p.y = -tall
         }
         p.vx = 0; p.vy = 0; p.doing = 0; p.on = ""; p.floor = false
+        p.home = time + 16 + 30 * Math.random(); p.leaving = false; p.through = false
+        if (visits && Math.random() < 0.25) {   // walking, from a side
+            p.x = p.way > 0 ? -tall / 2 : width + tall / 2; p.y = floorY; p.floor = true
+            set(p, 1, 3 + 4 * Math.random())
+        }
     }
     function leap(p, up) {
         p.doing = 0; p.vy = -up; p.on = ""; p.floor = false
@@ -93,21 +75,28 @@ Item {
     function step(dt) {
         time += dt
         const all = ledges()
-        if (folk.length < 18 && time >= next) {
+        if (folk.length < Math.max(1, Math.min(24, Math.round(many * 12 / 100))) && time >= next) {
             const p = { phase: 0, look: Math.floor(Math.random() * 8), until: 0 }
             drop(p, all)
             folk.push(p)
-            next = time + (rodents ? 0.9 : 0.5 + 1.2 * Math.random())
+            next = time + (rodents ? 0.9 : visits ? 1 + 4 * Math.random() : 0.5 + 1.2 * Math.random())
         }
         for (const p of folk) {
             p.phase += dt
+            if (visits && !p.leaving && p.doing !== 0 && time >= p.home) {   // off it goes
+                p.leaving = true; p.through = !p.floor && Math.random() < 0.55
+                p.way = p.x < width / 2 ? -1 : 1
+                if (p.doing !== 2) set(p, 1, 99)
+            }
+            if (p.leaving && (p.x < -tall || p.x > width + tall || p.y > height + tall * 1.5)) { p.gone = true; continue }
             if (p.doing === 0) {
                 p.vy = Math.min(rodents ? 120 : 520, p.vy + (rodents ? 375 : 1500) * dt)
                 const was = p.y
                 p.x += p.vx * dt; p.y += p.vy * dt
-                if (p.x < 0) { p.x = 0; p.way = 1; p.vx = Math.abs(p.vx) }
-                if (p.x > width) { p.x = width; p.way = -1; p.vx = -Math.abs(p.vx) }
-                if (p.vy > 0)
+                if (p.leaving && p.through) continue
+                if (p.x < 0 && !p.leaving) { p.x = 0; p.way = 1; p.vx = Math.abs(p.vx) }
+                if (p.x > width && !p.leaving) { p.x = width; p.way = -1; p.vx = -Math.abs(p.vx) }
+                if (p.vy > 0 && !p.leaving)
                     for (let k = 0; k < all.length; k++) {
                         const l = all[k]
                         if (p.x < l.x || p.x > l.x + l.w || was > l.y + 1 || p.y < l.y || l.y < tall * 0.7 || !seen(all, k, p.x)) continue
@@ -143,20 +132,26 @@ Item {
                 p.x += p.way * pace * dt
                 if (l) {
                     const off = p.x < l.x || p.x > l.x + l.w, hidden = !off && !seen(all, k, p.x + p.way * 6)
-                    if (off || p.x < 0 || p.x > width) {
+                    if (p.leaving) {
+                        if (off || hidden) leap(p, Math.random() < 0.5 ? 0 : 200)
+                    } else if (off || p.x < 0 || p.x > width) {
                         if (!off || (!rodents && Math.random() < 0.35)) { p.x = before; p.way = -p.way }
-                        else leap(p, rodents ? 0 : 180 + 160 * Math.random())
+                        else leap(p, rodents || (visits && Math.random() < 0.5) ? 0 : 180 + 160 * Math.random())
                     } else if (hidden) {
                         p.x = before
                         if (rodents || Math.random() < 0.5) p.way = -p.way
                         else leap(p, 420)
                     }
                 } else {
-                    if (p.x < 0 || p.x > width) {
+                    if (p.leaving) {
+                    } else if (visits && (p.x < 0 || p.x > width)) {
+                        if (p.way < 0 ? p.x < 0 : p.x > width) p.way = -p.way
+                    } else if (p.x < 0 || p.x > width) {
                         if (rodents || Math.random() < 0.75) { drop(p, all); continue }
                         p.x = before; p.way = -p.way
                     }
                     for (const o of all) {
+                        if (p.leaving) break
                         const side = p.way > 0 ? o.x : o.x + o.w
                         if ((before - side) * (p.x - side) > 0 || o.y > p.y - tall || o.y + o.h < p.y - tall * 0.5 || o.y < tall * 0.7) continue
                         if (!rodents && Math.random() < 0.55) { p.on = o.id; p.floor = false; set(p, 2, 99) }
@@ -164,7 +159,7 @@ Item {
                         break
                     }
                 }
-                if (p.doing === 1 && time >= p.until && !rodents) {
+                if (p.doing === 1 && time >= p.until && !rodents && !p.leaving) {
                     const r = Math.random()
                     if (r < 0.45) set(p, 3, 0.8 + 1.6 * Math.random())
                     else if (r < 0.6) set(p, 4, 1.5 + 2 * Math.random())
@@ -176,6 +171,7 @@ Item {
                 set(p, 1, 2 + 5 * Math.random())
             }
         }
+        if (folk.some(p => p.gone)) folk = folk.filter(p => !p.gone)
         shown.model = folk.length
         for (let i = 0; i < folk.length; i++) {
             const it = shown.itemAt(i), p = folk[i]
@@ -189,7 +185,8 @@ Item {
             it.turn = turns - Math.floor(turns)
         }
     }
-    onRodentsChanged: { folk = []; shown.model = 0 }
+    onKindChanged: { folk = []; shown.model = 0 }
+    onManyChanged: if (folk.length > Math.round(many * 12 / 100)) folk = folk.slice(0, Math.max(1, Math.round(many * 12 / 100)))
 
     Repeater {
         id: shown
@@ -198,7 +195,7 @@ Item {
             height: root.tall * 1.6
             visible: !root.empty
             blending: true
-            property real rodent: root.rodents ? 1 : 0
+            property real kind: root.kind
             property real doing: 0
             property real look: 0
             property real way: 1
@@ -213,7 +210,7 @@ Item {
         onTriggered: {
             since += Math.min(0.1, frameTime)
             if (since >= 1 / 41) {
-                root.step(Math.min(0.05, since))
+                root.step(Math.min(0.05, since * root.speed / 100))
                 since = 0
             }
         }

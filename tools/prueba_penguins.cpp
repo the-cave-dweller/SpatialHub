@@ -85,7 +85,7 @@ int main() {
   e.step(bare, 0.016, 2);
   CHECK(e.all.size() == 2, "fewer of them");
   Crowd m;
-  m.march = true;
+  m.march = true, m.kind = 1;
   bool file = true, slow = true;
   int walking = 0, sideways = 0, marched = 0;
   for (int f = 0; f < 60 * 60; f++) {
@@ -103,6 +103,65 @@ int main() {
   bool ok = pk.size() == 14 * 4;
   for (size_t i = 0; i + 3 < pk.size(); i += 4) ok = ok && (((int)pk[i + 3]) & 128) && pk[i + 2] >= 0.0f && (i == 0 || pk[i + 2] >= pk[i - 2]);
   CHECK(ok, "for the weave, the far ones first");
+  Crowd cats;
+  cats.kind = 2, cats.visits = true;
+  size_t most = 0, least = 99, sum = 0, n = 0;
+  int landed = 0, fell = 0, left = 0, below = 0;
+  for (int f = 0; f < 60 * 600; f++) {
+    const std::vector<One> before = cats.all;
+    cats.step(w, 1.0 / 60.0, 12);
+    if (f > 60 * 60) most = std::max(most, cats.all.size()), least = std::min(least, cats.all.size()), sum += cats.all.size(), n++;
+    for (const One &p : cats.all) {
+      for (const One &q : before)
+        if (q.look == p.look && std::fabs(q.phase + 1.0 / 60.0 - p.phase) < 1e-9 && std::fabs(q.x - p.x) < 40) landed += q.doing == kFall && p.doing == kWalk && !p.on.empty(), fell += !q.on.empty() && p.doing == kFall;
+      if (p.leaving) left++;
+      if (p.y > w.h) below++;
+    }
+  }
+  CHECK(landed > 30 && fell > 30, "kittens land on the windows from above, and fall from them");
+  CHECK(left > 0 && below > 0, "they leave, some of them by the bottom of the screen");
+  CHECK(most <= 12 && least < 9 && (double)sum / (double)n > 3.0, "and there are not always as many");
+  for (int kind = 0; kind < 2; kind++) {
+    Hider h;
+    h.kind = kind;
+    int looks = 0, sides = 0, gazes = 0;
+    std::set<std::string> whose;
+    bool onEdge = true, behind = true, all = false, starts = true;
+    std::string was;
+    for (int f = 0; f < 60 * 400; f++) {
+      h.step(w, 1.0 / 60.0, 60);
+      const Ledge *l = h.behind.empty() ? nullptr : Crowd::find(w, h.behind);
+      if (l) {
+        if (was != h.behind) looks++, whose.insert(h.behind), sides |= h.side > 0 ? 1 : h.side < 0 ? 2 : 4, starts = starts && h.out < 0.1;
+        onEdge = onEdge && (h.side == 0 ? h.y == l->y && h.x >= l->x && h.x <= l->x + l->w : h.x == (h.side > 0 ? l->x + l->w : l->x) && h.y >= l->y && h.y <= l->y + l->h);
+        behind = behind && h.depth < l->depth;
+        all = all || h.out > 0.95;
+        gazes |= 1 << h.gaze;
+      }
+      was = h.behind;
+    }
+    CHECK(looks > 20 && whose.size() >= 2 && sides == 7, "they peek from the windows, by the sides and over the top");
+    CHECK(onEdge && behind && starts, "from an edge, from behind, and they start hidden");
+    CHECK(all && gazes == 7, "the whole head comes out at times, and it looks to both sides");
+    h.step(World{}, 0.016, 60);
+    std::vector<float> one;
+    addHider(h, 0, 0, 100, one);
+    CHECK(one.empty(), "without its window there is none");
+  }
+  Hider two[2];
+  two[1].seed += 7919u;
+  int both = 0;
+  bool apart = true;
+  for (int f = 0; f < 60 * 400; f++) {
+    for (int k = 0; k < 2; k++) two[k].step(w, 1.0 / 60.0, 60, &two[1 - k]);
+    if (two[0].behind.empty() || two[1].behind.empty()) continue;
+    both++;
+    apart = apart && two[0].behind != two[1].behind && two[0].side != two[1].side;
+  }
+  CHECK(both > 60 && apart, "two of them, never at the same window nor at the same side");
+  std::vector<float> some = {1, 1, 0.8f, 1, 2, 2, 0.3f, 2, 3, 3, 0.5f, 3};
+  sortFolk(some);
+  CHECK(some[0] == 2 && some[4] == 3 && some[8] == 1 && some[11] == 1, "the far ones are drawn first");
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;
 }
