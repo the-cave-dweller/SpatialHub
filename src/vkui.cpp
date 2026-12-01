@@ -3313,30 +3313,44 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty())) vistas.push_back(i);
     const int nT = (int)vistas.size();
     const panellayout::Tabs how = panellayout::tabs(anchoC, nT);
-    int chosenT = -1;
-    for (int k = 0; k < nT; k++)
+    /* (v1.86) they are dragged to another place, like the options at the bottom; with one in the hand all are as wide */
+    tabsSeen_ = vistas;
+    int chosenT = -1, heldT = -1;
+    for (int k = 0; k < nT; k++) {
       if (vistas[(size_t)k] == st_.pestana) chosenT = k;
+      if (vistas[(size_t)k] == st_.movingTab) heldT = k;
+    }
+    if (heldT < 0) st_.movingTab = -1;
+    const int fallsT = heldT >= 0 ? tabSlot() : -1;
     const float tabsH = panellayout::kTabs * s;
-    const int underT = my_ >= arriba && my_ < arriba + tabsH ? panellayout::under((mx_ - izqC) / s, anchoC, nT, how, chosenT) : -1;
-    const std::vector<panellayout::Span> spans = panellayout::spread(anchoC, nT, how, chosenT, underT);
+    const int underT = heldT >= 0 ? -1 : my_ >= arriba && my_ < arriba + tabsH ? panellayout::under((mx_ - izqC) / s, anchoC, nT, how, chosenT) : -1;
+    const std::vector<panellayout::Span> spans = panellayout::spread(anchoC, nT, how, heldT >= 0 ? -1 : chosenT, underT);
     panelPestanas_.assign(st_.pestanas.size(), fuera);
     panelPinPestana_.assign(st_.pestanas.size(), fuera), pinPestanaHov_ = -1;
     const Rect *iconoPest[6] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_};   /* (v1.18) and the effects */
     auto nombrePest = [&](int i) { return i == 0 ? std::string(idioma::tr("3D")) : st_.pestanas[(size_t)i]; };
     Rect rayaPuesta{-10.0f, -10.0f, 0.0f, 0.0f};
-    for (int k = 0; k < nT; k++) {
+    auto tab = [&](int k) {
       const int i = vistas[(size_t)k];
-      const Rect t{izqC + spans[(size_t)k].x * s, arriba, spans[(size_t)k].w * s, tabsH};   /* where it is clicked */
+      const bool moving = k == heldT;
+      int at = k;
+      if (heldT >= 0) {   /* the others make room where it would fall */
+        at = k < heldT ? k : k - 1;
+        if (moving) at = fallsT;
+        else if (at >= fallsT) at++;
+      }
+      const Rect t{izqC + spans[(size_t)at].x * s, arriba, spans[(size_t)at].w * s, tabsH};   /* where it is clicked */
       panelPestanas_[(size_t)i] = t;
       const bool gris = ((size_t)i < st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0);
-      const bool puesta = i == st_.pestana, over = k == underT, hov = over && !gris;
+      const bool puesta = i == st_.pestana, over = k == underT || moving, hov = over && !gris;
       const float tenueT = gris ? 0.38f : 1.0f;
       /* (v1.18) the tile lightens with the mouse and goes to the set one's background little by little; the icon takes the
          accent when chosen. The set one's line does not jump: it slides from the previous to the new one */
       const float rh = realce(clv(44, (uint64_t)i), hov && !puesta), rp = anima(clv(45, (uint64_t)i), puesta ? 1.0f : 0.0f, 0.070f);
       /* (v1.79) with icons alone, the chosen one and the one under the mouse open, and the others make room */
       Rect d = t;
-      if (how == panellayout::Tabs::Icons) d.x = izqC + anima(clv(100, (uint64_t)i), t.x - izqC, still, 160.0f * s), d.w = anima(clv(101, (uint64_t)i), t.w, still, 160.0f * s);
+      d.x = izqC + anima(clv(100, (uint64_t)i), moving ? std::max(0.0f, std::min(anchoC * s - t.w, mx_ - movingGrab_ - izqC)) : t.x - izqC, moving ? 0.001f : still, 240.0f * s);
+      d.w = anima(clv(101, (uint64_t)i), t.w, still, 160.0f * s);
       const float open = anima(clv(102, (uint64_t)i), how != panellayout::Tabs::Icons || puesta || over ? 1.0f : 0.0f, 0.060f);
       const std::string nota = gris ? std::string(idioma::tr(st_.sin3D && i == 0 ? "Monitor 2D" : (i == 4 || i == 5) ? "Con un juego o un vídeo" : "En el escritorio"))
                                     : ((size_t)i < st_.pestanasNota.size() ? st_.pestanasNota[(size_t)i] : std::string());
@@ -3347,8 +3361,18 @@ void Hud::dibujaPanel(int vw, int vh) {
       } else {
         mask9(d, 1, 6.0f * s, mezcla(canalMezcla(pal_.elevado, pal_.control, 0, rh), hex(pal_.suave, 0), rp),
               mezcla(canalMezcla(pal_.elevado, pal_.control, 1, rh), hex(pal_.suave, 1), rp),
-              mezcla(canalMezcla(pal_.elevado, pal_.control, 2, rh), hex(pal_.suave, 2), rp), 0.97f);
+              mezcla(canalMezcla(pal_.elevado, pal_.control, 2, rh), hex(pal_.suave, 2), rp), moving ? 1.0f : 0.97f);
       }
+      if (moving) {   /* its edge, in the accent */
+        for (const Rect &e : {Rect{d.x, d.y, d.w, 1.5f}, Rect{d.x, d.y + d.h - 1.5f, d.w, 1.5f}, Rect{d.x, d.y, 1.5f, d.h}, Rect{d.x + d.w - 1.5f, d.y, 1.5f, d.h}})
+          relleno(e, 0.0f, pal_.acento, 1.0f);
+      }
+      /* with the mouse on it, the dots it is taken by, like the options' */
+      const float rd = anima(clv(109, (uint64_t)i), over && nT > 1 && open > 0.5f ? 1.0f : 0.0f, 0.060f);
+      if (rd > 0.01f)
+        for (int fy = 0; fy < 3; fy++)
+          for (int fx = 0; fx < 2; fx++)
+            mask9({d.x + (4.0f + 4.0f * (float)fx) * s, d.y + (19.5f + 5.5f * (float)fy) * s, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2], (moving ? 0.90f : 0.40f) * rd);
       if (puesta) rayaPuesta = {d.x, d.y + d.h - 3.0f * s, d.w, 3.0f * s};
       if (i < 6) {
         const float ix = d.x + mezcla((d.w - 24.0f * s) * 0.5f, 16.0f * s, open);
@@ -3361,7 +3385,7 @@ void Hud::dibujaPanel(int vw, int vh) {
          orilla»: no longer with the mouse anywhere on the tile, only next to that corner) */
       const Rect pin{t.x + t.w - 22.0f * s, t.y + 4.0f * s, 18.0f * s, 18.0f * s};
       const bool juntoAlPin = over && mx_ >= pin.x - 12.0f * s && my_ <= pin.y + pin.h + 8.0f * s;
-      const bool withPin = !gris && (i == st_.pestanaInicio || juntoAlPin);
+      const bool withPin = !gris && heldT < 0 && (i == st_.pestanaInicio || juntoAlPin);
       if (open > 0.01f) {
         const float x = d.x + 52.0f * s, room = t.w - 52.0f * s - (withPin ? 26.0f : 10.0f) * s;
         fuente_ = hayBarlow_ ? 2 : 0;
@@ -3380,7 +3404,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         icono({pin.x + 3.0f * s, pin.y + 3.0f * s, 12.0f * s, 12.0f * s}, icoPin_, esInicio ? accent[0] : ink[0], esInicio ? accent[1] : ink[1],
               esInicio ? accent[2] : ink[2], esInicio ? 1.0f : (hp ? 0.90f : 0.45f));
       }
-    }
+    };
+    for (int k = 0; k < nT; k++)
+      if (k != heldT) tab(k);
+    if (heldT >= 0) tab(heldT);   /* the one in the hand, on top */
     if (rayaPuesta.w > 0.0f) {
       const float rx = anima(clv(46), rayaPuesta.x - izqC, still, 240.0f * s), rw = anima(clv(47), rayaPuesta.w, still, 240.0f * s);
       relleno({izqC + rx, rayaPuesta.y, rw, rayaPuesta.h}, 0.0f, pal_.acento, 1.0f);
@@ -4043,12 +4070,12 @@ void Hud::dibujaPanel(int vw, int vh) {
           const float w = textWidth(it.opciones[k], 13.5f) + 26.0f;
           const Rect o{ox, caja.y + 3.0f, w, 28.0f};
           z.subs.push_back(o);
-          const bool puesta = (int)k == it.elegido, ho = dentro && o.inside(mx_, my_);
+          const bool puesta = (int)k == it.elegido, grey = k < it.estadosOpc.size() && it.estadosOpc[k] == 2, ho = dentro && !grey && o.inside(mx_, my_);
           const float ro = realce(clv(15, kf, k), ho && !puesta), rp = anima(clv(16, kf, k), puesta ? 1.0f : 0.0f, 0.060f);
           if (ro > 0.004f) mask9(o, 0, R(14.0f), 1.0f, 1.0f, 1.0f, 0.10f * ro);
           const bool sobreAc = puesta && !marco;
           text(it.opciones[k], o.x + o.w * 0.5f, o.y + 5.5f, 13.5f, sobreAc ? tinta[0] : ink[0], sobreAc ? tinta[1] : ink[1],
-               sobreAc ? tinta[2] : ink[2], 0.70f + 0.30f * std::max(ro, rp), true);
+               sobreAc ? tinta[2] : ink[2], grey ? 0.30f : 0.70f + 0.30f * std::max(ro, rp), true);
           ox += w;
         }
         break;
@@ -4854,6 +4881,22 @@ void Hud::grabTile(int k, float mx) {
   st_.movingTile = k;
   movingGrab_ = mx / sc_ - panelTeselas_[(size_t)k].x;
 }
+int Hud::tabAt(float mx, float my) const {
+  if (!st_.panel || !st_.marco) return -1;
+  for (size_t i = 0; i < panelPestanas_.size(); i++)
+    if (panelPestanas_[i].inside(mx / sc_, my / sc_)) return (int)i;
+  return -1;
+}
+void Hud::grabTab(int i, float mx) {
+  if (i < 0 || (size_t)i >= panelPestanas_.size() || tabsSeen_.size() < 2) return;
+  st_.movingTab = i;
+  movingGrab_ = std::min(mx / sc_ - panelPestanas_[(size_t)i].x, panellayout::share(contentW_, (int)tabsSeen_.size()) * contentS_);
+}
+int Hud::tabSlot() const {
+  const int n = (int)tabsSeen_.size();
+  if (st_.movingTab < 0 || n < 1) return -1;
+  return panellayout::place((mx_ - movingGrab_ - contentX_) / std::max(0.01f, contentS_) + 0.5f * panellayout::share(contentW_, n), contentW_, n);
+}
 int Hud::tileSlot() const {
   const int n = (int)st_.teselas.size();
   if (st_.movingTile < 0 || n < 1) return -1;
@@ -4938,7 +4981,8 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
     if (sub) *sub = 0;
     return HitPanelPestana;
   }
-  if (panelIdioma_.inside(mx, my)) return HitPanelIdioma;
+  /* (v1.86) not `panelIdioma_`: it is the place of its tile, which is hit as a tile further down. Answered here, it could not be dragged
+     (Rodolfo: «no me deja arrastrar la pestaña de idioma») */
   if (panelActualizar_.inside(mx, my)) return HitPanelActualizar;
   if (panelCopiar_.inside(mx, my)) return HitPanelCopiar;
   for (size_t i = 0; i < panelPinPestana_.size(); i++)   /* (v1.18) the tab's pin, before the tab */
@@ -5018,6 +5062,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
       case ItemPanel::Opciones:
         for (size_t k = 0; k < z.subs.size(); k++)
           if (z.subs[k].inside(mx, my)) {
+            if (k < it.estadosOpc.size() && it.estadosOpc[k] == 2) return HitPanel;   /* (v1.86) in grey */
             if (sub) *sub = (int)k;
             return HitPanelItem;
           }

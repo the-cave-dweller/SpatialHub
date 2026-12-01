@@ -43,7 +43,7 @@ extern char **environ;
 #include "shaderhub.h"    /* (v1.18) ShaderHub's performance mode */
 #include "reescala.h"     /* (v1.18) the videos' upscaling */
 #include "integraciones.h"
-#include "paramspropios.h"   /* (v1.18) the parameters the user adds in Integraciones */
+#include "ownlist.h"   /* (v1.18, v1.86) what the user adds in Integraciones: parameters, commands and options */
 #include "mako.h"   /* (v1.18) MAKO FG: its install button, next to ENABLE_MAKO */
 #include "attract.h"   /* (v1.72) the covers' colour */
 #include "games_order.h"   /* (v1.74) */
@@ -1420,6 +1420,19 @@ std::vector<std::string> idsDe(const std::vector<Juego> &juegos) {
   return ids;
 }
 
+std::string nombreDeJuego(const std::vector<Juego> &juegos, const std::string &app);
+
+/* (v1.86) a cross that gives something of a game back to everybody's: the first click arms it for 12 s and the second one does it */
+std::string g_resetWhat;
+long g_resetUntil = 0;
+bool armedReset(const std::string &what) { return g_resetWhat == what && (long)std::time(nullptr) < g_resetUntil; }
+bool armReset(const std::string &what, std::string *aviso) {
+  const bool armed = armedReset(what);
+  g_resetWhat = armed ? std::string() : what, g_resetUntil = armed ? 0 : (long)std::time(nullptr) + 12;
+  if (!armed && aviso) *aviso = idioma::tr("¿seguro? pica otra vez en los próximos 12 segundos");
+  return armed;
+}
+
 /* what is said in the footer after saving a change */
 std::string dichoDe(const integ::Resultado &r) {
   if (!r.ok) return idioma::trf("guardado, pero no se pudo escribir en Steam: {}", {r.error});
@@ -1430,17 +1443,19 @@ std::string dichoDe(const integ::Resultado &r) {
 }
 
 /* changes a key (in all or in the set game) and takes it to Steam */
-/* (v1.18) the list of the user's parameters (paramspropios.h) and what was detected on clicking «Detectar» */
-std::vector<std::string> leerPropios() {
+/* (v1.18) the lists of what the user adds (ownlist.h) and what was detected on clicking «Detectar» */
+/* the parameters' was once in the state; the other lists never were */
+std::string ownPath(ownlist::Kind k) { return k == ownlist::kVariables ? rutaAjusteOdyssey("integraciones-propias") : rutaConfigOdyssey(ownlist::about(k).file); }
+std::vector<std::string> readOwn(ownlist::Kind k) {
   std::string t;
-  readSmallFile(rutaAjusteOdyssey("integraciones-propias"), t);
-  return paramspropios::deTexto(t);
+  readSmallFile(ownPath(k), t);
+  return ownlist::fromText(k, t);
 }
-bool guardarPropios(const std::vector<std::string> &v) {
-  const std::string r = rutaAjusteOdyssey("integraciones-propias");
+bool saveOwn(ownlist::Kind k, const std::vector<std::string> &v) {
+  const std::string r = ownPath(k);
   FILE *f = std::fopen((r + ".nuevo").c_str(), "we");
   if (!f) return false;
-  const std::string t = paramspropios::aTexto(v);
+  const std::string t = ownlist::toText(k, v);
   const bool ok = std::fwrite(t.data(), 1, t.size(), f) == t.size();
   return std::fclose(f) == 0 && ok && std::rename((r + ".nuevo").c_str(), r.c_str()) == 0;
 }
@@ -1470,15 +1485,89 @@ static bool es1610(const std::string &m) {
   return std::sscanf(m.c_str(), "%dx%d", &w, &h) == 2 && w > 0 && h * 16 == w * 10;
 }
 
-/* (v1.18) the resolutions MAKO can draw at for an output of that height: the usual ones between half and the whole (MAKO
-   upscales from 1 to 2 times) */
-static std::vector<const integ::Resolucion *> resolucionesDeMako(double altoSalida) {
-  std::vector<const integ::Resolucion *> v;
-  for (const integ::Resolucion &x : integ::resoluciones()) {
-    int w = 0, h = 0;
-    if (std::sscanf(x.medida, "%dx%d", &w, &h) == 2 && h > 0 && altoSalida / h >= 0.999 && altoSalida / h <= 2.001) v.push_back(&x);
+/* ---- (v1.86) the sizes, for RESOLUCIÓN. Rodolfo: «que las opciones de resolucion sean lo mas sencillas posibles» ---- */
+static bool sizeOf(const std::string &m, int &w, int &h) { return std::sscanf(m.c_str(), "%dx%d", &w, &h) == 2 && w > 0 && h > 0; }
+static bool sameShape(const std::string &a, const std::string &b) {
+  int aw = 0, ah = 0, bw = 0, bh = 0;
+  if (!sizeOf(a, aw, ah) || !sizeOf(b, bw, bh)) return false;
+  return std::fabs((double)aw / ah - (double)bw / bh) < 0.02;
+}
+/* the usual abbreviation (the 16:10 version has its 16:9's), or the numbers */
+static std::string sizeName(const std::string &m) {
+  for (const integ::Resolucion &x : integ::resoluciones())
+    if (m == x.medida || medidaA(m, false) == x.medida) return x.abrev;
+  std::string t = m;
+  if (const size_t x = t.find('x'); x != std::string::npos) t.replace(x, 1, "×");
+  return t.empty() ? std::string("—") : t;
+}
+static std::string sizeText(const std::string &m) {
+  std::string t = m;
+  if (const size_t x = t.find('x'); x != std::string::npos) t.replace(x, 1, " × ");
+  return t;
+}
+static const std::vector<pantallas::Pantalla> &seenScreens();   /* further down */
+/* a connected screen's: the one of its EDID and, if it has a bigger one of the same shape (a CRT), the biggest */
+static std::vector<std::string> sizesOfScreen(const pantallas::Pantalla &p) {
+  std::vector<std::string> v;
+  if (p.ancho <= 0 || p.alto <= 0) return v;
+  const std::string own = std::to_string(p.ancho) + "x" + std::to_string(p.alto);
+  v.push_back(own);
+  std::error_code ec;
+  std::string biggest = own;
+  for (const auto &d : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+    const std::string n = d.path().filename().string();
+    const size_t dash = n.find('-');
+    std::string modes;
+    if (dash == std::string::npos || n.substr(dash + 1) != p.conector || !readSmallFile(d.path().string() + "/modes", modes)) continue;
+    std::istringstream in(modes);
+    std::string m;
+    int w = 0, h = 0, bw = 0, bh = 0;
+    while (in >> m)
+      if (sizeOf(m, w, h) && sizeOf(biggest, bw, bh) && w > bw && sameShape(m, own)) biggest = std::to_string(w) + "x" + std::to_string(h);
   }
+  if (biggest != own) v.push_back(biggest);
   return v;
+}
+/* where it can be shown: the connected screens', from the smallest, and the one that is set */
+static std::vector<std::string> outputSizes(const std::string &current) {
+  std::vector<std::string> v;
+  for (const pantallas::Pantalla &p : seenScreens())
+    for (const std::string &m : sizesOfScreen(p)) v.push_back(m);
+  if (!current.empty()) v.push_back(current);
+  auto width = [](const std::string &m) { return std::atoi(m.c_str()); };
+  std::sort(v.begin(), v.end(), [&](const std::string &a, const std::string &b) { return width(a) != width(b) ? width(a) < width(b) : a < b; });
+  v.erase(std::unique(v.begin(), v.end()), v.end());
+  return v;
+}
+/* what the game can draw at for that output: down to 2.5 times less (MAKO, 2); bigger than it, the two next ones, and only without
+   upscaling. And the one that is set, if it is not any of those */
+static std::vector<std::string> renderSizes(const std::string &current, const std::string &output, bool gamescope, bool mako) {
+  std::vector<std::string> v;
+  int ow = 0, oh = 0, w = 0, h = 0;
+  const bool known = sizeOf(output, ow, oh), upscaling = gamescope || mako;
+  const bool tall = es1610(current) || es1610(output);   /* (v1.18) in 16:10, the same ones but taller */
+  if (known && (double)ow / oh > 1.9) {   /* a wide screen: the same shape, at the usual heights */
+    for (const int k : {720, 900, 1080, 1440, 2160})
+      if (k < oh && (double)oh / k <= (mako ? 2.001 : 2.501)) v.push_back(std::to_string((int)std::lround((double)k * ow / oh / 2.0) * 2) + "x" + std::to_string(k));
+    if (!upscaling) v.push_back(output);
+  } else {
+    int above = 0;
+    for (const integ::Resolucion &x : integ::resoluciones()) {
+      if (!sizeOf(x.medida, w, h)) continue;
+      const std::string m = medidaA(x.medida, tall);
+      sizeOf(m, w, h);
+      const bool smaller = !known || (long)w * h < (long)ow * oh;
+      if (known && smaller && (double)oh / h > (mako ? 2.001 : 2.501)) continue;
+      if (!smaller && upscaling) continue;
+      if (!smaller && m != output && above++ >= 2) continue;
+      v.push_back(m);
+    }
+  }
+  if (!current.empty() && std::find(v.begin(), v.end(), current) == v.end()) v.push_back(current);
+  return v;
+}
+static bool scalesWithMako(const std::vector<std::string> &exes) {
+  return !exes.empty() && std::all_of(exes.begin(), exes.end(), [](const std::string &x) { return mako::leer(x).escala; });
 }
 
 /* (v1.18) the MAKO factor of each game that upscales with it, to the one due for its resolutions (integ::factorMako).
@@ -1521,6 +1610,36 @@ bool cambiarIntegracion(const std::string &clave, const std::string &valor, cons
   }
   if (clave == "render" || clave == "salida") ataFactorMako(juegos, nullptr);   /* (v1.18) MAKO's factor goes with them */
   if (aviso) *aviso = dichoDe(integ::aplicar(ids, true));
+  return true;
+}
+
+/* (v1.86) pieces to one of the user's lists, and on in what is being looked at (everybody's or a game's) */
+static bool addOwn(ownlist::Kind k, const std::vector<std::string> &typed, const integ::Ajustes &ef, const std::vector<Juego> &juegos, std::string *aviso) {
+  const char *key = ownlist::about(k).key;
+  std::vector<std::string> list = readOwn(k);
+  const std::string before = ef.count(key) ? ef.at(key) : std::string();
+  std::string value = before, added;
+  for (const std::string &piece : typed) {
+    const ownlist::Why why = ownlist::check(k, piece);
+    if (why != ownlist::kOk) {
+      if (aviso)
+        *aviso = why == ownlist::kNotVariable ? idioma::trf("{} no vale: ha de ser VARIABLE=valor", {piece})
+                 : why == ownlist::kIsVariable ? idioma::trf("{} es un parámetro: va en su lista", {piece})
+                 : why == ownlist::kNotCommand ? idioma::trf("{} es una opción, no un comando", {piece})
+                 : why == ownlist::kNotFlag    ? idioma::trf("{} no vale: las opciones de gamescope empiezan por un guion", {piece})
+                 : why == ownlist::kHasRow     ? idioma::trf("{} ya tiene su propio ajuste en esta pestaña", {piece})
+                                               : idioma::trf("{} no vale: la línea de Steam no puede llevarlo", {piece});
+      return true;
+    }
+    if (std::find(list.begin(), list.end(), piece) == list.end()) list.push_back(piece);
+    value = ownlist::with(k, value, list, piece, true);
+    added += (added.empty() ? "" : ", ") + piece;
+  }
+  if (added.empty()) return true;
+  if (!saveOwn(k, list)) return false;
+  std::string said;
+  if (value != before) cambiarIntegracion(key, value, juegos, &said);
+  if (aviso) *aviso = idioma::trf("{} añadido y encendido", {added}) + (said.empty() ? "" : " · " + said);
   return true;
 }
 
@@ -1604,14 +1723,43 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     pon(it, std::string("integ:") + clave);
     return st.items.size() - 1;
   };
-  auto campo = [&](const char *clave, const std::string &rotulo, const char *ejemplo, const std::string &ayuda) {
-    Hud::ItemPanel it;
-    it.tipo = Hud::ItemPanel::Texto, it.rotulo = rotulo, it.nota = ejemplo, it.ayuda = ayuda;
-    it.propio = propio(clave);
-    const std::string id = std::string("integ:") + clave;
-    if (g_edit.id == id) it.valorTexto = g_edit.texto, it.cursor = (int)g_edit.cursor, it.seleccion = g_edit.todo;
-    else it.valorTexto = val(clave);
-    pon(it, id);
+  /* (v1.86) one of the lists of what the user adds (ownlist.h): a row per piece with its checkbox and its cross, those that were found (if
+     «Detectar» was clicked) and the field to add one */
+  auto ownRows = [&](ownlist::Kind k, const std::string &label, const char *example, const std::string &help) {
+    const std::vector<std::string> list = readOwn(k);
+    const std::string value = val(ownlist::about(k).key), id = std::to_string((int)k);
+    const bool mine = propio(ownlist::about(k).key);
+    const std::vector<ownlist::Piece> set = ownlist::pieces(k, value, list);
+    auto row = [&](const std::string &piece, bool on, const std::string &about) {
+      Hud::ItemPanel it;
+      it.tipo = Hud::ItemPanel::Interruptor, it.rotulo = piece, it.valor = on, it.ayuda = about, it.borrable = true, it.propio = mine;
+      pon(it, "integ:own:" + id + ":" + piece);
+    };
+    for (const std::string &piece : list)
+      row(piece, std::any_of(set.begin(), set.end(), [&](const ownlist::Piece &p) { return p.text == piece; }), idioma::tr("Lo añadiste tú: su aspa lo quita de la lista y de todos los juegos"));
+    for (const ownlist::Piece &p : set)
+      if (!p.listed) row(p.text, true, idioma::tr("Venía en la línea de Steam: su aspa lo quita de ella"));
+    if (g_integDetectado) {
+      std::vector<integ::Detectado> found;
+      for (const integ::Detectado &d : integ::detect(k, e))
+        if (std::find(list.begin(), list.end(), d.pieza) == list.end() && !ownlist::isSet(k, value, list, d.pieza)) found.push_back(d);
+      if (!found.empty()) {
+        Hud::ItemPanel dsp;
+        dsp.tipo = Hud::ItemPanel::Desplegable, dsp.elegido = -1;
+        dsp.valorTexto = idioma::trf("Añadir uno de los {} encontrados…", {std::to_string(found.size())});
+        std::string idd = "lista:integ-own" + id;
+        for (const integ::Detectado &d : found) {
+          dsp.opciones.push_back(d.pieza), dsp.ayudas.push_back(d.origen == "Steam" ? std::string(idioma::tr("de una línea de Steam")) : d.origen);
+          dsp.estadosOpc.push_back(0);
+          idd += '\x1f' + std::string("integ:ownadd:") + id + ":" + d.pieza;
+        }
+        pon(dsp, idd);
+      }
+    }
+    Hud::ItemPanel tx;
+    tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = label, tx.nota = example, tx.ayuda = help;
+    if (g_edit.id == "integ:ownnew:" + id) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
+    pon(tx, "integ:ownnew:" + id);
   };
   Hud::ItemPanel sec;
   sec.tipo = Hud::ItemPanel::Seccion;
@@ -1655,6 +1803,9 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
      MAKO's goes in the game's profile (mako.h), so it is chosen game by game */
   /* (v1.38) above PARAMETROS and a drop-down (Rodolfo: «mueve upscaling sobre los parametros y que ese sea dropdown»):
      folded by default, and what is set on the right */
+  /* (v1.86) RESOLUTION, all of it here (Rodolfo: «que las opciones de resolucion sean lo mas sencillas posibles, y que los menus que
+     dependan de otros se muestren / oculten de acuerdo a ello»). The sizes were in GAMESCOPE, which folds away when it is off, and MAKO's
+     note sent there for the output one. Each row only with what it depends on: without gamescope or MAKO, only what to upscale with */
   {
     /* (v1.18) in «todos los juegos», MAKO's goes to the profiles of all the games whose executable is known (MAKO has no
        profile for all). Rodolfo: «al presionar reescalado por mako ofrece instalarlo, o no hace nada»: only a note below
@@ -1662,13 +1813,13 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     const std::vector<std::string> exesEsc = exesDeMako(e, jid, juegos);
     const std::string exeEsc = exesEsc.empty() ? std::string() : exesEsc.front();
     const mako::Perfil pe = exeEsc.empty() ? mako::Perfil{} : mako::leer(exeEsc);
-    bool todosConMako = !exesEsc.empty();
-    for (const std::string &x : exesEsc) todosConMako = todosConMako && mako::leer(x).escala;
-    const bool conGs = val("reescalado") == "1", conMako = !conGs && todosConMako;
+    const bool conGs = val("reescalado") == "1", conMako = !conGs && scalesWithMako(exesEsc), gsOn = val("gamescope") == "1";
+    const std::string sizes = gsOn || conMako ? sizeName(val("render")) + " → " + sizeName(val("salida")) : std::string();
     Hud::ItemPanel se;
-    se.tipo = Hud::ItemPanel::Seccion, se.rotulo = idioma::tr("REESCALADO"), se.plegable = true;
+    se.tipo = Hud::ItemPanel::Seccion, se.rotulo = idioma::tr("RESOLUCIÓN"), se.plegable = true;
     se.valor = seccionesAbiertas().count("integ-reescalado") > 0;
-    se.nota = conGs ? std::string(val("filtro") == "nis" ? "Gamescope · NIS" : "Gamescope · FSR") : conMako ? std::string("MAKO") : std::string(idioma::tr("Nada"));
+    se.nota = conGs ? std::string(val("filtro") == "nis" ? "Gamescope · NIS" : "Gamescope · FSR") : conMako ? std::string("MAKO") : gsOn ? std::string("Gamescope") : std::string(idioma::tr("La del juego"));
+    if (!sizes.empty()) se.nota += " · " + sizes;
     pon(se, "plegar:integ-reescalado");
     Hud::ItemPanel r;
     r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Reescalar con"), r.opciones = {idioma::tr("Nada"), "Gamescope", "MAKO"};
@@ -1676,7 +1827,28 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
                 idioma::tr("Gamescope dibuja el juego más pequeño y lo sube con FSR o NIS (pone gamescope y quita el reescalado de MAKO)"),
                 idioma::tr("MAKO dibuja el juego más pequeño y lo sube dentro del propio juego, sin gamescope (si estaba puesto, lo quita)")};
     r.elegido = conGs ? 1 : conMako ? 2 : 0, r.propio = propio("reescalado") || conMako;
+    /* (v1.86) what cannot be chosen, in grey, and its help says what is missing (before, a note below and a click that did nothing) */
+    r.estadosOpc = {0, integ::instalado("gamescope") || conGs ? 0 : 2, conMako || (mako::instalado() && !exeEsc.empty()) ? 0 : 2};
+    if (r.estadosOpc[1]) r.ayudas[1] = idioma::tr("Hace falta tener gamescope instalado");
+    if (r.estadosOpc[2])
+      r.ayudas[2] = mako::instalado() ? idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).") : idioma::tr("Con MAKO: hace falta tener MAKO instalado.");
     if (se.valor) pon(r, "integ:reescalar");
+    if (se.valor && (gsOn || conMako)) {
+      auto sizeRow = [&](const char *key, const std::string &label, const std::vector<std::string> &choices, const std::string &help) {
+        Hud::ItemPanel x;
+        x.tipo = Hud::ItemPanel::Opciones, x.rotulo = label, x.elegido = -1, x.propio = propio(key), x.ayuda = help;
+        for (const std::string &m : choices) {
+          if (m == val(key)) x.elegido = (int)x.opciones.size();
+          x.opciones.push_back(sizeName(m));
+          x.ayudas.push_back(sizeText(m) + (conMako ? std::string() : std::strcmp(key, "render") == 0 ? std::string(" · -w -h") : std::string(" · -W -H")));
+        }
+        pon(x, std::string("integ:") + key);
+      };
+      sizeRow("render", idioma::tr("Resolución del juego"), renderSizes(val("render"), val("salida"), conGs, conMako), idioma::tr("A la que dibuja el juego"));
+      /* only with more than one to choose from: the connected screens' and the one it carries */
+      const std::vector<std::string> outs = outputSizes(val("salida"));
+      if (outs.size() > 1) sizeRow("salida", idioma::tr("Resolución final"), outs, idioma::tr("La de la pantalla a la que va el juego"));
+    }
     if (!se.valor) {
       /* folded */
     } else if (conGs) {
@@ -1693,38 +1865,11 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
                   idioma::tr(hayLs ? "El de Lossless Scaling, calidad" : "El de Lossless Scaling: hace falta tenerlo instalado en Steam"),
                   idioma::tr(hayLs ? "El de Lossless Scaling, más ligero" : "El de Lossless Scaling: hace falta tenerlo instalado en Steam")};
       m.elegido = pe.escalaMetodo == "ls1" ? 1 : pe.escalaMetodo == "ls1-performance" ? 2 : 0;
+      /* (v1.86) Rodolfo: «que los metodos de losless scaling en mako esten grayed out y el cursor muestre que debe de estar instalado» */
+      if (!hayLs) m.estadosOpc = {0, 2, 2};
       pon(m, "integ:mako_metodo");
-      /* (v1.18) the factor is no longer chosen on its own: it comes from the resolutions (integ::factorMako). With
-         gamescope, from its own (render and output, in GAMESCOPE); without it, from a row of resolution buttons right here,
-         with the usual output one (the screen's). Rodolfo: «que los botones de factor esten ligados a la resolucion de
-         gamescope, para no confundir y poder quitarlos [...] o que si no se usa gamescope igual puedas seleccionarlo en
-         botones simples» */
-      {
-        int sw = 0, sh = 0;
-        std::sscanf(val("salida").c_str(), "%dx%d", &sw, &sh);
-        const double fac = integ::factorMako(ef);
-        if (val("gamescope") == "1") {
-          Hud::ItemPanel nf;
-          nf.tipo = Hud::ItemPanel::Nota;
-          nf.rotulo = idioma::trf("MAKO sube ×{}: de la resolución de renderizado a la de salida, las de GAMESCOPE", {conDecimal(fac > 0.0 ? fac : pe.escalaFactor, 2)});
-          pon(nf, "");
-        } else {
-          Hud::ItemPanel fa;
-          fa.tipo = Hud::ItemPanel::Opciones, fa.rotulo = idioma::tr("Resolución de renderizado"), fa.elegido = -1, fa.propio = propio("render");
-          for (const integ::Resolucion *x : resolucionesDeMako((double)sh)) {
-            int w = 0, h = 0;
-            std::sscanf(x->medida, "%dx%d", &w, &h);
-            if (val("render") == x->medida) fa.elegido = (int)fa.opciones.size();
-            fa.opciones.push_back(x->abrev);
-            fa.ayudas.push_back(std::to_string(w) + " × " + std::to_string(h) + " · ×" + conDecimal(h > 0 ? (double)sh / h : 1.0, 2));
-          }
-          if (!fa.opciones.empty()) pon(fa, "integ:mako_render");
-          Hud::ItemPanel nf;
-          nf.tipo = Hud::ItemPanel::Nota;
-          nf.rotulo = idioma::trf("MAKO sube ×{} hasta {} × {} (la resolución de salida, en GAMESCOPE)", {conDecimal(fac > 0.0 ? fac : pe.escalaFactor, 2), std::to_string(sw), std::to_string(sh)});
-          pon(nf, "");
-        }
-      }
+      /* (v1.18) the factor is no longer chosen on its own: it comes from the resolutions (integ::factorMako). Rodolfo: «que los botones
+         de factor esten ligados a la resolucion de gamescope, para no confundir y poder quitarlos» */
       Hud::ItemPanel ni;
       ni.tipo = Hud::ItemPanel::Opciones, ni.rotulo = idioma::tr("Nitidez"), ni.opciones = {"0,3", "0,5", "0,8", "1"};
       const double ns[4] = {0.3, 0.5, 0.8, 1.0};
@@ -1733,19 +1878,43 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
         if (std::fabs(pe.escalaNitidez - ns[k]) < 0.01) ni.elegido = k;
       if (ni.elegido < 0) ni.elegido = 4, ni.opciones.push_back(conDecimal(pe.escalaNitidez, 2));
       pon(ni, "integ:mako_nitidez");
+      const double fac = integ::factorMako(ef);
       Hud::ItemPanel nm;
       nm.tipo = Hud::ItemPanel::Nota;
-      nm.rotulo = (jid.empty() ? idioma::trf("{} juegos", {std::to_string(exesEsc.size())}) : exeEsc) + " · " +
+      nm.rotulo = idioma::trf("MAKO sube ×{}", {conDecimal(fac > 0.0 ? fac : pe.escalaFactor, 2)}) + " · " +
+                  (jid.empty() ? idioma::trf("{} juegos", {std::to_string(exesEsc.size())}) : exeEsc) + " · " +
                   std::string(idioma::tr("va en su perfil de MAKO; se aplica al abrir el juego"));
       pon(nm, "");
     }
-    if (se.valor && !conMako) {
-      /* why MAKO cannot be chosen here, if it cannot */
-      Hud::ItemPanel nn;
-      nn.tipo = Hud::ItemPanel::Nota;
-      if (!mako::instalado()) nn.rotulo = idioma::tr("Con MAKO: hace falta tener MAKO instalado.");
-      else if (exeEsc.empty()) nn.rotulo = idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).");
-      if (!nn.rotulo.empty()) pon(nn, "");
+    if (se.valor && gsOn) {
+      /* (v1.86) with the same shape in both there is nothing to fit: the row only comes out when they differ */
+      if (!sameShape(val("render"), val("salida"))) {
+        Hud::ItemPanel es;
+        es.tipo = Hud::ItemPanel::Opciones, es.rotulo = idioma::tr("Si no cuadra con la pantalla"), es.opciones = {idioma::tr("Estirar"), idioma::tr("Con barras")};
+        es.ayudas = {idioma::tr("Estira la imagen a la pantalla entera · -S stretch"), idioma::tr("La encaja sin deformarla · -S fit")};
+        const std::string esc = val("escala");
+        es.elegido = esc == "stretch" ? 0 : (esc == "fit" ? 1 : -1);
+        if (es.elegido < 0 && !esc.empty()) es.elegido = 2, es.opciones.push_back(esc), es.ayudas.push_back("-S " + esc);
+        es.propio = propio("escala");
+        pon(es, "integ:escala");
+      }
+      /* (v1.18) 16:9 or 16:10: see medidaA. (v1.37) Only with the hub on a 4:3 monitor (Rodolfo: «16:9 and 16:10 option must
+         only be shown if a 4:3 monitor is currently shown, not on normal scale monitor menus»). Before, having one connected
+         was enough, or being in 16:10 already */
+      if (pantallaElegida43()) {
+        Hud::ItemPanel pr;
+        /* (v1.57) the shape on the 4:3 monitor, apart from the Steam line (aspect.h): it changes with the monitor, also with the
+           game open. Before, 16:9 and 16:10 were written in the line and went with it to the other monitor */
+        pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Proporción en este monitor"), pr.opciones = {"Auto", "4:3", "16:10", "16:9"};
+        pr.ayudas = {idioma::tr("4:3 si el juego lo llena; si no, 16:10. Se mira la primera vez y se recuerda"),
+                     idioma::tr("El juego dibuja en 4:3 y llena el monitor"),
+                     idioma::tr("Más alto que en 16:9 y encajado sin deformar: barras más pequeñas"),
+                     idioma::tr("Lo que diga su línea de Steam, con sus barras")};
+        const auto kept = aspect::load();
+        const auto own = kept.find(jid);
+        pr.elegido = (int)aspect::of(jid).choice, pr.propio = !jid.empty() && own != kept.end() && own->second.choice != aspect::kAuto;
+        pon(pr, "integ:proporcion");
+      }
     }
   }
 
@@ -1806,22 +1975,59 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       const bool offload = val("nf_offload") == "1";
       const std::string propia = jid.empty() ? std::string() : integ::gpuDe(e, jid);
       const std::string g = !propia.empty() ? propia : (hay ? s.valor() : std::string());
-      const size_t ko = interruptor("nf_offload", std::string("NEURAL_FORGE_OFFLOAD_GPU") + (offload && !g.empty() ? "=" + g : ""),
-                                    idioma::tr("El modelo de Neural Forge en la segunda tarjeta (su offloading), no en la del juego. Cada cuadro cruza el PCIe hasta ella y vuelve: con x4 o x8 puede ir más lento que en la tarjeta del juego. Neural Forge pide una NVIDIA RTX 40 o más nueva."));
-      if (hay) {
-        std::string nota = s.nombre + " · PCIe " + std::to_string(s.gen) + ".0 x" + std::to_string(s.ancho);
-        if ((s.ancho > 0 && s.ancho < 16) || (s.gen > 0 && s.gen < 4))
-          nota += " · " + std::string(idioma::tr("cada cuadro va y vuelve por ahí: puede ir más lento que en la tarjeta del juego"));
-        /* (v1.18) with the game on a card other than the monitor's, Neural Forge's second one is the monitor's: each game
-           frame already crosses through there (Neural Forge asks for the monitor on the game's card) */
-        if (s.delMonitor) nota += " · " + std::string(idioma::tr("también da el monitor 3D: cada cuadro del juego ya cruza hasta ella"));
-        st.items[ko].nota = nota;
-      } else if (integ::instalado("neural_forge")) {
-        st.items[ko].pastilla = idioma::tr("Sin segunda tarjeta");
-        st.items[ko].ayuda = idioma::tr("No hay una segunda tarjeta NVIDIA: el modelo se queda en la del juego");
+      if (hay || offload) {   /* (v1.86) without a second card there is nothing to choose */
+        const size_t ko = interruptor("nf_offload", std::string("NEURAL_FORGE_OFFLOAD_GPU") + (offload && !g.empty() ? "=" + g : ""),
+                                      idioma::tr("El modelo de Neural Forge en la segunda tarjeta (su offloading), no en la del juego. Cada cuadro cruza el PCIe hasta ella y vuelve: con x4 o x8 puede ir más lento que en la tarjeta del juego. Neural Forge pide una NVIDIA RTX 40 o más nueva."));
+        if (hay) {
+          std::string nota = s.nombre + " · PCIe " + std::to_string(s.gen) + ".0 x" + std::to_string(s.ancho);
+          if ((s.ancho > 0 && s.ancho < 16) || (s.gen > 0 && s.gen < 4))
+            nota += " · " + std::string(idioma::tr("cada cuadro va y vuelve por ahí: puede ir más lento que en la tarjeta del juego"));
+          /* (v1.18) with the game on a card other than the monitor's, Neural Forge's second one is the monitor's: each game
+             frame already crosses through there (Neural Forge asks for the monitor on the game's card) */
+          if (s.delMonitor) nota += " · " + std::string(idioma::tr("también da el monitor 3D: cada cuadro del juego ya cruza hasta ella"));
+          st.items[ko].nota = nota;
+        } else {
+          st.items[ko].pastilla = idioma::tr("Sin segunda tarjeta");
+          st.items[ko].ayuda = idioma::tr("No hay una segunda tarjeta NVIDIA: el modelo se queda en la del juego");
+        }
       }
     }
   }
+  /* (v1.18) the user's parameters: each with its checkbox and its cross, the button that detects other programs' ones with its list to add
+     them, and the field for one written by hand. (v1.86) And the same for the commands and the options (ownlist.h); «Otros parámetros»,
+     the loose field, went away: what it carried comes out here as pieces, and several can be typed at once */
+  {
+    Hud::ItemPanel bd;
+    bd.tipo = Hud::ItemPanel::Boton, bd.rotulo = idioma::tr("Lo de otros programas");
+    bd.nota = idioma::tr("Busca parámetros, comandos y opciones en lo instalado y en tus líneas de Steam");
+    bd.valorTexto = idioma::tr("Detectar"), bd.valor = true;
+    if (!g_integDetectado) pon(bd, "integ:detectar");
+  }
+  ownRows(ownlist::kVariables, idioma::tr("Añadir un parámetro"), "VARIABLE=valor", idioma::tr("Va delante del juego. Escríbelo y pulsa Intro: queda encendido en la lista, con su casilla y su aspa. Puedes escribir varios."));
+
+  /* (v1.18) vkDaedalus and vkBasalt, folded. With any on the section comes out open: what is on is not hidden */
+  {
+    const bool algunaPuesta = val("vkdaedalus") == "1" || val("vkbasalt") == "1" || val("vkdaedalus_run") == "1";
+    Hud::ItemPanel sp;
+    sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = "vkDaedalus · vkBasalt", sp.talCual = true, sp.plegable = true;
+    sp.nota = idioma::tr("OdysseyVK ya trae sus sombreadores y efectos: pestaña Efectos");
+    sp.valor = algunaPuesta || seccionesAbiertas().count("integ-ajenas") > 0;
+    pon(sp, "plegar:integ-ajenas");
+    if (sp.valor) {
+      for (const Var &v : vars)
+        if (esAjena(v.clave)) interruptor(v.clave, std::string(v.nombre) + (val(v.clave) == "1" ? "=1" : ""), idioma::tr(v.ayuda));
+      interruptor("vkdaedalus_run", "vkdaedalus-run", idioma::tr("Arranca el juego a través de vkdaedalus-run"));
+    }
+  }
+
+  /* COMMANDS: what goes in front of the game, and what goes behind (v1.86, in lists like the parameters) */
+  sec.rotulo = idioma::tr("COMANDOS");
+  pon(sec, "");
+  ownRows(ownlist::kCommands, idioma::tr("Añadir un comando"), "gamemoderun", idioma::tr("Corre delante del juego, justo antes de %command%. Escríbelo y pulsa Intro: queda encendido en la lista, con su casilla y su aspa."));
+  sec.rotulo = idioma::tr("OPCIONES DEL JUEGO");
+  pon(sec, "");
+  ownRows(ownlist::kOptions, idioma::tr("Añadir una opción"), "--launcher-skip", idioma::tr("Va detrás de %command%: se le pasa al juego. Escríbela y pulsa Intro: queda encendida en la lista, con su casilla y su aspa."));
+
   /* (v1.18) THIS game's frame generation: its MAKO profile, by its executable (the one the viewer noted on seeing it, or
      the one in Neural Forge's list) */
   if (!jid.empty() && mako::instalado()) {
@@ -1844,6 +2050,8 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   /* (v1.18) the game's card, with the 3D monitor on another one (Rodolfo: «haz una opcion de offload con el monitor
      conectado a otra tarjeta tambien»; see integ::tarjetasParaJuego): with two or more discrete ones */
   if (const std::vector<integ::TarjetaJuego> &tjs = integ::tarjetasParaJuego(); tjs.size() > 1) {
+    sec.rotulo = idioma::tr("TARJETA GRÁFICA");   /* (v1.86) it went inside PARÁMETROS (and in a game's, inside its frame generation) */
+    pon(sec, "");
     Hud::ItemPanel tj;
     tj.tipo = Hud::ItemPanel::Opciones, tj.rotulo = idioma::tr("Tarjeta del juego"), tj.elegido = 0, tj.propio = propio("juego_tarjeta");
     const std::string pj = val("juego_tarjeta");
@@ -1870,76 +2078,6 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       pon(n, "");
     }
   }
-  campo("otros", idioma::tr("Otros parámetros"), "DXVK_HUD=fps PROTON_LOG=1",
-        idioma::tr("Más variables, separadas por espacios: van con las de arriba"));
-
-  /* (v1.18) the user's parameters (paramspropios.h): each with its checkbox and its cross (only these are removed), the
-     button that detects other programs' ones with its list to add them, and the field for one written by hand */
-  {
-    const std::vector<std::string> propios = leerPropios();
-    const std::string otros = val("otros");
-    for (const std::string &pz : propios) {
-      Hud::ItemPanel it;
-      it.tipo = Hud::ItemPanel::Interruptor, it.rotulo = pz, it.valor = paramspropios::puesta(otros, pz);
-      it.ayuda = idioma::tr("Lo añadiste tú: su aspa lo quita de la lista y de todos los juegos");
-      it.borrable = true;
-      pon(it, "integ:px:" + pz);
-    }
-    Hud::ItemPanel bd;
-    bd.tipo = Hud::ItemPanel::Boton, bd.rotulo = idioma::tr("Parámetros de otros programas");
-    bd.nota = idioma::tr("Busca los de las capas de Vulkan instaladas y los escritos en tus líneas de Steam");
-    bd.valorTexto = idioma::tr("Detectar"), bd.valor = true;
-    pon(bd, "integ:detectar");
-    if (g_integDetectado) {
-      std::vector<integ::Detectado> hay;
-      for (const integ::Detectado &d : integ::detectarParametros(e))
-        if (std::find(propios.begin(), propios.end(), d.pieza) == propios.end()) hay.push_back(d);
-      if (hay.empty()) {
-        Hud::ItemPanel n;
-        n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("No encontré ninguno que no esté ya en la lista");
-        pon(n, "");
-      } else {
-        Hud::ItemPanel dsp;
-        dsp.tipo = Hud::ItemPanel::Desplegable, dsp.elegido = -1;
-        dsp.valorTexto = idioma::trf("Añadir uno de los {} encontrados…", {std::to_string(hay.size())});
-        std::string idd = "lista:integ-detectados";
-        for (const integ::Detectado &d : hay) {
-          dsp.opciones.push_back(d.pieza), dsp.ayudas.push_back(d.origen == "Steam" ? std::string(idioma::tr("de una línea de Steam")) : d.origen);
-          dsp.estadosOpc.push_back(0);
-          idd += '\x1f' + std::string("integ:padd:") + d.pieza;
-        }
-        pon(dsp, idd);
-      }
-    }
-    Hud::ItemPanel tx;
-    tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Parámetro personalizado"), tx.nota = "VARIABLE=valor";
-    tx.ayuda = idioma::tr("Escríbelo y pulsa Intro: pasa a la lista de arriba, con su casilla");
-    if (g_edit.id == "integ:pnuevo") tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
-    pon(tx, "integ:pnuevo");
-  }
-
-  /* (v1.18) vkDaedalus and vkBasalt, folded. With any on the section comes out open: what is on is not hidden */
-  {
-    const bool algunaPuesta = val("vkdaedalus") == "1" || val("vkbasalt") == "1" || val("vkdaedalus_run") == "1";
-    Hud::ItemPanel sp;
-    sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = "vkDaedalus · vkBasalt", sp.talCual = true, sp.plegable = true;
-    sp.nota = idioma::tr("OdysseyVK ya trae sus sombreadores y efectos: pestaña Efectos");
-    sp.valor = algunaPuesta || seccionesAbiertas().count("integ-ajenas") > 0;
-    pon(sp, "plegar:integ-ajenas");
-    if (sp.valor) {
-      for (const Var &v : vars)
-        if (esAjena(v.clave)) interruptor(v.clave, std::string(v.nombre) + (val(v.clave) == "1" ? "=1" : ""), idioma::tr(v.ayuda));
-      interruptor("vkdaedalus_run", "vkdaedalus-run", idioma::tr("Arranca el juego a través de vkdaedalus-run"));
-    }
-  }
-
-  /* COMMAND: what goes in front of the game and what goes behind */
-  sec.rotulo = idioma::tr("COMANDO");
-  pon(sec, "");
-  campo("comando", idioma::tr("Comando personalizado"), "gamemoderun",
-        idioma::tr("Lo que quieras correr delante del juego (va justo antes de %command%)"));
-  campo("opciones", idioma::tr("Opciones del juego"), "--launcher-skip", idioma::tr("Van detrás de %command%: se le pasan al juego"));
-
   /* (v1.18) HDR. Rodolfo: «añade el poder activar y apagar hdr con un boton, detecta en automatico si activas el de
      gamescope o el del juego de acuerdo a lo que aplique, y que tambien se pueda desactivar o activar individualmente». A
      button that sets or removes both settings (`hdr_gamescope`, `hdr_juego`); the line carries what applies of each one
@@ -1969,10 +2107,11 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     }
     pon(m, "integ:hdr");
     if (abierto) {
-      const size_t kg = interruptor("hdr_gamescope", idioma::tr("HDR de gamescope"), "--hdr-enabled");
-      st.items[kg].bloque = 0;
-      if (!gsOn) st.items[kg].nota = idioma::tr("No aplica: gamescope está apagado");
-      else if (hg) st.items[kg].nota = idioma::tr("Va con la capa WSI de gamescope y __NV_DISABLE_EXPLICIT_SYNC=1 en el juego, para que gamescope no se caiga");
+      if (gsOn) {   /* (v1.86) only where it applies */
+        const size_t kg = interruptor("hdr_gamescope", idioma::tr("HDR de gamescope"), "--hdr-enabled");
+        st.items[kg].bloque = 0;
+        if (hg) st.items[kg].nota = idioma::tr("Va con la capa WSI de gamescope y __NV_DISABLE_EXPLICIT_SYNC=1 en el juego, para que gamescope no se caiga");
+      }
       const size_t kj = interruptor("hdr_juego", idioma::tr("HDR del juego"),
                                     gsOn ? "PROTON_ENABLE_HDR=1 DXVK_HDR=1" : "PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 DXVK_HDR=1");
       st.items[kj].bloque = 0;
@@ -1983,9 +2122,9 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
      las abreviaturas»; and the upscaling, which turns gamescope on, with FSR and NIS) */
   /* (v1.27) the FPS limit (Rodolfo: «si quiero un refresh rate limitado, que se autoajusten para que no se conflictuen y no
      causen los tirones»). A single one, and our layer applies it inside the game: gamescope and MAKO need not be touched */
-  sec.rotulo = idioma::tr("FLUIDEZ");   /* (v1.38) it went under REESCALADO, which moved up */
-  pon(sec, "");
-  {
+  if (val("odysseyvk") == "1") {   /* (v1.86) our layer applies it: without ODYSSEYVK=1 it does nothing */
+    sec.rotulo = idioma::tr("FLUIDEZ");   /* (v1.38) it went under REESCALADO, which moved up */
+    pon(sec, "");
     /* «Pantalla» (Rodolfo: «siempre considera el max de cada monitor», «un limite bajo como el de 75 si no corre en fifo
        corre horrendo», «no te lo exijo, pero detectalo»): forced FIFO, one frame per refresh of the screen the game runs
        on, 165 on one and 75 on another. It is not the default: it is chosen */
@@ -2041,61 +2180,12 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     }
   }
   if (gsAbierto && val("gamescope") == "1") {
-    const bool en1610 = es1610(val("render")) || es1610(val("salida"));
-    auto resolucion = [&](const char *clave, const std::string &rotulo, const char *banderas) {
-      Hud::ItemPanel r;
-      r.tipo = Hud::ItemPanel::Opciones, r.rotulo = rotulo, r.elegido = -1, r.propio = propio(clave);
-      const std::string puesta = val(clave);
-      for (const integ::Resolucion &x : integ::resoluciones()) {
-        std::string m = medidaA(x.medida, en1610);   /* (v1.18) in 16:10, the same ones but taller */
-        if (puesta == m) r.elegido = (int)r.opciones.size();
-        r.opciones.push_back(x.abrev);
-        m.replace(m.find('x'), 1, " × ");
-        r.ayudas.push_back(m + " · " + banderas);
-      }
-      if (r.elegido < 0 && !puesta.empty()) {   /* one that is not among the usual ones (it came in its line) */
-        r.elegido = (int)r.opciones.size();
-        r.opciones.push_back(puesta);
-        r.ayudas.push_back(banderas);
-      }
-      pon(r, std::string("integ:") + clave);
-    };
-    resolucion("render", idioma::tr("Resolución de renderizado"), "-w -h");
-    resolucion("salida", idioma::tr("Resolución de salida"), "-W -H");
-    /* (v1.18) 16:9 or 16:10: see medidaA. (v1.37) Only with the hub on a 4:3 monitor (Rodolfo: «16:9 and 16:10 option must
-       only be shown if a 4:3 monitor is currently shown, not on normal scale monitor menus»). Before, having one connected
-       was enough, or being in 16:10 already */
-    {
-      if (pantallaElegida43()) {
-        Hud::ItemPanel pr;
-        /* (v1.57) the shape on the 4:3 monitor, apart from the Steam line (aspect.h): it changes with the monitor, also with the
-           game open. Before, 16:9 and 16:10 were written in the line and went with it to the other monitor */
-        pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Proporción en este monitor"), pr.opciones = {"Auto", "4:3", "16:10", "16:9"};
-        pr.ayudas = {idioma::tr("4:3 si el juego lo llena; si no, 16:10. Se mira la primera vez y se recuerda"),
-                     idioma::tr("El juego dibuja en 4:3 y llena el monitor"),
-                     idioma::tr("Más alto que en 16:9 y encajado sin deformar: barras más pequeñas"),
-                     idioma::tr("Lo que diga su línea de Steam, con sus barras")};
-        const auto kept = aspect::load();
-        const auto own = kept.find(jid);
-        pr.elegido = (int)aspect::of(jid).choice, pr.propio = !jid.empty() && own != kept.end() && own->second.choice != aspect::kAuto;
-        pon(pr, "integ:proporcion");
-      }
-    }
-    Hud::ItemPanel es;
-    es.tipo = Hud::ItemPanel::Opciones, es.rotulo = idioma::tr("Escalado"), es.opciones = {"stretch", "fit"};
-    es.ayudas = {idioma::tr("Estira la imagen a la pantalla entera · -S stretch"), idioma::tr("La encaja sin deformarla · -S fit")};
-    const std::string esc = val("escala");
-    es.elegido = esc == "stretch" ? 0 : (esc == "fit" ? 1 : -1);
-    if (es.elegido < 0 && !esc.empty()) es.elegido = 2, es.opciones.push_back(esc), es.ayudas.push_back("-S " + esc);
-    es.propio = propio("escala");
-    pon(es, "integ:escala");
     interruptor("pantalla_completa", idioma::tr("Pantalla completa"), "-f");
     interruptor("cursor", idioma::tr("Atrapar el cursor"), "--force-grab-cursor");
     /* (v1.27) gamescope's adaptive sync (Rodolfo: «si quiero adaptativo, o si tengo el monitor asi»). Off by default: it
        could not be measured here (the test compositor has no screen) */
     interruptor("vrr", idioma::tr("Sincronía adaptativa (VRR)"), idioma::tr("Gamescope sigue el ritmo del juego cuando la pantalla tiene la frecuencia variable activa · --adaptive-sync"));
-    if (!val("gs_otros").empty() || g_edit.id == "integ:gs_otros")
-      campo("gs_otros", idioma::tr("Otras opciones de gamescope"), "-r 60", idioma::tr("Las que traía su línea y no tienen fila aquí"));
+    ownRows(ownlist::kGamescope, idioma::tr("Añadir una opción de gamescope"), "-r 60", idioma::tr("Las que no tienen fila aquí. Escríbela y pulsa Intro: queda encendida en la lista, con su casilla y su aspa."));
   }
 
   /* THE LINE: the one that goes to Steam, with its Copiar button, and whether it still has to be written */
@@ -2146,25 +2236,33 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       Hud::ItemPanel v;
       v.tipo = Hud::ItemPanel::Boton, v.rotulo = idioma::tr("Volver a lo de todos los juegos");
       v.nota = idioma::tr("Este juego deja lo suyo y toma lo de todos");
-      v.valorTexto = idioma::tr("Volver"), v.valor = true;
+      v.valorTexto = idioma::tr("Como todos"), v.valor = true;
       pon(v, "integ:como_todos");
     }
     return;
   }
   /* everybody's: the games that carry something of their own, to go to them (or they open with their cover's gear) */
   sec.rotulo = idioma::tr("JUEGOS CON LO SUYO");
-  pon(sec, "");
   int cuantos = 0;
+  for (const Juego &j : juegos)
+    if (const auto it = e.juegos.find(j.id); it != e.juegos.end() && !(it->second.propios.empty() && !it->second.propia)) cuantos++;
+  sec.plegable = cuantos > 0, sec.valor = sec.plegable && seccionesAbiertas().count("integ-juegos") > 0;
+  if (cuantos > 0) sec.nota = std::to_string(cuantos);
+  pon(sec, sec.plegable ? "plegar:integ-juegos" : "");
+  const bool unfolded = sec.valor;
+  sec.plegable = sec.valor = false, sec.nota.clear();
   for (const Juego &j : juegos) {
     const auto it = e.juegos.find(j.id);
-    if (it == e.juegos.end() || (it->second.propios.empty() && !it->second.propia)) continue;
-    cuantos++;
+    if (!unfolded || it == e.juegos.end() || (it->second.propios.empty() && !it->second.propia)) continue;
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton, b.rotulo = j.nombre;
     b.nota = it->second.propia ? std::string(idioma::tr("su línea de Steam no la sé leer: no la toco"))
                                : integ::linea(integ::paraLinea(e, j.id), integ::exeDe(e, j.id), integ::gpuDe(e, j.id), integ::makoEscalaDe(e, j.id));
     if (b.nota.empty()) b.nota = idioma::tr("Nada: Steam arranca el juego tal cual");
     b.valorTexto = idioma::tr("Abrir"), b.valor = true;
+    /* (v1.86) its cross gives it back to everybody's, in two clicks; before, only from inside */
+    b.borrable = !it->second.propia, b.peligro = false;
+    if (armedReset("integ:" + j.id)) b.valorTexto = idioma::tr("¿Quitar lo suyo? Pica el aspa otra vez");
     pon(b, "integ:juego:" + j.id);
   }
   if (cuantos == 0) {
@@ -2190,6 +2288,22 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     return true;
   }
   if (que.rfind("juego:", 0) == 0) {
+    if (sub == 3) {   /* (v1.86) its cross */
+      const std::string id = que.substr(6);
+      if (!armReset("integ:" + id, aviso)) return true;
+      integ::Estado all = integ::cargar();
+      std::map<std::string, std::string> now;
+      if (integ::leerSteam(now, nullptr)) integ::sincronizar(all, ids, now);   /* first, or its line would be read as its own again */
+      integ::comoTodos(all, id);
+      std::string err;
+      if (!integ::guardar(all, &err)) {
+        if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
+        return true;
+      }
+      const std::string said = dichoDe(integ::aplicar(ids, true));
+      if (aviso) *aviso = idioma::trf("{} vuelve a lo de todos los juegos", {nombreDeJuego(juegos, id)}) + " · " + said;
+      return true;
+    }
     g_integJuego = que.substr(6);
     g_pestanaPedida = 2;
     return true;
@@ -2232,56 +2346,68 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     if (aviso) *aviso = dichoDe(integ::aplicar(ids, true));
     return true;
   }
-  /* (v1.18) the user's parameters (paramspropios.h) */
+  /* (v1.18) what the user adds (ownlist.h); (v1.86) in the four lists */
   if (que == "detectar") {
     g_integDetectado = true;
-    const std::vector<std::string> propios = leerPropios();
     int n = 0;
-    for (const integ::Detectado &d : integ::detectarParametros(e))
-      if (std::find(propios.begin(), propios.end(), d.pieza) == propios.end()) n++;
-    if (aviso) *aviso = n ? idioma::trf("{} parámetros encontrados: elige en la lista los que quieras añadir", {std::to_string(n)})
-                          : std::string(idioma::tr("No encontré ninguno que no esté ya en la lista"));
+    for (int k = 0; k < ownlist::kKinds; k++) {
+      const std::vector<std::string> list = readOwn((ownlist::Kind)k);
+      const std::string value = ef.count(ownlist::about((ownlist::Kind)k).key) ? ef.at(ownlist::about((ownlist::Kind)k).key) : std::string();
+      for (const integ::Detectado &d : integ::detect((ownlist::Kind)k, e))
+        if (std::find(list.begin(), list.end(), d.pieza) == list.end() && !ownlist::isSet((ownlist::Kind)k, value, list, d.pieza)) n++;
+    }
+    if (aviso) *aviso = n ? idioma::trf("{} encontrados: elige en cada lista los que quieras añadir", {std::to_string(n)})
+                          : std::string(idioma::tr("No encontré nada que no esté ya en las listas"));
     return true;
   }
-  if (que == "perfil") {   /* (v1.18) a new effects profile's name */
+  if (que == "perfil" || que == "app") {   /* (v1.18) a new effects profile's name; (v1.86) an application that does not ask */
     g_edit = Edicion{};
-    g_edit.id = "integ:perfil";
+    g_edit.id = "integ:" + que;
     if (aviso) *aviso = idioma::tr("escribe y pulsa Intro para guardarlo (Esc lo deja como estaba)");
     return true;
   }
-  if (que == "pnuevo") {
+  if (que.rfind("ownnew:", 0) == 0) {
     g_edit = Edicion{};
-    g_edit.id = "integ:pnuevo";
+    g_edit.id = "integ:" + que;
     if (aviso) *aviso = idioma::tr("escribe y pulsa Intro para guardarlo (Esc lo deja como estaba)");
     return true;
   }
-  if (que.rfind("padd:", 0) == 0) {
-    const std::string pz = que.substr(5);
-    std::vector<std::string> propios = leerPropios();
-    if (!paramspropios::valida(pz) || std::find(propios.begin(), propios.end(), pz) != propios.end()) return false;
-    propios.push_back(pz);
-    if (!guardarPropios(propios)) return false;
-    if (aviso) *aviso = idioma::trf("{} añadido: enciéndelo con su casilla", {pz});
-    return true;
-  }
-  if (que.rfind("px:", 0) == 0) {
-    const std::string pz = que.substr(3);
-    std::vector<std::string> propios = leerPropios();
-    if (std::find(propios.begin(), propios.end(), pz) == propios.end()) return false;
-    const std::string otros = ef.count("otros") ? ef.at("otros") : std::string();
-    if (sub != 3)   /* its checkbox: the piece goes in or out of «Otros parametros» of what is being looked at */
-      return cambiarIntegracion("otros", paramspropios::con(otros, pz, !paramspropios::puesta(otros, pz)), juegos, aviso);
-    /* its cross: out of the list, and of «Otros parametros» of all and of each game that carries it */
-    propios.erase(std::remove(propios.begin(), propios.end(), pz), propios.end());
-    if (!guardarPropios(propios)) return false;
-    bool cambio = false;
-    if (paramspropios::puesta(e.todos["otros"], pz)) integ::fijar(e, "", "otros", paramspropios::con(e.todos["otros"], pz, false)), cambio = true;
-    std::vector<std::string> conElla;
+  if (que.rfind("own:", 0) == 0 || que.rfind("ownadd:", 0) == 0) {
+    const size_t a = que.find(':'), b = que.find(':', a + 1);
+    const int n = std::atoi(que.substr(a + 1).c_str());
+    if (b == std::string::npos || n < 0 || n >= ownlist::kKinds) return false;
+    const ownlist::Kind k = (ownlist::Kind)n;
+    const std::string piece = que.substr(b + 1);
+    if (que.rfind("ownadd:", 0) == 0) return addOwn(k, {piece}, ef, juegos, aviso);
+    const char *key = ownlist::about(k).key;
+    std::vector<std::string> list = readOwn(k);
+    const bool listed = std::find(list.begin(), list.end(), piece) != list.end();
+    const std::string value = ef.count(key) ? ef.at(key) : std::string();
+    if (sub != 3) {   /* its checkbox: in or out of what is being looked at */
+      const bool on = ownlist::isSet(k, value, list, piece);
+      /* one that came in a line stays in the list on turning it off: it can be turned on again */
+      if (!listed && on) {
+        list.push_back(piece);
+        if (!saveOwn(k, list)) return false;
+      }
+      return cambiarIntegracion(key, ownlist::with(k, value, list, piece, !on), juegos, aviso);
+    }
+    if (!listed) return cambiarIntegracion(key, ownlist::with(k, value, list, piece, false), juegos, aviso);
+    /* its cross: out of the list, and of everybody's line and of each game's that carries it */
+    bool changed = false;
+    auto out = [&](const std::string &id, const std::string &now) {
+      if (!ownlist::isSet(k, now, list, piece)) return;
+      integ::fijar(e, id, key, ownlist::with(k, now, list, piece, false));
+      changed = true;
+    };
+    out("", e.todos[key]);
+    std::vector<std::pair<std::string, std::string>> theirs;
     for (const auto &j : e.juegos)
-      if (const auto o = j.second.propios.find("otros"); o != j.second.propios.end() && paramspropios::puesta(o->second, pz)) conElla.push_back(j.first);
-    for (const std::string &id : conElla)
-      integ::fijar(e, id, "otros", paramspropios::con(integ::efectivo(e, id)["otros"], pz, false)), cambio = true;
-    if (cambio) {
+      if (const auto o = j.second.propios.find(key); o != j.second.propios.end()) theirs.emplace_back(j.first, o->second);
+    for (const auto &g : theirs) out(g.first, g.second);
+    list.erase(std::remove(list.begin(), list.end(), piece), list.end());
+    if (!saveOwn(k, list)) return false;
+    if (changed) {
       std::string err;
       if (!integ::guardar(e, &err)) {
         if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
@@ -2289,7 +2415,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
       }
       integ::aplicar(ids, true);
     }
-    if (aviso) *aviso = idioma::trf("{} quitado de la lista", {pz});
+    if (aviso) *aviso = idioma::trf("{} quitado de la lista", {piece});
     return true;
   }
   /* (v1.18) the HDR button: sets or removes both (gamescope's and the game's); the line carries what applies */
@@ -2323,7 +2449,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
   }
   /* (v1.18) what to upscale with: nothing, gamescope (`reescalado`, which sets gamescope) or MAKO (the game's profile in
      its conf.toml: mako.h). One or the other. And the three settings of MAKO's */
-  if (que == "reescalar" || que == "mako_metodo" || que == "mako_factor" || que == "mako_nitidez" || que == "mako_render") {
+  if (que == "reescalar" || que == "mako_metodo" || que == "mako_factor" || que == "mako_nitidez") {
     /* (v1.18) the game's, or in «todos los juegos» everybody's (see filasIntegraciones) */
     const std::vector<std::string> exes = exesDeMako(e, g_integJuego, juegos);
     const std::string exe = exes.empty() ? std::string() : exes.front();
@@ -2394,17 +2520,6 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
       return true;
     }
     if (exe.empty() || !pe.escala) return false;
-    if (que == "mako_render") {   /* (v1.18) without gamescope: the resolution MAKO draws at, and its factor from there */
-      int sw = 0, sh = 0;
-      std::sscanf((ef.count("salida") ? ef.at("salida") : std::string()).c_str(), "%dx%d", &sw, &sh);
-      const std::vector<const integ::Resolucion *> rs = resolucionesDeMako((double)sh);
-      if (sub < 0 || (size_t)sub >= rs.size()) return false;
-      cambiarIntegracion("render", rs[(size_t)sub]->medida, juegos, nullptr);   /* ties the factor (ataFactorMako) */
-      const integ::Ajustes dos = {{"salida", ef.at("salida")}, {"render", rs[(size_t)sub]->medida}};
-      const std::string cuanto = conDecimal(integ::factorMako(dos), 2);
-      if (aviso) *aviso = idioma::trf("MAKO sube ×{}: el juego lo toma al abrirse", {cuanto});
-      return true;
-    }
     if (que == "mako_metodo") {
       const char *ms[3] = {"mako", "ls1", "ls1-performance"};
       if (sub < 0 || sub > 2 || pe.escalaMetodo == ms[sub]) return false;
@@ -2427,13 +2542,6 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
   const auto fab = integ::deFabrica().find(que);
   if (fab == integ::deFabrica().end()) return false;
   const std::string ahora = ef.count(que) ? ef.at(que) : fab->second;
-  /* the fields: a click starts typing */
-  if (que == "otros" || que == "comando" || que == "opciones" || que == "gs_otros") {
-    g_edit = Edicion{};
-    g_edit.id = "integ:" + que, g_edit.texto = ahora, g_edit.cursor = ahora.size();
-    if (aviso) *aviso = idioma::tr("escribe y pulsa Intro para guardarlo (Esc lo deja como estaba)");
-    return true;
-  }
   std::string nuevo;
   /* (v1.18) Neural Forge turned off in a game after crashing with it (odysseyvk juego): the switch comes out off and
      clicking it sets it again (removes the mark) */
@@ -2455,10 +2563,19 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     }
   } else if (que == "filtro") {
     nuevo = sub == 1 ? "nis" : "fsr";
-  } else if (que == "render" || que == "salida") {
-    const auto &rs = integ::resoluciones();
-    if (sub < 0 || (size_t)sub >= rs.size()) return false;   /* the one that came in its line: it is already set */
-    nuevo = medidaA(rs[(size_t)sub].medida, es1610(ef.at("render")) || es1610(ef.at("salida")));   /* (v1.18) */
+  } else if (que == "render" || que == "salida") {   /* (v1.86) the same ones the row offers */
+    const bool withGs = ef.count("reescalado") && ef.at("reescalado") == "1";
+    const bool withMako = !withGs && scalesWithMako(exesDeMako(e, g_integJuego, juegos));
+    const std::vector<std::string> rs = que == "render" ? renderSizes(ef.at("render"), ef.at("salida"), withGs, withMako) : outputSizes(ef.at("salida"));
+    if (sub < 0 || (size_t)sub >= rs.size()) return false;
+    nuevo = rs[(size_t)sub];
+    if (withMako && nuevo != ahora) {   /* (v1.18) its factor goes with them (ataFactorMako) */
+      integ::Ajustes two = ef;
+      two[que] = nuevo;
+      cambiarIntegracion(que, nuevo, juegos, nullptr);
+      if (aviso) *aviso = idioma::trf("MAKO sube ×{}: el juego lo toma al abrirse", {conDecimal(integ::factorMako(two), 2)});
+      return true;
+    }
   } else if (que == "juego_tarjeta") {   /* (v1.18) the default (where Proton puts it) is empty */
     const std::vector<integ::TarjetaJuego> &tjs = integ::tarjetasParaJuego();
     if (sub < 0 || (size_t)sub >= tjs.size()) return false;
@@ -2524,24 +2641,31 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso) {
     }
     return true;
   }
-  if (clave == "pnuevo") {   /* (v1.18) a parameter written by hand: to the user's list, if valid */
-    const std::string pz = strTrim(ed.texto);
-    if (pz.empty()) return true;
-    std::vector<std::string> propios = leerPropios();
-    if (!paramspropios::valida(pz)) {
-      if (aviso) *aviso = idioma::tr("no vale: ha de ser VARIABLE=valor, sin espacios ni ; | & < > $");
+  if (clave == "app") {   /* (v1.86) an application that goes in without asking */
+    std::string app = strLower(strTrim(ed.texto));
+    if (app.empty()) return true;
+    if (app.find_first_of(" \t,:=#") != std::string::npos || app.size() > 100) {
+      if (aviso) *aviso = idioma::tr("ese nombre no vale: es el de su ventana, sin espacios ni comas");
       return true;
     }
-    if (std::find(propios.begin(), propios.end(), pz) == propios.end()) {
-      propios.push_back(pz);
-      if (!guardarPropios(propios)) return true;
-    }
-    if (aviso) *aviso = idioma::trf("{} añadido: enciéndelo con su casilla", {pz});
+    for (const auto &r : leer().recordadas)
+      if (r.first == app) {
+        if (aviso) *aviso = idioma::trf("{} ya está en la lista", {app});
+        return true;
+      }
+    std::string err;
+    const bool done = ajuste::fijarAutoEnServeConf(app, "conv", &err);
+    if (aviso) *aviso = done ? app + ": " + nombreModo("conv") : idioma::trf("no se pudo guardar: {}", {err});
     return true;
   }
   integ::Estado e = integ::cargar();
   const integ::Ajustes ef = integ::efectivo(e, g_integJuego);
   std::string t = strTrim(ed.texto);
+  if (clave.rfind("ownnew:", 0) == 0) {   /* (v1.18, v1.86) what is written by hand goes to its list */
+    const int n = std::atoi(clave.c_str() + 7);
+    if (t.empty() || n < 0 || n >= ownlist::kKinds) return true;
+    return addOwn((ownlist::Kind)n, ownlist::typed((ownlist::Kind)n, t), ef, juegos, aviso);
+  }
   if (ef.count(clave) && ef.at(clave) == t) {
     if (aviso) *aviso = idioma::tr("sin cambios");
     return true;
@@ -2706,8 +2830,14 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
     o.tipo = Hud::ItemPanel::Opciones, o.rotulo = rot, o.opciones = std::move(opc), o.elegido = elegido;
     pon(o, idDe(que));
   };
-  opciones(idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, p.existe && p.puesta ? 1 : 0, "puesta");
-  opciones(idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, p.existe && p.puesta ? std::max(1, std::min(3, p.multiplicador - 1)) : 0, "multiplicador");
+  /* (v1.86) yes or no is a switch, as in the rest of the panel and in the videos', and the multiplier only comes out with it on (x0, which is
+     the same as off, stays in the right edge's menu) */
+  auto yesNo = [&](const std::string &label, bool on, const char *what) {
+    Hud::ItemPanel o;
+    o.tipo = Hud::ItemPanel::Interruptor, o.rotulo = label, o.valor = on;
+    pon(o, idDe(what));
+  };
+  yesNo(idioma::tr("Generación de cuadros"), p.existe && p.puesta, "puesta");
   /* (v1.18) the rest belongs to the generation: off, it is not seen (the profile keeps it and it comes back on turning it
      on) */
   if (!(p.existe && p.puesta)) {
@@ -2717,13 +2847,14 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
     pon(n, "");
     return;
   }
+  opciones(idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, std::max(0, std::min(2, p.multiplicador - 2)), "multiplicador");
   /* (v1.18) the model only if there is something to choose: with Lossless Scaling in Steam (Rodolfo: «que no se muestre
      lsfg salvo que este instalado»); without it, MAKO FG */
   if (lsfg) opciones(idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, modelo, "modelo");
   /* (v1.49) the flow and the performance mode, by hand as in the FPS box's menu since 1.48 (Rodolfo: «el test de framegen tarda
      mucho, trae de vuelta las opciones manuales»); here the note of the automatic test had stayed */
   opciones(idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flujo, "flujo");
-  opciones(idioma::tr("Modo rendimiento"), {idioma::tr("No"), idioma::tr("Sí")}, p.rendimiento ? 1 : 0, "rendimiento");
+  yesNo(idioma::tr("Modo rendimiento"), p.rendimiento, "rendimiento");
   opciones(idioma::tr("Presentación"), {"FIFO", "Mailbox"}, p.mailbox ? 1 : 0, "presentacion");   /* (v1.52) */
   Hud::ItemPanel n;
   n.tipo = Hud::ItemPanel::Nota;
@@ -2739,7 +2870,17 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
    resolucion final de preferencia y ajustar cualquier video a ella», «or might not want the function at all turned on»,
    «name it as shader method if that is the way it works». It goes in serve.conf (valid for any video) and the viewer picks
    it up in a second ---- */
-static const int kFinalesReesc[6] = {0, 1080, 1440, 2160, 3240, 4320}, kOrigenesReesc[6] = {0, 144, 360, 480, 720, 1080};
+static const int kOrigenesReesc[6] = {0, 144, 360, 480, 720, 1080};
+/* (v1.86) the final sizes that mean something on the hub's screen: its own (0) and the smaller ones. The bigger ones upscaled and were brought
+   down again: measured, they cost more and did not look sharper. One that is set stays in the row */
+static std::vector<int> finalsOfVideos(int chosen) {
+  int tall = 0;
+  for (const pantallas::Pantalla &p : seenScreens()) tall = std::max(tall, p.alto);
+  std::vector<int> v = {0};
+  for (const int k : {1080, 1440, 2160, 3240, 4320})
+    if (k == chosen || tall <= 0 || k < tall) v.push_back(k);
+  return v;
+}
 static void filasReescalado(Hud::State &st, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -2780,9 +2921,12 @@ static void filasReescalado(Hud::State &st, std::vector<std::string> &ids) {
   if (!a.puesto) return;
   Hud::ItemPanel f;
   f.tipo = Hud::ItemPanel::Opciones, f.rotulo = idioma::tr("Resolución final");
-  f.opciones = {idioma::tr("Pantalla"), "1080p", "1440p", "4K", "6K", "8K"};
-  f.elegido = a.final == 1080 ? 1 : a.final == 1440 ? 2 : a.final == 2160 ? 3 : a.final == 3240 ? 4 : a.final == 4320 ? 5 : 0;
-  f.ayuda = idioma::tr("A la que se lleva cualquier vídeo, y se recuerda. Con una menor que la pantalla, los vídeos que ya llegan a ella no se tocan. Con 6K u 8K se reescala a ese tamaño y luego se reduce a la pantalla: cuesta más y, medido, no se ve más nítido.");
+  f.elegido = 0;
+  for (const int k : finalsOfVideos(a.final)) {
+    if (k == a.final) f.elegido = (int)f.opciones.size();
+    f.opciones.push_back(k == 0 ? std::string(idioma::tr("Pantalla")) : k == 2160 ? std::string("4K") : k == 3240 ? std::string("6K") : k == 4320 ? std::string("8K") : std::to_string(k) + "p");
+  }
+  f.ayuda = idioma::tr("A la que se lleva cualquier vídeo, y se recuerda. Con una menor que la pantalla, los vídeos que ya llegan a ella no se tocan.");
   pon(f, "reesc:final");
   Hud::ItemPanel o;
   o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Resolución del vídeo");
@@ -2810,9 +2954,11 @@ static bool aplicarReescalado(const std::string &que, int sub, float frac, std::
     clave = "reescalado", valor = a.puesto ? "no" : "si";
     dicho = idioma::tr(a.puesto ? "Reescalado apagado" : "Reescalado encendido");
   } else if (que == "final") {
-    if (sub < 0 || sub > 5) return false;
-    clave = "reescalado_final", valor = kFinalesReesc[sub] ? std::to_string(kFinalesReesc[sub]) : std::string("pantalla");
-    dicho = idioma::trf("Resolución final: {}", {sub == 0 ? std::string(idioma::tr("Pantalla")) : sub == 3 ? std::string("4K") : sub == 4 ? std::string("6K") : sub == 5 ? std::string("8K") : valor + "p"});
+    const std::vector<int> finals = finalsOfVideos(a.final);
+    if (sub < 0 || (size_t)sub >= finals.size()) return false;
+    const int k = finals[(size_t)sub];
+    clave = "reescalado_final", valor = k ? std::to_string(k) : std::string("pantalla");
+    dicho = idioma::trf("Resolución final: {}", {k == 0 ? std::string(idioma::tr("Pantalla")) : k == 2160 ? std::string("4K") : k == 3240 ? std::string("6K") : k == 4320 ? std::string("8K") : valor + "p"});
   } else if (que == "origen") {
     if (sub < 0 || sub > 5) return false;
     clave = "reescalado_origen", valor = kOrigenesReesc[sub] ? std::to_string(kOrigenesReesc[sub]) : std::string("auto");
@@ -2954,13 +3100,11 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
     sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Activar en vídeos");
     sw.valor = fgVideoPuesta() > 0;
     sw.ayuda = idioma::tr("Cuadros intermedios para los vídeos (no los juegos), hechos con MAKO FG dentro del visor. El vídeo va un poco por detrás: 21 ms a 24 fps con x2.");
-    if (!hay) sw.apagado = true;
-    pon(sw, "fg:video_activo");
+    if (hay || sw.valor) pon(sw, "fg:video_activo");   /* (v1.86) without MAKO FG there is nothing to turn on: the note says what is missing */
     Hud::ItemPanel o;
     o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Multiplicador");
     o.opciones = {"x2", "x3", "x4"};
     o.elegido = fgVideoMultiplicador() - 2;
-    if (!hay) o.apagado = true;
     /* (v1.18) only with «Activar en vídeos» on (Rodolfo: «opciones que dependan una de otra y se deban mostrar solo si
        la otra esta activa») */
     if (sw.valor) pon(o, "fg:video");
@@ -3075,7 +3219,9 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
   if (exe.empty() || !mako::instalado()) return false;
   static const int kFlujo[4] = {50, 75, 85, 100};
   std::map<std::string, std::string> c;
-  if (que == "puesta") c["frame_generation_enabled"] = sub == 1 ? "true" : "false";
+  const mako::Perfil before = mako::leer(exe);
+  const bool on = que == "puesta" ? !(before.existe && before.puesta) : true;   /* (v1.86) a switch: the other way round */
+  if (que == "puesta") c["frame_generation_enabled"] = on ? "true" : "false";
   else if (que == "modelo") {
     if (sub == 0 ? mako::dllLossless().empty() : !mako::generadorInstalado()) {
       if (aviso) *aviso = idioma::tr(sub == 0 ? "Lossless Scaling no está en Steam: elige MAKO FG." : "MAKO FG no está instalado: instálalo con el botón (no pide root); mientras, LSFG ya genera.");
@@ -3083,16 +3229,16 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
     }
     c["frame_generation_model"] = sub == 0 ? "'lossless-scaling'" : "'mako-fg'";
     if (sub == 0) mako::asegurarDll();   /* (v1.18) its DLL, noted in MAKO's [global] */
-  } else if (que == "multiplicador") {   /* (v1.53) x0 = off */
-    c["frame_generation_enabled"] = sub > 0 ? "true" : "false";
-    if (sub > 0) c["multiplier"] = std::to_string(std::min(4, sub + 1));
-    if (sub > 0 && mako::leer(exe).adaptativa) c["adaptive_max_multiplier"] = c["multiplier"];
+  } else if (que == "multiplicador") {
+    c["frame_generation_enabled"] = "true";
+    c["multiplier"] = std::to_string(std::max(2, std::min(4, sub + 2)));
+    if (before.adaptativa) c["adaptive_max_multiplier"] = c["multiplier"];
   }
   else if (que == "flujo") {
     char b[16];
     std::snprintf(b, sizeof b, "%.2f", kFlujo[std::max(0, std::min(3, sub))] / 100.0);
     c["flow_scale"] = b;
-  } else if (que == "rendimiento") c["performance_mode"] = sub == 1 ? "true" : "false";
+  } else if (que == "rendimiento") c["performance_mode"] = before.rendimiento ? "false" : "true";
   else if (que == "presentacion") c["mailbox_presentation_compatibility"] = sub == 1 ? "true" : "false";
   else return false;
   /* a new profile carries the rest too, as seen in the tab */
@@ -3111,7 +3257,7 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
     if (aviso) *aviso = idioma::trf("MAKO no lo aceptó: {}", {err});
     return true;
   }
-  if (que == "puesta" || que == "multiplicador") fgmem::store(exe, sub > 0);   /* (v1.49) this game remembers it */
+  if (que == "puesta" || que == "multiplicador") fgmem::store(exe, on);   /* (v1.49) this game remembers it */
   if (aviso) *aviso = que == "modelo" || que == "presentacion" ? idioma::tr("guardado; vale al volver a abrir el juego") : idioma::trf("guardado en el perfil de MAKO de {}", {exe});
   return true;
 }
@@ -3470,7 +3616,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     b.tipo = Hud::ItemPanel::Boton, b.rotulo = nombre;
     b.nota = app == efectos::kVideos ? std::string(idioma::tr("Los vídeos llevan los suyos, aparte de los juegos"))
                                      : std::string(idioma::tr(a.propio ? "Este juego tiene los suyos" : "Como todos los juegos: lo que cambies aquí será solo de este"));
-    b.valorTexto = idioma::tr("Atrás"), b.valor = true;
+    b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;   /* (v1.86) the same words as in Integraciones */
     pon(b, "efx:volver");
   } else {
     Hud::ItemPanel n0;
@@ -3492,6 +3638,25 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       j.nota = idioma::tr(suyos.propio ? "Este juego tiene los suyos" : "Como todos los juegos");
       j.valorTexto = idioma::tr("Efectos"), j.valor = true;
       pon(j, "efx:abrir:" + g_juegoDelPanel);
+    }
+  }
+  /* (v1.86) the games with their own, as in Integraciones: to go to them, or give them back to everybody's with the cross (two clicks) */
+  if (app.empty()) {
+    std::vector<const Juego *> theirs;
+    for (const Juego &j : juegos)
+      if (fileExists(efectos::rutaAjustes(j.id))) theirs.push_back(&j);
+    if (!theirs.empty()) {
+      Hud::ItemPanel sp;
+      sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("JUEGOS CON LO SUYO"), sp.plegable = true;
+      sp.nota = std::to_string(theirs.size()), sp.valor = seccionesAbiertas().count("efx-juegos") > 0;
+      pon(sp, "plegar:efx-juegos");
+      if (sp.valor)
+        for (const Juego *j : theirs) {
+          Hud::ItemPanel b;
+          b.tipo = Hud::ItemPanel::Boton, b.rotulo = j->nombre, b.valorTexto = idioma::tr("Abrir"), b.valor = true, b.borrable = true;
+          if (armedReset("efx:" + j->id)) b.valorTexto = idioma::tr("¿Quitar lo suyo? Pica el aspa otra vez");
+          pon(b, "efx:abrir:" + j->id);
+        }
     }
   }
   if (!app.empty() && a.propio && app != efectos::kVideos) {
@@ -3813,6 +3978,12 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
 
 static bool aplicarEfectos(const std::string &que, int sub, float frac, std::string *aviso) {
   if (que.rfind("abrir:", 0) == 0) {
+    if (sub == 3) {   /* (v1.86) its cross */
+      if (!armReset("efx:" + que.substr(6), aviso)) return true;
+      efectos::quitarPropios(que.substr(6));
+      if (aviso) *aviso = idioma::tr("este juego vuelve a los efectos de todos los juegos");
+      return true;
+    }
     g_efectosDe = que.substr(6), g_efectosDesdeJuegos = false;
     g_pestanaPedida = 5;
     return true;
@@ -4052,6 +4223,12 @@ void sobreVideo(bool si) { g_sobreVideo = si; }
    ODYSSEYVK_HUD_PANTALLA=N chooses it for the dumps */
 static int g_pantallaElegida = -1;
 static std::vector<pantallas::Pantalla> g_pantallasVistas;
+namespace {
+static const std::vector<pantallas::Pantalla> &seenScreens() {
+  if (g_pantallasVistas.empty()) g_pantallasVistas = pantallas::lista();
+  return g_pantallasVistas;
+}
+}  // namespace
 /* The chosen one is the hub's screen (Rodolfo: «añade tambien algo para decirle al proframa que pantalla ejecuta el hub»):
    it is saved in serve.conf (`pantalla_hub = DP-7`, by its connector) and the panel opens on it from the next time
    (panel_ajustes.cpp); with an open 3D session, the panel still comes out over the 3D */
@@ -4283,6 +4460,63 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
   return pid > 0;
 }
 
+/* KEYBOARD SHORTCUTS (v1.09): the switch of the global ones and each shortcut, which is changed by clicking its key and
+   pressing the new combination. (v1.86) In Ajustes: they were in the 3D tab, which does not open on a monitor without 3D, and there ShaderHub
+   has its shortcuts too */
+static void shortcutRows(Hud::State &st, const Valores &v, std::vector<std::string> &ids) {
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  /* it folds with an arrow (experimental branch); waiting for a shortcut, it stays open */
+  Hud::ItemPanel top;
+  top.tipo = Hud::ItemPanel::Seccion, top.rotulo = idioma::tr("ATAJOS DE TECLADO"), top.plegable = true;
+  top.valor = !g_capturando.empty() || seccionesAbiertas().count("atajos") > 0;
+  pon(top, "plegar:atajos");
+  if (!top.valor) return;
+  Hud::ItemPanel a;
+  a.tipo = Hud::ItemPanel::Interruptor, a.rotulo = idioma::tr("Atajos de teclado en todo el escritorio");
+  a.nota = idioma::tr("Los atajos valen aunque el teclado lo tenga el vídeo o el juego"), a.valor = v.atajos;
+  pon(a, "atajos_globales");
+  const std::map<std::string, std::string> puestos = atajos::combos();
+  /* (v1.38) those of the depth, in a drop-down of their own inside this one (Rodolfo: «que dentro del dropdown haya un
+     segundo dropdown que contenga profundidad y dentro todas las opciones que ahorita estan de profundidad») */
+  /* (v1.80) and the others by what they are for, so that the list is short (Rodolfo: «el listado es muy grande»): in sight, those of always */
+  struct Group {
+    const char *title, *key;
+    std::set<std::string> names;
+  };
+  static const std::vector<Group> kGroups = {{"Profundidad", "atajos-profundidad", {"prof-", "prof+", "relieve-", "relieve+", "verprof", "modelo"}},
+                                             {"En los juegos", "atajos-juegos", {"capa3", "fg", "fg+", "fg-", "efectos"}},
+                                             {"Tamaño de la pastilla", "atajos-pastilla", {"pastilla-", "pastilla+"}}};
+  auto grouped = [&](const std::string &n) { return std::any_of(kGroups.begin(), kGroups.end(), [&](const Group &g) { return g.names.count(n) > 0; }); };
+  auto shortcut = [&](const atajos::Def &d) {
+    const std::string &combo = puestos.at(d.nombre);
+    Hud::ItemPanel at;
+    at.tipo = Hud::ItemPanel::Atajo, at.rotulo = idioma::tr(d.texto);
+    at.valor = g_capturando == d.nombre;
+    at.valorTexto = at.valor ? std::string(idioma::tr("Pulsa las teclas…")) : combo.empty() ? std::string(idioma::tr("Sin tecla")) : combo;
+    at.apagado = combo.empty() && !at.valor;
+    at.borrable = !combo.empty();   /* (v1.80) its cross leaves it without a key */
+    at.nested = grouped(d.nombre);
+    at.quitar = combo != d.defecto;
+    /* (v1.80) Rodolfo: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio» */
+    if (std::string(d.nombre) == "raton") at.nota = idioma::tr("En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.");
+    pon(at, std::string("atajo:") + d.nombre);
+  };
+  for (const atajos::Def &d : atajos::lista())
+    if (!grouped(d.nombre)) shortcut(d);
+  for (const Group &g : kGroups) {
+    Hud::ItemPanel sub;
+    sub.tipo = Hud::ItemPanel::Seccion, sub.rotulo = idioma::tr(g.title), sub.plegable = sub.nested = true;
+    sub.valor = g.names.count(g_capturando) > 0 || seccionesAbiertas().count(g.key) > 0;
+    pon(sub, std::string("plegar:") + g.key);
+    if (sub.valor)
+      for (const atajos::Def &d : atajos::lista())
+        if (g.names.count(d.nombre)) shortcut(d);
+  }
+}
+
 static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.14) the footer's Steam parameter: only in the Juegos tab */
   st.pieCopiado = false;
@@ -4291,7 +4525,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
      keep their number. */
   /* (v1.15) 2, the Rendimiento one no longer shown, is now Integraciones: it stays between Juegos and Ajustes */
   st.pestanas = {"", idioma::tr("Juegos"), idioma::tr("Integraciones"), idioma::tr("Ajustes"), "FG", idioma::tr("Efectos")};   /* (v1.18) and FG, and the effects */
-  st.ordenPestanas = {0, 1, 5, 2, 3, 4};   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects») */
+  st.ordenPestanas = panellayout::tabOrder(tabsOrder());   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
   st.sinRedPanel = v.expSinRed == "si" || v.expSinRed == "suelo" || v.expSinRed == "imagen";
   /* (v1.59) over a game left in the OEM mode, its purple */
   st.oemPanel = !depthGameKey().empty() && depthmem::modeOf(depthGameKey()) == "oem";
@@ -4506,10 +4740,10 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
        help on hovering */
     /* (v1.65) MONITOR: EdgeSync, the lights under the screen following the picture. The monitor does it; here it is only turned on and off, and
        the service sends it over DDC/CI (ddc.h) */
+    Hud::ItemPanel sm;
+    sm.tipo = Hud::ItemPanel::Seccion, sm.rotulo = idioma::tr("MONITOR");
+    pon(sm, "");
     if (con3D) {
-      Hud::ItemPanel sm;
-      sm.tipo = Hud::ItemPanel::Seccion, sm.rotulo = idioma::tr("MONITOR");
-      pon(sm, "");
       Hud::ItemPanel es;
       es.tipo = Hud::ItemPanel::Interruptor, es.rotulo = idioma::tr("EdgeSync: las luces del monitor siguen la imagen");
       es.ayuda = idioma::tr("Las luces de debajo de la pantalla toman los colores de lo que se ve. Lo hace el propio monitor: OdysseyVK se lo pide por DDC/CI y lo vuelve a comprobar al arrancar y al salir del 3D. Al apagarlo, las luces vuelven a como estaban.");
@@ -4532,6 +4766,30 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       hm.valor = v.hdrNoMix;
       if (mixes == hdreyes::Mixes::Yes) pon(hm, "hdr_sin_mezcla");
     }
+    /* (v1.18) Rodolfo: «also add an unsupported 3d monitor button that fallbacks everything to be Shaderhub 2d in those
+       monitors», «that button in settings». `sin_3d = si` in serve.conf: the 3D screen is treated as a normal one
+       (pantallas.h) and the service gives it ShaderHub's session instead of the 3D */
+    Hud::ItemPanel s3;
+    s3.tipo = Hud::ItemPanel::Interruptor, s3.rotulo = idioma::tr("Monitor 3D sin soporte: usar ShaderHub");
+    s3.ayuda = idioma::tr("Si el 3D de tu monitor no funciona o aún no está soportado: todo pasa a ShaderHub (2D), sin lente ni trama");
+    s3.valor = pantallas::forzado2D();
+    pon(s3, "sin_3d");
+    /* a candidate of the table (supported_monitors.h): its 3D is only used if the user asks here (`probar_3d = si`). With the
+       Odyssey, or with any other display, the row does not come out */
+    if (pantallas::candidateOf(g_pantallasVistas)) {
+      Hud::ItemPanel trial;
+      trial.tipo = Hud::ItemPanel::Interruptor, trial.rotulo = idioma::tr("Probar el 3D de este monitor (sin confirmar)");
+      trial.ayuda = idioma::tr("Tu monitor parece de la misma plataforma que el Odyssey 3D, pero nadie ha probado aún su 3D: enciende su lente y la trama parte de los números de otro monitor");
+      trial.valor = supported::askedToTry();
+      pon(trial, "probar_3d");
+    }
+    /* (v1.18) Rodolfo: «la profundidad gasta mucho rendimiento en el modo no 3d?, si lo hace considera un modo rendimiento
+       en shaderhub sin elka». `shaderhub_rendimiento = si` in serve.conf (shaderhub.h): the same as its pill's button */
+    Hud::ItemPanel sr;
+    sr.tipo = Hud::ItemPanel::Interruptor, sr.rotulo = idioma::tr("ShaderHub en modo rendimiento (sin profundidad)");
+    sr.ayuda = idioma::tr("Los efectos que leen la profundidad no corren y su red no se carga: la tarjeta queda para el juego");
+    sr.valor = shaderhub::rendimiento();
+    if (st.sin3D) pon(sr, "shaderhub_rendimiento");   /* (v1.86) only where ShaderHub runs: on a screen without 3D */
     s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("PROGRAMA");
     pon(s, "");
     std::string enGitHub;
@@ -4561,19 +4819,16 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Actualizar automáticamente");
     au.ayuda = idioma::tr("En cuanto haya una versión nueva se instala sola (igual pide tu clave para instalar)");
     au.valor = v.actualizarAuto;
-    pon(au, "actualizar_auto");
+    if (v.avisarActualizaciones) pon(au, "actualizar_auto");   /* (v1.86) the service only looks with the row above on */
     /* the language (v1.07) */
     Hud::ItemPanel li;
     li.tipo = Hud::ItemPanel::Opciones, li.rotulo = idioma::tr("Idioma");
     for (int k = 0; k < idioma::kLenguas; k++) li.opciones.push_back(idioma::nombre(k));
     li.elegido = idioma::actual();
     pon(li, "idioma");
-    /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
-    Hud::ItemPanel bt;
-    bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::tr("Mostrar OdysseyVK en la barra de tareas");
-    bt.ayuda = idioma::tr("En el gestor de tareas del panel de abajo: el visor 3D y estos ajustes mientras están abiertos");
-    bt.valor = v.enBarraTareas;
-    pon(bt, "barra_tareas");
+    /* (v1.86) the interface apart: it was all inside PROGRAMA, eleven rows in a row */
+    s.rotulo = idioma::tr("INTERFAZ");
+    pon(s, "");
     /* (v1.18) the interface's animations (vkui.h): whoever prefers them still turns them off here */
     Hud::ItemPanel an;
     an.tipo = Hud::ItemPanel::Interruptor, an.rotulo = idioma::tr("Animaciones de la interfaz");
@@ -4594,35 +4849,6 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     cc.ayuda = idioma::tr("Mientras están al frente enciende la cámara que haya en el equipo y la suelta al volver; la imagen no se guarda ni sale de aquí. En el monitor 3D va con «Seguir la cabeza».");
     cc.valor = v.caratulasCamara;
     if (v.animaciones && v.caratulasReposo > 0 && st.sin3D) pon(cc, "caratulas_camara");
-    /* (v1.18) Rodolfo: «also add an unsupported 3d monitor button that fallbacks everything to be Shaderhub 2d in those
-       monitors», «that button in settings». `sin_3d = si` in serve.conf: the 3D screen is treated as a normal one
-       (pantallas.h) and the service gives it ShaderHub's session instead of the 3D */
-    Hud::ItemPanel s3;
-    s3.tipo = Hud::ItemPanel::Interruptor, s3.rotulo = idioma::tr("Monitor 3D sin soporte: usar ShaderHub");
-    s3.ayuda = idioma::tr("Si el 3D de tu monitor no funciona o aún no está soportado: todo pasa a ShaderHub (2D), sin lente ni trama");
-    s3.valor = pantallas::forzado2D();
-    pon(s3, "sin_3d");
-    /* a candidate of the table (supported_monitors.h): its 3D is only used if the user asks here (`probar_3d = si`). With the
-       Odyssey, or with any other display, the row does not come out */
-    if (pantallas::candidateOf(g_pantallasVistas)) {
-      Hud::ItemPanel trial;
-      trial.tipo = Hud::ItemPanel::Interruptor, trial.rotulo = idioma::tr("Probar el 3D de este monitor (sin confirmar)");
-      trial.ayuda = idioma::tr("Tu monitor parece de la misma plataforma que el Odyssey 3D, pero nadie ha probado aún su 3D: enciende su lente y la trama parte de los números de otro monitor");
-      trial.valor = supported::askedToTry();
-      pon(trial, "probar_3d");
-    }
-    /* (v1.18) Rodolfo: «la profundidad gasta mucho rendimiento en el modo no 3d?, si lo hace considera un modo rendimiento
-       en shaderhub sin elka». `shaderhub_rendimiento = si` in serve.conf (shaderhub.h): the same as its pill's button */
-    Hud::ItemPanel sr;
-    sr.tipo = Hud::ItemPanel::Interruptor, sr.rotulo = idioma::tr("ShaderHub en modo rendimiento (sin profundidad)");
-    sr.ayuda = idioma::tr("Los efectos que leen la profundidad no corren y su red no se carga: la tarjeta queda para el juego");
-    sr.valor = shaderhub::rendimiento();
-    pon(sr, "shaderhub_rendimiento");
-    Hud::ItemPanel sw;
-    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Mostrar OdysseyVK en la bandeja del sistema");
-    sw.ayuda = idioma::tr("El icono junto al reloj y las notificaciones: clic abre estos ajustes, clic central los juegos");
-    sw.valor = v.enBandeja;
-    pon(sw, "bandeja");
     /* (v1.59) Rodolfo: «add a setting for normal or overlay cursor in settings» */
     Hud::ItemPanel cu;
     cu.tipo = Hud::ItemPanel::Opciones, cu.rotulo = idioma::tr("Cursor sobre el hub");
@@ -4630,6 +4856,18 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     cu.elegido = v.hubCursor ? 1 : 0;
     cu.ayuda = idioma::tr("El del hub es más grande, del color del modo y sale de la pantalla sobre el 3D; el normal es el del escritorio. Se nota al momento.");
     pon(cu, "cursor_3d");
+    /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
+    Hud::ItemPanel bt;
+    bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::tr("Mostrar OdysseyVK en la barra de tareas");
+    bt.ayuda = idioma::tr("En el gestor de tareas del panel de abajo: el visor 3D y estos ajustes mientras están abiertos");
+    bt.valor = v.enBarraTareas;
+    pon(bt, "barra_tareas");
+    Hud::ItemPanel sw;
+    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Mostrar OdysseyVK en la bandeja del sistema");
+    sw.ayuda = idioma::tr("El icono junto al reloj y las notificaciones: clic abre estos ajustes, clic central los juegos");
+    sw.valor = v.enBandeja;
+    pon(sw, "bandeja");
+    shortcutRows(st, v, ids);
     /* uninstalling goes folded, with its arrow (experimental branch): it is not one loose click away */
     Hud::ItemPanel sp;
     sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("DESINSTALAR"), sp.plegable = true;
@@ -4693,10 +4931,6 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     pon(mz, "filtro");
 
     if (!sinRed) filasDeLaRed(st, v, ids);
-    /* KEYBOARD SHORTCUTS (v1.09): the switch of the global ones and each shortcut, which is changed by clicking its key and
-       pressing the new combination */
-    /* the two long sections fold with an arrow (experimental branch); waiting for a shortcut, the shortcuts one stays
-       open */
     auto plegable = [&](const char *rotulo, const std::string &clave, bool forzada) {
       Hud::ItemPanel sp;
       sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr(rotulo), sp.plegable = true;
@@ -4704,50 +4938,6 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       pon(sp, "plegar:" + clave);
       return sp.valor;
     };
-    if (plegable("ATAJOS DE TECLADO", "atajos", !g_capturando.empty())) {
-    Hud::ItemPanel a;
-    a.tipo = Hud::ItemPanel::Interruptor, a.rotulo = idioma::tr("Atajos de teclado en todo el escritorio");
-    a.nota = idioma::tr("Los atajos valen aunque el teclado lo tenga el vídeo o el juego"), a.valor = v.atajos;
-    pon(a, "atajos_globales");
-    const std::map<std::string, std::string> puestos = atajos::combos();
-    /* (v1.38) those of the depth, in a drop-down of their own inside this one (Rodolfo: «que dentro del dropdown haya un
-       segundo dropdown que contenga profundidad y dentro todas las opciones que ahorita estan de profundidad») */
-    /* (v1.80) and the others by what they are for, so that the list is short (Rodolfo: «el listado es muy grande»): in sight, those of always */
-    struct Group {
-      const char *title, *key;
-      std::set<std::string> names;
-    };
-    static const std::vector<Group> kGroups = {{"Profundidad", "atajos-profundidad", {"prof-", "prof+", "relieve-", "relieve+", "verprof", "modelo"}},
-                                               {"En los juegos", "atajos-juegos", {"capa3", "fg", "fg+", "fg-", "efectos"}},
-                                               {"Tamaño de la pastilla", "atajos-pastilla", {"pastilla-", "pastilla+"}}};
-    auto grouped = [&](const std::string &n) { return std::any_of(kGroups.begin(), kGroups.end(), [&](const Group &g) { return g.names.count(n) > 0; }); };
-    auto shortcut = [&](const atajos::Def &d) {
-      const std::string &combo = puestos.at(d.nombre);
-      Hud::ItemPanel at;
-      at.tipo = Hud::ItemPanel::Atajo, at.rotulo = idioma::tr(d.texto);
-      at.valor = g_capturando == d.nombre;
-      at.valorTexto = at.valor ? std::string(idioma::tr("Pulsa las teclas…")) : combo.empty() ? std::string(idioma::tr("Sin tecla")) : combo;
-      at.apagado = combo.empty() && !at.valor;
-      at.borrable = !combo.empty();   /* (v1.80) its cross leaves it without a key */
-      at.nested = grouped(d.nombre);
-      at.quitar = combo != d.defecto;
-      /* (v1.80) Rodolfo: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio» */
-      if (std::string(d.nombre) == "raton") at.nota = idioma::tr("En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.");
-      pon(at, std::string("atajo:") + d.nombre);
-    };
-    for (const atajos::Def &d : atajos::lista())
-      if (!grouped(d.nombre)) shortcut(d);
-    for (const Group &g : kGroups) {
-      Hud::ItemPanel sub;
-      sub.tipo = Hud::ItemPanel::Seccion, sub.rotulo = idioma::tr(g.title), sub.plegable = sub.nested = true;
-      sub.valor = g.names.count(g_capturando) > 0 || seccionesAbiertas().count(g.key) > 0;
-      pon(sub, std::string("plegar:") + g.key);
-      if (sub.valor)
-        for (const atajos::Def &d : atajos::lista())
-          if (g.names.count(d.nombre)) shortcut(d);
-    }
-    }
-
     if (plegable("APLICACIONES QUE NO PREGUNTAN", "apps", false)) {
     if (v.recordadas.empty()) {
       Hud::ItemPanel n;
@@ -4756,11 +4946,18 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     }
     for (const auto &par : v.recordadas) {
       if (par.first.rfind("steam_app_", 0) == 0) continue;   /* games are kept in their tab */
-      Hud::ItemPanel fila;
-      fila.tipo = Hud::ItemPanel::Fila, fila.rotulo = par.first, fila.valorTexto = nombreModo(par.second);
-      fila.quitar = true;
-      pon(fila, "auto:" + par.first);
+      /* (v1.86) like the rest of the lists: its mode on the button (a click goes to the next one), its cross, and a field to add one. Before
+         they only came from the card's checkbox, and to change the mode it had to be removed and asked about again */
+      Hud::ItemPanel row;
+      row.tipo = Hud::ItemPanel::Boton, row.rotulo = par.first, row.valorTexto = nombreModo(par.second), row.valor = true, row.borrable = true;
+      row.ayuda = idioma::tr("Cómo entra sin preguntar: el botón cambia al modo siguiente y el aspa la quita (se vuelve a preguntar)");
+      pon(row, "auto:" + par.first);
     }
+    Hud::ItemPanel tx;
+    tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Añadir una aplicación"), tx.nota = "mpv";
+    tx.ayuda = idioma::tr("Su nombre de ventana (mpv, firefox, org.kde.haruna…). Escríbelo y pulsa Intro: entra como vídeo normal, y su botón cambia el modo.");
+    if (g_edit.id == "integ:app") tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
+    pon(tx, "integ:app");
     }
   } else if (st.pestana == 2 && g_sobreVideo) {
     filasReescalado(st, ids);   /* (v1.18) over a video: its upscaling */
@@ -5383,6 +5580,21 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("auto:", 0) == 0) {
+    if (sub != 3) {   /* (v1.86) its button: the next mode */
+      static const char *const kModes[] = {"conv", "sbs", "tb", "flat"};
+      std::string now;
+      for (const auto &r : v.recordadas)
+        if (r.first == id.substr(5)) now = r.second == "suave" ? std::string("sbs") : r.second;
+      size_t k = 0;
+      while (k < 4 && now != kModes[k]) k++;
+      const std::string next = kModes[k >= 4 ? 0 : (k + 1) % 4];
+      if (!ajuste::fijarAutoEnServeConf(id.substr(5), next, &e)) {
+        if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
+        return false;
+      }
+      if (aviso) *aviso = id.substr(5) + ": " + nombreModo(next);
+      return true;
+    }
     if (!ajuste::fijarAutoEnServeConf(id.substr(5), std::string(), &e)) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
       return false;

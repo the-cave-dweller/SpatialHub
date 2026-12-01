@@ -62,6 +62,9 @@ int main() {
   const auto b = moved(a, ordered(in2d, a), 0, 3);
   check(ordered(in2d, b).back() == "perf" && ordered(in3d, b) == ordered(in3d, a), "moving those of a 2D screen does not touch the order of the 3D ones");
   check(moved(all, in3d, 2, 2) == all && moved(all, in3d, -1, 2) == all && moved(all, in3d, 1, 9) == all, "what is not a move changes nothing");
+  check(tabOrder({}) == std::vector<int>({0, 1, 5, 2, 3, 4}), "the tabs, with no order kept: the one they have always had");
+  check(tabOrder({"fg", "juegos", "gone"}) == std::vector<int>({4, 1, 0, 5, 2, 3}), "the tabs as they were left; the unknown behind, what does not exist left out");
+  check(tabName(0) == std::string("3d") && tabName(5) == std::string("efectos") && std::string(tabName(6)).empty(), "each tab's name");
   check(moved({}, in3d, 0, 1) == std::vector<std::string>({"hud", "depth", "head", "fps", "version", "language"}), "and with nothing kept, it starts from what is seen");
   bool same = true;
   for (int f = 0; f < 6; f++)

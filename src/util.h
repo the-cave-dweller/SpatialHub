@@ -102,6 +102,9 @@ int pestanaInicio();
 float panelWidth(const std::string &monitor);
 void setPanelWidth(const std::string &monitor, float w);
 std::vector<std::string> optionsOrder();
+/* (v1.86) and the tabs', by their names (panellayout::kTabNames) */
+std::vector<std::string> tabsOrder();
+void setTabsOrder(const std::vector<std::string> &names);
 void setOptionsOrder(const std::vector<std::string> &ids);
 void fijarPestanaInicio(int cual);
 void fijarPanel(bool si);

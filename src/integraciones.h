@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+#include "ownlist.h"
+
 namespace integ {
 
 using Ajustes = std::map<std::string, std::string>;
@@ -231,6 +233,9 @@ struct Detectado {
   std::string origen;   /* «VK_LAYER_LS_frame_generation» or «de una línea de Steam» */
 };
 std::vector<Detectado> detectarParametros(const Estado &e);
+/* (v1.86) the same for any of the lists (ownlist.h): the commands that wrap a game and are installed, and what there is written in the
+   Steam lines of all the games and of each one */
+std::vector<Detectado> detect(ownlist::Kind k, const Estado &e);
 
 }  // namespace integ
 

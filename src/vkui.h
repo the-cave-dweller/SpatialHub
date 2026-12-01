@@ -107,7 +107,7 @@ public:
        debug view, at the top and bottom of the column). `centrado`: the checkbox and its label in the middle of the row */
     int lado = 0;
     bool centrado = false;
-    std::vector<int> estadosOpc;   /* Desplegable */
+    std::vector<int> estadosOpc;   /* Desplegable; (v1.86) and Opciones: 2 = in grey, it cannot be chosen (its help says why) */
     /* (v1.18) the ReShade effects (Rodolfo: «the shaders must have a toggle pill»): `pildora`, an Interruptor with the
        lozenge switch on the right instead of the checkbox; `talCual`, a Seccion with its label as it comes (CRT, not
        Crt) */
@@ -283,7 +283,7 @@ public:
        option in the hand, being taken to another place (-1 = none) */
     float contentW = 0.0f;
     bool resizingWidth = false;
-    int resizingSide = 1, movingTile = -1;
+    int resizingSide = 1, movingTile = -1, movingTab = -1;   /* (v1.86) the tab in the hand, by its number */
     float aparicion = 1.0f;
     std::vector<ItemPanel> items;
     /* (v1.16, PR #1) the slider's row while it is held: here (before in the layer) so that the panel, on remaking the list
@@ -530,6 +530,7 @@ public:
     HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
     HitPanelBack,         /* (v1.77) the way back to Juegos, before the card's title */
     HitPanelWidth,        /* (v1.79) an edge of the interface, to make it wider or narrower: `sub` = 0 left, 1 right */
+    HitPanelTabMoved,     /* (v1.86) a tab was let go in another place: `item` = its number, `sub` = the place among those seen */
     HitPanelTileMoved,    /* (v1.79) an option was let go in another place: `item` = which one, `sub` = where */
     HitPanelEdge,         /* (v1.76) the button under the strip: scrolling with the mouse near the edges, on and off */
     HitPanelLetters,      /* (v1.74) the strip of letters outside Juegos' list */
@@ -668,6 +669,11 @@ public:
   float contentWidth() const { return contentW_; }
   void grabTile(int k, float mx);
   int tileSlot() const;
+  /* (v1.86) the tab at that point (its number, also in grey; -1 = none), taking it, and the place it would fall in */
+  int tabAt(float mx, float my) const;
+  void grabTab(int i, float mx);
+  int tabSlot() const;
+  const std::vector<int> &tabsSeen() const { return tabsSeen_; }
   /* (v1.74) the strip of letters: the list goes to the one at that height (window pixels) */
   void toLetter(float my);
   double edgeAt_ = -1.0;   /* (v1.73) when it last ran */
@@ -976,6 +982,7 @@ private:
   Rect panelGrip_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};
   float contentW_ = 1160.0f, contentX_ = 0.0f, contentS_ = 1.0f, canvasW_ = 1280.0f;
   float widthFrom_ = 1160.0f, widthAt_ = 0.0f, movingGrab_ = 0.0f;
+  std::vector<int> tabsSeen_;   /* (v1.86) the tabs' numbers as they are seen */
   std::unordered_map<int, std::string> split_;
   int splitTab_ = -1;
   Rect panelVolver_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) the arrow back to the pill */

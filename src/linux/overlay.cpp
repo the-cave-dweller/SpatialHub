@@ -391,6 +391,8 @@ struct Overlay::Impl {
   /* (v1.79) an option pressed (-1 = none): let go where it was it is a click, and moved it is dragged to another place; where it was pressed.
      And the interface's edges: when one was last let go without moving it (the second time, the width it comes with) */
   int tilePressed = -1;
+  int tabPressed = -1;   /* (v1.86) the same with a tab: it opens on being pressed, and moved it is dragged */
+  double tabX = 0.0;
   bool edgeMoved = false;
   double tileX = 0.0, edgeX = 0.0, edgeClick = -1.0;
   int cursorShape = 0;   /* 0 the usual one, 1 an edge, 2 an option in the hand */
@@ -1779,6 +1781,13 @@ struct Overlay::Impl {
       if (hud.state().movingTile >= 0) sucio = true;
       return;
     }
+    if (tabPressed >= 0) {
+      if (hud.state().movingTab < 0 && std::fabs(ratonX - tabX) > 9.0 * hud.scale()) hud.grabTab(tabPressed, (float)tabX);
+      if (hud.state().movingTab >= 0) {
+        sucio = true;
+        return;
+      }
+    }
     /* (v1.18) dragging an effect by its handle: it is only repainted (the line of where it would fall follows the mouse) */
     if (hud.state().moviendoFila >= 0) {
       sucio = true;
@@ -1835,6 +1844,13 @@ struct Overlay::Impl {
         golpes.push_back({(int)Hud::HitPanelWidth, -1, 0, 0.0f, true});
         sucio = true;
       }
+      if (tabPressed >= 0) {
+        tabPressed = -1;
+        if (const int i = hud.state().movingTab; i >= 0) {
+          golpes.push_back({(int)Hud::HitPanelTabMoved, i, hud.tabSlot(), 0.0f, true});
+          sucio = true;
+        }
+      }
       if (tilePressed >= 0) {
         const int k = tilePressed;
         tilePressed = -1;
@@ -1881,6 +1897,10 @@ struct Overlay::Impl {
       sucio = true;
       return;
     }
+    /* (v1.86) a tab, which may be dragged (also one in grey); with a list hanging open, the click only closes it */
+    tabPressed = h == Hud::HitPanelPestana || h == Hud::HitPanel ? hud.tabAt((float)ratonX, (float)ratonY) : -1;
+    if (hud.state().menuIdioma || hud.state().desplegado >= 0 || hud.state().teselaMenu >= 0) tabPressed = -1;
+    tabX = ratonX;
     if (h == Hud::HitPanelTesela && sub < 1000) {   /* an option: what it is, on letting it go */
       tilePressed = sub, tileX = ratonX;
       return;
@@ -1964,7 +1984,7 @@ struct Overlay::Impl {
       /* (v1.61) the bar on the right: the up and down cursor, also while it is dragged */
       const bool barra = !esquina && (s->arrastrandoScroll || h == Hud::HitPanelScroll);
       /* (v1.79) the edges of the interface, and an option being dragged */
-      const int shape = s->hud.state().resizingWidth || (h == Hud::HitPanelWidth && s->tilePressed < 0) ? 1 : s->hud.state().movingTile >= 0 ? 2 : 0;
+      const int shape = s->hud.state().resizingWidth || (h == Hud::HitPanelWidth && s->tilePressed < 0) ? 1 : s->hud.state().movingTile >= 0 || s->hud.state().movingTab >= 0 ? 2 : 0;
       if (esquina != s->cursorEsquina || barra != s->cursorBarra || shape != s->cursorShape) {
         s->cursorEsquina = esquina;
         s->cursorBarra = barra;
