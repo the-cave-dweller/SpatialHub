@@ -1,6 +1,7 @@
 /* prueba_aspect.cpp — the shape of a game on a 4:3 monitor (src/aspect.h): what size it is given on each monitor, what is told from
-   the bars of the image, and gamescope's line. Without windows or card.
-   g++ -std=c++17 -O1 -Isrc tools/prueba_aspect.cpp src/util.cpp -o /tmp/aspect && XDG_STATE_HOME=/tmp/aspect-st /tmp/aspect   */
+   the bars of the image, and gamescope's line. Without windows or card, and in a home of its own, made and deleted here: what is
+   kept goes to ~/.config/odysseyvk, and with the real one it would be written there.
+   g++ -std=c++17 -O1 -Isrc tools/prueba_aspect.cpp src/util.cpp -o /tmp/aspect && /tmp/aspect   */
 #include "aspect.h"
 
 #include <filesystem>
@@ -15,6 +16,10 @@ static void check(bool ok, const char *what) {
 static std::string str(Size s) { return std::to_string(s.w) + "x" + std::to_string(s.h); }
 
 int main() {
+  std::string home = (std::filesystem::temp_directory_path() / "aspect-XXXXXX").string();
+  if (!mkdtemp(home.data())) return 2;
+  ::setenv("HOME", home.c_str(), 1);
+  ::unsetenv("XDG_STATE_HOME");
   const Kept nothing, no{kAuto, -1}, yes{kAuto, 1};
   /* the CRT, 2048x1536 */
   check(str(inner({3840, 2160}, 2048, 1536, nothing)) == "2048x1536", "4K en el CRT, sin ver aun: 4:3 a 2048x1536");
@@ -111,6 +116,7 @@ int main() {
   hold((long)::getpid(), {{3840, 2160}, {2560, 1600}});
   hold(1, {{1280, 720}, {1280, 720}});
   check(str(heldOf((long)::getpid()).original) == "3840x2160" && str(heldOf((long)::getpid()).started) == "2560x1600" && !heldOf(99999999).valid(), "lo que tenia y con lo que arranco un gamescope");
+  std::filesystem::remove_all(home);
   std::printf("%s\n", bad ? "HAY FALLOS" : "todo bien");
   return bad ? 1 : 0;
 }

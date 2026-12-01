@@ -2817,9 +2817,17 @@ static int cmdDesinstalar(int argc, char **argv) {
                                                       " /etc/udev/rules.d/70-odysseyvk.rules /etc/modules-load.d/odysseyvk.conf; rm -rf " + comilla(prefijo + "/share/odysseyvk") +
                                                       " " + comilla(prefijo + "/lib/odysseyvk"));
   const int rc = std::system(raiz.c_str());
-  std::system(("rm -rf " + comilla(std::string(std::getenv("XDG_STATE_HOME") ? std::getenv("XDG_STATE_HOME") : (casa + "/.local/state")) + "/odysseyvk")).c_str());
+  /* the state goes away, but nothing the user chose goes with it: a setting that had not been used since it changed folder is
+     moved now, and if it cannot be, the state stays */
+  std::vector<std::string> left = moveSettingsToConfig();
+  if (lenstuning::markPath() != rutaConfigOdyssey(lenstuning::kMark)) left.push_back(lenstuning::kMark);
+  if (left.empty())
+    std::system(("rm -rf " + comilla(std::filesystem::path(rutaEstadoOdyssey("ajuste")).parent_path().string())).c_str());
+  else
+    std::fprintf(stderr, "[uninstall] %zu settings could not be moved to ~/.config/odysseyvk (%s...): the state folder stays\n", left.size(), left[0].c_str());
+  /* ours is always under HOME: XDG_CONFIG_HOME, which `conf` follows, has no say in rutaConfigOdyssey */
   avisoEscritorio(idioma::tr(rc == 0 ? "OdysseyVK desinstalado" : "OdysseyVK: quedó el programa del sistema"),
-                  rc == 0 ? idioma::trf("Tu configuración sigue en {}/odysseyvk.", {conf}) : idioma::trf("No se dio la clave: queda {} y la regla udev.", {bin}));
+                  rc == 0 ? idioma::trf("Tu configuración sigue en {}/odysseyvk.", {casa + "/.config"}) : idioma::trf("No se dio la clave: queda {} y la regla udev.", {bin}));
   return rc == 0 ? 0 : 1;
 }
 
@@ -6256,7 +6264,7 @@ static int cmdServe(int argc, char **argv) {
   cfg.ignore = {"odysseyvk", "plasmashell", "plasma", "kscreen", "polkit", "xwayland", "krunner", "dolphin"};
   {
     std::string err;
-    const std::string done = lenstuning::retireOnce(ajuste::rutaServeConf(), rutaEstadoOdyssey("campo-lente-1.63"), &err);
+    const std::string done = lenstuning::retireOnce(ajuste::rutaServeConf(), lenstuning::markPath(), &err);
     if (!done.empty())
       std::printf("[serve] the lens field is right since 1.63 and these made up for its error: out of serve.conf (%s); the earlier file is in serve.conf.antes-1.63\n", done.c_str());
     if (!err.empty()) std::fprintf(stderr, "[serve] the lens settings from before 1.63 stay in serve.conf: %s\n", err.c_str());

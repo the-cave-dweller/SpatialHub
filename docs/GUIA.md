@@ -755,7 +755,7 @@ siempre, solo pesa hacia los bordes de la pantalla: en el centro vale cero.)
 
 **Probar el visor sin abrir ninguna ventana** (v0.82): `tools/prueba-aparte.sh` corre `odysseyvk
 test` dentro de un compositor aparte y sin salida (gamescope en modo *headless*), con su propia
-carpeta de estado. No aparece nada en el escritorio ni se toca la sesión 3D que haya abierta, así que
+carpeta de estado y una copia de los ajustes (`-e CARPETA` las conserva). No aparece nada en el escritorio ni se toca la sesión 3D que haya abierta, así que
 se puede medir la trama (volcado, `ODYSSEY_GOLPE`, `ODYSSEYVK_FUENTE_PNG`) mientras se ve un vídeo.
 
 Para mirar la interfaz sin el panel: `ODYSSEYVK_HUD_PNG=/ruta/salida.png odysseyvk ctl hud --w 3840

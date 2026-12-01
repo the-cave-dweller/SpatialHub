@@ -35,12 +35,18 @@ const char *entornoOdyssey(const char *nombre);
    leerRedPreferida() returns 0 if none has been chosen yet. */
 std::string rutaConfigOdyssey(const char *nombre);
 /* A path inside ~/.local/state/odysseyvk: what is happening right now (the panel's snapshot, the signal that we hand the
-   screen over on purpose), not a preference. */
+   screen over on purpose), what was measured or downloaded, logs and locks. Never something the user chose: the uninstaller
+   deletes that folder (Rodolfo: «Remember that all user settings must always be in their .config file»). */
 std::string rutaEstadoOdyssey(const char *nombre);
 /* (v1.18) a setting of ours that used to live in ~/.local/state/odysseyvk (Rodolfo: «todo lo tuyo que tenga un setting debe
    estar en tu carpeta, lo que no te sirva en otra»): its path in ~/.config/odysseyvk; the first time it is not there and is
-   in the old one, it is taken over (moved) */
+   in the old one, it is taken over (moved). With both, the one in ~/.config rules and the old one stays as it is. The folder
+   is created, so that a new home can be written to. A new setting that never lived in the state goes with rutaConfigOdyssey */
 std::string rutaAjusteOdyssey(const char *nombre);
+/* the names asked for through rutaAjusteOdyssey, all of them (tools/prueba_ajustes_config.cpp looks for them in the code) */
+const std::vector<const char *> &settingsOnceInState();
+/* takes all of them over at once, for whoever is about to delete the state folder; returns the ones that are still only there */
+std::vector<std::string> moveSettingsToConfig();
 int leerRedPreferida();
 void grabarRedPreferida(int red);
 /* Path by convention of the native network (the one tools/descargar-modelo.sh downloads). */

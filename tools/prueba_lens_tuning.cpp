@@ -1,5 +1,6 @@
 /* g++ -std=c++17 -Isrc tools/prueba_lens_tuning.cpp src/util.cpp -o /tmp/p && /tmp/p */
 #include <cstdlib>
+#include <unistd.h>
 
 #include "lens_tuning.h"
 
@@ -35,6 +36,38 @@ int main() {
   fs::remove(mark);
   fs::remove(conf);
   OK(lenstuning::retireOnce(conf, mark, &err).empty() && fs::exists(mark));   /* a new install */
+
+  /* where the mark is kept, in a home of its own: never the real one */
+  const fs::path home = fs::path(dir) / "home", now2 = home / ".config/odysseyvk" / lenstuning::kMark, before = home / ".local/state/odysseyvk" / lenstuning::kMark;
+  const std::string serve = (home / ".config/odysseyvk/serve.conf").string();
+  ::setenv("HOME", home.c_str(), 1);
+  ::unsetenv("XDG_STATE_HOME");
+  const auto chosen = [&] { fs::create_directories(fs::path(serve).parent_path()); std::ofstream(serve) << "fase = 0,01\n"; };
+  OK(lenstuning::markPath() == now2.string() && !fs::exists(now2));   /* a new home */
+  chosen();
+  fs::create_directories(before.parent_path());
+  { std::ofstream(before) << "# done\n"; }
+  OK(lenstuning::retireOnce(serve, lenstuning::markPath(), &err).empty());   /* done in an earlier version */
+  readSmallFile(serve, now);
+  OK(now == "fase = 0,01\n");
+  readSmallFile(now2.string(), now);
+  OK(now == "# done\n" && fs::exists(before));   /* both: going back to a version that looks for the old one does not do it again */
+  fs::remove_all(home / ".local");   /* uninstalled */
+  OK(lenstuning::retireOnce(serve, lenstuning::markPath(), &err).empty());
+  readSmallFile(serve, now);
+  OK(now == "fase = 0,01\n");   /* and installed again: what the user chose stays */
+  if (::geteuid() != 0) {   /* the permissions say nothing to root */
+    fs::remove(now2);
+    fs::create_directories(before.parent_path());
+    { std::ofstream(before) << "# done\n"; }
+    fs::permissions(now2.parent_path(), fs::perms(0500));
+    OK(lenstuning::markPath() == before.string() && lenstuning::retireOnce(serve, lenstuning::markPath(), &err).empty());   /* cannot be copied: it counts */
+    fs::permissions(now2.parent_path(), fs::perms(0700));
+    readSmallFile(serve, now);
+    OK(now == "fase = 0,01\n");
+    fs::permissions(before, fs::perms::none);   /* unreadable: it is there */
+    OK(lenstuning::markPath() == now2.string() && fs::exists(now2));
+  }
   fs::remove_all(dir);
   std::printf(bad ? "%d wrong\n" : "all right\n", bad);
   return bad != 0;

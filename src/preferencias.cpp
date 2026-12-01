@@ -908,11 +908,12 @@ bool versionMasNueva(const std::string &a, const std::string &b) {
 namespace {
 std::string g_capturando;   /* the action waiting for its new shortcut (v1.09) */
 /* Ajustes' foldable sections that are unfolded (experimental branch): folded by default. They are remembered between one
-   opening of the panel and the next in ~/.local/state/odysseyvk/panel-secciones. */
+   opening of the panel and the next in ~/.config/odysseyvk/panel-secciones, with the rest of how the panel is left
+   (panel-ventana, panel-fijado, panel-pestana); before, in ~/.local/state. */
 std::set<std::string> &seccionesAbiertas() {
   static std::set<std::string> abiertas = [] {
     std::set<std::string> s;
-    if (FILE *f = std::fopen(rutaEstadoOdyssey("panel-secciones").c_str(), "re")) {
+    if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-secciones").c_str(), "re")) {
       char linea[128];
       while (std::fgets(linea, sizeof linea, f)) {
         std::string l(linea);
@@ -2293,7 +2294,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     if (sub == 1) {   /* the arrow or the label: it folds or unfolds (it does not change the settings) */
       std::set<std::string> &ab = seccionesAbiertas();
       if (!ab.erase("integ-hdr")) ab.insert("integ-hdr");
-      if (FILE *f = std::fopen(rutaEstadoOdyssey("panel-secciones").c_str(), "we")) {
+      if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-secciones").c_str(), "we")) {
         for (const std::string &c : ab) std::fprintf(f, "%s\n", c.c_str());
         std::fclose(f);
       }
@@ -3920,7 +3921,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     std::set<std::string> &ab = seccionesAbiertas();
     const std::string clave = "efx:" + que.substr(3);
     if (!ab.erase(clave)) ab.insert(clave);
-    if (FILE *f = std::fopen(rutaEstadoOdyssey("panel-secciones").c_str(), "we")) {
+    if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-secciones").c_str(), "we")) {
       for (const std::string &c : ab) std::fprintf(f, "%s\n", c.c_str());
       std::fclose(f);
     }
@@ -3977,7 +3978,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     a.lista.push_back(efectos::Efecto{n, true, {}, {}});
     /* its header, open: its sliders are seen */
     seccionesAbiertas().insert("efx:" + n);
-    if (FILE *f = std::fopen(rutaEstadoOdyssey("panel-secciones").c_str(), "we")) {
+    if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-secciones").c_str(), "we")) {
       for (const std::string &c : seccionesAbiertas()) std::fprintf(f, "%s\n", c.c_str());
       std::fclose(f);
     }
@@ -4898,7 +4899,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     std::set<std::string> &ab = seccionesAbiertas();
     const std::string clave = id.substr(7);
     if (!ab.erase(clave)) ab.insert(clave);
-    if (FILE *f = std::fopen(rutaEstadoOdyssey("panel-secciones").c_str(), "we")) {
+    if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-secciones").c_str(), "we")) {
       for (const std::string &c : ab) std::fprintf(f, "%s\n", c.c_str());
       std::fclose(f);
     }

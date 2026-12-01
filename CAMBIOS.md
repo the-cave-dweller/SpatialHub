@@ -29,6 +29,30 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Sin publicar (rama `ajustes-en-config`): lo que elige el usuario, siempre en `~/.config/odysseyvk`
+
+- Rodolfo: «Remember that all user settings must always be in their .config file» (ya en la 1.18: «todo lo tuyo que tenga un setting debe estar en tu carpeta»).
+  Cinco archivos hechos después seguían en `~/.local/state/odysseyvk`, y **el desinstalador borra esa carpeta** mientras dice que la configuración se queda.
+- **Pasan a `~/.config/odysseyvk`**, solos, la primera vez que se usan (`rutaAjusteOdyssey`): `profundidad-juegos` (el modo de profundidad de cada juego, y `*`),
+  `generacion-juegos` (la generación de cuadros), `proporcion-juegos` (la forma en el 4:3: lo elegido y lo visto van en la misma línea), `oem-aceptado` (el aviso
+  del modo OEM; para que vuelva a salir se borra **ahí**) y `panel-secciones` (lo desplegado del panel, como su sitio, su tamaño, su pin y su pestaña, que ya estaban).
+  Si está en los dos sitios manda el de `~/.config` y el otro no se toca.
+- **AVISO**: `odysseyvk rollback` a una versión anterior **no ve los archivos movidos**: los juegos salen sin su modo de profundidad, sin su generación y sin su proporción, y
+  el aviso del OEM vuelve a salir. No se pierden: al volver a esta versión están como estaban (lo que se eligiera mientras tanto en la vieja no cuenta). Para llevárselos
+  a la vieja: copiarlos de `~/.config/odysseyvk` a `~/.local/state/odysseyvk`.
+- **El desinstalador** pasa antes a `~/.config` lo que aún no se hubiera movido (también lo de la 1.18); si algo no se puede mover, no borra el estado. Y dice la carpeta
+  de verdad: con `XDG_CONFIG_HOME` puesto nombraba una que no era.
+- **La marca `campo-lente-1.63`** va ahora junto a `serve.conf` (Rodolfo: «Sí, muévela»). No es una elección, pero sin ella se vuelven a comentar la `fase`, las dos rampas y el
+  `crosstalk_base`, también los que se pusieran después de la 1.63, y el desinstalador la borraba con el estado. La de antes **se copia y se deja**: las versiones 1.63 a 1.66 la buscan
+  allí, y al volver a una habría pasado lo mismo. `tools/prueba_lens_tuning.cpp`.
+- De paso, en `rutaAjusteOdyssey`: en una casa nueva creaba la carpeta solo al mover, y lo primero que se elegía no se guardaba; y entre dos discos, una copia cortada a
+  medias (disco lleno) quedaba como si fuera el ajuste. Ahora se copia aparte y se pone entera.
+- **Las pruebas no tocan la casa de verdad**: `prueba_aspect` y `prueba_fg_memory` se hacen la suya; `tools/prueba-aparte.sh` da al visor una casa de enlaces con una copia
+  de `~/.config/odysseyvk` y de la configuración de MAKO (lo que escriba en otras carpetas sí llega a las de verdad).
+- **PROBADO** con casas de prueba (`tools/prueba_ajustes_config.cpp`): el archivo en el estado, en ninguno, en los dos, sin permiso de lectura, con una de las dos carpetas sin
+  permiso de escritura, entre dos discos y con la copia cortada; y que no falta ninguno en la lista que usa el desinstalador. El desinstalador, en una jaula sin el
+  sistema real (todo menos la parte que pide la clave). **SIN PROBAR**: el visor y el panel con los archivos de Rodolfo (se mueven al instalar).
+
 ## Versión 1.76 (rama `caratulas-adorno`, sin publicar): el panel, sin barras (v1.76)
 
 - Rodolfo: «abajo del scrollbar si pon un botoncito que active o desactive el drag por puntero, pero deja todo ya sin scrollbars». Ninguna pestaña lleva ya barra: todas corren con el puntero cerca de su borde, y con la rueda. Fuera de Juegos la franja es más estrecha (58 puntos) y espera 0,4 s, y mientras

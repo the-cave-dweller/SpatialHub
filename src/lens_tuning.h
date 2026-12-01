@@ -40,6 +40,24 @@ inline std::string retire(const std::string &text, std::string *out) {
   return result;
 }
 
+/* the mark that it was done. It goes beside serve.conf: without it, what the user set afterwards would be taken out too, and the
+   uninstaller deletes the state, where it was before. That one is copied and not moved, because the versions from 1.63 on look
+   for it there and would do it again on going back to one (`odysseyvk rollback`). If it cannot be copied, it still counts */
+inline const char *const kMark = "campo-lente-1.63";
+inline std::string markPath() {
+  namespace fs = std::filesystem;
+  const std::string now = rutaConfigOdyssey(kMark), before = rutaEstadoOdyssey(kMark);
+  std::error_code ec;
+  if (fs::exists(now, ec) || !fs::exists(before, ec)) return now;
+  fs::create_directories(fs::path(now).parent_path(), ec);
+  std::string text;
+  readSmallFile(before, text);   /* what it says is for whoever reads it: what counts is that it is there */
+  std::ofstream f(now, std::ios::trunc);
+  f << text;
+  f.close();
+  return fs::exists(now, ec) ? now : before;
+}
+
 /* what was taken out, empty = nothing (or it was already done). Without being able to keep the earlier file nothing is written */
 inline std::string retireOnce(const std::string &conf, const std::string &mark, std::string *err) {
   namespace fs = std::filesystem;

@@ -3,8 +3,8 @@
    (it paints its own bars, or ignores the change), in 16:10, which leaves smaller bars than 16:9. Off the 4:3 monitor, what its Steam
    line says.
    Whether it fills 4:3 is not written anywhere: the viewer measures the image's bars once per second (Watch) and it is remembered, one
-   line per game in ~/.local/state/odysseyvk/proporcion-juegos: «730390 = auto no fijo». The first word is what was chosen in
-   Integraciones (auto, 4:3, 16:10, 16:9); then, whether it fills 4:3 (si | no) and whether it takes a change of shape while it is
+   line per game in ~/.config/odysseyvk/proporcion-juegos (before, in ~/.local/state): «730390 = auto no fijo». The first word is
+   what was chosen in Integraciones (auto, 4:3, 16:10, 16:9); then, whether it fills 4:3 (si | no) and whether it takes a change of shape while it is
    open (sigue | alterna | fijo, and «fijo?» while Alt+Enter has not been tried yet).
    (v1.59) Many do not: Proton gives an Unreal game an emulated mode of the size it started with, and Raji went on drawing at 3840x2160
    with 4:3 and 16:10 set (its DLSS never changed size). (v1.60) Those are first given Alt+Enter twice: on going back to full screen a
@@ -44,7 +44,7 @@ struct Kept {
 };
 inline constexpr int kFollowsIt = -1, kRigidIt = 1, kTogglesIt = 2, kTryToggle = 3;
 
-inline std::string path() { return rutaEstadoOdyssey("proporcion-juegos"); }
+inline std::string path() { return rutaAjusteOdyssey("proporcion-juegos"); }
 inline bool enabled() {
   const char *e = std::getenv("ODYSSEYVK_ASPECT");
   return !e || e[0] != '0';

@@ -1,6 +1,6 @@
 /* depth_memory.h — (v1.48) the depth mode each game was left in. Rodolfo: «que cada juego recuerde su ultima profundidad».
-   One line per game in ~/.local/state/odysseyvk/profundidad-juegos: «730390 = neural», with the Steam appid (or, without
-   Steam, the executable) and nativa, dlss, neural, oem or rendimiento. The viewer writes it when the mode is changed over the
+   One line per game in ~/.config/odysseyvk/profundidad-juegos (before, in ~/.local/state): «730390 = neural», with the Steam
+   appid (or, without Steam, the executable) and nativa, dlss, neural, oem or rendimiento. The viewer writes it when the mode is changed over the
    game (the capsule, its keys) and reads it when the game appears; the settings window does the same with its tile. Without a
    line the game goes with the one of `*` (what the tile says with no game open) and, without that one, with the native depth */
 #pragma once
@@ -72,7 +72,7 @@ inline int sourceOf(const std::string &m) {
 }
 inline bool validMode(const std::string &m) { return m == "rendimiento" || sourceOf(m) != kNone; }
 
-inline std::string path() { return rutaEstadoOdyssey("profundidad-juegos"); }
+inline std::string path() { return rutaAjusteOdyssey("profundidad-juegos"); }
 
 inline std::map<std::string, std::string> load() {
   std::map<std::string, std::string> out;
@@ -117,7 +117,7 @@ inline bool store(const std::string &key, const std::string &mode) {
 
 /* (v1.51) the OEM mode's notice, once. Rodolfo: «solo la advertencia de samsung una vez, las demas ya no». Accepted, it does not
    come up again in any game (deleting the file brings it back); a game left in the OEM mode accepted it before 1.51 */
-inline std::string oemNoticePath() { return rutaEstadoOdyssey("oem-aceptado"); }
+inline std::string oemNoticePath() { return rutaAjusteOdyssey("oem-aceptado"); }
 inline bool acceptOem() {
   std::ofstream f(oemNoticePath(), std::ios::trunc);
   f << "# the OEM mode's notice was accepted: it does not come up again (deleting this file brings it back)\n";
