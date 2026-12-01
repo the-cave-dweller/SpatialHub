@@ -193,20 +193,42 @@ std::string rutaConfigOdyssey(const char *nombre) {
 }
 
 std::string rutaAjusteOdyssey(const char *nombre) {
+  namespace fs = std::filesystem;
   const std::string nueva = rutaConfigOdyssey(nombre);
   std::error_code ec;
-  if (!std::filesystem::exists(nueva, ec)) {
-    const std::string vieja = rutaEstadoOdyssey(nombre);
-    if (std::filesystem::exists(vieja, ec)) {
-      std::filesystem::create_directories(std::filesystem::path(nueva).parent_path(), ec);
-      std::filesystem::rename(vieja, nueva, ec);
-      if (ec) {   /* another file system: it is copied and the old one deleted */
-        std::error_code ec2;
-        if (std::filesystem::copy_file(vieja, nueva, ec2)) std::filesystem::remove(vieja, ec2);
-      }
-    }
+  if (fs::exists(nueva, ec)) return nueva;
+  fs::create_directories(fs::path(nueva).parent_path(), ec);   /* a new home: otherwise the first thing stored is lost */
+  const std::string vieja = rutaEstadoOdyssey(nombre);
+  if (!fs::exists(vieja, ec)) return nueva;
+  fs::rename(vieja, nueva, ec);
+  if (!ec) return nueva;
+  /* another file system: it is copied beside its place and put there whole (a copy cut half way, with the disk full, would be
+     taken for the setting the next time), and the old one is deleted */
+  const std::string tmp = nueva + ".tmp" + std::to_string((long)::getpid());
+  if (fs::copy_file(vieja, tmp, fs::copy_options::overwrite_existing, ec) && !fs::exists(nueva, ec)) {
+    fs::rename(tmp, nueva, ec);
+    if (!ec) fs::remove(vieja, ec);
   }
+  fs::remove(tmp, ec);
   return nueva;
+}
+
+const std::vector<const char *> &settingsOnceInState() {
+  static const std::vector<const char *> k = {"perfiles",       "seleccion",    "panel-fijado",       "panel-pestana",
+                                              "panel-ventana",  "panel-raya",   "panel-secciones",    "integraciones-propias",
+                                              "fg-auto.conf",   "oem-aceptado", "profundidad-juegos", "generacion-juegos",
+                                              "proporcion-juegos"};
+  return k;
+}
+
+std::vector<std::string> moveSettingsToConfig() {
+  std::vector<std::string> left;
+  for (const char *name : settingsOnceInState()) {
+    std::error_code ec;
+    const bool there = std::filesystem::exists(rutaAjusteOdyssey(name), ec);
+    if (!there && std::filesystem::exists(rutaEstadoOdyssey(name), ec)) left.push_back(name);
+  }
+  return left;
 }
 
 std::string rutaEstadoOdyssey(const char *nombre) {

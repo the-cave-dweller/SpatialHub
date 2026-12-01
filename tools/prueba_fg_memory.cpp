@@ -1,8 +1,8 @@
-/* prueba_fg_memory.cpp — frame generation off by default and remembered per game (src/fg_memory.h), with a MAKO conf.toml and a
-   state folder of its own: never the real ones.
+/* prueba_fg_memory.cpp — frame generation off by default and remembered per game (src/fg_memory.h), with a home and a MAKO conf.toml
+   of its own, made and deleted here: never the real ones (what each game keeps goes to ~/.config/odysseyvk).
 
      g++ -std=c++17 -O1 -Isrc tools/prueba_fg_memory.cpp src/mako.cpp src/util.cpp src/idioma.cpp -o /tmp/prueba_fg_memory -lpthread
-     D=$(mktemp -d); HOME=$D XDG_STATE_HOME=$D/state MAKO_CONFIG=$D/conf.toml /tmp/prueba_fg_memory */
+     /tmp/prueba_fg_memory */
 #include "fg_memory.h"
 
 #include <cstdlib>
@@ -23,13 +23,16 @@ static std::string all(const std::string &path) {
 }
 
 int main() {
-  const char *conf = std::getenv("MAKO_CONFIG"), *state = std::getenv("XDG_STATE_HOME"), *home = std::getenv("HOME");
-  if (!conf || !state || !home || std::string(home).rfind("/home/", 0) == 0) {
-    std::fprintf(stderr, "set HOME, XDG_STATE_HOME and MAKO_CONFIG to a folder of its own (see the top of this file)\n");
-    return 2;
-  }
-  std::filesystem::create_directories(std::string(home) + "/.local/share/vulkan/implicit_layer.d");
-  std::ofstream(std::string(home) + "/.local/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json") << "{}\n";
+  std::string home = (std::filesystem::temp_directory_path() / "fg-memory-XXXXXX").string();
+  if (!mkdtemp(home.data())) return 2;
+  const std::string conf = home + "/conf.toml";
+  ::setenv("HOME", home.c_str(), 1);
+  ::setenv("XDG_CONFIG_HOME", (home + "/.config").c_str(), 1);
+  ::setenv("XDG_DATA_HOME", (home + "/.local/share").c_str(), 1);
+  ::setenv("MAKO_CONFIG", conf.c_str(), 1);
+  ::unsetenv("XDG_STATE_HOME");
+  std::filesystem::create_directories(home + "/.local/share/vulkan/implicit_layer.d");
+  std::ofstream(home + "/.local/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json") << "{}\n";
   std::filesystem::create_directories(std::filesystem::path(fgmem::path()).parent_path());
   std::ofstream(conf) << "version = 2\n\n"
                          "[[profile]]\nname = 'OdysseyVK · A.exe'\nactive_in = 'A.exe'\nframe_generation_enabled = true\nmultiplier = 4\n\n"
@@ -72,6 +75,7 @@ int main() {
   std::filesystem::remove(rutaEstadoOdyssey("fg-por-haz"));
   check(fgmem::apply("C.exe").changed && mako::leer("C.exe").puesta, "and without ShaderBeam it comes back");
 
+  std::filesystem::remove_all(home);
   std::printf("%d wrong\n", bad);
   return bad ? 1 : 0;
 }

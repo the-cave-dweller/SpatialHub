@@ -2763,9 +2763,15 @@ static int cmdDesinstalar(int argc, char **argv) {
                                                       " /etc/udev/rules.d/70-odysseyvk.rules /etc/modules-load.d/odysseyvk.conf; rm -rf " + comilla(prefijo + "/share/odysseyvk") +
                                                       " " + comilla(prefijo + "/lib/odysseyvk"));
   const int rc = std::system(raiz.c_str());
-  std::system(("rm -rf " + comilla(std::string(std::getenv("XDG_STATE_HOME") ? std::getenv("XDG_STATE_HOME") : (casa + "/.local/state")) + "/odysseyvk")).c_str());
+  /* the state goes away, but nothing the user chose goes with it: a setting that had not been used since it changed folder is
+     moved now, and if it cannot be, the state stays */
+  if (const std::vector<std::string> left = moveSettingsToConfig(); left.empty())
+    std::system(("rm -rf " + comilla(std::filesystem::path(rutaEstadoOdyssey("ajuste")).parent_path().string())).c_str());
+  else
+    std::fprintf(stderr, "[uninstall] %zu settings could not be moved to ~/.config/odysseyvk (%s...): the state folder stays\n", left.size(), left[0].c_str());
+  /* ours is always under HOME: XDG_CONFIG_HOME, which `conf` follows, has no say in rutaConfigOdyssey */
   avisoEscritorio(idioma::tr(rc == 0 ? "OdysseyVK desinstalado" : "OdysseyVK: quedó el programa del sistema"),
-                  rc == 0 ? idioma::trf("Tu configuración sigue en {}/odysseyvk.", {conf}) : idioma::trf("No se dio la clave: queda {} y la regla udev.", {bin}));
+                  rc == 0 ? idioma::trf("Tu configuración sigue en {}/odysseyvk.", {casa + "/.config"}) : idioma::trf("No se dio la clave: queda {} y la regla udev.", {bin}));
   return rc == 0 ? 0 : 1;
 }
 

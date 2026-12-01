@@ -604,7 +604,7 @@ subtracts 1.29 % of the other image over the whole screen; since v0.83 that numb
 left fixed with `crosstalk_base = 0,03` in `serve.conf`. (`crosstalk`, the usual key, only weighs towards the screen's edges: at the centre it is worth zero.)
 
 **Trying the viewer without opening any window** (v0.82): `tools/prueba-aparte.sh` runs `odysseyvk test` inside a separate compositor without output (gamescope in
-*headless* mode), with its own state folder. Nothing appears on the desktop nor is an open 3D session touched, so the weave can be measured (dump, `ODYSSEY_GOLPE`,
+*headless* mode), with its own state folder and a copy of the settings (`-e FOLDER` keeps them). Nothing appears on the desktop nor is an open 3D session touched, so the weave can be measured (dump, `ODYSSEY_GOLPE`,
 `ODYSSEYVK_FUENTE_PNG`) while watching a video.
 
 To look at the interface without the panel: `ODYSSEYVK_HUD_PNG=/path/output.png odysseyvk ctl hud --w 3840 --h 2160 [--legado]` leaves it painted in a file with a

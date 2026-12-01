@@ -23,9 +23,9 @@ reads them, so the same paths serve.
 
 | | Linux | Windows | macOS (as it would come out) |
 |---|---|---|---|
-| settings (`serve.conf`) | `~/.config/odysseyvk` | `BASE\.config\odysseyvk` | `~/.config/odysseyvk` |
+| settings (`serve.conf`) and everything the user chooses, also per game | `~/.config/odysseyvk` | `BASE\.config\odysseyvk` | `~/.config/odysseyvk` |
 | **this unit's calibration** | `~/.config/odysseyvk/calib` | `BASE\.config\odysseyvk\calib` | `~/.config/odysseyvk/calib` |
-| state, logs | `~/.local/state/odysseyvk` | `BASE\.local\state\odysseyvk` | `~/.local/state/odysseyvk` |
+| state, logs (never a choice: uninstalling deletes it) | `~/.local/state/odysseyvk` | `BASE\.local\state\odysseyvk` | `~/.local/state/odysseyvk` |
 | depth networks | `~/.local/share/odysseyvk/models` | `BASE\.local\share\odysseyvk\models` | `~/.local/share/odysseyvk/models` |
 | what comes with the program (face model, default calibration) | `/usr/local/share/odysseyvk` | `BASE\app` | — |
 

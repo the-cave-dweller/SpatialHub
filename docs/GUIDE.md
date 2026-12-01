@@ -162,7 +162,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 - Over a game with `ODYSSEYVK=1`, the pill's capsule picks where the depth comes from: **Native** (the game's most used depth
   buffer, the default), **DLSS** (the one the game gives DLSS), **Neural** (the network) and **Performance** (no network). A left
   click goes to the next one; a right click, among the first three. Without the chosen one, the network.
-- Each game keeps the mode it was left in (`~/.local/state/odysseyvk/profundidad-juegos`, by its Steam appid or its executable; a
+- Each game keeps the mode it was left in (`~/.config/odysseyvk/profundidad-juegos`, by its Steam appid or its executable; a
   line for `*` is the one for new games). The *Depth mode* tile changes that of the game that is open.
 - **OEM**, the purple pill to its right, does what Samsung's program does with games on Windows: the engine's own geometry, almost
   everything behind the screen, the separation at a fifth with the game's interface open and at zero in its menus, the weave's
@@ -180,7 +180,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   Neural Forge).
 - Since 1.18, a right-click on the FPS box opens MAKO's frame generation for the game underneath: on/off, model (LSFG,
   Lossless Scaling's, or MAKO FG, MAKO's own), x2 to x4, flow and performance mode (by hand again since 1.48). Since 1.49 it is off in every game until you turn it on
-  there, and each game remembers it (`~/.local/state/odysseyvk/generacion-juegos`). It is written into the game's
+  there, and each game remembers it (`~/.config/odysseyvk/generacion-juegos`). It is written into the game's
   `[[profile]]` in MAKO's `conf.toml` (backed up, checked with `mako-cli validate`). Changes apply on the fly; a model
   switch applies when the game is reopened. MAKO generates below the OdysseyVK layer, in the game: the layer still
   sees only real frames. There is no card choice: MAKO doesn't generate on another card than the game's.
