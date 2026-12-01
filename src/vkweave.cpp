@@ -1,5 +1,6 @@
 /* vkweave.cpp — swapchain, weave and interface pipelines, and the frame cycle.
    It rests on VkDev (instance, queue, DMA-BUF import) and Hud (geometry on the CPU). */
+#include "hdr_eyes.h"
 #include "vkweave.h"
 
 #include "cursor_frag_sp.h"
@@ -154,11 +155,12 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   /* workshop: the surface in HDR10 (BT.2020, PQ), if the desktop offers it. 2 = the pass over an ordinary surface (the colours come out
      wrong), to check it without a screen in HDR. 3 = 1 with each fifth of the width in three parts: the colours mixed after the weave,
      as the desktop does with an sRGB window; converted before it; and not converted. ODYSSEYVK_HDR10_COLOUR: how much, 0 to 1 */
-  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] >= '1' && e[0] <= '3' && !nativeOff_) {
-    nativeThirds_ = e[0] == '3';
+  /* (v1.82) 4 = the test's two sides (hdr_eyes.h): as the desktop does it, and converted before; 42, the same over an ordinary surface */
+  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] >= '1' && e[0] <= '4' && !nativeOff_) {
+    nativeParts_ = e[0] == '3' ? 1.0f : e[0] == '4' ? 1.0f + (float)hdreyes::kSplit : 0.0f;
     nativeColour_ = 1.0f;
     if (const char *c = entornoOdyssey("ODYSSEYVK_HDR10_COLOUR")) nativeColour_ = std::max(0.0f, std::min(1.0f, (float)std::atof(c)));
-    if (e[0] == '2') {
+    if (e[0] == '2' || (e[0] == '4' && e[1] == '2')) {
       nativeOut_ = true;
     } else {
       for (const VkSurfaceFormatKHR &sf : fmts)
@@ -377,7 +379,7 @@ void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx) {
   vkCmdBeginRendering(cb, &ri);
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outPipe_);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outLay_, 0, 1, &outSet_, 0, nullptr);
-  const float pc[3] = {hdrNits() / 10000.0f, 2.2f, nativeThirds_ ? 1.0f : 0.0f};
+  const float pc[3] = {hdrNits() / 10000.0f, 2.2f, nativeParts_};
   vkCmdPushConstants(cb, outLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
   vkCmdDraw(cb, 3, 1, 0, 0);
   vkCmdEndRendering(cb);
@@ -1285,7 +1287,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
   if (nativeOut_) {
     memcpy(dst + kOffTun16, colourM_, 12), memcpy(dst + kOffTun17, colourM_ + 3, 12), memcpy(dst + kOffTun18, colourM_ + 6, 12);
     ((float *)(dst + kOffTun16))[3] = nativeColour_;
-    ((float *)(dst + kOffTun17))[3] = nativeThirds_ ? 1.0f : 0.0f;
+    ((float *)(dst + kOffTun17))[3] = nativeParts_;
   }
   /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
      crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even

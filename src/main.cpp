@@ -31,6 +31,7 @@
 #include "oem.h"
 #include "capasajenas.h"
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
+#include "hdr_eyes.h"
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
 #include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
@@ -97,7 +98,7 @@ static const char *kUsage =
     "\n"
     "  odysseyvk play ARCHIVO        reproducir un video side-by-side en 3D sin gafas\n"
     "  odysseyvk test                patron de calibracion (disparidades, barras RGB) sobre el panel\n"
-    "  odysseyvk screentest [bars|zones|phase|colours|black|letters|eye] [left|right]   que ve cada ojo, para afinar la lente\n"
+    "  odysseyvk screentest [bars|zones|phase|colours|black|hdr|letters|eye] [left|right]   que ve cada ojo, para afinar la lente\n"
     "                                (docs/SCREEN-TEST.md): barras a cinco profundidades, escaleras de fase por zonas...\n"
     "  odysseyvk doctor              diagnostico: lente, scaler, camara IR, panel, permisos\n"
     "  odysseyvk environment         que ofrece este escritorio (KDE, GNOME, Sway...) y que funciona en el\n"
@@ -5511,7 +5512,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       ::unsetenv("ODYSSEYVK_TOPES_RED");
       if (wanted != priority::kNormal) ::setenv("ODYSSEYVK_PRIORIDAD", wanted.c_str(), 1);
       else ::unsetenv("ODYSSEYVK_PRIORIDAD");
-      if (pila->hdrNoMix == "si")
+      if (pila->hdrNoMix == "si" && hdreyes::here())   /* (v1.82) only for the monitors it is for */
         ::setenv("ODYSSEYVK_HDR10", "1", 1);
       else
         ::unsetenv("ODYSSEYVK_HDR10");

@@ -211,6 +211,8 @@ void sobreVideo(bool si);
 void elegirPantalla(int cual);
 /* (v1.79) the ids of all the options of the row under the card, the 2D screens' too, as they come */
 std::vector<std::string> allOptions();
+/* (v1.82) the key the chosen screen's own things are kept by (pantallas::keyOf), and its connector */
+std::string keyOfScreen(int which);
 /* the screen the panel opens on this time (by its connector), without saving it: the one the viewer tells it */
 void pantallaDeAhora(const std::string &conector);
 /* (v1.25) `ahora`: on the desktop, the panel goes to that screen at once and what is launched opens on it */

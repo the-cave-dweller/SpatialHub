@@ -22,6 +22,7 @@ tracked, or that it moved a lot, that run does not count.
 | `phase left`, `phase right` | the same thirteen columns over the whole screen | the dark centred on 7 |
 | `colours left`, `colours right` | the same columns, in red at the top, green in the middle and blue at the bottom | the three dark in the same columns. If red is darker further to one side than the others, its phase is another one |
 | `black left`, `black right` | that eye all black; for the other one, columns 1, 3 and 5 in red, green, blue and white, and 2 and 4 black as well | 2 and 4 are the black of the panel (and of the eyes: light goes through a closed eyelid, in red); what 1, 3 and 5 have besides is what leaks |
+| `hdr` | with the screen in HDR: two rows, blue for one eye and black for the other, and two sides, 1 as the desktop does it and 2 with the colours converted before the weave | in the dark row, side 1 pinkish and side 2 not: *HDR without mixing the eyes* is for this monitor. Settings → Monitor offers it on the 3D monitors that are not in the table |
 | `eye` | one eye white and the other black | the open eye sees a single tone all over the screen |
 
 ## Reading it

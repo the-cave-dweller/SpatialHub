@@ -20,6 +20,7 @@
 #include "preferencias.h"
 #include "panel_layout.h"
 #include "pantallas.h"
+#include "hdr_eyes.h"
 #include "handover.h"
 #include "gamescope_mode.h"
 #include "shaderhub.h"   /* (v1.18) the performance mode: without depth to show */
@@ -539,6 +540,36 @@ int cmdAjustes(int argc, char **argv) {
     if (headPid < 0) ::close(p[0]);
     else headFd = p[0];
   };
+  /* (v1.82) the HDR test (hdr_eyes.h): `odysseyvk screentest hdr`, in a group of its own, and the panel in its column with the question */
+  pid_t hdrPid = -1;
+  double hdrAsked = -1.0;
+  auto hdrStop = [&] {   /* as Ctrl+C in its terminal: the viewer gives the monitor back, which takes it a moment; nobody waits for it here */
+    if (hdrPid > 0 && hdrAsked < 0.0) ::kill(-hdrPid, SIGINT), hdrAsked = reloj();
+  };
+  auto hdrLeave = [&](const std::string &foot) {
+    st.hdrTest = false;
+    st.corrida = 0.0f, st.pie = foot;
+    rellenar();
+    if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+  };
+  auto hdrStart = [&]() -> bool {
+    char exe[512] = {0};
+    const ssize_t len = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (len <= 0 || hdrPid > 0) return false;
+    const std::string bin = std::string(exe, (size_t)len).substr(0, std::string(exe, (size_t)len).rfind('/')) + "/odysseyvk", out = "output=" + prefs::conectorDePantalla(st.pantalla);
+    const char *fake = entornoOdyssey("ODYSSEYVK_HDR_TEST_FALSA");   /* (tests: another program in its place) */
+    hdrPid = ::fork();
+    if (hdrPid == 0) {
+      ::setpgid(0, 0);
+      const int null = ::open("/dev/null", O_RDWR);
+      if (null >= 0) ::dup2(null, 0);
+      if (fake) ::execl("/bin/sh", "sh", "-c", fake, (char *)nullptr);
+      else ::execl(bin.c_str(), "odysseyvk", "screentest", "hdr", out.c_str(), (char *)nullptr);
+      ::_exit(127);
+    }
+    if (hdrPid > 0) ::setpgid(hdrPid, hdrPid);
+    return hdrPid > 0;
+  };
   /* (v1.16) the appearance: the interface comes out of the pill and becomes opaque (see below) */
   double t0Aparicion = reloj();
   /* what it lasts (0.16 s); ODYSSEYVK_APARICION_SEG stretches it, to see it half way in a test */
@@ -548,6 +579,23 @@ int cmdAjustes(int argc, char **argv) {
     ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 ? 16 : (guion.empty() ? 100 : 20)));
     Overlay::Golpe g;
     bool repintar = false;
+    if (hdrPid > 0) {   /* (v1.82) the test ended by itself: its time, or it could not open */
+      int how = 0;
+      if (::waitpid(hdrPid, &how, WNOHANG) == hdrPid) {
+        hdrPid = -1, hdrAsked = -1.0;
+        const int code = WIFEXITED(how) ? WEXITSTATUS(how) : -1;
+        std::printf("[ajustes] hdr test: ended by itself (%d)\n", code);
+        std::fflush(stdout);
+        if (st.hdrTest) {
+          hdrLeave(code == 3 ? idioma::tr("enciende el HDR de la pantalla en el sistema y vuelve a probar")
+                   : code == 0 ? idioma::tr("la prueba terminó sin respuesta")
+                               : idioma::tr("la prueba no se pudo abrir: cierra el 3D y lo que use la cámara"));
+          repintar = true;
+        }
+      } else if (hdrAsked >= 0.0 && reloj() - hdrAsked > 6.0) {
+        ::kill(-hdrPid, SIGTERM), hdrAsked = reloj();
+      }
+    }
     widthHere();   /* (v1.80) the compositor may have put it on another monitor */
     if (g_wakePanel) {
       g_wakePanel = 0;
@@ -566,7 +614,7 @@ int cmdAjustes(int argc, char **argv) {
         restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1) : 0.0;
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
-      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !st.depuracion && !st.vistaEfectos && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 &&
+      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !st.depuracion && !st.vistaEfectos && !st.hdrTest && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 &&
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
@@ -1040,6 +1088,30 @@ int cmdAjustes(int argc, char **argv) {
         st.pie.clear();
         rellenar();
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item].rfind("hdr_test", 0) == 0) {
+        /* (v1.82) the HDR test: opened from its row, and its answers in the column */
+        const std::string id = ids[(size_t)g.item];
+        if (id == "hdr_test") {
+          if (haySesion) {
+            st.pie = idioma::tr("la prueba no se pudo abrir: cierra el 3D y lo que use la cámara");
+          } else if (hdrStart()) {
+            st.hdrTest = true, st.desplegado = -1, st.corrida = 0.0f;
+            st.pie = idioma::tr("prueba del HDR: se cierra sola en dos minutos");
+            ov.quitarVelo();
+            rellenar();
+          }
+        } else {
+          const std::string answer = id.substr(9), key = prefs::keyOfScreen(st.pantalla);
+          hdrStop();
+          std::string foot = idioma::tr("la prueba terminó sin respuesta"), e;
+          if (answer != "salir" && !hdreyes::tell(key, answer == "si")) foot = idioma::trf("no se pudo guardar: {}", {"hdr-ojos"});
+          else if (answer == "si") foot = ajuste::fijarEnServeConf("hdr_sin_mezcla", "si", &e) ? std::string(idioma::tr("«HDR sin mezclar los ojos» queda encendido: se aplica desde el siguiente vídeo")) : idioma::trf("no se pudo guardar: {}", {e});
+          else if (answer == "no") foot = idioma::tr("este monitor no lo necesita: no se vuelve a ofrecer");
+          std::printf("[ajustes] hdr test: %s on %s\n", answer.c_str(), key.c_str());
+          std::fflush(stdout);
+          hdrLeave(foot);
+        }
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_reescalado") {
         /* (v1.18) the upscaling preview: the panel in its column and the video in sight, split by a line */
         if (st.vistaEfectos || st.vistaEnVivo) {
@@ -1174,7 +1246,7 @@ int cmdAjustes(int argc, char **argv) {
     if (!juegoUuid.empty())   /* (v1.18) over a game the keyboard is the game's, except when waiting for a shortcut or typing */
       ov.modoTeclado((!prefs::capturando().empty() || prefs::editandoTexto()) ? 1 : 0);
     else
-    ov.modoTeclado(!(st.fijado || st.depuracion || st.vistaEfectos) ? 1 : (((!prefs::capturando().empty() || prefs::editandoTexto()) && !ov.tecladoAPedido()) ? 1 : 2));
+    ov.modoTeclado(!(st.fijado || st.depuracion || st.vistaEfectos || st.hdrTest) ? 1 : (((!prefs::capturando().empty() || prefs::editandoTexto()) && !ov.tecladoAPedido()) ? 1 : 2));
     /* the keyboard: with a shortcut waiting, the combination goes to it; otherwise, Esc closes the panel (and the other
        keys stay here: the game underneath does not get them) */
     {
@@ -1431,6 +1503,7 @@ int cmdAjustes(int argc, char **argv) {
      ms with 3 stumbling frames. Now the layer is removed as soon as asked */
   const double t0Cierre = reloj();
   headStop();   /* (v1.72) the camera is let go */
+  hdrStop();    /* (v1.82) and the HDR test */
   const int cuadrosCierre = 0;
   const double tFinAnim = reloj();
   /* (v1.15) it closes half way through typing in an Integraciones field: what was typed is saved */

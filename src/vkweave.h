@@ -318,7 +318,7 @@ private:
   VkPipeline outPipe_ = VK_NULL_HANDLE;
   float nativeColour_ = 1.0f;   /* how much of each eye's colour is converted before the weave */
   float colourM_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   /* to what: panel_colour.h, by rows */
-  bool nativeThirds_ = false;   /* the workshop's three parts */
+  float nativeParts_ = 0.0f;   /* 1 the workshop's three parts; over 1, the test's two sides (hdr_eyes.h) */
   bool nativeOff_ = false;   /* its pass could not be made: not tried again */
   bool createNativeOut(std::string *err);
   bool prepareNativeOut(int w, int h, std::string *err);

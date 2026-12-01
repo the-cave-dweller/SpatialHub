@@ -71,7 +71,7 @@ layout(set = 0, binding = 3) uniform WeaveParams {
                       (the edge of the hole the panel leaves). All in parts of the screen */
     vec4 tun16;    /* (v1.66) with the window in HDR10 (native_out.frag): xyz, the matrix from sRGB to the panel's colours
                       (panel_colour.h), row by row in tun16, tun17 and tun18 · w how much of it is applied, 0 = nothing */
-    vec4 tun17;    /* w = 1 the workshop's three parts (ODYSSEYVK_HDR10=3) */
+    vec4 tun17;    /* w = 1 the workshop's three parts (ODYSSEYVK_HDR10=3); over 1, the test's two sides (=4): not converted up to w - 1 */
     vec4 tun18;
 } P;
 
@@ -86,6 +86,8 @@ vec3 toPanel(vec3 c)
     if (P.tun17.w == 1.0) {
         float part = fract(gl_FragCoord.x * 5.0 / P.res.x) * 3.0;
         k = part >= 1.0 && part < 2.0 ? k : 0.0;
+    } else if (P.tun17.w > 1.0 && gl_FragCoord.x < (P.tun17.w - 1.0) * P.res.x) {
+        k = 0.0;
     }
     if (k == 0.0) return c;
     vec3 l = pow(max(c, 0.0), vec3(2.2));
