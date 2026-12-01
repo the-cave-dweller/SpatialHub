@@ -74,6 +74,45 @@ int main() {
   CHECK(px(100, 100) == (int)std::lround(255 * kPlane) && px(600, 100) == 0 && px(100, 400) == 0, "one that leaves the screen is cut");
   paint(out, o, 0, 0, 0, 0, 0, 0, m);
   CHECK(m.empty(), "without a screen, nothing");
+  /* ---- only the 3D monitor ---- */
+  {
+    const Display flat{"DP-7", false, 1920, 0, 1600, 1200}, deep{"DP-4", true, 0, 0, 1920, 1080};
+    CHECK(only3D({flat, deep}) == 1 && only3D({deep, flat}) == 0, "with two monitors, only the 3D one");
+    const std::vector<Display> onlyFlat{flat}, noSize{Display{"DP-4", true, 0, 0, 0, 0}};
+    CHECK(only3D(onlyFlat) < 0 && only3D({}) < 0 && only3D(noSize) < 0, "without a 3D monitor it waits");
+    std::vector<Window> all = {{"mail", 2000, 100, 800, 600, false, false}, {"code", 100, 100, 900, 700, true, false}, {"term", 800, 300, 700, 500, false, false}};
+    Focus f;
+    auto on = f.on(all, deep);
+    auto depth = [&](const std::vector<Window> &s, const char *u) { return places(s)[u]; };
+    CHECK(on.size() == 2 && depth(on, "code") == kPlane && depth(on, "term") == kFirstBehind, "what is on the 2D one is not counted");
+    all[1].active = false, all[0].active = true;
+    on = f.on(all, deep);
+    CHECK(on.size() == 2 && depth(on, "code") == kPlane && depth(on, "term") == kFirstBehind, "working on the 2D one moves nothing on the 3D one");
+    all[0].active = false;
+    on = f.on(all, deep);
+    CHECK(depth(on, "code") == kPlane, "nor does clicking on the wallpaper");
+    all[2].active = true;
+    on = f.on(all, deep);
+    CHECK(depth(on, "term") == kPlane && depth(on, "code") == kFirstBehind, "coming back to the 3D one, the one that takes the focus");
+    all[2].active = false, all[0].active = true, all.erase(all.begin() + 2);
+    on = f.on(all, deep);
+    CHECK(on.size() == 1 && depth(on, "code") == kPlane && f.last.empty(), "the one that had it was closed: the top one");
+    all[1].x = 1700;   /* 220 of its 900 stay on the 3D one */
+    all[1].active = true, all[0].active = false;
+    on = f.on(all, deep);
+    CHECK(on.size() == 1 && f.last.empty(), "one that went to the 2D one is seen on the edge, but its focus is the other's");
+    const std::vector<Window> games = {{"game2d", 1920, 0, 1600, 1200, true, false}, {"code", 100, 100, 900, 700, false, false}};
+    const std::vector<GameWindow> playing{{"game2d", true, Source::Native}};
+    Focus g;
+    CHECK(!screenOf(g.on(games, deep), playing).game, "a game at full screen on the 2D one does not take the 3D one");
+    std::vector<Window> both = {{"game3d", 0, 0, 1920, 1080, true, false}, {"mail", 2000, 100, 800, 600, false, false}};
+    const std::vector<GameWindow> here{{"game3d", true, Source::Dlss}};
+    Focus b;
+    CHECK(screenOf(b.on(both, deep), here).game, "one on the 3D one does");
+    both[0].active = false, both[1].active = true;
+    CHECK(screenOf(b.on(both, deep), here).game && screenOf(b.on(both, deep), here).source == Source::Dlss, "and goes on having it while one works on the 2D one");
+  }
+
   /* ---- what each game has chosen ---- */
   CHECK(ofGame(true, "nativa", true) == Source::Native && ofGame(true, "dlss", true) == Source::Dlss && ofGame(true, "neural", true) == Source::Neural && ofGame(true, "oem", true) == Source::Oem &&
             ofGame(true, "rendimiento", true) == Source::Performance && ofGame(true, "", true) == Source::Native,
