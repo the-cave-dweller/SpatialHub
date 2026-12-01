@@ -29,6 +29,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.88: al enviar un informe, el hub deja paso al navegador (v1.88)
+
+- Rodolfo: «que al intentar mandar un informe a github al momento de dar enviar se oculte el hub para el navegador». Al abrir GitHub con el informe escrito, el hub se cierra al momento (una décima): tapaba la ventana del navegador. Lo mismo con «Portar el 3D de este monitor». Sin nada escrito, o si no se pudo abrir, se queda y dice por qué; el informe sigue yendo también al portapapeles.
+
 ## Versión 1.87: los ajustes, en ~/.config/spatialhub (v1.87)
 
 - Rodolfo: «cambia el folder de config a spatialhub». La primera vez que arranca, `~/.config/odysseyvk` pasa entera a `~/.config/spatialhub` (un cambio de nombre: o entera o nada; si no se puede, se usa donde está) y con el nombre viejo queda un enlace (`src/config_dir.h`): al volver a una versión anterior, y en las rutas escritas a mano, todo sigue donde estaba. Si ya había las dos, lo que falta pasa a la nueva, que manda, y nada se pisa. El estado (`~/.local/state/odysseyvk`) y los datos (`~/.local/share/odysseyvk`) conservan su nombre. Probado con cuatro programas arrancando a la vez, sin permiso para moverla, con un enlace propio del usuario y con la 1.84 instalada leyendo la carpeta ya movida.

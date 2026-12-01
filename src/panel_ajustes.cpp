@@ -1505,6 +1505,7 @@ int cmdAjustes(int argc, char **argv) {
       std::fflush(stdout);
       volcadoGuion.clear();
     }
+    if (prefs::takeBrowser()) cerrarEn = reloj() + 0.1;   /* (v1.88) at once: the browser is under it */
     if (cerrarEn > 0.0 && reloj() >= cerrarEn) break;
     /* opened over a 3D video: when that video ends, the panel goes with it (otherwise, it stayed at double size in the
        middle of the desktop) */
