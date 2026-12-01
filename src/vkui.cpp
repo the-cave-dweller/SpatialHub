@@ -3316,7 +3316,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (orden.empty())
       for (size_t i = 0; i < st_.pestanas.size(); i++) orden.push_back((int)i);
     for (int i : orden)
-      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1)) vistas.push_back(i);
+      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1) && !(st_.sin3D && i == 0))
+        vistas.push_back(i);   /* (v1.94) the 3D one, only on a 3D monitor (Rodolfo: «la pestaña 3d debe estar oculta si el monitor no es 3d»); before, in grey */
     const int nT = (int)vistas.size();
     const panellayout::Tabs how = panellayout::tabs(anchoC, nT);
     /* (v1.86) they are dragged to another place, like the options at the bottom; with one in the hand all are as wide */
