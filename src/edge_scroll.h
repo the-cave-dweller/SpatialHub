@@ -13,6 +13,9 @@ constexpr float kZone = 0.20f, kMostZone = 130.0f;   /* of the list's height, an
 constexpr float kFastest = 1100.0f;                   /* points a second, at the edge itself */
 constexpr float kNarrow = 0.45f;                      /* the other tabs' zone, of Juegos' */
 constexpr double kWait = 0.40;                        /* and how long the mouse has to be in it */
+constexpr double kWaitGames = 0.15;                   /* (v1.77) in Juegos, only not to run on passing through to a cover's button */
+constexpr double kApproach = 0.60;                    /* (v1.77) past this in the zone, the mouse is scrolling and not on its way to a button */
+inline double wait(bool games) { return games ? kWaitGames : kWait; }
 
 /* points a second (negative: up) with the mouse at `y` of a list `h` tall that is scrolled `at` of `most` */
 inline float speed(float y, float h, float at, float most, bool narrow = false) {

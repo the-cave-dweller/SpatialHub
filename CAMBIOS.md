@@ -29,6 +29,56 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 1.81 (rama `pestanas-arriba`, sin publicar): «Jugando ahora» (v1.81)
+
+- Rodolfo: «si andas en un juego, abres el hub y esperas, en vez de la lista 3d de pestañas que te salga un currently playing con la portada actual». Con un juego delante (o su sesión 3D), el panel en reposo no saca la rueda de carátulas: **la portada de ese juego, meciéndose, y a su lado «Jugando ahora» y su nombre**. Espera lo mismo que la rueda
+  (12 s en Juegos, un minuto en las otras pestañas) y se va al mover el ratón. Un juego sin portada en Steam lleva solo el nombre (el de su ventana si no está en la biblioteca). En el escritorio y sobre un vídeo sigue la rueda. El texto se pinta a su tamaño con las letras del programa (`textImage`), no con las de la interfaz, que a ese tamaño saldrían borrosas.
+- PROBADO en un KWin aparte con una ventana que se hace pasar por juego: uno con portada, uno de nombre largo (tres renglones), uno que no está en Steam, y sin juego (la rueda); 60 cuadros por segundo. `prueba_attract`, con las medidas en cinco pantallas. **SIN PROBAR** sobre un juego de verdad.
+
+## Versión 1.80 (rama `pestanas-arriba`, sin publicar): el ancho de cada monitor, el detalle al pasar el ratón y los atajos que se quitan (v1.80)
+
+- Rodolfo, del ancho: «que se decida el ancho inicial en base al tamaño del monitor», y «si hay un ancho personalizado, debe ser por monitor, porque si no se guarda por monitor, puedes afectar monitores que no tengan nada que ver». **De entrada es el 74 % de la pantalla**, entre 1160 y 1760 puntos: 1421
+  en una 16:9 (con las secciones ya en dos columnas), 1160 en una 4:3 o pequeña, 1760 en una muy ancha. **El que se pone se guarda con el monitor** (fabricante, producto y número de serie de su EDID, así que lo sigue a otro conector; sin número de serie, o con dos iguales a la vez, también el conector), una línea por monitor en `panel-ancho`.
+- Del texto azul: «al hacer hover con el mouse se muestra el detalle de texto en azul. Ya es más práctico meterlo en la mayoría, si no es que en todas», «en la de actualización, si sale una nueva versión, esa ya se muestra a fuerza. Y que si no hay nueva versión también se esconda». **Las pestañas y las opciones enseñan solo
+  su nombre**, y lo suyo al pasar el ratón; el icono de una opción encendida va en el color del modo. «Versión» lo enseña siempre que hay una nueva.
+- De los atajos: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio». Ctrl+Mayús+Espacio se llama ahora **«Mostrar u ocultar el hub»**, con lo que hace en el escritorio y con 3D debajo. «Que se puedan eliminar atajos existentes y quedar sin tecla algunas cosas con un tachecito»:
+  **cada atajo lleva su tachita** y queda «Sin tecla» (`atajo_… = no`); la flechita se la devuelve. Sin tecla no se pide nada al escritorio; y sin la de la pastilla se suelta también la de antes, Ctrl+Mayús+2. «El listado es muy grande»: no sobra ninguno, pero **a la vista quedan tres** y los otros van plegados en «Profundidad», «En los juegos» y «Tamaño de la pastilla».
+- PROBADO: `prueba_panel_layout` y `prueba_pantallas`; dibujado en 16:9 y 4:3; en un KWin aparte, el ancho de dos monitores (cambiar el de uno no toca el del otro), el clic en una tachita y la versión nueva; y con los atajos de KDE de ese KWin, que los quitados no se registran y los demás sí. **SIN PROBAR** en los monitores de verdad, ni un atajo quitado con 3D en marcha.
+## Versión 1.79 (rama `pestanas-arriba`, sin publicar): las pestañas arriba, las opciones abajo y el ancho a tu gusto (v1.79)
+
+- Rodolfo: «Quiero que arriba o abajo, como lo sientas más conveniente, estén las opciones más pequeñas, como de pestañas», «que se puedan arrastrar estaría muy bien», y las pestañas «que abarquen toda el área de la interfaz», «pestañas pequeñas con un icono a la izquierda».
+  Con tres propuestas dibujadas: «me gusta lo de las pestañas arriba». El bloque de 200 puntos de alto es ahora **una fila de 52 arriba** (icono, nombre y lo que tiene cada una), y lo que iba a los lados es **otra fila abajo**: Profundidad, HUD, Cabeza, FPS monitor, Versión e
+  Idioma. Las dos miden lo mismo que la tarjeta, que gana alto (a 1080, de 700 a 852 puntos). Las opciones **se arrastran** al orden que se quiera (`~/.config/odysseyvk/panel-opciones`); su clic vale al soltar. La lista de idiomas y el menú del cuadrito se abren hacia arriba.
+- Rodolfo: «que haya como un bordecito y que se pueda hacer más ancha de forma dinámica y que los tamaños de las pestañas se adapten con ella». Fuera de la tarjeta, **a cada lado, una rayita** que se ilumina al acercarse: arrastrándola la interfaz se ensancha o se estrecha, siempre centrada
+  (de 760 puntos a la pantalla menos 84 por lado), y con doble clic vuelve a 1160 (`~/.config/odysseyvk/panel-ancho`). **El ancho decide lo que enseñan las pestañas**: hasta 1080, solo iconos y se abren la puesta y la que tiene el ratón; de ahí a 1498, icono y nombre, con lo suyo al pasar; más ancha, todo.
+  En Juegos caben de 3 a 7 carátulas por fila en una pantalla 16:9 (5 con el ancho de siempre), y desde 1400 **3D, Integraciones, Ajustes y FG van en dos columnas** por secciones enteras, que no cambian de lado al plegarlas. En la pantalla completa; el panel en ventana y el flotante de antes siguen como estaban.
+- La cuenta va en `src/panel_layout.h`, con su prueba. PROBADO: la prueba; dibujado de 1024 a 3840 de ancho, en español, alemán, francés, japonés y ruso, con el monitor 2D, sobre un juego, en ventana y con el panel de antes; y en un KWin aparte con un ratón simulado: arrastrar un borde, el doble clic, arrastrar
+  una opción, su clic, los menús hacia arriba y el idioma. Al arrastrar un borde a 3840x2160 se repinta unas 100 veces por segundo en Ajustes y unas 90 en Juegos con carátulas. `tools/prueba-animaciones.sh`, bien. **SIN PROBAR** con el ratón de verdad en el monitor, ni sobre un vídeo o un juego en marcha.
+  Las capturas del README siguen siendo las de antes (`tools/capturas-readme.py` ya recorta donde toca).
+
+## Versión 1.78 (rama `caratulas-adorno`, sin publicar): ShaderBeam en automático, sin temblor en el cine con generación (v1.78)
+
+- Rodolfo: «el modo auto del crt parpadea, solo lo veo bien cuando lo muevo a 165». MEDIDO en su registro: la película a 24 ×2 sobre el monitor a 165, y el automático con el CRT a 96 Hz, **1,71 refrescos por cuadro**. CALCULADO con la aritmética del sombreador a su ganancia (1,0): la luz de un gris medio
+  va y viene un **25 % a 27,5 Hz** (hasta un 29 %). A mano a 165 no parpadea porque hay un refresco por cuadro y **el haz no apaga nada**.
+- Ahora, con la generación de cuadros en un vídeo de 24, 25 o 30, si ningún ritmo sale en refrescos justos, el CRT va a **la mitad del monitor** (82,5 Hz, dos refrescos: 0 % por debajo de su propio ritmo) y se genera **un cuadro para cada pasada del haz, en su momento exacto** entre dos del vídeo (3,44 por
+  cada uno a 24), en vez de los de ×2, ×3 o ×4 (`haz::madeTimes`, `FgVideo::nuevoReal`). El menú sigue diciendo el multiplicador elegido; el renglón de ShaderBeam y `[shaderbeam]` dicen lo que hace.
+- MEDIDO: MAKO FG deja la imagen a menos de 0,3 px (de 24) de donde se le pide; en el visor, sobre un KWin aparte a 165 con un vídeo de 24: 82 generados por segundo, 165,0 refrescos pintados, 0 de 120 cuadros tarde. La 4090 pasa de 66 a 79 W en esa prueba. El avance de lo que se ve es parejo a un 2–5 % de
+  paso (`tools/prueba_haz_clock.cpp`), también con muchos cuadros de más (el ratón y el panel). La imagen va unos 14 ms más tarde que con ×2.
+- El monitor de FPS cuenta lo que de verdad sale en pantalla (82, y no 24 + 82): así, el cuadro del vídeo no se enseña, solo los hechos a medida. Lo encontró una revisión.
+- Sigue temblando lo que no se puede hacer así: 50 o 60 por segundo con generación y sin cambiar los Hz del monitor, y los juegos a ritmos que no dan refrescos justos. `ODYSSEYVK_SHADERBEAM_MADE=0` (taller): como antes. **SIN PROBAR** en el monitor.
+
+## Versión 1.77 (rama `caratulas-adorno`, sin publicar): la tira, al lado del puntero, y volver a Juegos (v1.77)
+
+- Rodolfo: «que la barra se mueva al extremo mas cercano al puntero». La tira de letras y su botón pasan, con un fundido, al borde izquierdo o al derecho, el que quede más cerca del puntero (en el centro, entre el 42 % y el 58 %, se quedan donde estaban); la ola de las letras sale siempre hacia
+  fuera.
+- «y que haya un boton de back algo obvio cuando una perdona lo presione y quiera volver a sus juegos»: en Integraciones y en Efectos, cuando se llega por los botones de una carátula, **«← Juegos»** antes del título, en el color del modo. Vuelve a la lista **donde estaba** (también el «Atrás» de Efectos, que
+  volvía arriba del todo).
+- **El engranaje de la fila de arriba se escapaba**: cae en la franja que corre la lista, y al ir a pulsarlo la lista se iba. Al llevar el puntero a los botones de una carátula (o a su 2D | 3D) la lista no corre, y en la franja espera 0,15 s para no moverse de paso.
+- **Dos animaciones compartían clave**: la ola de las letras con el botón del segundo monitor (1.74), que la dejaba a medias. Cada una lleva la suya.
+- Una revisión encontró y quedó arreglado antes de publicarlo: la ola ya no pedía repintar y se quedaba quieta, la tira no cambiaba de lado yendo por los márgenes, un engranaje que pasa bajo el ratón paraba la lista, el botón de la izquierda podía caer sobre «Informar de un error», y con la
+  vista previa puesta el «Atrás» de Efectos perdía el sitio de la lista.
+- PROBADO en un KWin aparte con clics de mentira: la tira en cada lado, una letra y el botón por la izquierda, engranaje (de golpe y acercándose en 0,4 s), volver, y la lista en su sitio. El botón en Efectos, dibujado y sin pulsar. **SIN PROBAR** en el monitor.
+
 ## Sin publicar (rama `ajustes-en-config`): lo que elige el usuario, siempre en `~/.config/odysseyvk`
 
 - Rodolfo: «Remember that all user settings must always be in their .config file» (ya en la 1.18: «todo lo tuyo que tenga un setting debe estar en tu carpeta»).
@@ -3461,7 +3511,6 @@ muevo el cursor y esta en modo bfi».
   cambiado se quedó como estaba, nada duplicado y una ruta con espacios bien; con un archivo tuyo con el nombre de uno
   bajado y otro con el contenido de otro, `limpiar` borró los dos bajados (y la carpeta que quedó vacía) y dejó los
   tuyos; uno que no cuadra con su SHA-1 para la bajada sin poner nada; la de crosire, en gris.
-
 
 - Rodolfo: «only show fps overlay once the hub pill is hidden, remember generation preferences per game and include them in
   their parameter list, enabling game frame time also implies that non dlss model counter show real, generated and on
@@ -8747,7 +8796,6 @@ medidas dentro de su hueco (usado / hueco): `Plano de apoyo` 96,9 / 120 · `3D S
   ni el visor ni la sesión escriben `Fullscreen` — la pantalla completa la sostiene la página, no nosotros.
 - Nuevos avisos en el registro: `[panel] DP-7 pasa a …`, `[panel] DP-7 devuelta a …`, `[video] <reproductor>
   dice Playing/Paused/Stopped`, `[ventana] el navegador dice Stopped: el video se fue…`.
-
 
 ## Dos planos por cuadro, como en la Nintendo 3DS (v0.48)
 - Pedido de Rodolfo: «revises lo de crear un modelo que separe la imagen en 2 planos parallax, porque

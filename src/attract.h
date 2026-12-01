@@ -112,6 +112,27 @@ inline Pose onRing(double d, double W, double H, int n, double t) {
   (void)W;
   return p;
 }
+/* (v1.81) inside a game, instead of the ring, its cover alone and beside it what is being played (Rodolfo: «si andas en un juego, abres el hub
+   y esperas, en vez de la lista 3d que te salga un currently playing con la portada actual»). The cover turned a little towards the text and
+   swaying; the text, `tw` wide (0 = none); the two together in the middle. `hasCover` false: the text alone */
+constexpr double kPlayingH = 0.56, kPlayingGap = 0.075, kPlayingText = 0.62;   /* of the screen's height: the cover, the gap and the widest text */
+inline double playingTextRoom(double W, double H) { return std::max(0.2 * H, std::min(kPlayingText * H, W - 0.16 * H - kPlayingH * H * 2.0 / 3.0 - kPlayingGap * H)); }
+struct Playing {
+  Pose cover;
+  double textX = 0.0, textY = 0.0;
+};
+inline Playing playing(double H, double tw, bool hasCover, double t) {
+  Playing p;
+  p.cover.h = kPlayingH * H;
+  const double w = p.cover.h * 2.0 / 3.0, gap = tw > 0.0 ? kPlayingGap * H : 0.0, all = w + gap + tw;
+  p.cover.x = -0.5 * all + 0.5 * w;
+  p.cover.y = -0.045 * H + 0.006 * H * std::sin(0.9 * t);
+  p.cover.z = 0.03 * H;
+  p.cover.yaw = tw > 0.0 ? 0.20 + 0.07 * std::sin(0.45 * t) : 0.16 * std::sin(0.45 * t);
+  p.textX = hasCover ? 0.5 * all - 0.5 * tw : 0.0;
+  p.textY = -0.045 * H;
+  return p;
+}
 /* from its place in the grid to the ring and back: those further from the middle leave a little later */
 inline Pose between(const Pose &a, const Pose &b, double amount, double d) {
   const double late = 0.05 * std::min(4.0, std::fabs(d)), t = smooth((amount - late) / (1.0 - 0.2));

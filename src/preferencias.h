@@ -42,6 +42,8 @@ struct Juego {
 std::vector<Juego> juegosSteam(bool conCaratulas = true);
 /* (v1.72) the cover as Steam keeps it (600 x 900), RGBA; false if there is none (or without libjpeg). It may go on another thread */
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h);
+/* (v1.77) the card's back button, in what was opened from a cover */
+void backToGames();
 /* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. */
 bool lanzarJuego(const std::string &id, std::string *err = nullptr, const std::string &connector = std::string());
 
@@ -207,6 +209,8 @@ void juegoDelPanel(const std::string &appid);
 void sobreVideo(bool si);
 /* (v1.18) the screens of the top bar (pantallas.h): choosing one, and what the footer says about it */
 void elegirPantalla(int cual);
+/* (v1.79) the ids of all the options of the row under the card, the 2D screens' too, as they come */
+std::vector<std::string> allOptions();
 /* the screen the panel opens on this time (by its connector), without saving it: the one the viewer tells it */
 void pantallaDeAhora(const std::string &conector);
 /* (v1.25) `ahora`: on the desktop, the panel goes to that screen at once and what is launched opens on it */

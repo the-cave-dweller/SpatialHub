@@ -4062,7 +4062,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *pa = std::getenv("ODYSSEYVK_HUD_PASTILLA")) hud.state().overlayOn = pa[0] != '0';
   /* (v1.17) ODYSSEYVK_HUD_FPS=1|2: the FPS box (1 = with DLSS, 2 = with the network over a game) */
   if (const char *fp = std::getenv("ODYSSEYVK_HUD_FPS"))
-    hud.state().fpsModo = std::atoi(fp), hud.state().fpsJuego = 118.0f, hud.state().fpsCapa = 59.0f;
+    hud.state().fpsModo = std::atoi(fp), hud.state().fpsJuego = 118.0f, hud.state().fpsCapa = 59.0f, hud.state().fg.enPantalla = 177.0f;
   /* (v1.69) ODYSSEYVK_HUD_DLSS=1: with DLSS's depth in use (the word under the box) */
   if (std::getenv("ODYSSEYVK_HUD_DLSS")) hud.state().dlssLive = true, hud.state().depthSource = 1;
   /* (v1.18) ODYSSEYVK_HUD_FPS_ESTILO=0..4: the FPS monitor's style (Hud::State::fpsEstilo) */
@@ -4186,6 +4186,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     /* (v1.16) ODYSSEYVK_HUD_DEPURACION=1: the debug view (the two lists of networks in a column on the left) */
     hud.state().depuracion = std::getenv("ODYSSEYVK_HUD_DEPURACION") != nullptr;
     prefs::llenar(hud.state(), prefs::leer(), prefs::juegosSteam(), ids);
+    /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
+    if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
     /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open */
     if (const char *mt = std::getenv("ODYSSEYVK_HUD_MENU_TESELA"))
       for (size_t k = 0; k < hud.state().teselas.size(); k++)
@@ -4462,6 +4464,16 @@ static int cmdHudSelfTest(int argc, char **argv) {
                 msParcial / std::max(1, cuadro), msEntero / std::max(1, cuadro), peor, peor < 0.004f ? "iguales" : "DISTINTOS");
     if (prefijo) std::printf("  anima: %d cuadros en %s*.png\n", guardados, prefijo);
     hud.relojDePrueba(-1.0);
+  }
+  /* (v1.79) ODYSSEYVK_HUD_ARRASTRA_OPCION=K,X: the option K taken at X, with the mouse at ODYSSEYVK_HUD_RATON */
+  if (const char *ao = std::getenv("ODYSSEYVK_HUD_ARRASTRA_OPCION")) {
+    int k = -1;
+    float x = 0.0f;
+    if (std::sscanf(ao, "%d,%f", &k, &x) == 2) {
+      hud.grabTile(k, x);
+      hud.begin(W, H);
+      std::printf("  option %d taken: it would fall in %d\n", k, hud.tileSlot());
+    }
   }
   /* (v1.18) ODYSSEYVK_HUD_MOVIENDO=fila: dragging that effect by its handle, with the mouse at ODYSSEYVK_HUD_RATON; it says
      in which place it would fall (and the image carries the line) */
@@ -6999,7 +7011,7 @@ static int cmdServe(int argc, char **argv) {
         const auto keys = atajos::combos();
         const std::string combo = keys.count("raton") ? keys.at("raton") : std::string();
         if (deskKey.abierto() && combo != deskCombo) deskKey.cerrar();
-        if (!deskKey.abierto()) {
+        if (!deskKey.abierto() && !combo.empty()) {   /* (v1.80) without a key there is nothing to listen to */
           std::string e;
           deskCombo = combo;
           if (deskKey.abrir(&e, "raton")) std::printf("[desktop] the settings' shortcut: %s\n", deskKey.resumen().c_str()), std::fflush(stdout);

@@ -35,14 +35,18 @@ public:
   /* opens (or leaves as it is if it already fits) the host and the images for w x h frames with this multiplier (2 to 4) */
   /* `formato`: the source's (B8G8R8A8 for the capture, R8G8B8A8 for the CPU upload): the ring has the same one, because the
      bytes go through the host's RGBA8 images as they are */
-  bool preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err);
+  /* `most`: (v1.78) room for so many generated per real one, whatever the multiplier (those made to measure for ShaderBeam, haz_clock.h) */
+  bool preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err, int most = 0);
   void cerrar();
   bool abierto() const { return ctx_ >= 0; }
-  int multiplicador() const { return (int)n_ + 1; }
+  int multiplicador() const { return mult_; }
+  int room() const { return (int)n_; }   /* (v1.78) how many can be generated per real one */
 
   /* a new real frame (the image imported from the capture, in GENERAL): it is copied to the input, the generated ones are
      requested and their moments planned. False if the host failed (then it is closed) */
-  bool nuevoReal(const VkImg &src, double ahora, std::string *err);
+  /* `times`: (v1.78) the moments to generate (0 to 1 between the previous real one and this); without it, the multiplier's. They are brought
+     from the host one by one, as they are shown: the first one is waited for, and the others are done by then */
+  bool nuevoReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times = nullptr);
   /* what has to be drawn now: the view of a generated one, or VK_NULL_HANDLE (the real one). `cambio` = other than before */
   VkImageView vista(double ahora, bool *cambio);
   /* (v1.70) the same by its place in the batch (0 the first generated one, multiplicador()-1 the real one) and not by the clock: with
@@ -69,12 +73,16 @@ private:
   bool crearExportada(Img &im, VkImageUsageFlags uso, int *fd, std::string *err);
   bool crearAnillo(Img &im, std::string *err);
   void destruir(Img &im);
+  bool bring(size_t i, std::string *err);   /* (v1.78) generated one number i of the batch, from the host to the ring, if it is not there yet */
   bool enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err);   /* buffer k of cbs_, with its fence */
 
   VkDev *dev_ = nullptr;
   int w_ = 0, h_ = 0;
   VkFormat formato_ = VK_FORMAT_B8G8R8A8_UNORM;
-  uint32_t n_ = 0;   /* generated per real one */
+  uint32_t n_ = 0;   /* generated per real one, at most */
+  int mult_ = 1;
+  struct Pending { size_t output = 0, ring = 0; uint64_t value = 0; bool here = false; };
+  std::vector<Pending> pending_;   /* (v1.78) the batch's generated ones that are brought one by one */
   int control_ = -1, ctx_ = -1;
   std::vector<Img> fuente_, destino_, anillo_;
   VkSemaphore tl_ = VK_NULL_HANDLE;

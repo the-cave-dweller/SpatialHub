@@ -86,7 +86,9 @@ public:
     bool inGrid = false;
     float x = 0.0f, y = 0.0f, gw = 0.0f, gh = 0.0f;
   };
-  bool restShow(const std::vector<RestCover> &covers, std::string *err = nullptr);
+  /* `caption` (v1.81): inside a game, what is being played beside its cover (attract.h, playing); its pixels, those of the screen: see canvas */
+  bool restShow(const std::vector<RestCover> &covers, std::string *err = nullptr, const RestCover *caption = nullptr);
+  void canvas(int *w, int *h) const;   /* the screen it is on, in pixels */
   void restHead(bool seen, double cmX, double cmY, double cmZ);   /* the head of whoever looks (attract.h, Head) */
   void restWake();            /* they go back to their place */
   bool restShown() const;     /* also while they go back */
@@ -171,6 +173,7 @@ public:
 
   /* Monitor where the card was placed and its scale, for the messages. */
   std::string outputName() const;
+  std::string connector() const;   /* (v1.80) its connector alone («DP-4»); empty without one */
   double scale() const;
 
   const std::string &lastError() const { return err_; }

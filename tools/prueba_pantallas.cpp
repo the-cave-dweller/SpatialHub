@@ -418,6 +418,21 @@ int main(int argc, char **argv) {
     MIRA(estereoDeEdid(d).size() == 1 && estereoDeEdid(d)[0].find("lado a lado") != std::string::npos, "DisplayID: la interfaz estereo y su metodo");
     MIRA(deEdid("DP-4", edid("SAM", "Odyssey G90XF", 3840, 2160)).producto == 0, "y el producto sale del EDID");
   }
+  {   /* (v1.80) what a monitor's settings are kept by */
+    auto with = [](const char *c, unsigned char serial) {
+      std::string e = edid("SAM", "Odyssey G90XF", 3840, 2160);
+      e[12] = (char)serial, e[13] = (char)(serial ? 7 : 0);
+      return deEdid(c, e);
+    };
+    Pantalla none;
+    none.conector = "Virtual-0";
+    const std::vector<Pantalla> here = {with("DP-4", 5), with("DP-7", 6), with("HDMI-A-1", 0), none};
+    MIRA(keyOf("DP-4", here) == "SAM-0000-00000705" && keyOf("DP-7", here) != keyOf("DP-4", here), "cada monitor, su clave");
+    MIRA(keyOf("DP-1", {with("DP-1", 5)}) == keyOf("DP-4", here), "en otro conector, la misma");
+    MIRA(keyOf("HDMI-A-1", here) == "SAM-0000-00000000-HDMI-A-1", "sin numero de serie, con su conector");
+    MIRA(keyOf("DP-4", {with("DP-4", 5), with("DP-7", 5)}) != keyOf("DP-7", {with("DP-4", 5), with("DP-7", 5)}), "dos iguales a la vez no se mezclan");
+    MIRA(keyOf("Virtual-0", here) == "Virtual-0" && keyOf("DP-9", here) == "DP-9", "sin EDID, o sin verlo, el conector");
+  }
   if (argc > 1) {   /* a fake /sys/class/drm: two connected and one unplugged */
     namespace fs = std::filesystem;
     const std::string r = argv[1];

@@ -173,20 +173,24 @@ void FgVideo::cerrar() {
     if (pool_) vkDestroyCommandPool(dev_->device(), pool_, nullptr);
     if (tl_) vkDestroySemaphore(dev_->device(), tl_, nullptr);
   }
-  fuente_.clear(), destino_.clear(), anillo_.clear(), cbs_.clear(), vallas_.clear(), plan_.clear();
+  fuente_.clear(), destino_.clear(), anillo_.clear(), cbs_.clear(), vallas_.clear(), plan_.clear(), pending_.clear();
   pool_ = VK_NULL_HANDLE, tl_ = VK_NULL_HANDLE, ultimaVista_ = VK_NULL_HANDLE;
-  valor_ = 1, ultimoFin_ = 0, lote_ = 0, w_ = h_ = 0, n_ = 0;
+  valor_ = 1, ultimoFin_ = 0, lote_ = 0, w_ = h_ = 0, n_ = 0, mult_ = 1;
   /* the positions of the ring and the buffers, to zero: on changing the multiplier the ring changes size. MEASURED on
      27 Nov: from x4 (10 images) to x2 (4) it kept writing on the 7th and the viewer crashed */
   anilloSig_ = 0, cbSig_ = 0;
   dev_ = nullptr;
 }
 
-bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err) {
+bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err, int most) {
   mult = std::max(2, std::min(4, mult));
-  if (ctx_ >= 0 && dev_ == &dev && w == w_ && h == h_ && (uint32_t)mult - 1 == n_ && formato == formato_) return true;
+  const uint32_t n = (uint32_t)std::max(mult - 1, std::min(most, (int)kMaxSalidas));
+  if (ctx_ >= 0 && dev_ == &dev && w == w_ && h == h_ && n <= n_ && formato == formato_) {
+    mult_ = mult;
+    return true;
+  }
   cerrar();
-  dev_ = &dev, w_ = w, h_ = h, n_ = (uint32_t)mult - 1, formato_ = formato;
+  dev_ = &dev, w_ = w, h_ = h, n_ = n, mult_ = mult, formato_ = formato;
   const std::string prog = programaHost();
   if (prog.empty()) {
     if (err) *err = "MAKO FG no esta instalado (pestana FG)";
@@ -304,7 +308,7 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
   VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = dev.queueFamily();
   if (vkCreateCommandPool(d, &pci, nullptr, &pool_) != VK_SUCCESS) return falla("vkCreateCommandPool");
-  cbs_.resize(8), vallas_.resize(8);
+  cbs_.resize(16), vallas_.resize(16);
   VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   cai.commandPool = pool_, cai.commandBufferCount = (uint32_t)cbs_.size();
   if (vkAllocateCommandBuffers(d, &cai, cbs_.data()) != VK_SUCCESS) return falla("vkAllocateCommandBuffers");
@@ -337,7 +341,7 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
     vkQueueSubmit(dev.queue(), 1, &si, vallas_[0]);
   }
   std::printf("[fg-video] MAKO FG (%s) abierto en la tarjeta %d: %dx%d, x%d, analisis %ux%u\n", prog.c_str(), indice, w_, h_,
-              (int)n_ + 1, r.first, r.second);
+              mult_, r.first, r.second);
   std::fflush(stdout);
   return true;
 }
@@ -359,7 +363,7 @@ bool FgVideo::enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err
   return true;
 }
 
-bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
+bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times) {
   if (ctx_ < 0 || !src.valid()) return false;
   if (src.w != w_ || src.h != h_) return true;   /* another size: whoever calls prepares again */
   const VkDevice d = dev_->device();
@@ -404,10 +408,11 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
   /* 2) Schedule: the first one only starts the history; the others request the N between the previous real one and this */
   Peticion s{};
   s.op = Schedule, s.interval = (float)intervalo_;
-  const bool genera = lote_ > 0;
+  const uint32_t count = std::min(n_, times ? (uint32_t)times->size() : (uint32_t)std::max(0, mult_ - 1));
+  const bool genera = lote_ > 0 && count > 0;
   if (genera) {
-    s.count = n_;
-    for (uint32_t i = 0; i < n_; i++) s.times[i] = (float)(i + 1) / (float)(n_ + 1);
+    s.count = count;
+    for (uint32_t i = 0; i < count; i++) s.times[i] = times ? (*times)[i] : (float)(i + 1) / (float)(count + 1);
   }
   Respuesta r{};
   if (!pedir(ctx_, s, r) || r.failed) {
@@ -415,10 +420,20 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
     return false;
   }
   lote_++;
-  ultimoFin_ = genera ? v + n_ : v;
+  ultimoFin_ = genera ? v + count : v;
   valor_ = ultimoFin_ + 1;
-  plan_.clear();
+  plan_.clear(), pending_.clear();
   if (!genera) return true;
+  if (times) {   /* (v1.78) */
+    for (uint32_t i = 0; i < count; i++) {
+      const size_t a = anilloSig_;
+      anilloSig_ = (anilloSig_ + 1) % anillo_.size();
+      pending_.push_back({i, a, v + 1 + i, false});
+      plan_.push_back({ahora + intervalo_ * (double)((*times)[i] - (*times)[0]), anillo_[a].view});
+    }
+    plan_.push_back({ahora + intervalo_ * (double)(1.0f - (*times)[0]), VK_NULL_HANDLE});
+    return true;
+  }
   /* 3) the generated ones to the ring, as soon as the host signals them; and the plan: one every interval/(N+1), then the
      real one */
   const size_t k2 = cbSig_;
@@ -433,7 +448,7 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
   vkBeginCommandBuffer(cb2, &bi);
   std::vector<VkImageMemoryBarrier> adq, sue;
   std::vector<size_t> destinos;
-  for (uint32_t i = 0; i < n_; i++) {
+  for (uint32_t i = 0; i < count; i++) {
     const size_t a = anilloSig_;
     anilloSig_ = (anilloSig_ + 1) % anillo_.size();
     destinos.push_back(a);
@@ -446,7 +461,7 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
   }
   vkCmdPipelineBarrier(cb2, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
                        (uint32_t)adq.size(), adq.data());
-  for (uint32_t i = 0; i < n_; i++)
+  for (uint32_t i = 0; i < count; i++)
     vkCmdCopyImage(cb2, destino_[i].img, VK_IMAGE_LAYOUT_GENERAL, anillo_[destinos[i]].img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
   /* whatever is drawn later on this queue (the weave) waits for the copy */
   vkCmdPipelineBarrier(cb2, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr,
@@ -456,14 +471,49 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err) {
      next real one has to be v+N+1). The next real one goes later on this same queue, so its signal arrives when this copy
      is done and the host can already write over its outputs */
   if (!enviar(k2, ultimoFin_, 0, err)) return false;
-  const double paso = intervalo_ / (double)(n_ + 1);
-  for (uint32_t i = 0; i < n_; i++) plan_.push_back({ahora + paso * (double)i, anillo_[destinos[i]].view});
-  plan_.push_back({ahora + paso * (double)n_, VK_NULL_HANDLE});   /* and the real one */
+  const double paso = intervalo_ / (double)(count + 1);
+  for (uint32_t i = 0; i < count; i++) plan_.push_back({ahora + paso * (double)i, anillo_[destinos[i]].view});
+  plan_.push_back({ahora + paso * (double)count, VK_NULL_HANDLE});   /* and the real one */
   return true;
 }
 
+bool FgVideo::bring(size_t i, std::string *err) {
+  if (i >= pending_.size() || pending_[i].here) return true;
+  Pending &p = pending_[i];
+  const VkDevice d = dev_->device();
+  const size_t k = cbSig_;
+  cbSig_ = (cbSig_ + 1) % cbs_.size();
+  VkCommandBuffer &cb = cbs_[k];
+  if (vkWaitForFences(d, 1, &vallas_[k], VK_TRUE, 1000000000ull) != VK_SUCCESS) {
+    if (err) *err = "mako-fg-host no acabo a tiempo";
+    return false;
+  }
+  vkResetFences(d, 1, &vallas_[k]);
+  vkResetCommandBuffer(cb, 0);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  vkBeginCommandBuffer(cb, &bi);
+  const uint32_t fam = dev_->queueFamily();
+  const VkImageMemoryBarrier in[2] = {barrera(destino_[p.output].img, VK_QUEUE_FAMILY_EXTERNAL, fam, 0, VK_ACCESS_TRANSFER_READ_BIT),
+                                      barrera(anillo_[p.ring].img, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, VK_ACCESS_SHADER_READ_BIT,
+                                              VK_ACCESS_TRANSFER_WRITE_BIT)};
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, in);
+  VkImageCopy c{};
+  c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  c.extent = {(uint32_t)w_, (uint32_t)h_, 1};
+  vkCmdCopyImage(cb, destino_[p.output].img, VK_IMAGE_LAYOUT_GENERAL, anillo_[p.ring].img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  const VkImageMemoryBarrier out[2] = {barrera(destino_[p.output].img, fam, VK_QUEUE_FAMILY_EXTERNAL, VK_ACCESS_TRANSFER_READ_BIT, 0),
+                                       barrera(anillo_[p.ring].img, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                               VK_ACCESS_SHADER_READ_BIT)};
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, out);
+  vkEndCommandBuffer(cb);
+  p.here = true;
+  return enviar(k, p.value, 0, err);
+}
+
 VkImageView FgVideo::vistaEn(size_t place, bool *cambio) {
-  const VkImageView v = plan_.empty() ? VK_NULL_HANDLE : plan_[std::min(place, plan_.size() - 1)].second;
+  VkImageView v = plan_.empty() ? VK_NULL_HANDLE : plan_[std::min(place, plan_.size() - 1)].second;
+  if (std::string e; v != VK_NULL_HANDLE && !bring(std::min(place, plan_.size() - 1), &e)) v = VK_NULL_HANDLE;   /* (v1.78) */
   if (cambio) *cambio = v != ultimaVista_;
   if (v != ultimaVista_ && v != VK_NULL_HANDLE) generadosVistos_++;
   ultimaVista_ = v;
@@ -472,12 +522,14 @@ VkImageView FgVideo::vistaEn(size_t place, bool *cambio) {
 
 VkImageView FgVideo::vista(double ahora, bool *cambio) {
   VkImageView v = ultimaVista_;
-  for (const auto &p : plan_)
-    if (p.first <= ahora) v = p.second;
+  size_t at = 0;
+  for (size_t i = 0; i < plan_.size(); i++)
+    if (plan_[i].first <= ahora) v = plan_[i].second, at = i;
   /* (v1.70) the turn that has just brought the batch: its first one. The batch is dated a moment after that turn's `ahora`, so until here the
      view was the last batch's, which is «the real one»: the real one just taken was shown first, then the generated ones that go before
      it, then it again. Simulated with this code at 165 Hz: with 24 x2 the picture went back in 718 of 719 frames */
-  if (!plan_.empty() && ahora < plan_.front().first) v = plan_.front().second;
+  if (!plan_.empty() && ahora < plan_.front().first) v = plan_.front().second, at = 0;
+  if (std::string e; v != VK_NULL_HANDLE && !plan_.empty() && v == plan_[at].second && !bring(at, &e)) v = VK_NULL_HANDLE;   /* (v1.78) */
   if (cambio) *cambio = v != ultimaVista_;
   if (v != ultimaVista_ && v != VK_NULL_HANDLE) generadosVistos_++;
   ultimaVista_ = v;

@@ -99,6 +99,23 @@ int main() {
     towardsHead(q, pitch2, 5.0, -5.0, 2160);
     check(std::fabs(q.yaw + kHeadYaw) < 1e-12 && std::fabs(pitch2 - kHeadPitch) < 1e-12 && q.x < 0.0, "and it has a limit");
   }
+  {   /* (v1.81) what is being played: its cover and its text, the two in the middle and inside any screen */
+    bool inside = true, apart = true, centred = true;
+    const double sizes[5][2] = {{3840, 2160}, {1600, 1200}, {3440, 1440}, {1280, 720}, {5120, 1440}};
+    for (const auto &s : sizes)
+      for (double part : {0.1, 0.5, 1.0}) {
+        const double W = s[0], H = s[1], tw = part * playingTextRoom(W, H);
+        for (double u = 0.0; u < 30.0; u += 0.37) {
+          const Playing p = playing(H, tw, true, u);
+          const double w = p.cover.h * 2.0 / 3.0, left = p.cover.x - 0.5 * w, right = p.textX + 0.5 * tw;
+          inside = inside && left > -0.5 * W + 0.04 * H && right < 0.5 * W - 0.04 * H && std::fabs(p.cover.y) + 0.5 * p.cover.h < 0.40 * H;
+          apart = apart && p.textX - 0.5 * tw - (p.cover.x + 0.5 * w) > 0.05 * H;
+          centred = centred && std::fabs(left + right) < 1.0;
+        }
+      }
+    check(inside && apart && centred, "what is being played: the cover and its text, in the middle, apart and inside the screen");
+    check(playing(2160, 600, false, 3.0).textX == 0.0 && playing(2160, 0, true, 3.0).cover.x == 0.0, "without a cover the text alone, and without a text the cover alone");
+  }
   std::printf("%s\n", bad ? "FAILED" : "all right");
   return bad != 0;
 }

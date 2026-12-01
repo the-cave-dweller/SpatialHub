@@ -49,6 +49,7 @@ extern char **environ;
 #include "games_order.h"   /* (v1.74) */
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
 #include "util.h"
+#include "panel_layout.h"
 
 #if defined(HAVE_JPEG)
 #include <jpeglib.h>
@@ -1397,6 +1398,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
 void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const std::string &deJuego);
 namespace {
 std::string g_integJuego;     /* the game whose integrations are shown (empty = everybody's) */
+bool g_integFromGames = false; /* (v1.77) it was opened from a cover's gear */
 int g_pestanaPedida = -1;
 double g_copiadoHasta = 0.0;  /* the line just copied: its button says «Copiado» */
 struct Edicion {
@@ -2182,7 +2184,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
   }
   const std::vector<std::string> ids = idsDe(juegos);
   if (que == "volver") {
-    g_integJuego.clear();
+    g_integJuego.clear(), g_integFromGames = false;
     g_pestanaPedida = 2;   /* at the very top */
     return true;
   }
@@ -2609,7 +2611,7 @@ int tomarPestana() {
   return p;
 }
 
-void integracionesDe(const std::string &appid) { g_integJuego = appid; }
+void integracionesDe(const std::string &appid) { g_integJuego = appid, g_integFromGames = false; }
 
 /* (v1.18) the part of the effect sources: it changes while checking or downloading (the panel remakes the tab) */
 std::string firmaEfectos() {
@@ -3212,18 +3214,21 @@ static std::string hazAutoDicho() {
   const auto e = ajuste::leerEstado();
   const auto it = e.find("haz_auto");
   double frames = 0.0, hz = 0.0;
-  int mult = 1, flashes = 1, uneven = 0;
+  int mult = 1, flashes = 1, uneven = 0, made = 0;
   /* nobody deletes that file: one that has not been written in the last seconds is that of a session that is gone */
   struct stat st {};
   const bool live = ::stat(ajuste::rutaEstado().c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime <= 3;
   if (it == e.end() || !live) return idioma::tr("Los Hz del CRT van con los cuadros que salen y la luz suma exacta, sin franjas");
   std::string v = it->second;
   std::replace(v.begin(), v.end(), ',', '.');
-  if (std::sscanf(v.c_str(), "%lf %d %lf %d %d", &frames, &mult, &hz, &flashes, &uneven) < 4) return {};
+  if (std::sscanf(v.c_str(), "%lf %d %lf %d %d %d", &frames, &mult, &hz, &flashes, &uneven, &made) < 4) return {};
   const std::string in = numeroHaz((float)frames, std::fabs(frames - std::round(frames)) < 0.03 ? 0 : 2) + (mult > 1 ? " x" + std::to_string(mult) : std::string());
   if (hz < -1.5) return idioma::tr("Buscando el ritmo de los cuadros que llegan…");
   if (hz < -0.5) return idioma::trf("{} cuadros por segundo: en este monitor habría que encender cada uno una sola vez y parpadearía. El haz espera.", {in});
   if (hz <= 0.0) return idioma::trf("Salen {} cuadros por segundo: cada uno dura ya un refresco o poco más, casi lo mínimo de este monitor. El haz se aparta.", {in});
+  if (made > 0)   /* (v1.78) */
+    return idioma::trf("{} cuadros por segundo · CRT a {} Hz, con un cuadro generado para cada pasada del haz (sin temblor)",
+                       {numeroHaz((float)frames, std::fabs(frames - std::round(frames)) < 0.03 ? 0 : 2), numeroHaz((float)hz, 1)});
   if (uneven > 0)
     return idioma::trf("{} cuadros por segundo · CRT a {} Hz, cada cuadro {} o {} veces (a una sola se vería parpadear)",
                        {in, numeroHaz((float)hz, 1), std::to_string(flashes), std::to_string(flashes + 1)});
@@ -4049,6 +4054,10 @@ static std::vector<pantallas::Pantalla> g_pantallasVistas;
 /* The chosen one is the hub's screen (Rodolfo: «añade tambien algo para decirle al proframa que pantalla ejecuta el hub»):
    it is saved in serve.conf (`pantalla_hub = DP-7`, by its connector) and the panel opens on it from the next time
    (panel_ajustes.cpp); with an open 3D session, the panel still comes out over the 3D */
+std::vector<std::string> allOptions() {
+  return {"shaderhub_rendimiento", "profundidad_dlss", "hud_plano", "rastreo", "fps_juego", "buscar_actualizacion", "menu_idioma"};
+}
+
 void elegirPantalla(int cual) {
   g_pantallaElegida = cual;
   if (cual >= 0 && (size_t)cual < g_pantallasVistas.size()) {
@@ -4109,6 +4118,10 @@ static void pantallasAlPanel(Hud::State &st) {
 }
 void fuentesSolas(bool si) { g_fuentesSolas = si; }
 void efectosDe(const std::string &que) { g_efectosDe = que; }
+void backToGames() {
+  g_integJuego.clear(), g_integFromGames = false;
+  g_efectosDe.clear(), g_efectosDesdeJuegos = false;
+}
 
 /* (v1.18) the bug report's page: the three questions, what is attached (in sight, line by line) and the buttons. Nothing
    leaves the computer until the user sends it on GitHub */
@@ -4316,11 +4329,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       st.pestanasNota[2] = onOff(reescala::deServeConf(ajuste::leerServeConf()).puesto);
     }
     st.teselas = {
-        {"profundidad_dlss", idioma::tr("Modo de profundidad"),   /* (v1.46) a click goes to the next of the three, like the pill */
+        /* (v1.79) with their short names, as they go in a row (Rodolfo: «sería como profundidad, HUD, cabeza, versión, idioma y FPS monitor») */
+        {"profundidad_dlss", idioma::tr("Profundidad"),   /* (v1.46) a click goes to the next of the three, like the pill */
          v.depthSource == 1 ? std::string("DLSS") : v.depthSource == 3 ? std::string("OEM") : std::string(idioma::tr(v.depthSource == 2 ? "Neural" : "Nativa")),
          true, 1},
-        {"hud_plano", idioma::tr("HUD del juego"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
-        {"rastreo", idioma::tr("Seguir la cabeza"), onOff(v.rastreo), v.rastreo, 3},
+        {"hud_plano", idioma::tr("HUD"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
+        {"rastreo", idioma::tr("Cabeza"), onOff(v.rastreo), v.rastreo, 3},
         {"fps_juego", idioma::tr("FPS monitor"), onOff(v.fpsJuego), v.fpsJuego, 4},
         /* (v1.16) with a new version, like the button there was next to the cross (Rodolfo, with a photo of it and of the
            tile: «haz que esto ocurra aqui»): «Actualizar a 1.17», and the current version in the title */
@@ -4343,6 +4357,15 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       st.teselas.insert(st.teselas.begin(),
                         Hud::State::Tesela{"shaderhub_rendimiento", idioma::tr("Rendimiento"),
                                            rd ? std::string(idioma::tr("Sin profundidad")) : onOff(false), rd, 9});
+    }
+    /* (v1.79) in the order they were dragged to */
+    {
+      std::vector<std::string> seen;
+      for (const Hud::State::Tesela &t : st.teselas) seen.push_back(t.id);
+      const std::vector<std::string> order = panellayout::ordered(seen, optionsOrder());
+      std::stable_sort(st.teselas.begin(), st.teselas.end(), [&](const Hud::State::Tesela &a, const Hud::State::Tesela &b) {
+        return std::find(order.begin(), order.end(), a.id) < std::find(order.begin(), order.end(), b.id);
+      });
     }
     /* (v1.17) the FPS box's carries its menu of what is watched; if there is something, it says so */
     for (Hud::State::Tesela &t : st.teselas)
@@ -4655,24 +4678,40 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     const std::map<std::string, std::string> puestos = atajos::combos();
     /* (v1.38) those of the depth, in a drop-down of their own inside this one (Rodolfo: «que dentro del dropdown haya un
        segundo dropdown que contenga profundidad y dentro todas las opciones que ahorita estan de profundidad») */
-    static const std::set<std::string> kDepth = {"prof-", "prof+", "relieve-", "relieve+", "verprof", "modelo"};
+    /* (v1.80) and the others by what they are for, so that the list is short (Rodolfo: «el listado es muy grande»): in sight, those of always */
+    struct Group {
+      const char *title, *key;
+      std::set<std::string> names;
+    };
+    static const std::vector<Group> kGroups = {{"Profundidad", "atajos-profundidad", {"prof-", "prof+", "relieve-", "relieve+", "verprof", "modelo"}},
+                                               {"En los juegos", "atajos-juegos", {"capa3", "fg", "fg+", "fg-", "efectos"}},
+                                               {"Tamaño de la pastilla", "atajos-pastilla", {"pastilla-", "pastilla+"}}};
+    auto grouped = [&](const std::string &n) { return std::any_of(kGroups.begin(), kGroups.end(), [&](const Group &g) { return g.names.count(n) > 0; }); };
     auto shortcut = [&](const atajos::Def &d) {
+      const std::string &combo = puestos.at(d.nombre);
       Hud::ItemPanel at;
       at.tipo = Hud::ItemPanel::Atajo, at.rotulo = idioma::tr(d.texto);
       at.valor = g_capturando == d.nombre;
-      at.valorTexto = at.valor ? std::string(idioma::tr("Pulsa las teclas…")) : puestos.at(d.nombre);
-      at.quitar = puestos.at(d.nombre) != d.defecto;
+      at.valorTexto = at.valor ? std::string(idioma::tr("Pulsa las teclas…")) : combo.empty() ? std::string(idioma::tr("Sin tecla")) : combo;
+      at.apagado = combo.empty() && !at.valor;
+      at.borrable = !combo.empty();   /* (v1.80) its cross leaves it without a key */
+      at.nested = grouped(d.nombre);
+      at.quitar = combo != d.defecto;
+      /* (v1.80) Rodolfo: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio» */
+      if (std::string(d.nombre) == "raton") at.nota = idioma::tr("En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.");
       pon(at, std::string("atajo:") + d.nombre);
     };
     for (const atajos::Def &d : atajos::lista())
-      if (!kDepth.count(d.nombre)) shortcut(d);
-    Hud::ItemPanel sub;
-    sub.tipo = Hud::ItemPanel::Seccion, sub.rotulo = idioma::tr("Profundidad"), sub.plegable = true;
-    sub.valor = kDepth.count(g_capturando) > 0 || seccionesAbiertas().count("atajos-profundidad") > 0;
-    pon(sub, "plegar:atajos-profundidad");
-    if (sub.valor)
-      for (const atajos::Def &d : atajos::lista())
-        if (kDepth.count(d.nombre)) shortcut(d);
+      if (!grouped(d.nombre)) shortcut(d);
+    for (const Group &g : kGroups) {
+      Hud::ItemPanel sub;
+      sub.tipo = Hud::ItemPanel::Seccion, sub.rotulo = idioma::tr(g.title), sub.plegable = sub.nested = true;
+      sub.valor = g.names.count(g_capturando) > 0 || seccionesAbiertas().count(g.key) > 0;
+      pon(sub, std::string("plegar:") + g.key);
+      if (sub.valor)
+        for (const atajos::Def &d : atajos::lista())
+          if (g.names.count(d.nombre)) shortcut(d);
+    }
     }
 
     if (plegable("APLICACIONES QUE NO PREGUNTAN", "apps", false)) {
@@ -4801,6 +4840,9 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
    knob where it is. Before, it went back to the saved one half way through the drag */
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   st.edgeScroll = v.correrBorde;   /* (v1.76) */
+  /* (v1.77) */
+  if (st.pestana != 2 && st.pestana != 1) g_integFromGames = false;
+  st.backTo = (st.pestana == 2 && g_integFromGames && !g_integJuego.empty()) || (st.pestana == 5 && g_efectosDesdeJuegos && !g_efectosDe.empty()) ? std::string(idioma::tr("Juegos")) : std::string();
   pantallasAlPanel(st);   /* (v1.18) before anything: it may change the tab */
   std::string idArrastre;
   float fracArrastre = 0.0f;
@@ -4950,7 +4992,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id.rfind("reesc:", 0) == 0) return aplicarReescalado(id.substr(6), sub, frac, aviso);   /* (v1.18) the videos' upscaling */
   if (id.rfind("efx:", 0) == 0) return aplicarEfectos(id.substr(4), sub, frac, aviso);
   if (id.rfind("juego:", 0) == 0 && sub == 2) {
-    g_integJuego = id.substr(6);
+    g_integJuego = id.substr(6), g_integFromGames = true;
     g_pestanaPedida = 2;
     return true;
   }
@@ -5020,6 +5062,13 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       if (!fija(std::string("atajo_") + d->clave, "")) return false;
       avisarVisor({}, {{"atajos", "recargar"}});
       if (aviso) *aviso = idioma::trf("«{}» vuelve a {}", {idioma::tr(d->texto), d->defecto});
+      return true;
+    }
+    if (sub == 3) {   /* (v1.80) the cross: without a key */
+      g_capturando.clear();
+      if (!fija(std::string("atajo_") + d->clave, "no")) return false;
+      avisarVisor({}, {{"atajos", "recargar"}});
+      if (aviso) *aviso = idioma::trf("«{}» se queda sin tecla", {idioma::tr(d->texto)});
       return true;
     }
     if (g_capturando == d->nombre) {   /* clicking the same key again: stop waiting */

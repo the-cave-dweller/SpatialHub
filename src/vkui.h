@@ -22,6 +22,19 @@
 #include <utility>
 #include <vector>
 
+/* (v1.81) some lines of text by themselves, with the program's letters at their own size (the interface's atlas is of 26 px: it blurs on a
+   caption). Each one is split where it does not fit in `room` pixels, in `most` lines. RGBA with the colour already multiplied by its
+   opacity, as big as they need; false without FreeType, or with nothing to write */
+struct TextLine {
+  std::string text;
+  float px = 24.0f;
+  float color[3] = {1.0f, 1.0f, 1.0f};
+  bool bold = false;
+  int most = 1;
+  float after = 0.0f;   /* the gap below, in pixels */
+};
+bool textImage(const std::vector<TextLine> &lines, float room, std::vector<uint8_t> &rgba, int *w, int *h);
+
 struct HudVertex {
   float x, y;   /* pixels, (0,0) top left */
   float u, v;   /* coordinate inside the atlas */
@@ -117,6 +130,7 @@ public:
        the same one), to paint where it would fall */
     bool arrastrable = false;
     bool borrable = false;
+    bool nested = false;   /* (v1.80) a section inside the one above (it does not go to the other column by itself), or a row of it */
     bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
     int bloque = -1;
   };
@@ -163,6 +177,7 @@ public:
     int peliHz = 0;   /* (v1.18) Movie Mode set the monitor to those hertz (120): the button says so */
     /* ---- the floating settings panel (v0.84) ---- */
     bool panel = false;
+    std::string backTo;       /* (v1.77) where the card's back button leads («Juegos»); empty = there is none */
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
     std::vector<std::string> pestanas;
@@ -262,6 +277,11 @@ public:
        yet connected (puerto3d.h); armed, it asks for the second click */
     bool puerto3d = false, puerto3dArmado = false;
     std::vector<Tesela> teselas;
+    /* (v1.79) how wide the interface was left (0 = as it comes) and whether an edge is being dragged (0 the left one, 1 the right one); the
+       option in the hand, being taken to another place (-1 = none) */
+    float contentW = 0.0f;
+    bool resizingWidth = false;
+    int resizingSide = 1, movingTile = -1;
     float aparicion = 1.0f;
     std::vector<ItemPanel> items;
     /* (v1.16, PR #1) the slider's row while it is held: here (before in the layer) so that the panel, on remaking the list
@@ -506,6 +526,9 @@ public:
     HitPanelFijar,        /* el pin junto al nombre: fijar el panel encima (rama experimental) */
     HitPanelPinPestana,   /* (v1.18) el pin de una pestana: `sub` = cual. Esa se abre de entrada */
     HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
+    HitPanelBack,         /* (v1.77) the way back to Juegos, before the card's title */
+    HitPanelWidth,        /* (v1.79) an edge of the interface, to make it wider or narrower: `sub` = 0 left, 1 right */
+    HitPanelTileMoved,    /* (v1.79) an option was let go in another place: `item` = which one, `sub` = where */
     HitPanelEdge,         /* (v1.76) the button under the strip: scrolling with the mouse near the edges, on and off */
     HitPanelLetters,      /* (v1.74) the strip of letters outside Juegos' list */
     HitPanelScroll,       /* (v1.61, Noa3's PR #5) the bar on the right: it is dragged with the left button */
@@ -581,7 +604,8 @@ public:
   void nudgeDepth(int delta);
   void nudgePopout(int delta);
   /* the mouse arrives in the window's real pixels and is taken to the virtual space */
-  void setMouse(float x, float y) { mx_ = x / sc_, my_ = y / sc_; }
+  void setMouse(float x, float y);
+  bool stripSide();   /* (v1.77) the strip of letters goes to the side the mouse is nearer to; true if it changes */
   bool interactive() const { return st_.overlayOn || st_.ask || st_.oemAsk; }
   bool oemAskBounds(float *x, float *y, float *w, float *h) const;   /* (v1.48) for the input region */
 
@@ -636,6 +660,12 @@ public:
   bool autodesplazando() const { return autoDir_ != 0 || edgeSpeed() != 0.0f; }
   /* (v1.72) Juegos: how fast its list is going by itself, with the mouse near its top or its bottom (edge_scroll.h); 0 = still */
   float edgeSpeed() const;
+  /* (v1.79) an edge of the interface is taken and dragged; an option is taken, and the place it would fall in (window pixels) */
+  void grabEdge(int side, float mx);
+  void dragEdge(float mx);
+  float contentWidth() const { return contentW_; }
+  void grabTile(int k, float mx);
+  int tileSlot() const;
   /* (v1.74) the strip of letters: the list goes to the one at that height (window pixels) */
   void toLetter(float my);
   double edgeAt_ = -1.0;   /* (v1.73) when it last ran */
@@ -740,6 +770,10 @@ private:
   std::vector<Letter> letters_;
   Rect lettersBox_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect edgeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.76) */
+  Rect panelBack_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
+  bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
+  bool onCoverButton(float x, float y) const;   /* (v1.77) over a cover's gear, what comes out of it or its 2D | 3D switch */
+  bool edgeHold_ = false;                       /* (v1.77) the mouse went to one of those: Juegos' list does not run away from it */
   double edgeIn_ = -1.0;                       /* (v1.76) since when the mouse is in the zone (the other tabs) */
   uint64_t gearOpen_ = 0;   /* (v1.75) the cover whose gear has its other buttons out */
   bool listRuns_ = false;   /* (v1.75) Juegos' list is moving: a click on it starts nothing */
@@ -783,11 +817,11 @@ private:
   /* the card's drawings: cross, tick, ring of the "?", the `hueco` that rounds corners and the two silhouettes of the
      landscape (all in atlas pixels) */
   Rect icoCerrar_, icoPalomita_, icoAnillo_, hueco_, monteLejos_, monteCerca_, icoEngranaje_, icoFlecha_, icoGlobo_,
-      icoRayo_, icoBajar_, icoDerecha_, icoPin_, icoChip_, icoLlave_, icoLogo_, icoEncender_;
+      icoRayo_, icoBajar_, icoSubir_, icoDerecha_, icoPin_, icoChip_, icoLlave_, icoLogo_, icoEncender_;
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
   Rect icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
-      icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
+      icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   const Rect &iconoTesela(int k) const;
   /* (v1.16) the mode's palette (Rodolfo: «make the rest of the ui follow the yellow and blue tint on the currently purple
@@ -878,6 +912,7 @@ private:
     std::vector<Rect> subs;   /* a segmented control's options, or a row's cross */
     Rect pista;               /* a slider's track */
     Rect agarre, aspa;        /* (v1.18) an effect's drag handle and delete cross */
+    Rect gear{-1e6f, -1e6f, 0.0f, 0.0f};   /* (v1.77) a cover's buttons: the gear, and what comes out of it while it is open */
     float yCentro = 0.0f;     /* (v1.18) the middle of its height on the screen, even if it is out of sight */
   };
   Rect panelCaja_, panelActualizar_, panelCerrar_, panelCuerpo_, panelIdioma_, panelFijar_;
@@ -934,6 +969,13 @@ private:
   double autoDesde_ = 0.0;
   std::vector<Rect> panelPestanas_;
   std::vector<Rect> panelTeselas_;   /* (v1.16) the small tiles, in State::teselas's order */
+  /* (v1.79) the interface's edges; how wide it is, where it starts, its scale and the canvas it is on; what was taken of it; and the sections
+     that start the right-hand column */
+  Rect panelGrip_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};
+  float contentW_ = 1160.0f, contentX_ = 0.0f, contentS_ = 1.0f, canvasW_ = 1280.0f;
+  float widthFrom_ = 1160.0f, widthAt_ = 0.0f, movingGrab_ = 0.0f;
+  std::unordered_map<int, std::string> split_;
+  int splitTab_ = -1;
   Rect panelVolver_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) the arrow back to the pill */
   std::vector<ZonaItem> zonas_;
   float contenidoAlto_ = 0.0f;

@@ -1151,6 +1151,20 @@ T = {
 "La lista corre solo con la rueda. Pulsa para que corra al acercar el puntero a su borde": ("The list runs with the wheel only. Press for it to run when the pointer nears its edge", "La liste ne défile qu'à la molette. Appuyez pour qu'elle défile près du bord", "Die Liste läuft nur mit dem Rad. Klicken, damit sie am Rand mitläuft", "列表仅用滚轮滚动。点按后靠近边缘会自动滚动", "一覧はホイールだけで動きます。押すと端に近づけたときも動きます"),
 "la lista corre al acercar el puntero a su borde": ("the list runs when the pointer nears its edge", "la liste défile quand le pointeur approche du bord", "die Liste läuft, wenn der Zeiger an ihren Rand kommt", "指针靠近边缘时列表滚动", "ポインターが端に近づくと一覧が動きます"),
 "la lista corre solo con la rueda": ("the list runs with the wheel only", "la liste ne défile qu'à la molette", "die Liste läuft nur mit dem Rad", "列表仅用滚轮滚动", "一覧はホイールだけで動きます"),
+"{} cuadros por segundo · CRT a {} Hz, con un cuadro generado para cada pasada del haz (sin temblor)": ("{} frames per second · CRT at {} Hz, with one frame generated for each pass of the beam (no tremor)", "{} images par seconde · CRT à {} Hz, avec une image générée pour chaque passage du faisceau (sans tremblement)", "{} Bilder pro Sekunde · CRT mit {} Hz, mit einem erzeugten Bild für jeden Durchgang des Strahls (ohne Zittern)", "每秒 {} 帧 · CRT {} Hz，每次扫描生成一帧（无抖动）", "毎秒 {} フレーム · CRT {} Hz、ビームの走査ごとに1フレームを生成（ちらつきなし）"),
+"HUD": ("HUD", "HUD", "HUD", "HUD", "HUD"),
+"Cabeza": ("Head", "Tête", "Kopf", "头部", "頭部"),
+"Arrastra para cambiar el ancho en este monitor. Doble clic: el inicial": ("Drag to change the width on this monitor. Double click: the initial one", "Glissez pour changer la largeur sur cet écran. Double clic : la largeur initiale", "Ziehen ändert die Breite auf diesem Monitor. Doppelklick: die anfängliche", "拖动可改变在此显示器上的宽度。双击：恢复初始宽度", "ドラッグでこのモニターでの幅を変更。ダブルクリックで最初の幅に"),
+"ancho en este monitor: {}": ("width on this monitor: {}", "largeur sur cet écran : {}", "Breite auf diesem Monitor: {}", "在此显示器上的宽度：{}", "このモニターでの幅：{}"),
+"ancho en este monitor: el inicial": ("width on this monitor: the initial one", "largeur sur cet écran : l'initiale", "Breite auf diesem Monitor: die anfängliche", "在此显示器上的宽度：初始宽度", "このモニターでの幅：最初の幅"),
+"el orden de las opciones queda así": ("the options stay in this order", "les options restent dans cet ordre", "die Optionen bleiben in dieser Reihenfolge", "选项将保持此顺序", "オプションはこの順番になります"),
+"Sin tecla": ("No key", "Sans touche", "Keine Taste", "无按键", "キーなし"),
+"«{}» se queda sin tecla": ("“{}” has no key now", "« {} » n'a plus de touche", "„{}“ hat jetzt keine Taste", "“{}”现在没有按键", "「{}」のキーを外しました"),
+"Mostrar u ocultar el hub": ("Show or hide the hub", "Afficher ou masquer le hub", "Hub ein- oder ausblenden", "显示或隐藏主界面", "ハブの表示／非表示"),
+"En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.": ("On the desktop it opens and closes it. With 3D, it brings out the pill and takes the mouse to it.", "Sur le bureau, l'ouvre et le ferme. En 3D, sort la pastille et y amène la souris.", "Auf dem Desktop öffnet und schließt es ihn. Mit 3D holt es die Pille und die Maus dorthin.", "在桌面上打开和关闭它。在 3D 中，调出胶囊面板并把鼠标移到上面。", "デスクトップでは開閉します。3D 中はピルを出してマウスを移します。"),
+"En los juegos": ("In games", "Dans les jeux", "In Spielen", "在游戏中", "ゲーム内"),
+"Tamaño de la pastilla": ("Size of the pill", "Taille de la pastille", "Größe der Pille", "胶囊面板大小", "ピルの大きさ"),
+"Jugando ahora": ("Now playing", "En cours de jeu", "Läuft gerade", "正在游玩", "プレイ中"),
 }
 
 from traducciones_ru import RU
