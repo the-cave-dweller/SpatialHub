@@ -62,6 +62,16 @@ TEXTO = {
   "oemb": ("Similar to Samsung's, in games only", "It needs the depth a game draws. Videos have none:", "there, Auto and the network, as always."),
   "oemc": ("What it doesn't copy", "Samsung's own games draw two real views; here it is", "one picture and its depth. None of Samsung's code."),
   "oempie": "The purple pill next to Neural | Performance. The first time it warns you: an anticheat may notice it.",
+  "corners": "The four corners of the lens", "corners2": "what one eye sees, before and now · illustration",
+  "before": "Before", "now": "Now",
+  "cb": ["Two corners right, two wrong:", "the picture followed your eyes only at the top"], "cn": ["The four corners right:", "it follows your eyes all over the screen"],
+  "cbar": "Light that reaches the wrong eye, at the worst point of the screen", "cbar2": "by the lens's model · before: 1.62, with ramps tuned by eye",
+  "hdr": "Red in the black, with the monitor in HDR", "hdr2": "one eye sees white, the other one has to see black",
+  "hb": ["Two pictures", "Weave", "The desktop mixes"], "hn": ["Two pictures", "Each eye's colours", "Weave"],
+  "hsub": [("white · black", "one per eye"), ("subpixels of both eyes", "side by side"), ("red, green and blue of a point", "are of different eyes")],
+  "hsubn": [("white · black", "one per eye"), ("each eye on its own,", "before they share a point"), ("nothing mixes them", "afterwards")],
+  "hsee": "the eye in black sees", "hzoom": "the subpixels, close up", "hleft": "of the eye in black", "hright": "of the eye in white",
+  "hpie": "By the lens's model. Seen on a real panel: with the switch on, the red goes away (the panel's own faint crosstalk stays).",
   "h": ["On any other display", "ReShade effects over any game", "Frame generation", "Performance mode: no depth, no model",
         "Its own settings for every game"],
   "nuevo": "NEW", "videos": "Videos get the full treatment", "videos2": "on the 3D monitor and on any other display",
@@ -95,6 +105,16 @@ TEXTO = {
   "oemb": ("Similar al de Samsung, solo en juegos", "Necesita la profundidad que dibuja un juego. Los", "vídeos no la tienen: ahí, Auto y la red, como siempre."),
   "oemc": ("Lo que no copia", "Samsung dibuja dos vistas de verdad en sus juegos;", "aquí es una imagen y su profundidad, sin su código."),
   "oempie": "La píldora morada junto a Neural | Rendimiento. La primera vez te avisa: un antitrampas puede notarlo.",
+  "corners": "Las cuatro esquinas de la lente", "corners2": "lo que ve un ojo, antes y ahora · ilustración",
+  "before": "Antes", "now": "Ahora",
+  "cb": ["Dos esquinas bien y dos mal:", "la imagen seguía tus ojos solo arriba"], "cn": ["Las cuatro esquinas bien:", "sigue tus ojos en toda la pantalla"],
+  "cbar": "Luz que llega al ojo equivocado, en el peor punto de la pantalla", "cbar2": "según el modelo de la lente · antes: 1.62, con las rampas ajustadas a ojo",
+  "hdr": "Rojo en lo negro, con el monitor en HDR", "hdr2": "un ojo ve blanco y el otro tiene que ver negro",
+  "hb": ["Dos imágenes", "Trama", "El escritorio mezcla"], "hn": ["Dos imágenes", "Colores de cada ojo", "Trama"],
+  "hsub": [("blanca · negra", "una por ojo"), ("subpíxeles de los dos ojos", "uno al lado del otro"), ("el rojo, el verde y el azul de un", "punto son de ojos distintos")],
+  "hsubn": [("blanca · negra", "una por ojo"), ("cada ojo por su lado,", "antes de compartir un punto"), ("nada los mezcla", "después")],
+  "hsee": "el ojo en negro ve", "hzoom": "los subpíxeles, de cerca", "hleft": "del ojo en negro", "hright": "del ojo en blanco",
+  "hpie": "Según el modelo de la lente. Visto en un panel de verdad: con el interruptor, el rojo se va (queda el fantasma tenue del panel).",
   "h": ["En cualquier otra pantalla", "Efectos de ReShade sobre cualquier juego", "Generación de cuadros",
         "Modo rendimiento: sin profundidad ni modelo", "Ajustes propios para cada juego"],
   "nuevo": "NUEVO", "videos": "Los vídeos, con todo", "videos2": "en el monitor 3D y en cualquier otra pantalla",
@@ -240,11 +260,87 @@ def oem(L):
     c += pildora(40, 392, 58, 28) + t(112, 411, L["oempie"], 13, TENUE)
     return svg(960, 436, c)
 
+def corners(L):
+    """(v1.63) the four corners of the lens: the weave follows the eyes from a field given at the screen's corners, and two of them reached the
+    shader wrong. An illustration of the double image, with the two measured figures (CAMBIOS.md, 1.63)"""
+    c = t(40, 46, L["corners"], 22, TINTA, 700) + t(920, 46, L["corners2"], 13, TENUE, 400, "end")
+    for k, (head, lines, colour) in enumerate(((L["before"], L["cb"], ROJO), (L["now"], L["cn"], VERDE))):
+        px = 40 + k * 450
+        c += caja(px, 66, 430, 330, colour, TARJETA, 14, 1.8)
+        c += t(px + 22, 98, head, 18, colour, 800)
+        sx, sy, sw, sh = px + 84, 116, 262, 150
+        c += f'<rect x="{sx}" y="{sy}" width="{sw}" height="{sh}" rx="8" fill="#0a0d13" stroke="{FILO}" stroke-width="2"/>\n'
+        wrong = [0, 0, 9, 22] if k == 0 else [0, 0, 0, 0]   # how far the second image goes, by rows
+        for i, (word, y) in enumerate((("3D", sy + 42), ("3D", sy + 84), ("3D", sy + 126))):
+            shift = wrong[i + 1]
+            if shift: c += t(sx + sw / 2 + shift, y, word, 34, ROJO, 800, "middle", 0.75)
+            c += t(sx + sw / 2, y, word, 34, TINTA, 800, "middle")
+        ex, ey = px + 215, 322
+        for col, row in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            cx, cy = sx + col * sw, sy + row * sh
+            good = k == 1 or row == 0
+            tone = VERDE if good else ROJO
+            off = 0 if good else (34 if col == 0 else 34)
+            c += (f'<line x1="{ex}" y1="{ey - 16}" x2="{cx + (off if col == 0 else off)}" y2="{cy}" stroke="{tone}" stroke-width="1.8" '
+                  f'stroke-dasharray="{"none" if good else "5 5"}" opacity="0.55"/>\n')
+            c += f'<circle cx="{cx}" cy="{cy}" r="9" fill="{tone}"/>\n'
+            c += f'<path d="{f"M{cx - 4},{cy} L{cx - 1},{cy + 4} L{cx + 5},{cy - 4}" if good else f"M{cx - 4},{cy - 4} L{cx + 4},{cy + 4} M{cx + 4},{cy - 4} L{cx - 4},{cy + 4}"}" fill="none" stroke="#0d1016" stroke-width="2.4" stroke-linecap="round"/>\n'
+        c += icono(4, ex, ey, TINTA)
+        c += t(px + 215, 358, lines[0], 14.5, TINTA, 700, "middle")
+        c += t(px + 215, 379, lines[1], 13, TENUE, 400, "middle")
+    c += caja(40, 410, 880, 116)
+    c += t(62, 438, L["cbar"], 15, TINTA, 700) + t(62, 458, L["cbar2"], 12, TENUE)
+    for k, (part, words, colour) in enumerate(((0.85, "85 %", ROJO), (0.007, "0.7 %" if L["now"] == "Now" else "0,7 %", VERDE))):
+        y = 472 + k * 22
+        c += t(62, y + 13, (L["before"], L["now"])[k], 13.5, TINTA, 600)
+        c += f'<rect x="140" y="{y}" width="640" height="16" rx="8" fill="{FILO}"/>\n<rect x="140" y="{y}" width="{max(6, 640 * part):.0f}" height="16" rx="8" fill="{colour}"/>\n'
+        c += t(800, y + 13, words, 15, colour, 800)
+    return svg(960, 546, c)
+
+def hdr(L):
+    """(v1.66) where the red in the black came from, and the order that takes it away. The colours of the subpixels come from the real matrix
+    (sRGB to BT.2020) over a weave with the lens's period, and the swatch from the lens's model with the dump of `screentest black`"""
+    matrix = ((0.6274, 0.3293, 0.0433), (0.0691, 0.9195, 0.0114), (0.0164, 0.0880, 0.8956))
+    enc = lambda l: 12.92 * l if l <= 0.0031308 else 1.055 * l ** (1 / 2.4) - 0.055
+    c = t(40, 46, L["hdr"], 22, TINTA, 700) + t(920, 46, L["hdr2"], 13, TENUE, 400, "end")
+    owner = [int(i / 3.333) % 2 for i in range(24)]    # 0 = the eye in black, 1 = the eye in white: the lens's period is 6.67 subpixels
+    for k, (head, names, subs, colour, seen) in enumerate(((L["before"], L["hb"], L["hsub"], ROJO, "#662b38"), (L["now"], L["hn"], L["hsubn"], VERDE, "#000000"))):
+        y0 = 66 + k * 214
+        c += caja(40, y0, 880, 198, colour, TARJETA, 14, 1.8)
+        c += t(62, y0 + 32, head, 18, colour, 800)
+        for i in range(3):
+            bx = 62 + i * 188
+            hot = k == 0 and i == 2 or k == 1 and i == 1
+            c += caja(bx, y0 + 46, 168, 60, colour if hot else FILO, "#10151d", 10, 2.4 if hot else 1.4)
+            c += t(bx + 84, y0 + 68, names[i], 13 if len(names[i]) < 24 else 11.5, colour if hot else TINTA, 700, "middle")
+            c += t(bx + 84, y0 + 84, subs[i][0], 10, TENUE, 400, "middle") + t(bx + 84, y0 + 97, subs[i][1], 10, TENUE, 400, "middle")
+            if i < 2: c += flecha(bx + 170, y0 + 76, bx + 187)
+        # the subpixels, close up: real matrix over a real weave
+        c += t(62, y0 + 130, L["hzoom"], 11.5, TENUE)
+        w, x0 = 24, 62
+        for p in range(8):
+            lit = [owner[p * 3 + ch] for ch in range(3)]
+            light = [float(v) for v in lit] if k == 1 else [sum(matrix[ch][j] * lit[j] for j in range(3)) for ch in range(3)]
+            for ch in range(3):
+                v = round(255 * enc(min(1.0, light[ch])))
+                fill = ["#%02x0000", "#00%02x00", "#0000%02x"][ch] % v
+                x = x0 + (p * 3 + ch) * w
+                c += f'<rect x="{x + 1}" y="{y0 + 138}" width="{w - 2}" height="34" rx="2" fill="{fill}" stroke="{FILO}" stroke-width="0.8"/>\n'
+                c += f'<rect x="{x + 1}" y="{y0 + 175}" width="{w - 2}" height="5" rx="2.5" fill="{AZUL if owner[p * 3 + ch] == 0 else AMBAR}"/>\n'
+        for n, (tone, words) in enumerate(((AZUL, L["hleft"]), (AMBAR, L["hright"]))):
+            c += f'<rect x="{x0 + 24 * w + 12}" y="{y0 + 146 + n * 22}" width="14" height="6" rx="3" fill="{tone}"/>' + t(x0 + 24 * w + 32, y0 + 153 + n * 22, words, 11.5, TENUE) + "\n"
+        # what that eye sees
+        c += icono(4, 712, y0 + 60, TINTA) + flecha(744, y0 + 60, 772)
+        c += f'<rect x="782" y="{y0 + 22}" width="118" height="106" rx="12" fill="{seen}" stroke="{colour}" stroke-width="2.4"/>\n'
+        c += t(841, y0 + 148, L["hsee"], 12.5, TENUE, 400, "middle")
+    c += t(40, 500, L["hpie"], 13, TENUE)
+    return svg(960, 520, c)
+
 def dibujos():
     for lengua, dest in (("en", "docs/img/readme"), ("es", "docs/img/readme/es")):
         L = TEXTO[lengua]
         os.makedirs(os.path.join(RAIZ, dest), exist_ok=True)
-        for nombre, f in (("banner", cabecera), ("how", como), ("depth", profundidad), ("oem", oem), ("faces", caras), ("videos", videos)):
+        for nombre, f in (("banner", cabecera), ("how", como), ("depth", profundidad), ("oem", oem), ("faces", caras), ("videos", videos), ("corners", corners), ("hdr", hdr)):
             ruta = os.path.join(RAIZ, dest, nombre + ".svg")
             open(ruta, "w", encoding="utf-8").write(f(L))
             print("  ", os.path.relpath(ruta, RAIZ))

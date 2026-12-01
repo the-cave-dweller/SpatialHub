@@ -44,6 +44,17 @@ network.
 <p align="center"><sub>A moving post as one eye sees it (a test scene, enlarged twice). The depth now follows the game's pace and takes the colours of the
 image on screen: next to the edge, 3 % of the points are wrong instead of 27 %.</sub></p>
 
+## Both eyes clean
+
+<p align="center"><img src="docs/img/readme/hdr.svg" width="960" alt="With the monitor in HDR the desktop mixes the colours after the weave and one eye's light lights the other's subpixels: the eye in black sees dark red. Now each eye's colours are converted before the weave and it sees black"></p>
+
+With the monitor in HDR, the desktop mixes the colours after the two eyes share each point. A switch (Settings → *HDR without mixing
+the eyes*) converts each eye's colours beforehand, so the black of one eye stays black.
+
+<p align="center"><img src="docs/img/readme/corners.svg" width="960" alt="The weave follows your eyes from the four corners of the screen: before, two of them were wrong and the lower part looked double; now the four are right. By the lens's model the light that reaches the wrong eye goes from 85 % to 0.7 %"></p>
+
+The double image at the bottom of the screen had a cause too: two of the four corners the weave follows your eyes from.
+
 ## Two faces, one program
 
 <p align="center"><img src="docs/img/readme/faces.svg" width="960" alt="SpatialHub on the Odyssey 3D, ShaderHub on any other display"></p>

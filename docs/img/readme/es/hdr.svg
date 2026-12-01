@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
+<rect width="960" height="520" rx="18" fill="#0d1016"/>
+<text x="40" y="46" font-size="22" fill="#e8ebf0" font-weight="700" text-anchor="start">Rojo en lo negro, con el monitor en HDR</text>
+<text x="920" y="46" font-size="13" fill="#9aa3b2" font-weight="400" text-anchor="end">un ojo ve blanco y el otro tiene que ver negro</text>
+<rect x="40" y="66" width="880" height="198" rx="14" fill="#151a23" stroke="#F2666E" stroke-width="1.8"/>
+<text x="62" y="98" font-size="18" fill="#F2666E" font-weight="800" text-anchor="start">Antes</text>
+<rect x="62" y="112" width="168" height="60" rx="10" fill="#10151d" stroke="#263042" stroke-width="1.4"/>
+<text x="146" y="134" font-size="13" fill="#e8ebf0" font-weight="700" text-anchor="middle">Dos imágenes</text>
+<text x="146" y="150" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">blanca · negra</text>
+<text x="146" y="163" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">una por ojo</text>
+<line x1="232" y1="142" x2="242" y2="142" stroke="#9aa3b2" stroke-width="2"/>
+<path d="M240,136 L249,142 L240,148 Z" fill="#9aa3b2"/>
+<rect x="250" y="112" width="168" height="60" rx="10" fill="#10151d" stroke="#263042" stroke-width="1.4"/>
+<text x="334" y="134" font-size="13" fill="#e8ebf0" font-weight="700" text-anchor="middle">Trama</text>
+<text x="334" y="150" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">subpíxeles de los dos ojos</text>
+<text x="334" y="163" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">uno al lado del otro</text>
+<line x1="420" y1="142" x2="430" y2="142" stroke="#9aa3b2" stroke-width="2"/>
+<path d="M428,136 L437,142 L428,148 Z" fill="#9aa3b2"/>
+<rect x="438" y="112" width="168" height="60" rx="10" fill="#10151d" stroke="#F2666E" stroke-width="2.4"/>
+<text x="522" y="134" font-size="13" fill="#F2666E" font-weight="700" text-anchor="middle">El escritorio mezcla</text>
+<text x="522" y="150" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">el rojo, el verde y el azul de un</text>
+<text x="522" y="163" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">punto son de ojos distintos</text>
+<text x="62" y="196" font-size="11.5" fill="#9aa3b2" font-weight="400" text-anchor="start">los subpíxeles, de cerca</text>
+<rect x="63" y="204" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="63" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="87" y="204" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="87" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="111" y="204" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="111" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="135" y="204" width="22" height="34" rx="2" fill="#a40000" stroke="#263042" stroke-width="0.8"/>
+<rect x="135" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="159" y="204" width="22" height="34" rx="2" fill="#00f700" stroke="#263042" stroke-width="0.8"/>
+<rect x="159" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="183" y="204" width="22" height="34" rx="2" fill="#0000fd" stroke="#263042" stroke-width="0.8"/>
+<rect x="183" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="207" y="204" width="22" height="34" rx="2" fill="#d00000" stroke="#263042" stroke-width="0.8"/>
+<rect x="207" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="231" y="204" width="22" height="34" rx="2" fill="#004a00" stroke="#263042" stroke-width="0.8"/>
+<rect x="231" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="255" y="204" width="22" height="34" rx="2" fill="#000023" stroke="#263042" stroke-width="0.8"/>
+<rect x="255" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="279" y="204" width="22" height="34" rx="2" fill="#a40000" stroke="#263042" stroke-width="0.8"/>
+<rect x="279" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="303" y="204" width="22" height="34" rx="2" fill="#00f700" stroke="#263042" stroke-width="0.8"/>
+<rect x="303" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="327" y="204" width="22" height="34" rx="2" fill="#0000fd" stroke="#263042" stroke-width="0.8"/>
+<rect x="327" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="351" y="204" width="22" height="34" rx="2" fill="#fa0000" stroke="#263042" stroke-width="0.8"/>
+<rect x="351" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="375" y="204" width="22" height="34" rx="2" fill="#00fe00" stroke="#263042" stroke-width="0.8"/>
+<rect x="375" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="399" y="204" width="22" height="34" rx="2" fill="#00005b" stroke="#263042" stroke-width="0.8"/>
+<rect x="399" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="423" y="204" width="22" height="34" rx="2" fill="#3b0000" stroke="#263042" stroke-width="0.8"/>
+<rect x="423" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="447" y="204" width="22" height="34" rx="2" fill="#001c00" stroke="#263042" stroke-width="0.8"/>
+<rect x="447" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="471" y="204" width="22" height="34" rx="2" fill="#0000f3" stroke="#263042" stroke-width="0.8"/>
+<rect x="471" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="495" y="204" width="22" height="34" rx="2" fill="#fa0000" stroke="#263042" stroke-width="0.8"/>
+<rect x="495" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="519" y="204" width="22" height="34" rx="2" fill="#00fe00" stroke="#263042" stroke-width="0.8"/>
+<rect x="519" y="241" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="543" y="204" width="22" height="34" rx="2" fill="#00005b" stroke="#263042" stroke-width="0.8"/>
+<rect x="543" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="567" y="204" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="567" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="591" y="204" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="591" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="615" y="204" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="615" y="241" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="650" y="212" width="14" height="6" rx="3" fill="#66B8FF"/><text x="670" y="219" font-size="11.5" fill="#9aa3b2" font-weight="400" text-anchor="start">del ojo en negro</text>
+
+<rect x="650" y="234" width="14" height="6" rx="3" fill="#DEAA7C"/><text x="670" y="241" font-size="11.5" fill="#9aa3b2" font-weight="400" text-anchor="start">del ojo en blanco</text>
+
+<path d="M687,126 Q712,105 737,126 Q712,147 687,126 Z" fill="none" stroke="#e8ebf0" stroke-width="2.5"/>
+<circle cx="712" cy="126" r="7.5" fill="#e8ebf0"/>
+<line x1="744" y1="126" x2="765" y2="126" stroke="#9aa3b2" stroke-width="2"/>
+<path d="M763,120 L772,126 L763,132 Z" fill="#9aa3b2"/>
+<rect x="782" y="88" width="118" height="106" rx="12" fill="#662b38" stroke="#F2666E" stroke-width="2.4"/>
+<text x="841" y="214" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">el ojo en negro ve</text>
+<rect x="40" y="280" width="880" height="198" rx="14" fill="#151a23" stroke="#7ED6A5" stroke-width="1.8"/>
+<text x="62" y="312" font-size="18" fill="#7ED6A5" font-weight="800" text-anchor="start">Ahora</text>
+<rect x="62" y="326" width="168" height="60" rx="10" fill="#10151d" stroke="#263042" stroke-width="1.4"/>
+<text x="146" y="348" font-size="13" fill="#e8ebf0" font-weight="700" text-anchor="middle">Dos imágenes</text>
+<text x="146" y="364" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">blanca · negra</text>
+<text x="146" y="377" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">una por ojo</text>
+<line x1="232" y1="356" x2="242" y2="356" stroke="#9aa3b2" stroke-width="2"/>
+<path d="M240,350 L249,356 L240,362 Z" fill="#9aa3b2"/>
+<rect x="250" y="326" width="168" height="60" rx="10" fill="#10151d" stroke="#7ED6A5" stroke-width="2.4"/>
+<text x="334" y="348" font-size="13" fill="#7ED6A5" font-weight="700" text-anchor="middle">Colores de cada ojo</text>
+<text x="334" y="364" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">cada ojo por su lado,</text>
+<text x="334" y="377" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">antes de compartir un punto</text>
+<line x1="420" y1="356" x2="430" y2="356" stroke="#9aa3b2" stroke-width="2"/>
+<path d="M428,350 L437,356 L428,362 Z" fill="#9aa3b2"/>
+<rect x="438" y="326" width="168" height="60" rx="10" fill="#10151d" stroke="#263042" stroke-width="1.4"/>
+<text x="522" y="348" font-size="13" fill="#e8ebf0" font-weight="700" text-anchor="middle">Trama</text>
+<text x="522" y="364" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">nada los mezcla</text>
+<text x="522" y="377" font-size="10" fill="#9aa3b2" font-weight="400" text-anchor="middle">después</text>
+<text x="62" y="410" font-size="11.5" fill="#9aa3b2" font-weight="400" text-anchor="start">los subpíxeles, de cerca</text>
+<rect x="63" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="63" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="87" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="87" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="111" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="111" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="135" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="135" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="159" y="418" width="22" height="34" rx="2" fill="#00ff00" stroke="#263042" stroke-width="0.8"/>
+<rect x="159" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="183" y="418" width="22" height="34" rx="2" fill="#0000ff" stroke="#263042" stroke-width="0.8"/>
+<rect x="183" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="207" y="418" width="22" height="34" rx="2" fill="#ff0000" stroke="#263042" stroke-width="0.8"/>
+<rect x="207" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="231" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="231" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="255" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="255" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="279" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="279" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="303" y="418" width="22" height="34" rx="2" fill="#00ff00" stroke="#263042" stroke-width="0.8"/>
+<rect x="303" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="327" y="418" width="22" height="34" rx="2" fill="#0000ff" stroke="#263042" stroke-width="0.8"/>
+<rect x="327" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="351" y="418" width="22" height="34" rx="2" fill="#ff0000" stroke="#263042" stroke-width="0.8"/>
+<rect x="351" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="375" y="418" width="22" height="34" rx="2" fill="#00ff00" stroke="#263042" stroke-width="0.8"/>
+<rect x="375" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="399" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="399" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="423" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="423" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="447" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="447" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="471" y="418" width="22" height="34" rx="2" fill="#0000ff" stroke="#263042" stroke-width="0.8"/>
+<rect x="471" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="495" y="418" width="22" height="34" rx="2" fill="#ff0000" stroke="#263042" stroke-width="0.8"/>
+<rect x="495" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="519" y="418" width="22" height="34" rx="2" fill="#00ff00" stroke="#263042" stroke-width="0.8"/>
+<rect x="519" y="455" width="22" height="5" rx="2.5" fill="#DEAA7C"/>
+<rect x="543" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="543" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="567" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="567" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="591" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="591" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="615" y="418" width="22" height="34" rx="2" fill="#000000" stroke="#263042" stroke-width="0.8"/>
+<rect x="615" y="455" width="22" height="5" rx="2.5" fill="#66B8FF"/>
+<rect x="650" y="426" width="14" height="6" rx="3" fill="#66B8FF"/><text x="670" y="433" font-size="11.5" fill="#9aa3b2" font-weight="400" text-anchor="start">del ojo en negro</text>
+
+<rect x="650" y="448" width="14" height="6" rx="3" fill="#DEAA7C"/><text x="670" y="455" font-size="11.5" fill="#9aa3b2" font-weight="400" text-anchor="start">del ojo en blanco</text>
+
+<path d="M687,340 Q712,319 737,340 Q712,361 687,340 Z" fill="none" stroke="#e8ebf0" stroke-width="2.5"/>
+<circle cx="712" cy="340" r="7.5" fill="#e8ebf0"/>
+<line x1="744" y1="340" x2="765" y2="340" stroke="#9aa3b2" stroke-width="2"/>
+<path d="M763,334 L772,340 L763,346 Z" fill="#9aa3b2"/>
+<rect x="782" y="302" width="118" height="106" rx="12" fill="#000000" stroke="#7ED6A5" stroke-width="2.4"/>
+<text x="841" y="428" font-size="12.5" fill="#9aa3b2" font-weight="400" text-anchor="middle">el ojo en negro ve</text>
+<text x="40" y="500" font-size="13" fill="#9aa3b2" font-weight="400" text-anchor="start">Según el modelo de la lente. Visto en un panel de verdad: con el interruptor, el rojo se va (queda el fantasma tenue del panel).</text>
+</svg>

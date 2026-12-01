@@ -45,6 +45,17 @@ siguen con la red.
 <p align="center"><sub>Un poste en movimiento como lo ve un ojo (una escena de prueba, ampliada al doble). La profundidad va ahora al ritmo del juego y
 toma los colores de la imagen que se ve: junto al borde, mal el 3 % de los puntos en vez del 27 %.</sub></p>
 
+## Los dos ojos, limpios
+
+<p align="center"><img src="docs/img/readme/es/hdr.svg" width="960" alt="Con el monitor en HDR el escritorio mezcla los colores después de la trama y la luz de un ojo enciende subpíxeles del otro: el ojo en negro ve rojo oscuro. Ahora los colores de cada ojo se convierten antes de la trama y ve negro"></p>
+
+Con el monitor en HDR, el escritorio mezcla los colores cuando los dos ojos ya comparten cada punto. Un interruptor (Ajustes → *HDR sin
+mezclar los ojos*) convierte antes los colores de cada ojo, y lo negro de un ojo se queda negro.
+
+<p align="center"><img src="docs/img/readme/es/corners.svg" width="960" alt="La trama sigue tus ojos desde las cuatro esquinas de la pantalla: antes, dos estaban mal y la parte de abajo se veía doble; ahora están bien las cuatro. Según el modelo de la lente, la luz que llega al ojo equivocado pasa del 85 % al 0,7 %"></p>
+
+La imagen doble de la parte baja tenía también su causa: dos de las cuatro esquinas desde las que la trama sigue tus ojos.
+
 ## Dos caras, un programa
 
 <p align="center"><img src="docs/img/readme/es/faces.svg" width="960" alt="SpatialHub en el Odyssey 3D, ShaderHub en cualquier otra pantalla"></p>
