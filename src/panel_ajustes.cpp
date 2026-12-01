@@ -18,6 +18,7 @@
 #include "ajuste.h"
 #include "barra.h"
 #include "preferencias.h"
+#include "panel_layout.h"
 #include "handover.h"
 #include "gamescope_mode.h"
 #include "shaderhub.h"   /* (v1.18) the performance mode: without depth to show */
@@ -198,6 +199,7 @@ int cmdAjustes(int argc, char **argv) {
   prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
   /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
   st.pestanaInicio = pestanaInicio();
+  st.contentW = panelWidth();   /* (v1.78) */
   /* (v1.23) where each preview's line was left */
   {
     std::string t;
@@ -884,6 +886,24 @@ int cmdAjustes(int argc, char **argv) {
         rellenar();
         std::printf("[ajustes] back to the games\n");
         std::fflush(stdout);
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelWidth) {   /* (v1.78) an edge of the interface was let go */
+        setPanelWidth(st.contentW);
+        st.pie = st.contentW > 0.0f ? idioma::trf("ancho de la interfaz: {}", {std::to_string((int)std::lround(st.contentW))}) : std::string(idioma::tr("ancho de la interfaz: el de fábrica"));
+        std::printf("[ajustes] interface width: %.0f\n", (double)st.contentW);
+        std::fflush(stdout);
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelTileMoved) {   /* (v1.78) an option was let go in another place */
+        std::vector<std::string> seen;
+        for (const Hud::State::Tesela &t : st.teselas) seen.push_back(t.id);
+        st.movingTile = -1;
+        if (g.item >= 0 && g.item < (int)seen.size() && g.sub >= 0 && g.sub < (int)seen.size() && g.item != g.sub) {
+          setOptionsOrder(panellayout::moved(panellayout::ordered(prefs::allOptions(), optionsOrder()), seen, g.item, g.sub));
+          rellenar();
+          st.pie = idioma::tr("el orden de las opciones queda así");
+          std::printf("[ajustes] option %s: from %d to %d\n", seen[(size_t)g.item].c_str(), g.item, g.sub);
+          std::fflush(stdout);
+        }
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelEdge) {   /* (v1.76) */
         std::string e;

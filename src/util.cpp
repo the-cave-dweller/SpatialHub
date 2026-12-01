@@ -568,6 +568,33 @@ void fijarPestanaInicio(int cual) {
     std::fclose(f);
   }
 }
+/* (v1.78) Rodolfo: «que se pueda hacer más ancha de forma dinámica», and of the options, «que se puedan arrastrar estaría muy bien» */
+float panelWidth() {
+  std::string t;
+  if (!readSmallFile(rutaAjusteOdyssey("panel-ancho"), t)) return 0.0f;
+  const double w = std::atof(strTrim(t).c_str());
+  return w >= 100.0 && w <= 20000.0 ? (float)w : 0.0f;
+}
+void setPanelWidth(float w) {
+  if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-ancho").c_str(), "we")) {
+    std::fprintf(f, "%.0f\n", (double)w);
+    std::fclose(f);
+  }
+}
+std::vector<std::string> optionsOrder() {
+  std::string t, one;
+  std::vector<std::string> out;
+  readSmallFile(rutaAjusteOdyssey("panel-opciones"), t);
+  std::stringstream ss(t);
+  while (ss >> one && out.size() < 32) out.push_back(one);
+  return out;
+}
+void setOptionsOrder(const std::vector<std::string> &ids) {
+  if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-opciones").c_str(), "we")) {
+    for (const std::string &i : ids) std::fprintf(f, "%s\n", i.c_str());
+    std::fclose(f);
+  }
+}
 void fijarPanel(bool si) {
   if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-fijado").c_str(), "we")) {
     std::fputs(si ? "si\n" : "no\n", f);

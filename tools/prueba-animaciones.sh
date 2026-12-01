@@ -26,8 +26,10 @@ corre() {   # NAME [VAR=value ...]
   else echo "bien $nombre: $(grep -o '[0-9]* cuadros ([0-9]* con algo en camino' <<<"$sal" | head -1)) · $(grep -o 'de media el [0-9.]* % de la ventana' <<<"$sal")"; fi
   if [ "${SIN:-}" = 1 ] && ! grep -q "(0 con algo en camino" <<<"$sal"; then echo "MAL  $nombre: sin animaciones, algo se anima"; mal=1; fi
 }
-guion="200 411,651; 250 pica; 250 1392,747; 250 pica; 300 pestana 1; 300 pestana 3; 300 rueda 240; 200 900,500"
+guion="200 411,497; 250 pica; 250 1392,593; 250 pica; 300 pestana 1; 300 pestana 3; 300 rueda 240; 200 900,500"
 corre "el panel (Ajustes)" ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_RATON=600,560 "ODYSSEYVK_HUD_ANIMA=$guion"
+# (v1.78) narrow, the tabs open under the mouse; the options at the bottom, and an edge
+corre "el panel estrecho" ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_ANCHO=800 ODYSSEYVK_HUD_RATON=600,560 "ODYSSEYVK_HUD_ANIMA=300 600,110; 700 1340,112; 300 1340,1036; 600 620,1036; 300 1362,600; 200 900,500"
 corre "la pastilla del 3D" ODYSSEYVK_HUD_ASK=0 ODYSSEYVK_HUD_RATON=1000,300 "ODYSSEYVK_HUD_ANIMA=200 1100,30; 700 1915,30; 200 1500,300"
 corre "la pastilla de ShaderHub" ODYSSEYVK_HUD_ASK=0 ODYSSEYVK_HUD_PASTILLA2D=1,2 ODYSSEYVK_HUD_RATON=1000,300 "ODYSSEYVK_HUD_ANIMA=200 1100,30; 700 1915,30; 200 1500,300"
 SIN=1 corre "el panel, sin animaciones" ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_RATON=600,560 ODYSSEYVK_HUD_ANIMA_SIN=1 "ODYSSEYVK_HUD_ANIMA=$guion"

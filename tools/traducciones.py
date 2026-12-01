@@ -1152,6 +1152,12 @@ T = {
 "la lista corre al acercar el puntero a su borde": ("the list runs when the pointer nears its edge", "la liste défile quand le pointeur approche du bord", "die Liste läuft, wenn der Zeiger an ihren Rand kommt", "指针靠近边缘时列表滚动", "ポインターが端に近づくと一覧が動きます"),
 "la lista corre solo con la rueda": ("the list runs with the wheel only", "la liste ne défile qu'à la molette", "die Liste läuft nur mit dem Rad", "列表仅用滚轮滚动", "一覧はホイールだけで動きます"),
 "{} cuadros por segundo · CRT a {} Hz, con un cuadro generado para cada pasada del haz (sin temblor)": ("{} frames per second · CRT at {} Hz, with one frame generated for each pass of the beam (no tremor)", "{} images par seconde · CRT à {} Hz, avec une image générée pour chaque passage du faisceau (sans tremblement)", "{} Bilder pro Sekunde · CRT mit {} Hz, mit einem erzeugten Bild für jeden Durchgang des Strahls (ohne Zittern)", "每秒 {} 帧 · CRT {} Hz，每次扫描生成一帧（无抖动）", "毎秒 {} フレーム · CRT {} Hz、ビームの走査ごとに1フレームを生成（ちらつきなし）"),
+"HUD": ("HUD", "HUD", "HUD", "HUD", "HUD"),
+"Cabeza": ("Head", "Tête", "Kopf", "头部", "頭部"),
+"Arrastra para cambiar el ancho. Doble clic: el de fábrica": ("Drag to change the width. Double click: the default one", "Glissez pour changer la largeur. Double clic : celle d'origine", "Ziehen ändert die Breite. Doppelklick: wie ab Werk", "拖动可改变宽度。双击：恢复默认", "ドラッグで幅を変更。ダブルクリックで初期値に"),
+"ancho de la interfaz: {}": ("interface width: {}", "largeur de l'interface : {}", "Breite der Oberfläche: {}", "界面宽度：{}", "画面の幅：{}"),
+"ancho de la interfaz: el de fábrica": ("interface width: the default one", "largeur de l'interface : celle d'origine", "Breite der Oberfläche: wie ab Werk", "界面宽度：默认", "画面の幅：初期値"),
+"el orden de las opciones queda así": ("the options stay in this order", "les options restent dans cet ordre", "die Optionen bleiben in dieser Reihenfolge", "选项将保持此顺序", "オプションはこの順番になります"),
 }
 
 from traducciones_ru import RU

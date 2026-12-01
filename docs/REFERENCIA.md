@@ -588,20 +588,22 @@ icono en la barra de tareas o el de la bandeja del sistema (clic: ajustes, clic 
 derecho: el menú con el 3D de la ventana actual, los vídeos y YouTube automáticos, el panel y cerrar el
 servicio). Ocupa
 la pantalla entera al estilo del menú de vkDaedalus, del mismo tamaño en el escritorio y sobre un juego: una barra de
-título con el aspa; en medio una tesela grande por
-pestaña —**3D** (vídeo, pantalla, la red de profundidad, atajos de teclado, aplicaciones que no preguntan),
+título con el aspa; debajo, una fila con una pestaña por
+tema —**3D** (vídeo, pantalla, la red de profundidad, atajos de teclado, aplicaciones que no preguntan),
 **Juegos**, **Integraciones** (las opciones de lanzamiento de Steam de cada juego; ver más abajo) y
 **Ajustes** (los datos de rendimiento —visor 3D, tarjetas gráficas— y lo demás: fluidez, la anticipación de la
-cabeza, actualizaciones, barra de tareas y bandeja, y **Desinstalar** plegado bajo su flechita)—; y a cada lado tres
-teselas chicas que se cambian de un clic: la profundidad de DLSS, el HUD del juego, seguir la cabeza, el cuadrito de
-FPS, la versión (buscar una actualización o instalarla) y el idioma. Cada opción ocupa una fila: su explicación sale
+cabeza, actualizaciones, barra de tareas y bandeja, y **Desinstalar** plegado bajo su flechita)—; y, bajo la
+tarjeta, otra fila con las opciones que se cambian de un clic: la profundidad, el HUD del juego, seguir la cabeza, el
+cuadrito de FPS, la versión (buscar una actualización o instalarla) y el idioma. Arrastradas, van en el orden que
+quieras. Las rayitas de los lados hacen la interfaz más ancha o más estrecha (doble clic: como venía), y con el ancho
+las pestañas enseñan más o menos. Cada opción ocupa una fila: su explicación sale
 al dejar el ratón encima. Dentro de un juego Integraciones va en gris y en Juegos solo ese juego va en color; sobre
 un vídeo Juegos también va en gris. Los colores siguen al modo: azul con la red, ámbar en Rendimiento. Todo está
 también en `~/.config/odysseyvk/serve.conf`; el servicio toma los cambios sin reiniciarse.
 
 ### Idioma
 
-La tesela del **Idioma** cambia el idioma al momento: el panel, la pastilla, las tarjetas y el
+La opción **Idioma**, abajo, cambia el idioma al momento: el panel, la pastilla, las tarjetas y el
 rótulo de la bandeja. De fábrica va en inglés. El chino y el japonés usan el tipo Noto Sans CJK
 (`noto-fonts-cjk` en Arch).
 

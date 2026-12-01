@@ -91,6 +91,11 @@ bool panelFijado();
 /* (v1.18) the tab the panel opens with on the desktop (its pin): in ~/.config/odysseyvk/panel-pestana. By default, Juegos
    (number 1) */
 int pestanaInicio();
+/* (v1.78) the panel: how wide its interface was left (0 = as it comes) and the order its options were left in (their ids) */
+float panelWidth();
+void setPanelWidth(float w);
+std::vector<std::string> optionsOrder();
+void setOptionsOrder(const std::vector<std::string> &ids);
 void fijarPestanaInicio(int cual);
 void fijarPanel(bool si);
 /* KDE's highlight colour (from ~/.config/kdeglobals), 0..1; false if there is none */

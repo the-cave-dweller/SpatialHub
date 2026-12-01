@@ -4178,6 +4178,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     /* (v1.16) ODYSSEYVK_HUD_DEPURACION=1: the debug view (the two lists of networks in a column on the left) */
     hud.state().depuracion = std::getenv("ODYSSEYVK_HUD_DEPURACION") != nullptr;
     prefs::llenar(hud.state(), prefs::leer(), prefs::juegosSteam(), ids);
+    /* (v1.78) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
+    if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
     /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open */
     if (const char *mt = std::getenv("ODYSSEYVK_HUD_MENU_TESELA"))
       for (size_t k = 0; k < hud.state().teselas.size(); k++)
@@ -4454,6 +4456,16 @@ static int cmdHudSelfTest(int argc, char **argv) {
                 msParcial / std::max(1, cuadro), msEntero / std::max(1, cuadro), peor, peor < 0.004f ? "iguales" : "DISTINTOS");
     if (prefijo) std::printf("  anima: %d cuadros en %s*.png\n", guardados, prefijo);
     hud.relojDePrueba(-1.0);
+  }
+  /* (v1.78) ODYSSEYVK_HUD_ARRASTRA_OPCION=K,X: the option K taken at X, with the mouse at ODYSSEYVK_HUD_RATON */
+  if (const char *ao = std::getenv("ODYSSEYVK_HUD_ARRASTRA_OPCION")) {
+    int k = -1;
+    float x = 0.0f;
+    if (std::sscanf(ao, "%d,%f", &k, &x) == 2) {
+      hud.grabTile(k, x);
+      hud.begin(W, H);
+      std::printf("  option %d taken: it would fall in %d\n", k, hud.tileSlot());
+    }
   }
   /* (v1.18) ODYSSEYVK_HUD_MOVIENDO=fila: dragging that effect by its handle, with the mouse at ODYSSEYVK_HUD_RATON; it says
      in which place it would fall (and the image carries the line) */

@@ -700,6 +700,9 @@ inclinan con la cabeza si «Seguir la cabeza» está encendido; en otras pantall
 **Con la generación de cuadros** (desde la 1.78), un vídeo de 24, 25 o 30 sobre un monitor a 165 lleva el CRT a la mitad (82,5 Hz) y un cuadro generado para cada pasada del haz, en su momento: no tiembla.
 Antes iba a 96 Hz con ×2 y la luz temblaba a 27 Hz. A 165 a mano el haz no apaga nada, y por eso no parpadea.
 
+**El ancho y el orden del panel** (desde la 1.78): las pestañas van arriba y las opciones rápidas (Profundidad, HUD, Cabeza, FPS monitor, Versión e Idioma) abajo, las dos filas tan anchas como la interfaz. Con las rayitas de los lados se ensancha o se
+estrecha (doble clic en una: el ancho de fábrica) y las pestañas se adaptan: solo iconos, icono y nombre, o todo. Las opciones se arrastran al orden que quieras. Se guarda en `~/.config/odysseyvk/panel-ancho` y `panel-opciones`; borrando esos archivos vuelve lo de fábrica.
+
 **Los Hz del monitor con ShaderBeam** (desde la 1.71): con un número justo de refrescos cada vez que se enciende la imagen, la luz no tiembla. Sobre un
 vídeo, si el monitor tiene un modo del mismo tamaño que lo da, el visor lo pone (un vídeo de 60 o de 30, o uno de 60 generado ×2: 119,88 Hz en el G90XF) cuando
 lleva 4 s a su ritmo, y devuelve el de antes al quitar ShaderBeam, al cambiar de vídeo o al salir; la pantalla se queda negra un momento en cada

@@ -2,6 +2,7 @@
 #include "vkui.h"
 #include "edge_scroll.h"
 #include "games_order.h"
+#include "panel_layout.h"
 #include "depth_memory.h"
 #include "edge_menu.h"
 #include "oem.h"
@@ -305,9 +306,11 @@ bool Hud::buildAtlas(std::string *err) {
     };
     static const float kRayo[][2] = {{38, 4}, {14, 36}, {29, 36}, {24, 60}, {50, 26}, {35, 26}, {44, 4}};
     static const float kBajar[][2] = {{8, 22}, {16, 14}, {32, 30}, {48, 14}, {56, 22}, {32, 46}};
+    static const float kRise[][2] = {{8, 42}, {16, 50}, {32, 34}, {48, 50}, {56, 42}, {32, 18}};
     static const float kDerecha[][2] = {{22, 8}, {46, 32}, {22, 56}, {14, 48}, {30, 32}, {14, 16}};
     cupo = poligono(kRayo, 7, &icoRayo_) && cupo;
     cupo = poligono(kBajar, 6, &icoBajar_) && cupo;
+    cupo = poligono(kRise, 6, &icoSubir_) && cupo;   /* (v1.78) what opens upwards: the options at the bottom */
     cupo = poligono(kDerecha, 6, &icoDerecha_) && cupo;
     /* the panel's pin: head, collar and needle */
     static const float kPin[][2] = {{22, 6}, {42, 6}, {42, 30}, {50, 30}, {50, 37}, {35, 37}, {32, 60}, {29, 37}, {14, 37}, {14, 30}, {22, 30}};
@@ -2955,6 +2958,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   panelScrollTope_ = 0.0f;
   bool hfij = false, ha = false;
   const bool hi = false;
+  bool gripHelp = false;   /* (v1.78) the mouse is on an edge of the interface */
   std::string rotuloActualizar;
   Rect anclaActualizar{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) where its label hangs from: the arrow, or the Version tile */
   const int lengua = idioma::actual();
@@ -2968,17 +2972,20 @@ void Hud::dibujaPanel(int vw, int vh) {
     const float s = ventana ? 1.0f : std::max(0.5f, std::min(1.0f, std::min((float)vw / 1280.0f, (float)vh / 720.0f)));
     const float a = std::max(0.0f, std::min(1.0f, st_.aparicion));
     /* (v1.16) the middle part, of 1160 (before, 980): the two halves of the depth network fit with their letters (Rodolfo:
-      «make the main hub a bit bigger if needed»). On the minimum canvas of 1280 there are 60 of margin left on each side */
-    const float anchoC = 1160.0f;
+      «make the main hub a bit bigger if needed»). On the minimum canvas of 1280 there are 60 of margin left on each side.
+      (v1.78) full screen, as wide as its edges were left (panel_layout.h) */
+    const float anchoC = ventana ? panellayout::kWidth : panellayout::width(st_.contentW, (float)vw / s);
+    contentW_ = anchoC, contentS_ = s, canvasW_ = (float)vw / s;
     Rect F{0.0f, 0.0f, (float)vw, (float)vh};
-    float arribaT = 88.0f, arribaC = 304.0f;
+    float arribaT = 88.0f;
     if (ventana) {
       const float fw = std::min(anchoC + 32.0f, (float)vw - 24.0f), fh = std::min(880.0f, (float)vh - 48.0f);
       F = {std::floor(((float)vw - fw) * 0.5f), std::floor(((float)vh - fh) * 0.5f), fw, fh};
-      arribaT = 72.0f, arribaC = 288.0f;
+      arribaT = 72.0f;
       px = F.x, py = F.y, pw = F.w, ph = F.h;
       panelCaja_ = F;
     }
+    const float arribaC = arribaT + panellayout::kTabs + panellayout::kGap;   /* (v1.78) the tabs, low, over the card */
     /* the veil: it does not move, it only darkens on opening (vkDaedalus's is 5,7,10); in the window, its background and
        its edge */
     /* (v1.18) the effects' preview goes in the column, like the debug one */
@@ -3032,7 +3039,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelPinPestana_.assign(st_.pestanas.size(), fuera), pinPestanaHov_ = -1;
       panelTeselas_.assign(st_.teselas.size(), fuera);
       panelTeselaFlecha_.assign(st_.teselas.size(), fuera);
-      panelMenuAncla_ = fuera;
+      panelMenuAncla_ = panelGrip_[0] = panelGrip_[1] = fuera;
       relleno(col, 8.0f * s, pal_.filo, 1.0f);
       relleno({col.x + 1.0f, col.y + 1.0f, col.w - 2.0f, col.h - 2.0f}, 7.0f * s, pal_.tarjeta, 0.95f);
       panelCuerpo_ = {col.x + 6.0f * s, col.y + 8.0f * s, col.w - 12.0f * s, col.h - 8.0f * s - 44.0f};
@@ -3161,9 +3168,12 @@ void Hud::dibujaPanel(int vw, int vh) {
                            : std::string(idioma::tr(st_.alDia ? "OdysseyVK está al día. Pica para volver a comprobarlo."
                                                               : "Aún no se ha buscado ninguna actualización. Pica para buscarla."));
 
-    /* the tiles: at the centre the large ones, one per tab (those that do not come out, like Juegos over a game, take no
-       room); at the sides the small ones, three and three */
+    /* the tabs, those that do not come out (like Juegos over a game) taking no room. (v1.78) Low, with their icon on the left, and the whole row
+       as wide as the interface; what they show follows that width (Rodolfo: «que abarquen toda el área de la interfaz», «pestañas pequeñas con
+       un icono a la izquierda») */
     const float izqC = F.x + std::floor((F.w - anchoC * s) * 0.5f), arriba = F.y + arribaT * s;
+    contentX_ = izqC;
+    const float still = st_.resizingWidth ? 0.001f : 0.075f;   /* with an edge in the hand everything goes with it */
     std::vector<int> vistas;
     /* (v1.18) in the order of `ordenPestanas` if there is one: Efectos (the 5th) next to Juegos without changing the
        others' numbers */
@@ -3172,134 +3182,179 @@ void Hud::dibujaPanel(int vw, int vh) {
       for (size_t i = 0; i < st_.pestanas.size(); i++) orden.push_back((int)i);
     for (int i : orden)
       if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty())) vistas.push_back(i);
-    const int nT = std::max(1, (int)vistas.size());
-    const float sitioC = anchoC - 2.0f * 200.0f - 2.0f * 16.0f;
-    const float anchoT = std::min(200.0f, (sitioC - 2.0f * (float)(nT - 1)) / (float)nT);
-    const float centroW = (float)nT * anchoT + 2.0f * (float)(nT - 1);
-    const float centroX = F.x + std::floor((F.w - centroW * s) * 0.5f);
+    const int nT = (int)vistas.size();
+    const panellayout::Tabs how = panellayout::tabs(anchoC, nT);
+    int chosenT = -1;
+    for (int k = 0; k < nT; k++)
+      if (vistas[(size_t)k] == st_.pestana) chosenT = k;
+    const float tabsH = panellayout::kTabs * s;
+    const int underT = my_ >= arriba && my_ < arriba + tabsH ? panellayout::under((mx_ - izqC) / s, anchoC, nT, how, chosenT) : -1;
+    const std::vector<panellayout::Span> spans = panellayout::spread(anchoC, nT, how, chosenT, underT);
     panelPestanas_.assign(st_.pestanas.size(), fuera);
     panelPinPestana_.assign(st_.pestanas.size(), fuera), pinPestanaHov_ = -1;
     const Rect *iconoPest[6] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_};   /* (v1.18) and the effects */
     auto nombrePest = [&](int i) { return i == 0 ? std::string(idioma::tr("3D")) : st_.pestanas[(size_t)i]; };
     Rect rayaPuesta{-10.0f, -10.0f, 0.0f, 0.0f};
-    for (int k = 0; k < (int)vistas.size(); k++) {
+    for (int k = 0; k < nT; k++) {
       const int i = vistas[(size_t)k];
-      const Rect t{centroX + (float)k * (anchoT + 2.0f) * s, arriba, anchoT * s, 200.0f * s};
+      const Rect t{izqC + spans[(size_t)k].x * s, arriba, spans[(size_t)k].w * s, tabsH};   /* where it is clicked */
       panelPestanas_[(size_t)i] = t;
       const bool gris = ((size_t)i < st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0);
-      const bool puesta = i == st_.pestana, hov = t.inside(mx_, my_) && !gris;
+      const bool puesta = i == st_.pestana, over = k == underT, hov = over && !gris;
       const float tenueT = gris ? 0.38f : 1.0f;
-      /* (v1.18) the tile lightens with the mouse and goes to the set one's background little by little; the icon rises two
-         points with the mouse and takes the accent when chosen. The set one's line does not jump: it slides from the
-         previous to the new one */
+      /* (v1.18) the tile lightens with the mouse and goes to the set one's background little by little; the icon takes the
+         accent when chosen. The set one's line does not jump: it slides from the previous to the new one */
       const float rh = realce(clv(44, (uint64_t)i), hov && !puesta), rp = anima(clv(45, (uint64_t)i), puesta ? 1.0f : 0.0f, 0.070f);
-      /* only the row's outer corners go round, as in vkDaedalus: here all with a small radius */
+      /* (v1.78) with icons alone, the chosen one and the one under the mouse open, and the others make room */
+      Rect d = t;
+      if (how == panellayout::Tabs::Icons) d.x = izqC + anima(clv(100, (uint64_t)i), t.x - izqC, still, 160.0f * s), d.w = anima(clv(101, (uint64_t)i), t.w, still, 160.0f * s);
+      const float open = anima(clv(102, (uint64_t)i), how != panellayout::Tabs::Icons || puesta || over ? 1.0f : 0.0f, 0.060f);
+      const std::string nota = gris ? std::string(idioma::tr(st_.sin3D && i == 0 ? "Monitor 2D" : (i == 4 || i == 5) ? "Con un juego o un vídeo" : "En el escritorio"))
+                                    : ((size_t)i < st_.pestanasNota.size() ? st_.pestanasNota[(size_t)i] : std::string());
+      const float says = anima(clv(103, (uint64_t)i), !nota.empty() && (how == panellayout::Tabs::Notes || puesta || over) ? 1.0f : 0.0f, 0.060f);
       if (gris) {
-        relleno(t, 6.0f * s, pal_.gris, 0.97f);
+        relleno(d, 6.0f * s, pal_.gris, 0.97f);
       } else {
-        mask9(t, 1, 6.0f * s, mezcla(canalMezcla(pal_.elevado, pal_.control, 0, rh), hex(pal_.suave, 0), rp),
+        mask9(d, 1, 6.0f * s, mezcla(canalMezcla(pal_.elevado, pal_.control, 0, rh), hex(pal_.suave, 0), rp),
               mezcla(canalMezcla(pal_.elevado, pal_.control, 1, rh), hex(pal_.suave, 1), rp),
               mezcla(canalMezcla(pal_.elevado, pal_.control, 2, rh), hex(pal_.suave, 2), rp), 0.97f);
       }
-      if (puesta) rayaPuesta = {t.x, t.y + t.h - 3.0f * s, t.w, 3.0f * s};
-      fuente_ = hayBarlow_ ? 2 : 0;
-      textoCabe(nombrePest(i), t.x + t.w * 0.5f - std::min(t.w - 12.0f * s, textWidth(nombrePest(i), 18.0f * s)) * 0.5f, t.y + 16.0f * s,
-                18.0f * s, t.w - 12.0f * s, 1.0f, 1.0f, 1.0f, (0.92f + 0.08f * std::max(rh, rp)) * tenueT);
-      fuente_ = hayBarlow_ ? 1 : 0;
-      if (i < 6)
-        icono({t.x + (t.w - 56.0f * s) * 0.5f, t.y + (64.0f - 2.0f * rh) * s, 56.0f * s, 56.0f * s}, *iconoPest[i], mezcla(hex(0xC9D0D7u, 0), accent[0], rp),
+      if (puesta) rayaPuesta = {d.x, d.y + d.h - 3.0f * s, d.w, 3.0f * s};
+      if (i < 6) {
+        const float ix = d.x + mezcla((d.w - 24.0f * s) * 0.5f, 16.0f * s, open);
+        icono({ix, d.y + (d.h - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s}, *iconoPest[i], mezcla(hex(0xC9D0D7u, 0), accent[0], rp),
               mezcla(hex(0xC9D0D7u, 1), accent[1], rp), mezcla(hex(0xC9D0D7u, 2), accent[2], rp), (0.85f + 0.15f * std::max(rh, rp)) * tenueT);
+      }
       /* (v1.18) the entry tab's pin, at the top right of the tile: lit on the one that has it, and faint on the one under
          the mouse, to put it there (Rodolfo: «un pequeño pin en la pestaña que quieres por defecto») */
       /* (Rodolfo, afterwards: «que el icono de pin de las pestañas que no esten fijadas solo se muestre al acercarse a la
          orilla»: no longer with the mouse anywhere on the tile, only next to that corner) */
-      const Rect pin{t.x + t.w - 30.0f * s, t.y + 8.0f * s, 22.0f * s, 22.0f * s};
-      const bool juntoAlPin = mx_ >= pin.x - 22.0f * s && mx_ <= t.x + t.w && my_ >= t.y && my_ <= pin.y + pin.h + 18.0f * s;
-      if (!gris && (i == st_.pestanaInicio || juntoAlPin)) {
+      const Rect pin{t.x + t.w - 22.0f * s, t.y + 4.0f * s, 18.0f * s, 18.0f * s};
+      const bool juntoAlPin = over && mx_ >= pin.x - 12.0f * s && my_ <= pin.y + pin.h + 8.0f * s;
+      const bool withPin = !gris && (i == st_.pestanaInicio || juntoAlPin);
+      if (open > 0.01f) {
+        const float x = d.x + 52.0f * s, room = t.w - 52.0f * s - (withPin ? 26.0f : 10.0f) * s;
+        fuente_ = hayBarlow_ ? 2 : 0;
+        textoCabe(nombrePest(i), x, d.y + mezcla(17.0f, 8.0f, says) * s, 16.5f * s, room, 1.0f, 1.0f, 1.0f, (0.92f + 0.08f * std::max(rh, rp)) * tenueT * open);
+        fuente_ = hayBarlow_ ? 1 : 0;
+        /* in grey, the note says why: it is only opened on the desktop; the 3D's on a screen that does not have it, that it is a 2D monitor
+           (v1.18); and (v1.21) Efectos (5) and FG (4) on the desktop: they are about what is being watched */
+        if (says > 0.01f)
+          textoCabe(nota, x, d.y + (30.0f - 4.0f * (1.0f - says)) * s, 12.5f * s, t.w - 62.0f * s, gris ? dim[0] : accent[0], gris ? dim[1] : accent[1],
+                    gris ? dim[2] : accent[2], (gris ? 0.7f : 1.0f) * says * open);
+      }
+      if (withPin) {
         const bool esInicio = i == st_.pestanaInicio, hp = pin.inside(mx_, my_);
         panelPinPestana_[(size_t)i] = pin;
-        if (hp) mask9(pin, 0, 11.0f * s, 1.0f, 1.0f, 1.0f, 0.12f), pinPestanaHov_ = i;
-        icono({pin.x + 4.0f * s, pin.y + 4.0f * s, 14.0f * s, 14.0f * s}, icoPin_, esInicio ? accent[0] : ink[0], esInicio ? accent[1] : ink[1],
+        if (hp) mask9(pin, 0, 9.0f * s, 1.0f, 1.0f, 1.0f, 0.12f), pinPestanaHov_ = i;
+        icono({pin.x + 3.0f * s, pin.y + 3.0f * s, 12.0f * s, 12.0f * s}, icoPin_, esInicio ? accent[0] : ink[0], esInicio ? accent[1] : ink[1],
               esInicio ? accent[2] : ink[2], esInicio ? 1.0f : (hp ? 0.90f : 0.45f));
-      }
-      /* in grey, the note says why: it is only opened on the desktop */
-      /* (v1.18) and the 3D's on a screen that does not have it: that it is a 2D monitor (Rodolfo: «en lo de 3d pon 2D
-         monitor abajo») */
-      /* (v1.21) Efectos (5) and FG (4), in grey on the desktop: they are about what is being watched */
-      const std::string nota = gris ? std::string(idioma::tr(st_.sin3D && i == 0 ? "Monitor 2D" : (i == 4 || i == 5) ? "Con un juego o un vídeo" : "En el escritorio"))
-                                    : ((size_t)i < st_.pestanasNota.size() ? st_.pestanasNota[(size_t)i] : std::string());
-      if (!nota.empty()) {
-        const float w = std::min(t.w - 12.0f * s, textWidth(nota, 13.0f * s));
-        textoCabe(nota, t.x + (t.w - w) * 0.5f, t.y + t.h - 34.0f * s, 13.0f * s, t.w - 12.0f * s, gris ? dim[0] : accent[0],
-                  gris ? dim[1] : accent[1], gris ? dim[2] : accent[2], gris ? 0.7f : 1.0f);
       }
     }
     if (rayaPuesta.w > 0.0f) {
-      const float rx = anima(clv(46), rayaPuesta.x, 0.075f, 240.0f * s), rw = anima(clv(47), rayaPuesta.w, 0.075f, 240.0f * s);
-      relleno({rx, rayaPuesta.y, rw, rayaPuesta.h}, 0.0f, pal_.acento, 1.0f);
+      const float rx = anima(clv(46), rayaPuesta.x - izqC, still, 240.0f * s), rw = anima(clv(47), rayaPuesta.w, still, 240.0f * s);
+      relleno({izqC + rx, rayaPuesta.y, rw, rayaPuesta.h}, 0.0f, pal_.acento, 1.0f);
     }
+
+    /* the set tab's card: its name at the top, the rows and the footer; (v1.78) and below it, the options */
+    /* (v1.18) on a low or narrow screen (Rodolfo: «considera que pantallas de otros modelos o diseños pueden variar en
+       tamaño») the card reached the bottom and covered «Informar de un error», which falls on its left: if it does not fit
+       beside it, the card leaves it its line. MEASURED by painting at 1366x768 and 1280x720 */
+    const float finBotones = panelPuerto_.w > 0.0f ? panelPuerto_.x + panelPuerto_.w : panelError_.x + panelError_.w;
+    const float sitioError = (panelError_.w > 0.0f && izqC < finBotones + 12.0f * s) ? panelError_.h + 12.0f * s : 0.0f;
+    const int nO = (int)st_.teselas.size();
+    const float optionsH = nO > 0 ? (panellayout::kOptions + panellayout::kGap) * s : 0.0f;
+    const Rect tarjeta{izqC, F.y + arribaC * s, anchoC * s, std::max(160.0f, std::min(900.0f * s, F.h - arribaC * s - 16.0f * s - sitioError - optionsH))};
+    relleno(tarjeta, 8.0f * s, pal_.tarjeta, 0.97f);
+
+    /* (v1.78) the options, in a row under the card and as wide as it: what was at the sides of the tabs. They are dragged to the order each one
+       likes (Rodolfo: «que se puedan arrastrar estaría muy bien»); on a 2D monitor there are four, without the 3D's */
     panelTeselas_.assign(st_.teselas.size(), fuera);
     panelTeselaFlecha_.assign(st_.teselas.size(), fuera);
     panelMenuAncla_ = fuera;
-    /* (v1.18) half on each side, centred in the height of the usual three: with six, three and three as before; on a 2D
-       monitor they are four (without the 3D's), two and two */
-    const size_t nTes = std::min<size_t>(st_.teselas.size(), 6), porLado = std::max<size_t>(1, (nTes + 1) / 2);
-    const float bajaTes = (float)(3 - std::min<size_t>(3, porLado)) * 34.0f * s;
-    for (size_t k = 0; k < nTes; k++) {
-      const Hud::State::Tesela &te = st_.teselas[k];
-      const float tx = k < porLado ? izqC : izqC + (anchoC - 200.0f) * s;
-      const Rect t{tx, arriba + bajaTes + (float)(k % porLado) * 68.0f * s, 200.0f * s, 64.0f * s};
-      panelTeselas_[k] = t;
-      const bool hov = t.inside(mx_, my_) && !te.id.empty() && !te.apagada;
+    if (st_.movingTile >= nO) st_.movingTile = -1;
+    const float optionW = panellayout::share(anchoC, nO) * s, optionStep = optionW + panellayout::kBetween * s, optionsY = tarjeta.y + tarjeta.h + panellayout::kGap * s;
+    const int held = st_.movingTile, falls = held >= 0 ? tileSlot() : -1;
+    auto option = [&](int k) {
+      const Hud::State::Tesela &te = st_.teselas[(size_t)k];
+      const bool moving = k == held;
+      int at = k;
+      if (held >= 0) {   /* the others make room where it would fall */
+        at = k < held ? k : k - 1;
+        if (moving) at = falls;
+        else if (at >= falls) at++;
+      }
+      const Rect slot{izqC + (float)k * optionStep, optionsY, optionW, panellayout::kOptions * s};
+      panelTeselas_[(size_t)k] = slot;
+      Rect t = slot;
+      t.x = izqC + anima(clv(104, clvTexto(te.id)), moving ? std::max(0.0f, std::min(anchoC * s - optionW, mx_ - movingGrab_ - izqC)) : (float)at * optionStep,
+                         moving ? 0.001f : still, 240.0f * s);
+      const bool hov = moving || (held < 0 && slot.inside(mx_, my_) && !te.id.empty() && !te.apagada);
       /* (v1.16) the Version one does what the arrow that was next to the cross did: its arrow in amber with a new version,
          and then with the edge of the earlier «Actualizar a» button */
       const bool esVersion = te.id == "buscar_actualizacion", nueva = esVersion && !st_.actualizacion.empty();
-      const float rt = realce(clv(48, k), hov);   /* (v1.18) */
-      if (nueva) {
-        relleno(t, 6.0f * s, pal_.filo, 1.0f);
+      const float rt = realce(clv(48, clvTexto(te.id)), hov);   /* (v1.18) */
+      if (nueva || moving) {
+        if (moving) mask9(t, 1, 6.0f * s, accent[0], accent[1], accent[2], 1.0f);
+        else relleno(t, 6.0f * s, pal_.filo, 1.0f);
         mask9({t.x + 1.0f, t.y + 1.0f, t.w - 2.0f, t.h - 2.0f}, 1, 6.0f * s, canalMezcla(pal_.barra, pal_.control, 0, rt),
               canalMezcla(pal_.barra, pal_.control, 1, rt), canalMezcla(pal_.barra, pal_.control, 2, rt), 1.0f);
       } else {
         mask9(t, 1, 6.0f * s, canalMezcla(pal_.elevado, pal_.control, 0, rt), canalMezcla(pal_.elevado, pal_.control, 1, rt),
               canalMezcla(pal_.elevado, pal_.control, 2, rt), 0.97f);
       }
-      if (esVersion) {
+      if (esVersion && held < 0) {
         ha = hov && !st_.menuIdioma;
-        anclaActualizar = t;
+        anclaActualizar = slot;
       }
+      /* with the mouse on it, the dots it is taken by */
+      if (rt > 0.01f && nO > 1)
+        for (int fy = 0; fy < 3; fy++)
+          for (int fx = 0; fx < 2; fx++)
+            mask9({t.x + (4.0f + 4.0f * (float)fx) * s, t.y + (19.5f + 5.5f * (float)fy) * s, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2], (moving ? 0.90f : 0.40f) * rt);
       /* (v1.18) ShaderHub's performance mode one, lit, in the performance amber, like its button of the pill */
       const bool ambarT = nueva || (te.id == "shaderhub_rendimiento" && te.puesta);
-      icono({t.x + 16.0f * s, t.y + 22.0f * s, 20.0f * s, 20.0f * s}, iconoTesela(te.icono), ambarT ? hex(0xDEAA7Cu, 0) : hex(0xC9D0D7u, 0),
+      const bool withIcon = !(te.menu && optionW < 140.0f * s);   /* in a narrow one with its arrow as well, the letters first */
+      if (withIcon) icono({t.x + 17.0f * s, t.y + 17.0f * s, 18.0f * s, 18.0f * s}, iconoTesela(te.icono), ambarT ? hex(0xDEAA7Cu, 0) : hex(0xC9D0D7u, 0),
             ambarT ? hex(0xDEAA7Cu, 1) : hex(0xC9D0D7u, 1), ambarT ? hex(0xDEAA7Cu, 2) : hex(0xC9D0D7u, 2), ambarT ? 1.0f : 0.85f + 0.15f * rt);
-      /* (v1.17) with a menu (the FPS box's): an arrow on the right that opens it */
-      const float wFlecha = te.menu ? 30.0f * s : 0.0f;
+      /* (v1.17) with a menu (the FPS box's): an arrow on the right that opens it; (v1.78) upwards, as it is at the bottom */
+      const float wFlecha = te.menu ? 28.0f * s : 0.0f;
       if (te.menu) {
         const Rect fl{t.x + t.w - wFlecha, t.y, wFlecha, t.h};
-        if (k < panelTeselaFlecha_.size()) panelTeselaFlecha_[k] = fl;
-        const bool hf = fl.inside(mx_, my_) || st_.teselaMenu == (int)k;
-        if (hf) relleno({fl.x + 2.0f * s, fl.y + 8.0f * s, fl.w - 6.0f * s, fl.h - 16.0f * s}, 4.0f * s, pal_.controlHov, 1.0f);
-        icono({fl.x + (fl.w - 14.0f * s) * 0.5f - 2.0f * s, fl.y + (fl.h - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s}, icoBajar_,
+        panelTeselaFlecha_[(size_t)k] = fl;
+        const bool hf = held < 0 && (fl.inside(mx_, my_) || st_.teselaMenu == k);
+        if (hf) relleno({fl.x, fl.y + 8.0f * s, fl.w - 4.0f * s, fl.h - 16.0f * s}, 4.0f * s, pal_.controlHov, 1.0f);
+        icono({fl.x + (fl.w - 14.0f * s) * 0.5f - 2.0f * s, fl.y + (fl.h - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s}, icoSubir_,
               ink[0], ink[1], ink[2], hf ? 1.0f : 0.70f);
-        if (st_.teselaMenu == (int)k) panelMenuAncla_ = t;
+        if (st_.teselaMenu == k) panelMenuAncla_ = slot;
       }
-      textoCabe(te.titulo, t.x + 48.0f * s, t.y + 13.0f * s, 12.0f * s, t.w - 56.0f * s - wFlecha, dim[0], dim[1], dim[2], 1.0f);
+      const float tx = t.x + (withIcon ? 45.0f : 17.0f) * s, room = t.x + t.w - 6.0f * s - wFlecha - tx;
+      textoCabe(te.titulo, tx, t.y + 9.0f * s, 11.5f * s, room, dim[0], dim[1], dim[2], 1.0f);
       const bool ambarV = te.id == "shaderhub_rendimiento" && te.puesta;
-      textoCabe(te.valor, t.x + 48.0f * s, t.y + 31.0f * s, 15.0f * s, t.w - 56.0f * s - wFlecha,
+      textoCabe(te.valor, tx, t.y + 25.0f * s, 14.0f * s, room,
                 ambarV ? hex(0xDEAA7Cu, 0) : te.puesta ? accent[0] : ink[0], ambarV ? hex(0xDEAA7Cu, 1) : te.puesta ? accent[1] : ink[1],
                 ambarV ? hex(0xDEAA7Cu, 2) : te.puesta ? accent[2] : ink[2], 1.0f);
-      if (te.id == "menu_idioma") panelIdioma_ = t;   /* the languages' list hangs from it */
+      if (te.id == "menu_idioma") panelIdioma_ = slot;   /* the languages' list hangs from it */
       if (te.apagada) relleno(t, 6.0f * s, pal_.ventana, 0.62f);   /* (v1.18) faint: the 3D's things on a screen without 3D */
-    }
+    };
+    for (int k = 0; k < nO; k++)
+      if (k != held) option(k);
+    if (held >= 0) option(held);   /* the one in the hand, on top */
 
-    /* the set tab's card: its name at the top, the rows and the footer */
-    /* (v1.18) on a low or narrow screen (Rodolfo: «considera que pantallas de otros modelos o diseños pueden variar en
-       tamaño») the card reached the bottom and covered «Informar de un error», which falls on its left: if it does not fit
-       beside it, the card leaves it its line. MEASURED by painting at 1366x768 and 1280x720 */
-    const float finBotones = panelPuerto_.w > 0.0f ? panelPuerto_.x + panelPuerto_.w : panelError_.x + panelError_.w;
-    /* (v1.77) 12 of air and, outside the card on the left, the 42 of the edge scrolling button */
-    const float sitioError = (panelError_.w > 0.0f && izqC < finBotones + 54.0f * s) ? panelError_.h + 12.0f * s : 0.0f;
-    const Rect tarjeta{izqC, F.y + arribaC * s, anchoC * s, std::max(160.0f, std::min(700.0f * s, F.h - arribaC * s - 16.0f * s - sitioError))};
-    relleno(tarjeta, 8.0f * s, pal_.tarjeta, 0.97f);
+    /* (v1.78) the edges the interface is widened and narrowed by, just outside the card: a short line that lights up as the mouse comes near */
+    panelGrip_[0] = panelGrip_[1] = fuera;
+    if (!ventana && panellayout::widest(canvasW_) > panellayout::kNarrowest + 1.0f)
+      for (int g = 0; g < 2; g++) {
+        const float edge = g == 0 ? tarjeta.x : tarjeta.x + tarjeta.w;
+        panelGrip_[g] = {g == 0 ? edge - 8.0f * s : edge - 2.0f * s, tarjeta.y, 10.0f * s, tarjeta.h};
+        const bool mine = st_.resizingWidth && st_.resizingSide == g, hg = held < 0 && (mine || (!st_.resizingWidth && panelGrip_[g].inside(mx_, my_)));
+        const bool close = hg || (my_ >= tarjeta.y && my_ <= tarjeta.y + tarjeta.h && std::fabs(mx_ - edge) < 26.0f * s);
+        const float rn = realce(clv(105, (uint64_t)g), close), rg = realce(clv(106, (uint64_t)g), hg);
+        const float tall = (44.0f + 40.0f * rn + 60.0f * rg) * s, w = 3.0f * s;
+        mask9({g == 0 ? edge - 6.0f * s : edge + 3.0f * s, tarjeta.y + (tarjeta.h - tall) * 0.5f, w, tall}, 0, 1.5f * s, mezcla(ink[0], accent[0], rg), mezcla(ink[1], accent[1], rg),
+              mezcla(ink[2], accent[2], rg), 0.20f + 0.25f * rn + 0.50f * rg);
+        if (hg && !mine) gripHelp = true;
+      }
     fuente_ = hayBarlow_ ? 2 : 0;
     /* (v1.77) opened from a cover of Juegos (its gear or its effects): the way back, before the title and in the accent. Rodolfo: «que haya un boton
        de back algo obvio cuando una perdona lo presione y quiera volver a sus juegos» */
@@ -3436,15 +3491,63 @@ void Hud::dibujaPanel(int vw, int vh) {
   };
   /* where each row goes (y counted from the start of the list). The games do not go in rows but in a grid of five covers
      (v0.88): consecutive ones are placed from left to right. */
-  const int kCols = 5;
+  const int kCols = marco ? panellayout::covers(contentW_) : 5;   /* (v1.78) as many as fit in the width it has been given */
   const float hueco = 14.0f, anchoCarta = (panelCuerpo_.w - 32.0f - 10.0f - hueco * (float)(kCols - 1)) / (float)kCols;
   const float altoCarta = anchoCarta * 1.5f + 40.0f;
   std::vector<Rect> sitio(st_.items.size());
+  /* (v1.78) with room for it, the sections go in two columns: one that ends before the next one starts, whole on one side. Not those with halves
+     or covers of their own, nor one with a Steam line, nor the effects, which are dragged up and down. Once shared out they stay on their side
+     until the tab changes: folding one must not move the others across */
+  const bool inTwo = marco && !st_.marcoVentana && !st_.depuracion && !st_.vistaEfectos && contentW_ >= panellayout::kTwoColumns &&
+                     (st_.pestana == 0 || (st_.pestana >= 2 && st_.pestana <= 4));
+  if (!inTwo || splitTab_ != st_.pestana) split_.clear();
+  splitTab_ = st_.pestana;
+  auto sectionEnd = [&](size_t i) {   /* past the last row of the section that starts at `i`; `i` itself if it cannot go on one side */
+    if (st_.items[i].tipo != ItemPanel::Seccion || st_.items[i].lado != 0) return i;
+    size_t j = i + 1;
+    for (; j < st_.items.size() && st_.items[j].tipo != ItemPanel::Seccion && st_.items[j].lado == 0; j++)
+      if (st_.items[j].tipo == ItemPanel::Juego || st_.items[j].tipo == ItemPanel::Linea) return i;
+    return j;
+  };
   {
     float yy = 0.0f, filaY = 0.0f;
-    int col = 0;
+    int col = 0, run = 0;
     for (size_t i = 0; i < st_.items.size(); i++) {
       const ItemPanel &it = st_.items[i];
+      if (inTwo && sectionEnd(i) > i) {
+        std::vector<size_t> starts;
+        std::vector<float> heights;
+        size_t j = i;
+        while (j < st_.items.size() && sectionEnd(j) > j) {
+          const size_t e = sectionEnd(j);
+          float h = 0.0f;
+          for (size_t k = j; k < e; k++) h += alto(st_.items[k]);
+          starts.push_back(j), heights.push_back(h);
+          j = e;
+        }
+        if (starts.size() > 1) {
+          int left = -1;
+          if (const auto kept = split_.find(run); kept != split_.end())
+            for (size_t k = 0; k < starts.size(); k++)
+              if (st_.items[starts[k]].rotulo == kept->second) left = (int)k;
+          if (left < 0) {
+            left = panellayout::onTheLeft(heights);
+            if ((size_t)left < starts.size()) split_[run] = st_.items[starts[(size_t)left]].rotulo;
+          }
+          run++;
+          col = 0;
+          const float x0 = panelCuerpo_.x + 4.0f, w0 = panelCuerpo_.w - 14.0f, wm = (w0 - 24.0f) * 0.5f;
+          float y[2] = {yy, yy};
+          for (size_t k = 0; k < starts.size(); k++) {
+            const int c = (int)k < left ? 0 : 1;
+            for (size_t m = starts[k]; m < (k + 1 < starts.size() ? starts[k + 1] : j); m++)
+              sitio[m] = {x0 + (c ? wm + 24.0f : 0.0f), y[c], wm, alto(st_.items[m])}, y[c] += alto(st_.items[m]);
+          }
+          yy = std::max(y[0], y[1]);
+          i = j - 1;
+          continue;
+        }
+      }
       if (it.tipo == ItemPanel::Juego) {
         if (col == 0) {
           filaY = yy + 6.0f;
@@ -4269,10 +4372,12 @@ void Hud::dibujaPanel(int vw, int vh) {
     for (int k = 0; k < idioma::kLenguas; k++) wl = std::max(wl, textWidth(idioma::nombre(k), 14.0f));
     wl = std::max(wl + 92.0f, panelIdioma_.w);   /* code, name and the tick without treading on each other */
     const float fila = 34.0f, alto = 12.0f + fila * (float)idioma::kLenguas;
-    const Rect m{std::min(panelIdioma_.x, px + pw - 20.0f - wl), panelIdioma_.y + panelIdioma_.h + 8.0f, wl, alto};
+    /* (v1.78) upwards if it does not fit below: its option is at the bottom */
+    const bool upI = panelIdioma_.y + panelIdioma_.h + 8.0f + alto > (float)vh - 8.0f;
+    const Rect m{std::max(8.0f, std::min(panelIdioma_.x, px + pw - 20.0f - wl)), upI ? std::max(8.0f, panelIdioma_.y - 8.0f - alto) : panelIdioma_.y + panelIdioma_.h + 8.0f, wl, alto};
     /* (v1.18) it drops down, like the drop-downs */
     const float aI = anima(clv(53), 1.0f, 0.055f, 1.0f, 0.0f), alfaI = alfaGlobal_, despI = desplazY_;
-    alfaGlobal_ *= aI, desplazY_ -= (1.0f - aI) * 6.0f;
+    alfaGlobal_ *= aI, desplazY_ += (upI ? 6.0f : -6.0f) * (1.0f - aI);
     mask9({m.x - 1.0f, m.y - 1.0f, m.w + 2.0f, m.h + 2.0f}, 1, 13.0f, 0.42f, 0.43f, 0.50f, 0.85f);
     mask9(m, 1, 12.0f, 0.0f, 0.0f, 0.0f, 0.90f);
     for (int k = 0; k < idioma::kLenguas; k++) {
@@ -4447,11 +4552,13 @@ void Hud::dibujaPanel(int vw, int vh) {
     const bool derecha = panelMenuAncla_.x + panelMenuAncla_.w * 0.5f > (float)vw * 0.5f;
     float xL = derecha ? panelMenuAncla_.x + panelMenuAncla_.w - wL : panelMenuAncla_.x;
     xL = std::max(8.0f, std::min(xL, (float)vw - 8.0f - wL));
-    const float yL = std::min(panelMenuAncla_.y + panelMenuAncla_.h + 4.0f, std::max(8.0f, (float)vh - 8.0f - hL));
+    /* (v1.78) upwards if it does not fit below */
+    const bool upL = panelMenuAncla_.y + panelMenuAncla_.h + 4.0f + hL > (float)vh - 8.0f;
+    const float yL = upL ? std::max(8.0f, panelMenuAncla_.y - 4.0f - hL) : panelMenuAncla_.y + panelMenuAncla_.h + 4.0f;
     const Rect lista{xL, yL, wL, hL};
     /* (v1.18) it drops down, like the drop-downs */
     const float aM = anima(clv(51, (uint64_t)st_.teselaMenu), 1.0f, 0.055f, 1.0f, 0.0f), alfaM = alfaGlobal_, despM = desplazY_;
-    alfaGlobal_ *= aM, desplazY_ -= (1.0f - aM) * 6.0f;
+    alfaGlobal_ *= aM, desplazY_ += (upL ? 6.0f : -6.0f) * (1.0f - aM);
     mask9(lista, 1, 8.0f, Hud::canal(pal_.filo, 0), Hud::canal(pal_.filo, 1), Hud::canal(pal_.filo, 2), 1.0f);
     mask9({lista.x + 1.0f, lista.y + 1.0f, lista.w - 2.0f, lista.h - 2.0f}, 1, 7.0f, Hud::canal(pal_.tarjeta, 0),
           Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.99f);
@@ -4475,6 +4582,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (st_.previewFps) drawFpsPreview(lista);   /* (v1.38) */
     alfaGlobal_ = alfaM, desplazY_ = despM;
   }
+  if (gripHelp && ayudaRaton.empty()) ayudaRaton = idioma::tr("Arrastra para cambiar el ancho. Doble clic: el de fábrica");   /* (v1.78) */
   /* the help of the value under the mouse: a box of up to 460 points, split in lines */
   if (!ayudaRaton.empty()) {
     const float tam = 12.5f;
@@ -4529,7 +4637,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     const float w = textWidth(rotuloActualizar, 12.5f) + 24.0f;
     const Rect &an = anclaActualizar.w > 0.0f ? anclaActualizar : panelActualizar_;
     const float derR = anclaActualizar.w > 0.0f ? an.x + an.w : panelCerrar_.x + panelCerrar_.w;
-    const Rect r{std::max(px + 20.0f, derR - w), an.y + an.h + 8.0f, w, 30.0f};
+    const bool upR = an.y + an.h + 8.0f + 30.0f > py + ph - 4.0f;   /* (v1.78) the Version option is at the bottom */
+    const Rect r{std::max(px + 20.0f, derR - w), upR ? an.y - 38.0f : an.y + an.h + 8.0f, w, 30.0f};
     mask9(r, 0, 10.0f, 0.0f, 0.0f, 0.0f, 0.90f);
     text(rotuloActualizar, r.x + 12.0f, r.y + 8.0f, 12.5f, ink[0], ink[1], ink[2], 0.95f);
   }
@@ -4585,6 +4694,25 @@ void Hud::arrastraScroll(float mya, float agarre) {
   const float y = mya / sc_ - agarre - panelCuerpo_.y;
   const float t = std::max(0.0f, std::min(1.0f, y / viaje));
   st_.corrida = t * panelScrollTope_;
+}
+
+/* (v1.78) */
+void Hud::grabEdge(int side, float mx) {
+  st_.resizingWidth = true, st_.resizingSide = side;
+  widthFrom_ = contentW_, widthAt_ = mx / sc_;
+}
+void Hud::dragEdge(float mx) {
+  if (st_.resizingWidth) st_.contentW = panellayout::dragged(widthFrom_, st_.resizingSide == 0 ? -1 : 1, (mx / sc_ - widthAt_) / std::max(0.01f, contentS_), canvasW_);
+}
+void Hud::grabTile(int k, float mx) {
+  if (k < 0 || (size_t)k >= panelTeselas_.size()) return;
+  st_.movingTile = k;
+  movingGrab_ = mx / sc_ - panelTeselas_[(size_t)k].x;
+}
+int Hud::tileSlot() const {
+  const int n = (int)st_.teselas.size();
+  if (st_.movingTile < 0 || n < 1) return -1;
+  return panellayout::place((mx_ - movingGrab_ - contentX_) / std::max(0.01f, contentS_) + 0.5f * panellayout::share(contentW_, n), contentW_, n);
 }
 
 /* (v1.74) */
@@ -4686,6 +4814,13 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
         /* (v1.17) its arrow opens or closes its menu: 1000 + the tile */
         if (sub) *sub = k < panelTeselaFlecha_.size() && panelTeselaFlecha_[k].inside(mx, my) ? 1000 + (int)k : (int)k;
         return HitPanelTesela;
+      }
+  /* (v1.78) the interface's edges; with a list hanging open, the click only closes it */
+  if (st_.marco && !st_.menuIdioma && st_.teselaMenu < 0 && st_.desplegado < 0)
+    for (int g = 0; g < 2; g++)
+      if (panelGrip_[g].w > 0.0f && panelGrip_[g].inside(mx, my)) {
+        if (sub) *sub = g;
+        return HitPanelWidth;
       }
   if (edgeBox_.w > 0.0f && edgeBox_.inside(mx, my)) return HitPanelEdge;   /* (v1.76) */
   if (!letters_.empty() && lettersBox_.inside(mx, my)) return HitPanelLetters;   /* (v1.74) */

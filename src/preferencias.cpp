@@ -49,6 +49,7 @@ extern char **environ;
 #include "games_order.h"   /* (v1.74) */
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
 #include "util.h"
+#include "panel_layout.h"
 
 #if defined(HAVE_JPEG)
 #include <jpeglib.h>
@@ -4052,6 +4053,10 @@ static std::vector<pantallas::Pantalla> g_pantallasVistas;
 /* The chosen one is the hub's screen (Rodolfo: «añade tambien algo para decirle al proframa que pantalla ejecuta el hub»):
    it is saved in serve.conf (`pantalla_hub = DP-7`, by its connector) and the panel opens on it from the next time
    (panel_ajustes.cpp); with an open 3D session, the panel still comes out over the 3D */
+std::vector<std::string> allOptions() {
+  return {"shaderhub_rendimiento", "profundidad_dlss", "hud_plano", "rastreo", "fps_juego", "buscar_actualizacion", "menu_idioma"};
+}
+
 void elegirPantalla(int cual) {
   g_pantallaElegida = cual;
   if (cual >= 0 && (size_t)cual < g_pantallasVistas.size()) {
@@ -4323,11 +4328,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       st.pestanasNota[2] = onOff(reescala::deServeConf(ajuste::leerServeConf()).puesto);
     }
     st.teselas = {
-        {"profundidad_dlss", idioma::tr("Modo de profundidad"),   /* (v1.46) a click goes to the next of the three, like the pill */
+        /* (v1.78) with their short names, as they go in a row (Rodolfo: «sería como profundidad, HUD, cabeza, versión, idioma y FPS monitor») */
+        {"profundidad_dlss", idioma::tr("Profundidad"),   /* (v1.46) a click goes to the next of the three, like the pill */
          v.depthSource == 1 ? std::string("DLSS") : v.depthSource == 3 ? std::string("OEM") : std::string(idioma::tr(v.depthSource == 2 ? "Neural" : "Nativa")),
          true, 1},
-        {"hud_plano", idioma::tr("HUD del juego"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
-        {"rastreo", idioma::tr("Seguir la cabeza"), onOff(v.rastreo), v.rastreo, 3},
+        {"hud_plano", idioma::tr("HUD"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
+        {"rastreo", idioma::tr("Cabeza"), onOff(v.rastreo), v.rastreo, 3},
         {"fps_juego", idioma::tr("FPS monitor"), onOff(v.fpsJuego), v.fpsJuego, 4},
         /* (v1.16) with a new version, like the button there was next to the cross (Rodolfo, with a photo of it and of the
            tile: «haz que esto ocurra aqui»): «Actualizar a 1.17», and the current version in the title */
@@ -4350,6 +4356,15 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       st.teselas.insert(st.teselas.begin(),
                         Hud::State::Tesela{"shaderhub_rendimiento", idioma::tr("Rendimiento"),
                                            rd ? std::string(idioma::tr("Sin profundidad")) : onOff(false), rd, 9});
+    }
+    /* (v1.78) in the order they were dragged to */
+    {
+      std::vector<std::string> seen;
+      for (const Hud::State::Tesela &t : st.teselas) seen.push_back(t.id);
+      const std::vector<std::string> order = panellayout::ordered(seen, optionsOrder());
+      std::stable_sort(st.teselas.begin(), st.teselas.end(), [&](const Hud::State::Tesela &a, const Hud::State::Tesela &b) {
+        return std::find(order.begin(), order.end(), a.id) < std::find(order.begin(), order.end(), b.id);
+      });
     }
     /* (v1.17) the FPS box's carries its menu of what is watched; if there is something, it says so */
     for (Hud::State::Tesela &t : st.teselas)

@@ -598,6 +598,9 @@ the head” is on; on other screens, with `caratulas_camara = si`. Ctrl+Shift+Sp
 **With frame generation** (since 1.78), a video of 24, 25 or 30 on a monitor at 165 takes the CRT to half of it (82.5 Hz), with one frame generated for each pass of the beam, at its own moment: it does
 not tremble. Before, by 2, it went at 96 Hz and the light trembled at 27 Hz. At 165 by hand the beam darkens nothing, which is why it does not flicker.
 
+**The panel's width and order** (since 1.78): the tabs go at the top and the quick options (Depth, HUD, Head, FPS monitor, Version and Language) at the bottom, both rows as wide as the interface. The short lines at its sides make it wider or narrower (double
+click on one: the default width) and the tabs adapt: icons alone, icon and name, or everything. The options are dragged to the order you like. It is kept in `~/.config/odysseyvk/panel-ancho` and `panel-opciones`; deleting those files brings the defaults back.
+
 **The monitor's Hz with ShaderBeam** (since 1.71): with a whole number of refreshes each time the picture is lit, the light does not tremble. Over a video, if the monitor has a mode of the
 same size that gives it, the viewer sets it (a video of 60 or 30, or one of 60 generated ×2: 119.88 Hz on the G90XF) once it has kept its pace for 4 s, and gives the earlier
 one back on turning ShaderBeam off, on changing video or on leaving; the screen goes black for a moment at each change. A film at 24 does not come out whole in any of its modes (at

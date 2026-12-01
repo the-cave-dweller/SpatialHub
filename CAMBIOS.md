@@ -40,6 +40,18 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - El monitor de FPS cuenta lo que de verdad sale en pantalla (82, y no 24 + 82): así, el cuadro del vídeo no se enseña, solo los hechos a medida. Lo encontró una revisión.
 - Sigue temblando lo que no se puede hacer así: 50 o 60 por segundo con generación y sin cambiar los Hz del monitor, y los juegos a ritmos que no dan refrescos justos. `ODYSSEYVK_SHADERBEAM_MADE=0` (taller): como antes. **SIN PROBAR** en el monitor.
 
+## Versión 1.78 (rama `pestanas-arriba`, sin publicar): las pestañas arriba, las opciones abajo y el ancho a tu gusto (v1.78)
+
+- Rodolfo: «Quiero que arriba o abajo, como lo sientas más conveniente, estén las opciones más pequeñas, como de pestañas», «que se puedan arrastrar estaría muy bien», y las pestañas «que abarquen toda el área de la interfaz», «pestañas pequeñas con un icono a la izquierda».
+  Con tres propuestas dibujadas: «me gusta lo de las pestañas arriba». El bloque de 200 puntos de alto es ahora **una fila de 52 arriba** (icono, nombre y lo que tiene cada una), y lo que iba a los lados es **otra fila abajo**: Profundidad, HUD, Cabeza, FPS monitor, Versión e
+  Idioma. Las dos miden lo mismo que la tarjeta, que gana alto (a 1080, de 700 a 852 puntos). Las opciones **se arrastran** al orden que se quiera (`~/.config/odysseyvk/panel-opciones`); su clic vale al soltar. La lista de idiomas y el menú del cuadrito se abren hacia arriba.
+- Rodolfo: «que haya como un bordecito y que se pueda hacer más ancha de forma dinámica y que los tamaños de las pestañas se adapten con ella». Fuera de la tarjeta, **a cada lado, una rayita** que se ilumina al acercarse: arrastrándola la interfaz se ensancha o se estrecha, siempre centrada
+  (de 760 puntos a la pantalla menos 84 por lado), y con doble clic vuelve a 1160 (`~/.config/odysseyvk/panel-ancho`). **El ancho decide lo que enseñan las pestañas**: hasta 1080, solo iconos y se abren la puesta y la que tiene el ratón; de ahí a 1498, icono y nombre, con lo suyo al pasar; más ancha, todo.
+  En Juegos caben de 3 a 7 carátulas por fila en una pantalla 16:9 (5 con el ancho de siempre), y desde 1400 **3D, Integraciones, Ajustes y FG van en dos columnas** por secciones enteras, que no cambian de lado al plegarlas. En la pantalla completa; el panel en ventana y el flotante de antes siguen como estaban.
+- La cuenta va en `src/panel_layout.h`, con su prueba. PROBADO: la prueba; dibujado de 1024 a 3840 de ancho, en español, alemán, francés, japonés y ruso, con el monitor 2D, sobre un juego, en ventana y con el panel de antes; y en un KWin aparte con un ratón simulado: arrastrar un borde, el doble clic, arrastrar
+  una opción, su clic, los menús hacia arriba y el idioma. Al arrastrar un borde a 3840x2160 se repinta unas 100 veces por segundo en Ajustes y unas 90 en Juegos con carátulas. `tools/prueba-animaciones.sh`, bien. **SIN PROBAR** con el ratón de verdad en el monitor, ni sobre un vídeo o un juego en marcha.
+  Las capturas del README siguen siendo las de antes (`tools/capturas-readme.py` ya recorta donde toca).
+
 ## Versión 1.77 (rama `caratulas-adorno`, sin publicar): la tira, al lado del puntero, y volver a Juegos (v1.77)
 
 - Rodolfo: «que la barra se mueva al extremo mas cercano al puntero». La tira de letras y su botón pasan, con un fundido, al borde izquierdo o al derecho, el que quede más cerca del puntero (en el centro, entre el 42 % y el 58 %, se quedan donde estaban); la ola de las letras sale siempre hacia

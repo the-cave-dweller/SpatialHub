@@ -388,6 +388,12 @@ struct Overlay::Impl {
      pointer is on it (for the up and down cursor) */
   bool arrastrandoScroll = false, cursorBarra = false;
   bool draggingLetters = false;   /* (v1.74) */
+  /* (v1.78) an option pressed (-1 = none): let go where it was it is a click, and moved it is dragged to another place; where it was pressed.
+     And the interface's edges: when one was last let go without moving it (the second time, the width it comes with) */
+  int tilePressed = -1;
+  bool edgeMoved = false;
+  double tileX = 0.0, edgeX = 0.0, edgeClick = -1.0;
+  int cursorShape = 0;   /* 0 the usual one, 1 an edge, 2 an option in the hand */
   float scrollAgarre = 0.0f;
   float agarreAncho = 0.0f, agarreAlto = 0.0f;
   uint32_t serialPuntero = 0;
@@ -1761,6 +1767,17 @@ struct Overlay::Impl {
       sucio = true;
       return;
     }
+    if (hud.state().resizingWidth) {   /* (v1.78) */
+      edgeMoved = edgeMoved || std::fabs(ratonX - edgeX) > 3.0 * hud.scale();   /* a click with a shaky hand does not move it */
+      if (edgeMoved) hud.dragEdge((float)ratonX);
+      sucio = true;
+      return;
+    }
+    if (tilePressed >= 0) {
+      if (hud.state().movingTile < 0 && std::fabs(ratonX - tileX) > 7.0 * hud.scale()) hud.grabTile(tilePressed, (float)tileX);
+      if (hud.state().movingTile >= 0) sucio = true;
+      return;
+    }
     /* (v1.18) dragging an effect by its handle: it is only repainted (the line of where it would fall follows the mouse) */
     if (hud.state().moviendoFila >= 0) {
       sucio = true;
@@ -1809,6 +1826,26 @@ struct Overlay::Impl {
         sucio = true;
       }
       draggingLetters = false;   /* (v1.74) */
+      if (hud.state().resizingWidth) {   /* (v1.78) an edge of the interface is let go: the panel notes the width */
+        const bool still = !edgeMoved;
+        hud.state().resizingWidth = false;
+        if (still && clockNow() - edgeClick < 0.45) hud.state().contentW = 0.0f, edgeClick = -1.0;   /* twice: the one it comes with */
+        else edgeClick = still ? clockNow() : -1.0;
+        golpes.push_back({(int)Hud::HitPanelWidth, -1, 0, 0.0f, true});
+        sucio = true;
+      }
+      if (tilePressed >= 0) {
+        const int k = tilePressed;
+        tilePressed = -1;
+        if (hud.state().movingTile == k) {   /* dragged: to where it falls */
+          golpes.push_back({(int)Hud::HitPanelTileMoved, k, hud.tileSlot(), 0.0f, true});
+        } else {
+          int item = -1, sub = 0;
+          float fr = 0.0f;
+          if (hud.hitDetalle((float)ratonX, (float)ratonY, &item, &sub, &fr) == Hud::HitPanelTesela && sub == k) golpes.push_back({(int)Hud::HitPanelTesela, -1, k, 0.0f, true});
+        }
+        sucio = true;
+      }
       if (arrastrandoScroll) {   /* (v1.61) the bar is let go: the panel already has the list scrolled */
         arrastrandoScroll = false;
         sucio = true;
@@ -1835,6 +1872,16 @@ struct Overlay::Impl {
       hud.state().arrastrandoRaya = true;
       hud.arrastraRaya((float)ratonX);
       sucio = true;
+      return;
+    }
+    if (h == Hud::HitPanelWidth) {   /* (v1.78) an edge of the interface is taken */
+      edgeX = ratonX, edgeMoved = false;
+      hud.grabEdge(sub, (float)ratonX);
+      sucio = true;
+      return;
+    }
+    if (h == Hud::HitPanelTesela && sub < 1000) {   /* an option: what it is, on letting it go */
+      tilePressed = sub, tileX = ratonX;
       return;
     }
     if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack) {   /* (v1.76, v1.77) */
@@ -1915,10 +1962,13 @@ struct Overlay::Impl {
       const bool esquina = s->redimensionando || h == Hud::HitPanelRedimensionar;
       /* (v1.61) the bar on the right: the up and down cursor, also while it is dragged */
       const bool barra = !esquina && (s->arrastrandoScroll || h == Hud::HitPanelScroll);
-      if (esquina != s->cursorEsquina || barra != s->cursorBarra) {
+      /* (v1.78) the edges of the interface, and an option being dragged */
+      const int shape = s->hud.state().resizingWidth || (h == Hud::HitPanelWidth && s->tilePressed < 0) ? 1 : s->hud.state().movingTile >= 0 ? 2 : 0;
+      if (esquina != s->cursorEsquina || barra != s->cursorBarra || shape != s->cursorShape) {
         s->cursorEsquina = esquina;
         s->cursorBarra = barra;
-        s->ponCursor(s->serialPuntero, esquina ? "se-resize" : barra ? "ns-resize" : nullptr);
+        s->cursorShape = shape;
+        s->ponCursor(s->serialPuntero, esquina ? "se-resize" : barra ? "ns-resize" : shape == 1 ? "ew-resize" : shape == 2 ? "grabbing" : nullptr);
       }
       s->panelMovimiento();
       return;
