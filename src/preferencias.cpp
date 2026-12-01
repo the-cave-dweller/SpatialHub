@@ -271,6 +271,7 @@ std::string textoRelieve(float f) { return conDecimal(relieveDe(f), 2); }
    viewer says in its state holds) */
 int g_verMezcla = -1;
 std::string textoVerMezcla(float f) { return std::to_string((int)std::lround(std::max(0.0f, std::min(1.0f, f)) * 100.0f)) + " %"; }
+std::string textLights(float f) { return std::to_string((int)std::lround(fr01(f) * 20.0f) * 5) + " %"; }
 std::string textoFantasma(float f) { return conDecimal(fantasmaDe(f) * 100.0, 1) + " %"; }
 std::string textoMezcla(float f) { return std::to_string((int)std::lround(mezclaDe(f) * 100.0)) + " %"; }
 std::string textoTopeCapa(float f) {
@@ -492,6 +493,7 @@ Valores leer() {
   v.vrrEn3d = si(de("vrr_en_3d"), false);
   v.edgeSync = si(de("edgesync"), false);
   v.hdrNoMix = si(de("hdr_sin_mezcla"), false);
+  v.vividLights = std::max(0.0, std::min(1.0, numero(de("luces_vivas"), 0.0)));
   /* (v1.48) the mode of the game that is open, or the one new ones get (`*`): see depth_memory.h */
   {
     const std::string mode = [] {
@@ -4340,6 +4342,13 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       hm.ayuda = idioma::tr("Con el HDR de la pantalla encendido, el escritorio mezcla los colores después de la trama: lo negro de un ojo se ve rojizo donde el otro tiene luz. Con esto el visor convierte los colores de cada ojo antes. Con el HDR apagado no cambia nada.");
       hm.valor = v.hdrNoMix;
       pon(hm, "hdr_sin_mezcla");
+      /* (v1.67) the lights copy the last rows of the picture: vivid in weave.frag */
+      Hud::ItemPanel vl;
+      vl.tipo = Hud::ItemPanel::Deslizador, vl.rotulo = idioma::tr("Luces del monitor más vivas");
+      vl.ayuda = idioma::tr("Las luces de EdgeSync copian el color de los últimos 180 puntos de la imagen, que suele ser grisáceo. Esto los hace más vivos hacia el borde de abajo, solo dentro del visor y en el 3D: ese borde se ve más intenso. Se nota al momento · 0 = apagado");
+      vl.frac = (float)v.vividLights, vl.valorTexto = std::to_string((int)std::lround(v.vividLights * 100.0)) + " %", vl.textoFraccion = textLights;
+      vl.fracDefecto = 0.0f;
+      pon(vl, "luces_vivas");
     }
     s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("PROGRAMA");
     pon(s, "");
@@ -4778,6 +4787,14 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (!soltado) return false;
     if (!fija(id, conComa(val, 4))) return false;
     if (aviso) *aviso = idioma::trf("se resta el {} % de la imagen del otro ojo", {conDecimal(val * 100.0, 1)});
+    return true;
+  }
+  if (id == "luces_vivas") {   /* (v1.67) live: while dragging too */
+    const double val = std::lround(fr01(frac) * 20.0f) * 0.05;
+    avisarVisor({{"luces_vivas", val}}, {});
+    if (!soltado) return false;
+    if (!fija(id, conComa(val, 2))) return false;
+    if (aviso) *aviso = idioma::trf("luces del monitor al {} %", {std::to_string((int)std::lround(val * 100.0))});
     return true;
   }
   if (id == "ver_mezcla") {   /* (v1.18) live: while dragging too */

@@ -188,6 +188,7 @@ static QString paraQueEs(const char *nombre) {
   if (k == "empuje_fondo") return QString::fromUtf8("empuje fijo de la banda del fondo, en puntos de panel (0 es como siempre)");
   if (k == "empuje_frente") return QString::fromUtf8("empuje fijo de la banda del frente, en puntos de panel (0 es como siempre)");
   if (k == "planos") return QString::fromUtf8("0 deja el relieve continuo; 1 lo aplasta a dos laminas planas, como el Nintendo 3DS");
+  if (k == "luces_vivas") return QString::fromUtf8("0 deja la imagen como es; 1 satura los ultimos 180 puntos para que las luces de EdgeSync salgan mas vivas");
   if (k == "muestras") return QString::fromUtf8("niveles intermedios entre las dos laminas (0 deja rampa continua en el medio)");
   if (k == "temblor") return QString::fromUtf8("temblor del desplazamiento: 0,25 px es lo de siempre; con 0 los cantos pueden parpadear");
   if (k == "canto") return QString::fromUtf8("ancho del puente del canto, en puntos de panel");

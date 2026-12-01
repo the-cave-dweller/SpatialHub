@@ -72,11 +72,24 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 tun16;    /* (v1.66) with the window in HDR10 (native_out.frag): xyz, the matrix from sRGB to the panel's colours
                       (panel_colour.h), row by row in tun16, tun17 and tun18 · w how much of it is applied, 0 = nothing */
     vec4 tun17;    /* w = 1 the workshop's three parts (ODYSSEYVK_HDR10=3) */
-    vec4 tun18;
+    vec4 tun18;    /* w: how vivid the bottom of the picture goes, 0..1, for the lights under the screen (v1.67, see vivid) */
 } P;
 
 layout(location = 0) in vec2 fuv;
 layout(location = 0) out vec4 o;
+
+/* (v1.67) EdgeSync's lights, under the screen, copy one colour: the mean of about the last 180 rows of the picture (seen on the
+   monitor: a red strip over black or grey lights them red if it is in that band, and nothing above it counts). A picture is usually greyish
+   there, and so are they. This takes the colours of that band towards their purest, more the closer to the edge: the brightest channel of the
+   point stays and the others go down. Greys and near greys are left alone, or the noise would come out coloured */
+vec3 vivid(vec3 c, float v)
+{
+    if (P.tun18.w <= 0.0) return c;
+    float top = max(c.r, max(c.g, c.b)), low = min(c.r, min(c.g, c.b));
+    float gate = smoothstep(0.06, 0.20, (top - low) / (top + 0.05));
+    float k = 1.0 + 3.0 * P.tun18.w * smoothstep(0.917, 0.985, v) * gate;
+    return max(vec3(top) - (vec3(top) - c) * k, 0.0);
+}
 
 /* (v1.66) the colour of one eye, in what the window asks for in HDR10. It is done here, with each eye on its own, and not afterwards:
    in the woven image the three channels of a point may belong to different eyes, and any mix of them lights one eye with the other's */
@@ -888,7 +901,7 @@ void tramar()
         if (franja && P.tun10.x == 1.0)
             plano = P.tun11.x == 1.0 ? cuadroEntero(fuv) : mix(plano, franjaBarra(fuv, fundidoFranja), fundidoFranja);
         if (P.tun10.x == 1.0 && enRecuadro(fuv)) plano = cuadroEntero(fuv);   /* (v1.18) the box, as it is and in its place */
-        o = vec4(toPanel(plano), 1.0);
+        o = vec4(toPanel(vivid(plano, v)), 1.0);
         return;
     }
 
@@ -1105,8 +1118,8 @@ void tramar()
     if (P.tun6.w == 2.0) { o = vec4(R, 1.0); return; }
     L = (L - 0.5) * P.tun1.y + 0.5;
     R = (R - 0.5) * P.tun1.y + 0.5;
-    L = toPanel(L);
-    R = toPanel(R);
+    L = toPanel(vivid(L, v));
+    R = toPanel(vivid(R, v));
     vec3 dRL = R - L;
     float xt = ((1.0 + dot(v3, v3)) * v2.y * v2.y) * P.tun1.x + P.res.w;
     /* Guard: the divisor vanishes if xt reaches 1 and that lets out an infinity that spreads to both eyes (a flat frame, no

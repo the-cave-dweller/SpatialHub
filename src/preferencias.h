@@ -47,6 +47,7 @@ struct Valores {
   int suavizar = 1;               /* the split videos: 0 never · 1 always · 2 only if needed */
   bool rastreo = false;
   bool atajos = true;
+  double vividLights = 0.0;            /* `luces_vivas`: 0..1 (v1.67) */
   bool hdrNoMix = false;               /* `hdr_sin_mezcla = si`: with the screen in HDR, each eye's colour converted before the weave (v1.66) */
   bool edgeSync = false;               /* `edgesync = si`: the lights under the screen follow the picture (v1.65, ddc.h) */
   double fantasma = 0.0128535;    /* crosstalk_base: 0 .. 0.10 in the panel */

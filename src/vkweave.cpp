@@ -1287,6 +1287,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
     ((float *)(dst + kOffTun16))[3] = nativeColour_;
     ((float *)(dst + kOffTun17))[3] = nativeThirds_ ? 1.0f : 0.0f;
   }
+  ((float *)(dst + kOffTun18))[3] = tune_.vividLights;
   /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
      crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even
      GREY screen (the sampler's neutral) instead of an image, which is exactly the "I see the viewer grey, no image". None
