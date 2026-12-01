@@ -40,14 +40,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   tener su cola, se la den o no (antes, si se la negaban, se lo quedaba), y lo que lance el programa no lo hereda. `install.sh` (y `odysseyvk update`) se lo
   da con la misma clave, **solo a quien eligió una prioridad**. Sin él, el visor arranca igual.
   PROBADO sin permiso (el visor sale normal) y, en un espacio de usuario aparte, que el permiso llega, `AT_SECURE` es 0 y el proceso sigue
-  legible. **Falta medir** con él puesto y un juego llenando la tarjeta: en Windows, con la tarjeta llena, la alta dejó el parón en 193 ms (182 sin
+  legible. **MEDIDO con él puesto, en su equipo**: la cola salió «alta» y «tiempo real», el visor suelta el permiso (`CapPrm` a 0), el juego y diez ventanas
+  quedan debajo y los atajos globales van. En Raji (la 4090 al 85 %, sin llenarla), ya estable: normal 77 fps, alta 75 y tiempo real 91-100 (otra escena);
+  nuestro cuadro 2,1 · 2,1 · 1,45 ms; el visor a 165 y sin tirones en las tres. **Falta** un juego que llene la tarjeta: en Windows, con la tarjeta llena, la alta dejó el parón en 193 ms (182 sin
   ella) y la de tiempo real en 28; la alta abarató nuestro cuadro (8,5 → 2,4 ms) pero no su entrega. Aquí, nuestro cuadro tarda 1,96 ms de media en la
   tarjeta y solo 28 de las 1502 lecturas esperaron más de 20 ms por una imagen libre.
 - **La hora de cada imagen de la cámara**: la pose se fechaba al acabar de calcularla, así que una imagen que tardaba más que las otras se leía como
   movimiento de la cabeza. Ahora se fecha con la hora que pone el controlador más el retraso de costumbre, de modo que `exp_anticipacion` quiere decir
   lo mismo. SIMULADO con la cabeza a 20 cm/s: con 2 ms de irregularidad y retrasos de hasta 15 ms en 1 de cada 20, el error del peor 1 % pasa de 0,070 a
   0,035 ciclos; si va parejo, no cambia nada. El registro lo dice cada segundo («de la imagen a la pose … (peor …)») y `odysseyvk screentest` lo resume:
-  con eso se sabrá cuánto es de verdad.
+  con eso se sabe cuánto es de verdad. MEDIDO en su equipo: 22,2 ms y 29,6 en el peor caso sin juego; con Raji 22,8 y 35,3, y 1 segundo de 218 con más de 10 ms de retraso: va parejo, y ahí esto no cambia nada que se vea.
 - **`camara.jpg` solo con la vista previa abierta**: se escribía una foto de quien está delante cada dos segundos en todas las sesiones, sin que nadie la
   pidiera. La que hubiera de antes se borra al empezar.
 - No se hizo lo de salir de la zona (Windows: 3 s sin cara y volver al frente en 2,5 s): a quien se queda en su sitio con la cara tapada le movería la
