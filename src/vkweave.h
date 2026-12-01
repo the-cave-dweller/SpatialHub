@@ -177,7 +177,7 @@ public:
      DepthNet's grid (rejillaSaliencia, side x side, R8). */
   /* (2.0) Full 3D mode's wallpaper in 3D (scene, in weave.frag): which (0 = none), the time and how much of it there is */
   void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries them */
-  void setScene(int which, float seconds, float amount) { scene_[0] = (float)which, scene_[1] = seconds, scene_[2] = amount; }
+  void setScene(int which, float seconds, float amount, bool over) { scene_[0] = (float)which + (which > 0 && !over ? 0.5f : 0.0f), scene_[1] = seconds, scene_[2] = amount; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
   /* (v1.18) in that view, how much of the image is seen over the map (0 = only the map, 1 = only the image) */

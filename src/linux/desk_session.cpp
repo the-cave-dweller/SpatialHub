@@ -114,6 +114,7 @@ struct Session::Impl {
   int wallSide = 0;
   bool wallNew = false;
   std::atomic<double> wallSeen{1.0};
+  std::atomic<bool> full{false};
   long netMaps = 0;
   double netMs = 0.0;
   std::string model;
@@ -213,12 +214,15 @@ void Session::Impl::run() {
         if (w.active() && w.pid != (uint32_t)::getpid()) back = w.uuid;
       std::vector<std::string> order;
       std::vector<Window> seen;
+      bool anyFull = false;
       if (wm.stackingOrder(&order)) {
         for (const std::string &u : order) {
           WindowInfo i;
           if (!wm.find(u, i) || i.minimized() || i.pid == (uint32_t)::getpid() || (i.states & WindowInfo::ExcludeFromCapture) || i.w == 0 || i.h == 0) continue;
           seen.push_back({i.uuid, i.x, i.y, (int)i.w, (int)i.h, i.active(), (i.states & WindowInfo::KeepAbove) != 0});
+          anyFull = anyFull || (i.fullscreen() && areaOn(seen.back(), screen) * 2.0 > (double)i.w * i.h);
         }
+        full = anyFull;
         stack = focus.on(seen, screen);
         stack.insert(stack.end(), panelsNow.begin(), panelsNow.end());
         std::map<std::string, double> places = desk3d::places(stack, backdropWas != kPlain);
@@ -466,6 +470,7 @@ void Session::choose(const Options &o, int backdrop) {
   std::lock_guard<std::mutex> g(d->lock);
   d->videosOn = o.videos, d->backdrop = backdrop;
 }
+bool Session::fullScreen() const { return d->full.load(); }
 double Session::wallpaperSeen() const { return d->wallSeen.load(); }
 
 void Session::give(const Part &part, std::vector<uint8_t> &rgba, int side) {

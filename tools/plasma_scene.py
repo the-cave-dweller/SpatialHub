@@ -68,7 +68,7 @@ def built():
     first = "        } else if (kind == 1.0) {"
     body = body[:body.index(drop)] + "        if (kind == 1.0) {" + body[body.index(first) + len(first):]
     for old, new in (("vec2 q = vec2(uv.x + cam * desplazTotal(d, gF, gN), uv.y * P.tun19.z);", "vec2 q = vec2(uv.x, uv.y * u.ratio);"),
-                     ("        float d = mix(0.05, 0.36, near);\n", ""),
+                     ("        float d = sceneDepth(kind, l, over), there = d < 0.0 ? 0.0 : (1.0 - smoothstep(d - 0.014, d + 0.004, depth)) * P.tun19.w; if (there <= 0.0) continue;\n", ""),
                      ("fuente(uv + p * size * cell * 0.22 * e * e)", "ground(uv + p * size * cell * 0.22 * e * e)"),
                      ("P.res.x", "u.across"), (" - cam * 0.10", ""), (" + cam * 0.05", ""), (" * there", "")):
         assert old in body, old

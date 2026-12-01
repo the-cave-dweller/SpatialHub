@@ -829,8 +829,9 @@ vec3 franjaBarra(vec2 uv, float fundido) {
 
 /* ---- (2.0) Full 3D mode: the wallpaper in 3D (tun19) ---- Rodolfo: «al full3d mode integra wallpapers en 3d, como de burbujas y cosas sencillas que
    se te ocurran, que conviva esto con plasma». Plasma's wallpaper stays, with its icons and widgets; in front of it, and behind every window, what
-   floats: in five layers, each at its depth, drawn apart for each eye where the wallpaper is seen. Nothing is made up behind the windows: where
-   one is, there is none of this */
+   floats: in five layers, each at its depth, drawn apart for each eye, and seen where nothing nearer is. Some of them are in front of the windows:
+   «elementos de los wallpapers deben estar sobre las ventanas en algunos de ellos, como las burbujas, en otros pueden pasar frente o detras cuando los
+   elementos son solidos» */
 vec2 sceneHash(vec2 p)
 {
     vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -993,15 +994,24 @@ vec4 walkers(int kind, vec2 q, float t, float near, float layer, float ratio, fl
     return kind == 6 ? ship(p, vec2(fract(r.x * 7.0), r2.y), t, px) : toast(p, vec2(fract(r.x * 7.0), r2.y), t, px);
 }
 
+/* how near each layer is; -1 = it does not come out. Behind the windows, up to 0.36; the one in use is at 0.78 and those behind it from 0.44 to 0.60 */
+float sceneDepth(float kind, int l, bool over)
+{
+    float back = mix(0.05, 0.36, float(l) / 4.0);
+    if (l < 3 || kind == 3.0 || kind == 4.0) return back;             /* stars and lights are always behind */
+    if (kind >= 5.0) return l == 3 ? 0.68 : over ? 0.86 : -1.0;       /* solid: between the windows, and in front of all of them */
+    if (kind == 2.0) return l == 3 ? back : over ? 0.88 : -1.0;       /* some of the snow falls on this side */
+    return over ? (l == 3 ? 0.84 : 0.93) : -1.0;                      /* the near bubbles, over the windows */
+}
+
 /* `c`, the colour that eye sees; `depth`, of what it sees there */
 vec3 scene(vec3 c, vec2 uv, float cam, float depth, float gF, float gN)
 {
-    float there = (1.0 - smoothstep(0.012, 0.030, depth)) * P.tun19.w;
-    if (there <= 0.0) return c;
-    float t = P.tun19.y, kind = P.tun19.x;
+    float t = P.tun19.y, kind = floor(P.tun19.x);
+    bool over = fract(P.tun19.x) < 0.1;   /* with something at full screen, nothing goes in front of it */
     for (int l = 0; l < 5; l++) {
         float near = float(l) / 4.0;
-        float d = mix(0.05, 0.36, near);
+        float d = sceneDepth(kind, l, over), there = d < 0.0 ? 0.0 : (1.0 - smoothstep(d - 0.014, d + 0.004, depth)) * P.tun19.w; if (there <= 0.0) continue;
         vec2 q = vec2(uv.x + cam * desplazTotal(d, gF, gN), uv.y * P.tun19.z);
         if (kind >= 5.0) {                                   /* gnomes, ships, toast */
             vec4 w = walkers(int(kind), q, t, near, float(l), P.tun19.z, P.res.x);

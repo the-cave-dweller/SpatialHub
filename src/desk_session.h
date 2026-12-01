@@ -53,6 +53,8 @@ public:
   void choose(const Options &o, int backdrop);
   /* part of the screen where the wallpaper is seen now, from 0 to 1 */
   double wallpaperSeen() const;
+  /* something is at full screen there: nothing of the wallpaper goes in front of it */
+  bool fullScreen() const;
 
   /* for the log: windows on the screen, and maps painted so far and what each one took on average */
   std::string told() const;

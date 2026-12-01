@@ -174,6 +174,16 @@ vec4 walkers(int kind, vec2 q, float t, float near, float layer, float ratio, fl
     return kind == 6 ? ship(p, vec2(fract(r.x * 7.0), r2.y), t, px) : toast(p, vec2(fract(r.x * 7.0), r2.y), t, px);
 }
 
+/* how near each layer is; -1 = it does not come out. Behind the windows, up to 0.36; the one in use is at 0.78 and those behind it from 0.44 to 0.60 */
+float sceneDepth(float kind, int l, bool over)
+{
+    float back = mix(0.05, 0.36, float(l) / 4.0);
+    if (l < 3 || kind == 3.0 || kind == 4.0) return back;             /* stars and lights are always behind */
+    if (kind >= 5.0) return l == 3 ? 0.68 : over ? 0.86 : -1.0;       /* solid: between the windows, and in front of all of them */
+    if (kind == 2.0) return l == 3 ? back : over ? 0.88 : -1.0;       /* some of the snow falls on this side */
+    return over ? (l == 3 ? 0.84 : 0.93) : -1.0;                      /* the near bubbles, over the windows */
+}
+
 /* what is behind: a night, a dusk, a winter or a deep blue, according to the scene */
 vec3 ground(vec2 uv)
 {
