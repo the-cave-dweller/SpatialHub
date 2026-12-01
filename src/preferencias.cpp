@@ -4345,7 +4345,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       /* (v1.67) the lights copy the last rows of the picture: vivid in weave.frag */
       Hud::ItemPanel vl;
       vl.tipo = Hud::ItemPanel::Deslizador, vl.rotulo = idioma::tr("Luces del monitor más vivas");
-      vl.ayuda = idioma::tr("Las luces de EdgeSync copian el color de los últimos 180 puntos de la imagen, que suele ser grisáceo. Esto los hace más vivos hacia el borde de abajo, solo dentro del visor y en el 3D: ese borde se ve más intenso. Se nota al momento · 0 = apagado");
+      vl.ayuda = idioma::tr("Las luces de EdgeSync copian el color medio de los últimos 180 puntos de la imagen, que suele ser grisáceo. Esto mezcla ahí su color más vivo, más hacia el borde de abajo, solo dentro del visor y en el 3D: ese borde se tiñe. Con una imagen gris no cambia nada. Se nota al momento · 0 = apagado");
       vl.frac = (float)v.vividLights, vl.valorTexto = std::to_string((int)std::lround(v.vividLights * 100.0)) + " %", vl.textoFraccion = textLights;
       vl.fracDefecto = 0.0f;
       pon(vl, "luces_vivas");

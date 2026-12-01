@@ -6178,6 +6178,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     t.empFondo = ui.tune.empFondo;
     t.empFrente = ui.tune.empFrente;
     t.capaTocada = ui.tune.capaTocada;
+    t.vividLights = ui.tune.vividLights;   /* (v1.67) */
     const Hud::State &st = ui.hud.state();
     t.conv = ui.convBase + (float)st.popout / 50.0f * 0.004f;
     vezAnterior = t;
