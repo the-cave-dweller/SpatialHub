@@ -5,12 +5,14 @@
 #
 #   tools/prueba-pantalla.sh barras           text and bars at five depths, at the top, the middle and the bottom
 #   tools/prueba-pantalla.sh barras antes     the same with the INSTALLED program and serve.conf's ramps, to compare
-#   tools/prueba-pantalla.sh letras [antes]   cover one eye: the left one has to see an L in the nine places, the right one an R.
+# Close an eye, do not cover it with the hand: the tracking goes on with one closed and the weave follows the head (CONGELA=8 keeps the
+# pose of 8 s after the face is seen instead, for who covers it).
+#   tools/prueba-pantalla.sh letras [antes]   close one eye: the left one has to see an L in the nine places, the right one an R.
 #                                             The other way round, the eyes are swapped: half a cycle of `fase`
-#   tools/prueba-pantalla.sh fase izq|der     thirteen columns with a phase each, for the left or the right eye: cover the other one and
+#   tools/prueba-pantalla.sh fase izq|der     thirteen columns with a phase each, for the left or the right eye: close the other one and
 #                                             say which columns are the darkest in each row (7 = the phase as it is)
-#   tools/prueba-pantalla.sh ojo              one eye white and the other black; the pose stays still 6 s after the face is seen:
-#                                             cover one eye, the open one has to see a single tone all over the screen
+#   tools/prueba-pantalla.sh ojo              one eye white and the other black: close one, the open one has to see a single tone all
+#                                             over the screen
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -22,7 +24,7 @@ what="${1:-barras}" when="${2:-ahora}"
 if [ -r "$hub" ] && ! grep -q '^sesion = ninguna' "$hub"; then echo "a 3D session is open: close it first" >&2; exit 1; fi
 
 # one at a time: two would take the camera from each other
-other=$(pgrep -f 'odysseyvk test ' || true)
+other=$(for p in $(pgrep -x odysseyvk); do tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q '^[^ ]* test ' && echo "$p"; done; true)
 if [ -n "$other" ]; then echo "another test is open (PID $(echo $other)): close it first (if it was paused with Ctrl+Z: fg, then Ctrl+C)" >&2; exit 1; fi
 
 # and with the camera free: without the tracking the weave follows nobody and the test says nothing
@@ -34,7 +36,7 @@ fi
 # a key of serve.conf (the program's own comment and decimal rules); empty without it
 valor() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "${2:-$conf}" 2>/dev/null | tail -1 | sed 's/[[:space:]]#.*//; s/[[:space:]]*$//; s/,/./g'; }
 envs=() args=(test --sbs --sin-suavizado --track --segundos "${SEGUNDOS:-45}")
-[ "$what" != letras ] && [ "$what" != fase ] || envs+=(ODYSSEYVK_CONGELA=8)   # the pose stays still 8 s after the face is seen
+[ -z "${CONGELA:-}" ] || envs+=("ODYSSEYVK_CONGELA=$CONGELA")
 pon() { local v; v=$(valor "$1" "${3:-$conf}"); [ -z "$v" ] || envs+=("$2=$v"); }
 pasa() { local v; v=$(valor "$1" "${3:-$conf}"); [ -z "$v" ] || args+=("$2" "$v"); }
 pon exp_anticipacion ODYSSEYVK_ANTICIPACION
@@ -52,16 +54,25 @@ else
 fi
 case "$what" in
   barras|letras|fase)
-    png=$(mktemp --suffix=.png "${TMPDIR:-/tmp}/odysseyvk-pantalla.XXXXXX"); trap 'rm -f "$png"' EXIT
+    png=$(mktemp --suffix=.png "${TMPDIR:-/tmp}/odysseyvk-pantalla.XXXXXX"); trap 'rm -f "$png" "${log:-}"' EXIT
     python3 "$here/tools/screen_pattern.py" "$png" $(case "$what-$when" in letras*) echo letters ;; fase-der) echo phase-right ;; fase*) echo phase-left ;; esac)
     envs+=("ODYSSEYVK_FUENTE_PNG=$png")
     # without the crosstalk's subtraction, which would hide the light that leaks
     [ "$what" != fase ] || envs+=("ODYSSEYVK_PRUEBA=18" "ODYSSEYVK_CROSSTALK_BASE=0") ;;
   ojo)
     [ "$when" != antes ] || { echo "«ojo» needs 1.63" >&2; exit 1; }
-    envs+=("ODYSSEYVK_UN_OJO=1" "ODYSSEYVK_CONGELA=6") ;;
-  *) sed -n '2,15p' "${BASH_SOURCE[0]}"; exit 2 ;;
+    envs+=("ODYSSEYVK_UN_OJO=1") ;;
+  *) sed -n '2,18p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
 echo "$("$bin" --version | tail -1): ${envs[*]} ${args[*]}"
 [ -z "${ODYSSEYVK_SOLO_DECIR:-}" ] || exit 0
-env "${envs[@]}" "$bin" "${args[@]}"
+log=$(mktemp "${TMPDIR:-/tmp}/odysseyvk-pantalla.XXXXXX"); trap 'rm -f "${png:-}" "$log"' EXIT
+echo "(it closes by itself in ${SEGUNDOS:-45} s)"
+env "${envs[@]}" "$bin" "${args[@]}" > "$log" 2>&1 || echo "the viewer ended with status $?"
+[ -z "${LARGO:-}" ] || cat "$log"
+grep -aE '^\[(aviso|error)\]|\[rastreo\] (no arranco|the camera)' "$log" || true
+# what the tracking saw: without it the test says nothing
+sed -nE 's/.*panel \( *([-0-9.]+), *([-0-9.]+), *([-0-9.]+)\) cm.*/\1 \2 \3/p' "$log" | awk '
+  { x=$1; z=$3; if (NR==1) { a=b=x; c=d=z } if (x<a) a=x; if (x>b) b=x; if (z<c) c=z; if (z>d) d=z; sx+=x; sy+=$2; sz+=z }
+  END { if (!NR) print "head: NOT TRACKED, this run does not count";
+        else printf "head: tracked %d s, on average %.1f cm to the side, %.1f up, %.1f away; it moved %.1f cm sideways and %.1f in distance\n", NR, sx/NR, sy/NR, sz/NR, b-a, d-c }'
