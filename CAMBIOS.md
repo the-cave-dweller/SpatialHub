@@ -41,7 +41,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **El arreglo**: con `hdr_sin_mezcla = si` (Ajustes → MONITOR → «HDR sin mezclar los ojos») la ventana del visor es HDR10, la matriz se aplica a los colores de **cada ojo antes
   de la trama** (`toPanel`, en `weave.frag`; también los textos, los botones y el cursor) y la última pasada solo escribe PQ (`native_out.frag`). Con
   `VK_EXT_hdr_metadata`, para que el escritorio no lo comprima. **PROBADO por Rodolfo** con las tres partes lado a lado: «sigue con rosa, pero nada más a la izquierda. Las otras dos ya
-  son un azul más oscurito».
+  son un azul más oscurito». Con el ojo que ve la imagen y los colores del panel: «se ven bastante parejos los colores». Y con toda la pantalla así (`ODYSSEYVK_HDR10=1`): «si, se ve perfecta».
 - **A qué colores**: a los del panel, con los primarios de su EDID (`src/panel_colour.h`); sin ellos, a BT.2020. La primera versión convertía siempre a BT.2020, como el escritorio, y Rodolfo
   lo notó con el ojo que ve la imagen: «en el verde como verde más claro, en el rojo como rojo más claro», el azul «tirando moradito», los blancos limpios. El monitor no deshace el
   BT.2020: enciende sus propios primarios. Con los del EDID, un azul sRGB enciende 0,6 % de rojo (4,3 % con BT.2020) y los tres quedan junto a los que se veían antes en el 3D.
