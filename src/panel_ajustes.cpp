@@ -1718,7 +1718,7 @@ int cmdAjustes(int argc, char **argv) {
         std::string e;
         if (!st.actualizacion.empty()) {
           if (!prefs::lanzarActualizacion(&e)) st.pie = e;
-          else if (isNativePackage()) st.pie = idioma::tr("Usa el gestor de paquetes de tu distribución.");
+          else if (isNativePackage()) st.pie = idioma::tr("Se descarga el paquete de tu distribución y se instala con su gestor de paquetes.");
           else st.pie = idioma::trf("actualizando a OdysseyVK {}: se compila, se pide tu clave y el servicio se reinicia", {st.actualizacion});
           if (e.empty()) cerrarEn = reloj() + 2.5;
         } else {

@@ -3,6 +3,9 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [ "${1:-}" = --native ]; then
+  exec sh "$here/tools/install-native.sh" "${2:?Usage: install.sh --native PACKAGE}"
+fi
 cd "$here"
 # (2.0) `install.sh --prebuilt DIR`: from a package already built (tools/paquete.sh; `odysseyvk update` downloads it from GitHub): no
 # dependencies to build with and no build; the rest is the same
