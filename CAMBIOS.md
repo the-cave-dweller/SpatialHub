@@ -693,6 +693,20 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.
+- Rodolfo: «La primera vez que se abra la interfaz pon un popup que ofrezca instalar los componentes de mako para las
+  funciones de framegen y reescalado, solo un popup de una vez con un boton de saltar». **La primera vez que abres el hub**
+  en el escritorio sale, encima del panel, **«Generación de cuadros y reescalado»** con **Instalar MAKO FG · 20 MB** y
+  **Saltar** (o Esc). Instala MAKO FG igual que el botón de la pestaña FG (`odysseyvk mako instalar`: en tu carpeta
+  personal y sin pedir la clave), con su barra mientras baja y lo que pasó al acabar, o por qué falló con **Reintentar**.
+  La capa de MAKO es un paquete del sistema y pide la clave: si falta, el aviso lo dice y MAKO FG sirve ya para los vídeos.
+  - **Una sola vez**, se conteste lo que se conteste: lo apunta `~/.local/state/odysseyvk/mako-oferta`. No sale si MAKO FG
+    ya está (el de MAKO o el de OdysseyVK) o se está instalando, ni sobre un juego o el 3D.
+  - Si se salta, sigue en **Ajustes → En los juegos → MAKO FG**, una fila nueva con **Instalar** mientras falte: la
+    pestaña FG tiene el mismo botón, pero en el escritorio está en gris.
+  - PROBADO en un KWin aparte, con una carpeta personal de prueba y MAKO FG bajado de una copia local (`file://`): sale, se
+    apunta, instala y dice «instalado»; al volver a abrir no sale. Saltado con Esc, el panel sigue abierto, Ajustes trae la
+    fila y no vuelve a salir. Sus cinco formas, en español y en inglés, con `ctl hud` (`ODYSSEYVK_HUD_MAKO`). No visto en
+    tus monitores ni bajado de Hugging Face.
 
 ## Versión 1.97: más fondos, y los de escenas se mueven (v1.97)
 
