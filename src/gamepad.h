@@ -167,6 +167,10 @@ public:
   bool grabbed() const;
   /* read again what each one holds, without presses for it: after another process (the settings panel) had them taken */
   void settle();
+  /* (2.0) another process took them (EVIOCGRAB): what the kernel says each one holds is not what was read here. Nothing reaches this
+     reader then, not even the stick going back to the middle; the desktop's mouse kept moving with the last tilt it saw (Rodolfo: «me
+     movio el mouse solo», «yo no movi el puntero») */
+  bool takenElsewhere();
   /* nothing held, on any of them */
   bool idle() const;
   int count() const;

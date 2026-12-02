@@ -365,6 +365,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   (`A` mantenido arrastra), los gatillos desplazan (más rápido cuanto más), la cruceta son las flechas, `≡` Intro y Vista
   Escape. Lee el mando en un hilo propio a 250 vueltas por segundo, sin quedárselo. Ajustes → Interfaz → «El mando como
   ratón en el escritorio» (`mando_raton = no` lo apaga). PROBADO por ti con tu mando (`ctl raton-mando 90`): «sirve».
+  - «Me movio el mouse solo», «yo no movi el puntero»: con el panel de prueba abierto, otro programa tenía el mando agarrado y
+    a este lector no le llegaba nada, ni el stick volviendo al centro; el puntero seguía con la última inclinación. MEDIDO con
+    un mando falso (`tools/prueba_gamepad_uinput.cpp`): con el stick inclinado y otro agarrándolo, el stick vuelve al centro y
+    este lector sigue diciendo 0,92. Ahora, si no llega nada y lo que dice el núcleo que tiene el mando no es lo leído, el
+    ratón se queda quieto hasta que vuelva el mando (y entonces lo relee todo); y el servicio lo aparta mientras el panel de
+    ajustes está abierto.
 - **Sus botones, en una columna al borde derecho** («pon unos botones guia sobre el escritorio… como si fuera un panel, pero
   unicamente al usar el mando, que se quite cuando se usa un raton», «anclada lateral sirve mejor»): encima de los paneles, al
   empezar a usar el mando; «recuerda ocultarlo luego de unos momentos en kde, e indicar que presionen alguna tecla para
