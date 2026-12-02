@@ -145,8 +145,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   hace cada botón. El botón central con otro a la vez (Guía+RB, la captura de Steam) es una combinación: no abre ni cierra
   nada.
 - **El panel de ajustes con el mando**: abierto desde el hub (A en el engranaje, o ≡) o con el botón central si ya estaba
-  abierto. LB/RB cambian de pestaña (y dan la vuelta), LT/RT pasan una página, B cierra la lista abierta, vuelve de la página
-  de un juego a Juegos y, si vino de la píldora, a ella; el botón central lo cierra todo. «Si vas a dejar el cursor deberia
+  abierto. LB/RB cambian de pestaña (y dan la vuelta), B cierra la lista abierta, vuelve de la página de un juego a Juegos y,
+  si vino de la píldora, a ella; el botón central lo cierra todo. «Que en la seccion de juegos los gatillos desplacen arriba y
+  abajo»: **LT/RT desplazan la lista** sin saltos, más rápido cuanto más se aprietan; el anillo se queda en su sitio de la
+  pantalla y el foco pasa a lo que cruza por debajo («se trabo por secciones»: lo enfocado traía la lista de vuelta a la vista,
+  contra el gatillo, en cada corte entre secciones; mientras desplazan los gatillos ya no). «En el segundo monitor seguia
+  mostrando el cursor normal aparte del de gamepad»: mientras el mando lleva el panel, el cursor del sistema se esconde sobre
+  él; al mover el ratón vuelve. «Si vas a dejar el cursor deberia
   poderse mover con el stick derecho»: el **stick derecho trae un puntero propio del panel** (un punto blanco con el color del
   modo, que sale donde estaba el anillo y va más rápido cuanto más se inclina), lo de debajo se ilumina como con el ratón y A
   hace clic ahí; la cruceta o el stick izquierdo traen el anillo de vuelta. No es el del sistema: KWin solo deja moverlo con

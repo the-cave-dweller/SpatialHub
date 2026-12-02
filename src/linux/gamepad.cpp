@@ -363,6 +363,15 @@ void Gamepads::rightStick(float *x, float *y) const {
   *x = bx, *y = by;
 }
 
+void Gamepads::triggers(float *lt, float *rt) const {
+  float l = 0.0f, r = 0.0f;
+  for (const Device &v : d->devs) {
+    l = std::max(l, v.triggersAnalog && v.z.has ? v.z.travel() : v.key[pad::LT] ? 1.0f : 0.0f);
+    r = std::max(r, v.triggersAnalog && v.rz.has ? v.rz.travel() : v.key[pad::RT] ? 1.0f : 0.0f);
+  }
+  *lt = l, *rt = r;
+}
+
 void Gamepads::confirmEast(bool on) {
   if (on == d->east) return;
   d->east = on;

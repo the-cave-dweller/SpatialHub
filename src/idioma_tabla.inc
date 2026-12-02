@@ -1348,7 +1348,7 @@
 {"MAKO la sube a la de arriba", {"MAKO upscales it to the one above", "MAKO l'agrandit vers celle du dessus", "MAKO skaliert sie auf die obige hoch", "MAKO 将其放大到上面的分辨率", "MAKO が上の解像度に拡大します", "MAKO увеличивает её до той, что выше"}},
 {"Gamescope la sube a la de arriba", {"Gamescope upscales it to the one above", "Gamescope l'agrandit vers celle du dessus", "Gamescope skaliert sie auf die obige hoch", "Gamescope 将其放大到上面的分辨率", "Gamescope が上の解像度に拡大します", "Gamescope увеличивает её до той, что выше"}},
 {"Cerrar", {"Close", "Fermer", "Schließen", "关闭", "閉じる", "Закрыть"}},
-{"Página", {"Page", "Page", "Seite", "翻页", "ページ", "Страница"}},
+{"Desplazar", {"Scroll", "Défiler", "Blättern", "滚动", "スクロール", "Прокрутка"}},
 {"Sección", {"Section", "Section", "Bereich", "区域", "セクション", "Раздел"}},
 {"Ocultar el hub", {"Hide the hub", "Masquer le hub", "Hub ausblenden", "隐藏中心面板", "ハブを隠す", "Скрыть хаб"}},
 {"Mando: el botón central abre el hub", {"Controller: the central button opens the hub", "Manette : le bouton central ouvre le hub", "Controller: Die mittlere Taste öffnet den Hub", "手柄：中央按钮打开中心面板", "コントローラー：中央ボタンでハブを開く", "Геймпад: центральная кнопка открывает хаб"}},

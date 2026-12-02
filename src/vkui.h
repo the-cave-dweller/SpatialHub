@@ -738,8 +738,9 @@ public:
   /* left / right on a slider of the pill or its menus: one step; true if the value changed. In the panel, `frac` gets where its
      click has to go (the panel applies it) */
   bool padSlide(int dir, float *frac = nullptr);
-  /* the panel's list a page up or down (LT / RT), with the focus on the first row in sight */
-  void padPage(int dir);
+  /* (1.98) the panel's list `by` points down (up if negative), with the triggers: the ring stays where it is on the screen and the focus
+     goes to what passes under it */
+  void padScroll(float by);
   /* LB / RB in the panel: the tab next to the open one, as they are seen (-1 if there is none that way) */
   int padTab(int dir) const;
   /* (v1.72) the box, in window pixels, of the cover of row `item` (Juegos) in the last painting, if its middle is in sight */
@@ -977,10 +978,13 @@ private:
   void drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]);
   void drawPadPointer(const float accent[3]);
   void padKeep();          /* after the layout: the focus stays on its control, or goes to the nearest one if that one went away */
-  void padSetFocus(const PadTarget &t);
+  void padSetFocus(const PadTarget &t, bool intoView = true);
   float padSliderFrac(Hit h) const;   /* where a slider of the pill or its menus is, 0..1 (-1 if it is not one) */
   Rect padRing_{-10.0f, -10.0f, 0.0f, 0.0f};   /* where the ring was drawn last (virtual points) */
-  int padScrollTo_ = -1;   /* a row of the panel's list out of sight that the focus went to: the next `begin` puts it in view */
+  /* (1.98) while the triggers scroll, the place on the screen where the ring stays: the focus goes to what passes under it (and not along
+     with the cover, which went up with the list to the edge) */
+  bool padAnchored_ = false;
+  float padAnchorX_ = 0.0f, padAnchorY_ = 0.0f;
   /* the settings panel: its box, the cross, the tabs, the scrolling body and each row's box */
   struct ZonaItem {
     Rect caja;
