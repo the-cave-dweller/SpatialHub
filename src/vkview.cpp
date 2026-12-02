@@ -188,6 +188,21 @@ static bool videoFillsOutputWithFocusElsewhere(const WindowMonitor &wm, const Wi
   }
   return false;
 }
+
+static bool videoIsVisibleInOutputCapture(WindowMonitor &wm, const WindowInfo &video) {
+  std::vector<std::string> order;
+  if (!wm.stackingOrder(&order)) return false;
+  const int64_t right = static_cast<int64_t>(video.x) + video.w;
+  const int64_t bottom = static_cast<int64_t>(video.y) + video.h;
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    if (*it == video.uuid) return true;
+    WindowInfo w;
+    if (!wm.find(*it, w) || !w.mapped || w.minimized() || !w.w || !w.h || (w.states & WindowInfo::ExcludeFromCapture)) continue;
+    if (w.x < right && w.y < bottom && static_cast<int64_t>(w.x) + w.w > video.x && static_cast<int64_t>(w.y) + w.h > video.y)
+      return false;
+  }
+  return false;
+}
 #endif
 
 /* ---- so that the mouse does not stay in the viewer --------------------------------------------- The viewer's window
@@ -3426,8 +3441,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     glfwTerminate();
     return 1;
   }
-  /* what is woven: the window or, in Full 3D mode, the whole screen */
-  auto askCapture = [&](std::string *e) { return opts.desktop ? cap.startOutput(opts.output, e) : cap.start(opts.captureUuid, e); };
+  bool monitorVideo = false, videoCaptureChanging = false;
+  auto askCapture = [&](std::string *e) {
+    if (opts.desktop || monitorVideo) return cap.startOutput(opts.desktop ? opts.output : rig.output, e);
+    return cap.start(opts.captureUuid, e);
+  };
   BombaCaptura bomba;
   if (kind == SourceKind::Capture && !opts.desktop) {
     capPedida = cap.start(opts.captureUuid, &capErr);
@@ -4769,8 +4787,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_WAYLAND_WM
   double nextFullscreenCheck = 0.0;
   bool videoWasFullscreen = false;
+  const char *monitorVideoEnv = entornoOdyssey("ODYSSEYVK_MONITOR_VIDEO_CAPTURE");
+  const bool tryMonitorVideo = monitorVideoEnv && monitorVideoEnv[0] == '1';
   const char *compareEnv = entornoOdyssey("ODYSSEYVK_COMPARE_CAPTURE");
-  const bool compareCapture = compareEnv && compareEnv[0] == '1';
+  const bool compareCapture = !tryMonitorVideo && compareEnv && compareEnv[0] == '1';
   std::atomic<bool> cancelComparison{true};
   std::future<bool> captureComparison;
   bool comparedCapture = false, comparedThisFocusLoss = false;
@@ -4785,6 +4805,69 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       comparedThisFocusLoss = true;
       cancelComparison = false;
       captureComparison = std::async(std::launch::async, compareOutputCadence, std::cref(cap), rig.output, std::cref(cancelComparison));
+    }
+  };
+  double windowSampleAt = -1.0, checkVideoStackAt = 0.0, monitorFrameAt = -1.0, monitorSampleAt = -1.0;
+  uint64_t windowCountAtSample = 0, monitorCountAtSample = 0, monitorFramesUsed = 0;
+  bool monitorRejected = false, askedViewerExclusion = false;
+  auto switchVideoCapture = [&](bool useMonitor, double now) {
+    // Keep the current Vulkan frame visible until the new stream supplies a replacement.
+    cap.stop();
+    monitorVideo = useMonitor;
+    videoCaptureChanging = true;
+    lastFrameCount = 0;
+    ultimoNuevo = lastArrival = 0.0;
+    lastPoll = now;
+    reintentos = 0;
+    std::string error;
+    if (!askCapture(&error)) {
+      std::fprintf(stderr, "[video capture] %s capture could not start: %s\n", useMonitor ? "monitor" : "window", error.c_str());
+      if (useMonitor) {
+        monitorRejected = true;
+        monitorVideo = false;
+        if (!askCapture(&error)) std::fprintf(stderr, "[video capture] window capture could not resume: %s\n", error.c_str());
+      }
+    }
+    monitorFrameAt = now;
+    monitorSampleAt = -1.0;
+    std::printf("[video capture] using only the %s stream\n", monitorVideo ? "monitor" : "window");
+    std::fflush(stdout);
+  };
+  auto updateMonitorVideo = [&](const WindowInfo &video, bool eligible, double now) {
+    if (!eligible) {
+      windowSampleAt = -1.0;
+      askedViewerExclusion = monitorRejected = false;
+      if (monitorVideo && !ui.exitVideo && !opts.desktop) switchVideoCapture(false, now);
+      return;
+    }
+    if (windowSampleAt < 0.0) {
+      windowSampleAt = now;
+      windowCountAtSample = cap.frameCount();
+      checkVideoStackAt = now;
+    }
+    if (monitorRejected || now - windowSampleAt < 5.0 || now < checkVideoStackAt) return;
+    checkVideoStackAt = now + 0.25;
+    bool viewerExcluded = false;
+    for (const auto &own : ui.wm.windows()) {
+      if (own.pid != static_cast<uint32_t>(::getpid()) || !own.fullscreen()) continue;
+      viewerExcluded = (own.states & WindowInfo::ExcludeFromCapture) != 0;
+      if (!viewerExcluded && !askedViewerExclusion) {
+        askedViewerExclusion = ui.wm.setState(own.uuid, WindowInfo::ExcludeFromCapture, true);
+        return;
+      }
+      break;
+    }
+    if (!viewerExcluded || !videoIsVisibleInOutputCapture(ui.wm, video) || (monitorVideo && now - monitorFrameAt > 2.5)) {
+      monitorRejected = true;
+      std::printf("[video capture] staying with the window: the monitor view is unavailable or obscured\n");
+      std::fflush(stdout);
+      if (monitorVideo) switchVideoCapture(false, now);
+      return;
+    }
+    if (!monitorVideo) {
+      const double windowRate = (cap.frameCount() - windowCountAtSample) / (now - windowSampleAt);
+      std::printf("[video capture] window alone without focus: %.1f frames/s\n", windowRate);
+      switchVideoCapture(true, now);
     }
   };
 #endif
@@ -4819,6 +4902,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* Keep the displayed video buffer and the monitor's state until a desktop frame and map are ready. */
     returnAt = glfwGetTime();
     opts.desktop = true;
+    monitorVideo = videoCaptureChanging = false;
     /* The outgoing video may have marked the viewer hidden as its window left fullscreen. */
     apartado = elHubDiceOculto = false;
     devolverCursor(ui, "return to Full 3D", true);
@@ -5025,7 +5109,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (watchVideo && glfwGetTime() >= nextFullscreenCheck) {
       nextFullscreenCheck = glfwGetTime() + 0.03;
       WindowInfo video;
-      bool compareNow = false;
+      bool backgroundVideo = false;
       if (monitorVentanas(ui)) {
         const bool fullscreen = ui.wm.find(opts.captureUuid, video) && video.mapped && video.fullscreen();
         if (videoWasFullscreen && !fullscreen) {
@@ -5034,13 +5118,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           ui.exitVideo = true;
         }
         if (fullscreen && wv.fuenteAncho() == W && wv.fuenteAlto() == H) videoWasFullscreen = true;
-        compareNow = compareCapture && !comparedCapture && fullscreen && videoWasFullscreen && ui.youtube &&
-                     !ui.hud.state().pad && !ui.padToPanel && !settingsPanelOpen() &&
-                     videoFillsOutputWithFocusElsewhere(ui.wm, video, rig.output);
+        backgroundVideo = (tryMonitorVideo || (compareCapture && !comparedCapture)) && fullscreen && videoWasFullscreen && ui.youtube &&
+                          !ui.hud.state().pad && !ui.padToPanel && !settingsPanelOpen() &&
+                          videoFillsOutputWithFocusElsewhere(ui.wm, video, rig.output);
       }
-      if (compareCapture) updateCaptureComparison(compareNow);
-    } else if (compareCapture && !watchVideo && !cancelComparison) {
-      updateCaptureComparison(false);
+      if (compareCapture) updateCaptureComparison(backgroundVideo);
+      if (tryMonitorVideo) updateMonitorVideo(video, backgroundVideo, glfwGetTime());
+    } else if (!watchVideo) {
+      if (compareCapture && !cancelComparison) updateCaptureComparison(false);
+      if (monitorVideo) updateMonitorVideo({}, false, glfwGetTime());
     }
 #endif
 #ifdef HAVE_CAPTURE
@@ -6723,6 +6809,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           lastFrameCount = cf.sequence;
           ultimoNuevo = now;
           reintentos = 0;  /* the flow revives: a new budget of retries */
+          if (monitorVideo && (cf.w != W || cf.h != H)) continue;
 #ifdef HAVE_WAYLAND_WM
           /* While the browser drops fullscreen, retain the last correctly sized video frame for the desktop switch. */
           if (opts.desktopReturn && !opts.desktop && (cf.w != W || cf.h != H) &&
@@ -6826,6 +6913,29 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
         }
       }
+#ifdef HAVE_WAYLAND_WM
+      if (newSource) videoCaptureChanging = false;
+      if (monitorVideo && newSource) {
+        monitorFrameAt = now;
+        ++monitorFramesUsed;
+        if (monitorSampleAt < 0.0) {
+          monitorSampleAt = now;
+          monitorCountAtSample = cap.frameCount();
+          monitorFramesUsed = 0;
+          std::printf("[video capture] first monitor frame on %s (%dx%d)\n", rig.output.c_str(), W, H);
+          std::fflush(stdout);
+        } else if (now - monitorSampleAt >= 3.0) {
+          const uint64_t captured = cap.frameCount();
+          const double seconds = now - monitorSampleAt;
+          std::printf("[video capture] monitor alone without focus: %.1f arrived and %.1f used frames/s\n",
+                      (captured - monitorCountAtSample) / seconds, monitorFramesUsed / seconds);
+          std::fflush(stdout);
+          monitorCountAtSample = captured;
+          monitorSampleAt = now;
+          monitorFramesUsed = 0;
+        }
+      }
+#endif
       /* The browser usually leaves the video paused when we change the monitor's mode or when the window ends up covered by
          ours. As the flow keeps arriving, the viewer does not notice: we look at the MPRIS state and resume it, unless the
          user paused it with P. */
@@ -9825,6 +9935,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     // Present only after importing a real desktop frame, so the new window opens with the desktop visible.
     if (opts.desktop && !wv.fuenteReal()) dibujar = false;
 #ifdef HAVE_CAPTURE
+    if (videoCaptureChanging) dibujar = false;
     if (returnAt >= 0.0) {
       int x = 0, y = 0, width = 0, height = 0;
       if (!desktopImageReady || !desktopMapReady || desk.misplaced(x, y, width, height)) dibujar = false;
