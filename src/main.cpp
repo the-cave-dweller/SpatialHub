@@ -5991,6 +5991,7 @@ static bool ignoredApp(const WindowInfo &w, const std::vector<std::string> &list
   return false;
 }
 
+static bool viewerOverGame = false;  /* Launch classification shared by priority and runtime status. */
 static std::string g_modoVisor;   /* the mode of the last launched viewer (sbs, conv...), to reopen it after updating (v0.95) */
 /* (v1.18) The session being launched is ShaderHub's: the game is on a screen without 3D (Rodolfo: «ya sin el modo 3d
    tambien escrube un pill hub para operar todo lo de los shaders y el framegen»). The viewer goes without a lattice,
@@ -6041,7 +6042,10 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
                              : overGame               ? priority::overGame(pila->priorityGame, pila->oldPriority)
                                                       : priority::overVideo(pila->priorityVideo, pila->oldPriority);
   pid_t pid = ::fork();
-  if (pid != 0) return pid;
+  if (pid != 0) {
+    if (pid > 0) viewerOverGame = !escritorio && overGame;
+    return pid;
+  }
   /* `escritorio = true` is the overlay FORCED over the monitor's desktop: there is no video window to capture (capturing
      the monitor's output would bite its own tail: it would weave its own lattice), so the viewer weaves its usual lattice
      pattern. It is the same path as `odysseyvk test`: panel in 3D, lens, pill and tracking included, only without a video
@@ -10022,6 +10026,20 @@ static int cmdServe(int argc, char **argv) {
       txt += std::string("hora = ") + hora + "\n";
       txt += "servicio = corriendo\n";
       txt += std::string("sesion = ") + (hijo > 0 ? (desk ? "full3d" : forzado ? "escritorio" : "video") : "ninguna") + "\n";
+      const char *activity = "idle";
+      if (hijo > 0) {
+        if (desk) activity = "full3d";
+        else if (forzado) activity = "desktop";
+        else activity = viewerOverGame ? "game" : "video";
+        for (const WindowInfo &window : wm.windows()) {
+          if (window.pid != static_cast<uint32_t>(hijo) || !window.mapped || window.minimized() || window.w <= 1 || window.h <= 1) continue;
+          const std::string output = outputOf(window);
+          if (output.empty()) continue;
+          txt += "runtime_output = " + output + "\n";
+          break;
+        }
+      }
+      txt += std::string("runtime_activity = ") + activity + "\n";
       txt += "ventana = " + (hijoUuid.empty() ? std::string("-") : hijoUuid) + "\n";
       txt += "sesion_modo = " + (hijo > 0 && !g_modoVisor.empty() ? g_modoVisor : std::string("-")) + "\n";
       txt += "pantalla = " + (cfg.pantalla.empty() ? std::string("(la del panel)") : cfg.pantalla) + "\n";
