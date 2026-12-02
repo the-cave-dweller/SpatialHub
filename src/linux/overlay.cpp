@@ -1068,7 +1068,7 @@ struct Overlay::Impl {
     desenfoqueMandado = (int)desenfoca;
     struct wl_region *r = wl_compositor_create_region(comp);
     if (!r) return;
-    if (caja[2] > 0 && caja[3] > 0) wl_region_add(r, caja[0], caja[1], caja[2], caja[3]);
+    if (!hud.state().padDeskHints && caja[2] > 0 && caja[3] > 0) wl_region_add(r, caja[0], caja[1], caja[2], caja[3]);
     wl_surface_set_input_region(surf, r);  /* empty box = nothing is clicked here: everything goes through */
     if (raya[2] > 0 && raya[3] > 0) {   /* (the blur's region, below, is only the card: another one is sent for the input) */
       struct wl_region *r2 = wl_compositor_create_region(comp);
@@ -1354,7 +1354,14 @@ struct Overlay::Impl {
      leave their boxes. */
   bool ajustaGeometria() {
     float ax = 0, ay = 0, aw = 0, ah = 0;
-    if (!hud.flotanteBounds(&ax, &ay, &aw, &ah)) return false;
+    const bool fullPanel = hud.state().panel && hud.state().marco && !hud.state().marcoVentana;
+    // A full-screen panel can draw the preview split and the controller guide outside its settings column.
+    if (fullPanel) {
+      aw = (float)anchoE;
+      ah = (float)altoE;
+    } else if (!hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
+      return false;
+    }
     const float holgura = 4.0f * (float)std::max(1.0, escala);   /* for the smooth edge */
     ax -= holgura;
     ay -= holgura;
@@ -2466,9 +2473,11 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 
 Hud &Overlay::hud() { return d->hud; }
 
-void Overlay::showPadHints(bool keyboard, bool keyboardUp) {
+void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed) {
   if (!d) return;
   d->hud.state().padDeskHints = true, d->hud.state().padDeskKeyboard = keyboard, d->hud.state().padDeskKeyboardUp = keyboardUp;
+  d->hud.state().padDeskVideo = video;
+  d->hud.state().padGuideCollapsed = collapsed;
   showAsk(std::string(), std::string());
   d->hud.state().ask = false;   /* the card's buttons are not there: nothing is clicked in it */
   d->pintar();

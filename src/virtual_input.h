@@ -24,6 +24,7 @@ public:
   void button(int code, bool down);   /* BTN_LEFT, BTN_RIGHT, BTN_MIDDLE */
   /* vertical scroll in 120ths of a notch (positive = up, as the wheel turned away from the user); the whole notches go too */
   void wheel(int units);
+  void hwheel(int units);   /* (2.0) sideways, in 120ths too (positive = to the right) */
   void key(int code, bool down);      /* KEY_* */
   void tap(int code) { key(code, true), key(code, false); }
   /* everything that is down goes up (the controller was handed to a game, or the mode was turned off) */
@@ -31,6 +32,6 @@ public:
 
 private:
   int mouse_ = -1, keys_ = -1;
-  int wheelRest_ = 0;
+  int wheelRest_ = 0, hwheelRest_ = 0;
   bool down_[768] = {};
 };

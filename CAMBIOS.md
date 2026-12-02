@@ -3,6 +3,15 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## En preparación
+
+- CRT Beam en Automático usa el refresco activo del monitor, incluso si el vídeo llega a otro ritmo. El brillo, la gamma y el barrido siguen siendo ajustables.
+- Los hubs de vídeo y juego abren Efectos junto al engrane, con el perfil correspondiente a la izquierda y la comparación en vivo. Con el mando, los gatillos mueven la raya y B vuelve al vídeo o al juego.
+- El stick izquierdo mueve el cursor, la cruceta selecciona y el stick derecho recorre las páginas. Durante el vídeo, LT y RT hacen scroll y LB y RB cambian el volumen. Vista abre y oculta la guía del borde derecho, con los controles del escritorio, los vídeos o el hub sobre un juego. El botón central abre y cierra el hub principal en el escritorio, Full 3D y la reproducción en ShaderHub 2D.
+- En los juegos, el botón central abre el hub del juego. Una pulsación de Vista se queda en el juego y dos seguidas entregan el mando al hub con la guía visible.
+- Si un vídeo sigue ocupando el monitor al mover el foco a otra pantalla, la captura pasa automáticamente a ese monitor. Al volver al vídeo se recupera la captura de su ventana.
+- El visor confirma durante más tiempo si un vídeo trae dos vistas y compara también el centro de ambas mitades. Si deja de encontrar dos imágenes compatibles, regresa al vídeo normal. Una elección manual conserva el formato elegido.
+
 ## Versión 2.5: ajustes de YouTube y regreso continuo a Full 3D (v2.5)
 
 - YouTube tiene sus propios ajustes de profundidad, reescalado y generación de cuadros en el hub. Los demás vídeos conservan sus ajustes generales.

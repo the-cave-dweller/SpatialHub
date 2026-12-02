@@ -317,8 +317,10 @@ struct VkUi {
   std::unique_ptr<Gamepads> pads;
   bool padOn = true, padEast = false, padOpening = false, padGive = false, padToPanel = false;
   double padToPanelAt = -1.0;   /* when it was handed to the panel: until it is seen running (or 3 s), it is not taken for closed */
+  double padPointerAt = -1.0;
   bool padPanelSeen = false;
   pad::GuideTap guideTap;
+  pad::ViewDoubleTap gameViewTap;
   bool suavizado = true;     /* the split button sets it smoothed (the program's settings remove it) */
   bool suavizadoAuto = false; /* ...or the separation's meter decides it by itself (v0.88) */
   std::string modoElegido;   /* "conv" / "sbs" / "tb": with which kind of 3D the «do not ask again» is stored */
@@ -392,7 +394,7 @@ void printTuning(const VkUi &ui, const char *what) {
    detached so that it lives on its own, and pressing the gear again closes it. The pill's gear opens it and, since v0.94,
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
-static void abrirPanelDeAjustes(bool fromPad = false) {
+static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer = nullptr) {
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
   const std::string exe = n > 0 ? std::string(propio, (size_t)n) : std::string("odysseyvk");
@@ -407,6 +409,10 @@ static void abrirPanelDeAjustes(bool fromPad = false) {
     /* (1.98) and from the controller: the panel takes it and shows its focus ring at once */
     std::vector<std::string> args = {"--desde-pastilla"};
     if (fromPad) args.push_back("--mando");
+    if (effectsViewer) {
+      if (effectsViewer->esJuego == 1) args.insert(args.end(), {"--game-effects", effectsViewer->appJuego});
+      else args.push_back("--video-effects");
+    }
     if (!g_pantallaVisor.empty()) args.push_back("--pantalla"), args.push_back(g_pantallaVisor);
     execPanelDeAjustes(args);
     (void)exe;
@@ -1062,7 +1068,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     char num[64];
     std::snprintf(num, sizeof num, "%.1f", g_fpsVisto);
     s += std::string("fps = ") + num + "\n";
-    std::snprintf(num, sizeof num, "%.0f", g_hzPanel);
+    std::snprintf(num, sizeof num, "%.3f", g_hzPanel);
     s += std::string("hz_panel = ") + num + "\n";   /* (v1.25) how far ShaderBeam's Hz slider goes */
     /* (v1.70) ShaderBeam by itself: the frames that arrive, by how many come out of each, the CRT's Hz (0 not needed, -1 this panel cannot
        without flicker, -2 its pace is being looked for) and how many times each one is lit */
@@ -1509,7 +1515,8 @@ static void cambioCapa(VkUi &ui, bool puesta, const char *fuente) {
   else if (!puesta) devolverCursor(ui, fuente);
   /* (1.98) hidden however it was (`ctl capa`, the panel's Guide), the controller goes back to the game */
   if (!puesta && ui.hud.state().pad) {
-    ui.hud.state().pad = false;
+    ui.hud.state().pad = ui.hud.state().padPointer = false;
+    ui.dragging = Hud::HitNone;
     ui.padGive = true;
   }
 }
@@ -1986,6 +1993,7 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
   if (st.menuFg) st.menuFg = false, ui.inputChanged = true;
   switch (hit) {
     case Hud::Hit3D:
+      ui.modoTocado = true;
       ui.hud.toggle3D();
       printTuning(ui, "3D/2D");
       break;
@@ -2094,7 +2102,7 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     case Hud::HitModoNormal:
     case Hud::HitModoDividido:
     case Hud::HitModoSuave: {
-      ui.modoTocado = true;   /* (v1.18) when the detector asks for it too: by then it has already decided */
+      ui.modoTocado = true;
       /* the pill's icon buttons: changing the kind of 3D without leaving the video. The real change (turning the converter
          on or off, giving it the whole image or only the left one) is made by the viewer's loop, which is the one that has
          the network. */
@@ -2158,6 +2166,9 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     case Hud::HitP2dFg: atajoHub(ui, "fg", "pastilla"); break;
     case Hud::HitP2dFgMenos: atajoHub(ui, "fg-", "pastilla"); break;
     case Hud::HitP2dFgMas: atajoHub(ui, "fg+", "pastilla"); break;
+    case Hud::HitEffectsEditor:
+      abrirPanelDeAjustes(false, &ui);
+      break;
     case Hud::HitEngranaje: {
       /* the pill's gear: the settings panel, on top of the video */
       abrirPanelDeAjustes();
@@ -2391,7 +2402,9 @@ static void padOpen(VkUi &ui, const char *source) {
     cambioCapa(ui, true, source);
     ui.padOpening = false;
   }
+  ui.gameViewTap.reset();
   st.pad = true;
+  st.padPointer = false;
   st.padConfirmEast = ui.padEast;
   ui.padGive = false;
   ui.hud.padHome();
@@ -2406,6 +2419,8 @@ static void padClose(VkUi &ui, const char *source) {
   Hud::State &st = ui.hud.state();
   st.menuNormal = st.menuRendimiento = st.menuFg = false;
   st.pad = false;
+  st.padPointer = false;
+  ui.dragging = Hud::HitNone;
   ui.padGive = true;
   if (st.overlayOn) cambioCapa(ui, false, source);
   ui.inputChanged = true;
@@ -2414,18 +2429,19 @@ static void padClose(VkUi &ui, const char *source) {
 }
 
 /* the settings panel, from the controller: it takes it (it reads it itself) */
-static void padSettings(VkUi &ui) {
+static void padSettings(VkUi &ui, bool openEffects = false) {
   ui.padToPanel = true, ui.padPanelSeen = false;
   ui.padToPanelAt = glfwGetTime();
   ui.padGive = true;
-  ui.hud.state().pad = false;
+  ui.hud.state().pad = ui.hud.state().padPointer = false;
+  ui.dragging = Hud::HitNone;
   ui.hud.state().menuFg = false;
-  abrirPanelDeAjustes(true);
-  std::printf("[mando] the settings panel takes the controller\n");
+  abrirPanelDeAjustes(true, openEffects ? &ui : nullptr);
+  std::printf("[mando] the %s panel takes the controller\n", openEffects ? "effects" : "settings");
   std::fflush(stdout);
 }
 
-static void padEvent(VkUi &ui, const pad::Event &e) {
+static void padEvent(VkUi &ui, const pad::Event &e, double now) {
   Hud::State &st = ui.hud.state();
   /* the central button, on letting it go: the game and Steam saw the whole press that opens the hub, and none of the one that closes it.
      Not when it was a chord (another button went down meanwhile: Steam's) */
@@ -2434,8 +2450,18 @@ static void padEvent(VkUi &ui, const pad::Event &e) {
     else padOpen(ui, "central button");
     return;
   }
+  if (!st.pad) {
+    if (ui.esJuego == 1 && ui.gameViewTap.step(e, now)) {
+      st.padGuideCollapsed = false;
+      padOpen(ui, "View twice");
+    }
+    return;
+  }
   if (e.button == pad::Guide) return;
-  if (!st.pad || e.kind == pad::Event::Release) return;
+  if (e.kind == pad::Event::Release) {
+    if (st.padPointer && e.button == pad::A) ui.dragging = Hud::HitNone;
+    return;
+  }
   const bool again = e.kind == pad::Event::Repeat;
   ui.inputChanged = true;
   switch (e.button) {
@@ -2443,6 +2469,8 @@ static void padEvent(VkUi &ui, const pad::Event &e) {
     case pad::Down:
     case pad::Left:
     case pad::Right: {
+      st.padPointer = false;
+      ui.dragging = Hud::HitNone;
       const int dx = e.button == pad::Left ? -1 : e.button == pad::Right ? 1 : 0, dy = e.button == pad::Up ? -1 : e.button == pad::Down ? 1 : 0;
       Hud::PadTarget t;
       /* left and right on a slider move it (up and down go on to the next control) */
@@ -2452,9 +2480,14 @@ static void padEvent(VkUi &ui, const pad::Event &e) {
     }
     case pad::A: {
       Hud::PadTarget t;
-      if (again || !ui.hud.padCurrent(&t) || t.slider) break;
-      if (t.hit == Hud::HitEngranaje) {
-        padSettings(ui);
+      if (again) break;
+      if (st.padPointer) {
+        ui.mx = st.padPointerX * ui.hud.scale();
+        ui.my = st.padPointerY * ui.hud.scale();
+        t.hit = ui.hud.hit((float)ui.mx, (float)ui.my);
+      } else if (!ui.hud.padCurrent(&t) || t.slider) break;
+      if (t.hit == Hud::HitEngranaje || t.hit == Hud::HitEffectsEditor) {
+        padSettings(ui, t.hit == Hud::HitEffectsEditor);
         break;
       }
       /* the cross: the viewer leaves, and the controller goes back to the game on closing it (once A is let go) */
@@ -2480,6 +2513,9 @@ static void padEvent(VkUi &ui, const pad::Event &e) {
     case pad::RB:
       if (!again) ui.hud.padGroup(e.button == pad::RB ? 1 : -1);
       break;
+    case pad::View:
+      if (!again) st.padGuideCollapsed = !st.padGuideCollapsed;
+      break;
     case pad::Menu:
       if (!again && st.engranaje) padSettings(ui);
       break;
@@ -2499,6 +2535,7 @@ static void padStep(VkUi &ui, double now) {
   }
   if (!ui.pads) {
     ui.pads = std::make_unique<Gamepads>();
+    ui.pads->leftStickArrows(false);
     ui.pads->confirmEast(ui.padEast);
   }
   std::vector<pad::Event> evs;
@@ -2513,7 +2550,7 @@ static void padStep(VkUi &ui, double now) {
   const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
   if (panel || starting) {
     if (st.pad) {   /* a panel opened by the mouse: it answers the central button itself */
-      st.pad = false;
+      st.pad = st.padPointer = false;
       ui.padGive = true;
     }
     evs.clear();
@@ -2535,7 +2572,36 @@ static void padStep(VkUi &ui, double now) {
     ui.padGive = false;
     ui.pads->grab(false);
   }
-  for (const pad::Event &e : evs) padEvent(ui, e);
+  const double dt = ui.padPointerAt >= 0.0 ? std::min(0.05, now - ui.padPointerAt) : 0.0;
+  ui.padPointerAt = now;
+  if (st.pad && dt > 0.0) {
+    float x = 0.0f, y = 0.0f;
+    ui.pads->leftStick(&x, &y);
+    const float tilt = std::hypot(x, y);
+    if (tilt > 0.18f) {
+      const float scale = ui.hud.scale();
+      if (!st.padPointer) {
+#ifdef HAVE_WAYLAND_WM
+        st.padPointerStyle = Overlay::cursorStyle();
+#endif
+        Hud::PadTarget item;
+        const bool focused = ui.hud.padCurrent(&item);
+        st.padPointerX = focused ? item.x + item.w * 0.5f : ui.fbW * 0.5f / scale;
+        st.padPointerY = focused ? item.y + item.h * 0.5f : ui.fbH * 0.5f / scale;
+        st.padPointer = true;
+      }
+      const float travel = (std::min(tilt, 1.0f) - 0.18f) / 0.82f;
+      const float distance = (float)dt * (60.0f + 1300.0f * travel * travel) / tilt;
+      st.padPointerX = std::clamp(st.padPointerX + x * distance, 0.0f, ui.fbW / scale);
+      st.padPointerY = std::clamp(st.padPointerY + y * distance, 0.0f, ui.fbH / scale);
+      ui.mx = st.padPointerX * scale;
+      ui.my = st.padPointerY * scale;
+      ui.hud.setMouse((float)ui.mx, (float)ui.my);
+      if (ui.dragging != Hud::HitNone) ui.hud.dragTo(ui.dragging, (float)ui.mx);
+      ui.inputChanged = true;
+    }
+  }
+  for (const pad::Event &e : evs) padEvent(ui, e, now);
 }
 
 /* reads serve.conf's shortcuts (v1.09): the local key's map and the pill's line */
@@ -2719,6 +2785,7 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
       std::fflush(stdout);
       return;
     }
+    ui->modoTocado = true;
     ui->convToggle = true;   /* the viewer's loop turns the converter on or off */
     return;
   }
@@ -2729,6 +2796,7 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
     return;
   }
   if (key == GLFW_KEY_M) {
+    ui->modoTocado = true;
     Hud::State &st = ui->hud.state();
     if (!st.weaveOn) {
       st.weaveOn = true;
@@ -3443,7 +3511,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   }
   bool monitorVideo = false, videoCaptureChanging = false;
   auto askCapture = [&](std::string *e) {
-    if (opts.desktop || monitorVideo) return cap.startOutput(opts.desktop ? opts.output : rig.output, e);
+    if (opts.desktop || monitorVideo) return cap.startOutput(!opts.output.empty() ? opts.output : rig.output, e);
     return cap.start(opts.captureUuid, e);
   };
   BombaCaptura bomba;
@@ -3847,6 +3915,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* (v1.18) ShaderHub (shaderhub.h): the depth network is not loaded on starting, but the first time a set effect reads it
      (convPendiente); and with its performance mode (shRend), it is neither loaded nor run and those effects are left out */
   const bool esShaderHub = kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler;
+  const bool guideOpensMainHub = std::getenv("ODYSSEYVK_MAIN_HUB_GUIDE") != nullptr;
   bool shRend = esShaderHub && shaderhub::rendimiento();
   ui.hud.state().p2dRendimiento = shRend;
   [[maybe_unused]] bool convPendiente = false;
@@ -4787,10 +4856,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_WAYLAND_WM
   double nextFullscreenCheck = 0.0;
   bool videoWasFullscreen = false;
+  const bool managedVideo = std::getenv("ODYSSEYVK_SERVE_VIDEO") != nullptr;
+  const std::string captureOutput = !opts.output.empty() ? opts.output : rig.output;
   const char *monitorVideoEnv = entornoOdyssey("ODYSSEYVK_MONITOR_VIDEO_CAPTURE");
-  const bool tryMonitorVideo = monitorVideoEnv && monitorVideoEnv[0] == '1';
   const char *compareEnv = entornoOdyssey("ODYSSEYVK_COMPARE_CAPTURE");
-  const bool compareCapture = !tryMonitorVideo && compareEnv && compareEnv[0] == '1';
+  const bool compareRequested = compareEnv && compareEnv[0] == '1';
+  const bool tryMonitorVideo = monitorVideoEnv ? monitorVideoEnv[0] == '1' : !compareRequested;
+  const bool compareCapture = !tryMonitorVideo && compareRequested;
   std::atomic<bool> cancelComparison{true};
   std::future<bool> captureComparison;
   bool comparedCapture = false, comparedThisFocusLoss = false;
@@ -4804,7 +4876,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (eligible && !comparedCapture && !comparedThisFocusLoss && !captureComparison.valid()) {
       comparedThisFocusLoss = true;
       cancelComparison = false;
-      captureComparison = std::async(std::launch::async, compareOutputCadence, std::cref(cap), rig.output, std::cref(cancelComparison));
+      captureComparison = std::async(std::launch::async, compareOutputCadence, std::cref(cap), captureOutput, std::cref(cancelComparison));
     }
   };
   double windowSampleAt = -1.0, checkVideoStackAt = 0.0, monitorFrameAt = -1.0, monitorSampleAt = -1.0;
@@ -4902,6 +4974,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* Keep the displayed video buffer and the monitor's state until a desktop frame and map are ready. */
     returnAt = glfwGetTime();
     opts.desktop = true;
+    ui.pads.reset();
     monitorVideo = videoCaptureChanging = false;
     /* The outgoing video may have marked the viewer hidden as its window left fullscreen. */
     apartado = elHubDiceOculto = false;
@@ -5036,7 +5109,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* (1.98) a controller's button, pressed and let go: `mando:guide`, `mando:down`, `mando:a`, `mando:rb`... (gamepad.h) */
           const int b = pad::fromName(tok.substr(6));
           std::printf("[mando] test press: %s\n", b >= 0 ? pad::name(b) : "unknown button");
-          if (b >= 0) padEvent(ui, {(pad::Button)b, pad::Event::Press}), padEvent(ui, {(pad::Button)b, pad::Event::Release});
+          if (b >= 0) {
+            const double pressedAt = glfwGetTime();
+            padEvent(ui, {(pad::Button)b, pad::Event::Press}, pressedAt);
+            padEvent(ui, {(pad::Button)b, pad::Event::Release}, pressedAt);
+          }
           Hud::PadTarget t;
           if (ui.hud.padCurrent(&t)) std::printf("[mando] focus: hit %d row %d sub %d\n", (int)t.hit, t.item, t.sub);
           std::fflush(stdout);
@@ -5104,23 +5181,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     glfwPollEvents();
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
     // A closed tab may change the capture size and title before the service notices the fullscreen exit.
-    const bool watchVideo = opts.desktopReturn && !opts.desktop && !ui.exitVideo && !ui.entregada && !ui.entregar &&
-                            haveCap && wv.fuenteReal();
+    const bool watchCapture = (managedVideo || opts.desktopReturn) && (tryMonitorVideo || compareCapture);
+    const bool watchVideo = (opts.desktopReturn || watchCapture) && !opts.desktop && !ui.exitVideo &&
+                            !ui.entregada && !ui.entregar && haveCap && wv.fuenteReal();
     if (watchVideo && glfwGetTime() >= nextFullscreenCheck) {
       nextFullscreenCheck = glfwGetTime() + 0.03;
       WindowInfo video;
       bool backgroundVideo = false;
       if (monitorVentanas(ui)) {
         const bool fullscreen = ui.wm.find(opts.captureUuid, video) && video.mapped && video.fullscreen();
-        if (videoWasFullscreen && !fullscreen) {
+        if (opts.desktopReturn && videoWasFullscreen && !fullscreen) {
           std::printf("[full3d] the YouTube window left fullscreen; keeping the last video frame\n");
           std::fflush(stdout);
           ui.exitVideo = true;
         }
         if (fullscreen && wv.fuenteAncho() == W && wv.fuenteAlto() == H) videoWasFullscreen = true;
-        backgroundVideo = (tryMonitorVideo || (compareCapture && !comparedCapture)) && fullscreen && videoWasFullscreen && ui.youtube &&
-                          !ui.hud.state().pad && !ui.padToPanel && !settingsPanelOpen() &&
-                          videoFillsOutputWithFocusElsewhere(ui.wm, video, rig.output);
+        backgroundVideo = watchCapture && (tryMonitorVideo || !comparedCapture) && fullscreen && videoWasFullscreen &&
+                          !ui.hud.state().pad && !ui.padToPanel &&
+                          videoFillsOutputWithFocusElsewhere(ui.wm, video, captureOutput) && !settingsPanelOpen();
       }
       if (compareCapture) updateCaptureComparison(backgroundVideo);
       if (tryMonitorVideo) updateMonitorVideo(video, backgroundVideo, glfwGetTime());
@@ -5142,7 +5220,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #endif
     /* (1.98) the controller: its central button opens the hub, and while open the hub has it */
-    if (!opts.noHud) padStep(ui, glfwGetTime());
+    if (!opts.noHud && !opts.desktop && !guideOpensMainHub) padStep(ui, glfwGetTime());
     /* the global shortcuts the user has pressed since the previous frame */
     if (atajos.abierto()) {
       for (const std::string &cual : atajos.pulsados()) atajoHub(ui, cual, "atajo global");
@@ -6569,6 +6647,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         tHaz = glfwGetTime();
         static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
         const bool esVideoHaz = !forzado && ui.esJuego == 0;
+        ui.hud.state().effectsButton = !opts.desktop && !opts.noHud && kind == SourceKind::Capture && ui.esJuego >= 0;
         const bool esJuego = forzado || ui.esJuego == 1 || esVideoHaz;   /* «there is someone to read the beam for» */
         const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                         : (esVideoHaz ? std::string(efectos::kVideos) : ui.appJuego);
@@ -6598,8 +6677,20 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const double v = e ? std::atof(e) : 0.0;
           return (v >= 30.0 && v <= 1000.0) ? v : 0.0;
         }();
-        /* (v1.71) by hand and in the simple BFI, the rounded ones: the BFI's divisor and the panel's text come from them */
-        g_hzPanel = kHzPanelHaz > 0.0 ? kHzPanelHaz : hazLeido.porSiSolo() ? exactHz(hz) : hz > 0 ? (double)hz : 60.0;
+        g_hzPanel = hz > 0 ? (double)hz : 60.0;
+        if (kHzPanelHaz > 0.0) {
+          g_hzPanel = kHzPanelHaz;
+        } else if (hazLeido.puesto && hazLeido.followsOutput()) {
+          if (const GLFWvidmode *activeMode = glfwGetVideoMode(mon); activeMode && activeMode->refreshRate > 0)
+            g_hzPanel = activeMode->refreshRate;
+#ifdef HAVE_WAYLAND_WM
+          // The Wayland mode event carries millihertz. GLFW rounds it to whole hertz.
+          if (monitorVentanas(ui)) {
+            const double exact = ui.wm.refreshHz(g_pantallaVisor);
+            if (exact >= 30.0 && exact <= 1000.0) g_hzPanel = exact;
+          }
+#endif
+        }
         wv.ponerHaz(hazLeido, g_hzPanel);
       }
     }
@@ -6922,7 +7013,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           monitorSampleAt = now;
           monitorCountAtSample = cap.frameCount();
           monitorFramesUsed = 0;
-          std::printf("[video capture] first monitor frame on %s (%dx%d)\n", rig.output.c_str(), W, H);
+          std::printf("[video capture] first monitor frame on %s (%dx%d)\n", captureOutput.c_str(), W, H);
           std::fflush(stdout);
         } else if (now - monitorSampleAt >= 3.0) {
           const uint64_t captured = cap.frameCount();
@@ -7627,6 +7718,37 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        halves do not match are looked for: there the player painted its bar across and those rows are woven in 2D with the
        whole frame. `barra_2d = no` in serve.conf turns it off; `barra_2d = entera` leaves those rows as they come (the
        strip from v0.81 to v0.89, with the video's two halves behind the bar). */
+#ifdef HAVE_ORT
+    static DetectorTipo videoFormat;
+    static bool readingFormat = false;
+    static std::vector<uint8_t> formatFrame;
+    static int normalDepth = 55, normalPopout = 50;
+    static uint64_t sampledFormatFrame = 0;
+    Hud::State &videoHud = ui.hud.state();
+    const bool watchFormat = opts.detectar && !opts.desktop && !ui.modoTocado && !videoHud.pastilla2D &&
+                             videoHud.weaveOn && !videoHud.ask && !ui.modoPedido &&
+                             (videoFormat.format != 0 || videoHud.modo3d == 1);
+    videoFormat.activo = watchFormat;
+    auto checkVideoFormat = [&](const std::vector<uint8_t> &pixels, int size, const DetectorBarra::Medida *bar = nullptr) {
+      if (!videoFormat.due(now) || sampledFormatFrame == lastFrameCount) return;
+      sampledFormatFrame = lastFrameCount;
+      const bool matches = bar ? bar->dividido : sideBySideCentreMatches(pixels.data(), size, size);
+      int detected = 0;
+      if (!videoFormat.muestra(pixels.data(), size, now, detected, matches)) return;
+      const int mode = detected == 0 ? 1 : detected == 2 && ui.suavizado && !ui.suavizadoAuto ? 3 : 2;
+      if (detected != 0) {
+        normalDepth = videoHud.depth;
+        normalPopout = videoHud.popout;
+        if (mode == 2) videoHud.depth = 50, videoHud.popout = 0;
+      } else {
+        videoHud.depth = normalDepth;
+        videoHud.popout = normalPopout;
+      }
+      ui.tune.topBottom = detected == 4;
+      ui.modoPedido = mode;
+      ui.inputChanged = true;
+    };
+#endif
     {
       static const bool kBarra = [] {
         const char *e = entornoOdyssey("ODYSSEYVK_BARRA_2D");
@@ -7743,6 +7865,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             }
           }
           const Filas2D f = detector.analizar(chica.data(), lado, lado, now, &med);
+#ifdef HAVE_ORT
+          if (watchFormat && videoFormat.format != 0) checkVideoFormat(chica, lado, &med);
+#endif
           wv.setFilas2D(f.arriba, f.abajo);
           if (kProporcion && proporcion.analizar(chica.data(), lado, fbH > 0 ? (float)fbW / (float)fbH : 16.0f / 9.0f, now)) {
             if (proporcion.completo)
@@ -7956,7 +8081,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::fflush(stdout);
       }
     }
-    if (convActivo && redHaceFalta && red.ready() && wv.converterReady()) {
+    if (readingFormat) {
+      if (wv.tomarChico(formatFrame)) {
+        readingFormat = false;
+        if (watchFormat) checkVideoFormat(formatFrame, wv.converterSize());
+      } else if (!wv.chicoPendiente()) {
+        readingFormat = false;
+      }
+    }
+    // The normal converter's sample contains the whole frame. Split modes may need their own asynchronous copy.
+    if (watchFormat && !ui.modoPedido && videoFormat.format != 0 && newSource && videoFormat.due(now) &&
+        !wv.chicoPendiente() && wv.converterReady()) {
+      std::string error;
+      readingFormat = wv.pedirChico(&error, nullptr, true);
+    }
+    if (!readingFormat && convActivo && redHaceFalta && red.ready() && wv.converterReady()) {
       if (std::getenv("ODYSSEY_CONV")) {
         static long long dep = 0;
         if (++dep % 200 == 0)
@@ -8070,28 +8209,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::string cerr;
         const bool leido = chico.size() == (size_t)wv.converterSize() * (size_t)wv.converterSize() * 4u;
         if (leido) {
-          /* the kind of video (experimental branch): if it comes out split, it is changed as with the pill's button.
-             (v1.18) It is no longer looked at only in the first seconds (tipovideo.h): while the video stays in «normal» on
-             its own it keeps being looked at, and it is left as soon as something else changes the mode (the pill, a key,
-             flat 2D) or the network goes on to see only half the image */
-          static DetectorTipo detector;
-          if (opts.detectar && !detector.decidido) {
-            detector.activo = true;
-            const bool enNormal = ui.hud.state().modo3d == 1 && ui.hud.state().weaveOn && !wv.mediaFuente() && !ui.modoPedido;
-            if (ui.modoTocado || !enNormal) {
-              if (ui.modoTocado || detector.ventanas > 0 || ui.hud.state().modo3d != 1) {
-                std::printf("[tipo] el modo se cambio a mano: ya no se mira el tipo de video\n");
-                std::fflush(stdout);
-                detector.parar();
-              }
-            } else {
-              int tipo = 0;
-              if (detector.muestra(chico.data(), wv.converterSize(), now, tipo) && tipo != 0) {
-                applyHit(ui, Hud::HitModoDividido);
-                if (tipo == 4) ui.tune.topBottom = true;
-              }
-            }
-          }
+          if (watchFormat && videoFormat.format == 0 && !wv.mediaFuente())
+            checkVideoFormat(chico, wv.converterSize());
           /* The two planes' hardness can be raised or lowered with `g`/`v` in the middle of the film: it is passed to the
              network right before launching the pass, which is the only moment its thread is free and there are not two
              places touching the same number. */

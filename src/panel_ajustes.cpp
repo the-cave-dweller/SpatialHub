@@ -116,6 +116,8 @@ int cmdAjustes(int argc, char **argv) {
     }
   }
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
+  bool videoEffectsPage = false, gameEffectsPage = false;
+  std::string effectsGame;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --desde N: with a page (Efectos, Fondos), where its way back leads */
   std::string volcado, pista;
@@ -125,6 +127,11 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--grande") forzarGrande = true;   /* to try the 3D's size without a video */
     else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
     else if (a == "--mando") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
+    else if (a == "--video-effects") videoEffectsPage = true;
+    else if (a == "--game-effects" && i + 1 < argc) {
+      gameEffectsPage = true;
+      effectsGame = argv[++i];
+    }
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
     else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::max(0, std::min(6, std::atoi(argv[++i])));   /* (2.2) Fondos (6) too: it came back as Efectos */
@@ -140,6 +147,7 @@ int cmdAjustes(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
   };
+  const bool effectsPage = videoEffectsPage || gameEffectsPage;
   const double tA0 = relojA();
   double msArranque = -1.0;
   {
@@ -236,12 +244,13 @@ int cmdAjustes(int argc, char **argv) {
       for (int k = 0; k < 4; k++) st.vistaRaya[k] = std::max(0.04f, std::min(0.96f, r[k]));
   }
   /* (2.2) a pin left on Efectos or Fondos, from when they were tabs, is not followed: they are pages now */
-  st.pestana = pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion || Hud::isPage(st.pestanaInicio) ? 0 : st.pestanaInicio);
+  st.pestana = effectsPage ? 5 : pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion || Hud::isPage(st.pestanaInicio) ? 0 : st.pestanaInicio);
+  st.effectsFromViewer = effectsPage;
   st.pageFrom = pestanaPedida >= 0 && Hud::isPage(pestanaPedida) ? pageFromAsked : -1;
   st.version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
   st.desdePastilla = desdePastilla || entornoOdyssey("ODYSSEYVK_DESDE_PASTILLA");   /* (v1.16) the back arrow */
   /* (v1.16) vkDaedalus style, full screen; ODYSSEYVK_PANEL_VIEJO=1 leaves the earlier floating panel */
-  st.marco = !(entornoOdyssey("ODYSSEYVK_PANEL_VIEJO") && entornoOdyssey("ODYSSEYVK_PANEL_VIEJO")[0] == '1');
+  st.marco = effectsPage || !(entornoOdyssey("ODYSSEYVK_PANEL_VIEJO") && entornoOdyssey("ODYSSEYVK_PANEL_VIEJO")[0] == '1');
   /* (v1.18) the appearance is made by the compositor if it can (Overlay::aparicion): the panel is painted once, already
      whole, and it is the compositor that brings it down and fades it. Otherwise, the earlier way: `aparicion` from 0 to 1
      and repainting on each frame */
@@ -375,15 +384,19 @@ int cmdAjustes(int argc, char **argv) {
       for (const WindowInfo &w : wmPanel.windows())
         if (w.uuid == ven->second && sesionDeJuego) juegoUuid = w.uuid, juegoApp = w.appId;
     if (!juegoActual.empty()) std::printf("[ajustes] dentro del juego %s: Integraciones en gris y en Juegos solo el suyo\n", juegoActual.c_str());
+    if (videoEffectsPage) juegoActual.clear(), juegoUuid.clear(), juegoApp.clear();
+    if (gameEffectsPage) juegoActual = effectsGame;
     prefs::juegoDelPanel(juegoActual);   /* (v1.18) the effects tab offers its own */
     /* (v1.18) the viewer, underneath, paints the effects view: over a game and, now, over a video (which carries its own:
        the Efectos tab then opens on the videos') */
-    st.vistaEnVivo = haySesion;
-    if (haySesion && juegoActual.empty() && !sesionDeJuego) prefs::efectosDe(efectos::kVideos);
-    sobreVideoPanel = haySesion && juegoActual.empty() && !sesionDeJuego;
+    st.vistaEnVivo = haySesion || effectsPage;
+    sobreVideoPanel = !gameEffectsPage && (videoEffectsPage || (haySesion && juegoActual.empty() && !sesionDeJuego));
+    if (sobreVideoPanel) prefs::efectosDe(efectos::kVideos);
+    else if (gameEffectsPage) prefs::efectosDe(effectsGame.empty() ? "*" : effectsGame);
     prefs::sobreVideo(sobreVideoPanel);
+    st.videoEffects = sobreVideoPanel;
   }
-  if (!juegoUuid.empty() || haySesion) {
+  if (!juegoUuid.empty() || haySesion || effectsPage) {
     sinIntegraciones = true;   /* (v1.16) the active window is a game, or there is a 3D session */
     rellenar();
   }
@@ -392,9 +405,13 @@ int cmdAjustes(int argc, char **argv) {
     st.pestana = 0;
     rellenar();
   }
+  if (st.pestana == 0 && st.sin3D) {
+    st.pestana = sobreVideoPanel ? 2 : 3;
+    rellenar();
+  }
   /* the pin (experimental branch): pinned on top, without a veil and with the keyboard on demand */
   st.fijado = st.marco ? false : panelFijado();   /* (v1.16) full screen there is no pin */
-  const bool keepWindowFocus = fromPad || !juegoUuid.empty();
+  const bool keepWindowFocus = fromPad || effectsPage || !juegoUuid.empty();
   auto panelKeyboardMode = [&] {
     const bool editing = !prefs::capturando().empty() || prefs::editandoTexto();
     if (keepWindowFocus) return editing ? 1 : 0;
@@ -403,7 +420,7 @@ int cmdAjustes(int argc, char **argv) {
   };
   /* (v1.16) full screen on the desktop too (Rodolfo: «make the desktop version fullscreen again by
      default»); ODYSSEYVK_PANEL_VENTANA=1 leaves it in the window that moves by its bar */
-  st.marcoVentana = st.marco && !haySesion && juegoUuid.empty() && entornoOdyssey("ODYSSEYVK_PANEL_VENTANA");
+  st.marcoVentana = st.marco && !haySesion && !effectsPage && juegoUuid.empty() && entornoOdyssey("ODYSSEYVK_PANEL_VENTANA");
   /* and the panel's accent, KDE's highlight colour */
   colorResaltadoKde(st.acentoPanel);
   const bool quiereVelo = !juegoUuid.empty() || entornoOdyssey("ODYSSEYVK_VELO") != nullptr;
@@ -543,10 +560,25 @@ int cmdAjustes(int argc, char **argv) {
   std::unique_ptr<Gamepads> pads;
   if (prefs::leer().mando && !(entornoOdyssey("ODYSSEYVK_MANDO") && entornoOdyssey("ODYSSEYVK_MANDO")[0] == '0')) {
     pads = std::make_unique<Gamepads>();
+    pads->leftStickArrows(false);
     pads->confirmEast(prefs::leer().mandoDerecha);
   }
-  bool padHere = false, padPointer = false, padGiveIdle = false, padPointerDown = false;   /* padPointerDown: A held on the pointer (a drag) */   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the right stick moved the mouse pointer last (A clicks under it) */
+  bool padHere = false, padPointer = false, padGiveIdle = false, padPointerDown = false;   /* padPointerDown: A held on the pointer (a drag) */   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the left stick moved the mouse pointer last (A clicks under it) */
   double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0, padPullAt = -1.0;
+  bool previewMoved = false;
+  auto savePreviewSplit = [&] {
+    if (FILE *file = std::fopen(rutaConfigOdyssey("panel-raya").c_str(), "we")) {
+      std::fprintf(file, "%.3f %.3f %.3f %.3f\n", st.vistaRaya[0], st.vistaRaya[1], st.vistaRaya[2], st.vistaRaya[3]);
+      std::fclose(file);
+    }
+    previewMoved = false;
+  };
+  auto backToPlayback = [&] {
+    std::string error;
+    if (!ajuste::escribir({}, {}, {{"capa", "ocultar"}}, &error))
+      std::fprintf(stderr, "[effects] could not hide the viewer controls: %s\n", error.c_str());
+    g_cierraPanel = 1;
+  };
   attract::Head padFace;   /* (1.98) on the 3D monitor, the cover with the focus tilts towards the face */
   bool padSeen = false, padSample = false;
   bool headShared = false;   /* (2.0) the head comes from a viewer that has the camera (headshare.h) */
@@ -1006,11 +1038,7 @@ int cmdAjustes(int argc, char **argv) {
       /* the mouse or the keyboard were used: the ring (and the stick's pointer) step aside until the controller is touched again */
       if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001)
         st.pad = st.padPointer = false, st.padHead = false, padPointer = false, repintar = true, ov.cursorHidden(false);
-      /* the right stick moves the mouse pointer (Rodolfo: «si vas a dejar el cursor deberia poderse mover con el stick derecho»), faster
-         the more it leans: the ring steps aside and A clicks where the pointer is, until the d-pad or the left stick bring it back */
       if (padGiveIdle && pads->idle()) padGiveIdle = false, padEngage(false, "a game starts");
-      /* the triggers scroll the list (Rodolfo: «que en la seccion de juegos los gatillos desplacen arriba y abajo»), faster the harder they
-         are pulled; the ring stays on the screen and the focus goes to what passes under it */
       /* the carousel: up while the controller drives Juegos and it is the chosen view */
       const bool playing = !juegoUuid.empty() || !juegoActual.empty();
       st.padCarouselOk = !playing && (int)juegos.size() >= attract::kLeast;
@@ -1122,8 +1150,21 @@ int cmdAjustes(int argc, char **argv) {
         const double tPull = reloj(), dtPull = padPullAt >= 0.0 ? std::min(0.05, tPull - padPullAt) : 0.0;
         padPullAt = tPull;
         const float pull = (rt > 0.08f ? rt : 0.0f) - (lt > 0.08f ? lt : 0.0f);
-        if (pull != 0.0f && dtPull > 0.0) {
-          const float speed = (pull > 0.0f ? 1.0f : -1.0f) * (120.0f + 2200.0f * std::pow(std::fabs(pull), 1.6f));   /* canvas points per second */
+        const bool compareEffects = (effectsPage || sobreVideoPanel) && st.pestana == 5 && ov.hud().vistaClase() >= 0;
+        if (compareEffects && pull != 0.0f && dtPull > 0.0) {
+          if (ov.hud().movePreviewSplit(pull * (float)dtPull * 0.85f)) {
+            previewMoved = true;
+            ov.touch(), padTouched = ov.lastTouch();
+            repintar = true;
+          }
+        } else if (previewMoved && (pull == 0.0f || !compareEffects)) {
+          savePreviewSplit();
+        }
+        float rx = 0.0f, ry = 0.0f;
+        pads->rightStick(&rx, &ry);
+        if (std::fabs(ry) > 0.18f && dtPull > 0.0) {
+          const float travel = (std::fabs(ry) - 0.18f) / 0.82f;
+          const float speed = std::copysign(120.0f + 2200.0f * std::pow(travel, 1.6f), ry);
           ov.hud().padScroll(speed * (float)dtPull);
           if (st.padPointer) ov.ratonPrueba(0, st.padPointerX, st.padPointerY);   /* what comes under the pointer lights up */
           ov.touch(), padTouched = ov.lastTouch();
@@ -1134,7 +1175,7 @@ int cmdAjustes(int argc, char **argv) {
       }
       if (padHere && !padGiveIdle && !ov.carouselShown()) {
         float rx = 0.0f, ry = 0.0f;
-        pads->rightStick(&rx, &ry);
+        pads->leftStick(&rx, &ry);
         const double tStick = reloj(), dt = padStickAt >= 0.0 ? std::min(0.05, tStick - padStickAt) : 0.0;
         padStickAt = tStick;
         const float m = std::sqrt(rx * rx + ry * ry);
@@ -1148,7 +1189,7 @@ int cmdAjustes(int argc, char **argv) {
             Hud::PadTarget t;
             const bool has = st.pad && ov.hud().padCurrent(&t);
             st.padPointerX = has ? t.x + t.w * 0.5f : vw * 0.5f, st.padPointerY = has ? t.y + t.h * 0.5f : vh * 0.5f;
-            std::printf("[mando] right stick: the panel's pointer, A clicks under it\n");
+            std::printf("[mando] left stick: the panel's pointer, A clicks under it\n");
             std::fflush(stdout);
           }
           const double speed = 1300.0 * std::pow((m - 0.18) / 0.82, 2.0) + 60.0;   /* canvas points per second */
@@ -1166,7 +1207,7 @@ int cmdAjustes(int argc, char **argv) {
         const bool tap = guideTap.step(e);
         if (e.button == pad::Guide) {
           if (!tap) continue;
-          if (!padHere) {
+          if (!padHere && ((!st.sin3D && haySesion) || !juegoUuid.empty()) && !effectsPage) {
             padEngage(true, "central button");
             repintar = true;
             continue;
@@ -1186,6 +1227,8 @@ int cmdAjustes(int argc, char **argv) {
           padPointerDown = false, padTouched = ov.lastTouch(), repintar = true;
           continue;
         }
+        if (!padHere && effectsPage && e.kind == pad::Event::Press)
+          padEngage(true, "effects editor input");
         if (!padHere || padGiveIdle || e.kind == pad::Event::Release) continue;
         ov.touch(), padTouched = ov.lastTouch();
         if (ov.restShown() && !ov.carouselShown()) {   /* the covers at rest go back to their place, like with the mouse */
@@ -1193,8 +1236,12 @@ int cmdAjustes(int argc, char **argv) {
           continue;
         }
         repintar = true;
+        if (e.button == pad::View) {
+          if (e.kind == pad::Event::Press) st.padGuideCollapsed = !st.padGuideCollapsed;
+          continue;
+        }
         if (!st.pad) {
-          if (padPointer && e.button == pad::A) {   /* the pointer moved with the right stick: A is its button, held while A is (it drags) */
+          if (padPointer && e.button == pad::A) {   /* the pointer moved with the left stick: A is its button, held while A is (it drags) */
             std::printf("[mando] A: the button down under the pointer at %.0f,%.0f\n", (double)st.padPointerX, (double)st.padPointerY);
             std::fflush(stdout);
             if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
@@ -1206,7 +1253,7 @@ int cmdAjustes(int argc, char **argv) {
             if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY), padPointerDown = false;
             st.pad = true, st.padPointer = false, padPointer = false;
             ov.cursorHidden(true);
-            continue;
+            if (!pad::isDirection(e.button)) continue;
           }
         }
         const bool again = e.kind == pad::Event::Repeat;
@@ -1296,6 +1343,7 @@ int cmdAjustes(int argc, char **argv) {
             break;
           case pad::B: {
             if (again) break;
+            if ((effectsPage || sobreVideoPanel) && st.pestana == 5) { backToPlayback(); break; }
             if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0) {   /* an open list closes */
               st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
               break;
@@ -1570,6 +1618,8 @@ int cmdAjustes(int argc, char **argv) {
           std::fflush(stdout);
         }
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelBack && effectsPage && st.pestana == 5 && st.pageFrom < 0) {
+        backToPlayback();
       } else if (g.tipo == (int)Hud::HitPanelBack && st.backTo.empty()) {
         /* (2.2) the way back of Efectos and Fondos («‹ Juegos», «‹ 3D», «‹ Ajustes»): to the tab whose button opened them (Rodolfo: «after
            pressing back go back to the games section if you pressed effects, and to the 3d one or settings if you pressed wallpapers»); not
@@ -1656,10 +1706,7 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelRaya) {
         /* (v1.23) a preview's line was released: where it was left is remembered */
-        if (FILE *fr = std::fopen(rutaConfigOdyssey("panel-raya").c_str(), "we")) {
-          std::fprintf(fr, "%.3f %.3f %.3f %.3f\n", st.vistaRaya[0], st.vistaRaya[1], st.vistaRaya[2], st.vistaRaya[3]);
-          std::fclose(fr);
-        }
+        savePreviewSplit();
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelPinPestana) {
         /* (v1.18) a tab's pin: that is the one that opens at first */
@@ -2250,6 +2297,7 @@ int cmdAjustes(int argc, char **argv) {
      reverse of the opening one: MEASURED on 4K, each frame of the whole screen costs ~50 ms on the CPU, so it was 150-165
      ms with 3 stumbling frames. Now the layer is removed as soon as asked */
   const double t0Cierre = reloj();
+  if (previewMoved) savePreviewSplit();
   /* (1.98) the controller goes back to the game once nothing is held: the release of the B that closed the panel is not the game's
      (MEASURED with Rodolfo's controller: given back at once, the B's release reached a reader such as the game) */
   if (pads && pads->grabbed()) {

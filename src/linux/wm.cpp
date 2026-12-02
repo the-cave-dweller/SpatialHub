@@ -67,6 +67,7 @@ struct WindowMonitor::Impl {
     int x = 0, y = 0;         /* place in the compositor's global space */
     int ancho = 0, alto = 0;  /* logical size (with the desktop's scale applied) */
     int modeW = 0, modeH = 0, transform = 0;
+    int refreshMilliHz = 0;
   };
   std::vector<Out> outs;
   zxdg_output_manager_v1 *xdgMgr = nullptr;
@@ -189,9 +190,13 @@ struct WindowMonitor::Impl {
   static void outGeometry(void *data, wl_output *obj, int32_t, int32_t, int32_t, int32_t, int32_t, const char *, const char *, int32_t transform) {
     if (Out *o = static_cast<Impl *>(data)->outByObject(obj)) o->transform = transform;
   }
-  static void outMode(void *data, wl_output *obj, uint32_t flags, int32_t w, int32_t h, int32_t) {
+  static void outMode(void *data, wl_output *obj, uint32_t flags, int32_t w, int32_t h, int32_t refresh) {
     if (!(flags & WL_OUTPUT_MODE_CURRENT)) return;
-    if (Out *o = static_cast<Impl *>(data)->outByObject(obj)) o->modeW = w, o->modeH = h;
+    if (Out *o = static_cast<Impl *>(data)->outByObject(obj)) {
+      o->modeW = w;
+      o->modeH = h;
+      o->refreshMilliHz = refresh;
+    }
   }
   static void outDone(void *, wl_output *) {}
   static void outScale(void *, wl_output *, int32_t) {}
@@ -508,6 +513,12 @@ std::vector<WindowMonitor::Salida> WindowMonitor::outputs() const {
     out.push_back(s);
   }
   return out;
+}
+
+double WindowMonitor::refreshHz(const std::string &outputName) const {
+  if (outputName.empty()) return 0.0;
+  const Impl::Out *out = d->outByName(outputName);
+  return out ? out->refreshMilliHz / 1000.0 : 0.0;
 }
 
 bool WindowMonitor::sendToOutput(const std::string &uuid, const std::string &outputName,

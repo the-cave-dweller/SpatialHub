@@ -96,6 +96,22 @@ int main() {
     check(!g.step({pad::Guide, pad::Event::Release}), "with RB meanwhile (Steam's screenshot): it does not");
     check(!g.step({pad::Guide, pad::Event::Release}), "a release without its press (held when it was opened): nothing");
   }
+  {
+    pad::ViewDoubleTap view;
+    auto tap = [&](double time) {
+      const bool onPress = view.step({pad::View, pad::Event::Press}, time);
+      const bool onRelease = view.step({pad::View, pad::Event::Release}, time + 0.04);
+      return !onPress && onRelease;
+    };
+    check(!tap(1.0), "one View tap leaves the controller with the game");
+    check(tap(1.2), "two quick View taps hand the controller over on release");
+    check(!tap(1.4), "a third tap does not reuse the completed pair");
+    check(!tap(2.0), "a second tap outside the interval does not take the controller");
+    view.step({pad::A, pad::Event::Press}, 2.1);
+    check(!tap(2.2), "an intervening button cancels a View pair");
+    view.step({pad::View, pad::Event::Press}, 2.3);
+    check(!view.step({pad::View, pad::Event::Release}, 3.0), "holding View does not count as a tap");
+  }
   /* ---- the stick ---- */
   {
     check(pad::stickDirection(0.3f, 0.0f, -1) == -1, "stick at 30 %: nothing");

@@ -181,6 +181,8 @@ public:
     bool suavizado = true;
     /* the pill's gear, which opens the settings panel (only the viewer sets it) */
     bool engranaje = false;
+    bool effectsButton = false;
+    bool videoEffects = false;
     /* (v1.18) «Movie Mode»: the button only comes out when the video runs at a film's pace (`peliVisible`, the viewer says
        so: cadencia.h) and `peli` says whether it is on (the viewer draws at the film's pace) */
     bool peliVisible = false, peli = false;
@@ -227,6 +229,7 @@ public:
     /* (v1.16) opened from the pill (its gear): next to the cross, the arrow back to it (Rodolfo: «beside the
        closing button after accessing the overlay from the pill add a back button to just return to the pill») */
     bool desdePastilla = false;
+    bool effectsFromViewer = false;
     /* (v1.16) the tabs that are seen but cannot be opened (Integraciones inside a game): in grey */
     std::vector<bool> pestanaGris;
     int pestanaInicio = -1;   /* (v1.18) the tab the panel opens with: it carries the pin lit */
@@ -369,6 +372,8 @@ public:
     bool padCarousel = false;
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
     bool padDeskHints = false;
+    bool padGuideCollapsed = false;
+    bool padDeskVideo = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
     bool padDeskKeyboardUp = false; /* the keyboard is up: A, B, Y and Menu are its own, and go dim here (the column stays) */
     /* (2.0) the controller's on-screen keyboard (src/linux/teclado.cpp, KWin's input method, in a surface of its own): that alone. Its keys
@@ -674,7 +679,8 @@ public:
        installs MAKO FG. (v1.69) the FPS box is only looked at: the menu comes out of the right edge of the screen */
     HitFgFondo,
     HitFgOpcion0,
-    HitFgOpcionFin = HitFgOpcion0 + 55
+    HitFgOpcionFin = HitFgOpcion0 + 55,
+    HitEffectsEditor
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -750,6 +756,7 @@ public:
   /* (v1.25) the right edge of the panel's column with a preview on, in parts of the canvas */
   float vistaOrilla() const { return lienzoW_ > 0.0f ? rayaIzq_ / lienzoW_ : 0.0f; }
   void arrastraRaya(float mxa);
+  bool movePreviewSplit(float delta);
   /* (v1.61) the panel's bar on the right: how much has to be taken off when it is taken (the distance between the click and the
      beginning of the thumb), and the list goes to the mouse's height */
   float agarreScroll(float mya) const;
@@ -1065,7 +1072,7 @@ private:
   float panelW_ = 0.0f, panelH_ = 0.0f;   /* how wide the pill came out in the last begin */
   Rect askPanel_, askSbs_, askTop_, askFlat_, askConv_, askDont_, askClose_, askAyuda_;
   Rect askActualizar_, askLuego_, askNoAvisar_;
-  Rect chkRecordar_, btnNormal_, btnDividido_, btnSuave_, btnEngranaje_;
+  Rect chkRecordar_, btnNormal_, btnDividido_, btnSuave_, btnEngranaje_, btnEffectsEditor_;
   Rect btnPeli_;   /* (v1.18) «Movie Mode» */
   Rect p2dCerrar_, p2dEfectos_, p2dRend_, p2dFg_, p2dFgMenos_, p2dFgMas_;   /* (v1.18) the pill without 3D */
   void dibujaPastilla2D(int vw, const float accent[3], const float ink[4], const float dim[4]);
@@ -1083,8 +1090,10 @@ private:
   bool fgWasOpen_ = false;
   void dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4], const float dim[4]);
   /* (1.98) the controller's focus ring around what has the focus, and the line with what each button does */
-  void drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]);
-  void drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]);
+  void drawPadFocus(const float accent[3]);
+  void drawPadHints(int vw, int vh, const float accent[3]);
+  struct PadHint { std::string glyph, text; };
+  Rect drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints);
   void drawPadPointer(const float accent[3]);
   void drawDeskHints(int vw, int vh);
   void drawPadKeyboard();

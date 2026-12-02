@@ -23,7 +23,7 @@ int make(const char *name, bool mouse, std::string *err) {
   if (mouse) {
     for (int b : {BTN_LEFT, BTN_RIGHT, BTN_MIDDLE}) ioctl(fd, UI_SET_KEYBIT, b);
     ioctl(fd, UI_SET_EVBIT, EV_REL);
-    for (int r : {REL_X, REL_Y, REL_WHEEL, REL_WHEEL_HI_RES}) ioctl(fd, UI_SET_RELBIT, r);
+    for (int r : {REL_X, REL_Y, REL_WHEEL, REL_WHEEL_HI_RES, REL_HWHEEL, REL_HWHEEL_HI_RES}) ioctl(fd, UI_SET_RELBIT, r);
   } else {
     for (int k = KEY_ESC; k <= KEY_MICMUTE; k++) ioctl(fd, UI_SET_KEYBIT, k);
   }
@@ -65,7 +65,7 @@ void VirtualInput::close() {
   releaseAll();
   for (int *fd : {&mouse_, &keys_})
     if (*fd >= 0) ioctl(*fd, UI_DEV_DESTROY), ::close(*fd), *fd = -1;
-  wheelRest_ = 0;
+  wheelRest_ = hwheelRest_ = 0;
 }
 
 void VirtualInput::move(int dx, int dy) {
@@ -88,6 +88,15 @@ void VirtualInput::wheel(int units) {
   wheelRest_ += units;
   const int notches = wheelRest_ / 120;
   if (notches) send(mouse_, EV_REL, REL_WHEEL, notches), wheelRest_ -= notches * 120;
+  send(mouse_, EV_SYN, SYN_REPORT, 0);
+}
+
+void VirtualInput::hwheel(int units) {
+  if (mouse_ < 0 || units == 0) return;
+  send(mouse_, EV_REL, REL_HWHEEL_HI_RES, units);
+  hwheelRest_ += units;
+  const int notches = hwheelRest_ / 120;
+  if (notches) send(mouse_, EV_REL, REL_HWHEEL, notches), hwheelRest_ -= notches * 120;
   send(mouse_, EV_SYN, SYN_REPORT, 0);
 }
 

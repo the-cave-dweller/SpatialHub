@@ -24,11 +24,8 @@
        trailer and in an anime, none of 29 and of 47;
      - the normal video (landscapes): none of 71 windows, with image up to 0.81 and detail up to 0.09: the thresholds cannot
        be lowered, the hard scenes and the landscapes overlap.
-   Now: the first window decides as before (if it comes out split, it is switched at 3 s). If it comes out normal, looking
-   goes on, more slowly (two samples per second) and more carefully, because there are many windows along a film: it is
-   switched with a clear window (image > 0.80 AND detail > 0.25: far from everything normal measured) or with two windows in
-   a row that pass the rule. And looking stops as soon as somebody else changes the mode (the user, with the pill or a key):
-   what the user chooses is not argued with.
+   Require two strong windows or three weaker ones. After selecting a split format, keep comparing
+   both halves and return to normal after two windows that clearly contradict that format.
    As the whole video is now looked at, what used to be a 3 s risk is one of hours: that is why black bars are removed from
    the comparison (see medir()). On 73 loose frames of four split videos and 105 of seven normal ones (landscapes,
    animation, interview, trailer with bars, 4:3 music video, split-screen game), the rule gives 61 of 73 and 1 of 105: the
@@ -46,8 +43,8 @@
 
 struct DetectorTipo {
   bool activo = false, decidido = false;
-  bool vigilando = false;   /* (v1.18) the first window came out normal: looking goes on */
-  int previo = 0;           /* (v1.18) what the previous window said while watching (0, 2 or 4) */
+  int format = 0;
+  int candidate = 0, consecutive = 0, strong = 0;
   int ventanas = 0;         /* (v1.18) the closed windows */
   double desde = -1.0, ultima = -1.0;
   std::vector<float> lumLR, detLR, lumTB, detTB;
@@ -157,62 +154,62 @@ struct DetectorTipo {
   static bool clara(int tipo, float iLR, float dLR, float iTB, float dTB) {
     return tipo == 2 ? (iLR > 0.80f && dLR > 0.25f) : (tipo == 4 && iTB > 0.80f && dTB > 0.25f);
   }
-  /* (v1.18) somebody else changed the mode (the user): no more looking */
   void parar() { decidido = true; }
 
-  /* one sample; true if it has to switch to `tipo` (2 side by side, 4 top and bottom). After a true there is no more
-     looking */
-  bool muestra(const uint8_t *rgba, int sz, double ahora, int &tipo) {
-    if (!activo || decidido) return false;
-    if (vigilando && ultima >= 0.0 && ahora - ultima < kCadaVigilando) return false;
+  bool due(double now) const { return activo && !decidido && (ultima < 0.0 || now - ultima >= kCadaVigilando); }
+
+  bool confirm(float iLR, float dLR, float iTB, float dTB, int &tipo) {
+    int proposed = regla(iLR, dLR, iTB, dTB);
+    if (format != 0) {
+      const bool contradicts = format == 2 ? iLR < 0.55f || dLR < 0.09f : iTB < 0.55f || dTB < 0.09f;
+      proposed = contradicts ? 0 : format;
+    }
+    if (proposed == format) {
+      consecutive = strong = 0;
+      return false;
+    }
+    if (proposed != candidate) {
+      candidate = proposed;
+      consecutive = strong = 0;
+    }
+    ++consecutive;
+    strong = clara(proposed, iLR, dLR, iTB, dTB) ? strong + 1 : 0;
+    if (proposed == 0 ? consecutive < 2 : strong < 2 && consecutive < 3) return false;
+    format = tipo = proposed;
+    consecutive = strong = 0;
+    return true;
+  }
+
+  // Return true only when the selected format changes (0 normal, 2 side by side, 4 top and bottom).
+  bool muestra(const uint8_t *rgba, int sz, double ahora, int &tipo, bool sideBySideMatches = true) {
+    if (!due(ahora)) return false;
     ultima = ahora;
     if (desde < 0.0) desde = ahora;
     float iLR0 = 0, dLR0 = 0, iTB0 = 0, dTB0 = 0;
-    if (medir(rgba, sz, iLR0, dLR0, iTB0, dTB0)) lumLR.push_back(iLR0), detLR.push_back(dLR0), lumTB.push_back(iTB0), detTB.push_back(dTB0);
-    const bool bastan = ahora - desde >= kVentana && lumLR.size() >= kMinimas;
-    if (!bastan && ahora - desde < kTope) return false;
-    /* the window closes */
-    auto mediana = [](std::vector<float> v) {
+    if (medir(rgba, sz, iLR0, dLR0, iTB0, dTB0)) {
+      lumLR.push_back(sideBySideMatches ? iLR0 : 0.0f);
+      detLR.push_back(sideBySideMatches ? dLR0 : 0.0f);
+      lumTB.push_back(iTB0);
+      detTB.push_back(dTB0);
+    }
+    const size_t samples = lumLR.size();
+    if (ahora - desde < kVentana || (samples < kMinimas && ahora - desde < kTope)) return false;
+    auto mediana = [](std::vector<float> &v) {
       if (v.empty()) return 0.0f;
-      std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
-      return v[v.size() / 2];
+      auto middle = v.begin() + v.size() / 2;
+      std::nth_element(v.begin(), middle, v.end());
+      return *middle;
     };
     const float iLR = mediana(lumLR), dLR = mediana(detLR), iTB = mediana(lumTB), dTB = mediana(detTB);
-    const size_t muestras = lumLR.size();
-    const double dura = ahora - desde;
-    const int v = regla(iLR, dLR, iTB, dTB);
     lumLR.clear(), detLR.clear(), lumTB.clear(), detTB.clear();
     desde = -1.0;
-    ventanas++;
-    auto nombre = [](int t) { return t == 2 ? "video dividido lado a lado" : t == 4 ? "video dividido arriba y abajo" : "video normal"; };
-    if (!vigilando) {
-      /* the first window: as always */
-      std::printf("[tipo] %s en %.1f s (%zu muestras con imagen): lado a lado imagen %.2f detalle %.2f · arriba/abajo imagen %.2f "
-                  "detalle %.2f%s\n",
-                  nombre(v), dura, muestras, iLR, dLR, iTB, dTB, v == 0 ? " · se sigue mirando por si cambia" : "");
-      std::fflush(stdout);
-      if (v != 0) {
-        decidido = true, tipo = v;
-        return true;
-      }
-      vigilando = true, previo = 0;
-      return false;
-    }
-    /* watching. A window almost without image neither counts nor breaks the streak */
-    if (muestras < 3) return false;
-    const bool ya = v != 0 && (clara(v, iLR, dLR, iTB, dTB) || v == previo);
-    if (v != 0 || previo != 0) {   /* it is only said when something moves: a normal film does not fill the log */
-      std::printf("[tipo] ventana %d (%.1f s, %zu muestras): %s · lado a lado imagen %.2f detalle %.2f · arriba/abajo imagen %.2f detalle "
-                  "%.2f · %s\n",
-                  ventanas, dura, muestras, nombre(v), iLR, dLR, iTB, dTB,
-                  ya ? "se cambia" : v != 0 ? "se confirma con la siguiente" : "no se confirmo");
-      std::fflush(stdout);
-    }
-    if (ya) {
-      decidido = true, tipo = v;
-      return true;
-    }
-    previo = v;
-    return false;
+    ++ventanas;
+    if (samples < kMinimas) return false;
+    if (!confirm(iLR, dLR, iTB, dTB, tipo)) return false;
+    std::printf("[tipo] automatic format %s after window %d (%zu frames): side by side %.2f / %.2f, top and bottom %.2f / %.2f\n",
+                tipo == 2 ? "side by side" : tipo == 4 ? "top and bottom" : "normal",
+                ventanas, samples, iLR, dLR, iTB, dTB);
+    std::fflush(stdout);
+    return true;
   }
 };

@@ -131,6 +131,36 @@ private:
   bool held_ = false, chord_ = false;
 };
 
+// A View double tap takes the controller only after the second release.
+class ViewDoubleTap {
+public:
+  bool step(const Event &event, double now) {
+    if (event.button != View) {
+      if (event.kind == Event::Press) reset();
+      return false;
+    }
+    if (event.kind == Event::Press) {
+      pressedAt_ = now;
+    } else if (event.kind == Event::Release) {
+      if (pressedAt_ < 0.0 || now - pressedAt_ > kInterval) {
+        reset();
+        return false;
+      }
+      const bool second = lastTapAt_ >= 0.0 && now - lastTapAt_ <= kInterval;
+      lastTapAt_ = second ? -1.0 : now;
+      pressedAt_ = -1.0;
+      return second;
+    }
+    return false;
+  }
+
+  void reset() { pressedAt_ = lastTapAt_ = -1.0; }
+
+private:
+  static constexpr double kInterval = 0.45;
+  double pressedAt_ = -1.0, lastTapAt_ = -1.0;
+};
+
 /* A name for the log: "A", "Guide", "Up"... */
 inline const char *name(int b) {
   static const char *const k[kButtons] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "Guide", "L3", "R3", "Up", "Down", "Left", "Right"};
@@ -177,8 +207,13 @@ public:
   std::string names() const;
   /* the confirming button on the right one (B), the Nintendo way: A and B swap */
   void confirmEast(bool on);
-  /* the right stick of the one that leans it most, -1..1 (x to the right, y down): it moves the mouse pointer */
+  /* the right stick of the controller leaning it most, -1..1 (x to the right, y down) */
   void rightStick(float *x, float *y) const;
+  /* (2.0) and the left one. Rodolfo: «que el stick derecho sea el scroll y el izquierdo el cursor, que seleccionar por elemento se quede en
+     las flechas de direccion»: with leftStickArrows(false) the left stick no longer gives Up/Down/Left/Right (the d-pad alone does) and
+     is read here as the pointer */
+  void leftStick(float *x, float *y) const;
+  void leftStickArrows(bool on);
   /* how far each trigger is pulled, 0..1 (the most pulled of them; a trigger that is only a button, 0 or 1): they scroll the lists */
   void triggers(float *lt, float *rt) const;
 
