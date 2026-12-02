@@ -9235,7 +9235,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
                                 : ui.oemOn ? (gain < 0.0 ? -1.0 : 1.0) * ui.oemParallax / 100.0
                                 : ui.esJuego == 1 && !sinRed ? (gain < 0.0 ? -1.0 : 1.0) * ui.gameParallax / 100.0 : ofVideo;
         const double zona = overGame ? 0.25 : 0.6;
-        const double most = overGame ? oem::headLimit(paralaje * (sinRed ? exParalaje : 1.0)) : 1.0;   /* what the weave is given */
+        /* what the weave is given. (2.0) In Full 3D mode the most there is (1.5 views): its limit is soft, so it can reach farther without a
+           wall, and so be seen more (Rodolfo: «la ventaja del paralaje suavizado es que tal vez sea más notorio también») */
+        const double most = opts.desktop ? 1.5 : overGame ? oem::headLimit(paralaje * (sinRed ? exParalaje : 1.0)) : 1.0;
         if (paralaje != 0.0 || hSuave != 0.0) {   /* (v1.50) turned off, it goes back to zero instead of staying where it was */
           double dtp = paralajeListo ? now - tParalaje : 0.0;
           dtp = dtp < 0.0 ? 0.0 : (dtp > 0.25 ? 0.25 : dtp);
@@ -9244,7 +9246,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           if (fresco && !opts.trackFixed) {
             const double x = ui.ojoBase.x;
             if (!paralajeListo) xReposo = x;
-            xReposo += (x - xReposo) * (1.0 - std::exp(-dtp / 6.0));
+            /* (2.0) in Full 3D mode it follows over 45 s: with 6, after moving the head the wallpaper and its icons, which are the farthest,
+               kept sliding back for seconds with the user still («los iconos del escritorio se mueven mucho de lado a lado», «por segundos
+               estando quieto», «ya volvió a moverse al moverme un poco») */
+            xReposo += (x - xReposo) * (1.0 - std::exp(-dtp / (opts.desktop ? 45.0 : 6.0)));
             /* Soft dead zone (v0.72). Sitting still, the head (and its measurement) drifts 1 to 4 mm per second (measured
                in the log of nine sessions: median of 0.08 to 0.44 cm between one-second samples). Without a dead zone that
                moved what is near up to half a pixel against the background, without rhythm: «una sacudida leve de lado a
@@ -9257,6 +9262,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             const double topeVistas = std::max(most, std::min(2.0, ex));
             objetivo = d * (d * d / (d * d + zona * zona)) / 3.25 * paralaje * ex;
             objetivo = objetivo < -topeVistas ? -topeVistas : (objetivo > topeVistas ? topeVistas : objetivo);
+            /* (2.0) Full 3D mode, fluid like the covers at rest (attract::Head): straight, without a dead zone, and a soft limit instead of a
+               wall, which stopped the wallpaper at once (Rodolfo: «sé que es el paralax, solo debe ser más fluido, como lo ajustaste en el hub
+               para las portadas») */
+            if (opts.desktop) objetivo = topeVistas * std::tanh(d / 3.25 * paralaje * ex / topeVistas);
           }
           paralajeListo = true;
           /* 120 ms low pass (60 before): the parallax is a help, it matters more that it goes smoothly */

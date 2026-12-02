@@ -65,6 +65,7 @@
 #include "panel_layout.h"
 #include "desk3d.h"
 #include "desk_session.h"
+#include "full3d_kde.h"
 #include "saver.h"
 #include "util.h"
 #include "video_regions.h"
@@ -7911,6 +7912,18 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
+    /* (2.0) KDE's side of Full 3D mode (full3d_kde.h): «Slide back» and the animation speed while it is on, given back when it is turned off
+       (not when it steps aside for a game) */
+    if (!dry) {
+      static int kdeSet = -1;
+      if ((int)cfg.full3d != kdeSet) {
+        kdeSet = cfg.full3d;
+        static bool kdeCan = false, kdeLooked = false;
+        if (cfg.full3d && !kdeLooked) kdeLooked = true, kdeCan = entorno::full3d(entorno::mira());
+        if (cfg.full3d && kdeCan) full3dkde::apply();
+        else if (!cfg.full3d) full3dkde::restore();
+      }
+    }
     /* (2.0) Full 3D mode. What it needs of the desktop is looked at once; the monitor and the games, all the time */
     if (!dry && (cfg.full3d || desk)) {
       static const bool possible = entorno::full3d(entorno::mira());

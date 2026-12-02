@@ -124,6 +124,27 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     del CRT en la configuración de pantallas, KWin tenía la ventana del Full 3D mode en 0,91 en vez de 0,0, y todo lo tejido salía
     91 puntos más abajo que el ratón (tu foto: el panel de arriba, dos veces). Ahora el visor mira dónde está su ventana y, si
     KWin la movió, la devuelve al origen de la pantalla. **Sin ver en tu lente**: se reproduce cambiando el modo de otro monitor.
+  - «Igual algunos paneles de KDE se mueven de lado a lado mucho». MEDIDO en tu Plasma: tus paneles se ajustan a su contenido (el
+    de abajo, 1002 puntos en el centro; arriba, 43 a la izquierda y 716 a la derecha), pero el Full 3D mode los tomaba como franjas
+    de todo el ancho: cualquier ventana que cruzara la franja los «tapaba» aunque Plasma los siguiera enseñando, y les tocaba la
+    profundidad de lo de detrás, que se mueve con la cabeza. Ahora cuentan con su largo, su alineación y su desplazamiento.
+  - «Los iconos del escritorio se mueven mucho de lado a lado», «por segundos estando quieto», y «sé que es el paralax, solo debe
+    ser más fluido, como lo ajustaste en el hub para las portadas». Tres cosas:
+    - El paralaje de la cabeza en el Full 3D mode va como el de las carátulas en reposo: recto, sin zona muerta y con un tope suave
+      que se acerca poco a poco en vez de un muro; y como ya no hay muro, llega más lejos: hasta 1,5 vistas, no 1 («la ventaja del
+      paralaje suavizado es que tal vez sea más notorio también»). Su punto de reposo sigue a la cabeza en 45 s y no en 6: con 6, tras moverte, el
+      fondo y sus iconos (lo más lejano) seguían deslizándose unos segundos con la cabeza ya quieta.
+    - Con el fondo «en relieve» (el tuyo), la red lo recalculaba cada vez que se veía algo más de fondo, y el mapa nuevo entraba de
+      golpe: los iconos cambiaban de profundidad. Ahora, hecho con medio fondo a la vista o más, solo lo rehace otro fondo (o un
+      cuarto más de él, y no antes de 30 s); lo que acaba de quedar a la vista no cuenta como cambio, y el mapa nuevo entra en
+      1,2 s. Prueba: `tools/prueba_desk3d.cpp`.
+    - **Sin ver en tu lente.**
+  - «Enable deslizar hacia atrás by default on KDE while the 3D mode is active, and set my current animation speed, you can
+    revert it once off», y «bajé la animación, está mejor esta velocidad»: al encender el Full 3D mode el servicio pone el efecto
+    «Deslizar hacia atrás» de KWin y la velocidad de animación propia de KDE (la tuya), guardando lo que tenía cada uno en
+    `~/.local/state/odysseyvk/full3d-kde`; al apagarlo lo devuelve tal cual, también tras reiniciar el servicio. Apartarse para
+    un juego no es apagarlo. Probado en un HOME aparte (encender, otra vez, apagar, y con todo ya como lo tienes tú: no cambia
+    nada).
 - Rodolfo: «prepara añadir mi link de donativos tambien en algun lado, discreto y amable». Al final de los dos README, junto a
   la licencia, una línea para quien quiera dar las gracias (`paypal.me/thecavedweller`), del todo opcional; y
   `.github/FUNDING.yml`, que pone el botón «Sponsor» de GitHub en la página del proyecto. «Pero en la descripcion tambien, con

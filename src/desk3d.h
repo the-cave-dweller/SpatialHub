@@ -256,13 +256,14 @@ struct Wallpaper {
   std::vector<uint8_t> px;      /* side x side, RGBA */
   std::vector<uint8_t> known;   /* 1 = seen */
   std::vector<uint8_t> done;    /* as it was in the last map */
+  std::vector<uint8_t> knownDone;   /* (2.0) and what had been seen by then */
   int seen = 0, seenDone = 0;
   double doneAt = -100.0;
   double part() const { return side > 0 ? (double)seen / (side * side) : 0.0; }
   /* `small`: the screen's copy. `isWallpaper(x, y)`, in points of it */
   template <class F> void look(const std::vector<uint8_t> &small, int s, F isWallpaper) {
     if (s <= 0 || (int)small.size() < s * s * 4) return;
-    if (s != side) side = s, px.assign((size_t)s * s * 4, 0), known.assign((size_t)s * s, 0), done.clear(), seen = seenDone = 0;
+    if (s != side) side = s, px.assign((size_t)s * s * 4, 0), known.assign((size_t)s * s, 0), done.clear(), knownDone.clear(), seen = seenDone = 0;
     for (int y = 0; y < s; y++)
       for (int x = 0; x < s; x++) {
         const size_t k = (size_t)y * s + x;
@@ -272,15 +273,20 @@ struct Wallpaper {
       }
   }
   /* is another map due? When enough is seen, a good part more than last time, or it is another picture; not more than one every four seconds.
-     `moving`: it is a video, and what counts is what it shows now */
+     `moving`: it is a video, and what counts is what it shows now.
+     (2.0) Once the map was made with half of it or more in sight, only another picture asks for one, or a quarter more of it seen after a while:
+     each new map moved the icons and the wallpaper in depth, also with the user still («los iconos del escritorio se mueven mucho de lado a
+     lado», «por segundos estando quieto»), and what is seen grows each time a window moves */
   bool due(double now, bool moving = false) const {
     if (moving) return side > 0 && part() >= 0.25 && now - doneAt >= 0.1;
     if (side == 0 || part() < 0.25 || now - doneAt < 4.0) return false;
     if (done.size() != px.size()) return true;
-    if (seen - seenDone > side * side / 8) return true;
+    const bool good = seenDone * 2 >= side * side;
+    if (!good && seen - seenDone > side * side / 8) return true;
+    if (good && seen - seenDone > side * side / 4 && now - doneAt >= 30.0) return true;
     long diff = 0, n = 0;
-    for (size_t k = 0; k < known.size(); k += 7)
-      if (known[k]) n++, diff += std::abs((int)px[k * 4] - done[k * 4]) + std::abs((int)px[k * 4 + 1] - done[k * 4 + 1]) + std::abs((int)px[k * 4 + 2] - done[k * 4 + 2]);
+    for (size_t k = 0; k < known.size(); k += 7)   /* (2.0) of what was already seen then: what has just come into sight is not a change */
+      if (known[k] && k < knownDone.size() && knownDone[k]) n++, diff += std::abs((int)px[k * 4] - done[k * 4]) + std::abs((int)px[k * 4 + 1] - done[k * 4 + 1]) + std::abs((int)px[k * 4 + 2] - done[k * 4 + 2]);
     return n > 0 && (double)diff / (double)n > 24.0;
   }
   /* the picture for the network, whole */
@@ -309,10 +315,12 @@ struct Wallpaper {
       if (!hole) break;
       if (pass >= side / 2 && hole) break;
     }
-    done = px, seenDone = seen, doneAt = now;
+    done = px, knownDone = known, seenDone = seen, doneAt = now;
     return out;
   }
 };
+/* (2.0) how long a new map of the wallpaper takes to come in, instead of at once (desk_session.cpp) */
+constexpr double kReliefFade = 1.2;
 /* the network's map of the wallpaper (mapSide x mapSide), as the ground of the map of depth: from the wallpaper's depth to where the windows begin */
 inline void groundOf(const std::vector<uint8_t> &map, int mapSide, int mw, int mh, double amount, std::vector<uint8_t> &ground) {
   ground.assign((size_t)mw * mh, 0);
