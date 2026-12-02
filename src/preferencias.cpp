@@ -677,6 +677,7 @@ Valores leer() {
   v.mando = si(de("mando"), true);
   v.mandoDerecha = de("mando_confirmar") == "derecha";
   v.guiaASteam = si(de("guia_a_steam"), false);
+  v.mandoRaton = si(de("mando_raton"), true);
   auto appids = [&](const char *key, std::vector<std::string> &to) {   /* (v1.74) */
     std::istringstream ids(de(key));
     for (std::string one; ids >> one;)
@@ -5862,6 +5863,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     mg.ayuda = idioma::tr("De fábrica el botón central abre el hub y Steam no lo usa: se cambia su «Guide Button Focuses Steam» cada vez que Steam se cierra, con una copia en ~/.local/state/odysseyvk/steam. Encendido aquí, vuelve a ser de Steam.");
     mg.valor = v.guiaASteam;
     if (v.mando) pon(mg, "guia_a_steam");
+    /* (2.0) the controller as the desktop's mouse */
+    Hud::ItemPanel mr;
+    mr.tipo = Hud::ItemPanel::Interruptor, mr.rotulo = idioma::tr("El mando como ratón en el escritorio");
+    mr.ayuda = idioma::tr("Sin un juego ni nada a pantalla completa: el stick derecho mueve el puntero, A y B son sus botones, los gatillos desplazan, la cruceta son las flechas, ≡ es Intro y Vista es Escape. Con un juego, el mando es solo del juego.");
+    mr.valor = v.mandoRaton;
+    if (v.mando) pon(mr, "mando_raton");
     /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
     Hud::ItemPanel bt;
     bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::tr("Mostrar OdysseyVK en la barra de tareas");
@@ -6773,6 +6780,11 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "mando") {
     if (!fija("mando", v.mando ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(v.mando ? "el mando ya no abre el hub" : "el botón central del mando abre el hub");
+    return true;
+  }
+  if (id == "mando_raton") {
+    if (!fija("mando_raton", v.mandoRaton ? "no" : "si")) return false;
+    if (aviso) *aviso = idioma::tr(v.mandoRaton ? "el mando ya no mueve el ratón del escritorio" : "el mando es el ratón del escritorio");
     return true;
   }
   if (id == "guia_a_steam") {

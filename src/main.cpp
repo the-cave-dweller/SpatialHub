@@ -9,6 +9,11 @@
 #include "track.h"
 #include "atajos.h"
 #include "gamepad.h"   /* (1.98) the controller's central button opens the hub with no session */
+#include "desk_mouse.h"   /* (2.0) and on the desktop it is the mouse */
+#include "virtual_input.h"
+#include <linux/input-event-codes.h>
+#include <atomic>
+#include <thread>
 #include "priority_choice.h"
 #include "relief_presets.h"
 #include "attract.h"
@@ -6810,6 +6815,79 @@ static int cmdEdgeSyncVigia(int argc, char **argv) {
   return 0;
 }
 
+/* (2.0) the service's controller (see cmdServe): read in a thread of its own; the loop says when it may listen (`listen`: the central
+   button) and when the desktop is the controller's (`mouse`), and collects the central button's taps */
+struct PadDesk {
+  std::atomic<bool> listen{false}, mouse{false}, stop{false};
+  std::atomic<int> guide{0};
+  std::thread th;
+  void start() {
+    if (!th.joinable()) th = std::thread([this] { run(); });
+  }
+  ~PadDesk() {
+    stop = true;
+    if (th.joinable()) th.join();
+  }
+  void run() {
+    std::unique_ptr<Gamepads> pads;
+    VirtualInput vin;
+    deskmouse::Driver drive;
+    pad::GuideTap tap;
+    bool mouseWas = false, noDevice = false;
+    auto clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    double last = clock();
+    while (!stop) {
+      if (!listen) {
+        if (pads) pads.reset(), vin.close(), mouseWas = false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        last = clock();
+        continue;
+      }
+      if (!pads) pads = std::make_unique<Gamepads>();
+      const double now = clock(), dt = std::min(0.05, now - last);
+      last = now;
+      std::vector<pad::Event> evs;
+      pads->poll(now, evs);
+      for (const pad::Event &e : evs)
+        if (tap.step(e)) guide++;
+      const bool m = mouse && pads->count() > 0;
+      if (!m && mouseWas) vin.releaseAll(), std::printf("[mando] the desktop's mouse rests (a game or a window at full screen has the controller)\n"), std::fflush(stdout);
+      if (m && !vin.isOpen() && !noDevice) {
+        std::string err;
+        if (vin.open(&err)) std::printf("[mando] the controller is the desktop's mouse: right stick, A and B, the triggers scroll\n");
+        else noDevice = true, std::printf("[mando] no mouse with the controller (%s)\n", err.c_str());
+        std::fflush(stdout);
+      }
+      mouseWas = m;
+      if (m && vin.isOpen()) {
+        for (const pad::Event &e : evs) {
+          const bool down = e.kind != pad::Event::Release, press = e.kind == pad::Event::Press;
+          switch (e.button) {
+            case pad::A: vin.button(BTN_LEFT, down); break;
+            case pad::B: vin.button(BTN_RIGHT, down); break;
+            case pad::Up: if (e.kind != pad::Event::Release) vin.tap(KEY_UP); break;
+            case pad::Down: if (e.kind != pad::Event::Release) vin.tap(KEY_DOWN); break;
+            case pad::Left: if (e.kind != pad::Event::Release) vin.tap(KEY_LEFT); break;
+            case pad::Right: if (e.kind != pad::Event::Release) vin.tap(KEY_RIGHT); break;
+            case pad::Menu: if (press) vin.tap(KEY_ENTER); break;
+            case pad::View: if (press) vin.tap(KEY_ESC); break;
+            default: break;
+          }
+        }
+        float rx = 0.0f, ry = 0.0f, lt = 0.0f, rt = 0.0f;
+        pads->rightStick(&rx, &ry);
+        pads->triggers(&lt, &rt);
+        int dx = 0, dy = 0, wheel = 0;
+        drive.step(rx, ry, lt, rt, dt, &dx, &dy, &wheel);
+        vin.move(dx, dy);
+        vin.wheel(wheel);
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    }
+    vin.close();
+  }
+};
+
 static int cmdServe(int argc, char **argv) {
 #ifndef HAVE_WAYLAND_WM
   (void)argc; (void)argv;
@@ -7589,46 +7667,52 @@ static int cmdServe(int argc, char **argv) {
         }
     }
     /* (1.98) the controller's central button, with no session: the hub, which is the settings panel with the controller (its carousel in
-       Juegos; over a running game, only that one). Rodolfo: «roba el key principal del control a steam, que abra el hub». The controller is
-       only listened to, not taken: the panel takes it while it is open. With a session the viewer answers it, and with the panel open (or
-       just closed by that same button) the panel does */
+       Juegos; over a running game, only that one). Rodolfo: «roba el key principal del control a steam, que abra el hub». (2.0) And on the
+       desktop, the controller as the mouse (desk_mouse.h): «considera también que el stick derecho del control permita usar controles del modo
+       mando en el escritorio normal, como dar click a cosas y gatillos para scroll», «o sea, para tomar el mouse». The controller is read in a
+       thread of its own (the pointer wants some 250 turns a second; this loop goes at 12) and only listened to, not taken: the panel and the
+       viewer take it while the hub is open, and then nothing reaches here. The mouse only with nothing in front: with a game (a Steam one, or
+       gamescope) or a window at full screen, the controller is theirs */
     {
-      static std::unique_ptr<Gamepads> pads;
-      static pad::GuideTap tap;
+      static PadDesk padDesk;
       static double looked = -100.0, panelSeen = -100.0;
-      static bool wanted = false;
+      static bool wanted = false, mouseWanted = true;
       if (now - looked >= 2.0) {
         looked = now;
         const auto conf = ajuste::leerServeConf();
-        const auto mo = conf.find("mando");
+        const auto mo = conf.find("mando"), mr = conf.find("mando_raton");
         const char *env = std::getenv("ODYSSEYVK_MANDO");
         wanted = !(env && env[0] == '0') && (mo == conf.end() || mo->second != "no");
+        mouseWanted = mr == conf.end() || mr->second != "no";
       }
-      if (!wanted || dry || hijo > 0) {
-        pads.reset();
-      } else {
-        if (!pads) pads = std::make_unique<Gamepads>();
-        long open = 0;
-        if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
-          if (std::fscanf(f, "%ld", &open) != 1) open = 0;
-          std::fclose(f);
-        }
-        if (open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk")) panelSeen = now;
-        std::vector<pad::Event> evs;
-        pads->poll(now, evs);
-        for (const pad::Event &e : evs)
-          if (tap.step(e) && now - panelSeen > 1.0) {
-            const pid_t p = ::fork();
-            if (p == 0) {
-              ::setsid();
-              execPanelDeAjustes({"--mando", "--juegos"});
-              ::_exit(127);
-            }
-            panelSeen = now;
-            std::printf("[mando] central button with no session: the hub (the settings panel, with the controller)\n");
-            std::fflush(stdout);
+      const bool listen = wanted && !dry && (hijo <= 0 || desk);   /* with a session the viewer answers it; Full 3D mode is the desktop */
+      bool busy = false;   /* a game, or something at full screen that is not ours */
+      for (const WindowInfo &w : wm.windows()) {
+        const std::string a = strLower(w.appId);
+        if (a.rfind("steam_app_", 0) == 0 || a == "gamescope") busy = true;
+        if (w.active() && w.fullscreen() && !w.minimized() && !(hijo > 0 && (long)w.pid == (long)hijo)) busy = true;
+      }
+      padDesk.start();
+      padDesk.listen = listen;
+      padDesk.mouse = listen && mouseWanted && !busy;
+      long open = 0;
+      if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
+        if (std::fscanf(f, "%ld", &open) != 1) open = 0;
+        std::fclose(f);
+      }
+      if (open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk")) panelSeen = now;
+      for (int taps = padDesk.guide.exchange(0); taps > 0; taps--)
+        if (hijo <= 0 && now - panelSeen > 1.0) {
+          const pid_t p = ::fork();
+          if (p == 0) {
+            ::setsid();
+            execPanelDeAjustes({"--mando", "--juegos"});
+            ::_exit(127);
           }
-      }
+          panelSeen = now;
+          std::printf("[mando] central button with no session: the hub (the settings panel, with the controller)\n");
+          std::fflush(stdout);
+        }
     }
 
     if (hijo > 0) {
@@ -9518,6 +9602,21 @@ int main(int argc, char **argv) {
     if (sub == "capture-gl") return cmdCaptureGl(argc - 3, argv + 3);
     if (sub == "vkprobe") return cmdVkProbe(argc - 3, argv + 3);
     if (sub == "hud") return cmdHudSelfTest(argc - 3, argv + 3);
+    /* (2.0) `ctl raton-mando [SECONDS]`: the controller as the desktop's mouse alone, without the service (to try it before installing): the
+       same thread, with the desktop always its own (no look at games or full screens) for that long (30 s) */
+    if (sub == "raton-mando") {
+      const double secs = argc > 3 ? std::max(1.0, std::atof(argv[3])) : 30.0;
+      {
+        PadDesk desk;
+        desk.start();
+        desk.listen = true, desk.mouse = true;
+        std::printf("[mando] the controller is the mouse for %.0f s: right stick, A, B, triggers, d-pad, Menu and View\n", secs);
+        std::fflush(stdout);
+        std::this_thread::sleep_for(std::chrono::milliseconds((long)(secs * 1000.0)));
+      }
+      std::printf("[mando] done\n");
+      return 0;
+    }
     if (sub == "desk") return cmdDeskCapture(argc - 3, argv + 3);
     if (sub == "efectos") return cmdPruebaEfectos(argc - 3, argv + 3);
     if (sub == "teclado") return Overlay::pruebaTeclado(argc > 3 ? argv[3] : "es");
