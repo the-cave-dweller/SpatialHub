@@ -1360,6 +1360,12 @@ T = {
 "El hub: si se esconde, vuelve aquí arriba": ("The hub: if it hides, it comes back up here", "Le hub : s'il se cache, il revient ici en haut", "Der Hub: wenn er sich versteckt, kommt er hier oben zurück", "中心面板：隐藏后会从这里上方回来", "ハブ：隠れても、この上に戻ってきます"),
 "El hub sale aquí arriba": ("The hub comes out up here", "Le hub apparaît ici en haut", "Der Hub erscheint hier oben", "中心面板会从这里上方出现", "ハブはこの上に出てきます"),
 "Para generar cuadros en los vídeos hace falta MAKO FG: se instala en la pestaña FG del panel. El reescalado es por shader (FSR 1).": ("Generating frames in videos needs MAKO FG: install it from the panel's FG tab. Upscaling is done by shader (FSR 1).", "Pour générer des images dans les vidéos, il faut MAKO FG : il s'installe depuis l'onglet FG du panneau. La mise à l'échelle se fait par shader (FSR 1).", "Für Zwischenbilder in Videos braucht es MAKO FG: es wird im FG-Reiter des Panels installiert. Die Hochskalierung macht ein Shader (FSR 1).", "要在视频中生成帧需要 MAKO FG：在面板的 FG 标签页中安装。放大由着色器完成（FSR 1）。", "動画でフレームを生成するには MAKO FG が必要です。パネルの FG タブでインストールします。拡大はシェーダー（FSR 1）で行います。"),
+"Resolución a la que se reescala": ("Resolution it is upscaled to", "Résolution vers laquelle on agrandit", "Auflösung der Hochskalierung", "放大到的分辨率", "拡大先の解像度"),
+"El modo del monitor ({}) en la proporción de arriba. El modo se cambia en la configuración de pantallas del sistema": ("The monitor's mode ({}) in the aspect ratio above. The mode is changed in the system's display settings", "Le mode du moniteur ({}) au format ci-dessus. Le mode se change dans les réglages d'affichage du système", "Der Modus des Monitors ({}) im Seitenverhältnis oben. Der Modus wird in den Anzeigeeinstellungen des Systems geändert", "显示器的模式（{}），按上面的宽高比。模式在系统的显示设置中更改", "モニターのモード（{}）を上のアスペクト比で。モードはシステムのディスプレイ設定で変更します"),
+"RESOLUCIÓN DEL JUEGO": ("GAME RESOLUTION", "RÉSOLUTION DU JEU", "AUFLÖSUNG DES SPIELS", "游戏分辨率", "ゲームの解像度"),
+"El juego dibuja a": ("The game renders at", "Le jeu dessine en", "Das Spiel rendert in", "游戏渲染分辨率", "ゲームの描画解像度"),
+"MAKO la sube a la de arriba": ("MAKO upscales it to the one above", "MAKO l'agrandit vers celle du dessus", "MAKO skaliert sie auf die obige hoch", "MAKO 将其放大到上面的分辨率", "MAKO が上の解像度に拡大します"),
+"Gamescope la sube a la de arriba": ("Gamescope upscales it to the one above", "Gamescope l'agrandit vers celle du dessus", "Gamescope skaliert sie auf die obige hoch", "Gamescope 将其放大到上面的分辨率", "Gamescope が上の解像度に拡大します"),
 }
 
 from traducciones_ru import RU
