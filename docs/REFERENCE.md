@@ -30,6 +30,25 @@ What you get:
 
 ![The pill and its relief menu](img/pill.png)
 
+## New in 2.0
+
+- **Full 3D mode** (KDE Plasma): the whole desktop in 3D on the Odyssey 3D, each window at its depth. The one with the focus sits on the
+  screen's plane, where what you see is where you click; the others go behind in their stacking order, the wallpaper behind them all, and
+  your head moves what is behind against the plane. A change of focus travels, it does not jump. Videos inside windows get their own
+  depth; a game takes the depth chosen for it, and at full screen it is that game as always. Only on the 3D monitor (a second monitor
+  stays as it is). Its switch is in the top bar, its settings in the 3D tab.
+- **Every store in Games, one list**: Steam, Heroic, Lutris and Faugus as they are, and Epic, GOG and Amazon with your own account
+  (legendary, gogdl and nile, which come with Heroic): sign in from the store's icon next to *Games*, see your whole library, install,
+  stop and uninstall from the covers. What is not installed goes apart, with a search. Integrations go into each store's own fields,
+  or into the launch itself for the ones SpatialHub starts. `odysseyvk stores`.
+- **Controller mode**: the central button opens the hub over a game or a video, and the panel without a session; D-pad and stick move a
+  focus ring like on a console, A picks, B goes back, the bumpers change tabs, Games is a carousel (Y for the grid). The game does not
+  get the controller while the hub has it. Settings → Interface: the central button can be given back to Steam.
+- **Ultrawide**: Games always in sight in one half of the hub (since 1.89).
+- **A 3D and depth runtime**: how SpatialHub is described now, built into the desktop, the launchers and the tools.
+- Also: screen savers and the system's or a video as wallpaper, a cleaner ShaderHub pill, frame generation from the right edge, the
+  license is CC BY-NC-SA 4.0.
+
 ## New in 1.89
 
 - **Ultrawide** (from twice as wide as tall, on the desktop): Games stays in one half of the hub, with its letters in between, and the other tabs go in the other

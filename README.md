@@ -14,9 +14,9 @@ launchers you already use (Steam, Heroic, Lutris, Faugus, and Epic, GOG and Amaz
 tools around your games (gamescope, MAKO, ReShade, Neural Forge, MangoHud), and it turns itself on when a game or a
 video needs it. Samsung only ships software for Windows; this is written from scratch in C++ and Vulkan.
 
-<p align="center"><img src="docs/img/readme/new.svg" width="960" alt="New in 1.82: a panel as wide as you like, your games first, what you are playing, and ShaderBeam by itself"></p>
+<p align="center"><img src="docs/img/readme/new.svg" width="960" alt="New in 2.0: Full 3D mode, every store in one list, controller mode, and ultrawide"></p>
 
-Already have it? `odysseyvk update`, or the panel's *Version* option. [Everything in 1.82](docs/REFERENCE.md#new-in-182).
+Already have it? `odysseyvk update`, or the panel's *Version* option. [Everything in 2.0](docs/REFERENCE.md#new-in-20).
 
 <p align="center"><img src="docs/img/readme/videos.svg" width="960" alt="New: videos get FSR 1 upscaling, frame generation up to x4, ShaderBeam and ReShade effects"></p>
 
