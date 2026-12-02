@@ -374,9 +374,7 @@ bool isNative(const Ajustes &a) {
     return it != a.end() && strTrim(it->second).empty();
   };
   if (!is("gamescope") || is("reescalado")) return false;
-  if (is("native")) return true;
-  /* what an earlier version left from a line without sizes: both empty, and no size, scaler or upscaling among gamescope's own options */
-  if (!unset("render") || !unset("salida") || !unset("escala")) return false;
+  /* no size, scaler or upscaling among gamescope's own options either: at launch it would not be the monitor's (gsmode::lineOf) */
   const auto o = a.find("gs_otros");
   std::istringstream in(o == a.end() ? std::string() : o->second);
   std::string w, prev;
@@ -390,7 +388,9 @@ bool isNative(const Ajustes &a) {
     }
     prev = w;
   }
-  return true;
+  if (is("native")) return true;
+  /* what an earlier version left from a line without sizes: both empty */
+  return unset("render") && unset("salida") && unset("escala");
 }
 
 bool esInterruptor(const std::string &c) {
@@ -1532,7 +1532,7 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
     /* gamescope without upscaling, which here could be taken for «nothing» (see efectivo()), and at the monitor's with sizes of the game's own */
     const auto said = [](const Leida &x, const char *k) { const auto it = x.ajustes.find(k); return it == x.ajustes.end() ? std::string() : it->second; };
     const bool fresh = !hayVieja || said(vieja, "gamescope") != said(nueva, "gamescope") || said(vieja, "reescalado") != said(nueva, "reescalado");
-    if (said(nueva, "gamescope") == "1" && said(nueva, "reescalado") == "0" && fresh) j.propios["gamescope"] = "1";
+    if (said(nueva, "gamescope") == "1" && said(nueva, "reescalado") == "0" && fresh && j.propios.count("reescalado") && j.propios.at("reescalado") == "0") j.propios["gamescope"] = "1";
     if (said(nueva, "native") == "1" && (!hayVieja || said(vieja, "native") != "1") && (j.propios.count("render") || j.propios.count("salida"))) j.propios["native"] = "1";
     /* (v1.90) what was added there is offered for the lists; what is no longer in the line, not any more */
     for (int k = 0; k < ownlist::kKinds; k++) {
