@@ -51,6 +51,8 @@ public:
   bool due(Part &part);
   void give(const Part &part, std::vector<uint8_t> &rgba, int side);
 
+  /* (2.0) where the head is, -1 (left) to 1 (right): KDE's special views (the overview...) turn towards it (desk3d::turnTowards) */
+  void head(float side);
   /* «Profundidad en los vídeos», and the wallpaper */
   void choose(const Options &o, int backdrop);
   /* the screen saver that is out now (screensavers.h; empty = none), in percent how many there are and how fast, and whether it covers the windows */

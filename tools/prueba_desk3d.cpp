@@ -174,6 +174,17 @@ int main() {
       w2.look(pic, N, window(36, 40));
       CHECK(w2.due(60.0), "another wallpaper: again");
     }
+    {   /* (2.0) the special views: a card that turns towards the head */
+      std::vector<uint8_t> m((size_t)40 * 10, 30), still = m;
+      turnTowards(still, 40, 10, 0.0, 1.0);
+      CHECK(still == m, "without the effect, nothing");
+      std::vector<uint8_t> mid = m;
+      turnTowards(mid, 40, 10, 1.0, 0.0);
+      const uint8_t plane = (uint8_t)std::lround(255.0 * kPlane);
+      CHECK(std::abs(mid[0] - plane) <= 1 && std::abs(mid[39] - plane) <= 1, "the head in the middle: flat, on the plane");
+      turnTowards(m, 40, 10, 1.0, 1.0);
+      CHECK(m[0] > plane + 40 && m[39] < plane - 40 && m[400 - 1] == m[39], "the head to the right: its side goes back, the other comes forward");
+    }
     std::vector<uint8_t> netMap(16 * 16), gr;
     for (int k = 0; k < 256; k++) netMap[(size_t)k] = (uint8_t)(k % 16 * 17);
     groundOf(netMap, 16, 64, 36, 1.0, gr);
