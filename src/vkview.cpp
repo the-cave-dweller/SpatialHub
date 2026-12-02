@@ -82,6 +82,7 @@
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
 #include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
+#include "pad_profiles.h"
 #include "vkweave.h"
 #include "attract.h"   /* (2.4.1) kHeadUp: Full 3D mode's up and down, as the covers' */
 
@@ -316,6 +317,8 @@ struct VkUi {
      it (the mouse is not taken from the game); `padGive`, it goes back to the game as soon as nothing is held; `padToPanel`, the
      settings panel was opened from it and has it while it is open */
   std::unique_ptr<Gamepads> pads;
+  padprofiles::Profiles gamepadProfiles;
+  double readGamepadProfilesAt = -1.0;
   bool padOn = true, padEast = false, padOpening = false, padGive = false, padToPanel = false;
   double padToPanelAt = -1.0;   /* when it was handed to the panel: until it is seen running (or 3 s), it is not taken for closed */
   double padPointerAt = -1.0;
@@ -2555,6 +2558,16 @@ static void padStep(VkUi &ui, double now) {
     ui.pads = std::make_unique<Gamepads>();
     ui.pads->leftStickArrows(false);
     ui.pads->confirmEast(ui.padEast);
+  }
+  if (now >= ui.readGamepadProfilesAt) {
+    ui.gamepadProfiles = padprofiles::load();
+    ui.readGamepadProfilesAt = now + 1.0;
+  }
+  const auto view = st.fg.video ? padprofiles::Video : sobreJuego(ui) ? padprofiles::Game : padprofiles::Desktop;
+  ui.pads->setBindings(st.pad ? ui.gamepadProfiles[view] : pad::Bindings());
+  if (st.padGuideBindings.input != ui.pads->bindings().input) {
+    st.padGuideBindings = ui.pads->bindings();
+    ui.inputChanged = true;
   }
   std::vector<pad::Event> evs;
   ui.pads->poll(now, evs);

@@ -5,6 +5,7 @@
      g++ -std=c++17 -O1 -Isrc tools/prueba_gamepad.cpp -o /tmp/prueba_gamepad && /tmp/prueba_gamepad */
 #include "gamepad.h"
 #include "pad_focus.h"
+#include "pad_profiles.h"
 
 #include <cstdio>
 
@@ -21,6 +22,25 @@ static int count(const std::vector<pad::Event> &ev, pad::Button b, pad::Event::K
 }
 
 int main() {
+  {
+    padprofiles::Profiles profiles;
+    profiles[padprofiles::Video].bind(pad::LT, pad::LB);
+    const auto &video = profiles[padprofiles::Video];
+    check(video.input[pad::LT] == pad::LB && video.input[pad::LB] == pad::LT, "assigning a button exchanges its old action");
+    check(profiles[padprofiles::Desktop].input[pad::LT] == pad::LT && profiles[padprofiles::Game].input[pad::LB] == pad::LB,
+          "desktop, video and game bindings are independent");
+    check(padprofiles::parse(padprofiles::encode(video)).input == video.input, "a saved mapping round trips");
+    const auto settings = padprofiles::fromSettings({{padprofiles::key(padprofiles::Video), padprofiles::encode(video)}});
+    check(settings[padprofiles::Video].input == video.input && settings[padprofiles::Desktop].input == pad::Bindings().input &&
+          settings[padprofiles::Game].input == pad::Bindings().input, "a saved video profile leaves the two other views at defaults");
+    auto copy = video;
+    copy.bind(pad::Guide, pad::A);
+    copy.bind(pad::Y, pad::Effects);
+    check(copy.input == video.input, "Guide and the hardware Effects shortcut remain available");
+    check(padprofiles::parse("A A").input == pad::Bindings().input &&
+          padprofiles::parse(padprofiles::encode(video) + " A").input == pad::Bindings().input,
+          "missing, duplicate or extra data uses the factory bindings");
+  }
   /* ---- presses and repeats ---- */
   {
     pad::Edges e;

@@ -72,9 +72,10 @@ int main() {
     }
   check(halvesOk && halvesWidth(0, 2580) == 2452.0f && halvesWidth(0, 3840) == 3302.0f && halvesWidth(1800, 2580) == 1800.0f, "the halves fit, are as wide as each other and keep the width that was chosen");
   check(coversHalf(764) == 4 && coversHalf(1194) == 6 && coversHalf(1619) == 8 && coversHalf(100) == 3, "covers in a row of Juegos' half");
-  check(tabOrder({}) == std::vector<int>({0, 6, 1, 5, 2, 3, 4}), "the tabs, with no order kept: the one they have always had, Fondos next to 3D");
-  check(tabOrder({"fg", "juegos", "gone"}) == std::vector<int>({4, 1, 0, 6, 5, 2, 3}), "the tabs as they were left; the unknown behind, what does not exist left out");
-  check(tabName(0) == std::string("3d") && tabName(5) == std::string("efectos") && tabName(6) == std::string("fondos") && std::string(tabName(7)).empty(), "each tab's name");
+  check(tabOrder({}) == std::vector<int>({0, 6, 1, 5, 2, 3, 4, kGamepadTab}), "the default tab order ends with Gamepad");
+  check(tabOrder({"fg", "juegos", "gone"}) == std::vector<int>({4, 1, 0, 6, 5, 2, 3, kGamepadTab}), "saved tab ordering is preserved when Gamepad is added");
+  check(tabName(0) == std::string("3d") && tabName(5) == std::string("efectos") && tabName(6) == std::string("fondos") &&
+        tabName(kGamepadTab) == std::string("gamepad") && std::string(tabName(kTabsThereAre)).empty(), "each tab's name");
   check(moved({}, in3d, 0, 1) == std::vector<std::string>({"hud", "depth", "head", "fps", "version", "language"}), "and with nothing kept, it starts from what is seen");
   bool same = true;
   for (int f = 0; f < 6; f++)

@@ -63,6 +63,7 @@ extern char **environ;
 #include "util.h"
 #include "json_mini.h"
 #include "panel_layout.h"
+#include "pad_profiles.h"
 #include "hdr_eyes.h"
 
 #include "stores.h"   /* (1.98) Heroic, Lutris and Faugus in Juegos */
@@ -5674,6 +5675,78 @@ static void accountRows(Hud::State &st, std::vector<std::string> &ids, int a, in
   }
 }
 
+static std::string gamepadButtonName(pad::Button button) {
+  switch (button) {
+    case pad::View: return idioma::tr("Vista");
+    case pad::Menu: return idioma::tr("Menú");
+    case pad::Up: return "↑";
+    case pad::Down: return "↓";
+    case pad::Left: return "←";
+    case pad::Right: return "→";
+    default: return pad::name(button);
+  }
+}
+
+static std::string gamepadActionHint(pad::Button button, int profile) {
+  const bool game = profile == padprofiles::Game;
+  const bool video = profile == padprofiles::Video;
+  switch (button) {
+    case pad::A: return game ? idioma::tr("Elegir") : idioma::tr("Clic");
+    case pad::B: return game ? idioma::tr("Atrás") : idioma::tr("Clic derecho");
+    case pad::Menu: return game ? idioma::tr("Ajustes") : idioma::tr("Intro");
+    case pad::View: return idioma::tr("Ocultar guía");
+    case pad::Y: return game ? idioma::tr("Cuadrícula") : idioma::tr("Teclado");
+    case pad::LB: return video ? std::string(idioma::tr("Volumen")) + " −" : idioma::tr("Pestaña");
+    case pad::RB: return video ? std::string(idioma::tr("Volumen")) + " +" : idioma::tr("Pestaña");
+    case pad::LT: return video ? std::string(idioma::tr("Desplazar")) + " ↑" : std::string();
+    case pad::RT: return video ? std::string(idioma::tr("Desplazar")) + " ↓" : std::string();
+    default: return {};
+  }
+}
+
+static void gamepadRows(Hud::State &st, std::vector<std::string> &ids) {
+  auto row = [&](Hud::ItemPanel::Tipo type, std::string title, const char *id) -> Hud::ItemPanel & {
+    ids.push_back(id);
+    Hud::ItemPanel &item = st.items.emplace_back();
+    item.tipo = type;
+    item.rotulo = std::move(title);
+    return item;
+  };
+  row(Hud::ItemPanel::GamepadTest, {}, "");
+  auto &test = row(Hud::ItemPanel::Boton, idioma::tr("Prueba de botones y ejes"), "gamepad:test");
+  test.nota = st.gamepadTesting ? idioma::tr("Mantén B pulsado para salir") : std::string();
+  test.valorTexto = st.gamepadTesting ? idioma::tr("Terminar prueba") : idioma::tr("Probar entradas");
+  test.valor = st.gamepadSnapshot.grabbed;
+  if (!st.gamepadSnapshot.name.empty() && !test.valor) test.nota = idioma::tr("El hub está esperando el control del mando");
+  auto &rumble = row(Hud::ItemPanel::Boton, idioma::tr("Vibración"), "gamepad:rumble");
+  rumble.valor = st.gamepadSnapshot.rumble;
+  rumble.valorTexto = idioma::tr("Probar vibración");
+  if (!rumble.valor) rumble.nota = idioma::tr("Vibración no disponible en este mando");
+
+  auto &section = row(Hud::ItemPanel::Seccion, idioma::tr("Remapeo de botones"), "");
+  section.talCual = true;
+  auto &view = row(Hud::ItemPanel::Opciones, idioma::tr("Perfil"), "gamepad:profile");
+  view.opciones = {idioma::tr("Escritorio"), idioma::tr("Vídeos"), idioma::tr("Juegos")};
+  view.elegido = st.gamepadProfile;
+  if (st.gamepadProfile == padprofiles::Game) view.nota = idioma::tr("Este perfil se aplica mientras el hub tiene el mando en un juego");
+  const auto &buttons = padprofiles::kRemappable;
+  std::vector<std::string> names;
+  for (pad::Button button : buttons) names.push_back(gamepadButtonName(button));
+  auto indexOf = [&](int button) { return (int)(std::find(buttons.begin(), buttons.end(), button) - buttons.begin()); };
+  auto &action = row(Hud::ItemPanel::Desplegable, idioma::tr("Acción original"), "gamepad:action");
+  action.opciones = names;
+  action.elegido = indexOf(st.gamepadAction);
+  action.valorTexto = action.rotulo + " · " + action.opciones[action.elegido];
+  for (pad::Button input : buttons) action.ayudas.push_back(gamepadActionHint(input, st.gamepadProfile));
+  auto &button = row(Hud::ItemPanel::Desplegable, idioma::tr("Botón asignado"), "gamepad:binding");
+  button.opciones = std::move(names);
+  button.elegido = indexOf(st.gamepadBindings.input[st.gamepadAction]);
+  button.valorTexto = button.rotulo + " · " + button.opciones[button.elegido];
+  auto &restore = row(Hud::ItemPanel::Boton, idioma::tr("Perfil de fábrica"), "gamepad:reset");
+  restore.valor = st.gamepadBindings.input != pad::Bindings().input;
+  restore.valorTexto = idioma::tr("Restaurar");
+}
+
 static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.14) the footer's Steam parameter: only in the Juegos tab */
   st.pieCopiado = false;
@@ -5684,7 +5757,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   st.pestanas = {"", idioma::tr("Juegos"), idioma::tr("Integraciones"), idioma::tr("Ajustes"), "FG", idioma::tr("Efectos"),   /* (v1.18) and FG, and the effects */
                  /* (v1.96) the wallpapers: only on the desktop and where Plasma takes them; (1.98) and once they are turned on in Ajustes. Rodolfo:
                     «que la pestaña de wallpapers solo aparezca al activarlos» */
-                 st.onDesktop && !st.pantallas.empty() && v.fondos && desktopCan() ? std::string(idioma::tr("Fondos")) : std::string()};
+                 st.onDesktop && !st.pantallas.empty() && v.fondos && desktopCan() ? std::string(idioma::tr("Fondos")) : std::string(),
+                 st.gamepadTab ? std::string(idioma::tr("Gamepad")) : std::string()};
   st.ordenPestanas = panellayout::tabOrder(tabsOrder());   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
   /* (2.2) Efectos and Fondos are pages opened by a button beside a tab's title, not tabs (Hud::State::pageButtons): Efectos from Juegos, and
      over a video, where Juegos is in grey, from 3D and from Reescalado; Fondos, where it can be, from 3D and from Ajustes */
@@ -6272,6 +6346,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     filasEfectos(st, ids, juegos);   /* (v1.18) the ReShade effects */
   } else if (st.pestana == 6 && v.fondos && desktopCan()) {
     wallpaperRows(st, ids);   /* (v1.96) */
+  } else if (st.pestana == panellayout::kGamepadTab) {
+    gamepadRows(st, ids);
   } else {
     /* (v1.75) as the Niagara launcher has it: the favourites and the last played at the top, then all of them by letter, and the hidden ones
        folded at the end. Rodolfo: «adquiere el comportamiento de niagara, juegos favoritos y recientemente usados arriba, se añaden con un icono
@@ -6460,6 +6536,7 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
    slider is being dragged: the one held is kept, by its id (if rows come out or go above, it changes place) and with the
    knob where it is. Before, it went back to the saved one half way through the drag */
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+  if (!st.gamepadTab && st.pestana == panellayout::kGamepadTab) st.pestana = 3;
   st.edgeScroll = v.correrBorde;   /* (v1.76) */
   /* (v1.77) */
   if (st.pestana != 2 && st.pestana != 1) g_integFromGames = false;
@@ -6469,7 +6546,7 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
   g_modes = st.modes;   /* (v1.92) */
   {
     const std::string half = gamesHalf(st.monitorKey);
-    st.halves = st.ultrawide && st.onDesktop && st.marco && !st.marcoVentana && half != "pestana";
+    st.halves = st.pestana != panellayout::kGamepadTab && st.ultrawide && st.onDesktop && st.marco && !st.marcoVentana && half != "pestana";
     st.gamesRight = half == "derecha";
   }
   if (st.halves && st.pestana == 1)
