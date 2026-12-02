@@ -85,12 +85,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   ningún salvapantallas, pero lo elegido se guarda para cuando se encienda otra vez.
 - Rodolfo: «exclude the full wallpaper and view part from unsupported desktop environments». Fuera de KDE Plasma con KWin
   no salen ni la pestaña ni la orden.
-- **Licencia: GPL-3.0-or-later.** Rodolfo: «todo lo que pueda cambiar de licencia cámbialo», «si hay una licencia que
-  obligue a que cualquier derivado siempre sea libre, úsala». Quien comparta el programa, cambiado o no, tiene que
-  compartirlo libre y con su código. Las versiones hasta la 1.97 eran MIT y lo siguen siendo para quien las tenga. Lo
-  que viene de otros conserva su licencia y su aviso: el trabajo de origen y las contribuciones recibidas bajo MIT
-  (`LICENSES/MIT-origins.txt`), el compilador de ReShade (BSD), la letra Barlow (OFL), los modelos de las tostadoras de
-  XScreenSaver; la lista, en `LICENSES/README`.
+- **Licencia: CC BY-NC-SA 4.0.** Rodolfo: «lo que quiero es que no se pueda comercializar directamente con el código que
+  es libre», «ya si me tienen que mencionar (…) pues meten la del MIT»; antes, «quiero que todo lo derivado quede libre».
+  Se puede usar, compartir y cambiar **dando el crédito**, **sin fines comerciales** (ni venderlo ni meterlo en algo que se
+  cobre), y lo que salga de él va **con la misma licencia**. Las versiones publicadas antes de la 1.98 eran MIT y lo
+  siguen siendo para quien las tenga. Lo que viene de otros conserva su licencia y su aviso (`LICENSES/README`).
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.
