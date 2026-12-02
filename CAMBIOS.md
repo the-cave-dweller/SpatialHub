@@ -103,8 +103,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     sentido usar tanto espacio». «Empieza a los», «Bloqueo» y «Apagar la pantalla» ya no son filas de siete u ocho botones,
     sino un valor con una flecha a cada lado: **‹ 10 min ›**. La de la izquierda baja y la de la derecha sube; **«Nunca»** va
     después de 2 h, y la flecha que no tiene adónde ir sale en gris. Valen el ratón, el teclado y el mando, como cualquier
-    fila de opciones. «‹» y «›» van en la tabla de traducciones para que la fuente los tenga. FALTA escribir el número: eso
-    pide un control nuevo en la interfaz (`vkui.cpp`), que la rama del mando también está cambiando.
+    fila de opciones. «‹» y «›» van en la tabla de traducciones para que la fuente los tenga. El número no se escribe a
+    mano: Rodolfo, «Con flechas basta».
   - Optimizado («recuerda optimizar»): lo de KDE se vuelve a leer solo si cambió alguno de sus archivos, `kwriteconfig6` y el
     gestor de paquetes se buscan una vez, las grabaciones se cuentan solo si cambió su carpeta y las pantallas del panel se
     miran cada dos segundos como mucho.
