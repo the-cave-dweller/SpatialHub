@@ -4900,7 +4900,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 
   double t0 = glfwGetTime(), clock = t0, lastPoll = 0.0, ultimoAviso = 0.0, ultimoRastreo = 0.0;
 #ifdef HAVE_OPENCV
-  EyePose desktopMotionPose;
+  EyePose desktopMotionPose, headBeforeRelock;
+  long long seenRelocks = 0;
+  double headRelockAt = -1.0;
 #endif
 #ifdef HAVE_CAPTURE
   uint64_t captureCountAtLog = cap.frameCount();
@@ -9996,8 +9998,27 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                          altoCm * 0.5 - (opts.trackFlipY ? -cameraY : cameraY) + opts.trackOffsetY,
                          z + opts.trackOffsetZ};
         };
+        const bool relocked = opts.desktop && fs.relocks != seenRelocks;
+        if (relocked) {
+          seenRelocks = fs.relocks;
+          headBeforeRelock = desktopMotionPose;
+          headRelockAt = now;
+          const EyePose measured = panelEye(x, y);
+          std::printf("[rastreo] relock: easing the pose change (%+.2f, %+.2f, %+.2f) cm\n",
+                      measured.x - headBeforeRelock.x, measured.y - headBeforeRelock.y, measured.z - headBeforeRelock.z);
+          std::fflush(stdout);
+        }
+        const double recovery = headRelockAt >= 0.0 ? headRecoveryBlend(now - headRelockAt) : 1.0;
+        const auto recoveredPose = [&](EyePose pose) {
+          if (recovery < 1.0 && opts.desktop) {
+            pose.x = headBeforeRelock.x + recovery * (pose.x - headBeforeRelock.x);
+            pose.y = headBeforeRelock.y + recovery * (pose.y - headBeforeRelock.y);
+            pose.z = headBeforeRelock.z + recovery * (pose.z - headBeforeRelock.z);
+          }
+          return pose;
+        };
         // Aim the lens ahead without extrapolating the position of the desktop's layers.
-        if (opts.desktop) desktopMotionPose = panelEye(x, y);
+        if (opts.desktop) desktopMotionPose = recoveredPose(panelEye(x, y));
         /* Anticipation of the head: Leia's weaver computes the lattice for where the eyes will be when the frame reaches the
            panel. One sample per camera frame (`good` goes up with each one; the held poses are not measurements), carried to
            this frame plus ODYSSEYVK_ANTICIPACION milliseconds (head_predictor.h). The distance is not anticipated: it is the
@@ -10014,6 +10035,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           static HeadPredictor predictX, predictY;
           static long long seenSamples = -1;
           if (kAnticipacion > 0.0) {
+            if (relocked) predictX.reset(), predictY.reset();
             if (seenSamples < 0) {
               std::printf("[rastreo] head anticipation of %.0f ms\n", kAnticipacion);
               std::fflush(stdout);
@@ -10031,11 +10053,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                 }
               }
             }
-            x = predictX.at(now, x, kAnticipacion / 1000.0);
-            y = predictY.at(now, y, kAnticipacion / 1000.0);
+            const auto origin = opts.desktop ? HeadPredictor::Origin::Measured : HeadPredictor::Origin::Regression;
+            x = predictX.at(now, x, kAnticipacion / 1000.0, origin);
+            y = predictY.at(now, y, kAnticipacion / 1000.0, origin);
           }
         }
-        ui.ojoBase = panelEye(x, y);
+        ui.ojoBase = recoveredPose(panelEye(x, y));
       }
       /* Motion parallax (v0.67): on moving the head, what is near slides against what is far. It is the strongest depth cue
          there is after that of the two eyes, and until now the tracking only served to aim each view at its eye: the

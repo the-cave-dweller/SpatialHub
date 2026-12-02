@@ -60,6 +60,23 @@ int main() {
     moving.addSample(7 * dt, speed * 7 * dt, speed * 6 * dt);
     check(std::fabs(moving.at(7 * dt, speed * 6 * dt, lead) - speed * (7 * dt + lead)) < 1e-9,
           "a valid sample after a jump preserves anticipation during a quick turn");
+    const double measured = speed * 5 * dt;
+    const double shortLead = moving.at(7 * dt, measured, 0.016, HeadPredictor::Origin::Measured);
+    check(std::fabs(shortLead - measured - speed * 0.016) < 1e-9,
+          "desktop anticipation adds only the requested lead to the measured pose");
+    check(std::fabs(moving.at(7 * dt, measured, 1e-6, HeadPredictor::Origin::Measured) - measured) < 0.001,
+          "desktop anticipation converges to the measured pose at zero lead");
+  }
+  {
+    // An Odyssey trace froze for about a quarter second, then jumped 7.8 cm sideways on re-lock.
+    const double jump = -7.8;
+    double previous = 0.0, largestStep = 0.0;
+    for (int i = 0; i <= 17; i++) {
+      const double position = jump * headRecoveryBlend(i / 165.0);
+      largestStep = std::max(largestStep, std::fabs(position - previous));
+      previous = position;
+    }
+    check(largestStep < 0.75 && previous == jump, "re-lock reaches the measured pose without a sudden seven centimetre jump");
   }
   std::printf("%s\n", failures ? "FAILURES" : "all good");
   return failures ? 1 : 0;
