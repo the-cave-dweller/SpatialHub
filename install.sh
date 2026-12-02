@@ -11,11 +11,11 @@ deps=""
 if [ "${1:-}" = "--prebuilt" ]; then
   [ -f "${2:-}/prefix" ] || { echo "install.sh --prebuilt: ${2:-} is not an unpacked package" >&2; exit 1; }
   prebuilt=$(cd "$2" && pwd)
-  # (2.0) `--deps "a b"`: the libraries the package needs and the computer lacks, installed with pacman in the same password step. If
-  # pacman cannot, it ends with 3 and `odysseyvk update` builds from the source instead
+  # (2.0) `--deps "a b"`: the libraries the package needs and the computer lacks, installed with the distribution's own manager (pacman,
+  # apt, dnf or zypper) in the same password step. If it cannot, it ends with 3 and `odysseyvk update` builds from the source instead
   if [ "${3:-}" = "--deps" ]; then
     deps=${4:-}
-    case "$deps" in *[!a-z0-9._+\ -]*) echo "install.sh --deps: not package names: $deps" >&2; exit 1 ;; esac
+    case "$deps" in *[!A-Za-z0-9._+\ -]*) echo "install.sh --deps: not package names: $deps" >&2; exit 1 ;; esac
   fi
 fi
 if [ -z "$prebuilt" ]; then
@@ -197,7 +197,14 @@ fi
 # (v1.95) without udev's tool (another device manager) the rules are read at the next start
 reglas="{ ! command -v udevadm >/dev/null 2>&1 || udevadm control --reload-rules || true; }"
 dependencias=":"
-[ -z "$deps" ] || dependencias="pacman -S --needed --noconfirm $deps || exit 3"
+if [ -n "$deps" ]; then
+  if command -v pacman >/dev/null 2>&1; then dependencias="pacman -S --needed --noconfirm $deps || exit 3"
+  elif command -v apt-get >/dev/null 2>&1; then dependencias="DEBIAN_FRONTEND=noninteractive apt-get install -y $deps || exit 3"
+  elif command -v dnf >/dev/null 2>&1; then dependencias="dnf install -y $deps || exit 3"
+  elif command -v zypper >/dev/null 2>&1; then dependencias="zypper --non-interactive install $deps || exit 3"
+  else dependencias="exit 3"
+  fi
+fi
 $su sh -c "$dependencias; $guardar; $instalar && $reglas && { $permiso; } && { $luces; }"
 
 # --- background service (per user, without sudo) -----------------------------
