@@ -7407,6 +7407,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (wv.setDepthMapRG(deskMap.data(), dw, dh, &e2)) desktopMapReady = algoNuevo = true;
         else std::fprintf(stderr, "[full3d] the map could not be uploaded: %s\n", e2.c_str());
       }
+      if (wv.setDesktopReveal(misplaced ? nullptr : desk.reveal())) algoNuevo = true;
       /* its videos: the small copy of the screen to find them and, in between, the part of the one whose depth is due */
       static std::vector<uint8_t> deskSmall;
       static desk3d::Session::Part part;

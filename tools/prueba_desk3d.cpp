@@ -1,6 +1,7 @@
 /* prueba_desk3d.cpp — Full 3D mode (src/desk3d.h), without windows or card: where each window goes, how it travels and the map of depth.
    g++ -std=c++17 -O1 -Isrc tools/prueba_desk3d.cpp -o /tmp/desk3d && /tmp/desk3d   */
 #include "desk3d.h"
+#include "desk_reveal.h"
 #include "video_regions.h"
 
 #include <cstdio>
@@ -17,6 +18,38 @@ static int failures = 0;
 using namespace desk3d;
 
 int main() {
+  {
+    const Display screen{"DP-4", true, 90, 50, 400, 300};
+    const Window rear{"rear", 105, 90, 200, 210}, front{"front", 60, 100, 170, 190, true};
+    const Window third{"third", 180, 0, 150, 200}, panel{"panel", 90, 300, 400, 30, false, true};
+    Depths depths;
+    depths.now = places({third, rear, front, panel});
+    const auto target = revealTarget({third, rear, front, panel}, screen, depths, 1.5);
+    CHECK(target && target->rear.uuid == "rear" && target->front.uuid == "front" && target->vertical,
+          "one rear stream follows the longest exposed edge of the top pair and skips panels");
+    if (target) {
+      CHECK(target->strip == (std::array<int, 4>{182, 100, 242, 290}), "the overlap strip includes a small visible reference");
+      RevealTarget large = *target;
+      large.rear.w = 2560, large.rear.h = 1440;
+      CHECK(target->captureHz() == kRevealHz && large.captureHz() == 2, "a 4K window has a lower capture rate than a small window");
+      std::vector<uint8_t> bgra(300u * 315 * 4, 0);
+      const auto at = [&](int x, int y) { return bgra.data() + ((size_t)y * 300 + x) * 4; };
+      at(115, 15)[0] = 9, at(115, 15)[2] = 76, at(115, 15)[3] = 255;
+      RevealFrame frame;
+      CHECK(copyReveal(*target, bgra.data(), 300, 315, 1200, 0x34325241u, frame) && frame.width == 285 && frame.height == 91 &&
+                frame.rgba[0] == 76 && frame.rgba[2] == 9 && frame.rgba[3] == 255 && frame.sample[3] == 1.0f,
+            "the strip is aligned at fractional scale, transposed and converted from BGRA");
+      CHECK(frame.rgba[7] == 0 && !copyReveal(*target, bgra.data(), 300, 330, 1200, 0x34325241u, frame),
+            "transparent pixels are retained and a popup or unmatched resize invalidates the frame");
+      Window moved = front;
+      moved.y += 4;
+      const auto next = revealTarget({rear, moved}, screen, depths, 1.5);
+      CHECK(next && next != target, "moving a window invalidates the capture request even when the rear UUID stays the same");
+    }
+    const Window covers{"front", 90, 55, 305, 290, true};
+    CHECK(!revealTarget({rear, covers}, screen, depths, 1.5) && !revealTarget({rear}, screen, depths, 1.5),
+          "no capture is opened when there is no visible edge of the rear window");
+  }
   {
     desk3d::Wallpaper wall;
     const int side = 32;

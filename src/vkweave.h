@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,9 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kUboBytes = 512;   /* (2.0) tun19 */
+constexpr size_t kUboBytes = 560;
+
+namespace desk3d { struct RevealFrame; }
 
 class VkWeave {
 public:
@@ -186,6 +189,7 @@ public:
   /* (2.0) what there is on the desktop besides its windows (scene, in weave.frag): 0 nothing of ours, 9 the video of two images, 13 the screen saver;
      and how much of it there is */
   void setScene(int which, float amount) { scene_[0] = (float)which, scene_[1] = amount; }
+  bool setDesktopReveal(std::shared_ptr<const desk3d::RevealFrame> frame);
   /* the screen saver's drawing (SPIR-V), and what it takes: the weave puts the size, the eye and the shifts */
   bool setSaver(const std::vector<uint32_t> &spirv, std::string *err, const meshes::File *solids = nullptr);
   void setSolids(std::vector<meshes::Draw> &&d) { solids_ = std::move(d); }
@@ -285,6 +289,9 @@ private:
     VkDescriptorSet weavePre = VK_NULL_HANDLE;
     VkBuffer uboPre = VK_NULL_HANDLE;
     VkDeviceMemory uboPreMem = VK_NULL_HANDLE;
+    VkBuffer revealStage = VK_NULL_HANDLE;
+    VkDeviceMemory revealMemory = VK_NULL_HANDLE;
+    void *revealPixels = nullptr;
     size_t vboSize = 0;
     int gen = -1;         /* generation of the source this slot used */
   };
@@ -313,7 +320,11 @@ private:
                VkAccessFlags dstA);
   void fillUbo(uint8_t *dst);
   VkDescriptorSet newSet(VkDescriptorSetLayout lay);
-  void writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView = VK_NULL_HANDLE);
+  void writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView = VK_NULL_HANDLE,
+                     VkImageView revealView = VK_NULL_HANDLE);
+  bool prepareReveal(FrameSlot &slot);
+  void recordReveal(VkCommandBuffer cb, const FrameSlot &slot, bool upload);
+  void revealParams(uint8_t *ubo) const;
   /* The refining pass (v0.89): before the weave, the source's depth with the edge in its place (afinar() in weave.frag) is
      drawn, once per pixel, in an image of the screen's size; the weave reads it from there when looking for each eye's
      view. */
@@ -406,6 +417,10 @@ private:
   float smallPart_[4] = {0, 0, 0, 0};   /* (2.0) the part of the image the requested copy is of; width 0 = all of it */
   float scene_[2] = {0.0f, 0.0f};
   bool scenes_ = false;
+  VkImg revealImage_{};
+  std::shared_ptr<const desk3d::RevealFrame> revealFrame_;
+  std::weak_ptr<const desk3d::RevealFrame> revealUploaded_;
+  bool revealFailed_ = false, revealInitialized_ = false, revealContainsPixels_ = false;
   SceneBlock saver_;
   ScenePass saverPass_;
   std::vector<meshes::Draw> solids_;

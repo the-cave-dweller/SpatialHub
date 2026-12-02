@@ -64,6 +64,9 @@ public:
      delivers: MEASURED on 28 Nov, NVIDIA announces no modifier in Vulkan («B8G8R8A8_UNORM: sin modificadores DRM») and the
      frame imported without one only comes out right at 3840x2160; at 2048x1536 or 750x792, scrambled in blocks */
   void soloMemoria(bool si);
+  /* A bounded memory stream whose callback consumes only the pixels it needs, before PipeWire reuses the buffer. */
+  using MemoryConsumer = std::function<void(const uint8_t *, int, int, int, uint32_t)>;
+  void setMemoryConsumer(unsigned maxFps, MemoryConsumer consumer);
   /* (v1.18) The DRM modifiers (the memory layout) the viewer's card can import, to offer them to the compositor (before
      `start`). Without this the compositor chooses its own and it may be one Vulkan does not understand: MEASURED on 28 Nov,
      KWin delivers 0x0300000000e08014 and NVIDIA imports in Vulkan 0x0300000000606010 to …15 and the linear one. Those are
