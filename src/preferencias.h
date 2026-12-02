@@ -88,6 +88,7 @@ struct Valores {
   bool tecladoCampo = false;           /* (2.0) `teclado_lugar = campo`: next to the text field instead of at the foot (teclado.cpp) */
   bool mandoColumna = true;            /* (2.0) `mando_columna = no`: no column of the controller's buttons on the desktop */
   int cursorEstilo = 1;                /* (2.0) `cursor_3d`: 0 the desktop's (`no`), 1 the hub's (`si`), 2 the controller's round one (`mando`) */
+  bool mandoCursor = false;            /* (2.0) `mando_cursor = si`: that cursor on the desktop too while the controller is its mouse (cursor_theme.h) */
   bool guiaASteam = false;             /* (1.98) `guia_a_steam = si`: the controller's central button goes back to Steam (by default it is the hub's) */
   bool desenfoque = true;              /* `desenfoque = no`: without blurring what is behind the settings panel (v1.18) */
   bool desenfoqueSiempre = false;      /* `desenfoque = siempre`: over a game or over the 3D too (by default, only on the desktop) */

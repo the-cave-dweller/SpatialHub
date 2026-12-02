@@ -359,7 +359,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   gamepad, para que el usuario elija, en ajustes». Ajustes → Interfaz → «Cursor sobre el hub» tiene ahora tres opciones, cada
   una con su dibujo al lado: **del sistema** (la flecha del escritorio), **del hub** (la grande, del color del modo, tejida en
   3D) y **del mando** (el redondo que mueve el stick derecho en el panel), que también vale para el ratón sobre el hub y el
-  panel (`cursor_3d = mando`; sobre el 3D no va tejido). Visto con `ctl hud`.
+  panel (`cursor_3d = mando`; sobre el 3D no va tejido). Visto con `ctl hud`; «en el preview del del hub no se parece el
+  cursor»: su dibujo es ahora su joya, con su cara iluminada.
+  - **En el escritorio, con el mando** («y tambien marca si el cursor sale al modo escritorio como opcion», «solo con el
+    mando»): en el menú del mando, «Su cursor en el escritorio al usar el mando» (`mando_cursor = si`). En Wayland cada
+    programa pone su cursor del tema de KDE, así que el servicio crea temas propios en `~/.local/share/icons`
+    (`spatialhub-mando-RRGGBB`, `spatialhub-hub-RRGGBB`; heredan el tuyo: la I del texto y los de espera siguen igual) y
+    los pone con `plasma-apply-cursortheme` cuando el mando toma el escritorio, y el tuyo de nuevo al tocar el ratón; el
+    tuyo se guarda en `~/.local/state/odysseyvk/cursor-anterior` y vuelve al arrancar si quedó puesto el nuestro. «Recuerda
+    considerar los cambios de tono de todos los modos»: con una sesión, el color que tiene el hub en ese momento (el visor
+    lo deja cada 2 s en `acento-cursor`); sin ella, el azul del hub en el monitor 3D y el rojo de ShaderHub en los demás
+    (la pantalla activa, de KWin). PROBADO: los temas los carga libXcursor en cada tamaño. SIN PROBAR en tu escritorio.
 - **Los paneles que abre el servicio se recogen al cerrarse**: el del botón central (y el de la bandeja y su atajo) quedaban
   como `<defunct>` bajo el servicio; VISTO en el tuyo el 1 de diciembre, tres del botón central de las 21:46 y 21:48.
 - **Y es siempre el botón de arriba**: `xpad` (Xbox) da X e Y al revés que la norma del núcleo (la de PlayStation y

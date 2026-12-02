@@ -12,6 +12,9 @@
 #include "desk_mouse.h"   /* (2.0) and on the desktop it is the mouse */
 #include "virtual_input.h"
 #include "pad_keyboard_hud.h"   /* (2.0) the on-screen keyboard, for ctl hud */
+#include "cursor_theme.h"       /* (2.0) the hub's cursor on the desktop, with the controller */
+#include <condition_variable>
+#include <mutex>
 #include "idle.h"
 #include "teclado.h"
 #include <linux/input-event-codes.h>
@@ -7021,12 +7024,144 @@ static bool padDeskBusy(const WindowMonitor &wm) {
   return false;
 }
 
+/* (2.0) the cursor chosen in Ajustes on the desktop while the controller is its mouse (cursor_theme.h; `mando_cursor = si`): KDE's cursor
+   theme, put by plasma-apply-cursortheme in a thread of its own (it takes a moment) and taken back when a real mouse is used. The one there
+   was is kept in the state's `cursor-anterior`: if the service ended with ours on, it is put back on starting */
+struct DeskCursor {
+  std::thread th;
+  std::mutex mu;
+  std::condition_variable cv;
+  std::string wanted, put;   /* the theme to put, and the one put */
+  bool stop = false;
+  std::string previous;
+  bool checked = false;
+  ~DeskCursor() {
+    {
+      std::lock_guard<std::mutex> l(mu);
+      stop = true;
+    }
+    cv.notify_all();
+    if (th.joinable()) th.join();
+    if (cursortheme::isOurs(put) && !previous.empty()) apply(previous);   /* on the way out, the user's */
+  }
+  static std::string current() {
+    std::string out;
+    if (FILE *p = ::popen("kreadconfig6 --file kcminputrc --group Mouse --key cursorTheme 2>/dev/null", "r")) {
+      char b[256];
+      while (std::fgets(b, sizeof b, p)) out += b;
+      ::pclose(p);
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return out.empty() ? std::string("breeze_cursors") : out;
+  }
+  static void apply(const std::string &theme) {
+    const std::string cmd = "plasma-apply-cursortheme '" + theme + "' >/dev/null 2>&1";
+    const int r = std::system(cmd.c_str());
+    std::printf("[mando] the desktop's cursor: %s%s\n", theme.c_str(), r == 0 ? "" : " (plasma-apply-cursortheme failed)");
+    std::fflush(stdout);
+  }
+  /* the user's theme: the one KDE has, or (if it is ours: the service ended with it on) the one kept */
+  void learn() {
+    const std::string kept = rutaEstadoOdyssey("cursor-anterior"), now = current();
+    if (!cursortheme::isOurs(now)) {
+      previous = now;
+      if (FILE *f = std::fopen(kept.c_str(), "we")) std::fprintf(f, "%s\n", now.c_str()), std::fclose(f);
+      return;
+    }
+    char b[256] = {0};
+    if (FILE *f = std::fopen(kept.c_str(), "re")) {
+      if (std::fgets(b, sizeof b, f)) b[std::strcspn(b, "\r\n")] = 0;
+      std::fclose(f);
+    }
+    previous = b[0] && !cursortheme::isOurs(b) ? b : "breeze_cursors";
+    want(previous);   /* it was left on: back */
+    std::printf("[mando] the desktop's cursor was left as ours: back to %s\n", previous.c_str());
+    std::fflush(stdout);
+  }
+  void want(const std::string &theme) {
+    {
+      std::lock_guard<std::mutex> l(mu);
+      if (theme == wanted) return;
+      wanted = theme;
+    }
+    if (!th.joinable()) th = std::thread([this] { run(); });
+    cv.notify_all();
+  }
+  void run() {
+    std::unique_lock<std::mutex> l(mu);
+    while (!stop) {
+      cv.wait(l, [this] { return stop || wanted != put; });
+      if (stop) break;
+      const std::string t = wanted;
+      l.unlock();
+      int style = 1;
+      float rgb[3];
+      if (cursortheme::parse(t, &style, rgb)) {   /* written (again) each time: inheriting the user's theme of now */
+        const char *h = std::getenv("HOME");
+        const char *x = std::getenv("XDG_DATA_HOME");
+        const std::string icons = x && *x ? std::string(x) + "/icons" : std::string(h ? h : "") + "/.local/share/icons";
+        std::string e;
+        if (!cursortheme::write(icons, style, rgb, previous, &e))
+          std::printf("[mando] the cursor's theme could not be written: %s\n", e.c_str()), std::fflush(stdout);
+      }
+      apply(t);
+      l.lock();
+      put = t;
+    }
+  }
+  /* each turn: on with the controller in use (half a second after it took over), off when not; in the colour the hub has now */
+  void step(bool on, int style, bool lead, double leadFor, const float rgb[3]) {
+    if (!checked) checked = true, learn();
+    const bool ours = on && style != 0 && lead && leadFor >= 0.5;
+    if (ours) want(cursortheme::nameOf(style, rgb));
+    else if (!previous.empty() && (cursortheme::isOurs(wanted) || cursortheme::isOurs(put))) want(previous);
+  }
+};
+
 /* (2.0) the line of the controller's buttons on the desktop, at the right edge: while it is used as the mouse, and away as soon as something
    else is used (a mouse, a keyboard: the compositor counts activity that this mouse did not send) or after 45 s without it */
 struct PadDeskHints {
   std::unique_ptr<Overlay> hints;
   IdleWatch idleW;
   bool idleTried = false, idleOk = false, withKeyboard = false, keyboardWasUp = false, wasIdle = true, column = true, leadWas = false;
+  bool cursorOn = false;     /* `mando_cursor`: the chosen cursor on the desktop with the controller */
+  int cursorStyle = 1;       /* `cursor_3d`: 0 the system's, 1 the hub's, 2 the controller's */
+  double leadAt = -100.0, toneAt = -100.0;
+  float tone[3] = {0.40f, 0.72f, 1.0f};
+  DeskCursor cursor;
+  /* the hub's colour now (Rodolfo: «recuerda considerar los cambios de tono de todos los modos»): with a session, the one its viewer has
+     (it leaves it in the state's `acento-cursor` every 2 s); without one, by the screen the pointer is on (KWin's activeOutputName): the
+     hub's blue on the 3D monitor (the state's `pantalla`), ShaderHub's red on the others */
+  void lookTone() {
+    struct stat sb {};
+    const std::string own = rutaEstadoOdyssey("acento-cursor");
+    if (::stat(own.c_str(), &sb) == 0 && (double)(std::time(nullptr) - sb.st_mtime) < 5.0) {
+      unsigned r = 0, g = 0, b = 0;
+      if (FILE *f = std::fopen(own.c_str(), "re")) {
+        if (std::fscanf(f, "%02x%02x%02x", &r, &g, &b) == 3) tone[0] = (float)r / 255.0f, tone[1] = (float)g / 255.0f, tone[2] = (float)b / 255.0f;
+        std::fclose(f);
+        return;
+      }
+    }
+    std::string screen3d, active;
+    if (FILE *f = std::fopen(rutaEstadoOdyssey("hub").c_str(), "re")) {
+      char line[256];
+      while (std::fgets(line, sizeof line, f)) {
+        char v[128] = {0};
+        if (std::sscanf(line, "pantalla = %127s", v) == 1) screen3d = v;
+      }
+      std::fclose(f);
+    }
+    if (FILE *p = ::popen("qdbus6 org.kde.KWin /KWin org.kde.KWin.activeOutputName 2>/dev/null", "r")) {
+      char b[128] = {0};
+      if (std::fgets(b, sizeof b, p)) b[std::strcspn(b, "\r\n")] = 0, active = b;
+      ::pclose(p);
+    }
+    const bool on3d = active.empty() || screen3d.empty() || active == screen3d;
+    if (on3d) tone[0] = 0.40f, tone[1] = 0.72f, tone[2] = 1.0f;
+    else
+      for (int k = 0; k < 3; k++) tone[k] = marca::rojo()[k];
+  }
   double otherAt = -100.0, looked = -100.0, since = -100.0;
   /* (Rodolfo: «recuerda ocultarlo luego de unos momentos en kde, e indicar que presionen alguna tecla para recordarlo en cualquier
      momento») it stays this long since the controller started to be used (or since X), and goes; X brings it back */
@@ -7037,6 +7172,10 @@ struct PadDeskHints {
       const auto conf = ajuste::leerServeConf();
       const auto it = conf.find("mando_columna");
       column = it == conf.end() || (it->second != "no" && it->second != "0");
+      const auto mc = conf.find("mando_cursor"), c3 = conf.find("cursor_3d");
+      cursorOn = mc != conf.end() && (mc->second == "si" || mc->second == "1");
+      const std::string cs = c3 == conf.end() ? std::string() : strLower(c3->second);
+      cursorStyle = cs == "no" || cs == "0" ? 0 : cs == "mando" ? 2 : 1;
     }
     if (!idleTried) {
       idleTried = true;
@@ -7056,8 +7195,10 @@ struct PadDeskHints {
     const double used = pd.lastPad.load();
     const bool lead = pd.mouse && used > 0.0 && now - used < 45.0 && otherAt < used;
     pd.lead = lead;   /* (2.0) and A on a text field brings the on-screen keyboard */
-    if (lead && !leadWas) since = now;
+    if (lead && !leadWas) since = now, leadAt = now;
     leadWas = lead;
+    if (cursorOn && lead && now - toneAt >= 1.0) toneAt = now, lookTone();
+    cursor.step(cursorOn, cursorStyle, lead, lead ? now - leadAt : 0.0, tone);
     if (pd.recall.exchange(0) > 0) since = now;
     /* it stays while the on-screen keyboard is up (it was taken away and put back each time: «aparece y desaparece»), with the keyboard's
        buttons dim */
