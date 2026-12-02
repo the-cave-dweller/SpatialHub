@@ -70,6 +70,7 @@
 #include <poll.h>
 
 #include <csignal>
+#include <cctype>
 #include <deque>
 #include <functional>
 #include <map>
@@ -4495,6 +4496,57 @@ static int cmdHudSelfTest(int argc, char **argv) {
     }
   }
   hud.begin(W, H);
+  /* (1.98) ODYSSEYVK_HUD_MANDO=STEPS: the controller drives it (gamepad.h). The ring starts where opening the hub puts it, and each
+     step, separated by commas, does what its button would: `up`, `down`, `left`, `right`, `lb`, `rb`, `lt`, `rt`, `+` / `-` (a slider
+     one step), a number K (the K-th control of the list below) and `east` (A and B swapped). `-` alone (or empty) only starts.
+     It lists what the controller can reach, with `*` on the one that has the focus */
+  if (const char *md = std::getenv("ODYSSEYVK_HUD_MANDO")) {
+    hud.state().pad = true;
+    /* ODYSSEYVK_HUD_CABEZA=x,y (-1..1): the face seen there, for the cover with the focus (without a camera) */
+    const char *hc = std::getenv("ODYSSEYVK_HUD_CABEZA");
+    if (hc) hud.state().padHead = std::sscanf(hc, "%f,%f", &hud.state().padHeadX, &hud.state().padHeadY) == 2;
+    hud.padHome();
+    hud.begin(W, H);
+    std::stringstream steps(md);
+    for (std::string step; std::getline(steps, step, ',');) {
+      if (step.empty()) continue;
+      const std::vector<Hud::PadTarget> all = hud.padTargets();
+      bool done = true;
+      if (step == "up") done = hud.padMove(0, -1);
+      else if (step == "down") done = hud.padMove(0, 1);
+      else if (step == "left") done = hud.padMove(-1, 0);
+      else if (step == "right") done = hud.padMove(1, 0);
+      else if (step == "lb" || step == "rb") done = hud.padGroup(step == "rb" ? 1 : -1);
+      else if (step == "lt" || step == "rt") hud.padPage(step == "rt" ? 1 : -1);
+      else if (step == "+" || step == "-") done = hud.padSlide(step == "+" ? 1 : -1);
+      else if (step == "east") hud.state().padConfirmEast = true;
+      else if (std::isdigit((unsigned char)step[0]) && (size_t)std::atoi(step.c_str()) < all.size()) {
+        const Hud::PadTarget &t = all[(size_t)std::atoi(step.c_str())];
+        hud.state().padHit = (int)t.hit, hud.state().padItem = t.item, hud.state().padSub = t.sub;
+      }
+      hud.begin(W, H);
+      Hud::PadTarget t;
+      const bool has = hud.padCurrent(&t);
+      std::printf("  pad %s:%s hit %d row %d sub %d at %.0f,%.0f %.0fx%.0f\n", step.c_str(), done ? "" : " (did not move)", has ? (int)t.hit : -1,
+                  t.item, t.sub, (double)t.x, (double)t.y, (double)t.w, (double)t.h);
+    }
+    hud.begin(W, H);
+    if (hc) {   /* the tilt is an animation: a second of them, at 60 per second, by the test's clock */
+      hud.animaciones(true);
+      for (int k = 0; k < 60; k++) hud.relojDePrueba(200.0 + k / 60.0), hud.begin(W, H);
+    }
+    const std::vector<Hud::PadTarget> all = hud.padTargets();
+    Hud::PadTarget cur;
+    const bool has = hud.padCurrent(&cur);
+    std::printf("  pad: %zu controls within reach\n", all.size());
+    for (size_t i = 0; i < all.size(); i++) {
+      const Hud::PadTarget &t = all[i];
+      const bool here = has && t.hit == cur.hit && t.item == cur.item && t.sub == cur.sub;
+      const std::string rot = t.item >= 0 && (size_t)t.item < hud.state().items.size() ? hud.state().items[(size_t)t.item].rotulo : std::string();
+      std::printf("   %s%2zu hit %-3d group %-2d row %-3d sub %-4d %4.0f,%4.0f %4.0fx%-3.0f%s %s\n", here ? "*" : " ", i, (int)t.hit, t.group, t.item,
+                  t.sub, (double)t.x, (double)t.y, (double)t.w, (double)t.h, t.slider ? " slider" : "", rot.c_str());
+    }
+  }
   /* (v1.18) ODYSSEYVK_HUD_AUTOCORRER=S: S seconds with the mouse still (ODYSSEYVK_HUD_RATON) on a scroll button of a
      drop-down by groups, at 60 frames per second, like the panel's loop; it says how far each group scrolled */
   if (const char *ac = std::getenv("ODYSSEYVK_HUD_AUTOCORRER")) {

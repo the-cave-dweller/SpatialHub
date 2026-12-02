@@ -62,6 +62,7 @@
 #include "fgvideo.h"   /* (v1.18) and the videos' one, inside the viewer */
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
+#include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
 #include "vkweave.h"
 
 #include <GLFW/glfw3.h>
@@ -206,6 +207,13 @@ struct VkUi {
 #endif
   bool conVelo = false;
   bool presentacionHecha = false;
+  /* (1.98) the controller (gamepad.h): `pads` reads them (`mando = no` in serve.conf: none); `padOpening`, the hub is being put up by
+     it (the mouse is not taken from the game); `padGive`, it goes back to the game as soon as nothing is held; `padToPanel`, the
+     settings panel was opened from it and has it while it is open */
+  std::unique_ptr<Gamepads> pads;
+  bool padOn = true, padEast = false, padOpening = false, padGive = false, padToPanel = false;
+  double padToPanelAt = -1.0;   /* when it was handed to the panel: until it is seen running (or 3 s), it is not taken for closed */
+  bool padPanelSeen = false;
   bool suavizado = true;     /* the split button sets it smoothed (the program's settings remove it) */
   bool suavizadoAuto = false; /* ...or the separation's meter decides it by itself (v0.88) */
   std::string modoElegido;   /* "conv" / "sbs" / "tb": with which kind of 3D the «do not ask again» is stored */
@@ -275,7 +283,7 @@ void printTuning(const VkUi &ui, const char *what) {
    detached so that it lives on its own, and pressing the gear again closes it. The pill's gear opens it and, since v0.94,
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
-static void abrirPanelDeAjustes() {
+static void abrirPanelDeAjustes(bool fromPad = false) {
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
   const std::string exe = n > 0 ? std::string(propio, (size_t)n) : std::string("odysseyvk");
@@ -287,8 +295,11 @@ static void abrirPanelDeAjustes() {
        there */
     /* (v1.18) and on the viewer's screen: with ShaderHub's session on another screen, the panel came out on the 3D's
        (MEASURED on 28 Nov: the session on DP-7 and «panel puesto en DP-4») */
-    if (!g_pantallaVisor.empty()) execPanelDeAjustes({"--desde-pastilla", "--pantalla", g_pantallaVisor});
-    execPanelDeAjustes({"--desde-pastilla"});
+    /* (1.98) and from the controller: the panel takes it and shows its focus ring at once */
+    std::vector<std::string> args = {"--desde-pastilla"};
+    if (fromPad) args.push_back("--mando");
+    if (!g_pantallaVisor.empty()) args.push_back("--pantalla"), args.push_back(g_pantallaVisor);
+    execPanelDeAjustes(args);
     (void)exe;
     ::_exit(127);
   }
@@ -1377,9 +1388,15 @@ static void cambioCapa(VkUi &ui, bool puesta, const char *fuente) {
                     nombreCorto(g_modeloEnUso), fuente);
   std::printf("[capa] la pastilla %s (%s)\n", puesta ? "a la vista" : "ocultada", fuente);
   std::fflush(stdout);
-  /* with a game below, the pill put up by hand takes the cursor away from it and on leaving gives it back */
-  if (puesta) robarCursor(ui, fuente);
-  else devolverCursor(ui, fuente);
+  /* with a game below, the pill put up by hand takes the cursor away from it and on leaving gives it back. (1.98) Not the one the
+     controller opens: the mouse stays with the game, nothing is clicked */
+  if (puesta && !ui.padOpening) robarCursor(ui, fuente);
+  else if (!puesta) devolverCursor(ui, fuente);
+  /* (1.98) hidden however it was (`ctl capa`, the panel's Guide), the controller goes back to the game */
+  if (!puesta && ui.hud.state().pad) {
+    ui.hud.state().pad = false;
+    ui.padGive = true;
+  }
 }
 
 /* turning the 3D off or on from outside: it is the pill's ON/OFF switch sent through a file (`odysseyvk ctl 3d`), the same
@@ -2224,6 +2241,185 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
   ui.inputChanged = true;
   if (tag) printTuning(ui, tag);
   std::fflush(stdout);
+}
+
+/* ---- (1.98) the controller (gamepad.h) ----
+   The central button opens the hub over the game or the video with its focus ring, and the controller is the hub's until it closes:
+   the game gets nothing meanwhile (Gamepads::grab) and gets it back on closing, once nothing is held. Its frame generation menu
+   comes out with it, at the right edge, when it has something to offer (MAKO in a game, or a video). The settings panel opened
+   from it (A on the gear, or Menu) is another process that reads the controller itself: the viewer lets it go meanwhile. */
+static bool settingsPanelOpen() {
+  long pid = 0;
+  if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
+    if (std::fscanf(f, "%ld", &pid) != 1) pid = 0;
+    std::fclose(f);
+  }
+  return pid > 0 && plat::procesoVivo(pid, "odysseyvk");
+}
+
+/* the frame generation menu, out with the hub when it has options (MAKO, or a video's), and not under the pill's own menus */
+static void padFgMenu(VkUi &ui) {
+  Hud::State &st = ui.hud.state();
+  const bool want = st.pad && !st.menuNormal && !st.menuRendimiento && !st.ask && !st.oemAsk && !g_ajenas.menuVkd &&
+                    (st.fg.video || (st.fg.mako && (!st.fg.exe.empty() || sobreJuego(ui))));
+  if (want == st.menuFg) return;
+  st.menuFg = want;
+  if (want) leerFg(st.fg);
+  ui.inputChanged = true;
+}
+
+static void padOpen(VkUi &ui, const char *source) {
+  Hud::State &st = ui.hud.state();
+  if (!st.overlayOn) {
+    ui.padOpening = true;
+    cambioCapa(ui, true, source);
+    ui.padOpening = false;
+  }
+  st.pad = true;
+  st.padConfirmEast = ui.padEast;
+  ui.padGive = false;
+  ui.hud.padHome();
+  padFgMenu(ui);
+  if (ui.pads) ui.pads->grab(true);
+  ui.inputChanged = true;
+  std::printf("[mando] %s: the hub opens with the controller (%s)\n", source, ui.pads ? ui.pads->names().c_str() : "-");
+  std::fflush(stdout);
+}
+
+static void padClose(VkUi &ui, const char *source) {
+  Hud::State &st = ui.hud.state();
+  st.menuNormal = st.menuRendimiento = st.menuFg = false;
+  st.pad = false;
+  ui.padGive = true;
+  if (st.overlayOn) cambioCapa(ui, false, source);
+  ui.inputChanged = true;
+  std::printf("[mando] %s: the hub closes, the controller goes back to the game once nothing is held\n", source);
+  std::fflush(stdout);
+}
+
+/* the settings panel, from the controller: it takes it (it reads it itself) */
+static void padSettings(VkUi &ui) {
+  ui.padToPanel = true, ui.padPanelSeen = false;
+  ui.padToPanelAt = glfwGetTime();
+  ui.padGive = true;
+  ui.hud.state().pad = false;
+  ui.hud.state().menuFg = false;
+  abrirPanelDeAjustes(true);
+  std::printf("[mando] the settings panel takes the controller\n");
+  std::fflush(stdout);
+}
+
+static void padEvent(VkUi &ui, const pad::Event &e) {
+  Hud::State &st = ui.hud.state();
+  /* the central button, on letting it go: the game and Steam saw the whole press that opens the hub, and none of the one that closes it */
+  if (e.button == pad::Guide) {
+    if (e.kind == pad::Event::Release) {
+      if (st.pad) padClose(ui, "central button");
+      else padOpen(ui, "central button");
+    }
+    return;
+  }
+  if (!st.pad || e.kind == pad::Event::Release) return;
+  const bool again = e.kind == pad::Event::Repeat;
+  ui.inputChanged = true;
+  switch (e.button) {
+    case pad::Up:
+    case pad::Down:
+    case pad::Left:
+    case pad::Right: {
+      const int dx = e.button == pad::Left ? -1 : e.button == pad::Right ? 1 : 0, dy = e.button == pad::Up ? -1 : e.button == pad::Down ? 1 : 0;
+      Hud::PadTarget t;
+      /* left and right on a slider move it (up and down go on to the next control) */
+      if (dx != 0 && ui.hud.padCurrent(&t) && t.slider) ui.hud.padSlide(dx);
+      else ui.hud.padMove(dx, dy);
+      break;
+    }
+    case pad::A: {
+      Hud::PadTarget t;
+      if (again || !ui.hud.padCurrent(&t) || t.slider) break;
+      if (t.hit == Hud::HitEngranaje) {
+        padSettings(ui);
+        break;
+      }
+      if (t.hit == Hud::HitP2dCerrar && ui.pads) ui.pads->grab(false);   /* the viewer leaves: the game keeps the controller */
+      std::printf("[mando] A: hit %d\n", (int)t.hit);
+      std::fflush(stdout);
+      applyHit(ui, t.hit);   /* what a click there does; a click outside the frame generation menu closes it: it comes back */
+      padFgMenu(ui);
+      break;
+    }
+    case pad::B:
+      if (again) break;
+      if (st.menuNormal || st.menuRendimiento) {   /* back: the open menu closes and the focus goes to its button */
+        st.padHit = (int)(st.menuRendimiento ? Hud::HitRendimientoMenu : Hud::HitFocoAuto), st.padItem = -1, st.padSub = 0;
+        st.menuNormal = st.menuRendimiento = false;
+        padFgMenu(ui);
+      } else if (st.oemAsk) {
+        ui.oemAnswer = 2;   /* the OEM mode's notice: its no */
+      } else {
+        padClose(ui, "B");
+      }
+      break;
+    case pad::LB:
+    case pad::RB:
+      if (!again) ui.hud.padGroup(e.button == pad::RB ? 1 : -1);
+      break;
+    case pad::Menu:
+      if (!again && st.engranaje) padSettings(ui);
+      break;
+    default:
+      break;
+  }
+}
+
+static void padStep(VkUi &ui, double now) {
+  Hud::State &st = ui.hud.state();
+  if (!ui.padOn) {
+    if (ui.pads) {
+      if (st.pad) padClose(ui, "the controller mode was turned off");
+      ui.pads.reset();   /* closing them lets go of the grab */
+    }
+    return;
+  }
+  if (!ui.pads) {
+    ui.pads = std::make_unique<Gamepads>();
+    ui.pads->confirmEast(ui.padEast);
+  }
+  std::vector<pad::Event> evs;
+  ui.pads->poll(now, evs);
+  /* the settings panel reads the controller while it is open; when the one opened from the controller closes, the hub has it again if
+     it is still in sight (the panel's «back»), and the game if not (its Guide hides it) */
+  static double looked = -1.0;
+  static bool panel = false;
+  if (now - looked >= 0.25) looked = now, panel = settingsPanelOpen();
+  if (panel && ui.padToPanel) ui.padPanelSeen = true;
+  /* the one opened from here, still starting: its pid is not there yet */
+  const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
+  if (panel || starting) {
+    if (st.pad) {   /* a panel opened by the mouse: it answers the central button itself */
+      st.pad = false;
+      ui.padGive = true;
+    }
+    evs.clear();
+  } else if (ui.padToPanel) {
+    ui.padToPanel = ui.padPanelSeen = false;
+    ui.pads->settle();
+    if (st.overlayOn) {
+      st.pad = true;
+      st.padConfirmEast = ui.padEast;
+      ui.padGive = false;
+      ui.pads->grab(true);
+      padFgMenu(ui);
+      std::printf("[mando] back from the settings panel: the hub has the controller again\n");
+      std::fflush(stdout);
+    }
+    ui.inputChanged = true;
+  }
+  if (ui.padGive && ui.pads->idle()) {
+    ui.padGive = false;
+    ui.pads->grab(false);
+  }
+  for (const pad::Event &e : evs) padEvent(ui, e);
 }
 
 /* reads serve.conf's shortcuts (v1.09): the local key's map and the pill's line */
@@ -4333,7 +4529,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         const std::string tok = strLower(goles[hechos]);
         float cx = 0.0f, cy = 0.0f;
         bool tiene = false;
-        if (tok == "capa") {   /* the same as Ctrl+Shift+F1: hiding or showing the pill */
+        if (tok.rfind("mando:", 0) == 0) {
+          /* (1.98) a controller's button, pressed and let go: `mando:guide`, `mando:down`, `mando:a`, `mando:rb`... (gamepad.h) */
+          const int b = pad::fromName(tok.substr(6));
+          std::printf("[mando] test press: %s\n", b >= 0 ? pad::name(b) : "unknown button");
+          if (b >= 0) padEvent(ui, {(pad::Button)b, pad::Event::Press}), padEvent(ui, {(pad::Button)b, pad::Event::Release});
+          Hud::PadTarget t;
+          if (ui.hud.padCurrent(&t)) std::printf("[mando] focus: hit %d row %d sub %d\n", (int)t.hit, t.item, t.sub);
+          std::fflush(stdout);
+        } else if (tok == "capa") {   /* the same as Ctrl+Shift+F1: hiding or showing the pill */
           atajoHub(ui, "capa", "golpe de prueba");
         } else if (tok == "verprof") {   /* the same as Ctrl+Shift+9: the debug view */
           atajoHub(ui, "verprof", "golpe de prueba");
@@ -4395,6 +4599,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       }
     }
     glfwPollEvents();
+    /* (1.98) the controller: its central button opens the hub, and while open the hub has it */
+    if (!opts.noHud) padStep(ui, glfwGetTime());
     /* the global shortcuts the user has pressed since the previous frame */
     if (atajos.abierto()) {
       for (const std::string &cual : atajos.pulsados()) atajoHub(ui, cual, "atajo global");
@@ -6324,6 +6530,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         }
         const auto eg = sc.find("borde_fg_juegos");
         g_edgeInGames = eg == sc.end() || eg->second != "no";
+        /* (1.98) `mando = no`: the controller does not open the hub; `mando_confirmar = derecha`: B confirms and A goes back
+           (the Nintendo way). ODYSSEYVK_MANDO=0 (tests) leaves it off */
+        static const char *padEnv = entornoOdyssey("ODYSSEYVK_MANDO");
+        const auto pm = sc.find("mando"), pe = sc.find("mando_confirmar");
+        ui.padOn = !(padEnv && padEnv[0] == '0') && (pm == sc.end() || pm->second != "no");
+        ui.padEast = pe != sc.end() && pe->second == "derecha";
+        if (ui.pads) ui.pads->confirmEast(ui.padEast);
         const int m0 = it == sc.end() ? 0 : std::atoi(it->second.c_str());
         const int m = m0 >= 2 && m0 <= 4 ? m0 : 2;
         const bool activa = ia != sc.end() ? ia->second == "si" : (m0 >= 2 && m0 <= 4);
@@ -7984,7 +8197,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       }
       ui.edge.dwell = neighbour ? edgemenu::kDwellNeighbour : edgemenu::kDwell;
       if (hs.fg.instalando) ui.edge.moved = now;   /* the progress bar is being looked at */
-      switch (ui.edge.step(hs.fgEdge, hs.menuFg, ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my), ui.mx >= 0.0 && ui.hud.onFgMenu(mx, my), onItsWay,
+      /* (1.98) with the controller the menu is out while the hub is: the mouse's edge does not take it in */
+      switch (hs.pad ? edgemenu::Stay : ui.edge.step(hs.fgEdge, hs.menuFg, ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my), ui.mx >= 0.0 && ui.hud.onFgMenu(mx, my), onItsWay,
                            ui.mx, ui.my, now)) {
         case edgemenu::Open:
           hs.fgEdgeY = my;
@@ -8062,12 +8276,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (!arranqueVisto && !fija) {
           const bool contador = (ui.esJuego == 1 && g_fpsCuadro) || ui.hud.cuadroFps();
           if (now - desde > 3.0) arranqueVisto = true;
-          else if (contador && ui.hud.overlayVisible() && !cerca && !hsP.menuRendimiento && !hsP.menuNormal && !hsP.menuFg && !hsP.panel && !panelVivo) {
+          else if (contador && ui.hud.overlayVisible() && !cerca && !hsP.menuRendimiento && !hsP.menuNormal && !hsP.menuFg && !hsP.panel && !panelVivo && !hsP.pad) {
             arranqueVisto = true;
             cambioCapa(ui, false, "el contador de FPS esta puesto: la pastilla sale al acercar el raton");
           }
         }
-        if (fija || !ui.hud.overlayVisible() || cerca || hsP.menuRendimiento || hsP.menuNormal || hsP.menuFg || hsP.panel || panelVivo || hsP.oemAsk) usada = now;
+        if (fija || !ui.hud.overlayVisible() || cerca || hsP.menuRendimiento || hsP.menuNormal || hsP.menuFg || hsP.panel || panelVivo || hsP.oemAsk || hsP.pad) usada = now;
         else if (now - usada >= 5.0) cambioCapa(ui, false, "se oculto sola a los 5 s sin usarla");
       }
       (void)desde;

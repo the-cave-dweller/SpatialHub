@@ -2443,6 +2443,9 @@ Hud &Overlay::hud() { return d->hud; }
 
 /* (v1.72) */
 double Overlay::lastTouch() const { return d ? d->touched : 0.0; }
+void Overlay::touch() {
+  if (d) d->touched = Impl::clockNow();
+}
 bool Overlay::restShown() const { return d && d->restSurf != nullptr; }
 void Overlay::restHead(bool seen, double cmX, double cmY, double cmZ) {
   if (d) d->headSeen = seen, d->headCm[0] = cmX, d->headCm[1] = cmY, d->headCm[2] = cmZ;

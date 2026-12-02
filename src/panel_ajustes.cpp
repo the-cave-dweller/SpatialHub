@@ -3,6 +3,7 @@
    and which took ~45 ms to load each time it opened (Rodolfo: «optimize the opening and closing of the layer to your best»;
    «Yes, do it»). */
 #include "attract.h"   /* (v1.72) the panel at rest */
+#include "gamepad.h"   /* (1.98) the controller */
 #include "panel_ajustes.h"
 #include "marca.h"
 
@@ -105,7 +106,7 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
   }
-  bool enJuegos = false, forzarGrande = false, desdePastilla = false;
+  bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   std::string volcado, pista;
   for (int i = 0; i < argc; i++) {
@@ -113,6 +114,7 @@ int cmdAjustes(int argc, char **argv) {
     if (a == "--juegos") enJuegos = true;
     else if (a == "--grande") forzarGrande = true;   /* to try the 3D's size without a video */
     else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
+    else if (a == "--mando") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
     else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::max(0, std::min(5, std::atoi(argv[++i])));
@@ -478,6 +480,29 @@ int cmdAjustes(int argc, char **argv) {
     }
   }
   std::deque<Overlay::Golpe> golpesGuion;
+  /* (1.98) the controller (gamepad.h). Its central button gives it to the panel (or the viewer does, opening it from the controller):
+     the focus ring comes out and the game does not get it while the panel is open. A again Guide closes it, and the pill with it when
+     it came from there; B goes back (a list, the game's page, the pill) and closes. Launching a game gives it to the game at once.
+     With the mouse or the keyboard the ring hides; the next press of the controller brings it back */
+  std::unique_ptr<Gamepads> pads;
+  if (prefs::leer().mando && !(entornoOdyssey("ODYSSEYVK_MANDO") && entornoOdyssey("ODYSSEYVK_MANDO")[0] == '0')) {
+    pads = std::make_unique<Gamepads>();
+    pads->confirmEast(prefs::leer().mandoDerecha);
+  }
+  bool padHere = false;
+  double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0;
+  attract::Head padFace;   /* (1.98) on the 3D monitor, the cover with the focus tilts towards the face */
+  auto padEngage = [&](bool on, const char *why) {
+    if (!pads || padHere == on) return;
+    padHere = on;
+    st.pad = on, st.padHead = false;
+    st.padConfirmEast = prefs::leer().mandoDerecha;
+    if (on) ov.hud().padHome(), ov.touch(), padTouched = ov.lastTouch();
+    pads->grab(on);
+    std::printf("[mando] %s: %s\n", why, on ? "the panel has the controller" : "the controller goes back to the game");
+    std::fflush(stdout);
+  };
+  if (fromPad) padEngage(true, "opened from the controller");
   std::deque<std::pair<std::string, std::string>> teclasGuion;
   std::string volcadoGuion;
   const double t0Guion = reloj();
@@ -585,7 +610,7 @@ int cmdAjustes(int argc, char **argv) {
   const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
   while (!g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada()) {
     /* (v1.18) and while a grouped drop-down scrolls by itself, at ~60 frames per second */
-    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 ? 16 : (guion.empty() ? 100 : 20)));
+    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 || padHere ? 16 : (guion.empty() ? 100 : 20)));
     Overlay::Golpe g;
     bool repintar = false;
     if (hdrPid > 0) {   /* (v1.82) the test ended by itself: its time, or it could not open */
@@ -627,15 +652,26 @@ int cmdAjustes(int argc, char **argv) {
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
-      if (ov.restShown() && headPid < 0 && headAt < 0.0 && !haySesion && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo)) headAt = now, headStart();
-      if (!ov.restShown() && (headPid > 0 || headAt >= 0.0)) headStop();
+      /* (1.98) and with the controller in Juegos on the 3D monitor (Rodolfo: «en el modo 3d del mando aprovecha la cara para inclinar las
+         portadas si no usas raton, si usas no me hagas caso»): the cover with the focus turns towards the face */
+      const bool headForPad = padHere && st.pad && !st.sin3D && !haySesion && st.pestana == 1;
+      if ((ov.restShown() || headForPad) && headPid < 0 && headAt < 0.0 && !haySesion && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo)) headAt = now, headStart();
+      if (!ov.restShown() && !headForPad && (headPid > 0 || headAt >= 0.0)) headStop(), st.padHead = false;
       if (headFd >= 0) {
         char buf[512];
         for (ssize_t got; (got = ::read(headFd, buf, sizeof buf)) > 0;) headLine.append(buf, (size_t)got);
         for (size_t nl; (nl = headLine.find('\n')) != std::string::npos; headLine.erase(0, nl + 1)) {
           double x = 0.0, y = 0.0, z = 60.0;
           int seen = 0;
-          if (std::sscanf(headLine.c_str(), "%d %lf %lf %lf", &seen, &x, &y, &z) == 4) ov.restHead(seen != 0, x, y, z);
+          if (std::sscanf(headLine.c_str(), "%d %lf %lf %lf", &seen, &x, &y, &z) == 4) {
+            ov.restHead(seen != 0, x, y, z);
+            if (headForPad) {   /* the same following as at rest (attract::Head) */
+              padFace.follow(seen != 0, x, y, z, padFaceAt >= 0.0 ? now - padFaceAt : 0.0);
+              padFaceAt = now;
+              st.padHead = seen != 0, st.padHeadX = (float)padFace.x, st.padHeadY = (float)padFace.y;
+              repintar = true;
+            }
+          }
         }
         if (headLine.size() > 4096) headLine.clear();
       }
@@ -780,6 +816,104 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       } else if (p.accion == "fin") {
         g_cierraPanel = 1;
+      }
+    }
+    /* (1.98) the controller: what it does goes in as the golpes a click would give */
+    if (pads) {
+      const double tPad = reloj();
+      if (tPad - padLooked >= 2.0) {   /* the setting, changed in this same panel */
+        padLooked = tPad;
+        if (!prefs::leer().mando) padEngage(false, "the controller mode was turned off"), pads.reset();
+        else pads->confirmEast(prefs::leer().mandoDerecha), st.padConfirmEast = prefs::leer().mandoDerecha;
+      }
+    }
+    if (pads) {
+      std::vector<pad::Event> evs;
+      pads->poll(reloj(), evs);
+      /* the mouse or the keyboard were used: the ring steps aside until the controller is touched again */
+      if (padHere && st.pad && ov.lastTouch() > padTouched + 0.001) st.pad = false, st.padHead = false, repintar = true;
+      for (const pad::Event &e : evs) {
+        if (e.button == pad::Guide) {
+          if (e.kind != pad::Event::Release) continue;
+          if (!padHere) {
+            padEngage(true, "central button");
+            repintar = true;
+            continue;
+          }
+          /* the whole hub closes: the pill too, when the panel came from it */
+          std::string err;
+          if (desdePastilla && !ajuste::escribir(std::map<std::string, double>(), std::string(), {{"capa", "ocultar"}}, &err))
+            std::fprintf(stderr, "[mando] hiding the pill: %s\n", err.c_str());
+          std::printf("[mando] central button: the panel closes%s\n", desdePastilla ? " and the pill with it" : "");
+          std::fflush(stdout);
+          padEngage(false, "central button");
+          g_cierraPanel = 1;
+          break;
+        }
+        if (!padHere || e.kind == pad::Event::Release) continue;
+        ov.touch(), padTouched = ov.lastTouch();
+        if (ov.restShown()) {   /* the covers at rest go back to their place, like with the mouse */
+          ov.restWake();
+          continue;
+        }
+        repintar = true;
+        if (!st.pad) {   /* the ring comes back where it was, without moving yet */
+          st.pad = true;
+          continue;
+        }
+        const bool again = e.kind == pad::Event::Repeat;
+        Hud &h = ov.hud();
+        Hud::PadTarget t;
+        const bool has = h.padCurrent(&t);
+        Overlay::Golpe gg;
+        switch (e.button) {
+          case pad::Up:
+          case pad::Down:
+          case pad::Left:
+          case pad::Right: {
+            const int dx = e.button == pad::Left ? -1 : e.button == pad::Right ? 1 : 0, dy = e.button == pad::Up ? -1 : e.button == pad::Down ? 1 : 0;
+            float frac = 0.0f;
+            if (dx != 0 && has && t.slider) {   /* a slider: its click a step that way */
+              if (h.padSlide(dx, &frac)) gg.tipo = (int)Hud::HitPanelItem, gg.item = t.item, gg.sub = 0, gg.frac = frac, golpesGuion.push_back(gg);
+            } else {
+              h.padMove(dx, dy);
+            }
+            break;
+          }
+          case pad::A:
+            if (again || !has || t.slider) break;
+            /* a cover starts its game: the controller is the game's from now on */
+            if (t.hit == Hud::HitPanelItem && t.sub == 0 && t.item >= 0 && (size_t)t.item < st.items.size() && st.items[(size_t)t.item].tipo == Hud::ItemPanel::Juego)
+              padEngage(false, "a game starts");
+            gg.tipo = (int)t.hit, gg.item = t.item, gg.sub = t.sub;
+            golpesGuion.push_back(gg);
+            break;
+          case pad::B: {
+            if (again) break;
+            if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0) {   /* an open list closes */
+              st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
+              break;
+            }
+            bool back = false;
+            for (const Hud::PadTarget &x : h.padTargets()) back = back || x.hit == Hud::HitPanelBack;
+            if (back) gg.tipo = (int)Hud::HitPanelBack, golpesGuion.push_back(gg);   /* a game's page: back to Juegos */
+            else if (desdePastilla) gg.tipo = (int)Hud::HitPanelVolver, golpesGuion.push_back(gg);   /* back to the pill, which has it again */
+            else padEngage(false, "B"), g_cierraPanel = 1;
+            break;
+          }
+          case pad::LB:
+          case pad::RB: {
+            const int tab = again ? -1 : h.padTab(e.button == pad::RB ? 1 : -1);
+            if (tab >= 0) gg.tipo = (int)Hud::HitPanelPestana, gg.sub = tab, golpesGuion.push_back(gg);
+            break;
+          }
+          case pad::LT:
+          case pad::RT:
+            h.padPage(e.button == pad::RT ? 1 : -1);
+            break;
+          default:
+            break;
+        }
       }
     }
     auto tomaGolpe = [&](Overlay::Golpe &gg) {
