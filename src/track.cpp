@@ -664,6 +664,7 @@ bool HeadTracker::publish(const double raw[3], TrackSample &out) {
        adopted without a filter, like a first lock. */
     out.reason = "re-enganche: la pose guardada era la que estaba mal";
     haveLast_ = false;
+    out.relocked = true;
   }
   saltos_ = 0;
   if (set_.euroMinCorte > 0.0) {

@@ -33,6 +33,7 @@ struct TrackFeedState {
   long long frames = 0;          /* frames read from the camera */
   long long good = 0;            /* frames with an accepted pose */
   long long finos = 0;           /* of those, the ones that came from the fine tracking (v0.74) */
+  long long relocks = 0;         /* held poses replaced, including frames the renderer did not read */
   double cameraFps = 0.0;        /* frames per second read */
   std::string camera;            /* device in use (/dev/videoN) */
   std::string nombre;            /* what the driver announces: "3D Stereo WebCam" */

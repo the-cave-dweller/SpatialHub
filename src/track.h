@@ -100,6 +100,7 @@ struct TrackSample {
   bool detected = false;    /* face in both views */
   bool accepted = false;    /* reliable pose, delivered */
   bool predicted = false;   /* the last pose is kept, it is not measured */
+  bool relocked = false;    /* a new measurement replaced the held pose after consecutive large changes */
   double eyeMillimetres[3] = {0, 0, 0};  /* midpoint of the eyes, left camera */
   double panelCentimetres[3] = {0, 0, 0}; /* the position the weave uses */
   double rawPanelCentimetres[3] = {0, 0, 0};

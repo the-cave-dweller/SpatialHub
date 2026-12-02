@@ -12,6 +12,8 @@
 
 class HeadPredictor {
 public:
+  enum class Origin { Regression, Measured };
+
   static constexpr int kMaxSamples = 6;     /* samples in the line: 0.1 s at 60 fps */
   static constexpr double kMaxGap = 0.15;   /* s without samples: the older ones are no use any more */
   static constexpr double kMaxLead = 3.0;   /* cm it may be carried forward, at most */
@@ -38,7 +40,7 @@ public:
   }
 
   /* the coordinate `lead` seconds after `now`; `filtered` is the pose as the tracking gives it */
-  double at(double now, double filtered, double lead) const {
+  double at(double now, double filtered, double lead, Origin origin = Origin::Regression) const {
     if (n_ < 3 || lead <= 0.0 || now - t_[n_ - 1] > kMaxGap) return filtered;
     double meanT = 0.0, meanX = 0.0;
     for (int i = 0; i < n_; i++) meanT += t_[i], meanX += x_[i];
@@ -50,8 +52,9 @@ public:
     double w = (std::fabs(speed) - kStill) / (kMoving - kStill);
     w = std::max(0.0, std::min(1.0, w));
     w = w * w * (3.0 - 2.0 * w);
-    const double here = meanX + speed * (now - meanT);
-    const double line = here + std::max(-kMaxLead, std::min(kMaxLead, speed * lead));
+    // A short lead on the desktop must converge to the measured pose as the lead approaches zero.
+    const double here = origin == Origin::Measured ? filtered : meanX + speed * (now - meanT);
+    const double line = here + std::clamp(speed * lead, -kMaxLead, kMaxLead);
     return filtered + w * (line - filtered);
   }
 
@@ -59,3 +62,9 @@ private:
   double t_[kMaxSamples] = {0}, x_[kMaxSamples] = {0};
   int n_ = 0;
 };
+
+inline double headRecoveryBlend(double elapsed) {
+  constexpr double duration = 0.10;  // seconds to ease between a held pose and its replacement
+  const double t = std::clamp(elapsed / duration, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}

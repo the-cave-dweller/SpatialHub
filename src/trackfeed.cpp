@@ -243,6 +243,7 @@ void TrackFeed::run() {
       st_.seen = true;
       st_.good++;
       if (muestra.fino && !muestra.predicted) st_.finos++;
+      if (muestra.relocked) st_.relocks++;
       acceptedAt_ = sampleAt_ = t;
       st_.note.clear();
       if (taken > 0.0 && t >= taken && t - taken < 0.25 && !muestra.predicted) {
