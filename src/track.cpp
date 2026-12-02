@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 /* --------------------------------------------------------------------------
@@ -145,6 +146,20 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
     if (err) *err = "el tamano de deteccion ha de ser multiplo de 32";
     return false;
   }
+  /* (2.0) OpenCV's pool (TBB on Arch) in four threads. With its default, one per logical CPU, the 31 helpers stayed
+     spinning between camera frames. MEASURED on 2 Dec in the installed Full 3D (9950X3D, 32 threads): 974 % CPU in the
+     process, 31 threads at ~30 % each, a third of it in the kernel and ~25,000 involuntary switches per second each, for
+     two YuNet passes per frame at 60 fps; next to it the hub's covers had 81 late frames in 17 s. The same work apart
+     (a saved camera frame, 448x320, 60 fps), CPU and median per frame: 32 threads 975 % and 6.9 ms; 6 threads 181 % and
+     5.6 ms; 4 threads 119 % and 5.2 ms; 2 threads 80 % and 6.7 ms; 1 thread 70 % and 11.8 ms. OPENCV_FOR_THREADS_NUM
+     still sets it without rebuilding. */
+  static const bool openCvThreads = [] {
+    if (!std::getenv("OPENCV_FOR_THREADS_NUM")) cv::setNumThreads(std::min(4, std::max(1, cv::getNumberOfCPUs())));
+    /* to stderr: headstream's stdout is the panel's pipe of poses */
+    std::fprintf(stderr, "[rastreo] OpenCV in %d threads\n", cv::getNumThreads());
+    return true;
+  }();
+  (void)openCvThreads;
   ready_ = true;
   haveLast_ = false;
   misses_ = 0;

@@ -219,6 +219,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `serve.conf` y desde ahí manda ese (el panel lo cambia). Un escritorio en un idioma que no está (portugués, por ejemplo) va en
   inglés y no se guarda nada, para tomarlo cuando lo haya. Antes, un usuario nuevo salía siempre en inglés. Probado en HOMEs
   aparte: Plasma en francés (y luego en alemán: sigue en francés), `LANG` japonés, portugués (inglés), y `ODYSSEYVK_IDIOMA`.
+- **El Full 3D mode gastaba diez núcleos en seguir la cabeza.** Con el Full 3D en marcha, `top` daba al proceso un 974 % de CPU y
+  las carátulas del hub tenían «algo de stutter» (81 cuadros tarde en 17 s). MEDIDO sin tocar la sesión: de sus 59 hilos, 32
+  estaban calientes, el del rastreo y **31 ayudantes de OpenCV a ~30 % cada uno**, girando entre cuadro y cuadro de la cámara (un
+  tercio en el kernel, ~25.000 cambios de contexto involuntarios por segundo cada uno). OpenCV de Arch reparte con TBB y, sin que
+  nadie le diga cuántos, usa uno por hilo del procesador (32 en un 9950X3D) para cada pasada de YuNet: dos por cuadro, a 60 por
+  segundo. La red de profundidad no era: va por la gráfica. Ahora el rastreo le pide a OpenCV **4 hilos** (lo dice el registro:
+  `[rastreo] OpenCV in 4 threads`; `OPENCV_FOR_THREADS_NUM` lo cambia sin compilar). El mismo trabajo aparte, a 60 cuadros por
+  segundo: con 32 hilos 975 % y 6,9 ms por cuadro; con 4, **119 % y 5,2 ms** (más rápido); con 2, 80 % y 6,7 ms; con 1, 70 % y
+  11,8 ms. Con el rastreador de verdad (`odysseyvk ctl track --repetir`, 600 cuadros de cámara): de 74 s de CPU a 10 s, y las
+  600 poses salen idénticas. Vale también para la sesión 3D y `headstream`. **Sin ver en tu monitor:** falta mirar `top` y las
+  carátulas con el Full 3D instalado.
 - Para la notificación que parpadeó («mi notificación parpadeó», «de serein»): MEDIDO, no entra en la lista de ventanas de KWin
   (3 minutos vigilando, siempre las mismas 15), así que no movía las demás; en esos minutos el visor contó una vez «1 vídeo». El
   Full 3D mode dice ahora en el registro cuándo toma algo por un vídeo (con su caja y su ventana) y qué ventanas entran y salen
