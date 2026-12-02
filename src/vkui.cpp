@@ -3371,9 +3371,19 @@ void Hud::dibujaPanel(int vw, int vh) {
         text(pv.rotulo, c.x + c.w + 8.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], elegida ? 1.0f : 0.72f);
         px += ancho + 8.0f * s;
       }
-      /* (2.0) Full 3D mode's switch is no longer in the top bar: «full 3d pill stays in the middle and looks bad there, add it to the 3d tab
-         itself as Full 3D». It is the first row of the 3D tab (preferencias.cpp) */
-      panelFull3d_ = fuera;
+      /* (2.0) Full 3D mode's switch: not in the middle of the bar («full 3d pill stays in the middle and looks bad there») nor in the 3D tab,
+         but under the 3D monitor's own chip, while the mouse (or the controller's focus) is on either: «que la pestaña de full3d salga al pasar
+         el mouse por la del display 3d, asi no metes el menu estorbando en otros». It is drawn at the end, over the card */
+      panelFull3d_ = fuera, full3dDrop_ = fuera;
+      for (size_t k = 0; k < st_.pantallas.size() && k < panelPantallas_.size(); k++) {
+        const Rect &chip = panelPantallas_[k];
+        if (!st_.full3dCan || st_.pantallas[k].clase != 1 || chip.w <= 0.0f) continue;
+        const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + textWidth("Full 3D", tam) + 14.0f * s + 32.0f * s + 10.0f * s);
+        const Rect drop{chip.x, chip.y + chip.h - 1.0f, w, alto + 12.0f * s};
+        const bool padOn = st_.pad && ((st_.padHit == (int)HitPanelPantalla && st_.padSub == (int)k) || st_.padHit == (int)HitPanelFull3d);
+        if (chip.inside(mx_, my_) || drop.inside(mx_, my_) || padOn || forceFull3dDrop_) panelFull3d_ = drop, full3dDrop_ = drop, full3dS_ = s;
+        break;
+      }
     }
     panelCerrar_ = {F.x + F.w - 16.0f * s - 32.0f * s, F.y + 12.0f * s, 32.0f * s, 32.0f * s};
     /* (v1.17) without the arrow to go back to the pill (Rodolfo: «quita la flecha»): closing already gives the video back,
@@ -5115,6 +5125,24 @@ void Hud::dibujaPanel(int vw, int vh) {
     const Rect r{std::max(px + 20.0f, derR - w), upR ? an.y - 38.0f : an.y + an.h + 8.0f, w, 30.0f};
     mask9(r, 0, 10.0f, 0.0f, 0.0f, 0.0f, 0.90f);
     text(rotuloActualizar, r.x + 12.0f, r.y + 8.0f, 12.5f, ink[0], ink[1], ink[2], 0.95f);
+  }
+  /* (2.0) Full 3D mode's switch under the 3D monitor's chip (placed with the top bar), over everything */
+  if (full3dDrop_.w > 0.0f) {
+    const float s = full3dS_, tam = 12.5f * s;
+    const Rect r{full3dDrop_.x, full3dDrop_.y + 4.0f * s, full3dDrop_.w, full3dDrop_.h - 4.0f * s};
+    const float on = anima(clv(44), st_.full3dOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(45), full3dDrop_.inside(mx_, my_));
+    auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
+    mask9({r.x - s, r.y - s, r.w + 2.0f * s, r.h + 2.0f * s}, 0, 7.0f * s, mix(0.22f, accent[0], on), mix(0.23f, accent[1], on), mix(0.27f, accent[2], on), 0.9f);
+    mask9(r, 0, 6.0f * s, Hud::canal(pal_.elevado, 0), Hud::canal(pal_.elevado, 1), Hud::canal(pal_.elevado, 2), 1.0f);
+    if (lit > 0.004f) mask9(r, 0, 6.0f * s, 1.0f, 1.0f, 1.0f, 0.06f * lit);
+    const float alto = r.h;
+    icono({r.x + 12.0f * s, r.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s}, icoCapas_, mix(dim[0], accent[0], on), mix(dim[1], accent[1], on),
+          mix(dim[2], accent[2], on), 0.95f);
+    fuente_ = hayBarlow_ ? 1 : 0;
+    text("Full 3D", r.x + 36.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], 0.85f + 0.15f * std::max(on, lit));
+    const Rect sw{r.x + r.w - 10.0f * s - 32.0f * s, r.y + (alto - 18.0f * s) * 0.5f, 32.0f * s, 18.0f * s};
+    mask9(sw, 0, 9.0f * s, mix(0.28f, accent[0], on), mix(0.29f, accent[1], on), mix(0.33f, accent[2], on), 1.0f);
+    mask9({sw.x + 2.0f * s + on * 14.0f * s, sw.y + 2.0f * s, 14.0f * s, 14.0f * s}, 0, 7.0f * s, 0.97f, 0.97f, 0.99f, 1.0f);
   }
   fuente_ = 0;   /* (v1.16) the rest (the pill, the card) with the usual letter, still and opaque */
   alfaGlobal_ = 1.0f;

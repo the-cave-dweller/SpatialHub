@@ -85,8 +85,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     Full 3D mode); si no se da la clave, lo arranca la propia actualización.
   - «Ctrl shift space also shows hub in full 3d mode»: el visor del Full 3D mode, cuando va a pantalla completa, ya no
     cuenta como algo que tapa el escritorio, y el atajo abre el hub.
-  - «Full 3d pill stays in the middle and looks bad there, add it to the 3d tab itself as Full 3D»: su interruptor deja la
-    barra de arriba y es la primera fila de la pestaña 3D, «Full 3D»; encendido, con su dibujo y sus ajustes al lado.
+  - «Full 3d pill stays in the middle and looks bad there» y, mejor aún, «que la pestaña de full3d salga al pasar el mouse
+    por la del display 3d, asi no metes el menu estorbando en otros»: su interruptor deja el medio de la barra y sale,
+    «Full 3D», debajo del recuadro del monitor 3D mientras el ratón (o el foco del mando) está en él. La pestaña 3D solo
+    muestra su sección con el Full 3D mode encendido: su dibujo, el interruptor y sus ajustes. Prueba:
+    `ODYSSEYVK_HUD_FULL3D_MENU=1` en `ctl hud`.
   - «Make panels also be in the front position as the windows»: MEDIDO, tus tres paneles de Plasma (abajo y dos arriba)
     están en «evitar ventanas» y el Full 3D mode solo contaba los siempre visibles, así que se quedaban a la profundidad del
     fondo. Ahora van en el plano de la pantalla mientras ninguna ventana los tape (entonces Plasma los esconde); los de
