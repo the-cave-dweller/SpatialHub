@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -148,9 +149,106 @@ inline bool isDrawing(const std::string &bytes) {
          (unsigned char)bytes[3] == 0x07;
 }
 
+/* ---- (2.0) KDE's lock and screen, connected to the screen savers. Rodolfo: «recuerda que eres un runtime, tu gestionas o corriges el bloqueo de kde
+   en base a lo que necesites», «Sí, después» (KDE locks after the screen saver), «tambien añade opcion de tiempo de bloqueo que cambie la de kde, u
+   opcion de no bloquearse» and «si mi usuario le indica a la herramienta que quiere que la pantalla se apague en 15 minutos y kde tiene que en 78,
+   la herramienta debe ajustar kde a esos 15, deben conectar sus valores». As KDE comes, at 5 minutes without using the computer it locks and dims
+   the screen, which is when the screen saver comes out (and at 10 it turns the screen off; on AC, measured in PowerDevil's library). The panel
+   shows and changes KDE's own values (kscreenlockerrc's [Daemon]; powerdevilrc's [AC][Display]), the same number on both sides. What would come
+   before the first screen saver on is moved after it, and given back when there is none: KDE goes on doing it by itself ---- */
+struct KdeIdle {   /* in minutes without using the computer */
+  bool lockOn = true, dimOn = true, offOn = true;
+  double lock = 5.0, dim = 5.0, off = 10.0;
+};
+/* the keys of one group of an ini file of KDE ("[Daemon]", "[AC][Display]"); «Key[$i]» is «Key» */
+inline std::map<std::string, std::string> iniGroup(const std::string &text, const std::string &group) {
+  std::map<std::string, std::string> out;
+  bool in = false;
+  size_t from = 0;
+  while (from <= text.size()) {
+    size_t to = text.find('\n', from);
+    if (to == std::string::npos) to = text.size();
+    std::string l = text.substr(from, to - from);
+    from = to + 1;
+    while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+    if (!l.empty() && l[0] == '[') {
+      in = l == group;
+      continue;
+    }
+    const size_t eq = l.find('=');
+    if (!in || eq == std::string::npos) continue;
+    std::string key = l.substr(0, eq);
+    if (const size_t b = key.find('['); b != std::string::npos) key.resize(b);
+    out[key] = l.substr(eq + 1);
+  }
+  return out;
+}
+inline KdeIdle parseKdeIdle(const std::string &locker, const std::string &power, KdeIdle k) {
+  auto number = [](const std::map<std::string, std::string> &g, const char *key, double &into, double scale) {
+    const auto it = g.find(key);
+    if (it == g.end()) return;
+    char *end = nullptr;
+    const double v = std::strtod(it->second.c_str(), &end);
+    if (end != it->second.c_str() && v > 0.0) into = v / scale;
+  };
+  auto flag = [](const std::map<std::string, std::string> &g, const char *key, bool &into) {
+    const auto it = g.find(key);
+    if (it != g.end()) into = it->second != "false";
+  };
+  const auto daemon = iniGroup(locker, "[Daemon]"), display = iniGroup(power, "[AC][Display]");
+  flag(daemon, "Autolock", k.lockOn), number(daemon, "Timeout", k.lock, 1.0);
+  flag(display, "DimDisplayWhenIdle", k.dimOn), number(display, "DimDisplayIdleTimeoutSec", k.dim, 60.0);
+  flag(display, "TurnOffDisplayWhenIdle", k.offOn), number(display, "TurnOffDisplayIdleTimeoutSec", k.off, 60.0);
+  return k;
+}
+inline bool sameMinutes(double a, double b) { return std::fabs(a - b) < 0.01; }
+inline const std::vector<int> &idleMinutes() {   /* the panel's */
+  static const std::vector<int> v = {1, 2, 5, 10, 15, 30, 60, 120};
+  return v;
+}
+/* the panel's minutes, with KDE's own if it is another one (78): it is shown as it is */
+inline std::vector<int> idleChoices(double kde) {
+  std::vector<int> v = idleMinutes();
+  const int own = (int)std::lround(kde);
+  if (own > 0 && std::find(v.begin(), v.end(), own) == v.end()) v.insert(std::upper_bound(v.begin(), v.end(), own), own);
+  return v;
+}
+inline int nextAfter(int first) {
+  for (int m : idleMinutes())
+    if (m > first) return m;
+  return first + 60;
+}
+inline int firstOn(const std::vector<Choice> &each) {
+  int first = 0;
+  for (const Choice &c : each)
+    if (c.on && c.after > 0 && (first == 0 || c.after < first)) first = c.after;
+  return first;
+}
+/* what has to move so that KDE neither locks, nor dims, nor turns the screen off before the first screen saver on (`first`, minutes; 0, none):
+   each to the panel's next minutes after it; the dimming, a minute before the screen goes off */
+struct IdleFix {
+  std::string what;   /* "lock", "dim", "off" */
+  double minutes;
+};
+inline std::vector<IdleFix> idleFixes(const KdeIdle &k, int first) {
+  std::vector<IdleFix> f;
+  if (first <= 0) return f;
+  double off = k.off;
+  if (k.lockOn && k.lock <= first) f.push_back({"lock", (double)nextAfter(first)});
+  if (k.offOn && k.off <= first) f.push_back({"off", off = (double)nextAfter(first)});
+  if (k.dimOn && k.dim <= first) f.push_back({"dim", k.offOn && off - 1.0 > first ? off - 1.0 : (double)nextAfter(first)});
+  return f;
+}
+inline double idleValue(const KdeIdle &k, const std::string &what) { return what == "lock" ? k.lock : what == "dim" ? k.dim : k.off; }
+
 /* ---- what touches the system (src/linux/screensavers.cpp) ---- */
 Choice of(const std::string &key);
 bool choose(const std::string &key, const Choice &c, std::string *err);
+/* (2.0) KDE's lock and screen (above): as KDE has them now */
+KdeIdle kdeIdle();
+bool syncKdeIdle(int first, std::string *err);                                  /* what would come before the first screen saver, moved after it */
+bool setKdeIdle(const std::string &what, int minutes, int first, std::string *err);   /* the panel's, "lock" or "off": in KDE as it is; 0, never */
+void giveKdeIdleBack();                                                         /* when uninstalling: what was moved, back */
 std::string keptFile();
 bool here(const std::string &id);   /* inside the program, or downloaded */
 bool drawing(const std::string &id, std::vector<uint32_t> &words, std::string *err);

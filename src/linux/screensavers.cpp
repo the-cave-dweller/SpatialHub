@@ -21,6 +21,7 @@
 #include <mutex>
 #include <spawn.h>
 #include <sstream>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -78,6 +79,125 @@ std::string base() {
 }
 
 std::string keptFile() { return rutaConfigOdyssey("screensaver"); }
+
+/* ---- (2.0) KDE's lock and screen, connected to the screen savers (screensavers.h) ---- */
+namespace {
+std::string movedPath() { return rutaEstadoOdyssey("kde-idle"); }   /* what was moved: «what original written», one per line */
+std::string configHome() { return !env("XDG_CONFIG_HOME").empty() ? env("XDG_CONFIG_HOME") : env("HOME") + "/.config"; }
+std::string numberText(double v) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%g", v);
+  return b;
+}
+bool quietly(const std::string &order) { return std::system((order + " >/dev/null 2>&1").c_str()) == 0; }
+/* with KDE's own tool; and KDE told to read it again, as its settings do */
+bool writeKde(const std::string &what, bool on, double minutes, std::string *err) {
+  const bool lock = what == "lock";
+  const std::string file = lock ? "kscreenlockerrc --group Daemon" : "powerdevilrc --group AC --group Display";
+  const std::string flag = lock ? "Autolock" : what == "dim" ? "DimDisplayWhenIdle" : "TurnOffDisplayWhenIdle";
+  const std::string key = lock ? "Timeout" : what == "dim" ? "DimDisplayIdleTimeoutSec" : "TurnOffDisplayIdleTimeoutSec";
+  bool good = quietly("kwriteconfig6 --file " + file + " --key " + flag + " --type bool " + (on ? "true" : "false"));
+  if (on) good = good && quietly("kwriteconfig6 --file " + file + " --key " + key + " " + numberText(lock ? minutes : std::lround(minutes * 60.0)));
+  if (!good) {
+    if (err) *err = "kwriteconfig6 could not write it";
+    return false;
+  }
+  if (lock) quietly("dbus-send --session --type=method_call --dest=org.freedesktop.ScreenSaver /ScreenSaver org.kde.screensaver.configure");
+  else {
+    quietly("dbus-send --session --type=method_call --dest=org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement org.kde.Solid.PowerManagement.reparseConfiguration");
+    quietly("dbus-send --session --type=method_call --dest=org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement org.kde.Solid.PowerManagement.refreshStatus");
+  }
+  std::printf("[screensaver] KDE: %s %s\n", what.c_str(), on ? (numberText(minutes) + " min").c_str() : "never");
+  std::fflush(stdout);
+  return true;
+}
+struct Moved {
+  double original = 0.0, written = 0.0;
+};
+std::map<std::string, Moved> moved() {
+  std::map<std::string, Moved> out;
+  std::stringstream f(readAll(movedPath()));
+  std::string what;
+  Moved m;
+  while (f >> what >> m.original >> m.written) out[what] = m;
+  return out;
+}
+void keepMoved(const std::map<std::string, Moved> &all) {
+  std::error_code ec;
+  if (all.empty()) {
+    fs::remove(movedPath(), ec);
+    return;
+  }
+  std::ofstream f(movedPath(), std::ios::trunc);
+  for (const auto &[what, m] : all) f << what << " " << numberText(m.original) << " " << numberText(m.written) << "\n";
+}
+}  // namespace
+
+KdeIdle kdeIdle() {
+  /* read again only when one of its four files changed: the panel asks for it each time it fills its rows */
+  static std::mutex m;
+  static std::string stamp;
+  static KdeIdle last;
+  const std::string files[4] = {"/etc/xdg/kscreenlockerrc", "/etc/xdg/powerdevilrc", configHome() + "/kscreenlockerrc", configHome() + "/powerdevilrc"};
+  std::string now;
+  for (const std::string &f : files) {
+    struct stat st {};
+    now += ::stat(f.c_str(), &st) == 0 ? std::to_string(st.st_mtim.tv_sec) + "." + std::to_string(st.st_mtim.tv_nsec) + "/" + std::to_string(st.st_size) + ";" : "-;";
+  }
+  std::lock_guard<std::mutex> g(m);
+  if (now != stamp) {
+    stamp = now;
+    last = parseKdeIdle(readAll(files[2]), readAll(files[3]), parseKdeIdle(readAll(files[0]), readAll(files[1]), KdeIdle{}));
+  }
+  return last;
+}
+
+bool syncKdeIdle(int first, std::string *err) {
+  static const bool kde = [] {   /* looked for once, in the PATH, without a shell */
+    const char *path = std::getenv("PATH");
+    std::stringstream dirs(path ? path : "/usr/bin");
+    for (std::string d; std::getline(dirs, d, ':');)
+      if (!d.empty() && ::access((d + "/kwriteconfig6").c_str(), X_OK) == 0) return true;
+    return false;
+  }();
+  if (!kde) {   /* not KDE's: nothing of it to move */
+    if (err) *err = "kwriteconfig6 is not there";
+    return false;
+  }
+  const KdeIdle k = kdeIdle();
+  std::map<std::string, Moved> was = moved();
+  for (auto it = was.begin(); it != was.end();)   /* changed in KDE since: someone chose it there, it is theirs */
+    it = sameMinutes(idleValue(k, it->first), it->second.written) ? std::next(it) : was.erase(it);
+  bool good = true;
+  std::map<std::string, bool> fixed;
+  for (const IdleFix &f : idleFixes(k, first)) {
+    fixed[f.what] = true;
+    if (!was.count(f.what)) was[f.what] = {idleValue(k, f.what), f.minutes};
+    was[f.what].written = f.minutes;
+    good = writeKde(f.what, true, f.minutes, err) && good;
+  }
+  for (auto it = was.begin(); it != was.end();) {   /* no longer needed: back, if it no longer comes before a screen saver */
+    if (!fixed.count(it->first) && (first <= 0 || it->second.original > first)) {
+      good = writeKde(it->first, true, it->second.original, err) && good;
+      it = was.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  keepMoved(was);
+  return good;
+}
+
+bool setKdeIdle(const std::string &what, int minutes, int first, std::string *err) {
+  if (what != "lock" && what != "off") return false;
+  if (!writeKde(what, minutes > 0, (double)minutes, err)) return false;
+  std::map<std::string, Moved> was = moved();
+  was.erase(what);   /* chosen: it is not moved back */
+  keepMoved(was);
+  return syncKdeIdle(first, err);
+}
+
+void giveKdeIdleBack() { syncKdeIdle(0, nullptr); }
 Choice of(const std::string &key) {
   const auto kept = parse(readAll(keptFile()));
   const auto it = kept.find(key);

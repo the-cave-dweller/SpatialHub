@@ -8,6 +8,7 @@
 #include "idioma.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -4895,6 +4896,21 @@ static void folderRows(const std::function<void(Hud::ItemPanel, const std::strin
   yt.ayuda = idioma::tr("Solo la imagen, sin sonido, hasta 4K. Baja lo que sea tuyo o tengas permiso de usar.");
   put(yt, "youtube");
 }
+/* (2.0) the first screen saver that comes out, of the monitors there are, in minutes (0: none). The monitors' keys are looked at again every
+   two seconds at most: the rows are filled often */
+static int firstSaverOn() {
+  static std::vector<std::string> keys;
+  static auto lookedAt = std::chrono::steady_clock::time_point{};
+  const auto now = std::chrono::steady_clock::now();
+  if (keys.empty() || now - lookedAt > std::chrono::seconds(2)) {
+    lookedAt = now, keys.clear();
+    for (const pantallas::Pantalla &p : pantallas::lista()) keys.push_back(pantallas::keyOf(p.conector));
+  }
+  std::vector<screensavers::Choice> each;
+  for (const std::string &k : keys) each.push_back(screensavers::of(k));
+  return screensavers::firstOn(each);
+}
+static std::string minutesLabel(int m) { return m < 60 || m % 60 ? idioma::trf("{} min", {std::to_string(m)}) : idioma::trf("{} h", {std::to_string(m / 60)}); }
 static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   auto put = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -4987,6 +5003,28 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   }
   narrow(after);
   put(after, "saver_after");
+  {   /* (2.0) KDE's lock and screen off: the very values of KDE's settings, for the whole session (screensavers.h) */
+    const screensavers::KdeIdle k = screensavers::kdeIdle();
+    const int first = firstSaverOn();
+    auto row = [&](const std::string &name, bool on, double minutes, const char *id) {
+      Hud::ItemPanel it;
+      it.tipo = Hud::ItemPanel::Opciones, it.rotulo = name;
+      it.opciones.push_back(idioma::tr("Nunca"));
+      it.estadosOpc.push_back(0);
+      it.elegido = on ? -1 : 0;
+      const std::vector<int> list = screensavers::idleChoices(minutes);
+      for (size_t n = 0; n < list.size(); n++) {
+        it.opciones.push_back(minutesLabel(list[n]));
+        it.estadosOpc.push_back(list[n] <= first ? 2 : 0);   /* not before the screen saver: it would cover it */
+        if (on && screensavers::sameMinutes(minutes, list[n])) it.elegido = (int)n + 1;
+      }
+      it.ayuda = idioma::tr("El mismo valor que en los ajustes de KDE, para toda la sesión. Antes que el salvapantallas no puede ir");
+      narrow(it);
+      put(it, id);
+    };
+    row(idioma::tr("Bloqueo"), k.lockOn, k.lock, "saver_lock");
+    row(idioma::tr("Apagar la pantalla"), k.offOn, k.off, "saver_off");
+  }
   const bool isX = s.mode == screensavers::kX, isVid = s.mode == screensavers::kVideo, isWall = s.mode == screensavers::kWallpaper;
   Hud::ItemPanel kind;
   kind.tipo = Hud::ItemPanel::Opciones, kind.rotulo = idioma::tr("Qué sale");
@@ -5137,6 +5175,17 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
   if (id == "saver_remove") {
     hideSaver();
     return screensavers::remove(c.mode);
+  }
+  if (id == "saver_lock" || id == "saver_off") {   /* (2.0) KDE's own value, for the whole session */
+    const bool lock = id == "saver_lock";
+    const screensavers::KdeIdle k = screensavers::kdeIdle();
+    const std::vector<int> list = screensavers::idleChoices(lock ? k.lock : k.off);
+    const int first = firstSaverOn();
+    const int minutes = sub <= 0 ? 0 : (size_t)(sub - 1) < list.size() ? list[(size_t)(sub - 1)] : -1;
+    if (minutes < 0 || (minutes > 0 && minutes <= first)) return false;
+    const bool ok = screensavers::setKdeIdle(lock ? "lock" : "off", minutes, first, &err);
+    if (notice) *notice = ok ? std::string(idioma::tr("Cambiado también en los ajustes de KDE")) : idioma::trf("No se pudo cambiar en KDE: {}", {err});
+    return ok;
   }
   if (id == "saver_x_install" || id == "saver_x_remove") {   /* (2.0) apart: pkexec asks for the password in its window */
     const bool put = id == "saver_x_install";

@@ -594,7 +594,8 @@ struct SaverKeeper::Impl {
 };
 void SaverKeeper::Impl::run() {
   std::map<std::string, double> tried;
-  double lookedAt = -10.0;
+  double lookedAt = -10.0, kdeAt = -100.0;
+  int kdeFirst = -1;
   std::vector<Screen> now;
   std::map<std::string, screensavers::Choice> chosen;
   while (!quit) {
@@ -614,6 +615,15 @@ void SaverKeeper::Impl::run() {
       std::sort(ms.begin(), ms.end());
       ms.erase(std::unique(ms.begin(), ms.end()), ms.end());
       idle.watch(ms);
+      /* (2.0) KDE's lock, dimming and screen off after the first screen saver on (screensavers.h): when that changes, and every half minute, in case
+         they were changed in KDE's settings. It only writes what has to move */
+      std::vector<screensavers::Choice> each;
+      for (const auto &[connector, c] : chosen) each.push_back(c);
+      const int first = screensavers::firstOn(each);
+      if (first != kdeFirst || t - kdeAt > 30.0) {
+        kdeFirst = first, kdeAt = t;
+        screensavers::syncKdeIdle(first, nullptr);
+      }
     }
     const bool taken = busy();
     for (const auto &[connector, c] : chosen) {

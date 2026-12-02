@@ -36,6 +36,27 @@ int main(int argc, char **argv) {
   CHECK(elegant() == 5 && find("cats") && !find("cats")->elegant && folkOf("cats") == 3 && folkOf("bubbles") == 0 && !find("../x"), "the elegant ones, and the others");
   CHECK(find("retro") && !find("retro")->elegant && !find("retro")->covers && folkOf("retro") == 0 && folkOf("toast") == 6,
         "the retro toasters: downloaded, over the windows, a drawing alone; XScreenSaver's stay as they were");
+  {   /* (2.0) KDE's lock and screen, connected */
+    const KdeIdle d = parseKdeIdle("", "", KdeIdle{});
+    CHECK(d.lockOn && d.dimOn && d.offOn && sameMinutes(d.lock, 5) && sameMinutes(d.dim, 5) && sameMinutes(d.off, 10), "KDE as it comes: lock and dim at 5, screen off at 10");
+    const KdeIdle k = parseKdeIdle("[Daemon]\nAutolock=false\nTimeout=78\n[Greeter]\nTimeout=1\n",
+                                   "[AC][Display]\nTurnOffDisplayIdleTimeoutSec=900\nDimDisplayWhenIdle=false\n[Battery][Display]\nTurnOffDisplayIdleTimeoutSec=60\n", d);
+    CHECK(!k.lockOn && sameMinutes(k.lock, 78) && sameMinutes(k.off, 15) && !k.dimOn && k.offOn, "read from its files: its group only, and on AC");
+    const auto c78 = idleChoices(78), c15 = idleChoices(15);
+    CHECK(c78.size() == idleMinutes().size() + 1 && std::find(c78.begin(), c78.end(), 78) == std::find(c78.begin(), c78.end(), 60) + 1 && c15 == idleMinutes(),
+          "KDE's own minutes (78) shown as they are, in their place");
+    const auto f = idleFixes(d, 5);
+    CHECK(f.size() == 2 && f[0].what == "lock" && sameMinutes(f[0].minutes, 10) && f[1].what == "dim" && sameMinutes(f[1].minutes, 9) && idleFixes(d, 0).empty() &&
+              idleFixes(d, 2).empty(),
+          "with the screen saver at 5, KDE's lock goes to 10 and the dimming to 9, before the screen goes off; with none, nothing moves");
+    KdeIdle off;
+    off.off = 5.0, off.dim = 3.0;
+    const auto g = idleFixes(off, 5);
+    CHECK(g.size() == 3 && g[1].what == "off" && sameMinutes(g[1].minutes, 10) && sameMinutes(g[2].minutes, 9) && nextAfter(120) == 180, "the screen off too, and the dimming before it");
+    Choice x, y, z;
+    x.on = true, x.after = 10, y.on = true, y.after = 5, z.on = false, z.after = 1;
+    CHECK(firstOn({x, y, z}) == 5 && firstOn({z}) == 0, "the first screen saver that is on");
+  }
   Choice b;
   CHECK(behindOf(b) == kOwn, "an elegant one covers, with its own ground");
   b.mode = "cats";
