@@ -1276,6 +1276,13 @@ void VkWeave::fillUbo(uint8_t *dst) {
   }();
   float *t9 = (float *)(dst + kOffTun9);
   t9[0] = kParalajeFijo < 50.0f ? kParalajeFijo : paralaje_;
+  /* (2.4.1) up and down (tun18.w, weave.frag's vistaV). ODYSSEYVK_PARALAJE_V_FIJO forces it for the workshop, as the one above */
+  static const float kParalajeVFijo = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_PARALAJE_V_FIJO");
+    const float v = e ? (float)std::atof(e) : 99.0f;
+    return (v >= -1.0f && v <= 1.0f) ? v : 99.0f;
+  }();
+  ((float *)(dst + kOffTun18))[3] = kParalajeVFijo < 50.0f ? kParalajeVFijo : paralajeV_;
   /* Detail enhancement on the subject (v0.68, realceSujeto in weave.frag). Strength 0.4, the Hub's default
      (inpaint.detail.de_strength, which comes on there). ODYSSEYVK_DETALLE / `detalle` in serve.conf change it; 0 turns it
      off. Limit 3, like the Hub's. */

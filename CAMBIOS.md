@@ -29,7 +29,23 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Sale con la siguiente versión: el hub ya no se toma por un vídeo en el Full 3D mode
+## Versión 2.4.1: un poco de paralaje arriba y abajo en el Full 3D mode, y el hub ya no se toma por un vídeo (v2.4.1)
+
+- Rodolfo: «slight up and down parallax for desktop», y «ya tienes un ejemplo bueno en los tile de los juegos». Hasta ahora el
+  escritorio en 3D solo se asomaba de lado: al subir o bajar la cabeza, las ventanas y el fondo no se movían.
+- **Arriba y abajo, como las carátulas en reposo** (`attract::Head`): cuenta desde la altura a la que descansa la cabeza, que la
+  sigue despacio (45 s, igual que de lado en el escritorio), y sobre el 8,5 % de la distancia, porque una cabeza sube y baja poco.
+  El tope es suave y llega como mucho a 0,6 del de lado: es un toque. Sigue el mismo control de «paralaje» del Full 3D mode, y
+  apagado vuelve a cero sin saltos. Los dos ojos se mueven igual. Solo en el Full 3D mode: vídeos y juegos siguen como estaban.
+- En el tejido, cada ojo busca su vista también en vertical: el borde de arriba o de abajo de una ventana destapa fondo y se
+  rellena igual que un borde lateral, sin cortes. El vídeo de fondo y el salvapantallas de fondo se mueven con él.
+- Taller: `ODYSSEYVK_PARALAJE_V_FIJO` (−1..1) fuerza el valor sin rastreo, como `ODYSSEYVK_PARALAJE_FIJO`.
+- PROBADO sin panel (`tools/prueba-aparte.sh`, el conversor sobre una captura de escritorio con ventanas, vista del ojo
+  izquierdo): con 0,8 lo cercano sube y el fondo baja, hasta 4 px (correlación −0,98 con la profundidad); −0,8 da lo mismo al
+  revés, y de lado no se mueve nada. Con 0, igual que la 2.4 instalada: difiere en el 0,015 % de los píxeles, menos que la 2.4
+  contra sí misma entre dos vueltas (0,087 %, la red). **Sin ver en tu lente ni con la cabeza de verdad.**
+
+### El hub ya no se toma por un vídeo en el Full 3D mode
 
 - Rodolfo, con una foto del Odyssey: «2.4 abrió roto», «y no debería, es el Odyssey». MEDIDO en su registro: a las 04:34:28 el
   hub sacó las carátulas en reposo por encima de Zen (maximizado, con el README de GitHub), y a las 04:34:31 el Full 3D mode tomó
