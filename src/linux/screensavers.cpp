@@ -12,6 +12,8 @@
 #include "snow_spv.h"
 #include "stars_spv.h"
 
+#include <chrono>
+#include <set>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -262,9 +264,46 @@ std::string failed() {
   std::lock_guard<std::mutex> g(g_lock);
   return g_failed;
 }
+namespace {
+std::mutex g_newLock;
+std::set<std::string> g_changed;   /* under g_newLock */
+bool g_looking = false;
+double g_lookedAt = -1e9;
+double secondsNow() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+}  // namespace
+void lookForNew() {
+  {
+    std::lock_guard<std::mutex> g(g_newLock);
+    if (g_looking || secondsNow() - g_lookedAt < 6 * 3600.0 || !canFetch() || !fs::is_directory(folder())) return;
+    g_looking = true, g_lookedAt = secondsNow();
+  }
+  std::thread([] {
+    const std::string index = folder() + "/.index-new";
+    std::set<std::string> now;
+    const bool got = get(base() + "index", index);
+    if (got)
+      now = changedOf(readIndex(readAll(index)), [](const std::string &name) {
+        const std::string path = folder() + "/" + name;
+        return fs::exists(path) ? sha256Hex(readAll(path)) : std::string();
+      });
+    ::unlink(index.c_str());
+    if (!now.empty()) {
+      std::string list;
+      for (const std::string &id : now) list += " " + id;
+      std::printf("[screensaver] GitHub has new versions of:%s\n", list.c_str()), std::fflush(stdout);
+    }
+    std::lock_guard<std::mutex> g(g_newLock);
+    if (got) g_changed = now;
+    g_looking = false;
+  }).detach();
+}
+bool changed(const std::string &id) {
+  std::lock_guard<std::mutex> g(g_newLock);
+  return g_changed.count(id) != 0;
+}
 bool fetch(const std::string &id, std::string *err) {
   const One *o = find(id);
-  if (!o || o->elegant || here(id)) return false;
+  if (!o || o->elegant || (here(id) && !changed(id))) return false;   /* (2.2) one that GitHub has changed is brought again */
   {
     std::lock_guard<std::mutex> g(g_lock);
     if (!g_now.empty()) {
@@ -296,6 +335,10 @@ bool fetch(const std::string &id, std::string *err) {
     }
     ::unlink(part.c_str()), ::unlink(index.c_str());
     if (!why.empty()) std::fprintf(stderr, "[screensaver] %s: %s\n", id.c_str(), why.c_str());
+    if (why.empty()) {
+      std::lock_guard<std::mutex> g(g_newLock);
+      g_changed.erase(id);
+    }
     std::lock_guard<std::mutex> g(g_lock);
     g_now.clear(), g_failed = why.empty() ? std::string() : id;
   }).detach();

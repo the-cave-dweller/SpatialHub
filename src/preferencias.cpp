@@ -5140,17 +5140,19 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
       rest.tipo = Hud::ItemPanel::Desplegable;
       for (size_t k = (size_t)screensavers::elegant(); k < all.size(); k++) {
         rest.opciones.push_back(saverName(all[k].id));
-        rest.ayudas.push_back(idioma::tr(screensavers::here(all[k].id) ? "Descargado" : "Sin descargar"));
+        rest.ayudas.push_back(idioma::tr(!screensavers::here(all[k].id) ? "Sin descargar" : screensavers::changed(all[k].id) ? "Hay una versión nueva" : "Descargado"));
         rest.estadosOpc.push_back(0);
       }
       rest.elegido = (int)at - screensavers::elegant();
       rest.valorTexto = rest.opciones[(size_t)rest.elegido];
       put(rest, "saver_other");
-      const bool have = screensavers::here(s.mode), coming = screensavers::fetching() == s.mode;
+      screensavers::lookForNew();   /* (2.2) at most every six hours, in the background */
+      const bool have = screensavers::here(s.mode), coming = screensavers::fetching() == s.mode, newer = have && screensavers::changed(s.mode);
       const int folk = screensavers::folkOf(s.mode);   /* 6: XScreenSaver's toasters, whose models are jwz's and Baconmonkey's; 7: our own solids (solids.h) */
       Hud::ItemPanel get;
       get.tipo = Hud::ItemPanel::Boton, get.rotulo = saverName(s.mode);
       get.nota = coming                             ? std::string(idioma::tr("Descargando…"))
+                 : newer                            ? idioma::trf("Hay una versión nueva: unos {} KB, del GitHub de SpatialHub", {std::to_string(std::max(10, (screensavers::kbOf(s.mode) + 5) / 10 * 10))})
                  : have                             ? std::string(idioma::tr("Descargado"))
                  : screensavers::failed() == s.mode ? std::string(idioma::tr("No se pudo descargar"))
                  : !screensavers::canFetch()        ? std::string(idioma::tr("falta `curl`: instálalo y vuelve a intentarlo"))
@@ -5158,8 +5160,8 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
                                                                   : folk == 7 ? "Figuras nuestras con la idea de XScreenSaver: unos {} KB, del GitHub de SpatialHub"
                                                                               : "Ocupa unos {} KB; viene del GitHub de SpatialHub",
                                                                   {std::to_string(std::max(10, (screensavers::kbOf(s.mode) + 5) / 10 * 10))});   /* (2.2) its real size */
-      get.valorTexto = idioma::tr(have ? "Quitar" : "Descargar"), get.valor = !coming && (have || screensavers::canFetch());
-      put(get, have ? "saver_remove" : "saver_fetch");
+      get.valorTexto = idioma::tr(newer ? "Actualizar" : have ? "Quitar" : "Descargar"), get.valor = !coming && ((have && !newer) || screensavers::canFetch());
+      put(get, have && !newer ? "saver_remove" : "saver_fetch");
     }
   } else if (isVid) {
     videoRows(put, s.file, "saver_file");
