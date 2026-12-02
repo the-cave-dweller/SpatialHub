@@ -1043,7 +1043,7 @@ struct Overlay::Impl {
     if (!surf || !comp) return;
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     const double e = escala > 0.25 ? escala : 1.0;
-    const bool passive = !hud.state().passiveNotice.empty();
+    const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible;
     int caja[4] = {0, 0, 0, 0};
     if (!passive && tarjetaPuesta && hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
       caja[0] = (int)std::floor((ax - (float)ox) / e);
@@ -1384,8 +1384,9 @@ struct Overlay::Impl {
     /* The settings panel goes in the centre and its canvas is exactly its box; the card goes in the corner and its canvas
        reaches the screen's edge (what follows). */
     const bool esPanel = hud.state().panel;
-    const int nAncho = (int)std::lround(esPanel ? aw : (float)anchoE - ax);
-    const int nAlto = (int)std::lround(esPanel ? ah : (float)altoE - ay);
+    const bool cropped = esPanel || hud.state().padLauncher.visible;
+    const int nAncho = (int)std::lround(cropped ? aw : (float)anchoE - ax);
+    const int nAlto = (int)std::lround(cropped ? ah : (float)altoE - ay);
     if (nAncho < 16 || nAlto < 16) return false;
     /* (v1.18) with the appearance by the compositor, the full-screen panel's canvas carries below the rows the interface
        rises on appearing (plus one of slack); they stay while that panel lasts */
@@ -2416,7 +2417,8 @@ int Overlay::waitAndDispatch(int ms) {
 void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   if (!available()) return;
   Impl &s = *d;
-  const bool passive = !s.hud.state().passiveNotice.empty();
+  const bool centered = s.hud.state().padLauncher.visible;
+  const bool passive = !s.hud.state().passiveNotice.empty() || centered;
   s.titulo = titulo;
   s.cuerpo = cuerpo;
   s.hud.state().ask = !passive;
@@ -2435,7 +2437,7 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
     s.esperar(60);
     s.eligeMonitor();
   }
-  if (passive && (!s.elegido || s.elegido->nombre != s.pistaMonitor)) {
+  if (passive && !s.pistaMonitor.empty() && (!s.elegido || s.elegido->nombre != s.pistaMonitor)) {
     s.limpiaTarjeta();
     return;
   }
@@ -2459,11 +2461,11 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
     zwlr_layer_surface_v1_add_listener(s.layer, &Impl::layerListener, d.get());
     s.capaEn = s.elegido ? s.elegido->obj : nullptr;
   }
-  zwlr_layer_surface_v1_set_anchor(s.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                                ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+  zwlr_layer_surface_v1_set_anchor(s.layer, centered ? 0 : ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                                           ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
   zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
   /* Passive cards and controller hints respect the panels' reserved space. */
-  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, (passive || s.hud.state().padDeskHints || s.hud.state().compactDepthCard) ? 0 : -1);
+  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !centered && (passive || s.hud.state().padDeskHints || s.hud.state().compactDepthCard) ? 0 : -1);
   if (passive) zwlr_layer_surface_v1_set_keyboard_interactivity(s.layer, 0);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
 #ifdef HAVE_FRACTIONAL_SCALE

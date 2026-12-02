@@ -1374,7 +1374,7 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   const float wRend = std::round(12.0f + 18.0f + 8.0f + std::max(textWidth(tRend, tam), textWidth(tRend2, tam2)) + 14.0f);
   const bool effectsEditor = st_.engranaje && st_.effectsButton;
   const float pw = aire + alto + 4.0f + 1.0f + 4.0f + gap + wEfx + gap + wRend + (st_.engranaje ? gap + alto : 0.0f) +
-                   (effectsEditor ? gap + alto : 0.0f) + aire;
+                   (effectsEditor ? gap + alto : 0.0f) + (st_.effectsButton ? gap + alto : 0.0f) + aire;
   const float x0 = (float)vw - pw, y0 = 0.0f, y = y0 + (ph - alto) * 0.5f;
   panelW_ = pw, panelH_ = ph;
   pillPanel_ = {x0, y0, pw, ph};
@@ -1442,6 +1442,17 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
     }
     soloIcono(btnEngranaje_, 4, icoEngranaje_, btnEngranaje_.inside(mx_, my_));
   }
+  if (st_.effectsButton) drawFpsToggle({x0 + pw - aire - alto, y, alto, alto}, accent);
+}
+
+void Hud::drawFpsToggle(Rect box, const float accent[3]) {
+  btnFpsToggle_ = box;
+  const bool hover = box.inside(mx_, my_);
+  if (hover || st_.fpsToggleOn)
+    mask9(box, 0, 5.0f, accent[0], accent[1], accent[2], hover ? 0.26f : 0.16f);
+  const float d = (box.w - 18.0f) * 0.5f;
+  icono({box.x + d, box.y + d, 18.0f, 18.0f}, icoBarras_, st_.fpsToggleOn ? accent[0] : 0.88f,
+        st_.fpsToggleOn ? accent[1] : 0.90f, st_.fpsToggleOn ? accent[2] : 0.94f, st_.fpsToggleOn || hover ? 1.0f : 0.58f);
 }
 
 /* (v1.39) under the FPS box. (v1.45) while the depth is DLSS's, «DLSS», in NVIDIA's green and bold (Rodolfo: «que la solapita de
@@ -2472,6 +2483,11 @@ void Hud::begin(int w, int h, float altoLogico) {
   const int vw = (int)std::lround((float)w / sc_), vh = (int)std::lround((float)h / sc_);
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
+  if (st_.padLauncher.visible) {
+    pal_ = paleta();
+    drawPadLauncher(vw, vh);
+    return;
+  }
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
       !st_.padDeskHints && !st_.padKeyboard && !st_.compactDepthCard && !st_.compactDepthMissing && st_.passiveNotice.empty()) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
@@ -2527,6 +2543,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   chkRecordar_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnEngranaje_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnEffectsEditor_ = btnEngranaje_;
+  btnFpsToggle_ = btnEngranaje_;
   btnPeli_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnNormal_ = btnDividido_ = btnSuave_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   for (Rect &b : btnPre_) b = {-10.0f, -10.0f, 0.0f, 0.0f};
@@ -2598,7 +2615,8 @@ void Hud::begin(int w, int h, float altoLogico) {
                                               : aire + anchoSw + 26.0f + anchoDes + 24.0f + anchoDes + aire;
     if (anchoBloque > 0.0f) pw += 26.0f + anchoBloque;
     const bool effectsEditor = st_.engranaje && st_.effectsButton;
-    const float toolsWidth = (st_.engranaje ? 44.0f : 0.0f) + (effectsEditor ? 36.0f : 0.0f);
+    const float fpsWidth = st_.effectsButton ? 36.0f : 0.0f;
+    const float toolsWidth = (st_.engranaje ? 44.0f : 0.0f) + (effectsEditor ? 36.0f : 0.0f) + fpsWidth;
     pw += toolsWidth;
     /* (v1.16) the two video kind buttons, next to the gear (Rodolfo: «pon los dos botones junto a la
        herramienta»), in the pill with the network and in the performance one; before, they went in the Relieve menu */
@@ -2718,7 +2736,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     const bool cabeBloque = anchoBloque > 0.0f && bloqueX + anchoBloque + toolsWidth + aire <= x0 + pw + 0.5f;
     /* ---- the gear: opens the settings panel on top of the video (v0.84) ---- */
     if (st_.engranaje) {
-      btnEngranaje_ = {x0 + pw - aire - 30.0f, y0 + (ph - 30.0f) * 0.5f, 30.0f, 30.0f};
+      btnEngranaje_ = {x0 + pw - aire - 30.0f - fpsWidth, y0 + (ph - 30.0f) * 0.5f, 30.0f, 30.0f};
       const bool hov = btnEngranaje_.inside(mx_, my_);
       const float re = realce(clv(64), hov);   /* (v1.18) */
       if (re > 0.004f) mask9(btnEngranaje_, 0, 4.0f, 1.0f, 1.0f, 1.0f, 0.14f * re);
@@ -2731,6 +2749,7 @@ void Hud::begin(int w, int h, float altoLogico) {
         icono({btnEffectsEditor_.x + 4.0f, btnEffectsEditor_.y + 4.0f, 22.0f, 22.0f}, icoEfectos_, ink[0], ink[1], ink[2], 0.78f + 0.22f * hover);
       }
     }
+    if (st_.effectsButton) drawFpsToggle({x0 + pw - aire - 30.0f, y0 + (ph - 30.0f) * 0.5f, 30.0f, 30.0f}, accent);
 
     /* ---- the two icon buttons: normal video and split video ---- Without letters, with the drawing of the card's tiles.
        The one that is set comes out lit and with an edge; the other, off. The other one is clicked and the viewer changes
@@ -2769,7 +2788,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     };
     /* ---- «Movie Mode» (v1.18): set, filled with the accent; removed, a capsule like the others ---- */
     if (anchoPeli > 0.0f) {
-      float derP = st_.engranaje ? btnEngranaje_.x - (effectsEditor ? 48.0f : 12.0f) : x0 + pw - aire;
+      float derP = st_.engranaje ? btnEngranaje_.x - (effectsEditor ? 48.0f : 12.0f) : x0 + pw - aire - fpsWidth;
       if (modosEnPastilla) derP -= 2.0f * 44.0f + 6.0f + 12.0f;
       btnPeli_ = {derP - anchoPeli, y0 + (ph - 30.0f) * 0.5f, anchoPeli, 30.0f};
       const bool hovP = btnPeli_.inside(mx_, my_);
@@ -2782,7 +2801,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
     if (modosEnPastilla) {
       const float bw = 44.0f, bh = 32.0f, by = y0 + (ph - bh) * 0.5f;   /* of the power button's height */
-      const float derM = st_.engranaje ? btnEngranaje_.x - (effectsEditor ? 48.0f : 12.0f) : x0 + pw - aire;
+      const float derM = st_.engranaje ? btnEngranaje_.x - (effectsEditor ? 48.0f : 12.0f) : x0 + pw - aire - fpsWidth;
       const float barra[3] = {Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2)};
       dibujaModos({derM - 2.0f * bw - 6.0f, by, bw, bh}, {derM - bw, by, bw, bh}, barra);
     }
@@ -3420,6 +3439,57 @@ void Hud::cajaAyuda(const std::vector<std::string> &lineas, float x, float y, fl
   mask9({x, y, w, h}, 0, 9.0f, 0.0f, 0.0f, 0.0f, 0.90f);
   for (size_t k = 0; k < lineas.size(); k++)
   text(lineas[k], x + 12.0f, y + 8.0f + 19.0f * (float)k, tam, ink[0], ink[1], ink[2], 0.95f);
+}
+
+void Hud::drawPadLauncher(int vw, int vh) {
+  using padlauncher::Action;
+  const float size = std::min(352.0f, (float)std::min(vw, vh) - 28.0f);
+  if (size < 100.0f) {
+    askPanel_ = {};
+    return;
+  }
+  const float x = vw * 0.5f, y = vh * 0.5f, s = size / 352.0f;
+  askPanel_ = {x - size * 0.5f, y - size * 0.5f, size, size};
+  float accent[3];
+  pillAccent(accent);
+  fuente_ = hayBarlow_ ? 2 : 0;
+  icono(askPanel_, pill_, canal(pal_.filo, 0), canal(pal_.filo, 1), canal(pal_.filo, 2), 0.94f);
+  const float inset = 2.0f * s;
+  icono({askPanel_.x + inset, askPanel_.y + inset, size - 2.0f * inset, size - 2.0f * inset}, pill_,
+        canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.98f);
+  std::string title;
+  for (const auto &entry : padlauncher::entries) {
+    if (!st_.padLauncher.shows(entry.action)) continue;
+    Rect icon = icoLogo_;
+    const char *name = idioma::tr("Hub");
+    switch (entry.action) {
+      case Action::Pill: icon = icoDeslizadores_; name = idioma::tr("Pastilla"); break;
+      case Action::Effects: icon = icoEfectos_; name = idioma::tr("Efectos"); break;
+      case Action::Desktop: icon = icoCerrar_; name = idioma::tr("Volver al escritorio"); break;
+      case Action::Debug: icon = icoBarras_; name = idioma::tr("Depuración"); break;
+      case Action::Steam: icon = icoCapas_; name = idioma::tr("Superposición de Steam"); break;
+      default: break;
+    }
+    const float cx = x + entry.x * 121.0f * s, cy = y + entry.y * 121.0f * s;
+    const Rect button{cx - 30.0f * s, cy - 30.0f * s, 60.0f * s, 60.0f * s};
+    const bool chosen = entry.action == st_.padLauncher.selected;
+    mask9(button, 0, 30.0f * s, canal(pal_.control, 0), canal(pal_.control, 1), canal(pal_.control, 2), 1.0f);
+    if (chosen) {
+      mask9(button, 0, 30.0f * s, accent[0], accent[1], accent[2], 0.30f);
+      mask9(button, 2, 30.0f * s, accent[0], accent[1], accent[2], 0.95f);
+      title = name;
+    }
+    if (entry.action == Action::Steam) {
+      icono({cx - 10.0f * s, cy - 17.0f * s, 20.0f * s, 20.0f * s}, icon, 0.94f, 0.95f, 0.98f, 0.90f);
+      text("Steam", cx, cy + 5.0f * s, 10.0f * s, 0.94f, 0.95f, 0.98f, 1.0f, true);
+    } else {
+      icono({cx - 14.0f * s, cy - 14.0f * s, 28.0f * s, 28.0f * s}, icon, 0.94f, 0.95f, 0.98f, chosen ? 1.0f : 0.80f);
+    }
+  }
+  if (title.empty()) title = idioma::tr("Mueve el stick izquierdo");
+  textoCabe(title, x, y - 20.0f * s, 17.0f * s, 174.0f * s, 0.94f, 0.95f, 0.98f, 1.0f, true);
+  text(idioma::tr(st_.padConfirmEast ? "B para elegir · A para volver" : "A para elegir · B para volver"),
+       x, y + 9.0f * s, 11.5f * s, 0.72f, 0.77f, 0.83f, 1.0f, true);
 }
 
 void Hud::drawGamepadTest(Rect area) {
@@ -6035,7 +6105,7 @@ void Hud::correr(float cuanto) {
 }
 
 bool Hud::askBounds(float *x, float *y, float *w, float *h) const {
-  if ((!st_.ask && !st_.padDeskHints && !st_.compactDepthCard && st_.passiveNotice.empty()) || askPanel_.w <= 0.0f) return false;
+  if ((!st_.ask && !st_.padDeskHints && !st_.compactDepthCard && !st_.padLauncher.visible && st_.passiveNotice.empty()) || askPanel_.w <= 0.0f) return false;
   if (x) *x = askPanel_.x * sc_;
   if (y) *y = askPanel_.y * sc_;
   if (w) *w = askPanel_.w * sc_;
@@ -6091,7 +6161,7 @@ bool Hud::huecoDeLaPastilla(float *x, float *y, float *w, float *h) const {
 }
 
 Hud::Hit Hud::hit(float mxa, float mya) const {
-  if (!st_.passiveNotice.empty()) return HitNone;
+  if (!st_.passiveNotice.empty() || st_.padLauncher.visible) return HitNone;
   const float mx = mxa / sc_, my = mya / sc_;
   if (st_.panel) return hitDetalle(mxa, mya, nullptr, nullptr, nullptr);
   if (st_.oemAsk && oemBox_.w > 0.0f && oemBox_.inside(mx, my))   /* (v1.48) on top of everything else */
@@ -6172,6 +6242,7 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
     if (p2dFg_.inside(mx, my)) return HitP2dFg;
   }
   if (btnEffectsEditor_.inside(mx, my)) return HitEffectsEditor;
+  if (btnFpsToggle_.inside(mx, my)) return HitFpsToggle;
   if (btnEngranaje_.inside(mx, my)) return HitEngranaje;
   return HitNone;
 }
@@ -6351,6 +6422,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     add(p2dFgMenos_, HitP2dFgMenos, 0), add(p2dFg_, HitP2dFg, 0), add(p2dFgMas_, HitP2dFgMas, 0);
   }
   add(btnEffectsEditor_, HitEffectsEditor, 0);
+  add(btnFpsToggle_, HitFpsToggle, 0);
   add(btnEngranaje_, HitEngranaje, 0);
   return v;
 }
@@ -6911,7 +6983,8 @@ void Hud::drawPadHints(int vw, int vh, const float accent[3]) {
       hints.push_back({shoulders, idioma::tr("Pestaña")});
       if (st_.pestana == 1 && !gamesHalf_.on && st_.padCarouselOk) hints.push_back({padGuideButton(pad::Y), idioma::tr("Carrusel")});
     } else {
-      hints.push_back({shoulders, idioma::tr("Sección")});
+      hints.push_back({triggers, idioma::tr("Volumen")});
+      hints.push_back({shoulders, idioma::tr(st_.fg.video || (st_.fg.mako && !st_.fg.exe.empty()) ? "Generación de cuadros" : "Sección")});
       if (st_.engranaje) hints.push_back({padGuideButton(pad::Menu), idioma::tr("Ajustes")});
     }
   }

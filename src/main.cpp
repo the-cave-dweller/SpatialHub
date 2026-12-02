@@ -4779,6 +4779,12 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().overlayOn = hud.state().ask = false;
     hud.state().passiveNotice = idioma::tr("Monitor destino para juegos");
   }
+  if (const char *wheel = std::getenv("ODYSSEYVK_HUD_PAD_LAUNCHER")) {
+    const std::string mode = wheel;
+    const bool game = mode == "game", video = mode == "video";
+    hud.state().padLauncher = {true, game || video, game, game ? padlauncher::Action::Steam :
+        video ? padlauncher::Action::Debug : padlauncher::Action::Hub};
+  }
   if (const char *rate = std::getenv("ODYSSEYVK_HUD_CRT_HZ")) hud.state().crtAutoHz = std::atof(rate);
   /* (v1.17) ODYSSEYVK_HUD_FPS=1|2: the FPS box (1 = with DLSS, 2 = with the network over a game) */
   if (const char *fp = std::getenv("ODYSSEYVK_HUD_FPS"))
@@ -5421,11 +5427,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
     saved = glPngSave(png, W, H, rgba.data());
     std::printf("  volcado a %s: %s\n", png, saved ? "hecho" : "NO SE PUDO");
   }
-  if (!hud.state().passiveNotice.empty()) {
+  if (!hud.state().passiveNotice.empty() || hud.state().padLauncher.visible) {
     float x = 0, y = 0, w = 0, h = 0;
     const bool bounds = hud.askBounds(&x, &y, &w, &h) && x >= 0.0f && y >= 0.0f && x + w <= W && y + h <= H;
     const bool passive = hud.hitDetalle(x + w * 0.5f, y + h * 0.5f, nullptr, nullptr, nullptr) == Hud::HitNone;
-    std::printf("  game destination notice %.0f x %.0f at %.0f,%.0f · %s\n",
+    std::printf("  %s %.0f x %.0f at %.0f,%.0f · %s\n", hud.state().padLauncher.visible ? "circular launcher" : "game destination notice",
                 (double)w, (double)h, (double)x, (double)y, passive ? "click-through" : "accepts clicks");
     return bounds && passive && saved && hud.hasText() && hud.vertexCount() > 0 ? 0 : 1;
   }
@@ -7823,7 +7829,7 @@ static int cmdServe(int argc, char **argv) {
   double bandejaIntento = -100.0;
   std::function<void()> lookAtVideosAgain;   /* further down: it needs to know what a game is */
   auto abrirPanel = [&](bool juegos, const char *como, bool fromPad = false, const std::string &output = {},
-                        bool effects = false, bool video = false) {
+                        bool effects = false, bool video = false, bool circular = false) {
     const pid_t p = ::fork();
     if (p == 0) {
       ::setsid();
@@ -7836,6 +7842,11 @@ static int cmdServe(int argc, char **argv) {
       if (effects) {
         if (video) args.insert(args.end(), {"--desde-pastilla", "--video-effects"});
         else args.insert(args.end(), {"--pestana", "5"});
+      }
+      if (circular) {
+        args.push_back("--mando-circular");
+        if (video) args.push_back("--circular-multimedia");
+        if (juegos) args.push_back("--circular-juego");
       }
       if (!output.empty()) args.insert(args.end(), {"--pantalla", output});
       execPanelDeAjustes(args);
@@ -8604,10 +8615,12 @@ static int cmdServe(int argc, char **argv) {
       const bool flatPlayback = managedVideo && viewerUsesMainHub;
       const bool mainHubGuide = hijo <= 0 || desk || flatPlayback;
       bool gameInFront = false;
+      std::string activeOutput;
       if (listen && mainHubGuide && !panelOpen) {
         for (const WindowInfo &w : wm.windows()) {
-          if (w.active() && w.mapped && !w.minimized() && esJuego(w.appId)) {
-            gameInFront = true;
+          if (w.active() && w.mapped && !w.minimized()) {
+            gameInFront = esJuego(w.appId);
+            activeOutput = outputOf(w);
             break;
           }
         }
@@ -8622,8 +8635,11 @@ static int cmdServe(int argc, char **argv) {
       const bool doubleView = padDesk.gameView.exchange(0) > 0 && gameInFront;
       const bool effectsTapped = padDesk.effects.exchange(0) > 0;
       if ((guideTapped || doubleView || effectsTapped) && mainHubGuide && !panelOpen && now - panelSeen > 1.0) {
+        const bool circular = guideTapped && !doubleView && !effectsTapped;
+        const std::string output = flatPlayback || (circular && desk && !gameInFront) ? guideScreen :
+            circular ? activeOutput : std::string();
         abrirPanel(gameInFront && !effectsTapped, effectsTapped ? "Effects button" : doubleView ? "View twice" : "central button",
-                   true, flatPlayback ? guideScreen : std::string(), effectsTapped, flatPlayback);
+                   true, output, effectsTapped, flatPlayback, circular);
         panelSeen = now;
       }
     }

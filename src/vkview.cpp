@@ -83,6 +83,8 @@
 #include "vkui.h"
 #include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
 #include "pad_profiles.h"
+#include "virtual_input.h"
+#include <linux/input-event-codes.h>
 #include "vkweave.h"
 #include "attract.h"   /* (2.4.1) kHeadUp: Full 3D mode's up and down, as the covers' */
 
@@ -318,6 +320,11 @@ struct VkUi {
      settings panel was opened from it and has it while it is open */
   std::unique_ptr<Gamepads> pads;
   padprofiles::Profiles gamepadProfiles;
+  std::unique_ptr<VirtualInput> padVolume;
+  double padVolumeNext = 0.0;
+  int padVolumeDirection = 0;
+  bool padPillAsked = false;
+  int fpsFromPill = -1;
   double readGamepadProfilesAt = -1.0;
   bool padOn = true, padEast = false, padOpening = false, padGive = false, padToPanel = false;
   double padToPanelAt = -1.0;   /* when it was handed to the panel: until it is seen running (or 3 s), it is not taken for closed */
@@ -399,7 +406,7 @@ void printTuning(const VkUi &ui, const char *what) {
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
 static std::string g_beamDesktopVrr;
-static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer = nullptr) {
+static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer = nullptr, const VkUi *launcherViewer = nullptr) {
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
   const std::string exe = n > 0 ? std::string(propio, (size_t)n) : std::string("odysseyvk");
@@ -417,6 +424,10 @@ static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer 
     if (effectsViewer) {
       if (effectsViewer->esJuego == 1) args.insert(args.end(), {"--game-effects", effectsViewer->appJuego});
       else args.push_back("--video-effects");
+    }
+    if (launcherViewer) {
+      args.insert(args.end(), {"--mando-circular", "--circular-multimedia"});
+      if (launcherViewer->esJuego == 1) args.push_back("--circular-juego");
     }
     if (!g_pantallaVisor.empty()) args.push_back("--pantalla"), args.push_back(g_pantallaVisor);
     execPanelDeAjustes(args);
@@ -2189,6 +2200,11 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       std::fflush(stdout);
       break;
     }
+    case Hud::HitFpsToggle:
+      ui.fpsFromPill = st.fpsToggleOn ? 0 : 1;
+      st.fpsToggleOn = ui.fpsFromPill == 1;
+      ui.inputChanged = true;
+      break;
     case Hud::HitRecordar: {
       /* the «do not ask again» checkbox, inside the video: the service collects the message */
       if (!ui.opts || ui.opts->recordarApp.empty()) break;
@@ -2427,6 +2443,11 @@ static void padOpen(VkUi &ui, const char *source) {
   ui.hud.padHome();
   padFgMenu(ui);
   if (ui.pads) ui.pads->grab(true);
+  if (!ui.padVolume) {
+    ui.padVolume = std::make_unique<VirtualInput>();
+    std::string error;
+    if (!ui.padVolume->open(&error)) std::fprintf(stderr, "[gamepad] could not set up volume keys: %s\n", error.c_str());
+  }
   ui.inputChanged = true;
   std::printf("[mando] %s: the hub opens with the controller (%s)\n", source, ui.pads ? ui.pads->names().c_str() : "-");
   std::fflush(stdout);
@@ -2446,15 +2467,15 @@ static void padClose(VkUi &ui, const char *source) {
 }
 
 /* the settings panel, from the controller: it takes it (it reads it itself) */
-static void padSettings(VkUi &ui, bool openEffects = false) {
+static void padSettings(VkUi &ui, bool openEffects = false, bool circular = false) {
   ui.padToPanel = true, ui.padPanelSeen = false;
   ui.padToPanelAt = glfwGetTime();
   ui.padGive = true;
   ui.hud.state().pad = ui.hud.state().padPointer = false;
   ui.dragging = Hud::HitNone;
   ui.hud.state().menuFg = false;
-  abrirPanelDeAjustes(true, openEffects ? &ui : nullptr);
-  std::printf("[mando] the %s panel takes the controller\n", openEffects ? "effects" : "settings");
+  abrirPanelDeAjustes(true, openEffects ? &ui : nullptr, circular ? &ui : nullptr);
+  std::printf("[mando] the %s panel takes the controller\n", circular ? "circular launcher" : openEffects ? "effects" : "settings");
   std::fflush(stdout);
 }
 
@@ -2467,8 +2488,7 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
     return;
   }
   if (ui.guideTap.step(e)) {
-    if (st.pad) padClose(ui, "central button");
-    else padOpen(ui, "central button");
+    padSettings(ui, false, true);
     return;
   }
   if (!st.pad) {
@@ -2531,9 +2551,23 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
       }
       break;
     case pad::LB:
-    case pad::RB:
-      if (!again) ui.hud.padGroup(e.button == pad::RB ? 1 : -1);
+    case pad::RB: {
+      if (again) break;
+      const int direction = e.button == pad::RB ? 1 : -1;
+      if (st.fg.video) {
+        if (!st.fg.videoPuesta && direction > 0) aplicarFg(ui, 0, 1);
+        else if (st.fg.videoPuesta && st.fg.videoMult == 2 && direction < 0) aplicarFg(ui, 0, 0);
+        else if (st.fg.videoPuesta) {
+          const int next = std::clamp(st.fg.videoMult + direction, 2, 4);
+          if (next != st.fg.videoMult) aplicarFg(ui, 2, next - 2);
+        }
+      } else if (st.fg.mako && !st.fg.exe.empty()) {
+        atajoHub(ui, direction > 0 ? "fg+" : "fg-", "gamepad");
+      } else {
+        ui.hud.padGroup(direction);
+      }
       break;
+    }
     case pad::View:
       if (!again) st.padGuideCollapsed = !st.padGuideCollapsed;
       break;
@@ -2578,6 +2612,12 @@ static void padStep(VkUi &ui, double now) {
   if (now - looked >= 0.25) looked = now, panel = settingsPanelOpen();
   if (panel && ui.padToPanel) ui.padPanelSeen = true;
   /* the one opened from here, still starting: its pid is not there yet */
+  if (ui.padPillAsked && !panel) {
+    ui.padPillAsked = ui.padToPanel = ui.padPanelSeen = false;
+    evs.clear();
+    ui.pads->settle();
+    padOpen(ui, "circular launcher");
+  }
   const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
   if (panel || starting) {
     if (st.pad) {   /* a panel opened by the mouse: it answers the central button itself */
@@ -2603,6 +2643,14 @@ static void padStep(VkUi &ui, double now) {
     ui.padGive = false;
     ui.pads->grab(false);
   }
+  float lt = 0.0f, rt = 0.0f;
+  if (st.pad && !panel && !starting) ui.pads->triggers(&lt, &rt);
+  const int volume = rt >= 0.75f && rt > lt + 0.08f ? 1 : lt >= 0.75f && lt > rt + 0.08f ? -1 : 0;
+  if (volume && ui.padVolume && (volume != ui.padVolumeDirection || now >= ui.padVolumeNext)) {
+    ui.padVolume->tap(volume > 0 ? KEY_VOLUMEUP : KEY_VOLUMEDOWN);
+    ui.padVolumeNext = now + (volume != ui.padVolumeDirection ? 0.38 : 0.16);
+  }
+  ui.padVolumeDirection = volume;
   const double dt = ui.padPointerAt >= 0.0 ? std::min(0.05, now - ui.padPointerAt) : 0.0;
   ui.padPointerAt = now;
   if (st.pad && dt > 0.0) {
@@ -5306,7 +5354,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #endif
     /* (1.98) the controller: its central button opens the hub, and while open the hub has it */
-    if (!opts.noHud && !opts.desktop && !guideOpensMainHub) padStep(ui, glfwGetTime());
+    if (!opts.noHud && !opts.desktop && (!guideOpensMainHub || ui.padPillAsked || ui.hud.state().pad || ui.padGive || ui.padToPanel))
+      padStep(ui, glfwGetTime());
     /* the global shortcuts the user has pressed since the previous frame */
     if (atajos.abierto()) {
       for (const std::string &cual : atajos.pulsados()) atajoHub(ui, cual, "atajo global");
@@ -5721,6 +5770,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
              kept the screen's keyboard (a full-screen page that piled up on top of the viewer, a game that grabs the
              keyboard): there the key does not reach us, but we read the file just the same every tenth of a second. */
           const auto ordenCapa = palabras.find("capa");
+          if (!vistazoInicial && !opts.desktop && palabras.count("mando_pastilla")) ui.padPillAsked = true;
+          if (!vistazoInicial && !opts.desktop && palabras.count("mando_escritorio")) {
+            if (ui.hud.state().pad) padClose(ui, "show desktop");
+            if (opts.desktopReturn) ui.exitVideo = true;
+            else if (!ui.entregada) ui.entregar = true;
+          }
           if (ordenCapa != palabras.end()) {
             const std::string v = strLower(ordenCapa->second);
             const bool puesta = ui.hud.overlayVisible();
@@ -5845,6 +5900,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (const auto of = palabras.find("fps_juego"); of != palabras.end()) {
             const std::string v = strLower(of->second);
             g_fpsCuadro = !(v == "no" || v == "0" || v == "apagar");
+            ui.fpsFromPill = -1;
             ui.inputChanged = true;
           }
           /* (v1.18) `fps_estilo`: the FPS monitor's style, chosen in its tile's menu */
@@ -5857,6 +5913,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* (v1.38) `fps_video = si|no`: the videos' box, from the FG tab */
           if (const auto ov = palabras.find("fps_video"); ov != palabras.end()) {
             g_fpsVideo = strLower(ov->second) == "si";
+            ui.fpsFromPill = -1;
             ui.inputChanged = true;
             std::printf("[cuadrito] video box: %s\n", g_fpsVideo ? "on" : "off");
             std::fflush(stdout);
@@ -8994,14 +9051,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          generation on, the generated ones shown */
       /* (v1.46) the settings' FPS monitor, off, takes the videos' box too (Rodolfo: «el fps monitor en el settings no apaga el
          monitor de cuadros en el modo de video»); on, the videos' has its own switch, `fps_video` */
-      const bool deVideo = modoJ == 0 && g_fpsVideo && g_fpsCuadro && ui.esJuego == 0 && !g_ajenas.hayFpsAjeno();
+      const bool counterOn = ui.fpsFromPill >= 0 ? ui.fpsFromPill == 1 : g_fpsCuadro && (ui.esJuego == 1 || g_fpsVideo);
+      const bool deVideo = modoJ == 0 && counterOn && ui.esJuego == 0 && !g_ajenas.hayFpsAjeno();
       const int modo = deVideo ? 3 : modoJ;
       const float vj = deVideo ? fuenteFps : (dlss ? fj : fuenteFps), vs = deVideo ? g_genVideoPorSeg : (dlss ? fc : 0.0f);
-      const bool cuadroPuesto = g_fpsCuadro;
+      const bool cuadroPuesto = counterOn;
       if ((int)std::lround(vj) != (int)std::lround(hs.fpsJuego) || (int)std::lround(vs) != (int)std::lround(hs.fpsCapa) ||
           hs.fpsCuadro != cuadroPuesto || hs.fpsModo != modo)
         ui.inputChanged = true;
-      hs.fpsJuego = vj, hs.fpsCapa = vs, hs.fpsModo = modo, hs.fpsCuadro = cuadroPuesto;
+      hs.fpsJuego = vj, hs.fpsCapa = vs, hs.fpsModo = modo, hs.fpsCuadro = cuadroPuesto, hs.fpsToggleOn = counterOn;
       /* (v1.45) where the depth comes from, for the capsule and its green */
       {
         static double tLayer = -10.0;
@@ -9194,7 +9252,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       Hud::State &hs = ui.hud.state();
       /* (v1.18) only over a game (Rodolfo: «no quiero contador de fps en videos tampoco, que se vaya ahi»): over a video
          the box no longer had FPS and came out with only what is watched */
-      const bool vigilar = g_fpsCuadro && !g_monitor.empty() && sobreJuego(ui);
+      const bool vigilar = hs.fpsCuadro && !g_monitor.empty() && sobreJuego(ui);
       hs.fg.tiempoCuadro = g_monitor.count(monitor::kMs) > 0;   /* (v1.18) */
       muestreo.pedir(vigilar);
       const std::string elegido = monitor::aTexto(g_monitor);
@@ -9356,7 +9414,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            mouse to its corner */
         static bool arranqueVisto = false;
         if (!arranqueVisto && !fija) {
-          const bool contador = (ui.esJuego == 1 && g_fpsCuadro) || ui.hud.cuadroFps();
+          const bool contador = (ui.esJuego == 1 && hsP.fpsCuadro) || ui.hud.cuadroFps();
           if (now - desde > 3.0) arranqueVisto = true;
           else if (contador && ui.hud.overlayVisible() && !cerca && !hsP.menuRendimiento && !hsP.menuNormal && !hsP.menuFg && !hsP.panel && !panelVivo && !hsP.pad) {
             arranqueVisto = true;

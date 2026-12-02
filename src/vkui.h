@@ -15,6 +15,7 @@
 #define ODYSSEY_VKUI_H
 
 #include "gamepad.h"
+#include "pad_launcher.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -382,6 +383,7 @@ public:
     bool padDeskHints = false;
     bool compactDepthCard = false, compactDepthMissing = false;
     std::string passiveNotice;
+    padlauncher::State padLauncher;
     bool padGuideCollapsed = false;
     bool padDeskVideo = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
@@ -512,7 +514,7 @@ public:
        frames that arrive and the network's maps (in `fpsCapa`); 0 = it does not come out. `fpsCuadro` is the setting */
     float fpsJuego = 0.0f, fpsCapa = 0.0f;
     int fpsModo = 0;
-    bool fpsCuadro = true;
+    bool fpsCuadro = true, fpsToggleOn = false;
     /* (v1.18) the FPS monitor's style (Rodolfo: «haz que el visor de fps se vea mas acorde a nuestro estilo, al hub del
        pill, o que se vea cuadrado, modo compacto, o el modo basico, con solo los 3 fps», «si no hay generacion de cuadros
        solo muestra los cuadros del juego en el basico»; `fps_estilo` in serve.conf): 0 = full (the usual list, with what is
@@ -690,7 +692,8 @@ public:
     HitFgFondo,
     HitFgOpcion0,
     HitFgOpcionFin = HitFgOpcion0 + 55,
-    HitEffectsEditor
+    HitEffectsEditor,
+    HitFpsToggle
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1083,12 +1086,14 @@ private:
   float panelW_ = 0.0f, panelH_ = 0.0f;   /* how wide the pill came out in the last begin */
   Rect askPanel_, askSbs_, askTop_, askFlat_, askConv_, askDont_, askClose_, askAyuda_;
   Rect askActualizar_, askLuego_, askNoAvisar_;
-  Rect chkRecordar_, btnNormal_, btnDividido_, btnSuave_, btnEngranaje_, btnEffectsEditor_;
+  Rect chkRecordar_, btnNormal_, btnDividido_, btnSuave_, btnEngranaje_, btnEffectsEditor_, btnFpsToggle_;
   Rect btnPeli_;   /* (v1.18) «Movie Mode» */
   Rect p2dCerrar_, p2dEfectos_, p2dRend_, p2dFg_, p2dFgMenos_, p2dFgMas_;   /* (v1.18) the pill without 3D */
   void dibujaPastilla2D(int vw, const float accent[3], const float ink[4], const float dim[4]);
   void drawCrtRefresh(const float ink[4]);
   void drawGamepadTest(Rect area);
+  void drawPadLauncher(int vw, int vh);
+  void drawFpsToggle(Rect box, const float accent[3]);
   std::string padGuideButton(pad::Button button) const;
   std::string padGuideDirections() const;
   Rect btnPre_[3];   /* the presets of the bolt's menu */
