@@ -14,6 +14,8 @@ launchers you already use (Steam, Heroic, Lutris, Faugus, and Epic, GOG and Amaz
 tools around your games (gamescope, MAKO, ReShade, Neural Forge, MangoHud), and it turns itself on when a game or a
 video needs it. Samsung only ships software for Windows; this is written from scratch in C++ and Vulkan.
 
+<p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/thanks.svg" height="34" alt="♥ Say thanks: paypal.me/thecavedweller (optional)"></a></p>
+
 <p align="center"><img src="docs/img/readme/new.svg" width="960" alt="New in 2.0: Full 3D mode, every store in one list, controller mode, and ultrawide"></p>
 
 Already have it? `odysseyvk update`, or the panel's *Version* option. [Everything in 2.0](docs/REFERENCE.md#new-in-20).

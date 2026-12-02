@@ -15,6 +15,8 @@ herramientas de alrededor de tus juegos (gamescope, MAKO, ReShade, Neural Forge,
 un juego o un vídeo lo necesita. Samsung solo publica su programa para Windows; este está hecho desde cero en C++ y
 Vulkan.
 
+<p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="♥ Dar las gracias: paypal.me/thecavedweller (opcional)"></a></p>
+
 <p align="center"><img src="docs/img/readme/es/new.svg" width="960" alt="Lo nuevo de la 2.0: Full 3D mode, todas tus tiendas en una lista, el modo mando y ultrawide"></p>
 
 ¿Ya lo tienes? `odysseyvk update`, o la opción *Versión* del panel. [Todo lo de la 2.0](docs/REFERENCIA.md#lo-nuevo-de-la-20).
