@@ -29,6 +29,28 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 2.2: una flecha que invita a probar Full 3D, y el interruptor de Full 3D que ya no se queda a medias (v2.2)
+
+- Rodolfo: «first time you open the hub if you have not seen it show an arrow on your first 3d monitor tab to show user a
+  message inviting to try full3d mode, once it is seen never show again». La primera vez que se abre el hub en el escritorio,
+  una flecha en el color de acento apunta a la pestaña del primer monitor 3D de la barra de arriba, con una tarjetita debajo:
+  «Prueba el modo Full 3D. Todo el escritorio en 3D en este monitor, con cada ventana a su profundidad. Pasa el ratón por su
+  pestaña y enciéndelo.»
+  - **Una sola vez**: en cuanto se pinta queda la marca `full3d-aviso` en `~/.local/state/odysseyvk/`, se haga lo que se haga.
+  - **Solo donde sirve**: con el monitor 3D elegido y un escritorio que puede hacer Full 3D (KDE), con Full 3D apagado, sin
+    sesión 3D ni juego delante y fuera de la vista de depuración. Si no se dan, espera a otra apertura sin gastar la marca.
+  - **Una cosa a la vez**: si la oferta de MAKO FG de la primera apertura está fuera, la flecha espera a que se cierre.
+  - **No estorba**: no oscurece el panel ni se queda con los clics. Se cierra con un clic en la tarjeta (o su aspa), y se
+    guarda sola al pasar el ratón por la pestaña (sale el interruptor de Full 3D, que es lo que pide) o al encender Full 3D.
+  - PROBADO con `odysseyvk ctl hud` en un HOME aparte (`ODYSSEYVK_HUD_FULL3D_AVISO=1` la saca): la flecha y la tarjeta bajo
+    la pestaña del Odyssey, y nada de ellas con el interruptor fuera. SIN PROBAR en el panel de verdad (con Full 3D abierto
+    no se abren ventanas de prueba): la marca, el cierre por clic y el guardarse al apuntar. `ODYSSEYVK_FULL3D_AVISO=1` la
+    fuerza en el panel, `=0` no sale nunca.
+- Rodolfo, con una captura del hub sobre Full 3D: «y el pill sigue a la mitad». La bolita del interruptor de Full 3D se
+  quedaba en medio y el interruptor sin el color de encendido. Su animación usaba las mismas claves que la primera pestaña
+  (la de 3D): cada cuadro las dos tiraban del mismo número hacia sitios distintos, y el hub se repintaba sin parar. Con
+  claves propias llega al final y se para: MEDIDO con `ctl hud`, antes 150 cuadros «en camino» sin parar nunca, ahora 0.
+
 ## Versión 2.1: el mando en todo el escritorio, el seguimiento de la cabeza 20 veces más ligero y los paquetes compilados (v2.1)
 
 - Rodolfo, con todo ya en GitHub y el panel diciendo «2.0, al día»: «pero ya no es versión 2, avánzala». `VERSION` pasa a
