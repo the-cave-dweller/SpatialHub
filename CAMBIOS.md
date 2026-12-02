@@ -29,7 +29,18 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Sale con la 2.0: la cámara pasa del panel a la sesión sin quedarse atrapada
+## Versión 2.1: el mando en todo el escritorio, el seguimiento de la cabeza 20 veces más ligero y los paquetes compilados (v2.1)
+
+- Rodolfo, con todo ya en GitHub y el panel diciendo «2.0, al día»: «pero ya no es versión 2, avánzala». `VERSION` pasa a
+  2.1: el panel compara ese número con el de GitHub, y a quien tiene la 2.0 no le ofrecía nada.
+- **Lo que trae** (cada cosa en su entrada):
+  - **El mando como ratón del escritorio**, sus botones en el borde derecho, un **teclado en pantalla** y el cursor a elegir;
+  - **El seguimiento de la cabeza**, de unos 8,6 núcleos a unos 0,43 con las mismas poses (medido con la cara de Rodolfo);
+  - **Paquetes compilados por GitHub**, uno por distribución, que `odysseyvk update` usa (si no hay, compila);
+  - **Tostadores retro**, XScreenSaver que se descarga y se quita, y el bloqueo y el apagado de KDE conectados con el panel;
+  - La **oferta de MAKO FG** la primera vez que se abre el hub, y la cámara que pasa del panel a la sesión sin atascarse.
+
+## Sale con la 2.1: la cámara pasa del panel a la sesión sin quedarse atrapada
 
 - Rodolfo: «revisa que entre videos, 3d mode y las caratulas del panel se compartan la info de la camara», «intenta que
   cualquier servicio la pueda usar y leer a la vez», «lo que quiero es rendimiento estable», «o si sirve mejor soltarla y seguir
@@ -44,7 +55,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     juegos, y dejaría la luz infrarroja encendida.
   - SIN PROBAR en tu monitor: el cambio es la condición del panel, compila y pasan las pruebas.
 
-## Sale con la 2.0 (era la rama `paquetes-github`): los paquetes compilados los hace GitHub, uno por distribución
+## Sale con la 2.1 (era la rama `paquetes-github`): los paquetes compilados los hace GitHub, uno por distribución
 
 - Rodolfo: «siempre que haga push se va a construir?, en ese caso que el updater busque el archivo por distro, y si no hay ya
   haga el build en la pc del usuario», «si se pueden hacer siempre ahí mejor», y al juntarlo: «que las siguientes updates ya el
@@ -70,7 +81,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - Las acciones del workflow, en sus versiones con Node.js 24 (`checkout` v7, `upload-artifact` v7, `download-artifact` v8):
     GitHub avisaba de que Node.js 20 se retira. Rodolfo: «Sí, hazlo».
 
-## Sale con la 2.0 (era la rama `retro-toasters`): los tostadores retro, un dibujo propio; XScreenSaver se descarga y se quita; y el bloqueo de KDE, conectado
+## Sale con la 2.1 (era la rama `retro-toasters`): los tostadores retro, un dibujo propio; XScreenSaver se descarga y se quita; y el bloqueo de KDE, conectado
 
 - Rodolfo: «aquí hay un flying toaster que puedes usar en vez del 2D que tienes», el de `torunar/flying-toasters-xscreensaver`.
   **No se usa**. Su tostador es el dibujo de After Dark: sus cuatro cuadros son idénticos, punto a punto (4096 de 4096), al
