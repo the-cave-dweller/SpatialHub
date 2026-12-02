@@ -13,7 +13,7 @@ static void check(bool ok, const char *what) {
 
 int main() {
   using namespace attract;
-  char t[200];
+  char t[200], t2[200];
   check(waitFor(15, true) == 15 && waitFor(15, false) == 60 && waitFor(0, true) == 0 && waitFor(0, false) == 0 && waitFor(90, false) == 90, "15 s in Juegos, a minute at least in the others, 0 is never");
   {   /* it comes after the wait, not before, and goes when it is woken */
     Rest r;
@@ -192,6 +192,31 @@ int main() {
     for (int k = 0; k < 120; k++) s.follow(true, 0.0, 4.7 + 0.15 * (k % 2 ? 1.0 : -1.0), 69.0, 1.0 / 60.0), step = std::max(step, std::fabs(pitchOf(s) - last)), last = pitchOf(s);
     std::snprintf(t, sizeof t, "a pose that trembles 1.5 mm moves it %.2f degrees a frame", step);
     check(step < 0.15, t);
+  }
+  {   /* (2.4.1) Full 3D mode's up and down (UpDown), as the session that opened at 05:17 had it: 2 s without a face, then the face 9.9 cm under
+         the top edge, 70 cm away, the head's slider at 189 % and the limit 0.6 x 1.5 views */
+    UpDown u;
+    const double dt = 1.0 / 165.0, gain = 1.89, most = 0.9;
+    double t = 0.0, worst = 0.0;
+    for (; t < 2.0; t += dt) u.step(false, 0.0, 70.0, gain, most, dt);
+    for (; t < 5.0; t += dt) worst = std::max(worst, std::fabs(u.step(true, 9.9, 70.0, gain, most, dt)));
+    std::snprintf(t2, sizeof t2, "the face comes after 2 s: the desktop does not jump (at most %.3f views; the 2.4.1 installed on 2 Dec gave 1.58)", worst);
+    check(worst < 0.01, t2);
+    double v = 0.0;
+    for (double e = 0.0; e < 0.5; e += dt) v = u.step(true, 11.9, 70.0, gain, most, dt), t += dt;
+    std::snprintf(t2, sizeof t2, "2 cm down: %.2f views, against the head (what is near goes up)", v);
+    check(v > 0.3 && v < 0.75, t2);
+    for (double e = 0.0; e < 0.5; e += dt) v = u.step(true, 31.9, 70.0, gain, most, dt), t += dt;
+    std::snprintf(t2, sizeof t2, "20 cm down at 189 %%: %.3f views, never over the limit of 0.9", v);
+    check(v <= most + 1e-9 && v > 0.85, t2);
+    UpDown w;
+    for (double e = 0.0; e < 1.0; e += dt) w.step(true, 9.9, 70.0, gain, most, dt);
+    for (double e = 0.0; e < 0.5; e += dt) v = w.step(true, 11.9, 70.0, gain, most, dt);
+    for (double e = 0.0; e < 90.0; e += dt) v = w.step(true, 11.9, 70.0, gain, most, dt);
+    std::snprintf(t2, sizeof t2, "still at the new height for 90 s: back to %.3f views, slowly (45 s)", v);
+    check(v < 0.1 && v > 0.0, t2);
+    for (double e = 0.0; e < 2.0; e += dt) v = w.step(true, 11.9, 70.0, gain, 0.0, dt);
+    check(v == 0.0, "turned off: back to exactly 0");
   }
   std::printf("%s\n", bad ? "FAILED" : "all right");
   return bad != 0;
