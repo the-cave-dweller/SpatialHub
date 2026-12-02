@@ -36,7 +36,10 @@ faltan_deps() {
   for p in cmake g++ glslangValidator wayland-scanner git curl; do command -v "$p" >/dev/null 2>&1 || f+=("$p"); done
   [ -f /usr/include/spirv/unified1/spirv.hpp ] || f+=("spirv-headers")
   ls /usr/share/plasma-wayland-protocols/plasma-window-management.xml >/dev/null 2>&1 || f+=("plasma-wayland-protocols")
-  printf '%s\n' "${f[@]}"
+  # (2.4.1) with nothing missing, nothing: printf with an empty list still writes one empty line, `mapfile` took it as one missing thing, and
+  # with everything installed the whole list was offered to pacman (Rodolfo, installing 2.4.1)
+  ((${#f[@]})) && printf '%s\n' "${f[@]}"
+  return 0
 }
 # the card's maker, for onnxruntime's flavour where there are several (Arch)
 tarjeta() {
@@ -88,7 +91,7 @@ if [ "${1:-}" = "--faltan" ]; then
   echo "$f"
   exit 1
 fi
-mapfile -t missing < <(faltan_deps)
+mapfile -t missing < <(faltan_deps | grep -v '^$')
 if ((${#missing[@]})) && [ "${ODYSSEYVK_DEPS:-}" != no ]; then
   gestor=$(gestor_deps)
   echo "faltan para compilar (o le quitan funciones): ${missing[*]}"
