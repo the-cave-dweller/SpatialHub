@@ -6831,10 +6831,11 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
   }
   std::vector<PadHint> rows = hints;
   rows.push_back({view, idioma::tr("Ocultar guía")});
-  const float tam = 12.5f, g = 20.0f, gap = 8.0f, row = 34.0f, air = 14.0f, margin = 14.0f;
+  const float tam = 15.0f, g = 20.0f, gap = 10.0f, row = 30.0f, air = 14.0f, margin = 14.0f;
   float colG = 0.0f, colT = 0.0f;
   for (const PadHint &h : rows) colG = std::max(colG, padGlyph(h.glyph, 0.0f, 0.0f, g, false)), colT = std::max(colT, textWidth(h.text, tam));
-  const float w = air * 2.0f + colG + gap + colT, hgt = air * 2.0f - 8.0f + row * (float)rows.size();
+  const float w = std::max(196.0f, air * 2.0f + colG + gap + colT);
+  const float hgt = air * 2.0f - 8.0f + row * (float)rows.size();
   const float x = std::round(right - margin - w), y = std::round(center - hgt * 0.5f);
   mask9({x, y, w, hgt}, 1, 16.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.90f);
   mask9({x, y, w, hgt}, 2, 16.0f, accent[0], accent[1], accent[2], 0.35f);
