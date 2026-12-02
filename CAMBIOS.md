@@ -3,7 +3,14 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## En preparación: el panel de Plasma conserva su profundidad al cruzarse con una ventana en Full 3D
+## Versión 2.5: ajustes de YouTube y regreso continuo a Full 3D (v2.5)
+
+- YouTube tiene sus propios ajustes de profundidad, reescalado y generación de cuadros en el hub. Los demás vídeos conservan sus ajustes generales.
+- Al salir de YouTube con Esc o cerrar su pestaña, el Odyssey vuelve a mostrar Full 3D en el mismo visor. El escritorio prepara su primer cuadro antes del cambio para evitar el destello, y cada modo recupera sus capas y ajustes.
+- El mando sigue navegando por el hub mientras el teclado conserva el foco en la ventana que se estaba usando.
+- La captura del monitor cuando YouTube pierde el foco queda disponible como prueba optativa con `ODYSSEYVK_MONITOR_VIDEO_CAPTURE=1`. En el Odyssey con Zen dio más cuadros que capturar la ventana en las mismas condiciones.
+
+### El panel de Plasma conserva su profundidad al cruzarse con una ventana en Full 3D
 
 - En un panel configurado para esquivar ventanas, Plasma puede seguir mostrándolo aunque una ventana ocupe parte de su área.
   Full 3D mantiene esa zona en el plano de la pantalla y suaviza la profundidad alrededor, para evitar que el paralaje parta el panel.
