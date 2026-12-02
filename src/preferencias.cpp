@@ -3986,9 +3986,11 @@ static std::string hazAutoDicho() {
 }
 bool hazALaVista() { return g_hazALaVista; }
 bool debugOnlyInColumn() { return g_debugOnlyInColumn; }
+static bool beamRestrictedToMedia() { return g_efectosDe == efectos::kDesktop && !g_beamDisplay.primary; }
 std::string hazAutoFirma(const Hud::State &st) {
   if (g_efectosPagina != 1) return {};
   updateBeamDisplay(st);
+  if (beamRestrictedToMedia()) return "secondary";
   if (g_beamDisplay.variable()) return "vrr";
   const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;
   const haz::Ajustes beam = efectos::cargar(app).haz.forOutput(g_beamDisplay.defaultOn(), false);
@@ -4000,9 +4002,10 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   pon(s, "");
   Hud::ItemPanel p;
   p.tipo = Hud::ItemPanel::Interruptor, p.rotulo = "ShaderBeam", p.valor = h.puesto, p.pildora = true;
-  p.apagado = g_beamDisplay.variable();
-  p.nota = idioma::tr(p.apagado ? "Apagado mientras Adaptive Sync esté habilitado en el escritorio."
-                               : "Mucha menos estela al moverse, a cambio de brillo. Parpadea: cuidado si eres fotosensible");
+  p.apagado = beamRestrictedToMedia() || g_beamDisplay.variable();
+  p.nota = idioma::tr(beamRestrictedToMedia() ? "En esta pantalla, los efectos se aplican a juegos y vídeos."
+                   : g_beamDisplay.variable() ? "Apagado mientras Adaptive Sync esté habilitado en el escritorio."
+                   : "Mucha menos estela al moverse, a cambio de brillo. Parpadea: cuidado si eres fotosensible");
   p.ayuda = idioma::tr("Blur Busters CRT Beam Simulator (Mark Rejhon y Timothy Lottes), como en ShaderBeam (mausimus). Va bien con cine y con juegos o vídeos de cuadros fijos; si ya salen casi tantos cuadros como refrescos tiene el monitor, no hace falta.");
   pon(p, "haz:puesto");
   if (!h.puesto) return;
@@ -4072,7 +4075,7 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
 
 static bool aplicarHaz(const std::string &que, int sub, float frac, std::string *aviso) {
   const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;
-  if (g_beamDisplay.variable()) return false;
+  if (beamRestrictedToMedia() || g_beamDisplay.variable()) return false;
   efectos::Ajustes a = efectos::cargar(app);
   haz::Ajustes &h = a.haz;
   h = h.forOutput(g_beamDisplay.defaultOn(), false);
@@ -4140,7 +4143,8 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     callar = false;
     lado = 1;
     updateBeamDisplay(st);
-    const haz::Ajustes beam = efectos::cargar(efectos::kDesktop).haz.forOutput(g_beamDisplay.defaultOn(), g_beamDisplay.variable());
+    const haz::Ajustes beam = beamRestrictedToMedia() ? haz::Ajustes{} :
+        efectos::cargar(efectos::kDesktop).haz.forOutput(g_beamDisplay.defaultOn(), g_beamDisplay.variable());
     st.efectosPuestos = beam.puesto;
     g_hazALaVista = false;
     g_debugOnlyInColumn = false;

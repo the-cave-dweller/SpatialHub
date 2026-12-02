@@ -1251,9 +1251,15 @@ static bool sobreJuego(VkUi &ui) {
   ui.esJuego = (a.rfind("steam_app_", 0) == 0 || a == "gamescope") ? 1 : 0;
   if (a.rfind("steam_app_", 0) == 0) ui.appJuego = a.substr(10);
   else if (a == "gamescope") ui.appJuego = gsmode::steamAppInside((long)w.pid);   /* (v1.57) */
+  else if (const std::string native = handover::envOf((long)w.pid, "SteamGameId"); handover::isNumber(native)) {
+    ui.esJuego = 1;
+    ui.appJuego = native;
+  }
   /* (1.98) a game of Heroic, Lutris or Faugus (under Proton its window is steam_app_0 or so): the id Integraciones gave it, for its effects */
-  if (ui.esJuego == 1)
-    if (const std::string other = handover::envOf((long)w.pid, "ODYSSEYVK_GAME_ID"); stores::isOther(other)) ui.appJuego = other;
+  if (const std::string other = handover::envOf((long)w.pid, "ODYSSEYVK_GAME_ID"); stores::isOther(other)) {
+    ui.esJuego = 1;
+    ui.appJuego = other;
+  }
   std::printf("[raton] la ventana del 3D es %s (%s)\n", w.appId.c_str(), ui.esJuego ? "un juego" : "no es un juego");
   std::fflush(stdout);
   return ui.esJuego == 1;
@@ -3553,7 +3559,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   g_beamDesktopVrr = rig.panelApplied && rig.saved.name == g_pantallaVisor ? rig.saved.vrr : std::string();
   const BeamRefreshPolicy desktopRefresh = beamRefreshPolicy(g_beamDesktopVrr);
   BeamDisplayWatch beamDisplay;
+  BeamDisplay effectDisplay;
   bool beamNeedsRefresh = true;
+  bool mediaEffectsAllowed = false;
   if (kind == SourceKind::Capture) beamDisplay.poll(g_pantallaVisor);
 
   /* the app_id, said by us (v1.11): without this KWin takes it from /proc/<pid>/exe, and with `setcap` on the binary the
@@ -5071,6 +5079,45 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       ui.inputChanged = true;
     }
   };
+  std::future<std::pair<std::string, bool>> playbackProbe;
+  std::string browserTitle;
+  bool browserPlayingVideo = false;
+  double nextPlaybackProbe = 0.0;
+  auto secondaryMediaVisible = [&](double now) {
+    WindowInfo source;
+    if (!haveCap || !monitorVentanas(ui) || !ui.wm.find(opts.captureUuid, source) || !source.usable()) {
+      browserTitle.clear();
+      browserPlayingVideo = false;
+      return false;
+    }
+    if (ui.esJuego == 1) return true;
+    const std::string appId = strLower(source.appId);
+    if (pareceReproductor(appId)) return true;
+    if (!pareceNavegador(appId) || source.title.empty()) return false;
+
+    if (source.title != browserTitle) {
+      browserTitle = source.title;
+      browserPlayingVideo = false;
+      nextPlaybackProbe = now;
+    }
+    if (playbackProbe.valid() && playbackProbe.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      const auto [title, playing] = playbackProbe.get();
+      if (title == browserTitle) browserPlayingVideo = playing;
+    }
+    if (!playbackProbe.valid() && now >= nextPlaybackProbe) {
+      nextPlaybackProbe = now + 1.0;
+      playbackProbe = std::async(std::launch::async, [appId, title = source.title] {
+        Mpris player;
+        player.pista(appId);
+        std::string status, mediaTitle;
+        const bool playing = player.open(nullptr, 100000) && pareceNavegador(strLower(player.playerName())) &&
+                             player.status(&status) && player.titulo(&mediaTitle) &&
+                             videoprofile::matchesBrowserPlayback(title, mediaTitle, status);
+        return std::make_pair(title, playing);
+      });
+    }
+    return browserPlayingVideo;
+  };
 #endif
   while (!glfwWindowShouldClose(win) && !ui.quit) {
     /* (v1.16, from Noa3's PR #2) the scaler did not confirm the 3D (on starting or on coming back to the screen): weaving
@@ -5355,7 +5402,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static int juegoEf = -2;
       static std::string appEf;
       const double tAhora = glfwGetTime();
-      if (tAhora - tEf >= 0.5) {
+      if (beamNeedsRefresh || tAhora - tEf >= 0.5) {
         tEf = tAhora;
         if (ui.esJuego < 0) sobreJuego(ui);
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
@@ -5376,11 +5423,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
         /* ODYSSEYVK_EFECTOS_JUEGO=APPID (or «todos»): for the tests, as if the source were that game */
         static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
-        const bool esVideoEf = !forzado && ui.esJuego == 0;
-        const bool esJuego = forzado || ui.esJuego == 1 || esVideoEf;   /* «there is someone to load effects for» */
+        effectDisplay = beamDisplay.poll(g_pantallaVisor);
+        bool allowCaptureEffects = effectDisplay.primary;
+#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+        if (!opts.desktop && !forzado && !allowCaptureEffects) allowCaptureEffects = secondaryMediaVisible(tAhora);
+#endif
+        mediaEffectsAllowed = !opts.desktop && (forzado || (allowCaptureEffects && ui.esJuego >= 0));
+        const bool esVideoEf = mediaEffectsAllowed && !forzado && ui.esJuego == 0;
         const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                         : (esVideoEf ? std::string(efectos::kVideos) : ui.appJuego);
-        const long long f = esJuego ? efectos::firma(app) : 0;
+        const long long f = mediaEffectsAllowed ? efectos::firma(app) : 0;
         /* (v1.18) the videos' upscaling (reescala.h): its settings, the measurement of how many pixels each texel of the
            video takes and, if anything changes, the chain again. Only over a video */
         {
@@ -5494,17 +5546,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (v1.18) ShaderHub's performance mode, which can be changed live (its button, or Ajustes) */
         static int rendEf = -1;
         const bool rendAhora = esShaderHub && shaderhub::rendimiento();
-        if ((esJuego ? 1 : ui.esJuego) != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf) {
-          juegoEf = esJuego ? 1 : ui.esJuego, firmaEf = f, appEf = app, rendEf = rendAhora ? 1 : 0, firmaRsEf = g_reescala.firma;
+        if ((int)mediaEffectsAllowed != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf) {
+          juegoEf = (int)mediaEffectsAllowed, firmaEf = f, appEf = app, rendEf = rendAhora ? 1 : 0, firmaRsEf = g_reescala.firma;
           shRend = rendAhora;
           ui.hud.state().p2dRendimiento = rendAhora;
-          efectos::Ajustes aj = esJuego ? efectos::cargar(app) : efectos::Ajustes{};
+          efectos::Ajustes aj = mediaEffectsAllowed ? efectos::cargar(app) : efectos::Ajustes{};
           std::string fuera;
           if (rendAhora && efectos::apagarLosDeProfundidad(aj, &fuera) > 0) {
             std::printf("[efectos] modo rendimiento de ShaderHub: no corren los que leen la profundidad (%s)\n", fuera.c_str());
             std::fflush(stdout);
           }
-          ui.hud.state().efectosPuestos = esJuego && aj.puestos;   /* (v1.18) the switch of the pill without 3D says it */
+          ui.hud.state().efectosPuestos = mediaEffectsAllowed && aj.puestos;
           /* (v1.18) the videos' upscaling (if it has to be upscaled: with a signature), the first of the chain and apart
              from the effects' switch: with them off it runs alone */
           if (!g_reescala.firma.empty() && esVideoEf) {
@@ -5532,7 +5584,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             wv.efectos().fijarSalida(conSalida ? g_reescala.salW : 0, conSalida ? g_reescala.salH : 0);
           }
           wv.efectos().ajustar(aj);
-          if (esJuego) {
+          ui.inputChanged = true;
+          if (mediaEffectsAllowed) {
             std::string lista;
             for (const efectos::Efecto &e : aj.lista)
               if (e.activo) lista += (lista.empty() ? "" : ", ") + e.nombre;
@@ -5551,10 +5604,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (glfwGetTime() - tVista >= (vistaViva ? 0.03 : 0.1)) {
         tVista = glfwGetTime();
         float vx = 0, vy = 0, vw = 0, vh = 0, vc = 0;
-        static const bool forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO") != nullptr;
         bool vSoloIzq = false;   /* (v1.23) the depth's: to the right of the line, what the lattice paints */
         int vModo = 0;           /* (v1.25) 2: ShaderBeam's debug view, from the panel */
-        bool hayVista = (ui.esJuego == 1 || ui.esJuego == 0 || forzado) && efectos::vistaPedida(&vx, &vy, &vw, &vh, &vc, &vSoloIzq, &vModo);   /* (v1.18) and over a video */
+        bool hayVista = mediaEffectsAllowed && efectos::vistaPedida(&vx, &vy, &vw, &vh, &vc, &vSoloIzq, &vModo);
         /* ODYSSEYVK_VISTA_PRUEBA="x y ancho alto raya solo" (workshop, v1.23): the view as if the panel asked for it,
            without its file (which belongs to the real runtime folder): to try it in the separate compositor */
         if (static const char *vp = entornoOdyssey("ODYSSEYVK_VISTA_PRUEBA"); vp) {
@@ -6667,9 +6719,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         tHaz = glfwGetTime();
         static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
         const bool esVideoHaz = !forzado && ui.esJuego == 0;
-        ui.hud.state().effectsButton = !opts.desktop && !opts.noHud && kind == SourceKind::Capture && ui.esJuego >= 0;
-        const bool mediaHaz = !opts.desktop && (forzado || ui.esJuego == 1 || esVideoHaz);
-        const bool useBeamProfile = mediaHaz || opts.desktop;
+        ui.hud.state().effectsButton = mediaEffectsAllowed && !opts.noHud && kind == SourceKind::Capture;
+        const bool useBeamProfile = mediaEffectsAllowed || (opts.desktop && effectDisplay.primary);
         const std::string app = opts.desktop ? std::string(efectos::kDesktop)
                                 : forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                         : (esVideoHaz ? std::string(efectos::kVideos) : ui.appJuego);
@@ -6682,11 +6733,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           lastBeamApp = app;
           beamProfile = useBeamProfile ? efectos::cargar(app).haz : haz::Ajustes{};
         }
-        const BeamDisplay display = beamDisplay.poll(g_pantallaVisor);
+        const BeamDisplay &display = effectDisplay;
         const bool variableRefresh = display.variable() || desktopRefresh == BeamRefreshPolicy::Variable;
         const haz::Ajustes hazLeido = beamProfile.forOutput(useBeamProfile && display.defaultOn(), variableRefresh);
         // Automatic CRT consumes one panel refresh per cycle, so it can take every generated frame.
-        g_hazPedido = mediaHaz ? (hazLeido.puesto && !hazLeido.followsOutput() ? 1 : 0) : (ui.esJuego < 0 ? -1 : 0);
+        g_hazPedido = mediaEffectsAllowed ? (hazLeido.puesto && !hazLeido.followsOutput() ? 1 : 0) : (ui.esJuego < 0 ? -1 : 0);
         /* ODYSSEYVK_SHADERBEAM_HZ_PANEL=165 (workshop): the panel's Hz for the beam, to measure it in the separate
            compositor (which goes at its own) with the G90XF's arithmetic */
         static const double kHzPanelHaz = [] {
