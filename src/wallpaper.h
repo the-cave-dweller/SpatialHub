@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -121,6 +123,73 @@ inline std::vector<std::string> saverRecordArgs(int display, const std::string &
           "-filter_complex", "[0]split[a][b];[a]trim=0:" + b + ",setpts=PTS-STARTPTS[h];[b]trim=" + b + ",setpts=PTS-STARTPTS[t];[t][h]xfade=transition=fade:duration=" + b + ":offset=" +
                                  std::to_string(kSaverSeconds - kSaverBlend) + ",format=yuv420p[v]",
           "-map", "[v]", "-c:v", "libx264", "-preset", "medium", "-crf", "13", "-movflags", "+faststart", to};
+}
+
+/* ---- (2.0) XScreenSaver, downloaded and removed from the panel with the distribution's packages. Rodolfo: «recuerda igual ofrecer descargar y
+   quitar xscreensaver y los extras», «asegurate de solo descargar lo que necesites y que el xscreensaver real no arruine o rompa nada», «que
+   solo sirva para meter los fondos como me habias mostrado esquivando ventanas». Its programs with their extras (Debian, Fedora and openSUSE
+   split them; Debian's daemon is not one of them), and Xvfb and ffmpeg to record them: only what is missing, without what is only recommended.
+   They are only run in an X server of their own to be recorded; its own screen saver is not started, and its entries in the menu and at login
+   are hidden for this user (xHideIn). Removing takes away the recordings, those entries and only the packages that SpatialHub put ---- */
+inline std::vector<std::string> xPackages(const std::string &manager) {
+  if (manager == "pacman") return {"xscreensaver", "xorg-server-xvfb", "ffmpeg"};
+  if (manager == "apt") return {"xscreensaver-data", "xscreensaver-data-extra", "xscreensaver-gl", "xscreensaver-gl-extra", "xvfb", "ffmpeg"};
+  if (manager == "dnf") return {"xscreensaver-extras", "xscreensaver-gl-extras", "xorg-x11-server-Xvfb", "ffmpeg"};
+  if (manager == "zypper") return {"xscreensaver", "xscreensaver-data", "xscreensaver-data-extra", "xorg-x11-server-Xvfb", "ffmpeg-7"};
+  return {};   /* an unknown manager, or a system that cannot be written (Bazzite, SteamOS) */
+}
+/* the order that puts them (`put`) or takes them away, as root through pkexec, which asks for the password in a window */
+inline std::vector<std::string> xPackageOrder(const std::string &manager, bool put, const std::vector<std::string> &pkgs) {
+  std::vector<std::string> o;
+  if (manager == "pacman") o = put ? std::vector<std::string>{"pkexec", "pacman", "-S", "--needed", "--noconfirm"} : std::vector<std::string>{"pkexec", "pacman", "-Rs", "--noconfirm"};
+  else if (manager == "apt") o = put ? std::vector<std::string>{"pkexec", "apt-get", "install", "-y", "--no-install-recommends"} : std::vector<std::string>{"pkexec", "apt-get", "remove", "-y"};
+  else if (manager == "dnf") o = put ? std::vector<std::string>{"pkexec", "dnf", "install", "-y", "--skip-unavailable", "--setopt=install_weak_deps=False"} : std::vector<std::string>{"pkexec", "dnf", "remove", "-y"};
+  else if (manager == "zypper") o = put ? std::vector<std::string>{"pkexec", "zypper", "--non-interactive", "install", "--no-recommends"} : std::vector<std::string>{"pkexec", "zypper", "--non-interactive", "remove", "--clean-deps"};
+  else return {};
+  o.insert(o.end(), pkgs.begin(), pkgs.end());
+  return o;
+}
+/* XScreenSaver's own entries (`xscreensaver*.desktop`) of the folder `from` (the system's menu, or what starts at login), hidden in `to` (the
+   user's): a file of the same name with Hidden=true, which the desktop takes instead. One the user already has there is not touched. It gives
+   back the files it wrote, to take them away when removing */
+inline const char *kXHidden = "[Desktop Entry]\nType=Application\nName=XScreenSaver\nHidden=true\nNoDisplay=true\n"
+                              "# SpatialHub: XScreenSaver is only used to record its screen savers; `odysseyvk xscreensaver remove` takes this away\n";
+inline std::vector<std::string> xHideIn(const std::string &from, const std::string &to) {
+  namespace fs = std::filesystem;
+  std::vector<std::string> wrote;
+  std::error_code ec;
+  for (auto it = fs::directory_iterator(from, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    const std::string n = it->path().filename().string();
+    if (n.rfind("xscreensaver", 0) != 0 || it->path().extension() != ".desktop") continue;
+    const fs::path mine = fs::path(to) / n;
+    if (fs::exists(mine, ec)) continue;
+    fs::create_directories(to, ec);
+    std::ofstream f(mine);
+    if (f << kXHidden) wrote.push_back(mine.string());
+  }
+  std::sort(wrote.begin(), wrote.end());
+  return wrote;
+}
+/* what is being done, in its file: «install PID SECONDS» or «remove PID SECONDS», and «done» or «failed» at its end */
+struct XJob {
+  std::string what;
+  long pid = 0;
+  bool ended = false, good = false;
+};
+inline XJob parseXJob(const std::string &text) {
+  XJob j;
+  size_t at = 0;
+  std::vector<std::string> w;
+  while (at < text.size()) {
+    while (at < text.size() && std::isspace((unsigned char)text[at])) at++;
+    const size_t from = at;
+    while (at < text.size() && !std::isspace((unsigned char)text[at])) at++;
+    if (at > from) w.push_back(text.substr(from, at - from));
+  }
+  if (w.size() < 2 || (w[0] != "install" && w[0] != "remove")) return {};
+  j.what = w[0], j.pid = std::atol(w[1].c_str());
+  if (w.size() > 3) j.ended = true, j.good = w[3] == "done";
+  return j;
 }
 
 /* ---- YouTube ---- */
@@ -247,6 +316,16 @@ struct Recording {
   bool ended = false, good = false;
 };
 Recording recording();
+/* (2.0) XScreenSaver from the panel: this system's package manager ("pacman", "apt", "dnf", "zypper"; empty if unknown or read-only) */
+std::string packageManager();
+XJob xJob();                        /* the last install or remove; one whose process died without its end is a failure */
+std::vector<std::string> xOurs();   /* the packages SpatialHub put */
+std::vector<std::string> xMissing();   /* of xPackages, those its repositories have and are not installed: what installing puts */
+int xRecordings();                  /* how many are recorded */
+bool xLaunch(const std::string &what, std::string *err);   /* `odysseyvk xscreensaver WHAT`, apart: the panel does not wait */
+/* `odysseyvk xscreensaver install|remove`: they wait for pkexec; what happened in `said` */
+bool xInstall(std::string *said);
+bool xRemove(std::string *said);
 /* every screen, its own wallpaper back; before uninstalling */
 void restoreAll();
 /* (1.98) «Fondos y salvapantallas» turned off: Plasma's own on each screen, keeping what was chosen; on again, what was chosen */

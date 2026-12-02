@@ -457,6 +457,198 @@ void showAll(bool on) {
   }
 }
 
+/* ---- (2.0) XScreenSaver from the panel: its packages ---- */
+namespace {
+std::string jobPath() { return rutaEstadoOdyssey("xscreensaver-job"); }
+std::string oursPath() { return rutaEstadoOdyssey("xscreensaver-packages"); }
+std::string hiddenPath() { return rutaEstadoOdyssey("xscreensaver-hidden"); }   /* the entries hidden for this user, one per line */
+std::string configHome() { return !env("XDG_CONFIG_HOME").empty() ? env("XDG_CONFIG_HOME") : env("HOME") + "/.config"; }
+/* its entries in the menu and at login, hidden for this user: it is only there to be recorded */
+void hideReal() {
+  std::vector<std::string> wrote = xHideIn("/usr/share/applications", dataHome() + "/applications");
+  for (const std::string &w : xHideIn("/etc/xdg/autostart", configHome() + "/autostart")) wrote.push_back(w);
+  std::stringstream had(readAll(hiddenPath()));
+  for (std::string l; std::getline(had, l);)
+    if (!l.empty() && std::find(wrote.begin(), wrote.end(), l) == wrote.end()) wrote.push_back(l);
+  std::ofstream f(hiddenPath(), std::ios::trunc);
+  for (const std::string &w : wrote) f << w << "\n";
+}
+/* and shown again: only the files SpatialHub wrote, and only if they are still its own */
+int showReal() {
+  int n = 0;
+  std::error_code ec;
+  std::stringstream had(readAll(hiddenPath()));
+  for (std::string l; std::getline(had, l);)
+    if (!l.empty() && readAll(l) == kXHidden && fs::remove(l, ec)) n++;
+  fs::remove(hiddenPath(), ec);
+  return n;
+}
+bool quiet(const std::string &order) { return std::system((order + " >/dev/null 2>&1").c_str()) == 0; }
+/* what its repositories have, as install.sh looks for it; dnf skips by itself what it lacks */
+bool available(const std::string &manager, const std::string &pkg) {
+  if (manager == "pacman") return quiet("pacman -Si " + pkg);
+  if (manager == "apt") return quiet("apt-cache show " + pkg);
+  if (manager == "zypper") return quiet("zypper -q info " + pkg + " | grep -q '^Name'");
+  return true;
+}
+bool installed(const std::string &manager, const std::string &pkg) {
+  if (manager == "pacman") return quiet("pacman -Q " + pkg);
+  if (manager == "apt") return quiet("dpkg-query -W -f='${Status}' " + pkg + " | grep -q 'install ok installed'");
+  return quiet("rpm -q " + pkg);
+}
+int runOrder(const std::vector<std::string> &o) {
+  const pid_t c = ::fork();
+  if (c < 0) return -1;
+  if (c == 0) {
+    std::vector<char *> v;
+    for (const std::string &a : o) v.push_back(const_cast<char *>(a.c_str()));
+    v.push_back(nullptr);
+    ::execvp(v[0], v.data());
+    ::_exit(127);
+  }
+  int st = 0;
+  while (::waitpid(c, &st, 0) < 0 && errno == EINTR) {
+  }
+  return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+void jobBegins(const char *what) { std::ofstream(jobPath(), std::ios::trunc) << what << " " << (long)::getpid() << " " << (long)::time(nullptr) << "\n"; }
+void jobEnds(bool good) { std::ofstream(jobPath(), std::ios::app) << (good ? "done" : "failed") << "\n"; }
+std::string joined(const std::vector<std::string> &v) {
+  std::string out;
+  for (const std::string &x : v) out += (out.empty() ? "" : " ") + x;
+  return out;
+}
+}  // namespace
+
+std::string packageManager() {
+  if (!env("ODYSSEYVK_PAQUETES").empty()) return env("ODYSSEYVK_PAQUETES") == "no" ? std::string() : env("ODYSSEYVK_PAQUETES");   /* tests */
+  if (fs::exists("/run/ostree-booted") || inPath("steamos-readonly")) return {};
+  for (const char *m : {"pacman", "apt-get", "dnf", "zypper"})
+    if (inPath(m)) return std::string(m) == "apt-get" ? "apt" : m;
+  return {};
+}
+
+XJob xJob() {
+  XJob j = parseXJob(readAll(jobPath()));
+  if (!j.what.empty() && !j.ended && (j.pid <= 0 || ::kill((pid_t)j.pid, 0) != 0)) j.ended = true, j.good = false;
+  return j;
+}
+
+std::vector<std::string> xOurs() {
+  std::vector<std::string> out;
+  std::stringstream f(readAll(oursPath()));
+  for (std::string l; f >> l;)
+    if (std::find(out.begin(), out.end(), l) == out.end()) out.push_back(l);
+  return out;
+}
+
+int xRecordings() {
+  int n = 0;
+  std::error_code ec;
+  for (auto it = fs::directory_iterator(recordsDir(), ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+    if (it->path().extension() == ".mp4" && saverName(it->path().stem().string())) n++;
+  return n;
+}
+
+std::vector<std::string> xMissing() {
+  const std::string m = packageManager();
+  std::vector<std::string> out;
+  for (const std::string &p : xPackages(m))
+    if (available(m, p) && !installed(m, p)) out.push_back(p);
+  return out;
+}
+
+bool xLaunch(const std::string &what, std::string *err) {
+  /* the program: this same one if it is `odysseyvk`; otherwise (the panel), the one in its folder or the one in the PATH */
+  std::error_code ec;
+  const fs::path self = fs::read_symlink("/proc/self/exe", ec);
+  const std::string bin = !ec && self.filename() == "odysseyvk" ? self.string()
+                          : !ec && fs::exists(self.parent_path() / "odysseyvk") ? (self.parent_path() / "odysseyvk").string()
+                                                                                   : std::string("odysseyvk");
+  const std::string log = rutaEstadoOdyssey("xscreensaver.log");
+  const pid_t p = ::fork();
+  if (p < 0) {
+    if (err) *err = std::strerror(errno);
+    return false;
+  }
+  if (p == 0) {
+    ::setsid();
+    if (::fork() != 0) ::_exit(0);
+    const int null = ::open("/dev/null", O_RDONLY), out = ::open(log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (null >= 0) ::dup2(null, 0);
+    if (out >= 0) ::dup2(out, 1), ::dup2(out, 2);
+    for (int fd = 3; fd < 1024; fd++) ::close(fd);
+    ::execlp(bin.c_str(), bin.c_str(), "xscreensaver", what.c_str(), (char *)nullptr);
+    ::_exit(127);
+  }
+  int st = 0;
+  while (::waitpid(p, &st, 0) < 0 && errno == EINTR) {
+  }
+  return true;
+}
+
+bool xInstall(std::string *said) {
+  const std::string m = packageManager();
+  if (m.empty()) {
+    if (said) *said = "no package manager this can use (or the system is read-only)";
+    return false;
+  }
+  const std::vector<std::string> put = xMissing();
+  if (put.empty()) {
+    if (said) *said = "nothing to install: it is all there";
+    return true;
+  }
+  jobBegins("install");
+  const int rc = runOrder(xPackageOrder(m, true, put));
+  std::vector<std::string> now;
+  for (const std::string &p : put)
+    if (installed(m, p)) now.push_back(p);   /* what really came in, also if the order ended badly halfway */
+  if (!now.empty()) {
+    std::vector<std::string> ours = xOurs();
+    ours.insert(ours.end(), now.begin(), now.end());
+    std::ofstream f(oursPath(), std::ios::trunc);
+    for (const std::string &p : ours) f << p << "\n";
+  }
+  if (!now.empty()) hideReal();
+  jobEnds(rc == 0);
+  if (said) *said = (rc == 0 ? "installed: " : "not installed (" + std::to_string(rc) + "): ") + joined(put);
+  return rc == 0;
+}
+
+bool xRemove(std::string *said) {
+  std::error_code ec;
+  int gone = 0;
+  for (auto it = fs::directory_iterator(recordsDir(), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    const std::string n = it->path().filename().string();
+    if (n.size() > 4 && n.compare(n.size() - 4, 4, ".mp4") == 0) gone += fs::remove(it->path(), ec) ? 1 : 0;
+  }
+  const std::string m = packageManager();
+  std::vector<std::string> ours;   /* those SpatialHub put that are still there */
+  for (const std::string &p : xOurs())
+    if (!m.empty() && installed(m, p)) ours.push_back(p);
+  std::string out = "recordings removed: " + std::to_string(gone) + "; entries shown again: " + std::to_string(showReal());
+  bool good = true;
+  if (!ours.empty()) {
+    jobBegins("remove");
+    const int rc = runOrder(xPackageOrder(m, false, ours));
+    good = rc == 0;
+    jobEnds(good);
+    out += good ? "; packages removed: " + joined(ours) : "; packages not removed (" + std::to_string(rc) + ")";
+  }
+  if (!m.empty()) {   /* the list keeps what is still there; without a manager to ask, it stays as it was */
+    std::vector<std::string> left;
+    for (const std::string &p : xOurs())
+      if (installed(m, p)) left.push_back(p);
+    if (left.empty()) fs::remove(oursPath(), ec);
+    else {
+      std::ofstream f(oursPath(), std::ios::trunc);
+      for (const std::string &p : left) f << p << "\n";
+    }
+  }
+  if (said) *said = out;
+  return good;
+}
+
 void restoreAll() {
   auto all = parse(readAll(keptPath()));
   bool any = false;

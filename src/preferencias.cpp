@@ -5042,12 +5042,25 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     const std::vector<wallpaper::Saver> all = wallpaper::savers();
     const wallpaper::Recording r = wallpaper::recording();
     const bool busy = r.percent >= 0 && !r.ended;
+    /* (2.0) Rodolfo: «recuerda igual ofrecer descargar y quitar xscreensaver y los extras»: with the distribution's packages (wallpaper.h) */
+    const wallpaper::XJob job = wallpaper::xJob();
+    const bool working = !job.what.empty() && !job.ended, failed = job.ended && !job.good;
+    const bool notPut = failed && job.what == "install", notTaken = failed && job.what == "remove";
     if (all.empty() || !wallpaper::canRecord()) {
       Hud::ItemPanel none;
       none.tipo = Hud::ItemPanel::Info;
       none.rotulo = idioma::tr(all.empty() ? "Hace falta el paquete xscreensaver" : "Hacen falta Xvfb y ffmpeg");
       none.nota = idioma::tr("Son programas de X11: se graba un bucle del que elijas y ese es el que sale, sin su negro");
       put(none, "");
+      const bool can = !wallpaper::packageManager().empty();
+      Hud::ItemPanel get;
+      get.tipo = Hud::ItemPanel::Boton, get.rotulo = "XScreenSaver";
+      get.nota = idioma::tr(working              ? "Instalando XScreenSaver… se pide tu clave"
+                            : notPut             ? "No se pudo instalar XScreenSaver"
+                            : !can               ? "Instálalo con el gestor de paquetes de tu distribución"
+                                                 : "Con tu clave, solo lo que falte (xscreensaver y sus extras, Xvfb, ffmpeg): solo para grabar sus escenas, sin su salvapantallas");
+      get.valorTexto = idioma::tr("Descargar"), get.valor = !working && can;
+      put(get, "saver_x_install");
       return;
     }
     Hud::ItemPanel list;
@@ -5067,6 +5080,20 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
       say.rotulo = busy ? idioma::trf("Grabando {}… {} %", {r.name, std::to_string(r.percent)}) : idioma::trf("No se pudo grabar {}", {r.name});
       put(say, "");
     }
+    /* and taken away: what was recorded, and only the packages SpatialHub put */
+    const std::vector<std::string> ours = wallpaper::xOurs();
+    const int recorded = wallpaper::xRecordings();
+    std::string named;
+    for (const std::string &o : ours) named += (named.empty() ? "" : ", ") + o;
+    Hud::ItemPanel drop;
+    drop.tipo = Hud::ItemPanel::Boton, drop.rotulo = "XScreenSaver";
+    drop.nota = working                          ? std::string(idioma::tr("Quitando XScreenSaver… se pide tu clave"))
+                : notTaken                       ? std::string(idioma::tr("No se pudo quitar XScreenSaver"))
+                : !ours.empty()                  ? idioma::trf("Quita lo grabado y lo que puso SpatialHub: {}", {named})
+                : recorded > 0                   ? std::string(idioma::tr("Quita lo grabado; los paquetes ya estaban en tu sistema y se quedan"))
+                                                 : std::string(idioma::tr("Nada que quitar: los paquetes ya estaban en tu sistema"));
+    drop.valorTexto = idioma::tr("Quitar"), drop.valor = !working && !busy && (!ours.empty() || recorded > 0);
+    put(drop, "saver_x_remove");
   }
   const bool scene = !isVid && !isWall && !isX;
   if (scene || isX) {
@@ -5110,6 +5137,16 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
   if (id == "saver_remove") {
     hideSaver();
     return screensavers::remove(c.mode);
+  }
+  if (id == "saver_x_install" || id == "saver_x_remove") {   /* (2.0) apart: pkexec asks for the password in its window */
+    const bool put = id == "saver_x_install";
+    if (!put) hideSaver();
+    if (!wallpaper::xLaunch(put ? "install" : "remove", &err)) {
+      if (notice) *notice = idioma::tr(put ? "No se pudo instalar XScreenSaver" : "No se pudo quitar XScreenSaver");
+    } else if (notice) {
+      *notice = idioma::tr(put ? "Instalando XScreenSaver… se pide tu clave" : "Quitando XScreenSaver… se pide tu clave");
+    }
+    return true;
   }
   if (id == "saver_on") c.on = !c.on;
   else if (id == "saver_after") {
