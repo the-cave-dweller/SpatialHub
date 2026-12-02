@@ -53,6 +53,12 @@ int main(int argc, char **argv) {
     off.off = 5.0, off.dim = 3.0;
     const auto g = idleFixes(off, 5);
     CHECK(g.size() == 3 && g[1].what == "off" && sameMinutes(g[1].minutes, 10) && sameMinutes(g[2].minutes, 9) && nextAfter(120) == 180, "the screen off too, and the dimming before it");
+    const auto steps = idleSteps(78, 5);   /* the arrows: 10 15 30 60 78 120, never */
+    CHECK(steps.front() == 10 && steps.back() == 0 && stepIn(steps, 78, 1) == 120 && stepIn(steps, 78, -1) == 60 && stepIn(steps, 120, 1) == 0 && stepIn(steps, 0, -1) == 120 &&
+              stepIn(steps, 0, 1) == -1 && stepIn(steps, 10, -1) == -1,
+          "the arrows: KDE's 78 among them, never after 2 h, and nothing below the screen saver");
+    CHECK(stepIn(steps, 5, 1) == 10 && stepIn(steps, 5, -1) == -1 && stepIn(steps, 45, 1) == 60 && stepIn(steps, 45, -1) == 30 && stepIn({1, 2, 5}, 5, 1) == -1,
+          "one that is not among them goes to the nearest on that side");
     Choice x, y, z;
     x.on = true, x.after = 10, y.on = true, y.after = 5, z.on = false, z.after = 1;
     CHECK(firstOn({x, y, z}) == 5 && firstOn({z}) == 0, "the first screen saver that is on");
