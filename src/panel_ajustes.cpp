@@ -1063,6 +1063,7 @@ int cmdAjustes(int argc, char **argv) {
           st.padPointerX = std::max(0.0f, std::min(vw - 1.0f, st.padPointerX + (float)(rx / m * speed * dt)));
           st.padPointerY = std::max(0.0f, std::min(vh - 1.0f, st.padPointerY + (float)(ry / m * speed * dt)));
           st.padPointer = true, st.pad = false, st.padHead = false, padPointer = true;
+          st.padPointerStyle = Overlay::cursorStyle();   /* (2.0) the cursor chosen for the hub */
           ov.cursorHidden(true);   /* only the panel's own pointer: not the system's next to it */
           ov.ratonPrueba(0, st.padPointerX, st.padPointerY);   /* what is under it lights up, as under the mouse */
           padTouched = ov.lastTouch();

@@ -360,7 +360,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   una con su dibujo al lado: **del sistema** (la flecha del escritorio), **del hub** (la grande, del color del modo, tejida en
   3D) y **del mando** (el redondo que mueve el stick derecho en el panel), que también vale para el ratón sobre el hub y el
   panel (`cursor_3d = mando`; sobre el 3D no va tejido). Visto con `ctl hud`; «en el preview del del hub no se parece el
-  cursor»: su dibujo es ahora su joya, con su cara iluminada.
+  cursor»: su dibujo es ahora su joya, con su cara iluminada. «Que el gamepad use el cursor que se elija en el hub»: el
+  puntero del stick derecho en el panel es el elegido (la flecha, la joya del color del modo o el redondo).
   - **En el escritorio, con el mando** («y tambien marca si el cursor sale al modo escritorio como opcion», «solo con el
     mando»): en el menú del mando, «Su cursor en el escritorio al usar el mando» (`mando_cursor = si`). En Wayland cada
     programa pone su cursor del tema de KDE, así que el servicio crea temas propios en `~/.local/share/icons`
