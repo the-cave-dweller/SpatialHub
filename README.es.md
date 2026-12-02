@@ -84,6 +84,20 @@ Déjalo quieto y tus juegos pasan al frente; dentro de uno, el que estás jugand
 
 ¿Un monitor ultrawide? Tus juegos se quedan a la vista en una mitad y todo lo demás va en la otra, sin cambiar de pestaña.
 
+## El mando, en todo el escritorio
+
+Cuando ningún juego lo tiene, tu mando es el ratón del escritorio: el stick derecho mueve el puntero, A y B son sus
+botones (A mantenido arrastra), los gatillos desplazan y la cruceta da las flechas. Sus botones esperan en el borde derecho
+y se apartan a los pocos segundos; X los trae de nuevo. Elige un campo de texto con A, o pulsa Y en cualquier lado, y sale
+un teclado como el de un teléfono, abajo (la ventana sube) o junto a la casilla. El botón central abre el hub, y se elige
+con A, o con B como en Nintendo.
+
+## El seguimiento de la cabeza, más ligero
+
+Seguir tu cabeza tenía ocupados diez núcleos del procesador; ahora usa más o menos medio. El buscador de caras va en dos
+hilos en vez de uno por núcleo, cada vista de la cámara se encoge cuando aún está en gris y el buscador solo mira donde se
+usa lo que encuentra. Te sigue igual de bien, y con el Full 3D mode todo el runtime pasa de unos diez núcleos a unos dos.
+
 ## Dos caras, un programa
 
 <p align="center"><img src="docs/img/readme/es/faces.svg" width="960" alt="SpatialHub en el Odyssey 3D, ShaderHub en cualquier otra pantalla"></p>

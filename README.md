@@ -83,6 +83,20 @@ Leave it alone and your games take over; inside one, the one you are playing.
 
 An ultrawide monitor? Your games stay in sight in one half and everything else goes in the other, without changing tabs.
 
+## The controller, on the whole desktop
+
+When no game holds it, your controller is the desktop's mouse: the right stick moves the pointer, A and B are its buttons
+(hold A to drag), the triggers scroll and the d-pad gives the arrows. Its buttons wait at the right edge and step aside
+after a few seconds; X brings them back. Pick a text box with A, or press Y anywhere, and a keyboard like a phone's comes
+out, at the bottom (the window moves up) or next to the box. The central button opens the hub, and you choose with A, or
+with B as on Nintendo.
+
+## Head tracking, lighter
+
+Following your head used to keep ten CPU cores busy; now it takes about half of one. The face finder runs in two threads
+instead of one per core, each camera view is shrunk while it is still grey, and the finder only looks where its answer
+is used. It follows you just as closely, and with Full 3D mode on the whole runtime goes from about ten cores to about two.
+
 ## Two faces, one program
 
 <p align="center"><img src="docs/img/readme/faces.svg" width="960" alt="SpatialHub on the Odyssey 3D, ShaderHub on any other display"></p>

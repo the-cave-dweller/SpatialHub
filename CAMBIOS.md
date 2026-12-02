@@ -29,7 +29,26 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Rama `retro-toasters` (sin subir): los tostadores retro, un dibujo propio; XScreenSaver se descarga y se quita; y el bloqueo de KDE, conectado
+## Sale con la 2.0 (era la rama `paquetes-github`): los paquetes compilados los hace GitHub, uno por distribución
+
+- Rodolfo: «siempre que haga push se va a construir?, en ese caso que el updater busque el archivo por distro, y si no hay ya
+  haga el build en la pc del usuario», «si se pueden hacer siempre ahí mejor», y al juntarlo: «que las siguientes updates ya el
+  programa use compilados y haga fallback a compilar si no lo logra», «siempre que mande a main prepara el proceso de build».
+  - **En cada push a `main`**, GitHub compila SpatialHub en cada distribución, en su contenedor (Arch, Fedora, Debian 13,
+    Ubuntu 24.04 y 26.04, openSUSE Tumbleweed), lo empaqueta con `tools/paquete.sh --build-dir` y sube el de cada una a la
+    prerrelease «paquetes» como `spatialhub-VERSIÓN-COMMIT-DISTRO-MÁQUINA.tar.zst`, con su `.sha256`. Quedan los de los diez
+    últimos commits. El de Arch se sube también con el nombre de antes, para que el actualizador de la 2.0 lo encuentre.
+  - **`odysseyvk update`** busca el de su distribución (`tools/distro-tag.sh`: CachyOS, EndeavourOS, Manjaro y SteamOS van con
+    Arch; Mint y Pop!_OS, con su Ubuntu; Nobara y Bazzite, con su Fedora). Si le faltan bibliotecas, las instala con el gestor
+    de la distribución en el mismo paso de la clave (en Arch, el ONNX Runtime de su tarjeta: el de CUDA con NVIDIA). Si no hay
+    paquete, no cuadra o no se pueden poner sus bibliotecas, **compila en el equipo** como siempre.
+  - Ya no hace falta compilar en tu equipo para subirlo: la parte de CUDA la carga ONNX Runtime al arrancar, desde tu propio
+    `onnxruntime-cuda`. `tools/paquete.sh COMMIT` sigue sirviendo para hacer uno aquí, sin subirlo.
+  - PROBADO: el paquete de este conjunto, hecho aquí con `--build-dir` (8,5 MB, con su manifiesto: distribución, bibliotecas de
+    cada programa y de qué paquete sale cada una), y `distro-tag.sh` en CachyOS (`arch`). La primera vuelta en GitHub se mira
+    tras subirlo.
+
+## Sale con la 2.0 (era la rama `retro-toasters`): los tostadores retro, un dibujo propio; XScreenSaver se descarga y se quita; y el bloqueo de KDE, conectado
 
 - Rodolfo: «aquí hay un flying toaster que puedes usar en vez del 2D que tienes», el de `torunar/flying-toasters-xscreensaver`.
   **No se usa**. Su tostador es el dibujo de After Dark: sus cuatro cuadros son idénticos, punto a punto (4096 de 4096), al
