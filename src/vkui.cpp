@@ -461,6 +461,9 @@ bool Hud::buildAtlas(std::string *err) {
     cupo = poligono(kBajar, 6, &icoBajar_) && cupo;
     cupo = poligono(kRise, 6, &icoSubir_) && cupo;   /* (v1.79) what opens upwards: the options at the bottom */
     cupo = poligono(kDerecha, 6, &icoDerecha_) && cupo;
+    /* (2.2) the Full 3D hint's arrow, pointing up at the 3D monitor's chip: a head and a stem */
+    static const float kArrowUp[][2] = {{32, 3}, {60, 31}, {43, 31}, {43, 61}, {21, 61}, {21, 31}, {4, 31}};
+    cupo = poligono(kArrowUp, 7, &icoArrowUp_) && cupo;
     /* the panel's pin: head, collar and needle */
     static const float kPin[][2] = {{22, 6}, {42, 6}, {42, 30}, {50, 30}, {50, 37}, {35, 37}, {32, 60}, {29, 37}, {14, 37}, {14, 30}, {22, 30}};
     cupo = poligono(kPin, 11, &icoPin_) && cupo;
@@ -1539,6 +1542,48 @@ void Hud::drawOemAsk(int vw, int vh) {
   text(yes, oemYes_.x + 0.5f * wy, by + 7.5f, 14.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
   mask9(oemNo_, 0, 4.0f, 1.0f, 1.0f, 1.0f, hn ? 0.20f : 0.11f);
   text(no, oemNo_.x + 0.5f * wn, by + 7.5f, 14.0f, 0.95f, 0.96f, 0.98f, hn ? 1.0f : 0.88f, true);
+  fuente_ = font;
+}
+
+/* (2.2) the one-time hint inviting to try Full 3D mode (State::full3dHint, full3d_hint.h): an arrow in the accent pointing up at the
+   first 3D monitor's chip and, under it, a small card that says what it is and where it is turned on. It does not dim the panel nor
+   take the clicks: only the card's own (HitFull3dHint, which closes it). It is not painted while the MAKO FG offer is up, while the
+   switch is out under the chip (pointing at it is what the hint asks for) or where the switch would not come out */
+void Hud::drawFull3dHint(int vw) {
+  full3dHintBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  const Rect &chip = full3dHintChip_;
+  if (!st_.panel || !st_.marco || !st_.full3dHint || !st_.full3dCan || st_.makoOffer.on || full3dDrop_.w > 0.0f || chip.w <= 0.0f) return;
+  const int font = fuente_;
+  const float s = full3dHintS_;
+  const float ink[3] = {canal(0xE9ECEFu, 0), canal(0xE9ECEFu, 1), canal(0xE9ECEFu, 2)};
+  const float dim[3] = {canal(0xA3ACB6u, 0), canal(0xA3ACB6u, 1), canal(0xA3ACB6u, 2)};
+  const float accent[3] = {canal(pal_.acento, 0), canal(pal_.acento, 1), canal(pal_.acento, 2)};
+  const float pad = 16.0f * s, w = std::min(360.0f * s, (float)vw - 24.0f * s), size = 13.0f * s, pitch = 19.0f * s, titleSize = 16.0f * s;
+  /* the arrow, from just under the chip's middle */
+  const Rect arrow{std::floor(chip.x + 0.5f * chip.w - 13.0f * s), chip.y + chip.h + 5.0f * s, 26.0f * s, 26.0f * s};
+  /* the card under it, starting where the chip starts (inside the screen) */
+  const float x = std::floor(std::max(12.0f * s, std::min(chip.x, (float)vw - w - 12.0f * s))), y = arrow.y + arrow.h + 3.0f * s;
+  fuente_ = hayBarlow_ ? 1 : 0;
+  const std::vector<std::string> lines =
+      renglones(idioma::tr("Todo el escritorio en 3D en este monitor, con cada ventana a su profundidad. Pasa el ratón por su pestaña y enciéndelo."), size,
+                w - 2.0f * pad);
+  const float h = pad + titleSize + 10.0f * s + pitch * (float)lines.size() + pad - 4.0f * s;
+  full3dHintBox_ = {x, y, w, h};
+  const bool hov = full3dHintBox_.inside(mx_, my_);
+  icono(arrow, icoArrowUp_, accent[0], accent[1], accent[2], 1.0f);
+  mask9({x - s, y - s, w + 2.0f * s, h + 2.0f * s}, 1, 9.0f * s, accent[0], accent[1], accent[2], 0.9f);
+  mask9(full3dHintBox_, 1, 8.0f * s, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.98f);
+  if (hov) mask9(full3dHintBox_, 1, 8.0f * s, 1.0f, 1.0f, 1.0f, 0.04f);
+  /* its cross: a click anywhere on the card closes it */
+  icono({x + w - 12.0f * s - 12.0f * s, y + 12.0f * s, 12.0f * s, 12.0f * s}, icoCerrar_, dim[0], dim[1], dim[2], hov ? 1.0f : 0.7f);
+  fuente_ = hayBarlow_ ? 2 : 0;
+  textoCabe(idioma::tr("Prueba el modo Full 3D"), x + pad, y + pad - 2.0f * s, titleSize, w - 2.0f * pad - 16.0f * s, ink[0], ink[1], ink[2], 1.0f);
+  fuente_ = hayBarlow_ ? 1 : 0;
+  float ly = y + pad + titleSize + 8.0f * s;
+  for (const std::string &l : lines) {
+    text(l, x + pad, ly, size, dim[0], dim[1], dim[2], 1.0f);
+    ly += pitch;
+  }
   fuente_ = font;
 }
 
@@ -3551,10 +3596,11 @@ void Hud::dibujaPanel(int vw, int vh) {
       /* (2.0) Full 3D mode's switch: not in the middle of the bar («full 3d pill stays in the middle and looks bad there») nor in the 3D tab,
          but under the 3D monitor's own chip, while the mouse (or the controller's focus) is on either: «que la pestaña de full3d salga al pasar
          el mouse por la del display 3d, asi no metes el menu estorbando en otros». It is drawn at the end, over the card */
-      panelFull3d_ = fuera, full3dDrop_ = fuera;
+      panelFull3d_ = fuera, full3dDrop_ = fuera, full3dHintChip_ = fuera;
       for (size_t k = 0; k < st_.pantallas.size() && k < panelPantallas_.size(); k++) {
         const Rect &chip = panelPantallas_[k];
         if (!st_.full3dCan || st_.pantallas[k].clase != 1 || chip.w <= 0.0f) continue;
+        full3dHintChip_ = chip, full3dHintS_ = s;   /* (2.2) where the hint's arrow points */
         const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + textWidth("Full 3D", tam) + 14.0f * s + 32.0f * s + 10.0f * s);
         const Rect drop{chip.x, chip.y + chip.h - 1.0f, w, alto + 12.0f * s};
         const bool padOn = st_.pad && ((st_.padHit == (int)HitPanelPantalla && st_.padSub == (int)k) || st_.padHit == (int)HitPanelFull3d);
@@ -5359,11 +5405,14 @@ void Hud::dibujaPanel(int vw, int vh) {
     mask9(r, 0, 10.0f, 0.0f, 0.0f, 0.0f, 0.90f);
     text(rotuloActualizar, r.x + 12.0f, r.y + 8.0f, 12.5f, ink[0], ink[1], ink[2], 0.95f);
   }
+  drawFull3dHint(vw);   /* (2.2) the hint inviting to try it, while the switch is not out */
   /* (2.0) Full 3D mode's switch under the 3D monitor's chip (placed with the top bar), over everything */
   if (full3dDrop_.w > 0.0f) {
     const float s = full3dS_, tam = 12.5f * s;
     const Rect r{full3dDrop_.x, full3dDrop_.y + 4.0f * s, full3dDrop_.w, full3dDrop_.h - 4.0f * s};
-    const float on = anima(clv(44), st_.full3dOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(45), full3dDrop_.inside(mx_, my_));
+    /* (2.2) keys of their own: clv(44) and clv(45) are the first tab's (clv(44, 0), clv(45, 0)), and both pulled the same number towards
+       different targets each frame, so the knob stayed halfway («y el pill sigue a la mitad») */
+    const float on = anima(clv(110), st_.full3dOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(111), full3dDrop_.inside(mx_, my_));
     auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
     mask9({r.x - s, r.y - s, r.w + 2.0f * s, r.h + 2.0f * s}, 0, 7.0f * s, mix(0.22f, accent[0], on), mix(0.23f, accent[1], on), mix(0.27f, accent[2], on), 0.9f);
     mask9(r, 0, 6.0f * s, Hud::canal(pal_.elevado, 0), Hud::canal(pal_.elevado, 1), Hud::canal(pal_.elevado, 2), 1.0f);
@@ -5521,6 +5570,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   const float mx = mxa / sc_, my = mya / sc_;
   /* (1.98) the MAKO FG offer, on top of everything: until it is answered, nothing else is clicked */
   if (st_.makoOffer.on && makoBox_.w > 0.0f) return makoMain_.inside(mx, my) ? HitMakoInstall : makoSkip_.inside(mx, my) ? HitMakoSkip : HitMakoBox;
+  if (st_.full3dHint && full3dHintBox_.inside(mx, my)) return HitFull3dHint;   /* (2.2) the Full 3D hint's card, over the panel */
   /* (v1.23) the preview's line, outside the column */
   if (rayaZona_.w > 0.0f && rayaZona_.inside(mx, my) && !panelCaja_.inside(mx, my)) return HitPanelRaya;
   /* the languages' list hangs on top of everything (and may go a little below the header) */
@@ -6058,6 +6108,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     if (st_.marco)
       for (size_t k = 0; k < panelPantallas_.size(); k++) add(panelPantallas_[k], HitPanelPantalla, 10, -1, (int)k);
     if (st_.marco) add(panelFull3d_, HitPanelFull3d, 10);   /* (2.0) Full 3D mode's switch, in the top bar */
+    if (st_.marco && st_.full3dHint) add(full3dHintBox_, HitFull3dHint, 10);   /* (2.2) and the hint under it, which closes */
     if (st_.marco)
       for (size_t k = 0; k < panelTeselas_.size() && k < st_.teselas.size(); k++)
         if (!st_.teselas[k].id.empty() && !st_.teselas[k].apagada) add(panelTeselas_[k], HitPanelTesela, 13, -1, (int)k);

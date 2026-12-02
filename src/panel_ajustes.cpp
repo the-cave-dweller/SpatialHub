@@ -9,6 +9,7 @@
 #include "panel_ajustes.h"
 #include "marca.h"
 #include "mako_offer.h"   /* (1.98) the offer of MAKO FG the first time */
+#include "full3d_hint.h"  /* (2.2) and the hint inviting to try Full 3D mode */
 
 #include "ircam.h"
 #include "lens.h"
@@ -412,6 +413,9 @@ int cmdAjustes(int argc, char **argv) {
   /* (1.98) the first time the interface opens, the offer of MAKO FG (mako_offer.h): on the desktop, with nothing in front */
   const bool makoOffered = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && makooffer::due();
   if (makoOffered) makooffer::start(st.makoOffer);
+  /* (2.2) the hint inviting to try Full 3D mode (full3d_hint.h), on the desktop too: it waits for the MAKO FG offer, if that one is up */
+  bool full3dHintDue = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && full3dhint::due();
+  bool full3dHintMarked = false;
   long makoAsked = 0;        /* when its button started the installation */
   double sessionLooked = -10.0;   /* (2.0) when the session was last looked at, and whether one wants the camera (Full 3D mode too) */
   bool viewerComing = false;
@@ -942,8 +946,8 @@ int cmdAjustes(int argc, char **argv) {
           if (ids[k] == id || ids[k].rfind(id + '\x1f', 0) == 0) gg.item = (int)k;   /* (v1.16) a drop-down, by its head */
         for (size_t k = 0; k < st.gamesIds.size() && gg.item < 0; k++)
           if (st.gamesIds[k] == id) gg.item = Hud::kGamesRow + (int)k;   /* (v1.89) in Juegos' half */
-        const bool makoButton = id == "mako:install" || id == "mako:skip";   /* (1.98) the MAKO FG offer's buttons */
-        if (makoButton) gg.tipo = (int)(id == "mako:install" ? Hud::HitMakoInstall : Hud::HitMakoSkip);
+        const bool makoButton = id == "mako:install" || id == "mako:skip" || id == "full3d:hint";   /* (1.98) the MAKO FG offer's buttons; (2.2) the Full 3D hint */
+        if (makoButton) gg.tipo = (int)(id == "full3d:hint" ? Hud::HitFull3dHint : id == "mako:install" ? Hud::HitMakoInstall : Hud::HitMakoSkip);
         if (gg.item < 0 && !makoButton) std::printf("[ajustes] guion: there is no row «%s»\n", id.c_str());
         else golpesGuion.push_back(gg);
       } else if (p.accion == "pestana") {
@@ -1332,6 +1336,12 @@ int cmdAjustes(int argc, char **argv) {
       /* (1.98) the MAKO FG offer's buttons (mako_offer.h); while it is up, nothing else is clicked (Hud::hitDetalle) */
       if (g.tipo == (int)Hud::HitMakoInstall || g.tipo == (int)Hud::HitMakoSkip) {
         if (st.makoOffer.on && makooffer::answer(st.makoOffer, g.tipo == (int)Hud::HitMakoInstall, &makoAsked)) makoLooked = 0.0, rellenar();
+        repintar = true;
+        continue;
+      }
+      if (g.tipo == (int)Hud::HitFull3dHint) {   /* (2.2) a click on the Full 3D hint's card closes it */
+        if (st.full3dHint) std::printf("[ajustes] Full 3D hint: closed\n"), std::fflush(stdout);
+        st.full3dHint = false;
         repintar = true;
         continue;
       }
@@ -1975,6 +1985,26 @@ int cmdAjustes(int argc, char **argv) {
         st.previewRows = filasMonitor(previewReadings.ultima(), chosen, !live.on ? 60.0f : live.mode != 0 ? live.game : 0.0f);
         repintar = true;
       }
+    }
+    /* (2.2) the Full 3D hint: it comes out once nothing else is up (the MAKO FG offer goes first), where Full 3D can be used and while it is
+       off. Seen = painted: then it is noted and not shown again. Pointing at the chip (Full 3D's switch comes out under it, which is what
+       the hint asks for) or turning Full 3D on puts it away */
+    if (full3dHintDue && !st.makoOffer.on && st.full3dCan && (!st.full3dOn || full3dhint::forced())) {
+      full3dHintDue = false;
+      st.full3dHint = true;
+      repintar = true;
+    }
+    if (st.full3dHint && !full3dHintMarked && ov.hud().full3dHintShown()) {
+      full3dHintMarked = true;
+      full3dhint::markShown();
+      std::printf("[ajustes] Full 3D hint shown; noted in %s\n", full3dhint::markPath().c_str());
+      std::fflush(stdout);
+    }
+    if (st.full3dHint && (ov.hud().full3dDropShown() || (st.full3dOn && !full3dhint::forced()))) {
+      st.full3dHint = false;
+      repintar = true;
+      std::printf("[ajustes] Full 3D hint: put away (%s)\n", st.full3dOn ? "Full 3D mode is on" : "its switch is out under the chip");
+      std::fflush(stdout);
     }
     /* (1.98) the MAKO FG offer while its installation runs: its bar and how it ended, four times per second */
     if (st.makoOffer.on && st.makoOffer.phase == Hud::State::MakoOffer::Downloading && reloj() - makoLooked >= 0.25) {

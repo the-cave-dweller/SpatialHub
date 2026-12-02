@@ -29,59 +29,23 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Sale con la 2.2 (era la rama `columna-vista`): Efectos y Fondos, páginas con su botón en una columna a la izquierda y la vista previa siempre puesta; «Tus ventanas» detrás de cada salvapantallas; las esquinas de KDE quietas con el hub abierto
+## Versión 2.2: salvapantallas en 3D que vuelan y esquivan tus ventanas, los esqueletos del film de 1929, Fondos en su columna y una flecha que invita a Full 3D (v2.2)
 
-- Rodolfo: «find a way for the preview to be on by default there and integrated to the other options, like the options being
-  moved to the left side and a back buttonn for the general hub same as effects, actually restructure both to be like that, no
-  more preview button, all in a left panel», y después: «no more preview, restructure those no longer as tabs but as buttons
-  for the left panel, after pressing back go back to the games section if you pressed effects, and to the 3d one or settings if
-  you pressed wallpapers». **Efectos** y **Fondos** ya no son pestañas: son páginas que se abren con un botón y salen en la
-  columna de la izquierda, con el resto de la pantalla como su vista previa, sin casilla «Vista previa»:
-  - **Sus botones**, a la derecha del título de la pestaña: **«Efectos ›»** en Juegos (sobre un vídeo, donde Juegos está en
-    gris, en 3D y en Reescalado; en el escritorio, en gris, como estaba su pestaña) y **«Fondos ›»** en 3D y en Ajustes. La
-    barra de pestañas se queda en 3D, Juegos, Integraciones, Ajustes y FG.
-  - **Arriba de la columna**, el botón de volver lleva a la pestaña del botón que la abrió: **«‹ Juegos»**, **«‹ 3D»** o
-    **«‹ Ajustes»**; los efectos de un juego abiertos desde su carátula, a Juegos. La B del mando hace lo mismo. Al lado, el
-    nombre de la página. Un pin que se hubiera dejado en Efectos o Fondos ya no se sigue: el hub abre en 3D.
-  - **Efectos**: sobre el 3D de un juego o de un vídeo, el visor lo pinta con sus efectos y la raya de antes/después, como
-    antes con la casilla. La «Vista de profundidad» de ShaderHub sigue en su interruptor, dentro de la columna. Las **fuentes
-    públicas**, que antes solo estaban en el panel ancho, van en la columna en una sección plegable.
-  - **Fondos**: con el salvapantallas encendido y listo, sale debajo y cambia con lo que se elige; apagado, se ve el escritorio
-    con su fondo. Si falta algo (descargar la escena, elegir el vídeo) una nota lo dice. Con más de un monitor, una fila
-    **«Monitor»** arriba hace lo de sus botones de la barra (que en la columna no se ven): el hub pasa a ese monitor, en la misma
-    página y con la misma vuelta. Al pasar, el hub volvía abierto en Efectos (`--pestana` llegaba hasta la 5): ahora vuelve en
-    Fondos.
-  - El panel en una ventana (`ODYSSEYVK_PANEL_VENTANA=1`) abre las mismas páginas en su tarjeta, con el mismo botón de volver.
-- **Arreglado** de paso: con «Perfiles de juegos» plegado no se veían «Tipo de efecto», el interruptor «Efectos» ni la lista
-  (seguían ocupando su sitio, en blanco): una sección plegada esconde todo hasta la siguiente, y la lista no llevaba la suya.
-  Los perfiles y «Juegos con lo suyo» van ahora después de la lista. A quien tenía los perfiles desplegados no le pasaba.
-- Rodolfo: «make your window toggle the default for any screensaver unless changed». **«Detrás: Tus ventanas»** es ahora el de
-  fábrica en todas las escenas (antes las que tienen fondo propio, como las burbujas, tapaban la pantalla con él). Lo que se
-  elige a mano se respeta y **se recuerda por escena**: cambiar de escena y volver ya no lo devuelve al de fábrica (un décimo
-  campo en `~/.config/spatialhub/screensaver`; la 2.1 lo lee y lo deja).
-- PROBADO con `odysseyvk ctl hud` en un HOME aparte (español, inglés y ruso; con y sin sesión; sobre un vídeo; la página
-  «Otros efectos»; las fuentes desplegadas; la lista de monitores abierta; el panel en ventana; los botones en Juegos, 3D,
-  Ajustes y Reescalado; «‹ Juegos» y «‹ 3D») y `tools/prueba_screensavers.cpp` (28 bien). SIN PROBAR en el panel de verdad (había
-  un vídeo 3D y luego Full 3D abiertos): pulsar los botones, la vuelta, la fila «Monitor» y el salvapantallas debajo de la
-  columna.
-- Rodolfo: «lock kde screen corners while in the hub, at any part». Con el hub abierto, **las esquinas y los bordes de KDE no
-  hacen nada** (de fábrica, la esquina de arriba a la izquierda abre la Vista general, justo donde está el botón de volver de la
-  columna y la primera pestaña). KWin solo activa una esquina tras empujar contra ella `ElectricBorderDelay` ms (en `kwinrc`, 75 de fábrica):
-  mientras el hub está abierto vale una hora, y al cerrarlo vuelve lo que había; KWin relee sus ajustes como al aplicar los
-  suyos. Si `ElectricBorderPushbackPixels` está a 0 (KWin entonces activa al instante), mientras tanto vale 1.
-  - Antes de cambiar nada se apunta lo que había (`~/.local/state/odysseyvk/corners`): si el hub muere sin devolverlo, lo
-    devuelve el servicio (lo mira cada 5 s), el siguiente hub o «Desinstalar». Un valor cambiado en los ajustes de KDE mientras
-    tanto es tuyo y se queda.
-  - Vale en cualquier vista del hub (el panel entero, la columna de Efectos y Fondos, el panel en ventana), porque es KWin quien
-    no las activa. Sobre un juego no se toca: el juego, a pantalla completa y activo, ya las deja quietas en KWin.
-  - Se descartó retener el puntero (pointer constraints): KWin para las esquinas mientras el puntero está retenido, pero solo
-    puede retenerlo la ventana activa que está debajo, y la columna no llega a las esquinas.
-  - MEDIDO en un KWin 6.8.3 virtual aparte, dibujado por la CPU, con el puntero empujado a la esquina por entrada falsa: de
-    fábrica salta (1 vez), con el hub abierto no (0 en 1,5 s), al cerrarlo vuelve (1); igual con el retroceso a 0, que queda a 0
-    al final. `tools/prueba_kde_corners.cpp` (13 bien) y lo de apuntar y devolver contra un `kwinrc` aparte. SIN PROBAR en tu
-    escritorio (había un vídeo 3D abierto).
+- Rodolfo: «ayudame ya teminando a hacer un release e incluir info de screensaver 3d llamativos, y tambien sobre video
+  screensavers / wallpapers». `VERSION` pasa a 2.2, y el panel ofrece la actualización a quien tiene la 2.1. Junta tres
+  ramas, cada una con su sección aquí debajo: los salvapantallas en 3D (`xscreensaver-scenes`), Efectos y Fondos en una
+  columna (`columna-vista`) y la flecha de Full 3D (`aviso-full3d`).
+- Lo más vistoso:
+  - Cinco escenas nuevas de sólidos que vuelan hacia ti: engranajes, supercuádricas, poliedros, bolas de pinchos y nudos.
+  - Con «Quién esquiva» eliges si tus ventanas se apartan de lo que vuela o si lo que vuela las rodea.
+  - Las tuberías rodean tus ventanas.
+  - Los esqueletos, rehechos con el film de 1929: el xilófono, nueve pasos, los que se asoman grandes por los bordes, el
+    que baila encima de una ventana, notas en todos los planos y el búho con la luna.
+  - Fondos viene encendido de fábrica.
+  - Efectos y Fondos son páginas con su botón, con la vista previa siempre puesta.
+  - Una flecha invita a probar Full 3D la primera vez que se abre el hub.
 
-## Rama `xscreensaver-scenes` (sin subir): fuera el descargador de XScreenSaver
+## Sale con la 2.2 (era la rama `xscreensaver-scenes`): salvapantallas en 3D, Fondos encendido de fábrica; fuera el descargador de XScreenSaver
 
 - Rodolfo: «remove xscreensavers downloader, i thought the toasters you made were from there, make a list for the original ones
   listed after the download and check which would look fine for 3d, then do what you did with the flying toasters, convert them»,
@@ -179,6 +143,79 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   los salvapantallas. Quien lo apagó lo sigue teniendo apagado. No elige nada por sí mismo: hasta que se escoja un fondo o
   un salvapantallas, siguen el del sistema y ninguno. PROBADO con `ctl hud`: sin valor guardado sale la página, y con
   `fondos = no` no sale.
+## Sale con la 2.2 (era la rama `columna-vista`): Efectos y Fondos, páginas con su botón en una columna a la izquierda y la vista previa siempre puesta; «Tus ventanas» detrás de cada salvapantallas; las esquinas de KDE quietas con el hub abierto
+
+- Rodolfo: «find a way for the preview to be on by default there and integrated to the other options, like the options being
+  moved to the left side and a back buttonn for the general hub same as effects, actually restructure both to be like that, no
+  more preview button, all in a left panel», y después: «no more preview, restructure those no longer as tabs but as buttons
+  for the left panel, after pressing back go back to the games section if you pressed effects, and to the 3d one or settings if
+  you pressed wallpapers». **Efectos** y **Fondos** ya no son pestañas: son páginas que se abren con un botón y salen en la
+  columna de la izquierda, con el resto de la pantalla como su vista previa, sin casilla «Vista previa»:
+  - **Sus botones**, a la derecha del título de la pestaña: **«Efectos ›»** en Juegos (sobre un vídeo, donde Juegos está en
+    gris, en 3D y en Reescalado; en el escritorio, en gris, como estaba su pestaña) y **«Fondos ›»** en 3D y en Ajustes. La
+    barra de pestañas se queda en 3D, Juegos, Integraciones, Ajustes y FG.
+  - **Arriba de la columna**, el botón de volver lleva a la pestaña del botón que la abrió: **«‹ Juegos»**, **«‹ 3D»** o
+    **«‹ Ajustes»**; los efectos de un juego abiertos desde su carátula, a Juegos. La B del mando hace lo mismo. Al lado, el
+    nombre de la página. Un pin que se hubiera dejado en Efectos o Fondos ya no se sigue: el hub abre en 3D.
+  - **Efectos**: sobre el 3D de un juego o de un vídeo, el visor lo pinta con sus efectos y la raya de antes/después, como
+    antes con la casilla. La «Vista de profundidad» de ShaderHub sigue en su interruptor, dentro de la columna. Las **fuentes
+    públicas**, que antes solo estaban en el panel ancho, van en la columna en una sección plegable.
+  - **Fondos**: con el salvapantallas encendido y listo, sale debajo y cambia con lo que se elige; apagado, se ve el escritorio
+    con su fondo. Si falta algo (descargar la escena, elegir el vídeo) una nota lo dice. Con más de un monitor, una fila
+    **«Monitor»** arriba hace lo de sus botones de la barra (que en la columna no se ven): el hub pasa a ese monitor, en la misma
+    página y con la misma vuelta. Al pasar, el hub volvía abierto en Efectos (`--pestana` llegaba hasta la 5): ahora vuelve en
+    Fondos.
+  - El panel en una ventana (`ODYSSEYVK_PANEL_VENTANA=1`) abre las mismas páginas en su tarjeta, con el mismo botón de volver.
+- **Arreglado** de paso: con «Perfiles de juegos» plegado no se veían «Tipo de efecto», el interruptor «Efectos» ni la lista
+  (seguían ocupando su sitio, en blanco): una sección plegada esconde todo hasta la siguiente, y la lista no llevaba la suya.
+  Los perfiles y «Juegos con lo suyo» van ahora después de la lista. A quien tenía los perfiles desplegados no le pasaba.
+- Rodolfo: «make your window toggle the default for any screensaver unless changed». **«Detrás: Tus ventanas»** es ahora el de
+  fábrica en todas las escenas (antes las que tienen fondo propio, como las burbujas, tapaban la pantalla con él). Lo que se
+  elige a mano se respeta y **se recuerda por escena**: cambiar de escena y volver ya no lo devuelve al de fábrica (un décimo
+  campo en `~/.config/spatialhub/screensaver`; la 2.1 lo lee y lo deja).
+- PROBADO con `odysseyvk ctl hud` en un HOME aparte (español, inglés y ruso; con y sin sesión; sobre un vídeo; la página
+  «Otros efectos»; las fuentes desplegadas; la lista de monitores abierta; el panel en ventana; los botones en Juegos, 3D,
+  Ajustes y Reescalado; «‹ Juegos» y «‹ 3D») y `tools/prueba_screensavers.cpp` (28 bien). SIN PROBAR en el panel de verdad (había
+  un vídeo 3D y luego Full 3D abiertos): pulsar los botones, la vuelta, la fila «Monitor» y el salvapantallas debajo de la
+  columna.
+- Rodolfo: «lock kde screen corners while in the hub, at any part». Con el hub abierto, **las esquinas y los bordes de KDE no
+  hacen nada** (de fábrica, la esquina de arriba a la izquierda abre la Vista general, justo donde está el botón de volver de la
+  columna y la primera pestaña). KWin solo activa una esquina tras empujar contra ella `ElectricBorderDelay` ms (en `kwinrc`, 75 de fábrica):
+  mientras el hub está abierto vale una hora, y al cerrarlo vuelve lo que había; KWin relee sus ajustes como al aplicar los
+  suyos. Si `ElectricBorderPushbackPixels` está a 0 (KWin entonces activa al instante), mientras tanto vale 1.
+  - Antes de cambiar nada se apunta lo que había (`~/.local/state/odysseyvk/corners`): si el hub muere sin devolverlo, lo
+    devuelve el servicio (lo mira cada 5 s), el siguiente hub o «Desinstalar». Un valor cambiado en los ajustes de KDE mientras
+    tanto es tuyo y se queda.
+  - Vale en cualquier vista del hub (el panel entero, la columna de Efectos y Fondos, el panel en ventana), porque es KWin quien
+    no las activa. Sobre un juego no se toca: el juego, a pantalla completa y activo, ya las deja quietas en KWin.
+  - Se descartó retener el puntero (pointer constraints): KWin para las esquinas mientras el puntero está retenido, pero solo
+    puede retenerlo la ventana activa que está debajo, y la columna no llega a las esquinas.
+  - MEDIDO en un KWin 6.8.3 virtual aparte, dibujado por la CPU, con el puntero empujado a la esquina por entrada falsa: de
+    fábrica salta (1 vez), con el hub abierto no (0 en 1,5 s), al cerrarlo vuelve (1); igual con el retroceso a 0, que queda a 0
+    al final. `tools/prueba_kde_corners.cpp` (13 bien) y lo de apuntar y devolver contra un `kwinrc` aparte. SIN PROBAR en tu
+    escritorio (había un vídeo 3D abierto).
+
+## Sale con la 2.2 (era la rama `aviso-full3d`): una flecha que invita a probar Full 3D, y el interruptor de Full 3D que ya no se queda a medias
+
+- Rodolfo: «first time you open the hub if you have not seen it show an arrow on your first 3d monitor tab to show user a
+  message inviting to try full3d mode, once it is seen never show again». La primera vez que se abre el hub en el escritorio,
+  una flecha en el color de acento apunta a la pestaña del primer monitor 3D de la barra de arriba, con una tarjetita debajo:
+  «Prueba el modo Full 3D. Todo el escritorio en 3D en este monitor, con cada ventana a su profundidad. Pasa el ratón por su
+  pestaña y enciéndelo.»
+  - **Una sola vez**: en cuanto se pinta queda la marca `full3d-aviso` en `~/.local/state/odysseyvk/`, se haga lo que se haga.
+  - **Solo donde sirve**: con el monitor 3D elegido y un escritorio que puede hacer Full 3D (KDE), con Full 3D apagado, sin
+    sesión 3D ni juego delante y fuera de la vista de depuración. Si no se dan, espera a otra apertura sin gastar la marca.
+  - **Una cosa a la vez**: si la oferta de MAKO FG de la primera apertura está fuera, la flecha espera a que se cierre.
+  - **No estorba**: no oscurece el panel ni se queda con los clics. Se cierra con un clic en la tarjeta (o su aspa), y se
+    guarda sola al pasar el ratón por la pestaña (sale el interruptor de Full 3D, que es lo que pide) o al encender Full 3D.
+  - PROBADO con `odysseyvk ctl hud` en un HOME aparte (`ODYSSEYVK_HUD_FULL3D_AVISO=1` la saca): la flecha y la tarjeta bajo
+    la pestaña del Odyssey, y nada de ellas con el interruptor fuera. SIN PROBAR en el panel de verdad (con Full 3D abierto
+    no se abren ventanas de prueba): la marca, el cierre por clic y el guardarse al apuntar. `ODYSSEYVK_FULL3D_AVISO=1` la
+    fuerza en el panel, `=0` no sale nunca.
+- Rodolfo, con una captura del hub sobre Full 3D: «y el pill sigue a la mitad». La bolita del interruptor de Full 3D se
+  quedaba en medio y el interruptor sin el color de encendido. Su animación usaba las mismas claves que la primera pestaña
+  (la de 3D): cada cuadro las dos tiraban del mismo número hacia sitios distintos, y el hub se repintaba sin parar. Con
+  claves propias llega al final y se para: MEDIDO con `ctl hud`, antes 150 cuadros «en camino» sin parar nunca, ahora 0.
 
 ## Versión 2.1: el mando en todo el escritorio, el seguimiento de la cabeza 20 veces más ligero y los paquetes compilados (v2.1)
 

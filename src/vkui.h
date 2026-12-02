@@ -314,6 +314,9 @@ public:
     bool sin3D = false;
     /* (2.0) Full 3D mode's switch, in the top bar next to the screens: the chosen one is 3D and this desktop can do it */
     bool full3dCan = false, full3dOn = false;
+    /* (2.2) the one-time hint inviting to try it (full3d_hint.h): an arrow at the first 3D monitor's chip and a small card under
+       it, while Full 3D can be used and is off. HitFull3dHint = a click on the card, which closes it */
+    bool full3dHint = false;
     /* (v1.18) «Portar el 3D de este monitor», next to «Informar de un error»: it comes out with a 3D monitor not supported
        yet connected (puerto3d.h); armed, it asks for the second click */
     bool puerto3d = false, puerto3dArmado = false;
@@ -666,6 +669,7 @@ public:
     HitMakoInstall,    /* (1.98) the MAKO FG offer (State::MakoOffer): its main button, the other one and the rest of the screen */
     HitMakoSkip,
     HitMakoBox,
+    HitFull3dHint,     /* (2.2) the card of the hint inviting to try Full 3D mode (State::full3dHint): a click closes it */
     /* (v1.18) the frame generation: the menu, and its options: row * 8 + the option, from HitFgOpcion0. Row 5 is the button that
        installs MAKO FG. (v1.69) the FPS box is only looked at: the menu comes out of the right edge of the screen */
     HitFgFondo,
@@ -986,6 +990,7 @@ private:
   std::vector<Rect> panelStores_;   /* (1.98) the stores' icons next to Juegos' title */
   Rect icoFondos_, icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
       icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
+  Rect icoArrowUp_;   /* (2.2) the Full 3D hint's arrow: head and stem, filled */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   Rect icoAdelante_;   /* (1.98) and → */
   Rect icoShift_, icoBorrar_, icoIntro_, icoChevronIzq_, icoChevronDer_;   /* (2.0) the on-screen keyboard's keys */
@@ -1111,7 +1116,14 @@ private:
   Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch, under the 3D monitor's chip while it is pointed at */
   Rect full3dDrop_{0.0f, 0.0f, 0.0f, 0.0f};       /* (2.0) the same, to draw it over everything at the end; and the scale it had */
   float full3dS_ = 1.0f;
+  Rect full3dHintChip_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (2.2) the first 3D monitor's chip, where the hint's arrow points; its card, as painted */
+  Rect full3dHintBox_{-10.0f, -10.0f, 0.0f, 0.0f};
+  float full3dHintS_ = 1.0f;
+  void drawFull3dHint(int vw);   /* (2.2) State::full3dHint, over the panel */
 public:
+  /* (2.2) the hint was painted in the last frame (so it has been seen), and Full 3D's switch is out under the chip (it was found) */
+  bool full3dHintShown() const { return full3dHintBox_.w > 0.0f; }
+  bool full3dDropShown() const { return full3dDrop_.w > 0.0f; }
   bool forceFull3dDrop_ = false;   /* (2.0) `ctl hud` (ODYSSEYVK_HUD_FULL3D_MENU=1): shown without pointing at it */
 private:
   std::vector<Rect> panelPantallas_;              /* (v1.18) the screens of the top bar */
