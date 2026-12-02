@@ -365,7 +365,7 @@ add_dependencies(odysseyvk shaders fuentes)
 target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 
 if(WAYLAND_CLIENT_FOUND)
-  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/desk_session.cpp ${PLAT}/desk_panels.cpp ${PLAT}/full3d_kde.cpp ${PLAT}/saver_windows.cpp ${PLAT}/window_shots.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
+  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/desk_session.cpp ${PLAT}/desk_panels.cpp ${PLAT}/full3d_kde.cpp ${PLAT}/saver_windows.cpp ${PLAT}/window_shots.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PLAT}/kde_corners.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
     target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)
@@ -509,7 +509,7 @@ install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
                  src/integraciones.cpp src/stores.cpp src/accounts.cpp src/json_mini.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
-                 src/efectos.cpp ${PLAT}/gamepad.cpp
+                 src/efectos.cpp ${PLAT}/gamepad.cpp ${PLAT}/kde_corners.cpp
                  ${PROTO_GEN})
   add_dependencies(odysseyvk-panel fuentes shaders)
   target_compile_definitions(odysseyvk-panel PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}" HAVE_WAYLAND_WM=1)
