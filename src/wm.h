@@ -91,6 +91,7 @@ public:
     std::string name;
     int x = 0, y = 0;
     int w = 0, h = 0;
+    int pw = 0, ph = 0;   /* in its own pixels, as it is turned; 0 = not said */
   };
   std::vector<Salida> outputs() const;
 

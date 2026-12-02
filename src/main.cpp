@@ -2408,11 +2408,32 @@ static bool dentroDeGamescope() {
    ENABLE_MAKO=1 without need) is the one that left Raji and Harold Halibut blank on 29 Nov, with the «pending» mark set
    since 17:55. So it is valid from the game's next start, without closing Steam; and turning the frame generation of a game
    with gamescope on or off is also valid on opening it again */
+/* a monitor's size in its own pixels: the mode it has that is nearest to that (KWin says it in the desktop's points and, apart, the scale) */
+static gsmode::Size pixelsOf(const std::string &connector, double w, double h) {
+  gsmode::Size best{(int)std::lround(w), (int)std::lround(h)};
+  std::error_code ec;
+  double off = 4.0;
+  for (const auto &d : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+    const std::string n = d.path().filename().string();
+    const size_t dash = n.find('-');
+    std::string modes;
+    if (dash == std::string::npos || n.substr(dash + 1) != connector || !readSmallFile(d.path().string() + "/modes", modes)) continue;
+    std::istringstream in(modes);
+    std::string m;
+    while (in >> m) {
+      gsmode::Size s;
+      if (std::sscanf(m.c_str(), "%dx%d", &s.w, &s.h) != 2) continue;
+      for (const gsmode::Size t : {s, gsmode::Size{s.h, s.w}})   /* and turned */
+        if (const double d2 = std::max(std::fabs(t.w - w), std::fabs(t.h - h)); d2 < off) off = d2, best = t;
+    }
+  }
+  return best;
+}
 /* (v1.27) The refresh of the screen the launched game goes to, or 0 if unknown (Rodolfo: «siempre considera el max de cada
    monitor», «en un monitor moderno no me afecta pero en un crt si»). The screen: the one the panel noted when launching it
    (`lanzado-en`, up to 3 minutes before) or, if not, KWin's active one, which is where it opens new windows. Its refresh:
    the one KWin says (over D-Bus, which works inside gamescope too, where there is no other way to ask) */
-static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43, gsmode::Size *size = nullptr) {
+static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43, gsmode::Size *size = nullptr, bool pixels = false) {
   std::string conector;
   {
     const std::string ruta = rutaEstadoOdyssey("lanzado-en");
@@ -2440,6 +2461,7 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
   std::istringstream in(out);
   std::string l;
   bool esta = false;
+  int logicalW = 0, logicalH = 0;
   while (std::getline(in, l)) {
     l = strTrim(l);
     if (l.rfind("Name:", 0) == 0) esta = strTrim(l.substr(5)) == conector;
@@ -2447,8 +2469,11 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
       int gx = 0, gy = 0, gw = 0, gh = 0;
       if (std::sscanf(l.c_str() + 9, " %d,%d,%dx%d", &gx, &gy, &gw, &gh) == 4 && gh > 0) {
         if (es43) *es43 = gw * 10 < gh * 15;
+        logicalW = gw, logicalH = gh;
         if (size) *size = {gw, gh};
       }
+    } else if (esta && size && pixels && logicalW > 0 && l.rfind("Scale:", 0) == 0) {   /* only a native line goes in pixels: the service does the rest in points */
+      if (const double k = std::atof(l.c_str() + 6); k > 0.2) *size = pixelsOf(conector, logicalW * k, logicalH * k);
     } else if (esta && l.rfind("Refresh Rate:", 0) == 0) {
       if (cual) *cual = conector;
       return std::atof(l.c_str() + 13) / 1000.0;
@@ -2500,15 +2525,26 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       ::setenv("DISABLE_GAMESCOPE_WSI", "1", 1);
     }
   }
-  /* (v1.57) to a 4:3 monitor: the shape that is due inside gamescope (aspect.h), before the game starts, so that it already sees it */
-  if (gs && !appid.empty() && aspect::enabled()) {
+  /* (v1.57) to a 4:3 monitor: the shape that is due inside gamescope (aspect.h), before the game starts, so that it already sees it.
+     And, on any, the monitor's resolution if the line says none (integ::isNative) */
+  if (gs) {
     const long g = gsmode::gamescopeAbove((long)::getppid());
     const char *display = std::getenv("DISPLAY");
+    const bool native = g > 0 && gsmode::lineOfPid(g).native;
     gsmode::Size out, now;
     std::string where;
-    if (g > 0 && display && refrescoDeLaPantallaDelJuego(appid, &where, nullptr, &out) > 0.0 &&
-        aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now, true) == 1)
-      std::fprintf(stderr, "[odysseyvk] game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
+    if (g > 0 && display && (native || (!appid.empty() && aspect::enabled()))) {
+      const bool said = refrescoDeLaPantallaDelJuego(appid, &where, nullptr, &out, native) > 0.0 && out.valid();
+      if (!said && native) {   /* without KWin: the biggest there is, rather than gamescope's 1280x720 */
+        out = {};
+        for (const pantallas::Pantalla &p : pantallas::lista())
+          if ((long)p.ancho * p.alto > (long)out.w * out.h) out = {p.ancho, p.alto}, where = p.conector;
+      }
+      if (out.valid() && aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now, true) == 1) {
+        std::fprintf(stderr, "[odysseyvk] game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
+        for (int k = 0; k < 30 && gsmode::get(display) != now; k++) ::usleep(50000);   /* it takes a moment: a fast game would still see the earlier size */
+      }
+    }
   }
   /* (v1.27) this game's FPS limit (Integraciones), for the layer: the one it says now, not the line's */
   if (!appid.empty()) {
@@ -4333,13 +4369,18 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (std::getenv("ODYSSEYVK_HUD_MONITOR")) hud.state().fg.tiempoCuadro = true;
   /* (v1.69) ODYSSEYVK_HUD_BORDE=Y: the right edge can be touched, and it was at that height (window pixels) */
   if (const char *bo = std::getenv("ODYSSEYVK_HUD_BORDE")) hud.state().fgEdge = true, hud.state().fgEdgeY = (float)std::atof(bo);
+  /* (1.98) ODYSSEYVK_HUD_EDGE_HINT=1: the notice of opening, in the middle (its keys) and at the edges (the frame generation, the hub) */
+  if (const char *av = std::getenv("ODYSSEYVK_HUD_EDGE_HINT")) {   /* 2: over a video, only the edges' */
+    if (av[0] != '2') hud.state().centerHint = 1.0f, hud.state().mouseKey = "Shift+Ctrl+Space";
+    hud.state().edgeHint = 1.0f;
+  }
   /* (v1.18) ODYSSEYVK_HUD_MENU_FG=1..10: the frame generation menu open (1 = MAKO in the game, x3 on with MAKO FG; 2 = MAKO
      not loaded in the game; 3 = without MAKO; 4 = without MAKO FG installed, with LSFG, as on Rodolfo's machine, with its
      install button; 5 = installing it, at 40 %; 6 = installed, but the game was opened without it; 7 = without MAKO FG or
      LSFG and without a game below) */
   if (const char *mf = std::getenv("ODYSSEYVK_HUD_MENU_FG")) {
     Hud::State::Fg &g = hud.state().fg;
-    const int caso = std::atoi(mf);
+    int caso = std::atoi(mf);
     hud.state().menuFg = true;
     g.mako = caso != 3, g.generador = caso != 4 && caso != 5 && caso != 7, g.lsfg = caso != 7;
     g.enJuego = caso == 1 || caso == 4 || caso == 5 || caso == 6, g.exe = caso == 7 ? "" : "Raji-Win64-Shipping.exe";
@@ -4351,6 +4392,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (caso == 1 || caso == 8) g.automatico = "Flujo 85 % · sin modo rendimiento · probado solo";
     if (caso == 8 || caso == 9) g.lsfg = false, g.enJuego = true, g.puesta = true;
     if (caso == 9) g.automatico = "probando Flujo 75 % · sin modo rendimiento (3 de 4)…";
+    if (caso == 11) caso = 10, g.generador = false;   /* (1.98) 11 = over a video without MAKO FG: only the upscaling */
     if (caso == 10) g.video = true, g.videoPuesta = true, g.videoMult = 3, g.exe.clear(), g.lsfg = false, g.reescala = true, g.reescalaDicho = "1080p → 3840×2160 · FSR 1", g.reescalaFinal = 0;
   }
   /* (v1.18) ODYSSEYVK_HUD_FG_CUENTA=reales,generados: what MAKO's counter gives in the FPS box */
@@ -6081,7 +6123,7 @@ static int cmdSalidas(int, char **) {
   std::vector<WindowMonitor::Salida> salidas = wm.outputs();
   std::printf("[salidas] %zu salidas (posicion y tamano logicos en el espacio global)\n", salidas.size());
   for (const WindowMonitor::Salida &s : salidas)
-    std::printf("  %-10s %d,%d  %dx%d\n", s.name.c_str(), s.x, s.y, s.w, s.h);
+    std::printf("  %-10s %d,%d  %dx%d  (%dx%d pixels)\n", s.name.c_str(), s.x, s.y, s.w, s.h, s.pw, s.ph);
   return 0;
 }
 
@@ -6769,7 +6811,7 @@ static int cmdServe(int argc, char **argv) {
   double tarjetaAvisoT = 0.0;
   double avisoCuenta = 0.0;     /* (v1.12) > 0: the notice closes by itself after those seconds, with the count on the button */
   std::string hijoApp;          /* the application of the session in progress */
-  int visorEscondidas = 0;      /* how many times a game sent the viewer behind in this session */
+  int visorEscondidas = 0;      /* how many times a game sent the viewer behind in this session; -1: «El juego tapa el 3D» was already told */
   /* v1.07: the notice's text is kept as a recipe (the Spanish texts and their data), not already translated: if the
      language is changed with the card up, it is written again in the new one. Before, «了解» came out on the button and the
      title and the lines stayed in Spanish. */
@@ -7108,7 +7150,7 @@ static int cmdServe(int argc, char **argv) {
     if (on.w <= 0) return;
     struct stat sb{};
     const long long mark = ::stat(aspect::path().c_str(), &sb) == 0 ? (long long)sb.st_mtim.tv_sec * 1000000000LL + sb.st_mtim.tv_nsec : 0;
-    const std::string seen = w.uuid + " " + on.name + " " + std::to_string(on.w) + "x" + std::to_string(on.h) + " " + std::to_string(mark);
+    const std::string seen = w.uuid + " " + on.name + " " + std::to_string(on.w) + "x" + std::to_string(on.h) + " " + std::to_string(on.pw) + "x" + std::to_string(on.ph) + " " + std::to_string(mark);
     if (seen != shapeSeen) {
       const std::string place = w.uuid + " " + on.name;
       if (shapeSeen.compare(0, place.size(), place) != 0) toggleStep = 0;   /* another monitor: what was sent there is not worth here */
@@ -7131,7 +7173,9 @@ static int cmdServe(int argc, char **argv) {
     const aspect::Kept k = aspect::of(key);
     const std::string display = gsmode::displayOf((long)w.pid);
     gsmode::Size now;
-    const int r = display.empty() ? -1 : aspect::fit((long)w.pid, display, on.w, on.h, k, &now);
+    /* a line that says no size goes at the monitor's, in its own pixels */
+    const bool pixels = on.pw > 0 && on.ph > 0 && gsmode::lineOfPid((long)w.pid).native;
+    const int r = display.empty() ? -1 : aspect::fit((long)w.pid, display, pixels ? on.pw : on.w, pixels ? on.ph : on.h, k, &now);
     if (r == 0) {   /* as it should be, or nothing to do with it */
       aspect::Held h = aspect::heldOf((long)w.pid);
       shapeNow = now, shapeTries = 6;
@@ -7789,16 +7833,10 @@ static int cmdServe(int argc, char **argv) {
                its top layer, above even those with «fixed on top», and the viewer cannot be activated (it would take the
                keyboard and the mouse away from the game). MEASURED with Cyberpunk and with gamescope (26 Nov 00:22): the
                viewer brought back twice per session and the game always in front. The way out is for the game to go
-               borderless: it is announced with the card the second time. */
-            /* (v1.12) it closes by itself after 4 s, with the count on the button (Rodolfo: «autoclose this game covers the
-               3d warning, 4 second countdown»): it covered the game until Entendido was pressed */
-            if (esJuego(hijoApp) && ++visorEscondidas == 2)
-              mostrarAviso([](std::string &t, std::vector<std::string> &l) {
-                t = idioma::tr("El juego tapa el 3D");
-                l = {idioma::tr("A pantalla completa exclusiva el escritorio pone al juego sobre el visor."),
-                     idioma::tr("Ponlo en ventana sin bordes (borderless): así el 3D se ve encima."),
-                     idioma::tr("Con gamescope igual: también tiene que ir sin bordes.")};
-              }, now, 4.0);
+               borderless: the card says so. (1.98) Not from here any more: the viewer can be sent behind for other reasons
+               with a borderless game, and the card came out over a 3D that was seen (Rodolfo: «si el juego no tapa el 3d no
+               muestres el de tapa el 3d»). Once it is back, the stacking order says whether the game is really above it */
+            if (esJuego(hijoApp) && visorEscondidas >= 0) ++visorEscondidas;
             if (!avisoAparecerHecho) {
               avisoAparecerHecho = true;
               std::printf("[ventana] %s\n", pudo
@@ -7826,22 +7864,29 @@ static int cmdServe(int argc, char **argv) {
              it for 2 s it is announced as before */
           if (!nuestra) {
             WindowInfo vid;
-            bool tapado = false;
+            bool tapado = false, seen = false;   /* `seen`: the stacking order came and has both windows */
             if (wm.find(hijoUuid, vid) && vid.active() && vid.fullscreen() && !vid.minimized()) {
               std::vector<std::string> orden;
               tapado = true;
               if (wm.stackingOrder(&orden, nullptr)) {
                 const auto pv = std::find(orden.begin(), orden.end(), visor.uuid), pj = std::find(orden.begin(), orden.end(), vid.uuid);
-                if (pv != orden.end() && pj != orden.end()) tapado = pj > pv;
+                if (pv != orden.end() && pj != orden.end()) tapado = pj > pv, seen = true;
               }
             }
-            if (!tapado) {
+            /* (1.98) a game: only when it is SEEN above the viewer for 2 s in a row. Before, without the stacking order (the compositor
+               does not always finish sending it) it was taken as covering, and the card came out over a 3D that was seen */
+            if (!tapado || (esJuego(hijoApp) && !seen)) {
               tapadoDesde = 0.0;
             } else {
               if (tapadoDesde <= 0.0) tapadoDesde = now;
               if (esJuego(hijoApp)) {
-                if (now - tapadoDesde >= 2.0 && visorEscondidas < 2) {
-                  visorEscondidas = 2;
+                if (now - tapadoDesde >= 2.0 && visorEscondidas >= 0) {
+                  std::printf("[ventana] the game has been above the viewer for %.1f s (sent behind %d time(s)): «El juego tapa el 3D»\n",
+                              now - tapadoDesde, visorEscondidas);
+                  std::fflush(stdout);
+                  visorEscondidas = -1;
+                  /* (v1.12) it closes by itself after 4 s, with the count on the button (Rodolfo: «autoclose this game covers the
+                     3d warning, 4 second countdown») */
                   mostrarAviso([](std::string &t, std::vector<std::string> &l) {
                     t = idioma::tr("El juego tapa el 3D");
                     l = {idioma::tr("A pantalla completa exclusiva el escritorio pone al juego sobre el visor."),
