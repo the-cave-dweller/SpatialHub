@@ -211,7 +211,7 @@ inline std::vector<Entry> readIndex(const std::string &text) {
     Entry e;
     e.name = f[0], e.bytes = (size_t)std::strtoul(f[1].c_str(), nullptr, 10), e.sha = f[2];
     const std::string id = e.name.size() > 5 && e.name.compare(e.name.size() - 5, 5, ".mesh") == 0 ? e.name.substr(0, e.name.size() - 5) : e.name;   /* «toast.mesh», its solids */
-    if (find(id) && e.bytes > 0 && e.bytes <= 512 * 1024) out.push_back(e);
+    if (find(id) && e.bytes > 0 && e.bytes <= 8000000) out.push_back(e);   /* (2.4) as curl takes them: a .mesh can reach some 7.8 MB (meshes.h); 512 KiB left out the knots */
   }
   return out;
 }

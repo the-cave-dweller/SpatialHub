@@ -29,6 +29,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 2.4: ahora sí, las supercuádricas y los nudos se descargan (v2.4)
+
+- Con la 2.3 instalada seguían sin bajar. Su registro decía «knots: it is not in the list». Además del tope de curl (600 KB),
+  `readIndex` (`screensavers.h`) dejaba fuera del índice cualquier archivo de más de 512 KiB. Los `.mesh` de esas dos
+  escenas (568 y 533 KB) no salían en la lista. Lo encontró la sesión del modo mando, con el registro de Rodolfo.
+  - **Las dos escenas, otra vez más ligeras**: 473 y 493 KB, por debajo de 512 KiB. Bajan ya con la 2.2 y la 2.3
+    instaladas, sin actualizar. `tools/screensaver_solids.py` no deja escribir ninguna por encima de 512 KiB.
+  - **`readIndex` acepta hasta 8 MB**, lo mismo que curl, para lo que venga.
+  - PROBADO: el `readIndex` de la 2.3 (con su tope de 512 KiB) encuentra los seis `.mesh` del índice nuevo.
+    `prueba_meshes.cpp` y `prueba_screensavers.cpp` pasan.
+
 ## Versión 2.3: las supercuádricas y los nudos ya se descargan (v2.3)
 
 - Rodolfo, ya con la 2.2: «some of them wont download». La descarga corta cada archivo a 600 KB (`curl --max-filesize`), y
