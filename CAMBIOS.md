@@ -29,6 +29,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Sale con la siguiente versión: el hub ya no se toma por un vídeo en el Full 3D mode
+
+- Rodolfo, con una foto del Odyssey: «2.4 abrió roto», «y no debería, es el Odyssey». MEDIDO en su registro: a las 04:34:28 el
+  hub sacó las carátulas en reposo por encima de Zen (maximizado, con el README de GitHub), y a las 04:34:31 el Full 3D mode tomó
+  a Zen por un vídeo, primero un tercio de la pantalla y luego el 97 % × 89 %; a un vídeo le pone el relieve de la red, y sobre
+  texto y ventanas eso se ve roto y doble. El buscador de vídeos atribuye lo que se mueve a la ventana de debajo, y el hub no
+  contaba: las carátulas moviéndose parecían un vídeo del navegador.
+- Ahora, mientras el hub está abierto (el panel, sus carátulas o su velo), el Full 3D mode no busca vídeos y olvida lo que había
+  visto; al cerrarse empieza de cero. Compila y pasan las pruebas de `tools/prueba_desk3d.cpp`. **Sin ver en tu lente.**
+- Mientras tanto, en la pestaña 3D, «Profundidad en los vídeos» apagada evita que vuelva a pasar.
+
 ## Versión 2.4: ahora sí, las supercuádricas y los nudos se descargan (v2.4)
 
 - Con la 2.3 instalada seguían sin bajar. Su registro decía «knots: it is not in the list». Además del tope de curl (600 KB),

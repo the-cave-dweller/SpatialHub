@@ -170,6 +170,7 @@ void Session::Impl::run() {
   double wallFade = 1.0;
   bool wasLoose = false, saverWas = false;
   videoregions::Finder finder;
+  bool hubOpen = false;   /* our settings panel is on the screen (see below) */
   std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
   while (!quit.load()) {
     wm.waitAndDispatch(moving ? 4 : folkWas ? 12 : 25);
@@ -193,6 +194,10 @@ void Session::Impl::run() {
       const std::vector<WindowInfo> all = wm.windows();
       for (const WindowInfo &w : all)
         if (w.active() && w.pid != (uint32_t)::getpid()) back = w.uuid;
+      /* (2.4) our hub (the settings panel, its covers at rest, its veil) is drawn over the screen, and what moves in it is ours, not a video of the
+         window under it. MEASURED on 2 Dec: with the covers at rest out over Zen, Zen was taken for a video (a third of the screen, then 97 x 89 %)
+         and the network's relief went on the browser (Rodolfo: «2.4 abrió roto», «y no debería, es el Odyssey») */
+      hubOpen = std::any_of(all.begin(), all.end(), [](const WindowInfo &w) { return w.appId == "odysseyvk" && w.pid != (uint32_t)::getpid(); });
       std::vector<std::string> order;
       std::vector<Window> seen;
       bool anyFull = false;
@@ -251,7 +256,11 @@ void Session::Impl::run() {
         boxes.push_back({(double)(v.x - screen.x) / screen.w, (double)(v.y - screen.y) / screen.h, (double)(v.x + v.w - screen.x) / screen.w,
                          (double)(v.y + v.h - screen.y) / screen.h});
       }
-    if (side > 0) {
+    if (hubOpen) {
+      /* while the hub is open no video is looked for, and what was seen is forgotten: it starts afresh when it closes */
+      if (!finder.regions.empty()) std::printf("[full3d] the hub is open: no videos looked for under it\n"), std::fflush(stdout);
+      finder = videoregions::Finder{};
+    } else if (side > 0) {
       const int gw = 480, gh = std::max(videoregions::kCell, screen.w > 0 ? 480 * screen.h / screen.w : 270);
       grey.resize((size_t)gw * gh);
       for (int y = 0; y < gh; y++)
