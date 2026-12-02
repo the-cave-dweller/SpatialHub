@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include "bususuario.h"
+#include "teclado.h"     /* (2.0) the controller's on-screen keyboard, KWin's input method */
 #include "depth_memory.h"
 #include "fg_memory.h"
 #include "aspect.h"      /* (v1.57) the shape on a 4:3 monitor */
@@ -678,6 +679,10 @@ Valores leer() {
   v.mandoDerecha = de("mando_confirmar") == "derecha";
   v.guiaASteam = si(de("guia_a_steam"), false);
   v.mandoRaton = si(de("mando_raton"), true);
+  {
+    const std::string t = de("teclado_mando");
+    v.tecladoMando = t.empty() ? -1 : si(t, true) ? 1 : 0;
+  }
   auto appids = [&](const char *key, std::vector<std::string> &to) {   /* (v1.74) */
     std::istringstream ids(de(key));
     for (std::string one; ids >> one;)
@@ -4785,6 +4790,20 @@ static wallpaper::Choice wallpaperHere(const Hud::State &st) {
   return on.empty() ? wallpaper::Choice{} : wallpaper::of(pantallas::keyOf(on));
 }
 /* (1.98) out of KDE nothing of this is shown: «exclude the full wallpaper and view part from unsupported desktop environments» */
+/* (2.0) the controller's on-screen keyboard is KWin's input method: in KDE. On: chosen here, or by itself while KWin has no other one (what
+   KWin has is looked at again every 2 s at most: the service registers it) */
+static bool keyboardCan() {
+  const char *d = std::getenv("XDG_CURRENT_DESKTOP");
+  return d && std::strstr(d, "KDE") != nullptr;
+}
+static bool keyboardOn(const prefs::Valores &v) {
+  if (v.tecladoMando >= 0) return v.tecladoMando == 1;
+  static double looked = -10.0;
+  static int seen = 0;
+  const double now = (double)std::time(nullptr);
+  if (now - looked >= 2.0) looked = now, seen = keyboardRegistered();
+  return seen != 2;
+}
 static bool desktopCan() {
   static const bool can = [] {
     const char *fake = std::getenv("ODYSSEYVK_ENTORNO_PRUEBA");
@@ -5869,6 +5888,14 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     mr.ayuda = idioma::tr("Sin un juego ni nada a pantalla completa: el stick derecho mueve el puntero, A y B son sus botones, los gatillos desplazan, la cruceta son las flechas, ≡ es Intro y Vista es Escape. Con un juego, el mando es solo del juego.");
     mr.valor = v.mandoRaton;
     if (v.mando) pon(mr, "mando_raton");
+    /* (2.0) the on-screen keyboard: KWin's input method, so in KDE only */
+    if (v.mando && keyboardCan()) {
+      Hud::ItemPanel tk;
+      tk.tipo = Hud::ItemPanel::Interruptor, tk.rotulo = idioma::tr("Teclado en pantalla con el mando");
+      tk.ayuda = idioma::tr("Como en un teléfono: sale junto al campo de texto que eliges con A, o con Y en cualquier lado; sobre un juego, con ⊙ + Y, y el juego no recibe el mando mientras escribes. Es el teclado virtual de KDE: si ya usas otro, este lo sustituye solo si lo enciendes aquí, y al apagarlo vuelve el tuyo.");
+      tk.valor = keyboardOn(v);
+      pon(tk, "teclado_mando");
+    }
     /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
     Hud::ItemPanel bt;
     bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::tr("Mostrar OdysseyVK en la barra de tareas");
@@ -6780,6 +6807,12 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "mando") {
     if (!fija("mando", v.mando ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(v.mando ? "el mando ya no abre el hub" : "el botón central del mando abre el hub");
+    return true;
+  }
+  if (id == "teclado_mando") {
+    const bool on = keyboardOn(v);
+    if (!fija("teclado_mando", on ? "no" : "si")) return false;
+    if (aviso) *aviso = idioma::tr(on ? "el teclado en pantalla ya no sale con el mando" : "el teclado en pantalla sale con el mando");
     return true;
   }
   if (id == "mando_raton") {

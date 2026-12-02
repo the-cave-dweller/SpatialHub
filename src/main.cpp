@@ -11,7 +11,9 @@
 #include "gamepad.h"   /* (1.98) the controller's central button opens the hub with no session */
 #include "desk_mouse.h"   /* (2.0) and on the desktop it is the mouse */
 #include "virtual_input.h"
+#include "pad_keyboard_hud.h"   /* (2.0) the on-screen keyboard, for ctl hud */
 #include "idle.h"
+#include "teclado.h"
 #include <linux/input-event-codes.h>
 #include <atomic>
 #include <thread>
@@ -4487,6 +4489,24 @@ static int cmdHudSelfTest(int argc, char **argv) {
   hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
   /* (2.0) ODYSSEYVK_HUD_MANDO_ESCRITORIO=1: the controller's buttons on the desktop alone (2: with the keyboard's) */
   if (const char *me = std::getenv("ODYSSEYVK_HUD_MANDO_ESCRITORIO")) hud.state().padDeskHints = true, hud.state().padDeskKeyboard = me[0] == '2';
+  /* (2.0) ODYSSEYVK_HUD_TECLADO=1: the controller's on-screen keyboard at the foot of the screen (2: the numbers, with the shift locked and
+     a key pressed; 3: in Russian) */
+  if (const char *te = std::getenv("ODYSSEYVK_HUD_TECLADO")) {
+    static padkb::Board board(te[0] == '3');
+    const float lw = (float)W / std::max(1.0f, (float)H / 1080.0f), lh = (float)H / std::max(1.0f, (float)H / 1080.0f);
+    const padkb::Geometry g = padkb::geometryFor(lw, lh, te[0] == '3');
+    padkb::toHud(board, hud.state(), g, -1, -1, false, true, std::round((lw - g.w) * 0.5f), lh - g.h);   /* placed, to move on it */
+    int lit = -1;
+    if (te[0] == '2') {
+      board.shiftTap(0.0), board.shiftTap(0.1);
+      board.toggleSigns(), board.move(0, -1), board.move(1, 0);
+      lit = board.focus();
+      board.move(1, 0);
+    } else {
+      board.move(0, 1);
+    }
+    padkb::toHud(board, hud.state(), g, lit, -1, te[0] == '3', true, std::round((lw - g.w) * 0.5f), lh - g.h);
+  }
   /* (v1.16) ODYSSEYVK_HUD_ASK=0: without the question's card (the pill and its menus alone) */
   hud.state().ask = !(std::getenv("ODYSSEYVK_HUD_ASK") && std::getenv("ODYSSEYVK_HUD_ASK")[0] == '0');
   /* (v1.16) ODYSSEYVK_HUD_PASTILLA=0: without the pill (as in the service, which only puts up the card) */
@@ -6826,6 +6846,9 @@ struct PadDesk {
   /* the last time the controller was used as the mouse, and the last time something was sent for it (the monotonic clock's seconds): the
      line of its buttons comes and goes with them */
   std::atomic<double> lastPad{-1.0}, lastEmit{-1.0};
+  /* (2.0) the on-screen keyboard (teclado.h): `lead` from the main loop (the controller is the one in use on the desktop); the keyboard is
+     there, and on the screen */
+  std::atomic<bool> lead{false}, kbLinked{false}, kbShown{false};
   std::thread th;
   void start() {
     if (!th.joinable()) th = std::thread([this] { run(); });
@@ -6834,17 +6857,38 @@ struct PadDesk {
     stop = true;
     if (th.joinable()) th.join();
   }
+  static const char *keyName(pad::Button b) {
+    switch (b) {
+      case pad::A: return "a";
+      case pad::B: return "b";
+      case pad::X: return "x";
+      case pad::Y: return "y";
+      case pad::LB: return "lb";
+      case pad::RB: return "rb";
+      case pad::Menu: return "menu";
+      case pad::View: return "view";
+      case pad::Up: return "up";
+      case pad::Down: return "down";
+      case pad::Left: return "left";
+      case pad::Right: return "right";
+      default: return nullptr;
+    }
+  }
   void run() {
     std::unique_ptr<Gamepads> pads;
     VirtualInput vin;
     deskmouse::Driver drive;
     pad::GuideTap tap;
-    bool mouseWas = false, noDevice = false;
+    KeyboardLink kb;
+    bool mouseWas = false, noDevice = false, guideDown = false;
+    /* ⊙ + Y over a game: the controller is the keyboard's (taken from the game) until it hides and nothing is held */
+    bool kbGame = false;
+    double kbAsked = -1.0;
     auto clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     double last = clock();
     while (!stop) {
       if (!listen) {
-        if (pads) pads.reset(), vin.close(), mouseWas = false;
+        if (pads) pads.reset(), vin.close(), mouseWas = false, kbGame = false;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         last = clock();
         continue;
@@ -6852,11 +6896,12 @@ struct PadDesk {
       if (!pads) pads = std::make_unique<Gamepads>();
       const double now = clock(), dt = std::min(0.05, now - last);
       last = now;
+      kb.step(now);
+      kbLinked = kb.linked(), kbShown = kb.shown();
       std::vector<pad::Event> evs;
       pads->poll(now, evs);
-      for (const pad::Event &e : evs)
-        if (tap.step(e)) guide++;
       const bool m = mouse && pads->count() > 0;
+      kb.lead(m && lead);
       if (!m && mouseWas) vin.releaseAll(), std::printf("[mando] the desktop's mouse rests (a game or a window at full screen has the controller)\n"), std::fflush(stdout);
       if (m && !vin.isOpen() && !noDevice) {
         std::string err;
@@ -6865,22 +6910,59 @@ struct PadDesk {
         std::fflush(stdout);
       }
       mouseWas = m;
-      if (m && vin.isOpen()) {
-        if (!evs.empty()) lastPad = now, lastEmit = now;
-        for (const pad::Event &e : evs) {
-          const bool down = e.kind != pad::Event::Release, press = e.kind == pad::Event::Press;
-          switch (e.button) {
-            case pad::A: vin.button(BTN_LEFT, down); break;
-            case pad::B: vin.button(BTN_RIGHT, down); break;
-            case pad::Up: if (e.kind != pad::Event::Release) vin.tap(KEY_UP); break;
-            case pad::Down: if (e.kind != pad::Event::Release) vin.tap(KEY_DOWN); break;
-            case pad::Left: if (e.kind != pad::Event::Release) vin.tap(KEY_LEFT); break;
-            case pad::Right: if (e.kind != pad::Event::Release) vin.tap(KEY_RIGHT); break;
-            case pad::Menu: if (press) vin.tap(KEY_ENTER); break;
-            case pad::View: if (press) vin.tap(KEY_ESC); break;
-            default: break;
-          }
+      const bool mouseOn = m && vin.isOpen();
+      if (kbGame && !kb.shown() && (!kb.linked() || now - kbAsked > 1.5) && pads->idle()) {
+        pads->grab(false);
+        kbGame = false;
+        std::printf("[teclado] the controller goes back to the game\n");
+        std::fflush(stdout);
+      }
+      for (const pad::Event &e : evs) {
+        if (e.button == pad::Guide) guideDown = e.kind != pad::Event::Release;
+        if (tap.step(e)) {
+          guide++;
+          if (kb.shown()) kb.hide();   /* the hub comes: the keyboard goes */
+          continue;
         }
+        const bool down = e.kind != pad::Event::Release, press = e.kind == pad::Event::Press;
+        /* ⊙ + Y: the keyboard anywhere; over a game, with the controller taken from it while it is up */
+        if (guideDown && press && e.button == pad::Y && kb.linked()) {
+          if (!mouseOn && !kbGame) {
+            pads->grab(true);
+            kbGame = true;
+            std::printf("[teclado] ⊙ + Y over a game: the keyboard has the controller\n");
+            std::fflush(stdout);
+          }
+          kbAsked = now;
+          kb.show();
+          lastPad = now, lastEmit = now;
+          continue;
+        }
+        if (kb.shown() || kbGame) {
+          /* the keyboard is up: the buttons are its own (what the mouse had pressed before it came is let go all the same) */
+          if (const char *n = keyName(e.button)) kb.pad(n, press ? 'p' : down ? 'r' : 'x');
+          if (!down && e.button == pad::A) vin.button(BTN_LEFT, false);
+          if (!down && e.button == pad::B) vin.button(BTN_RIGHT, false);
+          lastPad = now, lastEmit = now;
+          continue;
+        }
+        if (!mouseOn) continue;
+        lastPad = now, lastEmit = now;
+        switch (e.button) {
+          case pad::A: vin.button(BTN_LEFT, down); break;
+          case pad::B: vin.button(BTN_RIGHT, down); break;
+          case pad::Up: if (down) vin.tap(KEY_UP); break;
+          case pad::Down: if (down) vin.tap(KEY_DOWN); break;
+          case pad::Left: if (down) vin.tap(KEY_LEFT); break;
+          case pad::Right: if (down) vin.tap(KEY_RIGHT); break;
+          case pad::Menu: if (press) vin.tap(KEY_ENTER); break;
+          case pad::View: if (press) vin.tap(KEY_ESC); break;
+          case pad::Y: if (press && kb.linked()) kb.pad("y", 'p'); break;   /* the keyboard */
+          default: break;
+        }
+      }
+      if (mouseOn) {
+        /* the right stick and the triggers stay the mouse's, with the keyboard up too */
         float rx = 0.0f, ry = 0.0f, lt = 0.0f, rt = 0.0f;
         pads->rightStick(&rx, &ry);
         pads->triggers(&lt, &rt);
@@ -6892,6 +6974,7 @@ struct PadDesk {
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
+    if (kbGame && pads) pads->grab(false);
     vin.close();
   }
 };
@@ -6901,9 +6984,9 @@ struct PadDesk {
 struct PadDeskHints {
   std::unique_ptr<Overlay> hints;
   IdleWatch idleW;
-  bool idleTried = false, idleOk = false;
+  bool idleTried = false, idleOk = false, withKeyboard = false;
   double otherAt = -100.0;
-  void step(const PadDesk &pd, double now, const std::string &screen) {
+  void step(PadDesk &pd, double now, const std::string &screen) {
     if (!idleTried) {
       idleTried = true;
       std::string e;
@@ -6915,15 +6998,20 @@ struct PadDeskHints {
       if (!idleW.idle(250) && now - pd.lastEmit.load() > 0.4) otherAt = now;
     }
     const double used = pd.lastPad.load();
-    const bool show = pd.mouse && used > 0.0 && now - used < 45.0 && otherAt < used;
+    const bool lead = pd.mouse && used > 0.0 && now - used < 45.0 && otherAt < used;
+    pd.lead = lead;   /* (2.0) and A on a text field brings the on-screen keyboard */
+    /* not while the keyboard is up: it has its own line of buttons */
+    const bool show = lead && !pd.kbShown, keyboard = pd.kbLinked;
     if (show && !hints) {
       hints = std::make_unique<Overlay>();
       if (!screen.empty()) hints->setPantalla(screen);
       std::string e;
-      if (hints->open(&e)) hints->showPadHints(false);
+      if (hints->open(&e)) hints->showPadHints(keyboard), withKeyboard = keyboard;
       else hints.reset(), std::printf("[mando] no line of buttons: %s\n", e.c_str()), std::fflush(stdout);
     } else if (!show && hints) {
       hints.reset();
+    } else if (hints && keyboard != withKeyboard) {
+      hints->showPadHints(keyboard), withKeyboard = keyboard;
     }
   }
 };
@@ -7717,13 +7805,29 @@ static int cmdServe(int argc, char **argv) {
       static PadDesk padDesk;
       static double looked = -100.0, panelSeen = -100.0;
       static bool wanted = false, mouseWanted = true;
+      static int keyboardWas = -2;
+      static const bool kwinDesktop = [] {   /* the keyboard is KWin's input method: in KDE only */
+        const char *d = std::getenv("XDG_CURRENT_DESKTOP");
+        return d && std::strstr(d, "KDE") != nullptr;
+      }();
       if (now - looked >= 2.0) {
         looked = now;
         const auto conf = ajuste::leerServeConf();
-        const auto mo = conf.find("mando"), mr = conf.find("mando_raton");
+        const auto mo = conf.find("mando"), mr = conf.find("mando_raton"), tm = conf.find("teclado_mando");
         const char *env = std::getenv("ODYSSEYVK_MANDO");
         wanted = !(env && env[0] == '0') && (mo == conf.end() || mo->second != "no");
         mouseWanted = mr == conf.end() || mr->second != "no";
+        /* (2.0) the on-screen keyboard is KWin's input method (teclado.h): by itself if KWin has none (`teclado_mando` missing), replacing
+           the one it has if chosen in Ajustes (`si`), out with `no` or without the controller. Looked at when it changes and on starting
+           (an update may have moved the binary: its .desktop follows it); in KDE only, and not in a dry run */
+        const int keyboard = !wanted ? 0 : tm == conf.end() ? 1 : tm->second == "no" ? 0 : 2;
+        if (keyboard != keyboardWas && kwinDesktop && !dry) {
+          keyboardWas = keyboard;
+          std::thread([keyboard] {
+            const std::string said = keyboardRegister(keyboard > 0, keyboard == 2);
+            if (!said.empty()) std::printf("[teclado] %s\n", said.c_str()), std::fflush(stdout);
+          }).detach();
+        }
       }
       /* (2.0) the mouse is the desktop's, apart from the video's and the game's modes (Rodolfo: «recuerda que esto es independiente al modo video
          o juego»): over a video at full screen too. Not with a game (a Steam one, or gamescope) nor with Steam's Big Picture, which read the
@@ -9611,6 +9715,7 @@ int main(int argc, char **argv) {
   if (cmd == "screentest" || cmd == "prueba-pantalla") return cmdScreenTest(argc - 2, argv + 2);
 #ifdef HAVE_OPENCV
   if (cmd == "headstream") return cmdHeadStream(argc - 2, argv + 2);
+  if (cmd == "keyboard" || cmd == "teclado") return cmdTeclado(argc - 2, argv + 2);   /* (2.0) KWin starts it: the controller's keyboard */
 #endif
   if (cmd == "ctl") {
     if (argc < 3) {
