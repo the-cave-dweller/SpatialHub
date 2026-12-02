@@ -2427,7 +2427,7 @@ static gsmode::Size pixelsOf(const std::string &connector, double w, double h) {
    monitor», «en un monitor moderno no me afecta pero en un crt si»). The screen: the one the panel noted when launching it
    (`lanzado-en`, up to 3 minutes before) or, if not, KWin's active one, which is where it opens new windows. Its refresh:
    the one KWin says (over D-Bus, which works inside gamescope too, where there is no other way to ask) */
-static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43, gsmode::Size *size = nullptr) {
+static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43, gsmode::Size *size = nullptr, bool pixels = false) {
   std::string conector;
   {
     const std::string ruta = rutaEstadoOdyssey("lanzado-en");
@@ -2466,7 +2466,7 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
         logicalW = gw, logicalH = gh;
         if (size) *size = {gw, gh};
       }
-    } else if (esta && size && logicalW > 0 && l.rfind("Scale:", 0) == 0) {
+    } else if (esta && size && pixels && logicalW > 0 && l.rfind("Scale:", 0) == 0) {   /* only a native line goes in pixels: the service does the rest in points */
       if (const double k = std::atof(l.c_str() + 6); k > 0.2) *size = pixelsOf(conector, logicalW * k, logicalH * k);
     } else if (esta && l.rfind("Refresh Rate:", 0) == 0) {
       if (cual) *cual = conector;
@@ -2528,7 +2528,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     gsmode::Size out, now;
     std::string where;
     if (g > 0 && display && (native || (!appid.empty() && aspect::enabled()))) {
-      const bool said = refrescoDeLaPantallaDelJuego(appid, &where, nullptr, &out) > 0.0 && out.valid();
+      const bool said = refrescoDeLaPantallaDelJuego(appid, &where, nullptr, &out, native) > 0.0 && out.valid();
       if (!said && native) {   /* without KWin: the biggest there is, rather than gamescope's 1280x720 */
         out = {};
         for (const pantallas::Pantalla &p : pantallas::lista())
@@ -2536,7 +2536,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       }
       if (out.valid() && aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now, true) == 1) {
         std::fprintf(stderr, "[odysseyvk] game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
-        for (int k = 0; native && k < 30 && gsmode::get(display) != now; k++) ::usleep(50000);   /* a fast one would still see the 1280x720 */
+        for (int k = 0; k < 30 && gsmode::get(display) != now; k++) ::usleep(50000);   /* it takes a moment: a fast game would still see the earlier size */
       }
     }
   }

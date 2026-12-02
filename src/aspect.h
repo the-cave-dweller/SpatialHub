@@ -221,7 +221,7 @@ inline int fit(long gamescope, const std::string &display, int outW, int outH, c
   if (now) *now = cur;
   if (!cur.valid()) return -1;
   const bool first = !h.valid();
-  if (first) h = {cur, cur};
+  if (first) h = {l.native ? nativeOn(outW, outH) : cur, cur};   /* a native one's own is the monitor's, not gamescope's 1280x720 */
   Size want = inner(l.native ? nativeOn(outW, outH) : h.original, outW, outH, k, starting);
   /* 4:3 being tried from its start: it is left until it is known */
   if (!starting && squarer(outW, outH) && k.choice == kAuto && !k.fills && !sameShape(h.started, h.original)) want = h.started;

@@ -373,7 +373,24 @@ bool isNative(const Ajustes &a) {
     const auto it = a.find(k);
     return it != a.end() && strTrim(it->second).empty();
   };
-  return is("gamescope") && !is("reescalado") && (is("native") || (unset("render") && unset("salida")));
+  if (!is("gamescope") || is("reescalado")) return false;
+  if (is("native")) return true;
+  /* what an earlier version left from a line without sizes: both empty, and no size, scaler or upscaling among gamescope's own options */
+  if (!unset("render") || !unset("salida") || !unset("escala")) return false;
+  const auto o = a.find("gs_otros");
+  std::istringstream in(o == a.end() ? std::string() : o->second);
+  std::string w, prev;
+  while (in >> w) {
+    const std::string k = w.substr(0, w.find('='));
+    for (const char *s : {"-w", "-h", "-W", "-H", "-S", "-U", "-Y", "--nested-width", "--nested-height", "--output-width", "--output-height", "--scaler"})
+      if (k == s) return false;
+    if (prev == "-F" || prev == "--filter" || k == "--filter") {
+      const std::string f = k == "--filter" ? w.substr(w.find('=') + 1) : w;
+      if (f != "linear" && f != "nearest") return false;
+    }
+    prev = w;
+  }
+  return true;
 }
 
 bool esInterruptor(const std::string &c) {
@@ -818,7 +835,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
       if (!y.empty()) otros.push_back(std::string(cy) + " " + citar(y));
     };
     /* no size and nothing to upscale with: the monitor's. What the sizes were is not decided by this line */
-    const bool native = (w + h + W + H).empty() && filtro != "fsr" && filtro != "nis" && filtro != "sgsr" && filtro != "pixel";
+    const bool native = (w + h + W + H + escala).empty() && filtro != "fsr" && filtro != "nis" && filtro != "sgsr" && filtro != "pixel";
     a["native"] = native ? "1" : "0";
     if (!native) {
       par(w, h, "-w", "-h", "render");
@@ -949,7 +966,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
     if (o.find(hdrGs ? "__NV_DISABLE_EXPLICIT_SYNC=" : "GAMESCOPE_WSI=") != std::string::npos) l.faltaWsi = false;
   a["otros"] = unir(otrosVars);
   /* (v1.18) Neural Forge's wrapper: it comes from NEURAL_FORGE_ENABLE=1 (linea() puts it), it is not a command of one's own */
-  if (r + 1 < c && nombreBase(t[r].texto) == "odysseyvk" && t[r + 1].texto == "juego") r += 2;
+  if (r + 1 < c && nombreBase(t[r].texto) == "odysseyvk" && t[r + 1].texto == "juego") r += 2, l.wrapped = true;
   if (r < c && nombreBase(t[r].texto) == "vkdaedalus-run") {
     a["vkdaedalus_run"] = "1";
     r++;
@@ -1513,10 +1530,10 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
       else j.propios[k] = v;
     }
     /* gamescope without upscaling, which here could be taken for «nothing» (see efectivo()), and at the monitor's with sizes of the game's own */
-    if (nueva.ajustes.count("gamescope") && nueva.ajustes.at("gamescope") == "1") {
-      if (const auto r = j.propios.find("reescalado"); r != j.propios.end() && r->second == "0") j.propios["gamescope"] = "1";
-      if (nueva.ajustes.count("native") && nueva.ajustes.at("native") == "1" && (j.propios.count("render") || j.propios.count("salida"))) j.propios["native"] = "1";
-    }
+    const auto said = [](const Leida &x, const char *k) { const auto it = x.ajustes.find(k); return it == x.ajustes.end() ? std::string() : it->second; };
+    const bool fresh = !hayVieja || said(vieja, "gamescope") != said(nueva, "gamescope") || said(vieja, "reescalado") != said(nueva, "reescalado");
+    if (said(nueva, "gamescope") == "1" && said(nueva, "reescalado") == "0" && fresh) j.propios["gamescope"] = "1";
+    if (said(nueva, "native") == "1" && (!hayVieja || said(vieja, "native") != "1") && (j.propios.count("render") || j.propios.count("salida"))) j.propios["native"] = "1";
     /* (v1.90) what was added there is offered for the lists; what is no longer in the line, not any more */
     for (int k = 0; k < ownlist::kKinds; k++) {
       const char *key = ownlist::about((ownlist::Kind)k).key;
@@ -1557,7 +1574,9 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     for (const auto &[k, v] : l.ajustes) comoEsta[k] = v;
     /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one,
        but it is the one that brings gamescope down, and it has to be written with the variable */
-    if (!l.faltaWsi && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) continue;
+    /* nor one at the monitor's that lacks the wrapper which gives it that size */
+    const bool unwrapped = !l.wrapped && quiero.find("odysseyvk juego") != std::string::npos && isNative(comoEsta);
+    if (!l.faltaWsi && !unwrapped && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) continue;
     if (strTrim(cur) == quiero) continue;
     sal[id] = quiero;
   }

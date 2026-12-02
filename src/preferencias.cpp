@@ -1935,7 +1935,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
         x.tipo = Hud::ItemPanel::Opciones, x.rotulo = label, x.elegido = -1, x.propio = propio(key), x.ayuda = help;
         const bool game = std::strcmp(key, "render") == 0;
         for (const std::string &m : choices) {
-          if (m == (game && native ? std::string() : val(key))) x.elegido = (int)x.opciones.size();
+          if (m.empty() ? game && native : m == val(key) && !(game && native)) x.elegido = (int)x.opciones.size();
           if (m.empty()) {   /* the monitor's */
             const std::string here = nativeSize();
             x.opciones.push_back(idioma::tr("La del monitor"));
