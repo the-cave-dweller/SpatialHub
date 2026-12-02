@@ -394,6 +394,13 @@ int cmdAjustes(int argc, char **argv) {
   }
   /* the pin (experimental branch): pinned on top, without a veil and with the keyboard on demand */
   st.fijado = st.marco ? false : panelFijado();   /* (v1.16) full screen there is no pin */
+  const bool keepWindowFocus = fromPad || !juegoUuid.empty();
+  auto panelKeyboardMode = [&] {
+    const bool editing = !prefs::capturando().empty() || prefs::editandoTexto();
+    if (keepWindowFocus) return editing ? 1 : 0;
+    if (!(st.fijado || ov.hud().enColumna())) return 1;
+    return editing && !ov.tecladoAPedido() ? 1 : 2;
+  };
   /* (v1.16) full screen on the desktop too (Rodolfo: «make the desktop version fullscreen again by
      default»); ODYSSEYVK_PANEL_VENTANA=1 leaves it in the window that moves by its bar */
   st.marcoVentana = st.marco && !haySesion && juegoUuid.empty() && entornoOdyssey("ODYSSEYVK_PANEL_VENTANA");
@@ -470,7 +477,8 @@ int cmdAjustes(int argc, char **argv) {
      exclusive keyboard the game is no longer the active window: it pauses, and in exclusive full screen it minimises
      (MEASURED on 28 Nov with Cyberpunk). The veil has the mouse; the keyboard is only taken while waiting for a shortcut or
      typing in a field. It closes with the cross or with a click outside (Esc belongs to the game) */
-  ov.modoTeclado(!juegoUuid.empty() ? 0 : st.fijado ? 2 : 1);
+  ov.modoTeclado(panelKeyboardMode());
+  if (fromPad) std::printf("[mando] the settings panel leaves keyboard focus with the active window\n");
   if (!juegoUuid.empty() && !st.fijado) {
     /* measured, not assumed: the log says whether the game stopped being the active window */
     for (int i = 0; i < 6; i++) {
@@ -488,7 +496,7 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.18) Over a game, no: that entry is a normal window and KWin, when it appears, makes it the active one. MEASURED on
      28 Nov with Cyberpunk (09:49:58): with the keyboard already in the game, the game stopped being the active one in the
      very second the panel opened, it minimised and the 3D closed after 6 s */
-  if (prefs::leer().enBarraTareas && juegoUuid.empty()) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
+  if (prefs::leer().enBarraTareas && !keepWindowFocus) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
   std::printf("[ajustes] panel puesto en %s (%s) · %d juegos de Steam\n", ov.outputName().c_str(),
               haySesion ? "al doble: hay una sesion 3D" : grande ? "al doble: el marco, como sobre un juego" : "tamano de escritorio", (int)juegos.size());
   std::fflush(stdout);
@@ -1882,11 +1890,8 @@ int cmdAjustes(int argc, char **argv) {
         }
       }
     }
-    /* pinned, the keyboard goes on demand; waiting for a shortcut without the compositor's «on demand», exclusive */
-    if (!juegoUuid.empty())   /* (v1.18) over a game the keyboard is the game's, except when waiting for a shortcut or typing */
-      ov.modoTeclado((!prefs::capturando().empty() || prefs::editandoTexto()) ? 1 : 0);
-    else
-    ov.modoTeclado(!(st.fijado || ov.hud().enColumna()) ? 1 : (((!prefs::capturando().empty() || prefs::editandoTexto()) && !ov.tecladoAPedido()) ? 1 : 2));
+    /* The panel can read the controller while the active window keeps the keyboard. */
+    ov.modoTeclado(panelKeyboardMode());
     /* the keyboard: with a shortcut waiting, the combination goes to it; otherwise, Esc closes the panel (and the other
        keys stay here: the game underneath does not get them) */
     {
@@ -1940,7 +1945,7 @@ int cmdAjustes(int argc, char **argv) {
       idiomaDelAtlas = idioma::actual();
       std::string e;
       if (!ov.hud().buildAtlas(&e)) std::fprintf(stderr, "[ajustes] atlas: %s\n", e.c_str());
-      if (prefs::leer().enBarraTareas && juegoUuid.empty()) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
+      if (prefs::leer().enBarraTareas && !keepWindowFocus) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
       std::printf("[ajustes] idioma: %s\n", idioma::codigo(idiomaDelAtlas));
       std::fflush(stdout);
       rellenar();
@@ -2263,8 +2268,8 @@ int cmdAjustes(int argc, char **argv) {
   }
   ov.tomarTeclado(false);
   ov.hideAsk();
-  /* the game becomes the active window again: it gets the keyboard back and, if it locked it, the cursor */
-  if (!juegoUuid.empty()) {
+  /* The mouse-driven panel returns to the game. A controller-driven panel leaves the current window active. */
+  if (!fromPad && !juegoUuid.empty()) {
     WindowInfo j{};
     wmPanel.waitAndDispatch(0);
     std::string e;

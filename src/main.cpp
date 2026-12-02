@@ -8928,7 +8928,9 @@ static int cmdServe(int argc, char **argv) {
                          idioma::tr("Con gamescope igual: también tiene que ir sin bordes.")};
                   }, now, 4.0);
                 }
-              } else if (now - intentoFoco >= 0.5) {
+              } else if (now - intentoFoco >= 0.5 &&
+                         (!cfg.videoFocus || !videoprofile::youtubeTitle(vid.title) || now - tapadoDesde >= 0.5)) {
+                // Give the stacking repair below time to keep YouTube visible with the browser still focused.
                 intentoFoco = now;
                 std::string e4;
                 const bool pudo = wm.setState(visor.uuid, WindowInfo::Active, true, &e4);
