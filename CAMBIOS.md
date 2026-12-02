@@ -143,6 +143,42 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     - `prueba_screensavers.cpp`: se guarda por escena, las tuberías siempre rodean y una línea vieja se lee igual.
     - `ctl hud`: la fila sale con los tostadores y los engranajes, y no con las tuberías.
   - SIN VER en la GPU, porque había un vídeo en 3D abierto.
+- **Esqueletos bailando, rehechos con el film de 1929** (The Skeleton Dance, de dominio público; los dibujos son nuestros).
+  Rodolfo, con una foto de la escena: «arregla este gráfico de no tiene sentido», «puedes ver el video para pasos», «hacen
+  mas bailes que el que hiciste».
+  - **El xilófono, como en el film**: uno está a cuatro patas, de lado, con la cabeza baja, y sus vértebras son las teclas,
+    más largas junto a la cadera. El otro, detrás, las toca con dos fémures: sube por la espalda hasta el cráneo y vuelve,
+    y se inclina para llegar. La tecla golpeada se hunde, sale un destello y sube una nota. Antes el de abajo tenía las
+    costillas como un muelle, y los palos del otro no le llegaban.
+  - **Nueve pasos en vez de cinco**, sacados del vídeo:
+    - Los de antes: manos en la cadera, pavoneo, rodillas juntas y saltos.
+    - Nuevos: fila que patea con los brazos hacia los hombros de los otros, en cuclillas sacando una pierna, en parejas de
+      la mano dando vueltas, y en fila a cuatro patas que avanza.
+  - **No todos a la vez**: «que no todos hagan lo mismo a la vez, el de la ventana y unos pocos abajo que hagan otro
+    paso». En cada fila, uno de cada seis más o menos baila otro paso; en la fila a cuatro patas no.
+  - **Esqueletos grandes asomándose por los bordes**: «que se asomen esqueletos un poco más grandes o bastante más
+    grandes en los bordes de la pantalla». Cada 13 s uno por la izquierda o la derecha y otro por abajo; agarran el borde
+    con los dedos y miran a los lados. Miden de 2,5 a 5 veces lo que los que se asoman por las ventanas.
+  - **Uno que sube a bailar encima de una ventana**: «que de repente aparezca un esqueleto bailando encima de las
+    ventanas». Cada 11 s, si toca, sale por detrás del borde de arriba de una ventana, baila unos 6 s y se vuelve a
+    esconder. Las ventanas de delante lo tapan. Sale solo con «Detrás: Tus ventanas», fuera de Full 3D.
+  - **Notas en todos los planos**: «music notes floating around the top of the screen too», «que las notas pasen por los
+    distintos planos claro, y tengan tamaños». Flotan por la franja de arriba en los cinco planos. Las cercanas son más
+    grandes y más rápidas, y cada una tiene su tamaño, su color y su balanceo. Las de los planos de atrás pasan por
+    detrás de tus ventanas.
+  - **El búho del film**: «un buho en un arbol en el borde izquierdo como ese se ve bien, igual animado parpadeando».
+    Está en la rama de un árbol que sale del borde izquierdo, delante de una luna llena. La luna va en el plano del fondo,
+    detrás de tus ventanas. Parpadea cada 3,7 s, a veces dos veces seguidas, y de vez en cuando mira a un lado.
+  - PROBADO sin GPU (había un modo Full 3D abierto):
+    - Un banco que traduce el shader a C++ con glm y lo pinta en la CPU sobre un escritorio de prueba con dos ventanas;
+      se miraron los nueve pasos, el xilófono golpe a golpe, el de la ventana, los de los bordes y el búho.
+    - El shader compila con glslang; `prueba_screensavers.cpp` pasa.
+    - En la CPU cuesta de 2 a 4 veces lo de antes (sobre todo el xilófono). SIN MEDIR en la GPU.
+- **Fondos y salvapantallas, encendido de fábrica**: Rodolfo, «que los fondos de pantalla esten activos por default
+  tambien». Si nunca se tocó el interruptor de Ajustes, cuenta como encendido: la página Fondos sale y el servicio vigila
+  los salvapantallas. Quien lo apagó lo sigue teniendo apagado. No elige nada por sí mismo: hasta que se escoja un fondo o
+  un salvapantallas, siguen el del sistema y ninguno. PROBADO con `ctl hud`: sin valor guardado sale la página, y con
+  `fondos = no` no sale.
 
 ## Versión 2.1: el mando en todo el escritorio, el seguimiento de la cabeza 20 veces más ligero y los paquetes compilados (v2.1)
 
