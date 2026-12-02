@@ -178,6 +178,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   carátulas por espera. «En juegos incluso en modo mando solo se muestra el juego activo»: con un juego en marcha no hay
   carrusel. MEDIDO al girar rápido: subir carátulas enteras daba tirones (120 cuadros tarde en 30 s); ahora van a la mitad
   de tamaño y como mucho una por vuelta.
+- **El botón central es del hub, no de Steam.** Rodolfo: «roba el key principal del control a steam, que abra el hub».
+  MEDIDO en tu Steam: apagar «Guide Button Focuses Steam» (Ajustes → Mando) solo añade `"Controller_CheckGuideButton" "0"`
+  en la raíz de tu `localconfig.vdf`. Con el modo mando, el servicio lo apaga solo al cerrarse Steam (como ya hacía con la
+  superposición de los juegos con gamescope): copia de antes en `~/.local/state/odysseyvk/steam/`, comprobando lo escrito
+  y sin tocarlo si Steam lo cambió mientras tanto. `odysseyvk integraciones guia` lo hace en el momento (con Steam
+  cerrado). PROBADO sobre una copia: queda idéntico, byte a byte, a lo que escribió Steam. «El botón central es del hub,
+  no de Steam» (Ajustes → Interfaz, `mando_guia_steam = no`) lo deja como esté. Steam puede seguir abriendo su
+  superposición dentro de un juego que use Steam Input: eso es otro ajuste suyo.
 - **Y es siempre el botón de arriba**: `xpad` (Xbox) da X e Y al revés que la norma del núcleo (la de PlayStation y
   Nintendo); se mira el controlador de cada mando.
 - **Las carátulas en reposo, sin cámara**: «que si se muevan como aqui, pero solo poco agresivo, sin la camara» y «justo como

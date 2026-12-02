@@ -1384,6 +1384,10 @@ T = {
 "Cuadrícula": ("Grid", "Grille", "Raster", "网格", "グリッド"),
 "Carrusel": ("Carousel", "Carrousel", "Karussell", "轮播", "カルーセル"),
 "Girar": ("Spin", "Tourner", "Drehen", "旋转", "回す"),
+"El botón central es del hub, no de Steam": ("The central button is the hub's, not Steam's", "Le bouton central est au hub, pas à Steam", "Die mittlere Taste gehört dem Hub, nicht Steam", "中央按钮归中心面板，不归 Steam", "中央ボタンは Steam ではなくハブのもの"),
+"Apaga en Steam «Guide Button Focuses Steam» (Ajustes → Mando) al cerrarse Steam, con una copia de su configuración en ~/.local/state/odysseyvk/steam. Apagado aquí, el de Steam no se toca.": ("Turns off Steam's “Guide Button Focuses Steam” (Settings → Controller) when Steam closes, keeping a copy of its configuration in ~/.local/state/odysseyvk/steam. Off here, Steam's is left alone.", "Désactive dans Steam « Guide Button Focuses Steam » (Paramètres → Manette) à la fermeture de Steam, avec une copie de sa configuration dans ~/.local/state/odysseyvk/steam. Désactivé ici, celui de Steam n'est pas touché.", "Schaltet in Steam „Guide Button Focuses Steam“ (Einstellungen → Controller) beim Schließen von Steam aus, mit einer Kopie seiner Konfiguration in ~/.local/state/odysseyvk/steam. Hier aus, bleibt die Steam-Einstellung unverändert.", "Steam 关闭时，关掉 Steam 的“Guide Button Focuses Steam”（设置 → 控制器），并在 ~/.local/state/odysseyvk/steam 保留其配置副本。此处关闭则不改动 Steam 的设置。", "Steam を閉じたときに Steam の「Guide Button Focuses Steam」（設定 → コントローラー）をオフにし、設定のコピーを ~/.local/state/odysseyvk/steam に残します。ここでオフなら Steam の設定は変更しません。"),
+"el ajuste del botón Guía de Steam no se toca": ("Steam's Guide button setting is left alone", "le réglage du bouton Guide de Steam n'est pas touché", "die Guide-Tasten-Einstellung von Steam bleibt unverändert", "不改动 Steam 的 Guide 按钮设置", "Steam のガイドボタン設定は変更しません"),
+"al cerrarse Steam, su botón Guía pasa a ser del hub": ("when Steam closes, its Guide button becomes the hub's", "à la fermeture de Steam, son bouton Guide passe au hub", "beim Schließen von Steam gehört die Guide-Taste dem Hub", "Steam 关闭后，其 Guide 按钮归中心面板", "Steam を閉じるとガイドボタンはハブのものになります"),
 }
 
 from traducciones_ru import RU

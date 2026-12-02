@@ -992,7 +992,10 @@ se le suelta lo apretado); lo recupera al cerrarse el hub sin nada apretado, y a
 HID crudo (hidraw) no se corta así. La pulsación que abre el hub sí les llega al juego y a Steam: si Steam abre también su
 superposición, desmarca *Guide Button Focuses Steam* en los ajustes de mando de Steam. En Juegos, en el monitor 3D, sin sesión
 y con el seguimiento de la cabeza puesto, la carátula con el foco se inclina hacia la cara. `mando = no` lo apaga todo;
-`mando_confirmar = derecha` cambia A por B (como en Nintendo).
+`mando_confirmar = derecha` cambia A por B (como en Nintendo). Con el modo mando, el servicio apaga al cerrarse Steam su
+*Guide Button Focuses Steam* (`Controller_CheckGuideButton` en `localconfig.vdf`, con copia en `~/.local/state/odysseyvk/steam/`),
+para que el botón central sea del hub; `mando_guia_steam = no` lo deja como esté y `odysseyvk integraciones guia` lo hace en el
+momento.
 
 ## Servicio que arranca con la sesión
 

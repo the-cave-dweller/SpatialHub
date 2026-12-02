@@ -4110,6 +4110,17 @@ static int cmdIntegraciones(int argc, char **argv) {
     std::printf("OdysseyVK: %s\n", integ::linea(a, l.nfExe, l.nfGpu, l.makoRender).c_str());
     return 0;
   }
+  /* (1.98) `integraciones guia`: Steam no longer takes the controller's central button (its «Guide Button Focuses Steam»), now, with Steam
+     closed: it is the hub's */
+  if (que == "guia" || que == "guide") {
+    const int antes = integ::guiaDeSteam();
+    std::string resp, errG;
+    const bool ok = integ::quitarGuiaASteam(&resp, &errG);
+    std::printf("Steam %s · %s%s%s\n", antes == 1 ? "took the central button" : antes == 0 ? "did not take the central button" : "unknown",
+                ok ? "now it does not (Controller_CheckGuideButton = 0)" : "not changed", errG.empty() ? "" : ": ", errG.c_str());
+    if (!resp.empty()) std::printf("copy of before: %s\n", resp.c_str());
+    return ok ? 0 : 1;
+  }
   /* (v1.34) `integraciones superposicion`: turns it on now, with Steam closed */
   if (que == "superposicion" || que == "overlay") {
     std::string resp, errS;
@@ -8322,6 +8333,17 @@ static int cmdServe(int argc, char **argv) {
               std::printf("[serve] integraciones: superposicion de Steam encendida en %s (va con gamescope y sin ella Steam no le activa el mando)\n",
                           id.c_str());
             if (!errS.empty()) std::printf("[serve] integraciones: no se pudo encender la superposicion: %s\n", errS.c_str());
+            /* (1.98) with the controller mode, Steam does not take its central button: it opens the hub (Rodolfo: «roba el key principal del
+               control a steam, que abra el hub»). `mando_guia_steam = no` (or `mando = no`) leaves Steam's setting as it is */
+            const auto conf = ajuste::leerServeConf();
+            const auto mo = conf.find("mando"), mg = conf.find("mando_guia_steam");
+            if ((mo == conf.end() || mo->second != "no") && (mg == conf.end() || mg->second != "no") && integ::guiaDeSteam() == 1) {
+              std::string respG, errG;
+              if (integ::quitarGuiaASteam(&respG, &errG))
+                std::printf("[serve] mando: Steam no longer takes the central button, it is the hub's (Controller_CheckGuideButton = 0; copy: %s)\n", respG.c_str());
+              else
+                std::printf("[serve] mando: Steam's central button could not be switched off: %s\n", errG.c_str());
+            }
             std::fflush(stdout);
           }
         }
