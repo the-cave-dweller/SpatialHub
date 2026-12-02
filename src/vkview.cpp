@@ -3070,7 +3070,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   screensavers::Choice deskSaver;
   bool saverOut = false;
   IdleWatch deskIdle;
+  bool deskFondos = false;   /* (1.98) «Fondos y salvapantallas», in Ajustes: without it, nothing of this */
   auto wallpaperNow = [&] {
+    if (!deskFondos) {
+      deskVideo.clear();
+      return (int)desk3d::kPlain;
+    }
     const wallpaper::Choice c = wallpaper::of(deskKey);
     deskVideo = c.on && c.mode == wallpaper::kVideo && wallpaper::isStereo(c) ? c.file : std::string();
     deskLoop = c.loop;
@@ -3078,7 +3083,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     return b == desk3d::kMoving && !deskVideo.empty() ? (int)desk3d::kStereo : b;   /* the network has nothing to do with it */
   };
   if (opts.desktop) {
-    deskOptions = desk3d::options(ajuste::leerServeConf());
+    const auto conf = ajuste::leerServeConf();
+    deskOptions = desk3d::options(conf);
+    deskFondos = conf.count("fondos") && conf.at("fondos") == "si";
     deskBackdrop = wallpaperNow();
     std::printf("[full3d] depth %d %%, head %d %%, videos %s, wallpaper %d\n", deskOptions.depth, deskOptions.head, deskOptions.videos ? "with theirs" : "flat", deskBackdrop);
     std::string idleErr;
@@ -6467,7 +6474,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             return ::stat(f.c_str(), &s) == 0 ? s.st_mtime : 0;
           };
           const time_t t = at(wallpaper::keptFile()) + at(screensavers::keptFile());
-          if (t != seen || now - t0 < 5.0) deskBackdrop = wallpaperNow(), desk.choose(deskOptions, deskBackdrop), deskSaver = screensavers::of(deskKey);
+          const auto conf = ajuste::leerServeConf();
+          const bool fondos = conf.count("fondos") && conf.at("fondos") == "si";
+          if (t != seen || fondos != deskFondos || now - t0 < 5.0) {
+            deskFondos = fondos;
+            deskBackdrop = wallpaperNow(), desk.choose(deskOptions, deskBackdrop), deskSaver = screensavers::of(deskKey);
+            if (!deskFondos) deskSaver.on = false;
+          }
           seen = t;
           const char *secs = std::getenv("ODYSSEYVK_SAVER_SECONDS");   /* tests */
           const int wait = secs ? std::max(1, std::atoi(secs)) * 1000 : deskSaver.after * 60000;

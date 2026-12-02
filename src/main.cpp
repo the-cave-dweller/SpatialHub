@@ -35,6 +35,8 @@
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
 #include "wallpaper.h"   /* (v1.96) */
+#include "saver.h"       /* (1.98) the screen savers */
+#include "pantallas.h"
 #include "service.h"     /* (v1.95) the service under any init system */
 #include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
 #include "marca.h"       /* (v1.18) SpatialHub and ShaderHub */
@@ -7564,7 +7566,7 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* (2.0) the screen savers (saver.h), in a thread of their own */
+    /* (1.98) the screen savers (saver.h), in a thread of their own */
     if (!dry) {
       static std::atomic<bool> busy{false};
       static std::mutex ownLock;
@@ -7582,6 +7584,9 @@ static int cmdServe(int argc, char **argv) {
                       [] {
                         std::vector<SaverKeeper::Screen> out;
                         std::lock_guard<std::mutex> g(ownLock);
+                        const auto conf = ajuste::leerServeConf();   /* only with «Fondos y salvapantallas» on */
+                        const auto on = conf.find("fondos");
+                        if (on == conf.end() || on->second != "si") return out;
                         for (const pantallas::Pantalla &p : pantallas::lista()) out.push_back({p.conector, pantallas::keyOf(p.conector), p.conector == own});
                         return out;
                       },
@@ -9319,7 +9324,7 @@ int main(int argc, char **argv) {
                                                : runViewerVk(o, SourceKind::Capture);
 #endif
   }
-  if (cmd == "screensaver") {   /* (2.0) saver.h */
+  if (cmd == "screensaver") {   /* (1.98) saver.h */
     if (!entorno::desktop(entorno::mira())) {
       std::fprintf(stderr, "the screen savers cannot be done on this desktop (odysseyvk entorno says why)\n");
       return 1;

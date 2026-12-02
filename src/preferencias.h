@@ -44,7 +44,7 @@ std::vector<Juego> juegosSteam(bool conCaratulas = true);
 /* (v1.72) the cover as Steam keeps it (600 x 900), RGBA; false if there is none (or without libjpeg). It may go on another thread */
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h);
 /* (v1.77) the card's back button, in what was opened from a cover */
-void panelClosed();   /* (2.0) the panel is no longer in sight */
+void panelClosed();   /* (1.98) the panel is no longer in sight */
 void backToGames();
 /* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. */
 bool lanzarJuego(const std::string &id, std::string *err = nullptr, const std::string &connector = std::string());
@@ -74,6 +74,7 @@ struct Valores {
   bool desenfoque = true;              /* `desenfoque = no`: without blurring what is behind the settings panel (v1.18) */
   bool desenfoqueSiempre = false;      /* `desenfoque = siempre`: over a game or over the 3D too (by default, only on the desktop) */
   bool enBandeja = true;               /* `bandeja = no`: without an icon in the system tray (v1.03) */
+  bool fondos = false;                 /* (1.98) `fondos = si`: the Fondos tab, a video as wallpaper and the screen savers */
   std::vector<std::pair<std::string, std::string>> recordadas;   /* application -> mode */
   /* the experimental branch (Experimental tab) */
   std::string expRed = "cuadrado";   /* `exp_red`: cuadrado | 518 | 770 | 1022 */

@@ -249,5 +249,7 @@ struct Recording {
 Recording recording();
 /* every screen, its own wallpaper back; before uninstalling */
 void restoreAll();
+/* (1.98) «Fondos y salvapantallas» turned off: Plasma's own on each screen, keeping what was chosen; on again, what was chosen */
+void showAll(bool on);
 
 }  // namespace wallpaper
