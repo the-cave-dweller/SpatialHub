@@ -1523,6 +1523,9 @@ T = {
 "Del mando": ("The controller's", "Celui de la manette", "Das des Controllers", "手柄的", "コントローラーの"),
 "El del sistema es el del escritorio; el del hub es más grande, del color del modo y sale de la pantalla sobre el 3D; el del mando es el redondo que mueve el stick derecho. Se nota al momento.": ("The system's is the desktop's; the hub's is bigger, in the mode's colour, and stands out of the screen over the 3D; the controller's is the round one the right stick moves. It changes at once.", "Celui du système est celui du bureau ; celui du hub est plus grand, de la couleur du mode, et sort de l'écran sur la 3D ; celui de la manette est le rond que déplace le stick droit. Le changement est immédiat.", "Das des Systems ist das des Desktops; das des Hubs ist größer, in der Farbe des Modus, und tritt über dem 3D aus dem Bildschirm; das des Controllers ist der runde, den der rechte Stick bewegt. Es ändert sich sofort.", "系统的就是桌面的；中心面板的更大、使用模式颜色，并在 3D 上从屏幕中凸出；手柄的是右摇杆移动的圆点。立即生效。", "システムのはデスクトップのもの。ハブのは大きく、モードの色で、3D の上で画面から飛び出します。コントローラーのは右スティックで動かす丸いもの。すぐに反映されます。"),
 "Cursor: el del mando": ("Cursor: the controller's", "Curseur : celui de la manette", "Zeiger: der des Controllers", "光标：手柄的", "カーソル：コントローラーの"),
+"Su cursor en el escritorio al usar el mando": ("Its cursor on the desktop when using the controller", "Son curseur sur le bureau avec la manette", "Sein Zeiger auf dem Desktop mit dem Controller", "使用手柄时在桌面上用它的光标", "コントローラー使用中はデスクトップでもこのカーソル"),
+"el escritorio queda con su cursor": ("the desktop keeps its own cursor", "le bureau garde son curseur", "der Desktop behält seinen Zeiger", "桌面保留自己的光标", "デスクトップは元のカーソルのまま"),
+"con el mando, el escritorio lleva el cursor elegido": ("with the controller, the desktop takes the chosen cursor", "avec la manette, le bureau prend le curseur choisi", "mit dem Controller nimmt der Desktop den gewählten Zeiger", "使用手柄时，桌面使用所选光标", "コントローラー使用中、デスクトップは選んだカーソルになります"),
 }
 
 from traducciones_ru import RU

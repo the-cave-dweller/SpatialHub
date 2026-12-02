@@ -9030,6 +9030,20 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     wv.setHudState(rig.hud());
     /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the
        same colour (cursor3d.h) */
+    /* (2.0) its colour now, for the desktop's cursor while the controller is its mouse (the service's DeskCursor): every 2 s, RRGGBB in the
+       state's `acento-cursor` (the service takes it as long as it is fresh) */
+    {
+      static double toldAt = -10.0;
+      if (glfwGetTime() - toldAt >= 2.0) {
+        toldAt = glfwGetTime();
+        float tone[3];
+        ui.hud.cursorAccent(tone);
+        if (FILE *f = std::fopen(rutaEstadoOdyssey("acento-cursor").c_str(), "we")) {
+          std::fprintf(f, "%02x%02x%02x\n", (int)(tone[0] * 255.0f + 0.5f), (int)(tone[1] * 255.0f + 0.5f), (int)(tone[2] * 255.0f + 0.5f));
+          std::fclose(f);
+        }
+      }
+    }
     static bool hubCursor = false;
     if (hubCursor && !Overlay::bigCursor()) {   /* (v1.59) back to the desktop's */
       hubCursor = false;

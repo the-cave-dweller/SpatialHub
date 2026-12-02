@@ -685,6 +685,7 @@ Valores leer() {
   }
   v.tecladoCampo = de("teclado_lugar") == "campo";
   v.mandoColumna = si(de("mando_columna"), true);
+  v.mandoCursor = si(de("mando_cursor"), false);
   auto appids = [&](const char *key, std::vector<std::string> &to) {   /* (v1.74) */
     std::istringstream ids(de(key));
     for (std::string one; ids >> one;)
@@ -1069,6 +1070,9 @@ void opcionesMando(std::vector<std::string> &rotulos, std::vector<bool> &marcada
   pon(idioma::tr("Devolver el botón central a Steam"), "guia_a_steam", v.guiaASteam, sin);
   pon(idioma::tr("El mando como ratón en el escritorio"), "mando_raton", v.mandoRaton, sin);
   pon(idioma::tr("Sus botones en el borde derecho"), "mando_columna", v.mandoColumna, sin || !v.mandoRaton);
+  /* (2.0) the cursor chosen in Ajustes (the hub's or the controller's) on the desktop while the controller is its mouse; with the system's
+     there is nothing to change */
+  pon(idioma::tr("Su cursor en el escritorio al usar el mando"), "mando_cursor", v.mandoCursor, sin || !v.mandoRaton || v.cursorEstilo == 0);
   if (keyboardCan()) {
     pon(idioma::tr("Teclado en pantalla"), "teclado_mando", teclado, sin);
     pon(idioma::tr("Teclado abajo: la ventana sube"), "teclado_lugar:abajo", !v.tecladoCampo, sin || !teclado);
@@ -6870,6 +6874,11 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     const bool on = keyboardOn(v);
     if (!fija("teclado_mando", on ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(on ? "el teclado en pantalla ya no sale con el mando" : "el teclado en pantalla sale con el mando");
+    return true;
+  }
+  if (id == "mando_cursor") {   /* (2.0) the service looks at serve.conf */
+    if (!fija("mando_cursor", v.mandoCursor ? "no" : "si")) return false;
+    if (aviso) *aviso = idioma::tr(v.mandoCursor ? "el escritorio queda con su cursor" : "con el mando, el escritorio lleva el cursor elegido");
     return true;
   }
   if (id == "mando_columna") {
