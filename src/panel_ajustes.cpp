@@ -972,6 +972,7 @@ int cmdAjustes(int argc, char **argv) {
             std::fflush(stdout);
             const std::string pest = std::to_string(st.pestana);
             char *const av[] = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str(), nullptr};
+            prefs::panelClosed();
             ::execv(exe, av);
             std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
           }

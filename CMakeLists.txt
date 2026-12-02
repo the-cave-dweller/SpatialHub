@@ -85,6 +85,8 @@ set(SP_FILES
   "hud.frag|hudFragSpv"
   "cursor.frag|cursorFragSpv"
   "native_out.frag|nativeOutFragSpv"
+  "mesh.vert|meshVertSpv"
+  "mesh.frag|meshFragSpv"
   "efx_prof.frag|efxProfFragSpv"
 )
 set(SP_GEN "")
@@ -103,6 +105,15 @@ foreach(entry ${SP_FILES})
     COMMAND ${CMAKE_COMMAND} -DSRC=${spv} -DNAME=${variable} -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
     DEPENDS "${CMAKE_SOURCE_DIR}/shaders/${archivo}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
     COMMENT "compilando shaders/${archivo} a SPIR-V")
+  list(APPEND SP_GEN "${hdr}")
+endforeach()
+# (1.98) the screen savers that go inside the program: already compiled (tools/screensavers.py)
+foreach(n bubbles snow stars lights ball recorded)
+  set(hdr "${SP_DIR}/${n}_spv.h")
+  add_custom_command(
+    OUTPUT "${hdr}"
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/screensavers/1/${n}.spv -DNAME=${n}Spv -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/screensavers/1/${n}.spv" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
 add_custom_target(shaders ALL DEPENDS ${SP_GEN})
@@ -212,6 +223,14 @@ if(WAYLAND_CLIENT_FOUND)
     else()
       message(STATUS "sin fractional-scale/viewporter: la superposicion usara la escala entera del monitor")
     endif()
+    # (1.98) how long the computer has not been used, for the screen savers
+    find_file(EXT_IDLE_XML NAMES ext-idle-notify-v1.xml
+              PATHS /usr/share/wayland-protocols/staging/ext-idle-notify /usr/local/share/wayland-protocols/staging/ext-idle-notify)
+    if(EXT_IDLE_XML)
+      set(PROTO_XML_ext-idle-notify-v1 ${EXT_IDLE_XML})
+      list(APPEND PROTO_PROTOCOLS ext-idle-notify-v1)
+      add_compile_definitions(HAVE_IDLE_NOTIFY=1)
+    endif()
     foreach(p ${PROTO_PROTOCOLS})
       add_custom_command(
         OUTPUT ${PROTO_DIR}/${p}-client-protocol.h ${PROTO_DIR}/${p}-protocol.c
@@ -268,6 +287,8 @@ add_executable(odysseyvk
   src/vkdev.cpp
   src/vkprobe.cpp
   src/vkweave.cpp
+  src/scene_pass.cpp
+  src/wallvideo.cpp
   src/vkui.cpp
   src/session.cpp
   src/vkview.cpp
@@ -296,7 +317,7 @@ add_dependencies(odysseyvk shaders fuentes)
 target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 
 if(WAYLAND_CLIENT_FOUND)
-  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
+  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/saver_windows.cpp ${PLAT}/desk_panels.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
     target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)
@@ -439,10 +460,10 @@ install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 # it if it is next to `odysseyvk`; otherwise, `odysseyvk ajustes`.
 if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
-                 src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/service.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
+                 src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
                  src/efectos.cpp
                  ${PROTO_GEN})
-  add_dependencies(odysseyvk-panel fuentes)
+  add_dependencies(odysseyvk-panel fuentes shaders)
   target_compile_definitions(odysseyvk-panel PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}" HAVE_WAYLAND_WM=1)
   target_include_directories(odysseyvk-panel PRIVATE src ${PROTO_DIR} ${SP_DIR} ${WAYLAND_CLIENT_INCLUDE_DIRS})
   target_link_libraries(odysseyvk-panel PRIVATE reshadefx ${WAYLAND_CLIENT_LIBRARIES} pthread m)

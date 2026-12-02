@@ -41,6 +41,9 @@ inline bool tiene(const std::set<std::string> &s, const char *k) { return s.coun
 /* the service (turning 3D on by itself) needs to know which windows there are, and that is only done for KWin */
 inline bool servicioPuede(const Visto &v) { return v.wayland && tiene(v.globales, "org_kde_plasma_window_management"); }
 
+/* (1.98) the wallpapers and the screen savers: Plasma, and knowing where the windows are */
+inline bool desktop(const Visto &v) { return servicioPuede(v) && tiene(v.globales, "zwlr_layer_shell_v1"); }
+
 inline std::vector<Funcion> evalua(const Visto &v) {
   std::vector<Funcion> f;
   const auto &g = v.globales;

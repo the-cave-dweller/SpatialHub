@@ -43,6 +43,7 @@ std::vector<Juego> juegosSteam(bool conCaratulas = true);
 /* (v1.72) the cover as Steam keeps it (600 x 900), RGBA; false if there is none (or without libjpeg). It may go on another thread */
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h);
 /* (v1.77) the card's back button, in what was opened from a cover */
+void panelClosed();   /* (1.98) the panel is no longer in sight */
 void backToGames();
 /* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. */
 bool lanzarJuego(const std::string &id, std::string *err = nullptr, const std::string &connector = std::string());
