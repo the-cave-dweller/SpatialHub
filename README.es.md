@@ -21,6 +21,9 @@ Vulkan.
 
 ¿Ya lo tienes? `odysseyvk update`, o la opción *Versión* del panel. [Todo lo de la 2.0](docs/REFERENCIA.md#lo-nuevo-de-la-20).
 
+**Lo nuevo de la 2.2:** salvapantallas en 3D que vuelan hacia ti mientras tus ventanas se apartan, los esqueletos bailando
+rehechos con el film de 1929, y fondos y salvapantallas encendidos de fábrica. [Más abajo](#salvapantallas-en-3d-y-fondos-que-se-mueven).
+
 <p align="center"><img src="docs/img/readme/es/videos.svg" width="960" alt="Nuevo: los vídeos llevan reescalado con FSR 1, generación de cuadros hasta x4, ShaderBeam y efectos de ReShade"></p>
 
 Cualquier vídeo a pantalla completa, en el navegador o en un reproductor: sin configurar nada, y cada cosa con su interruptor.
@@ -83,6 +86,32 @@ Déjalo quieto y tus juegos pasan al frente; dentro de uno, el que estás jugand
 <p align="center"><img src="docs/img/readme/es/wide.svg" width="960" alt="En un monitor ultrawide, 21:9 o 32:9, tus juegos van siempre a la vista en una mitad del hub y las demás pestañas en la otra; sin tocar nada, 9 carátulas en 16:9, 11 en 21:9 y 15 en 32:9; resoluciones a la forma de tu pantalla, y la vista previa sigue entera"></p>
 
 ¿Un monitor ultrawide? Tus juegos se quedan a la vista en una mitad y todo lo demás va en la otra, sin cambiar de pestaña.
+
+## Salvapantallas en 3D, y fondos que se mueven
+
+<p align="center"><img src="docs/img/readme/screensavers.png" width="960" alt="Los esqueletos bailando: dos tocan el xilófono en la espalda de otro, los demás bailan en filas a distintas profundidades, uno grande se asoma por el borde, las notas flotan arriba y un búho parpadea en su árbol delante de la luna"></p>
+
+Cada monitor tiene su salvapantallas, que se elige en *Fondos*. En el Odyssey 3D cada plano va a su profundidad.
+
+- **Sólidos que vuelan hacia ti:** los tostadores voladores, y ahora engranajes, supercuádricas, poliedros, bolas de
+  pinchos y nudos. Son figuras nuestras, hechas con matemáticas, a partir de los mejores en 3D de XScreenSaver.
+- **Tu escritorio sigue detrás:** lo que vuela viene hacia ti y tus ventanas se apartan de su camino. Con *Quién esquiva*
+  puedes dejarlas quietas, y que los sólidos las rodeen.
+- **Las tuberías** crecen en cinco planos y rodean tus ventanas.
+- **Los esqueletos bailando, rehechos con el film de 1929:**
+  - dos tocan el xilófono en la espalda de otro;
+  - las filas bailan nueve pasos distintos;
+  - los grandes se asoman por los bordes de la pantalla, y uno sube a bailar encima de una ventana;
+  - las notas flotan por todos los planos, y un búho parpadea en su árbol delante de la luna.
+- Y además: burbujas, nieve, estrellas, luces, pingüinos y gatitos que andan sobre tus ventanas, y más.
+
+O un vídeo, el que tengas:
+- **De fondo de pantalla**, en bucle o no, en cualquier monitor. Es un fondo de Plasma, así que tus iconos, widgets y
+  paneles quedan encima.
+- **De salvapantallas**: el vídeo del fondo, u otro.
+
+Un vídeo 3D de lado a lado es un fondo en 3D en el Full 3D mode, y el fondo del sistema también puede tener relieve. Los dos
+vienen encendidos de fábrica: hasta que elijas algo, sigue el fondo del sistema y ningún salvapantallas.
 
 ## El mando, en todo el escritorio
 
