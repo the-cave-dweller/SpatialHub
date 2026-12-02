@@ -422,6 +422,18 @@ public:
        capsule while it is on (1 to 3, as above; 5 = the performance mode) */
     bool oemAsk = false, oemPill = false;
     int oemBase = 0;
+    /* (1.98) the one-time offer of MAKO FG the first time the interface opens (mako_offer.h), in the middle of the panel and
+       on top of it: HitMakoInstall (its main button: install, retry or, once installed, close) and HitMakoSkip */
+    struct MakoOffer {
+      enum Phase { Offered, Downloading, Installed, Failed };
+      bool on = false;
+      Phase phase = Offered;
+      bool layer = false;      /* MAKO's layer is on the machine: MAKO FG is all that is missing */
+      long done = 0, total = 0;   /* bytes, while downloading */
+      long megas = 19;
+      std::string error;       /* Failed: why, in the interface language */
+    };
+    MakoOffer makoOffer;
     bool dlssLive = false;
     int preajuste = -1;
     bool menuRendimiento = false;
@@ -638,6 +650,9 @@ public:
     HitPanelTesela,    /* (v1.16) una tesela chica de los lados: `sub` = cual (State::teselas) */
     HitPanelVolver,    /* (v1.16) la flecha de volver a la pastilla, junto al aspa */
     HitPanelStore,     /* (1.98) a store's icon next to Juegos' title: `sub` = its place in State::stores */
+    HitMakoInstall,    /* (1.98) the MAKO FG offer (State::MakoOffer): its main button, the other one and the rest of the screen */
+    HitMakoSkip,
+    HitMakoBox,
     /* (v1.18) the frame generation: the menu, and its options: row * 8 + the option, from HitFgOpcion0. Row 5 is the button that
        installs MAKO FG. (v1.69) the FPS box is only looked at: the menu comes out of the right edge of the screen */
     HitFgFondo,
@@ -1100,6 +1115,8 @@ private:
   void drawOemAsk(int vw, int vh);   /* (v1.48) */
   Rect btnOem_{-10.0f, -10.0f, 0.0f, 0.0f}, oemBox_{-10.0f, -10.0f, 0.0f, 0.0f}, oemYes_{-10.0f, -10.0f, 0.0f, 0.0f},
       oemNo_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */
+  void drawMakoOffer(int vw, int vh);   /* (1.98) State::MakoOffer, over the panel */
+  Rect makoBox_{-10.0f, -10.0f, 0.0f, 0.0f}, makoMain_{-10.0f, -10.0f, 0.0f, 0.0f}, makoSkip_{-10.0f, -10.0f, 0.0f, 0.0f};
   void drawFpsPreview(const Rect &menu);   /* (v1.38) */
   void pillAccent(float out[3]) const;     /* (v1.40) */
 public:

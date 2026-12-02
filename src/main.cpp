@@ -35,6 +35,7 @@
 #include "accounts.h"
 #include "fg_memory.h"
 #include "mako.h"   /* (v1.18) `odysseyvk mako`: MAKO FG */
+#include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `odysseyvk efectos`: the ReShade effects */
 #include "efectos_vk.h"
 #include "bandeja.h"
@@ -4816,6 +4817,19 @@ static int cmdHudSelfTest(int argc, char **argv) {
       if (const size_t eq = m.find('='); eq != std::string::npos && std::sscanf(m.c_str() + eq + 1, "%dx%d", &mw, &mh) == 2) hud.state().modes.push_back({m.substr(0, eq), {mw, mh}});
     }
     prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
+    /* (1.98) ODYSSEYVK_HUD_MAKO=offer|downloading|done|failed: the MAKO FG offer of the first opening (mako_offer.h) in that
+       phase, with MAKO's layer on the machine; «-nomako» after it, without it */
+    if (const char *mo = std::getenv("ODYSSEYVK_HUD_MAKO")) {
+      const std::string m = mo;
+      Hud::State::MakoOffer &offer = hud.state().makoOffer;
+      makooffer::start(offer);
+      offer.layer = m.find("-nomako") == std::string::npos;
+      mako::Instalacion in;   /* what `odysseyvk mako instalar` would have noted */
+      if (m.rfind("downloading", 0) == 0) in.enMarcha = true, in.hecho = 8000000, in.total = mako::bytesGenerador();
+      else if (m.rfind("done", 0) == 0) in.lista = true;
+      else if (m.rfind("failed", 0) == 0) in.error = std::string(idioma::tr("sin conexión: no se llegó a Hugging Face")) + " (curl 6)";
+      makooffer::follow(offer, in, 0, 0);
+    }
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
     /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open (2.0: or mando, the controller's) */
