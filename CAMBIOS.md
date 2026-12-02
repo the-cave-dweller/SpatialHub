@@ -8,6 +8,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - En un panel configurado para esquivar ventanas, Plasma puede seguir mostrándolo aunque una ventana ocupe parte de su área.
   Full 3D mantiene esa zona en el plano de la pantalla y suaviza la profundidad alrededor, para evitar que el paralaje parta el panel.
   Plasma sigue decidiendo cuándo mostrarlo u ocultarlo.
+- Al arrastrar una ventana, Full 3D actualiza su contorno con los avisos de posición de KWin. El suavizado queda cerca del borde
+  y se retira antes al soltarla. Las ventanas gelatinosas y los cambios de tamaño conservan el margen para sus animaciones.
 
 ## Versión 1.19: el reescalado de los vídeos, la depuración de ShaderBeam y la generación de cuadros que se ajusta sola (v1.19)
 

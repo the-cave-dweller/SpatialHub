@@ -99,7 +99,9 @@ public:
      ended up above the video (there is no way to "activate" a window). */
   bool stackingOrder(std::vector<std::string> *uuids, std::string *err = nullptr);
 
-  void setOnChange(std::function<void()> fn);
+  /* Layout watchers also need stacking and window state changes. Geometry is consumed separately so a drag need not re-query the order. */
+  void setOnChange(std::function<void()> fn, bool watchLayout = false);
+  bool takeGeometryChanged();
 
   const std::string &lastError() const { return err_; }
 

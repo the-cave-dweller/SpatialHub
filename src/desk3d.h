@@ -36,6 +36,11 @@ struct Window {
   int x = 0, y = 0, w = 0, h = 0;
   bool active = false, above = false;   /* it has the focus; it is always on top (it stays on the plane) */
   bool dodges = false;   /* a Plasma panel configured to hide when a window overlaps it */
+
+  bool operator==(const Window &other) const {
+    return uuid == other.uuid && x == other.x && y == other.y && w == other.w && h == other.h &&
+           active == other.active && above == other.above && dodges == other.dodges;
+  }
 };
 
 /* ---- the screens ---- */
@@ -167,29 +172,32 @@ struct Depths {
 };
 
 constexpr double kOutline = 1.0;
-/* ---- what KWin draws out of its place ---- Rodolfo: «checa que no se rompa con wobbly windows». While a window moves or changes size its picture is
-   not where its rectangle says: the wobbly windows bend and lag behind it, and a maximize travels. A cut along the rectangle would go through the
-   picture. So while it moves, and a while after, its edge is not a cut but a ramp that goes out of it: what is drawn outside is bent a
-   little instead of torn. `loose`: how much, from 0 (still, the edge is a cut) to 1 */
-constexpr double kLooseHold = 0.75, kLooseOut = 0.35, kLooseReach = 110.0;   /* the desktop's points the ramp reaches */
+/* Ordinary drags only need a small margin for capture and geometry arriving on different frames.
+   A larger margin covers KWin's wobbly windows and size animations that can draw outside the frame. */
+constexpr double kDragHold = 0.025, kDragOut = 0.085, kDragReach = 20.0;
+constexpr double kLooseHold = 0.75, kLooseOut = 0.35, kLooseReach = 110.0;
 struct Moves {
-  struct Seen { int x, y, w, h; double at; };
+  struct Seen { int x, y, w, h; double at, resizedAt; };
   std::map<std::string, Seen> seen;
-  std::map<std::string, double> loose;
-  /* true while some edge is not a cut */
-  bool step(const std::vector<Window> &stack, double now) {
+  std::map<std::string, double> loose;   /* each edge's margin, in logical desktop pixels */
+  /* True when an edge margin changes and the map needs painting. */
+  bool step(const std::vector<Window> &stack, double now, bool wobbly = false) {
     for (auto it = seen.begin(); it != seen.end();)
       it = std::any_of(stack.begin(), stack.end(), [&](const Window &w) { return w.uuid == it->first; }) ? std::next(it) : seen.erase(it);
-    loose.clear();
+    std::map<std::string, double> next;
     for (const Window &w : stack) {
       if (w.above) continue;
-      const auto it = seen.find(w.uuid);
-      if (it == seen.end()) seen[w.uuid] = {w.x, w.y, w.w, w.h, -10.0};
-      else if (it->second.x != w.x || it->second.y != w.y || it->second.w != w.w || it->second.h != w.h) it->second = {w.x, w.y, w.w, w.h, now};
-      const double still = now - seen[w.uuid].at, l = 1.0 - (still - kLooseHold) / kLooseOut;
-      if (l > 0.0) loose[w.uuid] = std::min(1.0, l);
+      Seen &last = seen.try_emplace(w.uuid, Seen{w.x, w.y, w.w, w.h, -10.0, -10.0}).first->second;
+      const bool resized = last.w != w.w || last.h != w.h;
+      if (resized || last.x != w.x || last.y != w.y) last = {w.x, w.y, w.w, w.h, now, resized ? now : last.resizedAt};
+      const bool animated = wobbly || now - last.resizedAt < kLooseHold + kLooseOut;
+      const double hold = animated ? kLooseHold : kDragHold, fade = animated ? kLooseOut : kDragOut;
+      const double l = std::clamp(1.0 - (now - last.at - hold) / fade, 0.0, 1.0);
+      if (l > 0.0) next[w.uuid] = (animated ? kLooseReach : kDragReach) * l;
     }
-    return !loose.empty();
+    const bool changed = loose != next;
+    loose.swap(next);
+    return changed;
   }
 };
 /* the effects that take the windows out of their place all at once: with them the desktop goes flat, and comes back after */
@@ -245,19 +253,21 @@ inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int
     const int y0 = at(std::floor((w.y - kOutline - oy) * mh / sh + 1e-6), mh), y1 = at(std::ceil((w.y + w.h + kOutline - oy) * mh / sh - 1e-6), mh);
     const uint8_t v = (uint8_t)std::lround(255.0 * std::max(0.0, std::min(1.0, it->second)));
     if (const auto l = loose ? loose->find(w.uuid) : std::map<std::string, double>::const_iterator(); loose && l != loose->end()) {   /* the ramp around it */
-      const double rx = kLooseReach * l->second * mw / sw, ry = kLooseReach * l->second * mh / sh;
+      const double rx = l->second * mw / sw, ry = l->second * mh / sh;
+      const double invX = 1.0 / std::max(1e-6, rx), invY = 1.0 / std::max(1e-6, ry);
       const int ix = (int)std::ceil(rx), iy = (int)std::ceil(ry);
       for (int y = std::max(0, y0 - iy); y < std::min(mh, y1 + iy); y++) {
-        const double dy = y < y0 ? (y0 - y) / std::max(1e-6, ry) : y >= y1 ? (y - y1 + 1) / std::max(1e-6, ry) : 0.0;
+        const double dy = y < y0 ? (y0 - y) * invY : y >= y1 ? (y - y1 + 1) * invY : 0.0;
         for (int x = std::max(0, x0 - ix); x < std::min(mw, x1 + ix); x++) {
           if (y >= y0 && y < y1 && x == x0) x = std::max(x, x1);   /* inside it there is no ramp */
           if (x >= std::min(mw, x1 + ix)) break;
-          const double dx = x < x0 ? (x0 - x) / std::max(1e-6, rx) : x >= x1 ? (x - x1 + 1) / std::max(1e-6, rx) : 0.0;
-          const double far = std::sqrt(dx * dx + dy * dy);
-          if (far >= 1.0) continue;
+          const double dx = x < x0 ? (x0 - x) * invX : x >= x1 ? (x - x1 + 1) * invX : 0.0;
+          const double distance2 = dx * dx + dy * dy;
+          if (distance2 >= 1.0) continue;
           uint8_t &under = map[(size_t)y * mw + x];
-          const double s = 1.0 - far * far * (3.0 - 2.0 * far);
-          if (v > under) under = (uint8_t)std::lround(under + (v - under) * s);
+          if (v <= under) continue;
+          const double s = 1.0 - distance2 * (3.0 - 2.0 * std::sqrt(distance2));
+          under = (uint8_t)std::lround(under + (v - under) * s);
         }
       }
     }
