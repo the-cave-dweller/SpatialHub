@@ -96,6 +96,8 @@ Cada monitor tiene su salvapantallas, que se elige en *Fondos*. En el Odyssey 3D
 - **Sólidos que vuelan hacia ti:** los tostadores voladores, y ahora engranajes, supercuádricas, poliedros, bolas de
   pinchos y nudos. Son figuras nuestras, hechas con matemáticas, a partir de los mejores en 3D de XScreenSaver.
 
+  <p align="center"><img src="docs/img/readme/toasters-windows.png" width="900" alt="Tostadoras cromadas con alas y tostadas vuelan hacia ti sobre un escritorio, y una ventana se ha apartado para dejarlas pasar"></p>
+
 - **Tu escritorio sigue detrás:** lo que vuela viene hacia ti y tus ventanas se apartan de su camino. Con *Quién esquiva*
   puedes dejarlas quietas, y que los sólidos las rodeen.
 - **Las tuberías** crecen en cinco planos y rodean tus ventanas.
@@ -105,9 +107,13 @@ Cada monitor tiene su salvapantallas, que se elige en *Fondos*. En el Odyssey 3D
   - los grandes se asoman por los bordes de la pantalla, y uno sube a bailar encima de una ventana;
   - las notas flotan por todos los planos, y un búho parpadea en su árbol delante de la luna.
 
-  <p align="center"><img src="docs/img/readme/screensavers.png" width="900" alt="Con su propio cielo de noche: dos tocan el xilófono en la espalda de otro, los demás bailan en filas, uno grande se asoma por abajo"></p>
+  <p align="center"><img src="docs/img/readme/screensavers.png" width="900" alt="Sobre un escritorio: dos tocan el xilófono en la espalda de otro, los demás bailan en filas, uno grande se asoma por abajo y el búho está en su árbol"></p>
 
-- Y además: burbujas, nieve, estrellas, luces, pingüinos y gatitos que andan sobre tus ventanas, y más.
+- **Gatitos y pingüinos andan sobre tus ventanas**, y algunos se asoman por sus bordes:
+
+  <p align="center"><img src="docs/img/readme/kittens-windows.png" width="900" alt="Gatitos andando por encima de dos ventanas, y uno gris asomándose por un borde"></p>
+
+- Y además: burbujas, nieve, estrellas, luces, y más.
 
 O un vídeo, el que tengas:
 - **De fondo de pantalla**, en bucle o no, en cualquier monitor. Es un fondo de Plasma, así que tus iconos, widgets y
