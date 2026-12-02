@@ -42,6 +42,12 @@ def main():
                     return 1
         data = open(spv, "rb").read()
         index.append("%s %d %s %s" % (name, len(data), hashlib.sha256(data).hexdigest(), source))
+    for name in sorted(f for f in os.listdir(out) if f.endswith(".mesh")):   # the solids (screensaver_toasters.py)
+        data = open(os.path.join(out, name), "rb").read()
+        line = "%s %d %s" % (name, len(data), hashlib.sha256(data).hexdigest())
+        index.append(line)
+        if dry and line not in open(path).read().split("\n"):
+            wrong.append(name)
     if dry:
         print("the screen savers are as they should be" if not wrong else "to write again (python3 tools/screensavers.py): " + " ".join(wrong))
         return 1 if wrong else 0

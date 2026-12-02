@@ -1,5 +1,7 @@
 /* screensavers.cpp — what of the screen savers touches the system: what is chosen, the drawings there are, and bringing the others (screensavers.h) */
 #include "../screensavers.h"
+#include "../meshes.h"
+#include "../sha256.h"
 
 #include "../util.h"
 #include "../wallpaper.h"
@@ -17,7 +19,6 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include <openssl/evp.h>
 #include <spawn.h>
 #include <sstream>
 #include <sys/wait.h>
@@ -44,6 +45,8 @@ std::string folder() {
   return (!x.empty() ? x : env("HOME") + "/.local/share") + "/odysseyvk/screensavers/" + std::to_string(kAbi);
 }
 std::string fileOf(const std::string &id) { return folder() + "/" + id + ".spv"; }
+std::string solidsOf(const std::string &id) { return folder() + "/" + id + ".mesh"; }
+bool hasSolids(const std::string &id) { return folkOf(id) == 6; }
 struct Inside {
   const char *id;
   const unsigned char *bytes;
@@ -51,15 +54,6 @@ struct Inside {
 };
 const Inside kInside[] = {{"bubbles", bubblesSpv, bubblesSpv_len}, {"snow", snowSpv, snowSpv_len}, {"stars", starsSpv, starsSpv_len},
                           {"lights", lightsSpv, lightsSpv_len},    {"ball", ballSpv, ballSpv_len}, {kX, recordedSpv, recordedSpv_len}};
-std::string sha256(const std::string &bytes) {
-  unsigned char d[EVP_MAX_MD_SIZE];
-  unsigned n = 0;
-  if (EVP_Digest(bytes.data(), bytes.size(), d, &n, EVP_sha256(), nullptr) != 1) return {};
-  std::string out;
-  char b[3];
-  for (unsigned i = 0; i < n; i++) std::snprintf(b, sizeof b, "%02x", d[i]), out += b;
-  return out;
-}
 bool get(const std::string &url, const std::string &to) {
   std::vector<std::string> a = {"curl", "-fsSL", "--proto", "=https,file", "--max-time", "60", "--max-filesize", "600000", "-o", to, "--", url};
   std::vector<char *> v;
@@ -113,7 +107,7 @@ bool choose(const std::string &key, const Choice &c, std::string *err) {
 bool here(const std::string &id) {
   for (const Inside &i : kInside)
     if (id == i.id) return true;
-  return find(id) && fs::exists(fileOf(id));
+  return find(id) && fs::exists(fileOf(id)) && (!hasSolids(id) || fs::exists(solidsOf(id)));
 }
 bool drawing(const std::string &id, std::vector<uint32_t> &words, std::string *err) {
   std::string bytes;
@@ -128,6 +122,8 @@ bool drawing(const std::string &id, std::vector<uint32_t> &words, std::string *e
   std::memcpy(words.data(), bytes.data(), bytes.size());
   return true;
 }
+
+std::string solids(const std::string &id) { return find(id) && hasSolids(id) ? readAll(solidsOf(id)) : std::string(); }
 
 bool canFetch() {
   static const bool there = [] {
@@ -163,17 +159,21 @@ bool fetch(const std::string &id, std::string *err) {
     const std::string index = folder() + "/.index", part = folder() + "/." + id + ".part";
     std::string why;
     if (!get(base() + "index", index)) why = "there is no connection, or it is not there";
-    Entry e;
-    if (why.empty())
-      for (const Entry &x : readIndex(readAll(index)))
-        if (x.name == id) e = x;
-    if (why.empty() && e.name.empty()) why = "it is not in the list";
-    if (why.empty() && !get(base() + id + ".spv", part)) why = "it did not come whole";
-    if (why.empty()) {
+    const std::vector<Entry> list = readIndex(readAll(index));
+    std::vector<std::pair<std::string, std::string>> files = {{id, ".spv"}};   /* its name in the list, and its ending */
+    if (hasSolids(id)) files.push_back({id + ".mesh", ""});
+    for (const auto &[name, ending] : files) {
+      Entry e;
+      for (const Entry &x : list)
+        if (x.name == name) e = x;
+      if (why.empty() && e.name.empty()) why = "it is not in the list";
+      if (why.empty() && !get(base() + name + ending, part)) why = "it did not come whole";
+      if (!why.empty()) break;
       const std::string bytes = readAll(part);
-      if (bytes.size() != e.bytes || sha256(bytes) != e.sha || !isDrawing(bytes)) why = "it is not what the list says";
+      meshes::File m;
+      if (bytes.size() != e.bytes || sha256Hex(bytes) != e.sha || !(ending.empty() ? meshes::read(bytes, m) : isDrawing(bytes))) why = "it is not what the list says";
+      else if (::rename(part.c_str(), (folder() + "/" + name + ending).c_str()) != 0) why = std::strerror(errno);
     }
-    if (why.empty() && ::rename(part.c_str(), fileOf(id).c_str()) != 0) why = std::strerror(errno);
     ::unlink(part.c_str()), ::unlink(index.c_str());
     if (!why.empty()) std::fprintf(stderr, "[screensaver] %s: %s\n", id.c_str(), why.c_str());
     std::lock_guard<std::mutex> g(g_lock);
@@ -183,7 +183,9 @@ bool fetch(const std::string &id, std::string *err) {
 }
 bool remove(const std::string &id) {
   const One *o = find(id);
-  return o && !o->elegant && ::unlink(fileOf(id).c_str()) == 0;
+  if (!o || o->elegant) return false;
+  if (hasSolids(id)) ::unlink(solidsOf(id).c_str());
+  return ::unlink(fileOf(id).c_str()) == 0;
 }
 
 }  // namespace screensavers

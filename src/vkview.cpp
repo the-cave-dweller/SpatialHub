@@ -11,6 +11,7 @@
 #include "wallpaper.h"
 #include "screensavers.h"
 #include "pipes.h"
+#include "toasters.h"
 #include "idle.h"
 #include "wallvideo.h"
 #include <sys/stat.h>
@@ -6456,6 +6457,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         static double steppedAt = now, drawnAt = 0.0, lookedAt = 0.0, sceneTime = 0.0;
         static time_t seen = 0;
         static std::string picture;   /* the system's wallpaper, when it goes behind */
+        static meshes::File deskSolids;
         std::string e3;
         deskIdle.step(0);
         if (now - lookedAt > 0.4) {   /* they are chosen in the panel's tab: the files say it */
@@ -6496,7 +6498,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             amount = 0.0f, shown = wanted, shownId = wantedId, picture.clear();
             const std::string id = isScene ? deskSaver.mode : screensavers::kX;
             std::vector<uint32_t> words;
-            if (shown == 13 && (!screensavers::drawing(id, words, &e3) || !wv.setSaver(words, &e3))) std::fprintf(stderr, "[full3d] the screen saver: %s\n", e3.c_str());
+            deskSolids = meshes::File{};
+            const bool solid = shown == 13 && screensavers::folkOf(id) == 6;
+            if (solid && !meshes::read(screensavers::solids(id), deskSolids)) shown = 0, std::fprintf(stderr, "[full3d] the screen saver: %s is not downloaded\n", id.c_str());
+            if (shown == 13 && (!screensavers::drawing(id, words, &e3) || !wv.setSaver(words, &e3, solid ? &deskSolids : nullptr))) std::fprintf(stderr, "[full3d] the screen saver: %s\n", e3.c_str());
             if (shown == 13 && isScene && behind == screensavers::kSystem) picture = wallpaper::systemPicture(opts.output, deskKey);
           }
         } else if (shown) {
@@ -6523,6 +6528,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           }
           wallVideo.pause(shown == 9 && (desk.fullScreen() || desk.wallpaperSeen() < 0.002));
           if (wallVideo.take(px, vw, vh) && wv.setWall(px.data(), vw, vh, &e3)) algoNuevo = true;
+        }
+        if (shown == 13 && screensavers::folkOf(deskSaver.mode) == 6 && !deskSolids.parts.empty()) {
+          static toasters::Flight flight;
+          static double flightAt = 0.0;
+          flight.step((float)std::min(0.1, now - flightAt) * (float)deskSaver.speed / 100.0f, (float)deskSaver.many / 100.0f);
+          flightAt = now;
+          wv.setSolids(flight.draws(deskSolids));
         }
         if (shown == 13) {
           SceneBlock &b = wv.saverBlock();

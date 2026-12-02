@@ -4483,7 +4483,7 @@ static void showSaver(const std::string &connector, const screensavers::Choice &
   for (std::string &s : a) v.push_back(s.data());
   v.push_back(nullptr);
   pid_t p = 0;
-  if (posix_spawn(&p, "/proc/self/exe", nullptr, nullptr, v.data(), environ) == 0) g_saverShown = p;
+  if (posix_spawn(&p, rutaProgramaPrincipal().c_str(), nullptr, nullptr, v.data(), environ) == 0) g_saverShown = p;
 }
 /* the list of videos of the folder, the folder itself and YouTube: of the wallpaper and of the screen saver */
 static void videoRows(const std::function<void(Hud::ItemPanel, const std::string &)> &put, const std::string &chosen, const char *id) {
@@ -4623,14 +4623,14 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
       rest.elegido = (int)at - screensavers::elegant();
       rest.valorTexto = rest.opciones[(size_t)rest.elegido];
       put(rest, "saver_other");
-      const bool have = screensavers::here(s.mode), coming = screensavers::fetching() == s.mode;
+      const bool have = screensavers::here(s.mode), coming = screensavers::fetching() == s.mode, solid = screensavers::folkOf(s.mode) == 6;
       Hud::ItemPanel get;
       get.tipo = Hud::ItemPanel::Boton, get.rotulo = saverName(s.mode);
       get.nota = coming                             ? std::string(idioma::tr("Descargando…"))
                  : have                             ? std::string(idioma::tr("Descargado"))
                  : screensavers::failed() == s.mode ? std::string(idioma::tr("No se pudo descargar"))
                  : !screensavers::canFetch()        ? std::string(idioma::tr("falta `curl`: instálalo y vuelve a intentarlo"))
-                                                    : std::string(idioma::tr("Ocupa unos 50 KB; viene del GitHub de SpatialHub"));
+                                                    : std::string(idioma::tr(solid ? "Los de XScreenSaver (Jamie Zawinski, Baconmonkey): unos 150 KB, del GitHub de SpatialHub" : "Ocupa unos 50 KB; viene del GitHub de SpatialHub"));
       get.valorTexto = idioma::tr(have ? "Quitar" : "Descargar"), get.valor = !coming && (have || screensavers::canFetch());
       put(get, have ? "saver_remove" : "saver_fetch");
     }

@@ -59,6 +59,12 @@ int main(int argc, char **argv) {
         if (x.name == o.id) e = &x;
       const std::string bytes = readAll(dir + "/" + o.id + ".spv");
       whole = whole && e && bytes.size() == e->bytes && isDrawing(bytes);
+      if (o.folk == 6) {   /* and its solids */
+        const std::string m = readAll(dir + "/" + o.id + ".mesh");
+        bool listed = false;
+        for (const Entry &x : real) listed = listed || (x.name == std::string(o.id) + ".mesh" && x.bytes == m.size());
+        whole = whole && listed;
+      }
     }
     CHECK(whole, "every one is in the repository, as its list says");
   }
