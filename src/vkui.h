@@ -347,6 +347,9 @@ public:
     /* (1.98) the right stick's pointer, the panel's own (virtual points): the system's may be on another monitor, or hidden */
     bool padPointer = false;
     float padPointerX = 0.0f, padPointerY = 0.0f;
+    /* (2.0) drawn as the cursor chosen for the hub (Rodolfo: «que el gamepad use el cursor que se elija en el hub»): 0 the desktop's arrow,
+       1 the hub's jewel, 2 the round one */
+    int padPointerStyle = 2;
     /* (1.98) Juegos as the controller's carousel (the panel puts it up in padCarouselBox): no ring, and its buttons in the line */
     bool padCarousel = false;
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */

@@ -6281,9 +6281,27 @@ void Hud::drawPadPointer(const float accent[3]) {
   const float x = st_.padPointerX, y = st_.padPointerY;
   const bool hadClip = hayRecorte_;
   hayRecorte_ = false;
-  mask9({x - 11.0f, y - 11.0f, 22.0f, 22.0f}, 0, 11.0f, 0.0f, 0.0f, 0.0f, 0.45f);
-  mask9({x - 8.0f, y - 8.0f, 16.0f, 16.0f}, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.96f);
-  mask9({x - 3.5f, y - 3.5f, 7.0f, 7.0f}, 0, 3.5f, accent[0], accent[1], accent[2], 1.0f);
+  if (st_.padPointerStyle == 0) {   /* the desktop's arrow: its tip (16, 6 of the icon's 64) on the point */
+    const float s = 30.0f;
+    const Rect r{x - s * 16.0f / 64.0f, y - s * 6.0f / 64.0f, s, s};
+    icono(r, icoPunteroBorde_, 0.03f, 0.035f, 0.05f, 0.95f);
+    icono(r, icoPuntero_, 1.0f, 1.0f, 1.0f, 1.0f);
+  } else if (st_.padPointerStyle == 1) {   /* the hub's jewel, in the mode's colour: its tip (9, 9) on the point */
+    float c[3];
+    cursorAccent(c);
+    const float s = 40.0f;
+    const Rect r{x - s * 9.0f / 64.0f, y - s * 9.0f / 64.0f, s, s};
+    icono({r.x + 2.0f, r.y + 3.0f, s, s}, icoJoya_, 0.0f, 0.0f, 0.0f, 0.40f);   /* what it drops below */
+    icono(r, icoJoyaBorde_, 0.03f, 0.035f, 0.05f, 0.95f);
+    icono(r, icoJoya_, c[0] * 0.80f, c[1] * 0.80f, c[2] * 0.80f, 1.0f);
+    float luz[3];
+    for (int k = 0; k < 3; k++) luz[k] = std::min(1.0f, c[k] * 1.30f + 0.30f * 0.55f * (1.0f - c[k]));
+    icono(r, icoJoyaLuz_, luz[0], luz[1], luz[2], 1.0f);
+  } else {   /* the round one */
+    mask9({x - 11.0f, y - 11.0f, 22.0f, 22.0f}, 0, 11.0f, 0.0f, 0.0f, 0.0f, 0.45f);
+    mask9({x - 8.0f, y - 8.0f, 16.0f, 16.0f}, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.96f);
+    mask9({x - 3.5f, y - 3.5f, 7.0f, 7.0f}, 0, 3.5f, accent[0], accent[1], accent[2], 1.0f);
+  }
   hayRecorte_ = hadClip;
 }
 
