@@ -155,7 +155,7 @@ inline bool isDrawing(const std::string &bytes) {
    la herramienta debe ajustar kde a esos 15, deben conectar sus valores». As KDE comes, at 5 minutes without using the computer it locks and dims
    the screen, which is when the screen saver comes out (and at 10 it turns the screen off; on AC, measured in PowerDevil's library). The panel
    shows and changes KDE's own values (kscreenlockerrc's [Daemon]; powerdevilrc's [AC][Display]), the same number on both sides. What would come
-   before the first screen saver on is moved after it, and given back when there is none: KDE goes on doing it by itself ---- */
+   before the screen savers on is moved after the last of them, and given back when there is none: KDE goes on doing it by itself ---- */
 struct KdeIdle {   /* in minutes without using the computer */
   bool lockOn = true, dimOn = true, offOn = true;
   double lock = 5.0, dim = 5.0, off = 10.0;
@@ -224,7 +224,23 @@ inline int firstOn(const std::vector<Choice> &each) {
     if (c.on && c.after > 0 && (first == 0 || c.after < first)) first = c.after;
   return first;
 }
-/* what has to move so that KDE neither locks, nor dims, nor turns the screen off before the first screen saver on (`first`, minutes; 0, none):
+/* the last screen saver to come out, of those on: KDE's lock and screen off go after it, so that none of them is covered */
+inline int lastOn(const std::vector<Choice> &each) {
+  int last = 0;
+  for (const Choice &c : each)
+    if (c.on && c.after > last) last = c.after;
+  return last;
+}
+/* how far a screen saver may start: before KDE locks and before it turns the screen off (Rodolfo: «que las flechas que se contrapongan en valor
+   se bloqueen»); 0, no limit */
+inline int saverLimit(const KdeIdle &k) {
+  double m = 0.0;
+  if (k.lockOn) m = k.lock;
+  if (k.offOn && (m == 0.0 || k.off < m)) m = k.off;
+  return (int)std::ceil(m - 0.01);
+}
+/* what has to move so that KDE neither locks, nor dims, nor turns the screen off before the screen savers on (`first`: the last of them to come
+   out, in minutes; 0, none):
    each to the panel's next minutes after it; the dimming, a minute before the screen goes off */
 struct IdleFix {
   std::string what;   /* "lock", "dim", "off" */
@@ -259,7 +275,7 @@ inline int stepIn(const std::vector<int> &seq, int now, int dir) {
   }
   return -1;
 }
-/* the lock's and the screen's: KDE's minutes after the first screen saver, and never */
+/* the lock's and the screen's: KDE's minutes after the last screen saver, and never */
 inline std::vector<int> idleSteps(double kde, int first) {
   std::vector<int> seq;
   for (int m : idleChoices(kde))
@@ -273,7 +289,7 @@ Choice of(const std::string &key);
 bool choose(const std::string &key, const Choice &c, std::string *err);
 /* (2.0) KDE's lock and screen (above): as KDE has them now */
 KdeIdle kdeIdle();
-bool syncKdeIdle(int first, std::string *err);                                  /* what would come before the first screen saver, moved after it */
+bool syncKdeIdle(int first, std::string *err);                                  /* what would come before the screen savers (`first`: the last), moved after */
 bool setKdeIdle(const std::string &what, int minutes, int first, std::string *err);   /* the panel's, "lock" or "off": in KDE as it is; 0, never */
 void giveKdeIdleBack();                                                         /* when uninstalling: what was moved, back */
 std::string keptFile();

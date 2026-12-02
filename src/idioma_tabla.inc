@@ -1484,3 +1484,4 @@
 {"No se pudo cambiar en KDE: {}", {"It could not be changed in KDE: {}", "Impossible de le changer dans KDE : {}", "Konnte in KDE nicht geändert werden: {}", "无法在 KDE 中更改：{}", "KDE で変更できませんでした：{}", "Не удалось изменить в KDE: {}"}},
 {"‹", {"‹", "‹", "‹", "‹", "‹", "‹"}},
 {"›", {"›", "›", "›", "›", "›", "›"}},
+{"Antes que el bloqueo o el apagado de la pantalla: menos de {}", {"Before the lock or the screen turning off: less than {}", "Avant le verrouillage ou l'extinction de l'écran : moins de {}", "Vor der Sperre oder dem Ausschalten des Bildschirms: weniger als {}", "早于锁定或关闭屏幕：少于 {}", "ロックや画面オフより前に：{} 未満", "Раньше блокировки или выключения экрана: меньше {}"}},
