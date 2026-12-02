@@ -12,6 +12,8 @@
 #include "screensavers.h"
 #include "pipes.h"
 #include "toasters.h"
+#include "saver_windows.h"
+#include "window_shots.h"
 #include "idle.h"
 #include "wallvideo.h"
 #include <sys/stat.h>
@@ -6500,9 +6502,21 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         const bool isScene = screensavers::find(deskSaver.mode) != nullptr;
         int behind = screensavers::isVideo(deskSaver) ? (int)screensavers::kBlack : screensavers::behindOf(deskSaver);
         if (deskSaver.mode == screensavers::kX && behind != screensavers::kWindows) behind = screensavers::kBlack;
+        /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h) */
+        const bool dodging = behind == screensavers::kWindows && screensavers::folkOf(deskSaver.mode) == 6;
+        if (dodging) behind = screensavers::kSystem;
+        static std::vector<dodge::Card> cards;
+        static std::vector<ScenePass::Card> drawn;
+        static double backAt = 0.0;   /* the screen saver goes: when they began to go back */
         const int wanted = saverOut && (isScene || !own.empty()) ? 13 : !deskVideo.empty() ? 9 : 0;
         const std::string wantedId = wanted == 13 ? deskSaver.mode + "\t" + own + "\t" + std::to_string(behind) : std::string();
-        const float step = (float)std::min(0.1, now - steppedAt) / (shown == 13 && wanted != 13 ? 0.25f : 0.6f);
+        float step = (float)std::min(0.1, now - steppedAt) / (shown == 13 && wanted != 13 ? 0.25f : 0.6f);
+        if (shown == 13 && (wanted != 13 || shownId != wantedId) && !cards.empty()) {   /* first the windows, back where they were */
+          if (backAt == 0.0) backAt = now;
+          if (!dodge::home(cards, 2.0) && now - backAt < 0.9) step = 0.0f;
+        } else {
+          backAt = 0.0;
+        }
         sceneTime = std::fmod(sceneTime + std::min(0.1, now - steppedAt) * deskSaver.speed / 100.0, 3600.0);
         steppedAt = now;
         if (shown != wanted || shownId != wantedId) {
@@ -6516,6 +6530,34 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             if (solid && !meshes::read(screensavers::solids(id), deskSolids)) shown = 0, std::fprintf(stderr, "[full3d] the screen saver: %s is not downloaded\n", id.c_str());
             if (shown == 13 && (!screensavers::drawing(id, words, &e3) || !wv.setSaver(words, &e3, solid ? &deskSolids : nullptr))) std::fprintf(stderr, "[full3d] the screen saver: %s\n", e3.c_str());
             if (shown == 13 && isScene && behind == screensavers::kSystem) picture = wallpaper::systemPicture(opts.output, deskKey);
+            cards.clear(), drawn.clear();
+            std::vector<ScenePass::Picture> pics;
+            std::vector<WindowShot> shots;
+            if (shown == 13 && dodging) {   /* a picture of each window of this screen, where it is now */
+              SaverWindows look;
+              std::vector<SaverWindows::Box> boxes;
+              if (look.start(opts.output, &e3))
+                for (int i = 0; i < 40 && boxes.empty(); i++) ::usleep(25000), boxes = look.boxes();
+              std::vector<std::string> ids;
+              for (const SaverWindows::Box &x : boxes)
+                if (x.id.rfind("panel ", 0) != 0) ids.push_back(x.id);
+              shots = takeShots(ids, 1.5);
+              const double ratio = (double)H / (double)W;
+              for (const SaverWindows::Box &x : boxes)
+                for (const WindowShot &s : shots)
+                  if (s.id == x.id) {
+                    dodge::Card d;
+                    d.home = d.at = d.goal = {x.x * W, x.y * W, x.w * W, x.h * W};
+                    cards.push_back(d);
+                    ScenePass::Card c;
+                    c.picture = (int)pics.size();
+                    c.rect[0] = x.x, c.rect[1] = (float)(x.y / ratio), c.rect[2] = x.w, c.rect[3] = (float)(x.h / ratio);
+                    drawn.push_back(c);
+                    pics.push_back({s.w, s.h, s.rgba.data()});
+                  }
+              std::printf("[full3d] %zu of %zu windows, out of the way\n", pics.size(), ids.size());
+            }
+            if (!pics.empty() && !wv.setSaverCards(pics, &e3)) std::fprintf(stderr, "[full3d] the windows' pictures: %s\n", e3.c_str()), cards.clear(), drawn.clear();
           }
         } else if (shown) {
           amount = std::min(1.0f, amount + step);
@@ -6545,9 +6587,21 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         if (shown == 13 && screensavers::folkOf(deskSaver.mode) == 6 && !deskSolids.parts.empty()) {
           static toasters::Flight flight;
           static double flightAt = 0.0;
-          flight.step((float)std::min(0.1, now - flightAt) * (float)deskSaver.speed / 100.0f, (float)deskSaver.many / 100.0f);
+          const double dtF = std::min(0.1, now - flightAt);
+          flight.step((float)dtF * (float)deskSaver.speed / 100.0f, (float)deskSaver.many / 100.0f);
           flightAt = now;
           wv.setSolids(flight.draws(deskSolids));
+          if (!cards.empty()) {   /* the windows: out of the way of what comes; back when it ends */
+            static const std::vector<dodge::Threat> kNothing;
+            const bool going = !(wanted == 13 && shownId == wantedId);
+            dodge::step(cards, going ? kNothing : flight.threats(45.0f, 1.2f, (float)W, (float)H), W, H, dtF, now, going);
+            for (size_t k = 0; k < cards.size(); k++) {
+              const dodge::Rect &r = cards[k].at;
+              drawn[k].rect[0] = (float)(r.x / W), drawn[k].rect[1] = (float)(r.y / H), drawn[k].rect[2] = (float)(r.w / W), drawn[k].rect[3] = (float)(r.h / H);
+              drawn[k].far = 60.0f - 0.4f * (float)k;
+            }
+            wv.setCards(drawn);
+          }
         }
         if (shown == 13) {
           SceneBlock &b = wv.saverBlock();

@@ -8,7 +8,10 @@
 
 class SaverWindows {
 public:
-  struct Box { float x = 0, y = 0, w = 0, h = 0, depth = 0; };   /* in widths of the screen, and how near it is */
+  struct Box {   /* in widths of the screen, and how near it is; and which one it is (a panel's begins with «panel ») */
+    float x = 0, y = 0, w = 0, h = 0, depth = 0;
+    std::string id;
+  };
   SaverWindows();
   ~SaverWindows();
   SaverWindows(const SaverWindows &) = delete;

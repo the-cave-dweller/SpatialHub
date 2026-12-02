@@ -4684,7 +4684,8 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
       back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("El suyo"), idioma::tr("El fondo del sistema"), idioma::tr("Negro")};
       back.elegido = behind - (int)screensavers::kWindows;
     }
-    back.ayuda = idioma::tr("Con tus ventanas a la vista, lo sólido pasa por delante o por detrás de ellas, y los personajes andan por encima");
+    back.ayuda = idioma::tr(screensavers::folkOf(s.mode) == 6 ? "Tus ventanas se apartan de lo que viene y vuelven a su sitio al terminar; las de verdad no se mueven"
+                                                                : "Con tus ventanas a la vista, lo sólido pasa por delante o por detrás de ellas, y los personajes andan por encima");
     put(back, "saver_behind");
   }
   if (scene) {   /* how many there are, and how fast they go */
