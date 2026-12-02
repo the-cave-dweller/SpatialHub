@@ -64,7 +64,7 @@ frame generation menu at the right edge. A focus ring goes to the nearest contro
 | `A` | choose (what a click there does); on a cover, play |
 | `B` | back: the open menu or list closes, then the hub (the settings panel goes back to the pill) |
 | `LB` / `RB` | the other part (pill, its menu, frame generation); in the settings panel, the other tab |
-| `LT` / `RT` | a page up / down in the settings panel |
+| `LT` / `RT` | scroll the settings panel's lists, faster the harder they are pulled (the ring stays put, the focus goes to what passes under it) |
 | `≡` (Menu) | the settings panel |
 | Right stick | in the settings panel, a pointer of its own (the ring steps aside; `A` clicks under it) |
 

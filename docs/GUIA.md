@@ -977,7 +977,7 @@ generación de cuadros del borde derecho. Un anillo de foco salta al control má
 | `A` | elige (lo que haría un clic ahí); en una carátula, juega |
 | `B` | atrás: cierra el menú o la lista abierta y después el hub (el panel de ajustes vuelve a la píldora) |
 | `LB` / `RB` | la otra parte (píldora, su menú, generación de cuadros); en el panel de ajustes, la otra pestaña |
-| `LT` / `RT` | una página arriba o abajo en el panel de ajustes |
+| `LT` / `RT` | desplazan las listas del panel de ajustes, más rápido cuanto más se aprietan (el anillo se queda, el foco pasa a lo que cruza) |
 | `≡` (Menú) | el panel de ajustes |
 | Stick derecho | en el panel de ajustes, un puntero propio (el anillo se aparta; `A` hace clic debajo) |
 

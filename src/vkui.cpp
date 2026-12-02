@@ -5737,10 +5737,11 @@ bool Hud::padCurrent(PadTarget *t) const {
   return true;
 }
 
-void Hud::padSetFocus(const PadTarget &t) {
+void Hud::padSetFocus(const PadTarget &t, bool intoView) {
   st_.padHit = (int)t.hit, st_.padItem = t.item, st_.padSub = t.sub;
-  /* a row of the panel's list half out of sight comes into view */
-  if (st_.panel && t.group == 11 && panelCuerpo_.h > 0.0f) {
+  /* a row of the panel's list half out of sight comes into view (not while the triggers scroll: it pulled the list back against them, and
+     it got stuck at each section, where a cover is always half out. Rodolfo: «se trabo por secciones») */
+  if (intoView && st_.panel && t.group == 11 && panelCuerpo_.h > 0.0f) {
     const float margin = 12.0f, top = panelCuerpo_.y + margin, bottom = panelCuerpo_.y + panelCuerpo_.h - margin;
     float d = 0.0f;
     if (t.y < top) d = t.y - top;
@@ -5750,6 +5751,7 @@ void Hud::padSetFocus(const PadTarget &t) {
 }
 
 void Hud::padHome() {
+  padAnchored_ = false;
   const std::vector<PadTarget> t = padTargets();
   if (t.empty()) return;
   /* what is on top first (an open list, a notice, the card), then the panel's list or the pill */
@@ -5803,6 +5805,7 @@ static int padNextRow(const std::vector<Hud::ItemPanel> &items, int from, int di
 }
 
 bool Hud::padMove(int dx, int dy) {
+  padAnchored_ = false;   /* moved by hand: the triggers' anchor goes */
   const std::vector<PadTarget> t = padTargets();
   if (t.empty()) return false;
   const int cur = padIndex(t, st_);
@@ -5830,6 +5833,7 @@ bool Hud::padMove(int dx, int dy) {
 }
 
 bool Hud::padGroup(int dir) {
+  padAnchored_ = false;
   const std::vector<PadTarget> t = padTargets();
   if (t.empty()) return false;
   std::vector<int> groups;
@@ -5904,10 +5908,13 @@ bool Hud::padSlide(int dir, float *frac) {
   return false;
 }
 
-void Hud::padPage(int dir) {
-  if (!st_.panel || panelCuerpo_.h <= 0.0f) return;
-  st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + 0.85f * panelCuerpo_.h * (float)dir));
-  st_.padHit = (int)HitNone, st_.padItem = -1, st_.padSub = 0;   /* padKeep takes the row that comes under the ring */
+void Hud::padScroll(float by) {
+  if (!st_.panel || panelCuerpo_.h <= 0.0f || by == 0.0f) return;
+  const float before = st_.corrida;
+  st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + by));
+  if (st_.corrida == before || !st_.pad) return;
+  if (!padAnchored_ && padRing_.w > 0.0f) padAnchored_ = true, padAnchorX_ = padRing_.x + padRing_.w * 0.5f, padAnchorY_ = padRing_.y + padRing_.h * 0.5f;
+  st_.padHit = (int)HitNone, st_.padItem = -1, st_.padSub = 0;
 }
 
 void Hud::padKeep() {
@@ -5919,8 +5926,9 @@ void Hud::padKeep() {
     padHome();
     return;
   }
-  const int k = padfocus::nearest(padBoxes(t), padRing_.x + padRing_.w * 0.5f, padRing_.y + padRing_.h * 0.5f);
-  if (k >= 0) padSetFocus(t[(size_t)k]);
+  const float ax = padAnchored_ ? padAnchorX_ : padRing_.x + padRing_.w * 0.5f, ay = padAnchored_ ? padAnchorY_ : padRing_.y + padRing_.h * 0.5f;
+  const int k = padfocus::nearest(padBoxes(t), ax, ay);
+  if (k >= 0) padSetFocus(t[(size_t)k], !padAnchored_);
 }
 
 void Hud::drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]) {
@@ -5990,7 +5998,7 @@ void Hud::drawPadHints(int vw, int vh, const Rect &near, const float accent[3], 
   hints.push_back({back, idioma::tr(menuOpen || (st_.panel && st_.desdePastilla) ? "Atrás" : "Cerrar")});
   if (st_.panel) {
     hints.push_back({"LB RB", idioma::tr("Pestaña")});
-    hints.push_back({"LT RT", idioma::tr("Página")});
+    hints.push_back({"LT RT", idioma::tr("Desplazar")});
   } else {
     hints.push_back({"LB RB", idioma::tr("Sección")});
     if (st_.engranaje) hints.push_back({"menu", idioma::tr("Ajustes")});

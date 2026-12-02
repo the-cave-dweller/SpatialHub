@@ -4521,7 +4521,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
       else if (step == "left") done = hud.padMove(-1, 0);
       else if (step == "right") done = hud.padMove(1, 0);
       else if (step == "lb" || step == "rb") done = hud.padGroup(step == "rb" ? 1 : -1);
-      else if (step == "lt" || step == "rt") hud.padPage(step == "rt" ? 1 : -1);
+      else if (step == "lt" || step == "rt") hud.padScroll(step == "rt" ? 300.0f : -300.0f);   /* a trigger pulled for a moment */
       else if (step == "+" || step == "-") done = hud.padSlide(step == "+" ? 1 : -1);
       else if (step == "east") hud.state().padConfirmEast = true;
       else if (std::isdigit((unsigned char)step[0]) && (size_t)std::atoi(step.c_str()) < all.size()) {

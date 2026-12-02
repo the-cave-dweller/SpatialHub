@@ -490,7 +490,7 @@ int cmdAjustes(int argc, char **argv) {
     pads->confirmEast(prefs::leer().mandoDerecha);
   }
   bool padHere = false, padPointer = false, padGiveIdle = false;   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the right stick moved the mouse pointer last (A clicks under it) */
-  double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0;
+  double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0, padPullAt = -1.0;
   attract::Head padFace;   /* (1.98) on the 3D monitor, the cover with the focus tilts towards the face */
   bool padSeen = false, padSample = false;
   double padCm[3] = {0.0, 0.0, 60.0};   /* the face's latest sample */
@@ -501,6 +501,7 @@ int cmdAjustes(int argc, char **argv) {
     st.pad = on, st.padHead = false;
     st.padConfirmEast = prefs::leer().mandoDerecha;
     if (on) ov.hud().padHome(), ov.touch(), padTouched = ov.lastTouch();
+    ov.cursorHidden(on);   /* (Rodolfo: «en el segundo monitor seguia mostrando el cursor normal aparte del de gamepad») */
     pads->grab(on);
     std::printf("[mando] %s: %s\n", why, on ? "the panel has the controller" : "the controller goes back to the game");
     std::fflush(stdout);
@@ -843,10 +844,28 @@ int cmdAjustes(int argc, char **argv) {
       pads->poll(reloj(), evs);
       /* the mouse or the keyboard were used: the ring (and the stick's pointer) step aside until the controller is touched again */
       if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001)
-        st.pad = st.padPointer = false, st.padHead = false, padPointer = false, repintar = true;
+        st.pad = st.padPointer = false, st.padHead = false, padPointer = false, repintar = true, ov.cursorHidden(false);
       /* the right stick moves the mouse pointer (Rodolfo: «si vas a dejar el cursor deberia poderse mover con el stick derecho»), faster
          the more it leans: the ring steps aside and A clicks where the pointer is, until the d-pad or the left stick bring it back */
       if (padGiveIdle && pads->idle()) padGiveIdle = false, padEngage(false, "a game starts");
+      /* the triggers scroll the list (Rodolfo: «que en la seccion de juegos los gatillos desplacen arriba y abajo»), faster the harder they
+         are pulled; the ring stays on the screen and the focus goes to what passes under it */
+      if (padHere && !padGiveIdle && (st.pad || st.padPointer)) {
+        float lt = 0.0f, rt = 0.0f;
+        pads->triggers(&lt, &rt);
+        const double tPull = reloj(), dtPull = padPullAt >= 0.0 ? std::min(0.05, tPull - padPullAt) : 0.0;
+        padPullAt = tPull;
+        const float pull = (rt > 0.08f ? rt : 0.0f) - (lt > 0.08f ? lt : 0.0f);
+        if (pull != 0.0f && dtPull > 0.0) {
+          const float speed = (pull > 0.0f ? 1.0f : -1.0f) * (120.0f + 2200.0f * std::pow(std::fabs(pull), 1.6f));   /* canvas points per second */
+          ov.hud().padScroll(speed * (float)dtPull);
+          if (st.padPointer) ov.ratonPrueba(0, st.padPointerX, st.padPointerY);   /* what comes under the pointer lights up */
+          ov.touch(), padTouched = ov.lastTouch();
+          ov.dirty();
+        }
+      } else {
+        padPullAt = -1.0;
+      }
       if (padHere && !padGiveIdle) {
         float rx = 0.0f, ry = 0.0f;
         pads->rightStick(&rx, &ry);
@@ -870,6 +889,7 @@ int cmdAjustes(int argc, char **argv) {
           st.padPointerX = std::max(0.0f, std::min(vw - 1.0f, st.padPointerX + (float)(rx / m * speed * dt)));
           st.padPointerY = std::max(0.0f, std::min(vh - 1.0f, st.padPointerY + (float)(ry / m * speed * dt)));
           st.padPointer = true, st.pad = false, st.padHead = false, padPointer = true;
+          ov.cursorHidden(true);   /* only the panel's own pointer: not the system's next to it */
           ov.ratonPrueba(0, st.padPointerX, st.padPointerY);   /* what is under it lights up, as under the mouse */
           padTouched = ov.lastTouch();
           repintar = true;
@@ -911,6 +931,7 @@ int cmdAjustes(int argc, char **argv) {
           }
           if (e.button != pad::B) {   /* the ring comes back where it was, without moving yet */
             st.pad = true, st.padPointer = false, padPointer = false;
+            ov.cursorHidden(true);
             continue;
           }
         }
@@ -960,10 +981,6 @@ int cmdAjustes(int argc, char **argv) {
             if (tab >= 0) gg.tipo = (int)Hud::HitPanelPestana, gg.sub = tab, golpesGuion.push_back(gg);
             break;
           }
-          case pad::LT:
-          case pad::RT:
-            h.padPage(e.button == pad::RT ? 1 : -1);
-            break;
           default:
             break;
         }

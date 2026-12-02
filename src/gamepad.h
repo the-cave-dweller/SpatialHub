@@ -175,6 +175,8 @@ public:
   void confirmEast(bool on);
   /* the right stick of the one that leans it most, -1..1 (x to the right, y down): it moves the mouse pointer */
   void rightStick(float *x, float *y) const;
+  /* how far each trigger is pulled, 0..1 (the most pulled of them; a trigger that is only a button, 0 or 1): they scroll the lists */
+  void triggers(float *lt, float *rt) const;
 
 private:
   struct Impl;
