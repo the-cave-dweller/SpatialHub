@@ -309,6 +309,7 @@ public:
     bool previewFps = false;
     std::string mouseKey;   /* (v1.39) the shortcut that takes the mouse to the pill; empty = none */
     float centerHint = 0.0f;   /* (v1.45) how visible its notice in the middle of the screen is, 0..1 */
+    float edgeHint = 0.0f;     /* (1.98) and the one at the right edge, where the frame generation comes out: over a game and over a video */
     int previewStyle = 0;
     float corrida = 0.0f;            /* how much the list has scrolled upwards, in canvas points */
     /* (v1.89) a wide screen (panel_layout.h): `ultrawide`, the canvas is (the painting says it); `onDesktop`, nothing in front (whoever opens the
@@ -850,6 +851,9 @@ private:
   Rect icoFondos_, icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
       icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
+  Rect icoAdelante_;   /* (1.98) and → */
+  Rect icoGlowLying_, icoGlowStanding_;   /* (1.98) the soft light of the edges' notices */
+  float fgAlto_ = 0.0f;   /* (1.98) how tall the frame generation menu is, open or not */
   const Rect &iconoTesela(int k) const;
   /* (v1.16) the mode's palette (Rodolfo: «make the rest of the ui follow the yellow and blue tint on the currently purple
      parts, also adapt the background to an almost black but tinted version of each»): with the network, the Neural
@@ -968,6 +972,7 @@ private:
                        const float dim[4], float y0 = 0.0f);
   void drawFpsHint(bool edge);   /* (v1.39; v1.45: «DLSS» while its depth is the one in use) */
   void drawCenterHint(int vw, int vh);
+  void drawEdgeHint(int vw, int vh, const float accent[3]);
   void drawOemAsk(int vw, int vh);   /* (v1.48) */
   Rect btnOem_{-10.0f, -10.0f, 0.0f, 0.0f}, oemBox_{-10.0f, -10.0f, 0.0f, 0.0f}, oemYes_{-10.0f, -10.0f, 0.0f, 0.0f},
       oemNo_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */

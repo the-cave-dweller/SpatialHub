@@ -8082,14 +8082,28 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         hs.depthSource = src, hs.dlssLive = live;
         /* the keys of the pill in the middle of the screen, on opening: in (0.35 s), 3.5 s in sight, and out (1.5 s) */
         static double tOpen = -1.0;
-        if (tOpen < 0.0 && sobreJuego(ui)) tOpen = ahoraT;
+        /* (1.98) over a video too, the edges' (where the frame generation and the hub come out); but only the first video ever (Rodolfo:
+           «que en videos solo salga la primera vez todo eso»): a mark in the state folder says it was seen */
+        static bool edgesQuiet = false;
+        if (tOpen < 0.0 && (sobreJuego(ui) || hs.fg.video)) {
+          tOpen = ahoraT;
+          if (!sobreJuego(ui)) {
+            const std::string seen = rutaEstadoOdyssey("edges-hint-seen");
+            edgesQuiet = ::access(seen.c_str(), F_OK) == 0;
+            if (!edgesQuiet)
+              if (FILE *f = std::fopen(seen.c_str(), "we")) std::fclose(f);
+          }
+        }
         const double te = tOpen < 0.0 ? 99.0 : ahoraT - tOpen;
         float shown = 0.0f;
         if (te < 0.35) shown = (float)(te / 0.35);
         else if (te < 3.85) shown = 1.0f;
         else if (te < 5.35) shown = (float)(1.0 - (te - 3.85) / 1.5);
         shown = shown * shown * (3.0f - 2.0f * shown);
-        if (shown != hs.centerHint) hs.centerHint = shown, ui.inputChanged = true;
+        const float center = sobreJuego(ui) ? shown : 0.0f;
+        if (center != hs.centerHint) hs.centerHint = center, ui.inputChanged = true;
+        const float edges = edgesQuiet ? 0.0f : shown;
+        if (edges != hs.edgeHint) hs.edgeHint = edges, ui.inputChanged = true;
       }
       if (hs.fpsEstilo != g_fpsEstilo) hs.fpsEstilo = g_fpsEstilo, ui.inputChanged = true;
       hs.fg.enPantalla = deVideo && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps;   /* (v1.18) with the frame generation, those that arrive (the generated ones too) */
@@ -8768,8 +8782,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     ui.oyeClicFuera = !opts.noPassthrough && !ui.robando && ui.hud.overlayVisible() && !ui.hud.state().ask && !ui.hud.state().menuFg &&
                       (ui.esJuego == 1 || ui.presentacionHecha);
     aplicarRegionEntrada(win, &ui.region, &ui, !opts.noPassthrough && !ui.robando && !ui.oyeClicFuera);
-    /* (v1.17) with the pill hidden too, if the FPS box is there (it stays in the corner) */
-    wv.setHud(ui.hud.overlayVisible() || ui.hud.cuadroFps() || ui.hud.fgMenuShown() ? ui.hud.vertices() : std::vector<HudVertex>{});
+    /* (v1.17) with the pill hidden too, if the FPS box is there (it stays in the corner); (1.98) or the edges' notice of opening */
+    wv.setHud(ui.hud.overlayVisible() || ui.hud.cuadroFps() || ui.hud.fgMenuShown() || ui.hud.state().edgeHint > 0.0f ? ui.hud.vertices() : std::vector<HudVertex>{});
     wv.setHudState(rig.hud());
     /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the
        same colour (cursor3d.h) */

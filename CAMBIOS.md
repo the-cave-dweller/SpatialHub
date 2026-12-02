@@ -29,6 +29,26 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Sin publicar (rama `gamescope-pantalla`): gamescope a la resolución del monitor, sin reescalar
+
+- Rodolfo: «add monitor, resolution to the launch list on upscalers in case you want to open the game with gamescope even without
+  upscaling if used remove the resolution commands from the parameter». En Integraciones → Resolución, «Reescalar con» trae
+  **Gamescope nativo**: el juego se abre dentro de gamescope a la resolución del monitor al que va, sin reescalar, y su línea de
+  Steam va **sin `-w -h -W -H`** (ni `-S` ni `-F`). «Resolución del juego» empieza, con gamescope, por **«La del monitor»**, que
+  es lo mismo; elegir otro tamaño lo quita, y «Nada» apaga gamescope. Los tamaños que había se guardan para volver.
+  - Sin esas órdenes gamescope le da al juego 1280×720 (MEDIDO), así que `odysseyvk juego` va siempre en esa línea y, antes de
+    que arranque el juego, le pone el tamaño del monitor desde dentro, en sus píxeles (con el escritorio al 150 % también).
+    COMPROBADO en un KWin aparte con un patrón de un punto: sale idéntico, punto a punto, que con `-w 3840 -h 2160 -W 3840 -H
+    2160`; también en 125 %, en un 4:3 de 2048×1536 y en 3440×1440. Una línea con tamaños o con FSR no se toca.
+  - Si el juego pasa a otro monitor, el servicio le da el tamaño del nuevo. En el CRT sigue eligiendo la forma como siempre.
+  - Al desinstalar, una línea así se queda con el `-W -H` del monitor más grande: sin OdysseyVK iría a 720p.
+  - Una línea escrita a mano en Steam sin tamaños (`gamescope -f -- %command%`) se lee como «La del monitor» y se reescribe con
+    `odysseyvk juego`. Una con `-S` o con otro filtro que reescale (`-F pixel`) no, y un gamescope que no arranca por
+    `odysseyvk juego` (Lutris, uno a mano) no se toca en marcha.
+  - De paso, en el monitor 4:3 el juego arranca ya con su tamaño también en las líneas con tamaños: antes veía primero el de su
+    línea y se le cambiaba enseguida.
+  - FALTA: verlo con un juego de verdad y pasándolo al CRT con el servicio en marcha.
+
 ## Sin publicar (rama `reposo-encima`): las carátulas en reposo, siempre delante del panel
 
 - Rodolfo: «el sistema acaba de mostrar el 3d view de los juegos detras de la pantalla principal de settings». **Arreglado**.
@@ -92,6 +112,22 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   siguen siendo para quien las tenga. Lo que viene de otros conserva su licencia y su aviso (`LICENSES/README`).
   Rodolfo: «solo quiero a lo mejor yo pedir donativo por si me quieren ayudar (…) pero no lo quiero vender»: el autor
   puede recibir donativos de quien quiera ayudar; eso no es venderlo, y la licencia es la misma para todos.
+- Rodolfo: «mejora este pill, esta horrible». La **píldora de ShaderHub** queda en cruz, **Efectos**, **Rendimiento** (con
+  «sin profundidad» debajo) y el engranaje: botones con contorno y un relleno suave de su color, del mismo alto, y sin la
+  raya que salía entre dos piezas en español.
+- **La generación de cuadros, en el borde derecho** y no en la píldora: «que el framegen de ese modo tampoco este en la pill
+  sino en el borde» y «que en todas el framegen este elegante y a la misma altura». Su menú es nuevo (las opciones en
+  grupos, lo elegido con contorno) y sale a media altura de la pantalla en los juegos, en los vídeos y en el modo de la
+  píldora. «Que nada que dependa de mako este sin mako»: sin MAKO el menú solo lo dice; en un vídeo sin MAKO FG quedan
+  el reescalado y una línea de dónde se instala.
+- **Un aviso al abrir** en los dos bordes: «ponle una flecha temporal que desaparezca junto al texto central», «marque un
+  poco de color suave el area», «suaviza el borde» y «que el borde sea del tamaño de las ventanas que abre». A la derecha,
+  «Generación de cuadros →» con una luz suave tan alta como su menú; arriba, «El hub: si se esconde, vuelve aquí arriba»
+  con una luz tan ancha como la píldora. Se van con el texto del centro o al abrir el menú. Sobre un vídeo, «que en videos
+  solo salga la primera vez todo eso»: solo la primera vez.
+- «Si el juego no tapa el 3d no muestres el de tapa el 3d». La tarjeta **«El juego tapa el 3D»** salía también cuando KWin
+  no terminaba de mandar el orden de las ventanas (se daba por tapado) o a la segunda vez que el visor se escondía, aunque
+  luego se viera bien. Ahora solo sale si se **ve** al juego encima del visor 2 s seguidos; el registro lo apunta.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.
