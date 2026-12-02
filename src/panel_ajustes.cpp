@@ -408,6 +408,8 @@ int cmdAjustes(int argc, char **argv) {
   const bool makoOffered = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && makooffer::due();
   if (makoOffered) makooffer::start(st.makoOffer);
   long makoAsked = 0;        /* when its button started the installation */
+  double sessionLooked = -10.0;   /* (2.0) when the session was last looked at, and whether one wants the camera (Full 3D mode too) */
+  bool viewerComing = false;
   double makoLooked = 0.0;   /* and when its progress was last read */
   ov.showPanel(grande, quiereVelo && !st.fijado && !st.depuracion);
   paso("puesto");
@@ -745,10 +747,20 @@ int cmdAjustes(int argc, char **argv) {
          puedes compartir la cámara entre todos tus servicios?», «recuerda que somos un runtime») */
       headshare::Pose shared;
       const bool viewerHead = headshare::read(shared);
+      /* (2.0) a session or Full 3D mode that starts while the covers are out wants the camera: headstream gives it back at once, the
+         viewer takes it (it asks again every second when it finds it busy, trackfeed.cpp) and the covers then read what it shares.
+         The session is looked at again every second: what was read when the panel opened says nothing of one started since. Rodolfo:
+         «revisa que entre videos, 3d mode y las caratulas del panel se compartan la info de la camara» */
+      if (now - sessionLooked >= 1.0) {
+        sessionLooked = now;
+        const auto h = ajuste::leerEstadoHub();
+        const auto s = h.find("sesion");
+        viewerComing = s != h.end() && !s->second.empty() && s->second != "ninguna";
+      }
       const bool headForPad = padHere && st.pad && !st.sin3D && (!haySesion || viewerHead) && st.pestana == 1;
       const bool wantHead = (ov.restShown() || headForPad) && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo);
-      if (wantHead && !viewerHead && headPid < 0 && headAt < 0.0 && !haySesion) headAt = now, headStart();
-      if ((!(ov.restShown() || headForPad) || viewerHead) && (headPid > 0 || headAt >= 0.0)) {
+      if (wantHead && !viewerHead && headPid < 0 && headAt < 0.0 && !haySesion && !viewerComing) headAt = now, headStart();
+      if ((!(ov.restShown() || headForPad) || viewerHead || viewerComing) && (headPid > 0 || headAt >= 0.0)) {
         headStop();
         if (!viewerHead) st.padHead = false;
       }
