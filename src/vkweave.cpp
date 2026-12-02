@@ -1,6 +1,7 @@
 /* vkweave.cpp — swapchain, weave and interface pipelines, and the frame cycle.
    It rests on VkDev (instance, queue, DMA-BUF import) and Hud (geometry on the CPU). */
 #include "hdr_eyes.h"
+#include "desk_reveal.h"
 #include "vkweave.h"
 #include "util.h"
 
@@ -33,11 +34,12 @@ constexpr size_t kMaxHudVerts = 65536;
 constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 = 208, kOffTun2 = 224,
                  kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
-                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496;
+                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496,
+                 kOffRevealRect = 512, kOffRevealFront = 528, kOffRevealSample = 544;
 /* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
    kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
    the block. */
-static_assert(kOffTun19 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
+static_assert(kOffRevealSample + 16 == kUboBytes, "the last member must fit in the weave UBO");
 
 /* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
 const double kNdc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
@@ -144,8 +146,8 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
 
   /* the weave's set: 0 source · 1 corrA · 2 corrB · 3 parameters · 4 depth · 5 refined depth (v0.89) · 6 saliency grid
      (v1.12, debug view) */
-  VkDescriptorSetLayoutBinding b[9]{};
-  for (int i : {0, 1, 2, 4, 5, 6, 7, 8}) {
+  VkDescriptorSetLayoutBinding b[10]{};
+  for (int i : {0, 1, 2, 4, 5, 6, 7, 8, 9}) {
     b[i].binding = (uint32_t)i;
     b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     b[i].descriptorCount = 1;
@@ -156,7 +158,7 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   b[3].descriptorCount = 1;
   b[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  dli.bindingCount = 9;
+  dli.bindingCount = 10;
   dli.pBindings = b;
   if (vkCreateDescriptorSetLayout(dev.device(), &dli, nullptr, &srcSetLay_) != VK_SUCCESS) {
     if (err) *err = "vkCreateDescriptorSetLayout de la trama falló";
@@ -174,7 +176,7 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   /* three sets per swapchain slot (weave, refining and interface), plus the small copy's and the three an off-screen frame
      asks for */
   /* eight images per weave set since 2.0 (two per slot) and one for the interface */
-  VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 18 * (uint32_t)imgs_.size() + 36},
+  VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 20 * (uint32_t)imgs_.size() + 40},
                                 {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * (uint32_t)imgs_.size() + 6}};
   VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
@@ -656,20 +658,21 @@ void VkWeave::drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAtt
   vkCmdEndRendering(cb);
 }
 
-void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView) {
+void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView, VkImageView revealView) {
   const VkSampler samp = dev_->sampler();
   /* without a refining pass binding 5 carries the spare black image: the shader does not read it, but a binding always has
      to point to something valid */
-  VkDescriptorImageInfo si[8] = {{samp, srcView, VK_IMAGE_LAYOUT_GENERAL},
+  VkDescriptorImageInfo si[9] = {{samp, srcView, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, corrA_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, corrB_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, depth_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, finoView ? finoView : black_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, wall_.valid() ? wall_.view : sal_.valid() ? sal_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, saverC_.valid() ? saverC_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, saverD_.valid() ? saverD_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL}};
+                                 {samp, saverD_.valid() ? saverD_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL},
+                                 {samp, revealView ? revealView : black_.view, VK_IMAGE_LAYOUT_GENERAL}};
   VkDescriptorBufferInfo bi{ubo, 0, kUboBytes};
-  VkWriteDescriptorSet wr[9]{};
+  VkWriteDescriptorSet wr[10]{};
   for (int i = 0; i < 3; i++) {
     wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     wr[i].dstSet = set;
@@ -702,11 +705,11 @@ void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer u
   wr[6].descriptorCount = 1;
   wr[6].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   wr[6].pImageInfo = &si[5];
-  for (uint32_t i = 7; i < 9; i++) {   /* (2.0) the screen saver */
+  for (uint32_t i = 7; i < 10; i++) {   /* Desktop scenes and the reveal strip */
     wr[i] = wr[6];
     wr[i].dstBinding = i, wr[i].pImageInfo = &si[i - 1];
   }
-  vkUpdateDescriptorSets(dev_->device(), 9, wr, 0, nullptr);
+  vkUpdateDescriptorSets(dev_->device(), 10, wr, 0, nullptr);
 }
 
 void VkWeave::writeHudSet(VkDescriptorSet set, VkImageView atlasView) {
@@ -829,6 +832,9 @@ void VkWeave::destroyFrames() {
     if (s.uboMem) vkFreeMemory(dev_->device(), s.uboMem, nullptr);
     if (s.vbo) vkDestroyBuffer(dev_->device(), s.vbo, nullptr);
     if (s.vboMem) vkFreeMemory(dev_->device(), s.vboMem, nullptr);
+    if (s.revealPixels) vkUnmapMemory(dev_->device(), s.revealMemory);
+    if (s.revealStage) vkDestroyBuffer(dev_->device(), s.revealStage, nullptr);
+    if (s.revealMemory) vkFreeMemory(dev_->device(), s.revealMemory, nullptr);
     s = FrameSlot{};
   }
   slots_.clear();
@@ -885,6 +891,9 @@ void VkWeave::destroy() {
   dev_->destroyImg(atlas_);
   dev_->destroyImg(small_);
   dev_->destroyImg(depth_);
+  dev_->destroyImg(revealImage_);
+  revealFrame_.reset(), revealUploaded_.reset(), revealFailed_ = false;
+  revealInitialized_ = revealContainsPixels_ = false;
   dev_->destroyImg(fino_);
   fino_ = VkImg{};
   finoW_ = finoH_ = 0;
@@ -982,6 +991,66 @@ void VkWeave::barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkIma
   b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                        nullptr, 1, &b);
+}
+
+bool VkWeave::setDesktopReveal(std::shared_ptr<const desk3d::RevealFrame> frame) {
+  if (!scenes_ || revealFailed_) frame.reset();
+  if (frame == revealFrame_) return false;
+  revealFrame_ = std::move(frame);
+  return true;
+}
+
+bool VkWeave::prepareReveal(FrameSlot &slot) {
+  if (!revealFrame_ || revealFrame_ == revealUploaded_.lock() || revealFailed_) return false;
+  constexpr int w = desk3d::kRevealWidth, h = desk3d::kRevealHeight;
+  constexpr VkDeviceSize bytes = (VkDeviceSize)w * h * 4;
+  std::string err;
+  const bool imageReady = revealImage_.valid() ||
+      dev_->createImage(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, revealImage_, &err);
+  const bool stageReady = imageReady && (slot.revealPixels ||
+      (dev_->createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                          slot.revealStage, slot.revealMemory, &err) &&
+       vkMapMemory(dev_->device(), slot.revealMemory, 0, bytes, 0, &slot.revealPixels) == VK_SUCCESS));
+  if (!stageReady) {
+    revealFailed_ = true;
+    std::fprintf(stderr, "[full3d] auxiliary texture unavailable: %s\n", err.c_str());
+    return false;
+  }
+  std::memcpy(slot.revealPixels, revealFrame_->rgba.data(), revealFrame_->rgba.size());
+  return true;
+}
+
+void VkWeave::recordReveal(VkCommandBuffer cb, const FrameSlot &slot, bool upload) {
+  VkImageMemoryBarrier update{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  update.oldLayout = revealInitialized_ ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
+  update.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  update.srcAccessMask = revealInitialized_ ? VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT : 0;
+  update.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  update.srcQueueFamilyIndex = update.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  update.image = revealImage_.img;
+  update.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  vkCmdPipelineBarrier(cb, revealInitialized_ ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &update);
+  if (upload) {
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {(uint32_t)revealFrame_->width, (uint32_t)revealFrame_->height, 1};
+    vkCmdCopyBufferToImage(cb, slot.revealStage, revealImage_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+  } else {
+    const VkClearColorValue zero{};
+    vkCmdClearColorImage(cb, revealImage_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &update.subresourceRange);
+  }
+  update.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  update.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+  update.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  update.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &update);
+}
+
+void VkWeave::revealParams(uint8_t *ubo) const {
+  memcpy(ubo + kOffRevealRect, revealFrame_->rect.data(), 16);
+  memcpy(ubo + kOffRevealFront, revealFrame_->front.data(), 16);
+  memcpy(ubo + kOffRevealSample, revealFrame_->sample.data(), 16);
 }
 
 bool VkWeave::uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string *err, VkFormat fmt, int canales) {
@@ -1602,7 +1671,11 @@ bool VkWeave::frame(std::string *err) {
   }
 
   /* the slot's descriptors */
-  writeWeaveSet(s.weave, srcView, s.ubo, finoEnUso_ ? fino_.view : VK_NULL_HANDLE);
+  const bool uploadReveal = finoEnUso_ && prepareReveal(s);
+  const bool showReveal = finoEnUso_ && revealFrame_ && (uploadReveal || revealFrame_ == revealUploaded_.lock());
+  const bool clearReveal = !showReveal && revealContainsPixels_;
+  if (showReveal) revealParams(uboData_);
+  writeWeaveSet(s.weave, srcView, s.ubo, finoEnUso_ ? fino_.view : VK_NULL_HANDLE, showReveal ? revealImage_.view : VK_NULL_HANDLE);
   writeHudSet(s.hud, atlas_.view);
   /* The refining pass is only repeated if something it depends on changed (the image, the map or the relief's numbers):
      with a 30 fps video on a 120 Hz panel it is three out of four frames saved, and with the image still, all of them. */
@@ -1656,6 +1729,7 @@ bool VkWeave::frame(std::string *err) {
     if (err) *err = "vkBeginCommandBuffer falló";
     return false;
   }
+  if (uploadReveal || clearReveal) recordReveal(cb, s, uploadReveal);
   const bool conMarcas = marcas_ && marca0 + 1 < 16 && slotIdx < marcasPuestas_.size();
   if (conMarcas) {
     vkCmdResetQueryPool(cb, marcas_, marca0, 2);
@@ -1783,6 +1857,12 @@ bool VkWeave::frame(std::string *err) {
   if (r != VK_SUCCESS) {
     if (err) *err = std::string("vkQueueSubmit: ") + vkResultName(r);
     return false;
+  }
+  if (uploadReveal || clearReveal) {
+    revealInitialized_ = true;
+    revealContainsPixels_ = uploadReveal;
+    if (uploadReveal) revealUploaded_ = revealFrame_;
+    else revealUploaded_.reset();
   }
   VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   pi.swapchainCount = 1;

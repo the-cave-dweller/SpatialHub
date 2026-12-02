@@ -18,6 +18,8 @@
 
 namespace desk3d {
 
+struct RevealFrame;
+
 class Session {
 public:
   Session();
@@ -46,6 +48,7 @@ public:
   bool misplaced(int &x, int &y, int &w, int &h, int seen[4] = nullptr) const;
   /* the map, if it changed since the last call: two bytes per point, as the weave takes it. `w` x `h` is half the screen's own points */
   bool take(std::vector<uint8_t> &rg, int &w, int &h);
+  std::shared_ptr<const RevealFrame> reveal() const;
   /* ---- the videos ---- */
   struct Part { int id = 0; float at[4] = {0, 0, 0, 0}; };   /* x, y, width and height, from 0 to 1 of the screen */
   /* a small copy of the whole screen, `side` x `side`, RGBA: about 15 times per second, while the screen changes */

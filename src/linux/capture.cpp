@@ -10,6 +10,7 @@
 #include <wayland-client.h>
 
 #include <chrono>
+#include <atomic>
 #include <cstdio>
 #include <algorithm>
 #include <cstring>
@@ -61,6 +62,11 @@ struct WindowCapture::Impl {
   pw_proxy *linkProxy = nullptr;
   bool linkMade = false;
   int fmtW = 0, fmtH = 0;
+  WindowCapture::MemoryConsumer memoryConsumer;
+  unsigned memoryMaxFps = 0;
+  bool boundedMemoryFormat = false;
+  std::atomic<bool> memoryStreamEnded{false};
+  std::chrono::steady_clock::time_point memoryFrameAt;
   uint64_t fmtModifier = 0;
   uint32_t fmtFourcc = 0;
   std::shared_ptr<const CapturedFrame::Buffer> lastBuffer;
@@ -145,6 +151,7 @@ struct WindowCapture::Impl {
     nodeClass.clear();
     ports.clear();
     created = false;
+    memoryStreamEnded = false;
     wantOuts = false;
     uuid.clear();
     if (dpy) {
@@ -170,7 +177,9 @@ struct WindowCapture::Impl {
 
   /* ------- events of KWin's stream (XML order) ------- */
   static void stClosed(void *data, zkde_screencast_stream_unstable_v1 *) {
-    static_cast<Impl *>(data)->setNote("el compositor cerró el flujo");
+    auto *s = static_cast<Impl *>(data);
+    s->memoryStreamEnded = true;
+    s->setNote("el compositor cerró el flujo");
   }
   static void stCreated(void *data, zkde_screencast_stream_unstable_v1 *, uint32_t node) {
     Impl *s = static_cast<Impl *>(data);
@@ -179,8 +188,9 @@ struct WindowCapture::Impl {
     s->createdAt = std::chrono::steady_clock::now();
   }
   static void stFailed(void *data, zkde_screencast_stream_unstable_v1 *, const char *error) {
-    static_cast<Impl *>(data)->setNote("el compositor rechazó el flujo: " +
-                                       std::string(error ? error : "?"));
+    auto *s = static_cast<Impl *>(data);
+    s->memoryStreamEnded = true;
+    s->setNote("el compositor rechazó el flujo: " + std::string(error ? error : "?"));
   }
   static void stSerial(void *data, zkde_screencast_stream_unstable_v1 *, uint32_t hi, uint32_t lo) {
     Impl *s = static_cast<Impl *>(data);
@@ -292,6 +302,18 @@ struct WindowCapture::Impl {
                                                           SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
           SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&tam, &tamMin, &tamMax),
           SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&fr, &frMin, &frMax));
+      if (memoryConsumer) {
+        spa_pod_builder pbCapped = SPA_POD_BUILDER_INIT(almacen, sizeof almacen);
+        const struct spa_fraction zero = SPA_FRACTION(0, 1), limit = SPA_FRACTION(memoryMaxFps, 1);
+        params[0] = (const struct spa_pod *)spa_pod_builder_add_object(
+            &pbCapped, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
+            SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+            SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+            SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(3, SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBA),
+            SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&tam, &tamMin, &tamMax),
+            SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&zero),
+            SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_Fraction(&limit));
+      }
     }
     /* (v1.18) with modifiers: BGRA and BGRx with the list of those the card imports (mandatory, not fixed: the compositor
        fixes it when allocating) and, behind, the two without a modifier (normal memory) */
@@ -398,6 +420,7 @@ struct WindowCapture::Impl {
 
   static void pwStateChanged(void *data, pw_stream_state, pw_stream_state state, const char *error) {
     Impl *s = static_cast<Impl *>(data);
+    if (state == PW_STREAM_STATE_ERROR) s->memoryStreamEnded = true;
     std::lock_guard<std::mutex> g(s->mtx);
     s->pwState = pw_stream_state_as_string(state);
     if (error) s->note = std::string("error del flujo de PipeWire: ") + error;
@@ -412,6 +435,9 @@ struct WindowCapture::Impl {
     s->fmtH = static_cast<int>(vi.size.height);
     s->fmtModifier = vi.modifier;
     s->fmtFourcc = drmFourccFor(vi.format);
+    s->boundedMemoryFormat = vi.max_framerate.num > 0 && vi.max_framerate.denom > 0 &&
+        vi.max_framerate.num <= (uint64_t)s->memoryMaxFps * vi.max_framerate.denom;
+    if (s->memoryConsumer && !s->boundedMemoryFormat) s->memoryStreamEnded = true;
     char cc[8];
     const uint32_t f = vi.format;
     if (f >= 0x20202020u && f <= 0x7e7e7e7eu)
@@ -465,6 +491,24 @@ struct WindowCapture::Impl {
     pw_buffer *b = pw_stream_dequeue_buffer(s->pwStream);
     if (!b) return;
     spa_buffer *buf = b->buffer;
+    if (s->memoryConsumer) {
+      if (s->boundedMemoryFormat && buf && buf->n_datas == 1) {
+        const spa_data &d = buf->datas[0];
+        const auto now = std::chrono::steady_clock::now();
+        if (d.data && d.chunk && s->fmtW > 0 && s->fmtH > 0 &&
+            d.chunk->stride >= (int64_t)s->fmtW * 4 &&
+            d.chunk->offset <= d.maxsize &&
+            (uint64_t)d.chunk->stride * (s->fmtH - 1u) + 4ull * s->fmtW <=
+                std::min(d.chunk->size, d.maxsize - d.chunk->offset) &&
+            now - s->memoryFrameAt >= std::chrono::milliseconds(1000) / s->memoryMaxFps) {
+          s->memoryFrameAt = now;
+          s->memoryConsumer(static_cast<const uint8_t *>(d.data) + d.chunk->offset,
+                            s->fmtW, s->fmtH, d.chunk->stride, s->fmtFourcc);
+        }
+      }
+      pw_stream_queue_buffer(s->pwStream, b);
+      return;
+    }
     /* (2.0) a whole screen's frames come also when only our own window, which is not in them, was drawn: with nothing changed in them. Taking
        them as new, the viewer and the compositor fed each other: MEASURED on 1 Dec in a separate KWin 6.8, with nothing moving on the
        desktop, 60 frames per second, 1163 of 1164 of them without changes */
@@ -608,6 +652,12 @@ bool WindowCapture::startOutput(const std::string &connector, std::string *err) 
 
 void WindowCapture::setStreamClass(const std::string &pwClass) { d->streamClass = pwClass; }
 
+void WindowCapture::setMemoryConsumer(unsigned maxFps, MemoryConsumer consumer) {
+  d->memoryMaxFps = std::max(1u, maxFps);
+  d->memoryConsumer = std::move(consumer);
+  d->soloMemoria = true;
+}
+
 void WindowCapture::stop() { d->closeAll(); }
 
 bool WindowCapture::running() const { return d->dpy != nullptr; }
@@ -618,7 +668,8 @@ void WindowCapture::pump() {
   if (!d->dpy) return;
   /* non-blocking pattern: reserve the read, flush what goes out, see whether there is incoming data and only then read it
      (the frame comes through PipeWire) */
-  while (wl_display_prepare_read(d->dpy) != 0) wl_display_dispatch_pending(d->dpy);
+  while (wl_display_prepare_read(d->dpy) != 0)
+    if (wl_display_dispatch_pending(d->dpy) < 0) { stop(); return; }
   wl_display_flush(d->dpy);
   struct pollfd pfd{wl_display_get_fd(d->dpy), POLLIN, 0};
   if (poll(&pfd, 1, 0) > 0)
@@ -626,6 +677,7 @@ void WindowCapture::pump() {
   else
     wl_display_cancel_read(d->dpy);
   while (wl_display_dispatch_pending(d->dpy) > 0) { /* drain */ }
+  if (d->memoryConsumer && d->memoryStreamEnded.load()) { stop(); return; }
   if (d->readyToConnect()) d->connectToNode();
   if (d->pwStarted) d->maybeLink();
 }

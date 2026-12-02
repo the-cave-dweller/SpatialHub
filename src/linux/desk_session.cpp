@@ -2,6 +2,7 @@
 #include "desk_session.h"
 
 #include "bususuario.h"
+#include "desk_reveal.h"
 #include "desk_panels.h"
 #include "hub_visibility.h"
 #include "pantallas.h"
@@ -11,6 +12,9 @@
 #include "video_regions.h"
 #include "wallpaper.h"
 #include "wm.h"
+#ifdef HAVE_CAPTURE
+#include "capture.h"
+#endif
 #ifdef HAVE_ORT
 #include "depth.h"
 #endif
@@ -79,6 +83,7 @@ struct Session::Impl {
   int nextId = 1, lastGiven = 0;
   bool netReady = false, netBusy = false, videosMoved = false, videosOn = true;
   int backdrop = kPlain, many = 100, speed = 100;
+  bool revealEnabled = true;
   std::string saverId;
   bool saverCovers = false;
   std::vector<uint8_t> wallMap;   /* the network's, of the wallpaper */
@@ -111,11 +116,76 @@ struct Session::Impl {
   Display busScreen;               /* under `lock` */
   void bus();
 
+#ifdef HAVE_CAPTURE
+  std::thread revealThread;
+  mutable std::mutex revealLock;
+  std::condition_variable revealWork;
+  std::optional<RevealTarget> wantedReveal;
+  std::shared_ptr<const RevealFrame> readyReveal;
+  uint64_t revealRevision = 0;
+  void setReveal(std::optional<RevealTarget> wanted);
+  void runReveal();
+#endif
+
   void run();
   bool lookAfterOwn(const std::vector<WindowInfo> &all, const std::string &back, double now, const Display &screen);
   double orderedAt = -10.0, activeAt = -10.0;
   bool said = false, saidFull = false;
 };
+
+#ifdef HAVE_CAPTURE
+void Session::Impl::setReveal(std::optional<RevealTarget> wanted) {
+  std::lock_guard<std::mutex> g(revealLock);
+  if (wantedReveal == wanted) return;
+  wantedReveal = std::move(wanted);
+  readyReveal.reset();
+  ++revealRevision;
+  revealWork.notify_one();
+}
+
+void Session::Impl::runReveal() {
+  uint64_t handled = 0;
+  while (!quit.load()) {
+    std::unique_lock<std::mutex> g(revealLock);
+    revealWork.wait(g, [&] { return quit.load() || handled != revealRevision; });
+    if (quit.load()) break;
+    handled = revealRevision;
+    if (!wantedReveal) continue;
+    const auto invalid = [&] { return quit.load() || handled != revealRevision; };
+    if (revealWork.wait_for(g, std::chrono::duration<double>(kRevealSettle), invalid)) continue;
+    const RevealTarget target = *wantedReveal;
+    const uint64_t revision = handled;
+    g.unlock();
+
+    WindowCapture capture;
+    capture.setMemoryConsumer(target.captureHz(), [this, target, revision](const uint8_t *px, int w, int h, int stride, uint32_t fmt) {
+      {
+        std::lock_guard<std::mutex> lock(revealLock);
+        if (quit.load() || revealRevision != revision) return;
+      }
+      auto frame = std::make_shared<RevealFrame>();
+      if (!copyReveal(target, px, w, h, stride, fmt, *frame)) frame.reset();
+      std::lock_guard<std::mutex> lock(revealLock);
+      if (!quit.load() && revealRevision == revision) readyReveal = std::move(frame);
+    });
+    if (!capture.start(target.rear.uuid)) continue;
+    const double deadline = clockNow() + 1.5;
+    bool received = false;
+    while (capture.running()) {
+      capture.pump();
+      g.lock();
+      received = received || readyReveal != nullptr;
+      const bool done = invalid() || (!received && clockNow() >= deadline) ||
+                        revealWork.wait_for(g, std::chrono::milliseconds(32), invalid);
+      g.unlock();
+      if (done) break;
+    }
+    capture.stop();
+    std::lock_guard<std::mutex> lock(revealLock);
+    if (revealRevision == revision) readyReveal.reset();
+  }
+}
+#endif
 
 /* the viewer's window. True when it is left out */
 bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::string &back, double now, const Display &screen) {
@@ -182,6 +252,9 @@ void Session::Impl::run() {
   std::map<std::string, double> to;
   std::string back;   /* the last window that had the focus, ours aside */
   double orderAt = -10.0, stackAt = -10.0, screensAt = -10.0, steppedAt = clockNow();
+#ifdef HAVE_CAPTURE
+  double outputScale = 1.0;
+#endif
   bool moving = true, again = true;
   std::vector<Window> panelsNow;
   Moves moves;
@@ -210,12 +283,20 @@ void Session::Impl::run() {
         there = true;
         if (o.x != screen.x || o.y != screen.y || o.w != screen.w || o.h != screen.h) geometryDirty = again = true;
         screen = {o.name, true, o.x, o.y, o.w, o.h};
+#ifdef HAVE_CAPTURE
+        outputScale = o.pw > 0 ? (double)o.pw / o.w : 1.0;
+#endif
       }
       gone = !there;
       std::lock_guard<std::mutex> g(lock);
       busScreen = screen;
       if (panelsNew) panelsNow = panels, panelsNew = false, geometryDirty = again = true;
     }
+    const bool geometryArrived = wm.takeGeometryChanged();
+    geometryDirty = geometryDirty || geometryArrived;
+#ifdef HAVE_CAPTURE
+    if (geometryArrived) setReveal(std::nullopt);
+#endif
     const bool refreshOrder = (dirty && now - orderAt > 0.010) || now - orderAt > 0.2;
     if (refreshOrder) {
       orderAt = now, dirty = false;
@@ -414,10 +495,22 @@ void Session::Impl::run() {
       if (changing) shown = videos;
     }
     again = again || changing;
-    moving = depths.step(to, dt) || changing || edgesChanged;
+    const bool depthsMoving = depths.step(to, dt);
+    moving = depthsMoving || changing || edgesChanged;
     const double flatGoal = flat.load() ? 1.0 : 0.0, flatWas = flatNow;
     flatNow += std::max(-dt / 0.25, std::min(dt / 0.12, flatGoal - flatNow));   /* flat at once, back more slowly */
     if (flatNow != flatWas) moving = true;
+#ifdef HAVE_CAPTURE
+    bool allowReveal;
+    {
+      std::lock_guard<std::mutex> g(lock);
+      allowReveal = revealEnabled;
+    }
+    if (allowReveal && !full.load() && !hubOpen && !saverNow && !gone.load() && moves.loose.empty() && !depthsMoving && flatNow == 0.0)
+      setReveal(revealTarget(stack, screen, depths, outputScale));
+    else
+      setReveal(std::nullopt);
+#endif
     const double headNow = headSide.load();
     if (flatNow > 0.0 && std::fabs(headNow - headDrawn) > 0.01) moving = true;   /* (2.0) the card turns with the head */
     steppedAt = now;
@@ -593,7 +686,7 @@ bool Session::due(Part &part) {
 
 void Session::choose(const Options &o, int backdrop) {
   std::lock_guard<std::mutex> g(d->lock);
-  d->videosOn = o.videos, d->backdrop = backdrop;
+  d->videosOn = o.videos, d->backdrop = backdrop, d->revealEnabled = o.depth > 0;
 }
 void Session::saver(const std::string &id, int many, int speed, bool covers) {
   std::lock_guard<std::mutex> g(d->lock);
@@ -658,6 +751,9 @@ bool Session::start(const std::string &connector, const std::string &model, int 
   d->placementEnabled = placeWindow;
   d->thread = std::thread([this] { d->run(); });
   d->busThread = std::thread([this] { d->bus(); });
+#ifdef HAVE_CAPTURE
+  d->revealThread = std::thread([this] { d->runReveal(); });
+#endif
   if (!model.empty()) d->netThread = std::thread([this] { d->net(); });
   return true;
 }
@@ -666,6 +762,14 @@ void Session::enablePlacement() { d->placementEnabled = true; }
 
 void Session::stop() {
   d->quit = true;
+#ifdef HAVE_CAPTURE
+  {
+    std::lock_guard<std::mutex> g(d->revealLock);
+    d->readyReveal.reset();
+    d->revealWork.notify_one();
+  }
+  if (d->revealThread.joinable()) d->revealThread.join();
+#endif
   {
     std::lock_guard<std::mutex> g(d->lock);
     d->work.notify_all();
@@ -691,6 +795,15 @@ bool Session::take(std::vector<uint8_t> &rg, int &w, int &h) {
   d->fresh = false;
   rg = d->map, w = d->mw, h = d->mh;
   return true;
+}
+
+std::shared_ptr<const RevealFrame> Session::reveal() const {
+#ifdef HAVE_CAPTURE
+  std::lock_guard<std::mutex> g(d->revealLock);
+  return d->readyReveal;
+#else
+  return {};
+#endif
 }
 
 std::string Session::told() const {
