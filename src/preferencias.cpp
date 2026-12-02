@@ -5862,12 +5862,22 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   if (st.pestana == 0) {
     /* without any depth network there is no normal video to 3D: the first thing seen is how to download it; with any, */
     const bool sinRed = redPuesta(v).empty();   /* (v1.16) it goes after Pantalla */
-    /* (2.0) Full 3D mode, with its switch on (the top bar's): a drawing of what it does and, beside it, its three settings. Rodolfo: «3d mode
-       options must not be in a pill, just in the main menu» */
+    /* (2.0) Full 3D mode: its switch first, here and not in the top bar (Rodolfo: «full 3d pill stays in the middle and looks bad there, add it
+       to the 3d tab itself as Full 3D»); on, a drawing of what it does and, beside it, its three settings. Rodolfo: «3d mode options must not
+       be in a pill, just in the main menu» */
+    if (st.full3dCan && !st.full3dOn) {
+      Hud::ItemPanel sf;
+      sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = "Full 3D", sf.talCual = true;
+      pon(sf, "");
+      Hud::ItemPanel on;
+      on.tipo = Hud::ItemPanel::Interruptor, on.rotulo = "Full 3D", on.valor = false;
+      on.ayuda = idioma::tr("Todo el escritorio en 3D en este monitor: la ventana que usas, en la pantalla; las demás, detrás, y tu cabeza las mueve");
+      pon(on, "full3d");
+    }
     if (st.full3dCan && st.full3dOn) {
       const desk3d::Options &o = v.full3dOptions;
       Hud::ItemPanel sf;
-      sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = "Full 3D mode", sf.talCual = true, sf.lado = 1;
+      sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = "Full 3D", sf.talCual = true, sf.lado = 1;
       pon(sf, "");
       Hud::ItemPanel picture;
       picture.tipo = Hud::ItemPanel::Escena, picture.lado = 1, picture.frac = (float)o.depth / 100.0f, picture.elegido = o.head, picture.valor = true, picture.fondo = desk3d::backdropOf(wallpaperHere(st).on, wallpaperHere(st).mode) == desk3d::kRelief3d ? 1 : 0;
@@ -5875,6 +5885,10 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       Hud::ItemPanel gap;
       gap.tipo = Hud::ItemPanel::Seccion, gap.lado = 2;
       pon(gap, "");
+      Hud::ItemPanel on;
+      on.tipo = Hud::ItemPanel::Interruptor, on.lado = 2, on.rotulo = "Full 3D", on.valor = true;
+      on.ayuda = idioma::tr("Todo el escritorio en 3D en este monitor: la ventana que usas, en la pantalla; las demás, detrás, y tu cabeza las mueve");
+      pon(on, "full3d");
       auto percent = [](int p) { return std::to_string(p) + " %"; };
       Hud::ItemPanel dp;
       dp.tipo = Hud::ItemPanel::Deslizador, dp.lado = 2, dp.rotulo = idioma::tr("Profundidad entre ventanas");

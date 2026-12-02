@@ -78,6 +78,27 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   ni se cuenta. Sus opciones no van en una píldora: interruptor en la barra de arriba y sección en la pestaña 3D. **Sin ver todavía
   en tu lente**: se prueba con la compilación de prueba.
 - **Ultrawide** (desde la 1.89) va también en el anuncio de la 2.0.
+- De tu prueba de la compilación 2.0:
+  - «Que actualizar muestre el plano del escritorio para que pueda verse el prompt de contraseña». `odysseyvk update`
+    compila primero, con el 3D puesto, y justo antes de pedir la clave para el servicio: el visor se cierra y el monitor
+    vuelve a 2D, y la ventana de pkexec se ve. `install.sh` lo arranca de nuevo al terminar (con la sesión que había y el
+    Full 3D mode); si no se da la clave, lo arranca la propia actualización.
+  - «Ctrl shift space also shows hub in full 3d mode»: el visor del Full 3D mode, cuando va a pantalla completa, ya no
+    cuenta como algo que tapa el escritorio, y el atajo abre el hub.
+  - «Full 3d pill stays in the middle and looks bad there, add it to the 3d tab itself as Full 3D»: su interruptor deja la
+    barra de arriba y es la primera fila de la pestaña 3D, «Full 3D»; encendido, con su dibujo y sus ajustes al lado.
+  - «Make panels also be in the front position as the windows»: MEDIDO, tus tres paneles de Plasma (abajo y dos arriba)
+    están en «evitar ventanas» y el Full 3D mode solo contaba los siempre visibles, así que se quedaban a la profundidad del
+    fondo. Ahora van en el plano de la pantalla mientras ninguna ventana los tape (entonces Plasma los esconde); los de
+    «las ventanas pueden ir debajo», también.
+  - «Hub flickers on full 3d mode»: sobre el Full 3D mode el panel va sin desenfoque de fondo. El visor captura la pantalla
+    con el panel encima y el desenfoque tomaba el cuadro del visor: un bucle que cambiaba en cada cuadro. Es la causa más
+    probable; **sin ver en tu lente**.
+  - «I also pressed fullscreen on a video and it did not detected the change to video mode» y «I expect the same on that
+    for games on its mode»: el Full 3D mode solo se apartaba ante un juego de Steam o gamescope a pantalla completa. Ahora
+    se aparta ante cualquier ventana a pantalla completa en el monitor 3D (salvo la suya y las aplicaciones ignoradas), y
+    sin sesión abierta la toma el camino de siempre: la tarjeta o el modo del vídeo, la sesión del juego (también uno
+    nativo). Al salir de pantalla completa vuelve el Full 3D mode.
 - Rodolfo: «prepara añadir mi link de donativos tambien en algun lado, discreto y amable». Al final de los dos README, junto a
   la licencia, una línea para quien quiera dar las gracias (`paypal.me/thecavedweller`), del todo opcional; y
   `.github/FUNDING.yml`, que pone el botón «Sponsor» de GitHub en la página del proyecto. «Pero en la descripcion tambien, con

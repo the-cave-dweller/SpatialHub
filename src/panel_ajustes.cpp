@@ -397,7 +397,11 @@ int cmdAjustes(int argc, char **argv) {
      redo it on each of the game's frames (MEASURED in Cyberpunk: 4 % of its frames with the panel open), and over the 3D
      what is behind is the weave, which blurred is nothing. `desenfoque = siempre` in serve.conf leaves it there too;
      `desenfoque = no` removes it altogether */
-  ov.desenfoque(prefs::leer().desenfoque && ((juegoUuid.empty() && !haySesion) || prefs::leer().desenfoqueSiempre));
+  /* (2.0) and not over Full 3D mode: «hub flickers on full 3d mode». Under the panel is the 3D viewer, which captures the screen with the
+     panel on it: the blur took the viewer's frame and the viewer took the blur, a loop that changed every frame. Without blur that loop is not
+     there (not yet seen on the lens) */
+  const bool overFull3d = ses != hub.end() && ses->second == "full3d";
+  ov.desenfoque(prefs::leer().desenfoque && !overFull3d && ((juegoUuid.empty() && !haySesion) || prefs::leer().desenfoqueSiempre));
   ov.showPanel(grande, quiereVelo && !st.fijado && !st.depuracion);
   paso("puesto");
   {

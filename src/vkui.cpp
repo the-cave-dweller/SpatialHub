@@ -3371,31 +3371,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         text(pv.rotulo, c.x + c.w + 8.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], elegida ? 1.0f : 0.72f);
         px += ancho + 8.0f * s;
       }
-      /* (2.0) Full 3D mode's switch, after the screens: it is of the whole desktop, so it is at hand from every tab. Rodolfo: «decide tu donde
-         conviene tener las opciones, tienes espacio libre abajo y arriba, o si en los menus tambien esta bien, pero que se vea elegante». What
-         there is to choose in it, in the 3D tab */
-      if (st_.full3dCan) {
-        const std::string name = "Full 3D mode";
-        const float wn = textWidth(name, tam), wide = 12.0f * s + 16.0f * s + 8.0f * s + wn + 12.0f * s + 32.0f * s + 8.0f * s;
-        px += 10.0f * s;
-        if (px + wide <= tope) {
-          const Rect r{px, F.y + (56.0f * s - alto) * 0.5f, wide, alto};
-          panelFull3d_ = r;
-          const bool over = r.inside(mx_, my_);
-          const float on = anima(clv(44), st_.full3dOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(45), over);
-          if (on > 0.004f) mask9({r.x - s, r.y - s, r.w + 2.0f * s, r.h + 2.0f * s}, 1, 7.0f * s, accent[0], accent[1], accent[2], 0.55f * on);
-          relleno(r, 6.0f * s, pal_.elevado, 1.0f);
-          if (on > 0.004f) mask9(r, 1, 6.0f * s, accent[0], accent[1], accent[2], 0.16f * on);
-          if (lit > 0.004f) mask9(r, 1, 6.0f * s, 1.0f, 1.0f, 1.0f, 0.06f * lit);
-          auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
-          icono({r.x + 12.0f * s, r.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s}, icoCapas_, mix(dim[0], accent[0], on), mix(dim[1], accent[1], on),
-                mix(dim[2], accent[2], on), 0.95f);
-          text(name, r.x + 36.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], 0.78f + 0.22f * std::max(on, lit));
-          const Rect sw{r.x + r.w - 8.0f * s - 32.0f * s, r.y + (alto - 18.0f * s) * 0.5f, 32.0f * s, 18.0f * s};
-          mask9(sw, 0, 9.0f * s, mix(0.28f, accent[0], on), mix(0.29f, accent[1], on), mix(0.33f, accent[2], on), 1.0f);
-          mask9({sw.x + 2.0f * s + on * 14.0f * s, sw.y + 2.0f * s, 14.0f * s, 14.0f * s}, 0, 7.0f * s, 0.97f, 0.97f, 0.99f, 1.0f);
-        }
-      }
+      /* (2.0) Full 3D mode's switch is no longer in the top bar: «full 3d pill stays in the middle and looks bad there, add it to the 3d tab
+         itself as Full 3D». It is the first row of the 3D tab (preferencias.cpp) */
+      panelFull3d_ = fuera;
     }
     panelCerrar_ = {F.x + F.w - 16.0f * s - 32.0f * s, F.y + 12.0f * s, 32.0f * s, 32.0f * s};
     /* (v1.17) without the arrow to go back to the pill (Rodolfo: «quita la flecha»): closing already gives the video back,

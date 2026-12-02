@@ -191,7 +191,13 @@ void Session::Impl::run() {
         }
         full = anyFull;
         stack = focus.on(seen, screen);
-        stack.insert(stack.end(), panelsNow.begin(), panelsNow.end());
+        /* (2.0) a panel that dodges windows is hidden while one overlaps it: then what is there is that window, at its own depth */
+        for (const Window &p : panelsNow) {
+          const bool hidden = p.dodges && std::any_of(stack.begin(), stack.end(), [&](const Window &w) {
+            return !w.above && w.x < p.x + p.w && p.x < w.x + w.w && w.y < p.y + p.h && p.y < w.y + w.h;
+          });
+          if (!hidden) stack.push_back(p);
+        }
         std::map<std::string, double> places = desk3d::places(stack, backdropWas != kPlain || saverWas);
         again = true;
         to.swap(places);
