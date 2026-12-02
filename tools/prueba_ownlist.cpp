@@ -78,7 +78,8 @@ int main() {
         "a gamescope that went at the monitor's because of us is left with a size");
   CHECK(withoutUs("gamescope -w 1280 -h 720 -f -- odysseyvk juego %command%", false, "3840x2160") == "gamescope -w 1280 -h 720 -f -- %command%" &&
             withoutUs("gamescope -f -- MANGOHUD=1 %command%", false, "3840x2160") == "gamescope -f -- MANGOHUD=1 %command%" &&
-            withoutUs("gamescope -F fsr -f -- odysseyvk juego %command%", false, "3840x2160") == "gamescope -F fsr -f -- %command%",
+            withoutUs("gamescope -F fsr -f -- odysseyvk juego %command%", false, "3840x2160") == "gamescope -F fsr -f -- %command%" &&
+            withoutUs("gamescope -S fit -f -- odysseyvk juego %command%", false, "3840x2160") == "gamescope -S fit -f -- %command%",
         "not one that has its size, one that upscales or one that did not go through us");
   CHECK(withoutUs("MANGOHUD=1 %command% --x", true) == "MANGOHUD=1 %command% --x" && withoutUs("", true).empty() && withoutUs("%command%", true).empty(), "a line without us stays the same");
   CHECK(withoutUs("odysseyvk juego %command%; echo hi", false) == "%command%; echo hi", "one that cannot be read only loses the wrapper");

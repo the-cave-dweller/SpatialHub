@@ -151,6 +151,24 @@ int main() {
   check(!integ::isNative(integ::efectivo(h, "120")) && has(lineOf(h, "120"), "-S integer"), "and it is written with it", lineOf(h, "120"));
   check(!integ::isNative(integ::efectivo(h, "130")) && has(lineOf(h, "130"), "-F pixel"), "nor one that upscales with another filter", lineOf(h, "130"));
 
+  /* (second review) a game that matches everybody's follows a later «Nada» for everybody */
+  Estado f;
+  f.todos = integ::deFabrica();
+  integ::fijar(f, "", "native", "1");
+  const std::string nat = integ::linea(integ::paraLinea(f, "140"), "");
+  f.juegos["140"].visto = true, f.juegos["140"].lineaSteam = "-dx12 %command%";
+  integ::sincronizar(f, {"140"}, {{"140", nat}});
+  integ::fijar(f, "", "gamescope", "0");
+  check(!has(lineOf(f, "140"), "gamescope"), "gamescope put back in Steam is not pinned to the game", lineOf(f, "140"));
+  /* (second review) at the monitor's, and an upscaling filter among gamescope's own: not the monitor's */
+  Estado x;
+  x.todos = integ::deFabrica();
+  integ::fijar(x, "150", "native", "1");
+  integ::fijar(x, "150", "gs_otros", "-F pixel");
+  check(!integ::isNative(integ::efectivo(x, "150")), "native with -F pixel in its own options is not");
+  integ::fijar(x, "150", "gs_otros", "-F linear -r 60");
+  check(integ::isNative(integ::efectivo(x, "150")), "with -F linear it is");
+
   std::filesystem::remove_all(home);
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all right");
   return failures ? 1 : 0;

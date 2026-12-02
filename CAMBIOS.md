@@ -42,7 +42,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     2160`; también en 125 %, en un 4:3 de 2048×1536 y en 3440×1440. Una línea con tamaños o con FSR no se toca.
   - Si el juego pasa a otro monitor, el servicio le da el tamaño del nuevo. En el CRT sigue eligiendo la forma como siempre.
   - Al desinstalar, una línea así se queda con el `-W -H` del monitor más grande: sin OdysseyVK iría a 720p.
-  - Una línea escrita a mano en Steam sin tamaños (`gamescope -f -- %command%`) se lee como «La del monitor».
+  - Una línea escrita a mano en Steam sin tamaños (`gamescope -f -- %command%`) se lee como «La del monitor» y se reescribe con
+    `odysseyvk juego`. Una con `-S` o con otro filtro que reescale (`-F pixel`) no, y un gamescope que no arranca por
+    `odysseyvk juego` (Lutris, uno a mano) no se toca en marcha.
+  - De paso, en el monitor 4:3 el juego arranca ya con su tamaño también en las líneas con tamaños: antes veía primero el de su
+    línea y se le cambiaba enseguida.
   - FALTA: verlo con un juego de verdad y pasándolo al CRT con el servicio en marcha.
 
 ## Sin publicar (rama `reposo-encima`): las carátulas en reposo, siempre delante del panel

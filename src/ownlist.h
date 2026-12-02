@@ -191,7 +191,7 @@ inline std::string withoutUs(const std::string &line, bool mako, const std::stri
     bool says = false;
     for (; end < w.size() && w[end] != "--" && w[end] != "%command%"; end++) {
       const std::string o = w[end].substr(0, w[end].find('='));
-      for (const char *k : {"-w", "-h", "-W", "-H", "-U", "-Y", "--nested-width", "--nested-height", "--output-width", "--output-height"}) says = says || o == k;
+      for (const char *k : {"-w", "-h", "-W", "-H", "-S", "-U", "-Y", "--nested-width", "--nested-height", "--output-width", "--output-height", "--scaler"}) says = says || o == k;
       if (o == "-F" || o == "--filter") {
         const std::string f = o.size() < w[end].size() ? w[end].substr(o.size() + 1) : end + 1 < w.size() ? w[end + 1] : std::string();
         says = says || (f != "linear" && f != "nearest");
