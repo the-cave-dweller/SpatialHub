@@ -230,6 +230,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   11,8 ms. Con el rastreador de verdad (`odysseyvk ctl track --repetir`, 600 cuadros de cámara): de 74 s de CPU a 10 s, y las
   600 poses salen idénticas. Vale también para la sesión 3D y `headstream`. **Sin ver en tu monitor:** falta mirar `top` y las
   carátulas con el Full 3D instalado.
+  - Rodolfo: «y esto es mas eficiente que mi rastreo de cabeza inicial?». MEDIDO con los mismos 600 cuadros a 60 por segundo,
+    cada versión del rastreador con 32 y con 4 hilos: el primero (23 nov) y el de la v0.55 (25 nov, el primero que veía la cara
+    en vivo) ya tenían los 32 hilos girando, **700–850 % de CPU**, lo mismo que el de ahora sin el arreglo (735–815 %). Con 4
+    hilos el de la v0.55 gasta 97–110 % y el de ahora 102–105 %: el rastreo fino y el realce no cuestan casi nada. Así que el
+    de ahora es unas 7 veces más barato que el inicial tal como iba, con cuadros igual de rápidos (5,2 ms de mediana).
+  - `OPENCV_FOR_THREADS_NUM` lo lee ahora el propio rastreo: OpenCV con TBB no la mira al arrancar (con 4 seguía en 32), y con
+    ella puesta el primer arreglo se saltaba.
 - Para la notificación que parpadeó («mi notificación parpadeó», «de serein»): MEDIDO, no entra en la lista de ventanas de KWin
   (3 minutos vigilando, siempre las mismas 15), así que no movía las demás; en esos minutos el visor contó una vez «1 vídeo». El
   Full 3D mode dice ahora en el registro cuándo toma algo por un vídeo (con su caja y su ventana) y qué ventanas entran y salen

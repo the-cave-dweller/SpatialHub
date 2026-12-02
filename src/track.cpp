@@ -152,9 +152,11 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
      two YuNet passes per frame at 60 fps; next to it the hub's covers had 81 late frames in 17 s. The same work apart
      (a saved camera frame, 448x320, 60 fps), CPU and median per frame: 32 threads 975 % and 6.9 ms; 6 threads 181 % and
      5.6 ms; 4 threads 119 % and 5.2 ms; 2 threads 80 % and 6.7 ms; 1 thread 70 % and 11.8 ms. OPENCV_FOR_THREADS_NUM
-     still sets it without rebuilding. */
+     sets another number without rebuilding (1 = no helpers); it is read here because OpenCV with TBB does not read it at
+     start (MEASURED: with =4 it stayed at 32). */
   static const bool openCvThreads = [] {
-    if (!std::getenv("OPENCV_FOR_THREADS_NUM")) cv::setNumThreads(std::min(4, std::max(1, cv::getNumberOfCPUs())));
+    const char *e = std::getenv("OPENCV_FOR_THREADS_NUM");
+    cv::setNumThreads(e && *e ? std::max(1, std::atoi(e)) : std::min(4, std::max(1, cv::getNumberOfCPUs())));
     /* to stderr: headstream's stdout is the panel's pipe of poses */
     std::fprintf(stderr, "[rastreo] OpenCV in %d threads\n", cv::getNumThreads());
     return true;
