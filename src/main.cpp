@@ -4476,6 +4476,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     return 1;
   }
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
+  /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when the mouse is on it */
+  hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
   /* (v1.16) ODYSSEYVK_HUD_ASK=0: without the question's card (the pill and its menus alone) */
   hud.state().ask = !(std::getenv("ODYSSEYVK_HUD_ASK") && std::getenv("ODYSSEYVK_HUD_ASK")[0] == '0');
   /* (v1.16) ODYSSEYVK_HUD_PASTILLA=0: without the pill (as in the service, which only puts up the card) */

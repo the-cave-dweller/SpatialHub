@@ -5862,18 +5862,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   if (st.pestana == 0) {
     /* without any depth network there is no normal video to 3D: the first thing seen is how to download it; with any, */
     const bool sinRed = redPuesta(v).empty();   /* (v1.16) it goes after Pantalla */
-    /* (2.0) Full 3D mode: its switch first, here and not in the top bar (Rodolfo: «full 3d pill stays in the middle and looks bad there, add it
-       to the 3d tab itself as Full 3D»); on, a drawing of what it does and, beside it, its three settings. Rodolfo: «3d mode options must not
-       be in a pill, just in the main menu» */
-    if (st.full3dCan && !st.full3dOn) {
-      Hud::ItemPanel sf;
-      sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = "Full 3D", sf.talCual = true;
-      pon(sf, "");
-      Hud::ItemPanel on;
-      on.tipo = Hud::ItemPanel::Interruptor, on.rotulo = "Full 3D", on.valor = false;
-      on.ayuda = idioma::tr("Todo el escritorio en 3D en este monitor: la ventana que usas, en la pantalla; las demás, detrás, y tu cabeza las mueve");
-      pon(on, "full3d");
-    }
+    /* (2.0) Full 3D mode, on (its switch comes out under the 3D monitor's chip, at the top): a drawing of what it does and, beside it, its
+       switch and its three settings. Rodolfo: «3d mode options must not be in a pill, just in the main menu» */
     if (st.full3dCan && st.full3dOn) {
       const desk3d::Options &o = v.full3dOptions;
       Hud::ItemPanel sf;

@@ -1034,7 +1034,12 @@ private:
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
   int pinPestanaHov_ = -1;
   Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error», at the bottom left of the frame */
-  Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch */
+  Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch, under the 3D monitor's chip while it is pointed at */
+  Rect full3dDrop_{0.0f, 0.0f, 0.0f, 0.0f};       /* (2.0) the same, to draw it over everything at the end; and the scale it had */
+  float full3dS_ = 1.0f;
+public:
+  bool forceFull3dDrop_ = false;   /* (2.0) `ctl hud` (ODYSSEYVK_HUD_FULL3D_MENU=1): shown without pointing at it */
+private:
   std::vector<Rect> panelPantallas_;              /* (v1.18) the screens of the top bar */
   Rect panelPuerto_{-10.0f, -10.0f, 0.0f, 0.0f};  /* (v1.18) «Portar el 3D de este monitor» */
   Rect panelCopiar_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.14) the footer's Copiar button (Juegos tab) */
