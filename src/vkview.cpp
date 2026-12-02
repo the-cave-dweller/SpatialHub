@@ -6453,8 +6453,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          through a pass, the beam paints one above and another below (a cut seen when moving). ShaderBeam's business */
       /* (v1.18) and in Movie Mode, at a fixed pace: the arriving frame is noted and taken when its clock is due (paso.h) */
       static uint64_t llegadaVista = 0;
-      if (g_paso.activo && cap.frameCount() != lastFrameCount && cap.frameCount() != llegadaVista) {
-        llegadaVista = cap.frameCount();
+      const uint64_t captureFrames = cap.framesFlowing() ? cap.frameCount() : 0;
+      if (g_paso.activo && captureFrames > 0 && captureFrames != lastFrameCount && captureFrames != llegadaVista) {
+        llegadaVista = captureFrames;
         g_cadencia.cuadro(now), g_paso.llegada(now);
       }
       {   /* (v1.70) ShaderBeam by itself: every arrival, whether it is taken or not */
@@ -6465,7 +6466,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           for (double a : ago) g_haz.arrived(now - a, now, g_hzPanel);
       }
       const bool tocaPaso = g_paso.activo ? g_paso.toca(now) : true;
-      if (cap.frameCount() != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
+      if (captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
         if (lastFrameCount == 0) marcaArranque("primer cuadro capturado");
         lastFrameCount = cap.frameCount();
         ultimoNuevo = now;

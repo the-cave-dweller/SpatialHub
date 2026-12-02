@@ -61,7 +61,7 @@ struct WindowCapture::Impl {
   int lastFd = -1, lastOffset = 0;
   int ownFd = -1;  /* our copy of the frame's descriptor */
   int lastMaxsize = 0;
-  uint64_t frameCount = 0;
+  uint64_t frameCount = 0, streamStartCount = 0;
   std::vector<std::chrono::steady_clock::time_point> arrivals;   /* (v1.70) since the last takeArrivals */
   bool lastDmabuf = false;
   bool soloMemoria = false;   /* (v1.18) see capture.h */
@@ -86,7 +86,6 @@ struct WindowCapture::Impl {
   }
 
   void closeAll() {
-    if (ownFd >= 0) { ::close(ownFd); ownFd = -1; }
     if (loop) pw_thread_loop_lock(loop);
     if (pwStream) {
       pw_stream_destroy(pwStream);
@@ -133,18 +132,35 @@ struct WindowCapture::Impl {
        measured 65.6 fps on the same window; that is, the video was there, what did not exist was our stream. */
     linkMade = false;
     pwStarted = false;
+    objectSerial = 0;
     nodeId = 0;
     ourNodeId = 0;
     nodeSerial.clear();
     nodeName.clear();
+    nodeClass.clear();
     ports.clear();
     created = false;
-    pwState.clear();
-    note.clear();
+    wantOuts = false;
+    uuid.clear();
     if (dpy) {
       wl_display_disconnect(dpy);
       dpy = nullptr;
     }
+    /* PipeWire is stopped. Keep the lifetime counter and import preferences, but release the last frame
+       and any metadata that belongs to the old source. */
+    std::lock_guard<std::mutex> g(mtx);
+    if (ownFd >= 0) { ::close(ownFd); ownFd = -1; }
+    lastFd = -1;
+    lastOffset = lastMaxsize = 0;
+    lastDmabuf = shmSeen = dmabufSeen = false;
+    frame.clear();
+    w = h = stride = fmtW = fmtH = 0;
+    fmtModifier = fmtFourcc = 0;
+    fmtName.clear();
+    streamStartCount = frameCount;
+    arrivals.clear();
+    pwState.clear();
+    note.clear();
   }
 
   /* ------- events of KWin's stream (XML order) ------- */
@@ -447,7 +463,7 @@ struct WindowCapture::Impl {
     /* (2.0) a whole screen's frames come also when only our own window, which is not in them, was drawn: with nothing changed in them. Taking
        them as new, the viewer and the compositor fed each other: MEASURED on 1 Dec in a separate KWin 6.8, with nothing moving on the
        desktop, 60 frames per second, 1163 of 1164 of them without changes */
-    if (buf && s->wantOuts && s->frameCount > 0)
+    if (buf && s->wantOuts && s->frameCount != s->streamStartCount)
       if (struct spa_meta *m = spa_buffer_find_meta(buf, SPA_META_VideoDamage)) {
         struct spa_meta_region *r;
         bool changed = false;
@@ -538,6 +554,8 @@ WindowCapture::WindowCapture() : d(new Impl()) {}
 WindowCapture::~WindowCapture() = default;
 
 bool WindowCapture::start(const std::string &uuid, std::string *err) {
+  if (running()) stop();
+  err_.clear();
   d->uuid = uuid;
   d->dpy = wl_display_connect(nullptr);
   if (!d->dpy) {
@@ -550,6 +568,7 @@ bool WindowCapture::start(const std::string &uuid, std::string *err) {
   wl_registry_add_listener(d->registry, &rl, d.get());
   wl_display_roundtrip(d->dpy);
   if (!d->cast) {
+    stop();
     err_ = "el compositor no ofrece zkde_screencast_unstable_v1 (hace falta KDE/KWin)";
     if (err) *err = err_;
     return false;
@@ -562,8 +581,11 @@ bool WindowCapture::start(const std::string &uuid, std::string *err) {
 }
 
 bool WindowCapture::startOutput(const std::string &connector, std::string *err) {
+  if (running()) stop();
+  err_.clear();
   d->wantOuts = true;
   const auto fail = [&](const std::string &why) {
+    stop();
     err_ = why;
     if (err) *err = why;
     return false;
@@ -614,7 +636,7 @@ bool WindowCapture::streamCreated() const { return d->created; }
 
 bool WindowCapture::framesFlowing() const {
   std::lock_guard<std::mutex> g(d->mtx);
-  return d->frameCount > 0;
+  return d->frameCount != d->streamStartCount;
 }
 
 uint64_t WindowCapture::frameCount() const {
@@ -671,6 +693,7 @@ bool WindowCapture::conCuadro(const std::function<void(const uint8_t *, int, int
 
 bool WindowCapture::lastFrame(CapturedFrame &out) const {
   std::lock_guard<std::mutex> g(d->mtx);
+  out = {};
   if (d->frame.empty() && !(d->lastDmabuf && d->lastFd >= 0)) return false;
   out.valid = true;
   out.dmabuf = d->lastDmabuf;
