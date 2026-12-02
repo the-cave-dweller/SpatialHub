@@ -30,6 +30,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Full 3D puede recuperar los píxeles de una ventana tapada cuando el paralaje descubre parte de ella a un lado, arriba o abajo. Usa una sola captura auxiliar de KWin, conserva en memoria las franjas necesarias y las descarta al mover o redimensionar las ventanas.
 - Al arrastrar en Full 3D, el mapa de profundidad toma antes la geometría nueva. La consulta periódica de apilamiento espera mientras llegan cambios de posición.
 - Con «Fondo con relieve», el cálculo de profundidad usa la imagen original si coincide con el fondo visible. Así los iconos quedan fuera del cálculo del relieve del fondo.
+- Al mover la cabeza hacia un lado en Full 3D, los iconos y el texto pueden salir por el borde lateral sin comprimirse.
 - Full 3D activa «Deslizar hacia atrás» y pone las animaciones de Plasma a media velocidad de fábrica. Al salir vuelve a los ajustes del escritorio normal y recuerda los cambios que se hagan dentro de Full 3D.
 - Si un vídeo sigue ocupando el monitor al mover el foco a otra pantalla, la captura pasa automáticamente a ese monitor. Al volver al vídeo se recupera la captura de su ventana.
 - El visor confirma durante más tiempo si un vídeo trae dos vistas y compara también el centro de ambas mitades. Si deja de encontrar dos imágenes compatibles, regresa al vídeo normal. Una elección manual conserva el formato elegido.
