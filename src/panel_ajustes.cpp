@@ -7,6 +7,7 @@
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
 #include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
+#include "hub_visibility.h"
 #include "marca.h"
 #include "mako_offer.h"   /* (1.98) the offer of MAKO FG the first time */
 #include "full3d_hint.h"  /* (2.2) and the hint inviting to try Full 3D mode */
@@ -426,6 +427,7 @@ int cmdAjustes(int argc, char **argv) {
     st.vistaEfectos = st.vistaEfectos || st.pestana == 5, st.vistaFondos = st.pestana == 6;
     rellenar();
   }
+  hubvisibility::Presence hubPresence;
   ov.showPanel(grande, quiereVelo && !st.fijado && !st.depuracion && !firstInColumn);
   paso("puesto");
 #ifdef HAVE_WAYLAND_WM
@@ -455,6 +457,7 @@ int cmdAjustes(int argc, char **argv) {
     ::unlink(rutaPid.c_str());
     return 1;
   }
+  hubPresence.moveTo(ov.connector());
   if (makoOffered) {   /* it is in sight: whatever is answered, it is not shown again */
     makooffer::markShown();
     std::printf("[ajustes] MAKO FG offer shown (MAKO's layer %s); noted in %s\n", st.makoOffer.layer ? "installed" : "missing", makooffer::markPath().c_str());
@@ -757,6 +760,7 @@ int cmdAjustes(int argc, char **argv) {
         ::kill(-hdrPid, SIGTERM), hdrAsked = reloj();
       }
     }
+    hubPresence.moveTo(ov.connector());
     widthHere();   /* (v1.80) the compositor may have put it on another monitor */
     if (g_wakePanel) {
       g_wakePanel = 0;

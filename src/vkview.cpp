@@ -100,6 +100,7 @@ struct wl_region;
 #include <cstdio>
 #include <ctime>
 #include <algorithm>
+#include <array>
 #include <map>
 #include <set>
 #include <sstream>
@@ -6683,20 +6684,32 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       /* our own window, where the screen starts: what is woven is only where it is clicked if it is there */
       static double placedAt = -10.0;
       static int placeTries = 0;
+      static std::array<int, 8> lastGeometry{};
       int toX = 0, toY = 0, toW = 0, toH = 0, seen[4] = {0, 0, 0, 0};
-      if (!desk.misplaced(toX, toY, toW, toH, seen)) {
+      const bool misplaced = desk.misplaced(toX, toY, toW, toH, seen);
+      if (!misplaced) {
         placeTries = 0;
-      } else if (overDesktop && now - placedAt > 2.0) {
+      } else if (overDesktop) {
+        const std::array<int, 8> geometry{toX, toY, toW, toH, seen[0], seen[1], seen[2], seen[3]};
+        if (geometry != lastGeometry) {
+          lastGeometry = geometry;
+          placeTries = 0;
+        }
+      }
+      if (misplaced && overDesktop && toW > 0 && toH > 0 && now - placedAt > 2.0) {
         placedAt = now;
         /* (2.4.1) and its size, when KWin cut it (see lookAfterOwn) */
-        if (toW > 0 && toH > 0 && (seen[2] != toW || seen[3] != toH)) {
+        if (seen[2] > 0 && seen[3] > 0 && (seen[2] != toW || seen[3] != toH)) {
           glfwSetWindowSizeLimits(win, toW, toH, toW, toH);   /* GLFW may have left the cut size as its limits */
           glfwSetWindowSize(win, toW, toH);
         }
-        if (placeTries++ == 0) {
-          if (placeAgain(&ui.region, toX, toY))
+        if (placeTries == 0) {
+          if (placeAgain(&ui.region, toX, toY)) {
+            ++placeTries;
             std::printf("[full3d] our window was at %d,%d %dx%d: back to %d,%d %dx%d\n", seen[0], seen[1], seen[2], seen[3], toX, toY, toW, toH);
-        } else if (placeTries <= 4) {
+          }
+        } else if (placeTries < 4 && seen[2] > 0 && seen[3] > 0) {
+          ++placeTries;
           /* (2.4.1) Plasma's place, said again, did not move it: MEASURED in a separate KWin, it is heard when the window is shown and not
              after it (at another screen it stayed there, «back to 0,0» every 2 s). So it is hidden and shown again, and it comes back where
              the place says, with its size; a blink, once. Up to three times, and then it is left as it is */
