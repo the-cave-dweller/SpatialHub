@@ -25,14 +25,20 @@ struct One {
   bool elegant;   /* it goes inside the program */
   bool covers;    /* it has a ground of its own that covers the screen («El suyo»); the others are drawn only over what is behind */
   int folk;       /* what the program moves for it: 0 nothing, 1 penguins, 2 rodents, 3 kittens, 4 only the ones that peek (penguins.h), 5 pipes (pipes.h), 6 toasters,
-                     which are solids (toasters.h): they have a second file */
+                     which are solids (toasters.h): they have a second file; 7 (2.2) other solids that fly, each with its style (solids.h) */
 };
 inline const std::vector<One> &all() {
   static const std::vector<One> v = {{"bubbles", true, true, 0}, {"snow", true, true, 0}, {"stars", true, true, 0}, {"lights", true, true, 0}, {"ball", true, true, 0},
                                      {"pipes", false, true, 5}, {"toast", false, false, 6}, {"retro", false, false, 0}, {"ships", false, true, 0}, {"gnomes", false, false, 0}, {"penguins", false, false, 1},
-                                     {"rodents", false, false, 2}, {"cats", false, false, 3}, {"skeletons", false, false, 4}};
+                                     {"rodents", false, false, 2}, {"cats", false, false, 3}, {"skeletons", false, false, 4},
+                                     /* (2.2) after XScreenSaver's that look well in 3D: our own solids (solids.h) */
+                                     {"gears", false, false, 7}, {"superquadrics", false, false, 7}, {"polyhedra", false, false, 7}, {"spikyballs", false, false, 7},
+                                     {"knots", false, false, 7}};
   return v;
 }
+inline const One *find(const std::string &id);
+/* solids: they have a second file (.mesh), and «Tus ventanas» get out of their way (dodge.h) */
+inline bool isSolid(int folk) { return folk == 6 || folk == 7; }
 inline const One *find(const std::string &id) {
   for (const One &o : all())
     if (id == o.id) return &o;

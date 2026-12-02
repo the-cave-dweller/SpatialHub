@@ -6,7 +6,7 @@
 #include "pipes.h"
 #include "saver_windows.h"
 #include "scene_pass.h"
-#include "toasters.h"
+#include "solids.h"
 #include "window_shots.h"
 #include "screensavers.h"
 #include "util.h"
@@ -422,7 +422,7 @@ int cmdSaver(int argc, char **argv) {
     int behind = screensavers::isVideo(c) ? (int)screensavers::kBlack : screensavers::behindOf(c);
     /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h): the screen is covered, with the
        system's wallpaper behind */
-    const bool dodging = behind == screensavers::kWindows && screensavers::folkOf(c.mode) == 6;
+    const bool dodging = behind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(c.mode));
     if (dodging) behind = screensavers::kSystem;
     const bool covers = behind != screensavers::kWindows;
     const std::string id = screensavers::find(c.mode) ? c.mode : screensavers::kX;
@@ -440,7 +440,7 @@ int cmdSaver(int argc, char **argv) {
     int pw = 0, ph = 0;
     win.size(output, pw, ph);
     meshes::File solids;
-    const bool isToasters = screensavers::folkOf(id) == 6;
+    const bool isToasters = screensavers::isSolid(screensavers::folkOf(id));   /* (2.2) the toasters, or other solids (solids.h) */
     if (isToasters && !meshes::read(screensavers::solids(id), solids)) {
       std::fprintf(stderr, "[screensaver] %s is not downloaded\n", id.c_str());
       return 3;
@@ -450,7 +450,8 @@ int cmdSaver(int argc, char **argv) {
       return 1;
     }
     pipes::Field tubes;
-    toasters::Flight flight;
+    solids::AnyFlight flight;
+    flight.use(id);
     std::vector<meshes::Draw> parts;
     const bool isPipes = screensavers::folkOf(id) == 5;
     SaverWindows desk;

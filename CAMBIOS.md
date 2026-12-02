@@ -69,10 +69,32 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - Lo que dejaron la 2.0 y la 2.1 en tu usuario se quita una vez al arrancar el servicio: las grabaciones y los accesos ocultos
     del menú. Los paquetes que se instalaron se quedan, porque son del sistema (`pacman -R xscreensaver`).
   - El dibujo que reproduce «El vídeo del fondo» y «Otro vídeo» sigue: comparte nombre con el modo viejo.
-  - La lista de los 261 que ofrecía y cuáles se verían bien en 3D (unos 45, de geometría hecha con matemáticas) está aparte; los
-    de patrones planos y modelos pobres quedan fuera. Convertirlos, como los tostadores, viene después.
+  - La lista de los 261 que ofrecía y cuáles se verían bien en 3D está en `docs/SCREENSAVERS-3D.md`: son **40** (se dijo «unos
+    45»), todos de geometría hecha con matemáticas. Los de patrones planos, pantallas al azar y modelos pobres quedan fuera.
   - PROBADO: compila, `prueba_wallpaper.cpp` y `prueba_screensavers.cpp` (una línea de la 2.1 con un original elegido pasa a la
     primera escena), traducciones (0 sin traducir). SIN VER en el panel: había un vídeo en 3D abierto.
+- **Cinco escenas nuevas que vuelan como los tostadores**: Rodolfo, «si, esos, ve guardando los 45 para ir trabajando con el
+  tiempo en todos».
+  - Las cinco son **Engranajes**, **Supercuádricas**, **Poliedros**, **Bolas de pinchos** y **Nudos**, en Escena → Otros. Siguen
+    la idea de gears, superquadrics, polyhedra, dangerball y glknots de XScreenSaver.
+  - Las figuras son nuestras, hechas con matemáticas (`tools/screensaver_solids.py`), sin código ni modelos de XScreenSaver.
+  - Cada escena tiene sus figuras y sus colores:
+    - Engranajes de 9 a 32 dientes, algunos con radios, que giran sobre su eje.
+    - Formas entre cubo, cilindro, estrella y anillo.
+    - Los cinco sólidos regulares y cinco de Arquímedes, de caras planas.
+    - Bolas de 24, 42 y 80 pinchos.
+    - Cinco nudos de tubo.
+  - Las de metal reflejan un cuarto con cielo, horizonte y dos lámparas, dibujado también por el generador.
+  - Vienen de lejos y giran. Con «Detrás: Tus ventanas», que sale de inicio, tus ventanas se apartan de su camino y vuelven
+    después, como con los tostadores.
+  - Se descargan como las demás escenas, del GitHub de SpatialHub: de 100 KB (poliedros) a 1,1 MB (nudos).
+  - PROBADO:
+    - `prueba_meshes.cpp` con los cinco archivos: se leen, caben en su esfera, vuelan, sale cada figura, las ventanas saben por
+      dónde pasan y salen menos con menos «Cuántos».
+    - `prueba_screensavers.cpp`, `prueba_dodge.cpp` y `prueba_wallpaper.cpp`.
+    - Una vista previa de las figuras en CPU, con el sombreado de `mesh.frag`.
+    - `ctl hud`: «Engranajes», con su nota de descarga.
+  - SIN VER en la GPU, porque había un vídeo en 3D abierto.
 
 ## Versión 2.1: el mando en todo el escritorio, el seguimiento de la cabeza 20 veces más ligero y los paquetes compilados (v2.1)
 
