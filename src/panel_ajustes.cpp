@@ -123,7 +123,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--mando") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
-    else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::max(0, std::min(5, std::atoi(argv[++i])));
+    else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::max(0, std::min(6, std::atoi(argv[++i])));   /* (2.2) Fondos (6) too: it came back as Efectos */
   }
   std::signal(SIGTERM, alCerrarPanel);
   std::signal(SIGINT, alCerrarPanel);
@@ -411,7 +411,13 @@ int cmdAjustes(int argc, char **argv) {
   double sessionLooked = -10.0;   /* (2.0) when the session was last looked at, and whether one wants the camera (Full 3D mode too) */
   bool viewerComing = false;
   double makoLooked = 0.0;   /* and when its progress was last read */
-  ov.showPanel(grande, quiereVelo && !st.fijado && !st.depuracion);
+  /* (2.2) opened on Efectos or Fondos (pinned, or moved from another screen): in their column from the first frame, without the veil */
+  const bool firstInColumn = st.marco && !st.marcoVentana && (st.pestana == 5 || st.pestana == 6);
+  if (firstInColumn) {
+    st.vistaEfectos = st.vistaEfectos || st.pestana == 5, st.vistaFondos = st.pestana == 6;
+    rellenar();
+  }
+  ov.showPanel(grande, quiereVelo && !st.fijado && !st.depuracion && !firstInColumn);
   paso("puesto");
   {
     std::string t;
@@ -603,6 +609,21 @@ int cmdAjustes(int argc, char **argv) {
   bool restRead = false;
   double restWait = 0.0, restLooked = -10.0;
   float gamesAt = 0.0f;   /* (v1.77) where Juegos' list was on leaving it by a cover's button */
+  /* (2.2) Efectos (5) and Fondos (6) open in the column on the left, with their preview in the rest of the screen: in the full-screen panel */
+  auto columnPage = [&](int tab) { return st.marco && !st.marcoVentana && st.pestana == tab; };
+  /* (2.2) where «‹ Hub» goes back to: the tab that was open before them, if it is there; otherwise the first one in the tabs' order */
+  int tabBeforeColumn = -1;
+  auto hubTab = [&](int wanted) {
+    auto usable = [&](int i) {
+      if (i < 0 || (size_t)i >= st.pestanas.size() || i == 5 || i == 6) return false;
+      if ((size_t)i < st.pestanaGris.size() && st.pestanaGris[(size_t)i]) return false;
+      return i == 0 ? !st.sin3D : !st.pestanas[(size_t)i].empty();
+    };
+    if (usable(wanted)) return wanted;
+    for (int i : panellayout::tabOrder(tabsOrder()))
+      if (usable(i)) return i;
+    return 3;   /* Ajustes, always there */
+  };
   /* going to a tab that a button asks for: at the top, except Juegos, which comes back to where it was */
   auto openTab = [&](int p) {
     if (p == 1 && st.halves) return;   /* (v1.89) it is already in sight */
@@ -1498,6 +1519,17 @@ int cmdAjustes(int argc, char **argv) {
             std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
           }
         }
+      } else if (g.tipo == (int)Hud::HitPanelBack && st.backTo.empty()) {
+        /* (2.2) «‹ Hub», at the top of Efectos' and Fondos' column: back to the tab that was open before them (Rodolfo: «a back buttonn for the
+           general hub»). openTab puts their preview away and the panel comes back whole */
+        const int to = hubTab(tabBeforeColumn);
+        openTab(to);
+        st.desplegado = -1;
+        st.pie.clear();
+        rellenar();
+        std::printf("[ajustes] back to the hub (tab %d)\n", to);
+        std::fflush(stdout);
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack) {   /* (v1.77) and where the list was */
         prefs::backToGames();
         openTab(1);
@@ -1687,42 +1719,6 @@ int cmdAjustes(int argc, char **argv) {
           rellenar();
           repintar = true;
         }
-      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_fondos") {
-        /* (2.0) Fondos' preview, like the effects one: the panel in its column without a veil, and the screen saver on the rest of the screen,
-           under it (the loop below starts it and ends it) */
-        st.vistaFondos = !st.vistaFondos;
-        st.desplegado = -1;
-        st.corrida = 0.0f;
-        if (st.vistaFondos) ov.quitarVelo();
-        else if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
-        st.pie = idioma::tr(st.vistaFondos ? "vista previa: el salvapantallas, en el resto de la pantalla" : "vista previa quitada");
-        std::printf("[ajustes] screen saver preview %s\n", st.vistaFondos ? "on" : "off");
-        std::fflush(stdout);
-        rellenar();
-        repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_efectos") {
-        /* (v1.18) the effects preview: like the debug one, the panel stays in a column on the left, without a veil and with
-           the keyboard on demand, and the viewer paints the game on the screen with the line (the view's block publishes
-           it, below). Removed, everything comes back and the viewer stops running anything for it */
-        if (st.vistaProfundidad) {   /* (v1.18) the depth one was on: it moves to the effects one */
-          st.vistaProfundidad = false;
-          std::string e;
-          ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e);
-          st.pie = idioma::tr("vista previa: el juego con sus efectos, a pantalla completa");
-          rellenar();
-          repintar = true;
-        } else if (st.vistaEfectos || st.vistaEnVivo) {
-          st.vistaEfectos = !st.vistaEfectos;
-          st.desplegado = -1;
-          st.corrida = 0.0f;
-          if (st.vistaEfectos) ov.quitarVelo();
-          else if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
-          st.pie = idioma::tr(st.vistaEfectos ? "vista previa: el juego con sus efectos, a pantalla completa" : "vista previa quitada");
-          std::printf("[ajustes] vista previa de los efectos %s\n", st.vistaEfectos ? "puesta" : "quitada");
-          std::fflush(stdout);
-          rellenar();
-          repintar = true;
-        }
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_profundidad") {
         /* (v1.18) Efectos' depth view (ShaderHub): the panel in its column, as with the preview, and the viewer shows its
            depth map (the order `ver_profundidad`) instead of the game with its effects */
@@ -1733,14 +1729,16 @@ int cmdAjustes(int argc, char **argv) {
         } else if (st.vistaEfectos || st.vistaEnVivo) {
           const bool poner = !st.vistaProfundidad;
           const bool habiaColumna = st.vistaEfectos;
-          st.vistaProfundidad = poner, st.vistaEfectos = poner;
+          const bool columna = columnPage(5);   /* (2.2) Efectos lives in the column: only the view changes */
+          st.vistaProfundidad = poner;
+          if (!columna) st.vistaEfectos = poner;
           st.desplegado = -1;
           st.corrida = 0.0f;
           std::string e;
           if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", poner ? "1" : "0"}}, &e))
             std::fprintf(stderr, "[ajustes] vista de profundidad: %s\n", e.c_str());
           if (poner && !habiaColumna) ov.quitarVelo();
-          else if (!poner && quiereVelo && !st.fijado) ov.showPanel(grande, true);
+          else if (!poner && !columna && quiereVelo && !st.fijado) ov.showPanel(grande, true);
           st.pie = idioma::tr(poner ? "vista de profundidad: el mapa que leen los efectos, a pantalla completa" : "vista de profundidad quitada");
           std::printf("[ajustes] vista de profundidad (efectos) %s\n", poner ? "puesta" : "quitada");
           std::fflush(stdout);
@@ -1814,7 +1812,12 @@ int cmdAjustes(int argc, char **argv) {
             else subA = k;
           }
         }
-        if (seguir) {
+        if (seguir && id == "wall:monitor") {
+          /* (2.2) Fondos' «Monitor» row, in its column, where the top bar is not in sight: what clicking that screen there does */
+          Overlay::Golpe gg = g;
+          gg.tipo = (int)Hud::HitPanelPantalla, gg.item = -1, gg.sub = subA;
+          golpesGuion.push_back(gg);
+        } else if (seguir) {
         const bool cambio = prefs::aplicar(id, subA, g.frac, g.soltado, juegos, &aviso, &cerrar);
         /* (v1.15) the gear of a cover or a game in Integraciones' list: to that tab, at the top */
         if (st.pestana == 1) gamesAt = st.corrida;
@@ -1980,7 +1983,7 @@ int cmdAjustes(int argc, char **argv) {
           st.vistaEfectos = true;
           ov.quitarVelo();
           st.pie = idioma::tr("vista de depuración: a la izquierda de la raya sin ShaderBeam, a la derecha con él");
-        } else if (st.vistaEfectos && !(st.pestana == 5 && prefs::debugOnlyInColumn())) {
+        } else if (st.vistaEfectos && !columnPage(5) && !(st.pestana == 5 && prefs::debugOnlyInColumn())) {
           st.vistaEfectos = false;
           if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
         }
@@ -2014,12 +2017,36 @@ int cmdAjustes(int argc, char **argv) {
         publicado = b, cuando = reloj();
       }
     }
-    /* (2.0) Fondos' preview: out while its checkbox is ticked and the tab is in sight; with another tab, or the screen saver turned off, it ends
-       and the panel comes back as it was */
-    if (st.vistaFondos && (st.pestana != 6 || !prefs::saverPreviewOn())) {
-      st.vistaFondos = false;
+    /* (2.2) Efectos and Fondos live in the column on the left, with their preview always on in the rest of the screen (Rodolfo: «find a way for
+       the preview to be on by default there and integrated to the other options, like the options being moved to the left side and a back
+       buttonn for the general hub same as effects, actually restructure both to be like that, no more preview button, all in a left panel»).
+       Before, each had a «Vista previa» checkbox that took the panel there. Here, on going in (a tab, the controller's LB/RB, the panel opened
+       on them) the column comes out, and on going to another tab it goes away and the panel comes back whole. Fondos' screen saver runs under
+       the column while it is on and ready (prefs::saverPreview); without it the desktop is seen, with its wallpaper */
+    if (st.pestana != 5 && st.pestana != 6) tabBeforeColumn = st.pestana;
+    if (columnPage(5) && !st.vistaEfectos) {
+      st.vistaEfectos = true, st.desplegado = -1, st.corrida = 0.0f;
+      ov.quitarVelo();
+      std::printf("[ajustes] effects in the column, with their preview\n");
+      std::fflush(stdout);
+      rellenar();
+      repintar = true;
+    } else if (st.vistaEfectos && st.pestana != 5 && !(st.pestana == 2 && st.vistaReescalado)) {   /* a tab changed without openTab */
+      st.vistaEfectos = false;
+      if (st.vistaProfundidad) {
+        st.vistaProfundidad = false;
+        std::string e;
+        ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e);
+      }
       if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
-      std::printf("[ajustes] screen saver preview off: %s\n", st.pestana != 6 ? "another tab" : "the screen saver was turned off");
+      rellenar();
+      repintar = true;
+    }
+    if (columnPage(6) != st.vistaFondos) {
+      st.vistaFondos = columnPage(6), st.desplegado = -1, st.corrida = 0.0f;
+      if (st.vistaFondos) ov.quitarVelo();
+      else if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+      std::printf("[ajustes] wallpapers %s\n", st.vistaFondos ? "in the column, with the screen saver's preview" : "left");
       std::fflush(stdout);
       rellenar();
       repintar = true;

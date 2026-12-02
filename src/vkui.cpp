@@ -3413,6 +3413,11 @@ void Hud::dibujaPanel(int vw, int vh) {
        the input region (panelCaja_) stays in the column: outside it the mouse goes to what is below */
     if (enColumna && !ventana) {
       const float m = 16.0f * s, cw = std::min(500.0f * s, (float)vw * 0.42f);
+      /* (2.2) Efectos and Fondos live in this column (Rodolfo: «a back buttonn for the general hub same as effects, actually restructure both to
+         be like that, no more preview button, all in a left panel»): at its top, «‹ Hub» (or «‹ Juegos», for a game's effects opened from its
+         cover), as the card's way back, and the tab's name */
+      const bool pagina = paginaEnColumna();
+      const float cabeza = pagina ? 54.0f * s : 8.0f * s;
       /* (v1.18) Rodolfo: «Verifica si es conveniente reestructurar la vista previa del panel de imagen o del de depth, se
          te ocurre algo mas conveniente?», «Todo lo que consideres». The column covered 27 % of the width at full height,
          whatever rows it had (MEASURED: with the test's lists, the rows took little more than half). Now it measures what
@@ -3420,7 +3425,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       const float altoLleno = (float)vh - 2.0f * m;
       /* with an open drop-down, whole: its list hangs inside the column (or takes it, if it goes by groups) and needs the
          room */
-      const float altoJusto = altoColumna_ < 0.0f || st_.desplegado >= 0 ? altoLleno : std::min(altoLleno, 8.0f * s + altoColumna_ + 10.0f + 44.0f);
+      const float altoJusto = altoColumna_ < 0.0f || st_.desplegado >= 0 ? altoLleno : std::min(altoLleno, cabeza + altoColumna_ + 10.0f + 44.0f);
       /* (the first time what they measure is not known yet: whole, and `begin` redoes it at once to its size) */
       const Rect col{m, m, cw, altoColumna_ < 0.0f ? altoLleno : std::max(120.0f, std::min(altoLleno, anima(clv(80), altoJusto, 0.075f, 400.0f)))};
       panelCaja_ = col;
@@ -3449,8 +3454,22 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelMenuAncla_ = panelGrip_[0] = panelGrip_[1] = fuera;
       relleno(col, 8.0f * s, pal_.filo, 1.0f);
       relleno({col.x + 1.0f, col.y + 1.0f, col.w - 2.0f, col.h - 2.0f}, 7.0f * s, pal_.tarjeta, 0.95f);
-      panelCuerpo_ = {col.x + 6.0f * s, col.y + 8.0f * s, col.w - 12.0f * s, col.h - 8.0f * s - 44.0f};
+      panelCuerpo_ = {col.x + 6.0f * s, col.y + cabeza, col.w - 12.0f * s, col.h - cabeza - 44.0f};
       pieCaja = {col.x, col.y + col.h - 44.0f, col.w, 44.0f};
+      if (pagina) {
+        const std::string adonde = st_.backTo.empty() ? std::string(idioma::tr("Hub")) : st_.backTo;
+        const float tamB = 15.0f * s, wT = textWidth(adonde, tamB);
+        fuente_ = hayBarlow_ ? 1 : 0;
+        panelBack_ = {col.x + 14.0f * s, col.y + 12.0f * s, 44.0f * s + wT + 16.0f * s, 34.0f * s};
+        const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
+        mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
+        icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
+        text(adonde, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
+        const std::string titulo = (size_t)st_.pestana < st_.pestanas.size() ? st_.pestanas[(size_t)st_.pestana] : std::string();
+        fuente_ = hayBarlow_ ? 2 : 0;
+        text(titulo, panelBack_.x + panelBack_.w + 16.0f * s, col.y + 17.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+        fuente_ = hayBarlow_ ? 1 : 0;
+      }
       /* (v1.18) the effects' preview: the viewer paints the game on the whole screen with its effects, whole (Rodolfo: «on
          the preview tab dont split it in half, just show it full now»: without a line, cut 0). With the general switch off
          it comes out without them, and at the bottom, in the middle of what is seen, it says so (at the top are the pill

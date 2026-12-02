@@ -50,9 +50,8 @@ std::vector<Juego> allGames(bool withCovers = true);
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h);
 /* (v1.77) the card's back button, in what was opened from a cover */
 void panelClosed();   /* (1.98) the panel is no longer in sight */
-/* (2.0) Fondos' «Vista previa»: the screen saver of the monitor in sight is on; and out (or not), under the panel. It comes out once it has what it
-   needs (the scene downloaded, the video chosen) */
-bool saverPreviewOn();
+/* (2.0) Fondos' preview: the screen saver of the monitor in sight out (or not), under the panel. It comes out once it is on and has what it needs
+   (the scene downloaded, the video chosen). (2.2) Always, while Fondos is in sight in its column */
 void saverPreview(bool on);
 void backToGames();
 /* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. (1.98) Another store's, through it

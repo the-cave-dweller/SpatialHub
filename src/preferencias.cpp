@@ -4075,7 +4075,8 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
 static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const std::vector<Juego> &juegos) {
   /* (v1.18) in two halves (Rodolfo: «divide the effect space at the bottom half into two parts, in half», «el menu normal
      se queda asi mitad y mitad»): on the left the list's effects with their settings; on the right, adding and the public
-     sources. With the preview ticked, everything in the left column (without the notes or the sources) */
+     sources. In the column on the left, everything one under the other. (2.2) The full-screen panel always has it there, with
+     the preview in the rest of the screen (panel_ajustes.cpp): the two halves are left for the panel in a window */
   const bool previa = st.vistaEfectos && st.marco;
   int lado = 0;
   /* (v1.25) with ShaderBeam's debug view in sight (`vistaHaz`), the column only carries ShaderBeam's part (and the page
@@ -4087,9 +4088,8 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
-  /* the preview's checkbox: in the middle, above the two halves, like the debug view's (Rodolfo: «pon la casilla de preview
-     para palomearla igual que pusiste la de depuracion en la otra seccion»); ticked, at the top of the column. Only with
-     the panel over a game's 3D: the viewer is the one that paints the game */
+  /* (2.2) no «Vista previa» checkbox (before v2.2 it took the panel to its column): with the panel over a game's or a video's 3D, the
+     viewer paints it with its effects in the rest of the screen; without one, it is said here */
   /* (v1.18) on a screen without 3D they are chosen and adjusted the same, and where they run today is said */
   if (st.sin3D) {
     Hud::ItemPanel n;
@@ -4097,21 +4097,13 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     n.rotulo = idioma::tr("Esta pantalla no tiene 3D: los pone ShaderHub sobre el juego, sin trama, al ponerlo a pantalla completa aquí.");
     pon(n, "");
   }
+  if (previa && !st.vistaEnVivo) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota;
+    n.rotulo = idioma::tr("La vista previa sale con un juego o un vídeo en 3D abierto; lo que cambies se guarda igual.");
+    pon(n, "");
+  }
   if (st.marco) {
-    Hud::ItemPanel d;
-    d.tipo = Hud::ItemPanel::Interruptor;
-    d.rotulo = idioma::tr("Vista previa");
-    d.valor = previa && !st.vistaProfundidad && !st.vistaHaz;
-    d.centrado = !previa;
-    d.apagado = !st.vistaEnVivo && !previa;
-    const bool videos = g_efectosDe == efectos::kVideos;
-    if (previa && !st.vistaProfundidad) d.nota = idioma::tr(videos ? "El vídeo con sus efectos, a pantalla completa" : "El juego con sus efectos, a pantalla completa");
-    /* (v1.69) over the videos' page, of videos: it is also where ShaderBeam's debug view is */
-    if (videos) d.ayuda = idioma::tr(st.vistaEnVivo ? "El vídeo a pantalla completa con sus efectos, y la lista a un lado para ajustarlos. Ahí está también la vista de depuración de ShaderBeam."
-                                                    : "Hace falta un vídeo en 3D abierto: enseña el vídeo con sus efectos.");
-    else d.ayuda = idioma::tr(st.vistaEnVivo ? "El juego a pantalla completa con sus efectos, y la lista a un lado para ajustarlos."
-                                        : "Hace falta un juego en 3D abierto: enseña el juego con sus efectos.");
-    pon(d, "vista_efectos");
     /* (v1.18) and, on a screen without 3D, the depth one: there only the effects read the map and there was nowhere to see
        it (Rodolfo: «que en la solapa de efectos en el modo shaderhub haya tambien un previewer de profundidad») */
     if (st.sin3D) {
@@ -4123,7 +4115,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       /* in the performance mode there is no depth to show: in grey, and it says so (Rodolfo: «el preview de profundidad debe
          ser gris en el modo rendimiento de shaderhub, debe comentar que no existe profundidad ahi») */
       const bool sinRed = shaderhub::rendimiento();
-      dp.apagado = (!st.vistaEnVivo && !previa) || (sinRed && !dp.valor);
+      dp.apagado = (!st.vistaEnVivo && !dp.valor) || (sinRed && !dp.valor);   /* (2.2) the column is there without a session too */
       if (sinRed) dp.nota = idioma::tr("En el modo rendimiento no hay profundidad: quítalo para verla");
       else if (dp.valor) dp.nota = idioma::tr("El mapa de profundidad que leen los efectos (blanco = cerca)");
       dp.ayuda = sinRed ? idioma::tr("El modo rendimiento de ShaderHub no carga la red de profundidad: no hay mapa que enseñar, y los efectos que lo leen tampoco corren. Quita el modo rendimiento para verlo.")
@@ -4173,25 +4165,6 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       pon(j, "efx:abrir:" + g_juegoDelPanel);
     }
   }
-  /* (v1.86) the games with their own, as in Integraciones: to go to them, or give them back to everybody's with the cross (two clicks) */
-  if (app.empty()) {
-    std::vector<const Juego *> theirs;
-    for (const Juego &j : juegos)
-      if (fileExists(efectos::rutaAjustes(j.id))) theirs.push_back(&j);
-    if (!theirs.empty()) {
-      Hud::ItemPanel sp;
-      sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("JUEGOS CON LO SUYO"), sp.plegable = true;
-      sp.nota = std::to_string(theirs.size()), sp.valor = seccionesAbiertas().count("efx-juegos") > 0;
-      pon(sp, "plegar:efx-juegos");
-      if (sp.valor)
-        for (const Juego *j : theirs) {
-          Hud::ItemPanel b;
-          b.tipo = Hud::ItemPanel::Boton, b.rotulo = j->nombre, b.valorTexto = idioma::tr("Abrir"), b.valor = true, b.borrable = true;
-          if (armedReset("efx:" + j->id)) b.valorTexto = idioma::tr("¿Quitar lo suyo? Pica el aspa otra vez");
-          pon(b, "efx:abrir:" + j->id);
-        }
-    }
-  }
   if (!app.empty() && a.propio && app != efectos::kVideos) {
     Hud::ItemPanel t;
     t.tipo = Hud::ItemPanel::Boton, t.rotulo = idioma::tr("Volver a los de todos los juegos");
@@ -4199,33 +4172,56 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     t.valorTexto = idioma::tr("Como todos");
     pon(t, "efx:como_todos");
   }
-  /* (v1.18) PROFILES (efectos.h): the games' or the videos', depending on whose settings these are. Folded; inside, each
-     one with its load button and its cross (two clicks delete it), and a field to save the current ones */
-  {
-    const bool deVideos = app == efectos::kVideos;
-    const std::vector<std::string> nombres = efectos::perfiles(deVideos);
-    Hud::ItemPanel sp;
-    sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr(deVideos ? "PERFILES DE VÍDEOS" : "PERFILES DE JUEGOS"), sp.plegable = true;
-    sp.nota = nombres.empty() ? std::string(idioma::tr("ninguno guardado")) : std::to_string(nombres.size());
-    sp.valor = seccionesAbiertas().count("efx-perfiles") > 0 || g_edit.id == "integ:perfil";
-    pon(sp, "plegar:efx-perfiles");
-    if (sp.valor) {
-      for (const std::string &n : nombres) {
-        Hud::ItemPanel b;
-        b.tipo = Hud::ItemPanel::Boton, b.rotulo = n;
-        b.nota = idioma::tr("Pone aquí sus efectos, con sus valores");
-        b.valorTexto = idioma::tr("Cargar"), b.valor = true;
-        b.borrable = true, b.peligro = false;
-        if (g_perfilBorrar == (deVideos ? "v:" : "j:") + n && (long)std::time(nullptr) < g_perfilBorrarHasta) b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
-        pon(b, "efx:perfil:" + n);
+  /* (2.2) the folded sections go after the list: a folded one hides up to the next section, and the list and «Tipo de efecto», which came after
+     the profiles without a header of their own, were not seen with them folded (they still took their place) */
+  auto plegadas = [&] {
+    /* (v1.86) the games with their own, as in Integraciones: to go to them, or give them back to everybody's with the cross (two clicks) */
+    if (app.empty()) {
+      std::vector<const Juego *> theirs;
+      for (const Juego &j : juegos)
+        if (fileExists(efectos::rutaAjustes(j.id))) theirs.push_back(&j);
+      if (!theirs.empty()) {
+        Hud::ItemPanel sp;
+        sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("JUEGOS CON LO SUYO"), sp.plegable = true;
+        sp.nota = std::to_string(theirs.size()), sp.valor = seccionesAbiertas().count("efx-juegos") > 0;
+        pon(sp, "plegar:efx-juegos");
+        if (sp.valor)
+          for (const Juego *j : theirs) {
+            Hud::ItemPanel b;
+            b.tipo = Hud::ItemPanel::Boton, b.rotulo = j->nombre, b.valorTexto = idioma::tr("Abrir"), b.valor = true, b.borrable = true;
+            if (armedReset("efx:" + j->id)) b.valorTexto = idioma::tr("¿Quitar lo suyo? Pica el aspa otra vez");
+            pon(b, "efx:abrir:" + j->id);
+          }
       }
-      Hud::ItemPanel tx;
-      tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar lo de ahora como perfil"), tx.nota = idioma::tr("Nombre del perfil");
-      tx.ayuda = idioma::tr("Escribe un nombre y pulsa Intro: guarda la lista de efectos y sus valores tal como están");
-      if (g_edit.id == "integ:perfil") tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
-      pon(tx, "integ:perfil");
     }
-  }
+    /* (v1.18) PROFILES (efectos.h): the games' or the videos', depending on whose settings these are. Folded; inside, each
+       one with its load button and its cross (two clicks delete it), and a field to save the current ones */
+    {
+      const bool deVideos = app == efectos::kVideos;
+      const std::vector<std::string> nombres = efectos::perfiles(deVideos);
+      Hud::ItemPanel sp;
+      sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr(deVideos ? "PERFILES DE VÍDEOS" : "PERFILES DE JUEGOS"), sp.plegable = true;
+      sp.nota = nombres.empty() ? std::string(idioma::tr("ninguno guardado")) : std::to_string(nombres.size());
+      sp.valor = seccionesAbiertas().count("efx-perfiles") > 0 || g_edit.id == "integ:perfil";
+      pon(sp, "plegar:efx-perfiles");
+      if (sp.valor) {
+        for (const std::string &n : nombres) {
+          Hud::ItemPanel b;
+          b.tipo = Hud::ItemPanel::Boton, b.rotulo = n;
+          b.nota = idioma::tr("Pone aquí sus efectos, con sus valores");
+          b.valorTexto = idioma::tr("Cargar"), b.valor = true;
+          b.borrable = true, b.peligro = false;
+          if (g_perfilBorrar == (deVideos ? "v:" : "j:") + n && (long)std::time(nullptr) < g_perfilBorrarHasta) b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
+          pon(b, "efx:perfil:" + n);
+        }
+        Hud::ItemPanel tx;
+        tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar lo de ahora como perfil"), tx.nota = idioma::tr("Nombre del perfil");
+        tx.ayuda = idioma::tr("Escribe un nombre y pulsa Intro: guarda la lista de efectos y sus valores tal como están");
+        if (g_edit.id == "integ:perfil") tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
+        pon(tx, "integ:perfil");
+      }
+    }
+  };
   if (carpeta.empty()) {
     Hud::ItemPanel in;
     in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("No encontré la carpeta de los efectos");
@@ -4248,6 +4244,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     /* (v1.69) Rodolfo: «en los videos quita la vista de depuracion de shaderbeam en su menu, solo deja la de la barra lateral»: in the
        videos', only in the column on the left («Vista previa», over the video); the earlier panel has no column */
     filasHaz(a.haz, previa || !g_debugOnlyInColumn, app == efectos::kVideos, pon);
+    if (!(previa && st.vistaHaz)) plegadas();   /* with ShaderBeam's debug view in sight, only its part */
     if (previa) return;
     lado = 2;
     Hud::ItemPanel in;
@@ -4390,7 +4387,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     idd += '\x1f' + std::string("efx:anadir:") + n;
   }
   pon(dsp, idd);
-  if (previa) return;   /* in the column, only what is tried with the game in sight */
+  /* (2.2) in the column too, now that Efectos lives there: before, it carried only what is tried with the game in sight */
   Hud::ItemPanel n;
   n.tipo = Hud::ItemPanel::Nota;
   n.rotulo = carpeta.empty() ? std::string() : idioma::trf("{} efectos en {}", {std::to_string(disp.size()), carpeta});
@@ -4402,6 +4399,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     n2.rotulo = idioma::tr("Cada juego puede tener los suyos: el icono de efectos de su carátula, en Juegos.");
     pon(n2, "");
   }
+  plegadas();
   /* (v1.18) the public sources (efectos.h): in the one for all the games, with their button to download only what is
      missing. It looks by itself on opening if the last time was more than 12 hours ago, like the version's */
   if (!app.empty() || carpeta.empty()) return;
@@ -4414,7 +4412,14 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   }
   Hud::ItemPanel sf;
   sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = idioma::tr("FUENTES PÚBLICAS");
-  pon(sf, "");
+  if (previa) {   /* (2.2) in the column, folded: the list of effects goes first */
+    sf.plegable = true, sf.valor = seccionesAbiertas().count("efx-fuentes") > 0 || efectos::leerBajada().enMarcha;
+    sf.nota = mirando ? std::string(idioma::tr("Mirando…")) : std::string();
+    pon(sf, "plegar:efx-fuentes");
+    if (!sf.valor) return;
+  } else {
+    pon(sf, "");
+  }
   Hud::ItemPanel bm;
   bm.tipo = Hud::ItemPanel::Boton, bm.rotulo = idioma::tr("Buscar cambios en GitHub");
   if (mirando) {
@@ -4882,8 +4887,8 @@ static std::string saverName(const std::string &id) {
   const auto it = k.find(id);
   return it == k.end() ? id : std::string(idioma::tr(it->second));
 }
-/* (2.0) the screen saver out to be seen while Fondos' «Vista previa» is ticked: under the panel, which goes to its column, and changing with what is
-   chosen (saver.cpp, --preview). Before, a button brought it over the panel, or covering it until the mouse moved, and it had to be taken away by
+/* (2.0) the screen saver out to be seen while Fondos is in its column (2.2: always; before, while its «Vista previa» was ticked): under the panel,
+   and changing with what is chosen (saver.cpp, --preview). Before, a button brought it over the panel, or covering it until the mouse moved, and it had to be taken away by
    hand: «la vista previa de los fondos no es practica, y se queda dentro del hub, uno tiene que cerrarlo» */
 static pid_t g_saverShown = 0;
 static std::string g_saverOn;          /* the monitor it is out on */
@@ -4918,7 +4923,6 @@ static bool saverReadyOn(const std::string &connector) {
   const wallpaper::Choice w = wallpaper::of(key);
   return saverReady(screensavers::of(key), w.on && w.mode == wallpaper::kVideo);
 }
-bool saverPreviewOn() { return !g_wallConnector.empty() && screensavers::of(pantallas::keyOf(g_wallConnector)).on; }
 void saverPreview(bool on) {
   const bool shown = saverShown();
   if (!on || (shown && g_saverOn != g_wallConnector)) {   /* off, or the monitor chosen in the top bar changed */
@@ -5011,21 +5015,23 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     s.tipo = Hud::ItemPanel::Seccion, s.talCual = true, s.rotulo = name;
     put(s, "");
   };
-  /* (2.0) the preview's checkbox, at the top as Efectos' (panel_ajustes.cpp puts the panel in its column and starts it): only with the screen saver on */
+  /* (2.2) no «Vista previa» checkbox: the tab is always in its column (panel_ajustes.cpp), with the screen saver in the rest of the screen while
+     it is on and ready, and the desktop, with its wallpaper, otherwise */
   const screensavers::Choice saverNow = g_wallConnector.empty() ? screensavers::Choice{} : screensavers::of(pantallas::keyOf(g_wallConnector));
-  if (saverNow.on && st.marco && !st.marcoVentana) {
-    const bool previa = st.vistaFondos;
-    Hud::ItemPanel see;
-    see.tipo = Hud::ItemPanel::Interruptor, see.rotulo = idioma::tr("Vista previa");
-    see.valor = previa, see.centrado = !previa;
-    see.apagado = !previa && !saverReady(saverNow, c.on && c.mode == wallpaper::kVideo);
-    if (previa) see.nota = idioma::tr("El salvapantallas en el resto de la pantalla, con lo que cambies aquí");
-    see.ayuda = see.apagado ? std::string(idioma::tr("Elige antes qué sale, y descárgalo si hace falta"))
-                            : std::string(idioma::tr("La lista a un lado y el salvapantallas en el resto de la pantalla, cambiando con lo que elijas. Se quita al salir de esta pestaña."));
-    st.items.push_back(std::move(see));
-    ids.push_back("vista_fondos");
-  }
   const std::string monitor = st.pantalla >= 0 && (size_t)st.pantalla < st.pantallas.size() ? st.pantallas[(size_t)st.pantalla].rotulo : std::string();
+  /* (2.2) the column has no top bar: its screens, here. Choosing one does what clicking it there does (the panel goes to that one) */
+  if (st.vistaFondos && st.pantallas.size() > 1) {
+    Hud::ItemPanel mon;
+    mon.tipo = Hud::ItemPanel::Desplegable, mon.elegido = st.pantalla;
+    for (const Hud::State::PantallaVista &pv : st.pantallas) {
+      mon.opciones.push_back(pv.rotulo);
+      mon.ayudas.push_back(pv.clase == 1 ? "3D" : "2D");
+      mon.estadosOpc.push_back(0);
+    }
+    mon.valorTexto = idioma::tr("Monitor") + std::string(": ") + monitor;
+    mon.ayuda = idioma::tr("Cada monitor tiene su fondo y su salvapantallas; el hub pasa al que elijas");
+    put(mon, "monitor");
+  }
   /* ---- the wallpaper ---- */
   section(monitor.empty() ? std::string(idioma::tr("Fondos")) : idioma::trf("Fondo de {}", {monitor}));
   const bool video = c.on && c.mode == wallpaper::kVideo, relief = c.on && c.mode == wallpaper::kRelief;
@@ -5079,6 +5085,11 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   if (!s.on) {
     hideSaver();
     return;
+  }
+  if (st.vistaFondos && !saverReady(s, video)) {   /* (2.2) why the preview is not out */
+    Hud::ItemPanel wait;
+    wait.tipo = Hud::ItemPanel::Nota, wait.rotulo = idioma::tr("Elige antes qué sale, y descárgalo si hace falta");
+    put(wait, "");
   }
   {   /* up, only while it still comes before KDE's lock and screen off */
     const std::vector<int> seq = afterSteps(s.after);
@@ -5296,14 +5307,15 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
     } else {
       c.mode = all.front().id;
     }
-    c.behind = screensavers::kAuto;
-    if (c.mode == screensavers::kX) c.behind = screensavers::kWindows;
+    /* (2.2) what was chosen behind that one before, or your windows */
+    c.behind = screensavers::behindKept(c, c.mode);
+    if (c.mode == screensavers::kX && c.behind == screensavers::kAuto) c.behind = screensavers::kWindows;
   } else if (id == "saver_scene") {
     if (sub < 0 || (size_t)sub > first) return false;
-    c.mode = all[(size_t)sub].id, c.behind = screensavers::kAuto;   /* «Otros» is the first one of its list */
+    c.mode = all[(size_t)sub].id, c.behind = screensavers::behindKept(c, c.mode);   /* «Otros» is the first one of its list */
   } else if (id == "saver_other") {
     if (sub < 0 || first + (size_t)sub >= all.size()) return false;
-    c.mode = all[first + (size_t)sub].id, c.behind = screensavers::kAuto;
+    c.mode = all[first + (size_t)sub].id, c.behind = screensavers::behindKept(c, c.mode);
   } else if (id == "saver_x") {
     const std::vector<wallpaper::Saver> there = wallpaper::savers();
     if (sub < 0 || (size_t)sub >= there.size()) return false;
@@ -5321,6 +5333,8 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
   } else if (id == "saver_behind") {
     if (c.mode == screensavers::kX) c.behind = sub == 0 ? screensavers::kWindows : screensavers::kBlack;
     else if (sub >= 0 && sub < 4) c.behind = (int)screensavers::kWindows + sub;
+    else return false;
+    c.behinds[c.mode] = c.behind;   /* (2.2) kept for that scene: changing scene and coming back, it is still there */
   } else if (id == "saver_many" || id == "saver_speed") {
     if (!released) return false;
     (id == "saver_many" ? c.many : c.speed) = screensavers::kLeast + (int)std::lround(std::max(0.0f, std::min(1.0f, frac)) * (float)(screensavers::kMost - screensavers::kLeast));

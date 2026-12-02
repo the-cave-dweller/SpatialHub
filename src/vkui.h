@@ -227,7 +227,8 @@ public:
        goes in two halves, with the «Vista previa» checkbox at the top in the middle. Ticked (`vistaEfectos`), the panel
        stays as in the debug view: a column on the left with the checkbox and the effects, without a veil, and the viewer
        paints the game on the screen, without effects to the left of the line and with them to the right. It is only
-       possible with `vistaEnVivo` (the panel over a game's 3D); unticked nothing extra runs */
+       possible with `vistaEnVivo` (the panel over a game's 3D); unticked nothing extra runs. (2.2) No checkbox: Efectos is always in the
+       column in the full-screen panel (panel_ajustes.cpp sets this on going in), and the viewer paints when there is a session */
     bool vistaEfectos = false;
     bool vistaEnVivo = false;
     /* (v1.18) in ShaderHub, Efectos' «Vista de profundidad» checkbox: the panel in its column (with `vistaEfectos`) and, on
@@ -250,7 +251,8 @@ public:
     bool hdrTest = false;
     /* (2.0) Fondos' «Vista previa» checkbox: the panel in its column, without a veil, and the screen saver on the rest of the screen, under it and
        changing with what is chosen (Rodolfo: «la vista previa de los fondos no es practica, y se queda dentro del hub, uno tiene que cerrarlo,
-       deberias rediseñar esa seccion para que opere similar a los preview de efectos, moviendose a la izquierda») */
+       deberias rediseñar esa seccion para que opere similar a los preview de efectos, moviendose a la izquierda»). (2.2) No checkbox: set
+       while Fondos is in sight in the full-screen panel */
     bool vistaFondos = false;
     /* (v1.18) the general switch of the effects being seen: off, the preview says so */
     bool efectosPuestos = true;
@@ -857,6 +859,8 @@ public:
   bool fondoVelado() const { return st_.panel && st_.marco && !st_.marcoVentana && !enColumna(); }
   /* the panel in a column on the left, with something to see on the rest of the screen: a preview, the debug view or the HDR test */
   bool enColumna() const { return st_.depuracion || st_.vistaEfectos || st_.hdrTest || st_.vistaFondos; }
+  /* (2.2) a tab that lives in that column (Efectos, Fondos): at its top, the way back to the hub and its name */
+  bool paginaEnColumna() const { return st_.marco && !st_.marcoVentana && ((st_.pestana == 5 && st_.vistaEfectos) || (st_.pestana == 6 && st_.vistaFondos)); }
   /* (v1.18) what the interface rises when it starts appearing, in window pixels (the frame's 90 points, at its scale): the
      same dibujaPanel uses for `desplazY_`. Valid after a `begin` */
   float subidaAparicion() const {

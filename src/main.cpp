@@ -4784,6 +4784,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().vistaEnVivo = std::getenv("ODYSSEYVK_HUD_VISTA_EN_VIVO") != nullptr;
     hud.state().vistaEfectos = std::getenv("ODYSSEYVK_HUD_VISTA_PREVIA") != nullptr;
     hud.state().vistaFondos = std::getenv("ODYSSEYVK_HUD_VISTA_FONDOS") != nullptr;   /* (2.0) and Fondos', with ODYSSEYVK_HUD_PANEL=6 */
+    /* (2.2) as in the panel: Efectos and Fondos full screen are always in their column (ODYSSEYVK_PANEL_VENTANA=1, the window, has none) */
+    if (hud.state().marco && !hud.state().marcoVentana && (hud.state().pestana == 5 || hud.state().pestana == 6)) {
+      hud.state().vistaEfectos = hud.state().vistaEfectos || hud.state().pestana == 5;
+      hud.state().vistaFondos = hud.state().pestana == 6;
+    }
     /* (v1.18) ODYSSEYVK_HUD_APLICAR=id|sub|frac;...: those hits on the panel before painting it (what a click would do) */
     if (const char *ap = std::getenv("ODYSSEYVK_HUD_APLICAR")) {
       std::string todo = ap, uno;
