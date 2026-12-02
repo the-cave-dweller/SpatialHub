@@ -207,6 +207,51 @@ void Rig::esperar() {
   if (hilo_.joinable()) hilo_.join();
 }
 
+namespace {
+
+bool matchingFull3DMode(const PanelState &saved, const PanelState &current, double hz) {
+  return !saved.modeRes.empty() && current.modeRes == saved.modeRes &&
+         current.modeIndex >= 0 && current.modeIndex == Panel::pickMode(current, hz) && current.rotation == RotNone &&
+         std::fabs(current.scale - saved.scale) < 1e-6;
+}
+
+}  // namespace
+
+bool Rig::canHoldForFull3D(double hz) {
+  if (!panelApplied || !panelSinGeometria || rateOwed || !lensOk || (!noScalerInMonitor && !scalerOn)) return false;
+  PanelState snapshot, current;
+  std::vector<Placement> placements;
+  return Panel::loadSnapshot(snapshot, nullptr, nullptr, &placements) && placements.empty() &&
+         snapshot.name == output && snapshot.modeRes == saved.modeRes && snapshot.scale == saved.scale &&
+         Panel::query(output, current) && matchingFull3DMode(snapshot, current, hz) && lens.state();
+}
+
+bool Rig::takeFromVideo(const ViewerOpts &opts) {
+  if (opts.no3d || opts.noLens || opts.noPanel || opts.noScaler || opts.output.empty()) return false;
+  PanelState snapshot, current;
+  std::vector<Placement> placements;
+  if (!Panel::loadSnapshot(snapshot, nullptr, nullptr, &placements) || !placements.empty() ||
+      snapshot.name != opts.output || !Panel::query(opts.output, current) ||
+      !matchingFull3DMode(snapshot, current, opts.hz)) return false;
+
+  const auto *monitor = pantallas::monitorOf(opts.output);
+  const std::string port = Lens::findPort(*monitor);
+  if (port.empty() || !lens.open(port) || (!lens.authenticated() && !lens.authenticate()) || !lens.state()) return false;
+  if (monitor->scaler) {
+    const std::string device = Scaler::findDevice();
+    if (device.empty() || !scaler.open(device)) return false;
+  }
+
+  saved = snapshot;
+  output = opts.output;
+  panelHdr = current.hdr ? 1 : 0;
+  panelApplied = panelSinGeometria = lensOk = true;
+  noScalerInMonitor = !monitor->scaler;
+  scalerOn = monitor->scaler;
+  std::printf("[full3d] keeping the active 3D mode on %s\n", output.c_str());
+  return true;
+}
+
 void Rig::shutDown() {
   esperar();   /* (v1.12) if the lens or the scaler are still being set, let them finish first */
   if (scalerOn || scalerIncierto_) {

@@ -1559,3 +1559,5 @@
 {"Hay una versión nueva: unos {} KB, del GitHub de SpatialHub", {"A new version: about {} KB, from SpatialHub's GitHub", "Une nouvelle version : environ {} Ko, depuis le GitHub de SpatialHub", "Eine neue Version: etwa {} KB, vom GitHub von SpatialHub", "有新版本：约 {} KB，来自 SpatialHub 的 GitHub", "新しいバージョン：約 {} KB、SpatialHub の GitHub から", "Новая версия: около {} КБ, с GitHub SpatialHub"}},
 {"Escritorio", {"Desktop", "Bureau", "Arbeitsfläche", "桌面", "デスクトップ", "Рабочий стол"}},
 {"Sesión del runtime", {"Runtime session", "Session du runtime", "Laufzeitsitzung", "运行时会话", "ランタイムセッション", "Сеанс среды выполнения"}},
+{"Ajuste general", {"General setting", "Réglage général", "Allgemeine Einstellung", "通用设置", "共通設定", "Общая настройка"}},
+{"Para vídeos en el visor con el enfoque automático activo.", {"For videos in the viewer with auto focus on.", "Pour les vidéos dans la visionneuse avec la mise au point automatique activée.", "Für Videos im Viewer mit aktivem Autofokus.", "适用于查看器中启用自动对焦的视频。", "ビューアで自動フォーカスが有効な動画に適用されます。", "Для видео в проигрывателе с включённой автофокусировкой."}},

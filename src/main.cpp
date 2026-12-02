@@ -6004,7 +6004,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
                         const std::string &pantalla = std::string(),
                         const std::string &alterno = std::string(), bool rastreo = false,
                         float suavizado = 0.0f, ServeCfg *pila = nullptr, bool escritorio = false,
-                        const std::string &recordar = std::string(), bool recordado = false, bool video = false, bool overGame = true) {
+                        const std::string &recordar = std::string(), bool recordado = false, bool video = false, bool overGame = true, bool keepPanel = false) {
   /* The legacy mode is changed from the settings window without restarting the service, and the watcher read serve.conf
      only once on starting: we look at it again right before launching the viewer, so that the mode seen as set in the
      window is the one that comes out on screen. Only this value is refreshed; the others go on with the starting ones (and
@@ -6216,6 +6216,9 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
   std::vector<char *> av;
   for (std::string &a : args) av.push_back(const_cast<char *>(a.c_str()));
   av.push_back(nullptr);
+  ::setenv("ODYSSEYVK_SERVE_VIEWER", "1", 1);
+  if (keepPanel) ::setenv("ODYSSEYVK_FULL3D_TAKE_PANEL", "1", 1);
+  else ::unsetenv("ODYSSEYVK_FULL3D_TAKE_PANEL");
   ::setenv("GLFW_APPLICATION_ID", "odysseyvk", 1);
   if (pila) {
     /* the measuring numbers go through the environment because the viewer already reads them that way; there is no need to
@@ -7792,6 +7795,11 @@ static int cmdServe(int argc, char **argv) {
   /* (2.0) Full 3D mode: a permanent one over the desktop of the 3D monitor, that steps aside for a game at full screen there (it goes with its
      own depth, as without this mode) and comes back with it gone. `desk`: the session in progress is that one */
   bool desk = false;
+  bool panelHeldForFull3D = false;
+  auto finishVideo = [&](bool returningToDesktop) {
+    const bool tryHandoff = returningToDesktop && cfg.full3d && !g_sesionSin3D && !viewerOverGame;
+    ::kill(hijo, tryHandoff ? SIGUSR1 : SIGTERM);
+  };
   double deskAt = 0.0, deskWait = 2.0;   /* not before; and how long after one that did not last */
   std::string deskScreen;                /* where it is */
   bool deskEnding = false;               /* it has been told to leave */
@@ -8439,9 +8447,9 @@ static int cmdServe(int argc, char **argv) {
           muertesSeguidas = 0;
           enfriadoHasta = now + 1.0;
         }
-        /* Safety net: the viewer, on leaving on its own, restores the panel and deletes the snapshot. If the snapshot is
-           still there the viewer left abruptly (SIGKILL, hang) and the monitor stayed in 3D mode with the lens on. */
-        devolverPanelHuerfano("la sesion 3D se termino");
+        // A clean handoff keeps the original snapshot for Full 3D. Otherwise recover any snapshot left behind.
+        panelHeldForFull3D = WIFEXITED(st) && WEXITSTATUS(st) == kPanelHeldForFull3D;
+        if (!panelHeldForFull3D) devolverPanelHuerfano("la sesion 3D se termino");
         if (gameMove.busy()) muertesSeguidas = 0, enfriadoHasta = now;   /* (v1.55) it closed because the game changes monitor */
       }
     }
@@ -8465,7 +8473,7 @@ static int cmdServe(int argc, char **argv) {
         if (it != ordenes.end() && !primerOrden) {
           const bool quiere = it->second >= 0.5;
           if (quiere && (!forzado || desk)) {
-            if (hijo > 0) {
+            if (hijo > 0 || panelHeldForFull3D) {
               std::printf("[serve] el overlay del escritorio espera: ya hay una sesion 3D abierta (%s)\n",
                           hijoUuid.empty() ? "sin ventana de video" : hijoUuid.c_str());
               std::fflush(stdout);
@@ -8614,9 +8622,12 @@ static int cmdServe(int argc, char **argv) {
         std::fflush(stdout);
         ::kill(hijo, SIGTERM);
         hijoDesde = now - 60.0;   /* it is not one that fell */
-      } else if (!desk && wanted && hijo <= 0 && now >= deskAt && now >= enfriadoHasta && avisoId.empty() && !gameMove.busy()) {
+      } else if (!desk && wanted && hijo <= 0 && (panelHeldForFull3D || (now >= deskAt && now >= enfriadoHasta)) &&
+                 avisoId.empty() && !gameMove.busy()) {
         g_full3d = true;
-        hijo = spawnViewer(exe, std::string(), std::string(), cfg.red, cfg.cada, redActiva, screen, redOtra, cfg.rastreo, cfg.suavizado, &cfg, true);
+        hijo = spawnViewer(exe, std::string(), std::string(), cfg.red, cfg.cada, redActiva, screen, redOtra, cfg.rastreo, cfg.suavizado,
+                           &cfg, true, {}, false, false, true, panelHeldForFull3D);
+        if (hijo > 0) panelHeldForFull3D = false;
         g_full3d = false;
         if (hijo > 0) {
           forzado = desk = true;
@@ -8632,6 +8643,11 @@ static int cmdServe(int argc, char **argv) {
         std::printf("[full3d] %s\n", !possible ? "this desktop cannot do it (odysseyvk entorno says why)" : "there is no 3D monitor: it waits");
         std::fflush(stdout);
       }
+    }
+
+    if (panelHeldForFull3D) {
+      devolverPanelHuerfano("Full 3D could not take over the display");
+      panelHeldForFull3D = false;
     }
 
     /* No browser stays full screen without a video. Measured on 24/11 at 20:53: the session closed because the video's
@@ -9155,7 +9171,7 @@ static int cmdServe(int argc, char **argv) {
             if (g_sesionSin3D)
               std::printf("[ventana] %s (%s): cerramos la sesion de ShaderHub (la ventana se queda como esta)\n", motivo, hijoUuid.c_str());
             else
-              std::printf("[ventana] %s (%s): cerramos la sesion 3D y devolvemos el panel a 2D\n",
+              std::printf("[ventana] %s (%s): closing the 3D video session\n",
                           motivo, hijoUuid.c_str());
             std::fflush(stdout);
             /* a game whose window disappears a few seconds after going into 3D: most likely it crashed (v1.00). It is
@@ -9201,7 +9217,8 @@ static int cmdServe(int argc, char **argv) {
               }
               std::fflush(stdout);
             }
-            ::kill(hijo, SIGTERM);
+            const bool windowClosed = !video.mapped || video.uuid.empty();
+            finishVideo((salioDePantallaCompleta || windowClosed) && !vueltaPendiente);
           }
         } else {
           fueraVideoDesde = 0.0;
@@ -9218,8 +9235,7 @@ static int cmdServe(int argc, char **argv) {
        page left full screen. Rules: only with browser windows and with the browser's own MPRIS player (so the "Stopped" of
        an open music player does not close the session). "Paused" closes nothing, because a pause is a pause and the lattice
        stays there being watched. "Stopped" for video_parado seconds, or the player disappearing from the bus (the page was
-       left without a video), closes the session through the front door: SIGTERM to the viewer, which gives the panel back
-       to 2D and turns the lens off. */
+       left without a video), closes the session through the front door so it can restore or hand off the monitor. */
     if (hijo > 0 && !cerrandoSesion && cfg.paradoSeg > 0 && hijoDesde > 0.0 && now - hijoDesde >= 3.0) {
       static const char *navegadores[] = {"firefox", "zen", "chrom", "brave", "epiphany", "midori",
                                           "edge", "vivaldi", "opera"};
@@ -9269,10 +9285,14 @@ static int cmdServe(int argc, char **argv) {
             if (now - paradoDesde >= (double)cfg.paradoSeg) {
               cerrandoSesion = true;
               videoSeFue = true;   /* the browser says there is no video: the full screen is unneeded */
-              std::printf("[ventana] el navegador dice %s: el video se fue, cerramos la sesion 3D y"
-                          " devolvemos el panel a 2D (%s)\n", estado.c_str(), hijoUuid.c_str());
+              if (cfg.full3d && cfg.devolverFull && !g_sesionSin3D && !viewerOverGame && ventanaVideo.fullscreen()) {
+                wm.setState(ventanaVideo.uuid, WindowInfo::Fullscreen, false, nullptr);
+                wm.flush();
+                wm.waitAndDispatch(80);
+              }
+              std::printf("[ventana] playback ended (%s), closing the video session (%s)\n", estado.c_str(), hijoUuid.c_str());
               std::fflush(stdout);
-              ::kill(hijo, SIGTERM);
+              finishVideo(cfg.devolverFull || !ventanaVideo.fullscreen());
             }
           } else {
             paradoDesde = 0.0;
@@ -10040,6 +10060,7 @@ static int cmdServe(int argc, char **argv) {
         }
       }
       txt += std::string("runtime_activity = ") + activity + "\n";
+      if (hijo > 0) txt += "runtime_viewer_pid = " + std::to_string(hijo) + "\n";
       txt += "ventana = " + (hijoUuid.empty() ? std::string("-") : hijoUuid) + "\n";
       txt += "sesion_modo = " + (hijo > 0 && !g_modoVisor.empty() ? g_modoVisor : std::string("-")) + "\n";
       txt += "pantalla = " + (cfg.pantalla.empty() ? std::string("(la del panel)") : cfg.pantalla) + "\n";

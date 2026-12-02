@@ -1,5 +1,6 @@
 /* preferencias.cpp — see preferencias.h. */
 #include "preferencias.h"
+#include "video_profile.h"
 #include "priority_choice.h"
 
 #include "monitor.h"
@@ -1533,7 +1534,12 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
     if (activity->second == "full3d") label = "Full 3D";
     else if (activity->second == "desktop") label = idioma::tr("Escritorio");
     else if (activity->second == "game") label = idioma::tr("Juego");
-    else if (activity->second == "video") label = idioma::tr("Vídeo");
+    else if (activity->second == "video") {
+      label = idioma::tr("Vídeo");
+      auto viewer = ajuste::leerEstado();
+      const auto pid = hub.find("runtime_viewer_pid");
+      if (pid != hub.end() && viewer["viewer_pid"] == pid->second && viewer["video_profile"] == "youtube") label = "YouTube";
+    }
     else if (activity->second == "idle") label = idioma::tr("Ninguna");
     const auto output = hub.find("runtime_output");
     if (!label.empty()) {
@@ -3494,6 +3500,41 @@ static void filasReescalado(Hud::State &st, std::vector<std::string> &ids) {
   nt.rotulo = idioma::tr("Encendido de fábrica. Se sube todo lo que llegue a menos resolución que la pantalla (desde 1,4 veces: un 1440p o menos en 4K). Lo que ya va a la resolución de la pantalla, y lo que no venga estirado en bilineal, se deja tal como llega.");
   pon(nt, "");
 }
+static const std::vector<std::string> youtubeStrengths{"", "60", "80", "100", "120", "150"};
+static const std::vector<std::string> youtubeUpscale{"", "no", "si"};
+static const std::vector<std::string> youtubeFrames{"", "0", "2", "3", "4"};
+
+static void youtubeRows(Hud::State &st, std::vector<std::string> &ids) {
+  const auto config = ajuste::leerServeConf();
+  Hud::ItemPanel section;
+  section.tipo = Hud::ItemPanel::Seccion;
+  section.rotulo = "YouTube";
+  st.items.push_back(section);
+  ids.emplace_back();
+  auto pick = [&](const char *key, const std::string &label, const std::vector<std::string> &values,
+                  std::vector<std::string> choices, const std::string &help = {}) {
+    Hud::ItemPanel row;
+    row.tipo = Hud::ItemPanel::Desplegable;
+    row.rotulo = label;
+    row.ayuda = help;
+    row.opciones.push_back(idioma::tr("Ajuste general"));
+    row.opciones.insert(row.opciones.end(), choices.begin(), choices.end());
+    row.elegido = 0;
+    if (const auto it = config.find(key); it != config.end()) {
+      const auto value = std::find(values.begin(), values.end(), it->second);
+      if (value != values.end()) row.elegido = static_cast<int>(value - values.begin());
+    }
+    row.valorTexto = row.opciones[row.elegido];
+    st.items.push_back(std::move(row));
+    ids.emplace_back(key);
+  };
+  if (!st.sin3D)
+    pick(videoprofile::kStrength, idioma::tr("Fuerza del relieve"), youtubeStrengths,
+         {"60 %", "80 %", "100 %", "120 %", "150 %"}, idioma::tr("Para vídeos en el visor con el enfoque automático activo."));
+  pick(videoprofile::kUpscale, idioma::tr("Reescalado"), youtubeUpscale, {idioma::tr("Apagado"), idioma::tr("Encendido")});
+  pick(videoprofile::kFrames, idioma::tr("Generación de cuadros"), youtubeFrames, {idioma::tr("Apagado"), "×2", "×3", "×4"});
+}
+
 static bool aplicarReescalado(const std::string &que, int sub, float frac, std::string *aviso) {
   const reescala::Ajustes a = reescala::deServeConf(ajuste::leerServeConf());
   std::string clave, valor, dicho, e;
@@ -6139,6 +6180,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     d.elegido = v.suavizar == 1 ? 0 : (v.suavizar == 2 ? 1 : 2);
     d.ayuda = idioma::tr("Al ponerse a pantalla completa, el visor mira qué vídeo es (normal, lado a lado o arriba y abajo) y sigue mirando por si empieza normal y luego es dividido; en la pastilla se puede cambiar a mano, y entonces deja de mirar.");
     pon(d, "dividido_suavizado");
+    youtubeRows(st, ids);
 
     /* (v1.48) Rodolfo: «y que se pueda activar y quitar la pildora morada desde el menu 3d, osea, la pildora por completo» */
     s.rotulo = idioma::tr("EN LOS JUEGOS");
@@ -6196,6 +6238,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     }
   } else if (st.pestana == 2 && g_sobreVideo) {
     filasReescalado(st, ids);   /* (v1.18) over a video: its upscaling */
+    youtubeRows(st, ids);
   } else if (st.pestana == 2) {
     filasIntegraciones(st, juegos, ids);   /* (v1.15) Steam's launch options */
   } else if (st.pestana == 4) {
@@ -6640,6 +6683,12 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("haz:", 0) == 0) return aplicarHaz(id.substr(4), sub, frac, aviso);   /* (v1.18) ShaderBeam */
+  const std::vector<std::string> *youtubeValues = nullptr;
+  if (id == videoprofile::kStrength) youtubeValues = &youtubeStrengths;
+  else if (id == videoprofile::kUpscale) youtubeValues = &youtubeUpscale;
+  else if (id == videoprofile::kFrames) youtubeValues = &youtubeFrames;
+  if (youtubeValues)
+    return sub >= 0 && static_cast<size_t>(sub) < youtubeValues->size() && fija(id, (*youtubeValues)[sub]);
   if (id.rfind("reesc:", 0) == 0) return aplicarReescalado(id.substr(6), sub, frac, aviso);   /* (v1.18) the videos' upscaling */
   if (id.rfind("efx:", 0) == 0) return aplicarEfectos(id.substr(4), sub, frac, aviso);
   if (id.rfind("juego:", 0) == 0 && sub == 2) {
