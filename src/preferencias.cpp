@@ -516,7 +516,7 @@ Valores leer() {
   v.animaciones = si(de("animaciones"), true);
   v.mando = si(de("mando"), true);
   v.mandoDerecha = de("mando_confirmar") == "derecha";
-  v.mandoGuiaSteam = si(de("mando_guia_steam"), true);
+  v.guiaASteam = si(de("guia_a_steam"), false);
   auto appids = [&](const char *key, std::vector<std::string> &to) {   /* (v1.74) */
     std::istringstream ids(de(key));
     for (std::string one; ids >> one;)
@@ -5444,10 +5444,10 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     mc.ayuda = idioma::tr("El de la derecha es como en Nintendo; el otro vuelve atrás.");
     if (v.mando) pon(mc, "mando_confirmar");
     Hud::ItemPanel mg;
-    mg.tipo = Hud::ItemPanel::Interruptor, mg.rotulo = idioma::tr("El botón central es del hub, no de Steam");
-    mg.ayuda = idioma::tr("Apaga en Steam «Guide Button Focuses Steam» (Ajustes → Mando) al cerrarse Steam, con una copia de su configuración en ~/.local/state/odysseyvk/steam. Apagado aquí, el de Steam no se toca.");
-    mg.valor = v.mandoGuiaSteam;
-    if (v.mando) pon(mg, "mando_guia_steam");
+    mg.tipo = Hud::ItemPanel::Interruptor, mg.rotulo = idioma::tr("Devolver el botón central a Steam");
+    mg.ayuda = idioma::tr("De fábrica el botón central abre el hub y Steam no lo usa: se cambia su «Guide Button Focuses Steam» cada vez que Steam se cierra, con una copia en ~/.local/state/odysseyvk/steam. Encendido aquí, vuelve a ser de Steam.");
+    mg.valor = v.guiaASteam;
+    if (v.mando) pon(mg, "guia_a_steam");
     /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
     Hud::ItemPanel bt;
     bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::tr("Mostrar OdysseyVK en la barra de tareas");
@@ -6153,9 +6153,9 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (aviso) *aviso = idioma::tr(v.mando ? "el mando ya no abre el hub" : "el botón central del mando abre el hub");
     return true;
   }
-  if (id == "mando_guia_steam") {
-    if (!fija("mando_guia_steam", v.mandoGuiaSteam ? "no" : "si")) return false;
-    if (aviso) *aviso = idioma::tr(v.mandoGuiaSteam ? "el ajuste del botón Guía de Steam no se toca" : "al cerrarse Steam, su botón Guía pasa a ser del hub");
+  if (id == "guia_a_steam") {
+    if (!fija("guia_a_steam", v.guiaASteam ? "no" : "si")) return false;
+    if (aviso) *aviso = idioma::tr(v.guiaASteam ? "el botón central vuelve a ser del hub (con Steam cerrado)" : "el botón central vuelve a Steam (con Steam cerrado)");
     return true;
   }
   if (id == "mando_confirmar") {

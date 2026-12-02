@@ -1272,7 +1272,8 @@ int guiaDeSteam() {
   return g && !g->objeto && g->valor == "0" ? 0 : 1;
 }
 
-bool quitarGuiaASteam(std::string *respaldo, std::string *err) {
+bool guiaASteam(bool steamTakes, std::string *respaldo, std::string *err) {
+  const std::string want = steamTakes ? "1" : "0";
   if (steamAbiertoSeguro()) {
     if (err) *err = "Steam está abierto";
     return false;
@@ -1296,16 +1297,17 @@ bool quitarGuiaASteam(std::string *respaldo, std::string *err) {
   }
   std::string nuevo = txt;
   if (const NodoVdf *g = u->hijo("Controller_CheckGuideButton"); g && !g->objeto) {
-    if (g->valor == "0") return true;   /* already */
-    nuevo.replace(g->valIni, g->valFin - g->valIni, "\"0\"");
+    if (g->valor == want) return true;   /* already */
+    nuevo.replace(g->valIni, g->valFin - g->valIni, "\"" + want + "\"");
   } else {
-    nuevo.insert(inicioDeLinea(txt, u->cierra), sangriaDe(txt, u->cierra) + "\t\"Controller_CheckGuideButton\"\t\t\"0\"\n");
+    if (steamTakes) return true;   /* without the line Steam takes it: its own default */
+    nuevo.insert(inicioDeLinea(txt, u->cierra), sangriaDe(txt, u->cierra) + "\t\"Controller_CheckGuideButton\"\t\t\"" + want + "\"\n");
   }
   {   /* before touching anything: that the new one can be read and says it */
     NodoVdf r2;
     const NodoVdf *u2 = parsearVdf(nuevo, r2, &e) ? r2.hijo("UserLocalConfigStore") : nullptr;
     const NodoVdf *g2 = u2 ? u2->hijo("Controller_CheckGuideButton") : nullptr;
-    if (!g2 || g2->objeto || g2->valor != "0") {
+    if (!g2 || g2->objeto || g2->valor != want) {
       if (err) *err = "lo escrito no se leía bien de vuelta: no se tocó nada";
       return false;
     }

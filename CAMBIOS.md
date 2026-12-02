@@ -180,12 +180,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   de tamaño y como mucho una por vuelta.
 - **El botón central es del hub, no de Steam.** Rodolfo: «roba el key principal del control a steam, que abra el hub».
   MEDIDO en tu Steam: apagar «Guide Button Focuses Steam» (Ajustes → Mando) solo añade `"Controller_CheckGuideButton" "0"`
-  en la raíz de tu `localconfig.vdf`. Con el modo mando, el servicio lo apaga solo al cerrarse Steam (como ya hacía con la
-  superposición de los juegos con gamescope): copia de antes en `~/.local/state/odysseyvk/steam/`, comprobando lo escrito
-  y sin tocarlo si Steam lo cambió mientras tanto. `odysseyvk integraciones guia` lo hace en el momento (con Steam
-  cerrado). PROBADO sobre una copia: queda idéntico, byte a byte, a lo que escribió Steam. «El botón central es del hub,
-  no de Steam» (Ajustes → Interfaz, `mando_guia_steam = no`) lo deja como esté. Steam puede seguir abriendo su
-  superposición dentro de un juego que use Steam Input: eso es otro ajuste suyo.
+  en la raíz de tu `localconfig.vdf`; y comprobado por ti: con esa línea Steam ya no reacciona al botón central. «Haz esto
+  por defecto, solo en ajustes pon la opcion de devolver el mando a steam y que sea dinamico»: el servicio mantiene ese
+  ajuste de Steam como digan los tuyos cada vez que Steam está cerrado (Steam reescribe su archivo al cerrarse): del hub
+  con el modo mando; de Steam con **«Devolver el botón central a Steam»** (Ajustes → Interfaz, `guia_a_steam = si`) o sin
+  el modo mando. Copia de antes en `~/.local/state/odysseyvk/steam/`, comprobando lo escrito y sin tocarlo si Steam lo
+  cambió mientras tanto. `odysseyvk integraciones guia [hub|steam]` lo hace en el momento (con Steam cerrado). PROBADO
+  sobre una copia: hub, Steam, hub y Steam de nuevo; la línea queda idéntica, byte a byte, a la que escribió Steam. Steam
+  puede seguir abriendo su superposición dentro de un juego que use Steam Input: eso es otro ajuste suyo.
+- **Sin sesión, el botón central abre el hub**: el servicio escucha el mando (sin quedárselo) y abre el panel con el mando,
+  en Juegos (su carrusel; con un juego en marcha, solo ese). Con una sesión responde el visor y con el panel abierto, el
+  panel; recién cerrado con ese mismo botón, no se vuelve a abrir. SIN PROBAR: el servicio de esta rama no está instalado.
 - **Y es siempre el botón de arriba**: `xpad` (Xbox) da X e Y al revés que la norma del núcleo (la de PlayStation y
   Nintendo); se mira el controlador de cada mando.
 - **Las carátulas en reposo, sin cámara**: «que si se muevan como aqui, pero solo poco agresivo, sin la camara» y «justo como
