@@ -20,6 +20,9 @@ video needs it. Samsung only ships software for Windows; this is written from sc
 
 Already have it? `odysseyvk update`, or the panel's *Version* option. [Everything in 2.0](docs/REFERENCE.md#new-in-20).
 
+**New in 2.2:** screen savers in 3D that fly at you while your windows step aside, the dancing skeletons redone after the
+1929 film, and wallpapers and screen savers on from the start. [Below](#screen-savers-in-3d-and-wallpapers-that-move).
+
 <p align="center"><img src="docs/img/readme/videos.svg" width="960" alt="New: videos get FSR 1 upscaling, frame generation up to x4, ShaderBeam and ReShade effects"></p>
 
 Any fullscreen video, in the browser or a player: nothing to set up, and each piece has its own switch.
@@ -82,6 +85,32 @@ Leave it alone and your games take over; inside one, the one you are playing.
 <p align="center"><img src="docs/img/readme/wide.svg" width="960" alt="On an ultrawide monitor, 21:9 or 32:9, your games are always in sight in one half of the hub and the other tabs go in the other half; left alone, 9 covers at 16:9, 11 at 21:9 and 15 at 32:9; resolutions in your screen's shape, and the preview stays whole"></p>
 
 An ultrawide monitor? Your games stay in sight in one half and everything else goes in the other, without changing tabs.
+
+## Screen savers in 3D, and wallpapers that move
+
+<p align="center"><img src="docs/img/readme/screensavers.png" width="960" alt="The dancing skeletons: two play the xylophone on a friend's backbone, others dance in rows at different depths, a big one peeks in from the edge, notes float along the top and an owl blinks on its tree against the moon"></p>
+
+Each monitor has its own screen saver, picked in *Wallpapers*. On the Odyssey 3D every plane sits at its own depth.
+
+- **Solids that fly at you:** flying toasters, and now gears, superquadrics, polyhedra, spiky balls and knots. They are
+  our own shapes, made by maths, after the best 3D ones of XScreenSaver.
+- **Your desktop stays behind:** what flies comes at you and your windows step out of its way. With *Who dodges* you can
+  have them stay put instead, and the solids go around them.
+- **Pipes** grow in five planes and go around your windows.
+- **The dancing skeletons, redone after the 1929 film:**
+  - two play a xylophone on a friend's backbone;
+  - the rows dance nine different steps;
+  - big ones peek in from the screen's edges, and one climbs onto a window to dance;
+  - notes float through every plane, and an owl blinks on its tree against the moon.
+- Also: bubbles, snow, stars, lights, penguins and kittens that walk on your windows, and more.
+
+Or a video, any video you have:
+- **As your wallpaper**, looped or not, on any monitor. It is a Plasma wallpaper, so your icons, widgets and panels stay on
+  top.
+- **As your screen saver**: the wallpaper's video, or another one.
+
+A side-by-side 3D video becomes a 3D wallpaper in Full 3D mode, and the system's wallpaper can get depth too. Both are on
+from the start: until you pick something, you keep the system's wallpaper and no screen saver.
 
 ## The controller, on the whole desktop
 
