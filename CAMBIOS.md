@@ -69,6 +69,15 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   la pantalla completa **no está probada**; tampoco en tu escritorio.
 
 
+### `install.sh` ya no ofrece instalar lo que ya tienes
+
+- Rodolfo, instalando la 2.4.1: «faltan para compilar» sin ningún nombre detrás, y la lista entera para `pacman -S --needed
+  --noconfirm`. Con todo instalado, la comprobación devolvía una línea vacía (`printf` con la lista vacía) y se contaba como algo que
+  falta. En Arch, ese `pacman -S` sin `-Syu` podía actualizar a medias lo que estuviera atrasado. Venía de la 2.0. PROBADO aquí:
+  `install.sh --faltan` sale con 0 y la cuenta de lo que falta es 0.
+
+### El hub ya no se toma por un vídeo en el Full 3D mode
+
 - Rodolfo, con una foto del Odyssey: «2.4 abrió roto», «y no debería, es el Odyssey». MEDIDO en su registro: a las 04:34:28 el
   hub sacó las carátulas en reposo por encima de Zen (maximizado, con el README de GitHub), y a las 04:34:31 el Full 3D mode tomó
   a Zen por un vídeo, primero un tercio de la pantalla y luego el 97 % × 89 %; a un vídeo le pone el relieve de la red, y sobre
