@@ -459,6 +459,24 @@ bool leerPortapapeles(std::string &texto) {
 
 }  // namespace
 
+bool excludedFrom3D(const Valores &values, const std::string &app) {
+  const auto it = std::find_if(values.recordadas.rbegin(), values.recordadas.rend(),
+                               [&](const auto &rule) { return rule.first == app; });
+  return it != values.recordadas.rend() && it->second == "flat";
+}
+
+bool toggleDesktop3D(const std::string &app, std::string *notice) {
+  if (app.empty() || app.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos) return false;
+  const bool restore = excludedFrom3D(leer(), app);
+  std::string err;
+  if (!ajuste::fijarAutoEnServeConf(app, restore ? "" : "flat", &err)) {
+    if (notice) *notice = idioma::trf("no se pudo guardar: {}", {err});
+    return false;
+  }
+  if (notice) *notice = idioma::trf(restore ? "{} vuelve al modo 3D habitual" : "{} se queda en 2D", {app});
+  return true;
+}
+
 bool readWallpaperImage(const std::string &path, std::vector<uint8_t> &rgba, int &w, int &h) {
   return readImage(path, rgba, w, h, false);
 }
@@ -751,35 +769,7 @@ Valores leer() {
       const char *home = std::getenv("HOME");
       *m = std::string(home ? home : "") + m->substr(1);
     }
-  /* there may be several `auto = app:mode, another:mode` lines: the whole file is read */
-  std::string txt;
-  if (leeTexto(ajuste::rutaServeConf(), txt)) {
-    size_t ini = 0;
-    while (ini < txt.size()) {
-      size_t fin = txt.find('\n', ini);
-      if (fin == std::string::npos) fin = txt.size();
-      std::string l = strTrim(txt.substr(ini, fin - ini));
-      ini = fin + 1;
-      const size_t eq = l.find('=');
-      if (l.empty() || l[0] == '#' || eq == std::string::npos || strLower(strTrim(l.substr(0, eq))) != "auto") continue;
-      std::string par;
-      for (char ch : l.substr(eq + 1) + ",") {
-        if (ch != ',' && ch != ' ' && ch != '\t') {
-          par += ch;
-          continue;
-        }
-        const size_t dd = par.find(':');
-        if (dd != std::string::npos && dd > 0) {
-          const std::string app = strLower(par.substr(0, dd)), md = strLower(par.substr(dd + 1));
-          bool estaba = false;
-          for (auto &r : v.recordadas)
-            if (r.first == app) r.second = md, estaba = true;
-          if (!estaba) v.recordadas.emplace_back(app, md);
-        }
-        par.clear();
-      }
-    }
-  }
+  v.recordadas = ajuste::leerAutoEnServeConf();
   return v;
 }
 
@@ -6278,6 +6268,20 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       vd.valor = o.videos && !sinRed, vd.apagado = sinRed;
       vd.ayuda = idioma::tr(sinRed ? "Hace falta la red de profundidad, aquí abajo" : "Un vídeo dentro de una ventana lleva su propio relieve, con la red de profundidad");
       pon(vd, "full3d_videos");
+      Hud::ItemPanel planes;
+      planes.tipo = Hud::ItemPanel::Interruptor, planes.lado = 2;
+      planes.rotulo = idioma::tr("Ventanas delante y detrás");
+      planes.valor = o.bothSides;
+      planes.ayuda = idioma::tr("Las ventanas delante y detrás de la pantalla se desplazan en sentidos opuestos cuando mueves la cabeza");
+      pon(planes, "full3d_capas_ambos_lados");
+    }
+    if (st.full3dCan && !st.desktop3DApp.empty()) {
+      const bool excluded = excludedFrom3D(v, st.desktop3DApp);
+      Hud::ItemPanel app;
+      app.tipo = Hud::ItemPanel::Boton, app.lado = st.full3dOn ? 2 : 0;
+      app.rotulo = st.desktop3DApp, app.valor = true;
+      app.valorTexto = idioma::tr(excluded ? "Restaurar 3D habitual" : "Mantener en 2D");
+      pon(app, "full3d_app:" + st.desktop3DApp);
     }
     if (sinRed) filasDeLaRed(st, v, ids);
     Hud::ItemPanel s;
@@ -6929,15 +6933,18 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (aviso) *aviso = idioma::tr(v.full3d ? "Full 3D mode apagado" : "Full 3D mode encendido: el escritorio pasa a 3D");
     return true;
   }
-  if (id == "full3d_profundidad" || id == "full3d_cabeza" || id == "full3d_videos") {
+  if (id.rfind("full3d_app:", 0) == 0) return toggleDesktop3D(id.substr(11), aviso);
+  if (id == "full3d_profundidad" || id == "full3d_cabeza" || id == "full3d_videos" || id == "full3d_capas_ambos_lados") {
     desk3d::Options o = v.full3dOptions;
     const int value = (int)std::lround(std::max(0.0f, std::min(1.0f, frac)) * (float)desk3d::kMost);
     if (id == "full3d_profundidad") o.depth = value;
     else if (id == "full3d_cabeza") o.head = value;
-    else o.videos = !o.videos;
+    else if (id == "full3d_videos") o.videos = !o.videos;
+    else o.bothSides = !o.bothSides;
     avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});   /* at once, while dragging too */
-    if (id != "full3d_videos" && !soltado) return false;
-    return fija(id, id == "full3d_videos" ? (o.videos ? "si" : "no") : std::to_string(value));
+    if (id == "full3d_videos") return fija(id, o.videos ? "si" : "no");
+    if (id == "full3d_capas_ambos_lados") return fija(id, o.bothSides ? "si" : "no");
+    return soltado && fija(id, std::to_string(value));
   }
   if (id == "pildora_oem") {   /* (v1.48) */
     if (!fija(id, v.oemPill ? "no" : "si")) return false;

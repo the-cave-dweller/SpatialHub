@@ -98,14 +98,27 @@ static void alCerrarPanel(int) { g_cierraPanel = 1; }
 static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcut, with the panel already open */
 static void onWakePanel(int) { g_wakePanel = 1; }
 
-static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool &wheelVisible) {
+static std::string activeDesktopApp(const WindowMonitor &windows) {
+  for (const WindowInfo &w : windows.windows()) {
+    if (!w.active() || !w.mapped || w.minimized() || w.pid == (uint32_t)::getpid() || (w.states & WindowInfo::ExcludeFromCapture)) continue;
+    const std::string app = strLower(w.appId);
+    if (!app.empty() && app.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789._-") == std::string::npos &&
+        app != "plasmashell" && app != "org.kde.plasmashell" && app != "krunner" && app != "org.kde.krunner" &&
+        app.rfind("odysseyvk", 0) != 0 && app.rfind("odyssey3d", 0) != 0) return app;
+  }
+  return {};
+}
+
+static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool &wheelVisible) {
   using padlauncher::Action;
   Hud::State &st = overlay.hud().state();
-  st.padConfirmEast = prefs::leer().mandoDerecha;
+  const auto settings = prefs::leer();
+  st.padConfirmEast = settings.mandoDerecha;
   WindowMonitor windows;
   WindowInfo steamWindow;
   VirtualInput steamKeys;
-  if (windows.open(nullptr) && game) {
+  const bool watching = windows.open(nullptr);
+  if (watching && game) {
     for (const auto &window : windows.windows()) {
       if (window.active() && !handover::steamIdOf(window.appId, window.pid, 0).empty()) {
         steamWindow = window;
@@ -122,9 +135,16 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
     }
     if (!steamWindow.uuid.empty()) steamKeys.open(nullptr);
   }
+  if (watching && !media) {
+    windows.sincroniza();
+    st.desktop3DApp = activeDesktopApp(windows);
+  }
   auto clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   const double opened = clock();
   st.padLauncher = {true, media, !steamWindow.uuid.empty(), Action::None};
+  st.padLauncher.exclusionAvailable = !st.desktop3DApp.empty();
+  st.padLauncher.excluded = prefs::excludedFrom3D(settings, st.desktop3DApp);
+  st.padLauncher.videoFormatAvailable = video3D && !game;
   overlay.showAsk({}, {});
   wheelVisible = overlay.askVisible();
   if (!wheelVisible) {
@@ -160,6 +180,17 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       if (event.button != pad::A) continue;
       if (event.kind == pad::Event::Press) pressed = next;
       if (event.kind == pad::Event::Release && pressed != Action::None) {
+        if (pressed == Action::Exclude3D) {
+          std::string notice;
+          if (prefs::toggleDesktop3D(st.desktop3DApp, &notice)) {
+            st.padLauncher.excluded = prefs::excludedFrom3D(prefs::leer(), st.desktop3DApp);
+            overlay.dirty();
+          } else if (!notice.empty()) {
+            ajuste::pedirAviso(notice, {}, 5);
+          }
+          pressed = Action::None;
+          continue;
+        }
         action = pressed;
         done = true;
         break;
@@ -188,6 +219,10 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
     std::string error;
     if (!ajuste::escribir({}, {}, {{"mando_pastilla", "si"}}, &error))
       std::fprintf(stderr, "[gamepad] could not open the pill: %s\n", error.c_str());
+  } else if (action == Action::VideoFormat) {
+    std::string error;
+    if (!ajuste::escribir({}, {}, {{"mando_formato_3d", "alternar"}}, &error))
+      std::fprintf(stderr, "[gamepad] could not switch the video format: %s\n", error.c_str());
   } else if (action == Action::Steam && steamKeys.isOpen()) {
     windows.setState(steamWindow.uuid, WindowInfo::Active, true);
     for (const double until = clock() + 0.30; clock() < until; ) {
@@ -228,7 +263,7 @@ int cmdAjustes(int argc, char **argv) {
   }
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   bool videoEffectsPage = false, gameEffectsPage = false;
-  bool padWheel = false, wheelMedia = false, wheelGame = false, debugDirect = false, desktopEffectsAsked = false;
+  bool padWheel = false, wheelMedia = false, wheelGame = false, wheelVideo3D = false, debugDirect = false, desktopEffectsAsked = false;
   std::string effectsGame;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --desde N: with a page (Efectos, Fondos), where its way back leads */
@@ -242,6 +277,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--mando-circular") padWheel = fromPad = true;
     else if (a == "--circular-multimedia") wheelMedia = true;
     else if (a == "--circular-juego") wheelGame = true;
+    else if (a == "--circular-video-3d") wheelVideo3D = true;
     else if (a == "--video-effects") videoEffectsPage = true;
     else if (a == "--game-effects" && i + 1 < argc) {
       gameEffectsPage = true;
@@ -316,7 +352,7 @@ int cmdAjustes(int argc, char **argv) {
   if (padWheel) {
     using padlauncher::Action;
     bool wheelVisible = false;
-    const Action action = runPadLauncher(ov, wheelMedia, wheelGame, wheelVisible);
+    const Action action = runPadLauncher(ov, wheelMedia, wheelGame, wheelVideo3D, wheelVisible);
     if (action != Action::Hub && action != Action::Effects && action != Action::Debug) {
       ::unlink(rutaPid.c_str());
       return wheelVisible || g_cierraPanel ? 0 : 1;
@@ -493,6 +529,7 @@ int cmdAjustes(int argc, char **argv) {
     /* (v1.16) one round trip with the compositor instead of settle(60, 10): each window's data arrive in that round.
        MEASURED on Rodolfo's desktop: the same 8 windows, with their app and the active one, in 0.2 ms instead of 60 */
     wmPanel.sincroniza();
+    if (!haySesion) st.desktop3DApp = activeDesktopApp(wmPanel);
     for (const WindowInfo &w : wmPanel.windows()) {
       if (!w.active() || w.pid == (uint32_t)::getpid()) continue;
       const std::string a = strLower(w.appId);
@@ -503,6 +540,7 @@ int cmdAjustes(int argc, char **argv) {
       break;
     }
   }
+  if (!st.desktop3DApp.empty()) rellenar();
   /* (v1.16) the current game: that of the active window or, with a 3D session, that of the window seen in 3D (the hub notes
      its uuid in `ventana`) */
   {

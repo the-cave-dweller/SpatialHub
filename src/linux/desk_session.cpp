@@ -1,6 +1,7 @@
 /* desk_session.cpp — see desk_session.h */
 #include "desk_session.h"
 
+#include "ajuste.h"
 #include "bususuario.h"
 #include "desk_reveal.h"
 #include "desk_panels.h"
@@ -9,6 +10,7 @@
 #include "penguins.h"
 #include "preferencias.h"
 #include "screensavers.h"
+#include "util.h"
 #include "video_regions.h"
 #include "wallpaper.h"
 #include "wm.h"
@@ -27,7 +29,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <thread>
+#include <sys/stat.h>
 
 namespace desk3d {
 
@@ -83,7 +87,7 @@ struct Session::Impl {
   int nextId = 1, lastGiven = 0;
   bool netReady = false, netBusy = false, videosMoved = false, videosOn = true;
   int backdrop = kPlain, many = 100, speed = 100;
-  bool revealEnabled = true;
+  bool revealEnabled = true, bothSides = false;
   std::string saverId;
   bool saverCovers = false;
   std::vector<uint8_t> wallMap;   /* the network's, of the wallpaper */
@@ -257,6 +261,11 @@ void Session::Impl::run() {
 #endif
   bool moving = true, again = true;
   std::vector<Window> panelsNow;
+  std::set<std::string> flatAppsNow;
+  const std::string rulesPath = ajuste::rutaServeConf();
+  long long rulesStamp = -2;
+  double rulesAt = -10.0;
+  bool bothSidesNow = false;
   Moves moves;
   double flatNow = 0.0, headDrawn = 0.0;
   Wallpaper wallpaper;
@@ -275,6 +284,19 @@ void Session::Impl::run() {
   while (!quit.load()) {
     wm.waitAndDispatch(moving ? 4 : folkWas ? 12 : 25);
     const double now = clockNow();
+    if (now - rulesAt > 0.35) {
+      rulesAt = now;
+      struct stat info {};
+      const long long stamp = ::stat(rulesPath.c_str(), &info) == 0
+          ? (long long)info.st_mtim.tv_sec * 1000000000LL + info.st_mtim.tv_nsec + info.st_size : -1;
+      if (stamp != rulesStamp) {
+        rulesStamp = stamp;
+        std::set<std::string> flatRules;
+        for (const auto &[app, mode] : ajuste::leerAutoEnServeConf())
+          if (mode == "flat") flatRules.insert(app);
+        if (flatRules != flatAppsNow) flatAppsNow = std::move(flatRules), geometryDirty = true;
+      }
+    }
     if (now - screensAt > 1.0) {   /* where the screen is, and whether it still is */
       screensAt = now;
       bool there = false;
@@ -294,6 +316,10 @@ void Session::Impl::run() {
     }
     const bool geometryArrived = wm.takeGeometryChanged();
     geometryDirty = geometryDirty || geometryArrived;
+    {
+      std::lock_guard<std::mutex> g(lock);
+      if (bothSidesNow != bothSides) bothSidesNow = bothSides, geometryDirty = true;
+    }
 #ifdef HAVE_CAPTURE
     if (geometryArrived) setReveal(std::nullopt);
 #endif
@@ -313,6 +339,7 @@ void Session::Impl::run() {
           WindowInfo i;
           if (!wm.find(u, i) || i.minimized() || i.pid == (uint32_t)::getpid() || (i.states & WindowInfo::ExcludeFromCapture) || i.w == 0 || i.h == 0) continue;
           seen.push_back({i.uuid, i.x, i.y, (int)i.w, (int)i.h, i.active(), (i.states & WindowInfo::KeepAbove) != 0});
+          seen.back().flat = !flatAppsNow.empty() && flatAppsNow.count(strLower(i.appId)) != 0;
           anyFull = anyFull || (i.fullscreen() && areaOn(seen.back(), screen) * 2.0 > (double)i.w * i.h);
         }
         full = anyFull;
@@ -339,7 +366,7 @@ void Session::Impl::run() {
           });
           if (!mayHide) next.push_back(p);
         }
-        std::map<std::string, double> targets = places(next, backdropWas != kPlain || saverWas);
+        std::map<std::string, double> targets = places(next, backdropWas != kPlain || saverWas, bothSidesNow);
         again = again || next != stack || targets != to;
         stack.swap(next);
         to.swap(targets);
@@ -365,7 +392,7 @@ void Session::Impl::run() {
     std::vector<videoregions::Box> boxes;
     if (screen.w > 0 && screen.h > 0)
       for (const Window &v : stack) {
-        if (v.above) continue;
+        if (v.above || v.flat) continue;
         names.push_back(v.uuid);
         boxes.push_back({(double)(v.x - screen.x) / screen.w, (double)(v.y - screen.y) / screen.h, (double)(v.x + v.w - screen.x) / screen.w,
                          (double)(v.y + v.h - screen.y) / screen.h});
@@ -495,6 +522,8 @@ void Session::Impl::run() {
       if (changing) shown = videos;
     }
     again = again || changing;
+    for (const Window &v : stack)
+      if (v.flat) depths.now[v.uuid] = kPlane;
     const bool depthsMoving = depths.step(to, dt);
     moving = depthsMoving || changing || edgesChanged;
     const double flatGoal = flat.load() ? 1.0 : 0.0, flatWas = flatNow;
@@ -687,6 +716,7 @@ bool Session::due(Part &part) {
 void Session::choose(const Options &o, int backdrop) {
   std::lock_guard<std::mutex> g(d->lock);
   d->videosOn = o.videos, d->backdrop = backdrop, d->revealEnabled = o.depth > 0;
+  d->bothSides = o.bothSides;
 }
 void Session::saver(const std::string &id, int many, int speed, bool covers) {
   std::lock_guard<std::mutex> g(d->lock);

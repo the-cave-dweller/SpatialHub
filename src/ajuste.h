@@ -148,6 +148,7 @@ bool tomarAviso(std::string &titulo, std::vector<std::string> &lineas, int &cuen
 bool pedirRecordar(const std::string &app, const std::string &modo, std::string *err = nullptr);
 bool tomarRecordar(std::string &app, std::string &modo);
 bool fijarAutoEnServeConf(const std::string &app, const std::string &modo, std::string *err = nullptr);
+std::vector<std::pair<std::string, std::string>> leerAutoEnServeConf();
 
 /* How many keys of `numeros` differ from `base`, and which ones they are (to say so in the window). */
 int diferencias(const std::map<std::string, double> &numeros, const std::map<std::string, double> &base,

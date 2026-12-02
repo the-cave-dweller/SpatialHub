@@ -29,8 +29,14 @@ int main() {
     check(wheel.aim(0, -1) == Action::Hub && wheel.aim(1, 0) == Action::Effects && wheel.aim(-1, 1) == Action::Debug &&
           wheel.aim(0, 1) == Action::Desktop, "the wheel's desktop actions occupy their fixed directions");
     check(wheel.aim(-1, 0) == Action::None && wheel.aim(1, -1) == Action::None, "desktop does not select the hidden Steam or pill actions");
+    check(wheel.aim(-1, -1) == Action::None, "the 2D toggle needs a desktop application");
+    wheel.exclusionAvailable = true;
+    check(wheel.aim(-1, -1) == Action::Exclude3D, "the desktop offers the same control to exclude and restore the active application");
     wheel.media = true;
-    check(wheel.aim(1, -1) == Action::Pill && wheel.aim(-1, 0) == Action::None, "video has the pill without Steam");
+    check(wheel.aim(1, -1) == Action::Pill && wheel.aim(-1, 0) == Action::None && wheel.aim(-1, -1) == Action::None,
+          "video has the pill without Steam or the desktop toggle");
+    wheel.videoFormatAvailable = true;
+    check(wheel.aim(-1, 0) == Action::VideoFormat, "the 3D video has a manual format toggle");
     wheel.steam = true;
     wheel.selected = wheel.aim(-1, 0);
     check(wheel.selected == Action::Steam && wheel.aim(0.1f, 0) == Action::Steam && wheel.aim(1, 1) == Action::None,

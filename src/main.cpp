@@ -4783,7 +4783,17 @@ static int cmdHudSelfTest(int argc, char **argv) {
     const std::string mode = wheel;
     const bool game = mode == "game", video = mode == "video";
     hud.state().padLauncher = {true, game || video, game, game ? padlauncher::Action::Steam :
-        video ? padlauncher::Action::Debug : padlauncher::Action::Hub};
+        video ? padlauncher::Action::VideoFormat : padlauncher::Action::Hub};
+    hud.state().padLauncher.videoFormatAvailable = video;
+  }
+  if (const char *app = std::getenv("ODYSSEYVK_HUD_3D_APP")) {
+    auto &st = hud.state();
+    st.desktop3DApp = app;
+    if (st.padLauncher.visible && !st.padLauncher.media) {
+      st.padLauncher.exclusionAvailable = true;
+      st.padLauncher.excluded = prefs::excludedFrom3D(prefs::leer(), st.desktop3DApp);
+      st.padLauncher.selected = padlauncher::Action::Exclude3D;
+    }
   }
   if (const char *rate = std::getenv("ODYSSEYVK_HUD_CRT_HZ")) hud.state().crtAutoHz = std::atof(rate);
   /* (v1.17) ODYSSEYVK_HUD_FPS=1|2: the FPS box (1 = with DLSS, 2 = with the network over a game) */
@@ -6134,6 +6144,11 @@ static bool ignoredApp(const WindowInfo &w, const std::vector<std::string> &list
   for (const char *c : kCaptura)
     if (app.find(c) != std::string::npos) return true;
   return false;
+}
+
+static bool appStaysIn2D(const ServeCfg &cfg, const std::string &app) {
+  const auto rule = cfg.porApp.find(app);
+  return rule != cfg.porApp.end() && rule->second == "flat";
 }
 
 static panelhandoff::Fd viewerPanelChannel;
@@ -10022,6 +10037,15 @@ static int cmdServe(int argc, char **argv) {
           cfg.relieve = nuevo.relieve;
           cfg.divididoSuave = nuevo.divididoSuave;
           cfg.divididoAuto = nuevo.divididoAuto;
+          if (nuevo.porApp != cfg.porApp) {
+            for (const WindowInfo &w : wm.windows()) {
+              const std::string app = strLower(w.appId);
+              if (appStaysIn2D(cfg, app) && !appStaysIn2D(nuevo, app)) preguntadas.erase(w.uuid);
+            }
+            if (!dry && hijo > 0 && !desk && !g_sesionSin3D &&
+                !appStaysIn2D(cfg, hijoApp) && appStaysIn2D(nuevo, hijoApp))
+              accion = "flat";
+          }
           cfg.porApp = nuevo.porApp;
           if (cambio) {
             std::printf("[serve] serve.conf cambio: modo=%s · rastreo %s · dividido %s · %d aplicacion(es) sin preguntar\n",
@@ -10059,13 +10083,15 @@ static int cmdServe(int argc, char **argv) {
          candidacy changed windows, the card withdrew by itself after a few seconds and came out again (an oscillation that
          left no time to click). */
       WindowInfo actual{};
-      bool sigue = wm.find(tarjetaUuid, actual) && actual.usable();
-      if (!sigue) {
-        std::printf("[serve] %s ya no está a pantalla completa (%s), se quita la tarjeta\n",
-                    tarjetaUuid.c_str(),
-                    actual.uuid.empty() ? "desapareció" : WindowInfo::stateList(actual.states).c_str());
+      const bool excluded = appStaysIn2D(cfg, tarjetaApp);
+      const bool sigue = wm.find(tarjetaUuid, actual) && actual.usable();
+      if (!sigue || excluded) {
+        if (excluded) std::printf("[serve] removed the 3D prompt for %s: application stays in 2D\n", tarjetaApp.c_str());
+        else std::printf("[serve] %s left full screen (%s), removing its prompt\n", tarjetaUuid.c_str(),
+                         actual.uuid.empty() ? "closed" : WindowInfo::stateList(actual.states).c_str());
         std::fflush(stdout);
         ov->hideAsk();
+        if (excluded) ov->takeAction();
         preguntadas.erase(tarjetaUuid);   /* if it goes back to full screen, it is offered again */
         tarjetaUuid.clear();
         tarjetaApp.clear();
@@ -10110,8 +10136,11 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    if (!avisoId.empty() && now - avisoT > (double)cfg.esperaSeg) {
-      std::printf("[serve] aviso sin respuesta, se retira (%s)\n", avisoUuid.c_str());
+    WindowInfo notified;
+    const bool noticeExcluded = !avisoId.empty() && wm.find(avisoUuid, notified) && appStaysIn2D(cfg, strLower(notified.appId));
+    if (!avisoId.empty() && (noticeExcluded || now - avisoT > (double)cfg.esperaSeg)) {
+      std::printf("[serve] removing the 3D notification for %s (%s)\n", avisoUuid.c_str(), noticeExcluded ? "application stays in 2D" : "timed out");
+      if (noticeExcluded && accion != "flat") accion.clear();
       std::fflush(stdout);
       nt.remove(avisoId);
       idUuid.erase(avisoId);
@@ -10122,6 +10151,8 @@ static int cmdServe(int argc, char **argv) {
     if (!accion.empty()) {
       std::string act = accion;
       accion.clear();
+      WindowInfo actionWindow;
+      if (act != "flat" && wm.find(avisoUuid, actionWindow) && appStaysIn2D(cfg, strLower(actionWindow.appId))) act = "no";
       if (!avisoId.empty()) {
         nt.remove(avisoId);
         idUuid.erase(avisoId);
