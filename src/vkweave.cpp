@@ -29,11 +29,11 @@ constexpr size_t kMaxHudVerts = 65536;
 constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 = 208, kOffTun2 = 224,
                  kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
-                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480;
+                 kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496;
 /* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
    kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
    the block. */
-static_assert(kOffTun18 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
+static_assert(kOffTun19 + 16 == kUboBytes, "el ultimo bloque del UBO no cuadra con kUboBytes");
 
 /* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
 const double kNdc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
@@ -61,8 +61,8 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
 
   /* the weave's set: 0 source · 1 corrA · 2 corrB · 3 parameters · 4 depth · 5 refined depth (v0.89) · 6 saliency grid
      (v1.12, debug view) */
-  VkDescriptorSetLayoutBinding b[7]{};
-  for (int i : {0, 1, 2, 4, 5, 6}) {
+  VkDescriptorSetLayoutBinding b[9]{};
+  for (int i : {0, 1, 2, 4, 5, 6, 7, 8}) {
     b[i].binding = (uint32_t)i;
     b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     b[i].descriptorCount = 1;
@@ -73,7 +73,7 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   b[3].descriptorCount = 1;
   b[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  dli.bindingCount = 7;
+  dli.bindingCount = 9;
   dli.pBindings = b;
   if (vkCreateDescriptorSetLayout(dev.device(), &dli, nullptr, &srcSetLay_) != VK_SUCCESS) {
     if (err) *err = "vkCreateDescriptorSetLayout de la trama falló";
@@ -90,8 +90,8 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
 
   /* three sets per swapchain slot (weave, refining and interface), plus the small copy's and the three an off-screen frame
      asks for */
-  /* six images per weave set since v1.12 (two per slot) and one for the interface */
-  VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 14 * (uint32_t)imgs_.size() + 28},
+  /* eight images per weave set since 2.0 (two per slot) and one for the interface */
+  VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 18 * (uint32_t)imgs_.size() + 36},
                                 {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * (uint32_t)imgs_.size() + 6}};
   VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
@@ -458,6 +458,10 @@ bool VkWeave::createPipelines(std::string *err) {
     st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     st[1].module = fs;
     st[1].pName = "main";
+    const VkBool32 withScenes = scenes_ ? VK_TRUE : VK_FALSE;   /* (2.0) the weave's only constant */
+    const VkSpecializationMapEntry entry{0, 0, sizeof(VkBool32)};
+    const VkSpecializationInfo special{1, &entry, sizeof(VkBool32), &withScenes};
+    if (sp.out == &weavePipe_) st[1].pSpecializationInfo = &special;
     gpi.stageCount = 2;
     gpi.pStages = st;
 
@@ -570,14 +574,16 @@ void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer u
   const VkSampler samp = dev_->sampler();
   /* without a refining pass binding 5 carries the spare black image: the shader does not read it, but a binding always has
      to point to something valid */
-  VkDescriptorImageInfo si[6] = {{samp, srcView, VK_IMAGE_LAYOUT_GENERAL},
+  VkDescriptorImageInfo si[8] = {{samp, srcView, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, corrA_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, corrB_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, depth_.view, VK_IMAGE_LAYOUT_GENERAL},
                                  {samp, finoView ? finoView : black_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, sal_.valid() ? sal_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL}};
+                                 {samp, wall_.valid() ? wall_.view : sal_.valid() ? sal_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL},
+                                 {samp, saverC_.valid() ? saverC_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL},
+                                 {samp, saverD_.valid() ? saverD_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL}};
   VkDescriptorBufferInfo bi{ubo, 0, kUboBytes};
-  VkWriteDescriptorSet wr[7]{};
+  VkWriteDescriptorSet wr[9]{};
   for (int i = 0; i < 3; i++) {
     wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     wr[i].dstSet = set;
@@ -610,7 +616,11 @@ void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer u
   wr[6].descriptorCount = 1;
   wr[6].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   wr[6].pImageInfo = &si[5];
-  vkUpdateDescriptorSets(dev_->device(), 7, wr, 0, nullptr);
+  for (uint32_t i = 7; i < 9; i++) {   /* (2.0) the screen saver */
+    wr[i] = wr[6];
+    wr[i].dstBinding = i, wr[i].pImageInfo = &si[i - 1];
+  }
+  vkUpdateDescriptorSets(dev_->device(), 9, wr, 0, nullptr);
 }
 
 void VkWeave::writeHudSet(VkDescriptorSet set, VkImageView atlasView) {
@@ -795,6 +805,13 @@ void VkWeave::destroy() {
   finoFirma_.clear();
   finoPintado_ = false;
   dev_->destroyImg(sal_);
+  dev_->destroyImg(wall_);
+  saverPass_.destroy(), saverInit_ = false;
+  dev_->destroyImg(saverC_), dev_->destroyImg(saverD_);
+  saverC_ = saverD_ = VkImg{};
+  if (wallStage_) vkDestroyBuffer(dev_->device(), wallStage_, nullptr);
+  if (wallStageMem_) vkFreeMemory(dev_->device(), wallStageMem_, nullptr);
+  wallStage_ = VK_NULL_HANDLE, wallStageMem_ = VK_NULL_HANDLE;
   sal_ = VkImg{};
   salLado_ = 0;
   if (salStage_) vkDestroyBuffer(dev_->device(), salStage_, nullptr);
@@ -1276,7 +1293,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
   ((float *)(dst + kOffTun10))[0] = mediaFuente_ ? 1.0f : 0.0f;
   ((float *)(dst + kOffTun10))[1] = cantosFinos_ ? 1.0f : 0.0f;
   ((float *)(dst + kOffTun10))[2] = finoEnUso_ ? 1.0f : 0.0f;                 /* the refined depth is in uFino */
-  ((float *)(dst + kOffTun10))[3] = (cantosFinos_ && depthCanales_ == 4) ? exactDepth_ : 0.0f;   /* the map brings its image's colour */
+  ((float *)(dst + kOffTun10))[3] = !cantosFinos_ ? 0.0f : exactDepth_ == 5.0f || depthCanales_ == 4 ? exactDepth_ : 0.0f;   /* the map brings its image's colour */
   float *t11 = (float *)(dst + kOffTun11);
   t11[0] = franjaEntera_ ? 1.0f : 0.0f;
   t11[1] = verProfundidad_ ? 1.0f : 0.0f;   /* the debug view (v1.12) */
@@ -1289,6 +1306,10 @@ void VkWeave::fillUbo(uint8_t *dst) {
     ((float *)(dst + kOffTun16))[3] = nativeColour_;
     ((float *)(dst + kOffTun17))[3] = nativeParts_;
   }
+  {   /* (2.0) */
+    float *t19 = (float *)(dst + kOffTun19);
+    t19[0] = scene_[1] > 0.0f && (scene_[0] != 13.0f || saverOn()) ? scene_[0] : 0.0f, t19[3] = scene_[1];
+  }
   /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
      crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even
      GREY screen (the sampler's neutral) instead of an image, which is exactly the "I see the viewer grey, no image". None
@@ -1298,7 +1319,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
   {
     static const char *kMiembro[] = {"campo v2", "campo v3", "rampa v4", "res",      "tun1",
                                      "tun2",      "tun3",       "tun4",       "tun5", "tun6",
-                                     "tun7",      "tun8",       "tun9", "tun10", "tun11", "tun12", "tun13", "tun14", "tun15", "tun16", "tun17", "tun18"};   /* one per vec4: if it is missing, a NaN there read out of bounds */
+                                     "tun7",      "tun8",       "tun9", "tun10", "tun11", "tun12", "tun13", "tun14", "tun15", "tun16", "tun17", "tun18", "tun19"};   /* one per vec4: if it is missing, a NaN there read out of bounds */
     const float *fl = (float *)dst;
     int malos = 0, primero = -1;
     for (int i = 0; i < (int)(kUboBytes / 4); i++)
@@ -1393,6 +1414,7 @@ bool VkWeave::frame(std::string *err) {
     uploadR8(blanco, 1, 1, atlas_, &e3);
   }
   finoEnUso_ = cantosFinos_ && convOn_ && depthUsable_ && asegurarFino((int)ext_.width, (int)ext_.height);
+  if (scene_[0] == 13.0f) ensureSaver((int)ext_.width, (int)ext_.height);
   fillUbo(uboData_);
   cornersDirty_ = false;
   if (hud_.size() > kMaxHudVerts) hud_.resize(kMaxHudVerts);
@@ -1555,9 +1577,10 @@ bool VkWeave::frame(std::string *err) {
   if (recEstado_ == 1 && fuenteImg && fuenteImg->valid() && recorte_.valid()) grabarRecortes(cb, *fuenteImg);
   /* (v1.26) the network's new map, before anything reads it; and the small copy requested for the next pass */
   if (mapaPorCopiar_ && depth_.valid() && mapStage_) grabarMapa(cb), mapaPorCopiar_ = false;
+  if (wallToCopy_ && wall_.valid() && wallStage_) recordWall(cb), wallToCopy_ = false;   /* (2.0) */
   if (chicoEstado_ == 1) {
     std::string e;
-    if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, false, 0.0f, &e)) {
+    if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, false, 0.0f, &e, smallPart_[2] > 0.0f ? smallPart_ : nullptr)) {
       grabarPaseChico(cb);
       chicoEstado_ = 2, chicoCuadro_ = cuadro_, chicoHueco_ = slotIdx;
     } else {
@@ -1584,6 +1607,7 @@ bool VkWeave::frame(std::string *err) {
 
   /* pass 0: the source's depth with the edge in its place (only with the fine edges) */
   if (pintarFino) pasoFino(cb, s.weavePre), finoPintado_ = true;
+  if (saverOn()) drawSaver(cb, 2 * (int)(slotIdx % 8), srcView);   /* (2.0) */
 
   VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
   att.imageView = nativeOut_ ? present_.view : views_[idx];
@@ -1877,6 +1901,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
     uploadR8(blanco, 1, 1, atlas_, nullptr);
   }
   finoEnUso_ = !copiaPura && cantosFinos_ && convOn_ && depthUsable_ && asegurarFino(pw_, ph_);
+  if (scene_[0] == 13.0f) ensureSaver(pw_, ph_);
   fillUbo(uboData_);
   if (copiaPura) {
     /* the shader's copy pass outputs the source as it is, without the lens's field or weave: that way one sees whether a
@@ -1938,9 +1963,11 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
   if (ok) {
     /* (v1.26) the map not copied yet (each frame's command list does it): the dump wants it now */
     if (mapaPorCopiar_ && depth_.valid() && mapStage_) grabarMapa(cb), mapaPorCopiar_ = false;
+  if (wallToCopy_ && wall_.valid() && wallStage_) recordWall(cb), wallToCopy_ = false;   /* (2.0) */
     barrier(cb, tgt.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     if (finoEnUso_) pasoFino(cb, wsetPre);
+    if (!copiaPura && saverOn()) drawSaver(cb, 16, srcView);
 
     VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     att.imageView = tgt.view;
@@ -2171,7 +2198,7 @@ bool VkWeave::tomarRecortes(std::vector<uint8_t> &rgba) {
    same list copies it before anything reads it. The network gets the frame some 4 refreshes later (24 ms at 165 Hz). The
    usual reading (`readSmall`) is left for whoever asks for it on its own (the kind of video), and cancels the requested one
    if there was one */
-bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero, std::string *err) {
+bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero, std::string *err, const float *part) {
   /* the same parameters as the large pass, but with the copy's window, the weave off and the converter off: that way the
      copy comes out clean and with the same orientation as the source */
   {
@@ -2184,6 +2211,7 @@ bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero,
     float *t4 = (float *)(ub + kOffTun4);
     t4[0] = 0.0f;
     t4[3] = 1.0f;   /* pure copy: without the lens's field or weave */
+    if (part) t4[3] = 4.0f, memcpy(ub + kOffTun7, part, 4 * sizeof(float));   /* (2.0) */
     /* (v1.70) nor the beam: until here the network and the detectors saw what ShaderBeam lit on that refresh, a strip over black */
     memset(ub + kOffTun12, 0, 16), memset(ub + kOffTun13, 0, 16);
     if (entera) ((float *)(ub + kOffTun10))[0] = 0.0f;   /* the whole frame, even if the converter uses half the source */
@@ -2261,12 +2289,15 @@ bool VkWeave::leerChico(std::vector<uint8_t> &rgba, std::string *err) {
   vkUnmapMemory(dev_->device(), smallStageMem_);
   return true;
 }
-bool VkWeave::pedirChico(std::string *err) {
+bool VkWeave::pedirChico(std::string *err, const float *part) {
   if (!dev_ || !small_.valid() || !smallSet_) {
     if (err) *err = "el conversor no está preparado";
     return false;
   }
-  if (chicoEstado_ == 0) chicoEstado_ = 1;
+  if (chicoEstado_ == 0) {
+    chicoEstado_ = 1;
+    for (int i = 0; i < 4; i++) smallPart_[i] = part ? part[i] : 0.0f;
+  }
   return true;
 }
 bool VkWeave::tomarChico(std::vector<uint8_t> &rgba) {
@@ -2365,6 +2396,112 @@ bool VkWeave::setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *er
     return false;
   }
   return subirMapaRG(rgba, w, h, err, 4);
+}
+
+/* (2.0) like the depth map: the image and its buffer stay, and only bytes are moved; the copy goes in the next frame's list */
+/* ---- (2.0) the screen saver: what each eye sees of it, before the weave ---- */
+bool VkWeave::setSaver(const std::vector<uint32_t> &spirv, std::string *err, const meshes::File *solids) {
+  if (!dev_) return false;
+  waitIdle();
+  if (!saverInit_) {
+    if (!saverPass_.init(*dev_, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 18, err)) return false;
+    saverInit_ = true;
+  }
+  solids_.clear(), cards_.clear();
+  return saverPass_.setShader(spirv.data(), spirv.size(), err, solids);
+}
+bool VkWeave::ensureSaver(int w, int h) {
+  if (saverC_.valid() && saverC_.w == 2 * w && saverC_.h == h) return saverPass_.ensureDepth(2 * w, h, nullptr);
+  waitIdle();
+  dev_->destroyImg(saverC_), dev_->destroyImg(saverD_);
+  saverC_ = saverD_ = VkImg{};
+  std::string e;
+  const VkImageUsageFlags use = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  bool ok = dev_->createImage(2 * w, h, VK_FORMAT_R8G8B8A8_UNORM, use, saverC_, &e) && dev_->createImage(2 * w, h, VK_FORMAT_R8G8B8A8_UNORM, use, saverD_, &e);
+  if (ok) {
+    VkCommandBuffer cb = dev_->beginOneTime(&e);
+    ok = cb != VK_NULL_HANDLE;
+    if (ok) {
+      for (const VkImg *i : {&saverC_, &saverD_}) barrier(cb, i->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_READ_BIT);
+      ok = dev_->endOneTime(cb, &e);
+    }
+  }
+  if (!ok) {
+    dev_->destroyImg(saverC_), dev_->destroyImg(saverD_);
+    saverC_ = saverD_ = VkImg{};
+    std::fprintf(stderr, "[screensaver] no image to draw it: %s\n", e.c_str());
+  }
+  return ok && saverPass_.ensureDepth(2 * w, h, nullptr);
+}
+void VkWeave::drawSaver(VkCommandBuffer cb, int use, VkImageView src) {
+  const float *t4 = (const float *)(uboData_ + kOffTun4), *t5 = (const float *)(uboData_ + kOffTun5), *t7 = (const float *)(uboData_ + kOffTun7),
+              *t8 = (const float *)(uboData_ + kOffTun8), *t9 = (const float *)(uboData_ + kOffTun9);
+  SceneBlock b = saver_;
+  const float w = (float)(saverC_.w / 2), h = (float)saverC_.h;
+  b.res[0] = w, b.res[1] = h, b.res[2] = h / w;
+  b.how[1] = scene_[1];
+  b.shift[0] = t4[1], b.shift[1] = t4[2], b.shift[2] = t7[0] > 0.0f ? t7[0] : 1.0f, b.shift[3] = t7[1] > 0.0f ? t7[1] : 1.0f;
+  b.limits[0] = t5[1], b.limits[1] = t5[2], b.limits[2] = t7[2], b.limits[3] = t7[3];
+  b.mode[2] = 1.0f, b.mode[3] = t8[3];
+  for (int eye = 0; eye < 2; eye++) {
+    b.how[3] = (eye == 0 ? -1.0f : 1.0f) + t9[0], b.mode[0] = eye == 0 ? -1.0f : -2.0f;
+    saverPass_.set(use + eye, b, src, wall_.valid() ? wall_.view : black_.view);
+  }
+  VkRenderingAttachmentInfo att[2]{};
+  for (int i = 0; i < 2; i++) {
+    const VkImg &img = i == 0 ? saverC_ : saverD_;
+    barrier(cb, img.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    att[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    att[i].imageView = img.view, att[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    att[i].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, att[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  }
+  VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  ri.renderArea = {{0, 0}, {(uint32_t)saverC_.w, (uint32_t)saverC_.h}};
+  ri.layerCount = 1, ri.colorAttachmentCount = 2, ri.pColorAttachments = att;
+  VkRenderingAttachmentInfo z{};
+  if (saverPass_.solid()) saverPass_.beforeSolids(cb, att[0], z), ri.pDepthAttachment = &z;
+  vkCmdBeginRendering(cb, &ri);
+  for (int eye = 0; eye < 2; eye++) {
+    const VkViewport vp{eye * w, 0.0f, w, h, 0.0f, 1.0f};
+    const VkRect2D sc{{eye * (saverC_.w / 2), 0}, {(uint32_t)(saverC_.w / 2), (uint32_t)saverC_.h}};
+    vkCmdSetViewport(cb, 0, 1, &vp);
+    vkCmdSetScissor(cb, 0, 1, &sc);
+    saverPass_.draw(cb, use + eye, &solids_, &cards_);
+  }
+  vkCmdEndRendering(cb);
+  for (const VkImg *i : {&saverC_, &saverD_})
+    barrier(cb, i->img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+void VkWeave::recordWall(VkCommandBuffer cb) {
+  barrier(cb, wall_.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkBufferImageCopy reg{};
+  reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  reg.imageExtent = {(uint32_t)wallW_, (uint32_t)wallH_, 1};
+  vkCmdCopyBufferToImage(cb, wallStage_, wall_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  barrier(cb, wall_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+bool VkWeave::setWall(const uint8_t *rgba, int w, int h, std::string *err) {
+  if (!dev_ || !rgba || w <= 0 || h <= 0) return false;
+  const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
+  if (!wall_.valid() || w != wallW_ || h != wallH_) {
+    waitIdle();
+    wallToCopy_ = false;
+    if (wallStage_) {
+      vkDestroyBuffer(dev_->device(), wallStage_, nullptr);
+      vkFreeMemory(dev_->device(), wallStageMem_, nullptr);
+      wallStage_ = VK_NULL_HANDLE, wallStageMem_ = VK_NULL_HANDLE;
+    }
+    if (!uploadRgba8(rgba, w, h, wall_, err)) return false;
+    if (!dev_->createBuffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, wallStage_, wallStageMem_, err)) return false;
+    wallW_ = w, wallH_ = h;
+    return true;
+  }
+  void *p = nullptr;
+  if (vkMapMemory(dev_->device(), wallStageMem_, 0, n, 0, &p) != VK_SUCCESS) return false;
+  memcpy(p, rgba, (size_t)n);
+  vkUnmapMemory(dev_->device(), wallStageMem_);
+  wallToCopy_ = true;
+  return true;
 }
 
 bool VkWeave::subirMapaRG(const uint8_t *rg, int w, int h, std::string *err, int canales) {

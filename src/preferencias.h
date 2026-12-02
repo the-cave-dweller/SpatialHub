@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "desk3d.h"   /* (2.0) Full 3D mode's settings */
 #include "vkui.h"
 
 namespace prefs {
@@ -96,6 +97,8 @@ struct Valores {
   /* (v1.13) the games with DLSS (with ODYSSEYVK=1 in their launch options) */
   bool profDlss = true;                  /* the game's own depth in some way (`fuente_profundidad` is not `neural`) */
   int depthSource = 0;                   /* (v1.48) the mode of the game open now, or what new ones get: 0 native · 1 DLSS · 2 neural · 3 OEM */
+  bool full3d = false;                   /* (2.0) `full3d = si`: Full 3D mode, the desktop in 3D */
+  desk3d::Options full3dOptions;
   bool oemPill = true;                   /* (v1.48) `pildora_oem = no`: without the OEM mode's pill over a game */
   bool hubCursor = true;   /* (v1.59) `cursor_3d`: the hub's own cursor, or the desktop's */
   bool hudPlano = true;                  /* `hud_plano = no`: the game's HUD with the relief of what is behind */

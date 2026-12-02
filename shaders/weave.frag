@@ -21,6 +21,9 @@ layout(set = 0, binding = 5) uniform sampler2D uFino;   /* fine edges: the sourc
 layout(set = 0, binding = 6) uniform sampler2D uSal;    /* the last estimation's saliency (v1.12), one cell every 8 map points, 1 = the point that weighs
    most when choosing the plane. Only the debug view reads it (tun11.y); without it, it is the spare black image. */
 
+layout(set = 0, binding = 7) uniform sampler2D uPack;     /* (2.0) a screen saver, drawn for each eye, one half each (see scene) */
+layout(set = 0, binding = 8) uniform sampler2D uPackNear; /* and how near what is seen of it is */
+
 layout(set = 0, binding = 3) uniform WeaveParams {
     vec2 v2c[4];   /* v2 field at TL, TR, BL, BR */
     vec2 v3c[4];   /* v3 field at TL, TR, BL, BR */
@@ -73,10 +76,14 @@ layout(set = 0, binding = 3) uniform WeaveParams {
                       (panel_colour.h), row by row in tun16, tun17 and tun18 · w how much of it is applied, 0 = nothing */
     vec4 tun17;    /* w = 1 the workshop's three parts (ODYSSEYVK_HDR10=3); over 1, the test's two sides (=4): not converted up to w - 1 */
     vec4 tun18;
+    vec4 tun19;    /* (2.0) Full 3D mode: what there is on the desktop besides its windows (see scene): x 0 = nothing of ours, 9 = a video of two images, 13 = a
+                      screen saver · w how much of it there is, from 0 to 1 */
 } P;
 
 layout(location = 0) in vec2 fuv;
 layout(location = 0) out vec4 o;
+/* (2.0) with Full 3D mode's things or without them: without, the compiler does not get to see them */
+layout(constant_id = 0) const bool kScenes = false;
 
 /* (v1.66) the colour of one eye, in what the window asks for in HDR10. It is done here, with each eye on its own, and not afterwards:
    in the woven image the three channels of a point may belong to different eyes, and any mix of them lights one eye with the other's */
@@ -312,6 +319,14 @@ vec2 afinar(vec2 uv, float gF, float gN) {
         }
     }
     float zona = smoothstep(2.0, 3.0, salto);
+    /* (2.0) Full 3D mode: the map is painted with the windows' rectangles, so its edge is already where the window's is and there is nothing
+       to look for in the colour: the nearest point of the map, and between points only where it is smooth (a video's relief) */
+    if (P.tun10.w == 5.0) {
+        float own = D[(f.y < 0.5 ? 4 : 8) + (f.x < 0.5 ? 1 : 2)];
+        float jump = step(0.5, zona);
+        float side = hi - lo > 1e-4 ? clamp((desplazTotal(own, gF, gN) * P.res.x - lo) / (hi - lo), 0.0, 1.0) : 0.0;
+        return vec2(mix(bil, own, jump), jump * step(0.5, side));
+    }
     /* (v1.47) the game's depth with a fast image: no cut (tun10.w goes from 4 to 4.99) */
     if (P.tun10.w > 3.5) zona *= 1.0 - clamp((P.tun10.w - 4.0) / 0.99, 0.0, 1.0);
     if (zona <= 0.0)
@@ -814,6 +829,29 @@ vec3 franjaBarra(vec2 uv, float fundido) {
     return mix(fondo, cuadroEntero(uv), mando(uv, -1.0) * fundido);
 }
 
+/* ---- (2.0) Full 3D mode: what there is on the desktop besides its windows (tun19). `c`, the colour that eye sees; `depth`, of what it sees there;
+   `part`, its half ---- */
+vec3 scene(vec3 c, vec2 uv, float cam, float depth, float gF, float gN, float part)
+{
+    if (P.tun19.x < 9.5) {                                   /* 9: a video of two images, behind everything. Plasma leaves black where there is neither an icon nor a widget */
+        float there = (1.0 - smoothstep(0.012, 0.030, depth)) * P.tun19.w;
+        if (there <= 0.0) return c;
+        float own = max(c.r, max(c.g, c.b));
+        for (int k = 0; k < 8; k++) {
+            vec3 n = fuente(uv + cam * vec2(desplazTotal(0.0, gF, gN), 0.0) + vec2(cos(0.785 * float(k)), sin(0.785 * float(k))) * 3.0 / P.res.xy);
+            own = max(own, max(n.r, max(n.g, n.b)));
+        }
+        float x = clamp(uv.x + cam * desplazTotal(0.16, gF, gN), 0.0005, 0.9995);
+        return mix(c, texture(uSal, vec2(part + 0.5 * x, uv.y)).rgb, (1.0 - smoothstep(0.02, 0.10, own)) * there);
+    }
+    /* 13: a screen saver, which was drawn for each eye before (scene_pass.h): the left one's view in the left half. Its colour, premultiplied, and how
+       near it is: a nearer window hides it */
+    ivec2 at = ivec2(gl_FragCoord.xy) + ivec2(part < 0.25 ? int(P.res.x) : 0, 0);
+    float d = texelFetch(uPackNear, at, 0).r;
+    vec4 w = texelFetch(uPack, at, 0) * (1.0 - smoothstep(d - 0.014, d + 0.004, depth));
+    return c * (1.0 - w.a) + w.rgb;
+}
+
 void tramar()
 {
     vec2 px = gl_FragCoord.xy;                 /* in Vulkan (0,0) is at the top left too */
@@ -831,8 +869,9 @@ void tramar()
 
     /* pure copy pass (the converter uses it to feed itself): neither the lens's field nor weave, the image as it is. With
        the lens's field the weave's subpixel shifts become coloured bands and the network sees a false image. */
-    if (P.tun4.w == 1.0) {
+    if (P.tun4.w == 1.0 || P.tun4.w == 4.0) {
         vec2 qc = vec2(u, v);
+        if (P.tun4.w == 4.0) qc = P.tun7.xy + qc * P.tun7.zw;   /* (2.0) only that part of the image */
         if (P.tun3.z == 1.0)
             qc.y = 1.0 - qc.y;          /* the source may come with the first row at the bottom */
         o = vec4(fuente(qc), 1.0);     /* with tun10.x the network sees only the left image */
@@ -977,6 +1016,12 @@ void tramar()
                        : realceSujeto(fuente(qI), qI, bI.y);
         R = bD.z > 0.0 ? rellenoHueco(fuv + vec2(bD.x, 0.0), sign(vistaDer()), bD.z, bD.y, gFn, gNn)
                        : realceSujeto(fuente(qD), qD, bD.y);
+        if (kScenes && P.tun19.x > 0.0) {
+            /* what each eye sees there; in an uncovered hole, the depth of what is behind, out of its shift */
+            float dI = bI.z > 0.0 && P.tun4.y > 1e-6 ? bI.y / P.tun4.y + P.tun4.z : bI.y, dD = bD.z > 0.0 && P.tun4.y > 1e-6 ? bD.y / P.tun4.y + P.tun4.z : bD.y;
+            L = scene(L, fuv, vistaIzq(), dI, gFn, gNn, 0.5);   /* which half of a video is whose, as in the side by side ones (lx, rx) */
+            R = scene(R, fuv, vistaDer(), dD, gFn, gNn, 0.0);
+        }
         /* probes 16 and 17 (workshop, experimental branch): the whole view of the left or right eye, before weaving it; to
            look at the edges by eye */
         if (P.tun6.w == 16.0) { o = vec4(L, 1.0); return; }
@@ -1237,7 +1282,7 @@ vec3 haz(vec3 c)
 
 void main()
 {
-    if (P.tun4.w == 1.0 || P.tun4.w == 3.0) {   /* (v1.70) the copies for the network and the refining are not for the panel: without the beam */
+    if (P.tun4.w == 1.0 || P.tun4.w == 3.0 || P.tun4.w == 4.0) {   /* (v1.70) the copies for the network and the refining are not for the panel: without the beam */
         tramar();
         return;
     }

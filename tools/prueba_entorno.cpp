@@ -29,7 +29,7 @@ static bool dice(const std::string &t, const char *que) { return t.find(que) != 
 
 int main() {
   using namespace entorno;
-  const Visto kde = deTexto("KDE|wl_compositor,xdg_wm_base,zwlr_layer_shell_v1,org_kde_plasma_window_management,zkde_screencast_unstable_v1,"
+  const Visto kde = deTexto("KDE|wl_compositor,xdg_wm_base,zwlr_layer_shell_v1,org_kde_plasma_window_management@20,zkde_screencast_unstable_v1,"
                             "kde_output_management_v2,zwp_pointer_constraints_v1|org.kde.kglobalaccel,org.kde.StatusNotifierWatcher,"
                             "org.kde.klipper,org.freedesktop.portal.Desktop,org.freedesktop.Notifications|kscreen-doctor,notify-send");
   const std::vector<Funcion> fk = evalua(kde);
@@ -49,7 +49,7 @@ int main() {
        "el visor lanzado a mano si, con el panel puesto a mano");
   MIRA(de(fg, "avisos") == AMedias && de(fg, "bandeja") == No && de(fg, "portapapeles") == No,
        "los avisos, por las notificaciones del escritorio; ni bandeja ni portapapeles");
-  MIRA(resumen(fg) == "falta servicio, captura, capa, cursor, atajos, bandeja, portapapeles · a medias modo, avisos",
+  MIRA(resumen(fg) == "falta servicio, captura, full3d, capa, cursor, atajos, bandeja, portapapeles · a medias modo, avisos",
        "y el resumen en un renglon lo dice todo");
 
   const Visto sway = deTexto("sway|wl_compositor,xdg_wm_base,zwlr_layer_shell_v1,zwlr_foreign_toplevel_manager_v1,ext_foreign_toplevel_list_v1,"
@@ -72,6 +72,13 @@ int main() {
   const std::vector<Funcion> fm = evalua(mezcla);
   MIRA(de(fm, "atajos") == No && dice(detalle(fm, "atajos"), "sin KWin no recibe las teclas"),
        "KGlobalAccel en el bus pero sin KWin: los atajos no");
+
+  /* (2.0) Full 3D mode: only where the compositor gives what it needs */
+  const Visto oldKde = deTexto("KDE|wl_compositor,xdg_wm_base,zwlr_layer_shell_v1,org_kde_plasma_window_management@18,zkde_screencast_unstable_v1||");
+  MIRA(full3d(kde) && de(fk, "full3d") == Si, "Full 3D mode, in KDE");
+  MIRA(!full3d(gnome) && !full3d(sway) && !full3d(gs) && de(fg, "full3d") == No && dice(detalle(fs, "full3d"), "KDE"), "not in GNOME, Sway or gamescope, and it says why");
+  MIRA(!full3d(oldKde) && dice(detalle(evalua(oldKde), "full3d"), "20"), "nor in a KDE that cannot leave a window out of the captures");
+  MIRA(!full3d(deTexto("KDE|wl_compositor,org_kde_plasma_window_management@20,zkde_screencast_unstable_v1||")) && !full3d(deTexto("KDE|||")), "nor without a layer on top, nor in X11");
 
   const Visto nada = deTexto("");
   const std::vector<Funcion> fn = evalua(nada);
