@@ -87,6 +87,14 @@ int main() {
   const auto both = places(three, false, true);
   CHECK(both.at("c") > kPlane && both.at("b") == kPlane && both.at("a") < kPlane,
         "windows can move in opposite directions around an intermediate screen plane");
+  auto five = three;
+  five[2].active = false;
+  five.push_back({"d", 30, 60, 800, 600});
+  five.push_back({"e", 50, 80, 800, 600, true});
+  const auto layered = places(five, false, true);
+  CHECK(layered.at("e") > layered.at("d") && layered.at("d") > layered.at("c") && layered.at("c") == kPlane &&
+        layered.at("c") > layered.at("b") && layered.at("b") > layered.at("a"),
+        "five windows use two near layers, one stationary layer and two rear layers in stack order");
   auto excluded = three;
   excluded.back().flat = true;
   const auto withExclusion = places(excluded, false, true);
@@ -207,10 +215,12 @@ int main() {
   /* ---- what is chosen in the 3D tab ---- */
   {
     Options o = options({});
-    CHECK(o.depth == 100 && o.head == 100 && o.videos, "as it comes");
+    CHECK(o.depth == 100 && o.head == 100 && o.videos && o.bothSides, "as it comes");
     o = options({{"full3d_profundidad", "150"}, {"full3d_cabeza", "0"}, {"full3d_videos", "no"}});
     CHECK(o.depth == 150 && o.head == 0 && !o.videos, "what serve.conf says");
     CHECK(options({{"full3d_profundidad", "900"}}).depth == kMost && options({{"full3d_profundidad", "x"}}).depth == 100, "out of range and what is not a number");
+    CHECK(options({{"full3d_cabeza", "900"}}).head == kMostHead && !options({{"full3d_capas_ambos_lados", "no"}}).bothSides &&
+          headLimit(200) == 1.5 && headLimit(250) == 1.8, "new head range keeps old limits and honors an explicit layer preference");
     Options back;
     CHECK(backdropOf(true, "relief") == kRelief3d && backdropOf(false, "relief") == kPlain && backdropOf(true, "video") == kMoving && backdropOf(true, "x") == kPlain,
           "the wallpaper: the system's, in relief, or a video");

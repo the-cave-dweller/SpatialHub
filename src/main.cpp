@@ -8036,9 +8036,17 @@ static int cmdServe(int argc, char **argv) {
   bool navegadorAvisado = false; /* the "there is no MPRIS player" notice goes only once */
   std::string estadoNavegador;   /* last state the browser told us ("Playing", "Paused"...) */
   double paradoDesde = 0.0;      /* when it started saying "Parado" (0 = it is not saying it) */
-  /* Other windows we lower with KeepBelow while the session lasts: we keep their uuid and whether they had KeepAbove set,
-     to give it back to them as it was. */
-  std::vector<std::pair<std::string, bool>> bajadas;
+  // Keep ownership of stack changes across service restarts until KWin reports that they were restored.
+  const std::string loweredPath = rutaEstadoOdyssey("video-windows-below");
+  std::map<std::string, bool> loweredWindows;
+  if (!dry) {
+    std::ifstream savedStack(loweredPath);
+    std::string uuid;
+    bool wasAbove = false;
+    while (savedStack >> uuid >> wasAbove) loweredWindows.emplace(uuid, wasAbove);
+  }
+  bool restoringStack = !loweredWindows.empty();
+  double stackRestoredAt = -1.0;
   double otrosDesde = 0.0;        /* last moment we took care of the other windows */
   bool otrosAvisado = false;      /* the notice of why we lower them goes only once */
   double enfriadoHasta = 0.0;     /* we closed a session a short while ago: until here no other one is offered */
@@ -8097,6 +8105,30 @@ static int cmdServe(int argc, char **argv) {
     return std::string();
   };
 
+  auto saveLoweredWindows = [&] {
+    std::error_code error;
+    if (loweredWindows.empty()) {
+      std::filesystem::remove(loweredPath, error);
+      return !error;
+    }
+    const std::string temp = loweredPath + "." + std::to_string(::getpid());
+    std::ofstream out(temp);
+    for (const auto &[uuid, wasAbove] : loweredWindows) out << uuid << ' ' << wasAbove << '\n';
+    out.close();
+    if (out) std::filesystem::rename(temp, loweredPath, error);
+    if (out && !error) return true;
+    std::filesystem::remove(temp, error);
+    return false;
+  };
+  auto temporarilyLower = [&](const WindowInfo &window, std::string *error) {
+    const auto [entry, inserted] = loweredWindows.emplace(window.uuid, (window.states & WindowInfo::KeepAbove) != 0);
+    if (inserted && !saveLoweredWindows()) {
+      loweredWindows.erase(entry);
+      *error = "could not record the previous stacking state";
+      return false;
+    }
+    return wm.setState(window.uuid, WindowInfo::KeepBelow, true, error);
+  };
   /* Lowering the other windows while the session lasts. The video goes with KeepBelow so that a click on its time bar does
      not bring the browser above the lattice, but KeepBelow sends it to the bottom of the WHOLE stack: if there is also
      another ordinary window, the click the viewer lets through is kept by THAT window and the video answers nothing
@@ -8115,32 +8147,29 @@ static int cmdServe(int argc, char **argv) {
       if (w.states & (WindowInfo::KeepBelow | WindowInfo::KeepAbove)) continue;  /* it already has an order of its own */
       if (outputOf(w) != sourceOutput) continue;
       std::string e7;
-      if (wm.setState(w.uuid, WindowInfo::KeepBelow, true, &e7)) {
-        bajadas.emplace_back(w.uuid, (w.states & WindowInfo::KeepAbove) != 0);
-        ++hechas;
-      }
+      if (temporarilyLower(w, &e7)) ++hechas;
     }
     return hechas;
   };
-  auto devolverDemas = [&]() {
-    std::string e7;
-    for (const auto &u : bajadas) {
-      if (!wm.setState(u.first, WindowInfo::KeepBelow, false, &e7))
-        std::printf("[ventana] no se le pudo quitar el debajo a %s: %s\n", u.first.c_str(), e7.c_str());
-      else if (u.second && !wm.setState(u.first, WindowInfo::KeepAbove, true, &e7))
-        std::printf("[ventana] no se le pudo devolver el encima a %s: %s\n", u.first.c_str(), e7.c_str());
-    }
-    bajadas.clear();
-    std::fflush(stdout);
-  };
   auto restoreVideoStack = [&]() {
-    std::string error;
-    WindowInfo video;
-    if (wm.find(hijoUuid, video) && video.mapped && (video.states & WindowInfo::KeepBelow) &&
-        !wm.setState(hijoUuid, WindowInfo::KeepBelow, false, &error))
-      std::fprintf(stderr, "[ventana] could not restore the video's stacking: %s\n", error.c_str());
-    devolverDemas();
+    restoringStack = !loweredWindows.empty();
+    for (const auto &[uuid, wasAbove] : loweredWindows) {
+      // Send the inverse even if KWin has yet to announce the original lowering request.
+      wm.setState(uuid, WindowInfo::KeepBelow, false);
+      if (wasAbove) wm.setState(uuid, WindowInfo::KeepAbove, true);
+    }
   };
+  auto verifyVideoStackRestored = [&] {
+    for (auto entry = loweredWindows.begin(); entry != loweredWindows.end();) {
+      WindowInfo window;
+      const bool restored = !wm.find(entry->first, window) ||
+          (!(window.states & WindowInfo::KeepBelow) && (!entry->second || (window.states & WindowInfo::KeepAbove)));
+      entry = restored ? loweredWindows.erase(entry) : std::next(entry);
+    }
+    restoringStack = !loweredWindows.empty();
+    if (!restoringStack) saveLoweredWindows();
+  };
+  if (restoringStack) restoreVideoStack();
 
   /* (v1.55) the open game goes to the monitor clicked in the settings: handover.h */
   handover::Handover gameMove;
@@ -8502,6 +8531,12 @@ static int cmdServe(int argc, char **argv) {
       struct timespec ts;
       clock_gettime(CLOCK_MONOTONIC, &ts);
       now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+    }
+    if (restoringStack && now - stackRestoredAt >= 0.25) {
+      stackRestoredAt = now;
+      wm.settle(8, 3);
+      verifyVideoStackRestored();
+      if (restoringStack) restoreVideoStack();
     }
 #ifdef HAVE_WAYLAND_WM
     {   /* (2.2) KDE's screen corners, held by a hub that died without giving them back (kde_corners.h) */
@@ -9318,13 +9353,13 @@ static int cmdServe(int argc, char **argv) {
          the front. What does work, measured: putting the VIDEO with KeepBelow. There the video ends up in position 1 of the
          stack, the viewer in 11, and activating the video again no longer brings it above the viewer. When the session ends
          we take it off. */
-      if (hayVisor && !cerrandoSesion) {
+      if (hayVisor && !cerrandoSesion && !restoringStack) {
         WindowInfo foco{};
         const bool videoVivo = wm.find(hijoUuid, foco) && foco.mapped;
         if (videoVivo && !(foco.states & WindowInfo::KeepBelow) && now - debajoDesde >= 1.0) {
           debajoDesde = now;
           std::string e5;
-          if (!wm.setState(hijoUuid, WindowInfo::KeepBelow, true, &e5) && !avisoPilaHecho) {
+          if (!temporarilyLower(foco, &e5) && !avisoPilaHecho) {
             avisoPilaHecho = true;
             std::printf("[ventana] el compositor no quiso dejar el video por debajo del visor: %s\n",
                         e5.c_str());
@@ -9363,7 +9398,7 @@ static int cmdServe(int argc, char **argv) {
               if (pila[i] == visor.uuid) lugarVisor = (int)i + 1;
               else if (pila[i] == hijoUuid) lugarVideo = (int)i + 1;
             }
-            if (lugarVisor > 0 && lugarVideo > 0 && lugarVisor < lugarVideo) {
+            if (lugarVisor > 0 && lugarVideo > 0 && lugarVisor < lugarVideo && loweredWindows.count(hijoUuid)) {
               wm.setState(hijoUuid, WindowInfo::KeepBelow, false, &e5);
               ++apilados;
               if (!wm.setState(hijoUuid, WindowInfo::KeepBelow, true, &e5)) {
@@ -10554,19 +10589,11 @@ static int cmdServe(int argc, char **argv) {
     int st = 0;
     ::waitpid(hijo, &st, 0);
   }
-  /* and the video goes back to its place in the stack: we had it with KeepBelow so that a click did not cover the lattice,
-     and if it stays like that the user sees their desktop with the video hidden. */
-  if (!hijoUuid.empty()) {
-    WindowInfo videoAntes{};
-    std::string e6;
-    if (wm.find(hijoUuid, videoAntes) && videoAntes.mapped &&
-        (videoAntes.states & WindowInfo::KeepBelow) &&
-        !wm.setState(hijoUuid, WindowInfo::KeepBelow, false, &e6))
-      std::printf("[ventana] no se le pudo quitar el debajo al video %s: %s\n",
-                  hijoUuid.c_str(), e6.c_str());
-    std::fflush(stdout);
+  restoreVideoStack();
+  if (restoringStack) {
+    wm.settle(15, 8);
+    verifyVideoStackRestored();
   }
-  devolverDemas();              /* and the other windows we lowered, all back to their place */
   /* When the service stops the viewer goes with us and restores the panel by itself; if it did not get to do it (systemd
      killed it, or it crashed before), the monitor stayed in 3D mode until the restart. */
   /* And we remove our informer from the disk: while the service lives we write in `hub` once per second, and if the file

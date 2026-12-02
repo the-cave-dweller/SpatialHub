@@ -3462,8 +3462,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   ViewerOpts opts = initialOpts;
   panelhandoff::Fd panelChannel(panelhandoff::inheritedChannel());
   opts.desktopReturn = opts.desktopReturn && panelChannel.get() >= 0;
-  if (!opts.desktop && kind == SourceKind::Capture && std::getenv("ODYSSEYVK_SERVE_VIEWER"))
-    std::signal(SIGUSR1, onTermSignal);
+  const bool managedCapture = kind == SourceKind::Capture && std::getenv("ODYSSEYVK_SERVE_VIEWER");
+  const bool deferOptics = managedCapture && !opts.no3d && !opts.noLens && !opts.legado;
+  std::signal(SIGTERM, onTermSignal);
+  std::signal(SIGINT, onTermSignal);
+  if (managedCapture && !opts.desktop) std::signal(SIGUSR1, onTermSignal);
   marcaArranque("hasta el visor");
   std::string sock = ensureWaylandEnv();
   if (sock.empty())
@@ -3511,7 +3514,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     panelChannel.reset();
   } else {
-    rig.bringUp(opts);
+    rig.bringUp(opts, deferOptics);
   }
   if (rig.blocked()) {
     glfwTerminate();
@@ -4935,10 +4938,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   bool panelApagado = false;  /* we already gave the panel back to 2D while we were aside */
   bool elHubDiceOculto = false;
   double desdeApartado = 0.0, ultimoChequeoVentana = 0.0;
-  std::signal(SIGTERM, onTermSignal);
-  std::signal(SIGINT, onTermSignal);
-  rig.esperar();   /* (v1.12) the lens and the scaler, set in their thread, have to be there before the first frame */
-  marcaArranque("lente y scaler listos");
+  rig.esperar();
+  marcaArranque(rig.waitingForFirstFrame() ? "optics prepared" : "lente y scaler listos");
   bool hardwareListo = true;
   bool desktopReturnFailed = false;
   double returnAt = -1.0;
@@ -5317,7 +5318,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
     // A closed tab may change the capture size and title before the service notices the fullscreen exit.
     const bool watchCapture = (managedVideo || opts.desktopReturn) && (tryMonitorVideo || compareCapture);
-    const bool watchVideo = (opts.desktopReturn || watchCapture) && !opts.desktop && !ui.exitVideo &&
+    const bool watchExit = opts.desktopReturn || (managedVideo && !opts.no3d && panelChannel.get() >= 0);
+    const bool watchVideo = (watchExit || watchCapture) && !opts.desktop && !ui.exitVideo &&
                             !ui.entregada && !ui.entregar && haveCap && wv.fuenteReal();
     if (watchVideo && glfwGetTime() >= nextFullscreenCheck) {
       nextFullscreenCheck = glfwGetTime() + 0.03;
@@ -5325,8 +5327,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       bool backgroundVideo = false;
       if (monitorVentanas(ui)) {
         const bool fullscreen = ui.wm.find(opts.captureUuid, video) && video.mapped && video.fullscreen();
-        if (opts.desktopReturn && videoWasFullscreen && !fullscreen) {
-          std::printf("[full3d] the YouTube window left fullscreen; keeping the last video frame\n");
+        if (watchExit && videoWasFullscreen && !fullscreen) {
+          std::printf("[video] Fullscreen ended; keeping the last video frame for the transition\n");
           std::fflush(stdout);
           ui.exitVideo = true;
         }
@@ -6549,7 +6551,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (!ui.entregada) continue;
       ui.entregada = false;
       borrarEntregada();
-      rig.bringUp(opts);
+      rig.bringUp(opts, deferOptics);
       glfwGetFramebufferSize(win, &fbW, &fbH);
       ui.fbW = fbW;
       ui.fbH = fbH;
@@ -6724,7 +6726,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
         if (panelApagado) {
           panelApagado = false;
-          rig.bringUp(opts);
+          rig.bringUp(opts, deferOptics);
         }
         std::printf("[ventana] de vuelta: lienzo %dx%d en %s, intercambio y captura rehechos\n", fbW, fbH,
                     mon ? glfwGetMonitorName(mon) : "la ventana");
@@ -7842,7 +7844,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* in legacy mode, if the camera lost the face the lattice is dropped and the video is seen as it is: without anyone
        watching, the relief is of no use and what bothers is the lattice on top. */
     const bool caraPerdida = opts.legado && ui.hud.state().legado && tramaCortada;
-    t.weave = ui.tune.weave && ui.hud.state().weaveOn && !caraPerdida;
+    const bool waitingForOptics = rig.waitingForFirstFrame();
+    t.weave = ui.tune.weave && ui.hud.state().weaveOn && !caraPerdida && !waitingForOptics;
     t.swapLR = ui.tune.swapLR;
     t.topBottom = ui.tune.topBottom;
     t.filterSlope = ui.oemOn ? 10.0f : ui.tune.filterSlope;   /* (v1.48) the OEM mode's, Samsung's: the other eye does not come through */
@@ -10042,9 +10045,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                                 : ui.oemOn ? (gain < 0.0 ? -1.0 : 1.0) * ui.oemParallax / 100.0
                                 : ui.esJuego == 1 && !sinRed ? (gain < 0.0 ? -1.0 : 1.0) * ui.gameParallax / 100.0 : ofVideo;
         const double zona = overGame ? 0.25 : 0.6;
-        /* what the weave is given. (2.0) In Full 3D mode the most there is (1.5 views): its limit is soft, so it can reach farther without a
-           wall, and so be seen more (Rodolfo: «la ventaja del paralaje suavizado es que tal vez sea más notorio también») */
-        const double most = opts.desktop ? 1.5 : overGame ? oem::headLimit(paralaje * (sinRed ? exParalaje : 1.0)) : 1.0;
+        // The desktop slider raises the soft limit only above the original 200% range.
+        const double most = opts.desktop ? desk3d::headLimit(headOfDesktop) : overGame ? oem::headLimit(paralaje * (sinRed ? exParalaje : 1.0)) : 1.0;
         if (paralaje != 0.0 || hSuave != 0.0 || upDown.now != 0.0) {   /* (v1.50) turned off, it goes back to zero instead of staying where it was */
           double dtp = paralajeListo ? now - tParalaje : 0.0;
           dtp = dtp < 0.0 ? 0.0 : (dtp > 0.25 ? 0.25 : dtp);
@@ -10210,8 +10212,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       peliAntes = ui.peli;
       if (dibujar) ojoDibujado = ui.ojoBase, ultimoDibujo = now;
     }
-    // Present only after importing a real desktop frame, so the new window opens with the desktop visible.
-    if (opts.desktop && !wv.fuenteReal()) dibujar = false;
+    // The compositor stays in view until the first captured image can cover the output.
+    if ((opts.desktop || waitingForOptics) && !wv.fuenteReal()) dibujar = false;
 #ifdef HAVE_CAPTURE
     if (videoCaptureChanging) dibujar = false;
     if (returnAt >= 0.0) {
@@ -10239,6 +10241,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes() && g_haz.taken(now, wv.hazDrive())) g_hazGroups++, g_hazEmpty += !newSource;
     const bool frameBien = wv.frame(&err);
+    if (frameBien && waitingForOptics && (!convActivo || convHechas > 0) && !gTerm) {
+      marcaArranque("flat frame submitted");
+      if (!rig.enableOpticsAfterFrame()) {
+        std::fprintf(stderr, "[transition] The optics did not confirm 3D; restoring the display\n");
+        hardwareListo = false;
+        break;
+      }
+      marcaArranque("lente y scaler listos");
+      std::printf("[transition] 3D enabled after a flat frame was submitted\n");
+      std::fflush(stdout);
+    }
 #if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL) && defined(HAVE_WAYLAND_WM)
     if (frameBien && returnAt >= 0.0) {
       // Keep the fullscreen surface in place until KWin has a desktop frame to display.
@@ -10295,7 +10308,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (v1.12) the start's line: on the first frame with relief (or with an image, without a converter) */
     {
       static bool arranqueDicho = false;
-      if (!arranqueDicho && frameBien && (convActivo ? convHechas >= 1 : lastFrameCount > 0)) {
+      if (!arranqueDicho && frameBien && !waitingForOptics && (convActivo ? convHechas >= 1 : lastFrameCount > 0)) {
         arranqueDicho = true;
         marcaArranque("primer cuadro en 3D");
         std::printf("[arranque] %s\n", resumenArranque().c_str());
@@ -10520,11 +10533,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
   }
 
-  // On a normal return to 2D, keep the last surface visible until the monitor stops interpreting it as stereo.
-  const bool releaseOptics = kind == SourceKind::Capture && !opts.desktop && !opts.desktopReturn && !opts.no3d &&
-                             gTerm != SIGUSR1 && !g_beamHz.job.valid() && g_peliHz.modoAntes < 0 && !g_beamHz.touched;
+  // Use the last source without a weave if KWin can still display it. A hidden surface must not delay the optical switch.
+  const bool releaseOptics = kind == SourceKind::Capture && !opts.no3d && gTerm != SIGUSR1 && !desktopReturnFailed &&
+                             returnAt < 0.0 && !g_beamHz.job.valid() && g_peliHz.modoAntes < 0 && !g_beamHz.touched;
   std::thread opticsOff;
-  if (releaseOptics) opticsOff = std::thread([&rig] { rig.stopOptics(); });
+  if (releaseOptics) {
+    if (!apartado && !ui.entregada && wv.tuning().weave && wv.fuenteReal() &&
+        glfwGetWindowAttrib(win, GLFW_VISIBLE) && !glfwGetWindowAttrib(win, GLFW_ICONIFIED)) {
+      wv.tuning().weave = false;
+      if (wv.frame(nullptr, true)) {
+        std::printf("[transition] Flat frame submitted before returning to 2D\n");
+        std::fflush(stdout);
+      }
+    }
+    opticsOff = std::thread([&rig] { rig.stopOptics(); });
+  }
   devolverCursor(ui, "el visor se cierra");   /* if it had been taken away, the game recovers the cursor */
   wv.setFuenteGenerada(VK_NULL_HANDLE);
   fgVideo.cerrar();   /* (v1.18) before the lattice and the device */

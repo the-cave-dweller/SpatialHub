@@ -17,7 +17,7 @@ static const char *rotW(int r) {
   return w ? w : "desconocida";
 }
 
-void Rig::bringUp(const ViewerOpts &o) {
+void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
   ambiguousDevices_ = !o.noLens && pantallas::ambiguousLens(o.output, pantallas::lista());
   if (ambiguousDevices_) {
     std::fprintf(stderr, "[panel] Cannot select the correct lens among identical 3D outputs\n");
@@ -163,16 +163,14 @@ void Rig::bringUp(const ViewerOpts &o) {
   }
 
   marcaArranque("panel");
-  /* 2) and 3) in a separate thread (v1.12): the lens (215 ms on Rodolfo's panel) and the scaler (180 ms) depend on nothing
-     that comes after, so they run while the viewer creates the window, Vulkan and the network. The viewer waits for them
-     (esperar) before painting the first 3D frame. */
+  opticsPending_ = deferOptics;
   const ViewerOpts op = o;
   /* which monitor: its lens board, and whether it has a scaler, are its row's */
   const supported::Monitor *mon = pantallas::monitorOf(o.output.empty() ? output : o.output);
   noScalerInMonitor = !mon->scaler;
-  hilo_ = std::thread([this, op, mon]() {
+  hilo_ = std::thread([this, op, mon, deferOptics]() {
     const ViewerOpts &o = op;
-    /* 2) lenticular lens: HMAC-SHA3 authentication and switch to 3D. */
+    // Authenticate the lens in parallel with renderer startup.
     if (!o.noLens) {
       std::string port = Lens::findPort(*mon);
       if (port.empty()) {
@@ -182,37 +180,52 @@ void Rig::bringUp(const ViewerOpts &o) {
       } else {
         std::printf("[lente] %s\n", port.c_str());
         if (!lens.authenticate()) std::fprintf(stderr, "[aviso] autenticación de lente falló: %s\n", lens.lastError().c_str());
-        if (!lens.on()) std::fprintf(stderr, "[aviso] no se pudo encender la lente: %s\n", lens.lastError().c_str());
-        lensOk = lens.state();
-        std::printf("[lente] estado: %s\n", lensOk ? "3D" : "2D");
       }
     }
 
-    marcaArranque("lente");
-    /* 3) MediaTek scaler: the monitor board's 3D mode. */
     if (!o.noScaler && !mon->scaler) {
       std::printf("[scaler] %s: no scaler known, none is touched\n", mon->name);
     } else if (!o.noScaler) {
-      std::string dev = Scaler::findDevice();
-      if (dev.empty()) {
+      scalerDevice_ = Scaler::findDevice();
+      if (scalerDevice_.empty()) {
         std::fprintf(stderr, "[aviso] no se encontro el scaler (dispositivo SCSI con vendor GCREADER)\n");
-      } else if (!scaler.open(dev)) {
+      } else if (!scaler.open(scalerDevice_)) {
         std::fprintf(stderr, "[aviso] scaler: %s\n", scaler.lastError().c_str());
-      } else if (scaler.set3d(true)) {
-        scalerOn = true;
-        std::printf("[scaler] %s: modo 3D activado (resid %d)\n", dev.c_str(), scaler.ultimoResid());
-      } else {
-        scalerIncierto_ = true;   /* (v1.16, PR #2) a failure does not guarantee that the monitor did not get it */
-        std::fprintf(stderr, "[error] no se pudo confirmar el modo 3D del scaler: %s; el visor no sigue y se devuelve "
-                             "el panel a 2D\n", scaler.lastError().c_str());
       }
     }
-    marcaArranque("scaler");
+    if (!deferOptics) switchOnOptics();
   });
 }
 
 void Rig::esperar() {
   if (hilo_.joinable()) hilo_.join();
+}
+
+void Rig::switchOnOptics() {
+  if (lens.isOpen()) {
+    if (!lens.on()) std::fprintf(stderr, "[lente] Could not turn on the lens: %s\n", lens.lastError().c_str());
+    lensOk = lens.state();
+    std::printf("[lente] estado: %s\n", lensOk ? "3D" : "2D");
+  }
+  marcaArranque("lente");
+  if (scaler.deviceFd() >= 0) {
+    if (scaler.set3d(true)) {
+      scalerOn = true;
+      std::printf("[scaler] %s: modo 3D activado (resid %d)\n", scalerDevice_.c_str(), scaler.ultimoResid());
+    } else {
+      scalerIncierto_ = true;   // The monitor may have received a command it did not acknowledge.
+      std::fprintf(stderr, "[scaler] Could not confirm 3D mode: %s\n", scaler.lastError().c_str());
+    }
+  }
+  marcaArranque("scaler");
+}
+
+bool Rig::enableOpticsAfterFrame() {
+  esperar();
+  if (!opticsPending_) return true;
+  opticsPending_ = false;
+  switchOnOptics();
+  return lensOk && !fallo();
 }
 
 namespace {
@@ -282,12 +295,16 @@ void Rig::stopOptics() {
     scalerOn = false;
     scalerIncierto_ = false;
   }
+  scaler.close();
   if (lens.isOpen()) {
-    lens.off();
-    std::printf("[lente] devuelta a 2D\n");
+    if (!opticsPending_) {
+      lens.off();
+      std::printf("[lente] devuelta a 2D\n");
+    }
     lens.close();
   }
   lensOk = false;
+  opticsPending_ = false;
 }
 
 void Rig::shutDown() {

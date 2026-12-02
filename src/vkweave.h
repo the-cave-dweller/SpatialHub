@@ -258,7 +258,7 @@ public:
   void hazFijarRefresco(long long k) { hazFijo_ = k; }
   uint64_t hazCuenta() const { return hazCuenta_; }
   /* a whole frame: acquire, draw weave + interface, present */
-  bool frame(std::string *err);
+  bool frame(std::string *err, bool onlyIfReady = false);
   /* Where presenting spends its time (experimental branch, stutters): on the CPU, waiting for the card to finish this
      slot's previous frame (valla), waiting for a free swapchain image (adquirir) and handing over (presentar); and on the
      CARD, what our frame really took (timestamps at the beginning and the end of its command list). Maxima and averages

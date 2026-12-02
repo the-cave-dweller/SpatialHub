@@ -379,6 +379,7 @@ int g_verMezcla = -1;
 std::string textoVerMezcla(float f) { return std::to_string((int)std::lround(std::max(0.0f, std::min(1.0f, f)) * 100.0f)) + " %"; }
 std::string textoFantasma(float f) { return conDecimal(fantasmaDe(f) * 100.0, 1) + " %"; }
 std::string textoFull3d(float f) { return std::to_string((int)std::lround(f * (float)desk3d::kMost)) + " %"; }   /* (2.0) */
+std::string full3dHeadLabel(float f) { return std::to_string((int)std::lround(f * (float)desk3d::kMostHead)) + " %"; }
 std::string textoMezcla(float f) { return std::to_string((int)std::lround(mezclaDe(f) * 100.0)) + " %"; }
 std::string textoTopeCapa(float f) {
   const int n = topeCapaDe(f);
@@ -6260,8 +6261,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       hd.rotulo = idioma::tr("Movimiento con la cabeza");
       hd.ayuda = idioma::tr(v.rastreo ? "Al moverte, lo que está detrás se desliza y asomas entre ventanas. 100 % es la geometría de verdad y 0 % lo deja quieto · se nota al momento"
                                       : "Hace falta «Seguir la cabeza» (en Ajustes): sin ella no se sabe dónde estás");
-      hd.frac = (float)o.head / (float)desk3d::kMost, hd.valorTexto = percent(o.head);
-      hd.fracDefecto = o.head == 100 ? -1.0f : 100.0f / (float)desk3d::kMost;
+      hd.frac = (float)o.head / (float)desk3d::kMostHead, hd.valorTexto = percent(o.head), hd.textoFraccion = full3dHeadLabel;
+      hd.fracDefecto = o.head == 100 ? -1.0f : 100.0f / (float)desk3d::kMostHead;
       pon(hd, "full3d_cabeza");
       Hud::ItemPanel vd;
       vd.tipo = Hud::ItemPanel::Interruptor, vd.lado = 2, vd.rotulo = idioma::tr("Profundidad en los vídeos");
@@ -6936,7 +6937,8 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id.rfind("full3d_app:", 0) == 0) return toggleDesktop3D(id.substr(11), aviso);
   if (id == "full3d_profundidad" || id == "full3d_cabeza" || id == "full3d_videos" || id == "full3d_capas_ambos_lados") {
     desk3d::Options o = v.full3dOptions;
-    const int value = (int)std::lround(std::max(0.0f, std::min(1.0f, frac)) * (float)desk3d::kMost);
+    const int limit = id == "full3d_cabeza" ? desk3d::kMostHead : desk3d::kMost;
+    const int value = (int)std::lround(std::clamp(frac, 0.0f, 1.0f) * limit);
     if (id == "full3d_profundidad") o.depth = value;
     else if (id == "full3d_cabeza") o.head = value;
     else if (id == "full3d_videos") o.videos = !o.videos;
