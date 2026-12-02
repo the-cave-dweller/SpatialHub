@@ -4,6 +4,7 @@
 #include "anticheat.h"
 #include "paramspropios.h"
 #include "mako.h"   /* (v1.18) MAKO_FG_HOST, the MAKO generator OdysseyVK installs */
+#include "stores.h"   /* (1.98) the other stores' games */
 
 #include <algorithm>
 #include <cctype>
@@ -434,9 +435,10 @@ Estado cargar() {
     const std::string k = strTrim(t.substr(0, ig)), v = strTrim(t.substr(ig + 1));
     if (seccion == "todos") {
       if (deFabrica().count(k)) e.todos[k] = v;
-    } else if (esAppid(seccion)) {
+    } else if (esAppid(seccion) || stores::isOther(seccion)) {   /* (1.98) a game of another store: «[heroic:gog:1423049311]» */
       Juego &j = e.juegos[seccion];
       if (k == ".linea_steam") j.lineaSteam = v, j.visto = true;
+      else if (k == ".written") j.written = v;
       else if (k == ".propia") j.propia = v == "1";
       else if (k == ".nf_exe") j.nfExe = v;
       else if (k == ".nf_gpu") j.nfGpu = v;
@@ -461,7 +463,7 @@ bool guardar(const Estado &e, std::string *err) {
     t += k + " = " + (it == e.todos.end() ? deFabrica().at(k) : it->second) + "\n";
   }
   for (const auto &[id, j] : e.juegos) {
-    if (!j.visto && j.propios.empty()) continue;
+    if (!j.visto && j.propios.empty() && j.written.empty()) continue;
     t += "\n[" + id + "]\n";
     for (const std::string &k : claves())
       if (const auto it = j.propios.find(k); it != j.propios.end()) t += k + " = " + it->second + "\n";
@@ -470,6 +472,7 @@ bool guardar(const Estado &e, std::string *err) {
     if (!j.nfExe.empty()) t += ".nf_exe = " + j.nfExe + "\n";
     if (!j.nfGpu.empty()) t += ".nf_gpu = " + j.nfGpu + "\n";
     for (const auto &o : j.offers) t += ".nuevo = " + std::to_string(o.first) + " " + o.second + "\n";
+    if (!j.written.empty()) t += ".written = " + j.written + "\n";   /* (1.98) what was put in another store's file */
   }
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(rutaConf()).parent_path(), ec);
@@ -577,7 +580,7 @@ static std::string sinLimiteDeGamescope(const std::string &otros) {
   return sale;
 }
 
-std::string linea(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu, bool makoEscala) {
+Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu, bool makoEscala) {
   auto si = [&](const char *k) {
     const auto it = a.find(k);
     return it != a.end() && it->second == "1";
@@ -586,8 +589,10 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
     const auto it = a.find(k);
     return it == a.end() ? std::string() : strTrim(it->second);
   };
-  std::vector<std::string> partes;
+  Recipe r;
+  std::vector<std::string> &partes = r.gsArgs;   /* (1.98) gamescope's arguments, without its name or the «--» */
   const bool gs = si("gamescope"), native = isNative(a);
+  r.gamescope = gs;
   /* (v1.18) HDR (Rodolfo: «añade el poder activar y apagar hdr con un boton, detecta en automatico si activas el de
      gamescope o el del juego de acuerdo a lo que aplique, y que tambien se pueda desactivar o activar individualmente»).
      Two settings, `hdr_gamescope` and `hdr_juego`; the panel's button sets or removes both, and here what applies comes out:
@@ -618,31 +623,44 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
   const bool ataMako = false;
   (void)makoEscala;
   if (gs) {
-    partes.push_back("gamescope");
     std::string w, h;
     /* (v1.18) with MAKO's upscaling the game opens at the output resolution: the one that upscales is MAKO
        (integraciones.h) */
+    /* (1.98) each piece is also kept apart, for the stores with a gamescope of their own (tiendas.h) */
     if (native) {
       /* the monitor's, without a size in the line: see isNative */
     } else {
-      if (ataMako && medida(val("salida"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
-      else if (medida(val("render"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
-      if (medida(val("salida"), w, h)) partes.insert(partes.end(), {"-W", w, "-H", h});
-      if (!val("escala").empty()) partes.insert(partes.end(), {"-S", val("escala")});
+      if (ataMako && medida(val("salida"), w, h)) {
+        partes.insert(partes.end(), {"-w", w, "-h", h});
+        r.render = w + "x" + h;
+      } else if (medida(val("render"), w, h)) {
+        partes.insert(partes.end(), {"-w", w, "-h", h});
+        r.render = w + "x" + h;
+      }
+      if (medida(val("salida"), w, h)) {
+        partes.insert(partes.end(), {"-W", w, "-H", h});
+        r.output = w + "x" + h;
+      }
+      if (!val("escala").empty()) {
+        partes.insert(partes.end(), {"-S", val("escala")});
+        r.scale = val("escala");
+      }
     }
-    if (si("reescalado")) partes.insert(partes.end(), {"-F", val("filtro").empty() ? std::string("fsr") : val("filtro")});
-    if (hdrGs) partes.push_back("--hdr-enabled");
-    if (si("pantalla_completa")) partes.push_back("-f");
-    if (si("cursor")) partes.push_back("--force-grab-cursor");
+    if (si("reescalado")) {
+      r.filter = val("filtro").empty() ? std::string("fsr") : val("filtro");
+      partes.insert(partes.end(), {"-F", r.filter});
+    }
+    if (hdrGs) partes.push_back("--hdr-enabled"), r.hdr = true;
+    if (si("pantalla_completa")) partes.push_back("-f"), r.fullscreen = true;
+    if (si("cursor")) partes.push_back("--force-grab-cursor"), r.cursor = true;
     /* (v1.27) adaptive sync: gamescope follows it only if the outer compositor has it at that moment */
-    if (si("vrr") && val("gs_otros").find("--adaptive-sync") == std::string::npos) partes.push_back("--adaptive-sync");
+    if (si("vrr") && val("gs_otros").find("--adaptive-sync") == std::string::npos) partes.push_back("--adaptive-sync"), r.vrr = true;
     /* (v1.27) `--framerate-limit` never comes out in the line: MEASURED on 29 Nov, it does not limit the game (it goes
        without gamescope's WSI layer) and the limit that counts is the layer's (ODYSSEYVK_FPS, below). One written by hand
        is removed */
-    if (const std::string go = sinLimiteDeGamescope(val("gs_otros")); !go.empty()) partes.push_back(go);
-    partes.push_back("--");
+    if (const std::string go = sinLimiteDeGamescope(val("gs_otros")); !go.empty()) partes.push_back(go), r.gsOther = go;
   }
-  std::vector<std::string> vars;
+  std::vector<std::string> &vars = r.vars;
   if (ataMako) vars.push_back("ODYSSEYVK_RENDER=" + val("render"));
   for (const Variable &v : kVariables) {
     if (!si(v.clave)) continue;
@@ -727,7 +745,7 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
         vars.push_back("MESA_VK_DEVICE_SELECT=" + tj.ids);
       }
   if (!val("otros").empty()) vars.push_back(val("otros"));
-  std::vector<std::string> delante;
+  std::vector<std::string> &delante = r.front;
   /* (v1.18) with Neural Forge, the wrapper that turns it off and opens the game again if it crashes with it (odysseyvk
      juego) */
   /* (v1.25) and with MAKO installed: ENABLE_MAKO is set or removed there on launching (frame generation is turned on and
@@ -735,14 +753,25 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
   if (si("neural_forge") || mako::instalado() || native) delante.push_back("odysseyvk juego");
   if (si("vkdaedalus_run")) delante.push_back("vkdaedalus-run");
   if (!val("comando").empty()) delante.push_back(val("comando"));
-  const std::string opc = val("opciones");
-  if (!gs && vars.empty() && delante.empty() && opc.empty()) return "";
+  r.options = val("opciones");
+  return r;
+}
+
+std::string linea(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu, bool makoEscala) {
+  const Recipe r = recipe(a, nfExe, nfGpu, makoEscala);
+  if (r.empty()) return "";
   /* Rodolfo's format: «gamescope ... -- env (los parametros) (un comando) %command% (un flag)» */
-  if (gs && !vars.empty()) partes.push_back("env");
-  partes.insert(partes.end(), vars.begin(), vars.end());
-  partes.insert(partes.end(), delante.begin(), delante.end());
+  std::vector<std::string> partes;
+  if (r.gamescope) {
+    partes.push_back("gamescope");
+    partes.insert(partes.end(), r.gsArgs.begin(), r.gsArgs.end());
+    partes.push_back("--");
+    if (!r.vars.empty()) partes.push_back("env");
+  }
+  partes.insert(partes.end(), r.vars.begin(), r.vars.end());
+  partes.insert(partes.end(), r.front.begin(), r.front.end());
   partes.push_back("%command%");
-  if (!opc.empty()) partes.push_back(opc);
+  if (!r.options.empty()) partes.push_back(r.options);
   return unir(partes);
 }
 
@@ -1508,6 +1537,7 @@ size_t offersNow(const std::vector<std::string> &appids) {
 bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::map<std::string, std::string> &steam) {
   bool cambio = false;
   for (const std::string &id : appids) {
+    if (!esAppid(id)) continue;   /* (1.98) another store's game: not in Steam */
     const auto s = steam.find(id);
     const std::string cur = s == steam.end() ? std::string() : s->second;
     Juego &j = e.juegos[id];
@@ -1556,6 +1586,7 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
                                                const std::map<std::string, std::string> &steam) {
   std::map<std::string, std::string> sal;
   for (const std::string &id : appids) {
+    if (!esAppid(id)) continue;   /* (1.98) another store's game: its file, not Steam's line */
     if (const auto it = e.juegos.find(id); it != e.juegos.end() && it->second.propia) continue;
     const auto s = steam.find(id);
     const std::string cur = s == steam.end() ? std::string() : s->second;
@@ -1583,11 +1614,20 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
   return sal;
 }
 
-Resultado aplicar(const std::vector<std::string> &appids, bool escribir) {
+Resultado aplicar(const std::vector<std::string> &ids, bool escribir) {
   Resultado r;
+  /* (1.98) the other stores' games go to their own files (applyStores); only Steam's appids reach its line */
+  std::vector<std::string> appids, others;
+  for (const std::string &id : ids) (esAppid(id) ? appids : others).push_back(id);
+  if (!others.empty()) {
+    const StoresResult s = applyStores(others, escribir);
+    r.storesWritten = s.written, r.storesPending = s.pending, r.storesWrittenIn = s.writtenIn, r.storesWaiting = s.waiting;
+    if (!s.ok) r.storesError = s.error;
+  }
   std::map<std::string, std::string> steam;
   if (!leerSteam(steam, &r.error)) {
-    r.ok = false;
+    r.ok = appids.empty();   /* without Steam there is nothing of it to write */
+    if (r.ok) r.error.clear();
     return r;
   }
   Estado e = cargar();
@@ -1628,8 +1668,96 @@ Resultado aplicar(const std::vector<std::string> &appids, bool escribir) {
   return r;
 }
 
+/* ---- (1.98) the other stores ---- */
+namespace {
+std::string storesMarkPath() { return rutaEstadoOdyssey("stores-pending"); }
+void setStoresMark(bool on) {
+  if (!on) {
+    ::unlink(storesMarkPath().c_str());
+    return;
+  }
+  if (FILE *f = std::fopen(storesMarkPath().c_str(), "we")) {
+    std::fprintf(f, "%ld\n", (long)::time(nullptr));
+    std::fclose(f);
+  }
+}
+/* the service, every two seconds with the mark set: what waits for a store that has closed */
+void watchStores() {
+  static int turns = 0, failures = 0;
+  if (!storesMarkSet()) {
+    turns = failures = 0;
+    return;
+  }
+  /* every 6 s is enough (reading the stores' lists is not free), and a store that has just closed is given a moment */
+  if (++turns % 3 != 0) return;
+  std::vector<std::string> ids;
+  for (const stores::Game &j : stores::games()) ids.push_back(j.id);
+  const StoresResult r = applyStores(ids, true);
+  if (r.written > 0) std::printf("[integraciones] otras tiendas: written %d juegos al cerrarse su tienda\n", r.written);
+  if (!r.ok) {
+    std::fprintf(stderr, "[integraciones] other stores: %s\n", r.error.c_str());
+    if (++failures >= 5) setStoresMark(false), failures = 0;
+  }
+  std::fflush(stdout);
+}
+}  // namespace
+
+bool storesMarkSet() { return fileExists(storesMarkPath()); }
+
+Recipe recipeOf(const Estado &e, const std::string &id) {
+  return recipe(paraLinea(e, id), exeDe(e, id), gpuDe(e, id), makoEscalaDe(e, id));
+}
+
+std::vector<std::string> storesPending(const Estado &e, const std::vector<std::string> &ids) {
+  std::vector<std::string> out;
+  for (const std::string &id : ids) {
+    if (!stores::isOther(id)) continue;
+    const auto it = e.juegos.find(id);
+    if (!stores::upToDate(id, recipeOf(e, id), it == e.juegos.end() ? std::string() : it->second.written)) out.push_back(id);
+  }
+  return out;
+}
+
+StoresResult applyStores(const std::vector<std::string> &ids, bool escribir) {
+  StoresResult r;
+  Estado e = cargar();
+  r.which = storesPending(e, ids);
+  r.pending = (int)r.which.size();
+  if (r.which.empty()) {
+    setStoresMark(false);
+    return r;
+  }
+  bool open[stores::kCount] = {};
+  for (int t = stores::kHeroic; t < stores::kCount; t++) open[t] = t != stores::kLutris && stores::isOpen(t);
+  std::vector<std::string> left;
+  bool changed = false;
+  for (const std::string &id : r.which) {
+    const int t = stores::storeOf(id);
+    if (!escribir || open[t]) {
+      if (open[t] && std::find(r.waiting.begin(), r.waiting.end(), t) == r.waiting.end()) r.waiting.push_back(t);
+      left.push_back(id);
+      continue;
+    }
+    std::string err;
+    Juego &j = e.juegos[id];
+    if (stores::write(id, recipeOf(e, id), j.written, &err)) {
+      r.written++, changed = true;
+      if (std::find(r.writtenIn.begin(), r.writtenIn.end(), t) == r.writtenIn.end()) r.writtenIn.push_back(t);
+    } else {
+      r.ok = false, r.error = err;
+      left.push_back(id);
+    }
+  }
+  if (changed) guardar(e, nullptr);
+  r.which = left;
+  r.pending = (int)left.size();
+  if (escribir) setStoresMark(!left.empty());
+  return r;
+}
+
 bool vigilar(Vigia &v, const std::vector<std::string> &(*appids)(), Resultado &r) {
   r = Resultado{};
+  watchStores();   /* (1.98) */
   if (!hayMarca()) {
     v = Vigia{};
     return false;
@@ -1801,8 +1929,11 @@ const char *excluyente(const std::string &clave) {
 }
 
 std::string firma() {
+  /* (1.98) and the other stores' mark and which of them are open */
+  std::string storesOpen;
+  for (int t = stores::kHeroic; t < stores::kCount; t++) storesOpen += stores::isOpen(t) ? "A" : "C";
   return sello(rutaLocalconfig()) + "|" + sello(rutaConf()) + "|" + sello(rutaMarca()) + "|" + (steamAbierto() ? "A" : "C") +
-         "|" + sellosCarpetas();
+         "|" + sellosCarpetas() + "|" + sello(storesMarkPath()) + storesOpen;
 }
 
 /* (v1.18) see integraciones.h */

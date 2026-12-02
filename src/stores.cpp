@@ -1,0 +1,1119 @@
+/* stores.cpp — see stores.h */
+#include "stores.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <filesystem>
+#include <map>
+#include <set>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "json_mini.h"
+#include "util.h"
+
+namespace stores {
+
+namespace {
+
+const Info kInfo[kCount] = {{"steam", "Steam"}, {"heroic", "Heroic"}, {"lutris", "Lutris"}, {"faugus", "Faugus"}};
+
+std::string home() {
+  const char *h = std::getenv("HOME");
+  return h ? h : "";
+}
+bool exists(const std::string &p) {
+  struct stat sb;
+  return !p.empty() && ::stat(p.c_str(), &sb) == 0;
+}
+bool isDir(const std::string &p) {
+  struct stat sb;
+  return !p.empty() && ::stat(p.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode);
+}
+bool readAll(const std::string &p, std::string &out) {
+  out.clear();
+  FILE *f = std::fopen(p.c_str(), "rbe");
+  if (!f) return false;
+  char b[65536];
+  size_t n;
+  while ((n = std::fread(b, 1, sizeof b, f)) > 0 && out.size() < (64u << 20)) out.append(b, n);
+  std::fclose(f);
+  return true;
+}
+bool readJson(const std::string &p, json::Value &v) {
+  std::string t;
+  return readAll(p, t) && json::parse(t, v);
+}
+/* the command in the PATH, or "" */
+std::string inPath(const char *cmd) {
+  const char *path = std::getenv("PATH");
+  std::string todo = path && *path ? path : "/usr/local/bin:/usr/bin:/bin";
+  size_t p = 0;
+  while (p <= todo.size()) {
+    size_t q = todo.find(':', p);
+    if (q == std::string::npos) q = todo.size();
+    const std::string dir = todo.substr(p, q - p);
+    p = q + 1;
+    if (dir.empty()) continue;
+    const std::string f = dir + "/" + cmd;
+    if (::access(f.c_str(), X_OK) == 0 && !isDir(f)) return f;
+  }
+  return "";
+}
+bool hasFlatpak(const char *app) {
+  return isDir(home() + "/.local/share/flatpak/app/" + app) || isDir(std::string("/var/lib/flatpak/app/") + app);
+}
+const char *kFlatpakId[kCount] = {"com.valvesoftware.Steam", "com.heroicgameslauncher.hgl", "net.lutris.Lutris", "io.github.Faugus.faugus-launcher"};
+const char *kProgram[kCount] = {"steam", "heroic", "lutris", "faugus-launcher"};
+
+/* where each store keeps its things: the native one first, then Flatpak's */
+std::string heroicDir() {
+  for (const std::string &d : {home() + "/.config/heroic", home() + "/.var/app/com.heroicgameslauncher.hgl/config/heroic"})
+    if (isDir(d)) return d;
+  return "";
+}
+std::string lutrisData() {
+  for (const std::string &d : {home() + "/.local/share/lutris", home() + "/.var/app/net.lutris.Lutris/data/lutris"})
+    if (isDir(d)) return d;
+  return "";
+}
+/* Lutris keeps the games' .yml in ~/.config/lutris/games if that folder exists, otherwise next to its data (its settings.py) */
+std::string lutrisGamesDir() {
+  const std::string data = lutrisData();
+  const bool flat = data.find("/.var/app/") != std::string::npos;
+  const std::string conf = flat ? home() + "/.var/app/net.lutris.Lutris/config/lutris" : home() + "/.config/lutris";
+  return (isDir(conf) ? conf : data) + "/games";
+}
+std::string faugusData() {
+  for (const std::string &d : {home() + "/.local/share/faugus-launcher", home() + "/.var/app/io.github.Faugus.faugus-launcher/data/faugus-launcher"})
+    if (isDir(d)) return d;
+  return "";
+}
+
+/* ---- SHA-256: Heroic names its cached images after the address's hash ---- */
+std::string sha256(const std::string &msg) {
+  static const uint32_t k[64] = {
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be,
+      0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa,
+      0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85,
+      0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+      0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
+      0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+  uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+  std::string m = msg;
+  const uint64_t bits = (uint64_t)msg.size() * 8u;
+  m += (char)0x80;
+  while (m.size() % 64 != 56) m += (char)0;
+  for (int s = 56; s >= 0; s -= 8) m += (char)((bits >> s) & 0xff);
+  auto rot = [](uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
+  for (size_t b = 0; b < m.size(); b += 64) {
+    uint32_t w[64];
+    for (int i = 0; i < 16; i++)
+      w[i] = (uint32_t)(unsigned char)m[b + 4 * i] << 24 | (uint32_t)(unsigned char)m[b + 4 * i + 1] << 16 |
+             (uint32_t)(unsigned char)m[b + 4 * i + 2] << 8 | (uint32_t)(unsigned char)m[b + 4 * i + 3];
+    for (int i = 16; i < 64; i++) {
+      const uint32_t s0 = rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >> 3);
+      const uint32_t s1 = rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = h[0], bb = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+    for (int i = 0; i < 64; i++) {
+      const uint32_t t1 = hh + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
+      const uint32_t t2 = (rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & bb) ^ (a & c) ^ (bb & c));
+      hh = g, g = f, f = e, e = d + t1, d = c, c = bb, bb = a, a = t1 + t2;
+    }
+    h[0] += a, h[1] += bb, h[2] += c, h[3] += d, h[4] += e, h[5] += f, h[6] += g, h[7] += hh;
+  }
+  char out[65];
+  for (int i = 0; i < 8; i++) std::snprintf(out + 8 * i, 9, "%08x", h[i]);
+  return std::string(out, 64);
+}
+
+/* «2025-11-30T21:14:03.120Z» (UTC) or «2025-11-30T21:14:03.120944» (local, Faugus's) → seconds; 0 if not understood */
+long long isoTime(const std::string &s) {
+  int Y = 0, M = 0, D = 0, h = 0, mi = 0, se = 0;
+  if (std::sscanf(s.c_str(), "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &mi, &se) < 3 || Y < 1990) return 0;
+  struct tm t{};
+  t.tm_year = Y - 1900, t.tm_mon = M - 1, t.tm_mday = D, t.tm_hour = h, t.tm_min = mi, t.tm_sec = se, t.tm_isdst = -1;
+  const bool utc = s.find('Z') != std::string::npos || s.find("+00:00") != std::string::npos;
+  return (long long)(utc ? ::timegm(&t) : ::mktime(&t));
+}
+
+std::string trimmed(const std::string &s) { return strTrim(s); }
+
+/* ---- words, as a shell (and Python's shlex) splits them ---- */
+std::vector<std::string> words(const std::string &s) {
+  std::vector<std::string> out;
+  size_t i = 0;
+  while (i < s.size()) {
+    while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
+    if (i >= s.size()) break;
+    std::string w;
+    while (i < s.size() && !std::isspace((unsigned char)s[i])) {
+      const char c = s[i];
+      if (c == '\'') {
+        const size_t q = s.find('\'', i + 1);
+        w += s.substr(i + 1, (q == std::string::npos ? s.size() : q) - i - 1);
+        i = q == std::string::npos ? s.size() : q + 1;
+      } else if (c == '"') {
+        i++;
+        while (i < s.size() && s[i] != '"') {
+          if (s[i] == '\\' && i + 1 < s.size() && std::strchr("\"\\$`", s[i + 1])) i++;
+          w += s[i++];
+        }
+        i++;
+      } else if (c == '\\' && i + 1 < s.size()) {
+        w += s[i + 1], i += 2;
+      } else {
+        w += c, i++;
+      }
+    }
+    out.push_back(w);
+  }
+  return out;
+}
+std::string join(const std::vector<std::string> &v) {
+  std::string s;
+  for (const std::string &x : v)
+    if (!trimmed(x).empty()) s += (s.empty() ? "" : " ") + trimmed(x);
+  return s;
+}
+/* takes a piece out of a text field: at its end, at its beginning or wherever it is */
+std::string removePiece(const std::string &campo, const std::string &pieza) {
+  const std::string c = trimmed(campo), p = trimmed(pieza);
+  if (p.empty()) return c;
+  if (c == p) return "";
+  if (c.size() > p.size() && c.compare(c.size() - p.size(), p.size(), p) == 0 && c[c.size() - p.size() - 1] == ' ')
+    return trimmed(c.substr(0, c.size() - p.size()));
+  if (c.size() > p.size() && c.compare(0, p.size(), p) == 0 && c[p.size()] == ' ') return trimmed(c.substr(p.size()));
+  const size_t at = c.find(" " + p + " ");
+  if (at != std::string::npos) return trimmed(c.substr(0, at) + " " + c.substr(at + p.size() + 2));
+  return c;
+}
+
+/* «heroic:gog:1423049311» → {"heroic", "gog", "1423049311"} (the last part keeps its colons) */
+std::vector<std::string> idParts(const std::string &id, int n) {
+  std::vector<std::string> v;
+  size_t p = 0;
+  for (int k = 0; k < n - 1; k++) {
+    const size_t q = id.find(':', p);
+    if (q == std::string::npos) break;
+    v.push_back(id.substr(p, q - p));
+    p = q + 1;
+  }
+  v.push_back(id.substr(p));
+  return v;
+}
+/* an id is kept in serve.conf's lists, separated by spaces */
+bool validId(const std::string &s) {
+  if (s.empty() || s.size() > 200) return false;
+  for (unsigned char c : s)
+    if (std::isspace(c) || c < 0x20 || c == '[' || c == ']' || c == '=' || c == '#') return false;
+  return true;
+}
+
+/* ---- Heroic ---- */
+const char *heroicDetail(const std::string &runner) {
+  return runner == "legendary" ? "Epic" : runner == "gog" ? "GOG" : runner == "nile" ? "Amazon" : "Heroic";
+}
+/* its cover: the cached image of `art_square` (portrait), or of `art_cover`; a game added by hand may carry a file */
+std::string heroicCover(const std::string &dir, const json::Value &g) {
+  for (const char *k : {"art_square", "art_cover"}) {
+    std::string u = g.text(k);
+    if (u.empty()) continue;
+    if (u.rfind("file://", 0) == 0) u = u.substr(7);
+    if (u[0] == '/' && exists(u)) return u;
+    const std::string f = dir + "/images-cache/" + sha256(u);
+    if (exists(f)) return f;
+  }
+  return "";
+}
+void heroicGames(std::vector<Game> &out) {
+  const std::string dir = heroicDir();
+  if (dir.empty()) return;
+  /* when each one was last played: store/timestamp.json, by appName */
+  std::map<std::string, long long> playedAt;
+  json::Value ts;
+  if (readJson(dir + "/store/timestamp.json", ts) && ts.isObject())
+    for (const auto &f : ts.fields) playedAt[f.first] = isoTime(f.second.text("lastPlayed"));
+  struct Source {
+    const char *runner, *libraryFile, *listKey;
+  };
+  /* what is installed, per runner: Epic (legendary), GOG, Amazon (nile) and the ones added by hand (sideload) */
+  std::set<std::string> installedIds[4];
+  {
+    json::Value v;
+    if (readJson(dir + "/legendaryConfig/legendary/installed.json", v) && v.isObject())
+      for (const auto &f : v.fields) installedIds[0].insert(f.first);
+    if (readJson(dir + "/gog_store/installed.json", v))
+      if (const json::Value *a = v.get("installed"); a && a->isArray())
+        for (const json::Value &x : a->items) installedIds[1].insert(x.text("appName"));
+    if (readJson(dir + "/nile_config/nile/installed.json", v) && v.isArray())
+      for (const json::Value &x : v.items) installedIds[2].insert(x.text("id"));
+  }
+  const Source sources[4] = {{"legendary", "/store_cache/legendary_library.json", "library"},
+                             {"gog", "/store_cache/gog_library.json", "games"},
+                             {"nile", "/store_cache/nile_library.json", "library"},
+                             {"sideload", "/sideload_apps/library.json", "games"}};
+  for (int s = 0; s < 4; s++) {
+    json::Value lib;
+    std::set<std::string> seen;
+    if (readJson(dir + sources[s].libraryFile, lib))
+      if (const json::Value *a = lib.get(sources[s].listKey); a && a->isArray())
+        for (const json::Value &g : a->items) {
+          const std::string app = g.text("app_name");
+          const bool isInstalled = s == 3 ? g.flag("is_installed") : installedIds[s].count(app) > 0;
+          if (!isInstalled || !validId(app) || seen.count(app)) continue;
+          const json::Value *dlc = g.get("install");
+          if (dlc && dlc->flag("is_dlc")) continue;
+          seen.insert(app);
+          Game j;
+          j.store = kHeroic, j.id = std::string("heroic:") + sources[s].runner + ":" + app;
+          j.name = g.text("title").empty() ? app : g.text("title");
+          j.lastPlayed = playedAt.count(app) ? playedAt[app] : 0;
+          j.cover = heroicCover(dir, g);
+          j.detail = heroicDetail(sources[s].runner);
+          out.push_back(j);
+        }
+    /* Epic's installed ones that the library's cache does not have yet: their name from installed.json */
+    if (s == 0) {
+      json::Value v;
+      if (readJson(dir + "/legendaryConfig/legendary/installed.json", v) && v.isObject())
+        for (const auto &f : v.fields) {
+          if (seen.count(f.first) || !validId(f.first) || f.second.flag("is_dlc")) continue;
+          Game j;
+          j.store = kHeroic, j.id = "heroic:legendary:" + f.first;
+          j.name = f.second.text("title").empty() ? f.first : f.second.text("title");
+          j.lastPlayed = playedAt.count(f.first) ? playedAt[f.first] : 0;
+          j.detail = "Epic";
+          out.push_back(j);
+        }
+    }
+  }
+}
+
+/* ---- Lutris: its pga.db (SQLite), with the library loaded only if it is there (Lutris itself needs it) ---- */
+struct SqliteLib {
+  void *lib = nullptr;
+  int (*open_v2)(const char *, void **, int, const char *) = nullptr;
+  int (*prepare_v2)(void *, const char *, int, void **, const char **) = nullptr;
+  int (*step)(void *) = nullptr;
+  const unsigned char *(*column_text)(void *, int) = nullptr;
+  long long (*column_int64)(void *, int) = nullptr;
+  int (*finalize)(void *) = nullptr;
+  int (*close)(void *) = nullptr;
+  int (*busy_timeout)(void *, int) = nullptr;
+  bool ok() const { return lib && open_v2 && prepare_v2 && step && column_text && column_int64 && finalize && close; }
+};
+const SqliteLib &sqliteLib() {
+  static SqliteLib s = [] {
+    SqliteLib q;
+    q.lib = ::dlopen("libsqlite3.so.0", RTLD_NOW | RTLD_LOCAL);
+    if (!q.lib) return q;
+    q.open_v2 = (int (*)(const char *, void **, int, const char *))::dlsym(q.lib, "sqlite3_open_v2");
+    q.prepare_v2 = (int (*)(void *, const char *, int, void **, const char **))::dlsym(q.lib, "sqlite3_prepare_v2");
+    q.step = (int (*)(void *))::dlsym(q.lib, "sqlite3_step");
+    q.column_text = (const unsigned char *(*)(void *, int))::dlsym(q.lib, "sqlite3_column_text");
+    q.column_int64 = (long long (*)(void *, int))::dlsym(q.lib, "sqlite3_column_int64");
+    q.finalize = (int (*)(void *))::dlsym(q.lib, "sqlite3_finalize");
+    q.close = (int (*)(void *))::dlsym(q.lib, "sqlite3_close");
+    q.busy_timeout = (int (*)(void *, int))::dlsym(q.lib, "sqlite3_busy_timeout");
+    return q;
+  }();
+  return s;
+}
+struct LutrisRow {
+  std::string id, name, slug, runner, configpath;
+  long long ultima = 0;
+};
+std::vector<LutrisRow> lutrisRows() {
+  std::vector<LutrisRow> out;
+  const std::string db = lutrisData() + "/pga.db";
+  const SqliteLib &q = sqliteLib();
+  if (!exists(db) || !q.ok()) return out;
+  void *h = nullptr;
+  if (q.open_v2(db.c_str(), &h, 0x00000001 /* SQLITE_OPEN_READONLY */, nullptr) != 0) {
+    if (h) q.close(h);
+    return out;
+  }
+  if (q.busy_timeout) q.busy_timeout(h, 300);
+  void *st = nullptr;
+  const char *sql = "SELECT id, name, slug, runner, configpath, lastplayed FROM games WHERE installed = 1";
+  if (q.prepare_v2(h, sql, -1, &st, nullptr) == 0 && st) {
+    auto col = [&](int c) {
+      const unsigned char *t = q.column_text(st, c);
+      return t ? std::string((const char *)t) : std::string();
+    };
+    while (q.step(st) == 100 /* SQLITE_ROW */) {
+      LutrisRow f;
+      f.id = col(0), f.name = col(1), f.slug = col(2), f.runner = col(3), f.configpath = col(4), f.ultima = q.column_int64(st, 5);
+      out.push_back(f);
+    }
+    q.finalize(st);
+  }
+  q.close(h);
+  return out;
+}
+void lutrisGames(std::vector<Game> &out) {
+  const std::string data = lutrisData();
+  if (data.empty()) return;
+  for (const LutrisRow &f : lutrisRows()) {
+    /* Steam's games in Lutris are already in Steam's list */
+    if (f.runner == "steam" || f.id.empty() || !validId(f.id)) continue;
+    Game j;
+    j.store = kLutris, j.id = "lutris:" + f.id;
+    j.name = f.name.empty() ? f.slug : f.name;
+    j.lastPlayed = f.ultima;
+    for (const char *ext : {".jpg", ".png", ".jpeg"})
+      if (exists(data + "/coverart/" + f.slug + ext)) {
+        j.cover = data + "/coverart/" + f.slug + ext;
+        break;
+      }
+    j.detail = f.runner;
+    out.push_back(j);
+  }
+}
+std::string lutrisConfig(const std::string &dbId) {
+  for (const LutrisRow &f : lutrisRows())
+    if (f.id == dbId) return f.configpath.empty() ? "" : lutrisGamesDir() + "/" + f.configpath + ".yml";
+  return "";
+}
+
+/* ---- Faugus Launcher: games.json ---- */
+std::string faugusJson() {
+  const std::string d = faugusData();
+  return d.empty() ? "" : d + "/games.json";
+}
+void faugusGames(std::vector<Game> &out) {
+  json::Value v;
+  const std::string d = faugusData();
+  if (d.empty() || !readJson(d + "/games.json", v) || !v.isArray()) return;
+  for (const json::Value &g : v.items) {
+    const std::string gid = g.text("gameid");
+    /* the Steam ones it launches are already in Steam's list; the hidden ones, hidden there too */
+    if (!validId(gid) || g.text("runner") == "Steam" || g.flag("hidden")) continue;
+    Game j;
+    j.store = kFaugus, j.id = "faugus:" + gid;
+    j.name = g.text("title").empty() ? gid : g.text("title");
+    j.lastPlayed = isoTime(g.text("last_played"));
+    if (exists(d + "/covers/" + gid + ".png")) j.cover = d + "/covers/" + gid + ".png";
+    j.detail = g.text("runner");
+    out.push_back(j);
+  }
+}
+
+/* ---- a minimal YAML for Lutris's .yml: block mappings with plain or quoted values, as PyYAML writes them ---- */
+struct Yaml {
+  std::vector<std::string> l;
+
+  static int indentOf(const std::string &s) {
+    int n = 0;
+    while (n < (int)s.size() && s[n] == ' ') n++;
+    return n;
+  }
+  static bool blank(const std::string &s) {
+    const std::string t = trimmed(s);
+    return t.empty() || t[0] == '#';
+  }
+  void load(const std::string &txt) {
+    l.clear();
+    size_t p = 0;
+    while (p < txt.size()) {
+      size_t q = txt.find('\n', p);
+      if (q == std::string::npos) q = txt.size();
+      l.push_back(txt.substr(p, q - p));
+      p = q + 1;
+    }
+    while (!l.empty() && trimmed(l.back()).empty()) l.pop_back();
+  }
+  std::string text() const {
+    std::string t;
+    for (const std::string &x : l) t += x + "\n";
+    return t;
+  }
+  /* the line «key:» at that indentation, between [b, e) */
+  int key(int b, int e, int ind, const std::string &k) const {
+    for (int i = b; i < e; i++) {
+      if (blank(l[(size_t)i]) || indentOf(l[(size_t)i]) != ind) continue;
+      const std::string t = l[(size_t)i].substr((size_t)ind);
+      if (t.compare(0, k.size(), k) == 0 && t.size() > k.size() && t[k.size()] == ':') return i;
+    }
+    return -1;
+  }
+  /* where what hangs from line i ends (the lines more indented, or blank) */
+  int endOf(int i) const {
+    const int ind = indentOf(l[(size_t)i]);
+    int j = i + 1;
+    while (j < (int)l.size() && (blank(l[(size_t)j]) || indentOf(l[(size_t)j]) > ind)) j++;
+    while (j > i + 1 && trimmed(l[(size_t)j - 1]).empty()) j--;
+    return j;
+  }
+  /* a top-level section's lines [b, e); -1 if it is not there */
+  int section(const std::string &s, int &e) const {
+    const int i = key(0, (int)l.size(), 0, s);
+    e = i < 0 ? -1 : endOf(i);
+    return i;
+  }
+  /* the value of line i (with its continuation lines), unquoted */
+  std::string value(int i) const {
+    const std::string &x = l[(size_t)i];
+    std::string v = trimmed(x.substr(x.find(':') + 1));
+    for (int j = i + 1; j < endOf(i); j++) v += " " + trimmed(l[(size_t)j]);
+    if (v.empty() || v == "~" || v == "null") return "";
+    if (v[0] == '\'') {
+      std::string o;
+      for (size_t k = 1; k < v.size(); k++) {
+        if (v[k] == '\'') {
+          if (k + 1 < v.size() && v[k + 1] == '\'') {
+            o += '\'', k++;
+            continue;
+          }
+          break;
+        }
+        o += v[k];
+      }
+      return o;
+    }
+    if (v[0] == '"') {
+      std::string o;
+      for (size_t k = 1; k < v.size() && v[k] != '"'; k++) {
+        if (v[k] == '\\' && k + 1 < v.size()) {
+          k++;
+          o += v[k] == 'n' ? '\n' : v[k] == 't' ? '\t' : v[k];
+          continue;
+        }
+        o += v[k];
+      }
+      return o;
+    }
+    const size_t c = v.find(" #");
+    return trimmed(c == std::string::npos ? v : v.substr(0, c));
+  }
+  static std::string quote(const std::string &v) {
+    std::string o = "'";
+    for (char c : v) o += c == '\'' ? std::string("''") : std::string(1, c);
+    return o + "'";
+  }
+  /* section.key: its value, or "" (`present` says whether it is there) */
+  std::string get(const std::string &sec, const std::string &k, bool *present = nullptr) const {
+    int e = 0;
+    const int s = section(sec, e);
+    const int i = s < 0 ? -1 : key(s + 1, e, 2, k);
+    if (present) *present = i >= 0;
+    return i < 0 ? std::string() : value(i);
+  }
+  /* sets section.key (`raw`: as it is, for true/false); the section is made at the end if it is not there */
+  void set(const std::string &sec, const std::string &k, const std::string &v, bool raw = false) {
+    const std::string line = "  " + k + ": " + (raw ? v : quote(v));
+    int e = 0;
+    int s = section(sec, e);
+    if (s < 0) {
+      l.push_back(sec + ":");
+      s = (int)l.size() - 1, e = (int)l.size();
+    }
+    /* «system: {}» (an empty mapping written inline, as PyYAML does) becomes a block that can hold keys */
+    if (!trimmed(l[(size_t)s].substr(l[(size_t)s].find(':') + 1)).empty()) l[(size_t)s] = sec + ":";
+    const int i = key(s + 1, e, 2, k);
+    if (i >= 0 && !raw && value(i) == v) return;   /* the same value: the line is left as the user (or Lutris) wrote it */
+    if (i >= 0 && raw && trimmed(l[(size_t)i].substr(l[(size_t)i].find(':') + 1)) == v && endOf(i) == i + 1) return;
+    if (i >= 0) {
+      const int f = endOf(i);
+      l.erase(l.begin() + i, l.begin() + f);
+      l.insert(l.begin() + i, line);
+    } else {
+      l.insert(l.begin() + e, line);
+    }
+  }
+  void removePiece(const std::string &sec, const std::string &k) {
+    int e = 0;
+    const int s = section(sec, e);
+    const int i = s < 0 ? -1 : key(s + 1, e, 2, k);
+    if (i >= 0) l.erase(l.begin() + i, l.begin() + endOf(i));
+  }
+  /* section.key as a mapping (system.env), in its order */
+  std::vector<std::pair<std::string, std::string>> mapping(const std::string &sec, const std::string &k) const {
+    std::vector<std::pair<std::string, std::string>> m;
+    int e = 0;
+    const int s = section(sec, e);
+    const int i = s < 0 ? -1 : key(s + 1, e, 2, k);
+    if (i < 0) return m;
+    const int f = endOf(i);
+    for (int j = i + 1; j < f; j++) {
+      if (blank(l[(size_t)j]) || indentOf(l[(size_t)j]) != 4) continue;
+      const std::string t = trimmed(l[(size_t)j]);
+      const size_t c = t.find(':');
+      if (c == std::string::npos) continue;
+      std::string key = trimmed(t.substr(0, c));
+      if (key.size() >= 2 && (key[0] == '\'' || key[0] == '"')) key = key.substr(1, key.size() - 2);
+      m.emplace_back(key, value(j));
+    }
+    return m;
+  }
+  void setMapping(const std::string &sec, const std::string &k, const std::vector<std::pair<std::string, std::string>> &m) {
+    if (mapping(sec, k) == m) return;   /* the same: untouched */
+    int e = 0;
+    int s = section(sec, e);
+    int i = s < 0 ? -1 : key(s + 1, e, 2, k);
+    if (i < 0) {
+      if (m.empty()) return;
+      set(sec, k, "{}", true);
+      s = section(sec, e);
+      i = key(s + 1, e, 2, k);
+    }
+    /* in its place, with its entries written again */
+    l.erase(l.begin() + i + 1, l.begin() + endOf(i));
+    l[(size_t)i] = "  " + k + (m.empty() ? ": {}" : ":");
+    int at = i + 1;
+    for (const auto &p : m) l.insert(l.begin() + at++, "    " + p.first + ": " + quote(p.second));
+  }
+};
+
+/* ---- what of ours goes in each store's fields ---- */
+struct Pieces {
+  std::vector<std::pair<std::string, std::string>> env;   /* to the store's variables (without gamescope) */
+  std::vector<std::string> front;                       /* the commands in front; with gamescope, «env …» first */
+  std::string args;
+  bool none = true;   /* nothing of ours */
+};
+Pieces piecesFor(const std::string &id, const integ::Recipe &r, int store) {
+  Pieces p;
+  if (r.empty()) return p;
+  p.none = false;
+  std::vector<std::string> vars = r.vars;
+  /* so that `odysseyvk juego` and the viewer know which game it is: Steam gives SteamAppId, the others nothing of the sort */
+  vars.push_back("ODYSSEYVK_GAME_ID=" + id);
+  /* Faugus puts its field in a shell line after its own: `env` keeps it valid behind whatever the user had there */
+  if (r.gamescope || store == kFaugus) {
+    p.front.push_back("env " + join(vars));
+  } else {
+    for (const std::string &v : vars)
+      for (const std::string &w : words(v)) {
+        const size_t ig = w.find('=');
+        if (ig != std::string::npos && ig > 0) p.env.emplace_back(w.substr(0, ig), w.substr(ig + 1));
+      }
+  }
+  for (const std::string &d : r.front) p.front.push_back(d);
+  p.args = trimmed(r.options);
+  return p;
+}
+std::string gamescopeLine(const integ::Recipe &r) {
+  std::vector<std::string> v = {"gamescope"};
+  v.insert(v.end(), r.gsArgs.begin(), r.gsArgs.end());
+  v.push_back("--");
+  return join(v);
+}
+/* the rest of gamescope's for the stores whose own one has no place for it */
+std::string gsRest(const integ::Recipe &r, bool conEscala) {
+  std::vector<std::string> v;
+  if (conEscala && !r.scale.empty()) v.push_back("-S " + r.scale);
+  if (r.hdr) v.push_back("--hdr-enabled");
+  if (r.vrr) v.push_back("--adaptive-sync");
+  if (!r.gsOther.empty()) v.push_back(r.gsOther);
+  return join(v);
+}
+
+/* what was put the last time, from integraciones.conf: {"env":[…],"wrap":[…],"pre":"…","args":"…","gs":true} */
+struct Written {
+  std::vector<std::string> env, wrap;
+  std::string pre, args;
+  bool gs = false;
+};
+Written parseWritten(const std::string &s) {
+  Written e;
+  json::Value v;
+  if (s.empty() || !json::parse(s, v) || !v.isObject()) return e;
+  for (const char *k : {"env", "wrap"})
+    if (const json::Value *a = v.get(k); a && a->isArray())
+      for (const json::Value &x : a->items) (k[0] == 'e' ? e.env : e.wrap).push_back(x.s);
+  e.pre = v.text("pre"), e.args = v.text("args"), e.gs = v.flag("gs");
+  return e;
+}
+std::string serializeWritten(const Written &e) {
+  if (e.env.empty() && e.wrap.empty() && e.pre.empty() && e.args.empty() && !e.gs) return "";
+  json::Value v = json::Value::object();
+  json::Value env = json::Value::array(), wrap = json::Value::array();
+  for (const std::string &x : e.env) env.items.push_back(json::Value::str(x));
+  for (const std::string &x : e.wrap) wrap.items.push_back(json::Value::str(x));
+  if (!e.env.empty()) v.at("env") = env;
+  if (!e.wrap.empty()) v.at("wrap") = wrap;
+  if (!e.pre.empty()) v.at("pre") = json::Value::str(e.pre);
+  if (!e.args.empty()) v.at("args") = json::Value::str(e.args);
+  if (e.gs) v.at("gs") = json::Value::boolean(true);
+  return json::write(v, 0);
+}
+
+/* ---- each store: takes away what was put (`before`) and puts `r`; `now` = what was put now ---- */
+void applyHeroic(json::Value &doc, const std::string &app, const std::string &id, const integ::Recipe &r, const Written &before, Written &now) {
+  json::Value &s = doc.at(app);
+  if (!s.isObject()) s = json::Value::object();
+  const Pieces p = piecesFor(id, r, kHeroic);
+  /* environment variables: [{key, value}] (its name is spelt that way in Heroic) */
+  json::Value &env = s.at("enviromentOptions");
+  if (!env.isArray()) env = json::Value::array();
+  env.items.erase(std::remove_if(env.items.begin(), env.items.end(),
+                                 [&](const json::Value &x) {
+                                   return std::find(before.env.begin(), before.env.end(), x.text("key")) != before.env.end() ||
+                                          std::any_of(p.env.begin(), p.env.end(), [&](const auto &q) { return q.first == x.text("key"); });
+                                 }),
+                  env.items.end());
+  for (const auto &q : p.env) {
+    json::Value x = json::Value::object();
+    x.at("key") = json::Value::str(q.first), x.at("value") = json::Value::str(q.second);
+    env.items.push_back(x);
+    now.env.push_back(q.first);
+  }
+  /* wrappers: [{exe, args}], ours first */
+  json::Value &wr = s.at("wrapperOptions");
+  if (!wr.isArray()) wr = json::Value::array();
+  auto asLine = [](const json::Value &x) { return trimmed(x.text("exe") + " " + x.text("args")); };
+  wr.items.erase(std::remove_if(wr.items.begin(), wr.items.end(),
+                                [&](const json::Value &x) { return std::find(before.wrap.begin(), before.wrap.end(), asLine(x)) != before.wrap.end(); }),
+                 wr.items.end());
+  std::vector<json::Value> ours;
+  for (const std::string &d : p.front) {
+    const size_t sp = d.find(' ');
+    json::Value x = json::Value::object();
+    x.at("exe") = json::Value::str(sp == std::string::npos ? d : d.substr(0, sp));
+    x.at("args") = json::Value::str(sp == std::string::npos ? std::string() : trimmed(d.substr(sp + 1)));
+    ours.push_back(x);
+    now.wrap.push_back(asLine(x));
+  }
+  wr.items.insert(wr.items.begin(), ours.begin(), ours.end());
+  /* the game's arguments: ours at the end */
+  std::string args = removePiece(s.text("launcherArgs"), before.args);
+  if (!p.args.empty()) args = join({args, p.args}), now.args = p.args;
+  if (args.empty() && !s.get("launcherArgs")) {
+  } else {
+    s.at("launcherArgs") = json::Value::str(args);
+  }
+  /* its own gamescope: upscaling on (with no sizes, at the monitor's resolution), the method, the window and the rest */
+  if (r.gamescope) {
+    json::Value &g = s.at("gamescope");
+    if (!g.isObject()) g = json::Value::object();
+    auto put = [&](const char *k, const std::string &v) { g.at(k) = json::Value::str(v); };
+    g.at("enableUpscaling") = json::Value::boolean(true);
+    const size_t xr = r.render.find('x'), xs = r.output.find('x');
+    put("gameWidth", xr == std::string::npos ? "" : r.render.substr(0, xr));
+    put("gameHeight", xr == std::string::npos ? "" : r.render.substr(xr + 1));
+    put("upscaleWidth", xs == std::string::npos ? "" : r.output.substr(0, xs));
+    put("upscaleHeight", xs == std::string::npos ? "" : r.output.substr(xs + 1));
+    /* one method only: the filter if there is one, otherwise the scaling; the other one goes with the rest */
+    const bool scaleAsMethod = r.filter.empty() && (r.scale == "stretch" || r.scale == "integer");
+    put("upscaleMethod", !r.filter.empty() ? r.filter : scaleAsMethod ? r.scale : "");
+    put("windowType", r.fullscreen ? "fullscreen" : "windowed");
+    g.at("enableForceGrabCursor") = json::Value::boolean(r.cursor);
+    put("additionalOptions", gsRest(r, !scaleAsMethod));
+    now.gs = true;
+  } else if (before.gs) {
+    if (json::Value *g = s.get("gamescope"); g && g->isObject()) {
+      g->at("enableUpscaling") = json::Value::boolean(false);
+      g->at("enableForceGrabCursor") = json::Value::boolean(false);
+      g->at("additionalOptions") = json::Value::str("");
+    }
+  }
+}
+
+void applyLutris(Yaml &y, const std::string &id, const integ::Recipe &r, const Written &before, Written &now) {
+  const Pieces p = piecesFor(id, r, kLutris);
+  /* system.env */
+  auto env = y.mapping("system", "env");
+  env.erase(std::remove_if(env.begin(), env.end(),
+                           [&](const auto &x) {
+                             return std::find(before.env.begin(), before.env.end(), x.first) != before.env.end() ||
+                                    std::any_of(p.env.begin(), p.env.end(), [&](const auto &q) { return q.first == x.first; });
+                           }),
+            env.end());
+  for (const auto &q : p.env) env.push_back(q), now.env.push_back(q.first);
+  bool hadEnv = false;
+  y.get("system", "env", &hadEnv);
+  if (!env.empty() || hadEnv) y.setMapping("system", "env", env);
+  /* system.prefix_command: ours in front of what there was */
+  const std::string pre = join(p.front);
+  std::string cmd = removePiece(y.get("system", "prefix_command"), before.pre);
+  if (!pre.empty()) cmd = join({pre, cmd}), now.pre = pre;
+  if (!cmd.empty()) y.set("system", "prefix_command", cmd);
+  else y.removePiece("system", "prefix_command");
+  /* game.args: ours at the end */
+  std::string args = removePiece(y.get("game", "args"), before.args);
+  if (!p.args.empty()) args = join({args, p.args}), now.args = p.args;
+  bool hadArgs = false;
+  y.get("game", "args", &hadArgs);
+  if (!args.empty()) y.set("game", "args", args);
+  else if (hadArgs) y.removePiece("game", "args");
+  /* its own gamescope (system.gamescope_*: Lutris puts it in front, with the «--») */
+  static const char *kGs[] = {"gamescope_game_res", "gamescope_output_res", "gamescope_window_mode", "gamescope_flags", "gamescope_hdr",
+                              "gamescope_force_grab_cursor"};
+  if (r.gamescope) {
+    y.set("system", "gamescope", "true", true);
+    if (!r.render.empty()) y.set("system", "gamescope_game_res", r.render);
+    else y.removePiece("system", "gamescope_game_res");
+    if (!r.output.empty()) y.set("system", "gamescope_output_res", r.output);
+    else y.removePiece("system", "gamescope_output_res");
+    y.set("system", "gamescope_window_mode", r.fullscreen ? "-f" : "");
+    y.set("system", "gamescope_hdr", r.hdr ? "true" : "false", true);
+    y.set("system", "gamescope_force_grab_cursor", r.cursor ? "true" : "false", true);
+    std::vector<std::string> flags;
+    if (!r.filter.empty()) flags.push_back("-F " + r.filter);
+    if (!r.scale.empty()) flags.push_back("-S " + r.scale);
+    if (r.vrr) flags.push_back("--adaptive-sync");
+    if (!r.gsOther.empty()) flags.push_back(r.gsOther);
+    y.set("system", "gamescope_flags", join(flags));
+    now.gs = true;
+  } else if (before.gs) {
+    y.set("system", "gamescope", "false", true);
+    for (const char *k : kGs) y.removePiece("system", k);
+  }
+}
+
+void applyFaugus(json::Value &g, const std::string &id, const integ::Recipe &r, const Written &before, Written &now) {
+  const Pieces p = piecesFor(id, r, kFaugus);
+  /* launch_arguments: ours at the end, so that what the user had keeps going in front; with gamescope, all inside it */
+  std::string pre = r.gamescope ? join({gamescopeLine(r), join(p.front)}) : join(p.front);
+  std::string launchArgs = removePiece(g.text("launch_arguments"), before.pre);
+  if (!pre.empty()) launchArgs = join({launchArgs, pre}), now.pre = pre;
+  g.at("launch_arguments") = json::Value::str(launchArgs);
+  std::string gameArgs = removePiece(g.text("game_arguments"), before.args);
+  if (!p.args.empty()) gameArgs = join({gameArgs, p.args}), now.args = p.args;
+  g.at("game_arguments") = json::Value::str(gameArgs);
+}
+
+/* the store's file for a game, read (Heroic's, made in memory if it is not there yet) */
+struct StoreFile {
+  int store = -1;
+  std::string path, original;
+  json::Value doc;   /* Heroic, Faugus */
+  Yaml yaml;         /* Lutris */
+  json::Value *game = nullptr;   /* Faugus: the game's object inside the list */
+  std::string app;                /* Heroic: the appName */
+  bool ok = false;
+  std::string err;
+};
+StoreFile openFile(const std::string &id) {
+  StoreFile a;
+  a.store = storeOf(id);
+  if (a.store == kHeroic) {
+    const std::vector<std::string> v = idParts(id, 3);
+    const std::string dir = heroicDir();
+    if (v.size() != 3 || dir.empty()) {
+      a.err = "Heroic";
+      return a;
+    }
+    a.app = v[2], a.path = dir + "/GamesConfig/" + v[2] + ".json";
+    if (!readAll(a.path, a.original)) {
+      a.doc = json::Value::object();
+      a.doc.at(a.app) = json::Value::object();
+      a.doc.at("version") = json::Value::str("v0");
+      a.doc.at("explicit") = json::Value::boolean(true);
+      a.ok = true;
+      return a;
+    }
+    std::string e;
+    a.ok = json::parse(a.original, a.doc, &e) && a.doc.isObject();
+    if (!a.ok) a.err = a.path + ": " + e;
+  } else if (a.store == kLutris) {
+    a.path = lutrisConfig(idParts(id, 2).back());
+    if (a.path.empty() || !readAll(a.path, a.original)) {
+      a.err = a.path.empty() ? std::string("Lutris: pga.db") : a.path;
+      return a;
+    }
+    a.yaml.load(a.original);
+    a.ok = true;
+  } else if (a.store == kFaugus) {
+    a.path = faugusJson();
+    std::string e;
+    if (a.path.empty() || !readAll(a.path, a.original) || !json::parse(a.original, a.doc, &e) || !a.doc.isArray()) {
+      a.err = a.path + (e.empty() ? "" : ": " + e);
+      return a;
+    }
+    const std::string gid = idParts(id, 2).back();
+    for (json::Value &g : a.doc.items)
+      if (g.text("gameid") == gid) a.game = &g;
+    a.ok = a.game != nullptr;
+    if (!a.ok) a.err = gid;
+  }
+  return a;
+}
+/* what the file would say with `r` applied, and what was put */
+std::string applied(StoreFile &a, const std::string &id, const integ::Recipe &r, const Written &before, Written &now) {
+  if (a.store == kHeroic) {
+    applyHeroic(a.doc, a.app, id, r, before, now);
+    return json::write(a.doc, 2) + "\n";
+  }
+  if (a.store == kLutris) {
+    applyLutris(a.yaml, id, r, before, now);
+    return a.yaml.text();
+  }
+  applyFaugus(*a.game, id, r, before, now);
+  return json::write(a.doc, 4);
+}
+/* the same file as it was, written the same way (to compare without its spacing) */
+std::string normalized(const StoreFile &a) {
+  if (a.store == kLutris) {
+    Yaml y;
+    y.load(a.original);
+    return y.text();
+  }
+  json::Value v;
+  if (!json::parse(a.original, v)) return a.original;
+  return a.store == kHeroic ? json::write(v, 2) + "\n" : json::write(v, 4);
+}
+
+bool writeFile(const std::string &path, const std::string &txt, std::string *err) {
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  struct stat sb;
+  const mode_t modo = ::stat(path.c_str(), &sb) == 0 ? (sb.st_mode & 0777) : 0644;
+  const std::string tmp = path + ".odysseyvk-new";
+  FILE *f = std::fopen(tmp.c_str(), "we");
+  if (!f) {
+    if (err) *err = tmp + ": " + std::strerror(errno);
+    return false;
+  }
+  const bool bien = std::fwrite(txt.data(), 1, txt.size(), f) == txt.size();
+  std::fflush(f);
+  ::fsync(::fileno(f));
+  std::fclose(f);
+  ::chmod(tmp.c_str(), modo);
+  if (!bien || ::rename(tmp.c_str(), path.c_str()) != 0) {
+    if (err) *err = path + ": " + std::strerror(errno);
+    ::unlink(tmp.c_str());
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+const Info &info(int t) { return kInfo[t >= 0 && t < kCount ? t : 0]; }
+
+int storeOf(const std::string &id) {
+  if (!id.empty() && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isdigit(c); })) return kSteam;
+  for (int t = kHeroic; t < kCount; t++) {
+    const std::string p = std::string(kInfo[t].key) + ":";
+    if (id.size() > p.size() && id.compare(0, p.size(), p) == 0) return t;
+  }
+  return -1;
+}
+
+bool isOther(const std::string &id) { return storeOf(id) > kSteam; }
+
+bool installed(int t) {
+  if (t <= kSteam || t >= kCount) return t == kSteam;
+  if (!inPath(kProgram[t]).empty() || hasFlatpak(kFlatpakId[t])) return true;
+  return t == kHeroic ? !heroicDir().empty() : t == kLutris ? !lutrisData().empty() : !faugusData().empty();
+}
+
+bool isOpen(int t) {
+  /* one look at /proc for the three, kept for a second and a half (the panel asks every two seconds) */
+  static bool openNow[kCount] = {};
+  static double playedAt = -10.0;
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  const double now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+  if (t <= kSteam || t >= kCount) return false;
+  if (now - playedAt < 1.5) return openNow[t];
+  playedAt = now;
+  for (bool &c : openNow) c = false;
+  DIR *d = ::opendir("/proc");
+  if (!d) return false;
+  const uid_t me = ::getuid();
+  while (dirent *e = ::readdir(d)) {
+    if (!std::isdigit((unsigned char)e->d_name[0])) continue;
+    const std::string base = std::string("/proc/") + e->d_name;
+    struct stat sb;
+    if (::stat(base.c_str(), &sb) != 0 || sb.st_uid != me) continue;
+    std::string cmd, comm;
+    readAll(base + "/cmdline", cmd);
+    readAll(base + "/comm", comm);
+    comm = trimmed(comm);
+    for (char &c : cmd)
+      if (c == '\0') c = ' ';
+    if (comm == "heroic" || cmd.find("/heroic-games-launcher/") != std::string::npos || cmd.find("com.heroicgameslauncher.hgl") != std::string::npos)
+      openNow[kHeroic] = true;
+    /* Faugus's window is its own process: `python -m faugus.launcher` (the tray and the game's runner do not rewrite the list) */
+    if (cmd.find("faugus.launcher") != std::string::npos) openNow[kFaugus] = true;
+    if (comm == "lutris" || cmd.find("/bin/lutris") != std::string::npos) openNow[kLutris] = true;
+  }
+  ::closedir(d);
+  return openNow[t];
+}
+
+std::string iconFile(int t) {
+  static const char *kNames[kCount][2] = {{"steam", nullptr},
+                                            {"com.heroicgameslauncher.hgl", "heroic"},
+                                            {"net.lutris.Lutris", "lutris"},
+                                            {"io.github.Faugus.faugus-launcher", "faugus-launcher"}};
+  if (t < 0 || t >= kCount) return "";
+  const std::string h = home();
+  const std::string themes[] = {h + "/.local/share/icons/hicolor", h + "/.local/share/flatpak/exports/share/icons/hicolor",
+                               "/var/lib/flatpak/exports/share/icons/hicolor", "/usr/share/icons/hicolor"};
+  for (const char *n : kNames[t]) {
+    if (!n) continue;
+    for (const std::string &tema : themes)
+      for (const char *size : {"64x64", "48x48", "96x96", "128x128", "256x256", "32x32"}) {
+        const std::string f = tema + "/" + size + "/apps/" + n + ".png";
+        if (exists(f)) return f;
+      }
+    if (exists(std::string("/usr/share/pixmaps/") + n + ".png")) return std::string("/usr/share/pixmaps/") + n + ".png";
+  }
+  /* Faugus only brings its icon as SVG in the theme; its package also has it as an image */
+  if (t == kFaugus && exists("/usr/share/faugus-launcher/faugus-launcher-raster.png")) return "/usr/share/faugus-launcher/faugus-launcher-raster.png";
+  return "";
+}
+
+std::vector<Game> games() {
+  std::vector<Game> v;
+  heroicGames(v);
+  lutrisGames(v);
+  faugusGames(v);
+  std::sort(v.begin(), v.end(), [](const Game &a, const Game &b) {
+    if (a.lastPlayed != b.lastPlayed) return a.lastPlayed > b.lastPlayed;
+    return a.name < b.name;
+  });
+  return v;
+}
+
+std::vector<std::string> commandFor(const std::string &id) {
+  const int t = storeOf(id);
+  if (t == kHeroic) {
+    const std::vector<std::string> v = idParts(id, 3);
+    if (v.size() != 3) return {};
+    /* as Heroic's own shortcuts do: its program, without its window, with the game's address */
+    const std::string url = "heroic://launch?appName=" + v[2] + "&runner=" + v[1];
+    if (!inPath("heroic").empty()) return {"heroic", "--no-gui", "--no-sandbox", url};
+    if (hasFlatpak(kFlatpakId[kHeroic])) return {"flatpak", "run", kFlatpakId[kHeroic], "--no-gui", "--no-sandbox", url};
+    return {"xdg-open", url};
+  }
+  if (t == kLutris) {
+    const std::string url = "lutris:rungameid/" + idParts(id, 2).back();
+    if (!inPath("lutris").empty()) return {"lutris", url};
+    if (hasFlatpak(kFlatpakId[kLutris])) return {"flatpak", "run", kFlatpakId[kLutris], url};
+    return {"xdg-open", url};
+  }
+  if (t == kFaugus) {
+    const std::string gid = idParts(id, 2).back();
+    if (!inPath("faugus-launcher").empty()) return {"faugus-launcher", "--game", gid};
+    if (hasFlatpak(kFlatpakId[kFaugus])) return {"flatpak", "run", "--command=/app/bin/faugus-launcher", kFlatpakId[kFaugus], "--game", gid};
+  }
+  return {};
+}
+
+bool launch(const std::string &id, std::string *err) {
+  const std::vector<std::string> argv = commandFor(id);
+  if (argv.empty()) {
+    if (err) *err = id;
+    return false;
+  }
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    if (err) *err = std::strerror(errno);
+    return false;
+  }
+  if (pid == 0) {
+    /* fully loose, like Steam's (prefs::lanzarJuego): its own session and none of our descriptors */
+    ::setsid();
+    if (::fork() != 0) ::_exit(0);
+    const int devNull = ::open("/dev/null", O_RDWR);
+    if (devNull >= 0) ::dup2(devNull, 0), ::dup2(devNull, 1), ::dup2(devNull, 2);
+    std::vector<char *> a;
+    for (const std::string &s : argv) a.push_back(const_cast<char *>(s.c_str()));
+    a.push_back(nullptr);
+    ::execvp(a[0], a.data());
+    ::_exit(127);
+  }
+  int st = 0;
+  ::waitpid(pid, &st, 0);
+  std::printf("[stores] %s: %s\n", id.c_str(), join(argv).c_str());
+  std::fflush(stdout);
+  return true;
+}
+
+std::string fileOf(const std::string &id) {
+  const int t = storeOf(id);
+  if (t == kHeroic) {
+    const std::vector<std::string> v = idParts(id, 3);
+    return v.size() == 3 && !heroicDir().empty() ? heroicDir() + "/GamesConfig/" + v[2] + ".json" : "";
+  }
+  if (t == kLutris) return lutrisConfig(idParts(id, 2).back());
+  if (t == kFaugus) return faugusJson();
+  return "";
+}
+
+std::vector<Field> fields(const std::string &id, const integ::Recipe &r) {
+  std::vector<Field> c;
+  const int t = storeOf(id);
+  const Pieces p = piecesFor(id, r, t);
+  if (p.none) return c;
+  std::string env;
+  for (const auto &q : p.env) env += (env.empty() ? "" : " ") + q.first + "=" + q.second;
+  if (t == kHeroic) {
+    if (!env.empty()) c.push_back({"Environment Variables", env});
+    if (r.gamescope) c.push_back({"Gamescope", join(r.gsArgs)});
+    if (!p.front.empty()) c.push_back({"Wrapper Command", join(p.front)});
+    if (!p.args.empty()) c.push_back({"Game Arguments", p.args});
+  } else if (t == kLutris) {
+    if (!env.empty()) c.push_back({"Environment variables", env});
+    if (r.gamescope) c.push_back({"Gamescope", join(r.gsArgs)});
+    if (!p.front.empty()) c.push_back({"Command prefix", join(p.front)});
+    if (!p.args.empty()) c.push_back({"Arguments", p.args});
+  } else if (t == kFaugus) {
+    c.push_back({"Launch Arguments", r.gamescope ? join({gamescopeLine(r), join(p.front)}) : join(p.front)});
+    if (!p.args.empty()) c.push_back({"Game Arguments", p.args});
+  }
+  return c;
+}
+
+bool upToDate(const std::string &id, const integ::Recipe &r, const std::string &escrito) {
+  StoreFile a = openFile(id);
+  if (!a.ok) return r.empty();
+  Written now;
+  const Written before = parseWritten(escrito);
+  const std::string after = applied(a, id, r, before, now);
+  /* Heroic's file not made yet and nothing to put: up to date */
+  if (a.original.empty()) return r.empty();
+  return after == normalized(a) && serializeWritten(now) == escrito;
+}
+
+bool write(const std::string &id, const integ::Recipe &r, std::string &escrito, std::string *err) {
+  StoreFile a = openFile(id);
+  if (!a.ok) {
+    if (err) *err = a.err;
+    return false;
+  }
+  Written now;
+  const std::string txt = applied(a, id, r, parseWritten(escrito), now);
+  if (a.original.empty() && r.empty()) {
+    escrito.clear();
+    return true;
+  }
+  if (!a.original.empty() && txt == normalized(a)) {
+    escrito = serializeWritten(now);
+    return true;
+  }
+  /* the first time a file of that store is touched, a copy of it, for ever */
+  if (!a.original.empty()) {
+    const std::string dir = rutaEstadoOdyssey("stores");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::string name = std::string(info(a.store).key) + "-" + std::filesystem::path(a.path).filename().string();
+    const std::string copyPath = dir + "/" + name + ".original";
+    if (!exists(copyPath)) writeFile(copyPath, a.original, nullptr);
+  }
+  if (!writeFile(a.path, txt, err)) return false;
+  escrito = serializeWritten(now);
+  std::printf("[stores] %s: written to %s\n", id.c_str(), a.path.c_str());
+  std::fflush(stdout);
+  return true;
+}
+
+}  // namespace stores

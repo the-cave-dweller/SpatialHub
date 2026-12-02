@@ -8,6 +8,7 @@
 #include "idioma.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -57,6 +58,12 @@ extern char **environ;
 #include "util.h"
 #include "panel_layout.h"
 #include "hdr_eyes.h"
+
+#include "stores.h"   /* (1.98) Heroic, Lutris and Faugus in Juegos */
+#include <mutex>
+#if defined(HAVE_PNG)
+#include <png.h>
+#endif
 
 #if defined(HAVE_JPEG)
 #include <jpeglib.h>
@@ -184,6 +191,88 @@ bool readJpeg(const std::string &ruta, bool whole, std::vector<uint8_t> &src, in
   return sw >= 16 && sh >= 16;
 }
 #endif
+#if defined(HAVE_PNG)
+/* (1.98) the other stores' covers and icons come as PNG too: RGBA, as it is */
+bool readPng(const std::string &path, std::vector<uint8_t> &rgba, int &w, int &h) {
+  png_image img{};
+  img.version = PNG_IMAGE_VERSION;
+  if (!png_image_begin_read_from_file(&img, path.c_str())) return false;
+  img.format = PNG_FORMAT_RGBA;
+  w = (int)img.width, h = (int)img.height;
+  if (w < 16 || h < 16 || (size_t)w * (size_t)h > (size_t)(32u << 20)) {
+    png_image_free(&img);
+    return false;
+  }
+  rgba.resize(PNG_IMAGE_SIZE(img));
+  if (!png_image_finish_read(&img, nullptr, rgba.data(), 0, nullptr)) {
+    png_image_free(&img);
+    return false;
+  }
+  return true;
+}
+#endif
+/* (1.98) a cover to the list's 280 x 420 (2:3): what does not fit is cut from the middle (Steam's already come at 2:3, Heroic's and
+   Lutris's at 3:4) and each block becomes its average, like the earlier INTER_AREA. `ch`: 3 (RGB) or 4 (RGBA) */
+std::shared_ptr<std::vector<uint8_t>> fitCover(const std::vector<uint8_t> &src, int sw, int sh, int ch) {
+  const int dw = 280, dh = 420;
+  int cx = 0, cy = 0, cw = sw, chh = sh;
+  if ((long long)sw * dh > (long long)sh * dw) cw = (int)((long long)sh * dw / dh), cx = (sw - cw) / 2;
+  else chh = (int)((long long)sw * dh / dw), cy = (sh - chh) / 2;
+  auto px = std::make_shared<std::vector<uint8_t>>((size_t)dw * dh * 4u);
+  for (int y = 0; y < dh; y++) {
+    const int y0 = cy + y * chh / dh, y1 = std::max(y0 + 1, cy + (y + 1) * chh / dh);
+    for (int x = 0; x < dw; x++) {
+      const int x0 = cx + x * cw / dw, x1 = std::max(x0 + 1, cx + (x + 1) * cw / dw);
+      unsigned sum[3] = {0, 0, 0}, n = 0;
+      for (int yy = y0; yy < y1; yy++)
+        for (int xx = x0; xx < x1; xx++, n++)
+          for (int c = 0; c < 3; c++) sum[c] += src[((size_t)yy * sw + xx) * (size_t)ch + c];
+      uint8_t *d = px->data() + ((size_t)y * dw + x) * 4u;
+      for (int c = 0; c < 3; c++) d[c] = (uint8_t)((sum[c] + n / 2) / n);
+      d[3] = 255;
+    }
+  }
+  return px;
+}
+/* (1.98) an image file read whole, whichever of the two it is (by its first bytes: Heroic's cache has no extension); RGBA */
+bool readImage(const std::string &path, std::vector<uint8_t> &rgba, int &w, int &h, bool whole) {
+  unsigned char head[8] = {0};
+  if (FILE *f = std::fopen(path.c_str(), "rbe")) {
+    const size_t n = std::fread(head, 1, sizeof head, f);
+    std::fclose(f);
+    if (n < 4) return false;
+  } else {
+    return false;
+  }
+#if defined(HAVE_JPEG)
+  if (head[0] == 0xFF && head[1] == 0xD8) {
+    std::vector<uint8_t> rgb;
+    if (!readJpeg(path, whole, rgb, w, h)) return false;
+    rgba.resize((size_t)w * h * 4u);
+    for (size_t k = 0; k < (size_t)w * h; k++)
+      rgba[4 * k] = rgb[3 * k], rgba[4 * k + 1] = rgb[3 * k + 1], rgba[4 * k + 2] = rgb[3 * k + 2], rgba[4 * k + 3] = 255;
+    return true;
+  }
+#endif
+#if defined(HAVE_PNG)
+  if (head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G') return readPng(path, rgba, w, h);
+#endif
+  (void)whole, (void)w, (void)h, (void)rgba;
+  return false;
+}
+/* (1.98) the cover of another store's game, from its file */
+void loadCoverFile(const std::string &path, Juego &j) {
+  std::vector<uint8_t> rgba;
+  int w = 0, h = 0;
+  if (path.empty() || !readImage(path, rgba, w, h, false)) return;
+  auto px = fitCover(rgba, w, h, 4);
+  j.cara = px;
+  j.caraW = 280, j.caraH = 420;
+  attract::coverGlow(px->data(), 280, 420, j.glow);
+}
+/* (1.98) the other stores' covers by id, for coverWhole (which may go on another thread) */
+std::mutex g_coverPathsMutex;
+std::map<std::string, std::string> g_coverPaths;
 void cargaCaratula(const std::string &raizSteam, Juego &j) {
 #if defined(HAVE_JPEG) || defined(HAVE_OPENCV)
   const std::string ruta = coverFile(raizSteam, j.id);
@@ -192,24 +281,10 @@ void cargaCaratula(const std::string &raizSteam, Juego &j) {
   std::vector<uint8_t> src;
   int sw = 0, sh = 0;
   if (!readJpeg(ruta, false, src, sw, sh)) return;
-  const int dw = 280, dh = 420;
-  auto px = std::make_shared<std::vector<uint8_t>>((size_t)dw * dh * 4u);
-  for (int y = 0; y < dh; y++) {
-    const int y0 = y * sh / dh, y1 = std::max(y0 + 1, (y + 1) * sh / dh);
-    for (int x = 0; x < dw; x++) {
-      const int x0 = x * sw / dw, x1 = std::max(x0 + 1, (x + 1) * sw / dw);
-      unsigned suma[3] = {0, 0, 0}, n = 0;
-      for (int yy = y0; yy < y1; yy++)
-        for (int xx = x0; xx < x1; xx++, n++)
-          for (int c = 0; c < 3; c++) suma[c] += src[((size_t)yy * sw + xx) * 3u + c];
-      uint8_t *d = px->data() + ((size_t)y * dw + x) * 4u;
-      for (int c = 0; c < 3; c++) d[c] = (uint8_t)((suma[c] + n / 2) / n);
-      d[3] = 255;
-    }
-  }
+  auto px = fitCover(src, sw, sh, 3);   /* (1.98) the same reduction as the other stores' covers */
   j.cara = px;
-  j.caraW = dw, j.caraH = dh;
-  attract::coverGlow(px->data(), dw, dh, j.glow);
+  j.caraW = 280, j.caraH = 420;
+  attract::coverGlow(px->data(), 280, 420, j.glow);
 #else
   cv::Mat m = cv::imread(ruta, cv::IMREAD_COLOR);
   if (m.empty() || m.cols < 16 || m.rows < 16) return;
@@ -375,6 +450,14 @@ bool leerPortapapeles(std::string &texto) {
 }  // namespace
 
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h) {
+  if (stores::isOther(id)) {   /* (1.98) another store's, from the file allGames found */
+    std::string path;
+    {
+      std::lock_guard<std::mutex> lock(g_coverPathsMutex);
+      if (const auto it = g_coverPaths.find(id); it != g_coverPaths.end()) path = it->second;
+    }
+    return !path.empty() && readImage(path, rgba, w, h, true);
+  }
 #if defined(HAVE_JPEG)
   const char *home = std::getenv("HOME");
   if (!home) return false;
@@ -395,6 +478,41 @@ bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &
 }
 
 static bool g_seeHidden = false;   /* (v1.74) Juegos shows the hidden ones */
+static int g_storeView = -1;       /* (1.98) Juegos shows only that store's games (stores::kSteam...); -1 = all of them, mixed */
+
+/* (1.98) a store's icon for Juegos, 48 x 48 RGBA from its PNG in the icon theme, read once (empty: its initial is drawn) */
+static Hud::State::Store storeFor(int t) {
+  static std::map<int, Hud::State::Store> made;
+  if (const auto it = made.find(t); it != made.end()) return it->second;
+  Hud::State::Store s;
+  s.id = t, s.name = stores::info(t).name;
+  std::vector<uint8_t> src;
+  int w = 0, h = 0;
+  const std::string file = stores::iconFile(t);
+  if (!file.empty() && readImage(file, src, w, h, true)) {
+    const int d = 48;
+    auto px = std::make_shared<std::vector<uint8_t>>((size_t)d * d * 4u);
+    for (int y = 0; y < d; y++)
+      for (int x = 0; x < d; x++) {
+        /* each block's average, weighed by its alpha (the transparent pixels do not darken the edge) */
+        const int x0 = x * w / d, x1 = std::max(x0 + 1, (x + 1) * w / d), y0 = y * h / d, y1 = std::max(y0 + 1, (y + 1) * h / d);
+        double sum[3] = {0, 0, 0}, alpha = 0;
+        int n = 0;
+        for (int yy = y0; yy < y1; yy++)
+          for (int xx = x0; xx < x1; xx++, n++) {
+            const uint8_t *q = src.data() + ((size_t)yy * w + xx) * 4u;
+            for (int c = 0; c < 3; c++) sum[c] += q[c] * (double)q[3];
+            alpha += q[3];
+          }
+        uint8_t *o = px->data() + ((size_t)y * d + x) * 4u;
+        for (int c = 0; c < 3; c++) o[c] = alpha > 0 ? (uint8_t)std::lround(sum[c] / alpha) : 0;
+        o[3] = (uint8_t)std::lround(alpha / std::max(1, n));
+      }
+    s.icon = px, s.iconW = d, s.iconH = d;
+  }
+  made[t] = s;
+  return s;
+}
 
 std::vector<Juego> juegosSteam(bool conCaratulas) {
   std::vector<Juego> sal;
@@ -439,7 +557,35 @@ std::vector<Juego> juegosSteam(bool conCaratulas) {
   return sal;
 }
 
+std::vector<Juego> allGames(bool withCovers) {
+  std::vector<Juego> all = juegosSteam(withCovers);
+  std::map<std::string, std::string> paths;
+  for (const stores::Game &g : stores::games()) {
+    Juego j;
+    j.id = g.id, j.nombre = g.name, j.ultimaVez = g.lastPlayed, j.store = g.store, j.detail = g.detail;
+    if (withCovers) loadCoverFile(g.cover, j);
+    if (!g.cover.empty()) paths[g.id] = g.cover;
+    all.push_back(std::move(j));
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_coverPathsMutex);
+    g_coverPaths = std::move(paths);
+  }
+  /* mixed: one list, not one per store (Rodolfo: «la vista general no debe tener tiendas separadas (…) los juegos») */
+  std::stable_sort(all.begin(), all.end(), [](const Juego &a, const Juego &b) {
+    if (a.ultimaVez != b.ultimaVez) return a.ultimaVez > b.ultimaVez;
+    return a.nombre < b.nombre;
+  });
+  return all;
+}
+
 bool lanzarJuego(const std::string &id, std::string *err, const std::string &connector) {
+  if (stores::isOther(id)) {   /* (1.98) Heroic, Lutris or Faugus open it */
+    ::unlink(rutaEstadoOdyssey("lanzado-en").c_str());   /* the screen of the launch is only known for Steam's windows */
+    if (stores::launch(id, err)) return true;
+    if (err && err->empty()) *err = idioma::tr("no se pudo arrancar");
+    return false;
+  }
   for (char c : id)
     if (c < '0' || c > '9') {
       if (err) *err = idioma::tr("ese no es un juego de Steam");
@@ -1431,11 +1577,22 @@ bool armReset(const std::string &what, std::string *aviso) {
 
 /* what is said in the footer after saving a change */
 std::string dichoDe(const integ::Resultado &r) {
-  if (!r.ok) return idioma::trf("guardado, pero no se pudo escribir en Steam: {}", {r.error});
-  if (r.escritos == 1) return idioma::tr("guardado y escrito en Steam");
-  if (r.escritos > 1) return idioma::trf("guardado y escrito en Steam: {} juegos", {std::to_string(r.escritos)});
-  if (r.pendientes > 0 && r.steamAbierto) return idioma::tr("guardado · Steam está abierto: se escribe en cuanto lo cierres");
-  return idioma::tr("guardado");
+  std::string said;
+  if (!r.ok) said = idioma::trf("guardado, pero no se pudo escribir en Steam: {}", {r.error});
+  else if (r.escritos == 1) said = idioma::tr("guardado y escrito en Steam");
+  else if (r.escritos > 1) said = idioma::trf("guardado y escrito en Steam: {} juegos", {std::to_string(r.escritos)});
+  else if (r.pendientes > 0 && r.steamAbierto) said = idioma::tr("guardado · Steam está abierto: se escribe en cuanto lo cierres");
+  else said = idioma::tr("guardado");
+  /* (1.98) and the other stores' games, in their own files */
+  auto names = [](const std::vector<int> &v) {
+    std::string n;
+    for (int t : v) n += std::string(n.empty() ? "" : ", ") + stores::info(t).name;
+    return n;
+  };
+  if (!r.storesError.empty()) said += " · " + idioma::trf("no se pudo escribir en su tienda: {}", {r.storesError});
+  if (r.storesWritten > 0) said += " · " + idioma::trf("escrito en {}", {names(r.storesWrittenIn)});
+  if (r.storesPending > 0 && !r.storesWaiting.empty()) said += " · " + idioma::trf("{} está abierto: se escribe en cuanto lo cierres", {names(r.storesWaiting)});
+  return said;
 }
 
 /* changes a key (in all or in the set game) and takes it to Steam */
@@ -2300,7 +2457,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       st.items[kg].nota = idioma::tr("Los juegos van con DISABLE_GAMESCOPE_WSI=1 (sin ella gamescope se cae con algunos programas); MAKO solo entra en los que tienen la generación de cuadros encendida, y no reescala");
   }
   /* (v1.36) Steam's overlay, next to gamescope: it is turned on with it. What Steam says now, in the note */
-  if (gsAbierto && val("gamescope") == "1") {
+  if (gsAbierto && val("gamescope") == "1" && !stores::isOther(jid)) {   /* (1.98) Steam's own: not in another store's game */
     const size_t ks = interruptor("superposicion", idioma::tr("Superposición de Steam"),
                                   idioma::tr("Dentro de gamescope, Steam sabe por ella que el juego tiene el foco: sin ella no le activa el mando. Se enciende al poner gamescope; apagada aquí, no se toca la de Steam."));
     if (val("superposicion") == "1") {
@@ -2322,6 +2479,54 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     ownRows(ownlist::kGamescope, idioma::tr("Añadir una opción de gamescope"), "-r 60", idioma::tr("Las que no tienen fila aquí. Escríbela y pulsa Intro: queda encendida en la lista, con su casilla y su aspa."));
   }
 
+  /* (1.98) another store's game: what goes in each of its own fields, by the name that store gives them, and whether its file says it */
+  if (stores::isOther(jid)) {
+    const int t = stores::storeOf(jid);
+    const std::string store = stores::info(t).name;
+    std::string upper = store;
+    for (char &c : upper) c = (char)std::toupper((unsigned char)c);
+    sec.rotulo = idioma::trf("EN {}", {upper});
+    pon(sec, "");
+    const integ::Recipe r = integ::recipeOf(e, jid);
+    const std::vector<stores::Field> fields = stores::fields(jid, r);
+    for (const stores::Field &f : fields) {
+      Hud::ItemPanel l;
+      l.tipo = Hud::ItemPanel::Boton, l.rotulo = f.name, l.nota = f.value, l.valor = false;
+      l.ayuda = idioma::trf("Así se llama ese campo en {}: lo tuyo que había en él se queda, y esto va junto", {store});
+      pon(l, "");
+    }
+    if (fields.empty()) {
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::trf("Nada: {} arranca el juego tal cual", {store});
+      pon(n, "");
+    }
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton;
+    const auto it = e.juegos.find(jid);
+    const bool upToDate = stores::upToDate(jid, r, it == e.juegos.end() ? std::string() : it->second.written);
+    const bool open = t != stores::kLutris && stores::isOpen(t);
+    const std::string file = stores::fileOf(jid);
+    if (upToDate) {
+      b.rotulo = idioma::trf("{} está al día", {store});
+      b.nota = file, b.valorTexto = idioma::tr("Escribir"), b.valor = false;
+    } else if (open) {
+      b.rotulo = idioma::trf("{} está abierto: reescribe su archivo con lo que tiene en memoria", {store});
+      b.nota = idioma::tr("Se escribe solo en cuanto lo cierres");
+      b.valorTexto = idioma::trf("Al cerrar {}", {store}), b.valor = !integ::storesMarkSet();
+    } else {
+      b.rotulo = idioma::tr("Por escribir en su archivo");
+      b.nota = file, b.valorTexto = idioma::tr("Escribir ahora"), b.valor = true;
+    }
+    pon(b, "integ:escribir");
+    if (hayJuego && !jj->second.propios.empty()) {
+      Hud::ItemPanel v;
+      v.tipo = Hud::ItemPanel::Boton, v.rotulo = idioma::tr("Volver a lo de todos los juegos");
+      v.nota = idioma::tr("Este juego deja lo suyo y toma lo de todos");
+      v.valorTexto = idioma::tr("Como todos"), v.valor = true;
+      pon(v, "integ:como_todos");
+    }
+    return;
+  }
   /* THE LINE: the one that goes to Steam, with its Copiar button, and whether it still has to be written */
   sec.rotulo = idioma::tr("LÍNEA DE STEAM");
   pon(sec, "");
@@ -2364,6 +2569,31 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     }
     pon(b, "integ:escribir");
   }
+  /* (1.98) everybody's also goes to the other stores' games, each one in its store's file: how each store is */
+  if (jid.empty()) {
+    for (int t = stores::kHeroic; t < stores::kCount; t++) {
+      std::vector<std::string> ofStore;
+      for (const Juego &j : juegos)
+        if (j.store == t) ofStore.push_back(j.id);
+      if (ofStore.empty()) continue;
+      const size_t left = integ::storesPending(e, ofStore).size();
+      const std::string store = stores::info(t).name;
+      Hud::ItemPanel b;
+      b.tipo = Hud::ItemPanel::Boton;
+      if (left == 0) {
+        b.rotulo = idioma::trf("{} está al día", {store});
+        b.nota = ofStore.size() == 1 ? std::string(idioma::tr("1 juego")) : idioma::trf("{} juegos", {std::to_string(ofStore.size())});
+        b.valorTexto = idioma::tr("Escribir"), b.valor = false;
+      } else {
+        b.rotulo = left == 1 ? idioma::trf("{}: 1 juego por escribir", {store}) : idioma::trf("{}: {} juegos por escribir", {store, std::to_string(left)});
+        const bool open = t != stores::kLutris && stores::isOpen(t);
+        b.nota = open ? idioma::trf("{} está abierto: se escribe solo en cuanto lo cierres", {store}) : std::string(idioma::tr("Cada juego en su archivo, con lo suyo dentro"));
+        b.valorTexto = open ? idioma::trf("Al cerrar {}", {store}) : std::string(idioma::tr("Escribir ahora"));
+        b.valor = !open;
+      }
+      pon(b, "integ:escribir");
+    }
+  }
 
   if (!jid.empty()) {
     if (hayJuego && !jj->second.propios.empty()) {
@@ -2393,6 +2623,10 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     b.nota = it->second.propia ? std::string(idioma::tr("su línea de Steam no la sé leer: no la toco"))
                                : integ::linea(integ::paraLinea(e, j.id), integ::exeDe(e, j.id), integ::gpuDe(e, j.id), integ::makoEscalaDe(e, j.id));
     if (b.nota.empty()) b.nota = idioma::tr("Nada: Steam arranca el juego tal cual");
+    if (stores::isOther(j.id)) {   /* (1.98) another store's: what goes in its fields, and which store */
+      b.nota = stores::info(j.store).name;
+      for (const stores::Field &f : stores::fields(j.id, integ::recipeOf(e, j.id))) b.nota += " · " + f.name + ": " + f.value;
+    }
     b.valorTexto = idioma::tr("Abrir"), b.valor = true;
     /* (v1.86) its cross gives it back to everybody's, in two clicks; before, only from inside */
     b.borrable = !it->second.propia, b.peligro = false;
@@ -2461,6 +2695,10 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
   }
   if (que == "escribir") {
     const integ::Resultado r = integ::aplicar(ids, true);
+    if (aviso && (r.storesWritten > 0 || r.storesPending > 0 || !r.storesError.empty()) && r.escritos == 0 && r.pendientes == 0 && r.ok) {
+      *aviso = dichoDe(r);   /* (1.98) only another store had something to write */
+      return true;
+    }
     if (aviso) {
       if (!r.ok) *aviso = idioma::trf("no se pudo escribir en Steam: {}", {r.error});
       else if (r.escritos > 0) *aviso = idioma::trf("escrito en Steam: {} juegos (hay copia de antes en ~/.local/state/odysseyvk/steam)", {std::to_string(r.escritos)});
@@ -5566,28 +5804,60 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       cut.tipo = Hud::ItemPanel::Seccion, cut.rotulo = text, cut.letter = mark, cut.talCual = true;
       pon(cut, "");
     };
+    /* (1.98) the stores that have games, with their icons next to the title; with one chosen, only its games (and the same icon again,
+       all of them mixed) */
+    int perStore[stores::kCount] = {}, placeOf[stores::kCount];
+    for (const Juego &j : juegos)
+      if (j.store >= 0 && j.store < stores::kCount) perStore[j.store]++;
+    st.stores.clear();
+    for (int t = 0; t < stores::kCount; t++) {
+      placeOf[t] = -1;
+      if (!perStore[t]) continue;
+      Hud::State::Store one = storeFor(t);
+      one.games = perStore[t];
+      placeOf[t] = (int)st.stores.size();
+      st.stores.push_back(one);
+    }
+    if (g_storeView >= 0 && (g_storeView >= stores::kCount || !perStore[g_storeView])) g_storeView = -1;
+    st.storeView = g_storeView < 0 ? -1 : placeOf[g_storeView];
+    auto inView = [&](const Juego &j) { return g_storeView < 0 || j.store == g_storeView; };
     auto cover = [&](const Juego &j, bool hidden) {
       Hud::ItemPanel fila;
       fila.hidden = hidden, fila.favourite = in(v.juegosFavoritos, j.id);
+      /* (1.98) its store's icon on the cover while they go mixed; without the 2D | 3D chip in another store's (its window is not known
+         by its name beforehand: it goes like any full-screen game) */
+      fila.store = st.stores.size() > 1 && g_storeView < 0 && j.store >= 0 && j.store < stores::kCount ? placeOf[j.store] : -1;
+      fila.noChip = j.store != stores::kSteam;
       fila.tipo = Hud::ItemPanel::Juego, fila.rotulo = j.nombre;
       fila.img = j.cara, fila.imgW = j.caraW, fila.imgH = j.caraH;
       for (int c = 0; c < 3; c++) fila.glow[c] = j.glow[c];   /* (v1.72) */
       /* 3D unless it is noted as «sin 3D»: its window is called steam_app_<id> */
       fila.valor = juegoEn3D(v, j.id);
       /* (v1.15) the cover's gear (on hovering) opens its integrations: its help */
-      fila.ayudas = {idioma::tr("Integraciones de este juego: sus opciones de lanzamiento de Steam"),
+      fila.ayudas = {j.store == stores::kSteam ? std::string(idioma::tr("Integraciones de este juego: sus opciones de lanzamiento de Steam"))
+                                               : idioma::trf("Integraciones de este juego: lo que {} le pone al lanzarlo", {stores::info(j.store).name}),
                      idioma::tr("Efectos de este juego (ReShade)"),   /* (v1.18) its effects' icon */
                      idioma::tr(hidden ? "Devolver este juego a la lista" : "Esconder este juego de la lista"),   /* (v1.74) the eye */
                      hidden ? std::string() : std::string(idioma::tr(fila.favourite ? "Quitar de favoritos" : "Añadir a favoritos"))};   /* (v1.75) the star */
       pon(fila, "juego:" + j.id);
     };
     std::vector<const Juego *> shown, hidden;
-    for (const Juego &j : juegos) (in(v.juegosOcultos, j.id) ? hidden : shown).push_back(&j);
+    for (const Juego &j : juegos)
+      if (inView(j)) (in(v.juegosOcultos, j.id) ? hidden : shown).push_back(&j);
     if (juegos.empty()) {
       section("STEAM", "");
       Hud::ItemPanel n;
       n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("No encontré juegos instalados en las bibliotecas de Steam.");
       pon(n, "");
+      /* (1.98) nor in the other stores, if any of them is on the computer */
+      std::string others;
+      for (int t = stores::kHeroic; t < stores::kCount; t++)
+        if (stores::installed(t)) others += std::string(others.empty() ? "" : ", ") + stores::info(t).name;
+      if (!others.empty()) {
+        Hud::ItemPanel o;
+        o.tipo = Hud::ItemPanel::Nota, o.rotulo = idioma::trf("Ni en {}.", {others});
+        pon(o, "");
+      }
     }
     std::vector<const Juego *> stars, last;
     for (const std::string &app : v.juegosFavoritos)
@@ -5805,6 +6075,17 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   }
   /* (v1.15) a cover's gear: that game's Integraciones */
   /* (v1.18) a cover's effects icon: that game's effects, in their tab */
+  if (id == "stores:view") {   /* (1.98) a store's icon next to Juegos' title: only its games, or all of them again */
+    /* the icons go in the stores' order, those that have games (as llenarFilas puts them) */
+    std::vector<int> order;
+    for (int t = 0; t < stores::kCount; t++)
+      if (std::any_of(juegos.begin(), juegos.end(), [t](const Juego &j) { return j.store == t; })) order.push_back(t);
+    if (sub < 0 || sub >= (int)order.size()) return false;
+    const int t = order[(size_t)sub];
+    g_storeView = g_storeView == t ? -1 : t;
+    if (aviso) *aviso = g_storeView < 0 ? std::string(idioma::tr("todos los juegos, de todas las tiendas")) : idioma::trf("solo los juegos de {}", {stores::info(t).name});
+    return true;
+  }
   if (id == "juegos_ver") {   /* (v1.74) the hidden ones, unfolded or folded */
     g_seeHidden = !g_seeHidden;
     return true;
@@ -6242,6 +6523,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id.rfind("juego:", 0) == 0) {
     const std::string ap = id.substr(6);
     const bool en3d = juegoEn3D(v, ap);
+    if (sub == 1 && stores::isOther(ap)) return false;   /* (1.98) another store's game has no 2D | 3D chip */
     if (sub == 1) {
       /* the little lozenge: that game goes into 3D by itself (converter) or is left in 2D without asking */
       if (!ajuste::fijarAutoEnServeConf("steam_app_" + ap, en3d ? "flat" : "conv", &e)) {
@@ -6252,8 +6534,8 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       return true;
     }
     if (sub != 0) return false;   /* (v1.75) only the cover itself starts the game: an icon that is not known here does nothing */
-    /* on starting it what its little lozenge says is noted, so that the service does not ask */
-    ajuste::fijarAutoEnServeConf("steam_app_" + ap, en3d ? "conv" : "flat", &e);
+    /* on starting it what its little lozenge says is noted, so that the service does not ask (only Steam's windows are known by name) */
+    if (!stores::isOther(ap)) ajuste::fijarAutoEnServeConf("steam_app_" + ap, en3d ? "conv" : "flat", &e);
     std::string nombre = ap;
     for (const Juego &j : juegos)
       if (j.id == ap) nombre = j.nombre;

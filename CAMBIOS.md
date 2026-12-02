@@ -133,6 +133,38 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   En «Resolución» quedan cómo se reescala y **la resolución a la que se reescala** (en un monitor 4:3, la de su modo en la
   proporción elegida); la del juego va en su propia sección, **«Resolución del juego»**. Con **Gamescope nativo** no sale
   ninguna resolución, ni en la cabecera; «La del monitor» ya no sale entre las del juego: es Gamescope nativo.
+- **Otras tiendas en Juegos: Heroic, Lutris y Faugus.** Rodolfo: «tambien mete otras tiendas al launcher, con el icono de
+  cada una junto al texto de juegos dentro de la pestaña, manten la integracion consistente con nuestras opciones y
+  estilos, y si esas tiendas tienen su propia forma de meter parametros rediseña nuestras opciones para adecuarse», y «la
+  vista general no debe tener tiendas separadas (…) los juegos». Se leen de sus propios archivos, como Steam: Heroic (Epic,
+  GOG, Amazon y los añadidos a mano, con su caché de carátulas), Lutris (su `pga.db`) y Faugus Launcher (`games.json`);
+  también en Flatpak. **Una sola lista**, mezclada en Favoritos, Recientes y por letra, con el icono de su tienda en la
+  esquina de cada carátula; **junto a «Juegos», el icono de cada tienda** (el de su programa): picar uno deja solo sus
+  juegos, y picarlo otra vez vuelve a todos. Cada carátula arranca el juego por su tienda (`heroic://launch…`,
+  `lutris:rungameid/…`, `faugus-launcher --game …`). Los de Steam que Lutris o Faugus también listan no salen dos veces. Los
+  de otras tiendas no llevan la píldora 2D | 3D: su ventana no se sabe por su nombre antes (entran al 3D como cualquier
+  juego a pantalla completa).
+- **Integraciones, en los campos de cada tienda.** Lo que se elige es lo mismo para todas (variables, comandos delante,
+  gamescope, opciones del juego), y «Todos los juegos» vale también para ellas; lo que cambia es dónde lo guarda cada una:
+  Steam, en su línea con `%command%`; **Heroic**, en sus variables de entorno, sus *Wrapper Command*, sus *Game Arguments*
+  y **su propio gamescope**; **Lutris**, en `system.env`, `prefix_command`, `game.args` y **su propio gamescope**
+  (`gamescope_*`); **Faugus**, en sus *Launch Arguments* y *Game Arguments*. Con gamescope puesto, las variables van tras su
+  `--` con `env` (como en la línea de Steam), para que no le lleguen al propio gamescope. **Lo que ya tenías en esos campos
+  se queda**: OdysseyVK recuerda lo que puso (`.written` en `integraciones.conf`) y solo quita eso. La página de un juego de
+  otra tienda muestra, en vez de «Línea de Steam», sus campos con el nombre que tienen ahí y si está al día. Heroic y
+  Faugus reescriben su archivo desde lo que tienen en memoria: con su ventana abierta se escribe al cerrarla (el servicio,
+  como con Steam); Lutris lo lee al lanzar y lo recibe en el acto. La primera vez se guarda una copia del archivo en
+  `~/.local/state/odysseyvk/stores/`. Esos juegos llevan `ODYSSEYVK_GAME_ID=heroic:…`, con el que `odysseyvk juego` y el
+  visor saben qué juego es (sus efectos propios, y el respaldo de Neural Forge).
+- `odysseyvk stores` (o `tiendas`): lo que encuentra en cada tienda y lo que pondría en cada juego, sin tocar nada;
+  `odysseyvk stores write` escribe lo que falta.
+- PROBADO con un HOME de prueba con bibliotecas fingidas de las cuatro tiendas (el tuyo no se tocó; Heroic, Lutris y Faugus
+  están instalados aquí pero nunca se han abierto): los 7 juegos y sus carátulas (JPEG, PNG y la caché de Heroic sin
+  extensión, recortadas a 2:3), escribir y volver a escribir sin cambios, encender gamescope y opciones en un juego de cada
+  tienda y apagarlo (vuelve a como estaba, con lo tuyo intacto), el YAML de Lutris leído de vuelta con PyYAML, y la línea
+  de Steam idéntica a la de antes en 8 líneas de prueba. Vistos en `ctl hud`: la lista mezclada, el filtro de Heroic y la
+  página de Integraciones de un juego de Heroic. **Sin probar**: lanzar un juego de verdad desde cada tienda, que Heroic,
+  Lutris y Faugus arranquen con lo escrito, y el visor reconociendo uno de esos juegos.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.
