@@ -4,6 +4,7 @@
 #define GLFW_INCLUDE_VULKAN 1  /* before any header that brings GLFW */
 
 #include "viewer.h"
+#include "headshare.h"   /* (2.0) the head, shared with the rest of the runtime */
 
 #ifdef HAVE_CAPTURE
 #include "capture.h"
@@ -9129,6 +9130,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       const bool dentro = fs.sample.panelCentimetres[1] >= -50.0 && fs.sample.panelCentimetres[1] <= 50.0 &&
                           fs.sample.panelCentimetres[2] >= 50.0 && fs.sample.panelCentimetres[2] <= 130.0;
       fresco = fs.seen && fs.age >= 0.0 && fs.age <= 0.15 && dentro;
+      headshare::publish(fresco, fs.sample.panelCentimetres);   /* (2.0) for the rest of the runtime, which cannot open the camera (headshare.h) */
       if (opts.legado) {
         if (fresco) ultimoPoseFresca = now;
         const double sinCara = ultimoPoseFresca < 0.0 ? 1e9 : now - ultimoPoseFresca;

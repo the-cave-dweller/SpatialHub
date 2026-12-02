@@ -4,6 +4,7 @@
    «Yes, do it»). */
 #include "attract.h"   /* (v1.72) the panel at rest */
 #include "gamepad.h"   /* (1.98) the controller */
+#include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
 #include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
 #include "marca.h"
@@ -501,6 +502,7 @@ int cmdAjustes(int argc, char **argv) {
   double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0, padPullAt = -1.0;
   attract::Head padFace;   /* (1.98) on the 3D monitor, the cover with the focus tilts towards the face */
   bool padSeen = false, padSample = false;
+  bool headShared = false;   /* (2.0) the head comes from a viewer that has the camera (headshare.h) */
   double padCm[3] = {0.0, 0.0, 60.0};   /* the face's latest sample */
   pad::GuideTap guideTap;
   /* (1.98) Juegos as a carousel with the controller (Rodolfo: «que una vez en la lista de espera se pueda scrolear entre esas portadas con los
@@ -683,7 +685,7 @@ int cmdAjustes(int argc, char **argv) {
   const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
   while (!g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada()) {
     /* (v1.18) and while a grouped drop-down scrolls by itself, at ~60 frames per second */
-    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 || padHere ? 16 : (guion.empty() ? 100 : 20)));
+    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 || headShared || padHere ? 16 : (guion.empty() ? 100 : 20)));
     Overlay::Golpe g;
     bool repintar = false;
     if (hdrPid > 0) {   /* (v1.82) the test ended by itself: its time, or it could not open */
@@ -727,9 +729,23 @@ int cmdAjustes(int argc, char **argv) {
       const double quiet = now - ov.lastTouch();
       /* (1.98) and with the controller in Juegos on the 3D monitor (Rodolfo: «en el modo 3d del mando aprovecha la cara para inclinar las
          portadas si no usas raton, si usas no me hagas caso»): the cover with the focus turns towards the face */
-      const bool headForPad = padHere && st.pad && !st.sin3D && !haySesion && st.pestana == 1;
-      if ((ov.restShown() || headForPad) && headPid < 0 && headAt < 0.0 && !haySesion && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo)) headAt = now, headStart();
-      if (!ov.restShown() && !headForPad && (headPid > 0 || headAt >= 0.0)) headStop(), st.padHead = false;
+      /* (2.0) a viewer (a 3D session, Full 3D mode) has the camera: the head comes from what it shares, and headstream, which could not
+         open it, is not started (Rodolfo: «si estoy en modo 3d y entro al hub, la vista previa de juegos en espera pierde la cámara, ¿no
+         puedes compartir la cámara entre todos tus servicios?», «recuerda que somos un runtime») */
+      headshare::Pose shared;
+      const bool viewerHead = headshare::read(shared);
+      const bool headForPad = padHere && st.pad && !st.sin3D && (!haySesion || viewerHead) && st.pestana == 1;
+      const bool wantHead = (ov.restShown() || headForPad) && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo);
+      if (wantHead && !viewerHead && headPid < 0 && headAt < 0.0 && !haySesion) headAt = now, headStart();
+      if ((!(ov.restShown() || headForPad) || viewerHead) && (headPid > 0 || headAt >= 0.0)) {
+        headStop();
+        if (!viewerHead) st.padHead = false;
+      }
+      headShared = wantHead && viewerHead;
+      if (headShared) {
+        ov.restHead(shared.seen, shared.cm[0], shared.cm[1], shared.cm[2]);
+        padSeen = shared.seen, padCm[0] = shared.cm[0], padCm[1] = shared.cm[1], padCm[2] = shared.cm[2], padSample = true;
+      }
       if (headFd >= 0) {
         char buf[512];
         for (ssize_t got; (got = ::read(headFd, buf, sizeof buf)) > 0;) headLine.append(buf, (size_t)got);

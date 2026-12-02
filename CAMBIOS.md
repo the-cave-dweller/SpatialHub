@@ -166,6 +166,15 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     para `odysseyvk rollback`; cada archivo se pone con `install`, que no choca con un programa en marcha.
   - Solo sirve en Arch o CachyOS al día en x86_64 (OpenSSL 4, OpenCV 5.1, onnxruntime 1.29, glibc 2.44 en el tuyo). Cuando Arch
     cambie una de esas bibliotecas, el paquete deja de cargar y se compila hasta el siguiente paquete.
+- **La cámara, compartida por todo el runtime.** Rodolfo: «si estoy en modo 3d y entro al hub, la vista previa de juegos en espera
+  pierde la cámara, ¿no puedes compartir la cámara entre todos tus servicios?», «recuerda que somos un runtime». La cámara del
+  monitor no se puede abrir dos veces: con una sesión 3D (y con el Full 3D mode, que el panel no contaba como sesión) la tiene el
+  visor, y las carátulas en reposo y el carrusel del mando la pedían otra vez con `odysseyvk headstream`, que no podía abrirla.
+  Ahora quien tiene la cámara deja su última pose de la cabeza en memoria compartida (`src/headshare.h`, unos bytes, cada
+  cuadro) y quien la necesita la lee en vez de abrir la cámara. Prueba: `tools/prueba_headshare.cpp`. **Sin ver en tu monitor.**
+- Para que el paquete precompilado le sirva a más gente: el README pide ahora también `opencv` (sin ella no hay seguimiento de la
+  cabeza, y el paquete la lleva), y la ventana de ajustes con Qt es opcional también en el paquete: si falta Qt6, se instala sin
+  ella en vez de compilar. Arch trae las mismas versiones que tu CachyOS (OpenSSL 4.1, OpenCV 5.1, onnxruntime 1.29, mpv 0.42).
 - Para la notificación que parpadeó («mi notificación parpadeó», «de serein»): MEDIDO, no entra en la lista de ventanas de KWin
   (3 minutos vigilando, siempre las mismas 15), así que no movía las demás; en esos minutos el visor contó una vez «1 vídeo». El
   Full 3D mode dice ahora en el registro cuándo toma algo por un vídeo (con su caja y su ventana) y qué ventanas entran y salen
