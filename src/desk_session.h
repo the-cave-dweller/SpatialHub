@@ -31,8 +31,10 @@ public:
   /* where that screen is and what it measures, in the desktop's points */
   static bool where(const std::string &connector, Display &screen);
 
-  /* `model`: the depth network for the videos (empty: without it), `gpu`: its card */
-  bool start(const std::string &connector, const std::string &model, int gpu, std::string *err);
+  /* `model`: the depth network for the videos (empty: without it), `gpu`: its card.
+     With `placeWindow` false, prepare the capture without moving the viewer or changing its focus. */
+  bool start(const std::string &connector, const std::string &model, int gpu, std::string *err, bool placeWindow = true);
+  void enablePlacement();
   void stop();
 
   /* our window is already left out of the captures: from then on the screen can be asked for without seeing itself */

@@ -48,6 +48,7 @@ struct Session::Impl {
   std::string connector;
   std::thread thread;
   std::atomic<bool> quit{false}, out{false}, gone{false};
+  std::atomic<bool> placementEnabled{true};
   /* (2.0) our window is not where the screen starts: where it should go (see misplaced()) */
   std::atomic<bool> off{false};
   std::atomic<int> offX{0}, offY{0}, offW{0}, offH{0};
@@ -131,6 +132,19 @@ bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::
       off.store(w.x != screen.x || w.y != screen.y || (w.w > 0 && (int)w.w != screen.w) || (w.h > 0 && (int)w.h != screen.h));
     }
     std::string err;
+    if (excluded && !said) {
+      said = true;
+      std::printf("[full3d] our window is left out of the captures\n");
+      std::fflush(stdout);
+    }
+    if (!placementEnabled.load()) {
+      if (!excluded && now - orderedAt > 0.25) {
+        orderedAt = now;
+        wm.setState(w.uuid, WindowInfo::ExcludeFromCapture, true, &err);
+        wm.flush();
+      }
+      return excluded;
+    }
     if (now - orderedAt > 0.25) {
       bool asked = false;
       /* left out of the captures, on top of everything, and neither in the task bar nor in Alt+Tab: it is not a window to go to */
@@ -149,11 +163,6 @@ bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::
       activeAt = now;
       wm.setState(back, WindowInfo::Active, true, &err);
       wm.flush();
-    }
-    if (excluded && !said) {
-      said = true;
-      std::printf("[full3d] our window is left out of the captures\n");
-      std::fflush(stdout);
     }
     return excluded;
   }
@@ -615,16 +624,19 @@ bool Session::where(const std::string &connector, Display &screen) {
   return false;
 }
 
-bool Session::start(const std::string &connector, const std::string &model, int gpu, std::string *err) {
+bool Session::start(const std::string &connector, const std::string &model, int gpu, std::string *err, bool placeWindow) {
   if (!d->wm.open(err)) return false;
   d->wm.settle(50);
   d->connector = connector;
   d->model = model, d->gpu = gpu;
+  d->placementEnabled = placeWindow;
   d->thread = std::thread([this] { d->run(); });
   d->busThread = std::thread([this] { d->bus(); });
   if (!model.empty()) d->netThread = std::thread([this] { d->net(); });
   return true;
 }
+
+void Session::enablePlacement() { d->placementEnabled = true; }
 
 void Session::stop() {
   d->quit = true;

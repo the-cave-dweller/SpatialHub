@@ -3342,13 +3342,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     return b == desk3d::kMoving && !deskVideo.empty() ? (int)desk3d::kStereo : b;   /* the network has nothing to do with it */
   };
   desk3d::Session desk;
-  auto startDesktop = [&] {
+  auto startDesktop = [&](bool placeWindow = true) {
     deskKey = pantallas::keyOf(opts.output);
     const auto conf = ajuste::leerServeConf();
     deskOptions = desk3d::options(conf);
     deskFondos = !conf.count("fondos") || conf.at("fondos") != "no";   /* (2.2) on unless it was turned off */
     deskBackdrop = wallpaperNow();
-    if (!desk.start(opts.output, !opts.modelPath.empty() ? opts.modelPath : fileExists(rutaRedNuestra()) ? rutaRedNuestra() : std::string(), opts.convGpu, &capErr))
+    if (!desk.start(opts.output, !opts.modelPath.empty() ? opts.modelPath : fileExists(rutaRedNuestra()) ? rutaRedNuestra() : std::string(),
+                    opts.convGpu, &capErr, placeWindow))
       return false;
     desk.choose(deskOptions, deskBackdrop);
     std::printf("[full3d] depth %d %%, head %d %%, videos %s, wallpaper %d\n", deskOptions.depth, deskOptions.head, deskOptions.videos ? "with theirs" : "flat", deskBackdrop);
@@ -4699,6 +4700,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
   double exitRequestedAt = -1.0;
   bool desktopImageReady = false, desktopMapReady = false;
+#ifdef HAVE_WAYLAND_WM
+  double nextFullscreenCheck = 0.0;
+  bool videoWasFullscreen = false;
+#endif
   const WeaveTuning desktopTuning = ui.tune;
   auto beginDesktopReturn = [&] {
 #if defined(HAVE_PLASMA_SHELL) && defined(HAVE_WAYLAND_WM)
@@ -4713,24 +4718,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (!ui.region.shell || !ui.region.surf || (placement && placement[0] == '0'))
       return decline("the viewer cannot be placed over the desktop");
     if (!canKeepPanel()) return decline("the monitor mode is incompatible with Full 3D");
-    desk3d::Display screen;
     opts.output = rig.output;
-    if (!desk3d::Session::where(opts.output, screen) || !screen.is3D) return decline("the 3D output is unavailable");
+    if (!desk3d::Session::where(opts.output, deskScreen) || !deskScreen.is3D) return decline("the 3D output is unavailable");
 #ifdef HAVE_ORT
     if (red.quemada()) return decline("the video depth model needs a process restart");
     hiloRed.esperar();
     red.cierra();
 #endif
-    if (!startDesktop()) return decline(capErr);
-    if (!placeOverDesktop(&ui.region, screen.x, screen.y) ||
-        !panelhandoff::notify(panelChannel.get(), panelhandoff::Control::EnterDesktop)) {
+    if (!startDesktop(false)) return decline(capErr);
+    if (!panelhandoff::notify(panelChannel.get(), panelhandoff::Control::EnterDesktop)) {
       desk.stop();
-      return decline("could not place the window or notify the service");
+      return decline("could not notify the service");
     }
 
     /* Keep the displayed video buffer and the monitor's state until a desktop frame and map are ready. */
     returnAt = glfwGetTime();
-    overDesktop = opts.desktop = true;
+    opts.desktop = true;
     /* The outgoing video may have marked the viewer hidden as its window left fullscreen. */
     apartado = elHubDiceOculto = false;
     devolverCursor(ui, "return to Full 3D", true);
@@ -4778,10 +4781,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     reanudaHasta = -1.0;
     lastPoll = returnAt;
     reintentos = 0;
-    glfwSetWindowAttrib(win, GLFW_DECORATED, GLFW_FALSE);
-    glfwSetWindowSizeLimits(win, screen.w, screen.h, screen.w, screen.h);
-    glfwSetWindowMonitor(win, nullptr, 0, 0, screen.w, screen.h, GLFW_DONT_CARE);
-    aplicarRegionEntrada(win, &ui.region, &ui, true);
     std::printf("[full3d] switching YouTube to the desktop in the same viewer on %s\n", opts.output.c_str());
     std::fflush(stdout);
     return true;
@@ -4910,6 +4909,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
     }
     glfwPollEvents();
+#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+    // A closed tab may change the capture size and title before the service notices the fullscreen exit.
+    if (opts.desktopReturn && !opts.desktop && !ui.exitVideo && !ui.entregada && !ui.entregar &&
+        haveCap && wv.fuenteReal() && glfwGetTime() >= nextFullscreenCheck) {
+      nextFullscreenCheck = glfwGetTime() + 0.03;
+      WindowInfo video;
+      if (monitorVentanas(ui)) {
+        const bool fullscreen = ui.wm.find(opts.captureUuid, video) && video.mapped && video.fullscreen();
+        if (videoWasFullscreen && !fullscreen) {
+          std::printf("[full3d] the YouTube window left fullscreen; keeping the last video frame\n");
+          std::fflush(stdout);
+          ui.exitVideo = true;
+        }
+        if (fullscreen && wv.fuenteAncho() == W && wv.fuenteAlto() == H) videoWasFullscreen = true;
+      }
+    }
+#endif
 #ifdef HAVE_CAPTURE
     if (ui.exitVideo && !opts.desktop) {
       if (exitRequestedAt < 0.0) {
@@ -4918,6 +4934,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       } else if (glfwGetTime() - exitRequestedAt > 1.5) {
         ui.quit = true;
       }
+      if (!ui.quit) glfwWaitEventsTimeout(0.015);
+      continue;
     }
 #endif
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
@@ -6307,7 +6325,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          the other monitor's scale for an instant, the canvas was remade at 2560x1440 and, with the window back at 3840x2160,
          nothing remade it: the grid went stretched 1.5 times and no eye saw its view until the 3D was closed (Rodolfo: «se
          estanco el trackeo de ojos, cuando pase puedes reiniciarlo solito?») */
-      if (!opts.windowed && !opts.borderless && !overDesktop && mon) {
+      if (returnAt < 0.0 && !opts.windowed && !opts.borderless && !overDesktop && mon) {
         static double awaySince = -1.0;
         static int awayTries = 0;
         static bool wasRight = false;
@@ -9733,8 +9751,19 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes() && g_haz.taken(now, wv.hazDrive())) g_hazGroups++, g_hazEmpty += !newSource;
     const bool frameBien = wv.frame(&err);
-#ifdef HAVE_CAPTURE
+#if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL) && defined(HAVE_WAYLAND_WM)
     if (frameBien && returnAt >= 0.0) {
+      // Keep the fullscreen surface in place until KWin has a desktop frame to display.
+      if (!placeOverDesktop(&ui.region, deskScreen.x, deskScreen.y)) {
+        std::fprintf(stderr, "[full3d] could not place the desktop after presenting its first frame\n");
+        break;
+      }
+      overDesktop = true;
+      glfwSetWindowAttrib(win, GLFW_DECORATED, GLFW_FALSE);
+      glfwSetWindowSizeLimits(win, deskScreen.w, deskScreen.h, deskScreen.w, deskScreen.h);
+      glfwSetWindowMonitor(win, nullptr, 0, 0, deskScreen.w, deskScreen.h, GLFW_DONT_CARE);
+      aplicarRegionEntrada(win, &ui.region, &ui, true);
+      desk.enablePlacement();
       std::printf("[full3d] first desktop frame in the same viewer after %.0f ms\n", (glfwGetTime() - returnAt) * 1000.0);
       std::fflush(stdout);
       returnAt = -1.0;
