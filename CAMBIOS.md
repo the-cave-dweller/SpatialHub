@@ -56,6 +56,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   Las pintan las propias escenas en la CPU. Para las tostadoras se usan el vuelo de `toasters.h` y el apartarse de
   `dodge.h` reales, con el sombreado de `mesh.frag`; para los gatitos, la tropa de `penguins.h`.
 - El reflejo de los sólidos de metal tiene el suelo más claro: un engranaje inclinado salía casi negro.
+- **Los salvapantallas descargados se actualizan**: Rodolfo, «que el programa detecte cambios en los wallpapers para
+  ofrecer actualizar cada uno asi solo subimos opciones al git y los editamos», «recuerda sobreescribir los viejos».
+  - Al abrir Fondos (como mucho cada 6 h y en segundo plano), el programa baja el índice de GitHub y compara el SHA-256 de
+    cada escena que tengas descargada, su dibujo y sus sólidos.
+  - Si alguna cambió, en la lista sale «Hay una versión nueva» y su botón pasa de «Quitar» a «Actualizar».
+  - Al actualizar, la escena nueva se baja aparte, se comprueba con el índice y se pone encima de la vieja.
+  - Así basta con cambiar una escena en GitHub. Quien tenga los esqueletos de la 2.1 verá que hay unos nuevos.
+  - PROBADO:
+    - `prueba_screensavers.cpp`: sale la que cambió; no salen la igual, la no descargada ni las de dentro del programa.
+    - Un programita contra el índice real de GitHub: los esqueletos nuevos salen como distintos y los gatitos, iguales, no;
+      el índice de paso se borra.
 
 ## Sale con la 2.2 (era la rama `xscreensaver-scenes`): salvapantallas en 3D, Fondos encendido de fábrica; fuera el descargador de XScreenSaver
 

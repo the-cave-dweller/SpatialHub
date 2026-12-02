@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -214,6 +215,21 @@ inline std::vector<Entry> readIndex(const std::string &text) {
   }
   return out;
 }
+/* (2.2) the downloaded ones that GitHub has changed since, so that the panel offers to update each one: by its list (`list`) and what each
+   file here is (`shaHere`: its SHA-256, empty if it is not here). Rodolfo: «que el programa detecte cambios en los wallpapers para ofrecer
+   actualizar cada uno asi solo subimos opciones al git y los editamos» */
+inline std::set<std::string> changedOf(const std::vector<Entry> &list, const std::function<std::string(const std::string &)> &shaHere) {
+  std::set<std::string> out;
+  for (const Entry &e : list) {
+    const bool mesh = e.name.size() > 5 && e.name.compare(e.name.size() - 5, 5, ".mesh") == 0;
+    const std::string id = mesh ? e.name.substr(0, e.name.size() - 5) : e.name;
+    const One *o = find(id);
+    if (!o || o->elegant) continue;
+    const std::string sha = shaHere(mesh ? e.name : e.name + ".spv");
+    if (!sha.empty() && sha != e.sha) out.insert(id);
+  }
+  return out;
+}
 /* is it a drawing? SPIR-V: its first word, and whole words. The rest of what it says is the driver's business */
 inline bool isDrawing(const std::string &bytes) {
   return bytes.size() >= 20 && bytes.size() <= 512 * 1024 && bytes.size() % 4 == 0 && (unsigned char)bytes[0] == 0x03 && (unsigned char)bytes[1] == 0x02 && (unsigned char)bytes[2] == 0x23 &&
@@ -373,6 +389,10 @@ bool fetch(const std::string &id, std::string *err);
 std::string fetching();
 std::string failed();
 bool remove(const std::string &id);
+/* (2.2) looks, in the background and at most every six hours, whether GitHub has changed any of the downloaded ones; `changed`: that one is
+   older than GitHub's, and fetch() brings it again */
+void lookForNew();
+bool changed(const std::string &id);
 std::string base();   /* where they are downloaded from */
 
 }  // namespace screensavers

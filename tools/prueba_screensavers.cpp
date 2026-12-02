@@ -111,6 +111,16 @@ int main(int argc, char **argv) {
     CHECK(parse("K\t1\t5\tsnow\t\t1\t100\t100\t0\t\tsnow,gears,,nothing,pipes").at("K").around == onlySolids && parse("K\t1\t5\tsnow\t\t1\t100\t100\t0").at("K").around.empty(),
           "only the solids, and nothing in an older line");
   }
+  {   /* (2.2) the downloaded ones that GitHub has changed: offered again */
+    const std::vector<Entry> list = readIndex(std::string("skeletons 10 ") + std::string(64, 'a') + " x\ngears 10 " + std::string(64, 'b') + " x\ngears.mesh 20 " +
+                                              std::string(64, 'c') + "\nbubbles 5 " + std::string(64, 'd') + " x\npipes 7 " + std::string(64, 'e') + " x\n");
+    const std::map<std::string, std::string> here = {{"skeletons.spv", std::string(64, 'a')},          /* the same */
+                                                     {"gears.spv", std::string(64, 'b')},              /* its drawing the same, */
+                                                     {"gears.mesh", std::string(64, '0')},             /* its solids not */
+                                                     {"bubbles.spv", std::string(64, '0')}};           /* inside the program: never */
+    const std::set<std::string> got = changedOf(list, [&](const std::string &n) { const auto it = here.find(n); return it == here.end() ? std::string() : it->second; });
+    CHECK(got == std::set<std::string>{"gears"}, "a changed one is offered again; the same, the not downloaded (pipes) and those inside the program are not");
+  }
   Choice on;
   on.on = true, on.after = 5;
   CHECK(!starts(on, {299, false, false}) && starts(on, {300, false, false}) && !starts(on, {900, true, false}) && !starts(on, {900, false, true}) && !starts(Choice{}, {900, false, false}), "when it comes out");

@@ -1557,4 +1557,6 @@ RU = [
 "Заставки XScreenSaver (Jamie Zawinski, Baconmonkey): около {} КБ, с GitHub SpatialHub",
 "Наши собственные фигуры по идее XScreenSaver: около {} КБ, с GitHub SpatialHub",
 "Около {} КБ; загружается с GitHub SpatialHub",
+"Есть новая версия",
+"Новая версия: около {} КБ, с GitHub SpatialHub",
 ]
