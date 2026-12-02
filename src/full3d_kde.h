@@ -13,5 +13,8 @@ namespace full3dkde {
 void apply();
 /* the mode was turned off: what there was, back (nothing if nothing was changed) */
 void restore();
+// Suspend only the running effect during a programmatic change to window stacking.
+bool pauseSlideBack();
+bool resumeSlideBack();
 
 }  // namespace full3dkde

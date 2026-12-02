@@ -57,19 +57,29 @@ bool writeKey(const Setting &setting, const std::string &value) {
       "--file " + setting.file + " --group " + setting.group + " --key " + setting.key;
   return runCapture(value.empty() ? head + " --delete 2>&1" : head + " '" + value + "' 2>&1", out) == 0;
 }
-void effect(bool load) {
+bool slideBackCall(const char *method, bool readResult, bool shortTimeout) {
 #ifdef HAVE_SDBUS
   sd_bus *bus = nullptr;
-  if (abrirBusUsuario(&bus) < 0) return;
+  if (abrirBusUsuario(&bus) < 0) return false;
+  if (shortTimeout) sd_bus_set_method_call_timeout(bus, 250000);
   sd_bus_error e = SD_BUS_ERROR_NULL;
   sd_bus_message *reply = nullptr;
-  sd_bus_call_method(bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects", load ? "loadEffect" : "unloadEffect", &e, &reply, "s", "slideback");
+  bool ok = sd_bus_call_method(bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects", method, &e, &reply, "s", "slideback") >= 0;
+  int result = 0;
+  if (ok && readResult) ok = sd_bus_message_read(reply, "b", &result) > 0 && result;
   sd_bus_error_free(&e);
   sd_bus_message_unref(reply);
   sd_bus_flush_close_unref(bus);
+  return ok;
 #else
-  (void)load;
+  (void)method;
+  (void)readResult;
+  (void)shortTimeout;
+  return false;
 #endif
+}
+bool effect(bool load, bool shortTimeout = false) {
+  return slideBackCall(load ? "loadEffect" : "unloadEffect", load, shortTimeout);
 }
 std::string keptFile() { return rutaEstadoOdyssey("full3d-kde"); }
 std::string preferencesFile() { return rutaConfigOdyssey("full3d-kde"); }
@@ -118,6 +128,35 @@ void adoptLegacy(Values &saved) {
 
 }  // namespace
 
+bool pauseSlideBack() {
+  const std::string kept = keptFile();
+  Values saved = readFile(kept);
+  if (saved.count("paused.slideback")) return true;
+  if (!saved.count("applied.slideback") || !slideBackCall("isEffectLoaded", true, true)) return false;
+  saved["paused.slideback"] = "1";
+  if (!writeFile(kept, saved)) return false;
+  if (effect(false, true)) {
+    std::printf("[full3d] KDE: Slide Back paused for video stacking\n");
+    std::fflush(stdout);
+    return true;
+  }
+  resumeSlideBack();
+  return false;
+}
+
+bool resumeSlideBack() {
+  const std::string kept = keptFile();
+  Values saved = readFile(kept);
+  if (!saved.erase("paused.slideback")) return true;
+  Values current;
+  if (!readCurrent(current)) return false;
+  if (enabled(current.at("slideback")) && !slideBackCall("isEffectLoaded", true, true) && !effect(true, true)) return false;
+  if (!writeFile(kept, saved)) return false;
+  std::printf("[full3d] KDE: Slide Back restored after video stacking\n");
+  std::fflush(stdout);
+  return true;
+}
+
 void apply() {
   const std::string kept = keptFile();
   Values saved = readFile(kept);
@@ -126,7 +165,10 @@ void apply() {
     if (fileExists(kept)) return;
     saved.clear();
   }
-  if (saved.count("applied.animation")) return;
+  if (saved.count("applied.animation")) {
+    resumeSlideBack();
+    return;
+  }
   Values current;
   if (!readCurrent(current)) return;
   if (!saved.count("slideback") || !saved.count("animation")) saved = current;

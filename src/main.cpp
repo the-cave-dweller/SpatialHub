@@ -8047,6 +8047,7 @@ static int cmdServe(int argc, char **argv) {
   }
   bool restoringStack = !loweredWindows.empty();
   double stackRestoredAt = -1.0;
+  double slideBackResumeAt = -1.0;
   double otrosDesde = 0.0;        /* last moment we took care of the other windows */
   bool otrosAvisado = false;      /* the notice of why we lower them goes only once */
   double enfriadoHasta = 0.0;     /* we closed a session a short while ago: until here no other one is offered */
@@ -8057,7 +8058,6 @@ static int cmdServe(int argc, char **argv) {
   double focoJuegoT = 0.0;
   bool focoJuegoDicho = false;
   bool videoFocusDone = false;   /* (v1.67) the keyboard was already handed to this session's video */
-  pid_t videoReady = -1;
   /* The video's window of a session that closed BECAUSE THE VIDEO LEFT. There it is fair to take the full screen away from
      the browser (not when one chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC: in those
      cases the video is still playing and the full screen is its own). */
@@ -8121,13 +8121,15 @@ static int cmdServe(int argc, char **argv) {
     std::filesystem::remove(temp, error);
     return false;
   };
-  auto temporarilyLower = [&](const WindowInfo &window, std::string *error) {
+  auto temporarilyLower = [&](const WindowInfo &window, double now, std::string *error) {
     const auto [entry, inserted] = loweredWindows.emplace(window.uuid, (window.states & WindowInfo::KeepAbove) != 0);
     if (inserted && !saveLoweredWindows()) {
       loweredWindows.erase(entry);
       *error = "could not record the previous stacking state";
       return false;
     }
+    if (viewerPanelChannel.get() >= 0 && (slideBackResumeAt >= 0.0 || full3dkde::pauseSlideBack()))
+      slideBackResumeAt = now + 0.5;
     return wm.setState(window.uuid, WindowInfo::KeepBelow, true, error);
   };
   /* Lowering the other windows while the session lasts. The video goes with KeepBelow so that a click on its time bar does
@@ -8136,7 +8138,7 @@ static int cmdServe(int argc, char **argv) {
      (measured with `ctl apilamiento`: the game launcher's maximised window ended up in position 9 of 10, above the already
      lowered video). Lowering the others too, the video ends up at the top of the bottom group —it was the active window,
      that is, the last of its group— and the click still reaches its time bar. At the end everything is given back. */
-  auto bajarDemas = [&]() -> int {
+  auto bajarDemas = [&](double now) -> int {
     WindowInfo source;
     if (!wm.find(hijoUuid, source)) return 0;
     const std::string sourceOutput = outputOf(source);
@@ -8148,7 +8150,7 @@ static int cmdServe(int argc, char **argv) {
       if (w.states & (WindowInfo::KeepBelow | WindowInfo::KeepAbove)) continue;  /* it already has an order of its own */
       if (outputOf(w) != sourceOutput) continue;
       std::string e7;
-      if (temporarilyLower(w, &e7)) ++hechas;
+      if (temporarilyLower(w, now, &e7)) ++hechas;
     }
     return hechas;
   };
@@ -8539,6 +8541,8 @@ static int cmdServe(int argc, char **argv) {
       verifyVideoStackRestored();
       if (restoringStack) restoreVideoStack();
     }
+    if (slideBackResumeAt >= 0.0 && now >= slideBackResumeAt)
+      slideBackResumeAt = full3dkde::resumeSlideBack() ? -1.0 : now + 1.0;
 #ifdef HAVE_WAYLAND_WM
     {   /* (2.2) KDE's screen corners, held by a hub that died without giving them back (kde_corners.h) */
       static double cornersLooked = -100.0;
@@ -8709,12 +8713,7 @@ static int cmdServe(int argc, char **argv) {
         }
       }
       if (!forzado && !desk) {
-        auto control = panelhandoff::takeControl(viewerPanelChannel.get());
-        if (control == panelhandoff::Control::VideoReady) {
-          videoReady = hijo;
-          // An exit may already be queued behind readiness.
-          control = panelhandoff::takeControl(viewerPanelChannel.get());
-        }
+        const auto control = panelhandoff::takeControl(viewerPanelChannel.get());
         if (control == panelhandoff::Control::ExitVideo && !cerrandoSesion) {
           salioDePantallaCompleta = true;
           cerrandoSesion = true;
@@ -8827,7 +8826,6 @@ static int cmdServe(int argc, char **argv) {
            its place, otherwise the user is left with the video hidden behind the windows. */
         restoreVideoStack();
         hijo = -1;
-        videoReady = -1;
         hijoUuid.clear();
         fueraVideoDesde = 0.0;
         cerrandoSesion = false;
@@ -9366,7 +9364,7 @@ static int cmdServe(int argc, char **argv) {
         if (videoVivo && !(foco.states & WindowInfo::KeepBelow) && now - debajoDesde >= 1.0) {
           debajoDesde = now;
           std::string e5;
-          if (!temporarilyLower(foco, &e5) && !avisoPilaHecho) {
+          if (!temporarilyLower(foco, now, &e5) && !avisoPilaHecho) {
             avisoPilaHecho = true;
             std::printf("[ventana] el compositor no quiso dejar el video por debajo del visor: %s\n",
                         e5.c_str());
@@ -9378,11 +9376,10 @@ static int cmdServe(int argc, char **argv) {
             std::fflush(stdout);
           }
         }
-        // Wait until the video viewer covers the desktop, so KWin can animate the other windows behind it.
-        const bool viewerCoveringDesktop = viewerPanelChannel.get() < 0 || videoReady == hijo;
-        if (viewerCoveringDesktop && videoVivo && (foco.states & WindowInfo::KeepBelow) && now - otrosDesde >= 5.0) {
+        // Lower other windows so clicks through the viewer reach the video. Check again for newly opened windows.
+        if (videoVivo && (foco.states & WindowInfo::KeepBelow) && now - otrosDesde >= 5.0) {
           otrosDesde = now;
-          const int hechas = bajarDemas();
+          const int hechas = bajarDemas(now);
           if (hechas > 0 && !otrosAvisado) {
             otrosAvisado = true;
             std::printf("[ventana] %d ventana(s) mas pasaron por debajo del visor: asi el click que el"

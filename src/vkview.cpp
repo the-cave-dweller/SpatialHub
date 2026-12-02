@@ -10309,7 +10309,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static bool arranqueDicho = false;
       if (!arranqueDicho && frameBien && !waitingForOptics && (convActivo ? convHechas >= 1 : lastFrameCount > 0)) {
         arranqueDicho = true;
-        if (!opts.desktop && !gTerm) panelhandoff::notify(panelChannel.get(), panelhandoff::Control::VideoReady);
         marcaArranque("primer cuadro en 3D");
         std::printf("[arranque] %s\n", resumenArranque().c_str());
         std::fflush(stdout);
