@@ -157,6 +157,7 @@ struct VkUi {
   Hud hud;
   RegionEntrada region;
   bool quit = false;
+  bool exitVideo = false;
   float convBase = 0.0f;  /* the convergence the keys move; the slider's is added */
   double mx = -1.0, my = -1.0;
   Hud::Hit dragging = Hud::HitNone;
@@ -2543,6 +2544,7 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
   if (!ui) return;
   ui->inputChanged = true;
   if (key == GLFW_KEY_ESCAPE) {
+    if (ui->exitVideo) return;
     cerrarPanelDeAjustes();   /* Esc leaves everything: the settings panel too if it is open */
     /* (v1.18) over a game, Esc is the game's (Rodolfo: «escape cierra el overlay, solo quiero que se cierre con escape si
        escape cierra el juego»). It only reaches the viewer if it kept the keyboard (a click on the pill or the box): the
@@ -2560,6 +2562,10 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
     /* ESC takes the video out of full screen too (v0.77, Rodolfo asked for it): before, with the keyboard in the viewer, it
        only closed the 3D and the video was still full screen. */
     if (ui->opts && !ui->opts->captureUuid.empty()) sacarDePantallaCompleta(ui->opts->captureUuid);
+    if (ui->opts && ui->opts->desktopReturn && !ui->opts->desktop) {
+      ui->exitVideo = true;
+      return;
+    }
     ui->quit = true;
     glfwSetWindowShouldClose(win, GLFW_TRUE);
     return;
@@ -3226,8 +3232,10 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH, con
   std::fflush(stdout);
 }
 
-int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
+int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
+  ViewerOpts opts = initialOpts;
   panelhandoff::Fd panelChannel(panelhandoff::inheritedChannel());
+  opts.desktopReturn = opts.desktopReturn && panelChannel.get() >= 0;
   if (!opts.desktop && kind == SourceKind::Capture && std::getenv("ODYSSEYVK_SERVE_VIEWER"))
     std::signal(SIGUSR1, onTermSignal);
   marcaArranque("hasta el visor");
@@ -3313,7 +3321,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   };
   desk3d::Options deskOptions;
   int deskBackdrop = desk3d::kPlain;   /* the wallpaper of its monitor, in 3D */
-  const std::string deskKey = opts.desktop ? pantallas::keyOf(opts.output) : std::string();
+  std::string deskKey;
   std::string deskVideo;               /* and the video of two images, if that is what it is */
   bool deskLoop = true;
   WallVideo wallVideo;
@@ -3333,23 +3341,27 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     const int b = desk3d::backdropOf(c.on, c.mode);
     return b == desk3d::kMoving && !deskVideo.empty() ? (int)desk3d::kStereo : b;   /* the network has nothing to do with it */
   };
-  if (opts.desktop) {
+  desk3d::Session desk;
+  auto startDesktop = [&] {
+    deskKey = pantallas::keyOf(opts.output);
     const auto conf = ajuste::leerServeConf();
     deskOptions = desk3d::options(conf);
     deskFondos = !conf.count("fondos") || conf.at("fondos") != "no";   /* (2.2) on unless it was turned off */
     deskBackdrop = wallpaperNow();
+    if (!desk.start(opts.output, !opts.modelPath.empty() ? opts.modelPath : fileExists(rutaRedNuestra()) ? rutaRedNuestra() : std::string(), opts.convGpu, &capErr))
+      return false;
+    desk.choose(deskOptions, deskBackdrop);
     std::printf("[full3d] depth %d %%, head %d %%, videos %s, wallpaper %d\n", deskOptions.depth, deskOptions.head, deskOptions.videos ? "with theirs" : "flat", deskBackdrop);
     std::string idleErr;
     if (!deskIdle.open(&idleErr)) std::fprintf(stderr, "[full3d] no screen saver by itself: %s\n", idleErr.c_str());
-  }
-  desk3d::Session desk;   /* (2.0) Full 3D mode: its windows, followed from here on; the screen is asked for when our window is out of it */
-  if (opts.desktop && !desk.start(opts.output, !opts.modelPath.empty() ? opts.modelPath : fileExists(rutaRedNuestra()) ? rutaRedNuestra() : std::string(), opts.convGpu, &capErr)) {
+    return true;
+  };
+  if (opts.desktop && !startDesktop()) {
     std::fprintf(stderr, "[full3d] %s\n", capErr.c_str());
     rig.rateOwed = !monitorHzBack(), rig.shutDown();
     glfwTerminate();
     return 1;
   }
-  desk.choose(deskOptions, deskBackdrop);
   /* what is woven: the window or, in Full 3D mode, the whole screen */
   auto askCapture = [&](std::string *e) { return opts.desktop ? cap.startOutput(opts.output, e) : cap.start(opts.captureUuid, e); };
   BombaCaptura bomba;
@@ -3700,7 +3712,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       std::printf("[hdr10] the screen's EDID does not say its colours: converted to BT.2020\n");
     }
   }
-  wv.withScenes(opts.desktop);
+  wv.withScenes(opts.desktop || opts.desktopReturn);
   if (!wv.init(dev, surface, fbW, fbH, &err)) {
     std::fprintf(stderr, "[error] trazador Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -4678,6 +4690,95 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   rig.esperar();   /* (v1.12) the lens and the scaler, set in their thread, have to be there before the first frame */
   marcaArranque("lente y scaler listos");
   bool hardwareListo = true;
+  bool desktopReturnFailed = false;
+  const auto canKeepPanel = [&] {
+    return hardwareListo && !opts.no3d && g_peliHz.modoAntes < 0 && !g_beamHz.touched && !g_beamHz.job.valid() &&
+           panelChannel.get() >= 0 && rig.canHoldForFull3D(opts.hz);
+  };
+#ifdef HAVE_CAPTURE
+  double returnAt = -1.0, exitRequestedAt = -1.0;
+  bool desktopImageReady = false, desktopMapReady = false;
+  const WeaveTuning desktopTuning = ui.tune;
+  auto beginDesktopReturn = [&] {
+#if defined(HAVE_PLASMA_SHELL) && defined(HAVE_WAYLAND_WM)
+    const char *placement = entornoOdyssey("ODYSSEYVK_FULL3D_PLACE");
+    if (opts.desktop || !opts.desktopReturn || ui.hud.state().legado || apartado || !wv.fuenteReal() ||
+        !ui.region.shell || !ui.region.surf || (placement && placement[0] == '0') || !canKeepPanel()) return false;
+    desk3d::Display screen;
+    opts.output = rig.output;
+    if (!desk3d::Session::where(opts.output, screen) || !screen.is3D) return false;
+#ifdef HAVE_ORT
+    if (red.quemada()) return false;
+    hiloRed.esperar();
+    red.cierra();
+#endif
+    if (!startDesktop()) return false;
+    if (!placeOverDesktop(&ui.region, screen.x, screen.y) ||
+        !panelhandoff::notify(panelChannel.get(), panelhandoff::Control::EnterDesktop)) {
+      desk.stop();
+      return false;
+    }
+
+    /* Keep the displayed video buffer and the monitor's state until a desktop frame and map are ready. */
+    returnAt = glfwGetTime();
+    overDesktop = opts.desktop = true;
+    devolverCursor(ui, "return to Full 3D", true);
+    atajos.cerrar();
+    opts.captureUuid.clear();
+    ui.youtube = false;
+    ui.youtubeStrength = 0;
+    ui.exitVideo = false;
+    ui.esJuego = -1;
+    ui.appJuego.clear();
+    ui.peli = ui.peliHz = false;
+    g_cadencia = {};
+    g_paso.quitar();
+    ui.convWant = ui.convFuera = ui.convInfo = false;
+    ui.modoPedido = 0;
+    ui.redPedida = ui.modoRedPedido = 0;
+    ui.verProfundidad = false;
+    ui.hud.state() = Hud::State{};
+    ui.hud.state().overlayOn = ui.hud.state().ask = false;
+    ui.hud.state().weaveOn = true;
+    ui.tune = desktopTuning;
+    ui.tune.weave = true;
+    ui.tune.topBottom = false;
+    ui.dragging = Hud::HitNone;
+#ifdef HAVE_ORT
+    convActivo = convPendiente = false;
+#endif
+    wv.setFuenteGenerada(VK_NULL_HANDLE);
+    fgVideo.cerrar();
+    fgVideoMult = 0;
+    wv.efectosEnPantalla(false);
+    wv.efectos().fijarSalida(0, 0);
+    wv.efectos().ajustar({});
+    wv.ponerVista(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    wv.ponerZonaHaz({});
+    wv.ponerHaz({}, hz);
+    wv.setMediaFuente(false);
+    wv.setVerProfundidad(false);
+    wv.setConverter(0.0f, (float)desk3d::kPlane, false);
+    g_reescala.firma.clear();
+    cap.stop();
+    haveCap = false;
+    lastFrameCount = 0;
+    ultimoNuevo = lastArrival = nextMediaCheck = 0.0;
+    reanudaHasta = -1.0;
+    lastPoll = returnAt;
+    reintentos = 0;
+    glfwSetWindowAttrib(win, GLFW_DECORATED, GLFW_FALSE);
+    glfwSetWindowSizeLimits(win, screen.w, screen.h, screen.w, screen.h);
+    glfwSetWindowMonitor(win, nullptr, 0, 0, screen.w, screen.h, GLFW_DONT_CARE);
+    aplicarRegionEntrada(win, &ui.region, &ui, true);
+    std::printf("[full3d] switching YouTube to the desktop in the same viewer on %s\n", opts.output.c_str());
+    std::fflush(stdout);
+    return true;
+#else
+    return false;
+#endif
+  };
+#endif
   while (!glfwWindowShouldClose(win) && !ui.quit) {
     /* (v1.16, from Noa3's PR #2) the scaler did not confirm the 3D (on starting or on coming back to the screen): weaving
        does not go on over a panel in 2D; it leaves through the usual path, which gives the panel back and orders it off */
@@ -4687,10 +4788,21 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       hardwareListo = false;
       break;
     }
+#ifdef HAVE_CAPTURE
+    if (gTerm == SIGUSR1 && opts.desktopReturn && !opts.desktop) {
+      gTerm = 0;
+      if (!beginDesktopReturn() && !gTerm) gTerm = SIGUSR1;
+    }
+    if (returnAt >= 0.0 && !gTerm && glfwGetTime() - returnAt > 3.0) {
+      std::fprintf(stderr, "[full3d] the desktop did not become ready in the same viewer; returning through the monitor handoff\n");
+      desktopReturnFailed = true;
+      break;
+    }
+#endif
     if (gTerm && !ui.quit) {
       std::printf("[sesion] closing the viewer (%s)\n", gTerm == SIGUSR1 ? "Full 3D requested the panel" : "restore the display");
       std::fflush(stdout);
-      ui.quit = true;
+      break;
     }
     /* debugging of the hub's card and of the pill: ODYSSEY_GOLPE simulates clicks without touching the real mouse. It
        accepts logical coordinates "x,y" or a button's name ("red" = the depth network's button), and several hits separated
@@ -4787,6 +4899,16 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       }
     }
     glfwPollEvents();
+#ifdef HAVE_CAPTURE
+    if (ui.exitVideo && !opts.desktop) {
+      if (exitRequestedAt < 0.0) {
+        if (panelhandoff::notify(panelChannel.get(), panelhandoff::Control::ExitVideo)) exitRequestedAt = glfwGetTime();
+        else ui.quit = true;
+      } else if (glfwGetTime() - exitRequestedAt > 1.5) {
+        ui.quit = true;
+      }
+    }
+#endif
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
     if (haveCap && seguroNoJuego(ui) && monitorVentanas(ui)) {
       static double nextProfileCheck = 0.0;
@@ -6444,7 +6566,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         std::string e2;
         haveCap = askCapture(&e2);
         if (haveCap) std::printf("[full3d] the whole screen of %s is asked for\n", opts.output.c_str());
-        else std::fprintf(stderr, "[full3d] %s\n", e2.c_str()), ui.quit = true;
+        else {
+          std::fprintf(stderr, "[full3d] %s\n", e2.c_str());
+          desktopReturnFailed = returnAt >= 0.0;
+          ui.quit = true;
+        }
         std::fflush(stdout);
       }
     } else if (kind == SourceKind::Capture && haveCap) {
@@ -6574,7 +6700,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       /* v0.75: only in the session's first seconds (and on coming back from Tab), which is when the mode change leaves it
          stopped. Before, it was valid for the whole session: measured on 25 Nov, each pause Rodolfo made in the browser was
          undone after 1-3 s («se reanuda solo», up to six times). */
-      if (media.playerFound() && now >= nextMediaCheck && ((now - t0 < 8.0 && !rig.panelSinGeometria) || now < reanudaHasta)) {
+      if (!opts.desktop && media.playerFound() && now >= nextMediaCheck && ((now - t0 < 8.0 && !rig.panelSinGeometria) || now < reanudaHasta)) {
         /* (v0.86) On starting it is only resumed if the 3D changed the monitor's mode or scale, which is what made the
            browser stop the video. Since v0.76 nothing is changed, and this resuming pressed play on Rodolfo's pauses in the
            first 8 s of each session (MEASURED 25/11 18:08: Paused after 4 and after 6 s, resumed both times). */
@@ -6672,7 +6798,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             std::printf("[captura] la ventana del video cerro sin dejar flujo: se cierra la sesion"
                         " y se devuelve el panel a 2D\n");
             std::fflush(stdout);
-            ui.quit = true;
+            if (opts.desktopReturn && !opts.desktop) ui.exitVideo = true;
+            else ui.quit = true;
           }
         } else if ((lastFrameCount == 0 && now - t0 > 5.0 && reintentos < 12) ||
                    (ultimoNuevo > 0.0 && now - ultimoNuevo > 2.0 && !ui.robando &&
@@ -6715,11 +6842,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             if (!viva) {
               std::printf("[captura] la ventana del video cerro: se cierra la sesion y se devuelve el panel a 2D\n");
               std::fflush(stdout);
-              ui.quit = true;
+              if (opts.desktopReturn && !opts.desktop) ui.exitVideo = true;
+              else ui.quit = true;
             }
             std::fflush(stdout);
           }
-          if (!ui.quit) {
+          if (!ui.quit && !ui.exitVideo) {
             ++reintentos;
             /* the browser may take a while to paint again: we do not give up after four attempts, but we do not print each
                one either */
@@ -6750,6 +6878,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     bool algoNuevo = newSource || ui.inputChanged;
 #ifdef HAVE_CAPTURE
     if (opts.desktop) {   /* (2.0) Full 3D mode: where its windows are now */
+      if (returnAt >= 0.0 && newSource) desktopImageReady = wv.fuenteAncho() == W && wv.fuenteAlto() == H;
       /* our own window, where the screen starts: what is woven is only where it is clicked if it is there */
       static double placedAt = -10.0;
       static int placeTries = 0;
@@ -6777,7 +6906,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             ++placeTries;
             std::printf("[full3d] our window was at %d,%d %dx%d: back to %d,%d %dx%d\n", seen[0], seen[1], seen[2], seen[3], toX, toY, toW, toH);
           }
-        } else if (placeTries < 4 && seen[2] > 0 && seen[3] > 0) {
+        } else if (returnAt < 0.0 && placeTries < 4 && seen[2] > 0 && seen[3] > 0) {
           ++placeTries;
           /* (2.4.1) Plasma's place, said again, did not move it: MEASURED in a separate KWin, it is heard when the window is shown and not
              after it (at another screen it stayed there, «back to 0,0» every 2 s). So it is hidden and shown again, and it comes back where
@@ -6793,7 +6922,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       std::string e2;
       if (desk.take(deskMap, dw, dh)) {
         wv.setExactDepth(5.0f);
-        if (wv.setDepthMapRG(deskMap.data(), dw, dh, &e2)) algoNuevo = true;
+        if (wv.setDepthMapRG(deskMap.data(), dw, dh, &e2)) desktopMapReady = algoNuevo = true;
         else std::fprintf(stderr, "[full3d] the map could not be uploaded: %s\n", e2.c_str());
       }
       /* its videos: the small copy of the screen to find them and, in between, the part of the one whose depth is due */
@@ -9559,6 +9688,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     }
     // Present only after importing a real desktop frame, so the new window opens with the desktop visible.
     if (opts.desktop && !wv.fuenteReal()) dibujar = false;
+#ifdef HAVE_CAPTURE
+    if (returnAt >= 0.0) {
+      int x = 0, y = 0, width = 0, height = 0;
+      if (!desktopImageReady || !desktopMapReady || desk.misplaced(x, y, width, height)) dibujar = false;
+    }
+#endif
     if (!dibujar) {
       /* nothing new: a short turn without drawing (the video's frames, the mouse and the camera keep being looked at) */
       std::this_thread::sleep_for(std::chrono::microseconds(1500));
@@ -9579,6 +9714,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     }
     if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes() && g_haz.taken(now, wv.hazDrive())) g_hazGroups++, g_hazEmpty += !newSource;
     const bool frameBien = wv.frame(&err);
+#ifdef HAVE_CAPTURE
+    if (frameBien && returnAt >= 0.0) {
+      std::printf("[full3d] first desktop frame in the same viewer after %.0f ms\n", (glfwGetTime() - returnAt) * 1000.0);
+      std::fflush(stdout);
+      returnAt = -1.0;
+    }
+#endif
     /* (v1.18) Movie Mode: how long each of the film's frames lasts on screen, said every 5 s (measure before supposing) */
     {
       static std::vector<double> dur;
@@ -9843,6 +9985,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   fgVideo.cerrar();   /* (v1.18) before the lattice and the device */
 #ifdef HAVE_CAPTURE
   if (haveCap) cap.stop();
+  if (opts.desktop) desk.stop();
+  desktopReturnFailed = desktopReturnFailed || returnAt >= 0.0;
 #endif
   wv.destroy();
   vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -9850,9 +9994,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   if (arrow) glfwDestroyCursor(arrow);
   glfwDestroyWindow(win);
   borrarEntregada();   /* if we left minimised, the notice is no longer worth anything */
-  const bool keepPanel = gTerm == SIGUSR1 && hardwareListo && !opts.desktop && !opts.no3d &&
-                         g_peliHz.modoAntes < 0 && !g_beamHz.touched && !g_beamHz.job.valid() &&
-                         panelChannel.get() >= 0 && rig.canHoldForFull3D(opts.hz) &&
+  const bool keepPanel = ((gTerm == SIGUSR1 && !opts.desktop) || (desktopReturnFailed && !gTerm)) && canKeepPanel() &&
                          panelhandoff::send(panelChannel.get(), rig.lens.deviceFd(), rig.scaler.deviceFd());
   if (!keepPanel) {
     if (gTerm == SIGUSR1) std::fprintf(stderr, "[full3d] the video viewer could not hand off the active display\n");

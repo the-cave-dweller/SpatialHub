@@ -15,6 +15,11 @@ EVENTS = (
     ("video exit", r"[ventana] playback ended"),
     ("video exit", r"la ventana del video salio de pantalla completa"),
     ("video exit", r"el navegador dice"),
+    ("video exit", r"[tecla] ESC: el video sale"),
+    ("desktop switch started", r"switching YouTube to the desktop in the same viewer"),
+    ("service kept the viewer", r"continuing in the same viewer on"),
+    ("desktop frame in same viewer", r"first desktop frame in the same viewer"),
+    ("returned through fallback", r"returning through the monitor handoff"),
     ("handoff requested", r"Full 3D requested the panel"),
     ("video viewer exited", r"[serve] sesion 3D terminada"),
     ("Full 3D launched", r"[full3d] on, over the desktop of"),
@@ -129,9 +134,12 @@ def main():
     delay = input("Approximate seconds from leaving to flash, if known: ").strip() if flash == "y" else ""
     end_state = read_state(args.state_dir, "hub")
     final_activity = end_state.get("runtime_activity", end_state.get("sesion", "unknown"))
+    before_viewer = before.get("runtime_viewer_pid")
+    after_viewer = end_state.get("runtime_viewer_pid")
     print(f"Observation: {method or 'unspecified exit'} · flash {flash} · desktop relief {relief}" +
           (f" · flash about {delay} s after exit" if delay else ""))
     print(f"After exit: {final_activity} · {end_state.get('runtime_output', 'unknown output')}")
+    print(f"Viewer PID: {before_viewer or '?'} → {after_viewer or '?'}")
     if service_pid(args.unit) != pid or end - start < OBSERVATION_SECONDS * 1_000_000:
         print(f"Repeat the trial: the service restarted or the observation lasted less than {OBSERVATION_SECONDS} seconds.")
     elif flash == "?" or relief == "?":
@@ -141,6 +149,12 @@ def main():
     else:
         print("Visual result: a flash was observed or Full 3D did not resume")
     events = list(journal_events(args.unit, start, end))
+    if final_activity == "full3d" and before_viewer and before_viewer == after_viewer and any(
+        event == "desktop frame in same viewer" and event_pid == before_viewer for _, event_pid, event, _ in events
+    ):
+        print("Runtime result: a desktop frame was presented in the same viewer.")
+    else:
+        print("Runtime result: same-viewer transition was not confirmed.")
     if events:
         print_timeline(events, start)
     else:

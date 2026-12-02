@@ -80,6 +80,7 @@
 #include "panel_layout.h"
 #include "desk3d.h"
 #include "desk_session.h"
+#include "video_profile.h"
 #include "full3d_kde.h"
 #include "saver.h"
 #include "util.h"
@@ -6234,6 +6235,10 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
   for (std::string &a : args) av.push_back(const_cast<char *>(a.c_str()));
   av.push_back(nullptr);
   ::setenv("ODYSSEYVK_SERVE_VIEWER", "1", 1);
+  if (!escritorio && !g_sesionSin3D && !overGame && inherited >= 0 && pila && pila->full3d)
+    ::setenv("ODYSSEYVK_SAME_VIEWER_RETURN", "1", 1);
+  else
+    ::unsetenv("ODYSSEYVK_SAME_VIEWER_RETURN");
   if (keepPanel) ::setenv("ODYSSEYVK_FULL3D_TAKE_PANEL", "1", 1);
   else ::unsetenv("ODYSSEYVK_FULL3D_TAKE_PANEL");
   ::setenv("GLFW_APPLICATION_ID", "odysseyvk", 1);
@@ -7812,6 +7817,7 @@ static int cmdServe(int argc, char **argv) {
   /* (2.0) Full 3D mode: a permanent one over the desktop of the 3D monitor, that steps aside for a game at full screen there (it goes with its
      own depth, as without this mode) and comes back with it gone. `desk`: the session in progress is that one */
   bool desk = false;
+  std::string returningVideo;   /* ignore the outgoing browser briefly while KWin clears its fullscreen state */
   bool panelHeldForFull3D = false;
   auto finishVideo = [&](bool returningToDesktop) {
     const bool tryHandoff = returningToDesktop && cfg.full3d && !g_sesionSin3D && !viewerOverGame && viewerPanelChannel.get() >= 0;
@@ -7855,6 +7861,14 @@ static int cmdServe(int argc, char **argv) {
     }
     bajadas.clear();
     std::fflush(stdout);
+  };
+  auto restoreVideoStack = [&]() {
+    std::string error;
+    WindowInfo video;
+    if (wm.find(hijoUuid, video) && video.mapped && (video.states & WindowInfo::KeepBelow) &&
+        !wm.setState(hijoUuid, WindowInfo::KeepBelow, false, &error))
+      std::fprintf(stderr, "[ventana] could not restore the video's stacking: %s\n", error.c_str());
+    devolverDemas();
   };
 
   /* (v1.55) the open game goes to the monitor clicked in the settings: handover.h */
@@ -8317,12 +8331,52 @@ static int cmdServe(int argc, char **argv) {
     }
 
     if (hijo > 0) {
+      if (!forzado && !desk) {
+        const auto control = panelhandoff::takeControl(viewerPanelChannel.get());
+        if (control == panelhandoff::Control::ExitVideo && !cerrandoSesion) {
+          salioDePantallaCompleta = true;
+          cerrandoSesion = true;
+          finishVideo(true);
+        } else if (control == panelhandoff::Control::EnterDesktop && cerrandoSesion) {
+          if (!cfg.full3d) {
+            ::kill(hijo, SIGTERM);
+          } else {
+            WindowInfo video;
+            deskScreen = cfg.pantalla.empty() && wm.find(hijoUuid, video) ? outputOf(video) : cfg.pantalla;
+            if (deskScreen.empty()) deskScreen = desk3d::Session::pick({}, false, nullptr);
+            returningVideo = hijoUuid;
+            if (videoSeFue && !salioDePantallaCompleta && cfg.devolverFull) {
+              seFueUuid = hijoUuid;
+              seFueDesde = now;
+              fullDesde = 0.0;
+              fullQuitadas = 0;
+              fullAvisado = false;
+            }
+            restoreVideoStack();
+            borrarMarcaVentana();
+            desk = forzado = true;
+            cerrandoSesion = deskEnding = false;
+            hijoUuid.clear();
+            hijoApp.clear();
+            g_modoVisor.clear();
+            videoSeFue = salioDePantallaCompleta = vueltaPendiente = false;
+            fueraVideoDesde = paradoDesde = 0.0;
+            navegadorAbierto = navegadorAvisado = false;
+            estadoNavegador.clear();
+            focoJuegoDicho = videoFocusDone = false;
+            hijoDesde = now;
+            std::printf("[full3d] continuing in the same viewer on %s (PID %ld)\n", deskScreen.c_str(), (long)hijo);
+            std::fflush(stdout);
+          }
+        }
+      }
       int st = 0;
       pid_t r = ::waitpid(hijo, &st, WNOHANG);
       if (r == hijo) {
         const bool eraForzada = forzado;   /* the desktop's one was removed on purpose */
         forzado = false;
         if (desk) {
+          returningVideo.clear();
           if (!deskScreen.empty()) std::thread([c = deskScreen] { wallpaper::depth(c, false); }).detach();   /* in case it fell: the wallpaper, in 2D again */
           desk = deskEnding = false;
           const bool takeoverFailed = WIFEXITED(st) && WEXITSTATUS(st) == kPanelTakeoverFailed;
@@ -8389,17 +8443,7 @@ static int cmdServe(int argc, char **argv) {
         AtajosGlobales::desactivar();    /* in case the viewer died without releasing the global shortcuts */
         /* The video was below everything so that a click did not cover the lattice: when the session ends it goes back to
            its place, otherwise the user is left with the video hidden behind the windows. */
-        {
-          std::string e6;
-          WindowInfo videoAntes{};
-          if (wm.find(hijoUuid, videoAntes) && videoAntes.mapped &&
-              (videoAntes.states & WindowInfo::KeepBelow) &&
-              !wm.setState(hijoUuid, WindowInfo::KeepBelow, false, &e6))
-            std::printf("[ventana] no se le pudo quitar el debajo al video %s: %s\n",
-                        hijoUuid.c_str(), e6.c_str());
-          std::fflush(stdout);
-        }
-        devolverDemas();          /* the other windows go back to their place in the stack */
+        restoreVideoStack();
         hijo = -1;
         hijoUuid.clear();
         fueraVideoDesde = 0.0;
@@ -8634,6 +8678,7 @@ static int cmdServe(int argc, char **argv) {
          mode comes back */
       std::string game;
       for (const WindowInfo &w : wm.windows()) {
+        if (desk && w.uuid == returningVideo && now - hijoDesde < 1.0) continue;
         const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
         if (w.usable() && !(hijo > 0 && (long)w.pid == (long)hijo) && !ignoredApp(w, cfg.ignore) && cx >= sx && cx < sx + sw && cy >= sy && cy < sy + sh)
           game = w.appId;
@@ -10445,6 +10490,16 @@ int main(int argc, char **argv) {
     bool haveWin = false;
     if (!pickWindow(argc - 2, argv + 2, uuid, wi, haveWin)) return 1;
     o.captureUuid = uuid;
+    if (!o.no3d && !o.noPanel && !o.noLens && !o.noScaler && !o.legado && std::getenv("ODYSSEYVK_SAME_VIEWER_RETURN")) {
+      if (!haveWin) {
+        WindowMonitor wm;
+        if (wm.open()) {
+          wm.settle(30);
+          haveWin = wm.find(uuid, wi);
+        }
+      }
+      o.desktopReturn = haveWin && videoprofile::youtubeTitle(wi.title);
+    }
     return hasFlag(argc - 2, argv + 2, "--gl") ? runViewer(o, SourceKind::Capture)
                                                : runViewerVk(o, SourceKind::Capture);
 #endif
