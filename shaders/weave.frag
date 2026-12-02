@@ -524,9 +524,9 @@ float profFuente(vec2 uv, float gF, float gN) {
 float vistaV(float vertical) { return vertical * P.res.x / P.res.y; }
 
 vec2 desktopHeadMotion(vec2 pixel, vec2 size, vec2 head) {
-    // Keep binocular separation at the border. Fade only the shared head motion over the last 48 pixels of each axis.
-    vec2 distanceToEdge = min(pixel, size - pixel);
-    return head * smoothstep(vec2(0.5), vec2(48.0), distanceToEdge);
+    // Let desktop content scroll out of either side without compressing it. Keep the vertical transition near the panels.
+    float verticalEdge = min(pixel.y, size.y - pixel.y);
+    return vec2(head.x, head.y * smoothstep(0.5, 48.0, verticalEdge));
 }
 
 /* An eye's view at uv. Its horizontal position is -1 or +1 plus the shared head motion. The vertical component is
