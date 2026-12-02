@@ -2407,7 +2407,7 @@ bool VkWeave::setSaver(const std::vector<uint32_t> &spirv, std::string *err, con
     if (!saverPass_.init(*dev_, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 18, err)) return false;
     saverInit_ = true;
   }
-  solids_.clear();
+  solids_.clear(), cards_.clear();
   return saverPass_.setShader(spirv.data(), spirv.size(), err, solids);
 }
 bool VkWeave::ensureSaver(int w, int h) {
@@ -2466,7 +2466,7 @@ void VkWeave::drawSaver(VkCommandBuffer cb, int use, VkImageView src) {
     const VkRect2D sc{{eye * (saverC_.w / 2), 0}, {(uint32_t)(saverC_.w / 2), (uint32_t)saverC_.h}};
     vkCmdSetViewport(cb, 0, 1, &vp);
     vkCmdSetScissor(cb, 0, 1, &sc);
-    saverPass_.draw(cb, use + eye, &solids_);
+    saverPass_.draw(cb, use + eye, &solids_, &cards_);
   }
   vkCmdEndRendering(cb);
   for (const VkImg *i : {&saverC_, &saverD_})

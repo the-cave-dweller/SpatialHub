@@ -70,6 +70,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     los de windows, pero donde los tubos aparezcan en planos aprovechando la profundidad»).
   - **Tostadores**: los de **FlyingToasters** de XScreenSaver, con sus modelos 3D, libres con el aviso de sus autores (Jamie
     Zawinski y Baconmonkey; `screensavers/COPYING.toasters`). Los de After Dark no: siguen protegidos.
+  - Con los tostadores y «Tus ventanas», **las ventanas esquivan**: Rodolfo, «que se esquiven en vivo, pero recordar la
+    posición de las ventanas para regresarlas a su lugar cuando termine el fondo», «no necesariamente a la orilla, pero
+    que no se crucen». Al salir se toma una imagen de cada ventana (KWin la da de cada una, también lo tapado) y lo que se
+    mueve son esas imágenes, cada una en su plano: van al sitio libre más cercano por donde nada vaya a pasar por delante
+    en el siguiente segundo, y vuelven al suyo cuando lleva un rato despejado. Al terminar regresan todas a su sitio y
+    solo entonces se quita la capa: lo de debajo es idéntico. Las ventanas de verdad no se tocan.
   - **Naves que se acercan** desde lejos, sobre estrellas que pasan.
   - **Pingüinos** entre las ventanas, **roedores en fila** que bajan bajo una hoja, **gatitos** que caen a las ventanas,
     se van de la pantalla y vuelven, y **esqueletos bailando** como en «The Skeleton Dance» (1929). Un **gatito** y un

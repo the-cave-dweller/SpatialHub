@@ -187,6 +187,9 @@ public:
   /* the screen saver's drawing (SPIR-V), and what it takes: the weave puts the size, the eye and the shifts */
   bool setSaver(const std::vector<uint32_t> &spirv, std::string *err, const meshes::File *solids = nullptr);
   void setSolids(std::vector<meshes::Draw> &&d) { solids_ = std::move(d); }
+  /* (1.98) the windows' pictures that get out of the way (dodge.h), and where each one is now */
+  bool setSaverCards(const std::vector<ScenePass::Picture> &pictures, std::string *err) { return saverPass_.setCards(pictures, 18, err); }
+  void setCards(const std::vector<ScenePass::Card> &c) { cards_ = c; }
   SceneBlock &saverBlock() { return saver_; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
@@ -403,6 +406,7 @@ private:
   SceneBlock saver_;
   ScenePass saverPass_;
   std::vector<meshes::Draw> solids_;
+  std::vector<ScenePass::Card> cards_;
   bool saverInit_ = false;
   VkImg saverC_, saverD_;   /* its colour and how near it is, one eye per half */
   bool saverOn() const { return scene_[0] == 13.0f && scene_[1] > 0.0f && saverPass_.ready() && saverC_.valid(); }
