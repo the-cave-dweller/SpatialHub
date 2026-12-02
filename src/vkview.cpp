@@ -10007,8 +10007,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (fs.good != seenSamples) {
               seenSamples = fs.good;
               if (!m.predicted) {
-                predictX.addSample(now - fs.sampleAge, m.rawPanelCentimetres[0]);
-                predictY.addSample(now - fs.sampleAge, m.rawPanelCentimetres[1]);
+                const double takenAt = now - fs.sampleAge;
+                if (opts.desktop) {
+                  predictX.addSample(takenAt, m.rawPanelCentimetres[0], m.medianPanelCentimetres[0]);
+                  predictY.addSample(takenAt, m.rawPanelCentimetres[1], m.medianPanelCentimetres[1]);
+                } else {
+                  predictX.addSample(takenAt, m.rawPanelCentimetres[0]);
+                  predictY.addSample(takenAt, m.rawPanelCentimetres[1]);
+                }
               }
             }
             x = predictX.at(now, x, kAnticipacion / 1000.0);

@@ -16,6 +16,7 @@ public:
   static constexpr double kMaxGap = 0.15;   /* s without samples: the older ones are no use any more */
   static constexpr double kMaxLead = 3.0;   /* cm it may be carried forward, at most */
   static constexpr double kStill = 1.0, kMoving = 3.0;   /* cm/s: filtered below, line above */
+  static constexpr double kMaxMedianDeviation = 2.0;  /* cm: keep fast motion, reject isolated tracking jumps */
 
   void reset() { n_ = 0; }
 
@@ -29,6 +30,11 @@ public:
     }
     t_[n_] = t, x_[n_] = raw;
     n_++;
+  }
+
+  // The tracker can accept the frame because its median is valid even when the raw position is a spike.
+  void addSample(double t, double raw, double median) {
+    if (std::fabs(raw - median) <= kMaxMedianDeviation) addSample(t, raw);
   }
 
   /* the coordinate `lead` seconds after `now`; `filtered` is the pose as the tracking gives it */
