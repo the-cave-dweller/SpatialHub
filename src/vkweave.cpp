@@ -1389,7 +1389,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
   ((float *)(dst + kOffTun10))[3] = !cantosFinos_ ? 0.0f : exactDepth_ == 5.0f || depthCanales_ == 4 ? exactDepth_ : 0.0f;   /* the map brings its image's colour */
   float *t11 = (float *)(dst + kOffTun11);
   t11[0] = franjaEntera_ ? 1.0f : 0.0f;
-  t11[1] = verProfundidad_ ? 1.0f : 0.0f;   /* the debug view (v1.12) */
+  t11[1] = verProfundidad_ ? 1.0f : compactDepth_ ? 2.0f : 0.0f;   /* the debug view (v1.12) */
   t11[2] = verMezcla_;                      /* (v1.18) and how much of the image is seen over the map */
   t11[3] = proporcion_;                     /* (v1.18) the full split one, at its proportion */
   hazAlUbo(dst);   /* (v1.18) ShaderBeam: tun12 and tun13 */

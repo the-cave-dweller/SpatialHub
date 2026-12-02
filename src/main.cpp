@@ -89,6 +89,7 @@
 #include "panel_ajustes.h"
 #include "viewer.h"
 #include "depth.h"
+#include "depth_preview.h"
 #include "weave.h"
 
 #include <GLFW/glfw3.h>
@@ -4749,6 +4750,18 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().padDeskVideo = me[0] == '4';
     hud.state().padGuideCollapsed = me[0] == '5';
   }
+  if (const char *depth = std::getenv("ODYSSEYVK_HUD_DEPTH_COMPACT")) {
+    hud.state().compactDepthCard = true;
+    if (depth[0] == '1') {
+      std::vector<uint8_t> sample(160 * 90);
+      for (int y = 0; y < 90; ++y)
+        for (int x = 0; x < 160; ++x)
+          sample[(size_t)y * 160 + x] = (uint8_t)((x + y) * 255 / 248);
+      hud.setDepthThumbnail(sample, 160, 90, {});
+    } else {
+      hud.setDepthThumbnail({}, 0, 0, idioma::tr("No hay mapa de profundidad"));
+    }
+  }
   /* (2.0) ODYSSEYVK_HUD_TECLADO=1: the controller's on-screen keyboard at the foot of the screen (2: the numbers, with the shift locked and
      a key pressed; 3: in Russian) */
   if (const char *te = std::getenv("ODYSSEYVK_HUD_TECLADO")) {
@@ -7195,7 +7208,7 @@ static int cmdEdgeSyncVigia(int argc, char **argv) {
 struct PadDesk {
   std::atomic<bool> listen{false}, mouse{false}, stop{false};
   std::atomic<bool> video{false}, gameInput{false};
-  std::atomic<int> guide{0}, gameView{0};
+  std::atomic<int> guide{0}, gameView{0}, effects{0};
   std::atomic<int> recall{0};
   std::atomic<int> toggleGuide{0};
   std::atomic<bool> controlsActive{false};
@@ -7314,6 +7327,13 @@ struct PadDesk {
           if (kb.shown()) kb.hide();   /* the hub comes: the keyboard goes */
           continue;
         }
+        if (e.button == pad::Effects) {
+          if (e.kind == pad::Event::Release) {
+            effects++;
+            if (kb.shown()) kb.hide();
+          }
+          continue;
+        }
         const bool down = e.kind != pad::Event::Release, press = e.kind == pad::Event::Press;
         /* ⊙ + Y: the keyboard anywhere; over a game, with the controller taken from it while it is up */
         if (guideDown && press && e.button == pad::Y && kb.linked()) {
@@ -7340,7 +7360,10 @@ struct PadDesk {
         if (!mouseOn) continue;
         lastPad = now, lastEmit = now;
         switch (e.button) {
-          case pad::A: vin.button(BTN_LEFT, down); break;
+          case pad::A:
+            vin.button(BTN_LEFT, down);
+            if (!down) kb.fieldClick();
+            break;
           case pad::B: vin.button(BTN_RIGHT, down); break;
           case pad::Up: if (down) vin.tap(KEY_UP); break;
           case pad::Down: if (down) vin.tap(KEY_DOWN); break;
@@ -7762,7 +7785,8 @@ static int cmdServe(int argc, char **argv) {
   Bandeja bandeja;
   double bandejaIntento = -100.0;
   std::function<void()> lookAtVideosAgain;   /* further down: it needs to know what a game is */
-  auto abrirPanel = [&](bool juegos, const char *como, bool fromPad = false, const std::string &output = {}) {
+  auto abrirPanel = [&](bool juegos, const char *como, bool fromPad = false, const std::string &output = {},
+                        bool effects = false, bool video = false) {
     const pid_t p = ::fork();
     if (p == 0) {
       ::setsid();
@@ -7770,7 +7794,11 @@ static int cmdServe(int argc, char **argv) {
       if (juegos) args.push_back("--juegos");
       if (fromPad) {
         args.push_back("--mando");
-        if (!juegos) args.insert(args.end(), {"--pestana", "0"});
+        if (!juegos && !effects) args.insert(args.end(), {"--pestana", "0"});
+      }
+      if (effects) {
+        if (video) args.insert(args.end(), {"--desde-pastilla", "--video-effects"});
+        else args.insert(args.end(), {"--pestana", "5"});
       }
       if (!output.empty()) args.insert(args.end(), {"--pantalla", output});
       execPanelDeAjustes(args);
@@ -8345,12 +8373,14 @@ static int cmdServe(int argc, char **argv) {
               dry ? "sin ejecutar, --dry" : "ejecutando", cfg.modo.c_str(), cfg.esperaSeg);
   std::fflush(stdout);
 
+  DesktopDepthPreview depthPreview;
+  AtajosGlobales depthKey;
   AtajosGlobales deskKey;   /* (v1.72) the settings' shortcut on the desktop (further down) */
   while (!g_stopServe) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
-      struct pollfd ojea[3] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0}};
-      ::poll(ojea, 3, 200);
+      struct pollfd ojea[] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0}, {depthKey.fd(), POLLIN, 0}};
+      ::poll(ojea, sizeof(ojea) / sizeof(ojea[0]), 200);
       wm.waitAndDispatch(0);
       ov->waitAndDispatch(0);
       /* the compositor sometimes places the layer on another screen: it is checked and redone */
@@ -8429,6 +8459,45 @@ static int cmdServe(int argc, char **argv) {
           else if (!covered) abrirPanel(false, "shortcut");
         }
     }
+    {
+      static double tried = -100.0;
+      static std::string activeBinding;
+      const bool wanted = !dry && (hijo <= 0 || desk) && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
+      if (!wanted && depthKey.abierto()) depthKey.letGo(), tried = now;
+      if (wanted && now - tried >= 3.0) {
+        tried = now;
+        const auto keys = atajos::combos();
+        const auto binding = keys.find("depthcompact");
+        const std::string combo = binding == keys.end() ? std::string() : binding->second;
+        if (depthKey.abierto() && combo != activeBinding) depthKey.cerrar();
+        if (!combo.empty() && !depthKey.abierto()) {
+          std::string err;
+          activeBinding = combo;
+          if (!depthKey.abrir(&err, "depthcompact")) tried = now + 30.0;
+        }
+      }
+      if (depthKey.abierto() && depthKey.pulsados().size() % 2 != 0) {
+        if (desk && hijo > 0) {
+          std::string error;
+          if (!ajuste::escribir({}, {}, {{"profundidad_compacta", "toggle"}}, &error))
+            std::fprintf(stderr, "[depth preview] could not reach the desktop viewer: %s\n", error.c_str());
+        } else {
+          depthPreview.toggle();
+        }
+      }
+      if (hijo > 0 || !wanted) depthPreview.hide();
+      if (depthPreview.visible()) {
+        std::string window, output = cfg.pantalla;
+        for (const WindowInfo &w : wm.windows()) {
+          if (w.active() && w.mapped && !w.minimized()) {
+            window = w.uuid;
+            if (const std::string screen = outputOf(w); !screen.empty()) output = screen;
+            break;
+          }
+        }
+        depthPreview.step(window, output, cfg.modeloVideo == "no" ? std::string() : cfg.modeloVideo, cfg.red);
+      }
+    }
     // The service owns the main hub on the desktop and in managed 2D playback.
     {
       static PadDesk padDesk;
@@ -8491,8 +8560,10 @@ static int cmdServe(int argc, char **argv) {
       reapPanels();
       const bool guideTapped = padDesk.guide.exchange(0) > 0;
       const bool doubleView = padDesk.gameView.exchange(0) > 0 && gameInFront;
-      if ((guideTapped || doubleView) && mainHubGuide && !panelOpen && now - panelSeen > 1.0) {
-        abrirPanel(gameInFront, doubleView ? "View twice" : "central button", true, flatPlayback ? guideScreen : std::string());
+      const bool effectsTapped = padDesk.effects.exchange(0) > 0;
+      if ((guideTapped || doubleView || effectsTapped) && mainHubGuide && !panelOpen && now - panelSeen > 1.0) {
+        abrirPanel(gameInFront && !effectsTapped, effectsTapped ? "Effects button" : doubleView ? "View twice" : "central button",
+                   true, flatPlayback ? guideScreen : std::string(), effectsTapped, flatPlayback);
         panelSeen = now;
       }
     }

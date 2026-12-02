@@ -372,6 +372,7 @@ public:
     bool padCarousel = false;
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
     bool padDeskHints = false;
+    bool compactDepthCard = false, compactDepthMissing = false;
     bool padGuideCollapsed = false;
     bool padDeskVideo = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
@@ -725,6 +726,7 @@ public:
   void nudgeDepth(int delta);
   void nudgePopout(int delta);
   /* the mouse arrives in the window's real pixels and is taken to the virtual space */
+  void setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status);
   void setMouse(float x, float y);
   bool stripSide();   /* (v1.77) the strip of letters goes to the side the mouse is nearer to; true if it changes */
   bool interactive() const { return st_.overlayOn || st_.ask || st_.oemAsk; }
@@ -1096,6 +1098,10 @@ private:
   Rect drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints);
   void drawPadPointer(const float accent[3]);
   void drawDeskHints(int vw, int vh);
+  void drawDepthThumbnail(int vw, int vh);
+  std::vector<uint8_t> depthThumbnail_;
+  int depthThumbW_ = 0, depthThumbH_ = 0;
+  std::string depthStatus_;
   void drawPadKeyboard();
   void padKeep();          /* after the layout: the focus stays on its control, or goes to the nearest one if that one went away */
   void padSetFocus(const PadTarget &t, bool intoView = true);

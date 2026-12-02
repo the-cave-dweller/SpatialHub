@@ -52,6 +52,7 @@ struct Device {
   int fd = -1;
   bool writable = false, taken = false, takeFailed = false;
   bool xboxOrder = false;   /* xpad (and Steam's copy of an Xbox pad) give X and Y the other way round from the spec's north and west */
+  bool effectsShortcut = false;
   std::string path, name;
   bool key[pad::kButtons] = {};
   Axis x, y, z, rz, hatX, hatY, rx, ry;
@@ -85,12 +86,13 @@ struct Device {
 
 /* the evdev code of each logical button; with `east`, A and B swap. Y is always the top one: the spec says BTN_NORTH (hid-playstation's
    triangle, hid-nintendo's X), but xpad sends the Xbox X as BTN_X and Y as BTN_Y, which are the same codes the other way round */
-int buttonOf(int code, bool east, bool xboxOrder) {
+int buttonOf(int code, bool east, const Device &device) {
   switch (code) {
+    case KEY_RECORD: return device.effectsShortcut ? pad::Effects : -1;
     case BTN_SOUTH: return east ? pad::B : pad::A;
     case BTN_EAST: return east ? pad::A : pad::B;
-    case BTN_NORTH: return xboxOrder ? pad::X : pad::Y;
-    case BTN_WEST: return xboxOrder ? pad::Y : pad::X;
+    case BTN_NORTH: return device.xboxOrder ? pad::X : pad::Y;
+    case BTN_WEST: return device.xboxOrder ? pad::Y : pad::X;
     case BTN_TL: return pad::LB;
     case BTN_TR: return pad::RB;
     case BTN_TL2: return pad::LT;
@@ -127,8 +129,8 @@ struct Gamepads::Impl {
     unsigned long keys[(KEY_MAX + 1) / (8 * sizeof(long)) + 1] = {};
     if (ioctl(v.fd, EVIOCGKEY(sizeof keys), keys) >= 0) {
       for (bool &k : v.key) k = false;
-      for (int code = BTN_MISC; code <= BTN_DPAD_RIGHT; code++) {
-        const int b = buttonOf(code, east, v.xboxOrder);
+      for (int code = KEY_RECORD; code <= BTN_DPAD_RIGHT; code++) {
+        const int b = buttonOf(code, east, v);
         if (b >= 0 && ((keys[code / (8 * sizeof(long))] >> (code % (8 * sizeof(long)))) & 1ul)) v.key[b] = true;
       }
     }
@@ -161,6 +163,9 @@ struct Gamepads::Impl {
       v.writable = v.fd >= 0;
       if (v.fd < 0) v.fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
       if (v.fd < 0) continue;   /* not ours (no uaccess): quietly, it is tried again on the next look */
+      input_id identity{};
+      if (ioctl(v.fd, EVIOCGID, &identity) == 0)
+        v.effectsShortcut = identity.bustype == BUS_USB && identity.vendor == 0x0e6f && identity.product == 0x0302;
       char n[256] = {0};
       if (ioctl(v.fd, EVIOCGNAME(sizeof n - 1), n) >= 0) v.name = n;
       {
@@ -252,7 +257,7 @@ struct Gamepads::Impl {
           unite(down);
           edges.step(down, now, out);
         } else if (e.type == EV_KEY) {
-          const int b = buttonOf(e.code, east, v.xboxOrder);
+          const int b = buttonOf(e.code, east, v);
           if (b >= 0 && e.value != 2) v.key[b] = e.value != 0;
         } else if (e.type == EV_ABS) {
           Axis *a = e.code == ABS_X ? &v.x : e.code == ABS_Y ? &v.y : e.code == ABS_HAT0X ? &v.hatX : e.code == ABS_HAT0Y ? &v.hatY

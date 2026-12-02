@@ -1221,6 +1221,16 @@ int cmdAjustes(int argc, char **argv) {
           g_cierraPanel = 1;   /* the controller goes back to the game on leaving, once nothing is held */
           break;
         }
+        if (e.button == pad::Effects && e.kind == pad::Event::Release && !padGiveIdle) {
+          if (st.pestana != 5 && ((size_t)5 >= st.pestanaGris.size() || !st.pestanaGris[5])) {
+            if (!padHere) padEngage(true, "Effects button");
+            prefs::efectosDe(sobreVideoPanel ? efectos::kVideos : juegoActual.empty() ? "*" : juegoActual);
+            st.pageFrom = st.pestana;
+            openTab(5);
+            repintar = true;
+          }
+          continue;
+        }
         /* A let go with the stick's pointer: the mouse button goes up where the pointer is now (a drag ends there) */
         if (padPointerDown && e.button == pad::A && e.kind == pad::Event::Release) {
           ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);

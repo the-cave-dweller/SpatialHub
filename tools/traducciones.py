@@ -1606,6 +1606,9 @@ T = {
 "Volumen": ("Volume", "Volume", "Lautstärke", "音量", "音量"),
 "Navegar": ("Navigate", "Naviguer", "Navigieren", "导航", "移動"),
 "Se aplican a cada cuadro del vídeo en el visor": ("Applied to each video frame in the viewer", "Appliqués à chaque image de la vidéo dans la visionneuse", "Auf jedes Videobild im Viewer angewendet", "应用于查看器中的每一帧视频", "ビューアで動画の各フレームに適用されます"),
+"Vista compacta de profundidad": ("Compact depth preview", "Aperçu compact de la profondeur", "Kompakte Tiefenvorschau", "紧凑深度预览", "奥行きのコンパクト表示"),
+"No hay mapa de profundidad": ("No depth map available", "Carte de profondeur indisponible", "Keine Tiefenkarte verfügbar", "没有可用的深度图", "奥行きマップがありません"),
+"Preparando la vista de profundidad…": ("Preparing the depth preview…", "Préparation de l’aperçu de la profondeur…", "Tiefenvorschau wird vorbereitet…", "正在准备深度预览…", "奥行きプレビューを準備中…"),
 }
 
 from traducciones_ru import RU

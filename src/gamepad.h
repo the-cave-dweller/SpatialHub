@@ -29,7 +29,7 @@ namespace pad {
 
 /* The buttons by their place, with the Xbox names: A is the bottom one of the four, B the right one (the physical X and Y are
    not told apart: xpad and hid-playstation give their codes the other way round, so nothing important hangs on them) */
-enum Button { A, B, X, Y, LB, RB, LT, RT, View, Menu, Guide, L3, R3, Up, Down, Left, Right, kButtons };
+enum Button { A, B, X, Y, LB, RB, LT, RT, View, Menu, Guide, L3, R3, Up, Down, Left, Right, Effects, kButtons };
 
 struct Event {
   Button button;
@@ -163,7 +163,7 @@ private:
 
 /* A name for the log: "A", "Guide", "Up"... */
 inline const char *name(int b) {
-  static const char *const k[kButtons] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "Guide", "L3", "R3", "Up", "Down", "Left", "Right"};
+  static const char *const k[kButtons] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "Guide", "L3", "R3", "Up", "Down", "Left", "Right", "Effects"};
   return b >= 0 && b < kButtons ? k[b] : "?";
 }
 inline const char *kindName(Event::Kind k) { return k == Event::Press ? "press" : k == Event::Repeat ? "repeat" : "release"; }
