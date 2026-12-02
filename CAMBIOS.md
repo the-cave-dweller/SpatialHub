@@ -224,11 +224,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   estaban calientes, el del rastreo y **31 ayudantes de OpenCV a ~30 % cada uno**, girando entre cuadro y cuadro de la cámara (un
   tercio en el kernel, ~25.000 cambios de contexto involuntarios por segundo cada uno). OpenCV de Arch reparte con TBB y, sin que
   nadie le diga cuántos, usa uno por hilo del procesador (32 en un 9950X3D) para cada pasada de YuNet: dos por cuadro, a 60 por
-  segundo. La red de profundidad no era: va por la gráfica. Ahora el rastreo le pide a OpenCV **4 hilos** (lo dice el registro:
-  `[rastreo] OpenCV in 4 threads`; `OPENCV_FOR_THREADS_NUM` lo cambia sin compilar). El mismo trabajo aparte, a 60 cuadros por
+  segundo. La red de profundidad no era: va por la gráfica. Ahora el rastreo le pide a OpenCV **2 hilos** (lo dice el registro:
+  `[rastreo] OpenCV in 2 threads`; `OPENCV_FOR_THREADS_NUM` lo cambia sin compilar). El mismo trabajo aparte, a 60 cuadros por
   segundo: con 32 hilos 975 % y 6,9 ms por cuadro; con 4, **119 % y 5,2 ms** (más rápido); con 2, 80 % y 6,7 ms; con 1, 70 % y
-  11,8 ms. Con el rastreador de verdad (`odysseyvk ctl track --repetir`, 600 cuadros de cámara): de 74 s de CPU a 10 s, y las
-  600 poses salen idénticas. Vale también para la sesión 3D y `headstream`. **Sin ver en tu monitor:** falta mirar `top` y las
+  11,8 ms. Con el rastreador de verdad (`odysseyvk ctl track --repetir`, 600 cuadros de cámara, con 4 hilos): de 74 s de CPU a
+  10 s, y las 600 poses salen idénticas. Vale también para la sesión 3D y `headstream`. **Sin ver en tu monitor:** falta mirar `top` y las
   carátulas con el Full 3D instalado.
   - Rodolfo: «y esto es mas eficiente que mi rastreo de cabeza inicial?». MEDIDO con los mismos 600 cuadros a 60 por segundo,
     cada versión del rastreador con 32 y con 4 hilos: el primero (23 nov) y el de la v0.55 (25 nov, el primero que veía la cara
@@ -237,6 +237,15 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     de ahora es unas 7 veces más barato que el inicial tal como iba, con cuadros igual de rápidos (5,2 ms de mediana).
   - `OPENCV_FOR_THREADS_NUM` lo lee ahora el propio rastreo: OpenCV con TBB no la mira al arrancar (con 4 seguía en 32), y con
     ella puesta el primer arreglo se saltaba.
+  - Rodolfo: «si se puede optimizar hazlo». MEDIDO en un solo hilo, un cuadro son ~10,3 ms de trabajo: decodificar el MJPG 1,3 y
+    el YuNet de cada vista 4,3; el rastreo fino, casi nada. Con 4 hilos gastaba ~17 ms de CPU por cuadro: lo demás era esperar.
+    Con **2 hilos** queda en ~12 ms, y la vista se encoge en gris antes de pasarla a color (los mismos bytes, la mitad de trabajo
+    en esa etapa). Las dos vistas a la vez, un hilo cada una, no ganaban (62 % y 6,2 ms) y complicaban el código. Con el código
+    del rastreador, a 60 por segundo y tres vueltas: main 692–856 % y 5,6–7,8 ms por cuadro; el inicial (v0.55) 685–779 % y
+    6,5–7,0 ms; con 4 hilos 101–112 % y 4,8–5,2 ms; **ahora 70–75 % y 6,0–6,7 ms**: unas 10 veces menos CPU que el inicial y
+    que main, con el cuadro tan rápido como siempre (1 ms más lento que con 4 hilos; `OPENCV_FOR_THREADS_NUM=4` lo devuelve).
+    Las 600 poses, idénticas. Bajar de ahí ya es cambiar el rastreo (YuNet en una sola vista o en menos cuadros) y pide una
+    grabación con movimiento (`odysseyvk ctl track --grabar`, sin sesión 3D abierta).
 - Para la notificación que parpadeó («mi notificación parpadeó», «de serein»): MEDIDO, no entra en la lista de ventanas de KWin
   (3 minutos vigilando, siempre las mismas 15), así que no movía las demás; en esos minutos el visor contó una vez «1 vídeo». El
   Full 3D mode dice ahora en el registro cuándo toma algo por un vídeo (con su caja y su ventana) y qué ventanas entran y salen
