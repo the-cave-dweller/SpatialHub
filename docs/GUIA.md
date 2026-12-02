@@ -1000,6 +1000,46 @@ servicio mantiene apagado su *Guide Button Focuses Steam* (`Controller_CheckGuid
 `~/.local/state/odysseyvk/steam/`); «Devolver el botón central a Steam» (`guia_a_steam = si`) o `mando = no` se lo devuelven, y
 `odysseyvk integraciones guia [hub|steam]` lo hace en el momento. Sin sesión, ese botón abre el hub (el panel con el mando).
 
+### En el escritorio: el ratón y el teclado (desde 2.0)
+
+Sin un juego ni Big Picture delante, el mando es también el **ratón del escritorio** (un ratón y un teclado propios, por uinput,
+que KWin toma como unos más): el stick derecho mueve el puntero (lento cerca del centro y rápido al fondo), `A` y `B` son sus
+botones (`A` mantenido arrastra), los gatillos desplazan, la cruceta son las flechas, `≡` es Intro y Vista es Escape. Con un
+juego de Steam, gamescope o Big Picture, el mando es solo suyo. Al empezar a usarlo, sus botones salen en una columna en el borde
+derecho, encima de los paneles, y se van a los 8 s; `X` la trae de nuevo en cualquier momento. Se va también al tocar el ratón o
+el teclado. `mando_raton = no` apaga el ratón y `mando_columna = no` la columna.
+
+El **teclado en pantalla** es el teclado virtual de KDE (el método de entrada de KWin): sale al elegir con `A` un campo de
+texto, o con `Y` en cualquier lado, solo si el mando es lo último que se usó (con el ratón o el teclado de verdad no estorba).
+Va abajo y KWin sube o acorta la ventana para que el campo quede a la vista; a una a pantalla completa no la toca y el teclado va
+encima. Con `teclado_lugar = campo` va junto al campo, debajo de la línea donde se escribe (encima si abajo no cabe): depende de
+lo que diga cada programa de su cursor, y algunos navegadores lo dicen mal. En un programa sin campos propios (un juego, uno de
+XWayland) va siempre abajo. Como el de un
+teléfono: `ñ`, la vocal con tilde manteniendo su tecla (la letra chica de la esquina), mayúscula al empezar una frase, `?123`
+y `=\<` para números y signos, flechas para mover el cursor, y en ruso, el alfabeto ruso con el globo para pasar al latino.
+
+| Botón | En el teclado |
+|---|---|
+| Cruceta / stick izquierdo | el anillo, de tecla en tecla |
+| `A` | escribe la tecla (mantenida, su otra letra) |
+| `B` | borra (mantenido, sigue borrando) |
+| `X` | espacio |
+| `LB` | mayúscula (dos veces seguidas, fija) |
+| `RB` | letras ↔ números y signos |
+| `≡` | Intro |
+| `Y` / Vista | lo oculta |
+
+El ratón y un dedo también lo usan. **Sobre un juego**, `⊙ + Y` lo saca y el juego no recibe el mando mientras está a la vista
+(el mismo agarre que el hub); al ocultarlo vuelve al juego en cuanto no se aprieta nada. Lo escrito le llega al juego como
+teclas: una letra que no tenga la distribución del teclado no llega así.
+
+**El menú del mando**: la tesela **Mando** de la barra de abajo del hub abre hacia arriba todo lo del mando: el botón central
+abre el hub, elegir con A o con B, devolver el botón central a Steam, el mando como ratón, sus botones en el borde, el teclado
+en pantalla, y el teclado abajo o junto al campo. Las de un par llevan la marca redonda; las que no hacen nada por otra apagada
+salen en gris. «Teclado en pantalla» (`teclado_mando`): de fábrica se pone solo si KDE no tiene otro teclado virtual; encendido ahí sustituye al que haya y al
+apagarlo vuelve ese (`~/.local/state/odysseyvk/teclado-anterior`). Su lanzador es `~/.local/share/applications/odysseyvk-teclado.desktop`
+(`odysseyvk keyboard`), y KWin lo arranca solo.
+
 ## Servicio que arranca con la sesión
 
 `install.sh` activa una unidad de **systemd de usuario** que se levanta con la sesión gráfica y se

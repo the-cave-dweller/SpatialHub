@@ -86,6 +86,7 @@ public:
        painting (the panel's) paints them. */
     std::shared_ptr<const std::vector<uint8_t>> img;
     int imgW = 0, imgH = 0;
+    bool cursores = false;   /* (2.0) Opciones of the cursor: each one with its picture (the desktop's arrow, the hub's, the controller's round one) */
     std::string letter;      /* (v1.74) a Seccion of Juegos by name: its letter, which goes in the strip */
     bool favourite = false;  /* (v1.75) its star is lit */
     bool hidden = false;     /* (v1.74) a cover of the hidden ones: its eye brings it back */
@@ -324,6 +325,10 @@ public:
     int teselaMenu = -1;
     std::vector<std::string> menuOpciones;
     std::vector<bool> menuMarcadas;
+    /* (2.0) Rodolfo: «que las opciones que se contrapongan dejen en gris una a la otra, y añade [...] el redondito»: `menuRedondas` = one
+       of a pair or a group (a round mark; the one not chosen, grey but still chosen with a click); `menuGrises` = off because another one
+       is (grey, and neither the mouse nor the controller's ring reaches it) */
+    std::vector<bool> menuRedondas, menuGrises;
     /* (v1.38) the preview of the FPS box next to its menu (Rodolfo: «que muestre un preview para saber sin tener que salir
        del menu»): the chosen style and the watched rows, drawn by the box's own code with sample FPS */
     bool previewFps = false;
@@ -342,8 +347,30 @@ public:
     /* (1.98) the right stick's pointer, the panel's own (virtual points): the system's may be on another monitor, or hidden */
     bool padPointer = false;
     float padPointerX = 0.0f, padPointerY = 0.0f;
+    /* (2.0) drawn as the cursor chosen for the hub (Rodolfo: «que el gamepad use el cursor que se elija en el hub»): 0 the desktop's arrow,
+       1 the hub's jewel, 2 the round one */
+    int padPointerStyle = 2;
     /* (1.98) Juegos as the controller's carousel (the panel puts it up in padCarouselBox): no ring, and its buttons in the line */
     bool padCarousel = false;
+    /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
+    bool padDeskHints = false;
+    bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
+    bool padDeskKeyboardUp = false; /* the keyboard is up: A, B, Y and Menu are its own, and go dim here (the column stays) */
+    /* (2.0) the controller's on-screen keyboard (src/linux/teclado.cpp, KWin's input method, in a surface of its own): that alone. Its keys
+       as pad_keyboard.h placed them, in canvas points; `padKbBox` the panel, `padKbHide` the button that hides it (for the mouse) */
+    struct PadKey {
+      std::string label, alt;   /* what it shows; the small letter in its corner (held, it writes that one) */
+      int icon = 0;             /* 0 the label; 1 shift, 2 backspace, 3 Enter, 4 left, 5 right, 6 the globe */
+      bool command = false;     /* a key that does not write (darker) */
+      float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+      bool focus = false, lit = false, under = false;   /* the controller's ring; pressed just now; under the mouse */
+      int on = 0;               /* the shift: 1 for the next letter, 2 locked */
+    };
+    bool padKeyboard = false;
+    std::vector<PadKey> padKeys;
+    float padKbBox[4] = {0.0f, 0.0f, 0.0f, 0.0f}, padKbHide[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    bool padKbHideUnder = false;
+    bool padKbSigns = false;        /* RB goes to the letters (it says ABC) instead of the numbers */
     bool padCarouselOk = false;
     std::string padCarouselLetter;   /* the letter of the one in front: the strip at the side marks it, larger (Rodolfo: «que sea mas marcado el scroll») */   /* and Y can bring it: not over a game that is running (Juegos shows only that one), and with 3 games or more */
     int previewStyle = 0;
@@ -926,6 +953,10 @@ private:
       icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   Rect icoAdelante_;   /* (1.98) and → */
+  Rect icoShift_, icoBorrar_, icoIntro_, icoChevronIzq_, icoChevronDer_;   /* (2.0) the on-screen keyboard's keys */
+  Rect icoPuntero_, icoPunteroBorde_;   /* (2.0) the desktop's arrow and its edge, for the cursor's choice */
+  Rect icoJoya_, icoJoyaLuz_, icoJoyaBorde_;   /* (2.0) and the hub's (cursor3d.h): the jewel, its lit facet and its edge */
+  float padGlyph(const std::string &glyph, float x, float cy, float g, bool draw = true);   /* (2.0) a controller button (A, LB, menu...): its width */
   Rect icoGlowLying_, icoGlowStanding_;   /* (1.98) the soft light of the edges' notices */
   float fgAlto_ = 0.0f;   /* (1.98) how tall the frame generation menu is, open or not */
   const Rect &iconoTesela(int k) const;
@@ -1015,6 +1046,8 @@ private:
   void drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]);
   void drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]);
   void drawPadPointer(const float accent[3]);
+  void drawDeskHints(int vw, int vh);
+  void drawPadKeyboard();
   void padKeep();          /* after the layout: the focus stays on its control, or goes to the nearest one if that one went away */
   void padSetFocus(const PadTarget &t, bool intoView = true);
   float padSliderFrac(Hit h) const;   /* where a slider of the pill or its menus is, 0..1 (-1 if it is not one) */

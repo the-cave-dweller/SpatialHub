@@ -9044,6 +9044,20 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     wv.setHudState(rig.hud());
     /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the
        same colour (cursor3d.h) */
+    /* (2.0) its colour now, for the desktop's cursor while the controller is its mouse (the service's DeskCursor): every 2 s, RRGGBB in the
+       state's `acento-cursor` (the service takes it as long as it is fresh) */
+    {
+      static double toldAt = -10.0;
+      if (glfwGetTime() - toldAt >= 2.0) {
+        toldAt = glfwGetTime();
+        float tone[3];
+        ui.hud.cursorAccent(tone);
+        if (FILE *f = std::fopen(rutaEstadoOdyssey("acento-cursor").c_str(), "we")) {
+          std::fprintf(f, "%02x%02x%02x\n", (int)(tone[0] * 255.0f + 0.5f), (int)(tone[1] * 255.0f + 0.5f), (int)(tone[2] * 255.0f + 0.5f));
+          std::fclose(f);
+        }
+      }
+    }
     static bool hubCursor = false;
     if (hubCursor && !Overlay::bigCursor()) {   /* (v1.59) back to the desktop's */
       hubCursor = false;
@@ -9063,7 +9077,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       const double since = ui.mouseTaken >= 0.0 ? glfwGetTime() - ui.mouseTaken : 1e9;
       const bool ring = since < cursor3d::kPulse;
       const int size = cursor3d::sizeFor(fbH);
-      const bool woven = wv.tuning().weave;
+      /* (2.0) the controller's round one (cursor_3d = mando) is not woven: the compositor's, with its picture */
+      const int style = Overlay::cursorStyle();
+      const bool woven = wv.tuning().weave && style != 2;
       bool in = glfwGetWindowAttrib(win, GLFW_HOVERED) != 0;   /* over the pill, or the mouse taken from the game (the veil) */
 #ifdef HAVE_WAYLAND_WM
       if (ui.robando && ui.conVelo && ui.velo) in = ui.velo->ratonEnVelo();
@@ -9076,9 +9092,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (over) wv.setCursor((float)cx, (float)cy, (float)size, rgb, (float)size * 0.13f, ring ? (float)(since / cursor3d::kPulse) : -1.0f);
       else wv.noCursor();
       if (ring && over) ui.inputChanged = true;   /* it is painted while it opens */
-      static int wovenSeen = -1;
+      static int wovenSeen = -1, styleSeen = -1;
       static float shown[3] = {-1.0f, -1.0f, -1.0f};
-      const bool changed = again || rgb[0] != shown[0] || rgb[1] != shown[1] || rgb[2] != shown[2];
+      const bool changed = again || style != styleSeen || rgb[0] != shown[0] || rgb[1] != shown[1] || rgb[2] != shown[2];
+      styleSeen = style;
 #ifdef HAVE_WAYLAND_WM
       if (ui.velo) {
         ui.velo->cursorColour(rgb);
@@ -9090,7 +9107,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         static GLFWcursor *jewel = nullptr;
         float sx = 1.0f, sy = 1.0f;
         glfwGetWindowContentScale(win, &sx, &sy);
-        cursor3d::Image im = cursor3d::draw((int)std::lround((double)size / std::max(1.0f, sx)), rgb);
+        const int px = (int)std::lround((double)size / std::max(1.0f, sx));
+        cursor3d::Image im = style == 2 ? cursor3d::drawDot(px, rgb) : cursor3d::draw(px, rgb);
         for (size_t k = 0; k + 3 < im.bgra.size(); k += 4) {   /* GLFW wants RGBA, not premultiplied */
           const int a = im.bgra[k + 3];
           std::swap(im.bgra[k], im.bgra[k + 2]);
