@@ -1969,8 +1969,8 @@ struct Overlay::Impl {
       tilePressed = sub, tileX = ratonX;
       return;
     }
-    if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack) {   /* (v1.76, v1.77) */
-      golpes.push_back({(int)h, -1, 0, 0.0f, true});
+    if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack || h == Hud::HitPanelPage) {   /* (v1.76, v1.77; 2.2 the pages' buttons) */
+      golpes.push_back({(int)h, -1, sub, 0.0f, true});
       sucio = true;
       return;
     }

@@ -5677,6 +5677,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
                     «que la pestaña de wallpapers solo aparezca al activarlos» */
                  st.onDesktop && !st.pantallas.empty() && v.fondos && desktopCan() ? std::string(idioma::tr("Fondos")) : std::string()};
   st.ordenPestanas = panellayout::tabOrder(tabsOrder());   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
+  /* (2.2) Efectos and Fondos are pages opened by a button beside a tab's title, not tabs (Hud::State::pageButtons): Efectos from Juegos, and
+     over a video, where Juegos is in grey, from 3D and from Reescalado; Fondos, where it can be, from 3D and from Ajustes */
+  st.pageButtons.clear();
+  if (g_sobreVideo) st.pageButtons.push_back({0, 5}), st.pageButtons.push_back({2, 5});
+  else st.pageButtons.push_back({1, 5});
+  if (!st.pestanas[6].empty()) st.pageButtons.push_back({0, 6}), st.pageButtons.push_back({3, 6});
   st.sinRedPanel = v.expSinRed == "si" || v.expSinRed == "suelo" || v.expSinRed == "imagen";
   /* (v1.59) over a game left in the OEM mode, its purple */
   st.oemPanel = !depthGameKey().empty() && depthmem::modeOf(depthGameKey()) == "oem";
@@ -6096,7 +6102,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     if (desktopCan()) {   /* (1.98) */
       Hud::ItemPanel fo;
       fo.tipo = Hud::ItemPanel::Interruptor, fo.rotulo = idioma::tr("Fondos y salvapantallas");
-      fo.ayuda = idioma::tr("Activa la pestaña Fondos: un vídeo de fondo y salvapantallas. Apagado, el fondo del sistema y ninguno.");
+      fo.ayuda = idioma::tr("Activa Fondos, con su botón junto al título de 3D y de Ajustes: un vídeo de fondo y salvapantallas. Apagado, el fondo del sistema y ninguno.");
       fo.valor = v.fondos;
       pon(fo, "fondos");
     }
