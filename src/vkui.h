@@ -287,6 +287,7 @@ public:
       }
     };
     HazDepura hazDepura;
+    double crtAutoHz = 0.0;
     /* (v1.18) the pill of a screen without 3D (Rodolfo: «ya sin el modo 3d tambien escrube un pill hub para operar todo lo
        de los shaders y el framegen»): instead of the 3D's part it carries the cross (close it), the Efectos switch, the
        frame generation (fewer, turn on or off, more) and the gear. The viewer runs without weave, lens or tracking */
@@ -1078,6 +1079,7 @@ private:
   Rect btnPeli_;   /* (v1.18) «Movie Mode» */
   Rect p2dCerrar_, p2dEfectos_, p2dRend_, p2dFg_, p2dFgMenos_, p2dFgMas_;   /* (v1.18) the pill without 3D */
   void dibujaPastilla2D(int vw, const float accent[3], const float ink[4], const float dim[4]);
+  void drawCrtRefresh(const float ink[4]);
   Rect btnPre_[3];   /* the presets of the bolt's menu */
   /* the bolt's button on the pill, its dropped menu and the tracks of its four sliders */
   Rect btnRayo_, menuRend_, rendTrack_[4], rendFila_[4];

@@ -22,6 +22,7 @@
      shaderbeam = si|no   shaderbeam.modo = crt|bfi   shaderbeam.hz = 60   shaderbeam.ganancia = 0.5
      shaderbeam.gamma = 2.2   shaderbeam.barrido = 1 (0 none, 1 top→bottom, 2 bottom→top, 3 left→right, 4 right→left)
      shaderbeam.auto = si|no (match the active output refresh; `si` without a line)
+     shaderbeam.timing = output|manual|bfi (an intentional choice with the new automatic mode)
      shaderbeam.monitor = si|no (legacy setting, kept for older versions) */
 #include <cmath>
 #include <cstdint>
@@ -32,6 +33,8 @@ enum Modo { Apagado = 0, Crt = 1, BfiSimple = 2 };
 
 struct Ajustes {
   bool puesto = false;      /* its switch in the Effects tab */
+  bool enabledChoice = false;  /* the profile contains a ShaderBeam switch value */
+  bool timingChoice = false;
   int modo = Crt;           /* Crt or BfiSimple */
   float hz = 60.0f;         /* the Hz of the simulated CRT: the game's frames per second */
   float ganancia = 0.5f;    /* ShaderBeam's "Gain vs Blur": 1 = the usual brightness (the bright pixels without less trail) */
@@ -41,6 +44,16 @@ struct Ajustes {
   bool automatico = true;
   bool monitor = true;
   bool followsOutput() const { return automatico && modo == Crt; }
+  Ajustes forOutput(bool defaultOn, bool variableRefresh) const {
+    Ajustes result = *this;
+    if (!enabledChoice) result.puesto = defaultOn;
+    if (!timingChoice) {
+      result.modo = Crt;
+      result.automatico = true;
+    }
+    if (variableRefresh) result.puesto = false;
+    return result;
+  }
   // The source-cadence scheduler is disabled. Automatic CRT now uses the fixed-rate path.
   bool porSiSolo() const { return false; }
   bool operator==(const Ajustes &o) const {

@@ -219,7 +219,7 @@ static bool leerArchivo(const std::string &ruta, Ajustes &a) {
   a = Ajustes{};
   std::vector<std::string> orden, apagados;
   std::map<std::string, Efecto> porNombre;
-  std::string l;
+  std::string l, beamTiming;
   while (std::getline(f, l)) {
     l = strTrim(l);
     if (l.empty() || l[0] == '#') continue;
@@ -228,13 +228,17 @@ static bool leerArchivo(const std::string &ruta, Ajustes &a) {
     const std::string k = strTrim(l.substr(0, ig)), v = strTrim(l.substr(ig + 1));
     if (k == "puestos") a.puestos = v == "si" || v == "1" || v == "true";
     /* (v1.18) ShaderBeam (haz.h), before the «Effect.Value» part */
-    else if (k == "shaderbeam") a.haz.puesto = v == "si" || v == "1" || v == "true";
+    else if (k == "shaderbeam") {
+      a.haz.enabledChoice = true;
+      a.haz.puesto = v == "si" || v == "1" || v == "true";
+    }
     else if (k == "shaderbeam.modo") a.haz.modo = v == "bfi" ? haz::BfiSimple : haz::Crt;
     else if (k == "shaderbeam.hz") a.haz.hz = haz::topar(numeroDe(v, a.haz.hz), haz::kHzMin, haz::kHzMax);
     else if (k == "shaderbeam.ganancia") a.haz.ganancia = haz::topar(numeroDe(v, a.haz.ganancia), haz::kGananciaMin, haz::kGananciaMax);
     else if (k == "shaderbeam.gamma") a.haz.gamma = haz::topar(numeroDe(v, a.haz.gamma), haz::kGammaMin, haz::kGammaMax);
     else if (k == "shaderbeam.barrido") a.haz.barrido = (int)haz::topar(numeroDe(v, (float)a.haz.barrido), 0.0f, 4.0f);
     else if (k == "shaderbeam.auto") a.haz.automatico = !(v == "no" || v == "0" || v == "false");   /* (v1.70) */
+    else if (k == "shaderbeam.timing") beamTiming = v;
     else if (k == "shaderbeam.monitor") a.haz.monitor = !(v == "no" || v == "0" || v == "false");   /* (v1.71) */
     else if (k == "shaderbeam.depura") a.haz.depura = v == "si" || v == "1" || v == "true";
     else if (k == "effects") orden = partir(v, ':');
@@ -242,6 +246,11 @@ static bool leerArchivo(const std::string &ruta, Ajustes &a) {
     else if (const size_t at = k.find('@'); at != std::string::npos && at > 0) porNombre[k.substr(0, at)].defs.push_back({k.substr(at + 1), v});
     else if (const size_t pt = k.find('.'); pt != std::string::npos && pt > 0) porNombre[k.substr(0, pt)].valores.push_back({k.substr(pt + 1), v});
     /* `CRT = /path/CRT.fx` (vkBasalt's way): the path is not needed, it is looked up by name in the folder */
+  }
+  if (beamTiming == "output" || beamTiming == "manual" || beamTiming == "bfi") {
+    a.haz.timingChoice = true;
+    a.haz.modo = beamTiming == "bfi" ? haz::BfiSimple : haz::Crt;
+    if (beamTiming != "bfi") a.haz.automatico = beamTiming == "output";
   }
   for (const std::string &n : orden) {
     Efecto e = porNombre.count(n) ? porNombre[n] : Efecto{};
@@ -258,7 +267,7 @@ Ajustes cargar(const std::string &appid) {
     a.propio = true;
     return a;
   }
-  if (appid == kVideos) {   /* (v1.18) the videos, apart: without their own, the defaults turned off (not the games') */
+  if (appid == kVideos || appid == kDesktop) {
     a = deFabrica();
     a.puestos = false, a.propio = true;
     return a;
@@ -269,7 +278,8 @@ Ajustes cargar(const std::string &appid) {
 
 static bool guardarEn(const std::string &ruta, const std::string &deQuien, const Ajustes &a, std::string *err);
 bool guardar(const std::string &appid, const Ajustes &a, std::string *err) {
-  return guardarEn(rutaAjustes(appid), appid.empty() ? std::string("of all the games") : appid == kVideos ? std::string("of the videos") : "of game " + appid, a, err);
+  return guardarEn(rutaAjustes(appid), appid.empty() ? "of all the games" : appid == kVideos ? "of the videos" :
+                   appid == kDesktop ? "of the desktop" : "of game " + appid, a, err);
 }
 static bool guardarEn(const std::string &ruta, const std::string &deQuien, const Ajustes &a, std::string *err) {
   std::error_code ec;
@@ -280,9 +290,14 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
   /* (v1.18) ShaderBeam (haz.h) */
   {
     char t[280];
-    std::snprintf(t, sizeof t, "shaderbeam = %s\nshaderbeam.modo = %s\nshaderbeam.hz = %.1f\nshaderbeam.ganancia = %.2f\n"
+    if (a.haz.enabledChoice) o << "shaderbeam = " << (a.haz.puesto ? "si" : "no") << '\n';
+    if (a.haz.timingChoice) {
+      const char *timing = a.haz.modo == haz::BfiSimple ? "bfi" : a.haz.automatico ? "output" : "manual";
+      o << "shaderbeam.timing = " << timing << '\n';
+    }
+    std::snprintf(t, sizeof t, "shaderbeam.modo = %s\nshaderbeam.hz = %.1f\nshaderbeam.ganancia = %.2f\n"
                                "shaderbeam.gamma = %.2f\nshaderbeam.barrido = %d\nshaderbeam.auto = %s\nshaderbeam.monitor = %s\n",
-                  a.haz.puesto ? "si" : "no", a.haz.modo == haz::BfiSimple ? "bfi" : "crt", (double)a.haz.hz,
+                  a.haz.modo == haz::BfiSimple ? "bfi" : "crt", (double)a.haz.hz,
                   (double)a.haz.ganancia, (double)a.haz.gamma, a.haz.barrido, a.haz.automatico ? "si" : "no", a.haz.monitor ? "si" : "no");
     o << t;
     if (a.haz.depura) o << "shaderbeam.depura = si\n";   /* the debug view: only written when on */

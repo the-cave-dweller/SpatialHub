@@ -1875,13 +1875,13 @@ void VkWeave::uboDelAfinado(uint8_t *dst) const {
 }
 
 /* (v1.18) ShaderBeam (haz.h) */
-void VkWeave::ponerHaz(const haz::Ajustes &settings, double hzPanel) {
+bool VkWeave::ponerHaz(const haz::Ajustes &settings, double hzPanel) {
   haz::Ajustes a = settings;
   if (a.followsOutput() && std::isfinite(hzPanel) && hzPanel > 0.0) a.hz = (float)hzPanel;
   /* (v1.25) the BFI, in whole refreshes. (v1.70) By itself, the Hz are the drive's */
   const float n = a.followsOutput() ? 1.0f : haz::refrescosDe(a.modo, hzPanel, a.hz);
   const bool antes = hazEncendido();
-  if (a == haz_ && n == hazN_ && hzPanel == hazHzPanel_) return;
+  if (a == haz_ && n == hazN_ && hzPanel == hazHzPanel_) return false;
   /* the slider is followed at once; only going aside and coming back is little by little */
   if (a.porSiSolo() && haz_.porSiSolo() && a.ganancia != haz_.ganancia && !hazDrive_.aside) hazLuz_ = a.ganancia;
   haz_ = a;
@@ -1901,6 +1901,7 @@ void VkWeave::ponerHaz(const haz::Ajustes &settings, double hzPanel) {
   else if (antes)
     std::printf("[shaderbeam] apagado\n");
   std::fflush(stdout);
+  return true;
 }
 
 /* (v1.70) */

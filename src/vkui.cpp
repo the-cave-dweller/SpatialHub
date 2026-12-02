@@ -1334,6 +1334,21 @@ void Hud::nudgeDepth(int d) {   /* (v1.48) in the OEM mode, its bar: 5 points at
 }
 void Hud::nudgePopout(int d) { st_.popout = std::max(-50, std::min(50, st_.popout + d)); }
 
+void Hud::drawCrtRefresh(const float ink[4]) {
+  if (!(st_.crtAutoHz >= 30.0 && st_.crtAutoHz <= 1000.0)) return;
+  const int centihertz = (int)std::lround(st_.crtAutoHz * 100.0);
+  char rate[16];
+  if (centihertz % 100 == 0) std::snprintf(rate, sizeof rate, "%d", centihertz / 100);
+  else std::snprintf(rate, sizeof rate, "%d%c%02d", centihertz / 100, idioma::decimal(), centihertz % 100);
+  const std::string label = idioma::trf("CRT · {} Hz", {rate});
+  const float size = 12.0f, height = 26.0f, width = textWidth(label, size) + 20.0f;
+  const float left = pillPanel_.x - width - 8.0f;
+  const Rect badge = left >= 8.0f ? Rect{left, (pillPanel_.h - height) * 0.5f, width, height}
+                                 : Rect{pillPanel_.x + 8.0f, pillPanel_.h + 6.0f, width, height};
+  mask9(badge, 0, 7.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+  text(label, badge.x + badge.w * 0.5f, badge.y + (badge.h - size) * 0.5f, size, ink[0], ink[1], ink[2], 0.97f, true);
+}
+
 /* (v1.13) the game's FPS box, with its right edge at `xDer`. (v1.17) With the pill hidden too, in the top right corner and
    against both edges (`orilla`), until it is turned off in the settings (Rodolfo: «no quiero que se esconda, sino que se
    quede al frente y se mueva a la orilla de la pantalla») */
@@ -1364,6 +1379,7 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   panelW_ = pw, panelH_ = ph;
   pillPanel_ = {x0, y0, pw, ph};
   mask9({x0, y0 - 12.0f, pw + 12.0f, ph + 12.0f}, 1, 12.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+  drawCrtRefresh(ink);
   auto light = [](const float *c, float k, float *o) {   /* the colour, towards white: it reads over the dark ground */
     for (int i = 0; i < 3; i++) o[i] = c[i] + (1.0f - c[i]) * k;
   };
@@ -2606,6 +2622,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     const float x0 = (float)vw - pw, y0 = 0.0f;
     pillPanel_ = {x0, y0, pw, ph};
     mask9({x0, y0 - 8.0f, pw + 8.0f, ph + 8.0f}, 1, 8.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+    drawCrtRefresh(ink);
 
     /* (v1.13) DLSS's little box to the left of the pill (Rodolfo: «junto al HUB quiero que en un cuadro pequeño indiques
        los FPS del layer y los del juego»): the frames the game presents and the depths the layer sends per second (with the

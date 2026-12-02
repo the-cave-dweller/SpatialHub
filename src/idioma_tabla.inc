@@ -1577,3 +1577,6 @@
 {"Vista compacta de profundidad", {"Compact depth preview", "Aperçu compact de la profondeur", "Kompakte Tiefenvorschau", "紧凑深度预览", "奥行きのコンパクト表示", "Компактный просмотр глубины"}},
 {"No hay mapa de profundidad", {"No depth map available", "Carte de profondeur indisponible", "Keine Tiefenkarte verfügbar", "没有可用的深度图", "奥行きマップがありません", "Карта глубины недоступна"}},
 {"Preparando la vista de profundidad…", {"Preparing the depth preview…", "Préparation de l’aperçu de la profondeur…", "Tiefenvorschau wird vorbereitet…", "正在准备深度预览…", "奥行きプレビューを準備中…", "Подготовка просмотра глубины…"}},
+{"CRT · {} Hz", {"CRT · {} Hz", "CRT · {} Hz", "CRT · {} Hz", "CRT · {} Hz", "CRT · {} Hz", "ЭЛТ · {} Гц"}},
+{"Apagado mientras Adaptive Sync esté habilitado en el escritorio.", {"Off while Adaptive Sync is enabled on the desktop.", "Désactivé tant qu’Adaptive Sync est activé sur le bureau.", "Aus, solange Adaptive Sync auf dem Desktop aktiviert ist.", "桌面启用 Adaptive Sync 时关闭。", "デスクトップで Adaptive Sync が有効な間はオフになります。", "Отключено, пока на рабочем столе включён Adaptive Sync."}},
+{"Efectos del escritorio Full 3D", {"Full 3D desktop effects", "Effets du bureau Full 3D", "Effekte für den Full-3D-Desktop", "Full 3D 桌面效果", "Full 3D デスクトップのエフェクト", "Эффекты рабочего стола Full 3D"}},

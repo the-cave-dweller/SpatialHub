@@ -3,6 +3,8 @@
 #ifndef ODYSSEY_PANEL_H
 #define ODYSSEY_PANEL_H
 
+#include <chrono>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -17,6 +19,14 @@ enum PanelRotation {
   RotRight = 8
 };
 
+enum class BeamRefreshPolicy { Unknown, Fixed, Variable };
+
+inline BeamRefreshPolicy beamRefreshPolicy(const std::string &vrr) {
+  if (vrr == "Never" || vrr == "incapable") return BeamRefreshPolicy::Fixed;
+  if (vrr == "Always" || vrr == "Automatic") return BeamRefreshPolicy::Variable;
+  return BeamRefreshPolicy::Unknown;
+}
+
 struct PanelState {
   std::string name;
   int modeIndex = 0;              /* index of the active mode in kscreen-doctor's list */
@@ -24,7 +34,7 @@ struct PanelState {
   std::vector<std::pair<int, std::string>> modes; /* index -> "3840x2160@60.00" */
   double scale = 1.0;
   int rotation = RotUnknown;      /* see PanelRotation */
-  std::string vrr;                /* "Always" | "Automatic" | "Never" | "" */
+  std::string vrr;                /* "Always" | "Automatic" | "Never" | "incapable" | "" */
   bool hdr = false;
   /* Logical positions on the desktop (the ones `kscreen-doctor -o` prints under `Geometry:`). They matter because when the
      panel goes to scale 1 its logical area grows 1.5 times and gets on top of the monitor next to it: that shared strip is
@@ -92,6 +102,26 @@ public:
   static int modeNumber(const PanelState &st, const std::string &name);
   /* Name of the output that has a 3840x2160 mode (the G90XF panel). Empty if there is none. */
   static std::string resolveOutput(const std::string &want);
+};
+
+struct BeamDisplay {
+  double hz = 0.0;
+  bool digital = false;
+  BeamRefreshPolicy refresh = BeamRefreshPolicy::Unknown;
+  bool defaultOn() const { return digital && refresh == BeamRefreshPolicy::Fixed; }
+  bool variable() const { return refresh == BeamRefreshPolicy::Variable; }
+};
+
+// The KScreen query can block. Poll its result without holding up the viewer or the panel.
+class BeamDisplayWatch {
+public:
+  BeamDisplay poll(const std::string &connector);
+
+private:
+  std::string connector_, requested_;
+  BeamDisplay current_;
+  std::chrono::steady_clock::time_point next_;
+  std::future<BeamDisplay> probe_;
 };
 
 #endif

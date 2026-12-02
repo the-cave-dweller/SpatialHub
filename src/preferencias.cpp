@@ -48,6 +48,7 @@ extern char **environ;
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "entorno.h"     /* (2.0) where Full 3D mode can be done */
 #include "pantallas.h"   /* (v1.18) the connected screens and which one does 3D */
+#include "panel.h"
 #include "puerto3d.h"    /* (v1.18) the request to port a monitor's 3D */
 #include "plataforma.h"  /* (v1.18) what is asked of the system, through its interface */
 #include "shaderhub.h"    /* (v1.18) ShaderHub's performance mode */
@@ -3961,18 +3962,37 @@ static double hzPanelDelVisor() {
   const double v = it == e.end() ? 0.0 : std::atof(it->second.c_str());
   return v >= 30.0 && v <= 1000.0 ? v : 0.0;
 }
-static std::string hazAutoDicho() {
+static BeamDisplay g_beamDisplay;
+static void updateBeamDisplay(const Hud::State &st) {
+  static BeamDisplayWatch watch;
+  const std::string output = conectorDePantalla(st.pantalla);
+  g_beamDisplay = watch.poll(output);
   struct stat state {};
-  const bool live = ::stat(ajuste::rutaEstado().c_str(), &state) == 0 && std::time(nullptr) - state.st_mtime <= 3;
-  const double hz = live ? hzPanelDelVisor() : 0.0;
-  if (hz > 0.0) return idioma::trf("CRT a {} Hz, los del monitor", {numeroHaz((float)hz, 2)});
+  if (::stat(ajuste::rutaEstado().c_str(), &state) != 0 || std::time(nullptr) - state.st_mtime > 3) return;
+  const auto settings = ajuste::leerEstado();
+  const auto out = settings.find("viewer_output");
+  if (out == settings.end() || out->second != output) return;
+  if (const auto policy = settings.find("beam_desktop_vrr"); policy != settings.end() &&
+      beamRefreshPolicy(policy->second) == BeamRefreshPolicy::Variable)
+    g_beamDisplay.refresh = BeamRefreshPolicy::Variable;
+  if (const auto mode = settings.find("hz_panel"); mode != settings.end()) {
+    const double hz = std::atof(mode->second.c_str());
+    if (hz >= 30.0 && hz <= 1000.0) g_beamDisplay.hz = hz;
+  }
+}
+static std::string hazAutoDicho() {
+  if (g_beamDisplay.hz > 0.0) return idioma::trf("CRT a {} Hz, los del monitor", {numeroHaz((float)g_beamDisplay.hz, 2)});
   return idioma::tr("Sigue el refresco activo del monitor.");
 }
 bool hazALaVista() { return g_hazALaVista; }
 bool debugOnlyInColumn() { return g_debugOnlyInColumn; }
-std::string hazAutoFirma() {
-  const efectos::Ajustes a = efectos::cargar(g_efectosDe == "*" ? std::string() : g_efectosDe);
-  return g_efectosPagina == 1 && a.haz.puesto && a.haz.followsOutput() ? hazAutoDicho() : std::string();
+std::string hazAutoFirma(const Hud::State &st) {
+  if (g_efectosPagina != 1) return {};
+  updateBeamDisplay(st);
+  if (g_beamDisplay.variable()) return "vrr";
+  const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;
+  const haz::Ajustes beam = efectos::cargar(app).haz.forOutput(g_beamDisplay.defaultOn(), false);
+  return beam.puesto ? (beam.followsOutput() ? hazAutoDicho() : "on") : "off";
 }
 template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, Pon &&pon) {
   Hud::ItemPanel s;
@@ -3980,7 +4000,9 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   pon(s, "");
   Hud::ItemPanel p;
   p.tipo = Hud::ItemPanel::Interruptor, p.rotulo = "ShaderBeam", p.valor = h.puesto, p.pildora = true;
-  p.nota = idioma::tr("Mucha menos estela al moverse, a cambio de brillo. Parpadea: cuidado si eres fotosensible");
+  p.apagado = g_beamDisplay.variable();
+  p.nota = idioma::tr(p.apagado ? "Apagado mientras Adaptive Sync esté habilitado en el escritorio."
+                               : "Mucha menos estela al moverse, a cambio de brillo. Parpadea: cuidado si eres fotosensible");
   p.ayuda = idioma::tr("Blur Busters CRT Beam Simulator (Mark Rejhon y Timothy Lottes), como en ShaderBeam (mausimus). Va bien con cine y con juegos o vídeos de cuadros fijos; si ya salen casi tantos cuadros como refrescos tiene el monitor, no hace falta.");
   pon(p, "haz:puesto");
   if (!h.puesto) return;
@@ -4050,15 +4072,19 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
 
 static bool aplicarHaz(const std::string &que, int sub, float frac, std::string *aviso) {
   const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;
+  if (g_beamDisplay.variable()) return false;
   efectos::Ajustes a = efectos::cargar(app);
   haz::Ajustes &h = a.haz;
+  h = h.forOutput(g_beamDisplay.defaultOn(), false);
   std::string dicho;
   const float f = std::clamp(frac, 0.0f, 1.0f);
   if (que == "puesto") {
     h.puesto = !h.puesto;
+    h.enabledChoice = true;
     dicho = idioma::tr(h.puesto ? "ShaderBeam encendido" : "ShaderBeam apagado");
   } else if (que == "auto") {
     h.automatico = !h.automatico;
+    h.timingChoice = true;
     dicho = idioma::tr(h.automatico ? "ShaderBeam: automático" : "ShaderBeam: a mano");
   } else if (que == "depura") {
     h.depura = !h.depura;
@@ -4066,6 +4092,7 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
   } else if (que == "modo") {
     if (sub < 0 || sub > 1) return false;
     h.modo = sub == 1 ? haz::BfiSimple : haz::Crt;
+    h.timingChoice = true;
     dicho = idioma::tr(sub == 1 ? "ShaderBeam: BFI simple" : "ShaderBeam: haz del CRT");
   } else if (que == "hz") {
     h.hz = std::round(haz::kHzMin + f * (haz::hzTope(hzPanelDelVisor()) - haz::kHzMin));   /* (v1.25) up to the monitor's */
@@ -4109,6 +4136,21 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
+  if (g_efectosDe == efectos::kDesktop) {
+    callar = false;
+    lado = 1;
+    updateBeamDisplay(st);
+    const haz::Ajustes beam = efectos::cargar(efectos::kDesktop).haz.forOutput(g_beamDisplay.defaultOn(), g_beamDisplay.variable());
+    st.efectosPuestos = beam.puesto;
+    g_hazALaVista = false;
+    g_debugOnlyInColumn = false;
+    Hud::ItemPanel back;
+    back.tipo = Hud::ItemPanel::Boton, back.rotulo = idioma::tr("Efectos del escritorio Full 3D");
+    back.valorTexto = idioma::tr("Volver"), back.valor = true;
+    pon(back, "efx:volver");
+    filasHaz(beam, false, pon);
+    return;
+  }
   /* (2.2) no «Vista previa» checkbox (before v2.2 it took the panel to its column): with the panel over a game's or a video's 3D, the
      viewer paints it with its effects in the rest of the screen; without one, it is said here */
   /* (v1.18) on a screen without 3D they are chosen and adjusted the same, and where they run today is said */
@@ -4147,7 +4189,11 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   }
   const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;   /* empty: everybody's */
   const std::string nombre = app.empty() ? std::string() : nombreDeJuego(juegos, app);
-  const efectos::Ajustes a = efectos::cargar(app);
+  efectos::Ajustes a = efectos::cargar(app);
+  if (g_efectosPagina == 1) {
+    updateBeamDisplay(st);
+    a.haz = a.haz.forOutput(g_beamDisplay.defaultOn(), g_beamDisplay.variable());
+  }
   st.efectosPuestos = a.puestos;   /* (v1.18) the preview says whether they are off */
   g_hazALaVista = g_efectosPagina == 1 && a.haz.puesto && a.haz.depura;   /* (v1.25) */
   g_debugOnlyInColumn = g_efectosPagina == 1 && st.marco && app == efectos::kVideos;   /* (v1.69) */
@@ -4175,6 +4221,12 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       jv.nota = idioma::tr("Los vídeos llevan los suyos, aparte de los juegos");
       jv.valorTexto = idioma::tr("Efectos"), jv.valor = true;
       pon(jv, std::string("efx:abrir:") + efectos::kVideos);
+    }
+    if (st.full3dCan) {
+      Hud::ItemPanel desktop;
+      desktop.tipo = Hud::ItemPanel::Boton, desktop.rotulo = idioma::tr("Efectos del escritorio Full 3D");
+      desktop.valorTexto = idioma::tr("Efectos"), desktop.valor = true;
+      pon(desktop, std::string("efx:abrir:") + efectos::kDesktop);
     }
     /* over a game: a button to its own */
     if (!g_juegoDelPanel.empty()) {
@@ -4545,6 +4597,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
       return true;
     }
     g_efectosDe = que.substr(6), g_efectosDesdeJuegos = false;
+    if (g_efectosDe == efectos::kDesktop) g_efectosPagina = 1;
     g_pestanaPedida = 5;
     return true;
   }
@@ -6112,6 +6165,11 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       on.tipo = Hud::ItemPanel::Interruptor, on.lado = 2, on.rotulo = "Full 3D", on.valor = true;
       on.ayuda = idioma::tr("Todo el escritorio en 3D en este monitor: la ventana que usas, en la pantalla; las demás, detrás, y tu cabeza las mueve");
       pon(on, "full3d");
+      Hud::ItemPanel desktopEffects;
+      desktopEffects.tipo = Hud::ItemPanel::Boton, desktopEffects.lado = 2;
+      desktopEffects.rotulo = idioma::tr("Efectos del escritorio Full 3D");
+      desktopEffects.valorTexto = idioma::tr("Efectos"), desktopEffects.valor = true;
+      pon(desktopEffects, std::string("efx:abrir:") + efectos::kDesktop);
       auto percent = [](int p) { return std::to_string(p) + " %"; };
       Hud::ItemPanel dp;
       dp.tipo = Hud::ItemPanel::Deslizador, dp.lado = 2, dp.rotulo = idioma::tr("Profundidad entre ventanas");

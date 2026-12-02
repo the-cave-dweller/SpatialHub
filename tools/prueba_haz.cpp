@@ -13,6 +13,8 @@
      g++ -O2 -std=c++17 -Isrc tools/prueba_haz.cpp -o /tmp/prueba_haz && /tmp/prueba_haz
 */
 #include "haz.h"
+#include "panel.h"
+#include "pantallas.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +38,40 @@ static double haz1(double c, double tubo, double N, double raster, double gananc
 int main() {
   const double g = 2.2, ganancia = 0.5;
   int fallos = 0;
+  auto check = [&](bool ok, const char *name) {
+    std::printf("%s %s\n", ok ? "PASS" : "FAIL", name);
+    if (!ok) fallos++;
+  };
+  const haz::Ajustes factory;
+  check(factory.forOutput(true, false).puesto && factory.forOutput(true, false).followsOutput(),
+        "eligible monitors default to automatic CRT");
+  check(!factory.forOutput(false, false).puesto, "ineligible monitors default to off");
+  check(!factory.forOutput(true, true).puesto, "desktop VRR overrides fixed refresh requested by the viewer");
+  haz::Ajustes saved;
+  saved.enabledChoice = true;
+  check(!saved.forOutput(true, false).puesto, "saved off overrides an eligible monitor");
+  saved.puesto = true;
+  saved.automatico = false;
+  check(saved.forOutput(false, false).followsOutput(), "legacy manual timing migrates to automatic CRT");
+  saved.timingChoice = true;
+  check(saved.forOutput(false, false).puesto && !saved.forOutput(false, false).automatico, "saved on and manual mode are kept");
+  check(!saved.forOutput(true, true).puesto && saved.forOutput(true, false).puesto, "VRR suspends without changing the saved choice");
+  check(beamRefreshPolicy("Never") == BeamRefreshPolicy::Fixed && beamRefreshPolicy("incapable") == BeamRefreshPolicy::Fixed,
+        "KScreen reports fixed refresh when VRR is disabled or unsupported");
+  check(beamRefreshPolicy("Automatic") == BeamRefreshPolicy::Variable && beamRefreshPolicy("Always") == BeamRefreshPolicy::Variable,
+        "automatic and always-on VRR suspend CRT Beam");
+  check(beamRefreshPolicy("") == BeamRefreshPolicy::Unknown, "unknown VRR policy is not fixed refresh");
+  pantallas::Pantalla display;
+  check(!pantallas::digitalFlatPanelForBeam(display), "missing EDID is ineligible");
+  display.edid.assign(128, '\0');
+  check(!pantallas::digitalFlatPanelForBeam(display), "analog EDID is ineligible");
+  display.edid[20] = static_cast<char>(0x80);
+  display.nombre = "Odyssey G90XF";
+  check(pantallas::digitalFlatPanelForBeam(display), "digital Odyssey is eligible");
+  display.nombre = "X7149A";
+  check(!pantallas::digitalFlatPanelForBeam(display), "Sun CRT is ineligible with a digital adapter");
+  check(haz::fase(1, 1.0f).cicloNuevo && haz::fase(2, 1.0f).cicloNuevo && haz::hzReales(164.98, 1.0f) == 164.98,
+        "automatic CRT takes every frame at the fractional output refresh");
   std::printf("refrescos por cuadro · la luz media de un ciclo / la de siempre (tiene que dar %.2f) · lo que mas se aparta · pico\n", ganancia);
   for (double hzCrt : {55.0, 60.0, 72.0, 82.5, 100.0}) {
     const float N = haz::refrescosPorCrt(165.0, hzCrt);

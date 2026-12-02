@@ -228,7 +228,7 @@ public:
 
   /* (v1.18) ShaderBeam (haz.h): the simulator of a CRT's beam (or the simple BFI) at the end of the weave, on every refresh.
      `hzPanel` is the panel's (165 on the G90XF). With it on, `frame` counts the refreshes and paints the one due */
-  void ponerHaz(const haz::Ajustes &a, double hzPanel);
+  bool ponerHaz(const haz::Ajustes &a, double hzPanel);
   bool hazEncendido() const { return haz_.puesto && haz_.modo != haz::Apagado; }   /* its switch */
   /* and working: (v1.70) by itself, it waits until the video's pace is known, and steps aside when about as many frames come out as the
      panel has refreshes (the brightness goes back to the usual one and nothing is spent) */
