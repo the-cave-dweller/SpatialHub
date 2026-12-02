@@ -6,6 +6,8 @@
 #include "util.h"
 #include "wm.h"
 
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -165,7 +167,141 @@ Choice of(const std::string &key) {
   return it == all.end() ? Choice{} : it->second;
 }
 
+/* ---- XScreenSaver ---- */
+namespace {
+std::string saversDir() {
+  if (!env("ODYSSEYVK_XSCREENSAVER").empty()) return env("ODYSSEYVK_XSCREENSAVER");   /* tests */
+  for (const char *d : {"/usr/lib/xscreensaver", "/usr/libexec/xscreensaver", "/usr/lib64/xscreensaver", "/usr/lib/x86_64-linux-gnu/xscreensaver"})
+    if (fs::is_directory(d)) return d;
+  return {};
+}
+std::string recordsDir() { return dataHome() + "/odysseyvk/screensavers"; }
+std::string recordLog() { return rutaEstadoOdyssey("wallpaper-recording"); }
+}  // namespace
+
+std::vector<Saver> savers() {
+  std::vector<Saver> out;
+  const std::string dir = saversDir();
+  std::error_code ec;
+  if (dir.empty()) return out;
+  for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (!it->is_regular_file(ec) || ::access(it->path().c_str(), X_OK) != 0 || !saverName(name) || saverLeftOut(name)) continue;
+    const std::string xml = readAll("/usr/share/xscreensaver/config/" + name + ".xml");
+    if (xml.empty() && env("ODYSSEYVK_XSCREENSAVER").empty()) continue;   /* not one of them, but a help of theirs */
+    out.push_back({name, saverLabel(xml, name), !recorded(name).empty()});
+  }
+  std::sort(out.begin(), out.end(), [](const Saver &a, const Saver &b) { return lower(a.label) < lower(b.label); });
+  return out;
+}
+
+bool canRecord() { return inPath("Xvfb") && inPath("ffmpeg"); }
+
+std::string recorded(const std::string &name) {
+  if (!saverName(name)) return {};
+  const std::string p = recordsDir() + "/" + name + ".mp4";
+  return fs::exists(p) ? p : std::string();
+}
+
+Recording recording() {
+  Recording r;
+  struct stat s;
+  if (::stat(recordLog().c_str(), &s) != 0) return r;
+  std::stringstream f(readAll(recordLog()));
+  long began = 0;
+  std::string end;
+  if (!(f >> r.name >> began)) return r;
+  if (f >> end) r.ended = true, r.good = end == "done";
+  const double part = (double)(::time(nullptr) - began) / (double)(kSaverSeconds + kSaverBlend + 6);
+  r.percent = r.ended ? 100 : (int)std::min(99.0, 100.0 * part);
+  if (!r.ended && part > 4.0) return {};                          /* it was cut */
+  if (r.ended && ::time(nullptr) - s.st_mtime > 20) return {};   /* it has already been said */
+  return r;
+}
+
+/* the X server without a screen, the screen saver in it, with a home of its own (it must not read pictures, nor the network, nor the settings of the
+   real one), and what records it; all of them go away at the end */
+bool record(const std::string &name, std::string *err) {
+  const std::string dir = saversDir();
+  auto fail = [&](const char *why) {
+    if (err) *err = why;
+    return false;
+  };
+  if (const Recording r = recording(); r.percent >= 0 && !r.ended) return fail("one is already being recorded");
+  if (dir.empty() || !saverName(name) || ::access((dir + "/" + name).c_str(), X_OK) != 0) return fail("it is not installed");
+  if (!canRecord()) return fail("Xvfb and ffmpeg are needed");
+  std::error_code ec;
+  fs::create_directories(recordsDir(), ec);
+  const std::string log = recordLog(), home = rutaEstadoOdyssey("screensaver-home"), to = recordsDir() + "/" + name + ".mp4", part = recordsDir() + "/." + name + ".part.mp4";
+  fs::create_directories(home, ec);
+  std::ofstream(home + "/.xscreensaver") << "grabDesktopImages: False\nchooseRandomImages: False\ntextMode: date\n";
+  const bool caged = inPath("bwrap");
+  const pid_t p = ::fork();
+  if (p < 0) return fail(std::strerror(errno));
+  if (p == 0) {
+    ::setsid();
+    if (::fork() != 0) ::_exit(0);
+    const int null = ::open("/dev/null", O_RDWR);
+    if (null >= 0) ::dup2(null, 0), ::dup2(null, 1), ::dup2(null, 2);
+    {
+      std::ofstream f(log, std::ios::trunc);
+      f << name << " " << (long)::time(nullptr) << "\n";
+    }
+    int display = 90;
+    while (display < 160 && (fs::exists("/tmp/.X11-unix/X" + std::to_string(display)) || fs::exists("/tmp/.X" + std::to_string(display) + "-lock"))) display++;
+    auto run = [](std::vector<std::string> a, bool asIs) {
+      const pid_t c = ::fork();
+      if (c == 0) {
+        if (!asIs) ::setpgid(0, 0);
+        std::vector<char *> v;
+        for (std::string &s : a) v.push_back(s.data());
+        v.push_back(nullptr);
+        ::execvp(v[0], v.data());
+        ::_exit(127);
+      }
+      return c;
+    };
+    const std::string shown = ":" + std::to_string(display);
+    const pid_t x = run({"Xvfb", shown, "-screen", "0", "1920x1080x24", "-nolisten", "tcp", "-noreset"}, false);
+    for (int i = 0; i < 50 && !fs::exists("/tmp/.X11-unix/X" + std::to_string(display)); i++) ::usleep(100000);
+    ::setenv("DISPLAY", shown.c_str(), 1), ::setenv("HOME", home.c_str(), 1), ::unsetenv("WAYLAND_DISPLAY"), ::unsetenv("XDG_CONFIG_HOME");
+    ::setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    std::vector<std::string> order;
+    if (caged) order = {"bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", home, home, "--unshare-net", "--die-with-parent", "--"};
+    order.insert(order.end(), {dir + "/" + name, "-root"});
+    const pid_t saver = run(order, false);
+    ::usleep(4000000);   /* it comes up, and gets going */
+    const pid_t rec = run(saverRecordArgs(display, part), false);
+    int st = 0;
+    ::waitpid(rec, &st, 0);
+    int alive = 0;
+    const bool ran = ::waitpid(saver, &alive, WNOHANG) == 0;   /* one that fell leaves nothing to see */
+    for (pid_t c : {saver, x}) ::kill(-c, SIGTERM), ::kill(c, SIGTERM);
+    ::usleep(500000);
+    for (pid_t c : {saver, x}) ::kill(-c, SIGKILL), ::kill(c, SIGKILL);
+    ::waitpid(x, nullptr, 0);
+    const bool good = ran && WIFEXITED(st) && WEXITSTATUS(st) == 0 && ::rename(part.c_str(), to.c_str()) == 0;
+    ::unlink(part.c_str());
+    {
+      std::ofstream f(log, std::ios::app);
+      f << (good ? "done" : "failed") << "\n";
+    }
+    ::_exit(0);
+  }
+  int st = 0;
+  ::waitpid(p, &st, 0);
+  return true;
+}
+
 std::string keptFile() { return keptPath(); }
+
+std::string systemPicture(const std::string &connector, const std::string &key) {
+  int x = 0, y = 0;
+  std::string said;
+  if (!placeOf(connector, x, y) || !evaluate(lookScript(x, y, of(key).before), &said)) return {};
+  const size_t a = said.find(';'), b = a == std::string::npos ? a : said.find(';', a + 1);
+  return pictureOf(a == std::string::npos ? std::string() : said.substr(a + 1, b == std::string::npos ? b : b - a - 1));
+}
 
 void depth(const std::string &connector, bool on) {
   int x = 0, y = 0;
@@ -184,16 +320,12 @@ bool choose(const std::string &connector, const std::string &key, Choice c, std:
     }
     if (c.on && c.mode != kRelief) {
       if (!putPackage(err)) return false;
-      std::string said, there, picture;
-      if (c.mode != kVideo || !c.file.empty()) {
+      std::string said, there;
+      if (!c.file.empty()) {
         const bool looked = evaluate(lookScript(x, y, c.before), &said);
-        if (const size_t a = said.find(';'); looked && a != std::string::npos) {
-          there = said.substr(0, a);
-          const size_t b = said.find(';', a + 1);
-          picture = said.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
-        }
+        if (const size_t k = said.find(';'); looked && k != std::string::npos) there = said.substr(0, k);
         if (!there.empty() && there != kPackage) c.before = there;
-        if (!looked || !evaluate(applyScript(x, y, c, depth, pictureOf(picture)), nullptr)) {
+        if (!looked || !evaluate(applyScript(x, y, c, depth), nullptr)) {
           if (err) *err = "Plasma did not answer";
           return false;
         }

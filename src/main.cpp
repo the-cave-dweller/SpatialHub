@@ -35,6 +35,8 @@
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
 #include "wallpaper.h"   /* (v1.96) */
+#include "saver.h"       /* (1.98) the screen savers */
+#include "pantallas.h"
 #include "service.h"     /* (v1.95) the service under any init system */
 #include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
 #include "marca.h"       /* (v1.18) SpatialHub and ShaderHub */
@@ -7388,6 +7390,27 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
+    /* (1.98) the screen savers (saver.h), in a thread of their own */
+    if (!dry) {
+      static std::atomic<bool> busy{false};
+      static SaverKeeper keeper;
+      static int keeping = 0;   /* 0 not yet, 1 yes, -1 it cannot be done here */
+      busy = hijo > 0;
+      if (keeping == 0) {
+        std::string why;
+        keeping = keeper.start(
+                      [] {
+                        std::vector<SaverKeeper::Screen> out;
+                        for (const pantallas::Pantalla &p : pantallas::lista()) out.push_back({p.conector, pantallas::keyOf(p.conector), false});
+                        return out;
+                      },
+                      [] { return busy.load(); }, &why)
+                      ? 1
+                      : -1;
+        if (keeping < 0) std::printf("[screensaver] %s\n", why.c_str()), std::fflush(stdout);
+      }
+    }
+
     /* No browser stays full screen without a video. Measured on 24/11 at 20:53: the session closed because the video's
        window left full screen and ONE second later Firefox put it back by itself, so the desktop was taken by a full-screen
        page with nothing to watch. We only do it with the window of a session that closed BECAUSE THE VIDEO LEFT: when one
@@ -9068,6 +9091,13 @@ int main(int argc, char **argv) {
     return hasFlag(argc - 2, argv + 2, "--gl") ? runViewer(o, SourceKind::Capture)
                                                : runViewerVk(o, SourceKind::Capture);
 #endif
+  }
+  if (cmd == "screensaver") {   /* (1.98) saver.h */
+    if (!entorno::desktop(entorno::mira())) {
+      std::fprintf(stderr, "the screen savers cannot be done on this desktop (odysseyvk entorno says why)\n");
+      return 1;
+    }
+    return cmdSaver(argc - 2, argv + 2);
   }
   if (cmd == "test" || cmd == "play" || cmd == "doctor") {
     ViewerOpts o{};

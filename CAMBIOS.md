@@ -43,6 +43,43 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     un segundo monitor a escala 1,25, cambiando la escala con el panel abierto, y con un clic sin mover el ratón tras
     despertarlas. FALTA verlo en el monitor de Rodolfo, con la cámara y sobre un juego.
 
+## Versión 1.98: salvapantallas; el fondo es el del sistema o un vídeo (v1.98)
+
+- Rodolfo: «oh, its screensaver, my bad, change to that», «for the folder, also set a timer to start it», «de fondo de
+  pantalla solo ofrece videos, burbujas y lo demas puro screensaver», «bubbles and moving elements are not wallpapers,
+  they are and must always be screensaver», «o pon fondo de pantalla del sistema para respettarlo, como opcion» y «is a
+  user places a video as wallpaper, they can set a screensaver separately or have the video cover the screen as
+  screensaver».
+  - **Fondo**: el del sistema (de fábrica) o **un vídeo** de `Vídeos/Wallpapers`, con o sin bucle. Las escenas ya no son
+    fondo: el paquete de Plasma solo trae el vídeo.
+  - **Salvapantallas**, por monitor: sale tras 1, 2, 5, 10, 15, 30 o 60 minutos sin usar el equipo y se va en cuanto
+    vuelves. No sale con un vídeo o un juego en marcha (lo que mantiene despierto al equipo cuenta como uso: el protocolo
+    `ext-idle-notify-v1` de KWin). Lo arranca el servicio (`odysseyvk screensaver --output MONITOR`).
+  - **Qué sale**: una escena, el vídeo del fondo a pantalla completa, otro vídeo de la carpeta o uno de **XScreenSaver**
+    grabado (si está instalado). **Detrás**: tus ventanas (lo sólido pasa por delante o por detrás de ellas y los
+    personajes andan por encima), su propio fondo, el fondo del sistema o negro. **Cuántos** y **Velocidad**.
+  - **Vista previa** en el mismo panel: sobre la ventana y moviéndose con lo que cambias, o cubriendo la pantalla hasta que
+    muevas el ratón.
+- Rodolfo: «no descargues directamente todos los fondos al usuario, dales download y remove button, que se descarguen de
+  git» y «solo dale los basicos al usuario, los elegantes». Cada escena es un dibujo aparte ya compilado
+  (`screensavers/`). Con el programa van **burbujas, nieve, estrellas, luces y pelotas**; las demás (**tuberías, tostadores,
+  naves, gnomos, pingüinos, roedores, gatitos y esqueletos bailando**) se bajan del GitHub con su botón **Descargar** y se
+  quitan con **Quitar**. Se comprueban con la lista de `screensavers/1/index` (tamaño y SHA-256) antes de usarlas.
+- Las nuevas:
+  - **Tuberías** que crecen en cinco planos, uno detrás de otro, y pasan de uno a otro con tubos («haz uno de pipes, como
+    los de windows, pero donde los tubos aparezcan en planos aprovechando la profundidad»).
+  - **Tostadores**: los de **FlyingToasters** de XScreenSaver, con sus modelos 3D, libres con el aviso de sus autores (Jamie
+    Zawinski y Baconmonkey; `screensavers/COPYING.toasters`). Los de After Dark no: siguen protegidos.
+  - **Naves que se acercan** desde lejos, sobre estrellas que pasan.
+  - **Pingüinos** entre las ventanas, **roedores en fila** que bajan bajo una hoja, **gatitos** que caen a las ventanas,
+    se van de la pantalla y vuelven, y **esqueletos bailando** como en «The Skeleton Dance» (1929). Un **gatito** y un
+    **esqueleto** se asoman por detrás de una ventana, nunca dos por el mismo lado.
+- Rodolfo: «exclude the full wallpaper and view part from unsupported desktop environments». Fuera de KDE Plasma con KWin
+  no salen ni la pestaña ni la orden.
+- PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
+  XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
+  los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.
+
 ## Versión 1.97: más fondos, y los de escenas se mueven (v1.97)
 
 - **Arreglado**: las escenas de «Fondos» de la 1.96 salían quietas. Su reloj escribía en un objeto que no existía; visto en
