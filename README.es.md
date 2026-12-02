@@ -123,6 +123,8 @@ odysseyvk doctor
 Con una tarjeta de AMD, cambia `onnxruntime-cuda cuda cudnn` por `onnxruntime-rocm`. La orden y el servicio se siguen
 llamando `odysseyvk`, el nombre del proyecto hasta la v1.18.
 
+Fedora, Nobara, openSUSE, Debian 13, Ubuntu: solo las dos últimas órdenes. `./install.sh` ve lo que falta y ofrece instalarlo con dnf, zypper o apt. Ahí el seguimiento de la cabeza necesita OpenCV 4.8 o más y el conversor 2D a 3D va por CPU (el de CUDA es el de Arch). En Bazzite o SteamOS, cuyo sistema es de solo lectura, compila dentro de un distrobox.
+
 ## Qué funciona y dónde
 
 | | |

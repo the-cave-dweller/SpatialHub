@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 #include <cmath>
 #include <mutex>
@@ -171,7 +172,7 @@ struct WindowCapture::Impl {
     Impl *s = static_cast<Impl *>(data);
     if (!s->cast && std::strcmp(iface, "zkde_screencast_unstable_v1") == 0)
       s->cast = static_cast<zkde_screencast_unstable_v1 *>(
-          wl_registry_bind(reg, name, &zkde_screencast_unstable_v1_interface, version < 6u ? version : 6u));
+          wl_registry_bind(reg, name, &zkde_screencast_unstable_v1_interface, std::min({version, 6u, (uint32_t)zkde_screencast_unstable_v1_interface.version})));
     if (s->wantOuts && version >= 4 && std::strcmp(iface, wl_output_interface.name) == 0) {
       s->outs.push_back(std::make_unique<Out>());
       Out *o = s->outs.back().get();
@@ -521,8 +522,15 @@ struct WindowCapture::Impl {
   }
 };
 
+/* (2.0) `serial` is of version 6: only with an XML that has it (and the screencast is asked for no more than its version) */
 const zkde_screencast_stream_unstable_v1_listener WindowCapture::Impl::streamListener = {
-    &Impl::stClosed, &Impl::stCreated, &Impl::stFailed, &Impl::stSerial};
+    &Impl::stClosed,
+    &Impl::stCreated,
+    &Impl::stFailed,
+#ifdef ZKDE_SCREENCAST_STREAM_UNSTABLE_V1_SERIAL_SINCE_VERSION
+    &Impl::stSerial,
+#endif
+};
 
 /* ---------------- public API ---------------- */
 

@@ -2720,7 +2720,7 @@ void alRegistrar(void *dat, struct wl_registry *reg, uint32_t id, const char *if
     re->comp = (struct wl_compositor *)wl_registry_bind(reg, id, &wl_compositor_interface, ver > 1u ? 1u : ver);
 #ifdef HAVE_PLASMA_SHELL
   if (!re->shell && !std::strcmp(iface, "org_kde_plasma_shell"))
-    re->shell = (struct org_kde_plasma_shell *)wl_registry_bind(reg, id, &org_kde_plasma_shell_interface, ver > 5u ? 5u : ver);
+    re->shell = (struct org_kde_plasma_shell *)wl_registry_bind(reg, id, &org_kde_plasma_shell_interface, std::min({ver, 5u, (uint32_t)org_kde_plasma_shell_interface.version}));
 #endif
 }
 void alQuitarRegistro(void *, struct wl_registry *, uint32_t) {}
@@ -2763,7 +2763,12 @@ bool placeAgain(RegionEntrada *re, int x, int y) {
 
 void abrirRegionEntrada(GLFWwindow *win, RegionEntrada *re) {
 #ifdef HAVE_WAYLAND_WM
+#ifdef GLFW_PLATFORM_WAYLAND
   if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) return;  /* viewer on X11: there are no regions there */
+#else
+  /* (2.0) GLFW 3.3 (Ubuntu 24.04, Mint 22, Pop!_OS) has no glfwGetPlatform: its Wayland build is the one with a Wayland display */
+  if (!glfwGetWaylandDisplay()) return;
+#endif
   re->surf = glfwGetWaylandWindow(win);
   struct wl_display *dpy = glfwGetWaylandDisplay();
   if (!re->surf || !dpy) return;
@@ -3348,7 +3353,12 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   /* the app_id, said by us (v1.11): without this KWin takes it from /proc/<pid>/exe, and with `setcap` on the binary the
      process cannot be read (not dumpable). MEASURED 26 Nov: the service did not find the viewer's window, did not lower the
      game and the game stayed on top of the 3D. */
+#ifdef GLFW_WAYLAND_APP_ID
   glfwWindowHintString(GLFW_WAYLAND_APP_ID, "odysseyvk");
+#else
+  /* (2.0) GLFW 3.3 cannot say it: KWin takes it from the executable's name, which is odysseyvk too */
+  std::printf("[ventana] GLFW %d.%d cannot give the window its app_id: KWin takes it from the executable\n", GLFW_VERSION_MAJOR, GLFW_VERSION_MINOR);
+#endif
   /* (v1.17) without auto-iconify: GLFW minimised the viewer on losing the focus (on opening the panel, which keeps the
      keyboard, or on the video being activated), and on bringing it back the swapchain and the capture were redone and the
      browser paused the video. MEASURED in a separate KWin: see «el video quedo activo encima del visor» in main.cpp */

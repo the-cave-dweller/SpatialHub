@@ -1,0 +1,52 @@
+# (2.0) Builds SpatialHub on each popular distribution, in its own container, on every push to main. Rodolfo: «estima qué paquetes se
+# deben meter en otras distros populares», «igual no sé si git pueda compilar por mí». It checks that the code builds there, with what
+# each one packages (install.sh --solo-dependencias installs it), and says which features come in (head tracking, the 2D-to-3D
+# converter). The prebuilt package Arch's users get is still made on Rodolfo's computer (tools/paquete.sh): it has CUDA.
+name: Build on other distributions
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.distro }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.distro }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [archlinux:latest, fedora:latest, debian:trixie, ubuntu:26.04, ubuntu:24.04, opensuse/tumbleweed]
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Package manager up to date, and git
+        shell: sh
+        run: |
+          if command -v pacman >/dev/null; then pacman -Syu --noconfirm --needed git bash
+          elif command -v apt-get >/dev/null; then apt-get update && apt-get install -y git ca-certificates
+          elif command -v dnf >/dev/null; then dnf install -y git
+          elif command -v zypper >/dev/null; then zypper --non-interactive install git bash
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Dependencies (install.sh --solo-dependencias)
+        shell: bash
+        run: ODYSSEYVK_SUDO= bash install.sh --solo-dependencias
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log
+          echo "### ${{ matrix.distro }}" >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^-- (OpenCV|Sin OpenCV|ONNX Runtime|Sin ONNX|Ventana de ajustes)' configure.log | sed 's/^-- /- /' >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Build
+        shell: bash
+        run: cmake --build build -j"$(nproc)"
+
+      - name: It starts
+        shell: bash
+        run: ./build/odysseyvk --version
