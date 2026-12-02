@@ -38,6 +38,7 @@ struct Juego {
   float glow[3] = {0.0f, 0.0f, 0.0f};   /* (v1.72) its cover's own colour (attract.h) */
   int store = 0;           /* (1.98) stores::kSteam, kHeroic, kLutris or kFaugus */
   std::string detail;      /* (1.98) where it comes from inside its store: «Epic», «GOG», the Lutris runner... */
+  bool installed = true;   /* (1.98) Epic, GOG and Amazon bring the whole library: not installed, it is only in its store's view, in grey */
 };
 /* The games installed in all of Steam's libraries, the most recently played first. The tools are not included (Proton, the
    Steam Linux Runtimes, the redistributables). Without `conCaratulas` (the service, v1.15) the images are not loaded. */

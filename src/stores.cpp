@@ -19,6 +19,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "accounts.h"   /* (1.98) Epic, GOG and Amazon */
 #include "json_mini.h"
 #include "util.h"
 
@@ -26,7 +27,8 @@ namespace stores {
 
 namespace {
 
-const Info kInfo[kCount] = {{"steam", "Steam"}, {"heroic", "Heroic"}, {"lutris", "Lutris"}, {"faugus", "Faugus"}};
+const Info kInfo[kCount] = {{"steam", "Steam"}, {"heroic", "Heroic"}, {"lutris", "Lutris"}, {"faugus", "Faugus"},
+                            {"epic", "Epic Games"}, {"gog", "GOG"},       {"amazon", "Amazon Games"}};
 
 std::string home() {
   const char *h = std::getenv("HOME");
@@ -73,8 +75,8 @@ std::string inPath(const char *cmd) {
 bool hasFlatpak(const char *app) {
   return isDir(home() + "/.local/share/flatpak/app/" + app) || isDir(std::string("/var/lib/flatpak/app/") + app);
 }
-const char *kFlatpakId[kCount] = {"com.valvesoftware.Steam", "com.heroicgameslauncher.hgl", "net.lutris.Lutris", "io.github.Faugus.faugus-launcher"};
-const char *kProgram[kCount] = {"steam", "heroic", "lutris", "faugus-launcher"};
+const char *kFlatpakId[kCount] = {"com.valvesoftware.Steam", "com.heroicgameslauncher.hgl", "net.lutris.Lutris", "io.github.Faugus.faugus-launcher", "", "", ""};
+const char *kProgram[kCount] = {"steam", "heroic", "lutris", "faugus-launcher", "", "", ""};
 
 /* where each store keeps its things: the native one first, then Flatpak's */
 std::string heroicDir() {
@@ -622,6 +624,13 @@ std::string gsRest(const integ::Recipe &r, bool conEscala) {
   return join(v);
 }
 
+/* (1.98) what Integraciones puts in front of a game SpatialHub launches itself (Epic, GOG, Amazon): as in Steam's line, gamescope
+   with its «--», then `env` with the variables and the commands */
+std::string accountWrapper(const std::string &id, const integ::Recipe &r) {
+  const Pieces p = piecesFor(id, r, kFaugus);   /* the variables with `env`, as Faugus takes them */
+  return r.gamescope ? join({gamescopeLine(r), join(p.front)}) : join(p.front);
+}
+
 /* what was put the last time, from integraciones.conf: {"env":[…],"wrap":[…],"pre":"…","args":"…","gs":true} */
 struct Written {
   std::vector<std::string> env, wrap;
@@ -908,6 +917,7 @@ int storeOf(const std::string &id) {
 bool isOther(const std::string &id) { return storeOf(id) > kSteam; }
 
 bool installed(int t) {
+  if (t >= kEpic && t <= kAmazon) return accounts::available(t - kEpic);   /* (1.98) its tool is there */
   if (t <= kSteam || t >= kCount) return t == kSteam;
   if (!inPath(kProgram[t]).empty() || hasFlatpak(kFlatpakId[t])) return true;
   return t == kHeroic ? !heroicDir().empty() : t == kLutris ? !lutrisData().empty() : !faugusData().empty();
@@ -976,6 +986,14 @@ std::vector<Game> games() {
   heroicGames(v);
   lutrisGames(v);
   faugusGames(v);
+  /* (1.98) the libraries of Epic, GOG and Amazon as the last refresh left them */
+  for (int a = 0; a < accounts::kCount; a++)
+    for (const accounts::Owned &o : accounts::library(a)) {
+      Game g;
+      g.store = kEpic + a, g.id = std::string(accounts::key(a)) + ":" + o.id, g.name = o.title, g.cover = o.cover, g.installed = o.installed;
+      g.detail = o.platform;
+      v.push_back(g);
+    }
   std::sort(v.begin(), v.end(), [](const Game &a, const Game &b) {
     if (a.lastPlayed != b.lastPlayed) return a.lastPlayed > b.lastPlayed;
     return a.name < b.name;
@@ -983,8 +1001,14 @@ std::vector<Game> games() {
   return v;
 }
 
+bool writable(int store) { return store == kHeroic || store == kLutris || store == kFaugus; }
+
 std::vector<std::string> commandFor(const std::string &id) {
   const int t = storeOf(id);
+  if (t >= kEpic && t <= kAmazon) {   /* (1.98) through its own tool, with Integraciones in its --wrapper */
+    const integ::Recipe r = integ::recipeOf(integ::cargar(), id);
+    return accounts::launchCommand(id, accountWrapper(id, r), piecesFor(id, r, kFaugus).args);
+  }
   if (t == kHeroic) {
     const std::vector<std::string> v = idParts(id, 3);
     if (v.size() != 3) return {};
@@ -1052,6 +1076,14 @@ std::string fileOf(const std::string &id) {
 std::vector<Field> fields(const std::string &id, const integ::Recipe &r) {
   std::vector<Field> c;
   const int t = storeOf(id);
+  if (t >= kEpic && t <= kAmazon) {   /* (1.98) launched from here: in its tool's command */
+    const std::string tool = accounts::tool(t - kEpic), w = accounts::wrapperFor(id, accountWrapper(id, r));
+    if (!w.empty()) c.push_back({tool + " launch --wrapper", w});
+    const std::string args = piecesFor(id, r, kFaugus).args;
+    if (!args.empty() && t == kEpic) c.push_back({tool + " launch … ", args});
+    return c;
+  }
+  if (!writable(t)) return c;
   const Pieces p = piecesFor(id, r, t);
   if (p.none) return c;
   std::string env;
@@ -1073,31 +1105,32 @@ std::vector<Field> fields(const std::string &id, const integ::Recipe &r) {
   return c;
 }
 
-bool upToDate(const std::string &id, const integ::Recipe &r, const std::string &escrito) {
+bool upToDate(const std::string &id, const integ::Recipe &r, const std::string &written) {
+  if (!writable(storeOf(id))) return true;   /* nothing of ours goes in a file of Epic's, GOG's or Amazon's */
   StoreFile a = openFile(id);
   if (!a.ok) return r.empty();
   Written now;
-  const Written before = parseWritten(escrito);
+  const Written before = parseWritten(written);
   const std::string after = applied(a, id, r, before, now);
   /* Heroic's file not made yet and nothing to put: up to date */
   if (a.original.empty()) return r.empty();
-  return after == normalized(a) && serializeWritten(now) == escrito;
+  return after == normalized(a) && serializeWritten(now) == written;
 }
 
-bool write(const std::string &id, const integ::Recipe &r, std::string &escrito, std::string *err) {
+bool write(const std::string &id, const integ::Recipe &r, std::string &written, std::string *err) {
   StoreFile a = openFile(id);
   if (!a.ok) {
     if (err) *err = a.err;
     return false;
   }
   Written now;
-  const std::string txt = applied(a, id, r, parseWritten(escrito), now);
+  const std::string txt = applied(a, id, r, parseWritten(written), now);
   if (a.original.empty() && r.empty()) {
-    escrito.clear();
+    written.clear();
     return true;
   }
   if (!a.original.empty() && txt == normalized(a)) {
-    escrito = serializeWritten(now);
+    written = serializeWritten(now);
     return true;
   }
   /* the first time a file of that store is touched, a copy of it, for ever */
@@ -1110,7 +1143,7 @@ bool write(const std::string &id, const integ::Recipe &r, std::string &escrito, 
     if (!exists(copyPath)) writeFile(copyPath, a.original, nullptr);
   }
   if (!writeFile(a.path, txt, err)) return false;
-  escrito = serializeWritten(now);
+  written = serializeWritten(now);
   std::printf("[stores] %s: written to %s\n", id.c_str(), a.path.c_str());
   std::fflush(stdout);
   return true;

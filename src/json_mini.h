@@ -1,4 +1,4 @@
-/* json_mini.h — (1.98) a small JSON reader and writer for the other stores' files (tiendas.h).
+/* json_mini.h — (1.98) a small JSON reader and writer for the other stores' files (stores.h).
 
    Heroic keeps each game's settings and its library in JSON, and Faugus Launcher its whole list of games in one file; what
    is changed there has to leave everything else as it was. So the tree keeps the order of the keys and each number as it

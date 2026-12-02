@@ -18,6 +18,7 @@
 #include "ajuste.h"
 #include "barra.h"
 #include "preferencias.h"
+#include "accounts.h"   /* (1.98) */
 #include "panel_layout.h"
 #include "pantallas.h"
 #include "hdr_eyes.h"
@@ -1456,6 +1457,22 @@ int cmdAjustes(int argc, char **argv) {
         firmaEfx = std::move(f);
         rellenar();
         repintar = true;
+      }
+    }
+    /* (1.98) Juegos, every two seconds: a store's session or library that changed (accounts.h: the refresh runs in a process of its
+       own and leaves its files); the games are read again with their covers */
+    {
+      static double lookedStores = 0.0;
+      static std::string storesSeen = accounts::signature();
+      if ((st.pestana == 1 || st.halves) && reloj() - lookedStores >= 2.0) {
+        lookedStores = reloj();
+        std::string f = accounts::signature();
+        if (f != storesSeen) {
+          storesSeen = std::move(f);
+          juegos = prefs::allGames(conCaratulas);
+          rellenar();
+          repintar = true;
+        }
       }
     }
     /* (v1.15) Integraciones, every two seconds: whether Steam was opened or closed, what is left to write, the «Copiado».

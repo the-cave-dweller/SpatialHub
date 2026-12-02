@@ -156,15 +156,40 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   como con Steam); Lutris lo lee al lanzar y lo recibe en el acto. La primera vez se guarda una copia del archivo en
   `~/.local/state/odysseyvk/stores/`. Esos juegos llevan `ODYSSEYVK_GAME_ID=heroic:…`, con el que `odysseyvk juego` y el
   visor saben qué juego es (sus efectos propios, y el respaldo de Neural Forge).
-- `odysseyvk stores` (o `tiendas`): lo que encuentra en cada tienda y lo que pondría en cada juego, sin tocar nada;
-  `odysseyvk stores write` escribe lo que falta.
+- **Epic, GOG y Amazon con tu cuenta, sin otro lanzador.** Rodolfo: «no tengo heroic ni otras tiendas instaladas, usa
+  codigo de heronite para implementar», «si lo haces que sea de la forma mas eficiente que puedas, incluso si quieres usar
+  c++ o rust». Heronite es GPL-3.0 y SpatialHub CC BY-NC-SA: no se copió nada de su código; se sigue su misma idea, que es
+  también la de Heroic: las herramientas libres de cada tienda, como programas aparte (`legendary` para Epic, `gogdl` para
+  GOG, `nile` para Amazon; vienen dentro del paquete de Heroic, que el sistema ya tiene como dependencia, o en el PATH).
+  Ellas guardan la sesión y, en la fase 2, instalarán; lo que no traen (la biblioteca de GOG por su web y todas las
+  carátulas) va en C++. Sus iconos, junto a «Juegos», salen aunque aún no haya juegos: al picar uno sin sesión, «Abrir la
+  página» abre la de la tienda en el navegador y su código se pega ahí mismo (en Epic, el texto con `authorizationCode`; en
+  GOG y Amazon, la dirección final). Con sesión, tu nombre, «Actualizar» y «Cerrar sesión», y **toda tu biblioteca**, lo
+  no instalado en gris. Lo lento (Python, la red, las carátulas) corre en un proceso aparte que deja archivos pequeños en
+  `~/.cache/spatialhub/stores/`: el panel solo los lee y nunca espera. Las sesiones van en `~/.config/spatialhub/stores/`
+  (carpeta solo tuya), aparte de las de Heroic; si Heroic ya lista un juego, sale una sola vez.
+- «Debe haber un lanzador general que muestre todas las portadas»: **la vista general muestra todas**, de todas las
+  tiendas y cuentas, mezcladas; lo no instalado, en gris.
+- «Integraciones debe cambiar por cada tienda en caso de que esa tienda ejecute su juego diferente»: en Epic y Amazon, que
+  lanza SpatialHub con su herramienta, Integraciones va **al lanzarlo**, en su `--wrapper` (gamescope con su `--`, `env` con
+  las variables, `odysseyvk juego` y `umu-run`, que es Proton) y, en Epic, en sus argumentos; su página de Integraciones lo
+  muestra así y no tiene nada que escribir. Los de Windows van con umu, cada uno en su prefijo de
+  `~/Games/SpatialHub/Prefixes/`. GOG se lanzará desde donde se instale (fase 2).
+- `odysseyvk stores` (o `tiendas`): lo que encuentra en cada tienda y cuenta, y lo que pondría en cada juego, sin tocar
+  nada; `write` escribe lo que falta; `refresh [epic|gog|amazon]` trae la biblioteca y las carátulas; `login-url` y
+  `signin TIENDA CÓDIGO` inician sesión desde la terminal.
 - PROBADO con un HOME de prueba con bibliotecas fingidas de las cuatro tiendas (el tuyo no se tocó; Heroic, Lutris y Faugus
   están instalados aquí pero nunca se han abierto): los 7 juegos y sus carátulas (JPEG, PNG y la caché de Heroic sin
   extensión, recortadas a 2:3), escribir y volver a escribir sin cambios, encender gamescope y opciones en un juego de cada
   tienda y apagarlo (vuelve a como estaba, con lo tuyo intacto), el YAML de Lutris leído de vuelta con PyYAML, y la línea
   de Steam idéntica a la de antes en 8 líneas de prueba. Vistos en `ctl hud`: la lista mezclada, el filtro de Heroic y la
-  página de Integraciones de un juego de Heroic. **Sin probar**: lanzar un juego de verdad desde cada tienda, que Heroic,
-  Lutris y Faugus arranquen con lo escrito, y el visor reconociendo uno de esos juegos.
+  página de Integraciones de un juego de Heroic. Las cuentas, con `legendary`, `gogdl`, `nile` y `curl` fingidos que
+  contestan como los de verdad: iniciar sesión pegando lo que da cada página (y un código malo, que deja dicho el error de
+  la herramienta), la biblioteca y las carátulas de las tres, la vista general con todas las portadas, la de Epic con su
+  sesión y lo no instalado en gris, la de GOG sin sesión, y la orden con la que se lanzaría Control con gamescope y
+  opciones. **Sin probar**: iniciar sesión con tus cuentas de verdad (eso solo lo puedes hacer tú), lanzar un juego de
+  verdad desde cada tienda, que Heroic, Lutris y Faugus arranquen con lo escrito, y el visor reconociendo uno de esos
+  juegos.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.

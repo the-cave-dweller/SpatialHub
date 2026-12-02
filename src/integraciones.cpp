@@ -1711,7 +1711,7 @@ Recipe recipeOf(const Estado &e, const std::string &id) {
 std::vector<std::string> storesPending(const Estado &e, const std::vector<std::string> &ids) {
   std::vector<std::string> out;
   for (const std::string &id : ids) {
-    if (!stores::isOther(id)) continue;
+    if (!stores::isOther(id) || !stores::writable(stores::storeOf(id))) continue;   /* Epic, GOG and Amazon: no file of theirs to write */
     const auto it = e.juegos.find(id);
     if (!stores::upToDate(id, recipeOf(e, id), it == e.juegos.end() ? std::string() : it->second.written)) out.push_back(id);
   }

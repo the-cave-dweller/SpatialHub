@@ -60,6 +60,7 @@ extern char **environ;
 #include "hdr_eyes.h"
 
 #include "stores.h"   /* (1.98) Heroic, Lutris and Faugus in Juegos */
+#include "accounts.h"   /* (1.98) and Epic, GOG and Amazon with the user's account */
 #include <mutex>
 #if defined(HAVE_PNG)
 #include <png.h>
@@ -560,9 +561,19 @@ std::vector<Juego> juegosSteam(bool conCaratulas) {
 std::vector<Juego> allGames(bool withCovers) {
   std::vector<Juego> all = juegosSteam(withCovers);
   std::map<std::string, std::string> paths;
-  for (const stores::Game &g : stores::games()) {
+  const std::vector<stores::Game> others = stores::games();
+  /* a game of the account in Epic, GOG or Amazon that Heroic already lists (same store, same id) goes once: Heroic's */
+  auto inHeroic = [&](const stores::Game &g) {
+    const int a = accounts::ofId(g.id);
+    if (a < 0) return false;
+    static const char *kRunner[accounts::kCount] = {"legendary", "gog", "nile"};
+    const std::string twin = std::string("heroic:") + kRunner[a] + ":" + g.id.substr(std::strlen(accounts::key(a)) + 1);
+    return std::any_of(others.begin(), others.end(), [&](const stores::Game &o) { return o.id == twin; });
+  };
+  for (const stores::Game &g : others) {
+    if (inHeroic(g)) continue;
     Juego j;
-    j.id = g.id, j.nombre = g.name, j.ultimaVez = g.lastPlayed, j.store = g.store, j.detail = g.detail;
+    j.id = g.id, j.nombre = g.name, j.ultimaVez = g.lastPlayed, j.store = g.store, j.detail = g.detail, j.installed = g.installed;
     if (withCovers) loadCoverFile(g.cover, j);
     if (!g.cover.empty()) paths[g.id] = g.cover;
     all.push_back(std::move(j));
@@ -2500,6 +2511,11 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::trf("Nada: {} arranca el juego tal cual", {store});
       pon(n, "");
     }
+    if (!stores::writable(t)) {   /* (1.98) Epic, GOG, Amazon: SpatialHub launches it, with this, each time */
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::trf("Se aplica cada vez que lo lanzas desde aquí, con {}: no hay nada que escribir.", {accounts::tool(t - stores::kEpic)});
+      pon(n, "");
+    }
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton;
     const auto it = e.juegos.find(jid);
@@ -2517,7 +2533,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       b.rotulo = idioma::tr("Por escribir en su archivo");
       b.nota = file, b.valorTexto = idioma::tr("Escribir ahora"), b.valor = true;
     }
-    pon(b, "integ:escribir");
+    if (stores::writable(t)) pon(b, "integ:escribir");
     if (hayJuego && !jj->second.propios.empty()) {
       Hud::ItemPanel v;
       v.tipo = Hud::ItemPanel::Boton, v.rotulo = idioma::tr("Volver a lo de todos los juegos");
@@ -2732,7 +2748,8 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
                           : std::string(idioma::tr("No encontré nada que no esté ya en las listas"));
     return true;
   }
-  if (que == "perfil" || que == "app") {   /* (v1.18) a new effects profile's name; (v1.86) an application that does not ask */
+  /* (1.98) and the code of a store's sign in (accounts.h) */
+  if (que == "perfil" || que == "app" || que.rfind("account_code_", 0) == 0) {   /* (v1.18) a new effects profile's name; (v1.86) an application that does not ask */
     g_edit = Edicion{};
     g_edit.id = "integ:" + que;
     if (aviso) *aviso = idioma::tr("escribe y pulsa Intro para guardarlo (Esc lo deja como estaba)");
@@ -3040,6 +3057,17 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso) {
       if (aviso) *aviso = idioma::trf("perfil «{}» guardado", {n});
     } else if (aviso) {
       *aviso = idioma::trf("no se pudo guardar: {}", {err});
+    }
+    return true;
+  }
+  if (clave.rfind("account_code_", 0) == 0) {   /* (1.98) the code of a store's sign in (accounts.h) */
+    const int a = std::atoi(clave.c_str() + 13);
+    if (strTrim(ed.texto).empty() || a < 0 || a >= accounts::kCount) return true;
+    std::string err;
+    if (accounts::signIn(a, ed.texto, &err)) {
+      if (aviso) *aviso = idioma::trf("iniciando sesión en {}…", {accounts::name(a)});
+    } else if (aviso) {
+      *aviso = idioma::tr("no encontré un código en lo que pegaste");
     }
     return true;
   }
@@ -5307,6 +5335,67 @@ static void shortcutRows(Hud::State &st, const Valores &v, std::vector<std::stri
   }
 }
 
+/* (1.98) the rows of an account's store (Epic, GOG, Amazon) on top of its library in Juegos: signing in (its page in the browser and
+   the code pasted here), or the session, its library and signing out */
+static void accountRows(Hud::State &st, std::vector<std::string> &ids, int a, int games) {
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  const accounts::Status s = accounts::status(a);
+  const std::string store = accounts::name(a), n = std::to_string(a);
+  Hud::ItemPanel sec;
+  sec.tipo = Hud::ItemPanel::Seccion, sec.rotulo = store, sec.talCual = true;
+  pon(sec, "");
+  if (!accounts::available(a)) {
+    Hud::ItemPanel x;
+    x.tipo = Hud::ItemPanel::Nota, x.rotulo = idioma::trf("Para {} hace falta {}: viene con Heroic, o se instala aparte", {store, accounts::tool(a)});
+    pon(x, "");
+    return;
+  }
+  if (!s.signedIn) {
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::trf("Inicia sesión en {}", {store});
+    b.nota = a == accounts::kEpic ? idioma::tr("Se abre su página en tu navegador. Al entrar sale un texto con «authorizationCode»: cópialo entero y pégalo abajo.")
+                                  : idioma::tr("Se abre su página en tu navegador. Al entrar, copia la dirección de la página a la que llegas y pégala abajo.");
+    b.valorTexto = idioma::tr("Abrir la página"), b.valor = true;
+    pon(b, "account:open:" + n);
+    Hud::ItemPanel tx;
+    tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Pega aquí el código");
+    tx.nota = a == accounts::kEpic ? "{\"authorizationCode\":\"…\"}" : "https://…code=…";
+    tx.ayuda = idioma::tr("Pégalo y pulsa Intro. La sesión la guarda la herramienta de la tienda, no SpatialHub.");
+    const std::string id = "integ:account_code_" + n;
+    if (g_edit.id == id) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
+    pon(tx, id);
+  } else {
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton;
+    b.rotulo = s.user.empty() ? idioma::trf("{}: sesión iniciada", {store}) : idioma::trf("{}: {}", {store, s.user});
+    b.nota = s.refreshing ? std::string(idioma::tr("Trayendo tu biblioteca y sus carátulas…"))
+             : s.updated == 0 ? std::string(idioma::tr("Aún no se ha traído tu biblioteca"))
+                              : idioma::trf("{} juegos en tu biblioteca", {std::to_string(games)});
+    b.valorTexto = s.refreshing ? idioma::tr("Trayendo…") : idioma::tr("Actualizar"), b.valor = !s.refreshing;
+    pon(b, "account:refresh:" + n);
+    Hud::ItemPanel o;
+    o.tipo = Hud::ItemPanel::Boton, o.rotulo = idioma::trf("Salir de tu cuenta de {}", {store});
+    o.nota = idioma::tr("Tu biblioteca sale de aquí; lo instalado se queda en el disco");
+    const bool armed = armedReset("account:signout:" + n);
+    o.valorTexto = armed ? idioma::tr("¿Seguro? Pica otra vez") : idioma::tr("Cerrar sesión"), o.valor = true;
+    o.peligro = armed;
+    pon(o, "account:signout:" + n);
+  }
+  if (!s.error.empty()) {
+    Hud::ItemPanel e;
+    e.tipo = Hud::ItemPanel::Nota, e.rotulo = idioma::trf("Lo último que dijo {}: {}", {accounts::tool(a), s.error});
+    pon(e, "");
+  }
+  if (s.signedIn && games > 0) {
+    Hud::ItemPanel e;
+    e.tipo = Hud::ItemPanel::Nota, e.rotulo = idioma::tr("En gris, los que no están instalados.");
+    pon(e, "");
+  }
+}
+
 static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.14) the footer's Steam parameter: only in the Juegos tab */
   st.pieCopiado = false;
@@ -5812,15 +5901,19 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     st.stores.clear();
     for (int t = 0; t < stores::kCount; t++) {
       placeOf[t] = -1;
-      if (!perStore[t]) continue;
+      /* Epic, GOG and Amazon also with no games yet, if their tool is here: their icon is where the session is started */
+      if (!perStore[t] && !(t >= stores::kEpic && stores::installed(t))) continue;
       Hud::State::Store one = storeFor(t);
       one.games = perStore[t];
       placeOf[t] = (int)st.stores.size();
       st.stores.push_back(one);
     }
-    if (g_storeView >= 0 && (g_storeView >= stores::kCount || !perStore[g_storeView])) g_storeView = -1;
+    if (g_storeView >= 0 && (g_storeView >= stores::kCount || placeOf[g_storeView] < 0)) g_storeView = -1;   /* its icon went away */
     st.storeView = g_storeView < 0 ? -1 : placeOf[g_storeView];
+    /* the general view, every cover of every store (Rodolfo: «debe haber un lanzador general que muestre todas las portadas»); a store's,
+       its own. What is not installed, in grey */
     auto inView = [&](const Juego &j) { return g_storeView < 0 || j.store == g_storeView; };
+    if (g_storeView >= stores::kEpic && g_storeView <= stores::kAmazon) accountRows(st, ids, g_storeView - stores::kEpic, perStore[g_storeView]);
     auto cover = [&](const Juego &j, bool hidden) {
       Hud::ItemPanel fila;
       fila.hidden = hidden, fila.favourite = in(v.juegosFavoritos, j.id);
@@ -5828,6 +5921,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
          by its name beforehand: it goes like any full-screen game) */
       fila.store = st.stores.size() > 1 && g_storeView < 0 && j.store >= 0 && j.store < stores::kCount ? placeOf[j.store] : -1;
       fila.noChip = j.store != stores::kSteam;
+      fila.gris = !j.installed;   /* (1.98) in its store's library, not installed: still, and it does not start */
       fila.tipo = Hud::ItemPanel::Juego, fila.rotulo = j.nombre;
       fila.img = j.cara, fila.imgW = j.caraW, fila.imgH = j.caraH;
       for (int c = 0; c < 3; c++) fila.glow[c] = j.glow[c];   /* (v1.72) */
@@ -5844,18 +5938,29 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     std::vector<const Juego *> shown, hidden;
     for (const Juego &j : juegos)
       if (inView(j)) (in(v.juegosOcultos, j.id) ? hidden : shown).push_back(&j);
-    if (juegos.empty()) {
+    if (g_storeView < 0 && std::any_of(shown.begin(), shown.end(), [](const Juego *j) { return !j->installed; })) {
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("En gris, los que no están instalados.");
+      pon(n, "");
+    }
+    if (juegos.empty() && g_storeView < stores::kEpic) {   /* (1.98) in an account's view, its rows say it */
       section("STEAM", "");
       Hud::ItemPanel n;
       n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("No encontré juegos instalados en las bibliotecas de Steam.");
       pon(n, "");
       /* (1.98) nor in the other stores, if any of them is on the computer */
       std::string others;
-      for (int t = stores::kHeroic; t < stores::kCount; t++)
+      for (int t = stores::kHeroic; t <= stores::kFaugus; t++)
         if (stores::installed(t)) others += std::string(others.empty() ? "" : ", ") + stores::info(t).name;
       if (!others.empty()) {
         Hud::ItemPanel o;
         o.tipo = Hud::ItemPanel::Nota, o.rotulo = idioma::trf("Ni en {}.", {others});
+        pon(o, "");
+      }
+      /* (1.98) with an account's tool here, where the session is started */
+      if (std::any_of(st.stores.begin(), st.stores.end(), [](const Hud::State::Store &x) { return x.id >= stores::kEpic; })) {
+        Hud::ItemPanel o;
+        o.tipo = Hud::ItemPanel::Nota, o.rotulo = idioma::tr("Para tus juegos de Epic, GOG o Amazon, pica su icono junto a «Juegos» e inicia sesión.");
         pon(o, "");
       }
     }
@@ -6075,11 +6180,54 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   }
   /* (v1.15) a cover's gear: that game's Integraciones */
   /* (v1.18) a cover's effects icon: that game's effects, in their tab */
+  if (id.rfind("account:", 0) == 0) {   /* (1.98) Epic, GOG and Amazon: the session and the library (accounts.h) */
+    const size_t c = id.find(':', 8);
+    const std::string what = c == std::string::npos ? std::string() : id.substr(8, c - 8);
+    const int a = c == std::string::npos ? -1 : std::atoi(id.c_str() + c + 1);
+    if (a < 0 || a >= accounts::kCount) return false;
+    const std::string store = accounts::name(a);
+    std::string err;
+    if (what == "open") {
+      const std::string url = accounts::loginUrl(a, &err);
+      if (url.empty()) {
+        if (aviso) *aviso = idioma::trf("no se pudo empezar: {}", {err});
+        return false;
+      }
+      const pid_t pid = ::fork();
+      if (pid == 0) {
+        ::setsid();
+        if (::fork() != 0) ::_exit(0);
+        const int devNull = ::open("/dev/null", O_RDWR);
+        if (devNull >= 0) ::dup2(devNull, 0), ::dup2(devNull, 1), ::dup2(devNull, 2);
+        ::execlp("xdg-open", "xdg-open", url.c_str(), (char *)nullptr);
+        ::_exit(127);
+      }
+      if (pid > 0) {
+        int stt = 0;
+        ::waitpid(pid, &stt, 0);
+      }
+      if (aviso) *aviso = idioma::trf("abierta la página de {} en tu navegador", {store});
+      return true;
+    }
+    if (what == "refresh") {
+      accounts::startRefresh(a);
+      if (aviso) *aviso = idioma::tr("trayendo tu biblioteca…");
+      return true;
+    }
+    if (what == "signout") {
+      if (!armReset(id, aviso)) return true;
+      const bool ok = accounts::signOut(a, &err);
+      if (aviso) *aviso = ok ? idioma::trf("sesión de {} cerrada", {store}) : idioma::trf("no se pudo cerrar: {}", {err});
+      return ok;
+    }
+    return false;
+  }
   if (id == "stores:view") {   /* (1.98) a store's icon next to Juegos' title: only its games, or all of them again */
     /* the icons go in the stores' order, those that have games (as llenarFilas puts them) */
     std::vector<int> order;
     for (int t = 0; t < stores::kCount; t++)
-      if (std::any_of(juegos.begin(), juegos.end(), [t](const Juego &j) { return j.store == t; })) order.push_back(t);
+      if (std::any_of(juegos.begin(), juegos.end(), [t](const Juego &j) { return j.store == t; }) || (t >= stores::kEpic && stores::installed(t)))
+        order.push_back(t);
     if (sub < 0 || sub >= (int)order.size()) return false;
     const int t = order[(size_t)sub];
     g_storeView = g_storeView == t ? -1 : t;
