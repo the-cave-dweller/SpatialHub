@@ -2442,7 +2442,8 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   zwlr_layer_surface_v1_set_anchor(s.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
   zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
-  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, -1);
+  /* (2.0) the controller's buttons go above the panels, as one more panel; the card, over everything */
+  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, s.hud.state().padDeskHints ? 0 : -1);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
 #ifdef HAVE_FRACTIONAL_SCALE
   if (s.viewport) wp_viewport_set_destination(s.viewport, s.supAncho, s.supAlto);
@@ -2460,6 +2461,14 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 }
 
 Hud &Overlay::hud() { return d->hud; }
+
+void Overlay::showPadHints(bool keyboard) {
+  if (!d) return;
+  d->hud.state().padDeskHints = true, d->hud.state().padDeskKeyboard = keyboard;
+  showAsk(std::string(), std::string());
+  d->hud.state().ask = false;   /* the card's buttons are not there: nothing is clicked in it */
+  d->pintar();
+}
 
 /* (v1.72) */
 double Overlay::lastTouch() const { return d ? d->touched : 0.0; }
