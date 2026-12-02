@@ -979,7 +979,7 @@ generación de cuadros del borde derecho. Un anillo de foco salta al control má
 | `LB` / `RB` | la otra parte (píldora, su menú, generación de cuadros); en el panel de ajustes, la otra pestaña |
 | `LT` / `RT` | una página arriba o abajo en el panel de ajustes |
 | `≡` (Menú) | el panel de ajustes |
-| Stick derecho | en el panel de ajustes, el puntero del ratón (el anillo se aparta; `A` hace clic bajo el puntero) |
+| Stick derecho | en el panel de ajustes, un puntero propio (el anillo se aparta; `A` hace clic debajo) |
 
 El botón central con otro a la vez (las combinaciones de Steam, como Guía+RB) no abre ni cierra nada. Mientras el hub tiene el
 mando, el juego no lo recibe (EVIOCGRAB sobre su dispositivo evdev; antes se le centran los sticks y

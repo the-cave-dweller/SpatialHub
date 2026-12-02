@@ -3082,6 +3082,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   /* (1.98) the controller's ring and its buttons, over everything */
   fuente_ = hayBarlow_ ? 1 : 0;
   drawPadFocus(vw, vh, accent, ink);
+  drawPadPointer(accent);
   fuente_ = 0;
 }
 
@@ -4353,7 +4354,10 @@ void Hud::dibujaPanel(int vw, int vh) {
            amber). `pb`: where the knob is, from 0 (2D) to 1 (3D); the colour goes from one to the other with it */
         const float pb = anima(clv(23, kf), it.valor ? 1.0f : 0.0f, 0.060f);
         const float rojo2d[3] = {0.82f, 0.33f, 0.36f};
-        const float tx = anima(clv(21, kf), haciaX * incl, 0.090f, 2.0f), ty = anima(clv(22, kf), haciaY * incl, 0.090f, 2.0f);
+        /* (1.98) towards the face it glides on each screen frame (a small `rango`: the face comes some 60 times a second, the screen goes at
+           165; with the mouse's it jumped to each new place and went in little steps) */
+        const float rangoT = st_.pad ? 0.15f : 2.0f, tauT = st_.pad ? 0.14f : 0.090f;
+        const float tx = anima(clv(21, kf), haciaX * incl, tauT, rangoT), ty = anima(clv(22, kf), haciaY * incl, tauT, rangoT);
         ImagenCpu carta{Rect{cara.x, cara.y + desplazY_, cara.w, cara.h},
                         Rect{panelCuerpo_.x, panelCuerpo_.y + desplazAntes, panelCuerpo_.w, panelCuerpo_.h}, nullptr, 0, 0, R(10.0f),
                         v_.size(), alfaGlobal_, it.gris};
@@ -5959,6 +5963,18 @@ void Hud::drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]
   else if (menuRend_.w > 0.0f && (st_.menuNormal || st_.menuRendimiento)) near = menuRend_;
   else if (!st_.overlayOn && menuFg_.w > 0.0f) near = menuFg_;
   drawPadHints(vw, vh, near, accent, ink);
+}
+
+/* the right stick's pointer: a white dot with a dark edge and the mode's colour in the middle, as a console's browser draws it */
+void Hud::drawPadPointer(const float accent[3]) {
+  if (!st_.padPointer || !st_.panel) return;
+  const float x = st_.padPointerX, y = st_.padPointerY;
+  const bool hadClip = hayRecorte_;
+  hayRecorte_ = false;
+  mask9({x - 11.0f, y - 11.0f, 22.0f, 22.0f}, 0, 11.0f, 0.0f, 0.0f, 0.0f, 0.45f);
+  mask9({x - 8.0f, y - 8.0f, 16.0f, 16.0f}, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.96f);
+  mask9({x - 3.5f, y - 3.5f, 7.0f, 7.0f}, 0, 3.5f, accent[0], accent[1], accent[2], 1.0f);
+  hayRecorte_ = hadClip;
 }
 
 void Hud::drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]) {
