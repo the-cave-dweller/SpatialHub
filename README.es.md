@@ -149,4 +149,7 @@ el [Blur Busters CRT Beam Simulator](https://github.com/blurbusters/crt-beam-sim
 [vkDaedalus](https://github.com/Daaboulex/vkDaedalus) ([Barlow](https://github.com/jpt/barlow), SIL OFL 1.1).
 La lista entera está en la [referencia](docs/REFERENCIA.md). Licencia CC BY-NC-SA 4.0: se puede usar, compartir y cambiar dando el crédito, sin fines comerciales, y lo que salga de él, con la misma licencia ([LICENSES](LICENSES/README)).
 
+Si SpatialHub te sirve y te nace dar las gracias, un café se agradece en
+[paypal.me/thecavedweller](https://paypal.me/thecavedweller). Es del todo opcional: el programa es el mismo para todos.
+
 Los dibujos y las capturas de esta página se hacen con `python3 tools/graficos-readme.py`.
