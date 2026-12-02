@@ -90,6 +90,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   Se puede usar, compartir y cambiar **dando el crédito**, **sin fines comerciales** (ni venderlo ni meterlo en algo que se
   cobre), y lo que salga de él va **con la misma licencia**. Las versiones publicadas antes de la 1.98 eran MIT y lo
   siguen siendo para quien las tenga. Lo que viene de otros conserva su licencia y su aviso (`LICENSES/README`).
+  Rodolfo: «solo quiero a lo mejor yo pedir donativo por si me quieren ayudar (…) pero no lo quiero vender»: el autor
+  puede recibir donativos de quien quiera ayudar; eso no es venderlo, y la licencia es la misma para todos.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.
