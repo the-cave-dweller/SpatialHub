@@ -47,8 +47,15 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - La nota de descarga de cada salvapantallas dice su tamaño de verdad, que `tools/screensavers.py` apunta en
   `src/screensavers_size.inc` al compilarlos. Antes ponía 50 KB para todos; los esqueletos son unos 200 KB y los nudos unos
   1150 KB. PROBADO con `ctl hud`.
-- El README, en inglés y en español, tiene una sección de salvapantallas en 3D y fondos de vídeo, con dos imágenes
-  de los esqueletos pintadas por la propia escena (la de encima de las ventanas, elegida por Rodolfo).
+- El README, en inglés y en español, tiene una sección de salvapantallas en 3D y fondos de vídeo. Lleva cuatro imágenes,
+  todas con ventanas (Rodolfo: «siempre muestra imagen con ventanas», «pero con el de tostadoras», «y los gatitos igual»):
+  - los esqueletos encima de las ventanas, elegida por él;
+  - el xilófono;
+  - las tostadoras volando con una ventana apartada;
+  - los gatitos andando por encima de las ventanas.
+  Las pintan las propias escenas en la CPU. Para las tostadoras se usan el vuelo de `toasters.h` y el apartarse de
+  `dodge.h` reales, con el sombreado de `mesh.frag`; para los gatitos, la tropa de `penguins.h`.
+- El reflejo de los sólidos de metal tiene el suelo más claro: un engranaje inclinado salía casi negro.
 
 ## Sale con la 2.2 (era la rama `xscreensaver-scenes`): salvapantallas en 3D, Fondos encendido de fábrica; fuera el descargador de XScreenSaver
 

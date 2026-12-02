@@ -95,6 +95,8 @@ Each monitor has its own screen saver, picked in *Wallpapers*. On the Odyssey 3D
 - **Solids that fly at you:** flying toasters, and now gears, superquadrics, polyhedra, spiky balls and knots. They are
   our own shapes, made by maths, after the best 3D ones of XScreenSaver.
 
+  <p align="center"><img src="docs/img/readme/toasters-windows.png" width="900" alt="Chrome toasters with wings and slices of toast fly at you over a desktop, and a window has stepped aside to let them pass"></p>
+
 - **Your desktop stays behind:** what flies comes at you and your windows step out of its way. With *Who dodges* you can
   have them stay put instead, and the solids go around them.
 - **Pipes** grow in five planes and go around your windows.
@@ -104,9 +106,13 @@ Each monitor has its own screen saver, picked in *Wallpapers*. On the Odyssey 3D
   - big ones peek in from the screen's edges, and one climbs onto a window to dance;
   - notes float through every plane, and an owl blinks on its tree against the moon.
 
-  <p align="center"><img src="docs/img/readme/screensavers.png" width="900" alt="With their own night sky: two play the xylophone on a friend's backbone, the others dance in rows, a big one peeks in from below"></p>
+  <p align="center"><img src="docs/img/readme/screensavers.png" width="900" alt="Over a desktop: two play the xylophone on a friend's backbone, the others dance in rows, a big one peeks in from below and the owl sits on its tree"></p>
 
-- Also: bubbles, snow, stars, lights, penguins and kittens that walk on your windows, and more.
+- **Kittens and penguins walk on your windows**, and some peek over their edges:
+
+  <p align="center"><img src="docs/img/readme/kittens-windows.png" width="900" alt="Kittens walking along the tops of two windows, and a grey one peeking over an edge"></p>
+
+- Also: bubbles, snow, stars, lights, and more.
 
 Or a video, any video you have:
 - **As your wallpaper**, looped or not, on any monitor. It is a Plasma wallpaper, so your icons, widgets and panels stay on

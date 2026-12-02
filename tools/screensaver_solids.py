@@ -352,7 +352,7 @@ def sphere_map(size=128, warm=False):
             s = 2 * math.sqrt(max(0.0, 1 - rr))
             d = np.array((u * s, v * s, z))
             up = d[1]
-            sky = np.array((0.62, 0.72, 0.90)) * (0.75 + 0.25 * up) if up > 0 else np.array((0.42, 0.38, 0.34)) * (1 + up * 0.45)
+            sky = np.array((0.62, 0.72, 0.90)) * (0.75 + 0.25 * up) if up > 0 else np.array((0.66, 0.60, 0.54)) * (1 + up * 0.30)
             horizon = math.exp(-(up * 7.0) ** 2)
             c = sky + horizon * np.array((0.95, 0.88, 0.80)) * 0.55
             for lamp, power in ((np.array((-0.45, 0.80, 0.40)), 1.4), (np.array((0.70, 0.35, -0.60)), 0.8)):
