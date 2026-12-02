@@ -115,6 +115,7 @@ int cmdAjustes(int argc, char **argv) {
   }
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
+  int pageFromAsked = -1;   /* (2.2) --desde N: with a page (Efectos, Fondos), where its way back leads */
   std::string volcado, pista;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
@@ -125,6 +126,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
     else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::max(0, std::min(6, std::atoi(argv[++i])));   /* (2.2) Fondos (6) too: it came back as Efectos */
+    else if (a == "--desde" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
   }
   std::signal(SIGTERM, alCerrarPanel);
   std::signal(SIGINT, alCerrarPanel);
@@ -231,7 +233,9 @@ int cmdAjustes(int argc, char **argv) {
     if (readSmallFile(rutaAjusteOdyssey("panel-raya"), t) && std::sscanf(t.c_str(), "%f %f %f %f", &r[0], &r[1], &r[2], &r[3]) >= 3)
       for (int k = 0; k < 4; k++) st.vistaRaya[k] = std::max(0.04f, std::min(0.96f, r[k]));
   }
-  st.pestana = pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion ? 0 : st.pestanaInicio);
+  /* (2.2) a pin left on Efectos or Fondos, from when they were tabs, is not followed: they are pages now */
+  st.pestana = pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion || Hud::isPage(st.pestanaInicio) ? 0 : st.pestanaInicio);
+  st.pageFrom = pestanaPedida >= 0 && Hud::isPage(pestanaPedida) ? pageFromAsked : -1;
   st.version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
   st.desdePastilla = desdePastilla || entornoOdyssey("ODYSSEYVK_DESDE_PASTILLA");   /* (v1.16) the back arrow */
   /* (v1.16) vkDaedalus style, full screen; ODYSSEYVK_PANEL_VIEJO=1 leaves the earlier floating panel */
@@ -620,7 +624,8 @@ int cmdAjustes(int argc, char **argv) {
   float gamesAt = 0.0f;   /* (v1.77) where Juegos' list was on leaving it by a cover's button */
   /* (2.2) Efectos (5) and Fondos (6) open in the column on the left, with their preview in the rest of the screen: in the full-screen panel */
   auto columnPage = [&](int tab) { return st.marco && !st.marcoVentana && st.pestana == tab; };
-  /* (2.2) where «‹ Hub» goes back to: the tab that was open before them, if it is there; otherwise the first one in the tabs' order */
+  /* (2.2) where a page's way back goes when the tab that opened it is not known (or is in its own half): the tab that was open before it, if
+     it is there; otherwise the first one in the tabs' order */
   int tabBeforeColumn = -1;
   auto hubTab = [&](int wanted) {
     auto usable = [&](int i) {
@@ -1513,10 +1518,10 @@ int cmdAjustes(int argc, char **argv) {
               ::readlink("/proc/self/exe", exe, sizeof exe - 1) > 0) {
             std::printf("[ajustes] el panel pasa a %s (estaba en %s)\n", conector.c_str(), ov.outputName().c_str());
             std::fflush(stdout);
-            const std::string pest = std::to_string(st.pestana);
+            const std::string pest = std::to_string(st.pestana), from = std::to_string(st.pageFrom);
             /* (1.98) with the controller, the new one takes it again (Rodolfo: «al cambiar monitor pierdes foco»), once the A that chose the
                screen is let go: the descriptors close on exec, and that A's release reached the game */
-            std::vector<char *> av = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str()};
+            std::vector<char *> av = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str(), (char *)"--desde", (char *)from.c_str()};
             if (padHere) av.push_back((char *)"--mando");
             av.push_back(nullptr);
             if (pads && pads->grabbed()) {
@@ -1528,10 +1533,28 @@ int cmdAjustes(int argc, char **argv) {
             std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
           }
         }
+      } else if (g.tipo == (int)Hud::HitPanelPage && g.sub >= 0 && (size_t)g.sub < st.pageButtons.size()) {
+        /* (2.2) a page's button beside a tab's title: Efectos or Fondos opens, and its way back leads to that tab */
+        const Hud::State::PageButton b = st.pageButtons[(size_t)g.sub];
+        if ((size_t)b.page < st.pestanaGris.size() && st.pestanaGris[(size_t)b.page]) {
+          st.pie = idioma::tr("Los efectos se ajustan con un juego o un vídeo delante");
+        } else {
+          st.pageFrom = b.tab;
+          openTab(b.page);
+          st.desplegado = -1;
+          st.pie.clear();
+          rellenar();
+          std::printf("[ajustes] page %d opened from tab %d\n", b.page, b.tab);
+          std::fflush(stdout);
+        }
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && st.backTo.empty()) {
-        /* (2.2) «‹ Hub», at the top of Efectos' and Fondos' column: back to the tab that was open before them (Rodolfo: «a back buttonn for the
-           general hub»). openTab puts their preview away and the panel comes back whole */
-        const int to = hubTab(tabBeforeColumn);
+        /* (2.2) the way back of Efectos and Fondos («‹ Juegos», «‹ 3D», «‹ Ajustes»): to the tab whose button opened them (Rodolfo: «after
+           pressing back go back to the games section if you pressed effects, and to the 3d one or settings if you pressed wallpapers»); not
+           known (the panel was opened on them), the one open before. openTab puts their preview away and the panel comes back whole. With
+           Juegos in its own half, it is already in sight: the other half's tab */
+        const int to = st.pageFrom == 1 && st.halves ? hubTab(tabBeforeColumn) : hubTab(st.pageFrom >= 0 ? st.pageFrom : tabBeforeColumn);
+        st.pageFrom = -1;
         openTab(to);
         st.desplegado = -1;
         st.pie.clear();
@@ -1831,6 +1854,7 @@ int cmdAjustes(int argc, char **argv) {
         /* (v1.15) the gear of a cover or a game in Integraciones' list: to that tab, at the top */
         if (st.pestana == 1) gamesAt = st.corrida;
         if (const int p = prefs::tomarPestana(); p >= 0 && !(p == 2 && sinIntegraciones && !sobreVideoPanel)) {
+          if (Hud::isPage(p) && !Hud::isPage(st.pestana)) st.pageFrom = st.pestana;   /* (2.2) a cover's effects: back to Juegos */
           openTab(p);
         }
         if (!aviso.empty()) st.pie = aviso;

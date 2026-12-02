@@ -1576,6 +1576,8 @@ T = {
 "Bolas de pinchos": ("Spiky balls", "Boules à pointes", "Stachelkugeln", "尖刺球", "トゲトゲの球"),
 "Nudos": ("Knots", "Nœuds", "Knoten", "绳结", "結び目"),
 "Figuras nuestras con la idea de XScreenSaver: hasta 1 MB, del GitHub de SpatialHub": ("Our own shapes after XScreenSaver's idea: up to 1 MB, from SpatialHub's GitHub", "Nos propres formes, d'après l'idée de XScreenSaver : jusqu'à 1 Mo, depuis le GitHub de SpatialHub", "Eigene Formen nach der Idee von XScreenSaver: bis zu 1 MB, von SpatialHubs GitHub", "我们自己的造型，取自 XScreenSaver 的创意：最多 1 MB，来自 SpatialHub 的 GitHub", "XScreenSaver のアイデアをもとにした自作の形：最大 1 MB、SpatialHub の GitHub から"),
+"Los efectos se ajustan con un juego o un vídeo delante": ("Effects are adjusted with a game or a video in front", "Les effets se règlent avec un jeu ou une vidéo devant", "Effekte werden mit einem Spiel oder Video im Vordergrund eingestellt", "效果需在前台有游戏或视频时调整", "エフェクトはゲームか動画を前面にして調整します"),
+"Activa Fondos, con su botón junto al título de 3D y de Ajustes: un vídeo de fondo y salvapantallas. Apagado, el fondo del sistema y ninguno.": ("Turns on Wallpapers, with its button next to the 3D and Settings titles: a video wallpaper and screen savers. Off, the system's wallpaper and none.", "Active Fonds, avec son bouton à côté des titres 3D et Réglages : une vidéo en fond d'écran et des économiseurs. Désactivé, le fond du système et aucun.", "Schaltet Hintergründe ein, mit ihrer Schaltfläche neben den Titeln 3D und Einstellungen: ein Video als Hintergrund und Bildschirmschoner. Aus: der Hintergrund des Systems und keiner.", "开启“壁纸”，其按钮位于 3D 和设置标题旁：视频壁纸与屏保。关闭时使用系统壁纸，不用屏保。", "壁紙を有効にします。ボタンは 3D と設定のタイトルの横です：動画の壁紙とスクリーンセーバー。オフではシステムの壁紙で、なしになります。"),
 }
 
 from traducciones_ru import RU
