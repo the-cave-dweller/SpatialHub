@@ -202,24 +202,32 @@ inline int scalerFor(Size line, int outW, int outH, Size image) {
 }
 inline int scalerOf(const std::string &name) { return name == "integer" ? 1 : name == "fit" ? 2 : name == "fill" ? 3 : name == "stretch" ? 4 : 0; }
 
-/* a gamescope on an output of that size, given the size it should have. 1 = changed, 0 = there was nothing to do, -1 = it could not
+/* the size of a line that says none (gsmode::Line::native), on that monitor, which has to come in its own pixels: the monitor's. On a 4:3
+   one, as a 16:9 line of its width, so that the shape is chosen as with the others */
+inline Size nativeOn(int outW, int outH) {
+  return squarer(outW, outH) ? Size{outW, (int)std::lround(outW * 9.0 / 32.0) * 2} : Size{outW, outH};
+}
+
+/* a gamescope on an output of that size, given the size it should have. With a line that says no size, it is the monitor's: gamescope on its
+   own gives 1280x720. MEASURED in a separate KWin (gamescope 3.17.0, 3840x2160 at 150 %): given it from inside, a pattern of one pixel comes
+   out the same, dot by dot, as with -w -h -W -H. 1 = changed, 0 = there was nothing to do, -1 = it could not
    be (its Xwayland did not answer). `starting`: its game has not started yet. `now`: the size it is left with */
 inline int fit(long gamescope, const std::string &display, int outW, int outH, const Kept &k, Size *now, bool starting = false) {
   Held h = heldOf(gamescope);
-  if (!h.valid() && !squarer(outW, outH) && !(is1610(gsmode::lineOfPid(gamescope).own) && about169({outW, outH})))
+  const gsmode::Line l = gsmode::lineOfPid(gamescope);
+  if (!h.valid() && !l.native && !squarer(outW, outH) && !(is1610(l.own) && about169({outW, outH})))
     return 0;   /* not touched, and there is no reason to */
   const Size cur = gsmode::get(display);
   if (now) *now = cur;
   if (!cur.valid()) return -1;
   const bool first = !h.valid();
   if (first) h = {cur, cur};
-  Size want = inner(h.original, outW, outH, k, starting);
+  Size want = inner(l.native ? nativeOn(outW, outH) : h.original, outW, outH, k, starting);
   /* 4:3 being tried from its start: it is left until it is known */
   if (!starting && squarer(outW, outH) && k.choice == kAuto && !k.fills && !sameShape(h.started, h.original)) want = h.started;
   if (starting) h.started = want;
   if (first || starting) hold(gamescope, h);
   if (cur == want) return 0;
-  const gsmode::Line l = gsmode::lineOfPid(gamescope);
   if (!gsmode::set(display, want, want == l.own && !squarer(outW, outH) ? scalerOf(l.scaler) : scalerFor(l.own, outW, outH, want))) return -1;
   if (now) *now = want;
   return 1;

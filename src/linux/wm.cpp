@@ -64,6 +64,7 @@ struct WindowMonitor::Impl {
     std::string name;
     int x = 0, y = 0;         /* place in the compositor's global space */
     int ancho = 0, alto = 0;  /* logical size (with the desktop's scale applied) */
+    int modeW = 0, modeH = 0, transform = 0;
   };
   std::vector<Out> outs;
   zxdg_output_manager_v1 *xdgMgr = nullptr;
@@ -176,6 +177,20 @@ struct WindowMonitor::Impl {
   }
   static const org_kde_plasma_stacking_order_listener stackListener;
 
+  /* ------- each output's mode ------- */
+  static void outGeometry(void *data, wl_output *obj, int32_t, int32_t, int32_t, int32_t, int32_t, const char *, const char *, int32_t transform) {
+    if (Out *o = static_cast<Impl *>(data)->outByObject(obj)) o->transform = transform;
+  }
+  static void outMode(void *data, wl_output *obj, uint32_t flags, int32_t w, int32_t h, int32_t) {
+    if (!(flags & WL_OUTPUT_MODE_CURRENT)) return;
+    if (Out *o = static_cast<Impl *>(data)->outByObject(obj)) o->modeW = w, o->modeH = h;
+  }
+  static void outDone(void *, wl_output *) {}
+  static void outScale(void *, wl_output *, int32_t) {}
+  static void outName(void *, wl_output *, const char *) {}
+  static void outDescription(void *, wl_output *, const char *) {}
+  static const wl_output_listener outputListener;
+
   /* ------- name of each output ------- */
   static void xdgNombre(void *data, zxdg_output_v1 *obj, const char *nombre) {
     Impl *s = static_cast<Impl *>(data);
@@ -287,6 +302,8 @@ const org_kde_plasma_stacking_order_listener WindowMonitor::Impl::stackListener 
     /* window */ &Impl::stackWindow,
     /* done   */ &Impl::stackDone};
 
+const wl_output_listener WindowMonitor::Impl::outputListener = {&Impl::outGeometry, &Impl::outMode, &Impl::outDone, &Impl::outScale, &Impl::outName, &Impl::outDescription};
+
 /* Slots in this order: logical_position, logical_size, done, name, description */
 const zxdg_output_v1_listener WindowMonitor::Impl::xdgListener = {
     /* logical_position */ &Impl::xdgPosicion,
@@ -310,6 +327,7 @@ void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t n
         wl_registry_bind(registry, name, &wl_output_interface, std::min(version, 4u)));
     if (o.obj) {
       s->outs.push_back(o);
+      wl_output_add_listener(o.obj, &Impl::outputListener, s);
       s->etiquetaSalida(s->outs.back());
     }
     return;
@@ -450,6 +468,8 @@ std::vector<WindowMonitor::Salida> WindowMonitor::outputs() const {
     s.y = o.y;
     s.w = o.ancho;
     s.h = o.alto;
+    s.pw = o.transform & 1 ? o.modeH : o.modeW;
+    s.ph = o.transform & 1 ? o.modeW : o.modeH;
     out.push_back(s);
   }
   return out;

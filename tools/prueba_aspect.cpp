@@ -45,6 +45,18 @@ int main() {
   check(str(line({"gamescope", "-w", "3840", "-h", "2160", "-W", "3840", "-H", "2160", "-S", "fit", "-f", "--", "x", "-w", "1"}).own) == "3840x2160", "la linea de Raji");
   check(str(line({"gamescope", "-W", "2560", "-H", "1440", "-f", "--", "x"}).own) == "2560x1440" && str(line({"gamescope", "--", "x"}).own) == "1280x720", "sin -w -h y sin nada");
   check(str(line({"gamescope", "-h", "1080", "-H", "2160", "--"}).own) == "1920x1080" && line({"gamescope", "--scaler=stretch", "--"}).scaler == "stretch", "solo el alto; --scaler=");
+  /* a line that says no size goes at the monitor's */
+  check(line({"gamescope", "-f", "--force-grab-cursor", "--", "x", "-w", "1"}).native && line({"gamescope", "-F", "linear", "--", "x"}).native, "no size in the line: the monitor's");
+  check(!line({"gamescope", "-W", "2560", "-H", "1440", "--", "x"}).native && !line({"gamescope", "--nested-width=1", "--"}).native && !line({"gamescope", "-F", "fsr", "--"}).native &&
+            !line({"gamescope", "-U", "--"}).native && !line({}).native,
+        "with one, with something to upscale with or not readable: not");
+  check(str(inner(nativeOn(3840, 2160), 3840, 2160, no)) == "3840x2160" && str(inner(nativeOn(3440, 1440), 3440, 1440, no)) == "3440x1440" && str(inner(nativeOn(2560, 1600), 2560, 1600, no)) == "2560x1600" &&
+            str(inner(nativeOn(1440, 2560), 1440, 2560, no)) == "1440x2560",
+        "the monitor's own, whatever its shape");
+  check(str(inner(nativeOn(2048, 1536), 2048, 1536, nothing)) == "2048x1536" && str(inner(nativeOn(2048, 1536), 2048, 1536, no)) == "2048x1280" && str(inner(nativeOn(2048, 1536), 2048, 1536, {k169, 0})) == "2048x1152" &&
+            str(inner(nativeOn(1600, 1200), 1600, 1200, yes)) == "1600x1200",
+        "on a 4:3 one, the shape that is due, at its width");
+  check(scalerFor({1280, 720}, 3840, 2160, {3840, 2160}) == 2 && scalerFor({1280, 720}, 3440, 1440, {3440, 1440}) == 3 && scalerFor({1280, 720}, 2048, 1536, {2048, 1536}) == 3, "and filling it: gamescope's own shape is 16:9");
   /* what is given to a game nothing is known of: 4:3 if it starts there; live, 16:10, unless it is known to follow */
   check(str(inner({3840, 2160}, 2048, 1536, nothing, false)) == "2560x1600" && str(inner({3840, 2160}, 2048, 1536, {kAuto, 0, -1}, false)) == "2048x1536", "pasado en marcha: 16:10; si se sabe que sigue, se prueba 4:3");
   check(str(inner({3840, 2160}, 2048, 1536, {kAuto, 0, 1}, true)) == "2560x1600" && str(inner({3840, 2160}, 2048, 1536, {kAuto, 1, 1}, true)) == "2048x1536", "uno fijo arranca en 16:10, o en 4:3 si se sabe que lo llena");

@@ -29,6 +29,22 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Sin publicar (rama `gamescope-pantalla`): gamescope a la resolución del monitor, sin reescalar
+
+- Rodolfo: «add monitor, resolution to the launch list on upscalers in case you want to open the game with gamescope even without
+  upscaling if used remove the resolution commands from the parameter». En Integraciones → Resolución, «Reescalar con» trae
+  **Gamescope nativo**: el juego se abre dentro de gamescope a la resolución del monitor al que va, sin reescalar, y su línea de
+  Steam va **sin `-w -h -W -H`** (ni `-S` ni `-F`). «Resolución del juego» empieza, con gamescope, por **«La del monitor»**, que
+  es lo mismo; elegir otro tamaño lo quita, y «Nada» apaga gamescope. Los tamaños que había se guardan para volver.
+  - Sin esas órdenes gamescope le da al juego 1280×720 (MEDIDO), así que `odysseyvk juego` va siempre en esa línea y, antes de
+    que arranque el juego, le pone el tamaño del monitor desde dentro, en sus píxeles (con el escritorio al 150 % también).
+    COMPROBADO en un KWin aparte con un patrón de un punto: sale idéntico, punto a punto, que con `-w 3840 -h 2160 -W 3840 -H
+    2160`; también en 125 %, en un 4:3 de 2048×1536 y en 3440×1440. Una línea con tamaños o con FSR no se toca.
+  - Si el juego pasa a otro monitor, el servicio le da el tamaño del nuevo. En el CRT sigue eligiendo la forma como siempre.
+  - Al desinstalar, una línea así se queda con el `-W -H` del monitor más grande: sin OdysseyVK iría a 720p.
+  - Una línea escrita a mano en Steam sin tamaños (`gamescope -f -- %command%`) se lee como «La del monitor».
+  - FALTA: verlo con un juego de verdad y pasándolo al CRT con el servicio en marcha.
+
 ## Sin publicar (rama `reposo-encima`): las carátulas en reposo, siempre delante del panel
 
 - Rodolfo: «el sistema acaba de mostrar el 3d view de los juegos detras de la pantalla principal de settings». **Arreglado**.

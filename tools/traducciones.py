@@ -1299,6 +1299,10 @@ T = {
 "Naves espaciales": ("Spaceships", "Vaisseaux spatiaux", "Raumschiffe", "宇宙飞船", "宇宙船"),
 "Pan tostado volador": ("Flying toast", "Pain grillé volant", "Fliegender Toast", "飞翔的吐司", "空飛ぶトースト"),
 "Andan por delante de tu fondo de Plasma": ("They go about in front of your Plasma wallpaper", "Ils se promènent devant votre fond Plasma", "Sie sind vor deinem Plasma-Hintergrund unterwegs", "它们在您的 Plasma 壁纸前活动", "Plasma の壁紙の前を動き回ります"),
+"Gamescope nativo": ("Native gamescope", "Gamescope natif", "Gamescope nativ", "原生 gamescope", "ネイティブ gamescope"),
+"El juego se abre dentro de gamescope a la resolución del monitor al que va, sin reescalar: su línea va sin -w -h -W -H": ("The game opens inside gamescope at the resolution of the monitor it goes to, without upscaling: its line goes without -w -h -W -H", "Le jeu s'ouvre dans gamescope à la résolution de l'écran où il va, sans mise à l'échelle : sa ligne ne porte pas -w -h -W -H", "Das Spiel öffnet sich in Gamescope in der Auflösung des Monitors, auf den es kommt, ohne Hochskalierung: seine Zeile hat kein -w -h -W -H", "游戏在 gamescope 中以其所在显示器的分辨率打开，不做放大：启动项中不含 -w -h -W -H", "ゲームは表示先モニターの解像度で gamescope 内に開き、拡大しません：起動オプションに -w -h -W -H は入りません"),
+"La del monitor": ("The monitor's", "Celle de l'écran", "Die des Monitors", "显示器的", "モニターの解像度"),
+"La del monitor al que va el juego ({} en este), sin reescalar: su línea va sin -w -h -W -H": ("That of the monitor the game goes to ({} on this one), without upscaling: its line goes without -w -h -W -H", "Celle de l'écran où va le jeu ({} sur celui-ci), sans mise à l'échelle : sa ligne ne porte pas -w -h -W -H", "Die des Monitors, auf den das Spiel kommt ({} auf diesem), ohne Hochskalierung: seine Zeile hat kein -w -h -W -H", "游戏所在显示器的分辨率（此处为 {}），不做放大：启动项中不含 -w -h -W -H", "表示先モニターの解像度（ここでは {}）、拡大なし：起動オプションに -w -h -W -H は入りません"),
 }
 
 from traducciones_ru import RU

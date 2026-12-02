@@ -174,8 +174,9 @@ inline std::string with(Kind k, const std::string &value, const std::vector<std:
 }
 
 /* (v1.93) a launch line without what only works with OdysseyVK installed: its wrapper (`odysseyvk juego`, without which the game does not
-   start), its variables and the generator it installed; with `mako`, MAKO's too. A line that cannot be read in pieces only loses the wrapper */
-inline std::string withoutUs(const std::string &line, bool mako) {
+   start), its variables and the generator it installed; with `mako`, MAKO's too. A line that cannot be read in pieces only loses the wrapper.
+   A gamescope that says no size goes at the monitor's because of the wrapper: without it, `size` («3840x2160») is written */
+inline std::string withoutUs(const std::string &line, bool mako, const std::string &size = std::string()) {
   std::vector<std::string> w;
   if (!split(line, w)) {
     std::string t = line;
@@ -185,6 +186,21 @@ inline std::string withoutUs(const std::string &line, bool mako) {
   }
   std::string r;
   bool other = false, front = true;
+  if (const size_t x = size.find('x'); x != std::string::npos && !w.empty() && baseName(w[0]) == "gamescope") {
+    size_t end = 1;
+    bool says = false;
+    for (; end < w.size() && w[end] != "--" && w[end] != "%command%"; end++) {
+      const std::string o = w[end].substr(0, w[end].find('='));
+      for (const char *k : {"-w", "-h", "-W", "-H", "-U", "-Y", "--nested-width", "--nested-height", "--output-width", "--output-height"}) says = says || o == k;
+      if (o == "-F" || o == "--filter") {
+        const std::string f = o.size() < w[end].size() ? w[end].substr(o.size() + 1) : end + 1 < w.size() ? w[end + 1] : std::string();
+        says = says || (f != "linear" && f != "nearest");
+      }
+    }
+    bool wrapped = false;
+    for (size_t i = end; i + 1 < w.size() && w[i] != "%command%"; i++) wrapped = wrapped || (baseName(w[i]) == "odysseyvk" && w[i + 1] == "juego");
+    if (!says && wrapped && end < w.size() && w[end] == "--") w.insert(w.begin() + 1, {"-W", size.substr(0, x), "-H", size.substr(x + 1)});
+  }
   for (size_t i = 0; i < w.size(); i++) {
     const std::string name = w[i].substr(0, w[i].find('='));
     const bool assigns = w[i].find('=') != std::string::npos && w[i][0] != '-';

@@ -46,20 +46,25 @@ inline std::vector<std::string> argsOf(long pid) {
 struct Line {
   Size own;
   std::string scaler;
+  bool native = false;   /* no size at all, and nothing to upscale with: the game goes at its monitor's (aspect::fit gives it) */
 };
 inline Line lineOf(const std::vector<std::string> &args) {
   int w = 0, h = 0, W = 0, H = 0;
   Line l;
+  bool sized = false, upscales = false;
   for (size_t i = 1; i < args.size() && args[i] != "--"; i++) {
     std::string k = args[i], v = i + 1 < args.size() ? args[i + 1] : std::string();
     const size_t eq = k.rfind("--", 0) == 0 ? k.find('=') : std::string::npos;
     if (eq != std::string::npos) v = k.substr(eq + 1), k.resize(eq);
-    if (k == "-w" || k == "--nested-width") w = std::atoi(v.c_str());
-    else if (k == "-h" || k == "--nested-height") h = std::atoi(v.c_str());
-    else if (k == "-W" || k == "--output-width") W = std::atoi(v.c_str());
-    else if (k == "-H" || k == "--output-height") H = std::atoi(v.c_str());
+    if (k == "-w" || k == "--nested-width") w = std::atoi(v.c_str()), sized = true;
+    else if (k == "-h" || k == "--nested-height") h = std::atoi(v.c_str()), sized = true;
+    else if (k == "-W" || k == "--output-width") W = std::atoi(v.c_str()), sized = true;
+    else if (k == "-H" || k == "--output-height") H = std::atoi(v.c_str()), sized = true;
     else if (k == "-S" || k == "--scaler") l.scaler = v;
+    else if (k == "-F" || k == "--filter") upscales = v != "linear" && v != "nearest";
+    else if (k == "-U" || k == "-Y") upscales = true;   /* those from before -F */
   }
+  l.native = !args.empty() && !sized && !upscales;
   if (H <= 0) H = W > 0 ? W * 9 / 16 : 720;
   if (W <= 0) W = H * 16 / 9;
   if (h <= 0) h = w > 0 ? w * 9 / 16 : H;
