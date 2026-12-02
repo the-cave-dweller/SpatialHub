@@ -1,8 +1,14 @@
-# SpatialHub · ShaderHub — 3D sin gafas en el Samsung Odyssey 3D (G90XF), y sombreadores y generación de cuadros en cualquier pantalla, para Linux
+# SpatialHub · ShaderHub — un runtime de 3D y profundidad para Linux: 3D sin gafas en el Samsung Odyssey 3D (G90XF), y sombreadores, profundidad y generación de cuadros en cualquier pantalla
 
 > Esta es la **referencia completa** (fue el README hasta la v1.18). El resumen corto e ilustrado es el [README](../README.es.md).
 
-> **Dos caras, un programa.** En el Odyssey 3D es **SpatialHub**: todo lo de abajo. En cualquier otra pantalla es
+> **Un runtime, no un programa más.** SpatialHub está entre los juegos, los vídeos y el escritorio y la pantalla, y les
+> da 3D y profundidad: la profundidad del propio juego (o la de una red), las dos vistas y el tramado para la lente. Va
+> integrado en el escritorio, en los lanzadores de juegos (Steam, Heroic, Lutris, Faugus; Epic, GOG y Amazon con tu
+> cuenta) y en las herramientas de alrededor de los juegos (gamescope, MAKO, ReShade, Neural Forge), y se enciende solo
+> cuando algo lo necesita.
+
+> **Dos caras, un runtime.** En el Odyssey 3D es **SpatialHub**: todo lo de abajo. En cualquier otra pantalla es
 > **ShaderHub** (en rojo): la lista de juegos, los efectos de ReShade, las integraciones y la generación de cuadros, con
 > lo del 3D apagado. Las fichas de arriba del panel eligen cuál se ve. La orden, el servicio y las carpetas se siguen
 > llamando `odysseyvk` (el nombre del proyecto hasta la v1.18), menos la de los ajustes, que desde la 1.87 es `~/.config/spatialhub`.

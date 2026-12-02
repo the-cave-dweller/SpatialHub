@@ -1,5 +1,8 @@
 # OdysseyVK's detailed guide (English)
 
+SpatialHub (the `odysseyvk` program) is a 3D and depth runtime for Linux, built into the desktop, the game launchers
+and the tools around games; ShaderHub is the same runtime on a display without 3D.
+
 > It is the long manual, with the story of each thing and the measurements. To install and start, see the
 > [README](../README.md) ([Español](../README.es.md)) and the [full reference](REFERENCE.md); the short guide is
 > [GUIDE.md](GUIDE.md), and this one in Spanish is [GUIA.md](GUIA.md). Each version's changes are in
