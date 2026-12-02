@@ -4355,7 +4355,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         /* (v1.16) inside a game, the other covers in grey and still: only that game's in colour */
         /* (v1.73) with the list running, the covers that pass under a still mouse do not light up and go out one after another */
         const bool hov = hovFila && !it.gris && !running;
-        const float tenue = it.gris ? 0.40f : 1.0f;
+        const float tenue = it.gris || it.notInstalled ? 0.40f : 1.0f;   /* (1.98) not installed: dim too, but it can be clicked */
         if (cara.y + 0.5f * cara.h > panelCuerpo_.y && cara.y + 0.5f * cara.h < panelCuerpo_.y + panelCuerpo_.h) coverBoxes_.push_back({(int)i, cara});
         /* (v1.18) the card tilts towards the mouse (Rodolfo: «una inclinacion de las tarjetas de juego hacia la posicion
            del mouse»): the side that has the mouse goes away, as if pressed there, up to 7 degrees sideways and 5 up and
@@ -4381,7 +4381,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         const float tx = anima(clv(21, kf), haciaX * incl, 0.090f, 2.0f), ty = anima(clv(22, kf), haciaY * incl, 0.090f, 2.0f);
         ImagenCpu carta{Rect{cara.x, cara.y + desplazY_, cara.w, cara.h},
                         Rect{panelCuerpo_.x, panelCuerpo_.y + desplazAntes, panelCuerpo_.w, panelCuerpo_.h}, nullptr, 0, 0, R(10.0f),
-                        v_.size(), alfaGlobal_, it.gris};
+                        v_.size(), alfaGlobal_, it.gris || it.notInstalled};
         /* (v1.25) more tilt and larger (Rodolfo: «haz la inclinacion con el mouse mas notoria y el cuadro algo mas
            grande»): up to 11 degrees sideways and 8 up and down (before, 7 and 5), and it grows 8 % (before, 5; in v1.19,
            «haz un poco mas grandes las portadas de juego en la animacion», it went from 2 to 5) */
@@ -4434,6 +4434,26 @@ void Hud::dibujaPanel(int vw, int vh) {
             imagenes_.push_back(im);
           } else if (!t.name.empty()) {
             text(t.name.substr(0, 1), b.x + 14.0f, b.y + 7.0f, 13.0f, 1.0f, 1.0f, 1.0f, 0.95f * tenue, true);
+          }
+        }
+        /* (1.98) installing it: a bar along its foot; and the word of what a click does («Instalar») or of how it goes */
+        if (it.progress >= 0.0f || (!it.overlay.empty() && (it.overlayAlways || hov))) {
+          ImagenCpu donde = carta;
+          donde.caja.y -= desplazY_;
+          if (it.progress >= 0.0f) {
+            float bx = cara.x + cara.w * 0.5f, by = cara.y + cara.h - 14.0f;
+            proyecta(donde, bx, by, &bx, &by);
+            const float bw = cara.w - 24.0f;
+            const Rect track{bx - bw * 0.5f, by - 3.0f, bw, 6.0f};
+            mask9(track, 0, R(3.0f), 0.0f, 0.0f, 0.0f, 0.70f);
+            mask9({track.x, track.y, std::max(6.0f, track.w * std::min(1.0f, it.progress / 100.0f)), track.h}, 0, R(3.0f), accent[0], accent[1], accent[2], 0.95f);
+          }
+          if (!it.overlay.empty()) {
+            float ox = cara.x + cara.w * 0.5f, oy = cara.y + cara.h * 0.5f;
+            proyecta(donde, ox, oy, &ox, &oy);
+            const float tw = textWidth(it.overlay, 14.0f) + 28.0f;
+            mask9({ox - tw * 0.5f, oy - 17.0f, tw, 34.0f}, 0, R(17.0f), 0.04f, 0.05f, 0.07f, 0.86f);
+            text(it.overlay, ox, oy - 8.0f, 14.0f, 1.0f, 1.0f, 1.0f, 0.97f, true);
           }
         }
         /* the name, cut to what fits, and to its right the 2D | 3D switch (v0.91): the knob on the left is 2D (off), on the

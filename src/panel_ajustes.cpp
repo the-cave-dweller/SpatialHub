@@ -1464,6 +1464,18 @@ int cmdAjustes(int argc, char **argv) {
     {
       static double lookedStores = 0.0;
       static std::string storesSeen = accounts::signature();
+      /* (1.98) an install's progress: only the rows (its bar), without reading the covers again, every second */
+      static double lookedProgress = 0.0;
+      static std::string progressSeen;
+      if ((st.pestana == 1 || st.halves) && reloj() - lookedProgress >= 1.0) {
+        lookedProgress = reloj();
+        std::string f = accounts::progressSignature();
+        if (f != progressSeen) {
+          progressSeen = std::move(f);
+          rellenar();
+          repintar = true;
+        }
+      }
       if ((st.pestana == 1 || st.halves) && reloj() - lookedStores >= 2.0) {
         lookedStores = reloj();
         std::string f = accounts::signature();

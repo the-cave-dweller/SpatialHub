@@ -169,7 +169,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `~/.cache/spatialhub/stores/`: el panel solo los lee y nunca espera. Las sesiones van en `~/.config/spatialhub/stores/`
   (carpeta solo tuya), aparte de las de Heroic; si Heroic ya lista un juego, sale una sola vez.
 - «Debe haber un lanzador general que muestre todas las portadas»: **la vista general muestra todas**, de todas las
-  tiendas y cuentas, mezcladas; lo no instalado, en gris.
+  tiendas y cuentas. «Que los no instalados esten por defecto separados en cualquier tienda, y que en esa seccion si se
+  pueda buscar»: en la vista general y en la de cada tienda, lo jugable va en Favoritos, Recientes y por letra, y lo no
+  instalado, atenuado, en su propia sección **«No instalados»** (plegable) con un **buscador** por nombre arriba.
+- **Instalar desde el panel (fase 2).** Picar la carátula de un juego no instalado de Epic, GOG o Amazon pregunta (un
+  segundo clic, porque pueden ser muchos gigas) y lo instala en `~/Games/SpatialHub` con su herramienta (`legendary
+  install`, `gogdl download`, `nile install`), en un proceso aparte: la carátula muestra «Instalando 34 %» y una barra al
+  pie, y el panel solo rehace las filas cada segundo, sin volver a leer las carátulas. Picarla mientras se instala la
+  para (dos clics; Epic sigue desde ahí la próxima vez). Uno a la vez. Al acabar pasa a jugable. GOG no guarda qué
+  instaló: SpatialHub apunta dónde quedó (`stores/gog/installed.json`) y lo lanza con `gogdl launch`. **Desinstalar**,
+  desde el engranaje del juego (dos clics): Epic y Amazon con su herramienta; en GOG se borra su carpeta, solo si dentro
+  está su `goggame-<id>.info`. En la terminal: `odysseyvk stores install|uninstall|cancel epic:…`.
 - «Integraciones debe cambiar por cada tienda en caso de que esa tienda ejecute su juego diferente»: en Epic y Amazon, que
   lanza SpatialHub con su herramienta, Integraciones va **al lanzarlo**, en su `--wrapper` (gamescope con su `--`, `env` con
   las variables, `odysseyvk juego` y `umu-run`, que es Proton) y, en Epic, en sus argumentos; su página de Integraciones lo
@@ -187,7 +197,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   contestan como los de verdad: iniciar sesión pegando lo que da cada página (y un código malo, que deja dicho el error de
   la herramienta), la biblioteca y las carátulas de las tres, la vista general con todas las portadas, la de Epic con su
   sesión y lo no instalado en gris, la de GOG sin sesión, y la orden con la que se lanzaría Control con gamescope y
-  opciones. **Sin probar**: iniciar sesión con tus cuentas de verdad (eso solo lo puedes hacer tú), lanzar un juego de
+  opciones. Instalar en las tres (el progreso a medias, el juego que pasa a jugable, dónde quedó el de GOG y con qué se
+  lanza), parar una instalación (se van el instalador y la herramienta, sin dejar procesos) y desinstalar el de GOG; la
+  sección «No instalados» con su buscador y una carátula «Instalando 25 %». **Sin probar**: iniciar sesión con tus cuentas
+  de verdad (eso solo lo puedes hacer tú), descargar un juego de verdad, lanzar un juego de
   verdad desde cada tienda, que Heroic, Lutris y Faugus arranquen con lo escrito, y el visor reconociendo uno de esos
   juegos.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de

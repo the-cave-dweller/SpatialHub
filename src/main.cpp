@@ -3734,6 +3734,18 @@ static int cmdStores(int argc, char **argv) {
     std::printf("signing in to %s in the background; `odysseyvk stores` says how it went\n", accounts::name(a));
     return 0;
   }
+  if ((what == "install" || what == "uninstall") && argc > 1) {   /* (phase 2) `odysseyvk stores install epic:Sugar`, in the background */
+    std::string err, title = argv[1];
+    for (const stores::Game &g : stores::games())
+      if (g.id == argv[1]) title = g.name;
+    if (!accounts::startInstall(argv[1], title, what == "uninstall", &err)) {
+      std::fprintf(stderr, "could not start: %s\n", err.empty() ? "is it a game of epic, gog or amazon?" : ("installing " + err).c_str());
+      return 1;
+    }
+    std::printf("%s %s in the background\n", what == "install" ? "installing" : "uninstalling", title.c_str());
+    return 0;
+  }
+  if (what == "cancel" && argc > 1) return accounts::cancelInstall(argv[1]) ? 0 : 1;
   if (what == "login-url" && argc > 1) {   /* the page to sign in */
     for (int k = 0; k < accounts::kCount; k++)
       if (std::string(argv[1]) == accounts::key(k)) {
@@ -3745,7 +3757,7 @@ static int cmdStores(int argc, char **argv) {
     return 2;
   }
   if (what != "list" && what != "ver") {
-    std::printf("usage: odysseyvk stores [list|write|refresh [STORE]|login-url STORE|signin STORE CODE]   (STORE: epic, gog, amazon)\n");
+    std::printf("usage: odysseyvk stores [list|write|refresh [STORE]|login-url STORE|signin STORE CODE|install ID|uninstall ID|cancel ID]   (STORE: epic, gog, amazon; ID: epic:Sugar...)\n");
     return 2;
   }
   for (int a = 0; a < accounts::kCount; a++) {
@@ -9148,6 +9160,8 @@ int main(int argc, char **argv) {
     return cmdAjustes(argc - 2, argv + 2);
   if (cmd == "stores") return cmdStores(argc - 2, argv + 2);   /* (1.98) */
   if (cmd == "--stores-refresh") return accounts::refreshMain(argc >= 3 ? argv[2] : "");   /* (1.98) what the panel starts */
+  if ((cmd == "--stores-install" || cmd == "--stores-uninstall") && argc >= 4)
+    return accounts::installMain(argv[2], argv[3], argc >= 5 ? argv[4] : argv[3], cmd == "--stores-uninstall");
   if (cmd == "integraciones")
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
