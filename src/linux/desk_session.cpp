@@ -235,12 +235,12 @@ void Session::Impl::run() {
           if (now1.size() != there.size() || !std::equal(now1.begin(), now1.end(), there.begin(), [](const auto &a, const auto &b) { return a.first == b.first; })) std::fflush(stdout);
           there.swap(now1);
         }
-        /* (2.0) a panel that dodges windows is hidden while one overlaps it: then what is there is that window, at its own depth */
+        /* An overlapping window may hide a dodge panel. Use that estimate for layer ownership, while the depth pass keeps the footprint stable. */
         for (const Window &p : panelsNow) {
-          const bool hidden = p.dodges && std::any_of(stack.begin(), stack.end(), [&](const Window &w) {
+          const bool mayHide = p.dodges && std::any_of(stack.begin(), stack.end(), [&](const Window &w) {
             return !w.above && w.x < p.x + p.w && p.x < w.x + w.w && w.y < p.y + p.h && p.y < w.y + w.h;
           });
-          if (!hidden) stack.push_back(p);
+          if (!mayHide) stack.push_back(p);
         }
         std::map<std::string, double> places = desk3d::places(stack, backdropWas != kPlain || saverWas);
         again = true;
@@ -412,6 +412,7 @@ void Session::Impl::run() {
       for (size_t k = 0; k < top.size(); k += 3) open += top[k] == 0;
       wallSeen = top.empty() ? 0.0 : 3.0 * (double)open / (double)top.size();
       paintContents(stack, depths, contents, screen.x, screen.y, screen.w, screen.h, w, h, grounds, top);
+      stabilizeDodgePanels(panelsNow, screen, w, h, grounds);
       turnTowards(grounds, w, h, flatNow, headNow);
       headDrawn = headNow;
       rg.resize(grounds.size() * 2);

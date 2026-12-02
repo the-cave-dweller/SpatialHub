@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## En preparación: el panel de Plasma conserva su profundidad al cruzarse con una ventana en Full 3D
+
+- En un panel configurado para esquivar ventanas, Plasma puede seguir mostrándolo aunque una ventana ocupe parte de su área.
+  Full 3D mantiene esa zona en el plano de la pantalla y suaviza la profundidad alrededor, para evitar que el paralaje parta el panel.
+  Plasma sigue decidiendo cuándo mostrarlo u ocultarlo.
+
 ## Versión 1.19: el reescalado de los vídeos, la depuración de ShaderBeam y la generación de cuadros que se ajusta sola (v1.19)
 
 - Rodolfo, con el arreglo del parpadeo ya en GitHub y su panel diciendo «al día»: «la version es 1.18?, en la pc me sale
