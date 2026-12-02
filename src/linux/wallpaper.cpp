@@ -446,6 +446,17 @@ Progress downloading() {
   return p;
 }
 
+void showAll(bool on) {
+  const auto all = parse(readAll(keptPath()));
+  for (const pantallas::Pantalla &p : pantallas::lista()) {
+    const auto it = all.find(pantallas::keyOf(p.conector));
+    int x = 0, y = 0;
+    if (it == all.end() || !it->second.on || !placeOf(p.conector, x, y)) continue;
+    if (!on) evaluate(restoreScript(x, y, it->second.before), nullptr);
+    else if (it->second.mode == kVideo && !it->second.file.empty() && putPackage(nullptr)) evaluate(applyScript(x, y, it->second), nullptr);
+  }
+}
+
 void restoreAll() {
   auto all = parse(readAll(keptPath()));
   bool any = false;
