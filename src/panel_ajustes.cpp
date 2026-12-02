@@ -492,6 +492,8 @@ int cmdAjustes(int argc, char **argv) {
   bool padHere = false, padPointer = false, padGiveIdle = false;   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the right stick moved the mouse pointer last (A clicks under it) */
   double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0;
   attract::Head padFace;   /* (1.98) on the 3D monitor, the cover with the focus tilts towards the face */
+  bool padSeen = false, padSample = false;
+  double padCm[3] = {0.0, 0.0, 60.0};   /* the face's latest sample */
   pad::GuideTap guideTap;
   auto padEngage = [&](bool on, const char *why) {
     if (!pads || padHere == on) return;
@@ -666,15 +668,23 @@ int cmdAjustes(int argc, char **argv) {
           int seen = 0;
           if (std::sscanf(headLine.c_str(), "%d %lf %lf %lf", &seen, &x, &y, &z) == 4) {
             ov.restHead(seen != 0, x, y, z);
-            if (headForPad) {   /* the same following as at rest (attract::Head) */
-              padFace.follow(seen != 0, x, y, z, padFaceAt >= 0.0 ? now - padFaceAt : 0.0);
-              padFaceAt = now;
-              st.padHead = seen != 0, st.padHeadX = (float)padFace.x, st.padHeadY = (float)padFace.y;
-              repintar = true;
-            }
+            padSeen = seen != 0, padCm[0] = x, padCm[1] = y, padCm[2] = z, padSample = true;
           }
         }
         if (headLine.size() > 4096) headLine.clear();
+      }
+      /* (1.98) the cover with the focus follows the face once per turn, with the time really gone by, and is only repainted when it has
+         moved: applying each line as it came (none in one turn, two in the next) made it go in jerks (Rodolfo: «aun tiembla la caratula») */
+      if (headForPad && padSample) {
+        padFace.follow(padSeen, padCm[0], padCm[1], padCm[2], padFaceAt >= 0.0 ? std::min(0.1, now - padFaceAt) : 0.0);
+        padFaceAt = now;
+        const float hx = (float)padFace.x, hy = (float)padFace.y;
+        if (padSeen != st.padHead || std::fabs(hx - st.padHeadX) > 0.004f || std::fabs(hy - st.padHeadY) > 0.004f) {
+          st.padHead = padSeen, st.padHeadX = hx, st.padHeadY = hy;
+          ov.dirty();   /* painted at the screen's pace, the cover gliding to it (not now, out of step with it: it shook) */
+        }
+      } else if (!headForPad) {
+        padFaceAt = -1.0;
       }
       if (free && restWait > 0.0 && !ov.restShown()) {
         if (!restRead && !restJob.valid() && quiet >= std::max(0.0, restWait - 3.0)) {
@@ -831,8 +841,9 @@ int cmdAjustes(int argc, char **argv) {
     if (pads) {
       std::vector<pad::Event> evs;
       pads->poll(reloj(), evs);
-      /* the mouse or the keyboard were used: the ring steps aside until the controller is touched again */
-      if (padHere && st.pad && ov.lastTouch() > padTouched + 0.001) st.pad = false, st.padHead = false, padPointer = false, repintar = true;
+      /* the mouse or the keyboard were used: the ring (and the stick's pointer) step aside until the controller is touched again */
+      if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001)
+        st.pad = st.padPointer = false, st.padHead = false, padPointer = false, repintar = true;
       /* the right stick moves the mouse pointer (Rodolfo: «si vas a dejar el cursor deberia poderse mover con el stick derecho»), faster
          the more it leans: the ring steps aside and A clicks where the pointer is, until the d-pad or the left stick bring it back */
       if (padGiveIdle && pads->idle()) padGiveIdle = false, padEngage(false, "a game starts");
@@ -843,18 +854,25 @@ int cmdAjustes(int argc, char **argv) {
         padStickAt = tStick;
         const float m = std::sqrt(rx * rx + ry * ry);
         if (m > 0.18f && dt > 0.0) {
-          const double speed = 1800.0 * std::pow((m - 0.18) / 0.82, 2.0);   /* logical points per second, at full tilt */
-          static bool saidNo = false;
-          if (ov.pointerNudge(rx / m * speed * dt, ry / m * speed * dt)) {
-            padTouched = ov.lastTouch();
-            if (st.pad) st.pad = false, st.padHead = false;
-            if (!padPointer) std::printf("[mando] right stick: the pointer moves, A clicks under it\n"), std::fflush(stdout);
-            padPointer = true, repintar = true;
-          } else if (!saidNo) {
-            saidNo = true;
-            std::printf("[mando] right stick: the pointer cannot be moved (it is not over the panel, or the compositor has no pointer-warp)\n");
+          /* the panel's own pointer, and not the system's: that one may be on another monitor or hidden (MEASURED on Rodolfo's KWin: it
+             has pointer-warp, but only for a pointer already on the panel, and there was none) */
+          int cw = 0, chh = 0;
+          ov.canvas(&cw, &chh);
+          const float sc = std::max(0.25f, ov.hud().scale()), vw = (float)cw / sc, vh = (float)chh / sc;
+          if (!st.padPointer) {   /* it starts where the ring was, or in the middle */
+            Hud::PadTarget t;
+            const bool has = st.pad && ov.hud().padCurrent(&t);
+            st.padPointerX = has ? t.x + t.w * 0.5f : vw * 0.5f, st.padPointerY = has ? t.y + t.h * 0.5f : vh * 0.5f;
+            std::printf("[mando] right stick: the panel's pointer, A clicks under it\n");
             std::fflush(stdout);
           }
+          const double speed = 1300.0 * std::pow((m - 0.18) / 0.82, 2.0) + 60.0;   /* canvas points per second */
+          st.padPointerX = std::max(0.0f, std::min(vw - 1.0f, st.padPointerX + (float)(rx / m * speed * dt)));
+          st.padPointerY = std::max(0.0f, std::min(vh - 1.0f, st.padPointerY + (float)(ry / m * speed * dt)));
+          st.padPointer = true, st.pad = false, st.padHead = false, padPointer = true;
+          ov.ratonPrueba(0, st.padPointerX, st.padPointerY);   /* what is under it lights up, as under the mouse */
+          padTouched = ov.lastTouch();
+          repintar = true;
         }
       }
       for (const pad::Event &e : evs) {
@@ -884,13 +902,15 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
         if (!st.pad) {
           if (padPointer && e.button == pad::A) {   /* the pointer moved with the right stick: A is its click */
-            std::printf("[mando] A: a click under the pointer\n");
+            std::printf("[mando] A: a click under the pointer at %.0f,%.0f\n", (double)st.padPointerX, (double)st.padPointerY);
             std::fflush(stdout);
-            ov.pointerClick();
+            ov.ratonPrueba(1, st.padPointerX, st.padPointerY);
+            ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
+            padTouched = ov.lastTouch();
             continue;
           }
           if (e.button != pad::B) {   /* the ring comes back where it was, without moving yet */
-            st.pad = true, padPointer = false;
+            st.pad = true, st.padPointer = false, padPointer = false;
             continue;
           }
         }
@@ -1138,9 +1158,17 @@ int cmdAjustes(int argc, char **argv) {
             std::printf("[ajustes] el panel pasa a %s (estaba en %s)\n", conector.c_str(), ov.outputName().c_str());
             std::fflush(stdout);
             const std::string pest = std::to_string(st.pestana);
-            char *const av[] = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str(), nullptr};
+            /* (1.98) with the controller, the new one takes it again (Rodolfo: «al cambiar monitor pierdes foco»), once the A that chose the
+               screen is let go: the descriptors close on exec, and that A's release reached the game */
+            std::vector<char *> av = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str()};
+            if (padHere) av.push_back((char *)"--mando");
+            av.push_back(nullptr);
+            if (pads && pads->grabbed()) {
+              std::vector<pad::Event> last;
+              for (const double until = reloj() + 1.0; !pads->idle() && reloj() < until; ::usleep(5000)) pads->poll(reloj(), last);
+            }
             prefs::panelClosed();
-            ::execv(exe, av);
+            ::execv(exe, av.data());
             std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
           }
         }

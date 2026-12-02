@@ -10,6 +10,7 @@
 #include "atajos.h"
 #include "priority_choice.h"
 #include "relief_presets.h"
+#include "attract.h"
 #include "rendimiento.h"
 #include "panel.h"
 #include "mpris.h"
@@ -4503,6 +4504,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *md = std::getenv("ODYSSEYVK_HUD_MANDO")) {
     hud.state().pad = true;
     /* ODYSSEYVK_HUD_CABEZA=x,y (-1..1): the face seen there, for the cover with the focus (without a camera) */
+    /* ODYSSEYVK_HUD_PUNTERO=x,y: the right stick's pointer there (virtual points), with the ring stepped aside */
+    if (const char *hp = std::getenv("ODYSSEYVK_HUD_PUNTERO"))
+      if (std::sscanf(hp, "%f,%f", &hud.state().padPointerX, &hud.state().padPointerY) == 2) hud.state().padPointer = true;
     const char *hc = std::getenv("ODYSSEYVK_HUD_CABEZA");
     if (hc) hud.state().padHead = std::sscanf(hc, "%f,%f", &hud.state().padHeadX, &hud.state().padHeadY) == 2;
     hud.padHome();
@@ -4531,9 +4535,44 @@ static int cmdHudSelfTest(int argc, char **argv) {
                   t.item, t.sub, (double)t.x, (double)t.y, (double)t.w, (double)t.h);
     }
     hud.begin(W, H);
-    if (hc) {   /* the tilt is an animation: a second of them, at 60 per second, by the test's clock */
+    if (hc && std::string(hc) == "onda") {
+      /* ODYSSEYVK_HUD_CABEZA=onda: three seconds of the fake face (`headstream --fake`) through attract::Head at 60 per second, as the panel
+         feeds it; ODYSSEYVK_HUD_ONDA_PNG=PREFIX leaves each frame's box of the focused cover in PREFIX000.png... and the log its corners */
+      hud.animaciones(true);
+      attract::Head face;
+      const char *pre = std::getenv("ODYSSEYVK_HUD_ONDA_PNG");
+      for (int k = 0; k < 180; k++) {
+        face.follow(true, 18.0 * std::sin(k * 0.016 * 1.3), 8.0 * std::sin(k * 0.016 * 0.9), 60.0, k ? 1.0 / 60.0 : 0.0);
+        hud.state().padHead = true, hud.state().padHeadX = (float)face.x, hud.state().padHeadY = (float)face.y;
+        hud.relojDePrueba(200.0 + k / 60.0);
+        hud.begin(W, H);
+        Hud::PadTarget t;
+        if (pre && hud.padCurrent(&t)) {
+          const float s = hud.scale();
+          const int x0 = std::max(0, (int)((t.x - 30.0f) * s)), y0 = std::max(0, (int)((t.y - 30.0f) * s));
+          const int cw = std::min(W - x0, (int)((t.w + 60.0f) * s)), ch = std::min(H - y0, (int)((t.h + 60.0f) * s));
+          std::vector<float> acum;
+          hud.pintarCpu((float)x0, (float)y0, cw, ch, acum);
+          std::vector<uint8_t> rgba((size_t)cw * (size_t)ch * 4u);
+          for (size_t q = 0; q < (size_t)cw * (size_t)ch; q++) {
+            const float A = acum[q * 4u + 3u];
+            for (int c = 0; c < 3; c++) rgba[q * 4u + (size_t)c] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, A > 0.0001f ? acum[q * 4u + (size_t)c] / A : 0.0f)));
+            rgba[q * 4u + 3u] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, A)));
+          }
+          char name[512];
+          std::snprintf(name, sizeof name, "%s%03d.png", pre, k);
+          glPngSave(name, cw, ch, rgba.data());
+        }
+        std::printf("  wave %3d face %+.3f %+.3f\n", k, face.x, face.y);
+      }
+    } else if (hc) {   /* the tilt is an animation: a second of them, at 60 per second, by the test's clock */
       hud.animaciones(true);
       for (int k = 0; k < 60; k++) hud.relojDePrueba(200.0 + k / 60.0), hud.begin(W, H);
+    }
+    if (hud.state().padPointer) {   /* what is under it lights up, and the ring steps aside, as in the panel */
+      hud.state().pad = false;
+      hud.setMouse(hud.state().padPointerX * hud.scale(), hud.state().padPointerY * hud.scale());
+      hud.begin(W, H);
     }
     const std::vector<Hud::PadTarget> all = hud.padTargets();
     Hud::PadTarget cur;

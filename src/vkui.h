@@ -314,6 +314,9 @@ public:
        (attract::Head, the same as the covers at rest), and whether it is seen */
     bool padHead = false;
     float padHeadX = 0.0f, padHeadY = 0.0f;
+    /* (1.98) the right stick's pointer, the panel's own (virtual points): the system's may be on another monitor, or hidden */
+    bool padPointer = false;
+    float padPointerX = 0.0f, padPointerY = 0.0f;
     int previewStyle = 0;
     float corrida = 0.0f;            /* how much the list has scrolled upwards, in canvas points */
     /* (v1.89) a wide screen (panel_layout.h): `ultrawide`, the canvas is (the painting says it); `onDesktop`, nothing in front (whoever opens the
@@ -972,6 +975,7 @@ private:
   /* (1.98) the controller's focus ring around what has the focus, and the line with what each button does */
   void drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]);
   void drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]);
+  void drawPadPointer(const float accent[3]);
   void padKeep();          /* after the layout: the focus stays on its control, or goes to the nearest one if that one went away */
   void padSetFocus(const PadTarget &t);
   float padSliderFrac(Hit h) const;   /* where a slider of the pill or its menus is, 0..1 (-1 if it is not one) */

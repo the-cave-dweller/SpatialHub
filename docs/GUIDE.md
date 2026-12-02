@@ -66,7 +66,7 @@ frame generation menu at the right edge. A focus ring goes to the nearest contro
 | `LB` / `RB` | the other part (pill, its menu, frame generation); in the settings panel, the other tab |
 | `LT` / `RT` | a page up / down in the settings panel |
 | `≡` (Menu) | the settings panel |
-| Right stick | in the settings panel, the mouse pointer (the ring steps aside; `A` clicks under the pointer) |
+| Right stick | in the settings panel, a pointer of its own (the ring steps aside; `A` clicks under it) |
 
 The central button with another one at the same time (Steam's chords, such as Guide+RB) opens and closes nothing. While the hub
 has the controller the game does not get it (EVIOCGRAB on its evdev device; the sticks and what was held are
