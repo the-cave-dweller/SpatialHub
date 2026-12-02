@@ -57,9 +57,11 @@ prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$build_dir/CMakeCache.tx
 printf '%s\n' "${prefix:-/usr/local}" > "$work/pkg/prefix"
 # the distribution's package a file belongs to, by its own manager
 owner() {
-  if command -v pacman > /dev/null; then pacman -Qqo "$1" 2>/dev/null
-  elif command -v dpkg > /dev/null; then dpkg -S "$1" 2>/dev/null | head -n 1 | cut -d: -f1
-  elif command -v rpm > /dev/null; then rpm -qf --qf '%{NAME}\n' "$1" 2>/dev/null | head -n 1
+  local real
+  real=$(readlink -f "$1")   # the file itself: with /usr merged (Debian 13, Ubuntu) dpkg knows /usr/lib/..., not /lib/...
+  if command -v pacman > /dev/null; then pacman -Qqo "$real" 2>/dev/null
+  elif command -v dpkg > /dev/null; then { dpkg -S "$real" 2>/dev/null || dpkg -S "/usr$real" 2>/dev/null; } | head -n 1 | cut -d: -f1
+  elif command -v rpm > /dev/null; then rpm -qf --qf '%{NAME}\n' "$real" 2>/dev/null | head -n 1
   fi
 }
 {
