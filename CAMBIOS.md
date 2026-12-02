@@ -204,6 +204,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     lista), openSUSE enlazar `opencv_flann` con OpenCV 4, Debian 13 tiene un onnxruntime (1.21) sin `Ort::CUDAProviderOptions` ni el
     límite de MIGraphX (con uno así se va directo a la vía vieja de CUDA), y las cabeceras de Vulkan de Ubuntu 24.04 (1.3.275) no
     declaran `vkGetImageViewHandle64NVX` (se declara aquí; se le pide al driver por su nombre).
+  - La segunda vuelta: pasan Arch, Fedora, Debian 13 y Ubuntu 26.04. Ubuntu 24.04 destapó un fallo que ya estaba: **sin
+    onnxruntime el visor no compilaba** (nombraba tipos del conversor fuera de su bloque); ahora compila y enlaza sin él
+    (probado aquí con `-DODYSSEYVK_ORT=OFF`, la opción nueva para compilar sin el conversor). openSUSE trae la cabecera de
+    GLES 3 aparte (`Mesa-libGLESv3-devel`, en su lista), y sin ella ahora solo se quedan fuera las carátulas en reposo.
   - Probado aquí: en Arch todo igual (OpenCV 5.1 y ONNX encontrados, mismo binario); `vkview.cpp` compila sin lo de GLFW 3.4; el
     programa entero compila y enlaza contra los XML de KDE recortados a la versión 16 (ventanas) y 5 (captura). OpenCV 4 no se
     pudo probar aquí: lo prueba GitHub.

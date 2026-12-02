@@ -56,7 +56,8 @@
 #include "reach.h"
 #include "relief_memory.h"
 #include "relief_presets.h"
-#ifdef HAVE_ORT
+/* (2.0) always: they do not depend on ONNX Runtime, and the viewer names their types also without it (Ubuntu 24.04 has none: without them it
+   did not build) */
 #include "depth.h"
 #include "tipovideo.h"   /* (v1.18) the kind of video: it is no longer looked at only once */
 #include "apretado.h"    /* (v1.18) the unsqueezed split one: by the title, by the image or by hand */
@@ -67,7 +68,6 @@
 #include "cadencia.h"    /* (v1.18) the video's pace: «Movie Mode» */
 #include "hoyos.h"
 #include <condition_variable>
-#endif
 #include "idioma.h"
 #include "integraciones.h"   /* (v1.18) where the game goes without telling it anything: integ::tarjetasParaJuego */
 #include "rendimiento.h"
@@ -4392,6 +4392,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     float focusPlane() const { return 0.5f; }
     float autoPlane() const { return 0.5f; }
     void setBalance(float) {}
+    void setUsarJuego(bool) {}   /* (2.0) the game's own depth is the layer's, not the network's: nothing to say to it */
   } red;
   constexpr double exParalaje = 1.0;
 #endif
@@ -6992,7 +6993,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       tirFuenteN++;
       cuentaFuente++;
       if (!g_paso.activo) g_cadencia.cuadro(now);   /* (v1.18) the video's pace: «Movie Mode» (at a fixed pace it is noted on arriving, not on being taken) */
+#ifdef HAVE_ORT
       if (ev.fase == EvalTarjeta::Midiendo) ev.fuente++;   /* (v1.18) measuring the network's card */
+#endif
     }
 
     stretch.mark("the new frame");
@@ -9592,7 +9595,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          refreshes */
       const bool lento = !ui.peli && medUltimo > 0.0 && ahoraM - medUltimo > 1.5 / (hz > 0 ? (double)hz : 120.0);
       if (lento) medLentos++, g_refrescosLentos++;
+#ifdef HAVE_ORT
       if (ev.fase == EvalTarjeta::Midiendo) ev.cuadros++, ev.lentos += lento ? 1 : 0;
+#endif
       medUltimo = ahoraM;
     }
     if (now - clock > 5.0) {
