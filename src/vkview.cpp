@@ -80,6 +80,7 @@
 #include "vkui.h"
 #include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
 #include "vkweave.h"
+#include "attract.h"   /* (2.4.1) kHeadUp: Full 3D mode's up and down, as the covers' */
 
 #include <GLFW/glfw3.h>
 #ifdef HAVE_WAYLAND_WM
@@ -9261,6 +9262,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
          case the camera's axis were inverted). */
       {
         static double xReposo = 0.0, hSuave = 0.0, tParalaje = 0.0;
+        static double yReposo = 0.0, vSuave = 0.0;   /* (2.4.1) up and down, Full 3D mode only */
         static bool paralajeListo = false;
         /* (v1.50) over a video, the one of its slider (with the sign of `paralaje`) */
         const double gain = headParallaxGain();
@@ -9282,14 +9284,26 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         /* what the weave is given. (2.0) In Full 3D mode the most there is (1.5 views): its limit is soft, so it can reach farther without a
            wall, and so be seen more (Rodolfo: «la ventaja del paralaje suavizado es que tal vez sea más notorio también») */
         const double most = opts.desktop ? 1.5 : overGame ? oem::headLimit(paralaje * (sinRed ? exParalaje : 1.0)) : 1.0;
-        if (paralaje != 0.0 || hSuave != 0.0) {   /* (v1.50) turned off, it goes back to zero instead of staying where it was */
+        if (paralaje != 0.0 || hSuave != 0.0 || vSuave != 0.0) {   /* (v1.50) turned off, it goes back to zero instead of staying where it was */
           double dtp = paralajeListo ? now - tParalaje : 0.0;
           dtp = dtp < 0.0 ? 0.0 : (dtp > 0.25 ? 0.25 : dtp);
           tParalaje = now;
-          double objetivo = 0.0;   /* without a face in sight it goes back to zero slowly */
+          double objetivo = 0.0, objetivoV = 0.0;   /* without a face in sight it goes back to zero slowly */
+          /* (2.4.1) Full 3D mode: up and down too, slight, the way the covers at rest do it (attract::Head; Rodolfo: «slight up and down
+             parallax for desktop», «ya tienes un ejemplo bueno en los tile de los juegos»): against the height the head rests at, which
+             follows it slowly (45 s, as the side one here), and over 8.5 % of the distance (kHeadUp), because a head moves little up and
+             down; at the most 0.6 of the side one (the covers' 0.6), with the same soft limit. Both eyes move the same */
+          const double mostV = opts.desktop ? 0.6 * most * std::fabs(paralaje) : 0.0;
           if (fresco && !opts.trackFixed) {
             const double x = ui.ojoBase.x;
-            if (!paralajeListo) xReposo = x;
+            if (!paralajeListo) xReposo = x, yReposo = ui.ojoBase.y;
+            if (mostV > 0.0) {
+              const double y = ui.ojoBase.y;   /* downwards, from the panel's top edge */
+              yReposo += (y - yReposo) * (1.0 - std::exp(-dtp / 45.0));
+              objetivoV = mostV * std::tanh((y - yReposo) / (attract::kHeadUp * std::max(30.0, ui.ojoBase.z)));
+            } else {
+              yReposo = ui.ojoBase.y;
+            }
             /* (2.0) in Full 3D mode it follows over 45 s: with 6, after moving the head the wallpaper and its icons, which are the farthest,
                kept sliding back for seconds with the user still («los iconos del escritorio se mueven mucho de lado a lado», «por segundos
                estando quieto», «ya volvió a moverse al moverme un poco») */
@@ -9316,6 +9330,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           hSuave += (objetivo - hSuave) * (1.0 - std::exp(-dtp / 0.12));
           if (paralaje == 0.0 && std::fabs(hSuave) < 0.002) hSuave = 0.0;
           wv.setParalaje((float)hSuave, (float)most);
+          vSuave += (objetivoV - vSuave) * (1.0 - std::exp(-dtp / 0.12));
+          if (mostV == 0.0 && std::fabs(vSuave) < 0.002) vSuave = 0.0;
+          wv.setParalajeV((float)vSuave, (float)std::max(mostV, std::fabs(vSuave)));
 #ifdef HAVE_CAPTURE
           /* (2.0) where the head is, to KDE's special views in Full 3D mode: they turn towards it (desk3d::turnTowards) */
           if (opts.desktop) desk.head((float)((gain < 0.0 ? -1.0 : 1.0) * hSuave / std::max(1e-6, most)));

@@ -105,6 +105,8 @@ public:
   /* how much the head has moved, in half eye distances and already with gain and limit (v0.67): one view, up to one and a half in
      the OEM mode (v1.56, oem::headLimit) */
   void setParalaje(float h, float most = 1.0f) { paralaje_ = h < -most ? -most : (h > most ? most : h); }
+  /* (2.4.1) and how much it has moved DOWN, the same way (Full 3D mode only; 0 elsewhere) */
+  void setParalajeV(float v, float most = 1.0f) { paralajeV_ = v < -most ? -most : (v > most ? most : v); }
   /* the subject's depth in the map (0..1), for the detail enhancement; < 0 = use the rest plane (v0.68) */
   void setSujeto(float d) { sujeto_ = d; }
   /* Split video: the rows above and below (fraction of the height) woven in 2D with the whole frame, because the player
@@ -520,7 +522,7 @@ private:
   int atlasW_ = 0, atlasH_ = 0;
   int hudState_ = 0;
   float depthShift_ = 0.0f;
-  float paralaje_ = 0.0f;
+  float paralaje_ = 0.0f, paralajeV_ = 0.0f;
   float sujeto_ = -1.0f;
   float filasArriba_ = 0.0f, filasAbajo_ = 0.0f;
   bool franjaEntera_ = false;

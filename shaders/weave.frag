@@ -75,7 +75,8 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 tun16;    /* (v1.66) with the window in HDR10 (native_out.frag): xyz, the matrix from sRGB to the panel's colours
                       (panel_colour.h), row by row in tun16, tun17 and tun18 · w how much of it is applied, 0 = nothing */
     vec4 tun17;    /* w = 1 the workshop's three parts (ODYSSEYVK_HDR10=3); over 1, the test's two sides (=4): not converted up to w - 1 */
-    vec4 tun18;
+    vec4 tun18;    /* xyz: the colour matrix's third row (see tun16) · w (2.4.1) up-and-down motion parallax, Full 3D mode only: how much the head has
+                      moved DOWN from where it rests, in half eye distances (0 = still); both eyes the same, see vistaV */
     vec4 tun19;    /* (2.0) Full 3D mode: what there is on the desktop besides its windows (see scene): x 0 = nothing of ours, 9 = a video of two images, 13 = a
                       screen saver · w how much of it there is, from 0 to 1 */
 } P;
@@ -515,12 +516,20 @@ float profFuente(vec2 uv, float gF, float gN) {
     return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
 }
 
+/* (2.4.1) Up and down (Full 3D mode): the head moves both eyes at once, so the same for both. In screen heights per unit of shift (a shift is
+   measured in screen widths) */
+float vistaV() { return P.tun18.w * P.res.x / P.res.y; }
+
 /* An eye's view at `uv`. `cam` is where that eye is (-1 the left one, +1 the right one, plus what the head has moved): a
-   source point at x with shift s is seen at x - cam*s. Returns (how far one has to move in x to read the colour, the depth
-   of what is seen, and 1 if it is a filled hole). */
-vec3 buscaVista(vec2 uv, float cam, float gF, float gN) {
-    if (abs(cam) < 0.01) {
-        return vec3(0.0, profFuente(uv, gF, gN), 0.0);
+   source point at x with shift s is seen at x - cam*s. (2.4.1) With the head moved up or down too (vistaV), at (x, y) - (cam, vistaV)*s:
+   the search goes along that direction, so an edge above or below a window uncovers background as a side one does. Returns (how far one
+   has to move in x to read the colour, the depth of what is seen, 1 if it is a filled hole, and how far in y). */
+vec4 buscaVista(vec2 uv, float cam, float gF, float gN) {
+    vec2 dir = vec2(cam, vistaV());
+    /* the direction's length in points, per point of shift; without up and down, exactly as before */
+    float largo = P.tun18.w == 0.0 ? abs(cam) : length(vec2(cam, P.tun18.w));
+    if (largo < 0.01) {
+        return vec4(0.0, profFuente(uv, gF, gN), 0.0, 0.0);
     }
     float arriba = P.tun5.y > 0.0 ? P.tun5.y / P.res.x : 1.0;
     float abajo = P.tun5.z > 0.0 ? P.tun5.z / P.res.x : 1.0;
@@ -529,14 +538,14 @@ vec3 buscaVista(vec2 uv, float cam, float gF, float gN) {
     float sLo = -min(abajo, max(0.0, P.tun4.z) * P.tun4.y * gF + empuje);
     float rango = max(sHi - sLo, 1e-6);
     /* one step every two screen pixels: no edge of more than two pixels is skipped */
-    int n = int(clamp(ceil(abs(cam) * rango * P.res.x * 0.5), 2.0, 26.0));
+    int n = int(clamp(ceil(largo * rango * P.res.x * 0.5), 2.0, 26.0));
     float paso = rango / float(n);
-    float sA = sHi, hA = desplazTotal(profFuente(uv + vec2(cam * sA, 0.0), gF, gN), gF, gN);
+    float sA = sHi, hA = desplazTotal(profFuente(uv + dir * sA, gF, gN), gF, gN);
     float sB = sA, hB = hA;
     bool dado = hA >= sA;
     for (int k = 1; k <= n && !dado; k++) {
         sB = sHi - float(k) * paso;
-        hB = desplazTotal(profFuente(uv + vec2(cam * sB, 0.0), gF, gN), gF, gN);
+        hB = desplazTotal(profFuente(uv + dir * sB, gF, gN), gF, gN);
         if (hB >= sB) {
             dado = true;
         } else {
@@ -545,11 +554,11 @@ vec3 buscaVista(vec2 uv, float cam, float gF, float gN) {
         }
     }
     if (!dado) {
-        return vec3(cam * hB, profFuente(uv + vec2(cam * hB, 0.0), gF, gN), 0.0);   /* it should not happen: the background always stops it */
+        return vec4(cam * hB, profFuente(uv + dir * hB, gF, gN), 0.0, dir.y * hB);   /* it should not happen: the background always stops it */
     }
     for (int i = 0; i < 5; i++) {      /* refine between the last free point and the first covered one */
         float sM = 0.5 * (sA + sB);
-        float hM = desplazTotal(profFuente(uv + vec2(cam * sM, 0.0), gF, gN), gF, gN);
+        float hM = desplazTotal(profFuente(uv + dir * sM, gF, gN), gF, gN);
         if (hM >= sM) {
             sB = sM;
             hB = hM;
@@ -565,13 +574,13 @@ vec3 buscaVista(vec2 uv, float cam, float gF, float gN) {
        has been covered (almost 0 next to the background, 1 next to the object); the colour is set by rellenoHueco. */
     if (hB - hA > 2.5 / P.res.x) {
         /* and, in the same number, the hole's width in pixels (4 at a time: part + 4 x width) */
-        float anchoPx = abs(cam) * (hB - hA) * P.res.x;
-        return vec3(cam * sA, hA, clamp((sB - hA) / (hB - hA), 1e-4, 1.0) + 4.0 * floor(anchoPx + 0.5));
+        float anchoPx = largo * (hB - hA) * P.res.x;
+        return vec4(cam * sA, hA, clamp((sB - hA) / (hB - hA), 1e-4, 1.0) + 4.0 * floor(anchoPx + 0.5), dir.y * sA);
     }
     /* a surface: the shift is exactly its height (on flat areas it comes out exact, without the small bias of the search's
        last stretch) */
     float s = clamp(hB, sB, sA);
-    return vec3(cam * s, profFuente(uv + vec2(cam * s, 0.0), gF, gN), 0.0);
+    return vec4(cam * s, profFuente(uv + dir * s, gF, gN), 0.0, dir.y * s);
 }
 
 /* Motion parallax (v0.67). Each eye is a camera at position p (left -1, right +1, in half eye distances) and a point with
@@ -584,7 +593,7 @@ vec3 colorVisto(vec2 uvPantalla, float s, bool izq) {
     vec2 q = uvPantalla;
     if (P.tun3.z == 1.0)
         q.y = 1.0 - q.y;
-    return fuente(q + vec2((izq ? vistaIzq() : vistaDer()) * s + P.tun1.w, 0.0));
+    return fuente(q + vec2((izq ? vistaIzq() : vistaDer()) * s + P.tun1.w, (P.tun3.z == 1.0 ? -1.0 : 1.0) * vistaV() * s));
 }
 /* --- detail enhancement on the subject (v0.68, the Hub's inpaint.unsharp_mask) ----------------- Read from its NV
    assembly: detail = image - blurred image (mip level 2, 4 x 4 points); a noise gate smoothstep(t/2, t, |detail|) with t =
@@ -838,17 +847,29 @@ vec3 scene(vec3 c, vec2 uv, float cam, float depth, float gF, float gN, float pa
         if (there <= 0.0) return c;
         float own = max(c.r, max(c.g, c.b));
         for (int k = 0; k < 8; k++) {
-            vec3 n = fuente(uv + cam * vec2(desplazTotal(0.0, gF, gN), 0.0) + vec2(cos(0.785 * float(k)), sin(0.785 * float(k))) * 3.0 / P.res.xy);
+            vec3 n = fuente(uv + vec2(cam, vistaV()) * desplazTotal(0.0, gF, gN) + vec2(cos(0.785 * float(k)), sin(0.785 * float(k))) * 3.0 / P.res.xy);
             own = max(own, max(n.r, max(n.g, n.b)));
         }
         float x = clamp(uv.x + cam * desplazTotal(0.16, gF, gN), 0.0005, 0.9995);
-        return mix(c, texture(uSal, vec2(part + 0.5 * x, uv.y)).rgb, (1.0 - smoothstep(0.02, 0.10, own)) * there);
+        float y = P.tun18.w == 0.0 ? uv.y : clamp(uv.y + vistaV() * desplazTotal(0.16, gF, gN), 0.0005, 0.9995);   /* (2.4.1) and up and down */
+        return mix(c, texture(uSal, vec2(part + 0.5 * x, y)).rgb, (1.0 - smoothstep(0.02, 0.10, own)) * there);
     }
     /* 13: a screen saver, which was drawn for each eye before (scene_pass.h): the left one's view in the left half. Its colour, premultiplied, and how
        near it is: a nearer window hides it */
     ivec2 at = ivec2(gl_FragCoord.xy) + ivec2(part < 0.25 ? int(P.res.x) : 0, 0);
     float d = texelFetch(uPackNear, at, 0).r;
-    vec4 w = texelFetch(uPack, at, 0) * (1.0 - smoothstep(d - 0.014, d + 0.004, depth));
+    vec4 w = texelFetch(uPack, at, 0);
+    /* (2.4.1) it was drawn moved for each eye sideways only (head.glsl's how.w): up and down it is moved here, by the shift of how near it is at
+       this point, between two rows so that it slides without steps */
+    if (P.tun18.w != 0.0) {
+        float dy = P.tun18.w * desplazTotal(d, gF, gN) * P.res.x;
+        float f = floor(dy), t = dy - f;
+        int alto = textureSize(uPack, 0).y - 1;
+        ivec2 a = ivec2(at.x, clamp(at.y + int(f), 0, alto)), b = ivec2(at.x, clamp(at.y + int(f) + 1, 0, alto));
+        w = mix(texelFetch(uPack, a, 0), texelFetch(uPack, b, 0), t);
+        d = texelFetch(uPackNear, t < 0.5 ? a : b, 0).r;
+    }
+    w *= 1.0 - smoothstep(d - 0.014, d + 0.004, depth);
     return c * (1.0 - w.a) + w.rgb;
 }
 
@@ -990,8 +1011,8 @@ void tramar()
             o = vec4(vec3(profFuente(fuv, gFn, gNn)), 1.0);
             return;
         }
-        vec3 bI = buscaVista(fuv, vistaIzq(), gFn, gNn);
-        vec3 bD = buscaVista(fuv, vistaDer(), gFn, gNn);
+        vec4 bI = buscaVista(fuv, vistaIzq(), gFn, gNn);
+        vec4 bD = buscaVista(fuv, vistaDer(), gFn, gNn);
         /* probe 14 (workshop): how much each eye shifts (0.5 = nothing; 1/80 per pixel) and the holes */
         if (P.tun6.w == 14.0) {
             o = vec4(0.5 + bI.x * P.res.x / 80.0, 0.5 + bD.x * P.res.x / 80.0, 0.25 * step(1e-7, bI.z) + 0.5 * step(1e-7, bD.z) + 0.2 * profFuente(fuv, gFn, gNn), 1.0);
@@ -1010,11 +1031,12 @@ void tramar()
            where the double strip next to each object came from (MEASURED with probe 14: the map's edge at x = 1400 and the
            colour's at x = 1385). Shifting both eyes the same does not change the relief: it only moves the image sideways,
            so here it is not done. */
-        vec2 qI = q6 + vec2(bI.x, 0.0);
-        vec2 qD = q6 + vec2(bD.x, 0.0);
-        L = bI.z > 0.0 ? rellenoHueco(fuv + vec2(bI.x, 0.0), sign(vistaIzq()), bI.z, bI.y, gFn, gNn)
+        float sentidoY = P.tun3.z == 1.0 ? -1.0 : 1.0;   /* (2.4.1) the up and down, in the source's rows */
+        vec2 qI = q6 + vec2(bI.x, sentidoY * bI.w);
+        vec2 qD = q6 + vec2(bD.x, sentidoY * bD.w);
+        L = bI.z > 0.0 ? rellenoHueco(fuv + bI.xw, sign(vistaIzq()), bI.z, bI.y, gFn, gNn)
                        : realceSujeto(fuente(qI), qI, bI.y);
-        R = bD.z > 0.0 ? rellenoHueco(fuv + vec2(bD.x, 0.0), sign(vistaDer()), bD.z, bD.y, gFn, gNn)
+        R = bD.z > 0.0 ? rellenoHueco(fuv + bD.xw, sign(vistaDer()), bD.z, bD.y, gFn, gNn)
                        : realceSujeto(fuente(qD), qD, bD.y);
         if (kScenes && P.tun19.x > 0.0) {
             /* what each eye sees there; in an uncovered hole, the depth of what is behind, out of its shift */
@@ -1104,8 +1126,9 @@ void tramar()
             q4.y = 1.0 - q4.y;                  /* the source may come with the first row at the bottom */
         /* what is in front of the reference plane goes out of the screen: in the left view the content shifts to the right
            and in the right one to the left (it is sampled the other way round from where it moves) */
-        vec2 qI = q4 + vec2(vistaIzq() * sI + cnv, 0.0);
-        vec2 qD = q4 + vec2(vistaDer() * sD + cnv, 0.0);
+        float sentidoV = (P.tun3.z == 1.0 ? -1.0 : 1.0) * vistaV();   /* (2.4.1) up and down, in the source's rows */
+        vec2 qI = q4 + vec2(vistaIzq() * sI + cnv, sentidoV * sI);
+        vec2 qD = q4 + vec2(vistaDer() * sD + cnv, sentidoV * sD);
         L = realceSujeto(fuente(qI), qI, mp.x);
         R = realceSujeto(fuente(qD), qD, mp.z);
         if (P.tun2.w == 1.0) { vec3 t = L; L = R; R = t; }
