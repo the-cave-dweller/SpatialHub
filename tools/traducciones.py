@@ -1368,6 +1368,10 @@ T = {
 "Tuberías": ("Pipes", "Tuyaux", "Rohre", "管道", "パイプ"),
 "Tostadores voladores": ("Flying toasters", "Grille-pain volants", "Fliegende Toaster", "飞行烤面包机", "空飛ぶトースター"),
 "Los de XScreenSaver (Jamie Zawinski, Baconmonkey): unos 150 KB, del GitHub de SpatialHub": ("XScreenSaver's (Jamie Zawinski, Baconmonkey): about 150 KB, from SpatialHub's GitHub", "Ceux de XScreenSaver (Jamie Zawinski, Baconmonkey) : environ 150 Ko, du GitHub de SpatialHub", "Die von XScreenSaver (Jamie Zawinski, Baconmonkey): etwa 150 KB, vom GitHub von SpatialHub", "XScreenSaver 的（Jamie Zawinski、Baconmonkey）：约 150 KB，来自 SpatialHub 的 GitHub", "XScreenSaver のもの（Jamie Zawinski、Baconmonkey）：約 150 KB、SpatialHub の GitHub から"),
+"Fondos y salvapantallas": ("Wallpapers and screen savers", "Fonds d'écran et économiseurs", "Hintergründe und Bildschirmschoner", "壁纸和屏幕保护程序", "壁紙とスクリーンセーバー"),
+"Activa la pestaña Fondos: un vídeo de fondo y salvapantallas. Apagado, el fondo del sistema y ninguno.": ("Turns on the Wallpapers tab: a video as wallpaper, and screen savers. Off, the system's wallpaper and none.", "Active l'onglet Fonds : une vidéo en fond d'écran et des économiseurs. Désactivé : le fond du système, sans économiseur.", "Aktiviert den Tab Hintergründe: ein Video als Hintergrund und Bildschirmschoner. Aus: der Systemhintergrund und keiner.", "启用“壁纸”标签页：视频壁纸和屏幕保护程序。关闭时使用系统壁纸，不显示屏保。", "「壁紙」タブを有効にします：動画の壁紙とスクリーンセーバー。オフではシステムの壁紙でセーバーなし。"),
+"Sin fondos ni salvapantallas: el fondo del sistema": ("No wallpapers or screen savers: the system's wallpaper", "Ni fonds ni économiseurs : le fond du système", "Keine Hintergründe oder Bildschirmschoner: der Systemhintergrund", "无壁纸和屏保：使用系统壁纸", "壁紙とスクリーンセーバーなし：システムの壁紙"),
+"Fondos y salvapantallas: su pestaña ya está arriba": ("Wallpapers and screen savers: their tab is now at the top", "Fonds et économiseurs : leur onglet est en haut", "Hintergründe und Bildschirmschoner: ihr Tab ist jetzt oben", "壁纸和屏保：其标签页已在上方", "壁紙とスクリーンセーバー：タブが上に出ました"),
 }
 
 from traducciones_ru import RU

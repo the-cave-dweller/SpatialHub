@@ -107,7 +107,7 @@ foreach(entry ${SP_FILES})
     COMMENT "compilando shaders/${archivo} a SPIR-V")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
-# (2.0) the screen savers that go inside the program: already compiled (tools/screensavers.py)
+# (1.98) the screen savers that go inside the program: already compiled (tools/screensavers.py)
 foreach(n bubbles snow stars lights ball recorded)
   set(hdr "${SP_DIR}/${n}_spv.h")
   add_custom_command(
@@ -229,7 +229,7 @@ if(WAYLAND_CLIENT_FOUND)
     else()
       message(STATUS "sin fractional-scale/viewporter: la superposicion usara la escala entera del monitor")
     endif()
-    # (2.0) how long the computer has not been used, for the screen savers
+    # (1.98) how long the computer has not been used, for the screen savers
     find_file(EXT_IDLE_XML NAMES ext-idle-notify-v1.xml
               PATHS /usr/share/wayland-protocols/staging/ext-idle-notify /usr/local/share/wayland-protocols/staging/ext-idle-notify)
     if(EXT_IDLE_XML)
