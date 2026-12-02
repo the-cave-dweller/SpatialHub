@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 /* --------------------------------------------------------------------------
@@ -145,6 +146,25 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
     if (err) *err = "el tamano de deteccion ha de ser multiplo de 32";
     return false;
   }
+  /* (2.0) OpenCV's pool (TBB on Arch) in two threads. With its default, one per logical CPU, the 31 helpers stayed
+     spinning between camera frames. MEASURED on 2 Dec in the installed Full 3D (9950X3D, 32 threads): 974 % CPU in the
+     process, 31 threads at ~30 % each, a third of it in the kernel and ~25,000 involuntary switches per second each, for
+     two YuNet passes per frame at 60 fps; next to it the hub's covers had 81 late frames in 17 s. The same work apart
+     (a saved camera frame, 448x320, 60 fps), CPU and median per frame: 32 threads 975 % and 6.9 ms; 6 threads 181 % and
+     5.6 ms; 4 threads 119 % and 5.2 ms; 2 threads 80 % and 6.7 ms; 1 thread 70 % and 11.8 ms. In one thread a frame is
+     ~10.3 ms of work (decoding 1.3, each view's YuNet 4.3): every helper beyond the second adds more waiting than it saves
+     (a later round: 4 threads 95 % and 4.1 ms, 2 threads 66 % and 5.6 ms; the two views at once, one thread each, 62 % and
+     6.2 ms). Two keep the frame as quick as it was with 32. OPENCV_FOR_THREADS_NUM sets another number without
+     rebuilding (1 = no helpers); it is read here because OpenCV with TBB does not read it at start (MEASURED: with =4 it
+     stayed at 32). */
+  static const bool openCvThreads = [] {
+    const char *e = std::getenv("OPENCV_FOR_THREADS_NUM");
+    cv::setNumThreads(e && *e ? std::max(1, std::atoi(e)) : std::min(2, std::max(1, cv::getNumberOfCPUs())));
+    /* to stderr: headstream's stdout is the panel's pipe of poses */
+    std::fprintf(stderr, "[rastreo] OpenCV in %d threads\n", cv::getNumThreads());
+    return true;
+  }();
+  (void)openCvThreads;
   ready_ = true;
   haveLast_ = false;
   misses_ = 0;
@@ -186,10 +206,13 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
   const int rw = (int)std::lround((double)w * escala), rh = (int)std::lround((double)h * escala);
   const double factor = 1.0 / escala;
 
+  /* (2.0) shrunk while still grey and then made BGR in its place: the same bytes as converting first (checked, 300 frames)
+     with a third of the pixels to resize and half the ones to convert (0.20 -> 0.09 ms per view) */
   auto lienzoDe = [&](const cv::Mat &gris) {
-    cv::Mat bgr, lienzo(set.detectHeight, set.detectWidth, CV_8UC3, cv::Scalar(114, 114, 114));
-    cv::cvtColor(gris, bgr, cv::COLOR_GRAY2BGR);
-    cv::resize(bgr, lienzo(cv::Rect(0, 0, rw, rh)), cv::Size(rw, rh));
+    cv::Mat small, lienzo(set.detectHeight, set.detectWidth, CV_8UC3, cv::Scalar(114, 114, 114));
+    cv::resize(gris, small, cv::Size(rw, rh));
+    cv::Mat inside = lienzo(cv::Rect(0, 0, rw, rh));
+    cv::cvtColor(small, inside, cv::COLOR_GRAY2BGR);
     return lienzo;
   };
   auto correr = [&](const cv::Mat &lienzo, cv::Mat &salida) {
@@ -283,6 +306,10 @@ static const double kDispCaduca = 0.25;         /* seconds the previous disparit
    in 1178 frontal frames; 1.01 and 1.16 of p90 with the face sideways at the frame's edge: it is the factory calibration's
    fixed mismatch); a false match goes from 2.5 px up, because it matches the strip with another height. */
 static const double kErrorFino = 2.0;
+/* (2.0) with the fine tracking hooked, the right view's YuNet runs one frame in this many (10 times a second at 60) */
+static const int kDerechaCada = 6;
+/* (2.0) seconds without a face after which only one frame in three is looked at */
+static const double kSinCaraLento = 1.0;
 
 /* Looks for `plantilla` in `imagen` around the integer corner (x0, y0), up to +-rx and +-ry pixels (fewer if the image ends
    before). Returns the corner found with decimals (parabola through the maximum and its neighbours) and the likeness
@@ -458,8 +485,41 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   float scoreL = 0, scoreR = 0;
   std::string whyL, whyR;
   bool realceL = false, realceR = false;
+  /* (2.0) YuNet is ~84 % of a frame's work (4.3 ms per view in one thread, of ~10.3), so it is only run where its answer is
+     used (Rodolfo: «me importa el rendimiento mayormente»). The pose is the same or steadier; MEASURED on the replays in
+     CAMBIOS.md.
+     - Nobody in front for a second: one frame in three is looked at, and the others count as frames without a face (the
+       pose is held the same time). Without a face every frame cost four passes (each view, and again with CLAHE): 139-157 %
+       CPU against 76-86 % with one. Finding the face again takes at most two frames more. */
+  const double tNow = ahora();
+  if (sinCaraDesde_ >= 0.0 && tNow - sinCaraDesde_ > kSinCaraLento && ++sinCaraSalto_ % 3 != 0) {
+    out.reason = "sin cara";
+    hold(out);
+    out.latencyMs = (nowSeconds() - t0) * 1000.0;
+    return true;
+  }
   const bool okL = detectEyes(left, w, h, set_, eyesL, scoreL, out.facesLeft, whyL, nullptr, &realceL);
-  const bool okR = detectEyes(right, w, h, set_, eyesR, scoreR, out.facesRight, whyR, nullptr, &realceR);
+  if (out.facesLeft > 0) sinCaraDesde_ = -1.0, sinCaraSalto_ = 0;
+  else if (sinCaraDesde_ < 0.0) sinCaraDesde_ = tNow;
+  /*   - Without a face in the left view there is no pose: the right one is not looked at.
+       - With the fine tracking hooked (last frame's strip matched between the views), the distance comes from that match,
+         looked for within +-4 px of the last one: the right view's YuNet would only be its wide search and its check that
+         one eye is not matched with the other, which that narrow search cannot do. Its eyes are the left ones moved by the
+         last disparity, and it is still run one frame in kDerechaCada (and on the frame after any that did not match). */
+  const bool enganchado = finoEnganchado_;
+  finoEnganchado_ = false;
+  bool okR = false;
+  if (okL && set_.fino && enganchado && franjaW_ > 0 && derechaSaltada_ + 1 < kDerechaCada) {
+    derechaSaltada_++;
+    const cv::Point2f d((float)disp_[0], (float)disp_[1]);
+    eyesR = {eyesL[0] + d, eyesL[1] + d};
+    scoreR = scoreL;
+    out.facesRight = out.facesLeft;
+    okR = true;
+  } else if (okL) {
+    derechaSaltada_ = 0;
+    okR = detectEyes(right, w, h, set_, eyesR, scoreR, out.facesRight, whyR, nullptr, &realceR);
+  }
   out.faces = out.facesLeft + out.facesRight;
   out.enhanced = realceL || realceR;
   out.eyesRejected = whyL == "cara descartada por los ojos" || whyR == "cara descartada por los ojos";
@@ -491,6 +551,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     }
     if (finoVale) {
       out.fino = true;
+      finoEnganchado_ = out.puntajeDisparidad > 0.0;   /* matched in this frame, not the last one held */
       for (int k = 0; k < 4; k++) out.medioPx[k] = par[k];
       for (int e = 0; e < 2; e++) {
         const double pixels[4] = {ojos[2 * e], ojos[2 * e + 1], ojos[2 * e] + (par[2] - par[0]),

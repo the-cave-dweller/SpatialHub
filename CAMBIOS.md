@@ -312,6 +312,52 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `serve.conf` y desde ahí manda ese (el panel lo cambia). Un escritorio en un idioma que no está (portugués, por ejemplo) va en
   inglés y no se guarda nada, para tomarlo cuando lo haya. Antes, un usuario nuevo salía siempre en inglés. Probado en HOMEs
   aparte: Plasma en francés (y luego en alemán: sigue en francés), `LANG` japonés, portugués (inglés), y `ODYSSEYVK_IDIOMA`.
+- **El Full 3D mode gastaba diez núcleos en seguir la cabeza.** Con el Full 3D en marcha, `top` daba al proceso un 974 % de CPU y
+  las carátulas del hub tenían «algo de stutter» (81 cuadros tarde en 17 s). MEDIDO sin tocar la sesión: de sus 59 hilos, 32
+  estaban calientes, el del rastreo y **31 ayudantes de OpenCV a ~30 % cada uno**, girando entre cuadro y cuadro de la cámara (un
+  tercio en el kernel, ~25.000 cambios de contexto involuntarios por segundo cada uno). OpenCV de Arch reparte con TBB y, sin que
+  nadie le diga cuántos, usa uno por hilo del procesador (32 en un 9950X3D) para cada pasada de YuNet: dos por cuadro, a 60 por
+  segundo. La red de profundidad no era: va por la gráfica. Ahora el rastreo le pide a OpenCV **2 hilos** (lo dice el registro:
+  `[rastreo] OpenCV in 2 threads`; `OPENCV_FOR_THREADS_NUM` lo cambia sin compilar). El mismo trabajo aparte, a 60 cuadros por
+  segundo: con 32 hilos 975 % y 6,9 ms por cuadro; con 4, **119 % y 5,2 ms** (más rápido); con 2, 80 % y 6,7 ms; con 1, 70 % y
+  11,8 ms. Con el rastreador de verdad (`odysseyvk ctl track --repetir`, 600 cuadros de cámara, con 4 hilos): de 74 s de CPU a
+  10 s, y las 600 poses salen idénticas. Vale también para la sesión 3D y `headstream`. **Sin ver en tu monitor:** falta mirar `top` y las
+  carátulas con el Full 3D instalado.
+  - Rodolfo: «y esto es mas eficiente que mi rastreo de cabeza inicial?». MEDIDO con los mismos 600 cuadros a 60 por segundo,
+    cada versión del rastreador con 32 y con 4 hilos: el primero (23 nov) y el de la v0.55 (25 nov, el primero que veía la cara
+    en vivo) ya tenían los 32 hilos girando, **700–850 % de CPU**, lo mismo que el de ahora sin el arreglo (735–815 %). Con 4
+    hilos el de la v0.55 gasta 97–110 % y el de ahora 102–105 %: el rastreo fino y el realce no cuestan casi nada. Así que el
+    de ahora es unas 7 veces más barato que el inicial tal como iba, con cuadros igual de rápidos (5,2 ms de mediana).
+  - `OPENCV_FOR_THREADS_NUM` lo lee ahora el propio rastreo: OpenCV con TBB no la mira al arrancar (con 4 seguía en 32), y con
+    ella puesta el primer arreglo se saltaba.
+  - Rodolfo: «si se puede optimizar hazlo». MEDIDO en un solo hilo, un cuadro son ~10,3 ms de trabajo: decodificar el MJPG 1,3 y
+    el YuNet de cada vista 4,3; el rastreo fino, casi nada. Con 4 hilos gastaba ~17 ms de CPU por cuadro: lo demás era esperar.
+    Con **2 hilos** queda en ~12 ms, y la vista se encoge en gris antes de pasarla a color (los mismos bytes, la mitad de trabajo
+    en esa etapa). Las dos vistas a la vez, un hilo cada una, no ganaban (62 % y 6,2 ms) y complicaban el código. Con el código
+    del rastreador, a 60 por segundo y tres vueltas: main 692–856 % y 5,6–7,8 ms por cuadro; el inicial (v0.55) 685–779 % y
+    6,5–7,0 ms; con 4 hilos 101–112 % y 4,8–5,2 ms; **ahora 70–75 % y 6,0–6,7 ms**: unas 10 veces menos CPU que el inicial y
+    que main, con el cuadro tan rápido como siempre (1 ms más lento que con 4 hilos; `OPENCV_FOR_THREADS_NUM=4` lo devuelve).
+    Las 600 poses, idénticas.
+  - Rodolfo: «me importa el rendimiento mayormente». **YuNet solo donde se usa**, que es el 84 % del trabajo de un cuadro:
+    - Sin cara en la vista izquierda no hay pose: la derecha ya no se mira.
+    - Con el rastreo fino enganchado (la franja de los ojos emparejada entre las vistas en el cuadro anterior), la distancia sale
+      de esa pareja, buscada a ±4 px de la última; el YuNet de la vista derecha solo servía de búsqueda amplia y de control.
+      Se pasa uno de cada 6 cuadros (10 por segundo) y en el siguiente a cualquiera que no empareje.
+    - Sin nadie delante un segundo, se mira uno de cada tres cuadros; los otros cuentan como cuadros sin cara (la pose se sostiene
+      lo mismo). Encontrar la cara otra vez tarda como mucho dos cuadros más. Sin nadie, antes eran cuatro pasadas por cuadro.
+    - MEDIDO con el código del rastreador a 60 por segundo, dos vueltas: cara quieta de 68–73 % a **47–55 %**, cara en
+      movimiento de 65–76 % a **47–51 %**, sin nadie de 124–138 % a **29–33 %**; el cuadro, además, sale antes (3,6–5,3 ms de
+      mediana con cara). Con el cuadro quieto, las 600 poses idénticas. Con una grabación sintética en movimiento (el cuadro
+      guardado, desplazado a los lados, arriba y abajo y en distancia, con un tirón de 25 px): las mismas 900 poses finas y
+      válidas; 37 cuadros cambian, y es para bien: antes el YuNet de la derecha, que tiembla, rechazaba una pareja buena
+      (parecido 0,93–0,95) y la distancia se quedaba en la de antes (717 mm tres cuadros mientras la cabeza se acercaba); la
+      trayectoria sale más suave (0,69 mm de aspereza frente a 0,85). **Sin probar con tu cara en movimiento de verdad**:
+      falta una grabación real (`odysseyvk ctl track --grabar`, sin sesión 3D abierta) o mirarlo instalado.
+  - **¿Y los FPS de los juegos?** («y a mis fps de juego afectara?»). MEDIDO con un «juego» que tira de CPU (16 hilos que se
+    esperan en cada cuadro) y la misma carga de fondo: solo, 197–203 cuadros por segundo; con el rastreo de antes (32 hilos) al
+    lado, 171–176 (**−13 %**, y los cuadros lentos más lentos); con el de 2 hilos, 194–197 (−2 %). La sesión 3D de un juego
+    lleva este mismo rastreador. En un juego solo rastrea uno: al ponerse a pantalla completa en el monitor 3D, el servicio
+    cierra el Full 3D y la sesión del juego toma la cámara; el panel lee su pose compartida (`headshare`) sin abrirla.
 - Para la notificación que parpadeó («mi notificación parpadeó», «de serein»): MEDIDO, no entra en la lista de ventanas de KWin
   (3 minutos vigilando, siempre las mismas 15), así que no movía las demás; en esos minutos el visor contó una vez «1 vídeo». El
   Full 3D mode dice ahora en el registro cuándo toma algo por un vídeo (con su caja y su ventana) y qué ventanas entran y salen
