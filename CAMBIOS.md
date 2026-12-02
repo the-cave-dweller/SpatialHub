@@ -142,13 +142,18 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   el modo consola de Heronite (de Heronite se tomaron el esquema y sus tiempos, 380 ms y luego cada 85 ms; su código no:
   es GPL-3.0). **A** elige, **B** vuelve (cierra el menú abierto y luego el hub), **LB/RB** pasan de la píldora a su menú o
   al de generación, izquierda y derecha mueven un deslizador, **≡** abre los ajustes. Una línea bajo la píldora dice qué
-  hace cada botón.
+  hace cada botón. El botón central con otro a la vez (Guía+RB, la captura de Steam) es una combinación: no abre ni cierra
+  nada.
 - **El panel de ajustes con el mando**: abierto desde el hub (A en el engranaje, o ≡) o con el botón central si ya estaba
-  abierto. LB/RB cambian de pestaña, LT/RT pasan una página, B cierra la lista abierta, vuelve de la página de un juego a
-  Juegos y, si vino de la píldora, a ella; el botón central lo cierra todo. En Juegos la carátula con el foco se ve como bajo
+  abierto. LB/RB cambian de pestaña (y dan la vuelta), LT/RT pasan una página, B cierra la lista abierta, vuelve de la página
+  de un juego a Juegos y, si vino de la píldora, a ella; el botón central lo cierra todo. «Si vas a dejar el cursor deberia
+  poderse mover con el stick derecho»: el **stick derecho mueve el puntero** (más rápido cuanto más se inclina), el anillo se
+  aparta y A hace clic donde está; la cruceta o el stick izquierdo traen el anillo de vuelta. En Juegos la carátula con el foco se ve como bajo
   el ratón y A lanza el juego. «En el modo 3d del mando aprovecha la cara para inclinar las portadas si no usas raton»: en
   el monitor 3D, sin sesión y con «Seguir la cabeza», la carátula con el foco se inclina hacia tu cara (el mismo seguimiento
-  que el reposo). Con el ratón o el teclado el anillo se aparta hasta volver a tocar el mando.
+  que el reposo). Con el ratón o el teclado el anillo se aparta hasta volver a tocar el mando. «Las portadas de juego
+  tiemblan»: con el ratón quieto cerca del borde de la lista, Juegos se desplazaba sola y el foco saltaba de carátula en
+  carátula bajo el anillo; con el anillo a la vista el ratón ya no desplaza la lista ni resalta filas.
 - **El juego no recibe el mando mientras el hub lo tiene**, y «una vez en el juego se debe entregar el mando al juego salvo
   que se deba abrir la interfaz»: se le devuelve al cerrar el hub (en cuanto no se aprieta nada) y al lanzar un juego desde
   el panel; al empezar una sesión no se toca. MEDIDO con un mando falso (uinput, `tools/prueba_gamepad_uinput.cpp`): con el
@@ -159,10 +164,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   sus ajustes de mando quita *Guide Button Focuses Steam*.
 - Ajustes → Interfaz: **«Mando: el botón central abre el hub»** (`mando = no` lo apaga) y **«Botón para elegir»**: A, o B
   como en Nintendo (`mando_confirmar = derecha`), en `~/.config/spatialhub/serve.conf`.
+- PROBADO CON TU MANDO (PDP, `xpad`) en un panel de prueba en el Odyssey, con un lector pasivo en `event31` como el de un
+  juego: 187 pulsaciones en 86 s con el panel y **ninguna le llegó**; la suelta del B que lo cerró sí, porque se devolvía al
+  momento. Ahora se devuelve cuando ya no se aprieta nada (como mucho medio segundo): en la segunda vuelta, nada.
 - PROBADO: `tools/prueba_gamepad.cpp` (pulsaciones, repeticiones, stick, dos mandos a la vez, adónde va el foco), el mando
   falso de arriba, `ctl hud` con `ODYSSEYVK_HUD_MANDO` (la píldora 3D y su menú, la de ShaderHub con el menú del borde, el
   panel y Juegos con una cara de prueba, `ODYSSEYVK_HUD_CABEZA`) y el visor entero en un gamescope aparte con
-  `ODYSSEY_GOLPE=mando:guide;…`. SIN PROBAR: tu mando de verdad, un juego de verdad y el panel en pantalla con el mando.
+  `ODYSSEY_GOLPE=mando:guide;…`. SIN PROBAR: un juego de verdad, el hub sobre una sesión con tu mando y la cara real.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.

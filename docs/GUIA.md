@@ -979,8 +979,10 @@ generación de cuadros del borde derecho. Un anillo de foco salta al control má
 | `LB` / `RB` | la otra parte (píldora, su menú, generación de cuadros); en el panel de ajustes, la otra pestaña |
 | `LT` / `RT` | una página arriba o abajo en el panel de ajustes |
 | `≡` (Menú) | el panel de ajustes |
+| Stick derecho | en el panel de ajustes, el puntero del ratón (el anillo se aparta; `A` hace clic bajo el puntero) |
 
-Mientras el hub tiene el mando, el juego no lo recibe (EVIOCGRAB sobre su dispositivo evdev; antes se le centran los sticks y
+El botón central con otro a la vez (las combinaciones de Steam, como Guía+RB) no abre ni cierra nada. Mientras el hub tiene el
+mando, el juego no lo recibe (EVIOCGRAB sobre su dispositivo evdev; antes se le centran los sticks y
 se le suelta lo apretado); lo recupera al cerrarse el hub sin nada apretado, y al lanzar un juego desde el panel. Lo que lea el
 HID crudo (hidraw) no se corta así. La pulsación que abre el hub sí les llega al juego y a Steam: si Steam abre también su
 superposición, desmarca *Guide Button Focuses Steam* en los ajustes de mando de Steam. En Juegos, en el monitor 3D, sin sesión

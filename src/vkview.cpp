@@ -214,6 +214,7 @@ struct VkUi {
   bool padOn = true, padEast = false, padOpening = false, padGive = false, padToPanel = false;
   double padToPanelAt = -1.0;   /* when it was handed to the panel: until it is seen running (or 3 s), it is not taken for closed */
   bool padPanelSeen = false;
+  pad::GuideTap guideTap;
   bool suavizado = true;     /* the split button sets it smoothed (the program's settings remove it) */
   bool suavizadoAuto = false; /* ...or the separation's meter decides it by itself (v0.88) */
   std::string modoElegido;   /* "conv" / "sbs" / "tb": with which kind of 3D the «do not ask again» is stored */
@@ -2311,14 +2312,14 @@ static void padSettings(VkUi &ui) {
 
 static void padEvent(VkUi &ui, const pad::Event &e) {
   Hud::State &st = ui.hud.state();
-  /* the central button, on letting it go: the game and Steam saw the whole press that opens the hub, and none of the one that closes it */
-  if (e.button == pad::Guide) {
-    if (e.kind == pad::Event::Release) {
-      if (st.pad) padClose(ui, "central button");
-      else padOpen(ui, "central button");
-    }
+  /* the central button, on letting it go: the game and Steam saw the whole press that opens the hub, and none of the one that closes it.
+     Not when it was a chord (another button went down meanwhile: Steam's) */
+  if (ui.guideTap.step(e)) {
+    if (st.pad) padClose(ui, "central button");
+    else padOpen(ui, "central button");
     return;
   }
+  if (e.button == pad::Guide) return;
   if (!st.pad || e.kind == pad::Event::Release) return;
   const bool again = e.kind == pad::Event::Repeat;
   ui.inputChanged = true;
@@ -2341,7 +2342,7 @@ static void padEvent(VkUi &ui, const pad::Event &e) {
         padSettings(ui);
         break;
       }
-      if (t.hit == Hud::HitP2dCerrar && ui.pads) ui.pads->grab(false);   /* the viewer leaves: the game keeps the controller */
+      /* the cross: the viewer leaves, and the controller goes back to the game on closing it (once A is let go) */
       std::printf("[mando] A: hit %d\n", (int)t.hit);
       std::fflush(stdout);
       applyHit(ui, t.hit);   /* what a click there does; a click outside the frame generation menu closes it: it comes back */

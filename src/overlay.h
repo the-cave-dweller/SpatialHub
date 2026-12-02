@@ -81,6 +81,10 @@ public:
      covers in a layer of their own over everything. `cover.x...`: its box in the grid, in pixels of the canvas. False if it could not be put */
   double lastTouch() const;
   void touch();   /* (1.98) the controller did something: it counts as the mouse would (the covers at rest wait) */
+  /* (1.98) the right stick moves the mouse pointer by (dx, dy) logical points, over the panel (pointer-warp; false if it is not on
+     it or the compositor cannot), and A clicks where it is */
+  bool pointerNudge(double dx, double dy);
+  void pointerClick();
   struct RestCover {
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;

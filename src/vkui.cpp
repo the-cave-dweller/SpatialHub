@@ -3955,7 +3955,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   const float alfaFilas = alfaGlobal_;
   recorte_ = {panelCuerpo_.x, panelCuerpo_.y - subeEntra, panelCuerpo_.w, panelCuerpo_.h};
   hayRecorte_ = true;
-  const bool dentro = panelCuerpo_.inside(mx_, my_);
+  const bool dentro = panelCuerpo_.inside(mx_, my_) && !st_.pad;   /* (1.98) with the controller's ring, only the ring highlights */
   for (size_t i = 0; i < st_.items.size(); i++) {
     const ItemPanel &it = st_.items[i];
     const float h = sitio[i].h, y = panelCuerpo_.y - corr + sitio[i].y;
@@ -5350,7 +5350,9 @@ bool Hud::onCoverButton(float x, float y) const {
 
 float Hud::edgeSpeed() const {
   if (edgeHold_ && st_.pestana == 1) return 0.0f;   /* (v1.77) */
-  if (!st_.panel || !st_.edgeScroll || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
+  /* (1.98) nor with the controller's ring in sight: the mouse left still near an edge scrolled the list under the focus, and the focus
+     went from cover to cover (Rodolfo: «las portadas de juego tiemblan») */
+  if (!st_.panel || !st_.edgeScroll || st_.pad || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
     return 0.0f;
   return edge::speed(my_ - panelCuerpo_.y, panelCuerpo_.h, st_.corrida, std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.pestana != 1);
 }
@@ -5850,8 +5852,9 @@ int Hud::padTab(int dir) const {
     if (!((i < (int)st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0))) open.push_back(i);
   const auto at = std::find(open.begin(), open.end(), st_.pestana);
   if (at == open.end()) return open.empty() ? -1 : open.front();
-  const long k = (at - open.begin()) + (dir > 0 ? 1 : -1);
-  return k < 0 || k >= (long)open.size() ? -1 : open[(size_t)k];
+  /* past the last one, the first (Heronite's and the consoles' tabs go round) */
+  const long n = (long)open.size(), k = ((at - open.begin()) + (dir > 0 ? 1 : -1) + n) % n;
+  return open[(size_t)k];
 }
 
 float Hud::padSliderFrac(Hit h) const {

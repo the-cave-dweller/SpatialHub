@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -52,7 +53,7 @@ struct Device {
   bool writable = false, taken = false, takeFailed = false;
   std::string path, name;
   bool key[pad::kButtons] = {};
-  Axis x, y, z, rz, hatX, hatY;
+  Axis x, y, z, rz, hatX, hatY, rx, ry;
   bool triggersAnalog = false;   /* ABS_Z / ABS_RZ are the triggers when there is a right stick (ABS_RX); otherwise they may be it */
   int stick = -1;
   bool lt = false, rt = false;
@@ -129,9 +130,8 @@ struct Gamepads::Impl {
       }
     }
     readAxis(v.fd, ABS_X, v.x), readAxis(v.fd, ABS_Y, v.y), readAxis(v.fd, ABS_HAT0X, v.hatX), readAxis(v.fd, ABS_HAT0Y, v.hatY);
-    Axis rx;
-    readAxis(v.fd, ABS_RX, rx);
-    v.triggersAnalog = rx.has;
+    readAxis(v.fd, ABS_RX, v.rx), readAxis(v.fd, ABS_RY, v.ry);
+    v.triggersAnalog = v.rx.has;
     if (v.triggersAnalog) readAxis(v.fd, ABS_Z, v.z), readAxis(v.fd, ABS_RZ, v.rz);
   }
 
@@ -246,7 +246,8 @@ struct Gamepads::Impl {
           if (b >= 0 && e.value != 2) v.key[b] = e.value != 0;
         } else if (e.type == EV_ABS) {
           Axis *a = e.code == ABS_X ? &v.x : e.code == ABS_Y ? &v.y : e.code == ABS_HAT0X ? &v.hatX : e.code == ABS_HAT0Y ? &v.hatY
-                    : e.code == ABS_Z && v.triggersAnalog ? &v.z : e.code == ABS_RZ && v.triggersAnalog ? &v.rz : nullptr;
+                    : e.code == ABS_Z && v.triggersAnalog ? &v.z : e.code == ABS_RZ && v.triggersAnalog ? &v.rz
+                    : e.code == ABS_RX ? &v.rx : e.code == ABS_RY ? &v.ry : nullptr;
           if (a) a->value = e.value;
         }
       }
@@ -257,6 +258,19 @@ struct Gamepads::Impl {
 Gamepads::Gamepads() : d(new Impl) {}
 
 Gamepads::~Gamepads() {
+  /* taken: it is let go once nothing is held (at most half a second), so that the game does not get a lone release of the button that
+     closed the hub or the viewer */
+  if (std::any_of(d->devs.begin(), d->devs.end(), [](const Device &v) { return v.taken; })) {
+    std::vector<pad::Event> last;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (!idle() && std::chrono::steady_clock::now() < until) {
+      for (size_t i = 0; i < d->devs.size(); i++) {
+        bool gone = false;
+        d->read(d->devs[i], gone, 0.0, last);
+      }
+      usleep(5000);
+    }
+  }
   for (Device &v : d->devs) {
     if (v.taken) ioctl(v.fd, EVIOCGRAB, 0);
     close(v.fd);
@@ -264,6 +278,22 @@ Gamepads::~Gamepads() {
 }
 
 void Gamepads::poll(double now, std::vector<pad::Event> &out) {
+  /* ODYSSEYVK_MANDO_REGISTRO=1: each press in the log, to see what a controller really sends */
+  static const bool logAll = [] {
+    const char *e = std::getenv("ODYSSEYVK_MANDO_REGISTRO");
+    return e && e[0] == '1';
+  }();
+  const size_t from = out.size();
+  struct Log {
+    const std::vector<pad::Event> &out;
+    size_t from;
+    bool on;
+    ~Log() {
+      if (!on) return;
+      for (size_t i = from; i < out.size(); i++) std::printf("[mando] %s %s\n", pad::name(out[i].button), pad::kindName(out[i].kind));
+      if (out.size() > from) std::fflush(stdout);
+    }
+  } log{out, from, logAll};
   if (now >= d->nextScan) {
     d->nextScan = now + 2.0;
     d->scan();
@@ -321,6 +351,16 @@ std::string Gamepads::names() const {
   std::string s;
   for (const Device &v : d->devs) s += (s.empty() ? "" : ", ") + v.name;
   return s;
+}
+
+void Gamepads::rightStick(float *x, float *y) const {
+  float bx = 0.0f, by = 0.0f;
+  for (const Device &v : d->devs) {
+    if (!v.rx.has || !v.ry.has) continue;
+    const float sx = v.rx.norm(), sy = v.ry.norm();
+    if (sx * sx + sy * sy > bx * bx + by * by) bx = sx, by = sy;
+  }
+  *x = bx, *y = by;
 }
 
 void Gamepads::confirmEast(bool on) {

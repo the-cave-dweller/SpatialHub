@@ -170,6 +170,26 @@ int main() {
             "handed over: the panel takes it once the viewer lets go, and only the panel gets B");
       panel.grab(false);
     }
+    /* closing with B still down (what Rodolfo's controller showed: given back at once, B's release reached the game): the hub that is
+       destroyed waits for it to be let go before giving the controller back */
+    {
+      Gamepads closing;
+      std::vector<pad::Event> cev;
+      hub.grab(false);
+      closing.grab(true);
+      pump(closing, cev, 0.1);
+      emit(ui, EV_KEY, BTN_EAST, 1), syn(ui);
+      pump(closing, cev, 0.05);
+      game.read(), game.reset();
+      std::thread later([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        emit(ui, EV_KEY, BTN_EAST, 0), syn(ui);
+      });
+      later.detach();
+    }   /* `closing` ends here with B down */
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    game.read();
+    check(game.keys == 0, "closed with B held: its release does not reach the game");
     /* let go: R3 reaches the game again */
     pump(hub, ev, 0.05), game.read(), game.reset();
     emit(ui, EV_KEY, BTN_THUMBR, 1), syn(ui), emit(ui, EV_KEY, BTN_THUMBR, 0), syn(ui);
