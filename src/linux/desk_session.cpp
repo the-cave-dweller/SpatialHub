@@ -281,8 +281,9 @@ void Session::Impl::run() {
   videoregions::Finder finder;
   bool hubOpen = false;   /* our settings panel is on the screen (see below) */
   std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
+  constexpr double geometryInterval = 1.0 / 240.0;
   while (!quit.load()) {
-    wm.waitAndDispatch(moving ? 4 : folkWas ? 12 : 25);
+    wm.waitAndDispatch((moving || geometryDirty) ? 4 : folkWas ? 12 : 25);
     const double now = clockNow();
     if (now - rulesAt > 0.35) {
       rulesAt = now;
@@ -323,14 +324,19 @@ void Session::Impl::run() {
 #ifdef HAVE_CAPTURE
     if (geometryArrived) setReveal(std::nullopt);
 #endif
-    const bool refreshOrder = (dirty && now - orderAt > 0.010) || now - orderAt > 0.2;
+    // Apply drag geometry from the cached order. Poll the compositor for a new order when no geometry is queued.
+    const bool refreshOrder = (dirty && now - orderAt > 0.010) || (!geometryDirty && now - orderAt > 0.2);
     if (refreshOrder) {
       orderAt = now, dirty = false;
       std::vector<std::string> latest;
       if (wm.stackingOrder(&latest)) order.swap(latest), haveOrder = true;
     }
-    geometryDirty = wm.takeGeometryChanged() || geometryDirty;
-    if (refreshOrder || (geometryDirty && now - stackAt > 0.010)) {
+    const bool geometryDuringOrder = wm.takeGeometryChanged();
+    geometryDirty = geometryDirty || geometryDuringOrder;
+#ifdef HAVE_CAPTURE
+    if (geometryDuringOrder && !geometryArrived) setReveal(std::nullopt);
+#endif
+    if (refreshOrder || (geometryDirty && now - stackAt >= geometryInterval)) {
       stackAt = now, geometryDirty = false;
       if (haveOrder) {
         std::vector<Window> seen;

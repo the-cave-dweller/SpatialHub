@@ -39,10 +39,11 @@ struct Rig {
   int hud() const { return (lensOk ? 1 : 0) + (scalerOn || (noScalerInMonitor && lensOk) ? 2 : 0); }
   std::string output;
 
-  /* bringUp() sets the panel and leaves the lens and the scaler to a separate thread (v1.12: 215 + 180 ms that run while
-     the window, Vulkan and the network are created); esperar() joins it. shutDown() and the destructor wait on their own. */
-  void bringUp(const ViewerOpts &o);
+  // Prepare the devices while the viewer starts. Managed captures switch them on after submitting a usable image.
+  void bringUp(const ViewerOpts &o, bool deferOptics = false);
   void esperar();
+  bool waitingForFirstFrame() const { return opticsPending_; }
+  bool enableOpticsAfterFrame();
   void stopOptics();
   void shutDown();
   bool canHoldForFull3D(double hz);
@@ -58,8 +59,11 @@ struct Rig {
   ~Rig() { esperar(); }
 
 private:
+  void switchOnOptics();
   std::thread hilo_;
+  std::string scalerDevice_;
   std::atomic<bool> scalerIncierto_{false};
+  bool opticsPending_ = false;
   bool ambiguousDevices_ = false;
 };
 

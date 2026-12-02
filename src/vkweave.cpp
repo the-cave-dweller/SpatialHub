@@ -1580,8 +1580,9 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
-bool VkWeave::frame(std::string *err) {
+bool VkWeave::frame(std::string *err, bool onlyIfReady) {
   if (!dev_ || !sc_ || lost_) return false;
+  if (onlyIfReady && (atlasDirty_ || !atlas_.valid())) return false;
   if (atlasDirty_ && atlasW_ > 0) {
     waitIdle();
     std::string e2;
@@ -1610,10 +1611,10 @@ bool VkWeave::frame(std::string *err) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   };
   const auto tValla0 = std::chrono::steady_clock::now();
-  vkWaitForFences(dev_->device(), 1, &s.fence, VK_TRUE, UINT64_MAX);
+  const uint64_t wait = onlyIfReady ? 0 : UINT64_MAX;
+  if (vkWaitForFences(dev_->device(), 1, &s.fence, VK_TRUE, wait) != VK_SUCCESS) return false;
   tiempos_.vallaMax = std::max(tiempos_.vallaMax, msDesde(tValla0));
 
-  vkResetFences(dev_->device(), 1, &s.fence);
   /* this slot's previous frame has finished: its two timestamps are ready */
   const uint32_t marca0 = (uint32_t)(slotIdx * 2);
   if (marcas_ && marca0 + 1 < 16 && slotIdx < marcasPuestas_.size() && marcasPuestas_[slotIdx]) {
@@ -1632,7 +1633,7 @@ bool VkWeave::frame(std::string *err) {
 
   uint32_t idx = 0;
   const auto tAdq0 = std::chrono::steady_clock::now();
-  VkResult r = vkAcquireNextImageKHR(dev_->device(), sc_, UINT64_MAX, s.sem, VK_NULL_HANDLE, &idx);
+  VkResult r = vkAcquireNextImageKHR(dev_->device(), sc_, wait, s.sem, VK_NULL_HANDLE, &idx);
   tiempos_.adquirirMax = std::max(tiempos_.adquirirMax, msDesde(tAdq0));
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
     lost_ = true;
@@ -1644,6 +1645,7 @@ bool VkWeave::frame(std::string *err) {
     return false;
   }
   if (idx >= imgs_.size()) return false;
+  vkResetFences(dev_->device(), 1, &s.fence);
 
   /* the new source comes in; the previous one is released only if no other slot is using it */
   if (next_.valid()) keep_.push_back({next_, (int)(gen_++)}), next_ = VkImg{};

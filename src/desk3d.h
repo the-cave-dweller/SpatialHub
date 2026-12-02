@@ -87,7 +87,7 @@ struct Focus {
 /* depth, from 0 (the farthest, the wallpaper) to 1 (the nearest), with the plane of the screen at kPlane. The first one behind is already clearly behind; the next ones,
    closer and closer to each other, so that ten windows fit as well as two */
 constexpr double kPlane = 0.78, kWallpaper = 0.0, kFirstBehind = 0.50, kLast = 0.14, kTravel = 0.22;   /* the plane is not the end: what comes out of a video has where to go */
-constexpr double kFirstAhead = 0.86;
+constexpr double kFirstAhead = 0.86, kSecondAhead = (kFirstAhead + kPlane) / 2.0;
 /* with a wallpaper in 3D the windows leave it room behind them: from kBackdropNear on they do not go farther */
 constexpr double kBackdropNear = 0.36, kFirstOver = 0.60, kLastOver = 0.44;
 inline double behind(int k, bool backdrop = false) {
@@ -98,6 +98,10 @@ inline double behind(int k, bool backdrop = false) {
 /* ---- what is chosen, in the 3D tab ---- Rodolfo: «3d mode options must not be in a pill, just in the main menu». serve.conf's `full3d_profundidad`
    and `full3d_cabeza`, in percent, and `full3d_videos`; to the viewer, live, the three in one order (`full3d_vista`) */
 constexpr int kMost = 200;
+constexpr int kMostHead = 250;
+inline double headLimit(int percent) {
+  return 1.5 + 0.3 * std::clamp((double)(percent) - kMost, 0.0, (double)(kMostHead - kMost)) / (kMostHead - kMost);
+}
 /* the wallpaper: the system's as it is, or with its own relief (by the network); a video, with the relief of what it shows now; or a video of two
    images, which the weave draws. What moves besides is a screen saver (screensavers.h) */
 enum Backdrop { kPlain, kRelief3d, kMoving, kStereo };
@@ -105,12 +109,12 @@ enum Backdrop { kPlain, kRelief3d, kMoving, kStereo };
 inline int backdropOf(bool on, const std::string &mode) { return !on ? kPlain : mode == "relief" ? kRelief3d : mode == "video" ? kMoving : kPlain; }
 struct Options {
   int depth = 100, head = 100;
-  bool videos = true, bothSides = false;
+  bool videos = true, bothSides = true;
 };
-inline int percent(const std::string &t, int otherwise) {
+inline int percent(const std::string &t, int otherwise, int maxPercent = kMost) {
   char *end = nullptr;
   const long v = std::strtol(t.c_str(), &end, 10);
-  return end == t.c_str() ? otherwise : (int)std::max(0L, std::min((long)kMost, v));
+  return end == t.c_str() ? otherwise : (int)std::clamp(v, 0L, (long)maxPercent);
 }
 inline Options options(const std::map<std::string, std::string> &conf) {
   Options o;
@@ -118,11 +122,11 @@ inline Options options(const std::map<std::string, std::string> &conf) {
     const auto it = conf.find(k);
     return it == conf.end() ? std::string() : it->second;
   };
-  o.depth = percent(of("full3d_profundidad"), o.depth), o.head = percent(of("full3d_cabeza"), o.head);
+  o.depth = percent(of("full3d_profundidad"), o.depth), o.head = percent(of("full3d_cabeza"), o.head, kMostHead);
   const std::string v = of("full3d_videos");
   o.videos = !(v == "no" || v == "0");
   const std::string planes = of("full3d_capas_ambos_lados");
-  o.bothSides = planes == "si" || planes == "1";
+  o.bothSides = planes.empty() ? o.bothSides : planes == "si" || planes == "1";
   return o;
 }
 inline std::string order(const Options &o) {
@@ -132,7 +136,7 @@ inline bool readOrder(const std::string &t, Options &o) {
   int d = 0, h = 0, v = 0, both = 0;
   const int n = std::sscanf(t.c_str(), "%d,%d,%d,%d", &d, &h, &v, &both);
   if (n < 3) return false;
-  o = {std::max(0, std::min(kMost, d)), std::max(0, std::min(kMost, h)), v != 0, n == 4 ? both != 0 : o.bothSides};
+  o = {std::clamp(d, 0, kMost), std::clamp(h, 0, kMostHead), v != 0, n == 4 ? both != 0 : o.bothSides};
   return true;
 }
 
@@ -141,25 +145,28 @@ inline bool readOrder(const std::string &t, Options &o) {
 constexpr double kInwards = 9.98 / 3840.0;
 inline float gain(double depth) { return (float)(kInwards / (kPlane - kWallpaper) * std::max(0.0, depth)); }
 
-/* where each window should be. `stack`: from the bottom to the top, as the compositor gives it. What has the focus counts as the top one even if
-   another was raised without it */
+// The balanced layout uses the composited order. In the original layout the focused window occupies the screen plane.
 inline std::map<std::string, double> places(const std::vector<Window> &stack, bool backdrop = false, bool bothSides = false) {
   std::map<std::string, double> out;
   std::string focus;
   for (const Window &w : stack)
     if (w.active) focus = w.uuid;
-  int k = 0;
   if (focus.empty())   /* nothing has it (the desktop): the top one stays on the plane */
     for (size_t i = stack.size(); i-- > 0 && focus.empty();)
       if (!stack[i].above) focus = stack[i].uuid;
   const size_t count = bothSides ? std::count_if(stack.begin(), stack.end(), [](const Window &w) { return !w.above && !w.flat; }) : 0;
   const bool balanced = count >= 2 && std::any_of(stack.begin(), stack.end(),
       [&](const Window &w) { return w.uuid == focus && !w.above && !w.flat; });
+  const int frontCount = count >= 4 ? 2 : 1;
+  int rank = 0;
   for (size_t i = stack.size(); i-- > 0;) {
     const Window &w = stack[i];
     if (w.above || w.flat) out[w.uuid] = kPlane;
-    else if (w.uuid == focus) out[w.uuid] = balanced ? kFirstAhead : kPlane;
-    else out[w.uuid] = behind(++k - (balanced && count >= 3 ? 1 : 0), backdrop);
+    else if (balanced) {
+      out[w.uuid] = rank < frontCount ? (rank == 0 ? kFirstAhead : kSecondAhead) : behind(rank - frontCount, backdrop);
+      ++rank;
+    } else if (w.uuid == focus) out[w.uuid] = kPlane;
+    else out[w.uuid] = behind(++rank, backdrop);
   }
   return out;
 }
