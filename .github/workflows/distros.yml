@@ -103,6 +103,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: paquete-*
           path: paquetes
           merge-multiple: true
 
@@ -123,7 +124,7 @@ jobs:
             (cd paquetes && sha256sum "$old" > "$old.sha256")
           done
           shopt -s nullglob
-          archives=(paquetes/*.tar.zst paquetes/*.deb paquetes/*.rpm)
+          archives=(paquetes/*.tar.zst)
           gh release upload paquetes "${archives[@]}" paquetes/*.sha256 --clobber
 
       - name: Keep the last ten commits
