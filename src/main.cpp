@@ -6519,7 +6519,9 @@ static int cmdAparece(int, char **) {
      pieces. */
   ServeCfg cfg;
   loadServeCfg(cfg);
-  if (!nuestra.fullscreen()) wm.setState(nuestra.uuid, WindowInfo::Fullscreen, true, &err);
+  /* (2.4.1) not Full 3D mode's (the one left out of the captures): it places itself over the desktop, and at full screen KWin may give it another
+     screen's size (see the service's watch) */
+  if (!nuestra.fullscreen() && !(nuestra.states & WindowInfo::ExcludeFromCapture)) wm.setState(nuestra.uuid, WindowInfo::Fullscreen, true, &err);
   if (!cfg.pantalla.empty()) {
     if (!wm.sendToOutput(nuestra.uuid, cfg.pantalla, &err))
       std::fprintf(stderr, "[aparece] %s\n", err.c_str());
@@ -8752,8 +8754,8 @@ static int cmdServe(int argc, char **argv) {
             /* without activating it (it is not in this protocol) KWin places it behind the video: fixed on top */
             wm.setState(visor.uuid, WindowInfo::KeepAbove, true, &e3);
             /* and back to ITS output, full screen: if it is left on the other monitor the lattice does not match pixel by
-               pixel and the panel comes out with broken graphics */
-            if (!visor.fullscreen()) wm.setState(visor.uuid, WindowInfo::Fullscreen, true, &e3);
+               pixel and the panel comes out with broken graphics. (2.4.1) Not Full 3D mode's, which places itself (see below) */
+            if (!desk && !visor.fullscreen()) wm.setState(visor.uuid, WindowInfo::Fullscreen, true, &e3);
             if (!panelSalida.empty() && !wm.sendToOutput(visor.uuid, panelSalida, &e3) && !avisoEncimaHecho) {
               avisoEncimaHecho = true;
               std::printf("[ventana] %s\n", e3.c_str());
@@ -8837,12 +8839,16 @@ static int cmdServe(int argc, char **argv) {
               }
             }
           }
-          /* in case the compositor lost the "on top" or the "full screen" when repositioning the window */
+          /* in case the compositor lost the "on top" or the "full screen" when repositioning the window. (2.4.1) Full 3D mode's is never at
+             full screen: it goes over the desktop as an on screen display, where Plasma puts it (vkview.cpp, placeOverDesktop), and this
+             asked for it every 5 s. MEASURED on 2 Dec with the session started from the CRT: KWin made it full screen while it still had it
+             there, 1920x1440, and Plasma's place took it over DP-4 with that size: the whole desktop squeezed into three quarters of the
+             width (Rodolfo: «se abrió así») */
           if (!visor.minimized() && now - intentoEncima >= 5.0 &&
-              (!(visor.states & WindowInfo::KeepAbove) || !visor.fullscreen())) {
+              (!(visor.states & WindowInfo::KeepAbove) || (!desk && !visor.fullscreen()))) {
             intentoEncima = now;
             std::string e3;
-            if (!visor.fullscreen()) wm.setState(visor.uuid, WindowInfo::Fullscreen, true, &e3);
+            if (!desk && !visor.fullscreen()) wm.setState(visor.uuid, WindowInfo::Fullscreen, true, &e3);
             if (!wm.setState(visor.uuid, WindowInfo::KeepAbove, true, &e3) && !avisoEncimaHecho) {
               avisoEncimaHecho = true;
               std::printf("[ventana] el compositor no quiso poner el visor por encima: %s\n", e3.c_str());

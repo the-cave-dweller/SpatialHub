@@ -3375,11 +3375,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     deskX = deskScreen.x, deskY = deskScreen.y;
   }
   if (overDesktop) glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+  /* (2.4.1) hidden until it has its place (placeOverDesktop): shown at once, KWin put it first on the screen that was active, and on a smaller
+     one (the CRT, 1920x1440) it cut it to fit, and that size stayed when it went over the 3D one (see desk_session.cpp, lookAfterOwn) */
+  if (overDesktop) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
   GLFWwindow *win = overDesktop ? glfwCreateWindow(deskScreen.w, deskScreen.h, NOMBRE_APP, nullptr, nullptr)
                                 : glfwCreateWindow(W, H, NOMBRE_APP, (opts.windowed || opts.borderless) ? nullptr : mon, nullptr);
 #else
   GLFWwindow *win = glfwCreateWindow(W, H, NOMBRE_APP, (opts.windowed || opts.borderless) ? nullptr : mon, nullptr);
 #endif
+  glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);   /* (2.4.1) the hint stays for the windows after it */
   marcaArranque("ventana");
   if (!win) {
     const char *desc = nullptr;
@@ -3527,6 +3531,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     overDesktop = false;
     glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
   }
+#if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL)
+  if (opts.desktop && !glfwGetWindowAttrib(win, GLFW_VISIBLE)) glfwShowWindow(win);   /* (2.4.1) now, with its place */
+#endif
   /* visible cursor, as in the official hub */
   GLFWcursor *arrow = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
   if (arrow) glfwSetCursor(win, arrow);
@@ -6675,10 +6682,28 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     if (opts.desktop) {   /* (2.0) Full 3D mode: where its windows are now */
       /* our own window, where the screen starts: what is woven is only where it is clicked if it is there */
       static double placedAt = -10.0;
-      int toX = 0, toY = 0;
-      if (overDesktop && desk.misplaced(toX, toY) && now - placedAt > 2.0) {
+      static int placeTries = 0;
+      int toX = 0, toY = 0, toW = 0, toH = 0, seen[4] = {0, 0, 0, 0};
+      if (!desk.misplaced(toX, toY, toW, toH, seen)) {
+        placeTries = 0;
+      } else if (overDesktop && now - placedAt > 2.0) {
         placedAt = now;
-        if (placeAgain(&ui.region, toX, toY)) std::printf("[full3d] our window was moved: back to %d,%d\n", toX, toY);
+        /* (2.4.1) and its size, when KWin cut it (see lookAfterOwn) */
+        if (toW > 0 && toH > 0 && (seen[2] != toW || seen[3] != toH)) {
+          glfwSetWindowSizeLimits(win, toW, toH, toW, toH);   /* GLFW may have left the cut size as its limits */
+          glfwSetWindowSize(win, toW, toH);
+        }
+        if (placeTries++ == 0) {
+          if (placeAgain(&ui.region, toX, toY))
+            std::printf("[full3d] our window was at %d,%d %dx%d: back to %d,%d %dx%d\n", seen[0], seen[1], seen[2], seen[3], toX, toY, toW, toH);
+        } else if (placeTries <= 4) {
+          /* (2.4.1) Plasma's place, said again, did not move it: MEASURED in a separate KWin, it is heard when the window is shown and not
+             after it (at another screen it stayed there, «back to 0,0» every 2 s). So it is hidden and shown again, and it comes back where
+             the place says, with its size; a blink, once. Up to three times, and then it is left as it is */
+          glfwHideWindow(win);
+          glfwShowWindow(win);
+          std::printf("[full3d] our window stayed at %d,%d %dx%d: shown again at %d,%d %dx%d\n", seen[0], seen[1], seen[2], seen[3], toX, toY, toW, toH);
+        }
         std::fflush(stdout);
       }
       static std::vector<uint8_t> deskMap;

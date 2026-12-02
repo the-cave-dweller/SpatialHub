@@ -42,10 +42,25 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Taller: `ODYSSEYVK_PARALAJE_V_FIJO` (−1..1) fuerza el valor sin rastreo, como `ODYSSEYVK_PARALAJE_FIJO`.
 - PROBADO sin panel (`tools/prueba-aparte.sh`, el conversor sobre una captura de escritorio con ventanas, vista del ojo
   izquierdo): con 0,8 lo cercano sube y el fondo baja, hasta 4 px (correlación −0,98 con la profundidad); −0,8 da lo mismo al
-  revés, y de lado no se mueve nada. Con 0, igual que la 2.4 instalada: difiere en el 0,015 % de los píxeles, menos que la 2.4
-  contra sí misma entre dos vueltas (0,087 %, la red). **Sin ver en tu lente ni con la cabeza de verdad.**
+  revés, y de lado no se mueve nada. Con 0, igual que la 2.4 (compilada aparte de c9dc94a): difiere en el 0,018 y el 0,073 % de los píxeles, dentro de lo que la 2.4 difiere de sí misma entre dos vueltas (0,084 %, la red). **Sin ver en tu lente ni con la cabeza de verdad.**
 
-### El hub ya no se toma por un vídeo en el Full 3D mode
+### La ventana del Full 3D mode ya no se queda pequeña ni en pantalla completa
+
+- Rodolfo, con la 2.4.1 recién instalada y una foto: «se abrió así». El escritorio salía apretado en tres cuartos del ancho y, a la
+  derecha, el escritorio real sin 3D. MEDIDO con KWin: nuestra ventana estaba en 0,0 pero medía **1920×1440**, el tamaño del CRT, y
+  estaba **en pantalla completa**. El servicio, cada 5 s, pone en pantalla completa al visor si no lo está; eso vale para los vídeos,
+  pero la ventana del Full 3D va encima del escritorio como un aviso en pantalla, donde la pone Plasma, y nunca debe ir en pantalla
+  completa. Normalmente no se notaba, porque KWin la ponía en pantalla completa en DP-4, con su mismo tamaño. Al arrancar con el CRT
+  activo (estabas en Claude al instalar), le dio el tamaño del CRT antes de que se colocara en DP-4.
+- **El servicio ya no pone en pantalla completa la ventana del Full 3D mode** (ni `ctl aparece`).
+- **El visor se cuida solo**: si se encuentra en pantalla completa, sale de ella; si no está en su sitio o no mide lo que su pantalla,
+  vuelve a su sitio y a su tamaño. Si con eso no se mueve, se oculta y se muestra otra vez, y Plasma la coloca bien; es un parpadeo,
+  como mucho tres veces. Además nace oculta hasta tener su sitio, para no aparecer un momento en otra pantalla.
+- PROBADO en un KWin aparte con dos pantallas (la de 3D a escala 1,5 y otra más pequeña activa): la ventana nace en 0,0 con
+  2560×1440; mandada a la otra pantalla, la 2.4.1 instalada se quedaba allí («back to 0,0» cada 2 s sin moverse) y la nueva
+  vuelve a 0,0 con 2560×1440 al mostrarse otra vez. Ese KWin no deja poner esta ventana en pantalla completa, así que la salida de
+  la pantalla completa **no está probada**; tampoco en tu escritorio.
+
 
 - Rodolfo, con una foto del Odyssey: «2.4 abrió roto», «y no debería, es el Odyssey». MEDIDO en su registro: a las 04:34:28 el
   hub sacó las carátulas en reposo por encima de Zen (maximizado, con el README de GitHub), y a las 04:34:31 el Full 3D mode tomó

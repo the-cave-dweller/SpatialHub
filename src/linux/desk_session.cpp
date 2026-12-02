@@ -49,7 +49,8 @@ struct Session::Impl {
   std::atomic<bool> quit{false}, out{false}, gone{false};
   /* (2.0) our window is not where the screen starts: where it should go (see misplaced()) */
   std::atomic<bool> off{false};
-  std::atomic<int> offX{0}, offY{0};
+  std::atomic<int> offX{0}, offY{0}, offW{0}, offH{0};
+  std::atomic<int> seenX{0}, seenY{0}, seenW{0}, seenH{0};   /* (2.4.1) where it was and how large */
 
   mutable std::mutex lock;   /* what follows is also of the viewer's thread */
   std::vector<uint8_t> map;
@@ -108,7 +109,7 @@ struct Session::Impl {
   void run();
   bool lookAfterOwn(const std::vector<WindowInfo> &all, const std::string &back, double now, const Display &screen);
   double orderedAt = -10.0, activeAt = -10.0;
-  bool said = false;
+  bool said = false, saidFull = false;
 };
 
 /* the viewer's window. True when it is left out */
@@ -119,9 +120,13 @@ bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::
     /* (2.0) where it is: KWin moves it now and then. MEASURED on 1 Dec, after changing the CRT's mode in the display settings: at 0,91 instead of
        0,0, and the whole picture 91 points lower than what the mouse points at (Rodolfo: «en la captura muestra mi cursor en preferir eficiencia,
        pero lo tengo en integrado») */
+    /* (2.4.1) and its size: MEASURED on 2 Dec, Full 3D mode started with the CRT (DP-7, 1920x1440) active: our window at 0,0 of DP-4 but
+       1920x1440 instead of 2560x1440. KWin had put it first on the CRT and cut it to fit, and moving it kept that size: the whole desktop
+       squeezed into three quarters of the width, and the real one showing on the right (Rodolfo: «se abrió así») */
     if (screen.w > 0 && screen.h > 0) {
-      offX.store(screen.x), offY.store(screen.y);
-      off.store(w.x != screen.x || w.y != screen.y);
+      offX.store(screen.x), offY.store(screen.y), offW.store(screen.w), offH.store(screen.h);
+      seenX.store(w.x), seenY.store(w.y), seenW.store((int)w.w), seenH.store((int)w.h);
+      off.store(w.x != screen.x || w.y != screen.y || (w.w > 0 && (int)w.w != screen.w) || (w.h > 0 && (int)w.h != screen.h));
     }
     std::string err;
     if (now - orderedAt > 0.25) {
@@ -129,6 +134,13 @@ bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::
       /* left out of the captures, on top of everything, and neither in the task bar nor in Alt+Tab: it is not a window to go to */
       for (uint32_t s : {(uint32_t)WindowInfo::ExcludeFromCapture, (uint32_t)WindowInfo::KeepAbove, (uint32_t)WindowInfo::SkipTaskbar, (uint32_t)WindowInfo::SkipSwitcher})
         if (!(w.states & s)) wm.setState(w.uuid, s, true, &err), asked = true;
+      /* (2.4.1) and never at full screen: KWin gives it the size of the screen it has it on, which may be another one (the service asked for it
+         until 2.4.1; see main.cpp). Out of it, misplaced() gives it back its place and its size */
+      if (w.fullscreen()) {
+        wm.setState(w.uuid, WindowInfo::Fullscreen, false, &err), asked = true;
+        if (!saidFull) std::printf("[full3d] our window was at full screen (%d,%d %ux%u): taken out of it\n", w.x, w.y, w.w, w.h), std::fflush(stdout);
+      }
+      saidFull = w.fullscreen();
       if (asked) orderedAt = now, wm.flush();
     }
     if (w.active() && !back.empty() && now - activeAt > 0.25) {
@@ -612,9 +624,10 @@ void Session::stop() {
 bool Session::leftOut() const { return d->out.load(); }
 void Session::head(float side) { d->headSide.store(std::max(-1.0f, std::min(1.0f, side))); }
 bool Session::screenGone() const { return d->gone.load(); }
-bool Session::misplaced(int &x, int &y) const {
+bool Session::misplaced(int &x, int &y, int &w, int &h, int seen[4]) const {
   if (!d->off.load()) return false;
-  x = d->offX.load(), y = d->offY.load();
+  x = d->offX.load(), y = d->offY.load(), w = d->offW.load(), h = d->offH.load();
+  if (seen) seen[0] = d->seenX.load(), seen[1] = d->seenY.load(), seen[2] = d->seenW.load(), seen[3] = d->seenH.load();
   return true;
 }
 
