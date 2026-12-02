@@ -25,6 +25,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Al pasar de 2D a 3D, el visor envía una imagen plana válida antes de activar la lente y el escalador del monitor. Al volver a 2D, usa la última imagen sin tramado si el compositor todavía puede mostrarla.
 - Las ventanas que el visor desplaza por debajo del vídeo recuperan su orden al cerrar la sesión, incluso si se reinicia el servicio.
 - El servicio suspende por un momento «Deslizar hacia atrás» mientras reordena las ventanas para un vídeo. Después devuelve el efecto al escritorio.
+- Un vídeo a pantalla completa sigue delante mientras el visor prepara su primera imagen. La lente se activa al confirmar el relevo.
 - El editor de Efectos de cada juego guarda sus perfiles en una biblioteca propia. Los perfiles generales se pueden cargar desde cualquier juego y los perfiles de vídeos conservan su biblioteca.
 - En el escritorio Full 3D, el paralaje vertical responde un poco más al movimiento de la cabeza y conserva su límite suave.
 - Full 3D mantiene los paneles de Plasma en el plano de la pantalla y acorta la transición alrededor de los paneles que esquivan ventanas para reducir la curva en los bordes cercanos.
