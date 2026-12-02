@@ -2799,7 +2799,13 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
   version = strTrim(version);
   struct utsname u {};
   ::uname(&u);
-  const std::string name = "spatialhub-" + version + "-" + commit.substr(0, 12) + "-" + u.machine + ".tar.zst";
+  /* (2.0) the package of this distribution (tools/distro-tag.sh, from the source just downloaded: arch, fedora-45, debian-13...), which
+     GitHub builds on every push. Rodolfo: «que el updater busque el archivo por distro, y si no hay ya haga el build en la pc del usuario» */
+  std::string distro;
+  runCapture("sh " + comilla(fuente + "/tools/distro-tag.sh") + " 2>/dev/null", distro);
+  distro = strTrim(distro);
+  if (distro.empty() || distro.find_first_of(" /'\"") != std::string::npos) return no("this distribution is not known");
+  const std::string name = "spatialhub-" + version + "-" + commit.substr(0, 12) + "-" + distro + "-" + u.machine + ".tar.zst";
   const char *base = std::getenv("ODYSSEYVK_PAQUETES_URL");
   const std::string url = std::string(base && *base ? base : "https://github.com/the-cave-dweller/SpatialHub/releases/download/paquetes") + "/" + name;
   const std::string dir = fuente.substr(0, fuente.rfind('/')) + "/paquete", out = dir + "/x";
@@ -2807,7 +2813,7 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
   runCapture("rm -rf " + comilla(dir) + " && mkdir -p " + comilla(out), said);
   for (const std::string &f : {name, name + ".sha256"})
     if (runCapture("curl -fsSL --proto =https,file --max-time 300 -o " + comilla(dir + "/" + f) + " " + comilla(url.substr(0, url.rfind('/') + 1) + f) + " 2>&1", said) != 0)
-      return no("there is no package for " + commit.substr(0, 12) + " (" + strTrim(said) + ")");
+      return no("there is no package of " + distro + " for " + commit.substr(0, 12) + " (" + strTrim(said) + ")");
   if (runCapture("cd " + comilla(dir) + " && sha256sum -c --quiet " + comilla(name + ".sha256") + " 2>&1", said) != 0) return no("its checksum does not hold");
   if (runCapture("tar --zstd -xf " + comilla(dir + "/" + name) + " -C " + comilla(out) + " 2>&1", said) != 0) return no("it does not unpack: " + strTrim(said));
   std::string manifest, prefix;
@@ -2848,7 +2854,7 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
         const auto f = from.find(lib);
         if (f == from.end() || !install) return no(program + " needs " + lib + ", which is not on this computer");
         std::string pkg = f->second;
-        if (pkg.rfind("onnxruntime", 0) == 0) {
+        if (pkg.rfind("onnxruntime-", 0) == 0 && distro == "arch") {   /* Arch's come in flavours: the one of this card */
           const std::string maker = gpuMaker();
           pkg = maker == "nvidia" ? "onnxruntime-cuda" : maker == "amd" ? "onnxruntime-rocm" : "onnxruntime-cpu";
         }
@@ -2856,10 +2862,14 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
       }
   }
   if (!wanted.empty()) {
-    std::string said;
-    if (runCapture("command -v pacman 2>&1", said) != 0) return no("missing libraries, and there is no pacman to install them");
+    /* (2.0) with the distribution's own manager, not only pacman («que los paquetes preconstruidos de github instalen solos las dependencias») */
+    std::string said, manager;
+    for (const char *m : {"pacman", "apt-get", "dnf", "zypper"})
+      if (manager.empty() && runCapture(std::string("command -v ") + m + " 2>&1", said) == 0) manager = m;
+    if (manager.empty()) return no("missing libraries, and no package manager to install them");
+    const std::string has = manager == "pacman" ? "pacman -Si " : manager == "apt-get" ? "apt-cache show " : manager == "dnf" ? "dnf -q info " : "zypper -q info ";
     for (const std::string &pkg : wanted)
-      if (!packageName(pkg) || runCapture("pacman -Si " + pkg + " > /dev/null 2>&1", said) != 0) return no("missing libraries, and pacman has no " + pkg);
+      if (!packageName(pkg) || runCapture(has + pkg + " > /dev/null 2>&1", said) != 0) return no("missing libraries, and " + manager + " has no " + pkg);
     *install = wanted;
   }
   std::string answer;   /* (with libraries still to install it cannot start yet: what the loader knows was checked above) */
@@ -2917,7 +2927,7 @@ static int cmdActualizar(int argc, char **argv) {
   const std::string paquete = prebuiltPackage(fuente, &why, &deps);
   for (const std::string &d : deps) depsList += (depsList.empty() ? "" : " ") + d;
   if (paquete.empty()) std::printf("[actualizar] built from the source: %s\n", why.c_str());
-  else std::printf("[actualizar] prebuilt package, checked: %s%s%s\n", paquete.c_str(), deps.empty() ? "" : " · and pacman installs ", depsList.c_str());
+  else std::printf("[actualizar] prebuilt package, checked: %s%s%s\n", paquete.c_str(), deps.empty() ? "" : " · and the package manager installs ", depsList.c_str());
   orden = "cd " + comilla(fuente) + " && ODYSSEYVK_SUDO=pkexec bash ./install.sh" +
           (paquete.empty() ? std::string() : " --prebuilt " + comilla(paquete) + (deps.empty() ? std::string() : " --deps " + comilla(depsList)));
   if (soloBajar && !paquete.empty()) {
@@ -2966,9 +2976,9 @@ static int cmdActualizar(int argc, char **argv) {
   std::printf("[actualizar] %s\n", orden.c_str());
   const int rcInstall = std::system(orden.c_str());
   if (rcInstall != 0 && !paquete.empty() && WIFEXITED(rcInstall) && WEXITSTATUS(rcInstall) == 3) {
-    /* (2.0) pacman could not install what the package needs (install.sh's exit 3): built from the source, with the 3D back meanwhile, and
+    /* (2.0) the package manager could not install what the package needs (install.sh's exit 3): built from the source, with the 3D back meanwhile, and
        the password asked again */
-    std::printf("[actualizar] pacman could not install %s: built from the source\n", depsList.c_str());
+    std::printf("[actualizar] the package manager could not install %s: built from the source\n", depsList.c_str());
     back("building");
     std::printf("[actualizar] %s\n", compilar.c_str());
     if (std::system(compilar.c_str()) != 0) {
