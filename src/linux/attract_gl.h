@@ -31,9 +31,17 @@ public:
   void head(double x, double y) { headX_ = x, headY_ = y; }
   /* the frame drawn without showing it, read back (the tests); rgba, from the top */
   bool read(std::vector<uint8_t> &rgba, int *w, int *h);
+  /* (1.98) the controller's carousel: the ring turned by hand (which cover is in the middle, counted in covers and without bounds) instead of
+     by itself; a cover put in place `k` while it turns (the one going round at the back, out of sight); and the name of the one in front,
+     under it (an empty one: none) */
+  void steer(double turned) { steered_ = true, turned_ = turned; }
+  bool setCover(int k, const Cover &c);
+  bool label(const Cover &c);
 
 private:
   struct Impl;
   Impl *d;
   double headX_ = 0.0, headY_ = 0.0;
+  bool steered_ = false;
+  double turned_ = 0.0;
 };

@@ -4,6 +4,7 @@
    «Yes, do it»). */
 #include "attract.h"   /* (v1.72) the panel at rest */
 #include "gamepad.h"   /* (1.98) the controller */
+#include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
 #include "marca.h"
 
@@ -38,6 +39,8 @@
 #include "glimport.h"
 #include "vkdev.h"
 #include "vkprobe.h"
+#include <cctype>
+#include <climits>
 #include <future>
 #include <fcntl.h>
 #include <EGL/egl.h>
@@ -495,6 +498,67 @@ int cmdAjustes(int argc, char **argv) {
   bool padSeen = false, padSample = false;
   double padCm[3] = {0.0, 0.0, 60.0};   /* the face's latest sample */
   pad::GuideTap guideTap;
+  /* (1.98) Juegos as a carousel with the controller (Rodolfo: «que una vez en la lista de espera se pueda scrolear entre esas portadas con los
+     gatillos y elegir un juego con a [...] que ese sea el comportamiento default de la seccion de juegos en la version de mando», «que el cambio
+     de vista en esa seccion sea con y», «que el carrusel quepa en el area, no que se lleve toda la pantalla», «tambien con stick de lado a lado»):
+     the covers at rest inside the list's box, turned by the d-pad, the left stick (one by one), the triggers and the right stick (spinning);
+     up and down go to the next letter, A plays the one in front, Y goes to the grid and back. The ring has `carN` places (24 at most) over the
+     whole library: the one going round at the back, out of sight, takes the next game's cover. Not over a running game: there Juegos shows
+     only that one («el menu de juegos no abre otros») */
+  bool carWant = true;
+  std::vector<prefs::Juego> carLib;
+  double carLine = 0.0, carShown = 0.0, carAt = -1.0;
+  bool carStarted = false, carSpinning = false;
+  int carN = 0;
+  long carLabelAt = -1000000;
+  std::vector<long> carSlot, carLoading;
+  std::vector<std::future<Overlay::RestCover>> carLoads;
+  std::future<std::vector<Overlay::RestCover>> carFirst;
+  auto carIndex = [&](long line) { const long n = (long)carLib.size(); return (int)(((line % n) + n) % n); };
+  auto carLoad = [](const std::string &id, const std::string &name) {
+    Overlay::RestCover c;
+    if (prefs::coverWhole(id, c.rgba, c.w, c.h) && c.w >= 16 && c.h >= 16) {
+      /* at half size (four pixels into one): what turning uploads to the card while it turns is a quarter, and in a box it is enough. MEASURED
+         with 600x900 ones: 120 late frames in 30 s while spinning, up to 45 ms */
+      while (c.w >= 520) {
+        const int w2 = c.w / 2, h2 = c.h / 2;
+        std::vector<uint8_t> half((size_t)w2 * h2 * 4u);
+        for (int y = 0; y < h2; y++)
+          for (int x = 0; x < w2; x++)
+            for (int q = 0; q < 4; q++) {
+              const uint8_t *a = c.rgba.data() + ((size_t)(2 * y) * c.w + 2 * x) * 4u + q, *b = a + (size_t)c.w * 4u;
+              half[((size_t)y * w2 + x) * 4u + q] = (uint8_t)((a[0] + a[4] + b[0] + b[4] + 2) / 4);
+            }
+        c.rgba.swap(half), c.w = w2, c.h = h2;
+      }
+      return c;
+    }
+    /* without a cover in Steam's cache: a tile of a colour of its own with its name, as the grid does (every place needs a picture) */
+    c.w = 300, c.h = 450;
+    c.rgba.assign((size_t)c.w * c.h * 4u, 255);
+    uint32_t hsh = 2166136261u;
+    for (char ch : name) hsh = (hsh ^ (uint8_t)ch) * 16777619u;
+    const float base[3] = {0.20f + 0.25f * (float)(hsh & 255) / 255.0f, 0.22f + 0.20f * (float)((hsh >> 8) & 255) / 255.0f, 0.45f + 0.35f * (float)((hsh >> 16) & 255) / 255.0f};
+    for (int y = 0; y < c.h; y++)
+      for (int x = 0; x < c.w; x++) {
+        uint8_t *p = c.rgba.data() + ((size_t)y * c.w + x) * 4u;
+        const float k = 1.0f - 0.45f * (float)y / (float)c.h;
+        for (int q = 0; q < 3; q++) p[q] = (uint8_t)std::lround(255.0f * base[q] * k);
+      }
+    TextLine t;
+    t.text = name, t.px = 34.0f, t.bold = true, t.most = 4;
+    std::vector<uint8_t> txt;
+    int tw = 0, th = 0;
+    if (textImage({t}, 260.0f, txt, &tw, &th))
+      for (int y = 0; y < th && y < c.h; y++)
+        for (int x = 0; x < tw && x < c.w; x++) {
+          const uint8_t *s = txt.data() + ((size_t)y * tw + x) * 4u;
+          uint8_t *p = c.rgba.data() + ((size_t)(y + (c.h - th) / 2) * c.w + (size_t)(x + (c.w - tw) / 2)) * 4u;
+          for (int q = 0; q < 3; q++) p[q] = (uint8_t)std::min(255, s[q] + p[q] * (255 - s[3]) / 255);   /* premultiplied over the tile */
+        }
+    return c;
+  };
+  auto carLetter = [](const std::string &n) { return games::letterOf(n); };   /* the grid's letter, so that both say the same */
   auto padEngage = [&](bool on, const char *why) {
     if (!pads || padHere == on) return;
     padHere = on;
@@ -687,7 +751,7 @@ int cmdAjustes(int argc, char **argv) {
       } else if (!headForPad) {
         padFaceAt = -1.0;
       }
-      if (free && restWait > 0.0 && !ov.restShown()) {
+      if (free && restWait > 0.0 && !ov.restShown() && !padHere) {   /* (1.98) with the controller, the carousel is Y's (Rodolfo: «que aqui entonces no haya espera de carrusel») */
         if (!restRead && !restJob.valid() && quiet >= std::max(0.0, restWait - 3.0)) {
           restIds.clear();
           restHidden = prefs::leer().juegosOcultos;
@@ -850,7 +914,111 @@ int cmdAjustes(int argc, char **argv) {
       if (padGiveIdle && pads->idle()) padGiveIdle = false, padEngage(false, "a game starts");
       /* the triggers scroll the list (Rodolfo: «que en la seccion de juegos los gatillos desplacen arriba y abajo»), faster the harder they
          are pulled; the ring stays on the screen and the focus goes to what passes under it */
-      if (padHere && !padGiveIdle && (st.pad || st.padPointer)) {
+      /* the carousel: up while the controller drives Juegos and it is the chosen view */
+      const bool playing = !juegoUuid.empty() || !juegoActual.empty();
+      st.padCarouselOk = !playing && (int)juegos.size() >= attract::kLeast;
+      const bool carOn = padHere && !padGiveIdle && st.pad && carWant && st.padCarouselOk && st.pestana == 1 && !st.halves && st.desplegado < 0 &&
+                         st.teselaMenu < 0 && !st.menuIdioma && st.aparicion >= 1.0f && aparA >= 1.0f;
+      if (!carOn && (ov.carouselShown() || st.padCarousel)) ov.carouselOff(), st.padCarousel = false, repintar = true;
+      if (carOn && !ov.carouselShown()) {
+        if (!carFirst.valid()) {
+          /* the library in order of name, without the hidden ones; the first time, in front, the one played last */
+          const std::vector<std::string> hidden = prefs::leer().juegosOcultos;
+          carLib.clear();
+          for (const prefs::Juego &j : juegos)
+            if (std::find(hidden.begin(), hidden.end(), j.id) == hidden.end()) carLib.push_back(j);
+          std::stable_sort(carLib.begin(), carLib.end(), [](const prefs::Juego &a, const prefs::Juego &b) { return games::before(a.nombre, b.nombre); });
+          if ((int)carLib.size() >= attract::kLeast) {
+            if (!carStarted) {
+              long last = 0;
+              long long when = -1;
+              for (size_t i = 0; i < carLib.size(); i++)
+                if (carLib[i].ultimaVez > when) when = carLib[i].ultimaVez, last = (long)i;
+              carLine = carShown = (double)last, carStarted = true;
+            }
+            carN = std::min((int)carLib.size(), attract::kMost);
+            carSlot.assign((size_t)carN, 0), carLoading.assign((size_t)carN, LONG_MIN);
+            carLoads.clear(), carLoads.resize((size_t)carN);
+            std::vector<std::pair<std::string, std::string>> want;
+            for (int k = 0; k < carN; k++) {
+              const long line = k + (long)carN * std::lround((carShown - k) / carN);
+              carSlot[(size_t)k] = line;
+              const prefs::Juego &g = carLib[(size_t)carIndex(line)];
+              want.push_back({g.id, g.nombre});
+            }
+            carFirst = std::async(std::launch::async, [want, carLoad] {
+              std::vector<Overlay::RestCover> out;
+              for (const auto &w : want) out.push_back(carLoad(w.first, w.second));
+              return out;
+            });
+          } else {
+            st.padCarouselOk = false;
+          }
+        } else if (carFirst.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+          const std::vector<Overlay::RestCover> covers = carFirst.get();
+          float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+          std::string e = "no box for it";
+          if (ov.hud().padCarouselBox(&bx, &by, &bw, &bh) && ov.carouselShow(covers, bx, by, bw, bh, carShown, &e)) {
+            st.padCarousel = true, carLabelAt = -1000000, carAt = -1.0, repintar = true;
+            std::printf("[mando] Juegos: the carousel, %zu games in %d places\n", carLib.size(), carN);
+          } else {
+            carWant = false;
+            std::printf("[mando] Juegos: no carousel (%s): the grid\n", e.c_str());
+          }
+          std::fflush(stdout);
+        }
+      }
+      if (ov.carouselShown()) {
+        const double tNow = reloj(), dt = carAt >= 0.0 ? std::min(0.05, tNow - carAt) : 0.0;
+        carAt = tNow;
+        /* the triggers and the right stick spin it, faster the more; let go, it stops on the nearest one */
+        float lt = 0.0f, rt = 0.0f, rx = 0.0f, ry = 0.0f;
+        pads->triggers(&lt, &rt);
+        pads->rightStick(&rx, &ry);
+        float spin = (rt > 0.08f ? rt : 0.0f) - (lt > 0.08f ? lt : 0.0f);
+        if (std::fabs(rx) > 0.25f) spin += (rx > 0.0f ? 1.0f : -1.0f) * (std::fabs(rx) - 0.25f) / 0.75f;
+        spin = std::max(-1.0f, std::min(1.0f, spin));
+        if (spin != 0.0f && dt > 0.0) carLine += (spin > 0.0f ? 1.0 : -1.0) * (1.5 + 14.0 * std::pow(std::fabs(spin), 1.6)) * dt, carSpinning = true;
+        else if (carSpinning) carLine = std::round(carLine), carSpinning = false;
+        carShown += (carLine - carShown) * (1.0 - std::exp(-dt / 0.10));
+        if (std::fabs(carLine - carShown) < 0.0005) carShown = carLine;
+        ov.carouselTurn(carShown);
+        /* the places going round at the back take the next games' covers: one upload per turn at most, so as not to stop the ring */
+        bool uploaded = false;
+        for (int k = 0; k < carN; k++) {
+          const long want = k + (long)carN * std::lround((carShown - k) / carN);
+          if (carLoading[(size_t)k] != LONG_MIN) {
+            if (!uploaded && carLoads[(size_t)k].valid() && carLoads[(size_t)k].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+              uploaded = true;
+              const Overlay::RestCover c = carLoads[(size_t)k].get();
+              ov.carouselCover(k, c);
+              carSlot[(size_t)k] = carLoading[(size_t)k], carLoading[(size_t)k] = LONG_MIN;
+            }
+          } else if (want != carSlot[(size_t)k]) {
+            const prefs::Juego &g = carLib[(size_t)carIndex(want)];
+            carLoading[(size_t)k] = want;
+            carLoads[(size_t)k] = std::async(std::launch::async, [carLoad, id = g.id, name = g.nombre] { return carLoad(id, name); });
+          }
+        }
+        /* the name of the one in front, and its letter and place */
+        const long front = std::lround(carLine);
+        if (front != carLabelAt) {
+          carLabelAt = front;
+          const prefs::Juego &g = carLib[(size_t)carIndex(front)];
+          float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+          ov.hud().padCarouselBox(&bx, &by, &bw, &bh);
+          const float k = ov.hud().scale(), hpx = std::max(200.0f, bh * k);
+          TextLine name, where;
+          name.text = g.nombre, name.px = 0.050f * hpx, name.bold = true, name.most = 2, name.after = 0.010f * hpx;
+          where.text = carLetter(g.nombre) + "  ·  " + std::to_string(carIndex(front) + 1) + " / " + std::to_string(carLib.size());
+          st.padCarouselLetter = carLetter(g.nombre), repintar = true;
+          where.px = 0.026f * hpx;
+          for (float &c : where.color) c = 0.62f;
+          Overlay::RestCover img;
+          if (textImage({name, where}, 0.8f * bw * k, img.rgba, &img.w, &img.h)) ov.carouselLabel(img);
+        }
+      }
+      if (padHere && !padGiveIdle && (st.pad || st.padPointer) && !ov.carouselShown()) {
         float lt = 0.0f, rt = 0.0f;
         pads->triggers(&lt, &rt);
         const double tPull = reloj(), dtPull = padPullAt >= 0.0 ? std::min(0.05, tPull - padPullAt) : 0.0;
@@ -866,7 +1034,7 @@ int cmdAjustes(int argc, char **argv) {
       } else {
         padPullAt = -1.0;
       }
-      if (padHere && !padGiveIdle) {
+      if (padHere && !padGiveIdle && !ov.carouselShown()) {
         float rx = 0.0f, ry = 0.0f;
         pads->rightStick(&rx, &ry);
         const double tStick = reloj(), dt = padStickAt >= 0.0 ? std::min(0.05, tStick - padStickAt) : 0.0;
@@ -921,7 +1089,7 @@ int cmdAjustes(int argc, char **argv) {
         }
         if (!padHere || padGiveIdle || e.kind == pad::Event::Release) continue;
         ov.touch(), padTouched = ov.lastTouch();
-        if (ov.restShown()) {   /* the covers at rest go back to their place, like with the mouse */
+        if (ov.restShown() && !ov.carouselShown()) {   /* the covers at rest go back to their place, like with the mouse */
           ov.restWake();
           continue;
         }
@@ -944,6 +1112,63 @@ int cmdAjustes(int argc, char **argv) {
         }
         const bool again = e.kind == pad::Event::Repeat;
         Hud &h = ov.hud();
+        /* the carousel's buttons: left and right one by one, up and down to the other letter, A plays, Y goes to the grid */
+        if (ov.carouselShown() && st.padCarousel && !carLib.empty()) {
+          const int cur = carIndex(std::lround(carLine)), n = (int)carLib.size();
+          bool used = true;
+          if (e.button == pad::Left || e.button == pad::Right) {
+            carLine = std::round(carLine) + (e.button == pad::Right ? 1.0 : -1.0);
+          } else if (e.button == pad::Down || e.button == pad::Up) {
+            const std::string at = carLetter(carLib[(size_t)cur].nombre);
+            int to = cur;
+            if (e.button == pad::Down) {
+              while (to + 1 < n && carLetter(carLib[(size_t)to + 1].nombre) == at) to++;
+              to = to + 1 < n ? to + 1 : 0;   /* the first of the next letter (after the last, the first) */
+            } else {
+              while (to > 0 && carLetter(carLib[(size_t)to - 1].nombre) == at) to--;
+              if (to == cur) {   /* already the first of its letter: the first of the one before */
+                to = cur > 0 ? cur - 1 : n - 1;
+                const std::string before = carLetter(carLib[(size_t)to].nombre);
+                while (to > 0 && carLetter(carLib[(size_t)to - 1].nombre) == before) to--;
+              }
+            }
+            carLine = std::round(carLine) + (double)(to - cur);
+          } else if (e.button == pad::A && !again) {
+            const prefs::Juego &g = carLib[(size_t)cur];
+            int row = -1;
+            for (size_t i = 0; i < ids.size() && row < 0; i++)
+              if (ids[i] == "juego:" + g.id) row = (int)i;
+            std::printf("[mando] carousel: A plays %s (%s)\n", g.nombre.c_str(), g.id.c_str());
+            std::fflush(stdout);
+            if (row >= 0) {
+              Overlay::Golpe gg;
+              gg.tipo = (int)Hud::HitPanelItem, gg.item = row, gg.sub = 0;
+              golpesGuion.push_back(gg);
+            } else {
+              std::string err;
+              prefs::lanzarJuego(g.id, &err);
+            }
+            padGiveIdle = true, st.pad = false;   /* the controller is the game's once A is let go */
+          } else if (e.button == pad::Y && !again) {
+            carWant = false;
+            ov.carouselOff(), st.padCarousel = false;
+            for (size_t i = 0; i < ids.size(); i++)   /* the grid, on the game that was in front */
+              if (ids[i] == "juego:" + carLib[(size_t)cur].id) {
+                h.padFocusRow((int)i);
+                break;
+              }
+          } else {
+            used = false;
+          }
+          if (used) {
+            repintar = true;
+            continue;
+          }
+        }
+        if (e.button == pad::Y && !again && st.pestana == 1 && st.padCarouselOk) {   /* back to the carousel */
+          carWant = true;
+          continue;
+        }
         Hud::PadTarget t;
         const bool has = h.padCurrent(&t);
         Overlay::Golpe gg;

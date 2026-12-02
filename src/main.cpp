@@ -4509,6 +4509,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     /* ODYSSEYVK_HUD_PUNTERO=x,y: the right stick's pointer there (virtual points), with the ring stepped aside */
     if (const char *hp = std::getenv("ODYSSEYVK_HUD_PUNTERO"))
       if (std::sscanf(hp, "%f,%f", &hud.state().padPointerX, &hud.state().padPointerY) == 2) hud.state().padPointer = true;
+    /* ODYSSEYVK_HUD_CARRUSEL=J: Juegos' carousel up with that letter in front (the strip marks it; the covers are the panel's GL, not drawn here) */
+    if (const char *hk = std::getenv("ODYSSEYVK_HUD_CARRUSEL")) hud.state().padCarousel = true, hud.state().padCarouselOk = true, hud.state().padCarouselLetter = hk;
     const char *hc = std::getenv("ODYSSEYVK_HUD_CABEZA");
     if (hc) hud.state().padHead = std::sscanf(hc, "%f,%f", &hud.state().padHeadX, &hud.state().padHeadY) == 2;
     hud.padHome();

@@ -166,6 +166,20 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   carátula»: la cara se aplicaba línea a línea según llegaba y cada una repintaba el panel fuera del paso de la pantalla.
   MEDIDO en 180 cuadros a paso fijo: la inclinación sale suave. Ahora la cara se sigue una vez por vuelta, con su tiempo, y
   la carátula se desliza hacia ella en cada cuadro de la pantalla.
+- **Juegos con el mando es un carrusel.** Rodolfo: «que una vez en la lista de espera se pueda scrolear entre esas portadas
+  con los gatillos y elegir un juego con a [...] de hecho que ese sea el comportamiento default de la seccion de juegos en la
+  version de mando», «y salir y entrar entre ambas con y», «tambien con stick de lado a lado», «que el carrusel quepa en el
+  area, no que se lleve toda la pantalla» y «que aqui entonces no haya espera de carrusel». Las carátulas del reposo, en la
+  caja de la lista: izquierda y derecha (cruceta o stick) pasan de una en una, los gatillos y el stick derecho las giran más
+  rápido cuanto más se aprietan, arriba y abajo saltan de letra, **A juega** el del frente (con su nombre, su letra y su
+  puesto debajo) e **Y** pasa a la cuadrícula, con el foco en ese juego, y vuelve. Recorre toda la biblioteca con 24
+  sitios: el que da la vuelta por detrás, sin verse, toma la carátula del siguiente. La tira de letras del lado marca la del
+  frente, grande y sobre una luz del color del modo («solo que sea mas marcado el scroll»). Con el mando no salen las
+  carátulas por espera. «En juegos incluso en modo mando solo se muestra el juego activo»: con un juego en marcha no hay
+  carrusel. MEDIDO al girar rápido: subir carátulas enteras daba tirones (120 cuadros tarde en 30 s); ahora van a la mitad
+  de tamaño y como mucho una por vuelta.
+- **Y es siempre el botón de arriba**: `xpad` (Xbox) da X e Y al revés que la norma del núcleo (la de PlayStation y
+  Nintendo); se mira el controlador de cada mando.
 - **Las carátulas en reposo, sin cámara**: «que si se muevan como aqui, pero solo poco agresivo, sin la camara» y «justo como
   ahorita en el nuevo». Sin ninguna línea de la cara en un segundo, las carátulas al frente se mueven solas como alguien
   sentado que las mira: 18 cm a los lados y 2,5 arriba y abajo, despacio (lo mismo hace la cara de prueba,

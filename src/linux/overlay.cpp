@@ -587,6 +587,10 @@ struct Overlay::Impl {
   bool headSeen = false;
   double headCm[3] = {0.0, 0.0, 60.0};
   double headAt = -1.0;   /* (1.98) when the last line of the face came: without any for a second, there is no camera */
+  /* (1.98) the rest as the controller's carousel: in a box of the panel, turned by hand (`carTurn`), with the name of the one in front */
+  bool carousel = false;
+  double carTurn = 0.0;
+  AttractGl::Cover carLabel;
   /* what it drew, for the log (measure before supposing): frames, the longest gap between two, how many took over a refresh and a half more
      than the usual one, and how many times the compositor called */
   double restCall = 0.0, restCalled = -1.0;
@@ -602,7 +606,7 @@ struct Overlay::Impl {
     static_cast<Impl *>(data)->restOpen((int)w, (int)h);
   }
   /* `w` x `h`: the size of the whole monitor in the compositor's points */
-  void restOpen(int w, int h) {
+  void restOpen(int w, int h, int boxW = 0, int boxH = 0) {
     if (restGl || w <= 0 || h <= 0) return;
     int pw = w, ph = h;
 #ifdef HAVE_FRACTIONAL_SCALE
@@ -610,6 +614,7 @@ struct Overlay::Impl {
       if (!restViewport) restViewport = wp_viewporter_get_viewport(viewporter, restSurf);
       wp_viewport_set_destination(restViewport, w, h);
       pw = std::max(w, anchoE), ph = std::max(h, altoE);
+      if (boxW > 0 && boxH > 0) pw = boxW, ph = boxH;   /* (1.98) the carousel's box, in the screen's pixels */
     }
 #endif
     std::string e;
@@ -622,6 +627,7 @@ struct Overlay::Impl {
     }
     restCovers.clear(), restCaption = AttractGl::Cover{};
     restGl = std::move(gl);
+    if (carousel) restGl->steer(carTurn), restGl->label(carLabel);
     restAt = clockNow(), rest.since = restAt;
     restPaint();
   }
@@ -662,7 +668,8 @@ struct Overlay::Impl {
        «que si se muevan como aqui, pero solo poco agresivo, sin la camara», «justo como ahorita en el nuevo»): that face's path, 18 cm to
        the sides and 2.5 up and down, slowly. With a camera, its face (and without one in sight, back to the middle, as always) */
     const double faceDt = restDrawn >= 0.0 ? now - restDrawn : 0.0;
-    if (headAt < 0.0 || now - headAt > 1.0) {
+    if (carousel) restGl->steer(carTurn);
+    if (!carousel && (headAt < 0.0 || now - headAt > 1.0)) {
       const double t = now - restAt;
       restFace.follow(true, 18.0 * std::sin(1.3 * t), 2.5 * std::sin(0.5 * t), 60.0, faceDt);
     } else {
@@ -679,8 +686,10 @@ struct Overlay::Impl {
   }
   /* as a subsurface it never takes the mouse (KWin sends no enter for one that appears under a mouse that is still, nor another one for the
      panel when it goes): it stays on the panel, which wakes it. These are what that enter and that leave did */
-  bool restRules() const { return restSub && (rest.phase == attract::Rest::Entering || rest.phase == attract::Rest::On); }
+  /* (1.98) not the carousel: it is a box of the panel, whose mouse it does not take (the panel lets it go when the mouse is used) */
+  bool restRules() const { return restSub && !carousel && (rest.phase == attract::Rest::Entering || rest.phase == attract::Rest::On); }
   void restTakesMouse() {
+    if (carousel) return;   /* (1.98) the carousel is only a box of the panel: the mouse goes on being the panel's (and moving it wakes it) */
     restMouse = true;
     restX = restY = -1.0;
     if (ratonDentro && escala > 0.0) restX = (ratonX - ox) / escala, restY = (ratonY - oy) / escala;
@@ -732,6 +741,7 @@ struct Overlay::Impl {
     if (restLayer) zwlr_layer_surface_v1_destroy(restLayer);
     if (restSurf) wl_surface_destroy(restSurf);
     restSub = nullptr, restLayer = nullptr, restSurf = nullptr, restHere = false, restDrawn = -1.0;
+    carousel = false, carLabel = AttractGl::Cover{};
     touched = clockNow();
     if (dpy) wl_display_flush(dpy);
   }
@@ -2517,6 +2527,58 @@ bool Overlay::restShow(const std::vector<RestCover> &covers, std::string *err, c
   wl_surface_commit(s.restSurf);
   wl_display_flush(s.dpy);
   return true;
+}
+bool Overlay::carouselShow(const std::vector<RestCover> &covers, float x, float y, float w, float h, double turned, std::string *err) {
+  if (!available() || d->restSurf) return false;
+  Impl &s = *d;
+  if (!s.subComp || !s.layer || !s.lienzoPuesto || s.escala <= 0.0) return (err && (*err = "no subsurface for the box", true)), false;
+  const double k = (double)s.hud.scale();
+  /* the box, from canvas points to the panel surface's logical points, and to the screen's pixels for its buffer */
+  const int lx = (int)std::lround((x * k - s.ox) / s.escala), ly = (int)std::lround((y * k - s.oy) / s.escala);
+  const int lw = (int)std::lround(w * k / s.escala), lh = (int)std::lround(h * k / s.escala);
+  if (lw < 64 || lh < 64) return (err && (*err = "the box is too small", true)), false;
+  s.restCovers.clear(), s.restCaption = AttractGl::Cover{};
+  for (const RestCover &c : covers) {
+    AttractGl::Cover q;
+    q.rgba = c.rgba, q.w = c.w, q.h = c.h;
+    s.restCovers.push_back(std::move(q));
+  }
+  s.carousel = true, s.carTurn = turned;
+  s.restSurf = wl_compositor_create_surface(s.comp);
+  s.restFace = attract::Head{}, s.headSeen = false;
+  s.rest.phase = attract::Rest::Entering, s.rest.since = s.restAt = Impl::clockNow();
+  s.restDrawn = -1.0;
+  s.restW = lw, s.restH = lh;
+  s.restSub = wl_subcompositor_get_subsurface(s.subComp, s.restSurf, s.surf);
+  wl_subsurface_set_position(s.restSub, lx, ly);
+  wl_subsurface_set_desync(s.restSub);
+  wl_region *none = wl_compositor_create_region(s.comp);
+  wl_surface_set_input_region(s.restSurf, none);   /* the mouse goes through it to the panel */
+  wl_region_destroy(none);
+  wl_surface_commit(s.surf);
+  s.restOpen(lw, lh, (int)std::lround(w * k), (int)std::lround(h * k));
+  wl_display_flush(s.dpy);
+  if (s.rest.shown()) return true;
+  s.restTick();
+  return (err && (*err = "the covers cannot be drawn", true)), false;
+}
+bool Overlay::carouselShown() const { return d && d->restSurf && d->carousel && d->rest.shown(); }
+void Overlay::carouselTurn(double turned) {
+  if (d) d->carTurn = turned;
+}
+bool Overlay::carouselCover(int slot, const RestCover &c) {
+  if (!d || !d->carousel || !d->restGl) return false;
+  AttractGl::Cover q;
+  q.rgba = c.rgba, q.w = c.w, q.h = c.h;
+  return d->restGl->setCover(slot, q);
+}
+void Overlay::carouselLabel(const RestCover &c) {
+  if (!d) return;
+  d->carLabel.rgba = c.rgba, d->carLabel.w = c.w, d->carLabel.h = c.h;
+  if (d->carousel && d->restGl) d->restGl->label(d->carLabel);
+}
+void Overlay::carouselOff() {
+  if (d && d->carousel) d->restOut();
 }
 bool Overlay::restPng(const std::string &path, std::string *err) {
   std::vector<uint8_t> px;
