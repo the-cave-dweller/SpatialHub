@@ -4648,6 +4648,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   std::fflush(stdout);
 
   double t0 = glfwGetTime(), clock = t0, lastPoll = 0.0, ultimoAviso = 0.0, ultimoRastreo = 0.0;
+#ifdef HAVE_CAPTURE
+  uint64_t captureCountAtLog = cap.frameCount();
+#endif
   /* The hub's global shortcuts (v0.75, atajos.h): so that Ctrl+Shift+1..8 and F1 arrive even if the video or the game has
      the keyboard. Only in real sessions (not in the workshop without a panel), and they are released on leaving.
      ODYSSEYVK_ATAJOS=0 (`atajos_globales = no`) does not register them. */
@@ -6624,12 +6627,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
       const bool tocaPaso = g_paso.activo ? g_paso.toca(now) : true;
       if (captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
-        if (lastFrameCount == 0) marcaArranque("primer cuadro capturado");
-        lastFrameCount = cap.frameCount();
-        ultimoNuevo = now;
-        reintentos = 0;  /* the flow revives: a new budget of retries */
         CapturedFrame cf;
         if (cap.lastFrame(cf)) {
+          if (lastFrameCount == 0) marcaArranque("primer cuadro capturado");
+          lastFrameCount = cf.sequence;
+          ultimoNuevo = now;
+          reintentos = 0;  /* the flow revives: a new budget of retries */
 #ifdef HAVE_WAYLAND_WM
           /* While the browser drops fullscreen, retain the last correctly sized video frame for the desktop switch. */
           if (opts.desktopReturn && !opts.desktop && (cf.w != W || cf.h != H) &&
@@ -9960,6 +9963,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                     tirTrabajoMax * 1000.0, tirTrabajoLargos, periodoMs, tirPresentaMax * 1000.0, tirPresentaLargas,
                     2.0 * periodoMs, tirPresentaHueco * 1000.0, medLeeN ? medLeeMs / (double)medLeeN : 0.0, medLeeMax,
                     medSubeN ? medSubeMs / (double)medSubeN : 0.0, medSubeMax, tirRedN ? tirRedMs / (double)tirRedN : 0.0);
+#ifdef HAVE_CAPTURE
+        if (haveCap && !opts.desktop && kind == SourceKind::Capture) {
+          const uint64_t captured = cap.frameCount();
+          std::printf("[captura] %.1f arrived and %.1f used per second\n",
+                      (double)(captured - captureCountAtLog) / seg, (double)tirFuenteN / seg);
+          captureCountAtLog = captured;
+        }
+#endif
         /* and within presentar: valla = waiting for the card to end that slot's previous frame, adquirir = waiting for a
            free image (the refresh), entregar; tarjeta = what our frame takes on the card, from start to end (with the game
            sharing it, it includes waiting for its turn) */

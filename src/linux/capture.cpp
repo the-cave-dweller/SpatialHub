@@ -19,7 +19,6 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/mman.h>
-#include <unistd.h>
 
 namespace {
 void initPipeWireOnce() {
@@ -27,6 +26,12 @@ void initPipeWireOnce() {
   std::call_once(once, [] { pw_init(nullptr, nullptr); });
 }
 }  // namespace
+
+struct CapturedFrame::Buffer {
+  explicit Buffer(int descriptor) : fd(descriptor) {}
+  ~Buffer() { ::close(fd); }
+  const int fd;
+};
 
 struct WindowCapture::Impl {
   /* ---- Wayland ---- */
@@ -58,12 +63,12 @@ struct WindowCapture::Impl {
   int fmtW = 0, fmtH = 0;
   uint64_t fmtModifier = 0;
   uint32_t fmtFourcc = 0;
-  int lastFd = -1, lastOffset = 0;
-  int ownFd = -1;  /* our copy of the frame's descriptor */
-  int lastMaxsize = 0;
+  std::shared_ptr<const CapturedFrame::Buffer> lastBuffer;
+  int lastOffset = 0;
+  uint64_t lastModifier = 0;
+  uint32_t lastFourcc = 0;
   uint64_t frameCount = 0, streamStartCount = 0;
   std::vector<std::chrono::steady_clock::time_point> arrivals;   /* (v1.70) since the last takeArrivals */
-  bool lastDmabuf = false;
   bool soloMemoria = false;   /* (v1.18) see capture.h */
   std::vector<uint64_t> modificadores;   /* (v1.18) the ones the viewer's card can import */
   std::string fmtName;
@@ -149,10 +154,10 @@ struct WindowCapture::Impl {
     /* PipeWire is stopped. Keep the lifetime counter and import preferences, but release the last frame
        and any metadata that belongs to the old source. */
     std::lock_guard<std::mutex> g(mtx);
-    if (ownFd >= 0) { ::close(ownFd); ownFd = -1; }
-    lastFd = -1;
-    lastOffset = lastMaxsize = 0;
-    lastDmabuf = shmSeen = dmabufSeen = false;
+    lastBuffer.reset();
+    lastOffset = 0;
+    lastModifier = lastFourcc = 0;
+    shmSeen = dmabufSeen = false;
     frame.clear();
     w = h = stride = fmtW = fmtH = 0;
     fmtModifier = fmtFourcc = 0;
@@ -501,35 +506,28 @@ struct WindowCapture::Impl {
           if (side * side * 4 == static_cast<int>(bytes)) { s->w = s->h = side; s->stride = side * 4; }
         }
       };
-      if (d.data) {
-        const uint8_t *src = static_cast<const uint8_t *>(d.data) + (d.chunk ? d.chunk->offset : 0);
-        std::lock_guard<std::mutex> g(s->mtx);
-        s->frame.assign(src, src + sz);
-        s->stride = chunkStride;
-        deriveSize(sz);
-        s->shmSeen = true;
-        s->lastDmabuf = false;
-        s->lastFd = -1;
-      } else if (d.fd >= 0) {
-        /* GPU DMA-BUF: NOT touched with the CPU. With block-linear memory (NVIDIA/AMD) the mapping returns garbage and
-           copying 30 MB per frame freezes the process. Here only the metadata is kept, to import it in OpenGL with
-           eglCreateImageKHR. */
-        /* The descriptor is PipeWire's: as soon as we give the buffer back the compositor can close it, and then importing
-           it fails. We keep a copy of our own. */
-        int dup = fcntl(d.fd, F_DUPFD_CLOEXEC, 0);
-        std::lock_guard<std::mutex> g(s->mtx);
-        if (s->ownFd >= 0) ::close(s->ownFd);
-        s->ownFd = dup;
-        s->dmabufSeen = true;
-        s->lastDmabuf = true;
-        s->lastFd = dup >= 0 ? dup : static_cast<int>(d.fd);
-        s->lastOffset = static_cast<int>(d.mapoffset);
-        s->lastMaxsize = static_cast<int>(d.maxsize);
-        s->stride = chunkStride;
-        deriveSize(sz);
+      // Keep a descriptor independent of PipeWire and the next frame the capture publishes.
+      std::shared_ptr<const CapturedFrame::Buffer> buffer;
+      if (!d.data && d.fd >= 0) {
+        const int own = fcntl(d.fd, F_DUPFD_CLOEXEC, 0);
+        if (own >= 0) buffer = std::make_shared<const CapturedFrame::Buffer>(own);
       }
-      {
+      if ((d.data && sz > 0) || buffer) {
         std::lock_guard<std::mutex> g(s->mtx);
+        if (d.data) {
+          const uint8_t *src = static_cast<const uint8_t *>(d.data) + (d.chunk ? d.chunk->offset : 0);
+          s->frame.assign(src, src + sz);
+          s->shmSeen = true;
+        } else {
+          s->frame.clear();
+          s->dmabufSeen = true;
+        }
+        s->lastBuffer = std::move(buffer);
+        s->lastOffset = d.data ? 0 : static_cast<int>(d.mapoffset);
+        s->lastModifier = s->fmtModifier;
+        s->lastFourcc = s->fmtFourcc;
+        s->stride = chunkStride;
+        deriveSize(sz);
         ++s->frameCount;
         if (s->arrivals.size() < 256) s->arrivals.push_back(std::chrono::steady_clock::now());   /* (v1.70) */
       }
@@ -668,7 +666,7 @@ bool WindowCapture::dmabufOnly() const {
 bool WindowCapture::copyFrame(std::vector<uint8_t> &out, int &w, int &h, int &stride) {
   std::lock_guard<std::mutex> g(d->mtx);
   if (d->frame.empty()) {
-    if (d->lastDmabuf && d->note.empty())
+    if (d->lastBuffer && d->note.empty())
       d->note = "los fotogramas llegan en DMA-BUF: hay que usarlos en la GPU (ctl capture-gl)";
     return false;
   }
@@ -687,23 +685,25 @@ bool WindowCapture::conCuadro(const std::function<void(const uint8_t *, int, int
   if (d->frame.empty() || d->w <= 0 || d->h <= 0 || d->stride < d->w * 4 ||
       d->frame.size() < (size_t)d->stride * (size_t)d->h)
     return false;
-  f(d->frame.data(), d->w, d->h, d->stride, d->fmtFourcc);
+  f(d->frame.data(), d->w, d->h, d->stride, d->lastFourcc);
   return true;
 }
 
 bool WindowCapture::lastFrame(CapturedFrame &out) const {
   std::lock_guard<std::mutex> g(d->mtx);
   out = {};
-  if (d->frame.empty() && !(d->lastDmabuf && d->lastFd >= 0)) return false;
+  if (d->frame.empty() && !d->lastBuffer) return false;
   out.valid = true;
-  out.dmabuf = d->lastDmabuf;
+  out.dmabuf = bool(d->lastBuffer);
+  out.sequence = d->frameCount;
+  out.buffer = d->lastBuffer;
   out.w = d->w;
   out.h = d->h;
   out.stride = d->stride;
-  out.fd = d->lastFd;
+  out.fd = out.buffer ? out.buffer->fd : -1;
   out.offset = d->lastOffset;
-  out.modifier = d->fmtModifier;
-  out.fourcc = d->fmtFourcc;
+  out.modifier = d->lastModifier;
+  out.fourcc = d->lastFourcc;
   return true;
 }
 

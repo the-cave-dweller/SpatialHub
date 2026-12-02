@@ -271,9 +271,9 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
     } else if (kind == SourceKind::Capture && haveCap) {
       cap.pump();
       if (cap.frameCount() != lastFrameCount) {
-        lastFrameCount = cap.frameCount();
         CapturedFrame cf;
         if (cap.lastFrame(cf)) {
+          lastFrameCount = cf.sequence;
           GpuFrame gf;
           gf.fd = cf.fd;
           gf.w = cf.w;

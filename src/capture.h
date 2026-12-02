@@ -14,12 +14,18 @@
 struct CapturedFrame {
   bool valid = false;
   bool dmabuf = false;
+  uint64_t sequence = 0;
   int w = 0, h = 0;
   int stride = 0;         /* bytes per line */
-  int fd = -1;            /* valid while the capture is alive */
+  int fd = -1;            /* valid for the lifetime of this snapshot */
   int offset = 0;
   uint64_t modifier = 0;  /* DRM modifier the compositor uses */
   uint32_t fourcc = 0;    /* DRM format (fourcc) */
+
+private:
+  friend class WindowCapture;
+  struct Buffer;
+  std::shared_ptr<const Buffer> buffer;
 };
 
 class WindowCapture {
