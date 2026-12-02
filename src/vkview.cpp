@@ -31,6 +31,7 @@
 #include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
 #include "fgauto.h"      /* (v1.18) the frame generation's flow and performance mode, tested by themselves */
 #include "reescala.h"    /* (v1.18) the videos' upscaling */
+#include <functional>
 #include <future>
 #include "glutil.h"
 #ifdef HAVE_OPENCV
@@ -39,6 +40,7 @@
 #endif
 #include "panel_colour.h"
 #include "session.h"
+#include "panel_handoff.h"
 #include "pantallas.h"
 #include "ajuste.h"
 #include "barra.h"
@@ -3225,6 +3227,7 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH, con
 }
 
 int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
+  panelhandoff::Fd panelChannel(panelhandoff::inheritedChannel());
   if (!opts.desktop && kind == SourceKind::Capture && std::getenv("ODYSSEYVK_SERVE_VIEWER"))
     std::signal(SIGUSR1, onTermSignal);
   marcaArranque("hasta el visor");
@@ -3261,11 +3264,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
 
   Rig rig;
   if (opts.desktop && std::getenv("ODYSSEYVK_FULL3D_TAKE_PANEL")) {
-    if (!rig.takeFromVideo(opts)) {
-      std::fprintf(stderr, "[full3d] could not take over the video panel\n");
+    std::string err;
+    if (!rig.takeFromVideo(opts, panelChannel.get(), err)) {
+      std::fprintf(stderr, "[full3d] could not take over the video panel: %s\n", err.c_str());
       glfwTerminate();
-      return 1;
+      return kPanelTakeoverFailed;
     }
+    panelChannel.reset();
   } else {
     rig.bringUp(opts);
   }
@@ -3289,8 +3294,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   struct BombaCaptura {
     std::atomic<bool> parar{false};
     std::thread hilo;
-    void arranca(WindowCapture &c) {
-      hilo = std::thread([this, &c] {
+    void arranca(WindowCapture &c, std::function<bool()> start = {}) {
+      hilo = std::thread([this, &c, start = std::move(start)] {
+        if (start && !start()) return;
         while (!parar.load()) {
           c.pump();
           pollfd p{c.fd(), POLLIN, 0};
@@ -3304,7 +3310,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (hilo.joinable()) hilo.join();
     }
     ~BombaCaptura() { para(); }
-  } bomba;
+  };
   desk3d::Options deskOptions;
   int deskBackdrop = desk3d::kPlain;   /* the wallpaper of its monitor, in 3D */
   const std::string deskKey = opts.desktop ? pantallas::keyOf(opts.output) : std::string();
@@ -3346,6 +3352,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   desk.choose(deskOptions, deskBackdrop);
   /* what is woven: the window or, in Full 3D mode, the whole screen */
   auto askCapture = [&](std::string *e) { return opts.desktop ? cap.startOutput(opts.output, e) : cap.start(opts.captureUuid, e); };
+  BombaCaptura bomba;
   if (kind == SourceKind::Capture && !opts.desktop) {
     capPedida = cap.start(opts.captureUuid, &capErr);
     if (capPedida) {
@@ -3552,6 +3559,20 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   }
 #if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL)
   if (opts.desktop && !glfwGetWindowAttrib(win, GLFW_VISIBLE)) glfwShowWindow(win);   /* (2.4.1) now, with its place */
+#endif
+#ifdef HAVE_CAPTURE
+  if (opts.desktop && overDesktop) {
+    // Wait for KWin to exclude the viewer before capturing the output. It can do this while Vulkan starts.
+    bomba.arranca(cap, [&] {
+      while (!bomba.parar && !desk.leftOut() && !desk.screenGone())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      if (bomba.parar || !desk.leftOut() || desk.screenGone()) return false;
+      capPedida = askCapture(&capErr);
+      if (capPedida) std::printf("[full3d] requested capture of %s during renderer startup\n", opts.output.c_str());
+      else cap.stop();   // The main loop can retry if the output was temporarily unavailable.
+      return capPedida;
+    });
+  }
 #endif
   /* visible cursor, as in the official hub */
   GLFWcursor *arrow = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
@@ -4540,8 +4561,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   double nextMediaCheck = 0.0;
   double reanudaHasta = -1.0;        /* until when a stopped video is resumed by itself (on coming back from Tab) */
   int reanudados = 0;
+  bomba.para();   /* (v1.12) from here on the loop pumps it */
+  if (opts.desktop) haveCap = capPedida;
   if (kind == SourceKind::Capture && !opts.desktop) {
-    bomba.para();   /* (v1.12) from here on the loop pumps it */
     if (!capPedida) {
       err = capErr;
       std::fprintf(stderr, "[error] captura: %s\n", err.c_str());
@@ -9534,6 +9556,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       peliAntes = ui.peli;
       if (dibujar) ojoDibujado = ui.ojoBase, ultimoDibujo = now;
     }
+    // Present only after importing a real desktop frame, so the new window opens with the desktop visible.
+    if (opts.desktop && !wv.fuenteReal()) dibujar = false;
     if (!dibujar) {
       /* nothing new: a short turn without drawing (the video's frames, the mouse and the camera keep being looked at) */
       std::this_thread::sleep_for(std::chrono::microseconds(1500));
@@ -9827,8 +9851,13 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   borrarEntregada();   /* if we left minimised, the notice is no longer worth anything */
   const bool keepPanel = gTerm == SIGUSR1 && hardwareListo && !opts.desktop && !opts.no3d &&
                          g_peliHz.modoAntes < 0 && !g_beamHz.touched && !g_beamHz.job.valid() &&
-                         rig.canHoldForFull3D(opts.hz);
-  if (!keepPanel) rig.rateOwed = !monitorHzBack(), rig.shutDown();
+                         panelChannel.get() >= 0 && rig.canHoldForFull3D(opts.hz) &&
+                         panelhandoff::send(panelChannel.get(), rig.lens.deviceFd(), rig.scaler.deviceFd());
+  if (!keepPanel) {
+    if (gTerm == SIGUSR1) std::fprintf(stderr, "[full3d] the video viewer could not hand off the active display\n");
+    rig.rateOwed = !monitorHzBack();
+    rig.shutDown();
+  }
   glfwTerminate();
   if (keepPanel) return kPanelHeldForFull3D;
   return hardwareListo ? 0 : 1;   /* (v1.16, PR #2) 1 if the scaler did not confirm the 3D */

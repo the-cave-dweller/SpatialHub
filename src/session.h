@@ -19,6 +19,7 @@
 
 // Exit status used by a managed video viewer that leaves the hardware active.
 inline constexpr int kPanelHeldForFull3D = 42;
+inline constexpr int kPanelTakeoverFailed = 43;
 
 /* Lens + scaler + panel mode. bringUp() stores the previous state and shutDown() restores it. */
 struct Rig {
@@ -44,7 +45,7 @@ struct Rig {
   void esperar();
   void shutDown();
   bool canHoldForFull3D(double hz);
-  bool takeFromVideo(const ViewerOpts &opts);
+  bool takeFromVideo(const ViewerOpts &opts, int channel, std::string &err);
   /* (v1.16, from Noa3's PR #2) the scaler's 3D was ordered on and was not confirmed: the viewer does not go on (it would
      weave on a 2D panel) and on leaving it is ordered off anyway, in case the monitor did get it. It is checked without
      waiting */

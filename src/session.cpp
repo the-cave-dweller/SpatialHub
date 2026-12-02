@@ -2,6 +2,7 @@
 #include "session.h"
 
 #include "pantallas.h"
+#include "panel_handoff.h"
 #include "util.h"
 
 #include <cmath>
@@ -226,21 +227,34 @@ bool Rig::canHoldForFull3D(double hz) {
          Panel::query(output, current) && matchingFull3DMode(snapshot, current, hz) && lens.state();
 }
 
-bool Rig::takeFromVideo(const ViewerOpts &opts) {
-  if (opts.no3d || opts.noLens || opts.noPanel || opts.noScaler || opts.output.empty()) return false;
+bool Rig::takeFromVideo(const ViewerOpts &opts, int channel, std::string &err) {
+  if (opts.no3d || opts.noLens || opts.noPanel || opts.noScaler || opts.output.empty()) {
+    err = "the viewer is not configured to manage the 3D display";
+    return false;
+  }
   PanelState snapshot, current;
   std::vector<Placement> placements;
-  if (!Panel::loadSnapshot(snapshot, nullptr, nullptr, &placements) || !placements.empty() ||
-      snapshot.name != opts.output || !Panel::query(opts.output, current) ||
-      !matchingFull3DMode(snapshot, current, opts.hz)) return false;
+  if (!Panel::loadSnapshot(snapshot, nullptr, &err, &placements)) {
+    err = "cannot read the original display configuration: " + err;
+    return false;
+  }
+  if (!placements.empty() || snapshot.name != opts.output) {
+    err = "the saved display configuration belongs to another layout or output";
+    return false;
+  }
+  if (!Panel::query(opts.output, current, &err) || !matchingFull3DMode(snapshot, current, opts.hz)) {
+    err = "the active display mode could not be verified (" + snapshot.modeRes + " -> " + current.modeRes + ") " + err;
+    return false;
+  }
 
   const auto *monitor = pantallas::monitorOf(opts.output);
-  const std::string port = Lens::findPort(*monitor);
-  if (port.empty() || !lens.open(port) || (!lens.authenticated() && !lens.authenticate()) || !lens.state()) return false;
-  if (monitor->scaler) {
-    const std::string device = Scaler::findDevice();
-    if (device.empty() || !scaler.open(device)) return false;
+  panelhandoff::Fd lensFd, scalerFd;
+  if (!panelhandoff::receive(channel, monitor->scaler, lensFd, scalerFd)) {
+    err = "the previous viewer did not deliver the expected device handles";
+    return false;
   }
+  lens.adoptDeviceFd(lensFd.release());
+  if (monitor->scaler) scaler.adoptDeviceFd(scalerFd.release());
 
   saved = snapshot;
   output = opts.output;

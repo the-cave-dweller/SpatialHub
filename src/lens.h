@@ -33,6 +33,8 @@ public:
   /* It refuses a port whose USB id is a generic one that may be any gadget's (supported::neverALens) */
   bool open(const std::string &port);
   void close();
+  int deviceFd() const { return fd_; }
+  void adoptDeviceFd(int fd) { close(); fd_ = fd; }
   bool isOpen() const { return fd_ >= 0; }
 
   std::map<std::string, std::string> info();
