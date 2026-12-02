@@ -45,7 +45,7 @@ inline int folkOf(const std::string &id) {
 }
 
 /* what is not one of them: the video the wallpaper has, a video of the folder, and one of XScreenSaver's, recorded */
-constexpr const char *kWallpaper = "wallpaper", *kVideo = "video", *kX = "xsaver";
+constexpr const char *kWallpaper = "wallpaper", *kVideo = "video", *kX = "xsaver";   /* kX: (2.2) only the drawing that plays a video */
 /* what is behind */
 enum Behind { kAuto, kWindows, kOwn, kSystem, kBlack, kBehinds };
 
@@ -99,7 +99,7 @@ inline std::map<std::string, int> behindsOf(const std::string &t) {
     if (eq < end) {
       const std::string id = t.substr(from, eq - from);
       const int b = std::atoi(t.c_str() + eq + 1);
-      if ((find(id) || id == kX) && b > kAuto && b < kBehinds) m[id] = b;
+      if (find(id) && b > kAuto && b < kBehinds) m[id] = b;
     }
     from = end + 1;
   }
@@ -130,7 +130,7 @@ inline std::map<std::string, Choice> parse(const std::string &text) {
     c.many = number(f[6], kLeast, kMost, 100), c.speed = number(f[7], kLeast, kMost, 100);
     c.behind = std::max(0, std::min((int)kBehinds - 1, std::atoi(f[8].c_str())));
     if (f.size() > 9) c.behinds = behindsOf(f[9]);
-    if (!find(c.mode) && c.mode != kVideo && c.mode != kWallpaper && c.mode != kX) c.mode = "bubbles";
+    if (!find(c.mode) && c.mode != kVideo && c.mode != kWallpaper) c.mode = "bubbles";   /* (2.2) XScreenSaver's recorded originals are gone */
     out[f[0]] = c;
   }
   return out;

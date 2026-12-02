@@ -418,9 +418,8 @@ int cmdSaver(int argc, char **argv) {
   while (!g_end) {
     const screensavers::Choice c = screensavers::of(key);
     const wallpaper::Choice w = wallpaper::of(key);
-    const std::string video = c.mode == screensavers::kVideo ? c.file : c.mode == screensavers::kWallpaper ? (w.on && w.mode == wallpaper::kVideo ? w.file : std::string()) : c.mode == screensavers::kX ? wallpaper::recorded(c.file) : std::string();
+    const std::string video = c.mode == screensavers::kVideo ? c.file : c.mode == screensavers::kWallpaper ? (w.on && w.mode == wallpaper::kVideo ? w.file : std::string()) : std::string();
     int behind = screensavers::isVideo(c) ? (int)screensavers::kBlack : screensavers::behindOf(c);
-    if (c.mode == screensavers::kX && behind != screensavers::kWindows) behind = screensavers::kBlack;
     /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h): the screen is covered, with the
        system's wallpaper behind */
     const bool dodging = behind == screensavers::kWindows && screensavers::folkOf(c.mode) == 6;
@@ -461,7 +460,7 @@ int cmdSaver(int argc, char **argv) {
     WallVideo vid;
     std::vector<uint8_t> px;
     const std::string shown = !video.empty() ? video : behind == screensavers::kSystem ? wallpaper::systemPicture(output, key) : std::string();
-    if (!shown.empty() && !vid.open(shown, c.loop || c.mode == screensavers::kX || video.empty(), &err)) std::fprintf(stderr, "[screensaver] %s: %s\n", shown.c_str(), err.c_str());
+    if (!shown.empty() && !vid.open(shown, c.loop || video.empty(), &err)) std::fprintf(stderr, "[screensaver] %s: %s\n", shown.c_str(), err.c_str());
     wallpaper::Choice asVideo;
     asVideo.mode = wallpaper::kVideo, asVideo.file = video;
     const bool two = screensavers::isVideo(c) && wallpaper::isStereo(c.mode == screensavers::kWallpaper ? w : asVideo);
@@ -555,7 +554,7 @@ int cmdSaver(int argc, char **argv) {
       amount = leaving ? (backHome ? std::max(0.0f, amount - (float)dt / 0.18f) : amount) : ready ? std::min(1.0f, amount + (float)dt / 0.8f) : 0.0f;
       b.res[3] = (float)seconds;
       b.how[0] = id == screensavers::kX ? (two ? 2.0f : 1.0f) : (float)many / 100.0f, b.how[1] = amount;
-      b.how[2] = desk.fullScreen() ? 0.0f : c.mode == screensavers::kX && c.file == "flyingtoasters" ? 2.0f : 1.0f;
+      b.how[2] = desk.fullScreen() ? 0.0f : 1.0f;
       const std::vector<float> folk = watching ? desk.folk() : std::vector<float>();
       for (size_t k = 0; k < 24 * 4; k++) b.folk[k] = k < folk.size() ? folk[k] : (k % 4 == 2 ? -1.0f : 0.0f);
       const std::vector<SaverWindows::Box> boxes = watching && !covers ? desk.boxes() : std::vector<SaverWindows::Box>();
@@ -664,6 +663,7 @@ SaverKeeper::SaverKeeper() : d(new Impl) {}
 SaverKeeper::~SaverKeeper() { stop(); }
 bool SaverKeeper::start(std::function<std::vector<Screen>()> screens, std::function<bool()> busy, std::string *err) {
   if (!d->idle.open(err)) return false;
+  wallpaper::forgetXScreenSaver();   /* (2.2) what 2.0 and 2.1 left of XScreenSaver's recordings, once the service starts */
   d->screens = std::move(screens), d->busy = std::move(busy);
   d->thread = std::thread([this] { d->run(); });
   return true;

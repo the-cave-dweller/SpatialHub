@@ -59,6 +59,21 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   PROBAR en el panel de verdad (había un vídeo 3D abierto): el ir y volver con «‹ Hub», la fila «Monitor» y el salvapantallas
   debajo de la columna.
 
+## Rama `xscreensaver-scenes` (sin subir): fuera el descargador de XScreenSaver
+
+- Rodolfo: «remove xscreensavers downloader, i thought the toasters you made were from there, make a list for the original ones
+  listed after the download and check which would look fine for 3d, then do what you did with the flying toasters, convert them»,
+  y «non good looking ones like random screens or low res 3d models need to be ignored».
+  - Fondos → «Qué sale» ya no ofrece **XScreenSaver**: se van la lista de los originales, su grabación en un X aparte, los botones
+    Descargar y Quitar y `odysseyvk xscreensaver`. Quien tenía elegido un original grabado pasa a la primera escena.
+  - Lo que dejaron la 2.0 y la 2.1 en tu usuario se quita una vez al arrancar el servicio: las grabaciones y los accesos ocultos
+    del menú. Los paquetes que se instalaron se quedan, porque son del sistema (`pacman -R xscreensaver`).
+  - El dibujo que reproduce «El vídeo del fondo» y «Otro vídeo» sigue: comparte nombre con el modo viejo.
+  - La lista de los 261 que ofrecía y cuáles se verían bien en 3D (unos 45, de geometría hecha con matemáticas) está aparte; los
+    de patrones planos y modelos pobres quedan fuera. Convertirlos, como los tostadores, viene después.
+  - PROBADO: compila, `prueba_wallpaper.cpp` y `prueba_screensavers.cpp` (una línea de la 2.1 con un original elegido pasa a la
+    primera escena), traducciones (0 sin traducir). SIN VER en el panel: había un vídeo en 3D abierto.
+
 ## Versión 2.1: el mando en todo el escritorio, el seguimiento de la cabeza 20 veces más ligero y los paquetes compilados (v2.1)
 
 - Rodolfo, con todo ya en GitHub y el panel diciendo «2.0, al día»: «pero ya no es versión 2, avánzala». `VERSION` pasa a

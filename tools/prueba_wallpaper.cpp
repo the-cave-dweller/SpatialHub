@@ -32,10 +32,6 @@ int main() {
   CHECK(!isStereo(c), "its folder says nothing");
   c.stereo = 1, c.file = "/v/x sbs.mp4";
   CHECK(!isStereo(c), "what is chosen rules over its name");
-  CHECK(saverLeftOut("webcollage") && saverLeftOut("sonar") && saverLeftOut("xscreensaver-settings") && !saverLeftOut("flyingtoasters") && saverName("flyingtoasters") && !saverName("a b") &&
-            !saverName("../x") && !saverName(""),
-        "XScreenSaver's, those that are for this");
-  CHECK(saverLabel("<?xml?>\n<screensaver name=\"flyingtoasters\" _label=\"FlyingToasters\" gl=\"yes\">", "flyingtoasters") == "FlyingToasters" && saverLabel("", "pipes") == "pipes", "its name");
   const std::string y = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
   CHECK(youtube("https://youtu.be/dQw4w9WgXcQ?si=abc") == y && youtube("  https://www.youtube.com/watch?list=PL1&v=dQw4w9WgXcQ&t=4s\n") == y && youtube("https://m.youtube.com/shorts/dQw4w9WgXcQ") == y,
         "a YouTube link, clean");
@@ -56,43 +52,6 @@ int main() {
   CHECK(lookScript(0, 0, "").find("'org.kde.image'") != std::string::npos, "the picture there was");
   CHECK(parse("k\t1\trelief\t\t1\t0\t").at("k").mode == kRelief, "Plasma's own, in relief");
   CHECK(restoreScript(0, 0, "").find("org.kde.image") != std::string::npos && restoreScript(0, 0, "org.kde.potd").find("'org.kde.potd'") != std::string::npos, "the one there was, back");
-  /* (2.0) XScreenSaver from the panel: its packages in each distribution, and the orders that put them and take them away */
-  {
-    bool each = true;
-    for (const char *m : {"pacman", "apt", "dnf", "zypper"}) {
-      const auto p = xPackages(m);
-      const auto put = xPackageOrder(m, true, p), drop = xPackageOrder(m, false, {"x"});
-      each = each && p.size() >= 3 && std::any_of(p.begin(), p.end(), [](const std::string &n) { return n.find("xscreensaver") != std::string::npos; }) &&
-             std::any_of(p.begin(), p.end(), [](const std::string &n) { return n.find("vfb") != std::string::npos || n.find("Xvfb") != std::string::npos; }) &&
-             std::any_of(p.begin(), p.end(), [](const std::string &n) { return n.rfind("ffmpeg", 0) == 0; }) && put.size() > p.size() + 2 && put[0] == "pkexec" &&
-             put.back() == p.back() && drop[0] == "pkexec" && drop.back() == "x" && put != drop;
-    }
-    CHECK(each, "xscreensaver, its extras, Xvfb and ffmpeg, put and taken away with pkexec, in pacman, apt, dnf and zypper");
-    const auto apt = xPackages("apt");
-    CHECK(std::count(apt.begin(), apt.end(), "xscreensaver-gl-extra") == 1 && std::count(apt.begin(), apt.end(), "xscreensaver-data-extra") == 1,
-          "in Debian and Ubuntu, with the extras, which come apart");
-    CHECK(xPackages("").empty() && xPackageOrder("", true, {"x"}).empty() && xPackageOrder("emerge", true, {"x"}).empty(), "without a manager it knows, nothing");
-    {   /* its entries, hidden for the user in folders of a test: one the user already has is not touched, nor others' */
-      char tmpl[] = "/tmp/prueba-xhide.XXXXXX";
-      const std::string t = ::mkdtemp(tmpl) ? tmpl : "";
-      namespace fs = std::filesystem;
-      fs::create_directories(t + "/sys"), fs::create_directories(t + "/user");
-      for (const char *n : {"xscreensaver.desktop", "xscreensaver-settings.desktop", "org.kde.dolphin.desktop", "xscreensaver.txt"}) std::ofstream(t + "/sys/" + n) << "[Desktop Entry]\n";
-      std::ofstream(t + "/user/xscreensaver-settings.desktop") << "mine\n";
-      const auto w = xHideIn(t + "/sys", t + "/user");
-      std::ifstream back(t + "/user/xscreensaver.desktop");
-      const std::string got((std::istreambuf_iterator<char>(back)), std::istreambuf_iterator<char>());
-      std::ifstream mine(t + "/user/xscreensaver-settings.desktop");
-      std::string kept;
-      std::getline(mine, kept);
-      CHECK(!t.empty() && w.size() == 1 && w[0] == t + "/user/xscreensaver.desktop" && got == kXHidden && got.find("Hidden=true") != std::string::npos && kept == "mine" &&
-                !fs::exists(t + "/user/org.kde.dolphin.desktop") && xHideIn(t + "/sys", t + "/user").empty(),
-            "XScreenSaver's own entries hidden for the user, once, without touching the user's own");
-      if (!t.empty()) fs::remove_all(t);
-    }
-    const XJob a = parseXJob("install 4242 1700000000\n"), b = parseXJob("remove 7 1\ndone\n"), c = parseXJob("install 7 1\nfailed\n"), d = parseXJob("rm -rf 1 2");
-    CHECK(a.what == "install" && a.pid == 4242 && !a.ended && b.what == "remove" && b.ended && b.good && c.ended && !c.good && d.what.empty(), "what is being done, and how it ended");
-  }
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;
 }

@@ -10345,36 +10345,6 @@ int main(int argc, char **argv) {
                                                : runViewerVk(o, SourceKind::Capture);
 #endif
   }
-  if (cmd == "xscreensaver") {   /* (2.0) XScreenSaver from the panel, with the distribution's packages (wallpaper.h): install, remove, status */
-    const std::string what = argc > 2 ? argv[2] : "status";
-    if (what == "status") {
-      const std::string m = wallpaper::packageManager();
-      auto list = [](const std::vector<std::string> &v) {
-        std::string out;
-        for (const std::string &x : v) out += " " + x;
-        return out.empty() ? std::string(" -") : out;
-      };
-      const wallpaper::XJob j = wallpaper::xJob();
-      std::printf("package manager: %s\n", m.empty() ? "none that can be used here" : m.c_str());
-      std::printf("its packages here:%s\n", list(wallpaper::xPackages(m)).c_str());
-      std::printf("what installing puts (only what is missing):%s\n", list(wallpaper::xMissing()).c_str());
-      std::printf("put by SpatialHub:%s\n", list(wallpaper::xOurs()).c_str());
-      std::printf("programs: %zu · Xvfb and ffmpeg: %s · recorded: %d\n", wallpaper::savers().size(), wallpaper::canRecord() ? "yes" : "no", wallpaper::xRecordings());
-      std::printf("last: %s\n", j.what.empty() ? "-" : (j.what + (j.ended ? (j.good ? " done" : " failed") : " running")).c_str());
-      return 0;
-    }
-    if (what != "install" && what != "remove") {
-      std::fprintf(stderr, "odysseyvk xscreensaver [install | remove | status]\n");
-      return 2;
-    }
-    const bool put = what == "install";
-    std::string said;
-    const bool good = put ? wallpaper::xInstall(&said) : wallpaper::xRemove(&said);
-    std::printf("[xscreensaver] %s\n", said.c_str());
-    avisoEscritorio(idioma::tr(put ? (good ? "XScreenSaver instalado" : "No se pudo instalar XScreenSaver") : (good ? "XScreenSaver quitado" : "No se pudo quitar XScreenSaver")),
-                    !good ? std::string(idioma::tr("No se dio la clave o no se pudo.")) : put ? std::string(idioma::tr("Elige uno en Fondos: la primera vez se graba.")) : std::string());
-    return good ? 0 : 1;
-  }
   if (cmd == "screensaver") {   /* (1.98) saver.h */
     if (!entorno::desktop(entorno::mira())) {
       std::fprintf(stderr, "the screen savers cannot be done on this desktop (odysseyvk entorno says why)\n");
