@@ -674,7 +674,7 @@ Valores leer() {
   v.avisarActualizaciones = si(de("actualizaciones"), true);
   v.actualizarAuto = si(de("actualizar_auto"), false);
   v.enBarraTareas = si(de("barra_tareas"), true);
-  v.fondos = si(de("fondos"), false);
+  v.fondos = si(de("fondos"), true);   /* (2.2) on unless turned off: Rodolfo, «que los fondos de pantalla esten activos por default» */
   v.animaciones = si(de("animaciones"), true);
   v.mando = si(de("mando"), true);
   v.mandoDerecha = de("mando_confirmar") == "derecha";

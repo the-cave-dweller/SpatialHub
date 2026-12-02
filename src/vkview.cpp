@@ -3310,7 +3310,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   if (opts.desktop) {
     const auto conf = ajuste::leerServeConf();
     deskOptions = desk3d::options(conf);
-    deskFondos = conf.count("fondos") && conf.at("fondos") == "si";
+    deskFondos = !conf.count("fondos") || conf.at("fondos") != "no";   /* (2.2) on unless it was turned off */
     deskBackdrop = wallpaperNow();
     std::printf("[full3d] depth %d %%, head %d %%, videos %s, wallpaper %d\n", deskOptions.depth, deskOptions.head, deskOptions.videos ? "with theirs" : "flat", deskBackdrop);
     std::string idleErr;
@@ -6724,7 +6724,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           };
           const time_t t = at(wallpaper::keptFile()) + at(screensavers::keptFile());
           const auto conf = ajuste::leerServeConf();
-          const bool fondos = conf.count("fondos") && conf.at("fondos") == "si";
+          const bool fondos = !conf.count("fondos") || conf.at("fondos") != "no";
           if (t != seen || fondos != deskFondos || now - t0 < 5.0) {
             deskFondos = fondos;
             deskBackdrop = wallpaperNow(), desk.choose(deskOptions, deskBackdrop), deskSaver = screensavers::of(deskKey);
