@@ -59,8 +59,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     paquete, no cuadra o no se pueden poner sus bibliotecas, **compila en el equipo** como siempre.
   - Ya no hace falta compilar en tu equipo para subirlo: la parte de CUDA la carga ONNX Runtime al arrancar, desde tu propio
     `onnxruntime-cuda`. `tools/paquete.sh COMMIT` sigue sirviendo para hacer uno aquí, sin subirlo.
-  - PROBADO: el paquete de este conjunto, hecho aquí con `--build-dir` (8,5 MB, con su manifiesto: distribución, bibliotecas de
-    cada programa y de qué paquete sale cada una), y `distro-tag.sh` en CachyOS (`arch`). La primera vuelta en GitHub se mira
+  - En Debian 13 y Ubuntu, con `/usr` unido, `dpkg` no reconocía las rutas de bibliotecas que da `ldconfig`: el manifiesto
+    se quedaba sin decir de qué paquete sale cada una. Ahora se le pregunta por el archivo real.
+  - PROBADO: el paquete de este conjunto, hecho aquí con `--build-dir` (8,5 MB; su manifiesto dice la distribución y, de las 35
+    bibliotecas, de qué paquete sale cada una), y `distro-tag.sh` en CachyOS (`arch`). En un HOME aparte, con un origen local
+    cuyo `main` era esta rama, `odysseyvk update` toma el paquete de `arch` y lo instalaría con `install.sh --prebuilt`; como
+    `debian-13` no encuentra ninguno y compila. La primera vuelta en GitHub (empaquetar en cada distribución y subir) se mira
     tras subirlo.
 
 ## Sale con la 2.0 (era la rama `retro-toasters`): los tostadores retro, un dibujo propio; XScreenSaver se descarga y se quita; y el bloqueo de KDE, conectado
