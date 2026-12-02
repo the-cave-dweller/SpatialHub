@@ -5,8 +5,13 @@
 #include "idioma.h"
 #include "panel_ajustes.h"
 #include "util.h"
+#include "accounts.h"
+
+#include <cstring>
 
 int main(int argc, char **argv) {
+  /* (1.98) the stores' refresh the panel starts in a process of its own (accounts.h): the library and the covers */
+  if (argc >= 2 && std::strcmp(argv[1], "--stores-refresh") == 0) return accounts::refreshMain(argc >= 3 ? argv[2] : "");
   migrarDatosDeViejoNombre();
   idioma::cargar();
   ensureWaylandEnv();

@@ -32,7 +32,8 @@
 
 namespace stores {
 
-enum { kSteam = 0, kHeroic, kLutris, kFaugus, kCount };
+/* (1.98) Epic, GOG and Amazon with the user's own account (accounts.h), after the launchers that are read */
+enum { kSteam = 0, kHeroic, kLutris, kFaugus, kEpic, kGog, kAmazon, kCount };
 struct Info {
   const char *key;    /* "steam", "heroic"...: the beginning of its games' ids, and what serve.conf keeps */
   const char *name;   /* «Heroic»: a name, it is not translated */
@@ -57,8 +58,9 @@ struct Game {
   long long lastPlayed = 0; /* seconds; 0 = never */
   std::string cover;    /* its vertical cover's file (JPEG or PNG, maybe without an extension); "" = none */
   std::string detail;     /* where it comes from inside the store: «Epic», «GOG», «Amazon», the Lutris runner... */
+  bool installed = true;   /* Epic, GOG and Amazon list the whole library: what is not installed goes in grey in its store's view */
 };
-/* the installed games of Heroic, Lutris and Faugus (Steam's: prefs::juegosSteam) */
+/* the installed games of Heroic, Lutris and Faugus, and the whole library of Epic, GOG and Amazon (Steam's: prefs::juegosSteam) */
 std::vector<Game> games();
 
 /* starts it through its store, loose from this process */
@@ -67,16 +69,18 @@ bool launch(const std::string &id, std::string *err = nullptr);
 std::vector<std::string> commandFor(const std::string &id);
 
 /* ---- Integraciones in the store's own fields ---- */
+/* the stores whose files Integraciones writes (Heroic, Lutris, Faugus); Epic, GOG and Amazon will take it when they launch (phase 3) */
+bool writable(int store);
 /* what goes in each of that store's fields, in its own words, for the panel: «Variables» → «ODYSSEYVK=1 ENABLE_MAKO=1» */
 struct Field {
   std::string name, value;
 };
 std::vector<Field> fields(const std::string &id, const integ::Recipe &r);
 /* the game's file in that store already has what `r` asks for (`written`: what was put the last time) */
-bool upToDate(const std::string &id, const integ::Recipe &r, const std::string &escrito);
+bool upToDate(const std::string &id, const integ::Recipe &r, const std::string &written);
 /* writes it, taking away first what was put the last time (`written`, which is updated). A copy of the file is kept in
    ~/.local/state/odysseyvk/stores/ the first time */
-bool write(const std::string &id, const integ::Recipe &r, std::string &escrito, std::string *err = nullptr);
+bool write(const std::string &id, const integ::Recipe &r, std::string &written, std::string *err = nullptr);
 /* the file that is written for that game (for the panel and the log) */
 std::string fileOf(const std::string &id);
 

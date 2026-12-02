@@ -19,6 +19,7 @@
 #include "preferencias.h"
 #include "integraciones.h"
 #include "stores.h"   /* (1.98) `odysseyvk stores` */
+#include "accounts.h"
 #include "fg_memory.h"
 #include "mako.h"   /* (v1.18) `odysseyvk mako`: MAKO FG */
 #include "efectos.h"   /* (v1.18) `odysseyvk efectos`: the ReShade effects */
@@ -119,8 +120,9 @@ static const char *kUsage =
     "  odysseyvk settings [--juegos] el panel flotante de ajustes y juegos (otra vez lo cierra)\n"
     "  odysseyvk integrations [ver|escribir]  las opciones de lanzamiento de Steam de cada juego (pestana\n"
     "                                Integraciones): ver lo que hay y lo que falta; escribir, con Steam cerrado\n"
-    "  odysseyvk stores [list|write] los juegos de Heroic, Lutris y Faugus y lo que Integraciones pone en sus\n"
-    "                                propios campos: list, sin tocar nada; write, lo que falta (con su ventana cerrada)\n"
+    "  odysseyvk stores [list|write|refresh]  los juegos de Heroic, Lutris, Faugus, Epic, GOG y Amazon: list, sin\n"
+    "                                tocar nada; write, lo que Integraciones pone en sus campos; refresh, la biblioteca\n"
+    "                                y las carátulas de las cuentas de Epic, GOG y Amazon\n"
     "  odysseyvk mako [estado|instalar|quitar|desinstalar]  MAKO FG, el generador de cuadros propio de MAKO: instalar lo baja\n"
     "                                (19 MB, V1.24 de Hugging Face, SHA-256 comprobado) a ~/.local/share/odysseyvk/mako-fg\n"
     "                                sin root, y los juegos con MAKO lo reciben con MAKO_FG_HOST (CC BY-NC 4.0);\n"
@@ -3719,12 +3721,41 @@ static int cmdStores(int argc, char **argv) {
     for (int t : r.storesWaiting) std::printf("  %s is open: the service writes it when it closes\n", stores::info(t).name);
     return r.storesError.empty() ? 0 : 1;
   }
-  if (what != "list" && what != "ver") {
-    std::printf("usage: odysseyvk stores [list|write]\n");
+  if (what == "refresh") return accounts::refreshMain(argc > 1 ? argv[1] : "");   /* in the foreground, with its log */
+  if (what == "signin" && argc > 2) {   /* the same as pasting the code in the panel: `odysseyvk stores signin epic '<code>'` */
+    int a = -1;
+    for (int k = 0; k < accounts::kCount; k++)
+      if (std::string(argv[1]) == accounts::key(k)) a = k;
+    std::string err;
+    if (a < 0 || !accounts::signIn(a, argv[2], &err)) {
+      std::fprintf(stderr, "could not sign in: %s\n", a < 0 ? "which store? epic, gog or amazon" : err.c_str());
+      return 1;
+    }
+    std::printf("signing in to %s in the background; `odysseyvk stores` says how it went\n", accounts::name(a));
+    return 0;
+  }
+  if (what == "login-url" && argc > 1) {   /* the page to sign in */
+    for (int k = 0; k < accounts::kCount; k++)
+      if (std::string(argv[1]) == accounts::key(k)) {
+        std::string err;
+        const std::string url = accounts::loginUrl(k, &err);
+        std::printf("%s\n", url.empty() ? err.c_str() : url.c_str());
+        return url.empty() ? 1 : 0;
+      }
     return 2;
   }
+  if (what != "list" && what != "ver") {
+    std::printf("usage: odysseyvk stores [list|write|refresh [STORE]|login-url STORE|signin STORE CODE]   (STORE: epic, gog, amazon)\n");
+    return 2;
+  }
+  for (int a = 0; a < accounts::kCount; a++) {
+    const accounts::Status s = accounts::status(a);
+    std::printf("%-12s %s · %s%s%s%s\n", accounts::name(a), accounts::available(a) ? accounts::toolPath(a).c_str() : "(no tool)",
+                s.signedIn ? "signed in" : "not signed in", s.user.empty() ? "" : (" as " + s.user).c_str(), s.refreshing ? " · refreshing" : "",
+                s.error.empty() ? "" : (" · error: " + s.error).c_str());
+  }
   const integ::Estado e = integ::cargar();
-  for (int t = stores::kHeroic; t < stores::kCount; t++)
+  for (int t = stores::kHeroic; t <= stores::kFaugus; t++)
     std::printf("%-7s %s%s · icon: %s\n", stores::info(t).name, stores::installed(t) ? "installed" : "not installed",
                 stores::isOpen(t) ? " · open" : "", stores::iconFile(t).empty() ? "-" : stores::iconFile(t).c_str());
   for (const stores::Game &g : stores::games()) {
@@ -9116,6 +9147,7 @@ int main(int argc, char **argv) {
   if (cmd == "ajustes")
     return cmdAjustes(argc - 2, argv + 2);
   if (cmd == "stores") return cmdStores(argc - 2, argv + 2);   /* (1.98) */
+  if (cmd == "--stores-refresh") return accounts::refreshMain(argc >= 3 ? argv[2] : "");   /* (1.98) what the panel starts */
   if (cmd == "integraciones")
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
