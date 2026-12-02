@@ -46,6 +46,11 @@
    once (vkQueueWaitIdle), a one-frame stutter when requested. */
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
+/* (2.0) vkGetImageViewHandle64NVX came with VK_NVX_image_view_handle's version 3: older headers (Ubuntu 24.04's 1.3.275) do not declare it.
+   It is asked of the driver by its name, so the type is enough to build it there too */
+#if !defined(VK_NVX_IMAGE_VIEW_HANDLE_SPEC_VERSION) || VK_NVX_IMAGE_VIEW_HANDLE_SPEC_VERSION < 3
+typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, const VkImageViewHandleInfoNVX *pInfo);
+#endif
 
 #include <dirent.h>
 #include <fcntl.h>
