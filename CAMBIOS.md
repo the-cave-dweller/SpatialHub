@@ -29,6 +29,21 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Sale con la 2.0: la cámara pasa del panel a la sesión sin quedarse atrapada
+
+- Rodolfo: «revisa que entre videos, 3d mode y las caratulas del panel se compartan la info de la camara», «intenta que
+  cualquier servicio la pueda usar y leer a la vez», «lo que quiero es rendimiento estable», «o si sirve mejor soltarla y seguir
+  el tracking hazlo».
+  - Cómo va: quien tiene la cámara (el visor de un vídeo en 3D o del Full 3D mode; sin sesión, `headstream` para las carátulas
+    del panel) rastrea la cabeza y deja la pose en memoria compartida (`headshare`); los demás la leen a la vez, sin abrirla.
+  - **Arreglado**: si las carátulas estaban fuera con la cámara y empezaba un vídeo en 3D o el Full 3D, el panel no la soltaba
+    (miraba si había sesión solo al abrirse, y el Full 3D no contaba). El visor la pedía unas veces, la encontraba ocupada y se
+    quedaba sin seguimiento toda la sesión. Ahora el panel vuelve a mirar la sesión cada segundo y suelta la cámara en cuanto hay
+    una, Full 3D incluido; el visor la toma en su siguiente intento (como mucho 2 s) y las carátulas leen lo que él comparte.
+  - Se suelta y no se retiene: tenerla siempre abierta costaría entre un tercio y medio núcleo todo el tiempo, también en los
+    juegos, y dejaría la luz infrarroja encendida.
+  - SIN PROBAR en tu monitor: el cambio es la condición del panel, compila y pasan las pruebas.
+
 ## Sale con la 2.0 (era la rama `paquetes-github`): los paquetes compilados los hace GitHub, uno por distribución
 
 - Rodolfo: «siempre que haga push se va a construir?, en ese caso que el updater busque el archivo por distro, y si no hay ya
