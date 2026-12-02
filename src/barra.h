@@ -84,6 +84,7 @@ Separacion medirSeparacion(const uint8_t *rgba, int w, int h);
 /* Each row's residue (0..255): average difference between the left and right halves with the best shift. Rows not requested
    come out as -1. `cada` > 1 measures one row in every so many in the centre (only the median is needed there). Exposed for
    the test. */
+bool sideBySideCentreMatches(const uint8_t *rgba, int width, int height);
 std::vector<float> residuoPorFila(const uint8_t *rgba, int w, int h, int cadaCentro = 1);
 
 #endif

@@ -1357,7 +1357,9 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   const std::string tRend = idioma::tr("Rendimiento"), tRend2 = idioma::tr("sin profundidad");
   const float tam2 = 9.5f;
   const float wRend = std::round(12.0f + 18.0f + 8.0f + std::max(textWidth(tRend, tam), textWidth(tRend2, tam2)) + 14.0f);
-  const float pw = aire + alto + 4.0f + 1.0f + 4.0f + gap + wEfx + gap + wRend + (st_.engranaje ? gap + alto : 0.0f) + aire;
+  const bool effectsEditor = st_.engranaje && st_.effectsButton;
+  const float pw = aire + alto + 4.0f + 1.0f + 4.0f + gap + wEfx + gap + wRend + (st_.engranaje ? gap + alto : 0.0f) +
+                   (effectsEditor ? gap + alto : 0.0f) + aire;
   const float x0 = (float)vw - pw, y0 = 0.0f, y = y0 + (ph - alto) * 0.5f;
   panelW_ = pw, panelH_ = ph;
   pillPanel_ = {x0, y0, pw, ph};
@@ -1417,6 +1419,11 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   /* the gear */
   if (st_.engranaje) {
     btnEngranaje_ = {p2dRend_.x + wRend + gap, y, alto, alto};
+    if (effectsEditor) {
+      btnEffectsEditor_ = btnEngranaje_;
+      btnEngranaje_.x += alto + gap;
+      soloIcono(btnEffectsEditor_, 5, icoEfectos_, btnEffectsEditor_.inside(mx_, my_));
+    }
     soloIcono(btnEngranaje_, 4, icoEngranaje_, btnEngranaje_.inside(mx_, my_));
   }
 }
@@ -2485,6 +2492,7 @@ void Hud::begin(int w, int h, float altoLogico) {
      pill and the scattered key notices, which now fit in one line. It is still STRAIGHT, as Rodolfo asked for it. */
   chkRecordar_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnEngranaje_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  btnEffectsEditor_ = btnEngranaje_;
   btnPeli_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnNormal_ = btnDividido_ = btnSuave_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   for (Rect &b : btnPre_) b = {-10.0f, -10.0f, 0.0f, 0.0f};
@@ -2555,7 +2563,9 @@ void Hud::begin(int w, int h, float altoLogico) {
     float pw = (st_.rendimiento || hubNormal) ? aire + anchoSw + aire
                                               : aire + anchoSw + 26.0f + anchoDes + 24.0f + anchoDes + aire;
     if (anchoBloque > 0.0f) pw += 26.0f + anchoBloque;
-    if (st_.engranaje) pw += 14.0f + 30.0f;   /* the settings gear, at the end */
+    const bool effectsEditor = st_.engranaje && st_.effectsButton;
+    const float toolsWidth = (st_.engranaje ? 44.0f : 0.0f) + (effectsEditor ? 36.0f : 0.0f);
+    pw += toolsWidth;
     /* (v1.16) the two video kind buttons, next to the gear (Rodolfo: «pon los dos botones junto a la
        herramienta»), in the pill with the network and in the performance one; before, they went in the Relieve menu */
     const bool modosEnPastilla = (hubNormal || st_.rendimiento) && !leg && st_.modoVisible;
@@ -2576,7 +2586,7 @@ void Hud::begin(int w, int h, float altoLogico) {
                                             {idioma::tr(leg ? "plano" : "profundidad")});
     /* the compact pill (performance, normal hub) is widened just enough for the line to be readable */
     if (st_.rendimiento || hubNormal)
-      pw = std::max(pw, 2.0f * aire + textWidth(teclas, 9.5f) + (st_.engranaje ? 44.0f : 0.0f));
+      pw = std::max(pw, 2.0f * aire + textWidth(teclas, 9.5f) + toolsWidth);
 
     pw = std::min(pw, (float)vw - 48.0f);
     /* (v1.16) of the height of the panel's bar (56), except the legacy mode, which carries sliders (Rodolfo: «integralo a
@@ -2670,8 +2680,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
 
     const float bloqueX = (st_.rendimiento || hubNormal) ? sw3D_.x + anchoSw + 26.0f : popTrack_.x + anchoDes + 26.0f;
-    const float sitioEngranaje = st_.engranaje ? 44.0f : 0.0f;
-    const bool cabeBloque = anchoBloque > 0.0f && bloqueX + anchoBloque + sitioEngranaje + aire <= x0 + pw + 0.5f;
+    const bool cabeBloque = anchoBloque > 0.0f && bloqueX + anchoBloque + toolsWidth + aire <= x0 + pw + 0.5f;
     /* ---- the gear: opens the settings panel on top of the video (v0.84) ---- */
     if (st_.engranaje) {
       btnEngranaje_ = {x0 + pw - aire - 30.0f, y0 + (ph - 30.0f) * 0.5f, 30.0f, 30.0f};
@@ -2679,6 +2688,13 @@ void Hud::begin(int w, int h, float altoLogico) {
       const float re = realce(clv(64), hov);   /* (v1.18) */
       if (re > 0.004f) mask9(btnEngranaje_, 0, 4.0f, 1.0f, 1.0f, 1.0f, 0.14f * re);
       icono({btnEngranaje_.x + 4.0f, btnEngranaje_.y + 4.0f, 22.0f, 22.0f}, icoEngranaje_, ink[0], ink[1], ink[2], 0.78f + 0.22f * re);
+      if (effectsEditor) {
+        btnEffectsEditor_ = btnEngranaje_;
+        btnEffectsEditor_.x -= 36.0f;
+        const float hover = realce(clv(164), btnEffectsEditor_.inside(mx_, my_));
+        if (hover > 0.004f) mask9(btnEffectsEditor_, 0, 4.0f, 1.0f, 1.0f, 1.0f, 0.14f * hover);
+        icono({btnEffectsEditor_.x + 4.0f, btnEffectsEditor_.y + 4.0f, 22.0f, 22.0f}, icoEfectos_, ink[0], ink[1], ink[2], 0.78f + 0.22f * hover);
+      }
     }
 
     /* ---- the two icon buttons: normal video and split video ---- Without letters, with the drawing of the card's tiles.
@@ -2718,7 +2734,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     };
     /* ---- «Movie Mode» (v1.18): set, filled with the accent; removed, a capsule like the others ---- */
     if (anchoPeli > 0.0f) {
-      float derP = st_.engranaje ? btnEngranaje_.x - 12.0f : x0 + pw - aire;
+      float derP = st_.engranaje ? btnEngranaje_.x - (effectsEditor ? 48.0f : 12.0f) : x0 + pw - aire;
       if (modosEnPastilla) derP -= 2.0f * 44.0f + 6.0f + 12.0f;
       btnPeli_ = {derP - anchoPeli, y0 + (ph - 30.0f) * 0.5f, anchoPeli, 30.0f};
       const bool hovP = btnPeli_.inside(mx_, my_);
@@ -2731,7 +2747,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
     if (modosEnPastilla) {
       const float bw = 44.0f, bh = 32.0f, by = y0 + (ph - bh) * 0.5f;   /* of the power button's height */
-      const float derM = st_.engranaje ? btnEngranaje_.x - 12.0f : x0 + pw - aire;
+      const float derM = st_.engranaje ? btnEngranaje_.x - (effectsEditor ? 48.0f : 12.0f) : x0 + pw - aire;
       const float barra[3] = {Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2)};
       dibujaModos({derM - 2.0f * bw - 6.0f, by, bw, bh}, {derM - bw, by, bw, bh}, barra);
     }
@@ -2787,7 +2803,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     if (cabeBloque && st_.recordarVisible && !st_.rendimiento && !hubNormal)
       dibujaRecordar(hayModo ? Rect{bloqueX, y0 + 49.0f, 16.0f, 16.0f} : Rect{bloqueX, y0 + 24.0f, 18.0f, 18.0f});
 
-    float cabe = pw - 2.0f * aire - sitioEngranaje;
+    float cabe = pw - 2.0f * aire - toolsWidth;
     /* with the «do not ask again» checkbox below the buttons, the line does not go past it (v1.09: with changed shortcuts
        the line is long and went under its letters) */
     if (cabeBloque && st_.recordarVisible && !st_.rendimiento && !hubNormal) cabe = std::min(cabe, bloqueX - 14.0f - (x0 + aire));
@@ -3289,7 +3305,8 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   /* (1.98) the controller's ring and its buttons, over everything */
   fuente_ = hayBarlow_ ? 1 : 0;
-  drawPadFocus(vw, vh, accent, ink);
+  drawPadFocus(accent);
+  if (st_.pad || (st_.panel && st_.padPointer)) drawPadHints(vw, vh, accent);
   drawPadPointer(accent);
   fuente_ = 0;
 }
@@ -5545,6 +5562,8 @@ void Hud::toLetter(float my) {
 }
 
 std::string Hud::backLabel() const {
+  if (st_.effectsFromViewer && st_.pestana == 5 && st_.pageFrom < 0)
+    return idioma::tr(st_.videoEffects ? "Vídeo" : "Juego");
   if (!st_.backTo.empty()) return st_.backTo;
   if (!isPage(st_.pestana)) return std::string();
   const int from = st_.pageFrom;
@@ -5814,6 +5833,16 @@ bool Hud::vistaPantalla(float *x, float *y, float *w, float *h, float *corte) co
   return true;
 }
 
+bool Hud::movePreviewSplit(float delta) {
+  const int view = vistaClase();
+  if (view < 0 || vistaRect_.w <= 0.0f) return false;
+  float &position = st_.vistaRaya[view];
+  const float next = std::clamp(position + delta, 0.04f, 0.96f);
+  if (position == next) return false;
+  position = next;
+  return true;
+}
+
 void Hud::setMouse(float x, float y) {
   const float nx = x / sc_, ny = y / sc_;
   if (nx != mx_ || ny != my_) {   /* (v1.77) only when it is the mouse that moves, and not the list under it; nor when it is being scrolled with the mouse */
@@ -6025,6 +6054,7 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
     if (p2dFgMas_.inside(mx, my)) return HitP2dFgMas;
     if (p2dFg_.inside(mx, my)) return HitP2dFg;
   }
+  if (btnEffectsEditor_.inside(mx, my)) return HitEffectsEditor;
   if (btnEngranaje_.inside(mx, my)) return HitEngranaje;
   return HitNone;
 }
@@ -6203,6 +6233,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     add(p2dCerrar_, HitP2dCerrar, 0), add(p2dEfectos_, HitP2dEfectos, 0), add(p2dRend_, HitP2dRend, 0);
     add(p2dFgMenos_, HitP2dFgMenos, 0), add(p2dFg_, HitP2dFg, 0), add(p2dFgMas_, HitP2dFgMas, 0);
   }
+  add(btnEffectsEditor_, HitEffectsEditor, 0);
   add(btnEngranaje_, HitEngranaje, 0);
   return v;
 }
@@ -6448,13 +6479,9 @@ void Hud::padKeep() {
   if (k >= 0) padSetFocus(t[(size_t)k], !padAnchored_);
 }
 
-void Hud::drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]) {
-  if (!st_.pad) {
+void Hud::drawPadFocus(const float accent[3]) {
+  if (!st_.pad || st_.padPointer || st_.padCarousel) {
     padRing_ = {-10.0f, -10.0f, 0.0f, 0.0f};
-    return;
-  }
-  if (st_.padCarousel) {   /* the carousel is the focus: only the line of its buttons */
-    drawPadHints(vw, vh, panelCaja_, accent, ink);
     return;
   }
   padKeep();
@@ -6486,17 +6513,11 @@ void Hud::drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]
     mask9(r, 2, rad, c[0], c[1], c[2], 0.96f);
   }
   hayRecorte_ = hadClip, recorte_ = hadRect;
-  /* the line of the buttons: below the pill (or its menu), or at the foot of the panel */
-  Rect near = pillPanel_;
-  if (st_.panel) near = panelCaja_;
-  else if (menuRend_.w > 0.0f && (st_.menuNormal || st_.menuRendimiento)) near = menuRend_;
-  else if (!st_.overlayOn && menuFg_.w > 0.0f) near = menuFg_;
-  drawPadHints(vw, vh, near, accent, ink);
 }
 
-/* the right stick's pointer: a white dot with a dark edge and the mode's colour in the middle, as a console's browser draws it */
+// The left stick moves this pointer without moving the compositor's focus.
 void Hud::drawPadPointer(const float accent[3]) {
-  if (!st_.padPointer || !st_.panel) return;
+  if (!st_.padPointer || (!st_.panel && !st_.pad)) return;
   const float x = st_.padPointerX, y = st_.padPointerY;
   const bool hadClip = hayRecorte_;
   hayRecorte_ = false;
@@ -6524,46 +6545,67 @@ void Hud::drawPadPointer(const float accent[3]) {
   hayRecorte_ = hadClip;
 }
 
-/* (2.0) the controller as the desktop's mouse: what each button does, in a capsule at the bottom right, over the panels (Rodolfo: «pon unos
-   botones guia sobre el escritorio, que se muestre esa seccion cuando no estorbe a una ventana, como si fuera un panel, pero unicamente al
-   usar el mando, que se quite cuando se usa un raton»). The layer is the service's; the card's place is the capsule */
 void Hud::drawDeskHints(int vw, int vh) {
   float accent[3];
   pillAccent(accent);
-  const float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f};
-  fuente_ = hayBarlow_ ? 1 : 0;
   const bool east = st_.padConfirmEast;
-  struct Hint {
-    std::string glyph, text;
-  };
-  std::vector<Hint> hints = {{east ? "B" : "A", idioma::tr("Clic")},
-                             {east ? "A" : "B", idioma::tr("Clic derecho")},
-                             {"LT RT", idioma::tr("Desplazar")}};
+  std::vector<PadHint> hints = {{east ? "B" : "A", idioma::tr("Clic")},
+                                {east ? "A" : "B", idioma::tr("Clic derecho")},
+                                {"LS", idioma::tr("Cursor")},
+                                {"D-pad", idioma::tr("Navegar")},
+                                {"RS", idioma::tr("Desplazar")}};
+  if (st_.padDeskVideo) {
+    hints.push_back({"LT RT", idioma::tr("Desplazar")});
+    hints.push_back({"LB RB", idioma::tr("Volumen")});
+  }
   if (st_.padDeskKeyboard) hints.push_back({"Y", idioma::tr("Teclado")});
   hints.push_back({"menu", idioma::tr("Intro")});
   hints.push_back({"guide", idioma::tr("Hub")});
-  hints.push_back({"X", idioma::tr("Mostrar los botones")});   /* it goes after a few seconds; X brings it back */
-  /* (Rodolfo: «anclada lateral sirve mejor») a column at the right edge, in the middle of its height: one row per button */
+  askPanel_ = drawPadGuide(vw, vh, accent, hints);
+}
+
+Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints) {
+  const int font = fuente_;
+  fuente_ = hayBarlow_ ? 1 : 0;
+  const float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f};
+  const std::string view = idioma::tr("Vista");
+  const bool floating = st_.panel && (!st_.marco || st_.marcoVentana) && panelCaja_.w > 0.0f;
+  const float right = floating ? panelCaja_.x + panelCaja_.w : (float)vw;
+  const float center = floating ? panelCaja_.y + 0.5f * panelCaja_.h : 0.5f * (float)vh;
+  if (st_.padGuideCollapsed) {
+    const float g = 20.0f, h = 32.0f;
+    const float glyphWidth = padGlyph(view, 0.0f, 0.0f, g, false);
+    const float w = glyphWidth + 40.0f;
+    const Rect box{right - w - 14.0f, std::round(center - h * 0.5f), w, h};
+    mask9(box, 0, h * 0.5f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.86f);
+    mask9(box, 2, h * 0.5f, accent[0], accent[1], accent[2], 0.35f);
+    padGlyph(view, box.x + 8.0f, box.y + h * 0.5f, g);
+    icono({box.x + w - 27.0f, box.y + 6.0f, 20.0f, 20.0f}, icoAdelante_, ink[0], ink[1], ink[2], 0.95f);
+    fuente_ = font;
+    return {box.x - 2.0f, box.y - 2.0f, box.w + 4.0f, box.h + 4.0f};
+  }
+  std::vector<PadHint> rows = hints;
+  rows.push_back({view, idioma::tr("Ocultar guía")});
   const float tam = 12.5f, g = 20.0f, gap = 8.0f, row = 34.0f, air = 14.0f, margin = 14.0f;
   float colG = 0.0f, colT = 0.0f;
-  for (const Hint &h : hints) colG = std::max(colG, padGlyph(h.glyph, 0.0f, 0.0f, g, false)), colT = std::max(colT, textWidth(h.text, tam));
-  const float w = air * 2.0f + colG + gap + colT, hgt = air * 2.0f - 8.0f + row * (float)hints.size();
-  const float x = std::round((float)vw - margin - w), y = std::round(((float)vh - hgt) * 0.5f);
-  askPanel_ = {x - 2.0f, y - 2.0f, w + 4.0f, hgt + 4.0f};
+  for (const PadHint &h : rows) colG = std::max(colG, padGlyph(h.glyph, 0.0f, 0.0f, g, false)), colT = std::max(colT, textWidth(h.text, tam));
+  const float w = air * 2.0f + colG + gap + colT, hgt = air * 2.0f - 8.0f + row * (float)rows.size();
+  const float x = std::round(right - margin - w), y = std::round(center - hgt * 0.5f);
   mask9({x, y, w, hgt}, 1, 16.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.90f);
   mask9({x, y, w, hgt}, 2, 16.0f, accent[0], accent[1], accent[2], 0.35f);
   const float alfa = alfaGlobal_;
-  for (size_t i = 0; i < hints.size(); i++) {
-    const Hint &h = hints[i];
+  for (size_t i = 0; i < rows.size(); i++) {
+    const PadHint &h = rows[i];
     /* with the keyboard up, what is its own goes dim (the keyboard's line says what it does there) */
-    const bool keyboards = h.glyph == "A" || h.glyph == "B" || h.glyph == "X" || h.glyph == "Y" || h.glyph == "menu";
+    const bool keyboards = h.glyph == "A" || h.glyph == "B" || h.glyph == "Y" || h.glyph == "menu";
     alfaGlobal_ = alfa * (st_.padDeskKeyboardUp && keyboards ? 0.35f : 1.0f);
     const float gw = padGlyph(h.glyph, 0.0f, 0.0f, g, false), cy = y + air - 4.0f + row * ((float)i + 0.5f);
     padGlyph(h.glyph, x + air + 0.5f * (colG - gw), cy, g);
     text(h.text, x + air + colG + gap, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.90f);
   }
   alfaGlobal_ = alfa;
-  fuente_ = 0;
+  fuente_ = font;
+  return {x - 2.0f, y - 2.0f, w + 4.0f, hgt + 4.0f};
 }
 
 /* (2.0) a controller button as the hints draw it, its middle at height `cy`: A, B, X and Y in their colours, the central button and Menu in
@@ -6684,70 +6726,30 @@ void Hud::drawPadKeyboard() {
   fuente_ = 0;
 }
 
-void Hud::drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]) {
-  (void)accent;
-  struct Hint {
-    std::string glyph;   /* "A", "B", "LB RB", "LT RT", "guide", "menu" */
-    std::string text;
-  };
+void Hud::drawPadHints(int vw, int vh, const float accent[3]) {
   const bool menuOpen = st_.panel ? (st_.desplegado >= 0 || st_.menuIdioma || st_.teselaMenu >= 0) : (st_.menuNormal || st_.menuRendimiento);
-  std::vector<Hint> hints;
   const char *ok = st_.padConfirmEast ? "B" : "A", *back = st_.padConfirmEast ? "A" : "B";
-  hints.push_back({ok, idioma::tr("Elegir")});
+  std::vector<PadHint> hints;
+  hints.push_back({ok, idioma::tr(st_.panel && st_.padCarousel ? "Jugar" : "Elegir")});
   hints.push_back({back, idioma::tr(menuOpen || (st_.panel && st_.desdePastilla) ? "Atrás" : "Cerrar")});
+  hints.push_back({"D-pad", idioma::tr("Navegar")});
   if (st_.panel && st_.padCarousel) {
-    hints.clear();
-    hints.push_back({ok, idioma::tr("Jugar")});
-    hints.push_back({back, idioma::tr(st_.desdePastilla ? "Atrás" : "Cerrar")});
     hints.push_back({"Y", idioma::tr("Cuadrícula")});
     hints.push_back({"LT RT", idioma::tr("Girar")});
     hints.push_back({"LB RB", idioma::tr("Pestaña")});
-  } else if (st_.panel) {
-    hints.push_back({"LB RB", idioma::tr("Pestaña")});
-    hints.push_back({"LT RT", idioma::tr("Desplazar")});
-    if (st_.pestana == 1 && !gamesHalf_.on && st_.padCarouselOk) hints.push_back({"Y", idioma::tr("Carrusel")});
   } else {
-    hints.push_back({"LB RB", idioma::tr("Sección")});
-    if (st_.engranaje) hints.push_back({"menu", idioma::tr("Ajustes")});
+    hints.push_back({"LS", idioma::tr("Cursor")});
+    if (st_.panel) {
+      hints.push_back({"RS", idioma::tr("Desplazar")});
+      if ((st_.effectsFromViewer || st_.videoEffects) && st_.pestana == 5 && vistaClase() >= 0)
+        hints.push_back({"LT RT", idioma::tr("Vista previa")});
+      hints.push_back({"LB RB", idioma::tr("Pestaña")});
+      if (st_.pestana == 1 && !gamesHalf_.on && st_.padCarouselOk) hints.push_back({"Y", idioma::tr("Carrusel")});
+    } else {
+      hints.push_back({"LB RB", idioma::tr("Sección")});
+      if (st_.engranaje) hints.push_back({"menu", idioma::tr("Ajustes")});
+    }
   }
   hints.push_back({"guide", idioma::tr("Ocultar el hub")});
-  const float tam = 11.5f, g = 18.0f, gap = 6.0f, sep = 14.0f, airx = 12.0f, hgt = 30.0f;
-  auto glyphW = [&](const std::string &s) { return s == "LB RB" || s == "LT RT" ? textWidth(s, 9.5f) + 12.0f : g; };
-  float w = airx * 2.0f;
-  for (size_t i = 0; i < hints.size(); i++) w += glyphW(hints[i].glyph) + gap + textWidth(hints[i].text, tam) + (i + 1 < hints.size() ? sep : 0.0f);
-  /* below the pill (or its menu); in the panel's frame, in its top bar left of the cross, which is free (at its foot are the tiles) */
-  float x = std::round(near.x + near.w - w), y = near.y + near.h + 8.0f;
-  if (st_.panel && st_.marco && panelCerrar_.w > 0.0f) x = std::round(panelCerrar_.x - 16.0f - w), y = std::round(panelCerrar_.y + (panelCerrar_.h - hgt) * 0.5f);
-  else if (st_.panel) x = std::round(near.x + (near.w - w) * 0.5f), y = std::min((float)vh - hgt - 10.0f, near.y + near.h + 8.0f);
-  x = std::max(6.0f, std::min((float)vw - w - 6.0f, x));
-  mask9({x, y, w, hgt}, 0, hgt * 0.5f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.92f);
-  float cx = x + airx;
-  const float cy = y + hgt * 0.5f;
-  for (size_t i = 0; i < hints.size(); i++) {
-    const Hint &h = hints[i];
-    const float gw = glyphW(h.glyph);
-    if (h.glyph == "A" || h.glyph == "B" || h.glyph == "X" || h.glyph == "Y") {
-      /* the Xbox colours of the four: green A, red B, blue X, yellow Y */
-      const char g0 = h.glyph[0];
-      const float cr = g0 == 'A' ? 0.42f : g0 == 'B' ? 0.90f : g0 == 'X' ? 0.33f : 0.95f;
-      const float cg = g0 == 'A' ? 0.78f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.58f : 0.80f;
-      const float cb = g0 == 'A' ? 0.36f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.95f : 0.30f;
-      mask9({cx, cy - g * 0.5f, g, g}, 0, g * 0.5f, cr, cg, cb, 0.95f);
-      const float tw = textWidth(h.glyph, 11.0f);
-      text(h.glyph, cx + (g - tw) * 0.5f, cy - 6.5f, 11.0f, 0.06f, 0.06f, 0.07f, 1.0f);
-    } else if (h.glyph == "guide" || h.glyph == "menu") {
-      mask9({cx, cy - g * 0.5f, g, g}, 0, g * 0.5f, 1.0f, 1.0f, 1.0f, 0.16f);
-      if (h.glyph == "guide") {
-        icono({cx + 3.0f, cy - g * 0.5f + 3.0f, g - 6.0f, g - 6.0f}, icoAnillo_, ink[0], ink[1], ink[2], 0.95f);
-      } else {
-        for (int k = -1; k <= 1; k++) solid(cx + 5.0f, cy - 0.75f + 3.5f * (float)k, g - 10.0f, 1.5f, ink[0], ink[1], ink[2], 0.95f);
-      }
-    } else {   /* the shoulders and the triggers: a small rounded label */
-      mask9({cx, cy - 8.0f, gw, 16.0f}, 0, 5.0f, 1.0f, 1.0f, 1.0f, 0.16f);
-      text(h.glyph, cx + 6.0f, cy - 5.5f, 9.5f, ink[0], ink[1], ink[2], 0.95f);
-    }
-    cx += gw + gap;
-    text(h.text, cx, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.88f);
-    cx += textWidth(h.text, tam) + sep;
-  }
+  drawPadGuide(vw, vh, accent, hints);
 }

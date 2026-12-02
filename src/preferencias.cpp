@@ -3961,61 +3961,20 @@ static double hzPanelDelVisor() {
   const double v = it == e.end() ? 0.0 : std::atof(it->second.c_str());
   return v >= 30.0 && v <= 1000.0 ? v : 0.0;
 }
-/* (v1.70) ShaderBeam by itself, in one line: what the viewer is beating it with (its `estado`), or what it does without a viewer */
 static std::string hazAutoDicho() {
-  const auto e = ajuste::leerEstado();
-  const auto it = e.find("haz_auto");
-  double frames = 0.0, hz = 0.0;
-  int mult = 1, flashes = 1, uneven = 0, made = 0;
-  /* nobody deletes that file: one that has not been written in the last seconds is that of a session that is gone */
-  struct stat st {};
-  const bool live = ::stat(ajuste::rutaEstado().c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime <= 3;
-  if (it == e.end() || !live) return idioma::tr("Los Hz del CRT van con los cuadros que salen y la luz suma exacta, sin franjas");
-  std::string v = it->second;
-  std::replace(v.begin(), v.end(), ',', '.');
-  if (std::sscanf(v.c_str(), "%lf %d %lf %d %d %d", &frames, &mult, &hz, &flashes, &uneven, &made) < 4) return {};
-  const std::string in = numeroHaz((float)frames, std::fabs(frames - std::round(frames)) < 0.03 ? 0 : 2) + (mult > 1 ? " x" + std::to_string(mult) : std::string());
-  if (hz < -1.5) return idioma::tr("Buscando el ritmo de los cuadros que llegan…");
-  if (hz < -0.5) return idioma::trf("{} cuadros por segundo: en este monitor habría que encender cada uno una sola vez y parpadearía. El haz espera.", {in});
-  if (hz <= 0.0) return idioma::trf("Salen {} cuadros por segundo: cada uno dura ya un refresco o poco más, casi lo mínimo de este monitor. El haz se aparta.", {in});
-  if (made > 0)   /* (v1.78) */
-    return idioma::trf("{} cuadros por segundo · CRT a {} Hz, con un cuadro generado para cada pasada del haz (sin temblor)",
-                       {numeroHaz((float)frames, std::fabs(frames - std::round(frames)) < 0.03 ? 0 : 2), numeroHaz((float)hz, 1)});
-  if (uneven > 0)
-    return idioma::trf("{} cuadros por segundo · CRT a {} Hz, cada cuadro {} o {} veces (a una sola se vería parpadear)",
-                       {in, numeroHaz((float)hz, 1), std::to_string(flashes), std::to_string(flashes + 1)});
-  return flashes > 1 ? idioma::trf("{} cuadros por segundo · CRT a {} Hz, cada cuadro {} veces (a una sola se vería parpadear)", {in, numeroHaz((float)hz, 1), std::to_string(flashes)})
-                     : idioma::trf("{} cuadros por segundo · CRT a {} Hz", {in, numeroHaz((float)hz, 1)});
-}
-/* (v1.71) what the monitor is doing for the beam, in the row's note */
-static std::string hazMonitorDicho(bool puesto) {
-  const auto e = ajuste::leerEstado();
-  const auto it = e.find("haz_monitor");
-  struct stat st {};
-  const bool live = ::stat(ajuste::rutaEstado().c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime <= 3;
-  double now = 0.0, own = 0.0;
-  int may = 1;
-  if (live && it != e.end()) {
-    std::string v = it->second;
-    std::replace(v.begin(), v.end(), ',', '.');
-    if (std::sscanf(v.c_str(), "%lf %lf %d", &now, &own, &may) < 2) now = own = 0.0, may = 1;
-  }
-  const bool changed = own > 1.0 && now > 1.0 && std::fabs(now - own) > 1.0;
-  if (!puesto) return changed ? idioma::trf("Vuelve a {} Hz, los suyos", {numeroHaz((float)own, 0)}) : std::string(idioma::tr("El monitor se queda con los Hz que tiene"));
-  if (live && it != e.end()) {
-    if (changed)
-      return idioma::trf("Ahora a {} Hz, por este vídeo; al acabar vuelve a {}", {numeroHaz((float)now, 0), numeroHaz((float)own, 0)});
-    if (!may) return idioma::tr("Aquí el monitor no se toca: es para los vídeos en 3D, sin Movie Mode a 120 Hz");
-  }
-  return idioma::tr("Cambia de Hz con el vídeo si así salen refrescos justos (la pantalla se queda negra un momento)");
+  struct stat state {};
+  const bool live = ::stat(ajuste::rutaEstado().c_str(), &state) == 0 && std::time(nullptr) - state.st_mtime <= 3;
+  const double hz = live ? hzPanelDelVisor() : 0.0;
+  if (hz > 0.0) return idioma::trf("CRT a {} Hz, los del monitor", {numeroHaz((float)hz, 2)});
+  return idioma::tr("Sigue el refresco activo del monitor.");
 }
 bool hazALaVista() { return g_hazALaVista; }
 bool debugOnlyInColumn() { return g_debugOnlyInColumn; }
 std::string hazAutoFirma() {
   const efectos::Ajustes a = efectos::cargar(g_efectosDe == "*" ? std::string() : g_efectosDe);
-  return g_efectosPagina == 1 && a.haz.puesto && a.haz.porSiSolo() ? hazAutoDicho() + hazMonitorDicho(a.haz.monitor) : std::string();
+  return g_efectosPagina == 1 && a.haz.puesto && a.haz.followsOutput() ? hazAutoDicho() : std::string();
 }
-template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, bool videos, Pon &&pon) {
+template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, Pon &&pon) {
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("SHADERBEAM · NITIDEZ EN MOVIMIENTO"), s.talCual = true;
   pon(s, "");
@@ -4031,20 +3990,13 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   m.elegido = h.modo == haz::BfiSimple ? 1 : 0;
   m.ayuda = idioma::tr("BFI simple: un refresco con imagen y los demás en negro. Más oscuro y parpadea más; el haz del CRT reparte la luz.");
   pon(m, "haz:modo");
-  /* (v1.70) by itself (Rodolfo: «optimiza al maximo shaderbeam, va a ser lo que mas voy a usar»): with it, neither the Hz nor the gamma are
-     asked for */
-  Hud::ItemPanel au;
-  const bool crt = h.modo != haz::BfiSimple;   /* the simple BFI goes in whole refreshes: by hand */
-  au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Automático"), au.valor = h.automatico;
-  au.nota = h.automatico ? hazAutoDicho() : std::string(idioma::tr("Los Hz del CRT y la gamma, a mano"));
-  au.ayuda = idioma::tr("Sigue solo a los cuadros que llegan (y a los generados), sin verse doble ni a tirones. Con menos de 58 por segundo cada cuadro se enciende varias veces, para que no parpadee. Si ya salen casi tantos como refrescos tiene el monitor, el haz se aparta.");
-  if (crt) pon(au, "haz:auto");
-  /* (v1.71) Rodolfo: «Sigue con los Hz» */
-  Hud::ItemPanel mo;
-  mo.tipo = Hud::ItemPanel::Interruptor, mo.rotulo = idioma::tr("Hz del monitor a la medida del vídeo"), mo.valor = h.monitor;
-  mo.nota = hazMonitorDicho(h.monitor);
-  mo.ayuda = idioma::tr("Con un número justo de refrescos cada vez que se enciende la imagen, no tiembla. Un vídeo de 60 o de 30 pone el monitor a 120 Hz (2 refrescos en vez de 2,75) y al quitar ShaderBeam o salir vuelve a los suyos. Solo cambia cuando el vídeo lleva unos segundos a su ritmo.");
-  if (h.porSiSolo() && videos) pon(mo, "haz:monitor");
+  if (h.modo == haz::Crt) {
+    Hud::ItemPanel au;
+    au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Automático"), au.valor = h.automatico;
+    if (h.automatico) au.nota = hazAutoDicho();
+    au.ayuda = idioma::tr("Iguala el CRT al refresco activo del monitor. El brillo y la gamma se pueden ajustar.");
+    pon(au, "haz:auto");
+  }
   Hud::ItemPanel z;
   z.tipo = Hud::ItemPanel::Deslizador, z.rotulo = idioma::tr("Hz del CRT");
   /* (v1.25) up to the monitor's Hz; and in the BFI how many it really runs at is said (an integer divisor of the
@@ -4059,7 +4011,7 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
     z.valorTexto = numeroHaz((float)haz::hzReales(hzPanel, n), 1) + " Hz";
   }
   z.ayuda = idioma::tr("Los cuadros por segundo del juego o del vídeo: iguálalos. Llega hasta los Hz del monitor; con 2 o más refrescos por cuadro (a 165 Hz, 82 o menos) es cuando más estela quita. El BFI simple va siempre a un divisor entero de los Hz del monitor.");
-  if (!h.porSiSolo()) pon(z, "haz:hz");
+  if (!h.followsOutput()) pon(z, "haz:hz");
   /* (v1.18) the debug view (haz.h; Rodolfo: «crea un modo de vista de depuracion de shaderbeam en su seccion, que
      haga mas claro si funciona o no, en todos los modos») */
   Hud::ItemPanel dv;
@@ -4081,7 +4033,7 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   a.fracDefecto = (2.2f - haz::kGammaMin) / (haz::kGammaMax - haz::kGammaMin);
   a.valorTexto = numeroHaz(h.gamma, 2);
   a.ayuda = idioma::tr("Si se ven franjas horizontales que bajan despacio, muévela hasta que se vayan.");
-  if (!h.automatico) pon(a, "haz:gamma");
+  pon(a, "haz:gamma");
   Hud::ItemPanel b;
   b.tipo = Hud::ItemPanel::Desplegable, b.rotulo = idioma::tr("Barrido");
   const std::vector<std::string> dirs = nombresBarrido();
@@ -4108,9 +4060,6 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
   } else if (que == "auto") {
     h.automatico = !h.automatico;
     dicho = idioma::tr(h.automatico ? "ShaderBeam: automático" : "ShaderBeam: a mano");
-  } else if (que == "monitor") {
-    h.monitor = !h.monitor;
-    dicho = idioma::tr(h.monitor ? "ShaderBeam: el monitor, a la medida del vídeo" : "ShaderBeam: el monitor, con sus Hz");
   } else if (que == "depura") {
     h.depura = !h.depura;
     dicho = idioma::tr(h.depura ? "ShaderBeam: vista de depuración puesta (mira el juego o el vídeo)" : "ShaderBeam: vista de depuración quitada");
@@ -4208,14 +4157,14 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   s.tipo = Hud::ItemPanel::Seccion;
   s.rotulo = app.empty() ? std::string(idioma::tr("EFECTOS · TODOS LOS JUEGOS")) : idioma::trf("EFECTOS · {}", {nombre});
   pon(s, "");
-  if (!app.empty()) {   /* a game's: its name and going back to everybody's (or to Juegos, if one came from its cover) */
+  if (!app.empty() && !(g_sobreVideo && app == efectos::kVideos)) {
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton, b.rotulo = nombre;
     b.nota = app == efectos::kVideos ? std::string(idioma::tr("Los vídeos llevan los suyos, aparte de los juegos"))
                                      : std::string(idioma::tr(a.propio ? "Este juego tiene los suyos" : "Como todos los juegos: lo que cambies aquí será solo de este"));
     b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;   /* (v1.86) the same words as in Integraciones */
     pon(b, "efx:volver");
-  } else {
+  } else if (app.empty()) {
     Hud::ItemPanel n0;
     n0.tipo = Hud::ItemPanel::Nota, n0.rotulo = idioma::tr("Los de cada juego que no tenga los suyos");
     pon(n0, "");
@@ -4315,7 +4264,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     lado = 1;
     /* (v1.69) Rodolfo: «en los videos quita la vista de depuracion de shaderbeam en su menu, solo deja la de la barra lateral»: in the
        videos', only in the column on the left («Vista previa», over the video); the earlier panel has no column */
-    filasHaz(a.haz, previa || !g_debugOnlyInColumn, app == efectos::kVideos, pon);
+    filasHaz(a.haz, previa || !g_debugOnlyInColumn, pon);
     if (!(previa && st.vistaHaz)) plegadas();   /* with ShaderBeam's debug view in sight, only its part */
     if (previa) return;
     lado = 2;
@@ -4345,7 +4294,8 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   }
   Hud::ItemPanel m;
   m.tipo = Hud::ItemPanel::Interruptor, m.rotulo = idioma::tr("Efectos"), m.valor = a.puestos;
-  m.nota = st.sin3D ? idioma::tr("Corren en el visor sobre cada cuadro del juego")
+  m.nota = app == efectos::kVideos ? idioma::tr("Se aplican a cada cuadro del vídeo en el visor")
+           : st.sin3D ? idioma::tr("Corren en el visor sobre cada cuadro del juego")
                     : idioma::tr("Corren en el visor 3D sobre cada cuadro del juego, antes del 3D, con su profundidad");
   m.ayuda = carpeta;
   m.propio = !app.empty() && a.propio;
@@ -6071,7 +6021,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     /* (1.98) the controller (gamepad.h): on both monitors, the 3D one's hub and ShaderHub's pill */
     Hud::ItemPanel md;
     md.tipo = Hud::ItemPanel::Interruptor, md.rotulo = idioma::tr("Mando: el botón central abre el hub");
-    md.ayuda = idioma::tr("Sobre un juego o un vídeo, el botón central del mando abre el hub y lo cierra. Se navega con la cruceta o el stick, A elige, B vuelve, LB y RB cambian de parte o de pestaña. Mientras está abierto el juego no recibe el mando; al cerrarlo lo recupera.");
+    md.ayuda = idioma::tr("Sobre un juego o un vídeo, el botón central del mando abre el hub y lo cierra. La cruceta selecciona, el stick izquierdo mueve el cursor, A elige y B vuelve. Mientras está abierto el juego no recibe el mando; al cerrarlo lo recupera.");
     md.valor = v.mando;
     pon(md, "mando");
     Hud::ItemPanel mc;
@@ -6088,7 +6038,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     /* (2.0) the controller as the desktop's mouse */
     Hud::ItemPanel mr;
     mr.tipo = Hud::ItemPanel::Interruptor, mr.rotulo = idioma::tr("El mando como ratón en el escritorio");
-    mr.ayuda = idioma::tr("Sin un juego ni nada a pantalla completa: el stick derecho mueve el puntero, A y B son sus botones, los gatillos desplazan, la cruceta son las flechas, ≡ es Intro y Vista es Escape. Con un juego, el mando es solo del juego.");
+    mr.ayuda = idioma::tr("El stick izquierdo mueve el cursor, el derecho desplaza la página y la cruceta navega. En vídeos, LT y RT desplazan, LB y RB ajustan el volumen. Pulsa Vista para abrir u ocultar la guía. Durante un juego, el mando es del juego.");
     mr.valor = v.mandoRaton;
     if (v.mando) pon(mr, "mando_raton");
     /* (2.0) the on-screen keyboard: KWin's input method, so in KDE only */

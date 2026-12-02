@@ -60,9 +60,9 @@ struct Device {
   bool lt = false, rt = false;
 
   /* the logical buttons from what was read (into the union) */
-  void addTo(bool down[pad::kButtons]) {
+  void addTo(bool down[pad::kButtons], bool stickArrows) {
     for (int b = 0; b < pad::kButtons; b++) down[b] = down[b] || key[b];
-    stick = x.has && y.has ? pad::stickDirection(x.norm(), y.norm(), stick) : -1;
+    stick = stickArrows && x.has && y.has ? pad::stickDirection(x.norm(), y.norm(), stick) : -1;
     if (stick >= 0) down[stick] = true;
     if (hatX.has && hatX.value < 0) down[pad::Left] = true;
     if (hatX.has && hatX.value > 0) down[pad::Right] = true;
@@ -116,6 +116,7 @@ void readAxis(int fd, int code, Axis &a) {
 }  // namespace
 
 struct Gamepads::Impl {
+  bool stickArrows = true;   /* (2.0) the left stick is also the arrows (false: it is the pointer; the d-pad alone is) */
   std::vector<Device> devs;
   pad::Edges edges;
   double nextScan = -1.0;
@@ -230,7 +231,7 @@ struct Gamepads::Impl {
   /* the union of all of them, as they are now */
   void unite(bool down[pad::kButtons]) {
     for (int b = 0; b < pad::kButtons; b++) down[b] = false;
-    for (Device &v : devs) v.addTo(down);
+    for (Device &v : devs) v.addTo(down, stickArrows);
   }
 
   /* what came from one; each report (SYN_REPORT) is a step of the presses: a press and its release read together are both seen */
@@ -381,6 +382,18 @@ void Gamepads::rightStick(float *x, float *y) const {
   for (const Device &v : d->devs) {
     if (!v.rx.has || !v.ry.has) continue;
     const float sx = v.rx.norm(), sy = v.ry.norm();
+    if (sx * sx + sy * sy > bx * bx + by * by) bx = sx, by = sy;
+  }
+  *x = bx, *y = by;
+}
+
+void Gamepads::leftStickArrows(bool on) { d->stickArrows = on; }
+
+void Gamepads::leftStick(float *x, float *y) const {
+  float bx = 0.0f, by = 0.0f;
+  for (const Device &v : d->devs) {
+    if (!v.x.has || !v.y.has) continue;
+    const float sx = v.x.norm(), sy = v.y.norm();
     if (sx * sx + sy * sy > bx * bx + by * by) bx = sx, by = sy;
   }
   *x = bx, *y = by;

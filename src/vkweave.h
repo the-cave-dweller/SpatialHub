@@ -159,7 +159,7 @@ public:
   /* (v1.26) the small copy for the network, the same: it is requested, the next frame's command list paints and copies it
      and it is picked up a few frames later. See readSmall in vkweave.cpp */
   /* (2.0) `part`, x, y, width and height from 0 to 1: the copy is of that part of the image alone */
-  bool pedirChico(std::string *err, const float *part = nullptr);
+  bool pedirChico(std::string *err, const float *part = nullptr, bool whole = false);
   bool tomarChico(std::vector<uint8_t> &rgba);
   bool chicoPendiente() const { return chicoEstado_ != 0; }
   int fuenteAncho() const;
@@ -421,6 +421,7 @@ private:
   bool wallToCopy_ = false;
   void recordWall(VkCommandBuffer cb);
   int chicoEstado_ = 0;
+  bool smallWhole_ = false;
   uint64_t chicoCuadro_ = 0;
   size_t chicoHueco_ = 0;   /* (v1.30) the frame slot whose command list recorded it: its fence says when the card finished */
   bool mapaPorCopiar_ = false;

@@ -1,9 +1,9 @@
 /* prueba_tipo.cpp — (v1.18) the detector of the kind of video (src/tipovideo.h) without viewer or video: fake frames (a
    texture with detail; the split one, the same in both halves with some points of parallax; the normal one, two unrelated
    halves) passed as the viewer would, six per second, with a hand-set clock. It checks that:
-     - a video split from the beginning is switched with the first window (3 s), as always;
-     - if it starts normal (an ad, a 2D opening) and is then split, it is switched by itself;
-     - a single doubtful window changes nothing, and two in a row do;
+     - two strong split windows switch formats, including after a normal opening;
+     - weaker evidence needs three consecutive windows;
+     - suspicious matches rejected at the centre never switch, and a false split can recover;
      - an hour-long normal video is never switched, nor a black one;
      - top and bottom is told apart from side by side;
      - black bars do not fool it: a normal 4:3 video (bars on the sides) does not come out as "top and bottom", nor does a
@@ -154,13 +154,13 @@ int main() {
   {
     DetectorTipo d;
     const int t = corre(d, {{2, 20.0, 0.0f}}, cuando);
-    dice(t == 2 && cuando < 3.6, "dividido desde el principio: se cambia con la primera ventana");
+    dice(t == 2 && cuando > 5.9 && cuando < 7.5, "two strong windows confirm a split from the start");
   }
   {
     DetectorTipo d;
     const int t = corre(d, {{0, 12.0, 0.0f}, {2, 20.0, 0.0f}}, cuando);
     std::fprintf(sal, "     normal 12 s y luego dividido: cambia a los %.1f s\n", cuando);
-    dice(t == 2 && cuando > 12.0 && cuando < 12.0 + 7.5, "empieza normal y luego es dividido: se cambia solo");
+    dice(t == 2 && cuando > 12.0 && cuando < 12.0 + 9.0, "empieza normal y luego es dividido: se cambia solo");
   }
   {
     DetectorTipo d;
@@ -176,13 +176,13 @@ int main() {
     DetectorTipo d;
     const int t = corre(d, {{0, 9.0, 0.0f}, {2, 14.0, 0.45f}}, cuando);
     std::fprintf(sal, "     normal 9 s y luego dudoso: cambia a los %.1f s\n", cuando);
-    dice(t == 2 && cuando > 9.0 + 5.0, "dos ventanas dudosas seguidas: se cambia, y no con la primera");
+    dice(t == 2 && cuando > 9.0 + 8.0, "three weaker split windows are required");
   }
   {
     DetectorTipo d;
     const int t = corre(d, {{0, 3600.0, 0.0f}}, cuando);
     std::fprintf(sal, "     una hora de normal: %d ventanas\n", d.ventanas);
-    dice(t == 0 && d.vigilando && d.ventanas > 900, "una hora de video normal: no se cambia y se sigue mirando");
+    dice(t == 0 && d.format == 0 && d.ventanas > 900, "una hora de video normal: no se cambia y se sigue mirando");
   }
   {
     DetectorTipo d;
@@ -196,6 +196,31 @@ int main() {
     d.parar();
     const int t = corre(d, {{2, 30.0, 0.0f}}, cuando, 6.0);
     dice(t == 0, "tras parar() (el modo lo cambio el usuario) no se mira mas");
+  }
+  {
+    DetectorTipo d;
+    int type = -1;
+    const bool first = d.confirm(0.82f, 0.22f, -0.40f, 0.04f, type);
+    const bool second = d.confirm(0.82f, 0.22f, -0.39f, 0.05f, type);
+    dice(!first && !second && d.format == 0, "the two false-positive windows from the viewer log stay normal");
+  }
+  {
+    DetectorTipo d;
+    d.activo = true;
+    double when = 0.0;
+    corre(d, {{2, 15.0, 0.0f}}, when);
+    const double start = when + 1.0;
+    int type = -1;
+    const auto frame = cuadro(2, 17);
+    bool changed = false;
+    for (double t = start; t < start + 9.0 && !changed; t += 0.5)
+      changed = d.muestra(frame.data(), S, t, type, false);
+    dice(changed && type == 0 && d.format == 0, "two incompatible centre windows revert an automatic split");
+    DetectorTipo rejected;
+    rejected.activo = true;
+    for (double t = 0.0; t < 12.0; t += 0.5)
+      rejected.muestra(frame.data(), S, t, type, false);
+    dice(rejected.format == 0, "similar halves with incompatible centre detail never select side by side");
   }
   /* what one sample costs */
   {

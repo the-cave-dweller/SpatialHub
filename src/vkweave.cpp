@@ -1673,7 +1673,7 @@ bool VkWeave::frame(std::string *err) {
   if (wallToCopy_ && wall_.valid() && wallStage_) recordWall(cb), wallToCopy_ = false;   /* (2.0) */
   if (chicoEstado_ == 1) {
     std::string e;
-    if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, false, 0.0f, &e, smallPart_[2] > 0.0f ? smallPart_ : nullptr)) {
+    if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, smallWhole_, 0.0f, &e, smallPart_[2] > 0.0f ? smallPart_ : nullptr)) {
       grabarPaseChico(cb);
       chicoEstado_ = 2, chicoCuadro_ = cuadro_, chicoHueco_ = slotIdx;
     } else {
@@ -1875,9 +1875,11 @@ void VkWeave::uboDelAfinado(uint8_t *dst) const {
 }
 
 /* (v1.18) ShaderBeam (haz.h) */
-void VkWeave::ponerHaz(const haz::Ajustes &a, double hzPanel) {
+void VkWeave::ponerHaz(const haz::Ajustes &settings, double hzPanel) {
+  haz::Ajustes a = settings;
+  if (a.followsOutput() && std::isfinite(hzPanel) && hzPanel > 0.0) a.hz = (float)hzPanel;
   /* (v1.25) the BFI, in whole refreshes. (v1.70) By itself, the Hz are the drive's */
-  const float n = a.porSiSolo() ? hazN_ : haz::refrescosDe(a.modo, hzPanel, a.hz);
+  const float n = a.followsOutput() ? 1.0f : haz::refrescosDe(a.modo, hzPanel, a.hz);
   const bool antes = hazEncendido();
   if (a == haz_ && n == hazN_ && hzPanel == hazHzPanel_) return;
   /* the slider is followed at once; only going aside and coming back is little by little */
@@ -2382,13 +2384,14 @@ bool VkWeave::leerChico(std::vector<uint8_t> &rgba, std::string *err) {
   vkUnmapMemory(dev_->device(), smallStageMem_);
   return true;
 }
-bool VkWeave::pedirChico(std::string *err, const float *part) {
+bool VkWeave::pedirChico(std::string *err, const float *part, bool whole) {
   if (!dev_ || !small_.valid() || !smallSet_) {
     if (err) *err = "el conversor no está preparado";
     return false;
   }
   if (chicoEstado_ == 0) {
     chicoEstado_ = 1;
+    smallWhole_ = whole;
     for (int i = 0; i < 4; i++) smallPart_[i] = part ? part[i] : 0.0f;
   }
   return true;

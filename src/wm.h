@@ -94,6 +94,7 @@ public:
     int pw = 0, ph = 0;   /* in its own pixels, as it is turned; 0 = not said */
   };
   std::vector<Salida> outputs() const;
+  double refreshHz(const std::string &outputName) const;
 
   /* The compositor's stacking order: asks for the list and waits for the `done`. Used to really check whether the viewer
      ended up above the video (there is no way to "activate" a window). */

@@ -107,6 +107,18 @@ std::vector<float> residuoPorFila(const uint8_t *rgba, int w, int h, int cadaCen
   return r;
 }
 
+bool sideBySideCentreMatches(const uint8_t *rgba, int width, int height) {
+  if (!rgba || width < 32 || height < 32) return false;
+  const int top = (int)std::lround(kCentroIni * height), bottom = (int)std::lround(kCentroFin * height);
+  float residuals[9];
+  for (int i = 0; i < 9; ++i) {
+    const int row = top + (bottom - top) * i / 9;
+    residuals[i] = residuoFila(rgba + (size_t)row * (size_t)width * 4u, width);
+  }
+  std::nth_element(residuals, residuals + 4, residuals + 9);
+  return residuals[4] <= kNoDividido;
+}
+
 Separacion medirSeparacion(const uint8_t *rgba, int w, int h) {
   Separacion sal;
   if (!rgba || w < 64 || h < 64) return sal;

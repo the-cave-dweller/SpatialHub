@@ -12,13 +12,15 @@ static void check(bool ok, const char *what) {
   bad += !ok;
 }
 
-static void run(float rx, float ry, float lt, float rt, double secs, int *x, int *y, int *w) {
+static void run(float rx, float ry, float lt, float rt, double secs, int *x, int *y, int *w, float sx = 0.0f, float sy = 0.0f, int *h = nullptr) {
   deskmouse::Driver d;
   *x = *y = *w = 0;
+  if (h) *h = 0;
   for (double t = 0.0; t < secs - 1e-9; t += 0.004) {
-    int dx, dy, dw;
-    d.step(rx, ry, lt, rt, 0.004, &dx, &dy, &dw);
+    int dx, dy, dw, dh;
+    d.step(rx, ry, sx, sy, lt, rt, 0.004, &dx, &dy, &dw, &dh);
     *x += dx, *y += dy, *w += dw;
+    if (h) *h += dh;
   }
 }
 
@@ -41,6 +43,15 @@ int main() {
   check(w > 0 && w < 300, "left trigger a little: slowly up");
   run(0.0f, 0.0f, 0.05f, 0.05f, 1.0, &x, &y, &w);
   check(w == 0, "triggers at rest: no scroll");
+  /* (2.0) the right stick scrolls: up is up, sideways is sideways, and at rest nothing */
+  int h = 0;
+  run(0.0f, 0.0f, 0.0f, 0.0f, 1.0, &x, &y, &w, 0.0f, -1.0f, &h);
+  std::printf("     right stick up: %d 120ths in a second\n", w);
+  check(w > 1800 && w < 2000 && h == 0 && x == 0 && y == 0, "right stick up: ~16 notches a second up, and the pointer still");
+  run(0.0f, 0.0f, 0.0f, 0.0f, 1.0, &x, &y, &w, 1.0f, 0.0f, &h);
+  check(h > 1800 && h < 2000 && w == 0, "right stick to the right: ~16 notches a second to the right");
+  run(0.0f, 0.0f, 0.0f, 0.0f, 1.0, &x, &y, &w, 0.10f, 0.10f, &h);
+  check(w == 0 && h == 0, "right stick at 10 %: no scroll (dead zone)");
   std::printf("%s\n", bad ? "SOMETHING FAILED" : "all good");
   return bad ? 1 : 0;
 }
