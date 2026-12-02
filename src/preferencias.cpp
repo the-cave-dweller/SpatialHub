@@ -514,6 +514,8 @@ Valores leer() {
   v.enBarraTareas = si(de("barra_tareas"), true);
   v.fondos = si(de("fondos"), false);
   v.animaciones = si(de("animaciones"), true);
+  v.mando = si(de("mando"), true);
+  v.mandoDerecha = de("mando_confirmar") == "derecha";
   auto appids = [&](const char *key, std::vector<std::string> &to) {   /* (v1.74) */
     std::istringstream ids(de(key));
     for (std::string one; ids >> one;)
@@ -5428,6 +5430,18 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     cu.elegido = v.hubCursor ? 1 : 0;
     cu.ayuda = idioma::tr("El del hub es más grande, del color del modo y sale de la pantalla sobre el 3D; el normal es el del escritorio. Se nota al momento.");
     pon(cu, "cursor_3d");
+    /* (1.98) the controller (gamepad.h): on both monitors, the 3D one's hub and ShaderHub's pill */
+    Hud::ItemPanel md;
+    md.tipo = Hud::ItemPanel::Interruptor, md.rotulo = idioma::tr("Mando: el botón central abre el hub");
+    md.ayuda = idioma::tr("Sobre un juego o un vídeo, el botón central del mando abre el hub y lo cierra. Se navega con la cruceta o el stick, A elige, B vuelve, LB y RB cambian de parte o de pestaña. Mientras está abierto el juego no recibe el mando; al cerrarlo lo recupera.");
+    md.valor = v.mando;
+    pon(md, "mando");
+    Hud::ItemPanel mc;
+    mc.tipo = Hud::ItemPanel::Opciones, mc.rotulo = idioma::tr("Botón para elegir");
+    mc.opciones = {idioma::tr("A, el de abajo"), idioma::tr("B, el de la derecha")};
+    mc.elegido = v.mandoDerecha ? 1 : 0;
+    mc.ayuda = idioma::tr("El de la derecha es como en Nintendo; el otro vuelve atrás.");
+    if (v.mando) pon(mc, "mando_confirmar");
     /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
     Hud::ItemPanel bt;
     bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::tr("Mostrar OdysseyVK en la barra de tareas");
@@ -6126,6 +6140,16 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     static const char *const kChoice[] = {"no", "8", "12", "30", "60"};
     if (sub < 0 || sub > 4 || !fija("caratulas_reposo", kChoice[sub])) return false;
     if (aviso) *aviso = sub == 0 ? std::string(idioma::tr("las carátulas no salen al frente")) : idioma::trf("las carátulas salen al frente a los {} s", {kChoice[sub]});
+    return true;
+  }
+  if (id == "mando") {
+    if (!fija("mando", v.mando ? "no" : "si")) return false;
+    if (aviso) *aviso = idioma::tr(v.mando ? "el mando ya no abre el hub" : "el botón central del mando abre el hub");
+    return true;
+  }
+  if (id == "mando_confirmar") {
+    if (sub < 0 || sub > 1 || !fija("mando_confirmar", sub == 1 ? "derecha" : "abajo")) return false;
+    if (aviso) *aviso = idioma::tr(sub == 1 ? "B elige y A vuelve atrás" : "A elige y B vuelve atrás");
     return true;
   }
   if (id == "animaciones") {

@@ -964,6 +964,29 @@ Para ver lo que ve el compositor, sin adivinar: `ctl salidas` (nombres y rectán
 `ctl apilamiento` (el orden de arriba y abajo).
 
 
+## La interfaz con el mando (desde 1.98)
+
+Sobre un juego o un vídeo, el **botón central** del mando (Xbox, PS, Home) abre el hub y lo cierra, como la superposición de
+una consola: la píldora (la 3D en el Odyssey, la de ShaderHub en un monitor sin 3D) y, si tiene algo que ofrecer, el menú de
+generación de cuadros del borde derecho. Un anillo de foco salta al control más cercano en la dirección que se pulsa.
+
+| Botón | Qué hace |
+|---|---|
+| Botón central | abre y cierra el hub (al soltarlo) |
+| Cruceta / stick izquierdo | mueve el foco; en un deslizador, izquierda y derecha lo mueven |
+| `A` | elige (lo que haría un clic ahí); en una carátula, juega |
+| `B` | atrás: cierra el menú o la lista abierta y después el hub (el panel de ajustes vuelve a la píldora) |
+| `LB` / `RB` | la otra parte (píldora, su menú, generación de cuadros); en el panel de ajustes, la otra pestaña |
+| `LT` / `RT` | una página arriba o abajo en el panel de ajustes |
+| `≡` (Menú) | el panel de ajustes |
+
+Mientras el hub tiene el mando, el juego no lo recibe (EVIOCGRAB sobre su dispositivo evdev; antes se le centran los sticks y
+se le suelta lo apretado); lo recupera al cerrarse el hub sin nada apretado, y al lanzar un juego desde el panel. Lo que lea el
+HID crudo (hidraw) no se corta así. La pulsación que abre el hub sí les llega al juego y a Steam: si Steam abre también su
+superposición, desmarca *Guide Button Focuses Steam* en los ajustes de mando de Steam. En Juegos, en el monitor 3D, sin sesión
+y con el seguimiento de la cabeza puesto, la carátula con el foco se inclina hacia la cara. `mando = no` lo apaga todo;
+`mando_confirmar = derecha` cambia A por B (como en Nintendo).
+
 ## Servicio que arranca con la sesión
 
 `install.sh` activa una unidad de **systemd de usuario** que se levanta con la sesión gráfica y se

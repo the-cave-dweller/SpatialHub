@@ -51,6 +51,29 @@ player. `Tab` hands the screen back to the browser; clicking the taskbar returns
 | `Ctrl+Shift+9` | depth debug view: depth in gray (white = near), saliency in orange, the screen plane in cyan (`ODYSSEYVK_VER_PROFUNDIDAD=1` starts with it, for `--dump`) |
 | In the viewer: `Esc` leave · `3` 2D/3D · `F` swap eyes · `M` cycle format · `C` converter on/off · `P`/space pause · `1` `2` switch depth network · `[` `]` `;` `'` lens pitch fine-tune · `8` reset |
 
+## Controller (since 1.98)
+
+Over a game or a video, the controller's **central button** (Xbox, PS, Home) opens the hub and closes it, like a console's
+overlay: the pill (the 3D one on the Odyssey, ShaderHub's on a monitor without 3D) and, when it has something to offer, the
+frame generation menu at the right edge. A focus ring goes to the nearest control in the direction pressed.
+
+| Button | What |
+|---|---|
+| Central button | open / close the hub (on releasing it) |
+| D-pad / left stick | move the focus; on a slider, left / right move it |
+| `A` | choose (what a click there does); on a cover, play |
+| `B` | back: the open menu or list closes, then the hub (the settings panel goes back to the pill) |
+| `LB` / `RB` | the other part (pill, its menu, frame generation); in the settings panel, the other tab |
+| `LT` / `RT` | a page up / down in the settings panel |
+| `≡` (Menu) | the settings panel |
+
+While the hub has the controller the game does not get it (EVIOCGRAB on its evdev device; the sticks and what was held are
+centred and let go for the game first); it gets it back when the hub closes and nothing is held, and when a game is launched
+from the panel. What reads the raw HID device (hidraw) is not cut off this way. The press that opens the hub reaches the game
+and Steam: if Steam's overlay opens too, untick *Guide Button Focuses Steam* in Steam's controller settings. In Juegos on the
+3D monitor, without a session and with head tracking on, the cover with the focus turns towards the face. `mando = no` turns
+it all off; `mando_confirmar = derecha` swaps A and B (the Nintendo way).
+
 ## 2D → 3D conversion
 
 - Network: Depth Anything V2 Small (open, from Hugging Face `onnx-community/depth-anything-v2-small`) in
@@ -277,6 +300,8 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `borde_fg_juegos` | `si` | since 1.69, over a game too the right edge of the screen brings out the frame generation menu; `no` = only with the mouse taken from the game (its key, or the pill in sight) |
 | `videos_auto` | `no` | full screen videos, YouTube included, go to 3D by themselves even with `modo = flat`; what an application has in `auto` rules (since 1.61, the tray icon's right click menu) |
 | `cursor_3d` | `si` | the hub's own cursor, big and woven in 3D (since 1.58); `no` = the theme's |
+| `mando` | `si` | since 1.98, the controller's central button opens the hub over a game or a video (see *Controller*); `no` = not |
+| `mando_confirmar` | `abajo` | since 1.98, which button chooses: `abajo` = A, `derecha` = B (the Nintendo way), and the other one goes back |
 | `hud_plano` / `fps_juego` | `si` / `si` | games with `ODYSSEYVK=1` in their launch options (since 1.14, Settings → Games with DLSS): keep the game's HUD flat on the screen (`no` also stops the layer from touching the HUD in the game); the small FPS box next to the pill |
 | `capa_fps_tope` | 0 | the DLSS layer's FPS cap (Settings → Smoothness): at most this many depth and HUD copies per second inside the game; 0 = no cap. The viewer makes 6 maps per second by default |
 | `profundidad_conv` / `salida_conv` | 75 / 50 | starting Depth (fixed screen plane; `auto` = saliency) and Pop-out for normal video; `_suave` 75/50, `_sbs` 50/0; written when the sliders move |

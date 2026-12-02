@@ -80,6 +80,7 @@ public:
   /* (v1.72) the panel at rest (attract.h): the last time the mouse or the keyboard did something here (CLOCK_MONOTONIC), and the games'
      covers in a layer of their own over everything. `cover.x...`: its box in the grid, in pixels of the canvas. False if it could not be put */
   double lastTouch() const;
+  void touch();   /* (1.98) the controller did something: it counts as the mouse would (the covers at rest wait) */
   struct RestCover {
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;

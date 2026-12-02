@@ -1366,6 +1366,20 @@ T = {
 "El juego dibuja a": ("The game renders at", "Le jeu dessine en", "Das Spiel rendert in", "游戏渲染分辨率", "ゲームの描画解像度"),
 "MAKO la sube a la de arriba": ("MAKO upscales it to the one above", "MAKO l'agrandit vers celle du dessus", "MAKO skaliert sie auf die obige hoch", "MAKO 将其放大到上面的分辨率", "MAKO が上の解像度に拡大します"),
 "Gamescope la sube a la de arriba": ("Gamescope upscales it to the one above", "Gamescope l'agrandit vers celle du dessus", "Gamescope skaliert sie auf die obige hoch", "Gamescope 将其放大到上面的分辨率", "Gamescope が上の解像度に拡大します"),
+"Cerrar": ("Close", "Fermer", "Schließen", "关闭", "閉じる"),
+"Página": ("Page", "Page", "Seite", "翻页", "ページ"),
+"Sección": ("Section", "Section", "Bereich", "区域", "セクション"),
+"Ocultar el hub": ("Hide the hub", "Masquer le hub", "Hub ausblenden", "隐藏中心面板", "ハブを隠す"),
+"Mando: el botón central abre el hub": ("Controller: the central button opens the hub", "Manette : le bouton central ouvre le hub", "Controller: Die mittlere Taste öffnet den Hub", "手柄：中央按钮打开中心面板", "コントローラー：中央ボタンでハブを開く"),
+"Sobre un juego o un vídeo, el botón central del mando abre el hub y lo cierra. Se navega con la cruceta o el stick, A elige, B vuelve, LB y RB cambian de parte o de pestaña. Mientras está abierto el juego no recibe el mando; al cerrarlo lo recupera.": ("Over a game or a video, the controller's central button opens and closes the hub. Move with the D-pad or the stick, A chooses, B goes back, LB and RB switch section or tab. While it is open the game does not get the controller; it gets it back on closing.", "Sur un jeu ou une vidéo, le bouton central de la manette ouvre et ferme le hub. On se déplace avec la croix ou le stick, A choisit, B revient, LB et RB changent de section ou d'onglet. Tant qu'il est ouvert, le jeu ne reçoit pas la manette ; il la récupère à la fermeture.", "Über einem Spiel oder Video öffnet und schließt die mittlere Taste des Controllers den Hub. Navigiert wird mit dem Steuerkreuz oder dem Stick, A wählt, B geht zurück, LB und RB wechseln Bereich oder Reiter. Solange er offen ist, bekommt das Spiel den Controller nicht; beim Schließen bekommt es ihn zurück.", "在游戏或视频上，手柄的中央按钮可打开和关闭中心面板。用十字键或摇杆移动，A 选择，B 返回，LB 和 RB 切换区域或标签页。面板打开时游戏收不到手柄输入；关闭后恢复。", "ゲームや動画の上で、コントローラーの中央ボタンでハブを開閉します。十字キーかスティックで移動し、A で選択、B で戻る、LB と RB でセクションやタブを切り替えます。開いている間、ゲームはコントローラーの入力を受け取らず、閉じると戻ります。"),
+"Botón para elegir": ("Button to choose", "Bouton pour choisir", "Taste zum Auswählen", "确认按钮", "決定ボタン"),
+"A, el de abajo": ("A, the bottom one", "A, celui du bas", "A, die untere", "A，下方的键", "A（下のボタン）"),
+"B, el de la derecha": ("B, the right one", "B, celui de droite", "B, die rechte", "B，右侧的键", "B（右のボタン）"),
+"El de la derecha es como en Nintendo; el otro vuelve atrás.": ("The right one is the Nintendo way; the other one goes back.", "Celui de droite, c'est comme chez Nintendo ; l'autre revient en arrière.", "Die rechte ist wie bei Nintendo; die andere geht zurück.", "右侧键是任天堂的方式；另一个键用于返回。", "右のボタンは任天堂式です。もう一方で戻ります。"),
+"el mando ya no abre el hub": ("the controller no longer opens the hub", "la manette n'ouvre plus le hub", "der Controller öffnet den Hub nicht mehr", "手柄不再打开中心面板", "コントローラーではハブを開かなくなりました"),
+"el botón central del mando abre el hub": ("the controller's central button opens the hub", "le bouton central de la manette ouvre le hub", "die mittlere Taste des Controllers öffnet den Hub", "手柄的中央按钮会打开中心面板", "コントローラーの中央ボタンでハブが開きます"),
+"B elige y A vuelve atrás": ("B chooses and A goes back", "B choisit et A revient en arrière", "B wählt und A geht zurück", "B 选择，A 返回", "B で決定、A で戻る"),
+"A elige y B vuelve atrás": ("A chooses and B goes back", "A choisit et B revient en arrière", "A wählt und B geht zurück", "A 选择，B 返回", "A で決定、B で戻る"),
 }
 
 from traducciones_ru import RU
