@@ -73,13 +73,26 @@ int main(int argc, char **argv) {
     CHECK(saverLimit(lim) == 0, "with neither, no limit");
   }
   Choice b;
-  CHECK(behindOf(b) == kOwn, "an elegant one covers, with its own ground");
+  CHECK(behindOf(b) == kWindows, "(2.2) your windows behind, unless chosen: an elegant one too");
+  b.behind = kOwn;
+  CHECK(behindOf(b) == kOwn, "or with its own ground, chosen");
+  b.behind = kAuto;
   b.mode = "cats";
   CHECK(behindOf(b) == kWindows, "the kittens go about on the windows");
   b.behind = kSystem;
   CHECK(behindOf(b) == kSystem, "or over the system's wallpaper");
   b.mode = "pipes";
   CHECK(behindOf(b) == kOwn && folkOf("pipes") == 5 && !find("pipes")->elegant && find("pipes")->covers, "the pipes cover the screen, though they are downloaded");
+  {   /* (2.2) what was chosen behind each scene, kept apart; an old line, without it, is read as before */
+    Choice k;
+    k.behinds = {{"bubbles", kOwn}, {kX, kBlack}};
+    const Choice r = parse(lineOf("K", k)).at("K");
+    CHECK(behindKept(r, "bubbles") == kOwn && behindKept(r, kX) == kBlack && behindKept(r, "snow") == kAuto, "the scenes' own, there and back");
+    const Choice old = parse("K\t1\t5\tsnow\t\t1\t100\t100\t3").at("K");
+    CHECK(old.behind == kSystem && old.behinds.empty(), "a line of 2.1, without them");
+    const std::map<std::string, int> onlyCats = {{"cats", kBlack}};
+    CHECK(parse("K\t1\t5\tsnow\t\t1\t100\t100\t0\tnothing=2,snow=99,cats=4,=,,stars").at("K").behinds == onlyCats, "only what makes sense");
+  }
   Choice on;
   on.on = true, on.after = 5;
   CHECK(!starts(on, {299, false, false}) && starts(on, {300, false, false}) && !starts(on, {900, true, false}) && !starts(on, {900, false, true}) && !starts(Choice{}, {900, false, false}), "when it comes out");

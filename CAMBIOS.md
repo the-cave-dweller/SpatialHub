@@ -29,6 +29,36 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Sale con la 2.2 (era la rama `columna-vista`): Efectos y Fondos en una columna a la izquierda, con la vista previa siempre puesta; «Tus ventanas» detrás de cada salvapantallas
+
+- Rodolfo: «find a way for the preview to be on by default there and integrated to the other options, like the options being
+  moved to the left side and a back buttonn for the general hub same as effects, actually restructure both to be like that, no
+  more preview button, all in a left panel». **Efectos** y **Fondos** se abren ya en la columna de la izquierda, y el resto de
+  la pantalla es su vista previa, sin casilla «Vista previa»:
+  - **Arriba de la columna**, el botón **«‹ Hub»** (como el «‹ Juegos» de la tarjeta) vuelve a la pestaña que estaba abierta
+    antes; en los efectos de un juego abiertos desde su carátula dice «‹ Juegos». La B del mando hace lo mismo. Al lado, el
+    nombre de la página. Al pasar a otra pestaña (o con LB/RB del mando) el panel vuelve entero y la vista previa se quita.
+  - **Efectos**: sobre el 3D de un juego o de un vídeo, el visor lo pinta con sus efectos y la raya de antes/después, como
+    antes con la casilla. Sin sesión, una nota lo dice arriba y lo que se cambia se guarda igual. La «Vista de profundidad» de
+    ShaderHub sigue en su interruptor, dentro de la columna. Las **fuentes públicas**, que antes solo estaban en el panel ancho,
+    van en la columna en una sección plegable.
+  - **Fondos**: con el salvapantallas encendido y listo, sale debajo y cambia con lo que se elige; apagado, se ve el escritorio
+    con su fondo. Si falta algo (descargar la escena, elegir el vídeo) una nota lo dice. Con más de un monitor, una fila
+    **«Monitor»** arriba hace lo de sus botones de la barra (que en la columna no se ven): el hub pasa a ese monitor. Al
+    pasar, el hub volvía abierto en Efectos (`--pestana` llegaba hasta la 5): ahora vuelve en Fondos.
+  - El panel en una ventana (`ODYSSEYVK_PANEL_VENTANA=1`) sigue con Efectos en dos mitades.
+- **Arreglado** de paso: con «Perfiles de juegos» plegado no se veían «Tipo de efecto», el interruptor «Efectos» ni la lista
+  (seguían ocupando su sitio, en blanco): una sección plegada esconde todo hasta la siguiente, y la lista no llevaba la suya.
+  Los perfiles y «Juegos con lo suyo» van ahora después de la lista. A quien tenía los perfiles desplegados no le pasaba.
+- Rodolfo: «make your window toggle the default for any screensaver unless changed». **«Detrás: Tus ventanas»** es ahora el de
+  fábrica en todas las escenas (antes las que tienen fondo propio, como las burbujas, tapaban la pantalla con él). Lo que se
+  elige a mano se respeta y **se recuerda por escena**: cambiar de escena y volver ya no lo devuelve al de fábrica (un décimo
+  campo en `~/.config/spatialhub/screensaver`; la 2.1 lo lee y lo deja).
+- PROBADO con `odysseyvk ctl hud` en un HOME aparte (español, inglés y ruso; con y sin sesión; la página «Otros efectos»; las
+  fuentes desplegadas; la lista de monitores abierta; el panel en ventana) y `tools/prueba_screensavers.cpp` (28 bien). SIN
+  PROBAR en el panel de verdad (había un vídeo 3D abierto): el ir y volver con «‹ Hub», la fila «Monitor» y el salvapantallas
+  debajo de la columna.
+
 ## Versión 2.1: el mando en todo el escritorio, el seguimiento de la cabeza 20 veces más ligero y los paquetes compilados (v2.1)
 
 - Rodolfo, con todo ya en GitHub y el panel diciendo «2.0, al día»: «pero ya no es versión 2, avánzala». `VERSION` pasa a

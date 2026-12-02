@@ -23,7 +23,7 @@ constexpr int kAbi = 1;   /* of what head.glsl gives them: the folder they are i
 struct One {
   const char *id;
   bool elegant;   /* it goes inside the program */
-  bool covers;    /* it covers the screen with a ground of its own, unless something else is chosen; the others go about on the windows */
+  bool covers;    /* it has a ground of its own that covers the screen («El suyo»); the others are drawn only over what is behind */
   int folk;       /* what the program moves for it: 0 nothing, 1 penguins, 2 rodents, 3 kittens, 4 only the ones that peek (penguins.h), 5 pipes (pipes.h), 6 toasters,
                      which are solids (toasters.h): they have a second file */
 };
@@ -62,13 +62,21 @@ struct Choice {
   bool loop = true;
   int many = 100, speed = 100;    /* percent: how many there are, and how fast they go */
   int behind = kAuto;
+  std::map<std::string, int> behinds;   /* (2.2) what was chosen by hand behind each scene (and kX): changing scene and coming back keeps it */
 };
 inline bool isVideo(const Choice &c) { return c.mode == kVideo || c.mode == kWallpaper; }
-/* what is behind it, out of what was chosen. The pipes need the place of the picture for themselves */
+/* what is behind it, out of what was chosen. The pipes need the place of the picture for themselves. (2.2) Unless one was chosen, your windows, for
+   every one of them (Rodolfo: «make your window toggle the default for any screensaver unless changed»); before, those with a ground of their own
+   covered the screen with it */
 inline int behindOf(const Choice &c) {
   const One *o = find(c.mode);
   if (c.behind > kAuto && c.behind < kBehinds) return c.behind == kSystem && o && o->folk == 5 ? (int)kOwn : c.behind;
-  return o && o->covers ? kOwn : kWindows;
+  return kWindows;
+}
+/* (2.2) the one chosen by hand for that scene before, or kAuto */
+inline int behindKept(const Choice &c, const std::string &mode) {
+  const auto it = c.behinds.find(mode);
+  return it == c.behinds.end() ? (int)kAuto : it->second;
 }
 
 /* ---- what is kept, one line per monitor (its key, pantallas::keyOf): fields between tabs ---- */
@@ -77,9 +85,29 @@ inline std::string clean(std::string s) {
     if (c == '\t' || c == '\n' || c == '\r') c = ' ';
   return s;
 }
+/* (2.2) «bubbles=2,xsaver=4»: the tenth field; a version before 2.2 reads the first nine and leaves it */
+inline std::string behindsText(const std::map<std::string, int> &m) {
+  std::string t;
+  for (const auto &[id, b] : m) t += (t.empty() ? "" : ",") + clean(id) + "=" + std::to_string(b);
+  return t;
+}
+inline std::map<std::string, int> behindsOf(const std::string &t) {
+  std::map<std::string, int> m;
+  size_t from = 0;
+  while (from < t.size()) {
+    const size_t end = std::min(t.find(',', from), t.size()), eq = t.find('=', from);
+    if (eq < end) {
+      const std::string id = t.substr(from, eq - from);
+      const int b = std::atoi(t.c_str() + eq + 1);
+      if ((find(id) || id == kX) && b > kAuto && b < kBehinds) m[id] = b;
+    }
+    from = end + 1;
+  }
+  return m;
+}
 inline std::string lineOf(const std::string &key, const Choice &c) {
   return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + std::to_string(c.after) + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.many) + "\t" +
-         std::to_string(c.speed) + "\t" + std::to_string(c.behind);
+         std::to_string(c.speed) + "\t" + std::to_string(c.behind) + "\t" + behindsText(c.behinds);
 }
 inline std::map<std::string, Choice> parse(const std::string &text) {
   std::map<std::string, Choice> out;
@@ -101,6 +129,7 @@ inline std::map<std::string, Choice> parse(const std::string &text) {
     c.on = f[1] == "1", c.after = number(f[2], 1, 240, 5), c.mode = f[3], c.file = f[4], c.loop = f[5] != "0";
     c.many = number(f[6], kLeast, kMost, 100), c.speed = number(f[7], kLeast, kMost, 100);
     c.behind = std::max(0, std::min((int)kBehinds - 1, std::atoi(f[8].c_str())));
+    if (f.size() > 9) c.behinds = behindsOf(f[9]);
     if (!find(c.mode) && c.mode != kVideo && c.mode != kWallpaper && c.mode != kX) c.mode = "bubbles";
     out[f[0]] = c;
   }
