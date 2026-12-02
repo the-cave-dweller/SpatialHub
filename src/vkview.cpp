@@ -4899,6 +4899,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   std::fflush(stdout);
 
   double t0 = glfwGetTime(), clock = t0, lastPoll = 0.0, ultimoAviso = 0.0, ultimoRastreo = 0.0;
+#ifdef HAVE_OPENCV
+  EyePose desktopMotionPose;
+#endif
 #ifdef HAVE_CAPTURE
   uint64_t captureCountAtLog = cap.frameCount();
 #endif
@@ -9920,6 +9923,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (!ui.ojoBasePuesto) {
       ui.ojoBasePuesto = true;
       ui.ojoBase = EyePose{opts.eyeX, opts.eyeY, opts.eyeZ};
+#ifdef HAVE_OPENCV
+      desktopMotionPose = ui.ojoBase;
+#endif
     }
     bool fresco = false;
 #ifdef HAVE_OPENCV
@@ -9984,6 +9990,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (fresco && !opts.trackFixed && !frozen) {
         const TrackSample &m = fs.sample;
         double x = m.panelCentimetres[0], y = m.panelCentimetres[1], z = m.panelCentimetres[2];
+        const auto panelEye = [&](double cameraX, double cameraY) {
+          // The tracker measures from the centre upwards; the lens uses the top edge with Y down.
+          return EyePose{(opts.trackFlipX ? -cameraX : cameraX) + opts.trackOffsetX,
+                         altoCm * 0.5 - (opts.trackFlipY ? -cameraY : cameraY) + opts.trackOffsetY,
+                         z + opts.trackOffsetZ};
+        };
+        // Aim the lens ahead without extrapolating the position of the desktop's layers.
+        if (opts.desktop) desktopMotionPose = panelEye(x, y);
         /* Anticipation of the head: Leia's weaver computes the lattice for where the eyes will be when the frame reaches the
            panel. One sample per camera frame (`good` goes up with each one; the held poses are not measurements), carried to
            this frame plus ODYSSEYVK_ANTICIPACION milliseconds (head_predictor.h). The distance is not anticipated: it is the
@@ -10021,15 +10035,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             y = predictY.at(now, y, kAnticipacion / 1000.0);
           }
         }
-        if (opts.trackFlipX) x = -x;
-        if (opts.trackFlipY) y = -y;
-        EyePose e;
-        e.x = x + opts.trackOffsetX;
-        /* our lattice measures y downwards from the top edge, and the hub's transform gives it upwards from the panel's
-           centre: the two frames coincide right at the nominal pose (8.3916 cm) */
-        e.y = altoCm * 0.5 - y + opts.trackOffsetY;
-        e.z = z + opts.trackOffsetZ;
-        ui.ojoBase = e;
+        ui.ojoBase = panelEye(x, y);
       }
       /* Motion parallax (v0.67): on moving the head, what is near slides against what is far. It is the strongest depth cue
          there is after that of the two eyes, and until now the tracking only served to aim each view at its eye: the
@@ -10073,9 +10079,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           // Desktop vertical movement follows the same slider, with a soft limit below the horizontal one.
           const double mostV = opts.desktop ? attract::kDesktopVerticalLimit * most : 0.0;
           const double verticalGain = opts.desktop ? attract::kDesktopVerticalGain * std::fabs(paralaje) : 0.0;
-          const double vSuave = upDown.step(fresco && !opts.trackFixed, ui.ojoBase.y, ui.ojoBase.z, verticalGain, mostV, dtp);
+          const EyePose &motionPose = opts.desktop ? desktopMotionPose : ui.ojoBase;
+          const double vSuave = upDown.step(fresco && !opts.trackFixed, motionPose.y, motionPose.z, verticalGain, mostV, dtp);
           if (fresco && !opts.trackFixed) {
-            const double x = ui.ojoBase.x;
+            const double x = motionPose.x;
             /* (2.4.1) the rest from the first face seen: from the first frame it was 0, before the camera had a face, and the desktop started
                a view off to the side, sliding back for 45 s (see attract::UpDown) */
             if (!reposoListo) xReposo = x, reposoListo = true;
