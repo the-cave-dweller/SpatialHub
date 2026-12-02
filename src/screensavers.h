@@ -45,6 +45,14 @@ inline const One *find(const std::string &id) {
     if (id == o.id) return &o;
   return nullptr;
 }
+/* (2.2) what it takes to download, in KB (its drawing and its solids); 0 if it is not known */
+inline int kbOf(const std::string &id) {
+  static const std::map<std::string, int> k = {
+#include "screensavers_size.inc"
+  };
+  const auto it = k.find(id);
+  return it == k.end() ? 0 : it->second;
+}
 inline int elegant() { return (int)std::count_if(all().begin(), all().end(), [](const One &o) { return o.elegant; }); }
 inline int folkOf(const std::string &id) {
   const One *o = find(id);
