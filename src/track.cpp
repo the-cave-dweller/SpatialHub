@@ -146,17 +146,20 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
     if (err) *err = "el tamano de deteccion ha de ser multiplo de 32";
     return false;
   }
-  /* (2.0) OpenCV's pool (TBB on Arch) in four threads. With its default, one per logical CPU, the 31 helpers stayed
+  /* (2.0) OpenCV's pool (TBB on Arch) in two threads. With its default, one per logical CPU, the 31 helpers stayed
      spinning between camera frames. MEASURED on 2 Dec in the installed Full 3D (9950X3D, 32 threads): 974 % CPU in the
      process, 31 threads at ~30 % each, a third of it in the kernel and ~25,000 involuntary switches per second each, for
      two YuNet passes per frame at 60 fps; next to it the hub's covers had 81 late frames in 17 s. The same work apart
      (a saved camera frame, 448x320, 60 fps), CPU and median per frame: 32 threads 975 % and 6.9 ms; 6 threads 181 % and
-     5.6 ms; 4 threads 119 % and 5.2 ms; 2 threads 80 % and 6.7 ms; 1 thread 70 % and 11.8 ms. OPENCV_FOR_THREADS_NUM
-     sets another number without rebuilding (1 = no helpers); it is read here because OpenCV with TBB does not read it at
-     start (MEASURED: with =4 it stayed at 32). */
+     5.6 ms; 4 threads 119 % and 5.2 ms; 2 threads 80 % and 6.7 ms; 1 thread 70 % and 11.8 ms. In one thread a frame is
+     ~10.3 ms of work (decoding 1.3, each view's YuNet 4.3): every helper beyond the second adds more waiting than it saves
+     (a later round: 4 threads 95 % and 4.1 ms, 2 threads 66 % and 5.6 ms; the two views at once, one thread each, 62 % and
+     6.2 ms). Two keep the frame as quick as it was with 32. OPENCV_FOR_THREADS_NUM sets another number without
+     rebuilding (1 = no helpers); it is read here because OpenCV with TBB does not read it at start (MEASURED: with =4 it
+     stayed at 32). */
   static const bool openCvThreads = [] {
     const char *e = std::getenv("OPENCV_FOR_THREADS_NUM");
-    cv::setNumThreads(e && *e ? std::max(1, std::atoi(e)) : std::min(4, std::max(1, cv::getNumberOfCPUs())));
+    cv::setNumThreads(e && *e ? std::max(1, std::atoi(e)) : std::min(2, std::max(1, cv::getNumberOfCPUs())));
     /* to stderr: headstream's stdout is the panel's pipe of poses */
     std::fprintf(stderr, "[rastreo] OpenCV in %d threads\n", cv::getNumThreads());
     return true;
@@ -203,10 +206,13 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
   const int rw = (int)std::lround((double)w * escala), rh = (int)std::lround((double)h * escala);
   const double factor = 1.0 / escala;
 
+  /* (2.0) shrunk while still grey and then made BGR in its place: the same bytes as converting first (checked, 300 frames)
+     with a third of the pixels to resize and half the ones to convert (0.20 -> 0.09 ms per view) */
   auto lienzoDe = [&](const cv::Mat &gris) {
-    cv::Mat bgr, lienzo(set.detectHeight, set.detectWidth, CV_8UC3, cv::Scalar(114, 114, 114));
-    cv::cvtColor(gris, bgr, cv::COLOR_GRAY2BGR);
-    cv::resize(bgr, lienzo(cv::Rect(0, 0, rw, rh)), cv::Size(rw, rh));
+    cv::Mat small, lienzo(set.detectHeight, set.detectWidth, CV_8UC3, cv::Scalar(114, 114, 114));
+    cv::resize(gris, small, cv::Size(rw, rh));
+    cv::Mat inside = lienzo(cv::Rect(0, 0, rw, rh));
+    cv::cvtColor(small, inside, cv::COLOR_GRAY2BGR);
     return lienzo;
   };
   auto correr = [&](const cv::Mat &lienzo, cv::Mat &salida) {
