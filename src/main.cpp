@@ -2765,7 +2765,27 @@ static int cmdService(int argc, char **argv) {
    paquete», «uno por push». It is used when it is that commit's, its checksum holds, every library its programs ask for is on this
    computer (ldconfig) and its odysseyvk answers with its version. ODYSSEYVK_COMPILAR=1: always build. ODYSSEYVK_PAQUETES_URL: another
    place to look for them (tests: file:///folder) */
-static std::string prebuiltPackage(const std::string &fuente, std::string *why) {
+/* (2.0) the graphics card's maker, by its PCI vendor: "nvidia", "amd", or "" */
+static std::string gpuMaker() {
+  std::string out;
+  for (int k = 0; k < 8; k++) {
+    std::string v;
+    readSmallFile("/sys/class/drm/card" + std::to_string(k) + "/device/vendor", v);
+    v = strTrim(v);
+    if (v == "0x10de") return "nvidia";
+    if (v == "0x1002") out = "amd";
+  }
+  return out;
+}
+/* (2.0) a pacman package name, and nothing else (it goes into a root command line) */
+static bool packageName(const std::string &p) {
+  if (p.empty() || p.size() > 64) return false;
+  for (char c : p)
+    if (!std::isalnum((unsigned char)c) && c != '-' && c != '_' && c != '.' && c != '+') return false;
+  return true;
+}
+
+static std::string prebuiltPackage(const std::string &fuente, std::string *why, std::vector<std::string> *install = nullptr) {
   auto no = [&](const std::string &w) {
     if (why) *why = w;
     return std::string();
@@ -2794,9 +2814,22 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why) 
   readSmallFile(out + "/prefix", prefix);
   prefix = strTrim(prefix);
   if (manifest.find("commit " + commit + "\n") == std::string::npos || prefix.empty()) return no("its manifest is not of this commit");
-  /* each library its programs ask for, among those the loader knows */
+  /* each library its programs ask for, among those the loader knows. (2.0) What is missing is installed with pacman in the same password
+     step, from the package the manifest says it comes from (Rodolfo: «sí, que lo instale»): onnxruntime in the flavour of this computer's
+     card, and only what pacman has. Without pacman, or with a library of no known package, it is built from the source */
   std::string known;
   runCapture("ldconfig -p 2>/dev/null", known);
+  std::map<std::string, std::string> from;   /* library -> the package it came from where the package was made */
+  {
+    std::istringstream lines(manifest);
+    for (std::string line; std::getline(lines, line);)
+      if (line.rfind("from ", 0) == 0) {
+        std::istringstream words(line.substr(5));
+        std::string lib, pkg;
+        if (words >> lib >> pkg) from[lib] = pkg;
+      }
+  }
+  std::vector<std::string> wanted;
   std::istringstream lines(manifest);
   for (std::string line; std::getline(lines, line);) {
     if (line.rfind("needs ", 0) != 0) continue;
@@ -2811,11 +2844,25 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why) 
           std::printf("[actualizar] the package goes without %s (%s is not on this computer)\n", program.c_str(), lib.c_str());
           break;
         }
-        return no(program + " needs " + lib + ", which is not on this computer");
+        const auto f = from.find(lib);
+        if (f == from.end() || !install) return no(program + " needs " + lib + ", which is not on this computer");
+        std::string pkg = f->second;
+        if (pkg.rfind("onnxruntime", 0) == 0) {
+          const std::string maker = gpuMaker();
+          pkg = maker == "nvidia" ? "onnxruntime-cuda" : maker == "amd" ? "onnxruntime-rocm" : "onnxruntime-cpu";
+        }
+        if (std::find(wanted.begin(), wanted.end(), pkg) == wanted.end()) wanted.push_back(pkg);
       }
   }
-  std::string answer;
-  if (runCapture(comilla(out + "/raiz" + prefix + "/bin/odysseyvk") + " --version 2>&1", answer) != 0 || answer.find(version) == std::string::npos)
+  if (!wanted.empty()) {
+    std::string said;
+    if (runCapture("command -v pacman 2>&1", said) != 0) return no("missing libraries, and there is no pacman to install them");
+    for (const std::string &pkg : wanted)
+      if (!packageName(pkg) || runCapture("pacman -Si " + pkg + " > /dev/null 2>&1", said) != 0) return no("missing libraries, and pacman has no " + pkg);
+    *install = wanted;
+  }
+  std::string answer;   /* (with libraries still to install it cannot start yet: what the loader knows was checked above) */
+  if (wanted.empty() && (runCapture(comilla(out + "/raiz" + prefix + "/bin/odysseyvk") + " --version 2>&1", answer) != 0 || answer.find(version) == std::string::npos))
     return no("its odysseyvk does not start here: " + strTrim(answer));
   return out;
 }
@@ -2864,11 +2911,14 @@ static int cmdActualizar(int argc, char **argv) {
     }
   }
   /* (2.0) the package of this commit, when it fits this computer: no build (tools/paquete.sh) */
-  std::string why;
-  const std::string paquete = prebuiltPackage(fuente, &why);
+  std::string why, depsList;
+  std::vector<std::string> deps;   /* (2.0) what pacman installs for it, in the same password step */
+  const std::string paquete = prebuiltPackage(fuente, &why, &deps);
+  for (const std::string &d : deps) depsList += (depsList.empty() ? "" : " ") + d;
   if (paquete.empty()) std::printf("[actualizar] built from the source: %s\n", why.c_str());
-  else std::printf("[actualizar] prebuilt package, checked: %s\n", paquete.c_str());
-  orden = "cd " + comilla(fuente) + " && ODYSSEYVK_SUDO=pkexec bash ./install.sh" + (paquete.empty() ? std::string() : " --prebuilt " + comilla(paquete));
+  else std::printf("[actualizar] prebuilt package, checked: %s%s%s\n", paquete.c_str(), deps.empty() ? "" : " · and pacman installs ", depsList.c_str());
+  orden = "cd " + comilla(fuente) + " && ODYSSEYVK_SUDO=pkexec bash ./install.sh" +
+          (paquete.empty() ? std::string() : " --prebuilt " + comilla(paquete) + (deps.empty() ? std::string() : " --deps " + comilla(depsList)));
   if (soloBajar && !paquete.empty()) {
     std::printf("[actualizar] (solo bajar) the package would be installed: %s\n", orden.c_str());
     return 0;
@@ -2894,21 +2944,47 @@ static int cmdActualizar(int argc, char **argv) {
     return 1;
   }
   const bool sirviendo = service::active();
-  if (sirviendo) {
+  auto aside = [&] {   /* the service stops before the password: the desktop, flat */
+    if (!sirviendo || !service::active()) return;
     std::printf("[actualizar] the service stops before the password: the desktop, flat, so that pkexec's window is seen\n");
     std::fflush(stdout);
     service::stop();
     for (int k = 0; k < 20 && service::active(); k++) ::usleep(250000);
     ::sleep(1);   /* the viewer gives the monitor back in 2D as it closes */
-  }
+  };
+  auto back = [&](const char *why2) {
+    if (!sirviendo || service::active()) return;
+    std::string e;
+    std::printf("[actualizar] %s: the service starts again%s\n", why2, service::start(&e) ? "" : (": " + e).c_str());
+  };
+  aside();
   /* with the service stopped this is a desktop notification: it does not cover the password's window */
-  avisoPropio(idioma::tr("Se pide tu clave para instalar"), {idioma::tr("El 3D se aparta mientras tanto: vuelve solo al terminar.")}, 8);
+  std::vector<std::string> said = {idioma::tr("El 3D se aparta mientras tanto: vuelve solo al terminar.")};
+  if (!deps.empty()) said.push_back(idioma::trf("Se instalan también: {}", {depsList}));
+  avisoPropio(idioma::tr("Se pide tu clave para instalar"), said, 8);
   std::printf("[actualizar] %s\n", orden.c_str());
-  if (std::system(orden.c_str()) != 0) {
-    if (sirviendo && !service::active()) {
-      std::string e;
-      std::printf("[actualizar] not installed: the service starts again%s\n", service::start(&e) ? "" : (": " + e).c_str());
+  const int rcInstall = std::system(orden.c_str());
+  if (rcInstall != 0 && !paquete.empty() && WIFEXITED(rcInstall) && WEXITSTATUS(rcInstall) == 3) {
+    /* (2.0) pacman could not install what the package needs (install.sh's exit 3): built from the source, with the 3D back meanwhile, and
+       the password asked again */
+    std::printf("[actualizar] pacman could not install %s: built from the source\n", depsList.c_str());
+    back("building");
+    std::printf("[actualizar] %s\n", compilar.c_str());
+    if (std::system(compilar.c_str()) != 0) {
+      avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo compilar."), idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
+      return 1;
     }
+    aside();
+    avisoPropio(idioma::tr("Se pide tu clave para instalar"), {idioma::tr("El 3D se aparta mientras tanto: vuelve solo al terminar.")}, 8);
+    orden = "cd " + comilla(fuente) + " && ODYSSEYVK_SUDO=pkexec bash ./install.sh";
+    std::printf("[actualizar] %s\n", orden.c_str());
+    if (std::system(orden.c_str()) != 0) {
+      back("not installed");
+      avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo compilar o instalar."), idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
+      return 1;
+    }
+  } else if (rcInstall != 0) {
+    back("not installed");
     avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo compilar o instalar."), idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
     return 1;
   }

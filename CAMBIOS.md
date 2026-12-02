@@ -175,6 +175,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Para que el paquete precompilado le sirva a más gente: el README pide ahora también `opencv` (sin ella no hay seguimiento de la
   cabeza, y el paquete la lleva), y la ventana de ajustes con Qt es opcional también en el paquete: si falta Qt6, se instala sin
   ella en vez de compilar. Arch trae las mismas versiones que tu CachyOS (OpenSSL 4.1, OpenCV 5.1, onnxruntime 1.29, mpv 0.42).
+- **Lo que le falte al paquete, con pacman.** «¿Hago que el updater instale con pacman lo que le falte para usar el paquete?» —
+  «Sí, que lo instale». El manifiesto del paquete dice ahora de qué paquete de pacman sale cada biblioteca (en tu equipo: opencv,
+  qt6-base, onnxruntime-cuda, mpv…). Si al usuario le falta alguna, `odysseyvk update` la instala con
+  `pacman -S --needed --noconfirm` en el mismo paso de la clave, y el aviso de la clave dice cuáles. onnxruntime va en el sabor
+  de su tarjeta: `onnxruntime-cuda` con NVIDIA, `onnxruntime-rocm` con AMD, `onnxruntime-cpu` sin ninguna. Si no hay pacman, o
+  pacman no tiene el paquete, se compila como siempre; y si pacman falla al instalar, se compila y se vuelve a pedir la clave.
+  Probado en un HOME aparte con paquetes alterados: una biblioteca que pacman tiene, la de onnxruntime (eligió cuda: tu tarjeta
+  es NVIDIA), solo Qt (se instala sin su ventana) y un paquete que pacman no tiene (compila). No se instaló nada de verdad.
 - Para la notificación que parpadeó («mi notificación parpadeó», «de serein»): MEDIDO, no entra en la lista de ventanas de KWin
   (3 minutos vigilando, siempre las mismas 15), así que no movía las demás; en esos minutos el visor contó una vez «1 vídeo». El
   Full 3D mode dice ahora en el registro cuándo toma algo por un vídeo (con su caja y su ventana) y qué ventanas entran y salen
