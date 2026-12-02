@@ -734,6 +734,8 @@ Valores leer() {
   v.full3d = si(de("full3d"), false);   /* (2.0) */
   v.full3dOptions = desk3d::options(ajuste::leerServeConf());
   v.hubCursor = si(de("cursor_3d"), true);
+  v.cursorEstilo = de("cursor_3d") == "mando" ? 2 : v.hubCursor ? 1 : 0;
+  if (v.cursorEstilo == 2) v.hubCursor = true;
   v.hudPlano = si(de("hud_plano"), true);
   v.fpsJuego = si(de("fps_juego"), true);
   v.capaTope = std::max(0, std::min(240, std::atoi(de("capa_fps_tope").c_str())));
@@ -5911,9 +5913,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     /* (v1.59) Rodolfo: «add a setting for normal or overlay cursor in settings» */
     Hud::ItemPanel cu;
     cu.tipo = Hud::ItemPanel::Opciones, cu.rotulo = idioma::tr("Cursor sobre el hub");
-    cu.opciones = {idioma::tr("Normal"), idioma::tr("Del hub, en 3D")};
-    cu.elegido = v.hubCursor ? 1 : 0;
-    cu.ayuda = idioma::tr("El del hub es más grande, del color del modo y sale de la pantalla sobre el 3D; el normal es el del escritorio. Se nota al momento.");
+    /* (2.0) Rodolfo: «en las settings de puntero, pon visualmente el del sistema, el del hub y el del gamepad, para que el usuario elija»:
+       each one with its picture beside it */
+    cu.opciones = {idioma::tr("Del sistema"), idioma::tr("Del hub"), idioma::tr("Del mando")};
+    cu.cursores = true;
+    cu.elegido = v.cursorEstilo;
+    cu.ayuda = idioma::tr("El del sistema es el del escritorio; el del hub es más grande, del color del modo y sale de la pantalla sobre el 3D; el del mando es el redondo que mueve el stick derecho. Se nota al momento.");
     pon(cu, "cursor_3d");
     /* (1.98) the controller (gamepad.h): on both monitors, the 3D one's hub and ShaderHub's pill */
     Hud::ItemPanel md;
@@ -6656,10 +6661,10 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("wall:", 0) == 0) return applyWallpaper(id.substr(5), sub, frac, soltado, aviso);   /* (v1.96) */
-  if (id == "cursor_3d") {   /* (v1.59): the viewer, the service and this panel look at serve.conf */
-    if (sub != 0 && sub != 1) return false;
-    if (!fija(id, sub == 1 ? "si" : "no")) return false;
-    if (aviso) *aviso = idioma::tr(sub == 1 ? "Cursor: el del hub" : "Cursor: el del escritorio");
+  if (id == "cursor_3d") {   /* (v1.59): the viewer, the service and this panel look at serve.conf; (2.0) and the controller's */
+    if (sub < 0 || sub > 2) return false;
+    if (!fija(id, sub == 2 ? "mando" : sub == 1 ? "si" : "no")) return false;
+    if (aviso) *aviso = sub == 2 ? idioma::tr("Cursor: el del mando") : sub == 1 ? idioma::tr("Cursor: el del hub") : idioma::tr("Cursor: el del escritorio");
     return true;
   }
   if (id == "full3d") {   /* (2.0): the service looks at serve.conf */

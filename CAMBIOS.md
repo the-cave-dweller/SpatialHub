@@ -355,6 +355,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **Sin sesión, el botón central abre el hub**: el servicio escucha el mando (sin quedárselo) y abre el panel con el mando,
   en Juegos (su carrusel; con un juego en marcha, solo ese). Con una sesión responde el visor y con el panel abierto, el
   panel; recién cerrado con ese mismo botón, no se vuelve a abrir. SIN PROBAR: el servicio de esta rama no está instalado.
+- **El cursor, a elegir viéndolo.** Rodolfo: «en las settings de puntero, pon visualmente el del sistema, el del hub y el del
+  gamepad, para que el usuario elija, en ajustes». Ajustes → Interfaz → «Cursor sobre el hub» tiene ahora tres opciones, cada
+  una con su dibujo al lado: **del sistema** (la flecha del escritorio), **del hub** (la grande, del color del modo, tejida en
+  3D) y **del mando** (el redondo que mueve el stick derecho en el panel), que también vale para el ratón sobre el hub y el
+  panel (`cursor_3d = mando`; sobre el 3D no va tejido). Visto con `ctl hud`.
 - **Los paneles que abre el servicio se recogen al cerrarse**: el del botón central (y el de la bandeja y su atajo) quedaban
   como `<defunct>` bajo el servicio; VISTO en el tuyo el 1 de diciembre, tres del botón central de las 21:46 y 21:48.
 - **Y es siempre el botón de arriba**: `xpad` (Xbox) da X e Y al revés que la norma del núcleo (la de PlayStation y

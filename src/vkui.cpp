@@ -694,6 +694,21 @@ bool Hud::buildAtlas(std::string *err) {
            &icoChevronIzq_);
     dibujo([&](float x, float y) { return std::min(distSegmento(x, y, 24, 12, 42, 32), distSegmento(x, y, 42, 32, 24, 52)) - 3.6f; },
            &icoChevronDer_);
+    /* (2.0) the desktop's arrow, filled, and the same one 3 points fatter for its dark edge: the cursor's choice in Ajustes */
+    {
+      static const float v[7][2] = {{16, 6}, {16, 50}, {26.5f, 40}, {34, 57}, {41, 54}, {33.5f, 37.5f}, {47, 37.5f}};
+      auto flecha = [&](float x, float y) {
+        float d = 1e9f;
+        bool in = false;
+        for (int i = 0, j = 6; i < 7; j = i++) {
+          d = std::min(d, distSegmento(x, y, v[i][0], v[i][1], v[j][0], v[j][1]));
+          if ((v[i][1] > y) != (v[j][1] > y) && x < (v[j][0] - v[i][0]) * (y - v[i][1]) / (v[j][1] - v[i][1]) + v[i][0]) in = !in;
+        }
+        return in ? -d : d;
+      };
+      dibujo([&](float x, float y) { return flecha(x, y); }, &icoPuntero_);
+      dibujo([&](float x, float y) { return flecha(x, y) - 3.0f; }, &icoPunteroBorde_);
+    }
     /* (1.98) the soft light of the edges' notices: full along the middle of its length and fading at its two ends, and from its centre line
        outwards. Not a stroke but a light, so its values are the light's; one lying down and one standing up */
     {
@@ -4327,8 +4342,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Opciones: {
+        /* (2.0) the cursor's: each one with its picture before its name */
+        const float pic = it.cursores ? 26.0f : 0.0f;
         float total = 6.0f;
-        for (const std::string &o : it.opciones) total += textWidth(o, 13.5f) + 26.0f;
+        for (const std::string &o : it.opciones) total += textWidth(o, 13.5f) + 26.0f + pic;
         const Rect caja{der - total, y + 10.0f, total, 34.0f};
         textoCabe(it.rotulo, izq, y + 17.0f, 15.0f, caja.x - 14.0f - izq, ink[0], ink[1], ink[2], 1.0f);
         mask9(caja, 0, R(17.0f), 0.17f, 0.175f, 0.21f, 0.98f);
@@ -4337,7 +4354,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         {
           float xe = -1.0f, we = 0.0f, xx = 3.0f;
           for (size_t k = 0; k < it.opciones.size(); k++) {
-            const float w = textWidth(it.opciones[k], 13.5f) + 26.0f;
+            const float w = textWidth(it.opciones[k], 13.5f) + 26.0f + pic;
             if ((int)k == it.elegido) xe = xx, we = w;
             xx += w;
           }
@@ -4349,14 +4366,28 @@ void Hud::dibujaPanel(int vw, int vh) {
           }
         }
         for (size_t k = 0; k < it.opciones.size(); k++) {
-          const float w = textWidth(it.opciones[k], 13.5f) + 26.0f;
+          const float w = textWidth(it.opciones[k], 13.5f) + 26.0f + pic;
           const Rect o{ox, caja.y + 3.0f, w, 28.0f};
           z.subs.push_back(o);
           const bool puesta = (int)k == it.elegido, grey = k < it.estadosOpc.size() && it.estadosOpc[k] == 2, ho = dentro && !grey && o.inside(mx_, my_);
           const float ro = realce(clv(15, kf, k), ho && !puesta), rp = anima(clv(16, kf, k), puesta ? 1.0f : 0.0f, 0.060f);
           if (ro > 0.004f) mask9(o, 0, R(14.0f), 1.0f, 1.0f, 1.0f, 0.10f * ro);
           const bool sobreAc = puesta && !marco;
-          text(it.opciones[k], o.x + o.w * 0.5f, o.y + 5.5f, 13.5f, sobreAc ? tinta[0] : ink[0], sobreAc ? tinta[1] : ink[1],
+          if (it.cursores) {   /* its picture: the desktop's white arrow, the hub's in the mode's colour, the controller's round one */
+            const Rect p{o.x + 12.0f, o.y + 4.0f, 20.0f, 20.0f};
+            const float lit = 0.75f + 0.25f * std::max(ro, rp);
+            if (k == 2) {
+              mask9({p.x + 1.0f, p.y + 1.0f, 18.0f, 18.0f}, 0, 9.0f, 0.0f, 0.0f, 0.0f, 0.45f * lit);
+              mask9({p.x + 3.5f, p.y + 3.5f, 13.0f, 13.0f}, 0, 6.5f, 1.0f, 1.0f, 1.0f, 0.96f * lit);
+              mask9({p.x + 7.0f, p.y + 7.0f, 6.0f, 6.0f}, 0, 3.0f, accent[0], accent[1], accent[2], lit);
+            } else {
+              icono(p, icoPunteroBorde_, 0.03f, 0.035f, 0.05f, 0.95f * lit);
+              if (k == 0) icono(p, icoPuntero_, 1.0f, 1.0f, 1.0f, lit);
+              else icono(p, icoPuntero_, std::min(1.0f, accent[0] * 1.15f + 0.08f), std::min(1.0f, accent[1] * 1.15f + 0.08f),
+                         std::min(1.0f, accent[2] * 1.15f + 0.08f), lit);
+            }
+          }
+          text(it.opciones[k], o.x + pic + (o.w - pic) * 0.5f, o.y + 5.5f, 13.5f, sobreAc ? tinta[0] : ink[0], sobreAc ? tinta[1] : ink[1],
                sobreAc ? tinta[2] : ink[2], grey ? 0.30f : 0.70f + 0.30f * std::max(ro, rp), true);
           ox += w;
         }
