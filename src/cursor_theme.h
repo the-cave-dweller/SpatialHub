@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -83,11 +84,12 @@ inline std::vector<std::string> names(int style) {
 /* writes the theme in `icons` (~/.local/share/icons), inheriting `inherits`; false and why if it could not */
 inline bool write(const std::string &icons, int style, const float rgb[3], const std::string &inherits, std::string *err) {
   const std::string dir = icons + "/" + nameOf(style, rgb), cur = dir + "/cursors";
-  for (const std::string &d : {icons, dir, cur})
-    if (::mkdir(d.c_str(), 0755) != 0 && errno != EEXIST) {
-      if (err) *err = d + ": " + std::strerror(errno);
-      return false;
-    }
+  std::error_code ec;
+  std::filesystem::create_directories(cur, ec);   /* the whole way (a home without ~/.local/share yet: MEASURED in the test) */
+  if (ec) {
+    if (err) *err = cur + ": " + ec.message();
+    return false;
+  }
   const std::string index = "[Icon Theme]\nName=SpatialHub " + std::string(style == 2 ? "(mando)" : "(hub)") +
                             "\nComment=The hub's cursor, for the desktop while the controller is its mouse\nInherits=" + inherits + "\n";
   auto put = [&](const std::string &path, const void *data, size_t n) {

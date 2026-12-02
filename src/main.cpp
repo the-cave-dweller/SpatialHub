@@ -7097,15 +7097,16 @@ struct DeskCursor {
       l.unlock();
       int style = 1;
       float rgb[3];
+      bool ok = true;
       if (cursortheme::parse(t, &style, rgb)) {   /* written (again) each time: inheriting the user's theme of now */
         const char *h = std::getenv("HOME");
         const char *x = std::getenv("XDG_DATA_HOME");
         const std::string icons = x && *x ? std::string(x) + "/icons" : std::string(h ? h : "") + "/.local/share/icons";
         std::string e;
-        if (!cursortheme::write(icons, style, rgb, previous, &e))
-          std::printf("[mando] the cursor's theme could not be written: %s\n", e.c_str()), std::fflush(stdout);
+        ok = cursortheme::write(icons, style, rgb, previous, &e);
+        if (!ok) std::printf("[mando] the cursor's theme could not be written (the desktop keeps its own): %s\n", e.c_str()), std::fflush(stdout);
       }
-      apply(t);
+      if (ok) apply(t);   /* a theme that is not there is never put */
       l.lock();
       put = t;
     }

@@ -370,7 +370,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     tuyo se guarda en `~/.local/state/odysseyvk/cursor-anterior` y vuelve al arrancar si quedó puesto el nuestro. «Recuerda
     considerar los cambios de tono de todos los modos»: con una sesión, el color que tiene el hub en ese momento (el visor
     lo deja cada 2 s en `acento-cursor`); sin ella, el azul del hub en el monitor 3D y el rojo de ShaderHub en los demás
-    (la pantalla activa, de KWin). PROBADO: los temas los carga libXcursor en cada tamaño. SIN PROBAR en tu escritorio.
+    (la pantalla activa, de KWin). PROBADO: los temas los carga libXcursor en cada tamaño; y con un mando falso que solo
+    pulsa R3 y `plasma-apply-cursortheme`, `kreadconfig6` y `qdbus6` de prueba: en el monitor 3D pone el azul y, al usarse
+    un ratón de verdad, vuelve el tuyo; en el otro monitor, el rojo; si quedó puesto el nuestro, al arrancar vuelve el
+    guardado. La prueba encontró que sin `~/.local/share` el tema no se escribía y aun así se pedía ponerlo: ahora crea la
+    ruta entera y nunca pide un tema que no está. SIN PROBAR con tu KDE de verdad.
 - **Los paneles que abre el servicio se recogen al cerrarse**: el del botón central (y el de la bandeja y su atajo) quedaban
   como `<defunct>` bajo el servicio; VISTO en el tuyo el 1 de diciembre, tres del botón central de las 21:46 y 21:48.
 - **Y es siempre el botón de arriba**: `xpad` (Xbox) da X e Y al revés que la norma del núcleo (la de PlayStation y
