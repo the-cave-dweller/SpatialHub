@@ -489,7 +489,7 @@ int cmdAjustes(int argc, char **argv) {
     pads = std::make_unique<Gamepads>();
     pads->confirmEast(prefs::leer().mandoDerecha);
   }
-  bool padHere = false, padPointer = false, padGiveIdle = false;   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the right stick moved the mouse pointer last (A clicks under it) */
+  bool padHere = false, padPointer = false, padGiveIdle = false, padPointerDown = false;   /* padPointerDown: A held on the pointer (a drag) */   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the right stick moved the mouse pointer last (A clicks under it) */
   double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0, padPullAt = -1.0;
   attract::Head padFace;   /* (1.98) on the 3D monitor, the cover with the focus tilts towards the face */
   bool padSeen = false, padSample = false;
@@ -913,6 +913,12 @@ int cmdAjustes(int argc, char **argv) {
           g_cierraPanel = 1;   /* the controller goes back to the game on leaving, once nothing is held */
           break;
         }
+        /* A let go with the stick's pointer: the mouse button goes up where the pointer is now (a drag ends there) */
+        if (padPointerDown && e.button == pad::A && e.kind == pad::Event::Release) {
+          ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
+          padPointerDown = false, padTouched = ov.lastTouch(), repintar = true;
+          continue;
+        }
         if (!padHere || padGiveIdle || e.kind == pad::Event::Release) continue;
         ov.touch(), padTouched = ov.lastTouch();
         if (ov.restShown()) {   /* the covers at rest go back to their place, like with the mouse */
@@ -921,15 +927,16 @@ int cmdAjustes(int argc, char **argv) {
         }
         repintar = true;
         if (!st.pad) {
-          if (padPointer && e.button == pad::A) {   /* the pointer moved with the right stick: A is its click */
-            std::printf("[mando] A: a click under the pointer at %.0f,%.0f\n", (double)st.padPointerX, (double)st.padPointerY);
+          if (padPointer && e.button == pad::A) {   /* the pointer moved with the right stick: A is its button, held while A is (it drags) */
+            std::printf("[mando] A: the button down under the pointer at %.0f,%.0f\n", (double)st.padPointerX, (double)st.padPointerY);
             std::fflush(stdout);
+            if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
             ov.ratonPrueba(1, st.padPointerX, st.padPointerY);
-            ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
-            padTouched = ov.lastTouch();
+            padPointerDown = true, padTouched = ov.lastTouch();
             continue;
           }
           if (e.button != pad::B) {   /* the ring comes back where it was, without moving yet */
+            if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY), padPointerDown = false;
             st.pad = true, st.padPointer = false, padPointer = false;
             ov.cursorHidden(true);
             continue;

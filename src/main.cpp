@@ -775,7 +775,9 @@ static int cmdHeadStream(int argc, char **argv) {
 #endif
   for (int k = 0; !g_headStop; k++) {
     if (fake) {
-      say(1, 18.0 * std::sin(k * 0.016 * 1.3), 8.0 * std::sin(k * 0.016 * 0.9), 60.0);
+      /* (1.98) up and down as a seated person moves (some 5 cm a minute were MEASURED in Rodolfo's log, v1.84): with 8 cm it went from one end
+         of the tilt to the other all the time (Rodolfo, with it: «que el modo de espera sin facetracker sea menos agresivo en los arriba y abajo») */
+      say(1, 18.0 * std::sin(k * 0.016 * 1.3), 2.5 * std::sin(k * 0.016 * 0.5), 60.0);
     }
 #ifdef HAVE_OPENCV
     else {
@@ -4542,7 +4544,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
       attract::Head face;
       const char *pre = std::getenv("ODYSSEYVK_HUD_ONDA_PNG");
       for (int k = 0; k < 180; k++) {
-        face.follow(true, 18.0 * std::sin(k * 0.016 * 1.3), 8.0 * std::sin(k * 0.016 * 0.9), 60.0, k ? 1.0 / 60.0 : 0.0);
+        face.follow(true, 18.0 * std::sin(k * 0.016 * 1.3), 2.5 * std::sin(k * 0.016 * 0.5), 60.0, k ? 1.0 / 60.0 : 0.0);
         hud.state().padHead = true, hud.state().padHeadX = (float)face.x, hud.state().padHeadY = (float)face.y;
         hud.relojDePrueba(200.0 + k / 60.0);
         hud.begin(W, H);

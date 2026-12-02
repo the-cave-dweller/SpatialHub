@@ -586,6 +586,7 @@ struct Overlay::Impl {
   attract::Head restFace;
   bool headSeen = false;
   double headCm[3] = {0.0, 0.0, 60.0};
+  double headAt = -1.0;   /* (1.98) when the last line of the face came: without any for a second, there is no camera */
   /* what it drew, for the log (measure before supposing): frames, the longest gap between two, how many took over a refresh and a half more
      than the usual one, and how many times the compositor called */
   double restCall = 0.0, restCalled = -1.0;
@@ -657,7 +658,16 @@ struct Overlay::Impl {
     }
     restFrames++;
     restSkip = 0;
-    restFace.follow(headSeen, headCm[0], headCm[1], headCm[2], restDrawn >= 0.0 ? now - restDrawn : 0.0);
+    /* (1.98) without a camera the covers still move a little, as a seated person looking at them would (Rodolfo, with the test's fake face:
+       «que si se muevan como aqui, pero solo poco agresivo, sin la camara», «justo como ahorita en el nuevo»): that face's path, 18 cm to
+       the sides and 2.5 up and down, slowly. With a camera, its face (and without one in sight, back to the middle, as always) */
+    const double faceDt = restDrawn >= 0.0 ? now - restDrawn : 0.0;
+    if (headAt < 0.0 || now - headAt > 1.0) {
+      const double t = now - restAt;
+      restFace.follow(true, 18.0 * std::sin(1.3 * t), 2.5 * std::sin(0.5 * t), 60.0, faceDt);
+    } else {
+      restFace.follow(headSeen, headCm[0], headCm[1], headCm[2], faceDt);
+    }
     restGl->head(restFace.x, restFace.y);
     restDrawn = now;
     std::string e;
@@ -2451,7 +2461,7 @@ void Overlay::dirty() {
 }
 bool Overlay::restShown() const { return d && d->restSurf != nullptr; }
 void Overlay::restHead(bool seen, double cmX, double cmY, double cmZ) {
-  if (d) d->headSeen = seen, d->headCm[0] = cmX, d->headCm[1] = cmY, d->headCm[2] = cmZ;
+  if (d) d->headSeen = seen, d->headCm[0] = cmX, d->headCm[1] = cmY, d->headCm[2] = cmZ, d->headAt = Impl::clockNow();
 }
 void Overlay::restWake() {
   if (d) d->restOut();

@@ -154,7 +154,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   él; al mover el ratón vuelve. «Si vas a dejar el cursor deberia
   poderse mover con el stick derecho»: el **stick derecho trae un puntero propio del panel** (un punto blanco con el color del
   modo, que sale donde estaba el anillo y va más rápido cuanto más se inclina), lo de debajo se ilumina como con el ratón y A
-  hace clic ahí; la cruceta o el stick izquierdo traen el anillo de vuelta. No es el del sistema: KWin solo deja moverlo con
+  hace clic ahí, y manteniendo A se arrastra (la barra de la derecha, un deslizador, el borde del ancho); la cruceta o el stick
+  izquierdo traen el anillo de vuelta. No es el del sistema: KWin solo deja moverlo con
   el panel debajo (MEDIDO: «no había puntero»). «Al cambiar monitor pierdes foco»: al pasar el panel a otra pantalla, el
   nuevo vuelve a tomar el mando (antes se perdía y la suelta de A le llegaba al juego). En Juegos la carátula con el foco se ve como bajo
   el ratón y A lanza el juego. «En el modo 3d del mando aprovecha la cara para inclinar las portadas si no usas raton»: en
@@ -165,6 +166,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   carátula»: la cara se aplicaba línea a línea según llegaba y cada una repintaba el panel fuera del paso de la pantalla.
   MEDIDO en 180 cuadros a paso fijo: la inclinación sale suave. Ahora la cara se sigue una vez por vuelta, con su tiempo, y
   la carátula se desliza hacia ella en cada cuadro de la pantalla.
+- **Las carátulas en reposo, sin cámara**: «que si se muevan como aqui, pero solo poco agresivo, sin la camara» y «justo como
+  ahorita en el nuevo». Sin ninguna línea de la cara en un segundo, las carátulas al frente se mueven solas como alguien
+  sentado que las mira: 18 cm a los lados y 2,5 arriba y abajo, despacio (lo mismo hace la cara de prueba,
+  `ODYSSEYVK_CABEZA_FALSA`, que antes subía y bajaba 8 cm). Con cámara siguen la cara, como siempre.
 - **El juego no recibe el mando mientras el hub lo tiene**, y «una vez en el juego se debe entregar el mando al juego salvo
   que se deba abrir la interfaz»: se le devuelve al cerrar el hub (en cuanto no se aprieta nada) y al lanzar un juego desde
   el panel; al empezar una sesión no se toca. MEDIDO con un mando falso (uinput, `tools/prueba_gamepad_uinput.cpp`): con el
