@@ -29,6 +29,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Versión 2.3: las supercuádricas y los nudos ya se descargan (v2.3)
+
+- Rodolfo, ya con la 2.2: «some of them wont download». La descarga corta cada archivo a 600 KB (`curl --max-filesize`), y
+  las supercuádricas (815 KB) y los nudos (1,1 MB) lo pasaban: el panel decía «No se pudo descargar».
+  - **Las dos escenas, más ligeras**: 520 y 554 KB, con menos divisiones en sus superficies y tubos (con las normales
+    suaves se ven igual). Bajan ya con la 2.2, sin actualizar. `tools/screensaver_solids.py` no deja escribir ninguna por
+    encima de esos 600 KB.
+  - **El tope, a 8 MB**, lo más que puede ocupar un `.mesh` (`meshes.h`), para lo que venga.
+  - PROBADO: `curl --max-filesize 600000` baja los seis `.mesh` enteros, y el índice coincide con ellos. `prueba_meshes.cpp`
+    con los seis pasa.
+
 ## Versión 2.2: salvapantallas en 3D que vuelan y esquivan tus ventanas, los esqueletos del film de 1929, Fondos en su columna y una flecha que invita a Full 3D (v2.2)
 
 - Rodolfo: «ayudame ya teminando a hacer un release e incluir info de screensaver 3d llamativos, y tambien sobre video
