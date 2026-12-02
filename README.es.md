@@ -15,9 +15,9 @@ herramientas de alrededor de tus juegos (gamescope, MAKO, ReShade, Neural Forge,
 un juego o un vídeo lo necesita. Samsung solo publica su programa para Windows; este está hecho desde cero en C++ y
 Vulkan.
 
-<p align="center"><img src="docs/img/readme/es/new.svg" width="960" alt="Lo nuevo de la 1.82: un panel del ancho que quieras, tus juegos primero, lo que estás jugando y ShaderBeam solo"></p>
+<p align="center"><img src="docs/img/readme/es/new.svg" width="960" alt="Lo nuevo de la 2.0: Full 3D mode, todas tus tiendas en una lista, el modo mando y ultrawide"></p>
 
-¿Ya lo tienes? `odysseyvk update`, o la opción *Versión* del panel. [Todo lo de la 1.82](docs/REFERENCIA.md#lo-nuevo-de-la-182).
+¿Ya lo tienes? `odysseyvk update`, o la opción *Versión* del panel. [Todo lo de la 2.0](docs/REFERENCIA.md#lo-nuevo-de-la-20).
 
 <p align="center"><img src="docs/img/readme/es/videos.svg" width="960" alt="Nuevo: los vídeos llevan reescalado con FSR 1, generación de cuadros hasta x4, ShaderBeam y efectos de ReShade"></p>
 

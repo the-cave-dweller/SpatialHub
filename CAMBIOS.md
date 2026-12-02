@@ -29,7 +29,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Sin publicar (rama `gamescope-pantalla`): gamescope a la resolución del monitor, sin reescalar
+## Sale con la 2.0 (era la rama `gamescope-pantalla`): gamescope a la resolución del monitor, sin reescalar
 
 - Rodolfo: «add monitor, resolution to the launch list on upscalers in case you want to open the game with gamescope even without
   upscaling if used remove the resolution commands from the parameter». En Integraciones → Resolución, «Reescalar con» trae
@@ -49,7 +49,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     línea y se le cambiaba enseguida.
   - FALTA: verlo con un juego de verdad y pasándolo al CRT con el servicio en marcha.
 
-## Sin publicar (rama `reposo-encima`): las carátulas en reposo, siempre delante del panel
+## Sale con la 2.0 (era la rama `reposo-encima`): las carátulas en reposo, siempre delante del panel
 
 - Rodolfo: «el sistema acaba de mostrar el 3d view de los juegos detras de la pantalla principal de settings». **Arreglado**.
   Las carátulas iban en una capa aparte, y KWin pone lo que aparece sin pedir el foco por debajo de la ventana activa, también
@@ -63,7 +63,23 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     un segundo monitor a escala 1,25, cambiando la escala con el panel abierto, y con un clic sin mover el ratón tras
     despertarlas. FALTA verlo en el monitor de Rodolfo, con la cámara y sobre un juego.
 
-## Versión 1.98: salvapantallas; el fondo es el del sistema o un vídeo (v1.98)
+## Versión 2.0: Full 3D mode, todas tus tiendas en Juegos, el modo mando y un runtime de 3D y profundidad (v2.0)
+
+- Rodolfo: «el 3d full mode va a ser la version 2.0 cuando salga», «en el anuncio del 2.0 tambien debe ir ultrawide support» y, al
+  prepararla, «recuerda que el launch será 2.0». La 1.98 no se publicó: lo que se hizo con ese número (las entradas de abajo, y
+  los comentarios del código que dicen «1.98») sale con la 2.0, junto con la rama `full-3d`.
+- **Full 3D mode** (solo KDE Plasma con KWin): todo el escritorio en 3D en el Odyssey, cada ventana a su profundidad. Rodolfo: «añade
+  un 3d desktop mode que traiga a foco cada ventana dependiendo su foco, aprovecha el tilt de cabeza para poder ofrecer profundidad
+  entre ventanas, asi te mantienes como un servicio permanente y no cambias focos en todo momento». La del foco va en el plano de la
+  pantalla (donde se ve es donde se pica); las demás detrás, en el orden en que están apiladas, y el fondo detrás de todas; la cabeza
+  mueve lo de atrás contra el plano, y un cambio de foco viaja, no salta. La imagen es la captura de la pantalla entera sin la ventana
+  del visor. Los vídeos dentro de las ventanas llevan su propia profundidad; un juego, la que se eligió para él (nativa, DLSS, red,
+  OEM o rendimiento), y a pantalla completa es ese juego como sin este modo. Solo en el monitor 3D: lo de otro monitor ni se captura
+  ni se cuenta. Sus opciones no van en una píldora: interruptor en la barra de arriba y sección en la pestaña 3D. **Sin ver todavía
+  en tu lente**: se prueba con la compilación de prueba.
+- **Ultrawide** (desde la 1.89) va también en el anuncio de la 2.0.
+
+### Lo que se hizo como 1.98: salvapantallas; el fondo es el del sistema o un vídeo
 
 - Rodolfo: «oh, its screensaver, my bad, change to that», «for the folder, also set a timer to start it», «de fondo de
   pantalla solo ofrece videos, burbujas y lo demas puro screensaver», «bubbles and moving elements are not wallpapers,

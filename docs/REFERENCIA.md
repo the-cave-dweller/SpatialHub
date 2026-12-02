@@ -32,6 +32,25 @@ Lo que tienes:
 
 ![La pastilla y su menú del relieve](img/es/pill.png)
 
+## Lo nuevo de la 2.0
+
+- **Full 3D mode** (KDE Plasma): todo el escritorio en 3D en el Odyssey 3D, cada ventana a su profundidad. La que tiene el foco va en el
+  plano de la pantalla, donde lo que ves es donde picas; las demás detrás, en su orden, el fondo detrás de todas, y tu cabeza mueve lo
+  de atrás contra el plano. Al cambiar el foco, viaja; no salta. Los vídeos dentro de las ventanas llevan su propia profundidad; un
+  juego, la que se eligió para él, y a pantalla completa es ese juego como siempre. Solo en el monitor 3D (un segundo monitor se queda
+  como está). Su interruptor, en la barra de arriba; sus ajustes, en la pestaña 3D.
+- **Todas tus tiendas en Juegos, en una lista**: Steam, Heroic, Lutris y Faugus tal cual, y Epic, GOG y Amazon con tu propia cuenta
+  (legendary, gogdl y nile, que vienen con Heroic): inicias sesión desde su icono junto a *Juegos*, ves toda tu biblioteca, e instalas,
+  paras y desinstalas desde las carátulas. Lo no instalado va aparte, con buscador. Integraciones va en los campos de cada tienda, o
+  en el propio lanzamiento en las que arranca SpatialHub. `odysseyvk stores`.
+- **Modo mando**: el botón central abre el hub sobre un juego o un vídeo, y el panel sin sesión; la cruceta y el stick mueven un anillo
+  de foco como en una consola, A elige, B vuelve, los gatillos superiores cambian de pestaña, y Juegos es un carrusel (Y para la
+  cuadrícula). El juego no recibe el mando mientras lo tiene el hub. Ajustes → Interfaz: el botón central se le puede devolver a Steam.
+- **Ultrawide**: Juegos siempre a la vista en una mitad del hub (desde la 1.89).
+- **Un runtime de 3D y profundidad**: así se presenta ahora SpatialHub, integrado en el escritorio, los lanzadores y las herramientas.
+- Además: salvapantallas y, de fondo, el del sistema o un vídeo, una píldora de ShaderHub más limpia, la generación de cuadros desde el
+  borde derecho, y la licencia es CC BY-NC-SA 4.0.
+
 ## Lo nuevo de la 1.89
 
 - **Ultrawide** (desde el doble de ancho que de alto, en el escritorio): Juegos queda fija en una mitad del hub, con sus letras en medio, y las demás pestañas van en la
