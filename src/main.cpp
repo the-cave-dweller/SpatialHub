@@ -4830,6 +4830,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
       else if (m.rfind("failed", 0) == 0) in.error = std::string(idioma::tr("sin conexión: no se llegó a Hugging Face")) + " (curl 6)";
       makooffer::follow(offer, in, 0, 0);
     }
+    /* (2.2) ODYSSEYVK_HUD_FULL3D_AVISO=1: the hint inviting to try Full 3D mode (full3d_hint.h), at the first 3D monitor's chip */
+    hud.state().full3dHint = std::getenv("ODYSSEYVK_HUD_FULL3D_AVISO") != nullptr;
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
     /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open (2.0: or mando, the controller's) */
