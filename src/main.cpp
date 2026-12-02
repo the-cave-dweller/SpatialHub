@@ -8057,6 +8057,7 @@ static int cmdServe(int argc, char **argv) {
   double focoJuegoT = 0.0;
   bool focoJuegoDicho = false;
   bool videoFocusDone = false;   /* (v1.67) the keyboard was already handed to this session's video */
+  pid_t videoReady = -1;
   /* The video's window of a session that closed BECAUSE THE VIDEO LEFT. There it is fair to take the full screen away from
      the browser (not when one chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC: in those
      cases the video is still playing and the full screen is its own). */
@@ -8708,7 +8709,12 @@ static int cmdServe(int argc, char **argv) {
         }
       }
       if (!forzado && !desk) {
-        const auto control = panelhandoff::takeControl(viewerPanelChannel.get());
+        auto control = panelhandoff::takeControl(viewerPanelChannel.get());
+        if (control == panelhandoff::Control::VideoReady) {
+          videoReady = hijo;
+          // An exit may already be queued behind readiness.
+          control = panelhandoff::takeControl(viewerPanelChannel.get());
+        }
         if (control == panelhandoff::Control::ExitVideo && !cerrandoSesion) {
           salioDePantallaCompleta = true;
           cerrandoSesion = true;
@@ -8821,6 +8827,7 @@ static int cmdServe(int argc, char **argv) {
            its place, otherwise the user is left with the video hidden behind the windows. */
         restoreVideoStack();
         hijo = -1;
+        videoReady = -1;
         hijoUuid.clear();
         fueraVideoDesde = 0.0;
         cerrandoSesion = false;
@@ -9371,9 +9378,9 @@ static int cmdServe(int argc, char **argv) {
             std::fflush(stdout);
           }
         }
-        /* The other windows, below too: otherwise the click the viewer lets through falls on whichever window is on top at
-           that point and the video does not notice. Every five seconds, in case something was opened during the session. */
-        if (videoVivo && (foco.states & WindowInfo::KeepBelow) && now - otrosDesde >= 5.0) {
+        // Wait until the video viewer covers the desktop, so KWin can animate the other windows behind it.
+        const bool viewerCoveringDesktop = viewerPanelChannel.get() < 0 || videoReady == hijo;
+        if (viewerCoveringDesktop && videoVivo && (foco.states & WindowInfo::KeepBelow) && now - otrosDesde >= 5.0) {
           otrosDesde = now;
           const int hechas = bajarDemas();
           if (hechas > 0 && !otrosAvisado) {
