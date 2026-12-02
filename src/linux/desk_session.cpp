@@ -98,6 +98,7 @@ struct Session::Impl {
   /* what is asked of Plasma and KWin over the bus, in a thread of its own: an answer can take long */
   std::thread busThread;
   std::atomic<bool> flat{false};   /* an effect has the windows out of their place (desk3d::flattens) */
+  std::atomic<float> headSide{0.0f};   /* (2.0) where the head is, for those effects (desk3d::turnTowards) */
   std::vector<Window> panels;      /* under `lock` */
   bool panelsNew = false;
   Display busScreen;               /* under `lock` */
@@ -157,7 +158,7 @@ void Session::Impl::run() {
   bool moving = true, again = true;
   std::vector<Window> panelsNow;
   Moves moves;
-  double flatNow = 0.0;
+  double flatNow = 0.0, headDrawn = 0.0;
   Wallpaper wallpaper;
   int folkWas = 0;   /* who goes about on the windows now (screensavers::One) */
   penguins::Troupe troupe;
@@ -337,6 +338,8 @@ void Session::Impl::run() {
     const double flatGoal = flat.load() ? 1.0 : 0.0, flatWas = flatNow;
     flatNow += std::max(-dt / 0.25, std::min(dt / 0.12, flatGoal - flatNow));   /* flat at once, back more slowly */
     if (flatNow != flatWas) moving = true;
+    const double headNow = headSide.load();
+    if (flatNow > 0.0 && std::fabs(headNow - headDrawn) > 0.01) moving = true;   /* (2.0) the card turns with the head */
     steppedAt = now;
     if ((moving || again) && screen.w > 0 && screen.h > 0) {
       again = moving;
@@ -358,7 +361,8 @@ void Session::Impl::run() {
       for (size_t k = 0; k < top.size(); k += 3) open += top[k] == 0;
       wallSeen = top.empty() ? 0.0 : 3.0 * (double)open / (double)top.size();
       paintContents(stack, depths, contents, screen.x, screen.y, screen.w, screen.h, w, h, grounds, top);
-      flatten(grounds, flatNow);
+      turnTowards(grounds, w, h, flatNow, headNow);
+      headDrawn = headNow;
       rg.resize(grounds.size() * 2);
       for (size_t k = 0; k < grounds.size(); k++) rg[k * 2] = rg[k * 2 + 1] = grounds[k];
       std::lock_guard<std::mutex> g(lock);
@@ -403,7 +407,7 @@ void Session::Impl::bus() {
       sd_bus_error_free(&error);
       if (any != flat.load()) {
         flat = any;
-        std::printf("[full3d] %s\n", any ? "an effect takes the windows out of their place: flat" : "back from the effect");
+        std::printf("[full3d] %s\n", any ? "an effect takes the windows out of their place: one card, turned to the head" : "back from the effect");
         std::fflush(stdout);
       }
     }
@@ -561,6 +565,7 @@ void Session::stop() {
 }
 
 bool Session::leftOut() const { return d->out.load(); }
+void Session::head(float side) { d->headSide.store(std::max(-1.0f, std::min(1.0f, side))); }
 bool Session::screenGone() const { return d->gone.load(); }
 bool Session::misplaced(int &x, int &y) const {
   if (!d->off.load()) return false;

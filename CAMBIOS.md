@@ -145,6 +145,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     `~/.local/state/odysseyvk/full3d-kde`; al apagarlo lo devuelve tal cual, también tras reiniciar el servicio. Apartarse para
     un juego no es apagarlo. Probado en un HOME aparte (encender, otra vez, apagar, y con todo ya como lo tienes tú: no cambia
     nada).
+  - «Also try to make his special views do things like tilt the windows with the head», «on 3d one»: con la Vista general, la de
+    ventanas, la cuadrícula de escritorios y las demás que sacan las ventanas de su sitio, el Full 3D mode ya no se queda plano:
+    toda la imagen es una tarjeta que gira hacia tu cabeza, como las carátulas en reposo. Te mueves a la derecha y ese lado se
+    aleja y el otro se acerca, hasta un 22 % de la profundidad en los bordes; con la cabeza en el centro, plana. Solo en el monitor
+    3D, que es donde corre el modo. Prueba: `tools/prueba_desk3d.cpp`. **Sin ver en tu lente**: si gira al revés de lo que
+    esperas, dilo y se invierte.
 - Rodolfo: «prepara añadir mi link de donativos tambien en algun lado, discreto y amable». Al final de los dos README, junto a
   la licencia, una línea para quien quiera dar las gracias (`paypal.me/thecavedweller`), del todo opcional; y
   `.github/FUNDING.yml`, que pone el botón «Sponsor» de GitHub en la página del proyecto. «Pero en la descripcion tambien, con

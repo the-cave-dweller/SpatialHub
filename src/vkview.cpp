@@ -9272,6 +9272,10 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           hSuave += (objetivo - hSuave) * (1.0 - std::exp(-dtp / 0.12));
           if (paralaje == 0.0 && std::fabs(hSuave) < 0.002) hSuave = 0.0;
           wv.setParalaje((float)hSuave, (float)most);
+#ifdef HAVE_CAPTURE
+          /* (2.0) where the head is, to KDE's special views in Full 3D mode: they turn towards it (desk3d::turnTowards) */
+          if (opts.desktop) desk.head((float)((gain < 0.0 ? -1.0 : 1.0) * hSuave / std::max(1e-6, most)));
+#endif
         }
       }
       {

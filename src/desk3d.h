@@ -199,6 +199,25 @@ inline bool flattens(const std::string &effect) {
     if (effect == k) return true;
   return false;
 }
+/* (2.0) in those effects, instead of flat: the whole picture as one card that turns towards the head, like the covers at rest (attract.h).
+   Rodolfo, with the overview open: «also try to make his special views do things like tilt the windows with the head», «on 3d one». `head`: where
+   it is, -1 (left) to 1 (right); its side of the card goes back and the other comes forward, up to kTurn at the edges */
+constexpr double kTurn = 0.22;
+inline void turnTowards(std::vector<uint8_t> &map, int mw, int mh, double flat, double head) {
+  if (flat <= 0.0 || mw <= 0 || mh <= 0 || (int)map.size() < mw * mh) return;
+  const int f = (int)std::lround(256.0 * std::min(1.0, flat));
+  const double h = std::max(-1.0, std::min(1.0, head));
+  std::vector<uint8_t> row((size_t)mw);
+  for (int x = 0; x < mw; x++) {
+    const double xn = (x + 0.5) / mw * 2.0 - 1.0, t = std::max(0.0, std::min(1.0, kPlane - kTurn * h * xn));
+    row[(size_t)x] = (uint8_t)std::lround(255.0 * t);
+  }
+  for (int y = 0; y < mh; y++)
+    for (int x = 0; x < mw; x++) {
+      uint8_t &v = map[(size_t)y * mw + x];
+      v = (uint8_t)((v * (256 - f) + row[(size_t)x] * f) >> 8);
+    }
+}
 /* the map taken towards the plane, as much as `flat` (0..1) */
 inline void flatten(std::vector<uint8_t> &map, double flat) {
   if (flat <= 0.0) return;
