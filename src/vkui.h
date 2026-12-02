@@ -188,6 +188,16 @@ public:
     /* ---- the floating settings panel (v0.84) ---- */
     bool panel = false;
     std::string backTo;       /* (v1.77) where the card's back button leads («Juegos»); empty = there is none */
+    /* (2.2) Efectos (5) and Fondos (6) are pages, not tabs (Rodolfo: «restructure those no longer as tabs but as buttons for the left panel,
+       after pressing back go back to the games section if you pressed effects, and to the 3d one or settings if you pressed wallpapers»):
+       a button beside the title of the tab that opens each (Juegos for Efectos, or 3D and Reescalado over a video; 3D and Ajustes for
+       Fondos), and the way back leads to that tab (`pageFrom`; -1, not known) */
+    struct PageButton {
+      int tab = 1;    /* the tab whose title it goes beside */
+      int page = 5;
+    };
+    std::vector<PageButton> pageButtons;
+    int pageFrom = -1;
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
     /* (1.98) Juegos: the stores that have games (Steam, Heroic, Lutris, Faugus), with their icon next to the tab's title, and the one
@@ -621,6 +631,7 @@ public:
     HitPanelPinPestana,   /* (v1.18) el pin de una pestana: `sub` = cual. Esa se abre de entrada */
     HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
     HitPanelBack,         /* (v1.77) the way back to Juegos, before the card's title */
+    HitPanelPage,         /* (2.2) a button beside a tab's title that opens Efectos or Fondos: `sub` = its place in State::pageButtons */
     HitPanelWidth,        /* (v1.79) an edge of the interface, to make it wider or narrower: `sub` = 0 left, 1 right */
     HitPanelTabMoved,     /* (v1.86) a tab was let go in another place: `item` = its number, `sub` = the place among those seen */
     HitPanelTileMoved,    /* (v1.79) an option was let go in another place: `item` = which one, `sub` = where */
@@ -861,6 +872,10 @@ public:
   bool enColumna() const { return st_.depuracion || st_.vistaEfectos || st_.hdrTest || st_.vistaFondos; }
   /* (2.2) a tab that lives in that column (Efectos, Fondos): at its top, the way back to the hub and its name */
   bool paginaEnColumna() const { return st_.marco && !st_.marcoVentana && ((st_.pestana == 5 && st_.vistaEfectos) || (st_.pestana == 6 && st_.vistaFondos)); }
+  /* (2.2) Efectos and Fondos: pages that are opened by a button, not tabs of the bar */
+  static bool isPage(int tab) { return tab == 5 || tab == 6; }
+  /* what the way back says: «Juegos» from a cover, or the tab a page was opened from; empty, none */
+  std::string backLabel() const;
   /* (v1.18) what the interface rises when it starts appearing, in window pixels (the frame's 90 points, at its scale): the
      same dibujaPanel uses for `desplazY_`. Valid after a `begin` */
   float subidaAparicion() const {
@@ -917,6 +932,7 @@ private:
   Rect lettersBox_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect edgeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.76) */
   Rect panelBack_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
+  std::vector<Rect> panelPages_;                  /* (2.2) State::pageButtons', where they are (out of sight: w 0) */
   bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
   bool onCoverButton(float x, float y) const;   /* (v1.77) over a cover's gear, what comes out of it or its 2D | 3D switch */
   bool edgeHold_ = false;                       /* (v1.77) the mouse went to one of those: Juegos' list does not run away from it */

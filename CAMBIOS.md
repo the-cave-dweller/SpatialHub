@@ -29,24 +29,29 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Sale con la 2.2 (era la rama `columna-vista`): Efectos y Fondos en una columna a la izquierda, con la vista previa siempre puesta; «Tus ventanas» detrás de cada salvapantallas; las esquinas de KDE quietas con el hub abierto
+## Sale con la 2.2 (era la rama `columna-vista`): Efectos y Fondos, páginas con su botón en una columna a la izquierda y la vista previa siempre puesta; «Tus ventanas» detrás de cada salvapantallas; las esquinas de KDE quietas con el hub abierto
 
 - Rodolfo: «find a way for the preview to be on by default there and integrated to the other options, like the options being
   moved to the left side and a back buttonn for the general hub same as effects, actually restructure both to be like that, no
-  more preview button, all in a left panel». **Efectos** y **Fondos** se abren ya en la columna de la izquierda, y el resto de
-  la pantalla es su vista previa, sin casilla «Vista previa»:
-  - **Arriba de la columna**, el botón **«‹ Hub»** (como el «‹ Juegos» de la tarjeta) vuelve a la pestaña que estaba abierta
-    antes; en los efectos de un juego abiertos desde su carátula dice «‹ Juegos». La B del mando hace lo mismo. Al lado, el
-    nombre de la página. Al pasar a otra pestaña (o con LB/RB del mando) el panel vuelve entero y la vista previa se quita.
+  more preview button, all in a left panel», y después: «no more preview, restructure those no longer as tabs but as buttons
+  for the left panel, after pressing back go back to the games section if you pressed effects, and to the 3d one or settings if
+  you pressed wallpapers». **Efectos** y **Fondos** ya no son pestañas: son páginas que se abren con un botón y salen en la
+  columna de la izquierda, con el resto de la pantalla como su vista previa, sin casilla «Vista previa»:
+  - **Sus botones**, a la derecha del título de la pestaña: **«Efectos ›»** en Juegos (sobre un vídeo, donde Juegos está en
+    gris, en 3D y en Reescalado; en el escritorio, en gris, como estaba su pestaña) y **«Fondos ›»** en 3D y en Ajustes. La
+    barra de pestañas se queda en 3D, Juegos, Integraciones, Ajustes y FG.
+  - **Arriba de la columna**, el botón de volver lleva a la pestaña del botón que la abrió: **«‹ Juegos»**, **«‹ 3D»** o
+    **«‹ Ajustes»**; los efectos de un juego abiertos desde su carátula, a Juegos. La B del mando hace lo mismo. Al lado, el
+    nombre de la página. Un pin que se hubiera dejado en Efectos o Fondos ya no se sigue: el hub abre en 3D.
   - **Efectos**: sobre el 3D de un juego o de un vídeo, el visor lo pinta con sus efectos y la raya de antes/después, como
-    antes con la casilla. Sin sesión, una nota lo dice arriba y lo que se cambia se guarda igual. La «Vista de profundidad» de
-    ShaderHub sigue en su interruptor, dentro de la columna. Las **fuentes públicas**, que antes solo estaban en el panel ancho,
-    van en la columna en una sección plegable.
+    antes con la casilla. La «Vista de profundidad» de ShaderHub sigue en su interruptor, dentro de la columna. Las **fuentes
+    públicas**, que antes solo estaban en el panel ancho, van en la columna en una sección plegable.
   - **Fondos**: con el salvapantallas encendido y listo, sale debajo y cambia con lo que se elige; apagado, se ve el escritorio
     con su fondo. Si falta algo (descargar la escena, elegir el vídeo) una nota lo dice. Con más de un monitor, una fila
-    **«Monitor»** arriba hace lo de sus botones de la barra (que en la columna no se ven): el hub pasa a ese monitor. Al
-    pasar, el hub volvía abierto en Efectos (`--pestana` llegaba hasta la 5): ahora vuelve en Fondos.
-  - El panel en una ventana (`ODYSSEYVK_PANEL_VENTANA=1`) sigue con Efectos en dos mitades.
+    **«Monitor»** arriba hace lo de sus botones de la barra (que en la columna no se ven): el hub pasa a ese monitor, en la misma
+    página y con la misma vuelta. Al pasar, el hub volvía abierto en Efectos (`--pestana` llegaba hasta la 5): ahora vuelve en
+    Fondos.
+  - El panel en una ventana (`ODYSSEYVK_PANEL_VENTANA=1`) abre las mismas páginas en su tarjeta, con el mismo botón de volver.
 - **Arreglado** de paso: con «Perfiles de juegos» plegado no se veían «Tipo de efecto», el interruptor «Efectos» ni la lista
   (seguían ocupando su sitio, en blanco): una sección plegada esconde todo hasta la siguiente, y la lista no llevaba la suya.
   Los perfiles y «Juegos con lo suyo» van ahora después de la lista. A quien tenía los perfiles desplegados no le pasaba.
@@ -54,13 +59,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   fábrica en todas las escenas (antes las que tienen fondo propio, como las burbujas, tapaban la pantalla con él). Lo que se
   elige a mano se respeta y **se recuerda por escena**: cambiar de escena y volver ya no lo devuelve al de fábrica (un décimo
   campo en `~/.config/spatialhub/screensaver`; la 2.1 lo lee y lo deja).
-- PROBADO con `odysseyvk ctl hud` en un HOME aparte (español, inglés y ruso; con y sin sesión; la página «Otros efectos»; las
-  fuentes desplegadas; la lista de monitores abierta; el panel en ventana) y `tools/prueba_screensavers.cpp` (28 bien). SIN
-  PROBAR en el panel de verdad (había un vídeo 3D abierto): el ir y volver con «‹ Hub», la fila «Monitor» y el salvapantallas
-  debajo de la columna.
+- PROBADO con `odysseyvk ctl hud` en un HOME aparte (español, inglés y ruso; con y sin sesión; sobre un vídeo; la página
+  «Otros efectos»; las fuentes desplegadas; la lista de monitores abierta; el panel en ventana; los botones en Juegos, 3D,
+  Ajustes y Reescalado; «‹ Juegos» y «‹ 3D») y `tools/prueba_screensavers.cpp` (28 bien). SIN PROBAR en el panel de verdad (había
+  un vídeo 3D y luego Full 3D abiertos): pulsar los botones, la vuelta, la fila «Monitor» y el salvapantallas debajo de la
+  columna.
 - Rodolfo: «lock kde screen corners while in the hub, at any part». Con el hub abierto, **las esquinas y los bordes de KDE no
-  hacen nada** (de fábrica, la esquina de arriba a la izquierda abre la Vista general, justo donde está «‹ Hub» y la primera
-  pestaña). KWin solo activa una esquina tras empujar contra ella `ElectricBorderDelay` ms (en `kwinrc`, 75 de fábrica):
+  hacen nada** (de fábrica, la esquina de arriba a la izquierda abre la Vista general, justo donde está el botón de volver de la
+  columna y la primera pestaña). KWin solo activa una esquina tras empujar contra ella `ElectricBorderDelay` ms (en `kwinrc`, 75 de fábrica):
   mientras el hub está abierto vale una hora, y al cerrarlo vuelve lo que había; KWin relee sus ajustes como al aplicar los
   suyos. Si `ElectricBorderPushbackPixels` está a 0 (KWin entonces activa al instante), mientras tanto vale 1.
   - Antes de cambiar nada se apunta lo que había (`~/.local/state/odysseyvk/corners`): si el hub muere sin devolverlo, lo

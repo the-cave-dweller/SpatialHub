@@ -4788,6 +4788,10 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().vistaEnVivo = std::getenv("ODYSSEYVK_HUD_VISTA_EN_VIVO") != nullptr;
     hud.state().vistaEfectos = std::getenv("ODYSSEYVK_HUD_VISTA_PREVIA") != nullptr;
     hud.state().vistaFondos = std::getenv("ODYSSEYVK_HUD_VISTA_FONDOS") != nullptr;   /* (2.0) and Fondos', with ODYSSEYVK_HUD_PANEL=6 */
+    /* (2.2) ODYSSEYVK_HUD_VIDEO=1: over a video (as the panel tells prefs): Reescalado in Integraciones' place, Efectos from 3D and Reescalado */
+    if (std::getenv("ODYSSEYVK_HUD_VIDEO")) prefs::sobreVideo(true);
+    /* (2.2) ODYSSEYVK_HUD_DESDE=N: Efectos or Fondos opened from that tab (its way back says it) */
+    if (const char *de = std::getenv("ODYSSEYVK_HUD_DESDE")) hud.state().pageFrom = std::atoi(de);
     /* (2.2) as in the panel: Efectos and Fondos full screen are always in their column (ODYSSEYVK_PANEL_VENTANA=1, the window, has none) */
     if (hud.state().marco && !hud.state().marcoVentana && (hud.state().pestana == 5 || hud.state().pestana == 6)) {
       hud.state().vistaEfectos = hud.state().vistaEfectos || hud.state().pestana == 5;
@@ -4879,6 +4883,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
           hud.state().items[k].ayudas.clear();
           hud.state().items[k].gris = !jA || ids[k] != std::string("juego:") + jA;
         }
+    }
+    /* (2.2) on the desktop, as the panel does: Efectos in grey (its button beside Juegos' title too); it is for a game or a video in front */
+    if (!std::getenv("ODYSSEYVK_HUD_SESION") && !std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL") && hud.state().pestanas.size() > 5) {
+      hud.state().pestanaGris.resize(hud.state().pestanas.size(), false);
+      hud.state().pestanaGris[5] = true;
     }
     /* (2.0) Fondos is seen at once: there it says nothing (Rodolfo: «si los muestra en tiempo real no aplica el mensaje de se aplica en el sig video») */
     hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 ? std::string() : std::string(idioma::tr("se aplica desde el siguiente vídeo"));

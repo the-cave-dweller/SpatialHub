@@ -1,6 +1,6 @@
 /* kde_corners.h — (2.2) KDE's screen corners and edges do nothing while the hub is open. Rodolfo: «lock kde screen corners while in
-   the hub, at any part». Out of the box KWin's top left corner opens the Overview, and the hub's way back («‹ Hub», at the top
-   of Efectos' and Fondos' column) and its first tab are right there.
+   the hub, at any part». Out of the box KWin's top left corner opens the Overview, and the way back of Efectos' and Fondos' column
+   («‹ Juegos», «‹ 3D»…) and the hub's first tab are right there.
    How: KWin activates an edge only after the pointer has pushed against it for `ElectricBorderDelay` ms (kwinrc, [Windows];
    75 by default), and the reactivation waits at least that much more (ScreenEdges::reconfigure, Edge::canActivate in KWin
    6.8). While the hub is open that delay is an hour, and on closing it goes back to what it was; KWin is told to read its
