@@ -34,6 +34,7 @@ struct PanelState {
   std::vector<std::pair<int, std::string>> modes; /* index -> "3840x2160@60.00" */
   double scale = 1.0;
   int rotation = RotUnknown;      /* see PanelRotation */
+  int priority = 0;              /* KScreen: 1 is the primary output */
   std::string vrr;                /* "Always" | "Automatic" | "Never" | "incapable" | "" */
   bool hdr = false;
   /* Logical positions on the desktop (the ones `kscreen-doctor -o` prints under `Geometry:`). They matter because when the
@@ -107,6 +108,7 @@ public:
 struct BeamDisplay {
   double hz = 0.0;
   bool digital = false;
+  bool primary = false;
   BeamRefreshPolicy refresh = BeamRefreshPolicy::Unknown;
   bool defaultOn() const { return digital && refresh == BeamRefreshPolicy::Fixed; }
   bool variable() const { return refresh == BeamRefreshPolicy::Variable; }

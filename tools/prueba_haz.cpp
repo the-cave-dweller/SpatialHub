@@ -15,6 +15,7 @@
 #include "haz.h"
 #include "panel.h"
 #include "pantallas.h"
+#include "video_profile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -61,6 +62,18 @@ int main() {
   check(beamRefreshPolicy("Automatic") == BeamRefreshPolicy::Variable && beamRefreshPolicy("Always") == BeamRefreshPolicy::Variable,
         "automatic and always-on VRR suspend CRT Beam");
   check(beamRefreshPolicy("") == BeamRefreshPolicy::Unknown, "unknown VRR policy is not fixed refresh");
+  check(videoprofile::matchesBrowserPlayback("Example video - YouTube — Zen", "Example video", "Playing"),
+        "the visible browser tab is playing the video");
+  check(videoprofile::matchesBrowserPlayback("Example video — Firefox", "Example video", "Paused"),
+        "the visible video keeps its effects while paused");
+  check(!videoprofile::matchesBrowserPlayback("Browser settings — Zen", "Example video", "Playing"),
+        "playback in another tab does not enable effects on a regular page");
+  check(!videoprofile::matchesBrowserPlayback("About Example video - Zen", "Example video", "Playing"),
+        "a regular page that mentions the playing title does not receive effects");
+  check(videoprofile::matchesBrowserPlayback("(2) Example video - YouTube — Zen", "Example video", "Playing"),
+        "a notification count does not hide a matching video");
+  check(!videoprofile::matchesBrowserPlayback("Example video - YouTube", "Example video", "Stopped"),
+        "stopped playback does not enable browser effects");
   pantallas::Pantalla display;
   check(!pantallas::digitalFlatPanelForBeam(display), "missing EDID is ineligible");
   display.edid.assign(128, '\0');

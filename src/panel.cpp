@@ -105,6 +105,8 @@ static std::vector<PanelState> parseAll(const std::string &text) {
       }
     } else if (line.rfind("Rotation:", 0) == 0) {
       cur->rotation = atoi(line.c_str() + 9);
+    } else if (line.rfind("priority ", 0) == 0) {
+      cur->priority = atoi(line.c_str() + 9);
     } else if (line.rfind("Vrr:", 0) == 0) {
       cur->vrr = strTrim(line.substr(4));
     } else if (line.rfind("HDR:", 0) == 0) {
@@ -173,10 +175,16 @@ BeamDisplay BeamDisplayWatch::poll(const std::string &connector) {
     next_ = now + std::chrono::seconds(5);
     probe_ = std::async(std::launch::async, [connector] {
       BeamDisplay result;
-      PanelState state;
-      if (!Panel::query(connector, state)) return result;
-      result.hz = hzOf(state.modeRes);
-      result.refresh = beamRefreshPolicy(state.vrr);
+      std::vector<PanelState> outputs;
+      if (!Panel::allOutputs(outputs)) return result;
+      const auto state = std::find_if(outputs.begin(), outputs.end(), [&](const PanelState &output) {
+        return output.name == connector && !output.modeRes.empty();
+      });
+      if (state == outputs.end()) return result;
+      result.hz = hzOf(state->modeRes);
+      result.refresh = beamRefreshPolicy(state->vrr);
+      result.primary = state->priority == 1 || (state->priority == 0 &&
+          std::count_if(outputs.begin(), outputs.end(), [](const PanelState &output) { return !output.modeRes.empty(); }) == 1);
       for (const auto &output : pantallas::lista()) {
         if (output.conector != connector) continue;
         result.digital = pantallas::digitalFlatPanelForBeam(output);

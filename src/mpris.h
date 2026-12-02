@@ -5,6 +5,7 @@
    it is not available.                                                      */
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 class Mpris {
@@ -15,7 +16,7 @@ public:
   Mpris &operator=(const Mpris &) = delete;
 
   /* Opens the user's bus and looks for a player. Returns false if there is no bus. */
-  bool open(std::string *err = nullptr);
+  bool open(std::string *err = nullptr, uint64_t callTimeoutUs = 0);
   bool available() const { return bus_ != nullptr; }
   bool playerFound() const { return !name_.empty(); }
   const std::string &playerName() const { return name_; }

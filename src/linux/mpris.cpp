@@ -67,7 +67,7 @@ Mpris::~Mpris() {
 #endif
 }
 
-bool Mpris::open(std::string *err) {
+bool Mpris::open(std::string *err, uint64_t callTimeoutUs) {
 #ifdef HAVE_SDBUS
   if (bus_) return refresh(err);
   int r = abrirBusUsuario(&bus_);
@@ -76,9 +76,11 @@ bool Mpris::open(std::string *err) {
     bus_ = nullptr;
     return false;
   }
+  if (callTimeoutUs) sd_bus_set_method_call_timeout(bus_, callTimeoutUs);
   return refresh(err);
 #else
   (void)err;
+  (void)callTimeoutUs;
   return false;
 #endif
 }
