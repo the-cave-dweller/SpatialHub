@@ -101,6 +101,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sys/utsname.h>
 #include <unistd.h>
 #include <vector>
 
@@ -2759,6 +2760,58 @@ static int cmdService(int argc, char **argv) {
   return 2;
 }
 
+/* (2.0) the prebuilt package of the commit just downloaded (tools/paquete.sh, in GitHub's «paquetes» release), unpacked and checked; ""
+   (and why) when it cannot be used, and then it is built from the source as always. Rodolfo: «que solo use compilado si no halla el
+   paquete», «uno por push». It is used when it is that commit's, its checksum holds, every library its programs ask for is on this
+   computer (ldconfig) and its odysseyvk answers with its version. ODYSSEYVK_COMPILAR=1: always build. ODYSSEYVK_PAQUETES_URL: another
+   place to look for them (tests: file:///folder) */
+static std::string prebuiltPackage(const std::string &fuente, std::string *why) {
+  auto no = [&](const std::string &w) {
+    if (why) *why = w;
+    return std::string();
+  };
+  if (const char *c = std::getenv("ODYSSEYVK_COMPILAR"); c && *c && *c != '0') return no("ODYSSEYVK_COMPILAR");
+  std::string commit, version;
+  if (runCapture("git -C " + comilla(fuente) + " rev-parse HEAD 2>/dev/null", commit) != 0) return no("the source has no commit");
+  commit = strTrim(commit);
+  readSmallFile(fuente + "/VERSION", version);
+  version = strTrim(version);
+  struct utsname u {};
+  ::uname(&u);
+  const std::string name = "spatialhub-" + version + "-" + commit.substr(0, 12) + "-" + u.machine + ".tar.zst";
+  const char *base = std::getenv("ODYSSEYVK_PAQUETES_URL");
+  const std::string url = std::string(base && *base ? base : "https://github.com/the-cave-dweller/SpatialHub/releases/download/paquetes") + "/" + name;
+  const std::string dir = fuente.substr(0, fuente.rfind('/')) + "/paquete", out = dir + "/x";
+  std::string said;
+  runCapture("rm -rf " + comilla(dir) + " && mkdir -p " + comilla(out), said);
+  for (const std::string &f : {name, name + ".sha256"})
+    if (runCapture("curl -fsSL --proto =https,file --max-time 300 -o " + comilla(dir + "/" + f) + " " + comilla(url.substr(0, url.rfind('/') + 1) + f) + " 2>&1", said) != 0)
+      return no("there is no package for " + commit.substr(0, 12) + " (" + strTrim(said) + ")");
+  if (runCapture("cd " + comilla(dir) + " && sha256sum -c --quiet " + comilla(name + ".sha256") + " 2>&1", said) != 0) return no("its checksum does not hold");
+  if (runCapture("tar --zstd -xf " + comilla(dir + "/" + name) + " -C " + comilla(out) + " 2>&1", said) != 0) return no("it does not unpack: " + strTrim(said));
+  std::string manifest, prefix;
+  readSmallFile(out + "/manifest", manifest);
+  readSmallFile(out + "/prefix", prefix);
+  prefix = strTrim(prefix);
+  if (manifest.find("commit " + commit + "\n") == std::string::npos || prefix.empty()) return no("its manifest is not of this commit");
+  /* each library its programs ask for, among those the loader knows */
+  std::string known;
+  runCapture("ldconfig -p 2>/dev/null", known);
+  std::istringstream lines(manifest);
+  for (std::string line; std::getline(lines, line);) {
+    if (line.rfind("needs ", 0) != 0) continue;
+    std::istringstream words(line.substr(6));
+    std::string program, lib;
+    words >> program;
+    while (words >> lib)
+      if (known.find("\t" + lib + " ") == std::string::npos) return no(program + " needs " + lib + ", which is not on this computer");
+  }
+  std::string answer;
+  if (runCapture(comilla(out + "/raiz" + prefix + "/bin/odysseyvk") + " --version 2>&1", answer) != 0 || answer.find(version) == std::string::npos)
+    return no("its odysseyvk does not start here: " + strTrim(answer));
+  return out;
+}
+
 static int cmdActualizar(int argc, char **argv) {
   bool soloBajar = false;   /* --solo-bajar (workshop): download and build, without installing or restarting anything */
   for (int i = 0; i < argc; i++)
@@ -2772,7 +2825,7 @@ static int cmdActualizar(int argc, char **argv) {
   const char *home = std::getenv("HOME");
   const std::string fuente = std::string(home ? home : "/tmp") + "/.local/share/odysseyvk/fuente";
   std::printf("[actualizar] OdysseyVK %s · fuente en %s\n", ODYSSEYVK_VERSION, fuente.c_str());
-  avisoPropio(idioma::tr("Actualizando OdysseyVK"), {idioma::tr("Se baja de GitHub y se compila; luego se pide tu clave para instalar.")}, 8);
+  avisoPropio(idioma::tr("Actualizando OdysseyVK"), {idioma::tr("Se baja de GitHub, ya compilado si hay paquete para tu equipo; luego se pide tu clave para instalar.")}, 8);
   std::string orden;
   if (fileExists(fuente + "/.git/HEAD"))
     orden = "git -C " + comilla(fuente) + " fetch -q origin main && git -C " + comilla(fuente) + " reset -q --hard origin/main";
@@ -2802,7 +2855,16 @@ static int cmdActualizar(int argc, char **argv) {
       }
     }
   }
-  orden = "cd " + comilla(fuente) + " && ODYSSEYVK_SUDO=pkexec bash ./install.sh";
+  /* (2.0) the package of this commit, when it fits this computer: no build (tools/paquete.sh) */
+  std::string why;
+  const std::string paquete = prebuiltPackage(fuente, &why);
+  if (paquete.empty()) std::printf("[actualizar] built from the source: %s\n", why.c_str());
+  else std::printf("[actualizar] prebuilt package, checked: %s\n", paquete.c_str());
+  orden = "cd " + comilla(fuente) + " && ODYSSEYVK_SUDO=pkexec bash ./install.sh" + (paquete.empty() ? std::string() : " --prebuilt " + comilla(paquete));
+  if (soloBajar && !paquete.empty()) {
+    std::printf("[actualizar] (solo bajar) the package would be installed: %s\n", orden.c_str());
+    return 0;
+  }
   if (soloBajar) {
     orden = "cmake -S " + comilla(fuente) + " -B " + comilla(fuente + "/build") + " -DCMAKE_BUILD_TYPE=Release > /dev/null && cmake --build " +
             comilla(fuente + "/build") + " -j";
@@ -2818,8 +2880,8 @@ static int cmdActualizar(int argc, char **argv) {
      session noted above, and Full 3D mode). If the password is not given, the service is started again here */
   const std::string compilar = "cmake -S " + comilla(fuente) + " -B " + comilla(fuente + "/build") + " -DCMAKE_BUILD_TYPE=Release > /dev/null && cmake --build " +
                                comilla(fuente + "/build") + " -j";
-  std::printf("[actualizar] %s\n", compilar.c_str());
-  if (std::system(compilar.c_str()) != 0) {
+  if (paquete.empty()) std::printf("[actualizar] %s\n", compilar.c_str());
+  if (paquete.empty() && std::system(compilar.c_str()) != 0) {
     avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo compilar."), idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
     return 1;
   }

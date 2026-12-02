@@ -32,3 +32,9 @@ python3 tools/traducciones.py revisar     # every interface string is translated
 ```
 
 `check_english.py` is a heuristic: it lists added comments, log messages and commit messages that look Spanish.
+
+## Prebuilt packages
+
+After each push to `main`, run `tools/paquete.sh`: it builds that commit on this machine and uploads its package to the
+`paquetes` pre-release, which `odysseyvk update` uses instead of building when it fits the computer (it builds from the
+source otherwise). `tools/paquete.sh COMMIT --local DIR` leaves it in a folder without uploading.

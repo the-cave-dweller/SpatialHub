@@ -151,6 +151,25 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     aleja y el otro se acerca, hasta un 22 % de la profundidad en los bordes; con la cabeza en el centro, plana. Solo en el monitor
     3D, que es donde corre el modo. Prueba: `tools/prueba_desk3d.cpp`. **Sin ver en tu lente**: si gira al revés de lo que
     esperas, dilo y se invierte.
+- **Actualizar sin compilar.** Rodolfo: «analiza si conviene preparar un paquete precompilado para esta arquitectura en mi máquina
+  para cada versión y que vaya en releases y lo use el updater para bajar de GitHub, que solo use compilado si no halla el paquete»,
+  «uno por push», «si hace falta puedes hacerlo en mi pc, y ya irlos subiendo». Conviene como atajo y no en lugar de compilar:
+  - `tools/paquete.sh` compila un commit de main tal como está en git, en su propia carpeta y con la prioridad más baja (para no
+    dar tirones a un 3D en marcha), lo instala en una carpeta de ensayo y sube `spatialhub-VERSIÓN-COMMIT-x86_64.tar.zst`, con su
+    suma sha256, a la pre-release «paquetes» de GitHub (quedan los 10 últimos). Lleva un manifiesto con el commit y las bibliotecas
+    que pide cada programa. Se hace en tu equipo y no en GitHub: allí no están las bibliotecas de CachyOS ni CUDA, y saldría sin el
+    conversor por CUDA o no cargaría aquí. Se corre después de cada push a main.
+  - `odysseyvk update` baja el paquete del commit al que actualiza y lo usa solo si es de ese commit, su suma cuadra, cada
+    biblioteca que piden sus programas está en el equipo y su `odysseyvk` arranca y dice su versión; si no, compila como
+    siempre, y el registro (`~/.local/state/odysseyvk/actualizar.log`) dice por qué. `ODYSSEYVK_COMPILAR=1` compila siempre.
+  - `install.sh --prebuilt CARPETA` instala desde el paquete con la misma clave, el mismo permiso de prioridad y la misma copia
+    para `odysseyvk rollback`; cada archivo se pone con `install`, que no choca con un programa en marcha.
+  - Solo sirve en Arch o CachyOS al día en x86_64 (OpenSSL 4, OpenCV 5.1, onnxruntime 1.29, glibc 2.44 en el tuyo). Cuando Arch
+    cambie una de esas bibliotecas, el paquete deja de cargar y se compila hasta el siguiente paquete.
+- Para la notificación que parpadeó («mi notificación parpadeó», «de serein»): MEDIDO, no entra en la lista de ventanas de KWin
+  (3 minutos vigilando, siempre las mismas 15), así que no movía las demás; en esos minutos el visor contó una vez «1 vídeo». El
+  Full 3D mode dice ahora en el registro cuándo toma algo por un vídeo (con su caja y su ventana) y qué ventanas entran y salen
+  del monitor 3D, para ver la próxima vez qué fue.
 - Rodolfo: «prepara añadir mi link de donativos tambien en algun lado, discreto y amable». Al final de los dos README, junto a
   la licencia, una línea para quien quiera dar las gracias (`paypal.me/thecavedweller`), del todo opcional; y
   `.github/FUNDING.yml`, que pone el botón «Sponsor» de GitHub en la página del proyecto. «Pero en la descripcion tambien, con
