@@ -289,6 +289,22 @@ inline bool hay3D(const std::vector<Pantalla> &v) {
   return std::any_of(v.begin(), v.end(), [](const Pantalla &p) { return p.clase == Con3D; });
 }
 
+inline int selectedIndex(const std::vector<Pantalla> &displays, const std::string &connector) {
+  const auto selected = std::find_if(displays.begin(), displays.end(), [&](const Pantalla &p) { return p.conector == connector; });
+  return selected == displays.end() ? (displays.empty() ? -1 : 0) : (int)std::distance(displays.begin(), selected);
+}
+
+inline bool ambiguousLens(const std::string &output, const std::vector<Pantalla> &displays) {
+  for (const Pantalla &target : displays) {
+    if (target.clase != Con3D || !target.row || (!output.empty() && target.conector != output)) continue;
+    const auto lens = target.row->lens.text();
+    if (std::any_of(displays.begin(), displays.end(), [&](const Pantalla &other) {
+      return &other != &target && other.clase == Con3D && other.row && other.row->lens.text() == lens;
+    })) return true;
+  }
+  return false;
+}
+
 /* the row of the table a 3D session on that output goes by: its own, if its 3D may be used; otherwise that of the 3D monitor
    there is (a confirmed one before one on trial); and knowing of none, the Odyssey's, as always. It is never null */
 inline const supported::Monitor *monitorOf(const std::string &connector, const std::vector<Pantalla> &v = lista()) {

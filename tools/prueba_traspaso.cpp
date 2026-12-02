@@ -93,6 +93,16 @@ struct Desk {
 };
 
 int main() {
+  if (std::getenv("ODYSSEYVK_TEST_LAUNCH_TARGET")) {
+    check(handover::noteLaunch({"DP-7", "730390"}), "record the selected output before the launcher starts");
+    const auto first = handover::launchTarget();
+    check(first && first.output == "DP-7" && first.game == "730390", "window routing and launch performance read the same output");
+    check(handover::noteLaunch({"HDMI-A-2", "620"}), "record a later launch on the fifth output");
+    const auto latest = handover::launchTarget();
+    check(latest && latest.output == "HDMI-A-2" && latest.game == "620" && latest.request != first.request,
+          "a later launch replaces the full previous request");
+    ::unlink(handover::launchPath().c_str());
+  }
   {
     Desk d;
     check(!d.m.start(d.game(), "DP-4", true, 0.0, d.h) && !d.m.busy() && d.sends == 0, "ya estaba en esa pantalla: nada");

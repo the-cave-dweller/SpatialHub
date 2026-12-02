@@ -45,6 +45,42 @@ inline std::string takeOrder() {
   return fresh ? strTrim(t) : std::string();
 }
 
+struct LaunchTarget {
+  std::string output, game;
+  long long request = 0;
+  explicit operator bool() const { return !output.empty() && !game.empty(); }
+};
+
+inline std::string launchPath() { return rutaEstadoOdyssey("lanzado-en"); }
+
+inline LaunchTarget launchTarget() {
+  struct stat info{};
+  const std::string path = launchPath();
+  if (::stat(path.c_str(), &info) != 0 || ::time(nullptr) - info.st_mtime >= 180) return {};
+  std::ifstream file(path);
+  LaunchTarget target;
+  if (!std::getline(file, target.output) || !std::getline(file, target.game)) return {};
+  return {strTrim(target.output), strTrim(target.game), (long long)info.st_mtim.tv_sec * 1000000000LL + info.st_mtim.tv_nsec};
+}
+
+inline bool noteLaunch(const LaunchTarget &target) {
+  const std::string path = launchPath();
+  std::string tmp = path + ".XXXXXX";
+  const int fd = ::mkstemp(tmp.data());
+  if (fd < 0) return false;
+  FILE *file = ::fdopen(fd, "w");
+  if (!file) {
+    ::close(fd);
+    ::unlink(tmp.c_str());
+    return false;
+  }
+  const bool wrote = std::fprintf(file, "%s\n%s\n", target.output.c_str(), target.game.c_str()) > 0;
+  const bool closed = std::fclose(file) == 0;
+  const bool saved = wrote && closed && std::rename(tmp.c_str(), path.c_str()) == 0;
+  if (!saved) ::unlink(tmp.c_str());
+  return saved;
+}
+
 /* one variable of a process's environment */
 inline std::string envOf(long pid, const char *name) {
   std::string env;

@@ -17,6 +17,11 @@ static const char *rotW(int r) {
 }
 
 void Rig::bringUp(const ViewerOpts &o) {
+  ambiguousDevices_ = !o.noLens && pantallas::ambiguousLens(o.output, pantallas::lista());
+  if (ambiguousDevices_) {
+    std::fprintf(stderr, "[panel] Cannot select the correct lens among identical 3D outputs\n");
+    return;
+  }
   /* 1) panel mode: the weave demands pixel by pixel (scale 1, normal rotation, 3840x2160). */
   if (!o.noPanel) {
     if (!Panel::available()) {
@@ -304,11 +309,12 @@ void Rig::shutDown() {
 
 /* ---------------- display ---------------- */
 
-GLFWmonitor *pickMonitor(const std::string &output) {
+GLFWmonitor *pickMonitor(const std::string &output, bool requireMatch) {
   int n = 0;
   GLFWmonitor **ms = glfwGetMonitors(&n);
   for (int i = 0; i < n; i++)
     if (!output.empty() && output == glfwGetMonitorName(ms[i])) return ms[i];
+  if (requireMatch && !output.empty()) return nullptr;
   for (int i = 0; i < n; i++) { /* if the name does not match, the panel with a 4K mode */
     int nm = 0;
     const GLFWvidmode *modes = glfwGetVideoModes(ms[i], &nm);

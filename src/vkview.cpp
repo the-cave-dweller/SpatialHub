@@ -3434,6 +3434,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     glfwWindowHint(GLFW_FLOATING, GLFW_TRUE);
   }
 
+  if (!opts.output.empty() && !pickMonitor(opts.output, true)) {
+    std::fprintf(stderr, "[panel] Selected output %s is not available\n", opts.output.c_str());
+    glfwTerminate();
+    return opts.desktop && std::getenv("ODYSSEYVK_FULL3D_TAKE_PANEL") ? kPanelTakeoverFailed : 1;
+  }
   Rig rig;
   if (opts.desktop && std::getenv("ODYSSEYVK_FULL3D_TAKE_PANEL")) {
     std::string err;
@@ -3445,6 +3450,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     panelChannel.reset();
   } else {
     rig.bringUp(opts);
+  }
+  if (rig.blocked()) {
+    glfwTerminate();
+    return 1;
   }
   /* (v1.66) the window in HDR10 only serves with the screen in HDR and in 3D: with an SDR screen it would be the desktop that mixes the
      channels when converting it */
@@ -3542,7 +3551,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   }
 #endif
 
-  GLFWmonitor *mon = pickMonitor(opts.output.empty() ? rig.output : opts.output);
+  GLFWmonitor *mon = pickMonitor(opts.output.empty() ? rig.output : opts.output, !opts.output.empty());
   if (!mon) {
     std::fprintf(stderr, "[error] no hay ninguna salida de pantalla\n");
     rig.rateOwed = !monitorHzBack(), rig.shutDown();

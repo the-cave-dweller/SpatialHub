@@ -49,7 +49,8 @@ struct Rig {
   /* (v1.16, from Noa3's PR #2) the scaler's 3D was ordered on and was not confirmed: the viewer does not go on (it would
      weave on a 2D panel) and on leaving it is ordered off anyway, in case the monitor did get it. It is checked without
      waiting */
-  bool fallo() const { return scalerIncierto_.load(); }
+  bool fallo() const { return blocked() || scalerIncierto_.load(); }
+  bool blocked() const { return ambiguousDevices_; }
   Rig() = default;
   Rig(const Rig &) = delete;
   Rig &operator=(const Rig &) = delete;
@@ -58,10 +59,11 @@ struct Rig {
 private:
   std::thread hilo_;
   std::atomic<bool> scalerIncierto_{false};
+  bool ambiguousDevices_ = false;
 };
 
 /* Chooses the panel's output by name (DP-4) or by looking for the 4K mode. */
-GLFWmonitor *pickMonitor(const std::string &output);
+GLFWmonitor *pickMonitor(const std::string &output, bool requireMatch = false);
 /* Frequency of the mode nearest to wantHz. */
 int refreshOf(GLFWmonitor *mon, double wantHz);
 
