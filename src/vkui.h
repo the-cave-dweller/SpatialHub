@@ -384,6 +384,7 @@ public:
     bool compactDepthCard = false, compactDepthMissing = false;
     std::string passiveNotice;
     padlauncher::State padLauncher;
+    std::string desktop3DApp;
     bool padGuideCollapsed = false;
     bool padDeskVideo = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */

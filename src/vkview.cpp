@@ -428,6 +428,7 @@ static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer 
     if (launcherViewer) {
       args.insert(args.end(), {"--mando-circular", "--circular-multimedia"});
       if (launcherViewer->esJuego == 1) args.push_back("--circular-juego");
+      else if (!launcherViewer->hud.state().pastilla2D) args.push_back("--circular-video-3d");
     }
     if (!g_pantallaVisor.empty()) args.push_back("--pantalla"), args.push_back(g_pantallaVisor);
     execPanelDeAjustes(args);
@@ -5771,6 +5772,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
              keyboard): there the key does not reach us, but we read the file just the same every tenth of a second. */
           const auto ordenCapa = palabras.find("capa");
           if (!vistazoInicial && !opts.desktop && palabras.count("mando_pastilla")) ui.padPillAsked = true;
+          if (!vistazoInicial && !opts.desktop && !esShaderHub && ui.esJuego != 1 && palabras.count("mando_formato_3d")) {
+            applyHit(ui, ui.hud.state().modo3d >= 2 ? Hud::HitModoNormal : Hud::HitModoDividido);
+            ui.inputChanged = true;
+          }
           if (!vistazoInicial && !opts.desktop && palabras.count("mando_escritorio")) {
             if (ui.hud.state().pad) padClose(ui, "show desktop");
             if (opts.desktopReturn) ui.exitVideo = true;

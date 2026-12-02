@@ -3468,6 +3468,11 @@ void Hud::drawPadLauncher(int vw, int vh) {
       case Action::Desktop: icon = icoCerrar_; name = idioma::tr("Volver al escritorio"); break;
       case Action::Debug: icon = icoBarras_; name = idioma::tr("Depuración"); break;
       case Action::Steam: icon = icoCapas_; name = idioma::tr("Superposición de Steam"); break;
+      case Action::VideoFormat: name = idioma::tr("Conversión 3D / SBS"); break;
+      case Action::Exclude3D:
+        icon = st_.padLauncher.excluded ? icoEye_ : icoEyeShut_;
+        name = idioma::tr(st_.padLauncher.excluded ? "Restaurar 3D habitual" : "Mantener en 2D");
+        break;
       default: break;
     }
     const float cx = x + entry.x * 121.0f * s, cy = y + entry.y * 121.0f * s;
@@ -3482,14 +3487,20 @@ void Hud::drawPadLauncher(int vw, int vh) {
     if (entry.action == Action::Steam) {
       icono({cx - 10.0f * s, cy - 17.0f * s, 20.0f * s, 20.0f * s}, icon, 0.94f, 0.95f, 0.98f, 0.90f);
       text("Steam", cx, cy + 5.0f * s, 10.0f * s, 0.94f, 0.95f, 0.98f, 1.0f, true);
+    } else if (entry.action == Action::VideoFormat) {
+      const float ground[] = {canal(pal_.control, 0), canal(pal_.control, 1), canal(pal_.control, 2)};
+      paisaje({cx - 16.5f * s, cy - 9.0f * s, 15.0f * s, 18.0f * s}, 0.5f, 0.9f, 3.0f * s, ground, accent);
+      paisaje({cx + 1.5f * s, cy - 9.0f * s, 15.0f * s, 18.0f * s}, 0.5f, 0.9f, 3.0f * s, ground, accent);
     } else {
       icono({cx - 14.0f * s, cy - 14.0f * s, 28.0f * s, 28.0f * s}, icon, 0.94f, 0.95f, 0.98f, chosen ? 1.0f : 0.80f);
     }
   }
   if (title.empty()) title = idioma::tr("Mueve el stick izquierdo");
   textoCabe(title, x, y - 20.0f * s, 17.0f * s, 174.0f * s, 0.94f, 0.95f, 0.98f, 1.0f, true);
+  const bool appChosen = st_.padLauncher.selected == Action::Exclude3D;
+  if (appChosen) textoCabe(st_.desktop3DApp, x, y + 5.0f * s, 12.0f * s, 174.0f * s, 0.83f, 0.88f, 0.95f, 1.0f, true);
   text(idioma::tr(st_.padConfirmEast ? "B para elegir · A para volver" : "A para elegir · B para volver"),
-       x, y + 9.0f * s, 11.5f * s, 0.72f, 0.77f, 0.83f, 1.0f, true);
+       x, y + (appChosen ? 27.0f : 9.0f) * s, 11.5f * s, 0.72f, 0.77f, 0.83f, 1.0f, true);
 }
 
 void Hud::drawGamepadTest(Rect area) {

@@ -3,6 +3,7 @@
 
 #include "util.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <sstream>
 #include <system_error>
 #include <unistd.h>
 
@@ -72,7 +74,7 @@ static bool esOrdenTexto(const std::string &nombre) {
          nombre == "legado" || nombre == "vista" || nombre == "barra" || nombre == "dividido_suavizado" ||
          nombre == "cargar_red" ||   /* `cargar_red = si` (v0.94): the depth network just downloaded, to the viewer */
          nombre == "modelo_video" ||   /* (v1.16) `modelo_video = PATH|no`: the video network, set or removed in the panel */
-         nombre == "profundidad_compacta" || nombre == "mando_pastilla" || nombre == "mando_escritorio" ||
+         nombre == "profundidad_compacta" || nombre == "mando_pastilla" || nombre == "mando_escritorio" || nombre == "mando_formato_3d" ||
          nombre == "ver_profundidad" ||   /* (v1.16) `ver_profundidad = 1|0`: the debug view, from the panel */
          nombre == "ver_mezcla" ||        /* (v1.18) `ver_mezcla = 0..100`: in that view, the image over the map */
          nombre == "monitor" ||   /* (v1.17) `monitor = a,b,...|no`: what the FPS box watches */
@@ -509,6 +511,30 @@ bool tomarRecordar(std::string &app, std::string &modo) {
   if (modo != "sbs" && modo != "tb" && modo != "conv" && modo != "flat" && modo != "suave")
     modo.clear();   /* `no` and anything odd */
   return true;
+}
+
+std::vector<std::pair<std::string, std::string>> leerAutoEnServeConf() {
+  std::vector<std::pair<std::string, std::string>> rules;
+  std::string contents;
+  if (!readSmallFile(rutaServeConf(), contents)) return rules;
+  std::istringstream lines(contents);
+  for (std::string line; std::getline(lines, line);) {
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos || strLower(recortar(line.substr(0, eq))) != "auto") continue;
+    std::string value = line.substr(eq + 1);
+    if (const size_t comment = value.find('#'); comment != std::string::npos) value.resize(comment);
+    std::replace(value.begin(), value.end(), ',', ' ');
+    std::istringstream pairs(value);
+    for (std::string pair; pairs >> pair;) {
+      const size_t colon = pair.find(':');
+      if (colon == std::string::npos || colon == 0) continue;
+      const std::string app = strLower(pair.substr(0, colon)), mode = strLower(pair.substr(colon + 1));
+      const auto old = std::find_if(rules.begin(), rules.end(), [&](const auto &r) { return r.first == app; });
+      if (old == rules.end()) rules.emplace_back(app, mode);
+      else old->second = mode;
+    }
+  }
+  return rules;
 }
 
 bool fijarAutoEnServeConf(const std::string &app, const std::string &modo, std::string *err) {

@@ -1643,6 +1643,13 @@ T = {
 "B para elegir · A para volver": ("B to choose · A to go back", "B pour choisir · A pour revenir", "B zum Auswählen · A zurück", "B 选择 · A 返回", "B で選択 · A で戻る"),
 "Perfiles de este juego": ("Profiles for this game", "Profils de ce jeu", "Profile für dieses Spiel", "此游戏的配置", "このゲームのプロファイル"),
 "Perfiles generales": ("Shared profiles", "Profils partagés", "Gemeinsame Profile", "通用配置", "共通プロファイル"),
+"Mantener en 2D": ("Keep in 2D", "Rester en 2D", "In 2D belassen", "保持 2D", "2D のまま"),
+"Restaurar 3D habitual": ("Restore default 3D", "Rétablir la 3D par défaut", "Standard-3D wiederherstellen", "恢复默认 3D", "既定の 3D に戻す"),
+"{} vuelve al modo 3D habitual": ("{} uses the default 3D mode again", "{} reprend le mode 3D par défaut", "{} verwendet wieder den Standard-3D-Modus", "{} 已恢复默认 3D 模式", "{} は既定の 3D モードに戻りました"),
+"{} se queda en 2D": ("{} stays in 2D", "{} reste en 2D", "{} bleibt in 2D", "{} 保持 2D", "{} は 2D のままです"),
+"Ventanas delante y detrás": ("Windows in front and behind", "Fenêtres devant et derrière", "Fenster vor und hinter dem Bildschirm", "屏幕前后的窗口", "画面の前後にウィンドウを配置"),
+"Las ventanas delante y detrás de la pantalla se desplazan en sentidos opuestos cuando mueves la cabeza": ("Windows in front of and behind the screen move in opposite directions as you move your head", "Les fenêtres devant et derrière l’écran se déplacent en sens opposés quand vous bougez la tête", "Fenster vor und hinter dem Bildschirm bewegen sich bei Kopfbewegungen in entgegengesetzte Richtungen", "头部移动时，屏幕前后的窗口会向相反方向移动", "頭を動かすと、画面の前後にあるウィンドウが逆方向に動きます"),
+"Conversión 3D / SBS": ("3D conversion / SBS", "Conversion 3D / SBS", "3D-Konvertierung / SBS", "3D 转换 / SBS", "3D 変換 / SBS"),
 }
 
 from traducciones_ru import RU

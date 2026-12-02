@@ -70,6 +70,14 @@ int main() {
   const std::vector<Window> three = {{"a", 0, 0, 800, 600, false, false}, {"b", 400, 200, 800, 600, false, false}, {"c", 900, 100, 600, 500, true, false}};
   auto p = places(three);
   CHECK(p["c"] == kPlane && p["b"] == kFirstBehind && p["a"] < p["b"] && p["a"] > kWallpaper, "the focused one on the plane, the others behind in their order, the wallpaper last");
+  const auto both = places(three, false, true);
+  CHECK(both.at("c") > kPlane && both.at("b") == kPlane && both.at("a") < kPlane,
+        "windows can move in opposite directions around an intermediate screen plane");
+  auto excluded = three;
+  excluded.back().flat = true;
+  const auto withExclusion = places(excluded, false, true);
+  CHECK(withExclusion.at("c") == kPlane && withExclusion.at("b") < kPlane && withExclusion.at("a") < withExclusion.at("b"),
+        "an excluded active application stays flat and background stacking still holds");
   std::vector<Window> other = three;
   other[0].active = true, other[2].active = false;
   p = places(other);
@@ -193,6 +201,9 @@ int main() {
     CHECK(backdropOf(true, "relief") == kRelief3d && backdropOf(false, "relief") == kPlain && backdropOf(true, "video") == kMoving && backdropOf(true, "x") == kPlain,
           "the wallpaper: the system's, in relief, or a video");
     CHECK(readOrder(order(o), back) && back.depth == 150 && back.head == 0 && !back.videos && !readOrder("nothing", back), "the order there and back");
+    o.bothSides = true;
+    CHECK(readOrder(order(o), back) && back.bothSides && readOrder("150,0,0", back) && back.bothSides,
+          "the layer option can change live and older slider messages keep the current layout");
     CHECK(gain(0.0) == 0.0f && std::fabs(gain(1.0) * kPlane * 3840.0 - 9.98) < 0.01, "as it comes, the wallpaper is at the panel's limit");
   }
 

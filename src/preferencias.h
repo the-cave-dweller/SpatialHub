@@ -241,6 +241,8 @@ void juegoDelPanel(const std::string &appid);
 /* (v1.18) the panel was opened over a video (a session without a game underneath): in the place of Integraciones, which is
    no use there, goes the videos' upscaling tab (reescala.h) */
 void sobreVideo(bool si);
+bool excludedFrom3D(const Valores &values, const std::string &app);
+bool toggleDesktop3D(const std::string &app, std::string *notice);
 /* (v1.18) the screens of the top bar (pantallas.h): choosing one, and what the footer says about it */
 void elegirPantalla(int cual);
 /* (v1.79) the ids of all the options of the row under the card, the 2D screens' too, as they come */

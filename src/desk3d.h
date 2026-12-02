@@ -36,10 +36,11 @@ struct Window {
   int x = 0, y = 0, w = 0, h = 0;
   bool active = false, above = false;   /* it has the focus; it is always on top (it stays on the plane) */
   bool dodges = false;   /* a Plasma panel configured to hide when a window overlaps it */
+  bool flat = false;     /* this application is set to 2D */
 
   bool operator==(const Window &other) const {
     return uuid == other.uuid && x == other.x && y == other.y && w == other.w && h == other.h &&
-           active == other.active && above == other.above && dodges == other.dodges;
+           active == other.active && above == other.above && dodges == other.dodges && flat == other.flat;
   }
 };
 
@@ -86,6 +87,7 @@ struct Focus {
 /* depth, from 0 (the farthest, the wallpaper) to 1 (the nearest), with the plane of the screen at kPlane. The first one behind is already clearly behind; the next ones,
    closer and closer to each other, so that ten windows fit as well as two */
 constexpr double kPlane = 0.78, kWallpaper = 0.0, kFirstBehind = 0.50, kLast = 0.14, kTravel = 0.22;   /* the plane is not the end: what comes out of a video has where to go */
+constexpr double kFirstAhead = 0.86;
 /* with a wallpaper in 3D the windows leave it room behind them: from kBackdropNear on they do not go farther */
 constexpr double kBackdropNear = 0.36, kFirstOver = 0.60, kLastOver = 0.44;
 inline double behind(int k, bool backdrop = false) {
@@ -103,7 +105,7 @@ enum Backdrop { kPlain, kRelief3d, kMoving, kStereo };
 inline int backdropOf(bool on, const std::string &mode) { return !on ? kPlain : mode == "relief" ? kRelief3d : mode == "video" ? kMoving : kPlain; }
 struct Options {
   int depth = 100, head = 100;
-  bool videos = true;
+  bool videos = true, bothSides = false;
 };
 inline int percent(const std::string &t, int otherwise) {
   char *end = nullptr;
@@ -119,13 +121,18 @@ inline Options options(const std::map<std::string, std::string> &conf) {
   o.depth = percent(of("full3d_profundidad"), o.depth), o.head = percent(of("full3d_cabeza"), o.head);
   const std::string v = of("full3d_videos");
   o.videos = !(v == "no" || v == "0");
+  const std::string planes = of("full3d_capas_ambos_lados");
+  o.bothSides = planes == "si" || planes == "1";
   return o;
 }
-inline std::string order(const Options &o) { return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0"); }
+inline std::string order(const Options &o) {
+  return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0") + "," + (o.bothSides ? "1" : "0");
+}
 inline bool readOrder(const std::string &t, Options &o) {
-  int d = 0, h = 0, v = 0;
-  if (std::sscanf(t.c_str(), "%d,%d,%d", &d, &h, &v) != 3) return false;
-  o = {std::max(0, std::min(kMost, d)), std::max(0, std::min(kMost, h)), v != 0};
+  int d = 0, h = 0, v = 0, both = 0;
+  const int n = std::sscanf(t.c_str(), "%d,%d,%d,%d", &d, &h, &v, &both);
+  if (n < 3) return false;
+  o = {std::max(0, std::min(kMost, d)), std::max(0, std::min(kMost, h)), v != 0, n == 4 ? both != 0 : o.bothSides};
   return true;
 }
 
@@ -136,7 +143,7 @@ inline float gain(double depth) { return (float)(kInwards / (kPlane - kWallpaper
 
 /* where each window should be. `stack`: from the bottom to the top, as the compositor gives it. What has the focus counts as the top one even if
    another was raised without it */
-inline std::map<std::string, double> places(const std::vector<Window> &stack, bool backdrop = false) {
+inline std::map<std::string, double> places(const std::vector<Window> &stack, bool backdrop = false, bool bothSides = false) {
   std::map<std::string, double> out;
   std::string focus;
   for (const Window &w : stack)
@@ -145,9 +152,14 @@ inline std::map<std::string, double> places(const std::vector<Window> &stack, bo
   if (focus.empty())   /* nothing has it (the desktop): the top one stays on the plane */
     for (size_t i = stack.size(); i-- > 0 && focus.empty();)
       if (!stack[i].above) focus = stack[i].uuid;
+  const size_t count = bothSides ? std::count_if(stack.begin(), stack.end(), [](const Window &w) { return !w.above && !w.flat; }) : 0;
+  const bool balanced = count >= 2 && std::any_of(stack.begin(), stack.end(),
+      [&](const Window &w) { return w.uuid == focus && !w.above && !w.flat; });
   for (size_t i = stack.size(); i-- > 0;) {
     const Window &w = stack[i];
-    out[w.uuid] = w.uuid == focus || w.above ? kPlane : behind(++k, backdrop);
+    if (w.above || w.flat) out[w.uuid] = kPlane;
+    else if (w.uuid == focus) out[w.uuid] = balanced ? kFirstAhead : kPlane;
+    else out[w.uuid] = behind(++k - (balanced && count >= 3 ? 1 : 0), backdrop);
   }
   return out;
 }
@@ -500,7 +512,7 @@ inline void paintContents(const std::vector<Window> &stack, const Depths &d, con
     size_t level = 0;
     for (size_t i = 0; i < stack.size(); i++)
       if (stack[i].uuid == c.window) level = i + 1;
-    if (level == 0 || level > 254) continue;
+    if (level == 0 || level > 254 || stack[level - 1].flat) continue;
     const int px0 = std::max(0, (int)std::ceil((c.x0 - ox) * mw / sw - 0.5)), px1 = std::min(mw, (int)std::ceil((c.x1 - ox) * mw / sw - 0.5));
     const int py0 = std::max(0, (int)std::ceil((c.y0 - oy) * mh / sh - 0.5)), py1 = std::min(mh, (int)std::ceil((c.y1 - oy) * mh / sh - 0.5));
     /* the columns' part once: a video that fills the screen is two million points, fifteen times per second */
