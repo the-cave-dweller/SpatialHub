@@ -1,12 +1,19 @@
 <p align="center">
-  <img src="docs/img/readme/es/banner.svg" width="960" alt="SpatialHub: 3D sin gafas en Linux para el Samsung Odyssey 3D. ShaderHub: sombreadores y generación de cuadros en cualquier pantalla.">
+  <img src="docs/img/readme/es/banner.svg" width="960" alt="SpatialHub, un runtime de 3D y profundidad para Linux: 3D sin gafas en el Samsung Odyssey 3D. ShaderHub: sombreadores, profundidad y generación de cuadros en cualquier pantalla.">
 </p>
 
 [English](README.md) · **Español**
 
-Samsung solo publica su programa para Windows. Este es un programa hecho desde cero en C++ y Vulkan para **Linux**:
-maneja el Odyssey 3D (G90XF) sin gafas y, en cualquier otra pantalla, pone sombreadores y generación de cuadros sobre
-tus juegos.
+**SpatialHub es un runtime de 3D y profundidad para Linux.** Está entre tus juegos, tus vídeos y tu escritorio y la
+pantalla: toma la profundidad del propio juego (o de una red neuronal cuando no la hay), arma las dos vistas y las trama
+para la lente del Samsung Odyssey 3D (G90XF), sin gafas. En cualquier otra pantalla, el mismo runtime, como
+**ShaderHub**, da a tus juegos y vídeos sombreadores, profundidad para los efectos y generación de cuadros.
+
+No es un programa más que haya que abrir: vive en el escritorio (KDE Plasma, sus atajos, fondos y salvapantallas), en
+los lanzadores que ya usas (Steam, Heroic, Lutris, Faugus, y Epic, GOG y Amazon con tu propia cuenta) y en las
+herramientas de alrededor de tus juegos (gamescope, MAKO, ReShade, Neural Forge, MangoHud), y se enciende solo cuando
+un juego o un vídeo lo necesita. Samsung solo publica su programa para Windows; este está hecho desde cero en C++ y
+Vulkan.
 
 <p align="center"><img src="docs/img/readme/es/new.svg" width="960" alt="Lo nuevo de la 1.82: un panel del ancho que quieras, tus juegos primero, lo que estás jugando y ShaderBeam solo"></p>
 

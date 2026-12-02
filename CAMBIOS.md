@@ -285,6 +285,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   falso de arriba, `ctl hud` con `ODYSSEYVK_HUD_MANDO` (la píldora 3D y su menú, la de ShaderHub con el menú del borde, el
   panel y Juegos con una cara de prueba, `ODYSSEYVK_HUD_CABEZA`) y el visor entero en un gamescope aparte con
   `ODYSSEY_GOLPE=mando:guide;…`. SIN PROBAR: un juego de verdad, el hub sobre una sesión con tu mando y la cara real.
+- **Un runtime de 3D y profundidad.** Rodolfo: «rebrand it as a runtime as this is heavily integrated to the desktop and
+  tools», «just on the readme, documentation and launcher descriptions, as now this is also a runtime for 3d and depth».
+  Los dos README, la referencia, las guías, el pie del banner y los lanzadores del menú (`odysseyvk.desktop` y
+  `odysseyvk-play.desktop`) presentan SpatialHub como **un runtime de 3D y profundidad para Linux**: está entre los
+  juegos, los vídeos y el escritorio y la pantalla, les da la profundidad y el 3D, y vive en el escritorio, en los
+  lanzadores de juegos y en sus herramientas en vez de ser un programa más que abrir; ShaderHub es el mismo runtime en
+  una pantalla sin 3D. El nombre, la interfaz, las órdenes y las carpetas no cambian.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.
