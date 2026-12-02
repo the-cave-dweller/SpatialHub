@@ -35,6 +35,7 @@ struct Window {
   std::string uuid;
   int x = 0, y = 0, w = 0, h = 0;
   bool active = false, above = false;   /* it has the focus; it is always on top (it stays on the plane) */
+  bool dodges = false;   /* (2.0) a Plasma panel that hides when a window overlaps it («dodge windows»): only on the plane while none does */
 };
 
 /* ---- the screens ---- */

@@ -2810,8 +2810,34 @@ static int cmdActualizar(int argc, char **argv) {
     std::printf("[actualizar] hecho (%d)\n", rc);
     return rc == 0 ? 0 : 1;
   }
+  /* (2.0) Rodolfo: «que actualizar muestre el plano del escritorio para que pueda verse el prompt de contraseña». pkexec asks in a
+     desktop window, and with the 3D on (a session over a video or a game, Full 3D mode) the viewer and the lens cover it. So the
+     build goes first, with the 3D still on (it takes minutes); right before the password the service stops, which closes the
+     viewer and gives the monitor back in 2D; install.sh builds nothing more, asks and starts the service again (and with it the
+     session noted above, and Full 3D mode). If the password is not given, the service is started again here */
+  const std::string compilar = "cmake -S " + comilla(fuente) + " -B " + comilla(fuente + "/build") + " -DCMAKE_BUILD_TYPE=Release > /dev/null && cmake --build " +
+                               comilla(fuente + "/build") + " -j";
+  std::printf("[actualizar] %s\n", compilar.c_str());
+  if (std::system(compilar.c_str()) != 0) {
+    avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo compilar."), idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
+    return 1;
+  }
+  const bool sirviendo = service::active();
+  if (sirviendo) {
+    std::printf("[actualizar] the service stops before the password: the desktop, flat, so that pkexec's window is seen\n");
+    std::fflush(stdout);
+    service::stop();
+    for (int k = 0; k < 20 && service::active(); k++) ::usleep(250000);
+    ::sleep(1);   /* the viewer gives the monitor back in 2D as it closes */
+  }
+  /* with the service stopped this is a desktop notification: it does not cover the password's window */
+  avisoPropio(idioma::tr("Se pide tu clave para instalar"), {idioma::tr("El 3D se aparta mientras tanto: vuelve solo al terminar.")}, 8);
   std::printf("[actualizar] %s\n", orden.c_str());
   if (std::system(orden.c_str()) != 0) {
+    if (sirviendo && !service::active()) {
+      std::string e;
+      std::printf("[actualizar] not installed: the service starts again%s\n", service::start(&e) ? "" : (": " + e).c_str());
+    }
     avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo compilar o instalar."), idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
     return 1;
   }
@@ -7542,8 +7568,11 @@ static int cmdServe(int argc, char **argv) {
       if (deskKey.abierto())
         for (const std::string &name : deskKey.pulsados()) {
           if (name != "raton") continue;
+          /* (2.0) in Full 3D mode the viewer's own window may be at full screen (when the compositor gives it no place over the desktop):
+             that one does not cover anything (Rodolfo: «ctrl shift space also shows hub in full 3d mode»); a game at full screen still does */
           bool covered = false;
-          for (const WindowInfo &w : wm.windows()) covered = covered || (w.active() && w.usable());
+          for (const WindowInfo &w : wm.windows())
+            covered = covered || (w.active() && w.usable() && !(desk && hijo > 0 && (long)w.pid == (long)hijo));
           long open = 0;
           if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
             if (std::fscanf(f, "%ld", &open) != 1) open = 0;
@@ -7889,10 +7918,16 @@ static int cmdServe(int argc, char **argv) {
         for (const WindowMonitor::Salida &o : wm.outputs())
           if (screen.empty() && p.clase == pantallas::Con3D && p.conector == o.name && o.w > 0 && (cfg.pantalla.empty() || cfg.pantalla == o.name))
             screen = o.name, sx = o.x, sy = o.y, sw = o.w, sh = o.h;
-      std::string game;   /* at full screen there: the screen is its own */
+      /* at full screen there: the screen is its own. (2.0) Not only a game: «i also pressed fullscreen on a video and it did not detected the
+         change to video mode», «I expect the same on that for games on its mode». Any window at full screen on the 3D monitor (not the
+         viewer's own, nor an application noted to be ignored) takes Full 3D mode away, and with no session open the usual path takes that
+         window: the card or the video's mode, the game's session (a native one too, without steam_app_). When it leaves full screen, Full 3D
+         mode comes back */
+      std::string game;
       for (const WindowInfo &w : wm.windows()) {
         const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
-        if (w.usable() && esJuego(w.appId) && cx >= sx && cx < sx + sw && cy >= sy && cy < sy + sh) game = w.appId;
+        if (w.usable() && !(hijo > 0 && (long)w.pid == (long)hijo) && !ignoredApp(w, cfg.ignore) && cx >= sx && cx < sx + sw && cy >= sy && cy < sy + sh)
+          game = w.appId;
       }
       const bool wanted = cfg.full3d && possible && !screen.empty() && game.empty();
       if (desk && hijo > 0 && !wanted && !deskEnding) {
