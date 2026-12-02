@@ -36,6 +36,7 @@
 #include "idioma.h"
 #include "wm.h"
 #ifdef HAVE_WAYLAND_WM
+#include "kde_corners.h"
 #include "overlay.h"
 #endif
 #include "capture.h"
@@ -419,6 +420,14 @@ int cmdAjustes(int argc, char **argv) {
   }
   ov.showPanel(grande, quiereVelo && !st.fijado && !st.depuracion && !firstInColumn);
   paso("puesto");
+#ifdef HAVE_WAYLAND_WM
+  /* (2.2) KDE's screen corners do nothing while the hub is open (kde_corners.h), in any of its views. Over a game it is the game's window
+     that is active, and full screen KWin already keeps the edges still: there KWin is not made to read its settings again */
+  if (volcado.empty() && juegoUuid.empty()) {
+    std::string e;
+    if (!kdecorners::hold(&e)) std::printf("[corners] KDE's screen edges not held: %s\n", e.c_str()), std::fflush(stdout);
+  }
+#endif
   {
     std::string t;
     double antes = tA0;
@@ -2208,6 +2217,9 @@ int cmdAjustes(int argc, char **argv) {
     std::fflush(stdout);
   }
   ::unlink(rutaPid.c_str());
+#ifdef HAVE_WAYLAND_WM
+  kdecorners::release();   /* (2.2) KDE's screen corners, back as they were */
+#endif
   /* (v1.16) what it takes to close, like the opening one */
   efectos::soltarVista();   /* (v1.18) the viewer stops painting the effects view */
   if (st.vistaProfundidad) {   /* and the depth one does not stay on when the panel closes */

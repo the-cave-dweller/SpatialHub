@@ -29,7 +29,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Sale con la 2.2 (era la rama `columna-vista`): Efectos y Fondos en una columna a la izquierda, con la vista previa siempre puesta; «Tus ventanas» detrás de cada salvapantallas
+## Sale con la 2.2 (era la rama `columna-vista`): Efectos y Fondos en una columna a la izquierda, con la vista previa siempre puesta; «Tus ventanas» detrás de cada salvapantallas; las esquinas de KDE quietas con el hub abierto
 
 - Rodolfo: «find a way for the preview to be on by default there and integrated to the other options, like the options being
   moved to the left side and a back buttonn for the general hub same as effects, actually restructure both to be like that, no
@@ -58,6 +58,22 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   fuentes desplegadas; la lista de monitores abierta; el panel en ventana) y `tools/prueba_screensavers.cpp` (28 bien). SIN
   PROBAR en el panel de verdad (había un vídeo 3D abierto): el ir y volver con «‹ Hub», la fila «Monitor» y el salvapantallas
   debajo de la columna.
+- Rodolfo: «lock kde screen corners while in the hub, at any part». Con el hub abierto, **las esquinas y los bordes de KDE no
+  hacen nada** (de fábrica, la esquina de arriba a la izquierda abre la Vista general, justo donde está «‹ Hub» y la primera
+  pestaña). KWin solo activa una esquina tras empujar contra ella `ElectricBorderDelay` ms (en `kwinrc`, 75 de fábrica):
+  mientras el hub está abierto vale una hora, y al cerrarlo vuelve lo que había; KWin relee sus ajustes como al aplicar los
+  suyos. Si `ElectricBorderPushbackPixels` está a 0 (KWin entonces activa al instante), mientras tanto vale 1.
+  - Antes de cambiar nada se apunta lo que había (`~/.local/state/odysseyvk/corners`): si el hub muere sin devolverlo, lo
+    devuelve el servicio (lo mira cada 5 s), el siguiente hub o «Desinstalar». Un valor cambiado en los ajustes de KDE mientras
+    tanto es tuyo y se queda.
+  - Vale en cualquier vista del hub (el panel entero, la columna de Efectos y Fondos, el panel en ventana), porque es KWin quien
+    no las activa. Sobre un juego no se toca: el juego, a pantalla completa y activo, ya las deja quietas en KWin.
+  - Se descartó retener el puntero (pointer constraints): KWin para las esquinas mientras el puntero está retenido, pero solo
+    puede retenerlo la ventana activa que está debajo, y la columna no llega a las esquinas.
+  - MEDIDO en un KWin 6.8.3 virtual aparte, dibujado por la CPU, con el puntero empujado a la esquina por entrada falsa: de
+    fábrica salta (1 vez), con el hub abierto no (0 en 1,5 s), al cerrarlo vuelve (1); igual con el retroceso a 0, que queda a 0
+    al final. `tools/prueba_kde_corners.cpp` (13 bien) y lo de apuntar y devolver contra un `kwinrc` aparte. SIN PROBAR en tu
+    escritorio (había un vídeo 3D abierto).
 
 ## Rama `xscreensaver-scenes` (sin subir): fuera el descargador de XScreenSaver
 
