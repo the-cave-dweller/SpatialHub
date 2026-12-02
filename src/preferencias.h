@@ -72,6 +72,7 @@ struct Valores {
   bool animaciones = true;             /* `animaciones = no`: the interface changes at once, without transitions (v1.18) */
   bool mando = true;                   /* (1.98) `mando = no`: the controller's central button does not open the hub (gamepad.h) */
   bool mandoDerecha = false;           /* (1.98) `mando_confirmar = derecha`: B (the right one) confirms and A goes back, the Nintendo way */
+  bool mandoGuiaSteam = true;          /* (1.98) `mando_guia_steam = no`: Steam's «Guide Button Focuses Steam» is left as it is */
   bool desenfoque = true;              /* `desenfoque = no`: without blurring what is behind the settings panel (v1.18) */
   bool desenfoqueSiempre = false;      /* `desenfoque = siempre`: over a game or over the 3D too (by default, only on the desktop) */
   bool enBandeja = true;               /* `bandeja = no`: without an icon in the system tray (v1.03) */
