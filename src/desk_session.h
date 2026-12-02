@@ -63,6 +63,11 @@ public:
   bool fullScreen() const;
   /* the screen saver's penguins and the like, as its drawing takes them; empty if there are none */
   std::vector<float> folk() const;
+  /* (2.2) with a screen saver that does not cover them, the windows of the screen: what goes around them (pipes.h, solids.h) */
+  struct Seen {
+    float x = 0, y = 0, w = 0, h = 0, near = 0;   /* in widths of the screen, and how near it is */
+  };
+  std::vector<Seen> windows() const;
 
   /* for the log: windows on the screen, and maps painted so far and what each one took on average */
   std::string told() const;

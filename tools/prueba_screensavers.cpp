@@ -95,6 +95,22 @@ int main(int argc, char **argv) {
     const std::map<std::string, int> onlyCats = {{"cats", kBlack}};
     CHECK(parse("K\t1\t5\tsnow\t\t1\t100\t100\t0\tnothing=2,snow=99,cats=4,=,,stars").at("K").behinds == onlyCats, "only what makes sense");
   }
+  {   /* (2.2) who gets out of whose way: the windows, unless what flies is chosen; the pipes always go around */
+    Choice k;
+    k.mode = "toast";
+    CHECK(!goesAround(k), "the toasters: your windows get out of their way, as before");
+    k.around = {"toast", "knots"};
+    const Choice r = parse(lineOf("K", k)).at("K");
+    const std::set<std::string> both = {"knots", "toast"};
+    CHECK(r.around == both && goesAround(r), "or they go around them, kept for each scene");
+    k.mode = "gears";
+    CHECK(!goesAround(k), "each scene, its own");
+    k.mode = "pipes", k.around.clear();
+    CHECK(goesAround(k), "the pipes always go around");
+    const std::set<std::string> onlySolids = {"gears"};
+    CHECK(parse("K\t1\t5\tsnow\t\t1\t100\t100\t0\t\tsnow,gears,,nothing,pipes").at("K").around == onlySolids && parse("K\t1\t5\tsnow\t\t1\t100\t100\t0").at("K").around.empty(),
+          "only the solids, and nothing in an older line");
+  }
   Choice on;
   on.on = true, on.after = 5;
   CHECK(!starts(on, {299, false, false}) && starts(on, {300, false, false}) && !starts(on, {900, true, false}) && !starts(on, {900, false, true}) && !starts(Choice{}, {900, false, false}), "when it comes out");

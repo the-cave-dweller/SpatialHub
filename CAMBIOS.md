@@ -117,6 +117,32 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     - Una vista previa de las figuras en CPU, con el sombreado de `mesh.frag`.
     - `ctl hud`: «Engranajes», con su nota de descarga.
   - SIN VER en la GPU, porque había un vídeo en 3D abierto.
+- **Quién esquiva a quién, con «Detrás: Tus ventanas»**: Rodolfo, «que rodeen las ventanas, si se puede añadir esa opcion en las
+  tostadoras tambien mejor, pero deja en esa esquivar, me gusta», y «que los elementos asi si den opcion de evadir ventanas o de
+  que las ventanas esquiven».
+  - **Las tuberías rodean tus ventanas**, que se quedan quietas.
+    - Medido antes: a una ventana de un cuarto de pantalla le pasa una tubería por delante el 100 % del tiempo, sin un solo
+      momento libre; a una pequeña en una esquina, el 97 %.
+    - Apartar las ventanas las tendría moviéndose siempre, y esconderlas en el borde las dejaría allí todo el salvapantallas.
+    - Ahora, en los planos que se verían encima de una ventana no crece ninguna tubería, y las que ya estaban se van deprisa.
+      En los planos de detrás siguen, y la ventana las tapa.
+    - No tiene opción, porque apartarlas no sirve.
+  - **Tostadores y las escenas que vuelan**: nueva fila «Quién esquiva».
+    - «Tus ventanas», la de inicio, es como antes: se apartan y vuelven a su sitio.
+    - Con «Lo que vuela», tus ventanas no se mueven, y lo que viene hacia una se desvía al lado más cercano. Si llega a la
+      ventana todavía encima, se va por detrás de ella, donde ya no se veía.
+    - Una ventana de más de media pantalla no se rodea, porque no quedaría nada que ver.
+    - Se guarda para cada escena: es un campo más de la línea del salvapantallas, que las versiones anteriores ignoran.
+  - Funciona igual en el salvapantallas y en el modo Full 3D. La sesión de Full 3D da ahora dónde está cada ventana
+    (`Session::windows`).
+  - PROBADO:
+    - `prueba_pipes.cpp`: con una ventana en medio no queda ninguna tubería delante; las que había se van, detrás siguen, y al
+      quitar la ventana vuelven.
+    - `prueba_meshes.cpp`, con tostadores, engranajes y nudos: ninguno pasa por delante de la ventana (antes, de 1384 a 4201
+      cuadros en 90 s), y del 75 al 91 % de los que se acercaban siguen haciéndolo por un lado.
+    - `prueba_screensavers.cpp`: se guarda por escena, las tuberías siempre rodean y una línea vieja se lee igual.
+    - `ctl hud`: la fila sale con los tostadores y los engranajes, y no con las tuberías.
+  - SIN VER en la GPU, porque había un vídeo en 3D abierto.
 
 ## Versión 2.1: el mando en todo el escritorio, el seguimiento de la cabeza 20 veces más ligero y los paquetes compilados (v2.1)
 

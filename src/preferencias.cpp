@@ -5175,9 +5175,20 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     back.tipo = Hud::ItemPanel::Opciones, back.rotulo = idioma::tr("Detrás");
     back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("El suyo"), idioma::tr("El fondo del sistema"), idioma::tr("Negro")};
     back.elegido = behind - (int)screensavers::kWindows;
-    back.ayuda = idioma::tr(screensavers::isSolid(screensavers::folkOf(s.mode)) ? "Tus ventanas se apartan de lo que viene y vuelven a su sitio al terminar; las de verdad no se mueven"
-                                                                : "Con tus ventanas a la vista, lo sólido pasa por delante o por detrás de ellas, y los personajes andan por encima");
+    const int folk = screensavers::folkOf(s.mode);
+    const bool solid = screensavers::isSolid(folk), around = screensavers::goesAround(s);
+    back.ayuda = idioma::tr(solid && around ? "Tus ventanas se quedan quietas y lo que vuela pasa por un lado; lo que llega encima de una se va detrás de ella"
+                            : solid         ? "Tus ventanas se apartan de lo que viene y vuelven a su sitio al terminar; las de verdad no se mueven"
+                            : folk == 5     ? "Las tuberías rodean tus ventanas y pasan por detrás de ellas"
+                                            : "Con tus ventanas a la vista, lo sólido pasa por delante o por detrás de ellas, y los personajes andan por encima");
     put(back, "saver_behind");
+    if (solid && behind == screensavers::kWindows) {   /* (2.2) Rodolfo: «que los elementos asi si den opcion de evadir ventanas o de que las ventanas esquiven» */
+      Hud::ItemPanel who;
+      who.tipo = Hud::ItemPanel::Opciones, who.rotulo = idioma::tr("Quién esquiva");
+      who.opciones = {idioma::tr("Tus ventanas"), idioma::tr("Lo que vuela")};
+      who.elegido = around ? 1 : 0;
+      put(who, "saver_around");
+    }
   }
   if (scene) {   /* how many there are, and how fast they go */
     auto slider = [&](const char *name, int value, const char *id) {
@@ -5254,6 +5265,10 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
     if (sub >= 0 && sub < 4) c.behind = (int)screensavers::kWindows + sub;
     else return false;
     c.behinds[c.mode] = c.behind;   /* (2.2) kept for that scene: changing scene and coming back, it is still there */
+  } else if (id == "saver_around") {   /* (2.2) who gets out of whose way: your windows (0), or what flies (1) */
+    if (sub == 0) c.around.erase(c.mode);
+    else if (sub == 1 && screensavers::isSolid(screensavers::folkOf(c.mode))) c.around.insert(c.mode);
+    else return false;
   } else if (id == "saver_many" || id == "saver_speed") {
     if (!released) return false;
     (id == "saver_many" ? c.many : c.speed) = screensavers::kLeast + (int)std::lround(std::max(0.0f, std::min(1.0f, frac)) * (float)(screensavers::kMost - screensavers::kLeast));

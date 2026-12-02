@@ -83,6 +83,7 @@ struct Session::Impl {
   std::atomic<double> wallSeen{1.0};
   std::atomic<bool> full{false};
   std::vector<float> folk;   /* under `lock` */
+  std::vector<Session::Seen> seenWindows;   /* (2.2) under `lock` */
   long netMaps = 0;
   double netMs = 0.0;
   std::string model;
@@ -318,6 +319,15 @@ void Session::Impl::run() {
       std::lock_guard<std::mutex> g(lock);
       folk.clear();
     }
+    {   /* (2.2) where the windows are, for what goes around them */
+      std::vector<Session::Seen> seen;
+      if (saverNow && !covers && screen.w > 0)
+        for (const Window &v : stack)
+          if (const auto it = depths.now.find(v.uuid); it != depths.now.end())
+            seen.push_back({(float)(v.x - screen.x) / (float)screen.w, (float)(v.y - screen.y) / (float)screen.w, (float)v.w / (float)screen.w, (float)v.h / (float)screen.w, (float)it->second});
+      std::lock_guard<std::mutex> g(lock);
+      seenWindows.swap(seen);
+    }
     const double reliefGoal = (chosen == kRelief3d || chosen == kMoving) && !wallMapNow.empty() ? 1.0 : 0.0;
     relief += std::max(-dt / 0.6, std::min(dt / 0.6, reliefGoal - relief));
     if (relief != reliefDrawn) again = true;
@@ -520,6 +530,10 @@ void Session::saver(const std::string &id, int many, int speed, bool covers) {
 std::vector<float> Session::folk() const {
   std::lock_guard<std::mutex> g(d->lock);
   return d->folk;
+}
+std::vector<Session::Seen> Session::windows() const {
+  std::lock_guard<std::mutex> g(d->lock);
+  return d->seenWindows;
 }
 bool Session::fullScreen() const { return d->full.load(); }
 double Session::wallpaperSeen() const { return d->wallSeen.load(); }

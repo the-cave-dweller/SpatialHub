@@ -159,6 +159,51 @@ struct Flight {
   }
 };
 
+/* (2.2) «Las esquivan»: your windows stay where they are, and what flies goes around them. Rodolfo: «que los elementos asi si den opcion de
+   evadir ventanas o de que las ventanas esquiven». A window: in the screen's points, and how near it is (saver_windows.h) */
+struct Hole {
+  float x = 0, y = 0, w = 0, h = 0, near = 0;
+};
+/* how near a solid at that distance looks to the windows: the same as mesh.vert */
+inline float nearOf(float d) {
+  const float k = (1.0f / std::max(d, 1.0f) - 1.0f / 140.0f) / (1.0f / 14.0f - 1.0f / 140.0f);
+  return 0.05f + 0.88f * std::max(0.0f, std::min(1.0f, k));
+}
+/* each one that is coming to a window's depth over it is pushed to its nearest side; one that gets there still over it goes away
+   behind it (it is already hidden). A window that takes more than half the screen is not gone around: there would be nothing left to see */
+template <class F, class Radius> void goAround(F &fl, const std::vector<Hole> &holes, float sw, float sh, float dt, Radius radius) {
+  const Mat v = fl.view();
+  const float tall = 2.7474774f, half = sh * 0.5f, push = 0.06f * std::max(0.0f, std::min(0.1f, dt)), most = 0.6f;   /* per tick, gained each second; the most to the side */
+  for (auto &f : fl.all) {
+    const float ex = v[0] * f.x + v[4] * f.y + v[8] * f.z + v[12], ey = v[1] * f.x + v[5] * f.y + v[9] * f.z + v[13], ez = v[2] * f.x + v[6] * f.y + v[10] * f.z + v[14];
+    const float d = -ez;
+    if (d < 1.0f) continue;
+    const float sx = sw * 0.5f + ex * tall / d * half, sy = half - ey * tall / d * half, r = radius(f) * tall / d * half, n = nearOf(d);
+    for (const Hole &h : holes) {
+      if (h.w * h.h > sw * sh * 0.5f || n < h.near - 0.30f) continue;
+      const float nx = std::max(h.x, std::min(sx, h.x + h.w)), ny = std::max(h.y, std::min(sy, h.y + h.h));
+      if ((nx - sx) * (nx - sx) + (ny - sy) * (ny - sy) >= r * r) continue;
+      if (n >= h.near - 0.02f) {
+        fl.reset(f);
+        break;
+      }
+      /* the nearest way out, on the screen (y downwards), as the eye has it (y upwards), and in the world */
+      const float out[4] = {sx + r - h.x, h.x + h.w - (sx - r), sy + r - h.y, h.y + h.h - (sy - r)};
+      const int side = (int)(std::min_element(out, out + 4) - out);
+      const float e0 = side == 0 ? -1.0f : side == 1 ? 1.0f : 0.0f, e1 = side == 2 ? 1.0f : side == 3 ? -1.0f : 0.0f;
+      float wx = v[0] * e0 + v[1] * e1, wy = v[4] * e0 + v[5] * e1, wz = v[8] * e0 + v[9] * e1;
+      const float len = std::sqrt(wx * wx + wy * wy + wz * wz);
+      if (len < 1e-6f) continue;
+      wx /= len, wy /= len, wz /= len;
+      f.dx += wx * push, f.dy += wy * push, f.dz += wz * push;
+      const float side2 = std::sqrt(f.dx * f.dx + f.dy * f.dy);
+      if (side2 > most) f.dx *= most / side2, f.dy *= most / side2;
+      f.dz = std::max(f.dz, toasters::kSize / 200.0f * 0.3f);
+      break;
+    }
+  }
+}
+
 /* the toasters' or one of these, by the scene: what the saver and Full 3D mode move */
 struct AnyFlight {
   int folk = 0;
@@ -175,6 +220,11 @@ struct AnyFlight {
   std::vector<Draw> draws(const meshes::File &m) { return folk == 7 ? solid.draws(m) : toast.draws(m); }
   std::vector<dodge::Threat> threats(float plane, float ahead, float sw, float sh) const {
     return folk == 7 ? solid.threats(plane, ahead, sw, sh) : toast.threats(plane, ahead, sw, sh);
+  }
+  /* (2.2) instead of the windows getting out of the way */
+  void around(const std::vector<Hole> &holes, float sw, float sh, float dt) {
+    if (folk == 7) goAround(solid, holes, sw, sh, dt, [&](const Floater &f) { return solid.st.radius * f.scale; });
+    else goAround(toast, holes, sw, sh, dt, [](const toasters::Floater &f) { return f.toaster ? 4.4f : 1.6f; });
   }
 };
 
