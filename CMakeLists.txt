@@ -87,6 +87,8 @@ set(SP_FILES
   "native_out.frag|nativeOutFragSpv"
   "mesh.vert|meshVertSpv"
   "mesh.frag|meshFragSpv"
+  "card.vert|cardVertSpv"
+  "card.frag|cardFragSpv"
   "efx_prof.frag|efxProfFragSpv"
 )
 set(SP_GEN "")
@@ -317,7 +319,7 @@ add_dependencies(odysseyvk shaders fuentes)
 target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 
 if(WAYLAND_CLIENT_FOUND)
-  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/saver_windows.cpp ${PLAT}/desk_panels.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
+  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/saver_windows.cpp ${PLAT}/window_shots.cpp ${PLAT}/desk_panels.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
     target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)

@@ -3,6 +3,7 @@
    together and fly, after it: they come from far away, and the view turns now and then. Alone: tools/prueba_meshes.cpp */
 #pragma once
 
+#include "dodge.h"
 #include "meshes.h"
 
 #include <algorithm>
@@ -82,6 +83,29 @@ struct Flight {
       if (viewAt >= viewLong) viewAt = 0, viewLong = 11.6f, from = to, to = 2 + (int)rnd(5.99f), turning = false;
     }
   }
+  /* the view, from the eye */
+  Mat view() const {
+    using namespace meshes;
+    const float down = std::atan2(2.0f, 30.0f) * 57.29578f, far = std::sqrt(904.0f);
+    return translate(0, 0, -far) * turn(down, 0) * turn(viewX, 0) * turn(viewY, 1) * scale(0.5f, 0.5f, 0.5f) * translate(0, 0, -kDepth / 2.5f);
+  }
+  /* where they will pass nearer than `plane` (as far from the eye) in the next `ahead` seconds, on a screen of `sw` x `sh` points */
+  std::vector<dodge::Threat> threats(float plane, float ahead, float sw, float sh) const {
+    std::vector<dodge::Threat> out;
+    const Mat v = view();
+    const float tall = 2.7474774f;
+    for (const Floater &f : all)
+      for (int k = 0; k <= 6; k++) {
+        const float t = ahead * (float)k / 6.0f / kTick;
+        const float x = f.x + f.dx * t, y = f.y + f.dy * t, z = f.z + f.dz * t;
+        const float ex = v[0] * x + v[4] * y + v[8] * z + v[12], ey = v[1] * x + v[5] * y + v[9] * z + v[13], ez = v[2] * x + v[6] * y + v[10] * z + v[14];
+        const float d = -ez;
+        const float half = sh * 0.5f, r = (f.toaster ? 4.4f : 1.6f) * tall / std::max(d, 1.0f) * half;   /* with its wings, and a slice */
+        if (d > plane || r > sh * 0.45f) continue;   /* one that fills the screen as it goes by the eye cannot be dodged */
+        out.push_back({sw * 0.5 + ex * tall / d * half, half - ey * tall / d * half, r});
+      }
+    return out;
+  }
   /* what is drawn, as it is seen */
   std::vector<Draw> draws(const meshes::File &m) const {
     using namespace meshes;
@@ -97,9 +121,7 @@ struct Flight {
       d.colour[3] = picture, d.shine[3] = tight, d.first = it->second->first, d.n = it->second->n;
       out.push_back(d);
     };
-    /* the eye is at 0, 2, 30 and looks at the middle */
-    const float down = std::atan2(2.0f, 30.0f) * 57.29578f, far = std::sqrt(904.0f);
-    const Mat view = translate(0, 0, -far) * turn(down, 0) * turn(viewX, 0) * turn(viewY, 1) * scale(0.5f, 0.5f, 0.5f) * translate(0, 0, -kDepth / 2.5f);
+    const Mat view = this->view();   /* the eye is at 0, 2, 30 and looks at the middle */
     for (const Floater &f : all) {
       const Mat here = view * translate(f.x, f.y, f.z) * turn(f.turn, 2);
       if (here[14] > -1.0f - 12.0f || here[14] < -250.0f) continue;   /* too near, or too far, to be seen */
