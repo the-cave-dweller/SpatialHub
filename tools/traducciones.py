@@ -1490,6 +1490,8 @@ T = {
 "Se baja de GitHub, ya compilado si hay paquete para tu equipo; luego se pide tu clave para instalar.": ("It is downloaded from GitHub, already built if there is a package for your computer; then your password is asked for to install.", "Téléchargé depuis GitHub, déjà compilé s'il existe un paquet pour votre ordinateur ; ensuite votre mot de passe est demandé pour installer.", "Es wird von GitHub geladen, schon kompiliert, wenn es ein Paket für deinen Computer gibt; dann wird dein Passwort zum Installieren abgefragt.", "从 GitHub 下载，如有适合你电脑的软件包则已编译好；然后会请求你的密码进行安装。", "GitHub からダウンロードします。お使いのコンピューター用のパッケージがあればビルド済みです。その後、インストールのためにパスワードを求めます。"),
 # (2.0) the update installs, with the package, the libraries it lacks
 "Se instalan también: {}": ("Also installed: {}", "Également installés : {}", "Außerdem installiert: {}", "同时安装：{}", "あわせてインストール：{}"),
+# (2.0) the retro toasters: our own pixel-art toasters, beside XScreenSaver's in 3D
+"Tostadores retro": ("Retro toasters", "Grille-pain rétro", "Retro-Toaster", "复古烤面包机", "レトロなトースター"),
 }
 
 from traducciones_ru import RU
