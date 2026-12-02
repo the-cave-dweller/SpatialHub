@@ -159,24 +159,15 @@ actualizaciones desde este repositorio.
 
 ## Instalar
 
-Arch / CachyOS:
+Descarga el paquete de tu distribución en la [última versión](https://github.com/the-cave-dweller/SpatialHub/releases/latest) y ábrelo con tu instalador de paquetes. Hay `.deb` para Debian 13 y Ubuntu 24.04/26.04, `.rpm` para Fedora y openSUSE Tumbleweed, y `.pkg.tar.zst` para Arch y CachyOS. Elige el archivo que indica tu distribución y versión.
+
+Para una instalación nativa nueva, habilita e inicia el servicio una vez desde tu sesión de escritorio:
 
 ```bash
-sudo pacman -S --needed cmake gcc pkgconf git glfw openssl libpng freetype2 vulkan-icd-loader vulkan-headers spirv-headers glslang wayland plasma-wayland-protocols libpipewire systemd-libs mpv opencv onnxruntime-cuda cuda cudnn
+odysseyvk service enable && odysseyvk service start
 ```
 
-```bash
-git clone https://github.com/the-cave-dweller/SpatialHub.git && cd SpatialHub && ./install.sh
-```
-
-```bash
-odysseyvk doctor
-```
-
-Con una tarjeta de AMD, cambia `onnxruntime-cuda cuda cudnn` por `onnxruntime-rocm`. La orden y el servicio se siguen
-llamando `odysseyvk`, el nombre del proyecto hasta la v1.18.
-
-Fedora, Nobara, openSUSE, Debian 13, Ubuntu: solo las dos últimas órdenes. `./install.sh` ve lo que falta y ofrece instalarlo con dnf, zypper o apt. Ahí el seguimiento de la cabeza necesita OpenCV 4.8 o más y el conversor 2D a 3D va por CPU (el de CUDA es el de Arch). En Bazzite o SteamOS, cuyo sistema es de solo lectura, compila dentro de un distrobox.
+Para actualizar una instalación nativa, abre el paquete de la siguiente versión con el mismo instalador. Si instalaste con `install.sh`, usa la opción *Versión* del hub u `odysseyvk update`. También puedes compilar desde el código clonando este repositorio y ejecutando `./install.sh`. En Bazzite o SteamOS, cuyo sistema es de solo lectura, compila dentro de un distrobox.
 
 ## Qué funciona y dónde
 

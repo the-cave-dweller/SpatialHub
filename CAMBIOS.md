@@ -8,6 +8,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - YouTube tiene sus propios ajustes de profundidad, reescalado y generación de cuadros en el hub. Los demás vídeos conservan sus ajustes generales.
 - Al salir de YouTube con Esc o cerrar su pestaña, el Odyssey vuelve a mostrar Full 3D en el mismo visor. El escritorio prepara su primer cuadro antes del cambio para evitar el destello, y cada modo recupera sus capas y ajustes.
 - El mando sigue navegando por el hub mientras el teclado conserva el foco en la ventana que se estaba usando.
+- GitHub construye paquetes nativos para Debian, Ubuntu, Fedora, openSUSE y Arch, listos para el gestor de paquetes de cada distribución. Las instalaciones desde el hub conservan su actualizador.
 - La captura del monitor cuando YouTube pierde el foco queda disponible como prueba optativa con `ODYSSEYVK_MONITOR_VIDEO_CAPTURE=1`. En el Odyssey con Zen dio más cuadros que capturar la ventana en las mismas condiciones.
 
 ### El panel de Plasma conserva su profundidad al cruzarse con una ventana en Full 3D

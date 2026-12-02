@@ -1717,7 +1717,9 @@ int cmdAjustes(int argc, char **argv) {
         /* the button next to the cross (v0.95): with a new version, it is installed; otherwise, it is looked at again */
         std::string e;
         if (!st.actualizacion.empty()) {
-          st.pie = prefs::lanzarActualizacion(&e) ? idioma::trf("actualizando a OdysseyVK {}: se compila, se pide tu clave y el servicio se reinicia", {st.actualizacion}) : e;
+          if (!prefs::lanzarActualizacion(&e)) st.pie = e;
+          else if (isNativePackage()) st.pie = idioma::tr("Usa el gestor de paquetes de tu distribución.");
+          else st.pie = idioma::trf("actualizando a OdysseyVK {}: se compila, se pide tu clave y el servicio se reinicia", {st.actualizacion});
           if (e.empty()) cerrarEn = reloj() + 2.5;
         } else {
           st.pie = prefs::comprobarActualizacion(&e) ? std::string(idioma::tr("mirando la versión de GitHub…")) : e;

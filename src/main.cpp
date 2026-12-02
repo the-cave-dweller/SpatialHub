@@ -2894,6 +2894,10 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
 }
 
 static int cmdActualizar(int argc, char **argv) {
+  if (isNativePackage()) {
+    std::printf("%s\n%s/releases/latest\n", idioma::tr("Usa el gestor de paquetes de tu distribución."), prefs::kRepoGitHub);
+    return 0;
+  }
   bool soloBajar = false;   /* --solo-bajar (workshop): download and build, without installing or restarting anything */
   for (int i = 0; i < argc; i++)
     if (std::string(argv[i]) == "--solo-bajar") soloBajar = true;
@@ -3039,6 +3043,10 @@ static int cmdVolver(int argc, char **argv) {
       return 0;
     } else cual = std::atoi(a.c_str());
   }
+  if (isNativePackage()) {
+    std::printf("%s\n", idioma::tr("Usa el gestor de paquetes de tu distribución."));
+    return 0;
+  }
   const std::vector<versiones::Guardada> v = versiones::lista();
   if (v.empty()) {
     std::printf("no hay ninguna version anterior guardada (se guardan al instalar encima, desde la 1.18)\n");
@@ -3108,6 +3116,10 @@ static std::string makoPackages() {
    line says `odysseyvk juego %command%` does not start. With Steam open they cannot be written (it would put them back on closing), so it is
    asked to be closed; `--force` goes on */
 static int cmdDesinstalar(int argc, char **argv) {
+  if (isNativePackage()) {
+    std::printf("%s\n", idioma::tr("Usa el gestor de paquetes de tu distribución."));
+    return 0;
+  }
   bool all = false, dry = false, force = false;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
@@ -9400,7 +9412,7 @@ static int cmdServe(int argc, char **argv) {
       std::printf("[serve] version en GitHub: %s (instalada %s)%s\n", a.remota.empty() ? "no se pudo mirar" : a.remota.c_str(),
                   ODYSSEYVK_VERSION, a.pendiente ? " · hay una actualizacion" : "");
       std::fflush(stdout);
-      const bool sola = a.pendiente && !dry && (cfg.actualizarAuto == "si" || cfg.actualizarAuto == "1") && versionAvisada != a.remota;
+      const bool sola = a.pendiente && !dry && !isNativePackage() && (cfg.actualizarAuto == "si" || cfg.actualizarAuto == "1") && versionAvisada != a.remota;
       if (sola) {
         /* actualizar_auto: without a card, it is installed right away (pkexec asks for the password in a window) */
         versionAvisada = a.remota;

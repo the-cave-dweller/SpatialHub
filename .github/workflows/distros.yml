@@ -68,6 +68,22 @@ jobs:
           path: paquetes/
           retention-days: 2
 
+      - name: Native package
+        shell: bash
+        run: |
+          if command -v apt-get >/dev/null; then apt-get install -y dpkg-dev
+          elif command -v dnf >/dev/null; then dnf install -y rpm-build
+          elif command -v zypper >/dev/null; then zypper --non-interactive install rpm-build
+          fi
+          bash tools/package-native.sh paquetes/spatialhub-*.tar.zst native-packages
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ strategy.job-index }}
+          path: native-packages/
+          if-no-files-found: error
+          retention-days: 2
+
   publish:
     name: Upload the packages
     needs: build
@@ -100,7 +116,9 @@ jobs:
             cp "$f" "paquetes/$old"
             (cd paquetes && sha256sum "$old" > "$old.sha256")
           done
-          gh release upload paquetes paquetes/*.tar.zst paquetes/*.sha256 --clobber
+          shopt -s nullglob
+          archives=(paquetes/*.tar.zst paquetes/*.deb paquetes/*.rpm)
+          gh release upload paquetes "${archives[@]}" paquetes/*.sha256 --clobber
 
       - name: Keep the last ten commits
         shell: bash

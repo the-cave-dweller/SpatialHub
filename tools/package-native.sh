@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Build a native package from the payload prepared by paquete.sh on the same distribution.
+set -euo pipefail
+export LC_ALL=C
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+archive=${1:?Usage: package-native.sh ARCHIVE OUTPUT_DIRECTORY}
+out=${2:?Usage: package-native.sh ARCHIVE OUTPUT_DIRECTORY}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+payload="$work/payload"
+root="$work/root"
+mkdir "$payload" "$root"
+tar --zstd --extract --file "$archive" --directory "$payload"
+
+manifest="$payload/manifest"
+version=$(awk '$1 == "version" {print $2}' "$manifest")
+commit=$(awk '$1 == "commit" {print $2}' "$manifest")
+distro=$(awk '$1 == "distro" {print $2}' "$manifest")
+machine=$(awk '$1 == "machine" {print $2}' "$manifest")
+prefix=$(cat "$payload/prefix")
+[[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ && "$commit" =~ ^[0-9a-f]{40}$ ]]
+[[ "$machine" == "$(uname -m)" && "$distro" == "$(sh "$here/tools/distro-tag.sh")" ]]
+[[ "$prefix" == /usr/local || "$prefix" == /usr ]]
+name="spatialhub-$version-${commit:0:12}-$distro-$machine"
+
+mv "$payload/raiz$prefix" "$root/usr"
+install -Dm644 "$payload/raiz/etc/udev/rules.d/70-odysseyvk.rules" "$root/usr/lib/udev/rules.d/70-odysseyvk.rules"
+install -Dm644 "$here/LICENSE" "$root/usr/share/doc/spatialhub/copyright"
+install -Dm644 "$here/LICENSES/MIT-origins.txt" "$root/usr/share/doc/spatialhub/MIT-origins.txt"
+install -Dm644 "$here/odysseyvk.desktop" "$root/usr/share/applications/odysseyvk.desktop"
+install -Dm644 "$here/odysseyvk-play.desktop" "$root/usr/share/applications/odysseyvk-play.desktop"
+mkdir -p "$root/usr/share/icons" "$root/usr/lib/systemd/user" "$root/usr/share/vulkan/"{implicit,explicit}_layer.d
+cp -R "$here/assets/hicolor" "$root/usr/share/icons/"
+sed 's|@BINDIR@|/usr/bin|g' "$here/systemd/odysseyvk-serve.service" > "$root/usr/lib/systemd/user/odysseyvk-serve.service"
+sed "s|$prefix/lib/odysseyvk/|/usr/lib/odysseyvk/|g" "$payload/capa/VkLayer_odysseyvk_capa.json" \
+  > "$root/usr/share/vulkan/implicit_layer.d/VkLayer_odysseyvk_capa.json"
+sed "s|$prefix/lib/odysseyvk/|/usr/lib/odysseyvk/|g" "$payload/capa/VkLayer_odysseyvk_contador.json" \
+  > "$root/usr/share/vulkan/explicit_layer.d/VkLayer_odysseyvk_contador.json"
+install -m644 "$payload/capa/VkLayer_odysseyvk_mako_contado.json" "$root/usr/share/vulkan/explicit_layer.d/"
+printf '%s\n' "$distro" > "$root/usr/share/odysseyvk/native-package"
+
+case "$distro" in
+  debian-*|ubuntu-*) generator=DEB; extension=deb ;;
+  fedora-*|opensuse-*) generator=RPM; extension=rpm ;;
+  arch) extension=pkg.tar.zst ;;
+  *) echo "No native packaging for $distro" >&2; exit 1 ;;
+esac
+
+if [[ "$distro" == arch ]]; then
+  install -Dm644 "$here/LICENSE" "$root/usr/share/licenses/spatialhub/LICENSE"
+  # Package owners were recorded when the binaries were linked. Accept any Arch ONNX provider.
+  deps=$(awk '$1 == "from" && NF != 3 { print "No owner for " $2 > "/dev/stderr"; failed=1 }
+              $1 == "from" && NF == 3 { print ($2 ~ /^libonnxruntime\./ ? "onnxruntime" : $3) }
+              END { exit failed }' "$manifest")
+  (
+    cd "$root"
+    cat > .PKGINFO <<EOF
+pkgname = spatialhub
+pkgbase = spatialhub
+xdata = pkgtype=pkg
+pkgver = $version-1
+pkgdesc = A 3D and depth runtime for the Linux desktop
+url = https://github.com/the-cave-dweller/SpatialHub
+builddate = $(git -C "$here" show -s --format=%ct "$commit")
+packager = SpatialHub contributors
+size = $(du -sb usr | cut -f1)
+arch = $machine
+license = CC-BY-NC-SA-4.0
+EOF
+    printf '%s\n' "$deps" curl xdg-utils zstd | sort -u | sed '/^$/d; s/^/depend = /' >> .PKGINFO
+    bsdtar -cf - --format=mtree --uid 0 --gid 0 --uname root --gname root .PKGINFO usr | gzip -n > .MTREE
+    bsdtar -cf - --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE usr | zstd -q -o "$work/$name.$extension"
+  )
+  pacman -Qp "$work/$name.$extension"
+else
+  cpack --config "$here/tools/native-package.cmake" -G "$generator" -B "$work" \
+    -D "CPACK_INSTALLED_DIRECTORIES=$root;." -D "CPACK_PACKAGE_VERSION=$version" -D "CPACK_PACKAGE_FILE_NAME=$name"
+  if [[ "$generator" == DEB ]]; then
+    dpkg-deb --info "$work/$name.$extension"
+  else
+    rpm -qp --requires "$work/$name.$extension"
+  fi
+fi
+
+mv "$work/$name.$extension" "$out/"
+(cd "$out" && sha256sum "$name.$extension" > "$name.$extension.sha256")

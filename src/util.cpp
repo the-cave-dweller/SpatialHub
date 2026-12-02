@@ -533,6 +533,14 @@ std::string rutaProgramaPrincipal() {
   return ::access(hermano.c_str(), X_OK) == 0 ? hermano : std::string("odysseyvk");
 }
 
+bool isNativePackage() {
+  std::error_code error;
+  const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
+  if (error) return false;
+  const auto prefix = executable.parent_path().parent_path();
+  return std::filesystem::is_regular_file(prefix / "share/odysseyvk/native-package", error);
+}
+
 void execPanelDeAjustes(const std::vector<std::string> &args) {
   char propio[4096] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
