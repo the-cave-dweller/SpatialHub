@@ -4,6 +4,14 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$here"
+# (2.0) `install.sh --prebuilt DIR`: from a package already built (tools/paquete.sh; `odysseyvk update` downloads it from GitHub): no
+# dependencies to build with and no build; the rest is the same
+prebuilt=""
+if [ "${1:-}" = "--prebuilt" ]; then
+  [ -f "${2:-}/prefix" ] || { echo "install.sh --prebuilt: ${2:-} is not an unpacked package" >&2; exit 1; }
+  prebuilt=$(cd "$2" && pwd)
+fi
+if [ -z "$prebuilt" ]; then
 
 # --- dependencies -----------------------------------------------------------
 missing=()
@@ -49,13 +57,22 @@ else
   echo "compilado"
 fi
 
+fi
 # --- install ----------------------------------------------------------------
 echo
 # ODYSSEYVK_SUDO=pkexec is used by `odysseyvk actualizar` (v0.95): it asks for the password in a desktop window instead
 # of the terminal. A single request for the binary, the udev rule and the data.
 su=${ODYSSEYVK_SUDO:-sudo}
 echo "se va a pedir la clave ($su) para instalar el binario, la regla udev y los datos de calibración"
-prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
+if [ -n "$prebuilt" ]; then
+  prefix=$(cat "$prebuilt/prefix")
+  instalar="sh '$here/tools/instalar-paquete.sh' '$prebuilt'"
+  capas_de="$prebuilt/capa"
+else
+  prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
+  instalar="cmake --install '$here/build'"
+  capas_de="$here/build/capa/instalada"
+fi
 prefix=${prefix:-/usr/local}
 # (v1.18) before installing, what is there now is kept to be able to go back (tools/versiones.sh: the last two stay in
 # $prefix/lib/odysseyvk/anteriores; `odysseyvk volver` gives them back). With the same password as the installation.
@@ -90,11 +107,9 @@ if grep -qE '^[[:space:]]*edgesync[[:space:]]*=[[:space:]]*(si|on|1)' "$conf_dir
 fi
 # (v1.95) without udev's tool (another device manager) the rules are read at the next start
 reglas="{ ! command -v udevadm >/dev/null 2>&1 || udevadm control --reload-rules || true; }"
-$su sh -c "$guardar; cmake --install '$here/build' && $reglas && { $permiso; } && { $luces; }"
+$su sh -c "$guardar; $instalar && $reglas && { $permiso; } && { $luces; }"
 
 # --- background service (per user, without sudo) -----------------------------
-prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
-prefix=${prefix:-/usr/local}
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 
 mkdir -p "$conf_dir"
@@ -113,13 +128,13 @@ fi
 # Only loaded in the games that carry `ODYSSEYVK=1` in their launch options (Steam).
 capas=${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/implicit_layer.d
 mkdir -p "$capas"
-cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_capa.json" "$capas/VkLayer_odysseyvk_capa.json"
+cp -f "$capas_de/VkLayer_odysseyvk_capa.json" "$capas/VkLayer_odysseyvk_capa.json"
 # (v1.18) MAKO's frame generation, counted: the counter (explicit: only the meta-layer loads it) and the meta-layer that puts
 # [the layer, MAKO, the counter] with ODYSSEYVK_CONTAR_MAKO=1 (Integraciones writes it with ODYSSEYVK and MAKO set)
 explicitas=${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d
 mkdir -p "$explicitas"
-cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_contador.json" "$explicitas/VkLayer_odysseyvk_contador.json"
-cp -f "$here/build/capa/instalada/VkLayer_odysseyvk_mako_contado.json" "$capas/VkLayer_odysseyvk_mako_contado.json"
+cp -f "$capas_de/VkLayer_odysseyvk_contador.json" "$explicitas/VkLayer_odysseyvk_contador.json"
+cp -f "$capas_de/VkLayer_odysseyvk_mako_contado.json" "$capas/VkLayer_odysseyvk_mako_contado.json"
 echo "capa de la profundidad de DLSS puesta: añade ODYSSEYVK=1 a las opciones de lanzamiento del juego en Steam"
 
 # (v1.96) the desktop's wallpaper, for whoever has it: its package as it is now (the program puts it when it is turned on)

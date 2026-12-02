@@ -204,6 +204,21 @@ void Session::Impl::run() {
         }
         full = anyFull;
         stack = focus.on(seen, screen);
+        /* (2.0) what comes onto the 3D screen and goes, said: to know what was there when something flickered */
+        {
+          static std::map<std::string, std::string> there;
+          std::map<std::string, std::string> now1;
+          for (const Window &w : stack) {
+            WindowInfo i;
+            if (wm.find(w.uuid, i)) now1[w.uuid] = i.appId + " «" + i.title.substr(0, 40) + "» " + WindowInfo::stateList(i.states);
+          }
+          for (const auto &n : now1)
+            if (!there.count(n.first)) std::printf("[full3d] on the 3D screen: %s\n", n.second.c_str());
+          for (const auto &t : there)
+            if (!now1.count(t.first)) std::printf("[full3d] off the 3D screen: %s\n", t.second.c_str());
+          if (now1.size() != there.size() || !std::equal(now1.begin(), now1.end(), there.begin(), [](const auto &a, const auto &b) { return a.first == b.first; })) std::fflush(stdout);
+          there.swap(now1);
+        }
         /* (2.0) a panel that dodges windows is hidden while one overlaps it: then what is there is that window, at its own depth */
         for (const Window &p : panelsNow) {
           const bool hidden = p.dodges && std::any_of(stack.begin(), stack.end(), [&](const Window &w) {
@@ -316,7 +331,12 @@ void Session::Impl::run() {
         Video *known = nullptr;
         for (Video &v : videos)
           if (!v.here && v.window == r.window && videoregions::overlap(v.box, r.box) > 0.3) known = &v;
-        if (!known) videos.push_back({}), known = &videos.back(), known->id = nextId++, known->window = r.window;
+        if (!known) {
+          videos.push_back({}), known = &videos.back(), known->id = nextId++, known->window = r.window;
+          /* (2.0) said, to know what it took for a video (Rodolfo: «mi notificación parpadeó», «de serein»: the count said 1 video then) */
+          std::printf("[full3d] a video in %s at %.2f,%.2f %.2fx%.2f of the screen\n", r.window.c_str(), r.box.x0, r.box.y0, r.box.x1 - r.box.x0, r.box.y1 - r.box.y0);
+          std::fflush(stdout);
+        }
         if (known->box.x0 != r.box.x0 || known->box.y0 != r.box.y0 || known->box.x1 != r.box.x1 || known->box.y1 != r.box.y1) changing = true;
         known->box = r.box, known->here = true;
       }
@@ -325,6 +345,8 @@ void Session::Impl::run() {
         v.amount += std::max(-dt / 0.5, std::min(dt / 0.5, goal - v.amount));
         changing = changing || v.amount != was;
       }
+      for (const Video &v : videos)
+        if (!v.here && v.amount <= 0.0) std::printf("[full3d] the video in %s is gone\n", v.window.c_str()), std::fflush(stdout);
       videos.erase(std::remove_if(videos.begin(), videos.end(), [](const Video &v) { return !v.here && v.amount <= 0.0; }), videos.end());
       changing = changing || videosMoved;
       videosMoved = false;
