@@ -157,24 +157,15 @@ Also: a panel in 7 languages, settings per game, Steam launch options written fo
 
 ## Install
 
-Arch / CachyOS:
+Download the package for your distribution from the [latest release](https://github.com/the-cave-dweller/SpatialHub/releases/latest) and open it with your package installer. The release provides `.deb` for Debian 13 and Ubuntu 24.04/26.04, `.rpm` for Fedora and openSUSE Tumbleweed, and `.pkg.tar.zst` for Arch and CachyOS. Choose the file that names your distribution and version.
+
+For a new native installation, enable and start the service once from your desktop session:
 
 ```bash
-sudo pacman -S --needed cmake gcc pkgconf git glfw openssl libpng freetype2 vulkan-icd-loader vulkan-headers spirv-headers glslang wayland plasma-wayland-protocols libpipewire systemd-libs mpv opencv onnxruntime-cuda cuda cudnn
+odysseyvk service enable && odysseyvk service start
 ```
 
-```bash
-git clone https://github.com/the-cave-dweller/SpatialHub.git && cd SpatialHub && ./install.sh
-```
-
-```bash
-odysseyvk doctor
-```
-
-With an AMD card, swap `onnxruntime-cuda cuda cudnn` for `onnxruntime-rocm`. The command and the service are still
-called `odysseyvk`, the project's name until v1.18.
-
-Fedora, Nobara, openSUSE, Debian 13, Ubuntu: just the last two commands. `./install.sh` sees what is missing and offers to install it with dnf, zypper or apt. There, head tracking needs OpenCV 4.8 or newer and the 2D-to-3D converter runs on the CPU (CUDA's is Arch's). On Bazzite or SteamOS, whose system is read-only, build inside a distrobox.
+Update a native installation by opening the next release's package with the same installer. If you installed with `install.sh`, use the hub's *Version* option or `odysseyvk update`. You can still build from source by cloning this repository and running `./install.sh`. On Bazzite or SteamOS, whose system is read-only, build inside a distrobox.
 
 ## What works where
 

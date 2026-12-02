@@ -1271,7 +1271,10 @@ bool lanzarAparte(const char *orden, std::string *err, const char *arg = nullptr
 }
 }  // namespace
 
-bool lanzarActualizacion(std::string *err) { return lanzarAparte("actualizar", err); }
+bool lanzarActualizacion(std::string *err) {
+  if (isNativePackage()) return service::apart({"xdg-open", std::string(kRepoGitHub) + "/releases/latest"}, "", err);
+  return lanzarAparte("actualizar", err);
+}
 bool lanzarDesinstalacion(std::string *err, bool all) { return lanzarAparte("desinstalar", err, all ? "todo" : nullptr); }
 
 namespace {
@@ -5972,6 +5975,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     if (st.sin3D) pon(sr, "shaderhub_rendimiento");   /* (v1.86) only where ShaderHub runs: on a screen without 3D */
     s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("PROGRAMA");
     pon(s, "");
+    const bool nativePackage = isNativePackage();
     std::string enGitHub;
     if (comprobacionEnMarcha()) enGitHub = idioma::tr("comprobando…");
     else if (act.remota.empty()) enGitHub = idioma::tr("sin comprobar todavía");
@@ -5987,6 +5991,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     b.nota = idioma::trf("En GitHub: {}", {enGitHub});
     b.ayuda = act.pendiente ? std::string(idioma::tr("Se baja de GitHub, se compila, se instala (pide tu clave) y el servicio se reinicia; el vídeo o juego en 3D se reabre."))
                             : idioma::trf("Mira el repositorio {}", {std::string(kRepoGitHub).substr(8)});
+    if (nativePackage) b.ayuda = idioma::tr("Usa el gestor de paquetes de tu distribución.");
     b.valorTexto = idioma::tr(comprobacionEnMarcha() ? "Comprobando…" : (act.pendiente ? "Actualizar" : "Buscar"));
     b.valor = !comprobacionEnMarcha();
     pon(b, act.pendiente ? "actualizar" : "buscar_actualizacion");
@@ -5999,7 +6004,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Actualizar automáticamente");
     au.ayuda = idioma::tr("En cuanto haya una versión nueva se instala sola (igual pide tu clave para instalar)");
     au.valor = v.actualizarAuto;
-    if (v.avisarActualizaciones) pon(au, "actualizar_auto");   /* (v1.86) the service only looks with the row above on */
+    if (v.avisarActualizaciones && !nativePackage) pon(au, "actualizar_auto");
     /* the language (v1.07) */
     Hud::ItemPanel li;
     li.tipo = Hud::ItemPanel::Opciones, li.rotulo = idioma::tr("Idioma");
@@ -6099,6 +6104,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       pon(fo, "fondos");
     }
     shortcutRows(st, v, ids);
+    if (nativePackage) return;
     /* uninstalling goes folded, with its arrow (experimental branch): it is not one loose click away */
     Hud::ItemPanel sp;
     sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("DESINSTALAR"), sp.plegable = true;
@@ -7057,7 +7063,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       if (aviso) *aviso = e;
       return false;
     }
-    if (aviso) *aviso = idioma::tr("actualizando: se compila, se pide tu clave para instalar y el servicio se reinicia");
+    if (aviso) *aviso = idioma::tr(isNativePackage() ? "Usa el gestor de paquetes de tu distribución." : "actualizando: se compila, se pide tu clave para instalar y el servicio se reinicia");
     if (cerrar) *cerrar = true;
     return true;
   }

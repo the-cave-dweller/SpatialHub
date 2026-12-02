@@ -135,6 +135,7 @@ std::string ensureWaylandEnv();
    (`actualizar`, `desinstalar`, `volver`): MEASURED on 29 Nov in Rodolfo's log, the panel's «Actualizar a 1.21» button
    started «/usr/local/bin/odysseyvk-panel actualizar», which is not a panel command (it opened it again and nothing else) */
 std::string rutaProgramaPrincipal();
+bool isNativePackage();
 void execPanelDeAjustes(const std::vector<std::string> &args);
 
 #endif

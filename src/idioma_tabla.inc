@@ -1561,3 +1561,4 @@
 {"Sesión del runtime", {"Runtime session", "Session du runtime", "Laufzeitsitzung", "运行时会话", "ランタイムセッション", "Сеанс среды выполнения"}},
 {"Ajuste general", {"General setting", "Réglage général", "Allgemeine Einstellung", "通用设置", "共通設定", "Общая настройка"}},
 {"Para vídeos en el visor con el enfoque automático activo.", {"For videos in the viewer with auto focus on.", "Pour les vidéos dans la visionneuse avec la mise au point automatique activée.", "Für Videos im Viewer mit aktivem Autofokus.", "适用于查看器中启用自动对焦的视频。", "ビューアで自動フォーカスが有効な動画に適用されます。", "Для видео в проигрывателе с включённой автофокусировкой."}},
+{"Usa el gestor de paquetes de tu distribución.", {"Use your distribution's package manager.", "Utilisez le gestionnaire de paquets de votre distribution.", "Verwende den Paketmanager deiner Distribution.", "请使用你的发行版的软件包管理器。", "ディストリビューションのパッケージマネージャーを使ってください。", "Используйте менеджер пакетов своего дистрибутива."}},
