@@ -2804,7 +2804,15 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why) 
     std::string program, lib;
     words >> program;
     while (words >> lib)
-      if (known.find("\t" + lib + " ") == std::string::npos) return no(program + " needs " + lib + ", which is not on this computer");
+      if (known.find("\t" + lib + " ") == std::string::npos) {
+        /* the Qt settings window is optional, as when building without Qt6: the package goes without it */
+        if (program.size() > 18 && program.compare(program.size() - 18, 18, "/odysseyvk-ajustes") == 0) {
+          std::remove((out + "/raiz" + program).c_str());
+          std::printf("[actualizar] the package goes without %s (%s is not on this computer)\n", program.c_str(), lib.c_str());
+          break;
+        }
+        return no(program + " needs " + lib + ", which is not on this computer");
+      }
   }
   std::string answer;
   if (runCapture(comilla(out + "/raiz" + prefix + "/bin/odysseyvk") + " --version 2>&1", answer) != 0 || answer.find(version) == std::string::npos)

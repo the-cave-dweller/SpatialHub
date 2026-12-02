@@ -107,7 +107,7 @@ Also: a panel in 7 languages, settings per game, Steam launch options written fo
 Arch / CachyOS:
 
 ```bash
-sudo pacman -S --needed cmake gcc pkgconf git glfw openssl libpng freetype2 vulkan-icd-loader vulkan-headers spirv-headers glslang wayland plasma-wayland-protocols libpipewire systemd-libs mpv onnxruntime-cuda cuda cudnn
+sudo pacman -S --needed cmake gcc pkgconf git glfw openssl libpng freetype2 vulkan-icd-loader vulkan-headers spirv-headers glslang wayland plasma-wayland-protocols libpipewire systemd-libs mpv opencv onnxruntime-cuda cuda cudnn
 ```
 
 ```bash
