@@ -4597,6 +4597,11 @@ void Hud::dibujaPanel(int vw, int vh) {
     int here = 0;
     for (int k = 0; k < n; k++)
       if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
+    /* (1.98) with the controller's carousel, the letter of the one in front, and marked: larger, in the accent, on a light that slides to it */
+    const bool carousel = st_.padCarousel && !st_.padCarouselLetter.empty();
+    if (carousel)
+      for (int k = 0; k < n; k++)
+        if (letters_[(size_t)k].text == st_.padCarouselLetter) here = k;
     auto side = [&](bool left, float seen) {
       if (seen < 0.01f) return;
       const bool live = left == onLeft;   /* the one it is going to: what is clicked is there */
@@ -4605,10 +4610,17 @@ void Hud::dibujaPanel(int vw, int vh) {
         const Rect box{left ? x - 66.0f : x - 20.0f, y0 - 8.0f, 86.0f, step * (float)n + 16.0f};
         if (live) lettersBox_ = box;
         const float w = anima(clv(75, left ? 2 : 1), live && box.inside(mx_, my_) ? 1.0f : 0.0f, 0.070f), fit = std::min(1.0f, step / 17.0f);
+        if (carousel && live) {
+          const float yl = anima(clv(78), panelCuerpo_.y + games::stripY(here, n, panelCuerpo_.h), 0.060f, 400.0f), d = 34.0f * std::max(0.8f, fit);
+          mask9({x - 0.5f * d, yl - 0.5f * d, d, d}, 0, 0.5f * d, accent[0], accent[1], accent[2], 0.30f * seen);
+          mask9({x - 0.5f * d - 3.0f, yl - 0.5f * d - 3.0f, d + 6.0f, d + 6.0f}, 2, 0.5f * d + 3.0f, accent[0], accent[1], accent[2], 0.55f * seen);
+        }
         for (int k = 0; k < n; k++) {
           const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h), near = w * games::wave(y - my_);
-          const float size = (13.0f + 13.0f * near) * fit, lit = k == here ? 1.0f : 0.0f, alpha = seen * std::min(1.0f, 0.42f + 0.50f * lit + 0.58f * near);
-          const float cr = mezcla(ink[0], accent[0], lit), cg = mezcla(ink[1], accent[1], lit), cb = mezcla(ink[2], accent[2], lit);
+          const float lit = k == here ? 1.0f : 0.0f, size = (carousel ? (lit > 0.0f ? 22.0f : 14.0f) : 13.0f + 13.0f * near) * fit;
+          const float alpha = seen * std::min(1.0f, carousel ? 0.62f + 0.38f * lit : 0.42f + 0.50f * lit + 0.58f * near);
+          const float onPill = carousel ? 0.0f : lit;   /* (1.98) on the carousel's light, white */
+          const float cr = mezcla(ink[0], accent[0], onPill), cg = mezcla(ink[1], accent[1], onPill), cb = mezcla(ink[2], accent[2], onPill);
           const std::string &t = letters_[(size_t)k].text;
           if (t == "*" || t == "!")   /* (v1.75) the top (favourites and recent) and the hidden ones */
             icono({x + out * near - 0.5f * size - 1.0f, y - 0.5f * size - 1.0f, size + 2.0f, size + 2.0f}, t == "*" ? icoStar_ : icoEyeShut_, cr, cg, cb, alpha);
@@ -5917,6 +5929,25 @@ void Hud::padScroll(float by) {
   st_.padHit = (int)HitNone, st_.padItem = -1, st_.padSub = 0;
 }
 
+bool Hud::padCarouselBox(float *x, float *y, float *w, float *h) const {
+  if (!st_.panel || st_.pestana != 1 || gamesHalf_.on || panelCuerpo_.w < 200.0f || panelCuerpo_.h < 200.0f) return false;
+  float right = panelCuerpo_.x + panelCuerpo_.w;
+  if (lettersBox_.w > 0.0f && lettersBox_.x > panelCuerpo_.x + 0.5f * panelCuerpo_.w) right = std::min(right, lettersBox_.x - 8.0f);
+  if (panelScrollCaja_.w > 0.0f && panelScrollCaja_.x > panelCuerpo_.x + 0.5f * panelCuerpo_.w) right = std::min(right, panelScrollCaja_.x - 4.0f);
+  *x = panelCuerpo_.x, *y = panelCuerpo_.y, *w = right - panelCuerpo_.x, *h = panelCuerpo_.h;
+  return true;
+}
+
+void Hud::padFocusRow(int item) {
+  if (item < 0 || (size_t)item >= st_.items.size()) return;
+  padAnchored_ = false;
+  st_.padHit = (int)HitPanelItem, st_.padItem = item, st_.padSub = 0;
+  if ((size_t)item < zonas_.size() && panelCuerpo_.h > 0.0f) {   /* its middle in the middle of the list, as far as it goes */
+    const float d = zonas_[(size_t)item].yCentro - (panelCuerpo_.y + 0.5f * panelCuerpo_.h);
+    st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + d));
+  }
+}
+
 void Hud::padKeep() {
   const std::vector<PadTarget> t = padTargets();
   if (t.empty()) return;
@@ -5934,6 +5965,10 @@ void Hud::padKeep() {
 void Hud::drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]) {
   if (!st_.pad) {
     padRing_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+    return;
+  }
+  if (st_.padCarousel) {   /* the carousel is the focus: only the line of its buttons */
+    drawPadHints(vw, vh, panelCaja_, accent, ink);
     return;
   }
   padKeep();
@@ -5996,9 +6031,17 @@ void Hud::drawPadHints(int vw, int vh, const Rect &near, const float accent[3], 
   const char *ok = st_.padConfirmEast ? "B" : "A", *back = st_.padConfirmEast ? "A" : "B";
   hints.push_back({ok, idioma::tr("Elegir")});
   hints.push_back({back, idioma::tr(menuOpen || (st_.panel && st_.desdePastilla) ? "Atrás" : "Cerrar")});
-  if (st_.panel) {
+  if (st_.panel && st_.padCarousel) {
+    hints.clear();
+    hints.push_back({ok, idioma::tr("Jugar")});
+    hints.push_back({back, idioma::tr(st_.desdePastilla ? "Atrás" : "Cerrar")});
+    hints.push_back({"Y", idioma::tr("Cuadrícula")});
+    hints.push_back({"LT RT", idioma::tr("Girar")});
+    hints.push_back({"LB RB", idioma::tr("Pestaña")});
+  } else if (st_.panel) {
     hints.push_back({"LB RB", idioma::tr("Pestaña")});
     hints.push_back({"LT RT", idioma::tr("Desplazar")});
+    if (st_.pestana == 1 && !gamesHalf_.on && st_.padCarouselOk) hints.push_back({"Y", idioma::tr("Carrusel")});
   } else {
     hints.push_back({"LB RB", idioma::tr("Sección")});
     if (st_.engranaje) hints.push_back({"menu", idioma::tr("Ajustes")});
@@ -6019,10 +6062,12 @@ void Hud::drawPadHints(int vw, int vh, const Rect &near, const float accent[3], 
   for (size_t i = 0; i < hints.size(); i++) {
     const Hint &h = hints[i];
     const float gw = glyphW(h.glyph);
-    if (h.glyph == "A" || h.glyph == "B") {
-      /* the Xbox colours of the two: green A, red B */
-      const bool a = h.glyph == "A";
-      const float cr = a ? 0.42f : 0.90f, cg = a ? 0.78f : 0.36f, cb = a ? 0.36f : 0.36f;
+    if (h.glyph == "A" || h.glyph == "B" || h.glyph == "X" || h.glyph == "Y") {
+      /* the Xbox colours of the four: green A, red B, blue X, yellow Y */
+      const char g0 = h.glyph[0];
+      const float cr = g0 == 'A' ? 0.42f : g0 == 'B' ? 0.90f : g0 == 'X' ? 0.33f : 0.95f;
+      const float cg = g0 == 'A' ? 0.78f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.58f : 0.80f;
+      const float cb = g0 == 'A' ? 0.36f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.95f : 0.30f;
       mask9({cx, cy - g * 0.5f, g, g}, 0, g * 0.5f, cr, cg, cb, 0.95f);
       const float tw = textWidth(h.glyph, 11.0f);
       text(h.glyph, cx + (g - tw) * 0.5f, cy - 6.5f, 11.0f, 0.06f, 0.06f, 0.07f, 1.0f);

@@ -317,6 +317,10 @@ public:
     /* (1.98) the right stick's pointer, the panel's own (virtual points): the system's may be on another monitor, or hidden */
     bool padPointer = false;
     float padPointerX = 0.0f, padPointerY = 0.0f;
+    /* (1.98) Juegos as the controller's carousel (the panel puts it up in padCarouselBox): no ring, and its buttons in the line */
+    bool padCarousel = false;
+    bool padCarouselOk = false;
+    std::string padCarouselLetter;   /* the letter of the one in front: the strip at the side marks it, larger (Rodolfo: «que sea mas marcado el scroll») */   /* and Y can bring it: not over a game that is running (Juegos shows only that one), and with 3 games or more */
     int previewStyle = 0;
     float corrida = 0.0f;            /* how much the list has scrolled upwards, in canvas points */
     /* (v1.89) a wide screen (panel_layout.h): `ultrawide`, the canvas is (the painting says it); `onDesktop`, nothing in front (whoever opens the
@@ -743,6 +747,10 @@ public:
   void padScroll(float by);
   /* LB / RB in the panel: the tab next to the open one, as they are seen (-1 if there is none that way) */
   int padTab(int dir) const;
+  /* (1.98) Juegos' carousel: the box it goes in (the list's, without the strip of letters; canvas points), and the focus on a row of the
+     list, scrolled into view (the game that was in front, on going back to the grid) */
+  bool padCarouselBox(float *x, float *y, float *w, float *h) const;
+  void padFocusRow(int item);
   /* (v1.72) the box, in window pixels, of the cover of row `item` (Juegos) in the last painting, if its middle is in sight */
   bool coverBox(int item, float *x, float *y, float *w, float *h) const {
     for (const auto &c : coverBoxes_)

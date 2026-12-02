@@ -95,6 +95,15 @@ public:
   std::vector<std::pair<std::string, std::pair<int, int>>> modes() const;   /* (v1.92) each screen's connector and the mode the system has it in */
   void restHead(bool seen, double cmX, double cmY, double cmZ);   /* the head of whoever looks (attract.h, Head) */
   void restWake();            /* they go back to their place */
+  /* (1.98) the controller's carousel in Juegos: the covers at rest inside a box of the canvas (canvas points: Juegos' list, not the whole
+     screen) and turned by hand, until carouselOff or the mouse moves. `covers` is a window of the library around the one in front;
+     carouselCover puts another one in a place as the ring turns, and carouselLabel the name under the one in front */
+  bool carouselShow(const std::vector<RestCover> &covers, float x, float y, float w, float h, double turned, std::string *err);
+  bool carouselShown() const;
+  void carouselTurn(double turned);
+  bool carouselCover(int slot, const RestCover &c);
+  void carouselLabel(const RestCover &c);
+  void carouselOff();
   bool restShown() const;     /* also while they go back */
   bool restPng(const std::string &path, std::string *err = nullptr);   /* (the tests) what is on the screen now */
   /* The keyboard (v1.09): with `tomarTeclado(true)` the layer keeps the whole keyboard while it is on (the game or the video

@@ -980,6 +980,11 @@ generación de cuadros del borde derecho. Un anillo de foco salta al control má
 | `LT` / `RT` | desplazan las listas del panel de ajustes, más rápido cuanto más se aprietan (el anillo se queda, el foco pasa a lo que cruza) |
 | `≡` (Menú) | el panel de ajustes |
 | Stick derecho | en el panel de ajustes, un puntero propio (el anillo se aparta; `A` hace clic debajo) |
+| `Y` | en Juegos, carrusel ↔ cuadrícula |
+
+En Juegos el mando muestra un carrusel (las carátulas del reposo, en la caja de la lista): izquierda y derecha de una en una, los
+gatillos y el stick derecho lo giran, arriba y abajo saltan de letra (la tira del lado la marca), `A` juega el del frente e `Y`
+pasa a la cuadrícula sobre ese juego y vuelve. No con un juego en marcha: entonces Juegos solo muestra ese.
 
 El botón central con otro a la vez (las combinaciones de Steam, como Guía+RB) no abre ni cierra nada. Mientras el hub tiene el
 mando, el juego no lo recibe (EVIOCGRAB sobre su dispositivo evdev; antes se le centran los sticks y

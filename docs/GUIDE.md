@@ -67,6 +67,11 @@ frame generation menu at the right edge. A focus ring goes to the nearest contro
 | `LT` / `RT` | scroll the settings panel's lists, faster the harder they are pulled (the ring stays put, the focus goes to what passes under it) |
 | `≡` (Menu) | the settings panel |
 | Right stick | in the settings panel, a pointer of its own (the ring steps aside; `A` clicks under it) |
+| `Y` | in Juegos, the carousel ↔ the grid |
+
+In Juegos the controller shows a carousel (the covers at rest, inside the list's box): left/right one by one, the triggers and the
+right stick spin it, up/down jump to the next letter (the strip at the side marks it), `A` plays the one in front, `Y` goes to the
+grid on that game and back. Not while a game is running: then Juegos shows only that one.
 
 The central button with another one at the same time (Steam's chords, such as Guide+RB) opens and closes nothing. While the hub
 has the controller the game does not get it (EVIOCGRAB on its evdev device; the sticks and what was held are

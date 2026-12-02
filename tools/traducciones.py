@@ -1380,6 +1380,10 @@ T = {
 "el botón central del mando abre el hub": ("the controller's central button opens the hub", "le bouton central de la manette ouvre le hub", "die mittlere Taste des Controllers öffnet den Hub", "手柄的中央按钮会打开中心面板", "コントローラーの中央ボタンでハブが開きます"),
 "B elige y A vuelve atrás": ("B chooses and A goes back", "B choisit et A revient en arrière", "B wählt und A geht zurück", "B 选择，A 返回", "B で決定、A で戻る"),
 "A elige y B vuelve atrás": ("A chooses and B goes back", "A choisit et B revient en arrière", "A wählt und B geht zurück", "A 选择，B 返回", "A で決定、B で戻る"),
+"Jugar": ("Play", "Jouer", "Spielen", "开始游戏", "プレイ"),
+"Cuadrícula": ("Grid", "Grille", "Raster", "网格", "グリッド"),
+"Carrusel": ("Carousel", "Carrousel", "Karussell", "轮播", "カルーセル"),
+"Girar": ("Spin", "Tourner", "Drehen", "旋转", "回す"),
 }
 
 from traducciones_ru import RU
