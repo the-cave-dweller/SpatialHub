@@ -34,6 +34,8 @@ int main(int argc, char **argv) {
   const Choice bad = parse("k\t1\t9999\tnothing\t\t1\t5\t9000\t77").at("k");
   CHECK(bad.mode == "bubbles" && bad.after == 240 && bad.many == kLeast && bad.speed == kMost && bad.behind < kBehinds, "what is not valid, to its limits");
   CHECK(elegant() == 5 && find("cats") && !find("cats")->elegant && folkOf("cats") == 3 && folkOf("bubbles") == 0 && !find("../x"), "the elegant ones, and the others");
+  CHECK(find("retro") && !find("retro")->elegant && !find("retro")->covers && folkOf("retro") == 0 && folkOf("toast") == 6,
+        "the retro toasters: downloaded, over the windows, a drawing alone; XScreenSaver's stay as they were");
   Choice b;
   CHECK(behindOf(b) == kOwn, "an elegant one covers, with its own ground");
   b.mode = "cats";

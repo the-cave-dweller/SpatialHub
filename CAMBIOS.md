@@ -29,6 +29,37 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
+## Rama `retro-toasters` (sin subir): los tostadores retro, un dibujo propio
+
+- Rodolfo: «aquí hay un flying toaster que puedes usar en vez del 2D que tienes», el de `torunar/flying-toasters-xscreensaver`.
+  **No se usa**. Su tostador es el dibujo de After Dark: sus cuatro cuadros son idénticos, punto a punto (4096 de 4096), al
+  `toaster-sprite.gif` de `bryanbraun/after-dark-css`, cuyo README dice «Images are copyright Berkeley Systems». Su licencia
+  MIT cubre su código en C, no un dibujo que no es suyo, y cambiarle unos píxeles seguiría siendo una copia.
+- Rodolfo: «dibuja otro parecido, pero no como la cosa de caricatura rara que hiciste». En **Fondos → salvapantallas** hay
+  uno nuevo, **«Tostadores retro»**, que se descarga como los demás. Los de XScreenSaver («Tostadores voladores», en 3D) siguen
+  igual: «no toques los de xscreensaver».
+  - **El tostador**: cromado, plateado arriba y rojo abajo («haz rojo lo marrón, y plateado de arriba»), con el brillo rojizo
+    («debe ser un poco más rojo, parece una mancha») y el canto de la base brillante. Lleva las **dos ranuras** y la
+    **pastilla** delante («define mejor la pastilla y los 2 hoyos») y alas de plumas que aletean en cuatro cuadros.
+  - **El pan**: más o menos la mitad lleva pan, en la ranura de delante, en la de atrás o en las dos («que no todos los
+    tostadores tengan pan en los slot», «solo algunos, y que varie el slot»).
+  - **Las tostadas**, en ocho ángulos, de canto a casi de frente: unas giran y otras planean («panes en ángulos se ve bien,
+    añade unos más visibles, casi en plano»). Con una corteza fina («raya demasiado marcada») y casi todas inclinadas, la mitad
+    hacia el otro lado («casi todos son de estos, pocos inclinados»).
+  - Son pixel art de 64 puntos con una paleta de 16 colores. Cada punto del dibujo ocupa un número entero de puntos de la
+    pantalla (2 o 3 en 1080p, de 4 a 6 en 4K), y los de las capas de delante son más grandes. Vuelan hacia la izquierda y
+    hacia abajo, en las cinco capas de profundidad de las demás escenas.
+  - Nada sale de otro dibujo. `tools/screensaver_retro_toasters.py` modela el tostador y la tostada con distancias, los
+    pinta con su paleta y los escribe en `screensavers/retro.frag` (9,9 KB de dibujo); `retro.spv` ocupa 53.628 bytes. Con `-n`
+    dice si lo que hay es lo que dibuja, y con `--sheet` los deja en una imagen.
+- PROBADO: `tools/prueba_screensavers.cpp` (también con la escena nueva y que la de XScreenSaver sigue igual), `screensavers.py
+  -n`, `screensaver_retro_toasters.py -n`, traducciones (0 sin traducir) y `check_english.py`. La escena se vio en un paso
+  del shader a la CPU, a 1920×1080: se mueve (cambia el 14 % de los puntos en un cuarto de segundo), con tres tamaños y la
+  mitad con pan. Con `ctl hud` en un HOME aparte (`ODYSSEYVK_HUD_PANEL=6`), Fondos → Escena → Otros trae «Tostadores retro»,
+  sin descargar, con «Ocupa unos 50 KB». SIN PROBAR en la GPU (estaba abierto el Full 3D mode), ni en 3D, ni su rendimiento: el
+  shader lee el dibujo de tablas constantes, y eso depende del controlador. Y la descarga: se baja de `main` en GitHub, así
+  que solo funciona cuando esta rama se haya subido.
+
 ## Sale con la 2.0 (era la rama `gamescope-pantalla`): gamescope a la resolución del monitor, sin reescalar
 
 - Rodolfo: «add monitor, resolution to the launch list on upscalers in case you want to open the game with gamescope even without

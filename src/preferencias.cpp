@@ -4804,7 +4804,8 @@ static std::string videoName(const std::string &path) {
 }
 static std::string saverName(const std::string &id) {
   static const std::map<std::string, const char *> k = {{"bubbles", "Burbujas"}, {"snow", "Nieve"}, {"stars", "Estrellas"}, {"lights", "Luces"}, {"ball", "Pelotas"}, {"pipes", "Tuberías"}, {"gnomes", "Gnomos"}, {"penguins", "Pingüinos"},
-                                                       {"rodents", "Roedores en fila"}, {"cats", "Gatitos"}, {"skeletons", "Esqueletos bailando"}, {"ships", "Naves espaciales"}, {"toast", "Tostadores voladores"}};
+                                                       {"rodents", "Roedores en fila"}, {"cats", "Gatitos"}, {"skeletons", "Esqueletos bailando"}, {"ships", "Naves espaciales"}, {"toast", "Tostadores voladores"},
+                                                       {"retro", "Tostadores retro"}};
   const auto it = k.find(id);
   return it == k.end() ? id : std::string(idioma::tr(it->second));
 }

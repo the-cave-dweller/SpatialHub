@@ -28,7 +28,7 @@ struct One {
 };
 inline const std::vector<One> &all() {
   static const std::vector<One> v = {{"bubbles", true, true, 0}, {"snow", true, true, 0}, {"stars", true, true, 0}, {"lights", true, true, 0}, {"ball", true, true, 0},
-                                     {"pipes", false, true, 5}, {"toast", false, false, 6}, {"ships", false, true, 0}, {"gnomes", false, false, 0}, {"penguins", false, false, 1},
+                                     {"pipes", false, true, 5}, {"toast", false, false, 6}, {"retro", false, false, 0}, {"ships", false, true, 0}, {"gnomes", false, false, 0}, {"penguins", false, false, 1},
                                      {"rodents", false, false, 2}, {"cats", false, false, 3}, {"skeletons", false, false, 4}};
   return v;
 }
