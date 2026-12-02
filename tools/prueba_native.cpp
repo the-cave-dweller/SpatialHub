@@ -111,6 +111,46 @@ int main() {
   check(has(l, "gamescope -f ") && !has(l, "-w "), "a line typed in Steam without sizes, with a size of the game's own kept here", l);
   check(has(lineOf(s, "80"), "gamescope -w 1920 -h 1080 -W 3840 -H 2160 -S fit -f ") && !has(lineOf(s, "80"), "-F"), "and one with them, without upscaling", lineOf(s, "80"));
 
+  /* (review) a line at the monitor's without the wrapper that gives it that size is written again */
+  Estado w;
+  w.todos = integ::deFabrica();
+  for (const char *k : {"render", "salida", "escala"}) w.juegos["90"].propios[k] = "";
+  w.juegos["90"].propios["gamescope"] = "1";
+  w.juegos["90"].visto = true, w.juegos["90"].lineaSteam = "gamescope -f -- env DISABLE_GAMESCOPE_WSI=1 %command%";
+  auto pend = integ::porEscribir(w, {"90"}, {{"90", w.juegos["90"].lineaSteam}});
+  check(pend.count("90") && has(pend["90"], "odysseyvk juego"), "without its wrapper it is written again", pend.count("90") ? pend["90"] : std::string("(nothing pending)"));
+  integ::fijar(w, "95", "native", "1");
+  pend = integ::porEscribir(w, {"95"}, {{"95", integ::linea(integ::paraLinea(w, "95"), "")}});   /* as it is written */
+  check(!pend.count("95"), "with it, it is up to date");
+
+  /* (review) what is pending is not undone by an unrelated change in Steam */
+  Estado p;
+  p.todos = integ::deFabrica();
+  integ::fijar(p, "", "reescalado", "1");
+  const std::string upscaled = lineOf(p, "100");
+  p.juegos["100"].visto = true, p.juegos["100"].lineaSteam = upscaled;
+  integ::fijar(p, "100", "reescalado", "0");   /* «Nada», waiting for Steam to close */
+  integ::sincronizar(p, {"100"}, {{"100", upscaled + " -dx12"}});
+  l = lineOf(p, "100");
+  check(!has(l, "gamescope") && has(l, "-dx12"), "«Nada» pending, and -dx12 added in Steam: still without gamescope", l);
+  Estado q;
+  q.todos = integ::deFabrica();
+  integ::fijar(q, "", "native", "1");
+  const std::string atMonitor = lineOf(q, "110");
+  q.juegos["110"].visto = true, q.juegos["110"].lineaSteam = atMonitor;
+  integ::fijar(q, "110", "render", "1920x1080");   /* a size, waiting for Steam to close */
+  integ::sincronizar(q, {"110"}, {{"110", atMonitor + " -dx12"}});
+  l = lineOf(q, "110");
+  check(has(l, "-w 1920 -h 1080") && has(l, "-dx12"), "a size pending, and -dx12 added in Steam: the size stays", l);
+
+  /* (review) what is not the monitor's */
+  check(integ::leerLinea("gamescope -S fit -f -- %command%", r) && r.ajustes["native"] == "0" && r.ajustes["escala"] == "fit", "a scaler without sizes: not the monitor's, and it keeps it");
+  Estado h;
+  h.todos = integ::deFabrica();
+  integ::sincronizar(h, {"120", "130"}, {{"120", "gamescope -S integer -f -- %command%"}, {"130", "gamescope -F pixel -f -- %command%"}});
+  check(!integ::isNative(integ::efectivo(h, "120")) && has(lineOf(h, "120"), "-S integer"), "and it is written with it", lineOf(h, "120"));
+  check(!integ::isNative(integ::efectivo(h, "130")) && has(lineOf(h, "130"), "-F pixel"), "nor one that upscales with another filter", lineOf(h, "130"));
+
   std::filesystem::remove_all(home);
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all right");
   return failures ? 1 : 0;

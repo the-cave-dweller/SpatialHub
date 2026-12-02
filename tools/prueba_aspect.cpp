@@ -46,10 +46,14 @@ int main() {
   check(str(line({"gamescope", "-W", "2560", "-H", "1440", "-f", "--", "x"}).own) == "2560x1440" && str(line({"gamescope", "--", "x"}).own) == "1280x720", "sin -w -h y sin nada");
   check(str(line({"gamescope", "-h", "1080", "-H", "2160", "--"}).own) == "1920x1080" && line({"gamescope", "--scaler=stretch", "--"}).scaler == "stretch", "solo el alto; --scaler=");
   /* a line that says no size goes at the monitor's */
-  check(line({"gamescope", "-f", "--force-grab-cursor", "--", "x", "-w", "1"}).native && line({"gamescope", "-F", "linear", "--", "x"}).native, "no size in the line: the monitor's");
-  check(!line({"gamescope", "-W", "2560", "-H", "1440", "--", "x"}).native && !line({"gamescope", "--nested-width=1", "--"}).native && !line({"gamescope", "-F", "fsr", "--"}).native &&
-            !line({"gamescope", "-U", "--"}).native && !line({}).native,
-        "with one, with something to upscale with or not readable: not");
+  check(line({"gamescope", "-f", "--force-grab-cursor", "--", "env", "A=1", "/usr/local/bin/odysseyvk", "juego", "x", "-w", "1"}).native &&
+            line({"gamescope", "-F", "linear", "--", "odysseyvk", "juego", "x"}).native,
+        "no size in the line, through our wrapper: the monitor's");
+  check(!line({"gamescope", "-W", "2560", "-H", "1440", "--", "odysseyvk", "juego", "x"}).native && !line({"gamescope", "--nested-width=1", "--", "odysseyvk", "juego"}).native &&
+            !line({"gamescope", "-F", "fsr", "--", "odysseyvk", "juego"}).native && !line({"gamescope", "-U", "--", "odysseyvk", "juego"}).native &&
+            !line({"gamescope", "-S", "fit", "--", "odysseyvk", "juego"}).native && !line({}).native,
+        "with one, with a scaler, with something to upscale with or not readable: not");
+  check(!line({"gamescope", "-f", "--", "x"}).native && !line({"gamescope", "-f", "--", "odysseyvk"}).native, "one that is not ours: not, nothing would size it before it starts");
   check(str(inner(nativeOn(3840, 2160), 3840, 2160, no)) == "3840x2160" && str(inner(nativeOn(3440, 1440), 3440, 1440, no)) == "3440x1440" && str(inner(nativeOn(2560, 1600), 2560, 1600, no)) == "2560x1600" &&
             str(inner(nativeOn(1440, 2560), 1440, 2560, no)) == "1440x2560",
         "the monitor's own, whatever its shape");

@@ -131,6 +131,7 @@ struct Leida {
   bool makoRender = false;   /* (v1.18) it carries ODYSSEYVK_RENDER: the render one is that, and gamescope goes to the output one */
   bool faltaWsi = false;   /* (v1.18) it carries gamescope without DISABLE_GAMESCOPE_WSI=1 (or, with its HDR, without __NV_DISABLE_EXPLICIT_SYNC=1): it may crash
    like that */
+  bool wrapped = false;    /* it carries `odysseyvk juego`, which a line at the monitor's resolution needs (isNative) */
 };
 bool leerLinea(const std::string &linea, Leida &l);
 
