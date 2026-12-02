@@ -47,8 +47,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - La nota de descarga de cada salvapantallas dice su tamaño de verdad, que `tools/screensavers.py` apunta en
   `src/screensavers_size.inc` al compilarlos. Antes ponía 50 KB para todos; los esqueletos son unos 200 KB y los nudos unos
   1150 KB. PROBADO con `ctl hud`.
-- El README, en inglés y en español, tiene una sección de salvapantallas en 3D y fondos de vídeo, con tres imágenes
-  pintadas por las propias escenas.
+- El README, en inglés y en español, tiene una sección de salvapantallas en 3D y fondos de vídeo, con dos imágenes
+  de los esqueletos pintadas por la propia escena (la de encima de las ventanas, elegida por Rodolfo).
 
 ## Sale con la 2.2 (era la rama `xscreensaver-scenes`): salvapantallas en 3D, Fondos encendido de fábrica; fuera el descargador de XScreenSaver
 

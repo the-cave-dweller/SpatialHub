@@ -96,8 +96,6 @@ Cada monitor tiene su salvapantallas, que se elige en *Fondos*. En el Odyssey 3D
 - **Sólidos que vuelan hacia ti:** los tostadores voladores, y ahora engranajes, supercuádricas, poliedros, bolas de
   pinchos y nudos. Son figuras nuestras, hechas con matemáticas, a partir de los mejores en 3D de XScreenSaver.
 
-  <p align="center"><img src="docs/img/readme/solids.png" width="900" alt="Engranajes, supercuádricas, poliedros, bolas de pinchos y nudos, de metal y lisos, de varios tamaños"></p>
-
 - **Tu escritorio sigue detrás:** lo que vuela viene hacia ti y tus ventanas se apartan de su camino. Con *Quién esquiva*
   puedes dejarlas quietas, y que los sólidos las rodeen.
 - **Las tuberías** crecen en cinco planos y rodean tus ventanas.
