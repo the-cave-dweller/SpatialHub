@@ -43,6 +43,7 @@ struct Rig {
      the window, Vulkan and the network are created); esperar() joins it. shutDown() and the destructor wait on their own. */
   void bringUp(const ViewerOpts &o);
   void esperar();
+  void stopOptics();
   void shutDown();
   bool canHoldForFull3D(double hz);
   bool takeFromVideo(const ViewerOpts &opts, int channel, std::string &err);

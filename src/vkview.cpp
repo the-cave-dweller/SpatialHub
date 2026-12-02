@@ -10520,6 +10520,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
   }
 
+  // On a normal return to 2D, keep the last surface visible until the monitor stops interpreting it as stereo.
+  const bool releaseOptics = kind == SourceKind::Capture && !opts.desktop && !opts.desktopReturn && !opts.no3d &&
+                             gTerm != SIGUSR1 && !g_beamHz.job.valid() && g_peliHz.modoAntes < 0 && !g_beamHz.touched;
+  std::thread opticsOff;
+  if (releaseOptics) opticsOff = std::thread([&rig] { rig.stopOptics(); });
   devolverCursor(ui, "el visor se cierra");   /* if it had been taken away, the game recovers the cursor */
   wv.setFuenteGenerada(VK_NULL_HANDLE);
   fgVideo.cerrar();   /* (v1.18) before the lattice and the device */
@@ -10531,13 +10536,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   if (opts.desktop) desk.stop();
   desktopReturnFailed = desktopReturnFailed || returnAt >= 0.0;
 #endif
+  if (opticsOff.joinable()) opticsOff.join();
   wv.destroy();
   vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
   dev.destroy();
   if (arrow) glfwDestroyCursor(arrow);
   glfwDestroyWindow(win);
   borrarEntregada();   /* if we left minimised, the notice is no longer worth anything */
-  const bool keepPanel = ((gTerm == SIGUSR1 && !opts.desktop) || (desktopReturnFailed && !gTerm)) && canKeepPanel() &&
+  const bool keepPanel = !releaseOptics && ((gTerm == SIGUSR1 && !opts.desktop) || (desktopReturnFailed && !gTerm)) && canKeepPanel() &&
                          panelhandoff::send(panelChannel.get(), rig.lens.deviceFd(), rig.scaler.deviceFd());
   if (!keepPanel) {
     if (gTerm == SIGUSR1) std::fprintf(stderr, "[full3d] the video viewer could not hand off the active display\n");
