@@ -333,4 +333,26 @@ inline std::vector<float> packed(const Crowd &c, double ox, double oy, double sw
   return out;
 }
 
+/* all of them for a screen saver (screensavers::One::folk): 1 penguins, 2 rodents, 3 kittens, 4 only those that peek */
+struct Troupe {
+  Crowd crowd;
+  Hider hiders[2];
+
+  std::vector<float> step(const World &w, int folk, int many, double speed, double dt) {
+    const int what = folk == 2 ? 1 : folk == 3 ? 2 : 0, peeking = folk < 3 ? 0 : many < 60 ? 1 : 2;
+    for (int k = 0; k < peeking; k++) {   /* each one at its own moment, and not two from the same side */
+      Hider &h = hiders[k];
+      h.kind = folk == 3 ? 1 : 0;
+      if (h.time == 0) h.seed += 7919u * (uint32_t)k, h.rest += 2.3 * k;
+      h.step(w, dt, (h.kind == 1 ? 0.30 * 0.030 : 0.20 * 0.110) * w.w, peeking > 1 ? &hiders[1 - k] : nullptr);
+    }
+    if (what != crowd.kind || folk == 4) crowd = Crowd{}, crowd.kind = what, crowd.march = what == 1, crowd.visits = what == 2;
+    if (folk != 4) crowd.step(w, dt * speed, std::max(1, std::min(22, many * 12 / 100)));
+    std::vector<float> out = packed(crowd, 0, 0, w.w);
+    for (int k = 0; k < peeking; k++) addHider(hiders[k], 0, 0, w.w, out);
+    sortFolk(out);
+    return out;
+  }
+};
+
 }  // namespace penguins

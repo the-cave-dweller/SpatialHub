@@ -2,6 +2,7 @@
 #include "desk_session.h"
 
 #include "bususuario.h"
+#include "desk_panels.h"
 #include "pantallas.h"
 #include "penguins.h"
 #include "screensavers.h"
@@ -39,47 +40,6 @@ std::vector<Display> displaysOf(WindowMonitor &wm) {
   return all;
 }
 
-/* Plasma's panels are not in the window list (they are layers): where they are is asked of plasmashell. Those that are always in sight stay on
-   the plane with what has the focus; the ones that hide or go under the windows are not counted */
-std::vector<Window> panelsOn(const Display &screen) {
-  std::vector<Window> out;
-#ifdef HAVE_SDBUS
-  sd_bus *bus = nullptr;
-  if (abrirBusUsuario(&bus) < 0) return out;
-  static const char *kScript =
-      "for (var p of panels()) { var g = screenGeometry(p.screen); print(p.location + ' ' + p.hiding + ' ' + p.height + ' ' + (p.floating ? 1 : 0) + ' ' + "
-      "g.x + ' ' + g.y + ' ' + g.width + ' ' + g.height + ';'); }";
-  sd_bus_message *call = nullptr, *reply = nullptr;
-  if (sd_bus_message_new_method_call(bus, &call, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript") >= 0 &&
-      sd_bus_message_set_auto_start(call, 0) >= 0 && sd_bus_message_append(call, "s", kScript) >= 0 && sd_bus_call(bus, call, 300000, nullptr, &reply) >= 0) {
-    const char *text = nullptr;
-    if (sd_bus_message_read(reply, "s", &text) >= 0 && text) {
-      std::string all = text;
-      size_t from = 0;
-      for (size_t end = all.find(';'); end != std::string::npos; from = end + 1, end = all.find(';', from)) {
-        char where[16] = "", hiding[24] = "";
-        int thick = 0, floating = 0, x = 0, y = 0, w = 0, h = 0;
-        if (std::sscanf(all.c_str() + from, " %15s %23s %d %d %d %d %d %d", where, hiding, &thick, &floating, &x, &y, &w, &h) != 8) continue;
-        if (std::strcmp(hiding, "none") || x != screen.x || y != screen.y || thick <= 0) continue;
-        thick += floating ? 16 : 0;   /* what it leaves around when it floats */
-        Window p{std::string("panel ") + where, x, y, w, h, false, true};
-        if (!std::strcmp(where, "top")) p.h = thick;
-        else if (!std::strcmp(where, "bottom")) p.y = y + h - thick, p.h = thick;
-        else if (!std::strcmp(where, "left")) p.w = thick;
-        else if (!std::strcmp(where, "right")) p.x = x + w - thick, p.w = thick;
-        else continue;
-        out.push_back(p);
-      }
-    }
-  }
-  sd_bus_message_unref(reply);
-  sd_bus_message_unref(call);
-  sd_bus_flush_close_unref(bus);
-#else
-  (void)screen;
-#endif
-  return out;
-}
 }  // namespace
 
 struct Session::Impl {
@@ -113,8 +73,7 @@ struct Session::Impl {
   bool netReady = false, netBusy = false, videosMoved = false, videosOn = true;
   int backdrop = kPlain, many = 100, speed = 100;
   std::string saverId;
-  bool saverCovers = false, watch = false;
-  std::vector<Box> boxesNow;
+  bool saverCovers = false;
   std::vector<uint8_t> wallMap;   /* the network's, of the wallpaper */
   int wallSide = 0;
   bool wallNew = false;
@@ -191,8 +150,7 @@ void Session::Impl::run() {
   double flatNow = 0.0;
   Wallpaper wallpaper;
   int folkWas = 0;   /* who goes about on the windows now (screensavers::One) */
-  penguins::Crowd crowd;
-  penguins::Hider hiders[2];
+  penguins::Troupe troupe;
   std::vector<uint8_t> ground, wallMapNow;
   int wallSideNow = 0, backdropWas = kPlain;
   double relief = 0.0, reliefDrawn = -1.0;
@@ -305,21 +263,11 @@ void Session::Impl::run() {
       for (const Window &v : stack)
         if (!v.above && !covers)
           if (const auto it = depths.now.find(v.uuid); it != depths.now.end()) world.ledges.push_back({v.uuid, (double)(v.x - screen.x), (double)(v.y - screen.y), (double)v.w, (double)v.h, it->second});
-      const int what = folkNow == 2 ? 1 : folkNow == 3 ? 2 : 0, peeking = folkNow < 3 ? 0 : manyNow < 60 ? 1 : 2;
-      for (int k = 0; k < peeking; k++) {   /* each one at its own moment, and not two behind the same window */
-        penguins::Hider &h = hiders[k];
-        h.kind = folkNow == 3 ? 1 : 0;
-        if (h.time == 0) h.seed += 7919u * (uint32_t)k, h.rest += 2.3 * k;
-        h.step(world, dt, (h.kind == 1 ? 0.30 * 0.030 : 0.20 * 0.110) * screen.w, peeking > 1 ? &hiders[1 - k] : nullptr);
-      }
-      if (what != crowd.kind || folkNow == 4) crowd = penguins::Crowd{}, crowd.kind = what, crowd.march = what == 1, crowd.visits = what == 2;
-      if (folkNow != 4) crowd.step(world, dt * speedNow / 100.0, std::max(1, std::min(22, manyNow * 12 / 100)));
+      std::vector<float> now1 = troupe.step(world, folkNow, manyNow, speedNow / 100.0, dt);
       std::lock_guard<std::mutex> g(lock);
-      folk = penguins::packed(crowd, 0, 0, screen.w);
-      for (int k = 0; k < peeking; k++) penguins::addHider(hiders[k], 0, 0, screen.w, folk);
-      penguins::sortFolk(folk);
-    } else if (!crowd.all.empty() || !folk.empty()) {
-      crowd.all.clear();
+      folk.swap(now1);
+    } else if (!folk.empty()) {
+      troupe = penguins::Troupe{};
       std::lock_guard<std::mutex> g(lock);
       folk.clear();
     }
@@ -359,15 +307,6 @@ void Session::Impl::run() {
     flatNow += std::max(-dt / 0.25, std::min(dt / 0.12, flatGoal - flatNow));   /* flat at once, back more slowly */
     if (flatNow != flatWas) moving = true;
     steppedAt = now;
-    if (watch && screen.w > 0) {   /* a screen saver without 3D hides things behind them by itself */
-      std::vector<Box> b;
-      for (const Window &v : stack)
-        if (const auto it = depths.now.find(v.uuid); it != depths.now.end())
-          b.push_back({(float)(v.x - screen.x) / (float)screen.w, (float)(v.y - screen.y) / (float)screen.w, (float)v.w / (float)screen.w, (float)v.h / (float)screen.w, (float)it->second});
-      std::lock_guard<std::mutex> g(lock);
-      boxesNow.swap(b);
-    }
-    if (watch) continue;
     if ((moving || again) && screen.w > 0 && screen.h > 0) {
       again = moving;
       const auto a = std::chrono::steady_clock::now();
@@ -404,7 +343,7 @@ void Session::Impl::bus() {
   sd_bus *bus = nullptr;
   if (abrirBusUsuario(&bus) < 0) return;
   double panelsAt = -60.0, effectsAt = -10.0;
-  if (!watch) wallpaper::depth(connector, true);   /* the desktop's wallpaper leaves the videos of two images to us; on leaving, it plays them again, flat */
+  wallpaper::depth(connector, true);   /* the desktop's wallpaper leaves the videos of two images to us; on leaving, it plays them again, flat */
   while (!quit.load()) {
     const double now = clockNow();
     Display screen;
@@ -439,7 +378,7 @@ void Session::Impl::bus() {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
-  if (!watch) wallpaper::depth(connector, false);
+  wallpaper::depth(connector, false);
   sd_bus_flush_close_unref(bus);
 #endif
 }
@@ -521,10 +460,6 @@ void Session::saver(const std::string &id, int many, int speed, bool covers) {
   std::lock_guard<std::mutex> g(d->lock);
   d->saverId = id, d->many = many, d->speed = speed, d->saverCovers = covers;
 }
-std::vector<Session::Box> Session::boxes() const {
-  std::lock_guard<std::mutex> g(d->lock);
-  return d->boxesNow;
-}
 std::vector<float> Session::folk() const {
   std::lock_guard<std::mutex> g(d->lock);
   return d->folk;
@@ -572,8 +507,7 @@ bool Session::where(const std::string &connector, Display &screen) {
   return false;
 }
 
-bool Session::start(const std::string &connector, const std::string &model, int gpu, std::string *err, bool watch) {
-  d->watch = watch;
+bool Session::start(const std::string &connector, const std::string &model, int gpu, std::string *err) {
   if (!d->wm.open(err)) return false;
   d->wm.settle(50);
   d->connector = connector;
