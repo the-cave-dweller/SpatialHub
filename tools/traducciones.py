@@ -1366,6 +1366,27 @@ T = {
 "El juego dibuja a": ("The game renders at", "Le jeu dessine en", "Das Spiel rendert in", "游戏渲染分辨率", "ゲームの描画解像度"),
 "MAKO la sube a la de arriba": ("MAKO upscales it to the one above", "MAKO l'agrandit vers celle du dessus", "MAKO skaliert sie auf die obige hoch", "MAKO 将其放大到上面的分辨率", "MAKO が上の解像度に拡大します"),
 "Gamescope la sube a la de arriba": ("Gamescope upscales it to the one above", "Gamescope l'agrandit vers celle du dessus", "Gamescope skaliert sie auf die obige hoch", "Gamescope 将其放大到上面的分辨率", "Gamescope が上の解像度に拡大します"),
+# (1.98) the other stores in Juegos (stores.h)
+"no se pudo arrancar": ("could not start it", "impossible de le démarrer", "konnte nicht gestartet werden", "无法启动", "起動できませんでした"),
+"no se pudo escribir en su tienda: {}": ("could not write it in its store: {}", "impossible de l'écrire dans sa boutique : {}", "konnte nicht in seinen Store geschrieben werden: {}", "无法写入其商店：{}", "ストアに書き込めませんでした：{}"),
+"escrito en {}": ("written to {}", "écrit dans {}", "in {} geschrieben", "已写入 {}", "{} に書き込みました"),
+"{} está abierto: se escribe en cuanto lo cierres": ("{} is open: it is written as soon as you close it", "{} est ouvert : c'est écrit dès que vous le fermez", "{} ist geöffnet: Es wird geschrieben, sobald du es schließt", "{} 已打开：关闭后立即写入", "{} が開いています：閉じるとすぐに書き込みます"),
+"EN {}": ("IN {}", "DANS {}", "IN {}", "在 {} 中", "{} 内"),
+"Así se llama ese campo en {}: lo tuyo que había en él se queda, y esto va junto": ("That is what {} calls this field: what you already had in it stays, and this goes with it", "C'est le nom de ce champ dans {} : ce que vous y aviez reste, et ceci s'y ajoute", "So heißt dieses Feld in {}: Was du darin hattest, bleibt, und das hier kommt dazu", "这是 {} 中该字段的名称：你原有的内容会保留，这些会一并加入", "{} でのこの項目の名前です：入れていた内容は残り、これが一緒に入ります"),
+"Nada: {} arranca el juego tal cual": ("Nothing: {} starts the game as it is", "Rien : {} lance le jeu tel quel", "Nichts: {} startet das Spiel unverändert", "无：{} 按原样启动游戏", "なし：{} はゲームをそのまま起動します"),
+"{} está al día": ("{} is up to date", "{} est à jour", "{} ist aktuell", "{} 已是最新", "{} は最新です"),
+"{} está abierto: reescribe su archivo con lo que tiene en memoria": ("{} is open: it rewrites its file with what it has in memory", "{} est ouvert : il réécrit son fichier avec ce qu'il a en mémoire", "{} ist geöffnet: Es schreibt seine Datei mit dem neu, was es im Speicher hat", "{} 已打开：它会用内存中的内容重写自己的文件", "{} が開いています：メモリ上の内容で自身のファイルを書き直します"),
+"Se escribe solo en cuanto lo cierres": ("It is written by itself as soon as you close it", "C'est écrit tout seul dès que vous le fermez", "Es wird von selbst geschrieben, sobald du es schließt", "关闭后会自动写入", "閉じるとすぐに自動で書き込みます"),
+"Al cerrar {}": ("When {} closes", "À la fermeture de {}", "Beim Schließen von {}", "{} 关闭时", "{} を閉じたとき"),
+"Por escribir en su archivo": ("To be written to its file", "À écrire dans son fichier", "Noch in seine Datei zu schreiben", "待写入其文件", "ファイルへの書き込み待ち"),
+"{}: 1 juego por escribir": ("{}: 1 game to write", "{} : 1 jeu à écrire", "{}: 1 Spiel zu schreiben", "{}：1 个游戏待写入", "{}：書き込み待ちのゲーム 1 本"),
+"{}: {} juegos por escribir": ("{}: {} games to write", "{} : {} jeux à écrire", "{}: {} Spiele zu schreiben", "{}：{} 个游戏待写入", "{}：書き込み待ちのゲーム {} 本"),
+"{} está abierto: se escribe solo en cuanto lo cierres": ("{} is open: it is written by itself as soon as you close it", "{} est ouvert : c'est écrit tout seul dès que vous le fermez", "{} ist geöffnet: Es wird von selbst geschrieben, sobald du es schließt", "{} 已打开：关闭后会自动写入", "{} が開いています：閉じるとすぐに自動で書き込みます"),
+"Cada juego en su archivo, con lo suyo dentro": ("Each game in its own file, keeping what it already had", "Chaque jeu dans son fichier, en gardant ce qu'il avait déjà", "Jedes Spiel in seiner Datei, mit dem, was es schon hatte", "每个游戏写入各自的文件，保留其原有内容", "各ゲームを自身のファイルへ、元の内容はそのままで"),
+"Integraciones de este juego: lo que {} le pone al lanzarlo": ("This game's integrations: what {} adds when launching it", "Intégrations de ce jeu : ce que {} ajoute en le lançant", "Integrationen dieses Spiels: was {} beim Start hinzufügt", "此游戏的集成：{} 启动它时添加的内容", "このゲームの連携：{} が起動時に付け加えるもの"),
+"Ni en {}.": ("Nor in {}.", "Ni dans {}.", "Auch nicht in {}.", "{} 中也没有。", "{} にもありません。"),
+"todos los juegos, de todas las tiendas": ("all the games, from every store", "tous les jeux, de toutes les boutiques", "alle Spiele aus allen Stores", "所有商店的全部游戏", "すべてのストアのすべてのゲーム"),
+"solo los juegos de {}": ("only {}'s games", "seulement les jeux de {}", "nur die Spiele von {}", "仅 {} 的游戏", "{} のゲームのみ"),
 }
 
 from traducciones_ru import RU

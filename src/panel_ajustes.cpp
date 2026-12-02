@@ -187,11 +187,11 @@ int cmdAjustes(int argc, char **argv) {
      the game at 2.00, so it came out 25 % smaller. It is decided below, when it is known whether there is a frame */
   bool grande = haySesion || forzarGrande;
   /* (v1.16) the covers are read on entering Juegos (or now, if it opens on Juegos): for the rest the list is enough */
-  std::vector<prefs::Juego> juegos = prefs::juegosSteam(enJuegos);
+  std::vector<prefs::Juego> juegos = prefs::allGames(enJuegos);   /* (1.98) and the other stores' */
   bool conCaratulas = enJuegos;
   auto ponCaratulas = [&] {
     if (conCaratulas) return;
-    juegos = prefs::juegosSteam(true);
+    juegos = prefs::allGames(true);
     conCaratulas = true;
   };
   paso("juegos");
@@ -1020,6 +1020,15 @@ int cmdAjustes(int argc, char **argv) {
           std::printf("[ajustes] option %s: from %d to %d\n", seen[(size_t)g.item].c_str(), g.item, g.sub);
           std::fflush(stdout);
         }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelStore) {   /* (1.98) a store's icon next to Juegos' title */
+        std::string aviso;
+        bool cerrarP = false;
+        prefs::aplicar("stores:view", g.sub, 0.0f, true, juegos, &aviso, &cerrarP);
+        st.pie = aviso, st.corrida = 0.0f;
+        rellenar();
+        std::printf("[ajustes] Juegos: %s\n", aviso.c_str());
+        std::fflush(stdout);
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelEdge) {   /* (v1.76) */
         std::string e;

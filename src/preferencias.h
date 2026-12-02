@@ -29,23 +29,28 @@
 namespace prefs {
 
 struct Juego {
-  std::string id;          /* Steam's appid */
+  std::string id;          /* Steam's appid; (1.98) another store's game: «heroic:gog:1423049311» (stores.h) */
   std::string nombre;
   long long ultimaVez = 0; /* LastPlayed, in seconds; 0 = never */
   /* the cover from Steam's cache, already reduced to RGBA of caraW x caraH (empty if there is none) */
   std::shared_ptr<const std::vector<uint8_t>> cara;
   int caraW = 0, caraH = 0;
   float glow[3] = {0.0f, 0.0f, 0.0f};   /* (v1.72) its cover's own colour (attract.h) */
+  int store = 0;           /* (1.98) stores::kSteam, kHeroic, kLutris or kFaugus */
+  std::string detail;      /* (1.98) where it comes from inside its store: «Epic», «GOG», the Lutris runner... */
 };
 /* The games installed in all of Steam's libraries, the most recently played first. The tools are not included (Proton, the
    Steam Linux Runtimes, the redistributables). Without `conCaratulas` (the service, v1.15) the images are not loaded. */
 std::vector<Juego> juegosSteam(bool conCaratulas = true);
+/* (1.98) Steam's and the other stores' (Heroic, Lutris, Faugus: stores.h), mixed, the most recently played first: Juegos' list */
+std::vector<Juego> allGames(bool withCovers = true);
 /* (v1.72) the cover as Steam keeps it (600 x 900), RGBA; false if there is none (or without libjpeg). It may go on another thread */
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h);
 /* (v1.77) the card's back button, in what was opened from a cover */
 void panelClosed();   /* (1.98) the panel is no longer in sight */
 void backToGames();
-/* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. */
+/* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. (1.98) Another store's, through it
+   (stores::launch). */
 bool lanzarJuego(const std::string &id, std::string *err = nullptr, const std::string &connector = std::string());
 
 struct Valores {

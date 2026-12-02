@@ -98,7 +98,8 @@ uint8_t cubre(float dist) {
    groups. Acronyms and what carries figures (DLSS, HUD, 3D...) stay as they are; Steam and gamescope, with their name */
 std::string enFrase(const std::string &t) {
   static const char *kSiglas[] = {"DLSS", "HUD", "FPS", "GPU", "VRR", "IA", "AI", "LUT", "SBS", "MAKO", "NVIDIA", "AMD", "CPU", "RAM"};
-  static const std::pair<const char *, const char *> kNombres[] = {{"STEAM", "Steam"}, {"GAMESCOPE", "Gamescope"}, {"ODYSSEYVK", "OdysseyVK"}};
+  static const std::pair<const char *, const char *> kNombres[] = {{"STEAM", "Steam"}, {"GAMESCOPE", "Gamescope"}, {"ODYSSEYVK", "OdysseyVK"},
+                                                                     {"HEROIC", "Heroic"}, {"LUTRIS", "Lutris"}, {"FAUGUS", "Faugus"}};   /* (1.98) */
   std::string out;
   size_t i = 0;
   bool primera = true;
@@ -1125,16 +1126,21 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
         const float x = (float)px + 0.5f + ox - cx0;
         /* coverage of the rounded rectangle */
         const float dx = std::max(0.0f, std::max(rad - x, x - (cw - rad))), dy = std::max(0.0f, std::max(rad - y, y - (ch - rad)));
-        const float a = std::max(0.0f, std::min(1.0f, rad + 0.5f - std::hypot(dx, dy))) * im.alfa;
-        if (a <= 0.0f) continue;
+        const float aCaja = std::max(0.0f, std::min(1.0f, rad + 0.5f - std::hypot(dx, dy))) * im.alfa;
+        if (aCaja <= 0.0f) continue;
         const float fx = std::max(0.0f, std::min((float)im.w - 1.001f, x / cw * (float)im.w - 0.5f));
         const int ix = (int)fx;
         const float tx = fx - (float)ix;
         const uint8_t *p00 = im.px + ((size_t)iy * im.w + ix) * 4u, *p10 = p00 + 4, *p01 = p00 + (size_t)im.w * 4u, *p11 = p01 + 4;
         float *d = acum.data() + ((size_t)py * (size_t)ancho + (size_t)px) * 4u;
         float col[3];
-        for (int c = 0; c < 3; c++)
-          col[c] = ((p00[c] * (1 - tx) + p10[c] * tx) * (1 - ty) + (p01[c] * (1 - tx) + p11[c] * tx) * ty) / 255.0f;
+        /* (1.98) each pixel's own alpha too (the stores' icons; the covers are opaque): the colour weighed by it, so that the
+           transparent pixels around an icon do not darken its edge */
+        const float w00 = (1 - tx) * (1 - ty) * p00[3], w10 = tx * (1 - ty) * p10[3], w01 = (1 - tx) * ty * p01[3], w11 = tx * ty * p11[3];
+        const float wSum = w00 + w10 + w01 + w11;
+        if (wSum <= 0.0f) continue;
+        for (int c = 0; c < 3; c++) col[c] = (p00[c] * w00 + p10[c] * w10 + p01[c] * w01 + p11[c] * w11) / (wSum * 255.0f);
+        const float a = aCaja * (wSum / 255.0f);
         if (im.gris) {   /* (v1.16) its luminance, darkened */
           const float l = (0.299f * col[0] + 0.587f * col[1] + 0.114f * col[2]) * 0.5f;
           col[0] = col[1] = col[2] = l;
@@ -3616,6 +3622,44 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (v1.77) opened from a cover of Juegos (its gear or its effects): the way back, before the title and in the accent. Rodolfo: «que haya un boton
        de back algo obvio cuando una perdona lo presione y quiera volver a sus juegos» */
     float titleX = tarjeta.x + 18.0f * s;
+    /* (1.98) the stores' icons next to Juegos' title: each one shows its games alone, and the same one again all of them, mixed (Rodolfo:
+       «con el icono de cada una junto al texto de juegos dentro de la pestaña», «la vista general no debe tener tiendas separadas») */
+    panelStores_.clear();
+    auto drawStores = [&](float x, float y) {
+      const float box = 30.0f * s, gap = 6.0f * s;
+      int hovered = -1;
+      for (size_t k = 0; k < st_.stores.size(); k++) {
+        const State::Store &t = st_.stores[k];
+        const Rect b{x + (float)k * (box + gap), y, box, box};
+        panelStores_.push_back(b);
+        const bool on = st_.storeView == (int)k, hov = b.inside(mx_, my_) && !st_.menuIdioma;
+        if (hov) hovered = (int)k;
+        const float rh = realce(clv(150, (uint64_t)k), hov), ro = anima(clv(151, (uint64_t)k), on ? 1.0f : 0.0f, 0.060f);
+        const float seen = st_.storeView >= 0 && !on ? 0.45f + 0.40f * rh : 1.0f;
+        /* like the 1.98 pill's buttons: the chosen one with an outline of the accent and a soft tint of it, so that its icon still reads */
+        const float base = 0.16f + 0.05f * rh;
+        if (ro > 0.004f) mask9(b, 0, R(9.0f * s), accent[0], accent[1], accent[2], 0.85f * ro);
+        const Rect fill = ro > 0.004f ? Rect{b.x + 1.5f * s, b.y + 1.5f * s, b.w - 3.0f * s, b.h - 3.0f * s} : b;
+        mask9(fill, 0, R(8.0f * s), mezcla(base, 0.10f + accent[0] * 0.30f, ro), mezcla(base + 0.01f, 0.10f + accent[1] * 0.30f, ro),
+              mezcla(base + 0.025f, 0.11f + accent[2] * 0.30f, ro), 0.96f);
+        const float in = 4.0f * s;
+        if (t.icon && t.iconW > 0 && t.iconH > 0) {
+          ImagenCpu im{Rect{b.x + in, b.y + in, box - 2.0f * in, box - 2.0f * in}, Rect{0.0f, 0.0f, 1e6f, 1e6f}, t.icon->data(), t.iconW, t.iconH, 0.0f,
+                       v_.size(), alfaGlobal_ * seen, false};
+          imagenes_.push_back(im);
+        } else if (!t.name.empty()) {
+          text(t.name.substr(0, 1), b.x + box * 0.5f, b.y + 7.0f * s, 15.0f * s, ink[0], ink[1], ink[2], seen, true);
+        }
+      }
+      /* the name of the one under the mouse, or of the one seen alone, with how many games it has */
+      const int named = hovered >= 0 ? hovered : st_.storeView;
+      if (named >= 0 && named < (int)st_.stores.size()) {
+        const State::Store &t = st_.stores[(size_t)named];
+        fuente_ = hayBarlow_ ? 1 : 0;
+        text(t.name + " · " + std::to_string(t.games), x + (float)st_.stores.size() * (box + gap) + 4.0f * s, y + 8.0f * s, 13.0f * s, dim[0], dim[1],
+             dim[2], 0.95f);
+      }
+    };
     if (!st_.backTo.empty()) {
       const float tamB = 15.0f * s, wT = textWidth(st_.backTo, tamB);
       panelBack_ = {tarjeta.x + 14.0f * s, tarjeta.y + 10.0f * s, 44.0f * s + wT + 16.0f * s, 34.0f * s};
@@ -3626,6 +3670,8 @@ void Hud::dibujaPanel(int vw, int vh) {
       titleX = panelBack_.x + panelBack_.w + 16.0f * s;
     }
     text(nombrePest(st_.pestana), titleX, tarjeta.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+    if (st_.pestana == 1 && !halves && !st_.stores.empty())
+      drawStores(titleX + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, tarjeta.y + 11.0f * s);
     fuente_ = hayBarlow_ ? 1 : 0;
     panelCuerpo_ = {tarjeta.x + 6.0f * s, tarjeta.y + 52.0f * s, tarjeta.w - 12.0f * s, tarjeta.h - 52.0f * s - 44.0f};
     pieCaja = {tarjeta.x, tarjeta.y + tarjeta.h - 44.0f, tarjeta.w, 44.0f};
@@ -3636,6 +3682,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       icono({g.x + 18.0f * s, g.y + 14.0f * s, 24.0f * s, 24.0f * s}, icoMando_, accent[0], accent[1], accent[2], 1.0f);
       fuente_ = hayBarlow_ ? 2 : 0;
       text(nombrePest(1), g.x + 54.0f * s, g.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+      if (!st_.stores.empty()) drawStores(g.x + 54.0f * s + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, g.y + 11.0f * s);   /* (1.98) */
       fuente_ = hayBarlow_ ? 1 : 0;
       gamesHalf_.body = {g.x + 6.0f * s, g.y + 52.0f * s, g.w - 12.0f * s, g.h - 52.0f * s - 44.0f};
       gamesHalf_.foot = {g.x, g.y + g.h - 44.0f, g.w, 44.0f};
@@ -3993,6 +4040,12 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Boton: {
+        if (it.valorTexto.empty() && !it.borrable) {   /* (1.98) a row that only says something (another store's fields): no button */
+          textoCabe(it.rotulo, izq, yr, 15.0f, der - izq, ink[0], ink[1], ink[2], 1.0f);
+          if (!it.nota.empty()) textoCabe(it.nota, izq, y + 34.0f, 11.5f, der - izq, dim[0], dim[1], dim[2], 0.85f);
+          z.subs.push_back(Rect{-1e6f, -1e6f, 0.0f, 0.0f});
+          break;
+        }
         const float wb = textWidth(it.valorTexto, 13.5f) + 30.0f;
         const float huecoAspa = it.borrable ? 32.0f : 0.0f;   /* (v1.18) the little removal cross, to the left of the button */
         textoCabe(it.rotulo, izq, yr, 15.0f, der - wb - 16.0f - izq - huecoAspa, ink[0], ink[1], ink[2], 1.0f);
@@ -4317,7 +4370,7 @@ void Hud::dibujaPanel(int vw, int vh) {
            the mouse on it, it comes and goes little by little, like the rest */
         /* (v1.25) in ShaderHub there is no 3D to mark (Rodolfo: «en el modo shaderhub quita el pill 3d, ahi no existe, ahi
            solo existe la profundidad»): without the little pill, and all are animated */
-        const bool conChip = !st_.sin3D;
+        const bool conChip = !st_.sin3D && !it.noChip;   /* (1.98) and not in another store's game */
         const float incl = anima(clv(25, kf), animar_ && (it.valor || !conChip) ? 1.0f : 0.0f, 0.090f);
         /* (v1.25) what is 2D, in the red of the uninstall buttons (Rodolfo: «change the border and 2d status pill of games
            to the same red shown in uninstall buttons», «remember to do it on performance mode, keep shaderhub one intact»):
@@ -4365,6 +4418,23 @@ void Hud::dibujaPanel(int vw, int vh) {
           size_t n = 0;
           nextCp(it.rotulo, n);
           text(it.rotulo.substr(0, n), cara.x + cara.w * 0.5f, cara.y + cara.h * 0.5f - 24.0f, 44.0f, 1.0f, 1.0f, 1.0f, 0.96f, true);
+        }
+        /* (1.98) in the mixed list, the store it comes from, at the top left of its cover (where the tilted card puts that corner) */
+        if (it.store >= 0 && it.store < (int)st_.stores.size() && st_.stores.size() > 1) {
+          const State::Store &t = st_.stores[(size_t)it.store];
+          float sx = cara.x + 20.0f, sy = cara.y + 20.0f;
+          ImagenCpu donde = carta;
+          donde.caja.y -= desplazY_;
+          proyecta(donde, sx, sy, &sx, &sy);
+          const Rect b{sx - 14.0f, sy - 14.0f, 28.0f, 28.0f};
+          mask9(b, 0, R(8.0f), 0.05f, 0.06f, 0.08f, 0.78f * tenue);
+          if (t.icon && t.iconW > 0 && t.iconH > 0) {
+            ImagenCpu im{Rect{b.x + 4.0f, b.y + 4.0f + desplazY_, 20.0f, 20.0f}, carta.recorte, t.icon->data(), t.iconW, t.iconH, 0.0f, v_.size(),
+                         alfaGlobal_ * tenue, it.gris};
+            imagenes_.push_back(im);
+          } else if (!t.name.empty()) {
+            text(t.name.substr(0, 1), b.x + 14.0f, b.y + 7.0f, 13.0f, 1.0f, 1.0f, 1.0f, 0.95f * tenue, true);
+          }
         }
         /* the name, cut to what fits, and to its right the 2D | 3D switch (v0.91): the knob on the left is 2D (off), on the
            right 3D (on), with the two letters inside */
@@ -5106,6 +5176,13 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
       if (panelPantallas_[k].inside(mx, my)) {
         if (sub) *sub = (int)k;
         return HitPanelPantalla;
+      }
+  /* (1.98) a store's icon next to Juegos' title (in the games' half too, which may be outside the card) */
+  if (!st_.menuIdioma && st_.teselaMenu < 0 && st_.desplegado < 0)
+    for (size_t k = 0; k < panelStores_.size(); k++)
+      if (panelStores_[k].inside(mx, my)) {
+        if (sub) *sub = (int)k;
+        return HitPanelStore;
       }
   if (!panelCaja_.inside(mx, my)) return HitNone;
   if (panelCerrar_.inside(mx, my)) return HitPanelCerrar;
