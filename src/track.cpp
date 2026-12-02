@@ -306,6 +306,10 @@ static const double kDispCaduca = 0.25;         /* seconds the previous disparit
    in 1178 frontal frames; 1.01 and 1.16 of p90 with the face sideways at the frame's edge: it is the factory calibration's
    fixed mismatch); a false match goes from 2.5 px up, because it matches the strip with another height. */
 static const double kErrorFino = 2.0;
+/* (2.0) with the fine tracking hooked, the right view's YuNet runs one frame in this many (10 times a second at 60) */
+static const int kDerechaCada = 6;
+/* (2.0) seconds without a face after which only one frame in three is looked at */
+static const double kSinCaraLento = 1.0;
 
 /* Looks for `plantilla` in `imagen` around the integer corner (x0, y0), up to +-rx and +-ry pixels (fewer if the image ends
    before). Returns the corner found with decimals (parabola through the maximum and its neighbours) and the likeness
@@ -481,8 +485,41 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   float scoreL = 0, scoreR = 0;
   std::string whyL, whyR;
   bool realceL = false, realceR = false;
+  /* (2.0) YuNet is ~84 % of a frame's work (4.3 ms per view in one thread, of ~10.3), so it is only run where its answer is
+     used (Rodolfo: «me importa el rendimiento mayormente»). The pose is the same or steadier; MEASURED on the replays in
+     CAMBIOS.md.
+     - Nobody in front for a second: one frame in three is looked at, and the others count as frames without a face (the
+       pose is held the same time). Without a face every frame cost four passes (each view, and again with CLAHE): 139-157 %
+       CPU against 76-86 % with one. Finding the face again takes at most two frames more. */
+  const double tNow = ahora();
+  if (sinCaraDesde_ >= 0.0 && tNow - sinCaraDesde_ > kSinCaraLento && ++sinCaraSalto_ % 3 != 0) {
+    out.reason = "sin cara";
+    hold(out);
+    out.latencyMs = (nowSeconds() - t0) * 1000.0;
+    return true;
+  }
   const bool okL = detectEyes(left, w, h, set_, eyesL, scoreL, out.facesLeft, whyL, nullptr, &realceL);
-  const bool okR = detectEyes(right, w, h, set_, eyesR, scoreR, out.facesRight, whyR, nullptr, &realceR);
+  if (out.facesLeft > 0) sinCaraDesde_ = -1.0, sinCaraSalto_ = 0;
+  else if (sinCaraDesde_ < 0.0) sinCaraDesde_ = tNow;
+  /*   - Without a face in the left view there is no pose: the right one is not looked at.
+       - With the fine tracking hooked (last frame's strip matched between the views), the distance comes from that match,
+         looked for within +-4 px of the last one: the right view's YuNet would only be its wide search and its check that
+         one eye is not matched with the other, which that narrow search cannot do. Its eyes are the left ones moved by the
+         last disparity, and it is still run one frame in kDerechaCada (and on the frame after any that did not match). */
+  const bool enganchado = finoEnganchado_;
+  finoEnganchado_ = false;
+  bool okR = false;
+  if (okL && set_.fino && enganchado && franjaW_ > 0 && derechaSaltada_ + 1 < kDerechaCada) {
+    derechaSaltada_++;
+    const cv::Point2f d((float)disp_[0], (float)disp_[1]);
+    eyesR = {eyesL[0] + d, eyesL[1] + d};
+    scoreR = scoreL;
+    out.facesRight = out.facesLeft;
+    okR = true;
+  } else if (okL) {
+    derechaSaltada_ = 0;
+    okR = detectEyes(right, w, h, set_, eyesR, scoreR, out.facesRight, whyR, nullptr, &realceR);
+  }
   out.faces = out.facesLeft + out.facesRight;
   out.enhanced = realceL || realceR;
   out.eyesRejected = whyL == "cara descartada por los ojos" || whyR == "cara descartada por los ojos";
@@ -514,6 +551,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     }
     if (finoVale) {
       out.fino = true;
+      finoEnganchado_ = out.puntajeDisparidad > 0.0;   /* matched in this frame, not the last one held */
       for (int k = 0; k < 4; k++) out.medioPx[k] = par[k];
       for (int e = 0; e < 2; e++) {
         const double pixels[4] = {ojos[2 * e], ojos[2 * e + 1], ojos[2 * e] + (par[2] - par[0]),
