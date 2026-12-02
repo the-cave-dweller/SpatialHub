@@ -109,7 +109,7 @@ void SaverWindows::Impl::run() {
       const auto it = depths.now.find(v.uuid);
       if (it == depths.now.end()) continue;
       const double x = v.x - here.x, y = v.y - here.y;
-      b.push_back({(float)(x / here.w), (float)(y / here.w), (float)v.w / (float)here.w, (float)v.h / (float)here.w, (float)it->second});
+      b.push_back({(float)(x / here.w), (float)(y / here.w), (float)v.w / (float)here.w, (float)v.h / (float)here.w, (float)it->second, v.uuid});
       if (!v.above && !coversNow) world.ledges.push_back({v.uuid, x, y, (double)v.w, (double)v.h, it->second});
     }
     for (const desk3d::Window &p : panelsNow)

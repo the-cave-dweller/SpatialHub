@@ -7,6 +7,7 @@
 #include "saver_windows.h"
 #include "scene_pass.h"
 #include "toasters.h"
+#include "window_shots.h"
 #include "screensavers.h"
 #include "util.h"
 #include "vkdev.h"
@@ -298,7 +299,7 @@ struct Painter {
         !dev.createBuffer((VkDeviceSize)w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stage, stageMem, &e))
       std::fprintf(stderr, "[screensaver] the video: %s\n", e.c_str());
   }
-  bool paint(Window &win, const SceneBlock &b, const std::vector<meshes::Draw> &solids) {
+  bool paint(Window &win, const SceneBlock &b, const std::vector<meshes::Draw> &solids, const std::vector<ScenePass::Card> &cards) {
     Slot &s = slots[turn % slots.size()];
     vkWaitForFences(dev.device(), 1, &s.fence, VK_TRUE, UINT64_MAX);
     uint32_t i = 0;
@@ -321,7 +322,7 @@ struct Painter {
     const VkViewport vp{0.0f, 0.0f, (float)ext.width, (float)ext.height, 0.0f, 1.0f};
     const VkRect2D sc{{0, 0}, ext};
     vkCmdSetViewport(s.cmd, 0, 1, &vp), vkCmdSetScissor(s.cmd, 0, 1, &sc);
-    pass.draw(s.cmd, (int)(turn % slots.size()), &solids);
+    pass.draw(s.cmd, (int)(turn % slots.size()), &solids, &cards);
     vkCmdEndRendering(s.cmd);
     barrier(s.cmd, imgs[i], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     vkEndCommandBuffer(s.cmd);
@@ -417,6 +418,10 @@ int cmdSaver(int argc, char **argv) {
     const std::string video = c.mode == screensavers::kVideo ? c.file : c.mode == screensavers::kWallpaper ? (w.on && w.mode == wallpaper::kVideo ? w.file : std::string()) : c.mode == screensavers::kX ? wallpaper::recorded(c.file) : std::string();
     int behind = screensavers::isVideo(c) ? (int)screensavers::kBlack : screensavers::behindOf(c);
     if (c.mode == screensavers::kX && behind != screensavers::kWindows) behind = screensavers::kBlack;
+    /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h): the screen is covered, with the
+       system's wallpaper behind */
+    const bool dodging = behind == screensavers::kWindows && screensavers::folkOf(c.mode) == 6;
+    if (dodging) behind = screensavers::kSystem;
     const bool covers = behind != screensavers::kWindows;
     const std::string id = screensavers::find(c.mode) ? c.mode : screensavers::kX;
     std::vector<uint32_t> words;
@@ -447,7 +452,7 @@ int cmdSaver(int argc, char **argv) {
     std::vector<meshes::Draw> parts;
     const bool isPipes = screensavers::folkOf(id) == 5;
     SaverWindows desk;
-    const bool watching = !covers || (screensavers::folkOf(id) && !isPipes && !isToasters);
+    const bool watching = !covers || dodging || (screensavers::folkOf(id) && !isPipes && !isToasters);
     if (watching && !desk.start(output, &err)) std::fprintf(stderr, "[screensaver] without the windows: %s\n", err.c_str());
     desk.saver(screensavers::find(c.mode) ? id : std::string(), c.many, c.speed, covers);
     WallVideo vid;
@@ -457,6 +462,32 @@ int cmdSaver(int argc, char **argv) {
     wallpaper::Choice asVideo;
     asVideo.mode = wallpaper::kVideo, asVideo.file = video;
     const bool two = screensavers::isVideo(c) && wallpaper::isStereo(c.mode == screensavers::kWallpaper ? w : asVideo);
+    /* the windows' pictures, where they are now */
+    std::vector<dodge::Card> cards;
+    std::vector<ScenePass::Card> drawn;
+    std::vector<WindowShot> shots;
+    if (dodging) {
+      std::vector<SaverWindows::Box> boxes;
+      for (int i = 0; i < 40 && boxes.empty(); i++) ::usleep(25000), boxes = desk.boxes();
+      std::vector<std::string> ids;
+      for (const SaverWindows::Box &x : boxes)
+        if (x.id.rfind("panel ", 0) != 0) ids.push_back(x.id);
+      shots = takeShots(ids, 1.5);
+      std::vector<ScenePass::Picture> pics;
+      for (const SaverWindows::Box &x : boxes)
+        for (size_t k = 0; k < shots.size(); k++)
+          if (shots[k].id == x.id) {
+            dodge::Card d;
+            d.home = d.at = d.goal = {x.x * pw, x.y * pw, x.w * pw, x.h * pw};
+            cards.push_back(d);
+            ScenePass::Card s;
+            s.picture = (int)pics.size();
+            pics.push_back({shots[k].w, shots[k].h, shots[k].rgba.data()});
+            drawn.push_back(s);
+          }
+      if (!p.pass.setCards(pics, (int)p.slots.size(), &err)) std::fprintf(stderr, "[screensaver] %s\n", err.c_str());
+      std::printf("[screensaver] %zu of %zu windows, out of the way\n", pics.size(), ids.size());
+    }
     std::printf("[screensaver] %s on %s, %s\n", c.mode.c_str(), output.c_str(), covers ? "covering it" : "over its windows");
     std::fflush(stdout);
     SceneBlock b;
@@ -472,6 +503,10 @@ int cmdSaver(int argc, char **argv) {
       if (longest > 0.0 && now - began > longest) g_end = true;
       const bool leaving = g_end || again;
       if (leaving && amount <= 0.0f) break;
+      static double backAt = 0.0;   /* when they began to go back */
+      if (!leaving) backAt = 0.0;
+      else if (backAt == 0.0) backAt = now;
+      const bool backHome = cards.empty() || dodge::home(cards, 2.0) || now - backAt > 0.9;
       if (win.closed) return 0;
       if (back()) g_end = true;
       if (preview && now - lookedAt > 0.3) {
@@ -498,13 +533,23 @@ int cmdSaver(int argc, char **argv) {
         if (behind == screensavers::kSystem && video.empty()) b.mode[1] = 2.0f;
       }
       if (isToasters) flight.step((float)dt * (float)speed / 100.0f, (float)many / 100.0f), parts = flight.draws(solids);
+      if (!cards.empty()) {   /* the windows: out of the way of what comes; back when it ends */
+        static const std::vector<dodge::Threat> kNothing;
+        const std::vector<dodge::Threat> th = leaving ? kNothing : flight.threats(45.0f, 1.2f, (float)pw, (float)ph);
+        dodge::step(cards, th, pw, ph, dt, now, leaving);
+        for (size_t k = 0; k < cards.size(); k++) {
+          const dodge::Rect &r = cards[k].at;
+          drawn[k].rect[0] = (float)(r.x / pw), drawn[k].rect[1] = (float)(r.y / ph), drawn[k].rect[2] = (float)(r.w / pw), drawn[k].rect[3] = (float)(r.h / ph);
+          drawn[k].far = 60.0f - 0.4f * (float)k, drawn[k].amount = 1.0f;   /* the one on top, a little nearer */
+        }
+      }
       if (isPipes) {
         tubes.step(dt * speed / 100.0, 7.0, std::max(1, 4 * many / 100), (size_t)std::max(60, 420 * many / 100));
         tubes.picture(px);
         p.setVideo(px, pipes::kW, pipes::kH * pipes::kPlanes);
       }
       const bool ready = video.empty() || p.video.valid();
-      amount = leaving ? std::max(0.0f, amount - (float)dt / 0.18f) : ready ? std::min(1.0f, amount + (float)dt / 0.8f) : 0.0f;
+      amount = leaving ? (backHome ? std::max(0.0f, amount - (float)dt / 0.18f) : amount) : ready ? std::min(1.0f, amount + (float)dt / 0.8f) : 0.0f;
       b.res[3] = (float)seconds;
       b.how[0] = id == screensavers::kX ? (two ? 2.0f : 1.0f) : (float)many / 100.0f, b.how[1] = amount;
       b.how[2] = desk.fullScreen() ? 0.0f : c.mode == screensavers::kX && c.file == "flyingtoasters" ? 2.0f : 1.0f;
@@ -518,7 +563,7 @@ int cmdSaver(int argc, char **argv) {
         b.near[k - from] = boxes[k].depth;
       }
       b.mode[0] = (float)(boxes.size() - from);
-      if (!p.paint(win, b, parts)) {
+      if (!p.paint(win, b, parts, drawn)) {
         std::fprintf(stderr, "[screensaver] the card lost the window\n");
         return 1;
       }

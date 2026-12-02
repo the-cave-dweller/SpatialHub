@@ -1,6 +1,8 @@
 /* scene_pass.cpp — see scene_pass.h */
 #include "scene_pass.h"
 
+#include "card_frag_sp.h"
+#include "card_vert_sp.h"
 #include "mesh_frag_sp.h"
 #include "mesh_vert_sp.h"
 #include "weave_vert_sp.h"
@@ -48,6 +50,7 @@ bool ScenePass::init(VkDev &dev, VkFormat colour, VkFormat depth, int uses, std:
 void ScenePass::destroy() {
   if (!dev_) return;
   const VkDevice d = dev_->device();
+  dropCards();
   dropSolids();
   if (meshLay_) vkDestroyPipelineLayout(d, meshLay_, nullptr);
   meshLay_ = VK_NULL_HANDLE;
@@ -87,7 +90,7 @@ bool ScenePass::setShader(const uint32_t *words, size_t n, std::string *err, con
     std::memcpy(w.data(), bytes, len);
     return module(w.data(), len);
   };
-  auto make = [&](VkShaderModule vs, VkShaderModule fs, bool mesh, VkPipeline &out) {
+  auto make = [&](VkShaderModule vs, VkShaderModule fs, bool mesh, VkPipeline &out, bool card = false) {
     if (!vs || !fs) return VK_ERROR_INITIALIZATION_FAILED;
     VkPipelineShaderStageCreateInfo st[2]{};
     for (int i = 0; i < 2; i++) {
@@ -102,7 +105,7 @@ bool ScenePass::setShader(const uint32_t *words, size_t n, std::string *err, con
     VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     const VkVertexInputBindingDescription vb{0, 24, VK_VERTEX_INPUT_RATE_VERTEX};
     const VkVertexInputAttributeDescription va[2] = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12}};
-    if (mesh) vin.vertexBindingDescriptionCount = 1, vin.pVertexBindingDescriptions = &vb, vin.vertexAttributeDescriptionCount = 2, vin.pVertexAttributeDescriptions = va;
+    if (mesh && !card) vin.vertexBindingDescriptionCount = 1, vin.pVertexBindingDescriptions = &vb, vin.vertexAttributeDescriptionCount = 2, vin.pVertexAttributeDescriptions = va;
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
@@ -144,6 +147,10 @@ bool ScenePass::setShader(const uint32_t *words, size_t n, std::string *err, con
   r = make(mv, mf, true, meshPipe_);
   if (mv) vkDestroyShaderModule(d, mv, nullptr);
   if (mf) vkDestroyShaderModule(d, mf, nullptr);
+  const VkShaderModule cv = embedded(cardVertSpv, cardVertSpv_len), cf = embedded(cardFragSpv, cardFragSpv_len);
+  if (r == VK_SUCCESS) r = make(cv, cf, true, cardPipe_, true);
+  if (cv) vkDestroyShaderModule(d, cv, nullptr);
+  if (cf) vkDestroyShaderModule(d, cf, nullptr);
   std::string e;
   bool ok = r == VK_SUCCESS && dev_->createBuffer(solids->verts.size() * 4, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, verts_, vertsMem_, &e);
   void *p = nullptr;
@@ -189,8 +196,78 @@ void ScenePass::dropTarget(Target &t) {
   if (t.mem) vkFreeMemory(dev_->device(), t.mem, nullptr);
   t = Target{};
 }
+void ScenePass::dropCards() {
+  if (!dev_) return;
+  if (cardPool_) vkDestroyDescriptorPool(dev_->device(), cardPool_, nullptr);
+  cardPool_ = VK_NULL_HANDLE;
+  for (VkImg &p : cardPics_) dev_->destroyImg(p);
+  cardPics_.clear(), cardSets_.clear();
+}
+bool ScenePass::setCards(const std::vector<Picture> &pictures, int uses, std::string *err) {
+  vkDeviceWaitIdle(dev_->device());
+  dropCards();
+  if (pictures.empty() || !cardPipe_) return true;
+  const VkDevice d = dev_->device();
+  const uint32_t n = (uint32_t)(pictures.size() * (size_t)uses);
+  const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, n}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * n}};
+  VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  pi.maxSets = n, pi.poolSizeCount = 2, pi.pPoolSizes = ps;
+  std::string e;
+  bool ok = vkCreateDescriptorPool(d, &pi, nullptr, &cardPool_) == VK_SUCCESS;
+  for (const Picture &p : pictures) {
+    if (!ok) break;
+    VkImg img;
+    VkBuffer b = VK_NULL_HANDLE;
+    VkDeviceMemory m = VK_NULL_HANDLE;
+    ok = dev_->createImage(p.w, p.h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, img, &e) && dev_->uploadBytes(p.rgba, (VkDeviceSize)p.w * p.h * 4, b, m, &e);
+    VkCommandBuffer cb = ok ? dev_->beginOneTime(&e) : VK_NULL_HANDLE;
+    if (cb) {
+      VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+      ib.image = img.img, ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+      ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, ib.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+      vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
+      VkBufferImageCopy c{};
+      c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)p.w, (uint32_t)p.h, 1};
+      vkCmdCopyBufferToImage(cb, b, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+      ib.oldLayout = ib.newLayout, ib.newLayout = VK_IMAGE_LAYOUT_GENERAL, ib.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, ib.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
+      ok = dev_->endOneTime(cb, &e);
+    } else {
+      ok = false;
+    }
+    if (b) vkDestroyBuffer(d, b, nullptr);
+    if (m) vkFreeMemory(d, m, nullptr);
+    cardPics_.push_back(img);
+  }
+  cardSets_.assign((size_t)uses, std::vector<VkDescriptorSet>(pictures.size(), VK_NULL_HANDLE));
+  for (int u = 0; ok && u < uses && (size_t)u < uses_.size(); u++)
+    for (size_t k = 0; ok && k < pictures.size(); k++) {
+      VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+      ai.descriptorPool = cardPool_, ai.descriptorSetCount = 1, ai.pSetLayouts = &setLay_;
+      ok = vkAllocateDescriptorSets(d, &ai, &cardSets_[(size_t)u][k]) == VK_SUCCESS;
+      if (!ok) break;
+      const VkDescriptorBufferInfo bi{uses_[(size_t)u].buf, 0, sizeof(SceneBlock)};
+      const VkDescriptorImageInfo ii{dev_->sampler(), cardPics_[k].view, VK_IMAGE_LAYOUT_GENERAL};
+      VkWriteDescriptorSet w[3]{};
+      for (uint32_t i = 0; i < 3; i++) {
+        w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, w[i].dstSet = cardSets_[(size_t)u][k], w[i].dstBinding = i, w[i].descriptorCount = 1;
+        w[i].descriptorType = i == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        if (i == 0) w[i].pBufferInfo = &bi;
+        else w[i].pImageInfo = &ii;
+      }
+      vkUpdateDescriptorSets(d, 3, w, 0, nullptr);
+    }
+  if (!ok) {
+    if (err) *err = "the windows' pictures: " + e;
+    dropCards();
+  }
+  return ok;
+}
 void ScenePass::dropSolids() {
   const VkDevice d = dev_->device();
+  if (cardPipe_) vkDestroyPipeline(d, cardPipe_, nullptr);
+  cardPipe_ = VK_NULL_HANDLE;
+  dropCards();
   if (meshPipe_) vkDestroyPipeline(d, meshPipe_, nullptr);
   if (verts_) vkDestroyBuffer(d, verts_, nullptr);
   if (vertsMem_) vkFreeMemory(d, vertsMem_, nullptr);
@@ -281,12 +358,23 @@ void ScenePass::set(int use, const SceneBlock &b, VkImageView back, VkImageView 
   vkUpdateDescriptorSets(dev_->device(), 3, w, 0, nullptr);
 }
 
-void ScenePass::draw(VkCommandBuffer cb, int use, const std::vector<meshes::Draw> *solids) {
+void ScenePass::draw(VkCommandBuffer cb, int use, const std::vector<meshes::Draw> *solids, const std::vector<Card> *cards) {
   if (!pipe_ || use < 0 || (size_t)use >= uses_.size()) return;
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay_, 0, 1, &uses_[(size_t)use].set, 0, nullptr);
   vkCmdDraw(cb, 3, 1, 0, 0);
-  if (!solid() || !solids) return;
+  if (!solid()) return;
+  if (cards && cardPipe_ && (size_t)use < cardSets_.size()) {   /* the windows, from the bottom to the top */
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cardPipe_);
+    for (const Card &c : *cards) {
+      if (c.picture < 0 || (size_t)c.picture >= cardPics_.size()) continue;
+      const float push[12] = {c.rect[0], c.rect[1], c.rect[2], c.rect[3], 0, 0, c.far, c.amount, (float)cardPics_[(size_t)c.picture].w, (float)cardPics_[(size_t)c.picture].h, 0, 0};
+      vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, meshLay_, 0, 1, &cardSets_[(size_t)use][(size_t)c.picture], 0, nullptr);
+      vkCmdPushConstants(cb, meshLay_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
+      vkCmdDraw(cb, 6, 1, 0, 0);
+    }
+  }
+  if (!solids) return;
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, meshPipe_);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, meshLay_, 0, 1, &uses_[(size_t)use].mesh, 0, nullptr);
   const VkDeviceSize none = 0;

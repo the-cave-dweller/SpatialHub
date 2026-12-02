@@ -31,10 +31,27 @@ public:
   /* what the use-th draw takes; its previous one has finished */
   void set(int use, const SceneBlock &b, VkImageView back, VkImageView video);
   /* inside a vkCmdBeginRendering, with the viewport and the scissor set */
-  void draw(VkCommandBuffer cb, int use, const std::vector<meshes::Draw> *solids = nullptr);
+  /* (1.98) the windows' pictures (dodge.h), before the solids: each one, where it is now (x, y, width, height from 0 to 1 of the screen) and as far
+     as `far` from the eye, the same as the solids. Before draw(), with the card idle */
+  struct Picture {
+    int w = 0, h = 0;
+    const uint8_t *rgba = nullptr;
+  };
+  bool setCards(const std::vector<Picture> &pictures, int uses, std::string *err);
+  struct Card {
+    float rect[4] = {0, 0, 0, 0};
+    float far = 60, amount = 1;
+    int picture = 0;
+  };
+  void draw(VkCommandBuffer cb, int use, const std::vector<meshes::Draw> *solids = nullptr, const std::vector<Card> *cards = nullptr);
 
 private:
   void dropSolids();
+  void dropCards();
+  VkPipeline cardPipe_ = VK_NULL_HANDLE;
+  VkDescriptorPool cardPool_ = VK_NULL_HANDLE;
+  std::vector<VkImg> cardPics_;
+  std::vector<std::vector<VkDescriptorSet>> cardSets_;   /* per use, per picture */
   VkDev *dev_ = nullptr;
   VkFormat colour_ = VK_FORMAT_UNDEFINED, depth_ = VK_FORMAT_UNDEFINED;
   VkDescriptorSetLayout setLay_ = VK_NULL_HANDLE;
