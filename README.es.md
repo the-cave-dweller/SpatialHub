@@ -89,12 +89,15 @@ Déjalo quieto y tus juegos pasan al frente; dentro de uno, el que estás jugand
 
 ## Salvapantallas en 3D, y fondos que se mueven
 
-<p align="center"><img src="docs/img/readme/screensavers.png" width="960" alt="Los esqueletos bailando: dos tocan el xilófono en la espalda de otro, los demás bailan en filas a distintas profundidades, uno grande se asoma por el borde, las notas flotan arriba y un búho parpadea en su árbol delante de la luna"></p>
+<p align="center"><img src="docs/img/readme/screensavers-windows.png" width="960" alt="Los esqueletos bailando sobre un escritorio con dos ventanas: uno baila encima de una ventana, las filas bailan abajo a distintas profundidades, uno grande se asoma por el borde, las notas flotan arriba y un búho parpadea en su árbol delante de la luna"></p>
 
 Cada monitor tiene su salvapantallas, que se elige en *Fondos*. En el Odyssey 3D cada plano va a su profundidad.
 
 - **Sólidos que vuelan hacia ti:** los tostadores voladores, y ahora engranajes, supercuádricas, poliedros, bolas de
   pinchos y nudos. Son figuras nuestras, hechas con matemáticas, a partir de los mejores en 3D de XScreenSaver.
+
+  <p align="center"><img src="docs/img/readme/solids.png" width="900" alt="Engranajes, supercuádricas, poliedros, bolas de pinchos y nudos, de metal y lisos, de varios tamaños"></p>
+
 - **Tu escritorio sigue detrás:** lo que vuela viene hacia ti y tus ventanas se apartan de su camino. Con *Quién esquiva*
   puedes dejarlas quietas, y que los sólidos las rodeen.
 - **Las tuberías** crecen en cinco planos y rodean tus ventanas.
@@ -103,6 +106,9 @@ Cada monitor tiene su salvapantallas, que se elige en *Fondos*. En el Odyssey 3D
   - las filas bailan nueve pasos distintos;
   - los grandes se asoman por los bordes de la pantalla, y uno sube a bailar encima de una ventana;
   - las notas flotan por todos los planos, y un búho parpadea en su árbol delante de la luna.
+
+  <p align="center"><img src="docs/img/readme/screensavers.png" width="900" alt="Con su propio cielo de noche: dos tocan el xilófono en la espalda de otro, los demás bailan en filas, uno grande se asoma por abajo"></p>
+
 - Y además: burbujas, nieve, estrellas, luces, pingüinos y gatitos que andan sobre tus ventanas, y más.
 
 O un vídeo, el que tengas:

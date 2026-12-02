@@ -88,12 +88,15 @@ An ultrawide monitor? Your games stay in sight in one half and everything else g
 
 ## Screen savers in 3D, and wallpapers that move
 
-<p align="center"><img src="docs/img/readme/screensavers.png" width="960" alt="The dancing skeletons: two play the xylophone on a friend's backbone, others dance in rows at different depths, a big one peeks in from the edge, notes float along the top and an owl blinks on its tree against the moon"></p>
+<p align="center"><img src="docs/img/readme/screensavers-windows.png" width="960" alt="The dancing skeletons over a desktop with two windows: one dances on top of a window, the rows dance below at different depths, a big one peeks in from the edge, notes float along the top and an owl blinks on its tree against the moon"></p>
 
 Each monitor has its own screen saver, picked in *Wallpapers*. On the Odyssey 3D every plane sits at its own depth.
 
 - **Solids that fly at you:** flying toasters, and now gears, superquadrics, polyhedra, spiky balls and knots. They are
   our own shapes, made by maths, after the best 3D ones of XScreenSaver.
+
+  <p align="center"><img src="docs/img/readme/solids.png" width="900" alt="Gears, superquadrics, polyhedra, spiky balls and knots, metallic and plain, at several sizes"></p>
+
 - **Your desktop stays behind:** what flies comes at you and your windows step out of its way. With *Who dodges* you can
   have them stay put instead, and the solids go around them.
 - **Pipes** grow in five planes and go around your windows.
@@ -102,6 +105,9 @@ Each monitor has its own screen saver, picked in *Wallpapers*. On the Odyssey 3D
   - the rows dance nine different steps;
   - big ones peek in from the screen's edges, and one climbs onto a window to dance;
   - notes float through every plane, and an owl blinks on its tree against the moon.
+
+  <p align="center"><img src="docs/img/readme/screensavers.png" width="900" alt="With their own night sky: two play the xylophone on a friend's backbone, the others dance in rows, a big one peeks in from below"></p>
+
 - Also: bubbles, snow, stars, lights, penguins and kittens that walk on your windows, and more.
 
 Or a video, any video you have:
