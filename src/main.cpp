@@ -6885,6 +6885,10 @@ struct PadDesk {
     pad::GuideTap tap;
     KeyboardLink kb;
     bool mouseWas = false, noDevice = false, guideDown = false;
+    /* another program has the controller (the hub's panel, the viewer's hub): nothing comes here, and the mouse must not go on with the
+       last tilt it saw. Looked at when nothing came for a moment; it ends with the next thing that comes (and all is read again) */
+    bool elsewhere = false;
+    double lookedElsewhere = 0.0;
     /* ⊙ + Y over a game: the controller is the keyboard's (taken from the game) until it hides and nothing is held */
     bool kbGame = false;
     double kbAsked = -1.0;
@@ -6904,7 +6908,21 @@ struct PadDesk {
       kbLinked = kb.linked(), kbShown = kb.shown();
       std::vector<pad::Event> evs;
       pads->poll(now, evs);
-      const bool m = mouse && pads->count() > 0;
+      if (!evs.empty() && elsewhere) {
+        pads->settle();
+        elsewhere = false;
+        std::printf("[mando] the controller is back: the desktop's mouse again\n");
+        std::fflush(stdout);
+      } else if (evs.empty() && !elsewhere && !kbGame && now - lookedElsewhere >= 0.05) {
+        lookedElsewhere = now;
+        if (pads->takenElsewhere()) {
+          elsewhere = true;
+          vin.releaseAll();
+          std::printf("[mando] another program has the controller: the desktop's mouse rests\n");
+          std::fflush(stdout);
+        }
+      }
+      const bool m = mouse && pads->count() > 0 && !elsewhere;
       kb.lead(m && lead);
       if (!m && mouseWas) vin.releaseAll(), std::printf("[mando] the desktop's mouse rests (a game or a window at full screen has the controller)\n"), std::fflush(stdout);
       if (m && !vin.isOpen() && !noDevice) {
@@ -7874,15 +7892,16 @@ static int cmdServe(int argc, char **argv) {
          controller themselves. The central button: with a session, the viewer answers it */
       const bool listen = wanted && !dry;
       const bool busy = padDeskBusy(wm);
-      padDesk.start();
-      padDesk.listen = listen;
-      padDesk.mouse = listen && mouseWanted && !busy;
       long open = 0;
       if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
         if (std::fscanf(f, "%ld", &open) != 1) open = 0;
         std::fclose(f);
       }
-      if (open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk")) panelSeen = now;
+      const bool panelOpen = open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk");
+      if (panelOpen) panelSeen = now;
+      padDesk.start();
+      padDesk.listen = listen;
+      padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;   /* (the panel takes the controller while it is open) */
       static PadDeskHints padHints;
       padHints.step(padDesk, now, cfg.pantalla);
       for (int taps = padDesk.guide.exchange(0); taps > 0; taps--)

@@ -12,6 +12,7 @@
 #include <linux/uinput.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -196,6 +197,36 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     game.read();
     check(!hub.grabbed() && game.keys == 2, "let go: the game gets it again");
+
+    /* (2.0) another program takes it (Rodolfo: «me movio el mouse solo»): this reader sees nothing more, not even the stick going back
+       to the middle; takenElsewhere() notices by comparing with what the kernel says it holds. Only R3 (nobody's) and the right stick */
+    ev.clear();
+    pump(hub, ev, 0.1);
+    check(!hub.takenElsewhere(), "nothing held, all read: not taken elsewhere");
+    emit(ui, EV_ABS, ABS_RX, 30000), emit(ui, EV_KEY, BTN_THUMBR, 1), syn(ui);
+    pump(hub, ev, 0.1);
+    float rx = 0.0f, ry = 0.0f;
+    hub.rightStick(&rx, &ry);
+    check(rx > 0.8f && !hub.takenElsewhere(), "the right stick tilted and R3 held, all read: not taken elsewhere (holding still is not that)");
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    check(!hub.takenElsewhere(), "held still for a while: still not");
+    const int other = open(node.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    check(other >= 0 && ioctl(other, EVIOCGRAB, 1) == 0, "another program takes it");
+    emit(ui, EV_ABS, ABS_RX, 0), emit(ui, EV_KEY, BTN_THUMBR, 0), syn(ui);
+    ev.clear();
+    pump(hub, ev, 0.1);
+    hub.rightStick(&rx, &ry);
+    std::printf("     the stick back in the middle while taken: this reader still says %.2f (%zu events)\n", rx, ev.size());
+    check(ev.empty() && hub.takenElsewhere(), "the stick goes back while it is taken: nothing arrives, and it is noticed");
+    ioctl(other, EVIOCGRAB, 0);
+    close(other);
+    emit(ui, EV_ABS, ABS_RY, 200), syn(ui);
+    ev.clear();
+    pump(hub, ev, 0.1);
+    hub.settle();
+    hub.rightStick(&rx, &ry);
+    check(!hub.takenElsewhere() && std::fabs(rx) < 0.05f, "let go and read again: the stick in the middle, not taken");
+    emit(ui, EV_ABS, ABS_RY, 0), syn(ui);
   }
   close(game.fd);
   ioctl(ui, UI_DEV_DESTROY);
