@@ -183,6 +183,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   pacman no tiene el paquete, se compila como siempre; y si pacman falla al instalar, se compila y se vuelve a pedir la clave.
   Probado en un HOME aparte con paquetes alterados: una biblioteca que pacman tiene, la de onnxruntime (eligió cuda: tu tarjeta
   es NVIDIA), solo Qt (se instala sin su ventana) y un paquete que pacman no tiene (compila). No se instaló nada de verdad.
+- **El idioma del escritorio, la primera vez.** Rodolfo: «if the language is supported, follow the setting from kde at launch, then
+  remember it», «the current de user might have, not only kde», «si no lo puedes leer haz default a inglés». Mientras no se haya
+  elegido idioma (`idioma =` en `serve.conf`, que el de fábrica no trae), el programa toma el del escritorio si es uno de los
+  suyos: el que se eligió en Plasma (`[Translations] LANGUAGE` de `plasma-localerc`), o el que cualquier escritorio da a la sesión
+  (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`), y solo sin nada de eso el del sistema (`/etc/locale.conf`). Lo guarda en
+  `serve.conf` y desde ahí manda ese (el panel lo cambia). Un escritorio en un idioma que no está (portugués, por ejemplo) va en
+  inglés y no se guarda nada, para tomarlo cuando lo haya. Antes, un usuario nuevo salía siempre en inglés. Probado en HOMEs
+  aparte: Plasma en francés (y luego en alemán: sigue en francés), `LANG` japonés, portugués (inglés), y `ODYSSEYVK_IDIOMA`.
 - Para la notificación que parpadeó («mi notificación parpadeó», «de serein»): MEDIDO, no entra en la lista de ventanas de KWin
   (3 minutos vigilando, siempre las mismas 15), así que no movía las demás; en esos minutos el visor contó una vez «1 vídeo». El
   Full 3D mode dice ahora en el registro cuándo toma algo por un vídeo (con su caja y su ventana) y qué ventanas entran y salen

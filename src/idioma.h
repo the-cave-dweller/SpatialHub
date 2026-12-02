@@ -19,10 +19,15 @@ int deCodigo(const std::string &c);
 
 int actual();
 void poner(int l);
-/* reads ODYSSEYVK_IDIOMA or, without it, `idioma =` from ~/.config/spatialhub/serve.conf, and sets it */
+/* reads ODYSSEYVK_IDIOMA or, without it, `idioma =` from ~/.config/spatialhub/serve.conf, or (2.0) the desktop's (delEscritorio), and sets it */
 int cargar();
 /* what serve.conf says right now (to notice a change made from the panel) */
 int leerDeConfig();
+/* (2.0) the desktop's language, when it is one of ours (-1 if not): Plasma's own choice ([Translations] LANGUAGE in plasma-localerc), the
+   session's, which any desktop sets (LANGUAGE, LC_ALL, LC_MESSAGES, LANG), or the system's (/etc/locale.conf). Rodolfo: «if the language is
+   supported, follow the setting from kde at launch, then remember it», «the current de user might have, not only kde»: cargar() takes it
+   when none was ever chosen, and writes it in serve.conf */
+int delEscritorio();
 
 /* the text in the current language; if the table lacks it, it comes out as it is (in Spanish) */
 const char *tr(const char *es);

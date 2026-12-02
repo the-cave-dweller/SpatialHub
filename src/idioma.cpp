@@ -7,9 +7,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace idioma {
 namespace {
@@ -106,10 +108,55 @@ int leerDeConfig() {
   return r;
 }
 
+int delEscritorio() {
+  std::vector<std::string> asked;
+  auto list = [&](const std::string &v) {
+    std::stringstream ss(v);
+    for (std::string one; std::getline(ss, one, ':');)
+      if (!recorta(one).empty()) asked.push_back(recorta(one));
+  };
+  const char *home = std::getenv("HOME"), *xdg = std::getenv("XDG_CONFIG_HOME");
+  const std::string conf = xdg && *xdg ? std::string(xdg) : std::string(home ? home : "") + "/.config";
+  std::ifstream f(conf + "/plasma-localerc");
+  bool translations = false;
+  for (std::string linea; std::getline(f, linea);) {
+    const std::string l = recorta(linea);
+    if (!l.empty() && l[0] == '[') translations = l == "[Translations]";
+    else if (translations && l.rfind("LANGUAGE=", 0) == 0) list(l.substr(9));
+  }
+  /* any desktop (GNOME, XFCE, Cinnamon...) gives the session its language in these; Plasma's own choice above goes first */
+  for (const char *v : {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"})
+    if (const char *e = std::getenv(v); e && *e && std::strcmp(e, "C") != 0 && std::strcmp(e, "POSIX") != 0 && std::strncmp(e, "C.", 2) != 0) list(e);
+  /* and the system's, only for a process started without the session's environment: a desktop in a language that is not ours goes in
+     English, not in the system's (Rodolfo: «si no lo puedes leer haz default a inglés») */
+  if (asked.empty()) {
+    std::ifstream sys("/etc/locale.conf");
+    for (std::string linea; std::getline(sys, linea);) {
+      const std::string l = recorta(linea);
+      if (l.rfind("LANG=", 0) == 0) list(l.substr(5));
+    }
+  }
+  for (const std::string &a : asked)
+    if (const int l = deCodigo(a); l >= 0) return l;
+  return -1;   /* cargar() puts English, and remembers nothing */
+}
+
 int cargar() {
   int l = -1;
   if (const char *e = std::getenv("ODYSSEYVK_IDIOMA"); e && *e) l = deCodigo(e);
   if (l < 0) l = leerDeConfig();
+  /* (2.0) never chosen: the desktop's, when it is one of ours, and remembered from then on (the panel changes it) */
+  if (l < 0 && (l = delEscritorio()) >= 0) {
+    const char *home = std::getenv("HOME");
+    const std::string conf = home ? confdir::in(std::string(home) + "/.config") + "/serve.conf" : std::string();
+    std::ifstream was(conf, std::ios::binary);
+    if (!conf.empty() && was) {
+      std::string all((std::istreambuf_iterator<char>(was)), std::istreambuf_iterator<char>());
+      was.close();
+      if (std::ofstream f{conf, std::ios::app})
+        f << (all.empty() || all.back() == '\n' ? "" : "\n") << "# (2.0) the desktop's language, the first time; the panel changes it\nidioma = " << kCodigos[l] << "\n";
+    }
+  }
   poner(l < 0 ? EN : l);
   return g_actual;
 }
