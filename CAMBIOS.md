@@ -244,8 +244,27 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     del rastreador, a 60 por segundo y tres vueltas: main 692–856 % y 5,6–7,8 ms por cuadro; el inicial (v0.55) 685–779 % y
     6,5–7,0 ms; con 4 hilos 101–112 % y 4,8–5,2 ms; **ahora 70–75 % y 6,0–6,7 ms**: unas 10 veces menos CPU que el inicial y
     que main, con el cuadro tan rápido como siempre (1 ms más lento que con 4 hilos; `OPENCV_FOR_THREADS_NUM=4` lo devuelve).
-    Las 600 poses, idénticas. Bajar de ahí ya es cambiar el rastreo (YuNet en una sola vista o en menos cuadros) y pide una
-    grabación con movimiento (`odysseyvk ctl track --grabar`, sin sesión 3D abierta).
+    Las 600 poses, idénticas.
+  - Rodolfo: «me importa el rendimiento mayormente». **YuNet solo donde se usa**, que es el 84 % del trabajo de un cuadro:
+    - Sin cara en la vista izquierda no hay pose: la derecha ya no se mira.
+    - Con el rastreo fino enganchado (la franja de los ojos emparejada entre las vistas en el cuadro anterior), la distancia sale
+      de esa pareja, buscada a ±4 px de la última; el YuNet de la vista derecha solo servía de búsqueda amplia y de control.
+      Se pasa uno de cada 6 cuadros (10 por segundo) y en el siguiente a cualquiera que no empareje.
+    - Sin nadie delante un segundo, se mira uno de cada tres cuadros; los otros cuentan como cuadros sin cara (la pose se sostiene
+      lo mismo). Encontrar la cara otra vez tarda como mucho dos cuadros más. Sin nadie, antes eran cuatro pasadas por cuadro.
+    - MEDIDO con el código del rastreador a 60 por segundo, dos vueltas: cara quieta de 68–73 % a **47–55 %**, cara en
+      movimiento de 65–76 % a **47–51 %**, sin nadie de 124–138 % a **29–33 %**; el cuadro, además, sale antes (3,6–5,3 ms de
+      mediana con cara). Con el cuadro quieto, las 600 poses idénticas. Con una grabación sintética en movimiento (el cuadro
+      guardado, desplazado a los lados, arriba y abajo y en distancia, con un tirón de 25 px): las mismas 900 poses finas y
+      válidas; 37 cuadros cambian, y es para bien: antes el YuNet de la derecha, que tiembla, rechazaba una pareja buena
+      (parecido 0,93–0,95) y la distancia se quedaba en la de antes (717 mm tres cuadros mientras la cabeza se acercaba); la
+      trayectoria sale más suave (0,69 mm de aspereza frente a 0,85). **Sin probar con tu cara en movimiento de verdad**:
+      falta una grabación real (`odysseyvk ctl track --grabar`, sin sesión 3D abierta) o mirarlo instalado.
+  - **¿Y los FPS de los juegos?** («y a mis fps de juego afectara?»). MEDIDO con un «juego» que tira de CPU (16 hilos que se
+    esperan en cada cuadro) y la misma carga de fondo: solo, 197–203 cuadros por segundo; con el rastreo de antes (32 hilos) al
+    lado, 171–176 (**−13 %**, y los cuadros lentos más lentos); con el de 2 hilos, 194–197 (−2 %). La sesión 3D de un juego
+    lleva este mismo rastreador. En un juego solo rastrea uno: al ponerse a pantalla completa en el monitor 3D, el servicio
+    cierra el Full 3D y la sesión del juego toma la cámara; el panel lee su pose compartida (`headshare`) sin abrirla.
 - Para la notificación que parpadeó («mi notificación parpadeó», «de serein»): MEDIDO, no entra en la lista de ventanas de KWin
   (3 minutos vigilando, siempre las mismas 15), así que no movía las demás; en esos minutos el visor contó una vez «1 vídeo». El
   Full 3D mode dice ahora en el registro cuándo toma algo por un vídeo (con su caja y su ventana) y qué ventanas entran y salen
