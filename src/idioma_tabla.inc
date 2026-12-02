@@ -1557,3 +1557,5 @@
 {"Ocupa unos {} KB; viene del GitHub de SpatialHub", {"About {} KB; it comes from SpatialHub's GitHub", "Environ {} Ko ; vient du GitHub de SpatialHub", "Etwa {} KB; kommt vom GitHub von SpatialHub", "约 {} KB；来自 SpatialHub 的 GitHub", "約 {} KB。SpatialHub の GitHub から取得します", "Около {} КБ; загружается с GitHub SpatialHub"}},
 {"Hay una versión nueva", {"A new version is available", "Une nouvelle version est disponible", "Eine neue Version ist verfügbar", "有新版本", "新しいバージョンがあります", "Есть новая версия"}},
 {"Hay una versión nueva: unos {} KB, del GitHub de SpatialHub", {"A new version: about {} KB, from SpatialHub's GitHub", "Une nouvelle version : environ {} Ko, depuis le GitHub de SpatialHub", "Eine neue Version: etwa {} KB, vom GitHub von SpatialHub", "有新版本：约 {} KB，来自 SpatialHub 的 GitHub", "新しいバージョン：約 {} KB、SpatialHub の GitHub から", "Новая версия: около {} КБ, с GitHub SpatialHub"}},
+{"Escritorio", {"Desktop", "Bureau", "Arbeitsfläche", "桌面", "デスクトップ", "Рабочий стол"}},
+{"Sesión del runtime", {"Runtime session", "Session du runtime", "Laufzeitsitzung", "运行时会话", "ランタイムセッション", "Сеанс среды выполнения"}},

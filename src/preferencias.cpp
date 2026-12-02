@@ -1527,12 +1527,26 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
   const auto hub = ajuste::leerEstadoHub();
   const auto ses = hub.find("sesion");
   const bool abierta = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna" && ses->second != "full3d";
+  const auto activity = hub.find("runtime_activity");
+  if (activity != hub.end()) {
+    std::string label;
+    if (activity->second == "full3d") label = "Full 3D";
+    else if (activity->second == "desktop") label = idioma::tr("Escritorio");
+    else if (activity->second == "game") label = idioma::tr("Juego");
+    else if (activity->second == "video") label = idioma::tr("Vídeo");
+    else if (activity->second == "idle") label = idioma::tr("Ninguna");
+    const auto output = hub.find("runtime_output");
+    if (!label.empty()) {
+      if (output != hub.end() && !output->second.empty()) label += " · " + output->second;
+      fila(idioma::tr("Sesión del runtime"), label);
+    }
+  }
   if (st.sin3D) {
-  } else if (!abierta) {
+  } else if (!abierta && activity == hub.end()) {
     Hud::ItemPanel n;
     n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("No hay ningún vídeo ni juego en 3D ahora mismo.");
     pon(n, "");
-  } else {
+  } else if (abierta) {
     const auto e = ajuste::leerEstado();
     auto de = [&](const char *k) {
       const auto it = e.find(k);
