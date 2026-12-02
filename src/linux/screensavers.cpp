@@ -47,7 +47,7 @@ std::string folder() {
 }
 std::string fileOf(const std::string &id) { return folder() + "/" + id + ".spv"; }
 std::string solidsOf(const std::string &id) { return folder() + "/" + id + ".mesh"; }
-bool hasSolids(const std::string &id) { return folkOf(id) == 6; }
+bool hasSolids(const std::string &id) { return isSolid(folkOf(id)); }
 struct Inside {
   const char *id;
   const unsigned char *bytes;

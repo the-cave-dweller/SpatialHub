@@ -1,6 +1,8 @@
-/* prueba_meshes.cpp — (2.0) the solids of the screen savers and the toasters (src/meshes.h, src/toasters.h), and SHA-256 (src/sha256.h).
-   g++ -std=c++17 -O1 -Isrc tools/prueba_meshes.cpp -o /tmp/meshes && /tmp/meshes screensavers/1/toast.mesh   */
+/* prueba_meshes.cpp — (2.0) the solids of the screen savers and the toasters (src/meshes.h, src/toasters.h), and SHA-256 (src/sha256.h); (2.2) the
+   other solids (src/solids.h), with all their files when they are given after the toasters'.
+   g++ -std=c++17 -O1 -Isrc tools/prueba_meshes.cpp -o /tmp/meshes && cd screensavers/1 && /tmp/meshes toast.mesh gears.mesh superquadrics.mesh polyhedra.mesh spikyballs.mesh knots.mesh   */
 #include "sha256.h"
+#include "solids.h"
 #include "toasters.h"
 
 #include <cstdio>
@@ -50,6 +52,41 @@ int main(int argc, char **argv) {
     CHECK(t.all.size() == 45 && most > 100 && most < 45 * 13 && seen > 7000 && within && loaded > 0, "they fly, and some carry bread");
     t.step(0.016f, 0.2f);
     CHECK(t.all.size() == 9, "fewer, when fewer are asked for");
+  }
+  for (const char *id : {"gears", "superquadrics", "polyhedra", "spikyballs", "knots"})
+    CHECK(solids::styleOf(id) && screensavers::folkOf(id) == 7 && screensavers::isSolid(7) && !solids::styleOf(id)->colours.empty(), "each solid scene has its style");
+  CHECK(!solids::styleOf("toast") && !solids::styleOf("bubbles"), "and the others have none");
+  for (int a = 2; a < argc; a++) {
+    std::ifstream in(argv[a], std::ios::binary);
+    std::stringstream s;
+    s << in.rdbuf();
+    std::string id = argv[a];
+    id = id.substr(id.rfind('/') + 1), id.resize(id.size() - 5);
+    File m;
+    CHECK(read(s.str(), m) && m.parts.size() >= 3 && m.pictures.size() == 1 && m.notice.find("XScreenSaver") != std::string::npos, (id + ": it reads, with its parts, its reflection and its notice").c_str());
+    float far = 0;
+    for (size_t k = 0; k < m.verts.size(); k += 6) far = std::max(far, std::sqrt(m.verts[k] * m.verts[k] + m.verts[k + 1] * m.verts[k + 1] + m.verts[k + 2] * m.verts[k + 2]));
+    CHECK(far > 0.98f && far < 1.02f, (id + ": its parts fit in a sphere of one").c_str());
+    solids::AnyFlight fl;
+    fl.use(id);
+    size_t most = 0, seen = 0;
+    bool within = true, threats = false;
+    std::vector<bool> used(m.parts.size(), false);
+    for (int k = 0; k < 60 * 60; k++) {
+      fl.step(1.0f / 60, 1);
+      const auto d = fl.draws(m);
+      most = std::max(most, d.size()), seen += !d.empty();
+      for (const Draw &x : d) {
+        for (float v : x.model) within = within && std::isfinite(v);
+        for (size_t p = 0; p < m.parts.size(); p++) used[p] = used[p] || x.first == m.parts[p].first;
+      }
+      threats = threats || !fl.threats(100.0f, 0.6f, 1920, 1080).empty();
+    }
+    CHECK(fl.folk == 7 && fl.solid.all.size() == (size_t)solids::styleOf(id)->count && most > 5 && seen > 3000 && within && threats,
+          (id + ": they fly, and the windows know where").c_str());
+    CHECK(std::all_of(used.begin(), used.end(), [](bool u) { return u; }), (id + ": every part comes out").c_str());
+    fl.step(0.016f, 0.2f);
+    CHECK(fl.solid.all.size() == (size_t)std::max(4, (int)((float)solids::styleOf(id)->count * 0.2f)), (id + ": fewer, when fewer are asked for").c_str());
   }
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;

@@ -1570,6 +1570,12 @@ T = {
 "La generación de cuadros en los vídeos, dentro del visor; en los juegos hace falta además MAKO (su paquete). Se baja de Hugging Face y se comprueba.": ("Frame generation in videos, inside the viewer; games also need MAKO (its package). Downloaded from Hugging Face and checked.", "La génération d'images dans les vidéos, dans la visionneuse ; les jeux ont aussi besoin de MAKO (son paquet). Téléchargé depuis Hugging Face et vérifié.", "Bildgenerierung in Videos, im Viewer; Spiele brauchen zusätzlich MAKO (sein Paket). Wird von Hugging Face geladen und geprüft.", "在查看器内为视频生成帧；游戏还需要 MAKO（它的软件包）。从 Hugging Face 下载并校验。", "ビューア内での動画のフレーム生成。ゲームにはさらに MAKO（そのパッケージ）が必要です。Hugging Face から取得し、検証します。"),
 "La vista previa sale con un juego o un vídeo en 3D abierto; lo que cambies se guarda igual.": ("The preview shows with a game or a video open in 3D; what you change is saved anyway.", "L'aperçu s'affiche avec un jeu ou une vidéo ouverts en 3D ; vos changements sont enregistrés quand même.", "Die Vorschau erscheint mit einem Spiel oder Video in 3D; deine Änderungen werden trotzdem gespeichert.", "打开 3D 游戏或视频时才有预览；你的更改照样会保存。", "プレビューは 3D でゲームか動画を開いているときに出ます。変更はそのまま保存されます。"),
 "Cada monitor tiene su fondo y su salvapantallas; el hub pasa al que elijas": ("Each monitor has its own wallpaper and screen saver; the hub moves to the one you choose", "Chaque écran a son fond et son économiseur ; le hub passe sur celui que vous choisissez", "Jeder Monitor hat sein eigenes Hintergrundbild und seinen Bildschirmschoner; der Hub wechselt auf den gewählten", "每台显示器都有自己的壁纸和屏保；中心面板会移到你选的那台", "モニターごとに壁紙とスクリーンセーバーがあります。ハブは選んだモニターに移ります"),
+"Engranajes": ("Gears", "Engrenages", "Zahnräder", "齿轮", "歯車"),
+"Supercuádricas": ("Superquadrics", "Superquadriques", "Superquadriken", "超二次曲面", "超二次曲面"),
+"Poliedros": ("Polyhedra", "Polyèdres", "Polyeder", "多面体", "多面体"),
+"Bolas de pinchos": ("Spiky balls", "Boules à pointes", "Stachelkugeln", "尖刺球", "トゲトゲの球"),
+"Nudos": ("Knots", "Nœuds", "Knoten", "绳结", "結び目"),
+"Figuras nuestras con la idea de XScreenSaver: hasta 1 MB, del GitHub de SpatialHub": ("Our own shapes after XScreenSaver's idea: up to 1 MB, from SpatialHub's GitHub", "Nos propres formes, d'après l'idée de XScreenSaver : jusqu'à 1 Mo, depuis le GitHub de SpatialHub", "Eigene Formen nach der Idee von XScreenSaver: bis zu 1 MB, von SpatialHubs GitHub", "我们自己的造型，取自 XScreenSaver 的创意：最多 1 MB，来自 SpatialHub 的 GitHub", "XScreenSaver のアイデアをもとにした自作の形：最大 1 MB、SpatialHub の GitHub から"),
 }
 
 from traducciones_ru import RU

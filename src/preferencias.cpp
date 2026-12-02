@@ -4883,7 +4883,8 @@ static std::string videoName(const std::string &path) {
 static std::string saverName(const std::string &id) {
   static const std::map<std::string, const char *> k = {{"bubbles", "Burbujas"}, {"snow", "Nieve"}, {"stars", "Estrellas"}, {"lights", "Luces"}, {"ball", "Pelotas"}, {"pipes", "Tuberías"}, {"gnomes", "Gnomos"}, {"penguins", "Pingüinos"},
                                                        {"rodents", "Roedores en fila"}, {"cats", "Gatitos"}, {"skeletons", "Esqueletos bailando"}, {"ships", "Naves espaciales"}, {"toast", "Tostadores voladores"},
-                                                       {"retro", "Tostadores retro"}};
+                                                       {"retro", "Tostadores retro"}, {"gears", "Engranajes"}, {"superquadrics", "Supercuádricas"}, {"polyhedra", "Poliedros"},
+                                                       {"spikyballs", "Bolas de pinchos"}, {"knots", "Nudos"}};
   const auto it = k.find(id);
   return it == k.end() ? id : std::string(idioma::tr(it->second));
 }
@@ -5145,14 +5146,17 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
       rest.elegido = (int)at - screensavers::elegant();
       rest.valorTexto = rest.opciones[(size_t)rest.elegido];
       put(rest, "saver_other");
-      const bool have = screensavers::here(s.mode), coming = screensavers::fetching() == s.mode, solid = screensavers::folkOf(s.mode) == 6;
+      const bool have = screensavers::here(s.mode), coming = screensavers::fetching() == s.mode;
+      const int folk = screensavers::folkOf(s.mode);   /* 6: XScreenSaver's toasters, whose models are jwz's and Baconmonkey's; 7: our own solids (solids.h) */
       Hud::ItemPanel get;
       get.tipo = Hud::ItemPanel::Boton, get.rotulo = saverName(s.mode);
       get.nota = coming                             ? std::string(idioma::tr("Descargando…"))
                  : have                             ? std::string(idioma::tr("Descargado"))
                  : screensavers::failed() == s.mode ? std::string(idioma::tr("No se pudo descargar"))
                  : !screensavers::canFetch()        ? std::string(idioma::tr("falta `curl`: instálalo y vuelve a intentarlo"))
-                                                    : std::string(idioma::tr(solid ? "Los de XScreenSaver (Jamie Zawinski, Baconmonkey): unos 150 KB, del GitHub de SpatialHub" : "Ocupa unos 50 KB; viene del GitHub de SpatialHub"));
+                                                    : std::string(idioma::tr(folk == 6   ? "Los de XScreenSaver (Jamie Zawinski, Baconmonkey): unos 150 KB, del GitHub de SpatialHub"
+                                                                                         : folk == 7 ? "Figuras nuestras con la idea de XScreenSaver: hasta 1 MB, del GitHub de SpatialHub"
+                                                                                                     : "Ocupa unos 50 KB; viene del GitHub de SpatialHub"));
       get.valorTexto = idioma::tr(have ? "Quitar" : "Descargar"), get.valor = !coming && (have || screensavers::canFetch());
       put(get, have ? "saver_remove" : "saver_fetch");
     }
@@ -5171,7 +5175,7 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     back.tipo = Hud::ItemPanel::Opciones, back.rotulo = idioma::tr("Detrás");
     back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("El suyo"), idioma::tr("El fondo del sistema"), idioma::tr("Negro")};
     back.elegido = behind - (int)screensavers::kWindows;
-    back.ayuda = idioma::tr(screensavers::folkOf(s.mode) == 6 ? "Tus ventanas se apartan de lo que viene y vuelven a su sitio al terminar; las de verdad no se mueven"
+    back.ayuda = idioma::tr(screensavers::isSolid(screensavers::folkOf(s.mode)) ? "Tus ventanas se apartan de lo que viene y vuelven a su sitio al terminar; las de verdad no se mueven"
                                                                 : "Con tus ventanas a la vista, lo sólido pasa por delante o por detrás de ellas, y los personajes andan por encima");
     put(back, "saver_behind");
   }
