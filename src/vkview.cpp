@@ -6745,10 +6745,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           saverOut = out;
         }
         const wallpaper::Choice wallNow = saverOut && deskSaver.mode == screensavers::kWallpaper ? wallpaper::of(deskKey) : wallpaper::Choice{};
-        const std::string own = !saverOut ? std::string() : deskSaver.mode == screensavers::kVideo ? deskSaver.file : deskSaver.mode == screensavers::kX ? wallpaper::recorded(deskSaver.file) : wallNow.on ? wallNow.file : std::string();
+        const std::string own = !saverOut ? std::string() : deskSaver.mode == screensavers::kVideo ? deskSaver.file : wallNow.on ? wallNow.file : std::string();
         const bool isScene = screensavers::find(deskSaver.mode) != nullptr;
         int behind = screensavers::isVideo(deskSaver) ? (int)screensavers::kBlack : screensavers::behindOf(deskSaver);
-        if (deskSaver.mode == screensavers::kX && behind != screensavers::kWindows) behind = screensavers::kBlack;
         /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h) */
         const bool dodging = behind == screensavers::kWindows && screensavers::folkOf(deskSaver.mode) == 6;
         if (dodging) behind = screensavers::kSystem;
@@ -6857,7 +6856,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           const bool two = screensavers::isVideo(deskSaver) && wallpaper::isStereo(deskSaver.mode == screensavers::kWallpaper ? wallNow : asVideo);
           b.res[3] = (float)sceneTime;
           b.how[0] = isScene ? (float)deskSaver.many / 100.0f : two ? 2.0f : 1.0f;
-          b.how[2] = desk.fullScreen() ? 0.0f : deskSaver.mode == screensavers::kX && deskSaver.file == "flyingtoasters" ? 2.0f : 1.0f;   /* solid things on their own */
+          b.how[2] = desk.fullScreen() ? 0.0f : 1.0f;   /* solid things on their own */
           b.mode[1] = behind == screensavers::kWindows ? 0.0f : behind == screensavers::kSystem && !picture.empty() && wv.hasWall() ? 2.0f : behind == screensavers::kBlack ? 3.0f : 1.0f;
           const std::vector<float> folk = desk.folk();
           for (size_t k = 0; k < 24 * 4; k++) b.folk[k] = k < folk.size() ? folk[k] : (k % 4 == 2 ? -1.0f : 0.0f);

@@ -85,9 +85,11 @@ int main(int argc, char **argv) {
   CHECK(behindOf(b) == kOwn && folkOf("pipes") == 5 && !find("pipes")->elegant && find("pipes")->covers, "the pipes cover the screen, though they are downloaded");
   {   /* (2.2) what was chosen behind each scene, kept apart; an old line, without it, is read as before */
     Choice k;
-    k.behinds = {{"bubbles", kOwn}, {kX, kBlack}};
+    k.behinds = {{"bubbles", kOwn}, {"toast", kBlack}, {kX, kBlack}};
     const Choice r = parse(lineOf("K", k)).at("K");
-    CHECK(behindKept(r, "bubbles") == kOwn && behindKept(r, kX) == kBlack && behindKept(r, "snow") == kAuto, "the scenes' own, there and back");
+    CHECK(behindKept(r, "bubbles") == kOwn && behindKept(r, "toast") == kBlack && behindKept(r, kX) == kAuto && behindKept(r, "snow") == kAuto,
+          "the scenes' own, there and back; XScreenSaver's (2.1) is forgotten");
+    CHECK(parse("K\t1\t5\txsaver\tflyingtoasters\t1\t100\t100\t1").at("K").mode == "bubbles", "a recorded original of 2.1: the first scene");
     const Choice old = parse("K\t1\t5\tsnow\t\t1\t100\t100\t3").at("K");
     CHECK(old.behind == kSystem && old.behinds.empty(), "a line of 2.1, without them");
     const std::map<std::string, int> onlyCats = {{"cats", kBlack}};

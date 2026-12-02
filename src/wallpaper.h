@@ -92,106 +92,6 @@ inline bool namedStereo(const std::string &name) {
 }
 inline bool isStereo(const Choice &c) { return c.mode == kVideo && (c.stereo == 2 || (c.stereo == 0 && namedStereo(c.file.substr(c.file.rfind('/') + 1)))); }
 
-/* ---- XScreenSaver, for the screen savers ---- they are X11 programs, which have no place on a Wayland desktop: one is run in an X server without a
-   screen (Xvfb), recorded (ffmpeg) and, from then on, it is a video in a loop. Rodolfo, of the originals: «its the one you found, the toast one», «Sí, los
-   originales» */
-/* those that are not for this: they go out to the network, take pictures of the screen or of the folders, or are not a drawing */
-inline bool saverLeftOut(const std::string &name) {
-  static const char *kOut[] = {"webcollage", "sonar", "vidwhacker", "carousel", "glslideshow", "photopile", "slidescreen", "slidescreen", "decayscreen", "distort", "zoom", "twang", "rotzoomer", "spotlight",
-                               "blitspin", "bumps", "flipscreen3d", "gleidescope", "jigsaw", "ripples", "tessellimage", "shadebobs", "memscroller", "glitchpeg", "filmleader", "xscreensaver-getimage", "mirrorblob",
-                               "binaryring", "bsod", "ljlatest", "lockward", "testx11"};
-  for (const char *k : kOut)
-    if (name == k) return true;
-  return name.rfind("xscreensaver", 0) == 0 || name.find('-') != std::string::npos;
-}
-/* its name as people know it, of its description: <screensaver name="flyingtoasters" _label="FlyingToasters"> */
-inline std::string saverLabel(const std::string &xml, const std::string &name) {
-  const size_t at = xml.find("<screensaver"), end = at == std::string::npos ? at : xml.find('>', at), l = at == std::string::npos ? at : xml.find("_label=\"", at);
-  if (l == std::string::npos || l > end) return name;
-  const size_t from = l + 8, to = xml.find('"', from);
-  return to == std::string::npos ? name : xml.substr(from, to - from);
-}
-/* a name that can go in an order and in a file */
-inline bool saverName(const std::string &n) {
-  return !n.empty() && n.size() < 60 && std::all_of(n.begin(), n.end(), [](char c) { return std::isalnum((unsigned char)c) || c == '_'; });
-}
-constexpr int kSaverSeconds = 40, kSaverBlend = 2;   /* what is recorded, and how much of its end is blended with its beginning so that the loop is not seen */
-/* what is recorded, blended into a loop: from the x11 screen to the file */
-inline std::vector<std::string> saverRecordArgs(int display, const std::string &to) {
-  const std::string total = std::to_string(kSaverSeconds + kSaverBlend), b = std::to_string(kSaverBlend), s = std::to_string(kSaverSeconds);
-  return {"ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-framerate", "30", "-video_size", "1920x1080", "-draw_mouse", "0", "-i", ":" + std::to_string(display), "-t", total,
-          "-filter_complex", "[0]split[a][b];[a]trim=0:" + b + ",setpts=PTS-STARTPTS[h];[b]trim=" + b + ",setpts=PTS-STARTPTS[t];[t][h]xfade=transition=fade:duration=" + b + ":offset=" +
-                                 std::to_string(kSaverSeconds - kSaverBlend) + ",format=yuv420p[v]",
-          "-map", "[v]", "-c:v", "libx264", "-preset", "medium", "-crf", "13", "-movflags", "+faststart", to};
-}
-
-/* ---- (2.0) XScreenSaver, downloaded and removed from the panel with the distribution's packages. Rodolfo: «recuerda igual ofrecer descargar y
-   quitar xscreensaver y los extras», «asegurate de solo descargar lo que necesites y que el xscreensaver real no arruine o rompa nada», «que
-   solo sirva para meter los fondos como me habias mostrado esquivando ventanas». Its programs with their extras (Debian, Fedora and openSUSE
-   split them; Debian's daemon is not one of them), and Xvfb and ffmpeg to record them: only what is missing, without what is only recommended.
-   They are only run in an X server of their own to be recorded; its own screen saver is not started, and its entries in the menu and at login
-   are hidden for this user (xHideIn). Removing takes away the recordings, those entries and only the packages that SpatialHub put ---- */
-inline std::vector<std::string> xPackages(const std::string &manager) {
-  if (manager == "pacman") return {"xscreensaver", "xorg-server-xvfb", "ffmpeg"};
-  if (manager == "apt") return {"xscreensaver-data", "xscreensaver-data-extra", "xscreensaver-gl", "xscreensaver-gl-extra", "xvfb", "ffmpeg"};
-  if (manager == "dnf") return {"xscreensaver-extras", "xscreensaver-gl-extras", "xorg-x11-server-Xvfb", "ffmpeg"};
-  if (manager == "zypper") return {"xscreensaver", "xscreensaver-data", "xscreensaver-data-extra", "xorg-x11-server-Xvfb", "ffmpeg-7"};
-  return {};   /* an unknown manager, or a system that cannot be written (Bazzite, SteamOS) */
-}
-/* the order that puts them (`put`) or takes them away, as root through pkexec, which asks for the password in a window */
-inline std::vector<std::string> xPackageOrder(const std::string &manager, bool put, const std::vector<std::string> &pkgs) {
-  std::vector<std::string> o;
-  if (manager == "pacman") o = put ? std::vector<std::string>{"pkexec", "pacman", "-S", "--needed", "--noconfirm"} : std::vector<std::string>{"pkexec", "pacman", "-Rs", "--noconfirm"};
-  else if (manager == "apt") o = put ? std::vector<std::string>{"pkexec", "apt-get", "install", "-y", "--no-install-recommends"} : std::vector<std::string>{"pkexec", "apt-get", "remove", "-y"};
-  else if (manager == "dnf") o = put ? std::vector<std::string>{"pkexec", "dnf", "install", "-y", "--skip-unavailable", "--setopt=install_weak_deps=False"} : std::vector<std::string>{"pkexec", "dnf", "remove", "-y"};
-  else if (manager == "zypper") o = put ? std::vector<std::string>{"pkexec", "zypper", "--non-interactive", "install", "--no-recommends"} : std::vector<std::string>{"pkexec", "zypper", "--non-interactive", "remove", "--clean-deps"};
-  else return {};
-  o.insert(o.end(), pkgs.begin(), pkgs.end());
-  return o;
-}
-/* XScreenSaver's own entries (`xscreensaver*.desktop`) of the folder `from` (the system's menu, or what starts at login), hidden in `to` (the
-   user's): a file of the same name with Hidden=true, which the desktop takes instead. One the user already has there is not touched. It gives
-   back the files it wrote, to take them away when removing */
-inline const char *kXHidden = "[Desktop Entry]\nType=Application\nName=XScreenSaver\nHidden=true\nNoDisplay=true\n"
-                              "# SpatialHub: XScreenSaver is only used to record its screen savers; `odysseyvk xscreensaver remove` takes this away\n";
-inline std::vector<std::string> xHideIn(const std::string &from, const std::string &to) {
-  namespace fs = std::filesystem;
-  std::vector<std::string> wrote;
-  std::error_code ec;
-  for (auto it = fs::directory_iterator(from, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-    const std::string n = it->path().filename().string();
-    if (n.rfind("xscreensaver", 0) != 0 || it->path().extension() != ".desktop") continue;
-    const fs::path mine = fs::path(to) / n;
-    if (fs::exists(mine, ec)) continue;
-    fs::create_directories(to, ec);
-    std::ofstream f(mine);
-    if (f << kXHidden) wrote.push_back(mine.string());
-  }
-  std::sort(wrote.begin(), wrote.end());
-  return wrote;
-}
-/* what is being done, in its file: «install PID SECONDS» or «remove PID SECONDS», and «done» or «failed» at its end */
-struct XJob {
-  std::string what;
-  long pid = 0;
-  bool ended = false, good = false;
-};
-inline XJob parseXJob(const std::string &text) {
-  XJob j;
-  size_t at = 0;
-  std::vector<std::string> w;
-  while (at < text.size()) {
-    while (at < text.size() && std::isspace((unsigned char)text[at])) at++;
-    const size_t from = at;
-    while (at < text.size() && !std::isspace((unsigned char)text[at])) at++;
-    if (at > from) w.push_back(text.substr(from, at - from));
-  }
-  if (w.size() < 2 || (w[0] != "install" && w[0] != "remove")) return {};
-  j.what = w[0], j.pid = std::atol(w[1].c_str());
-  if (w.size() > 3) j.ended = true, j.good = w[3] == "done";
-  return j;
-}
-
 /* ---- YouTube ---- */
 /* the link, clean, if it is one of a YouTube video; empty if not. What it carries besides the video (a list, the second) is left out */
 inline std::string youtube(std::string t) {
@@ -301,31 +201,9 @@ bool download(const std::string &link, std::string *err);
 Progress downloading();
 /* the picture of the system's wallpaper there, for the screen savers that go over it; empty if it has none */
 std::string systemPicture(const std::string &connector, const std::string &key);
-/* ---- XScreenSaver, in this machine ---- */
-struct Saver {
-  std::string name, label;
-  bool recorded = false;
-};
-std::vector<Saver> savers();   /* those that are installed; empty without it */
-bool canRecord();              /* Xvfb and ffmpeg are there */
-std::string recorded(const std::string &name);   /* its video, if it has been recorded */
-bool record(const std::string &name, std::string *err);   /* in the background: some 45 seconds */
-struct Recording {
-  std::string name;   /* the one that is being recorded, or the last one */
-  int percent = -1;
-  bool ended = false, good = false;
-};
-Recording recording();
-/* (2.0) XScreenSaver from the panel: this system's package manager ("pacman", "apt", "dnf", "zypper"; empty if unknown or read-only) */
-std::string packageManager();
-XJob xJob();                        /* the last install or remove; one whose process died without its end is a failure */
-std::vector<std::string> xOurs();   /* the packages SpatialHub put */
-std::vector<std::string> xMissing();   /* of xPackages, those its repositories have and are not installed: what installing puts */
-int xRecordings();                  /* how many are recorded */
-bool xLaunch(const std::string &what, std::string *err);   /* `odysseyvk xscreensaver WHAT`, apart: the panel does not wait */
-/* `odysseyvk xscreensaver install|remove`: they wait for pkexec; what happened in `said` */
-bool xInstall(std::string *said);
-bool xRemove(std::string *said);
+/* (2.2) Rodolfo: «remove xscreensavers downloader». What 2.0 and 2.1 left of it for this user, taken away once: its recordings and its
+   entries hidden in the menu and at login. The packages it put stay: they are the system's (pacman -R xscreensaver, or the distribution's) */
+void forgetXScreenSaver();
 /* every screen, its own wallpaper back; before uninstalling */
 void restoreAll();
 /* (1.98) «Fondos y salvapantallas» turned off: Plasma's own on each screen, keeping what was chosen; on again, what was chosen */

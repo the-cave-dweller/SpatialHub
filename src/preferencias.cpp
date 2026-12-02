@@ -4908,11 +4908,10 @@ static void showSaver(const std::string &connector) {
   pid_t p = 0;
   if (posix_spawn(&p, rutaProgramaPrincipal().c_str(), nullptr, nullptr, v.data(), environ) == 0) g_saverShown = p, g_saverOn = connector;
 }
-/* what it needs is there: the scene downloaded, the original recorded, the video chosen (or, for «El vídeo del fondo», a video as wallpaper) */
+/* what it needs is there: the scene downloaded, the video chosen (or, for «El vídeo del fondo», a video as wallpaper) */
 static bool saverReady(const screensavers::Choice &s, bool wallVideo) {
-  const bool isX = s.mode == screensavers::kX, isVid = s.mode == screensavers::kVideo, isWall = s.mode == screensavers::kWallpaper;
+  const bool isVid = s.mode == screensavers::kVideo, isWall = s.mode == screensavers::kWallpaper;
   if (!s.on) return false;
-  if (isX) return !wallpaper::recorded(s.file).empty();
   if (isVid) return !s.file.empty();
   if (isWall) return wallVideo;
   return screensavers::here(s.mode);
@@ -5111,17 +5110,19 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     row(idioma::tr("Bloqueo"), k.lockOn, k.lock, "saver_lock");
     row(idioma::tr("Apagar la pantalla"), k.offOn, k.off, "saver_off");
   }
-  const bool isX = s.mode == screensavers::kX, isVid = s.mode == screensavers::kVideo, isWall = s.mode == screensavers::kWallpaper;
+  /* (2.2) Rodolfo: «remove xscreensavers downloader»: XScreenSaver's originals are no longer recorded here; the ones that look well in 3D
+     are scenes of our own (screensavers/), like the toasters */
+  const bool isVid = s.mode == screensavers::kVideo, isWall = s.mode == screensavers::kWallpaper;
   Hud::ItemPanel kind;
   kind.tipo = Hud::ItemPanel::Opciones, kind.rotulo = idioma::tr("Qué sale");
-  kind.opciones = {idioma::tr("Una escena"), idioma::tr("El vídeo del fondo"), idioma::tr("Otro vídeo"), "XScreenSaver"};
-  kind.elegido = isWall ? 1 : isVid ? 2 : isX ? 3 : 0;
+  kind.opciones = {idioma::tr("Una escena"), idioma::tr("El vídeo del fondo"), idioma::tr("Otro vídeo")};
+  kind.elegido = isWall ? 1 : isVid ? 2 : 0;
   kind.estadosOpc = {0, video || isWall ? 0 : 2, 0, 0};
   kind.ayudas = {"", idioma::tr(video ? "El mismo vídeo, a pantalla completa, por encima de tus ventanas" : "Pon antes un vídeo de fondo"), idioma::tr("Uno de tu carpeta, a pantalla completa"),
                  idioma::tr("Los originales, si los tienes instalados")};
   narrow(kind);
   put(kind, "saver_kind");
-  if (!isX && !isVid && !isWall) {
+  if (!isVid && !isWall) {
     const auto &all = screensavers::all();
     size_t at = 0;
     for (size_t k = 0; k < all.size(); k++)
@@ -5162,74 +5163,14 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     loop.ayuda = idioma::tr("Sin él, se ve una vez y se queda en su última imagen");
     put(loop, "saver_loop");
     if (!video) folderRows(put);
-  } else if (isX) {   /* the originals: those that are installed */
-    const std::vector<wallpaper::Saver> all = wallpaper::savers();
-    const wallpaper::Recording r = wallpaper::recording();
-    const bool busy = r.percent >= 0 && !r.ended;
-    /* (2.0) Rodolfo: «recuerda igual ofrecer descargar y quitar xscreensaver y los extras»: with the distribution's packages (wallpaper.h) */
-    const wallpaper::XJob job = wallpaper::xJob();
-    const bool working = !job.what.empty() && !job.ended, failed = job.ended && !job.good;
-    const bool notPut = failed && job.what == "install", notTaken = failed && job.what == "remove";
-    if (all.empty() || !wallpaper::canRecord()) {
-      Hud::ItemPanel none;
-      none.tipo = Hud::ItemPanel::Info;
-      none.rotulo = idioma::tr(all.empty() ? "Hace falta el paquete xscreensaver" : "Hacen falta Xvfb y ffmpeg");
-      none.nota = idioma::tr("Son programas de X11: se graba un bucle del que elijas y ese es el que sale, sin su negro");
-      put(none, "");
-      const bool can = !wallpaper::packageManager().empty();
-      Hud::ItemPanel get;
-      get.tipo = Hud::ItemPanel::Boton, get.rotulo = "XScreenSaver";
-      get.nota = idioma::tr(working              ? "Instalando XScreenSaver… se pide tu clave"
-                            : notPut             ? "No se pudo instalar XScreenSaver"
-                            : !can               ? "Instálalo con el gestor de paquetes de tu distribución"
-                                                 : "Con tu clave, solo lo que falte (xscreensaver y sus extras, Xvfb, ffmpeg): solo para grabar sus escenas, sin su salvapantallas");
-      get.valorTexto = idioma::tr("Descargar"), get.valor = !working && can;
-      put(get, "saver_x_install");
-      return;
-    }
-    Hud::ItemPanel list;
-    list.tipo = Hud::ItemPanel::Desplegable, list.elegido = -1;
-    for (size_t k = 0; k < all.size(); k++) {
-      list.opciones.push_back(all[k].label);
-      list.ayudas.push_back(all[k].recorded ? idioma::tr("Grabado") : "");
-      list.estadosOpc.push_back(0);
-      if (all[k].name == s.file) list.elegido = (int)k;
-    }
-    list.valorTexto = list.elegido >= 0 ? list.opciones[(size_t)list.elegido] : std::string(idioma::tr("Elige uno"));
-    list.ayuda = idioma::tr("La primera vez se graba: unos 45 segundos, sin que se vea");
-    put(list, "saver_x");
-    if (busy || (r.ended && !r.good)) {
-      Hud::ItemPanel say;
-      say.tipo = Hud::ItemPanel::Nota;
-      say.rotulo = busy ? idioma::trf("Grabando {}… {} %", {r.name, std::to_string(r.percent)}) : idioma::trf("No se pudo grabar {}", {r.name});
-      put(say, "");
-    }
-    /* and taken away: what was recorded, and only the packages SpatialHub put */
-    const std::vector<std::string> ours = wallpaper::xOurs();
-    const int recorded = wallpaper::xRecordings();
-    std::string named;
-    for (const std::string &o : ours) named += (named.empty() ? "" : ", ") + o;
-    Hud::ItemPanel drop;
-    drop.tipo = Hud::ItemPanel::Boton, drop.rotulo = "XScreenSaver";
-    drop.nota = working                          ? std::string(idioma::tr("Quitando XScreenSaver… se pide tu clave"))
-                : notTaken                       ? std::string(idioma::tr("No se pudo quitar XScreenSaver"))
-                : !ours.empty()                  ? idioma::trf("Quita lo grabado y lo que puso SpatialHub: {}", {named})
-                : recorded > 0                   ? std::string(idioma::tr("Quita lo grabado; los paquetes ya estaban en tu sistema y se quedan"))
-                                                 : std::string(idioma::tr("Nada que quitar: los paquetes ya estaban en tu sistema"));
-    drop.valorTexto = idioma::tr("Quitar"), drop.valor = !working && !busy && (!ours.empty() || recorded > 0);
-    put(drop, "saver_x_remove");
   }
-  const bool scene = !isVid && !isWall && !isX;
-  if (scene || isX) {
+  const bool scene = !isVid && !isWall;
+  if (scene) {
     const int behind = screensavers::behindOf(s);
     Hud::ItemPanel back;
     back.tipo = Hud::ItemPanel::Opciones, back.rotulo = idioma::tr("Detrás");
-    back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("Negro")};
-    back.elegido = behind == screensavers::kWindows ? 0 : 1;
-    if (scene) {
-      back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("El suyo"), idioma::tr("El fondo del sistema"), idioma::tr("Negro")};
-      back.elegido = behind - (int)screensavers::kWindows;
-    }
+    back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("El suyo"), idioma::tr("El fondo del sistema"), idioma::tr("Negro")};
+    back.elegido = behind - (int)screensavers::kWindows;
     back.ayuda = idioma::tr(screensavers::folkOf(s.mode) == 6 ? "Tus ventanas se apartan de lo que viene y vuelven a su sitio al terminar; las de verdad no se mueven"
                                                                 : "Con tus ventanas a la vista, lo sólido pasa por delante o por detrás de ellas, y los personajes andan por encima");
     put(back, "saver_behind");
@@ -5274,16 +5215,6 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
     if (notice) *notice = ok ? std::string(idioma::tr("Cambiado también en los ajustes de KDE")) : idioma::trf("No se pudo cambiar en KDE: {}", {err});
     return ok;
   }
-  if (id == "saver_x_install" || id == "saver_x_remove") {   /* (2.0) apart: pkexec asks for the password in its window */
-    const bool put = id == "saver_x_install";
-    if (!put) hideSaver();
-    if (!wallpaper::xLaunch(put ? "install" : "remove", &err)) {
-      if (notice) *notice = idioma::tr(put ? "No se pudo instalar XScreenSaver" : "No se pudo quitar XScreenSaver");
-    } else if (notice) {
-      *notice = idioma::tr(put ? "Instalando XScreenSaver… se pide tu clave" : "Quitando XScreenSaver… se pide tu clave");
-    }
-    return true;
-  }
   if (id == "saver_on") c.on = !c.on;
   else if (id == "saver_after") {   /* its arrows: 0 down, 2 up */
     const int m = sub == 0 || sub == 2 ? screensavers::stepIn(afterSteps(c.after), c.after, sub == 0 ? -1 : 1) : -1;
@@ -5298,32 +5229,17 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
       c.mode = screensavers::kVideo;
       const std::vector<std::string> files = wallpaper::videos();
       if ((c.file.empty() || c.file[0] != '/') && !files.empty()) c.file = files.front();
-    } else if (sub == 3) {   /* of which the first one is the toasters */
-      c.mode = screensavers::kX;
-      const std::vector<wallpaper::Saver> there = wallpaper::savers();
-      if (std::none_of(there.begin(), there.end(), [&](const wallpaper::Saver &s) { return s.name == c.file; })) c.file = "flyingtoasters";
-      if (!there.empty() && wallpaper::recorded(c.file).empty()) wallpaper::record(c.file, &err);
-      err.clear();
     } else {
       c.mode = all.front().id;
     }
     /* (2.2) what was chosen behind that one before, or your windows */
     c.behind = screensavers::behindKept(c, c.mode);
-    if (c.mode == screensavers::kX && c.behind == screensavers::kAuto) c.behind = screensavers::kWindows;
   } else if (id == "saver_scene") {
     if (sub < 0 || (size_t)sub > first) return false;
     c.mode = all[(size_t)sub].id, c.behind = screensavers::behindKept(c, c.mode);   /* «Otros» is the first one of its list */
   } else if (id == "saver_other") {
     if (sub < 0 || first + (size_t)sub >= all.size()) return false;
     c.mode = all[first + (size_t)sub].id, c.behind = screensavers::behindKept(c, c.mode);
-  } else if (id == "saver_x") {
-    const std::vector<wallpaper::Saver> there = wallpaper::savers();
-    if (sub < 0 || (size_t)sub >= there.size()) return false;
-    c.mode = screensavers::kX, c.file = there[(size_t)sub].name;
-    if (!there[(size_t)sub].recorded && !wallpaper::record(c.file, &err)) {
-      if (notice) *notice = idioma::trf("No se pudo grabar {}", {c.file});
-      return true;
-    }
   } else if (id == "saver_file") {
     const std::vector<std::string> files = wallpaper::videos();
     if (sub < 0 || (size_t)sub >= files.size()) return false;
@@ -5331,8 +5247,7 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
   } else if (id == "saver_loop") {
     c.loop = !c.loop;
   } else if (id == "saver_behind") {
-    if (c.mode == screensavers::kX) c.behind = sub == 0 ? screensavers::kWindows : screensavers::kBlack;
-    else if (sub >= 0 && sub < 4) c.behind = (int)screensavers::kWindows + sub;
+    if (sub >= 0 && sub < 4) c.behind = (int)screensavers::kWindows + sub;
     else return false;
     c.behinds[c.mode] = c.behind;   /* (2.2) kept for that scene: changing scene and coming back, it is still there */
   } else if (id == "saver_many" || id == "saver_speed") {
