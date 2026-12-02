@@ -4219,13 +4219,18 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (std::getenv("ODYSSEYVK_HUD_MONITOR")) hud.state().fg.tiempoCuadro = true;
   /* (v1.69) ODYSSEYVK_HUD_BORDE=Y: the right edge can be touched, and it was at that height (window pixels) */
   if (const char *bo = std::getenv("ODYSSEYVK_HUD_BORDE")) hud.state().fgEdge = true, hud.state().fgEdgeY = (float)std::atof(bo);
+  /* (1.98) ODYSSEYVK_HUD_EDGE_HINT=1: the notice of opening, in the middle (its keys) and at the edges (the frame generation, the hub) */
+  if (const char *av = std::getenv("ODYSSEYVK_HUD_EDGE_HINT")) {   /* 2: over a video, only the edges' */
+    if (av[0] != '2') hud.state().centerHint = 1.0f, hud.state().mouseKey = "Shift+Ctrl+Space";
+    hud.state().edgeHint = 1.0f;
+  }
   /* (v1.18) ODYSSEYVK_HUD_MENU_FG=1..10: the frame generation menu open (1 = MAKO in the game, x3 on with MAKO FG; 2 = MAKO
      not loaded in the game; 3 = without MAKO; 4 = without MAKO FG installed, with LSFG, as on Rodolfo's machine, with its
      install button; 5 = installing it, at 40 %; 6 = installed, but the game was opened without it; 7 = without MAKO FG or
      LSFG and without a game below) */
   if (const char *mf = std::getenv("ODYSSEYVK_HUD_MENU_FG")) {
     Hud::State::Fg &g = hud.state().fg;
-    const int caso = std::atoi(mf);
+    int caso = std::atoi(mf);
     hud.state().menuFg = true;
     g.mako = caso != 3, g.generador = caso != 4 && caso != 5 && caso != 7, g.lsfg = caso != 7;
     g.enJuego = caso == 1 || caso == 4 || caso == 5 || caso == 6, g.exe = caso == 7 ? "" : "Raji-Win64-Shipping.exe";
@@ -4237,6 +4242,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (caso == 1 || caso == 8) g.automatico = "Flujo 85 % · sin modo rendimiento · probado solo";
     if (caso == 8 || caso == 9) g.lsfg = false, g.enJuego = true, g.puesta = true;
     if (caso == 9) g.automatico = "probando Flujo 75 % · sin modo rendimiento (3 de 4)…";
+    if (caso == 11) caso = 10, g.generador = false;   /* (1.98) 11 = over a video without MAKO FG: only the upscaling */
     if (caso == 10) g.video = true, g.videoPuesta = true, g.videoMult = 3, g.exe.clear(), g.lsfg = false, g.reescala = true, g.reescalaDicho = "1080p → 3840×2160 · FSR 1", g.reescalaFinal = 0;
   }
   /* (v1.18) ODYSSEYVK_HUD_FG_CUENTA=reales,generados: what MAKO's counter gives in the FPS box */
@@ -6642,7 +6648,7 @@ static int cmdServe(int argc, char **argv) {
   double tarjetaAvisoT = 0.0;
   double avisoCuenta = 0.0;     /* (v1.12) > 0: the notice closes by itself after those seconds, with the count on the button */
   std::string hijoApp;          /* the application of the session in progress */
-  int visorEscondidas = 0;      /* how many times a game sent the viewer behind in this session */
+  int visorEscondidas = 0;      /* how many times a game sent the viewer behind in this session; -1: «El juego tapa el 3D» was already told */
   /* v1.07: the notice's text is kept as a recipe (the Spanish texts and their data), not already translated: if the
      language is changed with the card up, it is written again in the new one. Before, «了解» came out on the button and the
      title and the lines stayed in Spanish. */
@@ -7600,16 +7606,10 @@ static int cmdServe(int argc, char **argv) {
                its top layer, above even those with «fixed on top», and the viewer cannot be activated (it would take the
                keyboard and the mouse away from the game). MEASURED with Cyberpunk and with gamescope (26 Nov 00:22): the
                viewer brought back twice per session and the game always in front. The way out is for the game to go
-               borderless: it is announced with the card the second time. */
-            /* (v1.12) it closes by itself after 4 s, with the count on the button (Rodolfo: «autoclose this game covers the
-               3d warning, 4 second countdown»): it covered the game until Entendido was pressed */
-            if (esJuego(hijoApp) && ++visorEscondidas == 2)
-              mostrarAviso([](std::string &t, std::vector<std::string> &l) {
-                t = idioma::tr("El juego tapa el 3D");
-                l = {idioma::tr("A pantalla completa exclusiva el escritorio pone al juego sobre el visor."),
-                     idioma::tr("Ponlo en ventana sin bordes (borderless): así el 3D se ve encima."),
-                     idioma::tr("Con gamescope igual: también tiene que ir sin bordes.")};
-              }, now, 4.0);
+               borderless: the card says so. (1.98) Not from here any more: the viewer can be sent behind for other reasons
+               with a borderless game, and the card came out over a 3D that was seen (Rodolfo: «si el juego no tapa el 3d no
+               muestres el de tapa el 3d»). Once it is back, the stacking order says whether the game is really above it */
+            if (esJuego(hijoApp) && visorEscondidas >= 0) ++visorEscondidas;
             if (!avisoAparecerHecho) {
               avisoAparecerHecho = true;
               std::printf("[ventana] %s\n", pudo
@@ -7637,22 +7637,29 @@ static int cmdServe(int argc, char **argv) {
              it for 2 s it is announced as before */
           if (!nuestra) {
             WindowInfo vid;
-            bool tapado = false;
+            bool tapado = false, seen = false;   /* `seen`: the stacking order came and has both windows */
             if (wm.find(hijoUuid, vid) && vid.active() && vid.fullscreen() && !vid.minimized()) {
               std::vector<std::string> orden;
               tapado = true;
               if (wm.stackingOrder(&orden, nullptr)) {
                 const auto pv = std::find(orden.begin(), orden.end(), visor.uuid), pj = std::find(orden.begin(), orden.end(), vid.uuid);
-                if (pv != orden.end() && pj != orden.end()) tapado = pj > pv;
+                if (pv != orden.end() && pj != orden.end()) tapado = pj > pv, seen = true;
               }
             }
-            if (!tapado) {
+            /* (1.98) a game: only when it is SEEN above the viewer for 2 s in a row. Before, without the stacking order (the compositor
+               does not always finish sending it) it was taken as covering, and the card came out over a 3D that was seen */
+            if (!tapado || (esJuego(hijoApp) && !seen)) {
               tapadoDesde = 0.0;
             } else {
               if (tapadoDesde <= 0.0) tapadoDesde = now;
               if (esJuego(hijoApp)) {
-                if (now - tapadoDesde >= 2.0 && visorEscondidas < 2) {
-                  visorEscondidas = 2;
+                if (now - tapadoDesde >= 2.0 && visorEscondidas >= 0) {
+                  std::printf("[ventana] the game has been above the viewer for %.1f s (sent behind %d time(s)): «El juego tapa el 3D»\n",
+                              now - tapadoDesde, visorEscondidas);
+                  std::fflush(stdout);
+                  visorEscondidas = -1;
+                  /* (v1.12) it closes by itself after 4 s, with the count on the button (Rodolfo: «autoclose this game covers the
+                     3d warning, 4 second countdown») */
                   mostrarAviso([](std::string &t, std::vector<std::string> &l) {
                     t = idioma::tr("El juego tapa el 3D");
                     l = {idioma::tr("A pantalla completa exclusiva el escritorio pone al juego sobre el visor."),
