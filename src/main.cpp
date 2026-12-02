@@ -7002,6 +7002,15 @@ struct PadDesk {
   }
 };
 
+/* (2.0) the settings panels the service opened (the tray, its shortcut, the controller's central button): collected once closed. They
+   stayed as <defunct> under the service (seen on 1 Dec: three from the central button, at 21:46 and 21:48) */
+static std::vector<pid_t> g_panelsOpened;
+static void reapPanels() {
+  for (size_t k = 0; k < g_panelsOpened.size();)
+    if (::waitpid(g_panelsOpened[k], nullptr, WNOHANG) != 0) g_panelsOpened.erase(g_panelsOpened.begin() + (long)k);
+    else k++;
+}
+
 /* (2.0) something in front reads the controller itself: a Steam game, gamescope, or Steam's Big Picture (Steam at full screen) */
 static bool padDeskBusy(const WindowMonitor &wm) {
   for (const WindowInfo &w : wm.windows()) {
@@ -7220,6 +7229,7 @@ static int cmdServe(int argc, char **argv) {
       else execPanelDeAjustes({});
       ::_exit(127);
     }
+    if (p > 0) g_panelsOpened.push_back(p);
     std::printf("[bandeja] %s: the settings panel\n", como);
     std::fflush(stdout);
   };
@@ -7904,6 +7914,7 @@ static int cmdServe(int argc, char **argv) {
       padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;   /* (the panel takes the controller while it is open) */
       static PadDeskHints padHints;
       padHints.step(padDesk, now, cfg.pantalla);
+      reapPanels();
       for (int taps = padDesk.guide.exchange(0); taps > 0; taps--)
         if (hijo <= 0 && now - panelSeen > 1.0) {
           const pid_t p = ::fork();
@@ -7912,6 +7923,7 @@ static int cmdServe(int argc, char **argv) {
             execPanelDeAjustes({"--mando", "--juegos"});
             ::_exit(127);
           }
+          if (p > 0) g_panelsOpened.push_back(p);
           panelSeen = now;
           std::printf("[mando] central button with no session: the hub (the settings panel, with the controller)\n");
           std::fflush(stdout);
