@@ -6942,6 +6942,7 @@ static void devolverPanelHuerfano(const char *motivo) {
    takes a second and a half) so as not to stop the loop. */
 struct LucesServe {
   std::atomic<bool> ocupado{false};
+  bool seco = false;                /* (2.4.1) `ctl edgesync vigia --seco`: it says what it would send, without the monitor */
   std::atomic<bool> fallo{false};   /* the settings' order could not be carried out: the loop says so */
   int pedido = -1;                  /* -1 nothing; 0 off; 1 on */
   bool conAviso = false;
@@ -6969,10 +6970,22 @@ struct LucesServe {
       if (!sesion && quiere == "si") pedir(true, now + 4.0, false, "on leaving the 3D");
     }
     if (pedido < 0 || now < desde || ocupado.load()) return;
+    /* (2.4.1) and not while a 3D session is on, unless it was asked for in the settings. The one «at the start» (6 s after the service) and
+       the one «on leaving the 3D» (4 s after a video) came with Full 3D mode already on, which starts with the service and comes back 3 s
+       after a video: MEASURED on 2 Dec, each DDC read with the viewer on held the Odyssey's picture 50 to 135 ms (28 of the day's 40 stalls;
+       one read by hand, 7 frames of up to 49 ms), the blink of the whole screen on coming back from a video (Rodolfo: «un parpadeo
+       extraño», «toda la pantalla»). And every time it was already on: the monitor keeps it. It waits for the session to end */
+    if (sesion && !conAviso) return;
     const bool encender = pedido == 1, avisar = conAviso;
     const std::string por = motivo;
     pedido = -1, conAviso = false;
     ocupado.store(true);
+    if (seco) {
+      std::printf("[edgesync] %s: it would look at the monitor and turn it %s (dry: nothing sent)\n", por.c_str(), encender ? "on" : "off");
+      std::fflush(stdout);
+      ocupado.store(false);
+      return;
+    }
     std::thread([this, encender, avisar, por] {
       std::string err, hecho;
       ddc::luces::Estado e;
@@ -6993,11 +7006,12 @@ struct LucesServe {
 };
 static LucesServe g_luces;
 
-/* (v1.65) `ctl edgesync vigia [--segundos N] [--sesion A,B]`: EdgeSync's part of the service, alone. It reads serve.conf as the service does
+/* (v1.65) `ctl edgesync vigia [--segundos N] [--sesion A,B] [--seco]` ((2.4.1) --seco: without the monitor): EdgeSync's part of the service, alone. It reads serve.conf as the service does
    and sends the monitor the same it would send (it is the same code), without windows or cards: to test it without
    starting another service. `--sesion A,B` fakes a 3D session between seconds A and B. */
 static int cmdEdgeSyncVigia(int argc, char **argv) {
   const std::string seg = flag(argc, argv, "--segundos"), ses = flag(argc, argv, "--sesion");
+  for (int i = 0; i < argc; i++) if (!std::strcmp(argv[i], "--seco")) g_luces.seco = true;   /* (2.4.1) without the monitor */
   const double tope = seg.empty() ? 60.0 : std::max(1.0, std::atof(seg.c_str()));
   double sesA = -1.0, sesB = -1.0;
   if (!ses.empty() && std::sscanf(ses.c_str(), "%lf,%lf", &sesA, &sesB) != 2) sesA = sesB = -1.0;

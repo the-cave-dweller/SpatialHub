@@ -69,6 +69,19 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   la pantalla completa **no está probada**; tampoco en tu escritorio.
 
 
+### EdgeSync ya no frena la imagen al volver de un vídeo
+
+- Rodolfo, al volver de un vídeo a Full 3D: «un parpadeo extraño», «toda la pantalla». MEDIDO en su registro del día: cada vez que el
+  servicio lee EdgeSync en el monitor por DDC/CI con el visor encendido, la imagen del Odyssey se frena 50-135 ms (28 de los 40 tramos
+  de 5 s con tirones). Una sola lectura a mano lo confirmó: 7 cuadros de hasta 49 ms, y ninguno en los tramos de antes y de después.
+  EdgeSync ya evitaba hablar con el monitor durante el 3D, pero dos lecturas se le escapaban: la del arranque del servicio (a los 6 s;
+  Full 3D arranca en el primero) y la de «al salir del 3D» (a los 4 s de un vídeo; Full 3D vuelve a los 3). Y todas decían «ya estaba
+  encendido»: el monitor lo recuerda.
+- **Ahora esas lecturas automáticas esperan a que no haya sesión 3D.** Lo que cambies tú en el panel se aplica al momento, como antes.
+  Si un día las luces se quedan apagadas con Full 3D puesto, el interruptor del panel las enciende.
+- PROBADO sin el monitor (`ctl edgesync vigia --seco`, nuevo): con una sesión de 3 a 12 s no sale nada durante ella y queda una
+  sola lectura, a los 16 s; sin sesión, a los 6 s; un cambio del panel en plena sesión, al momento (5,4 s).
+
 ### `install.sh` ya no ofrece instalar lo que ya tienes
 
 - Rodolfo, instalando la 2.4.1: «faltan para compilar» sin ningún nombre detrás, y la lista entera para `pacman -S --needed
