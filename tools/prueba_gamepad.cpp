@@ -6,6 +6,7 @@
 #include "gamepad.h"
 #include "pad_focus.h"
 #include "pad_profiles.h"
+#include "pad_launcher.h"
 
 #include <cstdio>
 
@@ -22,6 +23,19 @@ static int count(const std::vector<pad::Event> &ev, pad::Button b, pad::Event::K
 }
 
 int main() {
+  {
+    using padlauncher::Action;
+    padlauncher::State wheel{true, false, false, Action::None};
+    check(wheel.aim(0, -1) == Action::Hub && wheel.aim(1, 0) == Action::Effects && wheel.aim(-1, 1) == Action::Debug &&
+          wheel.aim(0, 1) == Action::Desktop, "the wheel's desktop actions occupy their fixed directions");
+    check(wheel.aim(-1, 0) == Action::None && wheel.aim(1, -1) == Action::None, "desktop does not select the hidden Steam or pill actions");
+    wheel.media = true;
+    check(wheel.aim(1, -1) == Action::Pill && wheel.aim(-1, 0) == Action::None, "video has the pill without Steam");
+    wheel.steam = true;
+    wheel.selected = wheel.aim(-1, 0);
+    check(wheel.selected == Action::Steam && wheel.aim(0.1f, 0) == Action::Steam && wheel.aim(1, 1) == Action::None,
+          "Steam has its own slot, and a selected action stays highlighted in the dead zone");
+  }
   {
     padprofiles::Profiles profiles;
     profiles[padprofiles::Video].bind(pad::LT, pad::LB);

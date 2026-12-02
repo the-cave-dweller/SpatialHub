@@ -1635,6 +1635,12 @@ T = {
 "Perfil guardado": ("Profile saved", "Profil enregistré", "Profil gespeichert", "配置已保存", "プロファイルを保存しました"),
 "Menú": ("Menu", "Menu", "Menü", "菜单", "メニュー"),
 "El hub está esperando el control del mando": ("Waiting for the hub to take control of the gamepad", "Le hub attend de prendre le contrôle de la manette", "Der Hub wartet auf Zugriff auf das Gamepad", "等待中心接管手柄", "ハブがゲームパッドの操作権を取得するまで待機中"),
+"Pastilla": ("Pill", "Pastille", "Leiste", "快捷栏", "操作バー"),
+"Volver al escritorio": ("Back to desktop", "Retour au bureau", "Zurück zum Desktop", "返回桌面", "デスクトップに戻る"),
+"Depuración": ("Debug", "Débogage", "Diagnose", "调试", "デバッグ"),
+"Mueve el stick izquierdo": ("Move the left stick", "Bougez le stick gauche", "Linken Stick bewegen", "移动左摇杆", "左スティックで選択"),
+"A para elegir · B para volver": ("A to choose · B to go back", "A pour choisir · B pour revenir", "A zum Auswählen · B zurück", "A 选择 · B 返回", "A で選択 · B で戻る"),
+"B para elegir · A para volver": ("B to choose · A to go back", "B pour choisir · A pour revenir", "B zum Auswählen · A zurück", "B 选择 · A 返回", "B で選択 · A で戻る"),
 }
 
 from traducciones_ru import RU

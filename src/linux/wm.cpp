@@ -476,6 +476,13 @@ bool WindowMonitor::setState(const std::string &uuid, uint32_t flags, bool on, s
   return true;
 }
 
+bool WindowMonitor::showDesktop() {
+  if (!d->mgr) return false;
+  org_kde_plasma_window_management_show_desktop(d->mgr, ORG_KDE_PLASMA_WINDOW_MANAGEMENT_SHOW_DESKTOP_ENABLED);
+  flush();
+  return true;
+}
+
 bool WindowMonitor::close(const std::string &uuid, std::string *err) {
   if (!d->mgr) {
     if (err) *err = "el compositor no ofrece el protocolo de ventanas";

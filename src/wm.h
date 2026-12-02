@@ -78,6 +78,7 @@ public:
      leave the video full screen before the session and to remove a test window without killing the application. */
   bool setState(const std::string &uuid, uint32_t flags, bool on, std::string *err = nullptr);
   bool close(const std::string &uuid, std::string *err = nullptr);
+  bool showDesktop();
 
   /* Moves a window to the output given by name ("DP-4"). Without this KWin returns the minimised window wherever it
      likes, and the weave needs THAT output pixel by pixel. */

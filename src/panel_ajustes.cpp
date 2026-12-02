@@ -59,9 +59,11 @@
 #include "vkui.h"
 #include "util.h"
 #include "viewer.h"
+#include "virtual_input.h"
 #include "depth.h"
 #include "weave.h"
 #include <GLFW/glfw3.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <csignal>
 #include <deque>
@@ -96,6 +98,113 @@ static void alCerrarPanel(int) { g_cierraPanel = 1; }
 static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcut, with the panel already open */
 static void onWakePanel(int) { g_wakePanel = 1; }
 
+static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool &wheelVisible) {
+  using padlauncher::Action;
+  Hud::State &st = overlay.hud().state();
+  st.padConfirmEast = prefs::leer().mandoDerecha;
+  WindowMonitor windows;
+  WindowInfo steamWindow;
+  VirtualInput steamKeys;
+  if (windows.open(nullptr) && game) {
+    for (const auto &window : windows.windows()) {
+      if (window.active() && !handover::steamIdOf(window.appId, window.pid, 0).empty()) {
+        steamWindow = window;
+        break;
+      }
+    }
+    if (steamWindow.uuid.empty()) {
+      const auto state = ajuste::leerEstadoHub();
+      const auto capture = state.find("ventana");
+      if (capture != state.end()) {
+        WindowInfo window;
+        if (windows.find(capture->second, window) && !handover::steamIdOf(window.appId, window.pid, 0).empty()) steamWindow = window;
+      }
+    }
+    if (!steamWindow.uuid.empty()) steamKeys.open(nullptr);
+  }
+  auto clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  const double opened = clock();
+  st.padLauncher = {true, media, !steamWindow.uuid.empty(), Action::None};
+  overlay.showAsk({}, {});
+  wheelVisible = overlay.askVisible();
+  if (!wheelVisible) {
+    st.padLauncher = {};
+    return Action::None;
+  }
+
+  Gamepads pads;
+  pads.leftStickArrows(false);
+  pads.confirmEast(st.padConfirmEast);
+  pads.grab(true);
+  pad::GuideTap guide;
+  Action action = Action::None, pressed = Action::None;
+  bool centered = false, done = false;
+  while (!g_cierraPanel && !g_wakePanel && !done && overlay.askVisible() && !overlay.conexionCaida()) {
+    overlay.waitAndDispatch(12);
+    std::vector<pad::Event> events;
+    pads.poll(clock(), events);
+    if (pads.count() == 0 && clock() - opened > 0.5) break;
+    float x = 0.0f, y = 0.0f;
+    pads.leftStick(&x, &y);
+    if (std::hypot(x, y) < 0.22f) centered = true;
+    const Action next = centered ? st.padLauncher.aim(x, y) : Action::None;
+    if (next != st.padLauncher.selected) {
+      st.padLauncher.selected = next;
+      overlay.dirty();
+    }
+    for (const auto &event : events) {
+      if (guide.step(event) || (event.button == pad::B && event.kind == pad::Event::Release)) {
+        done = true;
+        break;
+      }
+      if (event.button != pad::A) continue;
+      if (event.kind == pad::Event::Press) pressed = next;
+      if (event.kind == pad::Event::Release && pressed != Action::None) {
+        action = pressed;
+        done = true;
+        break;
+      }
+    }
+  }
+  overlay.hideAsk();
+  overlay.dispatchPending();
+  st.padLauncher = {};
+  if (!g_cierraPanel) {
+    std::vector<pad::Event> tail;
+    for (const double until = clock() + 0.45; !pads.idle() && clock() < until; ) {
+      overlay.waitAndDispatch(10);
+      pads.poll(clock(), tail);
+      tail.clear();
+    }
+  }
+  pads.grab(false);
+  if (g_cierraPanel || g_wakePanel) return Action::None;
+  if (action == Action::Desktop) {
+    std::string error;
+    if (media && !ajuste::escribir({}, {}, {{"mando_escritorio", "si"}}, &error))
+      std::fprintf(stderr, "[gamepad] could not leave the viewer: %s\n", error.c_str());
+    windows.showDesktop();
+  } else if (action == Action::Pill) {
+    std::string error;
+    if (!ajuste::escribir({}, {}, {{"mando_pastilla", "si"}}, &error))
+      std::fprintf(stderr, "[gamepad] could not open the pill: %s\n", error.c_str());
+  } else if (action == Action::Steam && steamKeys.isOpen()) {
+    windows.setState(steamWindow.uuid, WindowInfo::Active, true);
+    for (const double until = clock() + 0.30; clock() < until; ) {
+      windows.waitAndDispatch(20);
+      WindowInfo current;
+      if (!windows.find(steamWindow.uuid, current)) break;
+      if (!current.active() || clock() - opened < 0.14) continue;
+      steamKeys.key(KEY_LEFTSHIFT, true);
+      steamKeys.tap(KEY_TAB);
+      steamKeys.key(KEY_LEFTSHIFT, false);
+      windows.waitAndDispatch(35);
+      break;
+    }
+  }
+  return action;
+}
+
 int cmdAjustes(int argc, char **argv) {
   const std::string rutaPid = ajuste::rutaPanel();
   {
@@ -119,6 +228,7 @@ int cmdAjustes(int argc, char **argv) {
   }
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   bool videoEffectsPage = false, gameEffectsPage = false;
+  bool padWheel = false, wheelMedia = false, wheelGame = false, debugDirect = false, desktopEffectsAsked = false;
   std::string effectsGame;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --desde N: with a page (Efectos, Fondos), where its way back leads */
@@ -129,6 +239,9 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--grande") forzarGrande = true;   /* to try the 3D's size without a video */
     else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
     else if (a == "--mando") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
+    else if (a == "--mando-circular") padWheel = fromPad = true;
+    else if (a == "--circular-multimedia") wheelMedia = true;
+    else if (a == "--circular-juego") wheelGame = true;
     else if (a == "--video-effects") videoEffectsPage = true;
     else if (a == "--game-effects" && i + 1 < argc) {
       gameEffectsPage = true;
@@ -149,7 +262,6 @@ int cmdAjustes(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
   };
-  const bool effectsPage = videoEffectsPage || gameEffectsPage;
   const double tA0 = relojA();
   double msArranque = -1.0;
   {
@@ -201,6 +313,32 @@ int cmdAjustes(int argc, char **argv) {
     std::fprintf(f, "%ld\n", (long)::getpid());
     std::fclose(f);
   }
+  if (padWheel) {
+    using padlauncher::Action;
+    bool wheelVisible = false;
+    const Action action = runPadLauncher(ov, wheelMedia, wheelGame, wheelVisible);
+    if (action != Action::Hub && action != Action::Effects && action != Action::Debug) {
+      ::unlink(rutaPid.c_str());
+      return wheelVisible || g_cierraPanel ? 0 : 1;
+    }
+    if (g_cierraPanel || g_wakePanel) {
+      ::unlink(rutaPid.c_str());
+      return 0;
+    }
+    desdePastilla = false;
+    if (action == Action::Hub) {
+      enJuegos = wheelGame;
+      pestanaPedida = wheelGame ? 1 : 0;
+    }
+    if (action == Action::Effects || action == Action::Debug) {
+      debugDirect = action == Action::Debug;
+      if (debugDirect && !wheelMedia) pestanaPedida = 0;
+      else if (wheelGame) gameEffectsPage = true;
+      else if (wheelMedia) videoEffectsPage = true;
+      else desktopEffectsAsked = true, pestanaPedida = 5, prefs::efectosDe(efectos::kDesktop);
+    }
+  }
+  const bool effectsPage = videoEffectsPage || gameEffectsPage;
   /* with a 3D video underneath the panel is seen through the lens: at double size, like the pill */
   const auto hub = ajuste::leerEstadoHub();
   const auto ses = hub.find("sesion");
@@ -276,6 +414,7 @@ int cmdAjustes(int argc, char **argv) {
     const auto vp = e.find("ver_profundidad");
     st.depuracion = vp != e.end() && vp->second == "si";
   }
+  if (debugDirect && !wheelMedia) st.depuracion = true;
   /* (v1.16) inside a game (or with a 3D session) the tabs are seen, but Integraciones goes grey and in Juegos only the
      current game comes out in colour (Rodolfo: «si muestra el boton de juegos e integraciones, pero integraciones en gris,
      que juegos deje entrar pero solo se vea de color el juego actual»). Before, with a 3D session, Juegos did not come out.
@@ -332,8 +471,8 @@ int cmdAjustes(int argc, char **argv) {
          video»). And the covers, without the icon that leads to that game's effects: they are adjusted with the game in
          front */
       for (size_t p : {(size_t)4, (size_t)5})
-        if (st.pestanaGris.size() > p) st.pestanaGris[p] = true;
-      if (st.pestana == 4 || st.pestana == 5) st.pestana = st.halves ? 3 : 1;
+        if (!(p == 5 && desktopEffectsAsked) && st.pestanaGris.size() > p) st.pestanaGris[p] = true;
+      if (st.pestana == 4 || (st.pestana == 5 && !desktopEffectsAsked)) st.pestana = st.halves ? 3 : 1;
       for (std::vector<Hud::ItemPanel> *list : {&st.items, &st.games})
         for (Hud::ItemPanel &it : *list)
           if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
@@ -391,14 +530,14 @@ int cmdAjustes(int argc, char **argv) {
         if (w.uuid == ven->second && sesionDeJuego) juegoUuid = w.uuid, juegoApp = w.appId;
     if (!juegoActual.empty()) std::printf("[ajustes] dentro del juego %s: Integraciones en gris y en Juegos solo el suyo\n", juegoActual.c_str());
     if (videoEffectsPage) juegoActual.clear(), juegoUuid.clear(), juegoApp.clear();
-    if (gameEffectsPage) juegoActual = effectsGame;
+    if (gameEffectsPage && !effectsGame.empty()) juegoActual = effectsGame;
     prefs::juegoDelPanel(juegoActual);   /* (v1.18) the effects tab offers its own */
     /* (v1.18) the viewer, underneath, paints the effects view: over a game and, now, over a video (which carries its own:
        the Efectos tab then opens on the videos') */
-    st.vistaEnVivo = haySesion || effectsPage;
+    st.vistaEnVivo = haySesion || (effectsPage && (!padWheel || wheelMedia));
     sobreVideoPanel = !gameEffectsPage && (videoEffectsPage || (haySesion && juegoActual.empty() && !sesionDeJuego));
     if (sobreVideoPanel) prefs::efectosDe(efectos::kVideos);
-    else if (gameEffectsPage) prefs::efectosDe(effectsGame.empty() ? "*" : effectsGame);
+    else if (gameEffectsPage) prefs::efectosDe(juegoActual.empty() ? "*" : juegoActual);
     prefs::sobreVideo(sobreVideoPanel);
     st.videoEffects = sobreVideoPanel;
   }
@@ -455,6 +594,10 @@ int cmdAjustes(int argc, char **argv) {
   const bool firstInColumn = st.marco && !st.marcoVentana && (st.pestana == 5 || st.pestana == 6);
   if (firstInColumn) {
     st.vistaEfectos = st.vistaEfectos || st.pestana == 5, st.vistaFondos = st.pestana == 6;
+    if (debugDirect && st.pestana == 5 && st.vistaEnVivo && !shaderhub::rendimiento()) {
+      st.vistaProfundidad = true;
+      ajuste::escribir({}, {}, {{"ver_profundidad", "1"}}, nullptr);
+    }
     rellenar();
   }
   hubvisibility::Presence hubPresence;
@@ -1231,7 +1374,7 @@ int cmdAjustes(int argc, char **argv) {
         const double tPull = reloj(), dtPull = padPullAt >= 0.0 ? std::min(0.05, tPull - padPullAt) : 0.0;
         padPullAt = tPull;
         const float pull = (rt > 0.08f ? rt : 0.0f) - (lt > 0.08f ? lt : 0.0f);
-        const bool compareEffects = (effectsPage || sobreVideoPanel) && st.pestana == 5 && ov.hud().vistaClase() >= 0;
+        const bool compareEffects = st.pestana == 5 && ov.hud().vistaClase() >= 0;
         if (compareEffects && pull != 0.0f && dtPull > 0.0) {
           if (ov.hud().movePreviewSplit(pull * (float)dtPull * 0.85f)) {
             previewMoved = true;
