@@ -240,6 +240,33 @@ inline std::vector<IdleFix> idleFixes(const KdeIdle &k, int first) {
   return f;
 }
 inline double idleValue(const KdeIdle &k, const std::string &what) { return what == "lock" ? k.lock : what == "dim" ? k.dim : k.off; }
+/* (2.0) the panel's minutes, with an arrow on each side (Rodolfo: «que el usuario pueda escribir o dar click a flechitas de cada lado para los
+   minutos, no tiene sentido usar tanto espacio»): the next one along `seq`, in the order of the arrows (0, never, at its end if it is there),
+   going `dir` (-1 down, +1 up); -1 if there is none that way. One that is not in it goes to the nearest on that side */
+inline int stepIn(const std::vector<int> &seq, int now, int dir) {
+  const auto it = std::find(seq.begin(), seq.end(), now);
+  if (it != seq.end()) {
+    const long i = (long)(it - seq.begin()) + dir;
+    return i < 0 || i >= (long)seq.size() ? -1 : seq[(size_t)i];
+  }
+  if (now <= 0) return -1;
+  if (dir > 0) {
+    for (int m : seq)
+      if (m > now || m == 0) return m;
+  } else {
+    for (auto r = seq.rbegin(); r != seq.rend(); ++r)
+      if (*r > 0 && *r < now) return *r;
+  }
+  return -1;
+}
+/* the lock's and the screen's: KDE's minutes after the first screen saver, and never */
+inline std::vector<int> idleSteps(double kde, int first) {
+  std::vector<int> seq;
+  for (int m : idleChoices(kde))
+    if (m > first) seq.push_back(m);
+  seq.push_back(0);
+  return seq;
+}
 
 /* ---- what touches the system (src/linux/screensavers.cpp) ---- */
 Choice of(const std::string &key);

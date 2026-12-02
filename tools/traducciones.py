@@ -1512,6 +1512,9 @@ T = {
 "El mismo valor que en los ajustes de KDE, para toda la sesión. Antes que el salvapantallas no puede ir": ("The same value as in KDE's settings, for the whole session. It cannot come before the screen saver", "La même valeur que dans les réglages de KDE, pour toute la session. Elle ne peut pas venir avant l'économiseur", "Derselbe Wert wie in den KDE-Einstellungen, für die ganze Sitzung. Er kann nicht vor dem Bildschirmschoner kommen", "与 KDE 设置中的值相同，适用于整个会话。不能早于屏保", "KDE の設定と同じ値で、セッション全体に適用されます。スクリーンセーバーより前にはできません"),
 "Cambiado también en los ajustes de KDE": ("Also changed in KDE's settings", "Modifié aussi dans les réglages de KDE", "Auch in den KDE-Einstellungen geändert", "也已在 KDE 设置中更改", "KDE の設定でも変更しました"),
 "No se pudo cambiar en KDE: {}": ("It could not be changed in KDE: {}", "Impossible de le changer dans KDE : {}", "Konnte in KDE nicht geändert werden: {}", "无法在 KDE 中更改：{}", "KDE で変更できませんでした：{}"),
+# (2.0) the arrows on each side of the minutes: the same everywhere, in the table so that the font's atlas has them
+"‹": ("‹", "‹", "‹", "‹", "‹"),
+"›": ("›", "›", "›", "›", "›"),
 }
 
 from traducciones_ru import RU

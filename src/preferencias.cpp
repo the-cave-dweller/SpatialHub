@@ -4911,6 +4911,21 @@ static int firstSaverOn() {
   return screensavers::firstOn(each);
 }
 static std::string minutesLabel(int m) { return m < 60 || m % 60 ? idioma::trf("{} min", {std::to_string(m)}) : idioma::trf("{} h", {std::to_string(m / 60)}); }
+/* (2.0) a value with an arrow on each side, ‹ 10 min ›, out of an options row of three: 0 goes down, 2 goes up, and an arrow with nothing that way
+   is grey. Rodolfo: «que el usuario pueda escribir o dar click a flechitas de cada lado para los minutos, no tiene sentido usar tanto espacio» */
+static Hud::ItemPanel stepper(const std::string &label, const std::string &value, bool down, bool up, const std::string &help) {
+  Hud::ItemPanel it;
+  it.tipo = Hud::ItemPanel::Opciones, it.rotulo = label;
+  it.opciones = {idioma::tr("‹"), value, idioma::tr("›")};   /* in the table, so that the font's atlas has them */
+  it.estadosOpc = {down ? 0 : 2, 0, up ? 0 : 2};
+  it.elegido = 1, it.ayuda = help;
+  return it;
+}
+static std::vector<int> afterSteps(int now) {   /* «Empieza a los»: its minutes, and one from the file that is not among them */
+  std::vector<int> seq = screensavers::minutes();
+  if (now > 0 && std::find(seq.begin(), seq.end(), now) == seq.end()) seq.insert(std::upper_bound(seq.begin(), seq.end(), now), now);
+  return seq;
+}
 static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   auto put = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -4993,34 +5008,19 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     hideSaver();
     return;
   }
-  Hud::ItemPanel after;
-  after.tipo = Hud::ItemPanel::Opciones, after.rotulo = idioma::tr("Empieza a los");
-  after.elegido = -1;
-  for (size_t k = 0; k < screensavers::minutes().size(); k++) {
-    const int m = screensavers::minutes()[k];
-    after.opciones.push_back(m < 60 ? idioma::trf("{} min", {std::to_string(m)}) : idioma::trf("{} h", {std::to_string(m / 60)}));
-    if (m == s.after) after.elegido = (int)k;
+  {
+    const std::vector<int> seq = afterSteps(s.after);
+    put(stepper(idioma::tr("Empieza a los"), minutesLabel(s.after), screensavers::stepIn(seq, s.after, -1) > 0, screensavers::stepIn(seq, s.after, 1) > 0, ""), "saver_after");
   }
-  narrow(after);
-  put(after, "saver_after");
   {   /* (2.0) KDE's lock and screen off: the very values of KDE's settings, for the whole session (screensavers.h) */
     const screensavers::KdeIdle k = screensavers::kdeIdle();
     const int first = firstSaverOn();
     auto row = [&](const std::string &name, bool on, double minutes, const char *id) {
-      Hud::ItemPanel it;
-      it.tipo = Hud::ItemPanel::Opciones, it.rotulo = name;
-      it.opciones.push_back(idioma::tr("Nunca"));
-      it.estadosOpc.push_back(0);
-      it.elegido = on ? -1 : 0;
-      const std::vector<int> list = screensavers::idleChoices(minutes);
-      for (size_t n = 0; n < list.size(); n++) {
-        it.opciones.push_back(minutesLabel(list[n]));
-        it.estadosOpc.push_back(list[n] <= first ? 2 : 0);   /* not before the screen saver: it would cover it */
-        if (on && screensavers::sameMinutes(minutes, list[n])) it.elegido = (int)n + 1;
-      }
-      it.ayuda = idioma::tr("El mismo valor que en los ajustes de KDE, para toda la sesión. Antes que el salvapantallas no puede ir");
-      narrow(it);
-      put(it, id);
+      const std::vector<int> seq = screensavers::idleSteps(minutes, first);
+      const int now = on ? (int)std::lround(minutes) : 0;
+      put(stepper(name, now > 0 ? minutesLabel(now) : std::string(idioma::tr("Nunca")), screensavers::stepIn(seq, now, -1) >= 0, screensavers::stepIn(seq, now, 1) >= 0,
+                  idioma::tr("El mismo valor que en los ajustes de KDE, para toda la sesión. Antes que el salvapantallas no puede ir")),
+          id);
     };
     row(idioma::tr("Bloqueo"), k.lockOn, k.lock, "saver_lock");
     row(idioma::tr("Apagar la pantalla"), k.offOn, k.off, "saver_off");
@@ -5179,9 +5179,10 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
   if (id == "saver_lock" || id == "saver_off") {   /* (2.0) KDE's own value, for the whole session */
     const bool lock = id == "saver_lock";
     const screensavers::KdeIdle k = screensavers::kdeIdle();
-    const std::vector<int> list = screensavers::idleChoices(lock ? k.lock : k.off);
     const int first = firstSaverOn();
-    const int minutes = sub <= 0 ? 0 : (size_t)(sub - 1) < list.size() ? list[(size_t)(sub - 1)] : -1;
+    const bool on = lock ? k.lockOn : k.offOn;
+    const double kde = lock ? k.lock : k.off;
+    const int minutes = sub == 0 || sub == 2 ? screensavers::stepIn(screensavers::idleSteps(kde, first), on ? (int)std::lround(kde) : 0, sub == 0 ? -1 : 1) : -1;
     if (minutes < 0 || (minutes > 0 && minutes <= first)) return false;
     const bool ok = screensavers::setKdeIdle(lock ? "lock" : "off", minutes, first, &err);
     if (notice) *notice = ok ? std::string(idioma::tr("Cambiado también en los ajustes de KDE")) : idioma::trf("No se pudo cambiar en KDE: {}", {err});
@@ -5198,9 +5199,10 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
     return true;
   }
   if (id == "saver_on") c.on = !c.on;
-  else if (id == "saver_after") {
-    if (sub < 0 || (size_t)sub >= screensavers::minutes().size()) return false;
-    c.after = screensavers::minutes()[(size_t)sub];
+  else if (id == "saver_after") {   /* its arrows: 0 down, 2 up */
+    const int m = sub == 0 || sub == 2 ? screensavers::stepIn(afterSteps(c.after), c.after, sub == 0 ? -1 : 1) : -1;
+    if (m <= 0) return false;
+    c.after = m;
   } else if (id == "saver_kind") {
     const wallpaper::Choice w = wallpaper::of(key);
     if (sub == 1 && !(w.on && w.mode == wallpaper::kVideo)) return false;   /* (2.0) in grey: in the column's list it can be picked */

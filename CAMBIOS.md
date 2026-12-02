@@ -99,6 +99,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     pantalla. Apunta lo que había y lo devuelve cuando ya no hace falta: al apagar el salvapantallas o Fondos, y al
     desinstalar. Lo que el usuario cambie en KDE o en el panel se respeta y no se devuelve. Lo mira al cambiar algo y cada
     medio minuto, y solo escribe cuando hay que mover algo. KDE sigue bloqueando y apagando por sí mismo.
+  - **Con flechas**: Rodolfo, «que el usuario pueda escribir o dar click a flechitas de cada lado para los minutos, no tiene
+    sentido usar tanto espacio». «Empieza a los», «Bloqueo» y «Apagar la pantalla» ya no son filas de siete u ocho botones,
+    sino un valor con una flecha a cada lado: **‹ 10 min ›**. La de la izquierda baja y la de la derecha sube; **«Nunca»** va
+    después de 2 h, y la flecha que no tiene adónde ir sale en gris. Valen el ratón, el teclado y el mando, como cualquier
+    fila de opciones. «‹» y «›» van en la tabla de traducciones para que la fuente los tenga. FALTA escribir el número: eso
+    pide un control nuevo en la interfaz (`vkui.cpp`), que la rama del mando también está cambiando.
   - Optimizado («recuerda optimizar»): lo de KDE se vuelve a leer solo si cambió alguno de sus archivos, `kwriteconfig6` y el
     gestor de paquetes se buscan una vez, las grabaciones se cuentan solo si cambió su carpeta y las pantallas del panel se
     miran cada dos segundos como mucho.
@@ -106,7 +112,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     salvapantallas a los 5 y que sin él no se mueve nada). Con el `kwriteconfig6` real en un HOME aparte: de fábrica 5/5/10;
     con el salvapantallas a los 5, el bloqueo pasa a 10 y la atenuación a 9; elegir 15 en el panel deja 15 en KDE; «Nunca» en
     el apagado lo apaga en KDE; al apagar el salvapantallas vuelve la atenuación a 5 y el 15 se queda. Y `ctl hud` con KDE en
-    78 min. SIN PROBAR en tu sesión: que KDE lo relea al momento por D-Bus (en el HOME aparte no hay sesión) y verlo de verdad
+    78 min y el apagado en «Nunca»: ‹ 5 min ›, ‹ 78 min › y ‹ Nunca ›, este con la flecha derecha en gris. Las flechas, en
+    `prueba_screensavers.cpp`: el 78 entre 1 h y 2 h, «Nunca» después de 2 h y nada por debajo del salvapantallas. SIN PROBAR en tu sesión: que KDE lo relea al momento por D-Bus (en el HOME aparte no hay sesión) y verlo de verdad
     tras los minutos. Solo se tocan los valores con corriente: los de batería de un portátil, no.
 
 ## Sale con la 2.0 (era la rama `gamescope-pantalla`): gamescope a la resolución del monitor, sin reescalar
