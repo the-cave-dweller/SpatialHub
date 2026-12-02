@@ -4,6 +4,7 @@
 #define GLFW_INCLUDE_VULKAN 1  /* before any header that brings GLFW */
 
 #include "viewer.h"
+#include "video_profile.h"
 #include "headshare.h"   /* (2.0) the head, shared with the rest of the runtime */
 
 #ifdef HAVE_CAPTURE
@@ -263,6 +264,8 @@ struct VkUi {
   int gameMargin = oem::kMarginDefault, gameParallax = oem::kHeadDefault;
   /* (v1.68) the strength of the relief in Auto, in percent (relief_presets.h), over a video and over a game: `relieve_fuerza` and
      `relieve_fuerza_juego`; and the preset asked for in the menu (0 to 2) */
+  bool youtube = false;
+  int youtubeStrength = 0;
   int videoStrength = relief::kStrengthDefault, gameStrength = relief::kStrengthDefault;
   int reliefPresetAsked = -1;
   /* (v1.48) the OEM mode (oem.h): on; what it goes back to (the source and whether the game's depth was wanted); what its
@@ -287,7 +290,9 @@ struct VkUi {
    back its mode, turn the lens off and turn the scaler off. If it died of a plain SIGTERM, the monitor stayed in 3D mode
    and the lens on. */
 static volatile std::sig_atomic_t gTerm = 0;
-static void onTermSignal(int) { gTerm = 1; }
+static void onTermSignal(int signal) {
+  if (signal != SIGUSR1 || !gTerm) gTerm = signal;
+}
 
 void printTuning(const VkUi &ui, const char *what) {
   std::printf("[%-11s] weave=%d swap=%d fs=%5.2f align=%+.4f pitch=%.5f xtdyn=%+.4f conv=%+.5f"
@@ -970,6 +975,8 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += "# the viewer's real state: written by the viewer itself, read by the settings window\n";
   s += std::string("hora = ") + hora + "\n";
   s += std::string("visor = ") + ODYSSEYVK_VERSION + "\n";
+  s += "viewer_pid = " + std::to_string(::getpid()) + "\n";
+  s += std::string("video_profile = ") + (ui.youtube ? "youtube" : "general") + "\n";
   {
     char num[64];
     std::snprintf(num, sizeof num, "%.1f", g_fpsVisto);
@@ -1748,13 +1755,14 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     std::string err;
     bool bien = false;
     if (fila == 0 && k <= 1) {
-      bien = ajuste::fijarEnServeConf("fg_video_activo", k == 1 ? "si" : "no", &err);
+      bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video_activo",
+                                       ui.youtube ? (k == 1 ? std::to_string(g.videoMult) : "0") : (k == 1 ? "si" : "no"), &err);
       if (bien) g.videoPuesta = k == 1, g.aviso = idioma::tr(k == 1 ? "Generación encendida" : "Generación apagada");
     } else if (fila == 2 && k <= 2) {
-      bien = ajuste::fijarEnServeConf("fg_video", std::to_string(k + 2), &err);
+      bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video", std::to_string(k + 2), &err);
       if (bien) g.videoMult = k + 2, g.aviso = idioma::trf("Generación x{}", {std::to_string(k + 2)});
     } else if (fila == 3 && k <= 1) {   /* (v1.18) the videos' upscaling */
-      bien = ajuste::fijarEnServeConf("reescalado", k == 1 ? "si" : "no", &err);
+      bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kUpscale : "reescalado", k == 1 ? "si" : "no", &err);
       if (bien) g.reescala = k == 1, g.aviso = idioma::tr(k == 1 ? "Reescalado encendido" : "Reescalado apagado"), g_reescala.tAjustes = -10.0;
     } else if (fila == 4 && k <= 5) {   /* (v1.23) and its final resolution */
       static const char *kFinal[6] = {"pantalla", "1080", "1440", "2160", "3240", "4320"}, *kDicho[6] = {"", "1080p", "1440p", "4K", "6K", "8K"};
@@ -3217,6 +3225,8 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH, con
 }
 
 int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
+  if (!opts.desktop && kind == SourceKind::Capture && std::getenv("ODYSSEYVK_SERVE_VIEWER"))
+    std::signal(SIGUSR1, onTermSignal);
   marcaArranque("hasta el visor");
   std::string sock = ensureWaylandEnv();
   if (sock.empty())
@@ -3250,7 +3260,15 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   }
 
   Rig rig;
-  rig.bringUp(opts);
+  if (opts.desktop && std::getenv("ODYSSEYVK_FULL3D_TAKE_PANEL")) {
+    if (!rig.takeFromVideo(opts)) {
+      std::fprintf(stderr, "[full3d] could not take over the video panel\n");
+      glfwTerminate();
+      return 1;
+    }
+  } else {
+    rig.bringUp(opts);
+  }
   /* (v1.66) the window in HDR10 only serves with the screen in HDR and in 3D: with an SDR screen it would be the desktop that mixes the
      channels when converting it */
   if (entornoOdyssey("ODYSSEYVK_HDR10") && (rig.panelHdr == 0 || (opts.no3d && opts.noLens))) {
@@ -4648,7 +4666,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       break;
     }
     if (gTerm && !ui.quit) {
-      std::printf("[sesion] llego una senal de cierre: se sale devolviendo el panel, la lente y el scaler\n");
+      std::printf("[sesion] closing the viewer (%s)\n", gTerm == SIGUSR1 ? "Full 3D requested the panel" : "restore the display");
       std::fflush(stdout);
       ui.quit = true;
     }
@@ -4747,6 +4765,32 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       }
     }
     glfwPollEvents();
+#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+    if (haveCap && seguroNoJuego(ui) && monitorVentanas(ui)) {
+      static double nextProfileCheck = 0.0;
+      const double now = glfwGetTime();
+      if (now >= nextProfileCheck) {
+        nextProfileCheck = now + 1.0;
+        WindowInfo video{};
+        const bool youtube = ui.wm.find(opts.captureUuid, video) && pareceNavegador(strLower(video.appId)) &&
+                             videoprofile::youtubeTitle(video.title);
+        if (youtube != ui.youtube) {
+          ui.youtube = youtube;
+          g_reescala.tAjustes = -10.0;
+          g_fgVideoMirarYa = true;
+          std::printf("[video] %s profile\n", youtube ? "YouTube" : "general");
+        }
+        const auto config = ajuste::leerServeConf();
+        const auto strength = config.find(videoprofile::kStrength);
+        const int configured = youtube && strength != config.end() && !strength->second.empty()
+                                   ? relief::strengthFrom(strength->second) : 0;
+        if (configured != ui.youtubeStrength) {
+          ui.youtubeStrength = configured;
+          ui.inputChanged = true;
+        }
+      }
+    }
+#endif
     /* (1.98) the controller: its central button opens the hub, and while open the hub has it */
     if (!opts.noHud) padStep(ui, glfwGetTime());
     /* the global shortcuts the user has pressed since the previous frame */
@@ -4895,7 +4939,9 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           Hud::State::Fg &fgR = ui.hud.state().fg;
           if (esVideoEf && tAhora - R.tAjustes >= 1.0) {
             R.tAjustes = tAhora;
-            const reescala::Ajustes nuevo = reescala::deServeConf(ajuste::leerServeConf());
+            auto config = ajuste::leerServeConf();
+            if (ui.youtube) videoprofile::applyYoutube(config);
+            const reescala::Ajustes nuevo = reescala::deServeConf(config);
             if (!(nuevo == R.aj)) {
               if (nuevo.puesto != R.aj.puesto || nuevo.origen != R.aj.origen) R.historia.nueva(), R.tMedida = -10.0;
               R.aj = nuevo;
@@ -6933,7 +6979,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       if (g_fgVideoMirarYa) g_fgVideoMirarYa = false, fgVideoMirado = -10.0;
       if (now - fgVideoMirado >= 2.0) {
         fgVideoMirado = now;
-        const auto sc = ajuste::leerServeConf();
+        auto sc = ajuste::leerServeConf();
+        if (ui.youtube) videoprofile::applyYoutube(sc);
         /* `fg_video_activo = si` (the «Activar en vídeos» switch of the FG tab) and `fg_video` = the multiplier, 2 to 4 (2
            if it is not there); without the switch, an `fg_video` of 2 to 4 also turns it on (the earlier way) */
         const auto it = sc.find("fg_video");
@@ -7926,7 +7973,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
       /* (v1.68) the strength (relief_presets.h): above 100 the screen's plane moves (in Manual the signs go on resting
          there, so that switching does not move them), below it the gain goes down, only in Auto; not in the OEM mode nor without a network */
       const int strength = ui.oemOn || red.sinRed() ? relief::kStrengthDefault
-                           : seguroNoJuego(ui)                    ? ui.videoStrength
+                           : seguroNoJuego(ui)                    ? (ui.youtubeStrength > 0 ? ui.youtubeStrength : ui.videoStrength)
                            : ui.esJuego == 1                      ? ui.gameStrength
                                                                   : relief::kStrengthDefault;
       red.setBalance(relief::balance(strength));
@@ -8969,7 +9016,8 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           turned = now;
         }
         /* (v1.68) the strength: in Auto, over a video and over a game in the other modes */
-        const bool withStrength = (whose == relief::kVideo || whose == relief::kGame) && apoyoAuto;
+        const bool strengthLocked = whose == relief::kVideo && ui.youtubeStrength > 0;
+        const bool withStrength = (whose == relief::kVideo || whose == relief::kGame) && apoyoAuto && !strengthLocked;
         int &strengthNow = whose == relief::kGame ? ui.gameStrength : ui.videoStrength;
         if (!withStrength || hs.reliefStrength < 0) {
           const int shown = withStrength ? strengthNow : -1;
@@ -8984,7 +9032,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           if (presets && (apoyoAuto || whose == relief::kOem)) {
             const relief::Preset &p = presets[std::min(2, ui.reliefPresetAsked)];
             marginOf(whose) = p.margin, hs.reachMargin = p.margin;
-            if (whose != relief::kOem) strengthNow = p.strength, hs.reliefStrength = withStrength ? p.strength : -1;
+            if (whose != relief::kOem && !strengthLocked) strengthNow = p.strength, hs.reliefStrength = withStrength ? p.strength : -1;
             const bool takes = relief::takesParallax(headOf(whose));
             if (takes) {   /* over a game or in the OEM mode the line keeps it even if nothing follows the head now */
               headOf(whose) = p.parallax;
@@ -8994,7 +9042,7 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
             if (takes) turned = -1.0;
             if (!ofTheGame(whose)) {
               storeMargin(whose);
-              if (whose != relief::kOem) storeStrength(whose);
+              if (whose != relief::kOem && !strengthLocked) storeStrength(whose);
               if (takes && tracked) storeParallax(whose);
             }
             std::printf("[foco] preset %d %s: margin %d %%, strength %d %%, head parallax %d %%\n", std::min(2, ui.reliefPresetAsked), kWhere[whose], p.margin, p.strength, headOf(whose));
@@ -9777,7 +9825,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
   if (arrow) glfwDestroyCursor(arrow);
   glfwDestroyWindow(win);
   borrarEntregada();   /* if we left minimised, the notice is no longer worth anything */
-  rig.rateOwed = !monitorHzBack(), rig.shutDown();
+  const bool keepPanel = gTerm == SIGUSR1 && hardwareListo && !opts.desktop && !opts.no3d &&
+                         g_peliHz.modoAntes < 0 && !g_beamHz.touched && !g_beamHz.job.valid() &&
+                         rig.canHoldForFull3D(opts.hz);
+  if (!keepPanel) rig.rateOwed = !monitorHzBack(), rig.shutDown();
   glfwTerminate();
+  if (keepPanel) return kPanelHeldForFull3D;
   return hardwareListo ? 0 : 1;   /* (v1.16, PR #2) 1 if the scaler did not confirm the 3D */
 }
