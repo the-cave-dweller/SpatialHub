@@ -88,6 +88,12 @@ public:
     bool favourite = false;  /* (v1.75) its star is lit */
     bool hidden = false;     /* (v1.74) a cover of the hidden ones: its eye brings it back */
     float glow[3] = {0.0f, 0.0f, 0.0f};   /* (v1.72) its colour, for its frame; all 0 = the accent's */
+    int store = -1;          /* (1.98) a game's store, its place in State::stores: its icon on the cover (-1: none) */
+    bool noChip = false;     /* (1.98) without the 2D | 3D chip: another store's game, whose window is not known beforehand */
+    bool notInstalled = false;   /* (1.98) a game of the library not installed: dim, and its cover installs it */
+    float progress = -1.0f;      /* (1.98) installing it: 0..100, a bar along its foot; -1 = no */
+    std::string overlay;         /* (1.98) a word on its cover («Instalar», «Instalando 34 %»): always if `overlayAlways`, else on hovering */
+    bool overlayAlways = false;
     int cursor = -1;          /* Texto: typing, where the cursor is (in bytes) */
     bool seleccion = false;   /* Texto: all marked */
     /* (v1.15) in a game's integrations: this value is its own, not everybody's (an accent dot in front) */
@@ -180,6 +186,16 @@ public:
     std::string backTo;       /* (v1.77) where the card's back button leads («Juegos»); empty = there is none */
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
+    /* (1.98) Juegos: the stores that have games (Steam, Heroic, Lutris, Faugus), with their icon next to the tab's title, and the one
+       seen alone (its place here; -1 = all of them, mixed in one list) */
+    struct Store {
+      int id = 0;               /* stores::kSteam... */
+      std::string name;
+      std::shared_ptr<const std::vector<uint8_t>> icon;   /* RGBA, iconW x iconH; empty: its initial */
+      int iconW = 0, iconH = 0, games = 0;
+    };
+    std::vector<Store> stores;
+    int storeView = -1;
     std::vector<std::string> pestanas;
     /* (v1.16) the vkDaedalus-style panel (Rodolfo: «la interfaz del resto siga un estilo como el de vkdaedalus ... misma
        escala tambien, para que se sientan consistentes»): full screen with a veil, the top bar, a row of tiles and the
@@ -568,6 +584,7 @@ public:
     HitPanelCopiar,    /* (v1.14) el boton Copiar del pie de la pestana Juegos: el parametro de Steam */
     HitPanelTesela,    /* (v1.16) una tesela chica de los lados: `sub` = cual (State::teselas) */
     HitPanelVolver,    /* (v1.16) la flecha de volver a la pastilla, junto al aspa */
+    HitPanelStore,     /* (1.98) a store's icon next to Juegos' title: `sub` = its place in State::stores */
     /* (v1.18) the frame generation: the menu, and its options: row * 8 + the option, from HitFgOpcion0. Row 5 is the button that
        installs MAKO FG. (v1.69) the FPS box is only looked at: the menu comes out of the right edge of the screen */
     HitFgFondo,
@@ -842,6 +859,7 @@ private:
       icoRayo_, icoBajar_, icoSubir_, icoDerecha_, icoPin_, icoChip_, icoLlave_, icoLogo_, icoEncender_;
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
+  std::vector<Rect> panelStores_;   /* (1.98) the stores' icons next to Juegos' title */
   Rect icoFondos_, icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
       icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */

@@ -29,6 +29,8 @@
 #include "barra.h"
 #include "mpris.h"
 #include "atajos.h"
+#include "handover.h"   /* (1.98) a process's environment */
+#include "stores.h"
 #include "util.h"
 #include "capasajenas.h"
 #include "profjuego.h"   /* (v1.16) DLSS's layer does not depend on the network: without ONNX Runtime too */
@@ -1119,6 +1121,9 @@ static bool sobreJuego(VkUi &ui) {
   ui.esJuego = (a.rfind("steam_app_", 0) == 0 || a == "gamescope") ? 1 : 0;
   if (a.rfind("steam_app_", 0) == 0) ui.appJuego = a.substr(10);
   else if (a == "gamescope") ui.appJuego = gsmode::steamAppInside((long)w.pid);   /* (v1.57) */
+  /* (1.98) a game of Heroic, Lutris or Faugus (under Proton its window is steam_app_0 or so): the id Integraciones gave it, for its effects */
+  if (ui.esJuego == 1)
+    if (const std::string other = handover::envOf((long)w.pid, "ODYSSEYVK_GAME_ID"); stores::isOther(other)) ui.appJuego = other;
   std::printf("[raton] la ventana del 3D es %s (%s)\n", w.appId.c_str(), ui.esJuego ? "un juego" : "no es un juego");
   std::fflush(stdout);
   return ui.esJuego == 1;

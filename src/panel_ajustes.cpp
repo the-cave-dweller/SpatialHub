@@ -18,6 +18,7 @@
 #include "ajuste.h"
 #include "barra.h"
 #include "preferencias.h"
+#include "accounts.h"   /* (1.98) */
 #include "panel_layout.h"
 #include "pantallas.h"
 #include "hdr_eyes.h"
@@ -187,11 +188,11 @@ int cmdAjustes(int argc, char **argv) {
      the game at 2.00, so it came out 25 % smaller. It is decided below, when it is known whether there is a frame */
   bool grande = haySesion || forzarGrande;
   /* (v1.16) the covers are read on entering Juegos (or now, if it opens on Juegos): for the rest the list is enough */
-  std::vector<prefs::Juego> juegos = prefs::juegosSteam(enJuegos);
+  std::vector<prefs::Juego> juegos = prefs::allGames(enJuegos);   /* (1.98) and the other stores' */
   bool conCaratulas = enJuegos;
   auto ponCaratulas = [&] {
     if (conCaratulas) return;
-    juegos = prefs::juegosSteam(true);
+    juegos = prefs::allGames(true);
     conCaratulas = true;
   };
   paso("juegos");
@@ -1021,6 +1022,15 @@ int cmdAjustes(int argc, char **argv) {
           std::fflush(stdout);
         }
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelStore) {   /* (1.98) a store's icon next to Juegos' title */
+        std::string aviso;
+        bool cerrarP = false;
+        prefs::aplicar("stores:view", g.sub, 0.0f, true, juegos, &aviso, &cerrarP);
+        st.pie = aviso, st.corrida = 0.0f;
+        rellenar();
+        std::printf("[ajustes] Juegos: %s\n", aviso.c_str());
+        std::fflush(stdout);
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelEdge) {   /* (v1.76) */
         std::string e;
         if (ajuste::fijarEnServeConf("correr_borde", st.edgeScroll ? "no" : "si", &e)) st.edgeScroll = !st.edgeScroll;
@@ -1447,6 +1457,34 @@ int cmdAjustes(int argc, char **argv) {
         firmaEfx = std::move(f);
         rellenar();
         repintar = true;
+      }
+    }
+    /* (1.98) Juegos, every two seconds: a store's session or library that changed (accounts.h: the refresh runs in a process of its
+       own and leaves its files); the games are read again with their covers */
+    {
+      static double lookedStores = 0.0;
+      static std::string storesSeen = accounts::signature();
+      /* (1.98) an install's progress: only the rows (its bar), without reading the covers again, every second */
+      static double lookedProgress = 0.0;
+      static std::string progressSeen;
+      if ((st.pestana == 1 || st.halves) && reloj() - lookedProgress >= 1.0) {
+        lookedProgress = reloj();
+        std::string f = accounts::progressSignature();
+        if (f != progressSeen) {
+          progressSeen = std::move(f);
+          rellenar();
+          repintar = true;
+        }
+      }
+      if ((st.pestana == 1 || st.halves) && reloj() - lookedStores >= 2.0) {
+        lookedStores = reloj();
+        std::string f = accounts::signature();
+        if (f != storesSeen) {
+          storesSeen = std::move(f);
+          juegos = prefs::allGames(conCaratulas);
+          rellenar();
+          repintar = true;
+        }
       }
     }
     /* (v1.15) Integraciones, every two seconds: whether Steam was opened or closed, what is left to write, the «Copiado».
