@@ -5234,6 +5234,26 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       fj.valor = v.fpsJuego;
       fj.ayuda = idioma::tr("Los FPS del juego y, con la profundidad nativa, los de su capa, mientras haya 3D sobre el juego.");
       pon(fj, "fps_juego");
+      /* (1.98) MAKO FG while it is missing: where the offer of the first opening says it stays (mako_offer.h). The FG tab
+         has the same button, but on the desktop it is grey. The same `fg:instalar`, and its progress like there */
+      if (!mako::generadorInstalado()) {
+        const mako::Instalacion in = mako::leerInstalacion();
+        const long megas = (mako::bytesGenerador() + 999999) / 1000000;
+        Hud::ItemPanel mk;
+        if (in.enMarcha) {
+          mk.tipo = Hud::ItemPanel::Nota;
+          mk.rotulo = idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string(in.hecho / 1000000), std::to_string(megas)});
+          pon(mk, "");
+        } else {
+          mk.tipo = Hud::ItemPanel::Boton, mk.rotulo = "MAKO FG";
+          mk.nota = !in.error.empty() ? idioma::trf("No se pudo instalar MAKO FG: {}", {in.error})
+                                      : idioma::trf("El modelo propio de MAKO ({} MB, no pide root; uso no comercial, CC BY-NC 4.0)", {std::to_string(megas)});
+          mk.ayuda = idioma::tr(mako::instalado() ? "La generación de cuadros de MAKO en los juegos, y en los vídeos dentro del visor. Se baja de Hugging Face y se comprueba."
+                                                  : "La generación de cuadros en los vídeos, dentro del visor; en los juegos hace falta además MAKO (su paquete). Se baja de Hugging Face y se comprueba.");
+          mk.valorTexto = idioma::tr(in.error.empty() ? "Instalar" : "Reintentar"), mk.valor = true;
+          pon(mk, "fg:instalar");
+        }
+      }
     }
     /* SMOOTHNESS (experimental branch): what came out of Experimental. VRR is only chosen with the network: in Rendimiento
        the 3D leaves the desktop's */

@@ -5,6 +5,7 @@
 #include "attract.h"   /* (v1.72) the panel at rest */
 #include "panel_ajustes.h"
 #include "marca.h"
+#include "mako_offer.h"   /* (1.98) the offer of MAKO FG the first time */
 
 #include "ircam.h"
 #include "lens.h"
@@ -392,6 +393,11 @@ int cmdAjustes(int argc, char **argv) {
      what is behind is the weave, which blurred is nothing. `desenfoque = siempre` in serve.conf leaves it there too;
      `desenfoque = no` removes it altogether */
   ov.desenfoque(prefs::leer().desenfoque && ((juegoUuid.empty() && !haySesion) || prefs::leer().desenfoqueSiempre));
+  /* (1.98) the first time the interface opens, the offer of MAKO FG (mako_offer.h): on the desktop, with nothing in front */
+  const bool makoOffered = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && makooffer::due();
+  if (makoOffered) makooffer::start(st.makoOffer);
+  long makoAsked = 0;        /* when its button started the installation */
+  double makoLooked = 0.0;   /* and when its progress was last read */
   ov.showPanel(grande, quiereVelo && !st.fijado && !st.depuracion);
   paso("puesto");
   {
@@ -412,6 +418,11 @@ int cmdAjustes(int argc, char **argv) {
     std::fprintf(stderr, "[ajustes] el compositor no puso el panel: %s\n", ov.lastError().c_str());
     ::unlink(rutaPid.c_str());
     return 1;
+  }
+  if (makoOffered) {   /* it is in sight: whatever is answered, it is not shown again */
+    makooffer::markShown();
+    std::printf("[ajustes] MAKO FG offer shown (MAKO's layer %s); noted in %s\n", st.makoOffer.layer ? "installed" : "missing", makooffer::markPath().c_str());
+    std::fflush(stdout);
   }
   /* the whole keyboard for the panel while it is open (v1.09): the game or the video underneath gets no keys, Esc closes it
      and the shortcuts are captured here */
@@ -623,7 +634,7 @@ int cmdAjustes(int argc, char **argv) {
         restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1 || ov.hud().overGames()) : 0.0;   /* (v1.89) with the mouse on Juegos' half, its time */
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
-      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !st.depuracion && !st.vistaEfectos && !st.hdrTest && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 &&
+      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !st.depuracion && !st.vistaEfectos && !st.hdrTest && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && !st.makoOffer.on &&
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
@@ -751,7 +762,9 @@ int cmdAjustes(int argc, char **argv) {
           if (ids[k] == id || ids[k].rfind(id + '\x1f', 0) == 0) gg.item = (int)k;   /* (v1.16) a drop-down, by its head */
         for (size_t k = 0; k < st.gamesIds.size() && gg.item < 0; k++)
           if (st.gamesIds[k] == id) gg.item = Hud::kGamesRow + (int)k;   /* (v1.89) in Juegos' half */
-        if (gg.item < 0) std::printf("[ajustes] guion: no hay fila «%s»\n", id.c_str());
+        const bool makoButton = id == "mako:install" || id == "mako:skip";   /* (1.98) the MAKO FG offer's buttons */
+        if (makoButton) gg.tipo = (int)(id == "mako:install" ? Hud::HitMakoInstall : Hud::HitMakoSkip);
+        if (gg.item < 0 && !makoButton) std::printf("[ajustes] guion: there is no row «%s»\n", id.c_str());
         else golpesGuion.push_back(gg);
       } else if (p.accion == "pestana") {
         Overlay::Golpe gg;
@@ -808,6 +821,12 @@ int cmdAjustes(int argc, char **argv) {
         std::fflush(stdout);
         g_cierraPanel = 1;
         break;
+      }
+      /* (1.98) the MAKO FG offer's buttons (mako_offer.h); while it is up, nothing else is clicked (Hud::hitDetalle) */
+      if (g.tipo == (int)Hud::HitMakoInstall || g.tipo == (int)Hud::HitMakoSkip) {
+        if (st.makoOffer.on && makooffer::answer(st.makoOffer, g.tipo == (int)Hud::HitMakoInstall, &makoAsked)) makoLooked = 0.0, rellenar();
+        repintar = true;
+        continue;
       }
       /* (v1.15) typing in an Integraciones field: a click on something else saves what was typed */
       if (prefs::editandoTexto() && g.tipo != (int)Hud::HitPanelTitulo) {
@@ -1310,7 +1329,10 @@ int cmdAjustes(int argc, char **argv) {
             repintar = true;
           }
         } else if (combo == "Escape") {
-          if (st.menuIdioma || st.desplegado >= 0 || st.teselaMenu >= 0) {
+          if (st.makoOffer.on) {   /* (1.98) the MAKO FG offer's card, as its second button: the panel stays */
+            makooffer::answer(st.makoOffer, false, &makoAsked);
+            repintar = true;
+          } else if (st.menuIdioma || st.desplegado >= 0 || st.teselaMenu >= 0) {
             st.menuIdioma = false;
             st.desplegado = -1;
             st.teselaMenu = -1;
@@ -1375,6 +1397,19 @@ int cmdAjustes(int argc, char **argv) {
         st.previewLive = live;
         st.previewRows = filasMonitor(previewReadings.ultima(), chosen, !live.on ? 60.0f : live.mode != 0 ? live.game : 0.0f);
         repintar = true;
+      }
+    }
+    /* (1.98) the MAKO FG offer while its installation runs: its bar and how it ended, four times per second */
+    if (st.makoOffer.on && st.makoOffer.phase == Hud::State::MakoOffer::Downloading && reloj() - makoLooked >= 0.25) {
+      makoLooked = reloj();
+      if (makooffer::follow(st.makoOffer, mako::leerInstalacion(), makoAsked, (long)::time(nullptr))) {
+        repintar = true;
+        if (st.makoOffer.phase != Hud::State::MakoOffer::Downloading) {
+          std::printf("[ajustes] MAKO FG offer: the installation ended: %s\n",
+                      st.makoOffer.phase == Hud::State::MakoOffer::Installed ? "installed" : st.makoOffer.error.c_str());
+          std::fflush(stdout);
+          rellenar();
+        }
       }
     }
     /* the performance tab refreshes itself, once per second */
