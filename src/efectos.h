@@ -84,13 +84,12 @@ bool guardar(const std::string &appid, const Ajustes &a, std::string *err = null
 bool quitarPropios(const std::string &appid);
 /* (v1.18) PROFILES. Rodolfo: «crea un sistema de guardado de perfiles, con perfiles en juegos y perfiles en videos, que se
    puedan borrar y crear». A profile is a named copy of some settings (the list, each value, the general switch):
-   ~/.config/spatialhub/effects/perfiles/juegos/NAME.conf or .../videos/NAME.conf, with the usual format. The games' are
-   loaded into those of all the games or into one's; the videos', into the videos' */
+   An empty owner selects the shared game library, kVideos selects video profiles and a game ID selects its own library. */
 std::string nombrePerfil(const std::string &escrito);   /* the clean name, or empty if it is not valid (without / \ : or dots; up to 40) */
-std::vector<std::string> perfiles(bool videos);         /* the ones there are, in order */
-bool guardarPerfil(bool videos, const std::string &nombre, const Ajustes &a, std::string *err = nullptr);
-bool cargarPerfil(bool videos, const std::string &nombre, Ajustes &a);
-bool borrarPerfil(bool videos, const std::string &nombre);
+std::vector<std::string> perfiles(const std::string &owner);
+bool guardarPerfil(const std::string &owner, const std::string &nombre, const Ajustes &a, std::string *err = nullptr);
+bool cargarPerfil(const std::string &owner, const std::string &nombre, Ajustes &a);
+bool borrarPerfil(const std::string &owner, const std::string &nombre);
 /* to watch for changes: the modification time of the two files that may hold for that game, together */
 long long firma(const std::string &appid);
 

@@ -459,6 +459,10 @@ bool leerPortapapeles(std::string &texto) {
 
 }  // namespace
 
+bool readWallpaperImage(const std::string &path, std::vector<uint8_t> &rgba, int &w, int &h) {
+  return readImage(path, rgba, w, h, false);
+}
+
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h) {
   if (stores::isOther(id)) {   /* (1.98) another store's, from the file allGames found */
     std::string path;
@@ -2877,7 +2881,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     return true;
   }
   /* (1.98) and the code of a store's sign in (accounts.h) */
-  if (que == "perfil" || que == "app" || que == "games_search" || que.rfind("account_code_", 0) == 0) {   /* (v1.18) a new effects profile's name; (v1.86) an application that does not ask */
+  if (que == "perfil" || que.rfind("perfil_juego:", 0) == 0 || que == "app" || que == "games_search" || que.rfind("account_code_", 0) == 0) {
     g_edit = Edicion{};
     g_edit.id = "integ:" + que;
     if (aviso) *aviso = idioma::tr("escribe y pulsa Intro para guardarlo (Esc lo deja como estaba)");
@@ -3172,16 +3176,18 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso) {
     dst = strTrim(ed.texto);
     return true;
   }
-  if (clave == "perfil") {   /* (v1.18) the current ones (all the games', one's or the videos'), as a profile */
+  const bool gameProfile = clave.rfind("perfil_juego:", 0) == 0;
+  if (clave == "perfil" || gameProfile) {
     if (strTrim(ed.texto).empty()) return true;
     const std::string n = efectos::nombrePerfil(ed.texto);
     if (n.empty()) {
       if (aviso) *aviso = idioma::tr("ese nombre no vale: hasta 40 letras, sin / : ni puntos");
       return true;
     }
-    const std::string appP = efectosDeQuien();
+    const std::string appP = gameProfile ? clave.substr(13) : efectosDeQuien();
+    const std::string owner = gameProfile || appP == efectos::kVideos ? appP : std::string();
     std::string err;
-    if (efectos::guardarPerfil(appP == efectos::kVideos, n, efectos::cargar(appP), &err)) {
+    if (efectos::guardarPerfil(owner, n, efectos::cargar(appP), &err)) {
       if (aviso) *aviso = idioma::trf("perfil «{}» guardado", {n});
     } else if (aviso) {
       *aviso = idioma::trf("no se pudo guardar: {}", {err});
@@ -4269,31 +4275,40 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     }
     /* (v1.18) PROFILES (efectos.h): the games' or the videos', depending on whose settings these are. Folded; inside, each
        one with its load button and its cross (two clicks delete it), and a field to save the current ones */
-    {
-      const bool deVideos = app == efectos::kVideos;
-      const std::vector<std::string> nombres = efectos::perfiles(deVideos);
+    const bool deVideos = app == efectos::kVideos;
+    const bool specificGame = !app.empty() && !deVideos;
+    auto profileRows = [&](const std::string &owner, bool own) {
+      const std::vector<std::string> nombres = efectos::perfiles(owner);
+      const std::string field = own ? "integ:perfil_juego:" + owner : "integ:perfil";
       Hud::ItemPanel sp;
-      sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr(deVideos ? "PERFILES DE VÍDEOS" : "PERFILES DE JUEGOS"), sp.plegable = true;
+      sp.tipo = Hud::ItemPanel::Seccion;
+      sp.rotulo = idioma::tr(own ? "Perfiles de este juego" : deVideos ? "PERFILES DE VÍDEOS" :
+            specificGame ? "Perfiles generales" : "PERFILES DE JUEGOS");
+      sp.plegable = !own;
+      sp.talCual = own || specificGame;
       sp.nota = nombres.empty() ? std::string(idioma::tr("ninguno guardado")) : std::to_string(nombres.size());
-      sp.valor = seccionesAbiertas().count("efx-perfiles") > 0 || g_edit.id == "integ:perfil";
-      pon(sp, "plegar:efx-perfiles");
+      sp.valor = own || seccionesAbiertas().count("efx-perfiles") > 0 || g_edit.id == field;
+      pon(sp, own ? "" : "plegar:efx-perfiles");
       if (sp.valor) {
         for (const std::string &n : nombres) {
           Hud::ItemPanel b;
           b.tipo = Hud::ItemPanel::Boton, b.rotulo = n;
           b.nota = idioma::tr("Pone aquí sus efectos, con sus valores");
           b.valorTexto = idioma::tr("Cargar"), b.valor = true;
-          b.borrable = true, b.peligro = false;
-          if (g_perfilBorrar == (deVideos ? "v:" : "j:") + n && (long)std::time(nullptr) < g_perfilBorrarHasta) b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
-          pon(b, "efx:perfil:" + n);
+          b.borrable = own || !specificGame;
+          if (g_perfilBorrar == owner + ":" + n && (long)std::time(nullptr) < g_perfilBorrarHasta) b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
+          pon(b, std::string(own ? "efx:perfil_juego:" : "efx:perfil:") + n);
         }
+        if (specificGame && !own) return;
         Hud::ItemPanel tx;
         tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar lo de ahora como perfil"), tx.nota = idioma::tr("Nombre del perfil");
         tx.ayuda = idioma::tr("Escribe un nombre y pulsa Intro: guarda la lista de efectos y sus valores tal como están");
-        if (g_edit.id == "integ:perfil") tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
-        pon(tx, "integ:perfil");
+        if (g_edit.id == field) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
+        pon(tx, field);
       }
-    }
+    };
+    if (specificGame) profileRows(app, true);
+    profileRows(deVideos ? efectos::kVideos : std::string(), false);
   };
   if (carpeta.empty()) {
     Hud::ItemPanel in;
@@ -4640,11 +4655,14 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     if (aviso) *aviso = idioma::tr(remirar ? "mirándola otra vez…" : "bajando solo lo que falta…");
     return true;
   }
-  if (que.rfind("perfil:", 0) == 0) {   /* (v1.18) a profile: load it here, or (its cross, two clicks) delete it */
-    const std::string n = que.substr(7);
+  const bool ownProfile = que.rfind("perfil_juego:", 0) == 0;
+  if (ownProfile || que.rfind("perfil:", 0) == 0) {
+    const std::string n = que.substr(ownProfile ? 13 : 7);
     const std::string appP = g_efectosDe == "*" ? std::string() : g_efectosDe;
-    const bool deVideos = appP == efectos::kVideos;
-    const std::string marca = (deVideos ? "v:" : "j:") + n;
+    const bool specific = !appP.empty() && appP != efectos::kVideos && appP != efectos::kDesktop;
+    if ((ownProfile && !specific) || (sub == 3 && specific && !ownProfile)) return false;
+    const std::string owner = ownProfile || appP == efectos::kVideos ? appP : std::string();
+    const std::string marca = owner + ":" + n;
     if (sub == 3) {
       const long ahoraB = (long)std::time(nullptr);
       if (g_perfilBorrar != marca || ahoraB >= g_perfilBorrarHasta) {
@@ -4653,13 +4671,13 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
         return true;
       }
       g_perfilBorrar.clear(), g_perfilBorrarHasta = 0;
-      const bool hecho = efectos::borrarPerfil(deVideos, n);
+      const bool hecho = efectos::borrarPerfil(owner, n);
       if (aviso) *aviso = hecho ? idioma::trf("perfil «{}» borrado", {n}) : std::string(idioma::tr("no se pudo borrar"));
       return true;
     }
     efectos::Ajustes pf;
     std::string err;
-    const bool read = efectos::cargarPerfil(deVideos, n, pf);
+    const bool read = efectos::cargarPerfil(owner, n, pf);
     pf.haz.monitor = efectos::cargar(appP).haz.monitor;   /* (v1.71) a permission over the monitor, and not a look: a profile does not change it */
     if (!read || !efectos::guardar(appP, pf, &err)) {
       if (aviso) *aviso = idioma::trf("no se pudo: {}", {err.empty() ? n : err});

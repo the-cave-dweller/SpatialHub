@@ -6,6 +6,7 @@
 #include "hub_visibility.h"
 #include "pantallas.h"
 #include "penguins.h"
+#include "preferencias.h"
 #include "screensavers.h"
 #include "video_regions.h"
 #include "wallpaper.h"
@@ -83,6 +84,7 @@ struct Session::Impl {
   std::vector<uint8_t> wallMap;   /* the network's, of the wallpaper */
   int wallSide = 0;
   bool wallNew = false;
+  std::shared_ptr<const WallpaperReference> wallpaperReference;
   std::atomic<double> wallSeen{1.0};
   std::atomic<bool> full{false};
   std::vector<float> folk;   /* under `lock` */
@@ -192,6 +194,7 @@ void Session::Impl::run() {
   double relief = 0.0, reliefDrawn = -1.0;
   std::vector<uint8_t> wallMapWas, wallMix;   /* (2.0) the wallpaper's previous map, while the new one comes in (kReliefFade) */
   double wallFade = 1.0;
+  std::shared_ptr<const WallpaperReference> referenceUsed;
   bool saverWas = false;
   videoregions::Finder finder;
   bool hubOpen = false;   /* our settings panel is on the screen (see below) */
@@ -316,13 +319,21 @@ void Session::Impl::run() {
     const int topW = 1920, topH = screen.w > 0 ? std::max(1, 1920 * screen.h / screen.w) : 0;
     if ((chosen == kRelief3d || chosen == kMoving) && side > 0 && flatNow <= 0.0 && moves.loose.empty() && (int)top.size() == topW * topH) {
       wallpaper.look(seenSmall, side, [&](int x, int y) { return top[(size_t)(y * topH / side) * topW + (size_t)(x * topW / side)] == 0; });
-      std::lock_guard<std::mutex> g(lock);
-      if (!netBusy && wallpaper.due(now, chosen == kMoving)) {
-        netBusy = hasWork = true;
-        workPart = Part{};
-        workPart.id = -1, workSide = wallpaper.side;
-        workPx = wallpaper.whole(now);
-        work.notify_all();
+      std::shared_ptr<const WallpaperReference> reference;
+      {
+        std::lock_guard<std::mutex> g(lock);
+        if (chosen == kRelief3d) reference = wallpaperReference;
+      }
+      if (wallpaper.due(now, chosen == kMoving) || (reference && reference != referenceUsed && wallpaper.part() >= 0.25)) {
+        std::lock_guard<std::mutex> g(lock);
+        if (!netBusy) {
+          referenceUsed = reference;
+          netBusy = hasWork = true;
+          workPart = Part{};
+          workPart.id = -1, workSide = wallpaper.side;
+          workPx = wallpaper.whole(now, reference ? reference->cover(wallpaper.side, screen.w, screen.h) : std::vector<uint8_t>{});
+          work.notify_all();
+        }
       }
     }
     {
@@ -448,13 +459,28 @@ void Session::Impl::bus() {
   sd_bus *bus = nullptr;
   if (abrirBusUsuario(&bus) < 0) return;
   double panelsAt = -60.0, effectsAt = -10.0, wobblyAt = -10.0;
+  double wallpaperAt = -60.0;
+  std::string referencePath;
   wallpaper::depth(connector, true);   /* the desktop's wallpaper leaves the videos of two images to us; on leaving, it plays them again, flat */
   while (!quit.load()) {
     const double now = clockNow();
     Display screen;
+    bool staticRelief = false;
     {
       std::lock_guard<std::mutex> g(lock);
       screen = busScreen;
+      staticRelief = backdrop == kRelief3d;
+    }
+    if (screen.w > 0 && staticRelief && now - wallpaperAt > 15.0) {
+      wallpaperAt = now;
+      const std::string path = wallpaper::systemPicture(connector, pantallas::keyOf(connector));
+      if (path != referencePath) {
+        auto reference = std::make_shared<WallpaperReference>();
+        if (path.empty() || !prefs::readWallpaperImage(path, reference->rgba, reference->width, reference->height)) reference.reset();
+        std::lock_guard<std::mutex> g(lock);
+        wallpaperReference = std::move(reference);
+        referencePath = path;
+      }
     }
     if (screen.w > 0 && now - panelsAt > 15.0) {
       panelsAt = now;

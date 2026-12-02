@@ -48,6 +48,7 @@ std::vector<Juego> juegosSteam(bool conCaratulas = true);
 std::vector<Juego> allGames(bool withCovers = true);
 /* (v1.72) the cover as Steam keeps it (600 x 900), RGBA; false if there is none (or without libjpeg). It may go on another thread */
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h);
+bool readWallpaperImage(const std::string &path, std::vector<uint8_t> &rgba, int &w, int &h);
 /* (v1.77) the card's back button, in what was opened from a cover */
 void panelClosed();   /* (1.98) the panel is no longer in sight */
 /* (2.0) Fondos' preview: the screen saver of the monitor in sight out (or not), under the panel. It comes out once it is on and has what it needs

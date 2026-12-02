@@ -218,6 +218,17 @@ int main() {
     for (double e = 0.0; e < 2.0; e += dt) v = w.step(true, 11.9, 70.0, gain, 0.0, dt);
     check(v == 0.0, "turned off: back to exactly 0");
   }
+  {
+    UpDown before, desktop;
+    const double limit = 1.5 * kDesktopVerticalLimit;
+    before.step(true, 9.9, 70.0, 2.0, 0.9, 0.0);
+    desktop.step(true, 9.9, 70.0, 2.0 * kDesktopVerticalGain, limit, 0.0);
+    const double smallBefore = before.step(true, 10.9, 70.0, 2.0, 0.9, 0.5);
+    const double smallNow = desktop.step(true, 10.9, 70.0, 2.0 * kDesktopVerticalGain, limit, 0.5);
+    check(smallNow > smallBefore && smallNow < 0.55, "small vertical movement has more relief at 200 percent");
+    const double far = desktop.step(true, 35.0, 70.0, 2.0 * kDesktopVerticalGain, limit, 1.0);
+    check(far > 0.9 && far <= limit && limit < 1.5, "vertical movement approaches a soft limit below the horizontal one");
+  }
   std::printf("%s\n", bad ? "FAILED" : "all right");
   return bad != 0;
 }

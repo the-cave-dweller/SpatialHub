@@ -155,6 +155,7 @@ constexpr double kHeadYaw = 0.28, kHeadPitch = 0.30, kHeadShift = 0.050;
    over 20 cm and from the middle: 1.3 degrees each way. Now over 8.5 % of the distance, 6 cm, and from the height it rests at, which is the
    one it has when the covers come and follows it slowly. Rodolfo: «hacer mas marcada la inclinacion hacia arriba y abajo al subir y bajar la vista» */
 constexpr double kHeadUp = 0.085, kHeadSettle = 20.0;
+constexpr double kDesktopVerticalGain = 1.12, kDesktopVerticalLimit = 0.82;
 inline void towardsHead(Pose &p, double &pitch, double hx, double hy, double H) {
   hx = std::max(-1.0, std::min(1.0, hx)), hy = std::max(-1.0, std::min(1.0, hy));
   /* (v1.84) those at the sides, seen from the side, less: tilted as much as the middle one they look as if they were falling over */

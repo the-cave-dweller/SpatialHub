@@ -330,7 +330,24 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
 }
 
 /* ---- (v1.18) the profiles ---- */
-static std::string carpetaPerfiles(bool videos) { return rutaConfigOdyssey("effects") + "/perfiles/" + (videos ? "videos" : "juegos"); }
+static std::string carpetaPerfiles(const std::string &owner) {
+  const std::string root = rutaConfigOdyssey("effects") + "/perfiles/";
+  if (owner.empty()) return root + "juegos";
+  if (owner == kVideos) return root + "videos";
+  // Encode reserved bytes without conflating distinct IDs or interpreting them as paths.
+  std::string key = "game-";
+  constexpr char hex[] = "0123456789abcdef";
+  for (unsigned char c : owner) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+      key += (char)c;
+    } else {
+      key += '%';
+      key += hex[c >> 4];
+      key += hex[c & 15];
+    }
+  }
+  return root + "por-juego/" + key;
+}
 std::string nombrePerfil(const std::string &escrito) {
   std::string n = strTrim(escrito);
   if (n.empty() || n.size() > 40 || n[0] == '.') return {};
@@ -338,10 +355,10 @@ std::string nombrePerfil(const std::string &escrito) {
     if (c < 0x20 || c == '/' || c == '\\' || c == ':' || c == '.' || c == '"' || c == 0x7f) return {};
   return n;
 }
-std::vector<std::string> perfiles(bool videos) {
+std::vector<std::string> perfiles(const std::string &owner) {
   std::vector<std::string> v;
   std::error_code ec;
-  for (const auto &en : fs::directory_iterator(carpetaPerfiles(videos), ec)) {
+  for (const auto &en : fs::directory_iterator(carpetaPerfiles(owner), ec)) {
     const std::string f = en.path().filename().string();
     if (en.is_regular_file(ec) && f.size() > 5 && f.compare(f.size() - 5, 5, ".conf") == 0 && !nombrePerfil(f.substr(0, f.size() - 5)).empty())
       v.push_back(f.substr(0, f.size() - 5));
@@ -349,21 +366,21 @@ std::vector<std::string> perfiles(bool videos) {
   std::sort(v.begin(), v.end());
   return v;
 }
-bool guardarPerfil(bool videos, const std::string &nombre, const Ajustes &a, std::string *err) {
+bool guardarPerfil(const std::string &owner, const std::string &nombre, const Ajustes &a, std::string *err) {
   const std::string n = nombrePerfil(nombre);
   if (n.empty()) {
     if (err) *err = "ese nombre no vale";
     return false;
   }
-  return guardarEn(carpetaPerfiles(videos) + "/" + n + ".conf", "of the profile «" + n + "»", a, err);
+  return guardarEn(carpetaPerfiles(owner) + "/" + n + ".conf", "of the profile «" + n + "»", a, err);
 }
-bool cargarPerfil(bool videos, const std::string &nombre, Ajustes &a) {
+bool cargarPerfil(const std::string &owner, const std::string &nombre, Ajustes &a) {
   const std::string n = nombrePerfil(nombre);
-  return !n.empty() && leerArchivo(carpetaPerfiles(videos) + "/" + n + ".conf", a);
+  return !n.empty() && leerArchivo(carpetaPerfiles(owner) + "/" + n + ".conf", a);
 }
-bool borrarPerfil(bool videos, const std::string &nombre) {
+bool borrarPerfil(const std::string &owner, const std::string &nombre) {
   const std::string n = nombrePerfil(nombre);
-  return !n.empty() && ::unlink((carpetaPerfiles(videos) + "/" + n + ".conf").c_str()) == 0;
+  return !n.empty() && ::unlink((carpetaPerfiles(owner) + "/" + n + ".conf").c_str()) == 0;
 }
 
 bool quitarPropios(const std::string &appid) {
