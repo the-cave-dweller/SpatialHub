@@ -44,6 +44,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - Fondos viene encendido de fábrica.
   - Efectos y Fondos son páginas con su botón, con la vista previa siempre puesta.
   - Una flecha invita a probar Full 3D la primera vez que se abre el hub.
+- La nota de descarga de cada salvapantallas dice su tamaño de verdad, que `tools/screensavers.py` apunta en
+  `src/screensavers_size.inc` al compilarlos. Antes ponía 50 KB para todos; los esqueletos son unos 200 KB y los nudos unos
+  1150 KB. PROBADO con `ctl hud`.
+- El README, en inglés y en español, tiene una sección de salvapantallas en 3D y fondos de vídeo, con tres imágenes
+  pintadas por las propias escenas.
 
 ## Sale con la 2.2 (era la rama `xscreensaver-scenes`): salvapantallas en 3D, Fondos encendido de fábrica; fuera el descargador de XScreenSaver
 
