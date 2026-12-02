@@ -1609,3 +1609,5 @@
 {"Mueve el stick izquierdo", {"Move the left stick", "Bougez le stick gauche", "Linken Stick bewegen", "移动左摇杆", "左スティックで選択", "Наклоните левый стик"}},
 {"A para elegir · B para volver", {"A to choose · B to go back", "A pour choisir · B pour revenir", "A zum Auswählen · B zurück", "A 选择 · B 返回", "A で選択 · B で戻る", "A — выбрать · B — назад"}},
 {"B para elegir · A para volver", {"B to choose · A to go back", "B pour choisir · A pour revenir", "B zum Auswählen · A zurück", "B 选择 · A 返回", "B で選択 · A で戻る", "B — выбрать · A — назад"}},
+{"Perfiles de este juego", {"Profiles for this game", "Profils de ce jeu", "Profile für dieses Spiel", "此游戏的配置", "このゲームのプロファイル", "Профили этой игры"}},
+{"Perfiles generales", {"Shared profiles", "Profils partagés", "Gemeinsame Profile", "通用配置", "共通プロファイル", "Общие профили"}},

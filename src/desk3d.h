@@ -294,7 +294,8 @@ inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int
    and ease back to their depth around it so a hidden panel leaves no sharp cut through the underlying window. */
 inline void stabilizeDodgePanels(const std::vector<Window> &panels, const Display &screen, int mw, int mh, std::vector<uint8_t> &map) {
   if (screen.w <= 0 || screen.h <= 0 || mw <= 0 || mh <= 0 || map.size() != (size_t)mw * mh) return;
-  constexpr double reach = 48.0;   /* in logical desktop pixels */
+  /* Keep the panel itself fixed, but confine the transition so it does not bend a nearby window edge as far up the desktop. */
+  constexpr double reach = 24.0;   /* in logical desktop pixels */
   const double sx = (double)screen.w / mw, sy = (double)screen.h / mh;
   const int plane = (int)std::lround(255.0 * kPlane);
   for (const Window &p : panels) {
@@ -318,6 +319,28 @@ inline void stabilizeDodgePanels(const std::vector<Window> &panels, const Displa
     }
   }
 }
+
+struct WallpaperReference {
+  std::vector<uint8_t> rgba;
+  int width = 0, height = 0;
+
+  std::vector<uint8_t> cover(int side, int screenWidth, int screenHeight) const {
+    if (rgba.empty() || width < 2 || height < 2 || side < 2 || screenWidth <= 0 || screenHeight <= 0) return {};
+    const double scale = std::max((double)screenWidth / width, (double)screenHeight / height);
+    const double cropWidth = screenWidth / scale, cropHeight = screenHeight / scale;
+    const double left = (width - cropWidth) * 0.5, top = (height - cropHeight) * 0.5;
+    std::vector<uint8_t> out((size_t)side * side * 4);
+    for (int y = 0; y < side; ++y) {
+      const int sy = std::clamp((int)(top + (y + 0.5) * cropHeight / side), 0, height - 1);
+      for (int x = 0; x < side; ++x) {
+        const int sx = std::clamp((int)(left + (x + 0.5) * cropWidth / side), 0, width - 1);
+        const size_t in = ((size_t)sy * width + sx) * 4, at = ((size_t)y * side + x) * 4;
+        std::copy_n(rgba.data() + in, 4, out.data() + at);
+      }
+    }
+    return out;
+  }
+};
 
 /* the wallpaper as it is seen little by little, between the windows: a small copy of it, from the screen's. What has never been seen is
    filled with what is around, so that the network sees a picture and not holes */
@@ -359,8 +382,23 @@ struct Wallpaper {
       if (known[k] && k < knownDone.size() && knownDone[k]) n++, diff += std::abs((int)px[k * 4] - done[k * 4]) + std::abs((int)px[k * 4 + 1] - done[k * 4 + 1]) + std::abs((int)px[k * 4 + 2] - done[k * 4 + 2]);
     return n > 0 && (double)diff / (double)n > 24.0;
   }
-  /* the picture for the network, whole */
-  std::vector<uint8_t> whole(double now) {
+  bool matches(const std::vector<uint8_t> &reference) const {
+    if (reference.size() != px.size() || reference.empty()) return false;
+    int seenSamples = 0, matching = 0;
+    for (size_t k = 0; k < known.size(); k += 7) {
+      if (!known[k]) continue;
+      int difference = 0;
+      for (int c = 0; c < 3; ++c) difference += std::abs((int)reference[k * 4 + c] - px[k * 4 + c]);
+      ++seenSamples;
+      if (difference <= 54) ++matching;
+    }
+    return seenSamples >= 32 && 5 * matching >= 4 * seenSamples;
+  }
+
+  /* Prefer a verified clean picture so that desktop icons stay out of the depth estimate. */
+  std::vector<uint8_t> whole(double now, std::vector<uint8_t> reference = {}) {
+    done = px, knownDone = known, seenDone = seen, doneAt = now;
+    if (matches(reference)) return reference;
     std::vector<uint8_t> out = px, ok = known;
     for (int pass = 0; pass < side; pass = pass ? pass * 2 : 1) {   /* from each known point outwards, farther each time */
       const int step = std::max(1, pass);
@@ -385,7 +423,6 @@ struct Wallpaper {
       if (!hole) break;
       if (pass >= side / 2 && hole) break;
     }
-    done = px, knownDone = known, seenDone = seen, doneAt = now;
     return out;
   }
 };

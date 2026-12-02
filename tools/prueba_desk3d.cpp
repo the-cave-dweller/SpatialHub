@@ -17,6 +17,23 @@ static int failures = 0;
 using namespace desk3d;
 
 int main() {
+  {
+    desk3d::Wallpaper wall;
+    const int side = 32;
+    std::vector<uint8_t> reference(side * side * 4, 255);
+    for (int y = 0; y < side; ++y)
+      for (int x = 0; x < side; ++x) reference[(y * side + x) * 4] = 40 + y * 2;
+    std::vector<uint8_t> capture = reference;
+    for (int y = 2; y < 9; ++y)
+      for (int x = 2; x < 9; ++x) capture[(y * side + x) * 4] = 240;
+    wall.look(capture, side, [](int, int) { return true; });
+    CHECK(wall.whole(1.0, reference) == reference, "the matched wallpaper reaches the network without the desktop icon");
+    std::vector<uint8_t> wrong(side * side * 4, 245);
+    CHECK(wall.whole(2.0, wrong) == capture, "a mismatched wallpaper leaves the original capture as the fallback");
+    desk3d::WallpaperReference landscape{std::vector<uint8_t>(8 * 4 * 4, 50), 8, 4};
+    landscape.rgba[2 * 4] = 128;
+    CHECK(landscape.cover(4, 400, 400)[0] == 128, "the reference crops the source to the display's aspect ratio");
+  }
   const std::vector<Window> three = {{"a", 0, 0, 800, 600, false, false}, {"b", 400, 200, 800, 600, false, false}, {"c", 900, 100, 600, 500, true, false}};
   auto p = places(three);
   CHECK(p["c"] == kPlane && p["b"] == kFirstBehind && p["a"] < p["b"] && p["a"] > kWallpaper, "the focused one on the plane, the others behind in their order, the wallpaper last");
@@ -84,8 +101,10 @@ int main() {
     paint({window}, depth, 0, 0, 1920, 1080, 192, 108, m);
     stabilizeDodgePanels({panel}, screen, 192, 108, m);
     CHECK(px(720, 1060) == plane && px(1100, 1060) == plane, "a dodge panel has one depth across a window and the wallpaper");
-    CHECK(px(720, 1010) > behind && px(720, 1010) < plane && px(720, 970) == behind && px(1300, 1060) == 0,
-          "a dodge panel eases into the nearby window and leaves distant pixels alone");
+    CHECK(px(720, 1020) > behind && px(720, 1020) < plane && px(720, 1000) == behind && px(1300, 1060) == 0,
+          "a dodge panel eases into the nearby window within 24 logical pixels");
+    CHECK(px(875, 1000) == behind && px(900, 1000) == 0 && px(875, 970) == behind && px(900, 970) == 0,
+          "a vertical window edge crossing a bottom dodge panel keeps its full depth above the transition");
     const auto overlap = m;
     paint({window, panel}, depth, 0, 0, 1920, 1080, 192, 108, m);
     stabilizeDodgePanels({panel}, screen, 192, 108, m);

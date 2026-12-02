@@ -10044,9 +10044,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           dtp = dtp < 0.0 ? 0.0 : (dtp > 0.25 ? 0.25 : dtp);
           tParalaje = now;
           double objetivo = 0.0;   /* without a face in sight it goes back to zero slowly */
-          /* (2.4.1) Full 3D mode: up and down too (attract::UpDown), at the most 0.6 of the side one (the covers' 0.6), whatever the slider */
-          const double mostV = opts.desktop ? 0.6 * most : 0.0;
-          const double vSuave = upDown.step(fresco && !opts.trackFixed, ui.ojoBase.y, ui.ojoBase.z, opts.desktop ? std::fabs(paralaje) : 0.0, mostV, dtp);
+          // Desktop vertical movement follows the same slider, with a soft limit below the horizontal one.
+          const double mostV = opts.desktop ? attract::kDesktopVerticalLimit * most : 0.0;
+          const double verticalGain = opts.desktop ? attract::kDesktopVerticalGain * std::fabs(paralaje) : 0.0;
+          const double vSuave = upDown.step(fresco && !opts.trackFixed, ui.ojoBase.y, ui.ojoBase.z, verticalGain, mostV, dtp);
           if (fresco && !opts.trackFixed) {
             const double x = ui.ojoBase.x;
             /* (2.4.1) the rest from the first face seen: from the first frame it was 0, before the camera had a face, and the desktop started

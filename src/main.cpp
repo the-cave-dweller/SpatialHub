@@ -8976,12 +8976,13 @@ static int cmdServe(int argc, char **argv) {
        (not when it steps aside for a game) */
     if (!dry) {
       static int kdeSet = -1;
-      if ((int)cfg.full3d != kdeSet) {
-        kdeSet = cfg.full3d;
+      const bool full3dKde = cfg.full3d && ((desk && hijo > 0) || kdeSet == 1);
+      if ((int)full3dKde != kdeSet) {
+        kdeSet = full3dKde;
         static bool kdeCan = false, kdeLooked = false;
-        if (cfg.full3d && !kdeLooked) kdeLooked = true, kdeCan = entorno::full3d(entorno::mira());
-        if (cfg.full3d && kdeCan) full3dkde::apply();
-        else if (!cfg.full3d) full3dkde::restore();
+        if (full3dKde && !kdeLooked) kdeLooked = true, kdeCan = entorno::full3d(entorno::mira());
+        if (full3dKde && kdeCan) full3dkde::apply();
+        else if (!full3dKde) full3dkde::restore();
       }
     }
     /* (2.0) Full 3D mode. What it needs of the desktop is looked at once; the monitor and the games, all the time */
@@ -10524,6 +10525,7 @@ static int cmdServe(int argc, char **argv) {
     std::filesystem::remove(ajuste::rutaHub(), ec);
   }
   devolverPanelHuerfano("el servicio se detuvo");
+  if (!dry) full3dkde::restore();
   std::printf("[serve] detenido\n");
   std::fflush(stdout);
   return 0;
