@@ -16,7 +16,7 @@ import numpy as np
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "screensavers", "1")
 MOST = 60000   # vertices in a file (meshes.h)
-BYTES = 600000   # (2.3) what 2.2 downloads at most per file (curl --max-filesize): each one under it
+BYTES = 512 * 1024   # (2.4) what 2.2 and 2.3 take at most per file (readIndex in screensavers.h; curl took 600 KB): each one under it
 PHI = (1 + 5 ** 0.5) / 2
 
 
@@ -147,7 +147,7 @@ def spow(x, e):
     return math.copysign(abs(x) ** e, x)
 
 
-def superellipsoid(name, e1, e2, nu=32, nv=16):
+def superellipsoid(name, e1, e2, nu=30, nv=15):
     part = Part(name)
 
     def at(u, v):
@@ -160,7 +160,7 @@ def superellipsoid(name, e1, e2, nu=32, nv=16):
     return part
 
 
-def supertoroid(name, e1, e2, hole=0.42, nu=32, nv=14):
+def supertoroid(name, e1, e2, hole=0.42, nu=30, nv=13):
     part = Part(name)
 
     def at(u, v):
@@ -335,8 +335,8 @@ def figure_eight(t):
 
 
 def knots():
-    return [tube("trefoil", torus_knot(2, 3), 70, 0.16), tube("cinquefoil", torus_knot(2, 5), 90, 0.13), tube("knot34", torus_knot(3, 4), 100, 0.12),
-            tube("knot35", torus_knot(3, 5), 110, 0.10), tube("figure8", figure_eight, 80, 0.15)]
+    return [tube("trefoil", torus_knot(2, 3), 60, 0.16), tube("cinquefoil", torus_knot(2, 5), 75, 0.13), tube("knot34", torus_knot(3, 4), 85, 0.12),
+            tube("knot35", torus_knot(3, 5), 95, 0.10), tube("figure8", figure_eight, 70, 0.15)]
 
 
 # ---- what the metal reflects: a room with a bright sky, a horizon and a dark floor, with two lamps ----
@@ -398,7 +398,7 @@ def write(name):
     out += struct.pack("<I", count) + struct.pack("<%df" % len(verts), *verts)
     pic = sphere_map(warm=warm)
     out += struct.pack("<I", 1) + struct.pack("<II", pic.shape[1], pic.shape[0]) + pic.tobytes()
-    assert len(out) < BYTES, (name, len(out), "too big for 2.2's downloads")
+    assert len(out) < BYTES, (name, len(out), "too big for 2.2 and 2.3")
     open(os.path.join(OUT, name + ".mesh"), "wb").write(out)
     print("%s.mesh: %d parts, %d vertices, %d KB" % (name, len(table), count, len(out) // 1024))
 
