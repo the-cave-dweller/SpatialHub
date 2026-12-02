@@ -19,7 +19,9 @@ How a conversion is made (the first five, 2.2):
 - Then `python3 tools/screensavers.py`, and `tools/prueba_meshes.cpp` with the new file.
 
 Scenes that stay on screen all the time (pipes, cities, landscapes) cannot be dodged the same way: something is always in front
-of a big window (measured with the pipes: 100 % of the time). Those need another way for the windows (see CAMBIOS.md).
+of a big window (measured with the pipes: 100 % of the time). They go around the windows instead, which stay: in the planes that
+would be seen over a window nothing is put (`pipes::Field::around`), and behind it they go on. The ones that fly can do either
+(«Quién esquiva», `solids::goAround`).
 
 ## To convert (40; «los 45» was a rough count, these are all of them)
 

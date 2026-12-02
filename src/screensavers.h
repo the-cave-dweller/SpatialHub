@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,7 @@ struct Choice {
   int many = 100, speed = 100;    /* percent: how many there are, and how fast they go */
   int behind = kAuto;
   std::map<std::string, int> behinds;   /* (2.2) what was chosen by hand behind each scene (and kX): changing scene and coming back keeps it */
+  std::set<std::string> around;         /* (2.2) the solid scenes whose solids go around «Tus ventanas», which stay; the rest, the windows get out of the way */
 };
 inline bool isVideo(const Choice &c) { return c.mode == kVideo || c.mode == kWallpaper; }
 /* what is behind it, out of what was chosen. The pipes need the place of the picture for themselves. (2.2) Unless one was chosen, your windows, for
@@ -78,6 +80,14 @@ inline int behindOf(const Choice &c) {
   const One *o = find(c.mode);
   if (c.behind > kAuto && c.behind < kBehinds) return c.behind == kSystem && o && o->folk == 5 ? (int)kOwn : c.behind;
   return kWindows;
+}
+/* (2.2) with «Tus ventanas» behind, they stay where they are and what is drawn goes around them. The pipes, always: they are on the screen all
+   the time, and something was in front of a big window 100 % of the time (measured), so the windows could not get out of their way. The
+   solids, if chosen; if not, the windows get out of their way (dodge.h). Rodolfo: «que rodeen las ventanas, si se puede añadir esa opcion en las
+   tostadoras tambien mejor, pero deja en esa esquivar, me gusta» */
+inline bool goesAround(const Choice &c) {
+  const int f = folkOf(c.mode);
+  return f == 5 || (isSolid(f) && c.around.count(c.mode));
 }
 /* (2.2) the one chosen by hand for that scene before, or kAuto */
 inline int behindKept(const Choice &c, const std::string &mode) {
@@ -111,9 +121,26 @@ inline std::map<std::string, int> behindsOf(const std::string &t) {
   }
   return m;
 }
+/* (2.2) «toast,gears»: the eleventh field */
+inline std::string aroundText(const std::set<std::string> &a) {
+  std::string t;
+  for (const std::string &id : a) t += (t.empty() ? "" : ",") + clean(id);
+  return t;
+}
+inline std::set<std::string> aroundOf(const std::string &t) {
+  std::set<std::string> a;
+  size_t from = 0;
+  while (from < t.size()) {
+    const size_t end = std::min(t.find(',', from), t.size());
+    const std::string id = t.substr(from, end - from);
+    if (isSolid(folkOf(id))) a.insert(id);
+    from = end + 1;
+  }
+  return a;
+}
 inline std::string lineOf(const std::string &key, const Choice &c) {
   return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + std::to_string(c.after) + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.many) + "\t" +
-         std::to_string(c.speed) + "\t" + std::to_string(c.behind) + "\t" + behindsText(c.behinds);
+         std::to_string(c.speed) + "\t" + std::to_string(c.behind) + "\t" + behindsText(c.behinds) + "\t" + aroundText(c.around);
 }
 inline std::map<std::string, Choice> parse(const std::string &text) {
   std::map<std::string, Choice> out;
@@ -136,6 +163,7 @@ inline std::map<std::string, Choice> parse(const std::string &text) {
     c.many = number(f[6], kLeast, kMost, 100), c.speed = number(f[7], kLeast, kMost, 100);
     c.behind = std::max(0, std::min((int)kBehinds - 1, std::atoi(f[8].c_str())));
     if (f.size() > 9) c.behinds = behindsOf(f[9]);
+    if (f.size() > 10) c.around = aroundOf(f[10]);
     if (!find(c.mode) && c.mode != kVideo && c.mode != kWallpaper) c.mode = "bubbles";   /* (2.2) XScreenSaver's recorded originals are gone */
     out[f[0]] = c;
   }

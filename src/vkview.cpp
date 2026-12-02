@@ -6749,13 +6749,14 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
         const bool isScene = screensavers::find(deskSaver.mode) != nullptr;
         int behind = screensavers::isVideo(deskSaver) ? (int)screensavers::kBlack : screensavers::behindOf(deskSaver);
         /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h) */
-        const bool dodging = behind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(deskSaver.mode));
+        const bool around = behind == screensavers::kWindows && screensavers::goesAround(deskSaver);   /* (2.2) or they go around your windows, which stay */
+        const bool dodging = behind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(deskSaver.mode)) && !around;
         if (dodging) behind = screensavers::kSystem;
         static std::vector<dodge::Card> cards;
         static std::vector<ScenePass::Card> drawn;
         static double backAt = 0.0;   /* the screen saver goes: when they began to go back */
         const int wanted = saverOut && (isScene || !own.empty()) ? 13 : !deskVideo.empty() ? 9 : 0;
-        const std::string wantedId = wanted == 13 ? deskSaver.mode + "\t" + own + "\t" + std::to_string(behind) : std::string();
+        const std::string wantedId = wanted == 13 ? deskSaver.mode + "\t" + own + "\t" + std::to_string(behind) + (around ? "\taround" : "") : std::string();
         float step = (float)std::min(0.1, now - steppedAt) / (shown == 13 && wanted != 13 ? 0.25f : 0.6f);
         if (shown == 13 && (wanted != 13 || shownId != wantedId) && !cards.empty()) {   /* first the windows, back where they were */
           if (backAt == 0.0) backAt = now;
@@ -6822,6 +6823,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           if (shown == 13 && screensavers::folkOf(deskSaver.mode) == 5) {   /* what there is in each cell of the pipes */
             static pipes::Field tubes;
             static double tubesAt = 0.0;
+            if (around) {
+              std::vector<pipes::Hole> holes;
+              for (const desk3d::Session::Seen &x : desk.windows()) holes.push_back({x.x, x.y, x.w, x.h, x.near});
+              tubes.around(holes, (float)H / (float)std::max(1, W), !desk.fullScreen());
+            }
             tubes.step(std::min(0.1, now - tubesAt) * deskSaver.speed / 100.0, 7.0, std::max(1, 4 * deskSaver.many / 100), (size_t)std::max(60, 420 * deskSaver.many / 100));
             tubesAt = now;
             tubes.picture(px);
@@ -6837,6 +6843,11 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
           const double dtF = std::min(0.1, now - flightAt);
           flight.step((float)dtF * (float)deskSaver.speed / 100.0f, (float)deskSaver.many / 100.0f);
           flightAt = now;
+          if (around) {
+            std::vector<solids::Hole> holes;
+            for (const desk3d::Session::Seen &x : desk.windows()) holes.push_back({x.x * (float)W, x.y * (float)W, x.w * (float)W, x.h * (float)W, x.near});
+            flight.around(holes, (float)W, (float)H, (float)dtF * (float)deskSaver.speed / 100.0f);
+          }
           wv.setSolids(flight.draws(deskSolids));
           if (!cards.empty()) {   /* the windows: out of the way of what comes; back when it ends */
             static const std::vector<dodge::Threat> kNothing;

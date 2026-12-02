@@ -53,6 +53,40 @@ int main(int argc, char **argv) {
     t.step(0.016f, 0.2f);
     CHECK(t.all.size() == 9, "fewer, when fewer are asked for");
   }
+  {   /* (2.2) «Quién esquiva: Lo que vuela»: a window in the middle stays, and nothing passes in front of it */
+    const float sw = 1920, sh = 1080;
+    const solids::Hole win = {480, 270, 960, 540, 0.60f};
+    for (const char *id : {"toast", "gears", "knots"}) {
+      auto run = [&](bool around, int &overIt, int &near) {
+        solids::AnyFlight fl;
+        fl.use(id);
+        overIt = near = 0;
+        for (int k = 0; k < 60 * 90; k++) {
+          fl.step(1.0f / 60, 1);
+          if (around) fl.around({win}, sw, sh, 1.0f / 60);
+          auto check = [&](auto &flight, auto radius) {
+            const Mat v = flight.view();
+            for (const auto &f : flight.all) {
+              const float ex = v[0] * f.x + v[4] * f.y + v[8] * f.z + v[12], ey = v[1] * f.x + v[5] * f.y + v[9] * f.z + v[13], d = -(v[2] * f.x + v[6] * f.y + v[10] * f.z + v[14]);
+              if (d < 1) continue;
+              const float t = 2.7474774f, sx = sw / 2 + ex * t / d * sh / 2, sy = sh / 2 - ey * t / d * sh / 2, r = radius(f) * t / d * sh / 2;
+              if (solids::nearOf(d) <= win.near + 0.01f) continue;
+              near++;
+              const float nx = std::max(win.x, std::min(sx, win.x + win.w)), ny = std::max(win.y, std::min(sy, win.y + win.h));
+              overIt += (nx - sx) * (nx - sx) + (ny - sy) * (ny - sy) < r * r;
+            }
+          };
+          if (fl.folk == 7) check(fl.solid, [&](const solids::Floater &f) { return fl.solid.st.radius * f.scale; });
+          else check(fl.toast, [](const toasters::Floater &f) { return f.toaster ? 4.4f : 1.6f; });
+        }
+      };
+      int overBefore = 0, nearBefore = 0, overNow = 0, nearNow = 0;
+      run(false, overBefore, nearBefore);
+      run(true, overNow, nearNow);
+      std::printf("        %s: in front of the window %d -> %d frames, in front of its depth elsewhere %d -> %d\n", id, overBefore, overNow, nearBefore, nearNow);
+      CHECK(overBefore > 0 && overNow == 0 && nearNow > 0, (std::string(id) + ": they go around the window, and still come near beside it").c_str());
+    }
+  }
   for (const char *id : {"gears", "superquadrics", "polyhedra", "spikyballs", "knots"})
     CHECK(solids::styleOf(id) && screensavers::folkOf(id) == 7 && screensavers::isSolid(7) && !solids::styleOf(id)->colours.empty(), "each solid scene has its style");
   CHECK(!solids::styleOf("toast") && !solids::styleOf("bubbles"), "and the others have none");

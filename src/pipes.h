@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <vector>
@@ -28,8 +29,18 @@ struct Pipe {
   float eaten = 0;
 };
 
+/* (2.2) a window, which the pipes go around: in widths of the screen, as the drawing measures, and how near it is (saver_windows.h) */
+struct Hole {
+  float x = 0, y = 0, w = 0, h = 0, near = 0;
+};
+/* where each plane is and how big its cells are, as screensavers/head.glsl and pipes.frag have them with the windows in sight: layerAt(l, 3) and
+   cellAt(l). `over`: nothing is at full screen, so the nearest plane comes out */
+inline float planeNear(int l, bool over) { return l < 3 ? 0.05f + 0.31f * (float)l / 4.0f : l == 3 ? 0.68f : over ? 0.86f : -1.0f; }
+inline float cellSize(int l) { return 0.034f + 0.052f * (float)l / 4.0f; }
+
 struct Field {
   std::vector<Cell> cells{(size_t)(kW * kH * kPlanes)};
+  std::vector<uint8_t> blocked = std::vector<uint8_t>((size_t)(kW * kH * kPlanes), 0);   /* (2.2) in front of a window: no pipe goes there */
   std::deque<Pipe> all;
   uint32_t seed = 1180217u;
   int nextId = 0;
@@ -52,7 +63,32 @@ struct Field {
     else return -1;
     return x < 0 || y < 0 || l < 0 || x >= kW || y >= kH || l >= kPlanes ? -1 : at(x, y, l);
   }
-  bool isFree(int c) const { return c >= 0 && cells[(size_t)c].owner < 0; }
+  bool isFree(int c) const { return c >= 0 && cells[(size_t)c].owner < 0 && !blocked[(size_t)c]; }
+  /* (2.2) the windows, which stay where they are: in the planes that would be seen over one, its cells are taken, and a pipe that is already
+     there goes away. In the planes behind it the pipes go on, and the window hides them. `ratio`: the screen's height over its width */
+  void around(const std::vector<Hole> &holes, float ratio, bool over) {
+    std::fill(blocked.begin(), blocked.end(), (uint8_t)0);
+    for (int l = 0; l < kPlanes; l++) {
+      const float d = planeNear(l, over), size = cellSize(l);
+      if (d < 0) continue;
+      for (const Hole &h : holes) {
+        if (h.near >= d + 0.004f) continue;   /* it is nearer than the plane: it hides the pipes there */
+        /* the cells that touch it: the drawing puts cell g at the middle + (g - kW / 2) * size */
+        const int x0 = std::max(0, (int)std::floor((h.x - 0.5f) / size + kW * 0.5f)), x1 = std::min(kW - 1, (int)std::floor((h.x + h.w - 0.5f) / size + kW * 0.5f));
+        const int y0 = std::max(0, (int)std::floor((h.y - 0.5f * ratio) / size + kH * 0.5f)), y1 = std::min(kH - 1, (int)std::floor((h.y + h.h - 0.5f * ratio) / size + kH * 0.5f));
+        for (int y = y0; y <= y1; y++)
+          for (int x = x0; x <= x1; x++) blocked[(size_t)at(x, y, l)] = 1;
+      }
+    }
+    for (Pipe &p : all)
+      if (std::any_of(p.cells.begin(), p.cells.end(), [&](int c) { return blocked[(size_t)c] != 0; })) {
+        if (p.growing && !p.cells.empty()) {
+          Cell &k = cells[(size_t)p.cells.back()];
+          k.out = kNone, k.ball = true;
+        }
+        p.growing = false, p.leaving = true;
+      }
+  }
   size_t used() const {
     size_t n = 0;
     for (const Pipe &p : all) n += p.cells.size();
@@ -120,7 +156,8 @@ struct Field {
       if (p.growing) continue;
       if (n > most) p.leaving = true, n -= std::min(n, p.cells.size());
       if (!p.leaving) continue;
-      p.eaten += (float)(dt * 26.0);
+      const bool inFront = std::any_of(p.cells.begin(), p.cells.end(), [&](int c) { return blocked[(size_t)c] != 0; });
+      p.eaten += (float)(dt * (inFront ? 90.0 : 26.0));   /* (2.2) one over a window goes quickly */
       while (p.eaten >= 1.0f && !p.cells.empty()) {
         cells[(size_t)p.cells.front()] = Cell{};
         p.cells.pop_front();
