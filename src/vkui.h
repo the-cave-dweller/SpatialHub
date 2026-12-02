@@ -90,6 +90,10 @@ public:
     float glow[3] = {0.0f, 0.0f, 0.0f};   /* (v1.72) its colour, for its frame; all 0 = the accent's */
     int store = -1;          /* (1.98) a game's store, its place in State::stores: its icon on the cover (-1: none) */
     bool noChip = false;     /* (1.98) without the 2D | 3D chip: another store's game, whose window is not known beforehand */
+    bool notInstalled = false;   /* (1.98) a game of the library not installed: dim, and its cover installs it */
+    float progress = -1.0f;      /* (1.98) installing it: 0..100, a bar along its foot; -1 = no */
+    std::string overlay;         /* (1.98) a word on its cover («Instalar», «Instalando 34 %»): always if `overlayAlways`, else on hovering */
+    bool overlayAlways = false;
     int cursor = -1;          /* Texto: typing, where the cursor is (in bytes) */
     bool seleccion = false;   /* Texto: all marked */
     /* (v1.15) in a game's integrations: this value is its own, not everybody's (an accent dot in front) */

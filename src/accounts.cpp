@@ -11,6 +11,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <filesystem>
+#include <functional>
 #include <poll.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -127,7 +128,8 @@ std::vector<std::string> toolArgs(int a, std::initializer_list<std::string> rest
 
 /* Runs `argv` (the first one, a full path) with the environment plus `env`, and keeps its standard output and the end of its
    errors. Everything the child needs is made before fork(): the panel has threads. False if it did not end with 0 */
-bool run(const std::vector<std::string> &argv, const std::vector<std::string> &env, std::string *out, std::string *err, int seconds) {
+bool run(const std::vector<std::string> &argv, const std::vector<std::string> &env, std::string *out, std::string *err, int seconds,
+         const std::function<void(const std::string &)> &onLine = nullptr) {
   if (argv.empty() || argv[0].empty() || argv[0][0] != '/') {
     if (err) *err = argv.empty() ? std::string() : argv[0] + ": not found";
     return false;
@@ -176,8 +178,24 @@ bool run(const std::vector<std::string> &argv, const std::vector<std::string> &e
     for (int k = 0; k < 2; k++) {
       if (!(fds[k].revents & (POLLIN | POLLHUP))) continue;
       const ssize_t n = ::read(fds[k].fd, b, sizeof b);
-      if (n > 0) (k == 0 ? o : e).append(b, (size_t)n);
-      else (k == 0 ? openO : openE) = false;
+      if (n > 0) {
+        std::string &to = k == 0 ? o : e;
+        const size_t from = to.size();
+        to.append(b, (size_t)n);
+        /* (phase 2) each line as it comes (the progress of a download), \r ones too */
+        if (onLine) {
+          size_t start = to.find_last_of("\n\r", from == 0 ? 0 : from - 1);
+          start = start == std::string::npos || from == 0 ? 0 : start + 1;
+          for (size_t q = to.find_first_of("\n\r", from); q != std::string::npos; q = to.find_first_of("\n\r", start)) {
+            onLine(to.substr(start, q - start));
+            start = q + 1;
+          }
+        }
+        /* a long download says a lot: only the end is kept */
+        if (to.size() > (8u << 20) && k == 1) to.erase(0, to.size() - (1u << 20));
+      } else {
+        (k == 0 ? openO : openE) = false;
+      }
     }
     if (::time(nullptr) > until) {
       ::kill(pid, SIGTERM);
@@ -313,6 +331,13 @@ bool gogLibrary(std::vector<Item> &items, std::string &user, std::string *err) {
         if (!it.id.empty()) items.push_back(it);
       }
   }
+  /* (phase 2) what was installed from here */
+  std::string t;
+  json::Value reg;
+  if (readAll(configDir(kGog) + "/installed.json", t) && json::parse(t, reg) && reg.isArray())
+    for (const json::Value &g : reg.items)
+      for (Item &it : items)
+        if (it.id == g.text("id")) it.installed = true, it.platform = g.text("platform");
   return true;
 }
 
@@ -442,6 +467,96 @@ bool refreshing(int a) {
   return pid > 0 && (::kill((pid_t)pid, 0) == 0 || errno == EPERM);
 }
 
+
+/* ---- (phase 2) installing ---- */
+std::string gamesBase() { return home() + "/Games/SpatialHub"; }
+std::string safeName(const std::string &id) {
+  std::string safe;
+  for (unsigned char c : id) safe += std::isalnum(c) || c == '-' || c == '_' ? (char)c : '_';
+  return safe;
+}
+std::string installFile(int a, const std::string &id) { return cacheBase() + "/stores/install-" + kKey[a] + "-" + safeName(id) + ".json"; }
+bool alive(long pid) { return pid > 0 && (::kill((pid_t)pid, 0) == 0 || errno == EPERM); }
+
+/* GOG keeps no list of what it installed: this one is ours ([{"id", "path", "platform"}]) */
+std::string gogInstalledFile() { return configDir(kGog) + "/installed.json"; }
+json::Value gogInstalled() {
+  std::string t;
+  json::Value v;
+  if (!readAll(gogInstalledFile(), t) || !json::parse(t, v) || !v.isArray()) v = json::Value::array();
+  return v;
+}
+/* where gogdl left it: the folder with its goggame-<id>.info, inside the games' folder */
+std::string findGogInstall(const std::string &id) {
+  std::error_code ec;
+  const std::string info = "goggame-" + id + ".info";
+  for (auto it = std::filesystem::recursive_directory_iterator(gamesBase(), ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+    if (it.depth() > 2) {
+      it.disable_recursion_pending();
+      continue;
+    }
+    if (it->path().filename() == info) return it->path().parent_path().string();
+  }
+  return "";
+}
+
+/* what is installed now, written into the library's file (the panel takes it from there) */
+void updateInstalled(int a) {
+  std::string t;
+  json::Value v;
+  if (!readAll(cacheFile(a), t) || !json::parse(t, v)) return;
+  std::vector<std::pair<std::string, std::string>> inst;   /* id, platform */
+  if (a == kEpic) {
+    std::string out;
+    json::Value iv;
+    if (run(toolArgs(kEpic, {"list-installed", "--json"}), toolEnv(kEpic), &out, nullptr, 300) && json::parse(out, iv) && iv.isArray())
+      for (const json::Value &g : iv.items) inst.emplace_back(g.text("app_name"), g.text("platform"));
+  } else if (a == kGog) {
+    for (const json::Value &g : gogInstalled().items) inst.emplace_back(g.text("id"), g.text("platform"));
+  } else {
+    json::Value iv;
+    if (readAll(configDir(kAmazon) + "/nile/installed.json", t) && json::parse(t, iv) && iv.isArray())
+      for (const json::Value &g : iv.items) inst.emplace_back(g.text("id"), "Windows");
+  }
+  if (json::Value *gs = v.get("games"); gs && gs->isArray())
+    for (json::Value &g : gs->items) {
+      bool on = false;
+      std::string plat;
+      for (const auto &p : inst)
+        if (p.first == g.text("id")) on = true, plat = p.second;
+      g.at("installed") = json::Value::boolean(on);
+      if (on) g.at("platform") = json::Value::str(plat);
+    }
+  writeAtomic(cacheFile(a), json::write(v, 1) + "\n");
+}
+
+/* starts this program again, loose, with those arguments (the refresh, an install) */
+void spawnSelf(const std::vector<std::string> &args) {
+  char self[4096];
+  const ssize_t n = ::readlink("/proc/self/exe", self, sizeof self - 1);
+  if (n <= 0) return;
+  self[n] = '\0';
+  std::vector<std::string> all = {self};
+  all.insert(all.end(), args.begin(), args.end());
+  std::vector<char *> argv;
+  for (const std::string &x : all) argv.push_back(const_cast<char *>(x.c_str()));
+  argv.push_back(nullptr);
+  const pid_t pid = ::fork();
+  if (pid < 0) return;
+  if (pid == 0) {
+    /* its own session (and process group: cancelling an install stops the tool with it), so that it ends its work if the panel closes */
+    ::setsid();
+    if (::fork() != 0) ::_exit(0);
+    ::setpgid(0, 0);   /* a group of its own, with its pid: cancelling stops it and the tool it runs together */
+    const int devNull = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (devNull >= 0) ::dup2(devNull, 0), ::dup2(devNull, 1), ::dup2(devNull, 2);
+    ::execve(argv[0], argv.data(), environ);
+    ::_exit(127);
+  }
+  int st = 0;
+  ::waitpid(pid, &st, 0);
+}
+
 }  // namespace
 
 const char *key(int a) { return kKey[a >= 0 && a < kCount ? a : 0]; }
@@ -548,25 +663,7 @@ std::vector<Owned> library(int a) {
 
 void startRefresh(int a) {
   if (a < 0 || a >= kCount || refreshing(a) || !available(a)) return;
-  char self[4096];
-  const ssize_t n = ::readlink("/proc/self/exe", self, sizeof self - 1);
-  if (n <= 0) return;
-  self[n] = '\0';
-  const std::string exe = self, which = kKey[a];
-  char *argv[] = {const_cast<char *>(exe.c_str()), const_cast<char *>("--stores-refresh"), const_cast<char *>(which.c_str()), nullptr};
-  const pid_t pid = ::fork();
-  if (pid < 0) return;
-  if (pid == 0) {
-    /* loose from the panel: its own session, so that it ends its work if the panel closes */
-    ::setsid();
-    if (::fork() != 0) ::_exit(0);
-    const int devNull = ::open("/dev/null", O_RDWR | O_CLOEXEC);
-    if (devNull >= 0) ::dup2(devNull, 0), ::dup2(devNull, 1), ::dup2(devNull, 2);
-    ::execve(argv[0], argv, environ);
-    ::_exit(127);
-  }
-  int st = 0;
-  ::waitpid(pid, &st, 0);
+  spawnSelf({"--stores-refresh", kKey[a]});
 }
 
 int refreshMain(const std::string &which) {
@@ -609,6 +706,166 @@ int refreshMain(const std::string &which) {
   return rc;
 }
 
+Install installState(const std::string &fullId) {
+  Install r;
+  const int a = ofId(fullId);
+  if (a < 0) return r;
+  std::string t;
+  json::Value v;
+  if (!readAll(installFile(a, fullId.substr(std::strlen(kKey[a]) + 1)), t) || !json::parse(t, v)) return r;
+  const json::Value *pid = v.get("pid");
+  r.running = v.text("state") != "failed" && pid && alive(std::atol(pid->s.c_str()));
+  /* just asked for: its process is on its way (a few seconds at most) */
+  const std::string f = installFile(a, fullId.substr(std::strlen(kKey[a]) + 1));
+  if (!pid && (v.text("state") == "starting" || v.text("state") == "removing") && (double)::time(nullptr) * 1000.0 - (double)mtimeOf(f) < 15000.0)
+    r.running = true;
+  r.removing = r.running && v.text("state") == "removing";
+  r.failed = v.text("state") == "failed" || (!r.running && v.text("state") != "failed");
+  if (const json::Value *pc = v.get("percent")) r.percent = (float)std::atof(pc->s.c_str());
+  r.error = v.text("error");
+  if (r.failed && r.error.empty()) r.error = "stopped";
+  return r;
+}
+
+std::string busyWith() {
+  std::error_code ec;
+  for (const auto &f : std::filesystem::directory_iterator(cacheBase() + "/stores", ec)) {
+    const std::string n = f.path().filename().string();
+    if (n.rfind("install-", 0) != 0) continue;
+    std::string t;
+    json::Value v;
+    if (readAll(f.path().string(), t) && json::parse(t, v) && v.text("state") != "failed")
+      if (const json::Value *pid = v.get("pid"); pid && alive(std::atol(pid->s.c_str()))) return v.text("title").empty() ? n : v.text("title");
+  }
+  return "";
+}
+
+bool startInstall(const std::string &fullId, const std::string &title, bool remove, std::string *err) {
+  const int a = ofId(fullId);
+  if (a < 0 || !available(a)) return false;
+  if (const std::string b = busyWith(); !b.empty()) {
+    if (err) *err = b;
+    return false;
+  }
+  const std::string id = fullId.substr(std::strlen(kKey[a]) + 1);
+  /* its file at once, so that the panel shows it starting */
+  json::Value v = json::Value::object();
+  v.at("state") = json::Value::str(remove ? "removing" : "starting"), v.at("title") = json::Value::str(title);
+  writeAtomic(installFile(a, id), json::write(v, 0) + "\n");
+  spawnSelf({remove ? "--stores-uninstall" : "--stores-install", kKey[a], id, title});
+  return true;
+}
+
+bool cancelInstall(const std::string &fullId) {
+  const int a = ofId(fullId);
+  if (a < 0) return false;
+  const std::string f = installFile(a, fullId.substr(std::strlen(kKey[a]) + 1));
+  std::string t;
+  json::Value v;
+  if (readAll(f, t) && json::parse(t, v))
+    if (const json::Value *pid = v.get("pid"); pid && alive(std::atol(pid->s.c_str()))) {
+      const pid_t p = (pid_t)std::atol(pid->s.c_str());
+      if (::kill(-p, SIGTERM) != 0) ::kill(p, SIGTERM);
+    }
+  ::unlink(f.c_str());
+  return true;
+}
+
+int installMain(const std::string &which, const std::string &id, const std::string &title, bool remove) {
+  int a = -1;
+  for (int k = 0; k < kCount; k++)
+    if (which == kKey[k]) a = k;
+  if (a < 0 || id.empty() || !available(a)) return 2;
+  const std::string file = installFile(a, id);
+  float percent = 0.0f;
+  time_t written = 0;
+  auto state = [&](const char *st, const std::string &error) {
+    json::Value v = json::Value::object();
+    v.at("state") = json::Value::str(st), v.at("title") = json::Value::str(title);
+    v.at("pid") = json::Value(), v.at("pid").kind = json::Value::Number, v.at("pid").s = std::to_string((long)::getpid());
+    v.at("percent") = json::Value(), v.at("percent").kind = json::Value::Number;
+    char pc[32];
+    std::snprintf(pc, sizeof pc, "%.1f", (double)percent);
+    v.at("percent").s = pc;
+    if (!error.empty()) v.at("error") = json::Value::str(error);
+    writeAtomic(file, json::write(v, 0) + "\n");
+    written = ::time(nullptr);
+  };
+  state(remove ? "removing" : "running", "");
+  const std::string base = gamesBase();
+  std::error_code ec;
+  std::filesystem::create_directories(base, ec);
+  std::vector<std::string> argv;
+  bool ok = true;
+  std::string err;
+  if (remove) {
+    if (a == kEpic) ok = run(toolArgs(kEpic, {"-y", "uninstall", id, "--skip-uninstaller"}), toolEnv(kEpic), nullptr, &err, 3600);
+    else if (a == kAmazon) ok = run(toolArgs(kAmazon, {"uninstall", id}), toolEnv(kAmazon), nullptr, &err, 3600);
+    else {
+      /* GOG: its folder, only if it is really this game's (its goggame-<id>.info inside), and out of the list */
+      json::Value reg = gogInstalled(), keep = json::Value::array();
+      for (const json::Value &g : reg.items) {
+        if (g.text("id") != id) {
+          keep.items.push_back(g);
+          continue;
+        }
+        const std::string path = g.text("path");
+        if (!path.empty() && exists(path + "/goggame-" + id + ".info")) std::filesystem::remove_all(path, ec);
+        if (ec) ok = false, err = path + ": " + ec.message();
+      }
+      if (ok) writeAtomic(gogInstalledFile(), json::write(keep, 1) + "\n");
+    }
+  } else {
+    /* the progress the tools write («= Progress: 12.34% (…)»), at most once a second */
+    auto onLine = [&](const std::string &line) {
+      const size_t at = line.find("Progress: ");
+      if (at == std::string::npos) return;
+      const float p = (float)std::atof(line.c_str() + at + 10);
+      if (p >= 0.0f && p <= 100.0f) percent = p;
+      if (::time(nullptr) != written) state("running", "");
+    };
+    if (a == kEpic)
+      ok = run(toolArgs(kEpic, {"-y", "install", id, "--base-path", base, "--platform", "Windows", "--skip-sdl", "--skip-dlcs"}), toolEnv(kEpic),
+               nullptr, &err, 48 * 3600, onLine);
+    else if (a == kGog)
+      ok = run(toolArgs(kGog, {"download", id, "--platform", "windows", "--path", base, "--skip-dlcs"}), {}, nullptr, &err, 48 * 3600, onLine);
+    else
+      ok = run(toolArgs(kAmazon, {"install", id, "--base-path", base}), toolEnv(kAmazon), nullptr, &err, 48 * 3600, onLine);
+    if (ok && a == kGog) {
+      const std::string path = findGogInstall(id);
+      if (path.empty()) {
+        ok = false, err = "gogdl: goggame-" + id + ".info not found under " + base;
+      } else {
+        json::Value reg = gogInstalled(), keep = json::Value::array();
+        for (const json::Value &g : reg.items)
+          if (g.text("id") != id) keep.items.push_back(g);
+        json::Value e = json::Value::object();
+        e.at("id") = json::Value::str(id), e.at("path") = json::Value::str(path), e.at("platform") = json::Value::str("windows");
+        keep.items.push_back(e);
+        writeAtomic(gogInstalledFile(), json::write(keep, 1) + "\n");
+      }
+    }
+  }
+  updateInstalled(a);
+  if (ok) {
+    ::unlink(file.c_str());
+    std::printf("[stores] %s %s: %s\n", kKey[a], id.c_str(), remove ? "uninstalled" : "installed");
+  } else {
+    state("failed", err.empty() ? std::string(remove ? "uninstall failed" : "install failed") : err);
+    std::fprintf(stderr, "[stores] %s %s: %s failed: %s\n", kKey[a], id.c_str(), remove ? "uninstall" : "install", err.c_str());
+  }
+  std::fflush(stdout);
+  return ok ? 0 : 1;
+}
+
+std::string progressSignature() {
+  std::string s;
+  std::error_code ec;
+  for (const auto &f : std::filesystem::directory_iterator(cacheBase() + "/stores", ec))
+    if (f.path().filename().string().rfind("install-", 0) == 0) s += f.path().filename().string() + std::to_string(mtimeOf(f.path().string())) + "|";
+  return s;
+}
+
 std::string signature() {
   std::string s;
   for (int a = 0; a < kCount; a++)
@@ -647,16 +904,24 @@ std::vector<std::string> launchCommand(const std::string &fullId, const std::str
   std::string id;
   Owned game;
   if (!entryOf(fullId, a, id, game) || !available(a) || !game.installed) return {};
-  /* GOG: its games are launched from where they are installed, which comes with installing (phase 2) */
-  if (a == kGog) return {};
   const bool umu = viaUmu(game);
+  std::string gogPath;
+  if (a == kGog) {   /* from where it was installed (our list), through gogdl */
+    for (const json::Value &g : gogInstalled().items)
+      if (g.text("id") == id) gogPath = g.text("path");
+    if (gogPath.empty()) return {};
+  }
   /* the Windows ones through umu (Proton with Steam's runtime), each in a prefix of its own, as Heroic does */
   std::vector<std::string> v = {"env"};
   for (const std::string &e : toolEnv(a)) v.push_back(e);
   if (umu)
     v.insert(v.end(), {"WINEPREFIX=" + home() + "/Games/SpatialHub/Prefixes/" + kKey[a] + "-" + id, "GAMEID=0",
-                       std::string("STORE=") + (a == kEpic ? "egs" : "amazon")});
-  v.insert(v.end(), {toolPath(a), "launch", id});
+                       std::string("STORE=") + (a == kEpic ? "egs" : a == kGog ? "gog" : "amazon")});
+  if (a == kGog) {
+    v.insert(v.end(), {toolPath(a), "--auth-config-path", gogAuth(), "launch", gogPath, id, "--platform", umu ? "windows" : "linux"});
+  } else {
+    v.insert(v.end(), {toolPath(a), "launch", id});
+  }
   /* (1.98) Integraciones goes in the tool's --wrapper: what Steam puts before %command% (Rodolfo: «integraciones debe cambiar por
      cada tienda en caso de que esa tienda ejecute su juego diferente») */
   const std::string w = wrapperFor(fullId, wrapper);

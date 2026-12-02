@@ -66,6 +66,26 @@ int refreshMain(const std::string &which);
 /* what changes when a session, a library or a refresh changes: the panel remakes Juegos when it does */
 std::string signature();
 
+/* ---- (phase 2) installing, in ~/Games/SpatialHub, in a process of its own (one at a time) ---- */
+struct Install {
+  bool running = false;   /* installing (or removing) now */
+  bool removing = false;
+  bool failed = false;    /* it stopped without finishing: `error` says why (the tool's last line) */
+  float percent = 0.0f;   /* 0..100, as the tool says it */
+  std::string error;
+};
+Install installState(const std::string &fullId);
+/* the title of what is being installed now, or "" */
+std::string busyWith();
+/* starts installing it (or, with `remove`, uninstalling it); false and `err` = what is being installed, if something is */
+bool startInstall(const std::string &fullId, const std::string &title, bool remove, std::string *err = nullptr);
+/* stops it (the tool keeps what it downloaded: Epic's goes on from there next time) */
+bool cancelInstall(const std::string &fullId);
+/* that process: the tool, its progress in a small file, and the library's «installed» updated */
+int installMain(const std::string &which, const std::string &id, const std::string &title, bool remove);
+/* what changes with an install's progress: the panel remakes the rows (without reading the covers again) */
+std::string progressSignature();
+
 /* how an installed game is started: through its tool, with `wrapper` (what Integraciones puts in front of the game: gamescope, env
    with the variables, the commands) and umu-run for Windows games as its --wrapper, and `gameArgs` after the game (Epic). Empty if
    it cannot be yet */

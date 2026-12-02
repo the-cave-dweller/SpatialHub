@@ -1415,6 +1415,24 @@ T = {
 "trayendo tu biblioteca…": ("bringing your library…", "récupération de votre bibliothèque…", "deine Bibliothek wird geholt…", "正在获取你的游戏库…", "ライブラリを取得しています…"),
 "Trayendo tu biblioteca y sus carátulas…": ("Bringing your library and its covers…", "Récupération de votre bibliothèque et de ses jaquettes…", "Deine Bibliothek und ihre Cover werden geholt…", "正在获取你的游戏库及封面…", "ライブラリとカバーを取得しています…"),
 "Tu biblioteca sale de aquí; lo instalado se queda en el disco": ("Your library leaves this list; what is installed stays on the disk", "Votre bibliothèque quitte cette liste ; ce qui est installé reste sur le disque", "Deine Bibliothek verschwindet hier; Installiertes bleibt auf der Festplatte", "你的游戏库将从这里移除；已安装的内容保留在磁盘上", "ライブラリはここから消えます。インストール済みのものはディスクに残ります"),
+# (1.98) installing from the accounts, and the not installed games apart
+"1 juego en tu biblioteca": ("1 game in your library", "1 jeu dans votre bibliothèque", "1 Spiel in deiner Bibliothek", "你的库中有 1 个游戏", "ライブラリに 1 本のゲーム"),
+"Borra sus archivos del disco; sigue en tu biblioteca para volver a instalarlo": ("Deletes its files from the disk; it stays in your library to install it again", "Supprime ses fichiers du disque ; il reste dans votre bibliothèque pour le réinstaller", "Löscht seine Dateien von der Festplatte; es bleibt in deiner Bibliothek zum erneuten Installieren", "从磁盘删除其文件；它仍在你的库中，可以重新安装", "ディスクからファイルを削除します。ライブラリには残るので再インストールできます"),
+"Desinstalando…": ("Uninstalling…", "Désinstallation…", "Wird deinstalliert…", "正在卸载…", "アンインストール中…"),
+"desinstalando {}…": ("uninstalling {}…", "désinstallation de {}…", "{} wird deinstalliert…", "正在卸载 {}…", "{} をアンインストールしています…"),
+"Desinstalar {}": ("Uninstall {}", "Désinstaller {}", "{} deinstallieren", "卸载 {}", "{} をアンインストール"),
+"Escribe parte del nombre: la lista se queda con los que lo llevan. Pica una carátula para instalarla.": ("Type part of the name: the list keeps the ones that have it. Click a cover to install it.", "Tapez une partie du nom : la liste garde ceux qui le contiennent. Cliquez sur une jaquette pour l'installer.", "Gib einen Teil des Namens ein: Die Liste behält die passenden. Klicke auf ein Cover, um es zu installieren.", "输入名称的一部分：列表只保留包含它的游戏。点击封面即可安装。", "名前の一部を入力すると、それを含むものだけが残ります。カバーをクリックするとインストールします。"),
+"espera: se está instalando {}": ("wait: {} is being installed", "attendez : {} est en cours d'installation", "warte: {} wird gerade installiert", "请稍候：正在安装 {}", "お待ちください：{} をインストール中です"),
+"Instalando {} %": ("Installing {} %", "Installation {} %", "Installiere {} %", "正在安装 {} %", "インストール中 {} %"),
+"instalando {} en ~/Games/SpatialHub…": ("installing {} in ~/Games/SpatialHub…", "installation de {} dans ~/Games/SpatialHub…", "{} wird in ~/Games/SpatialHub installiert…", "正在将 {} 安装到 ~/Games/SpatialHub…", "{} を ~/Games/SpatialHub にインストールしています…"),
+"¿instalar {} en ~/Games/SpatialHub? pica otra vez": ("install {} in ~/Games/SpatialHub? click again", "installer {} dans ~/Games/SpatialHub ? cliquez encore", "{} in ~/Games/SpatialHub installieren? nochmal klicken", "将 {} 安装到 ~/Games/SpatialHub？再点一次", "{} を ~/Games/SpatialHub にインストールしますか？もう一度クリック"),
+"¿Instalar? Pica otra vez": ("Install? Click again", "Installer ? Cliquez encore", "Installieren? Nochmal klicken", "安装？再点一次", "インストールしますか？もう一度クリック"),
+"Ninguno lleva «{}»": ("None has “{}”", "Aucun ne contient « {} »", "Keines enthält „{}“", "没有包含“{}”的游戏", "「{}」を含むものはありません"),
+"No instalados ({})": ("Not installed ({})", "Non installés ({})", "Nicht installiert ({})", "未安装（{}）", "未インストール（{}）"),
+"No se instaló: pica para reintentar": ("It was not installed: click to try again", "Non installé : cliquez pour réessayer", "Nicht installiert: zum erneuten Versuch klicken", "未能安装：点击重试", "インストールできませんでした：クリックで再試行"),
+"parada la instalación de {}": ("installation of {} stopped", "installation de {} arrêtée", "Installation von {} angehalten", "已停止安装 {}", "{} のインストールを止めました"),
+"¿Parar? Pica otra vez": ("Stop? Click again", "Arrêter ? Cliquez encore", "Anhalten? Nochmal klicken", "停止？再点一次", "止めますか？もう一度クリック"),
+"un nombre": ("a name", "un nom", "ein Name", "名称", "名前"),
 }
 
 from traducciones_ru import RU
