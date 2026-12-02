@@ -78,6 +78,9 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   ni se cuenta. Sus opciones no van en una píldora: interruptor en la barra de arriba y sección en la pestaña 3D. **Sin ver todavía
   en tu lente**: se prueba con la compilación de prueba.
 - **Ultrawide** (desde la 1.89) va también en el anuncio de la 2.0.
+- Rodolfo: «prepara añadir mi link de donativos tambien en algun lado, discreto y amable». Al final de los dos README, junto a
+  la licencia, una línea para quien quiera dar las gracias (`paypal.me/thecavedweller`), del todo opcional; y
+  `.github/FUNDING.yml`, que pone el botón «Sponsor» de GitHub en la página del proyecto. Nada dentro del programa.
 
 ### Lo que se hizo como 1.98: salvapantallas; el fondo es el del sistema o un vídeo
 
