@@ -73,6 +73,17 @@ printf '%s\n' "${prefix:-/usr/local}" > "$work/pkg/prefix"
     needs=$(readelf -d "$work/pkg/raiz/$f" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ') || needs=""   # (not an ELF)
     if [ -n "$needs" ]; then echo "needs ${f#.} $needs"; fi   # (a script asks for none: `[ ] &&` would end the script under set -e)
   done
+  # (2.0) and the pacman package each library comes from here: `odysseyvk update` installs the missing ones, in the same password step
+  # (Rodolfo: «sí, que lo instale»), and onnxruntime's in the flavour of the user's graphics card
+  if command -v pacman > /dev/null; then
+    (cd "$work/pkg/raiz" && find . -type f) | while read -r f; do readelf -d "$work/pkg/raiz/$f" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' || true; done | sort -u |
+      while read -r lib; do
+        path=$(ldconfig -p | awk -v l="$lib" '$1 == l {print $NF; exit}') || true   # (awk stops early: ldconfig's broken pipe is not a failure)
+        pkg=""
+        if [ -n "$path" ]; then pkg=$(pacman -Qqo "$path" 2>/dev/null || true); fi
+        if [ -n "$pkg" ]; then echo "from $lib $pkg"; fi
+      done
+  fi
 } > "$work/pkg/manifest"
 tar --zstd -cf "$work/$name" -C "$work/pkg" .
 (cd "$work" && sha256sum "$name" > "$name.sha256")

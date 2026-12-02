@@ -7,9 +7,16 @@ cd "$here"
 # (2.0) `install.sh --prebuilt DIR`: from a package already built (tools/paquete.sh; `odysseyvk update` downloads it from GitHub): no
 # dependencies to build with and no build; the rest is the same
 prebuilt=""
+deps=""
 if [ "${1:-}" = "--prebuilt" ]; then
   [ -f "${2:-}/prefix" ] || { echo "install.sh --prebuilt: ${2:-} is not an unpacked package" >&2; exit 1; }
   prebuilt=$(cd "$2" && pwd)
+  # (2.0) `--deps "a b"`: the libraries the package needs and the computer lacks, installed with pacman in the same password step. If
+  # pacman cannot, it ends with 3 and `odysseyvk update` builds from the source instead
+  if [ "${3:-}" = "--deps" ]; then
+    deps=${4:-}
+    case "$deps" in *[!a-z0-9._+\ -]*) echo "install.sh --deps: not package names: $deps" >&2; exit 1 ;; esac
+  fi
 fi
 if [ -z "$prebuilt" ]; then
 
@@ -107,7 +114,9 @@ if grep -qE '^[[:space:]]*edgesync[[:space:]]*=[[:space:]]*(si|on|1)' "$conf_dir
 fi
 # (v1.95) without udev's tool (another device manager) the rules are read at the next start
 reglas="{ ! command -v udevadm >/dev/null 2>&1 || udevadm control --reload-rules || true; }"
-$su sh -c "$guardar; $instalar && $reglas && { $permiso; } && { $luces; }"
+dependencias=":"
+[ -z "$deps" ] || dependencias="pacman -S --needed --noconfirm $deps || exit 3"
+$su sh -c "$dependencias; $guardar; $instalar && $reglas && { $permiso; } && { $luces; }"
 
 # --- background service (per user, without sudo) -----------------------------
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
