@@ -35,11 +35,11 @@ constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 
                  kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
                  kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496,
-                 kOffRevealRect = 512, kOffRevealFront = 528, kOffRevealSample = 544;
+                 kOffRevealRect = 512, kOffRevealFront = 576, kOffRevealSample = 592;
 /* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
    kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
    the block. */
-static_assert(kOffRevealSample + 16 == kUboBytes, "the last member must fit in the weave UBO");
+static_assert(kOffRevealSample + 16 * desk3d::kRevealStrips == kUboBytes, "the last member must fit in the weave UBO");
 
 /* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
 const double kNdc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
@@ -1003,20 +1003,27 @@ bool VkWeave::setDesktopReveal(std::shared_ptr<const desk3d::RevealFrame> frame)
 bool VkWeave::prepareReveal(FrameSlot &slot) {
   if (!revealFrame_ || revealFrame_ == revealUploaded_.lock() || revealFailed_) return false;
   constexpr int w = desk3d::kRevealWidth, h = desk3d::kRevealHeight;
-  constexpr VkDeviceSize bytes = (VkDeviceSize)w * h * 4;
+  const size_t bytes = revealFrame_->rgba.size();
   std::string err;
   const bool imageReady = revealImage_.valid() ||
       dev_->createImage(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, revealImage_, &err);
-  const bool stageReady = imageReady && (slot.revealPixels ||
-      (dev_->createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                          slot.revealStage, slot.revealMemory, &err) &&
-       vkMapMemory(dev_->device(), slot.revealMemory, 0, bytes, 0, &slot.revealPixels) == VK_SUCCESS));
-  if (!stageReady) {
+  if (imageReady && bytes > slot.revealCapacity) {
+    if (slot.revealPixels) vkUnmapMemory(dev_->device(), slot.revealMemory);
+    if (slot.revealStage) vkDestroyBuffer(dev_->device(), slot.revealStage, nullptr);
+    if (slot.revealMemory) vkFreeMemory(dev_->device(), slot.revealMemory, nullptr);
+    slot.revealStage = VK_NULL_HANDLE, slot.revealMemory = VK_NULL_HANDLE, slot.revealPixels = nullptr;
+    slot.revealCapacity = 0;
+    if (dev_->createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                           slot.revealStage, slot.revealMemory, &err) &&
+        vkMapMemory(dev_->device(), slot.revealMemory, 0, bytes, 0, &slot.revealPixels) == VK_SUCCESS)
+      slot.revealCapacity = bytes;
+  }
+  if (!imageReady || !slot.revealPixels) {
     revealFailed_ = true;
     std::fprintf(stderr, "[full3d] auxiliary texture unavailable: %s\n", err.c_str());
     return false;
   }
-  std::memcpy(slot.revealPixels, revealFrame_->rgba.data(), revealFrame_->rgba.size());
+  std::memcpy(slot.revealPixels, revealFrame_->rgba.data(), bytes);
   return true;
 }
 
@@ -1032,10 +1039,18 @@ void VkWeave::recordReveal(VkCommandBuffer cb, const FrameSlot &slot, bool uploa
   vkCmdPipelineBarrier(cb, revealInitialized_ ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &update);
   if (upload) {
-    VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {(uint32_t)revealFrame_->width, (uint32_t)revealFrame_->height, 1};
-    vkCmdCopyBufferToImage(cb, slot.revealStage, revealImage_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    VkBufferImageCopy copies[desk3d::kRevealStrips]{};
+    uint32_t count = 0;
+    for (int i = 0; i < desk3d::kRevealStrips; ++i) {
+      const auto &strip = revealFrame_->strips[i];
+      if (strip.width <= 0 || strip.height <= 0) continue;
+      auto &copy = copies[count++];
+      copy.bufferOffset = strip.offset;
+      copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+      copy.imageOffset = {0, i * desk3d::kRevealStripHeight, 0};
+      copy.imageExtent = {(uint32_t)strip.width, (uint32_t)strip.height, 1};
+    }
+    vkCmdCopyBufferToImage(cb, slot.revealStage, revealImage_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, copies);
   } else {
     const VkClearColorValue zero{};
     vkCmdClearColorImage(cb, revealImage_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &update.subresourceRange);
@@ -1048,9 +1063,14 @@ void VkWeave::recordReveal(VkCommandBuffer cb, const FrameSlot &slot, bool uploa
 }
 
 void VkWeave::revealParams(uint8_t *ubo) const {
-  memcpy(ubo + kOffRevealRect, revealFrame_->rect.data(), 16);
   memcpy(ubo + kOffRevealFront, revealFrame_->front.data(), 16);
-  memcpy(ubo + kOffRevealSample, revealFrame_->sample.data(), 16);
+  for (int i = 0; i < desk3d::kRevealStrips; ++i) {
+    const auto &s = revealFrame_->strips[i];
+    const float sample[4] = {(float)s.width / desk3d::kRevealWidth, (float)s.height / desk3d::kRevealHeight,
+                             (float)i / desk3d::kRevealStrips, revealFrame_->depth};
+    memcpy(ubo + kOffRevealRect + 16 * i, s.rect.data(), 16);
+    memcpy(ubo + kOffRevealSample + 16 * i, sample, 16);
+  }
 }
 
 bool VkWeave::uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string *err, VkFormat fmt, int canales) {

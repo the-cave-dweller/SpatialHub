@@ -25,27 +25,41 @@ int main() {
     Depths depths;
     depths.now = places({third, rear, front, panel});
     const auto target = revealTarget({third, rear, front, panel}, screen, depths, 1.5);
-    CHECK(target && target->rear.uuid == "rear" && target->front.uuid == "front" && target->vertical,
-          "one rear stream follows the longest exposed edge of the top pair and skips panels");
+    CHECK(target && target->rear.uuid == "rear" && target->front.uuid == "front",
+          "one rear stream follows the top pair and skips panels");
     if (target) {
-      CHECK(target->strip == (std::array<int, 4>{182, 100, 242, 290}), "the overlap strip includes a small visible reference");
+      CHECK(target->strips[0] == (std::array<int, 4>{}) && target->strips[1] == (std::array<int, 4>{182, 96, 242, 294}),
+            "the right edge includes a small visible reference and the left edge does not cross");
+      CHECK(target->strips[2] == (std::array<int, 4>{105, 90, 234, 148}) && target->strips[3] == (std::array<int, 4>{105, 242, 234, 300}),
+            "the same capture covers both the top and bottom edges for vertical parallax");
       RevealTarget large = *target;
       large.rear.w = 2560, large.rear.h = 1440;
       CHECK(target->captureHz() == kRevealHz && large.captureHz() == 2, "a 4K window has a lower capture rate than a small window");
       std::vector<uint8_t> bgra(300u * 315 * 4, 0);
       const auto at = [&](int x, int y) { return bgra.data() + ((size_t)y * 300 + x) * 4; };
-      at(115, 15)[0] = 9, at(115, 15)[2] = 76, at(115, 15)[3] = 255;
+      at(115, 9)[0] = 9, at(115, 9)[2] = 76, at(115, 9)[3] = 255;
+      at(0, 0)[2] = 32, at(0, 0)[3] = 255;
+      at(0, 228)[2] = 191, at(0, 228)[3] = 255;
       RevealFrame frame;
-      CHECK(copyReveal(*target, bgra.data(), 300, 315, 1200, 0x34325241u, frame) && frame.width == 285 && frame.height == 91 &&
-                frame.rgba[0] == 76 && frame.rgba[2] == 9 && frame.rgba[3] == 255 && frame.sample[3] == 1.0f,
-            "the strip is aligned at fractional scale, transposed and converted from BGRA");
-      CHECK(frame.rgba[7] == 0 && !copyReveal(*target, bgra.data(), 300, 330, 1200, 0x34325241u, frame),
+      const bool copied = copyReveal(*target, bgra.data(), 300, 315, 1200, 0x34325241u, frame);
+      CHECK(copied && frame.strips[1].width == 297 && frame.strips[1].height == 91 &&
+                frame.rgba[0] == 76 && frame.rgba[2] == 9 && frame.rgba[3] == 255,
+            "the side strip is aligned at fractional scale, transposed and converted from BGRA");
+      CHECK(copied && frame.strips[2].width == 194 && frame.strips[2].height == 87 &&
+                frame.rgba[frame.strips[2].offset] == 32 && frame.rgba[frame.strips[3].offset] == 191,
+            "upper and lower strips preserve distinct original pixels and do not share storage");
+      CHECK(copied && frame.rgba[7] == 0 && !copyReveal(*target, bgra.data(), 300, 330, 1200, 0x34325241u, frame),
             "transparent pixels are retained and a popup or unmatched resize invalidates the frame");
       Window moved = front;
       moved.y += 4;
       const auto next = revealTarget({rear, moved}, screen, depths, 1.5);
       CHECK(next && next != target, "moving a window invalidates the capture request even when the rear UUID stays the same");
     }
+    const Window wide{"front", 90, 100, 400, 190, true};
+    const auto onlyVertical = revealTarget({rear, wide}, screen, depths, 1.5);
+    CHECK(onlyVertical && onlyVertical->strips[0][2] == 0 && onlyVertical->strips[1][2] == 0 &&
+              onlyVertical->strips[2][2] > 0 && onlyVertical->strips[3][2] > 0,
+          "a purely vertical reveal can open a stream without side edges");
     const Window covers{"front", 90, 55, 305, 290, true};
     CHECK(!revealTarget({rear, covers}, screen, depths, 1.5) && !revealTarget({rear}, screen, depths, 1.5),
           "no capture is opened when there is no visible edge of the rear window");

@@ -31,7 +31,7 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kUboBytes = 560;
+constexpr size_t kUboBytes = 656;
 
 namespace desk3d { struct RevealFrame; }
 
@@ -292,6 +292,7 @@ private:
     VkBuffer revealStage = VK_NULL_HANDLE;
     VkDeviceMemory revealMemory = VK_NULL_HANDLE;
     void *revealPixels = nullptr;
+    size_t revealCapacity = 0;
     size_t vboSize = 0;
     int gen = -1;         /* generation of the source this slot used */
   };
