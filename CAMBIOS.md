@@ -11,6 +11,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - En los juegos, el botón central abre el hub del juego. Una pulsación de Vista se queda en el juego y dos seguidas entregan el mando al hub con la guía visible.
 - Si un vídeo sigue ocupando el monitor al mover el foco a otra pantalla, la captura pasa automáticamente a ese monitor. Al volver al vídeo se recupera la captura de su ventana.
 - El visor confirma durante más tiempo si un vídeo trae dos vistas y compara también el centro de ambas mitades. Si deja de encontrar dos imágenes compatibles, regresa al vídeo normal. Una elección manual conserva el formato elegido.
+- Ctrl+Alt+F9 abre y cierra la vista compacta de profundidad sobre el escritorio, Full 3D, ShaderHub, juegos y vídeos. Ctrl+Shift+F9 sirve cuando KWin reserva la combinación con Alt para una consola. En el escritorio normal muestra la profundidad de la ventana activa.
+- Pulsar A otra vez sobre un campo de texto vuelve a abrir el teclado del mando. El botón Compartir del PDP Afterglow Wave abre Efectos cuando el controlador de Linux entrega su señal.
 
 ## Versión 2.5: ajustes de YouTube y regreso continuo a Full 3D (v2.5)
 

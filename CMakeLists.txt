@@ -365,7 +365,7 @@ add_dependencies(odysseyvk shaders fuentes)
 target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 
 if(WAYLAND_CLIENT_FOUND)
-  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/desk_session.cpp ${PLAT}/desk_panels.cpp ${PLAT}/full3d_kde.cpp ${PLAT}/saver_windows.cpp ${PLAT}/window_shots.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PLAT}/kde_corners.cpp ${PROTO_GEN})
+  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/depth_preview.cpp ${PLAT}/desk_session.cpp ${PLAT}/desk_panels.cpp ${PLAT}/full3d_kde.cpp ${PLAT}/saver_windows.cpp ${PLAT}/window_shots.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PLAT}/kde_corners.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
     target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)

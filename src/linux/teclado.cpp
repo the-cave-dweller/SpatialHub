@@ -269,6 +269,7 @@ struct Kb {
   uint32_t serial = 0, hint = 0, purpose = 0;
   std::string before;   /* the field's text before the cursor */
   bool field = false;
+  double reopenAt = -1.0;
   bool recheck = false;   /* another field while it is up: KWin is asked again to show it (it hides it when a field goes) */
   /* a program with text fields of its own (text-input), which tells KWin where its cursor is. Without them (a game, a program of
      XWayland's, Y with no field) KWin types keys for it and says so with the content type «latin, normal» alone (MEASURED in the separate
@@ -439,7 +440,7 @@ struct Kb {
     on = nullptr;
   }
   void hide(const char *why) {
-    showAt = hideAt = -1.0;
+    showAt = hideAt = reopenAt = -1.0;
     heldKey = -1, heldBy = 0, repeatAt = -1.0;
     remove();
     if (shown) note("hidden (%s)", why);
@@ -634,8 +635,10 @@ struct Kb {
     } else if (!std::strcmp(m, "show")) {
       if (!shown) show();
       else forceActivate();
+    } else if (!std::strcmp(m, "field-click")) {
+      if (!shown) reopenAt = now + 0.12;
     } else if (!std::strcmp(m, "hide")) {
-      if (shown) hide("the service");
+      if (shown || reopenAt >= 0.0 || showAt >= 0.0) hide("the service");
     } else if (std::sscanf(m, "pad %15s %c", button, &kind) == 2) {
       onPad(button, kind, now);
     }
@@ -644,7 +647,7 @@ struct Kb {
   /* ---- the timers ---- */
   double nextDeadline() const {
     double t = 1e18;
-    for (double d : {showAt, hideAt, repeatAt, photoAt}) if (d >= 0.0) t = std::min(t, d);
+    for (double d : {showAt, hideAt, reopenAt, repeatAt, photoAt}) if (d >= 0.0) t = std::min(t, d);
     if (litUntil >= 0.0 && litUntil < 1e17) t = std::min(t, litUntil);
     if (heldKey >= 0 && repeatAt < 0.0 && !heldDone) t = std::min(t, heldAt + padkb::kHold);
     return t;
@@ -671,6 +674,10 @@ struct Kb {
     if (showAt >= 0.0 && now >= showAt) {
       showAt = -1.0;
       if (field && lead && !shown) show();
+    }
+    if (reopenAt >= 0.0 && now >= reopenAt) {
+      reopenAt = -1.0;
+      if (field && textInfo && !shown) show();
     }
     if (hideAt >= 0.0 && now >= hideAt) {
       hideAt = -1.0;

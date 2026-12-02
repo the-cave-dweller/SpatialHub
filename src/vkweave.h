@@ -195,6 +195,7 @@ public:
   SceneBlock &saverBlock() { return saver_; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
+  void setCompactDepth(bool show) { compactDepth_ = show; }
   /* (v1.18) in that view, how much of the image is seen over the map (0 = only the map, 1 = only the image) */
   void setVerMezcla(float f) { verMezcla_ = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f); }
   float verMezcla() const { return verMezcla_; }
@@ -464,6 +465,7 @@ private:
   std::vector<uint8_t> finoFirma_;   /* what the refining in the image was drawn from */
   long finoHechos_ = 0, finoAhorrados_ = 0;
   std::vector<uint8_t> mapRG_;   /* the map already split per eye, before uploading it */
+  bool compactDepth_ = false;
   bool verProfundidad_ = false;  /* see setVerProfundidad */
   float verMezcla_ = 0.0f;       /* see setVerMezcla */
   VkImg sal_{};                  /* the saliency's grid (R8), only with the debug view */

@@ -2457,10 +2457,14 @@ void Hud::begin(int w, int h, float altoLogico) {
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
-      !st_.padDeskHints && !st_.padKeyboard) return;
+      !st_.padDeskHints && !st_.padKeyboard && !st_.compactDepthCard && !st_.compactDepthMissing) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
   if (st_.padKeyboard) {   /* (2.0) the controller's on-screen keyboard: nothing else */
     drawPadKeyboard();
+    return;
+  }
+  if (st_.compactDepthCard) {
+    drawDepthThumbnail(vw, vh);
     return;
   }
   if (st_.padDeskHints) {   /* (2.0) the controller's buttons on the desktop: nothing else */
@@ -3305,6 +3309,11 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   /* (1.98) the controller's ring and its buttons, over everything */
   fuente_ = hayBarlow_ ? 1 : 0;
+  if (st_.compactDepthMissing) {
+    const float k = std::clamp((float)H_ / 1080.0f, 0.65f, 2.0f) / sc_;
+    text(idioma::tr("No hay mapa de profundidad"), (float)vw - 184.0f * k, (float)vh - 122.0f * k,
+         13.0f * k, 0.93f, 0.94f, 0.96f, 1.0f, true);
+  }
   drawPadFocus(accent);
   if (st_.pad || (st_.panel && st_.padPointer)) drawPadHints(vw, vh, accent);
   drawPadPointer(accent);
@@ -5919,7 +5928,7 @@ void Hud::correr(float cuanto) {
 }
 
 bool Hud::askBounds(float *x, float *y, float *w, float *h) const {
-  if ((!st_.ask && !st_.padDeskHints) || askPanel_.w <= 0.0f) return false;
+  if ((!st_.ask && !st_.padDeskHints && !st_.compactDepthCard) || askPanel_.w <= 0.0f) return false;
   if (x) *x = askPanel_.x * sc_;
   if (y) *y = askPanel_.y * sc_;
   if (w) *w = askPanel_.w * sc_;
@@ -6543,6 +6552,36 @@ void Hud::drawPadPointer(const float accent[3]) {
     mask9({x - 3.5f, y - 3.5f, 7.0f, 7.0f}, 0, 3.5f, accent[0], accent[1], accent[2], 1.0f);
   }
   hayRecorte_ = hadClip;
+}
+
+void Hud::setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status) {
+  depthThumbnail_.resize(gray.size() * 4);
+  for (size_t p = 0; p < gray.size(); ++p) {
+    uint8_t *pixel = depthThumbnail_.data() + p * 4;
+    pixel[0] = pixel[1] = pixel[2] = gray[p];
+    pixel[3] = 255;
+  }
+  depthThumbW_ = w;
+  depthThumbH_ = h;
+  depthStatus_ = status;
+}
+
+void Hud::drawDepthThumbnail(int vw, int vh) {
+  const float width = std::min(320.0f, (float)vw - 24.0f);
+  const float height = width * 9.0f / 16.0f;
+  const Rect box{(float)vw - width - 24.0f, (float)vh - height - 24.0f, width, height};
+  askPanel_ = box;
+  mask9(box, 0, 8.0f, 0.10f, 0.12f, 0.15f, 1.0f);
+  mask9(box, 2, 8.0f, 0.36f, 0.48f, 0.61f, 0.92f);
+  if (!depthThumbnail_.empty()) {
+    const Rect image{box.x + 2.0f, box.y + 2.0f, box.w - 4.0f, box.h - 4.0f};
+    imagenes_.push_back({image, image, depthThumbnail_.data(), depthThumbW_, depthThumbH_, 6.0f, v_.size()});
+  } else {
+    fuente_ = hayBarlow_ ? 1 : 0;
+    textoCabe(depthStatus_, box.x + 12.0f, box.y + box.h * 0.5f - 7.0f, 14.0f, box.w - 24.0f,
+              0.93f, 0.94f, 0.96f, 1.0f);
+    fuente_ = 0;
+  }
 }
 
 void Hud::drawDeskHints(int vw, int vh) {

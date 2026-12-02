@@ -920,6 +920,33 @@ void tramar()
         return;
     }
 
+    // A small map lets the main image stay in its current display mode.
+    if (P.tun11.y == 2.0) {
+        float scale = clamp(P.res.y / 1080.0, 0.65, 2.0);
+        vec2 size = vec2(320.0, 180.0) * scale;
+        vec2 corner = P.res.xy - size - vec2(24.0) * scale;
+        vec2 local = gl_FragCoord.xy - corner;
+        if (all(greaterThanEqual(local, vec2(0.0))) && all(lessThan(local, size))) {
+            vec2 q = local / size;
+            bool border = any(lessThan(local, vec2(2.0 * scale))) || any(greaterThan(local, size - vec2(2.0 * scale)));
+            vec3 c = vec3(0.10, 0.12, 0.15);
+            if (border) {
+                c = vec3(0.36, 0.48, 0.61);
+            } else if (P.tun4.x == 1.0) {
+                float d = P.tun10.y == 1.0 ? profFuente(q, 1.0, 1.0) : texture(uDepth, q).r;
+                c = vec3(d);
+                if (P.tun2.z != 0.0 && !kScenes) {
+                    float sal = texture(uSal, q).r;
+                    c = mix(c, vec3(1.0, 0.45, 0.05) * (0.3 + 0.7 * d), 0.85 * smoothstep(0.15, 0.85, sal));
+                    c = mix(c, vec3(0.0, 0.85, 1.0), 0.9 * (1.0 - smoothstep(0.008, 0.016, abs(d - P.tun4.z))));
+                }
+                if (P.tun11.z > 0.0) c = mix(c, fuente(q), clamp(P.tun11.z, 0.0, 1.0));
+            }
+            o = vec4(toPanel(c), 1.0);
+            return;
+        }
+    }
+
     /* The rows where the player painted its bar across the window (the viewer finds them, see src/barra.h): there both eyes
        see the WHOLE frame, without splitting or shifting, so that the bar comes out in one piece and is where it is clicked
        with the mouse. It holds for the split video as it is and for the softened one. */

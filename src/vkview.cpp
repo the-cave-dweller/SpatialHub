@@ -264,6 +264,7 @@ struct VkUi {
   /* the depth's debug view (v1.12, Ctrl+Shift+9, see weave.frag): the shortcut changes it and the loop passes it to the
      lattice. ODYSSEYVK_VER_PROFUNDIDAD=1 starts with it (for --dump). */
   bool verProfundidad = entornoOdyssey("ODYSSEYVK_VER_PROFUNDIDAD") != nullptr;
+  bool compactDepth = false;
   /* (v1.18) in that view, how much of the image is seen over the map, from 0 to 1 (the panel's `ver_mezcla` order, in %;
      ODYSSEYVK_VER_MEZCLA=50 for the tests) */
   float verMezcla = entornoOdyssey("ODYSSEYVK_VER_MEZCLA") ? std::max(0.0f, std::min(1.0f, (float)std::atof(entornoOdyssey("ODYSSEYVK_VER_MEZCLA")) / 100.0f)) : 0.0f;
@@ -2332,6 +2333,10 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     std::fflush(stdout);
     return;
   }
+  else if (accion == "depthcompact") {
+    ui.compactDepth = !ui.compactDepth;
+    ui.inputChanged = true;
+  }
   else if (accion == "verprof") {   /* the loop passes it to the lattice and says so below the pill */
     ui.verProfundidad = !ui.verProfundidad;
     if (ui.verProfundidad) g_fotoMapa = true;   /* (v1.31) and the map, to a file */
@@ -2445,6 +2450,10 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
   Hud::State &st = ui.hud.state();
   /* the central button, on letting it go: the game and Steam saw the whole press that opens the hub, and none of the one that closes it.
      Not when it was a chord (another button went down meanwhile: Steam's) */
+  if (e.button == pad::Effects && e.kind == pad::Event::Release && st.effectsButton) {
+    padSettings(ui, true);
+    return;
+  }
   if (ui.guideTap.step(e)) {
     if (st.pad) padClose(ui, "central button");
     else padOpen(ui, "central button");
@@ -5846,6 +5855,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               if (!autoQ && ui.hud.state().modo3d >= 2 && ui.hud.state().weaveOn) ui.modoPedido = quiere ? 3 : 2;
             }
           }
+          if (palabras.count("profundidad_compacta") && !vistazoInicial)
+            atajoHub(ui, "depthcompact", "desktop shortcut");
           /* (v1.16) `ver_profundidad = 1|0`: the depth's debug view (Ctrl+Shift+9), from the panel */
           if (const auto vp = palabras.find("ver_profundidad"); vp != palabras.end() && !vistazoInicial) {   /* not an old session's one */
             const std::string v = strLower(vp->second);
@@ -8056,7 +8067,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        (there are no two views to take out) and the card stays for the game. It is said on stopping and on coming back */
     bool redHaceFalta = true;
     if (ui.hud.state().pastilla2D) {
-      redHaceFalta = !shRend && (wv.efectosConProfundidad() || ui.verProfundidad);   /* (v1.18) or to see it: Efectos' depth view */
+      redHaceFalta = !shRend && (wv.efectosConProfundidad() || ui.verProfundidad || ui.compactDepth);   /* (v1.18) or to see it: Efectos' depth view */
       if (redHaceFalta && convPendiente) {   /* the first time it is needed: it is loaded now */
         convPendiente = false;
         std::string e;
@@ -8251,7 +8262,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                                       ? wv.setDepthMapRG(mapaRG.data(), red.size(), red.size(), &cerr)
                                       : wv.setDepthMap(mapa.data(), red.size(), red.size(), &cerr);
         /* the debug view (v1.12): this very map's saliency; without it set it is not uploaded */
-        if (subido && wv.verProfundidad() && salLado > 0) {
+        if (subido && (wv.verProfundidad() || ui.compactDepth) && salLado > 0) {
           std::string se;
           if (!wv.setSaliencia(salRejilla.data(), salLado, &se)) std::fprintf(stderr, "[depuracion] %s\n", se.c_str());
         }
@@ -9117,7 +9128,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     /* the depth's debug view (v1.12): the shortcut changes it in `ui` and here it goes to the lattice; below the pill, what
        each colour is (or that the converter is needed to see it) */
-    wv.setVerMezcla(ui.verMezcla);   /* (v1.18) */
+    wv.setVerMezcla(ui.verMezcla);
+    wv.setCompactDepth(ui.compactDepth && !ui.verProfundidad);
+    ui.hud.state().compactDepthMissing = ui.compactDepth && !ui.verProfundidad && !wv.converterOn();   /* (v1.18) */
     /* (v1.18) in ShaderHub's performance mode there is no depth (the network is not even loaded): it is said, instead of
        leaving a grey view unexplained (Rodolfo: «el preview de profundidad debe ser gris en el modo rendimiento de
        shaderhub, debe comentar que no existe profundidad ahi») */

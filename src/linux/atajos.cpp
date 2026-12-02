@@ -3,6 +3,7 @@
 #include "ajuste.h"
 #include "idioma.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -46,6 +47,7 @@ const Accion kAcciones[] = {
     {"pastilla-", "Achicar la pastilla"},
     {"pastilla+", "Agrandar la pastilla"},
     {"capa", "Ocultar o mostrar la pastilla"},
+    {"depthcompact", "Vista compacta de profundidad"},
     {"verprof", "Ver la profundidad y la saliencia (depuración)"},   /* v1.12 */
     /* (v1.18) Rodolfo: «INS will be the on and off one [...] the overlay, del changes the model between dlss and the stock
        one you selected, end turns on and off the framegen, pg up increases the frames and down decreases them» */
@@ -74,6 +76,7 @@ const std::vector<atajos::Def> kDefs = {
     {"capa", "pastilla", "Ocultar o mostrar la pastilla", "Ctrl+Shift+F1"},
     /* v1.12: the debug view (weave.frag): the depth in grey, the saliency in orange and the screen plane in cyan */
     {"verprof", "ver_profundidad", "Ver la profundidad (depuración)", "Ctrl+Shift+9"},
+    {"depthcompact", "profundidad_compacta", "Vista compacta de profundidad", "Ctrl+Alt+F9"},
     /* (v1.18) a game's: they are only there while the 3D is on a game */
     {"capa3", "pastilla_juego", "Ocultar o mostrar la pastilla (en un juego)", "Insert"},
     {"modelo", "modelo_profundidad", "DLSS o el modelo elegido (en un juego)", "Delete"},
@@ -363,7 +366,8 @@ int alPulsar(sd_bus_message *m, void *dato, sd_bus_error *) {
   const char *comp = nullptr, *nombre = nullptr;
   int64_t reloj = 0;
   if (sd_bus_message_read(m, "ssx", &comp, &nombre, &reloj) >= 0 && comp && nombre &&
-      std::strcmp(comp, kComponente) == 0)
+      std::strcmp(comp, kComponente) == 0 &&
+      (std::strcmp(nombre, "depthcompact") != 0 || sd_bus_message_is_signal(m, "org.kde.kglobalaccel.Component", "globalShortcutPressed") > 0))
     ((AtajosGlobales *)dato)->anotar(nombre);
   return 0;
 }
@@ -381,7 +385,9 @@ const std::vector<std::string> &AtajosGlobales::nombres() {
   return n;
 }
 
-void AtajosGlobales::anotar(const char *nombre) { cola_.push_back(nombre); }
+void AtajosGlobales::anotar(const char *nombre) {
+  if (only_.empty() || only_ == nombre) cola_.push_back(nombre);
+}
 
 AtajosGlobales::~AtajosGlobales() { cerrar(); }
 
@@ -408,8 +414,19 @@ bool AtajosGlobales::abrir(std::string *err, const char *only) {
       if (llamar(bus_, "setInactive", a, nullptr, 0, nullptr) >= 0) hechas++;
       continue;
     }
-    const std::vector<int32_t> teclas = teclasDe(comboDeAccion(puestas, a));
-    const std::vector<int32_t> deFabrica = teclasDe(comboDeAccion(fabrica, a));
+    const std::string binding = comboDeAccion(puestas, a);
+    std::vector<int32_t> teclas = teclasDe(binding);
+    std::vector<int32_t> deFabrica = teclasDe(comboDeAccion(fabrica, a));
+    // KWin can consume Ctrl+Alt+Fn as virtual terminal switches before global shortcuts see them.
+    if (std::strcmp(a.nombre, "depthcompact") == 0 && binding == "Ctrl+Alt+F9") {
+      const std::string alternative = "Ctrl+Shift+F9";
+      const bool occupied = std::any_of(puestas.begin(), puestas.end(), [&](const auto &key) { return key.second == alternative; });
+      if (!occupied) {
+        const auto extra = teclasDe(alternative);
+        teclas.insert(teclas.end(), extra.begin(), extra.end());
+        deFabrica.insert(deFabrica.end(), extra.begin(), extra.end());
+      }
+    }
     std::vector<int32_t> quedaron;
     if (llamar(bus_, "doRegister", a, nullptr, 0, nullptr) < 0) continue;
     /* 8 = they are the defaults. Then the set ones, with 2 (the action is present) and 4 (NoAutoloading): since v1.09 the

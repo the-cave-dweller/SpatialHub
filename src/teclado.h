@@ -71,6 +71,7 @@ public:
   /* a controller button: "a", "b", "x", "y", "lb", "rb", "menu", "view", "up", "down", "left", "right"; kind 'p' pressed, 'r' repeated,
      'x' released */
   void pad(const char *button, char kind);
+  void fieldClick() { send("field-click"); }
   void show() { send("show"); }   /* ⊙ + Y: anywhere, also over a game */
   void hide() { send("hide"); }
 

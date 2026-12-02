@@ -1068,7 +1068,7 @@ struct Overlay::Impl {
     desenfoqueMandado = (int)desenfoca;
     struct wl_region *r = wl_compositor_create_region(comp);
     if (!r) return;
-    if (!hud.state().padDeskHints && caja[2] > 0 && caja[3] > 0) wl_region_add(r, caja[0], caja[1], caja[2], caja[3]);
+    if (!hud.state().padDeskHints && !hud.state().compactDepthCard && caja[2] > 0 && caja[3] > 0) wl_region_add(r, caja[0], caja[1], caja[2], caja[3]);
     wl_surface_set_input_region(surf, r);  /* empty box = nothing is clicked here: everything goes through */
     if (raya[2] > 0 && raya[3] > 0) {   /* (the blur's region, below, is only the card: another one is sent for the input) */
       struct wl_region *r2 = wl_compositor_create_region(comp);
@@ -2454,7 +2454,7 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
   zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
   /* (2.0) the controller's buttons go above the panels, as one more panel; the card, over everything */
-  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, s.hud.state().padDeskHints ? 0 : -1);
+  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, (s.hud.state().padDeskHints || s.hud.state().compactDepthCard) ? 0 : -1);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
 #ifdef HAVE_FRACTIONAL_SCALE
   if (s.viewport) wp_viewport_set_destination(s.viewport, s.supAncho, s.supAlto);

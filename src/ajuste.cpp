@@ -72,6 +72,7 @@ static bool esOrdenTexto(const std::string &nombre) {
          nombre == "legado" || nombre == "vista" || nombre == "barra" || nombre == "dividido_suavizado" ||
          nombre == "cargar_red" ||   /* `cargar_red = si` (v0.94): the depth network just downloaded, to the viewer */
          nombre == "modelo_video" ||   /* (v1.16) `modelo_video = PATH|no`: the video network, set or removed in the panel */
+         nombre == "profundidad_compacta" ||
          nombre == "ver_profundidad" ||   /* (v1.16) `ver_profundidad = 1|0`: the debug view, from the panel */
          nombre == "ver_mezcla" ||        /* (v1.18) `ver_mezcla = 0..100`: in that view, the image over the map */
          nombre == "monitor" ||   /* (v1.17) `monitor = a,b,...|no`: what the FPS box watches */
