@@ -4789,6 +4789,30 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
   };
 #endif
+#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+  double nextProfileCheck = 0.0;
+  auto refreshVideoProfile = [&](double now) {
+    if (!haveCap || opts.desktop || now < nextProfileCheck || !seguroNoJuego(ui) || !monitorVentanas(ui)) return;
+    nextProfileCheck = now + 1.0;
+    WindowInfo video{};
+    const bool youtube = ui.wm.find(opts.captureUuid, video) && pareceNavegador(strLower(video.appId)) &&
+                         videoprofile::youtubeTitle(video.title);
+    if (youtube != ui.youtube) {
+      ui.youtube = youtube;
+      g_reescala.tAjustes = -10.0;
+      g_fgVideoMirarYa = true;
+      std::printf("[video] %s profile\n", youtube ? "YouTube" : "general");
+    }
+    const auto config = ajuste::leerServeConf();
+    const auto strength = config.find(videoprofile::kStrength);
+    const int configured = youtube && strength != config.end() && !strength->second.empty()
+                               ? relief::strengthFrom(strength->second) : 0;
+    if (configured != ui.youtubeStrength) {
+      ui.youtubeStrength = configured;
+      ui.inputChanged = true;
+    }
+  };
+#endif
   while (!glfwWindowShouldClose(win) && !ui.quit) {
     /* (v1.16, from Noa3's PR #2) the scaler did not confirm the 3D (on starting or on coming back to the screen): weaving
        does not go on over a panel in 2D; it leaves through the usual path, which gives the panel back and orders it off */
@@ -4938,32 +4962,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       continue;
     }
 #endif
-#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
-    if (haveCap && seguroNoJuego(ui) && monitorVentanas(ui)) {
-      static double nextProfileCheck = 0.0;
-      const double now = glfwGetTime();
-      if (now >= nextProfileCheck) {
-        nextProfileCheck = now + 1.0;
-        WindowInfo video{};
-        const bool youtube = ui.wm.find(opts.captureUuid, video) && pareceNavegador(strLower(video.appId)) &&
-                             videoprofile::youtubeTitle(video.title);
-        if (youtube != ui.youtube) {
-          ui.youtube = youtube;
-          g_reescala.tAjustes = -10.0;
-          g_fgVideoMirarYa = true;
-          std::printf("[video] %s profile\n", youtube ? "YouTube" : "general");
-        }
-        const auto config = ajuste::leerServeConf();
-        const auto strength = config.find(videoprofile::kStrength);
-        const int configured = youtube && strength != config.end() && !strength->second.empty()
-                                   ? relief::strengthFrom(strength->second) : 0;
-        if (configured != ui.youtubeStrength) {
-          ui.youtubeStrength = configured;
-          ui.inputChanged = true;
-        }
-      }
-    }
-#endif
     /* (1.98) the controller: its central button opens the hub, and while open the hub has it */
     if (!opts.noHud) padStep(ui, glfwGetTime());
     /* the global shortcuts the user has pressed since the previous frame */
@@ -5086,6 +5084,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (tAhora - tEf >= 0.5) {
         tEf = tAhora;
         if (ui.esJuego < 0) sobreJuego(ui);
+#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+        // Resolve the profile before using the upscaling settings.
+        refreshVideoProfile(tAhora);
+#endif
         /* (v1.57) the game inside gamescope may start after its window: it is looked for again every few seconds until it is known.
            Without it, its effects and its ShaderBeam were everybody's, and the panel was writing the videos' (Rodolfo, with Raji:
            «no me sirvio shaderbeam», «ningun shader de hecho») */
@@ -7165,6 +7167,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (v1.18) the videos' frame generation: the setting (every 2 s) and the frame due now (the test source is valid for the
        workshop) */
     if (kind == SourceKind::Capture || kind == SourceKind::Test) {
+#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+      // Window metadata can arrive after the upscaling check.
+      refreshVideoProfile(now);
+#endif
       if (g_fgVideoMirarYa) g_fgVideoMirarYa = false, fgVideoMirado = -10.0;
       if (now - fgVideoMirado >= 2.0) {
         fgVideoMirado = now;
@@ -9970,6 +9976,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                                std::to_string((int)std::lround(hsF.fg.generados)) + " generados (contados en el juego)").c_str()
                             : (hsF.fg.enJuego && hsF.fg.puesta ? " · generando, sin la cuenta del juego (se reparte con el multiplicador)" : ""),
                         hsF.fpsCuadro ? "" : " (oculto en los ajustes)");
+          else if (hsF.fpsModo == 3)
+            std::printf("[cuadrito] video · %.0f real and %.0f generated frames/s\n", hsF.fpsJuego, hsF.fpsCapa);
         }
         const VkWeave::TiemposCuadro tc = wv.tomaTiempos();
         g_tarjetaMs = tc.gpuN > 0 ? tc.gpuMedia : 0.0;
