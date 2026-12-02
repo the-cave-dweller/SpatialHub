@@ -344,7 +344,7 @@ const std::vector<std::string> &claves() {
                                              "otros",     "vkdaedalus_run", "comando", "gamescope",  "reescalado",
                                              "filtro",    "render",     "salida",     "escala",       "pantalla_completa",
                                              "cursor",    "gs_otros",   "opciones",   "hdr_gamescope", "hdr_juego",
-                                             "fps",       "vrr",        "superposicion"};   /* (v1.27) gamescope's FPS limit and adaptive sync */
+                                             "fps",       "vrr",        "superposicion", "native"};   /* (v1.27) gamescope's FPS limit and adaptive sync */
   return k;
 }
 
@@ -360,14 +360,43 @@ const Ajustes &deFabrica() {
                             {"hdr_gamescope", "0"},   {"hdr_juego", "0"},   /* (v1.18) HDR: see linea() */
                             {"fps", "auto"},          {"vrr", "0"},
                             /* (v1.36) Steam's overlay, with gamescope: on by default (see superposicionApagada) */
-                            {"superposicion", "1"}};
+                            {"superposicion", "1"},   {"native", "0"}};
   return a;
+}
+
+bool isNative(const Ajustes &a) {
+  const auto is = [&](const char *k) {
+    const auto it = a.find(k);
+    return it != a.end() && it->second == "1";
+  };
+  const auto unset = [&](const char *k) {
+    const auto it = a.find(k);
+    return it != a.end() && strTrim(it->second).empty();
+  };
+  if (!is("gamescope") || is("reescalado")) return false;
+  /* no size, scaler or upscaling among gamescope's own options either: at launch it would not be the monitor's (gsmode::lineOf) */
+  const auto o = a.find("gs_otros");
+  std::istringstream in(o == a.end() ? std::string() : o->second);
+  std::string w, prev;
+  while (in >> w) {
+    const std::string k = w.substr(0, w.find('='));
+    for (const char *s : {"-w", "-h", "-W", "-H", "-S", "-U", "-Y", "--nested-width", "--nested-height", "--output-width", "--output-height", "--scaler"})
+      if (k == s) return false;
+    if (prev == "-F" || prev == "--filter" || k == "--filter") {
+      const std::string f = k == "--filter" ? w.substr(w.find('=') + 1) : w;
+      if (f != "linear" && f != "nearest") return false;
+    }
+    prev = w;
+  }
+  if (is("native")) return true;
+  /* what an earlier version left from a line without sizes: both empty */
+  return unset("render") && unset("salida") && unset("escala");
 }
 
 bool esInterruptor(const std::string &c) {
   return c == "odysseyvk" || c == "mangohud" || c == "vkdaedalus" || c == "neural_forge" || c == "nf_offload" || c == "vkbasalt" || c == "mako" ||
          c == "vkdaedalus_run" || c == "gamescope" || c == "reescalado" || c == "pantalla_completa" || c == "cursor" ||
-         c == "hdr_gamescope" || c == "hdr_juego" || c == "vrr" || c == "superposicion";
+         c == "hdr_gamescope" || c == "hdr_juego" || c == "vrr" || c == "superposicion" || c == "native";
 }
 
 const std::vector<Resolucion> &resoluciones() {
@@ -462,6 +491,8 @@ Ajustes efectivo(const Estado &e, const std::string &appid) {
       const auto &pr = it->second.propios;
       const auto r = pr.find("reescalado");
       if (r != pr.end() && r->second == "0" && !pr.count("gamescope")) a["gamescope"] = "0";
+      /* a size of the game's own rules over everybody's «at the monitor's» */
+      if (!pr.count("native") && (pr.count("render") || pr.count("salida"))) a["native"] = "0";
     }
   /* (v1.18) Rodolfo: «los juegos con dlss que tienen anticheat deberían usar una alternativa para la profundidad y que no
      se detecte». In a game with anticheat our layer does not go in, however its switch is (everybody's or its own): its
@@ -509,10 +540,17 @@ void fijar(Estado &e, const std::string &appid, const std::string &clave, const 
   }
   if (valor == "1")
     if (const char *otra = excluyente(clave); otra[0]) pon(otra, "0");   /* one or the other */
-  if (clave == "reescalado" && valor == "1") pon("gamescope", "1");
+  if (clave == "reescalado" && valor == "1") pon("gamescope", "1"), pon("native", "0");
+  if (clave == "native" && valor == "1") {
+    pon("gamescope", "1"), pon("reescalado", "0"), pon("superposicion", "1");
+    if (!appid.empty() && e.juegos[appid].propios.count("reescalado")) e.juegos[appid].propios["gamescope"] = "1";   /* see efectivo() */
+    if (!appid.empty() && (e.juegos[appid].propios.count("render") || e.juegos[appid].propios.count("salida"))) e.juegos[appid].propios["native"] = "1";
+  }
+  /* a size, chosen: not the monitor's any more */
+  if (clave == "render" || clave == "salida") pon("native", "0");
   /* (v1.36) Rodolfo: «en las opciones del hub, si se usa gamescope y se ocupa eso, siempre que se encienda junto» */
   if ((clave == "gamescope" || clave == "reescalado") && valor == "1") pon("superposicion", "1");
-  if (clave == "gamescope" && valor == "0") pon("reescalado", "0");
+  if (clave == "gamescope" && valor == "0") pon("reescalado", "0"), pon("native", "0");
   if (clave == "nf_offload" && valor == "1") pon("neural_forge", "1");   /* (v1.18) the offloading is Neural Forge's */
   if (clave == "neural_forge" && valor == "0") pon("nf_offload", "0");
 }
@@ -549,7 +587,7 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
     return it == a.end() ? std::string() : strTrim(it->second);
   };
   std::vector<std::string> partes;
-  const bool gs = si("gamescope");
+  const bool gs = si("gamescope"), native = isNative(a);
   /* (v1.18) HDR (Rodolfo: «añade el poder activar y apagar hdr con un boton, detecta en automatico si activas el de
      gamescope o el del juego de acuerdo a lo que aplique, y que tambien se pueda desactivar o activar individualmente»).
      Two settings, `hdr_gamescope` and `hdr_juego`; the panel's button sets or removes both, and here what applies comes out:
@@ -584,10 +622,14 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
     std::string w, h;
     /* (v1.18) with MAKO's upscaling the game opens at the output resolution: the one that upscales is MAKO
        (integraciones.h) */
-    if (ataMako && medida(val("salida"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
-    else if (medida(val("render"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
-    if (medida(val("salida"), w, h)) partes.insert(partes.end(), {"-W", w, "-H", h});
-    if (!val("escala").empty()) partes.insert(partes.end(), {"-S", val("escala")});
+    if (native) {
+      /* the monitor's, without a size in the line: see isNative */
+    } else {
+      if (ataMako && medida(val("salida"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
+      else if (medida(val("render"), w, h)) partes.insert(partes.end(), {"-w", w, "-h", h});
+      if (medida(val("salida"), w, h)) partes.insert(partes.end(), {"-W", w, "-H", h});
+      if (!val("escala").empty()) partes.insert(partes.end(), {"-S", val("escala")});
+    }
     if (si("reescalado")) partes.insert(partes.end(), {"-F", val("filtro").empty() ? std::string("fsr") : val("filtro")});
     if (hdrGs) partes.push_back("--hdr-enabled");
     if (si("pantalla_completa")) partes.push_back("-f");
@@ -690,7 +732,7 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
      juego) */
   /* (v1.25) and with MAKO installed: ENABLE_MAKO is set or removed there on launching (frame generation is turned on and
      off in its menu, and this line is only written with Steam closed) */
-  if (si("neural_forge") || mako::instalado()) delante.push_back("odysseyvk juego");
+  if (si("neural_forge") || mako::instalado() || native) delante.push_back("odysseyvk juego");
   if (si("vkdaedalus_run")) delante.push_back("vkdaedalus-run");
   if (!val("comando").empty()) delante.push_back(val("comando"));
   const std::string opc = val("opciones");
@@ -792,9 +834,14 @@ bool leerLinea(const std::string &lin, Leida &l) {
       if (!x.empty()) otros.push_back(std::string(cx) + " " + citar(x));
       if (!y.empty()) otros.push_back(std::string(cy) + " " + citar(y));
     };
-    par(w, h, "-w", "-h", "render");
-    par(W, H, "-W", "-H", "salida");
-    a["escala"] = escala;
+    /* no size and nothing to upscale with: the monitor's. What the sizes were is not decided by this line */
+    const bool native = (w + h + W + H + escala).empty() && filtro != "fsr" && filtro != "nis" && filtro != "sgsr" && filtro != "pixel";
+    a["native"] = native ? "1" : "0";
+    if (!native) {
+      par(w, h, "-w", "-h", "render");
+      par(W, H, "-W", "-H", "salida");
+      a["escala"] = escala;
+    }
     if (filtro == "fsr" || filtro == "nis") a["reescalado"] = "1", a["filtro"] = filtro;
     else if (!filtro.empty()) otros.push_back("-F " + citar(filtro));
     a["gs_otros"] = unir(otros);
@@ -919,7 +966,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
     if (o.find(hdrGs ? "__NV_DISABLE_EXPLICIT_SYNC=" : "GAMESCOPE_WSI=") != std::string::npos) l.faltaWsi = false;
   a["otros"] = unir(otrosVars);
   /* (v1.18) Neural Forge's wrapper: it comes from NEURAL_FORGE_ENABLE=1 (linea() puts it), it is not a command of one's own */
-  if (r + 1 < c && nombreBase(t[r].texto) == "odysseyvk" && t[r + 1].texto == "juego") r += 2;
+  if (r + 1 < c && nombreBase(t[r].texto) == "odysseyvk" && t[r + 1].texto == "juego") r += 2, l.wrapped = true;
   if (r < c && nombreBase(t[r].texto) == "vkdaedalus-run") {
     a["vkdaedalus_run"] = "1";
     r++;
@@ -1421,8 +1468,13 @@ double factorMako(const Ajustes &a) {
 std::map<std::string, std::string> linesWithoutUs(bool mako) {
   std::map<std::string, std::string> steam, out;
   if (!leerSteam(steam, nullptr)) return out;
+  /* the size a gamescope that says none needs without us: the biggest monitor's */
+  std::string size;
+  long most = 0;
+  for (const pantallas::Pantalla &p : pantallas::lista())
+    if ((long)p.ancho * p.alto > most) most = (long)p.ancho * p.alto, size = std::to_string(p.ancho) + "x" + std::to_string(p.alto);
   for (const auto &[id, line] : steam)
-    if (const std::string clean = ownlist::withoutUs(line, mako); clean != strTrim(line)) out[id] = clean;
+    if (const std::string clean = ownlist::withoutUs(line, mako, size); clean != strTrim(line)) out[id] = clean;
   return out;
 }
 /* (v1.90) see integraciones.h. Not those that are in the user's lists already */
@@ -1477,6 +1529,11 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
       if ((t != e.todos.end() ? t->second : deFabrica().at(k)) == v) j.propios.erase(k);
       else j.propios[k] = v;
     }
+    /* gamescope without upscaling, which here could be taken for «nothing» (see efectivo()), and at the monitor's with sizes of the game's own */
+    const auto said = [](const Leida &x, const char *k) { const auto it = x.ajustes.find(k); return it == x.ajustes.end() ? std::string() : it->second; };
+    const bool fresh = !hayVieja || said(vieja, "gamescope") != said(nueva, "gamescope") || said(vieja, "reescalado") != said(nueva, "reescalado");
+    if (said(nueva, "gamescope") == "1" && said(nueva, "reescalado") == "0" && fresh && j.propios.count("reescalado") && j.propios.at("reescalado") == "0") j.propios["gamescope"] = "1";
+    if (said(nueva, "native") == "1" && (!hayVieja || said(vieja, "native") != "1") && (j.propios.count("render") || j.propios.count("salida"))) j.propios["native"] = "1";
     /* (v1.90) what was added there is offered for the lists; what is no longer in the line, not any more */
     for (int k = 0; k < ownlist::kKinds; k++) {
       const char *key = ownlist::about((ownlist::Kind)k).key;
@@ -1517,7 +1574,9 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     for (const auto &[k, v] : l.ajustes) comoEsta[k] = v;
     /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one,
        but it is the one that brings gamescope down, and it has to be written with the variable */
-    if (!l.faltaWsi && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) continue;
+    /* nor one at the monitor's that lacks the wrapper which gives it that size */
+    const bool unwrapped = !l.wrapped && quiero.find("odysseyvk juego") != std::string::npos && isNative(comoEsta);
+    if (!l.faltaWsi && !unwrapped && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) continue;
     if (strTrim(cur) == quiero) continue;
     sal[id] = quiero;
   }
