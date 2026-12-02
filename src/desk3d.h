@@ -177,7 +177,7 @@ constexpr double kOutline = 1.0;
 constexpr double kDragHold = 0.025, kDragOut = 0.085, kDragReach = 20.0;
 constexpr double kLooseHold = 0.75, kLooseOut = 0.35, kLooseReach = 110.0;
 struct Moves {
-  struct Seen { int x, y, w, h; double at, resizedAt; };
+  struct Seen { int x, y, w, h, resizeW, resizeH; double at, resizedAt; };
   std::map<std::string, Seen> seen;
   std::map<std::string, double> loose;   /* each edge's margin, in logical desktop pixels */
   /* True when an edge margin changes and the map needs painting. */
@@ -187,9 +187,21 @@ struct Moves {
     std::map<std::string, double> next;
     for (const Window &w : stack) {
       if (w.above) continue;
-      Seen &last = seen.try_emplace(w.uuid, Seen{w.x, w.y, w.w, w.h, -10.0, -10.0}).first->second;
-      const bool resized = last.w != w.w || last.h != w.h;
-      if (resized || last.x != w.x || last.y != w.y) last = {w.x, w.y, w.w, w.h, now, resized ? now : last.resizedAt};
+      Seen &last = seen.try_emplace(w.uuid, Seen{w.x, w.y, w.w, w.h, w.w, w.h, -10.0, -10.0}).first->second;
+      /* Fractional scaling can change a reported size by one pixel during a move. Keep the resize reference until
+         the size moves beyond that rounding error so a resize in one-pixel steps still registers. */
+      if (std::abs(w.w - last.resizeW) > 1 || std::abs(w.h - last.resizeH) > 1) {
+        last.resizeW = w.w;
+        last.resizeH = w.h;
+        last.resizedAt = now;
+      }
+      if (last.x != w.x || last.y != w.y || last.w != w.w || last.h != w.h) {
+        last.x = w.x;
+        last.y = w.y;
+        last.w = w.w;
+        last.h = w.h;
+        last.at = now;
+      }
       const bool animated = wobbly || now - last.resizedAt < kLooseHold + kLooseOut;
       const double hold = animated ? kLooseHold : kDragHold, fade = animated ? kLooseOut : kDragOut;
       const double l = std::clamp(1.0 - (now - last.at - hold) / fade, 0.0, 1.0);

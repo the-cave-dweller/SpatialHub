@@ -10,6 +10,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   Plasma sigue decidiendo cuándo mostrarlo u ocultarlo.
 - Al arrastrar una ventana, Full 3D actualiza su contorno con los avisos de posición de KWin. El suavizado queda cerca del borde
   y se retira antes al soltarla. Las ventanas gelatinosas y los cambios de tamaño conservan el margen para sus animaciones.
+  Con escala fraccionaria, la diferencia de un píxel que puede aparecer al mover una ventana conserva el margen corto.
 
 ## Versión 1.19: el reescalado de los vídeos, la depuración de ShaderBeam y la generación de cuadros que se ajusta sola (v1.19)
 
