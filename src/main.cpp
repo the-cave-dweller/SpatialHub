@@ -52,6 +52,7 @@
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
 #include "wallpaper.h"   /* (v1.96) */
 #include "screensavers.h"   /* (2.0) KDE's lock and screen given back when uninstalling */
+#include "kde_corners.h"     /* (2.2) and its screen corners */
 #include "saver.h"       /* (1.98) the screen savers */
 #include "pantallas.h"
 #include "service.h"     /* (v1.95) the service under any init system */
@@ -3164,6 +3165,9 @@ static int cmdDesinstalar(int argc, char **argv) {
   service::removeFiles();
   wallpaper::restoreAll();   /* (v1.96) each desktop, its own wallpaper back */
   screensavers::giveKdeIdleBack();   /* (2.0) and KDE's lock and screen, what was moved after the screen saver */
+#ifdef HAVE_WAYLAND_WM
+  kdecorners::releaseIfOrphan();     /* (2.2) and its screen corners, if a hub died holding them */
+#endif
   const std::string conf = std::string(std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : (casa + "/.config"));
   const std::string datos = std::string(std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : (casa + "/.local/share"));
   std::system(("rm -f " + comilla(datos + "/applications/odysseyvk.desktop") + " " + comilla(datos + "/applications/odysseyvk-play.desktop") +
@@ -8145,6 +8149,12 @@ static int cmdServe(int argc, char **argv) {
       clock_gettime(CLOCK_MONOTONIC, &ts);
       now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
     }
+#ifdef HAVE_WAYLAND_WM
+    {   /* (2.2) KDE's screen corners, held by a hub that died without giving them back (kde_corners.h) */
+      static double cornersLooked = -100.0;
+      if (!dry && now - cornersLooked >= 5.0) cornersLooked = now, kdecorners::releaseIfOrphan();
+    }
+#endif
     /* (v1.72) the shortcut that takes the mouse to the pill, with no session, brings the settings to the front. Rodolfo: «que el atajo
        definido en este caso ctrl shift expacio, solo en el escritorio traiga al frente las settings». Over something full screen it does
        nothing. While a session is open it is the viewer's: it is let go before the viewer registers it */
