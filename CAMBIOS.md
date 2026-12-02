@@ -40,6 +40,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - En el tejido, cada ojo busca su vista también en vertical: el borde de arriba o de abajo de una ventana destapa fondo y se
   rellena igual que un borde lateral, sin cortes. El vídeo de fondo y el salvapantallas de fondo se mueven con él.
 - Taller: `ODYSSEYVK_PARALAJE_V_FIJO` (−1..1) fuerza el valor sin rastreo, como `ODYSSEYVK_PARALAJE_FIJO`.
+- **Arreglado tras instalarla** (Rodolfo: «un parpadeo extraño», «toda la pantalla», al volver de un vídeo al escritorio): la altura de
+  reposo se tomaba en el primer cuadro, antes de que la cámara tuviera la cara, en 0 cm; los ojos quedan unos 10 cm bajo el borde de
+  arriba, así que al llegar la cara todo el escritorio saltaba 1,6 vistas en una décima de segundo y volvía despacio durante 45 s.
+  Además el tope crecía con el control del paralaje (a 189 %, 1,7 vistas, más que el de lado). Ahora la altura de reposo sale de la
+  primera cara vista, y el tope es 0,9 vistas con cualquier control (el control lo hace más empinado, no más grande). Lo mismo con el
+  reposo de lado, que también se tomaba antes de la cara (unos 2 cm de lado: 1 vista al arrancar). `attract::UpDown`, con sus pruebas
+  en `tools/prueba_attract.cpp`: tu arranque de las 05:17 (2 s sin cara, luego la cara a 9,9 cm y 70 cm, al 189 %) ya no mueve nada.
 - PROBADO sin panel (`tools/prueba-aparte.sh`, el conversor sobre una captura de escritorio con ventanas, vista del ojo
   izquierdo): con 0,8 lo cercano sube y el fondo baja, hasta 4 px (correlación −0,98 con la profundidad); −0,8 da lo mismo al
   revés, y de lado no se mueve nada. Con 0, igual que la 2.4 (compilada aparte de c9dc94a): difiere en el 0,018 y el 0,073 % de los píxeles, dentro de lo que la 2.4 difiere de sí misma entre dos vueltas (0,084 %, la red). **Sin ver en tu lente ni con la cabeza de verdad.**

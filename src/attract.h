@@ -191,4 +191,27 @@ struct Head {
   }
 };
 
+/* (2.4.1) Full 3D mode's slight up and down (vkview.cpp; Rodolfo: «slight up and down parallax for desktop», «ya tienes un ejemplo bueno en los tile
+   de los juegos»), the way Head does it: from the height the head rests at, which follows it slowly (45 s, as the side one on the desktop), over
+   kHeadUp of the distance, with a soft limit. `y` downwards in cm, `z` the distance; `gain` the mode's parallax (1 = 100 %), which makes it steeper
+   but not larger; `most` the limit, in views. The rest height is taken from the FIRST FACE SEEN: in the first 2.4.1 it was taken on the first frame,
+   before the camera had a face, at 0 cm, and the eyes are some 10 cm below the panel's top edge: when the face came the whole desktop jumped up
+   by a view and a half and slid back for 45 s (Rodolfo: «un parpadeo extraño», «toda la pantalla») */
+struct UpDown {
+  double rest = 0.0, now = 0.0;   /* `now`: what goes to the weave, in views, after a 120 ms low pass */
+  bool ready = false;
+  double step(bool seen, double y, double z, double gain, double most, double dt, double settle = 45.0) {
+    dt = std::max(0.0, dt);
+    double target = 0.0;   /* without a face it goes back to the middle */
+    if (seen) {
+      if (!ready) rest = y, ready = true;
+      rest += (1.0 - std::exp(-dt / settle)) * (y - rest);
+      if (most > 0.0 && gain > 0.0) target = most * std::tanh(gain * (y - rest) / (kHeadUp * std::max(30.0, z)));
+    }
+    now += (1.0 - std::exp(-dt / 0.12)) * (target - now);
+    if (most <= 0.0 && std::fabs(now) < 0.002) now = 0.0;
+    return now;
+  }
+};
+
 }  // namespace attract
