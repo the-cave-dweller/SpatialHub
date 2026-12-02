@@ -109,11 +109,34 @@ private:
   double next_ = 0.0;
 };
 
+/* The central button alone: true on letting it go when no other button went down while it was held. With another one it is a chord
+   (Steam's Guide+RB screenshot, Guide+X keyboard...; Heronite does the same): the hub does not open or close for it. A release
+   without its press (it was already held when the controller was opened) is not a tap either */
+class GuideTap {
+public:
+  bool step(const Event &e) {
+    if (e.button == Guide) {
+      if (e.kind == Event::Press) held_ = true, chord_ = false;
+      else if (e.kind == Event::Release && held_) {
+        held_ = false;
+        return !chord_;
+      }
+      return false;
+    }
+    if (held_ && e.kind == Event::Press) chord_ = true;
+    return false;
+  }
+
+private:
+  bool held_ = false, chord_ = false;
+};
+
 /* A name for the log: "A", "Guide", "Up"... */
 inline const char *name(int b) {
   static const char *const k[kButtons] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "Guide", "L3", "R3", "Up", "Down", "Left", "Right"};
   return b >= 0 && b < kButtons ? k[b] : "?";
 }
+inline const char *kindName(Event::Kind k) { return k == Event::Press ? "press" : k == Event::Repeat ? "repeat" : "release"; }
 /* and from it, for the test hooks: -1 if it is none */
 inline int fromName(const std::string &s) {
   for (int b = 0; b < kButtons; b++) {
@@ -150,6 +173,8 @@ public:
   std::string names() const;
   /* the confirming button on the right one (B), the Nintendo way: A and B swap */
   void confirmEast(bool on);
+  /* the right stick of the one that leans it most, -1..1 (x to the right, y down): it moves the mouse pointer */
+  void rightStick(float *x, float *y) const;
 
 private:
   struct Impl;

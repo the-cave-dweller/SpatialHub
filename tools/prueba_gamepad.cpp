@@ -87,6 +87,15 @@ int main() {
     e.step(down, 1.1, ev);
     check(count(ev, pad::A, pad::Event::Release) == 1, "its release still comes");
   }
+  /* ---- the central button alone, or in a chord ---- */
+  {
+    pad::GuideTap g;
+    const bool tap = !g.step({pad::Guide, pad::Event::Press}) && g.step({pad::Guide, pad::Event::Release});
+    check(tap, "central button pressed and let go: the hub toggles");
+    g.step({pad::Guide, pad::Event::Press}), g.step({pad::RB, pad::Event::Press}), g.step({pad::RB, pad::Event::Release});
+    check(!g.step({pad::Guide, pad::Event::Release}), "with RB meanwhile (Steam's screenshot): it does not");
+    check(!g.step({pad::Guide, pad::Event::Release}), "a release without its press (held when it was opened): nothing");
+  }
   /* ---- the stick ---- */
   {
     check(pad::stickDirection(0.3f, 0.0f, -1) == -1, "stick at 30 %: nothing");

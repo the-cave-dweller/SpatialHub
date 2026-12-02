@@ -66,8 +66,10 @@ frame generation menu at the right edge. A focus ring goes to the nearest contro
 | `LB` / `RB` | the other part (pill, its menu, frame generation); in the settings panel, the other tab |
 | `LT` / `RT` | a page up / down in the settings panel |
 | `≡` (Menu) | the settings panel |
+| Right stick | in the settings panel, the mouse pointer (the ring steps aside; `A` clicks under the pointer) |
 
-While the hub has the controller the game does not get it (EVIOCGRAB on its evdev device; the sticks and what was held are
+The central button with another one at the same time (Steam's chords, such as Guide+RB) opens and closes nothing. While the hub
+has the controller the game does not get it (EVIOCGRAB on its evdev device; the sticks and what was held are
 centred and let go for the game first); it gets it back when the hub closes and nothing is held, and when a game is launched
 from the panel. What reads the raw HID device (hidraw) is not cut off this way. The press that opens the hub reaches the game
 and Steam: if Steam's overlay opens too, untick *Guide Button Focuses Steam* in Steam's controller settings. In Juegos on the

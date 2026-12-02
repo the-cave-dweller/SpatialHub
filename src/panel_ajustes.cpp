@@ -489,9 +489,10 @@ int cmdAjustes(int argc, char **argv) {
     pads = std::make_unique<Gamepads>();
     pads->confirmEast(prefs::leer().mandoDerecha);
   }
-  bool padHere = false;
-  double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0;
+  bool padHere = false, padPointer = false, padGiveIdle = false;   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the right stick moved the mouse pointer last (A clicks under it) */
+  double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0;
   attract::Head padFace;   /* (1.98) on the 3D monitor, the cover with the focus tilts towards the face */
+  pad::GuideTap guideTap;
   auto padEngage = [&](bool on, const char *why) {
     if (!pads || padHere == on) return;
     padHere = on;
@@ -831,10 +832,35 @@ int cmdAjustes(int argc, char **argv) {
       std::vector<pad::Event> evs;
       pads->poll(reloj(), evs);
       /* the mouse or the keyboard were used: the ring steps aside until the controller is touched again */
-      if (padHere && st.pad && ov.lastTouch() > padTouched + 0.001) st.pad = false, st.padHead = false, repintar = true;
+      if (padHere && st.pad && ov.lastTouch() > padTouched + 0.001) st.pad = false, st.padHead = false, padPointer = false, repintar = true;
+      /* the right stick moves the mouse pointer (Rodolfo: «si vas a dejar el cursor deberia poderse mover con el stick derecho»), faster
+         the more it leans: the ring steps aside and A clicks where the pointer is, until the d-pad or the left stick bring it back */
+      if (padGiveIdle && pads->idle()) padGiveIdle = false, padEngage(false, "a game starts");
+      if (padHere && !padGiveIdle) {
+        float rx = 0.0f, ry = 0.0f;
+        pads->rightStick(&rx, &ry);
+        const double tStick = reloj(), dt = padStickAt >= 0.0 ? std::min(0.05, tStick - padStickAt) : 0.0;
+        padStickAt = tStick;
+        const float m = std::sqrt(rx * rx + ry * ry);
+        if (m > 0.18f && dt > 0.0) {
+          const double speed = 1800.0 * std::pow((m - 0.18) / 0.82, 2.0);   /* logical points per second, at full tilt */
+          static bool saidNo = false;
+          if (ov.pointerNudge(rx / m * speed * dt, ry / m * speed * dt)) {
+            padTouched = ov.lastTouch();
+            if (st.pad) st.pad = false, st.padHead = false;
+            if (!padPointer) std::printf("[mando] right stick: the pointer moves, A clicks under it\n"), std::fflush(stdout);
+            padPointer = true, repintar = true;
+          } else if (!saidNo) {
+            saidNo = true;
+            std::printf("[mando] right stick: the pointer cannot be moved (it is not over the panel, or the compositor has no pointer-warp)\n");
+            std::fflush(stdout);
+          }
+        }
+      }
       for (const pad::Event &e : evs) {
+        const bool tap = guideTap.step(e);
         if (e.button == pad::Guide) {
-          if (e.kind != pad::Event::Release) continue;
+          if (!tap) continue;
           if (!padHere) {
             padEngage(true, "central button");
             repintar = true;
@@ -846,20 +872,27 @@ int cmdAjustes(int argc, char **argv) {
             std::fprintf(stderr, "[mando] hiding the pill: %s\n", err.c_str());
           std::printf("[mando] central button: the panel closes%s\n", desdePastilla ? " and the pill with it" : "");
           std::fflush(stdout);
-          padEngage(false, "central button");
-          g_cierraPanel = 1;
+          g_cierraPanel = 1;   /* the controller goes back to the game on leaving, once nothing is held */
           break;
         }
-        if (!padHere || e.kind == pad::Event::Release) continue;
+        if (!padHere || padGiveIdle || e.kind == pad::Event::Release) continue;
         ov.touch(), padTouched = ov.lastTouch();
         if (ov.restShown()) {   /* the covers at rest go back to their place, like with the mouse */
           ov.restWake();
           continue;
         }
         repintar = true;
-        if (!st.pad) {   /* the ring comes back where it was, without moving yet */
-          st.pad = true;
-          continue;
+        if (!st.pad) {
+          if (padPointer && e.button == pad::A) {   /* the pointer moved with the right stick: A is its click */
+            std::printf("[mando] A: a click under the pointer\n");
+            std::fflush(stdout);
+            ov.pointerClick();
+            continue;
+          }
+          if (e.button != pad::B) {   /* the ring comes back where it was, without moving yet */
+            st.pad = true, padPointer = false;
+            continue;
+          }
         }
         const bool again = e.kind == pad::Event::Repeat;
         Hud &h = ov.hud();
@@ -884,7 +917,7 @@ int cmdAjustes(int argc, char **argv) {
             if (again || !has || t.slider) break;
             /* a cover starts its game: the controller is the game's from now on */
             if (t.hit == Hud::HitPanelItem && t.sub == 0 && t.item >= 0 && (size_t)t.item < st.items.size() && st.items[(size_t)t.item].tipo == Hud::ItemPanel::Juego)
-              padEngage(false, "a game starts");
+              padGiveIdle = true, st.pad = false;
             gg.tipo = (int)t.hit, gg.item = t.item, gg.sub = t.sub;
             golpesGuion.push_back(gg);
             break;
@@ -898,7 +931,7 @@ int cmdAjustes(int argc, char **argv) {
             for (const Hud::PadTarget &x : h.padTargets()) back = back || x.hit == Hud::HitPanelBack;
             if (back) gg.tipo = (int)Hud::HitPanelBack, golpesGuion.push_back(gg);   /* a game's page: back to Juegos */
             else if (desdePastilla) gg.tipo = (int)Hud::HitPanelVolver, golpesGuion.push_back(gg);   /* back to the pill, which has it again */
-            else padEngage(false, "B"), g_cierraPanel = 1;
+            else g_cierraPanel = 1;   /* the controller goes back to the game on leaving, once nothing is held */
             break;
           }
           case pad::LB:
@@ -1668,6 +1701,13 @@ int cmdAjustes(int argc, char **argv) {
      reverse of the opening one: MEASURED on 4K, each frame of the whole screen costs ~50 ms on the CPU, so it was 150-165
      ms with 3 stumbling frames. Now the layer is removed as soon as asked */
   const double t0Cierre = reloj();
+  /* (1.98) the controller goes back to the game once nothing is held: the release of the B that closed the panel is not the game's
+     (MEASURED with Rodolfo's controller: given back at once, the B's release reached a reader such as the game) */
+  if (pads && pads->grabbed()) {
+    std::vector<pad::Event> last;
+    for (const double until = reloj() + 1.0; !pads->idle() && reloj() < until; ::usleep(5000)) pads->poll(reloj(), last);
+    pads->grab(false);
+  }
   headStop();   /* (v1.72) the camera is let go */
   hdrStop();    /* (v1.82) and the HDR test */
   const int cuadrosCierre = 0;

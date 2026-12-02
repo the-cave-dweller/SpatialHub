@@ -2446,6 +2446,27 @@ double Overlay::lastTouch() const { return d ? d->touched : 0.0; }
 void Overlay::touch() {
   if (d) d->touched = Impl::clockNow();
 }
+bool Overlay::pointerNudge(double dx, double dy) {
+#ifdef HAVE_POINTER_WARP
+  if (!d || !d->warper || !d->pointer || !d->surf || !d->ratonDentro || d->ratonEnVelo || d->escala <= 0.0) return false;
+  const double x = std::max(0.0, std::min((d->anchoE - d->ox) / d->escala - 1.0, (d->ratonX - d->ox) / d->escala + dx));
+  const double y = std::max(0.0, std::min((d->altoE - d->oy) / d->escala - 1.0, (d->ratonY - d->oy) / d->escala + dy));
+  wp_pointer_warp_v1_warp_pointer(d->warper, d->surf, d->pointer, wl_fixed_from_double(x), wl_fixed_from_double(y), d->serialPuntero);
+  d->ratonX = d->ox + x * d->escala, d->ratonY = d->oy + y * d->escala;
+  d->hud.setMouse((float)d->ratonX, (float)d->ratonY);
+  d->panelMovimiento();
+  d->touched = Impl::clockNow();
+  return true;
+#else
+  (void)dx, (void)dy;
+  return false;
+#endif
+}
+void Overlay::pointerClick() {
+  if (!d || !d->ratonDentro || !d->hud.state().panel) return;
+  d->panelBoton(true);
+  d->panelBoton(false);
+}
 bool Overlay::restShown() const { return d && d->restSurf != nullptr; }
 void Overlay::restHead(bool seen, double cmX, double cmY, double cmZ) {
   if (d) d->headSeen = seen, d->headCm[0] = cmX, d->headCm[1] = cmY, d->headCm[2] = cmZ;
