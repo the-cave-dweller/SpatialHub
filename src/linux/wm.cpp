@@ -167,6 +167,7 @@ struct WindowMonitor::Impl {
     std::vector<std::string> *uuids = nullptr;
     bool done = false;
   };
+#ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION   /* (2.0) version 17: older XMLs do not have it */
   static void stackWindow(void *data, org_kde_plasma_stacking_order *, const char *uuid) {
     Stack *s = static_cast<Stack *>(data);
     if (s && s->uuids && uuid) s->uuids->push_back(uuid);
@@ -176,6 +177,7 @@ struct WindowMonitor::Impl {
     if (s) s->done = true;
   }
   static const org_kde_plasma_stacking_order_listener stackListener;
+#endif
 
   /* ------- each output's mode ------- */
   static void outGeometry(void *data, wl_output *obj, int32_t, int32_t, int32_t, int32_t, int32_t, const char *, const char *, int32_t transform) {
@@ -277,6 +279,9 @@ struct WindowMonitor::Impl {
   static const org_kde_plasma_window_listener windowListener;
 };
 
+/* (2.0) the events newer than what Debian 13 or Ubuntu's plasma-wayland-protocols have, only when its XML brings them: they go at the end, in
+   this order, and each version adds them there. With an older XML the manager is asked for no more than its version (see onGlobal), so the
+   compositor does not send what this does not know */
 const org_kde_plasma_window_listener WindowMonitor::Impl::windowListener = {
     /* title_changed        */ &Impl::winTitle,
     /* app_id_changed       */ &Impl::winAppId,
@@ -291,16 +296,29 @@ const org_kde_plasma_window_listener WindowMonitor::Impl::windowListener = {
     /* pid_changed          */ &Impl::winPid,
     /* vd_entered           */ &Impl::noOpStr,
     /* vd_left              */ &Impl::noOpStr,
+#ifdef ORG_KDE_PLASMA_WINDOW_APPLICATION_MENU_SINCE_VERSION
     /* application_menu     */ &Impl::noOpMenu,
+#endif
+#ifdef ORG_KDE_PLASMA_WINDOW_ACTIVITY_ENTERED_SINCE_VERSION
     /* activity_entered     */ &Impl::noOpStr,
     /* activity_left        */ &Impl::noOpStr,
+#endif
+#ifdef ORG_KDE_PLASMA_WINDOW_RESOURCE_NAME_CHANGED_SINCE_VERSION
     /* resource_name        */ &Impl::noOpStr,
+#endif
+#ifdef ORG_KDE_PLASMA_WINDOW_CLIENT_GEOMETRY_SINCE_VERSION
     /* client_geometry      */ &Impl::noOpGeom,
-    /* mapped               */ &Impl::winMapped};
+#endif
+#ifdef ORG_KDE_PLASMA_WINDOW_MAPPED_SINCE_VERSION
+    /* mapped               */ &Impl::winMapped,
+#endif
+};
 
+#ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION
 const org_kde_plasma_stacking_order_listener WindowMonitor::Impl::stackListener = {
     /* window */ &Impl::stackWindow,
     /* done   */ &Impl::stackDone};
+#endif
 
 const wl_output_listener WindowMonitor::Impl::outputListener = {&Impl::outGeometry, &Impl::outMode, &Impl::outDone, &Impl::outScale, &Impl::outName, &Impl::outDescription};
 
@@ -346,7 +364,7 @@ void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t n
     return;
   }
   s->mgr = static_cast<org_kde_plasma_window_management *>(
-      wl_registry_bind(registry, name, &org_kde_plasma_window_management_interface, std::min(version, 21u)));
+      wl_registry_bind(registry, name, &org_kde_plasma_window_management_interface, std::min({version, 21u, (uint32_t)org_kde_plasma_window_management_interface.version})));
   /* slots: show_desktop_changed, window, stacking_order_changed, stacking_order_uuid_changed,
      window_with_uuid, stacking_order_changed_2 */
   static const org_kde_plasma_window_management_listener ml = {
@@ -355,7 +373,10 @@ void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t n
       /* stacking_order_changed    */ &Impl::mgrStacking,
       /* stacking_order_uuid       */ &Impl::mgrStackingUuid,
       /* window_with_uuid          */ &Impl::mgrWindowWithUuid,
-      /* stacking_order_changed_2  */ &Impl::mgrStacking2};
+#ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_STACKING_ORDER_CHANGED_2_SINCE_VERSION   /* (2.0) as the window's, above */
+      /* stacking_order_changed_2  */ &Impl::mgrStacking2,
+#endif
+  };
   org_kde_plasma_window_management_add_listener(s->mgr, &ml, s);
 }
 
@@ -511,6 +532,14 @@ bool WindowMonitor::stackingOrder(std::vector<std::string> *uuids, std::string *
     if (err) *err = "el compositor no ofrece el protocolo de ventanas";
     return false;
   }
+#ifndef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION
+  if (err) *err = "built with a plasma-wayland-protocols without the stacking order (version 17)";
+  return false;
+#else
+  if (wl_proxy_get_version((wl_proxy *)d->mgr) < ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION) {
+    if (err) *err = "the compositor's window protocol has no stacking order (version 17)";
+    return false;
+  }
   Impl::Stack acum;
   acum.uuids = uuids;
   org_kde_plasma_stacking_order *pila = org_kde_plasma_window_management_get_stacking_order(d->mgr);
@@ -528,6 +557,7 @@ bool WindowMonitor::stackingOrder(std::vector<std::string> *uuids, std::string *
     return false;
   }
   return true;
+#endif
 }
 
 bool WindowMonitor::open(std::string *err) {

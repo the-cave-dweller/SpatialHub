@@ -21,24 +21,105 @@ fi
 if [ -z "$prebuilt" ]; then
 
 # --- dependencies -----------------------------------------------------------
-missing=()
-for pc in glfw3 libcrypto; do
-  pkg-config --exists "$pc" || missing+=("$pc")
-done
-# (v1.18) the compiler of the ReShade effects (third_party/reshadefx) outputs SPIR-V with Khronos's headers
-[ -f /usr/include/spirv/unified1/spirv.hpp ] || missing+=("spirv-headers")
-opt=()
-pkg-config --exists mpv    || opt+=("mpv (hace falta para `play`)")
-pkg-config --exists libpng || opt+=("libpng (mapas de corrección del panel)")
-if ((${#missing[@]})); then
-  echo "faltan dependencias: ${missing[*]}" >&2
-  echo "  sudo pacman -S --needed cmake gcc pkgconf glfw openssl libpng mpv spirv-headers" >&2
+# (2.0) with this distribution's package manager, not only pacman (Rodolfo: «estima qué paquetes se deben meter en otras distros
+# populares, recuerda que no todas usan pacman»). What the build needs or uses is looked for; if something is missing, the distribution's
+# list is offered (each manager skips what is already there). Image-based systems (Bazzite, SteamOS) are not touched: a distrobox there.
+# `install.sh --faltan`: only says what is missing (0 = nothing). ODYSSEYVK_DEPS=no: neither asked nor installed
+faltan_deps() {
+  local f=()
+  for pc in glfw3 libcrypto vulkan wayland-client libpipewire-0.3 xkbcommon libpng freetype2 libjpeg mpv; do
+    pkg-config --exists "$pc" || f+=("$pc")
+  done
+  pkg-config --exists opencv5 || pkg-config --exists 'opencv4 >= 4.8' || f+=("opencv")
+  pkg-config --exists libonnxruntime || [ -f /usr/include/onnxruntime/onnxruntime_cxx_api.h ] || f+=("onnxruntime")
+  for p in cmake g++ glslangValidator wayland-scanner git curl; do command -v "$p" >/dev/null 2>&1 || f+=("$p"); done
+  [ -f /usr/include/spirv/unified1/spirv.hpp ] || f+=("spirv-headers")
+  ls /usr/share/plasma-wayland-protocols/plasma-window-management.xml >/dev/null 2>&1 || f+=("plasma-wayland-protocols")
+  printf '%s\n' "${f[@]}"
+}
+# the card's maker, for onnxruntime's flavour where there are several (Arch)
+tarjeta() {
+  local v
+  for v in /sys/class/drm/card*/device/vendor; do
+    case "$(cat "$v" 2>/dev/null)" in 0x10de) echo nvidia; return ;; 0x1002) echo amd ;; esac
+  done
+}
+# the distribution's list, with only what its repositories have
+lista_deps() {
+  local gestor=$1 cand=() p
+  case "$gestor" in
+    pacman)
+      case "$(tarjeta | head -n 1)" in nvidia) ort=onnxruntime-cuda ;; amd) ort=onnxruntime-rocm ;; *) ort=onnxruntime-cpu ;; esac
+      cand=(base-devel cmake pkgconf git curl zstd glfw openssl vulkan-icd-loader vulkan-headers glslang spirv-headers wayland libglvnd
+            plasma-wayland-protocols wayland-protocols libpipewire systemd-libs libxkbcommon libpng freetype2 libjpeg-turbo mpv opencv "$ort" qt6-base)
+      for p in "${cand[@]}"; do pacman -Si "$p" >/dev/null 2>&1 && echo "$p"; done ;;
+    apt)
+      cand=(build-essential cmake pkgconf git curl zstd libglfw3-dev libglfw3-wayland libssl-dev libvulkan-dev glslang-tools spirv-headers
+            libwayland-dev libegl-dev libgles-dev plasma-wayland-protocols wayland-protocols libpipewire-0.3-dev libsystemd-dev libxkbcommon-dev
+            libpng-dev libfreetype-dev libjpeg-dev libmpv-dev libopencv-dev libonnxruntime-dev qt6-base-dev)
+      for p in "${cand[@]}"; do apt-cache show "$p" >/dev/null 2>&1 && echo "$p"; done ;;
+    dnf)
+      cand=(gcc-c++ cmake pkgconf-pkg-config git curl zstd glfw-devel openssl-devel vulkan-loader-devel vulkan-headers glslang spirv-headers-devel
+            wayland-devel libglvnd-devel plasma-wayland-protocols wayland-protocols-devel pipewire-devel systemd-devel libxkbcommon-devel
+            libpng-devel freetype-devel libjpeg-turbo-devel mpv-devel opencv-devel onnxruntime-devel qt6-qtbase-devel)
+      printf '%s\n' "${cand[@]}" ;;   # dnf skips what it does not have (--skip-unavailable)
+    zypper)
+      cand=(gcc-c++ cmake pkgconf-pkg-config git curl zstd glfw-devel libopenssl-devel vulkan-devel vulkan-headers glslang-devel spirv-headers
+            wayland-devel Mesa-libEGL-devel Mesa-libGLESv2-devel plasma-wayland-protocols wayland-protocols-devel pipewire-devel systemd-devel
+            libxkbcommon-devel libpng16-compat-devel freetype2-devel libjpeg8-devel mpv-devel opencv-devel onnxruntime-devel qt6-widgets-devel)
+      for p in "${cand[@]}"; do zypper -q info "$p" 2>/dev/null | grep -q "^Name" && echo "$p"; done ;;
+  esac
+}
+gestor_deps() {
+  if [ -e /run/ostree-booted ] || command -v steamos-readonly >/dev/null 2>&1; then echo inmutable
+  elif command -v pacman >/dev/null 2>&1; then echo pacman
+  elif command -v apt-get >/dev/null 2>&1; then echo apt
+  elif command -v dnf >/dev/null 2>&1; then echo dnf
+  elif command -v zypper >/dev/null 2>&1; then echo zypper
+  fi
+}
+# `install.sh --solo-dependencias`: installs them without asking and ends (the GitHub build uses it, as root in each distribution's container)
+solo_deps=""
+[ "${1:-}" = "--solo-dependencias" ] && solo_deps=1
+if [ "${1:-}" = "--faltan" ]; then
+  f=$(faltan_deps)
+  [ -z "$f" ] && exit 0
+  echo "$f"
   exit 1
 fi
-if ((${#opt[@]})); then
-  echo "aviso: sin estas el binario pierde funciones:" >&2
-  printf '  - %s\n' "${opt[@]}" >&2
+mapfile -t missing < <(faltan_deps)
+if ((${#missing[@]})) && [ "${ODYSSEYVK_DEPS:-}" != no ]; then
+  gestor=$(gestor_deps)
+  echo "faltan para compilar (o le quitan funciones): ${missing[*]}"
+  case "$gestor" in
+    inmutable)
+      echo "  este sistema es de solo lectura (Bazzite, SteamOS): compila dentro de un distrobox (Fedora o Arch) con lo que diga install.sh ahí" ;;
+    "")
+      echo "  no se reconoce el gestor de paquetes: instala lo de arriba con el de tu distribución" ;;
+    *)
+      mapfile -t lista < <(lista_deps "$gestor")
+      case "$gestor" in
+        pacman) orden=(pacman -S --needed --noconfirm "${lista[@]}") ;;
+        apt) orden=(apt-get install -y "${lista[@]}") ;;
+        dnf) orden=(dnf install -y --skip-unavailable "${lista[@]}") ;;
+        zypper) orden=(zypper --non-interactive install "${lista[@]}") ;;
+      esac
+      echo "  con $gestor: ${orden[*]}"
+      respuesta=n   # without a terminal (odysseyvk update) nothing is installed: only said, so that no password is asked at each update
+      if [ -n "$solo_deps" ]; then respuesta=s
+      elif [ -t 0 ]; then read -r -p "¿Instalarlos ahora? [S/n] " respuesta || respuesta=n; [ -n "$respuesta" ] || respuesta=s; fi
+      case "$respuesta" in [nN]*) ;; *) ${ODYSSEYVK_SUDO-sudo} "${orden[@]}" || echo "  no se pudieron instalar todos: se compila con lo que hay" ;; esac ;;
+  esac
+  # what cannot be done without (the optional ones only take features away)
+  for req in glfw3 libcrypto vulkan; do
+    pkg-config --exists "$req" || { echo "falta $req: sin él no se puede compilar" >&2; exit 1; }
+  done
+  for req in cmake g++ glslangValidator; do
+    command -v "$req" >/dev/null 2>&1 || { echo "falta $req: sin él no se puede compilar" >&2; exit 1; }
+  done
+  [ -f /usr/include/spirv/unified1/spirv.hpp ] || { echo "faltan las cabeceras de SPIR-V (spirv-headers): sin ellas no se puede compilar" >&2; exit 1; }
 fi
+[ -z "$solo_deps" ] || exit 0
 
 # --- build ------------------------------------------------------------------
 # (v1.17) Quietly: all the detail goes to build/compilacion.log and of the configuration only OdysseyVK's lines saying what
@@ -57,7 +138,7 @@ else
     exit 1
   }
   cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=Release > "$log" 2>&1 || fallo
-  { grep -E '^-- (ONNX Runtime|Sin ONNX|Ventana de ajustes|sin xdg-shell|sin fractional)' "$log" | sed 's/^-- /  /'
+  { grep -E '^-- (ONNX Runtime|Sin ONNX|OpenCV|Sin OpenCV|Ventana de ajustes|sin xdg-shell|sin fractional)' "$log" | sed 's/^-- /  /'
     grep -E -A3 '^CMake Warning' "$log"; } || true
   echo "compilando OdysseyVK (unos minutos; el detalle queda en build/compilacion.log)…"
   cmake --build "$here/build" -j"$(nproc)" >> "$log" 2>&1 || fallo

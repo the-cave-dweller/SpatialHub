@@ -121,6 +121,8 @@ odysseyvk doctor
 With an AMD card, swap `onnxruntime-cuda cuda cudnn` for `onnxruntime-rocm`. The command and the service are still
 called `odysseyvk`, the project's name until v1.18.
 
+Fedora, Nobara, openSUSE, Debian 13, Ubuntu: just the last two commands. `./install.sh` sees what is missing and offers to install it with dnf, zypper or apt. There, head tracking needs OpenCV 4.8 or newer and the 2D-to-3D converter runs on the CPU (CUDA's is Arch's). On Bazzite or SteamOS, whose system is read-only, build inside a distrobox.
+
 ## What works where
 
 | | |

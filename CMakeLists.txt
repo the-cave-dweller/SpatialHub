@@ -60,12 +60,27 @@ endif()
 pkg_check_modules(XKBCOMMON xkbcommon)             # optional: which symbol Shift+number gives (global shortcuts)
 pkg_check_modules(VULKAN REQUIRED vulkan)          # all the drawing goes through Vulkan
 pkg_check_modules(OPENCV opencv5)   # optional: head tracking (face, eyes, triangulation)
+# (2.0) or OpenCV 4 from 4.8 on (YuNet 2023's model asks for it), what Fedora, openSUSE, Debian and Ubuntu have: the same calls, with the
+# triangulation in calib3d instead of OpenCV 5's geometry
+set(OPENCV_3D opencv_geometry)
+if(NOT OPENCV_FOUND)
+  pkg_check_modules(OPENCV opencv4>=4.8)
+  set(OPENCV_3D opencv_calib3d)
+endif()
+if(OPENCV_FOUND)
+  message(STATUS "OpenCV ${OPENCV_VERSION}: seguimiento de la cabeza")
+else()
+  message(STATUS "Sin OpenCV 5 ni OpenCV 4.8 o mas: sin seguimiento de la cabeza")
+endif()
 
 # --- 2D to 3D converter (optional): ONNX Runtime + a depth model --------
 # With ONNX Runtime for CUDA (package onnxruntime-cuda) a 518x518 frame comes out in some 7 milliseconds on an NVIDIA
 # card; without a card it is done with the CPU and is much slower.
-find_path(ORT_DIR NAMES onnxruntime/onnxruntime_cxx_api.h)
-find_library(ORT_LIB NAMES onnxruntime)
+# (2.0) through pkg-config's libonnxruntime first (Arch, Fedora, openSUSE, Debian and Ubuntu 26.04 have it), and also a folder of its own,
+# as in Microsoft's tarball (-DCMAKE_PREFIX_PATH=...)
+pkg_check_modules(ORT_PC libonnxruntime)
+find_path(ORT_INC NAMES onnxruntime_cxx_api.h HINTS ${ORT_PC_INCLUDE_DIRS} PATH_SUFFIXES onnxruntime onnxruntime/core/session)
+find_library(ORT_LIB NAMES onnxruntime HINTS ${ORT_PC_LIBRARY_DIRS})
 
 # --- shaders: GLSL -> SPIR-V -> C++ header -------------------------------------
 # They are compiled during the build itself and embedded as bytes: the program carries no shader files and has no paths
@@ -384,7 +399,7 @@ if(OPENCV_FOUND)
   target_sources(odysseyvk PRIVATE src/track.cpp src/trackfeed.cpp)
   target_include_directories(odysseyvk SYSTEM PRIVATE ${OPENCV_INCLUDE_DIRS})   # (v1.17) its warnings are not ours
   target_link_directories(odysseyvk PRIVATE ${OPENCV_LIBRARY_DIRS})
-  target_link_libraries(odysseyvk PRIVATE opencv_objdetect opencv_dnn opencv_geometry opencv_imgcodecs opencv_imgproc opencv_photo opencv_core)
+  target_link_libraries(odysseyvk PRIVATE opencv_objdetect opencv_dnn ${OPENCV_3D} opencv_imgcodecs opencv_imgproc opencv_photo opencv_core)
   target_compile_definitions(odysseyvk PRIVATE HAVE_OPENCV=1)
 endif()
 
@@ -401,8 +416,8 @@ if(PNG_FOUND)
   target_compile_definitions(odysseyvk PRIVATE HAVE_PNG=1)
 endif()
 
-if(ORT_DIR AND ORT_LIB)
-  target_include_directories(odysseyvk PRIVATE ${ORT_DIR}/onnxruntime)
+if(ORT_INC AND ORT_LIB)
+  target_include_directories(odysseyvk PRIVATE ${ORT_INC})
   target_link_libraries(odysseyvk PRIVATE ${ORT_LIB} dl)
   target_compile_definitions(odysseyvk PRIVATE HAVE_ORT=1)
   message(STATUS "ONNX Runtime encontrado (${ORT_LIB}): el conversor 2D a 3D se compilara")

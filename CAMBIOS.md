@@ -183,6 +183,26 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   pacman no tiene el paquete, se compila como siempre; y si pacman falla al instalar, se compila y se vuelve a pedir la clave.
   Probado en un HOME aparte con paquetes alterados: una biblioteca que pacman tiene, la de onnxruntime (eligió cuda: tu tarjeta
   es NVIDIA), solo Qt (se instala sin su ventana) y un paquete que pacman no tiene (compila). No se instaló nada de verdad.
+- **Compilar en otras distribuciones.** «Estima qué paquetes se deben meter en otras distros populares, recuerda que no todas usan
+  pacman», «sí, hazlos», y «no sé si git pueda compilar por mí». MEDIDO por distribución (sus índices de paquetes): Ubuntu 24.04,
+  Mint y Pop!_OS traen GLFW 3.3 y no compilaban; Debian 13, Ubuntu 26.04 y SteamOS traen protocolos de KDE anteriores a 1.22 y no
+  compilaban; fuera de Arch solo hay OpenCV 4, y el seguimiento de la cabeza se quedaba fuera sin decirlo. Ahora:
+  - GLFW 3.3 vale: lo de la 3.4 (la plataforma, el app_id) solo si está.
+  - Los eventos de los protocolos de KDE posteriores (`mapped`, `client_geometry`, el orden de apilamiento, `serial`…) solo si su
+    XML los trae, y al compositor se le pide como mucho la versión que conoce ese XML (si no, mandaría lo que no se espera).
+  - OpenCV 4 desde la 4.8 (la que entiende el modelo de caras YuNet de 2023): las mismas llamadas, con `calib3d` en vez de
+    `geometry`. La configuración dice ahora si entra el seguimiento.
+  - onnxruntime también por `pkg-config` (`libonnxruntime`), y en una carpeta propia, como la de Microsoft.
+  - `install.sh` ve lo que falta y, con terminal, ofrece instalar la lista de la distribución con su gestor (pacman, apt, dnf o
+    zypper; onnxruntime en Arch en el sabor de la tarjeta). Sin terminal (`odysseyvk update`) solo lo dice, sin pedir clave. En
+    Bazzite o SteamOS, de solo lectura, aconseja un distrobox. `install.sh --faltan` lo dice sin más; `--solo-dependencias` las
+    instala y acaba. El README lo cuenta en los dos idiomas.
+  - **GitHub compila en cada push a main** (`.github/workflows/distros.yml`): Arch, Fedora, Debian 13, Ubuntu 26.04 y 24.04, y
+    openSUSE Tumbleweed, cada una en su contenedor y con lo que ella empaqueta, y dice qué funciones entran en cada una. El
+    paquete precompilado de Arch se sigue haciendo en tu equipo, porque lleva CUDA.
+  - Probado aquí: en Arch todo igual (OpenCV 5.1 y ONNX encontrados, mismo binario); `vkview.cpp` compila sin lo de GLFW 3.4; el
+    programa entero compila y enlaza contra los XML de KDE recortados a la versión 16 (ventanas) y 5 (captura). OpenCV 4 no se
+    pudo probar aquí: lo prueba GitHub.
 - **El idioma del escritorio, la primera vez.** Rodolfo: «if the language is supported, follow the setting from kde at launch, then
   remember it», «the current de user might have, not only kde», «si no lo puedes leer haz default a inglés». Mientras no se haya
   elegido idioma (`idioma =` en `serve.conf`, que el de fábrica no trae), el programa toma el del escritorio si es uno de los
