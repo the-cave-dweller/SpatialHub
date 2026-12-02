@@ -32,7 +32,7 @@ public:
   /* Stream class in PipeWire; if the compositor does not connect, another one can be tried. */
   void setStreamClass(const std::string &pwClass);
 
-  /* Asks the compositor for a stream of the window with that uuid (uuid from `ctl windows`). */
+  /* Asks the compositor for a window stream (uuid from `ctl windows`), replacing the previous source. */
   bool start(const std::string &uuid, std::string *err = nullptr);
   /* (2.0) The same of a whole screen, by its connector: the desktop as it is seen, without the pointer and without the windows whose
      `exclude_from_capture` is set (ours, or it would see itself) */
@@ -45,8 +45,8 @@ public:
   void pump();
 
   bool streamCreated() const;   /* the compositor has already created the PipeWire node */
-  bool framesFlowing() const;   /* at least one frame arrived */
-  uint64_t frameCount() const;  /* how many frames have arrived */
+  bool framesFlowing() const;   /* at least one frame arrived from the current source */
+  uint64_t frameCount() const;  /* how many frames have arrived over the lifetime of the capture */
   /* (v1.70) when the ones since the last call arrived, as how many seconds ago (noted in PipeWire's thread: whoever asks is late) */
   void takeArrivals(std::vector<double> &ago);
   bool dmabufOnly() const;      /* the stream comes as dmabuf (we do not know how to use it yet) */
