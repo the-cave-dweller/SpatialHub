@@ -23,7 +23,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - El editor de Efectos de cada juego guarda sus perfiles en una biblioteca propia. Los perfiles generales se pueden cargar desde cualquier juego y los perfiles de vídeos conservan su biblioteca.
 - En el escritorio Full 3D, el paralaje vertical responde un poco más al movimiento de la cabeza y conserva su límite suave.
 - Full 3D mantiene los paneles de Plasma en el plano de la pantalla y acorta la transición alrededor de los paneles que esquivan ventanas para reducir la curva en los bordes cercanos.
-- Full 3D puede recuperar los píxeles de una ventana tapada cuando el paralaje descubre parte de ella. Usa una sola captura auxiliar de KWin, conserva en memoria solo la franja necesaria y la descarta al mover o redimensionar las ventanas.
+- Full 3D puede recuperar los píxeles de una ventana tapada cuando el paralaje descubre parte de ella a un lado, arriba o abajo. Usa una sola captura auxiliar de KWin, conserva en memoria las franjas necesarias y las descarta al mover o redimensionar las ventanas.
 - Con «Fondo con relieve», el cálculo de profundidad usa la imagen original si coincide con el fondo visible. Así los iconos quedan fuera del cálculo del relieve del fondo.
 - Full 3D activa «Deslizar hacia atrás» y pone las animaciones de Plasma a media velocidad de fábrica. Al salir vuelve a los ajustes del escritorio normal y recuerda los cambios que se hagan dentro de Full 3D.
 - Si un vídeo sigue ocupando el monitor al mover el foco a otra pantalla, la captura pasa automáticamente a ese monitor. Al volver al vídeo se recupera la captura de su ventana.

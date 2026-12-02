@@ -80,9 +80,9 @@ layout(set = 0, binding = 3) uniform WeaveParams {
                       moved DOWN from where it rests, in half eye distances (0 = still); both eyes the same, see vistaV */
     vec4 tun19;    /* (2.0) Full 3D mode: what there is on the desktop besides its windows (see scene): x 0 = nothing of ours, 9 = a video of two images, 13 = a
                       screen saver · w how much of it there is, from 0 to 1 */
-    vec4 rearRect;   /* cropped window strip on the desktop: left, top, width, height */
+    vec4 rearRect[4];   /* desktop rectangles for the left, right, top and bottom strips */
     vec4 rearFront;  /* the window that occludes it: left, top, right, bottom */
-    vec4 rearSample; /* depth, texture width and height in UV, and whether the strip is transposed */
+    vec4 rearSample[4]; /* strip width, height and row offset in texture UV, plus the rear window's depth */
 } P;
 
 layout(location = 0) in vec2 fuv;
@@ -744,30 +744,43 @@ bool within(vec2 p, vec2 lo, vec2 hi) {
     return all(greaterThanEqual(p, lo)) && all(lessThan(p, hi));
 }
 
-vec4 rearSampleAt(vec2 uv) {
-    vec2 q = (uv - P.rearRect.xy) / P.rearRect.zw;
-    if (P.rearSample.w > 0.5) q = q.yx;
+vec4 rearSampleAt(vec2 uv, int side) {
+    vec4 rect = P.rearRect[side], sampleRect = P.rearSample[side];
+    vec2 q = (uv - rect.xy) / rect.zw;
+    if (side < 2) q = q.yx;
     vec2 pad = 0.5 / vec2(textureSize(uRearWindow, 0));
-    return textureLod(uRearWindow, clamp(q * P.rearSample.yz, pad, P.rearSample.yz - pad), 0.0);
+    return textureLod(uRearWindow, clamp(q * sampleRect.xy, pad, sampleRect.xy - pad) + vec2(0.0, sampleRect.z), 0.0);
+}
+
+vec4 recoverRear(vec2 hidden, vec2 probe, int side) {
+    if (side < 0) return vec4(0.0);
+    vec2 lo = P.rearRect[side].xy, hi = lo + P.rearRect[side].zw;
+    if (!within(hidden, lo, hi) || !within(probe, lo, hi)) return vec4(0.0);
+    vec4 original = rearSampleAt(hidden, side), check = rearSampleAt(probe, side);
+    // A visible pixel verifies registration and rejects an out-of-date frame or another window at this edge.
+    vec3 delta = abs(check.rgb - colorFuente(probe));
+    if (min(original.a, check.a) < 0.98) return vec4(0.0);
+    return vec4(original.rgb, 1.0 - smoothstep(0.04, 0.13, max(delta.r, max(delta.g, delta.b))));
 }
 
 vec3 holeColour(vec2 uv, vec4 hit, vec2 view, float gF, float gN) {
     vec2 edge = uv + hit.xw;
     vec4 recovered = vec4(0.0);
-    if (kScenes && P.rearSample.y > 0.0) {
+    if (kScenes && P.rearSample[0].w > 0.0) {
         // Project the rear surface at its real depth, past the foreground silhouette where the ray found a gap.
         vec2 hidden = uv + vec2(view.x, vistaV(view.y)) * hit.y;
         vec2 probe = edge + 2.5 * normalize(view) / P.res.xy;
-        vec2 lo = P.rearRect.xy, hi = lo + P.rearRect.zw;
-        float expected = desplazTotal(P.rearSample.x, gF, gN);
+        float expected = desplazTotal(P.rearSample[0].w, gF, gN);
         if (abs(hit.y - expected) <= 0.009 * P.tun4.y * gF &&
-            within(hidden, P.rearFront.xy, P.rearFront.zw) && !within(probe, P.rearFront.xy, P.rearFront.zw) &&
-            within(hidden, lo, hi) && within(probe, lo, hi)) {
-            vec4 original = rearSampleAt(hidden), check = rearSampleAt(probe);
-            // A visible pixel verifies registration and rejects an out-of-date frame or another window at this edge.
-            vec3 delta = abs(check.rgb - colorFuente(probe));
-            if (min(original.a, check.a) >= 0.98)
-                recovered = vec4(original.rgb, 1.0 - smoothstep(0.04, 0.13, max(delta.r, max(delta.g, delta.b))));
+            within(hidden, P.rearFront.xy, P.rearFront.zw)) {
+            int sideX = probe.x < P.rearFront.x ? 0 : probe.x >= P.rearFront.z ? 1 : -1;
+            int sideY = probe.y < P.rearFront.y ? 2 : probe.y >= P.rearFront.w ? 3 : -1;
+            bool mostlyVertical = abs(view.y) > abs(view.x);
+            recovered = recoverRear(hidden, probe, mostlyVertical ? sideY : sideX);
+            if (recovered.a < 0.999) {
+                vec4 other = recoverRear(hidden, probe, mostlyVertical ? sideX : sideY);
+                if (other.a > recovered.a) recovered = other;
+            }
         }
     }
     if (recovered.a >= 0.999) return recovered.rgb;
