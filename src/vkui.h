@@ -344,6 +344,9 @@ public:
     float padPointerX = 0.0f, padPointerY = 0.0f;
     /* (1.98) Juegos as the controller's carousel (the panel puts it up in padCarouselBox): no ring, and its buttons in the line */
     bool padCarousel = false;
+    /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
+    bool padDeskHints = false;
+    bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
     bool padCarouselOk = false;
     std::string padCarouselLetter;   /* the letter of the one in front: the strip at the side marks it, larger (Rodolfo: «que sea mas marcado el scroll») */   /* and Y can bring it: not over a game that is running (Juegos shows only that one), and with 3 games or more */
     int previewStyle = 0;
@@ -1015,6 +1018,7 @@ private:
   void drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]);
   void drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]);
   void drawPadPointer(const float accent[3]);
+  void drawDeskHints(int vw, int vh);
   void padKeep();          /* after the layout: the focus stays on its control, or goes to the nearest one if that one went away */
   void padSetFocus(const PadTarget &t, bool intoView = true);
   float padSliderFrac(Hit h) const;   /* where a slider of the pill or its menus is, 0..1 (-1 if it is not one) */

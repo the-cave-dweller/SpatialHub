@@ -11,6 +11,7 @@
 #include "gamepad.h"   /* (1.98) the controller's central button opens the hub with no session */
 #include "desk_mouse.h"   /* (2.0) and on the desktop it is the mouse */
 #include "virtual_input.h"
+#include "idle.h"
 #include <linux/input-event-codes.h>
 #include <atomic>
 #include <thread>
@@ -4484,6 +4485,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
   /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when the mouse is on it */
   hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
+  /* (2.0) ODYSSEYVK_HUD_MANDO_ESCRITORIO=1: the controller's buttons on the desktop alone (2: with the keyboard's) */
+  if (const char *me = std::getenv("ODYSSEYVK_HUD_MANDO_ESCRITORIO")) hud.state().padDeskHints = true, hud.state().padDeskKeyboard = me[0] == '2';
   /* (v1.16) ODYSSEYVK_HUD_ASK=0: without the question's card (the pill and its menus alone) */
   hud.state().ask = !(std::getenv("ODYSSEYVK_HUD_ASK") && std::getenv("ODYSSEYVK_HUD_ASK")[0] == '0');
   /* (v1.16) ODYSSEYVK_HUD_PASTILLA=0: without the pill (as in the service, which only puts up the card) */
@@ -6820,6 +6823,9 @@ static int cmdEdgeSyncVigia(int argc, char **argv) {
 struct PadDesk {
   std::atomic<bool> listen{false}, mouse{false}, stop{false};
   std::atomic<int> guide{0};
+  /* the last time the controller was used as the mouse, and the last time something was sent for it (the monotonic clock's seconds): the
+     line of its buttons comes and goes with them */
+  std::atomic<double> lastPad{-1.0}, lastEmit{-1.0};
   std::thread th;
   void start() {
     if (!th.joinable()) th = std::thread([this] { run(); });
@@ -6860,6 +6866,7 @@ struct PadDesk {
       }
       mouseWas = m;
       if (m && vin.isOpen()) {
+        if (!evs.empty()) lastPad = now, lastEmit = now;
         for (const pad::Event &e : evs) {
           const bool down = e.kind != pad::Event::Release, press = e.kind == pad::Event::Press;
           switch (e.button) {
@@ -6881,10 +6888,43 @@ struct PadDesk {
         drive.step(rx, ry, lt, rt, dt, &dx, &dy, &wheel);
         vin.move(dx, dy);
         vin.wheel(wheel);
+        if (dx || dy || wheel) lastPad = now, lastEmit = now;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
     vin.close();
+  }
+};
+
+/* (2.0) the line of the controller's buttons on the desktop, at the right edge: while it is used as the mouse, and away as soon as something
+   else is used (a mouse, a keyboard: the compositor counts activity that this mouse did not send) or after 45 s without it */
+struct PadDeskHints {
+  std::unique_ptr<Overlay> hints;
+  IdleWatch idleW;
+  bool idleTried = false, idleOk = false;
+  double otherAt = -100.0;
+  void step(const PadDesk &pd, double now, const std::string &screen) {
+    if (!idleTried) {
+      idleTried = true;
+      std::string e;
+      idleOk = idleW.open(&e, true);
+      if (idleOk) idleW.watch({250});
+    }
+    if (idleOk) {
+      idleW.step(0);
+      if (!idleW.idle(250) && now - pd.lastEmit.load() > 0.4) otherAt = now;
+    }
+    const double used = pd.lastPad.load();
+    const bool show = pd.mouse && used > 0.0 && now - used < 45.0 && otherAt < used;
+    if (show && !hints) {
+      hints = std::make_unique<Overlay>();
+      if (!screen.empty()) hints->setPantalla(screen);
+      std::string e;
+      if (hints->open(&e)) hints->showPadHints(false);
+      else hints.reset(), std::printf("[mando] no line of buttons: %s\n", e.c_str()), std::fflush(stdout);
+    } else if (!show && hints) {
+      hints.reset();
+    }
   }
 };
 
@@ -7685,12 +7725,15 @@ static int cmdServe(int argc, char **argv) {
         wanted = !(env && env[0] == '0') && (mo == conf.end() || mo->second != "no");
         mouseWanted = mr == conf.end() || mr->second != "no";
       }
-      const bool listen = wanted && !dry && (hijo <= 0 || desk);   /* with a session the viewer answers it; Full 3D mode is the desktop */
-      bool busy = false;   /* a game, or something at full screen that is not ours */
+      /* (2.0) the mouse is the desktop's, apart from the video's and the game's modes (Rodolfo: «recuerda que esto es independiente al modo video
+         o juego»): over a video at full screen too. Not with a game (a Steam one, or gamescope) nor with Steam's Big Picture, which read the
+         controller themselves. The central button: with a session, the viewer answers it */
+      const bool listen = wanted && !dry;
+      bool busy = false;
       for (const WindowInfo &w : wm.windows()) {
         const std::string a = strLower(w.appId);
         if (a.rfind("steam_app_", 0) == 0 || a == "gamescope") busy = true;
-        if (w.active() && w.fullscreen() && !w.minimized() && !(hijo > 0 && (long)w.pid == (long)hijo)) busy = true;
+        if (w.active() && w.fullscreen() && !w.minimized() && a == "steam") busy = true;   /* Big Picture */
       }
       padDesk.start();
       padDesk.listen = listen;
@@ -7701,6 +7744,8 @@ static int cmdServe(int argc, char **argv) {
         std::fclose(f);
       }
       if (open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk")) panelSeen = now;
+      static PadDeskHints padHints;
+      padHints.step(padDesk, now, cfg.pantalla);
       for (int taps = padDesk.guide.exchange(0); taps > 0; taps--)
         if (hijo <= 0 && now - panelSeen > 1.0) {
           const pid_t p = ::fork();
@@ -9612,7 +9657,16 @@ int main(int argc, char **argv) {
         desk.listen = true, desk.mouse = true;
         std::printf("[mando] the controller is the mouse for %.0f s: right stick, A, B, triggers, d-pad, Menu and View\n", secs);
         std::fflush(stdout);
-        std::this_thread::sleep_for(std::chrono::milliseconds((long)(secs * 1000.0)));
+        PadDeskHints hints;   /* and the line of its buttons, as in the service */
+        auto mono = [] {
+          struct timespec ts {};
+          clock_gettime(CLOCK_MONOTONIC, &ts);
+          return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+        };
+        for (const double end = mono() + secs; mono() < end;) {
+          hints.step(desk, mono(), std::string());
+          std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        }
       }
       std::printf("[mando] done\n");
       return 0;

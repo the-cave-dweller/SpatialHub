@@ -2257,8 +2257,13 @@ void Hud::begin(int w, int h, float altoLogico) {
   const int vw = (int)std::lround((float)w / sc_), vh = (int)std::lround((float)h / sc_);
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
-  if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f) return;
+  if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
+      !st_.padDeskHints) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
+  if (st_.padDeskHints) {   /* (2.0) the controller's buttons on the desktop: nothing else */
+    drawDeskHints(vw, vh);
+    return;
+  }
 
   /* v0.79: the accent is the purple of the card's landscape (before, green) and the pill's background is the card's almost
      black grey: the two pieces look like one family. */
@@ -5589,7 +5594,7 @@ void Hud::correr(float cuanto) {
 }
 
 bool Hud::askBounds(float *x, float *y, float *w, float *h) const {
-  if (!st_.ask || askPanel_.w <= 0.0f) return false;
+  if ((!st_.ask && !st_.padDeskHints) || askPanel_.w <= 0.0f) return false;
   if (x) *x = askPanel_.x * sc_;
   if (y) *y = askPanel_.y * sc_;
   if (w) *w = askPanel_.w * sc_;
@@ -6199,6 +6204,58 @@ void Hud::drawPadPointer(const float accent[3]) {
   mask9({x - 8.0f, y - 8.0f, 16.0f, 16.0f}, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.96f);
   mask9({x - 3.5f, y - 3.5f, 7.0f, 7.0f}, 0, 3.5f, accent[0], accent[1], accent[2], 1.0f);
   hayRecorte_ = hadClip;
+}
+
+/* (2.0) the controller as the desktop's mouse: what each button does, in a capsule at the bottom right, over the panels (Rodolfo: «pon unos
+   botones guia sobre el escritorio, que se muestre esa seccion cuando no estorbe a una ventana, como si fuera un panel, pero unicamente al
+   usar el mando, que se quite cuando se usa un raton»). The layer is the service's; the card's place is the capsule */
+void Hud::drawDeskHints(int vw, int vh) {
+  float accent[3];
+  pillAccent(accent);
+  const float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f};
+  fuente_ = hayBarlow_ ? 1 : 0;
+  const bool east = st_.padConfirmEast;
+  struct Hint {
+    std::string glyph, text;
+  };
+  std::vector<Hint> hints = {{east ? "B" : "A", idioma::tr("Clic")},
+                             {east ? "A" : "B", idioma::tr("Clic derecho")},
+                             {"LT RT", idioma::tr("Desplazar")}};
+  if (st_.padDeskKeyboard) hints.push_back({"Y", idioma::tr("Teclado")});
+  hints.push_back({"menu", idioma::tr("Intro")});
+  hints.push_back({"guide", idioma::tr("Hub")});
+  /* (Rodolfo: «anclada lateral sirve mejor») a column at the right edge, in the middle of its height: one row per button */
+  const float tam = 12.5f, g = 20.0f, gap = 8.0f, row = 34.0f, air = 14.0f, margin = 14.0f;
+  auto glyphW = [&](const std::string &s) { return s == "LT RT" ? textWidth(s, 9.5f) + 12.0f : g; };
+  float colG = 0.0f, colT = 0.0f;
+  for (const Hint &h : hints) colG = std::max(colG, glyphW(h.glyph)), colT = std::max(colT, textWidth(h.text, tam));
+  const float w = air * 2.0f + colG + gap + colT, hgt = air * 2.0f - 8.0f + row * (float)hints.size();
+  const float x = std::round((float)vw - margin - w), y = std::round(((float)vh - hgt) * 0.5f);
+  askPanel_ = {x - 2.0f, y - 2.0f, w + 4.0f, hgt + 4.0f};
+  mask9({x, y, w, hgt}, 1, 16.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.90f);
+  mask9({x, y, w, hgt}, 2, 16.0f, accent[0], accent[1], accent[2], 0.35f);
+  for (size_t i = 0; i < hints.size(); i++) {
+    const Hint &h = hints[i];
+    const float gw = glyphW(h.glyph), cx = x + air + 0.5f * (colG - gw), cy = y + air - 4.0f + row * ((float)i + 0.5f);
+    if (h.glyph.size() == 1) {
+      const char g0 = h.glyph[0];
+      const float cr = g0 == 'A' ? 0.42f : g0 == 'B' ? 0.90f : g0 == 'X' ? 0.33f : 0.95f;
+      const float cg = g0 == 'A' ? 0.78f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.58f : 0.80f;
+      const float cb = g0 == 'A' ? 0.36f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.95f : 0.30f;
+      mask9({cx, cy - g * 0.5f, g, g}, 0, g * 0.5f, cr, cg, cb, 0.95f);
+      text(h.glyph, cx + (g - textWidth(h.glyph, 12.0f)) * 0.5f, cy - 7.0f, 12.0f, 0.06f, 0.06f, 0.07f, 1.0f);
+    } else if (h.glyph == "guide" || h.glyph == "menu") {
+      mask9({cx, cy - g * 0.5f, g, g}, 0, g * 0.5f, 1.0f, 1.0f, 1.0f, 0.16f);
+      if (h.glyph == "guide") icono({cx + 3.0f, cy - g * 0.5f + 3.0f, g - 6.0f, g - 6.0f}, icoAnillo_, ink[0], ink[1], ink[2], 0.95f);
+      else
+        for (int k = -1; k <= 1; k++) solid(cx + 5.5f, cy - 0.75f + 4.0f * (float)k, g - 11.0f, 1.5f, ink[0], ink[1], ink[2], 0.95f);
+    } else {
+      mask9({cx, cy - 9.0f, gw, 18.0f}, 0, 5.0f, 1.0f, 1.0f, 1.0f, 0.16f);
+      text(h.glyph, cx + 6.0f, cy - 5.5f, 9.5f, ink[0], ink[1], ink[2], 0.95f);
+    }
+    text(h.text, x + air + colG + gap, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.90f);
+  }
+  fuente_ = 0;
 }
 
 void Hud::drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]) {
