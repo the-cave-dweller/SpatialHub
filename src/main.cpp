@@ -9980,7 +9980,11 @@ int main(int argc, char **argv) {
           clock_gettime(CLOCK_MONOTONIC, &ts);
           return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
         };
-        for (const double end = mono() + secs; mono() < end;) {
+        /* ended with a signal too it goes out the long way: the desktop's cursor, if it put ours, goes back (DeskCursor) */
+        static std::atomic<bool> quit{false};
+        std::signal(SIGTERM, [](int) { quit = true; });
+        std::signal(SIGINT, [](int) { quit = true; });
+        for (const double end = mono() + secs; mono() < end && !quit;) {
           if (watching) wm.dispatchPending(), desk.mouse = !padDeskBusy(wm);
           hints.step(desk, mono(), std::string());
           std::this_thread::sleep_for(std::chrono::milliseconds(80));
