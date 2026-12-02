@@ -175,6 +175,10 @@ public:
     franjaT_ = -1.0;
     dispT_ = -1e9;
     finoT_ = -1e9;
+    finoEnganchado_ = false;
+    derechaSaltada_ = 0;
+    sinCaraDesde_ = -1.0;
+    sinCaraSalto_ = 0;
   }
 
   /* Checks detection and geometry on a file (PNG/JPG) with the two views side by side, without touching the camera. */
@@ -234,6 +238,12 @@ private:
   double disp_[2] = {0, 0};            /* last good disparity of the strip (x, y) */
   double dispT_ = -1e9;                /* and when it was measured */
   double finoT_ = -1e9;                /* last frame that came out the fine way */
+  /* (2.0) YuNet only where it is used (process): the last frame matched the fine way, frames in a row the right view was
+     not looked at, since when there is no face in the left view (-1 = there is one) and the frames skipped meanwhile */
+  bool finoEnganchado_ = false;
+  int derechaSaltada_ = 0;
+  double sinCaraDesde_ = -1.0;
+  int sinCaraSalto_ = 0;
   std::vector<double> history_[3];
   std::string err_;
 };
