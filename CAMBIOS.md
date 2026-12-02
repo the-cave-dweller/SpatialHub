@@ -29,7 +29,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Rama `retro-toasters` (sin subir): los tostadores retro, un dibujo propio
+## Rama `retro-toasters` (sin subir): los tostadores retro, un dibujo propio; y XScreenSaver se descarga y se quita
 
 - Rodolfo: «aquí hay un flying toaster que puedes usar en vez del 2D que tienes», el de `torunar/flying-toasters-xscreensaver`.
   **No se usa**. Su tostador es el dibujo de After Dark: sus cuatro cuadros son idénticos, punto a punto (4096 de 4096), al
@@ -59,6 +59,29 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   sin descargar, con «Ocupa unos 50 KB». SIN PROBAR en la GPU (estaba abierto el Full 3D mode), ni en 3D, ni su rendimiento: el
   shader lee el dibujo de tablas constantes, y eso depende del controlador. Y la descarga: se baja de `main` en GitHub, así
   que solo funciona cuando esta rama se haya subido.
+
+- **XScreenSaver, descargar y quitar desde Fondos.** Rodolfo: «recuerda igual ofrecer descargar y quitar xscreensaver y los
+  extras», «asegurate de solo descargar lo que necesites y que el xscreensaver real no arruine o rompa nada» y «que solo sirva
+  para meter los fondos como me habias mostrado esquivando ventanas». Las escenas de «Otros» ya tenían **Descargar** y
+  **Quitar**; ahora también «Qué sale → XScreenSaver»:
+  - Sin él, debajo de «Hace falta el paquete xscreensaver» hay un botón **Descargar**. Instala con el gestor de tu distribución
+    (pacman, apt, dnf o zypper; en Bazzite y SteamOS, de solo lectura, no se ofrece) y pide tu clave con `pkexec`. Pone **solo
+    lo que falte** de esto: XScreenSaver con sus extras (en Debian y Ubuntu, `xscreensaver-data(-extra)` y `xscreensaver-gl(-extra)`,
+    sin el paquete del demonio), Xvfb y ffmpeg. No instala lo recomendado (`--no-install-recommends`, sin dependencias débiles
+    en dnf, `--no-recommends` en zypper). En este equipo pondría solo `xscreensaver`, porque Xvfb y ffmpeg ya están.
+  - **Solo sirve para grabar sus escenas**, que luego salen como las demás, con tus ventanas apartándose. Sus programas corren
+    en un X propio y sin pantalla (Xvfb), como hasta ahora. Su salvapantallas nunca se enciende: el paquete de Arch no lo
+    arranca solo, y sus accesos del menú y del inicio de sesión (`xscreensaver*.desktop`) se ocultan para tu usuario con un
+    archivo `Hidden=true` en `~/.local/share/applications` y `~/.config/autostart`. No se toca uno que ya tengas con ese nombre.
+  - Con él, **Quitar** borra lo grabado, esos accesos ocultos y solo los paquetes que puso SpatialHub (se apuntan en
+    `~/.local/state/odysseyvk/xscreensaver-packages`). Si ya estaban en tu sistema, se quedan.
+  - Por terminal: `odysseyvk xscreensaver status | install | remove`. El panel lanza las dos últimas aparte y enseña
+    «Instalando…» o «Quitando…» mientras tanto.
+  - PROBADO: `tools/prueba_wallpaper.cpp` (los paquetes y las órdenes de cada gestor, los accesos ocultos en carpetas de
+    prueba sin tocar los tuyos, el estado), `status` en un HOME aparte (pacman; pondría solo `xscreensaver`), `remove` en ese
+    HOME (borra la grabación de prueba y no llama a `pkexec`), y `ctl hud` con los dos casos: sin instalar sale **Descargar**,
+    y con uno grabado sale **Quitar**. SIN PROBAR: instalar y quitar de verdad (piden tu clave y cambian el sistema: es cosa
+    tuya), y los nombres de paquete de Fedora y openSUSE, que salen de su documentación y no se han visto en esas distribuciones.
 
 ## Sale con la 2.0 (era la rama `gamescope-pantalla`): gamescope a la resolución del monitor, sin reescalar
 
