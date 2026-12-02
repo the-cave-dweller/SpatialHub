@@ -1,7 +1,8 @@
-# (2.0) Builds SpatialHub on each popular distribution, in its own container, on every push to main. Rodolfo: «estima qué paquetes se
-# deben meter en otras distros populares», «igual no sé si git pueda compilar por mí». It checks that the code builds there, with what
-# each one packages (install.sh --solo-dependencias installs it), and says which features come in (head tracking, the 2D-to-3D
-# converter). The prebuilt package Arch's users get is still made on Rodolfo's computer (tools/paquete.sh): it has CUDA.
+# (2.0) Builds SpatialHub on each popular distribution, in its own container, on every push to main, and uploads each one's prebuilt package
+# to the «paquetes» pre-release, which `odysseyvk update` uses (it builds on the user's computer only when there is none for its
+# distribution, or it does not fit). Rodolfo: «estima qué paquetes se deben meter en otras distros populares», «igual no sé si git pueda
+# compilar por mí», «que el updater busque el archivo por distro, y si no hay ya haga el build en la pc del usuario», «si se pueden hacer
+# siempre ahí mejor». The job's summary says which features come in on each one (head tracking, the 2D-to-3D converter).
 name: Build on other distributions
 
 on:
@@ -17,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [archlinux:latest, fedora:latest, debian:trixie, ubuntu:26.04, ubuntu:24.04, opensuse/tumbleweed]
+        distro: [archlinux:latest, fedora:latest, fedora:44, debian:trixie, ubuntu:26.04, ubuntu:24.04, opensuse/tumbleweed]
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
@@ -40,7 +41,7 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log
-          echo "### ${{ matrix.distro }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "### ${{ matrix.distro }} ($(sh tools/distro-tag.sh))" >> "$GITHUB_STEP_SUMMARY"
           grep -E '^-- (OpenCV|Sin OpenCV|ONNX Runtime|Sin ONNX|Ventana de ajustes)' configure.log | sed 's/^-- /- /' >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Build
@@ -50,3 +51,56 @@ jobs:
       - name: It starts
         shell: bash
         run: ./build/odysseyvk --version
+
+      - name: Package
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$PWD"
+          bash tools/paquete.sh --build-dir build --commit "$GITHUB_SHA" --out paquetes
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paquete-${{ strategy.job-index }}
+          path: paquetes/
+          retention-days: 2
+
+  publish:
+    name: Upload the packages
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: paquetes
+          merge-multiple: true
+
+      - name: Upload to the «paquetes» pre-release
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -la paquetes
+          if ! gh release view paquetes > /dev/null 2>&1; then
+            gh release create paquetes --target main --prerelease --latest=false --title "Prebuilt packages (odysseyvk update)" \
+              --notes "Packages built by GitHub for each push to main, one per distribution, for \`odysseyvk update\`: it uses the one of its distribution and commit when it fits, installs the libraries it lacks with the distribution's own package manager, and builds from the source otherwise. Nothing to download by hand."
+          fi
+          # (Arch's also under the name of the updaters of before, which did not say the distribution)
+          for f in paquetes/spatialhub-*-arch-x86_64.tar.zst; do
+            [ -e "$f" ] || continue
+            old=$(basename "$f" | sed 's/-arch-x86_64/-x86_64/')
+            cp "$f" "paquetes/$old"
+            (cd paquetes && sha256sum "$old" > "$old.sha256")
+          done
+          gh release upload paquetes paquetes/*.tar.zst paquetes/*.sha256 --clobber
+
+      - name: Keep the last ten commits
+        shell: bash
+        run: |
+          gh release view paquetes --json assets --jq '.assets[] | "\(.createdAt) \(.name)"' | sort -r |
+            awk '{ n = split($2, p, "-"); c = p[3]; if (!(c in seen)) { seen[c] = ++k } if (seen[c] > 10) print $2 }' |
+            while read -r old; do gh release delete-asset paquetes "$old" -y > /dev/null || true; done
