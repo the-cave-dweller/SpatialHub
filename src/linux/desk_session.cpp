@@ -3,6 +3,7 @@
 
 #include "bususuario.h"
 #include "desk_panels.h"
+#include "hub_visibility.h"
 #include "pantallas.h"
 #include "penguins.h"
 #include "screensavers.h"
@@ -206,10 +207,7 @@ void Session::Impl::run() {
       const std::vector<WindowInfo> all = wm.windows();
       for (const WindowInfo &w : all)
         if (w.active() && w.pid != (uint32_t)::getpid()) back = w.uuid;
-      /* (2.4) our hub (the settings panel, its covers at rest, its veil) is drawn over the screen, and what moves in it is ours, not a video of the
-         window under it. MEASURED on 2 Dec: with the covers at rest out over Zen, Zen was taken for a video (a third of the screen, then 97 x 89 %)
-         and the network's relief went on the browser (Rodolfo: «2.4 abrió roto», «y no debería, es el Odyssey») */
-      hubOpen = std::any_of(all.begin(), all.end(), [](const WindowInfo &w) { return w.appId == "odysseyvk" && w.pid != (uint32_t)::getpid(); });
+      hubOpen = hubvisibility::on(screen.connector);
       std::vector<std::string> order;
       std::vector<Window> seen;
       bool anyFull = false;
