@@ -3334,6 +3334,7 @@ void Hud::dibujaPanel(int vw, int vh) {
      centre, the tiles from 88 and the card from 304) */
   const bool marco = st_.marco;
   panelBack_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
+  panelPages_.assign(st_.pageButtons.size(), Rect{-10.0f, -10.0f, 0.0f, 0.0f});   /* (2.2) */
   auto hex = [](uint32_t c, int k) { return (float)((c >> (16 - 8 * k)) & 0xFFu) / 255.0f; };
   float accent[3] = {st_.acentoPanel[0], st_.acentoPanel[1], st_.acentoPanel[2]};
   if (st_.sin3D) accent[0] = marca::rojo()[0], accent[1] = marca::rojo()[1], accent[2] = marca::rojo()[2];   /* (v1.18) ShaderHub, in red */
@@ -3414,8 +3415,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (enColumna && !ventana) {
       const float m = 16.0f * s, cw = std::min(500.0f * s, (float)vw * 0.42f);
       /* (2.2) Efectos and Fondos live in this column (Rodolfo: «a back buttonn for the general hub same as effects, actually restructure both to
-         be like that, no more preview button, all in a left panel»): at its top, «‹ Hub» (or «‹ Juegos», for a game's effects opened from its
-         cover), as the card's way back, and the tab's name */
+         be like that, no more preview button, all in a left panel»): at its top, the way back to the tab whose button opened it («‹ Juegos»,
+         «‹ 3D», «‹ Ajustes»; «‹ Hub» if not known), as the card's way back, and the page's name */
       const bool pagina = paginaEnColumna();
       const float cabeza = pagina ? 54.0f * s : 8.0f * s;
       /* (v1.18) Rodolfo: «Verifica si es conveniente reestructurar la vista previa del panel de imagen o del de depth, se
@@ -3457,7 +3458,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelCuerpo_ = {col.x + 6.0f * s, col.y + cabeza, col.w - 12.0f * s, col.h - cabeza - 44.0f};
       pieCaja = {col.x, col.y + col.h - 44.0f, col.w, 44.0f};
       if (pagina) {
-        const std::string adonde = st_.backTo.empty() ? std::string(idioma::tr("Hub")) : st_.backTo;
+        const std::string adonde = backLabel();
         const float tamB = 15.0f * s, wT = textWidth(adonde, tamB);
         fuente_ = hayBarlow_ ? 1 : 0;
         panelBack_ = {col.x + 14.0f * s, col.y + 12.0f * s, 44.0f * s + wT + 16.0f * s, 34.0f * s};
@@ -3622,7 +3623,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (orden.empty())
       for (size_t i = 0; i < st_.pestanas.size(); i++) orden.push_back((int)i);
     for (int i : orden)
-      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1) && !(st_.sin3D && i == 0))
+      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1) && !(st_.sin3D && i == 0) && !isPage(i))
         vistas.push_back(i);   /* (v1.94) the 3D one, only on a 3D monitor (Rodolfo: «la pestaña 3d debe estar oculta si el monitor no es 3d»); before, in grey */
     const int nT = (int)vistas.size();
     const panellayout::Tabs how = panellayout::tabs(anchoC, nT);
@@ -3874,18 +3875,43 @@ void Hud::dibujaPanel(int vw, int vh) {
              dim[2], 0.95f);
       }
     };
-    if (!st_.backTo.empty()) {
-      const float tamB = 15.0f * s, wT = textWidth(st_.backTo, tamB);
+    if (const std::string back = backLabel(); !back.empty()) {   /* (2.2) and a page's (Efectos, Fondos) in the panel in a window */
+      const float tamB = 15.0f * s, wT = textWidth(back, tamB);
       panelBack_ = {tarjeta.x + 14.0f * s, tarjeta.y + 10.0f * s, 44.0f * s + wT + 16.0f * s, 34.0f * s};
       const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
       mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
       icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
-      text(st_.backTo, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
+      text(back, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
       titleX = panelBack_.x + panelBack_.w + 16.0f * s;
     }
+    /* (2.2) the buttons that open Efectos and Fondos, at the right of the title of the tab they belong to: the page's icon, its name and an
+       arrow; in grey where it has nothing to do (Efectos on the desktop, as its tab was) */
+    auto drawPages = [&](int tab, float right, float y) {
+      for (size_t k = 0; k < st_.pageButtons.size() && k < panelPages_.size(); k++) {
+        const State::PageButton &b = st_.pageButtons[k];
+        const std::string name = b.tab == tab && (size_t)b.page < st_.pestanas.size() ? st_.pestanas[(size_t)b.page] : std::string();
+        if (name.empty()) continue;
+        const bool grey = (size_t)b.page < st_.pestanaGris.size() && st_.pestanaGris[(size_t)b.page];
+        fuente_ = hayBarlow_ ? 1 : 0;
+        const float tam = 15.0f * s, w = 42.0f * s + textWidth(name, tam) + 30.0f * s;
+        const Rect r{right - w, y, w, 34.0f * s};
+        panelPages_[k] = r;
+        right = r.x - 8.0f * s;
+        const float rh = realce(clv(120, (uint64_t)k), r.inside(mx_, my_) && !st_.menuIdioma && !grey);
+        const uint32_t fill = rh > 0.5f ? pal_.controlHov : pal_.control;
+        mask9(r, 0, R(17.0f * s), hex(fill, 0), hex(fill, 1), hex(fill, 2), grey ? 0.55f : 1.0f);
+        const float *ic = grey ? dim : accent;
+        icono({r.x + 14.0f * s, r.y + 8.0f * s, 18.0f * s, 18.0f * s}, b.page == 6 ? icoFondos_ : icoEfectos_, ic[0], ic[1], ic[2], grey ? 0.6f : 1.0f);
+        const float *tx = grey ? dim : ink;
+        text(name, r.x + 40.0f * s, r.y + 8.0f * s, tam, tx[0], tx[1], tx[2], grey ? 0.7f : 1.0f);
+        text(idioma::tr("›"), r.x + r.w - 20.0f * s, r.y + 7.0f * s, 16.0f * s, tx[0], tx[1], tx[2], grey ? 0.5f : 0.8f);
+      }
+    };
+    fuente_ = hayBarlow_ ? 2 : 0;
     text(nombrePest(st_.pestana), titleX, tarjeta.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
     if (st_.pestana == 1 && !halves && !st_.stores.empty())
       drawStores(titleX + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, tarjeta.y + 11.0f * s);
+    if (!(halves && st_.pestana == 1)) drawPages(st_.pestana, tarjeta.x + tarjeta.w - 14.0f * s, tarjeta.y + 10.0f * s);
     fuente_ = hayBarlow_ ? 1 : 0;
     panelCuerpo_ = {tarjeta.x + 6.0f * s, tarjeta.y + 52.0f * s, tarjeta.w - 12.0f * s, tarjeta.h - 52.0f * s - 44.0f};
     pieCaja = {tarjeta.x, tarjeta.y + tarjeta.h - 44.0f, tarjeta.w, 44.0f};
@@ -3897,6 +3923,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       fuente_ = hayBarlow_ ? 2 : 0;
       text(nombrePest(1), g.x + 54.0f * s, g.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
       if (!st_.stores.empty()) drawStores(g.x + 54.0f * s + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, g.y + 11.0f * s);   /* (1.98) */
+      drawPages(1, g.x + g.w - 14.0f * s, g.y + 10.0f * s);   /* (2.2) */
       fuente_ = hayBarlow_ ? 1 : 0;
       gamesHalf_.body = {g.x + 6.0f * s, g.y + 52.0f * s, g.w - 12.0f * s, g.h - 52.0f * s - 44.0f};
       gamesHalf_.foot = {g.x, g.y + g.h - 44.0f, g.w, 44.0f};
@@ -3937,15 +3964,15 @@ void Hud::dibujaPanel(int vw, int vh) {
     float tx = px;
     {
       float total = 0.0f;
-      for (const std::string &p : st_.pestanas)
-        if (!p.empty()) total += textWidth(p, tamPest) + 32.0f + 8.0f;
+      for (size_t i = 0; i < st_.pestanas.size(); i++)
+        if (!st_.pestanas[i].empty() && !isPage((int)i)) total += textWidth(st_.pestanas[i], tamPest) + 32.0f + 8.0f;
       total = std::max(0.0f, total - 8.0f);
       tx = px + std::max(20.0f, (pw - total) * 0.5f);
     }
     for (size_t i = 0; i < st_.pestanas.size(); i++) {
       /* a tab without a name is not shown (Juegos over a video or a game in 3D); its box stays out of view so that the
          others keep their number */
-      if (st_.pestanas[i].empty()) {
+      if (st_.pestanas[i].empty() || isPage((int)i)) {   /* (2.2) nor Efectos and Fondos, which are pages */
         panelPestanas_.push_back({-10.0f, -10.0f, 0.0f, 0.0f});
         continue;
       }
@@ -5468,6 +5495,15 @@ void Hud::toLetter(float my) {
   st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), letters_[(size_t)k].y));
 }
 
+std::string Hud::backLabel() const {
+  if (!st_.backTo.empty()) return st_.backTo;
+  if (!isPage(st_.pestana)) return std::string();
+  const int from = st_.pageFrom;
+  if (from == 0) return idioma::tr("3D");
+  if (from > 0 && (size_t)from < st_.pestanas.size() && !isPage(from) && !st_.pestanas[(size_t)from].empty()) return st_.pestanas[(size_t)from];
+  return idioma::tr("Hub");
+}
+
 bool Hud::panelBounds(float *x, float *y, float *w, float *h) const {
   if (!st_.panel || panelCaja_.w <= 0.0f) return false;
   if (x) *x = panelCaja_.x * sc_;
@@ -5544,6 +5580,11 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (panelCerrar_.inside(mx, my)) return HitPanelCerrar;
   if (st_.marco && panelVolver_.inside(mx, my)) return HitPanelVolver;   /* (v1.16) */
   if (st_.marco && panelBack_.w > 0.0f && panelBack_.inside(mx, my)) return HitPanelBack;   /* (v1.77) */
+  for (size_t k = 0; k < panelPages_.size(); k++)   /* (2.2) */
+    if (panelPages_[k].w > 0.0f && panelPages_[k].inside(mx, my)) {
+      if (sub) *sub = (int)k;
+      return HitPanelPage;
+    }
   if (panelFijar_.inside(mx, my)) return HitPanelFijar;
   if (panelEsquina_.inside(mx, my)) return HitPanelRedimensionar;
   if (panelLogo_.inside(mx, my)) {   /* the logo: the first tab */
@@ -6009,6 +6050,8 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
       if (!((i < st_.pestanaGris.size() && st_.pestanaGris[i]) || (st_.sin3D && i == 0))) add(panelPestanas_[i], HitPanelPestana, 10, -1, (int)i);
     if (st_.marco) add(panelVolver_, HitPanelVolver, 10);
     if (st_.marco && panelBack_.w > 0.0f) add(panelBack_, HitPanelBack, 10);
+    for (size_t k = 0; k < panelPages_.size(); k++)   /* (2.2) */
+      if (panelPages_[k].w > 0.0f) add(panelPages_[k], HitPanelPage, 10, -1, (int)k);
     for (size_t k = 0; k < panelStores_.size(); k++) add(panelStores_[k], HitPanelStore, 10, -1, (int)k);   /* the stores' icons next to Juegos' title */
     add(panelActualizar_, HitPanelActualizar, 10);
     add(panelCerrar_, HitPanelCerrar, 10);
