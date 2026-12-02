@@ -2404,11 +2404,32 @@ static bool dentroDeGamescope() {
    ENABLE_MAKO=1 without need) is the one that left Raji and Harold Halibut blank on 29 Nov, with the «pending» mark set
    since 17:55. So it is valid from the game's next start, without closing Steam; and turning the frame generation of a game
    with gamescope on or off is also valid on opening it again */
+/* a monitor's size in its own pixels: the mode it has that is nearest to that (KWin says it in the desktop's points and, apart, the scale) */
+static gsmode::Size pixelsOf(const std::string &connector, double w, double h) {
+  gsmode::Size best{(int)std::lround(w), (int)std::lround(h)};
+  std::error_code ec;
+  double off = 4.0;
+  for (const auto &d : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+    const std::string n = d.path().filename().string();
+    const size_t dash = n.find('-');
+    std::string modes;
+    if (dash == std::string::npos || n.substr(dash + 1) != connector || !readSmallFile(d.path().string() + "/modes", modes)) continue;
+    std::istringstream in(modes);
+    std::string m;
+    while (in >> m) {
+      gsmode::Size s;
+      if (std::sscanf(m.c_str(), "%dx%d", &s.w, &s.h) != 2) continue;
+      for (const gsmode::Size t : {s, gsmode::Size{s.h, s.w}})   /* and turned */
+        if (const double d2 = std::max(std::fabs(t.w - w), std::fabs(t.h - h)); d2 < off) off = d2, best = t;
+    }
+  }
+  return best;
+}
 /* (v1.27) The refresh of the screen the launched game goes to, or 0 if unknown (Rodolfo: «siempre considera el max de cada
    monitor», «en un monitor moderno no me afecta pero en un crt si»). The screen: the one the panel noted when launching it
    (`lanzado-en`, up to 3 minutes before) or, if not, KWin's active one, which is where it opens new windows. Its refresh:
    the one KWin says (over D-Bus, which works inside gamescope too, where there is no other way to ask) */
-static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43, gsmode::Size *size = nullptr) {
+static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43, gsmode::Size *size = nullptr, bool pixels = false) {
   std::string conector;
   {
     const std::string ruta = rutaEstadoOdyssey("lanzado-en");
@@ -2436,6 +2457,7 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
   std::istringstream in(out);
   std::string l;
   bool esta = false;
+  int logicalW = 0, logicalH = 0;
   while (std::getline(in, l)) {
     l = strTrim(l);
     if (l.rfind("Name:", 0) == 0) esta = strTrim(l.substr(5)) == conector;
@@ -2443,8 +2465,11 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
       int gx = 0, gy = 0, gw = 0, gh = 0;
       if (std::sscanf(l.c_str() + 9, " %d,%d,%dx%d", &gx, &gy, &gw, &gh) == 4 && gh > 0) {
         if (es43) *es43 = gw * 10 < gh * 15;
+        logicalW = gw, logicalH = gh;
         if (size) *size = {gw, gh};
       }
+    } else if (esta && size && pixels && logicalW > 0 && l.rfind("Scale:", 0) == 0) {   /* only a native line goes in pixels: the service does the rest in points */
+      if (const double k = std::atof(l.c_str() + 6); k > 0.2) *size = pixelsOf(conector, logicalW * k, logicalH * k);
     } else if (esta && l.rfind("Refresh Rate:", 0) == 0) {
       if (cual) *cual = conector;
       return std::atof(l.c_str() + 13) / 1000.0;
@@ -2496,15 +2521,26 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       ::setenv("DISABLE_GAMESCOPE_WSI", "1", 1);
     }
   }
-  /* (v1.57) to a 4:3 monitor: the shape that is due inside gamescope (aspect.h), before the game starts, so that it already sees it */
-  if (gs && !appid.empty() && aspect::enabled()) {
+  /* (v1.57) to a 4:3 monitor: the shape that is due inside gamescope (aspect.h), before the game starts, so that it already sees it.
+     And, on any, the monitor's resolution if the line says none (integ::isNative) */
+  if (gs) {
     const long g = gsmode::gamescopeAbove((long)::getppid());
     const char *display = std::getenv("DISPLAY");
+    const bool native = g > 0 && gsmode::lineOfPid(g).native;
     gsmode::Size out, now;
     std::string where;
-    if (g > 0 && display && refrescoDeLaPantallaDelJuego(appid, &where, nullptr, &out) > 0.0 &&
-        aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now, true) == 1)
-      std::fprintf(stderr, "[odysseyvk] game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
+    if (g > 0 && display && (native || (!appid.empty() && aspect::enabled()))) {
+      const bool said = refrescoDeLaPantallaDelJuego(appid, &where, nullptr, &out, native) > 0.0 && out.valid();
+      if (!said && native) {   /* without KWin: the biggest there is, rather than gamescope's 1280x720 */
+        out = {};
+        for (const pantallas::Pantalla &p : pantallas::lista())
+          if ((long)p.ancho * p.alto > (long)out.w * out.h) out = {p.ancho, p.alto}, where = p.conector;
+      }
+      if (out.valid() && aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now, true) == 1) {
+        std::fprintf(stderr, "[odysseyvk] game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
+        for (int k = 0; k < 30 && gsmode::get(display) != now; k++) ::usleep(50000);   /* it takes a moment: a fast game would still see the earlier size */
+      }
+    }
   }
   /* (v1.27) this game's FPS limit (Integraciones), for the layer: the one it says now, not the line's */
   if (!appid.empty()) {
@@ -5918,7 +5954,7 @@ static int cmdSalidas(int, char **) {
   std::vector<WindowMonitor::Salida> salidas = wm.outputs();
   std::printf("[salidas] %zu salidas (posicion y tamano logicos en el espacio global)\n", salidas.size());
   for (const WindowMonitor::Salida &s : salidas)
-    std::printf("  %-10s %d,%d  %dx%d\n", s.name.c_str(), s.x, s.y, s.w, s.h);
+    std::printf("  %-10s %d,%d  %dx%d  (%dx%d pixels)\n", s.name.c_str(), s.x, s.y, s.w, s.h, s.pw, s.ph);
   return 0;
 }
 
@@ -6938,7 +6974,7 @@ static int cmdServe(int argc, char **argv) {
     if (on.w <= 0) return;
     struct stat sb{};
     const long long mark = ::stat(aspect::path().c_str(), &sb) == 0 ? (long long)sb.st_mtim.tv_sec * 1000000000LL + sb.st_mtim.tv_nsec : 0;
-    const std::string seen = w.uuid + " " + on.name + " " + std::to_string(on.w) + "x" + std::to_string(on.h) + " " + std::to_string(mark);
+    const std::string seen = w.uuid + " " + on.name + " " + std::to_string(on.w) + "x" + std::to_string(on.h) + " " + std::to_string(on.pw) + "x" + std::to_string(on.ph) + " " + std::to_string(mark);
     if (seen != shapeSeen) {
       const std::string place = w.uuid + " " + on.name;
       if (shapeSeen.compare(0, place.size(), place) != 0) toggleStep = 0;   /* another monitor: what was sent there is not worth here */
@@ -6961,7 +6997,9 @@ static int cmdServe(int argc, char **argv) {
     const aspect::Kept k = aspect::of(key);
     const std::string display = gsmode::displayOf((long)w.pid);
     gsmode::Size now;
-    const int r = display.empty() ? -1 : aspect::fit((long)w.pid, display, on.w, on.h, k, &now);
+    /* a line that says no size goes at the monitor's, in its own pixels */
+    const bool pixels = on.pw > 0 && on.ph > 0 && gsmode::lineOfPid((long)w.pid).native;
+    const int r = display.empty() ? -1 : aspect::fit((long)w.pid, display, pixels ? on.pw : on.w, pixels ? on.ph : on.h, k, &now);
     if (r == 0) {   /* as it should be, or nothing to do with it */
       aspect::Held h = aspect::heldOf((long)w.pid);
       shapeNow = now, shapeTries = 6;

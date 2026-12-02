@@ -1628,6 +1628,23 @@ static bool scalesWithMako(const std::vector<std::string> &exes) {
   return !exes.empty() && std::all_of(exes.begin(), exes.end(), [](const std::string &x) { return mako::leer(x).escala; });
 }
 
+/* the monitor's resolution, for a game that goes at it (integ::isNative): that of the hub's screen. Empty = not known */
+static std::string nativeSize() {
+  const pantallas::Pantalla *p = chosenScreen();
+  if (!p) return {};
+  gsmode::Size s = modeOf(p->conector);
+  if (!s.valid()) s = {p->ancho, p->alto};
+  return s.valid() ? textOf(aspect::nativeOn(s.w, s.h)) : std::string();
+}
+/* what «Resolución del juego» offers. With gamescope, first of all the monitor's (an empty one) */
+static std::vector<std::string> gameSizes(const integ::Ajustes &ef, gsmode::Size crt, const std::string &appid, bool withGs, bool withMako) {
+  const auto of = [&](const char *k) { const auto it = ef.find(k); return it == ef.end() ? std::string() : it->second; };
+  const std::string now = integ::isNative(ef) ? std::string() : of("render");
+  std::vector<std::string> v = crt.valid() ? renderSizes43(now, crt, appid, withGs) : renderSizes(now, of("salida"), withGs, withMako);
+  if (of("gamescope") == "1" && !withMako) v.insert(v.begin(), std::string());
+  return v;
+}
+
 /* (v1.18) the MAKO factor of each game that upscales with it, to the one due for its resolutions (integ::factorMako).
    Rodolfo: «que los botones de factor esten ligados a la resolucion de gamescope [...] o que si no se usa gamescope igual
    puedas seleccionarlo en botones simples». `aviso`: what was left, if given */
@@ -1893,39 +1910,50 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     const std::string exeEsc = exesEsc.empty() ? std::string() : exesEsc.front();
     const mako::Perfil pe = exeEsc.empty() ? mako::Perfil{} : mako::leer(exeEsc);
     const bool conGs = val("reescalado") == "1", conMako = !conGs && scalesWithMako(exesEsc), gsOn = val("gamescope") == "1";
+    const bool native = integ::isNative(ef);
+    const std::string drawn = native ? nativeSize() : val("render");
     const gsmode::Size crt = gsOn ? chosen43() : gsmode::Size{};   /* (v1.91) */
-    const std::string sizes = crt.valid() ? plainSize(drawnOn(val("render"), crt, jid)) + " → " + plainSize(upscaledOn(val("render"), crt, jid)) : gsOn || conMako ? sizeName(val("render")) + " → " + sizeName(val("salida")) : std::string();
+    const std::string sizes = native ? plainSize(crt.valid() ? drawnOn(drawn, crt, jid) : drawn) : crt.valid() ? plainSize(drawnOn(drawn, crt, jid)) + " → " + plainSize(upscaledOn(drawn, crt, jid)) : gsOn || conMako ? sizeName(val("render")) + " → " + sizeName(val("salida")) : std::string();
     Hud::ItemPanel se;
     se.tipo = Hud::ItemPanel::Seccion, se.rotulo = idioma::tr("RESOLUCIÓN"), se.plegable = true;
     se.valor = seccionesAbiertas().count("integ-reescalado") > 0;
-    se.nota = conGs ? std::string(val("filtro") == "nis" ? "Gamescope · NIS" : "Gamescope · FSR") : conMako ? std::string("MAKO") : gsOn ? std::string("Gamescope") : std::string(idioma::tr("La del juego"));
+    se.nota = conGs ? std::string(val("filtro") == "nis" ? "Gamescope · NIS" : "Gamescope · FSR") : conMako ? std::string("MAKO") : native ? std::string(idioma::tr("Gamescope nativo")) : gsOn ? std::string("Gamescope") : std::string(idioma::tr("La del juego"));
     if (!sizes.empty()) se.nota += " · " + sizes;
     pon(se, "plegar:integ-reescalado");
     Hud::ItemPanel r;
-    r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Reescalar con"), r.opciones = {idioma::tr("Nada"), "Gamescope", "MAKO"};
+    r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Reescalar con"), r.opciones = {idioma::tr("Nada"), idioma::tr("Gamescope nativo"), "Gamescope", "MAKO"};
     r.ayudas = {idioma::tr("El juego dibuja a la resolución de la pantalla"),
+                idioma::tr("El juego se abre dentro de gamescope a la resolución del monitor al que va, sin reescalar: su línea va sin -w -h -W -H"),
                 idioma::tr("Gamescope dibuja el juego más pequeño y lo sube con FSR o NIS (pone gamescope y quita el reescalado de MAKO)"),
                 idioma::tr("MAKO dibuja el juego más pequeño y lo sube dentro del propio juego, sin gamescope (si estaba puesto, lo quita)")};
-    r.elegido = conGs ? 1 : conMako ? 2 : 0, r.propio = propio("reescalado") || conMako;
+    r.elegido = native ? 1 : conGs ? 2 : conMako ? 3 : 0, r.propio = propio("reescalado") || propio("native") || conMako;
     /* (v1.86) what cannot be chosen, in grey, and its help says what is missing (before, a note below and a click that did nothing) */
-    r.estadosOpc = {0, integ::instalado("gamescope") || conGs ? 0 : 2, conMako || (mako::instalado() && !exeEsc.empty()) ? 0 : 2};
-    if (r.estadosOpc[1]) r.ayudas[1] = idioma::tr("Hace falta tener gamescope instalado");
-    if (r.estadosOpc[2])
-      r.ayudas[2] = mako::instalado() ? idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).") : idioma::tr("Con MAKO: hace falta tener MAKO instalado.");
+    const int noGs = integ::instalado("gamescope") || conGs || native ? 0 : 2;
+    r.estadosOpc = {0, noGs, noGs, conMako || (mako::instalado() && !exeEsc.empty()) ? 0 : 2};
+    if (noGs) r.ayudas[1] = r.ayudas[2] = idioma::tr("Hace falta tener gamescope instalado");
+    if (r.estadosOpc[3])
+      r.ayudas[3] = mako::instalado() ? idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).") : idioma::tr("Con MAKO: hace falta tener MAKO instalado.");
     if (se.valor) pon(r, "integ:reescalar");
     if (se.valor && (gsOn || conMako)) {
       auto sizeRow = [&](const char *key, const std::string &label, const std::vector<std::string> &choices, const std::string &help) {
         Hud::ItemPanel x;
         x.tipo = Hud::ItemPanel::Opciones, x.rotulo = label, x.elegido = -1, x.propio = propio(key), x.ayuda = help;
+        const bool game = std::strcmp(key, "render") == 0;
         for (const std::string &m : choices) {
-          if (m == val(key)) x.elegido = (int)x.opciones.size();
+          if (m.empty() ? game && native : m == val(key) && !(game && native)) x.elegido = (int)x.opciones.size();
+          if (m.empty()) {   /* the monitor's */
+            const std::string here = nativeSize();
+            x.opciones.push_back(idioma::tr("La del monitor"));
+            x.ayudas.push_back(idioma::trf("La del monitor al que va el juego ({} en este), sin reescalar: su línea va sin -w -h -W -H", {sizeText(crt.valid() ? drawnOn(here, crt, jid) : here)}));
+            continue;
+          }
           if (crt.valid()) {   /* (v1.91) what it will be here, and what its line says for the others */
             x.opciones.push_back(plainSize(drawnOn(m, crt, jid)));
             x.ayudas.push_back(idioma::trf("{} aquí, reescalada a {}; en los demás monitores, {}", {sizeText(drawnOn(m, crt, jid)), sizeText(upscaledOn(m, crt, jid)), sizeText(m)}));
             continue;
           }
           x.opciones.push_back(sizeName(m));
-          x.ayudas.push_back(sizeText(m) + (conMako ? std::string() : std::strcmp(key, "render") == 0 ? std::string(" · -w -h") : std::string(" · -W -H")));
+          x.ayudas.push_back(sizeText(m) + (conMako ? std::string() : game ? std::string(" · -w -h") : std::string(" · -W -H")));
         }
         pon(x, std::string("integ:") + key);
       };
@@ -1942,17 +1970,17 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
                      idioma::tr("El juego dibuja en la proporción del monitor y lo llena"),
                      idioma::tr("Más alto que en 16:9 y encajado sin deformar: barras más pequeñas"),
                      idioma::tr("Lo que diga su línea de Steam, con sus barras")};
-        for (size_t c = 0; c < pr.ayudas.size(); c++) pr.ayudas[c] += " · " + idioma::trf("se reescala a {}", {sizeText(upscaledOn(val("render"), crt, jid, (int)c))});
+        for (size_t c = 0; c < pr.ayudas.size(); c++) pr.ayudas[c] += " · " + idioma::trf("se reescala a {}", {sizeText(upscaledOn(drawn, crt, jid, (int)c))});
         const auto kept = aspect::load();
         const auto own = kept.find(jid);
         pr.elegido = (int)aspect::of(jid).choice, pr.propio = !jid.empty() && own != kept.end() && own->second.choice != aspect::kAuto;
         pon(pr, "integ:proporcion");
       }
-      sizeRow("render", idioma::tr("Resolución del juego"), crt.valid() ? renderSizes43(val("render"), crt, jid, conGs) : renderSizes(val("render"), val("salida"), conGs, conMako), idioma::tr("A la que dibuja el juego"));
+      sizeRow("render", idioma::tr("Resolución del juego"), gameSizes(ef, crt, jid, conGs, conMako), idioma::tr("A la que dibuja el juego"));
       /* only with more than one to choose from: the screen's and the one it carries. (v1.91) On a 4:3 one the game always fills the mode that
          is set, and what the line says is for the others */
       const std::vector<std::string> outs = outputSizes(val("salida"));
-      if (outs.size() > 1 && !crt.valid()) sizeRow("salida", idioma::tr("Resolución final"), outs, idioma::tr("La de la pantalla a la que va el juego"));
+      if (outs.size() > 1 && !crt.valid() && !native) sizeRow("salida", idioma::tr("Resolución final"), outs, idioma::tr("La de la pantalla a la que va el juego"));
     }
     if (!se.valor) {
       /* folded */
@@ -1993,7 +2021,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     }
     if (se.valor && gsOn) {
       /* (v1.86) with the same shape in both there is nothing to fit: the row only comes out when they differ */
-      if (!crt.valid() && !sameShape(val("render"), val("salida"))) {   /* on a 4:3 one the fit is chosen by itself (aspect::scalerFor) */
+      if (!crt.valid() && !native && !sameShape(val("render"), val("salida"))) {   /* on a 4:3 one the fit is chosen by itself (aspect::scalerFor) */
         Hud::ItemPanel es;
         es.tipo = Hud::ItemPanel::Opciones, es.rotulo = idioma::tr("Si no cuadra con la pantalla"), es.opciones = {idioma::tr("Estirar"), idioma::tr("Con barras")};
         es.ayudas = {idioma::tr("Estira la imagen a la pantalla entera · -S stretch"), idioma::tr("La encaja sin deformarla · -S fit")};
@@ -2552,8 +2580,8 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     if (!aspect::choose(g_integJuego, (aspect::Choice)sub)) return false;
     /* (v1.57) a line that was left in 16:10 goes back to 16:9: the shape no longer goes in it */
     const std::string r = medidaA(ef.at("render"), false), sa = medidaA(ef.at("salida"), false);
-    if (r != ef.at("render")) cambiarIntegracion("render", r, juegos, nullptr);
-    if (sa != ef.at("salida")) cambiarIntegracion("salida", sa, juegos, nullptr);
+    if (r != ef.at("render") && !integ::isNative(ef)) cambiarIntegracion("render", r, juegos, nullptr);
+    if (sa != ef.at("salida") && !integ::isNative(ef)) cambiarIntegracion("salida", sa, juegos, nullptr);
     if (aviso)
       *aviso = sub == 0 ? std::string(idioma::tr("En el monitor 4:3: 4:3 si el juego lo llena; si no, 16:10"))
                         : idioma::trf("En el monitor 4:3, el juego va en {}", {aspect::nameOf((aspect::Choice)sub)});
@@ -2576,8 +2604,8 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
       return !exes.empty();
     };
     if (que == "reescalar") {
-      const bool conGs = ef.count("reescalado") && ef.at("reescalado") == "1";
-      if (sub == 2) {
+      const bool conGs = ef.count("reescalado") && ef.at("reescalado") == "1", native = integ::isNative(ef);
+      if (sub == 3) {
         if (!mako::instalado()) {
           if (aviso) *aviso = idioma::tr("Con MAKO: hace falta tener MAKO instalado.");
           return false;
@@ -2618,7 +2646,8 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
         integ::aplicar(idsDe(juegos), true);
         return true;
       }
-      if (sub != 0 && sub != 1) return false;
+      if (sub < 0 || sub > 2) return false;
+      if (sub > 0 && !integ::instalado("gamescope") && !conGs && !native) return false;
       /* nothing or gamescope: MAKO's, out (if it had it) */
       for (const std::string &x : exes) {
         std::string err;
@@ -2626,9 +2655,11 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
         if (aviso) *aviso = idioma::trf("MAKO no aceptó el cambio: {}", {err});
         return true;
       }
-      if ((sub == 1) != conGs) return cambiarIntegracion("reescalado", sub == 1 ? "1" : "0", juegos, aviso);
+      if (sub == 1 && !native) return cambiarIntegracion("native", "1", juegos, aviso);
+      if (sub == 0 && native) return cambiarIntegracion("gamescope", "0", juegos, aviso);   /* it was there for this */
+      if (sub != 1 && (sub == 2) != conGs) return cambiarIntegracion("reescalado", sub == 2 ? "1" : "0", juegos, aviso);
       integ::aplicar(idsDe(juegos), true);   /* (v1.18) without MAKO's, the line with gamescope goes back to the usual one */
-      if (aviso) *aviso = idioma::tr(sub == 1 ? "reescalado con gamescope" : "sin reescalado");
+      if (aviso) *aviso = idioma::tr(sub == 2 ? "reescalado con gamescope" : "sin reescalado");
       return true;
     }
     if (exe.empty() || !pe.escala) return false;
@@ -2679,9 +2710,11 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     const bool withGs = ef.count("reescalado") && ef.at("reescalado") == "1";
     const bool withMako = !withGs && scalesWithMako(exesDeMako(e, g_integJuego, juegos));
     const gsmode::Size crt = ef.count("gamescope") && ef.at("gamescope") == "1" ? chosen43() : gsmode::Size{};
-    const std::vector<std::string> rs = que != "render" ? outputSizes(ef.at("salida")) : crt.valid() ? renderSizes43(ef.at("render"), crt, g_integJuego, withGs) : renderSizes(ef.at("render"), ef.at("salida"), withGs, withMako);
+    const std::vector<std::string> rs = que != "render" ? outputSizes(ef.at("salida")) : gameSizes(ef, crt, g_integJuego, withGs, withMako);
     if (sub < 0 || (size_t)sub >= rs.size()) return false;
     nuevo = rs[(size_t)sub];
+    if (que == "render" && nuevo.empty()) return !integ::isNative(ef) && cambiarIntegracion("native", "1", juegos, aviso);
+    if (integ::isNative(ef)) return cambiarIntegracion(que, nuevo, juegos, aviso);   /* also the one that was set before */
     if (withMako && nuevo != ahora) {   /* (v1.18) its factor goes with them (ataFactorMako) */
       integ::Ajustes two = ef;
       two[que] = nuevo;

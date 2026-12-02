@@ -35,11 +35,19 @@ using Ajustes = std::map<std::string, std::string>;
      vkdaedalus_run comando                               in front of the game: vkdaedalus-run and one by hand
      gamescope reescalado filtro render salida escala     gamescope: filter fsr|nis (-F), render and output «AxB»
      pantalla_completa cursor gs_otros                    (-w -h, -W -H; "" = not set), scale -S, -f, the cursor
+     native                                               gamescope without upscaling and at the monitor's resolution: the
+                                                          line says no size (see isNative)
      opciones                                             after %command%: «--launcher-skip» */
 const std::vector<std::string> &claves();
 /* each key's default (everything off; gamescope, if set, at 2048x1536 over 3840x2160 stretched) */
 const Ajustes &deFabrica();
 bool esInterruptor(const std::string &clave);
+
+/* gamescope goes at the resolution of whichever monitor the game is on, without upscaling: no -w -h -W -H nor -S in the line. On its own
+   gamescope would give the game 1280x720: `odysseyvk juego`, which then always goes in the line, gives it the monitor's before it starts
+   (aspect::fit). Rodolfo: «add monitor, resolution to the launch list on upscalers in case you want to open the game with gamescope even
+   without upscaling if used remove the resolution commands from the parameter». `render` and `salida` stay as they were, for going back */
+bool isNative(const Ajustes &a);
 
 /* the resolutions chosen by their abbreviation (Rodolfo: «solo las abreviaturas de cada una, no ambas
    medidas»): HD, HD+, FHD, QXGA, QHD, 4K */
@@ -123,6 +131,7 @@ struct Leida {
   bool makoRender = false;   /* (v1.18) it carries ODYSSEYVK_RENDER: the render one is that, and gamescope goes to the output one */
   bool faltaWsi = false;   /* (v1.18) it carries gamescope without DISABLE_GAMESCOPE_WSI=1 (or, with its HDR, without __NV_DISABLE_EXPLICIT_SYNC=1): it may crash
    like that */
+  bool wrapped = false;    /* it carries `odysseyvk juego`, which a line at the monitor's resolution needs (isNative) */
 };
 bool leerLinea(const std::string &linea, Leida &l);
 
