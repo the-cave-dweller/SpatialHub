@@ -99,16 +99,23 @@ inline double behind(int k, bool backdrop = false) {
    and `full3d_cabeza`, in percent, and `full3d_videos`; to the viewer, live, the three in one order (`full3d_vista`) */
 constexpr int kMost = 200;
 constexpr int kMostHead = 250;
+constexpr int kHeadLevels[] = {0, 50, 100, 200};
+inline int headLevel(int percent) {
+  if (percent <= 0) return 0;
+  if (percent < (kHeadLevels[1] + kHeadLevels[2]) / 2) return 1;
+  return percent < (kHeadLevels[2] + kHeadLevels[3]) / 2 ? 2 : 3;
+}
 inline double headLimit(int percent) {
   return 1.5 + 0.3 * std::clamp((double)(percent) - kMost, 0.0, (double)(kMostHead - kMost)) / (kMostHead - kMost);
 }
 /* the wallpaper: the system's as it is, or with its own relief (by the network); a video, with the relief of what it shows now; or a video of two
    images, which the weave draws. What moves besides is a screen saver (screensavers.h) */
 enum Backdrop { kPlain, kRelief3d, kMoving, kStereo };
+inline bool videoBackdrop(int mode) { return mode == kMoving || mode == kStereo; }
 /* what it is, out of the monitor's wallpaper (wallpaper.h): the same one the desktop has in 2D without this mode */
 inline int backdropOf(bool on, const std::string &mode) { return !on ? kPlain : mode == "relief" ? kRelief3d : mode == "video" ? kMoving : kPlain; }
 struct Options {
-  int depth = 100, head = 100;
+  int depth = 100, head = kHeadLevels[3];
   bool videos = true, bothSides = true;
 };
 inline int percent(const std::string &t, int otherwise, int maxPercent = kMost) {

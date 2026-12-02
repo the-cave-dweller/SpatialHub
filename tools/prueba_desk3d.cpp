@@ -63,6 +63,15 @@ int main() {
     const Window covers{"front", 90, 55, 305, 290, true};
     CHECK(!revealTarget({rear, covers}, screen, depths, 1.5) && !revealTarget({rear}, screen, depths, 1.5),
           "no capture is opened when there is no visible edge of the rear window");
+    const Window separate{"separate", 410, 58, 68, 100, true};
+    const std::vector<Window> separated{rear, front, separate};
+    depths.now = {{"rear", 0.30}, {"front", 0.62}, {"separate", 0.86}};
+    const auto deeper = revealTarget(separated, screen, depths, 1.5, !videoBackdrop(kRelief3d));
+    CHECK(deeper && deeper->rear.uuid == "rear" && deeper->front.uuid == "front",
+          "an unrelated window on top does not stop recovery farther down the stack");
+    CHECK(!revealTarget(separated, screen, depths, 1.5, !videoBackdrop(kMoving)) &&
+          !revealTarget(separated, screen, depths, 1.5, !videoBackdrop(kStereo)),
+          "both video wallpaper modes keep the original top-pair policy");
   }
   {
     desk3d::Wallpaper wall;
@@ -215,12 +224,14 @@ int main() {
   /* ---- what is chosen in the 3D tab ---- */
   {
     Options o = options({});
-    CHECK(o.depth == 100 && o.head == 100 && o.videos && o.bothSides, "as it comes");
+    CHECK(o.depth == 100 && o.head == 200 && o.videos && o.bothSides && headLevel(o.head) == 3, "strong movement is the default");
     o = options({{"full3d_profundidad", "150"}, {"full3d_cabeza", "0"}, {"full3d_videos", "no"}});
     CHECK(o.depth == 150 && o.head == 0 && !o.videos, "what serve.conf says");
     CHECK(options({{"full3d_profundidad", "900"}}).depth == kMost && options({{"full3d_profundidad", "x"}}).depth == 100, "out of range and what is not a number");
     CHECK(options({{"full3d_cabeza", "900"}}).head == kMostHead && !options({{"full3d_capas_ambos_lados", "no"}}).bothSides &&
           headLimit(200) == 1.5 && headLimit(250) == 1.8, "new head range keeps old limits and honors an explicit layer preference");
+    CHECK(headLevel(0) == 0 && headLevel(50) == 1 && headLevel(100) == 2 && headLevel(250) == 3 &&
+          options({{"full3d_cabeza", "137"}}).head == 137, "stored head motion remains exact and its label uses the nearest level");
     Options back;
     CHECK(backdropOf(true, "relief") == kRelief3d && backdropOf(false, "relief") == kPlain && backdropOf(true, "video") == kMoving && backdropOf(true, "x") == kPlain,
           "the wallpaper: the system's, in relief, or a video");

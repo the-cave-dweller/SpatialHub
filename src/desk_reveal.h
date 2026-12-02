@@ -34,22 +34,12 @@ struct RevealTarget {
   bool operator!=(const RevealTarget &o) const { return !(*this == o); }
 };
 
-inline std::optional<RevealTarget> revealTarget(const std::vector<Window> &stack, const Display &screen,
-                                                const Depths &depths, double scale) {
-  if (screen.w <= 0 || screen.h <= 0 || scale <= 0.0) return {};
-  const Window *front = nullptr, *rear = nullptr;
-  for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
-    if (it->above) continue;
-    if (front) { rear = &*it; break; }
-    front = &*it;
-  }
-  if (!rear) return {};
-  const auto near = depths.now.find(rear->uuid), cover = depths.now.find(front->uuid);
-  if (near == depths.now.end() || cover == depths.now.end() || cover->second - near->second < 0.02) return {};
-  const int lo[] = {std::max(rear->x, screen.x), std::max(rear->y, screen.y)};
-  const int hi[] = {std::min(rear->x + rear->w, screen.x + screen.w), std::min(rear->y + rear->h, screen.y + screen.h)};
-  const int begin[] = {front->x, front->y}, end[] = {front->x + front->w, front->y + front->h};
-  RevealTarget out{*rear, *front, screen, scale, near->second};
+inline std::optional<RevealTarget> revealPair(const Window &rear, const Window &front, const Display &screen,
+                                              double depth, double scale) {
+  const int lo[] = {std::max(rear.x, screen.x), std::max(rear.y, screen.y)};
+  const int hi[] = {std::min(rear.x + rear.w, screen.x + screen.w), std::min(rear.y + rear.h, screen.y + screen.h)};
+  const int begin[] = {front.x, front.y}, end[] = {front.x + front.w, front.y + front.h};
+  RevealTarget out{rear, front, screen, scale, depth};
   bool crosses = false;
   for (int axis = 0; axis < 2; ++axis) {
     const int along = 1 - axis;
@@ -68,6 +58,49 @@ inline std::optional<RevealTarget> revealTarget(const std::vector<Window> &stack
     }
   }
   return crosses ? std::optional<RevealTarget>(std::move(out)) : std::nullopt;
+}
+
+inline double visibleRevealEdge(const RevealTarget &target, const std::vector<Window> &stack, size_t rear) {
+  double total = 0.0;
+  const Window &front = target.front;
+  const int outside[] = {front.x - 3, front.x + front.w + 2, front.y - 3, front.y + front.h + 2};
+  for (int side = 0; side < kRevealStrips; ++side) {
+    const auto &strip = target.strips[side];
+    const bool vertical = side < 2;
+    const int along = vertical ? 1 : 0, length = strip[along + 2] - strip[along];
+    if (length <= 0) continue;
+    for (int sample = 0; sample < 4; ++sample) {
+      const int center = strip[along] + (2 * sample + 1) * length / 8;
+      const int x = vertical ? outside[side] : center, y = vertical ? center : outside[side];
+      const bool covered = std::any_of(stack.begin() + rear + 1, stack.end(), [&](const Window &w) {
+        return x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h;
+      });
+      if (!covered) total += length / 4.0;
+    }
+  }
+  return total;
+}
+
+inline std::optional<RevealTarget> revealTarget(const std::vector<Window> &stack, const Display &screen,
+                                                const Depths &depths, double scale, bool searchDeeper = false) {
+  if (screen.w <= 0 || screen.h <= 0 || scale <= 0.0) return {};
+  std::optional<RevealTarget> best;
+  double bestScore = 0.0;
+  for (size_t front = stack.size(); front-- > 0;) {
+    if (stack[front].above) continue;
+    const auto cover = depths.now.find(stack[front].uuid);
+    for (size_t rear = front; rear-- > 0;) {
+      if (stack[rear].above) continue;
+      const auto behind = depths.now.find(stack[rear].uuid);
+      const double gap = cover != depths.now.end() && behind != depths.now.end() ? cover->second - behind->second : 0.0;
+      auto candidate = gap >= 0.02 ? revealPair(stack[rear], stack[front], screen, behind->second, scale) : std::nullopt;
+      if (!searchDeeper) return candidate;
+      if (!candidate) continue;
+      const double score = gap * visibleRevealEdge(*candidate, stack, rear);
+      if (score > bestScore) bestScore = score, best = std::move(candidate);
+    }
+  }
+  return best;
 }
 
 struct RevealFrame {

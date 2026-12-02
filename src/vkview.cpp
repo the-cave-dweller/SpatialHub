@@ -10075,12 +10075,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                ODYSSEYVK_SIN_RED_PARALAJE (x1..x4); the cap of one view rises with it, up to two */
             const double ex = sinRed ? exParalaje : 1.0;
             const double topeVistas = std::max(most, std::min(2.0, ex));
-            objetivo = d * (d * d / (d * d + zona * zona)) / 3.25 * paralaje * ex;
-            objetivo = objetivo < -topeVistas ? -topeVistas : (objetivo > topeVistas ? topeVistas : objetivo);
-            /* (2.0) Full 3D mode, fluid like the covers at rest (attract::Head): straight, without a dead zone, and a soft limit instead of a
-               wall, which stopped the wallpaper at once (Rodolfo: «sé que es el paralax, solo debe ser más fluido, como lo ajustaste en el hub
-               para las portadas») */
-            if (opts.desktop) objetivo = topeVistas * std::tanh(d / 3.25 * paralaje * ex / topeVistas);
+            const double raw = d / 3.25 * paralaje * ex;
+            const double motion = opts.desktop ? raw : raw * (d * d / (d * d + zona * zona));
+            // Ease into the limit in Full 3D and Performance mode. Performance keeps its dead zone and maximum travel.
+            objetivo = opts.desktop || sinRed ? topeVistas * std::tanh(motion / topeVistas)
+                                               : std::clamp(motion, -topeVistas, topeVistas);
           }
           paralajeListo = true;
           /* 120 ms low pass (60 before): the parallax is a help, it matters more that it goes smoothly */
