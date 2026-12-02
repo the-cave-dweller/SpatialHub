@@ -3619,22 +3619,32 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelFull3d_ = fuera;
       float px = finTitulo + 28.0f * s;
       const float tope = F.x + F.w - 64.0f * s, alto = 30.0f * s, tam = 12.5f * s, tamC = 10.5f * s;
+      const float gap = 8.0f * s;
+      const float count = (float)std::max<size_t>(1, st_.pantallas.size());
+      const float maxWidth = (tope - px - gap * (count - 1.0f)) / count;
       for (size_t k = 0; k < st_.pantallas.size(); k++) {
+        if (maxWidth <= 16.0f * s) break;
         const Hud::State::PantallaVista &pv = st_.pantallas[k];
         const std::string clase = pv.clase == 1 ? "3D" : "2D";
-        const float wc = textWidth(clase, tamC) + 12.0f * s, ancho = 8.0f * s + wc + 8.0f * s + textWidth(pv.rotulo, tam) + 12.0f * s;
-        if (px + ancho > tope) break;
+        const bool showClass = maxWidth >= 66.0f * s;
+        const float wc = textWidth(clase, tamC) + 12.0f * s;
+        const float labelStart = showClass ? 16.0f * s + wc : 6.0f * s;
+        const float padding = labelStart + 8.0f * s;
+        const std::string label = textWidth(pv.rotulo, tam) + padding <= maxWidth ? pv.rotulo : pv.rotulo.substr(0, pv.rotulo.find(" · "));
+        const float ancho = std::min(maxWidth, textWidth(label, tam) + padding);
         const Rect r{px, F.y + (56.0f * s - alto) * 0.5f, ancho, alto};
         panelPantallas_[k] = r;
         const bool elegida = (int)k == st_.pantalla, hp = r.inside(mx_, my_);
         relleno(r, 6.0f * s, elegida ? pal_.control : pal_.elevado, elegida ? 1.0f : 0.45f + 0.40f * realce(clv(40, k), hp));
         const Rect c{r.x + 8.0f * s, r.y + (alto - 18.0f * s) * 0.5f, wc, 18.0f * s};
-        if (pv.clase == 1) mask9(c, 1, 4.0f * s, accent[0], accent[1], accent[2], elegida ? 1.0f : 0.70f);
-        else relleno(c, 4.0f * s, pal_.filo, 1.0f);
-        text(clase, c.x + c.w * 0.5f, c.y + (c.h - tamC) * 0.5f - s * 0.5f, tamC, pv.clase == 1 ? 0.07f : dim[0], pv.clase == 1 ? 0.07f : dim[1],
-             pv.clase == 1 ? 0.07f : dim[2], 1.0f, true);
-        text(pv.rotulo, c.x + c.w + 8.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], elegida ? 1.0f : 0.72f);
-        px += ancho + 8.0f * s;
+        if (showClass) {
+          if (pv.clase == 1) mask9(c, 1, 4.0f * s, accent[0], accent[1], accent[2], elegida ? 1.0f : 0.70f);
+          else relleno(c, 4.0f * s, pal_.filo, 1.0f);
+          text(clase, c.x + c.w * 0.5f, c.y + (c.h - tamC) * 0.5f - s * 0.5f, tamC, pv.clase == 1 ? 0.07f : dim[0], pv.clase == 1 ? 0.07f : dim[1],
+               pv.clase == 1 ? 0.07f : dim[2], 1.0f, true);
+        }
+        textoCabe(label, r.x + labelStart, r.y + (alto - tam) * 0.5f - s, tam, r.w - padding, ink[0], ink[1], ink[2], elegida ? 1.0f : 0.72f);
+        px += ancho + gap;
       }
       /* (2.0) Full 3D mode's switch: not in the middle of the bar («full 3d pill stays in the middle and looks bad there») nor in the 3D tab,
          but under the 3D monitor's own chip, while the mouse (or the controller's focus) is on either: «que la pestaña de full3d salga al pasar
@@ -3642,7 +3652,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelFull3d_ = fuera, full3dDrop_ = fuera, full3dHintChip_ = fuera;
       for (size_t k = 0; k < st_.pantallas.size() && k < panelPantallas_.size(); k++) {
         const Rect &chip = panelPantallas_[k];
-        if (!st_.full3dCan || st_.pantallas[k].clase != 1 || chip.w <= 0.0f) continue;
+        if (!st_.full3dCan || (int)k != st_.pantalla || st_.pantallas[k].clase != 1 || chip.w <= 0.0f) continue;
         full3dHintChip_ = chip, full3dHintS_ = s;   /* (2.2) where the hint's arrow points */
         const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + textWidth("Full 3D", tam) + 14.0f * s + 32.0f * s + 10.0f * s);
         const Rect drop{chip.x, chip.y + chip.h - 1.0f, w, alto + 12.0f * s};

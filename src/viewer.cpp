@@ -119,6 +119,11 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
   glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
   glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
 
+  if (!opts.output.empty() && !pickMonitor(opts.output, true)) {
+    std::fprintf(stderr, "[panel] Selected output %s is not available\n", opts.output.c_str());
+    glfwTerminate();
+    return 1;
+  }
   Rig rig;
   rig.bringUp(opts);
   rig.esperar();
@@ -129,7 +134,7 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
   }
   glfwPollEvents(); /* so that GLFW sees the panel's mode change */
 
-  GLFWmonitor *mon = pickMonitor(opts.output.empty() ? rig.output : opts.output);
+  GLFWmonitor *mon = pickMonitor(opts.output.empty() ? rig.output : opts.output, !opts.output.empty());
   if (!mon) {
     std::fprintf(stderr, "[error] no hay ninguna salida de pantalla\n");
     rig.shutDown();

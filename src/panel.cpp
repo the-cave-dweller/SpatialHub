@@ -476,12 +476,16 @@ std::string Panel::resolveOutput(const std::string &want) {
      without it, and with two monitors connected the viewer ended up on the normal one, where the weave's dots look like a
      blurry image. */
   std::string porNombre, porModo;
-  for (const std::string &o : outputs()) {
-    PanelState st{};
-    if (!query(o, st)) continue;
-    if (pickMode(st, 1e9) < 0) continue;
-    if (porNombre.empty() && supported::outputNamed(o)) porNombre = o;
-    if (porModo.empty()) porModo = o;
+  const auto displays = pantallas::lista();
+  std::vector<PanelState> states;
+  allOutputs(states);
+  for (const PanelState &state : states) {
+    if (state.modeRes.empty() || pickMode(state, 1e9) < 0) continue;
+    if (std::any_of(displays.begin(), displays.end(), [&](const pantallas::Pantalla &p) {
+      return p.conector == state.name && p.clase == pantallas::Con3D;
+    })) return state.name;
+    if (porNombre.empty() && supported::outputNamed(state.name)) porNombre = state.name;
+    if (porModo.empty()) porModo = state.name;
   }
   if (!porNombre.empty() || !porModo.empty()) return porNombre.empty() ? porModo : porNombre;
   std::fprintf(stderr, "[aviso] ningun monitor conectado tiene modo 3840x2160: el 3D necesita el "

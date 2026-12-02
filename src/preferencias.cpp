@@ -35,6 +35,7 @@
 #include "teclado.h"     /* (2.0) the controller's on-screen keyboard, KWin's input method */
 #include "depth_memory.h"
 #include "fg_memory.h"
+#include "handover.h"
 #include "aspect.h"      /* (v1.57) the shape on a 4:3 monitor */
 
 extern char **environ;
@@ -83,6 +84,7 @@ namespace prefs {
 /* (v1.48) the game whose depth mode the settings show and change: the one the panel was opened over or, under gamescope, the one
    writing its depth. Empty = none (what new games get) */
 static std::string depthGameKey();
+static std::string selectedLaunchOutput();
 namespace {
 
 bool leeTexto(const std::string &ruta, std::string &sal) {
@@ -599,35 +601,28 @@ std::vector<Juego> allGames(bool withCovers) {
 }
 
 bool lanzarJuego(const std::string &id, std::string *err, const std::string &connector) {
-  if (stores::isOther(id)) {   /* (1.98) Heroic, Lutris or Faugus open it */
-    ::unlink(rutaEstadoOdyssey("lanzado-en").c_str());   /* the screen of the launch is only known for Steam's windows */
-    if (stores::launch(id, err)) return true;
-    if (err && err->empty()) *err = idioma::tr("no se pudo arrancar");
+  const bool external = stores::isOther(id);
+  if (!external && !handover::isNumber(id)) {
+    if (err) *err = idioma::tr("ese no es un juego de Steam");
     return false;
   }
-  for (char c : id)
-    if (c < '0' || c > '9') {
-      if (err) *err = idioma::tr("ese no es un juego de Steam");
-      return false;
-    }
-  const std::string url = "steam://rungameid/" + id;
   /* (v1.25) which screen what is launched from the panel goes to: the one chosen at the top (`pantalla_hub`). It is noted,
      with the game, in ~/.local/state/odysseyvk/lanzado-en, and the service sends its window there when it appears
      (main.cpp, serve) */
   {
     const auto conf = ajuste::leerServeConf();
     const auto it = conf.find("pantalla_hub");
-    const std::string ruta = rutaEstadoOdyssey("lanzado-en");
-    const std::string where = !connector.empty() ? connector : it != conf.end() ? it->second : std::string();
-    if (!where.empty()) {
-      if (FILE *f = std::fopen(ruta.c_str(), "we")) {
-        std::fprintf(f, "%s\n%s\n", where.c_str(), id.c_str());
-        std::fclose(f);
-      }
-    } else {
-      ::unlink(ruta.c_str());
-    }
+    std::string where = connector.empty() ? selectedLaunchOutput() : connector;
+    if (where.empty() && it != conf.end()) where = it->second;
+    if (where.empty()) ::unlink(handover::launchPath().c_str());
+    else if (!handover::noteLaunch({where, id})) std::fprintf(stderr, "[launch] Could not record the selected output %s\n", where.c_str());
   }
+  if (external) {
+    if (stores::launch(id, err)) return true;
+    if (err && err->empty()) *err = idioma::tr("no se pudo arrancar");
+    return false;
+  }
+  const std::string url = "steam://rungameid/" + id;
   const pid_t pid = ::fork();
   if (pid < 0) {
     if (err) *err = std::string("no se pudo arrancar: ") + std::strerror(errno);
@@ -4839,7 +4834,9 @@ void sobreVideo(bool si) { g_sobreVideo = si; }
    manager of games, effects and integrations. Knowing of none (the kernel could not be read) nothing is turned off.
    ODYSSEYVK_HUD_PANTALLA=N chooses it for the dumps */
 static int g_pantallaElegida = -1;
+static std::string g_selectedConnector;
 static std::vector<pantallas::Pantalla> g_pantallasVistas;
+static std::string selectedLaunchOutput() { return conectorDePantalla(g_pantallaElegida); }
 namespace {
 static const std::vector<pantallas::Pantalla> &seenScreens() {
   if (g_pantallasVistas.empty()) g_pantallasVistas = pantallas::lista();
@@ -4854,11 +4851,11 @@ std::vector<std::string> allOptions() {
 }
 
 void elegirPantalla(int cual) {
+  const std::string connector = conectorDePantalla(cual);
+  if (connector.empty()) return;
   g_pantallaElegida = cual;
-  if (cual >= 0 && (size_t)cual < g_pantallasVistas.size()) {
-    std::string e;
-    ajuste::fijarEnServeConf("pantalla_hub", g_pantallasVistas[(size_t)cual].conector, &e);
-  }
+  g_selectedConnector = connector;
+  ajuste::fijarEnServeConf("pantalla_hub", connector, nullptr);
 }
 std::string notaDePantalla(int clase, bool ahora) {
   return idioma::tr(clase == 1   ? "Pantalla 3D: todo OdysseyVK"
@@ -4899,18 +4896,14 @@ static void pantallasAlPanel(Hud::State &st) {
     leidas = ahora;
   }
   g_pantallasVistas = v;
-  if (g_pantallaElegida < 0)
-    if (const char *e = std::getenv("ODYSSEYVK_HUD_PANTALLA")) g_pantallaElegida = std::atoi(e);
-  if (g_pantallaElegida < 0 && !g_pantallaDeAhora.empty())   /* that of the viewer that opened the panel */
-    for (size_t k = 0; k < v.size(); k++)
-      if (v[k].conector == g_pantallaDeAhora) g_pantallaElegida = (int)k;
-  if (g_pantallaElegida < 0) {   /* the hub's, if one was chosen and it is still connected */
+  if (g_selectedConnector.empty() && !v.empty()) {
+    if (const char *e = std::getenv("ODYSSEYVK_HUD_PANTALLA")) g_selectedConnector = conectorDePantalla(std::atoi(e));
+    if (g_selectedConnector.empty()) g_selectedConnector = g_pantallaDeAhora;
     const auto conf = ajuste::leerServeConf();
-    if (const auto it = conf.find("pantalla_hub"); it != conf.end())
-      for (size_t k = 0; k < v.size(); k++)
-        if (v[k].conector == it->second) g_pantallaElegida = (int)k;
+    if (const auto it = conf.find("pantalla_hub"); g_selectedConnector.empty() && it != conf.end()) g_selectedConnector = it->second;
+    if (g_selectedConnector.empty()) g_selectedConnector = v.front().conector;
   }
-  if (g_pantallaElegida < 0 || (size_t)g_pantallaElegida >= v.size()) g_pantallaElegida = 0;
+  g_pantallaElegida = pantallas::selectedIndex(v, g_selectedConnector);
   st.pantallas.clear();
   for (const pantallas::Pantalla &p : v) st.pantallas.push_back({p.rotulo(), (int)p.clase});
   st.pantalla = v.empty() ? -1 : g_pantallaElegida;
@@ -4924,7 +4917,7 @@ static void pantallasAlPanel(Hud::State &st) {
     const char *fake = std::getenv("ODYSSEYVK_ENTORNO_PRUEBA");
     return entorno::full3d(fake ? entorno::deTexto(fake) : entorno::mira());
   }();
-  st.full3dCan = canFull3d && !v.empty() && !st.sin3D;
+  st.full3dCan = canFull3d && !v.empty() && !st.sin3D && !pantallas::ambiguousLens(selectedLaunchOutput(), v);
   st.full3dOn = st.full3dCan && leer().full3d;
   /* without 3D the 3D tab does not open: the default becomes Juegos (or Ajustes, if Juegos is grey) */
   if (st.sin3D && st.pestana == 0) st.pestana = (st.pestanaGris.size() > 1 && st.pestanaGris[1]) ? 3 : 1;

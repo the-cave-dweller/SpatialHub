@@ -2467,18 +2467,7 @@ static gsmode::Size pixelsOf(const std::string &connector, double w, double h) {
    the one KWin says (over D-Bus, which works inside gamescope too, where there is no other way to ask) */
 static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string *cual, bool *es43, gsmode::Size *size = nullptr, bool pixels = false) {
   std::string conector;
-  {
-    const std::string ruta = rutaEstadoOdyssey("lanzado-en");
-    struct stat sb{};
-    std::string txt;
-    if (::stat(ruta.c_str(), &sb) == 0 && ::time(nullptr) - sb.st_mtime < 180 && readSmallFile(ruta, txt)) {
-      std::istringstream in(txt);
-      std::string c, a;
-      std::getline(in, c);
-      std::getline(in, a);
-      if (strTrim(a) == appid) conector = strTrim(c);
-    }
-  }
+  if (const auto target = handover::launchTarget(); target && target.game == appid) conector = target.output;
   const char *qd = "qdbus6";
   std::string out;
   if (runCapture("command -v qdbus6 >/dev/null 2>&1 && echo si || echo no", out) != 0 || strTrim(out) != "si") qd = "qdbus";
@@ -5706,6 +5695,7 @@ struct ServeCfg {
   std::vector<std::string> ignore;
   int esperaSeg = 40;
   std::string pantalla;           /* dónde poner la tarjeta (DP-4); vacio = reconocer solo */
+  std::string hubOutput;
   bool shaderHub = true;          /* (v1.18) `shaderhub = no`: sin la pastilla de ShaderHub en las pantallas sin 3D */
   std::string modelo;             /* .onnx de profundidad; vacio = la red de siempre */
   std::string nuestra;            /* la otra red (.onnx), la nativa, la del boton 2 del visor */
@@ -5877,6 +5867,7 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "modo") cfg.modo = strLower(v);
     else if (k == "videos_auto") cfg.videosAuto = (strLower(v) == "si" || strLower(v) == "on" || v == "1");
     else if (k == "pantalla") cfg.pantalla = v;
+    else if (k == "pantalla_hub") cfg.hubOutput = v;
     else if (k == "shaderhub") cfg.shaderHub = !(strLower(v) == "no" || v == "0" || strLower(v) == "off");
     else if (k == "modelo") cfg.modelo = expansionRuta(v);
     else if (k == "modelo_video") cfg.modeloVideo = v.empty() ? std::string() : expansionRuta(v);
@@ -7873,7 +7864,8 @@ static int cmdServe(int argc, char **argv) {
   };
   /* (v1.68) for the priority on the card only: a native Linux game too, which has no steam_app_ but the environment Steam gave it */
   auto priorityGame = [&](const WindowInfo &w) {
-    return esJuego(w.appId) || handover::isNumber(handover::envOf((long)w.pid, "SteamGameId"));
+    return esJuego(w.appId) || handover::isNumber(handover::envOf((long)w.pid, "SteamGameId")) ||
+           stores::isOther(handover::envOf((long)w.pid, "ODYSSEYVK_GAME_ID"));
   };
   /* (v1.61) a full screen video that was left alone is looked at again (the tray's «Vídeos y YouTube en 3D»). Not the games: one whose
      3D was closed by hand would get it again */
@@ -8027,6 +8019,13 @@ static int cmdServe(int argc, char **argv) {
   bool primerOrden = true;          /* the first read is not an order: it may be old */
   double hubEstadoDesde = 0.0;      /* how often we tell in the `hub` file which session we have */
 
+  auto outputOf = [&](const WindowInfo &w) {
+    const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
+    for (const WindowMonitor::Salida &s : wm.outputs())
+      if (cx >= s.x && cx < s.x + s.w && cy >= s.y && cy < s.y + s.h) return s.name;
+    return std::string();
+  };
+
   /* Lowering the other windows while the session lasts. The video goes with KeepBelow so that a click on its time bar does
      not bring the browser above the lattice, but KeepBelow sends it to the bottom of the WHOLE stack: if there is also
      another ordinary window, the click the viewer lets through is kept by THAT window and the video answers nothing
@@ -8034,11 +8033,16 @@ static int cmdServe(int argc, char **argv) {
      lowered video). Lowering the others too, the video ends up at the top of the bottom group —it was the active window,
      that is, the last of its group— and the click still reaches its time bar. At the end everything is given back. */
   auto bajarDemas = [&]() -> int {
+    WindowInfo source;
+    if (!wm.find(hijoUuid, source)) return 0;
+    const std::string sourceOutput = outputOf(source);
+    if (sourceOutput.empty()) return 0;
     int hechas = 0;
     for (const WindowInfo &w : wm.windows()) {
       if (!w.mapped || w.minimized() || w.uuid == hijoUuid) continue;
       if (w.appId == "odysseyvk") continue;              /* not the viewer or the card */
       if (w.states & (WindowInfo::KeepBelow | WindowInfo::KeepAbove)) continue;  /* it already has an order of its own */
+      if (outputOf(w) != sourceOutput) continue;
       std::string e7;
       if (wm.setState(w.uuid, WindowInfo::KeepBelow, true, &e7)) {
         bajadas.emplace_back(w.uuid, (w.states & WindowInfo::KeepAbove) != 0);
@@ -8074,11 +8078,21 @@ static int cmdServe(int argc, char **argv) {
   std::string shapeName;                              /* (v1.59) the shape it is asked to be opened again in */
   std::set<std::string> shapeLeft;                    /* the game and the output where it was told to leave it */
   std::set<std::string> shapeMoved;                   /* the ones sent there from the settings: there it is closed and opened again by itself */
-  auto outputOf = [&](const WindowInfo &w) {
-    const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
-    for (const WindowMonitor::Salida &s : wm.outputs())
-      if (cx >= s.x && cx < s.x + s.w && cy >= s.y && cy < s.y + s.h) return s.name;
-    return std::string();
+  std::string launchingWindow, placedLaunchWindow;
+  double launchPriorityUntil = 0.0;
+  auto fullscreenCandidate = [&](WindowInfo &out, double now) {
+    int best = -1;
+    for (const WindowInfo &w : wm.windows()) {
+      if (!w.usable() || w.uuid == launchingWindow || preguntadas.count(w.uuid) || ignoredApp(w, cfg.ignore)) continue;
+      const bool selected = !cfg.hubOutput.empty() && outputOf(w) == cfg.hubOutput && priorityGame(w);
+      const bool justPlaced = w.uuid == placedLaunchWindow && (w.active() || now < launchPriorityUntil);
+      const int preference = justPlaced ? 4 : (selected ? 2 : 0) + (w.active() ? 1 : 0);
+      if (preference > best) {
+        out = w;
+        best = preference;
+      }
+    }
+    return !out.uuid.empty();
   };
   /* the game there is: the session's, or the full screen one, or the active one, or the biggest. A game that is not Proton's nor
      gamescope's is known by the environment Steam gave it */
@@ -8570,6 +8584,17 @@ static int cmdServe(int argc, char **argv) {
     }
 
     if (hijo > 0) {
+      if (!dry && !desk && !forzado && !cerrandoSesion && (!cfg.hubOutput.empty() || !placedLaunchWindow.empty())) {
+        for (const WindowInfo &w : wm.windows()) {
+          if (w.uuid == hijoUuid || !w.active() || !w.usable() || !priorityGame(w)) continue;
+          const std::string gameOutput = outputOf(w);
+          if (w.uuid != placedLaunchWindow && (gameOutput.empty() || gameOutput != cfg.hubOutput)) continue;
+          std::printf("[serve] The selected output %s is in use by a full-screen game\n", gameOutput.c_str());
+          salioDePantallaCompleta = cerrandoSesion = true;
+          ::kill(hijo, SIGTERM);
+          break;
+        }
+      }
       if (!forzado && !desk) {
         const auto control = panelhandoff::takeControl(viewerPanelChannel.get());
         if (control == panelhandoff::Control::ExitVideo && !cerrandoSesion) {
@@ -8919,13 +8944,18 @@ static int cmdServe(int argc, char **argv) {
       for (const WindowInfo &w : wm.windows()) {
         if (desk && w.uuid == returningVideo && now - hijoDesde < 1.0) continue;
         const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
-        if (w.usable() && !(hijo > 0 && (long)w.pid == (long)hijo) && !ignoredApp(w, cfg.ignore) && cx >= sx && cx < sx + sw && cy >= sy && cy < sy + sh)
+        const bool onDesktop = cx >= sx && cx < sx + sw && cy >= sy && cy < sy + sh;
+        const bool selectedGame = w.active() && (w.uuid == placedLaunchWindow ||
+            (!cfg.hubOutput.empty() && outputOf(w) == cfg.hubOutput && priorityGame(w)));
+        if ((onDesktop || selectedGame) && w.usable() && !(hijo > 0 && (long)w.pid == (long)hijo) && !ignoredApp(w, cfg.ignore))
           game = w.appId;
       }
-      const bool wanted = cfg.full3d && possible && !screen.empty() && game.empty();
+      const bool ambiguous = !screen.empty() && pantallas::ambiguousLens(screen, known);
+      const bool wanted = cfg.full3d && possible && !screen.empty() && !ambiguous && game.empty();
       if (desk && hijo > 0 && !wanted && !deskEnding) {
         deskEnding = true;
-        std::printf("[full3d] %s\n", !cfg.full3d ? "turned off" : screen.empty() ? "there is no 3D monitor now: it waits" : ("the screen is for " + game).c_str());
+        std::printf("[full3d] %s\n", !cfg.full3d ? "turned off" : screen.empty() ? "waiting for a 3D monitor" :
+                    ambiguous ? "the 3D monitors cannot be matched to their lenses" : ("the screen is for " + game).c_str());
         std::fflush(stdout);
         ::kill(hijo, SIGTERM);
         hijoDesde = now - 60.0;   /* it is not one that fell */
@@ -8945,7 +8975,7 @@ static int cmdServe(int argc, char **argv) {
           std::fflush(stdout);
         }
         deskWaits = false;
-      } else if (cfg.full3d && !desk && !deskWaits && (!possible || screen.empty())) {
+      } else if (cfg.full3d && !desk && !deskWaits && (!possible || screen.empty() || ambiguous)) {
         deskWaits = true;
         std::printf("[full3d] %s\n", !possible ? "this desktop cannot do it (odysseyvk entorno says why)" : "there is no 3D monitor: it waits");
         std::fflush(stdout);
@@ -9045,7 +9075,7 @@ static int cmdServe(int argc, char **argv) {
          is the one that gives it back, as soon as it sees the viewer active. Only when starting: afterwards the pill may
          take the cursor away from the game on purpose (the viewer activates itself) and the service does not know about
          that */
-      if (hayVisor && esJuego(hijoApp) && hijoDesde > 0.0 && now - hijoDesde < 4.0 && visor.active() && now - focoJuegoT >= 0.1 &&
+      if (hayVisor && viewerOverGame && hijoDesde > 0.0 && now - hijoDesde < 4.0 && visor.active() && now - focoJuegoT >= 0.1 &&
           !visorTieneElCursor()) {
         WindowInfo jg{};
         if (wm.find(hijoUuid, jg) && jg.mapped && !jg.active()) {
@@ -9066,7 +9096,7 @@ static int cmdServe(int argc, char **argv) {
          con el cursor y todo, pero debo dar un click para pausa». Once, in the session's first seconds and only when the video is already
          below the viewer (with that, activating it does not put it on top of the lattice, see below). What is lost are the loose keys of the
          viewer until the pill is clicked; the desktop's shortcuts go on, so without them it is not done */
-      if (hayVisor && cfg.videoFocus && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0" && !videoFocusDone && !g_sesionSin3D && !esJuego(hijoApp) && hijoDesde > 0.0 &&
+      if (hayVisor && cfg.videoFocus && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0" && !videoFocusDone && !g_sesionSin3D && !viewerOverGame && hijoDesde > 0.0 &&
           now - hijoDesde < 8.0 && visor.active()) {
         WindowInfo vd{};
         if (wm.find(hijoUuid, vd) && vd.mapped && !vd.active() && !vd.minimized() && (vd.states & WindowInfo::KeepBelow)) {
@@ -9902,6 +9932,7 @@ static int cmdServe(int argc, char **argv) {
             std::fflush(stdout);
           }
           cfg.rastreo = nuevo.rastreo;
+          cfg.hubOutput = nuevo.hubOutput;
           cfg.atajosGlobales = nuevo.atajosGlobales;
           /* the network's card (`red = 1`): valid from the next viewer, without restarting the service */
           if (nuevo.red != cfg.red) {
@@ -10052,15 +10083,16 @@ static int cmdServe(int argc, char **argv) {
         } else {
           /* (v1.16) the card's 3D, with a video: the viewer looks by itself at whether it is normal or split, as without a
              card */
-          const std::string modoVisor = act == "conv" && !accionApp.empty() && !esJuego(accionApp) ? std::string("detectar") : act;
-          hijo = spawnViewer(exe, avisoUuid, modoVisor, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+          WindowInfo below;
+          const bool overGame = wm.find(avisoUuid, below) ? priorityGame(below) : accionApp.empty() || esJuego(accionApp);
+          const std::string actualOutput = overGame ? outputOf(below) : std::string();
+          const std::string viewerOutput = actualOutput.empty() ? cfg.pantalla : actualOutput;
+          const std::string modoVisor = act == "conv" && !accionApp.empty() && !overGame ? std::string("detectar") : act;
+          hijo = spawnViewer(exe, avisoUuid, modoVisor, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
                              false, accionApp.empty() || modoVisor == "detectar" ? std::string() : accionApp + ":" + act,
                              accionGuardada,   /* with a video the card already remembered it: without the checkbox in the pill */
-                             !accionApp.empty() && !esJuego(accionApp),   /* (v1.16) a video: the video network, if there is one */
-                             [&] {   /* (v1.68) its window, if it is there */
-                               WindowInfo below{};
-                               return wm.find(avisoUuid, below) ? priorityGame(below) : accionApp.empty() || esJuego(accionApp);
-                             }());
+                             !accionApp.empty() && !overGame, overGame);
+          if (hijo > 0) sesionSalida = viewerOutput;
           hijoDesde = now;
           hijoUuid = avisoUuid;
           hijoApp = accionApp;   /* (v1.16) before, it was emptied first and was always empty */
@@ -10081,49 +10113,61 @@ static int cmdServe(int argc, char **argv) {
       for (const WindowInfo &w : wm.windows()) estan.insert(w.uuid);
       freno.podar(estan);
     }
-    /* (v1.25) what is launched from the panel opens on the screen chosen in it (Rodolfo: «que se ejecute todo en el monitor
-       seleccionado»). The panel notes the screen and the game in `lanzado-en` (prefs::lanzarJuego); during the following
-       three minutes, each NEW window of that game (steam_app_APPID) or of gamescope is sent to that output, once. KWin
-       opens windows on the active screen, which is usually that same one (the panel and the mouse are there): this is for
-       when it is not */
-    /* (v1.26) 1.25 took the window as seen the first time it appeared, and it appears without a name (the `appId` arrives a
-       moment later): MEASURED on 29 Nov at 22:44, Stray launched with the panel on DP-7 stayed on DP-4 and this block said
-       nothing. Now a window is only taken as looked at once it already brings its name */
-    {
-      static std::set<std::string> miradas;
-      static bool primera = true;
-      std::string conector, appid;
-      {
-        const std::string ruta = rutaEstadoOdyssey("lanzado-en");
-        struct stat sb{};
-        std::string txt;
-        if (::stat(ruta.c_str(), &sb) == 0 && ::time(nullptr) - sb.st_mtime < 180 && readSmallFile(ruta, txt)) {
-          std::istringstream in(txt);
-          std::getline(in, conector);
-          std::getline(in, appid);
-          conector = strTrim(conector), appid = strTrim(appid);
+    // Match the actual game before moving it. KWin's output request is asynchronous.
+    if (const auto target = handover::launchTarget(); !dry && target) {
+      static long long request = 0;
+      static double firstSeen = -1.0, nextMove = 0.0;
+      static bool finished = false;
+      if (request != target.request) {
+        request = target.request;
+        placedLaunchWindow.clear();
+        firstSeen = -1.0;
+        nextMove = 0.0;
+        finished = false;
+      }
+      launchingWindow.clear();
+      if (!finished) {
+        WindowInfo game;
+        for (const WindowInfo &w : wm.windows()) {
+          if (!w.mapped || w.minimized() || w.appId.empty() || !w.w || !w.h) continue;
+          const auto app = strLower(w.appId);
+          if (app == "steam" || app == "odysseyvk") continue;
+          const long inner = app == "gamescope" ? (long)ajenas::juegoDeLaVentana((pid_t)w.pid) : 0;
+          const bool matches = stores::isOther(target.game) ?
+              handover::envOf((long)w.pid, "ODYSSEYVK_GAME_ID") == target.game ||
+                  (inner > 0 && handover::envOf(inner, "ODYSSEYVK_GAME_ID") == target.game)
+              : handover::steamIdOf(app, (long)w.pid, inner) == target.game;
+          if (!matches) continue;
+          if (game.uuid.empty() || (w.fullscreen() && !game.fullscreen()) ||
+              (w.fullscreen() == game.fullscreen() && w.active() && !game.active())) game = w;
+        }
+        if (!game.uuid.empty()) {
+          if (firstSeen < 0.0) firstSeen = now;
+          if (outputOf(game) == target.output) {
+            if (game.usable() && !game.active() && now - firstSeen < 5.0)
+              wm.setState(game.uuid, WindowInfo::Active, true, nullptr);
+            finished = game.usable();
+            if (finished) {
+              placedLaunchWindow = game.uuid;
+              launchPriorityUntil = now + 1.0;
+            }
+          } else if (now - firstSeen < 8.0) {
+            launchingWindow = game.uuid;
+            if (now >= nextMove) {
+              std::string err;
+              if (!wm.sendToOutput(game.uuid, target.output, &err))
+                std::fprintf(stderr, "[launch] Could not send the game to %s: %s\n", target.output.c_str(), err.c_str());
+              nextMove = now + 1.0;
+            }
+          } else {
+            finished = true;
+            std::fprintf(stderr, "[launch] The game did not settle on %s\n", target.output.c_str());
+          }
         }
       }
-      std::set<std::string> estan;
-      for (const WindowInfo &w : wm.windows()) {
-        estan.insert(w.uuid);
-        if (miradas.count(w.uuid)) continue;
-        if (primera) {   /* those that were already there when the service started are not moved */
-          miradas.insert(w.uuid);
-          continue;
-        }
-        if (w.appId.empty()) continue;   /* still without a name: it is looked at again in the next turn */
-        miradas.insert(w.uuid);
-        const std::string app = strLower(w.appId);
-        if (conector.empty() || !(app == "gamescope" || (!appid.empty() && app == "steam_app_" + appid))) continue;
-        std::string err;
-        const bool ok = wm.sendToOutput(w.uuid, conector, &err);
-        std::printf("[serve] lanzado desde el panel: la ventana de %s va a %s%s%s\n", w.appId.c_str(), conector.c_str(),
-                    ok ? "" : " · no se pudo: ", ok ? "" : err.c_str());
-        std::fflush(stdout);
-      }
-      for (auto it = miradas.begin(); it != miradas.end();) it = estan.count(*it) ? std::next(it) : miradas.erase(it);
-      primera = false;
+    } else {
+      launchingWindow.clear();
+      placedLaunchWindow.clear();
     }
     /* (v1.55) and the game that is open goes to the monitor clicked in the settings (handover.h) */
     handNow = now;
@@ -10173,22 +10217,22 @@ static int cmdServe(int argc, char **argv) {
          everything goes on as always. `shaderhub = no` in serve.conf removes it */
       std::string salidaSin3D;
       bool sin3D = false, forzadaEn = false;   /* forzadaEn: it is the 3D monitor, marked «sin soporte» */
-      if (wm.fullscreenCandidate(w, {}) && !preguntadas.count(w.uuid)) {
+      const bool hasCandidate = fullscreenCandidate(w, now);
+      const bool overGame = hasCandidate && priorityGame(w);
+      const std::string candidateOutput = hasCandidate ? outputOf(w) : std::string();
+      const std::string viewerOutput = overGame && !candidateOutput.empty() ? candidateOutput : cfg.pantalla;
+      if (hasCandidate && !preguntadas.count(w.uuid)) {
         const std::vector<pantallas::Pantalla> pv = pantallas::lista();
         if (!pv.empty()) {
-          const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
-          std::string en;
-          for (const WindowMonitor::Salida &s : wm.outputs())
-            if (cx >= s.x && cx < s.x + s.w && cy >= s.y && cy < s.y + s.h) en = s.name;
           bool vista = false, con3D = false;
           for (const pantallas::Pantalla &p : pv)
-            if (p.conector == en) vista = true, con3D = p.clase == pantallas::Con3D, forzadaEn = p.forzada;
+            if (p.conector == candidateOutput) vista = true, con3D = p.clase == pantallas::Con3D, forzadaEn = p.forzada;
           sin3D = vista ? !con3D : !pantallas::hay3D(pv);
-          if (sin3D) salidaSin3D = en;
+          if (sin3D) salidaSin3D = candidateOutput;
         }
       }
       if (sin3D && !ignoredApp(w, cfg.ignore) && now >= enfriadoHasta &&
-          (!esJuego(w.appId) || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) && !freno.frenada(w.uuid, now)) {
+          (!overGame || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) && !freno.frenada(w.uuid, now)) {
         preguntadas.insert(w.uuid);
         /* (v1.18) and videos too, on any screen without 3D: the effects and the frame generation are valid for them. First
            it was only on the 3D monitor marked «sin soporte» (Rodolfo: «pressing monitor without 3d support spatialhub
@@ -10196,13 +10240,13 @@ static int cmdServe(int argc, char **argv) {
            el 3D») and then on all of them: «poner un video a pantalla completa en el segundo monitor no muestra su pill».
            What is noted as flat 2D (`flat`) for that application is left alone */
         const auto fijaSin3D = cfg.porApp.find(strLower(w.appId));
-        const bool planoSin3D = !esJuego(w.appId) && fijaSin3D != cfg.porApp.end() && fijaSin3D->second == "flat";
+        const bool planoSin3D = !overGame && fijaSin3D != cfg.porApp.end() && fijaSin3D->second == "flat";
         (void)forzadaEn;
         if (!planoSin3D && cfg.shaderHub && !dry && !salidaSin3D.empty()) {
           g_sesionSin3D = true;
           sesionSalida = salidaSin3D;
           hijo = spawnViewer(exe, w.uuid, "conv", cfg.red, cfg.cada, redActiva, salidaSin3D, redOtra, false, cfg.suavizado, &cfg, false,
-                             std::string(), false, !esJuego(w.appId), priorityGame(w));
+                             std::string(), false, !overGame, overGame);
           hijoDesde = now;
           hijoUuid = w.uuid;
           hijoApp = strLower(w.appId);
@@ -10219,8 +10263,8 @@ static int cmdServe(int argc, char **argv) {
       } else if (sin3D) {
         /* not yet (the game just put full screen, the cooling): it is looked at again */
       } else
-      if (wm.fullscreenCandidate(w, {}) && !ignoredApp(w, cfg.ignore) && !preguntadas.count(w.uuid) &&
-          now >= enfriadoHasta && (!esJuego(w.appId) || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) &&
+      if (hasCandidate && !ignoredApp(w, cfg.ignore) && !preguntadas.count(w.uuid) &&
+          now >= enfriadoHasta && (!overGame || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) &&
           !freno.frenada(w.uuid, now)) {   /* (v1.18) the brake of the game that loses full screen */
         preguntadas.insert(w.uuid);
         const std::string app = strLower(w.appId);
@@ -10232,8 +10276,8 @@ static int cmdServe(int argc, char **argv) {
         auto fija = cfg.porApp.find(app);
         if (!reabrirUuid.empty() && w.uuid == reabrirUuid && !dry) {
           /* the session the update cut: it is reopened exactly as it was, without asking */
-          hijo = spawnViewer(exe, w.uuid, reabrirModo, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
-                             false, std::string(), false, !esJuego(w.appId), priorityGame(w));
+          hijo = spawnViewer(exe, w.uuid, reabrirModo, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+                             false, std::string(), false, !overGame, overGame);
           hijoDesde = now;
           hijoUuid = w.uuid;
           hijoApp = strLower(w.appId);
@@ -10244,7 +10288,7 @@ static int cmdServe(int argc, char **argv) {
         } else if (fija != cfg.porApp.end() && fija->second == "flat") {
           std::printf("[serve] %s esta marcada como 2D plano: no se hace nada\n", app.c_str());
           std::fflush(stdout);
-        } else if (!esJuego(w.appId) &&
+        } else if (!overGame &&
                    ((cfg.videosAuto && fija == cfg.porApp.end()) ||
                     (cfg.modo != "flat" && !(fija == cfg.porApp.end() && cfg.modo == "ask" && hayTarjeta))) &&
                    !dry) {
@@ -10273,8 +10317,8 @@ static int cmdServe(int argc, char **argv) {
             std::fflush(stdout);
             if (unaVez) break;
           } else {
-            hijo = spawnViewer(exe, w.uuid, fija->second, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
-                               false, app + ":" + fija->second, true, !esJuego(w.appId), priorityGame(w));
+            hijo = spawnViewer(exe, w.uuid, fija->second, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+                               false, app + ":" + fija->second, true, !overGame, overGame);
             hijoDesde = now;
             hijoUuid = w.uuid;
             hijoApp = strLower(w.appId);
@@ -10329,8 +10373,8 @@ static int cmdServe(int argc, char **argv) {
           std::fflush(stdout);
           if (unaVez) break;
         } else {
-          hijo = spawnViewer(exe, w.uuid, cfg.modo, cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
-                             false, std::string(), false, !esJuego(w.appId), priorityGame(w));
+          hijo = spawnViewer(exe, w.uuid, cfg.modo, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+                             false, std::string(), false, !overGame, overGame);
           hijoDesde = now;
           hijoUuid = w.uuid;
           hijoApp = strLower(w.appId);
@@ -10339,6 +10383,7 @@ static int cmdServe(int argc, char **argv) {
           std::fflush(stdout);
           if (hijo > 0 && unaVez) break;
         }
+        if (hijo > 0) sesionSalida = viewerOutput;
       }
     }
 

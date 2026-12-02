@@ -372,6 +372,20 @@ static int here() {
 }
 
 int main(int argc, char **argv) {
+  {
+    auto displays = pantallas::deTexto("DP-4|SAM|Odyssey G90XF|3840x2160;DP-7|SUN|X7149A|1920x1440;DP-8|DEL|Display|2560x1440;HDMI-A-1|GSM|Display|1920x1080;HDMI-A-2|DEL|Display|1920x1080");
+    const auto selected = pantallas::selectedIndex(displays, "HDMI-A-2");
+    MIRA(displays.size() == 5 && selected == 4, "all five displays have a selectable connector");
+    std::rotate(displays.begin(), displays.begin() + 4, displays.end());
+    MIRA(pantallas::selectedIndex(displays, "HDMI-A-2") == 0, "reordering keeps the selected connector instead of its old index");
+    MIRA(!pantallas::ambiguousLens("DP-4", displays), "one Odyssey with four other displays has a unique lens model");
+    displays.push_back(pantallas::deEdid("DP-9", edid("SAM", "Odyssey G90XF", 3840, 2160)));
+    MIRA(pantallas::ambiguousLens("DP-4", displays) && pantallas::ambiguousLens("DP-9", displays),
+         "two identical Odyssey lenses cannot be matched to a connector safely");
+    displays.back().conector = "DP-4";
+    MIRA(pantallas::ambiguousLens("DP-4", displays), "identical connector names on different cards are still ambiguous");
+    MIRA(!pantallas::ambiguousLens("DP-7", displays), "an ordinary output stays available with two Odyssey displays connected");
+  }
   using namespace pantallas;
   /* neither this computer's settings nor its variables count */
   ::setenv("XDG_CONFIG_HOME", "/nonexistent", 1);
