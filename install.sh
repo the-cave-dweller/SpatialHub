@@ -66,7 +66,7 @@ lista_deps() {
       printf '%s\n' "${cand[@]}" ;;   # dnf skips what it does not have (--skip-unavailable)
     zypper)
       cand=(gcc-c++ cmake pkgconf-pkg-config git curl zstd glfw-devel libopenssl-devel vulkan-devel vulkan-headers glslang-devel spirv-headers
-            wayland-devel Mesa-libEGL-devel Mesa-libGLESv2-devel plasma-wayland-protocols wayland-protocols-devel pipewire-devel systemd-devel
+            wayland-devel Mesa-libEGL-devel Mesa-libGLESv2-devel Mesa-libGLESv3-devel plasma-wayland-protocols wayland-protocols-devel pipewire-devel systemd-devel
             libxkbcommon-devel libpng16-compat-devel freetype2-devel libjpeg8-devel mpv-devel opencv-devel onnxruntime-devel qt6-widgets-devel)
       for p in "${cand[@]}"; do zypper -q info "$p" 2>/dev/null | grep -q "^Name" && echo "$p"; done ;;
   esac

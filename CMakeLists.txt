@@ -44,6 +44,16 @@ pkg_check_modules(PNG libpng)      # optional: the panel's correction maps
 pkg_check_modules(FREETYPE freetype2)  # optional: font atlas for the interface
 pkg_check_modules(WAYLAND_CLIENT wayland-client)   # window watching / capture
 pkg_check_modules(ATTRACT egl glesv2 wayland-egl)   # optional: the covers of the panel at rest (src/linux/attract_gl.cpp)
+# (2.0) and GLES 3's header, which openSUSE ships apart (Mesa-libGLESv3-devel)
+if(ATTRACT_FOUND)
+  include(CheckIncludeFileCXX)
+  set(CMAKE_REQUIRED_INCLUDES ${ATTRACT_INCLUDE_DIRS})
+  check_include_file_cxx(GLES3/gl3.h HAVE_GLES3_HEADER)
+  if(NOT HAVE_GLES3_HEADER)
+    message(STATUS "Sin GLES3/gl3.h: sin las caratulas en reposo")
+    set(ATTRACT_FOUND OFF)
+  endif()
+endif()
 pkg_check_modules(WAYLAND_CURSOR wayland-cursor)   # optional: the theme's arrow over the panel and its veil
 pkg_check_modules(PIPEWIRE libpipewire-0.3)        # optional: the capture's frames
 pkg_check_modules(LIBSYSTEMD libsystemd)           # optional: notice through the portal (sd-bus)
@@ -78,6 +88,7 @@ endif()
 # card; without a card it is done with the CPU and is much slower.
 # (2.0) through pkg-config's libonnxruntime first (Arch, Fedora, openSUSE, Debian and Ubuntu 26.04 have it), and also a folder of its own,
 # as in Microsoft's tarball (-DCMAKE_PREFIX_PATH=...)
+option(ODYSSEYVK_ORT "the 2D-to-3D converter with ONNX Runtime, when it is there" ON)
 pkg_check_modules(ORT_PC libonnxruntime)
 find_path(ORT_INC NAMES onnxruntime_cxx_api.h HINTS ${ORT_PC_INCLUDE_DIRS} PATH_SUFFIXES onnxruntime onnxruntime/core/session)
 find_library(ORT_LIB NAMES onnxruntime HINTS ${ORT_PC_LIBRARY_DIRS})
@@ -416,7 +427,7 @@ if(PNG_FOUND)
   target_compile_definitions(odysseyvk PRIVATE HAVE_PNG=1)
 endif()
 
-if(ORT_INC AND ORT_LIB)
+if(ODYSSEYVK_ORT AND ORT_INC AND ORT_LIB)
   target_include_directories(odysseyvk PRIVATE ${ORT_INC})
   target_link_libraries(odysseyvk PRIVATE ${ORT_LIB} dl)
   target_compile_definitions(odysseyvk PRIVATE HAVE_ORT=1)
