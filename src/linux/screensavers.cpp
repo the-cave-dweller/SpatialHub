@@ -58,7 +58,7 @@ struct Inside {
 const Inside kInside[] = {{"bubbles", bubblesSpv, bubblesSpv_len}, {"snow", snowSpv, snowSpv_len}, {"stars", starsSpv, starsSpv_len},
                           {"lights", lightsSpv, lightsSpv_len},    {"ball", ballSpv, ballSpv_len}, {kX, recordedSpv, recordedSpv_len}};
 bool get(const std::string &url, const std::string &to) {
-  std::vector<std::string> a = {"curl", "-fsSL", "--proto", "=https,file", "--max-time", "60", "--max-filesize", "600000", "-o", to, "--", url};
+  std::vector<std::string> a = {"curl", "-fsSL", "--proto", "=https,file", "--max-time", "60", "--max-filesize", "8000000",   /* (2.3) a .mesh can reach some 7.8 MB (meshes.h); 600 KB cut the knots and the superquadrics */ "-o", to, "--", url};
   std::vector<char *> v;
   for (std::string &s : a) v.push_back(s.data());
   v.push_back(nullptr);
