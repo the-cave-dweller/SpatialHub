@@ -65,7 +65,7 @@ pkg_check_modules(OPENCV opencv5)   # optional: head tracking (face, eyes, trian
 set(OPENCV_3D opencv_geometry)
 if(NOT OPENCV_FOUND)
   pkg_check_modules(OPENCV opencv4>=4.8)
-  set(OPENCV_3D opencv_calib3d)
+  set(OPENCV_3D opencv_calib3d opencv_flann)   # (2.0) calib3d's templates reach flann: named, or openSUSE's linker misses it
 endif()
 if(OPENCV_FOUND)
   message(STATUS "OpenCV ${OPENCV_VERSION}: seguimiento de la cabeza")

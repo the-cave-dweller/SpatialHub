@@ -27,6 +27,7 @@ if [ -z "$prebuilt" ]; then
 # `install.sh --faltan`: only says what is missing (0 = nothing). ODYSSEYVK_DEPS=no: neither asked nor installed
 faltan_deps() {
   local f=()
+  command -v pkg-config >/dev/null 2>&1 || { echo pkg-config; return; }   # without it nothing can be looked for: the whole list goes
   for pc in glfw3 libcrypto vulkan wayland-client libpipewire-0.3 xkbcommon libpng freetype2 libjpeg mpv; do
     pkg-config --exists "$pc" || f+=("$pc")
   done
@@ -59,7 +60,7 @@ lista_deps() {
             libpng-dev libfreetype-dev libjpeg-dev libmpv-dev libopencv-dev libonnxruntime-dev qt6-base-dev)
       for p in "${cand[@]}"; do apt-cache show "$p" >/dev/null 2>&1 && echo "$p"; done ;;
     dnf)
-      cand=(gcc-c++ cmake pkgconf-pkg-config git curl zstd glfw-devel openssl-devel vulkan-loader-devel vulkan-headers glslang spirv-headers-devel
+      cand=(gcc-c++ libstdc++-static cmake pkgconf-pkg-config git curl zstd glfw-devel openssl-devel vulkan-loader-devel vulkan-headers glslang spirv-headers-devel
             wayland-devel libglvnd-devel plasma-wayland-protocols wayland-protocols-devel pipewire-devel systemd-devel libxkbcommon-devel
             libpng-devel freetype-devel libjpeg-turbo-devel mpv-devel opencv-devel onnxruntime-devel qt6-qtbase-devel)
       printf '%s\n' "${cand[@]}" ;;   # dnf skips what it does not have (--skip-unavailable)

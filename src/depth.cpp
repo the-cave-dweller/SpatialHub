@@ -712,7 +712,9 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       if (motor == Motor::Migraphx) {
         OrtMIGraphXProviderOptions o{};
         o.device_id = gpu_;
+#if ORT_API_VERSION >= 23   /* (2.0) the field is not in older ones (Debian 13's 1.21): there the limit is what it was */
         o.migraphx_mem_limit = SIZE_MAX;
+#endif
         im->so.AppendExecutionProvider_MIGraphX(o);
       } else {
         OrtROCMProviderOptions o;
@@ -742,6 +744,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     const unsigned long long techo = redVideo ? 3500ull << 20 : 550000000ull;
     tarjetaActualCuda(gpu_);   /* (v1.16) otherwise, the plugin leaves a context of 386 MiB on CUDA 0 */
     try {
+#if ORT_API_VERSION >= 23
       Ort::CUDAProviderOptions co;
       co.Update({{"device_id", std::to_string(gpu_)},
                  {"gpu_mem_limit", std::to_string(techo)},
@@ -751,6 +754,10 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       dev_ = "NVIDIA";
       std::printf("[conversor] CUDA con sus opciones por la via V2 (techo de %llu MB, arenal kSameAsRequested, "
                   "busqueda heuristica)\n", techo / 1000000ull);
+#else
+      /* (2.0) without Ort::CUDAProviderOptions (ONNX Runtime before 1.23, as Debian 13's): straight to the old structure, below */
+      throw std::runtime_error("this ONNX Runtime has no CUDAProviderOptions");
+#endif
     } catch (const std::exception &e) {
       try {
         OrtCUDAProviderOptions o{};
