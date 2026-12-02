@@ -11,6 +11,8 @@ public:
   static std::string findDevice(); /* /dev/sgN with vendor GCREADER, or empty */
   bool open(const std::string &dev);
   void close();
+  int deviceFd() const { return fd_; }
+  void adoptDeviceFd(int fd) { close(); fd_ = fd; }
   /* Turns the scaler's 3D mode on (1) or off (0). */
   bool set3d(bool on, int *status = nullptr, int *host_status = nullptr);
   std::string lastError() const { return last_error_; }

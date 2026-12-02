@@ -73,6 +73,7 @@
 #include "notify.h"
 #include "scaler.h"
 #include "session.h"
+#include "panel_handoff.h"
 #include "testsrc.h"
 #include "vkui.h"
 #include "config_dir.h"
@@ -5991,6 +5992,7 @@ static bool ignoredApp(const WindowInfo &w, const std::vector<std::string> &list
   return false;
 }
 
+static panelhandoff::Fd viewerPanelChannel;
 static bool viewerOverGame = false;  /* Launch classification shared by priority and runtime status. */
 static std::string g_modoVisor;   /* the mode of the last launched viewer (sbs, conv...), to reopen it after updating (v0.95) */
 /* (v1.18) The session being launched is ShaderHub's: the game is on a screen without 3D (Rodolfo: «ya sin el modo 3d
@@ -6041,11 +6043,26 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
                              : escritorio && g_full3d ? priority::overDesk(pila->priorityVideo, pila->priorityGame, pila->oldPriority)
                              : overGame               ? priority::overGame(pila->priorityGame, pila->oldPriority)
                                                       : priority::overVideo(pila->priorityVideo, pila->oldPriority);
-  pid_t pid = ::fork();
+  int channel[2]{-1, -1};
+  if (!escritorio && !g_sesionSin3D && !overGame &&
+      !panelhandoff::create(channel))
+    std::fprintf(stderr, "[full3d] cannot prepare the monitor handoff socket: %s\n", std::strerror(errno));
+  panelhandoff::Fd serviceChannel(channel[0]), videoChannel(channel[1]);
+  const pid_t pid = ::fork();
   if (pid != 0) {
-    if (pid > 0) viewerOverGame = !escritorio && overGame;
+    if (pid > 0) {
+      viewerOverGame = !escritorio && overGame;
+      viewerPanelChannel.reset(serviceChannel.release());
+    }
     return pid;
   }
+  const int inherited = keepPanel ? viewerPanelChannel.release() : videoChannel.release();
+  viewerPanelChannel.reset();
+  serviceChannel.reset();
+  if (inherited >= 0 && ::fcntl(inherited, F_SETFD, 0) == 0)
+    ::setenv(panelhandoff::kChannel, std::to_string(inherited).c_str(), 1);
+  else
+    ::unsetenv(panelhandoff::kChannel);
   /* `escritorio = true` is the overlay FORCED over the monitor's desktop: there is no video window to capture (capturing
      the monitor's output would bite its own tail: it would weave its own lattice), so the viewer weaves its usual lattice
      pattern. It is the same path as `odysseyvk test`: panel in 3D, lens, pill and tracking included, only without a video
@@ -7797,7 +7814,7 @@ static int cmdServe(int argc, char **argv) {
   bool desk = false;
   bool panelHeldForFull3D = false;
   auto finishVideo = [&](bool returningToDesktop) {
-    const bool tryHandoff = returningToDesktop && cfg.full3d && !g_sesionSin3D && !viewerOverGame;
+    const bool tryHandoff = returningToDesktop && cfg.full3d && !g_sesionSin3D && !viewerOverGame && viewerPanelChannel.get() >= 0;
     ::kill(hijo, tryHandoff ? SIGUSR1 : SIGTERM);
   };
   double deskAt = 0.0, deskWait = 2.0;   /* not before; and how long after one that did not last */
@@ -8308,8 +8325,11 @@ static int cmdServe(int argc, char **argv) {
         if (desk) {
           if (!deskScreen.empty()) std::thread([c = deskScreen] { wallpaper::depth(c, false); }).detach();   /* in case it fell: the wallpaper, in 2D again */
           desk = deskEnding = false;
-          deskWait = now - hijoDesde >= 20.0 ? 2.0 : std::min(120.0, deskWait * 2.0);   /* one that falls again and again is not insisted on */
-          deskAt = now + (WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0.5 : deskWait);
+          const bool takeoverFailed = WIFEXITED(st) && WEXITSTATUS(st) == kPanelTakeoverFailed;
+          if (!takeoverFailed)
+            deskWait = now - hijoDesde >= 20.0 ? 2.0 : std::min(120.0, deskWait * 2.0);
+          const bool cleanExit = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+          deskAt = now + (cleanExit || takeoverFailed ? 0.5 : deskWait);
         }
         const bool porElUsuario = salioDePantallaCompleta;
         salioDePantallaCompleta = false;
@@ -8449,7 +8469,10 @@ static int cmdServe(int argc, char **argv) {
         }
         // A clean handoff keeps the original snapshot for Full 3D. Otherwise recover any snapshot left behind.
         panelHeldForFull3D = WIFEXITED(st) && WEXITSTATUS(st) == kPanelHeldForFull3D;
-        if (!panelHeldForFull3D) devolverPanelHuerfano("la sesion 3D se termino");
+        if (!panelHeldForFull3D) {
+          viewerPanelChannel.reset();
+          devolverPanelHuerfano("la sesion 3D se termino");
+        }
         if (gameMove.busy()) muertesSeguidas = 0, enfriadoHasta = now;   /* (v1.55) it closed because the game changes monitor */
       }
     }
@@ -8646,6 +8669,7 @@ static int cmdServe(int argc, char **argv) {
     }
 
     if (panelHeldForFull3D) {
+      viewerPanelChannel.reset();
       devolverPanelHuerfano("Full 3D could not take over the display");
       panelHeldForFull3D = false;
     }

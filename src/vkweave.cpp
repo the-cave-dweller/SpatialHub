@@ -2,6 +2,7 @@
    It rests on VkDev (instance, queue, DMA-BUF import) and Hud (geometry on the CPU). */
 #include "hdr_eyes.h"
 #include "vkweave.h"
+#include "util.h"
 
 #include "cursor_frag_sp.h"
 #include "hud_frag_sp.h"
@@ -16,6 +17,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
 
 #include "hoyos.h"
 
@@ -47,6 +51,85 @@ VkShaderModule makeModule(VkDevice dev, const unsigned char *spv, size_t n, std:
   if (r != VK_SUCCESS && err) *err = std::string("vkCreateShaderModule: ") + vkResultName(r);
   return m;
 }
+
+// The desktop scene shader is expensive to compile and is used again after each video.
+class DesktopPipelineCache {
+public:
+  explicit DesktopPipelineCache(const VkDev &dev, bool enabled) : device_(dev.device()) {
+    if (!enabled) return;
+    const char *base = std::getenv("XDG_CACHE_HOME");
+    const char *home = std::getenv("HOME");
+    if ((!base || !*base) && (!home || !*home)) return;
+    VkPhysicalDeviceProperties gpu{};
+    vkGetPhysicalDeviceProperties(dev.phys(), &gpu);
+    const auto directory = (base && *base ? std::filesystem::path(base) : std::filesystem::path(home) / ".cache") / "odysseyvk";
+    std::error_code error;
+    std::filesystem::create_directories(directory, error);
+    if (error) return;
+    path_ = directory / ("full3d-pipelines-" + std::to_string(gpu.vendorID) + "-" + std::to_string(gpu.deviceID));
+
+    std::vector<char> data;
+    {
+      std::ifstream file(path_, std::ios::binary | std::ios::ate);
+      const auto length = file.tellg();
+      if (length >= static_cast<std::streamoff>(sizeof(VkPipelineCacheHeaderVersionOne)) && length <= kMaxSize) {
+        data.resize(static_cast<size_t>(length));
+        VkPipelineCacheHeaderVersionOne header{};
+        if (!file.seekg(0).read(data.data(), length)) data.clear();
+        else {
+          std::memcpy(&header, data.data(), sizeof(header));
+          if (header.headerSize != sizeof(header) || header.headerVersion != VK_PIPELINE_CACHE_HEADER_VERSION_ONE ||
+              header.vendorID != gpu.vendorID || header.deviceID != gpu.deviceID ||
+              std::memcmp(header.pipelineCacheUUID, gpu.pipelineCacheUUID, VK_UUID_SIZE))
+            data.clear();
+        }
+      }
+    }
+    VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    info.initialDataSize = data.size();
+    info.pInitialData = data.empty() ? nullptr : data.data();
+    if (vkCreatePipelineCache(device_, &info, nullptr, &cache_) != VK_SUCCESS) {
+      cache_ = VK_NULL_HANDLE;
+      if (info.initialDataSize) {
+        info.initialDataSize = 0;
+        info.pInitialData = nullptr;
+        if (vkCreatePipelineCache(device_, &info, nullptr, &cache_) != VK_SUCCESS) cache_ = VK_NULL_HANDLE;
+      }
+    }
+  }
+
+  ~DesktopPipelineCache() {
+    if (cache_) vkDestroyPipelineCache(device_, cache_, nullptr);
+  }
+
+  VkPipelineCache get() const { return cache_; }
+
+  void save() const {
+    if (!cache_) return;
+    size_t size = 0;
+    if (vkGetPipelineCacheData(device_, cache_, &size, nullptr) != VK_SUCCESS ||
+        size <= sizeof(VkPipelineCacheHeaderVersionOne) || size > kMaxSize) return;
+    std::vector<char> data(size);
+    if (vkGetPipelineCacheData(device_, cache_, &size, data.data()) != VK_SUCCESS) return;
+    std::string temporary = path_.string() + ".XXXXXX";
+    const int fd = ::mkstemp(temporary.data());
+    if (fd < 0) return;
+    FILE *file = ::fdopen(fd, "wb");
+    if (file) {
+      const bool written = std::fwrite(data.data(), 1, size, file) == size;
+      if (std::fclose(file) == 0 && written && std::rename(temporary.c_str(), path_.c_str()) == 0) return;
+    } else {
+      ::close(fd);
+    }
+    ::unlink(temporary.c_str());
+  }
+
+private:
+  static constexpr std::streamoff kMaxSize = 16 * 1024 * 1024;
+  VkDevice device_;
+  VkPipelineCache cache_ = VK_NULL_HANDLE;
+  std::filesystem::path path_;
+};
 }  // namespace
 
 /* ------------------------------------------------------------------ start-up
@@ -104,6 +187,7 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   }
 
   if (!createPipelines(err)) return false;
+  if (scenes_) marcaArranque("desktop pipelines");
 
   /* black spare and neutral correction (A = 0, B = mid grey) until the maps arrive */
   std::string e2;
@@ -443,6 +527,7 @@ bool VkWeave::createPipelines(std::string *err) {
                          {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[0], false, true, VK_COLOR_COMPONENT_R_BIT},
                          {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[1], false, true, VK_COLOR_COMPONENT_G_BIT},
                          {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[2], false, true, VK_COLOR_COMPONENT_B_BIT}};
+  DesktopPipelineCache cache(*dev_, scenes_);
   for (const Spec &sp : specs) {
     VkShaderModule vs = makeModule(dev_->device(), sp.vert, sp.vlen, err);
     VkShaderModule fs = makeModule(dev_->device(), sp.frag, sp.flen, err);
@@ -515,7 +600,7 @@ bool VkWeave::createPipelines(std::string *err) {
     dsi.pDynamicStates = dyn;
     gpi.pDynamicState = &dsi;
     gpi.layout = sp.lay;
-    VkResult r2 = vkCreateGraphicsPipelines(dev_->device(), VK_NULL_HANDLE, 1, &gpi, nullptr, sp.out);
+    VkResult r2 = vkCreateGraphicsPipelines(dev_->device(), cache.get(), 1, &gpi, nullptr, sp.out);
     vkDestroyShaderModule(dev_->device(), vs, nullptr);
     vkDestroyShaderModule(dev_->device(), fs, nullptr);
     if (r2 != VK_SUCCESS) {
@@ -523,6 +608,7 @@ bool VkWeave::createPipelines(std::string *err) {
       return false;
     }
   }
+  cache.save();
   return true;
 }
 

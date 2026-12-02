@@ -27,6 +27,7 @@ EVENTS = (
     ("display restored", r"[panel] restaurado"),
     ("refresh changed", r"[pelicula] el monitor"),
     ("window remapped", r"shown again at"),
+    ("desktop capture requested", r"requested capture of"),
     ("first 3D frame", r"primer cuadro en 3D"),
 )
 
