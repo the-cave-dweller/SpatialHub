@@ -1474,6 +1474,109 @@ void Hud::drawOemAsk(int vw, int vh) {
   fuente_ = font;
 }
 
+/* (1.98) the one-time offer of MAKO FG (State::MakoOffer, mako_offer.h): a card in the middle of the panel, which is dimmed
+   behind it. What it says follows the phase: the offer (with MAKO's layer on the machine or without it), the download with
+   its bar, the end, or why it failed; and, while it can be skipped, where the option stays */
+void Hud::drawMakoOffer(int vw, int vh) {
+  const Rect out{-10.0f, -10.0f, 0.0f, 0.0f};
+  makoBox_ = makoMain_ = makoSkip_ = out;
+  const State::MakoOffer &o = st_.makoOffer;
+  if (!st_.panel || !o.on) return;
+  using Offer = State::MakoOffer;
+  const int font = fuente_;
+  const int regular = hayBarlow_ ? 1 : 0;
+  const float ink[3] = {canal(0xE9ECEFu, 0), canal(0xE9ECEFu, 1), canal(0xE9ECEFu, 2)};
+  const float dim[3] = {canal(0xA3ACB6u, 0), canal(0xA3ACB6u, 1), canal(0xA3ACB6u, 2)};
+  const float accent[3] = {canal(pal_.acento, 0), canal(pal_.acento, 1), canal(pal_.acento, 2)};
+  const float pad = 28.0f, w = std::min(600.0f, (float)vw - 48.0f), size = 14.5f, pitch = 21.0f, small = 13.0f;
+  const std::string megas = std::to_string(o.megas);
+  /* the body (an empty line: the gap between two paragraphs), the line below it (dim) and the two buttons' words (empty: that
+     button is not there). Measured with the letter they are painted with */
+  fuente_ = regular;
+  std::vector<std::string> body;
+  std::string note, main, skip;
+  auto add = [&](const std::string &s) {
+    if (!body.empty()) body.push_back(std::string());
+    for (const std::string &l : renglones(s, size, w - 2.0f * pad)) body.push_back(l);
+  };
+  const float gap = 8.0f;
+  const std::string stays = idioma::trf("Si lo saltas, lo tienes en {} → {} → MAKO FG.", {idioma::tr("Ajustes"), idioma::tr("En los juegos")});
+  switch (o.phase) {
+    case Offer::Offered:
+      add(o.layer ? idioma::tr("Ya tienes MAKO, con el que los juegos generan cuadros y se reescalan. Le falta MAKO FG, su modelo de generación de cuadros (también para los vídeos).")
+                  : idioma::tr("La generación de cuadros y el reescalado de los juegos van con MAKO (su capa de Vulkan, mako-render), que se instala con su paquete. Desde aquí se instala MAKO FG, su modelo: genera cuadros en los vídeos ya, y en los juegos cuando tengas MAKO."));
+      add(idioma::trf("Son {} MB de Hugging Face, comprobados y sin pedir tu clave. Uso no comercial (CC BY-NC 4.0).", {megas}));
+      note = stays;
+      main = idioma::trf("Instalar MAKO FG · {} MB", {megas}), skip = idioma::tr("Saltar");
+      break;
+    case Offer::Downloading:
+      add(idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string(o.done / 1000000), megas}));
+      note = idioma::tr("Puedes cerrar esto: la descarga sigue y se ve en Ajustes.");
+      skip = idioma::tr("Cerrar");
+      break;
+    case Offer::Installed:
+      add(o.layer ? idioma::tr("MAKO FG está instalado. La generación de cuadros se enciende en cada juego, en el borde derecho de la pantalla o en la pestaña FG.")
+                  : idioma::tr("MAKO FG está instalado: ya genera cuadros en los vídeos (en el borde derecho de la pantalla, sobre un vídeo). En los juegos, cuando tengas MAKO."));
+      main = idioma::tr("Entendido");
+      break;
+    case Offer::Failed:
+      add(idioma::trf("No se pudo instalar MAKO FG: {}", {o.error}));
+      note = stays;
+      main = idioma::tr("Reintentar"), skip = idioma::tr("Saltar");
+      break;
+  }
+  const std::vector<std::string> noteLines = note.empty() ? std::vector<std::string>() : renglones(note, small, w - 2.0f * pad);
+  const bool bar = o.phase == Offer::Downloading;
+  float bodyH = 0.0f;
+  for (const std::string &l : body) bodyH += l.empty() ? gap : pitch;
+  const float h = 72.0f + bodyH + (bar ? 22.0f : 0.0f) + (noteLines.empty() ? 0.0f : 8.0f + 19.0f * (float)noteLines.size()) + 70.0f;
+  const float x = std::floor(0.5f * ((float)vw - w)), y = std::floor(0.5f * ((float)vh - h));
+  /* the panel behind, dimmed: until it is answered nothing else is clicked */
+  solid(0.0f, 0.0f, (float)vw, (float)vh, 0.0f, 0.0f, 0.0f, 0.55f);
+  makoBox_ = {x, y, w, h};
+  mask9(makoBox_, 1, 8.0f, canal(pal_.filo, 0), canal(pal_.filo, 1), canal(pal_.filo, 2), 1.0f);
+  mask9({x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f}, 1, 7.0f, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.98f);
+  mask9({x, y, 5.0f, h}, 0, 2.0f, accent[0], accent[1], accent[2], 1.0f);
+  fuente_ = hayBarlow_ ? 2 : 0;
+  textoCabe(idioma::tr("Generación de cuadros y reescalado"), x + pad, y + 24.0f, 20.0f, w - 2.0f * pad, ink[0], ink[1], ink[2], 1.0f);
+  fuente_ = regular;
+  float ly = y + 64.0f;
+  for (const std::string &l : body) {
+    if (!l.empty()) text(l, x + pad, ly, size, ink[0], ink[1], ink[2], 0.95f);
+    ly += l.empty() ? gap : pitch;
+  }
+  if (bar) {   /* how much has come down */
+    const float bw = w - 2.0f * pad, f = o.total > 0 ? std::max(0.0f, std::min(1.0f, (float)o.done / (float)o.total)) : 0.0f;
+    mask9({x + pad, ly + 6.0f, bw, 6.0f}, 0, 3.0f, canal(pal_.control, 0), canal(pal_.control, 1), canal(pal_.control, 2), 1.0f);
+    if (f > 0.0f) mask9({x + pad, ly + 6.0f, std::max(6.0f, bw * f), 6.0f}, 0, 3.0f, accent[0], accent[1], accent[2], 1.0f);
+    ly += 22.0f;
+  }
+  if (!noteLines.empty()) {
+    ly += 8.0f;
+    for (const std::string &l : noteLines) {
+      text(l, x + pad, ly, small, dim[0], dim[1], dim[2], 0.95f);
+      ly += 19.0f;
+    }
+  }
+  /* the buttons, at the bottom left: the main one in the strong colour, the other in the controls' grey */
+  const float by = y + h - 56.0f;
+  float bx = x + pad;
+  if (!main.empty()) {
+    makoMain_ = {bx, by, std::max(120.0f, textWidth(main, 14.0f) + 40.0f), 34.0f};
+    const bool hov = makoMain_.inside(mx_, my_);
+    mask9(makoMain_, 0, 4.0f, canal(hov ? pal_.fuerteHov : pal_.fuerte, 0), canal(hov ? pal_.fuerteHov : pal_.fuerte, 1), canal(hov ? pal_.fuerteHov : pal_.fuerte, 2), 1.0f);
+    text(main, makoMain_.x + 0.5f * makoMain_.w, by + 8.0f, 14.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
+    bx += makoMain_.w + 12.0f;
+  }
+  if (!skip.empty()) {
+    makoSkip_ = {bx, by, std::max(92.0f, textWidth(skip, 14.0f) + 40.0f), 34.0f};
+    const bool hov = makoSkip_.inside(mx_, my_);
+    mask9(makoSkip_, 0, 4.0f, canal(hov ? pal_.controlHov : pal_.control, 0), canal(hov ? pal_.controlHov : pal_.control, 1), canal(hov ? pal_.controlHov : pal_.control, 2), 1.0f);
+    text(skip, makoSkip_.x + 0.5f * makoSkip_.w, by + 8.0f, 14.0f, ink[0], ink[1], ink[2], hov ? 1.0f : 0.88f, true);
+  }
+  fuente_ = font;
+}
+
 void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
                           const float dim[4], float y0) {
   const float top = 8.0f;   /* it hangs from the edge */
@@ -3047,6 +3150,7 @@ void Hud::begin(int w, int h, float altoLogico) {
       dibujaPanel(vw, vh);
     }
   }
+  drawMakoOffer(vw, vh);   /* (1.98) on top of the whole panel */
 
   /* ---- the moment's notice, hanging below the pill ---- Before, it was a line at the bottom left, and it was placed with
      the window's REAL height instead of the virtual one: on the 2160 panel (scale 2) it fell off the screen and was never
@@ -5061,6 +5165,8 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (frac) *frac = 0.0f;
   if (!st_.panel) return hit(mxa, mya);
   const float mx = mxa / sc_, my = mya / sc_;
+  /* (1.98) the MAKO FG offer, on top of everything: until it is answered, nothing else is clicked */
+  if (st_.makoOffer.on && makoBox_.w > 0.0f) return makoMain_.inside(mx, my) ? HitMakoInstall : makoSkip_.inside(mx, my) ? HitMakoSkip : HitMakoBox;
   /* (v1.23) the preview's line, outside the column */
   if (rayaZona_.w > 0.0f && rayaZona_.inside(mx, my) && !panelCaja_.inside(mx, my)) return HitPanelRaya;
   /* the languages' list hangs on top of everything (and may go a little below the header) */
