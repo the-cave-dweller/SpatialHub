@@ -103,6 +103,7 @@ struct TrackSample {
   double eyeMillimetres[3] = {0, 0, 0};  /* midpoint of the eyes, left camera */
   double panelCentimetres[3] = {0, 0, 0}; /* the position the weave uses */
   double rawPanelCentimetres[3] = {0, 0, 0};
+  double medianPanelCentimetres[2] = {0, 0};  /* accepted x/y before the pose filter */
   double ipdMillimetres = 0;
   double reprojectionPx = 0;
   bool mono = false;          /* pose taken from a single view (normal webcam) */

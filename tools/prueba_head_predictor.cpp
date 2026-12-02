@@ -43,6 +43,24 @@ int main() {
     const double now = 19 * dt;
     check(std::fabs(a.at(now, 0.0, 0.06) - (300.0 * now + HeadPredictor::kMaxLead)) < 1e-9, "never more than 3 cm ahead");
   }
+  for (double direction : {-1.0, 1.0}) {
+    const double lead = 0.049;
+    HeadPredictor still;
+    for (int i = 0; i < 6; i++) still.addSample(i * dt, 0.0, 0.0);
+    still.addSample(6 * dt, direction * 8.0, 0.0);
+    check(still.at(6 * dt, 0.0, lead) == 0.0, "an isolated jump cannot move a still desktop in either direction");
+
+    HeadPredictor moving;
+    const double speed = direction * 45.0;
+    for (int i = 0; i < 6; i++) moving.addSample(i * dt, speed * i * dt, speed * std::max(0, i - 1) * dt);
+    const double expected = speed * (6 * dt + lead);
+    moving.addSample(6 * dt, speed * 6 * dt + direction * 8.0, speed * 5 * dt);
+    check(std::fabs(moving.at(6 * dt, speed * 5 * dt, lead) - expected) < 1e-9,
+          "an isolated jump cannot break an ongoing quick turn");
+    moving.addSample(7 * dt, speed * 7 * dt, speed * 6 * dt);
+    check(std::fabs(moving.at(7 * dt, speed * 6 * dt, lead) - speed * (7 * dt + lead)) < 1e-9,
+          "a valid sample after a jump preserves anticipation during a quick turn");
+  }
   std::printf("%s\n", failures ? "FAILURES" : "all good");
   return failures ? 1 : 0;
 }

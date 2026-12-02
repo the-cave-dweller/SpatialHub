@@ -620,7 +620,6 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
-  for (int i = 0; i < 3; i++) out.rawPanelCentimetres[i] = raw[i];
   publish(raw, out);
   out.latencyMs = (nowSeconds() - t0) * 1000.0;
   return true;
@@ -639,6 +638,7 @@ void HeadTracker::hold(TrackSample &out) {
 bool HeadTracker::publish(const double raw[3], TrackSample &out) {
   double observation[3];
   for (int i = 0; i < 3; i++) {
+    out.rawPanelCentimetres[i] = raw[i];
     history_[i].push_back(raw[i]);
     if (history_[i].size() > 3) history_[i].erase(history_[i].begin());
     std::vector<double> orden = history_[i];
@@ -684,6 +684,8 @@ bool HeadTracker::publish(const double raw[3], TrackSample &out) {
   haveLast_ = true;
   lastTime_ = this->ahora();
   out.accepted = true;
+  out.medianPanelCentimetres[0] = observation[0];
+  out.medianPanelCentimetres[1] = observation[1];
   for (int i = 0; i < 3; i++) out.panelCentimetres[i] = last_[i];
   return true;
 }
@@ -773,7 +775,6 @@ bool HeadTracker::submitEyes(const double pixels[4], TrackSample &out, std::stri
     hold(out);
     return true;
   }
-  for (int i = 0; i < 3; i++) out.rawPanelCentimetres[i] = raw[i];
   publish(raw, out);
   return true;
 }

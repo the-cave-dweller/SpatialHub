@@ -28,6 +28,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Un vídeo a pantalla completa sigue delante mientras el visor prepara su primera imagen. La lente se activa al confirmar el relevo.
 - El editor de Efectos de cada juego guarda sus perfiles en una biblioteca propia. Los perfiles generales se pueden cargar desde cualquier juego y los perfiles de vídeos conservan su biblioteca.
 - En el escritorio Full 3D, el paralaje vertical responde un poco más al movimiento de la cabeza y conserva su límite suave.
+- La anticipación de cabeza en Full 3D descarta lecturas aisladas que pueden sacudir el fondo al girar rápido. Conserva la fuerza del paralaje.
 - Full 3D mantiene los paneles de Plasma en el plano de la pantalla y acorta la transición alrededor de los paneles que esquivan ventanas para reducir la curva en los bordes cercanos.
 - Full 3D puede recuperar los píxeles de una ventana tapada cuando el paralaje descubre parte de ella a un lado, arriba o abajo. Con un fondo fijo, elige la ventana con más borde aprovechable aunque haya otras encima. Usa una sola captura auxiliar de KWin y descarta las franjas al mover o redimensionar las ventanas. Los fondos de vídeo conservan su captura habitual.
 - Al arrastrar en Full 3D, el mapa de profundidad toma antes la geometría nueva. La consulta periódica de apilamiento espera mientras llegan cambios de posición.
