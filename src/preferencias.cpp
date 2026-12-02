@@ -683,6 +683,8 @@ Valores leer() {
     const std::string t = de("teclado_mando");
     v.tecladoMando = t.empty() ? -1 : si(t, true) ? 1 : 0;
   }
+  v.tecladoCampo = de("teclado_lugar") == "campo";
+  v.mandoColumna = si(de("mando_columna"), true);
   auto appids = [&](const char *key, std::vector<std::string> &to) {   /* (v1.74) */
     std::istringstream ids(de(key));
     for (std::string one; ids >> one;)
@@ -1032,6 +1034,64 @@ void opcionesMonitor(std::vector<std::string> &rotulos, std::vector<bool> &marca
   pon(idioma::tr("Temperatura del procesador"), monitor::kCpuTemp);
   pon(idioma::tr("Memoria del sistema"), monitor::kRam);
   pon(idioma::tr("Tiempo por cuadro del juego"), monitor::kMs);
+}
+
+/* (2.0) the controller's on-screen keyboard is KWin's input method: in KDE. On: chosen here, or by itself while KWin has no other one (what
+   KWin has is looked at again every 2 s at most: the service registers it) */
+static bool keyboardCan() {
+  const char *d = std::getenv("XDG_CURRENT_DESKTOP");
+  return d && std::strstr(d, "KDE") != nullptr;
+}
+static bool keyboardOn(const prefs::Valores &v) {
+  if (v.tecladoMando >= 0) return v.tecladoMando == 1;
+  static double looked = -10.0;
+  static int seen = 0;
+  const double now = (double)std::time(nullptr);
+  if (now - looked >= 2.0) looked = now, seen = keyboardRegistered();
+  return seen != 2;
+}
+void opcionesMando(std::vector<std::string> &rotulos, std::vector<bool> &marcadas, std::vector<std::string> &claves, std::vector<bool> *grises) {
+  rotulos.clear(), marcadas.clear(), claves.clear();
+  if (grises) grises->clear();
+  const Valores v = leer();
+  /* `off`: it does nothing while what it hangs on is off (all of it, without the central button; the column, without the mouse; where the
+     keyboard goes, without the keyboard): grey */
+  auto pon = [&](const char *rot, const std::string &clave, bool on, bool off) {
+    rotulos.push_back(rot), claves.push_back(clave), marcadas.push_back(on);
+    if (grises) grises->push_back(off);
+  };
+  const bool sin = !v.mando, teclado = keyboardOn(v);
+  pon(idioma::tr("El botón central abre el hub"), "mando", v.mando, false);
+  pon(idioma::tr("Elegir con A, el de abajo"), "mando_confirmar:abajo", !v.mandoDerecha, sin);
+  pon(idioma::tr("Elegir con B, el de la derecha"), "mando_confirmar:derecha", v.mandoDerecha, sin);
+  pon(idioma::tr("Devolver el botón central a Steam"), "guia_a_steam", v.guiaASteam, sin);
+  pon(idioma::tr("El mando como ratón en el escritorio"), "mando_raton", v.mandoRaton, sin);
+  pon(idioma::tr("Sus botones en el borde derecho"), "mando_columna", v.mandoColumna, sin || !v.mandoRaton);
+  if (keyboardCan()) {
+    pon(idioma::tr("Teclado en pantalla"), "teclado_mando", teclado, sin);
+    pon(idioma::tr("Teclado abajo: la ventana sube"), "teclado_lugar:abajo", !v.tecladoCampo, sin || !teclado);
+    pon(idioma::tr("Teclado junto a la casilla"), "teclado_lugar:campo", v.tecladoCampo, sin || !teclado);
+  }
+}
+
+bool alternarMando(const std::string &clave, std::string *aviso) {
+  const size_t dos = clave.find(':');
+  if (dos != std::string::npos) {   /* one of two: that one */
+    const std::string k = clave.substr(0, dos), val = clave.substr(dos + 1);
+    std::string e;
+    if (!ajuste::fijarEnServeConf(k, val, &e)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
+      return false;
+    }
+    if (aviso) {
+      const bool lugar = k == "teclado_lugar", campo = val == "campo", derecha = val == "derecha";
+      *aviso = lugar ? (campo ? idioma::tr("el teclado sale junto a la casilla") : idioma::tr("el teclado sale abajo y la ventana sube"))
+                     : (derecha ? idioma::tr("se elige con B, como en Nintendo") : idioma::tr("se elige con A"));
+    }
+    return true;
+  }
+  bool cerrar = false;
+  return aplicar(clave, 0, 0.0f, true, {}, aviso, &cerrar);
 }
 
 bool alternarMonitor(const std::string &clave, std::string *aviso) {
@@ -4790,20 +4850,6 @@ static wallpaper::Choice wallpaperHere(const Hud::State &st) {
   return on.empty() ? wallpaper::Choice{} : wallpaper::of(pantallas::keyOf(on));
 }
 /* (1.98) out of KDE nothing of this is shown: «exclude the full wallpaper and view part from unsupported desktop environments» */
-/* (2.0) the controller's on-screen keyboard is KWin's input method: in KDE. On: chosen here, or by itself while KWin has no other one (what
-   KWin has is looked at again every 2 s at most: the service registers it) */
-static bool keyboardCan() {
-  const char *d = std::getenv("XDG_CURRENT_DESKTOP");
-  return d && std::strstr(d, "KDE") != nullptr;
-}
-static bool keyboardOn(const prefs::Valores &v) {
-  if (v.tecladoMando >= 0) return v.tecladoMando == 1;
-  static double looked = -10.0;
-  static int seen = 0;
-  const double now = (double)std::time(nullptr);
-  if (now - looked >= 2.0) looked = now, seen = keyboardRegistered();
-  return seen != 2;
-}
 static bool desktopCan() {
   static const bool can = [] {
     const char *fake = std::getenv("ODYSSEYVK_ENTORNO_PRUEBA");
@@ -5578,7 +5624,9 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
          st.actualizacion.empty() ? std::string(ODYSSEYVK_VERSION) + (st.alDia ? std::string(" · ") + idioma::tr("al día") : std::string())
                                   : idioma::trf("Actualizar a {}", {st.actualizacion}),
          false, 5},
-        {"menu_idioma", idioma::tr("Idioma"), idioma::nombre(idioma::actual()), false, 6}};
+        {"menu_idioma", idioma::tr("Idioma"), idioma::nombre(idioma::actual()), false, 6},
+        /* (2.0) the controller's settings, in its menu (Rodolfo: «haz un menu de gamepad abajo del hub que tenga opciones para estas cosas») */
+        {"mando", idioma::tr("Mando"), onOff(v.mando), v.mando, 10}};
     /* (v1.18) on a screen without 3D, the 3D ones do not come out (Rodolfo: «quita del modo 2d los ajustes 3d»; before,
        they went off) and in their place goes ShaderHub's performance mode's (shaderhub.h): four are left, two on each
        side */
@@ -5602,7 +5650,9 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         return std::find(order.begin(), order.end(), a.id) < std::find(order.begin(), order.end(), b.id);
       });
     }
-    /* (v1.17) the FPS box's carries its menu of what is watched; if there is something, it says so */
+    /* (v1.17) the FPS box's carries its menu of what is watched; if there is something, it says so. (2.0) The controller's, its settings */
+    for (Hud::State::Tesela &t : st.teselas)
+      if (t.id == "mando") t.menu = true;
     for (Hud::State::Tesela &t : st.teselas)
       if (t.id == "fps_juego") {
         t.menu = true;
@@ -6297,7 +6347,9 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
 static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   llenarFilas(st, v, juegos, ids);
   if (!st.marco || st.teselas.empty()) return;
-  static const char *kEnTesela[] = {"profundidad_dlss", "fuente_profundidad", "hud_plano", "fps_juego", "rastreo", "idioma", "actualizar", "buscar_actualizacion"};
+  static const char *kEnTesela[] = {"profundidad_dlss", "fuente_profundidad", "hud_plano", "fps_juego", "rastreo", "idioma", "actualizar", "buscar_actualizacion",
+                                    /* (2.0) the controller's, in the Mando tile's menu */
+                                    "mando", "mando_confirmar", "guia_a_steam", "mando_raton", "teclado_mando"};
   std::vector<Hud::ItemPanel> items;
   std::vector<std::string> nids;
   for (size_t k = 0; k < st.items.size() && k < ids.size(); k++) {
@@ -6813,6 +6865,11 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     const bool on = keyboardOn(v);
     if (!fija("teclado_mando", on ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(on ? "el teclado en pantalla ya no sale con el mando" : "el teclado en pantalla sale con el mando");
+    return true;
+  }
+  if (id == "mando_columna") {
+    if (!fija("mando_columna", v.mandoColumna ? "no" : "si")) return false;
+    if (aviso) *aviso = idioma::tr(v.mandoColumna ? "los botones del mando ya no salen en el borde" : "los botones del mando salen en el borde derecho");
     return true;
   }
   if (id == "mando_raton") {

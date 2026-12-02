@@ -2462,9 +2462,9 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 
 Hud &Overlay::hud() { return d->hud; }
 
-void Overlay::showPadHints(bool keyboard) {
+void Overlay::showPadHints(bool keyboard, bool keyboardUp) {
   if (!d) return;
-  d->hud.state().padDeskHints = true, d->hud.state().padDeskKeyboard = keyboard;
+  d->hud.state().padDeskHints = true, d->hud.state().padDeskKeyboard = keyboard, d->hud.state().padDeskKeyboardUp = keyboardUp;
   showAsk(std::string(), std::string());
   d->hud.state().ask = false;   /* the card's buttons are not there: nothing is clicked in it */
   d->pintar();

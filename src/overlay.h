@@ -37,7 +37,7 @@ public:
      flat and no. */
   void showAsk(const std::string &titulo, const std::string &cuerpo);
   /* (2.0) the controller's buttons on the desktop (Hud padDeskHints) in the card's place, but above the panels (exclusive zone 0, not -1) */
-  void showPadHints(bool keyboard);
+  void showPadHints(bool keyboard, bool keyboardUp = false);   /* (2.0) keyboardUp: the on-screen keyboard has A, B, Y and Menu (they go dim) */
   void hideAsk();
   bool askVisible() const;
 

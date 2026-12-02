@@ -324,6 +324,10 @@ public:
     int teselaMenu = -1;
     std::vector<std::string> menuOpciones;
     std::vector<bool> menuMarcadas;
+    /* (2.0) Rodolfo: «que las opciones que se contrapongan dejen en gris una a la otra, y añade [...] el redondito»: `menuRedondas` = one
+       of a pair or a group (a round mark; the one not chosen, grey but still chosen with a click); `menuGrises` = off because another one
+       is (grey, and neither the mouse nor the controller's ring reaches it) */
+    std::vector<bool> menuRedondas, menuGrises;
     /* (v1.38) the preview of the FPS box next to its menu (Rodolfo: «que muestre un preview para saber sin tener que salir
        del menu»): the chosen style and the watched rows, drawn by the box's own code with sample FPS */
     bool previewFps = false;
@@ -347,6 +351,7 @@ public:
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
     bool padDeskHints = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
+    bool padDeskKeyboardUp = false; /* the keyboard is up: A, B, Y and Menu are its own, and go dim here (the column stays) */
     /* (2.0) the controller's on-screen keyboard (src/linux/teclado.cpp, KWin's input method, in a surface of its own): that alone. Its keys
        as pad_keyboard.h placed them, in canvas points; `padKbBox` the panel, `padKbHide` the button that hides it (for the mouse) */
     struct PadKey {

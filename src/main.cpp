@@ -4487,8 +4487,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
   /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when the mouse is on it */
   hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
-  /* (2.0) ODYSSEYVK_HUD_MANDO_ESCRITORIO=1: the controller's buttons on the desktop alone (2: with the keyboard's) */
-  if (const char *me = std::getenv("ODYSSEYVK_HUD_MANDO_ESCRITORIO")) hud.state().padDeskHints = true, hud.state().padDeskKeyboard = me[0] == '2';
+  /* (2.0) ODYSSEYVK_HUD_MANDO_ESCRITORIO=1: the controller's buttons on the desktop alone (2: with the keyboard's; 3: with the keyboard up) */
+  if (const char *me = std::getenv("ODYSSEYVK_HUD_MANDO_ESCRITORIO"))
+    hud.state().padDeskHints = true, hud.state().padDeskKeyboard = me[0] >= '2', hud.state().padDeskKeyboardUp = me[0] == '3';
   /* (2.0) ODYSSEYVK_HUD_TECLADO=1: the controller's on-screen keyboard at the foot of the screen (2: the numbers, with the shift locked and
      a key pressed; 3: in Russian) */
   if (const char *te = std::getenv("ODYSSEYVK_HUD_TECLADO")) {
@@ -4656,12 +4657,14 @@ static int cmdHudSelfTest(int argc, char **argv) {
     prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
-    /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open */
+    /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open (2.0: or mando, the controller's) */
     if (const char *mt = std::getenv("ODYSSEYVK_HUD_MENU_TESELA"))
       for (size_t k = 0; k < hud.state().teselas.size(); k++)
         if (hud.state().teselas[k].id == mt) {
           std::vector<std::string> claves;
-          prefs::opcionesMonitor(hud.state().menuOpciones, hud.state().menuMarcadas, claves);
+          if (std::string(mt) == "mando") prefs::opcionesMando(hud.state().menuOpciones, hud.state().menuMarcadas, claves, &hud.state().menuGrises);
+          else prefs::opcionesMonitor(hud.state().menuOpciones, hud.state().menuMarcadas, claves);
+          for (const std::string &c : claves) hud.state().menuRedondas.push_back(c.find(':') != std::string::npos);
           hud.state().teselaMenu = (int)k;
         }
     /* (v1.16) ODYSSEYVK_HUD_DESPLEGADO=lista:red (or lista:redvid): that drop-down open */
@@ -6843,6 +6846,7 @@ static int cmdEdgeSyncVigia(int argc, char **argv) {
 struct PadDesk {
   std::atomic<bool> listen{false}, mouse{false}, stop{false};
   std::atomic<int> guide{0};
+  std::atomic<int> recall{0};   /* (2.0) X on the desktop: the column of the buttons again */
   /* the last time the controller was used as the mouse, and the last time something was sent for it (the monotonic clock's seconds): the
      line of its buttons comes and goes with them */
   std::atomic<double> lastPad{-1.0}, lastEmit{-1.0};
@@ -6958,6 +6962,7 @@ struct PadDesk {
           case pad::Menu: if (press) vin.tap(KEY_ENTER); break;
           case pad::View: if (press) vin.tap(KEY_ESC); break;
           case pad::Y: if (press && kb.linked()) kb.pad("y", 'p'); break;   /* the keyboard */
+          case pad::X: if (press) recall++; break;                         /* the column of the buttons, again */
           default: break;
         }
       }
@@ -6994,9 +6999,18 @@ static bool padDeskBusy(const WindowMonitor &wm) {
 struct PadDeskHints {
   std::unique_ptr<Overlay> hints;
   IdleWatch idleW;
-  bool idleTried = false, idleOk = false, withKeyboard = false;
-  double otherAt = -100.0;
+  bool idleTried = false, idleOk = false, withKeyboard = false, keyboardWasUp = false, wasIdle = true, column = true, leadWas = false;
+  double otherAt = -100.0, looked = -100.0, since = -100.0;
+  /* (Rodolfo: «recuerda ocultarlo luego de unos momentos en kde, e indicar que presionen alguna tecla para recordarlo en cualquier
+     momento») it stays this long since the controller started to be used (or since X), and goes; X brings it back */
+  static constexpr double kShownFor = 8.0;
   void step(PadDesk &pd, double now, const std::string &screen) {
+    if (now - looked >= 2.0) {   /* `mando_columna = no` (the Mando tile's menu): no column */
+      looked = now;
+      const auto conf = ajuste::leerServeConf();
+      const auto it = conf.find("mando_columna");
+      column = it == conf.end() || (it->second != "no" && it->second != "0");
+    }
     if (!idleTried) {
       idleTried = true;
       std::string e;
@@ -7004,24 +7018,40 @@ struct PadDeskHints {
       if (idleOk) idleW.watch({250});
     }
     if (idleOk) {
+      /* something else was used: activity again after a rest, and not this controller's (Rodolfo: «la casilla lateral aparece y
+         desaparece»). Only on the change from resting to active: the compositor says «resting» a little late, and right after the
+         controller stopped that looked like somebody else's activity */
       idleW.step(0);
-      if (!idleW.idle(250) && now - pd.lastEmit.load() > 0.4) otherAt = now;
+      const bool idleNow = idleW.idle(250);
+      if (wasIdle && !idleNow && now - pd.lastEmit.load() > 0.4) otherAt = now;
+      wasIdle = idleNow;
     }
     const double used = pd.lastPad.load();
     const bool lead = pd.mouse && used > 0.0 && now - used < 45.0 && otherAt < used;
     pd.lead = lead;   /* (2.0) and A on a text field brings the on-screen keyboard */
-    /* not while the keyboard is up: it has its own line of buttons */
-    const bool show = lead && !pd.kbShown, keyboard = pd.kbLinked;
+    if (lead && !leadWas) since = now;
+    leadWas = lead;
+    if (pd.recall.exchange(0) > 0) since = now;
+    /* it stays while the on-screen keyboard is up (it was taken away and put back each time: «aparece y desaparece»), with the keyboard's
+       buttons dim */
+    const bool show = lead && column && now - since < kShownFor, keyboard = pd.kbLinked, keyboardUp = pd.kbShown;
+    if (show != (hints != nullptr)) {   /* why it comes and goes, in the log */
+      const char *why = show ? "the controller is in use (X brings it back)" : !column ? "turned off (mando_columna)" : !pd.mouse ? "a game or Big Picture has the controller"
+                        : used <= 0.0 ? "the controller was not used" : now - used >= 45.0 ? "45 s without the controller"
+                        : now - since >= kShownFor ? "shown its seconds: X brings it back" : "a mouse or a keyboard was used";
+      std::printf("[mando] the line of buttons %s: %s\n", show ? "comes" : "goes", why);
+      std::fflush(stdout);
+    }
     if (show && !hints) {
       hints = std::make_unique<Overlay>();
       if (!screen.empty()) hints->setPantalla(screen);
       std::string e;
-      if (hints->open(&e)) hints->showPadHints(keyboard), withKeyboard = keyboard;
+      if (hints->open(&e)) hints->showPadHints(keyboard, keyboardUp), withKeyboard = keyboard, keyboardWasUp = keyboardUp;
       else hints.reset(), std::printf("[mando] no line of buttons: %s\n", e.c_str()), std::fflush(stdout);
     } else if (!show && hints) {
       hints.reset();
-    } else if (hints && keyboard != withKeyboard) {
-      hints->showPadHints(keyboard), withKeyboard = keyboard;
+    } else if (hints && (keyboard != withKeyboard || keyboardUp != keyboardWasUp)) {
+      hints->showPadHints(keyboard, keyboardUp), withKeyboard = keyboard, keyboardWasUp = keyboardUp;
     }
   }
 };

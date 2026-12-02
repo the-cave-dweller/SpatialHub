@@ -4,7 +4,7 @@
    KWin starts it (`[Wayland] InputMethod` in kwinrc points at its .desktop) and tells it when a text field gets the focus and when it loses
    it, whatever was used to get there (MEASURED on 1 Dec with the mouse in several programs: an activate and a deactivate at each click). It
    shows itself as KWin's input panel, at the foot of the screen, and KWin moves the window up so that the field is not under it, as on a
-   phone; it writes in the field through KWin (commit_string, and Backspace, Enter and the arrows as keysyms), in any layout and in any
+   phone (or next to the field, `teclado_lugar = campo`: see teclado.cpp); it writes in the field through KWin (commit_string, and Backspace, Enter and the arrows as keysyms), in any layout and in any
    alphabet.
 
    It comes out by itself only when the controller is the one in use on the desktop (the service says so: `lead`): with A on a text field.

@@ -2,7 +2,8 @@
    right stick and the triggers. Pure, so tools/prueba_desk_mouse.cpp tests it; the service drives virtual_input.h with it.
 
    The buttons (in the service): the right stick the pointer, A the left button (held, it drags), B the right one, the triggers scroll (the
-   harder, the faster), the d-pad (and the left stick) the arrow keys, Menu (≡) Enter, View Escape. Only on the desktop: with a game, or a
+   harder, the faster), the d-pad (and the left stick) the arrow keys, Menu (≡) Enter, View Escape, Y the on-screen keyboard (teclado.h)
+   and X the column of these buttons again. Only on the desktop: with a game, or a
    window at full screen, the controller is theirs and nothing of this happens */
 #pragma once
 

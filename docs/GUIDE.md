@@ -89,13 +89,16 @@ it all off; `mando_confirmar = derecha` swaps A and B (the Nintendo way).
 With no game and no Big Picture in front, the controller is also the **desktop's mouse** (a mouse and a keyboard of its own, through
 uinput, which KWin takes as one more): the right stick moves the pointer (slow near the middle, quick at the edge), `A` and `B` are
 its buttons (`A` held drags), the triggers scroll, the D-pad is the arrow keys, `≡` is Enter and View is Escape. With a Steam game,
-gamescope or Big Picture the controller is theirs only. While it is used, its buttons show in a column at the right edge, above the
-panels; it goes when the mouse or the keyboard is touched, or after 45 s without the controller. `mando_raton = no` turns it off.
+gamescope or Big Picture the controller is theirs only. When it starts being used, its buttons show in a column at the right edge,
+above the panels, and go after 8 s; `X` brings them back at any time. They also go when the mouse or the keyboard is touched.
+`mando_raton = no` turns the mouse off and `mando_columna = no` the column.
 
 The **on-screen keyboard** is KDE's virtual keyboard (KWin's input method): it comes out when a text field is chosen with `A`, or
-with `Y` anywhere, only when the controller was the last thing used (with a real mouse or keyboard it stays away). It goes next to
-the field, under the line being written (above it when it does not fit below), and follows it while typing; in a program without
-text fields of its own (a game, an XWayland one) it goes at the foot, and KWin moves the window up if it would be under it. Like a
+with `Y` anywhere, only when the controller was the last thing used (with a real mouse or keyboard it stays away). It goes at the
+foot and KWin moves the window up or shortens it so that the field stays in sight; a window at full screen it does not touch, and
+the keyboard goes over it. With `teclado_lugar = campo` it goes next to the field, under the line being written (above it when it
+does not fit below): that depends on what each program says of its cursor, and some browsers say it wrong. In a program without
+text fields of its own (a game, an XWayland one) it always goes at the foot. Like a
 phone's: `ñ`, the accented vowel by holding its key (the small letter in its corner), a capital at the start of a sentence, `?123`
 and `=\<` for numbers and signs, arrows to move the cursor, and in Russian the Russian alphabet with the globe for the latin one.
 
@@ -112,8 +115,12 @@ and `=\<` for numbers and signs, arrows to move the cursor, and in Russian the R
 
 The mouse and a finger use it too. **Over a game**, `⊙ + Y` brings it out and the game does not get the controller while it is up
 (the same grab as the hub's); hidden, it goes back to the game as soon as nothing is held. What is typed reaches the game as keys:
-a letter the keyboard layout does not have does not get through that way. Settings → Interface → «Teclado en pantalla con el
-mando» (`teclado_mando`): from the factory it is set up only if KDE has no other virtual keyboard; turned on there it replaces the
+a letter the keyboard layout does not have does not get through that way.
+
+**The controller's menu**: the **Mando** tile in the hub's bottom bar opens upwards everything about the controller: the central
+button opens the hub, choose with A or with B, give the central button back to Steam, the controller as the mouse, its buttons at
+the edge, the on-screen keyboard, and the keyboard at the foot or next to the field. The ones of a pair carry a round mark; the ones
+that do nothing because another one is off are grey. «Teclado en pantalla» (`teclado_mando`): from the factory it is set up only if KDE has no other virtual keyboard; turned on there it replaces the
 one there is, and turned off that one comes back (`~/.local/state/odysseyvk/teclado-anterior`). Its launcher is
 `~/.local/share/applications/odysseyvk-teclado.desktop` (`odysseyvk keyboard`), and KWin starts it by itself.
 
@@ -347,6 +354,8 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `mando_confirmar` | `abajo` | since 1.98, which button chooses: `abajo` = A, `derecha` = B (the Nintendo way), and the other one goes back |
 | `guia_a_steam` | `no` | since 1.98, the controller's central button is the hub's: whenever Steam is closed the service keeps Steam's *Guide Button Focuses Steam* off (`Controller_CheckGuideButton` in `localconfig.vdf`, with a copy in `~/.local/state/odysseyvk/steam/`); `si` (or `mando = no`) gives it back to Steam. With no session the service opens the hub (the panel with the controller) on that button. `odysseyvk integraciones guia [hub\|steam]` does it now |
 | `mando_raton` | `si` | since 2.0, with no game in front the controller is the desktop's mouse (see *On the desktop*); `no` = not |
+| `mando_columna` | `si` | since 2.0, the column of the controller's buttons at the right edge (8 s, and `X` again); `no` = not |
+| `teclado_lugar` | `abajo` | since 2.0, where the on-screen keyboard goes: `abajo` = at the foot, the window moves up; `campo` = next to the text field (it depends on the cursor's rectangle each program gives) |
 | `teclado_mando` | (none) | since 2.0, the on-screen keyboard is KDE's virtual keyboard: missing = only if KDE has no other; `si` = replacing it (it comes back with `no`); `no` = not |
 | `hud_plano` / `fps_juego` | `si` / `si` | games with `ODYSSEYVK=1` in their launch options (since 1.14, Settings → Games with DLSS): keep the game's HUD flat on the screen (`no` also stops the layer from touching the HUD in the game); the small FPS box next to the pill |
 | `capa_fps_tope` | 0 | the DLSS layer's FPS cap (Settings → Smoothness): at most this many depth and HUD copies per second inside the game; 0 = no cap. The viewer makes 6 maps per second by default |
