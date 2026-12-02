@@ -366,9 +366,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   Escape. Lee el mando en un hilo propio a 250 vueltas por segundo, sin quedárselo. Ajustes → Interfaz → «El mando como
   ratón en el escritorio» (`mando_raton = no` lo apaga). PROBADO por ti con tu mando (`ctl raton-mando 90`): «sirve».
 - **Sus botones, en una columna al borde derecho** («pon unos botones guia sobre el escritorio… como si fuera un panel, pero
-  unicamente al usar el mando, que se quite cuando se usa un raton», «anclada lateral sirve mejor»): encima de los paneles,
-  mientras se usa el mando; se va al tocar el ratón o el teclado (KWin cuenta esa actividad y el mando no la mandó) o a los
-  45 s. Visto con `ctl hud` (`ODYSSEYVK_HUD_MANDO_ESCRITORIO`); SIN VER en tu escritorio (Full 3D estaba encendido).
+  unicamente al usar el mando, que se quite cuando se usa un raton», «anclada lateral sirve mejor»): encima de los paneles, al
+  empezar a usar el mando; «recuerda ocultarlo luego de unos momentos en kde, e indicar que presionen alguna tecla para
+  recordarlo en cualquier momento»: se va a los 8 s y su última fila dice que **X** la trae de nuevo. Se va también al tocar
+  el ratón o el teclado: MEDIDO en tu escritorio que se iba y volvía («la casilla lateral aparece y desaparece»): el
+  compositor avisa del reposo con retraso y, justo al soltar el mando, eso parecía actividad de otro; ahora cuenta solo el paso
+  de reposo a actividad. Con el teclado en pantalla ya no se quita y se pone: se queda, con A, B, X, Y e Intro atenuados.
+  Visto con `ctl hud` (`ODYSSEYVK_HUD_MANDO_ESCRITORIO=1|2|3`) y en tu escritorio.
 - **Un teclado en pantalla, como el de un teléfono.** Rodolfo: «deberias poder con los campos de texto y el boton a no?, tipo
   linux movil», «recuerdo que plasma-mobile tiene teclado igual». Es el teclado virtual de KDE: el método de entrada de KWin
   (`odysseyvk keyboard`, que KWin arranca), dibujado como el hub. MEDIDO en tu escritorio con uno de prueba: KWin le avisa al
@@ -378,19 +382,35 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `=\<`, flechas para el cursor, y el alfabeto ruso (con su globo) con la interfaz en ruso. Con el mando: el anillo con la
   cruceta, `A` escribe, `B` borra, `X` espacio, `LB` mayúscula (dos veces, fija), `RB` números, `≡` Intro, `Y` o Vista lo
   ocultan; el ratón y un dedo lo usan también.
-  - **Junto al campo**: «recuerda medir donde poner el teclado en base a la casilla de texto, o desplazar hacia arriba la
-    casilla mientras se escribe». MEDIDO en el código de KWin 6.8.3: su panel «overlay» va debajo de la línea donde se
-    escribe (encima si no cabe) y la sigue mientras se escribe; así va el teclado en los programas con campos propios
-    (Qt, GTK, navegadores). En los que no los tienen (juegos, XWayland) KWin teclea por ellos y lo marca con el tipo «latin,
-    normal»: ahí va abajo, y KWin sube la ventana para que no quede debajo (a una a pantalla completa no la toca).
+  - **Dónde**: «recuerda medir donde poner el teclado en base a la casilla de texto, o desplazar hacia arriba la casilla
+    mientras se escribe». Las dos cosas, a elegir en el menú del mando:
+    - **abajo** (de fábrica): el panel de KWin al pie de la pantalla, y KWin sube o acorta la ventana para que no quede
+      debajo; a una a pantalla completa no la toca y el teclado va encima. MEDIDO en tu escritorio: en GitHub el navegador
+      se acortó y la casilla quedó a la vista en las siete capturas que revisé;
+    - **junto a la casilla**: el panel «overlay» de KWin, que va debajo de la línea donde se escribe (encima si no cabe) y la
+      sigue. Depende del rectángulo del cursor que da cada programa: MEDIDO en tu navegador en GitHub, bien 2 de 5 veces,
+      1 encima de la casilla y 1 fuera de la pantalla (con la lista de filtros de GitHub abierta). Por eso no es la de fábrica.
+    En los programas sin campos propios (juegos, XWayland) KWin teclea por ellos y lo marca con el tipo «latin, normal»: ahí
+    va siempre abajo. «Si hay algo a pantalla completa procura que el teclado aparezca al frente»: KWin pone su panel en la
+    capa de encima de las ventanas a pantalla completa; PROBADO en el KWin aparte con una Konsole a pantalla completa: al
+    frente en los dos lugares.
   - **Sobre un juego**: «si ocupas el mando en el modo mando debes pensar un poco en quitarle el control temporalmente a y de
     la pantalla de juego por si debes escribir algo». `⊙ + Y` lo saca encima del juego (KWin pone su panel sobre las
     ventanas a pantalla completa) y el servicio le quita el mando al juego mientras está a la vista, con el mismo agarre del
     hub (antes le suelta lo apretado); al ocultarlo se lo devuelve en cuanto no se aprieta nada. La `Y` de esa combinación
     sí le llega al juego.
-  - Ajustes → Interfaz → **«Teclado en pantalla con el mando»** (`teclado_mando`), solo en KDE: de fábrica el servicio lo
-    pone en `kwinrc` (`[Wayland] InputMethod`) solo si KDE no tiene otro teclado virtual; encendido ahí sustituye al que haya
-    y al apagarlo vuelve ese.
+  - **«Teclado en pantalla»** (`teclado_mando`, en el menú del mando), solo en KDE: de fábrica el servicio lo pone en
+    `kwinrc` (`[Wayland] InputMethod`) solo si KDE no tiene otro teclado virtual; encendido ahí sustituye al que haya y al
+    apagarlo vuelve ese.
+- **El menú del mando, abajo del hub.** Rodolfo: «activa una opcion para configurar estas cosas, haz un menu de gamepad abajo
+  del hub que tenga opciones para estas cosas». Una tesela **Mando** en la barra de abajo del panel, con su menú hacia arriba
+  como el del FPS monitor: el botón central abre el hub, elegir con A o con B, devolver el botón central a Steam, el mando
+  como ratón, sus botones en el borde, el teclado en pantalla, y el teclado abajo o junto a la casilla. Salen de la lista de
+  Interfaz (como las demás teselas). «Que las opciones que se contrapongan dejen en gris una a la otra, y añade [...] el
+  redondito»: las de un par (A o B; abajo o junto a la casilla; y el estilo del FPS monitor) llevan la marca redonda y la no
+  elegida va en gris; las que no hacen nada por otra apagada (todo sin el botón central; la columna sin el ratón; dónde va el
+  teclado sin el teclado) van en gris y ni el ratón ni el anillo del mando las alcanzan. Visto con `ctl hud`
+  (`ODYSSEYVK_HUD_MENU_TESELA=mando`).
   - PROBADO en un KWin aparte (`kwin_wayland --virtual`, con su propio bus) con un `kdialog` y un servicio de prueba que
     pulsa los botones por el socket: salió debajo del campo, escribió «Hola ñandú» (la ú manteniendo la u, la mayúscula
     sola), signos, `B` borró e Intro aceptó el diálogo; sin campo, `Y` lo sacó abajo y lo ocultó. `tools/prueba_pad_keyboard.cpp`

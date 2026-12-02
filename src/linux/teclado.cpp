@@ -192,6 +192,7 @@ std::string keyboardRegister(bool on, bool replace) {
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #endif
+#include "ajuste.h"
 #include "idioma.h"
 #include "pad_keyboard_hud.h"
 #include "vkui.h"
@@ -268,21 +269,27 @@ struct Kb {
   uint32_t serial = 0, hint = 0, purpose = 0;
   std::string before;   /* the field's text before the cursor */
   bool field = false;
-  /* a program with text fields of its own (text-input), which also tells KWin where its cursor is: the keyboard goes next to it. Without
-     them (a game, a program of XWayland's, Y with no field) KWin types keys for it and says so with the content type «latin, normal» alone
-     (MEASURED in the separate KWin, and so in inputmethod.cpp's adoptInputMethodContext): at the foot */
-  bool textInfo = false, recheck = false;
+  bool recheck = false;   /* another field while it is up: KWin is asked again to show it (it hides it when a field goes) */
+  /* a program with text fields of its own (text-input), which tells KWin where its cursor is. Without them (a game, a program of
+     XWayland's, Y with no field) KWin types keys for it and says so with the content type «latin, normal» alone (MEASURED in the separate
+     KWin, and so in inputmethod.cpp's adoptInputMethodContext): then always at the foot */
+  bool textInfo = false;
 
   /* the panel */
   wl_surface *surf = nullptr;
   zwp_input_panel_surface_v1 *psurf = nullptr;
   wl_callback *frameCb = nullptr;
   bool shown = false, dirty = false;
-  /* (Rodolfo: «recuerda medir donde poner el teclado en base a la casilla de texto, o desplazar hacia arriba la casilla mientras se
-     escribe») next to the field: KWin's overlay panel, which KWin puts under the line being written (above it if it does not fit), and moves
-     with it as the cursor goes; MEASURED in KWin 6.8.3's code (inputpanelv1window.cpp, resetPosition). It takes the panel's left edge from the
-     cursor, so the surface is as wide as the screen and transparent, with the keyboard in its middle and only that taking clicks. At the foot
-     (toplevel): KWin moves the window up so that it is not under it (not one at full screen) */
+  /* Where (Rodolfo: «recuerda medir donde poner el teclado en base a la casilla de texto, o desplazar hacia arriba la casilla mientras
+     se escribe»), `teclado_lugar` in serve.conf (the Mando tile's menu):
+     · `abajo` (from the factory): at the foot of the screen, as KWin's toplevel panel, and KWin moves the window up (or shortens it) so that
+       it is not under it, as on a phone; one at full screen it does not touch, and the keyboard goes over it (KWin's overlay layer, above
+       the full screen ones);
+     · `campo`: next to the field, as KWin's overlay panel, which KWin puts under the line being written (above it if it does not fit) and
+       moves with the cursor (inputpanelv1window.cpp, resetPosition). It takes the panel's left edge from the cursor, so the surface is as
+       wide as the screen and transparent, with the keyboard in its middle and only that taking clicks. It depends on the cursor's rectangle
+       the program gives: MEASURED on Rodolfo's desktop, in his browser on GitHub, right 2 of 5 times, 1 over the field and 1 off the screen
+       (with GitHub's filter list open). Hence at the foot from the factory */
   bool overlay = false;
   float surfW = 0.0f, surfH = 0.0f, offX = 0.0f, offY = 0.0f;
   double scale = 1.0;
@@ -295,6 +302,9 @@ struct Kb {
 
   /* timers (seconds of the steady clock; < 0, none) */
   double showAt = -1.0, hideAt = -1.0, litUntil = -1.0, repeatAt = -1.0;
+  /* (the tests) ODYSSEYVK_TECLADO_FOTO=DIR: a screenshot (spectacle) a moment after it comes out, to see where KWin put it */
+  double photoAt = -1.0;
+  int photos = 0;
   /* the key held (by A, the mouse or a finger), since when, and whether it already wrote its other letter */
   int heldKey = -1, heldBy = 0;
   double heldAt = 0.0;
@@ -330,6 +340,12 @@ struct Kb {
       geo = g, surfW = sw, surfH = sh, dirty = true;
       offX = std::round((surfW - geo.w) * 0.5f), offY = overlay ? 4.0f : 0.0f;
     }
+  }
+  /* serve.conf's `teclado_lugar`: next to the field, or (anything else) at the foot */
+  static bool nextToField() {
+    const auto conf = ajuste::leerServeConf();
+    const auto it = conf.find("teclado_lugar");
+    return it != conf.end() && it->second == "campo";
   }
 
   /* ---- talking to KWin ---- */
@@ -378,10 +394,11 @@ struct Kb {
   void show() {
     if (!panel || !comp || !shm || outs.empty()) return;
     language();
-    const bool next = field && textInfo;
+    const bool next = field && textInfo && nextToField();
     if (surf && next != overlay) remove();   /* from the foot to next to the field, or the other way round */
     overlay = next;
-    /* KWin shows its panel at the foot only when allowed, and Y with no field needs it to give a context (it types the keys) */
+    /* KWin shows its panel at the foot only when allowed (a touch screen, or this), and Y with no field needs it to give a context (it types
+       the keys); the one next to the field it shows by itself */
     if (!overlay || !ctx) forceActivate();
     if (!surf) {
       surf = wl_compositor_create_surface(comp);
@@ -402,6 +419,7 @@ struct Kb {
     lit = under = -1;
     hideAt = -1.0;
     if (!shown) note("shown (%s)", overlay ? "next to the text field" : "at the foot");
+    if (std::getenv("ODYSSEYVK_TECLADO_FOTO")) photoAt = nowSec() + 0.8;
     shown = true;
     geo = padkb::Geometry{}, surfW = surfH = 0.0f;
     layout();
@@ -626,15 +644,29 @@ struct Kb {
   /* ---- the timers ---- */
   double nextDeadline() const {
     double t = 1e18;
-    for (double d : {showAt, hideAt, repeatAt}) if (d >= 0.0) t = std::min(t, d);
+    for (double d : {showAt, hideAt, repeatAt, photoAt}) if (d >= 0.0) t = std::min(t, d);
     if (litUntil >= 0.0 && litUntil < 1e17) t = std::min(t, litUntil);
     if (heldKey >= 0 && repeatAt < 0.0 && !heldDone) t = std::min(t, heldAt + padkb::kHold);
     return t;
   }
+  void photo() {
+    const char *dir = std::getenv("ODYSSEYVK_TECLADO_FOTO");
+    if (!dir || !*dir || !shown) return;
+    const std::string path = std::string(dir) + "/teclado-" + std::to_string(++photos) + ".png";
+    note("screenshot %d (hint 0x%x, purpose %u, %zu bytes before the cursor): %s", photos, hint, purpose, before.size(), path.c_str());
+    const pid_t p = ::fork();
+    if (p == 0) {
+      ::unsetenv("WAYLAND_SOCKET");
+      ::setsid();
+      ::execlp("spectacle", "spectacle", "-b", "-n", "-f", "-o", path.c_str(), (char *)nullptr);
+      ::_exit(127);
+    }
+  }
   void timers(double now) {
+    if (photoAt >= 0.0 && now >= photoAt) photoAt = -1.0, photo();
     if (recheck) {
       recheck = false;
-      if (shown && field) show();   /* next to the new field (or at the foot); at the foot KWin is asked again to show it */
+      if (shown && field) show();   /* KWin is asked again to show it; the page that suits the new field */
     }
     if (showAt >= 0.0 && now >= showAt) {
       showAt = -1.0;
@@ -846,7 +878,7 @@ struct Kb {
     k->hint = hint, k->purpose = purpose;
     if (g_log) note("content type: hint 0x%x, purpose %u", hint, purpose);
     const bool own = !(hint == kHintLatin && purpose == 0);
-    if (own != k->textInfo && k->shown) k->recheck = true;   /* from a game to a text field (or back): next to it, or at the foot */
+    if (own != k->textInfo && k->shown) k->recheck = true;   /* from a game to a text field (or back): the place may change */
     k->textInfo = own;
   }
   static void ctxInvokeAction(void *, zwp_input_method_context_v1 *, uint32_t, uint32_t) {}
@@ -902,6 +934,7 @@ struct Kb {
     }
     ::chmod(path.c_str(), 0600);
     std::snprintf(g_socketPath, sizeof g_socketPath, "%s", path.c_str());
+    std::signal(SIGCHLD, SIG_IGN);   /* the screenshots of the tests: nobody waits for them */
     struct sigaction sa {};
     sa.sa_handler = onTerm;
     sigaction(SIGTERM, &sa, nullptr);

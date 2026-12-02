@@ -1503,6 +1503,21 @@ T = {
 "Espacio": ("Space", "Espace", "Leertaste", "空格", "スペース"),
 "Mayúsculas": ("Shift", "Majuscules", "Umschalt", "大写", "シフト"),
 "Ocultar": ("Hide", "Masquer", "Ausblenden", "隐藏", "隠す"),
+"El botón central abre el hub": ("The central button opens the hub", "Le bouton central ouvre le hub", "Die mittlere Taste öffnet den Hub", "中央按钮打开中心面板", "中央ボタンでハブを開く"),
+"Elegir con A, el de abajo": ("Choose with A, the bottom one", "Choisir avec A, celui du bas", "Mit A wählen, der untere", "用 A（下方的键）选择", "A（下のボタン）で決定"),
+"Elegir con B, el de la derecha": ("Choose with B, the right one", "Choisir avec B, celui de droite", "Mit B wählen, der rechte", "用 B（右边的键）选择", "B（右のボタン）で決定"),
+"Sus botones en el borde derecho": ("Its buttons at the right edge", "Ses boutons sur le bord droit", "Seine Tasten am rechten Rand", "右侧边缘显示其按键", "右端にボタンの案内"),
+"Teclado en pantalla": ("On-screen keyboard", "Clavier à l'écran", "Bildschirmtastatur", "屏幕键盘", "スクリーンキーボード"),
+"Teclado abajo: la ventana sube": ("Keyboard at the bottom: the window moves up", "Clavier en bas : la fenêtre monte", "Tastatur unten: das Fenster rückt hoch", "键盘在底部：窗口上移", "キーボードは下に：ウィンドウが上がる"),
+"Teclado junto a la casilla": ("Keyboard next to the text box", "Clavier à côté du champ", "Tastatur neben dem Feld", "键盘在文本框旁", "キーボードは入力欄の横に"),
+"el teclado sale junto a la casilla": ("the keyboard comes out next to the text box", "le clavier apparaît à côté du champ", "die Tastatur erscheint neben dem Feld", "键盘会出现在文本框旁", "キーボードは入力欄の横に出ます"),
+"el teclado sale abajo y la ventana sube": ("the keyboard comes out at the bottom and the window moves up", "le clavier apparaît en bas et la fenêtre monte", "die Tastatur erscheint unten und das Fenster rückt hoch", "键盘出现在底部，窗口上移", "キーボードは下に出てウィンドウが上がります"),
+"se elige con B, como en Nintendo": ("B chooses, as on Nintendo", "on choisit avec B, comme sur Nintendo", "mit B wird gewählt, wie bei Nintendo", "用 B 选择，像任天堂一样", "Nintendo のように B で決定"),
+"se elige con A": ("A chooses", "on choisit avec A", "mit A wird gewählt", "用 A 选择", "A で決定"),
+"Mando": ("Controller", "Manette", "Controller", "手柄", "コントローラー"),
+"los botones del mando ya no salen en el borde": ("the controller's buttons no longer show at the edge", "les boutons de la manette ne s'affichent plus sur le bord", "die Controller-Tasten erscheinen nicht mehr am Rand", "手柄按键不再显示在边缘", "コントローラーのボタン案内は端に出なくなりました"),
+"los botones del mando salen en el borde derecho": ("the controller's buttons show at the right edge", "les boutons de la manette s'affichent sur le bord droit", "die Controller-Tasten erscheinen am rechten Rand", "手柄按键显示在右侧边缘", "コントローラーのボタン案内が右端に出ます"),
+"Mostrar los botones": ("Show the buttons", "Afficher les boutons", "Tasten anzeigen", "显示按键", "ボタンを表示"),
 }
 
 from traducciones_ru import RU

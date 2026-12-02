@@ -5080,11 +5080,19 @@ void Hud::dibujaPanel(int vw, int vh) {
     for (size_t k = 0; k < st_.menuOpciones.size(); k++) {
       const Rect o{lista.x + 4.0f, yL + 4.0f + (float)k * hOp, lista.w - 8.0f, hOp};
       panelMenuOpc_.push_back(o);
-      if (o.inside(mx_, my_))
+      const bool gris = k < st_.menuGrises.size() && st_.menuGrises[k], redonda = k < st_.menuRedondas.size() && st_.menuRedondas[k];
+      if (o.inside(mx_, my_) && !gris)
         mask9(o, 0, R(6.0f), Hud::canal(pal_.controlHov, 0), Hud::canal(pal_.controlHov, 1), Hud::canal(pal_.controlHov, 2), 1.0f);
       const bool marcada = k < st_.menuMarcadas.size() && st_.menuMarcadas[k];
       const Rect cas{o.x + 8.0f, o.y + (hOp - 18.0f) * 0.5f, 18.0f, 18.0f};
-      if (marcada) {
+      const float alfaO = alfaGlobal_;
+      if (gris || (redonda && !marcada)) alfaGlobal_ *= gris ? 0.35f : 0.55f;   /* the one off, or the other of the pair: grey */
+      if (redonda) {   /* one of a pair: a round mark, with its dot */
+        mask9(cas, 0, 9.0f, marcada ? accent[0] : 0.55f, marcada ? accent[1] : 0.57f, marcada ? accent[2] : 0.62f, 1.0f);
+        mask9({cas.x + 1.75f, cas.y + 1.75f, cas.w - 3.5f, cas.h - 3.5f}, 0, 7.25f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1),
+              Hud::canal(pal_.tarjeta, 2), 1.0f);
+        if (marcada) mask9({cas.x + 5.0f, cas.y + 5.0f, cas.w - 10.0f, cas.h - 10.0f}, 0, 4.0f, accent[0], accent[1], accent[2], 1.0f);
+      } else if (marcada) {
         mask9(cas, 1, 4.0f, accent[0], accent[1], accent[2], 1.0f);
         icono({cas.x + 2.0f, cas.y + 2.0f, 14.0f, 14.0f}, icoPalomita_, 0.07f, 0.06f, 0.10f, 1.0f);
       } else {
@@ -5093,6 +5101,7 @@ void Hud::dibujaPanel(int vw, int vh) {
               Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 1.0f);
       }
       textoCabe(st_.menuOpciones[k], cas.x + 30.0f, o.y + 9.0f, 14.0f, o.w - 46.0f, ink[0], ink[1], ink[2], 1.0f);
+      alfaGlobal_ = alfaO;
     }
     if (st_.previewFps) drawFpsPreview(lista);   /* (v1.38) */
     alfaGlobal_ = alfaM, desplazY_ = despM;
@@ -5192,6 +5201,7 @@ const Hud::Rect &Hud::iconoTesela(int k) const {
     case 7: return icoCubo_;
     case 8: return icoEngranaje_;
     case 9: return icoRayo_;
+    case 10: return icoMando_;   /* (2.0) the controller's settings */
     default: return icoAnillo_;
   }
 }
@@ -5320,6 +5330,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (st_.teselaMenu >= 0)
     for (size_t k = 0; k < panelMenuOpc_.size(); k++)
       if (panelMenuOpc_[k].inside(mx, my)) {
+        if (k < st_.menuGrises.size() && st_.menuGrises[k]) return HitNone;   /* (2.0) off because of another one */
         if (sub) *sub = 2000 + (int)k;
         return HitPanelTesela;
       }
@@ -5817,7 +5828,8 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
       return v;
     }
     if (st_.teselaMenu >= 0 && !panelMenuOpc_.empty()) {
-      for (size_t k = 0; k < panelMenuOpc_.size(); k++) add(panelMenuOpc_[k], HitPanelTesela, 12, -1, 2000 + (int)k);
+      for (size_t k = 0; k < panelMenuOpc_.size(); k++)
+        if (!(k < st_.menuGrises.size() && st_.menuGrises[k])) add(panelMenuOpc_[k], HitPanelTesela, 12, -1, 2000 + (int)k);
       return v;
     }
     if (st_.desplegado >= 0 && !panelDespOpc_.empty()) {
@@ -6250,6 +6262,7 @@ void Hud::drawDeskHints(int vw, int vh) {
   if (st_.padDeskKeyboard) hints.push_back({"Y", idioma::tr("Teclado")});
   hints.push_back({"menu", idioma::tr("Intro")});
   hints.push_back({"guide", idioma::tr("Hub")});
+  hints.push_back({"X", idioma::tr("Mostrar los botones")});   /* it goes after a few seconds; X brings it back */
   /* (Rodolfo: «anclada lateral sirve mejor») a column at the right edge, in the middle of its height: one row per button */
   const float tam = 12.5f, g = 20.0f, gap = 8.0f, row = 34.0f, air = 14.0f, margin = 14.0f;
   float colG = 0.0f, colT = 0.0f;
@@ -6259,12 +6272,17 @@ void Hud::drawDeskHints(int vw, int vh) {
   askPanel_ = {x - 2.0f, y - 2.0f, w + 4.0f, hgt + 4.0f};
   mask9({x, y, w, hgt}, 1, 16.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.90f);
   mask9({x, y, w, hgt}, 2, 16.0f, accent[0], accent[1], accent[2], 0.35f);
+  const float alfa = alfaGlobal_;
   for (size_t i = 0; i < hints.size(); i++) {
     const Hint &h = hints[i];
+    /* with the keyboard up, what is its own goes dim (the keyboard's line says what it does there) */
+    const bool keyboards = h.glyph == "A" || h.glyph == "B" || h.glyph == "X" || h.glyph == "Y" || h.glyph == "menu";
+    alfaGlobal_ = alfa * (st_.padDeskKeyboardUp && keyboards ? 0.35f : 1.0f);
     const float gw = padGlyph(h.glyph, 0.0f, 0.0f, g, false), cy = y + air - 4.0f + row * ((float)i + 0.5f);
     padGlyph(h.glyph, x + air + 0.5f * (colG - gw), cy, g);
     text(h.text, x + air + colG + gap, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.90f);
   }
+  alfaGlobal_ = alfa;
   fuente_ = 0;
 }
 
