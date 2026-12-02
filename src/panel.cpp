@@ -157,6 +157,37 @@ bool Panel::allOutputs(std::vector<PanelState> &todos, std::string *err) {
   return true;
 }
 
+BeamDisplay BeamDisplayWatch::poll(const std::string &connector) {
+  const auto now = std::chrono::steady_clock::now();
+  if (connector != connector_) {
+    connector_ = connector;
+    current_ = {};
+    next_ = now;
+  }
+  if (probe_.valid() && probe_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    const BeamDisplay result = probe_.get();
+    if (requested_ == connector_) current_ = result;
+  }
+  if (!connector.empty() && !probe_.valid() && now >= next_) {
+    requested_ = connector;
+    next_ = now + std::chrono::seconds(5);
+    probe_ = std::async(std::launch::async, [connector] {
+      BeamDisplay result;
+      PanelState state;
+      if (!Panel::query(connector, state)) return result;
+      result.hz = hzOf(state.modeRes);
+      result.refresh = beamRefreshPolicy(state.vrr);
+      for (const auto &output : pantallas::lista()) {
+        if (output.conector != connector) continue;
+        result.digital = pantallas::digitalFlatPanelForBeam(output);
+        break;
+      }
+      return result;
+    });
+  }
+  return current_;
+}
+
 bool Panel::modeSize(const PanelState &st, int modeIndex, double scale, int &w, int &h) {
   std::string res = modeName(st, modeIndex);
   if (res.empty()) res = st.modeRes;

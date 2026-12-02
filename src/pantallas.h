@@ -59,6 +59,15 @@ inline std::string minusculas(std::string s) {
   return s;
 }
 
+inline bool digitalFlatPanelForBeam(const Pantalla &p) {
+  // A digital adapter can retain the tube's model name while advertising a digital input.
+  const std::string name = minusculas(p.nombre);
+  if (name == "x7149a" || name.find("crt") != std::string::npos ||
+      name.find("trinitron") != std::string::npos || name.find("diamondtron") != std::string::npos)
+    return false;
+  return p.edid.size() >= 128 && (static_cast<unsigned char>(p.edid[20]) & 0x80) != 0;
+}
+
 /* which class of display it is, by its maker, its name and its product code (`producto` < 0 = not known): its row of the table,
    and besides those, the 3D monitors that are known but have no row */
 inline Clase clasifica(const std::string &fabricante, const std::string &nombre, int producto = -1) {

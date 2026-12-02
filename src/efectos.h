@@ -73,6 +73,7 @@ Ajustes cargar(const std::string &appid);
    efectos no sirven en videos», «que los efectos para videos sean recordados de forma independiente». Without their file
    they do not take those of all the games: they start with the defaults, off */
 inline const char *const kVideos = "video";
+inline const char *const kDesktop = "desktop";
 /* (v1.18) the video upscaling (reescala.h): an effect of our own, not in the folder. The viewer puts it first in the chain
    with that name; its .fx (reescala_fx.h) is left in the runtime folder and this is its path (empty if it could not be
    written) */

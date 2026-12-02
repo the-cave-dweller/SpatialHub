@@ -2187,7 +2187,7 @@ int cmdAjustes(int argc, char **argv) {
     if (st.pestana == 5 && reloj() - miradaRend >= 1.0) {
       static std::string firmaEfx;
       miradaRend = reloj();
-      std::string f = prefs::firmaEfectos() + prefs::hazAutoFirma();
+      std::string f = prefs::firmaEfectos() + prefs::hazAutoFirma(st);
       if (f != firmaEfx) {
         firmaEfx = std::move(f);
         rellenar();

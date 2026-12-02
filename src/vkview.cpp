@@ -395,6 +395,7 @@ void printTuning(const VkUi &ui, const char *what) {
    detached so that it lives on its own, and pressing the gear again closes it. The pill's gear opens it and, since v0.94,
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
+static std::string g_beamDesktopVrr;
 static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer = nullptr) {
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
@@ -1064,6 +1065,8 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += std::string("hora = ") + hora + "\n";
   s += std::string("visor = ") + ODYSSEYVK_VERSION + "\n";
   s += "viewer_pid = " + std::to_string(::getpid()) + "\n";
+  s += "viewer_output = " + g_pantallaVisor + "\n";
+  s += "beam_desktop_vrr = " + g_beamDesktopVrr + "\n";
   s += std::string("video_profile = ") + (ui.youtube ? "youtube" : "general") + "\n";
   {
     char num[64];
@@ -3299,8 +3302,8 @@ static std::string estadoVentana(const std::string &uuid, bool *viva, WindowMoni
    without the beam. What has to come out (the original's arithmetic): each refresh lights mostly the strip where the beam
    is, and the refreshes' average is the gain times the usual light, EVEN from top to bottom (without bands: «seamless»). It
    stores the first three refreshes as -shaderbeam-K.png */
-static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH, const haz::Ajustes &ajLeido) {
-  haz::Ajustes aj = ajLeido;
+static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH) {
+  haz::Ajustes aj = wv.hazAjustes();
   aj.depura = false;   /* the measurement is of the whole beam: with the debug view half the screen goes without it */
   const float N = wv.hazRefrescos();
   const double hzPanel = wv.hazHzPanel() > 0.0 ? wv.hazHzPanel() : (double)N * aj.hz;   /* (v1.25) */
@@ -3547,6 +3550,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   g_hzPanel = hz > 0 ? (double)hz : 0.0;
   std::printf("[pantalla] %s %dx%d@%d Hz\n", glfwGetMonitorName(mon), W, H, hz);
   g_pantallaVisor = glfwGetMonitorName(mon);
+  g_beamDesktopVrr = rig.panelApplied && rig.saved.name == g_pantallaVisor ? rig.saved.vrr : std::string();
+  const BeamRefreshPolicy desktopRefresh = beamRefreshPolicy(g_beamDesktopVrr);
+  BeamDisplayWatch beamDisplay;
+  bool beamNeedsRefresh = true;
+  if (kind == SourceKind::Capture) beamDisplay.poll(g_pantallaVisor);
 
   /* the app_id, said by us (v1.11): without this KWin takes it from /proc/<pid>/exe, and with `setcap` on the binary the
      process cannot be read (not dumpable). MEASURED 26 Nov: the service did not find the viewer's window, did not lower the
@@ -5020,7 +5028,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     wv.efectos().ajustar({});
     wv.ponerVista(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
     wv.ponerZonaHaz({});
-    wv.ponerHaz({}, hz);
+    beamNeedsRefresh = true;
     wv.setMediaFuente(false);
     wv.setVerProfundidad(false);
     wv.setConverter(0.0f, (float)desk3d::kPlane, false);
@@ -6654,33 +6662,31 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        framegen, asegurate de que sirva») */
     {
       static double tHaz = -1.0;
-      if (glfwGetTime() - tHaz >= 0.5) {
+      if (beamNeedsRefresh || glfwGetTime() - tHaz >= 0.5) {
+        beamNeedsRefresh = false;
         tHaz = glfwGetTime();
         static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
         const bool esVideoHaz = !forzado && ui.esJuego == 0;
         ui.hud.state().effectsButton = !opts.desktop && !opts.noHud && kind == SourceKind::Capture && ui.esJuego >= 0;
-        const bool esJuego = forzado || ui.esJuego == 1 || esVideoHaz;   /* «there is someone to read the beam for» */
-        const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
+        const bool mediaHaz = !opts.desktop && (forzado || ui.esJuego == 1 || esVideoHaz);
+        const bool useBeamProfile = mediaHaz || opts.desktop;
+        const std::string app = opts.desktop ? std::string(efectos::kDesktop)
+                                : forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                         : (esVideoHaz ? std::string(efectos::kVideos) : ui.appJuego);
         static long long firmaHaz = -2;
-        static haz::Ajustes hazLeido;
-        const long long f = esJuego ? efectos::firma(app) : -1;
-        if (f != firmaHaz) {
+        static std::string lastBeamApp;
+        static haz::Ajustes beamProfile;
+        const long long f = useBeamProfile ? efectos::firma(app) : -1;
+        if (f != firmaHaz || app != lastBeamApp) {
           firmaHaz = f;
-          hazLeido = esJuego ? efectos::cargar(app).haz : haz::Ajustes{};
+          lastBeamApp = app;
+          beamProfile = useBeamProfile ? efectos::cargar(app).haz : haz::Ajustes{};
         }
-        {
-          const int antesHaz = g_hazPedido;
-          g_hazPedido = esJuego ? (hazLeido.puesto ? 1 : 0) : (ui.esJuego < 0 ? -1 : 0);
-          if (g_hazPedido != antesHaz) {
-            fgVideoMirado = -10.0;   /* so that the videos' frame generation finds out right away (it does not go with the beam) */
-            if (esJuego)
-              std::printf("[haz] ShaderBeam %s (%s): %s a %.0f Hz, ganancia %.2f, gamma %.2f\n", hazLeido.puesto ? "puesto" : "apagado",
-                          esVideoHaz ? "los de los videos" : "los del juego", hazLeido.modo == haz::BfiSimple ? "BFI simple" : "haz del CRT",
-                          (double)hazLeido.hz, (double)hazLeido.ganancia, (double)hazLeido.gamma);
-            std::fflush(stdout);
-          }
-        }
+        const BeamDisplay display = beamDisplay.poll(g_pantallaVisor);
+        const bool variableRefresh = display.variable() || desktopRefresh == BeamRefreshPolicy::Variable;
+        const haz::Ajustes hazLeido = beamProfile.forOutput(useBeamProfile && display.defaultOn(), variableRefresh);
+        // Automatic CRT consumes one panel refresh per cycle, so it can take every generated frame.
+        g_hazPedido = mediaHaz ? (hazLeido.puesto && !hazLeido.followsOutput() ? 1 : 0) : (ui.esJuego < 0 ? -1 : 0);
         /* ODYSSEYVK_SHADERBEAM_HZ_PANEL=165 (workshop): the panel's Hz for the beam, to measure it in the separate
            compositor (which goes at its own) with the G90XF's arithmetic */
         static const double kHzPanelHaz = [] {
@@ -6694,6 +6700,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         } else if (hazLeido.puesto && hazLeido.followsOutput()) {
           if (const GLFWvidmode *activeMode = glfwGetVideoMode(mon); activeMode && activeMode->refreshRate > 0)
             g_hzPanel = activeMode->refreshRate;
+          if (display.hz > 0.0 && std::abs(display.hz - g_hzPanel) < 1.0) g_hzPanel = display.hz;
 #ifdef HAVE_WAYLAND_WM
           // The Wayland mode event carries millihertz. GLFW rounds it to whole hertz.
           if (monitorVentanas(ui)) {
@@ -6702,7 +6709,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
 #endif
         }
-        wv.ponerHaz(hazLeido, g_hzPanel);
+        ui.hud.state().crtAutoHz = hazLeido.puesto && hazLeido.followsOutput() ? g_hzPanel : 0.0;
+        if (wv.ponerHaz(hazLeido, g_hzPanel)) ui.inputChanged = true;
       }
     }
 
@@ -7574,7 +7582,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_OPENCV
     if (rastreoVivo) algoNuevo = true;
 #endif
-    if (wv.hazPuesto()) algoNuevo = true;   /* (v1.18) ShaderBeam paints a different strip on each refresh of the panel */
+    if (wv.hazPuesto() && (!wv.hazAjustes().followsOutput() || wv.hazDepura())) algoNuevo = true;
     if (!opts.alwaysRender && kind == SourceKind::Capture && !algoNuevo &&
         now - ultimoPresente < 1.0 / 30.0)
       continue;
@@ -8816,7 +8824,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             }
           }
           fgAutoPaso(ui, ahoraA, (double)hz);
-          /* (v1.18) ShaderBeam and the game's frame generation do not go together. Rodolfo: «si shaderbeam no sirve con
+          /* (v1.18) Multi-refresh CRT and BFI cannot present all of the game's generated frames. Rodolfo: «si shaderbeam no sirve con
              generacion de cuadros, que se desactive la generacion al encenderlo y se reactive al apagarlo, y que salga una
              notificacion que mencione que no se pueden usar a la vez». The beam takes one frame of the game for each
              refresh of its CRT (60 per second, say): the extra generated ones never come out, and those that do are out of
@@ -8862,7 +8870,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                 ui.extraHasta = glfwGetTime() + 7.0;
               }
               ui.inputChanged = true;
-              std::printf("[haz] ShaderBeam off: the frame generation of %s %s\n", fg.exe.c_str(),
+              std::printf("[haz] ShaderBeam no longer blocks frame generation for %s: it %s\n", fg.exe.c_str(),
                           !wanted ? "stays off, as this game was left" : vuelve ? "is on again" : ("could not be turned on again: " + errH).c_str());
               std::fflush(stdout);
             }
@@ -10036,7 +10044,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          leaves it as before (each frame, as soon as it arrives) */
       {
         static const bool kPeliPaso = !(entornoOdyssey("ODYSSEYVK_PELI_PASO") && entornoOdyssey("ODYSSEYVK_PELI_PASO")[0] == '0');
-        const bool quiere = ui.peli && kPeliPaso && g_cadencia.pelicula && !wv.hazPuesto();
+        const bool quiere = ui.peli && kPeliPaso && g_cadencia.pelicula && (!wv.hazPuesto() || wv.hazAjustes().followsOutput());
         const bool antes = g_paso.activo, anclAntes = g_paso.anclado();
         if (quiere) g_paso.poner(now, g_cadencia.fps, g_peliHz.puesto ? g_peliHz.hz : (double)hz);
         else if (g_paso.activo) g_paso.quitar();
@@ -10050,7 +10058,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static EyePose ojoDibujado{};
       static double ultimoDibujo = -1.0;
       static bool peliAntes = false;
-      if (ui.peli && !wv.hazPuesto()) {
+      if (ui.peli && (!wv.hazPuesto() || (wv.hazAjustes().followsOutput() && !wv.hazDepura()))) {
         const EyePose ojo = ui.ojoBase;
         const bool cabeza = std::fabs(ojo.x - ojoDibujado.x) > 0.05 || std::fabs(ojo.y - ojoDibujado.y) > 0.05 || std::fabs(ojo.z - ojoDibujado.z) > 0.4;
         /* (a new depth map does not draw on its own: it comes out with the video's next frame, at most 42 ms later;
@@ -10245,13 +10253,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (kind == SourceKind::Test && !testPx.empty())
           glPngSave(opts.dumpPath + "-origen.png", fbW, fbH, testPx.data());
         if (!wv.hazPuesto() && wv.hazEncendido()) std::printf("[shaderbeam] the beam was waiting for the pace (or aside): not measured\n");
-        if (wv.hazPuesto()) {   /* (v1.18) ShaderBeam: the measurement of its refreshes */
-          static const char *forzadoHaz = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
-          /* (v1.18) over a video, the videos' settings: the measurement was made with the game's (none: the beam off) */
-          const std::string appHaz = forzadoHaz ? (std::string(forzadoHaz) == "todos" ? std::string() : std::string(forzadoHaz))
-                                                : (ui.esJuego == 0 ? std::string(efectos::kVideos) : ui.appJuego);
-          medirHaz(wv, opts.dumpPath, fbW, fbH, efectos::cargar(appHaz).haz);
-        }
+        if (wv.hazPuesto()) medirHaz(wv, opts.dumpPath, fbW, fbH);
 #ifdef HAVE_CAPTURE
         if (kind == SourceKind::Capture)
           std::printf("[captura] fotogramas recibidos del compositor: %llu · %s\n",
