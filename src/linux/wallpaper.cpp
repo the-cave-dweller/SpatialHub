@@ -521,11 +521,14 @@ std::string joined(const std::vector<std::string> &v) {
 }  // namespace
 
 std::string packageManager() {
-  if (!env("ODYSSEYVK_PAQUETES").empty()) return env("ODYSSEYVK_PAQUETES") == "no" ? std::string() : env("ODYSSEYVK_PAQUETES");   /* tests */
-  if (fs::exists("/run/ostree-booted") || inPath("steamos-readonly")) return {};
-  for (const char *m : {"pacman", "apt-get", "dnf", "zypper"})
-    if (inPath(m)) return std::string(m) == "apt-get" ? "apt" : m;
-  return {};
+  static const std::string found = [] {   /* once: it does not change while the program runs */
+    if (!env("ODYSSEYVK_PAQUETES").empty()) return env("ODYSSEYVK_PAQUETES") == "no" ? std::string() : env("ODYSSEYVK_PAQUETES");   /* tests */
+    if (fs::exists("/run/ostree-booted") || inPath("steamos-readonly")) return std::string();
+    for (const char *m : {"pacman", "apt-get", "dnf", "zypper"})
+      if (inPath(m)) return std::string(m) == "apt-get" ? std::string("apt") : std::string(m);
+    return std::string();
+  }();
+  return found;
 }
 
 XJob xJob() {
@@ -543,9 +546,16 @@ std::vector<std::string> xOurs() {
 }
 
 int xRecordings() {
-  int n = 0;
+  /* counted again only when the folder changed (a file in or out): the panel asks each time it fills its rows */
+  static long long stamp = -1;
+  static int n = 0;
+  struct stat st {};
+  const std::string dir = recordsDir();
+  const long long now = ::stat(dir.c_str(), &st) == 0 ? (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec : 0;
+  if (now == stamp) return n;
+  stamp = now, n = 0;
   std::error_code ec;
-  for (auto it = fs::directory_iterator(recordsDir(), ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+  for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
     if (it->path().extension() == ".mp4" && saverName(it->path().stem().string())) n++;
   return n;
 }

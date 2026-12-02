@@ -29,7 +29,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   `environment` y `displays` dan lo mismo, línea a línea, que `volver`, `entorno` y `pantallas`. `update` y `uninstall`
   no se ejecutaron aquí (instalan y quitan del sistema): pasan por la misma tabla.
 
-## Rama `retro-toasters` (sin subir): los tostadores retro, un dibujo propio; y XScreenSaver se descarga y se quita
+## Rama `retro-toasters` (sin subir): los tostadores retro, un dibujo propio; XScreenSaver se descarga y se quita; y el bloqueo de KDE, conectado
 
 - Rodolfo: «aquí hay un flying toaster que puedes usar en vez del 2D que tienes», el de `torunar/flying-toasters-xscreensaver`.
   **No se usa**. Su tostador es el dibujo de After Dark: sus cuatro cuadros son idénticos, punto a punto (4096 de 4096), al
@@ -82,6 +82,32 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     HOME (borra la grabación de prueba y no llama a `pkexec`), y `ctl hud` con los dos casos: sin instalar sale **Descargar**,
     y con uno grabado sale **Quitar**. SIN PROBAR: instalar y quitar de verdad (piden tu clave y cambian el sistema: es cosa
     tuya), y los nombres de paquete de Fedora y openSUSE, que salen de su documentación y no se han visto en esas distribuciones.
+- **El bloqueo y el apagado de pantalla de KDE, conectados con el salvapantallas.** Rodolfo: «recuerda que eres un runtime, tu
+  gestionas o corriges el bloqueo de kde en base a lo que necesites», «Sí, después», «tambien añade opcion de tiempo de bloqueo
+  que cambie la de kde, u opcion de no bloquearse» y «si mi usuario le indica a la herramienta que quiere que la pantalla se
+  apague en 15 minutos y kde tiene que en 78, la herramienta debe ajustar kde a esos 15, deben conectar sus valores».
+  - Lo que pasaba: KDE, de fábrica, a los 5 minutos sin usar el equipo **bloquea y atenúa la pantalla**, y a los 10 la apaga
+    (con corriente; MEDIDO en la biblioteca de PowerDevil: 300, 600 y 900 s, este último para suspender). Es justo cuando sale
+    el salvapantallas, que también viene a los 5: el bloqueo lo tapaba.
+  - En Fondos → Salvapantallas hay **«Bloqueo»** y **«Apagar la pantalla»**. Valen para toda la sesión y tienen **el mismo
+    valor que los ajustes de KDE**: muestran el de KDE aunque no esté en la lista (78 min sale tal cual), y al elegir uno se
+    cambia en KDE (`kscreenlockerrc` y `powerdevilrc`, con `kwriteconfig6`, y KDE lo relee al momento). **«Nunca»** hace que
+    KDE no se bloquee o no apague la pantalla. Los minutos que llegarían antes que el salvapantallas salen en gris.
+  - Primero el salvapantallas y después lo demás. Si en KDE algo (el bloqueo, la atenuación o el apagado) llega antes o a la
+    vez que el primer salvapantallas encendido, el servicio lo corre a después: el bloqueo y el apagado a los siguientes
+    minutos de la lista (con el salvapantallas a los 5, a los 10), y la atenuación a un minuto antes de que se apague la
+    pantalla. Apunta lo que había y lo devuelve cuando ya no hace falta: al apagar el salvapantallas o Fondos, y al
+    desinstalar. Lo que el usuario cambie en KDE o en el panel se respeta y no se devuelve. Lo mira al cambiar algo y cada
+    medio minuto, y solo escribe cuando hay que mover algo. KDE sigue bloqueando y apagando por sí mismo.
+  - Optimizado («recuerda optimizar»): lo de KDE se vuelve a leer solo si cambió alguno de sus archivos, `kwriteconfig6` y el
+    gestor de paquetes se buscan una vez, las grabaciones se cuentan solo si cambió su carpeta y las pantallas del panel se
+    miran cada dos segundos como mucho.
+  - PROBADO: `tools/prueba_screensavers.cpp` (leer sus archivos, solo con corriente; el 78 en su sitio; qué se mueve con el
+    salvapantallas a los 5 y que sin él no se mueve nada). Con el `kwriteconfig6` real en un HOME aparte: de fábrica 5/5/10;
+    con el salvapantallas a los 5, el bloqueo pasa a 10 y la atenuación a 9; elegir 15 en el panel deja 15 en KDE; «Nunca» en
+    el apagado lo apaga en KDE; al apagar el salvapantallas vuelve la atenuación a 5 y el 15 se queda. Y `ctl hud` con KDE en
+    78 min. SIN PROBAR en tu sesión: que KDE lo relea al momento por D-Bus (en el HOME aparte no hay sesión) y verlo de verdad
+    tras los minutos. Solo se tocan los valores con corriente: los de batería de un portátil, no.
 
 ## Sale con la 2.0 (era la rama `gamescope-pantalla`): gamescope a la resolución del monitor, sin reescalar
 
