@@ -952,6 +952,7 @@ private:
   Rect icoAdelante_;   /* (1.98) and → */
   Rect icoShift_, icoBorrar_, icoIntro_, icoChevronIzq_, icoChevronDer_;   /* (2.0) the on-screen keyboard's keys */
   Rect icoPuntero_, icoPunteroBorde_;   /* (2.0) the desktop's arrow and its edge, for the cursor's choice */
+  Rect icoJoya_, icoJoyaLuz_, icoJoyaBorde_;   /* (2.0) and the hub's (cursor3d.h): the jewel, its lit facet and its edge */
   float padGlyph(const std::string &glyph, float x, float cy, float g, bool draw = true);   /* (2.0) a controller button (A, LB, menu...): its width */
   Rect icoGlowLying_, icoGlowStanding_;   /* (1.98) the soft light of the edges' notices */
   float fgAlto_ = 0.0f;   /* (1.98) how tall the frame generation menu is, open or not */

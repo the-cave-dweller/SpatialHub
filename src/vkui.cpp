@@ -1,5 +1,6 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
 #include "vkui.h"
+#include "cursor3d.h"   /* (2.0) the hub cursor's outline, for its picture in Ajustes */
 #include "edge_scroll.h"
 #include "games_order.h"
 #include "panel_layout.h"
@@ -708,6 +709,12 @@ bool Hud::buildAtlas(std::string *err) {
       };
       dibujo([&](float x, float y) { return flecha(x, y); }, &icoPuntero_);
       dibujo([&](float x, float y) { return flecha(x, y) - 3.0f; }, &icoPunteroBorde_);
+      /* and the hub's (cursor3d.h, its very outline; Rodolfo: «en el preview del del hub no se parece el cursor, es como el del sistema pero
+         azul»): the jewel, its lit facet (the upper right one, to the ridge from the tip) and its dark edge; 46 points long from (9, 9) */
+      auto joya = [&](float x, float y) { return cursor3d::distance((x - 9.0f) / 46.0f, (y - 9.0f) / 46.0f) * 46.0f; };
+      dibujo([&](float x, float y) { return joya(x, y); }, &icoJoya_);
+      dibujo([&](float x, float y) { return std::max(joya(x, y), -((x - 9.0f) - (y - 9.0f)) * 0.7071f); }, &icoJoyaLuz_);
+      dibujo([&](float x, float y) { return joya(x, y) - 2.6f; }, &icoJoyaBorde_);
     }
     /* (1.98) the soft light of the edges' notices: full along the middle of its length and fading at its two ends, and from its centre line
        outwards. Not a stroke but a light, so its values are the light's; one lying down and one standing up */
@@ -4380,11 +4387,16 @@ void Hud::dibujaPanel(int vw, int vh) {
               mask9({p.x + 1.0f, p.y + 1.0f, 18.0f, 18.0f}, 0, 9.0f, 0.0f, 0.0f, 0.0f, 0.45f * lit);
               mask9({p.x + 3.5f, p.y + 3.5f, 13.0f, 13.0f}, 0, 6.5f, 1.0f, 1.0f, 1.0f, 0.96f * lit);
               mask9({p.x + 7.0f, p.y + 7.0f, 6.0f, 6.0f}, 0, 3.0f, accent[0], accent[1], accent[2], lit);
-            } else {
+            } else if (k == 0) {
               icono(p, icoPunteroBorde_, 0.03f, 0.035f, 0.05f, 0.95f * lit);
-              if (k == 0) icono(p, icoPuntero_, 1.0f, 1.0f, 1.0f, lit);
-              else icono(p, icoPuntero_, std::min(1.0f, accent[0] * 1.15f + 0.08f), std::min(1.0f, accent[1] * 1.15f + 0.08f),
-                         std::min(1.0f, accent[2] * 1.15f + 0.08f), lit);
+              icono(p, icoPuntero_, 1.0f, 1.0f, 1.0f, lit);
+            } else {   /* the jewel: the shaded facet in the mode's colour, the lit one towards white (as cursor3d::draw) */
+              const Rect q{p.x - 1.0f, p.y - 1.0f, 22.0f, 22.0f};
+              icono(q, icoJoyaBorde_, 0.03f, 0.035f, 0.05f, 0.95f * lit);
+              icono(q, icoJoya_, accent[0] * 0.80f, accent[1] * 0.80f, accent[2] * 0.80f, lit);
+              float luz[3];
+              for (int c = 0; c < 3; c++) luz[c] = std::min(1.0f, accent[c] * 1.30f + 0.30f * 0.55f * (1.0f - accent[c]));
+              icono(q, icoJoyaLuz_, luz[0], luz[1], luz[2], lit);
             }
           }
           text(it.opciones[k], o.x + pic + (o.w - pic) * 0.5f, o.y + 5.5f, 13.5f, sobreAc ? tinta[0] : ink[0], sobreAc ? tinta[1] : ink[1],
