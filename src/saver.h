@@ -8,8 +8,8 @@
 #include <string>
 #include <vector>
 
-/* `odysseyvk screensaver --output X [--try | --preview]`: until it is told to end (SIGTERM); with --try, until the user comes back; with --preview, over the
-   settings panel, taking what is changed there as it goes */
+/* `odysseyvk screensaver --output X [--try | --preview]`: until it is told to end (SIGTERM); with --try, until the user comes back; with --preview, under the
+   settings panel, which is in its column (Fondos' «Vista previa»), taking what is changed there as it goes */
 int cmdSaver(int argc, char **argv);
 
 /* starts and ends them when the computer is not used, in a thread of the service */

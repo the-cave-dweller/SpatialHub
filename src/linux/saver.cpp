@@ -107,7 +107,9 @@ struct Window {
   static void button(void *, wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t) {}
   static void axis(void *, wl_pointer *, uint32_t, uint32_t, wl_fixed_t) {}
 
-  bool open(const std::string &connector, bool covering, std::string *err) {
+  /* `under`: (2.0) the panel's preview, under the panel (it is in the overlay layer) and with the mouse of its own part, so that nothing hidden
+     under it is clicked by mistake */
+  bool open(const std::string &connector, bool covering, std::string *err, bool under = false) {
     static const wl_registry_listener kRegistry = {global, gone};
     static const zwlr_layer_surface_v1_listener kLayer = {configure, layerClosed};
     static const wl_pointer_listener kPointer = {enter, leave, motion, button, axis, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
@@ -128,13 +130,14 @@ struct Window {
     if (!on || on->w <= 0) return fail("no screen is called like that");
     covers = covering;
     surface = wl_compositor_create_surface(compositor);
-    layer = zwlr_layer_shell_v1_get_layer_surface(shell, surface, on->obj, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "spatialhub-screensaver");
+    layer = zwlr_layer_shell_v1_get_layer_surface(shell, surface, on->obj, under ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "spatialhub-screensaver");
     zwlr_layer_surface_v1_add_listener(layer, &kLayer, this);
     zwlr_layer_surface_v1_set_anchor(layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
     zwlr_layer_surface_v1_set_size(layer, 0, 0);
     zwlr_layer_surface_v1_set_exclusive_zone(layer, -1);
     zwlr_layer_surface_v1_set_keyboard_interactivity(layer, 0);
-    if (covers && seat) {   /* it covers everything: without the cursor over it */
+    if (under) {            /* the whole of it takes the mouse, with the usual cursor */
+    } else if (covers && seat) {   /* it covers everything: without the cursor over it */
       pointer = wl_seat_get_pointer(seat);
       if (pointer) wl_pointer_add_listener(pointer, &kPointer, nullptr);
     } else {                /* the mouse is of what there is underneath */
@@ -430,7 +433,7 @@ int cmdSaver(int argc, char **argv) {
       return 3;
     }
     Window win;
-    if (!win.open(output, covers, &err)) {
+    if (!win.open(output, covers, &err, preview)) {
       std::fprintf(stderr, "[screensaver] %s\n", err.c_str());
       return 1;
     }

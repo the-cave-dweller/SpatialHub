@@ -20,5 +20,10 @@ inline std::string overVideo(const std::string &own, const std::string &old) { r
 inline std::string overGame(const std::string &own, const std::string &old) {
   return known(own) ? own : old == kNormal ? kNormal : kHigh;
 }
+/* (2.0) and Full 3D mode's, which presents the whole desktop of the 3D monitor: real time (Rodolfo: «que full3d mode tenga prioridad tiempo
+   real»), unless both were taken off, which is also when install.sh does not give the permission */
+inline std::string overDesk(const std::string &video, const std::string &game, const std::string &old) {
+  return overVideo(video, old) == kNormal && overGame(game, old) == kNormal ? kNormal : kRealTime;
+}
 
 }  // namespace priority

@@ -2745,6 +2745,21 @@ bool placeOverDesktop(RegionEntrada *re, int x, int y) {
 #endif
 }
 
+/* (2.0) back to where the screen starts, when KWin moved it (desk3d::Session::misplaced). The same place again is not heard: KWin moves the
+   window only when the place it is told changes. So it goes one point off and back, in the same breath */
+bool placeAgain(RegionEntrada *re, int x, int y) {
+#if defined(HAVE_WAYLAND_WM) && defined(HAVE_PLASMA_SHELL)
+  if (!re->place) return false;
+  org_kde_plasma_surface_set_position(re->place, x, y + 1);
+  org_kde_plasma_surface_set_position(re->place, x, y);
+  if (struct wl_display *dpy = glfwGetWaylandDisplay()) wl_display_flush(dpy);
+  return true;
+#else
+  (void)re, (void)x, (void)y;
+  return false;
+#endif
+}
+
 void abrirRegionEntrada(GLFWwindow *win, RegionEntrada *re) {
 #ifdef HAVE_WAYLAND_WM
   if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) return;  /* viewer on X11: there are no regions there */
@@ -6645,6 +6660,14 @@ int runViewerVk(const ViewerOpts &opts, SourceKind kind) {
     bool algoNuevo = newSource || ui.inputChanged;
 #ifdef HAVE_CAPTURE
     if (opts.desktop) {   /* (2.0) Full 3D mode: where its windows are now */
+      /* our own window, where the screen starts: what is woven is only where it is clicked if it is there */
+      static double placedAt = -10.0;
+      int toX = 0, toY = 0;
+      if (overDesktop && desk.misplaced(toX, toY) && now - placedAt > 2.0) {
+        placedAt = now;
+        if (placeAgain(&ui.region, toX, toY)) std::printf("[full3d] our window was moved: back to %d,%d\n", toX, toY);
+        std::fflush(stdout);
+      }
       static std::vector<uint8_t> deskMap;
       int dw = 0, dh = 0;
       std::string e2;

@@ -4591,6 +4591,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
        preview ticked (the column and the labels on each side of the line) */
     hud.state().vistaEnVivo = std::getenv("ODYSSEYVK_HUD_VISTA_EN_VIVO") != nullptr;
     hud.state().vistaEfectos = std::getenv("ODYSSEYVK_HUD_VISTA_PREVIA") != nullptr;
+    hud.state().vistaFondos = std::getenv("ODYSSEYVK_HUD_VISTA_FONDOS") != nullptr;   /* (2.0) and Fondos', with ODYSSEYVK_HUD_PANEL=6 */
     /* (v1.18) ODYSSEYVK_HUD_APLICAR=id|sub|frac;...: those hits on the panel before painting it (what a click would do) */
     if (const char *ap = std::getenv("ODYSSEYVK_HUD_APLICAR")) {
       std::string todo = ap, uno;
@@ -4663,7 +4664,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
           hud.state().items[k].gris = !jA || ids[k] != std::string("juego:") + jA;
         }
     }
-    hud.state().pie = pieCaptura.empty() ? std::string(idioma::tr("se aplica desde el siguiente vídeo")) : pieCaptura;
+    /* (2.0) Fondos is seen at once: there it says nothing (Rodolfo: «si los muestra en tiempo real no aplica el mensaje de se aplica en el sig video») */
+    hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 ? std::string() : std::string(idioma::tr("se aplica desde el siguiente vídeo"));
     hud.state().version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
     if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co);
     /* ODYSSEYVK_HUD_COPIADO=1 (v1.14): the Copiar button of Juegos' footer just clicked («Copiado») */
@@ -5805,10 +5807,11 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
                                : modoPedido;
   /* (v1.68) real time over a video, high over a game, unless the user changed it (priority_choice.h). It is not the same as `video`
      (that chooses the network, and goes by the window's app id): a native Linux game is a game here. The forced overlay of the desktop
-     goes as over a game */
-  const std::string wanted = !pila       ? std::string(priority::kNormal)
-                             : overGame  ? priority::overGame(pila->priorityGame, pila->oldPriority)
-                                         : priority::overVideo(pila->priorityVideo, pila->oldPriority);
+     goes as over a game; (2.0) Full 3D mode's, in real time */
+  const std::string wanted = !pila                    ? std::string(priority::kNormal)
+                             : escritorio && g_full3d ? priority::overDesk(pila->priorityVideo, pila->priorityGame, pila->oldPriority)
+                             : overGame               ? priority::overGame(pila->priorityGame, pila->oldPriority)
+                                                      : priority::overVideo(pila->priorityVideo, pila->oldPriority);
   pid_t pid = ::fork();
   if (pid != 0) return pid;
   /* `escritorio = true` is the overlay FORCED over the monitor's desktop: there is no video window to capture (capturing

@@ -4808,8 +4808,12 @@ static std::string saverName(const std::string &id) {
   const auto it = k.find(id);
   return it == k.end() ? id : std::string(idioma::tr(it->second));
 }
-/* the screen saver out to be seen now: live, over the panel, or covering it until the user comes back */
+/* (2.0) the screen saver out to be seen while Fondos' «Vista previa» is ticked: under the panel, which goes to its column, and changing with what is
+   chosen (saver.cpp, --preview). Before, a button brought it over the panel, or covering it until the mouse moved, and it had to be taken away by
+   hand: «la vista previa de los fondos no es practica, y se queda dentro del hub, uno tiene que cerrarlo» */
 static pid_t g_saverShown = 0;
+static std::string g_saverOn;          /* the monitor it is out on */
+static double g_saverTried = -10.0;   /* when it was started: one that ended by itself is not started again at once */
 static bool saverShown() {
   if (g_saverShown > 0 && ::waitpid(g_saverShown, nullptr, WNOHANG) != 0) g_saverShown = 0;
   return g_saverShown > 0;
@@ -4817,14 +4821,40 @@ static bool saverShown() {
 static void hideSaver() {
   if (saverShown()) ::kill(g_saverShown, SIGTERM);
 }
-static void showSaver(const std::string &connector, const screensavers::Choice &c) {
-  const bool covers = screensavers::isVideo(c) || screensavers::behindOf(c) != screensavers::kWindows;
-  std::vector<std::string> a = {"odysseyvk", "screensaver", "--output", connector, covers ? "--try" : "--preview"};
+static void showSaver(const std::string &connector) {
+  std::vector<std::string> a = {"odysseyvk", "screensaver", "--output", connector, "--preview"};
   std::vector<char *> v;
   for (std::string &s : a) v.push_back(s.data());
   v.push_back(nullptr);
   pid_t p = 0;
-  if (posix_spawn(&p, rutaProgramaPrincipal().c_str(), nullptr, nullptr, v.data(), environ) == 0) g_saverShown = p;
+  if (posix_spawn(&p, rutaProgramaPrincipal().c_str(), nullptr, nullptr, v.data(), environ) == 0) g_saverShown = p, g_saverOn = connector;
+}
+/* what it needs is there: the scene downloaded, the original recorded, the video chosen (or, for «El vídeo del fondo», a video as wallpaper) */
+static bool saverReady(const screensavers::Choice &s, bool wallVideo) {
+  const bool isX = s.mode == screensavers::kX, isVid = s.mode == screensavers::kVideo, isWall = s.mode == screensavers::kWallpaper;
+  if (!s.on) return false;
+  if (isX) return !wallpaper::recorded(s.file).empty();
+  if (isVid) return !s.file.empty();
+  if (isWall) return wallVideo;
+  return screensavers::here(s.mode);
+}
+static bool saverReadyOn(const std::string &connector) {
+  if (connector.empty()) return false;
+  const std::string key = pantallas::keyOf(connector);
+  const wallpaper::Choice w = wallpaper::of(key);
+  return saverReady(screensavers::of(key), w.on && w.mode == wallpaper::kVideo);
+}
+bool saverPreviewOn() { return !g_wallConnector.empty() && screensavers::of(pantallas::keyOf(g_wallConnector)).on; }
+void saverPreview(bool on) {
+  const bool shown = saverShown();
+  if (!on || (shown && g_saverOn != g_wallConnector)) {   /* off, or the monitor chosen in the top bar changed */
+    hideSaver();
+    return;
+  }
+  const double now = relojEfx();
+  if (shown || g_wallConnector.empty() || now - g_saverTried < 3.0 || !saverReadyOn(g_wallConnector)) return;
+  g_saverTried = now;
+  showSaver(g_wallConnector);
 }
 /* the list of videos of the folder, the folder itself and YouTube: of the wallpaper and of the screen saver */
 static void videoRows(const std::function<void(Hud::ItemPanel, const std::string &)> &put, const std::string &chosen, const char *id) {
@@ -4877,6 +4907,20 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     s.tipo = Hud::ItemPanel::Seccion, s.talCual = true, s.rotulo = name;
     put(s, "");
   };
+  /* (2.0) the preview's checkbox, at the top as Efectos' (panel_ajustes.cpp puts the panel in its column and starts it): only with the screen saver on */
+  const screensavers::Choice saverNow = g_wallConnector.empty() ? screensavers::Choice{} : screensavers::of(pantallas::keyOf(g_wallConnector));
+  if (saverNow.on && st.marco && !st.marcoVentana) {
+    const bool previa = st.vistaFondos;
+    Hud::ItemPanel see;
+    see.tipo = Hud::ItemPanel::Interruptor, see.rotulo = idioma::tr("Vista previa");
+    see.valor = previa, see.centrado = !previa;
+    see.apagado = !previa && !saverReady(saverNow, c.on && c.mode == wallpaper::kVideo);
+    if (previa) see.nota = idioma::tr("El salvapantallas en el resto de la pantalla, con lo que cambies aquí");
+    see.ayuda = see.apagado ? std::string(idioma::tr("Elige antes qué sale, y descárgalo si hace falta"))
+                            : std::string(idioma::tr("La lista a un lado y el salvapantallas en el resto de la pantalla, cambiando con lo que elijas. Se quita al salir de esta pestaña."));
+    st.items.push_back(std::move(see));
+    ids.push_back("vista_fondos");
+  }
   const std::string monitor = st.pantalla >= 0 && (size_t)st.pantalla < st.pantallas.size() ? st.pantallas[(size_t)st.pantalla].rotulo : std::string();
   /* ---- the wallpaper ---- */
   section(monitor.empty() ? std::string(idioma::tr("Fondos")) : idioma::trf("Fondo de {}", {monitor}));
@@ -4914,7 +4958,15 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     folderRows(put);
   }
   /* ---- the screen saver ---- */
-  const screensavers::Choice s = g_wallConnector.empty() ? screensavers::Choice{} : screensavers::of(pantallas::keyOf(g_wallConnector));
+  const screensavers::Choice &s = saverNow;
+  /* (2.0) in the preview's column the long rows of options do not fit beside their names: there they are lists */
+  auto narrow = [&](Hud::ItemPanel &it) {
+    if (!st.vistaFondos || it.tipo != Hud::ItemPanel::Opciones) return;
+    it.tipo = Hud::ItemPanel::Desplegable;
+    it.ayudas.resize(it.opciones.size()), it.estadosOpc.resize(it.opciones.size(), 0);
+    /* a list shows what is chosen, not its name: both go */
+    it.valorTexto = it.rotulo + ": " + (it.elegido >= 0 && (size_t)it.elegido < it.opciones.size() ? it.opciones[(size_t)it.elegido] : std::string());
+  };
   section(idioma::tr("Salvapantallas"));
   Hud::ItemPanel on;
   on.tipo = Hud::ItemPanel::Interruptor, on.pildora = true, on.rotulo = idioma::tr("Salvapantallas"), on.valor = s.on;
@@ -4932,6 +4984,7 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     after.opciones.push_back(m < 60 ? idioma::trf("{} min", {std::to_string(m)}) : idioma::trf("{} h", {std::to_string(m / 60)}));
     if (m == s.after) after.elegido = (int)k;
   }
+  narrow(after);
   put(after, "saver_after");
   const bool isX = s.mode == screensavers::kX, isVid = s.mode == screensavers::kVideo, isWall = s.mode == screensavers::kWallpaper;
   Hud::ItemPanel kind;
@@ -4941,6 +4994,7 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   kind.estadosOpc = {0, video || isWall ? 0 : 2, 0, 0};
   kind.ayudas = {"", idioma::tr(video ? "El mismo vídeo, a pantalla completa, por encima de tus ventanas" : "Pon antes un vídeo de fondo"), idioma::tr("Uno de tu carpeta, a pantalla completa"),
                  idioma::tr("Los originales, si los tienes instalados")};
+  narrow(kind);
   put(kind, "saver_kind");
   if (!isX && !isVid && !isWall) {
     const auto &all = screensavers::all();
@@ -4952,6 +5006,7 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     for (int k = 0; k < screensavers::elegant(); k++) which.opciones.push_back(saverName(all[(size_t)k].id));
     which.opciones.push_back(idioma::tr("Otros"));
     which.elegido = std::min((int)at, screensavers::elegant());
+    narrow(which);
     put(which, "saver_scene");
     if ((int)at >= screensavers::elegant()) {   /* the rest, in their list: they are downloaded */
       Hud::ItemPanel rest;
@@ -5039,13 +5094,6 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     slider("Cuántos", s.many, "saver_many");
     slider("Velocidad", s.speed, "saver_speed");
   }
-  const bool ready = scene ? screensavers::here(s.mode) : isX ? !wallpaper::recorded(s.file).empty() : isVid ? !s.file.empty() : video;
-  const bool covers = screensavers::isVideo(s) || screensavers::behindOf(s) != screensavers::kWindows;
-  Hud::ItemPanel see;
-  see.tipo = Hud::ItemPanel::Boton, see.rotulo = idioma::tr("Vista previa");
-  see.nota = idioma::tr(covers ? "Cubre la pantalla hasta que muevas el ratón" : "Sale ya, por encima de esta ventana, y se mueve con lo que cambies aquí");
-  see.valorTexto = idioma::tr(saverShown() ? "Quitar" : "Ver ahora"), see.valor = ready;
-  put(see, "saver_see");
 }
 static bool applySaver(const std::string &id, int sub, float frac, bool released, std::string *notice) {
   if (g_wallConnector.empty()) return false;
@@ -5054,11 +5102,6 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
   std::string err;
   const auto &all = screensavers::all();
   const size_t first = (size_t)screensavers::elegant();
-  if (id == "saver_see") {
-    if (saverShown()) hideSaver();
-    else showSaver(g_wallConnector, c);
-    return true;
-  }
   if (id == "saver_fetch") {
     if (!screensavers::fetch(c.mode, &err) && notice) *notice = idioma::tr("No se pudo descargar");
     return true;
@@ -5072,6 +5115,8 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
     if (sub < 0 || (size_t)sub >= screensavers::minutes().size()) return false;
     c.after = screensavers::minutes()[(size_t)sub];
   } else if (id == "saver_kind") {
+    const wallpaper::Choice w = wallpaper::of(key);
+    if (sub == 1 && !(w.on && w.mode == wallpaper::kVideo)) return false;   /* (2.0) in grey: in the column's list it can be picked */
     if (sub == 1) c.mode = screensavers::kWallpaper;
     else if (sub == 2) {
       c.mode = screensavers::kVideo;
@@ -5117,7 +5162,7 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
   } else {
     return false;
   }
-  if (!c.on || screensavers::isVideo(c) || screensavers::behindOf(c) != screensavers::kWindows) hideSaver();   /* it would cover the panel */
+  if (!c.on) hideSaver();   /* (2.0) the preview, under the panel, takes the rest as it goes */
   const bool ok = screensavers::choose(key, c, &err);
   if (!ok && notice) *notice = idioma::trf("No se pudo guardar: {}", {err});
   return ok;

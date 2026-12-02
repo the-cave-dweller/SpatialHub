@@ -39,6 +39,8 @@ public:
   bool leftOut() const;
   /* the screen is no longer there: the session is over */
   bool screenGone() const;
+  /* (2.0) our window is not where the screen starts (KWin moved it): where it has to go back to, in the desktop's points */
+  bool misplaced(int &x, int &y) const;
   /* the map, if it changed since the last call: two bytes per point, as the weave takes it. `w` x `h` is half the screen's own points */
   bool take(std::vector<uint8_t> &rg, int &w, int &h);
   /* ---- the videos ---- */
