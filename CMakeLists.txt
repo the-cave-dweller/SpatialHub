@@ -296,6 +296,7 @@ add_executable(odysseyvk
   src/vkview.cpp
   ${PLAT}/mpris.cpp
   ${PLAT}/atajos.cpp
+  ${PLAT}/gamepad.cpp
   src/barra.cpp
   src/preferencias.cpp
   src/monitor.cpp
@@ -466,7 +467,7 @@ install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
                  src/integraciones.cpp src/stores.cpp src/accounts.cpp src/json_mini.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
-                 src/efectos.cpp
+                 src/efectos.cpp ${PLAT}/gamepad.cpp
                  ${PROTO_GEN})
   add_dependencies(odysseyvk-panel fuentes shaders)
   target_compile_definitions(odysseyvk-panel PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}" HAVE_WAYLAND_WM=1)

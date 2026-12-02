@@ -1161,6 +1161,11 @@ bool leerSteam(std::map<std::string, std::string> &opciones, std::string *err) {
   return true;
 }
 
+namespace {
+bool guardarLocalconfig(const std::string &ruta, const std::string &txt, const std::string &nuevo, const struct stat &sb, std::string *respaldo,
+                        std::string *err);
+}  // namespace
+
 bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string *respaldo, std::string *err,
                    const std::vector<std::string> &superposicion) {
   if (lineas.empty() && superposicion.empty()) return true;
@@ -1240,7 +1245,14 @@ bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string
       return false;
     }
   }
-  /* the copy: the first one of all stays; of the others, the last eight */
+  return guardarLocalconfig(ruta, txt, nuevo, sb, respaldo, err);
+}
+
+namespace {
+/* (1.98, out of escribirSteam) localconfig.vdf written with `nuevo`: first its copies (the first of all stays for ever; of the others, the
+   last eight), and only if nobody changed it meanwhile and Steam is still closed */
+bool guardarLocalconfig(const std::string &ruta, const std::string &txt, const std::string &nuevo, const struct stat &sb, std::string *respaldo,
+                        std::string *err) {
   const std::string dir = rutaEstadoOdyssey("steam");
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
@@ -1273,6 +1285,63 @@ bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string
     return false;
   }
   return escribirDeGolpe(ruta, nuevo, sb.st_mode & 07777, err);
+}
+}  // namespace
+
+/* (1.98) Steam's «Guide Button Focuses Steam» (Settings → Controller). MEASURED on Rodolfo's Steam (Dec 2026): switching it off adds
+   `"Controller_CheckGuideButton" "0"` at the root of UserLocalConfigStore in localconfig.vdf; without the line, it is on */
+int guiaDeSteam() {
+  std::string txt;
+  NodoVdf raiz;
+  const std::string ruta = rutaLocalconfig();
+  if (ruta.empty() || !leerFichero(ruta, txt, nullptr) || !parsearVdf(txt, raiz, nullptr)) return -1;
+  const NodoVdf *u = raiz.hijo("UserLocalConfigStore");
+  if (!u || !u->objeto) return -1;
+  const NodoVdf *g = u->hijo("Controller_CheckGuideButton");
+  return g && !g->objeto && g->valor == "0" ? 0 : 1;
+}
+
+bool guiaASteam(bool steamTakes, std::string *respaldo, std::string *err) {
+  const std::string want = steamTakes ? "1" : "0";
+  if (steamAbiertoSeguro()) {
+    if (err) *err = "Steam está abierto";
+    return false;
+  }
+  const std::string ruta = rutaLocalconfig();
+  std::string txt, e;
+  struct stat sb {};
+  NodoVdf raiz;
+  if (ruta.empty() || !leerFichero(ruta, txt, &sb)) {
+    if (err) *err = "no encontré el localconfig.vdf de Steam";
+    return false;
+  }
+  if (!parsearVdf(txt, raiz, &e)) {
+    if (err) *err = ruta + ": " + e;
+    return false;
+  }
+  const NodoVdf *u = raiz.hijo("UserLocalConfigStore");
+  if (!u || !u->objeto) {
+    if (err) *err = "localconfig.vdf no tiene UserLocalConfigStore";
+    return false;
+  }
+  std::string nuevo = txt;
+  if (const NodoVdf *g = u->hijo("Controller_CheckGuideButton"); g && !g->objeto) {
+    if (g->valor == want) return true;   /* already */
+    nuevo.replace(g->valIni, g->valFin - g->valIni, "\"" + want + "\"");
+  } else {
+    if (steamTakes) return true;   /* without the line Steam takes it: its own default */
+    nuevo.insert(inicioDeLinea(txt, u->cierra), sangriaDe(txt, u->cierra) + "\t\"Controller_CheckGuideButton\"\t\t\"" + want + "\"\n");
+  }
+  {   /* before touching anything: that the new one can be read and says it */
+    NodoVdf r2;
+    const NodoVdf *u2 = parsearVdf(nuevo, r2, &e) ? r2.hijo("UserLocalConfigStore") : nullptr;
+    const NodoVdf *g2 = u2 ? u2->hijo("Controller_CheckGuideButton") : nullptr;
+    if (!g2 || g2->objeto || g2->valor != want) {
+      if (err) *err = "lo escrito no se leía bien de vuelta: no se tocó nada";
+      return false;
+    }
+  }
+  return guardarLocalconfig(ruta, txt, nuevo, sb, respaldo, err);
 }
 
 const std::map<std::string, std::string> &exesNeuralForge() {

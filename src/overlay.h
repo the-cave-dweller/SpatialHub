@@ -80,6 +80,9 @@ public:
   /* (v1.72) the panel at rest (attract.h): the last time the mouse or the keyboard did something here (CLOCK_MONOTONIC), and the games'
      covers in a layer of their own over everything. `cover.x...`: its box in the grid, in pixels of the canvas. False if it could not be put */
   double lastTouch() const;
+  void touch();   /* (1.98) the controller did something: it counts as the mouse would (the covers at rest wait) */
+  /* (1.98) to be painted in the next screen frame, at the compositor's pace (repaint() paints now, out of step with it) */
+  void dirty();
   struct RestCover {
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;
@@ -92,6 +95,15 @@ public:
   std::vector<std::pair<std::string, std::pair<int, int>>> modes() const;   /* (v1.92) each screen's connector and the mode the system has it in */
   void restHead(bool seen, double cmX, double cmY, double cmZ);   /* the head of whoever looks (attract.h, Head) */
   void restWake();            /* they go back to their place */
+  /* (1.98) the controller's carousel in Juegos: the covers at rest inside a box of the canvas (canvas points: Juegos' list, not the whole
+     screen) and turned by hand, until carouselOff or the mouse moves. `covers` is a window of the library around the one in front;
+     carouselCover puts another one in a place as the ring turns, and carouselLabel the name under the one in front */
+  bool carouselShow(const std::vector<RestCover> &covers, float x, float y, float w, float h, double turned, std::string *err);
+  bool carouselShown() const;
+  void carouselTurn(double turned);
+  bool carouselCover(int slot, const RestCover &c);
+  void carouselLabel(const RestCover &c);
+  void carouselOff();
   bool restShown() const;     /* also while they go back */
   bool restPng(const std::string &path, std::string *err = nullptr);   /* (the tests) what is on the screen now */
   /* The keyboard (v1.09): with `tomarTeclado(true)` the layer keeps the whole keyboard while it is on (the game or the video

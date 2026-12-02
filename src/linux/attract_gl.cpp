@@ -25,6 +25,8 @@ bool AttractGl::open(wl_display *, wl_surface *, int, int, const std::vector<Cov
 }
 bool AttractGl::draw(double, double, std::string *, bool) { return false; }
 bool AttractGl::read(std::vector<uint8_t> &, int *, int *) { return false; }
+bool AttractGl::setCover(int, const Cover &) { return false; }
+bool AttractGl::label(const Cover &) { return false; }
 #else
 
 namespace {
@@ -122,6 +124,8 @@ struct AttractGl::Impl {
   std::vector<Tex> tex;
   GLuint caption = 0;   /* (v1.81) and its size */
   int capW = 0, capH = 0;
+  GLuint label = 0;     /* (1.98) the name of the carousel's front cover */
+  int labW = 0, labH = 0;
   GLint at(const char *n) const { return glGetUniformLocation(prog, n); }
   GLint uScreen = -1, uCentre = -1, uCard = -1, uMore = -1, uYaw = -1, uPitch = -1, uMirror = -1, uFar = -1, uWhat = -1, uGlow = -1, uLight = -1, uAlpha = -1, uTime = -1, uFront = -1;
   ~Impl() {
@@ -129,6 +133,7 @@ struct AttractGl::Impl {
       if (ctx != EGL_NO_CONTEXT && surf != EGL_NO_SURFACE && eglMakeCurrent(dpy, surf, surf, ctx)) {
         for (Tex &t : tex) glDeleteTextures(1, &t.id);
         if (caption) glDeleteTextures(1, &caption);
+        if (label) glDeleteTextures(1, &label);
         if (vao) glDeleteVertexArrays(1, &vao);
         if (prog) glDeleteProgram(prog);
       }
@@ -221,7 +226,7 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
   Impl &s = *d;
   if (!s.prog || !eglMakeCurrent(s.dpy, s.surf, s.surf, s.ctx)) return (err && (*err = "no context", true)), false;
   const int n = (int)s.tex.size();
-  const double turned = s.caption ? 0.0 : attract::turn(t);
+  const double turned = s.caption ? 0.0 : steered_ ? turned_ : attract::turn(t);
   const attract::Playing now = attract::playing(s.h, s.capW, n > 0, t);
   glViewport(0, 0, s.w, s.h);
   glDisable(GL_DEPTH_TEST), glDisable(GL_CULL_FACE);
@@ -300,7 +305,55 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
     glBindTexture(GL_TEXTURE_2D, s.caption);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   }
+  if (s.label && steered_ && !s.caption) {   /* (1.98) the carousel's: the name, centred under the front cover */
+    const attract::Pose front = attract::onRing(0.0, s.w, s.h, n, t);
+    glUniform1i(s.uWhat, 3);
+    glUniform2f(s.uCard, (float)s.labW, (float)s.labH);
+    glUniform4f(s.uMore, 0.0f, 0.0f, 0.0f, 0.0f);
+    glUniform1f(s.uYaw, 0.0f), glUniform1f(s.uPitch, 0.0f), glUniform1f(s.uMirror, 0.0f);
+    glUniform1f(s.uAlpha, (float)attract::smooth(2.0 * amount - 1.0));
+    const double top = front.y + 0.5 * front.h + 0.03 * s.h;
+    const double cx = std::floor(0.5 * s.w - 0.5 * s.labW + 0.5) + 0.5 * s.labW - 0.5 * s.w, cy = std::floor(0.5 * s.h + top + 0.5) + 0.5 * s.labH - 0.5 * s.h;
+    glUniform3f(s.uCentre, (float)cx, (float)cy, 0.0f);
+    glBindTexture(GL_TEXTURE_2D, s.label);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  }
   if (show && !eglSwapBuffers(s.dpy, s.surf)) return (err && (*err = "eglSwapBuffers", true)), false;
+  return true;
+}
+
+bool AttractGl::setCover(int k, const Cover &c) {
+  Impl &s = *d;
+  if (k < 0 || k >= (int)s.tex.size() || c.w < 16 || c.h < 16 || c.rgba.size() < (size_t)c.w * c.h * 4u) return false;
+  if (!s.prog || !eglMakeCurrent(s.dpy, s.surf, s.surf, s.ctx)) return false;
+  Impl::Tex &t = s.tex[(size_t)k];
+  glBindTexture(GL_TEXTURE_2D, t.id);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, c.w, c.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, c.rgba.data());
+  glGenerateMipmap(GL_TEXTURE_2D);
+  attract::coverGlow(c.rgba.data(), c.w, c.h, t.glow);
+  t.inGrid = false;
+  return true;
+}
+
+bool AttractGl::label(const Cover &c) {
+  Impl &s = *d;
+  if (!s.prog || !eglMakeCurrent(s.dpy, s.surf, s.surf, s.ctx)) return false;
+  if (c.w <= 0 || c.h <= 0 || c.rgba.size() < (size_t)c.w * c.h * 4u) {
+    if (s.label) glDeleteTextures(1, &s.label);
+    s.label = 0, s.labW = s.labH = 0;
+    return true;
+  }
+  if (!s.label) {
+    glGenTextures(1, &s.label);
+    glBindTexture(GL_TEXTURE_2D, s.label);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  }
+  glBindTexture(GL_TEXTURE_2D, s.label);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, c.w, c.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, c.rgba.data());
+  s.labW = c.w, s.labH = c.h;
   return true;
 }
 

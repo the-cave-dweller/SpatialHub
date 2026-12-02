@@ -321,6 +321,22 @@ public:
     std::string mouseKey;   /* (v1.39) the shortcut that takes the mouse to the pill; empty = none */
     float centerHint = 0.0f;   /* (v1.45) how visible its notice in the middle of the screen is, 0..1 */
     float edgeHint = 0.0f;     /* (1.98) and the one at the right edge, where the frame generation comes out: over a game and over a video */
+    /* (1.98) the controller drives the interface (gamepad.h): `pad` = its focus ring and the line of its buttons are in sight, and
+       what has the focus is `padHit` (a Hit), `padItem` (the panel's row, or -1) and `padSub` (its part, as hitDetalle gives
+       them). `padConfirmEast`: the confirming button is the right one, and the hints say B */
+    bool pad = false, padConfirmEast = false;
+    int padHit = 0, padItem = -1, padSub = 0;
+    /* (1.98) on the 3D monitor without the mouse, the cover with the focus tilts towards the face: where it is, -1..1 each way
+       (attract::Head, the same as the covers at rest), and whether it is seen */
+    bool padHead = false;
+    float padHeadX = 0.0f, padHeadY = 0.0f;
+    /* (1.98) the right stick's pointer, the panel's own (virtual points): the system's may be on another monitor, or hidden */
+    bool padPointer = false;
+    float padPointerX = 0.0f, padPointerY = 0.0f;
+    /* (1.98) Juegos as the controller's carousel (the panel puts it up in padCarouselBox): no ring, and its buttons in the line */
+    bool padCarousel = false;
+    bool padCarouselOk = false;
+    std::string padCarouselLetter;   /* the letter of the one in front: the strip at the side marks it, larger (Rodolfo: «que sea mas marcado el scroll») */   /* and Y can bring it: not over a game that is running (Juegos shows only that one), and with 3 games or more */
     int previewStyle = 0;
     float corrida = 0.0f;            /* how much the list has scrolled upwards, in canvas points */
     /* (v1.89) a wide screen (panel_layout.h): `ultrawide`, the canvas is (the painting says it); `onDesktop`, nothing in front (whoever opens the
@@ -719,6 +735,39 @@ public:
     return true;
   }
   bool pillBounds(float *x, float *y, float *w, float *h) const;
+  /* ---- (1.98) the controller (gamepad.h, pad_focus.h) ----
+     What it can go to: the boxes the mouse hits, built from the same ones as hit() and hitDetalle() after each `begin`, each with
+     what a click there gives. `group`: 0 the pill, 1 its open menu, 2 the frame generation one at the edge, 3 the card or a
+     notice; in the panel, 10 the tabs and the header, 11 the list, 12 an open list of options */
+  struct PadTarget {
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;   /* virtual points */
+    Hit hit = HitNone;
+    int item = -1, sub = 0;
+    bool slider = false;
+    int group = 0;
+  };
+  std::vector<PadTarget> padTargets() const;
+  /* the one with the focus in the last `begin` (false if there is nothing to go to) */
+  bool padCurrent(PadTarget *t) const;
+  /* the focus to the first control, leaving out the ones that close (a cross first would close the hub with A) */
+  void padHome();
+  /* a direction: the nearest control that way. In the panel's list, past the last one in sight it goes on to the next row and
+     scrolls to it. False if it did not move */
+  bool padMove(int dx, int dy);
+  /* LB / RB: to the next or the previous part (the pill, its menu, the frame generation menu) */
+  bool padGroup(int dir);
+  /* left / right on a slider of the pill or its menus: one step; true if the value changed. In the panel, `frac` gets where its
+     click has to go (the panel applies it) */
+  bool padSlide(int dir, float *frac = nullptr);
+  /* (1.98) the panel's list `by` points down (up if negative), with the triggers: the ring stays where it is on the screen and the focus
+     goes to what passes under it */
+  void padScroll(float by);
+  /* LB / RB in the panel: the tab next to the open one, as they are seen (-1 if there is none that way) */
+  int padTab(int dir) const;
+  /* (1.98) Juegos' carousel: the box it goes in (the list's, without the strip of letters; canvas points), and the focus on a row of the
+     list, scrolled into view (the game that was in front, on going back to the grid) */
+  bool padCarouselBox(float *x, float *y, float *w, float *h) const;
+  void padFocusRow(int item);
   /* (v1.72) the box, in window pixels, of the cover of row `item` (Juegos) in the last painting, if its middle is in sight */
   bool coverBox(int item, float *x, float *y, float *w, float *h) const {
     for (const auto &c : coverBoxes_)
@@ -853,6 +902,7 @@ private:
 
   /* atlas masks: 0 white pixel, 1 lozenge, 2 card */
   Rect white_, pill_, card_;
+  Rect ring_;   /* (1.98) a rounded outline (radius 24, a 4-point stroke): the controller's focus ring, through mask9 with `which` 2 */
   /* the card's drawings: cross, tick, ring of the "?", the `hueco` that rounds corners and the two silhouettes of the
      landscape (all in atlas pixels) */
   Rect icoCerrar_, icoPalomita_, icoAnillo_, hueco_, monteLejos_, monteCerca_, icoEngranaje_, icoFlecha_, icoGlobo_,
@@ -897,7 +947,7 @@ private:
      the radius asked for on the screen. With the lozenge it is half of the square (48 of 96), that is a whole quarter
      circle; the track and the knob of the switch come from there. Before, the screen radius was used to crop the mask, and
      lens tips came out instead of round corners. */
-  float maskRad_[2] = {48.0f, 24.0f};   /* {lozenge, card} */
+  float maskRad_[3] = {48.0f, 24.0f, 24.0f};   /* {lozenge, card, ring} */
   Glyph glyphs_[256]{};
   /* a few signs outside the latin-1 range (euro, dash, typographic quotes, ellipsis): without them the card's title jumps
      to "?" in the middle of the sentence */
@@ -949,6 +999,18 @@ private:
   float fgShown_ = 0.0f, fgTop_ = -1.0f;   /* (v1.69) how much of it is out, from 0 to 1, and the height it opened at */
   bool fgWasOpen_ = false;
   void dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4], const float dim[4]);
+  /* (1.98) the controller's focus ring around what has the focus, and the line with what each button does */
+  void drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]);
+  void drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]);
+  void drawPadPointer(const float accent[3]);
+  void padKeep();          /* after the layout: the focus stays on its control, or goes to the nearest one if that one went away */
+  void padSetFocus(const PadTarget &t, bool intoView = true);
+  float padSliderFrac(Hit h) const;   /* where a slider of the pill or its menus is, 0..1 (-1 if it is not one) */
+  Rect padRing_{-10.0f, -10.0f, 0.0f, 0.0f};   /* where the ring was drawn last (virtual points) */
+  /* (1.98) while the triggers scroll, the place on the screen where the ring stays: the focus goes to what passes under it (and not along
+     with the cover, which went up with the list to the edge) */
+  bool padAnchored_ = false;
+  float padAnchorX_ = 0.0f, padAnchorY_ = 0.0f;
   /* the settings panel: its box, the cross, the tabs, the scrolling body and each row's box */
   struct ZonaItem {
     Rect caja;

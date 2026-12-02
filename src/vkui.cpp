@@ -5,6 +5,7 @@
 #include "panel_layout.h"
 #include "depth_memory.h"
 #include "edge_menu.h"
+#include "pad_focus.h"
 #include "oem.h"
 #include "reach.h"
 #include "relief_presets.h"
@@ -358,6 +359,23 @@ bool Hud::buildAtlas(std::string *err) {
       for (int i = 0; i < size; i++) m[(size_t)j * (size_t)size + (size_t)i] = roundedCover(i, j, size, radius);
     maskRad_[which] = radius;
     cupo = subir(size, size, m, which == 0 ? &pill_ : &card_) && cupo;
+  }
+  /* (1.98) the controller's focus ring: the card's rounded box less the same one 4 points inside it, so that stretched with mask9
+     the stroke stays as thick along the sides as at the corners */
+  {
+    const int size = 96;
+    const float radius = 24.0f, stroke = 4.0f;
+    std::vector<uint8_t> m((size_t)size * (size_t)size);
+    for (int j = 0; j < size; j++)
+      for (int i = 0; i < size; i++) {
+        const float c = (float)size * 0.5f, inner = c - radius;
+        const float dx = std::fabs((float)i + 0.5f - c) - inner, dy = std::fabs((float)j + 0.5f - c) - inner;
+        const float dist = std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f) - radius;
+        const float out = std::max(0.0f, std::min(1.0f, 0.5f - dist)), in = std::max(0.0f, std::min(1.0f, 0.5f - (dist + stroke)));
+        m[(size_t)j * (size_t)size + (size_t)i] = (uint8_t)std::lround(255.0f * std::max(0.0f, out - in));
+      }
+    maskRad_[2] = radius;
+    cupo = subir(size, size, m, &ring_) && cupo;
   }
   /* 2b) the card's drawings (v0.78). With aligned squares a clean diagonal does not come out: the close cross was made with
      eight stepped little squares. Now each sign is a mask with its smoothed edge: the cross, the checkbox's tick, the ring
@@ -882,7 +900,7 @@ void Hud::solid(float x, float y, float w, float h, float cr, float cg, float cb
 
 /* 9 portions: the corners keep the radius and the centre is stretched. */
 void Hud::mask9(Rect r, int which, float radius, float cr, float cg, float cb, float ca) {
-  const Rect &m = which == 0 ? pill_ : card_;
+  const Rect &m = which == 0 ? pill_ : which == 1 ? card_ : ring_;
   float msz = m.w;
   float rad = std::min(radius, std::min(r.w, r.h) * 0.5f);
   /* the corner is cropped from the mask with the mask's OWN radius (a whole quarter circle in the lozenge) and stretched up
@@ -3067,6 +3085,11 @@ void Hud::begin(int w, int h, float altoLogico) {
     solid(der - tw - 20.0f, arriba, tw + 20.0f, 24.0f, 0.0f, 0.0f, 0.0f, 0.82f);
     text(info_, der - tw - 10.0f, arriba + 5.0f, tam, ink[0], ink[1], ink[2], 0.92f);
   }
+  /* (1.98) the controller's ring and its buttons, over everything */
+  fuente_ = hayBarlow_ ? 1 : 0;
+  drawPadFocus(vw, vh, accent, ink);
+  drawPadPointer(accent);
+  fuente_ = 0;
 }
 
 std::vector<std::string> Hud::renglones(const std::string &s, float tam, float maxW) const {
@@ -3980,7 +4003,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   const float alfaFilas = alfaGlobal_;
   recorte_ = {panelCuerpo_.x, panelCuerpo_.y - subeEntra, panelCuerpo_.w, panelCuerpo_.h};
   hayRecorte_ = true;
-  const bool dentro = panelCuerpo_.inside(mx_, my_);
+  const bool dentro = panelCuerpo_.inside(mx_, my_) && !st_.pad;   /* (1.98) with the controller's ring, only the ring highlights */
   for (size_t i = 0; i < st_.items.size(); i++) {
     const ItemPanel &it = st_.items[i];
     const float h = sitio[i].h, y = panelCuerpo_.y - corr + sitio[i].y;
@@ -4354,7 +4377,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         const Rect cara{z.caja.x, y, z.caja.w, z.caja.w * 1.5f};
         /* (v1.16) inside a game, the other covers in grey and still: only that game's in colour */
         /* (v1.73) with the list running, the covers that pass under a still mouse do not light up and go out one after another */
-        const bool hov = hovFila && !it.gris && !running;
+        /* (1.98) with the controller, the cover with the focus is the one «under the mouse»; the mouse's own does not count */
+        const bool padHere = st_.pad && st_.padHit == (int)HitPanelItem && st_.padItem == (int)i;
+        const bool hov = (st_.pad ? padHere : hovFila) && !it.gris && !running;
         const float tenue = it.gris || it.notInstalled ? 0.40f : 1.0f;   /* (1.98) not installed: dim too, but it can be clicked */
         if (cara.y + 0.5f * cara.h > panelCuerpo_.y && cara.y + 0.5f * cara.h < panelCuerpo_.y + panelCuerpo_.h) coverBoxes_.push_back({(int)i, cara});
         /* (v1.18) the card tilts towards the mouse (Rodolfo: «una inclinacion de las tarjetas de juego hacia la posicion
@@ -4363,8 +4388,12 @@ void Hud::dibujaPanel(int vw, int vh) {
            Everything comes and goes little by little (and the tilt follows the mouse with a little delay). Without
            animations, as before: only the frame */
         const float rc = realce(clv(20, kf), hov);
-        const float haciaX = hov ? std::max(-1.0f, std::min(1.0f, (mx_ - (cara.x + cara.w * 0.5f)) / (cara.w * 0.5f))) : 0.0f;
-        const float haciaY = hov ? std::max(-1.0f, std::min(1.0f, (my_ - (cara.y + cara.h * 0.5f)) / (cara.h * 0.5f))) : 0.0f;
+        float haciaX = hov ? std::max(-1.0f, std::min(1.0f, (mx_ - (cara.x + cara.w * 0.5f)) / (cara.w * 0.5f))) : 0.0f;
+        float haciaY = hov ? std::max(-1.0f, std::min(1.0f, (my_ - (cara.y + cara.h * 0.5f)) / (cara.h * 0.5f))) : 0.0f;
+        /* (1.98) and it tilts towards the face, when the camera follows it (Rodolfo: «en el modo 3d del mando aprovecha la cara para inclinar
+           las portadas si no usas raton»): it turns to face whoever looks, as the covers at rest do; without a face, it stays flat */
+        if (st_.pad) haciaX = padHere && st_.padHead ? std::max(-1.0f, std::min(1.0f, st_.padHeadX)) : 0.0f,
+                     haciaY = padHere && st_.padHead ? std::max(-1.0f, std::min(1.0f, st_.padHeadY)) : 0.0f;
         /* (v1.19) only those of the games set to 3D (Rodolfo: «que solo esten animados los juegos marcados 3d, que los 2d
            no»): that of one in 2D stays still, with its frame on hovering and nothing else. If its switch is changed with
            the mouse on it, it comes and goes little by little, like the rest */
@@ -4378,7 +4407,10 @@ void Hud::dibujaPanel(int vw, int vh) {
            amber). `pb`: where the knob is, from 0 (2D) to 1 (3D); the colour goes from one to the other with it */
         const float pb = anima(clv(23, kf), it.valor ? 1.0f : 0.0f, 0.060f);
         const float rojo2d[3] = {0.82f, 0.33f, 0.36f};
-        const float tx = anima(clv(21, kf), haciaX * incl, 0.090f, 2.0f), ty = anima(clv(22, kf), haciaY * incl, 0.090f, 2.0f);
+        /* (1.98) towards the face it glides on each screen frame (a small `rango`: the face comes some 60 times a second, the screen goes at
+           165; with the mouse's it jumped to each new place and went in little steps) */
+        const float rangoT = st_.pad ? 0.15f : 2.0f, tauT = st_.pad ? 0.14f : 0.090f;
+        const float tx = anima(clv(21, kf), haciaX * incl, tauT, rangoT), ty = anima(clv(22, kf), haciaY * incl, tauT, rangoT);
         ImagenCpu carta{Rect{cara.x, cara.y + desplazY_, cara.w, cara.h},
                         Rect{panelCuerpo_.x, panelCuerpo_.y + desplazAntes, panelCuerpo_.w, panelCuerpo_.h}, nullptr, 0, 0, R(10.0f),
                         v_.size(), alfaGlobal_, it.gris || it.notInstalled};
@@ -4655,6 +4687,11 @@ void Hud::dibujaPanel(int vw, int vh) {
     int here = 0;
     for (int k = 0; k < n; k++)
       if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
+    /* (1.98) with the controller's carousel, the letter of the one in front, and marked: larger, in the accent, on a light that slides to it */
+    const bool carousel = st_.padCarousel && !st_.padCarouselLetter.empty();
+    if (carousel)
+      for (int k = 0; k < n; k++)
+        if (letters_[(size_t)k].text == st_.padCarouselLetter) here = k;
     auto side = [&](bool left, float seen) {
       if (seen < 0.01f) return;
       const bool live = left == onLeft;   /* the one it is going to: what is clicked is there */
@@ -4663,10 +4700,17 @@ void Hud::dibujaPanel(int vw, int vh) {
         const Rect box{left ? x - 66.0f : x - 20.0f, y0 - 8.0f, 86.0f, step * (float)n + 16.0f};
         if (live) lettersBox_ = box;
         const float w = anima(clv(75, left ? 2 : 1), live && box.inside(mx_, my_) ? 1.0f : 0.0f, 0.070f), fit = std::min(1.0f, step / 17.0f);
+        if (carousel && live) {
+          const float yl = anima(clv(78), panelCuerpo_.y + games::stripY(here, n, panelCuerpo_.h), 0.060f, 400.0f), d = 34.0f * std::max(0.8f, fit);
+          mask9({x - 0.5f * d, yl - 0.5f * d, d, d}, 0, 0.5f * d, accent[0], accent[1], accent[2], 0.30f * seen);
+          mask9({x - 0.5f * d - 3.0f, yl - 0.5f * d - 3.0f, d + 6.0f, d + 6.0f}, 2, 0.5f * d + 3.0f, accent[0], accent[1], accent[2], 0.55f * seen);
+        }
         for (int k = 0; k < n; k++) {
           const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h), near = w * games::wave(y - my_);
-          const float size = (13.0f + 13.0f * near) * fit, lit = k == here ? 1.0f : 0.0f, alpha = seen * std::min(1.0f, 0.42f + 0.50f * lit + 0.58f * near);
-          const float cr = mezcla(ink[0], accent[0], lit), cg = mezcla(ink[1], accent[1], lit), cb = mezcla(ink[2], accent[2], lit);
+          const float lit = k == here ? 1.0f : 0.0f, size = (carousel ? (lit > 0.0f ? 22.0f : 14.0f) : 13.0f + 13.0f * near) * fit;
+          const float alpha = seen * std::min(1.0f, carousel ? 0.62f + 0.38f * lit : 0.42f + 0.50f * lit + 0.58f * near);
+          const float onPill = carousel ? 0.0f : lit;   /* (1.98) on the carousel's light, white */
+          const float cr = mezcla(ink[0], accent[0], onPill), cg = mezcla(ink[1], accent[1], onPill), cb = mezcla(ink[2], accent[2], onPill);
           const std::string &t = letters_[(size_t)k].text;
           if (t == "*" || t == "!")   /* (v1.75) the top (favourites and recent) and the hidden ones */
             icono({x + out * near - 0.5f * size - 1.0f, y - 0.5f * size - 1.0f, size + 2.0f, size + 2.0f}, t == "*" ? icoStar_ : icoEyeShut_, cr, cg, cb, alpha);
@@ -5419,7 +5463,9 @@ bool Hud::onCoverButton(float x, float y) const {
 
 float Hud::edgeSpeed() const {
   if (edgeHold_ && st_.pestana == 1) return 0.0f;   /* (v1.77) */
-  if (!st_.panel || !st_.edgeScroll || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
+  /* (1.98) nor with the controller's ring in sight: the mouse left still near an edge scrolled the list under the focus, and the focus
+     went from cover to cover (Rodolfo: «las portadas de juego tiemblan») */
+  if (!st_.panel || !st_.edgeScroll || st_.pad || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
     return 0.0f;
   return edge::speed(my_ - panelCuerpo_.y, panelCuerpo_.h, st_.corrida, std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.pestana != 1);
 }
@@ -5629,5 +5675,513 @@ void Hud::dragTo(Hit which, float mxa) {
     const float f = std::max(0.0f, std::min(1.0f, (mx - t.x) / std::max(1.0f, t.w)));
     const rendimiento::Rango &r = rendimiento::kRangos[k];
     st_.rendValor[k] = rendimiento::ajusta(k, r.lo + f * (r.hi - r.lo));
+  }
+}
+
+/* ---------------------------------------------------------------- (1.98) the controller
+   Its focus goes over the same boxes the mouse hits (padTargets mirrors hit() and hitDetalle(): what is not hit is not reached
+   either), so a new button is reached by the controller as soon as the mouse can click it. */
+
+std::vector<Hud::PadTarget> Hud::padTargets() const {
+  std::vector<PadTarget> v;
+  auto add = [&](const Rect &r, Hit h, int group, int item = -1, int sub = 0, bool slider = false) {
+    if (r.w <= 0.0f || r.h <= 0.0f || r.x < -5.0f || r.y < -5.0f) return;
+    /* what the menu's hit list holds but sits on the pill (the video's two buttons) is the pill's */
+    if (group == 1 && !st_.panel && menuRend_.w > 0.0f && !menuRend_.inside(r.x + r.w * 0.5f, r.y + r.h * 0.5f)) group = 0;
+    for (const PadTarget &o : v)
+      if (o.hit == h && o.item == item && o.sub == sub) return;   /* the same control in two lists (the video's buttons) */
+    PadTarget t;
+    t.x = r.x, t.y = r.y, t.w = r.w, t.h = r.h, t.hit = h, t.item = item, t.sub = sub, t.slider = slider, t.group = group;
+    v.push_back(t);
+  };
+  const float pad = 10.0f;
+  /* a menu's slider: its whole row, the label and the value above the track included (the click only needs the track) */
+  auto track = [&](const Rect &t) { return Rect{t.x - pad, t.y - 26.0f, t.w + 2.0f * pad, 38.0f}; };
+  if (st_.panel) {
+    /* an open list of options is the only thing reached until it closes (B) */
+    if (st_.menuIdioma && !panelIdiomaOpc_.empty()) {
+      for (size_t k = 0; k < panelIdiomaOpc_.size(); k++) add(panelIdiomaOpc_[k], HitPanelIdiomaOpcion, 12, -1, (int)k);
+      return v;
+    }
+    if (st_.teselaMenu >= 0 && !panelMenuOpc_.empty()) {
+      for (size_t k = 0; k < panelMenuOpc_.size(); k++) add(panelMenuOpc_[k], HitPanelTesela, 12, -1, 2000 + (int)k);
+      return v;
+    }
+    if (st_.desplegado >= 0 && !panelDespOpc_.empty()) {
+      for (size_t k = 0; k < panelDespOpc_.size(); k++) add(panelDespOpc_[k], HitPanelItem, 12, st_.desplegado, 100 + (int)k);
+      return v;
+    }
+    /* the header: the tabs, the way back, the cross (and the screens of the top bar, the tiles of the sides) */
+    for (size_t i = 0; i < panelPestanas_.size(); i++)
+      if (!((i < st_.pestanaGris.size() && st_.pestanaGris[i]) || (st_.sin3D && i == 0))) add(panelPestanas_[i], HitPanelPestana, 10, -1, (int)i);
+    if (st_.marco) add(panelVolver_, HitPanelVolver, 10);
+    if (st_.marco && panelBack_.w > 0.0f) add(panelBack_, HitPanelBack, 10);
+    for (size_t k = 0; k < panelStores_.size(); k++) add(panelStores_[k], HitPanelStore, 10, -1, (int)k);   /* the stores' icons next to Juegos' title */
+    add(panelActualizar_, HitPanelActualizar, 10);
+    add(panelCerrar_, HitPanelCerrar, 10);
+    if (st_.marco)
+      for (size_t k = 0; k < panelPantallas_.size(); k++) add(panelPantallas_[k], HitPanelPantalla, 10, -1, (int)k);
+    if (st_.marco)
+      for (size_t k = 0; k < panelTeselas_.size() && k < st_.teselas.size(); k++)
+        if (!st_.teselas[k].id.empty() && !st_.teselas[k].apagada) add(panelTeselas_[k], HitPanelTesela, 13, -1, (int)k);
+    if (gamesHalf_.on) return v;   /* (v1.89) Juegos in its half of a wide screen: only the mouse reaches it for now */
+    /* the list: the rows in sight, each the way a click on it works (rowsHit) */
+    for (size_t i = 0; i < zonas_.size() && i < st_.items.size(); i++) {
+      const ZonaItem &z = zonas_[i];
+      const ItemPanel &it = st_.items[i];
+      if (z.caja.w <= 0.0f) continue;
+      const int n = (int)i;
+      switch (it.tipo) {
+        case ItemPanel::Interruptor:
+          if (!(it.apagado && !it.valor && !it.descargable)) add(z.caja, HitPanelItem, 11, n, 0);
+          break;
+        case ItemPanel::Seccion:
+          if (it.plegable) add(z.caja, HitPanelItem, 11, n, 0);
+          break;
+        case ItemPanel::Juego:
+          if (!it.gris) add(z.caja, HitPanelItem, 11, n, 0);
+          break;
+        case ItemPanel::Texto:
+        case ItemPanel::Desplegable:
+          add(z.caja, HitPanelItem, 11, n, 0);
+          break;
+        case ItemPanel::Linea:
+          if (!z.subs.empty()) add(z.subs[0], HitPanelItem, 11, n, 0);
+          break;
+        case ItemPanel::Opciones:
+          for (size_t k = 0; k < z.subs.size(); k++)
+            if (!(k < it.estadosOpc.size() && it.estadosOpc[k] == 2)) add(z.subs[k], HitPanelItem, 11, n, (int)k);
+          break;
+        case ItemPanel::Deslizador:
+          add(z.caja, HitPanelItem, 11, n, 0, true);
+          break;
+        case ItemPanel::Fila:
+          if (!z.subs.empty()) add(z.subs[0], HitPanelItem, 11, n, 1);
+          break;
+        case ItemPanel::Boton:
+          if (it.valor && !z.subs.empty()) add(z.subs[0], HitPanelItem, 11, n, 0);
+          break;
+        default:   /* a shortcut waits for a key: the keyboard's */
+          break;
+      }
+    }
+    add(panelCopiar_, HitPanelCopiar, 14);
+    if (st_.marco) add(panelError_, HitPanelError, 14), add(panelPuerto_, HitPanelPuerto3D, 14);
+    return v;
+  }
+  /* the OEM mode's notice is on top of everything: only its yes and no */
+  if (st_.oemAsk && oemBox_.w > 0.0f) {
+    add(oemYes_, HitOemYes, 3), add(oemNo_, HitOemNo, 3);
+    return v;
+  }
+  if (st_.ask) {
+    add(askConv_, HitAskConv, 3), add(askSbs_, HitAskSbs, 3), add(askFlat_, HitAskFlat, 3), add(askDont_, HitAskDont, 3);
+    add(askActualizar_, HitAskActualizar, 3), add(askLuego_, HitAskLuego, 3), add(askNoAvisar_, HitAskNoAvisar, 3);
+    add(askClose_, HitAskClose, 3);
+  }
+  if (st_.menuFg)
+    for (int f = 0; f < 7; f++)
+      for (int k = 0; k < 8; k++) add(fgOpc_[f][k], (Hit)(HitFgOpcion0 + f * 8 + k), 2);
+  if (!st_.overlayOn) return v;
+  add(sw3D_, Hit3D, 0);
+  if (pillModo_.w > 0.0f) add(pillModo_, HitModoRed, 0);
+  if (btnOem_.w > 0.0f) add(btnOem_, HitOemPill, 0);
+  if (btnPeli_.w > 0.0f) add(btnPeli_, HitPeli, 0);
+  if (st_.rendimiento) {
+    add(btnRayo_, HitRendimientoMenu, 0);
+    if (st_.menuRendimiento) {
+      for (int k = 0; k < 3; k++) add(btnPre_[k], (Hit)(HitPreajuste1 + k), 1);
+      for (int k = 0; k < 4; k++) add(track(rendTrack_[k]), (Hit)(HitRendMezcla + k), 1, -1, 0, true);
+    }
+  } else {
+    add(btnFoco_, HitFocoAuto, 0);
+    if (st_.menuNormal) {
+      add(btnAM_[0], HitNormalAuto, 1), add(btnAM_[1], HitNormalManual, 1);
+      if (depTrack_.w > 0.0f) add(track(depTrack_), HitDepth, 1, -1, 0, true);
+      if (popTrack_.w > 0.0f) add(track(popTrack_), HitPopout, 1, -1, 0, true);
+      for (int k = 0; k < 3; k++)
+        if (btnRelief_[k].w > 0.0f) add(btnRelief_[k], (Hit)(HitReliefPreset1 + k), 1);
+      if (strengthTrack_.w > 0.0f) add(track(strengthTrack_), HitReliefStrength, 1, -1, 0, true);
+      if (reachTrack_.w > 0.0f) add(track(reachTrack_), HitReach, 1, -1, 0, true);
+      if (parallaxTrack_.w > 0.0f) add(track(parallaxTrack_), HitHeadParallax, 1, -1, 0, true);
+      add(btnNormal_, HitModoNormal, 1), add(btnDividido_, HitModoDividido, 1), add(chkRecordar_, HitRecordar, 1);
+    } else {
+      if (depTrack_.w > 0.0f) add(Rect{depTrack_.x - pad, depTrack_.y - pad, depTrack_.w + 2.0f * pad, depTrack_.h + 2.0f * pad}, HitDepth, 0, -1, 0, true);
+      if (popTrack_.w > 0.0f) add(Rect{popTrack_.x - pad, popTrack_.y - pad, popTrack_.w + 2.0f * pad, popTrack_.h + 2.0f * pad}, HitPopout, 0, -1, 0, true);
+    }
+  }
+  add(btnNormal_, HitModoNormal, 0), add(btnDividido_, HitModoDividido, 0), add(chkRecordar_, HitRecordar, 0);
+  if (st_.pastilla2D) {
+    add(p2dCerrar_, HitP2dCerrar, 0), add(p2dEfectos_, HitP2dEfectos, 0), add(p2dRend_, HitP2dRend, 0);
+    add(p2dFgMenos_, HitP2dFgMenos, 0), add(p2dFg_, HitP2dFg, 0), add(p2dFgMas_, HitP2dFgMas, 0);
+  }
+  add(btnEngranaje_, HitEngranaje, 0);
+  return v;
+}
+
+static std::vector<padfocus::Box> padBoxes(const std::vector<Hud::PadTarget> &t) {
+  std::vector<padfocus::Box> b;
+  for (const Hud::PadTarget &x : t) {
+    padfocus::Box o;
+    o.x = x.x, o.y = x.y, o.w = x.w, o.h = x.h, o.group = x.group;
+    b.push_back(o);
+  }
+  return b;
+}
+
+/* where the focus is among `t`: its control, or failing that another part of its row (-1 if none) */
+static int padIndex(const std::vector<Hud::PadTarget> &t, const Hud::State &st) {
+  for (size_t i = 0; i < t.size(); i++)
+    if ((int)t[i].hit == st.padHit && t[i].item == st.padItem && t[i].sub == st.padSub) return (int)i;
+  if (st.padItem >= 0)
+    for (size_t i = 0; i < t.size(); i++)
+      if ((int)t[i].hit == st.padHit && t[i].item == st.padItem) return (int)i;
+  return -1;
+}
+
+bool Hud::padCurrent(PadTarget *t) const {
+  const std::vector<PadTarget> all = padTargets();
+  const int i = padIndex(all, st_);
+  if (i < 0) return false;
+  if (t) *t = all[(size_t)i];
+  return true;
+}
+
+void Hud::padSetFocus(const PadTarget &t, bool intoView) {
+  st_.padHit = (int)t.hit, st_.padItem = t.item, st_.padSub = t.sub;
+  /* a row of the panel's list half out of sight comes into view (not while the triggers scroll: it pulled the list back against them, and
+     it got stuck at each section, where a cover is always half out. Rodolfo: «se trabo por secciones») */
+  if (intoView && st_.panel && t.group == 11 && panelCuerpo_.h > 0.0f) {
+    const float margin = 12.0f, top = panelCuerpo_.y + margin, bottom = panelCuerpo_.y + panelCuerpo_.h - margin;
+    float d = 0.0f;
+    if (t.y < top) d = t.y - top;
+    else if (t.y + t.h > bottom) d = std::min(t.y + t.h - bottom, t.y - top);
+    if (d != 0.0f) st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + d));
+  }
+}
+
+void Hud::padHome() {
+  padAnchored_ = false;
+  const std::vector<PadTarget> t = padTargets();
+  if (t.empty()) return;
+  /* what is on top first (an open list, a notice, the card), then the panel's list or the pill */
+  for (int g : {12, 3, 11, 0, 1, 2, 10, 13, 14}) {
+    std::vector<PadTarget> of;
+    for (const PadTarget &x : t)
+      if (x.group == g && x.hit != HitP2dCerrar && x.hit != HitAskClose && x.hit != HitPanelCerrar) of.push_back(x);
+    if (of.empty()) continue;
+    /* an open list starts on what is chosen in it: the row it hangs from says which */
+    int k = padfocus::first(padBoxes(of), g);
+    if (g == 12 && st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size())
+      for (size_t i = 0; i < of.size(); i++)
+        if (of[i].sub == 100 + st_.items[(size_t)st_.desplegado].elegido) k = (int)i;
+    if (g == 10)   /* the header: the open tab */
+      for (size_t i = 0; i < of.size(); i++)
+        if (of[i].hit == HitPanelPestana && of[i].sub == st_.pestana) k = (int)i;
+    if (g == 11) {   /* the first row in sight, not one half hidden above */
+      for (size_t i = 0; i < of.size(); i++)
+        if (of[i].y >= panelCuerpo_.y && (k < 0 || of[i].y < of[(size_t)k].y || of[(size_t)k].y < panelCuerpo_.y)) k = (int)i;
+    }
+    if (k >= 0) padSetFocus(of[(size_t)k]);
+    return;
+  }
+}
+
+/* the next row of the list that way that can have the focus, whether in sight or not (-1 if none) */
+static int padNextRow(const std::vector<Hud::ItemPanel> &items, int from, int dir) {
+  for (int i = from + dir; i >= 0 && i < (int)items.size(); i += dir) {
+    const Hud::ItemPanel &it = items[(size_t)i];
+    switch (it.tipo) {
+      case Hud::ItemPanel::Interruptor:
+        if (!(it.apagado && !it.valor && !it.descargable)) return i;
+        break;
+      case Hud::ItemPanel::Seccion:
+        if (it.plegable) return i;
+        break;
+      case Hud::ItemPanel::Juego:
+        if (!it.gris) return i;
+        break;
+      case Hud::ItemPanel::Texto:
+      case Hud::ItemPanel::Desplegable:
+      case Hud::ItemPanel::Opciones:
+      case Hud::ItemPanel::Deslizador:
+      case Hud::ItemPanel::Fila:
+        return i;
+      default:
+        break;
+    }
+  }
+  return -1;
+}
+
+bool Hud::padMove(int dx, int dy) {
+  padAnchored_ = false;   /* moved by hand: the triggers' anchor goes */
+  const std::vector<PadTarget> t = padTargets();
+  if (t.empty()) return false;
+  const int cur = padIndex(t, st_);
+  if (cur < 0) {
+    padHome();
+    return true;
+  }
+  const int n = padfocus::next(padBoxes(t), cur, dx, dy);
+  /* down or up the list, past the rows in sight: the next one, which scrolls into view on the next layout */
+  if (st_.panel && t[(size_t)cur].group == 11 && dy != 0 && (n < 0 || t[(size_t)n].group != 11)) {
+    const int row = padNextRow(st_.items, t[(size_t)cur].item, dy);
+    if (row >= 0 && (size_t)row < zonas_.size() && zonas_[(size_t)row].caja.w <= 0.0f) {   /* in sight, the direction decides */
+      const ItemPanel &it = st_.items[(size_t)row];
+      st_.padHit = (int)HitPanelItem, st_.padItem = row;
+      st_.padSub = it.tipo == ItemPanel::Fila ? 1 : it.tipo == ItemPanel::Opciones ? std::max(0, it.elegido) : 0;
+      const float y = zonas_[(size_t)row].yCentro, top = panelCuerpo_.y + 40.0f, bottom = panelCuerpo_.y + panelCuerpo_.h - 40.0f;
+      const float d = y < top ? y - top : y > bottom ? y - bottom : 0.0f;
+      st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + d));
+      return true;
+    }
+  }
+  if (n < 0) return false;
+  padSetFocus(t[(size_t)n]);
+  return true;
+}
+
+bool Hud::padGroup(int dir) {
+  padAnchored_ = false;
+  const std::vector<PadTarget> t = padTargets();
+  if (t.empty()) return false;
+  std::vector<int> groups;
+  for (const PadTarget &x : t)
+    if (std::find(groups.begin(), groups.end(), x.group) == groups.end()) groups.push_back(x.group);
+  std::sort(groups.begin(), groups.end());
+  if (groups.size() < 2) return false;
+  const int cur = padIndex(t, st_);
+  const int g0 = cur < 0 ? groups[0] : t[(size_t)cur].group;
+  const long at = std::find(groups.begin(), groups.end(), g0) - groups.begin();
+  const int g = groups[(size_t)((at + (dir > 0 ? 1 : (long)groups.size() - 1)) % (long)groups.size())];
+  std::vector<PadTarget> of;
+  for (const PadTarget &x : t)
+    if (x.group == g && x.hit != HitP2dCerrar && x.hit != HitAskClose && x.hit != HitPanelCerrar) of.push_back(x);
+  const int k = padfocus::first(padBoxes(of), g);
+  if (k < 0) return false;
+  padSetFocus(of[(size_t)k]);
+  return true;
+}
+
+int Hud::padTab(int dir) const {
+  std::vector<int> open;
+  for (int i : tabsSeen_)
+    if (!((i < (int)st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0))) open.push_back(i);
+  const auto at = std::find(open.begin(), open.end(), st_.pestana);
+  if (at == open.end()) return open.empty() ? -1 : open.front();
+  /* past the last one, the first (Heronite's and the consoles' tabs go round) */
+  const long n = (long)open.size(), k = ((at - open.begin()) + (dir > 0 ? 1 : -1) + n) % n;
+  return open[(size_t)k];
+}
+
+float Hud::padSliderFrac(Hit h) const {
+  auto part = [](float v, float lo, float hi) { return hi > lo ? std::max(0.0f, std::min(1.0f, (v - lo) / (hi - lo))) : 0.0f; };
+  switch (h) {
+    case HitDepth: return part((float)st_.depth, 0.0f, (float)(st_.depthSource == depthmem::kOem ? oem::kDepthBarMax : 100));
+    case HitPopout: return part((float)st_.popout, -50.0f, 50.0f);
+    case HitHeadParallax: return part((float)st_.headParallax, 0.0f, (float)std::max(1, st_.headParallaxMost));
+    case HitReliefStrength: return part((float)st_.reliefStrength, (float)relief::kStrengthLeast, (float)relief::kStrengthMost);
+    case HitReach: return part((float)st_.reachMargin, 0.0f, (float)reach::kMost);
+    case HitRendMezcla:
+    case HitRendFuerza:
+    case HitRendAlcance:
+    case HitRendParalaje: {
+      const int k = (int)h - (int)HitRendMezcla;
+      return part(st_.rendValor[k], rendimiento::kRangos[k].lo, rendimiento::kRangos[k].hi);
+    }
+    default: return -1.0f;
+  }
+}
+
+bool Hud::padSlide(int dir, float *frac) {
+  PadTarget t;
+  if (!padCurrent(&t) || !t.slider) return false;
+  if (st_.panel) {   /* the panel applies it as the click at that place, which rounds it to its steps */
+    if (t.item < 0 || (size_t)t.item >= st_.items.size()) return false;
+    const float f = st_.items[(size_t)t.item].frac, nf = std::max(0.0f, std::min(1.0f, f + 0.05f * (float)dir));
+    if (frac) *frac = nf;
+    return nf != f;
+  }
+  const Rect *tr = t.hit == HitDepth ? &depTrack_ : t.hit == HitPopout ? &popTrack_ : t.hit == HitHeadParallax ? &parallaxTrack_
+                   : t.hit == HitReliefStrength ? &strengthTrack_ : t.hit == HitReach ? &reachTrack_
+                   : t.hit >= HitRendMezcla && t.hit <= HitRendParalaje ? &rendTrack_[(int)t.hit - (int)HitRendMezcla] : nullptr;
+  const float f = padSliderFrac(t.hit);
+  if (!tr || tr->w <= 0.0f || f < 0.0f) return false;
+  /* a twentieth of its travel; if that does not reach its next value (they go by 5), a little more */
+  for (int k = 1; k <= 10; k++) {
+    const float nf = std::max(0.0f, std::min(1.0f, f + 0.05f * (float)(k * dir)));
+    dragTo(t.hit, (tr->x + nf * tr->w) * sc_);
+    if (padSliderFrac(t.hit) != f) return true;
+    if (nf <= 0.0f || nf >= 1.0f) break;
+  }
+  return false;
+}
+
+void Hud::padScroll(float by) {
+  if (!st_.panel || panelCuerpo_.h <= 0.0f || by == 0.0f) return;
+  const float before = st_.corrida;
+  st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + by));
+  if (st_.corrida == before || !st_.pad) return;
+  if (!padAnchored_ && padRing_.w > 0.0f) padAnchored_ = true, padAnchorX_ = padRing_.x + padRing_.w * 0.5f, padAnchorY_ = padRing_.y + padRing_.h * 0.5f;
+  st_.padHit = (int)HitNone, st_.padItem = -1, st_.padSub = 0;
+}
+
+bool Hud::padCarouselBox(float *x, float *y, float *w, float *h) const {
+  if (!st_.panel || st_.pestana != 1 || gamesHalf_.on || panelCuerpo_.w < 200.0f || panelCuerpo_.h < 200.0f) return false;
+  float right = panelCuerpo_.x + panelCuerpo_.w;
+  if (lettersBox_.w > 0.0f && lettersBox_.x > panelCuerpo_.x + 0.5f * panelCuerpo_.w) right = std::min(right, lettersBox_.x - 8.0f);
+  if (panelScrollCaja_.w > 0.0f && panelScrollCaja_.x > panelCuerpo_.x + 0.5f * panelCuerpo_.w) right = std::min(right, panelScrollCaja_.x - 4.0f);
+  *x = panelCuerpo_.x, *y = panelCuerpo_.y, *w = right - panelCuerpo_.x, *h = panelCuerpo_.h;
+  return true;
+}
+
+void Hud::padFocusRow(int item) {
+  if (item < 0 || (size_t)item >= st_.items.size()) return;
+  padAnchored_ = false;
+  st_.padHit = (int)HitPanelItem, st_.padItem = item, st_.padSub = 0;
+  if ((size_t)item < zonas_.size() && panelCuerpo_.h > 0.0f) {   /* its middle in the middle of the list, as far as it goes */
+    const float d = zonas_[(size_t)item].yCentro - (panelCuerpo_.y + 0.5f * panelCuerpo_.h);
+    st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + d));
+  }
+}
+
+void Hud::padKeep() {
+  const std::vector<PadTarget> t = padTargets();
+  if (t.empty()) return;
+  if (padIndex(t, st_) >= 0) return;
+  /* what it was on went away (a menu closed, the list scrolled): the nearest one to where the ring was; at first, the starting one */
+  if (padRing_.w <= 0.0f) {
+    padHome();
+    return;
+  }
+  const float ax = padAnchored_ ? padAnchorX_ : padRing_.x + padRing_.w * 0.5f, ay = padAnchored_ ? padAnchorY_ : padRing_.y + padRing_.h * 0.5f;
+  const int k = padfocus::nearest(padBoxes(t), ax, ay);
+  if (k >= 0) padSetFocus(t[(size_t)k], !padAnchored_);
+}
+
+void Hud::drawPadFocus(int vw, int vh, const float accent[3], const float ink[4]) {
+  if (!st_.pad) {
+    padRing_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+    return;
+  }
+  if (st_.padCarousel) {   /* the carousel is the focus: only the line of its buttons */
+    drawPadHints(vw, vh, panelCaja_, accent, ink);
+    return;
+  }
+  padKeep();
+  PadTarget t;
+  if (!padCurrent(&t)) return;
+  /* the ring a little outside the control, moving to the next one instead of jumping (Steam's and the PS5's) */
+  const float out = 3.0f;
+  const Rect goal{t.x - out, t.y - out, t.w + 2.0f * out, t.h + 2.0f * out};
+  const Rect r{anima(clv(96, 0), goal.x, 0.045f, 60.0f, padRing_.w > 0.0f ? padRing_.x : goal.x),
+               anima(clv(96, 1), goal.y, 0.045f, 60.0f, padRing_.w > 0.0f ? padRing_.y : goal.y),
+               anima(clv(96, 2), goal.w, 0.045f, 60.0f, padRing_.w > 0.0f ? padRing_.w : goal.w),
+               anima(clv(96, 3), goal.h, 0.045f, 60.0f, padRing_.w > 0.0f ? padRing_.h : goal.h)};
+  padRing_ = goal;
+  /* a cover is its own highlight (its frame, larger and tilted, as under the mouse): the ring would go behind its edge */
+  const bool cover = st_.panel && t.item >= 0 && (size_t)t.item < st_.items.size() && st_.items[(size_t)t.item].tipo == ItemPanel::Juego;
+  const bool clip = st_.panel && t.group == 11;
+  const bool hadClip = hayRecorte_;
+  const Rect hadRect = recorte_;
+  if (clip) recorte_ = panelCuerpo_, hayRecorte_ = true;
+  else hayRecorte_ = false;
+  /* the mode's colour (3D: Neural's blue, the performance's amber, OEM's purple; without 3D, ShaderHub's red), towards white: it
+     reads as «here» and not as «chosen», which is the accent's outline */
+  float c[3];
+  for (int i = 0; i < 3; i++) c[i] = accent[i] + (1.0f - accent[i]) * 0.55f;
+  const float rad = std::max(6.0f, std::min(14.0f, std::min(r.w, r.h) * 0.5f));
+  if (!cover) {
+    mask9({r.x - 3.0f, r.y - 3.0f, r.w + 6.0f, r.h + 6.0f}, 2, rad + 3.0f, accent[0], accent[1], accent[2], 0.22f);   /* a soft glow */
+    mask9({r.x - 1.5f, r.y - 1.5f, r.w + 3.0f, r.h + 3.0f}, 2, rad + 1.5f, accent[0], accent[1], accent[2], 0.35f);
+    mask9(r, 2, rad, c[0], c[1], c[2], 0.96f);
+  }
+  hayRecorte_ = hadClip, recorte_ = hadRect;
+  /* the line of the buttons: below the pill (or its menu), or at the foot of the panel */
+  Rect near = pillPanel_;
+  if (st_.panel) near = panelCaja_;
+  else if (menuRend_.w > 0.0f && (st_.menuNormal || st_.menuRendimiento)) near = menuRend_;
+  else if (!st_.overlayOn && menuFg_.w > 0.0f) near = menuFg_;
+  drawPadHints(vw, vh, near, accent, ink);
+}
+
+/* the right stick's pointer: a white dot with a dark edge and the mode's colour in the middle, as a console's browser draws it */
+void Hud::drawPadPointer(const float accent[3]) {
+  if (!st_.padPointer || !st_.panel) return;
+  const float x = st_.padPointerX, y = st_.padPointerY;
+  const bool hadClip = hayRecorte_;
+  hayRecorte_ = false;
+  mask9({x - 11.0f, y - 11.0f, 22.0f, 22.0f}, 0, 11.0f, 0.0f, 0.0f, 0.0f, 0.45f);
+  mask9({x - 8.0f, y - 8.0f, 16.0f, 16.0f}, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.96f);
+  mask9({x - 3.5f, y - 3.5f, 7.0f, 7.0f}, 0, 3.5f, accent[0], accent[1], accent[2], 1.0f);
+  hayRecorte_ = hadClip;
+}
+
+void Hud::drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]) {
+  (void)accent;
+  struct Hint {
+    std::string glyph;   /* "A", "B", "LB RB", "LT RT", "guide", "menu" */
+    std::string text;
+  };
+  const bool menuOpen = st_.panel ? (st_.desplegado >= 0 || st_.menuIdioma || st_.teselaMenu >= 0) : (st_.menuNormal || st_.menuRendimiento);
+  std::vector<Hint> hints;
+  const char *ok = st_.padConfirmEast ? "B" : "A", *back = st_.padConfirmEast ? "A" : "B";
+  hints.push_back({ok, idioma::tr("Elegir")});
+  hints.push_back({back, idioma::tr(menuOpen || (st_.panel && st_.desdePastilla) ? "Atrás" : "Cerrar")});
+  if (st_.panel && st_.padCarousel) {
+    hints.clear();
+    hints.push_back({ok, idioma::tr("Jugar")});
+    hints.push_back({back, idioma::tr(st_.desdePastilla ? "Atrás" : "Cerrar")});
+    hints.push_back({"Y", idioma::tr("Cuadrícula")});
+    hints.push_back({"LT RT", idioma::tr("Girar")});
+    hints.push_back({"LB RB", idioma::tr("Pestaña")});
+  } else if (st_.panel) {
+    hints.push_back({"LB RB", idioma::tr("Pestaña")});
+    hints.push_back({"LT RT", idioma::tr("Desplazar")});
+    if (st_.pestana == 1 && !gamesHalf_.on && st_.padCarouselOk) hints.push_back({"Y", idioma::tr("Carrusel")});
+  } else {
+    hints.push_back({"LB RB", idioma::tr("Sección")});
+    if (st_.engranaje) hints.push_back({"menu", idioma::tr("Ajustes")});
+  }
+  hints.push_back({"guide", idioma::tr("Ocultar el hub")});
+  const float tam = 11.5f, g = 18.0f, gap = 6.0f, sep = 14.0f, airx = 12.0f, hgt = 30.0f;
+  auto glyphW = [&](const std::string &s) { return s == "LB RB" || s == "LT RT" ? textWidth(s, 9.5f) + 12.0f : g; };
+  float w = airx * 2.0f;
+  for (size_t i = 0; i < hints.size(); i++) w += glyphW(hints[i].glyph) + gap + textWidth(hints[i].text, tam) + (i + 1 < hints.size() ? sep : 0.0f);
+  /* below the pill (or its menu); in the panel's frame, in its top bar left of the cross, which is free (at its foot are the tiles) */
+  float x = std::round(near.x + near.w - w), y = near.y + near.h + 8.0f;
+  if (st_.panel && st_.marco && panelCerrar_.w > 0.0f) x = std::round(panelCerrar_.x - 16.0f - w), y = std::round(panelCerrar_.y + (panelCerrar_.h - hgt) * 0.5f);
+  else if (st_.panel) x = std::round(near.x + (near.w - w) * 0.5f), y = std::min((float)vh - hgt - 10.0f, near.y + near.h + 8.0f);
+  x = std::max(6.0f, std::min((float)vw - w - 6.0f, x));
+  mask9({x, y, w, hgt}, 0, hgt * 0.5f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.92f);
+  float cx = x + airx;
+  const float cy = y + hgt * 0.5f;
+  for (size_t i = 0; i < hints.size(); i++) {
+    const Hint &h = hints[i];
+    const float gw = glyphW(h.glyph);
+    if (h.glyph == "A" || h.glyph == "B" || h.glyph == "X" || h.glyph == "Y") {
+      /* the Xbox colours of the four: green A, red B, blue X, yellow Y */
+      const char g0 = h.glyph[0];
+      const float cr = g0 == 'A' ? 0.42f : g0 == 'B' ? 0.90f : g0 == 'X' ? 0.33f : 0.95f;
+      const float cg = g0 == 'A' ? 0.78f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.58f : 0.80f;
+      const float cb = g0 == 'A' ? 0.36f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.95f : 0.30f;
+      mask9({cx, cy - g * 0.5f, g, g}, 0, g * 0.5f, cr, cg, cb, 0.95f);
+      const float tw = textWidth(h.glyph, 11.0f);
+      text(h.glyph, cx + (g - tw) * 0.5f, cy - 6.5f, 11.0f, 0.06f, 0.06f, 0.07f, 1.0f);
+    } else if (h.glyph == "guide" || h.glyph == "menu") {
+      mask9({cx, cy - g * 0.5f, g, g}, 0, g * 0.5f, 1.0f, 1.0f, 1.0f, 0.16f);
+      if (h.glyph == "guide") {
+        icono({cx + 3.0f, cy - g * 0.5f + 3.0f, g - 6.0f, g - 6.0f}, icoAnillo_, ink[0], ink[1], ink[2], 0.95f);
+      } else {
+        for (int k = -1; k <= 1; k++) solid(cx + 5.0f, cy - 0.75f + 3.5f * (float)k, g - 10.0f, 1.5f, ink[0], ink[1], ink[2], 0.95f);
+      }
+    } else {   /* the shoulders and the triggers: a small rounded label */
+      mask9({cx, cy - 8.0f, gw, 16.0f}, 0, 5.0f, 1.0f, 1.0f, 1.0f, 0.16f);
+      text(h.glyph, cx + 6.0f, cy - 5.5f, 9.5f, ink[0], ink[1], ink[2], 0.95f);
+    }
+    cx += gw + gap;
+    text(h.text, cx, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.88f);
+    cx += textWidth(h.text, tam) + sep;
   }
 }
