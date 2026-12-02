@@ -8,6 +8,7 @@
 #include "camera.h"
 #include "track.h"
 #include "atajos.h"
+#include "gamepad.h"   /* (1.98) the controller's central button opens the hub with no session */
 #include "priority_choice.h"
 #include "relief_presets.h"
 #include "attract.h"
@@ -4110,14 +4111,17 @@ static int cmdIntegraciones(int argc, char **argv) {
     std::printf("OdysseyVK: %s\n", integ::linea(a, l.nfExe, l.nfGpu, l.makoRender).c_str());
     return 0;
   }
-  /* (1.98) `integraciones guia`: Steam no longer takes the controller's central button (its «Guide Button Focuses Steam»), now, with Steam
-     closed: it is the hub's */
+  /* (1.98) `integraciones guia [hub|steam]`: the controller's central button for the hub (Steam's «Guide Button Focuses Steam» off) or back
+     for Steam, now, with Steam closed */
   if (que == "guia" || que == "guide") {
+    const bool toSteam = argc > 1 && strLower(argv[1]) == "steam";
     const int antes = integ::guiaDeSteam();
     std::string resp, errG;
-    const bool ok = integ::quitarGuiaASteam(&resp, &errG);
+    const bool ok = integ::guiaASteam(toSteam, &resp, &errG);
+    const int ahora = integ::guiaDeSteam();
     std::printf("Steam %s · %s%s%s\n", antes == 1 ? "took the central button" : antes == 0 ? "did not take the central button" : "unknown",
-                ok ? "now it does not (Controller_CheckGuideButton = 0)" : "not changed", errG.empty() ? "" : ": ", errG.c_str());
+                !ok ? "not changed" : ahora == 1 ? "now it is Steam's" : ahora == 0 ? "now it is the hub's (Controller_CheckGuideButton = 0)" : "unknown now",
+                errG.empty() ? "" : ": ", errG.c_str());
     if (!resp.empty()) std::printf("copy of before: %s\n", resp.c_str());
     return ok ? 0 : 1;
   }
@@ -7295,6 +7299,48 @@ static int cmdServe(int argc, char **argv) {
           else if (!covered) abrirPanel(false, "shortcut");
         }
     }
+    /* (1.98) the controller's central button, with no session: the hub, which is the settings panel with the controller (its carousel in
+       Juegos; over a running game, only that one). Rodolfo: «roba el key principal del control a steam, que abra el hub». The controller is
+       only listened to, not taken: the panel takes it while it is open. With a session the viewer answers it, and with the panel open (or
+       just closed by that same button) the panel does */
+    {
+      static std::unique_ptr<Gamepads> pads;
+      static pad::GuideTap tap;
+      static double looked = -100.0, panelSeen = -100.0;
+      static bool wanted = false;
+      if (now - looked >= 2.0) {
+        looked = now;
+        const auto conf = ajuste::leerServeConf();
+        const auto mo = conf.find("mando");
+        const char *env = std::getenv("ODYSSEYVK_MANDO");
+        wanted = !(env && env[0] == '0') && (mo == conf.end() || mo->second != "no");
+      }
+      if (!wanted || dry || hijo > 0) {
+        pads.reset();
+      } else {
+        if (!pads) pads = std::make_unique<Gamepads>();
+        long open = 0;
+        if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
+          if (std::fscanf(f, "%ld", &open) != 1) open = 0;
+          std::fclose(f);
+        }
+        if (open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk")) panelSeen = now;
+        std::vector<pad::Event> evs;
+        pads->poll(now, evs);
+        for (const pad::Event &e : evs)
+          if (tap.step(e) && now - panelSeen > 1.0) {
+            const pid_t p = ::fork();
+            if (p == 0) {
+              ::setsid();
+              execPanelDeAjustes({"--mando", "--juegos"});
+              ::_exit(127);
+            }
+            panelSeen = now;
+            std::printf("[mando] central button with no session: the hub (the settings panel, with the controller)\n");
+            std::fflush(stdout);
+          }
+      }
+    }
 
     if (hijo > 0) {
       int st = 0;
@@ -8333,18 +8379,35 @@ static int cmdServe(int argc, char **argv) {
               std::printf("[serve] integraciones: superposicion de Steam encendida en %s (va con gamescope y sin ella Steam no le activa el mando)\n",
                           id.c_str());
             if (!errS.empty()) std::printf("[serve] integraciones: no se pudo encender la superposicion: %s\n", errS.c_str());
-            /* (1.98) with the controller mode, Steam does not take its central button: it opens the hub (Rodolfo: «roba el key principal del
-               control a steam, que abra el hub»). `mando_guia_steam = no` (or `mando = no`) leaves Steam's setting as it is */
-            const auto conf = ajuste::leerServeConf();
-            const auto mo = conf.find("mando"), mg = conf.find("mando_guia_steam");
-            if ((mo == conf.end() || mo->second != "no") && (mg == conf.end() || mg->second != "no") && integ::guiaDeSteam() == 1) {
-              std::string respG, errG;
-              if (integ::quitarGuiaASteam(&respG, &errG))
-                std::printf("[serve] mando: Steam no longer takes the central button, it is the hub's (Controller_CheckGuideButton = 0; copy: %s)\n", respG.c_str());
-              else
-                std::printf("[serve] mando: Steam's central button could not be switched off: %s\n", errG.c_str());
-            }
             std::fflush(stdout);
+          }
+        }
+        /* (1.98) the controller's central button: the hub's with the controller mode (Rodolfo: «roba el key principal del control a steam,
+           que abra el hub», «haz esto por defecto»), Steam's with `guia_a_steam = si` or without the controller mode («solo en ajustes pon la
+           opcion de devolver el mando a steam y que sea dinamico»). Kept so whenever Steam is closed (Steam rewrites its file on closing):
+           looked at again when the settings or Steam's file change */
+        if (!integ::steamAbierto()) {
+          static long long seenFile = -1;
+          static int seenWant = -1;
+          const auto conf = ajuste::leerServeConf();
+          const auto mo = conf.find("mando"), ga = conf.find("guia_a_steam");
+          const int want = (mo == conf.end() || mo->second != "no") && (ga == conf.end() || ga->second != "si") ? 0 : 1;   /* 1: Steam takes it */
+          struct stat sbl {};
+          const std::string lc = integ::rutaLocalconfig();
+          const long long file = !lc.empty() && ::stat(lc.c_str(), &sbl) == 0 ? (long long)sbl.st_mtim.tv_sec * 1000000000LL + sbl.st_mtim.tv_nsec : 0;
+          if (file != seenFile || want != seenWant) {
+            seenFile = file, seenWant = want;
+            const int has = integ::guiaDeSteam();
+            if (has >= 0 && has != want) {
+              std::string respG, errG;
+              if (integ::guiaASteam(want == 1, &respG, &errG))
+                std::printf("[serve] mando: the central button is %s now (Controller_CheckGuideButton = %d; copy: %s)\n", want ? "Steam's" : "the hub's", want,
+                            respG.c_str());
+              else
+                std::printf("[serve] mando: Steam's central button could not be set: %s\n", errG.c_str());
+              std::fflush(stdout);
+              if (::stat(lc.c_str(), &sbl) == 0) seenFile = (long long)sbl.st_mtim.tv_sec * 1000000000LL + sbl.st_mtim.tv_nsec;
+            }
           }
         }
         integ::Resultado r;
