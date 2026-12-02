@@ -964,6 +964,39 @@ Para ver lo que ve el compositor, sin adivinar: `ctl salidas` (nombres y rectán
 `ctl apilamiento` (el orden de arriba y abajo).
 
 
+## La interfaz con el mando (desde 1.98)
+
+Sobre un juego o un vídeo, el **botón central** del mando (Xbox, PS, Home) abre el hub y lo cierra, como la superposición de
+una consola: la píldora (la 3D en el Odyssey, la de ShaderHub en un monitor sin 3D) y, si tiene algo que ofrecer, el menú de
+generación de cuadros del borde derecho. Un anillo de foco salta al control más cercano en la dirección que se pulsa.
+
+| Botón | Qué hace |
+|---|---|
+| Botón central | abre y cierra el hub (al soltarlo) |
+| Cruceta / stick izquierdo | mueve el foco; en un deslizador, izquierda y derecha lo mueven |
+| `A` | elige (lo que haría un clic ahí); en una carátula, juega |
+| `B` | atrás: cierra el menú o la lista abierta y después el hub (el panel de ajustes vuelve a la píldora) |
+| `LB` / `RB` | la otra parte (píldora, su menú, generación de cuadros); en el panel de ajustes, la otra pestaña |
+| `LT` / `RT` | desplazan las listas del panel de ajustes, más rápido cuanto más se aprietan (el anillo se queda, el foco pasa a lo que cruza) |
+| `≡` (Menú) | el panel de ajustes |
+| Stick derecho | en el panel de ajustes, un puntero propio (el anillo se aparta; `A` hace clic debajo) |
+| `Y` | en Juegos, carrusel ↔ cuadrícula |
+
+En Juegos el mando muestra un carrusel (las carátulas del reposo, en la caja de la lista): izquierda y derecha de una en una, los
+gatillos y el stick derecho lo giran, arriba y abajo saltan de letra (la tira del lado la marca), `A` juega el del frente e `Y`
+pasa a la cuadrícula sobre ese juego y vuelve. No con un juego en marcha: entonces Juegos solo muestra ese.
+
+El botón central con otro a la vez (las combinaciones de Steam, como Guía+RB) no abre ni cierra nada. Mientras el hub tiene el
+mando, el juego no lo recibe (EVIOCGRAB sobre su dispositivo evdev; antes se le centran los sticks y
+se le suelta lo apretado); lo recupera al cerrarse el hub sin nada apretado, y al lanzar un juego desde el panel. Lo que lea el
+HID crudo (hidraw) no se corta así. La pulsación que abre el hub sí les llega al juego y a Steam: si Steam abre también su
+superposición, desmarca *Guide Button Focuses Steam* en los ajustes de mando de Steam. En Juegos, en el monitor 3D, sin sesión
+y con el seguimiento de la cabeza puesto, la carátula con el foco se inclina hacia la cara. `mando = no` lo apaga todo;
+`mando_confirmar = derecha` cambia A por B (como en Nintendo). El botón central es del hub: cada vez que Steam está cerrado, el
+servicio mantiene apagado su *Guide Button Focuses Steam* (`Controller_CheckGuideButton` en `localconfig.vdf`, con copia en
+`~/.local/state/odysseyvk/steam/`); «Devolver el botón central a Steam» (`guia_a_steam = si`) o `mando = no` se lo devuelven, y
+`odysseyvk integraciones guia [hub|steam]` lo hace en el momento. Sin sesión, ese botón abre el hub (el panel con el mando).
+
 ## Servicio que arranca con la sesión
 
 `install.sh` activa una unidad de **systemd de usuario** que se levanta con la sesión gráfica y se

@@ -8,8 +8,10 @@
 #include "camera.h"
 #include "track.h"
 #include "atajos.h"
+#include "gamepad.h"   /* (1.98) the controller's central button opens the hub with no session */
 #include "priority_choice.h"
 #include "relief_presets.h"
+#include "attract.h"
 #include "rendimiento.h"
 #include "panel.h"
 #include "mpris.h"
@@ -72,6 +74,7 @@
 #include <poll.h>
 
 #include <csignal>
+#include <cctype>
 #include <deque>
 #include <functional>
 #include <map>
@@ -778,7 +781,9 @@ static int cmdHeadStream(int argc, char **argv) {
 #endif
   for (int k = 0; !g_headStop; k++) {
     if (fake) {
-      say(1, 18.0 * std::sin(k * 0.016 * 1.3), 8.0 * std::sin(k * 0.016 * 0.9), 60.0);
+      /* (1.98) up and down as a seated person moves (some 5 cm a minute were MEASURED in Rodolfo's log, v1.84): with 8 cm it went from one end
+         of the tilt to the other all the time (Rodolfo, with it: «que el modo de espera sin facetracker sea menos agresivo en los arriba y abajo») */
+      say(1, 18.0 * std::sin(k * 0.016 * 1.3), 2.5 * std::sin(k * 0.016 * 0.5), 60.0);
     }
 #ifdef HAVE_OPENCV
     else {
@@ -4190,6 +4195,20 @@ static int cmdIntegraciones(int argc, char **argv) {
     std::printf("OdysseyVK: %s\n", integ::linea(a, l.nfExe, l.nfGpu, l.makoRender).c_str());
     return 0;
   }
+  /* (1.98) `integraciones guia [hub|steam]`: the controller's central button for the hub (Steam's «Guide Button Focuses Steam» off) or back
+     for Steam, now, with Steam closed */
+  if (que == "guia" || que == "guide") {
+    const bool toSteam = argc > 1 && strLower(argv[1]) == "steam";
+    const int antes = integ::guiaDeSteam();
+    std::string resp, errG;
+    const bool ok = integ::guiaASteam(toSteam, &resp, &errG);
+    const int ahora = integ::guiaDeSteam();
+    std::printf("Steam %s · %s%s%s\n", antes == 1 ? "took the central button" : antes == 0 ? "did not take the central button" : "unknown",
+                !ok ? "not changed" : ahora == 1 ? "now it is Steam's" : ahora == 0 ? "now it is the hub's (Controller_CheckGuideButton = 0)" : "unknown now",
+                errG.empty() ? "" : ": ", errG.c_str());
+    if (!resp.empty()) std::printf("copy of before: %s\n", resp.c_str());
+    return ok ? 0 : 1;
+  }
   /* (v1.34) `integraciones superposicion`: turns it on now, with Steam closed */
   if (que == "superposicion" || que == "overlay") {
     std::string resp, errS;
@@ -4579,6 +4598,97 @@ static int cmdHudSelfTest(int argc, char **argv) {
     }
   }
   hud.begin(W, H);
+  /* (1.98) ODYSSEYVK_HUD_MANDO=STEPS: the controller drives it (gamepad.h). The ring starts where opening the hub puts it, and each
+     step, separated by commas, does what its button would: `up`, `down`, `left`, `right`, `lb`, `rb`, `lt`, `rt`, `+` / `-` (a slider
+     one step), a number K (the K-th control of the list below) and `east` (A and B swapped). `-` alone (or empty) only starts.
+     It lists what the controller can reach, with `*` on the one that has the focus */
+  if (const char *md = std::getenv("ODYSSEYVK_HUD_MANDO")) {
+    hud.state().pad = true;
+    /* ODYSSEYVK_HUD_CABEZA=x,y (-1..1): the face seen there, for the cover with the focus (without a camera) */
+    /* ODYSSEYVK_HUD_PUNTERO=x,y: the right stick's pointer there (virtual points), with the ring stepped aside */
+    if (const char *hp = std::getenv("ODYSSEYVK_HUD_PUNTERO"))
+      if (std::sscanf(hp, "%f,%f", &hud.state().padPointerX, &hud.state().padPointerY) == 2) hud.state().padPointer = true;
+    /* ODYSSEYVK_HUD_CARRUSEL=J: Juegos' carousel up with that letter in front (the strip marks it; the covers are the panel's GL, not drawn here) */
+    if (const char *hk = std::getenv("ODYSSEYVK_HUD_CARRUSEL")) hud.state().padCarousel = true, hud.state().padCarouselOk = true, hud.state().padCarouselLetter = hk;
+    const char *hc = std::getenv("ODYSSEYVK_HUD_CABEZA");
+    if (hc) hud.state().padHead = std::sscanf(hc, "%f,%f", &hud.state().padHeadX, &hud.state().padHeadY) == 2;
+    hud.padHome();
+    hud.begin(W, H);
+    std::stringstream steps(md);
+    for (std::string step; std::getline(steps, step, ',');) {
+      if (step.empty()) continue;
+      const std::vector<Hud::PadTarget> all = hud.padTargets();
+      bool done = true;
+      if (step == "up") done = hud.padMove(0, -1);
+      else if (step == "down") done = hud.padMove(0, 1);
+      else if (step == "left") done = hud.padMove(-1, 0);
+      else if (step == "right") done = hud.padMove(1, 0);
+      else if (step == "lb" || step == "rb") done = hud.padGroup(step == "rb" ? 1 : -1);
+      else if (step == "lt" || step == "rt") hud.padScroll(step == "rt" ? 300.0f : -300.0f);   /* a trigger pulled for a moment */
+      else if (step == "+" || step == "-") done = hud.padSlide(step == "+" ? 1 : -1);
+      else if (step == "east") hud.state().padConfirmEast = true;
+      else if (std::isdigit((unsigned char)step[0]) && (size_t)std::atoi(step.c_str()) < all.size()) {
+        const Hud::PadTarget &t = all[(size_t)std::atoi(step.c_str())];
+        hud.state().padHit = (int)t.hit, hud.state().padItem = t.item, hud.state().padSub = t.sub;
+      }
+      hud.begin(W, H);
+      Hud::PadTarget t;
+      const bool has = hud.padCurrent(&t);
+      std::printf("  pad %s:%s hit %d row %d sub %d at %.0f,%.0f %.0fx%.0f\n", step.c_str(), done ? "" : " (did not move)", has ? (int)t.hit : -1,
+                  t.item, t.sub, (double)t.x, (double)t.y, (double)t.w, (double)t.h);
+    }
+    hud.begin(W, H);
+    if (hc && std::string(hc) == "onda") {
+      /* ODYSSEYVK_HUD_CABEZA=onda: three seconds of the fake face (`headstream --fake`) through attract::Head at 60 per second, as the panel
+         feeds it; ODYSSEYVK_HUD_ONDA_PNG=PREFIX leaves each frame's box of the focused cover in PREFIX000.png... and the log its corners */
+      hud.animaciones(true);
+      attract::Head face;
+      const char *pre = std::getenv("ODYSSEYVK_HUD_ONDA_PNG");
+      for (int k = 0; k < 180; k++) {
+        face.follow(true, 18.0 * std::sin(k * 0.016 * 1.3), 2.5 * std::sin(k * 0.016 * 0.5), 60.0, k ? 1.0 / 60.0 : 0.0);
+        hud.state().padHead = true, hud.state().padHeadX = (float)face.x, hud.state().padHeadY = (float)face.y;
+        hud.relojDePrueba(200.0 + k / 60.0);
+        hud.begin(W, H);
+        Hud::PadTarget t;
+        if (pre && hud.padCurrent(&t)) {
+          const float s = hud.scale();
+          const int x0 = std::max(0, (int)((t.x - 30.0f) * s)), y0 = std::max(0, (int)((t.y - 30.0f) * s));
+          const int cw = std::min(W - x0, (int)((t.w + 60.0f) * s)), ch = std::min(H - y0, (int)((t.h + 60.0f) * s));
+          std::vector<float> acum;
+          hud.pintarCpu((float)x0, (float)y0, cw, ch, acum);
+          std::vector<uint8_t> rgba((size_t)cw * (size_t)ch * 4u);
+          for (size_t q = 0; q < (size_t)cw * (size_t)ch; q++) {
+            const float A = acum[q * 4u + 3u];
+            for (int c = 0; c < 3; c++) rgba[q * 4u + (size_t)c] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, A > 0.0001f ? acum[q * 4u + (size_t)c] / A : 0.0f)));
+            rgba[q * 4u + 3u] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, A)));
+          }
+          char name[512];
+          std::snprintf(name, sizeof name, "%s%03d.png", pre, k);
+          glPngSave(name, cw, ch, rgba.data());
+        }
+        std::printf("  wave %3d face %+.3f %+.3f\n", k, face.x, face.y);
+      }
+    } else if (hc) {   /* the tilt is an animation: a second of them, at 60 per second, by the test's clock */
+      hud.animaciones(true);
+      for (int k = 0; k < 60; k++) hud.relojDePrueba(200.0 + k / 60.0), hud.begin(W, H);
+    }
+    if (hud.state().padPointer) {   /* what is under it lights up, and the ring steps aside, as in the panel */
+      hud.state().pad = false;
+      hud.setMouse(hud.state().padPointerX * hud.scale(), hud.state().padPointerY * hud.scale());
+      hud.begin(W, H);
+    }
+    const std::vector<Hud::PadTarget> all = hud.padTargets();
+    Hud::PadTarget cur;
+    const bool has = hud.padCurrent(&cur);
+    std::printf("  pad: %zu controls within reach\n", all.size());
+    for (size_t i = 0; i < all.size(); i++) {
+      const Hud::PadTarget &t = all[i];
+      const bool here = has && t.hit == cur.hit && t.item == cur.item && t.sub == cur.sub;
+      const std::string rot = t.item >= 0 && (size_t)t.item < hud.state().items.size() ? hud.state().items[(size_t)t.item].rotulo : std::string();
+      std::printf("   %s%2zu hit %-3d group %-2d row %-3d sub %-4d %4.0f,%4.0f %4.0fx%-3.0f%s %s\n", here ? "*" : " ", i, (int)t.hit, t.group, t.item,
+                  t.sub, (double)t.x, (double)t.y, (double)t.w, (double)t.h, t.slider ? " slider" : "", rot.c_str());
+    }
+  }
   /* (v1.18) ODYSSEYVK_HUD_AUTOCORRER=S: S seconds with the mouse still (ODYSSEYVK_HUD_RATON) on a scroll button of a
      drop-down by groups, at 60 frames per second, like the panel's loop; it says how far each group scrolled */
   if (const char *ac = std::getenv("ODYSSEYVK_HUD_AUTOCORRER")) {
@@ -7273,6 +7383,48 @@ static int cmdServe(int argc, char **argv) {
           else if (!covered) abrirPanel(false, "shortcut");
         }
     }
+    /* (1.98) the controller's central button, with no session: the hub, which is the settings panel with the controller (its carousel in
+       Juegos; over a running game, only that one). Rodolfo: «roba el key principal del control a steam, que abra el hub». The controller is
+       only listened to, not taken: the panel takes it while it is open. With a session the viewer answers it, and with the panel open (or
+       just closed by that same button) the panel does */
+    {
+      static std::unique_ptr<Gamepads> pads;
+      static pad::GuideTap tap;
+      static double looked = -100.0, panelSeen = -100.0;
+      static bool wanted = false;
+      if (now - looked >= 2.0) {
+        looked = now;
+        const auto conf = ajuste::leerServeConf();
+        const auto mo = conf.find("mando");
+        const char *env = std::getenv("ODYSSEYVK_MANDO");
+        wanted = !(env && env[0] == '0') && (mo == conf.end() || mo->second != "no");
+      }
+      if (!wanted || dry || hijo > 0) {
+        pads.reset();
+      } else {
+        if (!pads) pads = std::make_unique<Gamepads>();
+        long open = 0;
+        if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
+          if (std::fscanf(f, "%ld", &open) != 1) open = 0;
+          std::fclose(f);
+        }
+        if (open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk")) panelSeen = now;
+        std::vector<pad::Event> evs;
+        pads->poll(now, evs);
+        for (const pad::Event &e : evs)
+          if (tap.step(e) && now - panelSeen > 1.0) {
+            const pid_t p = ::fork();
+            if (p == 0) {
+              ::setsid();
+              execPanelDeAjustes({"--mando", "--juegos"});
+              ::_exit(127);
+            }
+            panelSeen = now;
+            std::printf("[mando] central button with no session: the hub (the settings panel, with the controller)\n");
+            std::fflush(stdout);
+          }
+      }
+    }
 
     if (hijo > 0) {
       int st = 0;
@@ -8312,6 +8464,34 @@ static int cmdServe(int argc, char **argv) {
                           id.c_str());
             if (!errS.empty()) std::printf("[serve] integraciones: no se pudo encender la superposicion: %s\n", errS.c_str());
             std::fflush(stdout);
+          }
+        }
+        /* (1.98) the controller's central button: the hub's with the controller mode (Rodolfo: «roba el key principal del control a steam,
+           que abra el hub», «haz esto por defecto»), Steam's with `guia_a_steam = si` or without the controller mode («solo en ajustes pon la
+           opcion de devolver el mando a steam y que sea dinamico»). Kept so whenever Steam is closed (Steam rewrites its file on closing):
+           looked at again when the settings or Steam's file change */
+        if (!integ::steamAbierto()) {
+          static long long seenFile = -1;
+          static int seenWant = -1;
+          const auto conf = ajuste::leerServeConf();
+          const auto mo = conf.find("mando"), ga = conf.find("guia_a_steam");
+          const int want = (mo == conf.end() || mo->second != "no") && (ga == conf.end() || ga->second != "si") ? 0 : 1;   /* 1: Steam takes it */
+          struct stat sbl {};
+          const std::string lc = integ::rutaLocalconfig();
+          const long long file = !lc.empty() && ::stat(lc.c_str(), &sbl) == 0 ? (long long)sbl.st_mtim.tv_sec * 1000000000LL + sbl.st_mtim.tv_nsec : 0;
+          if (file != seenFile || want != seenWant) {
+            seenFile = file, seenWant = want;
+            const int has = integ::guiaDeSteam();
+            if (has >= 0 && has != want) {
+              std::string respG, errG;
+              if (integ::guiaASteam(want == 1, &respG, &errG))
+                std::printf("[serve] mando: the central button is %s now (Controller_CheckGuideButton = %d; copy: %s)\n", want ? "Steam's" : "the hub's", want,
+                            respG.c_str());
+              else
+                std::printf("[serve] mando: Steam's central button could not be set: %s\n", errG.c_str());
+              std::fflush(stdout);
+              if (::stat(lc.c_str(), &sbl) == 0) seenFile = (long long)sbl.st_mtim.tv_sec * 1000000000LL + sbl.st_mtim.tv_nsec;
+            }
           }
         }
         integ::Resultado r;

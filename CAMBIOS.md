@@ -203,6 +203,88 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   de verdad (eso solo lo puedes hacer tú), descargar un juego de verdad, lanzar un juego de
   verdad desde cada tienda, que Heroic, Lutris y Faugus arranquen con lo escrito, y el visor reconociendo uno de esos
   juegos.
+- **Modo mando.** Rodolfo: «añade un modo gamepad que ejecute tambien el overlay con el boton central del control, y define
+  tu la mejor forma de navegar (…) considera como referencia como lo suelen hacer las consolas, este launcher tambien tiene
+  modo gamepad Heronite». Sobre un juego o un vídeo, el **botón central** abre el hub y lo cierra (al soltarlo): la píldora
+  —«debe haber un modo mando 3d y 2d dependiendo del monitor»: la 3D en el Odyssey y la de ShaderHub en un monitor sin 3D,
+  cada una con su color— y, si tiene algo que ofrecer, el menú de generación de cuadros del borde. Un **anillo de foco**
+  salta al control más cercano en la dirección de la cruceta o el stick, como en la guía de Xbox, el menú rápido de Steam y
+  el modo consola de Heronite (de Heronite se tomaron el esquema y sus tiempos, 380 ms y luego cada 85 ms; su código no:
+  es GPL-3.0). **A** elige, **B** vuelve (cierra el menú abierto y luego el hub), **LB/RB** pasan de la píldora a su menú o
+  al de generación, izquierda y derecha mueven un deslizador, **≡** abre los ajustes. Una línea bajo la píldora dice qué
+  hace cada botón. El botón central con otro a la vez (Guía+RB, la captura de Steam) es una combinación: no abre ni cierra
+  nada.
+- **El panel de ajustes con el mando**: abierto desde el hub (A en el engranaje, o ≡) o con el botón central si ya estaba
+  abierto. LB/RB cambian de pestaña (y dan la vuelta), B cierra la lista abierta, vuelve de la página de un juego a Juegos y,
+  si vino de la píldora, a ella; el botón central lo cierra todo. «Que en la seccion de juegos los gatillos desplacen arriba y
+  abajo»: **LT/RT desplazan la lista** sin saltos, más rápido cuanto más se aprietan; el anillo se queda en su sitio de la
+  pantalla y el foco pasa a lo que cruza por debajo («se trabo por secciones»: lo enfocado traía la lista de vuelta a la vista,
+  contra el gatillo, en cada corte entre secciones; mientras desplazan los gatillos ya no). «En el segundo monitor seguia
+  mostrando el cursor normal aparte del de gamepad»: mientras el mando lleva el panel, el cursor del sistema se esconde sobre
+  él; al mover el ratón vuelve. «Si vas a dejar el cursor deberia
+  poderse mover con el stick derecho»: el **stick derecho trae un puntero propio del panel** (un punto blanco con el color del
+  modo, que sale donde estaba el anillo y va más rápido cuanto más se inclina), lo de debajo se ilumina como con el ratón y A
+  hace clic ahí, y manteniendo A se arrastra (la barra de la derecha, un deslizador, el borde del ancho); la cruceta o el stick
+  izquierdo traen el anillo de vuelta. No es el del sistema: KWin solo deja moverlo con
+  el panel debajo (MEDIDO: «no había puntero»). «Al cambiar monitor pierdes foco»: al pasar el panel a otra pantalla, el
+  nuevo vuelve a tomar el mando (antes se perdía y la suelta de A le llegaba al juego). En Juegos la carátula con el foco se ve como bajo
+  el ratón y A lanza el juego. «En el modo 3d del mando aprovecha la cara para inclinar las portadas si no usas raton»: en
+  el monitor 3D, sin sesión y con «Seguir la cabeza», la carátula con el foco se inclina hacia tu cara (el mismo seguimiento
+  que el reposo). Con el ratón o el teclado el anillo se aparta hasta volver a tocar el mando. «Las portadas de juego
+  tiemblan»: con el ratón quieto cerca del borde de la lista, Juegos se desplazaba sola y el foco saltaba de carátula en
+  carátula bajo el anillo; con el anillo a la vista el ratón ya no desplaza la lista ni resalta filas. «Aún tiembla la
+  carátula»: la cara se aplicaba línea a línea según llegaba y cada una repintaba el panel fuera del paso de la pantalla.
+  MEDIDO en 180 cuadros a paso fijo: la inclinación sale suave. Ahora la cara se sigue una vez por vuelta, con su tiempo, y
+  la carátula se desliza hacia ella en cada cuadro de la pantalla.
+- **Juegos con el mando es un carrusel.** Rodolfo: «que una vez en la lista de espera se pueda scrolear entre esas portadas
+  con los gatillos y elegir un juego con a [...] de hecho que ese sea el comportamiento default de la seccion de juegos en la
+  version de mando», «y salir y entrar entre ambas con y», «tambien con stick de lado a lado», «que el carrusel quepa en el
+  area, no que se lleve toda la pantalla» y «que aqui entonces no haya espera de carrusel». Las carátulas del reposo, en la
+  caja de la lista: izquierda y derecha (cruceta o stick) pasan de una en una, los gatillos y el stick derecho las giran más
+  rápido cuanto más se aprietan, arriba y abajo saltan de letra, **A juega** el del frente (con su nombre, su letra y su
+  puesto debajo) e **Y** pasa a la cuadrícula, con el foco en ese juego, y vuelve. Recorre toda la biblioteca con 24
+  sitios: el que da la vuelta por detrás, sin verse, toma la carátula del siguiente. La tira de letras del lado marca la del
+  frente, grande y sobre una luz del color del modo («solo que sea mas marcado el scroll»). Con el mando no salen las
+  carátulas por espera. «En juegos incluso en modo mando solo se muestra el juego activo»: con un juego en marcha no hay
+  carrusel. MEDIDO al girar rápido: subir carátulas enteras daba tirones (120 cuadros tarde en 30 s); ahora van a la mitad
+  de tamaño y como mucho una por vuelta.
+- **El botón central es del hub, no de Steam.** Rodolfo: «roba el key principal del control a steam, que abra el hub».
+  MEDIDO en tu Steam: apagar «Guide Button Focuses Steam» (Ajustes → Mando) solo añade `"Controller_CheckGuideButton" "0"`
+  en la raíz de tu `localconfig.vdf`; y comprobado por ti: con esa línea Steam ya no reacciona al botón central. «Haz esto
+  por defecto, solo en ajustes pon la opcion de devolver el mando a steam y que sea dinamico»: el servicio mantiene ese
+  ajuste de Steam como digan los tuyos cada vez que Steam está cerrado (Steam reescribe su archivo al cerrarse): del hub
+  con el modo mando; de Steam con **«Devolver el botón central a Steam»** (Ajustes → Interfaz, `guia_a_steam = si`) o sin
+  el modo mando. Copia de antes en `~/.local/state/odysseyvk/steam/`, comprobando lo escrito y sin tocarlo si Steam lo
+  cambió mientras tanto. `odysseyvk integraciones guia [hub|steam]` lo hace en el momento (con Steam cerrado). PROBADO
+  sobre una copia: hub, Steam, hub y Steam de nuevo; la línea queda idéntica, byte a byte, a la que escribió Steam. Steam
+  puede seguir abriendo su superposición dentro de un juego que use Steam Input: eso es otro ajuste suyo.
+- **Sin sesión, el botón central abre el hub**: el servicio escucha el mando (sin quedárselo) y abre el panel con el mando,
+  en Juegos (su carrusel; con un juego en marcha, solo ese). Con una sesión responde el visor y con el panel abierto, el
+  panel; recién cerrado con ese mismo botón, no se vuelve a abrir. SIN PROBAR: el servicio de esta rama no está instalado.
+- **Y es siempre el botón de arriba**: `xpad` (Xbox) da X e Y al revés que la norma del núcleo (la de PlayStation y
+  Nintendo); se mira el controlador de cada mando.
+- **Las carátulas en reposo, sin cámara**: «que si se muevan como aqui, pero solo poco agresivo, sin la camara» y «justo como
+  ahorita en el nuevo». Sin ninguna línea de la cara en un segundo, las carátulas al frente se mueven solas como alguien
+  sentado que las mira: 18 cm a los lados y 2,5 arriba y abajo, despacio (lo mismo hace la cara de prueba,
+  `ODYSSEYVK_CABEZA_FALSA`, que antes subía y bajaba 8 cm). Con cámara siguen la cara, como siempre.
+- **El juego no recibe el mando mientras el hub lo tiene**, y «una vez en el juego se debe entregar el mando al juego salvo
+  que se deba abrir la interfaz»: se le devuelve al cerrar el hub (en cuanto no se aprieta nada) y al lanzar un juego desde
+  el panel; al empezar una sesión no se toca. MEDIDO con un mando falso (uinput, `tools/prueba_gamepad_uinput.cpp`): con el
+  hub abierto otro lector, como el juego, no recibe nada; al tomarlo, su stick vuelve al centro (no se queda caminando); el
+  panel se lo quita al visor al abrirse y lo devuelve al cerrarse. Tu mando (PDP de Xbox, `xpad`) lo lee Steam por evdev:
+  tampoco le llega a Steam. Lo que lea el HID crudo (hidraw: algunos mandos de PlayStation o Nintendo con el SDL del juego)
+  no se corta así. La pulsación que **abre** el hub sí la ven el juego y Steam: si Steam abre también su superposición, en
+  sus ajustes de mando quita *Guide Button Focuses Steam*.
+- Ajustes → Interfaz: **«Mando: el botón central abre el hub»** (`mando = no` lo apaga) y **«Botón para elegir»**: A, o B
+  como en Nintendo (`mando_confirmar = derecha`), en `~/.config/spatialhub/serve.conf`.
+- PROBADO CON TU MANDO (PDP, `xpad`) en un panel de prueba en el Odyssey, con un lector pasivo en `event31` como el de un
+  juego: 187 pulsaciones en 86 s con el panel y **ninguna le llegó**; la suelta del B que lo cerró sí, porque se devolvía al
+  momento. Ahora se devuelve cuando ya no se aprieta nada (como mucho medio segundo): en las cuatro vueltas siguientes,
+  nada, también al cerrar con B apretado y al pasar el panel de monitor.
+- PROBADO: `tools/prueba_gamepad.cpp` (pulsaciones, repeticiones, stick, dos mandos a la vez, adónde va el foco), el mando
+  falso de arriba, `ctl hud` con `ODYSSEYVK_HUD_MANDO` (la píldora 3D y su menú, la de ShaderHub con el menú del borde, el
+  panel y Juegos con una cara de prueba, `ODYSSEYVK_HUD_CABEZA`) y el visor entero en un gamescope aparte con
+  `ODYSSEY_GOLPE=mando:guide;…`. SIN PROBAR: un juego de verdad, el hub sobre una sesión con tu mando y la cara real.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.

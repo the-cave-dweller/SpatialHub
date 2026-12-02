@@ -174,6 +174,11 @@ bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string
    gamescope Steam knows which game has the focus through its overlay, and with the focus it activates the gamepad for it.
    Returns to which ones (empty: none); `superposicion_gamescope = no` in serve.conf turns it off */
 std::vector<std::string> superposicionApagada(const std::vector<std::string> &appids);
+/* (1.98) Steam's «Guide Button Focuses Steam» (`Controller_CheckGuideButton` in localconfig.vdf): 1 Steam takes the controller's central
+   button, 0 not, -1 unknown. The service keeps it as the settings say whenever Steam is closed: the hub's with the controller mode (by
+   default), Steam's with `guia_a_steam = si` or without the controller mode. `steamTakes` sets it, with Steam closed */
+int guiaDeSteam();
+bool guiaASteam(bool steamTakes, std::string *respaldo, std::string *err);
 std::vector<std::string> encenderSuperposicion(const std::vector<std::string> &appids, std::string *respaldo, std::string *err);
 
 /* Neural Forge: appid → its executables («PlayRDR2.exe,RDR2.exe»), from `neural-forge-cli games` (Rodolfo: «este

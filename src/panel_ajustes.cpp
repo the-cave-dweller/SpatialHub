@@ -3,6 +3,8 @@
    and which took ~45 ms to load each time it opened (Rodolfo: «optimize the opening and closing of the layer to your best»;
    «Yes, do it»). */
 #include "attract.h"   /* (v1.72) the panel at rest */
+#include "gamepad.h"   /* (1.98) the controller */
+#include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
 #include "marca.h"
 
@@ -38,6 +40,8 @@
 #include "glimport.h"
 #include "vkdev.h"
 #include "vkprobe.h"
+#include <cctype>
+#include <climits>
 #include <future>
 #include <fcntl.h>
 #include <EGL/egl.h>
@@ -106,7 +110,7 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
   }
-  bool enJuegos = false, forzarGrande = false, desdePastilla = false;
+  bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   std::string volcado, pista;
   for (int i = 0; i < argc; i++) {
@@ -114,6 +118,7 @@ int cmdAjustes(int argc, char **argv) {
     if (a == "--juegos") enJuegos = true;
     else if (a == "--grande") forzarGrande = true;   /* to try the 3D's size without a video */
     else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
+    else if (a == "--mando") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
     else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::max(0, std::min(5, std::atoi(argv[++i])));
@@ -479,6 +484,94 @@ int cmdAjustes(int argc, char **argv) {
     }
   }
   std::deque<Overlay::Golpe> golpesGuion;
+  /* (1.98) the controller (gamepad.h). Its central button gives it to the panel (or the viewer does, opening it from the controller):
+     the focus ring comes out and the game does not get it while the panel is open. A again Guide closes it, and the pill with it when
+     it came from there; B goes back (a list, the game's page, the pill) and closes. Launching a game gives it to the game at once.
+     With the mouse or the keyboard the ring hides; the next press of the controller brings it back */
+  std::unique_ptr<Gamepads> pads;
+  if (prefs::leer().mando && !(entornoOdyssey("ODYSSEYVK_MANDO") && entornoOdyssey("ODYSSEYVK_MANDO")[0] == '0')) {
+    pads = std::make_unique<Gamepads>();
+    pads->confirmEast(prefs::leer().mandoDerecha);
+  }
+  bool padHere = false, padPointer = false, padGiveIdle = false, padPointerDown = false;   /* padPointerDown: A held on the pointer (a drag) */   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the right stick moved the mouse pointer last (A clicks under it) */
+  double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0, padPullAt = -1.0;
+  attract::Head padFace;   /* (1.98) on the 3D monitor, the cover with the focus tilts towards the face */
+  bool padSeen = false, padSample = false;
+  double padCm[3] = {0.0, 0.0, 60.0};   /* the face's latest sample */
+  pad::GuideTap guideTap;
+  /* (1.98) Juegos as a carousel with the controller (Rodolfo: «que una vez en la lista de espera se pueda scrolear entre esas portadas con los
+     gatillos y elegir un juego con a [...] que ese sea el comportamiento default de la seccion de juegos en la version de mando», «que el cambio
+     de vista en esa seccion sea con y», «que el carrusel quepa en el area, no que se lleve toda la pantalla», «tambien con stick de lado a lado»):
+     the covers at rest inside the list's box, turned by the d-pad, the left stick (one by one), the triggers and the right stick (spinning);
+     up and down go to the next letter, A plays the one in front, Y goes to the grid and back. The ring has `carN` places (24 at most) over the
+     whole library: the one going round at the back, out of sight, takes the next game's cover. Not over a running game: there Juegos shows
+     only that one («el menu de juegos no abre otros») */
+  bool carWant = true;
+  std::vector<prefs::Juego> carLib;
+  double carLine = 0.0, carShown = 0.0, carAt = -1.0;
+  bool carStarted = false, carSpinning = false;
+  int carN = 0;
+  long carLabelAt = -1000000;
+  std::vector<long> carSlot, carLoading;
+  std::vector<std::future<Overlay::RestCover>> carLoads;
+  std::future<std::vector<Overlay::RestCover>> carFirst;
+  auto carIndex = [&](long line) { const long n = (long)carLib.size(); return (int)(((line % n) + n) % n); };
+  auto carLoad = [](const std::string &id, const std::string &name) {
+    Overlay::RestCover c;
+    if (prefs::coverWhole(id, c.rgba, c.w, c.h) && c.w >= 16 && c.h >= 16) {
+      /* at half size (four pixels into one): what turning uploads to the card while it turns is a quarter, and in a box it is enough. MEASURED
+         with 600x900 ones: 120 late frames in 30 s while spinning, up to 45 ms */
+      while (c.w >= 520) {
+        const int w2 = c.w / 2, h2 = c.h / 2;
+        std::vector<uint8_t> half((size_t)w2 * h2 * 4u);
+        for (int y = 0; y < h2; y++)
+          for (int x = 0; x < w2; x++)
+            for (int q = 0; q < 4; q++) {
+              const uint8_t *a = c.rgba.data() + ((size_t)(2 * y) * c.w + 2 * x) * 4u + q, *b = a + (size_t)c.w * 4u;
+              half[((size_t)y * w2 + x) * 4u + q] = (uint8_t)((a[0] + a[4] + b[0] + b[4] + 2) / 4);
+            }
+        c.rgba.swap(half), c.w = w2, c.h = h2;
+      }
+      return c;
+    }
+    /* without a cover in Steam's cache: a tile of a colour of its own with its name, as the grid does (every place needs a picture) */
+    c.w = 300, c.h = 450;
+    c.rgba.assign((size_t)c.w * c.h * 4u, 255);
+    uint32_t hsh = 2166136261u;
+    for (char ch : name) hsh = (hsh ^ (uint8_t)ch) * 16777619u;
+    const float base[3] = {0.20f + 0.25f * (float)(hsh & 255) / 255.0f, 0.22f + 0.20f * (float)((hsh >> 8) & 255) / 255.0f, 0.45f + 0.35f * (float)((hsh >> 16) & 255) / 255.0f};
+    for (int y = 0; y < c.h; y++)
+      for (int x = 0; x < c.w; x++) {
+        uint8_t *p = c.rgba.data() + ((size_t)y * c.w + x) * 4u;
+        const float k = 1.0f - 0.45f * (float)y / (float)c.h;
+        for (int q = 0; q < 3; q++) p[q] = (uint8_t)std::lround(255.0f * base[q] * k);
+      }
+    TextLine t;
+    t.text = name, t.px = 34.0f, t.bold = true, t.most = 4;
+    std::vector<uint8_t> txt;
+    int tw = 0, th = 0;
+    if (textImage({t}, 260.0f, txt, &tw, &th))
+      for (int y = 0; y < th && y < c.h; y++)
+        for (int x = 0; x < tw && x < c.w; x++) {
+          const uint8_t *s = txt.data() + ((size_t)y * tw + x) * 4u;
+          uint8_t *p = c.rgba.data() + ((size_t)(y + (c.h - th) / 2) * c.w + (size_t)(x + (c.w - tw) / 2)) * 4u;
+          for (int q = 0; q < 3; q++) p[q] = (uint8_t)std::min(255, s[q] + p[q] * (255 - s[3]) / 255);   /* premultiplied over the tile */
+        }
+    return c;
+  };
+  auto carLetter = [](const std::string &n) { return games::letterOf(n); };   /* the grid's letter, so that both say the same */
+  auto padEngage = [&](bool on, const char *why) {
+    if (!pads || padHere == on) return;
+    padHere = on;
+    st.pad = on, st.padHead = false;
+    st.padConfirmEast = prefs::leer().mandoDerecha;
+    if (on) ov.hud().padHome(), ov.touch(), padTouched = ov.lastTouch();
+    ov.cursorHidden(on);   /* (Rodolfo: «en el segundo monitor seguia mostrando el cursor normal aparte del de gamepad») */
+    pads->grab(on);
+    std::printf("[mando] %s: %s\n", why, on ? "the panel has the controller" : "the controller goes back to the game");
+    std::fflush(stdout);
+  };
+  if (fromPad) padEngage(true, "opened from the controller");
   std::deque<std::pair<std::string, std::string>> teclasGuion;
   std::string volcadoGuion;
   const double t0Guion = reloj();
@@ -586,7 +679,7 @@ int cmdAjustes(int argc, char **argv) {
   const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
   while (!g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada()) {
     /* (v1.18) and while a grouped drop-down scrolls by itself, at ~60 frames per second */
-    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 ? 16 : (guion.empty() ? 100 : 20)));
+    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 || padHere ? 16 : (guion.empty() ? 100 : 20)));
     Overlay::Golpe g;
     bool repintar = false;
     if (hdrPid > 0) {   /* (v1.82) the test ended by itself: its time, or it could not open */
@@ -628,19 +721,38 @@ int cmdAjustes(int argc, char **argv) {
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
-      if (ov.restShown() && headPid < 0 && headAt < 0.0 && !haySesion && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo)) headAt = now, headStart();
-      if (!ov.restShown() && (headPid > 0 || headAt >= 0.0)) headStop();
+      /* (1.98) and with the controller in Juegos on the 3D monitor (Rodolfo: «en el modo 3d del mando aprovecha la cara para inclinar las
+         portadas si no usas raton, si usas no me hagas caso»): the cover with the focus turns towards the face */
+      const bool headForPad = padHere && st.pad && !st.sin3D && !haySesion && st.pestana == 1;
+      if ((ov.restShown() || headForPad) && headPid < 0 && headAt < 0.0 && !haySesion && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo)) headAt = now, headStart();
+      if (!ov.restShown() && !headForPad && (headPid > 0 || headAt >= 0.0)) headStop(), st.padHead = false;
       if (headFd >= 0) {
         char buf[512];
         for (ssize_t got; (got = ::read(headFd, buf, sizeof buf)) > 0;) headLine.append(buf, (size_t)got);
         for (size_t nl; (nl = headLine.find('\n')) != std::string::npos; headLine.erase(0, nl + 1)) {
           double x = 0.0, y = 0.0, z = 60.0;
           int seen = 0;
-          if (std::sscanf(headLine.c_str(), "%d %lf %lf %lf", &seen, &x, &y, &z) == 4) ov.restHead(seen != 0, x, y, z);
+          if (std::sscanf(headLine.c_str(), "%d %lf %lf %lf", &seen, &x, &y, &z) == 4) {
+            ov.restHead(seen != 0, x, y, z);
+            padSeen = seen != 0, padCm[0] = x, padCm[1] = y, padCm[2] = z, padSample = true;
+          }
         }
         if (headLine.size() > 4096) headLine.clear();
       }
-      if (free && restWait > 0.0 && !ov.restShown()) {
+      /* (1.98) the cover with the focus follows the face once per turn, with the time really gone by, and is only repainted when it has
+         moved: applying each line as it came (none in one turn, two in the next) made it go in jerks (Rodolfo: «aun tiembla la caratula») */
+      if (headForPad && padSample) {
+        padFace.follow(padSeen, padCm[0], padCm[1], padCm[2], padFaceAt >= 0.0 ? std::min(0.1, now - padFaceAt) : 0.0);
+        padFaceAt = now;
+        const float hx = (float)padFace.x, hy = (float)padFace.y;
+        if (padSeen != st.padHead || std::fabs(hx - st.padHeadX) > 0.004f || std::fabs(hy - st.padHeadY) > 0.004f) {
+          st.padHead = padSeen, st.padHeadX = hx, st.padHeadY = hy;
+          ov.dirty();   /* painted at the screen's pace, the cover gliding to it (not now, out of step with it: it shook) */
+        }
+      } else if (!headForPad) {
+        padFaceAt = -1.0;
+      }
+      if (free && restWait > 0.0 && !ov.restShown() && !padHere) {   /* (1.98) with the controller, the carousel is Y's (Rodolfo: «que aqui entonces no haya espera de carrusel») */
         if (!restRead && !restJob.valid() && quiet >= std::max(0.0, restWait - 3.0)) {
           restIds.clear();
           restHidden = prefs::leer().juegosOcultos;
@@ -781,6 +893,332 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       } else if (p.accion == "fin") {
         g_cierraPanel = 1;
+      }
+    }
+    /* (1.98) the controller: what it does goes in as the golpes a click would give */
+    if (pads) {
+      const double tPad = reloj();
+      if (tPad - padLooked >= 2.0) {   /* the setting, changed in this same panel */
+        padLooked = tPad;
+        if (!prefs::leer().mando) padEngage(false, "the controller mode was turned off"), pads.reset();
+        else pads->confirmEast(prefs::leer().mandoDerecha), st.padConfirmEast = prefs::leer().mandoDerecha;
+      }
+    }
+    if (pads) {
+      std::vector<pad::Event> evs;
+      pads->poll(reloj(), evs);
+      /* the mouse or the keyboard were used: the ring (and the stick's pointer) step aside until the controller is touched again */
+      if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001)
+        st.pad = st.padPointer = false, st.padHead = false, padPointer = false, repintar = true, ov.cursorHidden(false);
+      /* the right stick moves the mouse pointer (Rodolfo: «si vas a dejar el cursor deberia poderse mover con el stick derecho»), faster
+         the more it leans: the ring steps aside and A clicks where the pointer is, until the d-pad or the left stick bring it back */
+      if (padGiveIdle && pads->idle()) padGiveIdle = false, padEngage(false, "a game starts");
+      /* the triggers scroll the list (Rodolfo: «que en la seccion de juegos los gatillos desplacen arriba y abajo»), faster the harder they
+         are pulled; the ring stays on the screen and the focus goes to what passes under it */
+      /* the carousel: up while the controller drives Juegos and it is the chosen view */
+      const bool playing = !juegoUuid.empty() || !juegoActual.empty();
+      st.padCarouselOk = !playing && (int)juegos.size() >= attract::kLeast;
+      const bool carOn = padHere && !padGiveIdle && st.pad && carWant && st.padCarouselOk && st.pestana == 1 && !st.halves && st.desplegado < 0 &&
+                         st.teselaMenu < 0 && !st.menuIdioma && st.aparicion >= 1.0f && aparA >= 1.0f;
+      if (!carOn && (ov.carouselShown() || st.padCarousel)) ov.carouselOff(), st.padCarousel = false, repintar = true;
+      if (carOn && !ov.carouselShown()) {
+        if (!carFirst.valid()) {
+          /* the library in order of name, without the hidden ones; the first time, in front, the one played last */
+          const std::vector<std::string> hidden = prefs::leer().juegosOcultos;
+          carLib.clear();
+          /* (1.98) only what can be played: the games of an account not installed yet stay in the grid's «No instalados» */
+          for (const prefs::Juego &j : juegos)
+            if (j.installed && std::find(hidden.begin(), hidden.end(), j.id) == hidden.end()) carLib.push_back(j);
+          std::stable_sort(carLib.begin(), carLib.end(), [](const prefs::Juego &a, const prefs::Juego &b) { return games::before(a.nombre, b.nombre); });
+          if ((int)carLib.size() >= attract::kLeast) {
+            if (!carStarted) {
+              long last = 0;
+              long long when = -1;
+              for (size_t i = 0; i < carLib.size(); i++)
+                if (carLib[i].ultimaVez > when) when = carLib[i].ultimaVez, last = (long)i;
+              carLine = carShown = (double)last, carStarted = true;
+            }
+            carN = std::min((int)carLib.size(), attract::kMost);
+            carSlot.assign((size_t)carN, 0), carLoading.assign((size_t)carN, LONG_MIN);
+            carLoads.clear(), carLoads.resize((size_t)carN);
+            std::vector<std::pair<std::string, std::string>> want;
+            for (int k = 0; k < carN; k++) {
+              const long line = k + (long)carN * std::lround((carShown - k) / carN);
+              carSlot[(size_t)k] = line;
+              const prefs::Juego &g = carLib[(size_t)carIndex(line)];
+              want.push_back({g.id, g.nombre});
+            }
+            carFirst = std::async(std::launch::async, [want, carLoad] {
+              std::vector<Overlay::RestCover> out;
+              for (const auto &w : want) out.push_back(carLoad(w.first, w.second));
+              return out;
+            });
+          } else {
+            st.padCarouselOk = false;
+          }
+        } else if (carFirst.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+          const std::vector<Overlay::RestCover> covers = carFirst.get();
+          float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+          std::string e = "no box for it";
+          if (ov.hud().padCarouselBox(&bx, &by, &bw, &bh) && ov.carouselShow(covers, bx, by, bw, bh, carShown, &e)) {
+            st.padCarousel = true, carLabelAt = -1000000, carAt = -1.0, repintar = true;
+            std::printf("[mando] Juegos: the carousel, %zu games in %d places\n", carLib.size(), carN);
+          } else {
+            carWant = false;
+            std::printf("[mando] Juegos: no carousel (%s): the grid\n", e.c_str());
+          }
+          std::fflush(stdout);
+        }
+      }
+      if (ov.carouselShown()) {
+        const double tNow = reloj(), dt = carAt >= 0.0 ? std::min(0.05, tNow - carAt) : 0.0;
+        carAt = tNow;
+        /* the triggers and the right stick spin it, faster the more; let go, it stops on the nearest one */
+        float lt = 0.0f, rt = 0.0f, rx = 0.0f, ry = 0.0f;
+        pads->triggers(&lt, &rt);
+        pads->rightStick(&rx, &ry);
+        float spin = (rt > 0.08f ? rt : 0.0f) - (lt > 0.08f ? lt : 0.0f);
+        if (std::fabs(rx) > 0.25f) spin += (rx > 0.0f ? 1.0f : -1.0f) * (std::fabs(rx) - 0.25f) / 0.75f;
+        spin = std::max(-1.0f, std::min(1.0f, spin));
+        if (spin != 0.0f && dt > 0.0) carLine += (spin > 0.0f ? 1.0 : -1.0) * (1.5 + 14.0 * std::pow(std::fabs(spin), 1.6)) * dt, carSpinning = true;
+        else if (carSpinning) carLine = std::round(carLine), carSpinning = false;
+        carShown += (carLine - carShown) * (1.0 - std::exp(-dt / 0.10));
+        if (std::fabs(carLine - carShown) < 0.0005) carShown = carLine;
+        ov.carouselTurn(carShown);
+        /* the places going round at the back take the next games' covers: one upload per turn at most, so as not to stop the ring */
+        bool uploaded = false;
+        for (int k = 0; k < carN; k++) {
+          const long want = k + (long)carN * std::lround((carShown - k) / carN);
+          if (carLoading[(size_t)k] != LONG_MIN) {
+            if (!uploaded && carLoads[(size_t)k].valid() && carLoads[(size_t)k].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+              uploaded = true;
+              const Overlay::RestCover c = carLoads[(size_t)k].get();
+              ov.carouselCover(k, c);
+              carSlot[(size_t)k] = carLoading[(size_t)k], carLoading[(size_t)k] = LONG_MIN;
+            }
+          } else if (want != carSlot[(size_t)k]) {
+            const prefs::Juego &g = carLib[(size_t)carIndex(want)];
+            carLoading[(size_t)k] = want;
+            carLoads[(size_t)k] = std::async(std::launch::async, [carLoad, id = g.id, name = g.nombre] { return carLoad(id, name); });
+          }
+        }
+        /* the name of the one in front, and its letter and place */
+        const long front = std::lround(carLine);
+        if (front != carLabelAt) {
+          carLabelAt = front;
+          const prefs::Juego &g = carLib[(size_t)carIndex(front)];
+          float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+          ov.hud().padCarouselBox(&bx, &by, &bw, &bh);
+          const float k = ov.hud().scale(), hpx = std::max(200.0f, bh * k);
+          TextLine name, where;
+          name.text = g.nombre, name.px = 0.050f * hpx, name.bold = true, name.most = 2, name.after = 0.010f * hpx;
+          where.text = carLetter(g.nombre) + "  ·  " + std::to_string(carIndex(front) + 1) + " / " + std::to_string(carLib.size());
+          st.padCarouselLetter = carLetter(g.nombre), repintar = true;
+          where.px = 0.026f * hpx;
+          for (float &c : where.color) c = 0.62f;
+          Overlay::RestCover img;
+          if (textImage({name, where}, 0.8f * bw * k, img.rgba, &img.w, &img.h)) ov.carouselLabel(img);
+        }
+      }
+      if (padHere && !padGiveIdle && (st.pad || st.padPointer) && !ov.carouselShown()) {
+        float lt = 0.0f, rt = 0.0f;
+        pads->triggers(&lt, &rt);
+        const double tPull = reloj(), dtPull = padPullAt >= 0.0 ? std::min(0.05, tPull - padPullAt) : 0.0;
+        padPullAt = tPull;
+        const float pull = (rt > 0.08f ? rt : 0.0f) - (lt > 0.08f ? lt : 0.0f);
+        if (pull != 0.0f && dtPull > 0.0) {
+          const float speed = (pull > 0.0f ? 1.0f : -1.0f) * (120.0f + 2200.0f * std::pow(std::fabs(pull), 1.6f));   /* canvas points per second */
+          ov.hud().padScroll(speed * (float)dtPull);
+          if (st.padPointer) ov.ratonPrueba(0, st.padPointerX, st.padPointerY);   /* what comes under the pointer lights up */
+          ov.touch(), padTouched = ov.lastTouch();
+          ov.dirty();
+        }
+      } else {
+        padPullAt = -1.0;
+      }
+      if (padHere && !padGiveIdle && !ov.carouselShown()) {
+        float rx = 0.0f, ry = 0.0f;
+        pads->rightStick(&rx, &ry);
+        const double tStick = reloj(), dt = padStickAt >= 0.0 ? std::min(0.05, tStick - padStickAt) : 0.0;
+        padStickAt = tStick;
+        const float m = std::sqrt(rx * rx + ry * ry);
+        if (m > 0.18f && dt > 0.0) {
+          /* the panel's own pointer, and not the system's: that one may be on another monitor or hidden (MEASURED on Rodolfo's KWin: it
+             has pointer-warp, but only for a pointer already on the panel, and there was none) */
+          int cw = 0, chh = 0;
+          ov.canvas(&cw, &chh);
+          const float sc = std::max(0.25f, ov.hud().scale()), vw = (float)cw / sc, vh = (float)chh / sc;
+          if (!st.padPointer) {   /* it starts where the ring was, or in the middle */
+            Hud::PadTarget t;
+            const bool has = st.pad && ov.hud().padCurrent(&t);
+            st.padPointerX = has ? t.x + t.w * 0.5f : vw * 0.5f, st.padPointerY = has ? t.y + t.h * 0.5f : vh * 0.5f;
+            std::printf("[mando] right stick: the panel's pointer, A clicks under it\n");
+            std::fflush(stdout);
+          }
+          const double speed = 1300.0 * std::pow((m - 0.18) / 0.82, 2.0) + 60.0;   /* canvas points per second */
+          st.padPointerX = std::max(0.0f, std::min(vw - 1.0f, st.padPointerX + (float)(rx / m * speed * dt)));
+          st.padPointerY = std::max(0.0f, std::min(vh - 1.0f, st.padPointerY + (float)(ry / m * speed * dt)));
+          st.padPointer = true, st.pad = false, st.padHead = false, padPointer = true;
+          ov.cursorHidden(true);   /* only the panel's own pointer: not the system's next to it */
+          ov.ratonPrueba(0, st.padPointerX, st.padPointerY);   /* what is under it lights up, as under the mouse */
+          padTouched = ov.lastTouch();
+          repintar = true;
+        }
+      }
+      for (const pad::Event &e : evs) {
+        const bool tap = guideTap.step(e);
+        if (e.button == pad::Guide) {
+          if (!tap) continue;
+          if (!padHere) {
+            padEngage(true, "central button");
+            repintar = true;
+            continue;
+          }
+          /* the whole hub closes: the pill too, when the panel came from it */
+          std::string err;
+          if (desdePastilla && !ajuste::escribir(std::map<std::string, double>(), std::string(), {{"capa", "ocultar"}}, &err))
+            std::fprintf(stderr, "[mando] hiding the pill: %s\n", err.c_str());
+          std::printf("[mando] central button: the panel closes%s\n", desdePastilla ? " and the pill with it" : "");
+          std::fflush(stdout);
+          g_cierraPanel = 1;   /* the controller goes back to the game on leaving, once nothing is held */
+          break;
+        }
+        /* A let go with the stick's pointer: the mouse button goes up where the pointer is now (a drag ends there) */
+        if (padPointerDown && e.button == pad::A && e.kind == pad::Event::Release) {
+          ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
+          padPointerDown = false, padTouched = ov.lastTouch(), repintar = true;
+          continue;
+        }
+        if (!padHere || padGiveIdle || e.kind == pad::Event::Release) continue;
+        ov.touch(), padTouched = ov.lastTouch();
+        if (ov.restShown() && !ov.carouselShown()) {   /* the covers at rest go back to their place, like with the mouse */
+          ov.restWake();
+          continue;
+        }
+        repintar = true;
+        if (!st.pad) {
+          if (padPointer && e.button == pad::A) {   /* the pointer moved with the right stick: A is its button, held while A is (it drags) */
+            std::printf("[mando] A: the button down under the pointer at %.0f,%.0f\n", (double)st.padPointerX, (double)st.padPointerY);
+            std::fflush(stdout);
+            if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
+            ov.ratonPrueba(1, st.padPointerX, st.padPointerY);
+            padPointerDown = true, padTouched = ov.lastTouch();
+            continue;
+          }
+          if (e.button != pad::B) {   /* the ring comes back where it was, without moving yet */
+            if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY), padPointerDown = false;
+            st.pad = true, st.padPointer = false, padPointer = false;
+            ov.cursorHidden(true);
+            continue;
+          }
+        }
+        const bool again = e.kind == pad::Event::Repeat;
+        Hud &h = ov.hud();
+        /* the carousel's buttons: left and right one by one, up and down to the other letter, A plays, Y goes to the grid */
+        if (ov.carouselShown() && st.padCarousel && !carLib.empty()) {
+          const int cur = carIndex(std::lround(carLine)), n = (int)carLib.size();
+          bool used = true;
+          if (e.button == pad::Left || e.button == pad::Right) {
+            carLine = std::round(carLine) + (e.button == pad::Right ? 1.0 : -1.0);
+          } else if (e.button == pad::Down || e.button == pad::Up) {
+            const std::string at = carLetter(carLib[(size_t)cur].nombre);
+            int to = cur;
+            if (e.button == pad::Down) {
+              while (to + 1 < n && carLetter(carLib[(size_t)to + 1].nombre) == at) to++;
+              to = to + 1 < n ? to + 1 : 0;   /* the first of the next letter (after the last, the first) */
+            } else {
+              while (to > 0 && carLetter(carLib[(size_t)to - 1].nombre) == at) to--;
+              if (to == cur) {   /* already the first of its letter: the first of the one before */
+                to = cur > 0 ? cur - 1 : n - 1;
+                const std::string before = carLetter(carLib[(size_t)to].nombre);
+                while (to > 0 && carLetter(carLib[(size_t)to - 1].nombre) == before) to--;
+              }
+            }
+            carLine = std::round(carLine) + (double)(to - cur);
+          } else if (e.button == pad::A && !again) {
+            const prefs::Juego &g = carLib[(size_t)cur];
+            int row = -1;
+            for (size_t i = 0; i < ids.size() && row < 0; i++)
+              if (ids[i] == "juego:" + g.id) row = (int)i;
+            std::printf("[mando] carousel: A plays %s (%s)\n", g.nombre.c_str(), g.id.c_str());
+            std::fflush(stdout);
+            if (row >= 0) {
+              Overlay::Golpe gg;
+              gg.tipo = (int)Hud::HitPanelItem, gg.item = row, gg.sub = 0;
+              golpesGuion.push_back(gg);
+            } else {
+              std::string err;
+              prefs::lanzarJuego(g.id, &err);
+            }
+            padGiveIdle = true, st.pad = false;   /* the controller is the game's once A is let go */
+          } else if (e.button == pad::Y && !again) {
+            carWant = false;
+            ov.carouselOff(), st.padCarousel = false;
+            for (size_t i = 0; i < ids.size(); i++)   /* the grid, on the game that was in front */
+              if (ids[i] == "juego:" + carLib[(size_t)cur].id) {
+                h.padFocusRow((int)i);
+                break;
+              }
+          } else {
+            used = false;
+          }
+          if (used) {
+            repintar = true;
+            continue;
+          }
+        }
+        if (e.button == pad::Y && !again && st.pestana == 1 && st.padCarouselOk) {   /* back to the carousel */
+          carWant = true;
+          continue;
+        }
+        Hud::PadTarget t;
+        const bool has = h.padCurrent(&t);
+        Overlay::Golpe gg;
+        switch (e.button) {
+          case pad::Up:
+          case pad::Down:
+          case pad::Left:
+          case pad::Right: {
+            const int dx = e.button == pad::Left ? -1 : e.button == pad::Right ? 1 : 0, dy = e.button == pad::Up ? -1 : e.button == pad::Down ? 1 : 0;
+            float frac = 0.0f;
+            if (dx != 0 && has && t.slider) {   /* a slider: its click a step that way */
+              if (h.padSlide(dx, &frac)) gg.tipo = (int)Hud::HitPanelItem, gg.item = t.item, gg.sub = 0, gg.frac = frac, golpesGuion.push_back(gg);
+            } else {
+              h.padMove(dx, dy);
+            }
+            break;
+          }
+          case pad::A:
+            if (again || !has || t.slider) break;
+            /* a cover starts its game: the controller is the game's from now on (not one still to install: that one installs) */
+            if (t.hit == Hud::HitPanelItem && t.sub == 0 && t.item >= 0 && (size_t)t.item < st.items.size() && st.items[(size_t)t.item].tipo == Hud::ItemPanel::Juego &&
+                !st.items[(size_t)t.item].notInstalled)
+              padGiveIdle = true, st.pad = false;
+            gg.tipo = (int)t.hit, gg.item = t.item, gg.sub = t.sub;
+            golpesGuion.push_back(gg);
+            break;
+          case pad::B: {
+            if (again) break;
+            if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0) {   /* an open list closes */
+              st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
+              break;
+            }
+            bool back = false;
+            for (const Hud::PadTarget &x : h.padTargets()) back = back || x.hit == Hud::HitPanelBack;
+            if (back) gg.tipo = (int)Hud::HitPanelBack, golpesGuion.push_back(gg);   /* a game's page: back to Juegos */
+            else if (desdePastilla) gg.tipo = (int)Hud::HitPanelVolver, golpesGuion.push_back(gg);   /* back to the pill, which has it again */
+            else g_cierraPanel = 1;   /* the controller goes back to the game on leaving, once nothing is held */
+            break;
+          }
+          case pad::LB:
+          case pad::RB: {
+            const int tab = again ? -1 : h.padTab(e.button == pad::RB ? 1 : -1);
+            if (tab >= 0) gg.tipo = (int)Hud::HitPanelPestana, gg.sub = tab, golpesGuion.push_back(gg);
+            break;
+          }
+          default:
+            break;
+        }
       }
     }
     auto tomaGolpe = [&](Overlay::Golpe &gg) {
@@ -972,9 +1410,17 @@ int cmdAjustes(int argc, char **argv) {
             std::printf("[ajustes] el panel pasa a %s (estaba en %s)\n", conector.c_str(), ov.outputName().c_str());
             std::fflush(stdout);
             const std::string pest = std::to_string(st.pestana);
-            char *const av[] = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str(), nullptr};
+            /* (1.98) with the controller, the new one takes it again (Rodolfo: «al cambiar monitor pierdes foco»), once the A that chose the
+               screen is let go: the descriptors close on exec, and that A's release reached the game */
+            std::vector<char *> av = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str()};
+            if (padHere) av.push_back((char *)"--mando");
+            av.push_back(nullptr);
+            if (pads && pads->grabbed()) {
+              std::vector<pad::Event> last;
+              for (const double until = reloj() + 1.0; !pads->idle() && reloj() < until; ::usleep(5000)) pads->poll(reloj(), last);
+            }
             prefs::panelClosed();
-            ::execv(exe, av);
+            ::execv(exe, av.data());
             std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
           }
         }
@@ -1572,6 +2018,13 @@ int cmdAjustes(int argc, char **argv) {
      reverse of the opening one: MEASURED on 4K, each frame of the whole screen costs ~50 ms on the CPU, so it was 150-165
      ms with 3 stumbling frames. Now the layer is removed as soon as asked */
   const double t0Cierre = reloj();
+  /* (1.98) the controller goes back to the game once nothing is held: the release of the B that closed the panel is not the game's
+     (MEASURED with Rodolfo's controller: given back at once, the B's release reached a reader such as the game) */
+  if (pads && pads->grabbed()) {
+    std::vector<pad::Event> last;
+    for (const double until = reloj() + 1.0; !pads->idle() && reloj() < until; ::usleep(5000)) pads->poll(reloj(), last);
+    pads->grab(false);
+  }
   headStop();   /* (v1.72) the camera is let go */
   hdrStop();    /* (v1.82) and the HDR test */
   const int cuadrosCierre = 0;

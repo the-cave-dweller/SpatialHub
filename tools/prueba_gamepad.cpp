@@ -1,0 +1,139 @@
+/* prueba_gamepad.cpp — the controller's pure part (src/gamepad.h, src/pad_focus.h), alone: presses, releases and repeats of the
+   union of two controllers, the stick's hysteresis, and where the focus goes over the pill's, the frame generation menu's and a
+   panel list's shapes.
+
+     g++ -std=c++17 -O1 -Isrc tools/prueba_gamepad.cpp -o /tmp/prueba_gamepad && /tmp/prueba_gamepad */
+#include "gamepad.h"
+#include "pad_focus.h"
+
+#include <cstdio>
+
+static int bad = 0;
+static void check(bool ok, const char *what) {
+  std::printf("%s %s\n", ok ? "ok  " : "BAD ", what);
+  bad += !ok;
+}
+
+static int count(const std::vector<pad::Event> &ev, pad::Button b, pad::Event::Kind k) {
+  int n = 0;
+  for (const pad::Event &e : ev) n += e.button == b && e.kind == k;
+  return n;
+}
+
+int main() {
+  /* ---- presses and repeats ---- */
+  {
+    pad::Edges e;
+    bool down[pad::kButtons] = {};
+    std::vector<pad::Event> ev;
+    double t = 10.0;
+    down[pad::A] = true;
+    e.step(down, t, ev);
+    check(count(ev, pad::A, pad::Event::Press) == 1, "A down: one press");
+    ev.clear();
+    for (int k = 0; k < 100; k++) e.step(down, t += 0.01, ev);
+    check(ev.empty(), "A held one second: no repeat (only directions repeat)");
+    down[pad::A] = false;
+    e.step(down, t += 0.01, ev);
+    check(count(ev, pad::A, pad::Event::Release) == 1, "A up: one release");
+    ev.clear();
+    down[pad::Down] = true;
+    e.step(down, t = 20.0, ev);
+    check(count(ev, pad::Down, pad::Event::Press) == 1, "down: a press at once");
+    for (double s = 0.0; s < 0.37; s += 0.01) e.step(down, t += 0.01, ev);
+    check(count(ev, pad::Down, pad::Event::Repeat) == 0, "down held 0.37 s: not repeating yet");
+    for (double s = 0.0; s < 0.86; s += 0.005) e.step(down, t += 0.005, ev);
+    const int reps = count(ev, pad::Down, pad::Event::Repeat);
+    std::printf("     repeats in the next 0.86 s: %d\n", reps);
+    check(reps >= 9 && reps <= 11, "then one every 85 ms");
+    ev.clear();
+    e.step(down, t += 2.0, ev);   /* a stall of two seconds */
+    check(count(ev, pad::Down, pad::Event::Repeat) == 1, "after a stall: one repeat, not a burst");
+    down[pad::Down] = false;
+    ev.clear();
+    for (int k = 0; k < 100; k++) e.step(down, t += 0.01, ev);
+    check(count(ev, pad::Down, pad::Event::Repeat) == 0 && count(ev, pad::Down, pad::Event::Release) == 1, "let go: it stops");
+  }
+  /* ---- two controllers (the real one and Steam's copy) are one: the union ---- */
+  {
+    pad::Edges e;
+    bool real[pad::kButtons] = {}, copy[pad::kButtons] = {}, both[pad::kButtons] = {};
+    std::vector<pad::Event> ev;
+    real[pad::Guide] = true;
+    for (int b = 0; b < pad::kButtons; b++) both[b] = real[b] || copy[b];
+    e.step(both, 1.0, ev);
+    copy[pad::Guide] = true;   /* the copy a moment later */
+    for (int b = 0; b < pad::kButtons; b++) both[b] = real[b] || copy[b];
+    e.step(both, 1.004, ev);
+    real[pad::Guide] = false;
+    for (int b = 0; b < pad::kButtons; b++) both[b] = real[b] || copy[b];
+    e.step(both, 1.1, ev);
+    copy[pad::Guide] = false;
+    for (int b = 0; b < pad::kButtons; b++) both[b] = real[b] || copy[b];
+    e.step(both, 1.104, ev);
+    check(count(ev, pad::Guide, pad::Event::Press) == 1 && count(ev, pad::Guide, pad::Event::Release) == 1,
+          "the central button on two devices at once: one press and one release (the hub opens once)");
+  }
+  /* ---- primed: what is already held when a controller opens is not a press ---- */
+  {
+    pad::Edges e;
+    bool down[pad::kButtons] = {};
+    down[pad::A] = true;
+    e.prime(down);
+    std::vector<pad::Event> ev;
+    e.step(down, 1.0, ev);
+    check(ev.empty(), "A held while the panel opens: no press (the cover under the focus is not launched)");
+    down[pad::A] = false;
+    e.step(down, 1.1, ev);
+    check(count(ev, pad::A, pad::Event::Release) == 1, "its release still comes");
+  }
+  /* ---- the central button alone, or in a chord ---- */
+  {
+    pad::GuideTap g;
+    const bool tap = !g.step({pad::Guide, pad::Event::Press}) && g.step({pad::Guide, pad::Event::Release});
+    check(tap, "central button pressed and let go: the hub toggles");
+    g.step({pad::Guide, pad::Event::Press}), g.step({pad::RB, pad::Event::Press}), g.step({pad::RB, pad::Event::Release});
+    check(!g.step({pad::Guide, pad::Event::Release}), "with RB meanwhile (Steam's screenshot): it does not");
+    check(!g.step({pad::Guide, pad::Event::Release}), "a release without its press (held when it was opened): nothing");
+  }
+  /* ---- the stick ---- */
+  {
+    check(pad::stickDirection(0.3f, 0.0f, -1) == -1, "stick at 30 %: nothing");
+    check(pad::stickDirection(0.6f, 0.1f, -1) == pad::Right, "stick at 60 % right: right");
+    check(pad::stickDirection(0.4f, 0.1f, pad::Right) == pad::Right, "back to 40 %: still right (hysteresis)");
+    check(pad::stickDirection(0.3f, 0.1f, pad::Right) == -1, "under 35 %: let go");
+    check(pad::stickDirection(0.6f, -0.7f, -1) == pad::Up, "diagonal leaning up: up (y goes down)");
+    check(pad::triggerDown(0.8f, false) && pad::triggerDown(0.7f, true) && !pad::triggerDown(0.6f, true), "triggers: 75 % on, 65 % off");
+    check(pad::fromName("guide") == pad::Guide && pad::fromName("Rb") == pad::RB && pad::fromName("zz") == -1, "names for the test hooks");
+  }
+  /* ---- where the focus goes: ShaderHub's pill and the frame generation menu at the right edge (the 1.98 layout at 1080p) ---- */
+  {
+    using padfocus::Box;
+    std::vector<Box> b = {
+        {1587, 10, 36, 36, 0},  {1640, 10, 91, 36, 0},  {1739, 10, 123, 36, 0}, {1870, 10, 36, 36, 0},    /* 0 cross, 1 effects, 2 performance, 3 gear */
+        {1621, 329, 137, 30, 2}, {1761, 329, 137, 30, 2},                                                  /* 4 off, 5 on */
+        {1621, 469, 67, 30, 2},  {1691, 469, 67, 30, 2}, {1761, 469, 67, 30, 2}, {1831, 469, 67, 30, 2}};  /* 6..9 x0..x4 */
+    check(padfocus::next(b, 1, 1, 0) == 2, "pill: right from Effects is Performance");
+    check(padfocus::next(b, 1, -1, 0) == 0, "left from Effects is the cross");
+    check(padfocus::next(b, 0, -1, 0) == -1, "left from the cross: nothing (no wrap)");
+    check(padfocus::next(b, 1, 0, 1) == 4, "down from Effects: the menu's first row, the one below it");
+    check(padfocus::next(b, 3, 0, 1) == 5, "down from the gear: the option below it");
+    check(padfocus::next(b, 5, 0, 1) == 8, "down from On: x3, the one in its column");
+    check(padfocus::next(b, 9, 0, -1) == 5, "up from x4: On");
+    check(padfocus::next(b, 4, 0, -1) == 1, "up from Off: Effects");
+    check(padfocus::first(b, 2) == 4, "the menu's first control: Off");
+    check(padfocus::nearest(b, 1800, 480) == 8, "the nearest to where the ring was");
+  }
+  /* ---- a panel list in two columns ---- */
+  {
+    using padfocus::Box;
+    std::vector<Box> b = {{259, 474, 686, 46, 11}, {259, 520, 686, 46, 11}, {968, 240, 686, 46, 11}, {968, 286, 686, 46, 11},
+                          {1412, 429, 42, 28, 11}, {1454, 429, 42, 28, 11}};
+    check(padfocus::next(b, 0, 0, 1) == 1, "list: down stays in its column");
+    const int r = padfocus::next(b, 0, 1, 0);
+    check(r >= 2 && b[(size_t)r].x >= 968.0f, "right from the left column: into the right one");
+    check(padfocus::next(b, 4, 1, 0) == 5, "options of a row: right is the next option");
+  }
+  std::printf("%s\n", bad ? "SOMETHING FAILED" : "all good");
+  return bad ? 1 : 0;
+}
