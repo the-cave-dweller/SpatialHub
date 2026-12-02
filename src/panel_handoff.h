@@ -52,7 +52,9 @@ inline bool create(int (&channel)[2]) {
 #endif
 }
 
-enum class Control : unsigned char { None, ExitVideo = 'E', EnterDesktop = 'D' };
+enum class Control : unsigned char {
+  None, ExitVideo = 'E', EnterDesktop = 'D', WaitForVideoFrame = 'W', VideoFrameSubmitted = 'V', VideoCoverReady = 'R'
+};
 
 inline bool notify(int channel, Control control) {
 #ifdef __linux__
@@ -67,7 +69,8 @@ inline Control takeControl(int channel) {
 #ifdef __linux__
   Control control = Control::None;
   if (channel >= 0 && ::recv(channel, &control, sizeof(control), MSG_DONTWAIT | MSG_PEEK) == sizeof(control) &&
-      (control == Control::ExitVideo || control == Control::EnterDesktop) &&
+      (control == Control::ExitVideo || control == Control::EnterDesktop || control == Control::WaitForVideoFrame ||
+       control == Control::VideoFrameSubmitted || control == Control::VideoCoverReady) &&
       ::recv(channel, &control, sizeof(control), MSG_DONTWAIT) == sizeof(control)) return control;
 #else
   (void)channel;

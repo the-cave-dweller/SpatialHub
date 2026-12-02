@@ -8058,6 +8058,7 @@ static int cmdServe(int argc, char **argv) {
   double focoJuegoT = 0.0;
   bool focoJuegoDicho = false;
   bool videoFocusDone = false;   /* (v1.67) the keyboard was already handed to this session's video */
+  bool waitingForVideoCover = false, videoFrameSubmitted = false;
   /* The video's window of a session that closed BECAUSE THE VIDEO LEFT. There it is fair to take the full screen away from
      the browser (not when one chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC: in those
      cases the video is still playing and the full screen is its own). */
@@ -8498,7 +8499,8 @@ static int cmdServe(int argc, char **argv) {
   while (!g_stopServe) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
-      struct pollfd ojea[] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0}, {depthKey.fd(), POLLIN, 0}};
+      struct pollfd ojea[] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0},
+                             {depthKey.fd(), POLLIN, 0}, {viewerPanelChannel.get(), POLLIN, 0}};
       ::poll(ojea, sizeof(ojea) / sizeof(ojea[0]), 200);
       wm.waitAndDispatch(0);
       ov->waitAndDispatch(0);
@@ -8521,6 +8523,10 @@ static int cmdServe(int argc, char **argv) {
           std::printf("[serve] capa superpuesta reabierta en %s\n", ov->outputName().c_str());
         std::fflush(stdout);
       }
+    } else if (viewerPanelChannel.get() >= 0) {
+      struct pollfd watching[] = {{wm.fd(), POLLIN, 0}, {viewerPanelChannel.get(), POLLIN, 0}};
+      ::poll(watching, std::size(watching), 500);
+      wm.waitAndDispatch(0);
     } else {
       wm.waitAndDispatch(500);
     }
@@ -8713,7 +8719,12 @@ static int cmdServe(int argc, char **argv) {
         }
       }
       if (!forzado && !desk) {
-        const auto control = panelhandoff::takeControl(viewerPanelChannel.get());
+        auto control = panelhandoff::takeControl(viewerPanelChannel.get());
+        while (control == panelhandoff::Control::WaitForVideoFrame || control == panelhandoff::Control::VideoFrameSubmitted) {
+          waitingForVideoCover = true;
+          videoFrameSubmitted = control == panelhandoff::Control::VideoFrameSubmitted;
+          control = panelhandoff::takeControl(viewerPanelChannel.get());
+        }
         if (control == panelhandoff::Control::ExitVideo && !cerrandoSesion) {
           salioDePantallaCompleta = true;
           cerrandoSesion = true;
@@ -8826,6 +8837,7 @@ static int cmdServe(int argc, char **argv) {
            its place, otherwise the user is left with the video hidden behind the windows. */
         restoreVideoStack();
         hijo = -1;
+        waitingForVideoCover = videoFrameSubmitted = false;
         hijoUuid.clear();
         fueraVideoDesde = 0.0;
         cerrandoSesion = false;
@@ -9283,7 +9295,7 @@ static int cmdServe(int argc, char **argv) {
              viewer is not minimised and the focus comes back to it. This case remains: with a video the focus is given back
              to the viewer; with a game it is not (it would take the keyboard and the mouse away from it), and if it covers
              it for 2 s it is announced as before */
-          if (!nuestra) {
+          if (!nuestra && !waitingForVideoCover) {
             WindowInfo vid;
             bool tapado = false, seen = false;   /* `seen`: the stacking order came and has both windows */
             if (wm.find(hijoUuid, vid) && vid.active() && vid.fullscreen() && !vid.minimized()) {
@@ -9358,7 +9370,7 @@ static int cmdServe(int argc, char **argv) {
          the front. What does work, measured: putting the VIDEO with KeepBelow. There the video ends up in position 1 of the
          stack, the viewer in 11, and activating the video again no longer brings it above the viewer. When the session ends
          we take it off. */
-      if (hayVisor && !cerrandoSesion && !restoringStack) {
+      if (hayVisor && !cerrandoSesion && !restoringStack && (!waitingForVideoCover || videoFrameSubmitted)) {
         WindowInfo foco{};
         const bool videoVivo = wm.find(hijoUuid, foco) && foco.mapped;
         if (videoVivo && !(foco.states & WindowInfo::KeepBelow) && now - debajoDesde >= 1.0) {
@@ -9387,6 +9399,12 @@ static int cmdServe(int argc, char **argv) {
                         " terminar la sesion.\n", hechas);
             std::fflush(stdout);
           }
+        }
+        if (waitingForVideoCover && videoVivo && (foco.states & WindowInfo::KeepBelow) &&
+            panelhandoff::notify(viewerPanelChannel.get(), panelhandoff::Control::VideoCoverReady)) {
+          waitingForVideoCover = videoFrameSubmitted = false;
+          std::printf("[transition] Video window covered before enabling 3D\n");
+          std::fflush(stdout);
         }
         /* The net: if in spite of that the compositor put the video above the viewer, we put it below again (removing and
            setting it: resending the same state does nothing) and check. */

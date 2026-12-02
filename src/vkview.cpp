@@ -3467,6 +3467,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   std::signal(SIGTERM, onTermSignal);
   std::signal(SIGINT, onTermSignal);
   if (managedCapture && !opts.desktop) std::signal(SIGUSR1, onTermSignal);
+  const bool coordinateVideoCover = deferOptics && !opts.desktop &&
+      panelhandoff::notify(panelChannel.get(), panelhandoff::Control::WaitForVideoFrame);
   marcaArranque("hasta el visor");
   std::string sock = ensureWaylandEnv();
   if (sock.empty())
@@ -4943,6 +4945,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   bool hardwareListo = true;
   bool desktopReturnFailed = false;
   double returnAt = -1.0;
+  double videoCoverSubmittedAt = -1.0;
+  bool videoCoverReady = !coordinateVideoCover;
   const auto canKeepPanel = [&] {
     return hardwareListo && !opts.no3d && g_peliHz.modoAntes < 0 && !g_beamHz.touched && !g_beamHz.job.valid() &&
            panelChannel.get() >= 0 && rig.canHoldForFull3D(opts.hz);
@@ -5192,6 +5196,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   };
 #endif
   while (!glfwWindowShouldClose(win) && !ui.quit) {
+    if (!videoCoverReady && videoCoverSubmittedAt >= 0.0) {
+      videoCoverReady = panelhandoff::takeControl(panelChannel.get()) == panelhandoff::Control::VideoCoverReady;
+      if (!videoCoverReady && glfwGetTime() - videoCoverSubmittedAt > 1.5) {
+        std::fprintf(stderr, "[transition] The service did not confirm the video cover; the display stays in 2D\n");
+        hardwareListo = false;
+        break;
+      }
+    }
     /* (v1.16, from Noa3's PR #2) the scaler did not confirm the 3D (on starting or on coming back to the screen): weaving
        does not go on over a panel in 2D; it leaves through the usual path, which gives the panel back and orders it off */
     if (rig.fallo()) {
@@ -10241,15 +10253,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes() && g_haz.taken(now, wv.hazDrive())) g_hazGroups++, g_hazEmpty += !newSource;
     const bool frameBien = wv.frame(&err);
     if (frameBien && waitingForOptics && (!convActivo || convHechas > 0) && !gTerm) {
-      marcaArranque("flat frame submitted");
-      if (!rig.enableOpticsAfterFrame()) {
-        std::fprintf(stderr, "[transition] The optics did not confirm 3D; restoring the display\n");
-        hardwareListo = false;
-        break;
+      if (videoCoverSubmittedAt < 0.0) marcaArranque("flat frame submitted");
+      if (videoCoverReady) {
+        if (!rig.enableOpticsAfterFrame()) {
+          std::fprintf(stderr, "[transition] The optics did not confirm 3D; restoring the display\n");
+          hardwareListo = false;
+          break;
+        }
+        marcaArranque("lente y scaler listos");
+        std::printf("[transition] 3D enabled after a flat frame was submitted\n");
+        std::fflush(stdout);
+      } else if (videoCoverSubmittedAt < 0.0) {
+        videoCoverSubmittedAt = glfwGetTime();
+        if (!panelhandoff::notify(panelChannel.get(), panelhandoff::Control::VideoFrameSubmitted)) {
+          hardwareListo = false;
+          break;
+        }
       }
-      marcaArranque("lente y scaler listos");
-      std::printf("[transition] 3D enabled after a flat frame was submitted\n");
-      std::fflush(stdout);
     }
 #if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL) && defined(HAVE_WAYLAND_WM)
     if (frameBien && returnAt >= 0.0) {
