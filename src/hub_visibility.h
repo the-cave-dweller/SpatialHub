@@ -55,4 +55,9 @@ inline bool on(const std::string &connector) {
   return held;
 }
 
+inline std::string gameDestinationNotice(bool hubVisible, const std::string &hub, const std::string &destination) {
+  if (!hubVisible || hub.empty() || destination.empty() || hub == destination || on(destination)) return {};
+  return destination;
+}
+
 }  // namespace hubvisibility
