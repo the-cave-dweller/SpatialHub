@@ -159,6 +159,21 @@ int main() {
     for (uint8_t &c : scr) c = (uint8_t)(c + 90);
     wp.look(scr, N, window(0, 0));
     CHECK(wp.due(40.0), "another picture, again");
+    {   /* (2.0) made with most of it in sight: a little more seen, or a little changed, is not another map */
+      Wallpaper w2;
+      std::vector<uint8_t> pic = scr;
+      w2.look(pic, N, window(30, 40));
+      CHECK(w2.due(10.0), "three quarters in sight: due");
+      w2.whole(10.0);
+      w2.look(pic, N, window(36, 40));
+      CHECK(!w2.due(20.0) && !w2.due(60.0), "a tenth more seen: not again");
+      for (int k = 0; k < 40; k++) pic[(size_t)k * 4] = (uint8_t)(pic[(size_t)k * 4] + 60);
+      w2.look(pic, N, window(36, 40));
+      CHECK(!w2.due(60.0), "an icon that changes: not again");
+      for (uint8_t &c : pic) c = (uint8_t)(c + 90);
+      w2.look(pic, N, window(36, 40));
+      CHECK(w2.due(60.0), "another wallpaper: again");
+    }
     std::vector<uint8_t> netMap(16 * 16), gr;
     for (int k = 0; k < 256; k++) netMap[(size_t)k] = (uint8_t)(k % 16 * 17);
     groundOf(netMap, 16, 64, 36, 1.0, gr);

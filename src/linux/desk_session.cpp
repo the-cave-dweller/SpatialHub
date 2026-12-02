@@ -164,6 +164,8 @@ void Session::Impl::run() {
   std::vector<uint8_t> ground, wallMapNow;
   int wallSideNow = 0, backdropWas = kPlain;
   double relief = 0.0, reliefDrawn = -1.0;
+  std::vector<uint8_t> wallMapWas, wallMix;   /* (2.0) the wallpaper's previous map, while the new one comes in (kReliefFade) */
+  double wallFade = 1.0;
   bool wasLoose = false, saverWas = false;
   videoregions::Finder finder;
   std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
@@ -268,7 +270,20 @@ void Session::Impl::run() {
     }
     {
       std::lock_guard<std::mutex> g(lock);
-      if (wallNew) wallNew = false, wallMapNow = wallMap, wallSideNow = wallSide, reliefDrawn = -1.0;
+      if (wallNew) {
+        wallNew = false;
+        /* (2.0) little by little: swapped at once, the icons and the wallpaper jumped in depth each time the network made it again */
+        if (!wallMapNow.empty() && wallMap.size() == wallMapNow.size()) wallMapWas = wallMapNow, wallFade = 0.0;
+        else wallMapWas.clear(), wallFade = 1.0;
+        wallMapNow = wallMap, wallSideNow = wallSide, reliefDrawn = -1.0;
+      }
+    }
+    if (wallFade < 1.0) {
+      wallFade = std::min(1.0, wallFade + dt / kReliefFade);
+      reliefDrawn = -1.0, again = true;
+      wallMix.resize(wallMapNow.size());
+      const int f = (int)std::lround(256.0 * wallFade);
+      for (size_t k = 0; k < wallMapNow.size() && k < wallMapWas.size(); k++) wallMix[k] = (uint8_t)((wallMapWas[k] * (256 - f) + wallMapNow[k] * f) >> 8);
     }
     folkWas = folkNow;
     if (folkNow >= 1 && folkNow <= 4) {
@@ -336,7 +351,7 @@ void Session::Impl::run() {
         if (!v.map.empty())
           contents.push_back({v.window, screen.x + v.box.x0 * screen.w, screen.y + v.box.y0 * screen.h, screen.x + v.box.x1 * screen.w, screen.y + v.box.y1 * screen.h,
                               v.map.data(), v.side, v.side, v.amount});
-      if (relief > 0.0 && relief != reliefDrawn) groundOf(wallMapNow, wallSideNow, w, h, relief, ground);
+      if (relief > 0.0 && relief != reliefDrawn) groundOf(wallFade < 1.0 && wallMix.size() == wallMapNow.size() ? wallMix : wallMapNow, wallSideNow, w, h, relief, ground);
       reliefDrawn = relief;
       paint(stack, depths, screen.x, screen.y, screen.w, screen.h, w, h, grounds, &top, &moves.loose, relief > 0.0 ? &ground : nullptr);
       size_t open = 0;
