@@ -4773,6 +4773,10 @@ static int cmdHudSelfTest(int argc, char **argv) {
   hud.state().ask = !(std::getenv("ODYSSEYVK_HUD_ASK") && std::getenv("ODYSSEYVK_HUD_ASK")[0] == '0');
   /* (v1.16) ODYSSEYVK_HUD_PASTILLA=0: without the pill (as in the service, which only puts up the card) */
   if (const char *pa = std::getenv("ODYSSEYVK_HUD_PASTILLA")) hud.state().overlayOn = pa[0] != '0';
+  if (std::getenv("ODYSSEYVK_HUD_GAME_DESTINATION")) {
+    hud.state().overlayOn = hud.state().ask = false;
+    hud.state().passiveNotice = idioma::tr("Monitor destino para juegos");
+  }
   if (const char *rate = std::getenv("ODYSSEYVK_HUD_CRT_HZ")) hud.state().crtAutoHz = std::atof(rate);
   /* (v1.17) ODYSSEYVK_HUD_FPS=1|2: the FPS box (1 = with DLSS, 2 = with the network over a game) */
   if (const char *fp = std::getenv("ODYSSEYVK_HUD_FPS"))
@@ -5383,6 +5387,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
               hud.hasText() ? "si" : "no", hud.vertexCount());
   /* ODYSSEYVK_HUD_PNG=ruta leaves the interface painted in a file (transparent background), with the same CPU painting the
      card at the edge uses: it serves to look at it without the panel in front. */
+  bool saved = true;
   if (const char *png = std::getenv("ODYSSEYVK_HUD_PNG")) {
     std::vector<float> acum;
     const auto tPinta = std::chrono::steady_clock::now();
@@ -5397,7 +5402,16 @@ static int cmdHudSelfTest(int argc, char **argv) {
             (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, A > 0.0001f ? acum[p * 4u + (size_t)c] / A : 0.0f)));
       rgba[p * 4u + 3u] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, A)));
     }
-    std::printf("  volcado a %s: %s\n", png, glPngSave(png, W, H, rgba.data()) ? "hecho" : "NO SE PUDO");
+    saved = glPngSave(png, W, H, rgba.data());
+    std::printf("  volcado a %s: %s\n", png, saved ? "hecho" : "NO SE PUDO");
+  }
+  if (!hud.state().passiveNotice.empty()) {
+    float x = 0, y = 0, w = 0, h = 0;
+    const bool bounds = hud.askBounds(&x, &y, &w, &h) && x >= 0.0f && y >= 0.0f && x + w <= W && y + h <= H;
+    const bool passive = hud.hitDetalle(x + w * 0.5f, y + h * 0.5f, nullptr, nullptr, nullptr) == Hud::HitNone;
+    std::printf("  game destination notice %.0f x %.0f at %.0f,%.0f · %s\n",
+                (double)w, (double)h, (double)x, (double)y, passive ? "click-through" : "accepts clicks");
+    return bounds && passive && saved && hud.hasText() && hud.vertexCount() > 0 ? 0 : 1;
   }
   if (hud.state().panel) {
     /* the settings panel: how many mouse cells each clickable thing has, and with which marks */

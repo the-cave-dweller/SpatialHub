@@ -1,6 +1,7 @@
 /* prueba_panel_layout.cpp — how the framed panel shares its room (src/panel_layout.h)
 
      g++ -std=c++17 -O2 -Isrc tools/prueba_panel_layout.cpp -o /tmp/prueba_panel_layout && /tmp/prueba_panel_layout */
+#include "hub_visibility.h"
 #include "panel_layout.h"
 
 #include <cstdio>
@@ -84,6 +85,28 @@ int main() {
   check(same, "there and back, the same order");
 
   check(onTheLeft({100, 100, 100, 100}) == 2 && onTheLeft({300, 100, 100, 100}) == 1 && onTheLeft({100}) == 1 && onTheLeft({}) == 0 && onTheLeft({50, 50, 300}) == 2, "two columns, as even as they can be");
+
+  char runtimePath[] = "/tmp/odysseyvk-hub-test.XXXXXX";
+  if (mkdtemp(runtimePath)) {
+    ::setenv("XDG_RUNTIME_DIR", runtimePath, 1);
+    using hubvisibility::gameDestinationNotice;
+    check(gameDestinationNotice(true, "DP-1", "DP-11") == "DP-11" &&
+          gameDestinationNotice(true, "DP-1", "HDMI-A-2") == "HDMI-A-2", "the notice follows the selected destination");
+    check(gameDestinationNotice(false, "DP-1", "DP-11").empty() &&
+          gameDestinationNotice(true, "DP-1", "DP-1").empty() &&
+          gameDestinationNotice(true, "DP-1", {}).empty() &&
+          gameDestinationNotice(true, {}, "DP-11").empty(), "the notice needs an open hub and a different, known display");
+    {
+      hubvisibility::Presence hubAtDestination;
+      hubAtDestination.moveTo("DP-11");
+      check(gameDestinationNotice(true, "DP-1", "DP-11").empty(), "a hub on the destination suppresses the notice");
+    }
+    check(gameDestinationNotice(true, "DP-1", "DP-11") == "DP-11", "the notice returns if only the other hub remains open");
+    ::unlink(hubvisibility::lockPath("DP-11").c_str());
+    ::rmdir(runtimePath);
+  } else {
+    check(false, "create a temporary runtime directory for hub presence");
+  }
   std::printf("%s\n", bad ? "THERE ARE FAILURES" : "all right");
   return bad != 0;
 }

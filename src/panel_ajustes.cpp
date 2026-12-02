@@ -66,6 +66,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -482,6 +483,35 @@ int cmdAjustes(int argc, char **argv) {
     return 1;
   }
   hubPresence.moveTo(ov.connector());
+  std::unique_ptr<Overlay> destinationNotice;
+  std::string noticeOutput;
+  double retryNoticeAt = 0.0;
+  auto updateDestinationNotice = [&] {
+    if (!volcado.empty()) return;
+    const std::string output = hubvisibility::gameDestinationNotice(
+        ov.askVisible() && !g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada(),
+        ov.connector(), prefs::conectorDePantalla(st.pantalla));
+    if (noticeOutput != output) {
+      destinationNotice.reset();
+      noticeOutput = output;
+      retryNoticeAt = 0.0;
+    }
+    if (noticeOutput.empty()) return;
+    if (destinationNotice) {
+      if (destinationNotice->waitAndDispatch(0) >= 0 && destinationNotice->askVisible() &&
+          destinationNotice->connector() == noticeOutput) return;
+      destinationNotice.reset();
+    }
+    const double now = relojA();
+    if (now < retryNoticeAt) return;
+    retryNoticeAt = now + 1.0;
+    auto notice = std::make_unique<Overlay>();
+    notice->setPantalla(noticeOutput);
+    if (!notice->open()) return;
+    notice->hud().state().passiveNotice = idioma::tr("Monitor destino para juegos");
+    notice->showAsk({}, {});
+    if (notice->askVisible()) destinationNotice = std::move(notice);
+  };
   if (makoOffered) {   /* it is in sight: whatever is answered, it is not shown again */
     makooffer::markShown();
     std::printf("[ajustes] MAKO FG offer shown (MAKO's layer %s); noted in %s\n", st.makoOffer.layer ? "installed" : "missing", makooffer::markPath().c_str());
@@ -800,7 +830,7 @@ int cmdAjustes(int argc, char **argv) {
         ::kill(-hdrPid, SIGTERM), hdrAsked = reloj();
       }
     }
-    hubPresence.moveTo(ov.connector());
+    hubPresence.moveTo(ov.askVisible() ? ov.connector() : std::string{});
     widthHere();   /* (v1.80) the compositor may have put it on another monitor */
     if (g_wakePanel) {
       g_wakePanel = 0;
@@ -1609,6 +1639,7 @@ int cmdAjustes(int argc, char **argv) {
               for (const double until = reloj() + 1.0; !pads->idle() && reloj() < until; ::usleep(5000)) pads->poll(reloj(), last);
             }
             prefs::panelClosed();
+            destinationNotice.reset();
             ::execv(exe, av.data());
             std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
           }
@@ -2302,6 +2333,7 @@ int cmdAjustes(int argc, char **argv) {
       const auto s2 = h2.find("sesion");
       if (s2 == h2.end() || s2->second.empty() || s2->second == "ninguna" || s2->second == "full3d") break;
     }
+    updateDestinationNotice();
   }
   /* (v1.16) on closing, at once (Rodolfo: «closing is still slow from a video»). There was an animation of 0.10 s, the
      reverse of the opening one: MEASURED on 4K, each frame of the whole screen costs ~50 ms on the CPU, so it was 150-165
@@ -2328,6 +2360,8 @@ int cmdAjustes(int argc, char **argv) {
   }
   ov.tomarTeclado(false);
   ov.hideAsk();
+  hubPresence.moveTo({});
+  destinationNotice.reset();
   /* The mouse-driven panel returns to the game. A controller-driven panel leaves the current window active. */
   if (!fromPad && !juegoUuid.empty()) {
     WindowInfo j{};

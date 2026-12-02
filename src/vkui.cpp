@@ -2473,8 +2473,22 @@ void Hud::begin(int w, int h, float altoLogico) {
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
-      !st_.padDeskHints && !st_.padKeyboard && !st_.compactDepthCard && !st_.compactDepthMissing) return;
+      !st_.padDeskHints && !st_.padKeyboard && !st_.compactDepthCard && !st_.compactDepthMissing && st_.passiveNotice.empty()) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
+  if (!st_.passiveNotice.empty()) {
+    fuente_ = hayBarlow_ ? 2 : 0;
+    constexpr float margin = 20.0f, height = 44.0f, pad = 16.0f, size = 17.0f;
+    const float width = std::min(textWidth(st_.passiveNotice, size) + 2.0f * pad, vw - 2.0f * margin);
+    askPanel_ = {vw - margin - width, vh - margin - height, width, height};
+    if (width > 2.0f * pad && vh >= height + margin) {
+      mask9(askPanel_, 0, 9.0f, canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.96f);
+      textoCabe(st_.passiveNotice, askPanel_.x + pad, askPanel_.y + (height - size) * 0.5f, size,
+                width - 2.0f * pad, 1.0f, 1.0f, 1.0f, 0.98f);
+    } else {
+      askPanel_ = {};
+    }
+    return;
+  }
   if (st_.padKeyboard) {   /* (2.0) the controller's on-screen keyboard: nothing else */
     drawPadKeyboard();
     return;
@@ -5621,6 +5635,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (item) *item = -1;
   if (sub) *sub = 0;
   if (frac) *frac = 0.0f;
+  if (!st_.passiveNotice.empty()) return HitNone;
   if (!st_.panel) return hit(mxa, mya);
   const float mx = mxa / sc_, my = mya / sc_;
   /* (1.98) the MAKO FG offer, on top of everything: until it is answered, nothing else is clicked */
@@ -5955,7 +5970,7 @@ void Hud::correr(float cuanto) {
 }
 
 bool Hud::askBounds(float *x, float *y, float *w, float *h) const {
-  if ((!st_.ask && !st_.padDeskHints && !st_.compactDepthCard) || askPanel_.w <= 0.0f) return false;
+  if ((!st_.ask && !st_.padDeskHints && !st_.compactDepthCard && st_.passiveNotice.empty()) || askPanel_.w <= 0.0f) return false;
   if (x) *x = askPanel_.x * sc_;
   if (y) *y = askPanel_.y * sc_;
   if (w) *w = askPanel_.w * sc_;
@@ -6011,6 +6026,7 @@ bool Hud::huecoDeLaPastilla(float *x, float *y, float *w, float *h) const {
 }
 
 Hud::Hit Hud::hit(float mxa, float mya) const {
+  if (!st_.passiveNotice.empty()) return HitNone;
   const float mx = mxa / sc_, my = mya / sc_;
   if (st_.panel) return hitDetalle(mxa, mya, nullptr, nullptr, nullptr);
   if (st_.oemAsk && oemBox_.w > 0.0f && oemBox_.inside(mx, my))   /* (v1.48) on top of everything else */

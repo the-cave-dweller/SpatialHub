@@ -374,6 +374,7 @@ public:
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
     bool padDeskHints = false;
     bool compactDepthCard = false, compactDepthMissing = false;
+    std::string passiveNotice;
     bool padGuideCollapsed = false;
     bool padDeskVideo = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */

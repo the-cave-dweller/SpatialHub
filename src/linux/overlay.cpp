@@ -1043,8 +1043,9 @@ struct Overlay::Impl {
     if (!surf || !comp) return;
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     const double e = escala > 0.25 ? escala : 1.0;
+    const bool passive = !hud.state().passiveNotice.empty();
     int caja[4] = {0, 0, 0, 0};
-    if (tarjetaPuesta && hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
+    if (!passive && tarjetaPuesta && hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
       caja[0] = (int)std::floor((ax - (float)ox) / e);
       caja[1] = (int)std::floor((ay - (float)oy) / e);
       caja[2] = (int)std::ceil(aw / e);
@@ -1056,7 +1057,7 @@ struct Overlay::Impl {
     const bool desenfoca = desenfoqueQuerido && !sinDesenfoque && tarjetaPuesta && hud.fondoVelado() && caja[2] > 0 && caja[3] > 0;
     /* (v1.23) and the preview's line, which goes outside the card (in the column): a strip to be able to grab it */
     int raya[4] = {0, 0, 0, 0};
-    if (tarjetaPuesta && hud.rayaBounds(&ax, &ay, &aw, &ah)) {
+    if (!passive && tarjetaPuesta && hud.rayaBounds(&ax, &ay, &aw, &ah)) {
       raya[0] = (int)std::floor((ax - (float)ox) / e), raya[1] = (int)std::floor((ay - (float)oy) / e);
       raya[2] = (int)std::ceil(aw / e), raya[3] = (int)std::ceil(ah / e);
     }
@@ -1460,20 +1461,23 @@ struct Overlay::Impl {
     if (pistaMonitor.empty()) {
       if (const char *e = entornoOdyssey("ODYSSEYVK_PANTALLA"); e && e[0]) pistaMonitor = e;
     }
-    Monitor *porPista = nullptr, *porPanel = nullptr, *elGrande = nullptr;
+    Monitor *exactOutput = nullptr, *porPista = nullptr, *porPanel = nullptr, *elGrande = nullptr;
+    const std::string aguja = minusc(pistaMonitor);
     for (Monitor *m : monitores) {
       if (!m->vivo || !m->obj) continue;
       if (!elGrande || areaDe(*m) > areaDe(*elGrande)) elGrande = m;
       if (esPanelOdyssey(*m) && (!porPanel || areaDe(*m) > areaDe(*porPanel))) porPanel = m;
-      if (!pistaMonitor.empty()) {
-        const std::string bus = minusc(m->nombre), aguja = minusc(pistaMonitor);
-        if (bus.find(aguja) != std::string::npos || minusc(m->modelo).find(aguja) != std::string::npos)
+      if (!aguja.empty()) {
+        const std::string bus = minusc(m->nombre);
+        if (bus == aguja) exactOutput = m;
+        else if (bus.find(aguja) != std::string::npos || minusc(m->modelo).find(aguja) != std::string::npos)
           if (!porPista || areaDe(*m) > areaDe(*porPista)) porPista = m;
       }
     }
     /* the hint rules; if it matches nothing (the screen has just been announced and does not bring a name yet) it goes on
        with the Odyssey panel or the one with most pixels, and never with the first of the list: that is how the card
        slipped onto the other monitor */
+    if (exactOutput) porPista = exactOutput;
     elegido = porPista ? porPista : (porPanel ? porPanel : elGrande);
     reconocido = porPista || porPanel;
     if (!elegido && !monitores.empty()) {
@@ -2412,9 +2416,10 @@ int Overlay::waitAndDispatch(int ms) {
 void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   if (!available()) return;
   Impl &s = *d;
+  const bool passive = !s.hud.state().passiveNotice.empty();
   s.titulo = titulo;
   s.cuerpo = cuerpo;
-  s.hud.state().ask = true;
+  s.hud.state().ask = !passive;
   s.hud.state().overlayOn = false;
   s.hud.setAskText(s.titulo, s.cuerpo);
   s.hud.begin(s.anchoE, s.altoE, s.altoLogico());
@@ -2429,6 +2434,10 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
        blindly and may fall on the wrong monitor */
     s.esperar(60);
     s.eligeMonitor();
+  }
+  if (passive && (!s.elegido || s.elegido->nombre != s.pistaMonitor)) {
+    s.limpiaTarjeta();
+    return;
   }
   if (s.layer && s.capaEn != (s.elegido ? s.elegido->obj : nullptr))
     s.quitaEscuchaLayer();   /* destroys the layer: it will be created again on the right monitor */
@@ -2453,8 +2462,9 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   zwlr_layer_surface_v1_set_anchor(s.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
   zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
-  /* (2.0) the controller's buttons go above the panels, as one more panel; the card, over everything */
-  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, (s.hud.state().padDeskHints || s.hud.state().compactDepthCard) ? 0 : -1);
+  /* Passive cards and controller hints respect the panels' reserved space. */
+  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, (passive || s.hud.state().padDeskHints || s.hud.state().compactDepthCard) ? 0 : -1);
+  if (passive) zwlr_layer_surface_v1_set_keyboard_interactivity(s.layer, 0);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
 #ifdef HAVE_FRACTIONAL_SCALE
   if (s.viewport) wp_viewport_set_destination(s.viewport, s.supAncho, s.supAlto);
@@ -2464,8 +2474,10 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   wl_surface_commit(s.surf);
 
   /* the compositor has to confirm the size before the canvas is put on top */
-  for (int intento = 0; intento < 100 && !s.hayConfigure && !s.cerrada; ++intento)
+  const int attempts = passive ? 5 : 100;
+  for (int intento = 0; intento < attempts && !s.hayConfigure && !s.cerrada; ++intento)
     if (s.esperar(50) < 0) break;
+  if (passive && (!s.hayConfigure || s.cerrada)) return;
   s.tarjetaPuesta = true;
   s.cerrada = false;
   s.pintar();
