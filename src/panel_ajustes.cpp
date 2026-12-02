@@ -1079,6 +1079,7 @@ int cmdAjustes(int argc, char **argv) {
           st.padPointerX = std::max(0.0f, std::min(vw - 1.0f, st.padPointerX + (float)(rx / m * speed * dt)));
           st.padPointerY = std::max(0.0f, std::min(vh - 1.0f, st.padPointerY + (float)(ry / m * speed * dt)));
           st.padPointer = true, st.pad = false, st.padHead = false, padPointer = true;
+          st.padPointerStyle = Overlay::cursorStyle();   /* (2.0) the cursor chosen for the hub */
           ov.cursorHidden(true);   /* only the panel's own pointer: not the system's next to it */
           ov.ratonPrueba(0, st.padPointerX, st.padPointerY);   /* what is under it lights up, as under the mouse */
           padTouched = ov.lastTouch();
@@ -1304,26 +1305,39 @@ int cmdAjustes(int argc, char **argv) {
          buttons did; the others are switches, applied like their row */
       /* (v1.17) the FPS box tile's menu: its arrow opens or closes it; an option is ticked or unticked and the menu stays
          open; any other click closes it */
+      /* (2.0) which tile's menu is open: the FPS box's or the controller's (Mando) */
+      auto menuDe = [&](int k) { return k >= 0 && (size_t)k < st.teselas.size() ? st.teselas[(size_t)k].id : std::string(); };
+      auto llenaMenu = [&](int k) {
+        st.menuGrises.clear();
+        if (menuDe(k) == "mando") prefs::opcionesMando(st.menuOpciones, st.menuMarcadas, menuClaves, &st.menuGrises);
+        else prefs::opcionesMonitor(st.menuOpciones, st.menuMarcadas, menuClaves);
+        /* one of a group (the FPS monitor's style, A or B, where the keyboard goes): a round mark */
+        st.menuRedondas.clear();
+        for (const std::string &c : menuClaves) st.menuRedondas.push_back(c.find(':') != std::string::npos);
+      };
       if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 2000) {
         const size_t k = (size_t)(g.sub - 2000);
         if (k < menuClaves.size()) {
           std::string aviso;
+          const bool mando = menuDe(st.teselaMenu) == "mando";
           /* (v1.18) the marks are remade whole: the style is one of five, and on choosing one the earlier one is unticked */
-          if (prefs::alternarMonitor(menuClaves[k], &aviso)) prefs::opcionesMonitor(st.menuOpciones, st.menuMarcadas, menuClaves);
+          if (mando ? prefs::alternarMando(menuClaves[k], &aviso) : prefs::alternarMonitor(menuClaves[k], &aviso)) llenaMenu(st.teselaMenu);
           st.pie = aviso;
-          std::printf("[ajustes] monitor %s · %s\n", menuClaves[k].c_str(), aviso.c_str());
+          std::printf("[ajustes] %s %s · %s\n", mando ? "mando" : "monitor", menuClaves[k].c_str(), aviso.c_str());
           std::fflush(stdout);
           rellenar();
         }
         repintar = true;
         continue;
       }
+      /* (2.0) the Mando tile is only its menu: a click anywhere on it opens it, as its arrow */
+      if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 0 && g.sub < 1000 && menuDe(g.sub) == "mando") g.sub += 1000;
       if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 1000) {
         const int k = g.sub - 1000;
         if (st.teselaMenu == k) {
           st.teselaMenu = -1;
         } else {
-          prefs::opcionesMonitor(st.menuOpciones, st.menuMarcadas, menuClaves);
+          llenaMenu(k);
           st.teselaMenu = k;
         }
         std::printf("[ajustes] menu del cuadrito %s (%zu opciones)\n", st.teselaMenu >= 0 ? "abierto" : "cerrado", menuClaves.size());

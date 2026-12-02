@@ -83,6 +83,12 @@ struct Valores {
   bool animaciones = true;             /* `animaciones = no`: the interface changes at once, without transitions (v1.18) */
   bool mando = true;                   /* (1.98) `mando = no`: the controller's central button does not open the hub (gamepad.h) */
   bool mandoDerecha = false;           /* (1.98) `mando_confirmar = derecha`: B (the right one) confirms and A goes back, the Nintendo way */
+  bool mandoRaton = true;              /* (2.0) `mando_raton = no`: the controller is not the desktop's mouse (desk_mouse.h) */
+  int tecladoMando = -1;               /* (2.0) `teclado_mando`: the on-screen keyboard (teclado.h): -1 missing (by itself if KWin has no other), 0 no, 1 si */
+  bool tecladoCampo = false;           /* (2.0) `teclado_lugar = campo`: next to the text field instead of at the foot (teclado.cpp) */
+  bool mandoColumna = true;            /* (2.0) `mando_columna = no`: no column of the controller's buttons on the desktop */
+  int cursorEstilo = 1;                /* (2.0) `cursor_3d`: 0 the desktop's (`no`), 1 the hub's (`si`), 2 the controller's round one (`mando`) */
+  bool mandoCursor = false;            /* (2.0) `mando_cursor = si`: that cursor on the desktop too while the controller is its mouse (cursor_theme.h) */
   bool guiaASteam = false;             /* (1.98) `guia_a_steam = si`: the controller's central button goes back to Steam (by default it is the hub's) */
   bool desenfoque = true;              /* `desenfoque = no`: without blurring what is behind the settings panel (v1.18) */
   bool desenfoqueSiempre = false;      /* `desenfoque = siempre`: over a game or over the 3D too (by default, only on the desktop) */
@@ -188,6 +194,11 @@ bool alternarOdysseyTodos(const std::vector<Juego> &juegos, std::string *aviso);
 void opcionesMonitor(std::vector<std::string> &rotulos, std::vector<bool> &marcadas, std::vector<std::string> &claves);
 /* ticking or unticking one: it goes to serve.conf (`monitor = ...`) and to the open viewer (the order `monitor`) */
 bool alternarMonitor(const std::string &clave, std::string *aviso);
+/* (2.0) the Mando tile's menu (Rodolfo: «haz un menu de gamepad abajo del hub que tenga opciones para estas cosas»): the controller's
+   settings, each one ticked or not; the two that choose («elegir con A | B», the keyboard at the foot | next to the field) tick one of two */
+void opcionesMando(std::vector<std::string> &rotulos, std::vector<bool> &marcadas, std::vector<std::string> &claves,
+                   std::vector<bool> *grises = nullptr);
+bool alternarMando(const std::string &clave, std::string *aviso);
 
 /* What the panel shows: it fills tabs and rows from the values and the library. `ids` comes out aligned with the rows and
    says what each one is ("modo", "rastreo", "auto:zen", "juego:1332010"...), to know what to touch when it is clicked. */

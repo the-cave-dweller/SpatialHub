@@ -350,6 +350,20 @@ void Gamepads::grab(bool on) {
 
 bool Gamepads::grabbed() const { return d->grabbed; }
 
+bool Gamepads::takenElsewhere() {
+  if (d->grabbed) return false;
+  for (Device &v : d->devs) {
+    Device now = v;
+    d->sync(now);
+    for (int b = 0; b < pad::kButtons; b++)
+      if (now.key[b] != v.key[b]) return true;
+    const Axis Device::*axes[] = {&Device::x, &Device::y, &Device::z, &Device::rz, &Device::hatX, &Device::hatY, &Device::rx, &Device::ry};
+    for (const Axis Device::*a : axes)
+      if ((now.*a).has && (v.*a).has && (now.*a).value != (v.*a).value) return true;
+  }
+  return false;
+}
+
 bool Gamepads::idle() const {
   return std::all_of(d->devs.begin(), d->devs.end(), [](const Device &v) { return v.atRest(); });
 }

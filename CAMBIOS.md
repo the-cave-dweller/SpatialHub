@@ -566,8 +566,101 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **Sin sesión, el botón central abre el hub**: el servicio escucha el mando (sin quedárselo) y abre el panel con el mando,
   en Juegos (su carrusel; con un juego en marcha, solo ese). Con una sesión responde el visor y con el panel abierto, el
   panel; recién cerrado con ese mismo botón, no se vuelve a abrir. SIN PROBAR: el servicio de esta rama no está instalado.
+- **El cursor, a elegir viéndolo.** Rodolfo: «en las settings de puntero, pon visualmente el del sistema, el del hub y el del
+  gamepad, para que el usuario elija, en ajustes». Ajustes → Interfaz → «Cursor sobre el hub» tiene ahora tres opciones, cada
+  una con su dibujo al lado: **del sistema** (la flecha del escritorio), **del hub** (la grande, del color del modo, tejida en
+  3D) y **del mando** (el redondo que mueve el stick derecho en el panel), que también vale para el ratón sobre el hub y el
+  panel (`cursor_3d = mando`; sobre el 3D no va tejido). Visto con `ctl hud`; «en el preview del del hub no se parece el
+  cursor»: su dibujo es ahora su joya, con su cara iluminada. «Que el gamepad use el cursor que se elija en el hub»: el
+  puntero del stick derecho en el panel es el elegido (la flecha, la joya del color del modo o el redondo).
+  - **En el escritorio, con el mando** («y tambien marca si el cursor sale al modo escritorio como opcion», «solo con el
+    mando»): en el menú del mando, «Su cursor en el escritorio al usar el mando» (`mando_cursor = si`). En Wayland cada
+    programa pone su cursor del tema de KDE, así que el servicio crea temas propios en `~/.local/share/icons`
+    (`spatialhub-mando-RRGGBB`, `spatialhub-hub-RRGGBB`; heredan el tuyo: la I del texto y los de espera siguen igual) y
+    los pone con `plasma-apply-cursortheme` cuando el mando toma el escritorio, y el tuyo de nuevo al tocar el ratón; el
+    tuyo se guarda en `~/.local/state/odysseyvk/cursor-anterior` y vuelve al arrancar si quedó puesto el nuestro. «Recuerda
+    considerar los cambios de tono de todos los modos»: con una sesión, el color que tiene el hub en ese momento (el visor
+    lo deja cada 2 s en `acento-cursor`); sin ella, el azul del hub en el monitor 3D y el rojo de ShaderHub en los demás
+    (la pantalla activa, de KWin). PROBADO: los temas los carga libXcursor en cada tamaño; y con un mando falso que solo
+    pulsa R3 y `plasma-apply-cursortheme`, `kreadconfig6` y `qdbus6` de prueba: en el monitor 3D pone el azul y, al usarse
+    un ratón de verdad, vuelve el tuyo; en el otro monitor, el rojo; si quedó puesto el nuestro, al arrancar vuelve el
+    guardado. La prueba encontró que sin `~/.local/share` el tema no se escribía y aun así se pedía ponerlo: ahora crea la
+    ruta entera y nunca pide un tema que no está. SIN PROBAR con tu KDE de verdad.
+- **Los paneles que abre el servicio se recogen al cerrarse**: el del botón central (y el de la bandeja y su atajo) quedaban
+  como `<defunct>` bajo el servicio; VISTO en el tuyo el 1 de diciembre, tres del botón central de las 21:46 y 21:48.
 - **Y es siempre el botón de arriba**: `xpad` (Xbox) da X e Y al revés que la norma del núcleo (la de PlayStation y
   Nintendo); se mira el controlador de cada mando.
+- **El mando como ratón del escritorio.** Rodolfo: «considera también que el stick derecho del control permita usar controles
+  del modo mando en el escritorio normal, como dar click a cosas y gatillos para scroll», «o sea, para tomar el mouse». Sin un
+  juego de Steam, gamescope ni Big Picture delante (y aparte del modo vídeo o juego: «recuerda que esto es independiente al
+  modo video o juego»), el servicio hace del mando un ratón y un teclado propios por uinput, que KWin toma como unos más: el
+  stick derecho mueve el puntero (lento cerca del centro, unos 1400 puntos por segundo al fondo), `A` y `B` son sus botones
+  (`A` mantenido arrastra), los gatillos desplazan (más rápido cuanto más), la cruceta son las flechas, `≡` Intro y Vista
+  Escape. Lee el mando en un hilo propio a 250 vueltas por segundo, sin quedárselo. Ajustes → Interfaz → «El mando como
+  ratón en el escritorio» (`mando_raton = no` lo apaga). PROBADO por ti con tu mando (`ctl raton-mando 90`): «sirve».
+  - «Me movio el mouse solo», «yo no movi el puntero»: con el panel de prueba abierto, otro programa tenía el mando agarrado y
+    a este lector no le llegaba nada, ni el stick volviendo al centro; el puntero seguía con la última inclinación. MEDIDO con
+    un mando falso (`tools/prueba_gamepad_uinput.cpp`): con el stick inclinado y otro agarrándolo, el stick vuelve al centro y
+    este lector sigue diciendo 0,92. Ahora, si no llega nada y lo que dice el núcleo que tiene el mando no es lo leído, el
+    ratón se queda quieto hasta que vuelva el mando (y entonces lo relee todo); y el servicio lo aparta mientras el panel de
+    ajustes está abierto.
+- **Sus botones, en una columna al borde derecho** («pon unos botones guia sobre el escritorio… como si fuera un panel, pero
+  unicamente al usar el mando, que se quite cuando se usa un raton», «anclada lateral sirve mejor»): encima de los paneles, al
+  empezar a usar el mando; «recuerda ocultarlo luego de unos momentos en kde, e indicar que presionen alguna tecla para
+  recordarlo en cualquier momento»: se va a los 8 s y su última fila dice que **X** la trae de nuevo. Se va también al tocar
+  el ratón o el teclado: MEDIDO en tu escritorio que se iba y volvía («la casilla lateral aparece y desaparece»): el
+  compositor avisa del reposo con retraso y, justo al soltar el mando, eso parecía actividad de otro; ahora cuenta solo el paso
+  de reposo a actividad. Con el teclado en pantalla ya no se quita y se pone: se queda, con A, B, X, Y e Intro atenuados.
+  Visto con `ctl hud` (`ODYSSEYVK_HUD_MANDO_ESCRITORIO=1|2|3`) y en tu escritorio.
+- **Un teclado en pantalla, como el de un teléfono.** Rodolfo: «deberias poder con los campos de texto y el boton a no?, tipo
+  linux movil», «recuerdo que plasma-mobile tiene teclado igual». Es el teclado virtual de KDE: el método de entrada de KWin
+  (`odysseyvk keyboard`, que KWin arranca), dibujado como el hub. MEDIDO en tu escritorio con uno de prueba: KWin le avisa al
+  entrar y salir de cada campo de texto también con el ratón, en varios programas, y de qué tipo es. Sale al elegir un campo
+  con `A`, solo si el mando es lo último que se usó, o con `Y` en cualquier lado; escribe por KWin (cualquier distribución y
+  alfabeto). `ñ`, la vocal con tilde manteniendo su tecla, mayúscula al empezar una frase si el campo la pide, `?123` y
+  `=\<`, flechas para el cursor, y el alfabeto ruso (con su globo) con la interfaz en ruso. Con el mando: el anillo con la
+  cruceta, `A` escribe, `B` borra, `X` espacio, `LB` mayúscula (dos veces, fija), `RB` números, `≡` Intro, `Y` o Vista lo
+  ocultan; el ratón y un dedo lo usan también.
+  - **Dónde**: «recuerda medir donde poner el teclado en base a la casilla de texto, o desplazar hacia arriba la casilla
+    mientras se escribe». Las dos cosas, a elegir en el menú del mando:
+    - **abajo** (de fábrica): el panel de KWin al pie de la pantalla, y KWin sube o acorta la ventana para que no quede
+      debajo; a una a pantalla completa no la toca y el teclado va encima. MEDIDO en tu escritorio: en GitHub el navegador
+      se acortó y la casilla quedó a la vista en las siete capturas que revisé;
+    - **junto a la casilla**: el panel «overlay» de KWin, que va debajo de la línea donde se escribe (encima si no cabe) y la
+      sigue. Depende del rectángulo del cursor que da cada programa: MEDIDO en tu navegador en GitHub, bien 2 de 5 veces,
+      1 encima de la casilla y 1 fuera de la pantalla (con la lista de filtros de GitHub abierta). Por eso no es la de fábrica.
+    En los programas sin campos propios (juegos, XWayland) KWin teclea por ellos y lo marca con el tipo «latin, normal»: ahí
+    va siempre abajo. «Si hay algo a pantalla completa procura que el teclado aparezca al frente»: KWin pone su panel en la
+    capa de encima de las ventanas a pantalla completa; PROBADO en el KWin aparte con una Konsole a pantalla completa: al
+    frente en los dos lugares.
+  - **Sobre un juego**: «si ocupas el mando en el modo mando debes pensar un poco en quitarle el control temporalmente a y de
+    la pantalla de juego por si debes escribir algo». `⊙ + Y` lo saca encima del juego (KWin pone su panel sobre las
+    ventanas a pantalla completa) y el servicio le quita el mando al juego mientras está a la vista, con el mismo agarre del
+    hub (antes le suelta lo apretado); al ocultarlo se lo devuelve en cuanto no se aprieta nada. La `Y` de esa combinación
+    sí le llega al juego.
+  - **«Teclado en pantalla»** (`teclado_mando`, en el menú del mando), solo en KDE: de fábrica el servicio lo pone en
+    `kwinrc` (`[Wayland] InputMethod`) solo si KDE no tiene otro teclado virtual; encendido ahí sustituye al que haya y al
+    apagarlo vuelve ese.
+- **El menú del mando, abajo del hub.** Rodolfo: «activa una opcion para configurar estas cosas, haz un menu de gamepad abajo
+  del hub que tenga opciones para estas cosas». Una tesela **Mando** en la barra de abajo del panel, con su menú hacia arriba
+  como el del FPS monitor: el botón central abre el hub, elegir con A o con B, devolver el botón central a Steam, el mando
+  como ratón, sus botones en el borde, el teclado en pantalla, y el teclado abajo o junto a la casilla. Salen de la lista de
+  Interfaz (como las demás teselas). «Que las opciones que se contrapongan dejen en gris una a la otra, y añade [...] el
+  redondito»: las de un par (A o B; abajo o junto a la casilla; y el estilo del FPS monitor) llevan la marca redonda y la no
+  elegida va en gris; las que no hacen nada por otra apagada (todo sin el botón central; la columna sin el ratón; dónde va el
+  teclado sin el teclado) van en gris y ni el ratón ni el anillo del mando las alcanzan. Visto con `ctl hud`
+  (`ODYSSEYVK_HUD_MENU_TESELA=mando`).
+  - PROBADO en un KWin aparte (`kwin_wayland --virtual`, con su propio bus) con un `kdialog` y un servicio de prueba que
+    pulsa los botones por el socket: salió debajo del campo, escribió «Hola ñandú» (la ú manteniendo la u, la mayúscula
+    sola), signos, `B` borró e Intro aceptó el diálogo; sin campo, `Y` lo sacó abajo y lo ocultó. `tools/prueba_pad_keyboard.cpp`
+    (filas, anillo, tildes, mayúsculas, páginas, ruso) y `ctl hud` con `ODYSSEYVK_HUD_TECLADO=1|2|3`.
+  - PROBADO POR TI en tu escritorio, con Full 3D encendido (el teclado de la rama en `kwinrc` y `ctl raton-mando`, que ahora
+    también se aparta con un juego delante, como el servicio): salió junto al campo las cuatro veces que elegiste uno con
+    `A` (con la mayúscula que pedían) y `Y` lo ocultó; la columna de botones salió mientras usabas el mando. «Sirvió bien».
+    En GitHub, en una casilla de la página, salió encima de ella («fue algo menor»): SIN MEDIR todavía (¿una caja de varias
+    líneas, que queda bajo la línea del cursor, o el rectángulo del cursor que da el navegador?). KWin termina el teclado
+    con SIGTERM y su socket se quedaba en `XDG_RUNTIME_DIR`: ahora lo borra al salir. SIN PROBAR: `Y` sin campo y `⊙ + Y`
+    sobre un juego en tu escritorio, y con el servicio instalado.
 - **Las carátulas en reposo, sin cámara**: «que si se muevan como aqui, pero solo poco agresivo, sin la camara» y «justo como
   ahorita en el nuevo». Sin ninguna línea de la cara en un segundo, las carátulas al frente se mueven solas como alguien
   sentado que las mira: 18 cm a los lados y 2,5 arriba y abajo, despacio (lo mismo hace la cara de prueba,

@@ -36,6 +36,8 @@ public:
   /* Shows the notice card (bottom right, like the hub's). `botones` are «key, text» pairs: the recognised keys are sbs, tb,
      flat and no. */
   void showAsk(const std::string &titulo, const std::string &cuerpo);
+  /* (2.0) the controller's buttons on the desktop (Hud padDeskHints) in the card's place, but above the panels (exclusive zone 0, not -1) */
+  void showPadHints(bool keyboard, bool keyboardUp = false);   /* (2.0) keyboardUp: the on-screen keyboard has A, B, Y and Menu (they go dim) */
   void hideAsk();
   bool askVisible() const;
 
@@ -133,6 +135,7 @@ public:
   /* (v1.59) the next time the mouse comes into the veil, it goes to the middle of the screen (wp_pointer_warp_v1) */
   void cursorToCentre();
   static bool bigCursor();   /* `cursor_3d` in serve.conf; on from the factory */
+  static int cursorStyle();  /* (2.0) and which: 0 the desktop's (`no`), 1 the hub's (`si`, the factory's), 2 the controller's round one (`mando`) */
   bool ponSoloVelo();
   bool veloPuesto() const;
   bool ratonEnVelo() const;
