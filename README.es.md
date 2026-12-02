@@ -167,7 +167,9 @@ Para una instalación nativa nueva, habilita e inicia el servicio una vez desde 
 odysseyvk service enable && odysseyvk service start
 ```
 
-Para actualizar una instalación nativa, abre el paquete de la siguiente versión con el mismo instalador. Si instalaste con `install.sh`, usa la opción *Versión* del hub u `odysseyvk update`. También puedes compilar desde el código clonando este repositorio y ejecutando `./install.sh`. En Bazzite o SteamOS, cuyo sistema es de solo lectura, compila dentro de un distrobox.
+Para actualizar, usa *Versión* en el hub u `odysseyvk update`. Si instalaste un paquete nativo, se baja el de tu distribución desde la última versión, se verifica su suma SHA-256 y se instala con el gestor del sistema. Si instalaste desde el código, el actualizador usa el paquete precompilado de tu distribución cuando esté disponible.
+
+Si clonaste este repositorio, `./install.sh --native RUTA_DEL_PAQUETE` instala un paquete descargado con el gestor de tu distribución. Ejecuta `./install.sh` sin argumentos para compilar desde el código. En Bazzite o SteamOS, cuyo sistema es de solo lectura, compila dentro de un distrobox.
 
 ## Qué funciona y dónde
 

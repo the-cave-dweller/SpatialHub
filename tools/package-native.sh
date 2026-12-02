@@ -32,6 +32,8 @@ install -Dm644 "$here/LICENSE" "$root/usr/share/doc/spatialhub/copyright"
 install -Dm644 "$here/LICENSES/MIT-origins.txt" "$root/usr/share/doc/spatialhub/MIT-origins.txt"
 install -Dm644 "$here/odysseyvk.desktop" "$root/usr/share/applications/odysseyvk.desktop"
 install -Dm644 "$here/odysseyvk-play.desktop" "$root/usr/share/applications/odysseyvk-play.desktop"
+install -Dm755 "$here/tools/install-native.sh" "$root/usr/lib/odysseyvk/install-native.sh"
+install -Dm755 "$here/tools/distro-tag.sh" "$root/usr/lib/odysseyvk/distro-tag.sh"
 mkdir -p "$root/usr/share/icons" "$root/usr/lib/systemd/user" "$root/usr/share/vulkan/"{implicit,explicit}_layer.d
 cp -R "$here/assets/hicolor" "$root/usr/share/icons/"
 sed 's|@BINDIR@|/usr/bin|g' "$here/systemd/odysseyvk-serve.service" > "$root/usr/lib/systemd/user/odysseyvk-serve.service"
@@ -70,7 +72,7 @@ size = $(du -sb usr | cut -f1)
 arch = $machine
 license = CC-BY-NC-SA-4.0
 EOF
-    printf '%s\n' "$deps" curl xdg-utils zstd | sort -u | sed '/^$/d; s/^/depend = /' >> .PKGINFO
+    printf '%s\n' "$deps" curl polkit xdg-utils zstd | sort -u | sed '/^$/d; s/^/depend = /' >> .PKGINFO
     bsdtar -cf - --format=mtree --uid 0 --gid 0 --uname root --gname root .PKGINFO usr | gzip -n > .MTREE
     bsdtar -cf - --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE usr | zstd -q -o "$work/$name.$extension"
   )

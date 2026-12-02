@@ -165,7 +165,9 @@ For a new native installation, enable and start the service once from your deskt
 odysseyvk service enable && odysseyvk service start
 ```
 
-Update a native installation by opening the next release's package with the same installer. If you installed with `install.sh`, use the hub's *Version* option or `odysseyvk update`. You can still build from source by cloning this repository and running `./install.sh`. On Bazzite or SteamOS, whose system is read-only, build inside a distrobox.
+Use *Version* in the hub or run `odysseyvk update`. A native installation downloads the matching package from the latest release, checks its SHA-256 digest, and asks the system package manager to install it. A source installation updates with the prebuilt archive for your distribution when available.
+
+If you cloned this repository, `./install.sh --native PATH_TO_PACKAGE` opens a downloaded package with your distribution's package manager. Run `./install.sh` on its own to build from source. On Bazzite or SteamOS, whose system is read-only, build inside a distrobox.
 
 ## What works where
 

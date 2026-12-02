@@ -167,6 +167,7 @@ bool ponerRedVideo(const std::string &ruta, std::string *aviso);
    it. */
 extern const char *const kRepoGitHub;
 extern const char *const kUrlVersionRemota;
+extern const char *const kUrlLatestRelease;
 struct Actualizacion {
   std::string remota;     /* the version on GitHub (empty = never looked at or it could not be) */
   bool pendiente = false; /* remota is newer than the installed one */
@@ -174,6 +175,7 @@ struct Actualizacion {
   long hora = 0;          /* when it was looked at (seconds since 1970) */
 };
 bool versionMasNueva(const std::string &a, const std::string &b);   /* a > b, comparing number by number */
+std::string versionFromReleaseTag(const std::string &tag);
 bool comprobarActualizacion(std::string *err);
 bool vigilarComprobacion();
 bool comprobacionEnMarcha();

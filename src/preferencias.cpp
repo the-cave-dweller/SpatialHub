@@ -59,6 +59,7 @@ extern char **environ;
 #include "games_order.h"   /* (v1.74) */
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
 #include "util.h"
+#include "json_mini.h"
 #include "panel_layout.h"
 #include "hdr_eyes.h"
 
@@ -1133,6 +1134,7 @@ bool alternarMonitor(const std::string &clave, std::string *aviso) {
 /* ---- the update (v0.95) ---------------------------------------------------------------- */
 const char *const kRepoGitHub = "https://github.com/the-cave-dweller/SpatialHub";
 const char *const kUrlVersionRemota = "https://raw.githubusercontent.com/the-cave-dweller/SpatialHub/main/VERSION";
+const char *const kUrlLatestRelease = "https://api.github.com/repos/the-cave-dweller/SpatialHub/releases/latest";
 /* GitHub's API gives the file at once. raw.githubusercontent goes through a cache of up to 5 min (MEASURED on 26 Nov 00:31:
    with 1.00 already uploaded, raw kept giving 0.98, «x-cache: HIT») and a look that falls in that window leaves the old
    version noted until the next one (v1.01). The API is asked and, if it fails (no network connection or past its limit of
@@ -1150,6 +1152,14 @@ bool versionMasNueva(const std::string &a, const std::string &b) {
     if (j < b.size()) j++;
   }
   return false;
+}
+
+std::string versionFromReleaseTag(const std::string &tag) {
+  if (tag.size() < 4 || tag.size() > 16 || tag.front() != 'v') return {};
+  const std::string version = tag.substr(1);
+  if (version.front() == '.' || version.back() == '.' || version.find("..") != std::string::npos ||
+      version.find('.') == std::string::npos || version.find_first_not_of("0123456789.") != std::string::npos) return {};
+  return version;
 }
 
 namespace {
@@ -1180,7 +1190,7 @@ struct Comprobacion {
   pid_t pid = 0;
   std::string parte;
 } g_comprobacion;
-std::string rutaActualizacion() { return rutaEstadoOdyssey("actualizacion"); }
+std::string rutaActualizacion() { return rutaEstadoOdyssey(isNativePackage() ? "actualizacion-release" : "actualizacion"); }
 }  // namespace
 
 bool comprobacionEnMarcha() { return g_comprobacion.pid > 0; }
@@ -1198,7 +1208,9 @@ bool comprobarActualizacion(std::string *err) {
     const int nulo = ::open("/dev/null", O_RDWR);
     if (nulo >= 0) { ::dup2(nulo, 0); ::dup2(nulo, 1); ::dup2(nulo, 2); }
     const char *url = std::getenv("ODYSSEYVK_URL_VERSION");   /* workshop: another address (file:// is valid) */
-    if (url)
+    if (isNativePackage())
+      ::execlp("curl", "curl", "-q", "-fsSL", "--max-time", "25", "-o", g_comprobacion.parte.c_str(), kUrlLatestRelease, (char *)nullptr);
+    else if (url)
       ::execlp("curl", "curl", "-fsSL", "--max-time", "25", "-o", g_comprobacion.parte.c_str(), url, (char *)nullptr);
     else
       ::execlp("sh", "sh", "-c",
@@ -1220,9 +1232,14 @@ bool vigilarComprobacion() {
   const bool bien = WIFEXITED(estado) && WEXITSTATUS(estado) == 0 && leeTexto(g_comprobacion.parte, txt);
   ::unlink(g_comprobacion.parte.c_str());
   std::string remota;
-  for (char ch : txt)
-    if ((ch >= '0' && ch <= '9') || ch == '.') remota += ch;
-    else if (!remota.empty()) break;
+  if (isNativePackage()) {
+    json::Value release;
+    if (json::parse(txt, release)) remota = versionFromReleaseTag(release.text("tag_name"));
+  } else {
+    for (char ch : txt)
+      if ((ch >= '0' && ch <= '9') || ch == '.') remota += ch;
+      else if (!remota.empty()) break;
+  }
   if (bien && !remota.empty() && remota.size() < 16) {
     if (FILE *f = std::fopen(rutaActualizacion().c_str(), "we")) {
       std::fprintf(f, "remota = %s\nhora = %ld\n", remota.c_str(), (long)::time(nullptr));
@@ -1271,10 +1288,7 @@ bool lanzarAparte(const char *orden, std::string *err, const char *arg = nullptr
 }
 }  // namespace
 
-bool lanzarActualizacion(std::string *err) {
-  if (isNativePackage()) return service::apart({"xdg-open", std::string(kRepoGitHub) + "/releases/latest"}, "", err);
-  return lanzarAparte("actualizar", err);
-}
+bool lanzarActualizacion(std::string *err) { return lanzarAparte("actualizar", err); }
 bool lanzarDesinstalacion(std::string *err, bool all) { return lanzarAparte("desinstalar", err, all ? "todo" : nullptr); }
 
 namespace {
@@ -5991,7 +6005,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     b.nota = idioma::trf("En GitHub: {}", {enGitHub});
     b.ayuda = act.pendiente ? std::string(idioma::tr("Se baja de GitHub, se compila, se instala (pide tu clave) y el servicio se reinicia; el vídeo o juego en 3D se reabre."))
                             : idioma::trf("Mira el repositorio {}", {std::string(kRepoGitHub).substr(8)});
-    if (nativePackage) b.ayuda = idioma::tr("Usa el gestor de paquetes de tu distribución.");
+    if (nativePackage && act.pendiente) b.ayuda = idioma::tr("Se descarga el paquete de tu distribución y se instala con su gestor de paquetes.");
     b.valorTexto = idioma::tr(comprobacionEnMarcha() ? "Comprobando…" : (act.pendiente ? "Actualizar" : "Buscar"));
     b.valor = !comprobacionEnMarcha();
     pon(b, act.pendiente ? "actualizar" : "buscar_actualizacion");
@@ -6004,7 +6018,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Actualizar automáticamente");
     au.ayuda = idioma::tr("En cuanto haya una versión nueva se instala sola (igual pide tu clave para instalar)");
     au.valor = v.actualizarAuto;
-    if (v.avisarActualizaciones && !nativePackage) pon(au, "actualizar_auto");
+    if (v.avisarActualizaciones) pon(au, "actualizar_auto");
     /* the language (v1.07) */
     Hud::ItemPanel li;
     li.tipo = Hud::ItemPanel::Opciones, li.rotulo = idioma::tr("Idioma");
@@ -7063,7 +7077,8 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       if (aviso) *aviso = e;
       return false;
     }
-    if (aviso) *aviso = idioma::tr(isNativePackage() ? "Usa el gestor de paquetes de tu distribución." : "actualizando: se compila, se pide tu clave para instalar y el servicio se reinicia");
+    if (aviso) *aviso = idioma::tr(isNativePackage() ? "Se descarga el paquete de tu distribución y se instala con su gestor de paquetes."
+                                                   : "actualizando: se compila, se pide tu clave para instalar y el servicio se reinicia");
     if (cerrar) *cerrar = true;
     return true;
   }

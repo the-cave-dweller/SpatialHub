@@ -30,6 +30,7 @@
 #include "lens_tuning.h"
 #include "barra.h"
 #include "preferencias.h"
+#include "json_mini.h"
 #include "integraciones.h"
 #include "stores.h"   /* (1.98) `odysseyvk stores` */
 #include "accounts.h"
@@ -2893,11 +2894,92 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
   return out;
 }
 
-static int cmdActualizar(int argc, char **argv) {
-  if (isNativePackage()) {
-    std::printf("%s\n%s/releases/latest\n", idioma::tr("Usa el gestor de paquetes de tu distribución."), prefs::kRepoGitHub);
+static void rememberVideoForUpdate() {
+  const std::map<std::string, std::string> hub = ajuste::leerEstadoHub();
+  const auto ses = hub.find("sesion"), ven = hub.find("ventana"), md = hub.find("sesion_modo");
+  if (ses == hub.end() || ses->second != "video" || ven == hub.end() || md == hub.end() || md->second == "-") return;
+  if (FILE *f = std::fopen(rutaEstadoOdyssey("reabrir").c_str(), "we")) {
+    std::fprintf(f, "%s\n%s\n%ld\n", ven->second.c_str(), md->second.c_str(), (long)std::time(nullptr));
+    std::fclose(f);
+    std::printf("[update] reopening %s in %s\n", ven->second.c_str(), md->second.c_str());
+  }
+}
+
+static int updateNativePackage(bool downloadOnly, const std::string &log) {
+  auto fail = [&](const char *reason) {
+    std::fprintf(stderr, "[update] %s\n", reason);
+    if (!downloadOnly) avisoPropio(idioma::tr("La actualización falló"), {idioma::trf("Detalle en {}", {conCasa(log)})}, 0);
+    return 1;
+  };
+  auto hex = [](const std::string &value, size_t size) {
+    return value.size() == size && value.find_first_not_of("0123456789abcdef") == std::string::npos;
+  };
+  const auto prefix = std::filesystem::path(selfPath()).parent_path().parent_path();
+  const std::string installer = "sh " + comilla((prefix / "lib/odysseyvk/install-native.sh").string());
+  std::string info, distro, extension;
+  struct utsname host {};
+  if (::uname(&host) != 0 || runCapture(installer + " --info", info) != 0 ||
+      !(std::istringstream(info) >> distro >> extension) || !packageName(distro) || !packageName(extension))
+    return fail("No native package format for this distribution");
+
+  const std::string curl = "curl -q -fsSL --proto =https --proto-redir =https";
+  std::string response;
+  json::Value release;
+  if (runCapture(curl + " --max-time 30 " + comilla(prefs::kUrlLatestRelease), response) != 0 || !json::parse(response, release))
+    return fail("Could not read the latest GitHub release");
+  const std::string version = prefs::versionFromReleaseTag(release.text("tag_name"));
+  const auto *assets = release.get("assets");
+  if (version.empty() || !assets || !assets->isArray()) return fail("Invalid GitHub release metadata");
+  if (!prefs::versionMasNueva(version, ODYSSEYVK_VERSION) && !downloadOnly) {
+    std::printf("[update] %s is already current\n", ODYSSEYVK_VERSION);
     return 0;
   }
+
+  const std::string start = "spatialhub-" + version + "-";
+  const std::string end = "-" + distro + "-" + host.machine + "." + extension;
+  std::string name, digest;
+  for (const auto &asset : assets->items) {
+    const std::string candidate = asset.text("name");
+    if (candidate.size() != start.size() + 12 + end.size() || candidate.compare(0, start.size(), start) != 0 ||
+        !hex(candidate.substr(start.size(), 12), 12) || candidate.compare(start.size() + 12, end.size(), end) != 0) continue;
+    if (!name.empty()) return fail("More than one native package matches this distribution");
+    name = candidate;
+    digest = asset.text("digest");
+  }
+  if (name.empty()) return fail("The latest release has no native package for this distribution and architecture");
+  if (digest.compare(0, 7, "sha256:") != 0 || !hex(digest.substr(7), 64)) return fail("The native package has no valid SHA-256 digest");
+
+  char temporary[] = "/tmp/spatialhub-update.XXXXXX";
+  if (!::mkdtemp(temporary)) return fail("Could not create a private package directory");
+  struct Cleanup {
+    const char *path;
+    ~Cleanup() { std::error_code err; std::filesystem::remove_all(path, err); }
+  } cleanup{temporary};
+  const std::string path = std::string(temporary) + "/" + name;
+  const std::string url = std::string(prefs::kRepoGitHub) + "/releases/download/v" + version + "/" + name;
+  if (std::system((curl + " --max-time 300 -o " + comilla(path) + " " + comilla(url)).c_str()) != 0)
+    return fail("Could not download the native package");
+  std::string sum;
+  if (runCapture("sha256sum -- " + comilla(path), sum) != 0 || sum.substr(0, 64) != digest.substr(7))
+    return fail("The native package checksum does not match");
+  std::printf("[update] verified %s\n", name.c_str());
+  if (downloadOnly) return 0;
+
+  const bool running = service::active();
+  if (running) {
+    rememberVideoForUpdate();
+    if (!service::stop()) return fail("Could not stop the service before installing the native package");
+  }
+  avisoPropio(idioma::tr("Se pide tu clave para instalar"), {idioma::tr("Se descarga el paquete de tu distribución y se instala con su gestor de paquetes.")}, 8);
+  const int result = std::system((installer + " " + comilla(path)).c_str());
+  const bool restarted = !running || service::start();
+  if (result != 0) return fail("The distribution package manager did not install the update");
+  avisoPropio(idioma::trf("OdysseyVK {} instalado", {version}), {}, 10);
+  if (!restarted) return fail("The update was installed, but the service did not restart");
+  return 0;
+}
+
+static int cmdActualizar(int argc, char **argv) {
   bool soloBajar = false;   /* --solo-bajar (workshop): download and build, without installing or restarting anything */
   for (int i = 0; i < argc; i++)
     if (std::string(argv[i]) == "--solo-bajar") soloBajar = true;
@@ -2907,6 +2989,7 @@ static int cmdActualizar(int argc, char **argv) {
   if (!std::freopen(registro.c_str(), "w", stdout)) return 1;
   ::dup2(1, 2);
   setvbuf(stdout, nullptr, _IOLBF, 0);
+  if (isNativePackage()) return updateNativePackage(soloBajar, registro);
   const char *home = std::getenv("HOME");
   const std::string fuente = std::string(home ? home : "/tmp") + "/.local/share/odysseyvk/fuente";
   std::printf("[actualizar] OdysseyVK %s · fuente en %s\n", ODYSSEYVK_VERSION, fuente.c_str());
@@ -2929,17 +3012,7 @@ static int cmdActualizar(int argc, char **argv) {
   /* the installation: it builds with all the cores; the root part (binary, udev rule, data) is asked for by pkexec in a
      desktop window */
   /* the 3D session there is right now, so that the new service reopens it (install.sh restarts it, v0.97) */
-  {
-    const std::map<std::string, std::string> hub = ajuste::leerEstadoHub();
-    const auto ses = hub.find("sesion"), ven = hub.find("ventana"), md = hub.find("sesion_modo");
-    if (ses != hub.end() && ses->second == "video" && ven != hub.end() && md != hub.end() && md->second != "-") {
-      if (FILE *f = std::fopen(rutaEstadoOdyssey("reabrir").c_str(), "we")) {
-        std::fprintf(f, "%s\n%s\n%ld\n", ven->second.c_str(), md->second.c_str(), (long)std::time(nullptr));
-        std::fclose(f);
-        std::printf("[actualizar] se reabrira %s en %s\n", ven->second.c_str(), md->second.c_str());
-      }
-    }
-  }
+  rememberVideoForUpdate();
   /* (2.0) the package of this commit, when it fits this computer: no build (tools/paquete.sh) */
   std::string why, depsList;
   std::vector<std::string> deps;   /* (2.0) what pacman installs for it, in the same password step */
@@ -9412,7 +9485,7 @@ static int cmdServe(int argc, char **argv) {
       std::printf("[serve] version en GitHub: %s (instalada %s)%s\n", a.remota.empty() ? "no se pudo mirar" : a.remota.c_str(),
                   ODYSSEYVK_VERSION, a.pendiente ? " · hay una actualizacion" : "");
       std::fflush(stdout);
-      const bool sola = a.pendiente && !dry && !isNativePackage() && (cfg.actualizarAuto == "si" || cfg.actualizarAuto == "1") && versionAvisada != a.remota;
+      const bool sola = a.pendiente && !dry && (cfg.actualizarAuto == "si" || cfg.actualizarAuto == "1") && versionAvisada != a.remota;
       if (sola) {
         /* actualizar_auto: without a card, it is installed right away (pkexec asks for the password in a window) */
         versionAvisada = a.remota;
