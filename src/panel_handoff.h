@@ -52,6 +52,29 @@ inline bool create(int (&channel)[2]) {
 #endif
 }
 
+enum class Control : unsigned char { None, ExitVideo = 'E', EnterDesktop = 'D' };
+
+inline bool notify(int channel, Control control) {
+#ifdef __linux__
+  return channel >= 0 && control != Control::None && ::send(channel, &control, sizeof(control), MSG_DONTWAIT | MSG_NOSIGNAL) == sizeof(control);
+#else
+  (void)channel; (void)control;
+  return false;
+#endif
+}
+
+inline Control takeControl(int channel) {
+#ifdef __linux__
+  Control control = Control::None;
+  if (channel >= 0 && ::recv(channel, &control, sizeof(control), MSG_DONTWAIT | MSG_PEEK) == sizeof(control) &&
+      (control == Control::ExitVideo || control == Control::EnterDesktop) &&
+      ::recv(channel, &control, sizeof(control), MSG_DONTWAIT) == sizeof(control)) return control;
+#else
+  (void)channel;
+#endif
+  return Control::None;
+}
+
 // The socket keeps the device handles alive between the two viewer processes.
 inline bool send(int channel, int lens, int scaler) {
 #ifdef __linux__

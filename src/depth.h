@@ -99,6 +99,7 @@ class ProfundidadJuego;   /* profjuego.h: the depth DLSS gets, from the layer (v
 class DepthNet {
 public:
   ~DepthNet();
+  void cierra();          /* releases the ONNX Runtime session */
   /* path of the .onnx model; empty = ~/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx */
   bool init(const std::string &model, std::string *err, int gpu = 0);   /* gpu: NVIDIA card to use */
 
@@ -292,7 +293,6 @@ public:
   void setHudFrac(float f) { hudFrac_.store(f); }
 
 private:
-  void cierra();          /* releases the ONNX Runtime session */
 
   bool ready_ = false;
   std::string ruta_;      /* the path of the network open now */
