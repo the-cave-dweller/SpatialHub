@@ -5317,7 +5317,9 @@ void Hud::dibujaPanel(int vw, int vh) {
   if (full3dDrop_.w > 0.0f) {
     const float s = full3dS_, tam = 12.5f * s;
     const Rect r{full3dDrop_.x, full3dDrop_.y + 4.0f * s, full3dDrop_.w, full3dDrop_.h - 4.0f * s};
-    const float on = anima(clv(44), st_.full3dOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(45), full3dDrop_.inside(mx_, my_));
+    /* (2.2) keys of their own: clv(44) and clv(45) are the first tab's (clv(44, 0), clv(45, 0)), and both pulled the same number towards
+       different targets each frame, so the knob stayed halfway («y el pill sigue a la mitad») */
+    const float on = anima(clv(110), st_.full3dOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(111), full3dDrop_.inside(mx_, my_));
     auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
     mask9({r.x - s, r.y - s, r.w + 2.0f * s, r.h + 2.0f * s}, 0, 7.0f * s, mix(0.22f, accent[0], on), mix(0.23f, accent[1], on), mix(0.27f, accent[2], on), 0.9f);
     mask9(r, 0, 6.0f * s, Hud::canal(pal_.elevado, 0), Hud::canal(pal_.elevado, 1), Hud::canal(pal_.elevado, 2), 1.0f);
