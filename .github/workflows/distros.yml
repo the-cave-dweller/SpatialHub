@@ -77,7 +77,9 @@ jobs:
         run: |
           if command -v apt-get >/dev/null; then apt-get install -y dpkg-dev
           elif command -v dnf >/dev/null; then dnf install -y rpm-build
-          elif command -v zypper >/dev/null; then zypper --non-interactive install rpm-build
+          elif command -v zypper >/dev/null; then
+            # rpm-build requires GNU awk, which conflicts with the image's BusyBox awk.
+            zypper --non-interactive install -- rpm-build gawk -busybox-gawk
           fi
           bash tools/package-native.sh paquetes/spatialhub-*.tar.zst native-packages
 
