@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## En preparación
+## Versión 2.6 · Mando, perfiles de juego y paralaje del escritorio
 
 - Los vídeos, juegos y el escritorio Full 3D arrancan con CRT Beam en Automático en pantallas digitales de refresco fijo. La pastilla de vídeo y juego muestra el refresco activo, por ejemplo, «CRT · 165 Hz». Si Adaptive Sync está habilitado en el escritorio, el shader queda en pausa y el perfil conserva su ajuste. En monitores CRT empieza apagado y se puede activar desde Efectos.
 - La generación de cuadros puede seguir activa con CRT Beam en Automático, que acepta un cuadro nuevo en cada refresco del monitor.
