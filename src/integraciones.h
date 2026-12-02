@@ -72,6 +72,7 @@ struct Juego {
   std::string nfExe;        /* the NEURAL_FORGE_TARGET_EXE its line brought (if Neural Forge does not give it) */
   std::string nfGpu;        /* (v1.18) the NEURAL_FORGE_OFFLOAD_GPU its line brought, if it is not secundariaNf's */
   std::vector<std::pair<int, std::string>> offers;   /* (v1.90) what was added to its line from Steam and is offered for the lists: ownlist::Kind and the piece */
+  std::string written;      /* (1.98) a game of another store: what OdysseyVK put in its file the last time (stores::write) */
 };
 struct Estado {
   Ajustes todos;            /* complete: the defaults with what was changed on top */
@@ -109,6 +110,22 @@ size_t offersNow(const std::vector<std::string> &appids);
 void comoTodos(Estado &e, const std::string &appid);
 
 /* ---- the line ---- */
+/* (1.98) what some settings put around the game, by pieces. Steam's line is made with it (linea), and each of the other
+   stores takes each piece into a field of its own (tiendas.h) */
+struct Recipe {
+  bool gamescope = false;
+  std::vector<std::string> gsArgs;   /* gamescope's arguments, without its name or the «--» */
+  /* the same, by parts, for the stores with a gamescope of their own */
+  std::string render, output;        /* «2048x1536»; empty: not said (the monitor's, isNative) */
+  std::string filter, scale;        /* -F fsr|nis (only with the upscaling), -S stretch */
+  bool fullscreen = false, cursor = false, hdr = false, vrr = false;
+  std::string gsOther;               /* the rest of gamescope's, as it is */
+  std::vector<std::string> vars;     /* «NAME=value», as they go in the line; «Otros» goes whole, as the last one */
+  std::vector<std::string> front;  /* the commands in front of the game («odysseyvk juego», «vkdaedalus-run», Comando) */
+  std::string options;              /* after the game */
+  bool empty() const { return !gamescope && vars.empty() && front.empty() && options.empty(); }
+};
+Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu = std::string(), bool makoEscala = false);
 /* the launch line of some settings, with Neural Forge's executable if it is set:
    gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- env MANGOHUD=1 ... %command% --x */
 std::string linea(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu = std::string(), bool makoEscala = false);
@@ -227,6 +244,11 @@ struct Resultado {
   std::vector<std::string> cuales;   /* the appids written (or to be written) */
   std::vector<std::string> superposicion;   /* (v1.35) those whose Steam overlay was turned on */
   std::string respaldo, error;
+  /* (1.98) the other stores' games among the ids (applyStores): written, still to write, the stores they wait for and its
+     error (Steam's `ok` and `error` are only Steam's) */
+  int storesWritten = 0, storesPending = 0;
+  std::vector<int> storesWrittenIn, storesWaiting;
+  std::string storesError;
 };
 /* reads Steam, takes what was changed from outside and, if `escribir` and Steam is closed, writes what is pending; with
    Steam open and something pending it leaves the mark for the service to write it on closing */
@@ -242,6 +264,25 @@ bool vigilar(Vigia &v, const std::vector<std::string> &(*appids)(), Resultado &r
 bool hayMarca();
 void ponerMarca();
 void quitarMarca();
+
+/* (1.98) The games of the other stores (tiendas.h), each one in its store's own file: Lutris at once (it reads it on each
+   launch), Heroic and Faugus with their window closed (they rewrite their file from what they have in memory). With one of
+   them open and something to write, the mark ~/.local/state/odysseyvk/stores-pending, and the service
+   writes it when that store closes (vigilar) */
+struct StoresResult {
+  bool ok = true;
+  int written = 0, pending = 0;
+  std::vector<std::string> which;    /* the ids still to be written */
+  std::vector<int> waiting;         /* the stores open with something to write (stores::kHeroic...) */
+  std::vector<int> writtenIn;       /* the stores written to */
+  std::string error;
+};
+/* the receta of a game (everybody's with its own, as linea() takes them) */
+Recipe recipeOf(const Estado &e, const std::string &id);
+/* the ids of `ids` (of other stores) whose file does not say yet what they carry */
+std::vector<std::string> storesPending(const Estado &e, const std::vector<std::string> &ids);
+StoresResult applyStores(const std::vector<std::string> &ids, bool escribir);
+bool storesMarkSet();
 
 /* (v1.18) The parameters other programs set and the tab does not carry as a switch of its own (paramspropios.h): the
    variables that turn on each installed implicit Vulkan layer (its `enable_environment`, with the layer's name) and the

@@ -18,6 +18,8 @@
 #include "barra.h"
 #include "preferencias.h"
 #include "integraciones.h"
+#include "stores.h"   /* (1.98) `odysseyvk stores` */
+#include "accounts.h"
 #include "fg_memory.h"
 #include "mako.h"   /* (v1.18) `odysseyvk mako`: MAKO FG */
 #include "efectos.h"   /* (v1.18) `odysseyvk efectos`: the ReShade effects */
@@ -118,6 +120,9 @@ static const char *kUsage =
     "  odysseyvk settings [--juegos] el panel flotante de ajustes y juegos (otra vez lo cierra)\n"
     "  odysseyvk integrations [ver|escribir]  las opciones de lanzamiento de Steam de cada juego (pestana\n"
     "                                Integraciones): ver lo que hay y lo que falta; escribir, con Steam cerrado\n"
+    "  odysseyvk stores [list|write|refresh]  los juegos de Heroic, Lutris, Faugus, Epic, GOG y Amazon: list, sin\n"
+    "                                tocar nada; write, lo que Integraciones pone en sus campos; refresh, la biblioteca\n"
+    "                                y las carátulas de las cuentas de Epic, GOG y Amazon\n"
     "  odysseyvk mako [estado|instalar|quitar|desinstalar]  MAKO FG, el generador de cuadros propio de MAKO: instalar lo baja\n"
     "                                (19 MB, V1.24 de Hugging Face, SHA-256 comprobado) a ~/.local/share/odysseyvk/mako-fg\n"
     "                                sin root, y los juegos con MAKO lo reciben con MAKO_FG_HOST (CC BY-NC 4.0);\n"
@@ -2342,7 +2347,8 @@ void quitarNeuralForge() {
 }
 /* the names (comm, 15 letters as the kernel gives them) of this game's processes: those that carry its SteamAppId */
 void nombresDelJuego(const std::string &appid, std::set<std::string> &nombres) {
-  const std::string marca = "SteamAppId=" + appid;
+  /* (1.98) another store's game carries its id in ODYSSEYVK_GAME_ID (stores.h) */
+  const std::string marca = (stores::isOther(appid) ? "ODYSSEYVK_GAME_ID=" : "SteamAppId=") + appid;
   DIR *d = ::opendir("/proc");
   if (!d) return;
   while (dirent *e = ::readdir(d)) {
@@ -2647,6 +2653,8 @@ static int cmdJuego(int argc, char **argv) {
   orden.push_back(nullptr);
   idioma::cargar();   /* for the notice: we get here before main loads it */
   const char *ap = std::getenv("SteamAppId");
+  /* (1.98) another store's game: Integraciones gives it its id (Heroic, Lutris and Faugus give nothing of the sort before the game) */
+  if (!ap || !*ap) ap = std::getenv("ODYSSEYVK_GAME_ID");
   const std::string appid = ap ? ap : "";
   arreglarEntornoDelJuego(appid, orden.data());   /* (v1.25) gamescope and MAKO */
   if (!appid.empty() && fileExists(marcaNfApagado(appid))) {
@@ -3699,6 +3707,82 @@ static const std::vector<std::string> &idsJuegosSteam() {
   return ids;
 }
 
+/* (1.98) `odysseyvk stores`: what is found in Heroic, Lutris and Faugus (the games, their covers, whether each store is open) and what
+   Integraciones puts in each game's fields there, without touching anything; `odysseyvk stores write` writes what is missing, like the
+   panel (with a store's window open, the service writes it when it closes) */
+static int cmdStores(int argc, char **argv) {
+  const std::string what = argc > 0 ? argv[0] : "list";
+  std::vector<std::string> ids;
+  for (const stores::Game &g : stores::games()) ids.push_back(g.id);
+  if (what == "write" || what == "escribir") {
+    const integ::Resultado r = integ::aplicar(ids, true);
+    std::printf("written: %d · pending: %d%s%s\n", r.storesWritten, r.storesPending, r.storesError.empty() ? "" : " · error: ",
+                r.storesError.c_str());
+    for (int t : r.storesWaiting) std::printf("  %s is open: the service writes it when it closes\n", stores::info(t).name);
+    return r.storesError.empty() ? 0 : 1;
+  }
+  if (what == "refresh") return accounts::refreshMain(argc > 1 ? argv[1] : "");   /* in the foreground, with its log */
+  if (what == "signin" && argc > 2) {   /* the same as pasting the code in the panel: `odysseyvk stores signin epic '<code>'` */
+    int a = -1;
+    for (int k = 0; k < accounts::kCount; k++)
+      if (std::string(argv[1]) == accounts::key(k)) a = k;
+    std::string err;
+    if (a < 0 || !accounts::signIn(a, argv[2], &err)) {
+      std::fprintf(stderr, "could not sign in: %s\n", a < 0 ? "which store? epic, gog or amazon" : err.c_str());
+      return 1;
+    }
+    std::printf("signing in to %s in the background; `odysseyvk stores` says how it went\n", accounts::name(a));
+    return 0;
+  }
+  if ((what == "install" || what == "uninstall") && argc > 1) {   /* (phase 2) `odysseyvk stores install epic:Sugar`, in the background */
+    std::string err, title = argv[1];
+    for (const stores::Game &g : stores::games())
+      if (g.id == argv[1]) title = g.name;
+    if (!accounts::startInstall(argv[1], title, what == "uninstall", &err)) {
+      std::fprintf(stderr, "could not start: %s\n", err.empty() ? "is it a game of epic, gog or amazon?" : ("installing " + err).c_str());
+      return 1;
+    }
+    std::printf("%s %s in the background\n", what == "install" ? "installing" : "uninstalling", title.c_str());
+    return 0;
+  }
+  if (what == "cancel" && argc > 1) return accounts::cancelInstall(argv[1]) ? 0 : 1;
+  if (what == "login-url" && argc > 1) {   /* the page to sign in */
+    for (int k = 0; k < accounts::kCount; k++)
+      if (std::string(argv[1]) == accounts::key(k)) {
+        std::string err;
+        const std::string url = accounts::loginUrl(k, &err);
+        std::printf("%s\n", url.empty() ? err.c_str() : url.c_str());
+        return url.empty() ? 1 : 0;
+      }
+    return 2;
+  }
+  if (what != "list" && what != "ver") {
+    std::printf("usage: odysseyvk stores [list|write|refresh [STORE]|login-url STORE|signin STORE CODE|install ID|uninstall ID|cancel ID]   (STORE: epic, gog, amazon; ID: epic:Sugar...)\n");
+    return 2;
+  }
+  for (int a = 0; a < accounts::kCount; a++) {
+    const accounts::Status s = accounts::status(a);
+    std::printf("%-12s %s · %s%s%s%s\n", accounts::name(a), accounts::available(a) ? accounts::toolPath(a).c_str() : "(no tool)",
+                s.signedIn ? "signed in" : "not signed in", s.user.empty() ? "" : (" as " + s.user).c_str(), s.refreshing ? " · refreshing" : "",
+                s.error.empty() ? "" : (" · error: " + s.error).c_str());
+  }
+  const integ::Estado e = integ::cargar();
+  for (int t = stores::kHeroic; t <= stores::kFaugus; t++)
+    std::printf("%-7s %s%s · icon: %s\n", stores::info(t).name, stores::installed(t) ? "installed" : "not installed",
+                stores::isOpen(t) ? " · open" : "", stores::iconFile(t).empty() ? "-" : stores::iconFile(t).c_str());
+  for (const stores::Game &g : stores::games()) {
+    const auto it = e.juegos.find(g.id);
+    const integ::Recipe r = integ::recipeOf(e, g.id);
+    const bool ok = stores::upToDate(g.id, r, it == e.juegos.end() ? std::string() : it->second.written);
+    std::printf("\n%s  %s (%s)%s\n  cover: %s\n  file: %s\n  launch: ", g.id.c_str(), g.name.c_str(), g.detail.c_str(),
+                ok ? "" : "  ← to write", g.cover.empty() ? "-" : g.cover.c_str(), stores::fileOf(g.id).c_str());
+    for (const std::string &a : stores::commandFor(g.id)) std::printf("%s ", a.c_str());
+    std::printf("\n");
+    for (const stores::Field &f : stores::fields(g.id, r)) std::printf("  %-22s %s\n", f.name.c_str(), f.value.c_str());
+  }
+  return 0;
+}
+
 /* (v1.15) the integrations from the terminal: `ver` (the default) lists each game with its Steam line, what OdysseyVK would
    put in it and whether it still has to be written, without touching anything; `escribir` does what the panel does: with
    Steam closed it writes what is missing (with a copy of the file), with Steam open it leaves it for the service */
@@ -4321,7 +4405,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
         const float frac = b2 == std::string::npos ? 0.0f : (float)std::atof(uno.c_str() + b2 + 1);
         std::string aviso;
         bool cerrar = false;
-        const bool ok = prefs::aplicar(id, sub, frac, true, prefs::juegosSteam(), &aviso, &cerrar);
+        const bool ok = prefs::aplicar(id, sub, frac, true, prefs::allGames(), &aviso, &cerrar);
         std::printf("  aplicar %s: %s%s%s\n", id.c_str(), ok ? "si" : "no", aviso.empty() ? "" : " · ", aviso.c_str());
       }
     }
@@ -4342,7 +4426,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
       int mw = 0, mh = 0;
       if (const size_t eq = m.find('='); eq != std::string::npos && std::sscanf(m.c_str() + eq + 1, "%dx%d", &mw, &mh) == 2) hud.state().modes.push_back({m.substr(0, eq), {mw, mh}});
     }
-    prefs::llenar(hud.state(), prefs::leer(), prefs::juegosSteam(), ids);
+    prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
     /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open */
@@ -4586,7 +4670,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
         hud.state().pestana = std::atoi(arg.c_str());
         hud.state().corrida = 0.0f;
         std::vector<std::string> ids;
-        prefs::llenar(hud.state(), prefs::leer(), prefs::juegosSteam(), ids);
+        prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
       } else if (que == "rueda") {
         hud.correr((float)std::atof(arg.c_str()));
       } else if (que == "pica") {
@@ -8925,7 +9009,8 @@ int main(int argc, char **argv) {
     static const std::pair<const char *, const char *> kEnIngles[] = {
         {"update", "actualizar"},     {"uninstall", "desinstalar"},       {"rollback", "volver"},
         {"settings", "ajustes"},      {"integrations", "integraciones"},  {"effects", "efectos"},
-        {"displays", "pantallas"},    {"environment", "entorno"},         {"depthmap", "mapa"}};
+        {"displays", "pantallas"},    {"environment", "entorno"},         {"depthmap", "mapa"},
+        {"tiendas", "stores"}};   /* (1.98) this one is born in English: the Spanish is the alias */
     for (const auto &par : kEnIngles)
       if (cmd == par.first) cmd = par.second;
   }
@@ -9073,6 +9158,10 @@ int main(int argc, char **argv) {
     return cmdBarra(argc - 2, argv + 2);
   if (cmd == "ajustes")
     return cmdAjustes(argc - 2, argv + 2);
+  if (cmd == "stores") return cmdStores(argc - 2, argv + 2);   /* (1.98) */
+  if (cmd == "--stores-refresh") return accounts::refreshMain(argc >= 3 ? argv[2] : "");   /* (1.98) what the panel starts */
+  if ((cmd == "--stores-install" || cmd == "--stores-uninstall") && argc >= 4)
+    return accounts::installMain(argv[2], argv[3], argc >= 5 ? argv[4] : argv[3], cmd == "--stores-uninstall");
   if (cmd == "integraciones")
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
