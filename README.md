@@ -4,7 +4,7 @@
 
 **English** · [Español](README.es.md)
 
-**SpatialHub is a 3D and depth runtime for Linux.** It sits between your games, videos and desktop and the screen: it
+**SpatialHub is a 3D and depth runtime for Linux.** It sits between your games, videos, desktop and the screen: it
 takes the depth from the game itself (or from a neural network when there is none), builds the two views and weaves them
 for the lens of the Samsung Odyssey 3D (G90XF), without glasses. On any other display the same runtime, as **ShaderHub**,
 gives your games and videos shaders, depth for effects and frame generation.
