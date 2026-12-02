@@ -95,8 +95,6 @@ Each monitor has its own screen saver, picked in *Wallpapers*. On the Odyssey 3D
 - **Solids that fly at you:** flying toasters, and now gears, superquadrics, polyhedra, spiky balls and knots. They are
   our own shapes, made by maths, after the best 3D ones of XScreenSaver.
 
-  <p align="center"><img src="docs/img/readme/solids.png" width="900" alt="Gears, superquadrics, polyhedra, spiky balls and knots, metallic and plain, at several sizes"></p>
-
 - **Your desktop stays behind:** what flies comes at you and your windows step out of its way. With *Who dodges* you can
   have them stay put instead, and the solids go around them.
 - **Pipes** grow in five planes and go around your windows.
