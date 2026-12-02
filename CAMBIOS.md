@@ -112,6 +112,22 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   siguen siendo para quien las tenga. Lo que viene de otros conserva su licencia y su aviso (`LICENSES/README`).
   Rodolfo: «solo quiero a lo mejor yo pedir donativo por si me quieren ayudar (…) pero no lo quiero vender»: el autor
   puede recibir donativos de quien quiera ayudar; eso no es venderlo, y la licencia es la misma para todos.
+- Rodolfo: «mejora este pill, esta horrible». La **píldora de ShaderHub** queda en cruz, **Efectos**, **Rendimiento** (con
+  «sin profundidad» debajo) y el engranaje: botones con contorno y un relleno suave de su color, del mismo alto, y sin la
+  raya que salía entre dos piezas en español.
+- **La generación de cuadros, en el borde derecho** y no en la píldora: «que el framegen de ese modo tampoco este en la pill
+  sino en el borde» y «que en todas el framegen este elegante y a la misma altura». Su menú es nuevo (las opciones en
+  grupos, lo elegido con contorno) y sale a media altura de la pantalla en los juegos, en los vídeos y en el modo de la
+  píldora. «Que nada que dependa de mako este sin mako»: sin MAKO el menú solo lo dice; en un vídeo sin MAKO FG quedan
+  el reescalado y una línea de dónde se instala.
+- **Un aviso al abrir** en los dos bordes: «ponle una flecha temporal que desaparezca junto al texto central», «marque un
+  poco de color suave el area», «suaviza el borde» y «que el borde sea del tamaño de las ventanas que abre». A la derecha,
+  «Generación de cuadros →» con una luz suave tan alta como su menú; arriba, «El hub: si se esconde, vuelve aquí arriba»
+  con una luz tan ancha como la píldora. Se van con el texto del centro o al abrir el menú. Sobre un vídeo, «que en videos
+  solo salga la primera vez todo eso»: solo la primera vez.
+- «Si el juego no tapa el 3d no muestres el de tapa el 3d». La tarjeta **«El juego tapa el 3D»** salía también cuando KWin
+  no terminaba de mandar el orden de las ventanas (se daba por tapado) o a la segunda vez que el visor se escondía, aunque
+  luego se viera bien. Ahora solo sale si se **ve** al juego encima del visor 2 s seguidos; el registro lo apunta.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.
