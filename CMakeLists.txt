@@ -303,6 +303,7 @@ add_executable(odysseyvk
   ${PLAT}/mpris.cpp
   ${PLAT}/atajos.cpp
   ${PLAT}/gamepad.cpp
+  ${PLAT}/virtual_input.cpp
   src/barra.cpp
   src/preferencias.cpp
   src/monitor.cpp
