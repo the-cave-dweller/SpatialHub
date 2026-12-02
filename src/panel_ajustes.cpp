@@ -721,7 +721,7 @@ int cmdAjustes(int argc, char **argv) {
         restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1 || ov.hud().overGames()) : 0.0;   /* (v1.89) with the mouse on Juegos' half, its time */
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
-      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !st.depuracion && !st.vistaEfectos && !st.hdrTest && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 &&
+      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 &&
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
@@ -1626,6 +1626,19 @@ int cmdAjustes(int argc, char **argv) {
           rellenar();
           repintar = true;
         }
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_fondos") {
+        /* (2.0) Fondos' preview, like the effects one: the panel in its column without a veil, and the screen saver on the rest of the screen,
+           under it (the loop below starts it and ends it) */
+        st.vistaFondos = !st.vistaFondos;
+        st.desplegado = -1;
+        st.corrida = 0.0f;
+        if (st.vistaFondos) ov.quitarVelo();
+        else if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+        st.pie = idioma::tr(st.vistaFondos ? "vista previa: el salvapantallas, en el resto de la pantalla" : "vista previa quitada");
+        std::printf("[ajustes] screen saver preview %s\n", st.vistaFondos ? "on" : "off");
+        std::fflush(stdout);
+        rellenar();
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_efectos") {
         /* (v1.18) the effects preview: like the debug one, the panel stays in a column on the left, without a veil and with
            the keyboard on demand, and the viewer paints the game on the screen with the line (the view's block publishes
@@ -1722,6 +1735,23 @@ int cmdAjustes(int argc, char **argv) {
             if (k == st.items[(size_t)g.item].elegido || k < 0 || (size_t)k + 1 >= partes.size()) seguir = false;
             else id = partes[(size_t)k + 1], subA = 0;
           }
+        } else if (g.item < Hud::kGamesRow && (size_t)g.item < st.items.size() && st.items[(size_t)g.item].tipo == Hud::ItemPanel::Desplegable) {
+          /* (2.0) the other drop-downs (Fondos' videos, its other scenes and the originals, and the lists of its preview's column): the box
+             opens or closes it, and option k is the row's own choice k, as a row of options gives it. Before, only the networks' ones opened:
+             a click on these went to the row as if its first option had been picked */
+          const Hud::ItemPanel &it = st.items[(size_t)g.item];
+          repintar = true;
+          if (g.sub < 100) {
+            st.desplegado = st.desplegado == g.item ? -1 : g.item;
+            st.despCorrida[0] = st.despCorrida[1] = 0.0f;
+            seguir = false;
+          } else {
+            const int k = g.sub - 100;
+            st.desplegado = -1;
+            const bool grey = k >= 0 && (size_t)k < it.estadosOpc.size() && it.estadosOpc[(size_t)k] == 2;
+            if (k < 0 || (size_t)k >= it.opciones.size() || k == it.elegido || grey) seguir = false;
+            else subA = k;
+          }
         }
         if (seguir) {
         const bool cambio = prefs::aplicar(id, subA, g.frac, g.soltado, juegos, &aviso, &cerrar);
@@ -1745,7 +1775,7 @@ int cmdAjustes(int argc, char **argv) {
     if (!juegoUuid.empty())   /* (v1.18) over a game the keyboard is the game's, except when waiting for a shortcut or typing */
       ov.modoTeclado((!prefs::capturando().empty() || prefs::editandoTexto()) ? 1 : 0);
     else
-    ov.modoTeclado(!(st.fijado || st.depuracion || st.vistaEfectos || st.hdrTest) ? 1 : (((!prefs::capturando().empty() || prefs::editandoTexto()) && !ov.tecladoAPedido()) ? 1 : 2));
+    ov.modoTeclado(!(st.fijado || ov.hud().enColumna()) ? 1 : (((!prefs::capturando().empty() || prefs::editandoTexto()) && !ov.tecladoAPedido()) ? 1 : 2));
     /* the keyboard: with a shortcut waiting, the combination goes to it; otherwise, Esc closes the panel (and the other
        keys stay here: the game underneath does not get them) */
     {
@@ -1907,6 +1937,17 @@ int cmdAjustes(int argc, char **argv) {
         publicado = b, cuando = reloj();
       }
     }
+    /* (2.0) Fondos' preview: out while its checkbox is ticked and the tab is in sight; with another tab, or the screen saver turned off, it ends
+       and the panel comes back as it was */
+    if (st.vistaFondos && (st.pestana != 6 || !prefs::saverPreviewOn())) {
+      st.vistaFondos = false;
+      if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+      std::printf("[ajustes] screen saver preview off: %s\n", st.pestana != 6 ? "another tab" : "the screen saver was turned off");
+      std::fflush(stdout);
+      rellenar();
+      repintar = true;
+    }
+    prefs::saverPreview(st.vistaFondos);
     /* (v1.18) Efectos, every second: that of the public sources being checked or downloaded apart */
     if (st.pestana == 5 && reloj() - miradaRend >= 1.0) {
       static std::string firmaEfx;

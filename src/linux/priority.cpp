@@ -28,7 +28,8 @@ int main(int argc, char **argv) {
   for (int i = 0; i < 3; i++) prefix.resize(prefix.rfind('/') == std::string::npos ? 0 : prefix.rfind('/'));
   const std::string viewer = prefix + "/bin/odysseyvk";
   if (argc < 2) return 2;
-  const bool opens = !std::strcmp(argv[1], "capture3d") || !std::strcmp(argv[1], "test") || !std::strcmp(argv[1], "play");
+  /* (2.0) and Full 3D mode's: without it, its queue came out normal («alta no: sin permiso») */
+  const bool opens = !std::strcmp(argv[1], "capture3d") || !std::strcmp(argv[1], "test") || !std::strcmp(argv[1], "play") || !std::strcmp(argv[1], "full3d");
 
   __user_cap_header_struct head{_LINUX_CAPABILITY_VERSION_3, 0};
   __user_cap_data_struct data[2]{};

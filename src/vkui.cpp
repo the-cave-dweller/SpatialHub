@@ -3220,7 +3220,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       (v1.79) full screen, as wide as its edges were left (panel_layout.h) */
     /* (v1.89) on a wide screen, Juegos in one half and the rest in the other (panel_layout.h) */
     st_.ultrawide = !ventana && panellayout::ultrawide((float)vw, (float)vh);
-    const bool halves = st_.halves && st_.ultrawide && !st_.depuracion && !st_.vistaEfectos && !st_.hdrTest;
+    const bool halves = st_.halves && st_.ultrawide && !enColumna();
     gamesHalf_.on = halves;
     const float total = halves ? panellayout::halvesWidth(st_.contentW, (float)vw / s) : ventana ? panellayout::kWidth : panellayout::width(st_.contentW, (float)vw / s);
     const float anchoC = halves ? panellayout::half(total) : total;
@@ -3238,7 +3238,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* the veil: it does not move, it only darkens on opening (vkDaedalus's is 5,7,10); in the window, its background and
        its edge */
     /* (v1.18) the effects' preview goes in the column, like the debug one */
-    const bool enColumna = st_.depuracion || st_.vistaEfectos || st_.hdrTest;
+    const bool enColumna = this->enColumna();   /* (2.0) and Fondos' */
     if (!ventana && !enColumna) solid(0.0f, 0.0f, (float)vw, (float)vh, 5.0f / 255.0f, 7.0f / 255.0f, 10.0f / 255.0f, 0.62f * a);
     /* the rest comes out of the pill (Rodolfo: «la herramienta desplace el resto de la interfaz hacia la pantalla»; and
        with the pill at the top again, «quiero que presionar la herramientita saque el menu»): it comes down from the top
@@ -3859,7 +3859,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (v1.79) with room for it, the sections go in two columns: one that ends before the next one starts, whole on one side. Not those with halves
      or covers of their own, nor one with a Steam line, nor the effects, which are dragged up and down. Once shared out they stay on their side
      until the tab changes: folding one must not move the others across */
-  const bool inTwo = marco && !st_.marcoVentana && !st_.depuracion && !st_.vistaEfectos && !st_.hdrTest && contentW_ >= panellayout::kTwoColumns &&
+  const bool inTwo = marco && !st_.marcoVentana && !enColumna() && contentW_ >= panellayout::kTwoColumns &&
                      (st_.pestana == 0 || (st_.pestana >= 2 && st_.pestana <= 4));
   if (!inTwo || splitTab_ != st_.pestana) split_.clear();
   splitTab_ = st_.pestana;
@@ -3947,7 +3947,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (v1.18) a preview's column, to size: if its rows do not measure what was assumed when painting its box, what they
      measure is noted and `begin` redoes the panel */
   {
-    const bool enCol = marco && !st_.marcoVentana && (st_.depuracion || st_.vistaEfectos || st_.hdrTest);
+    const bool enCol = marco && !st_.marcoVentana && enColumna();
     if (enCol && std::fabs(contenidoAlto_ - altoColumna_) > 0.5f) altoColumna_ = contenidoAlto_, rehacerPanel_ = true;
     if (!enCol) altoColumna_ = -1.0f;
     columnaAntes_ = enCol;
@@ -4740,7 +4740,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   lettersBox_ = edgeBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   /* (v1.89) in halves, the strip goes between the two, and the button on the other's outer side */
   const bool fixedLeft = gamesHalf_.on && st_.gamesRight;
-  const bool withEdge = marco && tope > 0.0f && pane == 0 && !st_.depuracion && !st_.vistaEfectos && !st_.hdrTest;
+  const bool withEdge = marco && tope > 0.0f && pane == 0 && !enColumna();
   if (!letters_.empty() || withEdge) {
     if (!gamesHalf_.on) stripSide();
     const bool onLeft = gamesHalf_.on ? fixedLeft : stripLeft_ && panelCuerpo_.x - 74.0f > panelCaja_.x;
@@ -4904,7 +4904,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (porGrupos) {
       alfaGlobal_ *= anima(clv(52, (uint64_t)st_.desplegado), 1.0f, 0.060f, 1.0f, 0.0f);   /* (v1.18) it appears little by little */
       const ItemPanel &it = st_.items[(size_t)st_.desplegado];
-      const bool columna = st_.depuracion || st_.vistaEfectos || st_.hdrTest;
+      const bool columna = enColumna();
       /* in the panel, from edge to edge and down to the bottom (the input region is the whole screen: there is room for
          more columns than in the card); in the column, the column */
       const Rect zona = columna ? Rect{panelCuerpo_.x, panelCuerpo_.y, panelCuerpo_.w - 4.0f, panelCuerpo_.h}

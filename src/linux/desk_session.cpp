@@ -47,6 +47,9 @@ struct Session::Impl {
   std::string connector;
   std::thread thread;
   std::atomic<bool> quit{false}, out{false}, gone{false};
+  /* (2.0) our window is not where the screen starts: where it should go (see misplaced()) */
+  std::atomic<bool> off{false};
+  std::atomic<int> offX{0}, offY{0};
 
   mutable std::mutex lock;   /* what follows is also of the viewer's thread */
   std::vector<uint8_t> map;
@@ -101,16 +104,23 @@ struct Session::Impl {
   void bus();
 
   void run();
-  bool lookAfterOwn(const std::vector<WindowInfo> &all, const std::string &back, double now);
+  bool lookAfterOwn(const std::vector<WindowInfo> &all, const std::string &back, double now, const Display &screen);
   double orderedAt = -10.0, activeAt = -10.0;
   bool said = false;
 };
 
 /* the viewer's window. True when it is left out */
-bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::string &back, double now) {
+bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::string &back, double now, const Display &screen) {
   for (const WindowInfo &w : all) {
     if (w.pid != (uint32_t)::getpid()) continue;
     const bool excluded = (w.states & WindowInfo::ExcludeFromCapture) != 0;
+    /* (2.0) where it is: KWin moves it now and then. MEASURED on 1 Dec, after changing the CRT's mode in the display settings: at 0,91 instead of
+       0,0, and the whole picture 91 points lower than what the mouse points at (Rodolfo: «en la captura muestra mi cursor en preferir eficiencia,
+       pero lo tengo en integrado») */
+    if (screen.w > 0 && screen.h > 0) {
+      offX.store(screen.x), offY.store(screen.y);
+      off.store(w.x != screen.x || w.y != screen.y);
+    }
     std::string err;
     if (now - orderedAt > 0.25) {
       bool asked = false;
@@ -203,7 +213,7 @@ void Session::Impl::run() {
         to.swap(places);
       }
       if (back.empty() && !stack.empty()) back = stack.back().uuid;
-      out = lookAfterOwn(all, back, now);
+      out = lookAfterOwn(all, back, now, screen);
       std::lock_guard<std::mutex> g(lock);
       windows = (int)stack.size();
     }
@@ -537,6 +547,11 @@ void Session::stop() {
 
 bool Session::leftOut() const { return d->out.load(); }
 bool Session::screenGone() const { return d->gone.load(); }
+bool Session::misplaced(int &x, int &y) const {
+  if (!d->off.load()) return false;
+  x = d->offX.load(), y = d->offY.load();
+  return true;
+}
 
 bool Session::take(std::vector<uint8_t> &rg, int &w, int &h) {
   std::lock_guard<std::mutex> g(d->lock);

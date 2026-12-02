@@ -102,6 +102,28 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     se aparta ante cualquier ventana a pantalla completa en el monitor 3D (salvo la suya y las aplicaciones ignoradas), y
     sin sesión abierta la toma el camino de siempre: la tarjeta o el modo del vídeo, la sesión del juego (también uno
     nativo). Al salir de pantalla completa vuelve el Full 3D mode.
+  - «La vista previa de los fondos no es práctica, y se queda dentro del hub, uno tiene que cerrarlo, deberías rediseñar esa
+    sección para que opere similar a los preview de efectos, moviéndose a la izquierda». Fondos lleva arriba, como Efectos, la
+    casilla **«Vista previa»**: marcada, el panel pasa a su columna de la izquierda, sin velo, y el salvapantallas corre en el
+    resto de la pantalla, por debajo del panel, cambiando con lo que eliges. Se quita al desmarcarla, al salir de la pestaña, al
+    apagar el salvapantallas o al cerrar el panel; ya no hay botón «Ver ahora / Quitar». Sale solo con el salvapantallas
+    encendido. En la columna, las filas que no caben junto a su nombre (Empieza a los, Qué sale, Escena) van como listas,
+    «Empieza a los: 5 min». Con el Full 3D mode en ese monitor lo dibuja su visor, como antes. Fondos no dice «se aplica desde
+    el siguiente vídeo»: ahí todo se ve al momento. Prueba: `ODYSSEYVK_HUD_PANEL=6 ODYSSEYVK_HUD_VISTA_FONDOS=1` en `ctl hud`.
+    **Sin ver en tu pantalla.**
+  - De paso: las listas desplegables de Fondos (los vídeos, las demás escenas, los originales de XScreenSaver) no se abrían:
+    solo se abrían las de las redes. Ahora cualquier lista se abre, y su opción hace lo mismo que en su fila de opciones.
+  - «Que la pestaña de fondos vaya junto a la de 3D»: en el orden de fábrica Fondos va justo después de 3D. Quien ya movió las
+    pestañas conserva su orden (el tuyo ya la tenía ahí).
+  - «Que full3d mode tenga prioridad tiempo real». MEDIDO en tu registro: el Full 3D mode iba con «cola de prioridad normal ·
+    alta no: sin permiso (hace falta CAP_SYS_NICE)». `odysseyvk-priority` pasaba el permiso a los vídeos, los juegos y las
+    pruebas, pero no a `full3d`, y además se pedía alta, como sobre un juego. Ahora recibe el permiso y pide tiempo real, salvo
+    si se quitaron las dos prioridades del visor (entonces `install.sh` tampoco da el permiso). Se ve al encender el Full 3D mode
+    después de instalar. Prueba: `tools/prueba_priority.cpp`.
+  - «Mira el desfase en el ratón», «mi cursor estaba más arriba»: MEDIDO con `odysseyvk ctl windows`: después de cambiar el modo
+    del CRT en la configuración de pantallas, KWin tenía la ventana del Full 3D mode en 0,91 en vez de 0,0, y todo lo tejido salía
+    91 puntos más abajo que el ratón (tu foto: el panel de arriba, dos veces). Ahora el visor mira dónde está su ventana y, si
+    KWin la movió, la devuelve al origen de la pantalla. **Sin ver en tu lente**: se reproduce cambiando el modo de otro monitor.
 - Rodolfo: «prepara añadir mi link de donativos tambien en algun lado, discreto y amable». Al final de los dos README, junto a
   la licencia, una línea para quien quiera dar las gracias (`paypal.me/thecavedweller`), del todo opcional; y
   `.github/FUNDING.yml`, que pone el botón «Sponsor» de GitHub en la página del proyecto. «Pero en la descripcion tambien, con

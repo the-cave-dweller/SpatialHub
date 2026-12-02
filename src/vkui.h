@@ -247,6 +247,10 @@ public:
     bool arrastrandoRaya = false;
     /* (v1.82) the HDR test (hdr_eyes.h): the panel in its column, with the question, and the test's picture on the rest of the screen */
     bool hdrTest = false;
+    /* (2.0) Fondos' «Vista previa» checkbox: the panel in its column, without a veil, and the screen saver on the rest of the screen, under it and
+       changing with what is chosen (Rodolfo: «la vista previa de los fondos no es practica, y se queda dentro del hub, uno tiene que cerrarlo,
+       deberias rediseñar esa seccion para que opere similar a los preview de efectos, moviendose a la izquierda») */
+    bool vistaFondos = false;
     /* (v1.18) the general switch of the effects being seen: off, the preview says so */
     bool efectosPuestos = true;
     /* (v1.18) ShaderBeam's debug view (haz.h): the box at the bottom left with its figures and the verdict (`nivel`: 0
@@ -808,7 +812,9 @@ public:
   /* (v1.18) the full-screen panel with its veil: what is behind is seen through, darkened. Only there is it worth asking
      the compositor to blur it (the card at the edge, the preview's column and the desktop window are almost opaque: the
      blur would not be seen and would cost the same) */
-  bool fondoVelado() const { return st_.panel && st_.marco && !st_.marcoVentana && !st_.depuracion && !st_.vistaEfectos; }
+  bool fondoVelado() const { return st_.panel && st_.marco && !st_.marcoVentana && !enColumna(); }
+  /* the panel in a column on the left, with something to see on the rest of the screen: a preview, the debug view or the HDR test */
+  bool enColumna() const { return st_.depuracion || st_.vistaEfectos || st_.hdrTest || st_.vistaFondos; }
   /* (v1.18) what the interface rises when it starts appearing, in window pixels (the frame's 90 points, at its scale): the
      same dibujaPanel uses for `desplazY_`. Valid after a `begin` */
   float subidaAparicion() const {
