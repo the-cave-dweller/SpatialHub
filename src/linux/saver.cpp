@@ -615,14 +615,14 @@ void SaverKeeper::Impl::run() {
       std::sort(ms.begin(), ms.end());
       ms.erase(std::unique(ms.begin(), ms.end()), ms.end());
       idle.watch(ms);
-      /* (2.0) KDE's lock, dimming and screen off after the first screen saver on (screensavers.h): when that changes, and every half minute, in case
+      /* (2.0) KDE's lock, dimming and screen off after the screen savers on (screensavers.h): when that changes, and every half minute, in case
          they were changed in KDE's settings. It only writes what has to move */
       std::vector<screensavers::Choice> each;
       for (const auto &[connector, c] : chosen) each.push_back(c);
-      const int first = screensavers::firstOn(each);
-      if (first != kdeFirst || t - kdeAt > 30.0) {
-        kdeFirst = first, kdeAt = t;
-        screensavers::syncKdeIdle(first, nullptr);
+      const int last = screensavers::lastOn(each);   /* after the last one: none is covered */
+      if (last != kdeFirst || t - kdeAt > 30.0) {
+        kdeFirst = last, kdeAt = t;
+        screensavers::syncKdeIdle(last, nullptr);
       }
     }
     const bool taken = busy();

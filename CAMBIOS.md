@@ -105,6 +105,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
     después de 2 h, y la flecha que no tiene adónde ir sale en gris. Valen el ratón, el teclado y el mando, como cualquier
     fila de opciones. «‹» y «›» van en la tabla de traducciones para que la fuente los tenga. El número no se escribe a
     mano: Rodolfo, «Con flechas basta».
+  - **Las flechas que chocan, bloqueadas**: Rodolfo, «que las flechas que se contrapongan en valor se bloqueen». La de subir
+    de «Empieza a los» sale en gris si el siguiente valor llegaría a la vez o después del bloqueo o del apagado de la pantalla
+    (lo dice su ayuda: «menos de 10 min»); la de bajar de «Bloqueo» y «Apagar la pantalla», si llegaría a la vez o antes que
+    el salvapantallas. Con varios monitores cuenta **el último** salvapantallas en salir, para que el bloqueo no tape ninguno;
+    lo que el servicio corre en KDE también va después de ese. PROBADO con `ctl hud` (bloqueo a los 10 y salvapantallas a los
+    5: ‹ 5 min › sin subir y ‹ 10 min › sin bajar) y en `prueba_screensavers.cpp`.
   - Optimizado («recuerda optimizar»): lo de KDE se vuelve a leer solo si cambió alguno de sus archivos, `kwriteconfig6` y el
     gestor de paquetes se buscan una vez, las grabaciones se cuentan solo si cambió su carpeta y las pantallas del panel se
     miran cada dos segundos como mucho.

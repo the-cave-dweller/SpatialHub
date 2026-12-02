@@ -61,7 +61,16 @@ int main(int argc, char **argv) {
           "one that is not among them goes to the nearest on that side");
     Choice x, y, z;
     x.on = true, x.after = 10, y.on = true, y.after = 5, z.on = false, z.after = 1;
-    CHECK(firstOn({x, y, z}) == 5 && firstOn({z}) == 0, "the first screen saver that is on");
+    CHECK(firstOn({x, y, z}) == 5 && firstOn({z}) == 0 && lastOn({x, y, z}) == 10 && lastOn({z}) == 0, "the first and the last screen saver that are on");
+    KdeIdle lim;   /* lock at 10, screen off at 78: a screen saver may start before 10 */
+    lim.lock = 10.0, lim.off = 78.0;
+    const std::vector<int> after = minutes();
+    CHECK(saverLimit(lim) == 10 && stepIn(after, 5, 1) == 10 && !(stepIn(after, 5, 1) < saverLimit(lim)) && stepIn(after, 2, 1) < saverLimit(lim),
+          "«Empieza a los» does not go up to KDE's lock: from 5, its arrow up is blocked");
+    lim.lockOn = false;
+    CHECK(saverLimit(lim) == 78, "without a lock, up to the screen off");
+    lim.offOn = false;
+    CHECK(saverLimit(lim) == 0, "with neither, no limit");
   }
   Choice b;
   CHECK(behindOf(b) == kOwn, "an elegant one covers, with its own ground");
