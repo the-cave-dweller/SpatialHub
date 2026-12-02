@@ -219,9 +219,10 @@ int main() {
     std::vector<Window> st = three;
     CHECK(!mv.step(st, 1.0), "nothing has moved");
     st[2].x += 30;
-    CHECK(mv.step(st, 2.0) && mv.loose.size() == 1 && mv.loose["c"] == 1.0, "the one that moves has no hard edge");
-    CHECK(mv.step(st, 2.0 + kLooseHold - 0.01) && mv.loose["c"] == 1.0 && mv.step(st, 2.0 + kLooseHold + kLooseOut / 2) && mv.loose["c"] < 0.7 && !mv.step(st, 2.0 + kLooseHold + kLooseOut + 0.01),
-          "a while after, it comes back little by little");
+    CHECK(mv.step(st, 2.0) && mv.loose.size() == 1 && mv.loose["c"] == kDragReach, "an ordinary drag gets a narrow edge margin");
+    CHECK(!mv.step(st, 2.01) && mv.loose["c"] == kDragReach, "a held margin does not request another paint");
+    CHECK(mv.step(st, 2.0 + kDragHold + kDragOut / 2) && mv.loose["c"] > 0.0 && mv.loose["c"] < kDragReach &&
+          mv.step(st, 2.12) && mv.loose.empty() && !mv.step(st, 2.13), "a stopped drag fades out quickly and paints once to clear the margin");
     st[2].x += 30;
     mv.step(st, 9.0);
     Depths dl;
@@ -234,7 +235,13 @@ int main() {
     for (int y = 60; y < 290; y++) inside = inside && soft[(size_t)y * 960 + 600] == hard[(size_t)y * 960 + 600];
     const bool outside = soft[(size_t)row * 960 + 940] == 0;
     CHECK(inside && outside, "inside it and far from it nothing changes");
-    CHECK(soft[(size_t)200 * 960 + 800] > hard[(size_t)200 * 960 + 800] && soft[(size_t)200 * 960 + 800] < soft[(size_t)200 * 960 + 700], "beside it, a ramp");
+    const size_t near = (size_t)200 * 960 + 786, far = (size_t)200 * 960 + 800;
+    CHECK(soft[near] > hard[near] && soft[near] < soft[(size_t)200 * 960 + 700] && soft[far] == hard[far], "the drag margin fades near the edge and leaves farther pixels alone");
+    CHECK(mv.step(st, 9.01, true) && mv.loose["c"] == kLooseReach && !mv.step(st, 9.50, true), "wobbly windows retain their larger margin without repeated paints");
+    paint(st, dl, 0, 0, 1920, 1080, 960, 540, soft, nullptr, &mv.loose);
+    CHECK(soft[far] > hard[far], "the wider margin covers more of the wobbly window");
+    st[2].w += 40;
+    CHECK(!mv.step(st, 9.51) && mv.loose["c"] == kLooseReach, "resize animations keep the larger margin even without wobbly windows");
     std::vector<uint8_t> f = hard;
     flatten(f, 0.0);
     CHECK(f == hard, "not flat");

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstring>
 #include <poll.h>
+#include <utility>
 
 /* ---------------- state helpers ---------------- */
 
@@ -54,6 +55,7 @@ struct WindowMonitor::Impl {
   org_kde_plasma_window_management *mgr = nullptr;
   std::vector<Entry *> entries; /* in order of appearance */
   std::function<void()> onChange;
+  bool watchLayout = false, geometryChanged = false;
   std::string err;
 
   /* The compositor's outputs. The name ("DP-4") is not given by wl_output: xdg_output is asked for it, and with the
@@ -147,9 +149,13 @@ struct WindowMonitor::Impl {
 
   /* ------- manager listeners ------- */
   static void mgrShowDesktop(void *, org_kde_plasma_window_management *, uint32_t) {}
-  static void mgrStacking(void *, org_kde_plasma_window_management *, struct wl_array *) {}
-  static void mgrStackingUuid(void *, org_kde_plasma_window_management *, const char *) {}
-  static void mgrStacking2(void *, org_kde_plasma_window_management *) {}
+  static void mgrStacking(void *data, org_kde_plasma_window_management *, struct wl_array *) { stackChanged(data); }
+  static void mgrStackingUuid(void *data, org_kde_plasma_window_management *, const char *) { stackChanged(data); }
+  static void mgrStacking2(void *data, org_kde_plasma_window_management *) { stackChanged(data); }
+  static void stackChanged(void *data) {
+    auto *s = static_cast<Impl *>(data);
+    if (s->watchLayout) s->changed();
+  }
   static void mgrWindow(void *data, org_kde_plasma_window_management *mgr, uint32_t id) {
     Impl *s = static_cast<Impl *>(data);
     if (org_kde_plasma_window *obj = org_kde_plasma_window_management_get_window(mgr, id))
@@ -249,7 +255,7 @@ struct WindowMonitor::Impl {
     if (!e || e->info.states == flags) return;
     bool wasFull = e->info.fullscreen();
     e->info.states = flags;
-    if (wasFull != e->info.fullscreen()) s->changed();
+    if (s->watchLayout || wasFull != e->info.fullscreen()) s->changed();
   }
   static void winUnmapped(void *data, org_kde_plasma_window *obj) {
     static_cast<Impl *>(data)->drop(obj);
@@ -260,9 +266,12 @@ struct WindowMonitor::Impl {
   }
   static void winGeometry(void *data, org_kde_plasma_window *obj, int32_t x, int32_t y, uint32_t w,
                           uint32_t h) {
-    Entry *e = static_cast<Impl *>(data)->byObject(obj);
+    auto *s = static_cast<Impl *>(data);
+    Entry *e = s->byObject(obj);
     if (!e) return;
+    if (e->info.x == x && e->info.y == y && e->info.w == w && e->info.h == h) return;
     e->info.x = x; e->info.y = y; e->info.w = w; e->info.h = h;
+    s->geometryChanged = true;
   }
   static void winPid(void *data, org_kde_plasma_window *obj, uint32_t pid) {
     Entry *e = static_cast<Impl *>(data)->byObject(obj);
@@ -385,7 +394,12 @@ void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t n
 WindowMonitor::WindowMonitor() : d(new Impl()) {}
 WindowMonitor::~WindowMonitor() = default;
 
-void WindowMonitor::setOnChange(std::function<void()> fn) { d->onChange = std::move(fn); }
+void WindowMonitor::setOnChange(std::function<void()> fn, bool watchLayout) {
+  d->onChange = std::move(fn);
+  d->watchLayout = watchLayout;
+}
+
+bool WindowMonitor::takeGeometryChanged() { return std::exchange(d->geometryChanged, false); }
 
 bool WindowMonitor::available() const { return d->mgr != nullptr; }
 

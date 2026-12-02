@@ -101,6 +101,7 @@ struct Session::Impl {
   /* what is asked of Plasma and KWin over the bus, in a thread of its own: an answer can take long */
   std::thread busThread;
   std::atomic<bool> flat{false};   /* an effect has the windows out of their place (desk3d::flattens) */
+  std::atomic<bool> wobbly{true};   /* keep the wider margin until KWin reports whether the effect is loaded */
   std::atomic<float> headSide{0.0f};   /* (2.0) where the head is, for those effects (desk3d::turnTowards) */
   std::vector<Window> panels;      /* under `lock` */
   bool panelsNew = false;
@@ -160,15 +161,16 @@ bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::
 }
 
 void Session::Impl::run() {
-  bool dirty = true;
-  wm.setOnChange([&] { dirty = true; });
+  bool dirty = true, geometryDirty = false, haveOrder = false;
+  wm.setOnChange([&] { dirty = true; }, true);
   Focus focus;
   Depths depths;
   Display screen;
   std::vector<Window> stack;
+  std::vector<std::string> order;
   std::map<std::string, double> to;
   std::string back;   /* the last window that had the focus, ours aside */
-  double lookedAt = -10.0, screensAt = -10.0, steppedAt = clockNow();
+  double orderAt = -10.0, stackAt = -10.0, screensAt = -10.0, steppedAt = clockNow();
   bool moving = true, again = true;
   std::vector<Window> panelsNow;
   Moves moves;
@@ -181,7 +183,7 @@ void Session::Impl::run() {
   double relief = 0.0, reliefDrawn = -1.0;
   std::vector<uint8_t> wallMapWas, wallMix;   /* (2.0) the wallpaper's previous map, while the new one comes in (kReliefFade) */
   double wallFade = 1.0;
-  bool wasLoose = false, saverWas = false;
+  bool saverWas = false;
   videoregions::Finder finder;
   bool hubOpen = false;   /* our settings panel is on the screen (see below) */
   std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
@@ -194,24 +196,26 @@ void Session::Impl::run() {
       for (const WindowMonitor::Salida &o : wm.outputs()) {
         if (o.name != connector || o.w <= 0 || o.h <= 0) continue;
         there = true;
-        if (o.x != screen.x || o.y != screen.y || o.w != screen.w || o.h != screen.h) again = true;
+        if (o.x != screen.x || o.y != screen.y || o.w != screen.w || o.h != screen.h) geometryDirty = again = true;
         screen = {o.name, true, o.x, o.y, o.w, o.h};
       }
       gone = !there;
       std::lock_guard<std::mutex> g(lock);
       busScreen = screen;
-      if (panelsNew) panelsNow = panels, panelsNew = false, again = true;
+      if (panelsNew) panelsNow = panels, panelsNew = false, geometryDirty = again = true;
     }
-    if ((dirty && now - lookedAt > 0.010) || now - lookedAt > 0.2) {
-      lookedAt = now, dirty = false;
-      const std::vector<WindowInfo> all = wm.windows();
-      for (const WindowInfo &w : all)
-        if (w.active() && w.pid != (uint32_t)::getpid()) back = w.uuid;
-      hubOpen = hubvisibility::on(screen.connector);
-      std::vector<std::string> order;
-      std::vector<Window> seen;
-      bool anyFull = false;
-      if (wm.stackingOrder(&order)) {
+    const bool refreshOrder = (dirty && now - orderAt > 0.010) || now - orderAt > 0.2;
+    if (refreshOrder) {
+      orderAt = now, dirty = false;
+      std::vector<std::string> latest;
+      if (wm.stackingOrder(&latest)) order.swap(latest), haveOrder = true;
+    }
+    geometryDirty = wm.takeGeometryChanged() || geometryDirty;
+    if (refreshOrder || (geometryDirty && now - stackAt > 0.010)) {
+      stackAt = now, geometryDirty = false;
+      if (haveOrder) {
+        std::vector<Window> seen;
+        bool anyFull = false;
         for (const std::string &u : order) {
           WindowInfo i;
           if (!wm.find(u, i) || i.minimized() || i.pid == (uint32_t)::getpid() || (i.states & WindowInfo::ExcludeFromCapture) || i.w == 0 || i.h == 0) continue;
@@ -219,12 +223,12 @@ void Session::Impl::run() {
           anyFull = anyFull || (i.fullscreen() && areaOn(seen.back(), screen) * 2.0 > (double)i.w * i.h);
         }
         full = anyFull;
-        stack = focus.on(seen, screen);
+        std::vector<Window> next = focus.on(seen, screen);
         /* (2.0) what comes onto the 3D screen and goes, said: to know what was there when something flickered */
         {
           static std::map<std::string, std::string> there;
           std::map<std::string, std::string> now1;
-          for (const Window &w : stack) {
+          for (const Window &w : next) {
             WindowInfo i;
             if (wm.find(w.uuid, i)) now1[w.uuid] = i.appId + " «" + i.title.substr(0, 40) + "» " + WindowInfo::stateList(i.states);
           }
@@ -237,17 +241,24 @@ void Session::Impl::run() {
         }
         /* An overlapping window may hide a dodge panel. Use that estimate for layer ownership, while the depth pass keeps the footprint stable. */
         for (const Window &p : panelsNow) {
-          const bool mayHide = p.dodges && std::any_of(stack.begin(), stack.end(), [&](const Window &w) {
+          const bool mayHide = p.dodges && std::any_of(next.begin(), next.end(), [&](const Window &w) {
             return !w.above && w.x < p.x + p.w && p.x < w.x + w.w && w.y < p.y + p.h && p.y < w.y + w.h;
           });
-          if (!mayHide) stack.push_back(p);
+          if (!mayHide) next.push_back(p);
         }
-        std::map<std::string, double> places = desk3d::places(stack, backdropWas != kPlain || saverWas);
-        again = true;
-        to.swap(places);
+        std::map<std::string, double> targets = places(next, backdropWas != kPlain || saverWas);
+        again = again || next != stack || targets != to;
+        stack.swap(next);
+        to.swap(targets);
       }
-      if (back.empty() && !stack.empty()) back = stack.back().uuid;
-      out = lookAfterOwn(all, back, now, screen);
+      if (refreshOrder) {
+        const std::vector<WindowInfo> all = wm.windows();
+        for (const WindowInfo &w : all)
+          if (w.active() && w.pid != (uint32_t)::getpid()) back = w.uuid;
+        if (back.empty() && !stack.empty()) back = stack.back().uuid;
+        out = lookAfterOwn(all, back, now, screen);
+        hubOpen = hubvisibility::on(screen.connector);
+      }
       std::lock_guard<std::mutex> g(lock);
       windows = (int)stack.size();
     }
@@ -282,6 +293,7 @@ void Session::Impl::run() {
     } else {
       finder.follow(names, boxes);
     }
+    const bool edgesChanged = moves.step(stack, now, wobbly.load());
     const double dt = std::max(0.0, now - steppedAt);
     /* the wallpaper: where it is seen, and its own relief if that is what is chosen */
     int chosen = kPlain, folkNow = 0, manyNow = 100, speedNow = 100;
@@ -382,10 +394,7 @@ void Session::Impl::run() {
       if (changing) shown = videos;
     }
     again = again || changing;
-    moving = depths.step(to, dt) || changing;
-    const bool isLoose = moves.step(stack, now);
-    if (isLoose || wasLoose) moving = true;
-    wasLoose = isLoose;
+    moving = depths.step(to, dt) || changing || edgesChanged;
     const double flatGoal = flat.load() ? 1.0 : 0.0, flatWas = flatNow;
     flatNow += std::max(-dt / 0.25, std::min(dt / 0.12, flatGoal - flatNow));   /* flat at once, back more slowly */
     if (flatNow != flatWas) moving = true;
@@ -429,7 +438,7 @@ void Session::Impl::bus() {
 #ifdef HAVE_SDBUS
   sd_bus *bus = nullptr;
   if (abrirBusUsuario(&bus) < 0) return;
-  double panelsAt = -60.0, effectsAt = -10.0;
+  double panelsAt = -60.0, effectsAt = -10.0, wobblyAt = -10.0;
   wallpaper::depth(connector, true);   /* the desktop's wallpaper leaves the videos of two images to us; on leaving, it plays them again, flat */
   while (!quit.load()) {
     const double now = clockNow();
@@ -443,6 +452,14 @@ void Session::Impl::bus() {
       const std::vector<Window> found = panelsOn(screen);
       std::lock_guard<std::mutex> g(lock);
       panels = found, panelsNew = true;
+    }
+    if (now - wobblyAt > 1.0) {
+      wobblyAt = now;
+      sd_bus_message *reply = nullptr;
+      int loaded = 0;
+      if (sd_bus_call_method(bus, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects", "isEffectLoaded", nullptr, &reply, "s", "wobblywindows") >= 0 &&
+          sd_bus_message_read(reply, "b", &loaded) >= 0) wobbly = loaded != 0;
+      sd_bus_message_unref(reply);
     }
     if (now - effectsAt > 0.1) {
       effectsAt = now;
