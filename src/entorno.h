@@ -11,6 +11,8 @@
    src/linux/entorno.cpp */
 #pragma once
 
+#include <cstdlib>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -22,6 +24,7 @@ struct Visto {
   bool wayland = false;              /* a Wayland compositor could be reached */
   bool busUsuario = false;           /* the user's bus could be opened */
   std::set<std::string> globales;    /* the interfaces the compositor announces */
+  std::map<std::string, unsigned> versions;   /* (2.0) and the version of each one; without it, not known (0) */
   std::set<std::string> bus;         /* the names on the user's bus: owned or activatable */
   std::set<std::string> programas;   /* of those looked for, the ones in PATH */
 };
@@ -40,6 +43,16 @@ inline bool tiene(const std::set<std::string> &s, const char *k) { return s.coun
 
 /* the service (turning 3D on by itself) needs to know which windows there are, and that is only done for KWin */
 inline bool servicioPuede(const Visto &v) { return v.wayland && tiene(v.globales, "org_kde_plasma_window_management"); }
+
+/* (2.0) Full 3D mode (desk3d.h): the whole screen captured without our own window, which windows there are, where and in which order, and a
+   layer on top that lets the mouse through. Today only KWin gives it, and from the version of its protocol that can leave a window out of the
+   captures. Rodolfo: «considera excluir del full 3d mode todo entorno que no es kde si es que aun no lo soporta». It is told by what the
+   compositor offers, not by the desktop's name: a KDE that is too old is left out too, and another desktop will come in when it is written */
+constexpr unsigned kExcludeVersion = 20;
+inline bool full3d(const Visto &v) {
+  const auto it = v.versions.find("org_kde_plasma_window_management");
+  return servicioPuede(v) && tiene(v.globales, "zkde_screencast_unstable_v1") && tiene(v.globales, "zwlr_layer_shell_v1") && it != v.versions.end() && it->second >= kExcludeVersion;
+}
 
 /* (1.98) the wallpapers and the screen savers: Plasma, and knowing where the windows are */
 inline bool desktop(const Visto &v) { return servicioPuede(v) && tiene(v.globales, "zwlr_layer_shell_v1"); }
@@ -75,6 +88,12 @@ inline std::vector<Funcion> evalua(const Visto &v) {
         d += "; queda el portal de captura (org.freedesktop.portal.ScreenCast), que le pregunta al usuario: sin escribir";
     }
     f.push_back({"captura", "Capturar una ventana (un juego a 3D, ShaderHub)", si ? Si : No, d});
+  }
+  {
+    const auto it = v.versions.find("org_kde_plasma_window_management");
+    const bool old = kwin && tiene(g, "zkde_screencast_unstable_v1") && (it == v.versions.end() || it->second < kExcludeVersion);
+    f.push_back({"full3d", "Full 3D mode (el escritorio en 3D)", full3d(v) ? Si : No,
+                 full3d(v) ? "" : old ? "hace falta un KWin que deje fuera de las capturas a una ventana (org_kde_plasma_window_management 20)" : "solo esta hecho para KDE Plasma"});
   }
   f.push_back({"capa", "La tarjeta, la pastilla y el panel encima del juego", capa ? Si : No,
                capa ? "" : "este compositor no ofrece zwlr_layer_shell_v1: no hay como poner nada encima de un juego sin ser una ventana mas"});
@@ -174,6 +193,12 @@ inline Visto deTexto(const std::string &t) {
   };
   v.escritorio = campo[0];
   lista(campo[1], v.globales);
+  for (const std::string &g : std::set<std::string>(v.globales))   /* (2.0) «name@20»: with its version */
+    if (const size_t a = g.find('@'); a != std::string::npos) {
+      v.globales.erase(g);
+      v.globales.insert(g.substr(0, a));
+      v.versions[g.substr(0, a)] = (unsigned)std::strtoul(g.c_str() + a + 1, nullptr, 10);
+    }
   lista(campo[2], v.bus);
   lista(campo[3], v.programas);
   v.wayland = !v.globales.empty();

@@ -63,7 +63,11 @@
 #include "vkui.h"
 #include "config_dir.h"
 #include "panel_layout.h"
+#include "desk3d.h"
+#include "desk_session.h"
+#include "saver.h"
 #include "util.h"
+#include "video_regions.h"
 #include "panel_ajustes.h"
 #include "viewer.h"
 #include "depth.h"
@@ -4290,6 +4294,152 @@ static int cmdCapa(int argc, char **argv) {
   return 0;
 }
 
+/* (2.0) `odysseyvk ctl desk [OUTPUT] [--exclude UUID]... [--seconds N] [--png F] [--net MODEL] [--map F]`: the capture of a whole screen without
+   those windows, the videos that are seen in the others and, with a network, the desktop's map of depth (desk3d.h, video_regions.h) */
+static int cmdDeskCapture(int argc, char **argv) {
+  std::vector<std::string> out;
+  for (int i = 1; i + 1 < argc; i++)
+    if (std::string(argv[i]) == "--exclude") out.push_back(argv[i + 1]);
+  WindowMonitor wm;
+  std::string err;
+  if (!wm.open(&err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  wm.settle();
+  for (const std::string &u : out)
+    if (!wm.setState(u, WindowInfo::ExcludeFromCapture, true, &err)) std::fprintf(stderr, "%s: %s\n", u.c_str(), err.c_str());
+  wm.settle();
+  for (const WindowInfo &w : wm.windows())
+    std::printf("  %s %-18s %d,%d %ux%u %s\n", w.uuid.c_str(), w.appId.c_str(), w.x, w.y, w.w, w.h, WindowInfo::stateList(w.states).c_str());
+  /* only the 3D monitor (desk3d.h): without saying which, that one; and another one is refused, unless it is to look at it (--any) */
+  std::vector<desk3d::Display> displays;
+  for (const WindowMonitor::Salida &o : wm.outputs()) {
+    desk3d::Display d{o.name, false, o.x, o.y, o.w, o.h};
+    for (const pantallas::Pantalla &p : pantallas::lista())
+      if (p.conector == o.name) d.is3D = p.clase == pantallas::Con3D;
+    displays.push_back(d);
+    std::printf("%s %dx%d at %d,%d%s\n", d.connector.c_str(), d.w, d.h, d.x, d.y, d.is3D ? " · 3D" : "");
+  }
+  const std::string asked = argc > 0 && argv[0][0] != '-' ? argv[0] : "";
+  const int the3D = desk3d::only3D(displays);
+  const desk3d::Display *screen = asked.empty() && the3D >= 0 ? &displays[(size_t)the3D] : nullptr;
+  for (const desk3d::Display &d : displays)
+    if (!asked.empty() && d.connector == asked && (d.is3D || hasFlag(argc, argv, "--any"))) screen = &d;
+  if (!screen) {
+    std::fprintf(stderr, "%s\n", asked.empty() ? "there is no 3D monitor: Full 3D mode waits for one" : (asked + " is not a 3D monitor: it is left out of Full 3D mode").c_str());
+    return 1;
+  }
+  const std::string connector = screen->connector;
+  const int ox = screen->x, oy = screen->y, ow = screen->w, oh = screen->h;
+  desk3d::Focus focus;
+  WindowCapture cap;
+  cap.soloMemoria(!hasFlag(argc, argv, "--dmabuf"));
+  if (!cap.startOutput(connector, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
+  const double seconds = std::max(1.0, std::atof(flag(argc, argv, "--seconds").c_str()));
+  const auto t0 = std::chrono::steady_clock::now();
+  auto age = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+  double first = -1.0, looked = -1.0, lookMs = 0.0;
+  uint64_t at = 0;
+  int looks = 0;
+  videoregions::Finder finder;
+  std::vector<uint8_t> px;
+  int w = 0, h = 0, stride = 0;
+  const bool where = true;
+  std::vector<desk3d::Window> stack;
+  auto lookAtWindows = [&] {
+    stack.clear();
+    std::vector<std::string> order;
+    wm.stackingOrder(&order);
+    for (const std::string &u : order) {
+      WindowInfo i;
+      if (!wm.find(u, i) || i.minimized() || (i.states & WindowInfo::ExcludeFromCapture) || i.w == 0 || i.h == 0) continue;
+      stack.push_back({i.uuid, i.x, i.y, (int)i.w, (int)i.h, i.active(), (i.states & WindowInfo::KeepAbove) != 0});
+    }
+    stack = focus.on(stack, *screen);
+  };
+  while (age() < seconds) {
+    cap.pump();
+    wm.dispatchPending();
+    if (first < 0.0 && cap.framesFlowing()) first = age(), at = cap.frameCount();
+    /* (the videos) a small grey copy, 15 times per second */
+    if (where && first >= 0.0 && age() - looked >= 1.0 / 15.0 && cap.copyFrame(px, w, h, stride) && w >= 480) {
+      looked = age();
+      const auto a = std::chrono::steady_clock::now();
+      const int gw = 480, gh = std::max(1, h * 480 / w);
+      std::vector<uint8_t> grey((size_t)gw * gh);
+      for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++) {
+          const uint8_t *s = &px[(size_t)(y * h / gh) * stride + (size_t)(x * w / gw) * 4];
+          grey[(size_t)y * gw + x] = (uint8_t)((s[2] * 54 + s[1] * 183 + s[0] * 19) >> 8);
+        }
+      lookAtWindows();
+      std::vector<std::string> names;
+      std::vector<videoregions::Box> boxes;
+      for (const desk3d::Window &v : stack)
+        names.push_back(v.uuid), boxes.push_back({(double)(v.x - ox) / ow, (double)(v.y - oy) / oh, (double)(v.x + v.w - ox) / ow, (double)(v.y + v.h - oy) / oh});
+      finder.look(grey.data(), gw, gh, videoregions::seenIn(gw / videoregions::kCell, gh / videoregions::kCell, boxes), names, boxes, {}, age());
+      lookMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(), looks++;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  std::printf("first frame at %.2f s, %.1f frames per second%s\n", first, first < 0.0 ? 0.0 : (double)(cap.frameCount() - at) / std::max(0.1, age() - first), cap.dmabufOnly() ? ", as dmabuf" : "");
+  std::printf("%d looks for videos, %.2f ms each\n", looks, looks ? lookMs / looks : 0.0);
+  const bool got = cap.copyFrame(px, w, h, stride) && w > 0;
+  auto rgbaOf = [&](int x0, int y0, int x1, int y1) {
+    std::vector<uint8_t> out((size_t)(x1 - x0) * (y1 - y0) * 4);
+    for (int y = y0; y < y1; y++)
+      for (int x = x0; x < x1; x++) {
+        const uint8_t *s = &px[(size_t)y * stride + (size_t)x * 4];
+        uint8_t *dst = &out[((size_t)(y - y0) * (x1 - x0) + (x - x0)) * 4];
+        dst[0] = s[2], dst[1] = s[1], dst[2] = s[0], dst[3] = 255;
+      }
+    return out;
+  };
+  const std::string png = flag(argc, argv, "--png"), mapTo = flag(argc, argv, "--map"), model = flag(argc, argv, "--net");
+  if (!png.empty() && got) std::printf("%dx%d to %s: %s\n", w, h, png.c_str(), glPngSave(png.c_str(), w, h, rgbaOf(0, 0, w, h).data()) ? "done" : "could not");
+  desk3d::Depths depths;
+  depths.step(desk3d::places(stack), 10.0);
+  for (const desk3d::Window &v : stack) {
+    WindowInfo i;
+    wm.find(v.uuid, i);
+    std::printf("  %-18s %d,%d %dx%d depth %.2f%s\n", i.appId.c_str(), v.x, v.y, v.w, v.h, depths.now[v.uuid], v.active ? " (focus)" : "");
+  }
+  DepthNet net;
+  std::vector<std::vector<uint8_t>> maps;
+  std::vector<desk3d::Content> contents;
+  if (got && !model.empty() && !finder.regions.empty() && !net.init(model, &err, 0)) std::fprintf(stderr, "the network: %s\n", err.c_str());
+  maps.reserve(finder.regions.size());
+  for (const videoregions::Region &r : finder.regions) {
+    WindowInfo i;
+    wm.find(r.window, i);
+    const int x0 = std::max(0, (int)(r.box.x0 * w)), y0 = std::max(0, (int)(r.box.y0 * h)), x1 = std::min(w, (int)(r.box.x1 * w)), y1 = std::min(h, (int)(r.box.y1 * h));
+    std::printf("video in %s%s: %d,%d %dx%d\n", i.appId.c_str(), r.sure ? "" : " (not sure yet)", x0, y0, x1 - x0, y1 - y0);
+    if (!got || !r.sure || !net.ready() || x1 - x0 < 32 || y1 - y0 < 32) continue;
+    maps.emplace_back();
+    if (!net.estimate(rgbaOf(x0, y0, x1, y1).data(), x1 - x0, y1 - y0, maps.back(), &err)) {
+      std::fprintf(stderr, "the network: %s\n", err.c_str());
+      continue;
+    }
+    std::printf("  its depth: %dx%d in %.0f ms, %s\n", net.size(), net.size(), net.lastMs(), net.device().c_str());
+    contents.push_back({r.window, ox + r.box.x0 * ow, oy + r.box.y0 * oh, ox + r.box.x1 * ow, oy + r.box.y1 * oh, maps.back().data(), net.size(), net.size(), 1.0});
+  }
+  if (!mapTo.empty() && where) {
+    std::vector<uint8_t> map;
+    const int mw = 960, mh = std::max(1, 960 * oh / std::max(1, ow));
+    std::vector<uint8_t> top;
+    desk3d::paint(stack, depths, ox, oy, ow, oh, mw, mh, map, &top);
+    desk3d::paintContents(stack, depths, contents, ox, oy, ow, oh, mw, mh, map, top);
+    std::vector<uint8_t> out((size_t)mw * mh * 4);
+    for (size_t k = 0; k < map.size(); k++) out[k * 4] = out[k * 4 + 1] = out[k * 4 + 2] = map[k], out[k * 4 + 3] = 255;
+    std::printf("the map to %s: %s\n", mapTo.c_str(), glPngSave(mapTo.c_str(), mw, mh, out.data()) ? "done" : "could not");
+  }
+  return first < 0.0 ? 1 : 0;
+}
+
 static int cmdHudSelfTest(int argc, char **argv) {
   ViewerOpts o{};
   if (!parseViewerFlags(argc, argv, o)) return 2;
@@ -5244,6 +5394,7 @@ struct ServeCfg {
   /* (v1.13) the games with DLSS: `no` turns each thing off (the settings window, JUEGOS CON DLSS section) */
   std::string profDlss, hudPlano, fpsJuego;
   std::string depthSource;   /* (v1.45) `fuente_profundidad`: no longer used since each game remembers its own (v1.48) */
+  bool full3d = false;       /* (2.0) `full3d = si`: Full 3D mode (desk_session.h) */
   std::string oemPill;       /* (v1.48) `pildora_oem = no`: without the OEM mode's pill */
   int capaTope = 0;   /* (v1.14) `capa_fps_tope`: the layer's FPS cap, 0 = no cap */
   double expAnticipacion = -1.0;  /* ms of anticipation of the head; < 0 = not set (0) */
@@ -5422,6 +5573,7 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "profundidad_dlss") cfg.profDlss = strLower(v);
     else if (k == "fuente_profundidad") cfg.depthSource = strLower(v);
     else if (k == "pildora_oem") cfg.oemPill = strLower(v);
+    else if (k == "full3d") cfg.full3d = strLower(v) == "si" || v == "1" || strLower(v) == "on";   /* (2.0) */
     else if (k == "hud_plano") cfg.hudPlano = strLower(v);
     else if (k == "fps_juego") cfg.fpsJuego = strLower(v);
     else if (k == "capa_fps_tope") cfg.capaTope = std::max(0, std::min(240, std::atoi(v.c_str())));
@@ -5587,6 +5739,7 @@ static std::string g_modoVisor;   /* the mode of the last launched viewer (sbs, 
    without touching the panel, the lens or the scaler, and without tracking: it captures the game, passes the effects over
    it and presents it with its pill */
 static bool g_sesionSin3D = false;
+static bool g_full3d = false;   /* (2.0) the one being launched is Full 3D mode's */
 static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const std::string &modoPedido, int red = 0,
                         int cada = 3, const std::string &modelo = std::string(),
                         const std::string &pantalla = std::string(),
@@ -5635,7 +5788,8 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
      pattern. It is the same path as `odysseyvk test`: panel in 3D, lens, pill and tracking included, only without a video
      image behind. */
   std::vector<std::string> args =
-      escritorio ? std::vector<std::string>{exe, "test", "--siempre"}
+      escritorio && g_full3d ? std::vector<std::string>{exe, "full3d"}
+      : escritorio ? std::vector<std::string>{exe, "test", "--siempre"}
                  : std::vector<std::string>{exe, "capture3d", "--uuid", uuid};
   if (!pantalla.empty()) { args.push_back("--output"); args.push_back(pantalla); }
   if (modo == "sbs") args.push_back("--sbs");
@@ -5747,6 +5901,15 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       args.push_back("--track-cara");
       args.push_back(valor);
     }
+  }
+  /* tests of the service in a compositor apart: what its viewers must not touch (`--no-panel --no-lens --no-scaler`) */
+  if (const char *extra = std::getenv("ODYSSEYVK_SERVE_VIEWER_ARGS")) {
+    std::stringstream words(extra);
+    for (std::string one; words >> one;) args.push_back(one);
+  }
+  if (escritorio && g_full3d) {   /* (2.0) the network of the videos inside the windows */
+    if (!modelo.empty()) args.insert(args.end(), {"--modelo", modelo});
+    args.insert(args.end(), {"--red", red < 0 ? std::string("auto") : std::to_string(red)});
   }
   /* normal video: the depth network decides how far to displace each eye */
   if (modo == "conv") args.push_back("--conver");
@@ -6965,6 +7128,13 @@ static int cmdServe(int argc, char **argv) {
      file and when what it asks for is not already done, so the same button removes it (`overlay = 0`) and one click too
      many does not put it up again. */
   bool forzado = false;             /* the session in progress is the desktop's forced one */
+  /* (2.0) Full 3D mode: a permanent one over the desktop of the 3D monitor, that steps aside for a game at full screen there (it goes with its
+     own depth, as without this mode) and comes back with it gone. `desk`: the session in progress is that one */
+  bool desk = false;
+  double deskAt = 0.0, deskWait = 2.0;   /* not before; and how long after one that did not last */
+  std::string deskScreen;                /* where it is */
+  bool deskEnding = false;               /* it has been told to leave */
+  bool deskWaits = false;                /* it has already been said why it does not come out */
   ajuste::Lector lectorOrden;       /* the adjustment file, looked at only when it changes */
   bool primerOrden = true;          /* the first read is not an order: it may be old */
   double hubEstadoDesde = 0.0;      /* how often we tell in the `hub` file which session we have */
@@ -7355,7 +7525,7 @@ static int cmdServe(int argc, char **argv) {
     {
       static double deskTried = -100.0;
       static std::string deskCombo;
-      const bool wanted = !dry && hijo <= 0 && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
+      const bool wanted = !dry && (hijo <= 0 || desk) && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
       if (!wanted && deskKey.abierto()) deskKey.letGo(), deskTried = now;
       if (wanted && now - deskTried >= 3.0) {
         deskTried = now;
@@ -7432,6 +7602,12 @@ static int cmdServe(int argc, char **argv) {
       if (r == hijo) {
         const bool eraForzada = forzado;   /* the desktop's one was removed on purpose */
         forzado = false;
+        if (desk) {
+          if (!deskScreen.empty()) std::thread([c = deskScreen] { wallpaper::depth(c, false); }).detach();   /* in case it fell: the wallpaper, in 2D again */
+          desk = deskEnding = false;
+          deskWait = now - hijoDesde >= 20.0 ? 2.0 : std::min(120.0, deskWait * 2.0);   /* one that falls again and again is not insisted on */
+          deskAt = now + (WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0.5 : deskWait);
+        }
         const bool porElUsuario = salioDePantallaCompleta;
         salioDePantallaCompleta = false;
         /* (v1.18) ShaderHub's one that left on its own (the pill's cross, its shortcut, or us when the window left full
@@ -7593,7 +7769,7 @@ static int cmdServe(int argc, char **argv) {
            it does make sense. */
         if (it != ordenes.end() && !primerOrden) {
           const bool quiere = it->second >= 0.5;
-          if (quiere && !forzado) {
+          if (quiere && (!forzado || desk)) {
             if (hijo > 0) {
               std::printf("[serve] el overlay del escritorio espera: ya hay una sesion 3D abierta (%s)\n",
                           hijoUuid.empty() ? "sin ventana de video" : hijoUuid.c_str());
@@ -7620,7 +7796,7 @@ static int cmdServe(int argc, char **argv) {
                 std::fflush(stderr);
               }
             }
-          } else if (!quiere && forzado && hijo > 0) {
+          } else if (!quiere && forzado && !desk && hijo > 0) {
             ajuste::registrar("overlay", "1", "0", redActiva, "el boton del overlay (o ctl escritorio)");
             std::printf("[serve] quitamos el overlay del escritorio (lo pidio la ventana de ajustes)\n");
             std::fflush(stdout);
@@ -7673,24 +7849,75 @@ static int cmdServe(int argc, char **argv) {
     /* (1.98) the screen savers (saver.h), in a thread of their own */
     if (!dry) {
       static std::atomic<bool> busy{false};
+      static std::mutex ownLock;
+      static std::string own;
       static SaverKeeper keeper;
       static int keeping = 0;   /* 0 not yet, 1 yes, -1 it cannot be done here */
-      busy = hijo > 0;
+      busy = hijo > 0 && !desk;
+      {
+        std::lock_guard<std::mutex> g(ownLock);
+        own = desk && hijo > 0 ? deskScreen : std::string();
+      }
       if (keeping == 0) {
         std::string why;
         keeping = keeper.start(
                       [] {
                         std::vector<SaverKeeper::Screen> out;
+                        std::lock_guard<std::mutex> g(ownLock);
                         const auto conf = ajuste::leerServeConf();   /* only with «Fondos y salvapantallas» on */
                         const auto on = conf.find("fondos");
                         if (on == conf.end() || on->second != "si") return out;
-                        for (const pantallas::Pantalla &p : pantallas::lista()) out.push_back({p.conector, pantallas::keyOf(p.conector), false});
+                        for (const pantallas::Pantalla &p : pantallas::lista()) out.push_back({p.conector, pantallas::keyOf(p.conector), p.conector == own});
                         return out;
                       },
                       [] { return busy.load(); }, &why)
                       ? 1
                       : -1;
         if (keeping < 0) std::printf("[screensaver] %s\n", why.c_str()), std::fflush(stdout);
+      }
+    }
+
+    /* (2.0) Full 3D mode. What it needs of the desktop is looked at once; the monitor and the games, all the time */
+    if (!dry && (cfg.full3d || desk)) {
+      static const bool possible = entorno::full3d(entorno::mira());
+      std::string screen;   /* the 3D one it works on */
+      int sx = 0, sy = 0, sw = 0, sh = 0;
+      static std::vector<pantallas::Pantalla> known;
+      static double knownAt = -10.0;
+      if (now - knownAt > 1.0) knownAt = now, known = pantallas::lista();
+      for (const pantallas::Pantalla &p : known)
+        for (const WindowMonitor::Salida &o : wm.outputs())
+          if (screen.empty() && p.clase == pantallas::Con3D && p.conector == o.name && o.w > 0 && (cfg.pantalla.empty() || cfg.pantalla == o.name))
+            screen = o.name, sx = o.x, sy = o.y, sw = o.w, sh = o.h;
+      std::string game;   /* at full screen there: the screen is its own */
+      for (const WindowInfo &w : wm.windows()) {
+        const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
+        if (w.usable() && esJuego(w.appId) && cx >= sx && cx < sx + sw && cy >= sy && cy < sy + sh) game = w.appId;
+      }
+      const bool wanted = cfg.full3d && possible && !screen.empty() && game.empty();
+      if (desk && hijo > 0 && !wanted && !deskEnding) {
+        deskEnding = true;
+        std::printf("[full3d] %s\n", !cfg.full3d ? "turned off" : screen.empty() ? "there is no 3D monitor now: it waits" : ("the screen is for " + game).c_str());
+        std::fflush(stdout);
+        ::kill(hijo, SIGTERM);
+        hijoDesde = now - 60.0;   /* it is not one that fell */
+      } else if (!desk && wanted && hijo <= 0 && now >= deskAt && now >= enfriadoHasta && avisoId.empty() && !gameMove.busy()) {
+        g_full3d = true;
+        hijo = spawnViewer(exe, std::string(), std::string(), cfg.red, cfg.cada, redActiva, screen, redOtra, cfg.rastreo, cfg.suavizado, &cfg, true);
+        g_full3d = false;
+        if (hijo > 0) {
+          forzado = desk = true;
+          deskScreen = screen;
+          hijoUuid.clear(), hijoApp.clear();
+          hijoDesde = now;
+          std::printf("[full3d] on, over the desktop of %s\n", screen.c_str());
+          std::fflush(stdout);
+        }
+        deskWaits = false;
+      } else if (cfg.full3d && !desk && !deskWaits && (!possible || screen.empty())) {
+        deskWaits = true;
+        std::printf("[full3d] %s\n", !possible ? "this desktop cannot do it (odysseyvk entorno says why)" : "there is no 3D monitor: it waits");
+        std::fflush(stdout);
       }
     }
 
@@ -7770,7 +7997,7 @@ static int cmdServe(int argc, char **argv) {
         {
           std::string e8;
           const bool fueraBarra = (w.states & WindowInfo::SkipTaskbar) != 0;
-          if (fueraBarra == cfg.barraTareas) wm.setState(w.uuid, WindowInfo::SkipTaskbar, !cfg.barraTareas, &e8);
+          if (!desk && fueraBarra == cfg.barraTareas) wm.setState(w.uuid, WindowInfo::SkipTaskbar, !cfg.barraTareas, &e8);
         }
         hayVisor = true;
       }
@@ -8640,6 +8867,7 @@ static int cmdServe(int argc, char **argv) {
           cfg.expRed = nuevo.expRed, cfg.expMapa = nuevo.expMapa, cfg.expTope = nuevo.expTope;
           cfg.profDlss = nuevo.profDlss, cfg.depthSource = nuevo.depthSource, cfg.hudPlano = nuevo.hudPlano, cfg.fpsJuego = nuevo.fpsJuego;
           cfg.oemPill = nuevo.oemPill;
+          cfg.full3d = nuevo.full3d;
           cfg.capaTope = nuevo.capaTope;
           cfg.expAnticipacion = nuevo.expAnticipacion;
           cfg.priorityVideo = nuevo.priorityVideo, cfg.priorityGame = nuevo.priorityGame, cfg.oldPriority = nuevo.oldPriority;
@@ -9080,7 +9308,7 @@ static int cmdServe(int argc, char **argv) {
       std::string txt = "# Lo que esta haciendo el vigilante (lo escribe el hub, no el visor).\n";
       txt += std::string("hora = ") + hora + "\n";
       txt += "servicio = corriendo\n";
-      txt += std::string("sesion = ") + (hijo > 0 ? (forzado ? "escritorio" : "video") : "ninguna") + "\n";
+      txt += std::string("sesion = ") + (hijo > 0 ? (desk ? "full3d" : forzado ? "escritorio" : "video") : "ninguna") + "\n";
       txt += "ventana = " + (hijoUuid.empty() ? std::string("-") : hijoUuid) + "\n";
       txt += "sesion_modo = " + (hijo > 0 && !g_modoVisor.empty() ? g_modoVisor : std::string("-")) + "\n";
       txt += "pantalla = " + (cfg.pantalla.empty() ? std::string("(la del panel)") : cfg.pantalla) + "\n";
@@ -9237,6 +9465,7 @@ int main(int argc, char **argv) {
     if (sub == "capture-gl") return cmdCaptureGl(argc - 3, argv + 3);
     if (sub == "vkprobe") return cmdVkProbe(argc - 3, argv + 3);
     if (sub == "hud") return cmdHudSelfTest(argc - 3, argv + 3);
+    if (sub == "desk") return cmdDeskCapture(argc - 3, argv + 3);
     if (sub == "efectos") return cmdPruebaEfectos(argc - 3, argv + 3);
     if (sub == "teclado") return Overlay::pruebaTeclado(argc > 3 ? argv[3] : "es");
     if (sub == "planos") return cmdPlanos(argc - 3, argv + 3);
@@ -9415,6 +9644,32 @@ int main(int argc, char **argv) {
       return 1;
     }
     return cmdSaver(argc - 2, argv + 2);
+  }
+  if (cmd == "full3d") {   /* (2.0, in the making) Full 3D mode: the desktop of the 3D monitor (desk3d.h) */
+#ifndef HAVE_CAPTURE
+    std::fprintf(stderr, "built without capture: Full 3D mode needs it\n");
+    return 1;
+#else
+    ViewerOpts o{};
+    std::vector<char *> rest;
+    for (int i = 2; i < argc; i++)
+      if (std::strcmp(argv[i], "--any")) rest.push_back(argv[i]);   /* for tests: on a screen that is not a 3D one too */
+    if (!parseViewerFlags((int)rest.size(), rest.data(), o)) return 2;
+    const entorno::Visto seen = entorno::mira();
+    if (!entorno::full3d(seen)) {
+      std::fprintf(stderr, "Full 3D mode cannot be done on this desktop (odysseyvk entorno says why)\n");
+      return 1;
+    }
+    std::string why;
+    o.output = desk3d::Session::pick(o.output, hasFlag(argc - 2, argv + 2, "--any"), &why);
+    if (o.output.empty()) {
+      std::fprintf(stderr, "%s\n", why.c_str());
+      return 1;
+    }
+    o.desktop = true, o.fmtGiven = true;
+    o.conver = false;   /* --model is the videos' network here: the screen is not converted whole */
+    return runViewerVk(o, SourceKind::Capture);
+#endif
   }
   if (cmd == "test" || cmd == "play" || cmd == "doctor") {
     ViewerOpts o{};

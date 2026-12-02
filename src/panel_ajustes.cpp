@@ -187,7 +187,7 @@ int cmdAjustes(int argc, char **argv) {
   /* with a 3D video underneath the panel is seen through the lens: at double size, like the pill */
   const auto hub = ajuste::leerEstadoHub();
   const auto ses = hub.find("sesion");
-  const bool haySesion = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna";
+  const bool haySesion = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna" && ses->second != "full3d";   /* (2.0) Full 3D mode is the desktop */
   /* (v1.16) with vkDaedalus's frame, on the desktop too: at the same scale as over a game (Rodolfo: «desktop app size does
      not match the overlay, adjust»). MEASURED on the G90XF: on the desktop it drew at 1.50 (the monitor's scale) and over
      the game at 2.00, so it came out 25 % smaller. It is decided below, when it is known whether there is a frame */
@@ -1374,6 +1374,15 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] portar el 3D: %s\n", aviso.c_str());
         std::fflush(stdout);
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelFull3d) {   /* (2.0) the service turns it on and off; what there is to choose comes out in the 3D tab */
+        std::string notice;
+        bool closeIt = false;
+        prefs::aplicar("full3d", 0, 0.0f, true, juegos, &notice, &closeIt);
+        rellenar();
+        st.pie = notice;
+        std::printf("[ajustes] full 3D mode: %s\n", notice.c_str());
+        std::fflush(stdout);
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelPantalla && g.sub >= 0 && (size_t)g.sub < st.pantallas.size()) {
         /* (v1.18) another screen of the top bar: what the panel offers becomes that one's */
         prefs::elegirPantalla(g.sub);
@@ -2011,7 +2020,7 @@ int cmdAjustes(int argc, char **argv) {
       miradaHub = reloj();
       const auto h2 = ajuste::leerEstadoHub();
       const auto s2 = h2.find("sesion");
-      if (s2 == h2.end() || s2->second.empty() || s2->second == "ninguna") break;
+      if (s2 == h2.end() || s2->second.empty() || s2->second == "ninguna" || s2->second == "full3d") break;
     }
   }
   /* (v1.16) on closing, at once (Rodolfo: «closing is still slow from a video»). There was an animation of 0.10 s, the

@@ -10,6 +10,7 @@
 #include <chrono>
 #include "vkdev.h"
 #include "efectos_vk.h"
+#include "scene_pass.h"
 #include "vkui.h"
 #include "weave.h"
 #include "util.h"
@@ -29,7 +30,7 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kUboBytes = 496;
+constexpr size_t kUboBytes = 512;   /* (2.0) tun19 */
 
 class VkWeave {
 public:
@@ -155,7 +156,8 @@ public:
   bool tomarRecortes(std::vector<uint8_t> &rgba);   /* true when they are ready (and takes them) */
   /* (v1.26) the small copy for the network, the same: it is requested, the next frame's command list paints and copies it
      and it is picked up a few frames later. See readSmall in vkweave.cpp */
-  bool pedirChico(std::string *err);
+  /* (2.0) `part`, x, y, width and height from 0 to 1: the copy is of that part of the image alone */
+  bool pedirChico(std::string *err, const float *part = nullptr);
   bool tomarChico(std::vector<uint8_t> &rgba);
   bool chicoPendiente() const { return chicoEstado_ != 0; }
   int fuenteAncho() const;
@@ -167,12 +169,28 @@ public:
   bool setDepthMapRG(const uint8_t *rg, int w, int h, std::string *err);
   /* fine edges (v0.89): the map exactly as the network gives it and, with it, the colour of the image that gave it (four
      bytes per point: depth, red, green, blue). See afinar() in weave.frag. */
-  /* (v1.45) what the map put next is: 1 = a network's · 2, 3, 4 = the game's own depth, see exactDepth_ */
+  /* (v1.45) what the map put next is: 1 = a network's · 2, 3, 4 = the game's own depth, see exactDepth_ · 5 = (2.0) the desktop's, with its
+     edges in their place and without colours */
   void setExactDepth(float what) { exactDepth_ = what; }
   bool setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *err);
   /* The depth debug view (v1.12): with it on, instead of the two views one sees flat the depth the weave uses (grey, white
      = near), on top of it the saliency in orange and in cyan what falls on the screen plane. `setSaliencia` uploads
      DepthNet's grid (rejillaSaliencia, side x side, R8). */
+  /* (2.0) the video that is drawn here, a wallpaper's or a screen saver's: RGBA, w x h. It takes the place of the saliency's texture, which Full 3D mode
+     does not use */
+  bool setWall(const uint8_t *rgba, int w, int h, std::string *err);
+  bool hasWall() const { return wall_.valid(); }
+  void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries what follows */
+  /* (2.0) what there is on the desktop besides its windows (scene, in weave.frag): 0 nothing of ours, 9 the video of two images, 13 the screen saver;
+     and how much of it there is */
+  void setScene(int which, float amount) { scene_[0] = (float)which, scene_[1] = amount; }
+  /* the screen saver's drawing (SPIR-V), and what it takes: the weave puts the size, the eye and the shifts */
+  bool setSaver(const std::vector<uint32_t> &spirv, std::string *err, const meshes::File *solids = nullptr);
+  void setSolids(std::vector<meshes::Draw> &&d) { solids_ = std::move(d); }
+  /* (1.98) the windows' pictures that get out of the way (dodge.h), and where each one is now */
+  bool setSaverCards(const std::vector<ScenePass::Picture> &pictures, std::string *err) { return saverPass_.setCards(pictures, 18, err); }
+  void setCards(const std::vector<ScenePass::Card> &c) { cards_ = c; }
+  SceneBlock &saverBlock() { return saver_; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
   /* (v1.18) in that view, how much of the image is seen over the map (0 = only the map, 1 = only the image) */
@@ -382,11 +400,29 @@ private:
   haz::Zona hazZona_;                              /* (v1.25) the debug view: the hole and the line */
   /* (v1.26) the small copy without waiting (0 nothing, 1 requested, 2 recorded in frame chicoCuadro_) and the map to be
      copied */
+  float smallPart_[4] = {0, 0, 0, 0};   /* (2.0) the part of the image the requested copy is of; width 0 = all of it */
+  float scene_[2] = {0.0f, 0.0f};
+  bool scenes_ = false;
+  SceneBlock saver_;
+  ScenePass saverPass_;
+  std::vector<meshes::Draw> solids_;
+  std::vector<ScenePass::Card> cards_;
+  bool saverInit_ = false;
+  VkImg saverC_, saverD_;   /* its colour and how near it is, one eye per half */
+  bool saverOn() const { return scene_[0] == 13.0f && scene_[1] > 0.0f && saverPass_.ready() && saverC_.valid(); }
+  bool ensureSaver(int w, int h);
+  void drawSaver(VkCommandBuffer cb, int use, VkImageView src);
+  VkImg wall_;
+  VkBuffer wallStage_ = VK_NULL_HANDLE;
+  VkDeviceMemory wallStageMem_ = VK_NULL_HANDLE;
+  int wallW_ = 0, wallH_ = 0;
+  bool wallToCopy_ = false;
+  void recordWall(VkCommandBuffer cb);
   int chicoEstado_ = 0;
   uint64_t chicoCuadro_ = 0;
   size_t chicoHueco_ = 0;   /* (v1.30) the frame slot whose command list recorded it: its fence says when the card finished */
   bool mapaPorCopiar_ = false;
-  bool prepararChico(VkImageView fuente, bool entera, float anchoEntero, std::string *err);
+  bool prepararChico(VkImageView fuente, bool entera, float anchoEntero, std::string *err, const float *part = nullptr);
   void grabarPaseChico(VkCommandBuffer cb);
   bool leerChico(std::vector<uint8_t> &rgba, std::string *err);
   void grabarMapa(VkCommandBuffer cb);

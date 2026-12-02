@@ -154,6 +154,12 @@ if(WAYLAND_CLIENT_FOUND)
     get_filename_component(PLASMA_PROTO_DIR ${PLASMA_WM_XML} DIRECTORY)
     set(PROTO_XML_plasma-window-management ${PLASMA_PROTO_DIR}/plasma-window-management.xml)
     set(PROTO_XML_zkde-screencast-unstable-v1 ${PLASMA_PROTO_DIR}/zkde-screencast-unstable-v1.xml)
+    # (2.0) Plasma's shell: the place of Full 3D mode's window, above what is at full screen too
+    if(EXISTS ${PLASMA_PROTO_DIR}/plasma-shell.xml)
+      set(PROTO_XML_plasma-shell ${PLASMA_PROTO_DIR}/plasma-shell.xml)
+      list(APPEND PROTO_PROTOCOLS plasma-shell)
+      add_compile_definitions(HAVE_PLASMA_SHELL=1)
+    endif()
     # KWin's blur behind the pill and the settings panel (v0.91)
     if(EXISTS ${PLASMA_PROTO_DIR}/blur.xml)
       set(PROTO_XML_blur ${PLASMA_PROTO_DIR}/blur.xml)
@@ -284,13 +290,13 @@ add_executable(odysseyvk
   src/weave.cpp
   src/testsrc.cpp
   src/mpvsrc.cpp
+  src/wallvideo.cpp
   src/glimport.cpp
   src/viewer.cpp
   src/vkdev.cpp
   src/vkprobe.cpp
   src/vkweave.cpp
   src/scene_pass.cpp
-  src/wallvideo.cpp
   src/vkui.cpp
   src/session.cpp
   src/vkview.cpp
@@ -323,7 +329,7 @@ add_dependencies(odysseyvk shaders fuentes)
 target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 
 if(WAYLAND_CLIENT_FOUND)
-  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/saver_windows.cpp ${PLAT}/window_shots.cpp ${PLAT}/desk_panels.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
+  target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/desk_session.cpp ${PLAT}/desk_panels.cpp ${PLAT}/saver_windows.cpp ${PLAT}/window_shots.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
     target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)
