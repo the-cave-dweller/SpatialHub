@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <poll.h>
+#include <csignal>
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -201,6 +202,12 @@ std::string keyboardRegister(bool on, bool replace) {
 namespace {
 
 FILE *g_log = nullptr;
+/* KWin ends its input method with SIGTERM (MEASURED on Rodolfo's desktop: the socket stayed in XDG_RUNTIME_DIR): it goes on the way out */
+char g_socketPath[sizeof(sockaddr_un::sun_path)] = {0};
+void onTerm(int) {
+  if (g_socketPath[0]) ::unlink(g_socketPath);
+  ::_exit(0);
+}
 
 void note(const char *fmt, ...) {
   char b[512];
@@ -894,6 +901,11 @@ struct Kb {
       return false;
     }
     ::chmod(path.c_str(), 0600);
+    std::snprintf(g_socketPath, sizeof g_socketPath, "%s", path.c_str());
+    struct sigaction sa {};
+    sa.sa_handler = onTerm;
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGINT, &sa, nullptr);
     return true;
   }
   void acceptService() {

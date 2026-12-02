@@ -6979,6 +6979,16 @@ struct PadDesk {
   }
 };
 
+/* (2.0) something in front reads the controller itself: a Steam game, gamescope, or Steam's Big Picture (Steam at full screen) */
+static bool padDeskBusy(const WindowMonitor &wm) {
+  for (const WindowInfo &w : wm.windows()) {
+    const std::string a = strLower(w.appId);
+    if (a.rfind("steam_app_", 0) == 0 || a == "gamescope") return true;
+    if (w.active() && w.fullscreen() && !w.minimized() && a == "steam") return true;   /* Big Picture */
+  }
+  return false;
+}
+
 /* (2.0) the line of the controller's buttons on the desktop, at the right edge: while it is used as the mouse, and away as soon as something
    else is used (a mouse, a keyboard: the compositor counts activity that this mouse did not send) or after 45 s without it */
 struct PadDeskHints {
@@ -7833,12 +7843,7 @@ static int cmdServe(int argc, char **argv) {
          o juego»): over a video at full screen too. Not with a game (a Steam one, or gamescope) nor with Steam's Big Picture, which read the
          controller themselves. The central button: with a session, the viewer answers it */
       const bool listen = wanted && !dry;
-      bool busy = false;
-      for (const WindowInfo &w : wm.windows()) {
-        const std::string a = strLower(w.appId);
-        if (a.rfind("steam_app_", 0) == 0 || a == "gamescope") busy = true;
-        if (w.active() && w.fullscreen() && !w.minimized() && a == "steam") busy = true;   /* Big Picture */
-      }
+      const bool busy = padDeskBusy(wm);
       padDesk.start();
       padDesk.listen = listen;
       padDesk.mouse = listen && mouseWanted && !busy;
@@ -9753,7 +9758,8 @@ int main(int argc, char **argv) {
     if (sub == "vkprobe") return cmdVkProbe(argc - 3, argv + 3);
     if (sub == "hud") return cmdHudSelfTest(argc - 3, argv + 3);
     /* (2.0) `ctl raton-mando [SECONDS]`: the controller as the desktop's mouse alone, without the service (to try it before installing): the
-       same thread, with the desktop always its own (no look at games or full screens) for that long (30 s) */
+       same thread, its line of buttons and the on-screen keyboard's link, for that long (30 s); with a game in front it rests, as in the
+       service (and ⊙ + Y takes the controller from the game for the keyboard) */
     if (sub == "raton-mando") {
       const double secs = argc > 3 ? std::max(1.0, std::atof(argv[3])) : 30.0;
       {
@@ -9763,12 +9769,17 @@ int main(int argc, char **argv) {
         std::printf("[mando] the controller is the mouse for %.0f s: right stick, A, B, triggers, d-pad, Menu and View\n", secs);
         std::fflush(stdout);
         PadDeskHints hints;   /* and the line of its buttons, as in the service */
+        WindowMonitor wm;
+        std::string err;
+        const bool watching = wm.open(&err);
+        if (!watching) std::printf("[mando] no look at the windows (%s): the desktop is always the mouse's\n", err.c_str());
         auto mono = [] {
           struct timespec ts {};
           clock_gettime(CLOCK_MONOTONIC, &ts);
           return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
         };
         for (const double end = mono() + secs; mono() < end;) {
+          if (watching) wm.dispatchPending(), desk.mouse = !padDeskBusy(wm);
           hints.step(desk, mono(), std::string());
           std::this_thread::sleep_for(std::chrono::milliseconds(80));
         }

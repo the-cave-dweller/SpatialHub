@@ -394,8 +394,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - PROBADO en un KWin aparte (`kwin_wayland --virtual`, con su propio bus) con un `kdialog` y un servicio de prueba que
     pulsa los botones por el socket: salió debajo del campo, escribió «Hola ñandú» (la ú manteniendo la u, la mayúscula
     sola), signos, `B` borró e Intro aceptó el diálogo; sin campo, `Y` lo sacó abajo y lo ocultó. `tools/prueba_pad_keyboard.cpp`
-    (filas, anillo, tildes, mayúsculas, páginas, ruso) y `ctl hud` con `ODYSSEYVK_HUD_TECLADO=1|2|3`. SIN PROBAR: en tu
-    escritorio con el servicio y tu mando, sobre un juego de verdad, y en una sesión 3D.
+    (filas, anillo, tildes, mayúsculas, páginas, ruso) y `ctl hud` con `ODYSSEYVK_HUD_TECLADO=1|2|3`.
+  - PROBADO POR TI en tu escritorio, con Full 3D encendido (el teclado de la rama en `kwinrc` y `ctl raton-mando`, que ahora
+    también se aparta con un juego delante, como el servicio): salió junto al campo las cuatro veces que elegiste uno con
+    `A` (con la mayúscula que pedían) y `Y` lo ocultó; la columna de botones salió mientras usabas el mando. «Sirvió bien».
+    En GitHub, en una casilla de la página, salió encima de ella («fue algo menor»): SIN MEDIR todavía (¿una caja de varias
+    líneas, que queda bajo la línea del cursor, o el rectángulo del cursor que da el navegador?). KWin termina el teclado
+    con SIGTERM y su socket se quedaba en `XDG_RUNTIME_DIR`: ahora lo borra al salir. SIN PROBAR: `Y` sin campo y `⊙ + Y`
+    sobre un juego en tu escritorio, y con el servicio instalado.
 - **Las carátulas en reposo, sin cámara**: «que si se muevan como aqui, pero solo poco agresivo, sin la camara» y «justo como
   ahorita en el nuevo». Sin ninguna línea de la cara en un segundo, las carátulas al frente se mueven solas como alguien
   sentado que las mira: 18 cm a los lados y 2,5 arriba y abajo, despacio (lo mismo hace la cara de prueba,
