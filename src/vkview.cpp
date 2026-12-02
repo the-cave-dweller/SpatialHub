@@ -127,6 +127,69 @@ static void vkGlfwError(int code, const char *desc) { std::fprintf(stderr, "[glf
 
 namespace {
 
+#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+/* Compare KWin's window and output scheduling while the video stays the same. The output stream is measured only.
+   KWin filters the requesting viewer's own window out of this stream. */
+static bool compareOutputCadence(const WindowCapture &window, const std::string &connector, const std::atomic<bool> &cancel) {
+  using Clock = std::chrono::steady_clock;
+  using namespace std::chrono_literals;
+
+  WindowCapture output;
+  auto waitUntil = [&](auto limit, bool waitForFirstFrame = false) {
+    while (!cancel && Clock::now() < limit) {
+      if (output.running()) output.pump();
+      if (waitForFirstFrame && output.framesFlowing()) return true;
+      std::this_thread::sleep_for(20ms);
+    }
+    return !cancel && !waitForFirstFrame;
+  };
+  auto sample = [&](const char *phase) {
+    const uint64_t firstWindow = window.frameCount();
+    const uint64_t firstOutput = output.frameCount();
+    const auto started = Clock::now();
+    if (!waitUntil(started + 3s)) return false;
+    const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
+    const uint64_t windowFrames = window.frameCount() - firstWindow;
+    const uint64_t outputFrames = output.frameCount() - firstOutput;
+    std::printf("[capture comparison] %s: window %.1f/s, output %.1f/s\n", phase, windowFrames / seconds, outputFrames / seconds);
+    std::fflush(stdout);
+    return windowFrames >= 15 || outputFrames >= 15;
+  };
+  if (!sample("window alone")) return false;
+  std::string error;
+  if (!output.startOutput(connector, &error) || !waitUntil(Clock::now() + 2s, true)) {
+    if (!cancel) {
+      std::printf("[capture comparison] the output stream did not become ready: %s\n",
+                  error.empty() ? output.describe().c_str() : error.c_str());
+      std::fflush(stdout);
+    }
+    return false;
+  }
+  if (!sample("window with output capture")) return false;
+  output.stop();
+  return sample("window after closing output capture");
+}
+
+static bool videoFillsOutputWithFocusElsewhere(const WindowMonitor &wm, const WindowInfo &video, const std::string &connector) {
+  if (video.active() || video.minimized()) return false;
+  const auto outputs = wm.outputs();
+  const auto output = std::find_if(outputs.begin(), outputs.end(), [&](const WindowMonitor::Salida &o) {
+    return o.name == connector && o.x == video.x && o.y == video.y && o.w > 0 && o.h > 0 &&
+           video.w == static_cast<unsigned>(o.w) && video.h == static_cast<unsigned>(o.h);
+  });
+  if (output == outputs.end()) return false;
+  for (const WindowInfo &w : wm.windows()) {
+    if (w.active() && w.w && w.h) {
+      const int64_t right = static_cast<int64_t>(w.x) + w.w;
+      const int64_t bottom = static_cast<int64_t>(w.y) + w.h;
+      return right <= output->x || w.x >= output->x + output->w ||
+             bottom <= output->y || w.y >= output->y + output->h;
+    }
+  }
+  return false;
+}
+#endif
+
 /* ---- so that the mouse does not stay in the viewer --------------------------------------------- The viewer's window
    covers the whole screen and, if we tell the compositor nothing, it swallows every click and the whole wheel: the video
    cannot be paused nor its progress bar moved because what is clicked is the viewer. We mark it an input region with the
@@ -4706,10 +4769,29 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_WAYLAND_WM
   double nextFullscreenCheck = 0.0;
   bool videoWasFullscreen = false;
+  const char *compareEnv = entornoOdyssey("ODYSSEYVK_COMPARE_CAPTURE");
+  const bool compareCapture = compareEnv && compareEnv[0] == '1';
+  std::atomic<bool> cancelComparison{true};
+  std::future<bool> captureComparison;
+  bool comparedCapture = false, comparedThisFocusLoss = false;
+  auto updateCaptureComparison = [&](bool eligible) {
+    if (!eligible) {
+      cancelComparison = true;
+      comparedThisFocusLoss = false;
+    }
+    if (captureComparison.valid() && captureComparison.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+      comparedCapture = captureComparison.get();
+    if (eligible && !comparedCapture && !comparedThisFocusLoss && !captureComparison.valid()) {
+      comparedThisFocusLoss = true;
+      cancelComparison = false;
+      captureComparison = std::async(std::launch::async, compareOutputCadence, std::cref(cap), rig.output, std::cref(cancelComparison));
+    }
+  };
 #endif
   const WeaveTuning desktopTuning = ui.tune;
   auto beginDesktopReturn = [&] {
 #if defined(HAVE_PLASMA_SHELL) && defined(HAVE_WAYLAND_WM)
+    if (compareCapture) cancelComparison = true;
     const auto decline = [](const std::string &reason) {
       std::fprintf(stderr, "[full3d] cannot reuse the viewer: %s\n", reason.c_str());
       return false;
@@ -4938,10 +5020,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     glfwPollEvents();
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
     // A closed tab may change the capture size and title before the service notices the fullscreen exit.
-    if (opts.desktopReturn && !opts.desktop && !ui.exitVideo && !ui.entregada && !ui.entregar &&
-        haveCap && wv.fuenteReal() && glfwGetTime() >= nextFullscreenCheck) {
+    const bool watchVideo = opts.desktopReturn && !opts.desktop && !ui.exitVideo && !ui.entregada && !ui.entregar &&
+                            haveCap && wv.fuenteReal();
+    if (watchVideo && glfwGetTime() >= nextFullscreenCheck) {
       nextFullscreenCheck = glfwGetTime() + 0.03;
       WindowInfo video;
+      bool compareNow = false;
       if (monitorVentanas(ui)) {
         const bool fullscreen = ui.wm.find(opts.captureUuid, video) && video.mapped && video.fullscreen();
         if (videoWasFullscreen && !fullscreen) {
@@ -4950,7 +5034,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           ui.exitVideo = true;
         }
         if (fullscreen && wv.fuenteAncho() == W && wv.fuenteAlto() == H) videoWasFullscreen = true;
+        compareNow = compareCapture && !comparedCapture && fullscreen && videoWasFullscreen && ui.youtube &&
+                     !ui.hud.state().pad && !ui.padToPanel && !settingsPanelOpen() &&
+                     videoFillsOutputWithFocusElsewhere(ui.wm, video, rig.output);
       }
+      if (compareCapture) updateCaptureComparison(compareNow);
+    } else if (compareCapture && !watchVideo && !cancelComparison) {
+      updateCaptureComparison(false);
     }
 #endif
 #ifdef HAVE_CAPTURE
@@ -10051,6 +10141,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   wv.setFuenteGenerada(VK_NULL_HANDLE);
   fgVideo.cerrar();   /* (v1.18) before the lattice and the device */
 #ifdef HAVE_CAPTURE
+#ifdef HAVE_WAYLAND_WM
+  cancelComparison = true;
+#endif
   if (haveCap) cap.stop();
   if (opts.desktop) desk.stop();
   desktopReturnFailed = desktopReturnFailed || returnAt >= 0.0;
