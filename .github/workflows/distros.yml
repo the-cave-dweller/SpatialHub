@@ -31,7 +31,7 @@ jobs:
           elif command -v zypper >/dev/null; then zypper --non-interactive install git bash
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Dependencies (install.sh --solo-dependencias)
         shell: bash
@@ -58,7 +58,7 @@ jobs:
           git config --global --add safe.directory "$PWD"
           bash tools/paquete.sh --build-dir build --commit "$GITHUB_SHA" --out paquetes
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: paquete-${{ strategy.job-index }}
           path: paquetes/
@@ -75,7 +75,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: paquetes
           merge-multiple: true
