@@ -185,7 +185,8 @@ public:
      and how much of it there is */
   void setScene(int which, float amount) { scene_[0] = (float)which, scene_[1] = amount; }
   /* the screen saver's drawing (SPIR-V), and what it takes: the weave puts the size, the eye and the shifts */
-  bool setSaver(const std::vector<uint32_t> &spirv, std::string *err);
+  bool setSaver(const std::vector<uint32_t> &spirv, std::string *err, const meshes::File *solids = nullptr);
+  void setSolids(std::vector<meshes::Draw> &&d) { solids_ = std::move(d); }
   SceneBlock &saverBlock() { return saver_; }
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
@@ -401,6 +402,7 @@ private:
   bool scenes_ = false;
   SceneBlock saver_;
   ScenePass saverPass_;
+  std::vector<meshes::Draw> solids_;
   bool saverInit_ = false;
   VkImg saverC_, saverD_;   /* its colour and how near it is, one eye per half */
   bool saverOn() const { return scene_[0] == 13.0f && scene_[1] > 0.0f && saverPass_.ready() && saverC_.valid(); }

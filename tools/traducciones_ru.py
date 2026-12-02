@@ -1350,4 +1350,5 @@ RU = [
 "Не удалось сохранить: {}",
 "Трубы",
 "Летающие тостеры",
+"Из XScreenSaver (Jamie Zawinski, Baconmonkey): около 150 КБ, с GitHub SpatialHub",
 ]

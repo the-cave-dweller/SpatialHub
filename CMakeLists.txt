@@ -85,6 +85,8 @@ set(SP_FILES
   "hud.frag|hudFragSpv"
   "cursor.frag|cursorFragSpv"
   "native_out.frag|nativeOutFragSpv"
+  "mesh.vert|meshVertSpv"
+  "mesh.frag|meshFragSpv"
   "efx_prof.frag|efxProfFragSpv"
 )
 set(SP_GEN "")
@@ -464,10 +466,10 @@ install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 # it if it is next to `odysseyvk`; otherwise, `odysseyvk ajustes`.
 if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
-                 src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
+                 src/integraciones.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
                  src/efectos.cpp
                  ${PROTO_GEN})
-  add_dependencies(odysseyvk-panel fuentes)
+  add_dependencies(odysseyvk-panel fuentes shaders)
   target_compile_definitions(odysseyvk-panel PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}" HAVE_WAYLAND_WM=1)
   target_include_directories(odysseyvk-panel PRIVATE src ${PROTO_DIR} ${SP_DIR} ${WAYLAND_CLIENT_INCLUDE_DIRS})
   target_link_libraries(odysseyvk-panel PRIVATE reshadefx ${WAYLAND_CLIENT_LIBRARIES} pthread m)

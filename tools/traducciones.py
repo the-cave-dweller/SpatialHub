@@ -1367,6 +1367,7 @@ T = {
 "No se pudo guardar: {}": ("Could not be saved: {}", "Enregistrement impossible : {}", "Konnte nicht gespeichert werden: {}", "无法保存：{}", "保存できませんでした: {}"),
 "Tuberías": ("Pipes", "Tuyaux", "Rohre", "管道", "パイプ"),
 "Tostadores voladores": ("Flying toasters", "Grille-pain volants", "Fliegende Toaster", "飞行烤面包机", "空飛ぶトースター"),
+"Los de XScreenSaver (Jamie Zawinski, Baconmonkey): unos 150 KB, del GitHub de SpatialHub": ("XScreenSaver's (Jamie Zawinski, Baconmonkey): about 150 KB, from SpatialHub's GitHub", "Ceux de XScreenSaver (Jamie Zawinski, Baconmonkey) : environ 150 Ko, du GitHub de SpatialHub", "Die von XScreenSaver (Jamie Zawinski, Baconmonkey): etwa 150 KB, vom GitHub von SpatialHub", "XScreenSaver 的（Jamie Zawinski、Baconmonkey）：约 150 KB，来自 SpatialHub 的 GitHub", "XScreenSaver のもの（Jamie Zawinski、Baconmonkey）：約 150 KB、SpatialHub の GitHub から"),
 }
 
 from traducciones_ru import RU

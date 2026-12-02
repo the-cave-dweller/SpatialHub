@@ -6,6 +6,7 @@
 #include "pantallas.h"
 #include "pipes.h"
 #include "scene_pass.h"
+#include "toasters.h"
 #include "screensavers.h"
 #include "util.h"
 #include "vkdev.h"
@@ -297,7 +298,7 @@ struct Painter {
         !dev.createBuffer((VkDeviceSize)w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stage, stageMem, &e))
       std::fprintf(stderr, "[screensaver] the video: %s\n", e.c_str());
   }
-  bool paint(Window &win, const SceneBlock &b) {
+  bool paint(Window &win, const SceneBlock &b, const std::vector<meshes::Draw> &solids) {
     Slot &s = slots[turn % slots.size()];
     vkWaitForFences(dev.device(), 1, &s.fence, VK_TRUE, UINT64_MAX);
     uint32_t i = 0;
@@ -314,11 +315,13 @@ struct Painter {
     at.imageView = views[i], at.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, at.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, at.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
     ri.renderArea = {{0, 0}, ext}, ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &at;
+    VkRenderingAttachmentInfo z{};
+    if (pass.solid()) pass.beforeSolids(s.cmd, at, z), ri.pDepthAttachment = &z;
     vkCmdBeginRendering(s.cmd, &ri);
     const VkViewport vp{0.0f, 0.0f, (float)ext.width, (float)ext.height, 0.0f, 1.0f};
     const VkRect2D sc{{0, 0}, ext};
     vkCmdSetViewport(s.cmd, 0, 1, &vp), vkCmdSetScissor(s.cmd, 0, 1, &sc);
-    pass.draw(s.cmd, (int)(turn % slots.size()));
+    pass.draw(s.cmd, (int)(turn % slots.size()), &solids);
     vkCmdEndRendering(s.cmd);
     barrier(s.cmd, imgs[i], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     vkEndCommandBuffer(s.cmd);
@@ -429,14 +432,22 @@ int cmdSaver(int argc, char **argv) {
     Painter p;
     int pw = 0, ph = 0;
     win.size(output, pw, ph);
-    if (!p.open(win, output, pw, ph, &err) || !p.pass.setShader(words.data(), words.size(), &err)) {
+    meshes::File solids;
+    const bool isToasters = screensavers::folkOf(id) == 6;
+    if (isToasters && !meshes::read(screensavers::solids(id), solids)) {
+      std::fprintf(stderr, "[screensaver] %s is not downloaded\n", id.c_str());
+      return 3;
+    }
+    if (!p.open(win, output, pw, ph, &err) || !p.pass.setShader(words.data(), words.size(), &err, isToasters ? &solids : nullptr, true) || !p.pass.ensureDepth(pw, ph, &err)) {
       std::fprintf(stderr, "[screensaver] %s\n", err.c_str());
       return 1;
     }
     pipes::Field tubes;
+    toasters::Flight flight;
+    std::vector<meshes::Draw> parts;
     const bool isPipes = screensavers::folkOf(id) == 5;
     desk3d::Session desk;
-    const bool watching = !covers || (screensavers::folkOf(id) && !isPipes);
+    const bool watching = !covers || (screensavers::folkOf(id) && !isPipes && !isToasters);
     if (watching && !desk.start(output, std::string(), -1, &err, true)) std::fprintf(stderr, "[screensaver] without the windows: %s\n", err.c_str());
     desk.saver(screensavers::find(c.mode) ? id : std::string(), c.many, c.speed, covers);
     WallVideo vid;
@@ -486,6 +497,7 @@ int cmdSaver(int argc, char **argv) {
         p.setVideo(px, vw, vh);
         if (behind == screensavers::kSystem && video.empty()) b.mode[1] = 2.0f;
       }
+      if (isToasters) flight.step((float)dt * (float)speed / 100.0f, (float)many / 100.0f), parts = flight.draws(solids);
       if (isPipes) {
         tubes.step(dt * speed / 100.0, 7.0, std::max(1, 4 * many / 100), (size_t)std::max(60, 420 * many / 100));
         tubes.picture(px);
@@ -506,7 +518,7 @@ int cmdSaver(int argc, char **argv) {
         b.near[k - from] = boxes[k].depth;
       }
       b.mode[0] = (float)(boxes.size() - from);
-      if (!p.paint(win, b)) {
+      if (!p.paint(win, b, parts)) {
         std::fprintf(stderr, "[screensaver] the card lost the window\n");
         return 1;
       }

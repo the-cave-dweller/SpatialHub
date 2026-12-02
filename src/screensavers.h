@@ -23,11 +23,12 @@ struct One {
   const char *id;
   bool elegant;   /* it goes inside the program */
   bool covers;    /* it covers the screen with a ground of its own, unless something else is chosen; the others go about on the windows */
-  int folk;       /* what the program moves for it: 0 nothing, 1 penguins, 2 rodents, 3 kittens, 4 only the ones that peek (penguins.h), 5 pipes (pipes.h) */
+  int folk;       /* what the program moves for it: 0 nothing, 1 penguins, 2 rodents, 3 kittens, 4 only the ones that peek (penguins.h), 5 pipes (pipes.h), 6 toasters,
+                     which are solids (toasters.h): they have a second file */
 };
 inline const std::vector<One> &all() {
   static const std::vector<One> v = {{"bubbles", true, true, 0}, {"snow", true, true, 0}, {"stars", true, true, 0}, {"lights", true, true, 0}, {"ball", true, true, 0},
-                                     {"pipes", false, true, 5}, {"toast", false, false, 0}, {"ships", false, true, 0}, {"gnomes", false, false, 0}, {"penguins", false, false, 1},
+                                     {"pipes", false, true, 5}, {"toast", false, false, 6}, {"ships", false, true, 0}, {"gnomes", false, false, 0}, {"penguins", false, false, 1},
                                      {"rodents", false, false, 2}, {"cats", false, false, 3}, {"skeletons", false, false, 4}};
   return v;
 }
@@ -136,7 +137,8 @@ inline std::vector<Entry> readIndex(const std::string &text) {
     if (f.size() < 3 || f[2].size() != 64 || !std::all_of(f[2].begin(), f[2].end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); })) continue;
     Entry e;
     e.name = f[0], e.bytes = (size_t)std::strtoul(f[1].c_str(), nullptr, 10), e.sha = f[2];
-    if (find(e.name) && e.bytes > 0 && e.bytes <= 512 * 1024) out.push_back(e);
+    const std::string id = e.name.size() > 5 && e.name.compare(e.name.size() - 5, 5, ".mesh") == 0 ? e.name.substr(0, e.name.size() - 5) : e.name;   /* «toast.mesh», its solids */
+    if (find(id) && e.bytes > 0 && e.bytes <= 512 * 1024) out.push_back(e);
   }
   return out;
 }
@@ -152,6 +154,7 @@ bool choose(const std::string &key, const Choice &c, std::string *err);
 std::string keptFile();
 bool here(const std::string &id);   /* inside the program, or downloaded */
 bool drawing(const std::string &id, std::vector<uint32_t> &words, std::string *err);
+std::string solids(const std::string &id);   /* its solids' file, whole; empty without it */
 /* to ~/.local/share/odysseyvk/screensavers, in the background; `fetching`: the one on its way, and `failed`, why the last one did not come */
 bool canFetch();
 bool fetch(const std::string &id, std::string *err);

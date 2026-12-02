@@ -2400,17 +2400,18 @@ bool VkWeave::setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *er
 
 /* (2.0) like the depth map: the image and its buffer stay, and only bytes are moved; the copy goes in the next frame's list */
 /* ---- (2.0) the screen saver: what each eye sees of it, before the weave ---- */
-bool VkWeave::setSaver(const std::vector<uint32_t> &spirv, std::string *err) {
+bool VkWeave::setSaver(const std::vector<uint32_t> &spirv, std::string *err, const meshes::File *solids) {
   if (!dev_) return false;
   waitIdle();
   if (!saverInit_) {
     if (!saverPass_.init(*dev_, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 18, err)) return false;
     saverInit_ = true;
   }
-  return saverPass_.setShader(spirv.data(), spirv.size(), err);
+  solids_.clear();
+  return saverPass_.setShader(spirv.data(), spirv.size(), err, solids);
 }
 bool VkWeave::ensureSaver(int w, int h) {
-  if (saverC_.valid() && saverC_.w == 2 * w && saverC_.h == h) return true;
+  if (saverC_.valid() && saverC_.w == 2 * w && saverC_.h == h) return saverPass_.ensureDepth(2 * w, h, nullptr);
   waitIdle();
   dev_->destroyImg(saverC_), dev_->destroyImg(saverD_);
   saverC_ = saverD_ = VkImg{};
@@ -2430,7 +2431,7 @@ bool VkWeave::ensureSaver(int w, int h) {
     saverC_ = saverD_ = VkImg{};
     std::fprintf(stderr, "[screensaver] no image to draw it: %s\n", e.c_str());
   }
-  return ok;
+  return ok && saverPass_.ensureDepth(2 * w, h, nullptr);
 }
 void VkWeave::drawSaver(VkCommandBuffer cb, int use, VkImageView src) {
   const float *t4 = (const float *)(uboData_ + kOffTun4), *t5 = (const float *)(uboData_ + kOffTun5), *t7 = (const float *)(uboData_ + kOffTun7),
@@ -2457,13 +2458,15 @@ void VkWeave::drawSaver(VkCommandBuffer cb, int use, VkImageView src) {
   VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
   ri.renderArea = {{0, 0}, {(uint32_t)saverC_.w, (uint32_t)saverC_.h}};
   ri.layerCount = 1, ri.colorAttachmentCount = 2, ri.pColorAttachments = att;
+  VkRenderingAttachmentInfo z{};
+  if (saverPass_.solid()) saverPass_.beforeSolids(cb, att[0], z), ri.pDepthAttachment = &z;
   vkCmdBeginRendering(cb, &ri);
   for (int eye = 0; eye < 2; eye++) {
     const VkViewport vp{eye * w, 0.0f, w, h, 0.0f, 1.0f};
     const VkRect2D sc{{eye * (saverC_.w / 2), 0}, {(uint32_t)(saverC_.w / 2), (uint32_t)saverC_.h}};
     vkCmdSetViewport(cb, 0, 1, &vp);
     vkCmdSetScissor(cb, 0, 1, &sc);
-    saverPass_.draw(cb, use + eye);
+    saverPass_.draw(cb, use + eye, &solids_);
   }
   vkCmdEndRendering(cb);
   for (const VkImg *i : {&saverC_, &saverD_})
