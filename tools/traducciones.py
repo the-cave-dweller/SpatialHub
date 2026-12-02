@@ -1495,6 +1495,14 @@ T = {
 "Teclado": ("Keyboard", "Clavier", "Tastatur", "键盘", "キーボード"),
 "Intro": ("Enter", "Entrée", "Eingabe", "回车", "Enter"),
 "Hub": ("Hub", "Hub", "Hub", "中心面板", "ハブ"),
+"Teclado en pantalla con el mando": ("On-screen keyboard with the controller", "Clavier à l'écran avec la manette", "Bildschirmtastatur mit dem Controller", "用手柄的屏幕键盘", "コントローラーで使うスクリーンキーボード"),
+"Como en un teléfono: sale junto al campo de texto que eliges con A, o con Y en cualquier lado; sobre un juego, con ⊙ + Y, y el juego no recibe el mando mientras escribes. Es el teclado virtual de KDE: si ya usas otro, este lo sustituye solo si lo enciendes aquí, y al apagarlo vuelve el tuyo.": ("Like a phone's: it comes out next to the text field you pick with A, or with Y anywhere; over a game, with ⊙ + Y, and the game does not get the controller while you type. It is KDE's virtual keyboard: if you already use another one, this one replaces it only if you turn it on here, and turning it off brings yours back.", "Comme sur un téléphone : il apparaît à côté du champ de texte choisi avec A, ou avec Y n'importe où ; sur un jeu, avec ⊙ + Y, et le jeu ne reçoit pas la manette pendant que vous écrivez. C'est le clavier virtuel de KDE : si vous en utilisez déjà un autre, celui-ci ne le remplace que si vous l'activez ici, et en le désactivant le vôtre revient.", "Wie auf einem Telefon: Sie erscheint neben dem Textfeld, das du mit A wählst, oder überall mit Y; über einem Spiel mit ⊙ + Y, und das Spiel bekommt den Controller nicht, solange du schreibst. Es ist die virtuelle Tastatur von KDE: Wenn du schon eine andere nutzt, ersetzt diese sie nur, wenn du sie hier einschaltest, und beim Ausschalten kommt deine zurück.", "像手机一样：用 A 选中文本框时出现在它旁边，或在任何地方按 Y；在游戏上按 ⊙ + Y，打字期间游戏收不到手柄。它是 KDE 的虚拟键盘：如果你已在用别的，只有在这里打开才会替换它，关闭后你的会恢复。", "スマートフォンのように：A で選んだテキスト欄の横に、またはどこでも Y で出ます。ゲームの上では ⊙ + Y で、入力中ゲームにはコントローラーが届きません。KDE の仮想キーボードです：ほかのものを使っている場合は、ここでオンにしたときだけ置き換わり、オフにすると元に戻ります。"),
+"el teclado en pantalla ya no sale con el mando": ("the on-screen keyboard no longer comes out with the controller", "le clavier à l'écran n'apparaît plus avec la manette", "die Bildschirmtastatur erscheint nicht mehr mit dem Controller", "手柄不再调出屏幕键盘", "コントローラーでスクリーンキーボードが出なくなりました"),
+"el teclado en pantalla sale con el mando": ("the on-screen keyboard comes out with the controller", "le clavier à l'écran apparaît avec la manette", "die Bildschirmtastatur erscheint mit dem Controller", "手柄可以调出屏幕键盘", "コントローラーでスクリーンキーボードが出ます"),
+"Borrar": ("Delete", "Effacer", "Löschen", "删除", "削除"),
+"Espacio": ("Space", "Espace", "Leertaste", "空格", "スペース"),
+"Mayúsculas": ("Shift", "Majuscules", "Umschalt", "大写", "シフト"),
+"Ocultar": ("Hide", "Masquer", "Ausblenden", "隐藏", "隠す"),
 }
 
 from traducciones_ru import RU

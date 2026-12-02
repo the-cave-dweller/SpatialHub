@@ -347,6 +347,21 @@ public:
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
     bool padDeskHints = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
+    /* (2.0) the controller's on-screen keyboard (src/linux/teclado.cpp, KWin's input method, in a surface of its own): that alone. Its keys
+       as pad_keyboard.h placed them, in canvas points; `padKbBox` the panel, `padKbHide` the button that hides it (for the mouse) */
+    struct PadKey {
+      std::string label, alt;   /* what it shows; the small letter in its corner (held, it writes that one) */
+      int icon = 0;             /* 0 the label; 1 shift, 2 backspace, 3 Enter, 4 left, 5 right, 6 the globe */
+      bool command = false;     /* a key that does not write (darker) */
+      float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+      bool focus = false, lit = false, under = false;   /* the controller's ring; pressed just now; under the mouse */
+      int on = 0;               /* the shift: 1 for the next letter, 2 locked */
+    };
+    bool padKeyboard = false;
+    std::vector<PadKey> padKeys;
+    float padKbBox[4] = {0.0f, 0.0f, 0.0f, 0.0f}, padKbHide[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    bool padKbHideUnder = false;
+    bool padKbSigns = false;        /* RB goes to the letters (it says ABC) instead of the numbers */
     bool padCarouselOk = false;
     std::string padCarouselLetter;   /* the letter of the one in front: the strip at the side marks it, larger (Rodolfo: «que sea mas marcado el scroll») */   /* and Y can bring it: not over a game that is running (Juegos shows only that one), and with 3 games or more */
     int previewStyle = 0;
@@ -929,6 +944,8 @@ private:
       icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   Rect icoAdelante_;   /* (1.98) and → */
+  Rect icoShift_, icoBorrar_, icoIntro_, icoChevronIzq_, icoChevronDer_;   /* (2.0) the on-screen keyboard's keys */
+  float padGlyph(const std::string &glyph, float x, float cy, float g, bool draw = true);   /* (2.0) a controller button (A, LB, menu...): its width */
   Rect icoGlowLying_, icoGlowStanding_;   /* (1.98) the soft light of the edges' notices */
   float fgAlto_ = 0.0f;   /* (1.98) how tall the frame generation menu is, open or not */
   const Rect &iconoTesela(int k) const;
@@ -1019,6 +1036,7 @@ private:
   void drawPadHints(int vw, int vh, const Rect &near, const float accent[3], const float ink[4]);
   void drawPadPointer(const float accent[3]);
   void drawDeskHints(int vw, int vh);
+  void drawPadKeyboard();
   void padKeep();          /* after the layout: the focus stays on its control, or goes to the nearest one if that one went away */
   void padSetFocus(const PadTarget &t, bool intoView = true);
   float padSliderFrac(Hit h) const;   /* where a slider of the pill or its menus is, 0..1 (-1 if it is not one) */

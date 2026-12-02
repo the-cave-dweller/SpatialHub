@@ -672,6 +672,28 @@ bool Hud::buildAtlas(std::string *err) {
     dibujo([&](float x, float y) {
       return std::min(distSegmento(x, y, 50, 32, 14, 32), std::min(distSegmento(x, y, 50, 32, 33, 15), distSegmento(x, y, 50, 32, 33, 49))) - 3.6f;
     }, &icoAdelante_);
+    /* (2.0) the on-screen keyboard's keys, like a phone's: the shift (an arrow up, hollow), the backspace (a label pointing left with an x),
+       Enter (down and to the left) and the cursor's two chevrons */
+    dibujo([&](float x, float y) {
+      float d = std::min(distSegmento(x, y, 32, 9, 9, 33), distSegmento(x, y, 32, 9, 55, 33));
+      d = std::min(d, std::min(distSegmento(x, y, 9, 33, 21, 33), distSegmento(x, y, 55, 33, 43, 33)));
+      d = std::min(d, std::min(distSegmento(x, y, 21, 33, 21, 55), distSegmento(x, y, 43, 33, 43, 55)));
+      return std::min(d, distSegmento(x, y, 21, 55, 43, 55)) - 3.0f;
+    }, &icoShift_);
+    dibujo([&](float x, float y) {
+      float d = std::min(distSegmento(x, y, 6, 32, 20, 14), distSegmento(x, y, 6, 32, 20, 50));
+      d = std::min(d, std::min(distSegmento(x, y, 20, 14, 58, 14), distSegmento(x, y, 20, 50, 58, 50)));
+      d = std::min(d, distSegmento(x, y, 58, 14, 58, 50));
+      return std::min(d, std::min(distSegmento(x, y, 29, 23, 47, 41), distSegmento(x, y, 47, 23, 29, 41))) - 3.0f;
+    }, &icoBorrar_);
+    dibujo([&](float x, float y) {
+      float d = std::min(distSegmento(x, y, 52, 10, 52, 40), distSegmento(x, y, 52, 40, 12, 40));
+      return std::min(d, std::min(distSegmento(x, y, 12, 40, 26, 26), distSegmento(x, y, 12, 40, 26, 54))) - 3.4f;
+    }, &icoIntro_);
+    dibujo([&](float x, float y) { return std::min(distSegmento(x, y, 40, 12, 22, 32), distSegmento(x, y, 22, 32, 40, 52)) - 3.6f; },
+           &icoChevronIzq_);
+    dibujo([&](float x, float y) { return std::min(distSegmento(x, y, 24, 12, 42, 32), distSegmento(x, y, 42, 32, 24, 52)) - 3.6f; },
+           &icoChevronDer_);
     /* (1.98) the soft light of the edges' notices: full along the middle of its length and fading at its two ends, and from its centre line
        outwards. Not a stroke but a light, so its values are the light's; one lying down and one standing up */
     {
@@ -2258,8 +2280,12 @@ void Hud::begin(int w, int h, float altoLogico) {
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
-      !st_.padDeskHints) return;
+      !st_.padDeskHints && !st_.padKeyboard) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
+  if (st_.padKeyboard) {   /* (2.0) the controller's on-screen keyboard: nothing else */
+    drawPadKeyboard();
+    return;
+  }
   if (st_.padDeskHints) {   /* (2.0) the controller's buttons on the desktop: nothing else */
     drawDeskHints(vw, vh);
     return;
@@ -6226,9 +6252,8 @@ void Hud::drawDeskHints(int vw, int vh) {
   hints.push_back({"guide", idioma::tr("Hub")});
   /* (Rodolfo: «anclada lateral sirve mejor») a column at the right edge, in the middle of its height: one row per button */
   const float tam = 12.5f, g = 20.0f, gap = 8.0f, row = 34.0f, air = 14.0f, margin = 14.0f;
-  auto glyphW = [&](const std::string &s) { return s == "LT RT" ? textWidth(s, 9.5f) + 12.0f : g; };
   float colG = 0.0f, colT = 0.0f;
-  for (const Hint &h : hints) colG = std::max(colG, glyphW(h.glyph)), colT = std::max(colT, textWidth(h.text, tam));
+  for (const Hint &h : hints) colG = std::max(colG, padGlyph(h.glyph, 0.0f, 0.0f, g, false)), colT = std::max(colT, textWidth(h.text, tam));
   const float w = air * 2.0f + colG + gap + colT, hgt = air * 2.0f - 8.0f + row * (float)hints.size();
   const float x = std::round((float)vw - margin - w), y = std::round(((float)vh - hgt) * 0.5f);
   askPanel_ = {x - 2.0f, y - 2.0f, w + 4.0f, hgt + 4.0f};
@@ -6236,24 +6261,127 @@ void Hud::drawDeskHints(int vw, int vh) {
   mask9({x, y, w, hgt}, 2, 16.0f, accent[0], accent[1], accent[2], 0.35f);
   for (size_t i = 0; i < hints.size(); i++) {
     const Hint &h = hints[i];
-    const float gw = glyphW(h.glyph), cx = x + air + 0.5f * (colG - gw), cy = y + air - 4.0f + row * ((float)i + 0.5f);
-    if (h.glyph.size() == 1) {
-      const char g0 = h.glyph[0];
+    const float gw = padGlyph(h.glyph, 0.0f, 0.0f, g, false), cy = y + air - 4.0f + row * ((float)i + 0.5f);
+    padGlyph(h.glyph, x + air + 0.5f * (colG - gw), cy, g);
+    text(h.text, x + air + colG + gap, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.90f);
+  }
+  fuente_ = 0;
+}
+
+/* (2.0) a controller button as the hints draw it, its middle at height `cy`: A, B, X and Y in their colours, the central button and Menu in
+   a grey circle, the shoulders and triggers in a small capsule with their names. Its width; `draw` false only measures it */
+float Hud::padGlyph(const std::string &glyph, float x, float cy, float g, bool draw) {
+  const float ink[3] = {0.93f, 0.94f, 0.96f};
+  if (glyph.size() == 1) {
+    if (draw) {
+      const char g0 = glyph[0];
       const float cr = g0 == 'A' ? 0.42f : g0 == 'B' ? 0.90f : g0 == 'X' ? 0.33f : 0.95f;
       const float cg = g0 == 'A' ? 0.78f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.58f : 0.80f;
       const float cb = g0 == 'A' ? 0.36f : g0 == 'B' ? 0.36f : g0 == 'X' ? 0.95f : 0.30f;
-      mask9({cx, cy - g * 0.5f, g, g}, 0, g * 0.5f, cr, cg, cb, 0.95f);
-      text(h.glyph, cx + (g - textWidth(h.glyph, 12.0f)) * 0.5f, cy - 7.0f, 12.0f, 0.06f, 0.06f, 0.07f, 1.0f);
-    } else if (h.glyph == "guide" || h.glyph == "menu") {
-      mask9({cx, cy - g * 0.5f, g, g}, 0, g * 0.5f, 1.0f, 1.0f, 1.0f, 0.16f);
-      if (h.glyph == "guide") icono({cx + 3.0f, cy - g * 0.5f + 3.0f, g - 6.0f, g - 6.0f}, icoAnillo_, ink[0], ink[1], ink[2], 0.95f);
-      else
-        for (int k = -1; k <= 1; k++) solid(cx + 5.5f, cy - 0.75f + 4.0f * (float)k, g - 11.0f, 1.5f, ink[0], ink[1], ink[2], 0.95f);
-    } else {
-      mask9({cx, cy - 9.0f, gw, 18.0f}, 0, 5.0f, 1.0f, 1.0f, 1.0f, 0.16f);
-      text(h.glyph, cx + 6.0f, cy - 5.5f, 9.5f, ink[0], ink[1], ink[2], 0.95f);
+      mask9({x, cy - g * 0.5f, g, g}, 0, g * 0.5f, cr, cg, cb, 0.95f);
+      text(glyph, x + (g - textWidth(glyph, 12.0f)) * 0.5f, cy - 7.0f, 12.0f, 0.06f, 0.06f, 0.07f, 1.0f);
     }
-    text(h.text, x + air + colG + gap, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.90f);
+    return g;
+  }
+  if (glyph == "guide" || glyph == "menu") {
+    if (draw) {
+      mask9({x, cy - g * 0.5f, g, g}, 0, g * 0.5f, 1.0f, 1.0f, 1.0f, 0.16f);
+      if (glyph == "guide") icono({x + 3.0f, cy - g * 0.5f + 3.0f, g - 6.0f, g - 6.0f}, icoAnillo_, ink[0], ink[1], ink[2], 0.95f);
+      else
+        for (int k = -1; k <= 1; k++) solid(x + 5.5f, cy - 0.75f + 4.0f * (float)k, g - 11.0f, 1.5f, ink[0], ink[1], ink[2], 0.95f);
+    }
+    return g;
+  }
+  const float w = textWidth(glyph, 9.5f) + 12.0f;
+  if (draw) {
+    mask9({x, cy - 9.0f, w, 18.0f}, 0, 5.0f, 1.0f, 1.0f, 1.0f, 0.16f);
+    text(glyph, x + 6.0f, cy - 5.5f, 9.5f, ink[0], ink[1], ink[2], 0.95f);
+  }
+  return w;
+}
+
+/* (2.0) the controller's on-screen keyboard, like a phone's (Rodolfo: «tipo linux movil»): the panel in the hub's colours, the controller's
+   buttons in a line at the top (with the button that hides it, for the mouse), and the keys as pad_keyboard.h placed them, with the hub's
+   ring on the one the d-pad is on */
+void Hud::drawPadKeyboard() {
+  float accent[3];
+  pillAccent(accent);
+  const float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f};
+  const Rect box{st_.padKbBox[0], st_.padKbBox[1], st_.padKbBox[2], st_.padKbBox[3]};
+  if (box.w <= 0.0f || box.h <= 0.0f) return;
+  askPanel_ = box;
+  fuente_ = hayBarlow_ ? 1 : 0;
+  mask9(box, 1, 18.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.95f);
+  mask9(box, 2, 18.0f, accent[0], accent[1], accent[2], 0.35f);
+
+  /* the line of the buttons, in the middle of the top; the hide button at its right end */
+  const Rect hide{st_.padKbHide[0], st_.padKbHide[1], st_.padKbHide[2], st_.padKbHide[3]};
+  const float cy = hide.h > 0.0f ? hide.y + hide.h * 0.5f : box.y + 20.0f;
+  struct Hint {
+    std::string glyph, text;
+  };
+  const bool east = st_.padConfirmEast;
+  const std::vector<Hint> hints = {{east ? "B" : "A", idioma::tr("Escribir")}, {east ? "A" : "B", idioma::tr("Borrar")},
+                                   {"X", idioma::tr("Espacio")},               {"LB", idioma::tr("Mayúsculas")},
+                                   {"RB", st_.padKbSigns ? "ABC" : "?123"},     {"menu", idioma::tr("Intro")},
+                                   {"Y", idioma::tr("Ocultar")}};
+  const float tam = 12.5f, g = 20.0f, inGap = 6.0f, outGap = 18.0f;
+  float total = 0.0f;
+  for (const Hint &h : hints) total += padGlyph(h.glyph, 0.0f, 0.0f, g, false) + inGap + textWidth(h.text, tam) + outGap;
+  total -= outGap;
+  float hx = std::round(box.x + (box.w - total) * 0.5f);
+  for (const Hint &h : hints) {
+    hx += padGlyph(h.glyph, hx, cy, g) + inGap;
+    text(h.text, hx, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.80f);
+    hx += textWidth(h.text, tam) + outGap;
+  }
+  if (hide.w > 0.0f) {
+    mask9(hide, 0, hide.h * 0.5f, 1.0f, 1.0f, 1.0f, st_.padKbHideUnder ? 0.22f : 0.10f);
+    const float s = hide.h * 0.55f;
+    icono({hide.x + (hide.w - s) * 0.5f, hide.y + (hide.h - s) * 0.5f, s, s}, icoBajar_, ink[0], ink[1], ink[2], 0.95f);
+  }
+
+  /* the keys */
+  const Rect *ring = nullptr;
+  Rect focusBox{};
+  for (const State::PadKey &k : st_.padKeys) {
+    const Rect r{k.x, k.y, k.w, k.h};
+    const float rad = std::min(8.0f, std::min(k.w, k.h) * 0.25f);
+    float veil = k.command ? 0.07f : 0.14f;
+    if (k.under) veil += 0.07f;
+    if (k.lit) veil = 0.36f;
+    mask9(r, 1, rad, 1.0f, 1.0f, 1.0f, veil);
+    if (k.icon == 3) mask9(r, 1, rad, accent[0], accent[1], accent[2], k.lit ? 0.85f : 0.55f);
+    if (k.on > 0) mask9(r, 1, rad, accent[0], accent[1], accent[2], k.on == 2 ? 0.80f : 0.45f);
+    if (k.icon > 0) {
+      const Rect *m = k.icon == 1 ? &icoShift_ : k.icon == 2 ? &icoBorrar_ : k.icon == 3 ? &icoIntro_ : k.icon == 4 ? &icoChevronIzq_
+                      : k.icon == 5 ? &icoChevronDer_ : &icoGlobo_;
+      const float s = std::min(k.h * 0.46f, k.w * 0.5f);
+      icono({k.x + (k.w - s) * 0.5f, k.y + (k.h - s) * 0.5f, s, s}, *m, ink[0], ink[1], ink[2], 0.95f);
+      if (k.on == 2) solid(k.x + (k.w - s * 0.6f) * 0.5f, k.y + (k.h + s) * 0.5f + 3.0f, s * 0.6f, 2.0f, ink[0], ink[1], ink[2], 0.95f);
+    } else if (!k.label.empty()) {
+      const float size = std::round(k.label.size() <= 2 ? k.h * 0.42f : k.h * 0.30f);
+      text(k.label, k.x + (k.w - textWidth(k.label, size)) * 0.5f, k.y + k.h * 0.5f - size * 0.5f - 1.0f, size, ink[0], ink[1], ink[2],
+           k.command ? 0.85f : 1.0f);
+    }
+    if (!k.alt.empty()) {
+      const float size = std::round(k.h * 0.26f);
+      text(k.alt, k.x + k.w - textWidth(k.alt, size) - 6.0f, k.y + 3.0f, size, ink[0], ink[1], ink[2], 0.50f);
+    }
+    if (k.focus) focusBox = r, ring = &focusBox;
+  }
+  /* the ring, as in the hub (drawPadFocus): a little outside the key, gliding to the next one */
+  if (ring) {
+    const float out = 3.0f;
+    const Rect goal{ring->x - out, ring->y - out, ring->w + 2.0f * out, ring->h + 2.0f * out};
+    const Rect r{anima(clv(97, 0), goal.x, 0.040f, 60.0f, goal.x), anima(clv(97, 1), goal.y, 0.040f, 60.0f, goal.y),
+                 anima(clv(97, 2), goal.w, 0.040f, 60.0f, goal.w), anima(clv(97, 3), goal.h, 0.040f, 60.0f, goal.h)};
+    float c[3];
+    for (int i = 0; i < 3; i++) c[i] = accent[i] + (1.0f - accent[i]) * 0.55f;
+    const float rad = std::max(6.0f, std::min(11.0f, std::min(r.w, r.h) * 0.3f));
+    mask9({r.x - 3.0f, r.y - 3.0f, r.w + 6.0f, r.h + 6.0f}, 2, rad + 3.0f, accent[0], accent[1], accent[2], 0.22f);
+    mask9({r.x - 1.5f, r.y - 1.5f, r.w + 3.0f, r.h + 3.0f}, 2, rad + 1.5f, accent[0], accent[1], accent[2], 0.35f);
+    mask9(r, 2, rad, c[0], c[1], c[2], 0.96f);
   }
   fuente_ = 0;
 }

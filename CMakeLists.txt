@@ -239,6 +239,14 @@ if(WAYLAND_CLIENT_FOUND)
       list(APPEND PROTO_PROTOCOLS ext-idle-notify-v1)
       add_compile_definitions(HAVE_IDLE_NOTIFY=1)
     endif()
+    # (2.0) the controller's on-screen keyboard is KWin's input method: it is told when a text field gets the focus
+    find_file(INPUT_METHOD_XML NAMES input-method-unstable-v1.xml
+              PATHS /usr/share/wayland-protocols/unstable/input-method /usr/local/share/wayland-protocols/unstable/input-method)
+    if(INPUT_METHOD_XML)
+      set(PROTO_XML_input-method-unstable-v1 ${INPUT_METHOD_XML})
+      list(APPEND PROTO_PROTOCOLS input-method-unstable-v1)
+      add_compile_definitions(HAVE_INPUT_METHOD=1)
+    endif()
     foreach(p ${PROTO_PROTOCOLS})
       add_custom_command(
         OUTPUT ${PROTO_DIR}/${p}-client-protocol.h ${PROTO_DIR}/${p}-protocol.c
@@ -304,6 +312,7 @@ add_executable(odysseyvk
   ${PLAT}/atajos.cpp
   ${PLAT}/gamepad.cpp
   ${PLAT}/virtual_input.cpp
+  ${PLAT}/teclado.cpp
   src/barra.cpp
   src/preferencias.cpp
   src/monitor.cpp
