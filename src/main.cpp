@@ -8149,8 +8149,9 @@ static int cmdServe(int argc, char **argv) {
   std::string shapeName;                              /* (v1.59) the shape it is asked to be opened again in */
   std::set<std::string> shapeLeft;                    /* the game and the output where it was told to leave it */
   std::set<std::string> shapeMoved;                   /* the ones sent there from the settings: there it is closed and opened again by itself */
-  std::string launchingWindow, placedLaunchWindow;
+  std::string launchingWindow, placedLaunchWindow, placedLaunchOutput;
   double launchPriorityUntil = 0.0;
+  double launchPlacedAt = 0.0;
   auto fullscreenCandidate = [&](WindowInfo &out, double now) {
     int best = -1;
     for (const WindowInfo &w : wm.windows()) {
@@ -8817,7 +8818,7 @@ static int cmdServe(int argc, char **argv) {
              is still full screen (it is not opened again by itself); on leaving and coming back in, the pill comes out at
              once */
           muertesSeguidas = 0;
-          enfriadoHasta = now + 1.0;
+          enfriadoHasta = now;
         } else if (porElUsuario) {
           /* (v1.12) The video left full screen with the session already settled (outside the panel's mode change): the user
              or the application did it, the viewer did not crash. Before, it counted as a death if the session had lasted
@@ -9428,7 +9429,10 @@ static int cmdServe(int argc, char **argv) {
           fullQuitadas = 0;
           fullAvisado = false;
         }
-        if (!wm.find(hijoUuid, video) || !video.mapped) motivo = "la ventana del video ya no esta";
+        if (!wm.find(hijoUuid, video) || !video.mapped) {
+          motivo = "la ventana del video ya no esta";
+          paciencia = FrenoJuego::missingWindowWait(g_sesionSin3D, !cfg.full3d, !enCambioDeModo);
+        }
         else if (video.minimized()) {
           if (videoMinimizadaDesde == 0.0) videoMinimizadaDesde = now;
           /* (v1.18) The game that is minimised because the pill took its cursor away (the viewer becomes the active window
@@ -9564,7 +9568,8 @@ static int cmdServe(int argc, char **argv) {
                recovering full screen. MEASURED on 27 Nov with Cyberpunk: 2554x1408 from 18:26:55.71 to 56.80 and from
                18:27:03.21 to 04.31 (1.1 s both times), and after 0.4 s the 3D was already closed. Meanwhile the viewer does
                not weave (the hidden mark) and, if it comes back, it goes on */
-            paciencia = esJuego(hijoApp) ? 3.0 : 0.4;
+            const bool stableDesktop = g_sesionSin3D || (!cfg.full3d && !enCambioDeModo);
+            paciencia = esJuego(hijoApp) ? 3.0 : stableDesktop ? 0.2 : 0.4;
           } else if (asentada && chica && !avisoChicoHecho) {
             avisoChicoHecho = true;   /* we no longer insist: we announce it once and let it be watched */
             std::printf("[ventana] el video sigue a %ux%u en una salida de %dx%d: la trama no va a ser"
@@ -10214,6 +10219,7 @@ static int cmdServe(int argc, char **argv) {
       if (request != target.request) {
         request = target.request;
         placedLaunchWindow.clear();
+        placedLaunchOutput.clear();
         firstSeen = -1.0;
         nextMove = 0.0;
         finished = false;
@@ -10242,6 +10248,8 @@ static int cmdServe(int argc, char **argv) {
             finished = game.usable();
             if (finished) {
               placedLaunchWindow = game.uuid;
+              placedLaunchOutput = target.output;
+              launchPlacedAt = now;
               launchPriorityUntil = now + 1.0;
             }
           } else if (now - firstSeen < 8.0) {
@@ -10261,6 +10269,7 @@ static int cmdServe(int argc, char **argv) {
     } else {
       launchingWindow.clear();
       placedLaunchWindow.clear();
+      placedLaunchOutput.clear();
     }
     /* (v1.55) and the game that is open goes to the monitor clicked in the settings (handover.h) */
     handNow = now;
@@ -10324,8 +10333,19 @@ static int cmdServe(int argc, char **argv) {
           if (sin3D) salidaSin3D = candidateOutput;
         }
       }
-      if (sin3D && !ignoredApp(w, cfg.ignore) && now >= enfriadoHasta &&
-          (!overGame || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) && !freno.frenada(w.uuid, now)) {
+      const auto fullSince = fullVisto.find(w.uuid);
+      bool fillsTheOutput = false;
+      if (overGame && w.active()) {
+        for (const auto &o : wm.outputs())
+          if (o.name == candidateOutput && o.w > 0 && o.h > 0)
+            fillsTheOutput = std::abs(w.x - o.x) <= 1 && std::abs(w.y - o.y) <= 1 &&
+                             std::abs((int)w.w - o.w) <= 1 && std::abs((int)w.h - o.h) <= 1;
+      }
+      const bool placedByHub = !cfg.full3d && !w.uuid.empty() && w.uuid == placedLaunchWindow && placedLaunchOutput == candidateOutput;
+      const double settle = FrenoJuego::enterWait(fillsTheOutput, placedByHub, sin3D);
+      const double readySince = fullSince == fullVisto.end() ? now : fullSince->second;
+      const bool gameReady = !overGame || now - std::max(readySince, placedByHub && fillsTheOutput ? launchPlacedAt : 0.0) >= settle;
+      if (sin3D && !ignoredApp(w, cfg.ignore) && now >= enfriadoHasta && gameReady && !freno.frenada(w.uuid, now)) {
         preguntadas.insert(w.uuid);
         /* (v1.18) and videos too, on any screen without 3D: the effects and the frame generation are valid for them. First
            it was only on the 3D monitor marked «sin soporte» (Rodolfo: «pressing monitor without 3d support spatialhub
@@ -10357,7 +10377,7 @@ static int cmdServe(int argc, char **argv) {
         /* not yet (the game just put full screen, the cooling): it is looked at again */
       } else
       if (hasCandidate && !ignoredApp(w, cfg.ignore) && !preguntadas.count(w.uuid) &&
-          now >= enfriadoHasta && (!overGame || (fullVisto.count(w.uuid) && now - fullVisto[w.uuid] >= 4.0)) &&
+          now >= enfriadoHasta && gameReady &&
           !freno.frenada(w.uuid, now)) {   /* (v1.18) the brake of the game that loses full screen */
         preguntadas.insert(w.uuid);
         const std::string app = strLower(w.appId);

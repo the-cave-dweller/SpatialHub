@@ -36,6 +36,13 @@ static int vueltas(bool conFreno, double dura, double total, bool juego) {
 }
 
 int main() {
+  MIRA(FrenoJuego::enterWait(true, true, false) == 1.5 && FrenoJuego::enterWait(true, false, false) == 4.0,
+       "a game placed by the hub can enter 3D sooner when it fills the output");
+  MIRA(FrenoJuego::enterWait(false, true, false) == 4.0 && FrenoJuego::enterWait(true, false, true) == 1.0,
+       "unsettled geometry keeps the original guard and a stable ShaderHub game is quicker");
+  MIRA(FrenoJuego::missingWindowWait(false, true, true) == 0.15 &&
+       FrenoJuego::missingWindowWait(false, false, true) == 1.5 && FrenoJuego::missingWindowWait(false, true, false) == 1.5,
+       "early exit applies to a settled session on the 2D desktop, outside the Full 3D handoff");
   const std::string a = "{a}", b = "{b}";
   {
     FrenoJuego f;

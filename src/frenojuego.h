@@ -19,6 +19,14 @@ struct FrenoJuego {
   static constexpr double kPrimera = 60.0;    /* the wait at the second short closing in a row */
   static constexpr double kDespues = 300.0;   /* and that of each further one */
 
+  static constexpr double enterWait(bool fillsTheOutput, bool fromTheHub, bool shaderHub) {
+    return !fillsTheOutput ? 4.0 : shaderHub ? 1.0 : fromTheHub ? 1.5 : 4.0;
+  }
+
+  static constexpr double missingWindowWait(bool shaderHub, bool regularDesktop, bool modeSettled) {
+    return shaderHub || (regularDesktop && modeSettled) ? 0.15 : 1.5;
+  }
+
   std::string cortasUuid;                 /* the window of the short closings being counted */
   int cortasSeguidas = 0;
   std::map<std::string, double> hasta;    /* per window: until when the 3D is not launched on it by itself */

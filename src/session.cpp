@@ -5,6 +5,7 @@
 #include "panel_handoff.h"
 #include "util.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,13 +29,16 @@ void Rig::bringUp(const ViewerOpts &o) {
       std::fprintf(stderr,
                    "[aviso] kscreen-doctor no esta disponible: deja el panel a 3840x2160, escala 1 y rotacion normal\n");
     } else {
-      std::string name = Panel::resolveOutput(o.output);
-      PanelState st{};
       std::string err;
-      if (name.empty() || !Panel::query(name, st, &err)) {
+      std::vector<PanelState> todos;
+      Panel::allOutputs(todos, &err);
+      const std::string name = Panel::resolveOutput(o.output, &todos);
+      const auto current = std::find_if(todos.begin(), todos.end(), [&](const PanelState &s) { return s.name == name; });
+      if (name.empty() || current == todos.end()) {
         std::fprintf(stderr, "[aviso] no se pudo leer el estado del panel (%s): no se cambia el modo\n",
-                     err.empty() ? "sin salidas" : err.c_str());
+                     err.empty() ? name.c_str() : err.c_str());
       } else {
+        PanelState st = *current;
         output = name;
         panelHdr = st.hdr ? 1 : 0;
         int idx = Panel::pickMode(st, o.hz);
@@ -92,10 +96,8 @@ void Rig::bringUp(const ViewerOpts &o) {
           const char *noLayout = entornoOdyssey("ODYSSEYVK_LAYOUT");
           const bool dejar = o.noLayout || (noLayout && !std::strcmp(noLayout, "0"));
           if (!dejar) {
-            std::vector<PanelState> todos;
-            std::string err2;
             int nw = 0, nh = 0;
-            if (Panel::allOutputs(todos, &err2) && Panel::modeSize(st, idx, escala3d, nw, nh)) {
+            if (Panel::modeSize(st, idx, escala3d, nw, nh)) {
               movidas = Panel::despejar(todos, name, nw, nh);
               for (const Placement &q : movidas) {
                 for (const PanelState &s : todos)
@@ -271,7 +273,7 @@ bool Rig::takeFromVideo(const ViewerOpts &opts, int channel, std::string &err) {
   return true;
 }
 
-void Rig::shutDown() {
+void Rig::stopOptics() {
   esperar();   /* (v1.12) if the lens or the scaler are still being set, let them finish first */
   if (scalerOn || scalerIncierto_) {
     /* (v1.16, PR #2) also if the switch-on was not confirmed: the monitor may have got it */
@@ -285,6 +287,11 @@ void Rig::shutDown() {
     std::printf("[lente] devuelta a 2D\n");
     lens.close();
   }
+  lensOk = false;
+}
+
+void Rig::shutDown() {
+  stopOptics();
   if (panelApplied) {
     std::string err;
     if (Panel::restore(saved, &err, otras.empty() ? nullptr : &otras, panelSinGeometria && !rateOwed)) {

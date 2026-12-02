@@ -102,7 +102,7 @@ public:
   /* kscreen's number of the mode with that name, -1 if it is not there */
   static int modeNumber(const PanelState &st, const std::string &name);
   /* Name of the output that has a 3840x2160 mode (the G90XF panel). Empty if there is none. */
-  static std::string resolveOutput(const std::string &want);
+  static std::string resolveOutput(const std::string &want, const std::vector<PanelState> *snapshot = nullptr);
 };
 
 struct BeamDisplay {

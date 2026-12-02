@@ -468,7 +468,7 @@ bool Panel::clearSnapshot(std::string *path) {
   return !ec;
 }
 
-std::string Panel::resolveOutput(const std::string &want) {
+std::string Panel::resolveOutput(const std::string &want, const std::vector<PanelState> *snapshot) {
   if (!want.empty()) return want;
   /* a candidate whose 3D is being tried, with no confirmed monitor connected: its output is known by its EDID */
   if (const std::string c = pantallas::trialConnector(); !c.empty()) return c;
@@ -478,8 +478,8 @@ std::string Panel::resolveOutput(const std::string &want) {
   std::string porNombre, porModo;
   const auto displays = pantallas::lista();
   std::vector<PanelState> states;
-  allOutputs(states);
-  for (const PanelState &state : states) {
+  if (!snapshot) allOutputs(states);
+  for (const PanelState &state : snapshot ? *snapshot : states) {
     if (state.modeRes.empty() || pickMode(state, 1e9) < 0) continue;
     if (std::any_of(displays.begin(), displays.end(), [&](const pantallas::Pantalla &p) {
       return p.conector == state.name && p.clase == pantallas::Con3D;

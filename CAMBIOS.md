@@ -19,6 +19,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - La rueda del mando en el escritorio y las opciones de Full 3D permiten mantener la aplicación activa en 2D. Una segunda pulsación recupera la regla habitual de 3D para esa aplicación sin reiniciar el hub. En Full 3D, la ventana excluida permanece en el plano de la pantalla.
 - En vídeos 3D, la rueda del mando alterna entre conversión 3D y vídeo dividido SBS con el mismo control de la pastilla.
 - «Ventanas delante y detrás» permite que el paralaje del escritorio Full 3D mueva las ventanas cercanas y lejanas en sentidos opuestos, con la capa intermedia fija en el plano de la pantalla.
+- Al volver al escritorio 2D, el visor conserva el último cuadro mientras apaga el 3D del monitor. Los juegos que ya ocupan su pantalla de destino y los cierres confirmados pueden cambiar de modo antes.
 - El editor de Efectos de cada juego guarda sus perfiles en una biblioteca propia. Los perfiles generales se pueden cargar desde cualquier juego y los perfiles de vídeos conservan su biblioteca.
 - En el escritorio Full 3D, el paralaje vertical responde un poco más al movimiento de la cabeza y conserva su límite suave.
 - Full 3D mantiene los paneles de Plasma en el plano de la pantalla y acorta la transición alrededor de los paneles que esquivan ventanas para reducir la curva en los bordes cercanos.
