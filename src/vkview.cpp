@@ -4691,37 +4691,48 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   marcaArranque("lente y scaler listos");
   bool hardwareListo = true;
   bool desktopReturnFailed = false;
+  double returnAt = -1.0;
   const auto canKeepPanel = [&] {
     return hardwareListo && !opts.no3d && g_peliHz.modoAntes < 0 && !g_beamHz.touched && !g_beamHz.job.valid() &&
            panelChannel.get() >= 0 && rig.canHoldForFull3D(opts.hz);
   };
 #ifdef HAVE_CAPTURE
-  double returnAt = -1.0, exitRequestedAt = -1.0;
+  double exitRequestedAt = -1.0;
   bool desktopImageReady = false, desktopMapReady = false;
   const WeaveTuning desktopTuning = ui.tune;
   auto beginDesktopReturn = [&] {
 #if defined(HAVE_PLASMA_SHELL) && defined(HAVE_WAYLAND_WM)
+    const auto decline = [](const std::string &reason) {
+      std::fprintf(stderr, "[full3d] cannot reuse the viewer: %s\n", reason.c_str());
+      return false;
+    };
     const char *placement = entornoOdyssey("ODYSSEYVK_FULL3D_PLACE");
-    if (opts.desktop || !opts.desktopReturn || ui.hud.state().legado || apartado || !wv.fuenteReal() ||
-        !ui.region.shell || !ui.region.surf || (placement && placement[0] == '0') || !canKeepPanel()) return false;
+    if (ui.hud.state().legado || ui.entregada || ui.entregar || panelApagado)
+      return decline("the video left its managed display mode");
+    if (!wv.fuenteReal()) return decline("the viewer has no video frame to keep visible");
+    if (!ui.region.shell || !ui.region.surf || (placement && placement[0] == '0'))
+      return decline("the viewer cannot be placed over the desktop");
+    if (!canKeepPanel()) return decline("the monitor mode is incompatible with Full 3D");
     desk3d::Display screen;
     opts.output = rig.output;
-    if (!desk3d::Session::where(opts.output, screen) || !screen.is3D) return false;
+    if (!desk3d::Session::where(opts.output, screen) || !screen.is3D) return decline("the 3D output is unavailable");
 #ifdef HAVE_ORT
-    if (red.quemada()) return false;
+    if (red.quemada()) return decline("the video depth model needs a process restart");
     hiloRed.esperar();
     red.cierra();
 #endif
-    if (!startDesktop()) return false;
+    if (!startDesktop()) return decline(capErr);
     if (!placeOverDesktop(&ui.region, screen.x, screen.y) ||
         !panelhandoff::notify(panelChannel.get(), panelhandoff::Control::EnterDesktop)) {
       desk.stop();
-      return false;
+      return decline("could not place the window or notify the service");
     }
 
     /* Keep the displayed video buffer and the monitor's state until a desktop frame and map are ready. */
     returnAt = glfwGetTime();
     overDesktop = opts.desktop = true;
+    /* The outgoing video may have marked the viewer hidden as its window left fullscreen. */
+    apartado = elHubDiceOculto = false;
     devolverCursor(ui, "return to Full 3D", true);
     atajos.cerrar();
     opts.captureUuid.clear();
@@ -6228,7 +6239,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
       }
       /* without the hub's mark (loose viewer, without a service) we trust GLFW */
-      const bool escondida = elHubDiceOculto || (!marcaFresca && glfwGetWindowAttrib(win, GLFW_ICONIFIED) != 0);
+      const bool escondida = returnAt < 0.0 && (elHubDiceOculto || (!marcaFresca && glfwGetWindowAttrib(win, GLFW_ICONIFIED) != 0));
       if (escondida) {
         if (!apartado) {
           apartado = true;
@@ -6599,6 +6610,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         reintentos = 0;  /* the flow revives: a new budget of retries */
         CapturedFrame cf;
         if (cap.lastFrame(cf)) {
+#ifdef HAVE_WAYLAND_WM
+          /* While the browser drops fullscreen, retain the last correctly sized video frame for the desktop switch. */
+          if (opts.desktopReturn && !opts.desktop && (cf.w != W || cf.h != H) &&
+              wv.fuenteAncho() == W && wv.fuenteAlto() == H && monitorVentanas(ui)) {
+            WindowInfo video;
+            if (!ui.wm.find(opts.captureUuid, video) || !video.fullscreen()) continue;
+          }
+#endif
           GpuFrame gf;
           gf.fd = cf.fd;
           gf.w = cf.w;
