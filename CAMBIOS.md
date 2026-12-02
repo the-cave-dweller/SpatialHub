@@ -128,6 +128,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - «Si el juego no tapa el 3d no muestres el de tapa el 3d». La tarjeta **«El juego tapa el 3D»** salía también cuando KWin
   no terminaba de mandar el orden de las ventanas (se daba por tapado) o a la segunda vez que el visor se escondía, aunque
   luego se viera bien. Ahora solo sale si se **ve** al juego encima del visor 2 s seguidos; el registro lo apunta.
+- **Integraciones, «Resolución»**. Rodolfo: «aqui en resolucion, no es la del juego, es a la que quieres escalar, si gustas
+  separa una seccion para la del juego, y si picas en gamescope nativo ya no debe presentarse nada sobre resoluciones».
+  En «Resolución» quedan cómo se reescala y **la resolución a la que se reescala** (en un monitor 4:3, la de su modo en la
+  proporción elegida); la del juego va en su propia sección, **«Resolución del juego»**. Con **Gamescope nativo** no sale
+  ninguna resolución, ni en la cabecera; «La del monitor» ya no sale entre las del juego: es Gamescope nativo.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de
   XScreenSaver de prueba, el fondo del sistema detrás, la descarga (y que rechaza una dañada), y el temporizador: sale a
   los segundos de prueba, se va al mover el ratón y no sale con un vídeo en marcha. No visto en tus monitores.

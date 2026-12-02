@@ -1639,13 +1639,12 @@ static std::string nativeSize() {
   if (!s.valid()) s = {p->ancho, p->alto};
   return s.valid() ? textOf(aspect::nativeOn(s.w, s.h)) : std::string();
 }
-/* what «Resolución del juego» offers. With gamescope, first of all the monitor's (an empty one) */
+/* what «Resolución del juego» offers. (1.98) Without the monitor's: that one is «Gamescope nativo», in «Reescalar con», and with it no size
+   comes out (Rodolfo: «si picas en gamescope nativo ya no debe presentarse nada sobre resoluciones») */
 static std::vector<std::string> gameSizes(const integ::Ajustes &ef, gsmode::Size crt, const std::string &appid, bool withGs, bool withMako) {
   const auto of = [&](const char *k) { const auto it = ef.find(k); return it == ef.end() ? std::string() : it->second; };
   const std::string now = integ::isNative(ef) ? std::string() : of("render");
-  std::vector<std::string> v = crt.valid() ? renderSizes43(now, crt, appid, withGs) : renderSizes(now, of("salida"), withGs, withMako);
-  if (of("gamescope") == "1" && !withMako) v.insert(v.begin(), std::string());
-  return v;
+  return crt.valid() ? renderSizes43(now, crt, appid, withGs) : renderSizes(now, of("salida"), withGs, withMako);
 }
 
 /* (v1.18) the MAKO factor of each game that upscales with it, to the one due for its resolutions (integ::factorMako).
@@ -1916,7 +1915,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     const bool native = integ::isNative(ef);
     const std::string drawn = native ? nativeSize() : val("render");
     const gsmode::Size crt = gsOn ? chosen43() : gsmode::Size{};   /* (v1.91) */
-    const std::string sizes = native ? plainSize(crt.valid() ? drawnOn(drawn, crt, jid) : drawn) : crt.valid() ? plainSize(drawnOn(drawn, crt, jid)) + " → " + plainSize(upscaledOn(drawn, crt, jid)) : gsOn || conMako ? sizeName(val("render")) + " → " + sizeName(val("salida")) : std::string();
+    const std::string sizes = native ? std::string() : crt.valid() ? plainSize(drawnOn(drawn, crt, jid)) + " → " + plainSize(upscaledOn(drawn, crt, jid)) : gsOn || conMako ? sizeName(val("render")) + " → " + sizeName(val("salida")) : std::string();
     Hud::ItemPanel se;
     se.tipo = Hud::ItemPanel::Seccion, se.rotulo = idioma::tr("RESOLUCIÓN"), se.plegable = true;
     se.valor = seccionesAbiertas().count("integ-reescalado") > 0;
@@ -1937,7 +1936,11 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     if (r.estadosOpc[3])
       r.ayudas[3] = mako::instalado() ? idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).") : idioma::tr("Con MAKO: hace falta tener MAKO instalado.");
     if (se.valor) pon(r, "integ:reescalar");
-    if (se.valor && (gsOn || conMako)) {
+    /* (1.98) Rodolfo: «aqui en resolucion, no es la del juego, es a la que quieres escalar, si gustas separa una seccion para la del juego».
+       Here, the one it is upscaled to; the game's, in a section of its own below. With «Gamescope nativo», no size at all */
+    const bool sized = se.valor && (gsOn || conMako) && !native;
+    std::function<void()> gameSection;
+    if (sized) {
       auto sizeRow = [&](const char *key, const std::string &label, const std::vector<std::string> &choices, const std::string &help) {
         Hud::ItemPanel x;
         x.tipo = Hud::ItemPanel::Opciones, x.rotulo = label, x.elegido = -1, x.propio = propio(key), x.ayuda = help;
@@ -1979,15 +1982,29 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
         pr.elegido = (int)aspect::of(jid).choice, pr.propio = !jid.empty() && own != kept.end() && own->second.choice != aspect::kAuto;
         pon(pr, "integ:proporcion");
       }
-      sizeRow("render", idioma::tr("Resolución del juego"), gameSizes(ef, crt, jid, conGs, conMako), idioma::tr("A la que dibuja el juego"));
-      /* only with more than one to choose from: the screen's and the one it carries. (v1.91) On a 4:3 one the game always fills the mode that
-         is set, and what the line says is for the others */
-      const std::vector<std::string> outs = outputSizes(val("salida"));
-      if (outs.size() > 1 && !crt.valid() && !native) sizeRow("salida", idioma::tr("Resolución final"), outs, idioma::tr("La de la pantalla a la que va el juego"));
+      /* the screen's sizes and the one the line carries. (v1.91) On a 4:3 one the game always fills the mode that is set (what the line says
+         is for the others): there it is the mode in the shape above, to be seen and not chosen */
+      if (crt.valid()) {
+        Hud::ItemPanel to;
+        to.tipo = Hud::ItemPanel::Opciones, to.rotulo = idioma::tr("Resolución a la que se reescala"), to.elegido = 0;
+        to.opciones = {plainSize(upscaledOn(drawn, crt, jid))};
+        to.ayuda = idioma::trf("El modo del monitor ({}) en la proporción de arriba. El modo se cambia en la configuración de pantallas del sistema", {sizeText(textOf(crt))});
+        pon(to, "");
+      } else {
+        sizeRow("salida", idioma::tr("Resolución a la que se reescala"), outputSizes(val("salida")), idioma::tr("La de la pantalla a la que va el juego"));
+      }
+      gameSection = [&, sizeRow]() {
+        Hud::ItemPanel gs;
+        gs.tipo = Hud::ItemPanel::Seccion, gs.rotulo = idioma::tr("RESOLUCIÓN DEL JUEGO");
+        gs.nota = plainSize(crt.valid() ? drawnOn(drawn, crt, jid) : drawn);
+        pon(gs, "");
+        sizeRow("render", idioma::tr("El juego dibuja a"), gameSizes(ef, crt, jid, conGs, conMako),
+                idioma::tr(conMako ? "MAKO la sube a la de arriba" : "Gamescope la sube a la de arriba"));
+      };
     }
     if (!se.valor) {
       /* folded */
-    } else if (conGs) {
+    } else if (conGs && !native) {
       Hud::ItemPanel f;
       f.tipo = Hud::ItemPanel::Opciones, f.rotulo = idioma::tr("Filtro"), f.opciones = {"FSR", "NIS"};
       f.ayudas = {"AMD FidelityFX Super Resolution 1.0 · -F fsr", "NVIDIA Image Scaling · -F nis"};
@@ -2035,6 +2052,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
         pon(es, "integ:escala");
       }
     }
+    if (gameSection) gameSection();
   }
 
   /* PARAMETERS: each layer's variables; off, without the =1 (Rodolfo: «les quitas el =1 si no lo activan») */
