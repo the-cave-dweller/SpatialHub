@@ -51,6 +51,9 @@ struct Axis {
 struct Device {
   int fd = -1;
   bool writable = false, taken = false, takeFailed = false;
+  bool rumble = false;
+  int rumbleEffect = -1;
+  double activity = -1.0;
   bool xboxOrder = false;   /* xpad (and Steam's copy of an Xbox pad) give X and Y the other way round from the spec's north and west */
   bool effectsShortcut = false;
   std::string path, name;
@@ -59,6 +62,17 @@ struct Device {
   bool triggersAnalog = false;   /* ABS_Z / ABS_RZ are the triggers when there is a right stick (ABS_RX); otherwise they may be it */
   int stick = -1;
   bool lt = false, rt = false;
+
+  float pressure(pad::Button button) const {
+    if (button == pad::LT && triggersAnalog && z.has) return z.travel();
+    if (button == pad::RT && triggersAnalog && rz.has) return rz.travel();
+    if (key[button] || stick == button) return 1.0f;
+    if (button == pad::Up) return hatY.has && hatY.value < 0;
+    if (button == pad::Down) return hatY.has && hatY.value > 0;
+    if (button == pad::Left) return hatX.has && hatX.value < 0;
+    if (button == pad::Right) return hatX.has && hatX.value > 0;
+    return 0.0f;
+  }
 
   /* the logical buttons from what was read (into the union) */
   void addTo(bool down[pad::kButtons], bool stickArrows) {
@@ -84,13 +98,13 @@ struct Device {
   }
 };
 
-/* the evdev code of each logical button; with `east`, A and B swap. Y is always the top one: the spec says BTN_NORTH (hid-playstation's
+/* the evdev code of each physical button. Y is always the top one: the spec says BTN_NORTH (hid-playstation's
    triangle, hid-nintendo's X), but xpad sends the Xbox X as BTN_X and Y as BTN_Y, which are the same codes the other way round */
-int buttonOf(int code, bool east, const Device &device) {
+int buttonOf(int code, const Device &device) {
   switch (code) {
     case KEY_RECORD: return device.effectsShortcut ? pad::Effects : -1;
-    case BTN_SOUTH: return east ? pad::B : pad::A;
-    case BTN_EAST: return east ? pad::A : pad::B;
+    case BTN_SOUTH: return pad::A;
+    case BTN_EAST: return pad::B;
     case BTN_NORTH: return device.xboxOrder ? pad::X : pad::Y;
     case BTN_WEST: return device.xboxOrder ? pad::Y : pad::X;
     case BTN_TL: return pad::LB;
@@ -121,8 +135,13 @@ struct Gamepads::Impl {
   bool stickArrows = true;   /* (2.0) the left stick is also the arrows (false: it is the pointer; the d-pad alone is) */
   std::vector<Device> devs;
   pad::Edges edges;
+  pad::Bindings bindings;
   double nextScan = -1.0;
   bool grabbed = false, east = false, fresh = false;
+
+  auto activeDevice() {
+    return std::max_element(devs.begin(), devs.end(), [](const Device &a, const Device &b) { return a.activity < b.activity; });
+  }
 
   /* what the device holds now (on opening, and after the kernel dropped events: SYN_DROPPED) */
   void sync(Device &v) {
@@ -130,7 +149,7 @@ struct Gamepads::Impl {
     if (ioctl(v.fd, EVIOCGKEY(sizeof keys), keys) >= 0) {
       for (bool &k : v.key) k = false;
       for (int code = KEY_RECORD; code <= BTN_DPAD_RIGHT; code++) {
-        const int b = buttonOf(code, east, v);
+        const int b = buttonOf(code, v);
         if (b >= 0 && ((keys[code / (8 * sizeof(long))] >> (code % (8 * sizeof(long)))) & 1ul)) v.key[b] = true;
       }
     }
@@ -163,6 +182,10 @@ struct Gamepads::Impl {
       v.writable = v.fd >= 0;
       if (v.fd < 0) v.fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
       if (v.fd < 0) continue;   /* not ours (no uaccess): quietly, it is tried again on the next look */
+      constexpr int wordBits = 8 * sizeof(unsigned long);
+      unsigned long forceFeedback[FF_MAX / wordBits + 1] = {};
+      if (v.writable && ioctl(v.fd, EVIOCGBIT(EV_FF, sizeof forceFeedback), forceFeedback) >= 0)
+        v.rumble = (forceFeedback[FF_RUMBLE / wordBits] & (1ul << (FF_RUMBLE % wordBits))) != 0;
       input_id identity{};
       if (ioctl(v.fd, EVIOCGID, &identity) == 0)
         v.effectsShortcut = identity.bustype == BUS_USB && identity.vendor == 0x0e6f && identity.product == 0x0302;
@@ -235,8 +258,10 @@ struct Gamepads::Impl {
 
   /* the union of all of them, as they are now */
   void unite(bool down[pad::kButtons]) {
-    for (int b = 0; b < pad::kButtons; b++) down[b] = false;
-    for (Device &v : devs) v.addTo(down, stickArrows);
+    bool raw[pad::kButtons] = {};
+    for (Device &v : devs) v.addTo(raw, stickArrows);
+    for (int b = 0; b < pad::kButtons; ++b) down[b] = raw[bindings.input[b]];
+    if (east) std::swap(down[pad::A], down[pad::B]);
   }
 
   /* what came from one; each report (SYN_REPORT) is a step of the presses: a press and its release read together are both seen */
@@ -257,13 +282,19 @@ struct Gamepads::Impl {
           unite(down);
           edges.step(down, now, out);
         } else if (e.type == EV_KEY) {
-          const int b = buttonOf(e.code, east, v);
-          if (b >= 0 && e.value != 2) v.key[b] = e.value != 0;
+          const int b = buttonOf(e.code, v);
+          if (b >= 0 && e.value != 2 && v.key[b] != (e.value != 0)) {
+            v.key[b] = e.value != 0;
+            v.activity = now;
+          }
         } else if (e.type == EV_ABS) {
           Axis *a = e.code == ABS_X ? &v.x : e.code == ABS_Y ? &v.y : e.code == ABS_HAT0X ? &v.hatX : e.code == ABS_HAT0Y ? &v.hatY
                     : e.code == ABS_Z && v.triggersAnalog ? &v.z : e.code == ABS_RZ && v.triggersAnalog ? &v.rz
                     : e.code == ABS_RX ? &v.rx : e.code == ABS_RY ? &v.ry : nullptr;
-          if (a) a->value = e.value;
+          if (a) {
+            if (std::abs(e.value - a->value) > (a->max - a->min) / 32) v.activity = now;
+            a->value = e.value;
+          }
         }
       }
     }
@@ -382,6 +413,44 @@ std::string Gamepads::names() const {
   return s;
 }
 
+pad::Snapshot Gamepads::snapshot() const {
+  const auto device = d->activeDevice();
+  if (device == d->devs.end()) return {};
+  pad::Snapshot result;
+  result.name = device->name;
+  result.rumble = device->rumble;
+  result.grabbed = device->taken;
+  result.lx = device->x.norm(), result.ly = device->y.norm();
+  result.rx = device->rx.norm(), result.ry = device->ry.norm();
+  for (int button = 0; button < pad::kButtons; ++button)
+    result.pressure[button] = device->pressure(static_cast<pad::Button>(button));
+  return result;
+}
+
+bool Gamepads::testRumble() {
+  const auto device = d->activeDevice();
+  if (device == d->devs.end() || !device->rumble) return false;
+  ff_effect effect{};
+  effect.type = FF_RUMBLE;
+  effect.id = device->rumbleEffect;
+  effect.replay.length = 400;
+  effect.u.rumble.strong_magnitude = 0x7800;
+  effect.u.rumble.weak_magnitude = 0x5000;
+  if (ioctl(device->fd, EVIOCSFF, &effect) < 0) return false;
+  device->rumbleEffect = effect.id;
+  input_event play{};
+  play.type = EV_FF;
+  play.code = static_cast<unsigned short>(effect.id);
+  play.value = 1;
+  return write(device->fd, &play, sizeof play) == sizeof play;
+}
+
+void Gamepads::setBindings(const pad::Bindings &bindings) {
+  if (d->bindings.input != bindings.input && idle()) d->bindings = bindings;
+}
+
+const pad::Bindings &Gamepads::bindings() const { return d->bindings; }
+
 void Gamepads::rightStick(float *x, float *y) const {
   float bx = 0.0f, by = 0.0f;
   for (const Device &v : d->devs) {
@@ -407,14 +476,12 @@ void Gamepads::leftStick(float *x, float *y) const {
 void Gamepads::triggers(float *lt, float *rt) const {
   float l = 0.0f, r = 0.0f;
   for (const Device &v : d->devs) {
-    l = std::max(l, v.triggersAnalog && v.z.has ? v.z.travel() : v.key[pad::LT] ? 1.0f : 0.0f);
-    r = std::max(r, v.triggersAnalog && v.rz.has ? v.rz.travel() : v.key[pad::RT] ? 1.0f : 0.0f);
+    l = std::max(l, v.pressure(d->bindings.input[pad::LT]));
+    r = std::max(r, v.pressure(d->bindings.input[pad::RT]));
   }
   *lt = l, *rt = r;
 }
 
 void Gamepads::confirmEast(bool on) {
-  if (on == d->east) return;
   d->east = on;
-  for (Device &v : d->devs) d->sync(v);
 }

@@ -12,6 +12,7 @@
 #include "desk_mouse.h"   /* (2.0) and on the desktop it is the mouse */
 #include "virtual_input.h"
 #include "pad_keyboard_hud.h"   /* (2.0) the on-screen keyboard, for ctl hud */
+#include "pad_profiles.h"
 #include "cursor_theme.h"       /* (2.0) the hub's cursor on the desktop, with the controller */
 #include <condition_variable>
 #include <mutex>
@@ -4738,6 +4739,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().padDeskKeyboardUp = me[0] == '3';
     hud.state().padDeskVideo = me[0] == '4';
     hud.state().padGuideCollapsed = me[0] == '5';
+    hud.state().padGuideBindings = padprofiles::load()[hud.state().padDeskVideo ? padprofiles::Video : padprofiles::Desktop];
   }
   if (const char *depth = std::getenv("ODYSSEYVK_HUD_DEPTH_COMPACT")) {
     hud.state().compactDepthCard = true;
@@ -4871,7 +4873,20 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *pn = std::getenv("ODYSSEYVK_HUD_PANEL")) {
     hud.state().ask = false;
     hud.state().panel = true;
-    hud.state().pestana = std::max(0, std::min(6, std::atoi(pn)));   /* (v1.18) 4 = FG, 5 = effects */
+    hud.state().pestana = std::clamp(std::atoi(pn), 0, panellayout::kGamepadTab);
+    if (hud.state().pestana == panellayout::kGamepadTab) {
+      hud.state().gamepadTab = true;
+      hud.state().gamepadProfile = padprofiles::Video;
+      hud.state().gamepadBindings = padprofiles::load()[padprofiles::Video];
+      hud.state().gamepadSnapshot.name = "PDP Afterglow Wave";
+      hud.state().gamepadSnapshot.rumble = true;
+      hud.state().gamepadSnapshot.grabbed = true;
+      hud.state().gamepadSnapshot.pressure[pad::A] = 1.0f;
+      hud.state().gamepadSnapshot.pressure[pad::Right] = 1.0f;
+      hud.state().gamepadSnapshot.pressure[pad::RT] = 0.68f;
+      hud.state().gamepadSnapshot.lx = -0.52f;
+      hud.state().gamepadSnapshot.ry = 0.78f;
+    }
     std::vector<std::string> ids;
     /* ODYSSEYVK_HUD_CAPTURA=3d (v1.09): that shortcut waiting for its new combination */
     std::string pieCaptura;
@@ -4995,7 +5010,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().pestanaGris[5] = true;
     }
     /* (2.0) Fondos is seen at once: there it says nothing (Rodolfo: «si los muestra en tiempo real no aplica el mensaje de se aplica en el sig video») */
-    hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 ? std::string() : std::string(idioma::tr("se aplica desde el siguiente vídeo"));
+    hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 || hud.state().gamepadTab ?
+        std::string() : std::string(idioma::tr("se aplica desde el siguiente vídeo"));
     hud.state().version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
     if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co);
     /* ODYSSEYVK_HUD_COPIADO=1 (v1.14): the Copiar button of Juegos' footer just clicked («Copiado») */
@@ -5441,7 +5457,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
                 (double)bw, (double)bh, (double)bx, (double)by, (double)hud.scale(), cerrar, pestanas[0], pestanas[1],
                 pestanas[2], pestanas[3], pestanas[4]);
     static const char *kTipo[] = {"seccion", "interruptor", "opciones", "deslizador", "fila", "juego",
-                                  "nota",    "boton",       "info",     "atajo",      "texto", "linea", "desplegable"};
+                                  "nota",    "boton",       "info",     "atajo",      "texto", "linea", "desplegable",
+                                  "escena", "gamepad"};
     for (size_t i = 0; i < porFila.size(); i++) {
       const Hud::ItemPanel &it = hud.state().items[i];
       const Cuenta &c = porFila[i];
@@ -7267,6 +7284,8 @@ struct PadDesk {
     /* ⊙ + Y over a game: the controller is the keyboard's (taken from the game) until it hides and nothing is held */
     bool kbGame = false;
     double kbAsked = -1.0;
+    padprofiles::Profiles gamepadProfiles;
+    double readGamepadProfilesAt = -1.0;
     auto clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     double last = clock();
     while (!stop) {
@@ -7287,6 +7306,12 @@ struct PadDesk {
       last = now;
       kb.step(now);
       kbLinked = kb.linked(), kbShown = kb.shown();
+      if (now >= readGamepadProfilesAt) {
+        gamepadProfiles = padprofiles::load();
+        readGamepadProfilesAt = now + 1.0;
+      }
+      pads->setBindings(mouse && !gameInput && !kb.shown() && !kbGame ?
+          gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop] : pad::Bindings());
       std::vector<pad::Event> evs;
       pads->poll(now, evs);
       if (!evs.empty() && elsewhere) {
@@ -7544,6 +7569,7 @@ struct DeskCursor {
    else is used (a mouse, a keyboard: the compositor counts activity that this mouse did not send) or after 45 s without it */
 struct PadDeskHints {
   std::unique_ptr<Overlay> hints;
+  padprofiles::Profiles gamepadProfiles;
   std::string guideOutput;
   IdleWatch idleW;
   bool idleTried = false, idleOk = false, withKeyboard = false, keyboardWasUp = false, wasIdle = true, column = true, leadWas = false;
@@ -7593,6 +7619,7 @@ struct PadDeskHints {
     if (now - looked >= 2.0) {   /* `mando_columna = no` (the Mando tile's menu): no column */
       looked = now;
       const auto conf = ajuste::leerServeConf();
+      gamepadProfiles = padprofiles::fromSettings(conf);
       const auto it = conf.find("mando_columna");
       column = it == conf.end() || (it->second != "no" && it->second != "0");
       const auto mc = conf.find("mando_cursor"), c3 = conf.find("cursor_3d");
@@ -7628,6 +7655,7 @@ struct PadDeskHints {
       showUntil = wasOpen ? now : std::numeric_limits<double>::infinity();
     const bool show = lead && column;
     const bool keyboard = pd.kbLinked, keyboardUp = pd.kbShown, video = pd.video;
+    const pad::Bindings &bindings = gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop];
     const bool hideRows = now >= showUntil;
     if (hints && guideOutput != screen) hints.reset();
     if (show && !hints) {
@@ -7640,11 +7668,14 @@ struct PadDeskHints {
         std::fflush(stdout);
         return;
       }
+      hints->hud().state().padGuideBindings = bindings;
       hints->showPadHints(keyboard, keyboardUp, video, hideRows);
       guideOutput = screen;
     } else if (!show) {
       hints.reset();
-    } else if (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || hideRows != collapsed) {
+    } else if (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || hideRows != collapsed ||
+               hints->hud().state().padGuideBindings.input != bindings.input) {
+      hints->hud().state().padGuideBindings = bindings;
       hints->showPadHints(keyboard, keyboardUp, video, hideRows);
     }
     withKeyboard = keyboard;

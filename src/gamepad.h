@@ -21,6 +21,7 @@
    direction. `Gamepads` (src/linux/gamepad.cpp) reads the devices. tools/prueba_gamepad.cpp tests the pure part. */
 #pragma once
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,6 +31,38 @@ namespace pad {
 /* The buttons by their place, with the Xbox names: A is the bottom one of the four, B the right one (the physical X and Y are
    not told apart: xpad and hid-playstation give their codes the other way round, so nothing important hangs on them) */
 enum Button { A, B, X, Y, LB, RB, LT, RT, View, Menu, Guide, L3, R3, Up, Down, Left, Right, Effects, kButtons };
+
+struct Bindings {
+  std::array<Button, kButtons> input{};
+
+  Bindings() {
+    for (int button = 0; button < kButtons; ++button) input[button] = static_cast<Button>(button);
+  }
+
+  static bool reserved(int button) { return button == Guide || button == Effects; }
+
+  void bind(Button action, Button button) {
+    if (reserved(action) || reserved(button)) return;
+    for (Button &assigned : input) {
+      if (assigned != button) continue;
+      assigned = input[action];
+      input[action] = button;
+      return;
+    }
+  }
+};
+
+struct Snapshot {
+  std::string name;
+  std::array<float, kButtons> pressure{};
+  float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
+  bool rumble = false, grabbed = false;
+
+  bool operator==(const Snapshot &b) const {
+    return name == b.name && pressure == b.pressure && lx == b.lx && ly == b.ly && rx == b.rx && ry == b.ry &&
+        rumble == b.rumble && grabbed == b.grabbed;
+  }
+};
 
 struct Event {
   Button button;
@@ -205,6 +238,10 @@ public:
   bool idle() const;
   int count() const;
   std::string names() const;
+  pad::Snapshot snapshot() const;
+  bool testRumble();
+  void setBindings(const pad::Bindings &bindings);
+  const pad::Bindings &bindings() const;
   /* the confirming button on the right one (B), the Nintendo way: A and B swap */
   void confirmEast(bool on);
   /* the right stick of the controller leaning it most, -1..1 (x to the right, y down) */

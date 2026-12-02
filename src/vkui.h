@@ -14,6 +14,8 @@
 #ifndef ODYSSEY_VKUI_H
 #define ODYSSEY_VKUI_H
 
+#include "gamepad.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <memory>
@@ -61,7 +63,7 @@ public:
        set one (-1 = none) */
     /* Escena (2.0): a drawing of the desktop in 3D, `frac` = how far apart its windows are (0..2), `valor` = it follows the mouse as the
        desktop follows the head (as much as `elegido` says, in percent), `fondo` = its wallpaper (desk3d::Backdrop) */
-    enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable, Escena };
+    enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable, Escena, GamepadTest };
     Tipo tipo = Nota;
     std::string rotulo, nota;
     std::string valorTexto;          /* on the right: the slider's number, a row's mode... */
@@ -202,6 +204,11 @@ public:
     int pageFrom = -1;
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
+    bool gamepadTab = false, gamepadTesting = false;
+    int gamepadProfile = 0, gamepadAction = pad::A;
+    pad::Bindings gamepadBindings;
+    pad::Bindings padGuideBindings;
+    pad::Snapshot gamepadSnapshot;
     /* (1.98) Juegos: the stores that have games (Steam, Heroic, Lutris, Faugus), with their icon next to the tab's title, and the one
        seen alone (its place here; -1 = all of them, mixed in one list) */
     struct Store {
@@ -1081,6 +1088,9 @@ private:
   Rect p2dCerrar_, p2dEfectos_, p2dRend_, p2dFg_, p2dFgMenos_, p2dFgMas_;   /* (v1.18) the pill without 3D */
   void dibujaPastilla2D(int vw, const float accent[3], const float ink[4], const float dim[4]);
   void drawCrtRefresh(const float ink[4]);
+  void drawGamepadTest(Rect area);
+  std::string padGuideButton(pad::Button button) const;
+  std::string padGuideDirections() const;
   Rect btnPre_[3];   /* the presets of the bolt's menu */
   /* the bolt's button on the pill, its dropped menu and the tracks of its four sliders */
   Rect btnRayo_, menuRend_, rendTrack_[4], rendFila_[4];

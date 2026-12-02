@@ -26,6 +26,7 @@
 #include "preferencias.h"
 #include "accounts.h"   /* (1.98) */
 #include "panel_layout.h"
+#include "pad_profiles.h"
 #include "pantallas.h"
 #include "hdr_eyes.h"
 #include "handover.h"
@@ -135,7 +136,7 @@ int cmdAjustes(int argc, char **argv) {
     }
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
-    else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::max(0, std::min(6, std::atoi(argv[++i])));   /* (2.2) Fondos (6) too: it came back as Efectos */
+    else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, panellayout::kGamepadTab);
     else if (a == "--desde" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
   }
   std::signal(SIGTERM, alCerrarPanel);
@@ -222,6 +223,7 @@ int cmdAjustes(int argc, char **argv) {
   monitor::Muestreo previewReadings;     /* (v1.38) for the box's preview next to that menu */
   long previewSeen = -1;
   Hud::State &st = ov.hud().state();
+  st.gamepadTab = fromPad;
   prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
   /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
   st.pestanaInicio = pestanaInicio();
@@ -283,7 +285,10 @@ int cmdAjustes(int argc, char **argv) {
   std::string juegoActual;
   bool sobreVideoPanel = false;   /* (v1.18) a session without a game underneath: a video (tab 2 is its upscaling) */
   bool wideFilled = false;   /* (v1.89) the rows were put for a wide screen */
+  auto gamepadProfiles = padprofiles::load();
   auto rellenar = [&] {
+    if (st.pestana == panellayout::kGamepadTab) st.gamepadBindings = gamepadProfiles[st.gamepadProfile];
+    else st.gamepadTesting = false;
     /* (v1.16) the open drop-down is looked for again by the head of its id («lista:red»): when remaking, the rows may
        change place (and its options, order: a downloaded network) */
     std::string cabezaDesp;
@@ -594,6 +599,11 @@ int cmdAjustes(int argc, char **argv) {
     pads->confirmEast(prefs::leer().mandoDerecha);
   }
   bool padHere = false, padPointer = false, padGiveIdle = false, padPointerDown = false;   /* padPointerDown: A held on the pointer (a drag) */   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the left stick moved the mouse pointer last (A clicks under it) */
+  const auto padView = sobreVideoPanel ? padprofiles::Video :
+      (!juegoUuid.empty() || !juegoActual.empty() || gameEffectsPage) ? padprofiles::Game : padprofiles::Desktop;
+  st.gamepadProfile = padView;
+  bool waitForTestRelease = false;
+  double testBackAt = -1.0;
   double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0, padPullAt = -1.0;
   bool previewMoved = false;
   auto savePreviewSplit = [&] {
@@ -679,6 +689,10 @@ int cmdAjustes(int argc, char **argv) {
     if (!pads || padHere == on) return;
     padHere = on;
     st.pad = on, st.padHead = false;
+    if (on && !st.gamepadTab) {
+      st.gamepadTab = true;
+      rellenar();
+    }
     st.padConfirmEast = prefs::leer().mandoDerecha;
     if (on) ov.hud().padHome(), ov.touch(), padTouched = ov.lastTouch();
     ov.cursorHidden(on);   /* (Rodolfo: «en el segundo monitor seguia mostrando el cursor normal aparte del de gamepad») */
@@ -1059,12 +1073,49 @@ int cmdAjustes(int argc, char **argv) {
       if (tPad - padLooked >= 2.0) {   /* the setting, changed in this same panel */
         padLooked = tPad;
         if (!prefs::leer().mando) padEngage(false, "the controller mode was turned off"), pads.reset();
-        else pads->confirmEast(prefs::leer().mandoDerecha), st.padConfirmEast = prefs::leer().mandoDerecha;
+        else {
+          pads->confirmEast(prefs::leer().mandoDerecha);
+          st.padConfirmEast = prefs::leer().mandoDerecha;
+          gamepadProfiles = padprofiles::load();
+        }
       }
     }
     if (pads) {
       std::vector<pad::Event> evs;
-      pads->poll(reloj(), evs);
+      const double now = reloj();
+      const bool gamepadPage = st.pestana == panellayout::kGamepadTab;
+      pads->setBindings(gamepadPage ? pad::Bindings() : gamepadProfiles[padView]);
+      if (st.padGuideBindings.input != pads->bindings().input) {
+        st.padGuideBindings = pads->bindings();
+        repintar = true;
+      }
+      pads->poll(now, evs);
+      const bool testing = st.gamepadTesting || waitForTestRelease;
+      if (gamepadPage) {
+        const pad::Snapshot sample = pads->snapshot();
+        if (!(sample == st.gamepadSnapshot)) {
+          const bool deviceChanged = st.gamepadSnapshot.name != sample.name || st.gamepadSnapshot.rumble != sample.rumble ||
+              st.gamepadSnapshot.grabbed != sample.grabbed;
+          st.gamepadSnapshot = sample;
+          if (deviceChanged) rellenar();
+          repintar = true;
+        }
+        if (st.gamepadTesting) {
+          if (!sample.pressure[pad::B]) testBackAt = -1.0;
+          else if (testBackAt < 0.0) testBackAt = now;
+          if (!sample.grabbed || (testBackAt >= 0.0 && now - testBackAt >= 0.75)) {
+            st.gamepadTesting = false;
+            waitForTestRelease = true;
+            testBackAt = -1.0;
+            rellenar();
+            repintar = true;
+          }
+        }
+      }
+      if (testing) {
+        evs.clear();
+        if (waitForTestRelease && pads->idle()) waitForTestRelease = false;
+      }
       /* the mouse or the keyboard were used: the ring (and the stick's pointer) step aside until the controller is touched again */
       if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001)
         st.pad = st.padPointer = false, st.padHead = false, padPointer = false, repintar = true, ov.cursorHidden(false);
@@ -1174,7 +1225,7 @@ int cmdAjustes(int argc, char **argv) {
           if (textImage({name, where}, 0.8f * bw * k, img.rgba, &img.w, &img.h)) ov.carouselLabel(img);
         }
       }
-      if (padHere && !padGiveIdle && (st.pad || st.padPointer) && !ov.carouselShown()) {
+      if (padHere && !testing && !padGiveIdle && (st.pad || st.padPointer) && !ov.carouselShown()) {
         float lt = 0.0f, rt = 0.0f;
         pads->triggers(&lt, &rt);
         const double tPull = reloj(), dtPull = padPullAt >= 0.0 ? std::min(0.05, tPull - padPullAt) : 0.0;
@@ -1203,7 +1254,7 @@ int cmdAjustes(int argc, char **argv) {
       } else {
         padPullAt = -1.0;
       }
-      if (padHere && !padGiveIdle && !ov.carouselShown()) {
+      if (padHere && !testing && !padGiveIdle && !ov.carouselShown()) {
         float rx = 0.0f, ry = 0.0f;
         pads->leftStick(&rx, &ry);
         const double tStick = reloj(), dt = padStickAt >= 0.0 ? std::min(0.05, tStick - padStickAt) : 0.0;
@@ -1956,7 +2007,41 @@ int cmdAjustes(int argc, char **argv) {
             else subA = k;
           }
         }
-        if (seguir && id == "wall:monitor") {
+        if (seguir && id.rfind("gamepad:", 0) == 0) {
+          const auto &buttons = padprofiles::kRemappable;
+          if (id == "gamepad:profile" && subA >= 0 && subA < padprofiles::kViews) {
+            st.gamepadProfile = subA;
+          } else if (id == "gamepad:action" && subA >= 0 && (size_t)subA < buttons.size()) {
+            st.gamepadAction = buttons[subA];
+          } else if (id == "gamepad:test" && pads) {
+            st.gamepadTesting = !st.gamepadTesting;
+            waitForTestRelease = !st.gamepadTesting;
+            testBackAt = -1.0;
+            guideTap = {};
+            if (padPointerDown) {
+              ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
+              padPointerDown = false;
+            }
+          } else if (id == "gamepad:rumble" && pads) {
+            st.pie = pads->testRumble() ? idioma::tr("Vibración enviada") : idioma::tr("No se pudo iniciar la vibración");
+          } else if (id == "gamepad:reset" || (id == "gamepad:binding" && subA >= 0 && (size_t)subA < buttons.size())) {
+            const auto profile = static_cast<padprofiles::View>(st.gamepadProfile);
+            pad::Bindings mapping;
+            if (id == "gamepad:binding") {
+              mapping = gamepadProfiles[profile];
+              mapping.bind(static_cast<pad::Button>(st.gamepadAction), buttons[subA]);
+            }
+            std::string error;
+            if (padprofiles::save(profile, mapping, &error)) {
+              gamepadProfiles[profile] = mapping;
+              st.pie = idioma::tr("Perfil guardado");
+            } else {
+              st.pie = idioma::trf("no se pudo guardar: {}", {error});
+            }
+          }
+          rellenar();
+          repintar = true;
+        } else if (seguir && id == "wall:monitor") {
           /* (2.2) Fondos' «Monitor» row, in its column, where the top bar is not in sight: what clicking that screen there does */
           Overlay::Golpe gg = g;
           gg.tipo = (int)Hud::HitPanelPantalla, gg.item = -1, gg.sub = subA;
