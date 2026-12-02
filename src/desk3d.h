@@ -35,7 +35,7 @@ struct Window {
   std::string uuid;
   int x = 0, y = 0, w = 0, h = 0;
   bool active = false, above = false;   /* it has the focus; it is always on top (it stays on the plane) */
-  bool dodges = false;   /* (2.0) a Plasma panel that hides when a window overlaps it («dodge windows»): only on the plane while none does */
+  bool dodges = false;   /* a Plasma panel configured to hide when a window overlaps it */
 };
 
 /* ---- the screens ---- */
@@ -264,6 +264,35 @@ inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int
     for (int y = y0; y < y1; y++) {
       std::fill(map.begin() + (long)y * mw + x0, map.begin() + (long)y * mw + x1, v);
       if (top) std::fill(top->begin() + (long)y * mw + x0, top->begin() + (long)y * mw + x1, (uint8_t)std::min<size_t>(255, i + 1));
+    }
+  }
+}
+
+/* Plasma can still draw a dodge panel over a window. Pin its footprint after the window and video depth passes,
+   and ease back to their depth around it so a hidden panel leaves no sharp cut through the underlying window. */
+inline void stabilizeDodgePanels(const std::vector<Window> &panels, const Display &screen, int mw, int mh, std::vector<uint8_t> &map) {
+  if (screen.w <= 0 || screen.h <= 0 || mw <= 0 || mh <= 0 || map.size() != (size_t)mw * mh) return;
+  constexpr double reach = 48.0;   /* in logical desktop pixels */
+  const double sx = (double)screen.w / mw, sy = (double)screen.h / mh;
+  const int plane = (int)std::lround(255.0 * kPlane);
+  for (const Window &p : panels) {
+    if (!p.dodges || p.w <= 0 || p.h <= 0 || areaOn(p, screen) <= 0.0) continue;
+    /* Use the same outward rounding as paint() so the footprint also covers its outermost depth texels. */
+    const double left = sx * std::floor((p.x - screen.x - kOutline) / sx + 1e-6);
+    const double right = sx * std::ceil((p.x + p.w - screen.x + kOutline) / sx - 1e-6);
+    const double top = sy * std::floor((p.y - screen.y - kOutline) / sy + 1e-6);
+    const double bottom = sy * std::ceil((p.y + p.h - screen.y + kOutline) / sy - 1e-6);
+    const int x0 = std::max(0, (int)std::floor((left - reach) / sx)), x1 = std::min(mw, (int)std::ceil((right + reach) / sx));
+    const int y0 = std::max(0, (int)std::floor((top - reach) / sy)), y1 = std::min(mh, (int)std::ceil((bottom + reach) / sy));
+    for (int y = y0; y < y1; y++) {
+      const double py = (y + 0.5) * sy, dy = std::max(top - py, py - bottom);
+      for (int x = x0; x < x1; x++) {
+        const double px = (x + 0.5) * sx, dx = std::max(left - px, px - right);
+        const double t = 1.0 - std::clamp(std::max(dx, dy) / reach, 0.0, 1.0);
+        const double blend = t * t * (3.0 - 2.0 * t);
+        uint8_t &depth = map[(size_t)y * mw + x];
+        depth = (uint8_t)std::lround(depth + (plane - depth) * blend);
+      }
     }
   }
 }

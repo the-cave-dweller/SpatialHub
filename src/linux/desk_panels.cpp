@@ -13,8 +13,8 @@ namespace desk3d {
 /* Plasma's panels are not in the window list (they are layers): where they are is asked of plasmashell. Those that are always in sight stay on
    the plane with what has the focus. (2.0) And those that «dodge windows», which is how Rodolfo's are: «make panels also be in the front
    position as the windows»; MEASURED on 1 Dec, his three (bottom 40, top 32 twice) are `dodgewindows` and none was counted, so they took the
-   wallpaper's depth. They go on the plane while no window overlaps them (then Plasma hides them). Those that hide by themselves (autohide),
-   not: most of the time they are not there */
+   wallpaper's depth. Full 3D keeps their footprint on the plane even during overlap because Plasma can keep drawing them.
+   Panels set to autohide are usually absent and excluded here. */
 std::vector<Window> panelsOn(const Display &screen) {
   std::vector<Window> out;
 #ifdef HAVE_SDBUS

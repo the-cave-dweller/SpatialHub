@@ -74,6 +74,23 @@ int main() {
   CHECK(px(100, 100) == (int)std::lround(255 * kPlane) && px(600, 100) == 0 && px(100, 400) == 0, "one that leaves the screen is cut");
   paint(out, o, 0, 0, 0, 0, 0, 0, m);
   CHECK(m.empty(), "without a screen, nothing");
+  {
+    const Display screen{"DP-4", true, 0, 0, 1920, 1080};
+    const Window panel{"panel bottom", 700, 1040, 500, 40, false, true, true};
+    const Window window{"behind", 440, 940, 440, 140};
+    Depths depth;
+    depth.now = {{window.uuid, kFirstBehind}, {panel.uuid, kPlane}};
+    const int plane = (int)std::lround(255 * kPlane), behind = (int)std::lround(255 * kFirstBehind);
+    paint({window}, depth, 0, 0, 1920, 1080, 192, 108, m);
+    stabilizeDodgePanels({panel}, screen, 192, 108, m);
+    CHECK(px(720, 1060) == plane && px(1100, 1060) == plane, "a dodge panel has one depth across a window and the wallpaper");
+    CHECK(px(720, 1010) > behind && px(720, 1010) < plane && px(720, 970) == behind && px(1300, 1060) == 0,
+          "a dodge panel eases into the nearby window and leaves distant pixels alone");
+    const auto overlap = m;
+    paint({window, panel}, depth, 0, 0, 1920, 1080, 192, 108, m);
+    stabilizeDodgePanels({panel}, screen, 192, 108, m);
+    CHECK(m == overlap, "the dodge panel depth stays steady when the visibility estimate changes");
+  }
   /* ---- only the 3D monitor ---- */
   {
     const Display flat{"DP-7", false, 1920, 0, 1600, 1200}, deep{"DP-4", true, 0, 0, 1920, 1080};
