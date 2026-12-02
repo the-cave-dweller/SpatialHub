@@ -1,10 +1,10 @@
 /* saver.cpp — see saver.h */
 #include "saver.h"
 
-#include "desk_session.h"
 #include "idle.h"
 #include "pantallas.h"
 #include "pipes.h"
+#include "saver_windows.h"
 #include "scene_pass.h"
 #include "toasters.h"
 #include "screensavers.h"
@@ -446,9 +446,9 @@ int cmdSaver(int argc, char **argv) {
     toasters::Flight flight;
     std::vector<meshes::Draw> parts;
     const bool isPipes = screensavers::folkOf(id) == 5;
-    desk3d::Session desk;
+    SaverWindows desk;
     const bool watching = !covers || (screensavers::folkOf(id) && !isPipes && !isToasters);
-    if (watching && !desk.start(output, std::string(), -1, &err, true)) std::fprintf(stderr, "[screensaver] without the windows: %s\n", err.c_str());
+    if (watching && !desk.start(output, &err)) std::fprintf(stderr, "[screensaver] without the windows: %s\n", err.c_str());
     desk.saver(screensavers::find(c.mode) ? id : std::string(), c.many, c.speed, covers);
     WallVideo vid;
     std::vector<uint8_t> px;
@@ -510,7 +510,7 @@ int cmdSaver(int argc, char **argv) {
       b.how[2] = desk.fullScreen() ? 0.0f : c.mode == screensavers::kX && c.file == "flyingtoasters" ? 2.0f : 1.0f;
       const std::vector<float> folk = watching ? desk.folk() : std::vector<float>();
       for (size_t k = 0; k < 24 * 4; k++) b.folk[k] = k < folk.size() ? folk[k] : (k % 4 == 2 ? -1.0f : 0.0f);
-      const std::vector<desk3d::Session::Box> boxes = watching && !covers ? desk.boxes() : std::vector<desk3d::Session::Box>();
+      const std::vector<SaverWindows::Box> boxes = watching && !covers ? desk.boxes() : std::vector<SaverWindows::Box>();
       const size_t from = boxes.size() > 32 ? boxes.size() - 32 : 0;   /* the ones on top */
       for (size_t k = from; k < boxes.size(); k++) {
         float *q = &b.box[(k - from) * 4];
