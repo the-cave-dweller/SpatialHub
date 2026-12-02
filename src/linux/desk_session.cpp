@@ -258,6 +258,7 @@ void Session::Impl::run() {
   double orderAt = -10.0, stackAt = -10.0, screensAt = -10.0, steppedAt = clockNow();
 #ifdef HAVE_CAPTURE
   double outputScale = 1.0;
+  bool revealNeedsUpdate = true, searchDeeperWas = false;
 #endif
   bool moving = true, again = true;
   std::vector<Window> panelsNow;
@@ -307,7 +308,9 @@ void Session::Impl::run() {
         if (o.x != screen.x || o.y != screen.y || o.w != screen.w || o.h != screen.h) geometryDirty = again = true;
         screen = {o.name, true, o.x, o.y, o.w, o.h};
 #ifdef HAVE_CAPTURE
-        outputScale = o.pw > 0 ? (double)o.pw / o.w : 1.0;
+        const double scale = o.pw > 0 ? (double)o.pw / o.w : 1.0;
+        revealNeedsUpdate = revealNeedsUpdate || geometryDirty || scale != outputScale;
+        outputScale = scale;
 #endif
       }
       gone = !there;
@@ -322,7 +325,7 @@ void Session::Impl::run() {
       if (bothSidesNow != bothSides) bothSidesNow = bothSides, geometryDirty = true;
     }
 #ifdef HAVE_CAPTURE
-    if (geometryArrived) setReveal(std::nullopt);
+    if (geometryArrived) setReveal(std::nullopt), revealNeedsUpdate = true;
 #endif
     // Apply drag geometry from the cached order. Poll the compositor for a new order when no geometry is queued.
     const bool refreshOrder = (dirty && now - orderAt > 0.010) || (!geometryDirty && now - orderAt > 0.2);
@@ -334,7 +337,7 @@ void Session::Impl::run() {
     const bool geometryDuringOrder = wm.takeGeometryChanged();
     geometryDirty = geometryDirty || geometryDuringOrder;
 #ifdef HAVE_CAPTURE
-    if (geometryDuringOrder && !geometryArrived) setReveal(std::nullopt);
+    if (geometryDuringOrder && !geometryArrived) setReveal(std::nullopt), revealNeedsUpdate = true;
 #endif
     if (refreshOrder || (geometryDirty && now - stackAt >= geometryInterval)) {
       stackAt = now, geometryDirty = false;
@@ -373,7 +376,11 @@ void Session::Impl::run() {
           if (!mayHide) next.push_back(p);
         }
         std::map<std::string, double> targets = places(next, backdropWas != kPlain || saverWas, bothSidesNow);
-        again = again || next != stack || targets != to;
+        const bool layoutChanged = next != stack || targets != to;
+        again = again || layoutChanged;
+#ifdef HAVE_CAPTURE
+        revealNeedsUpdate = revealNeedsUpdate || layoutChanged;
+#endif
         stack.swap(next);
         to.swap(targets);
       }
@@ -536,15 +543,24 @@ void Session::Impl::run() {
     flatNow += std::max(-dt / 0.25, std::min(dt / 0.12, flatGoal - flatNow));   /* flat at once, back more slowly */
     if (flatNow != flatWas) moving = true;
 #ifdef HAVE_CAPTURE
-    bool allowReveal;
+    bool allowReveal, searchDeeper;
     {
       std::lock_guard<std::mutex> g(lock);
       allowReveal = revealEnabled;
+      // Video wallpapers keep the same capture policy even before their neural depth becomes available.
+      searchDeeper = !videoBackdrop(backdrop);
     }
-    if (allowReveal && !full.load() && !hubOpen && !saverNow && !gone.load() && moves.loose.empty() && !depthsMoving && flatNow == 0.0)
-      setReveal(revealTarget(stack, screen, depths, outputScale));
-    else
+    if (allowReveal && !full.load() && !hubOpen && !saverNow && !gone.load() && !geometryDirty &&
+        moves.loose.empty() && !depthsMoving && flatNow == 0.0) {
+      if (revealNeedsUpdate || searchDeeper != searchDeeperWas) {
+        setReveal(revealTarget(stack, screen, depths, outputScale, searchDeeper));
+        revealNeedsUpdate = false;
+        searchDeeperWas = searchDeeper;
+      }
+    } else {
       setReveal(std::nullopt);
+      revealNeedsUpdate = true;
+    }
 #endif
     const double headNow = headSide.load();
     if (flatNow > 0.0 && std::fabs(headNow - headDrawn) > 0.01) moving = true;   /* (2.0) the card turns with the head */

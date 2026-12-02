@@ -20,14 +20,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - La rueda del mando en el escritorio y las opciones de Full 3D permiten mantener la aplicación activa en 2D. Una segunda pulsación recupera la regla habitual de 3D para esa aplicación sin reiniciar el hub. En Full 3D, la ventana excluida permanece en el plano de la pantalla.
 - En vídeos 3D, la rueda del mando alterna entre conversión 3D y vídeo dividido SBS con el mismo control de la pastilla.
 - «Ventanas delante y detrás» se activa de fábrica. Con cuatro o más ventanas, dos capas quedan delante y la siguiente queda fija en el plano de la pantalla. Las demás se desplazan con su propia profundidad hacia el fondo.
-- «Movimiento con la cabeza» llega al 250 % en Full 3D y amplía el recorrido por encima del 200 %.
+- «Movimiento con la cabeza» ofrece Ligero, Medio y Fuerte en Full 3D. Fuerte, el ajuste de la prueba al 200 %, viene de fábrica. Se conservan los valores guardados. El paralaje del modo Rendimiento se acerca al límite de forma gradual.
 - Al volver al escritorio 2D, el visor conserva el último cuadro mientras apaga el 3D del monitor. Los juegos que ya ocupan su pantalla de destino y los cierres confirmados pueden cambiar de modo antes.
 - Al pasar de 2D a 3D, el visor envía una imagen plana válida antes de activar la lente y el escalador del monitor. Al volver a 2D, usa la última imagen sin tramado si el compositor todavía puede mostrarla.
 - Las ventanas que el visor desplaza por debajo del vídeo recuperan su orden al cerrar la sesión, incluso si se reinicia el servicio.
 - El editor de Efectos de cada juego guarda sus perfiles en una biblioteca propia. Los perfiles generales se pueden cargar desde cualquier juego y los perfiles de vídeos conservan su biblioteca.
 - En el escritorio Full 3D, el paralaje vertical responde un poco más al movimiento de la cabeza y conserva su límite suave.
 - Full 3D mantiene los paneles de Plasma en el plano de la pantalla y acorta la transición alrededor de los paneles que esquivan ventanas para reducir la curva en los bordes cercanos.
-- Full 3D puede recuperar los píxeles de una ventana tapada cuando el paralaje descubre parte de ella a un lado, arriba o abajo. Usa una sola captura auxiliar de KWin, conserva en memoria las franjas necesarias y las descarta al mover o redimensionar las ventanas.
+- Full 3D puede recuperar los píxeles de una ventana tapada cuando el paralaje descubre parte de ella a un lado, arriba o abajo. Con un fondo fijo, elige la ventana con más borde aprovechable aunque haya otras encima. Usa una sola captura auxiliar de KWin y descarta las franjas al mover o redimensionar las ventanas. Los fondos de vídeo conservan su captura habitual.
 - Al arrastrar en Full 3D, el mapa de profundidad toma antes la geometría nueva. La consulta periódica de apilamiento espera mientras llegan cambios de posición.
 - Con «Fondo con relieve», el cálculo de profundidad usa la imagen original si coincide con el fondo visible. Así los iconos quedan fuera del cálculo del relieve del fondo.
 - Al mover la cabeza hacia un lado en Full 3D, los iconos y el texto pueden salir por el borde lateral sin comprimirse.

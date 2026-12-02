@@ -379,7 +379,6 @@ int g_verMezcla = -1;
 std::string textoVerMezcla(float f) { return std::to_string((int)std::lround(std::max(0.0f, std::min(1.0f, f)) * 100.0f)) + " %"; }
 std::string textoFantasma(float f) { return conDecimal(fantasmaDe(f) * 100.0, 1) + " %"; }
 std::string textoFull3d(float f) { return std::to_string((int)std::lround(f * (float)desk3d::kMost)) + " %"; }   /* (2.0) */
-std::string full3dHeadLabel(float f) { return std::to_string((int)std::lround(f * (float)desk3d::kMostHead)) + " %"; }
 std::string textoMezcla(float f) { return std::to_string((int)std::lround(mezclaDe(f) * 100.0)) + " %"; }
 std::string textoTopeCapa(float f) {
   const int n = topeCapaDe(f);
@@ -6257,12 +6256,13 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       dp.frac = (float)o.depth / (float)desk3d::kMost, dp.valorTexto = percent(o.depth), dp.textoFraccion = textoFull3d;
       dp.fracDefecto = o.depth == 100 ? -1.0f : 100.0f / (float)desk3d::kMost;
       pon(dp, "full3d_profundidad");
-      Hud::ItemPanel hd = dp;
+      Hud::ItemPanel hd;
+      hd.tipo = Hud::ItemPanel::Opciones, hd.lado = 2;
       hd.rotulo = idioma::tr("Movimiento con la cabeza");
-      hd.ayuda = idioma::tr(v.rastreo ? "Al moverte, lo que está detrás se desliza y asomas entre ventanas. 100 % es la geometría de verdad y 0 % lo deja quieto · se nota al momento"
+      hd.ayuda = idioma::tr(v.rastreo ? "Al mover la cabeza, las capas se deslizan y puedes asomarte entre ventanas. El ajuste se aplica al momento."
                                       : "Hace falta «Seguir la cabeza» (en Ajustes): sin ella no se sabe dónde estás");
-      hd.frac = (float)o.head / (float)desk3d::kMostHead, hd.valorTexto = percent(o.head), hd.textoFraccion = full3dHeadLabel;
-      hd.fracDefecto = o.head == 100 ? -1.0f : 100.0f / (float)desk3d::kMostHead;
+      hd.opciones = {idioma::tr("Apagado"), idioma::tr("Ligero"), idioma::tr("Medio"), idioma::tr("Fuerte")};
+      hd.elegido = desk3d::headLevel(o.head);
       pon(hd, "full3d_cabeza");
       Hud::ItemPanel vd;
       vd.tipo = Hud::ItemPanel::Interruptor, vd.lado = 2, vd.rotulo = idioma::tr("Profundidad en los vídeos");
@@ -6937,10 +6937,15 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id.rfind("full3d_app:", 0) == 0) return toggleDesktop3D(id.substr(11), aviso);
   if (id == "full3d_profundidad" || id == "full3d_cabeza" || id == "full3d_videos" || id == "full3d_capas_ambos_lados") {
     desk3d::Options o = v.full3dOptions;
-    const int limit = id == "full3d_cabeza" ? desk3d::kMostHead : desk3d::kMost;
-    const int value = (int)std::lround(std::clamp(frac, 0.0f, 1.0f) * limit);
+    if (id == "full3d_cabeza") {
+      if (sub < 0 || (size_t)sub >= std::size(desk3d::kHeadLevels)) return false;
+      o.head = desk3d::kHeadLevels[sub];
+      if (!fija(id, std::to_string(o.head))) return false;
+      avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});
+      return true;
+    }
+    const int value = (int)std::lround(std::clamp(frac, 0.0f, 1.0f) * desk3d::kMost);
     if (id == "full3d_profundidad") o.depth = value;
-    else if (id == "full3d_cabeza") o.head = value;
     else if (id == "full3d_videos") o.videos = !o.videos;
     else o.bothSides = !o.bothSides;
     avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});   /* at once, while dragging too */
