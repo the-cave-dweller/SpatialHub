@@ -28,7 +28,11 @@ jobs:
           if command -v pacman >/dev/null; then pacman -Syu --noconfirm --needed git bash
           elif command -v apt-get >/dev/null; then apt-get update && apt-get install -y git ca-certificates
           elif command -v dnf >/dev/null; then dnf install -y git
-          elif command -v zypper >/dev/null; then zypper --non-interactive install git bash
+          elif command -v zypper >/dev/null; then
+            zypper --non-interactive refresh || zypper --non-interactive refresh --force
+            # The rolling image and its repositories may be on different snapshots.
+            zypper --non-interactive dist-upgrade --allow-downgrade --no-recommends
+            zypper --non-interactive install git bash
           fi
 
       - uses: actions/checkout@v7
