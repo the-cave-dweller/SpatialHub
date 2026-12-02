@@ -294,6 +294,7 @@ struct Overlay::Impl {
 #endif
   bool warpPending = false;   /* (v1.59) */
   bool bigShown = true;
+  int styleShown = 1;   /* (2.0) the hub's or the controller's (Overlay::cursorStyle) */
   bool cursorOculto = false, pointerIn = false, colourSet = false, pulsePending = false;
   float colour[3] = {0.40f, 0.72f, 1.0f}, colourShown[3] = {-1.0f, -1.0f, -1.0f};
   double pulseFrom = -1.0, cursorAt = -1.0;
@@ -811,7 +812,8 @@ struct Overlay::Impl {
     double sc = elegido && elegido->anchoLog > 0 && elegido->anchoFis > 0 ? (double)elegido->anchoFis / elegido->anchoLog : escala;
     if (elegido && (elegido->transformacion & 1u) && elegido->altoLog > 0) sc = (double)elegido->anchoFis / elegido->altoLog;
     sc = std::max(1.0, std::min(4.0, sc));
-    const cursor3d::Image im = cursor3d::draw(cursor3d::sizeFor(tall), rgb, (float)pulse);
+    const cursor3d::Image im = Overlay::cursorStyle() == 2 ? cursor3d::drawDot(cursor3d::sizeFor(tall), rgb, (float)pulse)
+                                                           : cursor3d::draw(cursor3d::sizeFor(tall), rgb, (float)pulse);
     Bloque *b = nullptr;
     for (Bloque *k : cursorBlocks)
       if (k->libre && k->ancho == im.w && k->alto == im.h) b = k;
@@ -856,8 +858,8 @@ struct Overlay::Impl {
   /* the ring, while it opens, and the colour if the mode changed */
   void cursorTick() {
     if (!pointerIn || cursorOculto || cursorEsquina || cursorBarra || restMouse) return;
-    if (const bool big = Overlay::bigCursor(); big != bigShown) {   /* (v1.59) the setting was changed */
-      bigShown = big;
+    if (const int style = Overlay::cursorStyle(); style != styleShown) {   /* (v1.59) the setting was changed */
+      styleShown = style, bigShown = style != 0;
       ponCursor(serialPuntero);
       wl_display_flush(dpy);
     }
@@ -876,7 +878,7 @@ struct Overlay::Impl {
       wl_pointer_set_cursor(pointer, serial, nullptr, 0, 0);
       return;
     }
-    bigShown = Overlay::bigCursor();
+    styleShown = Overlay::cursorStyle(), bigShown = styleShown != 0;
     if (!forma && bigShown && putJewel(serial)) return;
 #ifdef HAVE_FRACTIONAL_SCALE
     if (cursorViewport) wp_viewport_set_destination(cursorViewport, -1, -1);
@@ -2854,9 +2856,11 @@ void Overlay::quitarVelo() {
 void Overlay::cursorToCentre() {
   if (d) d->warpPending = true;
 }
-bool Overlay::bigCursor() {
+bool Overlay::bigCursor() { return cursorStyle() != 0; }
+
+int Overlay::cursorStyle() {
   /* looked at once per second, and read again only if serve.conf changed */
-  static bool on = true;
+  static int on = 1;
   static double at = -10.0;
   static long long mark = -1;
   const double now = Impl::clockNow();
@@ -2869,7 +2873,7 @@ bool Overlay::bigCursor() {
       const auto conf = ajuste::leerServeConf();
       const auto it = conf.find("cursor_3d");
       const std::string v = it == conf.end() ? std::string() : strLower(it->second);
-      on = !(v == "no" || v == "0");
+      on = v == "no" || v == "0" ? 0 : v == "mando" ? 2 : 1;
     }
   }
   return on;

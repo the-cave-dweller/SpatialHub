@@ -86,6 +86,7 @@ public:
        painting (the panel's) paints them. */
     std::shared_ptr<const std::vector<uint8_t>> img;
     int imgW = 0, imgH = 0;
+    bool cursores = false;   /* (2.0) Opciones of the cursor: each one with its picture (the desktop's arrow, the hub's, the controller's round one) */
     std::string letter;      /* (v1.74) a Seccion of Juegos by name: its letter, which goes in the strip */
     bool favourite = false;  /* (v1.75) its star is lit */
     bool hidden = false;     /* (v1.74) a cover of the hidden ones: its eye brings it back */
@@ -950,6 +951,7 @@ private:
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   Rect icoAdelante_;   /* (1.98) and → */
   Rect icoShift_, icoBorrar_, icoIntro_, icoChevronIzq_, icoChevronDer_;   /* (2.0) the on-screen keyboard's keys */
+  Rect icoPuntero_, icoPunteroBorde_;   /* (2.0) the desktop's arrow and its edge, for the cursor's choice */
   float padGlyph(const std::string &glyph, float x, float cy, float g, bool draw = true);   /* (2.0) a controller button (A, LB, menu...): its width */
   Rect icoGlowLying_, icoGlowStanding_;   /* (1.98) the soft light of the edges' notices */
   float fgAlto_ = 0.0f;   /* (1.98) how tall the frame generation menu is, open or not */

@@ -98,6 +98,42 @@ inline Image draw(int size, const float rgb[3], float pulse = -1.0f) {
   return im;
 }
 
+/* (2.0) the controller's pointer (Hud::drawPadPointer's round one) as the mouse's, `cursor_3d = mando` (Rodolfo: «pon visualmente el del
+   sistema, el del hub y el del gamepad, para que el usuario elija»): a white disc with the colour's dot in its middle and a soft shadow,
+   `size` the hub cursor's (the disc is 0.42 of it), the point in its middle. `pulse` as draw()'s ring */
+inline Image drawDot(int size, const float rgb[3], float pulse = -1.0f) {
+  Image im;
+  const float d = std::max(14.0f, (float)size * 0.42f), r = d * 0.5f;
+  const float reach = pulse >= 0.0f ? r * 3.2f : r * 1.5f;
+  im.w = im.h = (((int)std::ceil(reach * 2.0f) + 11) / 12) * 12;
+  im.hotX = im.hotY = im.w / 2;
+  im.bgra.assign((size_t)im.w * (size_t)im.h * 4, 0);
+  const float ring = pulse >= 0.0f ? 1.0f - (1.0f - pulse) * (1.0f - pulse) * (1.0f - pulse) : 0.0f;
+  for (int iy = 0; iy < im.h; iy++)
+    for (int ix = 0; ix < im.w; ix++) {
+      const float x = (float)ix + 0.5f - (float)im.hotX, y = (float)iy + 0.5f - (float)im.hotY, q = std::sqrt(x * x + y * y);
+      float c[3] = {0.0f, 0.0f, 0.0f}, a = 0.0f;
+      auto over = [&](float cr, float cg, float cb, float k) {
+        k = std::max(0.0f, std::min(1.0f, k));
+        c[0] = cr * k + c[0] * (1.0f - k), c[1] = cg * k + c[1] * (1.0f - k), c[2] = cb * k + c[2] * (1.0f - k);
+        a = k + a * (1.0f - k);
+      };
+      auto disc = [&](float radius) { return std::max(0.0f, std::min(1.0f, radius - q + 0.5f)); };
+      over(0.0f, 0.0f, 0.0f, 0.45f * std::max(0.0f, std::min(1.0f, (r * 1.375f - q) / (r * 0.35f))));   /* the shadow */
+      if (pulse >= 0.0f) {
+        const float at = r * (1.0f + 2.0f * ring), w = r * (0.12f + 0.2f * (1.0f - ring));
+        over(std::min(1.0f, rgb[0] * 0.8f + 0.3f), std::min(1.0f, rgb[1] * 0.8f + 0.3f), std::min(1.0f, rgb[2] * 0.8f + 0.3f),
+             0.95f * std::exp(-(q - at) * (q - at) / (w * w)) * (1.0f - pulse));
+      }
+      over(1.0f, 1.0f, 1.0f, 0.96f * disc(r));
+      over(rgb[0], rgb[1], rgb[2], disc(r * 0.44f));
+      uint8_t *o = &im.bgra[((size_t)iy * (size_t)im.w + (size_t)ix) * 4];
+      for (int k = 0; k < 3; k++) o[2 - k] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(a, c[k])));
+      o[3] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, a)));
+    }
+  return im;
+}
+
 /* how big, on a screen that many pixels high: 72 at 4K */
 inline int sizeFor(int screenHeight) { return std::max(40, std::min(84, (int)std::lround((double)screenHeight / 30.0))); }
 
