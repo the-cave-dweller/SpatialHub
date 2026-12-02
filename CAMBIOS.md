@@ -74,6 +74,9 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - **Pingüinos** entre las ventanas, **roedores en fila** que bajan bajo una hoja, **gatitos** que caen a las ventanas,
     se van de la pantalla y vuelven, y **esqueletos bailando** como en «The Skeleton Dance» (1929). Un **gatito** y un
     **esqueleto** se asoman por detrás de una ventana, nunca dos por el mismo lado.
+- Rodolfo: «que la pestaña de wallpapers solo aparezca al activarlos». En **Ajustes**, **«Fondos y salvapantallas»**,
+  apagado de fábrica: encendido sale la pestaña **Fondos**; apagado, cada pantalla vuelve a su fondo del sistema y no sale
+  ningún salvapantallas, pero lo elegido se guarda para cuando se encienda otra vez.
 - Rodolfo: «exclude the full wallpaper and view part from unsupported desktop environments». Fuera de KDE Plasma con KWin
   no salen ni la pestaña ni la orden.
 - PROBADO en un KWin aparte con Plasma: las 13 escenas sobre las ventanas y cubriendo la pantalla, el vídeo, uno de

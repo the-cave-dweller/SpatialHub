@@ -7401,6 +7401,9 @@ static int cmdServe(int argc, char **argv) {
         keeping = keeper.start(
                       [] {
                         std::vector<SaverKeeper::Screen> out;
+                        const auto conf = ajuste::leerServeConf();   /* only with «Fondos y salvapantallas» on */
+                        const auto on = conf.find("fondos");
+                        if (on == conf.end() || on->second != "si") return out;
                         for (const pantallas::Pantalla &p : pantallas::lista()) out.push_back({p.conector, pantallas::keyOf(p.conector), false});
                         return out;
                       },

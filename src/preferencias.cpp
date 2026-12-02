@@ -19,6 +19,7 @@
 #include <map>
 #include <set>
 #include <system_error>
+#include <thread>
 
 #include <fcntl.h>
 #include <signal.h>
@@ -511,6 +512,7 @@ Valores leer() {
   v.avisarActualizaciones = si(de("actualizaciones"), true);
   v.actualizarAuto = si(de("actualizar_auto"), false);
   v.enBarraTareas = si(de("barra_tareas"), true);
+  v.fondos = si(de("fondos"), false);
   v.animaciones = si(de("animaciones"), true);
   auto appids = [&](const char *key, std::vector<std::string> &to) {   /* (v1.74) */
     std::istringstream ids(de(key));
@@ -5023,8 +5025,9 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
      keep their number. */
   /* (v1.15) 2, the Rendimiento one no longer shown, is now Integraciones: it stays between Juegos and Ajustes */
   st.pestanas = {"", idioma::tr("Juegos"), idioma::tr("Integraciones"), idioma::tr("Ajustes"), "FG", idioma::tr("Efectos"),   /* (v1.18) and FG, and the effects */
-                 /* (v1.96) the wallpapers: only on the desktop and where Plasma takes them */
-                 st.onDesktop && !st.pantallas.empty() && desktopCan() ? std::string(idioma::tr("Fondos")) : std::string()};
+                 /* (v1.96) the wallpapers: only on the desktop and where Plasma takes them; (1.98) and once they are turned on in Ajustes. Rodolfo:
+                    «que la pestaña de wallpapers solo aparezca al activarlos» */
+                 st.onDesktop && !st.pantallas.empty() && v.fondos && desktopCan() ? std::string(idioma::tr("Fondos")) : std::string()};
   st.ordenPestanas = panellayout::tabOrder(tabsOrder());   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
   st.sinRedPanel = v.expSinRed == "si" || v.expSinRed == "suelo" || v.expSinRed == "imagen";
   /* (v1.59) over a game left in the OEM mode, its purple */
@@ -5384,6 +5387,13 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     sw.ayuda = idioma::tr("El icono junto al reloj y las notificaciones: clic abre estos ajustes, clic central los juegos");
     sw.valor = v.enBandeja;
     pon(sw, "bandeja");
+    if (desktopCan()) {   /* (1.98) */
+      Hud::ItemPanel fo;
+      fo.tipo = Hud::ItemPanel::Interruptor, fo.rotulo = idioma::tr("Fondos y salvapantallas");
+      fo.ayuda = idioma::tr("Activa la pestaña Fondos: un vídeo de fondo y salvapantallas. Apagado, el fondo del sistema y ninguno.");
+      fo.valor = v.fondos;
+      pon(fo, "fondos");
+    }
     shortcutRows(st, v, ids);
     /* uninstalling goes folded, with its arrow (experimental branch): it is not one loose click away */
     Hud::ItemPanel sp;
@@ -5492,7 +5502,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     filasFg(st, ids);   /* (v1.18) MAKO's frame generation */
   } else if (st.pestana == 5) {
     filasEfectos(st, ids, juegos);   /* (v1.18) the ReShade effects */
-  } else if (st.pestana == 6 && desktopCan()) {
+  } else if (st.pestana == 6 && v.fondos && desktopCan()) {
     wallpaperRows(st, ids);   /* (v1.96) */
   } else {
     /* (v1.75) as the Niagara launcher has it: the favourites and the last played at the top, then all of them by letter, and the hidden ones
@@ -6032,6 +6042,13 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     }
     g_browser = true;
     if (aviso) *aviso = idioma::tr("pedido abierto en GitHub: léelo, añade lo que sepas y envíalo (quedó copiado)");
+    return true;
+  }
+  if (id == "fondos") {   /* (1.98) off: Plasma's wallpaper and no screen saver, keeping what was chosen for when it is turned on again */
+    if (!fija(id, v.fondos ? "no" : "si")) return false;
+    hideSaver();
+    std::thread([on = !v.fondos] { wallpaper::showAll(on); }).detach();
+    if (aviso) *aviso = idioma::tr(v.fondos ? "Sin fondos ni salvapantallas: el fondo del sistema" : "Fondos y salvapantallas: su pestaña ya está arriba");
     return true;
   }
   if (id == "barra_tareas" || id == "bandeja") {

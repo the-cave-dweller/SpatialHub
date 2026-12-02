@@ -73,6 +73,7 @@ struct Valores {
   bool desenfoque = true;              /* `desenfoque = no`: without blurring what is behind the settings panel (v1.18) */
   bool desenfoqueSiempre = false;      /* `desenfoque = siempre`: over a game or over the 3D too (by default, only on the desktop) */
   bool enBandeja = true;               /* `bandeja = no`: without an icon in the system tray (v1.03) */
+  bool fondos = false;                 /* (1.98) `fondos = si`: the Fondos tab, a video as wallpaper and the screen savers */
   std::vector<std::pair<std::string, std::string>> recordadas;   /* application -> mode */
   /* the experimental branch (Experimental tab) */
   std::string expRed = "cuadrado";   /* `exp_red`: cuadrado | 518 | 770 | 1022 */
