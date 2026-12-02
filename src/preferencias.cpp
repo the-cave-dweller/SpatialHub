@@ -5154,9 +5154,10 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
                  : have                             ? std::string(idioma::tr("Descargado"))
                  : screensavers::failed() == s.mode ? std::string(idioma::tr("No se pudo descargar"))
                  : !screensavers::canFetch()        ? std::string(idioma::tr("falta `curl`: instálalo y vuelve a intentarlo"))
-                                                    : std::string(idioma::tr(folk == 6   ? "Los de XScreenSaver (Jamie Zawinski, Baconmonkey): unos 150 KB, del GitHub de SpatialHub"
-                                                                                         : folk == 7 ? "Figuras nuestras con la idea de XScreenSaver: hasta 1 MB, del GitHub de SpatialHub"
-                                                                                                     : "Ocupa unos 50 KB; viene del GitHub de SpatialHub"));
+                                                    : idioma::trf(folk == 6   ? "Los de XScreenSaver (Jamie Zawinski, Baconmonkey): unos {} KB, del GitHub de SpatialHub"
+                                                                  : folk == 7 ? "Figuras nuestras con la idea de XScreenSaver: unos {} KB, del GitHub de SpatialHub"
+                                                                              : "Ocupa unos {} KB; viene del GitHub de SpatialHub",
+                                                                  {std::to_string(std::max(10, (screensavers::kbOf(s.mode) + 5) / 10 * 10))});   /* (2.2) its real size */
       get.valorTexto = idioma::tr(have ? "Quitar" : "Descargar"), get.valor = !coming && (have || screensavers::canFetch());
       put(get, have ? "saver_remove" : "saver_fetch");
     }
