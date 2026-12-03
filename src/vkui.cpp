@@ -11,6 +11,7 @@
 #include "reach.h"
 #include "relief_presets.h"
 #include "marca.h"
+#include "video_previews.h"
 
 #include <thread>
 #include "idioma.h"
@@ -2504,6 +2505,7 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
                    im.filoColor[0] + 2.0f * im.filoColor[1] + 4.0f * im.filoColor[2], im.lisa ? 1.0f : 0.0f};
     uint64_t hh = huella(d, sizeof d, 0x2545F4914F6CDD1Dull);
     hh = huella(&im.px, sizeof im.px, hh);
+    if (im.previewStamp) hh = huella(&im.previewStamp, sizeof im.previewStamp, hh);
     Huella q{hh, 1e30f, 1e30f, -1e30f, -1e30f};
     const float m = im.filo + 2.0f;
     const float ex[4] = {im.caja.x - m, im.caja.x + im.caja.w + m, im.caja.x - m, im.caja.x + im.caja.w + m};
@@ -2650,12 +2652,110 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
         icoCerrar_, 0.98f, 0.98f, 0.98f, 1.0f);
 }
 
+namespace {
+double videoPreviewTime(double testTime) {
+  return testTime >= 0.0 ? testTime : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+size_t videoPreviewFrame(const media::PreviewClip &clip, bool animated, double elapsed) {
+  if (!animated || clip.frames.size() < 2) return 0;
+  return static_cast<size_t>(std::max(0.0, elapsed) * 1000.0 / media::PreviewClip::frameMillis) % clip.frames.size();
+}
+}  // namespace
+
+void Hud::clearVideoPreviews() {
+  if (videoLibraryActive_) videoPreviewCache_->clear();
+  videoLibraryActive_ = false;
+  nextVideoPreviewPoll_ = 0.0;
+  videoPreviews_.clear();
+  previousVideoPreviews_.clear();
+  videoDropdownRow_ = -1;
+}
+
+int Hud::videoPreviewWaitMillis() const {
+  if (videoPreviews_.empty() || !st_.panel || st_.pestana != 6) return 100;
+  const double remaining = (nextVideoPreviewPoll_ - videoPreviewTime(relojPrueba_)) * 1000.0;
+  return static_cast<int>(std::ceil(std::clamp(remaining, 1.0, 100.0)));
+}
+
+bool Hud::videoPreviewsChanged() {
+  if (!videoLibraryActive_) return false;
+  if (!st_.panel || st_.pestana != 6) {
+    clearVideoPreviews();
+    return false;
+  }
+  const double now = videoPreviewTime(relojPrueba_);
+  if (videoPreviews_.empty() || now < nextVideoPreviewPoll_) return false;
+  const bool animated = std::any_of(videoPreviews_.begin(), videoPreviews_.end(), [](const VideoPreviewRequest &p) { return p.animated; });
+  nextVideoPreviewPoll_ = now + (animated ? media::PreviewClip::frameMillis / 1000.0 : 0.1);
+  for (const auto &preview : videoPreviews_) {
+    if (!preview.animated && st_.desplegado != videoDropdownRow_) continue;
+    const auto clip = videoPreviewCache_->lookup(preview.path, preview.animated);
+    if (preview.clip.owner_before(clip) || clip.owner_before(preview.clip)) return true;
+    if (clip && videoPreviewFrame(*clip, preview.animated, now - preview.start) != preview.frame) return true;
+    if (!clip && preview.animated && videoPreviewCache_->unavailable(preview.path) != preview.unavailable) return true;
+  }
+  return false;
+}
+
+void Hud::drawVideoPreview(Rect box, const std::string &path, bool animated) {
+  if (rehacerPanel_) return;
+  Rect clipBox{0.0f, 0.0f, W_ / sc_, H_ / sc_};
+  if (hayRecorte_) {
+    const float left = std::max(0.0f, recorte_.x), top = std::max(0.0f, recorte_.y + desplazY_);
+    clipBox = {left, top, std::min(clipBox.w, recorte_.x + recorte_.w) - left,
+               std::min(clipBox.h, recorte_.y + recorte_.h + desplazY_) - top};
+  }
+  const float paintedY = box.y + desplazY_;
+  if (path.empty() || alfaGlobal_ <= 0.001f || box.w <= 0.0f || box.h <= 0.0f || clipBox.w <= 0.0f || clipBox.h <= 0.0f ||
+      box.x >= clipBox.x + clipBox.w || box.x + box.w <= clipBox.x || paintedY >= clipBox.y + clipBox.h ||
+      paintedY + box.h <= clipBox.y) return;
+
+  if (!videoPreviewCache_) videoPreviewCache_ = std::make_shared<media::PreviewCache>();
+  videoLibraryActive_ = true;
+  const auto clip = videoPreviewCache_->lookup(path, animated);
+  const auto old = std::find_if(previousVideoPreviews_.begin(), previousVideoPreviews_.end(),
+                                [&](const VideoPreviewRequest &p) { return p.animated == animated && p.path == path; });
+  const bool sameClip = old != previousVideoPreviews_.end() && !old->clip.owner_before(clip) && !clip.owner_before(old->clip);
+  const double start = sameClip ? old->start : tAnim_;
+  const size_t frame = clip ? videoPreviewFrame(*clip, animated, tAnim_ - start) : 0;
+  const uint64_t stamp = sameClip && old->frame == frame ? old->stamp : ++videoPreviewStamp_;
+  const bool unavailable = !clip && animated && videoPreviewCache_->unavailable(path);
+  videoPreviews_.push_back({path, clip, animated, unavailable, start, frame, stamp});
+
+  const float radius = animated ? 8.0f : 5.0f;
+  mask9(box, 1, radius, canal(pal_.pozo, 0), canal(pal_.pozo, 1), canal(pal_.pozo, 2), 1.0f);
+  if (!clip || clip->width < 2 || clip->height < 2 || clip->frames.empty() ||
+      clip->frames[frame].size() != static_cast<size_t>(clip->width) * static_cast<size_t>(clip->height) * 4u) {
+    if (unavailable)
+      textoCabe(idioma::tr("Vista previa no disponible"), box.x + box.w * 0.5f, box.y + (box.h - 14.0f) * 0.5f,
+                13.0f, box.w - 12.0f, 0.83f, 0.85f, 0.89f, 0.80f, true);
+    return;
+  }
+  const float scale = std::min((box.w - 2.0f) / clip->width, (box.h - 2.0f) / clip->height);
+  if (scale <= 0.0f) return;
+  const float w = scale * clip->width, h = scale * clip->height;
+  const Rect image{box.x + (box.w - w) * 0.5f, paintedY + (box.h - h) * 0.5f, w, h};
+  ImagenCpu rgba{image, clipBox, clip->frames[frame].data(), clip->width, clip->height, std::min(radius, std::min(w, h) * 0.5f),
+                 v_.size(), alfaGlobal_};
+  rgba.previewStamp = stamp;
+  videoPreviewPixels_.push_back(clip);
+  imagenes_.push_back(rgba);
+}
+
 void Hud::begin(int w, int h, float altoLogico) {
   alfaGlobal_ = 1.0f;
   poseStrokeBegin_ = poseStrokeEnd_ = 0;
   poseCaptureBox_ = {};
   v_.clear();
   imagenes_.clear();
+  videoPreviewPixels_.clear();
+  previousVideoPreviews_.swap(videoPreviews_);
+  videoPreviews_.clear();
+  if (videoLibraryActive_ && (!st_.panel || st_.pestana != 6 ||
+      std::none_of(st_.items.begin(), st_.items.end(), [](const ItemPanel &it) {
+        return it.tipo == ItemPanel::VideoPreview || !it.previewFiles.empty();
+      }))) clearVideoPreviews();
   coverBoxes_.clear();
   {
     /* (v1.18) the animations' clock: what went by since the previous `begin` (at most one frame at 30 per second: after a
@@ -3564,6 +3664,8 @@ void Hud::begin(int w, int h, float altoLogico) {
     dibujaPanel(vw, vh);
     if (rehacerPanel_) {
       v_.resize(nv), imagenes_.resize(ni);
+      videoPreviewPixels_.clear();
+      videoPreviews_.clear();
       rehacerPanel_ = false;
       dibujaPanel(vw, vh);
     }
@@ -4543,6 +4645,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Juego: return 56.0f;
       case ItemPanel::Nota: return 32.0f;
       case ItemPanel::GamepadTest: return 184.0f;
+      case ItemPanel::VideoPreview: return it.rotulo.empty() ? 154.0f : 178.0f;
       case ItemPanel::Escena: return 196.0f;   /* (2.0) */
       case ItemPanel::Info: return it.nota.empty() ? 36.0f : 54.0f;
       case ItemPanel::Atajo: return it.nota.empty() ? 44.0f : 60.0f;   /* (v1.80) */
@@ -4750,6 +4853,13 @@ void Hud::dibujaPanel(int vw, int vh) {
       mask9({izq - 11.0f, py0, 6.0f, 6.0f}, 0, 3.0f, accent[0] + 0.22f, accent[1] + 0.25f, 1.0f, 1.0f);
     }
     switch (it.tipo) {
+      case ItemPanel::VideoPreview: {
+        if (!it.rotulo.empty())
+          textoCabe(it.rotulo, izq, y + 7.0f, 14.0f, der - izq, ink[0], ink[1], ink[2], 0.9f);
+        const float width = std::min(280.0f, der - izq);
+        drawVideoPreview({izq + (der - izq - width) * 0.5f, y + h - 148.0f, width, 140.0f}, it.previewFile, true);
+        break;
+      }
       case ItemPanel::GamepadTest:
         drawGamepadTest(z.caja, it.rotulo);
         break;
@@ -5113,8 +5223,14 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Deslizador: {
-        const float anchoPista = 220.0f, cy = y + h * 0.5f;
-        z.pista = {der - 70.0f - anchoPista, cy - 2.0f, anchoPista, 4.0f};
+        const float cy = y + h * 0.5f, valueRoom = 70.0f, labelGap = 18.0f;
+        float anchoPista = 220.0f;
+        if (st_.vistaFondos && st_.pestana == 6) {
+          const float labelRoom = std::ceil(textWidth(it.rotulo, 15.0f));
+          const float resetRoom = it.fracDefecto >= 0.0f ? 45.0f : 0.0f;
+          anchoPista = std::clamp(der - izq - valueRoom - labelGap - resetRoom - labelRoom, 56.0f, anchoPista);
+        }
+        z.pista = {der - valueRoom - anchoPista, cy - 2.0f, anchoPista, 4.0f};
         /* (v1.16, PR #1) the arrow to go back to the factory value, to the left of the track (like the shortcuts' one) */
         float izqControl = z.pista.x;
         if (it.fracDefecto >= 0.0f) {
@@ -5125,9 +5241,9 @@ void Hud::dibujaPanel(int vw, int vh) {
           text("\u21BA", r.x + 15.0f, r.y + 5.0f, 16.0f, ink[0], ink[1], ink[2], hr ? 1.0f : 0.65f, true);
           izqControl = r.x;
         }
-        textoCabe(it.rotulo, izq, yr, 15.0f, izqControl - 18.0f - izq, ink[0], ink[1], ink[2], 1.0f);
+        textoCabe(it.rotulo, izq, yr, 15.0f, izqControl - labelGap - izq, ink[0], ink[1], ink[2], 1.0f);
         if (!it.nota.empty())
-          textoCabe(it.nota, izq, y + 34.0f, 11.5f, izqControl - 18.0f - izq, dim[0], dim[1], dim[2], 0.85f);
+          textoCabe(it.nota, izq, y + 34.0f, 11.5f, izqControl - labelGap - izq, dim[0], dim[1], dim[2], 0.85f);
         const float f = std::max(0.0f, std::min(1.0f, it.frac));
         /* (v1.18) while dragging it, the knob goes with the mouse; if the value changes in another way (the go-back arrow,
            a key), it slides to it. With the mouse on the row or grabbed, it grows a little */
@@ -5617,6 +5733,9 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (v1.16) the open drop-down: its list, on top of the rows and the footer. Below the box, or above if it does not fit;
      each option with its label in blue (it is there) or in grey (clicking it downloads it) and the tick on the set one */
   panelDespOpc_.clear();
+  panelDropdownFirst_ = 0;
+  const int lastVideoDropdown = videoDropdownRow_;
+  videoDropdownRow_ = -1;
   panelDespCaja_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   /* (v1.18) the drop-down by groups (ItemPanel::grupos): instead of hanging from its box it takes the card's body, the
      groups side by side (in the preview's column, one on top of the other: the column is the input region), each one with
@@ -5714,12 +5833,32 @@ void Hud::dibujaPanel(int vw, int vh) {
   if (st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && despCaja.w > 0.0f &&
       st_.items[(size_t)st_.desplegado].tipo == ItemPanel::Desplegable && st_.items[(size_t)st_.desplegado].grupos.empty()) {
     const ItemPanel &it = st_.items[(size_t)st_.desplegado];
+    const bool videoOptions = !it.previewFiles.empty();
     const size_t columns = st_.pestana == panellayout::kGamepadTab ? 2 : 1;
     const size_t rows = (it.opciones.size() + columns - 1) / columns;
-    const float hOp = 36.0f, hLista = hOp * (float)rows + 8.0f;
+    const float hOp = videoOptions ? 54.0f : 36.0f;
+    const float available = std::max(1.0f, std::min(panelCaja_.y + panelCaja_.h, (float)vh) - std::max(panelCaja_.y, 0.0f) - 8.0f);
+    const size_t visibleRows = videoOptions
+        ? std::min(rows, (size_t)std::clamp((int)((available - 8.0f) / hOp), 1, 6))
+        : rows;
+    const float hLista = videoOptions ? std::min(available, hOp * (float)visibleRows + 8.0f) : hOp * (float)rows + 8.0f;
+    if (videoOptions) {
+      videoDropdownRow_ = st_.desplegado;
+      videoDropdownRowHeight_ = hOp;
+      videoDropdownMaxScroll_ = (float)(rows - visibleRows) * hOp;
+      float &scroll = st_.despCorrida[0];
+      if (lastVideoDropdown != st_.desplegado && it.elegido >= 0)
+        scroll = (float)std::max(0, it.elegido - (int)visibleRows / 2) * hOp;
+      scroll = std::clamp(scroll, 0.0f, videoDropdownMaxScroll_);
+      panelDropdownFirst_ = (size_t)(scroll / hOp);
+    }
     /* inside the panel's box (the input region: in the debug view, the column) */
     float yL = despCaja.y + despCaja.h + 4.0f;
     if (yL + hLista > panelCaja_.y + panelCaja_.h - 4.0f) yL = std::max(panelCaja_.y + 4.0f, despCaja.y - 4.0f - hLista);
+    if (videoOptions) {
+      const float top = std::max(panelCaja_.y, 0.0f) + 4.0f;
+      yL = std::clamp(yL, top, std::max(top, std::min(panelCaja_.y + panelCaja_.h, (float)vh) - 4.0f - hLista));
+    }
     const Rect lista{despCaja.x, yL, despCaja.w, hLista};
     panelDespCaja_ = lista;
     /* (v1.18) the list drops down: it goes down six points and becomes opaque */
@@ -5728,20 +5867,38 @@ void Hud::dibujaPanel(int vw, int vh) {
     mask9(lista, 1, 8.0f, Hud::canal(pal_.filo, 0), Hud::canal(pal_.filo, 1), Hud::canal(pal_.filo, 2), 1.0f);
     mask9({lista.x + 1.0f, lista.y + 1.0f, lista.w - 2.0f, lista.h - 2.0f}, 1, 7.0f, Hud::canal(pal_.tarjeta, 0),
           Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.99f);
-    for (size_t k = 0; k < it.opciones.size(); k++) {
-      const float optionWidth = (lista.w - 8.0f) / (float)columns;
-      const Rect o{lista.x + 4.0f + (float)(k / rows) * optionWidth, yL + 4.0f + (float)(k % rows) * hOp, optionWidth, hOp};
-      panelDespOpc_.push_back(o);
+    const Rect savedClip = recorte_;
+    const bool wasClipped = hayRecorte_;
+    if (videoOptions) {
+      recorte_ = {lista.x + 4.0f, lista.y + 4.0f, lista.w - 8.0f, std::max(0.0f, lista.h - 8.0f)};
+      hayRecorte_ = true;
+    }
+    const size_t end = videoOptions ? std::min(it.opciones.size(), panelDropdownFirst_ + visibleRows) : it.opciones.size();
+    for (size_t k = panelDropdownFirst_; k < end; k++) {
+      const bool scrollable = videoOptions && rows > visibleRows;
+      const float optionWidth = (lista.w - (scrollable ? 16.0f : 8.0f)) / (float)columns;
+      const size_t row = videoOptions ? k - panelDropdownFirst_ : k % rows;
+      const size_t column = videoOptions ? 0 : k / rows;
+      const Rect o{lista.x + 4.0f + (float)column * optionWidth, yL + 4.0f + (float)row * hOp, optionWidth, hOp};
+      Rect hitBox = o;
+      if (videoOptions) hitBox.h = std::clamp(recorte_.y + recorte_.h - o.y, 0.0f, o.h);
+      panelDespOpc_.push_back(hitBox);
       const int est = k < it.estadosOpc.size() ? it.estadosOpc[k] : 0;
-      const bool ho = o.inside(mx_, my_) && est != 2;
+      const bool ho = hitBox.h > 0.0f && hitBox.inside(mx_, my_) && est != 2 && (!videoOptions || !st_.pad);
       if (ho) mask9(o, 0, R(6.0f), Hud::canal(pal_.controlHov, 0), Hud::canal(pal_.controlHov, 1), Hud::canal(pal_.controlHov, 2), 1.0f);
       if ((int)k == it.elegido)
-        icono({o.x + 10.0f, o.y + 10.0f, 16.0f, 16.0f}, icoPalomita_, accent[0], accent[1], accent[2], 1.0f);
+        icono({o.x + 10.0f, o.y + (hOp - 16.0f) * 0.5f, 16.0f, 16.0f}, icoPalomita_, accent[0], accent[1], accent[2], 1.0f);
+      float textX = o.x + 34.0f;
+      if (videoOptions && k < it.previewFiles.size() && !it.previewFiles[k].empty()) {
+        const float thumbWidth = std::min(72.0f, o.w * 0.35f);
+        drawVideoPreview({textX, o.y + 6.0f, thumbWidth, hOp - 12.0f}, it.previewFiles[k], false);
+        textX += thumbWidth + 10.0f;
+      }
       float derO = o.x + o.w - 10.0f;
       if (k < it.ayudas.size() && !it.ayudas[k].empty()) {
         const std::string &et = it.ayudas[k];
         const float wp = textWidth(et, 11.5f) + 20.0f;
-        const Rect pa{derO - wp, o.y + 7.0f, wp, 22.0f};
+        const Rect pa{derO - wp, o.y + (hOp - 22.0f) * 0.5f, wp, 22.0f};
         if (est == 0) {
           mask9(pa, 0, R(11.0f), accent[0], accent[1], accent[2], 0.22f);
           text(et, pa.x + pa.w * 0.5f, pa.y + 4.5f, 11.5f, std::min(1.0f, accent[0] + 0.22f), std::min(1.0f, accent[1] + 0.22f),
@@ -5752,8 +5909,16 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
         derO = pa.x - 10.0f;
       }
-      textoCabe(it.opciones[k], o.x + 34.0f, o.y + 9.0f, 14.5f, derO - o.x - 34.0f, ink[0], ink[1], ink[2], est == 1 ? 0.6f : 1.0f);
+      textoCabe(it.opciones[k], textX, o.y + (hOp - 18.0f) * 0.5f, 14.5f, derO - textX, ink[0], ink[1], ink[2],
+                est == 1 || (videoOptions && est == 2) ? 0.6f : 1.0f);
     }
+    if (videoOptions && rows > visibleRows && recorte_.h > 0.0f) {
+      const float thumb = std::min(recorte_.h, std::max(12.0f, recorte_.h * (float)visibleRows / (float)rows));
+      const float offset = (recorte_.h - thumb) * (float)panelDropdownFirst_ / (float)(rows - visibleRows);
+      mask9({lista.x + lista.w - 7.0f, recorte_.y + offset, 3.0f, thumb}, 0, 1.5f,
+            canal(pal_.filo, 0), canal(pal_.filo, 1), canal(pal_.filo, 2), 1.0f);
+    }
+    recorte_ = savedClip, hayRecorte_ = wasClipped;
     alfaGlobal_ = alfaL, desplazY_ = despL;
   }
   /* (v1.17) a tile's menu (the FPS box's): what can be watched, with its checkbox. It hangs from the tile, against its
@@ -6055,9 +6220,9 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   /* (v1.16) the open drop-down's options: its row and 100 + the option's number */
   if (st_.desplegado >= 0)
     for (size_t k = 0; k < panelDespOpc_.size(); k++)
-      if (panelDespOpc_[k].inside(mx, my)) {
+      if (panelDespOpc_[k].w > 0.0f && panelDespOpc_[k].h > 0.0f && panelDespOpc_[k].inside(mx, my)) {
         if (item) *item = st_.desplegado;
-        if (sub) *sub = 100 + (int)k;
+        if (sub) *sub = 100 + (int)(panelDropdownFirst_ + k);
         return HitPanelItem;
       }
   /* (v1.18) the rest of a drop-down by groups (its background, its titles, its scroll buttons): sub 50, which does nothing
@@ -6349,6 +6514,10 @@ bool Hud::autodesplazar(float dt) {
 }
 
 void Hud::correr(float cuanto) {
+  if (videoDropdownRow_ >= 0 && st_.desplegado == videoDropdownRow_) {
+    st_.despCorrida[0] = std::clamp(st_.despCorrida[0] + cuanto, 0.0f, videoDropdownMaxScroll_);
+    return;
+  }
   /* (v1.18) with a drop-down by groups open, the wheel scrolls the group it has below it (and not the list behind) */
   if (st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && !st_.items[(size_t)st_.desplegado].grupos.empty()) {
     for (int g = 0; g < 2; g++)
@@ -6572,8 +6741,13 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
         if (!(k < st_.menuGrises.size() && st_.menuGrises[k])) add(panelMenuOpc_[k], HitPanelTesela, 12, -1, 2000 + (int)k);
       return v;
     }
-    if (st_.desplegado >= 0 && !panelDespOpc_.empty()) {
-      for (size_t k = 0; k < panelDespOpc_.size(); k++) add(panelDespOpc_[k], HitPanelItem, 12, st_.desplegado, 100 + (int)k);
+    if (st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && !panelDespOpc_.empty()) {
+      const auto &options = st_.items[(size_t)st_.desplegado];
+      for (size_t k = 0; k < panelDespOpc_.size(); k++) {
+        const size_t index = panelDropdownFirst_ + k;
+        if (videoDropdownRow_ == st_.desplegado && index < options.estadosOpc.size() && options.estadosOpc[index] == 2) continue;
+        add(panelDespOpc_[k], HitPanelItem, 12, st_.desplegado, 100 + (int)index);
+      }
       return v;
     }
     /* the header: the tabs, the way back, the cross (and the screens of the top bar, the tiles of the sides) */
@@ -6794,6 +6968,19 @@ bool Hud::padMove(int dx, int dy) {
   if (cur < 0) {
     padHome();
     return true;
+  }
+  if (videoDropdownRow_ >= 0 && st_.desplegado == videoDropdownRow_ && t[(size_t)cur].group == 12 && dy != 0) {
+    const auto &options = st_.items[(size_t)videoDropdownRow_];
+    const int first = (int)panelDropdownFirst_, count = (int)panelDespOpc_.size();
+    const int step = dy > 0 ? 1 : -1;
+    for (int i = t[(size_t)cur].sub - 100 + step; i >= 0 && i < (int)options.opciones.size(); i += step) {
+      if ((size_t)i < options.estadosOpc.size() && options.estadosOpc[(size_t)i] == 2) continue;
+      const int nextFirst = std::min(i, std::max(first, i - count + 1));
+      st_.despCorrida[0] = std::clamp((float)nextFirst * videoDropdownRowHeight_, 0.0f, videoDropdownMaxScroll_);
+      st_.padHit = (int)HitPanelItem, st_.padItem = videoDropdownRow_, st_.padSub = 100 + i;
+      return true;
+    }
+    return false;
   }
   const int n = padfocus::next(padBoxes(t), cur, dx, dy);
   /* down or up the list, past the rows in sight: the next one, which scrolls into view on the next layout */

@@ -1130,7 +1130,9 @@ int cmdAjustes(int argc, char **argv) {
   const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
   while (!g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada()) {
     /* (v1.18) and while a grouped drop-down scrolls by itself, at ~60 frames per second */
-    ov.waitAndDispatch(aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : (ov.hud().autodesplazando() || headFd >= 0 || headShared || padHere ? 16 : (guion.empty() ? 100 : 20)));
+    const int panelWait = aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8
+        : (ov.hud().autodesplazando() || headFd >= 0 || headShared || padHere ? 16 : (guion.empty() ? 100 : 20));
+    ov.waitAndDispatch(std::min(panelWait, ov.hud().videoPreviewWaitMillis()));
     Overlay::Golpe g;
     bool repintar = false;
     if (hdrPid > 0) {   /* (v1.82) the test ended by itself: its time, or it could not open */
@@ -2417,6 +2419,7 @@ int cmdAjustes(int argc, char **argv) {
         }
         if (!aviso.empty()) st.pie = aviso;
         if (cambio) {
+          if (id == "wall:page") st.corrida = 0.0f;
           if (id == "mando" || id == "mando_confirmar") padLooked = -2.0;
           std::printf("[ajustes] %s%s%s\n", id.c_str(), aviso.empty() ? "" : " · ", aviso.c_str());
           std::fflush(stdout);
@@ -2780,7 +2783,7 @@ int cmdAjustes(int argc, char **argv) {
       displayModesCheckedAt = displayCheck;
       if (ov.modes() != st.modes) rellenar(), repintar = true;
     }
-    if (repintar) ov.repaint();
+    if (repintar || ov.hud().videoPreviewsChanged()) ov.repaint();
     if (!volcadoGuion.empty()) {
       std::string e;
       std::printf("[ajustes] guion: volcado a %s: %s · pie: %s\n", volcadoGuion.c_str(), ov.dumpPng(volcadoGuion, &e) ? "hecho" : e.c_str(),
