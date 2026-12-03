@@ -56,6 +56,7 @@ public:
   bool start(const TrackFeedOptions &opts, std::string *err = nullptr);
   void stop();
   bool running() const { return running_; }
+  void sampleGaze(bool on) { gazeRequested_ = on; }
 
   /* Short copy of the latest state; it can be called every frame. */
   TrackFeedState state() const;
@@ -82,6 +83,7 @@ private:
   mutable std::mutex mu_;
   TrackFeedState st_;
   std::atomic<bool> stop_{false};
+  std::atomic<bool> gazeRequested_{false};
   bool running_ = false;
   double startedAt_ = 0.0, acceptedAt_ = -1.0;
   double sampleAt_ = -1.0, usualLatency_ = -1.0, worstLatency_ = 0.0, worstSince_ = 0.0;

@@ -1,4 +1,5 @@
 #include "track.h"
+#include "gaze.h"
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
@@ -177,7 +178,7 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
    image). */
 static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &set,
                        std::vector<cv::Point2f> &eyes, float &score, int &faces, std::string &why,
-                       cv::Rect *caja = nullptr, bool *realce = nullptr) {
+                       cv::Rect *caja = nullptr, bool *realce = nullptr, gaze::Point *nose = nullptr) {
   /* the network is loaded only once: creating it per frame would cost tens of ms */
   static cv::Ptr<cv::FaceDetectorYN> detector;
   static std::string usedModel;
@@ -280,6 +281,7 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
   const float *v = out.ptr<float>(best);
   score = v[14];
   eyes = {cv::Point2f(v[4], v[5]), cv::Point2f(v[6], v[7])};
+  if (nose) *nose = {v[8], v[9]};
   if (caja) *caja = cv::Rect((int)v[0], (int)v[1], (int)v[2], (int)v[3]);
   return true;
 }
@@ -498,7 +500,9 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
-  const bool okL = detectEyes(left, w, h, set_, eyesL, scoreL, out.facesLeft, whyL, nullptr, &realceL);
+  gaze::Point nose;
+  const bool okL = detectEyes(left, w, h, set_, eyesL, scoreL, out.facesLeft, whyL, nullptr, &realceL,
+                             set_.sampleGaze ? &nose : nullptr);
   if (out.facesLeft > 0) sinCaraDesde_ = -1.0, sinCaraSalto_ = 0;
   else if (sinCaraDesde_ < 0.0) sinCaraDesde_ = tNow;
   /*   - Without a face in the left view there is no pose: the right one is not looked at.
@@ -621,6 +625,12 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     return true;
   }
   publish(raw, out);
+  if (set_.sampleGaze && out.accepted && !out.predicted) {
+    gaze::Point measured;
+    out.gazeValid = gaze::relativePupils(left, w, h, {eyesL[0].x, eyesL[0].y}, {eyesL[1].x, eyesL[1].y}, nose, measured);
+    out.gazeX = measured.x;
+    out.gazeY = measured.y;
+  }
   out.latencyMs = (nowSeconds() - t0) * 1000.0;
   return true;
 }

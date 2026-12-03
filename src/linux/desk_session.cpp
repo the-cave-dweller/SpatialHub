@@ -116,6 +116,8 @@ struct Session::Impl {
   std::atomic<bool> refreshEffects{false};
   std::atomic<bool> wobbly{true};   /* keep the wider margin until KWin reports whether the effect is loaded */
   std::atomic<float> headSide{0.0f};   /* (2.0) where the head is, for those effects (desk3d::turnTowards) */
+  std::atomic<bool> gazeTilt{false};
+  std::array<float, 4> gazeFront{};   // The focused window's bounds, committed with its depth and mask.
   std::vector<Window> panels;      /* under `lock` */
   bool panelsNew = false;
   Display busScreen;               /* under `lock` */
@@ -264,7 +266,7 @@ void Session::Impl::run() {
   double outputScale = 1.0;
   bool revealNeedsUpdate = true, searchDeeperWas = false;
 #endif
-  bool moving = true, again = true;
+  bool moving = true, again = true, gazeWas = false;
   std::vector<Window> panelsNow;
   std::set<std::string> flatAppsNow;
   const std::string rulesPath = ajuste::rutaServeConf();
@@ -567,6 +569,9 @@ void Session::Impl::run() {
     }
 #endif
     const double headNow = headSide.load();
+    const bool gazeEnabled = gazeTilt.load();
+    if (gazeEnabled != gazeWas) moving = true;
+    gazeWas = gazeEnabled;
     if (flatNow > 0.0 && std::fabs(headNow - headDrawn) > 0.01) moving = true;   /* (2.0) the card turns with the head */
     steppedAt = now;
     if ((moving || again) && screen.w > 0 && screen.h > 0) {
@@ -589,13 +594,31 @@ void Session::Impl::run() {
       for (size_t k = 0; k < top.size(); k += 3) open += top[k] == 0;
       wallSeen = top.empty() ? 0.0 : 3.0 * (double)open / (double)top.size();
       paintContents(stack, depths, contents, screen.x, screen.y, screen.w, screen.h, w, h, grounds, top);
-      stabilizeDodgePanels(panelsNow, screen, w, h, grounds);
+      stabilizeDodgePanels(panelsNow, screen, w, h, grounds, gazeEnabled ? &top : nullptr);
       turnTowards(grounds, w, h, flatNow, headNow);
       headDrawn = headNow;
+      std::array<float, 4> gazeBounds{};
+      uint8_t gazeIndex = 0;
+      if (gazeEnabled && !full.load() && !hubOpen && !saverNow && flatNow == 0.0 && moves.loose.empty()) {
+        for (size_t i = 0; i < stack.size() && i < 254; ++i) {
+          const Window &a = stack[i];
+          if (!a.active || a.above || a.flat || a.w < 80 || a.h < 80) continue;
+          gazeIndex = (uint8_t)(i + 1);
+          gazeBounds = {(float)(a.x - screen.x) / screen.w, (float)(a.y - screen.y) / screen.h,
+                        (float)a.w / screen.w, (float)a.h / screen.h};
+          break;
+        }
+      }
       rg.resize(grounds.size() * 2);
-      for (size_t k = 0; k < grounds.size(); k++) rg[k * 2] = rg[k * 2 + 1] = grounds[k];
+      for (size_t k = 0; k < grounds.size(); k++) {
+        rg[k * 2] = grounds[k];
+        rg[k * 2 + 1] = gazeIndex == 0 ? grounds[k] : top[k] == gazeIndex ? 255 : 0;
+      }
       std::lock_guard<std::mutex> g(lock);
-      if (mw != w || mh != h || map != rg) map.swap(rg), mw = w, mh = h, fresh = true;
+      if (mw != w || mh != h || map != rg || gazeFront != gazeBounds) {
+        map.swap(rg), mw = w, mh = h, fresh = true;
+        gazeFront = gazeBounds;
+      }
       painted++, paintMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
     }
   }
@@ -847,13 +870,16 @@ bool Session::misplaced(int &x, int &y, int &w, int &h, int seen[4]) const {
   return true;
 }
 
-bool Session::take(std::vector<uint8_t> &rg, int &w, int &h) {
+bool Session::take(std::vector<uint8_t> &rg, int &w, int &h, std::array<float, 4> &gazeFront) {
   std::lock_guard<std::mutex> g(d->lock);
   if (!d->fresh) return false;
   d->fresh = false;
   rg = d->map, w = d->mw, h = d->mh;
+  gazeFront = d->gazeFront;
   return true;
 }
+
+void Session::gazeTilt(bool on) { d->gazeTilt.store(on); }
 
 std::shared_ptr<const RevealFrame> Session::reveal() const {
 #ifdef HAVE_CAPTURE

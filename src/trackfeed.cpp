@@ -22,6 +22,7 @@ void TrackFeed::note(const std::string &text) {
 bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
   opts_ = opts;
   stop_ = false;
+  gazeRequested_ = opts.set.sampleGaze;
   st_ = TrackFeedState{};
   if (opts_.model.empty() || !fileExists(opts_.model)) {
     if (err) *err = "no se encontro el modelo de cara (" + opts_.model + "): bajaolo con tools/descargar-modelo.sh";
@@ -273,6 +274,7 @@ bool TrackFeed::readCamera() {
     malDecodificados = 0;
     if (freshPicture) recoveryAttempts = 0;
     TrackSample muestra;
+    tracker.sampleGaze(gazeRequested_);
     if (mono_)
       tracker.processMono(izquierda.data(), vw, vh, muestra, &err);
     else

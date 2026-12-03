@@ -11,6 +11,7 @@
 #include "desk3d.h"
 
 #include <atomic>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -47,7 +48,8 @@ public:
   /* (2.4.1) and the size it should have, and where it is now and how large (for the log) */
   bool misplaced(int &x, int &y, int &w, int &h, int seen[4] = nullptr) const;
   /* the map, if it changed since the last call: two bytes per point, as the weave takes it. `w` x `h` is half the screen's own points */
-  bool take(std::vector<uint8_t> &rg, int &w, int &h);
+  bool take(std::vector<uint8_t> &rg, int &w, int &h, std::array<float, 4> &gazeFront);
+  void gazeTilt(bool on);
   std::shared_ptr<const RevealFrame> reveal() const;
   /* ---- the videos ---- */
   struct Part { int id = 0; float at[4] = {0, 0, 0, 0}; };   /* x, y, width and height, from 0 to 1 of the screen */

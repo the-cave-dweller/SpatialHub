@@ -322,7 +322,8 @@ inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int
 
 /* Plasma can still draw a dodge panel over a window. Pin its footprint after the window and video depth passes,
    and ease back to their depth around it so a hidden panel leaves no sharp cut through the underlying window. */
-inline void stabilizeDodgePanels(const std::vector<Window> &panels, const Display &screen, int mw, int mh, std::vector<uint8_t> &map) {
+inline void stabilizeDodgePanels(const std::vector<Window> &panels, const Display &screen, int mw, int mh, std::vector<uint8_t> &map,
+                                 std::vector<uint8_t> *owners = nullptr) {
   if (screen.w <= 0 || screen.h <= 0 || mw <= 0 || mh <= 0 || map.size() != (size_t)mw * mh) return;
   /* Keep the panel itself fixed, but confine the transition so it does not bend a nearby window edge as far up the desktop. */
   constexpr double reach = 24.0;   /* in logical desktop pixels */
@@ -343,8 +344,10 @@ inline void stabilizeDodgePanels(const std::vector<Window> &panels, const Displa
         const double px = (x + 0.5) * sx, dx = std::max(left - px, px - right);
         const double t = 1.0 - std::clamp(std::max(dx, dy) / reach, 0.0, 1.0);
         const double blend = t * t * (3.0 - 2.0 * t);
-        uint8_t &depth = map[(size_t)y * mw + x];
+        const size_t point = (size_t)y * mw + x;
+        uint8_t &depth = map[point];
         depth = (uint8_t)std::lround(depth + (plane - depth) * blend);
+        if (owners && blend > 0.0) (*owners)[point] = 0;
       }
     }
   }

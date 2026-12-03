@@ -6,6 +6,7 @@
 #include "viewer.h"
 #include "video_profile.h"
 #include "headshare.h"   /* (2.0) the head, shared with the rest of the runtime */
+#include "gaze.h"
 
 #ifdef HAVE_CAPTURE
 #include "capture.h"
@@ -3543,6 +3544,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     ::unsetenv("ODYSSEY3D_HDR10");
   }
   glfwPollEvents(); /* so that GLFW sees the panel's mode change */
+#if defined(HAVE_CAPTURE) && defined(HAVE_OPENCV)
+  gaze::Calibration gazeCalibration;
+  const std::string gazeSetting = [&] {
+    const auto conf = ajuste::leerServeConf();
+    const auto entry = conf.find("full3d_mirada");
+    return entry == conf.end() ? std::string{} : entry->second;
+  }();
+  bool gazeProbe = gazeSetting == "calibrar";
+  bool gazeOn = gazeCalibration.read(gazeSetting);
+#endif
 #ifdef HAVE_CAPTURE
   /* (v1.12) The window's capture is asked for right away, as soon as the panel is set, and a thread pumps it while the rest
      is done (the window, Vulkan, the network, the camera). Before, it was asked for almost at the end and the viewer waited
@@ -3603,6 +3614,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     deskOptions = desk3d::options(conf);
     deskFondos = !conf.count("fondos") || conf.at("fondos") != "no";   /* (2.2) on unless it was turned off */
     deskBackdrop = wallpaperNow();
+#ifdef HAVE_OPENCV
+    desk.gazeTilt(gazeOn);
+#endif
     if (!desk.start(opts.output, !opts.modelPath.empty() ? opts.modelPath : fileExists(rutaRedNuestra()) ? rutaRedNuestra() : std::string(),
                     opts.convGpu, &capErr, placeWindow))
       return false;
@@ -4751,6 +4765,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     fo.set.model = opts.trackModel;
     fo.set.score = opts.trackScore;
     fo.set.smoothing = opts.trackSmoothing;
+#ifdef HAVE_CAPTURE
+    fo.set.sampleGaze = gazeProbe || gazeOn;
+#endif
     /* ODYSSEYVK_EURO: "0" turns the One-Euro off (`suavizado`'s exponential comes back); "MIN;BETA" with a decimal comma or
        point changes the minimum cut (Hz) and how far it opens per cm/s. */
     if (const char *e = entornoOdyssey("ODYSSEYVK_EURO")) {
@@ -4932,6 +4949,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   EyePose desktopMotionPose, headBeforeRelock;
   long long seenRelocks = 0;
   double headRelockAt = -1.0;
+#ifdef HAVE_CAPTURE
+  gaze::Point gazeNow;
+  double gazeAt = -1.0, gazeLoggedAt = -1.0;
+#endif
 #endif
 #ifdef HAVE_CAPTURE
   uint64_t captureCountAtLog = cap.frameCount();
@@ -5977,6 +5998,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             desk.choose(deskOptions, deskBackdrop);
             ui.inputChanged = true;
           }
+#ifdef HAVE_OPENCV
+          if (const auto gazeOrder = palabras.find("full3d_mirada"); opts.desktop && gazeOrder != palabras.end() && !vistazoInicial) {
+            gaze::Calibration next;
+            const bool measuring = gazeOrder->second == "calibrar";
+            const bool calibrated = next.read(gazeOrder->second);
+            if (measuring || calibrated || gazeOrder->second == "no") {
+              gazeCalibration = next;
+              gazeProbe = measuring;
+              gazeOn = calibrated;
+              gazeNow = {};
+              fo.set.sampleGaze = gazeProbe || gazeOn;
+              feed.sampleGaze(fo.set.sampleGaze);
+              desk.gazeTilt(gazeOn);
+              wv.setGazeTilt(0.0f, 0.0f);
+              ui.inputChanged = true;
+            }
+          }
+#endif
 #endif
           /* (v1.48) `pildora_oem = si|no`: the 3D tab's switch, the OEM mode's pill (with it off, the mode too) */
           if (const auto op = palabras.find("pildora_oem"); op != palabras.end()) {
@@ -7509,12 +7548,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::fflush(stdout);
       }
       static std::vector<uint8_t> deskMap;
+      std::array<float, 4> gazeBounds{};
       int dw = 0, dh = 0;
       std::string e2;
-      if (desk.take(deskMap, dw, dh)) {
+      if (desk.take(deskMap, dw, dh, gazeBounds)) {
         wv.setExactDepth(5.0f);
-        if (wv.setDepthMapRG(deskMap.data(), dw, dh, &e2)) desktopMapReady = algoNuevo = true;
-        else std::fprintf(stderr, "[full3d] the map could not be uploaded: %s\n", e2.c_str());
+        if (wv.setDepthMapRG(deskMap.data(), dw, dh, &e2)) {
+          desktopMapReady = algoNuevo = true;
+          wv.setGazeFront(gazeBounds);
+        } else {
+          wv.setGazeFront({});
+          std::fprintf(stderr, "[full3d] the map could not be uploaded: %s\n", e2.c_str());
+        }
       }
       if (wv.setDesktopReveal(misplaced ? nullptr : desk.reveal())) algoNuevo = true;
       /* its videos: the small copy of the screen to find them and, in between, the part of the one whose depth is due */
@@ -10043,6 +10088,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                           fs.sample.panelCentimetres[2] >= 50.0 && fs.sample.panelCentimetres[2] <= 130.0;
       fresco = fs.seen && fs.age >= 0.0 && fs.age <= 0.15 && dentro;
       headshare::publish(fresco, fs.sample.panelCentimetres);   /* (2.0) for the rest of the runtime, which cannot open the camera (headshare.h) */
+#ifdef HAVE_CAPTURE
+      if (gazeProbe && opts.desktop && fresco && fs.sample.gazeValid && now - gazeLoggedAt > 0.18) {
+        gazeLoggedAt = now;
+        std::printf("[gaze] sample %.6f %.6f\n", fs.sample.gazeX, fs.sample.gazeY);
+        std::fflush(stdout);
+      }
+      if (gazeOn) {
+        const bool follows = opts.desktop && deskOptions.head > 0 && fresco && fs.sample.gazeValid;
+        const gaze::Point target = follows ? gazeCalibration.direction({fs.sample.gazeX, fs.sample.gazeY}) : gaze::Point{};
+        const double dt = gazeAt < 0.0 ? 0.0 : std::clamp(now - gazeAt, 0.0, 0.1);
+        gazeAt = now;
+        gazeNow = gazeNow + (target - gazeNow) * (1.0 - std::exp(-dt / (follows ? 0.14 : 0.35)));
+        wv.setGazeTilt(opts.desktop ? (float)gazeNow.x : 0.0f, opts.desktop ? (float)gazeNow.y : 0.0f);
+      }
+#endif
       if (opts.legado) {
         if (fresco) ultimoPoseFresca = now;
         const double sinCara = ultimoPoseFresca < 0.0 ? 1e9 : now - ultimoPoseFresca;
@@ -10230,8 +10290,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* 120 ms low pass (60 before): the parallax is a help, it matters more that it goes smoothly */
           hSuave += (objetivo - hSuave) * (1.0 - std::exp(-dtp / 0.12));
           if (paralaje == 0.0 && std::fabs(hSuave) < 0.002) hSuave = 0.0;
-          wv.setParalaje((float)hSuave, (float)most);
-          wv.setParalajeV((float)vSuave, (float)std::max(mostV, std::fabs(vSuave)));
+#ifdef HAVE_CAPTURE
+          const bool gazeMovesDepth = opts.desktop && gazeOn && deskOptions.head > 0;
+          const double gazeX = gazeMovesDepth ? gazeNow.x * 0.35 : 0.0;
+          const double gazeY = gazeMovesDepth ? gazeNow.y * 0.28 : 0.0;
+#else
+          constexpr double gazeX = 0.0, gazeY = 0.0;
+#endif
+          wv.setParalaje((float)(hSuave + gazeX), (float)most);
+          const float maxVertical = (float)std::max(mostV, std::fabs(vSuave));
+          wv.setParalajeV((float)(vSuave + gazeY), maxVertical);
 #ifdef HAVE_CAPTURE
           /* (2.0) where the head is, to KDE's special views in Full 3D mode: they turn towards it (desk3d::turnTowards) */
           if (opts.desktop) desk.head((float)((gain < 0.0 ? -1.0 : 1.0) * hSuave / std::max(1e-6, most)));
