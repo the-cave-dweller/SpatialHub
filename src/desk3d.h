@@ -56,6 +56,19 @@ inline int only3D(const std::vector<Display> &all) {
     if (all[i].is3D && all[i].w > 0 && all[i].h > 0) return (int)i;
   return -1;
 }
+inline int select3DDisplay(const std::vector<Display> &displays, const std::string &requested, bool recoverConnector) {
+  if (requested.empty()) return only3D(displays);
+  int fallback = -1;
+  bool several = false;
+  for (size_t i = 0; i < displays.size(); ++i) {
+    const Display &display = displays[i];
+    if (!display.is3D || display.w <= 0 || display.h <= 0) continue;
+    if (display.connector == requested) return static_cast<int>(i);
+    several = several || fallback >= 0;
+    fallback = static_cast<int>(i);
+  }
+  return recoverConnector && !several ? fallback : -1;
+}
 inline double areaOn(const Window &w, const Display &d) {
   const double a = std::min(w.x + w.w, d.x + d.w) - std::max(w.x, d.x), b = std::min(w.y + w.h, d.y + d.h) - std::max(w.y, d.y);
   return a > 0.0 && b > 0.0 ? a * b : 0.0;

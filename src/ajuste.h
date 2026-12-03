@@ -123,10 +123,10 @@ std::string rutaServeConf();
 std::string rutaCamaraVista();
 bool escribirCamaraVista(const std::vector<uint8_t> &jpeg, std::string *err = nullptr);
 
-/* raw serve.conf (to show which camera is set, that `rastreo` is `si`...).
-   `fijarEnServeConf` changes ONE line of that file without touching the rest, and leaves the previous one in
-   `serve.conf.auterior`: it is what the window does when another camera is chosen. */
+/* Read raw serve.conf, or atomically update the requested keys while preserving the other lines.
+   The previous file is kept in serve.conf.auterior. */
 std::map<std::string, std::string> leerServeConf();
+bool fijarEnServeConf(const std::map<std::string, std::string> &settings, std::string *err);
 bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::string *err);
 
 /* «Do not ask again» (v0.78). The choice per application lives in serve.conf as `auto = application:mode` and the watcher

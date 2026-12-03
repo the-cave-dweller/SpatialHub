@@ -27,6 +27,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "supported_monitors.h"
@@ -263,26 +264,101 @@ inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
   return v;
 }
 
+namespace detail {
+
+inline std::string edidKey(const Pantalla &p) {
+  if (p.fabricante.empty() || p.edid.size() < 128) return {};
+  const unsigned char *e = (const unsigned char *)p.edid.data();
+  const unsigned serial = (unsigned)e[12] | ((unsigned)e[13] << 8) | ((unsigned)e[14] << 16) | ((unsigned)e[15] << 24);
+  char b[48];
+  std::snprintf(b, sizeof b, "%s-%04x-%08x", p.fabricante.c_str(), p.producto, serial);
+  return b;
+}
+
+inline bool hasEdidSerial(std::string_view key) {
+  const auto serial = key.substr(key.size() - 8);
+  return serial != "00000000" && serial != "01010101";
+}
+
+}  // namespace detail
+
 /* (v1.80) what a monitor's own settings are kept by: its maker, product and serial number, so that they go with it to another connector;
    without a serial number (or with one like it plugged in as well) the connector too, and without an EDID the connector alone */
 inline std::string keyOf(const std::string &connector, const std::vector<Pantalla> &v = lista()) {
-  auto own = [](const Pantalla &p) {
-    if (p.fabricante.empty() || p.edid.size() < 128) return std::string();
-    const unsigned char *e = (const unsigned char *)p.edid.data();
-    const unsigned serial = (unsigned)e[12] | ((unsigned)e[13] << 8) | ((unsigned)e[14] << 16) | ((unsigned)e[15] << 24);
-    char b[48];
-    std::snprintf(b, sizeof b, "%s-%04x-%08x", p.fabricante.c_str(), p.producto, serial);
-    return std::string(b);
-  };
   for (const Pantalla &p : v) {
     if (p.conector != connector) continue;
-    const std::string k = own(p);
+    const std::string k = detail::edidKey(p);
     if (k.empty()) break;
-    bool alone = k.substr(k.size() - 8) != "00000000" && k.substr(k.size() - 8) != "01010101";
-    for (const Pantalla &q : v) alone = alone && (&q == &p || own(q) != k);
+    bool alone = detail::hasEdidSerial(k);
+    for (const Pantalla &q : v) alone = alone && (&q == &p || detail::edidKey(q) != k);
     return alone ? k : k + "-" + connector;
   }
   return connector;
+}
+
+namespace detail {
+
+inline constexpr size_t kEdidKeyLength = 17;
+
+inline bool isGameDisplayKey(std::string_view key, std::string_view connector) {
+  // keyOf uses MAKER-product-serial, optionally followed by the connector.
+  constexpr std::string_view hex = "0123456789abcdef";
+  if (key.size() < kEdidKeyLength || key[3] != '-' || key[8] != '-' ||
+      key.substr(0, 3).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string_view::npos ||
+      key.substr(4, 4).find_first_not_of(hex) != std::string_view::npos ||
+      key.substr(9, 8).find_first_not_of(hex) != std::string_view::npos) return false;
+  return key.size() == kEdidKeyLength || (key[kEdidKeyLength] == '-' && key.substr(kEdidKeyLength + 1) == connector);
+}
+
+inline bool uniqueGameConnector(const std::string &connector, const std::vector<Pantalla> &displays) {
+  return std::count_if(displays.begin(), displays.end(), [&](const Pantalla &display) {
+    return display.conector == connector;
+  }) == 1;
+}
+
+inline bool gameDisplayKeysMatch(std::string_view saved, std::string_view current, const Pantalla &display) {
+  if (saved == current) return true;
+  if (current.size() != kEdidKeyLength || saved.substr(9) != current.substr(9)) return false;
+  // The G90XF reports either product code depending on its mode. Require the same serial.
+  const auto savedProduct = saved.substr(0, 9), currentProduct = current.substr(0, 9);
+  const bool g90xfModeChange = (savedProduct == "SAM-7860-" && currentProduct == "SAM-7861-") ||
+                               (savedProduct == "SAM-7861-" && currentProduct == "SAM-7860-");
+  return g90xfModeChange && minusculas(display.nombre).find("g90xf") != std::string::npos;
+}
+
+}  // namespace detail
+
+inline std::string resolveGameDisplay(const std::string &connector, const std::string &identity,
+                                      const std::vector<Pantalla> &displays) {
+  const std::string_view record(identity);
+  const size_t separator = record.find('|');
+  // A different configured connector takes precedence over the saved identity.
+  if (separator == std::string_view::npos || separator == 0 || record.substr(0, separator) != connector ||
+      record.find('|', separator + 1) != std::string_view::npos) return connector;
+  const std::string_view key = record.substr(separator + 1);
+  if (!detail::isGameDisplayKey(key, connector)) return connector;
+
+  if (key.size() > detail::kEdidKeyLength)
+    return detail::uniqueGameConnector(connector, displays) && keyOf(connector, displays) == key ? connector : std::string();
+
+  if (!detail::hasEdidSerial(key)) return {};
+  // Count matching EDIDs before keyOf adds any connector suffixes for duplicates.
+  const Pantalla *match = nullptr;
+  for (const Pantalla &display : displays) {
+    if (!detail::gameDisplayKeysMatch(key, detail::edidKey(display), display)) continue;
+    if (match) return {};
+    match = &display;
+  }
+  return match && !match->conector.empty() && detail::uniqueGameConnector(match->conector, displays) ? match->conector : std::string();
+}
+
+inline std::string gameDisplayIdentity(const std::string &connector, const std::vector<Pantalla> &displays) {
+  if (connector.empty() || connector.find('|') != std::string::npos) return {};
+  const std::string key = keyOf(connector, displays);
+  if (key == connector || !detail::isGameDisplayKey(key, connector)) return {};
+
+  const std::string identity = connector + "|" + key;
+  return resolveGameDisplay(connector, identity, displays) == connector ? identity : std::string();
 }
 
 inline bool hay3D(const std::vector<Pantalla> &v) {

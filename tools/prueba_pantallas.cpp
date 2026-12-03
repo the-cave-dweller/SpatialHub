@@ -42,6 +42,93 @@ static std::string edid(const char *fab, const char *nombre, int ancho, int alto
   return e;
 }
 
+static void gameDisplaySelection() {
+  using namespace pantallas;
+
+  std::string odysseyEdid = edid("SAM", "Odyssey G90XF", 3840, 2160);
+  odysseyEdid[10] = 0x60;
+  odysseyEdid[11] = 0x78;
+  odysseyEdid[12] = 5;
+  std::string crtEdid = edid("SUN", "X7149A", 1600, 1200);
+  crtEdid[12] = 6;
+
+  const Pantalla odyssey = deEdid("DP-4", odysseyEdid);
+  const Pantalla crt = deEdid("DP-7", crtEdid);
+  const std::vector<Pantalla> original = {odyssey, crt};
+  const std::vector<Pantalla> swapped = {deEdid("DP-4", crtEdid), deEdid("DP-7", odysseyEdid)};
+  const std::string odysseyIdentity = gameDisplayIdentity("DP-4", original);
+  const std::string crtIdentity = gameDisplayIdentity("DP-7", original);
+  MIRA(odysseyIdentity == "DP-4|SAM-7860-00000005" && crtIdentity == "DP-7|SUN-0000-00000006",
+       "game displays store the original connector and EDID key");
+  MIRA(resolveGameDisplay("DP-4", odysseyIdentity, original) == "DP-4" &&
+           resolveGameDisplay("DP-4", odysseyIdentity, swapped) == "DP-7" &&
+           resolveGameDisplay("DP-7", crtIdentity, swapped) == "DP-4",
+       "game display selection follows the Odyssey and CRT when their ports are swapped");
+
+  std::string alternateEdid = odysseyEdid;
+  alternateEdid[10] = 0x61;
+  const Pantalla alternate = deEdid("DP-9", alternateEdid);
+  alternateEdid[12] = 6;
+  const Pantalla otherOdyssey = deEdid("DP-4", alternateEdid);
+  const std::string alternateIdentity = gameDisplayIdentity("DP-9", {alternate});
+  MIRA(alternateIdentity == "DP-9|SAM-7861-00000005" &&
+           resolveGameDisplay("DP-4", odysseyIdentity, {otherOdyssey, alternate}) == "DP-9" &&
+           resolveGameDisplay("DP-9", alternateIdentity, {odyssey}) == "DP-4" &&
+           keyOf("DP-9", {alternate}) != keyOf("DP-4", {odyssey}),
+       "a G90XF game destination follows its serial across either product code and port");
+  std::string unrelatedEdid = edid("SAM", "Odyssey G7", 2560, 1440);
+  std::copy_n(alternate.edid.begin() + 10, 6, unrelatedEdid.begin() + 10);
+  MIRA(resolveGameDisplay("DP-4", odysseyIdentity, {deEdid("DP-4", unrelatedEdid), otherOdyssey}).empty(),
+       "a different model with the same serial and a G90XF with a different serial are both excluded");
+  const std::vector<Pantalla> alternateCollision = {odyssey, alternate, deEdid("HDMI-A-1", alternate.edid)};
+  MIRA(resolveGameDisplay("DP-4", odysseyIdentity, alternateCollision).empty() &&
+           resolveGameDisplay("DP-9", alternateIdentity, alternateCollision).empty() &&
+           gameDisplayIdentity("DP-4", alternateCollision).empty(),
+       "duplicate G90XF serials across product codes leave a portable game identity unresolved");
+
+  MIRA(resolveGameDisplay("DP-4", odysseyIdentity, {swapped.front()}).empty() &&
+           resolveGameDisplay("DP-4", odysseyIdentity, {}).empty(),
+       "a disconnected game display leaves the saved identity unresolved");
+  MIRA(resolveGameDisplay("DP-4", {}, swapped) == "DP-4" && resolveGameDisplay("DP-9", {}, swapped) == "DP-9",
+       "older game configurations keep their configured connector");
+  MIRA(resolveGameDisplay("HDMI-A-1", odysseyIdentity, swapped) == "HDMI-A-1" &&
+           resolveGameDisplay("", odysseyIdentity, swapped).empty(),
+       "changing or clearing the configured connector overrides a stale identity");
+  for (const char *malformed : {"SAM-7860-00000005", "DP-4|", "DP-4|bad", "DP-4|SAM-7860-0000000z",
+                               "DP-4|SAM-7860-00000005|extra", "DP-4|SAM-7860-00000005-DP-7"}) {
+    MIRA(resolveGameDisplay("DP-4", malformed, swapped) == "DP-4", "a malformed identity keeps the configured connector");
+  }
+
+  const std::vector<Pantalla> duplicateSerial = {odyssey, deEdid("DP-9", odysseyEdid)};
+  MIRA(resolveGameDisplay("DP-4", odysseyIdentity, duplicateSerial).empty(),
+       "a previously unique serial becomes unresolved when duplicated");
+  const std::string boundDuplicate = gameDisplayIdentity("DP-4", duplicateSerial);
+  MIRA(boundDuplicate == "DP-4|SAM-7860-00000005-DP-4" &&
+           resolveGameDisplay("DP-4", boundDuplicate, duplicateSerial) == "DP-4" &&
+           resolveGameDisplay("DP-4", boundDuplicate, {duplicateSerial.back()}).empty(),
+       "a duplicated serial can only be saved for its exact connector");
+  const std::vector<Pantalla> duplicateConnector = {swapped.back(), crt};
+  MIRA(gameDisplayIdentity("DP-7", duplicateConnector).empty() &&
+           resolveGameDisplay("DP-4", odysseyIdentity, duplicateConnector).empty(),
+       "a connector shared by multiple cards cannot be saved or resolved");
+
+  for (const char serialByte : {char(0), char(1)}) {
+    std::fill_n(crtEdid.begin() + 12, 4, serialByte);
+    const Pantalla serialless = deEdid("DP-7", crtEdid);
+    const std::string bound = gameDisplayIdentity("DP-7", {serialless});
+    MIRA(bound == "DP-7|" + keyOf("DP-7", {serialless}) &&
+             resolveGameDisplay("DP-7", bound, {serialless}) == "DP-7" &&
+             resolveGameDisplay("DP-7", bound, {deEdid("DP-4", crtEdid), swapped.back()}).empty(),
+         "zero and placeholder serials stay bound to their original connector and EDID key");
+  }
+
+  MIRA(gameDisplayIdentity("DP-9", original).empty() &&
+           gameDisplayIdentity("DP-4", {deEdid("DP-4", "")}).empty(),
+       "an absent connector or missing EDID yields no game display identity");
+  MIRA(resolveGameDisplay("DP-4", odysseyIdentity, {deEdid("DP-4", "")}).empty(),
+       "a connector without EDID cannot match a saved identity");
+}
+
 /* ---- as 1.63 did it, without a table: the reference the Odyssey is compared with ---- */
 namespace before163 {
 namespace fs = std::filesystem;
@@ -391,6 +478,7 @@ int main(int argc, char **argv) {
   ::setenv("XDG_CONFIG_HOME", "/nonexistent", 1);
   for (const char *v : {"ODYSSEYVK_PANTALLAS_PRUEBA", "ODYSSEYVK_SIN_3D", "ODYSSEYVK_PROBAR_3D", "ODYSSEYVK_LENTE"}) ::unsetenv(v);
   if (argc > 1 && std::string(argv[1]) == "--here") return here();
+  gameDisplaySelection();
   odysseyAsBefore();
   theCandidate();
   theRules();

@@ -138,6 +138,11 @@ bool esAsignacion(const std::string &x) {
   return true;
 }
 
+bool isGamescopeSyncVariable(const std::string &name, bool hdr) {
+  if (hdr) return name == "__NV_DISABLE_EXPLICIT_SYNC";
+  return name == "ENABLE_GAMESCOPE_WSI" || name == "DISABLE_GAMESCOPE_WSI";
+}
+
 std::string nombreBase(const std::string &s) {
   const size_t b = s.rfind('/');
   return b == std::string::npos ? s : s.substr(b + 1);
@@ -743,10 +748,19 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      and --hdr-enabled, 80 s without an error, with MAKO generating in HDR10 («gamescope_wsi=allowed; hdr_exposure=allowed»,
      «encoding=hdr10-pq-packed»), where without it it crashed after 13 s. The variable is the NVIDIA driver's: the others do
      not look at it */
-  if (hdrGs) {
-    if ((" " + val("otros")).find(" __NV_DISABLE_EXPLICIT_SYNC=") == std::string::npos) vars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
-  } else if (gs && val("otros").find("GAMESCOPE_WSI=") == std::string::npos) {
-    vars.push_back("DISABLE_GAMESCOPE_WSI=1");
+  if (gs) {
+    bool syncOverride = false;
+    std::vector<Pieza> extra;
+    if (partir(val("otros"), extra)) {
+      for (const Pieza &p : extra) {
+        if (!esAsignacion(p.texto)) break;
+        if (isGamescopeSyncVariable(p.texto.substr(0, p.texto.find('=')), hdrGs)) {
+          syncOverride = true;
+          break;
+        }
+      }
+    }
+    if (!syncOverride) vars.push_back(hdrGs ? "__NV_DISABLE_EXPLICIT_SYNC=1" : "DISABLE_GAMESCOPE_WSI=1");
   }
   if (si("hdr_juego")) {
     auto falta = [&](const char *n) { return (" " + val("otros")).find(std::string(" ") + n + "=") == std::string::npos; };
@@ -906,10 +920,12 @@ bool leerLinea(const std::string &lin, Leida &l) {
   bool contar = false, sinWsi = false, sinLsfgVk = false;
   bool hdrVar = false, dxvkHdr = false, wayland = false;   /* (v1.18) those of the game's HDR: shared out at the end */
   bool sinSync = false;                                    /* (v1.18) __NV_DISABLE_EXPLICIT_SYNC=1: with gamescope's HDR */
+  bool syncOverride = false;
   for (; r < c && esAsignacion(t[r].texto); r++) {
     const std::string &x = t[r].texto;
     const size_t ig = x.find('=');
     const std::string nombre = x.substr(0, ig), valor = x.substr(ig + 1);
+    if (isGamescopeSyncVariable(nombre, gsHdr)) syncOverride = true;
     bool nuestra = false;
     for (const Variable &v : kVariables)
       if (nombre == v.nombre && valor == "1" && a[v.clave] == "0") {
@@ -1010,9 +1026,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
   const bool hdrGs = enGamescope && gsHdr;   /* as in linea(): then it goes with the WSI layer */
   if (sinWsi && (!enGamescope || hdrGs)) otrosVars.push_back("DISABLE_GAMESCOPE_WSI=1");
   if (sinSync && !hdrGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
-  l.faltaWsi = enGamescope && (hdrGs ? !sinSync : !sinWsi);
-  for (const std::string &o : otrosVars)   /* set by hand: that rules */
-    if (o.find(hdrGs ? "__NV_DISABLE_EXPLICIT_SYNC=" : "GAMESCOPE_WSI=") != std::string::npos) l.faltaWsi = false;
+  l.faltaWsi = enGamescope && !syncOverride;
   a["otros"] = unir(otrosVars);
   /* (v1.18) Neural Forge's wrapper: it comes from NEURAL_FORGE_ENABLE=1 (linea() puts it), it is not a command of one's own */
   if (r + 1 < c && nombreBase(t[r].texto) == "odysseyvk" && t[r + 1].texto == "juego") r += 2, l.wrapped = true;
