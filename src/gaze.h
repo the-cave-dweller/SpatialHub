@@ -43,7 +43,7 @@ struct HeadDirection {
     };
     // A small chin tilt should register before the viewer has to lift or lower their head.
     return {soften(measured.yaw - center.yaw + 0.7 * (measured.roll - center.roll), 11.0),
-            soften(measured.pitch - center.pitch, 5.0)};
+            soften(measured.pitch - center.pitch, 3.5)};
   }
 };
 

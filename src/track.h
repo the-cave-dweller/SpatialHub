@@ -5,6 +5,7 @@
 
 #include "calib.h"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -254,6 +255,11 @@ private:
   int derechaSaltada_ = 0;
   double sinCaraDesde_ = -1.0;
   int sinCaraSalto_ = 0;
+  static constexpr int kFaceFitAttempts = 12;
+  std::array<double, 5> modelHeightSamples_{};
+  size_t modelHeightCount_ = 0;
+  int modelHeightAttempts_ = 0;
+  double modelHeight_ = 0.0;
   std::vector<double> history_[3];
   std::string err_;
 };
