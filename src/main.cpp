@@ -1694,15 +1694,8 @@ static int cmdPanel(int argc, char **argv) {
         }
       }
     }
-    if (!dry) {
-      std::string snapPath;
-      if (!Panel::saveSnapshot(st, &snapPath, &err, originales.empty() ? nullptr : &originales)) {
-        std::fprintf(stderr, "%s\n", err.c_str());
-        return 1;
-      }
-      std::printf("  Display state saved in %s for `ctl panel restore`.\n", snapPath.c_str());
-    }
-    if (!Panel::apply(out, mode, 1.0, RotNone, true, &err, dry, movidas.empty() ? nullptr : &movidas)) {
+    const PanelBackup backup{st, &originales};
+    if (!Panel::apply(out, mode, 1.0, RotNone, true, backup, &err, dry, movidas.empty() ? nullptr : &movidas)) {
       std::fprintf(stderr, "%s\n", err.c_str());
       return 1;
     }

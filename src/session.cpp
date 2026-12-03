@@ -100,6 +100,14 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
             int nw = 0, nh = 0;
             if (Panel::modeSize(st, idx, escala3d, nw, nh)) {
               movidas = Panel::despejar(todos, name, nw, nh);
+              if (residual) {
+                // The reused snapshot can only restore positions it already recorded.
+                movidas.erase(std::remove_if(movidas.begin(), movidas.end(), [&](const Placement &move) {
+                  return std::none_of(staleOtras.begin(), staleOtras.end(), [&](const Placement &savedPosition) {
+                    return savedPosition.name == move.name;
+                  });
+                }), movidas.end());
+              }
               for (const Placement &q : movidas) {
                 for (const PanelState &s : todos)
                   if (s.name == q.name && s.geom) originales.push_back(Placement{s.name, s.x, s.y});
@@ -112,14 +120,9 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
                             " ya esta despejado: no se mueve nada\n", st.w, st.h, nw, nh);
             }
           }
-          std::string snapPath;
-          if (residual) {
-            st = stale;  /* the user's real state is the saved one, not the one seen now */
-          } else if (!Panel::saveSnapshot(st, &snapPath, &err, movidas.empty() ? nullptr : &originales)) {
-            std::fprintf(stderr, "[panel] %s\n", err.c_str());
-            panelSetupFailed_ = true;
-            return;
-          }
+          if (residual) st = stale;
+          const auto &positions = residual ? staleOtras : originales;
+          const PanelBackup backup{st, &positions, residual};
           /* HDR in 3D: the desktop's is always respected (experimental branch, 26 Nov). Up to v0.71 it was turned off on
              entering (with HDR the compositor mixes the channels and in the weave a point's three subpixels may belong to
              different eyes), but Rodolfo tried it on the panel on 25 Nov and with HDR the colours stop looking dry; since
@@ -128,13 +131,13 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
              configuration change for KWin */
           const bool yaEsta = st.modeIndex == idx && std::fabs(st.scale - escala3d) < 1e-6 &&
                               st.rotation == RotNone && movidas.empty() && !residual;
-          if (Panel::apply(name, idx, escala3d, RotNone, false, &err, false, movidas.empty() ? nullptr : &movidas,
+          if (Panel::apply(name, idx, escala3d, RotNone, false, backup, &err, false, movidas.empty() ? nullptr : &movidas,
                            yaEsta)) {
             panelSinGeometria = yaEsta;
             saved = st;
             /* In the residual case the valid original places are the snapshot's: what is seen on the desktop now is already
                the moved desktop of the session that was cut. */
-            otras = (residual && !staleOtras.empty()) ? staleOtras : originales;
+            otras = positions;
             panelApplied = true;
             Panel::clearRate();
             std::printf("[panel] %s: modo %d %s, escala %g%s, rotacion normal, HDR %s\n", name.c_str(), idx,
@@ -147,7 +150,7 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
               usleep(400000); /* let KWin settle before creating the window */
             }
           } else {
-            std::fprintf(stderr, "[panel] Could not set the 3D mode: %s. The display snapshot is still saved.\n", err.c_str());
+            std::fprintf(stderr, "[panel] Could not prepare the 3D display: %s\n", err.c_str());
             panelSetupFailed_ = true;
             return;
           }
@@ -315,9 +318,13 @@ void Rig::shutDown() {
   stopOptics();
   if (panelApplied) {
     std::string err;
-    if (Panel::restore(saved, &err, otras.empty() ? nullptr : &otras, panelSinGeometria && !rateOwed)) {
+    const RestoreGeometry geometry = !panelSinGeometria ? RestoreGeometry::All :
+                                     rateOwed ? RestoreGeometry::ModeOnly : RestoreGeometry::Unchanged;
+    if (Panel::restore(saved, &err, otras.empty() ? nullptr : &otras, geometry)) {
       if (panelSinGeometria && !rateOwed)
         std::printf("[panel] el modo y la escala no se tocaron: nada que devolver (solo HDR y sincronizacion, si cambiaron)\n");
+      else if (geometry == RestoreGeometry::ModeOnly)
+        std::printf("[panel] Restored the saved refresh on %s\n", saved.name.c_str());
       else
       std::printf("[panel] restaurado: modo %d %s, escala %g, rotacion %s\n", saved.modeIndex, saved.modeRes.c_str(),
                   saved.scale, rotW(saved.rotation));
