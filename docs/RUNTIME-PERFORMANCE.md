@@ -80,7 +80,7 @@ library scans, capture requests at startup and unchanged Vulkan descriptor write
 ### Display effects and wallpapers
 
 The fixed-refresh automatic CRT Beam path in `6093fc0` reduces the scan calculation
-when one scan fits a display refresh. In four paired 4K SDR runs using Vulkan
+when one scan fits a display refresh. Across four 4K SDR runs using Vulkan
 on llvmpipe, the median render time went from 74.23 to 70.29 ms. Twelve captured
 images matched the previous revision pixel for pixel across the tested SDR and HDR
 settings, including manual scan and black frame insertion. The HDR comparison
