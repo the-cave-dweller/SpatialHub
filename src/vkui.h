@@ -763,6 +763,10 @@ public:
 
   /* Useful area of the window: what is under the pill keeps drawing video. */
   bool overlayVisible() const { return st_.overlayOn; }
+  // The viewer tracks the Back guide even when a separate Wayland surface draws it.
+  bool pillAcceptsOutsideClick(pad::GameGuideView gameGuide) const {
+    return st_.overlayOn && !st_.ask && !st_.menuFg && !st_.pad && gameGuide == pad::GameGuideView::Hidden;
+  }
   /* (v1.17) the game's FPS box in sight (it comes out even if the pill is hidden) */
   bool cuadroFps() const { return st_.fpsCuadro && (st_.fpsModo != 0 || !st_.monitor.empty() || st_.fg.medida || st_.fg.reales > 0.5f); }
   /* (v1.18) where the frame generation menu was left (window pixels), for the input region. (v1.69) and the strip of the right edge

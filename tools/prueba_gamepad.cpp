@@ -10,6 +10,7 @@
 #include "pad_guide.h"
 #include "pad_launcher.h"
 #include "pad_window_frame.h"
+#include "vkui.h"
 
 #include <cstdio>
 
@@ -175,6 +176,7 @@ int main() {
   }
   {
     pad::GameGuide guide;
+    Hud hud;
     using View = pad::GameGuideView;
     auto tap = [&](double time) {
       guide.step({pad::View, pad::Event::Press}, time);
@@ -182,16 +184,32 @@ int main() {
     };
     check(!tap(1.0) && guide.view() == View::Hidden, "the game keeps the first Back tap");
     check(tap(1.2) && guide.view() == View::Expanded, "the second tap opens the whole game guide");
+    check(!hud.pillAcceptsOutsideClick(guide.view()), "the expanded Back guide leaves outside pointer input with the game");
     check(!guide.step({pad::View, pad::Event::Release}, 1.25), "a release duplicated at handoff cannot fold the guide");
     guide.step({pad::View, pad::Event::Press}, 1.6);
     check(!guide.step({pad::View, pad::Event::Repeat}, 1.8) && guide.view() == View::Expanded, "a held button changes nothing until release");
     check(guide.step({pad::View, pad::Event::Release}, 2.3) && guide.view() == View::Folded, "one tap folds an expanded guide");
+    check(!hud.pillAcceptsOutsideClick(guide.view()), "the folded Back guide leaves outside pointer input with the game");
     check(!tap(2.5) && tap(2.7) && guide.view() == View::Expanded, "a fresh double tap reopens the folded guide");
     check(guide.step({pad::B, pad::Event::Press}, 2.9) && guide.view() == View::Folded,
           "B folds the expanded guide to return control to the game");
     check(!guide.step({pad::B, pad::Event::Release}, 2.95), "releasing B does not reopen the guide");
     guide.reset();
     check(guide.view() == View::Hidden && !tap(3.0), "leaving the game clears the guide and any pending tap");
+
+    auto &state = hud.state();
+    state.pad = true;
+    check(!hud.pillAcceptsOutsideClick(guide.view()), "the controller-operated pill leaves outside pointer input with the application");
+    state.pad = false;
+    check(hud.pillAcceptsOutsideClick(guide.view()), "the mouse-operated pill can be dismissed by an outside click");
+    state.ask = true;
+    check(!hud.pillAcceptsOutsideClick(guide.view()), "a prompt keeps its own input region");
+    state.ask = false;
+    state.menuFg = true;
+    check(!hud.pillAcceptsOutsideClick(guide.view()), "the frame generation menu keeps its own input region");
+    state.menuFg = false;
+    state.overlayOn = false;
+    check(!hud.pillAcceptsOutsideClick(guide.view()), "a hidden pill leaves the application accessible");
   }
   {
     padguide::Passive guide;

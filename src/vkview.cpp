@@ -10475,8 +10475,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (v1.67) except for the presentation of a video: the pill comes out by itself for a few seconds and the click has to reach the video, not be
        spent on hiding it («inicia en el hub con el cursor y todo, pero debo dar un click para pausa»). Brought by hand, as always */
     // YouTube keeps the rest of the screen clickable while the pill is visible.
-    ui.oyeClicFuera = !opts.noPassthrough && !ui.youtube && !ui.robando && ui.hud.overlayVisible() && !ui.hud.state().ask && !ui.hud.state().menuFg &&
-                      (ui.esJuego == 1 || ui.presentacionHecha);
+    ui.oyeClicFuera = !opts.noPassthrough && !ui.youtube && !ui.robando && (ui.esJuego == 1 || ui.presentacionHecha) &&
+                      ui.hud.pillAcceptsOutsideClick(ui.gameGuide.view());
     aplicarRegionEntrada(win, &ui.region, &ui, !opts.noPassthrough && !ui.robando && !ui.oyeClicFuera);
     /* (v1.17) with the pill hidden too, if the FPS box is there (it stays in the corner); (1.98) or the edges' notice of opening */
     const bool hudVisible = ui.hud.overlayVisible() || ui.hud.cuadroFps() || ui.hud.fgMenuShown() ||
