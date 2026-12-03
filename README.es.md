@@ -35,7 +35,7 @@ Desde una copia del repositorio, ejecuta `./install.sh` para compilar e instalar
 
 - **El 3D sigue al contenido.** El visor mantiene la imagen mientras cambia de modo. Si el vídeo sigue a pantalla completa al dar foco a otro monitor, puede pasar a capturar el monitor del vídeo y volver a su ventana cuando recupera el foco.
 - **Un escritorio con más planos.** Las ventanas intermedias tienen su propia profundidad. Full 3D puede recuperar parte de una ventana tapada al descubrirla por un lado, arriba o abajo. «Centrar postura» mide de nuevo tu posición desde el hub.
-- **La pantalla correcta para cada cosa.** El icono y Ctrl+Mayús+Espacio abren el hub en la pantalla del visor activo. El juego se abre en la pantalla que seleccionaste para jugar. Ctrl+Mayús+9 muestra profundidad en la pantalla activa, incluso en una secundaria 2D.
+- **La pantalla correcta para cada cosa.** El icono y Ctrl+Mayús+Espacio abren el hub en la pantalla del visor activo. El juego se abre en la pantalla que seleccionaste para jugar. Ctrl+Mayús+9 abre la comparación lado a lado en la pantalla activa, incluso en una secundaria 2D. Mueve la raya con LT y RT o arrástrala con A y el stick izquierdo.
 - **El mando navega todo el hub.** La rueda abre los controles de cada modo. Prueba y remapea el mando desde su pestaña. En los juegos de Steam, eliges cuándo abrir la superposición.
 
 [Lee todos los cambios de la 2.6](CAMBIOS.md)

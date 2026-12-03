@@ -35,7 +35,7 @@ From a source checkout, run `./install.sh` to build and install. If you already 
 
 - **3D follows what's on screen.** The viewer holds the image through mode changes. If a video stays fullscreen when you focus another display, it can switch to capturing the video's display and return to the video window when it regains focus.
 - **More layers on the desktop.** Windows in the middle get their own depth. Full 3D can recover part of a covered window when the view exposes it to the side, above or below. Recenter head position takes a new reading from the hub.
-- **The right display for each task.** The tray icon and Ctrl+Shift+Space open the hub on the active viewer's display. Games launch on the display you picked for play. Ctrl+Shift+9 opens the depth view on the active display, including a secondary 2D display.
+- **The right display for each task.** The tray icon and Ctrl+Shift+Space open the hub on the active viewer's display. Games launch on the display you picked for play. Ctrl+Shift+9 opens the side-by-side depth comparison on the active display, including a secondary 2D display. Move the divider with LT and RT, or hold A and drag it with the left stick.
 - **Navigate the whole hub with a controller.** The wheel opens controls for each mode. Test and remap your controller from its tab. In Steam games, you choose when to open the Steam overlay.
 
 [Read all the 2.6 changes](CAMBIOS.md)
