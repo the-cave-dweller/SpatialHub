@@ -369,6 +369,7 @@ int main() {
     flatten(f, 1.0);
     CHECK(std::all_of(f.begin(), f.end(), [](uint8_t v) { return std::abs((int)v - (int)std::lround(255 * kPlane)) <= 1; }), "flat: all on the plane");
     CHECK(flattens("overview") && flattens("cube") && !flattens("wobblywindows") && !flattens("blur"), "the effects that take the windows out of their place");
+    CHECK(flattens("magiclamp") && !flattens("slideback"), "Magic Lamp uses one surface while warping the window to the taskbar");
   }
 
   /* ---- what each game has chosen ---- */
