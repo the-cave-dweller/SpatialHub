@@ -2582,6 +2582,25 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
       textoCabe(st_.padWindowTitle, textLeft, centerY - size * 0.55f, size, textRight - textLeft, 0.96f, 0.97f, 1.0f, 1.0f);
   }
 
+  if (frame.placementHint.w > 0) {
+    const Rect hint = scaled(frame.placementHint);
+    const float radius = hint.h * 0.5f, pad = 11.0f * scale;
+    mask9(hint, 0, radius, tint(0, 0.11f), tint(1, 0.11f), tint(2, 0.11f), 1.0f);
+    mask9(hint, 2, radius, accent[0], accent[1], accent[2], 0.64f);
+    const float iconSize = 21.0f * scale, size = 16.0f * scale;
+    icono({hint.x + pad, hint.y + (hint.h - iconSize) * 0.5f, iconSize, iconSize},
+          icoMando_, accent[0], accent[1], accent[2], 1.0f);
+    const float x = hint.x + 2.0f * pad + iconSize;
+    const float available = hint.x + hint.w - x - pad;
+    const std::string button = idioma::tr("Botón central"), action = idioma::tr("Ajustar ventana");
+    const std::string hintText = button + " · " + action;
+    if (textWidth(hintText, size) <= available)
+      text(hintText, x, hint.y + (hint.h - size) * 0.48f, size, 0.96f, 0.97f, 1.0f, 1.0f);
+    else {
+      textoCabe(button, x, hint.y + 3.0f * scale, 14.0f * scale, available, 0.82f, 0.88f, 0.96f, 1.0f);
+      textoCabe(action, x, hint.y + 19.0f * scale, 14.0f * scale, available, 0.96f, 0.97f, 1.0f, 1.0f);
+    }
+  }
   if (close.w <= 0) return;
   const bool hover = close.inside(mx_, my_);
   const float radius = close.h * 0.5f;
@@ -3658,6 +3677,7 @@ void Hud::drawPadLauncher(int vw, int vh) {
       case Action::Debug: icon = icoBarras_; name = idioma::tr("Depuración"); break;
       case Action::Steam: icon = icoCapas_; name = idioma::tr("Superposición de Steam"); break;
       case Action::VideoFormat: name = idioma::tr("Conversión 3D / SBS"); break;
+      case Action::WindowPlacement: icon = icoCapas_; name = idioma::tr("Ajustar ventana"); break;
       case Action::Exclude3D:
         icon = st_.padLauncher.excluded ? icoEye_ : icoEyeShut_;
         name = idioma::tr(st_.padLauncher.excluded ? "Restaurar 3D habitual" : "Mantener en 2D");

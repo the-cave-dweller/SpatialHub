@@ -25,6 +25,7 @@ enum class Adjustment { Hidden, Available, Move, MoveAndResize };
 struct Layout {
   Rect canvas, window, titleBar, close, shade;
   Adjustment adjustment = Adjustment::Hidden;
+  Rect placementHint;
   bool preview() const { return adjustment == Adjustment::Move || adjustment == Adjustment::MoveAndResize; }
   Rect grip() const {
     if (adjustment != Adjustment::Available || titleBar.h < 38) return {};
@@ -34,7 +35,8 @@ struct Layout {
   }
   bool sameContent(const Layout &other) const {
     return canvas.w == other.canvas.w && canvas.h == other.canvas.h && window == other.window &&
-           titleBar == other.titleBar && close == other.close && shade == other.shade && adjustment == other.adjustment;
+           titleBar == other.titleBar && close == other.close && shade == other.shade &&
+           adjustment == other.adjustment && placementHint == other.placementHint;
   }
 };
 
@@ -42,6 +44,13 @@ inline Rect clipped(Rect r, Rect bounds) {
   const int x = std::max(r.x, bounds.x), y = std::max(r.y, bounds.y);
   return {x, y, std::max(0, std::min(r.x + r.w, bounds.x + bounds.w) - x),
                 std::max(0, std::min(r.y + r.h, bounds.y + bounds.h) - y)};
+}
+
+inline Rect placementHint(const Layout &frame) {
+  const Rect visible = clipped(frame.window, {0, 0, frame.canvas.w, frame.canvas.h});
+  if (visible.w < 164 || visible.h < 84) return {};
+  const int width = std::min(340, visible.w - 24);
+  return {visible.x + (visible.w - width) / 2, visible.y + visible.h - 54, width, 40};
 }
 
 inline Rect adjustPlacement(Rect window, Rect output, int dx, int dy, int dw, int dh) {

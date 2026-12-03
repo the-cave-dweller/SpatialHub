@@ -4736,11 +4736,17 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *frameMode = std::getenv("ODYSSEYVK_HUD_PAD_WINDOW_FRAME")) {
     const padframe::Rect window = frameMode[0] == '2' ? padframe::Rect{20, 8, W - 40, H / 2}
                                                     : padframe::Rect{W / 4, H / 4, W / 2, H / 2};
-    const auto client = frameMode[0] == '4' ? window
+    const bool frameless = frameMode[0] == '4' || frameMode[0] == '6';
+    const auto client = frameless ? window
                                            : padframe::Rect{window.x + 2, window.y + 32, window.w - 4, window.h - 34};
     const bool placing = frameMode[0] == '5';
     auto frame = padframe::layout(window, {0, 0, W, H}, !placing, client, frameMode[0] == '3');
     frame.adjustment = placing ? padframe::Adjustment::MoveAndResize : padframe::Adjustment::Available;
+    if (frameMode[0] == '6') {
+      frame.placementHint = padframe::placementHint(frame);
+      frame.placementHint.x += frame.canvas.x;
+      frame.placementHint.y += frame.canvas.y;
+    }
     frame.window.x += frame.canvas.x;
     frame.window.y += frame.canvas.y;
     frame.titleBar.x += frame.canvas.x;
@@ -4822,10 +4828,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
     const bool game = mode == "game" || mode == "framegen" || mode == "fps", video = mode == "video";
     hud.state().padLauncher = {true, game || video, game, mode == "framegen" ? padlauncher::Action::FrameGen :
         mode == "fps" ? padlauncher::Action::Fps : game ? padlauncher::Action::Steam :
-        video ? padlauncher::Action::VideoFormat : padlauncher::Action::Hub};
+        video ? padlauncher::Action::VideoFormat : mode == "placement" ? padlauncher::Action::WindowPlacement : padlauncher::Action::Hub};
     hud.state().padLauncher.videoFormatAvailable = video;
     hud.state().padLauncher.frameGenAvailable = video || game;
     hud.state().padLauncher.fpsOn = mode == "fps";
+    hud.state().padLauncher.placementAvailable = mode == "placement";
   }
   if (const char *app = std::getenv("ODYSSEYVK_HUD_3D_APP")) {
     auto &st = hud.state();
@@ -7635,10 +7642,20 @@ struct PadDesk {
 /* (2.0) the settings panels the service opened (the tray, its shortcut, the controller's central button): collected once closed. They
    stayed as <defunct> under the service (seen on 1 Dec: three from the central button, at 21:46 and 21:48) */
 static std::vector<pid_t> g_panelsOpened;
-static void reapPanels() {
-  for (size_t k = 0; k < g_panelsOpened.size();)
-    if (::waitpid(g_panelsOpened[k], nullptr, WNOHANG) != 0) g_panelsOpened.erase(g_panelsOpened.begin() + (long)k);
-    else k++;
+static int reapPanels(pid_t watched) {
+  int result = -1;
+  for (size_t k = 0; k < g_panelsOpened.size();) {
+    const pid_t pid = g_panelsOpened[k];
+    int status = 0;
+    const pid_t exited = ::waitpid(pid, &status, WNOHANG);
+    if (exited == 0 || (exited < 0 && errno == EINTR)) {
+      ++k;
+      continue;
+    }
+    if (pid == watched) result = exited == pid && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    g_panelsOpened.erase(g_panelsOpened.begin() + (long)k);
+  }
+  return result;
 }
 
 /* (2.0) something in front reads the controller itself: a Steam game, gamescope, or Steam's Big Picture (Steam at full screen) */
@@ -7663,14 +7680,31 @@ static WindowInfo padActiveWindow(const WindowMonitor &wm) {
   return {};
 }
 
+static bool padCanPlaceWindow(const WindowInfo &window) {
+#ifdef HAVE_SDBUS
+  return window.active() && window.mapped && !window.uuid.empty() && (window.states & WindowInfo::Movable) &&
+         !(window.states & (WindowInfo::Fullscreen | WindowInfo::Maximized | WindowInfo::Minimized |
+                            WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher | WindowInfo::ExcludeFromCapture)) &&
+         window.appId.rfind("odysseyvk", 0) != 0 && window.appId != "org.kde.plasmashell" &&
+         window.appId != "plasmashell" && window.w > 0 && window.h > 0 && std::getenv("XDG_RUNTIME_DIR");
+#else
+  (void)window;
+  return false;
+#endif
+}
+
 class PadWindowOverlay {
 public:
   int fd() const { return overlay_ ? overlay_->fd() : -1; }
   int pollTimeout(int fallback) const {
     if (waitingRedraw_ || !original_.uuid.empty()) fallback = std::min(fallback, 16);
-    if (motionEnds_ == Clock::time_point{}) return fallback;
-    const int remaining = (int)std::chrono::ceil<std::chrono::milliseconds>(motionEnds_ - Clock::now()).count();
-    return std::clamp(remaining, 0, fallback);
+    const auto now = Clock::now();
+    for (const auto deadline : {motionEnds_, placementHintEnds_}) {
+      if (deadline == Clock::time_point{}) continue;
+      const int remaining = (int)std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
+      fallback = std::clamp(remaining, 0, fallback);
+    }
+    return fallback;
   }
 
   void followMotion(const WindowInfo &window) {
@@ -7695,19 +7729,25 @@ public:
   }
 
   void step(WindowMonitor &wm, PadDesk &pad, const WindowInfo &window, const WindowMonitor::Salida *output,
-            bool flat, bool typing, bool allowPlacement, double now) {
+            bool flat, bool typing, bool allowPlacement, bool requestedPlacement, double now) {
     waitingRedraw_ = false;
-    if (Clock::now() >= motionEnds_) motionEnds_ = {};
+    const auto tick = Clock::now();
+    if (tick >= motionEnds_) motionEnds_ = {};
+    if (tick >= placementHintEnds_) placementHintEnds_ = {};
     if (!output || window.uuid.empty() || window.fullscreen() ||
         (window.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) ||
         (!typing && (window.states & WindowInfo::Maximized)) ||
         window.appId == "odysseyvk" || window.appId == "org.kde.plasmashell") {
       overlay_.reset();
       motionEnds_ = {};
+      placementHintEnds_ = {};
       endPlacement(pad);
       return;
     }
-    if (window.uuid != target_) motionEnds_ = {};
+    if (window.uuid != target_) {
+      motionEnds_ = {};
+      placementHintEnds_ = {};
+    }
     if (window.uuid != target_ || output->name != output_) {
       endPlacement(pad);
       overlay_.reset();
@@ -7721,7 +7761,7 @@ public:
     const auto &area = window.client;
     const padframe::Rect client = typing || (window.states & WindowInfo::Movable) ? padframe::Rect{area.x, area.y, (int)area.w, (int)area.h}
                                                                                 : padframe::Rect{};
-    const bool canPlace = allowPlacement && !typing && (window.states & WindowInfo::Movable);
+    const bool canPlace = allowPlacement && !typing && padCanPlaceWindow(window);
     if (!original_.uuid.empty()) {
       if (!canPlace || !(screen == placementScreen_) ||
           !(geometry == padframe::Rect{original_.x, original_.y, (int)original_.w, (int)original_.h})) {
@@ -7730,6 +7770,7 @@ public:
         updatePlacement(wm, pad, now);
       }
     }
+    if (requestedPlacement && canPlace && original_.uuid.empty()) beginPlacement(pad, window, screen, now);
     const bool preview = !original_.uuid.empty();
     const bool closeable = !preview && (window.states & WindowInfo::Closeable);
     // Keep the buffer steady during a drag and bring the controls back into view once it stops.
@@ -7739,7 +7780,17 @@ public:
                          : padframe::layout(geometry, screen, closeable, client, typing, !translating);
     if (preview) frame.adjustment = (original_.states & WindowInfo::Resizable) ? padframe::Adjustment::MoveAndResize
                                                                              : padframe::Adjustment::Move;
-    else if (canPlace) frame.adjustment = padframe::Adjustment::Available;
+    else if (canPlace) {
+      frame.adjustment = padframe::Adjustment::Available;
+      if (!frame.titleBar.w && !translating) {
+        const auto hint = padframe::placementHint(frame);
+        if (hint.w && hintedWindow_ != window.uuid) {
+          hintedWindow_ = window.uuid;
+          placementHintEnds_ = tick + std::chrono::seconds(4);
+        }
+        if (placementHintEnds_ != Clock::time_point{}) frame.placementHint = hint;
+      }
+    }
     if (frame.canvas.w <= 0) {
       overlay_.reset();
       endPlacement(pad);
@@ -7786,19 +7837,23 @@ public:
           !(current.states & (WindowInfo::Minimized | WindowInfo::Maximized))) {
         if (action == "move" && painted_.titleBar.w > 0) wm.requestMove(window.uuid);
         else if (action == "close" && painted_.close.w > 0 && (current.states & WindowInfo::Closeable)) wm.close(window.uuid);
-        else if (action == "place" && canPlace && painted_.grip().w > 0) {
-          original_ = current;
-          placement_ = {current.x, current.y, (int)current.w, (int)current.h};
-          placementScreen_ = screen;
-          motionRemainder_ = {};
-          lastPlacementAt_ = now;
-          pad.setPlacement(true);
-        }
+        else if (action == "place" && canPlace && padCanPlaceWindow(current) && painted_.grip().w > 0)
+          beginPlacement(pad, current, screen, now);
       }
     }
   }
 
 private:
+  void beginPlacement(PadDesk &pad, const WindowInfo &window, padframe::Rect screen, double now) {
+    original_ = window;
+    placement_ = {window.x, window.y, (int)window.w, (int)window.h};
+    placementScreen_ = screen;
+    motionRemainder_ = {};
+    lastPlacementAt_ = now;
+    pad.lastPad = now;
+    pad.setPlacement(true);
+  }
+
   void endPlacement(PadDesk &pad) {
     if (original_.uuid.empty()) return;
     original_ = {};
@@ -7836,7 +7891,8 @@ private:
   padframe::Layout painted_;
   padframe::Rect lastWindow_, outputBounds_;
   double retryAt_ = 0.0, nextRedrawAt_ = 0.0;
-  Clock::time_point motionEnds_{};
+  Clock::time_point motionEnds_{}, placementHintEnds_{};
+  std::string hintedWindow_;
   bool waitingRedraw_ = false;
   WindowInfo original_;
   padframe::Rect placement_, placementScreen_;
@@ -7998,8 +8054,16 @@ struct DeskCursor {
   }
   void step(bool controllerPointing, const float rgb[3]) {
     if (!checked) checked = true, learn();
-    if (controllerPointing) want(cursortheme::nameOf(2, rgb));
-    else if (!previous.empty() && (cursortheme::isOurs(wanted) || cursortheme::isOurs(put))) want(previous);
+    if (controllerPointing) {
+      want(cursortheme::nameOf(2, rgb));
+    } else if (!previous.empty()) {
+      bool restore;
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        restore = cursortheme::isOurs(wanted) || cursortheme::isOurs(put);
+      }
+      if (restore) want(previous);
+    }
   }
 };
 
@@ -8262,7 +8326,7 @@ static int cmdServe(int argc, char **argv) {
   double bandejaIntento = -100.0;
   std::function<void()> lookAtVideosAgain;   /* further down: it needs to know what a game is */
   auto abrirPanel = [&](bool juegos, const char *como, bool fromPad = false, const std::string &output = {},
-                        bool effects = false, bool video = false, bool circular = false) {
+                        bool effects = false, bool video = false, bool circular = false, bool placement = false) {
     const pid_t p = ::fork();
     if (p == 0) {
       ::setsid();
@@ -8278,6 +8342,7 @@ static int cmdServe(int argc, char **argv) {
       }
       if (circular) {
         args.push_back("--mando-circular");
+        if (placement) args.push_back("--circular-window-placement");
         if (video) {
           args.push_back("--circular-multimedia");
           const auto viewer = ajuste::leerEstado();
@@ -8295,6 +8360,7 @@ static int cmdServe(int argc, char **argv) {
     if (p > 0) g_panelsOpened.push_back(p);
     std::printf("[%s] %s: the settings panel\n", fromPad ? "mando" : "bandeja", como);
     std::fflush(stdout);
+    return p;
   };
   bandeja.alPicar([&](const std::string &como) { abrirPanel(como == "medio", como.c_str()); });
   bandeja.alMenu([&](const std::string &que) {
@@ -8946,6 +9012,8 @@ static int cmdServe(int argc, char **argv) {
   double deskTried = -100.0;
   PadOutputWatch padOutput;
   PadWindowOverlay padWindow;
+  pid_t placementLauncher = -1;
+  std::string placementTarget;
   wm.setOnGeometryChange([&padWindow](const WindowInfo &window) { padWindow.followMotion(window); });
   while (!g_stopServe) {
     if (hayTarjeta) {
@@ -9137,6 +9205,12 @@ static int cmdServe(int argc, char **argv) {
       // On the desktop or over video, the controller can act as a mouse. Games retain their input.
       const bool listen = wanted && !dry;
       const bool busy = padDeskBusy(wm);
+      std::string requestedWindow;
+      if (const int result = reapPanels(placementLauncher); result >= 0) {
+        if (result == padlauncher::kWindowPlacementExit) requestedWindow = placementTarget;
+        placementLauncher = -1;
+        placementTarget.clear();
+      }
       long open = 0;
       if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
         if (std::fscanf(f, "%ld", &open) != 1) open = 0;
@@ -9189,24 +9263,27 @@ static int cmdServe(int argc, char **argv) {
           windowOutput = output;
         }
       }
-      const bool frameVisible = pointerGuide && padDesk.lead && !padDesk.video && !padDesk.kbShown && windowOutput != outputs.end();
+      const bool windowSurface = pointerGuide && !padDesk.video && !padDesk.kbShown && windowOutput != outputs.end();
+      const bool requestPlacement = windowSurface && !requestedWindow.empty() && requestedWindow == activeWindow.uuid;
+      const bool keepPlacement = padDesk.placingWindow && now - padDesk.lastPad < 45.0;
+      const bool frameVisible = windowSurface && (padDesk.lead || requestPlacement || keepPlacement);
       const bool typingShade = pointerGuide && padDesk.kbText && !padDesk.video && windowOutput != outputs.end();
-#ifdef HAVE_SDBUS
-      const bool placementAllowed = frameVisible && padDesk.mouse && !guideTapped && !effectsTapped && std::getenv("XDG_RUNTIME_DIR");
-#else
-      constexpr bool placementAllowed = false;
-#endif
+      const bool placementAllowed = frameVisible && padDesk.mouse && !guideTapped && !effectsTapped;
       padWindow.step(wm, padDesk, activeWindow, frameVisible || typingShade ? &*windowOutput : nullptr,
                      windowOutput != outputs.end() && windowOutput->name != (deskScreen.empty() ? cfg.pantalla : deskScreen),
-                     typingShade, placementAllowed, now);
+                     typingShade, placementAllowed, requestPlacement, now);
       gameGuide.show(gameInFront ? padDesk.gameGuide.load() : pad::GameGuideView::Hidden,
                      gameInFront && !activeOutput.empty() ? activeOutput : guideScreen);
-      reapPanels();
       if ((guideTapped || effectsTapped) && mainHubGuide && !panelOpen && now - panelSeen > 1.0) {
         const bool circular = guideTapped && !effectsTapped;
         const std::string output = gameInFront && !activeOutput.empty() ? activeOutput : guideScreen;
-        abrirPanel(gameInFront && !effectsTapped, effectsTapped ? "Effects button" : "central button",
-                   true, output, effectsTapped, flatPlayback, circular);
+        const bool placement = circular && windowSurface && padDesk.mouse && padCanPlaceWindow(activeWindow);
+        const pid_t opened = abrirPanel(gameInFront && !effectsTapped, effectsTapped ? "Effects button" : "central button",
+                                        true, output, effectsTapped, flatPlayback, circular, placement);
+        if (placement && opened > 0) {
+          placementLauncher = opened;
+          placementTarget = activeWindow.uuid;
+        }
         panelSeen = now;
       }
     }
