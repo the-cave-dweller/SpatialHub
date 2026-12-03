@@ -395,24 +395,27 @@ int cmdAjustes(int argc, char **argv) {
   std::vector<std::pair<const char *, double>> pasos;
   auto paso = [&](const char *que) { pasos.push_back({que, relojA()}); };
   Overlay ov;
-  if (!pista.empty()) prefs::pantallaDeAhora(pista);   /* (v1.18) the viewer's: its card comes out chosen, with its face */
-  if (pista.empty()) {
+  if (!pista.empty()) {
+    prefs::pantallaDeAhora(pista);   // An explicit viewer launch also selects its display's settings.
+  } else {
     auto conf = ajuste::leerServeConf();
-    pista = conf["pantalla"];
-    /* (v1.18) the hub's screen (the card chosen at the top of the panel): the panel opens on it, except with an open 3D
-       session, as then it goes over the 3D. If it is no longer connected, the layer falls on the usual one */
-    if (const auto it = conf.find("pantalla_hub"); it != conf.end() && !it->second.empty()) {
-      std::string estado;
-      readSmallFile(rutaEstadoOdyssey("hub"), estado);
-      if (estado.find("sesion = ninguna") != std::string::npos || estado.find("sesion =") == std::string::npos) {
-        const auto displays = pantallas::lista();
-        const std::string output = pantallas::resolveGameDisplay(it->second, conf["game_display_identity"], displays);
-        // With no DRM inventory, Wayland can still honor a legacy connector hint.
-        if (!output.empty() && (displays.empty() || std::any_of(displays.begin(), displays.end(), [&](const pantallas::Pantalla &display) {
-              return display.conector == output;
-            }))) pista = output;
+    auto hub = ajuste::leerEstadoHub();
+    const std::string &session = hub["sesion"];
+    const std::string &pid = hub["runtime_viewer_pid"];
+    const bool live = !session.empty() && session != "ninguna" &&
+                      (pid.empty() || hubidentity::ownsProcess(std::strtol(pid.c_str(), nullptr, 10)));
+    std::string runtimeOutput, viewerOutput, serviceOutput;
+    if (live) {
+      runtimeOutput = hub["runtime_output"];
+      if (!pid.empty()) {
+        auto viewer = ajuste::leerEstado();
+        if (viewer["viewer_pid"] == pid) viewerOutput = viewer["viewer_output"];
       }
+      if (hub["pantalla"] != "(la del panel)") serviceOutput = hub["pantalla"];
     }
+    // Use the compositor's output first. The viewer and service can name it before KWin maps the window.
+    pista = pantallas::resolveHubDisplay(conf["pantalla"], conf["pantalla_hub"], conf["game_display_identity"],
+                                       pantallas::lista(), {runtimeOutput, viewerOutput, serviceOutput});
   }
   if (!pista.empty()) ov.setPantalla(pista);
   std::string err;
