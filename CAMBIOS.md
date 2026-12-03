@@ -17,6 +17,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - En Linux, el hub evita volver a leer las preferencias que siguen vigentes. ShaderHub abre la captura con los formatos de la GPU desde la primera solicitud. Si la captura usa memoria normal, el visor puede subir un cuadro mientras PipeWire sigue recibiendo los siguientes.
 - Full 3D reutiliza filas al preparar el relieve del fondo. La prueba de CPU con ventanas y fondo en movimiento mantuvo los mismos mapas de profundidad y pasó de unos 6,4 a 1,55 ms por mapa.
 - El hub conserva la pantalla elegida para juegos mientras se vuelve a detectar y reconoce la misma pantalla si cambia de conector. Si el conector guardado para Full 3D cambia tras reiniciar y hay una sola pantalla 3D activa, el escritorio vuelve a usarla.
+- El icono del hub y Ctrl+Mayús+Espacio abren Ajustes en la pantalla que usa el visor activo. La ficha guardada para lanzar juegos conserva su selección.
 - Al preparar un juego con Gamescope, SpatialHub conserva los ajustes explícitos de sincronización y aplica los valores automáticos cuando corresponden, incluso si otro parámetro contiene esos nombres como texto.
 - Heroic, Lutris y Faugus abren el cliente que corresponde a la biblioteca encontrada, tanto nativa como Flatpak. Heroic recupera las instalaciones de GOG y Amazon desde los manifiestos locales si falta la caché de la biblioteca.
 - CRT Beam automático calcula directamente la ganancia de cada píxel al refresco de la pantalla. La conversión HDR por ojo se aplica antes del tramado.

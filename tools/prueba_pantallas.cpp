@@ -64,6 +64,18 @@ static void gameDisplaySelection() {
            resolveGameDisplay("DP-4", odysseyIdentity, swapped) == "DP-7" &&
            resolveGameDisplay("DP-7", crtIdentity, swapped) == "DP-4",
        "game display selection follows the Odyssey and CRT when their ports are swapped");
+  MIRA(resolveHubDisplay("DP-4", "DP-7", {}, swapped, {"DP-7", "DP-4", "DP-4"}) == "DP-7",
+       "the hub opens over Full 3D on the Odyssey after it moves away from the configured connector");
+  MIRA(resolveHubDisplay("DP-7", "DP-7", {}, swapped, {"DP-4", "DP-7", "DP-7"}) == "DP-4",
+       "the hub also follows a live viewer on the other output instead of using a fixed monitor index");
+  MIRA(resolveHubDisplay("DP-4", "DP-4", {}, swapped, {"DP-9", "DP-7", "DP-4"}) == "DP-7" &&
+           resolveGameDisplay("DP-4", {}, swapped) == "DP-4",
+       "a missing runtime output falls back to the viewer while the saved game destination stays on the CRT");
+  MIRA(resolveHubDisplay("DP-4", "DP-4", odysseyIdentity, swapped, {}) == "DP-7",
+       "without a viewer, the hub follows the saved display identity");
+  MIRA(resolveHubDisplay("DP-4", "DP-9", {}, swapped, {"DP-10"}) == "DP-4" &&
+           resolveHubDisplay("DP-4", "", {}, {}, {"DP-7"}) == "DP-7",
+       "the hub keeps its fallback on disconnection and can still pass a live hint to Wayland without a DRM inventory");
 
   std::string alternateEdid = odysseyEdid;
   alternateEdid[10] = 0x61;

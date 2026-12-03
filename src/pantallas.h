@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -374,6 +375,19 @@ inline std::string resolveGameDisplay(const std::string &connector, const std::s
     match = &display;
   }
   return match && !match->conector.empty() && detail::uniqueGameConnector(match->conector, displays) ? match->conector : std::string();
+}
+
+inline std::string resolveHubDisplay(const std::string &configured, const std::string &selected, const std::string &identity,
+                                     const std::vector<Pantalla> &displays, std::initializer_list<std::string_view> viewerOutputs) {
+  const auto available = [&](std::string_view output) {
+    return !output.empty() && (displays.empty() || std::any_of(displays.begin(), displays.end(), [&](const Pantalla &display) {
+      return display.conector == output;
+    }));
+  };
+  for (const auto output : viewerOutputs)
+    if (available(output)) return std::string(output);
+  const auto chosen = resolveGameDisplay(selected, identity, displays);
+  return available(chosen) ? chosen : configured;
 }
 
 inline std::string gameDisplayIdentity(const std::string &connector, const std::vector<Pantalla> &displays) {
