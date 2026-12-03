@@ -163,8 +163,9 @@ std::string keyboardRegister(bool on, bool replace) {
   }
   /* its .desktop, pointing at this very binary (an update may move it): KWin reads its Exec; System Settings lists it among the virtual
      keyboards because of X-KDE-Wayland-VirtualKeyboard */
+  // The protocol argument makes KWin reload a keyboard process left running by an older build.
   const std::string want = "[Desktop Entry]\nType=Application\nName=SpatialHub\nComment=On-screen keyboard for the controller\nExec=" +
-                           selfPath() + " keyboard\nIcon=input-keyboard-virtual\nNoDisplay=true\nX-KDE-Wayland-VirtualKeyboard=true\n";
+                           selfPath() + " keyboard --protocol=2\nIcon=input-keyboard-virtual\nNoDisplay=true\nX-KDE-Wayland-VirtualKeyboard=true\n";
   bool wrote = false;
   if (readFile(mine) != want) {
     ::mkdir(mine.substr(0, mine.rfind('/')).c_str(), 0755);
@@ -269,7 +270,8 @@ struct Kb {
   uint32_t serial = 0, hint = 0, purpose = 0;
   std::string before;   /* the field's text before the cursor */
   bool field = false;
-  double reopenAt = -1.0;
+  padkb::FieldClick fieldClick;
+  bool manuallyHidden = false;
   bool recheck = false;   /* another field while it is up: KWin is asked again to show it (it hides it when a field goes) */
   /* a program with text fields of its own (text-input), which tells KWin where its cursor is. Without them (a game, a program of
      XWayland's, Y with no field) KWin types keys for it and says so with the content type «latin, normal» alone (MEASURED in the separate
@@ -422,6 +424,8 @@ struct Kb {
     if (!shown) note("shown (%s)", overlay ? "next to the text field" : "at the foot");
     if (std::getenv("ODYSSEYVK_TECLADO_FOTO")) photoAt = nowSec() + 0.8;
     shown = true;
+    manuallyHidden = false;
+    fieldClick.cancel();
     geo = padkb::Geometry{}, surfW = surfH = 0.0f;
     layout();
     dirty = true;
@@ -439,8 +443,10 @@ struct Kb {
     if (surf) wl_surface_destroy(surf), surf = nullptr;
     on = nullptr;
   }
-  void hide(const char *why) {
-    showAt = hideAt = reopenAt = -1.0;
+  void hide(const char *why, bool manual = false) {
+    showAt = hideAt = -1.0;
+    fieldClick.cancel();
+    if (manual) manuallyHidden = true;
     heldKey = -1, heldBy = 0, repeatAt = -1.0;
     remove();
     if (shown) note("hidden (%s)", why);
@@ -623,7 +629,7 @@ struct Kb {
       keysym(padkb::kReturn);
       flash(keyWith(padkb::Act::Enter), now);
     } else if (press && (button == "y" || button == "view")) {
-      hide(button == "y" ? "Y" : "View");
+      hide(button == "y" ? "Y" : "View", true);
     }
   }
 
@@ -635,10 +641,13 @@ struct Kb {
     } else if (!std::strcmp(m, "show")) {
       if (!shown) show();
       else forceActivate();
+    } else if (!std::strcmp(m, "field-press")) {
+      if (!shown) fieldClick.press(now);
     } else if (!std::strcmp(m, "field-click")) {
-      if (!shown) reopenAt = now + 0.12;
+      if (!shown) fieldClick.release(now);
     } else if (!std::strcmp(m, "hide")) {
-      if (shown || reopenAt >= 0.0 || showAt >= 0.0) hide("the service");
+      if (shown || fieldClick.deadline() >= 0.0 || showAt >= 0.0) hide("the service");
+      else fieldClick.cancel();
     } else if (std::sscanf(m, "pad %15s %c", button, &kind) == 2) {
       onPad(button, kind, now);
     }
@@ -647,7 +656,7 @@ struct Kb {
   /* ---- the timers ---- */
   double nextDeadline() const {
     double t = 1e18;
-    for (double d : {showAt, hideAt, reopenAt, repeatAt, photoAt}) if (d >= 0.0) t = std::min(t, d);
+    for (double d : {showAt, hideAt, fieldClick.deadline(), repeatAt, photoAt}) if (d >= 0.0) t = std::min(t, d);
     if (litUntil >= 0.0 && litUntil < 1e17) t = std::min(t, litUntil);
     if (heldKey >= 0 && repeatAt < 0.0 && !heldDone) t = std::min(t, heldAt + padkb::kHold);
     return t;
@@ -673,12 +682,9 @@ struct Kb {
     }
     if (showAt >= 0.0 && now >= showAt) {
       showAt = -1.0;
-      if (field && lead && !shown) show();
+      if (field && lead && !shown && !manuallyHidden) show();
     }
-    if (reopenAt >= 0.0 && now >= reopenAt) {
-      reopenAt = -1.0;
-      if (field && textInfo && !shown) show();
-    }
+    if (fieldClick.take(now) && field && textInfo && !shown) show();
     if (hideAt >= 0.0 && now >= hideAt) {
       hideAt = -1.0;
       if (!field && shown) hide("the text field went");
@@ -805,7 +811,7 @@ struct Kb {
   }
   void pointDown(int by, double now) {
     if (hideUnder) {
-      hide("its button");
+      hide("its button", true);
       return;
     }
     const int i = board ? board->hit(px, py, geo.gap) : -1;
@@ -876,6 +882,7 @@ struct Kb {
     Kb *k = static_cast<Kb *>(data);
     const std::string t = text ? text : "";
     k->before = t.substr(0, std::min<size_t>(cursor, t.size()));
+    k->fieldClick.textChanged();
     if (g_log) note("surrounding text: %zu bytes, cursor %u", t.size(), cursor);
     k->autoCaps();
   }
@@ -889,7 +896,11 @@ struct Kb {
     k->textInfo = own;
   }
   static void ctxInvokeAction(void *, zwp_input_method_context_v1 *, uint32_t, uint32_t) {}
-  static void ctxCommitState(void *data, zwp_input_method_context_v1 *, uint32_t serial) { static_cast<Kb *>(data)->serial = serial; }
+  static void ctxCommitState(void *data, zwp_input_method_context_v1 *, uint32_t serial) {
+    Kb *k = static_cast<Kb *>(data);
+    k->serial = serial;
+    k->fieldClick.stateCommitted();
+  }
   static void ctxPreferredLanguage(void *, zwp_input_method_context_v1 *, const char *) {}
   static constexpr zwp_input_method_context_v1_listener kCtx = {ctxSurrounding, ctxReset, ctxContentType, ctxInvokeAction, ctxCommitState,
                                                                 ctxPreferredLanguage};
@@ -900,6 +911,7 @@ struct Kb {
     k->ctx = ctx;
     zwp_input_method_context_v1_add_listener(ctx, &kCtx, k);
     k->serial = 0, k->hint = 0, k->purpose = 0, k->before.clear();
+    k->fieldClick.contextChanged();
     k->field = true, k->textInfo = false;
     k->hideAt = -1.0;
     if (g_log) note("activate");
@@ -916,6 +928,7 @@ struct Kb {
     zwp_input_method_context_v1_destroy(ctx);
     if (ctx != k->ctx) return;
     k->ctx = nullptr;
+    k->fieldClick.contextChanged();
     k->field = false;
     k->showAt = -1.0;
     if (k->shown) k->hideAt = nowSec() + 0.30;
