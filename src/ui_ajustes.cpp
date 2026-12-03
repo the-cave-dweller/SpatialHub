@@ -785,10 +785,11 @@ int main(int argc, char **argv) {
   };
 
   /* ---- the overlay FORCED on the monitor's desktop ---- */
-  auto *grupoEscritorio = new QGroupBox(QString::fromUtf8("Overlay en el escritorio del monitor (sin video)"), &ventana);
+  auto *grupoEscritorio = new QGroupBox(QString::fromUtf8(idioma::tr("Trama 3D del escritorio")), &ventana);
   auto *cajaEscritorio = new QHBoxLayout(grupoEscritorio);
-  auto *botonEscritorio = new QPushButton(QString::fromUtf8("Poner el overlay en el escritorio"), grupoEscritorio);
+  auto *botonEscritorio = new QPushButton(QString::fromUtf8(idioma::tr("Activar la trama del escritorio")), grupoEscritorio);
   auto *notaEscritorio = new QLabel(QString::fromUtf8(""), grupoEscritorio);
+  notaEscritorio->setTextFormat(Qt::PlainText);
   notaEscritorio->setWordWrap(true);
   botonEscritorio->setToolTip(QString::fromUtf8(idioma::tr(
       "Activa la trama 3D sobre el escritorio para ajustar las franjas y las rampas sin abrir un vídeo. "
@@ -804,12 +805,12 @@ int main(int argc, char **argv) {
     const bool quiere = (sesionHub != "escritorio");
     std::string err;
     if (!ajuste::escribir({{"overlay", quiere ? 1.0 : 0.0}}, std::string(), &err)) {
-      notaEscritorio->setText(QString::fromUtf8(("no se pudo enviar la orden: " + err).c_str()));
+      std::fprintf(stderr, "[workshop] %s\n", err.c_str());
+      notaEscritorio->setText(QString::fromStdString(idioma::trf("No se pudo escribir la orden en {}.", {ajuste::rutaAjuste()})));
       return;
     }
-    notaEscritorio->setText(quiere ? QString::fromUtf8("orden enviada: ponerlo (el panel pasa a 3D,"
-                                                       " tarda un segundo)")
-                                   : QString::fromUtf8("orden enviada: quitarlo"));
+    notaEscritorio->setText(QString::fromUtf8(idioma::tr(quiere ? "Orden enviada. El monitor tarda un segundo en pasar a 3D."
+                                                                : "Orden enviada para quitar la trama.")));
   });
 
   /* ---- the numbers: a slider and a box per number ---- */
@@ -1556,19 +1557,19 @@ int main(int argc, char **argv) {
     } else {
       botonEscritorio->setEnabled(true);
       const bool puesto = (sesionHub == "escritorio");
-      botonEscritorio->setText(puesto ? QString::fromUtf8("Quitar el overlay del escritorio")
-                                      : QString::fromUtf8("Poner el overlay en el escritorio"));
+      botonEscritorio->setText(QString::fromUtf8(idioma::tr(puesto ? "Quitar la trama del escritorio" : "Activar la trama del escritorio")));
+      const QString salida = datoHub("pantalla");
+      const QString pantalla = salida.isEmpty() || salida == "(la del panel)" ? QString::fromUtf8(idioma::tr("la pantalla del panel")) : salida;
       if (puesto)
-        notaEscritorio->setText(QString::fromUtf8("PUESTO: el escritorio lleva la trama encima (%1, %2, red %3)."
-                                                  " Tambien lo quita Tab o ESC sobre el visor.")
-                                    .arg(datoHub("pantalla"), datoHub("modo"), datoHub("red")));
+        notaEscritorio->setText(QString::fromUtf8(idioma::tr("Trama activa en %1 (%2, red %3). Pulsa Tab o Esc en el visor para quitarla."))
+                                    .arg(pantalla, datoHub("modo"), datoHub("red")));
       else if (sesionHub == "video")
-        notaEscritorio->setText(QString::fromUtf8(
-            "Ahora hay una sesion de VIDEO abierta (%1): el boton espera a que se cierre para no pelearse con ella."
-            ).arg(datoHub("ventana")));
-      else
-        notaEscritorio->setText(QString::fromUtf8("Quitado: la pantalla esta en 2D normal (%1, %2)."
-                                                  ).arg(datoHub("pantalla"), datoHub("servicio")));
+        notaEscritorio->setText(QString::fromUtf8(idioma::tr("Hay una sesión de vídeo abierta (%1). La trama del escritorio espera a que se cierre."))
+                                    .arg(datoHub("ventana")));
+      else {
+        const QString display = sesionHub == "ninguna" ? pantalla + " (2D)" : pantalla;
+        notaEscritorio->setText(QString::fromUtf8(idioma::tr("La trama del escritorio está desactivada en %1. El servicio está en marcha.")).arg(display));
+      }
     }
 
     QString cab;

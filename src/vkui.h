@@ -328,6 +328,7 @@ public:
     std::vector<PantallaVista> pantallas;
     int pantalla = -1;
     bool sin3D = false;
+    const char *productName() const;
     /* (2.0) Full 3D mode's switch, in the top bar next to the screens: the chosen one is 3D and this desktop can do it */
     bool full3dCan = false, full3dOn = false;
     /* (2.2) the one-time hint inviting to try it (full3d_hint.h): an arrow at the first 3D monitor's chip and a small card under

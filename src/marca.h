@@ -7,9 +7,11 @@
 #include <cstdio>
 #include <ctime>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <vector>
 
+#include "idioma.h"
 #include "pantallas.h"
 #include "util.h"
 
@@ -84,16 +86,37 @@ inline Accent accentForOutput(const std::string &output, const std::string &fall
   return accent(shaderHub, performance);
 }
 
-// Use the active mode's brand for both current and older text and retain the public CLI name in either mode.
+// Older notification producers pass a translated message, sometimes with the version already filled in.
+// Only the literal part of a known message owns a brand or a CLI name.
 inline std::string pon(std::string text, bool sin3D) {
-  const auto replace = [&](std::string_view from, std::string_view to) {
-    for (auto pos = text.find(from); pos != text.npos; pos = text.find(from, pos + to.size()))
-      text.replace(pos, from.size(), to);
-  };
-  const std::string_view brand = nombre(sin3D);
-  if (sin3D) replace(hubidentity::kProductName, brand);
-  replace(hubidentity::kLegacyProductName, brand);
-  replace("odysseyvk ", "spatialhub ");
+  if (text.find(hubidentity::kLegacyProductName) == text.npos && text.find("odysseyvk ") == text.npos) return text;
+  static constexpr const char *messages[] = {
+      "Abrir OdysseyVK", "Cerrar OdysseyVK", "Actualizando OdysseyVK", "OdysseyVK {} instalado",
+      "OdysseyVK volvió a una versión anterior", "Desinstalando OdysseyVK", "OdysseyVK desinstalado",
+      "OdysseyVK: quedó el programa del sistema", "OdysseyVK no puede poner el 3D solo en este escritorio",
+      "Las opciones de lanzamiento de tus juegos pasan por OdysseyVK y sin él no arrancarían: con Steam cerrado se limpian solas.",
+      "falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»",
+      "esa calibración se leyó de otro monitor: léela de este con «odysseyvk ctl calib»",
+      "Instalado, pero el servicio no corre: odysseyvk service restart",
+      "Aquí no hay cómo saber qué ventanas están a pantalla completa: solo está hecho para KDE. El visor se puede lanzar a mano; «odysseyvk environment» dice qué funciona.",
+      "El monitor no contestó por DDC/CI. `odysseyvk ctl edgesync estado` dice por qué."};
+  for (const char *key : messages) {
+    const std::string_view pattern = idioma::tr(key);
+    const auto slot = pattern.find("{}");
+    const auto before = pattern.substr(0, slot);
+    const auto after = slot == pattern.npos ? std::string_view{} : pattern.substr(slot + 2);
+    if (text.size() < before.size() + after.size() || text.compare(0, before.size(), before) != 0 ||
+        text.compare(text.size() - after.size(), after.size(), after) != 0 ||
+        (slot == pattern.npos && text.size() != before.size())) continue;
+    // Each pattern has one literal name. Locate it from its own end of the message, outside the data slot.
+    const bool command = pattern.find("odysseyvk ") != pattern.npos;
+    const std::string_view name = command ? hubidentity::kLegacyAppId : hubidentity::kLegacyProductName;
+    const auto pos = pattern.find(name);
+    if (pos == pattern.npos) continue;
+    const auto offset = pos < before.size() ? pos : text.size() - (pattern.size() - pos);
+    text.replace(offset, name.size(), command ? hubidentity::kAppId : nombre(sin3D));
+    return text;
+  }
   return text;
 }
 
