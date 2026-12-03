@@ -4290,7 +4290,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      created per estimation, and with it its OpenMP team (the guided filter and the hole filling go with `omp parallel`),
      which was put together and thrown away twenty times per second. */
    struct HiloRed {
-     std::thread thread;
+     std::thread hilo;
      std::mutex candado;
      std::condition_variable aviso, libre;
      struct Trabajo {
@@ -4325,8 +4325,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          salir = true;
        }
        aviso.notify_all();
-       if (thread.joinable())
-         thread.join();
+       if (hilo.joinable())
+         hilo.join();
      }
      /* staying still until the map in the air ends: needed before changing networks */
      void esperar() {
@@ -4504,7 +4504,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          error.clear();
        }
        ocupado = true;
-       if (!thread.joinable()) hilo = std::thread([this] { bucle(); });
+       if (!hilo.joinable()) hilo = std::thread([this] { bucle(); });
        aviso.notify_one();
      }
      /* 0 = still working, 1 = map ready (in `fuera`), -1 = failure (in `errFuera`) */
