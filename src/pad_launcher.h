@@ -4,7 +4,7 @@
 
 namespace padlauncher {
 
-enum class Action { None, Hub, Pill, Effects, Desktop, Debug, Steam, Exclude3D, VideoFormat };
+enum class Action { None, Hub, Pill, Effects, Desktop, Debug, Steam, Exclude3D, VideoFormat, FrameGen, Fps };
 
 struct Entry {
   Action action;
@@ -13,17 +13,20 @@ struct Entry {
 
 inline constexpr float diagonal = 0.70710678f;
 inline constexpr Entry entries[] = {{Action::Hub, 0, -1}, {Action::Pill, diagonal, -diagonal}, {Action::Effects, 1, 0},
-    {Action::Exclude3D, -diagonal, -diagonal},
+    {Action::Exclude3D, -diagonal, -diagonal}, {Action::Fps, -diagonal, -diagonal}, {Action::FrameGen, diagonal, diagonal},
     {Action::Desktop, 0, 1}, {Action::Debug, -diagonal, diagonal}, {Action::Steam, -1, 0}, {Action::VideoFormat, -1, 0}};
 
 struct State {
   bool visible = false, media = false, steam = false;
   Action selected = Action::None;
   bool exclusionAvailable = false, excluded = false, videoFormatAvailable = false;
+  bool frameGenAvailable = false, fpsOn = false;
 
   bool shows(Action a) const {
     if (a == Action::Exclude3D) return !media && exclusionAvailable;
     if (a == Action::VideoFormat) return media && videoFormatAvailable && !steam;
+    if (a == Action::FrameGen) return media && frameGenAvailable;
+    if (a == Action::Fps) return media;
     return a == Action::Steam ? steam : a == Action::Pill ? media : true;
   }
 

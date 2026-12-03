@@ -4798,10 +4798,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
   }
   if (const char *wheel = std::getenv("ODYSSEYVK_HUD_PAD_LAUNCHER")) {
     const std::string mode = wheel;
-    const bool game = mode == "game", video = mode == "video";
-    hud.state().padLauncher = {true, game || video, game, game ? padlauncher::Action::Steam :
+    const bool game = mode == "game" || mode == "framegen" || mode == "fps", video = mode == "video";
+    hud.state().padLauncher = {true, game || video, game, mode == "framegen" ? padlauncher::Action::FrameGen :
+        mode == "fps" ? padlauncher::Action::Fps : game ? padlauncher::Action::Steam :
         video ? padlauncher::Action::VideoFormat : padlauncher::Action::Hub};
     hud.state().padLauncher.videoFormatAvailable = video;
+    hud.state().padLauncher.frameGenAvailable = video || game;
+    hud.state().padLauncher.fpsOn = mode == "fps";
   }
   if (const char *app = std::getenv("ODYSSEYVK_HUD_3D_APP")) {
     auto &st = hud.state();
@@ -5191,6 +5194,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
         hud.padScroll(step == "scroll-down" ? 300.0f : -300.0f);
       } else if (step == "view") {
         hud.state().padGuideCollapsed = !hud.state().padGuideCollapsed;
+      } else if (step == "framegen") {
+        done = hud.padFocusFrameGeneration();
       }
       else if (step == "+" || step == "-") done = hud.padSlide(step == "+" ? 1 : -1);
       else if (step == "east") hud.state().padConfirmEast = true;
@@ -5454,12 +5459,14 @@ static int cmdHudSelfTest(int argc, char **argv) {
     saved = glPngSave(png, W, H, rgba.data());
     std::printf("  volcado a %s: %s\n", png, saved ? "hecho" : "NO SE PUDO");
   }
-  if (!hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || hud.state().padGameGuide != pad::GameGuideView::Hidden) {
+  if (!hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || hud.state().padDeskHints ||
+      hud.state().padGameGuide != pad::GameGuideView::Hidden) {
     float x = 0, y = 0, w = 0, h = 0;
     const bool bounds = hud.askBounds(&x, &y, &w, &h) && x >= 0.0f && y >= 0.0f && x + w <= W && y + h <= H;
     const bool passive = hud.hitDetalle(x + w * 0.5f, y + h * 0.5f, nullptr, nullptr, nullptr) == Hud::HitNone;
     const char *name = hud.state().padLauncher.visible ? "circular launcher" :
-                       hud.state().padGameGuide != pad::GameGuideView::Hidden ? "game guide" : "game destination notice";
+                       hud.state().padGameGuide != pad::GameGuideView::Hidden ? "game guide" :
+                       hud.state().padDeskHints ? "desktop guide" : "game destination notice";
     std::printf("  %s %.0f x %.0f at %.0f,%.0f · %s\n", name,
                 (double)w, (double)h, (double)x, (double)y, passive ? "click-through" : "accepts clicks");
     return bounds && passive && saved && hud.hasText() && hud.vertexCount() > 0 ? 0 : 1;
@@ -7887,7 +7894,14 @@ static int cmdServe(int argc, char **argv) {
       }
       if (circular) {
         args.push_back("--mando-circular");
-        if (video) args.push_back("--circular-multimedia");
+        if (video) {
+          args.push_back("--circular-multimedia");
+          const auto viewer = ajuste::leerEstado();
+          if (const auto info = viewer.find("framegen_menu"); info != viewer.end() && info->second == "si")
+            args.push_back("--circular-framegen");
+          if (const auto info = viewer.find("fps_visible"); info != viewer.end() && info->second == "si")
+            args.push_back("--circular-fps-on");
+        }
         if (juegos) args.push_back("--circular-juego");
       }
       if (!output.empty()) args.insert(args.end(), {"--pantalla", output});

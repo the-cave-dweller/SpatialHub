@@ -338,6 +338,7 @@ struct VkUi {
   double padVolumeNext = 0.0;
   int padVolumeDirection = 0;
   bool padPillAsked = false;
+  bool padFrameGenAsked = false, padFocusFrameGen = false;
   int fpsFromPill = -1;
   double readGamepadProfilesAt = -1.0;
   bool padOn = true, padEast = false, padOpening = false, padGive = false, padToPanel = false;
@@ -424,6 +425,11 @@ void printTuning(const VkUi &ui, const char *what) {
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
 static std::string g_beamDesktopVrr;
+static bool controllerFrameGenAvailable(const VkUi &ui) {
+  const auto &framegen = ui.hud.state().fg;
+  return framegen.video || (framegen.mako && (!framegen.exe.empty() || ui.esJuego == 1));
+}
+
 static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer = nullptr, const VkUi *launcherViewer = nullptr) {
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
@@ -447,6 +453,8 @@ static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer 
       args.insert(args.end(), {"--mando-circular", "--circular-multimedia"});
       if (launcherViewer->esJuego == 1) args.push_back("--circular-juego");
       else if (!launcherViewer->hud.state().pastilla2D) args.push_back("--circular-video-3d");
+      if (controllerFrameGenAvailable(*launcherViewer)) args.push_back("--circular-framegen");
+      if (launcherViewer->hud.state().fpsToggleOn) args.push_back("--circular-fps-on");
     }
     if (!g_pantallaVisor.empty()) args.push_back("--pantalla"), args.push_back(g_pantallaVisor);
     execPanelDeAjustes(args);
@@ -1150,6 +1158,8 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   /* whether the pill is in sight or hidden (Ctrl+Shift+F1 / `ctl capa`): `ctl capa estado` and the settings window read it.
      With the pill hidden the lattice goes on just the same, only the interface is removed. */
   s += std::string("capa = ") + (ui.hud.overlayVisible() ? "puesta" : "oculta") + "\n";
+  s += std::string("fps_visible = ") + (ui.hud.state().fpsToggleOn ? "si" : "no") + "\n";
+  s += std::string("framegen_menu = ") + (controllerFrameGenAvailable(ui) ? "si" : "no") + "\n";
   /* the legacy mode: a lattice with factory numbers, without a converter and with the pill trimmed */
   s += std::string("legado = ") + (ui.hud.state().legado ? "si" : "no") + "\n";
 #ifdef HAVE_ORT
@@ -2504,7 +2514,7 @@ static bool settingsPanelOpen() {
 static void padFgMenu(VkUi &ui) {
   Hud::State &st = ui.hud.state();
   const bool want = st.pad && !st.menuNormal && !st.menuRendimiento && !st.ask && !st.oemAsk && !g_ajenas.menuVkd &&
-                    (st.fg.video || (st.fg.mako && (!st.fg.exe.empty() || sobreJuego(ui))));
+                    controllerFrameGenAvailable(ui);
   if (want == st.menuFg) return;
   st.menuFg = want;
   if (want) leerFg(st.fg);
@@ -2728,6 +2738,10 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
     evs.clear();
     ui.pads->settle();
     padOpen(ui, "circular launcher");
+    if (ui.padFrameGenAsked) {
+      ui.padFrameGenAsked = false;
+      ui.padFocusFrameGen = st.menuFg;
+    }
   }
   const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
   if (panel || starting) {
@@ -5988,7 +6002,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
              kept the screen's keyboard (a full-screen page that piled up on top of the viewer, a game that grabs the
              keyboard): there the key does not reach us, but we read the file just the same every tenth of a second. */
           const auto ordenCapa = palabras.find("capa");
-          if (!vistazoInicial && !opts.desktop && palabras.count("mando_pastilla")) ui.padPillAsked = true;
+          if (const auto action = palabras.find("mando_pastilla"); !vistazoInicial && !opts.desktop && action != palabras.end()) {
+            if (action->second == "fps") applyHit(ui, Hud::HitFpsToggle);
+            else {
+              ui.padPillAsked = true;
+              ui.padFrameGenAsked = action->second == "framegen";
+            }
+          }
           if (!vistazoInicial && !opts.desktop && !esShaderHub && ui.esJuego != 1 && palabras.count("mando_formato_3d")) {
             applyHit(ui, ui.hud.state().modo3d >= 2 ? Hud::HitModoNormal : Hud::HitModoDividido);
             ui.inputChanged = true;
@@ -10095,6 +10115,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
     stretch.mark("the state and the settings");
     ui.hud.begin(fbW, fbH);   /* scale by physical pixels: see the canvas's comment above */
+    if (ui.padFocusFrameGen) {
+      ui.padFocusFrameGen = false;
+      if (ui.hud.padFocusFrameGeneration()) ui.hud.begin(fbW, fbH);
+    }
     /* the pill changed places or was hidden: the box that lets the mouse through is updated here */
     /* while taking the cursor away from a game, the viewer keeps the whole mouse */
     /* (v1.23) with the pill in sight, the viewer hears the whole window's clicks: one outside it hides it (clicFuera).

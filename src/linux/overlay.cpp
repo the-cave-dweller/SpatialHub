@@ -1045,7 +1045,7 @@ struct Overlay::Impl {
     if (!surf || !comp) return;
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     const double e = escala > 0.25 ? escala : 1.0;
-    const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || hud.state().desktopDepthView ||
+    const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || hud.state().desktopDepthView || hud.state().padDeskHints ||
                          hud.state().padGameGuide != pad::GameGuideView::Hidden;
     int caja[4] = {0, 0, 0, 0};
     if (!passive && tarjetaPuesta && hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
@@ -1387,9 +1387,9 @@ struct Overlay::Impl {
     /* The settings panel goes in the centre and its canvas is exactly its box; the card goes in the corner and its canvas
        reaches the screen's edge (what follows). */
     const bool esPanel = hud.state().panel;
-    const bool gameGuide = hud.state().padGameGuide != pad::GameGuideView::Hidden;
+    const bool sideGuide = hud.state().padDeskHints || hud.state().padGameGuide != pad::GameGuideView::Hidden;
     const int nAncho = (int)std::lround(esPanel ? aw : (float)anchoE - ax);
-    const int nAlto = (int)std::lround(esPanel || gameGuide ? ah : (float)altoE - ay);
+    const int nAlto = (int)std::lround(esPanel || sideGuide ? ah : (float)altoE - ay);
     if (nAncho < 16 || nAlto < 16) return false;
     /* (v1.18) with the appearance by the compositor, the full-screen panel's canvas carries below the rows the interface
        rises on appearing (plus one of slack); they stay while that panel lasts */
@@ -1399,7 +1399,7 @@ struct Overlay::Impl {
     filasDeMas = nDeMas;
     if (nDeMas == 0) filaFuente = 0.0;
     ox = ax;
-    oy = gameGuide ? (float)(altoE - nAlto) * 0.5f : ay;
+    oy = sideGuide ? (float)(altoE - nAlto) * 0.5f : ay;
     bufAncho = nAncho;
     bufAlto = nAlto;
     escalaGeom = hud.scale();
@@ -1714,7 +1714,7 @@ struct Overlay::Impl {
     /* the protocol sends it in 120ths (150 % = 180), not in hundredths: with /100 it came out 1.80 on a monitor at 150 %
        and the panel's mouse fell off, more the further down to the right (Rodolfo: «mouse desfasado en el escritorio») */
     const double scale = (double)nueva / 120.0;
-    if (scale != s->escala && s->hud.state().padGameGuide != pad::GameGuideView::Hidden) s->sucio = true;
+    if (scale != s->escala && (s->hud.state().padDeskHints || s->hud.state().padGameGuide != pad::GameGuideView::Hidden)) s->sucio = true;
     s->escala = scale;
   }
   static const struct wp_fractional_scale_v1_listener escalaListener;
@@ -2424,8 +2424,8 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   Impl &s = *d;
   const bool launcher = s.hud.state().padLauncher.visible;
   const bool fullDepth = s.hud.state().desktopDepthView;
-  const bool gameGuide = s.hud.state().padGameGuide != pad::GameGuideView::Hidden;
-  const bool passive = !s.hud.state().passiveNotice.empty() || launcher || fullDepth || gameGuide;
+  const bool sideGuide = s.hud.state().padDeskHints || s.hud.state().padGameGuide != pad::GameGuideView::Hidden;
+  const bool passive = !s.hud.state().passiveNotice.empty() || launcher || fullDepth || sideGuide;
   s.titulo = titulo;
   s.cuerpo = cuerpo;
   s.hud.state().ask = !passive;
@@ -2470,12 +2470,12 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
     s.capaEn = s.elegido ? s.elegido->obj : nullptr;
   }
   uint32_t anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
-  if (!gameGuide) anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+  if (!sideGuide) anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
   zwlr_layer_surface_v1_set_anchor(s.layer, anchor);
   zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
   /* Let KWin place the launcher above any reserved space, like the controller hints. */
-  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !fullDepth && !gameGuide &&
-      (passive || s.hud.state().padDeskHints || s.hud.state().compactDepthCard) ? 0 : -1);
+  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !fullDepth && !sideGuide &&
+      (passive || s.hud.state().compactDepthCard) ? 0 : -1);
   if (passive) zwlr_layer_surface_v1_set_keyboard_interactivity(s.layer, 0);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
 #ifdef HAVE_FRACTIONAL_SCALE
@@ -2499,14 +2499,15 @@ Hud &Overlay::hud() { return d->hud; }
 
 void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed) {
   if (!d) return;
+  const bool sameRows = askVisible() && d->hud.state().padDeskHints && d->hud.state().padDeskKeyboard == keyboard &&
+                        d->hud.state().padDeskVideo == video;
   d->hud.state().padDeskHints = true;
   d->hud.state().padDeskKeyboard = keyboard;
   d->hud.state().padDeskKeyboardUp = keyboardUp;
   d->hud.state().padDeskVideo = video;
   d->hud.state().padGuideCollapsed = collapsed;
-  showAsk(std::string(), std::string());
-  d->hud.state().ask = false;   /* the card's buttons are not there: nothing is clicked in it */
-  d->pintar();
+  if (sameRows) dirty();
+  else showAsk({}, {});
 }
 
 void Overlay::showGameGuide(pad::GameGuideView view) {

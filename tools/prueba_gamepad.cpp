@@ -33,14 +33,20 @@ int main() {
     wheel.exclusionAvailable = true;
     check(wheel.aim(-1, -1) == Action::Exclude3D, "the desktop offers the same control to exclude and restore the active application");
     wheel.media = true;
-    check(wheel.aim(1, -1) == Action::Pill && wheel.aim(-1, 0) == Action::None && wheel.aim(-1, -1) == Action::None,
-          "video has the pill without Steam or the desktop toggle");
+    check(wheel.aim(1, -1) == Action::Pill && wheel.aim(-1, 0) == Action::None && wheel.aim(-1, -1) == Action::Fps,
+          "video has the pill and FPS toggle, without Steam or the desktop toggle");
     wheel.videoFormatAvailable = true;
     check(wheel.aim(-1, 0) == Action::VideoFormat, "the 3D video has a manual format toggle");
     wheel.steam = true;
     wheel.selected = wheel.aim(-1, 0);
     check(wheel.selected == Action::Steam && wheel.aim(0.1f, 0) == Action::Steam && wheel.aim(1, 1) == Action::None,
-          "Steam has its own slot, and a selected action stays highlighted in the dead zone");
+          "Steam has its own slot, and FrameGen needs a viewer that supports it");
+    wheel.frameGenAvailable = true;
+    check(wheel.aim(1, 1) == Action::FrameGen && wheel.aim(-1, -1) == Action::Fps && wheel.aim(-1, 0) == Action::Steam,
+          "FrameGen and FPS have their own slots alongside Steam");
+    wheel.media = false;
+    check(wheel.aim(1, 1) == Action::None && wheel.aim(-1, -1) == Action::Exclude3D,
+          "the desktop reserves the upper left slot for its application rule");
   }
   {
     padprofiles::Profiles profiles;

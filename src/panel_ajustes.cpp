@@ -109,7 +109,7 @@ static std::string activeDesktopApp(const WindowMonitor &windows) {
   return {};
 }
 
-static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool &wheelVisible) {
+static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn, bool &wheelVisible) {
   using padlauncher::Action;
   Hud::State &st = overlay.hud().state();
   const auto settings = prefs::leer();
@@ -146,6 +146,8 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   st.padLauncher.exclusionAvailable = !st.desktop3DApp.empty();
   st.padLauncher.excluded = prefs::excludedFrom3D(settings, st.desktop3DApp);
   st.padLauncher.videoFormatAvailable = video3D && !game;
+  st.padLauncher.frameGenAvailable = frameGen;
+  st.padLauncher.fpsOn = fpsOn;
   overlay.showAsk({}, {});
   wheelVisible = overlay.askVisible();
   if (!wheelVisible) {
@@ -216,10 +218,11 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
     if (media && !ajuste::escribir({}, {}, {{"mando_escritorio", "si"}}, &error))
       std::fprintf(stderr, "[gamepad] could not leave the viewer: %s\n", error.c_str());
     windows.showDesktop();
-  } else if (action == Action::Pill) {
+  } else if (action == Action::Pill || action == Action::FrameGen || action == Action::Fps) {
+    const char *request = action == Action::FrameGen ? "framegen" : action == Action::Fps ? "fps" : "si";
     std::string error;
-    if (!ajuste::escribir({}, {}, {{"mando_pastilla", "si"}}, &error))
-      std::fprintf(stderr, "[gamepad] could not open the pill: %s\n", error.c_str());
+    if (!ajuste::escribir({}, {}, {{"mando_pastilla", request}}, &error))
+      std::fprintf(stderr, "[gamepad] could not send viewer action %s: %s\n", request, error.c_str());
   } else if (action == Action::VideoFormat) {
     std::string error;
     if (!ajuste::escribir({}, {}, {{"mando_formato_3d", "alternar"}}, &error))
@@ -285,6 +288,7 @@ int cmdAjustes(int argc, char **argv) {
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   bool videoEffectsPage = false, gameEffectsPage = false;
   bool padWheel = false, wheelMedia = false, wheelGame = false, wheelVideo3D = false, debugDirect = false, desktopEffectsAsked = false;
+  bool wheelFrameGen = false, wheelFpsOn = false;
   std::string effectsGame;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --desde N: with a page (Efectos, Fondos), where its way back leads */
@@ -299,6 +303,8 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--circular-multimedia") wheelMedia = true;
     else if (a == "--circular-juego") wheelGame = true;
     else if (a == "--circular-video-3d") wheelVideo3D = true;
+    else if (a == "--circular-framegen") wheelFrameGen = true;
+    else if (a == "--circular-fps-on") wheelFpsOn = true;
     else if (a == "--video-effects") videoEffectsPage = true;
     else if (a == "--game-effects" && i + 1 < argc) {
       gameEffectsPage = true;
@@ -373,7 +379,7 @@ int cmdAjustes(int argc, char **argv) {
   if (padWheel) {
     using padlauncher::Action;
     bool wheelVisible = false;
-    const Action action = runPadLauncher(ov, wheelMedia, wheelGame, wheelVideo3D, wheelVisible);
+    const Action action = runPadLauncher(ov, wheelMedia, wheelGame, wheelVideo3D, wheelFrameGen, wheelFpsOn, wheelVisible);
     if (action != Action::Hub && action != Action::Effects && action != Action::Debug) {
       ::unlink(rutaPid.c_str());
       return wheelVisible || g_cierraPanel ? 0 : 1;
