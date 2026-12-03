@@ -16,6 +16,28 @@ python3 tools/benchmark_hud.py /path/to/reference/spatialhub /path/to/candidate/
   --samples 9 --require-identical
 ```
 
+### First comparison
+
+Reference `9e9957e` and candidate `2d90f01`, 11 alternating renders per screen and
+resolution. The PNGs matched exactly at 1920×1080 and 3840×2160 in all six cases.
+
+| 3840×2160 CPU paint | Reference median / P95 | Candidate median / P95 |
+| --- | ---: | ---: |
+| Settings | 15.4 / 17.5 ms | 12.1 / 14.4 ms |
+| Desktop effects | 10.6 / 11.7 ms | 7.1 / 7.9 ms |
+| Controller launcher | 10.7 / 11.4 ms | 8.0 / 9.7 ms |
+| Controller guide | 10.8 / 12.6 ms | 7.4 / 8.4 ms |
+| Folded guide | 8.9 / 9.9 ms | 5.6 / 6.4 ms |
+| Controller window frame | 12.5 / 16.6 ms | 9.6 / 10.2 ms |
+
+The complete depth-map calculation for a synthetic Full 3D scene with a precalculated
+background went from 2.66 ms to 1.56 ms at 1920×1080. The 96 maps used for the comparison
+matched exactly. A simulated capture with three DMA-BUF slots reused the descriptors on
+93 of 96 frames. These are CPU and simulated capture results. Live presentation and game
+frame pacing still need a hardware comparison.
+
+### Display comparison
+
 For a display test, record the source frame rate, gaps between fresh frames and the
 time spent acquiring and presenting. Use the same display refresh and the same content
 for both binaries. Review slow frames as well as the average.
@@ -52,6 +74,8 @@ code. Python under `tools/` serves development and measurement.
 | Translation and shader generation (`traducciones.py`, `screensavers.py`, asset generators) | Keep Python. These prepare source assets ahead of time. Benchmark the generated shaders in the runtime. |
 | Replay and image analysis (`mide_rastreo.py`, `verifica_weave.py`, `portador_windows.py`, `benchmark_hud.py`) | Keep Python for driving native tests and comparing results, including independent reference implementations. |
 | Shared depth producer (`simula-capa.py`) | Keep the Python fixture. The real producer and consumer are the native game layer and viewer. Verify shared frame ordering, ownership and wait times there. |
+| Store integrations and wallpaper downloads | Keep their optional external tools isolated from capture and presentation. Measure launch or synchronization separately if users see a delay. |
+| Local Windows OpenXR launcher (`windows-port/tools/viewer.py`) | Move its configuration-to-viewer handoff into the shared C++ session code when preparing a Windows package. It duplicates Linux's startup policy and starts another process. Keep `build.py` as development tooling until the Windows target can build in-tree. Bundle the binaries and DLLs with a native installer instead of requiring `install.py`. |
 
 Prefer C++ for frame ownership and scheduling because those paths already share Vulkan,
 ONNX Runtime and data types. Measure allocation, copying, synchronization and process
@@ -66,6 +90,13 @@ adapters. The Linux path should retain DMA-BUF and explicit buffer lifetimes. A 
 capture backend should start with a GPU texture path and measure the cost of sharing a
 frame with Vulkan, alongside any memory fallback. Use the same handoff and HUD scenarios
 on both platforms when a Windows candidate exists. See [the platform interfaces](PORT-WINDOWS.md).
+
+In the local Windows prototype, the capture callback copies into a D3D11 texture,
+flushes the command stream and waits on a fence for up to 100 ms with the capture mutex
+held. It publishes the frame even if this wait times out. Measure fence time and lock
+contention first. Any asynchronous replacement must publish a ready frame and protect its
+texture until the Vulkan consumer has finished reading. Align the window and monitor
+capture entry points and diagnostics before comparing the two platforms.
 
 ## Naming and compatibility
 
