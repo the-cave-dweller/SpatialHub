@@ -84,6 +84,7 @@
 #include "vkui.h"
 #include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
 #include "pad_profiles.h"
+#include "pad_guide.h"
 #include "virtual_input.h"
 #include <linux/input-event-codes.h>
 #include "vkweave.h"
@@ -430,7 +431,8 @@ static bool controllerFrameGenAvailable(const VkUi &ui) {
   return framegen.video || (framegen.mako && (!framegen.exe.empty() || ui.esJuego == 1));
 }
 
-static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer = nullptr, const VkUi *launcherViewer = nullptr) {
+static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer = nullptr, const VkUi *launcherViewer = nullptr,
+                                const VkUi *controllerViewer = nullptr) {
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
   const std::string exe = n > 0 ? std::string(propio, (size_t)n) : std::string("odysseyvk");
@@ -445,6 +447,10 @@ static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer 
     /* (1.98) and from the controller: the panel takes it and shows its focus ring at once */
     std::vector<std::string> args = {"--desde-pastilla"};
     if (fromPad) args.push_back("--mando");
+    if (controllerViewer && controllerViewer->opts && !controllerViewer->opts->captureUuid.empty()) {
+      args.insert(args.end(), {"--guide-window", controllerViewer->opts->captureUuid});
+      if (controllerViewer->esJuego != 1) args.push_back("--guide-video");
+    }
     if (effectsViewer) {
       if (effectsViewer->esJuego == 1) args.insert(args.end(), {"--game-effects", effectsViewer->appJuego});
       else args.push_back("--video-effects");
@@ -1576,6 +1582,23 @@ static void devolverCursor(VkUi &ui, const char *fuente, bool veilOff = false) {
    settings panel too if it was open, and the game becomes the active one again. It says whether the click ended there
    (true) or has to be attended to as always. */
 static void cerrarPanelDeAjustes();
+static std::string controllerGuidePath(VkUi &ui) {
+  if (!ui.opts || ui.opts->desktop) return padguide::marker(padguide::Mode::Desktop);
+  return padguide::marker(sobreJuego(ui) ? padguide::Mode::Game : padguide::Mode::Video, ui.opts->captureUuid);
+}
+
+static void readControllerGuide(VkUi &ui) {
+  const auto path = controllerGuidePath(ui);
+  if (!path.empty()) ui.hud.state().padGuideCollapsed = padguide::folded(path);
+}
+
+static void foldControllerGuide(VkUi &ui) {
+  auto &state = ui.hud.state();
+  if (state.padGuideCollapsed) return;
+  state.padGuideCollapsed = true;
+  padguide::remember(controllerGuidePath(ui), true);
+}
+
 static void cambioCapa(VkUi &ui, bool puesta, const char *fuente);
 static bool clicFuera(VkUi &ui, Hud::Hit hit, double x, double y) {
   /* (v1.23) and without having taken the cursor away from it (a video, or the presentation's pill over a game): with the
@@ -1624,6 +1647,7 @@ static void cambioCapa(VkUi &ui, bool puesta, const char *fuente) {
   else if (!puesta) devolverCursor(ui, fuente);
   /* (1.98) hidden however it was (`ctl capa`, the panel's Guide), the controller goes back to the game */
   if (!puesta && ui.hud.state().pad) {
+    foldControllerGuide(ui);
     ui.hud.state().pad = ui.hud.state().padPointer = false;
     ui.dragging = Hud::HitNone;
     ui.padGive = true;
@@ -2538,7 +2562,10 @@ static void resetGameGuide(VkUi &ui) {
   const auto previous = ui.gameGuide.view();
   ui.gameGuide.reset();
   if (previous == pad::GameGuideView::Hidden) return;
-  if (previous == pad::GameGuideView::Expanded) ui.padGive = true;
+  if (previous == pad::GameGuideView::Expanded) {
+    foldControllerGuide(ui);
+    ui.padGive = true;
+  }
   showGameGuide(ui);
 }
 
@@ -2550,6 +2577,7 @@ static void padOpen(VkUi &ui, const char *source) {
     ui.padOpening = false;
   }
   resetGameGuide(ui);
+  readControllerGuide(ui);
   st.pad = true;
   st.padPointer = false;
   st.padConfirmEast = ui.padEast;
@@ -2569,6 +2597,7 @@ static void padOpen(VkUi &ui, const char *source) {
 
 static void padClose(VkUi &ui, const char *source) {
   Hud::State &st = ui.hud.state();
+  if (st.pad) foldControllerGuide(ui);
   st.menuNormal = st.menuRendimiento = st.menuFg = false;
   st.pad = false;
   st.padPointer = false;
@@ -2583,13 +2612,15 @@ static void padClose(VkUi &ui, const char *source) {
 /* the settings panel, from the controller: it takes it (it reads it itself) */
 static void padSettings(VkUi &ui, bool openEffects = false, bool circular = false) {
   resetGameGuide(ui);
+  if (ui.hud.state().pad) foldControllerGuide(ui);
   ui.padToPanel = true, ui.padPanelSeen = false;
   ui.padToPanelAt = glfwGetTime();
   ui.padGive = true;
   ui.hud.state().pad = ui.hud.state().padPointer = false;
   ui.dragging = Hud::HitNone;
   ui.hud.state().menuFg = false;
-  abrirPanelDeAjustes(true, openEffects ? &ui : nullptr, circular ? &ui : nullptr);
+  sobreJuego(ui);
+  abrirPanelDeAjustes(true, openEffects ? &ui : nullptr, circular ? &ui : nullptr, &ui);
   std::printf("[mando] the %s panel takes the controller\n", circular ? "circular launcher" : openEffects ? "effects" : "settings");
   std::fflush(stdout);
 }
@@ -2609,6 +2640,8 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
   if (!st.pad) {
     if (sobreJuego(ui) && !st.compactDepthCard && ui.gameGuide.step(e, now)) {
       const bool expanded = ui.gameGuide.view() == pad::GameGuideView::Expanded;
+      st.padGuideCollapsed = !expanded;
+      padguide::remember(controllerGuidePath(ui), !expanded);
       ui.padGive = !expanded;
       if (expanded && ui.pads) ui.pads->grab(true);
       showGameGuide(ui);
@@ -2686,7 +2719,10 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
       break;
     }
     case pad::View:
-      if (!again) st.padGuideCollapsed = !st.padGuideCollapsed;
+      if (!again) {
+        st.padGuideCollapsed = !st.padGuideCollapsed;
+        padguide::remember(controllerGuidePath(ui), st.padGuideCollapsed);
+      }
       break;
     case pad::Menu:
       if (!again && st.engranaje) padSettings(ui);
@@ -2749,6 +2785,7 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
   if (panel || starting) {
     resetGameGuide(ui);
     if (st.pad) {   /* a panel opened by the mouse: it answers the central button itself */
+      foldControllerGuide(ui);
       st.pad = st.padPointer = false;
       ui.padGive = true;
     }
@@ -2757,6 +2794,7 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
     ui.padToPanel = ui.padPanelSeen = false;
     ui.pads->settle();
     if (st.overlayOn) {
+      readControllerGuide(ui);
       st.pad = true;
       st.padConfirmEast = ui.padEast;
       ui.padGive = false;

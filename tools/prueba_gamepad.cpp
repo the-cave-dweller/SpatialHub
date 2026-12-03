@@ -7,6 +7,7 @@
 #include "marca.h"
 #include "pad_focus.h"
 #include "pad_profiles.h"
+#include "pad_guide.h"
 #include "pad_launcher.h"
 #include "pad_window_frame.h"
 
@@ -191,6 +192,24 @@ int main() {
     check(!guide.step({pad::B, pad::Event::Release}, 2.95), "releasing B does not reopen the guide");
     guide.reset();
     check(guide.view() == View::Hidden && !tap(3.0), "leaving the game clears the guide and any pending tap");
+  }
+  {
+    padguide::Passive guide;
+    check(!guide.update(false, 1.0) && !guide.expanded(), "waiting for the controller leaves the first introduction ready");
+    check(!guide.update(true, 2.0) && guide.expanded(), "the introduction opens on first controller use");
+    check(guide.update(true, 10.0) && !guide.expanded(), "the introduction hides automatically");
+    guide.update(false, 11.0);
+    guide.update(true, 12.0);
+    check(!guide.expanded(), "regaining the controller does not restart the hidden introduction");
+    guide.open();
+    check(guide.manuallyOpen() && !guide.update(true, 100.0), "View can open the guide after an automatic dismissal");
+    check(guide.update(false, 101.0) && !guide.expanded(), "an expanded guide folds when the controller leaves");
+    guide.update(true, 102.0);
+    check(!guide.expanded(), "an automatic handoff does not reopen the guide on return");
+    guide.open();
+    guide.fold();
+    guide.update(true, 103.0);
+    check(!guide.expanded(), "an explicit dismissal also survives returning to the controller");
   }
   /* ---- the stick ---- */
   {

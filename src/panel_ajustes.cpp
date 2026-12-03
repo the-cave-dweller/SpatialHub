@@ -27,6 +27,7 @@
 #include "accounts.h"   /* (1.98) */
 #include "panel_layout.h"
 #include "pad_profiles.h"
+#include "pad_guide.h"
 #include "pantallas.h"
 #include "hdr_eyes.h"
 #include "handover.h"
@@ -301,13 +302,16 @@ int cmdAjustes(int argc, char **argv) {
   std::string effectsGame;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --desde N: with a page (Efectos, Fondos), where its way back leads */
-  std::string volcado, pista;
+  std::string volcado, pista, guideWindow;
+  bool videoGuide = false;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
     if (a == "--juegos") enJuegos = true;
     else if (a == "--grande") forzarGrande = true;   /* to try the 3D's size without a video */
     else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
     else if (a == "--mando") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
+    else if (a == "--guide-window" && i + 1 < argc) guideWindow = argv[++i];
+    else if (a == "--guide-video") videoGuide = true;
     else if (a == "--mando-circular") padWheel = fromPad = true;
     else if (a == "--circular-multimedia") wheelMedia = true;
     else if (a == "--circular-juego") wheelGame = true;
@@ -830,6 +834,20 @@ int cmdAjustes(int argc, char **argv) {
   const auto padView = sobreVideoPanel ? padprofiles::Video :
       (!juegoUuid.empty() || !juegoActual.empty() || gameEffectsPage) ? padprofiles::Game : padprofiles::Desktop;
   st.gamepadProfile = padView;
+  const auto guideMode = !guideWindow.empty() ? (videoGuide ? padguide::Mode::Video : padguide::Mode::Game) :
+      padView == padprofiles::Video ? padguide::Mode::Video : padView == padprofiles::Game ? padguide::Mode::Game : padguide::Mode::Desktop;
+  if (guideWindow.empty()) {
+    if (guideMode == padguide::Mode::Game) guideWindow = juegoUuid;
+    if (guideMode == padguide::Mode::Video) {
+      if (const auto source = hub.find("ventana"); source != hub.end()) guideWindow = source->second;
+    }
+  }
+  const std::string guidePath = padguide::marker(guideMode, guideWindow);
+  auto foldGuide = [&] {
+    if (st.padGuideCollapsed) return;
+    st.padGuideCollapsed = true;
+    padguide::remember(guidePath, true);
+  };
   bool waitForTestRelease = false;
   double testBackAt = -1.0;
   double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0, padPullAt = -1.0;
@@ -914,6 +932,11 @@ int cmdAjustes(int argc, char **argv) {
   auto carLetter = [](const std::string &n) { return games::letterOf(n); };   /* the grid's letter, so that both say the same */
   auto padEngage = [&](bool on, const char *why) {
     if (!pads || padHere == on) return;
+    if (on) {
+      if (padguide::folded(guidePath)) st.padGuideCollapsed = true;
+    } else {
+      foldGuide();
+    }
     padHere = on;
     st.pad = on, st.padHead = false;
     if (on && !st.gamepadTab) {
@@ -1344,8 +1367,10 @@ int cmdAjustes(int argc, char **argv) {
         if (waitForTestRelease && pads->idle()) waitForTestRelease = false;
       }
       /* the mouse or the keyboard were used: the ring (and the stick's pointer) step aside until the controller is touched again */
-      if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001)
+      if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001) {
+        foldGuide();
         st.pad = st.padPointer = false, st.padHead = false, padPointer = false, repintar = true, ov.cursorHidden(false);
+      }
       if (padGiveIdle && pads->idle()) padGiveIdle = false, padEngage(false, "a game starts");
       /* the carousel: up while the controller drives Juegos and it is the chosen view */
       const bool playing = !juegoUuid.empty() || !juegoActual.empty();
@@ -1560,7 +1585,10 @@ int cmdAjustes(int argc, char **argv) {
         }
         repintar = true;
         if (e.button == pad::View) {
-          if (e.kind == pad::Event::Press) st.padGuideCollapsed = !st.padGuideCollapsed;
+          if (e.kind == pad::Event::Press) {
+            st.padGuideCollapsed = !st.padGuideCollapsed;
+            padguide::remember(guidePath, st.padGuideCollapsed);
+          }
           continue;
         }
         if (!st.pad) {
@@ -2676,6 +2704,7 @@ int cmdAjustes(int argc, char **argv) {
      reverse of the opening one: MEASURED on 4K, each frame of the whole screen costs ~50 ms on the CPU, so it was 150-165
      ms with 3 stumbling frames. Now the layer is removed as soon as asked */
   const double t0Cierre = reloj();
+  if (padHere) foldGuide();
   if (previewMoved) savePreviewSplit();
   if (backToContent || st.vistaProfundidad) {
     std::map<std::string, std::string> orders;
