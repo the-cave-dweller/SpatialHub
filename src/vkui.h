@@ -15,6 +15,7 @@
 #define ODYSSEY_VKUI_H
 
 #include "gamepad.h"
+#include "depth_diagnostics.h"
 #include "pad_launcher.h"
 #include "pad_window_frame.h"
 
@@ -49,7 +50,6 @@ struct HudVertex {
 
 class Hud {
 public:
-  static constexpr float kDepthPreviewMix = 0.5f;
   /* A row of the settings panel (v0.84). The panel knows nothing about settings: it paints the rows it is given and says
      which one was clicked; what each one does is decided by whoever shows it (src/preferencias.cpp). */
   struct ItemPanel {
@@ -388,6 +388,8 @@ public:
     bool padDeskHints = false;
     std::optional<std::array<float, 3>> controllerAccent;
     bool compactDepthCard = false, compactDepthMissing = false, desktopDepthView = false;
+    bool depthDiagnostic = false;
+    depthdiag::Divider depthDivider;
     struct HeadPosePreview {
       bool visible = false, valid = false;
       float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
@@ -1132,9 +1134,11 @@ private:
   struct PadHint { std::string glyph, text; };
   Rect drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints, bool game = false);
   void drawPadPointer();
+  void drawPadPointer(float x, float y);
   void drawDeskHints(int vw, int vh);
   void drawGameHints(int vw, int vh);
   void drawDepthThumbnail(int vw, int vh);
+  void drawDepthDivider();
   void drawHeadPosePreview(int vw, int vh);
   size_t poseStrokeBegin_ = 0, poseStrokeEnd_ = 0;
   Rect poseCaptureBox_{};

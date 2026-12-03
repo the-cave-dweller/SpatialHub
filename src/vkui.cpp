@@ -1048,29 +1048,15 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
      order, so each point comes out the same. MEASURED on 4K full screen: 20 ms per frame in one thread */
   const size_t previousSize = acum.size();
   acum.resize((size_t)ancho * (size_t)alto * 4u);
-  if (st_.desktopDepthView) {
-    if (depthThumbnail_.empty() || depthThumbW_ <= 0 || depthThumbH_ <= 0 || W_ <= 0 || H_ <= 0) {
-      std::fill(acum.begin(), acum.end(), 0.0f);
-      return;
-    }
-    // The compositor blends this gray layer over the native desktop.
-    constexpr float alpha = 1.0f - kDepthPreviewMix;
-    std::vector<size_t> columns((size_t)ancho);
-    for (int x = 0; x < ancho; ++x)
-      columns[(size_t)x] = (size_t)std::clamp((int)((x + ox) * depthThumbW_ / W_), 0, depthThumbW_ - 1) * 4u;
-    float *dst = acum.data();
-    for (int y = 0; y < alto; ++y) {
-      const int row = std::clamp((int)((y + oy) * depthThumbH_ / H_), 0, depthThumbH_ - 1);
-      const uint8_t *source = depthThumbnail_.data() + (size_t)row * depthThumbW_ * 4u;
-      for (const size_t x : columns) {
-        const float gray = source[x] * (alpha / 255.0f);
-        dst[0] = dst[1] = dst[2] = gray;
-        dst[3] = alpha;
-        dst += 4;
-      }
-    }
-    return;
-  }
+  // The compositor supplies the desktop on the transparent side of the passive layer.
+  const bool paintDepth = st_.desktopDepthView && !depthThumbnail_.empty() &&
+                         depthThumbW_ > 0 && depthThumbH_ > 0 && W_ > 0 && H_ > 0;
+  const float split = st_.depthDivider.position * W_ - ox;
+  const int firstDepth = paintDepth ? std::clamp((int)std::ceil(split - 0.5f), 0, ancho) : ancho;
+  std::vector<size_t> depthColumns((size_t)(ancho - firstDepth));
+  for (int x = firstDepth; x < ancho; ++x)
+    depthColumns[(size_t)(x - firstDepth)] =
+        (size_t)std::clamp((int)((x + 0.5f + ox) * depthThumbW_ / W_), 0, depthThumbW_ - 1) * 4u;
   /* (v1.14) each cover is painted in its turn: after what was drawn before it and under what came after. Before, they all
      went at the end, on top of everything, and covered the help that comes out on hovering (MEASURED by Rodolfo: Red Dead
      Redemption 2's cover over the help of the Copiar button of Juegos' footer) */
@@ -1301,6 +1287,18 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     const size_t first = (size_t)banda0 * ancho * 4u;
     const size_t last = std::min(previousSize, (size_t)banda1 * ancho * 4u);
     if (first < last) std::fill(acum.begin() + (ptrdiff_t)first, acum.begin() + (ptrdiff_t)last, 0.0f);
+    if (paintDepth) {
+      for (int y = banda0; y < banda1; ++y) {
+        const int row = std::clamp((int)((y + 0.5f + oy) * depthThumbH_ / H_), 0, depthThumbH_ - 1);
+        const uint8_t *source = depthThumbnail_.data() + (size_t)row * depthThumbW_ * 4u;
+        float *dst = acum.data() + ((size_t)y * ancho + firstDepth) * 4u;
+        for (const size_t x : depthColumns) {
+          dst[0] = dst[1] = dst[2] = source[x] / 255.0f;
+          dst[3] = 1.0f;
+          dst += 4;
+        }
+      }
+    }
     size_t hecho = 0;
     for (const ImagenCpu &im : imagenes_) {
       const size_t hasta = std::min(im.orden, v_.size());
@@ -2688,8 +2686,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     return;
   }
   if (st_.desktopDepthView) {
-    // Give the overlay's damage tracker the bounds of the passive depth layer.
-    if (!depthThumbnail_.empty()) solid(0.0f, 0.0f, w / sc_, h / sc_, 0.0f, 0.0f, 0.0f, 1.0f);
+    drawDepthDivider();
     return;
   }
   if (st_.padLauncher.visible) {
@@ -2697,6 +2694,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     drawPadLauncher(vw, vh);
     return;
   }
+  if (st_.depthDiagnostic) drawDepthDivider();
   if (st_.headPosePreview.visible && !st_.compactDepthCard) drawHeadPosePreview(vw, vh);
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
       !st_.padDeskHints && st_.padGameGuide == pad::GameGuideView::Hidden && !st_.padKeyboard && !st_.compactDepthCard &&
@@ -6984,7 +6982,10 @@ void Hud::drawPadFocus(const float accent[3]) {
 // The left stick moves this pointer without moving the compositor's focus.
 void Hud::drawPadPointer() {
   if (!st_.padPointer || (!st_.panel && !st_.pad)) return;
-  const float x = st_.padPointerX, y = st_.padPointerY;
+  drawPadPointer(st_.padPointerX, st_.padPointerY);
+}
+
+void Hud::drawPadPointer(float x, float y) {
   const bool hadClip = hayRecorte_;
   hayRecorte_ = false;
   float accent[3];
@@ -7023,6 +7024,16 @@ void Hud::drawDepthThumbnail(int vw, int vh) {
               0.93f, 0.94f, 0.96f, 1.0f);
     fuente_ = 0;
   }
+}
+
+void Hud::drawDepthDivider() {
+  const auto &divider = st_.depthDivider;
+  const float width = W_ / sc_, height = H_ / sc_, split = divider.position * width;
+  solid(split - 1.0f, 0.0f, 2.0f, height, 1.0f, 1.0f, 1.0f, 1.0f);
+  float accent[3]{0.96f, 0.96f, 0.98f};
+  if (divider.dragging || (divider.cursor && divider.near(width))) cursorAccent(accent);
+  mask9({split - 5.0f, height * 0.5f - 34.0f, 10.0f, 68.0f}, 0, 5.0f, accent[0], accent[1], accent[2], 0.95f);
+  if (divider.cursor) drawPadPointer(divider.x * width, divider.y * height);
 }
 
 void Hud::drawHeadPosePreview(int vw, int vh) {

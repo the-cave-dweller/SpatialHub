@@ -282,12 +282,18 @@ struct VkUi {
   bool poseCaptureReady = false;
   std::string poseReturnFocus;
 #endif
-  /* (v1.18) in that view, how much of the image is seen over the map, from 0 to 1 (the panel's `ver_mezcla` order, in %;
-     ODYSSEYVK_VER_MEZCLA sets a different starting value) */
-  float verMezcla = [] {
+  float compactDepthMix = [] {
     const char *value = entornoOdyssey("ODYSSEYVK_VER_MEZCLA");
-    return value ? std::clamp((float)std::atof(value) / 100.0f, 0.0f, 1.0f) : Hud::kDepthPreviewMix;
+    const float mix = value ? (float)std::atof(value) / 100.0f : depthdiag::kCenter;
+    return std::isfinite(mix) ? std::clamp(mix, 0.0f, 1.0f) : depthdiag::kCenter;
   }();
+  depthdiag::Divider depthDivider = [this] {
+    depthdiag::Divider divider;
+    divider.set(compactDepthMix);
+    return divider;
+  }();
+  bool depthPadGrab = false, depthPadReady = false;
+  double depthPadAt = -1.0;
   bool alternarModelo = false;   /* (v1.18) Del in a game: DLSS or the chosen model (the loop attends to it: it has the network) */
   std::string extraInfo;     /* the moment's notice, below the pill: it goes away by itself */
   std::string estadoVideo;   /* " · video en pausa": it is no longer painted (the video itself says so), it stays for debugging */
@@ -1193,7 +1199,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   {
     char vm[24];
     std::snprintf(vm, sizeof vm, "%d", (int)std::lround(wv.verMezcla() * 100.0f));
-    s += std::string("ver_mezcla = ") + vm + "\n";   /* (v1.18) the image over the map, in % */
+    s += std::string("ver_mezcla = ") + vm + "\n";   // The standalone divider, in percent.
   }
   s += std::string("trama = ") + (ui.tune.weave && ui.hud.state().weaveOn ? "activa" : "apagada") + "\n";
   /* whether the pill is in sight or hidden (Ctrl+Shift+F1 / `ctl capa`): `ctl capa estado` and the settings window read it.
@@ -2520,8 +2526,9 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     const bool desktop = ui.opts && ui.opts->desktop;
     if (desktop) ui.compactDepth = false;
     ui.verProfundidad = !ui.verProfundidad;
+    ui.depthDivider.hideCursor();
     ui.inputChanged = true;
-    if (ui.verProfundidad && !desktop) g_fotoMapa = true;
+    if (!desktop) g_fotoMapa = ui.verProfundidad;
     std::printf("[depuracion] depth view %s (%s)\n", ui.verProfundidad ? "on" : "off", origen);
   }
   /* in the performance mode there is no Depth or Pop-out: the bolt's menu sets the separation */
@@ -2773,9 +2780,74 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
   }
 }
 
-static void padStep(VkUi &ui, double now, bool capturingMonitor) {
+static bool depthPadStep(VkUi &ui, const std::vector<pad::Event> &events, bool active, bool panel, double now) {
+  auto &divider = ui.depthDivider;
+  auto &pads = *ui.pads;
+  const bool pill = ui.hud.state().pad;
+  if (!active) {
+    if (divider.cursor) {
+      divider.hideCursor();
+      ui.inputChanged = true;
+    }
+    ui.depthPadReady = false;
+    ui.depthPadAt = -1.0;
+    if (!ui.depthPadGrab) return false;
+    // Keep the closing B away from the source. An opening panel takes precedence.
+    if (!panel && !pads.idle()) return true;
+    ui.depthPadGrab = false;
+    if (!pill) pads.grab(false);
+    pads.settle();
+    return true;
+  }
+  if (!pill && !ui.depthPadGrab && pads.count() && !pads.takenElsewhere()) {
+    ui.depthPadGrab = true;
+    pads.grab(true);
+  }
+  if (!pads.ownsGrab() || !(pill || ui.depthPadGrab)) {
+    ui.depthPadReady = false;
+    ui.depthPadAt = -1.0;
+    if (divider.cursor) {
+      divider.hideCursor();
+      ui.inputChanged = true;
+    }
+    return true;
+  }
+  if (!ui.depthPadReady) {
+    ui.depthPadReady = true;
+    ui.depthPadAt = now;
+    pads.settle();
+    return true;
+  }
+  const auto before = divider;
+  const float width = ui.fbW / ui.hud.scale(), height = ui.fbH / ui.hud.scale();
+  for (const auto &event : events) {
+    if (event.button == pad::B && event.kind == pad::Event::Press) {
+      ui.verProfundidad = ui.compactDepth = false;
+      g_fotoMapa = false;
+      divider.hideCursor();
+      ui.inputChanged = true;
+      return true;
+    }
+    if (ui.verProfundidad && event.button == pad::A && event.kind != pad::Event::Repeat)
+      divider.hold(event.kind == pad::Event::Press, width);
+  }
+  if (ui.verProfundidad) {
+    float lx = 0, ly = 0, lt = 0, rt = 0;
+    pads.leftStick(&lx, &ly);
+    pads.triggers(&lt, &rt);
+    divider.step(lx, ly, lt, rt, (float)(now - ui.depthPadAt), width, height);
+  }
+  ui.depthPadAt = now;
+  if (divider != before) ui.inputChanged = true;
+  return true;
+}
+
+static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostics, bool normalControls) {
   Hud::State &st = ui.hud.state();
   if (!ui.padOn) {
+    ui.depthPadGrab = ui.depthPadReady = false;
+    ui.depthPadAt = -1.0;
+    ui.depthDivider.hideCursor();
     ui.guideTap = {};
     resetGameGuide(ui);
     if (ui.pads) {
@@ -2804,7 +2876,7 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
   const bool connected = ui.pads->count() > 0;
   if (!connected) evs.clear();
   if (!connected || !viewerOwnsGuide(ui)) ui.guideTap = {};
-  if (!connected || !sobreJuego(ui) || st.compactDepthCard) resetGameGuide(ui);
+  if (!connected || !sobreJuego(ui) || diagnostics || st.compactDepthCard) resetGameGuide(ui);
   if (ui.gameGuideInViewer != capturingMonitor) {
     ui.gameGuideInViewer = capturingMonitor;
     if (ui.gameGuide.view() != pad::GameGuideView::Hidden) showGameGuide(ui);
@@ -2856,8 +2928,10 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
   }
   if (ui.padGive && ui.pads->idle()) {
     ui.padGive = false;
-    ui.pads->grab(false);
+    if (!ui.depthPadGrab) ui.pads->grab(false);
   }
+  if (depthPadStep(ui, evs, diagnostics && !panel && !starting && !ui.padGive, panel || starting, now)) return;
+  if (!normalControls) return;
   float lt = 0.0f, rt = 0.0f;
   if (st.pad && !panel && !starting) ui.pads->triggers(&lt, &rt);
   const int volume = rt >= 0.75f && rt > lt + 0.08f ? 1 : lt >= 0.75f && lt > rt + 0.08f ? -1 : 0;
@@ -5507,6 +5581,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     ui.redPedida = ui.modoRedPedido = 0;
     ui.verProfundidad = false;
     ui.compactDepth = false;
+    g_fotoMapa = false;
+    ui.depthDivider = {};
     ui.hud.state() = Hud::State{};
     ui.hud.state().overlayOn = ui.hud.state().ask = false;
     ui.hud.state().weaveOn = true;
@@ -5846,11 +5922,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #endif
     /* (1.98) the controller: its central button opens the hub, and while open the hub has it */
-    if (!opts.noHud && !opts.desktop && (!ui.serviceGuide || ui.padPillAsked || ui.hud.state().pad || ui.padGive || ui.padToPanel)) {
+    const bool depthControls = !apartado && !elHubDiceOculto && !wv.panelDepthComparison() &&
+                               (ui.verProfundidad || ui.compactDepth);
+    const bool normalControls = !opts.desktop &&
+        (!ui.serviceGuide || ui.padPillAsked || ui.hud.state().pad || ui.padGive || ui.padToPanel);
+    if (!opts.noHud && (depthControls || ui.depthPadGrab || ui.depthPadReady || normalControls)) {
 #ifdef HAVE_CAPTURE
-      padStep(ui, glfwGetTime(), monitorVideo);
+      padStep(ui, glfwGetTime(), monitorVideo, depthControls, normalControls);
 #else
-      padStep(ui, glfwGetTime(), false);
+      padStep(ui, glfwGetTime(), false, depthControls, normalControls);
 #endif
     }
     /* the global shortcuts the user has pressed since the previous frame */
@@ -6541,9 +6621,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               if (!autoQ && ui.hud.state().modo3d >= 2 && ui.hud.state().weaveOn) ui.modoPedido = quiere ? 3 : 2;
             }
           }
+          if (const auto action = palabras.find("depth_comparison"); !vistazoInicial && action != palabras.end()) {
+            const auto output = depthdiag::controllerOutput(action->second);
+            if (output.empty() || output == g_pantallaVisor)
+              atajoHub(ui, "verprof", depthdiag::fromController(action->second) ? "controller" : "desktop shortcut");
+          }
           if (const auto action = palabras.find("profundidad_compacta"); !vistazoInicial && action != palabras.end()) {
             if (action->second == "ocultar") {
               ui.compactDepth = ui.verProfundidad = false;
+              g_fotoMapa = false;
               ui.inputChanged = true;
             } else {
               atajoHub(ui, "depthcompact", action->second == "mando" ? "controller" : "desktop shortcut");
@@ -6555,13 +6641,19 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             const bool quiere = v == "1" || v == "si" || v == "on" || v == "poner" || v == "encender";
             if (quiere != ui.verProfundidad) {
               ui.verProfundidad = quiere;
+              ui.inputChanged = true;
+              if (!quiere) g_fotoMapa = false;
               std::printf("[depuracion] vista de profundidad %s (el panel)\n", quiere ? "puesta" : "quitada");
               std::fflush(stdout);
             }
           }
-          /* (v1.18) `ver_mezcla = 0..100`: in that view, how much of the image is seen over the map */
-          if (const auto vm = palabras.find("ver_mezcla"); vm != palabras.end() && !vistazoInicial)
-            ui.verMezcla = std::max(0.0f, std::min(1.0f, (float)std::atof(vm->second.c_str()) / 100.0f));
+          // Older panels still send the standalone divider's percentage under this key.
+          if (const auto vm = palabras.find("ver_mezcla"); vm != palabras.end() && !vistazoInicial) {
+            const float mix = (float)std::atof(vm->second.c_str()) / 100.0f;
+            ui.depthDivider.set(mix);
+            ui.compactDepthMix = std::isfinite(mix) ? std::clamp(mix, 0.0f, 1.0f) : depthdiag::kCenter;
+            ui.inputChanged = true;
+          }
           const auto ordenVista = palabras.find("vista");
           if (ordenVista != palabras.end()) {
             const std::string v = strLower(ordenVista->second);
@@ -9936,7 +10028,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     /* the depth's debug view (v1.12): the shortcut changes it in `ui` and here it goes to the lattice; below the pill, what
        each colour is (or that the converter is needed to see it) */
-    wv.setVerMezcla(opts.desktop ? Hud::kDepthPreviewMix : ui.verMezcla);
+    wv.setVerMezcla(ui.depthDivider.position);
+    wv.setCompactDepthMix(ui.compactDepthMix);
+    ui.hud.state().depthDiagnostic = ui.verProfundidad && !wv.panelDepthComparison();
+    ui.hud.state().depthDivider = ui.depthDivider;
     wv.setCompactDepth(ui.compactDepth && !ui.verProfundidad);
     ui.hud.state().compactDepthMissing = ui.compactDepth && !ui.verProfundidad && !wv.converterOn();   /* (v1.18) */
     const bool flatDepthPending = esShaderHub && ui.verProfundidad && !wv.hasDepthMap();
@@ -10508,7 +10603,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     aplicarRegionEntrada(win, &ui.region, &ui, !opts.noPassthrough && !ui.robando && !ui.oyeClicFuera);
     /* (v1.17) with the pill hidden too, if the FPS box is there (it stays in the corner); (1.98) or the edges' notice of opening */
     const bool hudVisible = ui.hud.overlayVisible() || ui.hud.cuadroFps() || ui.hud.fgMenuShown() ||
-                            ui.hud.state().edgeHint > 0.0f || ui.hud.state().headPosePreview.visible;
+                            ui.hud.state().edgeHint > 0.0f || ui.hud.state().headPosePreview.visible ||
+                            ui.hud.state().depthDiagnostic;
     wv.setHud(hudVisible ? ui.hud.vertices() : std::vector<HudVertex>{});
     wv.setHudState(rig.hud());
     /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the

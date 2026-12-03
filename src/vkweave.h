@@ -211,7 +211,9 @@ public:
   void setVerProfundidad(bool v) { verProfundidad_ = v; }
   bool verProfundidad() const { return verProfundidad_; }
   void setCompactDepth(bool show) { compactDepth_ = show; }
-  /* (v1.18) in that view, how much of the image is seen over the map (0 = only the map, 1 = only the image) */
+  void setCompactDepthMix(float value) { compactDepthMix_ = value; }
+  bool panelDepthComparison() const { return vistaSoloIzq_; }
+  // The normalized position of the divider in the standalone comparison.
   void setVerMezcla(float f) { verMezcla_ = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f); }
   float verMezcla() const { return verMezcla_; }
   bool setSaliencia(const uint8_t *s, int lado, std::string *err);
@@ -287,13 +289,15 @@ public:
   void waitIdle();
 
 private:
-  static constexpr uint32_t kWeaveImageBindings = 9;
+  static constexpr uint32_t kWeaveImageBindings = 10;
 
   struct WeaveImages {
     VkImageView source;
     VkImageView refinement = VK_NULL_HANDLE;
     VkImageView reveal = VK_NULL_HANDLE;
     bool externalSource = false;
+    VkImageView comparisonSource = VK_NULL_HANDLE;
+    bool externalComparisonSource = false;
   };
 
   struct WeaveBindings {
@@ -530,7 +534,8 @@ private:
   std::vector<uint8_t> mapRG_;   /* the map already split per eye, before uploading it */
   bool compactDepth_ = false;
   bool verProfundidad_ = false;  /* see setVerProfundidad */
-  float verMezcla_ = Hud::kDepthPreviewMix;
+  float verMezcla_ = depthdiag::kCenter;
+  float compactDepthMix_ = depthdiag::kCenter;
   VkImg sal_{};                  /* the saliency's grid (R8), only with the debug view */
   int salLado_ = 0;
   VkBuffer salStage_ = VK_NULL_HANDLE;

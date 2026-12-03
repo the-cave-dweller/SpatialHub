@@ -166,7 +166,7 @@ void DesktopDepthPreview::toggle(const std::string &output) {
   }
 }
 
-void DesktopDepthPreview::step(const WindowMonitor::Salida &monitor) {
+void DesktopDepthPreview::step(const WindowMonitor::Salida &monitor, const depthdiag::Divider &divider) {
   if (!d->visible || monitor.name.empty() || monitor.w <= 0 || monitor.h <= 0) return;
   d->select(monitor);
   if (!d->overlay || d->output != monitor.name) {
@@ -194,9 +194,11 @@ void DesktopDepthPreview::step(const WindowMonitor::Salida &monitor) {
     if (updated) frame = std::move(d->frame);
     d->updated = false;
   }
-  if (updated) {
-    d->overlay->hud().setDepthThumbnail(frame.gray, frame.width, frame.height, {});
-    d->overlay->hud().olvidaPintado();
+  auto &hud = d->overlay->hud();
+  if (updated) hud.setDepthThumbnail(frame.gray, frame.width, frame.height, {});
+  if (updated || divider != hud.state().depthDivider) {
+    hud.state().depthDivider = divider;
+    hud.olvidaPintado();
     d->overlay->dirty();
   }
   d->overlay->waitAndDispatch(0);
