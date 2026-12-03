@@ -2556,12 +2556,26 @@ void Hud::begin(int w, int h, float altoLogico) {
     solid(x - border, y + height, width + 2.0f * border, border, accent[0], accent[1], accent[2], 0.72f);
     solid(x - border, y, border, height, accent[0], accent[1], accent[2], 0.72f);
     solid(x + width, y, border, height, accent[0], accent[1], accent[2], 0.72f);
+    if (frame.titleBar.w > 0 && frame.titleBar.h > 0) {
+      const auto &bar = frame.titleBar;
+      const Rect title{bar.x * scale, bar.y * scale, bar.w * scale, bar.h * scale};
+      solid(title.x, title.y, title.w, title.h, mezcla(canal(pal_.barra, 0), accent[0], 0.16f),
+            mezcla(canal(pal_.barra, 1), accent[1], 0.16f), mezcla(canal(pal_.barra, 2), accent[2], 0.16f), 1.0f);
+      solid(title.x, title.y + title.h - scale, title.w, scale, accent[0], accent[1], accent[2], 0.40f);
+      const float size = std::min(13.0f * scale, title.h * 0.68f), pad = 10.0f * scale;
+      const float textRight = frame.titleBar.contains(frame.close) ? frame.close.x * scale - pad : title.x + title.w - pad;
+      if (textRight > title.x + 2.0f * pad) {
+        fuente_ = hayBarlow_ ? 1 : 0;
+        textoCabe(st_.padWindowTitle, title.x + pad, title.y + (title.h - size) * 0.5f - scale, size,
+                  textRight - title.x - pad, 0.94f, 0.96f, 1.0f, 1.0f);
+      }
+    }
     if (frame.close.w > 0) {
       const Rect close{frame.close.x * scale, frame.close.y * scale, frame.close.w * scale, frame.close.h * scale};
-      mask9(close, 0, 9.0f * scale, canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.99f);
-      mask9(close, 2, 9.0f * scale, accent[0], accent[1], accent[2], 0.95f);
-      constexpr float iconSize = 20.0f;
-      const float size = iconSize * scale, pad = (close.w - size) * 0.5f;
+      const float radius = std::min(close.w * 0.5f, 10.0f * scale);
+      mask9(close, 0, radius, canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.99f);
+      mask9(close, 2, radius, accent[0], accent[1], accent[2], 0.80f);
+      const float size = std::min(17.0f * scale, close.w * 0.60f), pad = (close.w - size) * 0.5f;
       icono({close.x + pad, close.y + pad, size, size}, icoCerrar_, 0.95f, 0.96f, 1.0f, 1.0f);
     }
     return;

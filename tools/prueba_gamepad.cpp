@@ -216,18 +216,30 @@ int main() {
   }
   {
     const padframe::Rect output{-1920, 100, 1920, 1080};
-    const auto frame = padframe::layout({-1800, 200, 800, 600}, output, true);
-    check(frame.canvas == padframe::Rect{118, 98, 804, 604} && frame.window == padframe::Rect{2, 2, 800, 600},
+    const padframe::Rect window{-1800, 200, 800, 600}, client{-1798, 232, 796, 566};
+    const auto frame = padframe::layout(window, output, true, client);
+    check(frame.canvas == padframe::Rect{118, 98, 839, 604} && frame.window == padframe::Rect{2, 2, 800, 600},
           "window frame follows a window on a secondary output with negative coordinates");
-    check(frame.close.x + frame.close.w <= frame.window.x + frame.window.w - 16 && frame.close.y >= frame.window.y + 16,
-          "the close button leaves the top and right resize edges free");
-    const auto moved = padframe::layout({-1770, 234, 800, 600}, output, true);
-    check(moved.window == frame.window && moved.close == frame.close, "dragging inside an output reuses the frame pixels");
-    const auto resized = padframe::layout({-1770, 234, 950, 600}, output, true);
-    check(resized.canvas.w == 954 && resized.close.x == moved.close.x + 150, "the close button follows a resized window");
+    check(frame.close.x > frame.window.x + frame.window.w, "the close button sits outside the right edge when there is room");
+    check(frame.titleBar == padframe::Rect{6, 6, 792, 28} && !frame.titleBar.contains(3, 7) && !frame.titleBar.contains(20, 4),
+          "the tinted title bar covers the native controls while leaving the top and side resize strips free");
+    const auto moved = padframe::layout({-1770, 234, 800, 600}, output, true, {-1768, 266, 796, 566});
+    check(moved.sameContent(frame) && moved.canvas.x != frame.canvas.x, "moving inside an output reuses the frame pixels");
+    const auto resized = padframe::layout({-1770, 234, 950, 600}, output, true, {-1768, 266, 946, 566});
+    check(resized.canvas.w == 989 && resized.close.x == moved.close.x + 150 && !resized.sameContent(moved),
+          "the close button follows resized windows and the frame is repainted");
+    const auto nearEdge = padframe::layout({-800, 200, 800, 600}, output, true, {-798, 232, 796, 566});
+    check(nearEdge.close.y + nearEdge.close.h < nearEdge.window.y, "the close button can move above a window along the right edge");
+    const auto occupied = padframe::layout(window, output, true, client, {{-995, 195, 100, 100}});
+    check(occupied.close.y + occupied.close.h < occupied.window.y, "an adjacent window keeps its pixels and input free");
+    const auto tight = padframe::layout({-1900, 106, 1880, 600}, output, true, {-1898, 138, 1876, 566});
+    check(tight.titleBar.contains(tight.close), "when the area outside is too tight the close button sits inside the tinted bar");
     const auto clipped = padframe::layout({-400, 200, 500, 600}, output, true);
-    check(clipped.canvas.w == 402 && clipped.close.w == 0, "a frame clips at the output boundary without exposing a partial close button");
-    check(padframe::layout({-1800, 200, 800, 600}, output, false).close.w == 0,
+    check(clipped.close.x + clipped.close.w < clipped.window.x && clipped.canvas.x + clipped.canvas.w == output.w,
+          "a clipped window can use its left edge without crossing the output boundary");
+    const auto clientDecorated = padframe::layout(window, output, true, window);
+    check(clientDecorated.titleBar.w == 0 && clientDecorated.close.w > 0, "client-drawn chrome keeps its own controls");
+    check(padframe::layout(window, output, false, client).close.w == 0,
           "a window without a close action still gets a passive outline");
   }
   std::printf("%s\n", bad ? "SOMETHING FAILED" : "all good");

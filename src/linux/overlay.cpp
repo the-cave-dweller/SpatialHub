@@ -417,6 +417,8 @@ struct Overlay::Impl {
   std::vector<Overlay::Golpe> golpes;
   double ratonX = -1.0, ratonY = -1.0;
   bool padWindowClosePressed = false;
+  bool padWindowDragPressed = false;
+  double padWindowPressX = 0.0, padWindowPressY = 0.0;
   bool ratonDentro = false;
   std::string accion;
   std::string titulo, cuerpo;
@@ -1047,6 +1049,8 @@ struct Overlay::Impl {
     if (const auto &frame = hud.state().padWindowFrame; frame.canvas.w > 0) {
       if (wl_region *region = wl_compositor_create_region(comp)) {
         const auto &close = frame.close;
+        const auto &bar = frame.titleBar;
+        if (bar.w > 0 && bar.h > 0) wl_region_add(region, bar.x, bar.y, bar.w, bar.h);
         if (close.w > 0) wl_region_add(region, close.x, close.y, close.w, close.h);
         wl_surface_set_input_region(surf, region);
         wl_region_destroy(region);
@@ -2082,6 +2086,14 @@ struct Overlay::Impl {
     s->ratonX = s->ox + wl_fixed_to_double(sx) * s->escala;
     s->ratonY = s->oy + wl_fixed_to_double(sy) * s->escala;
     s->hud.setMouse((float)s->ratonX, (float)s->ratonY);
+    if (s->hud.state().padWindowFrame.canvas.w > 0) {
+      if (s->padWindowDragPressed && std::hypot(wl_fixed_to_double(sx) - s->padWindowPressX,
+                                               wl_fixed_to_double(sy) - s->padWindowPressY) >= 5.0) {
+        s->padWindowDragPressed = false;
+        s->accion = "move";
+      }
+      return;
+    }
     s->supX = wl_fixed_to_double(sx), s->supY = wl_fixed_to_double(sy);
     if (s->hud.state().panel) {
       const Hud::Hit h = s->hud.hit((float)s->ratonX, (float)s->ratonY);
@@ -2111,11 +2123,18 @@ struct Overlay::Impl {
     s->touched = clockNow();
     if (const auto &frame = s->hud.state().padWindowFrame; frame.canvas.w > 0) {
       if (boton != BTN_LEFT) return;
-      const auto &close = frame.close;
       const double x = s->ratonX / s->escala, y = s->ratonY / s->escala;
-      const bool over = close.w > 0 && x >= close.x && x < close.x + close.w && y >= close.y && y < close.y + close.h;
-      if (estado == WL_POINTER_BUTTON_STATE_PRESSED) s->padWindowClosePressed = over;
-      else if (std::exchange(s->padWindowClosePressed, false) && over) s->accion = "close";
+      const bool overClose = frame.close.contains(x, y);
+      if (estado == WL_POINTER_BUTTON_STATE_PRESSED) {
+        s->padWindowClosePressed = overClose;
+        s->padWindowDragPressed = !overClose && frame.titleBar.contains(x, y);
+        s->padWindowPressX = x;
+        s->padWindowPressY = y;
+      } else {
+        s->padWindowDragPressed = false;
+        if (s->accion == "move") s->accion.clear();   // The button was released before the service handled the drag.
+        if (std::exchange(s->padWindowClosePressed, false) && overClose) s->accion = "close";
+      }
       return;
     }
     if (s->restSurf && s->rest.phase != attract::Rest::Leaving) {   /* the click that wakes it clicks nothing */
@@ -2520,7 +2539,7 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 
 Hud &Overlay::hud() { return d->hud; }
 
-bool Overlay::showPadWindowFrame(const padframe::Layout &frame, bool flat) {
+bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat) {
   if (!available() || frame.canvas.w <= 0 || frame.canvas.h <= 0 || d->cerrada) return false;
   Impl &s = *d;
   if (!s.layer) {
@@ -2543,10 +2562,12 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, bool flat) {
   const auto &previous = state.padWindowFrame;
   const bool resized = frame.canvas.w != previous.canvas.w || frame.canvas.h != previous.canvas.h;
   const bool moved = frame.canvas.x != previous.canvas.x || frame.canvas.y != previous.canvas.y;
-  const bool redraw = resized || !(frame.window == previous.window) || !(frame.close == previous.close) ||
-                      flat != state.pastilla2D || std::fabs(renderScale - state.padWindowScale) > 0.001;
+  const bool redraw = !frame.sameContent(previous) || title != state.padWindowTitle || flat != state.pastilla2D ||
+                      std::fabs(renderScale - state.padWindowScale) > 0.001;
   if (moved || !(frame.close == previous.close)) s.padWindowClosePressed = false;
+  if (moved || !(frame.titleBar == previous.titleBar)) s.padWindowDragPressed = false;
   state.padWindowFrame = frame;
+  state.padWindowTitle = title;
   state.padWindowScale = (float)renderScale;
   state.pastilla2D = flat;
   if (resized || !s.tarjetaPuesta) {
