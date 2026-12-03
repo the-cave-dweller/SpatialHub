@@ -40,6 +40,7 @@ public:
   void showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed);
   bool showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat, const std::array<float, 3> &accent);
   bool padWindowHasAnchor() const;
+  bool padWindowPointerOnControl() const;
   void movePadWindowFrame(int x, int y);
   void showGameGuide(pad::GameGuideView view);
   void hideAsk();

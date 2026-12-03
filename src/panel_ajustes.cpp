@@ -402,7 +402,7 @@ int cmdAjustes(int argc, char **argv) {
     }
     if (action == Action::Debug && !wheelMedia && !wheelGame) {
       std::string error;
-      const bool sent = ajuste::escribir({}, {}, {{"profundidad_compacta", "toggle"}}, &error);
+      const bool sent = ajuste::escribir({}, {}, {{"profundidad_compacta", "mando"}}, &error);
       if (!sent) std::fprintf(stderr, "[depth preview] could not open desktop diagnostics: %s\n", error.c_str());
       ::unlink(rutaPid.c_str());
       return sent ? 0 : 1;
@@ -1670,6 +1670,10 @@ int cmdAjustes(int argc, char **argv) {
               st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
               break;
             }
+            if (debugDirect) {
+              backToPlayback();
+              break;
+            }
             bool back = false;
             for (const Hud::PadTarget &x : h.padTargets()) back = back || x.hit == Hud::HitPanelBack;
             if (back) gg.tipo = (int)Hud::HitPanelBack, golpesGuion.push_back(gg);   /* a game's page: back to Juegos */
@@ -2673,6 +2677,14 @@ int cmdAjustes(int argc, char **argv) {
      ms with 3 stumbling frames. Now the layer is removed as soon as asked */
   const double t0Cierre = reloj();
   if (previewMoved) savePreviewSplit();
+  if (backToContent || st.vistaProfundidad) {
+    std::map<std::string, std::string> orders;
+    if (backToContent) orders["capa"] = "ocultar";
+    if (st.vistaProfundidad || (backToContent && debugDirect)) orders["ver_profundidad"] = "0";
+    std::string error;
+    if (!ajuste::escribir({}, {}, orders, &error))
+      std::fprintf(stderr, "[settings] could not restore the content view: %s\n", error.c_str());
+  }
   /* (1.98) the controller goes back to the game once nothing is held: the release of the B that closed the panel is not the game's
      (MEASURED with Rodolfo's controller: given back at once, the B's release reached a reader such as the game) */
   if (pads && pads->grabbed()) {
@@ -2711,14 +2723,6 @@ int cmdAjustes(int argc, char **argv) {
 #endif
   /* (v1.16) what it takes to close, like the opening one */
   efectos::soltarVista();   /* (v1.18) the viewer stops painting the effects view */
-  if (backToContent || st.vistaProfundidad) {
-    std::map<std::string, std::string> orders;
-    if (backToContent) orders["capa"] = "ocultar";
-    if (st.vistaProfundidad) orders["ver_profundidad"] = "0";
-    std::string error;
-    if (!ajuste::escribir({}, {}, orders, &error))
-      std::fprintf(stderr, "[effects] could not restore the content view: %s\n", error.c_str());
-  }
   ::unlink(rutaPid.c_str());
   std::printf("[ajustes] cerrado en %.0f ms: animacion %.0f ms (%d cuadros), lo demas %.0f ms\n", (reloj() - t0Cierre) * 1000.0,
               (tFinAnim - t0Cierre) * 1000.0, cuadrosCierre, (reloj() - tFinAnim) * 1000.0);

@@ -202,9 +202,10 @@ public:
 
   bool step(const Event &event, double now) {
     if (view_ == GameGuideView::Expanded) {
-      if (event.button != View) return false;
-      if (event.kind == Event::Press) closePressed_ = true;
-      if (event.kind != Event::Release || !closePressed_) return false;
+      if (event.button == View && event.kind == Event::Press) closePressed_ = true;
+      const bool back = event.button == B && event.kind == Event::Press;
+      const bool view = event.button == View && event.kind == Event::Release && closePressed_;
+      if (!back && !view) return false;
       view_ = GameGuideView::Folded;
       closePressed_ = false;
       return true;

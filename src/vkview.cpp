@@ -6264,8 +6264,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               if (!autoQ && ui.hud.state().modo3d >= 2 && ui.hud.state().weaveOn) ui.modoPedido = quiere ? 3 : 2;
             }
           }
-          if (palabras.count("profundidad_compacta") && !vistazoInicial)
-            atajoHub(ui, "depthcompact", "desktop shortcut");
+          if (const auto action = palabras.find("profundidad_compacta"); !vistazoInicial && action != palabras.end()) {
+            if (action->second == "ocultar") {
+              ui.compactDepth = ui.verProfundidad = false;
+              ui.inputChanged = true;
+            } else {
+              atajoHub(ui, "depthcompact", action->second == "mando" ? "controller" : "desktop shortcut");
+            }
+          }
           /* (v1.16) `ver_profundidad = 1|0`: the depth's debug view (Ctrl+Shift+9), from the panel */
           if (const auto vp = palabras.find("ver_profundidad"); vp != palabras.end() && !vistazoInicial) {   /* not an old session's one */
             const std::string v = strLower(vp->second);

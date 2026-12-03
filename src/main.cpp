@@ -4738,11 +4738,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
     const padframe::Rect window = frameMode[0] == '2' ? padframe::Rect{20, 8, W - 40, H / 2}
                                                     : padframe::Rect{W / 4, H / 4, W / 2, H / 2};
     const bool frameless = frameMode[0] == '4' || frameMode[0] == '6';
-    const auto client = frameless ? window
-                                           : padframe::Rect{window.x + 2, window.y + 32, window.w - 4, window.h - 34};
     const bool placing = frameMode[0] == '5';
+    const int top = placing ? 61 : 32;
+    const auto client = frameless ? window : padframe::Rect{window.x + 2, window.y + top, window.w - 4, window.h - top - 2};
     auto frame = padframe::layout(window, {0, 0, W, H}, !placing, client, frameMode[0] == '3');
     frame.adjustment = placing ? padframe::Adjustment::MoveAndResize : padframe::Adjustment::Available;
+    if (frameMode[0] == '7') frame.focus = padframe::Control::Grip;
+    if (frameMode[0] == '8') frame.focus = padframe::Control::Close;
     if (frameMode[0] == '6') {
       frame.placementHint = padframe::placementHint(frame);
       frame.placementHint.x += frame.canvas.x;
@@ -7313,6 +7315,8 @@ struct PadDesk {
   std::atomic<pad::GameGuideView> gameGuide{pad::GameGuideView::Hidden};
   std::atomic<int> recall{0};
   std::atomic<int> toggleGuide{0};
+  std::atomic<bool> guideBack{false}, collapseGuide{false};
+  std::atomic<bool> depthBack{false}, closeDepth{false};
   std::atomic<bool> changeWindowSize{false};
   std::atomic<bool> controlsActive{false};
   /* the last time the controller was used as the mouse, and the last time something was sent for it (the monotonic clock's seconds): the
@@ -7328,7 +7332,47 @@ struct PadDesk {
   std::atomic<bool> placingWindow{false};
   std::mutex placementMutex;
   PlacementInput placement;
+  std::mutex windowControlsMutex;
+  bool windowControlsPointed = false, windowGrip = false, windowClose = false;
+  padframe::Control windowFocus = padframe::Control::None, windowConfirm = padframe::Control::None;
   std::thread th;
+  void wakeInput() const {
+    const uint64_t wake = 1;
+    if (inputActivityFd >= 0) (void)::write(inputActivityFd, &wake, sizeof wake);
+  }
+  void windowControls(bool pointed, bool grip, bool close) {
+    std::lock_guard<std::mutex> lock(windowControlsMutex);
+    windowControlsPointed = pointed;
+    windowGrip = grip;
+    windowClose = close;
+    if (!grip || (windowFocus == padframe::Control::Close && !close))
+      windowFocus = windowConfirm = padframe::Control::None;
+  }
+  void clearWindowFocus() {
+    std::lock_guard<std::mutex> lock(windowControlsMutex);
+    if (windowFocus == padframe::Control::None) return;
+    windowFocus = windowConfirm = padframe::Control::None;
+    wakeInput();
+  }
+  std::pair<padframe::Control, padframe::Control> takeWindowControl() {
+    std::lock_guard<std::mutex> lock(windowControlsMutex);
+    return {windowFocus, std::exchange(windowConfirm, padframe::Control::None)};
+  }
+  bool windowControlPress(pad::Button button) {
+    using padframe::Control;
+    std::lock_guard<std::mutex> lock(windowControlsMutex);
+    const bool direction = button == pad::Up || button == pad::Down || button == pad::Left || button == pad::Right;
+    if (windowGrip && direction && (windowControlsPointed || windowFocus != Control::None)) {
+      windowFocus = padframe::selectControl(windowFocus, button == pad::Right || button == pad::Down, windowClose);
+    } else if (windowFocus != Control::None && (button == pad::A || button == pad::B)) {
+      if (button == pad::A) windowConfirm = windowFocus;
+      windowFocus = Control::None;
+    } else {
+      return false;
+    }
+    wakeInput();
+    return true;
+  }
   void setPlacement(bool enabled) {
     std::lock_guard<std::mutex> lock(placementMutex);
     placement = {};
@@ -7399,6 +7443,8 @@ struct PadDesk {
     IdleWatch activity;
     bool activityTried = false, activityOk = false, watchingActivity = false;
     bool mouseWas = false, noDevice = false, guideDown = false, placementWas = false, releasePlacement = false;
+    bool fieldClick = false;
+    std::array<bool, pad::kButtons> handled{};
     /* another program has the controller (the hub's panel, the viewer's hub): nothing comes here, and the mouse must not go on with the
        last tilt it saw. Looked at when nothing came for a moment; it ends with the next thing that comes (and all is read again) */
     bool elsewhere = false;
@@ -7420,11 +7466,14 @@ struct PadDesk {
         gameGuide = pad::GameGuideView::Hidden;
         elsewhere = false;
         guideGrab = false;
+        placementWas = releasePlacement = false;
         nextVolume = -1.0;
         mediaTriggers.reset();
         controlsActive = false;
         kbText = false;
         gameHelp.reset();
+        handled.fill(false);
+        fieldClick = false;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         last = clock();
         continue;
@@ -7446,6 +7495,11 @@ struct PadDesk {
           gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop] : pad::Bindings());
       std::vector<pad::Event> evs;
       const bool input = pads->poll(now, evs);
+      if (placingWindow && !placementWas && mouse && !gameInput && elsewhere) {
+        pads->settle();
+        elsewhere = false;
+        evs.clear();
+      }
       if (input && elsewhere) {
         pads->settle();
         elsewhere = false;
@@ -7486,22 +7540,31 @@ struct PadDesk {
         activity.step(0);
         if (deskmouse::otherInput(activity.takeResumed(0), now, lastEmit)) {
           otherInputAt = now;
-          const uint64_t wake = 1;
-          if (inputActivityFd >= 0) (void)::write(inputActivityFd, &wake, sizeof wake);
+          clearWindowFocus();
+          wakeInput();
         }
       }
       const bool keyboardOwnsInput = kb.shown() || kbGame;
       const bool shortcutsOn = mouseOn && !keyboardOwnsInput && !gameInput;
-      const bool placing = placingWindow && shortcutsOn && !video;
+      const bool placing = placingWindow && shortcutsOn;
       if (placing != placementWas) {
         vin.releaseAll();
+        lastEmit = now;
         drive = {};
         mediaTriggers.reset();
         nextVolume = -1.0;
         releasePlacement = !placing;
         placementWas = placing;
+        if (placing) {
+          pads->grab(true);
+          pads->settle();
+          evs.clear();
+        }
       }
-      if (releasePlacement && pads->idle()) releasePlacement = false;
+      if (releasePlacement && pads->idle()) {
+        releasePlacement = false;
+        if (!kbGame && !guideGrab) pads->grab(false);
+      }
       const bool videoOn = video;
       const bool canOpenGameHub = gameInput && !keyboardOwnsInput && !elsewhere;
       if (!canOpenGameHub || pads->count() == 0) {
@@ -7510,18 +7573,19 @@ struct PadDesk {
       }
       if (guideGrab && gameHelp.view() != pad::GameGuideView::Expanded && pads->idle()) {
         guideGrab = false;
-        if (!kbGame) pads->grab(false);
+        if (!kbGame && !placing && !releasePlacement) pads->grab(false);
       }
       if (!shortcutsOn) nextVolume = -1.0;
       if (kbGame && !kb.shown() && (!kb.linked() || now - kbAsked > 1.5) && pads->idle()) {
-        pads->grab(false);
         kbGame = false;
+        if (!guideGrab && !placing && !releasePlacement) pads->grab(false);
         std::printf("[teclado] the controller goes back to the game\n");
         std::fflush(stdout);
       }
       for (const pad::Event &e : evs) {
         if (e.button == pad::Guide) guideDown = e.kind != pad::Event::Release;
         if (tap.step(e)) {
+          clearWindowFocus();
           gameHelp.reset();
           gameGuide = pad::GameGuideView::Hidden;
           guide++;
@@ -7530,12 +7594,17 @@ struct PadDesk {
         }
         if (e.button == pad::Effects) {
           if (e.kind == pad::Event::Release) {
+            clearWindowFocus();
             effects++;
             if (kb.shown()) kb.hide();
           }
           continue;
         }
         const bool down = e.kind != pad::Event::Release, press = e.kind == pad::Event::Press;
+        if (!press && handled[e.button]) {
+          if (!down) handled[e.button] = false;
+          continue;
+        }
         if (placing) {
           lastPad = now;
           if (press && (e.button == pad::A || e.button == pad::B)) {
@@ -7545,7 +7614,7 @@ struct PadDesk {
           }
           continue;
         }
-        if (releasePlacement && !keyboardOwnsInput && !gameInput) continue;
+        if (releasePlacement) continue;
         /* ⊙ + Y: the keyboard anywhere; over a game, with the controller taken from it while it is up */
         if (guideDown && press && e.button == pad::Y && kb.linked()) {
           if (!mouseOn && !kbGame) {
@@ -7579,11 +7648,28 @@ struct PadDesk {
         }
         if (!mouseOn) continue;
         lastPad = now, lastEmit = now;
+        if (press && e.button == pad::B && (depthBack || guideBack)) {
+          if (depthBack.exchange(false)) closeDepth = true;
+          else if (guideBack.exchange(false)) collapseGuide = true;
+          handled[e.button] = true;
+          wakeInput();
+          continue;
+        }
+        if (press && windowControlPress(e.button)) {
+          handled[e.button] = true;
+          continue;
+        }
         switch (e.button) {
           case pad::A:
-            if (press) kb.fieldPress();
+            if (press) {
+              {
+                std::lock_guard<std::mutex> lock(windowControlsMutex);
+                fieldClick = !windowControlsPointed;
+              }
+              if (fieldClick) kb.fieldPress();
+            }
             vin.button(BTN_LEFT, down);
-            if (!down) kb.fieldClick();
+            if (!down && std::exchange(fieldClick, false)) kb.fieldClick();
             break;
           case pad::B: vin.button(BTN_RIGHT, down); break;
           case pad::Up: if (down) vin.tap(KEY_UP); break;
@@ -7630,6 +7716,7 @@ struct PadDesk {
         float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f, lt = 0.0f, rt = 0.0f;
         pads->leftStick(&lx, &ly);
         pads->rightStick(&rx, &ry);
+        if (std::max(std::fabs(lx), std::fabs(ly)) > deskmouse::kDead) clearWindowFocus();
         const unsigned revision = mediaRevision;
         const bool seek = youtube;
         if (revision != lastMediaRevision || videoOn != wasVideo) mediaTriggers.reset();
@@ -7770,6 +7857,7 @@ public:
         (window.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) ||
         (!typing && (window.states & WindowInfo::Maximized)) ||
         window.appId == "odysseyvk" || window.appId == "org.kde.plasmashell") {
+      pad.windowControls(false, false, false);
       overlay_.reset();
       motionEnds_ = {};
       placementHintEnds_ = {};
@@ -7781,6 +7869,7 @@ public:
       placementHintEnds_ = {};
     }
     if (window.uuid != target_ || output->name != output_) {
+      pad.windowControls(false, false, false);
       endPlacement(pad);
       overlay_.reset();
       target_ = window.uuid;
@@ -7795,10 +7884,15 @@ public:
                                                                                 : padframe::Rect{};
     const bool canPlace = allowPlacement && !typing && padCanPlaceWindow(window);
     if (!original_.uuid.empty()) {
-      if (!canPlace || !(screen == placementScreen_) ||
-          !(geometry == padframe::Rect{original_.x, original_.y, (int)original_.w, (int)original_.h})) {
+      if (!canPlace || !(screen == placementScreen_)) {
         endPlacement(pad);
       } else {
+        // Client-drawn decorations can update frame geometry between the launcher's exit and the preview.
+        if (!(geometry == padframe::Rect{original_.x, original_.y, (int)original_.w, (int)original_.h})) {
+          placement_ = padframe::adjustPlacement(geometry, screen, placement_.x - original_.x, placement_.y - original_.y,
+                                                  placement_.w - (int)original_.w, placement_.h - (int)original_.h);
+          original_ = window;
+        }
         updatePlacement(wm, pad, now);
       }
     }
@@ -7808,7 +7902,7 @@ public:
     // Keep the buffer steady during a drag and bring the controls back into view once it stops.
     const bool translating = motionEnds_ != Clock::time_point{} && overlay_ && overlay_->padWindowHasAnchor();
     auto frame = preview ? padframe::layout(placement_, screen, false,
-                                            {placement_.x, placement_.y + 32, placement_.w, placement_.h - 32})
+                                            {placement_.x, placement_.y + 61, placement_.w, placement_.h - 61})
                          : padframe::layout(geometry, screen, closeable, client, typing, !translating);
     if (preview) frame.adjustment = (original_.states & WindowInfo::Resizable) ? padframe::Adjustment::MoveAndResize
                                                                              : padframe::Adjustment::Move;
@@ -7824,6 +7918,7 @@ public:
       }
     }
     if (frame.canvas.w <= 0) {
+      pad.windowControls(false, false, false);
       overlay_.reset();
       endPlacement(pad);
       return;
@@ -7832,6 +7927,7 @@ public:
       overlay_ = std::make_unique<Overlay>();
       overlay_->setPantalla(output_);
       if (!overlay_->open()) {
+        pad.windowControls(false, false, false);
         overlay_.reset();
         endPlacement(pad);
         retryAt_ = now + 1.0;
@@ -7840,12 +7936,17 @@ public:
       painted_ = {};
       nextRedrawAt_ = now;
     }
+    const bool grip = frame.gripTarget().w > 0;
+    pad.windowControls(overlay_->padWindowPointerOnControl(), grip, frame.close.w > 0);
+    auto [focus, confirm] = pad.takeWindowControl();
+    frame.focus = focus;
     const std::string title = frame.titleBar.w > 0 ? window.title : std::string{};
     const bool redraw = !frame.sameContent(painted_) || title != title_;
     // Only content changes share the redraw budget.
     waitingRedraw_ = redraw && now < nextRedrawAt_;
     if (!waitingRedraw_) {
       if (!overlay_->showPadWindowFrame(frame, title, flat, accent)) {
+        pad.windowControls(false, false, false);
         overlay_.reset();
         endPlacement(pad);
         retryAt_ = now + 1.0;
@@ -7858,19 +7959,22 @@ public:
       outputBounds_ = {0, 0, output->w, output->h};
     }
     if (overlay_->waitAndDispatch(0) < 0) {
+      pad.windowControls(false, false, false);
       overlay_.reset();
       endPlacement(pad);
       return;
     }
-    if (const std::string action = overlay_->takeAction(); !action.empty()) {
+    pad.windowControls(overlay_->padWindowPointerOnControl(), grip, frame.close.w > 0);
+    const std::string action = overlay_->takeAction();
+    if (confirm != padframe::Control::None || !action.empty()) {
       wm.waitAndDispatch(0);
       WindowInfo current;
       if (wm.find(window.uuid, current) && current.mapped && current.active() && !current.fullscreen() &&
           !(current.states & (WindowInfo::Minimized | WindowInfo::Maximized))) {
-        if (action == "move" && painted_.titleBar.w > 0) wm.requestMove(window.uuid);
-        else if (action == "close" && painted_.close.w > 0 && (current.states & WindowInfo::Closeable)) wm.close(window.uuid);
-        else if (action == "place" && canPlace && padCanPlaceWindow(current) && painted_.grip().w > 0)
+        if ((confirm == padframe::Control::Grip || action == "place") && grip && canPlace && padCanPlaceWindow(current))
           beginPlacement(pad, current, screen, now);
+        else if ((confirm == padframe::Control::Close || action == "close") && frame.close.w > 0 && (current.states & WindowInfo::Closeable))
+          wm.close(window.uuid);
       }
     }
   }
@@ -8132,6 +8236,7 @@ struct PadDeskHints {
   std::string guideOutput;
   bool withKeyboard = false, keyboardWasUp = false, column = true, leadWas = false;
   bool withVideo = false, withYoutube = false, collapsed = false;
+  bool openedWithView = false;
   DeskAccent color;
   DeskCursor cursor;
 
@@ -8152,13 +8257,22 @@ struct PadDeskHints {
     pd.lead = lead;   /* (2.0) and A on a text field brings the on-screen keyboard */
     const bool wasOpen = leadWas && now < showUntil;
     if (lead && !leadWas) showUntil = now + kShownFor;
+    if (!lead) openedWithView = false;
     leadWas = lead;
     if (lead || gameGuide) color.step(now, screen, fallback3d, viewer, performance);
     const auto &tone = color.tone;
     cursor.step(lead, tone.data());
-    if (pd.recall.exchange(0) > 0) showUntil = now + kShownFor;
-    if (pd.toggleGuide.exchange(0) % 2 != 0)
+    if (pd.recall.exchange(0) > 0) {
+      if (!openedWithView) showUntil = now + kShownFor;
+    }
+    if (pd.toggleGuide.exchange(0) % 2 != 0) {
       showUntil = wasOpen ? now : std::numeric_limits<double>::infinity();
+      openedWithView = !wasOpen && lead;
+    }
+    if (pd.collapseGuide.exchange(false)) {
+      showUntil = now;
+      openedWithView = false;
+    }
     const bool show = lead && column;
     const bool keyboard = pd.kbLinked, keyboardUp = pd.kbShown, video = pd.video;
     const bool youtube = pd.youtube;
@@ -8176,6 +8290,7 @@ struct PadDeskHints {
       std::string e;
       if (!hints->open(&e)) {
         hints.reset();
+        pd.guideBack = false;
         std::printf("[mando] could not open the controller guide: %s\n", e.c_str());
         std::fflush(stdout);
         return;
@@ -8197,6 +8312,7 @@ struct PadDeskHints {
     withYoutube = youtube;
     collapsed = hideRows;
     if (hints && (hints->waitAndDispatch(0) < 0 || !hints->askVisible())) hints.reset();
+    pd.guideBack = hints && openedWithView && !hideRows;
   }
 };
 
@@ -9016,6 +9132,8 @@ static int cmdServe(int argc, char **argv) {
   std::fflush(stdout);
 
   DesktopDepthPreview depthPreview;
+  pid_t controllerDepthViewer = -1;
+  double nextDepthCheck = 0.0;
   constexpr std::array<const char *, 2> depthActions{"verprof", "depthcompact"};
   std::array<AtajosGlobales, depthActions.size()> depthKeys;
   std::array<std::string, depthActions.size()> depthBindings;
@@ -9028,6 +9146,7 @@ static int cmdServe(int argc, char **argv) {
   DeskAccent windowAccent;
   pid_t placementLauncher = -1;
   std::string placementTarget;
+  double placementUntil = 0.0;
   wm.setOnGeometryChange([&padWindow](const WindowInfo &window) { padWindow.followMotion(window); });
   while (!g_stopServe) {
     if (hayTarjeta) {
@@ -9159,12 +9278,31 @@ static int cmdServe(int argc, char **argv) {
       size_t depthPresses = 0;
       for (auto &key : depthKeys) depthPresses += key.pulsados().size();
       if (depthPresses % 2 != 0) {
+        controllerDepthViewer = -1;
         if (desk && hijo > 0) {
           std::string error;
           if (!ajuste::escribir({}, {}, {{"profundidad_compacta", "toggle"}}, &error))
             std::fprintf(stderr, "[depth preview] could not reach the desktop viewer: %s\n", error.c_str());
         } else {
           depthPreview.toggle();
+        }
+      }
+      if (controllerDepthViewer > 0 && (!desk || controllerDepthViewer != hijo)) controllerDepthViewer = -1;
+      if (controllerDepthViewer > 0 && now >= nextDepthCheck) {
+        const auto state = ajuste::leerEstado();
+        const auto visible = state.find("ver_profundidad");
+        if (visible == state.end() || visible->second != "si") controllerDepthViewer = -1;
+        nextDepthCheck = now + 0.5;
+      }
+      if (padDesk.closeDepth.exchange(false)) {
+        if (controllerDepthViewer > 0) {
+          std::string error;
+          if (!ajuste::escribir({}, {}, {{"profundidad_compacta", "ocultar"}}, &error))
+            std::fprintf(stderr, "[depth preview] could not close desktop diagnostics: %s\n", error.c_str());
+          else
+            controllerDepthViewer = -1;
+        } else {
+          depthPreview.hide();
         }
       }
       if (hijo > 0 || !desktopPreviewAvailable) depthPreview.hide();
@@ -9189,6 +9327,7 @@ static int cmdServe(int argc, char **argv) {
           else depthPreview.hide();
         }
       }
+      padDesk.depthBack = desktopPreviewAvailable && (depthPreview.visible() || controllerDepthViewer > 0);
     }
     // The service owns the main hub on the desktop and in managed 2D playback.
     {
@@ -9221,12 +9360,11 @@ static int cmdServe(int argc, char **argv) {
       // On the desktop or over video, the controller can act as a mouse. Games retain their input.
       const bool listen = wanted && !dry;
       const bool busy = padDeskBusy(wm);
-      std::string requestedWindow;
       if (const int result = reapPanels(placementLauncher); result >= 0) {
-        if (result == padlauncher::kWindowPlacementExit) requestedWindow = placementTarget;
+        placementUntil = result == padlauncher::kWindowPlacementExit ? now + 0.8 : 0.0;
         placementLauncher = -1;
-        placementTarget.clear();
       }
+      if (placementLauncher < 0 && now >= placementUntil) placementTarget.clear();
       long open = 0;
       if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
         if (std::fscanf(f, "%ld", &open) != 1) open = 0;
@@ -9283,19 +9421,20 @@ static int cmdServe(int argc, char **argv) {
           windowOutput = output;
         }
       }
-      const bool windowSurface = pointerGuide && !padDesk.video && !padDesk.kbShown && windowOutput != outputs.end();
-      const bool requestPlacement = windowSurface && !requestedWindow.empty() && requestedWindow == activeWindow.uuid;
+      const bool windowSurface = pointerGuide && !managedVideo && !padDesk.kbShown && windowOutput != outputs.end();
+      const bool requestPlacement = windowSurface && now < placementUntil && placementTarget == activeWindow.uuid;
       const double lastControllerInput = padDesk.lastPad.load();
       const bool keepPlacement = padDesk.placingWindow && now - lastControllerInput < 45.0 &&
                                  padDesk.otherInputAt < lastControllerInput;
       const bool frameVisible = windowSurface && (padDesk.lead || requestPlacement || keepPlacement);
-      const bool typingShade = pointerGuide && padDesk.kbText && !padDesk.video && windowOutput != outputs.end();
+      const bool typingShade = pointerGuide && padDesk.kbText && !managedVideo && windowOutput != outputs.end();
       const bool placementAllowed = frameVisible && padDesk.mouse && !guideTapped && !effectsTapped;
       const auto &accent = frameVisible && windowOutput->name != padHints.color.output
                               ? windowAccent.step(now, windowOutput->name, main3d, hijo, performance) : padHints.color.tone;
       padWindow.step(wm, padDesk, activeWindow, frameVisible || typingShade ? &*windowOutput : nullptr,
                      windowOutput != outputs.end() && windowOutput->name != main3d,
                      typingShade, placementAllowed, requestPlacement, now, accent);
+      if (requestPlacement && padDesk.placingWindow) placementUntil = 0.0;
       gameGuide.show(gameGuideView, controllerScreen, padHints.color.tone);
       if ((guideTapped || effectsTapped) && mainHubGuide && !panelOpen && now - panelSeen > 1.0) {
         const bool circular = guideTapped && !effectsTapped;
@@ -9552,8 +9691,16 @@ static int cmdServe(int argc, char **argv) {
           depthRetryAt.fill(now);
         }
         // Full 3D receives the same command in its viewer. The service draws it only on the ordinary desktop.
-        if (!primerOrden && !dry && hijo <= 0 && palabras.count("profundidad_compacta"))
-          depthPreview.toggle();
+        if (const auto action = palabras.find("profundidad_compacta"); !primerOrden && !dry && action != palabras.end()) {
+          if (hijo <= 0) {
+            if (action->second == "ocultar") depthPreview.hide();
+            else depthPreview.toggle();
+          } else if (desk) {
+            const bool fromController = action->second == "mando";
+            controllerDepthViewer = fromController && controllerDepthViewer != hijo ? hijo : -1;
+            nextDepthCheck = now + 1.0;   // Allow the viewer to publish its new state before checking it.
+          }
+        }
         const auto it = ordenes.find("overlay");
         /* The FIRST time we look at the file when the service starts is not a change: it may bring an old order from when
            the machine was turned off or from a service that is gone. Putting up the desktop's overlay without anyone having

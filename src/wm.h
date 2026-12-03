@@ -87,7 +87,6 @@ public:
      leave the video full screen before the session and to remove a test window without killing the application. */
   bool setState(const std::string &uuid, uint32_t flags, bool on, std::string *err = nullptr);
   bool close(const std::string &uuid, std::string *err = nullptr);
-  bool requestMove(const std::string &uuid);
   bool placeWindow(const WindowInfo &original, const padframe::Rect &destination);
   bool showDesktop();
   int windowType(const std::string &uuid) const;   // KWin's NETWM window type, or -1 if unavailable.
