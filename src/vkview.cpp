@@ -240,6 +240,7 @@ struct RegionEntrada {
 };
 
 struct VkUi {
+  std::string confirmedRecenter;
   /* the set shortcuts (v1.09): combination -> action ("Ctrl+Shift+1" -> "3d"), from serve.conf */
   std::map<std::string, std::string> atajosPuestos;
   WeaveTuning tune{};
@@ -1144,6 +1145,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += std::string("hora = ") + hora + "\n";
   s += std::string("visor = ") + ODYSSEYVK_VERSION + "\n";
   s += "viewer_pid = " + std::to_string(::getpid()) + "\n";
+  if (!ui.confirmedRecenter.empty()) s += "full3d_recenter_done = " + ui.confirmedRecenter + "\n";
   s += "viewer_output = " + g_pantallaVisor + "\n";
   s += "beam_desktop_vrr = " + g_beamDesktopVrr + "\n";
   s += std::string("video_profile = ") + (ui.youtube ? "youtube" : "general") + "\n";
@@ -5242,6 +5244,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   double headRelockAt = -1.0;
 #ifdef HAVE_CAPTURE
   gaze::HeadDirection headDirection;
+  std::string recenterTicket;
   gaze::Point gazeNow, angularTarget, angularNow, desktopDirection;
   double gazeAt = -1.0, gazeLoggedAt = -1.0, angleLoggedAt = -1.0, headRecenterAt = -1.0;
   long long angleSample = -1;
@@ -6376,8 +6379,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             ui.inputChanged = true;
           }
 #ifdef HAVE_OPENCV
-          if (opts.desktop && !vistazoInicial && palabras.count("full3d_recenter") && deskOptions.angularMotion)
+          if (opts.desktop && !vistazoInicial && palabras.count("full3d_recenter") && deskOptions.angularMotion) {
             headRecenterAt = glfwGetTime() + 1.0;
+            const auto ticket = palabras.find("full3d_recenter_id");
+            recenterTicket = ticket == palabras.end() ? std::string() : ticket->second;
+          }
           if (const auto gazeOrder = palabras.find("full3d_mirada"); opts.desktop && gazeOrder != palabras.end() && !vistazoInicial) {
             gaze::Calibration next;
             const bool measuring = gazeOrder->second == "calibrar";
@@ -10593,7 +10599,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     if (angularMotionWas != angularMotion) {
       angularMotionWas = angularMotion;
-      headRecenterAt = -1.0;
+      if (!angularMotion) { headRecenterAt = -1.0; recenterTicket.clear(); }
       headDirection = {};
       angularTarget = angularNow = desktopDirection = {};
       angleSample = -1;
@@ -10648,6 +10654,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const bool wasCentered = headDirection.ready();
           angularTarget = headDirection.update({fs.sample.yawDegrees, fs.sample.pitchDegrees, fs.sample.rollDegrees});
           if (!wasCentered && headDirection.ready()) {
+            if (headRecenterAt < 0.0 && !recenterTicket.empty()) {
+              ui.confirmedRecenter = recenterTicket;
+              recenterTicket.clear();
+            }
             const auto &center = headDirection.center;
             std::printf("[head angle] centered · yaw %.1f · pitch %.1f · roll %.1f\n",
                         center.yaw, center.pitch, center.roll);

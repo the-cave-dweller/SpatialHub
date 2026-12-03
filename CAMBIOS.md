@@ -5,6 +5,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.6 · Mando, perfiles de juego y paralaje del escritorio
 
+- En Full 3D puedes pulsar «Centrar postura» en toda la fila. El panel te pide mirar al centro y muestra «Postura centrada» cuando el visor termina de medir. Si pasan ocho segundos sin confirmación, te avisa para que vuelvas a intentarlo.
 - El carrusel de Juegos destaca la portada seleccionada y acomoda las laterales en profundidad. Cada reflejo nace en la base de su portada y la luz del piso sigue la tonalidad del hub en esa pantalla.
 - En Nativa y DLSS, el visor compara la imagen capturada con los mapas recientes de profundidad del juego. Reduce el suavizado al mover la cámara cuando los contornos coinciden y conserva la protección habitual cuando la coincidencia es dudosa.
 - Al salir de 3D, SpatialHub conserva el estado anterior del monitor hasta que KDE confirma la resolución, el refresco y los demás ajustes que se restauraron. Si KDE rechaza un cambio o la pantalla se desconecta, el estado sigue disponible para reintentar.

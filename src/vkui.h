@@ -82,6 +82,7 @@ public:
     float fracDefecto = -1.0f;
     bool quitar = false;             /* row with a cross to remove it */
     bool peligro = false;            /* button in soft red: uninstall (v1.06) */
+    bool rowAction = false;          /* a single action shared by the label and its button */
     /* a section that folds (experimental branch): the header carries an arrow and is clicked whole; `valor` = unfolded (the
        rows below are only put if it is) */
     bool plegable = false;

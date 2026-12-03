@@ -2734,6 +2734,7 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     const double displayCheck = reloj();
+    if (prefs::updateRecenterNotice(st.pie, displayCheck)) repintar = true;
     if (displayCheck - displayModesCheckedAt >= 0.5) {
       displayModesCheckedAt = displayCheck;
       if (ov.modes() != st.modes) rellenar(), repintar = true;

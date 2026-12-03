@@ -4841,8 +4841,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         textoCabe(it.rotulo, izq, yr, 15.0f, der - wb - 16.0f - izq - huecoAspa, ink[0], ink[1], ink[2], 1.0f);
         if (!it.nota.empty()) textoCabe(it.nota, izq, y + 34.0f, 11.5f, der - wb - 16.0f - izq - huecoAspa, dim[0], dim[1], dim[2], 0.85f);
         const Rect b{der - wb, y + (h - 30.0f) * 0.5f, wb, 30.0f};
-        z.subs.push_back(b);
-        const bool hb = dentro && b.inside(mx_, my_);
+        z.subs.push_back(it.rowAction ? z.caja : b);
+        const bool hb = dentro && z.subs[0].inside(mx_, my_);
         /* (v1.18) `borrable`: a little cross to the left of the button (removing what belongs to an effects source);
            `peligro`, already armed */
         if (it.borrable) {
