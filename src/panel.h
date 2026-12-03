@@ -20,6 +20,7 @@ enum PanelRotation {
 };
 
 enum class BeamRefreshPolicy { Unknown, Fixed, Variable };
+enum class RestoreGeometry { Saved, All, ModeOnly, Unchanged };
 
 inline BeamRefreshPolicy beamRefreshPolicy(const std::string &vrr) {
   if (vrr == "Never" || vrr == "incapable") return BeamRefreshPolicy::Fixed;
@@ -41,6 +42,7 @@ struct PanelState {
   bool hdrReported = false;
   bool enabled = false;
   bool connected = false;
+  RestoreGeometry restoreGeometry = RestoreGeometry::All;
   /* Logical positions on the desktop (the ones `kscreen-doctor -o` prints under `Geometry:`). They matter because when the
      panel goes to scale 1 its logical area grows 1.5 times and gets on top of the monitor next to it: that shared strip is
      the one that looks duplicated. */
@@ -59,8 +61,6 @@ struct PanelBackup {
   const std::vector<Placement> *positions = nullptr;
   bool reuse = false;
 };
-
-enum class RestoreGeometry { All, ModeOnly, Unchanged };
 
 class Panel {
 public:
@@ -93,7 +93,7 @@ public:
   // Confirm the saved settings by reading them back before removing the snapshot. Resolve the saved mode by name when available.
   // Restore HDR and adaptive sync alongside the display geometry the viewer changed.
   static bool restore(const PanelState &st, std::string *err = nullptr,
-                      const std::vector<Placement> *otras = nullptr, RestoreGeometry geometry = RestoreGeometry::All);
+                      const std::vector<Placement> *otras = nullptr, RestoreGeometry geometry = RestoreGeometry::Saved);
   /* The word kscreen-doctor accepts; nullptr if the value is not recognised. */
   static const char *rotationWord(int r);
   static bool isLandscape(int r) { return r == RotNone; }

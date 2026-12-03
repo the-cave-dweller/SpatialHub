@@ -29,6 +29,8 @@ def kscreen():
             print(f"Geometry: {display['x']},{display['y']} 1280x720")
             print("HDR:", display["hdr"])
             print("Vrr:", display["vrr"])
+        if os.environ.get("PANEL_CLIENT") == "snapshot":
+            state_path.with_suffix(".snapshot-read").touch()
         return 0
 
     with state_path.with_suffix(".commands").open("a") as commands:
@@ -130,6 +132,28 @@ def check(binary, root, case):
         check_concurrent_apply(binary, env, snapshot, fixture, primary)
         print(f"PASS {case}")
         return
+    if case == "concurrent-snapshot":
+        check_concurrent_snapshot(binary, env, snapshot, fixture, state)
+        print(f"PASS {case}")
+        return
+    if case == "mode-only-retry":
+        record = SAVED + "restore-geometry=mode\n"
+        snapshot.write_text(record)
+        state["reject"] = "mode"
+        fixture.write_text(json.dumps(state))
+        first = run("restore")
+        assert first.returncode == 1 and snapshot.read_text() == record, first
+        del state["reject"]
+        fixture.write_text(json.dumps(state))
+        result = run("restore")
+        assert result.returncode == 0 and not snapshot.exists(), result
+        after = json.loads(fixture.read_text())["outputs"]
+        actual = after["Virtual-1"]
+        assert (actual["mode"], actual["hdr"], actual["vrr"]) == ("3", "enabled", "Automatic"), actual
+        assert (actual["x"], actual["y"], actual["scale"], actual["rotation"]) == (0, 0, 1.25, 1), actual
+        assert after["Virtual-2"]["x"] == 1920, after["Virtual-2"]
+        print(f"PASS {case}")
+        return
     if case == "retry":
         state["reject"] = "hdr"
         fixture.write_text(json.dumps(state))
@@ -194,6 +218,37 @@ def check_concurrent_apply(binary, env, snapshot, fixture, primary):
     assert not snapshot.exists()
 
 
+def check_concurrent_snapshot(binary, env, snapshot, fixture, state):
+    state["pause-apply"] = True
+    fixture.write_text(json.dumps(state))
+    commands = [str(binary), "ctl", "panel"]
+    with subprocess.Popen(commands + ["restore", "--output", "Virtual-1"], env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as restore:
+        try:
+            deadline = time.monotonic() + 4
+            while not fixture.with_suffix(".ready").exists():
+                assert restore.poll() is None and time.monotonic() < deadline
+                time.sleep(0.01)
+            with subprocess.Popen(commands + ["snapshot", "--output", "Virtual-1"],
+                                  env={**env, "PANEL_CLIENT": "snapshot"},
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as save:
+                try:
+                    deadline = time.monotonic() + 3
+                    while not fixture.with_suffix(".snapshot-read").exists():
+                        assert save.poll() is None and time.monotonic() < deadline
+                        time.sleep(0.01)
+                finally:
+                    fixture.with_suffix(".release").touch()
+                logs, _ = save.communicate(timeout=10)
+                assert save.returncode == 1, logs
+        finally:
+            fixture.with_suffix(".release").touch()
+        logs, _ = restore.communicate(timeout=10)
+        assert restore.returncode == 0, logs
+    assert json.loads(fixture.read_text())["outputs"]["Virtual-1"]["mode"] == "3"
+    assert not snapshot.exists()
+
+
 def main():
     if Path(sys.argv[0]).name == "kscreen-doctor":
         return kscreen()
@@ -211,7 +266,7 @@ def main():
         for case in ("restored", "unchanged", "missing-mode", "ambiguous-mode", "saved-mode-index",
                      "disabled-output", "disconnected-output", "missing-output", "rejected-mode",
                      "rejected-hdr", "rejected-vrr", "unconfirmed-mode", "retry", "pending-apply",
-                     "concurrent-apply"):
+                     "concurrent-apply", "concurrent-snapshot", "mode-only-retry"):
             check(binary, scratch, case)
     return 0
 

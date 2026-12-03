@@ -307,9 +307,9 @@ static auto lockSnapshot() {
 }
 
 static bool writeSnapshot(const PanelState &st, std::string *path, std::string *err,
-                          const std::vector<Placement> *positions);
+                          const std::vector<Placement> *positions, bool replace = false);
 
-static bool checkSnapshot(const PanelBackup &backup, std::string *err) {
+static bool checkSnapshot(const PanelBackup &backup, std::string *err, RestoreGeometry *geometry) {
   PanelState pending;
   std::vector<Placement> savedPositions;
   if (!Panel::loadSnapshot(pending, nullptr, err, &savedPositions)) return false;
@@ -322,8 +322,10 @@ static bool checkSnapshot(const PanelBackup &backup, std::string *err) {
   if (snapshotFields(pending) == snapshotFields(backup.state) &&
       std::abs(pending.scale - backup.state.scale) < 1e-6 &&
       std::equal(positions.begin(), positions.end(), savedPositions.begin(), savedPositions.end(),
-                 [](const Placement &a, const Placement &b) { return std::tie(a.name, a.x, a.y) == std::tie(b.name, b.x, b.y); }))
+                 [](const Placement &a, const Placement &b) { return std::tie(a.name, a.x, a.y) == std::tie(b.name, b.x, b.y); })) {
+    *geometry = pending.restoreGeometry;
     return true;
+  }
   if (err) *err = "The pending display snapshot changed";
   return false;
 }
@@ -366,11 +368,22 @@ bool Panel::apply(const std::string &out, int modeIndex, double scale, int rotat
     if (err) *err = "Could not lock the display snapshot";
     return false;
   }
-  if (!backup.reuse && !canSaveDisplay(backup)) {
-    if (err) *err = "The active display configuration changed before it could be saved";
-    return false;
+  if (backup.reuse) {
+    RestoreGeometry pending;
+    if (!checkSnapshot(backup, err, &pending)) return false;
+    if (pending != RestoreGeometry::All) {
+      if (err) *err = "The previous display recovery must finish before applying a new mode";
+      return false;
+    }
+  } else {
+    if (!canSaveDisplay(backup)) {
+      if (err) *err = "The active display configuration changed before it could be saved";
+      return false;
+    }
+    PanelState pending = backup.state;
+    if (sinGeometria) pending.restoreGeometry = RestoreGeometry::ModeOnly;
+    if (!writeSnapshot(pending, nullptr, err, backup.positions)) return false;
   }
-  if (!(backup.reuse ? checkSnapshot(backup, err) : writeSnapshot(backup.state, nullptr, err, backup.positions))) return false;
   int status = 0;
   const std::string r = sinGeometria ? std::string() : ksd(args.str(), &status);
   if (status != 0 || r.find("Unable to parse") != std::string::npos) {
@@ -446,7 +459,15 @@ bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Pl
   };
   const auto lock = lockSnapshot();
   if (!lock) return fail("Could not lock the display snapshot");
-  if (!checkSnapshot({st, otras}, err)) return false;
+  RestoreGeometry pending;
+  if (!checkSnapshot({st, otras}, err, &pending)) return false;
+  if (geometry == RestoreGeometry::Saved) geometry = pending;
+  if (geometry != pending) {
+    // Persist the scope before changing any output, so a retry cannot alter settings the viewer never owned.
+    PanelState updated = st;
+    updated.restoreGeometry = geometry;
+    if (!writeSnapshot(updated, nullptr, err, otras, true)) return false;
+  }
 
   auto finish = [&] {
     std::error_code error;
@@ -579,7 +600,7 @@ void Panel::clearRate() {
 }
 
 static bool writeSnapshot(const PanelState &st, std::string *path, std::string *err,
-                          const std::vector<Placement> *otras) {
+                          const std::vector<Placement> *otras, bool replace) {
   const std::string p = snapshotPath();
   std::string staged = p + ".XXXXXX";
   const int fd = ::mkstemp(staged.data());
@@ -595,6 +616,8 @@ static bool writeSnapshot(const PanelState &st, std::string *path, std::string *
      << "vrr=" << st.vrr << "\n"
      << "hdr=" << (st.hdr ? 1 : 0) << "\n"
      << "hdr-reported=" << (st.hdrReported ? 1 : 0) << "\n";
+  if (st.restoreGeometry == RestoreGeometry::ModeOnly) os << "restore-geometry=mode\n";
+  else if (st.restoreGeometry == RestoreGeometry::Unchanged) os << "restore-geometry=unchanged\n";
   if (st.geom) {
     char sitio[32];
     std::snprintf(sitio, sizeof(sitio), "%d,%d %dx%d", st.x, st.y, st.w, st.h);
@@ -614,8 +637,8 @@ static bool writeSnapshot(const PanelState &st, std::string *path, std::string *
     if (err) *err = "Could not write the display snapshot";
     return false;
   }
-  // Publish the whole snapshot without replacing a pending recovery record, even when two callers try to save.
-  const bool saved = ::link(staged.c_str(), p.c_str()) == 0;
+  // Only the locked restore path replaces a pending snapshot, to record its scope.
+  const bool saved = (replace ? ::rename(staged.c_str(), p.c_str()) : ::link(staged.c_str(), p.c_str())) == 0;
   const int status = errno;
   ::unlink(staged.c_str());
   if (!saved) {
@@ -629,9 +652,15 @@ static bool writeSnapshot(const PanelState &st, std::string *path, std::string *
 
 bool Panel::saveSnapshot(const PanelState &st, std::string *path, std::string *err, const std::vector<Placement> *otras) {
   const auto lock = lockSnapshot();
-  if (lock) return writeSnapshot(st, path, err, otras);
-  if (err) *err = "Could not lock the display snapshot";
-  return false;
+  if (!lock) {
+    if (err) *err = "Could not lock the display snapshot";
+    return false;
+  }
+  if (!canSaveDisplay({st, otras})) {
+    if (err) *err = "The active display configuration changed before it could be saved";
+    return false;
+  }
+  return writeSnapshot(st, path, err, otras);
 }
 
 bool Panel::loadSnapshot(PanelState &st, std::string *path, std::string *err, std::vector<Placement> *otras) {
@@ -664,6 +693,14 @@ bool Panel::loadSnapshot(PanelState &st, std::string *path, std::string *err, st
       st.hdr = val == "1";
     else if (key == "hdr-reported")
       st.hdrReported = val == "1";
+    else if (key == "restore-geometry") {
+      if (val == "mode") st.restoreGeometry = RestoreGeometry::ModeOnly;
+      else if (val == "unchanged") st.restoreGeometry = RestoreGeometry::Unchanged;
+      else {
+        if (err) *err = "The display snapshot contains an unknown recovery scope";
+        return false;
+      }
+    }
     else if (key == "geometry") {
       int gx = 0, gy = 0, gw = 0, gh = 0;
       char coma = 0, equis = 0;
