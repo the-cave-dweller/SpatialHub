@@ -1342,17 +1342,11 @@ const Hud::Glyph *Hud::glifo(unsigned cp) const {
   return nullptr;   /* outside the table: it is drawn as a space */
 }
 
-static bool needsDisplayBrand(const std::string &label, bool shaderHub) {
-  return label.find(hubidentity::kLegacyProductName) != std::string::npos ||
-         (shaderHub && label.find(hubidentity::kProductName) != std::string::npos);
+const char *Hud::State::productName() const {
+  return marca::nombre(sin3D || pastilla2D);
 }
 
 float Hud::textWidth(const std::string &s, float size) const {
-  const bool shaderHub = st_.sin3D || st_.pastilla2D;
-  if (needsDisplayBrand(s, shaderHub)) {
-    const std::string branded = marca::pon(s, shaderHub);
-    if (branded != s) return textWidth(branded, size);
-  }
   float sc = size / (float)kFontPx;
   float wsum = 0.0f;
   size_t i = 0;
@@ -1366,11 +1360,6 @@ float Hud::textWidth(const std::string &s, float size) const {
 
 float Hud::text(const std::string &s, float x, float y, float size, float cr, float cg, float cb, float ca,
                 bool center) {
-  const bool shaderHub = st_.sin3D || st_.pastilla2D;
-  if (needsDisplayBrand(s, shaderHub)) {
-    const std::string branded = marca::pon(s, shaderHub);
-    if (branded != s) return text(branded, x, y, size, cr, cg, cb, ca, center);
-  }
   float sc = size / (float)kFontPx;
   float pen = center ? x - textWidth(s, size) * 0.5f : x;
   float top0 = y;
@@ -3416,10 +3405,10 @@ void Hud::begin(int w, int h, float altoLogico) {
     mask9({ax + borde, ay + 20.0f, 28.0f, 28.0f}, 0, 14.0f, 0.98f, 0.76f, 0.18f, 1.0f);
     icono({ax + borde + 6.0f, ay + 26.0f, 16.0f, 16.0f}, icoFlecha_, 0.16f, 0.12f, 0.04f, 1.0f);
     fuente_ = fuenteTitulo;
-    textoCabe(idioma::tr("Hay una versión nueva de SpatialHub"), ax + borde + 38.0f, ay + 24.0f, 17.0f, aw - borde - 38.0f - 60.0f, ink[0],
+    textoCabe(idioma::trf("Hay una versión nueva de {}", {st_.productName()}), ax + borde + 38.0f, ay + 24.0f, 17.0f, aw - borde - 38.0f - 60.0f, ink[0],
               ink[1], ink[2], 1.0f);
     fuente_ = estiloD && hayBarlow_ ? 1 : 0;
-    textoCabe(idioma::trf("SpatialHub {} en GitHub · tienes la {}", {st_.askActualizacion, st_.version.substr(st_.version.rfind(' ') + 1)}),
+    textoCabe(idioma::trf("{} {} en GitHub · tienes la {}", {st_.productName(), st_.askActualizacion, st_.version.substr(st_.version.rfind(' ') + 1)}),
               ax + borde, ay + 60.0f, 13.0f, aw - 2.0f * borde, ink[0], ink[1], ink[2], 0.92f);
     textoCabe(idioma::tr("Se instala sola (pide tu clave) y el vídeo o juego que haya en 3D se reabre."),
               ax + borde, ay + 80.0f, chica, aw - 2.0f * borde, dim[0], dim[1], dim[2], 0.85f);
@@ -3461,11 +3450,12 @@ void Hud::begin(int w, int h, float altoLogico) {
     icono({ax + borde, ay + 22.0f, 24.0f, 24.0f}, icoAnillo_, ai[0], ai[1], ai[2], 0.95f);
     text("i", ax + borde + 12.0f, ay + 26.0f, 14.0f, ai[0], ai[1], ai[2], 0.95f, true);
     fuente_ = fuenteTitulo;
-    textoCabe(st_.askAviso, ax + borde + 34.0f, ay + 24.0f, 16.0f, aw - borde - 34.0f - 60.0f, ink[0], ink[1], ink[2], 1.0f);
+    const bool shaderHub = st_.sin3D || st_.pastilla2D;
+    textoCabe(marca::pon(st_.askAviso, shaderHub), ax + borde + 34.0f, ay + 24.0f, 16.0f, aw - borde - 34.0f - 60.0f, ink[0], ink[1], ink[2], 1.0f);
     fuente_ = estiloD && hayBarlow_ ? 1 : 0;
     float ly = ay + 58.0f;
     for (const std::string &l : st_.askAvisoLineas) {
-      textoCabe(l, ax + borde, ly, 12.5f, aw - 2.0f * borde, ink[0], ink[1], ink[2], 0.90f);
+      textoCabe(marca::pon(l, shaderHub), ax + borde, ly, 12.5f, aw - 2.0f * borde, ink[0], ink[1], ink[2], 0.90f);
       ly += 20.0f;
     }
     /* with a countdown (v1.12), the button says how long it has left: «Entendido (3)» */
@@ -4015,7 +4005,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       mask9(baldosa, 1, 5.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
       icono({baldosa.x + s, baldosa.y + s, 20.0f * s, 20.0f * s}, icoLogo_, 14.0f / 255.0f, 68.0f / 255.0f, 158.0f / 255.0f, 1.0f);
       fuente_ = hayBarlow_ ? 2 : 0;
-      const std::string productName = marca::nombre(st_.sin3D || st_.pastilla2D);
+      const std::string productName = st_.productName();
       text(productName, baldosa.x + baldosa.w + 12.0f * s, F.y + (56.0f - 21.0f) * 0.5f * s, 21.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
       const float finTitulo = baldosa.x + baldosa.w + 12.0f * s + textWidth(productName, 21.0f * s);
       fuente_ = hayBarlow_ ? 1 : 0;
@@ -4111,9 +4101,9 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
     }
     rotuloActualizar = !st_.actualizacion.empty()
-                           ? idioma::trf("Hay una actualización pendiente: SpatialHub {}. Pica para instalarla.", {st_.actualizacion})
-                           : std::string(idioma::tr(st_.alDia ? "SpatialHub está al día. Pica para volver a comprobarlo."
-                                                              : "Aún no se ha buscado ninguna actualización. Pica para buscarla."));
+                           ? idioma::trf("Hay una actualización pendiente: {} {}. Pica para instalarla.", {st_.productName(), st_.actualizacion})
+                           : st_.alDia ? idioma::trf("{} está al día. Pica para volver a comprobarlo.", {st_.productName()})
+                                       : idioma::tr("Aún no se ha buscado ninguna actualización. Pica para buscarla.");
 
     /* the tabs, those that do not come out (like Juegos over a game) taking no room. (v1.79) Low, with their icon on the left, and the whole row
        as wide as the interface; what they show follows that width (Rodolfo: «que abarquen toda el área de la interfaz», «pestañas pequeñas con
@@ -4450,7 +4440,7 @@ void Hud::dibujaPanel(int vw, int vh) {
        del programa»): the white tile with the icon's blue dots and the current product name; set, in a pill of the accent like the other
        tabs */
     {
-      const std::string productName = marca::nombre(st_.sin3D || st_.pastilla2D);
+      const std::string productName = st_.productName();
       const float wLogo = 8.0f + 22.0f + 9.0f + textWidth(productName, 17.0f) + 14.0f;
       panelLogo_ = {px + 50.0f, py + 20.0f, wLogo, 32.0f};
       const bool puesta = st_.pestana == 0, hov = panelLogo_.inside(mx_, my_) && !st_.menuIdioma;
@@ -4508,12 +4498,12 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (!st_.actualizacion.empty()) {
       mask9(panelActualizar_, 0, 16.0f, 0.98f, 0.76f, 0.18f, ha ? 1.0f : 0.92f);
       icono({panelActualizar_.x + 7.0f, panelActualizar_.y + 7.0f, 18.0f, 18.0f}, icoFlecha_, 0.16f, 0.12f, 0.04f, 1.0f);
-      rotuloActualizar = idioma::trf("Hay una actualización pendiente: SpatialHub {}. Pica para instalarla.", {st_.actualizacion});
+      rotuloActualizar = idioma::trf("Hay una actualización pendiente: {} {}. Pica para instalarla.", {st_.productName(), st_.actualizacion});
     } else {
       if (ha) mask9(panelActualizar_, 0, 16.0f, 1.0f, 1.0f, 1.0f, 0.14f);
       if (st_.alDia) {
         icono({panelActualizar_.x + 7.0f, panelActualizar_.y + 7.0f, 18.0f, 18.0f}, icoFlecha_, 0.36f, 0.86f, 0.46f, ha ? 1.0f : 0.9f);
-        rotuloActualizar = idioma::tr("SpatialHub está al día. Pica para volver a comprobarlo.");
+        rotuloActualizar = idioma::trf("{} está al día. Pica para volver a comprobarlo.", {st_.productName()});
       } else {
         icono({panelActualizar_.x + 7.0f, panelActualizar_.y + 7.0f, 18.0f, 18.0f}, icoFlecha_, ink[0], ink[1], ink[2], ha ? 0.8f : 0.4f);
         rotuloActualizar = idioma::tr("Aún no se ha buscado ninguna actualización. Pica para buscarla.");
@@ -5533,7 +5523,13 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   /* the footer */
   solid(pieCaja.x + 20.0f, pieCaja.y + 2.0f, pieCaja.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
-  float pieMax = pieCaja.w - 56.0f - textWidth(st_.version, 12.0f) - 20.0f;
+  const bool shaderHub = st_.sin3D || st_.pastilla2D;
+  constexpr std::string_view versionPrefix = "SpatialHub ";
+  const std::string shaderVersion = shaderHub && st_.version.compare(0, versionPrefix.size(), versionPrefix) == 0
+      ? std::string(st_.productName()) + " " + st_.version.substr(versionPrefix.size()) : std::string{};
+  const std::string &version = shaderVersion.empty() ? st_.version : shaderVersion;
+  const float versionWidth = textWidth(version, 12.0f);
+  float pieMax = pieCaja.w - 56.0f - versionWidth - 20.0f;
   /* (v1.14) in the Juegos tab, in the middle: Steam's parameter and its Copiar button (just copied, in green and saying
      «Copiado» for a moment); the footer's sentence stays on its left */
   panelCopiar_ = {-10.0f, -10.0f, 0.0f, 0.0f};
@@ -5582,7 +5578,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   if (!st_.pie.empty() && pieMax > 40.0f)
     textoCabe(st_.pie, pieCaja.x + 28.0f, pieCaja.y + 14.0f, 12.5f, pieMax, ink[0], ink[1], ink[2], 0.88f);
   if (!st_.version.empty() && (st_.pieParametro.empty() || !st_.pieInterruptor || gamesHalf_.on))
-    text(st_.version, pieCaja.x + pieCaja.w - 28.0f - textWidth(st_.version, 12.0f), pieCaja.y + 14.0f, 12.0f, dim[0], dim[1], dim[2],
+    text(version, pieCaja.x + pieCaja.w - 28.0f - versionWidth, pieCaja.y + 14.0f, 12.0f, dim[0], dim[1], dim[2],
          0.75f);
   /* the languages' list, hanging from the button and on top of the rows */
   panelIdiomaOpc_.clear();

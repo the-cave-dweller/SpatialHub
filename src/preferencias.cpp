@@ -2159,14 +2159,14 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     offerRows();
     if (hayJuego && jj->second.propia) {
       Hud::ItemPanel in;
-      in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Su línea de Steam no la sé leer, así que SpatialHub no la toca");
+      in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::trf("Su línea de Steam no la sé leer, así que {} no la toca", {st.productName()});
       in.nota = idioma::tr("Lleva algo que no se puede poner por piezas (un ;, una tubería, una redirección...).");
       pon(in, "");
       Hud::ItemPanel l;
       l.tipo = Hud::ItemPanel::Linea, l.valorTexto = steam.count(jid) ? steam.at(jid) : std::string();
       pon(l, "");
       Hud::ItemPanel u;
-      u.tipo = Hud::ItemPanel::Boton, u.rotulo = idioma::tr("Usar la de SpatialHub");
+      u.tipo = Hud::ItemPanel::Boton, u.rotulo = idioma::trf("Usar la de {}", {st.productName()});
       u.nota = idioma::tr("Se cambia por la que salga de aquí (antes se guarda una copia de la configuración de Steam)");
       u.valorTexto = idioma::tr("Usar"), u.valor = true;
       pon(u, "integ:usar");
@@ -2433,7 +2433,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     const bool algunaPuesta = val("vkdaedalus") == "1" || val("vkbasalt") == "1" || val("vkdaedalus_run") == "1";
     Hud::ItemPanel sp;
     sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = "vkDaedalus · vkBasalt", sp.talCual = true, sp.plegable = true;
-    sp.nota = idioma::tr("SpatialHub ya trae sus sombreadores y efectos: pestaña Efectos");
+    sp.nota = idioma::trf("{} ya trae sus sombreadores y efectos: pestaña Efectos", {st.productName()});
     sp.valor = algunaPuesta || seccionesAbiertas().count("integ-ajenas") > 0;
     pon(sp, "plegar:integ-ajenas");
     if (sp.valor) {
@@ -5523,7 +5523,7 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
   pon(s, "");
   Hud::ItemPanel b;
   b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Se abre GitHub con el informe ya escrito");
-  b.nota = idioma::tr("Lo lees y lo envías tú con tu cuenta: SpatialHub no manda nada solo");
+  b.nota = idioma::trf("Lo lees y lo envías tú con tu cuenta: {} no manda nada solo", {st.productName()});
   b.valorTexto = idioma::tr("Atrás"), b.valor = true;
   pon(b, "informe:volver");
   auto campo = [&](const char *clave, const char *rotulo, const char *ejemplo, const std::string &valor) {
@@ -5756,7 +5756,7 @@ static void accountRows(Hud::State &st, std::vector<std::string> &ids, int a, in
     Hud::ItemPanel tx;
     tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Pega aquí el código");
     tx.nota = a == accounts::kEpic ? "{\"authorizationCode\":\"…\"}" : "https://…code=…";
-    tx.ayuda = idioma::tr("Pégalo y pulsa Intro. La sesión la guarda la herramienta de la tienda, no SpatialHub.");
+    tx.ayuda = idioma::trf("Pégalo y pulsa Intro. La sesión la guarda la herramienta de la tienda, no {}.", {st.productName()});
     const std::string id = "integ:account_code_" + n;
     if (g_edit.id == id) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
     pon(tx, id);
@@ -5903,7 +5903,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         idioma::trf("Relieve x{}", {conDecimal(v.relieve, 2)}),
         juegos.size() == 1 ? std::string(idioma::tr("1 juego")) : idioma::trf("{} juegos", {std::to_string(juegos.size())}),
         conLoSuyo == 0 ? std::string(idioma::tr("Todos igual")) : idioma::trf("{} con lo suyo", {std::to_string(conLoSuyo)}),
-        st.actualizacion.empty() ? std::string("SpatialHub ") + ODYSSEYVK_VERSION : idioma::trf("Hay la {}", {st.actualizacion}),
+        st.actualizacion.empty() ? std::string(st.productName()) + " " + ODYSSEYVK_VERSION : idioma::trf("Hay la {}", {st.actualizacion}),
         notaFg(),   /* (v1.18) FG's: the running game's multiplier (X2, X3, X4) or Apagada */
         std::string(idioma::tr(efectosTodos ? "Encendidos" : "Apagados")),
         std::string(idioma::tr(wallpaperHere(st).on ? "Encendido" : "Apagado"))};
@@ -6180,11 +6180,11 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       char cuando[64] = {0};
       const time_t t = (time_t)act.hora;
       std::strftime(cuando, sizeof cuando, "%H:%M", std::localtime(&t));
-      enGitHub = idioma::trf(act.pendiente ? "SpatialHub {} · hay una versión nueva (visto a las {})" : "SpatialHub {} · estás al día (visto a las {})", {act.remota, cuando});
+      enGitHub = idioma::trf(act.pendiente ? "{} {} · hay una versión nueva (visto a las {})" : "{} {} · estás al día (visto a las {})", {st.productName(), act.remota, cuando});
     }
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton;
-    b.rotulo = act.pendiente ? idioma::trf("Actualizar a SpatialHub {}", {act.remota}) : std::string("SpatialHub ") + ODYSSEYVK_VERSION;
+    b.rotulo = act.pendiente ? idioma::trf("Actualizar a {} {}", {st.productName(), act.remota}) : std::string(st.productName()) + " " + ODYSSEYVK_VERSION;
     b.nota = idioma::trf("En GitHub: {}", {enGitHub});
     b.ayuda = act.pendiente ? std::string(idioma::tr("Se baja de GitHub, se compila, se instala (pide tu clave) y el servicio se reinicia; el vídeo o juego en 3D se reabre."))
                             : idioma::trf("Mira el repositorio {}", {std::string(kRepoGitHub).substr(8)});
@@ -6284,12 +6284,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     }
     /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
     Hud::ItemPanel bt;
-    bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::tr("Mostrar SpatialHub en la barra de tareas");
+    bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::trf("Mostrar {} en la barra de tareas", {st.productName()});
     bt.ayuda = idioma::tr("En el gestor de tareas del panel de abajo: el visor 3D y estos ajustes mientras están abiertos");
     bt.valor = v.enBarraTareas;
     pon(bt, "barra_tareas");
     Hud::ItemPanel sw;
-    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Mostrar SpatialHub en la bandeja del sistema");
+    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::trf("Mostrar {} en la bandeja del sistema", {st.productName()});
     sw.ayuda = idioma::tr("El icono junto al reloj y las notificaciones: clic abre estos ajustes, clic central los juegos");
     sw.valor = v.enBandeja;
     pon(sw, "bandeja");
@@ -6309,7 +6309,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     pon(sp, "plegar:desinstalar");
     if (!sp.valor) return;
     Hud::ItemPanel d;
-    d.tipo = Hud::ItemPanel::Boton, d.rotulo = idioma::tr("Desinstalar SpatialHub");
+    d.tipo = Hud::ItemPanel::Boton, d.rotulo = idioma::trf("Desinstalar {}", {st.productName()});
     d.nota = idioma::tr("Quita el programa, el servicio y la red de profundidad (pide tu clave); tu configuración se queda.");
     d.valorTexto = idioma::tr(g_confirmarDesinstalar > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar");
     d.valor = true;
@@ -7263,7 +7263,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "barra_tareas" || id == "bandeja") {
     const bool ahora = id == "barra_tareas" ? v.enBarraTareas : v.enBandeja;
     if (!fija(id, ahora ? "no" : "si")) return false;
-    if (aviso) *aviso = id == "barra_tareas" ? idioma::tr(ahora ? "SpatialHub ya no sale en la barra de tareas" : "SpatialHub vuelve a salir en la barra de tareas")
+    if (aviso) *aviso = id == "barra_tareas" ? idioma::tr(ahora ? "Icono oculto en la barra de tareas" : "Icono visible en la barra de tareas")
                                              : idioma::tr(ahora ? "sin icono en la bandeja del sistema" : "con icono en la bandeja del sistema");
     return true;
   }
