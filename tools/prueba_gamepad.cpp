@@ -234,78 +234,56 @@ int main() {
     const padframe::Rect output{-1920, 100, 1920, 1080};
     const padframe::Rect window{-1800, 200, 800, 600}, client{-1798, 232, 796, 566};
     const auto frame = padframe::layout(window, output, true, client);
-    check(frame.canvas == padframe::Rect{118, 76, 804, 626} && frame.window == padframe::Rect{2, 24, 800, 600},
+    check(frame.canvas == padframe::Rect{118, 98, 804, 604} && frame.window == padframe::Rect{2, 2, 800, 600},
           "window frame follows a window on a secondary output with negative coordinates");
-    check(frame.titleBar.contains(frame.close) && frame.close.w >= 110 && frame.close.h == 23,
-          "the wide close target stays inside the title bar");
-    check(frame.titleBar == padframe::Rect{7, 29, 790, 27} && !frame.titleBar.contains(20, 56) &&
-              !frame.closeInput().contains(3, 29) && !frame.closeInput().contains(775, 26),
-          "the decorated bar leaves the top and side resize strips and the app's first content row available");
-    check(frame.titleContour == padframe::Rect{7, 0, 790, 56} && frame.titleContour.contains(frame.titleBar) &&
-              frame.titleContour.y < frame.window.y && frame.titleContour.y + frame.titleContour.h == frame.titleBar.y + frame.titleBar.h,
-          "the tall contour extends above the window and stops at the bottom of the native title");
-    const auto moved = padframe::layout({-1770, 234, 800, 600}, output, true, {-1768, 266, 796, 566});
-    check(moved.sameContent(frame) && moved.canvas.x != frame.canvas.x, "moving inside an output reuses the frame pixels");
-    const auto resized = padframe::layout({-1770, 234, 950, 600}, output, true, {-1768, 266, 946, 566});
+    check(frame.close == padframe::Rect{746, 14, 44, 44} && frame.previewHeader.w == 0,
+          "only the compact close button is drawn on a normal window");
+    const auto clientDecorated = padframe::layout(window, output, true, window);
+    check(frame.sameContent(clientDecorated), "native and client-drawn titles get exactly the same overlay");
+    const auto moved = padframe::layout({-1770, 234, 800, 600}, output, true);
+    check(moved.fullCanvas && moved.sameContent(frame) && moved.canvas.x != frame.canvas.x,
+          "moving inside an output reuses the frame pixels");
+    const auto resized = padframe::layout({-1770, 234, 950, 600}, output, true);
     check(resized.canvas.w == 954 && resized.close.x == moved.close.x + 150 && !resized.sameContent(moved),
           "the close button follows resized windows and the frame is repainted");
-    const auto nearEdge = padframe::layout({-800, 200, 800, 600}, output, true, {-798, 232, 796, 566});
-    check(nearEdge.titleBar.contains(nearEdge.close) && nearEdge.canvas.x + nearEdge.canvas.w == output.w,
-          "the same wide button stays inside at the output edge");
     const auto clipped = padframe::layout({-400, 200, 500, 600}, output, true);
     check(clipped.window.contains(clipped.close) && clipped.close.x + clipped.close.w <= clipped.canvas.w,
           "the close button remains accessible on the visible part of a clipped window");
-    const padframe::Rect crossing{-410, 67, 800, 600}, crossingClient{-408, 99, 796, 566};
-    const auto dragging = padframe::layout(crossing, output, true, crossingClient, false, false);
-    check(dragging.fullCanvas && dragging.sameContent(frame) && dragging.canvas.y == -57 &&
+    const padframe::Rect crossing{-410, 67, 800, 600};
+    const auto dragging = padframe::layout(crossing, output, true, {}, false, false);
+    check(dragging.fullCanvas && dragging.sameContent(frame) && dragging.canvas.y == -35 &&
               dragging.canvas.x + dragging.canvas.w > output.w,
           "dragging beyond the top and right edges translates the same frame buffer");
-    const auto settled = padframe::layout(crossing, output, true, crossingClient);
-    check(!settled.fullCanvas && !dragging.sameContent(settled) && settled.titleBar.w == 0 &&
-              settled.titleContour.w == 0 && settled.close.w == 0,
-          "a title above the display edge does not put controls over the client");
-    const auto nearTop = padframe::layout({-1800, 108, 800, 600}, output, true, {-1798, 140, 796, 566});
-    check(!nearTop.fullCanvas && nearTop.canvas.y == 0 && nearTop.titleContour.y == 0 && nearTop.titleContour.h == 40 &&
-              nearTop.titleBar.contains(nearTop.close),
-          "near the top edge the outward extension clips and the native title keeps its controls");
-    const auto clientDecorated = padframe::layout(window, output, true, window);
-    check(clientDecorated.titleBar.w == 0 && clientDecorated.close.w > 0, "client-drawn chrome keeps its own controls");
-    const auto hint = padframe::placementHint(clientDecorated);
-    check(clientDecorated.window.contains(hint) && !clientDecorated.close.overlaps(hint),
-          "the frameless placement hint fits inside the client without covering its close target");
-    check(padframe::layout(window, output, false, client).close.w == 0,
-          "a window without a close action still gets a passive outline");
+    const auto settled = padframe::layout(crossing, output, true);
+    check(!settled.fullCanvas && !dragging.sameContent(settled) && settled.window.contains(settled.close) &&
+              settled.close.x + settled.close.w <= settled.canvas.w,
+          "the compact close button returns within the visible frame after a drag");
+    const auto hint = padframe::placementHint(frame);
+    check(frame.window.contains(hint) && !frame.close.overlaps(hint),
+          "the temporary placement hint fits inside the window without covering the close button");
+    check(padframe::layout(window, output, false).close.w == 0, "a window without a close action gets a passive outline");
     const auto typing = padframe::layout(window, output, true, client, true);
     check(typing.canvas == padframe::Rect{122, 132, 796, 566} && typing.shade == padframe::Rect{0, 0, 796, 566},
           "the typing shade covers only the active window content");
-    check(typing.close.w == 0 && typing.titleBar.w == 0, "typing leaves the entire shade click-through");
+    check(typing.close.w == 0 && typing.grip().w == 0, "typing leaves the entire shade click-through");
     auto available = frame;
     available.adjustment = padframe::Adjustment::Available;
-    check(available.titleBar.contains(available.grip()) && !available.grip().overlaps(available.close),
-          "placement grip is inside the title bar next to the native drag region");
-    check(!available.grip().contains(350, 40) && !available.closeInput().contains(350, 40) &&
-              available.closeInput().contains(796, 40),
-          "native title drags pass through while the replaced button strip stays covered");
-    check(available.titleContour.contains(775, 15) && available.controlAt(775, 15) == padframe::Control::None &&
-              !available.closeInput().contains(775, 15) && !available.grip().contains(24, 15) &&
-              !available.closeInput().contains(775, 56) && !available.grip().contains(24, 56),
-          "the decoration above the window and the client below the title both pass clicks through");
     using Control = padframe::Control;
+    check(!available.grip().w && available.gripTarget().w > 0 &&
+              available.controlAt(350, 18) == Control::None && available.controlAt(500, 70) == Control::None,
+          "the ordinary title and content pass input through and the grip stays hidden at rest");
     check(padframe::selectControl(Control::None, true, true) == Control::Grip &&
               padframe::selectControl(Control::Grip, true, true) == Control::Close &&
               padframe::selectControl(Control::Close, false, true) == Control::Grip &&
               padframe::selectControl(Control::Grip, true, false) == Control::Grip,
           "the first direction selects the grip, the next can select Close, and absent controls are skipped");
-    auto framelessFocus = clientDecorated;
-    framelessFocus.adjustment = padframe::Adjustment::Available;
-    check(!framelessFocus.grip().w && framelessFocus.gripTarget().w > 0, "the frameless grip appears only on entering with the d-pad");
-    framelessFocus.focus = Control::Grip;
-    check(framelessFocus.grip().w && !framelessFocus.grip().overlaps(framelessFocus.close),
-          "a frameless window shows the focused grip next to the SpatialHub close button");
-    auto preview = available;
-    preview.adjustment = padframe::Adjustment::MoveAndResize;
-    check(preview.preview() && !preview.grip().w && !preview.sameContent(available),
-          "the adjustment preview removes the grip and invalidates the normal frame image");
+    available.focus = Control::Grip;
+    check(available.window.contains(available.grip()) && !available.grip().overlaps(available.close),
+          "the focused grip appears next to the SpatialHub close button");
+    const auto preview = padframe::previewLayout(window, output, true);
+    check(preview.preview() && preview.previewHeader == padframe::Rect{7, 7, 790, 56} &&
+              !preview.close.w && !preview.grip().w && !preview.sameContent(available),
+          "the placement instructions appear only in the preview, with no pointer controls");
     check(padframe::adjustPlacement(window, output, 15, -12, -60, 30) == padframe::Rect{-1785, 188, 740, 630},
           "the sticks can move and resize a window at the same time");
     check(padframe::adjustPlacement(window, output, -1000, 900, -999, 0) == padframe::Rect{-1920, 580, 160, 600},

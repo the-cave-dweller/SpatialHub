@@ -394,7 +394,6 @@ public:
     std::string passiveNotice;
     padlauncher::State padLauncher;
     padframe::Layout padWindowFrame;
-    std::string padWindowTitle;
     float padWindowScale = 1.0f;
     std::string desktop3DApp;
     bool padGuideCollapsed = false;

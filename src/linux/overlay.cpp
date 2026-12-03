@@ -1107,9 +1107,9 @@ struct Overlay::Impl {
     if (!surf || !comp) return;
     if (const auto &frame = hud.state().padWindowFrame; frame.canvas.w > 0) {
       if (wl_region *region = wl_compositor_create_region(comp)) {
-        const auto close = frame.closeInput();
+        const auto &close = frame.close;
         const auto grip = frame.grip();
-        // Keep the shaded title area in KWin's pointer input path for native drags.
+        // Keep the application's title, borders and content in KWin's input path.
         if (grip.w > 0) wl_region_add(region, grip.x, grip.y, grip.w, grip.h);
         if (close.w > 0) wl_region_add(region, close.x, close.y, close.w, close.h);
         wl_surface_set_input_region(surf, region);
@@ -2621,8 +2621,7 @@ void Overlay::movePadWindowFrame(int x, int y) {
   wl_display_flush(s.dpy);
 }
 
-bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat,
-                                 const std::array<float, 3> &accent) {
+bool Overlay::showPadWindowFrame(const padframe::Layout &frame, bool flat, const std::array<float, 3> &accent) {
   if (!available() || frame.canvas.w <= 0 || frame.canvas.h <= 0 || d->cerrada) return false;
   Impl &s = *d;
   const uint32_t layerType = frame.shade.w > 0 ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
@@ -2658,13 +2657,12 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::strin
 #endif
   const bool resized = frame.canvas.w != previous.canvas.w || frame.canvas.h != previous.canvas.h;
   const bool moved = frame.canvas.x != previous.canvas.x || frame.canvas.y != previous.canvas.y;
-  const bool redraw = !frame.sameContent(previous) || title != state.padWindowTitle || flat != state.pastilla2D ||
+  const bool redraw = !frame.sameContent(previous) || flat != state.pastilla2D ||
                       state.controllerAccent != accent ||
                       std::fabs(renderScale - state.padWindowScale) > 0.001;
   if (moved || !(frame.close == previous.close) || !(frame.grip() == previous.grip()))
     s.padWindowPressed = padframe::Control::None;
   state.padWindowFrame = frame;
-  state.padWindowTitle = title;
   state.padWindowScale = (float)renderScale;
   state.pastilla2D = flat;
   state.controllerAccent = accent;

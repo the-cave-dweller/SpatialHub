@@ -29,28 +29,18 @@ inline Control selectControl(Control current, bool towardClose, bool closeable) 
 }
 
 struct Layout {
-  Rect canvas, window, titleBar, close, shade, titleContour;
+  Rect canvas, window, close, shade, previewHeader;
   Adjustment adjustment = Adjustment::Hidden;
   Rect placementHint;
   Control focus = Control::None;
   bool fullCanvas = false;
   bool preview() const { return adjustment == Adjustment::Move || adjustment == Adjustment::MoveAndResize; }
   Rect gripTarget() const {
-    if (adjustment != Adjustment::Available) return {};
-    if (!titleBar.w) {
-      const Rect grip{close.x - 52, close.y, 44, close.h};
-      return close.w && window.contains(grip) && Rect{0, 0, canvas.w, canvas.h}.contains(grip) ? grip : Rect{};
-    }
-    const int right = close.w > 0 ? close.x : titleBar.x + titleBar.w;
-    const int x = titleBar.x + 8;
-    const int height = std::min(40, titleBar.h);
-    return height >= 18 && right - x >= 58 ? Rect{x, titleBar.y + (titleBar.h - height) / 2, 44, height} : Rect{};
+    if (adjustment != Adjustment::Available || !close.w) return {};
+    const Rect grip{close.x - 52, close.y, 44, close.h};
+    return window.contains(grip) && Rect{0, 0, canvas.w, canvas.h}.contains(grip) ? grip : Rect{};
   }
-  Rect grip() const { return titleBar.w || focus != Control::None ? gripTarget() : Rect{}; }
-  Rect closeInput() const {
-    if (!titleBar.contains(close)) return close;
-    return {close.x, titleBar.y, titleBar.x + titleBar.w - close.x, titleBar.h};
-  }
+  Rect grip() const { return focus == Control::None ? Rect{} : gripTarget(); }
   Control controlAt(double x, double y) const {
     if (close.contains(x, y)) return Control::Close;
     if (grip().contains(x, y)) return Control::Grip;
@@ -58,7 +48,7 @@ struct Layout {
   }
   bool sameContent(const Layout &other) const {
     return canvas.w == other.canvas.w && canvas.h == other.canvas.h && window == other.window &&
-           titleBar == other.titleBar && close == other.close && shade == other.shade && titleContour == other.titleContour &&
+           close == other.close && shade == other.shade && previewHeader == other.previewHeader &&
            adjustment == other.adjustment && placementHint == other.placementHint && focus == other.focus;
   }
 };
@@ -90,46 +80,32 @@ inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {},
   if (typing) {
     const Rect shade = clipped(window.contains(client) ? client : window, output);
     if (shade.w <= 0 || shade.h <= 0) return {};
-    return {{shade.x - output.x, shade.y - output.y, shade.w, shade.h}, {}, {}, {}, {0, 0, shade.w, shade.h}};
+    return {{shade.x - output.x, shade.y - output.y, shade.w, shade.h}, {}, {}, {0, 0, shade.w, shade.h}};
   }
-  constexpr int resizeEdge = 5, closeSize = 44, closeMargin = 6, inset = 12;
-  constexpr int contourHeight = 56;
-  Rect outer{window.x - kOutlinePadding, window.y - kOutlinePadding,
-             window.w + 2 * kOutlinePadding, window.h + 2 * kOutlinePadding};
-  Rect title, titleBar, titleContour;
-  const int nativeTitle = client.y - window.y - resizeEdge;
-  if (window.contains(client) && nativeTitle >= 15 && window.w > 2 * resizeEdge) {
-    const int height = std::min(window.h - 2 * resizeEdge, nativeTitle);
-    title = {window.x + resizeEdge, window.y + resizeEdge, window.w - 2 * resizeEdge, height};
-    titleBar = clipToOutput ? clipped(title, output) : title;
-    if (titleBar.w > 0 && titleBar.h > 0) {
-      // Extend the decoration above the window so no part reaches into its client.
-      const int extra = std::max(0, contourHeight - height);
-      titleContour = {title.x, title.y - extra, title.w, height + extra};
-      if (titleContour.y < outer.y) {
-        outer.h += outer.y - titleContour.y;
-        outer.y = titleContour.y;
-      }
-    }
-  }
+  constexpr int closeSize = 44, inset = 12;
+  const Rect outer{window.x - kOutlinePadding, window.y - kOutlinePadding,
+                   window.w + 2 * kOutlinePadding, window.h + 2 * kOutlinePadding};
   const Rect bounds = clipToOutput ? output : outer;
   const Rect canvas = clipped(outer, bounds);
-  titleContour = clipped(titleContour, bounds);
-  const bool inTitleBar = titleBar.w > 2 * closeMargin && titleBar.h >= 24;
   Rect close;
-  if (closeable && (inTitleBar || !title.w)) {
-    const Rect inside = inTitleBar ? titleBar : clipped({window.x + inset, window.y + inset,
-                                                        window.w - 2 * inset, window.h - 2 * inset}, bounds);
-    const int height = inTitleBar ? std::min(closeSize, inside.h - 4) : closeSize;
-    const int width = inTitleBar ? std::min(inside.w - 2 * closeMargin, std::clamp(window.w / 4, 110, 168)) : closeSize;
-    const Rect button{inside.x + inside.w - width - (inTitleBar ? closeMargin : 0),
-                      inside.y + (inTitleBar ? (inside.h - height) / 2 : 0), width, height};
+  if (closeable) {
+    const Rect inside = clipped({window.x + inset, window.y + inset, window.w - 2 * inset, window.h - 2 * inset}, bounds);
+    const Rect button{inside.x + inside.w - closeSize, inside.y, closeSize, closeSize};
     if (inside.contains(button)) close = button;
   }
   const auto local = [&](Rect r) { return r.w > 0 && r.h > 0 ? Rect{r.x - canvas.x, r.y - canvas.y, r.w, r.h} : Rect{}; };
-  Layout frame{{canvas.x - output.x, canvas.y - output.y, canvas.w, canvas.h},
-               local(window), local(titleBar), local(close), {}, local(titleContour)};
+  Layout frame{{canvas.x - output.x, canvas.y - output.y, canvas.w, canvas.h}, local(window), local(close)};
   frame.fullCanvas = canvas == outer;
+  return frame;
+}
+
+inline Layout previewLayout(Rect window, Rect output, bool resize) {
+  auto frame = layout(window, output, false);
+  constexpr int inset = 5, height = 56;
+  frame.previewHeader = clipped({frame.window.x + inset, frame.window.y + inset, frame.window.w - 2 * inset,
+                                 std::min(height, frame.window.h - 2 * inset)},
+                                {0, 0, frame.canvas.w, frame.canvas.h});
+  frame.adjustment = resize ? Adjustment::MoveAndResize : Adjustment::Move;
   return frame;
 }
 

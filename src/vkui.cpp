@@ -2554,58 +2554,40 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
         2, (preview ? 15.0f : 8.0f) * scale, accent[0], accent[1], accent[2], preview ? 0.98f : 0.74f);
 
   fuente_ = hayBarlow_ ? 2 : 0;
-  const Rect bar = scaled(frame.titleBar);
-  const Rect contour = scaled(frame.titleContour);
-  const Rect close = scaled(frame.close);
-  const auto drawGrip = [&](Rect target) {
+  if (preview) {
+    const Rect bar = scaled(frame.previewHeader);
+    if (bar.w <= 0 || bar.h <= 0) return;
+    const float radius = 16.0f * scale;
+    solid(bar.x, bar.y, bar.w, bar.h, canal(pal_.pozo, 0), canal(pal_.pozo, 1), canal(pal_.pozo, 2), 1.0f);
+    mask9(bar, 1, radius, tint(0, 0.25f), tint(1, 0.25f), tint(2, 0.25f), 1.0f);
+    mask9(bar, 2, radius, accent[0], accent[1], accent[2], 0.85f);
+    const float lightWidth = std::min(bar.w, 540.0f * scale);
+    icono({bar.x, bar.y, lightWidth, bar.h}, icoGlowLying_, accent[0], accent[1], accent[2], 0.14f,
+          0.0f, 0.5f, 1.0f, 1.0f);
+    const float pad = 16.0f * scale;
+    const float centerY = bar.y + bar.h * 0.5f;
+    const auto sticks = frame.adjustment == padframe::Adjustment::MoveAndResize
+                        ? idioma::tr("Stick izq. Mover · Stick der. Tamaño") : idioma::tr("Stick izq. Mover");
+    const auto buttons = idioma::tr("A Aplicar · B Cancelar");
+    const float size = std::min(18.0f * scale, bar.h * 0.32f);
+    textoCabe(sticks, bar.x + pad, centerY - size * 1.05f, size, bar.w - 2 * pad, 0.92f, 0.95f, 1.0f, 1.0f);
+    textoCabe(buttons, bar.x + pad, centerY + size * 0.06f, size, bar.w - 2 * pad, 0.98f, 0.98f, 1.0f, 1.0f);
+    return;
+  }
+
+  const Rect target = scaled(frame.grip());
+  if (target.w > 0) {
     const float badge = std::min(28.0f * scale, target.h);
     const float unit = badge / 28.0f;
     const Rect grip{target.x + (target.w - badge) * 0.5f, target.y + (target.h - badge) * 0.5f, badge, badge};
-    const bool focus = frame.focus == padframe::Control::Grip;
-    const bool active = focus || (frame.focus == padframe::Control::None && target.inside(mx_, my_));
-    const float gripTint = active ? 0.46f : 0.20f;
+    const bool focused = frame.focus == padframe::Control::Grip;
+    const float gripTint = focused ? 0.46f : 0.20f;
     mask9(grip, 0, badge * 0.5f, tint(0, gripTint), tint(1, gripTint), tint(2, gripTint), 1.0f);
-    if (active) mask9(grip, 2, badge * 0.5f, accent[0], accent[1], accent[2], focus ? 1.0f : 0.86f);
+    if (focused) mask9(grip, 2, badge * 0.5f, accent[0], accent[1], accent[2], 1.0f);
     for (int row = 0; row < 2; ++row)
       for (int column = 0; column < 3; ++column)
         mask9({grip.x + (7.0f + column * 5.5f) * unit, grip.y + (9.75f + row * 5.5f) * unit,
                3.0f * unit, 3.0f * unit}, 0, 1.5f * unit, 0.87f, 0.93f, 1.0f, 0.85f);
-  };
-  const Rect grip = scaled(frame.grip());
-  if (bar.w > 0 && bar.h > 0) {
-    const float radius = 16.0f * scale;
-    if (contour.y < bar.y) mask9(contour, 1, radius, tint(0, 0.12f), tint(1, 0.12f), tint(2, 0.12f), 0.78f);
-    // The opaque backing covers the native title and controls even at the rounded corners.
-    solid(bar.x, bar.y, bar.w, bar.h, canal(pal_.pozo, 0), canal(pal_.pozo, 1), canal(pal_.pozo, 2), 1.0f);
-    const float barTint = preview ? 0.25f : 0.10f;
-    mask9(bar, 1, radius, tint(0, barTint), tint(1, barTint), tint(2, barTint), 1.0f);
-    mask9(contour, 2, radius, accent[0], accent[1], accent[2], preview ? 0.85f : 0.50f);
-    const float lightWidth = std::min(bar.w, 540.0f * scale);
-    icono({bar.x, bar.y, lightWidth, bar.h}, icoGlowLying_, accent[0], accent[1], accent[2], 0.14f,
-          0.0f, 0.5f, 1.0f, 1.0f);
-
-    const float pad = 16.0f * scale;
-    const float centerY = bar.y + bar.h * 0.5f;
-    if (preview) {
-      const auto sticks = frame.adjustment == padframe::Adjustment::MoveAndResize
-                            ? idioma::tr("Stick izq. Mover · Stick der. Tamaño") : idioma::tr("Stick izq. Mover");
-      const auto buttons = idioma::tr("A Aplicar · B Cancelar");
-      const float size = std::min(18.0f * scale, bar.h * 0.32f);
-      textoCabe(sticks, bar.x + pad, centerY - size * 1.05f, size, bar.w - 2 * pad, 0.92f, 0.95f, 1.0f, 1.0f);
-      textoCabe(buttons, bar.x + pad, centerY + size * 0.06f, size, bar.w - 2 * pad, 0.98f, 0.98f, 1.0f, 1.0f);
-      return;
-    }
-    const float textRight = frame.titleBar.contains(frame.close) ? close.x - pad : bar.x + bar.w - pad;
-    float textLeft = bar.x + pad;
-    if (grip.w > 0) {
-      drawGrip(grip);
-      textLeft = grip.x + grip.w + 6.0f * scale;
-    }
-    const float size = std::min(25.0f * scale, bar.h * 0.58f);
-    if (textRight - textLeft >= size)
-      textoCabe(st_.padWindowTitle, textLeft, centerY - size * 0.55f, size, textRight - textLeft, 0.96f, 0.97f, 1.0f, 1.0f);
-  } else if (grip.w > 0) {
-    drawGrip(grip);
   }
 
   if (frame.placementHint.w > 0) {
@@ -2627,6 +2609,7 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
       textoCabe(action, x, hint.y + 19.0f * scale, 14.0f * scale, available, 0.96f, 0.97f, 1.0f, 1.0f);
     }
   }
+  const Rect close = scaled(frame.close);
   if (close.w <= 0) return;
   const bool focus = frame.focus == padframe::Control::Close;
   const bool hover = focus || (frame.focus == padframe::Control::None && close.inside(mx_, my_));
@@ -2640,15 +2623,8 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
     icono({close.x + radius * 0.55f, close.y + 2.0f * edge, close.w - radius * 1.1f, close.h * 0.52f},
           icoGlowLying_, 0.91f, 0.95f, 1.0f, hover ? 0.21f : 0.13f, 0.0f, 0.5f, 1.0f, 1.0f);
   const float iconSize = std::min({23.0f * scale, close.h * 0.59f, close.w * 0.73f});
-  const float textSize = std::min(18.0f * scale, close.h * 0.54f), gap = 8.0f * scale;
-  const std::string label = idioma::tr("Cerrar");
-  const float labelWidth = textWidth(label, textSize);
-  const bool withLabel = close.h >= 30.0f * scale && iconSize + labelWidth + gap + 22.0f * scale <= close.w;
-  const float groupWidth = iconSize + (withLabel ? labelWidth + gap : 0.0f);
-  const float iconX = close.x + (close.w - groupWidth) * 0.5f;
-  const float centerY = close.y + close.h * 0.5f;
-  icono({iconX, centerY - iconSize * 0.5f, iconSize, iconSize}, icoCerrar_, 0.98f, 0.98f, 1.0f, 1.0f);
-  if (withLabel) text(label, iconX + iconSize + gap, centerY - textSize * 0.56f, textSize, 0.98f, 0.98f, 1.0f, 1.0f);
+  icono({close.x + (close.w - iconSize) * 0.5f, close.y + (close.h - iconSize) * 0.5f, iconSize, iconSize},
+        icoCerrar_, 0.98f, 0.98f, 1.0f);
 }
 
 void Hud::begin(int w, int h, float altoLogico) {

@@ -38,7 +38,7 @@ public:
   void showAsk(const std::string &titulo, const std::string &cuerpo);
   // A passive guide centered vertically on the right edge.
   void showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed);
-  bool showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat, const std::array<float, 3> &accent);
+  bool showPadWindowFrame(const padframe::Layout &frame, bool flat, const std::array<float, 3> &accent);
   bool padWindowHasAnchor() const;
   bool padWindowPointerOnControl() const;
   void movePadWindowFrame(int x, int y);
