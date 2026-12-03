@@ -33,7 +33,7 @@
 #include "handover.h"
 #include "gamescope_mode.h"
 #include "stores.h"
-#include "shaderhub.h"   /* (v1.18) the performance mode: without depth to show */
+#include "shaderhub.h"
 #include "efectos.h"   /* (v1.18) the effects view */
 #include "integraciones.h"
 #include "bandeja.h"
@@ -723,7 +723,7 @@ int cmdAjustes(int argc, char **argv) {
   const bool firstInColumn = st.marco && !st.marcoVentana && (st.pestana == 5 || st.pestana == 6);
   if (firstInColumn) {
     st.vistaEfectos = st.vistaEfectos || st.pestana == 5, st.vistaFondos = st.pestana == 6;
-    if (debugDirect && st.pestana == 5 && st.vistaEnVivo && !shaderhub::rendimiento()) {
+    if (debugDirect && st.pestana == 5 && st.vistaEnVivo && shaderhub::kDepthConverter) {
       st.vistaProfundidad = true;
       ajuste::escribir({}, {}, {{"ver_profundidad", "1"}}, nullptr);
     }
@@ -2234,9 +2234,8 @@ int cmdAjustes(int argc, char **argv) {
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "vista_profundidad") {
         /* (v1.18) Efectos' depth view (ShaderHub): the panel in its column, as with the preview, and the viewer shows its
            depth map (the order `ver_profundidad`) instead of the game with its effects */
-        if (!st.vistaProfundidad && shaderhub::rendimiento()) {
-          /* (v1.18) in the performance mode there is no depth: it is not set, and it is said */
-          st.pie = idioma::tr("En el modo rendimiento no hay profundidad: quítalo para verla");
+        if (!st.vistaProfundidad && !shaderhub::kDepthConverter) {
+          st.pie = idioma::tr("Esta compilación no incluye el conversor de profundidad.");
           repintar = true;
         } else if (st.vistaEfectos || st.vistaEnVivo) {
           const bool poner = !st.vistaProfundidad;

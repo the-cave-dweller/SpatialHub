@@ -526,7 +526,7 @@ static long ramDisponibleMiB() {
 }
 
 bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
-  if (quemada_) {
+  if (quemada_ && !imageOnly_) {
     if (err)
       *err = "ONNX Runtime ya fallo al abrir una sesion en este proceso: no se vuelve a intentar "
              "(abortaria por dentro y el visor se iria arriba)";
@@ -559,7 +559,10 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   }
   if (const char *t = entornoOdyssey("ODYSSEYVK_TOPE_ARRASTRE")) topeArrastre_ = t[0] == '1' || t[0] == 's';
   sinRed_ = 0;
-  if (const char *e = entornoOdyssey("ODYSSEYVK_SIN_RED")) {
+  if (imageOnly_) {
+    sinRed_ = 2;
+    mezcla_.store(rendimiento::kPreajustes[rendimiento::kDeFabrica].mezcla);
+  } else if (const char *e = entornoOdyssey("ODYSSEYVK_SIN_RED")) {
     const std::string v = e;
     if (v == "suelo") sinRed_ = 1, mezcla_.store(0.0f);
     else if (v == "imagen" || v == "1" || v == "si") sinRed_ = 2, mezcla_.store(0.35f);
@@ -573,16 +576,14 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   }
 #ifdef HAVE_ORT
   if (sinRed_) {
-    /* performance mode: neither model, nor CUDA, nor session; only the room for the input picture */
-    OrtImpl *im = new OrtImpl();
-    im->in.assign((size_t)3 * (size_t)sz_ * (size_t)sz_, 0.0f);
+    // The image estimator only needs the sampled RGB planes.
+    imageInput_.resize((size_t)3 * sz_ * sz_);
     inW_ = inH_ = sz_;
-    impl_ = im;
+    ventana_ = ventanaN_ = 0;
     ready_ = true;
     ruta_ = path;
     dev_ = "CPU (sin red)";
-    std::printf("[conversor] sin red (rama experimental, modo rendimiento): la profundidad sale de la imagen, "
-                "%.0f %% suelo (abajo cerca, arriba lejos) y %.0f %% pistas (nitidez, color, centro) · mapa %d x %d\n",
+    std::printf("[conversor] image depth: %.0f %% height and %.0f %% image cues (sharpness, color, center), map %d x %d\n",
                 100.0f * (1.0f - mezcla_.load()), 100.0f * mezcla_.load(), sz_, sz_);
     return true;
   }
@@ -888,6 +889,16 @@ void DepthNet::cierra() {
   if (impl_) { delete static_cast<OrtImpl *>(impl_); impl_ = nullptr; }
 #endif
   ready_ = false;
+}
+
+void DepthNet::setImageOnly(bool enabled) {
+  if (imageOnly_ == enabled) return;
+  cierra();
+  reset();
+  focoListo_ = false;
+  cuadrosDesdeCorte_ = 0;
+  usandoJuego_.store(false);
+  imageOnly_ = enabled;
 }
 
 DepthNet::~DepthNet() {
@@ -1281,7 +1292,8 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   const auto t0 = std::chrono::steady_clock::now();
   const size_t plane = (size_t)sz_ * (size_t)sz_;
   const size_t planeIn = (size_t)inW_ * (size_t)inH_;
-  sampleBilinearWH(rgba, w, h, im->in.data(), inW_, inH_);
+  float *input = sinRed_ ? imageInput_.data() : im->in.data();
+  sampleBilinearWH(rgba, w, h, input, inW_, inH_);
   /* guide to clean the map afterwards: the picture's luminance, taken before normalising it for the network (it is the one
      that says where the objects' edges are). It goes at the MAP's size: if the network sees the frame at another measure
      (experimental branch), it is sampled apart. */
@@ -1290,7 +1302,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   opBY_.resize(plane);
   {
     std::vector<float> cuad;
-    const float *src = im->in.data();
+    const float *src = input;
     if (inW_ != sz_ || inH_ != sz_) {
       cuad.resize(3 * plane);
       sampleBilinearWH(rgba, w, h, cuad.data(), sz_, sz_);
@@ -1313,7 +1325,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
      window is emptied in time. With the video network this one rules; the one-frame ones go on with the map's, which works
      well with them (it sees it in the same map and does not fire falsely) */
   bool corteImagen = false;
-  if (im->ventana) {   /* only the video network uses it: the one-frame ones save themselves the thumbnail */
+  if (ventana_) {   /* only the video network needs a thumbnail */
     constexpr int kCeldas = 32;
     const int n = sz_;
     std::vector<float> mini((size_t)kCeldas * kCeldas);
@@ -1340,7 +1352,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     miniAnt_ = std::move(mini);
     corteImagen = hay && difImagen_ > kCorteImagen && cuadrosDesdeCorteImg_ >= 3;
     cuadrosDesdeCorteImg_ = corteImagen ? 0 : cuadrosDesdeCorteImg_ + 1;
-    if (corteImagen && im->ventana) ventanaN_ = 0;   /* the window starts with this frame, as if just opened */
+    if (corteImagen) ventanaN_ = 0;
   }
   std::vector<Ort::Value> outs;
   std::vector<float> dRe, dSinRed, dJuego;
@@ -1458,7 +1470,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
      rest plane are no use. MEASURED with the switch at once: without this, on going back to DLSS's the map took 14 maps to
      be the game's (the network's scale coming in little by little, until the cut by difference fired) */
   const bool cambioFuente = delJuego != usandoJuego_.load();
-  if (cambioFuente && im->ventana) ventanaN_ = 0;   /* the video network starts its window again */
+  if (cambioFuente && ventana_) ventanaN_ = 0;
   if (cambioFuente) {
     usandoJuego_.store(delJuego);
     if (delJuego)
@@ -1604,7 +1616,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     if (tomadas) dif /= (float)tomadas * 255.0f;
   }
   /* (v1.16) with the video network the shot change by the image rules (above, before passing the network) */
-  corte_ = cambioFuente || oemChanged || (im->ventana ? corteImagen : (tomadas > 0 && dif > 0.12f && cuadrosDesdeCorte_ >= 15));
+  corte_ = cambioFuente || oemChanged || (ventana_ ? corteImagen : (tomadas > 0 && dif > 0.12f && cuadrosDesdeCorte_ >= 15));
   if (corte_) {
     cuadrosDesdeCorte_ = 0;
     cortes_++;
@@ -2690,6 +2702,7 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
 /* (v1.18) whether the game's depth is taken: the settings window's switch (or, without an order, the environment at
    start-up). In the performance mode too (not before: see depth.h): when the game gives it, instead of the image's */
 bool DepthNet::quiereJuego() const {
+  if (imageOnly_) return false;
   static const bool kEntorno = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_PROFUNDIDAD_JUEGO");
     return !(e && e[0] == '0');

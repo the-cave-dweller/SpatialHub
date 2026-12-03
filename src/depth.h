@@ -101,6 +101,8 @@ class DepthNet {
 public:
   ~DepthNet();
   void cierra();          /* releases the ONNX Runtime session */
+  // Switch the flat viewer's depth policy with the worker stopped. The next consumer opens its source.
+  void setImageOnly(bool enabled);
   /* path of the .onnx model; empty = ~/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx */
   bool init(const std::string &model, std::string *err, int gpu = 0);   /* gpu: NVIDIA card to use */
 
@@ -308,6 +310,8 @@ private:
      image itself on the CPU (the height; with «imagen», also the sharpness, the colour and the centre) and goes through all
      the rest like the network's. 0 = the network, 1 = ground, 2 = image. */
   int sinRed_ = 0;
+  bool imageOnly_ = false;
+  std::vector<float> imageInput_;
   /* the mix without a network: 0 = only the height (ground), 1 = only the image's cues (sharpness, colour, centre);
      ODYSSEYVK_SIN_RED_MEZCLA. Without it: ground = 0, image = 0.35 (the most perceptible). */
   std::atomic<float> mezcla_{0.35f};   /* changed on the go (the pill's presets) */

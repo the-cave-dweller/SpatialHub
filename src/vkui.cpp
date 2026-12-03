@@ -15,6 +15,7 @@
 #include <thread>
 #include "idioma.h"
 #include "rendimiento.h"
+#include "shaderhub.h"
 #include "logo_mascara.inc"
 
 #include <algorithm>
@@ -1447,9 +1448,8 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   const std::string tEfx = idioma::tr("Efectos");
   /* whole points: the corners of the 9-slice and its middle would leave a hairline between them */
   const float wEfx = std::round(12.0f + 18.0f + 8.0f + textWidth(tEfx, tam) + 14.0f);
-  /* Rodolfo: «que el rendimiento ahi tambien sea del volor que es en el otro modo, y que abajo diga (no depth) o sin
-     profundidad»: in the amber of the 3D's performance mode (the palette's), and what it does below its name */
-  const std::string tRend = idioma::tr("Rendimiento"), tRend2 = idioma::tr("sin profundidad");
+  const std::string tRend = idioma::tr("Rendimiento");
+  const std::string tRend2 = idioma::tr(shaderhub::kDepthConverter ? "Profundidad de la imagen" : "sin profundidad");
   const float tam2 = 9.5f;
   const float wRend = std::round(12.0f + 18.0f + 8.0f + std::max(textWidth(tRend, tam), textWidth(tRend2, tam2)) + 14.0f);
   const bool effectsEditor = st_.engranaje && st_.effectsButton;
@@ -1493,7 +1493,7 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
     icono({p2dEfectos_.x + 12.0f, p2dEfectos_.y + 9.0f, 18.0f, 18.0f}, icoEfectos_, r, gg, bl, on || h ? 1.0f : 0.78f);
     text(tEfx, p2dEfectos_.x + 38.0f, p2dEfectos_.y + (alto - tam) * 0.5f - 1.0f, tam, r, gg, bl, on || h ? 1.0f : 0.82f);
   }
-  /* (v1.18) the performance mode: without depth (shaderhub.h). Lit in its amber, like the effects in theirs */
+  // The performance switch uses the same amber as the 3D viewer.
   p2dRend_ = {p2dEfectos_.x + wEfx + gap, y, wRend, alto};
   {
     const bool h = p2dRend_.inside(mx_, my_), on = st_.p2dRendimiento;

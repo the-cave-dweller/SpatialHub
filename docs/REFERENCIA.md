@@ -704,6 +704,15 @@ le recorre el casco.
 
 ![La vista de depuración de la profundidad de un cuadro](img/es/depth-debug.png)
 
+En el escritorio KDE, pulsa `Ctrl+Mayús+9` en la pantalla activa. Un monitor 2D muestra la
+profundidad de sus ventanas y del fondo aunque Full 3D esté abierto en otro monitor. La cara
+de seguimiento aparece solo en la vista del escritorio de un monitor 3D. Pulsa de nuevo para cerrar el mapa.
+
+Cuando ShaderHub captura un juego o un vídeo, el atajo muestra la profundidad del visor en la
+pantalla de la captura. Rendimiento la estima a partir de la altura, la nitidez, el color y la
+posición con el mismo cálculo que el modo 3D. Se activa cuando un efecto o alguna de las dos
+vistas de profundidad pide el mapa. Requiere una compilación con el conversor y funciona sin descargar un modelo.
+
 **Los vídeos divididos demasiado hondos se domestican.** Algunos vídeos lado a lado separan lo
 cercano varios centímetros, más de lo que la lente puede enseñar. El «vídeo dividido suavizado» usa
 la imagen izquierda y el relieve del conversor, solo cuando hace falta.

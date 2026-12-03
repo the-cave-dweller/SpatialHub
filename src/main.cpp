@@ -125,6 +125,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <sys/utsname.h>
 #include <unistd.h>
 #include <vector>
@@ -8115,6 +8116,23 @@ public:
 #endif
   }
 
+  // The keyboard shortcut needs the current output even after a long idle period.
+  std::string atKeyPress() {
+#ifdef HAVE_SDBUS
+    sd_bus_message *message = nullptr, *reply = nullptr;
+    std::string output;
+    if (activeOutputRequest(&message) >= 0 && sd_bus_call(bus_, message, 100000, nullptr, &reply) >= 0) {
+      const char *name = nullptr;
+      if (sd_bus_message_read(reply, "s", &name) > 0 && name) output = name;
+    }
+    sd_bus_message_unref(reply);
+    sd_bus_message_unref(message);
+    return output;
+#else
+    return {};
+#endif
+  }
+
   const std::string &step(double now, bool pointing) {
 #ifdef HAVE_SDBUS
     if (bus_ && request_) {
@@ -8127,12 +8145,8 @@ public:
     }
     if (pointing && !request_ && now >= next_) {
       next_ = now + 0.20;
-      if (!bus_ && abrirBusUsuario(&bus_) < 0) {
-        next_ = now + 2.0;
-        return output_;
-      }
       sd_bus_message *message = nullptr;
-      int result = sd_bus_message_new_method_call(bus_, &message, "org.kde.KWin", "/KWin", "org.kde.KWin", "activeOutputName");
+      int result = activeOutputRequest(&message);
       if (result >= 0) result = sd_bus_call_async(bus_, &request_, message, outputReply, this, 200000);
       sd_bus_message_unref(message);
       if (result < 0) next_ = now + 2.0;
@@ -8147,6 +8161,14 @@ private:
   sd_bus *bus_ = nullptr;
   sd_bus_slot *request_ = nullptr;
   double next_ = 0.0;
+
+  int activeOutputRequest(sd_bus_message **message) {
+    if (!bus_) {
+      const int result = abrirBusUsuario(&bus_);
+      if (result < 0) return result;
+    }
+    return sd_bus_message_new_method_call(bus_, message, "org.kde.KWin", "/KWin", "org.kde.KWin", "activeOutputName");
+  }
 
   static int outputReply(sd_bus_message *message, void *data, sd_bus_error *) {
     auto &watch = *static_cast<PadOutputWatch *>(data);
@@ -9227,16 +9249,15 @@ static int cmdServe(int argc, char **argv) {
     std::printf("[serve] redes de profundidad: boton 1 = %s · boton 2 = %s\n",
                 ruta1.empty() ? "no hay" : ruta1.c_str(), ruta2.empty() ? "no hay" : ruta2.c_str());
     if (redActiva.empty())
-      std::printf("[serve]   sin ninguna red no hay video normal a 3D (el dividido si)\n");
+      std::printf("[serve]   no depth model selected\n");
     else
       std::printf("[serve]   arrancamos con la %d (%s); en el visor se cambia con las teclas 1 y 2 o con el boton\n",
                   redElegida, redElegida == 1 ? "la de Samsung, encontrada en la carpeta" : "abierta");
   };
   elegirRedes();
-  /* Without any network there is no normal video to 3D: the settings panel is opened, which at the very top says it has to
-     be downloaded to have depth data and brings the button that does it (v0.92; since v0.94 each time the service starts
-     without a network, not only the first one). */
-  if (redActiva.empty()) {
+  // ShaderHub's image estimator is usable on a fresh install. A later neural 3D session can still offer its download.
+  const bool flatImageDepth = cfg.shaderHub && shaderhub::kDepthConverter && shaderhub::rendimiento();
+  if (redActiva.empty() && !flatImageDepth) {
     std::printf("[serve] No depth model is installed. %s to download one (`spatialhub ctl net download`)\n",
                 dry ? "(dry run) would open Settings" : "Opening Settings");
     std::fflush(stdout);
@@ -9413,10 +9434,25 @@ static int cmdServe(int argc, char **argv) {
           }
         }
       }
-      size_t depthPresses = 0;
-      for (auto &key : depthKeys) depthPresses += key.pulsados().size();
-      if (depthPresses % 2 != 0) {
+      for (size_t i = 0; i < depthKeys.size(); ++i) {
+        if (depthKeys[i].pulsados().size() % 2 == 0) continue;
         controllerDepthViewer = -1;
+        if (std::string_view(depthActions[i]) == "verprof") {
+          if (depthPreview.visible()) {
+            depthPreview.hide();
+            continue;
+          }
+          const auto outputs = wm.outputs();
+          const WindowInfo focused = padActiveWindow(wm);
+          const std::string pointed = outputs.size() > 1 ? padOutput.atKeyPress() : std::string{};
+          const std::string output = depthPreviewOutput(outputs, pointed, focused.mapped ? outputOf(focused) : "",
+                                                       desk ? deskScreen : cfg.pantalla);
+          if (output.empty()) continue;
+          if (!desk || hijo <= 0 || output != deskScreen) {
+            depthPreview.toggle(output);
+            continue;
+          }
+        }
         if (desk && hijo > 0) {
           std::string error;
           if (!ajuste::escribir({}, {}, {{"profundidad_compacta", "toggle"}}, &error))
@@ -9443,16 +9479,19 @@ static int cmdServe(int argc, char **argv) {
           depthPreview.hide();
         }
       }
-      if (hijo > 0 || !desktopPreviewAvailable) depthPreview.hide();
+      const std::string &requested = depthPreview.requestedOutput();
+      if (!desktopPreviewAvailable || (hijo > 0 && (requested.empty() || requested == deskScreen))) depthPreview.hide();
       if (depthPreview.visible()) {
-        std::string output = cfg.pantalla;
+        std::string output = requested.empty() ? cfg.pantalla : requested;
         for (const WindowInfo &w : wm.windows()) {
           if (w.active() && w.mapped && !w.minimized()) {
+            const std::string screen = outputOf(w);
+            if (!requested.empty() && screen != requested) continue;
             if (isGameApp(w.appId) || w.fullscreen()) {
               depthPreview.hide();
               break;
             }
-            if (const std::string screen = outputOf(w); !screen.empty()) output = screen;
+            if (!screen.empty()) output = screen;
             break;
           }
         }

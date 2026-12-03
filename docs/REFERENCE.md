@@ -682,6 +682,15 @@ the same ship frame: saliency covers the ship and the screen plane runs along it
 
 ![The depth debug view of a frame](img/depth-debug.png)
 
+On the KDE desktop, press `Ctrl+Shift+9` on the active output. A regular 2D display shows its
+window and background depth even while Full 3D runs on another monitor. The tracking face
+appears only in a 3D monitor's desktop preview. Press again to close the map.
+
+During ShaderHub game or video capture the shortcut shows the viewer's depth on the capture
+display. Performance mode estimates it from height, sharpness, color and position using the
+3D image estimator. A depth effect or either depth preview starts the estimator on demand.
+It needs a build with the converter enabled and works without a downloaded model.
+
 **Split videos that are too deep get tamed.** Some side-by-side videos separate near objects by
 several centimetres, more than the lens can show. "Smoothed split video" uses the left image and
 the converter's relief instead, automatically when needed.
