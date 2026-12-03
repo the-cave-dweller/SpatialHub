@@ -40,23 +40,41 @@ mira '! sh "$v" volver "$p" ../../bin > /dev/null 2>&1 && ! sh "$v" volver "$p" 
 sh "$v" guardar "$p" 1.17 si > /dev/null   # what is installed now is the 1.17 gone back to
 mira '[ "$(sh "$v" lista "$p" | cut -d"|" -f2,4 | tr "\n" " ")" = "1.18|si 1.17|si " ]' \
      "instalar encima de la version a la que se volvio no la guarda otra vez: siguen la 1.18 y la 1.17, y esta ya consta que funcionaba"
-# Exercise both on-disk formats, including an actual pre-rename snapshot
-# without either optional executable. /bin/echo stands in for the runtime.
+# Exercise both on-disk formats, including a pre-rename snapshot without
+# either optional executable.
 (
   set -eu
+  # A multicall coreutils executable cannot run after renaming it to a runtime alias.
+  cc -x c -o "$p/echo-elf" - <<'SOURCE'
+#include <stdio.h>
+
+int main(int count, char **arguments) {
+    for (int index = 1; index < count; ++index) {
+        if (index > 1) putchar(' ');
+        fputs(arguments[index], stdout);
+    }
+    putchar('\n');
+    return 0;
+}
+SOURCE
+  cc -x c -o "$p/true-elf" - <<'SOURCE'
+int main(void) {
+    return 0;
+}
+SOURCE
   prefix="$p/migration"
   store="$prefix/lib/odysseyvk/anteriores"
   old="$store/20010101-000000-old"
   bin="$prefix/bin"
   mkdir -p "$old/bin" "$old/lib/odysseyvk" "$bin" "$prefix/share/odysseyvk/calib"
   printf 'version=old\nfecha=yesterday\nfuncionaba=si\n' > "$old/info"
-  cp /bin/echo "$old/bin/odysseyvk"
+  cp "$p/echo-elf" "$old/bin/odysseyvk"
   echo old > "$old/lib/odysseyvk/layer.so"
   echo untouched > "$prefix/share/odysseyvk/calib/probe"
 
-  cp /bin/true "$bin/spatialhub"
-  cp /bin/echo "$bin/spatialhub-panel"
-  cp /bin/true "$bin/spatialhub-workshop"
+  cp "$p/true-elf" "$bin/spatialhub"
+  cp "$p/echo-elf" "$bin/spatialhub-panel"
+  cp "$p/true-elf" "$bin/spatialhub-workshop"
   ln -s spatialhub "$bin/odysseyvk"
   ln -s spatialhub-panel "$bin/odysseyvk-panel"
   ln -s spatialhub-workshop "$bin/odysseyvk-ajustes"
@@ -101,7 +119,7 @@ LEGACY
   printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$0")/odysseyvk" "$@"' > "$bin/spatialhub"
   chmod 755 "$bin/odysseyvk" "$bin/spatialhub"
   rm "$bin/odysseyvk-panel" "$bin/odysseyvk-ajustes" "$bin/spatialhub-panel" "$bin/spatialhub-workshop"
-  cp /bin/true "$bin/odysseyvk-panel"
+  cp "$p/true-elf" "$bin/odysseyvk-panel"
   printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$0")/odysseyvk-panel" "$@"' > "$bin/spatialhub-panel"
   printf '%s\n' '#!/bin/sh' 'exit 1' > "$bin/spatialhub-workshop"
   chmod 755 "$bin"/spatialhub-*
