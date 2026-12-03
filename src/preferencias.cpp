@@ -5038,7 +5038,6 @@ static std::string connectorChosen(const Hud::State &st) {
 }
 static std::string g_wallConnector;   /* what the rows on sight are of */
 static std::string g_wallRecorded;    /* the screen saver that has already been put after being recorded */
-static bool g_wallDepth = false;      /* (2.0) and Full 3D mode is on there */
 static wallpaper::Choice wallpaperHere(const Hud::State &st) {
   const std::string connector = connectorChosen(st);
   return connector.empty() ? wallpaper::Choice{} : wallpaper::of(wallpaper::keysFor(connector, seenScreens()));
@@ -5191,7 +5190,6 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     ids.push_back(id.empty() ? id : "wall:" + id);
   };
   g_wallConnector = connectorChosen(st);
-  g_wallDepth = st.full3dOn;
   const wallpaper::Choice c = wallpaperHere(st);
   auto section = [&](const std::string &name) {
     Hud::ItemPanel s;
@@ -5501,7 +5499,7 @@ static bool applyWallpaper(const std::string &id, int sub, float frac, bool rele
   } else {
     return false;
   }
-  const bool ok = wallpaper::choose(g_wallConnector, keys, c, &err, g_wallDepth);
+  const bool ok = wallpaper::choose(g_wallConnector, keys, c, &err);
   if (notice) *notice = !ok ? idioma::trf("No se pudo poner el fondo: {}", {err}) : id == "what" && !c.on ? std::string(idioma::tr("De vuelta el fondo de Plasma que tenías")) : std::string();
   return ok;
 }
