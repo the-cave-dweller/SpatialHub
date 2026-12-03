@@ -21,6 +21,7 @@ public:
   PreviewCache();
   ~PreviewCache();
   std::shared_ptr<const PreviewClip> lookup(const std::string &path, bool animated = false);
+  bool unavailable(const std::string &path) const;
   void clear();
 
 private:

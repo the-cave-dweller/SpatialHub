@@ -39,6 +39,10 @@ int main(int argc, char **argv) {
   const int center = 4 * (stereo->width * (stereo->height / 2) + stereo->width / 2);
   if (stereo->frames.front()[center] < 200 || stereo->frames.front()[center + 2] > 16) return fail("wrong stereo eye");
   if (cache.lookup("/missing/video.mp4")) return fail("invalid clip produced an image");
+  const auto deadline = std::chrono::steady_clock::now() + 2s;
+  while (!cache.unavailable("/missing/video.mp4") && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(10ms);
+  if (!cache.unavailable("/missing/video.mp4")) return fail("missing clip did not settle");
   cache.clear();
   std::puts("PASS: motion preview, immutable thumbnails, short portrait, SBS left eye, cancellation");
   return 0;
