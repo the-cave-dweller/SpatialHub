@@ -7794,7 +7794,9 @@ struct PadDesk {
           }
           continue;
         }
-        if (!returning && !elsewhere && press && e.button == pad::View && requestVideoBack()) continue;
+        // The video viewer keeps its grab through the closing release. A new Back press
+        // can be the first input the service sees after the viewer gives up that grab.
+        if (!elsewhere && press && e.button == pad::View && requestVideoBack()) continue;
         if (!mouseOn) continue;
         padUsed = true;
         if (press && e.button == pad::B && guideBack.exchange(false)) {
