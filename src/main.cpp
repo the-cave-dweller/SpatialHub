@@ -7550,7 +7550,13 @@ struct PadDesk {
       }
       const bool m = mouse && pads->count() > 0 && !elsewhere;
       kb.lead(m && lead);
-      if (!m && mouseWas) vin.releaseAll(), std::printf("[mando] the desktop's mouse rests (a game or a window at full screen has the controller)\n"), std::fflush(stdout);
+      if (!m && mouseWas) {
+        vin.releaseAll();
+        fieldClick = false;
+        drive = {};
+        std::printf("[mando] the desktop's mouse rests (a game or a window at full screen has the controller)\n");
+        std::fflush(stdout);
+      }
       if (m && !vin.isOpen() && !noDevice) {
         std::string err;
         if (vin.open(&err)) std::printf("[mando] desktop controls: left stick for the pointer, right stick for scrolling\n");
@@ -7813,14 +7819,36 @@ static int reapPanels(pid_t watched) {
   return result;
 }
 
-/* (2.0) something in front reads the controller itself: a Steam game, gamescope, or Steam's Big Picture (Steam at full screen) */
-static bool padDeskBusy(const WindowMonitor &wm) {
-  for (const WindowInfo &w : wm.windows()) {
-    const std::string a = strLower(w.appId);
-    if (a.rfind("steam_app_", 0) == 0 || a == "gamescope") return true;
-    if (w.active() && w.fullscreen() && !w.minimized() && a == "steam") return true;   /* Big Picture */
+static bool isGameApp(const std::string &appId) {
+  const std::string a = strLower(appId);
+  return a.rfind("steam_app_", 0) == 0 || a == "gamescope";
+}
+
+static bool priorityGame(const WindowInfo &w) {
+  const std::string app = strLower(w.appId);
+  if (app.empty() || hubidentity::isAppId(app) || app == "steam" || app == "plasmashell" || app == "org.kde.plasmashell") return false;
+  return isGameApp(app) || !handover::steamIdOf(app, w.pid, 0).empty() || !stores::gameIdOfProcess(w.pid).empty();
+}
+
+// Only read a focused process's environment when its window or identity changes.
+struct PadGameFocus {
+  std::string uuid, appId;
+  uint32_t pid = 0;
+  bool game = false;
+
+  bool matches(const WindowInfo &active) {
+    if (active.uuid != uuid || active.pid != pid || active.appId != appId) {
+      uuid = active.uuid;
+      pid = active.pid;
+      appId = active.appId;
+      game = !uuid.empty() && priorityGame(active);
+    }
+    return game;
   }
-  return false;
+};
+
+static bool padBigPicture(const WindowInfo &active) {
+  return active.fullscreen() && strLower(active.appId) == "steam";
 }
 
 static bool padVideoWindow(const WindowInfo &window) {
@@ -8549,11 +8577,22 @@ static int cmdServe(int argc, char **argv) {
   auto abrirPanel = [&](bool juegos, const char *como, bool fromPad = false, const std::string &output = {},
                         bool effects = false, bool video = false, bool circular = false, bool placement = false,
                         const std::string &guideWindow = {}, bool videoGuide = false) {
+    std::string gameProfile;
+    WindowInfo game;
+    if (fromPad && juegos && wm.find(guideWindow, game)) {
+      gameProfile = stores::gameIdOfProcess(game.pid);
+      long inner = 0;
+      if (gameProfile.empty() && strLower(game.appId) == "gamescope") {
+        inner = ajenas::juegoDeLaVentana(game.pid);
+        if (inner != game.pid) gameProfile = stores::gameIdOfProcess(inner);
+      }
+      if (gameProfile.empty()) gameProfile = handover::steamIdOf(game.appId, game.pid, inner);
+    }
     const pid_t p = ::fork();
     if (p == 0) {
       ::setsid();
       std::vector<std::string> args;
-      if (juegos) args.push_back("--juegos");
+      if (juegos && !effects) args.push_back("--juegos");
       if (fromPad) {
         args.push_back("--mando");
         if (!juegos && !effects) args.insert(args.end(), {"--pestana", "0"});
@@ -8563,9 +8602,10 @@ static int cmdServe(int argc, char **argv) {
         }
       }
       if (effects) {
-        if (video) args.insert(args.end(), {"--desde-pastilla", "--video-effects"});
-        else args.insert(args.end(), {"--pestana", "5"});
-      }
+        if (juegos) args.insert(args.end(), {"--game-effects", gameProfile});
+        else if (video) args.insert(args.end(), {"--desde-pastilla", "--video-effects"});
+        else args.push_back("--desktop-effects");
+      } else if (!gameProfile.empty()) args.insert(args.end(), {"--effects-profile", gameProfile});
       if (circular) {
         args.push_back("--mando-circular");
         if (placement) args.push_back("--circular-window-placement");
@@ -8640,26 +8680,11 @@ static int cmdServe(int argc, char **argv) {
   /* the viewer that is reopened after an update: `odysseyvk actualizar` leaves here the window and the mode of the session
      it cut on restarting the service; it is valid for three minutes */
   std::string reabrirUuid, reabrirModo;
-  /* Games (steam_app_*) on starting go through their launcher, an error or notice window, and their own one, which goes
-     full screen, is minimised and comes back in a couple of seconds (MEASURED with Cyberpunk, 26 Nov 00:11: full screen, 3D
-     launched after a second, minimised a second later, session closed, and again; and at the end the service took the
-     game's full screen away as if it were a browser). Since v0.98: a game only gets the 3D launched when it has been full
-     screen for 4 s in a row, a minimisation of less than 6 s does not close the session, and its full screen is never taken
-     away. */
-  auto esJuego = [](const std::string &appId) {
-    const std::string a = strLower(appId);
-    return a.rfind("steam_app_", 0) == 0 || a == "gamescope";
-  };
-  /* (v1.68) for the priority on the card only: a native Linux game too, which has no steam_app_ but the environment Steam gave it */
-  auto priorityGame = [&](const WindowInfo &w) {
-    return esJuego(w.appId) || handover::isNumber(handover::envOf((long)w.pid, "SteamGameId")) ||
-           stores::isOther(handover::envOf((long)w.pid, "ODYSSEYVK_GAME_ID"));
-  };
   /* (v1.61) a full screen video that was left alone is looked at again (the tray's «Vídeos y YouTube en 3D»). Not the games: one whose
      3D was closed by hand would get it again */
   lookAtVideosAgain = [&]() {
     for (const WindowInfo &w : wm.windows())
-      if (!esJuego(w.appId)) preguntadas.erase(w.uuid);
+      if (!isGameApp(w.appId)) preguntadas.erase(w.uuid);
   };
   /* The card's notice (v1.00): a title, lines and «Entendido». The detector of a game's crashes uses it, and so does that
      of the viewer a full-screen game sends behind. */
@@ -8954,7 +8979,7 @@ static int cmdServe(int argc, char **argv) {
       if (!w.mapped || w.appId.empty()) continue;
       const std::string a = strLower(w.appId);
       if (a == "steam" || hubidentity::isAppId(a)) continue;
-      if (!esJuego(a) && !(w.fullscreen() && handover::isNumber(handover::envOf((long)w.pid, "SteamGameId")))) continue;
+      if (!isGameApp(a) && !(w.fullscreen() && handover::isNumber(handover::envOf((long)w.pid, "SteamGameId")))) continue;
       if (!onlySteamId.empty() && handover::steamIdOf(a, (long)w.pid, (long)ajenas::juegoDeLaVentana((pid_t)w.pid)) != onlySteamId) continue;
       const double score = 1.0 + (w.uuid == hijoUuid ? 8.0 : 0.0) + (w.fullscreen() ? 4.0 : 0.0) + (w.active() ? 2.0 : 0.0) -
                            (w.minimized() ? 0.5 : 0.0) + std::min(0.4, (double)w.w * (double)w.h * 1e-8);
@@ -9251,6 +9276,7 @@ static int cmdServe(int argc, char **argv) {
   double deskTried = -100.0;
   PadOutputWatch padOutput;
   PadDesk padDesk;
+  PadGameFocus padGameFocus;
   PadWindowOverlay padWindow;
   DeskAccent windowAccent;
   pid_t placementLauncher = -1;
@@ -9420,7 +9446,7 @@ static int cmdServe(int argc, char **argv) {
         std::string output = cfg.pantalla;
         for (const WindowInfo &w : wm.windows()) {
           if (w.active() && w.mapped && !w.minimized()) {
-            if (esJuego(w.appId) || w.fullscreen()) {
+            if (isGameApp(w.appId) || w.fullscreen()) {
               depthPreview.hide();
               break;
             }
@@ -9469,7 +9495,6 @@ static int cmdServe(int argc, char **argv) {
       }
       // On the desktop or over video, the controller can act as a mouse. Games retain their input.
       const bool listen = wanted && !dry;
-      const bool busy = padDeskBusy(wm);
       if (const int result = reapPanels(placementLauncher); result >= 0) {
         placementUntil = result == padlauncher::kWindowPlacementExit ? now + 1.5 : 0.0;
         placementLauncher = -1;
@@ -9493,7 +9518,14 @@ static int cmdServe(int argc, char **argv) {
       const bool flatPlayback = managedVideo && viewerUsesMainHub;
       const bool mainHubGuide = hijo <= 0 || desk || flatPlayback;
       const WindowInfo activeWindow = listen && !panelOpen ? padActiveWindow(wm) : WindowInfo{};
-      const bool gameInFront = mainHubGuide && !activeWindow.uuid.empty() && esJuego(activeWindow.appId);
+      const bool focusedGame = padGameFocus.matches(activeWindow);
+      const bool gameInFront = mainHubGuide && focusedGame;
+      WindowInfo capturedGame;
+      const bool gameSession = hijo > 0 && !desk && viewerOverGame;
+      const bool gameViewerFocused = gameSession && activeWindow.pid == (uint32_t)hijo &&
+                                     wm.find(hijoUuid, capturedGame) && capturedGame.mapped && !capturedGame.minimized();
+      const bool busy = focusedGame || (gameSession && activeWindow.uuid == hijoUuid && !hijoUuid.empty()) ||
+                        gameViewerFocused || padBigPicture(activeWindow);
       const std::string activeOutput = mainHubGuide && !activeWindow.uuid.empty() ? outputOf(activeWindow) : std::string{};
       WindowInfo mediaWindow;
       if (listen && !busy && !panelOpen && !gameInFront) {
@@ -9559,8 +9591,9 @@ static int cmdServe(int argc, char **argv) {
         const std::string output = gameInFront && !activeOutput.empty() ? activeOutput : guideScreen;
         const bool placement = circular && windowSurface && padDesk.mouse && padCanPlaceWindow(activeWindow);
         padHints.handOffGuide(now);
-        const pid_t opened = abrirPanel(gameInFront && !effectsTapped, effectsTapped ? "Effects button" : "central button",
-                                        true, output, effectsTapped, flatPlayback, circular, placement,
+        const bool videoControls = !gameInFront && (flatPlayback || (effectsTapped && !guideVideoWindow.empty()));
+        const pid_t opened = abrirPanel(gameInFront, effectsTapped ? "Effects button" : "central button",
+                                        true, output, effectsTapped, videoControls, circular, placement,
                                         gameInFront ? activeWindow.uuid : guideVideoWindow, !gameInFront && !guideVideoWindow.empty());
         if (placement && opened > 0) {
           placementLauncher = opened;
@@ -9668,7 +9701,7 @@ static int cmdServe(int argc, char **argv) {
             apuntado = true, versiones::apuntarFuncionaba(rutaEstadoOdyssey("funcionaba"));
         }
         if (hijoDesde > 0.0 && !eraForzada) {
-          const double espera = freno.cierre(hijoUuid, now - hijoDesde, porElUsuario, esJuego(hijoApp), now);
+          const double espera = freno.cierre(hijoUuid, now - hijoDesde, porElUsuario, isGameApp(hijoApp), now);
           if (espera > 0.0) {
             std::printf("[serve] el juego perdio la pantalla completa al entrar el 3D %d veces seguidas (la ultima"
                         " sesion duro %.1f s): a esa ventana no se le lanza el 3D solo en %.0f s\n",
@@ -10043,7 +10076,7 @@ static int cmdServe(int argc, char **argv) {
           std::fflush(stdout);
         }
         seFueUuid.clear();
-      } else if (WindowInfo vj{}; wm.find(seFueUuid, vj) && esJuego(vj.appId)) {
+      } else if (WindowInfo vj{}; wm.find(seFueUuid, vj) && isGameApp(vj.appId)) {
         std::printf("[ventana] %s es un juego: no se le toca la pantalla completa\n", vj.appId.c_str());
         std::fflush(stdout);
         seFueUuid.clear();
@@ -10157,7 +10190,7 @@ static int cmdServe(int argc, char **argv) {
                borderless: the card says so. (1.98) Not from here any more: the viewer can be sent behind for other reasons
                with a borderless game, and the card came out over a 3D that was seen (Rodolfo: «si el juego no tapa el 3d no
                muestres el de tapa el 3d»). Once it is back, the stacking order says whether the game is really above it */
-            if (esJuego(hijoApp) && visorEscondidas >= 0) ++visorEscondidas;
+            if (viewerOverGame && visorEscondidas >= 0) ++visorEscondidas;
             if (!avisoAparecerHecho) {
               avisoAparecerHecho = true;
               std::printf("[ventana] %s\n", pudo
@@ -10196,11 +10229,11 @@ static int cmdServe(int argc, char **argv) {
             }
             /* (1.98) a game: only when it is SEEN above the viewer for 2 s in a row. Before, without the stacking order (the compositor
                does not always finish sending it) it was taken as covering, and the card came out over a 3D that was seen */
-            if (!tapado || (esJuego(hijoApp) && !seen)) {
+            if (!tapado || (viewerOverGame && !seen)) {
               tapadoDesde = 0.0;
             } else {
               if (tapadoDesde <= 0.0) tapadoDesde = now;
-              if (esJuego(hijoApp)) {
+              if (viewerOverGame) {
                 if (now - tapadoDesde >= 2.0 && visorEscondidas >= 0) {
                   std::printf("[ventana] the game has been above the viewer for %.1f s (sent behind %d time(s)): «El juego tapa el 3D»\n",
                               now - tapadoDesde, visorEscondidas);
@@ -10431,7 +10464,7 @@ static int cmdServe(int argc, char **argv) {
              the viewer has the cursor. MEASURED on 28 Nov with Cyberpunk: shortcut at 09:11:15.68, settings panel open at
              18.45 and the 3D closed because of this at 23.38, with the panel in use; and again at 09:11:44. On giving the
              cursor back the viewer unminimises it; if it stays like that, the 6 s count from then on */
-          if (esJuego(video.appId) && visorTieneElCursor()) {
+          if (isGameApp(video.appId) && visorTieneElCursor()) {
             videoMinimizadaDesde = now;
             static std::set<std::string> avisados;
             if (avisados.insert(video.appId).second) {
@@ -10446,7 +10479,7 @@ static int cmdServe(int argc, char **argv) {
                 }, now, 4.0);
             }
           }
-          if (!esJuego(video.appId) || now - videoMinimizadaDesde >= 6.0) motivo = "la ventana del video esta minimizada";
+          if (!isGameApp(video.appId) || now - videoMinimizadaDesde >= 6.0) motivo = "la ventana del video esta minimizada";
         } else {
           videoMinimizadaDesde = 0.0;
           const std::string firma = WindowInfo::stateList(video.states) + " " +
@@ -10549,7 +10582,7 @@ static int cmdServe(int argc, char **argv) {
             motivo = "la ventana del video salio de pantalla completa";
             /* the video left by itself: the window need not stay full screen. (v1.18) With a game it is noted on closing
                (below): if within its margin it goes back to full screen, it did not leave */
-            if (!esJuego(hijoApp)) videoSeFue = true;
+            if (!isGameApp(hijoApp)) videoSeFue = true;
             /* A shorter wait than before: the lattice is already removed at once with the hidden mark, and while the
                session is still open the panel is in 3D mode over a 2D desktop. v0.63: 1.2 -> 0.4 s. Measured on 25 Nov
                07:24: Firefox left full screen at 07.09 and the panel did not go back to 2D until 08.77, and 1.2 s of that
@@ -10560,7 +10593,7 @@ static int cmdServe(int argc, char **argv) {
                18:27:03.21 to 04.31 (1.1 s both times), and after 0.4 s the 3D was already closed. Meanwhile the viewer does
                not weave (the hidden mark) and, if it comes back, it goes on */
             const bool stableDesktop = g_sesionSin3D || (!cfg.full3d && !enCambioDeModo);
-            paciencia = esJuego(hijoApp) ? 3.0 : stableDesktop ? 0.2 : 0.4;
+            paciencia = isGameApp(hijoApp) ? 3.0 : stableDesktop ? 0.2 : 0.4;
           } else if (asentada && chica && !avisoChicoHecho) {
             avisoChicoHecho = true;   /* we no longer insist: we announce it once and let it be watched */
             std::printf("[ventana] el video sigue a %ux%u en una salida de %dx%d: la trama no va a ser"
@@ -10593,7 +10626,7 @@ static int cmdServe(int argc, char **argv) {
                segundos, como para crashes»); the crash it announces, that of exclusive full screen on changing mode, is at
                the beginning: 20 s */
             constexpr double kCaidaHasta = 20.0;
-            if (esJuego(hijoApp) && std::string(motivo) == "la ventana del video ya no esta" && hijoDesde > 0.0 && now - hijoDesde < kCaidaHasta) {
+            if (isGameApp(hijoApp) && std::string(motivo) == "la ventana del video ya no esta" && hijoDesde > 0.0 && now - hijoDesde < kCaidaHasta) {
               const std::string segundos = std::to_string((long)std::lround(now - hijoDesde));
               mostrarAviso([segundos](std::string &t, std::vector<std::string> &l) {
                 t = idioma::trf("El juego se cerró a los {} s de entrar en 3D", {segundos});
@@ -11175,7 +11208,7 @@ static int cmdServe(int argc, char **argv) {
           /* (v1.16) the card's 3D, with a video: the viewer looks by itself at whether it is normal or split, as without a
              card */
           WindowInfo below;
-          const bool overGame = wm.find(avisoUuid, below) ? priorityGame(below) : accionApp.empty() || esJuego(accionApp);
+          const bool overGame = wm.find(avisoUuid, below) ? priorityGame(below) : accionApp.empty() || isGameApp(accionApp);
           const std::string actualOutput = overGame ? outputOf(below) : std::string();
           const std::string viewerOutput = actualOutput.empty() ? cfg.pantalla : actualOutput;
           const std::string modoVisor = act == "conv" && !accionApp.empty() && !overGame ? std::string("detectar") : act;
@@ -11240,8 +11273,8 @@ static int cmdServe(int argc, char **argv) {
           if (app == "steam" || hubidentity::isAppId(app)) continue;
           const long inner = app == "gamescope" ? (long)ajenas::juegoDeLaVentana((pid_t)w.pid) : 0;
           const bool matches = stores::isOther(target.game) ?
-              handover::envOf((long)w.pid, "ODYSSEYVK_GAME_ID") == target.game ||
-                  (inner > 0 && handover::envOf(inner, "ODYSSEYVK_GAME_ID") == target.game)
+              stores::gameIdOfProcess(w.pid) == target.game ||
+                  (inner > 0 && inner != w.pid && stores::gameIdOfProcess(inner) == target.game)
               : handover::steamIdOf(app, (long)w.pid, inner) == target.game;
           if (!matches) continue;
           if (game.uuid.empty() || (w.fullscreen() && !game.fullscreen()) ||
@@ -11691,6 +11724,7 @@ int main(int argc, char **argv) {
       const double secs = argc > 3 ? std::max(1.0, std::atof(argv[3])) : 30.0;
       {
         PadDesk desk;
+        PadGameFocus gameFocus;
         desk.start();
         desk.listen = true, desk.mouse = true;
         std::printf("[mando] desktop controls for %.0f s: left stick for the pointer, right stick for scrolling, View for the guide\n", secs);
@@ -11721,8 +11755,8 @@ int main(int argc, char **argv) {
           std::string guideVideoWindow;
           if (watching) {
             wm.waitAndDispatch(0);
-            desk.mouse = !padDeskBusy(wm);
             WindowInfo active = padActiveWindow(wm);
+            desk.mouse = !gameFocus.matches(active) && !padBigPicture(active);
             desk.video = desk.mouse && padVideoWindow(active);
             if (desk.video) guideVideoWindow = active.uuid;
             desk.setMediaWindow(desk.video ? active : WindowInfo{});
