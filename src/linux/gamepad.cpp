@@ -314,7 +314,8 @@ Gamepads::~Gamepads() {
     while (!idle() && std::chrono::steady_clock::now() < until) {
       for (size_t i = 0; i < d->devs.size(); i++) {
         bool gone = false;
-        d->read(d->devs[i], gone, 0.0, last);
+        bool input = false;
+        d->read(d->devs[i], gone, input, 0.0, last);
       }
       usleep(5000);
     }

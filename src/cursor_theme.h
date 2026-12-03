@@ -5,7 +5,7 @@
 
    Themes in ~/.local/share/icons: spatialhub-mando-RRGGBB (the controller's round one) and spatialhub-hub-RRGGBB (the hub's jewel), one per
    colour, as the hub's changes with the mode (Rodolfo: «recuerda considerar los cambios de tono de todos los modos»), inheriting the user's
-   own theme, so that the text's I and the busy ones stay as they are. The files are Xcursor's format, written here (no xcursorgen):
+   own theme as a fallback for unrecognised shapes. The files are in Xcursor format (no xcursorgen):
    a header, a table, and one image per size (ARGB premultiplied, as cursor3d draws them) */
 #pragma once
 
@@ -74,10 +74,18 @@ inline std::vector<uint8_t> xcursor(int style, const float rgb[3]) {
   return out;
 }
 
-/* the names it takes the place of: the arrow (and, the controller's, the hand on links too: a console's pointer is one) */
+// Wayland and XWayland clients can request different aliases for the same pointer shape.
 inline std::vector<std::string> names(int style) {
   std::vector<std::string> n = {"left_ptr", "default", "arrow", "top_left_arrow"};
-  if (style == 2) n.insert(n.end(), {"pointer", "hand1", "hand2", "pointing_hand"});
+  if (style == 2) n.insert(n.end(), {
+      "pointer", "hand1", "hand2", "pointing_hand", "text", "ibeam", "xterm", "vertical-text", "cross", "crosshair",
+      "move", "fleur", "all-scroll", "size_all", "grab", "grabbing", "openhand", "closedhand", "copy", "alias",
+      "dnd-copy", "dnd-move", "dnd-link", "dnd-none", "not-allowed", "forbidden", "no-drop", "context-menu", "help",
+      "wait", "watch", "progress", "left_ptr_watch", "col-resize", "row-resize", "ew-resize", "ns-resize",
+      "nesw-resize", "nwse-resize", "n-resize", "ne-resize", "e-resize", "se-resize", "s-resize", "sw-resize",
+      "w-resize", "nw-resize", "sb_h_double_arrow", "sb_v_double_arrow", "size_hor", "size_ver", "size_bdiag", "size_fdiag",
+      "top_side", "bottom_side", "left_side", "right_side", "top_left_corner", "top_right_corner",
+      "bottom_left_corner", "bottom_right_corner"});
   return n;
 }
 
