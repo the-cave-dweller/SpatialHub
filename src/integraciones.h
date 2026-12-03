@@ -123,6 +123,7 @@ void comoTodos(Estado &e, const std::string &appid);
 struct Recipe {
   bool gamescope = false;
   bool gameWrapper = false;  // Required for Neural Forge, installed MAKO, or native Gamescope.
+  std::string steamOuter, steamEnv;  // Environment before Gamescope and env invocation for quoted game assignments.
   std::vector<std::string> gsArgs;   /* gamescope's arguments, without its name or the «--» */
   /* the same, by parts, for the stores with a gamescope of their own */
   std::string render, output;        /* «2048x1536»; empty: not said (the monitor's, isNative) */
@@ -132,7 +133,7 @@ struct Recipe {
   std::vector<std::string> vars;     /* «NAME=value», as they go in the line; «Otros» goes whole, as the last one */
   std::vector<std::string> front;  /* the commands in front of the game («odysseyvk juego», «vkdaedalus-run», Comando) */
   std::string options;              /* after the game */
-  bool empty() const { return !gamescope && vars.empty() && front.empty() && options.empty(); }
+  bool empty() const { return !gamescope && steamOuter.empty() && vars.empty() && front.empty() && options.empty(); }
 };
 Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu = std::string(), bool makoEscala = false);
 /* the launch line of some settings, with Neural Forge's executable if it is set:

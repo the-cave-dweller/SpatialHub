@@ -51,6 +51,16 @@ int main() {
         "canonical and legacy game wrappers both use the monitor's resolution without a size");
   check(line({"gamescope", "--", "/usr/bin/env", "NOTE=spatialhub game", "gamemoderun", "mangohud", "--dlsym", "/usr/bin/spatialhub", "game", "--", "x"}).native,
         "known launchers can forward to the native game wrapper");
+  for (const auto &options : std::vector<std::vector<std::string>>{{}, {"--"}, {"-n", "5"}, {"-n+5", "--"}, {"--adjustment=-2"}, {"--adjustment", "7"}, {"-5"}}) {
+    std::vector<std::string> args{"gamescope", "--", "env", "A=1", "/usr/bin/nice"};
+    args.insert(args.end(), options.begin(), options.end());
+    args.insert(args.end(), {"odysseyvk", "juego", "game.exe"});
+    check(line(args).native, "nice forwards its child with a known adjustment or separator");
+  }
+  check(!line({"gamescope", "--", "nice", "-n", "spatialhub", "game", "x"}).native &&
+        !line({"gamescope", "--", "nice", "--unknown", "odysseyvk", "juego", "x"}).native &&
+        !line({"gamescope", "--", "nice", "--", "./launcher", "spatialhub", "game"}).native,
+        "invalid nice options and arguments of its child never select native sizing");
   check(!line({"gamescope", "--", "./launcher", "--profile", "spatialhub", "game", "--windowed"}).native &&
             !line({"gamescope", "--", "env", "A=1", "gamemoderun", "./launcher", "odysseyvk", "juego"}).native &&
             !line({"gamescope", "--", "env", "-u", "spatialhub", "game"}).native,

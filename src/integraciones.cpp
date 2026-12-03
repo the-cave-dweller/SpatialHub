@@ -84,6 +84,14 @@ bool isGamescopeSyncVariable(const std::string &name, bool hdr) {
   return name == "ENABLE_GAMESCOPE_WSI" || name == "DISABLE_GAMESCOPE_WSI";
 }
 
+bool outerSyncOverride(const std::string &outer, bool hdr) {
+  std::vector<game_command::Word> words;
+  if (outer.empty() || !game_command::split(outer, words)) return false;
+  return std::any_of(words.begin(), words.end(), [&](const auto &word) {
+    return game_command::isAssignment(word.value) && isGamescopeSyncVariable(word.value.substr(0, word.value.find('=')), hdr);
+  });
+}
+
 /* ---- VDF (Steam's text files), with where each thing is so that it can be changed ---- */
 struct NodoVdf {
   std::string clave;
@@ -303,7 +311,7 @@ const Ajustes &deFabrica() {
                             {"hdr_gamescope", "0"},   {"hdr_juego", "0"},   /* (v1.18) HDR: see linea() */
                             {"fps", "auto"},          {"vrr", "0"},
                             /* (v1.36) Steam's overlay, with gamescope: on by default (see superposicionApagada) */
-                            {"superposicion", "1"},   {"native", "0"}};
+                            {"superposicion", "1"},   {"native", "0"}, {".steam_outer", ""}, {".steam_env", ""}};
   return a;
 }
 
@@ -420,6 +428,8 @@ bool guardar(const Estado &e, std::string *err) {
     t += "\n[" + id + "]\n";
     for (const std::string &k : claves())
       if (const auto it = j.propios.find(k); it != j.propios.end()) t += k + " = " + it->second + "\n";
+    for (const char *k : {".steam_outer", ".steam_env"})
+      if (const auto it = j.propios.find(k); it != j.propios.end() && !it->second.empty()) t += std::string(k) + " = " + it->second + "\n";
     if (j.visto) t += ".linea_steam = " + j.lineaSteam + "\n";
     if (j.propia) t += ".propia = 1\n";
     if (!j.nfExe.empty()) t += ".nf_exe = " + j.nfExe + "\n";
@@ -561,6 +571,8 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
     return it == a.end() ? std::string() : strTrim(it->second);
   };
   Recipe r;
+  r.steamOuter = val(".steam_outer");
+  r.steamEnv = val(".steam_env");
   std::vector<std::string> &partes = r.gsArgs;   /* (1.98) gamescope's arguments, without its name or the «--» */
   const bool gs = si("gamescope"), native = isNative(a);
   r.gamescope = gs;
@@ -694,20 +706,18 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      and --hdr-enabled, 80 s without an error, with MAKO generating in HDR10 («gamescope_wsi=allowed; hdr_exposure=allowed»,
      «encoding=hdr10-pq-packed»), where without it it crashed after 13 s. The variable is the NVIDIA driver's: the others do
      not look at it */
-  if (gs) {
-    bool syncOverride = false;
-    std::vector<game_command::Word> extra;
-    if (game_command::split(val("otros"), extra)) {
-      for (const game_command::Word &p : extra) {
-        if (!game_command::isAssignment(p.value)) break;
-        if (isGamescopeSyncVariable(p.value.substr(0, p.value.find('=')), hdrGs)) {
-          syncOverride = true;
-          break;
-        }
-      }
+  const std::string otherVars = val("otros");
+  bool syncOverride = gs && outerSyncOverride(r.steamOuter, hdrGs);
+  std::vector<game_command::Word> extra;
+  if (game_command::split(otherVars, extra)) {
+    for (const auto &p : extra) {
+      if (!game_command::isAssignment(p.value)) break;
+      if (isGamescopeSyncVariable(p.value.substr(0, p.value.find('=')), hdrGs)) syncOverride = true;
+      // Older imports already kept these words, including quotes around their names.
+      if (r.steamEnv.empty() && !game_command::shellAssignment(otherVars, p)) r.steamEnv = "env";
     }
-    if (!syncOverride) vars.push_back(hdrGs ? "__NV_DISABLE_EXPLICIT_SYNC=1" : "DISABLE_GAMESCOPE_WSI=1");
   }
+  if (gs && !syncOverride) vars.push_back(hdrGs ? "__NV_DISABLE_EXPLICIT_SYNC=1" : "DISABLE_GAMESCOPE_WSI=1");
   if (si("hdr_juego")) {
     auto falta = [&](const char *n) { return (" " + val("otros")).find(std::string(" ") + n + "=") == std::string::npos; };
     if (!gs && falta("PROTON_ENABLE_WAYLAND")) vars.push_back("PROTON_ENABLE_WAYLAND=1");
@@ -724,7 +734,7 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
         }
         vars.push_back("MESA_VK_DEVICE_SELECT=" + tj.ids);
       }
-  if (!val("otros").empty()) vars.push_back(val("otros"));
+  if (!otherVars.empty()) vars.push_back(otherVars);
   std::vector<std::string> &delante = r.front;
   /* With Neural Forge, the wrapper can retry a game without it after a driver failure. */
   /* (v1.25) and with MAKO installed: ENABLE_MAKO is set or removed there on launching (frame generation is turned on and
@@ -748,12 +758,15 @@ static std::string steamLine(const Recipe &r) {
   if (r.empty()) return "";
   /* Rodolfo's format: «gamescope ... -- env (los parametros) (un comando) %command% (un flag)» */
   std::vector<std::string> partes;
+  if (!r.steamOuter.empty()) partes.push_back(r.steamOuter);
   if (r.gamescope) {
     partes.push_back("gamescope");
     partes.insert(partes.end(), r.gsArgs.begin(), r.gsArgs.end());
     partes.push_back("--");
-    if (!r.vars.empty()) partes.push_back("env");
   }
+  // Keep outer and child assignments distinct across a Gamescope off/on cycle.
+  if ((!r.vars.empty() && (r.gamescope || !r.steamEnv.empty())) || (!r.gamescope && !r.steamOuter.empty()))
+    partes.push_back(r.steamEnv.empty() ? "env" : r.steamEnv);
   partes.insert(partes.end(), r.vars.begin(), r.vars.end());
   partes.insert(partes.end(), r.front.begin(), r.front.end());
   partes.push_back("%command%");
@@ -765,7 +778,7 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
   return steamLine(recipe(a, nfExe, nfGpu, makoEscala));
 }
 
-bool leerLinea(const std::string &lin, Leida &l) {
+static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter) {
   l = Leida{};
   std::vector<game_command::Word> t;
   if (!game_command::split(lin, t)) return false;
@@ -773,6 +786,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
   for (const Variable &v : kVariables) a[v.clave] = "0";
   a["nf_offload"] = "0", a["juego_tarjeta"] = "";
   a["otros"] = "", a["vkdaedalus_run"] = "0", a["comando"] = "", a["gamescope"] = "0", a["opciones"] = "";
+  a[".steam_outer"] = "", a[".steam_env"] = "";
   a["hdr_juego"] = "0";   /* (v1.18) not gamescope's: outside gamescope the line says nothing about it */
   if (t.empty()) return true;
   auto crudoDe = [&](const game_command::Word &p) { return lin.substr(p.begin, p.end - p.begin); };
@@ -795,13 +809,20 @@ bool leerLinea(const std::string &lin, Leida &l) {
   size_t i = 0;
   a["fps"] = "auto";    /* (v1.27) with nothing in the line saying so, the default */
   bool gsHdr = false;   /* (v1.18) gamescope brings --hdr-enabled */
-  if (c > 0 && game_command::programName(t[0]) == "gamescope") {
+  const auto start = game_command::shellStart(lin, t, c);
+  const auto child = start.child < c ? game_command::programName(t[start.child]) : std::string_view{};
+  if (splitOuter) {
+    if (child == "gamescope" || child == "env") i = start.child;
+    else if (start.executable < c && game_command::programName(t[start.executable]) == "env") i = start.executable;
+  }
+  a[".steam_outer"] = crudo(0, i);
+  if (i < c && game_command::programName(t[i]) == "gamescope") {
     a["gamescope"] = "1", a["reescalado"] = "0", a["pantalla_completa"] = "0", a["cursor"] = "0";
     std::string w, h, W, H, escala, filtro;
     std::vector<std::string> otros;
     bool fin = false;
     gsHdr = false;
-    i = 1;
+    ++i;
     while (i < c) {
       const std::string &x = t[i].value;
       if (x == "--") {
@@ -868,6 +889,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
   /* what is in front of the game: [env] VARIABLES... [command...] */
   size_t r = i;
   const bool explicitEnv = r < c && game_command::programName(t[r]) == "env";
+  const size_t envWord = r;
   if (explicitEnv) {
     r++;
     if (r < c && t[r].value == "--") ++r;
@@ -879,7 +901,12 @@ bool leerLinea(const std::string &lin, Leida &l) {
   bool hdrVar = false, dxvkHdr = false, wayland = false;   /* (v1.18) those of the game's HDR: shared out at the end */
   bool sinSync = false;                                    /* (v1.18) __NV_DISABLE_EXPLICIT_SYNC=1: with gamescope's HDR */
   bool syncOverride = false;
+  const size_t firstVar = r;
   for (; r < c && game_command::isAssignment(t[r].value); r++) {
+    if (!game_command::shellAssignment(lin, t[r])) {
+      if (!explicitEnv) return false;
+      if (splitOuter) a[".steam_env"] = crudo(envWord, firstVar);
+    }
     const std::string &x = t[r].value;
     const size_t ig = x.find('=');
     const std::string nombre = x.substr(0, ig), valor = x.substr(ig + 1);
@@ -984,7 +1011,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
   const bool hdrGs = enGamescope && gsHdr;   /* as in linea(): then it goes with the WSI layer */
   if (sinWsi && (!enGamescope || hdrGs)) otrosVars.push_back("DISABLE_GAMESCOPE_WSI=1");
   if (sinSync && !hdrGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
-  l.faltaWsi = enGamescope && !syncOverride;
+  l.faltaWsi = enGamescope && !syncOverride && !outerSyncOverride(a[".steam_outer"], gsHdr);
   a["otros"] = unir(otrosVars);
   if (!enGamescope || explicitEnv || r == i) l.commandOffset = t[r].begin;
   const auto prefix = game_command::readPrefix(t, r, c);
@@ -1009,6 +1036,8 @@ bool leerLinea(const std::string &lin, Leida &l) {
   a["comando"] = customCommands(lin, t, r, c, prefix);
   return true;
 }
+
+bool leerLinea(const std::string &lin, Leida &l) { return readSteamLine(lin, l, true); }
 
 /* ---- Steam ---- */
 std::string raizSteam() {
@@ -1636,6 +1665,57 @@ size_t offersNow(const std::vector<std::string> &appids) {
 }
 
 /* ---- bringing up to date and writing ---- */
+// 0f5523b stored a prefixed Gamescope as the custom command. Reinterpret only fields
+// whose saved values still agree with that import. An independently replaced command owns its line.
+static bool repairSeenGamescope(const Ajustes &global, Juego &game, const std::string &custom) {
+  if (custom.find("gamescope") == std::string::npos || game.propios.count(".steam_outer")) return false;
+  Leida current, former;
+  if (!leerLinea(game.lineaSteam, current) || current.ajustes.at("gamescope") != "1" || current.ajustes.at(".steam_outer").empty() ||
+      !readSteamLine(game.lineaSteam, former, false) || former.ajustes.at("comando") != custom) return false;
+
+  // In this old layout editing "otros" edited the environment of Gamescope itself.
+  // Move that edit only when the entire former group can be identified word for word.
+  auto inherited = [&](const std::string &key) -> const std::string & {
+    const auto it = global.find(key);
+    return it == global.end() ? deFabrica().at(key) : it->second;
+  };
+  const auto savedVars = game.propios.find("otros");
+  const std::string &wantedVars = savedVars == game.propios.end() ? inherited("otros") : savedVars->second;
+  auto &oldVars = former.ajustes.at("otros");
+  if (wantedVars != oldVars) {
+    auto &outer = current.ajustes.at(".steam_outer");
+    if (ownlist::tidy(outer) != oldVars) return false;
+    std::vector<game_command::Word> words;
+    if (!game_command::split(wantedVars, words)) return false;
+    bool needsEnv = false;
+    for (const auto &word : words) {
+      if (!game_command::isAssignment(word.value)) return false;
+      if (!game_command::shellAssignment(wantedVars, word)) needsEnv = true;
+    }
+    outer = (needsEnv ? "env " : "") + wantedVars;
+    oldVars = wantedVars;
+  }
+
+  const bool customSize = game.propios.count("render") || game.propios.count("salida") || game.propios.count("escala");
+  for (const auto &[key, value] : current.ajustes) {
+    if (key == "native" && customSize) continue;
+    const auto &fallback = inherited(key);
+    const auto stored = game.propios.find(key);
+    const auto old = former.ajustes.find(key);
+    if (old == former.ajustes.end()) {
+      if (stored != game.propios.end()) continue;
+    } else if (old->second == value || (stored == game.propios.end() ? fallback : stored->second) != old->second) continue;
+    if (value == fallback) game.propios.erase(key);
+    else game.propios[key] = value;
+  }
+  // efectivo() otherwise interprets a per-game "reescalado = 0" as turning Gamescope off.
+  const auto scaled = game.propios.find("reescalado");
+  if (!game.propios.count("gamescope") && scaled != game.propios.end() && scaled->second == "0") game.propios["gamescope"] = "1";
+  if (game.nfExe == former.nfExe) game.nfExe = current.nfExe;
+  if (game.nfGpu == former.nfGpu) game.nfGpu = current.nfGpu;
+  return true;
+}
+
 bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::map<std::string, std::string> &steam) {
   bool cambio = false;
   for (const std::string &id : appids) {
@@ -1652,7 +1732,11 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
         cambio = true;
       }
     }
-    if (j.visto && strTrim(cur) == strTrim(j.lineaSteam)) continue;
+    if (j.visto && strTrim(cur) == strTrim(j.lineaSteam)) {
+      const auto saved = j.propios.find("comando");
+      if (!j.propia && cur == j.lineaSteam && saved != j.propios.end() && repairSeenGamescope(e.todos, j, saved->second)) cambio = true;
+      continue;
+    }
     cambio = true;
     Leida nueva;
     if (!leerLinea(cur, nueva)) {
