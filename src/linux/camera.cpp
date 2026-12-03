@@ -421,9 +421,13 @@ static bool hasStereoMode(const std::string &device) {
   return false;
 }
 
-static bool knownTrialMonitor(const std::string &device) {
+static const supported::Monitor *cameraModel(const std::string &device) {
   std::string usb;
-  const supported::Monitor *monitor = Camera::usbIds(device, &usb) ? supported::byCamera(usb) : nullptr;
+  return Camera::usbIds(device, &usb) ? supported::byCamera(usb) : nullptr;
+}
+
+static bool knownTrialMonitor(const std::string &device) {
+  const supported::Monitor *monitor = cameraModel(device);
   return monitor && !monitor->confirmed && supported::usable(*monitor);
 }
 
@@ -504,16 +508,18 @@ bool Camera::esEstereoDelMonitor(const std::string &device) {
 }
 
 std::string Camera::monitorDevice(const std::string &preferred) {
-  if (!preferred.empty() && primaryVideoNode(preferred) && knownMonitor(preferred)) return preferred;
-  const auto devices = cameraNodes();
-  for (const auto &device : devices)
-    if (primaryVideoNode(device) && knownMonitor(device)) return device;
   const auto trialMonitor = [](const std::string &device) {
     return knownTrialMonitor(device) && !modes(device).empty();
   };
-  if (!preferred.empty() && trialMonitor(preferred)) return preferred;
+  if (!preferred.empty() && ((primaryVideoNode(preferred) && knownMonitor(preferred)) || trialMonitor(preferred)))
+    return preferred;
+  const auto devices = cameraNodes();
   for (const auto &device : devices)
-    if (trialMonitor(device)) return device;
+    if (primaryVideoNode(device) && knownMonitor(device)) return device;
+  for (const auto &device : devices)
+    if (device != preferred && trialMonitor(device)) return device;
+  // A saved generic stereo camera is the last choice after recognized monitor cameras.
+  if (!preferred.empty() && !cameraModel(preferred) && hasStereoMode(preferred)) return preferred;
   return {};
 }
 
