@@ -3,13 +3,22 @@
 #include "util.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <limits>
+#include <memory>
 #include <sstream>
+#include <sys/file.h>
+#include <thread>
+#include <tuple>
+#include <unistd.h>
 
 static std::string stripAnsi(const std::string &s) {
   std::string o;
@@ -23,9 +32,10 @@ static std::string stripAnsi(const std::string &s) {
   return o;
 }
 
-static std::string ksd(const std::string &args) {
+static std::string ksd(const std::string &args, int *status = nullptr) {
   std::string out;
-  runCapture("kscreen-doctor " + args + " 2>&1", out);
+  const int result = runCapture("kscreen-doctor " + args + " 2>&1", out);
+  if (status) *status = result;
   return stripAnsi(out);
 }
 
@@ -94,6 +104,7 @@ static std::vector<PanelState> parseAll(const std::string &text) {
       }
     } else if (line.rfind("Scale:", 0) == 0) {
       cur->scale = atof(line.c_str() + 6);
+      cur->scaleReported = std::isfinite(cur->scale) && cur->scale > 0;
     } else if (line.rfind("Geometry:", 0) == 0) {
       /* "Geometry: 2560,624 2048x1536" -> logical position and logical size of the output. */
       int gx = 0, gy = 0, gw = 0, gh = 0;
@@ -110,7 +121,9 @@ static std::vector<PanelState> parseAll(const std::string &text) {
     } else if (line.rfind("Vrr:", 0) == 0) {
       cur->vrr = strTrim(line.substr(4));
     } else if (line.rfind("HDR:", 0) == 0) {
-      cur->hdr = line.find("enabled") != std::string::npos;
+      const std::string hdr = strTrim(line.substr(4));
+      cur->hdr = hdr == "enabled";
+      cur->hdrReported = cur->hdr || hdr == "disabled" || hdr == "incapable";
     }
   }
   return all;
@@ -284,7 +297,12 @@ bool Panel::apply(const std::string &out, int modeIndex, double scale, int rotat
     if (err) *err = "kscreen-doctor " + args.str();
     return true;
   }
-  std::string r = sinGeometria ? std::string() : ksd(args.str());
+  int status = 0;
+  const std::string r = sinGeometria ? std::string() : ksd(args.str(), &status);
+  if (status != 0 || r.find("Unable to parse") != std::string::npos) {
+    if (err) *err = r.empty() ? "KScreen rejected the display geometry" : r;
+    return false;
+  }
   /* VRR and HDR are tried separately: if the option does not exist in this version of KDE, it must not bring the rest down. */
   /* Adaptive sync (v0.72). These two old orders were `vrr.never` and `vrr.disable`, which kscreen-doctor does not know (the
      word is `vrrpolicy`): they never did anything, and ALL the 3D sessions have run with whatever the desktop had (Always on
@@ -297,46 +315,169 @@ bool Panel::apply(const std::string &out, int modeIndex, double scale, int rotat
     if (!(e && (e[0] == '1' || e[0] == 's'))) ksd("output." + out + ".vrrpolicy.never");
   }
   if (disableHdr) ksd("output." + out + ".hdr.disable");
-  if (!r.empty() && r.find("Unable to parse") != std::string::npos) {
-    if (err) *err = r;
-    return false;
-  }
   return true;
 }
 
 bool Panel::soloModo(const std::string &out, int modeIndex, std::string *err) {
   if (out.empty() || modeIndex < 0) return false;
-  const std::string r = ksd("output." + out + ".mode." + std::to_string(modeIndex));
-  if (r.find("Unable to parse") != std::string::npos || r.find("rror") != std::string::npos) {
-    if (err) *err = r;
+  int status = -1;
+  const std::string r = ksd("output." + out + ".mode." + std::to_string(modeIndex), &status);
+  if (status != 0 || r.find("Unable to parse") != std::string::npos || r.find("rror") != std::string::npos) {
+    if (err) *err = r.empty() ? "KScreen rejected the display mode" : r;
     return false;
   }
   return true;
 }
 
-bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Placement> *otras, bool sinGeometria) {
-  if (st.name.empty()) return true;
-  std::ostringstream args;
-  if (!sinGeometria) {
-    PanelState now;
-    if (!query(st.name, now, err)) return false;
-    const int mode = st.modeRes.empty() ? st.modeIndex : modeNumber(now, st.modeRes);
-    if (mode >= 0) args << "output." << st.name << ".mode." << mode << " ";
-    else std::fprintf(stderr, "[panel] %s no longer has the mode %s: it stays at %s\n", st.name.c_str(), st.modeRes.c_str(), now.modeRes.c_str());
+static const PanelState *activeOutput(const std::vector<PanelState> &outputs, const std::string &name) {
+  const auto match = std::find_if(outputs.begin(), outputs.end(), [&](const PanelState &output) {
+    return output.name == name && !output.modeRes.empty();
+  });
+  return match == outputs.end() ? nullptr : &*match;
+}
+
+static const char *vrrPolicy(const std::string &vrr) {
+  if (vrr == "Always") return "always";
+  if (vrr == "Automatic") return "automatic";
+  if (vrr == "Never") return "never";
+  return nullptr;
+}
+
+static bool matchesGeometry(const PanelState &saved, const PanelState &actual) {
+  const bool mode = saved.modeRes.empty() ? actual.modeIndex == saved.modeIndex : actual.modeRes == saved.modeRes;
+  return mode && actual.scaleReported && std::abs(actual.scale - saved.scale) < 1e-6 &&
+         (!Panel::rotationWord(saved.rotation) || actual.rotation == saved.rotation);
+}
+
+static bool matchesPosition(const Placement &saved, const PanelState *actual) {
+  return actual && actual->geom && actual->x == saved.x && actual->y == saved.y;
+}
+
+static std::string snapshotPath();
+
+static auto lockSnapshot() {
+  std::unique_ptr<FILE, decltype(&std::fclose)> lock(std::fopen((snapshotPath() + ".lock").c_str(), "ae"), &std::fclose);
+  if (lock) {
+    int status;
+    do {
+      status = ::flock(::fileno(lock.get()), LOCK_EX);
+    } while (status != 0 && errno == EINTR);
+    if (status != 0) lock.reset();
   }
-  args << "output." << st.name << ".scale." << st.scale;
-  if (const char *rot = rotationWord(st.rotation))
-    args << " output." << st.name << ".rotation." << rot;
-  if (otras)
-    for (const Placement &q : *otras)
-      args << " output." << q.name << ".position." << q.x << "," << q.y;
-  std::string r = sinGeometria ? std::string() : ksd(args.str());
-  if (st.hdr) ksd("output." + st.name + ".hdr.enable");
-  if (st.vrr == "Always")
-    ksd("output." + st.name + ".vrrpolicy.always");
-  else if (st.vrr == "Automatic")
-    ksd("output." + st.name + ".vrrpolicy.automatic");
-  return r.find("Unable to parse") == std::string::npos;
+  return lock;
+}
+
+bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Placement> *otras, bool sinGeometria) {
+  auto fail = [&](const std::string &reason) {
+    if (err) *err = reason;
+    return false;
+  };
+  const auto lock = lockSnapshot();
+  if (!lock) return fail("Could not lock the display snapshot");
+  PanelState pending;
+  std::vector<Placement> savedPositions;
+  if (!loadSnapshot(pending, nullptr, err, &savedPositions)) return false;
+  const std::vector<Placement> empty;
+  const auto &positions = otras ? *otras : empty;
+  const auto snapshotFields = [](const PanelState &saved) {
+    return std::tie(saved.name, saved.modeRes, saved.modeIndex, saved.rotation, saved.geom, saved.x, saved.y,
+                    saved.hdr, saved.hdrReported, saved.vrr);
+  };
+  if (snapshotFields(pending) != snapshotFields(st) || std::abs(pending.scale - st.scale) >= 1e-6 ||
+      !std::equal(positions.begin(), positions.end(), savedPositions.begin(), savedPositions.end(),
+                  [](const Placement &a, const Placement &b) { return std::tie(a.name, a.x, a.y) == std::tie(b.name, b.x, b.y); }))
+    return fail("The pending display snapshot changed before restoration");
+
+  auto finish = [&] {
+    std::error_code error;
+    std::filesystem::remove(snapshotPath(), error);
+    if (error) return fail("KScreen restored the display, but its snapshot could not be removed: " + error.message());
+    clearRate();
+    return true;
+  };
+  auto readOutputs = [] {
+    int status = -1;
+    const auto text = ksd("-o", &status);
+    return status == 0 ? parseAll(text) : std::vector<PanelState>{};
+  };
+  auto apply = [&](const std::string &setting, const std::string &args) {
+    int status = -1;
+    const std::string output = strTrim(ksd(args, &status));
+    if (status == 0 && output.find("Unable to parse") == std::string::npos) return true;
+    return fail("KScreen rejected " + setting + " for " + st.name +
+                (output.empty() ? " (exit " + std::to_string(status) + ")" : ": " + output));
+  };
+
+  const auto outputs = readOutputs();
+  const auto *current = activeOutput(outputs, st.name);
+  if (!current) return fail("KScreen did not report an active output named " + st.name);
+
+  const std::string output = "output." + st.name;
+  // Older snapshots always wrote hdr=0 even if KScreen did not report HDR.
+  const bool verifyHdr = st.hdr || st.hdrReported || current->hdrReported;
+  const char *policy = vrrPolicy(st.vrr);
+  bool submitted = false;
+  if (!sinGeometria) {
+    std::ostringstream geometry;
+    if (!matchesGeometry(st, *current)) {
+      const int mode = st.modeRes.empty() && !modeName(*current, st.modeIndex).empty()
+                           ? st.modeIndex : modeNumber(*current, st.modeRes);
+      if (mode < 0) return fail("The saved mode is unavailable on " + st.name);
+      geometry << output << ".mode." << mode << " " << output << ".scale." << st.scale << " ";
+      if (const char *rot = rotationWord(st.rotation)) geometry << output << ".rotation." << rot << " ";
+    }
+    const Placement origin{st.name, st.x, st.y};
+    if (st.geom && !matchesPosition(origin, current)) geometry << output << ".position." << st.x << "," << st.y << " ";
+    if (otras)
+      for (const Placement &q : *otras) {
+        const auto *other = activeOutput(outputs, q.name);
+        if (other && !matchesPosition(q, other))
+          geometry << "output." << q.name << ".position." << q.x << "," << q.y << " ";
+      }
+    const std::string args = geometry.str();
+    if (!args.empty()) {
+      if (!apply("display geometry", args)) return false;
+      submitted = true;
+    }
+  }
+  if (verifyHdr && current->hdr != st.hdr) {
+    if (!apply("HDR", output + (st.hdr ? ".hdr.enable" : ".hdr.disable"))) return false;
+    submitted = true;
+  }
+  if (policy && current->vrr != st.vrr) {
+    if (!apply("adaptive sync", output + ".vrrpolicy." + policy)) return false;
+    submitted = true;
+  }
+
+  auto mismatch = [&](const std::vector<PanelState> &reported) -> std::string {
+    const auto *actual = activeOutput(reported, st.name);
+    if (!actual) return "KScreen did not report an active output named " + st.name;
+    if (!sinGeometria && !matchesGeometry(st, *actual))
+      return "KScreen did not confirm the saved mode, scale and rotation on " + st.name;
+    if (!sinGeometria && st.geom && !matchesPosition({st.name, st.x, st.y}, actual))
+      return "KScreen did not confirm the saved position of " + st.name;
+    if (!sinGeometria && otras)
+      for (const Placement &q : *otras)
+        if (!matchesPosition(q, activeOutput(reported, q.name)))
+          return "KScreen did not confirm the saved position of " + q.name;
+    if (verifyHdr && (!actual->hdrReported || actual->hdr != st.hdr))
+      return "KScreen did not confirm the saved HDR setting on " + st.name;
+    if (policy && actual->vrr != st.vrr)
+      return "KScreen did not confirm the saved adaptive sync policy on " + st.name;
+    return {};
+  };
+  if (!submitted) {
+    const std::string reason = mismatch(outputs);
+    return reason.empty() ? finish() : fail(reason);
+  }
+  // KScreen can acknowledge a request before the new output state is visible.
+  std::string reason;
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    if (attempt) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    reason = mismatch(readOutputs());
+    if (reason.empty()) return finish();
+  }
+  return fail(reason);
 }
 
 /* ------------- snapshot on disk (in case the program dies half way) ------------- */
@@ -378,19 +519,25 @@ bool Panel::saveSnapshot(const PanelState &st, std::string *path, std::string *e
   std::string p = snapshotPath();
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
-  std::ofstream os(p, std::ios::trunc);
-  if (!os) {
-    if (err) *err = "no se pudo escribir " + p;
+  const auto lock = lockSnapshot();
+  if (!lock) {
+    if (err) *err = "Could not lock the display snapshot";
     return false;
   }
-  char num[32];
-  std::snprintf(num, sizeof(num), "%g", st.scale);
+  std::string staged = p + ".XXXXXX";
+  const int fd = ::mkstemp(staged.data());
+  if (fd < 0) {
+    if (err) *err = "Could not create a display snapshot: " + std::string(std::strerror(errno));
+    return false;
+  }
+  std::ostringstream os;
   os << "output=" << st.name << "\n"
      << "mode=" << st.modeIndex << " " << st.modeRes << "\n"
-     << "scale=" << num << "\n"
+     << "scale=" << std::setprecision(std::numeric_limits<double>::max_digits10) << st.scale << "\n"
      << "rotation=" << st.rotation << "\n"
      << "vrr=" << st.vrr << "\n"
-     << "hdr=" << (st.hdr ? 1 : 0) << "\n";
+     << "hdr=" << (st.hdr ? 1 : 0) << "\n"
+     << "hdr-reported=" << (st.hdrReported ? 1 : 0) << "\n";
   if (st.geom) {
     char sitio[32];
     std::snprintf(sitio, sizeof(sitio), "%d,%d %dx%d", st.x, st.y, st.w, st.h);
@@ -401,7 +548,24 @@ bool Panel::saveSnapshot(const PanelState &st, std::string *path, std::string *e
   if (otras)
     for (const Placement &q : *otras)
       os << "otra=" << q.name << " " << q.x << "," << q.y << "\n";
-  os.close();
+  const std::string record = os.str();
+  FILE *file = ::fdopen(fd, "w");
+  const bool written = file && std::fwrite(record.data(), 1, record.size(), file) == record.size();
+  const bool closed = file ? std::fclose(file) == 0 : (::close(fd), false);
+  if (!written || !closed) {
+    ::unlink(staged.c_str());
+    if (err) *err = "Could not write the display snapshot";
+    return false;
+  }
+  // Publish the whole snapshot without replacing a pending recovery record, even when two callers try to save.
+  const bool saved = ::link(staged.c_str(), p.c_str()) == 0;
+  const int status = errno;
+  ::unlink(staged.c_str());
+  if (!saved) {
+    if (err) *err = status == EEXIST ? "A display snapshot still needs confirmation. Use spatialhub ctl panel restore." :
+        "Could not save the display snapshot: " + std::string(std::strerror(status));
+    return false;
+  }
   if (path) *path = p;
   return true;
 }
@@ -434,6 +598,8 @@ bool Panel::loadSnapshot(PanelState &st, std::string *path, std::string *err, st
       st.vrr = val;
     else if (key == "hdr")
       st.hdr = val == "1";
+    else if (key == "hdr-reported")
+      st.hdrReported = val == "1";
     else if (key == "geometry") {
       int gx = 0, gy = 0, gw = 0, gh = 0;
       char coma = 0, equis = 0;
@@ -458,14 +624,6 @@ bool Panel::loadSnapshot(PanelState &st, std::string *path, std::string *err, st
     return false;
   }
   return true;
-}
-
-bool Panel::clearSnapshot(std::string *path) {
-  std::string p = snapshotPath();
-  if (path) *path = p;
-  std::error_code ec;
-  std::filesystem::remove(std::filesystem::path(p), ec);
-  return !ec;
 }
 
 std::string Panel::resolveOutput(const std::string &want, const std::vector<PanelState> *snapshot) {

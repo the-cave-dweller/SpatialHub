@@ -524,11 +524,15 @@ static PasoFijo g_paso;       /* (v1.18) and its clock: the film's frames, at a 
 struct PeliHz {
   bool puesto = false;
   std::string salida;
-  int modoAntes = -1;    /* -1: it was already in that mode, there is nothing to give back */
+  std::string originalMode;
   double hz = 0.0, hzAntes = 0.0;
 };
 static PeliHz g_peliHz;
 static bool peliHzPoner(const std::string &salidaPedida, double fps, std::string &dicho) {
+  if (!g_peliHz.originalMode.empty()) {
+    dicho = "The previous movie refresh rate still needs restoration";
+    return false;
+  }
   if (const char *e = entornoOdyssey("ODYSSEYVK_PELI_HZ"); e && (e[0] == '0' || e[0] == 'n')) return dicho = "apagado con ODYSSEYVK_PELI_HZ", false;
   const std::string salida = salidaPedida.empty() ? Panel::resolveOutput("") : salidaPedida;
   PanelState st;
@@ -541,22 +545,34 @@ static bool peliHzPoner(const std::string &salidaPedida, double fps, std::string
   g_peliHz = PeliHz{};
   g_peliHz.salida = salida, g_peliHz.hz = hz, g_peliHz.hzAntes = arroba == std::string::npos ? 0.0 : std::atof(st.modeRes.c_str() + arroba + 1);
   if (modo != st.modeIndex) {
+    g_peliHz.originalMode = st.modeRes;
     if (!Panel::soloModo(salida, modo, &err)) return dicho = "kscreen-doctor no quiso cambiar el modo: " + err, false;
-    g_peliHz.modoAntes = st.modeIndex;
   }
   g_peliHz.puesto = true;
   dicho = salida + " de " + st.modeRes + " a " + Panel::modeName(st, modo) + (modo == st.modeIndex ? " (ya estaba)" : "");
   return true;
 }
-static void peliHzQuitar() {
-  if (!g_peliHz.puesto) return;
-  if (g_peliHz.modoAntes >= 0) {
+static bool peliHzQuitar() {
+  g_peliHz.puesto = false;
+  if (!g_peliHz.originalMode.empty()) {
+    PanelState display;
     std::string err;
-    const bool bien = Panel::soloModo(g_peliHz.salida, g_peliHz.modoAntes, &err);
-    std::printf("[pelicula] el monitor %s vuelve a %.2f Hz%s\n", g_peliHz.salida.c_str(), g_peliHz.hzAntes, bien ? "" : (": NO se pudo (" + err + ")").c_str());
-    std::fflush(stdout);
+    const auto &output = g_peliHz.salida;
+    const auto &savedMode = g_peliHz.originalMode;
+    bool restored = Panel::query(output, display, &err);
+    if (restored && display.modeRes != savedMode) {
+      restored = Panel::soloModo(output, Panel::modeNumber(display, savedMode), &err) &&
+                 Panel::query(output, display, &err) && display.modeRes == savedMode;
+    }
+    if (!restored) {
+      std::fprintf(stderr, "[pelicula] KScreen did not confirm the saved mode %s on %s%s%s\n",
+                   savedMode.c_str(), output.c_str(), err.empty() ? "" : ": ", err.c_str());
+      return false;
+    }
+    std::printf("[pelicula] Restored %s on %s\n", savedMode.c_str(), output.c_str());
   }
   g_peliHz = PeliHz{};
+  return true;
 }
 /* (v1.71) ShaderBeam by itself, over a video: the monitor's rate. Rodolfo: «Sigue con los Hz». Which one and when, haz_clock.h (modeFor,
    RateKeeper); here it is put and given back, with kscreen-doctor on another thread: each order takes tenths of a second and the beam paints
@@ -656,8 +672,8 @@ static double exactHz(int hz) {
 }
 /* everything the viewer changed in the monitor's mode. False if something could not be given back */
 static bool monitorHzBack() {
-  peliHzQuitar();
-  return beamHzBack();
+  const bool movieRestored = peliHzQuitar();
+  return beamHzBack() && movieRestored;
 }
 /* each turn: the order under way and, if it is time, the next one. `may`: the beam goes by itself over a video and is allowed to change it ·
    `frames`: the ones that come out, at their pace (0 = not known now). It says in `*hz` the monitor's, and in `*said` what to tell the user */
@@ -6894,6 +6910,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       ui.entregada = false;
       borrarEntregada();
       rig.bringUp(opts, deferOptics);
+      if (rig.blocked()) break;
       glfwGetFramebufferSize(win, &fbW, &fbH);
       ui.fbW = fbW;
       ui.fbH = fbH;
@@ -7069,6 +7086,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (panelApagado) {
           panelApagado = false;
           rig.bringUp(opts, deferOptics);
+          if (rig.blocked()) break;
         }
         std::printf("[ventana] de vuelta: lienzo %dx%d en %s, intercambio y captura rehechos\n", fbW, fbH,
                     mon ? glfwGetMonitorName(mon) : "la ventana");
@@ -10741,8 +10759,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         std::fflush(stdout);
       } else if (g_peliHz.puesto && !(ui.peliHz && ui.peli)) {
-        if (g_peliHz.hzAntes > 1.0) hz = (int)std::lround(g_peliHz.hzAntes);
-        peliHzQuitar();
+        const double hzBeforeMovie = g_peliHz.hzAntes;
+        if (peliHzQuitar() && hzBeforeMovie > 1.0) hz = (int)std::lround(hzBeforeMovie);
       }
       sp.peliHz = g_peliHz.puesto ? (int)std::lround(g_peliHz.hz) : 0;
       /* (v1.18) and the frames, at a fixed pace (paso.h): while the video goes at a film's pace. ODYSSEYVK_PELI_PASO=0

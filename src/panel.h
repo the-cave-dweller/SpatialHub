@@ -33,10 +33,12 @@ struct PanelState {
   std::string modeRes;            /* e.g. "3840x2160@164.98" */
   std::vector<std::pair<int, std::string>> modes; /* index -> "3840x2160@60.00" */
   double scale = 1.0;
+  bool scaleReported = false;
   int rotation = RotUnknown;      /* see PanelRotation */
   int priority = 0;              /* KScreen: 1 is the primary output */
   std::string vrr;                /* "Always" | "Automatic" | "Never" | "incapable" | "" */
   bool hdr = false;
+  bool hdrReported = false;
   /* Logical positions on the desktop (the ones `kscreen-doctor -o` prints under `Geometry:`). They matter because when the
      panel goes to scale 1 its logical area grows 1.5 times and gets on top of the monitor next to it: that shared strip is
      the one that looks duplicated. */
@@ -75,13 +77,11 @@ public:
   static bool apply(const std::string &out, int modeIndex, double scale, int rotation, bool disableHdr,
                     std::string *err = nullptr, bool dryRun = false,
                     const std::vector<Placement> *movidas = nullptr, bool sinGeometria = false);
-  /* `sinGeometria` (v0.76): mode, scale, rotation and positions are not sent (they already are as needed); only what does
-     not change the desktop's size: HDR and adaptive sync. */
   /* (v1.18) Only that output's mode (the Hz): neither scale, position, HDR nor sync. "Movie Mode" sets the monitor to
      119.88 Hz this way and restores it */
   static bool soloModo(const std::string &out, int modeIndex, std::string *err = nullptr);
-  /* (v1.71) the mode is looked up by its name: kscreen's numbers run over all the monitors and change if another one goes away. False, with
-     nothing sent, if the output is not there */
+  // Confirm the saved settings by reading them back before removing the snapshot. Resolve the saved mode by name when available.
+  // With sinGeometria, the viewer only owns HDR and adaptive sync.
   static bool restore(const PanelState &st, std::string *err = nullptr,
                       const std::vector<Placement> *otras = nullptr, bool sinGeometria = false);
   /* The word kscreen-doctor accepts; nullptr if the value is not recognised. */
@@ -93,7 +93,6 @@ public:
                            const std::vector<Placement> *otras = nullptr);
   static bool loadSnapshot(PanelState &st, std::string *path = nullptr, std::string *err = nullptr,
                            std::vector<Placement> *otras = nullptr);
-  static bool clearSnapshot(std::string *path = nullptr);
   /* (v1.71) the rate ShaderBeam has put on that output, noted before putting it and deleted when the monitor has its own back: who finds the
      monitor like that afterwards knows it is not the user's choice */
   static void noteRate(const std::string &out, const std::string &mode);

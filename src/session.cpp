@@ -18,6 +18,7 @@ static const char *rotW(int r) {
 }
 
 void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
+  panelSetupFailed_ = false;
   ambiguousDevices_ = !o.noLens && pantallas::ambiguousLens(o.output, pantallas::lista());
   if (ambiguousDevices_) {
     std::fprintf(stderr, "[panel] Cannot select the correct lens among identical 3D outputs\n");
@@ -115,7 +116,9 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
           if (residual) {
             st = stale;  /* the user's real state is the saved one, not the one seen now */
           } else if (!Panel::saveSnapshot(st, &snapPath, &err, movidas.empty() ? nullptr : &originales)) {
-            std::fprintf(stderr, "[aviso] %s\n", err.c_str());
+            std::fprintf(stderr, "[panel] %s\n", err.c_str());
+            panelSetupFailed_ = true;
+            return;
           }
           /* HDR in 3D: the desktop's is always respected (experimental branch, 26 Nov). Up to v0.71 it was turned off on
              entering (with HDR the compositor mixes the channels and in the weave a point's three subpixels may belong to
@@ -144,8 +147,9 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
               usleep(400000); /* let KWin settle before creating the window */
             }
           } else {
-            std::fprintf(stderr, "[aviso] no se pudo cambiar el modo: %s\n", err.c_str());
-            Panel::clearSnapshot();
+            std::fprintf(stderr, "[panel] Could not set the 3D mode: %s. The display snapshot is still saved.\n", err.c_str());
+            panelSetupFailed_ = true;
+            return;
           }
         }
         if (!st.vrr.empty() && st.vrr != "Never") {
@@ -312,7 +316,6 @@ void Rig::shutDown() {
   if (panelApplied) {
     std::string err;
     if (Panel::restore(saved, &err, otras.empty() ? nullptr : &otras, panelSinGeometria && !rateOwed)) {
-      Panel::clearRate();
       if (panelSinGeometria && !rateOwed)
         std::printf("[panel] el modo y la escala no se tocaron: nada que devolver (solo HDR y sincronizacion, si cambiaron)\n");
       else
@@ -320,11 +323,9 @@ void Rig::shutDown() {
                   saved.scale, rotW(saved.rotation));
       for (const Placement &q : otras)
         std::printf("[panel] %s devuelta a %d,%d\n", q.name.c_str(), q.x, q.y);
-      Panel::clearSnapshot();
     } else {
       std::fprintf(stderr, "[aviso] no se pudo restaurar el panel: %s\n", err.c_str());
-      std::fprintf(stderr, "[aviso] el estado guardado sigue en ~/.local/state/odysseyvk/panel.state: "
-                           "recuperelo con `odysseyvk ctl panel restore`\n");
+      std::fprintf(stderr, "[panel] The display snapshot is still saved. Retry with `spatialhub ctl panel restore`.\n");
     }
     panelApplied = false;
     rateOwed = false;
