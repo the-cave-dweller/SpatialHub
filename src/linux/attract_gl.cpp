@@ -62,14 +62,25 @@ precision highp float;
 in vec2 vAt;
 in vec2 vScreen;
 out vec4 o;
-uniform int uWhat;         // 0 background, 1 card, 2 its reflection, 3 text
+uniform int uWhat;         // 0 background, 1 card, 2 its reflection, 3 text, 4 launcher floor, 5 launcher sleeve, 6 launcher reflection
 uniform sampler2D uTex;
 uniform vec2 uCard, uScreen;
-uniform vec3 uGlow;
+uniform vec3 uGlow, uAccent;
 uniform float uLight, uAlpha, uTime, uFront;
 float box(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
 float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 void main() {
+  if (uWhat == 4) {
+    vec2 p = vScreen;
+    // Diffuse light behind the covers and a shallow pool at the foot of the artwork.
+    float wall = max(0.0, 1.0 - dot(p * vec2(0.71, 0.89), p * vec2(0.71, 0.89)));
+    vec2 pool = vec2(p.x * 1.18, (p.y - 0.39 + 0.16 * p.x * p.x) * 4.6);
+    vec3 c = vec3(0.021, 0.025, 0.032) + uAccent * (0.023 + 0.085 * wall * wall);
+    c += mix(uAccent, uGlow, 0.65) * 0.28 * exp(-dot(pool, pool));
+    c += (noise(gl_FragCoord.xy) - 0.5) / 255.0;
+    o = vec4(c * uAlpha, uAlpha);
+    return;
+  }
   if (uWhat == 0) {
     vec2 p = vScreen;                      // -1 to 1, y downwards
     vec3 c = mix(vec3(0.010, 0.012, 0.030), vec3(0.026, 0.022, 0.070), smoothstep(1.2, -0.4, length(p * vec2(0.7, 1.0))));
@@ -90,14 +101,30 @@ void main() {
   float s = box(vAt, uCard * 0.5, r), px = max(fwidth(s), 1e-4);
   float in_ = clamp(0.5 - s / px, 0.0, 1.0);
   vec2 uv = clamp(vAt / uCard + 0.5, 0.0, 1.0);
-  vec3 c = texture(uTex, uv, uWhat == 2 ? 2.5 : 0.0).rgb;
-  if (uWhat == 2) {
+  bool mirror = uWhat == 2 || uWhat == 6;
+  vec3 c = texture(uTex, uv, mirror ? 2.5 : 0.0).rgb;
+  if (mirror) {
     float down = 1.0 - uv.y;               // the mirror's nearest edge is the card's bottom
     float a = in_ * 0.30 * exp(-down * 4.2) * uAlpha;
+    if (uWhat == 6) a *= 1.30 * (1.0 - smoothstep(0.06, 0.46, down));
     o = vec4(c * uLight * a, a);
     return;
   }
-  float sweep = fract(uTime * 0.085) * 3.2 - 1.1, band = exp(-pow((uv.x * 0.8 + uv.y * 0.35 - sweep) * 7.0, 2.0));
+  float sweep = fract(uTime * 0.085) * 3.2 - 1.1;
+  float offset = (uv.x * 0.8 + uv.y * 0.35 - sweep) * 7.0;
+  float band = exp(-offset * offset);
+  if (uWhat == 5) {
+    // Keep the bright lip thin, with a short falloff outside the artwork.
+    float edge = clamp(1.3 - abs(s / px), 0.0, 1.0);
+    vec3 lip = mix(uGlow, vec3(1.0), 0.28);
+    float falloff = max(0.0, 1.0 - max(s, 0.0) / max(3.0, uCard.x * 0.04));
+    float halo = (1.0 - in_) * falloff * falloff * (0.21 + 0.21 * uFront);
+    float a = max(in_, edge) * uAlpha;
+    vec3 art = c * uLight + vec3(0.040) * band * uFront;
+    vec3 rgb = mix(art, lip * uLight, edge * 0.85) * a;
+    o = vec4(rgb + uGlow * uLight * halo * uAlpha, a);
+    return;
+  }
   c = c * uLight + vec3(0.13) * band * uFront;
   float rim = exp(-pow(s / (uCard.x * 0.0065), 2.0)), halo = exp(-max(s, 0.0) / (uCard.x * 0.055)) * (1.0 - in_);
   vec3 neon = mix(uGlow, vec3(1.0), 0.25 * rim);
@@ -127,7 +154,7 @@ struct AttractGl::Impl {
   GLuint label = 0;     /* (1.98) the name of the carousel's front cover */
   int labW = 0, labH = 0;
   GLint at(const char *n) const { return glGetUniformLocation(prog, n); }
-  GLint uScreen = -1, uCentre = -1, uCard = -1, uMore = -1, uYaw = -1, uPitch = -1, uMirror = -1, uFar = -1, uWhat = -1, uGlow = -1, uLight = -1, uAlpha = -1, uTime = -1, uFront = -1;
+  GLint uScreen = -1, uCentre = -1, uCard = -1, uMore = -1, uYaw = -1, uPitch = -1, uMirror = -1, uFar = -1, uWhat = -1, uGlow = -1, uLight = -1, uAlpha = -1, uTime = -1, uFront = -1, uAccent = -1;
   ~Impl() {
     if (dpy != EGL_NO_DISPLAY) {
       if (ctx != EGL_NO_CONTEXT && surf != EGL_NO_SURFACE && eglMakeCurrent(dpy, surf, surf, ctx)) {
@@ -189,6 +216,7 @@ bool AttractGl::open(wl_display *dpy, wl_surface *surf, int w, int h, const std:
   if (!ok) return (err && err->empty() && (*err = "the shaders do not link", true)), false;
   s.uScreen = s.at("uScreen"), s.uCentre = s.at("uCentre"), s.uCard = s.at("uCard"), s.uMore = s.at("uMore"), s.uYaw = s.at("uYaw"), s.uPitch = s.at("uPitch"), s.uMirror = s.at("uMirror");
   s.uFar = s.at("uFar"), s.uWhat = s.at("uWhat"), s.uGlow = s.at("uGlow"), s.uLight = s.at("uLight"), s.uAlpha = s.at("uAlpha"), s.uTime = s.at("uTime"), s.uFront = s.at("uFront");
+  s.uAccent = s.at("uAccent");
   glGenVertexArrays(1, &s.vao);
   for (const Cover &c : covers) {
     if (c.w < 16 || c.h < 16 || c.rgba.size() < (size_t)c.w * c.h * 4u || (int)s.tex.size() >= attract::kMost) continue;
@@ -245,7 +273,9 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
     for (int c = 0; c < 3; c++) light[c] += (float)near * s.tex[(size_t)k].glow[c];
   }
   if (s.caption && n == 0) light[0] = 0.28f, light[1] = 0.46f, light[2] = 1.0f;   /* without a cover, the program's blue */
-  glUniform1i(s.uWhat, 0);
+  const bool launcher = steered_ && !s.caption;
+  if (launcher) glUniform3fv(s.uAccent, 1, accent_);
+  glUniform1i(s.uWhat, launcher ? 4 : 0);
   glUniform1f(s.uFar, 0.0f);
   glUniform3fv(s.uGlow, 1, light);
   glUniform1f(s.uAlpha, (float)attract::smooth(amount * 1.6));
@@ -262,7 +292,10 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
   for (int pass = 2; pass >= 1; pass--)
     for (const auto &it : order) {
       const Impl::Tex &tx = s.tex[(size_t)it.second];
-      const attract::Pose ring = s.caption ? now.cover : attract::onRing(it.first, s.w, s.h, n, t);
+      attract::Pose ring;
+      if (launcher) ring = attract::inLauncher(it.first, s.w, s.h, n, t);
+      else if (s.caption) ring = now.cover;
+      else ring = attract::onRing(it.first, s.w, s.h, n, t);
       attract::Pose from = tx.grid;
       if (!tx.inGrid) from = ring, from.alpha = 0.0, from.z -= 0.5 * s.h, from.y += 0.10 * s.h;
       attract::Pose p = attract::between(from, ring, amount, it.first);
@@ -270,8 +303,8 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
       attract::towardsHead(p, pitch, headX_ * amount, headY_ * amount, s.h);
       attract::keepFront(p, s.h);
       if (p.alpha <= 0.002 || p.z > 0.8 * far) continue;
-      const float ch = (float)p.h, cw = ch * 2.0f / 3.0f, glow = cw * 0.22f;
-      glUniform1i(s.uWhat, pass);
+      const float ch = (float)p.h, cw = ch * 2.0f / 3.0f, glow = launcher ? std::max(3.0f, cw * 0.04f) : cw * 0.22f;
+      glUniform1i(s.uWhat, launcher ? pass + 4 : pass);
       glUniform2f(s.uCard, cw, ch);
       glUniform1f(s.uYaw, (float)p.yaw);
       glUniform1f(s.uPitch, (float)(pass == 2 ? -pitch : pitch));
@@ -283,7 +316,9 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
         glUniform1f(s.uMirror, 1.0f);
         glUniform4f(s.uMore, 0.0f, 0.0f, 0.0f, 0.0f);
         glUniform1f(s.uAlpha, (float)(p.alpha * attract::smooth(2.0 * amount - 1.0)));
-        glUniform3f(s.uCentre, (float)p.x, (float)(2.0 * floorY - p.y), (float)p.z);
+        // Mirror about this posed sleeve's lower edge so the two share depth even at full head tilt.
+        const double floor = launcher ? p.y + 0.5 * p.h * std::cos(pitch) : floorY;
+        glUniform3f(s.uCentre, (float)p.x, (float)(2.0 * floor - p.y), (float)p.z);
       } else {
         glUniform1f(s.uMirror, 0.0f);
         glUniform4f(s.uMore, glow, glow, glow, glow);
@@ -305,14 +340,14 @@ bool AttractGl::draw(double amount, double t, std::string *err, bool show) {
     glBindTexture(GL_TEXTURE_2D, s.caption);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   }
-  if (s.label && steered_ && !s.caption) {   /* (1.98) the carousel's: the name, centred under the front cover */
-    const attract::Pose front = attract::onRing(0.0, s.w, s.h, n, t);
+  if (s.label && launcher) {   /* (1.98) the carousel's: the name, centred under the front cover */
     glUniform1i(s.uWhat, 3);
     glUniform2f(s.uCard, (float)s.labW, (float)s.labH);
     glUniform4f(s.uMore, 0.0f, 0.0f, 0.0f, 0.0f);
     glUniform1f(s.uYaw, 0.0f), glUniform1f(s.uPitch, 0.0f), glUniform1f(s.uMirror, 0.0f);
     glUniform1f(s.uAlpha, (float)attract::smooth(2.0 * amount - 1.0));
-    const double top = front.y + 0.5 * front.h + 0.03 * s.h;
+    // Reserve room for a wrapped title and keep its baseline steady as the covers turn.
+    const double top = std::min(0.325 * s.h, 0.48 * s.h - s.labH);
     const double cx = std::floor(0.5 * s.w - 0.5 * s.labW + 0.5) + 0.5 * s.labW - 0.5 * s.w, cy = std::floor(0.5 * s.h + top + 0.5) + 0.5 * s.labH - 0.5 * s.h;
     glUniform3f(s.uCentre, (float)cx, (float)cy, 0.0f);
     glBindTexture(GL_TEXTURE_2D, s.label);
