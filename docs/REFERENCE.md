@@ -603,8 +603,8 @@ Keys (they also work while the video or game has the keyboard):
 | Keys | What |
 |---|---|
 | `Ctrl+Shift+1` | 3D on / off |
-| `Ctrl+Shift+3` / `4` | 3D depth down / up |
-| `Ctrl+Shift+5` / `6` | 3D pop-out down / up |
+| Configurable in Settings | 3D depth down / up |
+| Configurable in Settings | 3D pop-out down / up |
 | `Ctrl+Shift+F1` | hide / show the pill |
 | `Insert` (over a game) | hide / show the pill |
 | `Delete` (over a game) | depth: DLSS or the chosen model |

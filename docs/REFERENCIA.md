@@ -616,8 +616,8 @@ Teclas (valen aunque el teclado lo tenga el vídeo o el juego):
 | Teclas | Qué |
 |---|---|
 | `Ctrl+Shift+1` | 3D sí / no |
-| `Ctrl+Shift+3` / `4` | menos / más profundidad |
-| `Ctrl+Shift+5` / `6` | menos / más salida |
+| Configurable en Ajustes | menos / más profundidad |
+| Configurable en Ajustes | menos / más salida |
 | `Ctrl+Shift+F1` | ocultar / mostrar la pastilla |
 | `Insert` (sobre un juego) | ocultar / mostrar la pastilla |
 | `Supr` (sobre un juego) | profundidad: DLSS o el modelo elegido |

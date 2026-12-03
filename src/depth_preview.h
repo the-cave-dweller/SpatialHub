@@ -1,7 +1,8 @@
 #pragma once
 
+#include "wm.h"
+
 #include <memory>
-#include <string>
 
 class DesktopDepthPreview {
 public:
@@ -11,7 +12,7 @@ public:
   bool visible() const;
   void toggle();
   void hide();
-  void step(const std::string &window, const std::string &output, const std::string &model, int gpu);
+  void step(const WindowMonitor::Salida &output);
 
 private:
   struct Impl;

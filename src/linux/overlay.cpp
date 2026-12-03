@@ -1043,7 +1043,8 @@ struct Overlay::Impl {
     if (!surf || !comp) return;
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     const double e = escala > 0.25 ? escala : 1.0;
-    const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible;
+    const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || hud.state().desktopDepthView ||
+                         hud.state().padGameHints;
     int caja[4] = {0, 0, 0, 0};
     if (!passive && tarjetaPuesta && hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
       caja[0] = (int)std::floor((ax - (float)ox) / e);
@@ -1384,7 +1385,7 @@ struct Overlay::Impl {
     /* The settings panel goes in the centre and its canvas is exactly its box; the card goes in the corner and its canvas
        reaches the screen's edge (what follows). */
     const bool esPanel = hud.state().panel;
-    const bool cropped = esPanel || hud.state().padLauncher.visible;
+    const bool cropped = esPanel;
     const int nAncho = (int)std::lround(cropped ? aw : (float)anchoE - ax);
     const int nAlto = (int)std::lround(cropped ? ah : (float)altoE - ay);
     if (nAncho < 16 || nAlto < 16) return false;
@@ -2417,8 +2418,9 @@ int Overlay::waitAndDispatch(int ms) {
 void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   if (!available()) return;
   Impl &s = *d;
-  const bool centered = s.hud.state().padLauncher.visible;
-  const bool passive = !s.hud.state().passiveNotice.empty() || centered;
+  const bool launcher = s.hud.state().padLauncher.visible;
+  const bool fullDepth = s.hud.state().desktopDepthView;
+  const bool passive = !s.hud.state().passiveNotice.empty() || launcher || fullDepth || s.hud.state().padGameHints;
   s.titulo = titulo;
   s.cuerpo = cuerpo;
   s.hud.state().ask = !passive;
@@ -2452,8 +2454,9 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
                 s.supAncho, s.supAlto);
 
   if (!s.layer) {
+    const uint32_t depthLayer = fullDepth ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
     s.layer = zwlr_layer_shell_v1_get_layer_surface(s.shell, s.surf, s.elegido ? s.elegido->obj : nullptr,
-                                                    ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "odysseyvk");
+                                                    depthLayer, "odysseyvk");
     if (!s.layer) {
       d->aviso = "el compositor rechazó la capa superpuesta";
       return;
@@ -2461,11 +2464,11 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
     zwlr_layer_surface_v1_add_listener(s.layer, &Impl::layerListener, d.get());
     s.capaEn = s.elegido ? s.elegido->obj : nullptr;
   }
-  zwlr_layer_surface_v1_set_anchor(s.layer, centered ? 0 : ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                                           ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+  zwlr_layer_surface_v1_set_anchor(s.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
   zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
-  /* Passive cards and controller hints respect the panels' reserved space. */
-  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !centered && (passive || s.hud.state().padDeskHints || s.hud.state().compactDepthCard) ? 0 : -1);
+  /* Let KWin place the launcher above any reserved space, like the controller hints. */
+  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !fullDepth &&
+      (passive || s.hud.state().padDeskHints || s.hud.state().compactDepthCard) ? 0 : -1);
   if (passive) zwlr_layer_surface_v1_set_keyboard_interactivity(s.layer, 0);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
 #ifdef HAVE_FRACTIONAL_SCALE
@@ -2487,11 +2490,19 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 
 Hud &Overlay::hud() { return d->hud; }
 
-void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed) {
+void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed, bool game) {
   if (!d) return;
-  d->hud.state().padDeskHints = true, d->hud.state().padDeskKeyboard = keyboard, d->hud.state().padDeskKeyboardUp = keyboardUp;
+  const bool sameGameGuide = game && askVisible() && d->hud.state().padGameHints;
+  d->hud.state().padGameHints = game;
+  d->hud.state().padDeskHints = !game;
+  d->hud.state().padDeskKeyboard = keyboard;
+  d->hud.state().padDeskKeyboardUp = keyboardUp;
   d->hud.state().padDeskVideo = video;
   d->hud.state().padGuideCollapsed = collapsed;
+  if (sameGameGuide) {
+    d->pintar();
+    return;
+  }
   showAsk(std::string(), std::string());
   d->hud.state().ask = false;   /* the card's buttons are not there: nothing is clicked in it */
   d->pintar();

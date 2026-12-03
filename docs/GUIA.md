@@ -224,8 +224,8 @@ odysseyvk capture3d --uuid '<id>' --conver --red auto # (desde la 1.18) lo pesad
   que ni siquiera en CPU se corta el vídeo.
 
 Se ve en el registro: `[conversor] video normal a 3D encendido con NVIDIA`; una estimación tarda
-~9 ms en una RTX 4090. La fuerza del relieve la siguen moviendo **3D Salida** (`Ctrl+Shift+5/6`) y
-la profundidad base **3D Profundidad** (`Ctrl+Shift+3/4`), igual que con vídeo estéreo.
+~9 ms en una RTX 4090. La fuerza del relieve la siguen moviendo **3D Salida** y
+la profundidad base **3D Profundidad**, igual que con vídeo estéreo.
 
 ### Cantos finos: el borde de cada objeto en su sitio (desde v0.89)
 
@@ -337,8 +337,8 @@ panel y la red metan ruido.
 | `8` | reiniciar el ajuste a los valores nominales (las rampas vuelven a lo de `serve.conf`) |
 | `Ctrl+Shift+1` | 3D puesto / apagado (igual que el Odyssey 3D Hub oficial). **Desde la v0.75 los `Ctrl+Shift+1…8` y `Ctrl+Shift+F1` son atajos globales del escritorio** (KDE): valen aunque el teclado lo tenga el vídeo o un juego. Solo están activos mientras hay una sesión 3D; se cambian en Ajustes del sistema → Atajos → «OdysseyVK»; `atajos_globales = no` en `serve.conf` los quita; `odysseyvk ctl atajos probar` los comprueba sin teclado |
 | `Ctrl+Shift+F1` | ocultar / mostrar la pastilla de la interfaz (no libera el ratón: para eso es `Tab`). Ocultada, vuelve sola en cuanto el puntero entra en el rincón derecho de arriba de su sitio de siempre. Sigue valiendo `Ctrl+Shift+2`; si el teclado lo tiene otra ventana a pantalla completa, `odysseyvk ctl capa ocultar` hace lo mismo por fichero |
-| `Ctrl+Shift+3` `4` | bajan / suben **3D Profundidad** (0–100) |
-| `Ctrl+Shift+5` `6` | bajan / suben **3D Salida** (−50…+50) |
+| Configurable en Ajustes | bajan / suben **3D Profundidad** (0–100) |
+| Configurable en Ajustes | bajan / suben **3D Salida** (−50…+50) |
 | `Ctrl+Shift+7` `8` | achican / agrandan la pastilla (0,5× … 3×, útil al pasar del escritorio al modo 3D) |
 | `--ui-escala X` | arrancar la pastilla ya con ese tamaño (`1` pequeña, `2` grande; por defecto 2 en 4K) |
 | `espacio`, `-`, `=`, `[`, `]` | pausa, ±5 s, cuadro a cuadro (en `play`) |
@@ -406,7 +406,7 @@ la lente mal ajustado. La prueba en marcha: con `RePag`/`SavPg` el periodo **no*
 (bajar la pendiente del filtro) baja mucho, porque las armónicas pasan del 134 % de la fundamental
 a ~27 % con pendiente 3.
 
-**2. Que no se vayan con `Ctrl+Shift+5` no significa que no sea el relieve.** Con `3D Salida` en
+**2. Al reducir 3D Salida todavía puede quedar relieve.** Con `3D Salida` en
 0 la ganancia no es 0: `gananciaRelieve(0) = 0,00104`, o sea **4,0 px de separación entre ojos**
 (dos periodos y medio de la lente). Mientras las dos vistas no sean idénticas del todo, la trama
 tiene de qué hacer las rayas. Para un A/B limpio usa `relieve = 0` en `serve.conf` (deja la
@@ -652,8 +652,8 @@ desde v0.79 lleva el **tono de la tarjeta**: fondo gris casi negro y el acento m
 
 * **interruptor ON/OFF del 3D** (`Ctrl+Shift+1`): pista verde con la bola a la izquierda y `ON`, pista
   gris con la bola a la derecha y `OFF`. Se pica en cualquier punto de la pista;
-* **Profundidad** 0…100 (`Ctrl+Shift+3` / `4`) — en modo de legado se llama **Plano de apoyo**;
-* **Salida** −50…+50 (`Ctrl+Shift+5` / `6`) — acerca o aleja la imagen de la pantalla;
+* **Profundidad** 0…100 — en modo de legado se llama **Plano de apoyo**;
+* **Salida** −50…+50 — acerca o aleja la imagen de la pantalla;
 * dos **botones de solo icono**, con el dibujo de las teselas de la tarjeta. El que está puesto sale
   encendido y con filo; se pica el otro y el visor cambia de tipo de 3D sin salir del vídeo. Si la
   aplicación estaba guardada, se queda guardada con el tipo nuevo. En modo de legado no salen:

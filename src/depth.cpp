@@ -2,6 +2,7 @@
    Runtime: if the project is built without the library, init() gives notice and the converter is simply not available. */
 #include "depth.h"
 #include "profjuego.h"
+#include "rendimiento.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1093,7 +1094,7 @@ void DepthNet::profundidadSinRed(std::vector<float> &d) {
   std::vector<float> alt(plane);
   for (int y = 0; y < n; y++) {
     const float v = (float)y / (float)(n - 1);
-    const float a = 0.10f + 0.90f * std::pow(v, 1.3f);
+    const float a = rendimiento::groundDepth(v);
     for (int x = 0; x < n; x++) alt[(size_t)y * n + x] = a;
   }
   const float mezcla = mezcla_.load();

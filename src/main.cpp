@@ -4741,6 +4741,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().padGuideCollapsed = me[0] == '5';
     hud.state().padGuideBindings = padprofiles::load()[hud.state().padDeskVideo ? padprofiles::Video : padprofiles::Desktop];
   }
+  if (const char *guide = std::getenv("ODYSSEYVK_HUD_PAD_GAME_GUIDE")) {
+    hud.state().padGameHints = true;
+    hud.state().padGuideCollapsed = guide[0] == '2';
+    hud.state().ask = false;
+  }
   if (const char *depth = std::getenv("ODYSSEYVK_HUD_DEPTH_COMPACT")) {
     hud.state().compactDepthCard = true;
     if (depth[0] == '1') {
@@ -4752,6 +4757,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
     } else {
       hud.setDepthThumbnail({}, 0, 0, idioma::tr("No hay mapa de profundidad"));
     }
+  }
+  if (std::getenv("ODYSSEYVK_HUD_DESKTOP_DEPTH")) {
+    hud.state().desktopDepthView = true;
+    const std::vector<uint8_t> sample{32, 96, 160, 224};
+    hud.setDepthThumbnail(sample, 2, 2, {});
   }
   if (const char *pose = std::getenv("ODYSSEYVK_HUD_HEAD_POSE")) {
     auto &preview = hud.state().headPosePreview;
@@ -7254,7 +7264,8 @@ static int cmdEdgeSyncVigia(int argc, char **argv) {
 struct PadDesk {
   std::atomic<bool> listen{false}, mouse{false}, stop{false};
   std::atomic<bool> video{false}, gameInput{false};
-  std::atomic<int> guide{0}, gameView{0}, effects{0};
+  std::atomic<int> guide{0}, effects{0};
+  std::atomic<int> gameGuide{0};   // 0 absent, 1 open with the controller, 2 collapsed
   std::atomic<int> recall{0};
   std::atomic<int> toggleGuide{0};
   std::atomic<bool> controlsActive{false};
@@ -7305,7 +7316,7 @@ struct PadDesk {
     double nextVolume = -1.0;
     auto volume = [&](pad::Button button) { vin.tap(button == pad::RB ? KEY_VOLUMEUP : KEY_VOLUMEDOWN); };
     /* ⊙ + Y over a game: the controller is the keyboard's (taken from the game) until it hides and nothing is held */
-    bool kbGame = false;
+    bool kbGame = false, guideGrab = false;
     double kbAsked = -1.0;
     padprofiles::Profiles gamepadProfiles;
     double readGamepadProfilesAt = -1.0;
@@ -7314,6 +7325,8 @@ struct PadDesk {
     while (!stop) {
       if (!listen) {
         if (pads) pads.reset(), vin.close(), mouseWas = false, kbGame = false;
+        gameGuide = 0;
+        guideGrab = false;
         nextVolume = -1.0;
         controlsActive = false;
         gameTap.reset();
@@ -7366,7 +7379,14 @@ struct PadDesk {
       const bool keyboardOwnsInput = kb.shown() || kbGame;
       const bool videoOn = mouseOn && video && !keyboardOwnsInput;
       const bool canOpenGameHub = gameInput && !keyboardOwnsInput && !elsewhere;
-      if (!canOpenGameHub) gameTap.reset();
+      if (!canOpenGameHub) {
+        gameTap.reset();
+        gameGuide = 0;
+      }
+      if (guideGrab && gameGuide != 1 && pads->idle()) {
+        guideGrab = false;
+        if (!kbGame) pads->grab(false);
+      }
       if (!videoOn) nextVolume = -1.0;
       if (kbGame && !kb.shown() && (!kb.linked() || now - kbAsked > 1.5) && pads->idle()) {
         pads->grab(false);
@@ -7377,6 +7397,7 @@ struct PadDesk {
       for (const pad::Event &e : evs) {
         if (e.button == pad::Guide) guideDown = e.kind != pad::Event::Release;
         if (tap.step(e)) {
+          gameGuide = 0;
           guide++;
           if (kb.shown()) kb.hide();   /* the hub comes: the keyboard goes */
           continue;
@@ -7410,7 +7431,15 @@ struct PadDesk {
           lastPad = now, lastEmit = now;
           continue;
         }
-        if (canOpenGameHub && gameTap.step(e, now)) gameView++;
+        if (canOpenGameHub && gameGuide == 1) {
+          if (e.button == pad::View && e.kind == pad::Event::Release) gameGuide = 2;
+          continue;
+        }
+        if (canOpenGameHub && gameTap.step(e, now)) {
+          gameGuide = 1;
+          guideGrab = true;
+          pads->grab(true);
+        }
         if (!mouseOn) continue;
         lastPad = now, lastEmit = now;
         switch (e.button) {
@@ -7596,7 +7625,7 @@ struct PadDeskHints {
   std::string guideOutput;
   IdleWatch idleW;
   bool idleTried = false, idleOk = false, withKeyboard = false, keyboardWasUp = false, wasIdle = true, column = true, leadWas = false;
-  bool withVideo = false, collapsed = false;
+  bool withVideo = false, withGame = false, collapsed = false;
   bool cursorOn = false;     /* `mando_cursor`: the chosen cursor on the desktop with the controller */
   int cursorStyle = 1;       /* `cursor_3d`: 0 the system's, 1 the hub's, 2 the controller's */
   double leadAt = -100.0, toneAt = -100.0;
@@ -7676,10 +7705,12 @@ struct PadDeskHints {
     if (pd.recall.exchange(0) > 0) showUntil = now + kShownFor;
     if (pd.toggleGuide.exchange(0) % 2 != 0)
       showUntil = wasOpen ? now : std::numeric_limits<double>::infinity();
-    const bool show = lead && column;
+    const int gameGuide = pd.gameInput ? pd.gameGuide.load() : 0;
+    const bool game = gameGuide != 0;
+    const bool show = game || (lead && column);
     const bool keyboard = pd.kbLinked, keyboardUp = pd.kbShown, video = pd.video;
     const pad::Bindings &bindings = gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop];
-    const bool hideRows = now >= showUntil;
+    const bool hideRows = game ? gameGuide == 2 : now >= showUntil;
     if (hints && guideOutput != screen) hints.reset();
     if (show && !hints) {
       hints = std::make_unique<Overlay>();
@@ -7692,18 +7723,19 @@ struct PadDeskHints {
         return;
       }
       hints->hud().state().padGuideBindings = bindings;
-      hints->showPadHints(keyboard, keyboardUp, video, hideRows);
+      hints->showPadHints(keyboard, keyboardUp, video, hideRows, game);
       guideOutput = screen;
     } else if (!show) {
       hints.reset();
-    } else if (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || hideRows != collapsed ||
+    } else if (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || game != withGame || hideRows != collapsed ||
                hints->hud().state().padGuideBindings.input != bindings.input) {
       hints->hud().state().padGuideBindings = bindings;
-      hints->showPadHints(keyboard, keyboardUp, video, hideRows);
+      hints->showPadHints(keyboard, keyboardUp, video, hideRows, game);
     }
     withKeyboard = keyboard;
     keyboardWasUp = keyboardUp;
     withVideo = video;
+    withGame = game;
     collapsed = hideRows;
   }
 };
@@ -8514,13 +8546,18 @@ static int cmdServe(int argc, char **argv) {
   std::fflush(stdout);
 
   DesktopDepthPreview depthPreview;
-  AtajosGlobales depthKey;
+  constexpr std::array<const char *, 2> depthActions{"verprof", "depthcompact"};
+  std::array<AtajosGlobales, depthActions.size()> depthKeys;
+  std::array<std::string, depthActions.size()> depthBindings;
+  std::array<double, depthActions.size()> depthRetryAt{};
   AtajosGlobales deskKey;   /* (v1.72) the settings' shortcut on the desktop (further down) */
+  double deskTried = -100.0;
   while (!g_stopServe) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
       struct pollfd ojea[] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0},
-                             {depthKey.fd(), POLLIN, 0}, {viewerPanelChannel.get(), POLLIN, 0}};
+                             {depthKeys[0].fd(), POLLIN, 0}, {depthKeys[1].fd(), POLLIN, 0},
+                             {viewerPanelChannel.get(), POLLIN, 0}};
       ::poll(ojea, sizeof(ojea) / sizeof(ojea[0]), 200);
       wm.waitAndDispatch(0);
       ov->waitAndDispatch(0);
@@ -8579,16 +8616,19 @@ static int cmdServe(int argc, char **argv) {
        definido en este caso ctrl shift expacio, solo en el escritorio traiga al frente las settings». Over something full screen it does
        nothing. While a session is open it is the viewer's: it is let go before the viewer registers it */
     {
-      static double deskTried = -100.0;
       static std::string deskCombo;
       const bool wanted = !dry && (hijo <= 0 || desk) && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
-      if (!wanted && deskKey.abierto()) deskKey.letGo(), deskTried = now;
+      if (!wanted && deskKey.abierto()) {
+        if (cfg.atajosGlobales == "no" || cfg.atajosGlobales == "0") deskKey.cerrar();
+        else deskKey.letGo();
+        deskTried = -100.0;
+      }
       if (wanted && now - deskTried >= 3.0) {
         deskTried = now;
         const auto keys = atajos::combos();
         const std::string combo = keys.count("raton") ? keys.at("raton") : std::string();
         if (deskKey.abierto() && combo != deskCombo) deskKey.cerrar();
-        if (!deskKey.abierto() && !combo.empty()) {   /* (v1.80) without a key there is nothing to listen to */
+        if (!deskKey.abierto()) {
           std::string e;
           deskCombo = combo;
           if (deskKey.abrir(&e, "raton")) std::printf("[desktop] the settings' shortcut: %s\n", deskKey.resumen().c_str()), std::fflush(stdout);
@@ -8613,24 +8653,32 @@ static int cmdServe(int argc, char **argv) {
         }
     }
     {
-      static double tried = -100.0;
-      static std::string activeBinding;
       const bool desktopPreviewAvailable = !dry && (hijo <= 0 || desk);
-      const bool wanted = desktopPreviewAvailable && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
-      if (!wanted && depthKey.abierto()) depthKey.letGo(), tried = now;
-      if (wanted && now - tried >= 3.0) {
-        tried = now;
+      const bool shortcutsEnabled = cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
+      const bool wanted = desktopPreviewAvailable && shortcutsEnabled;
+      if (!wanted) {
+        for (auto &key : depthKeys) {
+          if (shortcutsEnabled) key.letGo();
+          else key.cerrar();
+        }
+        depthRetryAt.fill(now);
+      } else if (std::any_of(depthRetryAt.begin(), depthRetryAt.end(), [&](double retry) { return now >= retry; })) {
         const auto keys = atajos::combos();
-        const auto binding = keys.find("depthcompact");
-        const std::string combo = binding == keys.end() ? std::string() : binding->second;
-        if (depthKey.abierto() && combo != activeBinding) depthKey.cerrar();
-        if (!combo.empty() && !depthKey.abierto()) {
-          std::string err;
-          activeBinding = combo;
-          if (!depthKey.abrir(&err, "depthcompact")) tried = now + 30.0;
+        for (size_t i = 0; i < depthKeys.size(); ++i) {
+          if (now < depthRetryAt[i]) continue;
+          depthRetryAt[i] = now + 3.0;
+          auto &key = depthKeys[i];
+          const auto &combo = keys.at(depthActions[i]);
+          if (key.abierto() && combo != depthBindings[i]) key.cerrar();
+          if (!key.abierto()) {
+            depthBindings[i] = combo;
+            if (!key.abrir(nullptr, depthActions[i])) depthRetryAt[i] = now + 30.0;
+          }
         }
       }
-      if (depthKey.abierto() && depthKey.pulsados().size() % 2 != 0) {
+      size_t depthPresses = 0;
+      for (auto &key : depthKeys) depthPresses += key.pulsados().size();
+      if (depthPresses % 2 != 0) {
         if (desk && hijo > 0) {
           std::string error;
           if (!ajuste::escribir({}, {}, {{"profundidad_compacta", "toggle"}}, &error))
@@ -8641,19 +8689,25 @@ static int cmdServe(int argc, char **argv) {
       }
       if (hijo > 0 || !desktopPreviewAvailable) depthPreview.hide();
       if (depthPreview.visible()) {
-        std::string window, output = cfg.pantalla;
+        std::string output = cfg.pantalla;
         for (const WindowInfo &w : wm.windows()) {
           if (w.active() && w.mapped && !w.minimized()) {
-            if (esJuego(w.appId) || (w.fullscreen() && priorityGame(w))) {
+            if (esJuego(w.appId) || w.fullscreen()) {
               depthPreview.hide();
               break;
             }
-            window = w.uuid;
             if (const std::string screen = outputOf(w); !screen.empty()) output = screen;
             break;
           }
         }
-        depthPreview.step(window, output, cfg.modeloVideo == "no" ? std::string() : cfg.modeloVideo, cfg.red);
+        if (depthPreview.visible()) {
+          const auto outputs = wm.outputs();
+          const auto found = std::find_if(outputs.begin(), outputs.end(), [&](const auto &screen) {
+            return (output.empty() || screen.name == output) && screen.w > 0 && screen.h > 0;
+          });
+          if (found != outputs.end()) depthPreview.step(*found);
+          else depthPreview.hide();
+        }
       }
     }
     // The service owns the main hub on the desktop and in managed 2D playback.
@@ -8716,16 +8770,15 @@ static int cmdServe(int argc, char **argv) {
       padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;
       const std::string &guideScreen = flatPlayback && !sesionSalida.empty() ? sesionSalida : cfg.pantalla;
       static PadDeskHints padHints;
-      padHints.step(padDesk, now, guideScreen);
+      padHints.step(padDesk, now, gameInFront && !activeOutput.empty() ? activeOutput : guideScreen);
       reapPanels();
       const bool guideTapped = padDesk.guide.exchange(0) > 0;
-      const bool doubleView = padDesk.gameView.exchange(0) > 0 && gameInFront;
       const bool effectsTapped = padDesk.effects.exchange(0) > 0;
-      if ((guideTapped || doubleView || effectsTapped) && mainHubGuide && !panelOpen && now - panelSeen > 1.0) {
-        const bool circular = guideTapped && !doubleView && !effectsTapped;
+      if ((guideTapped || effectsTapped) && mainHubGuide && !panelOpen && now - panelSeen > 1.0) {
+        const bool circular = guideTapped && !effectsTapped;
         const std::string output = flatPlayback || (circular && desk && !gameInFront) ? guideScreen :
             circular ? activeOutput : std::string();
-        abrirPanel(gameInFront && !effectsTapped, effectsTapped ? "Effects button" : doubleView ? "View twice" : "central button",
+        abrirPanel(gameInFront && !effectsTapped, effectsTapped ? "Effects button" : "central button",
                    true, output, effectsTapped, flatPlayback, circular);
         panelSeen = now;
       }
@@ -8866,6 +8919,10 @@ static int cmdServe(int argc, char **argv) {
         videoSeFue = false;
         vueltaPendiente = false;
         AtajosGlobales::desactivar();    /* in case the viewer died without releasing the global shortcuts */
+        deskKey.letGo();
+        deskTried = -100.0;
+        for (auto &key : depthKeys) key.letGo();
+        depthRetryAt.fill(now);
         /* The video was below everything so that a click did not cover the lattice: when the session ends it goes back to
            its place, otherwise the user is left with the video hidden behind the windows. */
         restoreVideoStack();
@@ -8963,6 +9020,10 @@ static int cmdServe(int argc, char **argv) {
       std::string modeloCanal;
       std::map<std::string, std::string> palabras;
       if (lectorOrden.cambio(ordenes, modeloCanal, &palabras)) {
+        if (palabras.count("atajos")) {
+          deskTried = -100.0;
+          depthRetryAt.fill(now);
+        }
         // Full 3D receives the same command in its viewer. The service draws it only on the ordinary desktop.
         if (!primerOrden && !dry && hijo <= 0 && palabras.count("profundidad_compacta"))
           depthPreview.toggle();
@@ -10629,6 +10690,7 @@ static int cmdServe(int argc, char **argv) {
       txt += std::string("hora = ") + hora + "\n";
       txt += "servicio = corriendo\n";
       txt += std::string("sesion = ") + (hijo > 0 ? (desk ? "full3d" : forzado ? "escritorio" : "video") : "ninguna") + "\n";
+      txt += std::string("desktop_depth_view = ") + (depthPreview.visible() ? "si" : "no") + "\n";
       const char *activity = "idle";
       if (hijo > 0) {
         if (desk) activity = "full3d";

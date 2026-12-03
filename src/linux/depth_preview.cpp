@@ -1,7 +1,8 @@
 #include "depth_preview.h"
 
-#include "idioma.h"
+#include "desk3d.h"
 #include "overlay.h"
+#include "rendimiento.h"
 
 #include <algorithm>
 #include <chrono>
@@ -11,26 +12,43 @@
 #include <utility>
 #include <vector>
 
-#if defined(HAVE_ORT) && defined(HAVE_CAPTURE)
-#include "capture.h"
-#include "depth.h"
-#endif
+namespace {
+
+bool sameOutput(const WindowMonitor::Salida &a, const WindowMonitor::Salida &b) {
+  return a.name == b.name && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+std::vector<desk3d::Window> desktopStack(WindowMonitor &monitor, const desk3d::Display &display) {
+  std::vector<std::string> order;
+  const bool ordered = monitor.stackingOrder(&order);
+  const auto windows = monitor.windows();
+  std::vector<desk3d::Window> stack;
+  const auto add = [&](const WindowInfo &info) {
+    if (!info.mapped || info.minimized() || info.w == 0 || info.h == 0 ||
+        (info.states & WindowInfo::ExcludeFromCapture))
+      return;
+    const desk3d::Window window{info.uuid, info.x, info.y, (int)info.w, (int)info.h, info.active(),
+                                (info.states & WindowInfo::KeepAbove) != 0};
+    if (desk3d::areaOn(window, display) > 0.0) stack.push_back(window);
+  };
+  if (ordered) {
+    for (const std::string &uuid : order) {
+      WindowInfo window;
+      if (monitor.find(uuid, window)) add(window);
+    }
+  } else {
+    for (const auto &window : windows) add(window);
+    std::stable_partition(stack.begin(), stack.end(), [](const desk3d::Window &w) { return !w.active && !w.above; });
+  }
+  return stack;
+}
+
+}  // namespace
 
 struct DesktopDepthPreview::Impl {
-  enum class Status { Waiting, Ready, Unavailable };
-  struct Selection {
-    std::string window, model;
-    int gpu = 0;
-    bool operator==(const Selection &other) const {
-      return window == other.window && model == other.model && gpu == other.gpu;
-    }
-  };
   struct Frame {
-    Status status = Status::Waiting;
-    int size = 0;
+    int width = 0, height = 0;
     std::vector<uint8_t> gray;
-    std::vector<uint8_t> scene;
-    int sceneW = 0, sceneH = 0;
   };
 
   bool visible = false;
@@ -39,9 +57,9 @@ struct DesktopDepthPreview::Impl {
   std::mutex mutex;
   std::condition_variable changed;
   std::thread worker;
-  bool stopping = false;
-  bool updated = true;
-  Selection selected;
+  bool stopping = false, updated = false;
+  WindowMonitor::Salida selected;
+  uint64_t revision = 0;
   Frame frame;
 
   ~Impl() {
@@ -53,113 +71,76 @@ struct DesktopDepthPreview::Impl {
     if (worker.joinable()) worker.join();
   }
 
-  void select(Selection next) {
+  void select(const WindowMonitor::Salida &next) {
     {
       std::lock_guard<std::mutex> lock(mutex);
-      if (next == selected) return;
-      selected = std::move(next);
+      if (sameOutput(next, selected)) return;
+      selected = next;
+      ++revision;
       frame = {};
       updated = true;
     }
     changed.notify_one();
-#if defined(HAVE_ORT) && defined(HAVE_CAPTURE)
-    if (!selected.window.empty() && !worker.joinable()) worker = std::thread([this] { run(); });
-#endif
-  }
-
-#if defined(HAVE_ORT) && defined(HAVE_CAPTURE)
-  void publish(const Selection &source, Frame next) {
-    std::lock_guard<std::mutex> lock(mutex);
-    if (!(source == selected) || stopping) return;
-    frame = std::move(next);
-    updated = true;
+    if (!next.name.empty() && !worker.joinable()) worker = std::thread([this] { run(); });
   }
 
   void run() {
-    using Clock = std::chrono::steady_clock;
     using namespace std::chrono_literals;
-    DepthNet net;
-    Selection current;
-    WindowCapture capture;
-    uint64_t lastFrame = 0;
-    bool waitingForFrame = false;
-    Clock::time_point nextRead, firstFrame;
+    uint64_t handled = 0;
+    WindowMonitor::Salida screen;
+    std::unique_ptr<WindowMonitor> monitor;
+    std::vector<desk3d::Window> drawn;
+    bool first = true;
     while (true) {
-      Selection requested;
       {
         std::unique_lock<std::mutex> lock(mutex);
-        changed.wait_for(lock, current.window.empty() ? 1s : 25ms, [&] { return stopping || !(selected == current); });
-        if (stopping) break;
-        requested = selected;
-      }
-      if (!(requested == current)) {
-        capture.stop();
-        if (requested.window.empty() || requested.model != current.model || requested.gpu != current.gpu) net.cierra();
-        current = std::move(requested);
-        if (current.window.empty()) continue;
-        capture.soloMemoria(true);
-        firstFrame = nextRead = Clock::now();
-        lastFrame = capture.frameCount();
-        waitingForFrame = capture.start(current.window);
-        if (!waitingForFrame) publish(current, {Status::Unavailable, 0, {}, {}, 0, 0});
-      }
-      if (!capture.running()) continue;
-      capture.pump();
-      const auto now = Clock::now();
-      if (now < nextRead) continue;
-      if (capture.frameCount() == lastFrame) {
-        if (waitingForFrame && now - firstFrame > 2s) {
-          waitingForFrame = false;
-          publish(current, {Status::Unavailable, 0, {}, {}, 0, 0});
+        const auto next = [&] { return stopping || revision != handled; };
+        if (screen.name.empty()) changed.wait(lock, next);
+        else changed.wait_for(lock, 350ms, next);
+        if (stopping) return;
+        if (revision != handled) {
+          handled = revision;
+          screen = selected;
+          first = true;
         }
-        nextRead = now + 250ms;
+      }
+      if (screen.name.empty()) {
+        monitor.reset();
+        drawn.clear();
         continue;
       }
-      lastFrame = capture.frameCount();
-      waitingForFrame = false;
-      nextRead = now + 750ms;
-      int w = 0, h = 0;
-      std::vector<uint8_t> rgba;
-      capture.conCuadro([&](const uint8_t *pixels, int width, int height, int stride, uint32_t format) {
-        if (!pixels || width <= 0 || height <= 0 || stride < width * 4) return;
-        const int side = std::max({width, height, 384});
-        w = std::max(1, width * 384 / side);
-        h = std::max(1, height * 384 / side);
-        const bool bgr = format == 0x34325258u || format == 0x34325241u;   // XR24 and AR24
-        rgba.resize((size_t)w * h * 4);
-        for (int y = 0; y < h; ++y) {
-          const uint8_t *row = pixels + (size_t)(y * height / h) * stride;
-          for (int x = 0; x < w; ++x) {
-            const uint8_t *from = row + (size_t)(x * width / w) * 4;
-            uint8_t *to = rgba.data() + ((size_t)y * w + x) * 4;
-            to[0] = from[bgr ? 2 : 0];
-            to[1] = from[1];
-            to[2] = from[bgr ? 0 : 2];
-            to[3] = 255;
-          }
-        }
-      });
-      if (rgba.empty()) continue;
-      std::string error;
-      if (!net.ready() && !net.init(current.model, &error, current.gpu)) {
-        publish(current, {Status::Unavailable, 0, {}, {}, 0, 0});
-        capture.stop();
-        continue;
+      if (!monitor) {
+        monitor = std::make_unique<WindowMonitor>();
+        if (monitor->open()) monitor->settle();
       }
-      Frame result;
-      if (net.estimate(rgba.data(), w, h, result.gray, &error)) {
-        result.status = Status::Ready;
-        result.size = net.size();
-        result.scene = std::move(rgba);
-        result.sceneW = w;
-        result.sceneH = h;
-      } else {
-        result.status = Status::Unavailable;
+      monitor->waitAndDispatch(0);
+      const desk3d::Display display{screen.name, false, screen.x, screen.y, screen.w, screen.h};
+      auto stack = desktopStack(*monitor, display);
+      if (!first && stack == drawn) continue;
+      first = false;
+      drawn = std::move(stack);
+
+      Frame next;
+      next.width = 512;
+      next.height = std::max(1, next.width * screen.h / screen.w);
+      std::vector<uint8_t> ground((size_t)next.width * next.height);
+      for (int y = 0; y < next.height; ++y) {
+        const auto level = (uint8_t)std::lround(255.0f * rendimiento::groundDepth((y + 0.5f) / next.height));
+        const auto row = ground.begin() + (size_t)y * next.width;
+        std::fill_n(row, next.width, level);
       }
-      publish(current, std::move(result));
+      desk3d::Depths depths;
+      depths.now = desk3d::places(drawn, false, true);
+      desk3d::paint(drawn, depths, screen.x, screen.y, screen.w, screen.h,
+                    next.width, next.height, next.gray, nullptr, nullptr, &ground);
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (revision != handled || stopping) continue;
+        frame = std::move(next);
+        updated = true;
+      }
     }
   }
-#endif
 };
 
 DesktopDepthPreview::DesktopDepthPreview() : d(std::make_unique<Impl>()) {}
@@ -179,20 +160,18 @@ void DesktopDepthPreview::toggle() {
   else d->visible = true;
 }
 
-void DesktopDepthPreview::step(const std::string &window, const std::string &output, const std::string &model, int gpu) {
-  if (!d->visible) return;
-  d->select({window, model, gpu});
-  if (!d->overlay || d->output != output) {
+void DesktopDepthPreview::step(const WindowMonitor::Salida &monitor) {
+  if (!d->visible || monitor.name.empty() || monitor.w <= 0 || monitor.h <= 0) return;
+  d->select(monitor);
+  if (!d->overlay || d->output != monitor.name) {
     d->overlay = std::make_unique<Overlay>();
-    d->overlay->setPantalla(output);
-    std::string error;
-    if (!d->overlay->open(&error)) {
+    d->overlay->setPantalla(monitor.name);
+    if (!d->overlay->open()) {
       hide();
       return;
     }
-    d->output = output;
-    d->overlay->hud().state().compactDepthCard = true;
-    d->overlay->hud().state().headPosePreview.visible = true;
+    d->output = monitor.name;
+    d->overlay->hud().state().desktopDepthView = true;
     {
       std::lock_guard<std::mutex> lock(d->mutex);
       d->updated = true;
@@ -204,16 +183,12 @@ void DesktopDepthPreview::step(const std::string &window, const std::string &out
   {
     std::lock_guard<std::mutex> lock(d->mutex);
     updated = d->updated;
-    if (updated) frame = d->frame;
+    if (updated) frame = std::move(d->frame);
     d->updated = false;
   }
   if (updated) {
-    const char *status = idioma::tr("No hay mapa de profundidad");
-#if defined(HAVE_ORT) && defined(HAVE_CAPTURE)
-    if (frame.status == Impl::Status::Waiting && !window.empty()) status = idioma::tr("Preparando la vista de profundidad…");
-#endif
-    d->overlay->hud().setDepthThumbnail(frame.gray, frame.size, frame.size, status,
-                                        &frame.scene, frame.sceneW, frame.sceneH);
+    d->overlay->hud().setDepthThumbnail(frame.gray, frame.width, frame.height, {});
+    d->overlay->hud().olvidaPintado();
     d->overlay->dirty();
   }
   d->overlay->waitAndDispatch(0);
