@@ -4753,6 +4753,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.setDepthThumbnail({}, 0, 0, idioma::tr("No hay mapa de profundidad"));
     }
   }
+  if (const char *pose = std::getenv("ODYSSEYVK_HUD_HEAD_POSE")) {
+    auto &preview = hud.state().headPosePreview;
+    preview.visible = true;
+    preview.valid = std::sscanf(pose, "%f,%f,%f", &preview.yaw, &preview.pitch, &preview.roll) == 3;
+  }
   /* (2.0) ODYSSEYVK_HUD_TECLADO=1: the controller's on-screen keyboard at the foot of the screen (2: the numbers, with the shift locked and
      a key pressed; 3: in Russian) */
   if (const char *te = std::getenv("ODYSSEYVK_HUD_TECLADO")) {
@@ -8606,7 +8611,8 @@ static int cmdServe(int argc, char **argv) {
     {
       static double tried = -100.0;
       static std::string activeBinding;
-      const bool wanted = !dry && (hijo <= 0 || desk) && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
+      const bool desktopPreviewAvailable = !dry && (hijo <= 0 || desk);
+      const bool wanted = desktopPreviewAvailable && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
       if (!wanted && depthKey.abierto()) depthKey.letGo(), tried = now;
       if (wanted && now - tried >= 3.0) {
         tried = now;
@@ -8629,7 +8635,7 @@ static int cmdServe(int argc, char **argv) {
           depthPreview.toggle();
         }
       }
-      if (hijo > 0 || !wanted) depthPreview.hide();
+      if (hijo > 0 || !desktopPreviewAvailable) depthPreview.hide();
       if (depthPreview.visible()) {
         std::string window, output = cfg.pantalla;
         for (const WindowInfo &w : wm.windows()) {
@@ -8949,6 +8955,9 @@ static int cmdServe(int argc, char **argv) {
       std::string modeloCanal;
       std::map<std::string, std::string> palabras;
       if (lectorOrden.cambio(ordenes, modeloCanal, &palabras)) {
+        // Full 3D receives the same command in its viewer. The service draws it only on the ordinary desktop.
+        if (!primerOrden && !dry && hijo <= 0 && palabras.count("profundidad_compacta"))
+          depthPreview.toggle();
         const auto it = ordenes.find("overlay");
         /* The FIRST time we look at the file when the service starts is not a change: it may bring an old order from when
            the machine was turned off or from a service that is gone. Putting up the desktop's overlay without anyone having

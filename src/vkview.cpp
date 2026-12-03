@@ -4955,6 +4955,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   gaze::Point gazeNow, angularTarget, angularNow, desktopDirection;
   double gazeAt = -1.0, gazeLoggedAt = -1.0, angleLoggedAt = -1.0;
   long long angleSample = -1;
+  bool angularMotionWas = false;
 #endif
 #endif
 #ifdef HAVE_CAPTURE
@@ -9943,6 +9944,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       hs.rastreoCara = fs.cara;
       hs.rastreoCamara = fs.nombre.empty() ? fs.camera : fs.nombre;
       hs.uncalibrated = !rastreoVivo && fs.uncalibrated;
+#ifdef HAVE_CAPTURE
+      hs.headPosePreview.visible = opts.desktop && (ui.verProfundidad || ui.compactDepth);
+      if (hs.headPosePreview.visible) {
+        const auto &sample = fs.sample;
+        hs.headPosePreview.valid = rastreoVivo && fs.seen && fs.age >= 0.0 && fs.age <= 0.15 && sample.headAnglesValid;
+        hs.headPosePreview.yaw = (float)sample.yawDegrees;
+        hs.headPosePreview.pitch = (float)sample.pitchDegrees;
+        hs.headPosePreview.roll = (float)sample.rollDegrees;
+      }
+#endif
       if (hs.uncalibrated)
         hs.rastreoNota = fs.note;
       else if (!rastreoVivo)
@@ -9969,7 +9980,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                       (ui.esJuego == 1 || ui.presentacionHecha);
     aplicarRegionEntrada(win, &ui.region, &ui, !opts.noPassthrough && !ui.robando && !ui.oyeClicFuera);
     /* (v1.17) with the pill hidden too, if the FPS box is there (it stays in the corner); (1.98) or the edges' notice of opening */
-    wv.setHud(ui.hud.overlayVisible() || ui.hud.cuadroFps() || ui.hud.fgMenuShown() || ui.hud.state().edgeHint > 0.0f ? ui.hud.vertices() : std::vector<HudVertex>{});
+    const bool hudVisible = ui.hud.overlayVisible() || ui.hud.cuadroFps() || ui.hud.fgMenuShown() ||
+                            ui.hud.state().edgeHint > 0.0f || ui.hud.state().headPosePreview.visible;
+    wv.setHud(hudVisible ? ui.hud.vertices() : std::vector<HudVertex>{});
     wv.setHudState(rig.hud());
     /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the
        same colour (cursor3d.h) */
@@ -10069,9 +10082,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_OPENCV
 #ifdef HAVE_CAPTURE
     const bool angularMotion = opts.desktop && deskOptions.angularMotion;
-    if (fo.set.sampleHeadAngles != angularMotion) {
-      fo.set.sampleHeadAngles = angularMotion;
-      feed.sampleHeadAngles(angularMotion);
+    const bool headAnglesNeeded = angularMotion || ui.hud.state().headPosePreview.visible;
+    if (fo.set.sampleHeadAngles != headAnglesNeeded) {
+      fo.set.sampleHeadAngles = headAnglesNeeded;
+      feed.sampleHeadAngles(headAnglesNeeded);
+    }
+    if (angularMotionWas != angularMotion) {
+      angularMotionWas = angularMotion;
       headDirection = {};
       angularTarget = angularNow = desktopDirection = {};
       angleSample = -1;

@@ -382,6 +382,10 @@ public:
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
     bool padDeskHints = false;
     bool compactDepthCard = false, compactDepthMissing = false;
+    struct HeadPosePreview {
+      bool visible = false, valid = false;
+      float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
+    } headPosePreview;
     std::string passiveNotice;
     padlauncher::State padLauncher;
     std::string desktop3DApp;
@@ -1118,6 +1122,7 @@ private:
   void drawPadPointer(const float accent[3]);
   void drawDeskHints(int vw, int vh);
   void drawDepthThumbnail(int vw, int vh);
+  void drawHeadPosePreview(int vw, int vh);
   std::vector<uint8_t> depthThumbnail_;
   int depthThumbW_ = 0, depthThumbH_ = 0;
   std::string depthStatus_;
