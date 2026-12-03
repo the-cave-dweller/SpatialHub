@@ -160,11 +160,12 @@ inline std::string js(const std::string &s) {
   }
   return o + "'";
 }
-// Full 3D owns the SBS handoff for this output, even while the Plasma plugin is disabled.
-inline std::string depthScript(int x, int y, bool depth) {
+// Record the active viewer and SBS handoff independently, even while the plugin is disabled.
+inline std::string depthScript(int x, int y, bool full3d, bool hasStereoDecoder = true) {
   return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + std::to_string(x) + " || g.y != " + std::to_string(y) +
-         ") continue; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('Depth', " +
-         (depth ? "true" : "false") + "); if (d.wallpaperPlugin == " + js(kPackage) + ") d.reloadConfig(); }";
+         ") continue; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('Full3D', " +
+         (full3d ? "true" : "false") + "); d.writeConfig('Depth', " + (full3d && hasStereoDecoder ? "true" : "false") +
+         "); if (d.wallpaperPlugin == " + js(kPackage) + ") d.reloadConfig(); }";
 }
 /* what there is now on that screen (or what there was, if it is ours): the wallpaper and its picture */
 inline std::string lookScript(int x, int y, const std::string &before) {

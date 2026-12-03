@@ -7,7 +7,9 @@ import org.kde.plasma.plasmoid
 WallpaperItem {
     id: root
 
-    readonly property bool still: covers.busy
+    // A maximized window can cover Plasma's desktop and still expose the video in a reprojected view.
+    readonly property bool full3d: root.configuration.Full3D || root.configuration.Depth
+    readonly property bool still: !full3d && covers.busy
 
     Rectangle {
         anchors.fill: parent

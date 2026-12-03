@@ -7,7 +7,9 @@
     <entry name="File" type="String"><default></default></entry>
     <entry name="Loop" type="Bool"><default>true</default></entry>
     <entry name="Stereo" type="Bool"><default>false</default></entry>
-    <!-- Full 3D mode is on: a video of two images is drawn by it, in 3D -->
+    <!-- Full 3D can reveal the wallpaper beside windows that cover the normal desktop. -->
+    <entry name="Full3D" type="Bool"><default>false</default></entry>
+    <!-- The Full 3D viewer draws both eyes of an SBS wallpaper when it has a decoder. -->
     <entry name="Depth" type="Bool"><default>false</default></entry>
   </group>
 </kcfg>
