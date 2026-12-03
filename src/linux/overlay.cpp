@@ -2497,14 +2497,15 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 
 Hud &Overlay::hud() { return d->hud; }
 
-void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed) {
+void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed) {
   if (!d) return;
   const bool sameRows = askVisible() && d->hud.state().padDeskHints && d->hud.state().padDeskKeyboard == keyboard &&
-                        d->hud.state().padDeskVideo == video;
+                        d->hud.state().padDeskVideo == video && d->hud.state().padDeskYoutube == youtube;
   d->hud.state().padDeskHints = true;
   d->hud.state().padDeskKeyboard = keyboard;
   d->hud.state().padDeskKeyboardUp = keyboardUp;
   d->hud.state().padDeskVideo = video;
+  d->hud.state().padDeskYoutube = youtube;
   d->hud.state().padGuideCollapsed = collapsed;
   if (sameRows) dirty();
   else showAsk({}, {});

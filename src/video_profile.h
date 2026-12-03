@@ -18,17 +18,28 @@ inline bool youtubeTitle(std::string_view title) {
   return suffix.empty() || suffix.rfind(" — ", 0) == 0 || suffix.rfind(" - ", 0) == 0;
 }
 
-inline bool matchesBrowserPlayback(std::string_view windowTitle, std::string_view mediaTitle, std::string_view status) {
-  if (mediaTitle.empty() || (status != "Playing" && status != "Paused")) return false;
+inline std::string_view withoutNotificationCount(std::string_view windowTitle) {
   // Some sites put a notification count before the tab title.
   if (!windowTitle.empty() && windowTitle.front() == '(') {
     const auto end = windowTitle.find(") ");
     if (end != windowTitle.npos && end > 1 && windowTitle.substr(1, end - 1).find_first_not_of("0123456789") == windowTitle.npos)
       windowTitle.remove_prefix(end + 2);
   }
+  return windowTitle;
+}
+
+inline bool matchesBrowserPlayback(std::string_view windowTitle, std::string_view mediaTitle, std::string_view status) {
+  if (mediaTitle.empty() || (status != "Playing" && status != "Paused")) return false;
+  windowTitle = withoutNotificationCount(windowTitle);
   if (windowTitle.rfind(mediaTitle, 0) != 0) return false;
   const auto suffix = windowTitle.substr(mediaTitle.size());
   return suffix.empty() || suffix.rfind(" - ", 0) == 0 || suffix.rfind(" — ", 0) == 0;
+}
+
+inline bool matchesYoutubePlayback(std::string_view windowTitle, std::string_view mediaTitle, std::string_view status) {
+  if (!youtubeTitle(windowTitle) || !matchesBrowserPlayback(windowTitle, mediaTitle, status)) return false;
+  windowTitle = withoutNotificationCount(windowTitle);
+  return windowTitle.substr(0, windowTitle.rfind(" - YouTube")) == mediaTitle;
 }
 
 inline void applyYoutube(std::map<std::string, std::string> &config) {

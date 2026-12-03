@@ -392,6 +392,7 @@ public:
     std::string desktop3DApp;
     bool padGuideCollapsed = false;
     bool padDeskVideo = false;
+    bool padDeskYoutube = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
     pad::GameGuideView padGameGuide = pad::GameGuideView::Hidden;
     bool padDeskKeyboardUp = false; /* the keyboard is up: A, B, Y and Menu are its own, and go dim here (the column stays) */

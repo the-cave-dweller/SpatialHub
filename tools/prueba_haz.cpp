@@ -74,6 +74,10 @@ int main() {
         "a notification count does not hide a matching video");
   check(!videoprofile::matchesBrowserPlayback("Example video - YouTube", "Example video", "Stopped"),
         "stopped playback does not enable browser effects");
+  check(videoprofile::matchesYoutubePlayback("(2) Example video - YouTube — Zen", "Example video", "Paused"),
+        "the paused YouTube tab can seek with a notification count in its title");
+  check(!videoprofile::matchesYoutubePlayback("Example video - Part two - YouTube — Zen", "Example video", "Playing"),
+        "seeking leaves another YouTube tab with a similar title alone");
   pantallas::Pantalla display;
   check(!pantallas::digitalFlatPanelForBeam(display), "missing EDID is ineligible");
   display.edid.assign(128, '\0');

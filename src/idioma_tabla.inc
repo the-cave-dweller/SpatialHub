@@ -1636,3 +1636,6 @@
 {"Lanzador", {"Launcher", "Lanceur", "Schnellmenü", "快捷菜单", "ランチャー", "Меню запуска"}},
 {"Mostrar FPS", {"Show FPS", "Afficher les FPS", "FPS anzeigen", "显示帧率", "FPS を表示", "Показать FPS"}},
 {"Ocultar FPS", {"Hide FPS", "Masquer les FPS", "FPS ausblenden", "隐藏帧率", "FPS を隠す", "Скрыть FPS"}},
+{"Retroceder / avanzar", {"Seek back / forward", "Reculer / avancer", "Zurück- / vorspulen", "快退 / 快进", "巻き戻し / 早送り", "Назад / вперёд"}},
+{"Pista anterior / siguiente", {"Previous / next track", "Piste préc. / suivante", "Voriger / nächster Titel", "上一首 / 下一首", "前 / 次のトラック", "Пред. / след. трек"}},
+{"Maximizar / minimizar", {"Maximize / minimize", "Agrandir / réduire", "Maximieren / minimieren", "最大化 / 最小化", "最大化 / 最小化", "Развернуть / свернуть"}},

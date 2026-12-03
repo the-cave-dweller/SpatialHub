@@ -1,5 +1,6 @@
 #include "mpris.h"
 #include "bususuario.h"
+#include "video_profile.h"
 
 #ifdef HAVE_SDBUS
 #include "sdbus.h"
@@ -15,6 +16,14 @@ namespace {
 const char kPlayerIface[] = "org.mpris.MediaPlayer2.Player";
 
 #ifdef HAVE_SDBUS
+uint32_t playerPid(sd_bus *bus, const char *name) {
+  sd_bus_creds *creds = nullptr;
+  pid_t pid = 0;
+  if (sd_bus_get_name_creds(bus, name, SD_BUS_CREDS_PID, &creds) >= 0) sd_bus_creds_get_pid(creds, &pid);
+  sd_bus_creds_unref(creds);
+  return pid > 0 ? static_cast<uint32_t>(pid) : 0;
+}
+
 /* A text property of a player ("" if it could not be read). */
 std::string propiedad(sd_bus *bus, const char *nombre, const char *iface, const char *prop) {
   sd_bus_error error = SD_BUS_ERROR_NULL;
@@ -68,8 +77,12 @@ Mpris::~Mpris() {
 }
 
 bool Mpris::open(std::string *err, uint64_t callTimeoutUs) {
+  return connect(err, callTimeoutUs) && refresh(err);
+}
+
+bool Mpris::connect(std::string *err, uint64_t callTimeoutUs) {
 #ifdef HAVE_SDBUS
-  if (bus_) return refresh(err);
+  if (bus_) return true;
   int r = abrirBusUsuario(&bus_);
   if (r < 0) {
     if (err) *err = "no hay bus del usuario";
@@ -77,7 +90,7 @@ bool Mpris::open(std::string *err, uint64_t callTimeoutUs) {
     return false;
   }
   if (callTimeoutUs) sd_bus_set_method_call_timeout(bus_, callTimeoutUs);
-  return refresh(err);
+  return true;
 #else
   (void)err;
   (void)callTimeoutUs;
@@ -85,7 +98,7 @@ bool Mpris::open(std::string *err, uint64_t callTimeoutUs) {
 #endif
 }
 
-bool Mpris::refresh(std::string *err) {
+bool Mpris::refresh(std::string *err, uint32_t pid) {
 #ifdef HAVE_SDBUS
   if (!bus_) {
     if (err) *err = "sin conexion al bus";
@@ -113,6 +126,7 @@ bool Mpris::refresh(std::string *err) {
   std::string elegido;
   int mejor = -1;
   for (const std::string &n : nombres) {
+    if (pid && playerPid(bus_, n.c_str()) != pid) continue;
     /* on a tie the one we already had stays, so as not to jump between them */
     const int p = puntos(bus_, n.c_str(), pista) * 2 + (n == name_ ? 1 : 0);
     if (p > mejor) {
@@ -125,6 +139,7 @@ bool Mpris::refresh(std::string *err) {
   return !name_.empty();
 #else
   (void)err;
+  (void)pid;
   return false;
 #endif
 }
@@ -212,6 +227,25 @@ bool Mpris::playPause(std::string *err) {
   return false;
 #else
   if (err) *err = "compilado sin soporte MPRIS";
+  return false;
+#endif
+}
+
+bool Mpris::seekVideo(uint32_t pid, std::string_view windowTitle, int64_t offsetUs) {
+#ifdef HAVE_SDBUS
+  if (!pid || windowTitle.empty() || !offsetUs || !connect(nullptr, 75000)) return false;
+  if ((name_.empty() || playerPid(bus_, name_.c_str()) != pid) && !refresh(nullptr, pid)) return false;
+  std::string state, title;
+  if (!status(&state) || !titulo(&title) || !videoprofile::matchesYoutubePlayback(windowTitle, title, state)) return false;
+  int canSeek = 0;
+  if (sd_bus_get_property_trivial(bus_, name_.c_str(), "/org/mpris/MediaPlayer2", kPlayerIface,
+                                  "CanSeek", nullptr, 'b', &canSeek) < 0 || !canSeek) return false;
+  return sd_bus_call_method(bus_, name_.c_str(), "/org/mpris/MediaPlayer2", kPlayerIface, "Seek", nullptr, nullptr,
+                            "x", offsetUs) >= 0;
+#else
+  (void)pid;
+  (void)windowTitle;
+  (void)offsetUs;
   return false;
 #endif
 }

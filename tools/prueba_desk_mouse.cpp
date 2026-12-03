@@ -52,6 +52,17 @@ int main() {
   check(h > 1800 && h < 2000 && w == 0, "right stick to the right: ~16 notches a second to the right");
   run(0.0f, 0.0f, 0.0f, 0.0f, 1.0, &x, &y, &w, 0.10f, 0.10f, &h);
   check(w == 0 && h == 0, "right stick at 10 %: no scroll (dead zone)");
+  deskmouse::MediaTriggers media;
+  check(!media.step(0.0f, 1.0f, 0.0, true), "held trigger does not carry over from a menu");
+  media.step(0.0f, 0.0f, 0.1, true);
+  check(media.step(0.0f, 0.8f, 0.2, true) == 1, "right trigger seeks forward immediately");
+  check(!media.step(0.0f, 0.6f, 0.5, true), "held trigger waits before repeating");
+  check(media.step(0.0f, 0.6f, 0.7, true) == 1, "seek repeats even with a slight drop in trigger pressure");
+  check(!media.step(1.0f, 1.0f, 0.8, true), "pulling both triggers stops seeking");
+  check(!media.step(1.0f, 0.0f, 0.9, true), "release both triggers before restarting");
+  media.step(0.0f, 0.0f, 1.0, false);
+  check(media.step(1.0f, 0.0f, 1.1, false) == -1, "left trigger goes to the previous track");
+  check(!media.step(1.0f, 0.0f, 2.0, false), "track skips do not repeat while held");
   std::printf("%s\n", bad ? "SOMETHING FAILED" : "all good");
   return bad ? 1 : 0;
 }
