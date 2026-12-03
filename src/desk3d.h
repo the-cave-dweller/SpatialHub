@@ -365,7 +365,8 @@ inline void stabilizeDodgePanels(const std::vector<Window> &panels, const Displa
         const size_t point = (size_t)y * mw + x;
         uint8_t &depth = map[point];
         depth = (uint8_t)std::lround(depth + (plane - depth) * blend);
-        if (owners && blend > 0.0) (*owners)[point] = 0;
+        // Gaze selects owners 1..254. Keep covered texels occupied for the next wallpaper sample.
+        if (owners && blend > 0.0 && (*owners)[point] != 0) (*owners)[point] = 255;
       }
     }
   }

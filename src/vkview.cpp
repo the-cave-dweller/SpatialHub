@@ -3871,7 +3871,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   WallVideo wallVideo;
   /* its screen saver, in 3D: the choice, whether it is out, and how long the computer has not been used */
   screensavers::Choice deskSaver;
-  bool saverOut = false;
+  bool saverRequested = false;
   IdleWatch deskIdle;
   bool deskFondos = false;   /* (1.98) «Fondos y salvapantallas», in Ajustes: without it, nothing of this */
   auto wallpaperNow = [&] {
@@ -7912,6 +7912,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
     if (opts.desktop) {   /* (2.0) Full 3D mode: where its windows are now */
       if (returnAt >= 0.0 && newSource) desktopImageReady = wv.fuenteAncho() == W && wv.fuenteAlto() == H;
+      const bool desktopCovered = desk.fullScreen();
       /* our own window, where the screen starts: what is woven is only where it is clicked if it is there */
       static double placedAt = -10.0;
       static int placeTries = 0;
@@ -7954,7 +7955,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       std::array<float, 4> gazeBounds{};
       int dw = 0, dh = 0;
       std::string e2;
-      if (desk.take(deskMap, dw, dh, gazeBounds)) {
+      static double desktopSourceAt = now;
+      if (newSource) desktopSourceAt = now;
+      // Let a moving wallpaper advance with the new window map. A covered or finished video may stop sending frames.
+      const bool updateDesktopMap = deskBackdrop != desk3d::kMoving || newSource ||
+          ((returnAt < 0.0 || desktopImageReady) && now - desktopSourceAt >= 0.05);
+      if (updateDesktopMap && desk.take(deskMap, dw, dh, gazeBounds)) {
         // Desktop geometry and SBS compositing use the exact-map shader even without a neural model.
         wv.setCantosFinos(true);
         wv.setExactDepth(5.0f);
@@ -7966,7 +7972,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::fprintf(stderr, "[full3d] the map could not be uploaded: %s\n", e2.c_str());
         }
       }
-      if (wv.setDesktopReveal(misplaced ? nullptr : desk.reveal())) algoNuevo = true;
+      // Discard stale reveal strips at once. Stage new strips on the same cadence as the window map.
+      if (auto reveal = misplaced ? nullptr : desk.reveal();
+          (updateDesktopMap || !reveal) && wv.setDesktopReveal(std::move(reveal))) algoNuevo = true;
       /* its videos: the small copy of the screen to find them and, in between, the part of the one whose depth is due */
       static std::vector<uint8_t> deskSmall;
       static desk3d::Session::Part part;
@@ -7995,6 +8003,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static std::string requestedWallFile;
         static bool requestedWallLoop = true;
         static bool shownUsesWallpaper = false, wallFrameReady = false;
+        static bool wasCovered = false, saverVisible = false;
         static meshes::File deskSolids;
         std::string e3;
         deskIdle.step(0);
@@ -8039,11 +8048,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::string who;
           std::getline(f, who);
           const bool asked = who == opts.output && ::time(nullptr) - at(ask) < 2;
-          const bool out = asked || (deskSaver.on && deskIdle.idle(wait) && !desk.fullScreen());
-          if (out != saverOut) std::printf("[full3d] the screen saver %s\n", out ? "comes out" : "goes in"), std::fflush(stdout);
-          saverOut = out;
+          saverRequested = asked || (deskSaver.on && deskIdle.idle(wait));
         }
-        const std::string own = !saverOut ? std::string() : deskSaver.mode == screensavers::kVideo ? deskSaver.file :
+        const std::string own = !saverRequested ? std::string() : deskSaver.mode == screensavers::kVideo ? deskSaver.file :
             deskSaver.mode == screensavers::kWallpaper && deskWallpaper.on ? deskWallpaper.file : std::string();
         const bool isScene = screensavers::find(deskSaver.mode) != nullptr;
         int behind = screensavers::isVideo(deskSaver) ? (int)screensavers::kBlack : screensavers::behindOf(deskSaver);
@@ -8054,16 +8061,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static std::vector<dodge::Card> cards;
         static std::vector<ScenePass::Card> drawn;
         static double backAt = 0.0;   /* the screen saver goes: when they began to go back */
-        const int wanted = saverOut && (isScene || !own.empty()) ? 13 : !deskVideo.empty() ? 9 : 0;
+        const bool showSaver = saverRequested && (!desktopCovered || shown == 13) && (isScene || !own.empty());
+        const int wanted = showSaver ? 13 : !deskVideo.empty() ? 9 : 0;
         const std::string wantedId = wanted == 13 ? deskSaver.mode + "\t" + own + "\t" + std::to_string(behind) + (around ? "\taround" : "") : std::string();
-        float step = (float)std::min(0.1, now - steppedAt) / (shown == 13 && wanted != 13 ? 0.25f : 0.6f);
-        if (shown == 13 && (wanted != 13 || shownId != wantedId) && !cards.empty()) {   /* first the windows, back where they were */
+        const double dt = std::min(0.1, now - steppedAt);
+        float step = (float)dt / (shown == 13 && wanted != 13 ? 0.25f : 0.6f);
+        if (!desktopCovered && shown == 13 && (wanted != 13 || shownId != wantedId) && !cards.empty()) {   /* first the windows, back where they were */
           if (backAt == 0.0) backAt = now;
           if (!dodge::home(cards, 2.0) && now - backAt < 0.9) step = 0.0f;
         } else {
           backAt = 0.0;
         }
-        sceneTime = std::fmod(sceneTime + std::min(0.1, now - steppedAt) * deskSaver.speed / 100.0, 3600.0);
+        if (!desktopCovered && shown == 13) sceneTime = std::fmod(sceneTime + dt * deskSaver.speed / 100.0, 3600.0);
         steppedAt = now;
         if (shown != wanted || shownId != wantedId) {
           amount -= step;
@@ -8109,13 +8118,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         } else if (shown) {
           amount = std::min(1.0f, amount + step);
         }
-        desk.saver(shown == 13 && isScene ? deskSaver.mode : std::string(), deskSaver.many, deskSaver.speed, behind != screensavers::kWindows);
+        desk.saver(shown == 13 && isScene ? deskSaver.mode : std::string(),
+                   deskSaver.many, deskSaver.speed, behind != screensavers::kWindows);
         {   /* the video, or the picture, that is drawn here */
           static std::vector<uint8_t> px;
           int vw = 0, vh = 0;
           const std::string file = shown == 13 ? (!own.empty() ? own : picture) : shown == 9 ? deskVideo : std::string();
           const bool loop = shown == 9 ? deskLoop : deskSaver.loop || !screensavers::isVideo(deskSaver);
-          if (file != requestedWallFile || (!file.empty() && loop != requestedWallLoop)) {
+          if ((file.empty() || !desktopCovered) && (file != requestedWallFile || (!file.empty() && loop != requestedWallLoop))) {
             requestedWallFile = file;
             requestedWallLoop = loop;
             wallFrameReady = false;
@@ -8123,39 +8133,34 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             else if (!wallVideo.open(file, loop, &e3))
               std::fprintf(stderr, "[full3d] its video: %s\n", e3.c_str());
           }
-          if (shown == 13 && screensavers::folkOf(deskSaver.mode) == 5) {   /* what there is in each cell of the pipes */
+          if (!desktopCovered && shown == 13 && screensavers::folkOf(deskSaver.mode) == 5) {   /* what there is in each cell of the pipes */
             static pipes::Field tubes;
-            static double tubesAt = 0.0;
             if (around) {
               std::vector<pipes::Hole> holes;
               for (const desk3d::Session::Seen &x : desk.windows()) holes.push_back({x.x, x.y, x.w, x.h, x.near});
-              tubes.around(holes, (float)H / (float)std::max(1, W), !desk.fullScreen());
+              tubes.around(holes, (float)H / (float)std::max(1, W), true);
             }
-            tubes.step(std::min(0.1, now - tubesAt) * deskSaver.speed / 100.0, 7.0, std::max(1, 4 * deskSaver.many / 100), (size_t)std::max(60, 420 * deskSaver.many / 100));
-            tubesAt = now;
+            tubes.step(dt * deskSaver.speed / 100.0, 7.0, std::max(1, 4 * deskSaver.many / 100), (size_t)std::max(60, 420 * deskSaver.many / 100));
             tubes.picture(px);
             if (wv.setWall(px.data(), pipes::kW, pipes::kH * pipes::kPlanes, &e3)) algoNuevo = true;
           }
-          wallVideo.pause(shown == 9 && (desk.fullScreen() || desk.wallpaperSeen() < 0.002));
-          if (wallVideo.take(px, vw, vh) && wv.setWall(px.data(), vw, vh, &e3)) wallFrameReady = algoNuevo = true;
+          wallVideo.pause(desktopCovered || (shown == 9 && desk.wallpaperSeen() < 0.002));
+          if (!desktopCovered && wallVideo.take(px, vw, vh) && wv.setWall(px.data(), vw, vh, &e3)) wallFrameReady = algoNuevo = true;
         }
-        if (shown == 13 && screensavers::isSolid(screensavers::folkOf(deskSaver.mode)) && !deskSolids.parts.empty()) {
+        if (!desktopCovered && shown == 13 && screensavers::isSolid(screensavers::folkOf(deskSaver.mode)) && !deskSolids.parts.empty()) {
           static solids::AnyFlight flight;   /* (2.2) the toasters, or other solids (solids.h) */
           flight.use(deskSaver.mode);
-          static double flightAt = 0.0;
-          const double dtF = std::min(0.1, now - flightAt);
-          flight.step((float)dtF * (float)deskSaver.speed / 100.0f, (float)deskSaver.many / 100.0f);
-          flightAt = now;
+          flight.step((float)dt * (float)deskSaver.speed / 100.0f, (float)deskSaver.many / 100.0f);
           if (around) {
             std::vector<solids::Hole> holes;
             for (const desk3d::Session::Seen &x : desk.windows()) holes.push_back({x.x * (float)W, x.y * (float)W, x.w * (float)W, x.h * (float)W, x.near});
-            flight.around(holes, (float)W, (float)H, (float)dtF * (float)deskSaver.speed / 100.0f);
+            flight.around(holes, (float)W, (float)H, (float)dt * (float)deskSaver.speed / 100.0f);
           }
           wv.setSolids(flight.draws(deskSolids));
           if (!cards.empty()) {   /* the windows: out of the way of what comes; back when it ends */
             static const std::vector<dodge::Threat> kNothing;
             const bool going = !(wanted == 13 && shownId == wantedId);
-            dodge::step(cards, going ? kNothing : flight.threats(45.0f, 1.2f, (float)W, (float)H), W, H, dtF, now, going);
+            dodge::step(cards, going ? kNothing : flight.threats(45.0f, 1.2f, (float)W, (float)H), W, H, dt, now, going);
             for (size_t k = 0; k < cards.size(); k++) {
               const dodge::Rect &r = cards[k].at;
               drawn[k].rect[0] = (float)(r.x / W), drawn[k].rect[1] = (float)(r.y / H), drawn[k].rect[2] = (float)(r.w / W), drawn[k].rect[3] = (float)(r.h / H);
@@ -8164,22 +8169,29 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             wv.setCards(drawn);
           }
         }
-        if (shown == 13) {
+        if (!desktopCovered && shown == 13) {
           SceneBlock &b = wv.saverBlock();
           wallpaper::Choice asVideo;
           asVideo.mode = wallpaper::kVideo, asVideo.file = own;
           const bool two = screensavers::isVideo(deskSaver) && wallpaper::isStereo(deskSaver.mode == screensavers::kWallpaper ? deskWallpaper : asVideo);
           b.res[3] = (float)sceneTime;
           b.how[0] = isScene ? (float)deskSaver.many / 100.0f : two ? 2.0f : 1.0f;
-          b.how[2] = desk.fullScreen() ? 0.0f : 1.0f;   /* solid things on their own */
+          b.how[2] = 1.0f;
           b.mode[1] = behind == screensavers::kWindows ? 0.0f : behind == screensavers::kSystem && !picture.empty() && wallFrameReady ? 2.0f : behind == screensavers::kBlack ? 3.0f : 1.0f;
           const std::vector<float> folk = desk.folk();
           for (size_t k = 0; k < 24 * 4; k++) b.folk[k] = k < folk.size() ? folk[k] : (k % 4 == 2 ? -1.0f : 0.0f);
         }
         const bool needsWallpaperFrame = shown == 9 || (shown == 13 && deskSaver.mode == screensavers::kWallpaper);
-        const bool ordinaryVideoWallpaper = shown == 0 && deskBackdrop == desk3d::kMoving && !deskWallpaper.file.empty();
-        wv.setScene(shown, !needsWallpaperFrame || wallFrameReady ? amount : 0.0f, ordinaryVideoWallpaper);
-        if (shown && !(shown == 9 && desk.fullScreen()) && now - drawnAt >= 1.0 / 60.0) drawnAt = now, algoNuevo = true;
+        const int visibleScene = desktopCovered ? 0 : shown;
+        if (saverVisible != (visibleScene == 13)) {
+          saverVisible = visibleScene == 13;
+          std::printf("[full3d] the screen saver %s\n", saverVisible ? "comes out" : "goes in");
+          std::fflush(stdout);
+        }
+        const bool ordinaryVideoWallpaper = visibleScene == 0 && deskBackdrop == desk3d::kMoving && !deskWallpaper.file.empty();
+        wv.setScene(visibleScene, !desktopCovered && (!needsWallpaperFrame || wallFrameReady) ? amount : 0.0f, ordinaryVideoWallpaper);
+        if (desktopCovered != wasCovered) wasCovered = desktopCovered, algoNuevo = true;
+        if (visibleScene && now - drawnAt >= 1.0 / 60.0) drawnAt = now, algoNuevo = true;
       }
       if (desk.screenGone() && !ui.quit) {
         std::printf("[full3d] the screen is no longer there: out\n");

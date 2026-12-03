@@ -463,7 +463,7 @@ void Session::Impl::run() {
     bool saverNow = false, covers = false;
     {
       std::lock_guard<std::mutex> g(lock);
-      saverNow = !saverId.empty(), covers = saverCovers, folkNow = screensavers::folkOf(saverId), manyNow = many, speedNow = speed;
+      saverNow = !saverId.empty() && !full.load(), covers = saverCovers, folkNow = screensavers::folkOf(saverId), manyNow = many, speedNow = speed;
       chosen = netReady || (backdrop != kRelief3d && backdrop != kMoving) ? backdrop : kPlain;
     }
     if (chosen != backdropWas || saverNow != saverWas) backdropWas = chosen, saverWas = saverNow, dirty = again = true;
@@ -514,7 +514,8 @@ void Session::Impl::run() {
       }
     }
     folkWas = folkNow;
-    if (folkNow >= 1 && folkNow <= 4) {
+    const bool hasFlock = folkNow >= 1 && folkNow <= 4;
+    if (hasFlock && saverNow) {
       penguins::World world;
       world.w = screen.w, world.h = screen.h, world.floorY = screen.h, world.size = 0.030 * screen.w;
       for (const Window &p : panelsNow)
@@ -525,7 +526,7 @@ void Session::Impl::run() {
       std::vector<float> now1 = troupe.step(world, folkNow, manyNow, speedNow / 100.0, dt);
       std::lock_guard<std::mutex> g(lock);
       folk.swap(now1);
-    } else if (!folk.empty()) {
+    } else if (!hasFlock && !folk.empty()) {
       troupe = penguins::Troupe{};
       std::lock_guard<std::mutex> g(lock);
       folk.clear();
@@ -573,8 +574,9 @@ void Session::Impl::run() {
       if (changing) shown = videos;
     }
     again = again || changing;
+    // A reappearing dodge panel is already painted on the plane. Its entry must not delay rear-window recovery.
     for (const Window &v : stack)
-      if (v.flat) depths.now[v.uuid] = kPlane;
+      if (v.flat || v.dodges) depths.now[v.uuid] = kPlane;
     const bool depthsMoving = depths.step(to, dt);
     moving = depthsMoving || changing || edgesChanged;
     const double flatGoal = flat.load() ? 1.0 : 0.0, flatWas = flatNow;

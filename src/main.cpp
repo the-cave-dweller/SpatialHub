@@ -9276,6 +9276,8 @@ static int cmdServe(int argc, char **argv) {
   pid_t placementLauncher = -1;
   std::string placementTarget;
   double placementUntil = 0.0;
+  bool saverActivityChanged = true;
+  if (!dry) wm.setOnChange([&] { saverActivityChanged = true; }, true);
   wm.setOnGeometryChange([&padWindow](const WindowInfo &window) { padWindow.followMotion(window); });
   while (!g_stopServe) {
     if (hayTarjeta) {
@@ -9915,7 +9917,16 @@ static int cmdServe(int argc, char **argv) {
       static std::string own;
       static SaverKeeper keeper;
       static int keeping = 0;   /* 0 not yet, 1 yes, -1 it cannot be done here */
-      busy = hijo > 0 && !desk;
+      static bool focusedFullscreen = false;
+      const bool mediaSession = hijo > 0 && !desk;
+      if (!mediaSession && keeping >= 0 && std::exchange(saverActivityChanged, false)) {
+        // Cover native fullscreen playback even before the runtime takes over, or when it stays in 2D.
+        const auto windows = wm.windows();
+        focusedFullscreen = std::any_of(windows.begin(), windows.end(), [&](const WindowInfo &window) {
+          return window.active() && window.usable() && !ignoredApp(window, {});
+        });
+      }
+      busy = mediaSession || focusedFullscreen;
       {
         std::lock_guard<std::mutex> g(ownLock);
         own = desk && hijo > 0 ? deskScreen : std::string();
@@ -11576,6 +11587,7 @@ static int cmdServe(int argc, char **argv) {
     }
   }
 
+  wm.setOnChange({});
   wm.setOnGeometryChange({});
   if (!avisoId.empty()) nt.remove(avisoId);
   if (hayTarjeta) ov->hideAsk();
