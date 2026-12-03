@@ -309,7 +309,7 @@ struct VkUi {
 #endif
   bool wmProbado = false, wmAbierto = false;
   int esJuego = -1;
-  std::string appJuego;   /* (v1.18) the Steam appid of the game below (from its steam_app_N window), or empty */
+  std::string appJuego;   /* Steam appid or canonical store ID of the captured game */
   bool robando = false;
   /* (v1.45) the mouse was taken for the frame generation menu: it goes back when the menu closes. (v1.69) when that menu comes out
      of the right edge and when it hides */
@@ -431,8 +431,45 @@ static bool controllerFrameGenAvailable(const VkUi &ui) {
   return framegen.video || (framegen.mako && (!framegen.exe.empty() || ui.esJuego == 1));
 }
 
-static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer = nullptr, const VkUi *launcherViewer = nullptr,
-                                const VkUi *controllerViewer = nullptr) {
+enum class SettingsPage { Hub, Effects, Launcher };
+static bool sobreJuego(VkUi &ui);
+
+static std::vector<std::string> viewerPanelArgs(const VkUi *viewer, SettingsPage page, bool fromPad) {
+  std::vector<std::string> args = {"--desde-pastilla"};
+  if (fromPad) args.push_back("--mando");
+  if (viewer) {
+    const bool desktop = viewer->opts && viewer->opts->desktop;
+    const bool game = !desktop && viewer->esJuego == 1;
+    const bool video = !desktop && viewer->esJuego == 0;
+    if (viewer->opts && !viewer->opts->captureUuid.empty()) {
+      args.insert(args.end(), {"--guide-window", viewer->opts->captureUuid});
+      if (video) args.push_back("--guide-video");
+    }
+    if (page == SettingsPage::Effects) {
+      if (game) args.insert(args.end(), {"--game-effects", viewer->appJuego});
+      else if (desktop) args.push_back("--desktop-effects");
+      else if (video) args.push_back("--video-effects");
+      else args.insert(args.end(), {"--pestana", "5"});
+    } else if (game || video || desktop) {
+      const std::string profile = desktop ? efectos::kDesktop : video ? efectos::kVideos :
+                                  viewer->appJuego.empty() ? "*" : viewer->appJuego;
+      args.insert(args.end(), {"--effects-profile", profile});
+    }
+    if (page == SettingsPage::Launcher) {
+      args.insert(args.end(), {"--mando-circular", "--circular-multimedia"});
+      if (game) args.push_back("--circular-juego");
+      else if (!viewer->hud.state().pastilla2D) args.push_back("--circular-video-3d");
+      if (controllerFrameGenAvailable(*viewer)) args.push_back("--circular-framegen");
+      if (viewer->hud.state().fpsToggleOn) args.push_back("--circular-fps-on");
+    }
+  }
+  if (!g_pantallaVisor.empty()) args.insert(args.end(), {"--pantalla", g_pantallaVisor});
+  return args;
+}
+
+static void abrirPanelDeAjustes(VkUi *viewer = nullptr, SettingsPage page = SettingsPage::Hub, bool fromPad = false) {
+  if (viewer && viewer->opts && !viewer->opts->desktop && !viewer->opts->captureUuid.empty()) sobreJuego(*viewer);
+  const auto args = viewerPanelArgs(viewer, page, fromPad);
   const pid_t pid = ::fork();
   if (pid == 0) {
     ::setsid();
@@ -442,24 +479,6 @@ static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer 
     /* (v1.18) and on the viewer's screen: with ShaderHub's session on another screen, the panel came out on the 3D's
        (MEASURED on 28 Nov: the session on DP-7 and «panel puesto en DP-4») */
     /* (1.98) and from the controller: the panel takes it and shows its focus ring at once */
-    std::vector<std::string> args = {"--desde-pastilla"};
-    if (fromPad) args.push_back("--mando");
-    if (controllerViewer && controllerViewer->opts && !controllerViewer->opts->captureUuid.empty()) {
-      args.insert(args.end(), {"--guide-window", controllerViewer->opts->captureUuid});
-      if (controllerViewer->esJuego != 1) args.push_back("--guide-video");
-    }
-    if (effectsViewer) {
-      if (effectsViewer->esJuego == 1) args.insert(args.end(), {"--game-effects", effectsViewer->appJuego});
-      else args.push_back("--video-effects");
-    }
-    if (launcherViewer) {
-      args.insert(args.end(), {"--mando-circular", "--circular-multimedia"});
-      if (launcherViewer->esJuego == 1) args.push_back("--circular-juego");
-      else if (!launcherViewer->hud.state().pastilla2D) args.push_back("--circular-video-3d");
-      if (controllerFrameGenAvailable(*launcherViewer)) args.push_back("--circular-framegen");
-      if (launcherViewer->hud.state().fpsToggleOn) args.push_back("--circular-fps-on");
-    }
-    if (!g_pantallaVisor.empty()) args.push_back("--pantalla"), args.push_back(g_pantallaVisor);
     execPanelDeAjustes(args);
     ::_exit(127);
   }
@@ -1321,8 +1340,6 @@ static void publishPoseCapture(VkUi &ui, const std::vector<uint8_t> &jpeg) {
   ::flock(fd, LOCK_UN);
 }
 #endif
-/* the captured window is a Steam game (or gamescope): the same rule as the service */
-static bool sobreJuego(VkUi &ui);
 /* (v1.18) that it is already known NOT to be a game: sobreJuego says «no» while it does not yet know which window it is.
    MEASURED on 27 Nov: on opening Stray the videos' generation was turned on for 2 s until it was known to be a game
    (Rodolfo: «it shouldnt, i opened a game») */
@@ -1330,6 +1347,15 @@ static bool seguroNoJuego(VkUi &ui) {
   sobreJuego(ui);
   return ui.esJuego == 0;
 }
+#ifdef HAVE_WAYLAND_WM
+static std::string gamescopeGameProfile(long pid) {
+  const long inner = ajenas::juegoDeLaVentana(pid);
+  const std::string other = stores::gameIdOfProcess(inner);
+  if (!other.empty()) return other;
+  const std::string steam = handover::steamIdOf("gamescope", pid, inner);
+  return steam.empty() ? gsmode::steamAppInside(pid) : steam;
+}
+#endif
 static bool sobreJuego(VkUi &ui) {
   if (ui.esJuego >= 0) return ui.esJuego == 1;
   /* ODYSSEYVK_JUEGO=1|0 sets it by hand: to try it in the separate compositor, which does not have KWin's */
@@ -1342,17 +1368,13 @@ static bool sobreJuego(VkUi &ui) {
   WindowInfo w{};
   if (!ui.wm.find(ui.opts->captureUuid, w) || w.appId.empty()) return false;   /* no data yet */
   const std::string a = strLower(w.appId);
-  ui.esJuego = (a.rfind("steam_app_", 0) == 0 || a == "gamescope") ? 1 : 0;
-  if (a.rfind("steam_app_", 0) == 0) ui.appJuego = a.substr(10);
-  else if (a == "gamescope") ui.appJuego = gsmode::steamAppInside((long)w.pid);   /* (v1.57) */
-  else if (const std::string native = handover::envOf((long)w.pid, "SteamGameId"); handover::isNumber(native)) {
-    ui.esJuego = 1;
-    ui.appJuego = native;
-  }
-  /* (1.98) a game of Heroic, Lutris or Faugus (under Proton its window is steam_app_0 or so): the id Integraciones gave it, for its effects */
-  if (const std::string other = handover::envOf((long)w.pid, "ODYSSEYVK_GAME_ID"); stores::isOther(other)) {
-    ui.esJuego = 1;
-    ui.appJuego = other;
+  ui.esJuego = 0;
+  if (!hubidentity::isAppId(a) && a != "steam" && a != "plasmashell" && a != "org.kde.plasmashell") {
+    const std::string other = stores::gameIdOfProcess(w.pid);
+    if (!other.empty()) ui.appJuego = other;
+    else if (a == "gamescope") ui.appJuego = gamescopeGameProfile(w.pid);
+    else ui.appJuego = handover::steamIdOf(a, w.pid, 0);
+    ui.esJuego = !ui.appJuego.empty() || a.rfind("steam_app_", 0) == 0 || a == "gamescope";
   }
   std::printf("[raton] la ventana del 3D es %s (%s)\n", w.appId.c_str(), ui.esJuego ? "un juego" : "no es un juego");
   std::fflush(stdout);
@@ -2301,11 +2323,11 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     case Hud::HitP2dFgMenos: atajoHub(ui, "fg-", "pastilla"); break;
     case Hud::HitP2dFgMas: atajoHub(ui, "fg+", "pastilla"); break;
     case Hud::HitEffectsEditor:
-      abrirPanelDeAjustes(false, &ui);
+      abrirPanelDeAjustes(&ui, SettingsPage::Effects);
       break;
     case Hud::HitEngranaje: {
       /* the pill's gear: the settings panel, on top of the video */
-      abrirPanelDeAjustes();
+      abrirPanelDeAjustes(&ui);
       std::printf("[pastilla] engranaje: el panel de ajustes\n");
       std::fflush(stdout);
       break;
@@ -2615,8 +2637,7 @@ static void padSettings(VkUi &ui, bool openEffects = false, bool circular = fals
   ui.hud.state().pad = ui.hud.state().padPointer = false;
   ui.dragging = Hud::HitNone;
   ui.hud.state().menuFg = false;
-  sobreJuego(ui);
-  abrirPanelDeAjustes(true, openEffects ? &ui : nullptr, circular ? &ui : nullptr, &ui);
+  abrirPanelDeAjustes(&ui, openEffects ? SettingsPage::Effects : circular ? SettingsPage::Launcher : SettingsPage::Hub, true);
   std::printf("[mando] the %s panel takes the controller\n", circular ? "circular launcher" : openEffects ? "effects" : "settings");
   std::fflush(stdout);
 }
@@ -5774,7 +5795,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (ui.esJuego == 1 && ui.appJuego.empty() && tAhora - tApp >= 3.0 && monitorVentanas(ui)) {
           tApp = tAhora;
           WindowInfo wg{};
-          if (ui.wm.find(ui.opts->captureUuid, wg) && strLower(wg.appId) == "gamescope") ui.appJuego = gsmode::steamAppInside((long)wg.pid);
+          if (ui.wm.find(ui.opts->captureUuid, wg) && strLower(wg.appId) == "gamescope") ui.appJuego = gamescopeGameProfile(wg.pid);
           if (!ui.appJuego.empty()) std::printf("[efectos] the game inside gamescope is %s\n", ui.appJuego.c_str()), std::fflush(stdout);
         }
 #endif

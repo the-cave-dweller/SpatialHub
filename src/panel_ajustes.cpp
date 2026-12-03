@@ -32,6 +32,7 @@
 #include "hdr_eyes.h"
 #include "handover.h"
 #include "gamescope_mode.h"
+#include "stores.h"
 #include "shaderhub.h"   /* (v1.18) the performance mode: without depth to show */
 #include "efectos.h"   /* (v1.18) the effects view */
 #include "integraciones.h"
@@ -138,6 +139,19 @@ static std::string activeDesktopApp(const WindowMonitor &windows) {
         app.rfind("odysseyvk", 0) != 0 && app.rfind("odyssey3d", 0) != 0) return app;
   }
   return {};
+}
+
+static std::string windowGameProfile(const WindowInfo &window) {
+  const std::string app = strLower(window.appId);
+  if (app.empty() || hubidentity::isAppId(app) || app == "steam" || app == "plasmashell" || app == "org.kde.plasmashell") return {};
+  const std::string other = stores::gameIdOfProcess(window.pid);
+  if (!other.empty()) return other;
+  if (const std::string steam = handover::steamIdOf(app, window.pid, 0); !steam.empty()) return steam;
+  if (app == "gamescope") {
+    const std::string steam = gsmode::steamAppInside(window.pid);
+    return steam.empty() ? "*" : steam;
+  }
+  return app.rfind("steam_app_", 0) == 0 ? "*" : "";
 }
 
 static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn,
@@ -322,7 +336,7 @@ int cmdAjustes(int argc, char **argv) {
   bool videoEffectsPage = false, gameEffectsPage = false;
   bool padWheel = false, wheelMedia = false, wheelGame = false, wheelVideo3D = false, debugDirect = false, desktopEffectsAsked = false;
   bool wheelFrameGen = false, wheelFpsOn = false, wheelPlacement = false;
-  std::string effectsGame;
+  std::string effectsProfile;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --desde N: with a page (Efectos, Fondos), where its way back leads */
   std::string volcado, pista, guideWindow;
@@ -343,15 +357,18 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--circular-fps-on") wheelFpsOn = true;
     else if (a == "--circular-window-placement") wheelPlacement = true;
     else if (a == "--video-effects") videoEffectsPage = true;
+    else if (a == "--desktop-effects") desktopEffectsAsked = true;
+    else if (a == "--effects-profile" && i + 1 < argc) effectsProfile = argv[++i];
     else if (a == "--game-effects" && i + 1 < argc) {
       gameEffectsPage = true;
-      effectsGame = argv[++i];
+      effectsProfile = argv[++i];
     }
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
     else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, panellayout::kGamepadTab);
     else if (a == "--desde" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
   }
+  if (effectsProfile.find('/') != std::string::npos) effectsProfile.clear();
   std::signal(SIGTERM, alCerrarPanel);
   std::signal(SIGINT, alCerrarPanel);
   std::signal(SIGUSR1, onWakePanel);
@@ -451,9 +468,13 @@ int cmdAjustes(int argc, char **argv) {
       if (debugDirect && !wheelMedia) pestanaPedida = 0;
       else if (wheelGame) gameEffectsPage = true;
       else if (wheelMedia) videoEffectsPage = true;
-      else desktopEffectsAsked = true, pestanaPedida = 5, prefs::efectosDe(efectos::kDesktop);
+      else desktopEffectsAsked = true;
     }
   }
+  if (desktopEffectsAsked) {
+    pestanaPedida = 5;
+    effectsProfile = efectos::kDesktop;
+  } else if (videoEffectsPage) effectsProfile = efectos::kVideos;
   const bool effectsPage = videoEffectsPage || gameEffectsPage;
   bool controllerEffects = fromPad && (effectsPage || desktopEffectsAsked || pestanaPedida == 5);
   /* with a 3D video underneath the panel is seen through the lens: at double size, like the pill */
@@ -603,71 +624,55 @@ int cmdAjustes(int argc, char **argv) {
      without waiting for the service's look. It is a separate curl; if there is no network connection, nothing happens. */
   if (panelPreferences.read().avisarActualizaciones) prefs::comprobarActualizacion(nullptr);
   paso("github");
-  rellenar();
-  paso("filas");
   /* the games' cursor (experimental branch): if the active window is a game, the panel takes the mouse from it while it is
      open (the veil) and on closing gives it back, making it the active window again. KWin only leaves the cursor locked in
      the game while the game is the active one: the panel's keyboard (exclusive) takes it away. */
   WindowMonitor wmPanel;
   std::string juegoUuid, juegoApp;
+  WindowInfo source;
+  const auto captured = hub.find("ventana");
+  const std::string sourceUuid = !guideWindow.empty() ? guideWindow :
+      haySesion && captured != hub.end() && captured->second != "-" ? captured->second : std::string();
   if (wmPanel.open(nullptr)) {
     /* (v1.16) one round trip with the compositor instead of settle(60, 10): each window's data arrive in that round.
        MEASURED on Rodolfo's desktop: the same 8 windows, with their app and the active one, in 0.2 ms instead of 60 */
     wmPanel.sincroniza();
     if (!haySesion) st.desktop3DApp = activeDesktopApp(wmPanel);
-    for (const WindowInfo &w : wmPanel.windows()) {
-      if (!w.active() || w.pid == (uint32_t)::getpid()) continue;
-      const std::string a = strLower(w.appId);
-      /* ODYSSEYVK_JUEGO=1 takes whatever window is active for a game: to test it in a separate KWin */
-      const char *fingido = entornoOdyssey("ODYSSEYVK_JUEGO");
-      if (a.rfind("steam_app_", 0) == 0 || a == "gamescope" || (fingido && fingido[0] == '1'))
-        juegoUuid = w.uuid, juegoApp = w.appId;
-      break;
+    if (!sourceUuid.empty()) wmPanel.find(sourceUuid, source);
+    else {
+      for (const WindowInfo &w : wmPanel.windows()) {
+        if (!w.active() || !w.mapped || w.minimized() || w.pid == (uint32_t)::getpid()) continue;
+        source = w;
+        break;
+      }
     }
   }
-  if (!st.desktop3DApp.empty()) rellenar();
-  /* (v1.16) the current game: that of the active window or, with a 3D session, that of the window seen in 3D (the hub notes
-     its uuid in `ventana`) */
-  {
-    /* (v1.57) a gamescope window is the game inside it: without its appid the panel took itself to be over a video, and what was
-       set (effects, ShaderBeam) went to the videos (Rodolfo, over Raji: «no me sirvio shaderbeam», «ningun shader de hecho») */
-    auto appDe = [](const std::string &app, long pid) {
-      const std::string a = strLower(app);
-      return a.rfind("steam_app_", 0) == 0 ? a.substr(10) : a == "gamescope" ? gsmode::steamAppInside(pid) : std::string();
-    };
-    WindowInfo wJuego{};
-    juegoActual = !juegoUuid.empty() && wmPanel.find(juegoUuid, wJuego) ? appDe(juegoApp, (long)wJuego.pid) : appDe(juegoApp, 0);
-    const auto ven = hub.find("ventana");
-    bool sesionDeJuego = false;   /* the session is over a game, whether its appid is known or not */
-    if (haySesion && ven != hub.end() && ven->second != "-")
-      for (const WindowInfo &w : wmPanel.windows())
-        if (w.uuid == ven->second) {
-          const std::string a = strLower(w.appId);
-          sesionDeJuego = a.rfind("steam_app_", 0) == 0 || a == "gamescope";
-          if (juegoActual.empty()) juegoActual = appDe(w.appId, (long)w.pid);
-        }
-    /* (v1.18) and with a 3D session over a game, the veil and the giving back are valid for it too even if the active
-       window is another (the viewer, if it took its cursor the earlier way) */
-    if (juegoUuid.empty() && haySesion && ven != hub.end() && ven->second != "-")
-      for (const WindowInfo &w : wmPanel.windows())
-        if (w.uuid == ven->second && sesionDeJuego) juegoUuid = w.uuid, juegoApp = w.appId;
-    if (!juegoActual.empty()) std::printf("[ajustes] dentro del juego %s: Integraciones en gris y en Juegos solo el suyo\n", juegoActual.c_str());
-    if (videoEffectsPage) juegoActual.clear(), juegoUuid.clear(), juegoApp.clear();
-    if (gameEffectsPage && !effectsGame.empty()) juegoActual = effectsGame;
-    prefs::juegoDelPanel(juegoActual);   /* (v1.18) the effects tab offers its own */
-    /* (v1.18) the viewer, underneath, paints the effects view: over a game and, now, over a video (which carries its own:
-       the Efectos tab then opens on the videos') */
-    st.vistaEnVivo = haySesion || (effectsPage && (!padWheel || wheelMedia));
-    sobreVideoPanel = !gameEffectsPage && (videoEffectsPage || (haySesion && juegoActual.empty() && !sesionDeJuego));
-    if (sobreVideoPanel) prefs::efectosDe(efectos::kVideos);
-    else if (gameEffectsPage) prefs::efectosDe(juegoActual.empty() ? "*" : juegoActual);
-    prefs::sobreVideo(sobreVideoPanel);
-    st.videoEffects = sobreVideoPanel;
+  std::string detected;
+  if (!source.uuid.empty() && (sourceUuid.empty() || effectsProfile.empty() || effectsProfile == "*")) {
+    detected = windowGameProfile(source);
+    if (const char *forced = entornoOdyssey("ODYSSEYVK_JUEGO"); detected.empty() && forced && forced[0] == '1') detected = "*";
+    if ((effectsProfile.empty() || effectsProfile == "*") && !detected.empty()) effectsProfile = detected;
   }
-  if (!juegoUuid.empty() || haySesion || effectsPage) {
-    sinIntegraciones = true;   /* (v1.16) the active window is a game, or there is a 3D session */
-    rellenar();
+  if (effectsProfile.empty()) {
+    const auto activity = hub.find("runtime_activity");
+    if (gameEffectsPage || (haySesion && activity != hub.end() && activity->second == "game")) effectsProfile = "*";
+    else if (haySesion) effectsProfile = ses->second == "escritorio" ? efectos::kDesktop : efectos::kVideos;
   }
+  sobreVideoPanel = effectsProfile == efectos::kVideos;
+  const bool gameProfile = !effectsProfile.empty() && !sobreVideoPanel && effectsProfile != efectos::kDesktop;
+  if (gameProfile) {
+    if (effectsProfile != "*") juegoActual = effectsProfile;
+    if (source.mapped && !source.minimized() && (!sourceUuid.empty() || detected == effectsProfile))
+      juegoUuid = source.uuid, juegoApp = source.appId;
+  }
+  prefs::juegoDelPanel(juegoActual);
+  prefs::efectosDe(effectsProfile);
+  prefs::sobreVideo(sobreVideoPanel);
+  st.videoEffects = sobreVideoPanel;
+  st.vistaEnVivo = haySesion || (effectsPage && (!padWheel || wheelMedia));
+  sinIntegraciones = haySesion || gameProfile || effectsPage;
+  rellenar();
+  paso("filas");
   /* (v1.18) if the pin's tab does not exist here (one this version does not have, or hidden), the first one */
   if (st.pestana < 0 || (size_t)st.pestana >= st.pestanas.size() || (st.pestana > 0 && st.pestanas[(size_t)st.pestana].empty())) {
     st.pestana = 0;
@@ -679,7 +684,7 @@ int cmdAjustes(int argc, char **argv) {
   }
   /* the pin (experimental branch): pinned on top, without a veil and with the keyboard on demand */
   st.fijado = st.marco ? false : panelFijado();   /* (v1.16) full screen there is no pin */
-  const bool keepWindowFocus = fromPad || effectsPage || !juegoUuid.empty();
+  const bool keepWindowFocus = fromPad || effectsPage || gameProfile;
   auto panelKeyboardMode = [&] {
     const bool editing = !prefs::capturando().empty() || prefs::editandoTexto();
     if (keepWindowFocus) return editing ? 1 : 0;
@@ -868,8 +873,7 @@ int cmdAjustes(int argc, char **argv) {
     pads->confirmEast(controllerSettings.mandoDerecha);
   }
   bool padHere = false, padPointer = false, padGiveIdle = false, padPointerDown = false;   /* padPointerDown: A held on the pointer (a drag) */   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the left stick moved the mouse pointer last (A clicks under it) */
-  const auto padView = sobreVideoPanel ? padprofiles::Video :
-      (!juegoUuid.empty() || !juegoActual.empty() || gameEffectsPage) ? padprofiles::Game : padprofiles::Desktop;
+  const auto padView = sobreVideoPanel ? padprofiles::Video : gameProfile ? padprofiles::Game : padprofiles::Desktop;
   st.gamepadProfile = padView;
   const auto guideMode = !guideWindow.empty() ? (videoGuide ? padguide::Mode::Video : padguide::Mode::Game) :
       padView == padprofiles::Video ? padguide::Mode::Video : padView == padprofiles::Game ? padguide::Mode::Game : padguide::Mode::Desktop;
@@ -1592,12 +1596,15 @@ int cmdAjustes(int argc, char **argv) {
           break;
         }
         if (e.button == pad::Effects && e.kind == pad::Event::Release && !padGiveIdle) {
-          if (st.pestana != 5 && ((size_t)5 >= st.pestanaGris.size() || !st.pestanaGris[5])) {
+          const bool desktop = !gameProfile && !sobreVideoPanel;
+          if (st.pestana != 5 && (desktop || (size_t)5 >= st.pestanaGris.size() || !st.pestanaGris[5])) {
             if (!padHere) padEngage(true, "Effects button");
+            if (desktop) desktopEffectsAsked = true, effectsProfile = efectos::kDesktop;
             controllerEffects = true;
-            prefs::efectosDe(sobreVideoPanel ? efectos::kVideos : juegoActual.empty() ? "*" : juegoActual);
+            prefs::efectosDe(effectsProfile);
             st.pageFrom = st.pestana;
             openTab(5);
+            rellenar();
             repintar = true;
           }
           continue;
@@ -1989,6 +1996,10 @@ int cmdAjustes(int argc, char **argv) {
                screen is let go: the descriptors close on exec, and that A's release reached the game */
             std::vector<char *> av = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str(), (char *)"--desde", (char *)from.c_str()};
             if (padHere) av.push_back((char *)"--mando");
+            if (desktopEffectsAsked && st.pestana == 5) av.push_back((char *)"--desktop-effects");
+            if (!effectsProfile.empty()) av.insert(av.end(), {(char *)"--effects-profile", effectsProfile.data()});
+            if (!guideWindow.empty()) av.insert(av.end(), {(char *)"--guide-window", guideWindow.data()});
+            if (videoGuide) av.push_back((char *)"--guide-video");
             av.push_back(nullptr);
             if (pads && pads->grabbed()) {
               std::vector<pad::Event> last;
@@ -2006,6 +2017,7 @@ int cmdAjustes(int argc, char **argv) {
         if ((size_t)b.page < st.pestanaGris.size() && st.pestanaGris[(size_t)b.page]) {
           st.pie = idioma::tr("Los efectos se ajustan con un juego o un vídeo delante");
         } else {
+          if (b.page == 5 && !effectsProfile.empty()) prefs::efectosDe(effectsProfile);
           st.pageFrom = b.tab;
           openTab(b.page);
           st.desplegado = -1;
@@ -2788,7 +2800,13 @@ int cmdAjustes(int argc, char **argv) {
     WindowInfo j{};
     wmPanel.waitAndDispatch(0);
     std::string e;
-    const bool ok = wmPanel.find(juegoUuid, j) && wmPanel.setState(juegoUuid, WindowInfo::Active, true, &e);
+    const auto windows = wmPanel.windows();
+    const bool otherActive = std::any_of(windows.begin(), windows.end(), [&](const WindowInfo &w) {
+      return w.active() && w.mapped && !w.minimized() && w.uuid != juegoUuid &&
+             w.pid != (uint32_t)::getpid() && !hubidentity::isViewerWindow(w.appId, w.title);
+    });
+    const bool ok = !otherActive && wmPanel.find(juegoUuid, j) && j.mapped && !j.minimized() &&
+                    (j.active() || wmPanel.setState(juegoUuid, WindowInfo::Active, true, &e));
     wmPanel.flush();
     std::printf("[ajustes] panel cerrado: %s\n", ok ? ("el control vuelve a " + juegoApp).c_str()
                                                      : ("no se pudo devolver el control al juego: " + e).c_str());
