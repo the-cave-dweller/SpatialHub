@@ -61,7 +61,7 @@ used buffer's**: the name's failed in the first game it was looked at in.
 
 ## Reading by the most used buffer (done)
 
-In `capa/odysseyvk_capa.cpp`, “the depth by use”:
+In `capa/spatialhub_layer.cpp`, “the depth by use”:
 
 - **Which one**: the depth buffer with the most drawing passes per frame, among those with the screen's shape (the shadows' are
   square) and a single sample. To change the chosen one, the new one has to win three frames.

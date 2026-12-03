@@ -7,6 +7,8 @@
 #ifdef WALLPAPER_FILE_TEST
 #include "pantallas.h"
 #include "wm.h"
+#include <chrono>
+#include <thread>
 #endif
 
 #include <cstdio>
@@ -84,6 +86,78 @@ static void aliasProfiles(const std::filesystem::path &path) {
         "without EDID the connector profile can still be written independently");
 }
 
+static void changingInventory(const std::filesystem::path &path, const std::filesystem::path &drm) {
+  namespace fs = std::filesystem;
+  using Clock = std::chrono::steady_clock;
+  using namespace std::chrono_literals;
+  auto connect = [&](const std::string &name, const std::string &edid) {
+    const fs::path connector = drm / ("card0-" + name);
+    fs::create_directories(connector);
+    std::ofstream(connector / "edid.next", std::ios::binary) << edid;
+    fs::rename(connector / "edid.next", connector / "edid");
+    std::ofstream(connector / "status.next") << "connected\n";
+    fs::rename(connector / "status.next", connector / "status");
+  };
+  std::string edid(128, '\0');
+  edid[8] = 0x4c;
+  edid[9] = 0x2d;
+  edid[10] = 0x61;
+  edid[11] = 0x78;
+  edid[12] = 5;
+  edid[57] = char(0xfc);
+  edid.replace(59, 13, "Odyssey G90XF");
+  connect("DP-4", edid);
+  std::string crt = edid;
+  crt[8] = 0x4e;
+  crt[9] = char(0xae);
+  crt[10] = crt[11] = 0;
+  crt[12] = 7;
+  crt.replace(59, 13, "X7149A\n      ");
+  connect("DP-7", crt);
+  Choice legacy;
+  legacy.on = true, legacy.file = "/v/legacy-sbs.mp4", legacy.stereo = 2;
+  std::ofstream(path) << lineOf("SAM-7860-00000005", legacy) << '\n';
+
+  DisplayWatch viewer("DP-4", drm.string()), saver("DP-4", drm.string()), rest("DP-7", drm.string());
+  DisplayKeys viewerKeys, saverKeys, restKeys;
+  auto matches = [&](const std::string &alias) {
+    viewer.update(viewerKeys);
+    saver.update(saverKeys);
+    return viewerKeys.exact == "SAM-7861-00000005" && saverKeys.exact == viewerKeys.exact && viewerKeys.alias == alias && saverKeys.alias == alias;
+  };
+  auto waitUntil = [&](auto ready) {
+    const auto deadline = Clock::now() + 3500ms;
+    while (!ready() && Clock::now() < deadline) std::this_thread::sleep_for(20ms);
+    return ready();
+  };
+  CHECK(matches("SAM-7860-00000005") && of(viewerKeys).on && of(saverKeys).on && rest.update(restKeys) && restKeys.exact == "SUN-0000-00000007",
+        "running wallpaper readers start with the unambiguous legacy choice");
+
+  edid[10] = 0x60;
+  const auto attachedAt = Clock::now();
+  connect("DP-9", edid);
+  CHECK(waitUntil([&] { return matches(""); }) && !of(viewerKeys).on && !of(saverKeys).on,
+        "connecting the second ID invalidates the legacy video in both live readers");
+  const auto invalidatedAt = Clock::now();
+  DisplayWatch startedAmbiguous("DP-4", drm.string());
+  DisplayKeys ambiguousKeys;
+  CHECK(startedAmbiguous.update(ambiguousKeys) && ambiguousKeys.alias.empty(), "a saver can start with an ambiguous inventory");
+
+  const auto detachedAt = Clock::now();
+  fs::remove(drm / "card0-DP-9" / "status");
+  edid[12] = 6;
+  connect("DP-7", edid);
+  CHECK(waitUntil([&] { return matches("SAM-7860-00000005"); }) && of(viewerKeys).file == legacy.file && of(saverKeys).file == legacy.file,
+        "disconnecting the competing display restores the video without recreating either reader");
+  const auto restoredAt = Clock::now();
+  CHECK(waitUntil([&] { startedAmbiguous.update(ambiguousKeys); return ambiguousKeys.alias == "SAM-7860-00000005"; }) && of(ambiguousKeys).on,
+        "an initially ambiguous G90XF continues to watch for a unique inventory");
+  CHECK(!rest.update(restKeys) && restKeys.exact == "SUN-0000-00000007", "a CRT reader does not start a DRM worker");
+  std::printf("DRM fixture: invalidated in %lld ms, restored in %lld ms\n",
+              (long long)std::chrono::duration_cast<std::chrono::milliseconds>(invalidatedAt - attachedAt).count(),
+              (long long)std::chrono::duration_cast<std::chrono::milliseconds>(restoredAt - detachedAt).count());
+}
+
 static void fileReloads() {
   namespace fs = std::filesystem;
   std::string temp = (fs::temp_directory_path() / "wallpaper-file-test-XXXXXX").string();
@@ -118,6 +192,7 @@ static void fileReloads() {
   std::ofstream(path) << original;
   CHECK(of(key).on && !of(other).on, "recreating the file loads the current profiles");
   aliasProfiles(path);
+  changingInventory(path, fs::path(home) / "fake-drm");
   fs::remove_all(home);
 }
 #endif

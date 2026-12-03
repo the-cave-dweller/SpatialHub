@@ -16,6 +16,7 @@
    QT_QPA_PLATFORM=offscreen. */
 #include "ajuste.h"
 #include "camera.h"
+#include "idioma.h"
 #include "util.h"
 #include <cstdio>
 #include <cstring>
@@ -302,8 +303,15 @@ struct Fila {
 
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
-  QApplication::setApplicationName("odysseyvk-ajustes");
+  QApplication::setApplicationName(QString::fromLatin1(hubidentity::kWorkshop));
+  QApplication::setDesktopFileName(QString::fromLatin1(hubidentity::kAppId));
   migrarDatosDeViejoNombre();   /* if the data are still in the old name's folder, we copy them */
+  const char *languageOverride = entornoOdyssey("ODYSSEYVK_IDIOMA");
+  int language = languageOverride ? idioma::deCodigo(languageOverride) : -1;
+  if (language < 0) language = idioma::leerDeConfig();
+  idioma::poner(language < 0 ? idioma::delEscritorio() : language);
+  const QString workshopTitle = QString::fromUtf8(idioma::tr("SpatialHub — Taller"));
+  QApplication::setApplicationDisplayName(workshopTitle);
 
   /* `--prueba` serves to check the window without a screen (over ssh, or with QT_QPA_PLATFORM=offscreen): it tells what it
      sees on the disk and in the viewer's files and exits without opening anything.
@@ -333,10 +341,9 @@ int main(int argc, char **argv) {
                   r.aviso.isEmpty() ? "" : r.aviso.toUtf8().constData());
     const std::map<std::string, std::string> hub = ajuste::leerEstadoHub();
     if (hub.empty())
-      std::printf("vigilante: %s esta vacio, osea que no hay `odysseyvk serve` corriendo\n",
-                  ajuste::rutaHub().c_str());
+      std::printf("service: %s is empty. No SpatialHub service is running.\n", ajuste::rutaHub().c_str());
     else {
-      std::printf("vigilante (%s)\n", ajuste::rutaHub().c_str());
+      std::printf("service (%s)\n", ajuste::rutaHub().c_str());
       for (const auto &kv : hub) std::printf("  %-10s %s\n", kv.first.c_str(), kv.second.c_str());
     }
     const std::vector<Camera::Info> cams = Camera::listar();
@@ -394,25 +401,24 @@ int main(int argc, char **argv) {
   }
 
   QWidget ventana;
-  ventana.setWindowTitle(QString::fromUtf8("Ajustes del visor 3D (proceso aparte)"));
-  /* the window's icon: if `install.sh` was run, the theme's (hicolor) is the same as the desktop launcher's; otherwise, the
-     png of the assets folder is looked for. Without this Qt puts its own. */
+  ventana.setWindowTitle(workshopTitle);
+  // Use the desktop theme first, then icons shipped with the package or alongside the development build.
   {
-    QIcon icono = QIcon::fromTheme(QString::fromUtf8("odysseyvk"));
+    QIcon icono = QIcon::fromTheme(QString::fromLatin1(hubidentity::kAppId));
     if (icono.isNull()) {
-      const char *h = std::getenv("HOME");
-      const std::string casa(h ? h : "/home");
+      const QDir executableDir(QCoreApplication::applicationDirPath());
       const QStringList sitios = QStringList()
-                                 << QString::fromUtf8("/usr/share/icons/hicolor/256x256/apps/odysseyvk.png")
-                                 << QString::fromUtf8("/usr/share/pixmaps/odysseyvk.png")
-                                 << QString::fromStdString(casa + "/Documentos/LU agent/odysseyvk-linux/assets/icono-odysseyvk.png")
-                                 << QString::fromStdString(casa + "/Documentos/LU agent/odyssey3d-linux/assets/icono-odysseyvk.png");
+                                 << executableDir.filePath("../share/icons/hicolor/256x256/apps/spatialhub.png")
+                                 << executableDir.filePath("../assets/spatialhub-icon.png")
+                                 << QString::fromUtf8("/usr/share/icons/hicolor/256x256/apps/spatialhub.png")
+                                 << QString::fromUtf8("/usr/share/pixmaps/spatialhub.png");
       for (const QString &s : sitios)
         if (QFileInfo(s).exists()) {
           icono = QIcon(s);
           break;
         }
     }
+    if (icono.isNull()) icono = QIcon::fromTheme(QString::fromLatin1(hubidentity::kLegacyAppId));
     if (!icono.isNull()) ventana.setWindowIcon(icono);
   }
   /* since v0.54 the window has sheets: the usual one (weave, networks, saved, log) and that of the camera that does the
@@ -784,13 +790,9 @@ int main(int argc, char **argv) {
   auto *botonEscritorio = new QPushButton(QString::fromUtf8("Poner el overlay en el escritorio"), grupoEscritorio);
   auto *notaEscritorio = new QLabel(QString::fromUtf8(""), grupoEscritorio);
   notaEscritorio->setWordWrap(true);
-  botonEscritorio->setToolTip(QString::fromUtf8(
-      "Un clic monta el visor sobre el escritorio: el panel pasa a 3D y se teje el patron de trama de"
-      " siempre, sin ningun video detras. Sirve para ver y afinar la trama, las franjas y las rampas con"
-      " el escritorio por delante, y para mirar el 3D sin abrir nada. Otro clic lo quita. No capturamos"
-      " lo que hay en la pantalla: ahi estaria nuestra propia ventana y la trama se tejeria a si misma."
-      " La orden va al vigilante (`odysseyvk serve`); deja el fichero de ajuste solo con ella, los numeros"
-      " que estuvieran escritos se llevan (el visor ya los aplico)."));
+  botonEscritorio->setToolTip(QString::fromUtf8(idioma::tr(
+      "Activa la trama 3D sobre el escritorio para ajustar las franjas y las rampas sin abrir un vídeo. "
+      "El servicio de SpatialHub aplica la orden sin capturar la pantalla. Vuelve a pulsar para quitar la trama.")));
   cajaEscritorio->addWidget(botonEscritorio);
   cajaEscritorio->addWidget(notaEscritorio, 1);
   principal->addWidget(grupoEscritorio);
@@ -887,7 +889,7 @@ int main(int argc, char **argv) {
      is the viewer. With the Previsualizacion checkbox ticked two things happen depending on who is in front:
        - if there is a 3D session and that session wants the camera, this window sends `vista = 1` to the viewer and the
          viewer saves a frame eight times per second instead of one every two;
-       - if there is no session, or the session does not use the camera, this window starts `odysseyvk ctl vista` as a
+       - if there is no session, or the session does not use the camera, this window starts `spatialhub ctl vista` as a
          child: it opens the camera alone, without tracking, and releases it as soon as the viewer wants it.
      With the checkbox unticked nothing new arrives: the last frame there was stays on screen and the text next to it says
      how old it is. */
@@ -923,13 +925,10 @@ int main(int argc, char **argv) {
      keep pressing anything to go on seeing it. */
   auto *filaCasilla = new QHBoxLayout();
   auto *casillaVista = new QCheckBox(QString::fromUtf8("Previsualizacion (la camara aqui, en vivo)"), hojaCamara);
-  casillaVista->setToolTip(QString::fromUtf8(
-      "Marcada: la camara se queda viendo en este recuadro, ocho cuadros por segundo.<br>"
-      "Si hay una sesion 3D abierta y esa sesion usa la camara, los cuadros los manda el visor (no se"
-      " abre la camara dos veces). Si no hay sesion, o la sesion no usa la camara, esta ventana abre la"
-      " camara ella sola con <code>odysseyvk ctl vista</code> y la suelta en cuanto el visor la quiere.<br>"
-      "Desmarcada: se apaga la fuente y en el recuadro queda el ultimo cuadro, con la nota de lo viejo"
-      " que es."));
+  casillaVista->setToolTip(QString::fromUtf8(idioma::tr(
+      "Muestra la cámara a ocho cuadros por segundo. Si el visor usa la cámara, envía sus cuadros al taller. "
+      "Si está libre, el taller la abre con <code>spatialhub ctl vista</code> y la libera cuando el visor la necesita.<br>"
+      "Al desmarcar, queda el último cuadro y se indica su antigüedad.")));
   filaCasilla->addWidget(casillaVista);
   auto *fuenteVista = new QLabel(hojaCamara);
   fuenteVista->setTextFormat(Qt::RichText);
@@ -1016,7 +1015,7 @@ int main(int argc, char **argv) {
   mirarCamaras();
 
   /* ---------------- the Previsualizacion checkbox: who sends the frames ---------------- `camara.jpg` may be being written
-     by the viewer (eight times per second if we send it `vista = 1`) or by the child `odysseyvk ctl vista` we start. There
+     by the viewer (eight times per second if we send it `vista = 1`) or by the child `spatialhub ctl vista` we start. There
      is a single rule: the monitor's camera cannot be open twice, so the child is only started when the viewer is not using
      it, and falls as soon as the viewer asks for it (the child looks at `estado` and leaves by itself, code 3). The ticked
      checkbox means "keep watching": if the child ends (we gave it 60 s) another one is started, and if the viewer takes the
@@ -1026,18 +1025,17 @@ int main(int argc, char **argv) {
   bool vistaMandada = false;      /* the last `vista = ...` the viewer was told */
   bool soltandoHijo = false;      /* while we are closing it, its exit is not a failure */
   int fallosHijo = 0;             /* openings that failed: from the third on it is retried every ten seconds */
-  bool sinPrograma = false;       /* if there is no `odysseyvk` at hand, there is nothing to retry */
+  bool sinPrograma = false;       /* Skip retries when the main executable is unavailable. */
   QDateTime ultimoLevantado;      /* so as not to start the child every moment */
   QDateTime ultimaVistaMandada;
   QString modoVista;              /* "visor" | "hijo" | "" : who is sending the frames now */
   QString notaVista;              /* the reason, for the text next to the box */
 
-  /* the little program that opens the camera alone: it is looked for next to this window and then in the PATH (installed,
-     it is in /usr/local/bin next to `odysseyvk-ajustes`) */
-  const auto programaOdyssey = [&]() {
-    const QString lado = QCoreApplication::applicationDirPath() + "/odysseyvk";
-    if (QFileInfo(lado).isFile()) return lado;
-    return QStandardPaths::findExecutable("odysseyvk");
+  const auto findMainProgram = []() {
+    const QString program = QString::fromStdString(rutaProgramaPrincipal());
+    const QFileInfo resolved(program);
+    if (program.contains('/') && resolved.isFile() && resolved.isExecutable()) return resolved.absoluteFilePath();
+    return QStandardPaths::findExecutable(program);
   };
 
   /* closing the child without leaving the camera held: first a line is written to its input (the child looks at its input
@@ -1135,11 +1133,9 @@ int main(int argc, char **argv) {
        then every ten seconds after three failures. Most of the time it is not even tried, because the camera list says
        whether another process has it. */
     if (sinPrograma || desdeIntento < (fallosHijo >= 3 ? 10000 : 1500)) return;
-    const QString prog = programaOdyssey();
-    if (prog.isEmpty()) {
-      notaVista = QString::fromUtf8("no encuentro el programa `odysseyvk` (instalada, esta en"
-                                    " /usr/local/bin junto a esta ventana): no se puede abrir la camara"
-                                    " para la vista.");
+    const QString program = findMainProgram();
+    if (program.isEmpty()) {
+      notaVista = QString::fromUtf8(idioma::tr("No se encontró el ejecutable de SpatialHub para abrir la vista de cámara."));
       sinPrograma = true;
       return;
     }
@@ -1157,7 +1153,7 @@ int main(int argc, char **argv) {
     if (!dev.isEmpty()) arg << "--dev" << dev;
     ultimoLevantado = QDateTime::currentDateTime();
     hijoVista->setProcessChannelMode(QProcess::MergedChannels);
-    hijoVista->start(prog, arg);
+    hijoVista->start(program, arg);
     modoVista = "hijo";
   };
 
@@ -1244,7 +1240,7 @@ int main(int argc, char **argv) {
     if (modoVista == "visor")
       fuente = QString::fromUtf8("los cuadros los manda el visor, ocho veces por segundo");
     else if (modoVista == "hijo")
-      fuente = QString::fromUtf8("la camara la abrio esta ventana con <code>odysseyvk ctl vista</code>");
+      fuente = QString::fromUtf8(idioma::tr("Esta ventana abrió la cámara con <code>spatialhub ctl vista</code>."));
     else if (vistaMarcada)
       fuente = QString::fromUtf8("la casilla esta marcada, pero ahora mismo no hay fuente de cuadros");
     else
@@ -1500,7 +1496,7 @@ int main(int argc, char **argv) {
     ts << "# what differs from the defaults goes plain; the rest goes commented out, so that the whole is seen\n";
     ts << "# to make it that network's base: paste these lines in "
          << QString::fromStdString(ajuste::rutaServeConf()) << "\n";
-    ts << "# or send them live: odysseyvk ctl ajuste key value\n";
+    ts << "# or send them live: spatialhub ctl ajuste key value\n";
     ts << "modelo = " << ruta << "\n\n";
     for (const ajuste::Clave &c : ajuste::claves()) {
       const auto v = valores.find(c.nombre);
@@ -1555,10 +1551,8 @@ int main(int argc, char **argv) {
     if (hub.empty() || hubViejo > 5) {
       botonEscritorio->setEnabled(false);
       notaEscritorio->setText(hub.empty()
-          ? QString::fromUtf8("El vigilante (odysseyvk serve) no escribe en %1: no hay servicio corriendo "
-                              "que pueda montar el overlay.").arg(QString::fromStdString(ajuste::rutaHub()))
-          : QString::fromUtf8("El vigilante dejo de escribir hace %1 segundos: el servicio se fue, hay que "
-                              "arrancarlo otra vez (`odysseyvk service restart`).").arg(hubViejo));
+          ? QString::fromStdString(idioma::trf("El servicio de SpatialHub no escribe en {}: la capa del escritorio no está disponible.", {ajuste::rutaHub()}))
+          : QString::fromStdString(idioma::trf("El servicio dejó de responder hace {} segundos. Reinícialo con «spatialhub service restart».", {std::to_string(hubViejo)})));
     } else {
       botonEscritorio->setEnabled(true);
       const bool puesto = (sesionHub == "escritorio");

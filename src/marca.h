@@ -1,12 +1,5 @@
-/* marca.h — (v1.18) the visible name: SpatialHub with 3D and ShaderHub without it.
-   Rodolfo: «que la version no 3d se llame ShaderHUB y la 3D que sea SpatialHUB, la interfaz no 3d debe ser roja, haz todo
-   el rebrand».
-   The program is one (the command, the service and their folders are still called `odysseyvk`: changing them would leave
-   whoever already has it without settings or calibration); what changes is how it presents itself. Texts are still written
-   with «OdysseyVK» (in all languages) and the current name is put in when drawing them (Hud::text) and when notifying the
-   desktop: so a single table serves both faces.
-     SpatialHub  the chosen display does 3D (the Odyssey): everything as always;
-     ShaderHub   a normal display: games, effects (shaders) and frame generation, in red. */
+/* The visible name follows the display: SpatialHub in 3D and ShaderHub in 2D.
+   Both modes use the same application ID and command. */
 #pragma once
 
 #include <array>
@@ -18,10 +11,11 @@
 #include <vector>
 
 #include "pantallas.h"
+#include "util.h"
 
 namespace marca {
 
-inline const char *nombre(bool sin3D) { return sin3D ? "ShaderHub" : "SpatialHub"; }
+inline const char *nombre(bool sin3D) { return sin3D ? "ShaderHub" : hubidentity::kProductName; }
 
 using Accent = std::array<float, 3>;
 enum class Palette { SpatialHub, ShaderHub, Performance, Oem, Dlss };
@@ -90,18 +84,17 @@ inline Accent accentForOutput(const std::string &output, const std::string &fall
   return accent(shaderHub, performance);
 }
 
-/* the text with the current name where it says «OdysseyVK» */
-inline std::string pon(const std::string &s, bool sin3D) {
-  static const std::string viejo = "OdysseyVK";
-  size_t i = s.find(viejo);
-  if (i == std::string::npos) return s;
-  std::string r = s;
-  const std::string nuevo = nombre(sin3D);
-  while (i != std::string::npos) {
-    r.replace(i, viejo.size(), nuevo);
-    i = r.find(viejo, i + nuevo.size());
-  }
-  return r;
+// Use the active mode's brand for both current and older text and retain the public CLI name in either mode.
+inline std::string pon(std::string text, bool sin3D) {
+  const auto replace = [&](std::string_view from, std::string_view to) {
+    for (auto pos = text.find(from); pos != text.npos; pos = text.find(from, pos + to.size()))
+      text.replace(pos, from.size(), to);
+  };
+  const std::string_view brand = nombre(sin3D);
+  if (sin3D) replace(hubidentity::kProductName, brand);
+  replace(hubidentity::kLegacyProductName, brand);
+  replace("odysseyvk ", "spatialhub ");
+  return text;
 }
 
 /* The machine's face, for what has no panel in front (desktop notifications, the tray): ShaderHub if some connected

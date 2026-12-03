@@ -7,6 +7,8 @@
 #include "wm.h"
 
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +20,7 @@
 #include <sstream>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <thread>
 #include <tuple>
 #include <unistd.h>
 
@@ -176,6 +179,54 @@ bool canDownload() { return inPath("yt-dlp"); }
 DisplayKeys keysFor(const std::string &connector, const std::vector<pantallas::Pantalla> &displays) {
   const std::string key = pantallas::keyOf(connector, displays);
   return {key, pantallas::wallpaperAliasOf(connector, key, displays)};
+}
+
+struct DisplayWatch::Impl {
+  std::mutex mutex;
+  std::condition_variable wake;
+  bool stopped = false;
+  DisplayKeys keys;
+  std::thread worker;
+
+  Impl(const std::string &connector, const std::string &drmRoot) {
+    const auto displays = pantallas::lista(drmRoot);
+    keys = keysFor(connector, displays);
+    // Check eligibility independently of the other displays so an initially ambiguous G90XF keeps watching.
+    const bool canAlias = std::any_of(displays.begin(), displays.end(), [&](const pantallas::Pantalla &display) {
+      return display.conector == connector && !keysFor(connector, {display}).alias.empty();
+    });
+    if (!canAlias) return;
+    worker = std::thread([this, connector, drmRoot] {
+      std::unique_lock<std::mutex> lock(mutex);
+      // DRM includes connected displays that the compositor may not expose as enabled outputs.
+      while (!wake.wait_for(lock, std::chrono::seconds(1), [this] { return stopped; })) {
+        lock.unlock();
+        auto next = keysFor(connector, pantallas::lista(drmRoot));
+        lock.lock();
+        keys = std::move(next);
+      }
+    });
+  }
+
+  ~Impl() {
+    if (!worker.joinable()) return;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      stopped = true;
+    }
+    wake.notify_one();
+    worker.join();
+  }
+};
+
+DisplayWatch::DisplayWatch(const std::string &connector, const std::string &drmRoot) : impl(new Impl(connector, drmRoot)) {}
+DisplayWatch::~DisplayWatch() = default;
+
+bool DisplayWatch::update(DisplayKeys &keys) const {
+  std::lock_guard<std::mutex> lock(impl->mutex);
+  if (keys.exact == impl->keys.exact && keys.alias == impl->keys.alias) return false;
+  keys = impl->keys;
+  return true;
 }
 
 Choice of(const std::string &key) { return of(DisplayKeys{key, {}}); }

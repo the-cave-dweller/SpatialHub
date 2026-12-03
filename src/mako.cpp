@@ -382,21 +382,11 @@ bool lanzarInstalacion(std::string *err) {
 }
 
 bool lanzarOrden(const char *sub, std::string *err) {
-  /* `odysseyvk mako instalar`, apart and loose (double fork, its own session): whoever launches it (the viewer, the panel)
-     neither waits for it nor kills it on closing. The program: this same one if it is `odysseyvk`; otherwise (the panel),
-     the one in its folder or the one in the PATH */
-  std::string bin;
-  {
-    std::error_code ec;
-    const std::filesystem::path yo = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (!ec && yo.filename() == "odysseyvk") bin = yo.string();
-    else if (!ec && fileExists((yo.parent_path() / "odysseyvk").string())) bin = (yo.parent_path() / "odysseyvk").string();
-    else bin = "odysseyvk";
-  }
+  const std::string bin = rutaProgramaPrincipal();
   const std::string registro = rutaEstadoOdyssey("mako-fg.log");
   const pid_t p = ::fork();
   if (p < 0) {
-    if (err) *err = std::string("no se pudo arrancar: ") + std::strerror(errno);
+    if (err) *err = std::string("could not start SpatialHub: ") + std::strerror(errno);
     return false;
   }
   if (p == 0) {

@@ -1,15 +1,13 @@
 /* kde_corners.cpp — (2.2) KDE's screen corners held while the hub is open: see src/kde_corners.h */
 #include "../kde_corners.h"
+#include "../util.h"
 
 #include <cerrno>
-#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
-
-std::string rutaEstadoOdyssey(const char *nombre);
 
 namespace kdecorners {
 namespace {
@@ -36,13 +34,6 @@ bool kde() {
     return false;
   }();
   return there;
-}
-/* a hub that is still there: that pid, alive and ours (a pid is reused) */
-bool alive(long pid) {
-  if (pid <= 0 || (::kill((pid_t)pid, 0) != 0 && errno != EPERM)) return false;
-  char to[512] = {0};
-  const ssize_t n = ::readlink(("/proc/" + std::to_string(pid) + "/exe").c_str(), to, sizeof to - 1);
-  return n > 0 && std::string(to, (size_t)n).find("odysseyvk") != std::string::npos;
 }
 bool writeNote(const Held &h) {
   const std::string to = notePath(), part = to + ".part";
@@ -80,7 +71,7 @@ bool hold(std::string *err) {
   const bool noted = heldOf(readAll(notePath()), h);
   const std::string text = readAll(kwinrc());
   const long now = delayIn(text), pushNow = pushbackIn(text);
-  if (noted && h.pid != (long)::getpid() && alive(h.pid)) {   /* another hub holds them (two at once): it gives them back */
+  if (noted && h.pid != (long)::getpid() && hubidentity::ownsProcess(h.pid)) {
     if (err) *err = "another hub holds them";
     return false;
   }
@@ -112,13 +103,13 @@ bool hold(std::string *err) {
 void release() {
   Held h;
   if (!heldOf(readAll(notePath()), h)) return;
-  if (h.pid != (long)::getpid() && alive(h.pid)) return;   /* not this one's */
+  if (h.pid != (long)::getpid() && hubidentity::ownsProcess(h.pid)) return;
   letGo(h, "the hub closed");
 }
 
 void releaseIfOrphan() {
   Held h;
-  if (!heldOf(readAll(notePath()), h) || alive(h.pid)) return;
+  if (!heldOf(readAll(notePath()), h) || hubidentity::ownsProcess(h.pid)) return;
   letGo(h, "its hub is gone");
 }
 

@@ -18,6 +18,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "game_command.h"
 #include "util.h"
 
 namespace gsmode {
@@ -46,7 +47,7 @@ inline std::vector<std::string> argsOf(long pid) {
 struct Line {
   Size own;
   std::string scaler;
-  bool native = false;   /* no size, scaler or upscaling, and `odysseyvk juego` inside: the game goes at its monitor's (aspect::fit gives it) */
+  bool native = false;   /* no explicit size or scaling, and SpatialHub's game wrapper sets the display resolution */
 };
 inline Line lineOf(const std::vector<std::string> &args) {
   int w = 0, h = 0, W = 0, H = 0;
@@ -65,10 +66,7 @@ inline Line lineOf(const std::vector<std::string> &args) {
     else if (k == "-F" || k == "--filter") upscales = v != "linear" && v != "nearest";
     else if (k == "-U" || k == "-Y") upscales = true;   /* those from before -F */
   }
-  for (; i + 1 < args.size() && !wrapped; i++) {
-    const size_t b = args[i].rfind('/');
-    wrapped = (b == std::string::npos ? args[i] : args[i].substr(b + 1)) == "odysseyvk" && args[i + 1] == "juego";
-  }
+  for (; i + 1 < args.size() && !wrapped; i++) wrapped = game_command::isWrapper(args[i], args[i + 1]);
   /* one that is not ours (typed by hand, Lutris) is left as it is: nothing would set its size before it starts */
   l.native = !sized && !upscales && l.scaler.empty() && wrapped;
   if (H <= 0) H = W > 0 ? W * 9 / 16 : 720;

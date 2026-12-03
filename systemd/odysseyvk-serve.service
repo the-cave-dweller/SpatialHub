@@ -10,7 +10,7 @@ Wants=graphical-session.target
 Type=simple
 # The service only watches windows and sends notices: it starts the 3D in a separate
 # process, which turns the lens, the scaler and the panel on.
-ExecStart=@BINDIR@/odysseyvk serve
+ExecStart=@BINDIR@/spatialhub serve
 Restart=on-failure
 RestartSec=4
 # (v1.18) It exits with 3 when the desktop is not KDE Plasma: it cannot tell which windows there are and trying again

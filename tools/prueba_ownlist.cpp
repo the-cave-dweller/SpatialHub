@@ -60,7 +60,8 @@ int main() {
             check(kOptions, "\"open") == kCannotCarry && check(kCommands, "") == kCannotCarry,
         "nothing the line cannot carry");
   CHECK(check(kCommands, "gamemoderun") == kOk && check(kCommands, "taskset -c 0-7") == kOk, "command: ok");
-  CHECK(check(kCommands, "FOO=1") == kIsVariable && check(kCommands, "--x") == kNotCommand && check(kCommands, "gamescope -f") == kHasRow && check(kCommands, "/usr/bin/odysseyvk juego") == kHasRow,
+  CHECK(check(kCommands, "FOO=1") == kIsVariable && check(kCommands, "--x") == kNotCommand && check(kCommands, "gamescope -f") == kHasRow &&
+            check(kCommands, "/usr/bin/odysseyvk juego") == kHasRow && check(kCommands, "/usr/bin/spatialhub game") == kHasRow,
         "command: not a variable, an option or one with a place of its own");
   CHECK(check(kGamescope, "-r 60") == kOk && check(kGamescope, "60") == kNotFlag && check(kGamescope, "-W 1920") == kHasRow && check(kGamescope, "--adaptive-sync") == kHasRow && check(kGamescope, "-e --") == kNotFlag,
         "gamescope: options only, and not the ones with a row");
@@ -74,7 +75,7 @@ int main() {
   CHECK(withoutUs("gamescope -f -- env ODYSSEYVK=1 DXVK_HUD=fps /usr/local/bin/odysseyvk juego gamemoderun %command% -dx12 odysseyvk juego", false) ==
             "gamescope -f -- env DXVK_HUD=fps gamemoderun %command% -dx12 odysseyvk juego",
         "the rest stays as it was, and what the game is handed is not touched");
-  CHECK(withoutUs("gamescope -f -- env ODYSSEYVK=1 MANGOHUD=1 odysseyvk juego %command%", false, "3840x2160") == "gamescope -W 3840 -H 2160 -f -- env MANGOHUD=1 %command%",
+  CHECK(withoutUs("gamescope -f -- env ODYSSEYVK=1 MANGOHUD=1 spatialhub game %command%", false, "3840x2160") == "gamescope -W 3840 -H 2160 -f -- env MANGOHUD=1 %command%",
         "a gamescope that went at the monitor's because of us is left with a size");
   CHECK(withoutUs("gamescope -w 1280 -h 720 -f -- odysseyvk juego %command%", false, "3840x2160") == "gamescope -w 1280 -h 720 -f -- %command%" &&
             withoutUs("gamescope -f -- MANGOHUD=1 %command%", false, "3840x2160") == "gamescope -f -- MANGOHUD=1 %command%" &&
@@ -83,6 +84,7 @@ int main() {
         "not one that has its size, one that upscales or one that did not go through us");
   CHECK(withoutUs("MANGOHUD=1 %command% --x", true) == "MANGOHUD=1 %command% --x" && withoutUs("", true).empty() && withoutUs("%command%", true).empty(), "a line without us stays the same");
   CHECK(withoutUs("odysseyvk juego %command%; echo hi", false) == "%command%; echo hi", "one that cannot be read only loses the wrapper");
+  CHECK(withoutUs("/usr/bin/spatialhub game %command%; echo hi", false) == "%command%; echo hi", "a compound launch line also loses the canonical wrapper");
   CHECK(withoutUs("WINEDLLOVERRIDES=\"a=n;b=n\" ODYSSEYVK_FPS=60 odysseyvk juego %command%", false) == "WINEDLLOVERRIDES=\"a=n;b=n\" %command%", "with its quotes");
 
   /* what was changed in Steam */

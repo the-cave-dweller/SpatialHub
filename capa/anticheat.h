@@ -2,7 +2,7 @@
    Rodolfo: «los juegos con dlss que tienen anticheat deberían usar una alternativa para la profundidad y que no se
    detecte».
 
-   The Vulkan layer (odysseyvk_capa.cpp) reads the depth buffer INSIDE the game's process, which is exactly what a
+   The Vulkan layer (spatialhub_layer.cpp) reads the depth buffer INSIDE the game's process, which is exactly what a
    see-through-walls cheat does: an anticheat does not care what it is used for. So in a game with anticheat the layer does
    not go in: its Steam line comes out without ODYSSEYVK=1 (integraciones.cpp: `efectivo`), and if it is loaded anyway (a
    line written by hand, the variable set for the whole desktop) it stays inert: it hooks nothing, requests no extensions

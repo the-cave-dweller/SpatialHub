@@ -40,5 +40,87 @@ mira '! sh "$v" volver "$p" ../../bin > /dev/null 2>&1 && ! sh "$v" volver "$p" 
 sh "$v" guardar "$p" 1.17 si > /dev/null   # what is installed now is the 1.17 gone back to
 mira '[ "$(sh "$v" lista "$p" | cut -d"|" -f2,4 | tr "\n" " ")" = "1.18|si 1.17|si " ]' \
      "instalar encima de la version a la que se volvio no la guarda otra vez: siguen la 1.18 y la 1.17, y esta ya consta que funcionaba"
+# Exercise both on-disk formats, including an actual pre-rename snapshot
+# without either optional executable. /bin/echo stands in for the runtime.
+(
+  set -eu
+  prefix="$p/migration"
+  store="$prefix/lib/odysseyvk/anteriores"
+  old="$store/20010101-000000-old"
+  bin="$prefix/bin"
+  mkdir -p "$old/bin" "$old/lib/odysseyvk" "$bin" "$prefix/share/odysseyvk/calib"
+  printf 'version=old\nfecha=yesterday\nfuncionaba=si\n' > "$old/info"
+  cp /bin/echo "$old/bin/odysseyvk"
+  echo old > "$old/lib/odysseyvk/layer.so"
+  echo untouched > "$prefix/share/odysseyvk/calib/probe"
+
+  cp /bin/true "$bin/spatialhub"
+  cp /bin/echo "$bin/spatialhub-panel"
+  cp /bin/true "$bin/spatialhub-workshop"
+  ln -s spatialhub "$bin/odysseyvk"
+  ln -s spatialhub-panel "$bin/odysseyvk-panel"
+  ln -s spatialhub-workshop "$bin/odysseyvk-ajustes"
+  echo current > "$prefix/lib/odysseyvk/layer.so"
+  sh "$v" guardar "$prefix" current no
+  current=$(sh "$v" lista "$prefix" | head -n1 | cut -d'|' -f1)
+  sh "$v" volver "$prefix" "${old##*/}"
+  test "$("$bin/spatialhub" --old 'two words')" = '--old two words'
+  test "$("$bin/odysseyvk" old)" = old
+  test "$("$bin/spatialhub-panel" --games)" = 'ajustes --games'
+  if "$bin/spatialhub-workshop" 2>"$p/message"; then exit 1; fi
+  grep -q 'optional Qt 6' "$p/message"
+  test ! -e "$bin/odysseyvk-ajustes" && test ! -L "$bin/odysseyvk-ajustes"
+  test "$(cat "$prefix/lib/odysseyvk/layer.so")" = old
+  sh "$v" guardar "$prefix" old si
+  test -d "$old"
+
+  sh "$v" volver "$prefix" "$current"
+  for pair in 'spatialhub odysseyvk' 'spatialhub-panel odysseyvk-panel' 'spatialhub-workshop odysseyvk-ajustes'; do
+    read -r canonical legacy <<< "$pair"
+    readelf -h "$bin/$canonical" >/dev/null
+    test "$(readlink "$bin/$legacy")" = "$canonical"
+  done
+  test "$(cat "$prefix/lib/odysseyvk/layer.so")" = current
+  # Two builds can have byte-identical viewers and different Qt support.
+  printf '%s\n' '#!/bin/sh' 'exit 1' > "$bin/spatialhub-workshop"
+  sh "$v" guardar "$prefix" no-qt no
+  noqt=$(sh "$v" lista "$prefix" | head -n1 | cut -d'|' -f1)
+  test "$noqt" != "$current"
+  sh "$v" volver "$prefix" "$current"
+  "$bin/odysseyvk-ajustes"
+  sh "$v" volver "$prefix" "$noqt"
+  if "$bin/odysseyvk-ajustes"; then exit 1; fi
+  # A prebuilt installation from before the rename already supplied a
+  # spatialhub shell wrapper around the legacy runtime. Save that layout
+  # and restore it over a canonical ELF, as on a real upgrade and rollback.
+  rm "$bin/odysseyvk" "$bin/spatialhub"
+  cat > "$bin/odysseyvk" <<'LEGACY'
+#!/bin/sh
+printf '%s\0' "$@"
+LEGACY
+  printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$0")/odysseyvk" "$@"' > "$bin/spatialhub"
+  chmod 755 "$bin/odysseyvk" "$bin/spatialhub"
+  rm "$bin/odysseyvk-panel" "$bin/odysseyvk-ajustes" "$bin/spatialhub-panel" "$bin/spatialhub-workshop"
+  cp /bin/true "$bin/odysseyvk-panel"
+  printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$0")/odysseyvk-panel" "$@"' > "$bin/spatialhub-panel"
+  printf '%s\n' '#!/bin/sh' 'exit 1' > "$bin/spatialhub-workshop"
+  chmod 755 "$bin"/spatialhub-*
+  sh "$v" guardar "$prefix" prebuilt si
+  prebuilt=$(sh "$v" lista "$prefix" | head -n1 | cut -d'|' -f1)
+  sh "$v" volver "$prefix" "$noqt"
+  sh "$v" volver "$prefix" "$prebuilt"
+  "$bin/spatialhub" game -- '/games/Two Words' '' game > "$p/argv"
+  printf '%s\0' juego -- '/games/Two Words' '' game > "$p/expected"
+  cmp "$p/expected" "$p/argv"
+  "$bin/spatialhub" play game > "$p/argv"
+  printf '%s\0' play game > "$p/expected"
+  cmp "$p/expected" "$p/argv"
+  test ! -L "$bin/odysseyvk"
+  "$bin/spatialhub-panel"
+  if "$bin/spatialhub-workshop"; then exit 1; fi
+  test "$(cat "$prefix/share/odysseyvk/calib/probe")" = untouched
+)
+migration_status=$?
+mira '[ "$migration_status" = 0 ]' "legacy snapshot, canonical aliases, optional Qt and calibration"
 [ "$fallos" = 0 ] && echo "todo bien" || echo "HAY FALLOS"
 exit "$fallos"

@@ -9,7 +9,7 @@ Code is written in **English**; the interface's source strings stay in **Spanish
 | Identifiers, comments, log messages (`printf`, `fprintf`), commit messages | English, in new code and in the block you are already changing |
 | User-facing strings (`idioma::tr`, `idioma::trf`) | Spanish source text, translated in `tools/traducciones.py` and `tools/traducciones_ru.py` |
 | `CAMBIOS.md` | Spanish |
-| Docs that exist in both languages (`README`, `REFERENCE`/`REFERENCIA`, `MANUAL`/`GUIA`) | Both |
+| Docs that exist in both languages (`README`, `REFERENCE`/`REFERENCIA`, `MANUAL`/`GUIA`) | Both, using the same command syntax |
 | The rest of the docs | English |
 
 - **Do not translate existing Spanish comments wholesale.** Translate a comment when you change the code it describes,
@@ -33,6 +33,17 @@ python3 tools/traducciones.py revisar     # every interface string is translated
 
 `check_english.py` is a heuristic: it lists added comments, log messages and commit messages that look Spanish.
 
+## Public commands and compatibility
+
+Use **SpatialHub** for the Linux runtime and **ShaderHub** for its regular-display interface. The public command names are `spatialhub` for the main ELF, `spatialhub-panel` for the hub, and `spatialhub-workshop` for the optional Qt 6 workshop. Use these names and the supported English command forms in new examples in either language. Keep the spelling of existing arguments and keys where the runtime requires it.
+
+- Linux installs provide `odysseyvk`, `odysseyvk-panel`, and `odysseyvk-ajustes` as compatibility aliases for existing launchers and scripts. The main executable's process name is `spatialhub` in the new build. Tools that also support earlier builds should accept the `odysseyvk` process name.
+- Existing Steam launch options and Vulkan loaders use `ODYSSEYVK=1` and the `VK_LAYER_odysseyvk_*` layer IDs. Keep those spellings, the existing `ODYSSEYVK_*` variables, and the accepted aliases of existing commands. The layer built from `capa/spatialhub_layer.cpp` is installed as `VkLayer_odysseyvk_capa.so` with the `VkLayer_odysseyvk_capa.json` manifest. `ODYSSEYVK_BIN` is the executable override used by the screen test.
+- `spatialhub game` is the English command. Saved launch lines use `spatialhub juego` so games still start after downgrading to a native package that predates the English command.
+- `spatialhub service` is the public service command. The systemd unit is `odysseyvk-serve.service`. State and user data use the `odysseyvk` directory under their XDG roots (`~/.local/state` and `~/.local/share` by default). User settings and per-unit calibration use `~/.config/spatialhub` and its `calib` subdirectory. Older configurations can still use `~/.config/odysseyvk` as a compatibility path.
+
+Keep desktop integration IDs, saved profiles, calibration lookups and file formats compatible across a rename. In particular, editing public examples does not require renaming any of those on disk.
+
 ## Settings ownership
 
 - Put durable defaults and supported mode overrides in the configuration directory. Update `serve.conf`
@@ -47,5 +58,5 @@ python3 tools/traducciones.py revisar     # every interface string is translated
 ## Prebuilt packages
 
 After each push to `main`, run `tools/paquete.sh`: it builds that commit on this machine and uploads its package to the
-`paquetes` pre-release, which `odysseyvk update` uses instead of building when it fits the computer (it builds from the
+`paquetes` pre-release, which `spatialhub update` uses instead of building when it fits the computer (it builds from the
 source otherwise). `tools/paquete.sh COMMIT --local DIR` leaves it in a folder without uploading.

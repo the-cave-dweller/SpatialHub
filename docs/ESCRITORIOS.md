@@ -4,7 +4,7 @@ Status (v1.18): **done and tested only on KDE Plasma with Wayland.** On another 
 says so itself:
 
 ```
-odysseyvk environment
+spatialhub environment
 ```
 
 It looks at what your desktop offers (the interfaces the compositor announces, the names on the user's bus and a few programs)
@@ -22,7 +22,7 @@ instead. It only looks: it changes nothing. If you run it on a desktop other tha
 | Putting the panel in its native mode on entering 3D | `kscreen-doctor` | KDE only |
 | The system tray | StatusNotifierItem | KDE and others; on GNOME, with the AppIndicator extension |
 | Copy and paste in the panel | Klipper or `wl-copy` | any with `wl-clipboard` |
-| The 3D viewer launched by hand (`odysseyvk play`, `odysseyvk test`) | a Wayland compositor | all of them |
+| The 3D viewer launched by hand (`spatialhub play`, `spatialhub test`) | a Wayland compositor | all of them |
 | The lens, the scaler and the camera | the Linux kernel | they do not depend on the desktop |
 
 ## What is left on each desktop
@@ -44,6 +44,8 @@ KDE's part is measured. The rest is not, on a real desktop: it comes from which 
 for putting something on top: a GNOME Shell extension would be needed.
 
 ## What was measured
+
+The commands in these test notes use the executable name from those releases.
 
 Inside gamescope 3.17 without a screen (it announces `zwlr_layer_shell_v1` and nothing of KDE's), on 28 Nov:
 

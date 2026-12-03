@@ -10,13 +10,13 @@
 
 > **Dos caras, un runtime.** En el Odyssey 3D es **SpatialHub**: todo lo de abajo. En cualquier otra pantalla es
 > **ShaderHub** (en rojo): la lista de juegos, los efectos de ReShade, las integraciones y la generación de cuadros, con
-> lo del 3D apagado. Las fichas de arriba del panel eligen cuál se ve. La orden, el servicio y las carpetas se siguen
-> llamando `odysseyvk` (el nombre del proyecto hasta la v1.18), menos la de los ajustes, que desde la 1.87 es `~/.config/spatialhub`.
+> lo del 3D apagado. Las fichas de arriba del panel eligen la pantalla. En Linux las órdenes son `spatialhub`, `spatialhub-panel`
+> y `spatialhub-workshop`. La unidad de systemd y las rutas de datos y estado conservan sus nombres históricos. [Órdenes públicas y compatibilidad, en inglés](../CONTRIBUTING.md#public-commands-and-compatibility)
 
 
 [English](REFERENCE.md) · **Español**
 
-OdysseyVK maneja el Samsung Odyssey 3D G90XF (lente lenticular y seguimiento de ojos) en **Linux
+SpatialHub maneja el Samsung Odyssey 3D G90XF (lente lenticular y seguimiento de ojos) en **Linux
 con Wayland** (KDE Plasma). Enciende la lente y el modo 3D del monitor, teje las dos vistas para
 tus ojos, sigue tu cabeza con la cámara infrarroja del propio monitor y lo apaga todo al salir.
 Samsung solo da programa para Windows; esto es un port hecho desde cero en C++ y Vulkan.
@@ -42,7 +42,7 @@ Lo que tienes:
 - **Todas tus tiendas en Juegos, en una lista**: Steam, Heroic, Lutris y Faugus tal cual, y Epic, GOG y Amazon con tu propia cuenta
   (legendary, gogdl y nile, que vienen con Heroic): inicias sesión desde su icono junto a *Juegos*, ves toda tu biblioteca, e instalas,
   paras y desinstalas desde las carátulas. Lo no instalado va aparte, con buscador. Integraciones va en los campos de cada tienda, o
-  en el propio lanzamiento en las que arranca SpatialHub. `odysseyvk stores`.
+  en el propio lanzamiento en las que arranca SpatialHub. `spatialhub stores`.
 - **Modo mando**: el botón central abre el hub sobre un juego o un vídeo, y el panel sin sesión; la cruceta y el stick mueven un anillo
   de foco como en una consola, A elige, B vuelve, los gatillos superiores cambian de pestaña, y Juegos es un carrusel (Y para la
   cuadrícula). El juego no recibe el mando mientras lo tiene el hub. Ajustes → Interfaz: el botón central se le puede devolver a Steam.
@@ -85,18 +85,18 @@ Lo que tienes:
 
 - **El rojo en lo negro, con la pantalla en HDR**: el escritorio mezcla los colores después de la trama y la luz de un ojo enciende subpíxeles del otro. Ajustes →
   *HDR sin mezclar los ojos* convierte los colores de cada ojo antes de la trama (apagado de fábrica; solo con el HDR de la pantalla encendido).
-- `odysseyvk screentest black`: un ojo en negro y el otro en colores, para ver qué se cuela.
+- `spatialhub screentest black`: un ojo en negro y el otro en colores, para ver qué se cuela.
 
 ### Lo nuevo de la 1.65
 
-- **EdgeSync**: las luces de debajo de la pantalla siguen la imagen (Ajustes → *EdgeSync*; lo hace el monitor, OdysseyVK lo enciende y lo apaga por DDC/CI).
+- **EdgeSync**: las luces de debajo de la pantalla siguen la imagen (Ajustes → *EdgeSync*; lo hace el monitor, SpatialHub lo enciende y lo apaga por DDC/CI).
 - **Otros monitores 3D sin gafas** se pueden preparar: los monitores están en una tabla y el Acer SpatialLabs 27 es un candidato, apagado salvo que se pida.
-- `odysseyvk screentest colours`: si cada color se cuela a la misma fase.
+- `spatialhub screentest colours`: si cada color se cuela a la misma fase.
 
 ### Lo nuevo de la 1.64
 
 - **La prioridad del visor en la tarjeta vuelve a valer** para quien la eligió (Ajustes → *Prioridad del visor en la tarjeta*): cada instalación le
-  quitaba el permiso sin avisar. Instala otra vez después de elegirla (`odysseyvk update`).
+  quitaba el permiso sin avisar. Instala otra vez después de elegirla (`spatialhub update`).
 - **Cada imagen de la cámara se fecha con su hora**: una que tarda más en calcularse ya no se lee como movimiento de la cabeza.
 - La foto de la cámara solo se escribe con su vista previa abierta.
 
@@ -105,11 +105,11 @@ Lo que tienes:
 - **Las cuatro esquinas de la lente**: la parte de la trama que sigue a tus ojos estaba bien arriba y faltaba abajo, desde el primer visor de
   Vulkan. Es la imagen doble. Las rampas, la fase y el fantasma parejo, que lo compensaban en un sitio, salen de `serve.conf` una vez (el
   fichero de antes queda en `serve.conf.antes-1.63`).
-- **Los ojos en su sitio y la fase fina de la lente**, medidas en la pantalla. `odysseyvk screentest`: las pruebas con que se midió, para quien vea
+- **Los ojos en su sitio y la fase fina de la lente**, medidas en la pantalla. `spatialhub screentest`: las pruebas con que se midió, para quien vea
   un fantasma ([cómo se leen](SCREEN-TEST.md), en inglés). No escriben ningún ajuste y a nadie le hacen falta.
 - `lente = paso inclinación d n`: los números de fábrica de la lente de tu unidad, si los sabes.
 - **Nada que calibrar**: la calibración de la cámara viene ya por defecto, así que el seguimiento de los ojos funciona recién instalado. La de tu
-  propio monitor, leída con `odysseyvk ctl calib`, manda sobre ella. Los cuatro números de la lente son, por defecto, los de la misma unidad.
+  propio monitor, leída con `spatialhub ctl calib`, manda sobre ella. Los cuatro números de la lente son, por defecto, los de la misma unidad.
 
 ### Lo nuevo de la 1.62
 
@@ -155,7 +155,7 @@ Lo que tienes:
 
 - **El juego cambia de monitor desde los ajustes**: con un juego abierto, picar otra pantalla arriba lo pasa a ella y abre la sesión
   que le toca (3D o ShaderHub). Si no se queda, una tarjeta lo avisa, lo cierra y lo vuelve a abrir en esa pantalla (15 s para decir
-  que no). Desde la terminal, `odysseyvk ctl moveto DP-7`.
+  que no). Desde la terminal, `spatialhub ctl moveto DP-7`.
 
 ### Lo nuevo de la 1.54
 
@@ -420,12 +420,12 @@ Lo que tienes:
 - **MAKO FG con un botón.** Si falta el generador propio de MAKO (`mako-fg-host`), el menú y la pestaña FG ofrecen
   «Instalar MAKO FG · 19 MB»: MAKO FG V1.24 de Hugging Face, fijado y con el SHA-256 comprobado, en
   `~/.local/share/odysseyvk/mako-fg` sin root; los juegos con MAKO lo reciben con `MAKO_FG_HOST` en su línea de Steam.
-  También `odysseyvk mako estado|instalar|quitar`. MAKO FG es de uso no comercial (CC BY-NC 4.0).
+  También `spatialhub mako status|install|remove`. MAKO FG es de uso no comercial (CC BY-NC 4.0).
 - **Los cuadros reales y los generados en el cuadrito.** Como vkDaedalus, una segunda capa mínima cuenta los cuadros
-  debajo de MAKO y la de OdysseyVK encima, así que el cuadrito dice «Reales» y «Generados» (`ODYSSEYVK_CONTAR_MAKO=1`,
+  debajo de MAKO y la de SpatialHub encima, así que el cuadrito dice «Reales» y «Generados» (`ODYSSEYVK_CONTAR_MAKO=1`,
   que Integraciones pone junto a `ODYSSEYVK=1` y `ENABLE_MAKO=1`).
 - **Los efectos de ReShade, en el visor 3D.** Una pestaña **Efectos** junto a Juegos y un icono de efectos en cada
-  carátula: los `.fx` de ReShade de la carpeta de OdysseyVK, `~/.config/spatialhub/reshade` (la primera vez se copian de la de vkDaedalus o vkBasalt), corren sobre cada cuadro del juego antes del 3D, con
+  carátula: los `.fx` de ReShade de la carpeta de SpatialHub, `~/.config/spatialhub/reshade` (la primera vez se copian de la de vkDaedalus o vkBasalt), corren sobre cada cuadro del juego antes del 3D, con
   la profundidad del 3D como bufer de profundidad de ReShade (así los de profundidad valen en cualquier juego). Cada
   efecto con su pastilla y sus deslizadores; todos los juegos comparten unos y cualquiera puede tener los suyos
   (`~/.config/spatialhub/effects/`). La pestaña va en dos mitades (tus efectos a la izquierda; añadir uno y las
@@ -444,14 +444,14 @@ Lo que tienes:
 - **La generación de cuadros de cada juego en sus Integraciones** (su perfil de MAKO, por su ejecutable), y con el tiempo
   por cuadro marcado el cuadrito dice «Reales», «Generados» y «En pantalla» también sin DLSS. El cuadrito sale ahora
   solo con la pastilla oculta.
-- **Neural Forge fuera tras un fallo.** Con Neural Forge, Integraciones abre el juego con `odysseyvk juego`: si la tarjeta
+- **Neural Forge fuera tras un fallo.** Con Neural Forge, Integraciones abre el juego con `spatialhub game`: si la tarjeta
   da un Xid en sus procesos, Neural Forge se apaga para ese juego y el juego se vuelve a abrir sin él; sale apagado en
   las Integraciones del juego hasta que se vuelva a poner.
 - **Una prueba en cada cambio de capa**: otra red, la profundidad de DLSS que llega o se va, u otro preset de DLSS en
   el juego, y el registro apunta 3 segundos de lo que corre (FPS del juego, mapas por segundo, refrescos perdidos y lo
   ocupada que va cada tarjeta).
 - **ShaderBeam: nitidez en movimiento en el visor 3D.** Lo que hace [ShaderBeam](https://github.com/mausimus/ShaderBeam)
-  en Windows, dentro de OdysseyVK: el simulador del haz de un CRT de Blur Busters corre al final de la trama en **cada
+  en Windows, dentro de SpatialHub: el simulador del haz de un CRT de Blur Busters corre al final de la trama en **cada
   refresco del panel**, enciende solo la franja por donde pasaría el haz y reparte los píxeles claros en los refrescos
   siguientes, como el fósforo. Un juego fijo a 60 cuadros en el G90XF a 165 Hz (2,75 refrescos por cuadro) deja un gris
   medio encendido del orden de un refresco (6 ms) en vez de 16,7 ms: mucha menos estela al moverse, a cambio de brillo, y
@@ -531,10 +531,10 @@ git clone https://github.com/the-cave-dweller/SpatialHub.git && cd SpatialHub &&
 vez (binario, regla udev y datos de calibración), instala la entrada del menú y arranca el servicio de usuario. Luego comprueba que el monitor se ve:
 
 ```bash
-odysseyvk doctor
+spatialhub doctor
 ```
 
-No hay nada que calibrar: trae una calibración por defecto. Si el 3D no sigue bien tu cabeza, `odysseyvk ctl calib` lee la de fábrica de la
+No hay nada que calibrar: trae una calibración por defecto. Si el 3D no sigue bien tu cabeza, `spatialhub ctl calib` lee la de fábrica de la
 cámara de tu propio monitor, una vez, y desde entonces se usa esa.
 
 `doctor` tiene que listar la lente (`/dev/ttyACM0`), el scaler (`/dev/sgN`, vendor `GCREADER`), la
@@ -554,11 +554,11 @@ Cualquier otra red de profundidad `.onnx` que pongas en `~/.local/share/odysseyv
 acabar la primera descarga el panel se cierra y la red se carga. Desde la terminal es:
 
 ```bash
-odysseyvk ctl net download        # FP32
-odysseyvk ctl net download fp16   # FP16
+spatialhub ctl net download        # FP32
+spatialhub ctl net download fp16   # FP16
 ```
 
-Cuando la red tiene que ir por el procesador (sin motor para la tarjeta, o sin sitio en ninguna), OdysseyVK usa la
+Cuando la red tiene que ir por el procesador (sin motor para la tarjeta, o sin sitio en ninguna), SpatialHub usa la
 FP32 en vez de la FP16 si está bajada: en la CPU va unas 5 veces más rápida (298 contra 1447 ms por mapa, medido por
 [Noa3](https://github.com/Noa3) en un Ryzen 9 7950X3D). Con dos tarjetas, `red = N` en `serve.conf` elige la tarjeta
 CUDA N.
@@ -570,7 +570,7 @@ profundidad salta menos de un cuadro al siguiente (la mitad de cambios de cerca 
 una persona hablando). Cuesta mucho más trabajo de la tarjeta (mira la tabla de arriba), dentro de los 6 mapas por
 segundo del visor, y no va por la CPU. Marcada, vale solo con los vídeos; los juegos siguen con la red de siempre.
 Los cambios de plano se ven en la imagen antes de pasar la red, así que un plano nuevo empieza limpio. Cualquier
-`.onnx` con «video» en el nombre sale en esa lista. Desde la terminal: `odysseyvk ctl net download video`. Con más de
+`.onnx` con «video» en el nombre sale en esa lista. Desde la terminal: `spatialhub ctl net download video`. Con más de
 dos redes en un lado, ese lado pasa a ser un desplegable.
 
 **Probar las redes en vivo.** *Vista de depuración*, la casilla encima de las dos listas, pone la vista de depuración
@@ -638,7 +638,7 @@ teclas; Esc lo cierra.
 
 ![Los atajos de teclado en el panel de ajustes](img/es/shortcuts.png)
 
-El panel de ajustes se abre con el engranaje de la pastilla, la entrada OdysseyVK del menú, su
+El panel de ajustes se abre con el engranaje de la pastilla, la entrada SpatialHub del menú, su
 icono en la barra de tareas o el de la bandeja del sistema (clic: ajustes, clic central: juegos, clic
 derecho: el menú con el 3D de la ventana actual, los vídeos y YouTube automáticos, el panel y cerrar el
 servicio). Ocupa
@@ -672,7 +672,7 @@ puede enseñar limpio.
 ![Un cuadro y su mapa de profundidad](img/es/depth-map.png)
 
 **Los bordes en su sitio.** El mapa de la red es basto (518 puntos a lo ancho de un cuadro 4K) y
-sus bordes caen a unos milímetros del contorno real. OdysseyVK afina cada borde contra el color de
+sus bordes caen a unos milímetros del contorno real. SpatialHub afina cada borde contra el color de
 la imagen, píxel a píxel, para que el borde de cada objeto esté donde lo ves con los dos ojos.
 Medido en cuadros reales: el borde queda a menos de 2 píxeles de la imagen en el 96 % de los bordes
 (antes se iba 26 píxeles), sin fantasma del fondo al lado.
@@ -709,7 +709,7 @@ cercano varios centímetros, más de lo que la lente puede enseñar. El «vídeo
 la imagen izquierda y el relieve del conversor, solo cuando hace falta.
 
 **Los mandos del reproductor salen enteros.** En un vídeo dividido el reproductor pinta su barra
-sobre las dos mitades. OdysseyVK encuentra esas filas y enseña los mandos una vez, sobre el vídeo,
+sobre las dos mitades. SpatialHub encuentra esas filas y enseña los mandos una vez, sobre el vídeo,
 que sigue suave y atenuado detrás; cuando la barra se esconde, el corte se va con ella.
 
 ![La barra del reproductor sobre un vídeo dividido](img/es/player-bar.png)
@@ -720,9 +720,9 @@ los juegos sin el interruptor puesto se quedan en 2D, y los interruptores lo dic
 entra solo en 3D al ponerse a pantalla
 completa. Los juegos tienen que ir en **ventana sin bordes** (borderless, también con gamescope):
 a pantalla completa exclusiva el escritorio pone el juego encima del 3D. Si un juego en 3D tapa el
-visor o se cierra en los 20 segundos de entrar en 3D, OdysseyVK lo avisa con una tarjeta (la de que el juego
+visor o se cierra en los 20 segundos de entrar en 3D, SpatialHub lo avisa con una tarjeta (la de que el juego
 tapa el 3D se cierra sola con una cuenta atrás de 4 segundos en su botón). Un juego a pantalla completa
-exclusiva también puede perderla cuando entra el 3D: OdysseyVK le da 3 segundos para volver, y a las dos
+exclusiva también puede perderla cuando entra el 3D: SpatialHub le da 3 segundos para volver, y a las dos
 entradas fallidas seguidas deja de intentarlo en esa ventana un minuto (luego cinco) y lo dice con una
 tarjeta. Al pasar el
 ratón por una carátula sale un engranaje arriba a la derecha: abre las
@@ -767,7 +767,7 @@ pide tu clave), reinicia el servicio y reabre el vídeo o juego que estaba en 3D
 | `hz = 165` | frecuencia del panel en 3D (120 de fábrica; el G90XF también va a 165) |
 | `vrr_en_3d = si` | dejar la frecuencia variable (VRR) durante el 3D; de fábrica se apaga mientras dura el 3D (con ella puesta, los juegos por debajo del refresco daban tirones) |
 | `atajo_3d = Ctrl+Shift+1` | un atajo (los escribe el panel; `no` = sin tecla): `atajo_profundidad_menos`, `atajo_profundidad_mas`, `atajo_salida_menos`, `atajo_salida_mas`, `atajo_pastilla_menos`, `atajo_pastilla_mas`, `atajo_pastilla` |
-| `barra_tareas = no` / `bandeja = no` | quitar OdysseyVK de la barra de tareas / de la bandeja |
+| `barra_tareas = no` / `bandeja = no` | quitar SpatialHub de la barra de tareas / de la bandeja |
 | `desenfoque = no` \| `siempre` | `no`: sin desenfocar lo que hay detrás del panel de ajustes; `siempre`: también sobre un juego o sobre el 3D (de fábrica solo en el escritorio, porque sobre un juego le quita cuadros). Lo hace el compositor, si tiene `ext-background-effect-v1` (el KWin de Plasma 6.8 lo trae) |
 | `animaciones = no` | la interfaz sin animaciones: nada de transiciones ni de carátulas que se inclinan hacia el ratón (Ajustes → Programa → «Animaciones de la interfaz») |
 | `actualizaciones = no` / `actualizar_auto = si` | sin tarjeta de actualización / instalar solo |
@@ -816,19 +816,19 @@ variable queda como la tenga el escritorio.
 > `ODYSSEYVK_PROF_USO=1` en el juego vuelve al orden de antes (la de DLSS primero), `2` deja solo la nativa y `0` solo
 > la de DLSS. En el panel se llama «Profundidad nativa».
 
-En los juegos que usan DLSS, OdysseyVK puede usar la profundidad del propio juego en vez de adivinarla
+En los juegos que usan DLSS, SpatialHub puede usar la profundidad del propio juego en vez de adivinarla
 con la red: la que el juego le da a DLSS en cada cuadro, exacta y quieta, a la resolución de render
 del juego (en Cyberpunk 2077, 1920×1080). Hace falta una tarjeta NVIDIA, DLSS puesto en el juego
 (cualquier modo) y `ODYSSEYVK=1` en las opciones de lanzamiento de Steam del juego. Se pone para todos los juegos
 con la casilla del pie de la pestaña Juegos del panel (al pasar el ratón recuerda para qué es), o para uno con el
-engranaje de su carátula (Integraciones); los juegos a los que se les quitó uno a uno la siguen sin llevar y OdysseyVK la escribe en
+engranaje de su carátula (Integraciones); los juegos a los que se les quitó uno a uno la siguen sin llevar y SpatialHub la escribe en
 Steam (con Steam cerrado; con Steam abierto, en cuanto se cierra); o se añade a mano:
 
 ```
 ODYSSEYVK=1 %command%
 ```
 
-Con eso se carga la pequeña capa de Vulkan de OdysseyVK solo en ese juego (la deja puesta
+Con eso se carga la pequeña capa de Vulkan de SpatialHub solo en ese juego (la deja puesta
 `install.sh`). La capa encuentra la profundidad que recibe DLSS y, mientras el 3D está puesto, la
 tarjeta del juego la escribe directamente en una memoria compartida para el visor; sin el 3D no copia
 nada. Cuando el visor está sobre ese juego la usa en vez de la red (su registro dice `[red] la
@@ -864,11 +864,11 @@ justo lo que hace una trampa de ver a través de las paredes, y a un anticheat l
   Steam), la capa se queda **inerte**: no engancha ninguna llamada del juego, no le pide extensiones al dispositivo
   y no abre memoria compartida. Lo dice en su registro (`[anticheat]`).
 - La profundidad del 3D y de los efectos sale entonces de la red, sobre la imagen que el visor captura de la
-  pantalla: todo fuera del juego. OdysseyVK no esconde nada de ningún anticheat; no deja nada suyo dentro.
+  pantalla: todo fuera del juego. SpatialHub no esconde nada de ningún anticheat; no deja nada suyo dentro.
 
 Cómo se sabe, sin internet: EasyAntiCheat, BattlEye, EA AntiCheat, GameGuard, XIGNCODE3, PunkBuster y otros dejan su
 carpeta o su lanzador en la del juego; VAC no deja archivos y se lee de la caché de Steam (`appcache/appinfo.vdf`,
-la categoría «Valve Anti-Cheat» de la tienda). `odysseyvk integraciones ver` lo dice juego por juego.
+la categoría «Valve Anti-Cheat» de la tienda). `spatialhub integrations list` lo dice juego por juego.
 
 Las demás capas de Integraciones (MangoHud, MAKO, vkBasalt…) son de otros programas y sí entran en el juego si las
 enciendes: eso lo decides tú. Un juego que solo usa el anticheat en su modo en línea cuenta igual: no se puede saber
@@ -880,7 +880,7 @@ La pestaña **Integraciones** del panel arma las opciones de lanzamiento de Stea
 juego por piezas, en vez de escribirlas: las capas (`ODYSSEYVK`, `MANGOHUD`, `ENABLE_VKDAEDALUS`,
 `NEURAL_FORGE_ENABLE`, `ENABLE_VKBASALT`), `vkdaedalus-run` y cuatro listas tuyas (desde la 1.86): parámetros, comandos delante del juego, opciones
 detrás y opciones de gamescope, cada una con su casilla, su aspa y un campo para añadir (se pueden escribir varias a la vez); *Detectar* ofrece las de otros programas y las de tus líneas. Si cambias una línea desde Steam, lo que añadiste sale arriba de la pestaña (desde la 1.90), para ponerlo en tu lista o dejar de ofrecerlo. Las listas van en
-`~/.config/spatialhub/integraciones-propias`, `-comandos`, `-opciones` y `-gamescope`. En *Resolución*, plegada, va todo lo del tamaño: la del juego y la final por abreviatura (la final, solo con más de una pantalla a elegir), estirar o con barras si no cuadran, y el reescalado: se elige con qué («Reescalar con»: nada; *Gamescope nativo*, que abre el juego en gamescope a la resolución del monitor al que va, sin reescalar y con la línea sin `-w -h -W -H` —`odysseyvk juego` se la da al arrancar—; gamescope con FSR o NIS, que enciende gamescope, o MAKO, que lo hace dentro del juego sin gamescope y va en el perfil de MAKO de ese juego: método MAKO o LS1 —en gris sin Lossless Scaling— y nitidez; el factor sale de las resoluciones) y solo salen los ajustes del elegido; la sección de gamescope queda plegada mientras no se use. Dentro de gamescope los juegos van con `DISABLE_GAMESCOPE_WSI=1` (sin ella gamescope se cae con MAKO y con algunos programas; `ENABLE_GAMESCOPE_WSI=1` en tus parámetros la quita). Y el HDR: un botón que enciende el que toque —el de gamescope (`--hdr-enabled`, con su capa WSI y `__NV_DISABLE_EXPLICIT_SYNC=1` en el juego en vez de `DISABLE_GAMESCOPE_WSI=1`; vale con cualquier filtro y con MAKO) si el juego va dentro de gamescope, y el del juego (`PROTON_ENABLE_HDR=1 DXVK_HDR=1`, y fuera de gamescope `PROTON_ENABLE_WAYLAND=1`: por X11 no hay HDR)— y los dos sueltos debajo. Hace falta que la pantalla donde se abre el juego tenga el HDR encendido en el sistema; y por Wayland la ventana del juego no se llama `steam_app_N`, así que el 3D no lo reconoce como juego de Steam. Lo que se
+`~/.config/spatialhub/integraciones-propias`, `-comandos`, `-opciones` y `-gamescope`. En *Resolución*, plegada, va todo lo del tamaño: la del juego y la final por abreviatura (la final, solo con más de una pantalla a elegir), estirar o con barras si no cuadran, y el reescalado: se elige con qué («Reescalar con»: nada; *Gamescope nativo*, que abre el juego en gamescope a la resolución del monitor al que va, sin reescalar y con la línea sin `-w -h -W -H` —`spatialhub game` se la da al arrancar—; gamescope con FSR o NIS, que enciende gamescope, o MAKO, que lo hace dentro del juego sin gamescope y va en el perfil de MAKO de ese juego: método MAKO o LS1 —en gris sin Lossless Scaling— y nitidez; el factor sale de las resoluciones) y solo salen los ajustes del elegido; la sección de gamescope queda plegada mientras no se use. Dentro de gamescope los juegos van con `DISABLE_GAMESCOPE_WSI=1` (sin ella gamescope se cae con MAKO y con algunos programas; `ENABLE_GAMESCOPE_WSI=1` en tus parámetros la quita). Y el HDR: un botón que enciende el que toque —el de gamescope (`--hdr-enabled`, con su capa WSI y `__NV_DISABLE_EXPLICIT_SYNC=1` en el juego en vez de `DISABLE_GAMESCOPE_WSI=1`; vale con cualquier filtro y con MAKO) si el juego va dentro de gamescope, y el del juego (`PROTON_ENABLE_HDR=1 DXVK_HDR=1`, y fuera de gamescope `PROTON_ENABLE_WAYLAND=1`: por X11 no hay HDR)— y los dos sueltos debajo. Hace falta que la pantalla donde se abre el juego tenga el HDR encendido en el sistema; y por Wayland la ventana del juego no se llama `steam_app_N`, así que el 3D no lo reconoce como juego de Steam. Lo que se
 pone en la pestaña vale para todos los juegos instalados; el engranaje de una carátula (pestaña Juegos) abre
 lo propio de ese juego, marcado con un punto. Con Neural Forge puesto, el `NEURAL_FORGE_TARGET_EXE` del juego
 se toma del propio Neural Forge (si el juego no está en su lista, lo dice: se añade en su pestaña Setup), y un
@@ -892,7 +892,7 @@ si no es la del monitor 3D, dice por qué enlace cruza cada cuadro. El 3D va sie
 
 ![Las integraciones de un juego](img/es/integrations.png)
 
-OdysseyVK escribe la línea entera en la configuración de Steam. Steam solo la lee al arrancar y la
+SpatialHub escribe la línea entera en la configuración de Steam. Steam solo la lee al arrancar y la
 reescribe al salir, así que con Steam abierto el cambio espera y el servicio lo escribe en cuanto Steam se
 cierra, después de guardar una copia de su fichero en `~/.local/state/odysseyvk/steam/`. Las líneas que tus
 juegos ya tienen se leen antes, y también lo que se cambie luego en Steam o desde Neural Forge: pasa a ser
@@ -914,22 +914,22 @@ ratón y el teclado.
 El Odyssey 3D es con el que se hizo y se prueba esto. El Acer SpatialLabs 27 lleva la misma plataforma (Simulated Reality) y el programa lo
 reconoce, pero **nadie lo ha probado todavía**: es candidato y se trata como una pantalla normal hasta que pides probar su 3D. Si tienes uno:
 
-1. `odysseyvk displays`. Debajo de tu monitor tiene que decir *Acer SpatialLabs 27 (ACR000n), its 3D can be tried*. Si no lo dice, o dice que el
+1. `spatialhub displays`. Debajo de tu monitor tiene que decir *Acer SpatialLabs 27 (ACR000n), its 3D can be tried*. Si no lo dice, o dice que el
    tamaño del píxel no cuadra, manda solo el informe del paso 2.
-2. El informe: abre el panel de ajustes (`odysseyvk settings`), elige el monitor arriba y pulsa **Portar el 3D de este monitor**, el botón junto al del informe de
+2. El informe: abre el panel de ajustes (`spatialhub settings`), elige el monitor arriba y pulsa **Portar el 3D de este monitor**, el botón junto al del informe de
    fallos. Se abre GitHub con el EDID de tu monitor y sus aparatos USB escritos, sin números de serie; lo lees y lo envías.
-3. `odysseyvk ctl lens info` pregunta a la placa de la lente quién es. No cambia nada en el monitor. Añade lo que diga al informe, sin los renglones
+3. `spatialhub ctl lens info` pregunta a la placa de la lente quién es. No cambia nada en el monitor. Añade lo que diga al informe, sin los renglones
    `ChipID` y `SEChipID`, que son de tu unidad.
 4. Desde aquí es una prueba, por tu cuenta. Ajustes → Programa → **Probar el 3D de este monitor (sin confirmar)**, o `probar_3d = si` en
-   `serve.conf`. Después `odysseyvk ctl lens auth`, `odysseyvk ctl lens on` (el texto debería verse doble o con rayas verticales) y
-   `odysseyvk ctl lens off`. Di qué contestó cada una.
-5. `odysseyvk ctl camera` da los modos de la cámara: lo que importa es si hay uno el doble de ancho que de alto (1280x480).
-6. `odysseyvk ctl calib --out ~/.config/spatialhub/calib` lee la calibración de la cámara de tu unidad. No publiques esos ficheros; di solo si los
+   `serve.conf`. Después `spatialhub ctl lens auth`, `spatialhub ctl lens on` (el texto debería verse doble o con rayas verticales) y
+   `spatialhub ctl lens off`. Di qué contestó cada una.
+5. `spatialhub ctl camera` da los modos de la cámara: lo que importa es si hay uno el doble de ancho que de alto (1280x480).
+6. `spatialhub ctl calib --out ~/.config/spatialhub/calib` lee la calibración de la cámara de tu unidad. No publiques esos ficheros; di solo si los
    entendió.
-7. `odysseyvk test`, y con un ojo cerrado pulsa `b`: el patrón de un solo ojo. Los números de la lente son los de otro monitor, así que se esperan
+7. `spatialhub test`, y con un ojo cerrado pulsa `b`: el patrón de un solo ojo. Los números de la lente son los de otro monitor, así que se esperan
    bandas; cuántas son y hacia dónde se inclinan es lo que hace falta para sacar los tuyos.
 
-Si algo se ve mal, quita el interruptor o `odysseyvk ctl lens off`; apagar y encender el monitor deja la lente como estaba. Una placa con el
+Si algo se ve mal, quita el interruptor o `spatialhub ctl lens off`; apagar y encender el monitor deja la lente como estaba. Una placa con el
 identificador USB `04d8:eb50` no se usa: es genérico y no se le manda ninguna orden.
 
 ## Documentación

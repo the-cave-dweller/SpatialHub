@@ -3,7 +3,7 @@
 
   python3 tools/capturas-readme.py
 
-Those of the interface are painted with `odysseyvk ctl hud` in a separate HOME (nothing touches the real
+Those of the interface are painted with `spatialhub ctl hud` in a separate HOME (nothing touches the real
 configuration or opens windows); Steam's library is read, without touching it, through a link. Those of the
 depth are measurements of real frames (v0.89 and v0.90): here only their labels are repainted in each
 language, over the image kept in docs/img/fuente."""
@@ -11,7 +11,7 @@ import os, shutil, subprocess, sys, tempfile, time
 from PIL import Image, ImageDraw, ImageFont
 
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-BIN = os.path.join(RAIZ, "build", "odysseyvk")
+BIN = os.path.join(RAIZ, "build", "spatialhub")
 FUENTE = "/usr/share/fonts/TTF/DejaVuSans.ttf"
 W, H = 3840, 2160   # the Odyssey's panel: everything comes out at double size, sharp
 CORRIDA_ATAJOS = int(os.environ.get("CORRIDA_ATAJOS", "600"))   # (v1.16) the network goes before the shortcuts (v1.17: and its checkbox)

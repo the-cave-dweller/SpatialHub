@@ -59,6 +59,13 @@ jobs:
           git config --global --add safe.directory "$PWD"
           bash tools/paquete.sh --build-dir build --commit "$GITHUB_SHA" --out paquetes
 
+      - name: Verify rollback across executable names
+        shell: bash
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          env -i HOME="$scratch" TMPDIR="$scratch" PATH=/usr/bin:/bin bash tools/prueba-versiones.sh
+
       - name: Verify the packaged SpatialHub commands
         shell: bash
         run: |
@@ -66,12 +73,35 @@ jobs:
           trap 'rm -rf -- "$archive_root"' EXIT
           tar --zstd -xf paquetes/spatialhub-*.tar.zst -C "$archive_root"
           bindir="$archive_root/raiz$(cat "$archive_root/prefix")/bin"
+          cd "$bindir"
           for command in spatialhub spatialhub-panel spatialhub-workshop; do
-            test -x "$bindir/$command"
-            sh -n "$bindir/$command"
+            test -x "$command"
+            test ! -L "$command"
           done
+          test "$(readlink odysseyvk)" = spatialhub
+          test "$(readlink odysseyvk-panel)" = spatialhub-panel
+          test "$(readlink odysseyvk-ajustes)" = spatialhub-workshop
+
+          readelf -h spatialhub >/dev/null
+          if [[ -f "$GITHUB_WORKSPACE/build/spatialhub-panel" ]]; then
+            readelf -h spatialhub-panel >/dev/null
+          else
+            grep -qx '#!/bin/sh' <(head -n1 spatialhub-panel)
+            sh -n spatialhub-panel
+          fi
+          if grep -q '^-- Workshop settings: enabled with Qt ' "$GITHUB_WORKSPACE/configure.log"; then
+            readelf -h spatialhub-workshop >/dev/null
+          else
+            grep -qx '#!/bin/sh' <(head -n1 spatialhub-workshop)
+            sh -n spatialhub-workshop
+            status=0
+            ./spatialhub-workshop 2>"$archive_root/workshop.log" || status=$?
+            test "$status" -eq 1
+            grep -Fq 'requires the optional Qt 6 build' "$archive_root/workshop.log"
+          fi
           mkdir "$archive_root/home"
-          env -i HOME="$archive_root/home" PATH=/usr/bin:/bin "$bindir/spatialhub" --version
+          env -i HOME="$archive_root/home" PATH=/usr/bin:/bin ./spatialhub --version
+          env -i HOME="$archive_root/home" PATH=/usr/bin:/bin ./odysseyvk --version
 
       - uses: actions/upload-artifact@v7
         with:
@@ -98,9 +128,13 @@ jobs:
               *.pkg.tar.zst) tar --zstd -tf "$package" > "$listing" ;;
               *) continue ;;
             esac
-            for command in spatialhub spatialhub-panel spatialhub-workshop; do
+            for command in spatialhub spatialhub-panel spatialhub-workshop odysseyvk odysseyvk-panel odysseyvk-ajustes; do
               grep -Eq "^(\./|/)?usr/bin/$command$" "$listing"
             done
+            for entry in spatialhub odysseyvk; do
+              grep -Eq "^(\./|/)?usr/share/applications/$entry\.desktop$" "$listing"
+            done
+            grep -Eq '^(\./|/)?usr/share/icons/hicolor/256x256/apps/spatialhub\.png$' "$listing"
           done
 
       - uses: actions/upload-artifact@v7

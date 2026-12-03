@@ -27,9 +27,19 @@ prefix=$(cat "$payload/prefix")
 name="spatialhub-$version-${commit:0:12}-$distro-$machine"
 
 mv "$payload/raiz$prefix" "$root/usr"
+bindir="$root/usr/bin"
+# Reject stale build trees that still install a shell wrapper as the runtime.
+readelf -h "$bindir/spatialhub" >/dev/null
+for command in spatialhub spatialhub-panel spatialhub-workshop; do
+  [[ -x "$bindir/$command" ]]
+done
+[[ "$bindir/odysseyvk" -ef "$bindir/spatialhub" ]]
+[[ "$bindir/odysseyvk-panel" -ef "$bindir/spatialhub-panel" ]]
+[[ "$bindir/odysseyvk-ajustes" -ef "$bindir/spatialhub-workshop" ]]
 install -Dm644 "$payload/raiz/etc/udev/rules.d/70-odysseyvk.rules" "$root/usr/lib/udev/rules.d/70-odysseyvk.rules"
 install -Dm644 "$here/LICENSE" "$root/usr/share/doc/spatialhub/copyright"
 install -Dm644 "$here/LICENSES/MIT-origins.txt" "$root/usr/share/doc/spatialhub/MIT-origins.txt"
+install -Dm644 "$here/spatialhub.desktop" "$root/usr/share/applications/spatialhub.desktop"
 install -Dm644 "$here/odysseyvk.desktop" "$root/usr/share/applications/odysseyvk.desktop"
 install -Dm644 "$here/odysseyvk-play.desktop" "$root/usr/share/applications/odysseyvk-play.desktop"
 install -Dm755 "$here/tools/install-native.sh" "$root/usr/lib/odysseyvk/install-native.sh"

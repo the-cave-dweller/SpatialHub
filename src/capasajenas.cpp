@@ -175,11 +175,11 @@ pid_t juegoDentroDe(pid_t gs) {
   static const char *kNoSon[] = {"Xwayland",      "gamescope",   "wineserver",   "explorer.exe", "services.exe", "winedevice.exe", "plugplay.exe",
                                  "svchost.exe",   "rpcss.exe",   "xalia.exe",    "steam.exe",    "tabtip.exe",   "conhost.exe",    "start.exe",
                                  "mako-fg-host",  "reaper",      "pv-",          "pressure-vess", "bwrap",       "steam-launch-",  "python",
-                                 "proton",        "odysseyvk",   "env",          "sh",           "bash",         "srt-",           "gameoverlayui"};
+                                 "proton",        "env",         "sh",           "bash",         "srt-",         "gameoverlayui"};
   pid_t mejor = 0;
   long mas = 0;
   for (const auto &[pid, p] : ps) {
-    if (pid == gs) continue;
+    if (pid == gs || hubidentity::isProcessName(p.comm)) continue;
     bool dentro = false;
     pid_t q = p.padre;
     for (int k = 0; k < 40 && q > 1; k++) {

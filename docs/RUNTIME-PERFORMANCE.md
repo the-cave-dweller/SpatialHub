@@ -118,7 +118,8 @@ capture entry points and diagnostics before comparing the two platforms.
 ## Naming and compatibility
 
 Use SpatialHub for the runtime, ShaderHub for the regular-display UI, and English for
-new source identifiers, commands and diagnostics. New public commands use `spatialhub`.
+new source identifiers, commands and diagnostics. The Linux executables are `spatialhub`,
+`spatialhub-panel` and `spatialhub-workshop`. [Public commands and compatibility](../CONTRIBUTING.md#public-commands-and-compatibility)
 Renaming internals in small modules keeps their behavioral changes visible in review.
 
 Treat saved settings, Steam launch lines, desktop IDs, service names, environment

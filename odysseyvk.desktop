@@ -1,16 +1,18 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=SpatialHub · ShaderHub
-Name[es_MX]=SpatialHub · ShaderHub
+Name=SpatialHub
+Name[es_MX]=SpatialHub
 GenericName=3D and depth runtime
 GenericName[es_MX]=Runtime de 3D y profundidad
 Comment=3D and depth runtime for Linux, built into the desktop, your game launchers and tools: glasses-free 3D on the Samsung Odyssey 3D (SpatialHub); shaders, depth and frame generation on any display (ShaderHub)
 Comment[es_MX]=Runtime de 3D y profundidad para Linux, integrado en el escritorio, tus lanzadores de juegos y tus herramientas: 3D sin gafas en el Samsung Odyssey 3D (SpatialHub); sombreadores, profundidad y generación de cuadros en cualquier pantalla (ShaderHub)
 Exec=spatialhub-panel
 TryExec=spatialhub-panel
+NoDisplay=true
+X-KDE-AliasFor=spatialhub
 StartupWMClass=odysseyvk
-Icon=odysseyvk
+Icon=spatialhub
 Terminal=false
 Categories=AudioVideo;Video;
 StartupNotify=false

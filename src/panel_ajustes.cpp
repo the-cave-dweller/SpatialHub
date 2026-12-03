@@ -1,4 +1,4 @@
-/* panel_ajustes.cpp — the settings panel (`odysseyvk ajustes`), apart from the rest (v1.16): that way `odysseyvk-panel` can
+/* panel_ajustes.cpp — the settings panel (`spatialhub settings`), apart from the rest (v1.16): that way `spatialhub-panel` can
    carry it too, an executable without the viewer's libraries (onnxruntime, OpenCV, mpv...), which the panel does not use
    and which took ~45 ms to load each time it opened (Rodolfo: «optimize the opening and closing of the layer to your best»;
    «Yes, do it»). */
@@ -134,6 +134,7 @@ static std::string activeDesktopApp(const WindowMonitor &windows) {
     const std::string app = strLower(w.appId);
     if (!app.empty() && app.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789._-") == std::string::npos &&
         app != "plasmashell" && app != "org.kde.plasmashell" && app != "krunner" && app != "org.kde.krunner" &&
+        !hubidentity::isAppId(app) &&
         app.rfind("odysseyvk", 0) != 0 && app.rfind("odyssey3d", 0) != 0) return app;
   }
   return {};
@@ -314,15 +315,8 @@ int cmdAjustes(int argc, char **argv) {
       std::fclose(f);
     }
     /* (v1.25) unless it is this same process, started again to move to another screen (below) */
-    if (viejo > 1 && viejo != (long)::getpid() && ::kill((pid_t)viejo, 0) == 0) {
-      char destino[512] = {0};
-      const std::string enlace = "/proc/" + std::to_string(viejo) + "/exe";
-      const ssize_t n = ::readlink(enlace.c_str(), destino, sizeof destino - 1);
-      if (n > 0 && std::string(destino, (size_t)n).find("odysseyvk") != std::string::npos) {
-        ::kill((pid_t)viejo, SIGTERM);
-        return 0;
-      }
-    }
+    if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0)
+      return 0;
   }
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   bool videoEffectsPage = false, gameEffectsPage = false;
@@ -410,11 +404,11 @@ int cmdAjustes(int argc, char **argv) {
     /* (v1.62) opened from its icon, on GNOME nothing was seen at all */
     if (volcado.empty() && err.find("wlr-layer-shell") != std::string::npos) {
       const bool sin = marca::equipoSin3D();
-      const std::string title = marca::pon(idioma::tr("OdysseyVK no puede abrir sus ajustes en este escritorio"), sin);
-      const std::string body = marca::pon(idioma::tr("Este escritorio no deja poner nada encima de las ventanas, y el panel va así (en GNOME, por ejemplo). «odysseyvk environment» dice qué funciona."), sin);
+      const std::string title = idioma::trf("{} no puede abrir sus ajustes en este escritorio", {marca::nombre(sin)});
+      const char *body = idioma::tr("Este escritorio no deja poner nada encima de las ventanas, y el panel va así (en GNOME, por ejemplo). «spatialhub environment» dice qué funciona.");
       const pid_t p = ::fork();
       if (p == 0) {
-        ::execlp("notify-send", "notify-send", "-a", marca::nombre(sin), "-i", "odysseyvk", title.c_str(), body.c_str(), (char *)nullptr);
+        ::execlp("notify-send", "notify-send", "-a", marca::nombre(sin), "-i", hubidentity::kAppId, title.c_str(), body, (char *)nullptr);
         ::_exit(127);
       }
       if (p > 0) ::waitpid(p, nullptr, 0);
@@ -514,7 +508,7 @@ int cmdAjustes(int argc, char **argv) {
   };
   st.effectsFromViewer = effectsPage;
   st.pageFrom = pestanaPedida >= 0 && Hud::isPage(pestanaPedida) ? pageFromAsked : -1;
-  st.version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
+  st.version = std::string("SpatialHub ") + ODYSSEYVK_VERSION;
   st.desdePastilla = desdePastilla || entornoOdyssey("ODYSSEYVK_DESDE_PASTILLA");   /* (v1.16) the back arrow */
   /* (v1.16) vkDaedalus style, full screen; ODYSSEYVK_PANEL_VIEJO=1 leaves the earlier floating panel */
   st.marco = effectsPage || !(entornoOdyssey("ODYSSEYVK_PANEL_VIEJO") && entornoOdyssey("ODYSSEYVK_PANEL_VIEJO")[0] == '1');
@@ -821,7 +815,7 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.18) Over a game, no: that entry is a normal window and KWin, when it appears, makes it the active one. MEASURED on
      28 Nov with Cyberpunk (09:49:58): with the keyboard already in the game, the game stopped being the active one in the
      very second the panel opened, it minimised and the 3D closed after 6 s */
-  if (!keepWindowFocus && panelPreferences.read().enBarraTareas) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
+  if (!keepWindowFocus && panelPreferences.read().enBarraTareas) ov.ponEntradaBarra(idioma::trf("{} — Ajustes", {marca::nombre(st.sin3D)}));
   std::printf("[ajustes] panel puesto en %s (%s) · %d juegos de Steam\n", ov.outputName().c_str(),
               haySesion ? "al doble: hay una sesion 3D" : grande ? "al doble: el marco, como sobre un juego" : "tamano de escritorio", (int)juegos.size());
   std::fflush(stdout);
@@ -1042,7 +1036,7 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
   };
-  /* the head of whoever looks, while the covers are out and only with «Seguir la cabeza» on: it is measured by `odysseyvk headstream` (OpenCV
+  /* the head of whoever looks, while the covers are out and only with «Seguir la cabeza» on: it is measured by `spatialhub headstream` (OpenCV
      and the camera, which this light panel does not carry), which says it through a pipe and lets go of the camera as soon as it is told.
      With a session open the camera is the viewer's. On a screen without 3D, only if asked for, and with whichever camera there is (Rodolfo: «que en
      monitor no 3d si no sigan la cabeza, solo que se vean bien», and then: «ofrece el tint with head en shaderhub igual pero con una camara
@@ -1062,26 +1056,23 @@ int cmdAjustes(int argc, char **argv) {
     headLine.clear();
   };
   auto headStart = [&] {
-    char exe[512] = {0};
-    const ssize_t len = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
+    const std::string program = rutaProgramaPrincipal();
     int p[2];
-    if (len <= 0 || ::pipe2(p, O_CLOEXEC | O_NONBLOCK) != 0) return;
-    const std::string dir = std::string(exe, (size_t)len).substr(0, std::string(exe, (size_t)len).rfind('/'));
-    const std::string bin = dir + "/odysseyvk";
+    if (::pipe2(p, O_CLOEXEC | O_NONBLOCK) != 0) return;
     const bool fake = entornoOdyssey("ODYSSEYVK_CABEZA_FALSA") != nullptr;   /* (tests: without the camera) */
     headPid = ::fork();
     if (headPid == 0) {
       ::dup2(p[1], 1);
       const int null = ::open("/dev/null", O_RDWR);
       if (null >= 0) ::dup2(null, 0), ::dup2(null, 2);
-      ::execl(bin.c_str(), "odysseyvk", "headstream", fake ? "--fake" : st.sin3D ? "--webcam" : "--live", (char *)nullptr);
+      ::execlp(program.c_str(), program.c_str(), "headstream", fake ? "--fake" : st.sin3D ? "--webcam" : "--live", (char *)nullptr);
       ::_exit(127);
     }
     ::close(p[1]);
     if (headPid < 0) ::close(p[0]);
     else headFd = p[0];
   };
-  /* (v1.82) the HDR test (hdr_eyes.h): `odysseyvk screentest hdr`, in a group of its own, and the panel in its column with the question */
+  /* Run the HDR test in its own process group while the panel shows the question. */
   pid_t hdrPid = -1;
   double hdrAsked = -1.0;
   auto hdrStop = [&] {   /* as Ctrl+C in its terminal: the viewer gives the monitor back, which takes it a moment; nobody waits for it here */
@@ -1094,10 +1085,9 @@ int cmdAjustes(int argc, char **argv) {
     if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
   };
   auto hdrStart = [&]() -> bool {
-    char exe[512] = {0};
-    const ssize_t len = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (len <= 0 || hdrPid > 0) return false;
-    const std::string bin = std::string(exe, (size_t)len).substr(0, std::string(exe, (size_t)len).rfind('/')) + "/odysseyvk", out = "output=" + prefs::conectorDePantalla(st.pantalla);
+    if (hdrPid > 0) return false;
+    const std::string program = rutaProgramaPrincipal();
+    const std::string outputArg = "output=" + prefs::conectorDePantalla(st.pantalla);
     const char *fake = entornoOdyssey("ODYSSEYVK_HDR_TEST_FALSA");   /* (tests: another program in its place) */
     hdrPid = ::fork();
     if (hdrPid == 0) {
@@ -1105,7 +1095,7 @@ int cmdAjustes(int argc, char **argv) {
       const int null = ::open("/dev/null", O_RDWR);
       if (null >= 0) ::dup2(null, 0);
       if (fake) ::execl("/bin/sh", "sh", "-c", fake, (char *)nullptr);
-      else ::execl(bin.c_str(), "odysseyvk", "screentest", "hdr", out.c_str(), (char *)nullptr);
+      else ::execlp(program.c_str(), program.c_str(), "screentest", "hdr", outputArg.c_str(), (char *)nullptr);
       ::_exit(127);
     }
     if (hdrPid > 0) ::setpgid(hdrPid, hdrPid);
@@ -2173,7 +2163,7 @@ int cmdAjustes(int argc, char **argv) {
         if (!st.actualizacion.empty()) {
           if (!prefs::lanzarActualizacion(&e)) st.pie = e;
           else if (isNativePackage()) st.pie = idioma::tr("Se descarga el paquete de tu distribución y se instala con su gestor de paquetes.");
-          else st.pie = idioma::trf("actualizando a OdysseyVK {}: se compila, se pide tu clave y el servicio se reinicia", {st.actualizacion});
+          else st.pie = idioma::trf("actualizando a SpatialHub {}: se compila, se pide tu clave y el servicio se reinicia", {st.actualizacion});
           if (e.empty()) cerrarEn = reloj() + 2.5;
         } else {
           st.pie = prefs::comprobarActualizacion(&e) ? std::string(idioma::tr("mirando la versión de GitHub…")) : e;
@@ -2435,7 +2425,7 @@ int cmdAjustes(int argc, char **argv) {
       idiomaDelAtlas = idioma::actual();
       std::string e;
       if (!ov.hud().buildAtlas(&e)) std::fprintf(stderr, "[ajustes] atlas: %s\n", e.c_str());
-      if (!keepWindowFocus && panelPreferences.read().enBarraTareas) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
+      if (!keepWindowFocus && panelPreferences.read().enBarraTareas) ov.ponEntradaBarra(idioma::trf("{} — Ajustes", {marca::nombre(st.sin3D)}));
       std::printf("[ajustes] idioma: %s\n", idioma::codigo(idiomaDelAtlas));
       std::fflush(stdout);
       rellenar();
@@ -2687,7 +2677,7 @@ int cmdAjustes(int argc, char **argv) {
     if (prefs::comprobacionEnMarcha() && prefs::vigilarComprobacion()) {
       const prefs::Actualizacion a = prefs::estadoActualizacion();
       st.pie = a.remota.empty() ? std::string(idioma::tr("no se pudo mirar GitHub (¿hay conexión?)"))
-                                : idioma::trf(a.pendiente ? "hay una versión nueva: OdysseyVK {}" : "estás al día (OdysseyVK {})", {a.remota});
+                                : idioma::trf(a.pendiente ? "hay una versión nueva: SpatialHub {}" : "estás al día (SpatialHub {})", {a.remota});
       rellenar();
       repintar = true;
     }

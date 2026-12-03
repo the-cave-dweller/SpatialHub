@@ -392,8 +392,6 @@ int cmdSaver(int argc, char **argv) {
   }
   if (preview) ::prctl(PR_SET_PDEATHSIG, SIGTERM);
   std::signal(SIGTERM, onTerm), std::signal(SIGINT, onTerm);
-  const auto wallpaperKeys = wallpaper::keysFor(output, pantallas::lista());
-  const std::string &key = wallpaperKeys.exact;
   std::string err;
   IdleWatch idle;
   if (trying && idle.open(&err, true)) idle.watch({700});
@@ -415,17 +413,29 @@ int cmdSaver(int argc, char **argv) {
     ::unlink(rutaEstadoOdyssey("screensaver-show").c_str());
     return 0;
   }
+  wallpaper::DisplayWatch wallpaperDisplays(output);
+  wallpaper::DisplayKeys wallpaperKeys;
+  wallpaperDisplays.update(wallpaperKeys);
+  const std::string key = wallpaperKeys.exact;
   /* what is chosen; with --preview it may change, and the window is made again when it starts covering the rest, or stops */
   while (!g_end) {
+    wallpaperDisplays.update(wallpaperKeys);
     const screensavers::Choice c = screensavers::of(key);
     const wallpaper::Choice w = c.mode == screensavers::kWallpaper ? wallpaper::of(wallpaperKeys) : wallpaper::Choice{};
     const std::string video = c.mode == screensavers::kVideo ? c.file : c.mode == screensavers::kWallpaper ? (w.on && w.mode == wallpaper::kVideo ? w.file : std::string()) : std::string();
+    if (c.mode == screensavers::kWallpaper && video.empty()) {
+      // An ambiguous display can lose its wallpaper. Keep the saver available for the next valid inventory.
+      ::usleep(300000);
+      if (back() || (longest > 0.0 && clockNow() - began > longest)) return 0;
+      continue;
+    }
     int behind = screensavers::isVideo(c) ? (int)screensavers::kBlack : screensavers::behindOf(c);
     /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h): the screen is covered, with the
        system's wallpaper behind */
     const bool dodging = behind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(c.mode)) && !screensavers::goesAround(c);
     const bool rounding = behind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(c.mode)) && screensavers::goesAround(c);   /* (2.2) they go around your windows */
     if (dodging) behind = screensavers::kSystem;
+    const bool usesWallpaper = c.mode == screensavers::kWallpaper || behind == screensavers::kSystem;
     const bool covers = behind != screensavers::kWindows;
     const std::string id = screensavers::find(c.mode) ? c.mode : screensavers::kX;
     std::vector<uint32_t> words;
@@ -514,15 +524,19 @@ int cmdSaver(int argc, char **argv) {
       const bool backHome = cards.empty() || dodge::home(cards, 2.0) || now - backAt > 0.9;
       if (win.closed) return 0;
       if (back()) g_end = true;
-      if (preview && now - lookedAt > 0.3) {
+      if ((preview || usesWallpaper) && now - lookedAt > 0.3) {
         lookedAt = now;
-        const time_t t = changed(screensavers::keptFile()) + changed(wallpaper::keptFile());
-        if (t != seen || now - began < 1.0) {
-          seen = t;
-          const screensavers::Choice n = screensavers::of(key);
-          if (n.mode != c.mode || n.file != c.file || n.behind != c.behind || n.loop != c.loop || n.around != c.around) again = true;
-          many = n.many, speed = n.speed;
-          desk.saver(screensavers::find(c.mode) ? id : std::string(), many, speed, covers);
+        // Reopen with the new keys and discard the old texture as soon as the current wallpaper may belong to another screen.
+        if (usesWallpaper && wallpaperDisplays.update(wallpaperKeys)) break;
+        if (preview) {
+          const time_t t = changed(screensavers::keptFile()) + changed(wallpaper::keptFile());
+          if (t != seen || now - began < 1.0) {
+            seen = t;
+            const screensavers::Choice n = screensavers::of(key);
+            if (n.mode != c.mode || n.file != c.file || n.behind != c.behind || n.loop != c.loop || n.around != c.around) again = true;
+            many = n.many, speed = n.speed;
+            desk.saver(screensavers::find(c.mode) ? id : std::string(), many, speed, covers);
+          }
         }
       }
       if (!win.due || now - shownAt < 1.0 / 62.0) {

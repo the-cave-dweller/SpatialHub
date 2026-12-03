@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """verifica_weave.py — checks the C++ weave against the Python oracle.
 
-It renders `odysseyvk weave --solid` (flat source: left half red, right half green) and reproduces the same
+It renders `spatialhub weave --solid` (flat source: left half red, right half green) and reproduces the same
 computation in numpy (corner attributes of the parametric oracle, bilinear interpolation like the GPU,
 correction maps sampled like linear GL, triangular filter and crosstalk). They must match within a few LSB.
 """
@@ -50,7 +50,7 @@ def sample_gray(path, u, v):
 
 def main():
     use_corr = "--corr" in sys.argv
-    args = [os.path.join(ROOT, "build", "odysseyvk"), "weave", "--solid"]
+    args = [os.path.join(ROOT, "build", "spatialhub"), "weave", "--solid"]
     if not use_corr:
         args.append("--no-corr")
     # the oracle is of another G90XF: its lens, written as `lente`

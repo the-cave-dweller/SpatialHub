@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs `odysseyvk test` inside a SEPARATE compositor without output (gamescope in headless mode), with its own state
+# Runs `spatialhub test` inside a SEPARATE compositor without output (gamescope in headless mode), with its own state
 # folder and its own copy of the settings. It opens no window on the desktop, takes the focus from nothing and does not touch
 # an open 3D session: it serves to test the viewer (the weave, the pill, the live changes with ODYSSEY_GOLPE, the dump) while
 # Rodolfo is watching a video.
@@ -9,7 +9,7 @@
 #   tools/prueba-aparte.sh ODYSSEYVK_FUENTE_PNG=/path/frame.png ODYSSEYVK_FUENTE_VIVA=1 \
 #       ODYSSEYVK_VOLCADO_CUADRO=80 -- --sbs --sin-interfaz --dump /path/output
 #
-# The ARGUMENTS are those of `odysseyvk test`; --windowed --no-panel --no-lens --no-scaler are always added here (without
+# The ARGUMENTS are those of `spatialhub test`; --windowed --no-panel --no-lens --no-scaler are always added here (without
 # panel, lens or scaler: there is no monitor in there). The canvas comes out at 3840x2160.
 #
 # The settings: STATE_FOLDER/home is a home where everything is a link to the real one (the networks, the caches, the fonts)
@@ -17,11 +17,12 @@
 # moves there does not reach the real ones. What it writes in any other folder does. With -e the folder and its copy are kept
 # and used again (delete FOLDER/home for a new copy); without it the copy is deleted at the end. With HOME=... among the VAR the
 # home is the one given, as it is. To send orders to the test viewer (`ctl ...`), with both:
-#   HOME=FOLDER/home XDG_CONFIG_HOME=FOLDER/home/.config XDG_STATE_HOME=FOLDER build/odysseyvk ctl ...
+#   HOME=FOLDER/home XDG_CONFIG_HOME=FOLDER/home/.config XDG_STATE_HOME=FOLDER build/spatialhub ctl ...
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-bin="$here/build/odysseyvk"
+bin="$here/build/spatialhub"
+if [ ! -x "$bin" ] && [ -x "$here/build/odysseyvk" ]; then bin="$here/build/odysseyvk"; fi
 tope=60
 estado=""
 while [ $# -gt 0 ]; do
@@ -34,8 +35,8 @@ done
 ambiente=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do ambiente+=("$1"); shift; done
 [ "${1:-}" = "--" ] && shift
-command -v gamescope >/dev/null || { echo "falta gamescope (es el compositor aparte)" >&2; exit 1; }
-[ -x "$bin" ] || { echo "no esta compilado: $bin" >&2; exit 1; }
+command -v gamescope >/dev/null || { echo "Gamescope is required for the separate compositor." >&2; exit 1; }
+[ -x "$bin" ] || { echo "Build the SpatialHub executable first: $bin" >&2; exit 1; }
 borrar=""
 [ -n "$estado" ] || { estado=$(mktemp -d "${TMPDIR:-/tmp}/odysseyvk-aparte.XXXXXX"); borrar=si; }
 mkdir -p "$estado"

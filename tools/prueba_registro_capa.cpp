@@ -5,7 +5,7 @@
      /tmp/registro cupo 25                    two lines on every frame at 60 fps and one every 10 s that is not silenced
      ODYSSEYVK_CAPA_SONDA=1 /tmp/registro tope  without quota (as with the probe): the file's 4 MB limit
      /tmp/registro medida                     two depth sizes taking turns, and a real change */
-#include "../capa/odysseyvk_capa.cpp"
+#include "../capa/spatialhub_layer.cpp"
 
 #include <thread>
 

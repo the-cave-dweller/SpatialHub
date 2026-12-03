@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # prueba-animaciones.sh — (v1.18) the interface's animations (vkui.h), without a screen and without touching the real HOME.
-# Runs `odysseyvk ctl hud` with ODYSSEYVK_HUD_ANIMA in a fake home: it moves the mouse over the Ajustes tab and the pill,
+# Runs `spatialhub ctl hud` with ODYSSEYVK_HUD_ANIMA in a fake home: it moves the mouse over the Ajustes tab and the pill,
 # clicks a checkbox, changes tab and scrolls the list, frame by frame and with a hand-set clock. It checks that:
 #   - repainting only the area that changed (Hud::zonaCambiada, what the Wayland layer does) gives the same as painting
 #     the whole frame;
 #   - the animations end (nothing stays «on its way» for ever, which would be repainting without stopping);
 #   - with the animations removed there is no frame with something on its way.
 #
-#   tools/prueba-animaciones.sh [BINARY]      (by default build/odysseyvk)
+#   tools/prueba-animaciones.sh [BINARY]      (by default build/spatialhub)
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-bin=${1:-$here/build/odysseyvk}
-[ -x "$bin" ] || { echo "no esta compilado: $bin" >&2; exit 1; }
+bin=${1:-$here/build/spatialhub}
+if [ $# -eq 0 ] && [ ! -x "$bin" ] && [ -x "$here/build/odysseyvk" ]; then bin="$here/build/odysseyvk"; fi
+[ -x "$bin" ] || { echo "Build the SpatialHub executable first: $bin" >&2; exit 1; }
 casa=$(mktemp -d "${TMPDIR:-/tmp}/odysseyvk-anima.XXXXXX")
 limpia() { rm -rf -- "$casa"; }
 trap limpia EXIT

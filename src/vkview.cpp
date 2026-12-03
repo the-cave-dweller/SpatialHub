@@ -1,5 +1,5 @@
 /* vkview.cpp — the Vulkan viewer (see viewer.h). GLFW only provides the window, the input and the cursor; everything else
-   is drawn with Vulkan: the full-screen lattice and, on top, the Odyssey 3D Hub style interface. The compositor's frame is
+   is drawn with Vulkan: the full-screen lattice and the SpatialHub interface. The compositor's frame is
    sampled from its DMA-BUF, without a copy through the CPU. */
 #define GLFW_INCLUDE_VULKAN 1  /* before any header that brings GLFW */
 
@@ -433,9 +433,6 @@ static bool controllerFrameGenAvailable(const VkUi &ui) {
 
 static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer = nullptr, const VkUi *launcherViewer = nullptr,
                                 const VkUi *controllerViewer = nullptr) {
-  char propio[512] = {0};
-  const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
-  const std::string exe = n > 0 ? std::string(propio, (size_t)n) : std::string("odysseyvk");
   const pid_t pid = ::fork();
   if (pid == 0) {
     ::setsid();
@@ -464,7 +461,6 @@ static void abrirPanelDeAjustes(bool fromPad = false, const VkUi *effectsViewer 
     }
     if (!g_pantallaVisor.empty()) args.push_back("--pantalla"), args.push_back(g_pantallaVisor);
     execPanelDeAjustes(args);
-    (void)exe;
     ::_exit(127);
   }
   if (pid > 0) {
@@ -1961,7 +1957,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     if (mako::lanzarInstalacion(&err)) {
       g_fgInstalarPedido = (long)std::time(nullptr);
       g.instalando = true, g.avance = 0.0f, g.aviso.clear();
-      std::printf("[fg] instalando MAKO FG %s (odysseyvk mako instalar, %ld bytes a %s)\n", mako::kVersionGenerador,
+      std::printf("[fg] Installing MAKO FG %s (spatialhub mako install, %ld bytes to %s)\n", mako::kVersionGenerador,
                   mako::bytesGenerador(), mako::carpetaGenerador().c_str());
     } else {
       g.aviso = idioma::trf("No se pudo instalar MAKO FG: {}", {err});
@@ -2531,7 +2527,7 @@ static bool settingsPanelOpen() {
     if (std::fscanf(f, "%ld", &pid) != 1) pid = 0;
     std::fclose(f);
   }
-  return pid > 0 && plat::procesoVivo(pid, "odysseyvk");
+  return pid > 0 && hubidentity::ownsProcess(pid);
 }
 
 /* the frame generation menu, out with the hub when it has options (MAKO, or a video's), and not under the pill's own menus */
@@ -2902,7 +2898,7 @@ static void cerrarPanelDeAjustes() {
   long pid = 0;
   if (std::fscanf(f, "%ld", &pid) != 1) pid = 0;
   std::fclose(f);
-  if (plat::procesoVivo(pid, "odysseyvk")) ::kill((pid_t)pid, SIGTERM);
+  if (hubidentity::ownsProcess(pid)) ::kill((pid_t)pid, SIGTERM);
 }
 
 static void sacarDePantallaCompleta(const std::string &uuid) {
@@ -3646,12 +3642,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 
   if (kind == SourceKind::Mpv) {
     std::fprintf(stderr,
-                 "[error] el reproductor mpv sigue por OpenGL. Reproducemelo con Vulkan asi:\n"
-                 "           mpv --fullscreen <video>   y deja que el servicio te pregunte\n"
-                 "         (o usa el visor de siempre: odysseyvk weave ... --gl)\n");
+                 "[error] The direct mpv player uses OpenGL. For Vulkan, run mpv --fullscreen FILE and let the service offer 3D.\n"
+                 "        To use OpenGL directly, run spatialhub play FILE.\n");
     return 2;
   }
 
+  ::setenv("GLFW_APPLICATION_ID", hubidentity::kAppId, 1);
   glfwSetErrorCallback(vkGlfwError);
   if (!glfwInit()) {
     std::fprintf(stderr, "[error] glfwInit fallo\n");
@@ -3746,6 +3742,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   };
   desk3d::Options deskOptions;
   int deskBackdrop = desk3d::kPlain;   /* the wallpaper of its monitor, in 3D */
+  std::unique_ptr<wallpaper::DisplayWatch> deskWallpaperDisplays;
   wallpaper::DisplayKeys deskWallpaperKeys;
   wallpaper::Choice deskWallpaper;
   std::string deskVideo;               /* and the video of two images, if that is what it is */
@@ -3770,7 +3767,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   };
   desk3d::Session desk;
   auto startDesktop = [&](bool placeWindow = true) {
-    deskWallpaperKeys = wallpaper::keysFor(opts.output, pantallas::lista());
+    deskWallpaperDisplays.reset();
+    deskWallpaperDisplays = std::make_unique<wallpaper::DisplayWatch>(opts.output);
+    deskWallpaperDisplays->update(deskWallpaperKeys);
     const auto conf = ajuste::leerServeConf();
     deskOptions = desk3d::options(conf);
     deskFondos = !conf.count("fondos") || conf.at("fondos") != "no";   /* (2.2) on unless it was turned off */
@@ -3837,9 +3836,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      process cannot be read (not dumpable). MEASURED 26 Nov: the service did not find the viewer's window, did not lower the
      game and the game stayed on top of the 3D. */
 #ifdef GLFW_WAYLAND_APP_ID
-  glfwWindowHintString(GLFW_WAYLAND_APP_ID, "odysseyvk");
+  glfwWindowHintString(GLFW_WAYLAND_APP_ID, hubidentity::kAppId);
 #else
-  /* (2.0) GLFW 3.3 cannot say it: KWin takes it from the executable's name, which is odysseyvk too */
+  // Older GLFW uses the executable name as the window class.
   std::printf("[ventana] GLFW %d.%d cannot give the window its app_id: KWin takes it from the executable\n", GLFW_VERSION_MAJOR, GLFW_VERSION_MINOR);
 #endif
   /* (v1.17) without auto-iconify: GLFW minimised the viewer on losing the focus (on opening the panel, which keeps the
@@ -3864,10 +3863,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* (2.4.1) hidden until it has its place (placeOverDesktop): shown at once, KWin put it first on the screen that was active, and on a smaller
      one (the CRT, 1920x1440) it cut it to fit, and that size stayed when it went over the 3D one (see desk_session.cpp, lookAfterOwn) */
   if (overDesktop) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-  GLFWwindow *win = overDesktop ? glfwCreateWindow(deskScreen.w, deskScreen.h, NOMBRE_APP, nullptr, nullptr)
-                                : glfwCreateWindow(W, H, NOMBRE_APP, (opts.windowed || opts.borderless) ? nullptr : mon, nullptr);
+  GLFWwindow *win = overDesktop ? glfwCreateWindow(deskScreen.w, deskScreen.h, hubidentity::kProductName, nullptr, nullptr)
+                                : glfwCreateWindow(W, H, hubidentity::kProductName, (opts.windowed || opts.borderless) ? nullptr : mon, nullptr);
 #else
-  GLFWwindow *win = glfwCreateWindow(W, H, NOMBRE_APP, (opts.windowed || opts.borderless) ? nullptr : mon, nullptr);
+  GLFWwindow *win = glfwCreateWindow(W, H, hubidentity::kProductName, (opts.windowed || opts.borderless) ? nullptr : mon, nullptr);
 #endif
   glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);   /* (2.4.1) the hint stays for the windows after it */
   marcaArranque("ventana");
@@ -5252,7 +5251,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     bool viewerExcluded = false;
     for (const auto &own : ui.wm.windows()) {
       if (own.pid != static_cast<uint32_t>(::getpid()) ||
-          (!own.fullscreen() && !(gameOverlay && own.mapped && !own.minimized() && own.appId == "odysseyvk" && own.title == NOMBRE_APP)))
+          (!own.fullscreen() && !(gameOverlay && own.mapped && !own.minimized() && hubidentity::isViewerWindow(own.appId, own.title))))
         continue;
       viewerExcluded = (own.states & WindowInfo::ExcludeFromCapture) != 0;
       if (!viewerExcluded && !askedViewerExclusion) {
@@ -7665,14 +7664,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               is ours (the new flow never connected), and sending people to about:config was noise. Measured on 23 Nov: with
               the counter stuck, `ctl flujo --uuid <video> --segundos 8` still gave 65.6 fps. */
             if (pareceNavegador(est) && avisosFlujo == 1 && flujo.rfind("streaming", 0) == 0) {
-              std::printf("[captura] el navegador dejo de pintar porque el compositor ya no le manda el sincronismo"
-                          " (la tapamos por completo).\n"
-                          "            primero descartar lo nuestro: odysseyvk ctl flujo --uuid <id> --segundos 5\n"
-                          "            (si ahi si llegan fotogramas, el flujo del visor es el que no arranca)\n"
-                          "            Firefox o Zen: about:config -> gfx.vsync.compositor.unobserve-count = 0"
-                          " y reiniciar el navegador\n"
-                          "            Chrome o Chromium: arrancarlos con --disable-gpu-vsync\n"
-                          "            mpv, VLC y reproductores parecidos no necesitan nada\n");
+              std::printf("[captura] The browser stopped drawing after the viewer covered it completely.\n"
+                          "            Check the compositor stream with spatialhub ctl capture-rate --uuid ID --segundos 5.\n"
+                          "            If that reports frames, the viewer's capture is the one that failed to start.\n"
+                          "            Firefox or Zen: set gfx.vsync.compositor.unobserve-count to 0 in about:config and restart.\n"
+                          "            Chrome or Chromium: launch with --disable-gpu-vsync.\n"
+                          "            mpv, VLC and similar players need no changes.\n");
             }
             if (!viva) {
               std::printf("[captura] la ventana del video cerro: se cierra la sesion y se devuelve el panel a 2D\n");
@@ -7792,6 +7789,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static double steppedAt = now, drawnAt = 0.0, lookedAt = 0.0, sceneTime = 0.0;
         static time_t seen = 0;
         static std::string picture;   /* the system's wallpaper, when it goes behind */
+        static std::string failedWallVideo;
+        static bool shownUsesWallpaper = false, wallFrameReady = false;
         static meshes::File deskSolids;
         std::string e3;
         deskIdle.step(0);
@@ -7805,12 +7804,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const auto conf = ajuste::leerServeConf();
           const bool fondos = !conf.count("fondos") || conf.at("fondos") != "no";
           const bool changed = fondos != deskFondos;
+          const std::string previousKey = deskWallpaperKeys.exact;
+          if (deskWallpaperDisplays->update(deskWallpaperKeys) && shownUsesWallpaper) {
+            // Stop presenting frames selected using the old inventory.
+            shown = 0;
+            amount = 0.0f;
+            shownId.clear();
+            picture.clear();
+            failedWallVideo.clear();
+            shownUsesWallpaper = wallFrameReady = false;
+            wallVideo.close();
+            algoNuevo = true;
+          }
           deskFondos = fondos;
           if (const int backdrop = wallpaperNow(); backdrop != deskBackdrop) {
             deskBackdrop = backdrop;
             desk.choose(deskOptions, deskBackdrop);
           }
-          if (t != seen || changed || now - t0 < 5.0) {
+          if (t != seen || changed || previousKey != deskWallpaperKeys.exact || now - t0 < 5.0) {
             deskSaver = screensavers::of(deskWallpaperKeys.exact);
             if (!deskFondos) deskSaver.on = false;
           }
@@ -7854,6 +7865,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           amount -= step;
           if (amount <= 0.0f) {
             amount = 0.0f, shown = wanted, shownId = wantedId, picture.clear();
+            shownUsesWallpaper = shown == 9 || (shown == 13 && (deskSaver.mode == screensavers::kWallpaper || (isScene && behind == screensavers::kSystem)));
             const std::string id = isScene ? deskSaver.mode : screensavers::kX;
             std::vector<uint32_t> words;
             deskSolids = meshes::File{};
@@ -7896,13 +7908,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         desk.saver(shown == 13 && isScene ? deskSaver.mode : std::string(), deskSaver.many, deskSaver.speed, behind != screensavers::kWindows);
         {   /* the video, or the picture, that is drawn here */
           static std::vector<uint8_t> px;
-          static std::string failed;
           int vw = 0, vh = 0;
           const std::string file = shown == 13 ? (!own.empty() ? own : picture) : shown == 9 ? deskVideo : std::string();
-          if (file.empty()) wallVideo.close();
-          else if (wallVideo.path() != file && failed != file && !wallVideo.open(file, shown == 9 ? deskLoop : deskSaver.loop || !screensavers::isVideo(deskSaver), &e3)) {
-            failed = file;
-            std::fprintf(stderr, "[full3d] its video: %s\n", e3.c_str());
+          if (wallVideo.path() != file) {
+            wallFrameReady = false;
+            if (file.empty() || failedWallVideo == file) {
+              if (wallVideo.playing()) wallVideo.close();
+            } else if (!wallVideo.open(file, shown == 9 ? deskLoop : deskSaver.loop || !screensavers::isVideo(deskSaver), &e3)) {
+              failedWallVideo = file;
+              std::fprintf(stderr, "[full3d] its video: %s\n", e3.c_str());
+            }
           }
           if (shown == 13 && screensavers::folkOf(deskSaver.mode) == 5) {   /* what there is in each cell of the pipes */
             static pipes::Field tubes;
@@ -7918,7 +7933,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (wv.setWall(px.data(), pipes::kW, pipes::kH * pipes::kPlanes, &e3)) algoNuevo = true;
           }
           wallVideo.pause(shown == 9 && (desk.fullScreen() || desk.wallpaperSeen() < 0.002));
-          if (wallVideo.take(px, vw, vh) && wv.setWall(px.data(), vw, vh, &e3)) algoNuevo = true;
+          if (wallVideo.take(px, vw, vh) && wv.setWall(px.data(), vw, vh, &e3)) wallFrameReady = algoNuevo = true;
         }
         if (shown == 13 && screensavers::isSolid(screensavers::folkOf(deskSaver.mode)) && !deskSolids.parts.empty()) {
           static solids::AnyFlight flight;   /* (2.2) the toasters, or other solids (solids.h) */
@@ -7953,11 +7968,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           b.res[3] = (float)sceneTime;
           b.how[0] = isScene ? (float)deskSaver.many / 100.0f : two ? 2.0f : 1.0f;
           b.how[2] = desk.fullScreen() ? 0.0f : 1.0f;   /* solid things on their own */
-          b.mode[1] = behind == screensavers::kWindows ? 0.0f : behind == screensavers::kSystem && !picture.empty() && wv.hasWall() ? 2.0f : behind == screensavers::kBlack ? 3.0f : 1.0f;
+          b.mode[1] = behind == screensavers::kWindows ? 0.0f : behind == screensavers::kSystem && !picture.empty() && wallFrameReady ? 2.0f : behind == screensavers::kBlack ? 3.0f : 1.0f;
           const std::vector<float> folk = desk.folk();
           for (size_t k = 0; k < 24 * 4; k++) b.folk[k] = k < folk.size() ? folk[k] : (k % 4 == 2 ? -1.0f : 0.0f);
         }
-        wv.setScene(shown, amount);
+        const bool needsWallpaperFrame = shown == 9 || (shown == 13 && deskSaver.mode == screensavers::kWallpaper);
+        wv.setScene(shown, !needsWallpaperFrame || wallFrameReady ? amount : 0.0f);
         if (shown && !(shown == 9 && desk.fullScreen()) && now - drawnAt >= 1.0 / 60.0) drawnAt = now, algoNuevo = true;
       }
       if (desk.screenGone() && !ui.quit) {
@@ -9771,7 +9787,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             long pidP = 0;
             if (std::fscanf(fp, "%ld", &pidP) != 1) pidP = 0;
             std::fclose(fp);
-            panelVivo = plat::procesoVivo(pidP, "odysseyvk");
+            panelVivo = hubidentity::ownsProcess(pidP);
           }
         }
         /* (v1.25) with the FPS counter on, at the start it comes out and not the pill (Rodolfo: «si el fps counter esta

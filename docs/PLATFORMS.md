@@ -10,11 +10,14 @@ this file says how the three are kept together.
 | Its own code | `src/linux`, `src/posix` | `windows-port/`, beside the repository, not in it yet: `src` (the interfaces), `compat` (the POSIX the common code calls), `patches` | none. `src/posix` serves it; what is missing goes in `src/mac` |
 | Built with | CMake (`install.sh`) | `windows-port/build.py`: MSVC, without CMake or git. It copies the common code, applies `patches` to the copy and adds `src` as `src/windows`; it writes nothing in the repository | CMake stops and lists what is missing |
 | Installed in | `/usr/local` | `BASE\app` (`windows-port/tools/install.py`) | — |
+| Public commands | `spatialhub`, `spatialhub-panel`, `spatialhub-workshop` | See the Windows port | — |
 | Service | `systemd --user` | `windows-port/tools/start.ps1`, which lends it the lens | a `launchd` agent (proposed) |
-| Updated with | `odysseyvk update` | build it again and `install.py` | — |
+| Updated with | `spatialhub update` | build it again and `install.py` | — |
 
 `BASE`, on Windows, is `ODYSSEYVK_BASE`; without it, `OdysseyVK` in the user's profile if it is there; if not, the one in
 `%LOCALAPPDATA%`.
+
+Linux keeps the historical Vulkan identifiers, service unit and persistent data paths. [Public commands and compatibility](../CONTRIBUTING.md#public-commands-and-compatibility)
 
 ## Where the user's things are
 
@@ -40,7 +43,7 @@ The same on every platform (`src/calib.cpp`, `calibDirs`), in this order:
 
 | What | What for | Default | One's own |
 |---|---|---|---|
-| `SR+CALCAM.bin`, `SR+CALET.bin` | tracking the eyes with the monitor's camera | yes | `odysseyvk ctl calib`, once, from one's own monitor |
+| `SR+CALCAM.bin`, `SR+CALET.bin` | tracking the eyes with the monitor's camera | yes | `spatialhub ctl calib`, once, from one's own monitor |
 | `3DStackCorrection_A.png`, `_B.png` | the weave's fine correction | yes | Samsung's program for Windows leaves them in `C:\ProgramData\Simulated Reality\Devices\SERIAL`: they are copied |
 | `chip.bin` | which board the calibration was read from (`doctor`) | **never**: it is a serial number | `ctl calib` leaves it |
 | `SR+CAL3D.bin` | nobody reads it | **never** | `ctl calib` leaves it |
@@ -53,7 +56,7 @@ The same on every platform (`src/calib.cpp`, `calibDirs`), in this order:
 | **macOS** | to be installed beside the program | the protocol is `src/posix/lens.cpp` as it is; finding the port is missing (`src/mac/lens_puerto.cpp`). Not measured |
 
 What the default one costs somebody else: the correction maps of another unit leave 0.037 cycles of phase error on average (p95 0.087;
-MEASURED with the two units that are known). The camera's is **not measured**: only one unit's is known. `odysseyvk doctor` says which one
+MEASURED with the two units that are known). The camera's is **not measured**: only one unit's is known. `spatialhub doctor` says which one
 is used and, if it is the user's, whether it was read from the monitor that is connected.
 
 ## Changing the common code

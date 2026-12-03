@@ -1,6 +1,6 @@
-# Guía detallada de OdysseyVK (español)
+# Guía detallada de SpatialHub
 
-SpatialHub (el programa `odysseyvk`) es un runtime de 3D y profundidad para Linux, integrado en el escritorio, en los
+SpatialHub es un runtime de 3D y profundidad para Linux, integrado en el escritorio, en los
 lanzadores de juegos y en las herramientas de alrededor de los juegos; ShaderHub es el mismo runtime en una pantalla sin 3D.
 
 > Es el manual largo, con la historia de cada cosa y las mediciones. Para instalar y empezar,
@@ -66,16 +66,20 @@ cmake --build build -j"$(nproc)"
 sudo cmake --install build
 ```
 
-El binario queda en `build/odysseyvk` (o `/usr/local/bin/odysseyvk` si se instala) y busca la calibración
+La compilación deja el ejecutable `spatialhub` en `build/spatialhub`. `spatialhub-panel` abre el hub y `spatialhub-workshop` abre el taller opcional de Qt 6. [Órdenes públicas y compatibilidad, en inglés](../CONTRIBUTING.md#public-commands-and-compatibility)
+
+SpatialHub busca la calibración
 de la cámara y los mapas de corrección del panel en `~/.config/spatialhub/calib`; si no están, usa los de por
 defecto, que vienen con el programa (`calib/`). Son de fábrica por unidad: la de la cámara de tu propio monitor
-la lee `odysseyvk ctl calib`, una vez.
+la lee `spatialhub ctl calib`, una vez.
 
-**Desde v0.57 el proyecto se llama OdysseyVK** (antes `odyssey3d`): el repo es
-`~/Documentos/LU agent/odysseyvk-linux`, los binarios `odysseyvk` y `odysseyvk-ajustes`, la unidad
+### La migración de nombre de la v0.57
+
+En la v0.57 el proyecto adoptó el nombre **OdysseyVK** (antes `odyssey3d`). Esa instalación usaba el repositorio
+`odysseyvk-linux`, los binarios `odysseyvk` y `odysseyvk-ajustes`, la unidad
 `odysseyvk-serve.service`, la regla udev `70-odysseyvk.rules` y los datos
-`~/.config/spatialhub`, `~/.local/state/odysseyvk` y `~/.local/share/odysseyvk`. `install.sh` además de
-compilar e instalar mete el **icono** (`assets/hicolor/…/apps/odysseyvk.png`, ocho tamaños de 16 a 512)
+`~/.config/spatialhub`, `~/.local/state/odysseyvk` y `~/.local/share/odysseyvk`. En esa instalación, `install.sh` añadía
+el **icono** (`assets/hicolor/…/apps/odysseyvk.png`, ocho tamaños de 16 a 512)
 y **dos lanzadores** en `~/.local/share/applications`: `odysseyvk.desktop`, que al pulsarlo abre la
 ventana de ajustes (`Exec=odysseyvk-ajustes`), y `odysseyvk-play.desktop` (`NoDisplay=true`, no sale en
 el menú), que es el que abre un vídeo con `odysseyvk play %f`. El lanzador del menú ya no puede ser
@@ -110,7 +114,7 @@ La lente es un puerto serie (`/dev/ttyACM0`), el scaler es un dispositivo SCSI v
 Compruébalo con:
 
 ```sh
-./build/odysseyvk doctor
+./build/spatialhub doctor
 ```
 
 Debe listar lente (`/dev/ttyACM0`), scaler (`/dev/sgN` con vendor `GCREADER`), cámara
@@ -119,24 +123,24 @@ Debe listar lente (`/dev/ttyACM0`), scaler (`/dev/sgN` con vendor `GCREADER`), c
 ## Uso
 
 ```sh
-odysseyvk doctor                       # diagnóstico de hardware, permisos y panel
-odysseyvk test                         # patrón de calibración a pantalla completa
-odysseyvk play pelicula_sbs.mkv        # reproduce un vídeo estéreo
-odysseyvk ctl lens auth                # sólo autenticar la lente
-odysseyvk ctl scaler off               # sólo apagar el modo 3D del scaler
-odysseyvk ctl panel status             # ver modos del panel (kscreen-doctor)
-odysseyvk ctl panel snapshot           # guardar el estado actual del panel en disco
-odysseyvk ctl panel restore            # devolver el panel al estado guardado
-odysseyvk serve                        # vigilar ventanas a pantalla completa (el servicio)
-odysseyvk ctl overlay                    # enseña la tarjeta de pregunta en la esquina
-odysseyvk ctl windows                    # lista las ventanas y detecta la pantalla completa
-odysseyvk ctl moveto DP-7                # el juego abierto pasa a esa pantalla (como al picarla en los ajustes)
-odysseyvk ctl gamescope [WxH]            # el tamaño que ve el juego de cada gamescope (o cambiarlo)
-odysseyvk ctl salidas                    # cada pantalla con su posición y tamaño lógicos
-odysseyvk ctl apilamiento                # el orden arriba/abajo que ve el compositor
-odysseyvk ctl ventana sobre --uuid <id>  # encima de todo / debajo / libre / salida DP-4
-odysseyvk capture3d --uuid <id>        # trama en 3D la ventana que captura KWin
-odysseyvk ctl flujo --uuid <id>        # medir si el compositor manda fotogramas de esa ventana
+spatialhub doctor                       # diagnóstico de hardware, permisos y panel
+spatialhub test                         # patrón de calibración a pantalla completa
+spatialhub play pelicula_sbs.mkv        # reproduce un vídeo estéreo
+spatialhub ctl lens auth                # sólo autenticar la lente
+spatialhub ctl scaler off               # sólo apagar el modo 3D del scaler
+spatialhub ctl panel status             # ver modos del panel (kscreen-doctor)
+spatialhub ctl panel snapshot           # guardar el estado actual del panel en disco
+spatialhub ctl panel restore            # devolver el panel al estado guardado
+spatialhub serve                        # vigilar ventanas a pantalla completa (el servicio)
+spatialhub ctl overlay                    # enseña la tarjeta de pregunta en la esquina
+spatialhub ctl windows                    # lista las ventanas y detecta la pantalla completa
+spatialhub ctl moveto DP-7                # el juego abierto pasa a esa pantalla (como al picarla en los ajustes)
+spatialhub ctl gamescope [WxH]            # el tamaño que ve el juego de cada gamescope (o cambiarlo)
+spatialhub ctl outputs                    # cada pantalla con su posición y tamaño lógicos
+spatialhub ctl stacking                # el orden arriba/abajo que ve el compositor
+spatialhub ctl window sobre --uuid <id>  # encima de todo / debajo / libre / salida DP-4
+spatialhub capture3d --uuid <id>        # trama en 3D la ventana que captura KWin
+spatialhub ctl capture-rate --uuid <id>        # medir si el compositor manda fotogramas de esa ventana
 ```
 
 Al arrancar, `test` y `play` hacen todo solos: ponen el panel en `3840x2160@120`, escala 1 y
@@ -145,7 +149,7 @@ deshacen y restauran el modo, la escala y la rotación previos.
 
 Antes de tocar el panel guardan el estado que había en `~/.local/state/odysseyvk/panel.state` y lo
 borran al restaurarlo. Si el programa muere a mitad (señal, cuelgue, Kill), el fichero se queda ahí
-y la siguiente arrancada avisa; se recupera con `odysseyvk ctl panel restore`. Añade `--dry` a
+y la siguiente arrancada avisa; se recupera con `spatialhub ctl panel restore`. Añade `--dry` a
 `apply` o `restore` para ver el comando `kscreen-doctor` que se ejecutaría sin tocar la pantalla.
 
 ### Formatos de vídeo
@@ -174,9 +178,9 @@ así que se equivoca en reflejos, vallas y pelo suelto, y hay que calcularla, as
 aparece una fracción de segundo después que el vídeo.
 
 ```sh
-odysseyvk capture3d --uuid '<id>' --conver            # video normal, con la red en la GPU 0
-odysseyvk capture3d --uuid '<id>' --conver --red 1    # la red en la GPU 1 (si la 0 esta llena)
-odysseyvk capture3d --uuid '<id>' --conver --red auto # (desde la 1.18) lo pesado, la red, en la tarjeta secundaria
+spatialhub capture3d --uuid '<id>' --conver            # video normal, con la red en la GPU 0
+spatialhub capture3d --uuid '<id>' --conver --red 1    # la red en la GPU 1 (si la 0 esta llena)
+spatialhub capture3d --uuid '<id>' --conver --red auto # (desde la 1.18) lo pesado, la red, en la tarjeta secundaria
 ```
 
 * `red = auto` (desde la 1.18, lo de fábrica en `serve.conf`): la red va a una tarjeta secundaria, nunca a la que
@@ -206,7 +210,7 @@ odysseyvk capture3d --uuid '<id>' --conver --red auto # (desde la 1.18) lo pesad
   Desde la terminal es lo mismo:
 
   ```sh
-  odysseyvk ctl net download
+  spatialhub ctl net download
   ```
 
   Se baja de <https://huggingface.co/XnetShadow/depth_anything_v2_small>. Si en esa misma carpeta
@@ -260,7 +264,7 @@ menos. Aquí hay ahora lo mismo: el conversor puede cerrar el mapa en **dos lám
 detrás y otra delante, y el deslizador de relieve las separa.
 
 ```sh
-odysseyvk capture3d --uuid '<id>' --conver --planos 0,6    # dos planos desde arrancar
+spatialhub capture3d --uuid '<id>' --conver --planos 0,6    # dos planos desde arrancar
 ```
 
 * `--planos 0..1` (o `planos = 0,6` en `serve.conf`) es la **dureza**: `0` es el valor de arranque y
@@ -295,12 +299,12 @@ odysseyvk capture3d --uuid '<id>' --conver --planos 0,6    # dos planos desde ar
 Se comprueba sin mirar el panel:
 
 ```sh
-odysseyvk mapa foto.png            # foto real -> mapa PGM, sin panel y sin visor
-odysseyvk planos mapa.pgm          # donde estan los dos planos y cuanto parpadean
+spatialhub depthmap foto.png            # foto real -> mapa PGM, sin panel y sin visor
+spatialhub planos mapa.pgm          # donde estan los dos planos y cuanto parpadean
 ODYSSEYVK_MEDIR=1 odysseyvk ...    # imprime [planos] dureza · atras · delante · % del cuadro por delante
 ```
 
-`odysseyvk planos` acepta varios mapas seguidos (una secuencia) y con `--hist` imprime las 32 casillas
+`spatialhub planos` acepta varios mapas seguidos (una secuencia) y con `--hist` imprime las 32 casillas
 del histograma con barras, que es la forma rápida de ver si un cuadro tiene realmente dos planos o solo
 uno; `--dureza 0,6` escribe el mapa ya cerrado en láminas (`--out`) para compararlo byte a byte. Con
 `--mapa-fijo MAPA.pgm --apoyo 0,4 --relieve 50` el visor arranca con ese mapa puesto y sin red, así que
@@ -313,7 +317,7 @@ panel y la red metan ruido.
 |-------|--------|
 | `ESC` | salir (restaura panel, apaga lente y scaler) |
 | `Tab` | **entregar la pantalla**: apaga el 3D del panel y minimiza esta ventana, así que el ratón y el teclado vuelven a lo de detrás. Devolverle el foco (`Meta+Alt+Tab`, que sí lista las minimizadas, o un clic en la barra de tareas) vuelve a poner lente, scaler y modo 3D |
-| `PB` (Pausa/Break) | **la pastilla siempre a la vista** (desde v0.23): si estaba ocultada vuelve, y si el gestor de ventanas nos minimizó la ventana, se devuelve. Si el foco lo tiene el vídeo la tecla no llega al visor: ata `odysseyvk ctl aparece` a un atajo global (abajo, en «El ratón atraviesa el visor») |
+| `PB` (Pausa/Break) | **la pastilla siempre a la vista** (desde v0.23): si estaba ocultada vuelve, y si el gestor de ventanas nos minimizó la ventana, se devuelve. Si el foco lo tiene el vídeo la tecla no llega al visor: ata `spatialhub ctl show-viewer` a un atajo global (abajo, en «El ratón atraviesa el visor») |
 | `P` | pausar / reanudar el vídeo del navegador (por MPRIS, sin quitar la capa) |
 | `3` | pase 2D (sin tramar) / 3D |
 | `F` | invertir profundidad (si se ve pseudoscópico: lo de dentro fuera) |
@@ -335,8 +339,8 @@ panel y la red metan ruido.
 | `g` `v` | **dureza de los dos planos** (0…1, de 0,1 en 0,1): 0 deja el relieve continuo de siempre; al subirlo el cuadro se queda en dos láminas planas, una detrás y otra delante, como la Nintendo 3DS (v0.48). Solo tiene efecto con el conversor de vídeo normal puesto |
 | `n` `x` | **muestras intermedias** entre las dos láminas (v0.50): `n` agrega un nivel clavado a mitad de camino, con su meseta, para que el centro se vea sólido en vez de degradado (hasta 3); `x` lo quita y a 0 vuelve la rampa continua. Pide primero la dureza subida con `g` |
 | `8` | reiniciar el ajuste a los valores nominales (las rampas vuelven a lo de `serve.conf`) |
-| `Ctrl+Shift+1` | 3D puesto / apagado (igual que el Odyssey 3D Hub oficial). **Desde la v0.75 los `Ctrl+Shift+1…8` y `Ctrl+Shift+F1` son atajos globales del escritorio** (KDE): valen aunque el teclado lo tenga el vídeo o un juego. Solo están activos mientras hay una sesión 3D; se cambian en Ajustes del sistema → Atajos → «OdysseyVK»; `atajos_globales = no` en `serve.conf` los quita; `odysseyvk ctl atajos probar` los comprueba sin teclado |
-| `Ctrl+Shift+F1` | ocultar / mostrar la pastilla de la interfaz (no libera el ratón: para eso es `Tab`). Ocultada, vuelve sola en cuanto el puntero entra en el rincón derecho de arriba de su sitio de siempre. Sigue valiendo `Ctrl+Shift+2`; si el teclado lo tiene otra ventana a pantalla completa, `odysseyvk ctl capa ocultar` hace lo mismo por fichero |
+| `Ctrl+Shift+1` | 3D puesto / apagado (igual que el Odyssey 3D Hub oficial). **Desde la v0.75 los `Ctrl+Shift+1…8` y `Ctrl+Shift+F1` son atajos globales del escritorio** (KDE): valen aunque el teclado lo tenga el vídeo o un juego. Solo están activos mientras hay una sesión 3D; se cambian en Ajustes del sistema → Atajos → «OdysseyVK»; `atajos_globales = no` en `serve.conf` los quita; `spatialhub ctl shortcuts probar` los comprueba sin teclado |
+| `Ctrl+Shift+F1` | ocultar / mostrar la pastilla de la interfaz (no libera el ratón: para eso es `Tab`). Ocultada, vuelve sola en cuanto el puntero entra en el rincón derecho de arriba de su sitio de siempre. Sigue valiendo `Ctrl+Shift+2`; si el teclado lo tiene otra ventana a pantalla completa, `spatialhub ctl pill off` hace lo mismo por fichero |
 | Configurable en Ajustes | bajan / suben **3D Profundidad** (0–100) |
 | Configurable en Ajustes | bajan / suben **3D Salida** (−50…+50) |
 | `Ctrl+Shift+7` `8` | achican / agrandan la pastilla (0,5× … 3×, útil al pasar del escritorio al modo 3D) |
@@ -345,8 +349,8 @@ panel y la red metan ruido.
 
 Las teclas son **por posición**, con los nombres del teclado de EE. UU. (así las da GLFW): en un
 teclado latinoamericano `[` `]` son las dos de la derecha de la `P` y `;` `'` las dos de la derecha de
-la `L` (la `ñ` y la de al lado). `odysseyvk play` va por OpenGL y ahí no hay ni paso fino ni `b`: para
-calibrar se usa `odysseyvk test` o una sesión del vigilante, que van por Vulkan.
+la `L` (la `ñ` y la de al lado). `spatialhub play` va por OpenGL y ahí no hay ni paso fino ni `b`: para
+calibrar se usa `spatialhub test` o una sesión del vigilante, que van por Vulkan.
 
 Cada cambio imprime una línea con los valores actuales; puedes arrancar desde ellos con
 `--align`, `--pitch` y `--eye-x/--eye-y/--eye-z`, o dejarlos escritos en `serve.conf`
@@ -362,7 +366,7 @@ de un borde al otro, o sea un error de paso por debajo de 0,1/3840 ≈ 2,6·10�
 Windows con la que se afinaron `rampa_x`/`rampa_y` da 0,450 ± 0,006: unas 200 veces más gruesa que eso.
 La única referencia con esa precisión es la propia lente, y se mide así:
 
-1. `odysseyvk test` (o el botón de la ventana de ajustes, que lo lanza con rastreo). Sentarse centrado
+1. `spatialhub test` (o el botón de la ventana de ajustes, que lo lanza con rastreo). Sentarse centrado
    bajo la cámara y comprobar en la pastilla que diga «cara a la vista»: la fase sigue al ojo.
 2. `b`: un ojo recibe todo blanco y el otro todo negro. Cerrar un ojo.
 3. Si se ven bandas diagonales, `Mayús+]` o `Mayús+[` hacia donde las bandas **se ensanchan**, hasta que la
@@ -378,7 +382,7 @@ trama del modelo de fábrica (rampa 0) las bandas son más anchas o más estrech
 
 ### Cómo alinear
 
-1. `odysseyvk test` y colócate a la distancia normal de trabajo (la altura de los ojos sobre el
+1. `spatialhub test` y colócate a la distancia normal de trabajo (la altura de los ojos sobre el
    centro del panel es `--eye-y` ≈ 8.4 cm, distancia `--eye-z` ≈ 65 cm).
 2. Mira la fila de nueve cuadros con disparidad del patrón: deben verse **flotando a distinta
    profundidad, sin duplicados ni bordes dobles**.
@@ -446,7 +450,7 @@ las dos (sale de la trama), y de cuántos píxeles son las mesetas del mapa.
 
 El visor se queda el teclado de la pantalla del panel, así que hasta v0.50 los números solo se movían
 con las teclas de esa ventana o tocando `serve.conf` y reiniciando el servicio. Ahora hay una ventana
-aparte, `odysseyvk-ajustes`, que **no comparte nada con el visor**: no enlaza sus librerías, no tiene
+aparte, `spatialhub-workshop`, que **no comparte nada con el visor**: no enlaza sus librerías, no tiene
 socket, no puede tocar la trama. Habla con él por ficheros en `~/.local/state/odysseyvk`:
 
 | fichero | qué es |
@@ -454,30 +458,30 @@ socket, no puede tocar la trama. Habla con él por ficheros en `~/.local/state/o
 | `ajuste` | la **orden**: números sueltos y una línea `modelo = /ruta.onnx`. El visor lo mira cada 0,1 s y solo actúa si el fichero cambió |
 | `estado` | la **verdad del visor**, reescrito cada 0,5 s: versión, trama y conversor puestos o no, qué red y en qué tarjeta, y los 20 números |
 | `preferencias.log` | la **cuenta de lo cambiado**: hora, valor antes → después, red puesta y quién lo pidió |
-| `hub` | la **verdad del vigilante** (`odysseyvk serve`), reescrito cada 1 s: si hay sesión, si es de `video` o de `escritorio`, en qué pantalla, con qué modo y qué red. Lo escribe el hub y lo borra al pararse |
-| `camara.jpg` | el **último cuadro crudo** de la cámara, volcado por quien la tiene abierta: el visor (una vez cada 2 s, o unas 8 por segundo si la ventana le mandó `vista = 1`) o el hijo `odysseyvk ctl vista` que la propia ventana levanta cuando no hay sesión. La ventana de ajustes lo enseña sin abrir la cámara una segunda vez |
+| `hub` | la **verdad del vigilante** (`spatialhub serve`), reescrito cada 1 s: si hay sesión, si es de `video` o de `escritorio`, en qué pantalla, con qué modo y qué red. Lo escribe el hub y lo borra al pararse |
+| `camara.jpg` | el **último cuadro crudo** de la cámara, volcado por quien la tiene abierta: el visor (una vez cada 2 s, o unas 8 por segundo si la ventana le mandó `vista = 1`) o el hijo `spatialhub ctl camera-preview` que la propia ventana levanta cuando no hay sesión. La ventana de ajustes lo enseña sin abrir la cámara una segunda vez |
 
 En `estado` hay dos claves nuevas (v0.58) para que la casilla de **Previsualización** y una sesión 3D no
 peleen por la cámara: `camara_pedida = si|no` dice si la sesión abierta **quiere** la cámara para el
 rastreo, aunque en este momento no la tenga abierta, y `camara_vista = rapida|normal` dice cada cuánto
-está volcando `camara.jpg`. Con la primera, el hijo `ctl vista` se aparta solo en cuanto el visor
+está volcando `camara.jpg`. Con la primera, el hijo `ctl camera-preview` se aparta solo en cuanto el visor
 reclama el dispositivo; con la segunda, la ventana comprueba que el visor le hizo caso.
 
 ```sh
-odysseyvk-ajustes                       # la ventana (la puedes tener en el otro monitor)
-odysseyvk ctl ajuste                    # ver el canal y el estado del visor
-odysseyvk ctl ajuste planos 0,6 fase 0,004     # mandar números a mano (también sirve fase=0,004)
-odysseyvk ctl ajuste modelo=/ruta/mde_large_fp32.onnx   # cambiar de red en vivo
-odysseyvk ctl ajuste limpiar            # quita la orden: vuelven a mandar las teclas
-odysseyvk ctl estado                    # lo que el visor está usando ahora
-odysseyvk ctl modelos                   # los .onnx que hay en el disco, con la puesta marcada
-odysseyvk ctl preferencias --ultimos 20 # lo que se fue cambiando
-odysseyvk ctl escritorio poner          # la trama ENCIMA DEL ESCRITORIO, sin vídeo (mismo botón de la ventana)
-odysseyvk ctl escritorio quitar         # y abajo: el visor se despide devolviendo el panel
-odysseyvk ctl escritorio estado         # qué sesión tiene abierta el vigilante ahora mismo
-odysseyvk ctl capa ocultar               # ocultar / mostrar / alternar la pastilla por fichero (estado: `ctl capa`)
-odysseyvk ctl 3d apagar                 # lo mismo que el interruptor ON/OFF de la pastilla (estado: `ctl 3d`)
-odysseyvk ctl legado encender           # el modo de legado, por fichero (apagar / alternar / estado)
+spatialhub-workshop                       # la ventana (la puedes tener en el otro monitor)
+spatialhub ctl tuning                    # ver el canal y el estado del visor
+spatialhub ctl tuning planos 0,6 fase 0,004     # mandar números a mano (también sirve fase=0,004)
+spatialhub ctl tuning modelo=/ruta/mde_large_fp32.onnx   # cambiar de red en vivo
+spatialhub ctl tuning limpiar            # quita la orden: vuelven a mandar las teclas
+spatialhub ctl estado                    # lo que el visor está usando ahora
+spatialhub ctl modelos                   # los .onnx que hay en el disco, con la puesta marcada
+spatialhub ctl preferencias --ultimos 20 # lo que se fue cambiando
+spatialhub ctl desktop poner          # la trama ENCIMA DEL ESCRITORIO, sin vídeo (mismo botón de la ventana)
+spatialhub ctl desktop quitar         # y abajo: el visor se despide devolviendo el panel
+spatialhub ctl desktop status         # qué sesión tiene abierta el vigilante ahora mismo
+spatialhub ctl pill off               # ocultar / mostrar / alternar la pastilla por fichero (estado: `ctl pill`)
+spatialhub ctl 3d apagar                 # lo mismo que el interruptor ON/OFF de la pastilla (estado: `ctl 3d`)
+spatialhub ctl legacy on               # modo legado (off / toggle / status)
 ```
 
 Números que admite el canal (con topes, los mismos que ajustan las teclas): `fase`, `paso`, `filtro`,
@@ -490,10 +494,10 @@ escritorio del monitor**, sin esperar a que nadie se ponga a pantalla completa, 
 la atiende el visor sino el hub (es el único que puede lanzar y despachar una sesión), y el botón de la
 ventana la pone y la quita con un clic cada uno:
 
-- Un clic lanza `odysseyvk test --siempre`: panel a 3D, escala, lente, pastilla, rastreo y rampas como en
+- Un clic lanza `spatialhub test --siempre`: panel a 3D, escala, lente, pastilla, rastreo y rampas como en
   una sesión normal, pero tejiendo su **patrón de trama** en vez de un vídeo. Sirve para mirar y afinar la
   trama, las franjas y las rampas sin abrir nada, y para dejar el 3D puesto mientras trabajas.
-- Otro clic (o `ctl escritorio quitar`, o ESC/Tab sobre el visor) manda SIGTERM al visor, que devuelve el
+- Otro clic (o `ctl desktop quitar`, o ESC/Tab sobre el visor) manda SIGTERM al visor, que devuelve el
   panel por la puerta de adelante. Mientras está puesto, el hub **no** ofrece el 3D de vídeo: hay sesión
   abierta.
 - No capturamos la salida del monitor para meter el escritorio dentro del 3D: en esa imagen estaría nuestra
@@ -519,10 +523,10 @@ El modo de legado se entiende entero en `docs/metodo-legado.md`. En corto: la tr
 profundidad ni conversor 2D→3D, la cara se mide siempre con las dos vistas de la cámara del monitor
 (error de reproyección admitido 40 px, como en la referencia), y si la cámara deja de ver la cara se
 suelta la trama a los 0,5 s y se apaga la lente a los 0,75 s. La pastilla se recorta a lo justo (ver
-*La interfaz*). Se pone también con `odysseyvk play --legado`, con `ctl legado` o con `legado = si` en
+*La interfaz*). Se pone también con `spatialhub play --legado`, con `ctl legacy` o con `legado = si` en
 `serve.conf`. **En la ruta `--gl` no está implementado** (se acepta la bandera y no hace nada).
 
-La casilla de la ventana y `ctl legado` mandan la orden viva al visor abierto **y** escriben `legado` en
+La casilla de la ventana y `ctl legacy` mandan la orden viva al visor abierto **y** escriben `legado` en
 `serve.conf` (lo de antes queda en `serve.conf.auterior`). Desde v0.57 el vigilante vuelve a leer esa
 línea justo antes de lanzar un visor, así que el modo nuevo se nota en la siguiente sesión sin
 reiniciar el servicio; los demás números de `serve.conf` siguen necesitando reinicio.
@@ -546,7 +550,7 @@ Desde v0.54 la ventana enseñaba el rastreo de cara en su propia hoja:
   * si hay sesión 3D y esa sesión quiere la cámara (en `estado`, `camara_pedida = si`), la ventana le manda
     `vista = 1` por el canal de siempre y el visor vuelca un cuadro **ocho veces por segundo** en vez de uno
     cada dos. Se puede comprobar en `estado`: pone `camara_vista = rapida`;
-  * si no hay sesión, o la sesión no usa la cámara, la ventana levanta `odysseyvk ctl vista --fps 8
+  * si no hay sesión, o la sesión no usa la cámara, la ventana levanta `spatialhub ctl camera-preview --fps 8
     --segundos 60 [--dev /dev/videoN]` como hijo suyo: abre la cámara **suelta**, sin rastreo, y le va
     guardando el cuadro. Dura 60 s y la ventana lo vuelve a levantar sola, con metro y medio de calma, así
     que no hay que tocar nada para seguir viendo.
@@ -555,7 +559,7 @@ Desde v0.54 la ventana enseñaba el rastreo de cara en su propia hoja:
   cámara un par de veces cada 2 s si al arrancar la encontró ocupada, así que el rastreo se suma a media
   sesión. Al desmarcar la casilla se cierra la fuente y en el recuadro **queda el último cuadro** que llegó,
   con un aviso al lado de lo viejo que es (`ojo: lo del recuadro es un cuadro de hace 12 s`). Con
-  `odysseyvk-ajustes --vista` la ventana arranca ya con la casilla marcada.
+  `spatialhub-workshop --vista` la ventana arranca ya con la casilla marcada.
 - el botón `Usar esta camara en el rastreo`, que escribe `camara = /dev/videoN` (y `mono = si|no` si se
   eligió cómo leerla) en `serve.conf` —la línea anterior queda en `serve.conf.auterior`— y manda la misma
   orden viva por el canal de siempre. Vale para la **próxima** sesión: la cámara que tiene abierta la sesión
@@ -592,8 +596,8 @@ automáticamente» (apagado de fábrica) y **Desinstalar**.
 
 Actualizar baja la rama main a `~/.local/share/odysseyvk/fuente`, compila, instala (polkit pide tu
 clave en una ventana: es lo único que no puede hacer solo) y reinicia el servicio; el vídeo o juego
-que estuviera en 3D se reabre. Desde la terminal: `odysseyvk update` (registro en
-`~/.local/state/odysseyvk/actualizar.log`) y `odysseyvk uninstall` (desde la 1.93, `uninstall all` quita también MAKO, MAKO FG y los efectos de las fuentes, `--dry` solo lo dice, y antes se limpian las líneas de Steam, con Steam cerrado; hasta la 1.22, `actualizar` y `desinstalar`, que
+que estuviera en 3D se reabre. Desde la terminal: `spatialhub update` (registro en
+`~/.local/state/odysseyvk/actualizar.log`) y `spatialhub uninstall` (desde la 1.93, `uninstall all` quita también MAKO, MAKO FG y los efectos de las fuentes, `--dry` solo lo dice, y antes se limpian las líneas de Steam, con Steam cerrado; hasta la 1.22, `actualizar` y `desinstalar`, que
 siguen valiendo). En `serve.conf`:
 `actualizaciones = no` apaga la tarjeta, `actualizar_auto = si` instala sin preguntar.
 
@@ -604,13 +608,13 @@ naranja o rojo si faltaba alguno) se quitó del sombreador en v0.78, y con él e
 activos` que iba escrito encima de la pastilla. Si la lente, el scaler o la cámara **no** responden,
 lo dice un aviso colgado debajo de la pastilla (`la lente 3D no respondió`, `el scaler del monitor no
 respondió`, `sin cámara: la trama va con la posición de fábrica`); con todo en orden no se pinta nada. El
-detalle completo sigue en `odysseyvk ctl estado` o `tail -f ~/.local/state/odysseyvk/estado`.
+detalle completo sigue en `spatialhub ctl estado` o `tail -f ~/.local/state/odysseyvk/estado`.
 
 ## El panel de ajustes y los juegos (v0.84)
 
-`odysseyvk ajustes` —el icono de OdysseyVK del menú del sistema, o el engranaje de la pastilla
-cuando hay un vídeo en 3D— abre una tarjeta translúcida de esquinas redondas que flota en el centro
-de la pantalla, encima de lo que haya. Abrirla otra vez la cierra (también el aspa). Con un vídeo
+`spatialhub-panel` abre una tarjeta translúcida de esquinas redondas en el centro de la pantalla. También
+se abre desde la entrada de SpatialHub en el menú o el engranaje de la pastilla durante un vídeo en 3D.
+Abrirla otra vez la cierra, igual que el aspa. Con un vídeo
 en 3D debajo se dibuja al doble, porque se ve a través de la lente. Se mueve arrastrando su cabecera
 (v0.86). Tres pestañas (la tercera, **Rendimiento**: cuadros por segundo, lo que tarda el conversor y el
 uso, la memoria y la temperatura de cada tarjeta gráfica):
@@ -636,7 +640,7 @@ uso, la memoria y la temperatura de cada tarjeta gráfica):
 Todo se escribe en `~/.config/spatialhub/serve.conf` y el servicio lo relee solo cuando cambia (ya
 no hace falta reiniciarlo para esas claves). La ventana de siempre, con los veinte números de la
 trama, los perfiles por red y la vista de la cámara, sigue existiendo como banco de taller:
-`odysseyvk-ajustes`, o clic derecho en el icono del lanzador → «Ajustes de taller».
+`spatialhub-workshop`, o clic derecho en el icono del lanzador → «Ajustes de taller».
 
 El icono de la bandeja (v1.61, de Noa3) tiene también su menú: clic izquierdo abre este panel, clic central la
 pestaña Juegos y clic derecho un menú con **3D encendido o apagado** (la ventana que esté en 3D),
@@ -670,7 +674,7 @@ desde v0.79 lleva el **tono de la tarjeta**: fondo gris casi negro y el acento m
 * un renglón con las teclas: `Ctrl+Shift+ 1 el 3D · 3/4 profundidad · 5/6 salida · F1 oculta · Esc sale`.
 
 Salieron de la pastilla (v0.78): el **botón de la red** (se usa siempre la de Samsung, que es la que
-mejor mide; las teclas sueltas `1` y `2` la siguen cambiando, y `ctl ajuste modelo=RUTA`), la fila
+mejor mide; las teclas sueltas `1` y `2` la siguen cambiando, y `ctl tuning modelo=RUTA`), la fila
 **Facetracking** (informaba, no mandaba), los avisos de teclas repartidos y el letrero del hardware.
 La pastilla sigue con las esquinas cuadradas (v0.56); las únicas curvas son la pista y la bola.
 
@@ -740,8 +744,8 @@ no se queda puesta con los vídeos de mucho relieve: el detector casa las dos mi
 del ancho (antes un 3 %, y un objeto muy cercano se tomaba por barra). `barra_2d = entera` en
 `serve.conf` vuelve a la franja de antes (por si a un reproductor le faltara algún mando) y
 `barra_2d = no` la apaga del todo. Para probar el detector con
-capturas: `odysseyvk barra-detect [--filas] CUADRO.png …`. Con un vídeo dividido abierto,
-`odysseyvk ctl barra guardar [N]` le pide al visor que deje N copias chicas del cuadro (518 × 518) en
+capturas: `spatialhub player-bar-detect [--filas] CUADRO.png …`. Con un vídeo dividido abierto,
+`spatialhub ctl barra guardar [N]` le pide al visor que deje N copias chicas del cuadro (518 × 518) en
 `~/.local/state/odysseyvk/barra/`, para afinar el detector con el reproductor de verdad; el registro
 lleva además un parte cada 20 s (`[barra] 20 s: …`).
 
@@ -759,23 +763,23 @@ mas cercano +38,0 mm · lo mas lejano -3,2 mm`.
 
 Lo que sí es de calibración es **cuánto se ve** ese fantasma: la parte de la imagen de un ojo que se
 cuela en el otro (diafonía). El sombreador resta de fábrica el 1,29 % de la otra imagen en toda la
-pantalla; desde v0.83 ese número se mueve en vivo con `odysseyvk ctl ajuste crosstalk_base=0,03`
+pantalla; desde v0.83 ese número se mueve en vivo con `spatialhub ctl tuning crosstalk_base=0,03`
 (0 … 0,25) y se deja fijo con `crosstalk_base = 0,03` en `serve.conf`. (`crosstalk`, la clave de
 siempre, solo pesa hacia los bordes de la pantalla: en el centro vale cero.)
 
-**Probar el visor sin abrir ninguna ventana** (v0.82): `tools/prueba-aparte.sh` corre `odysseyvk
+**Probar el visor sin abrir ninguna ventana** (v0.82): `tools/prueba-aparte.sh` corre `spatialhub
 test` dentro de un compositor aparte y sin salida (gamescope en modo *headless*), con su propia
 carpeta de estado y una copia de los ajustes (`-e CARPETA` las conserva). No aparece nada en el escritorio ni se toca la sesión 3D que haya abierta, así que
 se puede medir la trama (volcado, `ODYSSEY_GOLPE`, `ODYSSEYVK_FUENTE_PNG`) mientras se ve un vídeo.
 
-Para mirar la interfaz sin el panel: `ODYSSEYVK_HUD_PNG=/ruta/salida.png odysseyvk ctl hud --w 3840
+Para mirar la interfaz sin el panel: `ODYSSEYVK_HUD_PNG=/ruta/salida.png spatialhub ctl hud --w 3840
 --h 2160 [--legado]` la deja pintada en un archivo de fondo transparente (el mismo pintado de CPU que
 usa la tarjeta), además de medir que cada rótulo quepa en su caja. `ODYSSEYVK_HUD_RATON=x,y` deja el
 puntero en un punto, `ODYSSEYVK_HUD_RECORDAR=0|1|2` quita, marca o desmarca la casilla.
 
 La pastilla se calcula en un lienzo virtual de 1080 px de alto y se escala con la altura del panel,
 así que conserva las proporciones de la aplicación oficial a 3840x2160. Se apaga arrancando con
-`--sin-interfaz`, o en cualquier momento con `Ctrl+Shift+F1` (`odysseyvk ctl capa ocultar` si el
+`--sin-interfaz`, o en cualquier momento con `Ctrl+Shift+F1` (`spatialhub ctl pill off` si el
 teclado se lo quedó otra ventana). Las teclas finas de alineado (`3`, `F`, flechas, `RePag`…)
 siguen funcionando igual.
 
@@ -801,12 +805,12 @@ es 2× alto, se intenta la vía calibrada; si no, la de la cara).
 Para comprobarlo sin sentarse delante:
 
 ```
-odysseyvk ctl track --mono-simulacro              # la cuenta, sin cámara: debe decir "la cuenta cuadra"
-odysseyvk ctl track --dev /dev/video0 --segundos 8  # en vivo: cara si · panel x y z en cm
-odysseyvk ctl track --foto cuadro.jpg --dump anotado.jpg   # un cuadro guardado, sin tocar la cámara
-odysseyvk ctl track --segundos 5 --volcar-crudo /tmp/ab     # vuelca cuadro crudo + anotado + A/B
-odysseyvk ctl track --segundos 20 --grabar DIR              # graba la cámara tal cual (DIR ya creada)
-odysseyvk ctl track --repetir DIR --csv pose.csv [--fino no]   # la misma grabación por el rastreo, sin cámara
+spatialhub ctl track --mono-simulacro              # la cuenta, sin cámara: debe decir "la cuenta cuadra"
+spatialhub ctl track --dev /dev/video0 --segundos 8  # en vivo: cara si · panel x y z en cm
+spatialhub ctl track --foto cuadro.jpg --dump anotado.jpg   # un cuadro guardado, sin tocar la cámara
+spatialhub ctl track --segundos 5 --volcar-crudo /tmp/ab     # vuelca cuadro crudo + anotado + A/B
+spatialhub ctl track --segundos 20 --grabar DIR              # graba la cámara tal cual (DIR ya creada)
+spatialhub ctl track --repetir DIR --csv pose.csv [--fino no]   # la misma grabación por el rastreo, sin cámara
 ```
 
 Desde la v0.74 la distancia no sale de restar los ojos que YuNet da en cada vista (±4 cm de sesgo
@@ -818,7 +822,7 @@ Y la **cámara suelta, sin rastreo**, que es lo que levanta la casilla de Previs
 ajustes cuando no hay sesión 3D abierta (v0.58):
 
 ```
-odysseyvk ctl vista --dev /dev/video0 --fps 8 --segundos 60   # lo que levanta la casilla
+spatialhub ctl camera-preview --dev /dev/video0 --fps 8 --segundos 60   # lo que levanta la casilla
 ```
 
 Abre la cámara con el modo que más le cuadre (MJPG antes que YUYV, y nada por encima de 1920x1200), guarda el
@@ -846,7 +850,7 @@ de ancho no es contigua: copiarla a bytes planos sin clonar mezcla las dos vista
 y el **primer cuadro** después de encender el streaming llega quemado por la exposición automática (57,5 % de
 píxeles por encima de 250), que se asienta hacia el cuadro 30, unos medio segundo.
 
-Si en cambio quieres la vía calibrada con la cámara del monitor, `--track-mono no` (exige la calibración: `odysseyvk ctl calib`).
+Si en cambio quieres la vía calibrada con la cámara del monitor, `--track-mono no` (exige la calibración: `spatialhub ctl calib`).
 
 ### Los subtítulos no se deslizan: rótulos apoyados en la pantalla (desde v0.32)
 
@@ -883,9 +887,9 @@ se ve hundido o el relieve de una zona con mucha letra se corta, suéltalos con 
 Para ajustar los umbrales sin sentarse delante del panel (con una foto del `--volcado`, o cualquiera):
 
 ```
-odysseyvk texto-detect foto.ppm                                  # que cree que es texto, en ASCII
-odysseyvk texto-detect foto.ppm --mapa mapa.pgm --plano 0.45     # y como queda el mapa
-ODYSSEYVK_TEXTO_CONTRASTE=45 ODYSSEYVK_TEXTO_FINO=0.20 odysseyvk texto-detect foto.ppm
+spatialhub text-detect foto.ppm                                  # que cree que es texto, en ASCII
+spatialhub text-detect foto.ppm --mapa mapa.pgm --plano 0.45     # y como queda el mapa
+ODYSSEYVK_TEXTO_CONTRASTE=45 ODYSSEYVK_TEXTO_FINO=0.20 spatialhub text-detect foto.ppm
 ```
 
 Con `--mapa` escribe `mapa-apoyado.pgm` y dice cuántos puntos movió y cuánto; sin él sólo imprime la
@@ -929,10 +933,10 @@ Sobre X11 no hay regiones de entrada: el visor se queda los clics y lo avisa
 Si el foco lo tiene el vídeo, `PB` no le llega al visor (el teclado se lo queda la ventana activa). Para que la
 tecla funcione desde cualquier ventana, ata un atajo global: **Ajustes del sistema → Atajos de teclado → Añadir
 nueva… → acción personalizada**, con nombre «traer la pastilla», comando
-`/usr/local/bin/odysseyvk ctl aparece`, y como disparador pulsar `Pausa`. Este Protocolo de KWin no trae orden
+`/usr/local/bin/spatialhub ctl show-viewer`, y como disparador pulsar `Pausa`. Este Protocolo de KWin no trae orden
 de activar ventanas, así que la ventana vuelve a la vista pero sin el foco; un clic en la pastilla devuelve el
-mando al visor. Por consola se prueba con `odysseyvk ctl aparece`, y se puede jugar con el estado de cualquier
-ventana en `ctl ventana [minimizar|aparecer|sobre|debajo|libre|salida DP-4] --uuid …`.
+mando al visor. Por consola se prueba con `spatialhub ctl show-viewer`, y se puede jugar con el estado de cualquier
+ventana en `ctl window [minimizar|aparecer|sobre|debajo|libre|salida DP-4] --uuid …`.
 
 ### El visor vuelve delante del vídeo y sin gráficos rotos (desde v0.24)
 
@@ -942,7 +946,7 @@ trozos sueltos. Son dos cosas distintas, y cada una tiene su arreglo.
 * **Detrás del vídeo.** En el protocolo de ventanas de Plasma no existe la petición «traer al frente», y al
   quitarle la minimizada KWin no activa la ventana: vuelve con el orden que tenía y el vídeo —activo y a
   pantalla completa— queda encima. Desde v0.24 el servicio pide también `KeepAbove` y lo reafirma cada 5 s si el
-  compositor lo pierde. Medido con `ctl apilamiento`: la lista del compositor va de abajo hacia arriba, y con
+  compositor lo pierde. Medido con `ctl stacking`: la lista del compositor va de abajo hacia arriba, y con
   `Encima` la ventana salta al último puesto.
 * **Los gráficos rotos.** GLFW no se entera en Wayland de que la ventana fue minimizada, así que el visor seguía
   presentando cuadros contra un intercambio sin superficie; al volver, la ventana estaba achicada y en otra
@@ -951,7 +955,7 @@ trozos sueltos. Son dos cosas distintas, y cada una tiene su arreglo.
   trazar**, y al volver pide la pantalla completa en su salida,
   rehace el intercambio y rearma la captura. El panel solo se devuelve a 2D si el servicio dejó de escribir la
   marca (hub caído); mientras el servicio respire, la ventana vuelve sola y el monitor no parpadea 3D→2D→3D.
-* **La salida también se pide.** `ctl aparece` y el servicio mandan la ventana del visor a la salida del panel
+* **La salida también se pide.** `ctl show-viewer` y el servicio mandan la ventana del visor a la salida del panel
   (`send_to_output`, con los nombres y las posiciones lógicas que da `zxdg_output_v1`) y vigilan la ventana del
   vídeo: si pierde la pantalla completa o sale del rectángulo de esa salida, la devuelven
   (`[ventana] el video (…) lo devolvemos a pantalla completa en DP-4`).
@@ -959,12 +963,12 @@ trozos sueltos. Son dos cosas distintas, y cada una tiene su arreglo.
 * **Y sin quedarse sin vídeo (desde v0.25).** Al rearmar la captura se quedaba encendida la bandera de «flujo de PipeWire ya
   conectado», así que el flujo nuevo nunca se creaba: la pastilla volvía pero con el último cuadro congelado, y los
   reintentos no servían. `stop()` ahora limpia esa bandera y el nombre/serial del nodo anterior. Medido: con el visor
-  clavado, `ctl flujo --uuid <video>` seguía midiendo **65,6 fotogramas por segundo** en esa ventana —el compositor sí
+  clavado, `ctl capture-rate --uuid <video>` seguía midiendo **65,6 fotogramas por segundo** en esa ventana —el compositor sí
   repintaba—, y tras el arreglo el conteo del visor siguió subiendo (797 → 968 → 1217 → 1366) a través de tres
   minimizados seguidos, sin un solo aviso de corte.
 
-Para ver lo que ve el compositor, sin adivinar: `ctl salidas` (nombres y rectángulos lógicos) y
-`ctl apilamiento` (el orden de arriba y abajo).
+Para ver lo que ve el compositor, sin adivinar: `ctl outputs` (nombres y rectángulos lógicos) y
+`ctl stacking` (el orden de arriba y abajo).
 
 
 ## La interfaz con el mando (desde 1.98)
@@ -998,7 +1002,7 @@ y con el seguimiento de la cabeza puesto, la carátula con el foco se inclina ha
 `mando_confirmar = derecha` cambia A por B (como en Nintendo). El botón central es del hub: cada vez que Steam está cerrado, el
 servicio mantiene apagado su *Guide Button Focuses Steam* (`Controller_CheckGuideButton` en `localconfig.vdf`, con copia en
 `~/.local/state/odysseyvk/steam/`); «Devolver el botón central a Steam» (`guia_a_steam = si`) o `mando = no` se lo devuelven, y
-`odysseyvk integraciones guia [hub|steam]` lo hace en el momento. Sin sesión, ese botón abre el hub (el panel con el mando).
+`spatialhub integrations guide [hub|steam]` lo hace en el momento. Sin sesión, ese botón abre el hub (el panel con el mando).
 
 ### En el escritorio: el ratón y el teclado (desde 2.0)
 
@@ -1038,7 +1042,7 @@ abre el hub, elegir con A o con B, devolver el botón central a Steam, el mando 
 en pantalla, y el teclado abajo o junto al campo. Las de un par llevan la marca redonda; las que no hacen nada por otra apagada
 salen en gris. «Teclado en pantalla» (`teclado_mando`): de fábrica se pone solo si KDE no tiene otro teclado virtual; encendido ahí sustituye al que haya y al
 apagarlo vuelve ese (`~/.local/state/odysseyvk/teclado-anterior`). Su lanzador es `~/.local/share/applications/odysseyvk-teclado.desktop`
-(`odysseyvk keyboard`), y KWin lo arranca solo.
+(`spatialhub keyboard`), y KWin lo arranca solo.
 
 ## Servicio que arranca con la sesión
 
@@ -1059,7 +1063,7 @@ Va en una capa `overlay` de `zwlr_layer_shell_v1`, así que **se ve por encima d
 completa**, cosa que las notificaciones de KDE no logran (KWin las dibuja detrás, y con «No molestar»
 ni siquiera aparecen). Si el compositor no expone ese protocolo se vuelve al aviso de KDE. Al pulsar un
 botón lanza
-`odysseyvk capture3d --uuid …`, que pone lente + scaler + modo del panel y trama en 3D el
+`spatialhub capture3d --uuid …`, que pone lente + scaler + modo del panel y trama en 3D el
 fotograma que captura el propio compositor (**DMA-BUF** de KWin → imagen Vulkan, sin copia por
 CPU). El botón **2D plano no lanza nada**: deja el vídeo tal cual (sin lente, sin scaler y sin cambiar
 el modo del panel) y, si había una sesión 3D abierta, la cierra devolviendo el panel a su modo normal.
@@ -1072,7 +1076,7 @@ servicio se lo vuelve a dar en cuanto arranca la sesión (en el registro: `[vent
 dejó al video sin cubrir el lienzo … lo reacomodamos`). Mientras dura la sesión el servicio además deja
 la ventana del vídeo **por debajo** del visor: KWin sube al frente la ventana a pantalla completa que
 recibe el foco, así que un clic en la barra de tiempos de YouTube volvía a poner el vídeo encima de la
-trama y la pantalla se veía otra vez en 2D (`ctl apilamiento` lo comprueba: el visor arriba, el vídeo
+trama y la pantalla se veía otra vez en 2D (`ctl stacking` lo comprueba: el visor arriba, el vídeo
 abajo). Al terminar la sesión le quita esa marca y el vídeo vuelve a su sitio. Si el visor se muere de
 golpe (o se detiene el servicio), el servicio recupera el panel con la copia que quedó guardada.
 
@@ -1241,7 +1245,7 @@ tarjeta:
    por defecto: quítalos de la lista si quieres usarlos);
 3. en `journalctl` debe aparecer `[serve] tarjeta puesta por <app_id> | <título>` y luego
    `[serve] tarjeta -> <modo>`; para probar la tarjeta sin ningún vídeo:
-   `odysseyvk ctl overlay --segundos 8` (acepta `--dump CARDEN.png` para volcarla a un archivo).
+   `spatialhub ctl overlay --segundos 8` (acepta `--dump CARDEN.png` para volcarla a un archivo).
 
 Si durante una sesión **la imagen se queda congelada**, el visor lo dice en el registro y eso permite
 saber de quién es la culpa:
@@ -1252,7 +1256,7 @@ saber de quién es la culpa:
   flujo solo hasta cuatro veces;
 * `la ventana del video cerro` → la sesión se cierra y el panel vuelve a 2D.
 
-Para mirar el flujo sin abrir nada encima: `odysseyvk ctl flujo --uuid <id> --segundos 10` imprime
+Para mirar el flujo sin abrir nada encima: `spatialhub ctl capture-rate --uuid <id> --segundos 10` imprime
 cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25).
 
 > KWin 6.8 sólo expone el portal propio de KDE (`zkde_screencast_unstable_v1`, versión 6). Es lo
@@ -1281,7 +1285,7 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
   cambio de fase que puedes seguir con `←`/`→`.
   El rastreo está implementado (`--track`, `ctl track`: cámara IR + YuNet + triangulación con la
   calibración de fábrica que lee `SR+CALCAM`), pero necesita dos cosas de la cámara:
-  * **la calibración en disco**. Se saca del propio monitor con `odysseyvk ctl calib`, una vez (habla con
+  * **la calibración en disco**. Se saca del propio monitor con `spatialhub ctl calib`, una vez (habla con
     `/dev/ttyACM0`, no toca la pantalla), y queda en `~/.config/spatialhub/calib`: `SR+CALCAM.bin` y
     `SR+CALET.bin`, que son las que usa el rastreo, y `SR+CAL3D.bin` y `chip.bin`. Son **de fábrica por
     unidad**; quien no las lee va con las de por defecto, que son las de la unidad con que se hace el programa (el
@@ -1289,13 +1293,13 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
     unidad no está medido: solo se conocen unas. Se buscan, las dos en la misma carpeta, en
     `~/.config/spatialhub/calib`, `~/.config/odyssey3d/calib`, `~/calib` (donde quedaban si `ctl calib` se lanzaba
     desde la carpeta personal, hasta la 1.62) y las de por defecto. Si no hay ningunas, la cámara no se abre, la
-    trama va con la posición de fábrica y lo dicen la pastilla, la fila «Cámara» del panel, `odysseyvk doctor` y el
+    trama va con la posición de fábrica y lo dicen la pastilla, la fila «Cámara» del panel, `spatialhub doctor` y el
     registro. `doctor` avisa si las tuyas se leyeron de otro monitor.
   * que le contesten los controles UVC: si `ctl camera` falla con `VIDIOC_S_FMT ... Input/output
     error`, en `dmesg` verás `Failed to set UVC probe control : -110`: la interfaz de flujo de la
     cámara dejó de responder a los controles UVC. Suele empezar por una suspensión USB (el kernel la
     suspenda a los 2 s y el resume no llega detras de los hubs del cable del monitor), por eso la regla
-    `udev/70-odysseyvk.rules` pone `power/control=on` en la cámara y en la lente. `odysseyvk doctor`
+    `udev/70-odysseyvk.rules` pone `power/control=on` en la cámara y en la lente. `spatialhub doctor`
     y `ctl camera` dicen el estado (`control=... estado=...`).
     Desde v0.44 el hilo de rastreo **reabre el dispositivo solo** si dejan de llegar fotogramas durante
     3 s, y suelta el flujo si no puede arrancar (un flujo montado y sin lector es lo que deja el
@@ -1326,12 +1330,12 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
   `~/.config/spatialhub/relieve-juegos`),
   `alcance_margen` (desde la 1.50: cuánto más alcance llevan los vídeos, de 0 a 50 %; 15 de fábrica),
   `detalle` (realce de nitidez del sujeto; 0,4 de fábrica), `foco_iir` (lo que tarda el plano en seguir
-  al sujeto). Para medir fotos sueltas: `odysseyvk mapa FOTOS… --sueltas`.
+  al sujeto). Para medir fotos sueltas: `spatialhub depthmap FOTOS… --sueltas`.
 * Conversor 2D→3D: desde v0.89 van los **cantos finos** (ver arriba); lo que sigue vale para `cantos = viejo`.
   Desde v0.62 el mapa se agranda **guiado por la imagen** (el `jbu` de Windows) en vez de
   con la cúbica, para que los cantos no salgan en peine. `ODYSSEYVK_JBU=0` vuelve a lo de antes;
   `ODYSSEYVK_JBU_COLOR` (0,06) cambia cuánto tiene que parecerse el color. Para probarlo sin video:
-  `ODYSSEYVK_FUENTE_PNG=cuadro.png odysseyvk test ... --mapa-fijo mapa.pgm --dump salida` (ver CAMBIOS v0.62).
+  `ODYSSEYVK_FUENTE_PNG=cuadro.png spatialhub test ... --mapa-fijo mapa.pgm --dump salida` (ver CAMBIOS v0.62).
   Cuando la cámara vuelva a funcionar se mide la cadencia real (`cameraFps`, `latencyMs`) y se ajusta.
 * El panel debe quedar a **escala 1 y rotación normal** durante el 3D (la trama necesita pixel a
   pixel); el programa lo cambia y lo devuelve. Si tu escritorio usa escala 1.5, al salir
@@ -1354,19 +1358,19 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
 ## Diagnóstico
 
 ```sh
-odysseyvk doctor                      # qué ve, qué toca, qué falta
-odysseyvk weave [--solid] [--out f.png]  # escribe un PNG con la trama (no toca el panel)
-odysseyvk attrs                       # atributos de la trama (para depurar el modelo)
-odysseyvk ctl hud --w 1920 --h 1080   # prueba la interfaz sin abrir ventana ( atlas, raton )
-odysseyvk ctl estado                  # qué red, qué tarjeta y qué números está usando el visor vivo
-odysseyvk ctl ajuste fase 0,004       # mandarle un número al visor sin tocar el panel
-odysseyvk ctl preferencias            # la cuenta de lo que se fue cambiando (preferencias.log)
-odysseyvk ctl escritorio estado       # qué sesión tiene el vigilante: ninguna, de vídeo o del escritorio
-odysseyvk ctl capa estado             # pastilla puesta u oculta; `ctl 3d estado`, la trama
-odysseyvk ctl capture-gl --out p.png  # captura real de la ventana, para ver la interfaz sin mirar la pantalla
-odysseyvk-ajustes --prueba            # la ventana sin pantalla: redes con su marca, estado, vigilante, camaras y su vista
-odysseyvk ctl vkprobe                 # importa el fotograma de KWin y lo dibuja tal cual en Vulkan
-odysseyvk play clip.mp4 --windowed --no-panel --no-lens --no-scaler --dump chk
+spatialhub doctor                      # qué ve, qué toca, qué falta
+spatialhub weave [--solid] [--out f.png]  # escribe un PNG con la trama (no toca el panel)
+spatialhub attrs                       # atributos de la trama (para depurar el modelo)
+spatialhub ctl hud --w 1920 --h 1080   # prueba la interfaz sin abrir ventana ( atlas, raton )
+spatialhub ctl estado                  # qué red, qué tarjeta y qué números está usando el visor vivo
+spatialhub ctl tuning fase 0,004       # mandarle un número al visor sin tocar el panel
+spatialhub ctl preferencias            # la cuenta de lo que se fue cambiando (preferencias.log)
+spatialhub ctl desktop status       # qué sesión tiene el vigilante: ninguna, de vídeo o del escritorio
+spatialhub ctl pill status             # pastilla puesta u oculta; `ctl 3d status`, la trama
+spatialhub ctl capture-gl --out p.png  # captura real de la ventana, para ver la interfaz sin mirar la pantalla
+spatialhub-workshop --prueba            # la ventana sin pantalla: redes con su marca, estado, vigilante, camaras y su vista
+spatialhub ctl vkprobe                 # importa el fotograma de KWin y lo dibuja tal cual en Vulkan
+spatialhub play clip.mp4 --windowed --no-panel --no-lens --no-scaler --dump chk
                                       # guarda chk-trama.png y chk-origen.png y sale
 ```
 
@@ -1383,7 +1387,7 @@ problema son los números de la trama (contraste, pendiente del filtro o un núm
 captura ni la red. Para verlo sin tocar el panel:
 
 ```sh
-odysseyvk test --windowed --no-panel --no-lens --no-scaler --dump /tmp/prueba
+spatialhub test --windowed --no-panel --no-lens --no-scaler --dump /tmp/prueba
 ```
 
 Si aparece `[aviso] algo pise los numeros de la trama entre cuadros` hay una escritura fuera de su
@@ -1415,7 +1419,7 @@ Si se te ha quedado vertical y no quieres andar por los ajustes de KDE:
 
 ```sh
 kscreen-doctor output.DP-4.rotation.none     # sustituye DP-4 por el nombre de tu salida
-odysseyvk ctl panel status                   # debe decir "rotacion: 1 (none)"
+spatialhub ctl panel status                   # debe decir "rotacion: 1 (none)"
 ```
 
 ### Se ve sólo la rejilla del panel, sin el vídeo
@@ -1471,7 +1475,7 @@ deja de producir fotogramas, y sin fotogramas nuevos no hay nada que entrelazar.
 visor**: con mpv, VLC o reproductores parecidos el flujo no se corta nunca, y con vídeos locales en el
 navegador (1080p y 4K60 probados) tampoco.
 
-Antes de tocar nada del navegador, comprobar quién está roto: `odysseyvk ctl flujo --uuid <id> --segundos 5`
+Antes de tocar nada del navegador, comprobar quién está roto: `spatialhub ctl capture-rate --uuid <id> --segundos 5`
 mide el flujo con una conexión nueva. En KWin 6.8 esa medición dio **65,6 fotogramas por segundo** en una
 ventana tapada por completo por el visor, así que si el aviso aparece con `flujo: sin estado` o
 `flujo: paused` el cortado es el nuestro, no el del navegador (así estaba el caso arreglado en v0.24).
@@ -1479,8 +1483,8 @@ ventana tapada por completo por el visor, así que si el aviso aparece con `fluj
 Se comprueba en dos segundos, sin abrir la capa:
 
 ```sh
-odysseyvk ctl windows                                  # localiza la ventana del vídeo
-odysseyvk ctl flujo --uuid '{...}' --segundos 5        # fotogramas por segundo que manda KWin
+spatialhub ctl windows                                  # localiza la ventana del vídeo
+spatialhub ctl capture-rate --uuid '{...}' --segundos 5        # fotogramas por segundo que manda KWin
 ```
 
 Si marca 0 fotogramas/s con el vídeo sonando, el que dejó de pintar es el navegador. Tiene arreglo del lado
@@ -1495,7 +1499,7 @@ del navegador:
   es el que hay que dejar.
 - **Chrome o Chromium**: arrancarlos con `--disable-gpu-vsync` (sin probar en esta máquina).
 - **mpv, VLC, haruna, toc**: no necesitan tocar nada. Recomendado para ver en 3D:
-  `odysseyvk play archivo.mp4` usa mpv y el flujo se mantiene (60-63 f/s con el hardware en marcha).
+  `spatialhub play archivo.mp4` usa mpv y el flujo se mantiene (60-63 f/s con el hardware en marcha).
 
 Lo segundo que hace el navegador es **pausar el vídeo él solo** al cambiar el modo del monitor o al quedar
 tapado: el flujo de KWin sigue llegando (se midieron 51 f/s) pero la imagen no avanza. Para no depender de
@@ -1506,7 +1510,7 @@ Chrome publican un reproductor en la sesión):
   video (Paused): se reanuda solo`);
 - **`P` o espacio** pausan y reanudan el vídeo sin quitar la capa (hace falta que el visor tenga el foco:
   un clic en la pastilla se lo devuelve);
-- desde una terminal, en cualquier momento: `odysseyvk ctl video status|pause|play|toggle`.
+- desde una terminal, en cualquier momento: `spatialhub ctl video status|pause|play|toggle`.
 
 Si hace falta usar el ratón sobre el reproductor (cambiar la calidad, buscar en la línea de tiempo), desde
 v0.22 basta con pinchar **fuera de la pastilla**: el clic atraviesa el visor y lo recibe la ventana de atrás,
@@ -1539,7 +1543,7 @@ Hub de Dimenco y el port X11, así que se deja tal cual.
 monitor en vertical al salir). No cambia nada: escribe una instantánea falsa y mira el comando que
 `ctl panel restore --dry` generaría.
 
-`odysseyvk ctl hud --w 1920 --h 1080` comprueba la interfaz sin abrir ventana: construye el atlas
+`spatialhub ctl hud --w 1920 --h 1080` comprueba la interfaz sin abrir ventana: construye el atlas
 de fuentes, cuenta los vértices y barre la pantalla entera de 2 px para comprobar que el ratón
 golpea el botón, el deslizador o la tesela que toca, y luego mueve los deslizadores y los botones.
 
@@ -1547,15 +1551,15 @@ Trama Vulkan contra trama OpenGL, mismo patrón y mismos parámetros (`--cpu-pat
 fuente sea idéntica en las dos rutas):
 
 ```sh
-./build/odysseyvk weave --w 1350 --h 900 --cpu-patron --out /tmp/glc      # OpenGL
-./build/odysseyvk test --windowed --no-panel --no-lens --no-scaler \
+./build/spatialhub weave --w 1350 --h 900 --cpu-patron --out /tmp/glc      # OpenGL
+./build/spatialhub test --windowed --no-panel --no-lens --no-scaler \
     --w 900 --h 600 --sin-interfaz --dump /tmp/vkn                        # Vulkan (leido de GPU)
 python3 -c "d=[[abs(a-b) for a,b in zip(x,y)] for x,y in zip(__import__('PIL.Image',fromlist=['x']).open('/tmp/glc').convert('RGB').load(),__import__('PIL.Image',fromlist=['x']).open('/tmp/vkn-trama-vulkan.png').convert('RGB').load())]"
 ```
 
 Las dos tramas coinciden (diferencia media ~10/255, concentrada en los mapas de corrección).
 
-También se puede mirar la trama a mano: `odysseyvk weave --solid` produce una imagen 3840x2160
+También se puede mirar la trama a mano: `spatialhub weave --solid` produce una imagen 3840x2160
 en la que la mitad izquierda del archivo es roja y la derecha verde; midiendo con
 autocorrelación sale un paso de **1.806 px** y una inclinación de **0.29 px por fila**, que son
 los valores nominales del G90XF.
@@ -1583,7 +1587,7 @@ src/capture.*  fotogramas de KWin por zkde-screencast + PipeWire (DMA-BUF)
 src/notify.*   avisos de KDE por el portal de notificaciones (sd-bus)
 src/vkprobe.*  diagnóstico: importar un DMA-BUF y dibujarlo en Vulkan
 systemd/       unidad `odysseyvk-serve.service` (arranca con la sesion)
-assets/        icono de la app: `icono-odysseyvk.png` (608x608) y las ocho tallas de `hicolor/`
+assets/        icono de la app: `spatialhub-icon.png` (608x608) y las ocho tallas de `hicolor/`
 docs/          `odyssey-3d-hub-ui.md` (la interfaz oficial analizada) y `metodo-legado.md` (el modo de legado)
 config/        `serve.conf`, plantilla de ~/.config/spatialhub/serve.conf
 src/main.*     subcomandos y banderas

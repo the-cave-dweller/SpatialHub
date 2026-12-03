@@ -6,6 +6,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 ## Versión 2.6 · Mando, perfiles de juego y paralaje del escritorio
 
 - Los comandos nuevos y la ayuda de terminal usan `spatialhub` y nombres en inglés. Los accesos y las líneas de Steam guardados siguen funcionando.
+- Los ejecutables principales, el lanzador de escritorio y las líneas de juego nuevas usan SpatialHub. Los nombres anteriores siguen disponibles como alias para los accesos y los juegos ya configurados.
 - La interfaz del escritorio conserva el último cambio mientras espera a que KDE libere un búfer para dibujar. El visor reutiliza memoria para la interfaz y la captura, y Full 3D reduce el trabajo de preparar el mapa de profundidad.
 - En Linux, el hub evita volver a leer las preferencias que siguen vigentes. ShaderHub abre la captura con los formatos de la GPU desde la primera solicitud. Si la captura usa memoria normal, el visor puede subir un cuadro mientras PipeWire sigue recibiendo los siguientes.
 - El hub recuerda qué pantalla física elegiste para los juegos cuando cambia el nombre del conector. Si el conector guardado para Full 3D cambia tras reiniciar y hay una sola pantalla 3D activa, el escritorio vuelve a usarla.

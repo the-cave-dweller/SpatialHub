@@ -17,13 +17,13 @@ overlay's pill is left only with what is used there.
 | where | how |
 |---|---|
 | settings window | **General** sheet → *App mode* group → **“legacy mode”** checkbox |
-| the viewer's command line | `odysseyvk play --legado …` |
-| a live order | `odysseyvk ctl legado encender \| apagar \| alternar \| estado` |
-| for the next session | `legado = si` / `legado = no` in `~/.config/odysseyvk/serve.conf` |
+| the viewer's command line | `spatialhub play --legado …` |
+| a live order | `spatialhub ctl legacy on \| off \| toggle \| status` |
+| for the next session | `legado = si` / `legado = no` in `~/.config/spatialhub/serve.conf` |
 
-The window's checkbox and `ctl legado` write **both things at once**: the order through the channel (`~/.local/state/odysseyvk/ajuste`,
-key `legado`) for the viewer that is open, and `serve.conf` for the next start. That is why the change is seen at once without
-restarting anything (`src/main.cpp`, `cmdLegado`; `src/vkview.cpp:1639-1654`). If the viewer is launched by the watcher
+The window's checkbox and `ctl legacy on` or `off` send the order to the open viewer (`~/.local/state/odysseyvk/ajuste`,
+key `legado`) and save the mode in `serve.conf` for the next start. `ctl legacy toggle` changes the open viewer only.
+If the viewer is launched by the watcher
 (`odysseyvk-serve`), it reads that line of `serve.conf` again right before launching it (`src/main.cpp:2864-2875`): up to v0.57 the
 service read the file only once on starting, so the mode changed from the window did not reach the next session.
 
@@ -69,7 +69,7 @@ does not go into 3D and nothing is seen. That is why the legacy mode changes *wh
 
 ## 5. The pill measured in the two modes
 
-Self-test without a screen: `./odysseyvk ctl hud --w 1440 --h 900 [--legado]`.
+Self-test without a screen: `./spatialhub ctl hud --w 1440 --h 900 [--legado]`.
 
 | | full mode | legacy mode |
 |---|---|---|
@@ -96,10 +96,10 @@ Letters measured inside their gap (width used / gap): `ON` 22.5 / 70 · `OFF` 28
 ## 7. How it is checked by hand
 
 ```
-odysseyvk ctl legado estado          # what is asked for in serve.conf + what the viewer says
-odysseyvk ctl legado alternar        # changes it live
+spatialhub ctl legacy status          # what is asked for in serve.conf + what the viewer says
+spatialhub ctl legacy toggle        # changes it live
 tail -f ~/.local/state/odysseyvk/estado | grep legado
-odysseyvk ctl hud --w 1440 --h 900 --legado | grep pastilla
+spatialhub ctl hud --w 1440 --h 900 --legado | grep pastilla
 ```
 
 In the settings window, with the mode on, the **“Advanced editing” tab comes out dimmed** (disabled) and the *App mode* group's state

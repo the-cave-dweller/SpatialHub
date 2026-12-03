@@ -54,7 +54,7 @@ What does serve as it is: `fork`/`exec`/`waitpid`, POSIX files and the paths und
 
 There is no native Vulkan: it goes on Metal with MoltenVK.
 
-- The program asks for Vulkan 1.3. Recent versions of MoltenVK say they cover it; **not measured** (`odysseyvk vkprobe`).
+- The program asks for Vulkan 1.3. Recent versions of MoltenVK say they cover it. The equivalent of the Linux diagnostic `spatialhub ctl vkprobe` has yet to be measured here.
 - Extensions it uses that do not exist on macOS: `VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier`,
   `VK_KHR_external_memory_fd`, `VK_KHR_external_semaphore_fd`, `VK_EXT_pci_bus_info`. They are the capture's and those for choosing
   a card: the capture comes in another way (above) and choosing a card is superfluous on a Mac.
