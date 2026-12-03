@@ -19,6 +19,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - CRT Beam automático calcula directamente la ganancia de cada píxel al refresco de la pantalla. La conversión HDR por ojo se aplica antes del tramado.
 - Una consulta fallida al navegador en una pantalla secundaria ya no reconstruye de inmediato la cadena de efectos de un vídeo que ya estaba detectado. Los fondos reutilizan sus perfiles mientras el archivo siga vigente y los salvapantallas leen una vez los ajustes de todas las pantallas en cada revisión.
 - El Odyssey G90XF conserva su fondo al alternar entre sus dos identificadores EDID cuando el número de serie identifica una sola pantalla. Si el fondo estaba desactivado, sigue desactivado.
+- Los fondos SBS conservan el modo de cada pantalla al reactivarlos. Full 3D compone las dos vistas con la geometría del escritorio aunque la compilación no incluya la red de profundidad. El reproductor pide una pausa solo cuando cambia la visibilidad para que el vídeo pueda reanudarse al destaparlo. Los fondos sin bucle conservan su última imagen.
 - El visor da prioridad a la cámara del monitor. Si sigue ocupada tras el último reintento, usa una webcam disponible en los modos que admiten seguimiento con una sola cámara. Si la cámara del monitor deja de enviar imagen durante el uso y el relevo falla, el visor sigue intentando recuperarla.
 - `spatialhub environment` distingue la reproducción manual en X11 de los controles automáticos que dependen del compositor Wayland.
 
