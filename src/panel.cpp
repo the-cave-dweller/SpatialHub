@@ -294,7 +294,8 @@ static auto lockSnapshot() {
   const std::string path = snapshotPath();
   std::error_code error;
   std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
-  std::unique_ptr<FILE, decltype(&std::fclose)> lock(std::fopen((path + ".lock").c_str(), "ae"), &std::fclose);
+  const auto closeLock = [](FILE *file) { std::fclose(file); };
+  std::unique_ptr<FILE, decltype(closeLock)> lock(std::fopen((path + ".lock").c_str(), "ae"), closeLock);
   if (lock) {
     int status;
     do {
