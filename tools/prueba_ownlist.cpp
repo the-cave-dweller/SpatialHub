@@ -91,6 +91,17 @@ int main() {
   CHECK(withoutUs("WINEDLLOVERRIDES=\"a=n;b=n\" ODYSSEYVK_FPS=60 odysseyvk juego %command%", false) == "WINEDLLOVERRIDES=\"a=n;b=n\" %command%", "with its quotes");
 
   for (bool removeMako : {false, true}) {
+    CHECK(withoutUs("/usr/bin/nice -n 5 spatialhub game %command%", removeMako) == "/usr/bin/nice -n 5 %command%" &&
+          withoutUs("nice --adjustment='5' -- '/opt/Game Tools/odysseyvk' juego -- %command%", removeMako) ==
+              "nice --adjustment='5' -- %command%", "uninstall keeps nice and its adjustment, removing only its child wrapper");
+    CHECK(withoutUs("ODYSSEYVK=1 SDL_VIDEODRIVER=wayland  '/usr/bin/gamescope' -f -- env ODYSSEYVK_FPS=60 nice -n 5 spatialhub game %command%",
+                    removeMako, "3840x2160") ==
+              "SDL_VIDEODRIVER=wayland  '/usr/bin/gamescope' -W 3840 -H 2160 -f -- env nice -n 5 %command%",
+          "size insertion stays on Gamescope after removing assignments on both sides");
+    CHECK(withoutUs("/usr/bin/env -- 'NOTE=outer  value' gamescope -W 800 -H 600 -- odysseyvk juego %command% --title 'spatialhub game'",
+                    removeMako, "3840x2160") ==
+              "/usr/bin/env -- 'NOTE=outer  value' gamescope -W 800 -H 600 -- %command% --title 'spatialhub game'",
+          "an outer env and explicit Gamescope size survive uninstall");
     CHECK(withoutUs("NEURAL_FORGE_ENABLE=1 '/usr/bin/spatialhub' game -- %command% -dx12", removeMako) ==
               "NEURAL_FORGE_ENABLE=1 %command% -dx12", "uninstall consumes the wrapper's own separator");
     CHECK(withoutUs("/opt/games/bin/spatialhub juego %command% | tee launch.log", removeMako) ==

@@ -161,17 +161,22 @@ inline std::string withoutUs(const std::string &line, bool mako, const std::stri
   }
   if (command == words.size()) return line;
 
-  const bool gs = command > 0 && game_command::programName(words[0]) == "gamescope";
-  size_t child = 0;
+  const auto start = game_command::shellStart(line, words, command);
+  const bool gs = start.child < command && game_command::programName(words[start.child]) == "gamescope";
+  size_t child = start.executable;
   if (gs) {
+    child = start.child + 1;
     while (child < command && words[child].value != "--") ++child;
     if (child == command) return line;
     ++child;
   }
-  const auto prefix = game_command::readPrefix(words, child, command, !gs);
+  auto prefix = game_command::readPrefix(words, child, command);
   std::vector<bool> remove(words.size(), false);
   for (const auto &wrapper : prefix.wrappers) std::fill(remove.begin() + wrapper.first, remove.begin() + wrapper.end, true);
   if (simple) {
+    // A prefixed Gamescope inherits these assignments before starting its child.
+    for (size_t i = 0; i < (gs ? start.child : start.executable); ++i)
+      if (game_command::isAssignment(words[i].value)) prefix.assignments.push_back(i);
     for (size_t i : prefix.assignments) {
       const auto &var = words[i].value;
       const auto name = var.substr(0, var.find('='));
@@ -180,24 +185,25 @@ inline std::string withoutUs(const std::string &line, bool mako, const std::stri
     }
     if (std::count(remove.begin(), remove.end(), false) == 1) return {};  // Only %command% remains.
   }
-  std::string result = line;
-  for (size_t i = command; i > 0; --i)
-    if (remove[i - 1]) game_command::eraseWords(result, words, {i - 1, i});
-
   // Once the native wrapper is removed, Gamescope needs the monitor size explicitly.
   const size_t x = size.find('x');
-  if (simple && gs && !prefix.wrappers.empty() && x != std::string::npos) {
-    for (size_t i = 1; i < child - 1; ++i) {
+  bool addSize = simple && gs && !prefix.wrappers.empty() && x != std::string::npos;
+  if (addSize) {
+    for (size_t i = start.child + 1; i < child - 1 && addSize; ++i) {
       const auto &arg = words[i].value;
       const auto option = arg.substr(0, arg.find('='));
       for (const char *k : {"-w", "-h", "-W", "-H", "-S", "-U", "-Y", "--nested-width", "--nested-height", "--output-width", "--output-height", "--scaler"})
-        if (option == k) return result;
+        if (option == k) addSize = false;
       if (option == "-F" || option == "--filter") {
         const auto filter = option.size() < arg.size() ? arg.substr(option.size() + 1) : words[i + 1].value;
-        if (filter != "linear" && filter != "nearest") return result;
+        if (filter != "linear" && filter != "nearest") addSize = false;
       }
     }
-    result.insert(words[0].end, " -W " + size.substr(0, x) + " -H " + size.substr(x + 1));
+  }
+  std::string result = line;
+  for (size_t i = command; i > 0; --i) {
+    if (remove[i - 1]) game_command::eraseWords(result, words, {i - 1, i});
+    else if (addSize && i - 1 == start.child) result.insert(words[start.child].end, " -W " + size.substr(0, x) + " -H " + size.substr(x + 1));
   }
   return result;
 }

@@ -21,6 +21,14 @@ using integ::Estado;
 static std::string lineOf(const Estado &e, const std::string &id) { return integ::linea(integ::efectivo(e, id), ""); }
 static bool has(const std::string &s, const char *x) { return s.find(x) != std::string::npos; }
 
+// Run only the literal fixture recipes below. PATH contains the test wrappers and coreutils env/nice.
+static bool gameReceives(std::string line, const std::string &checkArgs) {
+  const size_t game = line.find("%command%");
+  if (game == std::string::npos) return false;
+  line.replace(game, 9, "/bin/sh -c '" + checkArgs + "' test-game");
+  return std::system(("export PATH=\"$HOME/test-bin\"; " + line).c_str()) == 0;
+}
+
 int main(int argc, char **argv) {
   std::string home = (std::filesystem::temp_directory_path() / "native-XXXXXX").string();
   if (!mkdtemp(home.data())) return 2;
@@ -254,6 +262,106 @@ int main(int argc, char **argv) {
         "duplicate executable wrappers become one compatible invocation and the next sync is clean");
   check(!integ::leerLinea("env A=1 spatialhub game %command% | tee launch.log", r),
         "compound commands remain outside automatic Steam imports");
+
+  const auto bin = std::filesystem::path(home) / "test-bin";
+  std::filesystem::create_directory(bin);
+  std::filesystem::create_symlink("/usr/bin/env", bin / "env");
+  std::filesystem::create_symlink("/usr/bin/nice", bin / "nice");
+  // Dispatch only the game action understood by the older package.
+  std::ofstream(bin / "odysseyvk") << "#!/bin/sh\n[ \"$1\" = juego ] || exit 2\nshift\nexec \"$@\"\n";
+  std::ofstream(bin / "gamescope") << "#!/bin/sh\n[ \"$STEAM_OUTER\" = 'outer  value' ] && [ -z \"${NOTE+x}\" ] || exit 2\n"
+                                     "while [ \"$#\" -gt 0 ] && [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
+  for (const char *name : {"gamescope", "odysseyvk"}) std::filesystem::permissions(bin / name, std::filesystem::perms::owner_all);
+
+  auto pendingLine = [](const Estado &state, const std::string &line) {
+    const auto pending = integ::porEscribir(state, {"301"}, {{"301", line}});
+    return pending.count("301") ? pending.at("301") : line;
+  };
+  const std::string received = "[ \"$NOTE\" = \"dos palabras\" ] && [ \"$1\" = -dx12 ]";
+  for (const char *assignment : {"'NOTE=dos palabras'", "\"NOTE\"='dos palabras'", "N\\OTE=dos\\ palabras"}) {
+    const std::string raw = std::string("/usr/bin/env -- ") + assignment + " %command%";
+    Estado state;
+    integ::sincronizar(state, {"301"}, {{"301", raw}});
+    integ::fijar(state, "301", "opciones", "-dx12");
+    const auto edited = pendingLine(state, raw);
+    check(gameReceives(edited, received) && pendingLine(state, edited) == edited,
+          "rewriting an env argument with a quoted name gives the shell a working launch", edited);
+  }
+  const std::string outside = "STEAM_OUTER='outer  value'";
+  const std::string inner = variablesOf(integ::recipeOf(w, "95")) + "'NOTE=dos palabras' ";
+  const std::string original = outside + "  gamescope -f --force-grab-cursor -- env " + inner + "nice -n 5 -- spatialhub game -- %command%";
+  const std::string compatible = outside + "  gamescope -f --force-grab-cursor -- env " + inner + "nice -n 5 -- odysseyvk juego %command%";
+  check(migrateLine(original, compatible), "native rollback changes only the nested wrapper after leading shell assignments", original);
+  Estado scoped;
+  integ::sincronizar(scoped, {"301"}, {{"301", original}});
+  integ::fijar(scoped, "301", "opciones", "-dx12");
+  const auto enabled = pendingLine(scoped, original);
+  const std::string both = received + " && [ \"$STEAM_OUTER\" = \"outer  value\" ]";
+  check(gameReceives(enabled, both), "Gamescope sees its outer environment and the game sees its quoted child assignment", enabled);
+  integ::fijar(scoped, "301", "gamescope", "0");
+  const auto disabled = pendingLine(scoped, enabled);
+  check(!has(disabled, "gamescope") && gameReceives(disabled, both), "removing Gamescope preserves both environments", disabled);
+  integ::sincronizar(scoped, {"301"}, {{"301", disabled}});
+  integ::fijar(scoped, "301", "native", "1");
+  const auto enabledAgain = pendingLine(scoped, disabled);
+  check(gameReceives(enabledAgain, both) && pendingLine(scoped, enabledAgain) == enabledAgain,
+        "returning to native Gamescope restores the environment on each side", enabledAgain);
+
+  // 0f5523b imported everything from Gamescope to the placeholder as a custom command.
+  const std::string oldCommand = "gamescope -f --force-grab-cursor -- env " + inner + "nice -n 5 -- spatialhub game --";
+  Estado seen;
+  auto &entry = seen.juegos["301"];
+  entry.visto = true;
+  entry.lineaSteam = original;
+  entry.propios = {{"otros", outside}, {"comando", oldCommand}};
+  Estado edited = seen;
+  integ::fijar(edited, "301", "opciones", "-dx12");
+  check(integ::sincronizar(seen, {"301"}, {{"301", original}}) && pendingLine(seen, original) == compatible &&
+        !integ::sincronizar(seen, {"301"}, {{"301", original}}), "repair an already-seen prefixed Gamescope recipe exactly once");
+  check(integ::sincronizar(edited, {"301"}, {{"301", original}}) && gameReceives(pendingLine(edited, original), both),
+        "repair a stale command without replacing a pending game option");
+  check(integ::guardar(edited) && gameReceives(pendingLine(integ::cargar(), original), both),
+        "the repaired outer and child environments survive saving and loading");
+  Estado varsEdit;
+  varsEdit.juegos["301"].visto = true;
+  varsEdit.juegos["301"].lineaSteam = original;
+  const std::string newOuter = outside + " USER_CHOICE='keep this'";
+  varsEdit.juegos["301"].propios = {{"otros", newOuter}, {"comando", oldCommand}, {"opciones", "-dx12"}};
+  check(integ::sincronizar(varsEdit, {"301"}, {{"301", original}}) &&
+        pendingLine(varsEdit, original).rfind(newOuter + " gamescope ", 0) == 0 &&
+        gameReceives(pendingLine(varsEdit, original), both + " && [ \"$USER_CHOICE\" = \"keep this\" ]"),
+        "a pending edit to the old outer variables reaches Gamescope and the game without losing the original child variables");
+  Estado customEdit;
+  customEdit.juegos["301"] = entry;
+  customEdit.juegos["301"].propios = {{"otros", "NEW_VAR=2"}, {"comando", "./my-launcher"}};
+  check(!integ::sincronizar(customEdit, {"301"}, {{"301", original}}) &&
+        integ::efectivo(customEdit, "301").at("comando") == "./my-launcher" && integ::efectivo(customEdit, "301").at("otros") == "NEW_VAR=2",
+        "a user replacement for the saved Gamescope command and variables stays intact");
+  Estado inherited;
+  integ::fijar(inherited, "", "reescalado", "1");
+  const std::string sdl = "SDL_VIDEODRIVER=wayland";
+  const std::string savedChild = "gamescope -f --force-grab-cursor -- env " + variablesOf(integ::recipeOf(w, "95")) + "spatialhub game";
+  const std::string legacyLine = sdl + " " + savedChild + " %command%";
+  auto &oldGame = inherited.juegos["301"];
+  oldGame.visto = true;
+  oldGame.lineaSteam = legacyLine;
+  oldGame.propios = {{"otros", sdl}, {"comando", savedChild}, {"gamescope", "0"}};
+  const std::string legacyFixed = sdl + " " + nativePrefix + saved + " %command%";
+  check(integ::sincronizar(inherited, {"301"}, {{"301", legacyLine}}) && pendingLine(inherited, legacyLine) == legacyFixed &&
+        integ::isNative(integ::efectivo(inherited, "301")), "the exact SDL upgrade keeps native Gamescope even when global upscaling is on");
+  check(integ::leerLinea("ENABLE_GAMESCOPE_WSI=1 gamescope -- %command%", r) && !r.faltaWsi &&
+        !has(integ::linea(r.ajustes, ""), "DISABLE_GAMESCOPE_WSI=1"), "a Gamescope WSI override inherited from its environment remains effective");
+  const std::string outerEnv = "'/usr/bin/env' -- 'STEAM_OUTER=outer  value'";
+  const std::string nestedEnv = outerEnv + " " + oldCommand + " %command%";
+  Estado nested;
+  integ::sincronizar(nested, {"301"}, {{"301", nestedEnv}});
+  integ::fijar(nested, "301", "opciones", "-dx12");
+  integ::fijar(nested, "301", "gamescope", "0");
+  const auto nestedOff = pendingLine(nested, nestedEnv);
+  integ::sincronizar(nested, {"301"}, {{"301", nestedOff}});
+  integ::fijar(nested, "301", "native", "1");
+  check(nestedOff.rfind(outerEnv, 0) == 0 && gameReceives(nestedOff, both) &&
+        gameReceives(pendingLine(nested, nestedOff), both), "an explicit outer env retains its quoted assignment across a Gamescope off/on cycle");
 
   /* (review) what is pending is not undone by an unrelated change in Steam */
   Estado p;

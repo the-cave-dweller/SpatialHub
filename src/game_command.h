@@ -98,14 +98,54 @@ inline std::string_view programName(const Word &word) {
   return word.literal ? programName(word.value) : std::string_view{};
 }
 
+inline bool shellAssignment(const std::string &line, const Word &word) {
+  return isAssignment(std::string_view(line).substr(word.begin, word.end - word.begin));
+}
+
+// env receives argv, so quotes around the name or '=' are valid there.
+template <class T>
+inline WordRange envAssignments(const std::vector<T> &words, size_t env, size_t end) {
+  size_t first = env + 1;
+  if (first < end && valueOf(words[first]) == "--") ++first;
+  size_t i = first;
+  while (i < end && isAssignment(valueOf(words[i]))) ++i;
+  return {first, i};
+}
+
+struct ShellStart {
+  size_t executable;  // After real shell assignments.
+  size_t child;       // After an optional env and its assignments.
+};
+inline ShellStart shellStart(const std::string &line, const std::vector<Word> &words, size_t end) {
+  size_t i = 0;
+  while (i < end && shellAssignment(line, words[i])) ++i;
+  return {i, i < end && programName(words[i]) == "env" ? envAssignments(words, i, end).end : i};
+}
+
+// Only consume nice options whose argument and arity are known.
+template <class T>
+inline size_t niceChild(const std::vector<T> &words, size_t i, size_t end) {
+  while (i < end) {
+    auto arg = valueOf(words[i]);
+    if (arg == "--") return i + 1;
+    if (arg.empty() || arg.front() != '-') return i;
+    if (arg == "-n" || arg == "--adjustment") {
+      if (++i == end) return end;
+      arg = valueOf(words[i]);
+    } else if (arg.rfind("--adjustment=", 0) == 0) arg.remove_prefix(sizeof("--adjustment=") - 1);
+    else if (arg.rfind("-n", 0) == 0) arg.remove_prefix(2);
+    else arg.remove_prefix(1);  // Historical -NUMBER spelling.
+    if (!arg.empty() && (arg.front() == '+' || arg.front() == '-')) arg.remove_prefix(1);
+    if (arg.empty() || arg.find_first_not_of("0123456789") != arg.npos) return end;
+    ++i;
+  }
+  return end;
+}
+
 // Shared by Steam's quoted words and Gamescope's already-decoded argv. Never search a child's arguments.
 template <class T>
-inline Prefix readPrefix(const std::vector<T> &words, size_t i, size_t end, bool shellAssignments = false) {
+inline Prefix readPrefix(const std::vector<T> &words, size_t i, size_t end) {
   Prefix prefix;
-  auto assignments = [&] {
-    while (i < end && isAssignment(valueOf(words[i]))) prefix.assignments.push_back(i++);
-  };
-  if (shellAssignments) assignments();
   while (i < end) {
     const auto name = programName(words[i]);
     const auto action = i + 1 < end ? valueOf(words[i + 1]) : std::string_view{};
@@ -115,9 +155,10 @@ inline Prefix readPrefix(const std::vector<T> &words, size_t i, size_t end, bool
       if (i < end && valueOf(words[i]) == "--") ++i;
       prefix.wrappers.push_back({first, i});
     } else if (name == "env") {
-      ++i;
-      if (i < end && valueOf(words[i]) == "--") ++i;
-      assignments();
+      const auto vars = envAssignments(words, i, end);
+      for (i = vars.first; i < vars.end; ++i) prefix.assignments.push_back(i);
+    } else if (name == "nice") {
+      i = niceChild(words, i + 1, end);
     } else if (name == "vkdaedalus-run" || forwardsCommand(name)) {
       ++i;
       if (name == "mangohud" && i < end && valueOf(words[i]) == "--dlsym") ++i;
