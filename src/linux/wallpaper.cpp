@@ -28,14 +28,15 @@ namespace fs = std::filesystem;
 
 namespace wallpaper {
 
-GameActivity::~GameActivity() { set(false); }
+Activity::~Activity() { set(false); }
 
-void GameActivity::set(bool playing) {
+void Activity::set(bool playing) {
 #ifdef HAVE_SDBUS
+  if (name_.empty()) return;
   if (bus_ && sd_bus_is_open(bus_) <= 0) bus_ = sd_bus_flush_close_unref(bus_);
   if (playing == (bus_ != nullptr)) return;
   if (playing) {
-    if (abrirBusUsuario(&bus_) >= 0 && sd_bus_request_name(bus_, kGameActivity, 0) < 0)
+    if (abrirBusUsuario(&bus_) >= 0 && sd_bus_request_name(bus_, name_.c_str(), SD_BUS_NAME_QUEUE) < 0)
       bus_ = sd_bus_flush_close_unref(bus_);
   } else {
     bus_ = sd_bus_flush_close_unref(bus_);
@@ -316,7 +317,14 @@ bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std
       if (err) *err = "no screen is called " + connector;
       return false;
     }
-    if (c.on && c.mode != kRelief) {
+    const bool audioOnly = c.on && was.on && c.mode == kVideo && was.mode == c.mode && c.file == was.file &&
+                          c.loop == was.loop && c.stereo == was.stereo && (c.sound != was.sound || c.volume != was.volume);
+    if (audioOnly) {
+      if (!evaluate(audioScript(x, y, c), nullptr)) {
+        if (err) *err = "Plasma did not answer";
+        return false;
+      }
+    } else if (c.on && c.mode != kRelief) {
       if (!putPackage(err)) return false;
       std::string said, there;
       if (!c.file.empty()) {
@@ -406,7 +414,7 @@ bool download(const std::string &link, std::string *err) {
   }
   std::error_code ec;
   fs::create_directories(folder(), ec);
-  std::vector<std::string> args = downloadArgs(link, folder());
+  std::vector<std::string> args = downloadArgs(link, folder(), inPath("ffmpeg"));
   const std::string log = logPath();
   const pid_t p = ::fork();
   if (p < 0) return false;

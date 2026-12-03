@@ -25,6 +25,21 @@ static std::string readAll(const std::string &p) {
 
 int main(int argc, char **argv) {
   CHECK(!Choice{}.on && Choice{}.after == 5, "off as it comes, and at five minutes");
+  {
+    const std::string legacy = "DP-1\t1\t5\tvideo\t/v.mp4\t1\t100\t100\t0";
+    const auto old = parse(legacy).at("DP-1");
+    CHECK(!old.sound && old.volume == 50, "old screensaver settings stay muted");
+    auto video = old;
+    video.mode = kWallpaper;
+    video.sound = true;
+    video.volume = 77;
+    const auto rows = parse(lineOf("DP-1", video) + "\n" + lineOf("DP-2", old));
+    CHECK(rows.at("DP-1").sound && rows.at("DP-1").volume == 77 && !rows.at("DP-2").sound,
+          "the screensaver can use wallpaper video with its own sound per monitor");
+    CHECK(parse(legacy + "\t\t\t0\t0").at("DP-1").volume == 0 &&
+          parse(legacy + "\t\t\t0\t-1").at("DP-1").volume == 0 &&
+          parse(legacy + "\t\t\t1\tn/a").at("DP-1").volume == 50, "screensaver volume handles zero and invalid data");
+  }
   Choice c;
   c.on = true, c.after = 10, c.mode = kVideo, c.file = "/v/one\ttwo.mp4", c.loop = false, c.many = 160, c.speed = 40, c.behind = kBlack;
   const auto back = parse(lineOf("IVM-1", c) + "\n" + lineOf("SAM-1", Choice{}) + "\nrubbish\n");
