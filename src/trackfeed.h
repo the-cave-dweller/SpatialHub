@@ -73,7 +73,7 @@ private:
   Startup openDevice(const std::string &device, bool mono, std::string *err);
   Startup openWebcam(std::string *err);
   void run();
-  bool readCamera();
+  bool readCamera();  // Returns true when a new camera is streaming and needs its own tracker.
   void note(const std::string &text);
   /* Reopens the device with the last mode that worked. The only decent way to revive a camera that stops sending frames:
      a USB reset is NEVER sent, as it leaves the monitor's 04e8:20d7 dead until the monitor is power cycled. */

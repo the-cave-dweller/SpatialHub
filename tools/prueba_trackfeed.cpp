@@ -21,10 +21,13 @@ enum class Stereo { Available, Missing, OpenBusy, FormatBusy, StreamBusy, Stream
 
 Stereo stereo = Stereo::Available;
 bool webcamAvailable = true;
+bool webcamOpenFails = false;
 std::atomic<bool> stereoLost{false};
+std::atomic<int> missingStereoFrames{0};
 // Read the trace after stop() joins the tracking thread.
 std::vector<std::string> opens;
 int monitorLookups = 0, webcamLookups = 0;
+int trackerInitializations = 0;
 int failures = 0;
 
 bool cameraFailure(int &code, int value, std::string *err, const char *message) {
@@ -36,9 +39,12 @@ bool cameraFailure(int &code, int value, std::string *err, const char *message) 
 void resetTrial(Stereo mode) {
   stereo = mode;
   webcamAvailable = true;
+  webcamOpenFails = false;
   stereoLost = false;
+  missingStereoFrames = 0;
   opens.clear();
   monitorLookups = webcamLookups = 0;
+  trackerInitializations = 0;
 }
 
 void check(bool ok, const char *label, const TrackFeedState &state, const std::string &err) {
@@ -53,14 +59,15 @@ void check(bool ok, const char *label, const TrackFeedState &state, const std::s
   std::puts("");
 }
 
-bool waitForPose(const TrackFeed &feed, const std::string &device, std::chrono::seconds timeout) {
+bool waitForPose(const TrackFeed &feed, const std::string &device, std::chrono::seconds timeout,
+                 long long previousGood = 0) {
   using namespace std::chrono_literals;
   const auto deadline = std::chrono::steady_clock::now() + timeout;
   do {
     const auto state = feed.state();
     const bool mono = device != kStereo;
     if (state.camera == device && state.esMonitor == !mono && state.mono == mono &&
-        state.seen && state.sample.accepted && state.sample.mono == mono)
+        state.seen && state.good > previousGood && state.sample.accepted && state.sample.mono == mono)
       return true;
     std::this_thread::sleep_for(5ms);
   } while (std::chrono::steady_clock::now() < deadline);
@@ -107,6 +114,30 @@ void checkBusyRetries(Stereo busy, Stereo last, const TrackFeedOptions &options,
   check(waited && outcome && opens == expected && monitorLookups == earlyAttempts + 1 && webcamLookups == int(lookup),
         label, feed.state(), err);
 }
+
+void checkStereoRecovery(const TrackFeedOptions &options, bool hasWebcam, const char *label) {
+  using namespace std::chrono_literals;
+  resetTrial(Stereo::Available);
+  webcamAvailable = hasWebcam;
+  webcamOpenFails = true;
+  TrackFeed feed;
+  std::string err;
+  const bool tracking = feed.start(options, &err) && waitForPose(feed, kStereo, 2s);
+  const auto initial = feed.state();
+  const auto lostAt = std::chrono::steady_clock::now();
+  missingStereoFrames = 40;  // Two failed recoveries and a fallback decision before frames resume.
+  while (tracking && missingStereoFrames > 0 && std::chrono::steady_clock::now() - lostAt < 4s)
+    std::this_thread::sleep_for(5ms);
+  const bool recovered = tracking && missingStereoFrames == 0 && waitForPose(feed, kStereo, 2s, feed.state().good);
+  feed.stop();
+  const auto state = feed.state();
+  std::vector<std::string> expected{kStereo, kStereo, kStereo};
+  if (hasWebcam && !options.monitorOnly) expected.push_back(kWebcam);
+  expected.push_back(kStereo);
+  check(recovered && opens == expected && webcamLookups == (options.monitorOnly ? 0 : 1) &&
+        trackerInitializations == 1 && state.mode == initial.mode && state.good > initial.good &&
+        std::chrono::steady_clock::now() - lostAt >= 1s, label, state, err);
+}
 }
 
 std::string Camera::monitorDevice(const std::string &) {
@@ -126,6 +157,8 @@ bool Camera::open(const std::string &device, std::string *err) {
   close();
   opens.push_back(device);
   errorCode_ = 0;
+  if (device != kStereo && webcamOpenFails)
+    return cameraFailure(errorCode_, EBUSY, err, "simulated busy webcam");
   if (device == kStereo && stereo == Stereo::OpenBusy)
     return cameraFailure(errorCode_, EBUSY, err, "simulated busy open");
   if (device == kStereo && (stereo == Stereo::Missing || stereoLost))
@@ -168,6 +201,10 @@ bool Camera::read(const uint8_t **data, size_t *size, int, std::string *err) {
   std::this_thread::sleep_for(1ms);
   if (!running_ || (path_ == kStereo && stereoLost))
     return cameraFailure(errorCode_, ENODEV, err, "simulated frame loss");
+  if (path_ == kStereo && missingStereoFrames > 0) {
+    --missingStereoFrames;
+    return cameraFailure(errorCode_, EIO, err, "simulated frame gap");
+  }
   static thread_local uint64_t frame = 0;
   ++frame;
   *data = reinterpret_cast<const uint8_t *>(&frame);
@@ -190,6 +227,7 @@ bool loadFactoryCalib(const std::string &, CameraCalibration *calib, TrackerTran
 
 bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &transform,
                        const TrackSettings &settings, std::string *) {
+  ++trackerInitializations;
   set_ = settings;
   return set_.mono || (calib.valid && transform.valid);
 }
@@ -253,6 +291,10 @@ int main() {
   check(hasWebcamPose && state.restarts > 0 && webcamLookups == 1 &&
         opens == std::vector<std::string>{kStereo, kStereo, kStereo, kWebcam},
         "permanent stereo loss retries stereo twice and resumes tracking on the webcam", state, err);
+
+  checkStereoRecovery(options, false, "stereo resumes after a frame gap with no webcam");
+  checkStereoRecovery(options, true, "stereo resumes after the fallback webcam fails to open");
+  checkStereoRecovery(monitorOnly, true, "monitor-only tracking recovers without looking for a webcam");
 
   std::puts(failures ? "FAILED" : "all ok");
   return failures != 0;

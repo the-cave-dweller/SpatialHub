@@ -149,21 +149,10 @@ bool TrackFeed::reabrirCamara(std::string *err) {
 }
 
 void TrackFeed::run() {
-  if (!readCamera() && !stop_ && !opts_.monitorOnly) {
-    cam_.close();
-    std::string err;
-    if (openWebcam(&err) == Startup::Ready) {
-      {
-        std::lock_guard<std::mutex> guard(mu_);
-        st_.restarts++;
-        st_.restartWhy = "the stereo camera stopped delivering frames; using the webcam";
-      }
-      std::fprintf(stderr, "[rastreo] %s\n", state().restartWhy.c_str());
-      readCamera();
-    } else {
-      note("the stereo camera could not recover; " + err);
-    }
-  }
+  bool switched;
+  do {
+    switched = readCamera();
+  } while (switched && !stop_);
   cam_.close();
 }
 
@@ -175,7 +164,7 @@ bool TrackFeed::readCamera() {
   if (!tracker.init(calib_, xform_, opts_.set, &err)) {
     note("rastreador: " + err);
     /* if we leave without reading, the stream is released first (see start) */
-    return true;
+    return false;
   }
   std::vector<uint8_t> izquierda, derecha;
   int vw = 0, vh = 0;
@@ -191,6 +180,21 @@ bool TrackFeed::readCamera() {
     st_.restarts++;
     st_.restartWhy = why;
   };
+  auto switchToWebcam = [&] {
+    if (!canFallBack || stop_ || recoveryAttempts++ < 2) return false;
+    cam_.close();
+    std::string error;
+    if (openWebcam(&error) != Startup::Ready) {
+      // The caller now reopens the same stereo mode, the first retry of the next pair.
+      recoveryAttempts = 1;
+      note("retrying the stereo camera after webcam fallback failed: " + error);
+      return false;
+    }
+    const char *why = "the stereo camera stopped delivering frames; using the webcam";
+    restarted(why);
+    std::fprintf(stderr, "[rastreo] %s\n", why);
+    return true;
+  };
   while (!stop_) {
     const uint8_t *datos = nullptr;
     size_t bytes = 0;
@@ -200,7 +204,7 @@ bool TrackFeed::readCamera() {
          and set it up again; do not touch the USB bus (a control reset leaves the monitor's camera dead until the monitor
          is power cycled). After the first attempt, it is retried every 40 waiting frames. */
       if (sinCuadro == 12 || (sinCuadro > 12 && sinCuadro % 40 == 0)) {
-        if (canFallBack && recoveryAttempts++ >= 2) return false;
+        if (switchToWebcam()) return true;
         std::string rerr;
         if (reabrirCamara(&rerr)) {
           sinCuadro = 0;
@@ -228,7 +232,7 @@ bool TrackFeed::readCamera() {
       else if (tp - pictureAt > 3.0) {
         pictureAt = tp;
         cam_.release();
-        if (canFallBack && recoveryAttempts++ >= 2) return false;
+        if (switchToWebcam()) return true;
         std::string rerr;
         if (reabrirCamara(&rerr)) {
           restarted("the camera was repeating the same picture: its stream was opened again");
@@ -265,7 +269,7 @@ bool TrackFeed::readCamera() {
     if (!decodificado) {
       if (++malDecodificados % 30 == 1) note("cuadro: " + err);
       if (canFallBack && malDecodificados % 30 == 0) {
-        if (recoveryAttempts++ >= 2) return false;
+        if (switchToWebcam()) return true;
         std::string error;
         if (reabrirCamara(&error)) restarted("the camera was producing unreadable frames: its stream was opened again");
         else note("the camera could not restart after unreadable frames: " + error);
@@ -320,7 +324,7 @@ bool TrackFeed::readCamera() {
     st_.age = acceptedAt_ < 0.0 ? -1.0 : t - acceptedAt_;
     if (t > startedAt_) st_.cameraFps = (double)st_.frames / (t - startedAt_);
   }
-  return true;
+  return false;
 }
 
 void TrackFeed::stop() {
