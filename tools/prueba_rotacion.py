@@ -12,7 +12,7 @@ import os
 import subprocess
 import sys
 
-BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "odysseyvk")
+BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "spatialhub")
 STATE = os.path.expanduser("~/.local/state/odysseyvk/panel.state")
 
 CASOS = [(1, "none"), (2, "left"), (4, "inverted"), (8, "right"), (0, None)]

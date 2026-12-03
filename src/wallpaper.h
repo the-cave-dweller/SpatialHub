@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -194,6 +195,17 @@ struct DisplayKeys {
 };
 /* Resolve the keys from the caller's display inventory. */
 DisplayKeys keysFor(const std::string &connector, const std::vector<pantallas::Pantalla> &displays);
+// Keep the keys up to date for a running viewer or screen saver without scanning DRM in its render loop.
+class DisplayWatch {
+public:
+  explicit DisplayWatch(const std::string &connector, const std::string &drmRoot = "/sys/class/drm");
+  ~DisplayWatch();
+  bool update(DisplayKeys &keys) const;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl;
+};
 Choice of(const std::string &key);
 /* An explicit off choice wins across the two IDs. Otherwise prefer the current ID. */
 Choice of(const DisplayKeys &keys);

@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # The screen tests of the lens (docs/SCREEN-TEST.md): what each eye sees, measured with the eyes and one at a time. They turn the lens and the
-# tracking on, as a video would. `odysseyvk screentest` runs this file; from the repository, tools/screentest.sh.
+# tracking on, as a video would. Run `spatialhub screentest` or use tools/screentest.sh from the repository.
 #
-#   odysseyvk screentest bars                 text and bars at five depths, at the top, the middle and the bottom: where is there a ghost?
-#   odysseyvk screentest zones left|right     thirteen columns with a phase each, in nine zones (A1 to C3): where is the dark centred?
-#   odysseyvk screentest phase left|right     the same thirteen columns, over the whole screen
-#   odysseyvk screentest colours left|right   the same thirteen columns, red at the top, green in the middle and blue at the bottom
-#   odysseyvk screentest black left|right     that eye black and the other one in colours, by columns: what is left over, the panel's or the eyes'?
-#   odysseyvk screentest hdr                  with the screen in HDR: in the dark row, is side 1 pinkish and side 2 not? (Settings asks it on its own)
-#   odysseyvk screentest letters              the left eye has to see an L in the nine places and the right one an R
-#   odysseyvk screentest eye                  one eye white and the other black: the open one has to see a single tone
+#   spatialhub screentest bars               text and bars at five depths, at the top, the middle and the bottom: where is there a ghost?
+#   spatialhub screentest zones left|right   thirteen columns with a phase each, in nine zones (A1 to C3): where is the dark centred?
+#   spatialhub screentest phase left|right   the same thirteen columns, over the whole screen
+#   spatialhub screentest colours left|right the same thirteen columns, red at the top, green in the middle and blue at the bottom
+#   spatialhub screentest black left|right   that eye black and the other one in colours, by columns: what is left over, the panel's or the eyes'?
+#   spatialhub screentest hdr                with the screen in HDR: in the dark row, is side 1 pinkish and side 2 not? (Settings asks it on its own)
+#   spatialhub screentest letters            the left eye has to see an L in the nine places and the right one an R
+#   spatialhub screentest eye                one eye white and the other black: the open one has to see a single tone
 #
-# Close an eye, do not cover it with the hand: the tracking goes on with one closed. Each test ends by itself (45 s; 90 in zones).
+# Close one eye and keep your face visible to the tracker. The tests end after 45 s by default, 90 s for zones and 120 s for HDR.
 # Values to try, with the words of serve.conf: fase=0.028 rampa_x=... rampa_y=0.00003 crosstalk_base=0.02 exp_anticipacion=35; and seconds=N.
 # The names in Spanish are valid too: barras, zonas izq|der, fase, colores, negro izq|der, letras, ojo.
 set -euo pipefail
@@ -19,8 +19,14 @@ set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 pictures="$here"; [ -r "$pictures/bars.png" ] || pictures="$here/../assets/screentest"
 bin="${ODYSSEYVK_BIN:-}"
-for b in "$here/../build/odysseyvk" "$here/../../../bin/odysseyvk" "$(command -v odysseyvk || true)"; do [ -n "$bin" ] || { [ -x "$b" ] && bin="$b"; }; done
-[ -x "$bin" ] || { echo "odysseyvk is not there: build it or install it" >&2; exit 1; }
+if [ -z "$bin" ]; then
+  for name in spatialhub odysseyvk; do
+    for candidate in "$here/../build/$name" "$here/../../../bin/$name" "$(command -v "$name" || true)"; do
+      if [ -x "$candidate" ]; then bin="$candidate"; break 2; fi
+    done
+  done
+fi
+[ -x "$bin" ] || { echo "SpatialHub executable not found. Build it or install it first." >&2; exit 1; }
 conf="$HOME/.config/spatialhub/serve.conf"; [ -r "$conf" ] || conf="$HOME/.config/odysseyvk/serve.conf"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/odysseyvk"
 
@@ -55,7 +61,7 @@ if [ "$what" = hdr ] && [ -z "$dry" ] && command -v kscreen-doctor >/dev/null; t
     { echo "the screen is not in HDR: turn it on in the system's display settings first" >&2; exit 3; }
 fi
 # one at a time: two would take the camera from each other
-other=$(for p in $(pgrep -x odysseyvk); do tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q '^[^ ]* test ' && echo "$p"; done; true)
+other=$(for p in $(pgrep -x 'spatialhub|odysseyvk'); do tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q '^[^ ]* test ' && echo "$p"; done; true)
 if [ -n "$other" ]; then echo "another test is open (PID $(echo $other)): close it first (if it was paused with Ctrl+Z: fg, then Ctrl+C)" >&2; exit 1; fi
 
 # a key of serve.conf (the program's own comment and decimal rules); empty without it
@@ -98,7 +104,7 @@ case "$what" in zones|phase|colours|black) say="$what, with the $eye eye open an
 echo "$say · $("$bin" --version | tail -1) · ${envs[*]} ${args[*]}"
 [ -z "$dry" ] || exit 0
 
-log=$(mktemp "${TMPDIR:-/tmp}/odysseyvk-screentest.XXXXXX"); trap 'rm -f "$log"' EXIT
+log=$(mktemp "${TMPDIR:-/tmp}/spatialhub-screentest.XXXXXX"); trap 'rm -f "$log"' EXIT
 echo "(it closes by itself in $seconds s; Ctrl+C in this terminal closes it, not Ctrl+Z)"
 env "${envs[@]}" "$bin" "${args[@]}" > "$log" 2>&1 || echo "the viewer ended with status $?"
 [ -z "${LARGO:-}" ] || cat "$log"

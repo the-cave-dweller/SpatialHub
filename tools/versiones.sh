@@ -1,105 +1,145 @@
 #!/bin/sh
-# versiones.sh — (v1.18) OdysseyVK's earlier versions, to be able to go back.
-# Rodolfo: «implementa un sistema de fallback que permita regresar hasta dos versiones si el programa funcionaba previo
-# al error».
-#
-#   versiones.sh guardar PREFIX VERSION si|no    before installing: what is installed now is copied to
-#                                                PREFIX/lib/odysseyvk/anteriores/DATE-VERSION (the last two stay).
-#                                                «si|no»: that version got to work (a minute of 3D)
-#   versiones.sh lista PREFIX                    one per line, the newest first: folder|version|date|worked
-#   versiones.sh volver PREFIX FOLDER            what is kept in that folder goes back to its place
-#
-# What is kept is the program: bin/odysseyvk, bin/odysseyvk-ajustes, bin/odysseyvk-panel and lib/odysseyvk/*.so (the Vulkan
-# layer). The udev rule, the calibration, the settings and the networks do not change between versions and are not touched.
-# guardar and volver write in PREFIX: install.sh or `odysseyvk volver` call them with sudo or pkexec. This script is
-# installed in PREFIX/lib/odysseyvk so that whichever version stays always has it.
-# Tested without root with a fake PREFIX: tools/prueba-versiones.sh
+# SpatialHub rollback. The command names, snapshot metadata and storage path
+# are also read by earlier releases.
 set -eu
 
-uso() { sed -n '2,12p' "$0" >&2; exit 2; }
-[ $# -ge 2 ] || uso
-orden=$1
-prefijo=$2
-almacen="$prefijo/lib/odysseyvk/anteriores"
+usage() {
+  echo "Usage: versiones.sh guardar PREFIX VERSION si|no | lista PREFIX | volver PREFIX SNAPSHOT" >&2
+  exit 2
+}
+[ $# -ge 2 ] || usage
+command=$1
+prefix=$2
+store="$prefix/lib/odysseyvk/anteriores"
+legacy_names='odysseyvk odysseyvk-panel odysseyvk-ajustes'
+current_names='spatialhub spatialhub-panel spatialhub-workshop'
 
-# the program's files there are now in PREFIX, relative to it
-programa() {
-  for f in bin/odysseyvk bin/odysseyvk-ajustes bin/odysseyvk-panel; do
-    [ -f "$prefijo/$f" ] && echo "$f"
-  done
-  for f in "$prefijo"/lib/odysseyvk/*.so; do
-    [ -f "$f" ] && echo "lib/odysseyvk/$(basename "$f")"
-  done
-  return 0
+snapshots() {
+  for dir in "$store"/*/; do
+    [ ! -f "${dir}info" ] || basename "$dir"
+  done | LC_ALL=C sort -r
 }
 
-# the kept folders, the newest first (their name starts with the date)
-guardadas() {
-  [ -d "$almacen" ] || return 0
-  for d in "$almacen"/*/; do
-    [ -f "${d}info" ] && basename "$d"
-  done | sort -r
+copy_file() {
+  cp -P --preserve=all -- "$1" "$2" || cp -pP -- "$1" "$2"
 }
 
-huella() { [ -f "$1" ] && cksum < "$1" || echo nada; }
+# Serialize saves, pruning and restores, including simultaneous update requests.
+lock_store() {
+  exec 9<"$store"
+  flock -x 9
+}
 
-# with their permissions, date and capabilities (the viewer may carry setcap's); if cp cannot, at least the first
-copia() { cp --preserve=all "$1" "$2" 2>/dev/null || cp -p "$1" "$2"; }
-
-case "$orden" in
+case "$command" in
   guardar)
-    [ $# -eq 4 ] || uso
+    [ $# -eq 4 ] || usage
     version=$3
-    funcionaba=$4
-    [ -f "$prefijo/bin/odysseyvk" ] || { echo "no hay nada instalado que guardar"; exit 0; }
-    # the same as one already kept (the same is reinstalled, or it had been gone back to): it spends no slot, it is only
-    # noted if it already worked
-    ahora=$(huella "$prefijo/bin/odysseyvk")
-    for g in $(guardadas); do
-      if [ "$(huella "$almacen/$g/bin/odysseyvk")" = "$ahora" ]; then
-        if [ "$funcionaba" = si ]; then
-          sed -i 's/^funcionaba=.*/funcionaba=si/' "$almacen/$g/info"
+    worked=$4
+    case "$worked" in si|no) ;; *) usage ;; esac
+    [ -f "$prefix/bin/odysseyvk" ] || { echo "No installed version to save"; exit 0; }
+    mkdir -p "$store"
+    lock_store
+    stage=$(mktemp -d "$store/.saving.XXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    mkdir "$stage/bin"
+    names=$legacy_names
+    if [ "$(readlink "$prefix/bin/odysseyvk" || true)" = spatialhub ]; then
+      names="$names $current_names"
+      for name in $names; do
+        [ -f "$prefix/bin/$name" ] || { echo "Incomplete installation: $name" >&2; exit 1; }
+      done
+    fi
+    for name in $names; do
+      [ ! -f "$prefix/bin/$name" ] || copy_file "$prefix/bin/$name" "$stage/bin/$name"
+    done
+    for layer in "$prefix"/lib/odysseyvk/*.so; do
+      [ -f "$layer" ] || continue
+      mkdir -p "$stage/lib/odysseyvk"
+      cp -L --preserve=all -- "$layer" "$stage/lib/odysseyvk/"
+    done
+    for snapshot in $(snapshots); do
+      # The same viewer can ship with a different panel, workshop or layer.
+      if diff -qr --no-dereference --exclude=info "$stage" "$store/$snapshot" >/dev/null; then
+        if [ "$worked" = si ]; then
+          sed -i 's/^funcionaba=.*/funcionaba=si/' "$store/$snapshot/info"
         fi
-        echo "la version instalada ya estaba guardada ($g)"
+        echo "Already saved ($snapshot)"
         exit 0
       fi
     done
-    carpeta="$(date +%Y%m%d-%H%M%S)-$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '_')"
-    mkdir -p "$almacen/$carpeta"
-    programa | while read -r f; do
-      mkdir -p "$almacen/$carpeta/$(dirname "$f")"
-      copia "$prefijo/$f" "$almacen/$carpeta/$f"
-    done
-    { echo "version=$version"; echo "fecha=$(date '+%Y-%m-%d %H:%M')"; echo "funcionaba=$funcionaba"; } > "$almacen/$carpeta/info"
-    echo "guardada la version $version en $almacen/$carpeta"
-    # the last two stay
-    guardadas | tail -n +3 | while read -r vieja; do
-      case "$vieja" in */*|""|.*) continue ;; esac
-      rm -rf "${almacen:?}/$vieja"
-      echo "quitada la mas vieja: $vieja"
-    done
+    snapshot="$(date +%Y%m%d-%H%M%S-%N)-$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '_')"
+    printf 'version=%s\nfecha=%s\nfuncionaba=%s\n' "$version" "$(date '+%Y-%m-%d %H:%M')" "$worked" > "$stage/info"
+    # The unprivileged panel lists these root-owned snapshots.
+    chmod 755 "$stage"
+    mv -T -- "$stage" "$store/$snapshot"
+    snapshots | tail -n +3 | while IFS= read -r expired; do rm -rf -- "$store/$expired"; done
+    echo "Saved $version in $store/$snapshot"
     ;;
   lista)
-    guardadas | while read -r d; do
-      v=$(sed -n 's/^version=//p' "$almacen/$d/info")
-      f=$(sed -n 's/^fecha=//p' "$almacen/$d/info")
-      w=$(sed -n 's/^funcionaba=//p' "$almacen/$d/info")
-      echo "$d|$v|$f|$w"
+    snapshots | while IFS= read -r snapshot; do
+      info="$store/$snapshot/info"
+      printf '%s|%s|%s|%s\n' "$snapshot" "$(sed -n 's/^version=//p' "$info")" \
+        "$(sed -n 's/^fecha=//p' "$info")" "$(sed -n 's/^funcionaba=//p' "$info")"
     done
     ;;
   volver)
-    [ $# -eq 3 ] || uso
-    carpeta=$3
-    case "$carpeta" in */*|""|.*) echo "esa no es una version guardada: $carpeta" >&2; exit 1 ;; esac
-    origen="$almacen/$carpeta"
-    [ -f "$origen/info" ] && [ -f "$origen/bin/odysseyvk" ] || { echo "no esta guardada: $carpeta" >&2; exit 1; }
-    # each file is copied next to it and changed in one go: the running program is not left half done
-    (cd "$origen" && find bin lib -type f 2>/dev/null) | while read -r f; do
-      mkdir -p "$prefijo/$(dirname "$f")"
-      copia "$origen/$f" "$prefijo/$f.volviendo"
-      mv -f "$prefijo/$f.volviendo" "$prefijo/$f"
+    [ $# -eq 3 ] || usage
+    snapshot=$3
+    case "$snapshot" in */*|""|.*) usage ;; esac
+    lock_store
+    source="$store/$snapshot"
+    [ -f "$source/info" ] && [ -f "$source/bin/odysseyvk" ] || { echo "Missing snapshot: $snapshot" >&2; exit 1; }
+
+    # Prepare every file before changing the live installation. Rename within
+    # each destination filesystem so even running executables can be replaced.
+    bin=$(mktemp -d "$prefix/bin/.restoring.XXXXXX")
+    trap 'rm -rf -- "$bin"' EXIT
+    libs=$(mktemp -d "$prefix/lib/odysseyvk/.restoring.XXXXXX")
+    trap 'rm -rf -- "$bin" "$libs"' EXIT
+    for name in $legacy_names $current_names; do
+      [ ! -f "$source/bin/$name" ] || copy_file "$source/bin/$name" "$bin/$name"
     done
-    echo "de vuelta la version $(sed -n 's/^version=//p' "$origen/info") ($(sed -n 's/^fecha=//p' "$origen/info"))"
+    if [ ! -f "$bin/spatialhub" ]; then
+      # Older viewers recognize their own executable by name. Keep their
+      # original binaries and supply the canonical commands for today's unit
+      # and desktop entries. Older snapshots can omit either optional binary.
+      cat > "$bin/spatialhub" <<'WRAPPER'
+#!/bin/sh
+# Steam launch options may have been saved by a newer SpatialHub.
+if [ "${1-}" = game ]; then
+  shift
+  set -- juego "$@"
+fi
+exec "$(dirname "$0")/odysseyvk" "$@"
+WRAPPER
+      if [ -f "$bin/odysseyvk-panel" ]; then
+        panel='exec "$(dirname "$0")/odysseyvk-panel" "$@"'
+      else
+        panel='exec "$(dirname "$0")/odysseyvk" ajustes "$@"'
+      fi
+      printf '%s\n' '#!/bin/sh' "$panel" > "$bin/spatialhub-panel"
+      if [ -f "$bin/odysseyvk-ajustes" ]; then
+        workshop='exec "$(dirname "$0")/odysseyvk-ajustes" "$@"'
+      else
+        workshop="echo 'SpatialHub Workshop requires the optional Qt 6 build.' >&2; exit 1"
+      fi
+      printf '%s\n' '#!/bin/sh' "$workshop" > "$bin/spatialhub-workshop"
+      chmod 755 "$bin"/spatialhub*
+    fi
+    for layer in "$source"/lib/odysseyvk/*.so; do
+      [ ! -f "$layer" ] || copy_file "$layer" "$libs/"
+    done
+    for layer in "$libs"/*.so; do
+      [ ! -f "$layer" ] || mv -fT -- "$layer" "$prefix/lib/odysseyvk/${layer##*/}"
+    done
+    for name in $current_names $legacy_names; do
+      if [ -e "$bin/$name" ] || [ -L "$bin/$name" ]; then
+        mv -fT -- "$bin/$name" "$prefix/bin/$name"
+      else
+        rm -f -- "$prefix/bin/$name"
+      fi
+    done
+    echo "Restored $(sed -n 's/^version=//p' "$source/info")"
     ;;
-  *) uso ;;
+  *) usage ;;
 esac

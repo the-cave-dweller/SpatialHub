@@ -101,6 +101,7 @@ uint8_t cubre(float dist) {
 std::string enFrase(const std::string &t) {
   static const char *kSiglas[] = {"DLSS", "HUD", "FPS", "GPU", "VRR", "IA", "AI", "LUT", "SBS", "MAKO", "NVIDIA", "AMD", "CPU", "RAM"};
   static const std::pair<const char *, const char *> kNombres[] = {{"STEAM", "Steam"}, {"GAMESCOPE", "Gamescope"}, {"ODYSSEYVK", "OdysseyVK"},
+                                                                     {"SPATIALHUB", "SpatialHub"}, {"SHADERHUB", "ShaderHub"},
                                                                      {"HEROIC", "Heroic"}, {"LUTRIS", "Lutris"}, {"FAUGUS", "Faugus"}};   /* (1.98) */
   std::string out;
   size_t i = 0;
@@ -1341,9 +1342,17 @@ const Hud::Glyph *Hud::glifo(unsigned cp) const {
   return nullptr;   /* outside the table: it is drawn as a space */
 }
 
+static bool needsDisplayBrand(const std::string &label, bool shaderHub) {
+  return label.find(hubidentity::kLegacyProductName) != std::string::npos ||
+         (shaderHub && label.find(hubidentity::kProductName) != std::string::npos);
+}
+
 float Hud::textWidth(const std::string &s, float size) const {
-  /* (v1.18) the current name (SpatialHub or ShaderHub) where the text says «OdysseyVK»: see marca.h */
-  if (s.find("OdysseyVK") != std::string::npos) return textWidth(marca::pon(s, st_.sin3D || st_.pastilla2D), size);
+  const bool shaderHub = st_.sin3D || st_.pastilla2D;
+  if (needsDisplayBrand(s, shaderHub)) {
+    const std::string branded = marca::pon(s, shaderHub);
+    if (branded != s) return textWidth(branded, size);
+  }
   float sc = size / (float)kFontPx;
   float wsum = 0.0f;
   size_t i = 0;
@@ -1357,7 +1366,11 @@ float Hud::textWidth(const std::string &s, float size) const {
 
 float Hud::text(const std::string &s, float x, float y, float size, float cr, float cg, float cb, float ca,
                 bool center) {
-  if (s.find("OdysseyVK") != std::string::npos) return text(marca::pon(s, st_.sin3D || st_.pastilla2D), x, y, size, cr, cg, cb, ca, center);   /* (v1.18) */
+  const bool shaderHub = st_.sin3D || st_.pastilla2D;
+  if (needsDisplayBrand(s, shaderHub)) {
+    const std::string branded = marca::pon(s, shaderHub);
+    if (branded != s) return text(branded, x, y, size, cr, cg, cb, ca, center);
+  }
   float sc = size / (float)kFontPx;
   float pen = center ? x - textWidth(s, size) * 0.5f : x;
   float top0 = y;
@@ -1938,7 +1951,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     filas.push_back({idioma::tr("Juego"), {{nj, "fps"}}});
     if (dlss && !basico) filas.push_back({idioma::tr("Capa"), {{nc, "fps"}}});
     /* (v1.18) with MAKO's frame generation in the game: what reaches the screen. MEASURED with the Vulkan loader: MAKO goes
-       below OdysseyVK's layer, so «Juego» (the frames the layer sees) are the real ones and the generated ones are only
+       below SpatialHub's layer, so «Juego» (the frames the layer sees) are the real ones and the generated ones are only
        seen here, in those that reach the viewer through the capture */
     if (dlss && st_.fg.enJuego && st_.fg.puesta && st_.fg.enPantalla > 0.5f && st_.fg.reales <= 0.5f) {
       char np[16];
@@ -3403,10 +3416,10 @@ void Hud::begin(int w, int h, float altoLogico) {
     mask9({ax + borde, ay + 20.0f, 28.0f, 28.0f}, 0, 14.0f, 0.98f, 0.76f, 0.18f, 1.0f);
     icono({ax + borde + 6.0f, ay + 26.0f, 16.0f, 16.0f}, icoFlecha_, 0.16f, 0.12f, 0.04f, 1.0f);
     fuente_ = fuenteTitulo;
-    textoCabe(idioma::tr("Hay una versión nueva de OdysseyVK"), ax + borde + 38.0f, ay + 24.0f, 17.0f, aw - borde - 38.0f - 60.0f, ink[0],
+    textoCabe(idioma::tr("Hay una versión nueva de SpatialHub"), ax + borde + 38.0f, ay + 24.0f, 17.0f, aw - borde - 38.0f - 60.0f, ink[0],
               ink[1], ink[2], 1.0f);
     fuente_ = estiloD && hayBarlow_ ? 1 : 0;
-    textoCabe(idioma::trf("OdysseyVK {} en GitHub · tienes la {}", {st_.askActualizacion, st_.version.substr(st_.version.rfind(' ') + 1)}),
+    textoCabe(idioma::trf("SpatialHub {} en GitHub · tienes la {}", {st_.askActualizacion, st_.version.substr(st_.version.rfind(' ') + 1)}),
               ax + borde, ay + 60.0f, 13.0f, aw - 2.0f * borde, ink[0], ink[1], ink[2], 0.92f);
     textoCabe(idioma::tr("Se instala sola (pide tu clave) y el vídeo o juego que haya en 3D se reabre."),
               ax + borde, ay + 80.0f, chica, aw - 2.0f * borde, dim[0], dim[1], dim[2], 0.85f);
@@ -4002,8 +4015,9 @@ void Hud::dibujaPanel(int vw, int vh) {
       mask9(baldosa, 1, 5.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
       icono({baldosa.x + s, baldosa.y + s, 20.0f * s, 20.0f * s}, icoLogo_, 14.0f / 255.0f, 68.0f / 255.0f, 158.0f / 255.0f, 1.0f);
       fuente_ = hayBarlow_ ? 2 : 0;
-      text("OdysseyVK", baldosa.x + baldosa.w + 12.0f * s, F.y + (56.0f - 21.0f) * 0.5f * s, 21.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
-      const float finTitulo = baldosa.x + baldosa.w + 12.0f * s + textWidth("OdysseyVK", 21.0f * s);
+      const std::string productName = marca::nombre(st_.sin3D || st_.pastilla2D);
+      text(productName, baldosa.x + baldosa.w + 12.0f * s, F.y + (56.0f - 21.0f) * 0.5f * s, 21.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+      const float finTitulo = baldosa.x + baldosa.w + 12.0f * s + textWidth(productName, 21.0f * s);
       fuente_ = hayBarlow_ ? 1 : 0;
       /* (v1.18) the connected screens, to the right of the name: their kind («3D» in the accent, «2D») and their label; the
          chosen one, filled. Clicking another changes what the panel offers (without 3D: the 3D's tab and its tiles, in
@@ -4097,8 +4111,8 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
     }
     rotuloActualizar = !st_.actualizacion.empty()
-                           ? idioma::trf("Hay una actualización pendiente: OdysseyVK {}. Pica para instalarla.", {st_.actualizacion})
-                           : std::string(idioma::tr(st_.alDia ? "OdysseyVK está al día. Pica para volver a comprobarlo."
+                           ? idioma::trf("Hay una actualización pendiente: SpatialHub {}. Pica para instalarla.", {st_.actualizacion})
+                           : std::string(idioma::tr(st_.alDia ? "SpatialHub está al día. Pica para volver a comprobarlo."
                                                               : "Aún no se ha buscado ninguna actualización. Pica para buscarla."));
 
     /* the tabs, those that do not come out (like Juegos over a game) taking no room. (v1.79) Low, with their icon on the left, and the whole row
@@ -4433,10 +4447,11 @@ void Hud::dibujaPanel(int vw, int vh) {
     icono({panelFijar_.x + 5.0f, panelFijar_.y + 5.0f, 18.0f, 18.0f}, icoPin_, ink[0], ink[1], ink[2],
           st_.fijado ? 1.0f : (hfij ? 0.95f : 0.55f));
     /* the logo and the name are the first tab (experimental branch; Rodolfo: «la primer pestaña que parta del mismo logo
-       del programa»): the white tile with the icon's blue dots and «OdysseyVK»; set, in a pill of the accent like the other
+       del programa»): the white tile with the icon's blue dots and the current product name; set, in a pill of the accent like the other
        tabs */
     {
-      const float wLogo = 8.0f + 22.0f + 9.0f + textWidth("OdysseyVK", 17.0f) + 14.0f;
+      const std::string productName = marca::nombre(st_.sin3D || st_.pastilla2D);
+      const float wLogo = 8.0f + 22.0f + 9.0f + textWidth(productName, 17.0f) + 14.0f;
       panelLogo_ = {px + 50.0f, py + 20.0f, wLogo, 32.0f};
       const bool puesta = st_.pestana == 0, hov = panelLogo_.inside(mx_, my_) && !st_.menuIdioma;
       if (puesta) mask9(panelLogo_, 0, 16.0f, accent[0], accent[1], accent[2], 0.95f);
@@ -4444,7 +4459,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       const Rect baldosa{panelLogo_.x + 8.0f, panelLogo_.y + 5.0f, 22.0f, 22.0f};
       mask9(baldosa, 1, 5.0f, 1.0f, 1.0f, 1.0f, 1.0f);
       icono({baldosa.x + 1.0f, baldosa.y + 1.0f, 20.0f, 20.0f}, icoLogo_, 14.0f / 255.0f, 68.0f / 255.0f, 158.0f / 255.0f, 1.0f);
-      text("OdysseyVK", baldosa.x + baldosa.w + 9.0f, panelLogo_.y + 6.0f, 17.0f, puesta ? tinta[0] : ink[0], puesta ? tinta[1] : ink[1],
+      text(productName, baldosa.x + baldosa.w + 9.0f, panelLogo_.y + 6.0f, 17.0f, puesta ? tinta[0] : ink[0], puesta ? tinta[1] : ink[1],
            puesta ? tinta[2] : ink[2], puesta || hov ? 1.0f : 0.90f);
     }
     /* (v1.12) the Neural | Rendimiento switch is no longer in the header: it lives in the video's pill, where it is changed
@@ -4493,12 +4508,12 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (!st_.actualizacion.empty()) {
       mask9(panelActualizar_, 0, 16.0f, 0.98f, 0.76f, 0.18f, ha ? 1.0f : 0.92f);
       icono({panelActualizar_.x + 7.0f, panelActualizar_.y + 7.0f, 18.0f, 18.0f}, icoFlecha_, 0.16f, 0.12f, 0.04f, 1.0f);
-      rotuloActualizar = idioma::trf("Hay una actualización pendiente: OdysseyVK {}. Pica para instalarla.", {st_.actualizacion});
+      rotuloActualizar = idioma::trf("Hay una actualización pendiente: SpatialHub {}. Pica para instalarla.", {st_.actualizacion});
     } else {
       if (ha) mask9(panelActualizar_, 0, 16.0f, 1.0f, 1.0f, 1.0f, 0.14f);
       if (st_.alDia) {
         icono({panelActualizar_.x + 7.0f, panelActualizar_.y + 7.0f, 18.0f, 18.0f}, icoFlecha_, 0.36f, 0.86f, 0.46f, ha ? 1.0f : 0.9f);
-        rotuloActualizar = idioma::tr("OdysseyVK está al día. Pica para volver a comprobarlo.");
+        rotuloActualizar = idioma::tr("SpatialHub está al día. Pica para volver a comprobarlo.");
       } else {
         icono({panelActualizar_.x + 7.0f, panelActualizar_.y + 7.0f, 18.0f, 18.0f}, icoFlecha_, ink[0], ink[1], ink[2], ha ? 0.8f : 0.4f);
         rotuloActualizar = idioma::tr("Aún no se ha buscado ninguna actualización. Pica para buscarla.");

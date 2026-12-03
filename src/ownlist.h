@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "game_command.h"
 #include "paramspropios.h"
 
 namespace ownlist {
@@ -174,14 +175,16 @@ inline std::string with(Kind k, const std::string &value, const std::vector<std:
   return r;
 }
 
-/* (v1.93) a launch line without what only works with OdysseyVK installed: its wrapper (`odysseyvk juego`, without which the game does not
-   start), its variables and the generator it installed; with `mako`, MAKO's too. A line that cannot be read in pieces only loses the wrapper.
+/* Remove the SpatialHub wrapper and variables from a launch line, including the legacy spelling. With `mako`, also remove MAKO's pieces.
+   If the line cannot be parsed, remove only the wrapper.
    A gamescope that says no size goes at the monitor's because of the wrapper: without it, `size` («3840x2160») is written */
 inline std::string withoutUs(const std::string &line, bool mako, const std::string &size = std::string()) {
   std::vector<std::string> w;
   if (!split(line, w)) {
     std::string t = line;
-    for (const char *s : {"/usr/local/bin/odysseyvk juego ", "/usr/bin/odysseyvk juego ", "odysseyvk juego "})
+    for (const char *s : {"/usr/local/bin/spatialhub game ", "/usr/bin/spatialhub game ", "spatialhub game ",
+                          "/usr/local/bin/spatialhub juego ", "/usr/bin/spatialhub juego ", "spatialhub juego ",
+                          "/usr/local/bin/odysseyvk juego ", "/usr/bin/odysseyvk juego ", "odysseyvk juego "})
       for (size_t i = t.find(s); i != std::string::npos; i = t.find(s)) t.erase(i, std::strlen(s));
     return t;
   }
@@ -199,14 +202,14 @@ inline std::string withoutUs(const std::string &line, bool mako, const std::stri
       }
     }
     bool wrapped = false;
-    for (size_t i = end; i + 1 < w.size() && w[i] != "%command%"; i++) wrapped = wrapped || (baseName(w[i]) == "odysseyvk" && w[i + 1] == "juego");
+    for (size_t i = end; i + 1 < w.size() && w[i] != "%command%"; i++) wrapped = wrapped || game_command::isWrapper(w[i], w[i + 1]);
     if (!says && wrapped && end < w.size() && w[end] == "--") w.insert(w.begin() + 1, {"-W", size.substr(0, x), "-H", size.substr(x + 1)});
   }
   for (size_t i = 0; i < w.size(); i++) {
     const std::string name = w[i].substr(0, w[i].find('='));
     const bool assigns = w[i].find('=') != std::string::npos && w[i][0] != '-';
     if (w[i] == "%command%") front = false;
-    if (front && i + 1 < w.size() && baseName(w[i]) == "odysseyvk" && w[i + 1] == "juego") {
+    if (front && i + 1 < w.size() && game_command::isWrapper(w[i], w[i + 1])) {
       i++;
       continue;
     }
@@ -234,7 +237,7 @@ inline Why check(Kind k, const std::string &piece) {
   } else if (k == kCommands) {
     if (variable) return kIsVariable;
     if (isFlag(w[0], true) || w[0] == "--") return kNotCommand;
-    if (among(baseName(w[0]), {"gamescope", "vkdaedalus-run", "odysseyvk"})) return kHasRow;
+    if (among(baseName(w[0]), {"gamescope", "vkdaedalus-run", "spatialhub", "odysseyvk"})) return kHasRow;
   } else if (k == kGamescope) {
     if (!isFlag(w[0], false)) return kNotFlag;
     for (const std::string &x : w) {
@@ -305,7 +308,7 @@ inline std::vector<std::string> fromText(Kind k, const std::string &t) {
 inline std::string toText(Kind k, const std::vector<std::string> &v) {
   static const char *const what[kKinds] = {"the parameters added in Integraciones (one VARIABLE=value piece per line)", "the commands added in Integraciones (one per line)",
                                            "the game options added in Integraciones (one per line)", "the gamescope options added in Integraciones (one per line)"};
-  std::string t = std::string("# OdysseyVK: ") + what[k] + "\n";
+  std::string t = std::string("# SpatialHub: ") + what[k] + "\n";
   for (const std::string &p : v) t += p + "\n";
   return t;
 }

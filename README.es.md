@@ -20,6 +20,8 @@ spatialhub service enable && spatialhub service start
 
 Abre **SpatialHub · ShaderHub** desde el menú de aplicaciones o ejecuta `spatialhub-panel`. Usa `spatialhub-workshop` para abrir el taller opcional de Qt 6. Para actualizar, usa **Versión** en el hub o `spatialhub update`. Las instalaciones nativas se actualizan con el paquete de tu distribución y su gestor. Si instalaste desde el código, el actualizador usa el archivo precompilado de tu distribución cuando está disponible. [Compilar desde el código y consultar los requisitos](docs/GUIA.md#compilar-e-instalar)
 
+En Linux, `spatialhub` es el ejecutable y el nombre que se usa en los scripts nuevos. Los lanzadores y perfiles que ya existen pueden conservar sus nombres de compatibilidad. [Órdenes públicas y compatibilidad, en inglés](CONTRIBUTING.md#public-commands-and-compatibility)
+
 Desde una copia del repositorio también puedes ejecutar `./install.sh --native RUTA_DEL_PAQUETE` para abrir el paquete descargado con el gestor de tu distribución.
 
 ## Juegos, vídeo y escritorio en el mismo runtime

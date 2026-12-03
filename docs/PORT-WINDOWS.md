@@ -54,7 +54,7 @@ what is left to go through `plataforma.h` or through an interface of its own:
 
 ## What has no direct equivalent
 
-- **DLSS's depth** (`capa/odysseyvk_capa.cpp`): it is a Vulkan layer that works because Proton translates the game to Vulkan. On
+- **DLSS's depth** (`capa/spatialhub_layer.cpp`): it is a Vulkan layer that works because Proton translates the game to Vulkan. On
   Windows games go through Direct3D: another hook would be needed.
 - **MAKO, gamescope, Neural Forge and the Steam line with variables**: they are Linux's.
 - **The systemd service, the installer and the update**: they have to be redone.

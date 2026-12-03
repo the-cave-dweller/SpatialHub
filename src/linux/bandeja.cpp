@@ -24,7 +24,7 @@ int propiedad(sd_bus *, const char *, const char *, const char *prop, sd_bus_mes
   if (!std::strcmp(prop, "Id")) return sd_bus_message_append(reply, "s", "odysseyvk");
   if (!std::strcmp(prop, "Title")) return sd_bus_message_append(reply, "s", marca::nombre(marca::equipoSin3D()));   /* (v1.18) */
   if (!std::strcmp(prop, "Status")) return sd_bus_message_append(reply, "s", "Active");
-  if (!std::strcmp(prop, "IconName")) return sd_bus_message_append(reply, "s", "odysseyvk");
+  if (!std::strcmp(prop, "IconName")) return sd_bus_message_append(reply, "s", hubidentity::kAppId);
   if (!std::strcmp(prop, "ItemIsMenu")) return sd_bus_message_append(reply, "b", 0);
   if (!std::strcmp(prop, "WindowId")) return sd_bus_message_append(reply, "i", 0);
   if (!std::strcmp(prop, "Menu")) return sd_bus_message_append(reply, "o", kRutaMenu);
@@ -32,7 +32,7 @@ int propiedad(sd_bus *, const char *, const char *, const char *prop, sd_bus_mes
     /* (sa(iiay)ss): icon, without image, title and text */
     int r = sd_bus_message_open_container(reply, 'r', "sa(iiay)ss");
     if (r < 0) return r;
-    sd_bus_message_append(reply, "s", "odysseyvk");
+    sd_bus_message_append(reply, "s", hubidentity::kAppId);
     sd_bus_message_open_container(reply, 'a', "(iiay)");
     sd_bus_message_close_container(reply);
     sd_bus_message_append(reply, "ss", marca::nombre(marca::equipoSin3D()),

@@ -5,9 +5,10 @@ tests are for whoever sees a ghost, a double image or the depth the wrong way ro
 measure the weave of 1.63; nothing here writes a setting.
 
 ```bash
-odysseyvk screentest bars
-odysseyvk screentest zones left
-odysseyvk screentest letters
+spatialhub screentest bars
+spatialhub screentest zones left
+spatialhub screentest letters
+spatialhub screentest hdr
 ```
 
 Sit as always (60 to 70 cm is where it was measured). Each one turns the lens and the tracking on, ends by itself and gives the monitor back.
@@ -39,7 +40,7 @@ tracked, or that it moved a lot, that run does not count.
 Any of them can be tried without changing a setting:
 
 ```bash
-odysseyvk screentest bars fase=0.028 rampa_y=0.00003
+spatialhub screentest bars fase=0.028 rampa_y=0.00003
 ```
 
 What is left right goes in `~/.config/spatialhub/serve.conf` with the same words (`fase = 0,028`).

@@ -2,8 +2,9 @@
 #include "integraciones.h"
 
 #include "anticheat.h"
+#include "game_command.h"
 #include "paramspropios.h"
-#include "mako.h"   /* (v1.18) MAKO_FG_HOST, the MAKO generator OdysseyVK installs */
+#include "mako.h"   /* (v1.18) MAKO_FG_HOST, the MAKO generator SpatialHub installs */
 #include "stores.h"   /* (1.98) the other stores' games */
 
 #include <algorithm>
@@ -472,7 +473,7 @@ Estado cargar() {
 
 bool guardar(const Estado &e, std::string *err) {
   std::string t =
-      "# OdysseyVK · Integraciones (the panel's tab): what goes in the Steam launch options.\n"
+      "# SpatialHub · Integrations (the panel's tab): what goes in the Steam launch options.\n"
       "# [todos] holds for every game; each [appid] carries its own (what differs from [todos]) and, behind a dot, the\n"
       "# last thing seen in its Steam line. It can be edited by hand with the panel closed.\n\n[todos]\n";
   for (const std::string &k : claves()) {
@@ -644,7 +645,7 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
          gamescope it is set; with gamescope, only in the game that has its frame generation on (which does work there);
        - MAKO's upscaling never goes with gamescope: no more gamescope at the output resolution with MAKO upscaling inside
          (ODYSSEYVK_RENDER). Choosing one in the panel removes the other, both ways;
-       - and `odysseyvk juego` applies it on launching too, as the lines are only written with Steam closed */
+       - and `spatialhub game` applies it on launching too, as the lines are only written with Steam closed */
   const bool ataMako = false;
   (void)makoEscala;
   if (gs) {
@@ -692,16 +693,16 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
     vars.push_back(std::string(v.nombre) + "=1");
     if (std::strcmp(v.clave, "neural_forge") == 0 && !strTrim(nfExe).empty())
       vars.push_back("NEURAL_FORGE_TARGET_EXE=" + citar(strTrim(nfExe)));
-    /* (v1.18) the MAKO generator OdysseyVK installed (MAKO only looks for its own next to its library: see mako.h), unless
+    /* (v1.18) the MAKO generator SpatialHub installed (MAKO only looks for its own next to its library: see mako.h), unless
        the game already brings one of its own in the other variables: that one rules */
     if (std::strcmp(v.clave, "mako") == 0 && val("otros").find("MAKO_FG_HOST=") == std::string::npos)
       if (const std::string h = mako::hostParaJuegos(); !h.empty()) vars.push_back("MAKO_FG_HOST=" + citar(h));
-    /* (v1.18) with OdysseyVK's layer and MAKO, the meta-layer that counts the generated frames (the layer on top of MAKO
-       and its counter below: see the counter in capa/odysseyvk_capa.cpp) */
+    /* (v1.18) with SpatialHub's layer and MAKO, the meta-layer that counts the generated frames (the layer on top of MAKO
+       and its counter below: see the counter in capa/spatialhub_layer.cpp) */
     /* (v1.18) But not with Neural Forge (Rodolfo: «layering issues it seems, please help me fix»). MEASURED on 27 Nov
-       inside Stray's Steam container: the loader puts the implicit layers in the order it finds them (00 OdysseyVK's, 01
+       inside Stray's Steam container: the loader puts the implicit layers in the order it finds them (00 SpatialHub's, 01
        the counter's meta-layer, 02 Neural Forge... 10 MAKO), and the first is the nearest to the game. Without the counter:
-       game → OdysseyVK → Neural Forge → MAKO, and Neural Forge only sees the real frames. With the counter, the meta-layer
+       game → SpatialHub → Neural Forge → MAKO, and Neural Forge only sees the real frames. With the counter, the meta-layer
        (01) brings MAKO above Neural Forge, which would then run its model on each generated frame, double or triple the
        work on the same card. Without the counter, the box splits the FPS with the multiplier */
     if (std::strcmp(v.clave, "mako") == 0 && si("odysseyvk") && !si("neural_forge")) vars.push_back("ODYSSEYVK_CONTAR_MAKO=1");
@@ -716,12 +717,12 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
       if (!g.empty()) vars.push_back("NEURAL_FORGE_OFFLOAD_GPU=" + citar(g));
     }
   }
-  /* (v1.27) the game's FPS limit: OdysseyVK's layer applies it inside the game, on top of MAKO and gamescope (limitarFps in
-     capa/odysseyvk_capa.cpp), so it only comes out with ODYSSEYVK=1 */
+  /* (v1.27) the game's FPS limit: SpatialHub's layer applies it inside the game, on top of MAKO and gamescope (limitarFps in
+     capa/spatialhub_layer.cpp), so it only comes out with ODYSSEYVK=1 */
   /* «pantalla»: synchronised with the screen it runs on (ODYSSEYVK_FIFO=1: the layer forces FIFO presentation, which is one
      frame per refresh of THAT screen, without having to know its figure); a number: the same and, besides, that limit; «0»
      (no limit): ODYSSEYVK_FIFO=0, stated, so that it is not confused with «auto», which is the default and puts nothing in
-     the line (`odysseyvk juego` decides it on launching, according to the screen the game goes to) */
+     the line (`spatialhub game` decides it on launching, according to the screen the game goes to) */
   if (si("odysseyvk") && (val("fps") == "pantalla" || std::atoi(val("fps").c_str()) >= 10)) {
     vars.push_back("ODYSSEYVK_FIFO=1");
     if (std::atoi(val("fps").c_str()) >= 10) vars.push_back("ODYSSEYVK_FPS=" + std::to_string(std::atoi(val("fps").c_str())));
@@ -780,11 +781,10 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
       }
   if (!val("otros").empty()) vars.push_back(val("otros"));
   std::vector<std::string> &delante = r.front;
-  /* (v1.18) with Neural Forge, the wrapper that turns it off and opens the game again if it crashes with it (odysseyvk
-     juego) */
+  /* With Neural Forge, the wrapper can retry a game without it after a driver failure. */
   /* (v1.25) and with MAKO installed: ENABLE_MAKO is set or removed there on launching (frame generation is turned on and
      off in its menu, and this line is only written with Steam closed) */
-  if (si("neural_forge") || mako::instalado() || native) delante.push_back("odysseyvk juego");
+  if (si("neural_forge") || mako::instalado() || native) delante.push_back(game_command::kSavedInvocation);
   if (si("vkdaedalus_run")) delante.push_back("vkdaedalus-run");
   if (!val("comando").empty()) delante.push_back(val("comando"));
   r.options = val("opciones");
@@ -1005,7 +1005,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
   if (!host.empty() && (a["mako"] != "1" || host != mako::carpetaGenerador() + "/mako-fg-host"))
     otrosVars.push_back("MAKO_FG_HOST=" + citar(host));
   /* ODYSSEYVK_CONTAR_MAKO=1 comes from ODYSSEYVK=1 with ENABLE_MAKO=1 (and without Neural Forge): without both, it stays
-     with the others. With both and Neural Forge it is removed: OdysseyVK put it before Neural Forge's rule */
+     with the others. With both and Neural Forge it is removed: SpatialHub put it before Neural Forge's rule */
   if (contar && (a["mako"] != "1" || a["odysseyvk"] != "1")) otrosVars.push_back("ODYSSEYVK_CONTAR_MAKO=1");
   /* (v1.18) DISABLE_LSFGVK=1 comes from ENABLE_MAKO=1 with lsfg-vk installed: without MAKO (or without lsfg-vk: the user
      put it), it stays with the others */
@@ -1029,7 +1029,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
   l.faltaWsi = enGamescope && !syncOverride;
   a["otros"] = unir(otrosVars);
   /* (v1.18) Neural Forge's wrapper: it comes from NEURAL_FORGE_ENABLE=1 (linea() puts it), it is not a command of one's own */
-  if (r + 1 < c && nombreBase(t[r].texto) == "odysseyvk" && t[r + 1].texto == "juego") r += 2, l.wrapped = true;
+  if (r + 1 < c && game_command::isWrapper(t[r].texto, t[r + 1].texto)) r += 2, l.wrapped = true;
   if (r < c && nombreBase(t[r].texto) == "vkdaedalus-run") {
     a["vkdaedalus_run"] = "1";
     r++;
@@ -1730,7 +1730,7 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     Leida l;
     if (!leerLinea(cur, l)) {
       /* one that cannot be read is only stepped on if it was already seen and asked to be carried (`comoTodos`, «Usar la de
-         OdysseyVK») */
+         SpatialHub») */
       const auto it = e.juegos.find(id);
       if (it != e.juegos.end() && it->second.visto && !it->second.propia && strTrim(cur) != quiero) sal[id] = quiero;
       continue;
@@ -1742,7 +1742,7 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one,
        but it is the one that brings gamescope down, and it has to be written with the variable */
     /* nor one at the monitor's that lacks the wrapper which gives it that size */
-    const bool unwrapped = !l.wrapped && quiero.find("odysseyvk juego") != std::string::npos && isNative(comoEsta);
+    const bool unwrapped = !l.wrapped && quiero.find(game_command::kSavedInvocation) != std::string::npos && isNative(comoEsta);
     if (!l.faltaWsi && !unwrapped && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) continue;
     if (strTrim(cur) == quiero) continue;
     sal[id] = quiero;

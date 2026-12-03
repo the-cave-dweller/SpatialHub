@@ -592,7 +592,7 @@ Pieces piecesFor(const std::string &id, const integ::Recipe &r, int store) {
   if (r.empty()) return p;
   p.none = false;
   std::vector<std::string> vars = r.vars;
-  /* so that `odysseyvk juego` and the viewer know which game it is: Steam gives SteamAppId, the others nothing of the sort */
+  /* so that `spatialhub game` and the viewer know which game it is: Steam gives SteamAppId, the others nothing of the sort */
   vars.push_back("ODYSSEYVK_GAME_ID=" + id);
   /* Faugus puts its field in a shell line after its own: `env` keeps it valid behind whatever the user had there */
   if (r.gamescope || store == kFaugus) {

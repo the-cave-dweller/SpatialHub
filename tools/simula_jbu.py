@@ -5,7 +5,7 @@
 # jbu-zoom.png in the folder passed. Only numpy and Pillow.
 #   python3 tools/simula_jbu.py OUTPUT_FOLDER
 # The real test is the shader: ODYSSEYVK_FUENTE_PNG=frame.png ODYSSEYVK_PRUEBA=1
-# ODYSSEYVK_JBU=0|1 odysseyvk test --windowed --no-panel --no-lens --no-scaler --sin-interfaz
+# ODYSSEYVK_JBU=0|1 spatialhub test --windowed --no-panel --no-lens --no-scaler --sin-interfaz
 # --mapa-fijo map.pgm --apoyo 0.37 --relieve 50 --dump output
 """Simulation of one eye of the 2D->3D converter: current method (cubic + edge) against guided upscaling (JBU).
 Input: the session's complete 3840x2160 frame and 518x518 map. A PNG with side by side crops comes out."""

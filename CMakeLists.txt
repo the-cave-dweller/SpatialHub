@@ -455,7 +455,7 @@ option(ODYSSEYVK_UI "Build the separate Qt workshop settings window" ON)
 if(ODYSSEYVK_UI)
   find_package(Qt6 COMPONENTS Widgets QUIET)
   if(Qt6_FOUND)
-    add_executable(odysseyvk-ajustes src/ui_ajustes.cpp src/ajuste.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/camera.cpp)
+    add_executable(odysseyvk-ajustes src/ui_ajustes.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/camera.cpp)
     target_include_directories(odysseyvk-ajustes PRIVATE src)
     target_link_libraries(odysseyvk-ajustes PRIVATE Qt6::Widgets)
     add_dependencies(odysseyvk-ajustes odysseyvk)   # the viewer first: the window without a viewer has nothing to handle
@@ -469,7 +469,7 @@ endif()
 # --- the Vulkan layer that finds the depth the game gives DLSS (v1.13, trial) ----------
 # A separate library loaded INSIDE the game when it carries ODYSSEYVK_CAPA=1 (see capa/). It has the C++ library inside:
 # Proton games run in Steam's container, with its own.
-add_library(VkLayer_odysseyvk_capa SHARED capa/odysseyvk_capa.cpp)
+add_library(VkLayer_odysseyvk_capa SHARED capa/spatialhub_layer.cpp)
 set_target_properties(VkLayer_odysseyvk_capa PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX ""
                       LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/capa)
 target_include_directories(VkLayer_odysseyvk_capa PRIVATE ${VULKAN_INCLUDE_DIRS})
@@ -554,28 +554,36 @@ if(WAYLAND_CLIENT_FOUND)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  # Launch the sibling binaries under their existing process names for /proc checks.
-  function(install_spatialhub_command name command)
-    set(launcher "${CMAKE_CURRENT_BINARY_DIR}/${name}")
-    file(GENERATE OUTPUT "${launcher}" CONTENT
-      "#!/bin/sh\nbindir=.\ncase \"$0\" in */*) bindir=\${0%/*} ;; esac\n${command}\n")
-    install(PROGRAMS "${launcher}" DESTINATION bin)
+  # Keep the CMake target names so existing build commands still work.
+  set_target_properties(odysseyvk PROPERTIES OUTPUT_NAME spatialhub)
+  set(launcher_dir "${CMAKE_CURRENT_BINARY_DIR}/launchers")
+  file(MAKE_DIRECTORY "${launcher_dir}")
+  function(install_command_alias alias command)
+    file(CREATE_LINK "${command}" "${launcher_dir}/${alias}" SYMBOLIC)
+    install(PROGRAMS "${launcher_dir}/${alias}" DESTINATION bin)
   endfunction()
 
-  install_spatialhub_command(spatialhub [=[exec "$bindir/odysseyvk" "$@"]=])
-  install_spatialhub_command(spatialhub-panel [=[
-if [ -x "$bindir/odysseyvk-panel" ]; then
-    exec "$bindir/odysseyvk-panel" "$@"
-fi
-exec "$bindir/odysseyvk" settings "$@"
+  install_command_alias(odysseyvk spatialhub)
+  if(TARGET odysseyvk-panel)
+    set_target_properties(odysseyvk-panel PROPERTIES OUTPUT_NAME spatialhub-panel)
+  else()
+    file(GENERATE OUTPUT "${launcher_dir}/spatialhub-panel" CONTENT [=[#!/bin/sh
+exec "$(dirname "$0")/spatialhub" settings "$@"
 ]=])
-  install_spatialhub_command(spatialhub-workshop [=[
-if [ -x "$bindir/odysseyvk-ajustes" ]; then
-    exec "$bindir/odysseyvk-ajustes" "$@"
-fi
+    install(PROGRAMS "${launcher_dir}/spatialhub-panel" DESTINATION bin)
+  endif()
+  install_command_alias(odysseyvk-panel spatialhub-panel)
+
+  if(TARGET odysseyvk-ajustes)
+    set_target_properties(odysseyvk-ajustes PROPERTIES OUTPUT_NAME spatialhub-workshop)
+  else()
+    file(GENERATE OUTPUT "${launcher_dir}/spatialhub-workshop" CONTENT [=[#!/bin/sh
 printf '%s\n' 'SpatialHub Workshop requires the optional Qt 6 build.' >&2
 exit 1
 ]=])
+    install(PROGRAMS "${launcher_dir}/spatialhub-workshop" DESTINATION bin)
+  endif()
+  install_command_alias(odysseyvk-ajustes spatialhub-workshop)
 endif()
 
 install(FILES udev/70-odysseyvk.rules DESTINATION /etc/udev/rules.d)

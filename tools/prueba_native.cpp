@@ -31,7 +31,7 @@ int main() {
   e.todos = integ::deFabrica();
   integ::fijar(e, "", "native", "1");
   std::string l = lineOf(e, "");
-  check(l == "gamescope -f --force-grab-cursor -- env DISABLE_GAMESCOPE_WSI=1 odysseyvk juego %command%", "no size, no scaler, no filter, and the wrapper that gives it the monitor's", l);
+  check(l == "gamescope -f --force-grab-cursor -- env DISABLE_GAMESCOPE_WSI=1 spatialhub juego %command%", "use the canonical wrapper and the monitor's resolution", l);
   check(e.todos["gamescope"] == "1" && e.todos["reescalado"] == "0" && e.todos["render"] == "2048x1536" && e.todos["salida"] == "3840x2160", "it turns gamescope on, the upscaling off, and the sizes stay");
   integ::fijar(e, "", "gs_otros", "-r 60");
   l = lineOf(e, "");
@@ -56,7 +56,10 @@ int main() {
   integ::Leida r;
   check(integ::leerLinea("gamescope -f --force-grab-cursor -- env DISABLE_GAMESCOPE_WSI=1 odysseyvk juego %command%", r) && r.ajustes["native"] == "1" && r.ajustes["reescalado"] == "0" &&
             !r.ajustes.count("render") && !r.ajustes.count("salida") && !r.ajustes.count("escala") && r.ajustes["comando"].empty(),
-        "a line without sizes is the monitor's, and says nothing of them");
+        "saved launch lines with the legacy wrapper still use the monitor's resolution");
+  check(integ::leerLinea("gamescope -f -- env DISABLE_GAMESCOPE_WSI=1 spatialhub game %command%", r) &&
+            r.wrapped && r.ajustes["native"] == "1" && r.ajustes["comando"].empty(),
+        "the English game command also works in a launch line");
   check(integ::leerLinea("gamescope -w 3840 -h 2160 -W 3840 -H 2160 -S fit -f -- %command%", r) && r.ajustes["native"] == "0" && r.ajustes["render"] == "3840x2160" && r.ajustes["escala"] == "fit", "one with them, not");
   check(integ::leerLinea("gamescope -F fsr -f -- %command%", r) && r.ajustes["native"] == "0" && r.ajustes["reescalado"] == "1" && r.ajustes["render"].empty(), "nor one that upscales");
   check(integ::leerLinea("gamescope -F linear -f -- %command%", r) && r.ajustes["native"] == "1" && r.ajustes["gs_otros"] == "-F linear", "a filter that only shows it does not matter");
@@ -70,7 +73,7 @@ int main() {
     const std::string layers = "ODYSSEYVK=1 ENABLE_MAKO=1 NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_TARGET_EXE=\"Game Name.exe\" ";
     const std::string sync = hdr ? "__NV_DISABLE_EXPLICIT_SYNC" : "DISABLE_GAMESCOPE_WSI";
     const std::string note = "PROBE_NOTE=\"mentions " + sync + "=0 here\"";
-    const std::string suffix = " odysseyvk juego %command%";
+    const std::string suffix = " spatialhub juego %command%";
     check(integ::leerLinea(prefix + layers + note + suffix, r) && r.faltaWsi,
           "a sync name inside an unrelated value does not satisfy the default");
     l = integ::linea(r.ajustes, r.nfExe, "", true);
@@ -86,7 +89,7 @@ int main() {
     check(l == prefix + override + suffix, "an explicit quoted assignment stays the only sync setting", l);
   }
   check(integ::leerLinea("gamescope -- env ENABLE_GAMESCOPE_WSI=1 odysseyvk juego %command%", r) && !r.faltaWsi &&
-            integ::linea(r.ajustes, "") == "gamescope -- env ENABLE_GAMESCOPE_WSI=1 odysseyvk juego %command%",
+            integ::linea(r.ajustes, "") == "gamescope -- env ENABLE_GAMESCOPE_WSI=1 spatialhub juego %command%",
         "an explicit WSI enable also overrides the SDR default");
 
   /* a game and everybody's */
@@ -95,7 +98,7 @@ int main() {
   integ::fijar(g, "", "reescalado", "1");
   integ::fijar(g, "10", "native", "1");
   l = lineOf(g, "10");
-  check(has(l, "gamescope -f ") && has(l, "odysseyvk juego"), "a game at the monitor's with everybody upscaling", l);
+  check(has(l, "gamescope -f ") && has(l, "spatialhub juego"), "a game at the monitor's with everybody upscaling", l);
   check(has(lineOf(g, "20"), "-F fsr"), "the others, as they were");
   integ::fijar(g, "10", "reescalado", "1");
   check(lineOf(g, "10") == lineOf(g, "20"), "and back with them", lineOf(g, "10"));
@@ -123,7 +126,7 @@ int main() {
   empty.todos = integ::deFabrica();
   for (const char *k : {"render", "salida", "escala"}) empty.juegos["60"].propios[k] = "";
   empty.juegos["60"].propios["gamescope"] = "1";
-  check(integ::isNative(integ::efectivo(empty, "60")) && has(lineOf(empty, "60"), "odysseyvk juego"), "both sizes empty, from before, is the same");
+  check(integ::isNative(integ::efectivo(empty, "60")) && has(lineOf(empty, "60"), "spatialhub juego"), "both sizes empty, from before, is the same");
 
   /* changed in Steam */
   const std::map<std::string, std::string> steam = {{"70", "gamescope -f -- %command%"}, {"80", "gamescope -w 1920 -h 1080 -W 3840 -H 2160 -S fit -f -- %command%"}};
@@ -143,10 +146,12 @@ int main() {
   w.juegos["90"].propios["gamescope"] = "1";
   w.juegos["90"].visto = true, w.juegos["90"].lineaSteam = "gamescope -f -- env DISABLE_GAMESCOPE_WSI=1 %command%";
   auto pend = integ::porEscribir(w, {"90"}, {{"90", w.juegos["90"].lineaSteam}});
-  check(pend.count("90") && has(pend["90"], "odysseyvk juego"), "without its wrapper it is written again", pend.count("90") ? pend["90"] : std::string("(nothing pending)"));
+  check(pend.count("90") && has(pend["90"], "spatialhub juego"), "without its wrapper it is written again", pend.count("90") ? pend["90"] : std::string("(nothing pending)"));
   integ::fijar(w, "95", "native", "1");
   pend = integ::porEscribir(w, {"95"}, {{"95", integ::linea(integ::paraLinea(w, "95"), "")}});   /* as it is written */
   check(!pend.count("95"), "with it, it is up to date");
+  pend = integ::porEscribir(w, {"95"}, {{"95", "gamescope -f --force-grab-cursor -- env DISABLE_GAMESCOPE_WSI=1 /usr/bin/odysseyvk juego %command%"}});
+  check(!pend.count("95"), "an equivalent saved Steam line is kept with the legacy wrapper");
 
   /* (review) what is pending is not undone by an unrelated change in Steam */
   Estado p;

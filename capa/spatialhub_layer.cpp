@@ -1,4 +1,4 @@
-/* odysseyvk_capa.cpp — OdysseyVK's Vulkan layer that finds the depth the game gives DLSS (v1.13: phase 1, finding it; phase
+/* spatialhub_layer.cpp — SpatialHub's Vulkan layer that finds the depth the game gives DLSS (v1.13: phase 1, finding it; phase
    2, sharing it live with the viewer).
 
    Rodolfo: «I actually want my users to be able to use this without neural forge, just with the game dlss itself». The

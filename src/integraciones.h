@@ -45,7 +45,7 @@ const Ajustes &deFabrica();
 bool esInterruptor(const std::string &clave);
 
 /* gamescope goes at the resolution of whichever monitor the game is on, without upscaling: no -w -h -W -H nor -S in the line. On its own
-   gamescope would give the game 1280x720: `odysseyvk juego`, which then always goes in the line, gives it the monitor's before it starts
+   gamescope would give the game 1280x720: `spatialhub game`, which then always goes in the line, gives it the monitor's before it starts
    (aspect::fit). Rodolfo: «add monitor, resolution to the launch list on upscalers in case you want to open the game with gamescope even
    without upscaling if used remove the resolution commands from the parameter». `render` and `salida` stay as they were, for going back */
 bool isNative(const Ajustes &a);
@@ -78,7 +78,7 @@ struct Juego {
   std::string nfExe;        /* the NEURAL_FORGE_TARGET_EXE its line brought (if Neural Forge does not give it) */
   std::string nfGpu;        /* (v1.18) the NEURAL_FORGE_OFFLOAD_GPU its line brought, if it is not secundariaNf's */
   std::vector<SteamChange> offers;   /* (v1.90) launch options added from Steam and offered for the lists */
-  std::string written;      /* (1.98) a game of another store: what OdysseyVK put in its file the last time (stores::write) */
+  std::string written;      /* (1.98) a game of another store: what SpatialHub put in its file the last time (stores::write) */
 };
 struct Estado {
   Ajustes todos;            /* complete: the defaults with what was changed on top */
@@ -95,7 +95,7 @@ Ajustes efectivo(const Estado &e, const std::string &appid);
    (`makoGenera`: its MAKO profile). It is what goes to linea() */
 Ajustes paraLinea(const Estado &e, const std::string &appid);
 bool makoGenera(const Estado &e, const std::string &appid);
-/* (v1.18) the anticheat because of which that game goes without OdysseyVK's layer («EasyAntiCheat», «VAC»...), or empty
+/* (v1.18) the anticheat because of which that game goes without SpatialHub's layer («EasyAntiCheat», «VAC»...), or empty
    (anticheat.h) */
 std::string sinCapa(const std::string &appid);
 /* changes a key in all (empty appid) or in one game: if it ends up equal to everybody's, it is no longer its own.
@@ -114,7 +114,7 @@ struct Offer {
 std::vector<Offer> offers(const Estado &e);
 bool restoreOffer(Estado &e, const std::string &appid, ownlist::Kind kind, const std::string &piece);
 size_t offersNow(const std::vector<std::string> &appids);
-/* the game takes everything from everybody's again (and if its line could not be read, OdysseyVK starts carrying it) */
+/* the game takes everything from everybody's again (and if its line could not be read, SpatialHub starts carrying it) */
 void comoTodos(Estado &e, const std::string &appid);
 
 /* ---- the line ---- */
@@ -129,7 +129,7 @@ struct Recipe {
   bool fullscreen = false, cursor = false, hdr = false, vrr = false;
   std::string gsOther;               /* the rest of gamescope's, as it is */
   std::vector<std::string> vars;     /* «NAME=value», as they go in the line; «Otros» goes whole, as the last one */
-  std::vector<std::string> front;  /* the commands in front of the game («odysseyvk juego», «vkdaedalus-run», Comando) */
+  std::vector<std::string> front;  /* the commands in front of the game («spatialhub game», «vkdaedalus-run», Comando) */
   std::string options;              /* after the game */
   bool empty() const { return !gamescope && vars.empty() && front.empty() && options.empty(); }
 };
@@ -156,7 +156,7 @@ struct Leida {
   bool makoRender = false;   /* (v1.18) it carries ODYSSEYVK_RENDER: the render one is that, and gamescope goes to the output one */
   bool faltaWsi = false;   /* (v1.18) it carries gamescope without DISABLE_GAMESCOPE_WSI=1 (or, with its HDR, without __NV_DISABLE_EXPLICIT_SYNC=1): it may crash
    like that */
-  bool wrapped = false;    /* it carries `odysseyvk juego`, which a line at the monitor's resolution needs (isNative) */
+  bool wrapped = false;    /* it carries `spatialhub game`, which a line at the monitor's resolution needs (isNative) */
 };
 bool leerLinea(const std::string &linea, Leida &l);
 
@@ -300,7 +300,7 @@ bool storesMarkSet();
 /* (v1.18) The parameters other programs set and the tab does not carry as a switch of its own (paramspropios.h): the
    variables that turn on each installed implicit Vulkan layer (its `enable_environment`, with the layer's name) and the
    VARIABLE=value pieces there are in «Otros parametros» of all or of some game (what somebody wrote in their Steam line).
-   Without those of OdysseyVK, MangoHud, vkDaedalus, Neural Forge, vkBasalt and MAKO, which already have their switch, nor
+   Without those of SpatialHub, MangoHud, vkDaedalus, Neural Forge, vkBasalt and MAKO, which already have their switch, nor
    those Steam and gamescope set by themselves */
 struct Detectado {
   std::string pieza;    /* «ENABLE_LSFG=1» */

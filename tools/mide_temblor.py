@@ -1,5 +1,5 @@
 # mide_temblor.py — how much a video's depth map moves depending on how many maps per second are computed (v0.70).
-# Input: two folders per clip with the -mapa.pgm `odysseyvk mapa` leaves over the frames f001.png ... f150.png of a 25
+# Input: two folders per clip with the -mapa.pgm `spatialhub depthmap` leaves over the frames f001.png ... f150.png of a 25
 # frames per second video:
 #   FOLDER/sec/<clip>-A  one in every four frames, with ODYSSEYVK_PASO_FIJO=0.16  (~6 maps/s)
 #   FOLDER/sec/<clip>-B  all the frames,           with ODYSSEYVK_PASO_FIJO=0.04  (25 maps/s)

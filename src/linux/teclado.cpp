@@ -118,14 +118,6 @@ std::string quoted(const std::string &s) {
   return q + "'";
 }
 
-std::string selfPath() {
-  char b[4096];
-  const ssize_t n = ::readlink("/proc/self/exe", b, sizeof b - 1);
-  if (n <= 0) return "odysseyvk";
-  b[n] = 0;
-  return b;
-}
-
 std::string readFile(const std::string &path) {
   std::string have;
   if (FILE *f = std::fopen(path.c_str(), "re")) {
@@ -166,7 +158,7 @@ std::string keyboardRegister(bool on, bool replace) {
      keyboards because of X-KDE-Wayland-VirtualKeyboard */
   // The protocol argument makes KWin reload a keyboard process left running by an older build.
   const std::string want = "[Desktop Entry]\nType=Application\nName=SpatialHub\nComment=On-screen keyboard for the controller\nExec=" +
-                           selfPath() + " keyboard --protocol=2\nIcon=input-keyboard-virtual\nNoDisplay=true\nX-KDE-Wayland-VirtualKeyboard=true\n";
+                           rutaProgramaPrincipal() + " keyboard --protocol=2\nIcon=input-keyboard-virtual\nNoDisplay=true\nX-KDE-Wayland-VirtualKeyboard=true\n";
   bool wrote = false;
   if (readFile(mine) != want) {
     ::mkdir(mine.substr(0, mine.rfind('/')).c_str(), 0755);

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and installs odysseyvk (binary, udev rule and calibration data).
+# Builds and installs SpatialHub (binary, udev rule and calibration data).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -97,12 +97,12 @@ fi
 mapfile -t missing < <(faltan_deps | grep -v '^$')
 if ((${#missing[@]})) && [ "${ODYSSEYVK_DEPS:-}" != no ]; then
   gestor=$(gestor_deps)
-  echo "faltan para compilar (o le quitan funciones): ${missing[*]}"
+  echo "Missing build dependencies (some features are optional): ${missing[*]}"
   case "$gestor" in
     inmutable)
-      echo "  este sistema es de solo lectura (Bazzite, SteamOS): compila dentro de un distrobox (Fedora o Arch) con lo que diga install.sh ahí" ;;
+      echo "  This system is read-only. Build in a Fedora or Arch distrobox and install the dependencies listed there." ;;
     "")
-      echo "  no se reconoce el gestor de paquetes: instala lo de arriba con el de tu distribución" ;;
+      echo "  Install the dependencies listed above using your distribution’s package manager." ;;
     *)
       mapfile -t lista < <(lista_deps "$gestor")
       case "$gestor" in
@@ -111,25 +111,25 @@ if ((${#missing[@]})) && [ "${ODYSSEYVK_DEPS:-}" != no ]; then
         dnf) orden=(dnf install -y --skip-unavailable "${lista[@]}") ;;
         zypper) orden=(zypper --non-interactive install "${lista[@]}") ;;
       esac
-      echo "  con $gestor: ${orden[*]}"
+      echo "  Using $gestor: ${orden[*]}"
       respuesta=n   # without a terminal (odysseyvk update) nothing is installed: only said, so that no password is asked at each update
       if [ -n "$solo_deps" ]; then respuesta=s
-      elif [ -t 0 ]; then read -r -p "¿Instalarlos ahora? [S/n] " respuesta || respuesta=n; [ -n "$respuesta" ] || respuesta=s; fi
-      case "$respuesta" in [nN]*) ;; *) ${ODYSSEYVK_SUDO-sudo} "${orden[@]}" || echo "  no se pudieron instalar todos: se compila con lo que hay" ;; esac ;;
+      elif [ -t 0 ]; then read -r -p "Install them now? [Y/n] " respuesta || respuesta=n; [ -n "$respuesta" ] || respuesta=s; fi
+      case "$respuesta" in [nN]*) ;; *) ${ODYSSEYVK_SUDO-sudo} "${orden[@]}" || echo "  Some dependencies could not be installed. Continuing with the available features." ;; esac ;;
   esac
   # what cannot be done without (the optional ones only take features away)
   for req in glfw3 libcrypto vulkan; do
-    pkg-config --exists "$req" || { echo "falta $req: sin él no se puede compilar" >&2; exit 1; }
+    pkg-config --exists "$req" || { echo "Missing required build dependency: $req" >&2; exit 1; }
   done
   for req in cmake g++ glslangValidator; do
-    command -v "$req" >/dev/null 2>&1 || { echo "falta $req: sin él no se puede compilar" >&2; exit 1; }
+    command -v "$req" >/dev/null 2>&1 || { echo "Missing required build dependency: $req" >&2; exit 1; }
   done
-  [ -f /usr/include/spirv/unified1/spirv.hpp ] || { echo "faltan las cabeceras de SPIR-V (spirv-headers): sin ellas no se puede compilar" >&2; exit 1; }
+  [ -f /usr/include/spirv/unified1/spirv.hpp ] || { echo "Missing required SPIR-V headers (spirv-headers)" >&2; exit 1; }
 fi
 [ -z "$solo_deps" ] || exit 0
 
 # --- build ------------------------------------------------------------------
-# (v1.17) Quietly: all the detail goes to build/compilacion.log and of the configuration only OdysseyVK's lines saying what
+# (v1.17) Quietly: all the detail goes to build/compilacion.log and of the configuration only SpatialHub's lines saying what
 # it brings (the 2D to 3D converter, the settings window) and the warnings come out; if something fails, the errors do.
 # Before, hundreds of compiler warnings came out, which scared whoever was installing without saying anything.
 # ODYSSEYVK_VERBOSO=1 leaves everything in sight, as before.
@@ -140,16 +140,16 @@ else
   mkdir -p "$here/build"
   log="$here/build/compilacion.log"
   fallo() {
-    echo "la compilación falló; el registro entero está en $log. Lo último:" >&2
+    echo "Build failed. Full log: $log. Last messages:" >&2
     { grep -E -i -B2 -A3 'error|no se encontr|not found' "$log" || cat "$log"; } | tail -n 40 >&2
     exit 1
   }
   cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=Release > "$log" 2>&1 || fallo
   { grep -E '^-- (ONNX Runtime|Sin ONNX|OpenCV|Sin OpenCV|Ventana de ajustes|sin xdg-shell|sin fractional)' "$log" | sed 's/^-- /  /'
     grep -E -A3 '^CMake Warning' "$log"; } || true
-  echo "compilando OdysseyVK (unos minutos; el detalle queda en build/compilacion.log)…"
+  echo "Building SpatialHub (see build/compilacion.log for details)…"
   cmake --build "$here/build" -j"$(nproc)" >> "$log" 2>&1 || fallo
-  echo "compilado"
+  echo "Build complete"
 fi
 
 fi
@@ -158,13 +158,13 @@ echo
 # ODYSSEYVK_SUDO=pkexec is used by `odysseyvk actualizar` (v0.95): it asks for the password in a desktop window instead
 # of the terminal. A single request for the binary, the udev rule and the data.
 su=${ODYSSEYVK_SUDO:-sudo}
-echo "se va a pedir la clave ($su) para instalar el binario, la regla udev y los datos de calibración"
+echo "Administrator access ($su) is required to install the binary, udev rule and calibration data."
 if [ -n "$prebuilt" ]; then
   prefix=$(cat "$prebuilt/prefix")
   instalar="sh '$here/tools/instalar-paquete.sh' '$prebuilt'"
   capas_de="$prebuilt/capa"
 else
-  prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$here/build/CMakeCache.txt")
+  prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:[^=]*=//p' "$here/build/CMakeCache.txt")
   instalar="cmake --install '$here/build'"
   capas_de="$here/build/capa/instalada"
 fi
@@ -178,7 +178,7 @@ ver_ahora=""
 funcionaba=no
 [ -n "$ver_ahora" ] && grep -qxF "$(cksum < "$prefix/bin/odysseyvk")" "${XDG_STATE_HOME:-$HOME/.local/state}/odysseyvk/funcionaba" 2>/dev/null && funcionaba=si
 guardar=":"
-[ -n "$ver_ahora" ] && guardar="sh '$here/tools/versiones.sh' guardar '$prefix' '$ver_ahora' $funcionaba || echo 'aviso: no se pudo guardar la versión anterior'"
+[ -n "$ver_ahora" ] && guardar="sh '$here/tools/versiones.sh' guardar '$prefix' '$ver_ahora' $funcionaba || echo 'Warning: could not save the previous version'"
 # (v1.64) the permission for the viewer's queue, given here with the same password (src/linux/priority.cpp says what it does): an installation
 # that replaces the file takes it away, and one that leaves it as it was does not. (v1.68) real time over a video and high over a game are
 # the defaults, so it is given unless both were taken off (src/priority_choice.h, the same rules), and then it is taken away
@@ -219,13 +219,13 @@ unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 mkdir -p "$conf_dir"
 [ -f "$conf_dir/serve.conf" ] || cp "$here/config/serve.conf" "$conf_dir/serve.conf"
 # (v1.95) under any init system (src/service.h): with systemd, its unit; without it (OpenRC, runit, dinit, s6...), with the desktop's session
-como=$("$prefix/bin/odysseyvk" service install --unit "$here/systemd/odysseyvk-serve.service") || true
+como=$("$prefix/bin/spatialhub" service install --unit "$here/systemd/odysseyvk-serve.service") || true
 # and running already, with the version just installed (v0.97: before, it stayed stopped until the next login or until
 # somebody started it by hand; if it was running, it restarts with the new one)
-if "$prefix/bin/odysseyvk" service restart >/dev/null 2>&1; then
+if "$prefix/bin/spatialhub" service restart >/dev/null 2>&1; then
   echo "service installed, enabled and running (${como:-?})"
 else
-  echo "service installed and enabled for the next session (it could not be started now: odysseyvk service start)"
+  echo "service installed and enabled for the next session (it could not be started now: spatialhub service start)"
 fi
 
 # --- the Vulkan layer of DLSS's depth (v1.13): its manifest, per user -------------
@@ -239,7 +239,7 @@ explicitas=${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d
 mkdir -p "$explicitas"
 cp -f "$capas_de/VkLayer_odysseyvk_contador.json" "$explicitas/VkLayer_odysseyvk_contador.json"
 cp -f "$capas_de/VkLayer_odysseyvk_mako_contado.json" "$capas/VkLayer_odysseyvk_mako_contado.json"
-echo "capa de la profundidad de DLSS puesta: añade ODYSSEYVK=1 a las opciones de lanzamiento del juego en Steam"
+echo "DLSS depth layer installed. Add ODYSSEYVK=1 to the game launch options in Steam."
 
 # (v1.96) the desktop's wallpaper, for whoever has it: its package as it is now (the program puts it when it is turned on)
 fondo=${XDG_DATA_HOME:-$HOME/.local/share}/plasma/wallpapers/org.spatialhub.wallpaper
@@ -254,20 +254,22 @@ for carpeta in "$here"/assets/hicolor/*x*/apps; do
   if [ -d "$carpeta" ]; then
     tam=$(basename "$(dirname "$carpeta")")
     mkdir -p "$datos/icons/hicolor/$tam/apps"
-    cp -f "$carpeta/odysseyvk.png" "$datos/icons/hicolor/$tam/apps/odysseyvk.png"
+    cp -f "$carpeta/spatialhub.png" "$datos/icons/hicolor/$tam/apps/spatialhub.png"
+    ln -sfn spatialhub.png "$datos/icons/hicolor/$tam/apps/odysseyvk.png"
   fi
 done
 mkdir -p "$datos/applications"
 # The menu launcher opens the settings window. It used to do `odysseyvk play %F`, and pressing it without a file behind
 # leaves %F empty: the viewer answers "falta el archivo" and exits with code 2, so the menu icon opened nothing. The
 # association with videos lives apart, in odysseyvk-play.desktop (NoDisplay, it does not appear in the menu).
+cp -f "$here/spatialhub.desktop" "$datos/applications/spatialhub.desktop"
 cp -f "$here/odysseyvk.desktop" "$datos/applications/odysseyvk.desktop"
 cp -f "$here/odysseyvk-play.desktop" "$datos/applications/odysseyvk-play.desktop"
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f "$datos/icons/hicolor" || true
 fi
 update-desktop-database "$datos/applications" 2>/dev/null || true
-echo "icono y dos lanzadores del menú puestos en $datos (Icon=odysseyvk)"
+echo "Installed the SpatialHub icon and launchers in $datos"
 
 # --- the old name (odyssey3d): turn off and remove what gets in the way -------
 # Since v0.57 everything is called odysseyvk. The old service has to be turned off: two watchers looking at the same
@@ -275,7 +277,7 @@ echo "icono y dos lanzadores del menú puestos en $datos (Icon=odysseyvk)"
 if [ -f "$unit_dir/odyssey3d-serve.service" ]; then
   systemctl --user disable --now odyssey3d-serve.service >/dev/null 2>&1 || true   # (only systemd ever had it)
   rm -f "$unit_dir/odyssey3d-serve.service"
-  echo "servicio viejo apagado y quitado: odyssey3d-serve.service"
+  echo "Disabled and removed the legacy service: odyssey3d-serve.service"
 fi
 rm -f "$datos/applications/odyssey3d.desktop"
 if [ -e "$prefix/bin/odyssey3d" ] || [ -e "$prefix/bin/odyssey3d-ajustes" ]; then
@@ -286,35 +288,28 @@ if [ -e "$prefix/bin/odyssey3d" ] || [ -e "$prefix/bin/odyssey3d-ajustes" ]; the
       $su mv "$prefix/bin/$b" "$prefix/bin/viejo-odyssey3d/$b"
     fi
   done
-  echo "los binarios del nombre viejo se guardaron en $prefix/bin/viejo-odyssey3d"
+  echo "Saved legacy binaries in $prefix/bin/viejo-odyssey3d"
 fi
 if [ -f /etc/udev/rules.d/70-odyssey-3d.rules ]; then
   $su rm -f /etc/udev/rules.d/70-odyssey-3d.rules
-  echo "regla udev del nombre viejo quitada (la nueva es 70-odysseyvk.rules)"
+  echo "Removed the legacy udev rule (current rule: 70-odysseyvk.rules)"
 fi
 
 cat <<'EOF'
 
-Instalado. Los datos del nombre viejo (config/odyssey3d, .local/state/odyssey3d y
-.local/share/odyssey3d, con la calibración, las redes y los perfiles) se copian solos la
-primera vez que arranca odysseyvk: a partir de ahí viven en las carpetas .../odysseyvk.
-Lo del nombre viejo no se borra, por si quieres volver atrás.
+SpatialHub is installed. On first launch, earlier odyssey3d calibration,
+models and profiles are copied to the existing odysseyvk data directories.
 
-Para que los permisos surtan efecto:
+If new USB permissions are needed, reconnect the monitor's USB-B cable.
+Running udevadm trigger on the monitor disconnects its lens, scaler and camera.
 
-  * NO ejecutes `udevadm trigger` sobre el monitor: reinicializa su hub interno y
-    desconecta la lente, el scaler y la cámara hasta que vuelvas a conectar el USB.
-  * En su lugar, desenchufa y vuelve a enchufar el cable USB-B del monitor
-    (o apágalo y enciéndelo).
+Check the installation with spatialhub doctor.
+Play a video with spatialhub play video_sbs.mkv.
 
-Comprueba con:  odysseyvk doctor
-Reproduce con:  odysseyvk play tu_video_sbs.mkv
-
-Servicio de ventanas (avisa cuando algo se pone a pantalla completa y lo pone en 3D):
-  odysseyvk service start      # start it now
-  odysseyvk service stop       # stop it
-  odysseyvk service disable    # not with the session
-  odysseyvk service log -f     # what it does
-  odysseyvk service status     # what starts it (systemd, OpenRC, runit, dinit, s6...)
-  ~/.config/spatialhub/serve.conf   # ignorar apps, tiempo del aviso, modo
+Window watcher commands:
+  spatialhub service start
+  spatialhub service stop
+  spatialhub service disable
+  spatialhub service log -f
+  spatialhub service status
 EOF

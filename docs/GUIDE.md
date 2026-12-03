@@ -1,6 +1,6 @@
-# OdysseyVK — short guide (English)
+# SpatialHub quick guide
 
-SpatialHub (the `odysseyvk` program) is a 3D and depth runtime for Linux, built into the desktop, the game launchers
+SpatialHub is a 3D and depth runtime for Linux, built into the desktop, the game launchers
 and the tools around games; ShaderHub is the same runtime on a display without 3D.
 
 The full manual, with the measurements behind every decision, is [MANUAL.md](MANUAL.md) ([GUIA.md](GUIA.md) in Spanish).
@@ -9,28 +9,26 @@ Install and overview: [README](../README.md); every feature in detail: [REFERENC
 ## Commands
 
 ```sh
-odysseyvk doctor                     # hardware, permissions and panel diagnosis
-odysseyvk serve                      # the service: watches fullscreen windows (runs as a user unit)
-odysseyvk-panel                      # the settings panel (also from the app menu; `odysseyvk ajustes` is the same, slower to start)
-odysseyvk-panel --juegos             # the panel open on the Games tab
-odysseyvk integraciones [ver|escribir]  # Steam launch options per game: show them / write the pending ones
-odysseyvk play video_sbs.mkv         # play a stereo file with the built-in mpv viewer
-odysseyvk test                       # fullscreen calibration pattern
-odysseyvk capture3d --uuid <id>      # weave the window KWin captures (what the service launches)
-odysseyvk ctl net [download [fp32]]  # the depth network: status / download it
-odysseyvk ctl estado                 # what the viewer is doing right now
-odysseyvk ctl windows                # list windows and the fullscreen candidate
-odysseyvk ctl ajuste clave=valor     # send a live number or order to the open viewer
-odysseyvk ctl barra guardar [N]      # keep N small frames to tune the player-bar detector
-odysseyvk mapa frame.png --sueltas   # depth maps of still images, to inspect
-odysseyvk update                     # download, build, install the latest version, restart
-odysseyvk uninstall                  # remove program, service and network (config stays)
-odysseyvk uninstall all              # also MAKO, MAKO FG and the effects of the sources (--dry: only say it)
-                                     # (up to 1.22 these are `actualizar` and `desinstalar`, which still work)
+spatialhub doctor                        # Check hardware, permissions and output
+spatialhub service status                # Check the desktop watcher
+spatialhub-panel                         # Open the settings hub
+spatialhub-panel --games                 # Open the hub on the Games tab
+spatialhub-workshop                      # Open the optional Qt 6 workshop
+spatialhub integrations list             # Inspect Steam launch options
+spatialhub integrations write            # Apply pending launch options with Steam closed
+spatialhub play video_sbs.mkv            # Play a stereo video
+spatialhub test                          # Show the calibration pattern
+spatialhub capture3d --uuid ID           # Weave a window captured by KWin
+spatialhub ctl net download              # Download the default depth network
+spatialhub ctl windows                   # List windows and the fullscreen candidate
+spatialhub ctl tuning fase=0.004        # Send a live setting to the viewer
+spatialhub depthmap frame.png --sueltas  # Generate a depth map from a still image
+spatialhub update                        # Install the latest version for this distribution
+spatialhub uninstall                     # Remove the program and keep user settings
+spatialhub uninstall all                 # Also remove MAKO, MAKO FG and downloaded effects
 ```
 
-Service: `systemctl --user start|stop|restart odysseyvk-serve`, log with
-`journalctl --user -u odysseyvk-serve -f`.
+The systemd unit is `odysseyvk-serve.service`. Follow its log with `journalctl --user -u odysseyvk-serve -f`. [Public commands and compatibility](../CONTRIBUTING.md#public-commands-and-compatibility)
 
 ## The card and the pill
 
@@ -122,7 +120,7 @@ button opens the hub, choose with A or with B, give the central button back to S
 the edge, the on-screen keyboard, and the keyboard at the foot or next to the field. The ones of a pair carry a round mark; the ones
 that do nothing because another one is off are grey. «Teclado en pantalla» (`teclado_mando`): from the factory it is set up only if KDE has no other virtual keyboard; turned on there it replaces the
 one there is, and turned off that one comes back (`~/.local/state/odysseyvk/teclado-anterior`). Its launcher is
-`~/.local/share/applications/odysseyvk-teclado.desktop` (`odysseyvk keyboard`), and KWin starts it by itself.
+`~/.local/share/applications/odysseyvk-teclado.desktop` (`spatialhub keyboard`), and KWin starts it by itself.
 
 ## 2D → 3D conversion
 
@@ -132,7 +130,7 @@ one there is, and turned off that one comes back (`~/.local/state/odysseyvk/tecl
   99 MB, recommended since 1.18), the FP16 (`model_fp16.onnx`, 50 MB) and any other `.onnx` placed in that folder. One
   not downloaded yet is grey with its size and clicking it downloads it and sets it; downloaded ones show a
   blue tag. The ticked one goes to `modelo =` in `serve.conf` and a running viewer switches to it at once. From the
-  terminal: `odysseyvk ctl net download` (FP32) or `odysseyvk ctl net download fp16`. If the Odyssey 3D Hub's own
+  terminal: `spatialhub ctl net download` (FP32) or `spatialhub ctl net download fp16`. If the Odyssey 3D Hub's own
   `mde_large.onnx` is in that folder it is used when nothing is ticked (key `1`/`2` switches).
 - Videos only (since 1.17, experimental): Video Depth Anything Small (`video_depth_anything_small_fp32.onnx`, a
   community ONNX export of the Apache-2.0 model; any `.onnx` with «video» in its name counts too) looks at a window of
@@ -206,7 +204,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   `pantalla` output in `serve.conf`, else the one whose EDID says G90XF, else the boot GPU), and shows its name and
   real PCIe link (the lower of the card and its slot: an RTX 5080 that can do 5.0 x16 in a 4.0 x4 slot shows
   `PCIe 4.0 x4`), warning at x4 or x8. Turning it on turns Neural Forge on; turning Neural Forge off turns it off. A
-  value already in the game's line (`=1`, `same`) is kept. `odysseyvk integraciones linea TEXT` shows the card found.
+  value already in the game's line (`=1`, `same`) is kept. `spatialhub integrations line TEXT` shows the card found.
 - Since 1.18, `ENABLE_MAKO` (MAKO's frame generation layer) is one of the layer switches; since 1.69, touching
   the right edge of the screen in the 3D brings out its menu for the game underneath (see below).
 - Since 1.18, *Game's card* (`juego_tarjeta`, with two or more dedicated cards): sends the game to one card with
@@ -222,13 +220,13 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   installed when some Vulkan implicit-layer manifest is enabled by its variable (`enable_environment`), and
   `vkdaedalus-run` and gamescope when their command is in the `PATH`. `ENABLE_VKDAEDALUS` and `vkdaedalus-run` are
   one or the other: while one is on, the other is greyed out.
-- OdysseyVK writes the **whole line** into Steam's `userdata/<account>/config/localconfig.vdf`. Steam only reads
+- SpatialHub writes the **whole line** into Steam's `userdata/<account>/config/localconfig.vdf`. Steam only reads
   it at startup and rewrites it on exit, so with Steam open the change is kept pending and the service writes it as
   soon as Steam closes. Every write first saves a copy in `~/.local/state/odysseyvk/steam/` (the very first one,
   `localconfig-antes-de-odysseyvk.vdf`, is never deleted).
 - Existing lines are read first, and so are later changes made outside (by hand in Steam, or by Neural Forge):
   they become that game's own settings, so nothing is lost. A line that can't be split into pieces (`;`, pipes,
-  redirections, `$(...)`) is left alone until you choose "Use OdysseyVK's".
+  redirections, `$(...)`) is left alone until you choose the launch options generated by SpatialHub.
 - Stored in `~/.config/spatialhub/integraciones.conf`: `[todos]` for every game, `[appid]` for each game's own.
 
 ## Depth modes over a game (since 1.48)
@@ -243,14 +241,14 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   sharpest filter and the head's real parallax. It is still one image and its depth: the two real views of Samsung's are not there.
   The first time it warns that it can trigger an anticheat (until 1.50, each time). Its two bars are in the pill's *Relief* menu. The *OEM pill*
   switch (Settings → 3D) takes it away.
-- **A game with an anticheat**: the layer inside the game is the same one for Native, DLSS and OEM. OdysseyVK does not put it in
+- **A game with an anticheat**: the layer inside the game is the same one for Native, DLSS and OEM. SpatialHub does not put it in
   the games where it recognises an anticheat.
 
 ## With MAKO, vkDaedalus and MangoHud (since 1.15)
 
-- MAKO's frame generation works alongside the OdysseyVK layer when it is enabled with `ENABLE_MAKO=1` or through
-  `vkdaedalus-run`. The OdysseyVK layer sits above MAKO, so it sees the game's real frames. **Don't use
-  `mako-launch`**: it sets `VK_IMPLICIT_LAYER_PATH` to MAKO's own folder, which leaves out the OdysseyVK layer (and
+- MAKO's frame generation works alongside the SpatialHub layer when it is enabled with `ENABLE_MAKO=1` or through
+  `vkdaedalus-run`. The SpatialHub layer sits above MAKO, so it sees the game's real frames. **Don't use
+  `mako-launch`**: it sets `VK_IMPLICIT_LAYER_PATH` to MAKO's own folder, which leaves out the SpatialHub layer (and
   Neural Forge).
 - Since 1.69, touching the right edge of the screen with the mouse (0.1 s on it; 0.35 s with a monitor on that side, so
   that crossing to it does not count) brings out the frame generation menu as a vertical panel there, and it hides when
@@ -265,24 +263,24 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   Lossless Scaling's, or MAKO FG, MAKO's own), x2 to x4, flow and performance mode (by hand again since 1.48). Since 1.49 it is off in every game until you turn it on
   there, and each game remembers it (`~/.config/spatialhub/generacion-juegos`). It is written into the game's
   `[[profile]]` in MAKO's `conf.toml` (backed up, checked with `mako-cli validate`). Changes apply on the fly; a model
-  switch applies when the game is reopened. MAKO generates below the OdysseyVK layer, in the game: the layer still
+  switch applies when the game is reopened. MAKO generates below the SpatialHub layer, in the game: the layer still
   sees only real frames. There is no card choice: MAKO doesn't generate on another card than the game's.
 - MAKO FG needs `mako-fg-host`, which MAKO only looks for in `$MAKO_FG_HOST` or next to its own library
   (`/usr/lib/mako-fg/`); a MAKO built from source lacks it. *Install MAKO FG* (in that menu, and under `ENABLE_MAKO`
-  in Integrations) or `odysseyvk mako instalar` downloads MAKO FG V1.24 from Hugging Face (19 MB, pinned revision,
+  in Integrations) or `spatialhub mako install` downloads MAKO FG V1.24 from Hugging Face (19 MB, pinned revision,
   every file SHA-256 checked, nothing replaced until all of it checks out) into `~/.local/share/odysseyvk/mako-fg`
   without root, and Integrations adds `MAKO_FG_HOST=` to the Steam line of games with `ENABLE_MAKO=1` (written once
-  Steam is closed; not added if MAKO has its own or the game sets one by hand). `odysseyvk mako estado` shows what is
-  found; `odysseyvk mako quitar` removes it. MAKO FG is licensed CC BY-NC 4.0 (non-commercial).
+  Steam is closed; not added if MAKO has its own or the game sets one by hand). `spatialhub mako status` shows what is
+  found; `spatialhub mako remove` removes it. MAKO FG is licensed CC BY-NC 4.0 (non-commercial).
 - Real vs generated frames: `ODYSSEYVK_CONTAR_MAKO=1` (Integrations adds it with `ODYSSEYVK=1` and `ENABLE_MAKO=1`)
-  enables the meta-layer `VK_LAYER_odysseyvk_mako_contado` = [OdysseyVK layer, MAKO, `VK_LAYER_odysseyvk_contador`].
-  The OdysseyVK layer counts the game's presents above MAKO and the counter counts what MAKO presents below it, in
+  enables the meta-layer `VK_LAYER_odysseyvk_mako_contado` = [SpatialHub layer, MAKO, `VK_LAYER_odysseyvk_contador`].
+  The SpatialHub layer counts the game's presents above MAKO and the counter counts what MAKO presents below it, in
   `/dev/shm/odysseyvk-fg-<pid>`; the FPS box shows *Real* and *Generated*. Same idea as vkDaedalus's present counter.
   Integrations doesn't add it to games with Neural Forge: the meta-layer would pull MAKO above Neural Forge (implicit
   layers load in discovery order, closest to the game first), and Neural Forge would then run its model on generated frames too.
-  `install.sh` puts the counter in `~/.local/share/vulkan/explicit_layer.d` and the meta-layer next to the OdysseyVK
+  `install.sh` puts the counter in `~/.local/share/vulkan/explicit_layer.d` and the meta-layer next to the SpatialHub
   layer's manifest. `ODYSSEYVK_NO_CONTAR=1` turns it off.
-- Since 1.18, Integrations puts `odysseyvk juego` before `%command%` in games with Neural Forge. It runs the game and
+- Integrations puts `spatialhub game` before `%command%` in games with Neural Forge. The wrapper introduced in 1.18 used `odysseyvk juego`, which remains supported. It runs the game and
   waits; if the kernel log (`journalctl -k`) shows an `NVRM: Xid` for one of the game's processes (those with its
   `SteamAppId`) while it ran, it writes `~/.local/state/odysseyvk/nf-apagado-<appid>`, shows a notice and starts the
   game once more with `NEURAL_FORGE_DISABLE=1`. While that file exists the game starts without Neural Forge; turning
@@ -305,22 +303,22 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   the 3D depth map (R8G8, 255 = near) stretched into a 16-bit image, with `RESHADE_DEPTH_INPUT_IS_REVERSED=1` and
   `RESHADE_DEPTH_LINEARIZATION_FAR_PLANE=1.0`. Settings: `~/.config/spatialhub/effects/all.conf` and `<appid>.conf`
   (vkBasalt syntax plus `puestos = si|no`); folder: `efectos_carpeta` in serve.conf or `~/.config/vkdaedalus/reshade`.
-  Not supported: compute passes, 3D textures, stencil. Tests: `odysseyvk efectos compilar NAME`, `odysseyvk ctl
+  Not supported: compute passes, 3D textures, stencil. Tests: `spatialhub effects compilar NAME`, `spatialhub ctl
   efectos IN.png OUT.png [--prof DEPTH.png] [NAME...]`, and `ODYSSEYVK_EFECTOS_JUEGO=APPID|todos` to force a game's
   effects in a test viewer. If vkDaedalus also runs effects in the game, they apply twice.
-- Public shader sources: `odysseyvk efectos fuentes [ID...]` asks GitHub for each repository's tree
+- Public shader sources: `spatialhub effects fuentes [ID...]` asks GitHub for each repository's tree
   (`api.github.com/repos/OWNER/REPO/git/trees/HEAD?recursive=1`, one request each) and compares every file's git blob SHA-1
   with the files under the ReShade folder's `Shaders/` and `Textures/`; the result goes to `~/.local/state/odysseyvk/efectos-fuentes`.
-  `odysseyvk efectos bajar ID` downloads only new files from `raw.githubusercontent.com`, checks each SHA-1 and never
+  `spatialhub effects bajar ID` downloads only new files from `raw.githubusercontent.com`, checks each SHA-1 and never
   replaces an existing file: anything named like a file you already have (same path or elsewhere) is skipped. Downloaded
-  files are listed in `~/.local/state/odysseyvk/efectos-bajados`; `odysseyvk efectos limpiar` (also run after every
+  files are listed in `~/.local/state/odysseyvk/efectos-bajados`; `spatialhub effects limpiar` (also run after every
   download and check) deletes the ones that later duplicate another file by content or name, newest first, never your own.
   `ODYSSEYVK_EFECTOS_API` / `ODYSSEYVK_EFECTOS_RAW` point both at fixtures for testing.
 - Only one overlay in front at a time:
-  - while the vkDaedalus menu is open (End), the OdysseyVK pill steps aside and the 3D goes flat, so the menu
+  - while the vkDaedalus menu is open (End), the SpatialHub pill steps aside and the 3D goes flat, so the menu
     reads right. Its state is read from the file vkDaedalus's input hook keeps in `$XDG_RUNTIME_DIR`, so it needs
     a Wine game started with `vkdaedalus-run`;
-  - if MangoHud or the vkDaedalus HUD shows FPS, OdysseyVK's FPS box doesn't;
+  - if MangoHud or the vkDaedalus HUD shows FPS, SpatialHub's FPS box doesn't;
   - the corner where MangoHud (its `position`) or the vkDaedalus HUD (top left) draws goes to the screen plane, like
     the game's own HUD.
 
@@ -352,7 +350,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `cursor_3d` | `si` | the hub's own cursor, big and woven in 3D (since 1.58); `no` = the theme's; `mando` = the controller's round one (since 2.0; not woven) |
 | `mando` | `si` | since 1.98, the controller's central button opens the hub over a game or a video (see *Controller*); `no` = not |
 | `mando_confirmar` | `abajo` | since 1.98, which button chooses: `abajo` = A, `derecha` = B (the Nintendo way), and the other one goes back |
-| `guia_a_steam` | `no` | since 1.98, the controller's central button is the hub's: whenever Steam is closed the service keeps Steam's *Guide Button Focuses Steam* off (`Controller_CheckGuideButton` in `localconfig.vdf`, with a copy in `~/.local/state/odysseyvk/steam/`); `si` (or `mando = no`) gives it back to Steam. With no session the service opens the hub (the panel with the controller) on that button. `odysseyvk integraciones guia [hub\|steam]` does it now |
+| `guia_a_steam` | `no` | since 1.98, the controller's central button is the hub's: whenever Steam is closed the service keeps Steam's *Guide Button Focuses Steam* off (`Controller_CheckGuideButton` in `localconfig.vdf`, with a copy in `~/.local/state/odysseyvk/steam/`); `si` (or `mando = no`) gives it back to Steam. With no session the service opens the hub (the panel with the controller) on that button. `spatialhub integrations guide [hub\|steam]` does it now |
 | `mando_raton` | `si` | since 2.0, with no game in front the controller is the desktop's mouse (see *On the desktop*); `no` = not |
 | `mando_columna` | `si` | since 2.0, the column of the controller's buttons at the right edge (8 s, and `X` again); `no` = not |
 | `teclado_lugar` | `abajo` | since 2.0, where the on-screen keyboard goes: `abajo` = at the foot, the window moves up; `campo` = next to the text field (it depends on the cursor's rectangle each program gives) |
@@ -376,16 +374,16 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 
 - **`doctor` doesn't see lens / scaler / camera** → replug the monitor's USB-B cable. Never
   `udevadm trigger` on it.
-- **A ghost or a double image** → update to 1.63 first. If it is still there, `odysseyvk screentest bars` and [SCREEN-TEST.md](SCREEN-TEST.md).
+- **A ghost or a double image** → update to 1.63 first. If it is still there, `spatialhub screentest bars` and [SCREEN-TEST.md](SCREEN-TEST.md).
 - **Vertical fine stripes all over** → the lens pitch of your unit: tune `rampa_x` / `rampa_y`
   with the one-eye pattern (`b` key in the viewer); the procedure is in MANUAL.md ("Calibrating the pitch against the lens").
 - **Ghosting** → lower `crosstalk_base` and `relieve` in the panel; check the IR camera is tracking.
 - **Browser video freezes under the viewer** → Firefox/Zen: `about:config` →
   `gfx.vsync.compositor.unobserve-count = 0`; Chrome: `--disable-gpu-vsync`.
-- **Monitor stays rotated / scaled after a crash** → `odysseyvk ctl panel restore`.
-- **A new version works worse than the one before** → `odysseyvk rollback` lists the last two installed versions
-  (kept automatically on each install) and `odysseyvk rollback 1` brings one back (`volver` up to 1.22); the panel's "Report a problem" page
+- **Monitor stays rotated / scaled after a crash** → `spatialhub ctl panel restore`.
+- **A new version works worse than the one before** → `spatialhub rollback` lists the last two installed versions
+  (kept automatically on each install) and `spatialhub rollback 1` brings one back (`volver` up to 1.22); the panel's "Report a problem" page
   has the same buttons.
-- **No depth, video stays flat** → the network is missing: `odysseyvk ctl net download`.
+- **No depth, video stays flat** → the network is missing: `spatialhub ctl net download`.
 - Logs: `journalctl --user -u odysseyvk-serve -f`; the update log is
   `~/.local/state/odysseyvk/actualizar.log`.

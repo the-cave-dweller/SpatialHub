@@ -2,7 +2,7 @@
 """Measures where the 3D's vertical bands come from, with the viewer's dumps.
 
 Use:
-    odysseyvk capture3d ... --dump /tmp/chk --volcado-seguir     # or `volcado = /tmp/chk` in serve.conf
+    spatialhub capture3d ... --dump /tmp/chk --volcado-seguir     # or `volcado = /tmp/chk` in serve.conf
     python3 tools/mide_franjas.py /tmp/chk
 
 It looks at three things and compares them:

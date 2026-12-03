@@ -1222,7 +1222,7 @@ static int cmdEdgeSync(int argc, char **argv) {
   }
   const bool encender = que == "on" || que == "encender" || que == "si";
   if (!encender && que != "off" && que != "apagar" && que != "no") {
-    std::printf("usage: odysseyvk ctl edgesync [on|off|estado] [--dev /dev/i2c-N] [--sin-guardar]\n");
+    std::printf("usage: spatialhub ctl edgesync [on|off|estado] [--dev /dev/i2c-N] [--sin-guardar]\n");
     return 2;
   }
   std::string hecho;
@@ -1309,8 +1309,11 @@ static bool pickWindow(int argc, char **argv, std::string &uuid, WindowInfo &win
     return false;
   }
   wm.settle();
-  if (!wm.fullscreenCandidate(win, {})) {
-    std::fprintf(stderr, "no hay ventana a pantalla completa (usa --uuid con `ctl windows`)\n");
+  std::vector<std::string> ownAppIds;
+  for (const auto &window : wm.windows())
+    if (hubidentity::isAppId(window.appId)) ownAppIds.push_back(window.appId);
+  if (!wm.fullscreenCandidate(win, ownAppIds)) {
+    std::fprintf(stderr, "No fullscreen window found. List windows with `spatialhub ctl windows` and pass --uuid.\n");
     return false;
   }
   uuid = win.uuid;
@@ -1415,7 +1418,10 @@ static int cmdCaptureGl(int argc, char **argv) {
   glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
   glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
   glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-  GLFWwindow *winGl = glfwCreateWindow(320, 240, "odysseyvk-gl", nullptr, nullptr);
+#ifdef GLFW_WAYLAND_APP_ID
+  glfwWindowHintString(GLFW_WAYLAND_APP_ID, hubidentity::kAppId);
+#endif
+  GLFWwindow *winGl = glfwCreateWindow(320, 240, "SpatialHub OpenGL diagnostics", nullptr, nullptr);
   if (!winGl) {
     std::fprintf(stderr, "no se pudo crear el contexto OpenGL\n");
     glfwTerminate();
@@ -2052,7 +2058,7 @@ static int cmdBarra(int argc, char **argv) {
     else if (!a.empty() && a[0] != '-') fotos.push_back(a);
   }
   if (fotos.empty()) {
-    std::fprintf(stderr, "uso: odysseyvk barra-detect [--filas] CUADRO.png [OTRO.png ...]\n");
+    std::fprintf(stderr, "usage: spatialhub player-bar-detect [--filas] FRAME.png [OTHER.png ...]\n");
     return 2;
   }
   DetectorBarra detector;
@@ -2190,13 +2196,13 @@ static int cmdPlanos(int argc, char **argv) {
     else if (a == "--out" && i + 1 < argc) out = argv[++i];
     else if (a == "--hist") hist = true;
     else if (a == "--ayuda" || a == "-h") {
-      std::printf("odysseyvk planos mapa.pgm [mapa2.pgm ...] [--dureza 0,6] [--muestras 1] "
+      std::printf("spatialhub planos MAP.pgm [MAP2.pgm ...] [--dureza 0,6] [--muestras 1] "
                   "[--out lamina.pgm] [--hist]\n");
       return 0;
     } else ficheros.push_back(a);
   }
   if (ficheros.empty()) {
-    std::fprintf(stderr, "uso: odysseyvk planos mapa.pgm [mapa2.pgm ...] [--dureza 0,6] [--muestras 1] "
+    std::fprintf(stderr, "usage: spatialhub planos MAP.pgm [MAP2.pgm ...] [--dureza 0,6] [--muestras 1] "
                          "[--out lamina.pgm] [--hist]\n");
     return 2;
   }
@@ -2328,7 +2334,7 @@ static void avisoEscritorio(const std::string &titulo, const std::string &cuerpo
   if (p == 0) {
     /* (v1.18) with the current name: SpatialHub, or ShaderHub on a machine without a 3D monitor (marca.h) */
     const bool sin = marca::equipoSin3D();
-    ::execlp("notify-send", "notify-send", "-a", marca::nombre(sin), "-i", "odysseyvk", marca::pon(titulo, sin).c_str(),
+    ::execlp("notify-send", "notify-send", "-a", marca::nombre(sin), "-i", hubidentity::kAppId, marca::pon(titulo, sin).c_str(),
              marca::pon(cuerpo, sin).c_str(), (char *)nullptr);
     ::_exit(127);
   }
@@ -2387,7 +2393,7 @@ void nombresDelJuego(const std::string &appid, std::set<std::string> &nombres) {
     std::string comm;
     if (readSmallFile(base + "/comm", comm)) {
       comm = strTrim(comm);
-      if (!comm.empty()) nombres.insert(comm);
+      if (!comm.empty() && !hubidentity::isProcessName(comm)) nombres.insert(comm);
     }
   }
   ::closedir(d);
@@ -2506,14 +2512,14 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   if (mako::instalado() && !appid.empty()) {
     const std::string exe = exeFg;
     std::string errP;
-    if (x0 && fgmem::provision(exe, &errP)) std::fprintf(stderr, "[odysseyvk] game %s (%s): its MAKO profile is ready, in x0\n", appid.c_str(), exe.c_str());
-    else if (!errP.empty()) std::fprintf(stderr, "[odysseyvk] game %s (%s): MAKO did not take its profile: %s\n", appid.c_str(), exe.c_str(), errP.c_str());
+    if (x0 && fgmem::provision(exe, &errP)) std::fprintf(stderr, "[spatialhub] Game %s (%s): its MAKO profile is ready, in x0\n", appid.c_str(), exe.c_str());
+    else if (!errP.empty()) std::fprintf(stderr, "[spatialhub] Game %s (%s): MAKO did not take its profile: %s\n", appid.c_str(), exe.c_str(), errP.c_str());
     const fgmem::Applied a = fgmem::apply(exe);
     if (a.changed)
-      std::fprintf(stderr, "[odysseyvk] game %s (%s): frame generation %s, %s\n", appid.c_str(), exe.c_str(), a.on ? "on" : "off",
+      std::fprintf(stderr, "[spatialhub] Game %s (%s): frame generation %s, %s\n", appid.c_str(), exe.c_str(), a.on ? "on" : "off",
                    a.choice < 0 ? "nothing was chosen in it and off is the default" : "as it was left");
     else if (!a.err.empty())
-      std::fprintf(stderr, "[odysseyvk] game %s (%s): MAKO did not take the frame generation it was left with: %s\n", appid.c_str(), exe.c_str(), a.err.c_str());
+      std::fprintf(stderr, "[spatialhub] Game %s (%s): MAKO did not take the frame generation it was left with: %s\n", appid.c_str(), exe.c_str(), a.err.c_str());
   }
   /* gamescope's WSI layer, off (integ::linea's business), unless the game's other variables say something about it or it
      goes with gamescope's HDR, which needs it (then it goes with __NV_DISABLE_EXPLICIT_SYNC=1). (v1.26) That is looked at
@@ -2527,12 +2533,12 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     const integ::Ajustes a = integ::efectivo(e, appid);
     const auto de = [&](const char *k) { const auto it = a.find(k); return it == a.end() ? std::string() : it->second; };
     if (de("otros").find("GAMESCOPE_WSI=") != std::string::npos) {
-      std::fprintf(stderr, "[odysseyvk] dentro de gamescope: sus demas variables ya dicen algo de la capa WSI, no se toca\n");
+      std::fprintf(stderr, "[spatialhub] Gamescope: keeping the WSI settings from the launch options\n");
     } else if (de("hdr_gamescope") == "1") {
-      std::fprintf(stderr, "[odysseyvk] dentro de gamescope con su HDR: el juego va con __NV_DISABLE_EXPLICIT_SYNC=1\n");
+      std::fprintf(stderr, "[spatialhub] Gamescope HDR: launching the game with __NV_DISABLE_EXPLICIT_SYNC=1\n");
       ::setenv("__NV_DISABLE_EXPLICIT_SYNC", "1", 1);
     } else {
-      std::fprintf(stderr, "[odysseyvk] dentro de gamescope: el juego va con DISABLE_GAMESCOPE_WSI=1\n");
+      std::fprintf(stderr, "[spatialhub] Gamescope: launching the game with DISABLE_GAMESCOPE_WSI=1\n");
       ::setenv("DISABLE_GAMESCOPE_WSI", "1", 1);
     }
   }
@@ -2552,7 +2558,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
           if ((long)p.ancho * p.alto > (long)out.w * out.h) out = {p.ancho, p.alto}, where = p.conector;
       }
       if (out.valid() && aspect::fit(g, display, out.w, out.h, aspect::of(appid), &now, true) == 1) {
-        std::fprintf(stderr, "[odysseyvk] game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
+        std::fprintf(stderr, "[spatialhub] Game %s goes to %s (%dx%d): gamescope gives it %dx%d\n", appid.c_str(), where.c_str(), out.w, out.h, now.w, now.h);
         for (int k = 0; k < 30 && gsmode::get(display) != now; k++) ::usleep(50000);   /* it takes a moment: a fast game would still see the earlier size */
       }
     }
@@ -2574,14 +2580,14 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     }
     if (lsfg) {
       if (!std::getenv("VKD3D_SWAPCHAIN_PRESENT_MODE")) ::setenv("VKD3D_SWAPCHAIN_PRESENT_MODE", "MAILBOX", 1);
-      std::fprintf(stderr, "[odysseyvk] el juego %s genera con LSFG: va con VKD3D_SWAPCHAIN_PRESENT_MODE=%s y sin FIFO forzado\n", appid.c_str(),
+      std::fprintf(stderr, "[spatialhub] Game %s uses LSFG with VKD3D_SWAPCHAIN_PRESENT_MODE=%s and no forced FIFO\n", appid.c_str(),
                    std::getenv("VKD3D_SWAPCHAIN_PRESENT_MODE"));
       ::unsetenv("ODYSSEYVK_FIFO");
       if (n >= 10) ::setenv("ODYSSEYVK_FPS", std::to_string(n).c_str(), 1);
       else ::unsetenv("ODYSSEYVK_FPS");
     } else if (n >= 10 || v == "pantalla") {
-      std::fprintf(stderr, "[odysseyvk] el juego %s presenta sincronizado con su pantalla (FIFO)%s\n", appid.c_str(),
-                   n >= 10 ? (", limitado a " + std::to_string(n) + " cuadros por segundo").c_str() : "");
+      std::fprintf(stderr, "[spatialhub] Game %s presents in sync with its display (FIFO)%s\n", appid.c_str(),
+                   n >= 10 ? (", capped at " + std::to_string(n) + " frames per second").c_str() : "");
       ::setenv("ODYSSEYVK_FIFO", "1", 1);
       if (n >= 10) ::setenv("ODYSSEYVK_FPS", std::to_string(n).c_str(), 1);
       else ::unsetenv("ODYSSEYVK_FPS");
@@ -2609,12 +2615,12 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       }
       ::unsetenv("ODYSSEYVK_FPS");
       if (es43 || para43 || (hz > 10.0 && hz < 100.0)) {
-        std::fprintf(stderr, "[odysseyvk] el juego %s va a un CRT (%s%s%s): presenta sincronizado con su refresco (FIFO)\n", appid.c_str(),
-                     cual.empty() ? "" : (cual + ", ").c_str(), es43 ? "de 4:3" : para43 ? "gamescope en 16:10 para la de 4:3" : "",
+        std::fprintf(stderr, "[spatialhub] Game %s presents in sync with the CRT (%s%s%s) using FIFO\n", appid.c_str(),
+                     cual.empty() ? "" : (cual + ", ").c_str(), es43 ? "4:3" : para43 ? "16:10 Gamescope on a 4:3 display" : "",
                      hz > 10.0 ? ((es43 || para43 ? ", " : "") + std::to_string((int)std::lround(hz)) + " Hz").c_str() : "");
         ::setenv("ODYSSEYVK_FIFO", "1", 1);
       } else {
-        if (hz > 10.0) std::fprintf(stderr, "[odysseyvk] el juego %s va a %s, a %.0f Hz: presenta como el quiera\n", appid.c_str(), cual.c_str(), hz);
+        if (hz > 10.0) std::fprintf(stderr, "[spatialhub] Game %s uses its own present mode on %s at %.0f Hz\n", appid.c_str(), cual.c_str(), hz);
         ::unsetenv("ODYSSEYVK_FIFO");
       }
     }
@@ -2630,13 +2636,13 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     if (p.existe && p.escala) {
       std::string err;
       if (mako::fijar(exe, {{"scaling_enabled", "false"}}, &err))
-        std::fprintf(stderr, "[odysseyvk] dentro de gamescope: el reescalado de MAKO de %s, apagado (no van a la vez)\n", exe.c_str());
+        std::fprintf(stderr, "[spatialhub] Gamescope: disabled MAKO upscaling for %s\n", exe.c_str());
     }
   }
   const char *mk = std::getenv("ENABLE_MAKO");
   const bool puesto = mk && std::strcmp(mk, "1") == 0;
   if (quiere && !puesto) {
-    std::fprintf(stderr, "[odysseyvk] el juego %s va con MAKO (ENABLE_MAKO=1 puesto al lanzar)\n", appid.c_str());
+    std::fprintf(stderr, "[spatialhub] Game %s launches with MAKO (ENABLE_MAKO=1)\n", appid.c_str());
     ::setenv("ENABLE_MAKO", "1", 1);
     ::unsetenv("DISABLE_MAKO");
     if (!std::getenv("MAKO_FG_HOST"))
@@ -2645,7 +2651,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     if (oc && std::strcmp(oc, "1") == 0 && !(nf && std::strcmp(nf, "1") == 0)) ::setenv("ODYSSEYVK_CONTAR_MAKO", "1", 1);
     if (!std::getenv("DISABLE_LSFGVK") && mako::lsfgVkInstalado()) ::setenv("DISABLE_LSFGVK", "1", 1);
   } else if (!quiere && mk && *mk) {
-    std::fprintf(stderr, "[odysseyvk] dentro de gamescope y sin la generacion de cuadros encendida: el juego %s va sin MAKO\n", appid.c_str());
+    std::fprintf(stderr, "[spatialhub] Gamescope: game %s launches without MAKO while frame generation is off\n", appid.c_str());
     ::unsetenv("ENABLE_MAKO");
     ::unsetenv("ODYSSEYVK_CONTAR_MAKO");
     ::setenv("DISABLE_MAKO", "1", 1);   /* its layer's disable_environment */
@@ -2655,7 +2661,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
 static int cmdJuego(int argc, char **argv) {
   int i0 = argc > 0 && std::strcmp(argv[0], "--") == 0 ? 1 : 0;
   if (argc - i0 <= 0) {
-    std::fprintf(stderr, "uso: odysseyvk juego [--] COMANDO...   (lo pone Integraciones delante de %%command%%)\n");
+    std::fprintf(stderr, "usage: spatialhub game [--] COMMAND ...\n");
     return 2;
   }
   std::vector<char *> orden(argv + i0, argv + argc);
@@ -2668,7 +2674,7 @@ static int cmdJuego(int argc, char **argv) {
   arreglarEntornoDelJuego(appid, orden.data());   /* (v1.25) gamescope and MAKO */
   if (!appid.empty() && fileExists(marcaNfApagado(appid))) {
     quitarNeuralForge();
-    std::fprintf(stderr, "[odysseyvk] Neural Forge apagado para el juego %s: se cayo con el (%s)\n", appid.c_str(),
+    std::fprintf(stderr, "[spatialhub] Neural Forge is disabled for game %s after an earlier crash (%s)\n", appid.c_str(),
                  marcaNfApagado(appid).c_str());
   }
   int rc = 0;
@@ -2698,11 +2704,11 @@ static int cmdJuego(int argc, char **argv) {
     if (xid.empty()) break;
     /* the card crashed with Neural Forge: off for this game and again */
     if (FILE *f = std::fopen(marcaNfApagado(appid).c_str(), "we")) {
-      std::fprintf(f, "# Neural Forge apagado para este juego por OdysseyVK: el juego se cayo con el (fallo de la tarjeta)\nhora = %ld\nxid = %s\n",
+      std::fprintf(f, "# SpatialHub disabled Neural Forge for this game after a GPU crash\nhora = %ld\nxid = %s\n",
                    (long)::time(nullptr), xid.c_str());
       std::fclose(f);
     }
-    std::fprintf(stderr, "[odysseyvk] el juego %s se cayo con Neural Forge (%s): se vuelve a abrir sin el\n", appid.c_str(), xid.c_str());
+    std::fprintf(stderr, "[spatialhub] Game %s crashed with Neural Forge (%s). Restarting it with Neural Forge disabled\n", appid.c_str(), xid.c_str());
     avisoPropio(idioma::tr("El juego se cerró con Neural Forge"),
                 {idioma::tr("La tarjeta dio un fallo (Xid). Se vuelve a abrir sin Neural Forge; en Integraciones se puede volver a poner.")}, 0);
     quitarNeuralForge();
@@ -2754,7 +2760,7 @@ static int cmdService(int argc, char **argv) {
     std::printf("enabled   %s\n", service::enabled() ? "yes" : "no");
     return service::active() ? 0 : 3;
   }
-  std::fprintf(stderr, "odysseyvk service status|start|stop|restart|enable|disable|log [-f]\n");
+  std::fprintf(stderr, "usage: spatialhub service status|start|stop|restart|enable|disable|log [-f]\n");
   return 2;
 }
 
@@ -2781,6 +2787,22 @@ static bool packageName(const std::string &p) {
   for (char c : p)
     if (!std::isalnum((unsigned char)c) && c != '-' && c != '_' && c != '.' && c != '+') return false;
   return true;
+}
+
+static bool writeWorkshopFallback(const std::string &path) {
+  // Replace the optional Qt executable in the extracted package. Its command alias keeps pointing at this file.
+  std::error_code error;
+  if (std::filesystem::symlink_status(path, error).type() != std::filesystem::file_type::regular) return false;
+  std::ofstream script(path, std::ios::trunc);
+  script << R"sh(#!/bin/sh
+bin=${0%/*}
+if [ -x "$bin/spatialhub" ]; then
+    exec "$bin/spatialhub" settings "$@"
+fi
+exec "$bin/odysseyvk" ajustes "$@"
+)sh";
+  script.close();
+  return script.good() && ::access(path.c_str(), X_OK) == 0;
 }
 
 static std::string prebuiltPackage(const std::string &fuente, std::string *why, std::vector<std::string> *install = nullptr) {
@@ -2842,10 +2864,9 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
     words >> program;
     while (words >> lib)
       if (known.find("\t" + lib + " ") == std::string::npos) {
-        /* the Qt settings window is optional, as when building without Qt6: the package goes without it */
-        if (program.size() > 18 && program.compare(program.size() - 18, 18, "/odysseyvk-ajustes") == 0) {
-          std::remove((out + "/raiz" + program).c_str());
-          std::printf("[actualizar] the package goes without %s (%s is not on this computer)\n", program.c_str(), lib.c_str());
+        if (hubidentity::isWorkshop(hubidentity::basename(program))) {
+          if (!writeWorkshopFallback(out + "/raiz" + program)) return no("could not prepare the workshop launcher");
+          std::printf("[actualizar] the workshop opens the settings hub (%s is unavailable)\n", lib.c_str());
           break;
         }
         const auto f = from.find(lib);
@@ -2870,8 +2891,9 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
     *install = wanted;
   }
   std::string answer;   /* (with libraries still to install it cannot start yet: what the loader knows was checked above) */
-  if (wanted.empty() && (runCapture(comilla(out + "/raiz" + prefix + "/bin/odysseyvk") + " --version 2>&1", answer) != 0 || answer.find(version) == std::string::npos))
-    return no("its odysseyvk does not start here: " + strTrim(answer));
+  const std::string mainProgram = hubidentity::mainProgramIn(out + "/raiz" + prefix + "/bin");
+  if (wanted.empty() && (runCapture(comilla(mainProgram) + " --version 2>&1", answer) != 0 || answer.find(version) == std::string::npos))
+    return no("the packaged SpatialHub command does not start here: " + strTrim(answer));
   return out;
 }
 
@@ -3091,7 +3113,7 @@ static int cmdVolver(int argc, char **argv) {
   bool forzar = false;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
-    if (a == "--forzar") forzar = true;
+    if (a == "--forzar" || a == "--force") forzar = true;
     else if (a == "--apuntar") {   /* workshop: what the service does after a 3D of one minute */
       versiones::apuntarFuncionaba(rutaEstadoOdyssey("funcionaba"));
       return 0;
@@ -3103,24 +3125,24 @@ static int cmdVolver(int argc, char **argv) {
   }
   const std::vector<versiones::Guardada> v = versiones::lista();
   if (v.empty()) {
-    std::printf("no hay ninguna version anterior guardada (se guardan al instalar encima, desde la 1.18)\n");
+    std::printf("No saved versions are available. Upgrades save the previous version.\n");
     return cual > 0 ? 1 : 0;
   }
   if (cual <= 0) {
-    std::printf("instalada: OdysseyVK %s\n", ODYSSEYVK_VERSION);
+    std::printf("Installed: SpatialHub %s\n", ODYSSEYVK_VERSION);
     for (size_t k = 0; k < v.size(); k++)
-      std::printf("  %zu  OdysseyVK %s · guardada el %s · %s\n", k + 1, v[k].version.c_str(), v[k].fecha.c_str(),
-                  v[k].funcionaba ? "funcionaba" : "no llego a usarse un minuto en 3D");
-    std::printf("para volver a una:  odysseyvk rollback 1\n");
+      std::printf("  %zu  SpatialHub %s · saved on %s · %s\n", k + 1, v[k].version.c_str(), v[k].fecha.c_str(),
+                  v[k].funcionaba ? "verified" : "no recorded one-minute 3D session");
+    std::printf("To restore a version, run spatialhub rollback 1\n");
     return 0;
   }
   if ((size_t)cual > v.size()) {
-    std::fprintf(stderr, "solo hay %zu guardadas\n", v.size());
+    std::fprintf(stderr, "Only %zu saved versions are available\n", v.size());
     return 2;
   }
   const versiones::Guardada &g = v[(size_t)cual - 1];
   if (!g.funcionaba && !forzar) {
-    std::fprintf(stderr, "OdysseyVK %s (%s) no llego a usarse un minuto en 3D: no consta que funcionara. Con --forzar vuelve igual.\n",
+    std::fprintf(stderr, "SpatialHub %s (%s) has no recorded one-minute 3D session. Use --force to restore it anyway.\n",
                  g.version.c_str(), g.fecha.c_str());
     return 3;
   }
@@ -3129,7 +3151,7 @@ static int cmdVolver(int argc, char **argv) {
                             versiones::comillas(versiones::prefijo()) + " " + versiones::comillas(g.carpeta);
   const int rc = std::system(orden.c_str());
   if (rc != 0) {
-    std::fprintf(stderr, "no se pudo volver (%d)\n", rc);
+    std::fprintf(stderr, "Could not restore the saved version (%d)\n", rc);
     return 1;
   }
   /* so that the automatic one does not reinstall by itself the version just left */
@@ -3141,7 +3163,7 @@ static int cmdVolver(int argc, char **argv) {
     service::restart();
     avisoEscritorio(idioma::tr("OdysseyVK volvió a una versión anterior"), idioma::trf("Ahora corre la {} ({}).", {g.version, g.fecha}));
   }
-  std::printf("de vuelta OdysseyVK %s (%s)\n", g.version.c_str(), g.fecha.c_str());
+  std::printf("Restored SpatialHub %s (%s)\n", g.version.c_str(), g.fecha.c_str());
   return 0;
 }
 
@@ -3181,11 +3203,11 @@ static int cmdDesinstalar(int argc, char **argv) {
   }
   const std::map<std::string, std::string> lines = integ::linesWithoutUs(all);
   if (!lines.empty()) {
-    std::printf("[uninstall] %zu Steam launch lines carry something of OdysseyVK%s\n", lines.size(), all ? " or MAKO" : "");
+    std::printf("[uninstall] %zu Steam launch lines use SpatialHub%s\n", lines.size(), all ? " or MAKO" : "");
     if (dry) {
       for (const auto &[id, line] : lines) std::printf("  %s  %s\n", id.c_str(), line.empty() ? "(nothing)" : line.c_str());
     } else if (integ::steamAbierto() && !force) {
-      std::fprintf(stderr, "[uninstall] close Steam first: its launch lines go through `odysseyvk`, and without it those games do not start (--force to go on)\n");
+      std::fprintf(stderr, "[uninstall] close Steam first: its launch options use SpatialHub. Those games need it to start (--force to continue)\n");
       avisoEscritorio(idioma::tr("Cierra Steam antes de desinstalar"), idioma::tr("Las opciones de lanzamiento de tus juegos pasan por OdysseyVK y sin él no arrancarían: con Steam cerrado se limpian solas."));
       return 3;
     } else {
@@ -3226,7 +3248,7 @@ static int cmdDesinstalar(int argc, char **argv) {
   const std::string casa = home ? home : "/tmp";
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
-  std::string bin = n > 0 ? std::string(propio, (size_t)n) : std::string("/usr/local/bin/odysseyvk");
+  std::string bin = n > 0 ? std::string(propio, (size_t)n) : std::string("/usr/local/bin/spatialhub");
   const std::string bindir = bin.substr(0, bin.rfind('/'));
   const std::string prefijo = bindir.substr(0, bindir.rfind('/'));
   avisoEscritorio(idioma::tr("Desinstalando OdysseyVK"), idioma::tr("Se pide tu clave para quitar el programa del sistema."));
@@ -3238,8 +3260,9 @@ static int cmdDesinstalar(int argc, char **argv) {
 #endif
   const std::string conf = std::string(std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : (casa + "/.config"));
   const std::string datos = std::string(std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : (casa + "/.local/share"));
-  std::system(("rm -f " + comilla(datos + "/applications/odysseyvk.desktop") + " " + comilla(datos + "/applications/odysseyvk-play.desktop") +
-               "; rm -f " + comilla(datos) + "/icons/hicolor/*/apps/odysseyvk.png").c_str());
+  std::system(("rm -f " + comilla(datos + "/applications/spatialhub.desktop") + " " + comilla(datos + "/applications/odysseyvk.desktop") +
+               " " + comilla(datos + "/applications/odysseyvk-play.desktop") +
+               "; rm -f " + comilla(datos) + "/icons/hicolor/*/apps/odysseyvk.png " + comilla(datos) + "/icons/hicolor/*/apps/spatialhub.png").c_str());
   std::system(("rm -rf " + comilla(datos + "/odysseyvk/models") + " " + comilla(datos + "/odysseyvk/modelos") + " " +
                comilla(datos + "/odysseyvk/fuente")).c_str());   /* (v1.16) models; modelos in case it was left */
   /* DLSS's depth Vulkan layer (v1.13): its manifest; the library goes with the root part */
@@ -3283,22 +3306,21 @@ static int cmdMapa(int argc, char **argv) {
     else if (a == "--red" && i + 1 < argc) gpu = std::max(0, std::atoi(argv[++i]));
     else if (a == "--sueltas") sueltas = true;
     else if (a == "--ayuda" || a == "-h") {
-      std::printf("odysseyvk mapa foto.png [foto2.png ...] [--modelo F.onnx] [--red 0] [--sueltas]\n"
-                  "  sin --sueltas las fotos se tratan como cuadros SEGUIDOS de un video (el mapa se suaviza\n"
-                  "  en el tiempo); con --sueltas cada una se mide por separado\n");
+      std::printf("spatialhub depthmap IMAGE.png [IMAGE2.png ...] [--model MODEL.onnx] [--red 0] [--sueltas]\n"
+                  "  Images are treated as consecutive video frames. Use --sueltas to measure them separately.\n");
       return 0;
     } else ficheros.push_back(a);
   }
   if (ficheros.empty()) {
-    std::fprintf(stderr, "uso: odysseyvk mapa foto.png [foto2.png ...] [--modelo F.onnx] [--red 0]\n");
+    std::fprintf(stderr, "usage: spatialhub depthmap IMAGE.png [IMAGE2.png ...] [--model MODEL.onnx] [--red 0]\n");
     return 2;
   }
   DepthNet net;
   std::string err;
   char bufTmp[128];
   if (!net.init(modelo, &err, gpu)) {
-    std::fprintf(stderr, "no se pudo abrir la red: %s\n", err.c_str());
-    std::fprintf(stderr, "(las .onnx viven en ~/.local/share/odysseyvk/models/)\n");
+    std::fprintf(stderr, "Could not open the depth model: %s\n", err.c_str());
+    std::fprintf(stderr, "Model files are stored in ~/.local/share/odysseyvk/models/.\n");
     return 1;
   }
   /* the photos go by in a hurry: so that the smoothing does not notice. ODYSSEYVK_PASO_FIJO (seconds) says at what pace
@@ -3418,9 +3440,9 @@ static int cmdTexto(int argc, char **argv) {
     return 0;
   }
   if (foto.empty()) {
-    std::fprintf(stderr, "uso: odysseyvk texto-detect FOTO.ppm [--plano 0,45] [--celda 8] "
+    std::fprintf(stderr, "usage: spatialhub text-detect IMAGE.ppm [--plano 0,45] [--celda 8] "
                          "[--mapa MAPA.pgm] [--out ROTULOS.pgm]\n"
-                         "     odysseyvk texto-detect --secuencia A.ppm B.ppm ...   (con la memoria del apoyo)\n");
+                         "     spatialhub text-detect --secuencia A.ppm B.ppm ...   (keeps context between frames)\n");
     return 2;
   }
   int w = 0, h = 0;
@@ -3536,7 +3558,10 @@ static int cmdWeavePng(const ViewerOpts &o) {
   glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
   glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
   glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-  GLFWwindow *win = glfwCreateWindow(64, 64, "odysseyvk-weave", nullptr, nullptr);
+#ifdef GLFW_WAYLAND_APP_ID
+  glfwWindowHintString(GLFW_WAYLAND_APP_ID, hubidentity::kAppId);
+#endif
+  GLFWwindow *win = glfwCreateWindow(64, 64, "SpatialHub weave diagnostics", nullptr, nullptr);
   if (!win) {
     std::fprintf(stderr, "[error] no se pudo crear un contexto GL\n");
     glfwTerminate();
@@ -3858,8 +3883,7 @@ static int cmdEscritorio(int argc, char **argv) {
   if (uno == "estado" || uno == "status" || uno == "info") {
     const std::map<std::string, std::string> hub = ajuste::leerEstadoHub();
     if (hub.empty()) {
-      std::printf("el vigilante no ha escrito nada en %s: no hay `odysseyvk serve` corriendo, o es una\n"
-                  "version vieja que aun no cuenta lo suyo (instala la nueva con `make install`)\n",
+      std::printf("No watcher status in %s. Check that `spatialhub serve` is running.\n",
                   ajuste::rutaHub().c_str());
       return 1;
     }
@@ -3872,7 +3896,7 @@ static int cmdEscritorio(int argc, char **argv) {
                                    std::filesystem::file_time_type::clock::now() - mt).count();
       std::printf("  %-10s %lld segundos\n", "hace", viejos);
       if (viejos > 5)
-        std::printf("  (it is old: the service stopped; `odysseyvk service restart` starts it)\n");
+        std::printf("  (stale status: use `spatialhub service restart` to start the service)\n");
     }
     return 0;
   }
@@ -3880,7 +3904,7 @@ static int cmdEscritorio(int argc, char **argv) {
   if (uno == "poner" || uno == "montar" || uno == "1" || uno == "si") valor = 1.0;
   else if (uno == "quitar" || uno == "bajar" || uno == "0" || uno == "no") valor = 0.0;
   else {
-    std::printf("uso: odysseyvk ctl escritorio [poner|quitar|estado]\n");
+    std::printf("usage: spatialhub ctl escritorio [poner|quitar|estado]\n");
     return 2;
   }
   std::string err;
@@ -3914,7 +3938,7 @@ static int cmd3D(int argc, char **argv) {
   else if (uno == "encender" || uno == "poner" || uno == "1" || uno == "si" || uno == "on") valor = "encender";
   else if (uno == "alternar" || uno == "toggle") valor = "alternar";
   else {
-    std::printf("uso: odysseyvk ctl 3d [encender|apagar|alternar|estado]\n");
+    std::printf("usage: spatialhub ctl 3d [encender|apagar|alternar|estado]\n");
     return 2;
   }
   std::string err;
@@ -3951,7 +3975,7 @@ static int cmdLegado(int argc, char **argv) {
   else if (uno == "encender" || uno == "poner" || uno == "1" || uno == "si" || uno == "on") valor = "encender";
   else if (uno == "alternar" || uno == "toggle") valor = "alternar";
   else {
-    std::printf("uso: odysseyvk ctl legado [encender|apagar|alternar|estado]\n");
+    std::printf("usage: spatialhub ctl legado [encender|apagar|alternar|estado]\n");
     return 2;
   }
   std::string err;
@@ -4011,7 +4035,7 @@ static int cmdStores(int argc, char **argv) {
       std::fprintf(stderr, "could not sign in: %s\n", a < 0 ? "which store? epic, gog or amazon" : err.c_str());
       return 1;
     }
-    std::printf("signing in to %s in the background; `odysseyvk stores` says how it went\n", accounts::name(a));
+    std::printf("signing in to %s in the background; check progress with `spatialhub stores`\n", accounts::name(a));
     return 0;
   }
   if ((what == "install" || what == "uninstall") && argc > 1) {   /* (phase 2) `odysseyvk stores install epic:Sugar`, in the background */
@@ -4037,7 +4061,7 @@ static int cmdStores(int argc, char **argv) {
     return 2;
   }
   if (what != "list" && what != "ver") {
-    std::printf("usage: odysseyvk stores [list|write|refresh [STORE]|login-url STORE|signin STORE CODE|install ID|uninstall ID|cancel ID]   (STORE: epic, gog, amazon; ID: epic:Sugar...)\n");
+    std::printf("usage: spatialhub stores [list|write|refresh [STORE]|login-url STORE|signin STORE CODE|install ID|uninstall ID|cancel ID]   (STORE: epic, gog, amazon; ID: epic:Sugar...)\n");
     return 2;
   }
   for (int a = 0; a < accounts::kCount; a++) {
@@ -4070,7 +4094,12 @@ static int cmdStores(int argc, char **argv) {
    The FPS menu's and Integraciones' buttons do it (mako::lanzarInstalacion), and it can be done by hand */
 /* (v1.18) `odysseyvk efectos [lista|describir NOMBRE|compilar NOMBRE|ajustes [APPID]]`: the ReShade effects (efectos.h) */
 static int cmdEfectos(int argc, char **argv) {
-  const std::string que = argc > 0 ? argv[0] : "lista";
+  std::string que = argc > 0 ? argv[0] : "list";
+  static constexpr std::pair<const char *, const char *> commands[] = {
+      {"list", "lista"}, {"describe", "describir"}, {"compile", "compilar"}, {"settings", "ajustes"},
+      {"sources", "fuentes"}, {"download", "bajar"}, {"remove", "quitar"}, {"clean", "limpiar"}};
+  for (const auto &[command, legacy] : commands)
+    if (que == command) que = legacy;
   const auto disp = efectos::disponibles();
   if (que == "lista") {
     std::printf("carpeta: %s\n", efectos::carpeta().empty() ? "(ninguna)" : efectos::carpeta().c_str());
@@ -4145,7 +4174,7 @@ static int cmdEfectos(int argc, char **argv) {
     }
     return 0;
   }
-  std::fprintf(stderr, "uso: odysseyvk efectos [lista | describir NOMBRE | compilar NOMBRE | ajustes [APPID] | fuentes [ID...] | bajar ID | quitar ID | limpiar]\n");
+  std::fprintf(stderr, "usage: spatialhub effects [list | describe NAME | compile NAME | settings [APPID] | sources [ID ...] | download ID | remove ID | clean]\n");
   return 2;
 }
 
@@ -4155,7 +4184,7 @@ static int cmdEfectos(int argc, char **argv) {
    are not). It writes the output and how long it takes */
 static int cmdPruebaEfectos(int argc, char **argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "uso: odysseyvk ctl efectos ENTRADA.png SALIDA.png [--prof PROF.png] [--veces N] [EFECTO...]\n");
+    std::fprintf(stderr, "usage: spatialhub ctl efectos INPUT.png OUTPUT.png [--prof DEPTH.png] [--veces N] [EFFECT ...]\n");
     return 2;
   }
   const std::string entrada = argv[0], salida = argv[1];
@@ -4393,7 +4422,7 @@ static int cmdMako(int argc, char **argv) {
   const std::string sis = mako::hostSistema(), propio = mako::hostPropio(), juegos = mako::hostParaJuegos();
   std::printf("la capa de MAKO: %s\n", mako::instalado() ? "instalada" : "no esta");
   std::printf("su generador (junto a su biblioteca): %s\n", sis.empty() ? "no esta" : sis.c_str());
-  std::printf("el de OdysseyVK (%s): %s\n", mako::carpetaGenerador().c_str(), propio.empty() ? "no esta" : propio.c_str());
+  std::printf("SpatialHub installation (%s): %s\n", mako::carpetaGenerador().c_str(), propio.empty() ? "missing" : propio.c_str());
   std::printf("a los juegos con MAKO: %s\n",
               !juegos.empty() ? ("MAKO_FG_HOST=" + juegos).c_str() : (sis.empty() ? "nada (no hay generador)" : "nada (MAKO tiene el suyo)"));
   const mako::Instalacion in = mako::leerInstalacion();
@@ -4410,23 +4439,23 @@ static int cmdIntegraciones(int argc, char **argv) {
   if (que == "detectar") {   /* (v1.18) what the tab's «Detectar» button finds (integ::detectarParametros) */
     const std::vector<integ::Detectado> v = integ::detectarParametros(integ::cargar());
     for (const integ::Detectado &d : v) std::printf("  %-40s %s\n", d.pieza.c_str(), d.origen.c_str());
-    std::printf("%zu parametros de otros programas\n", v.size());
+    std::printf("%zu parameters from other programs\n", v.size());
     return 0;
   }
   if (que == "escribir" || que == "write") {
     const integ::Resultado r = integ::aplicar(ids, true);
     if (!r.ok) {
-      std::fprintf(stderr, "no se pudo escribir en Steam: %s\n", r.error.c_str());
+      std::fprintf(stderr, "could not write to Steam: %s\n", r.error.c_str());
       return 1;
     }
     if (r.escritos > 0) {
-      std::printf("escritas las opciones de lanzamiento de %d juegos en Steam (copia de antes: %s):\n", r.escritos,
+      std::printf("wrote Steam launch options for %d games (backup: %s):\n", r.escritos,
                   r.respaldo.c_str());
       for (const std::string &id : r.cuales) std::printf("  %s  %s\n", id.c_str(), nombres[id].c_str());
     } else if (r.pendientes > 0) {
-      std::printf("%d juegos por escribir, pero Steam esta abierto: el servicio los escribe al cerrarlo\n", r.pendientes);
+      std::printf("%d games pending. The service writes the launch options when Steam closes\n", r.pendientes);
     } else {
-      std::printf("Steam ya tiene lo de las integraciones: nada que escribir\n");
+      std::printf("Steam launch options are already up to date\n");
     }
     return 0;
   }
@@ -4436,20 +4465,20 @@ static int cmdIntegraciones(int argc, char **argv) {
     for (int k = 0; k < 15; k++) {
       integ::Resultado r;
       const bool hizo = integ::vigilar(v, idsJuegosSteam, r);
-      std::printf("[%2ds] marca %s · Steam %s · cerrado %d %s\n", 2 * k, integ::hayMarca() ? "puesta" : "no",
-                  integ::steamAbierto() ? "abierto" : "cerrado", v.sinSteam,
-                  hizo ? (r.ok ? ("· escritos " + std::to_string(r.escritos)).c_str() : ("· error: " + r.error).c_str()) : "");
+      std::printf("[%2ds] marker %s · Steam %s · closed %d %s\n", 2 * k, integ::hayMarca() ? "set" : "absent",
+                  integ::steamAbierto() ? "open" : "closed", v.sinSteam,
+                  hizo ? (r.ok ? ("· written " + std::to_string(r.escritos)).c_str() : ("· error: " + r.error).c_str()) : "");
       std::fflush(stdout);
       if (hizo && r.ok) return 0;
       ::sleep(2);
     }
     return 1;
   }
-  if (que == "linea" && argc > 1) {
+  if ((que == "line" || que == "linea") && argc > 1) {
     /* how a Steam line is read and how OdysseyVK would write it again (with everyone's for what it does not say) */
     integ::Leida l;
     if (!integ::leerLinea(argv[1], l)) {
-      std::printf("no se sabe leer: se dejaria como esta\n");
+      std::printf("Unrecognized launch options. They would be left as written\n");
       return 0;
     }
     integ::Ajustes a = integ::efectivo(integ::cargar(), "");
@@ -4460,14 +4489,14 @@ static int cmdIntegraciones(int argc, char **argv) {
     if (!l.nfExe.empty()) std::printf("  %-18s %s\n", "(nf_exe)", l.nfExe.c_str());
     if (!l.nfGpu.empty()) std::printf("  %-18s %s\n", "(nf_gpu)", l.nfGpu.c_str());
     for (const integ::TarjetaJuego &tj : integ::tarjetasParaJuego())
-      std::printf("  %-18s %s · %s · %s · PCIe %d.0 x%d%s\n", "(una tarjeta)", tj.pci.c_str(), tj.ids.c_str(), tj.nombre.c_str(),
-                  tj.gen, tj.ancho, (std::string(tj.delMonitor ? " · la del monitor 3D" : "") + (tj.predeterminada ? " · la predeterminada" : "") +
-                   (tj.filtro.empty() ? " · sin un nombre seguro" : "")).c_str());
+      std::printf("  %-18s %s · %s · %s · PCIe %d.0 x%d%s\n", "(GPU)", tj.pci.c_str(), tj.ids.c_str(), tj.nombre.c_str(),
+                  tj.gen, tj.ancho, (std::string(tj.delMonitor ? " · 3D display GPU" : "") + (tj.predeterminada ? " · default" : "") +
+                   (tj.filtro.empty() ? " · no reliable name" : "")).c_str());
     integ::Secundaria s;
     if (integ::secundariaNf(s, a.count("juego_tarjeta") ? a.at("juego_tarjeta") : std::string()))
-      std::printf("  %-18s %s · %s · PCIe %d.0 x%d (la tarjeta puede x%d)%s\n", "(la segunda)", s.valor().c_str(), s.nombre.c_str(),
-                  s.gen, s.ancho, s.anchoTarjeta, s.delMonitor ? " · da tambien el monitor 3D" : "");
-    std::printf("OdysseyVK: %s\n", integ::linea(a, l.nfExe, l.nfGpu, l.makoRender).c_str());
+      std::printf("  %-18s %s · %s · PCIe %d.0 x%d (GPU supports x%d)%s\n", "(secondary GPU)", s.valor().c_str(), s.nombre.c_str(),
+                  s.gen, s.ancho, s.anchoTarjeta, s.delMonitor ? " · also drives the 3D display" : "");
+    std::printf("SpatialHub: %s\n", integ::linea(a, l.nfExe, l.nfGpu, l.makoRender).c_str());
     return 0;
   }
   /* (1.98) `integraciones guia [hub|steam]`: the controller's central button for the hub (Steam's «Guide Button Focuses Steam» off) or back
@@ -4481,7 +4510,7 @@ static int cmdIntegraciones(int argc, char **argv) {
     std::printf("Steam %s · %s%s%s\n", antes == 1 ? "took the central button" : antes == 0 ? "did not take the central button" : "unknown",
                 !ok ? "not changed" : ahora == 1 ? "now it is Steam's" : ahora == 0 ? "now it is the hub's (Controller_CheckGuideButton = 0)" : "unknown now",
                 errG.empty() ? "" : ": ", errG.c_str());
-    if (!resp.empty()) std::printf("copy of before: %s\n", resp.c_str());
+    if (!resp.empty()) std::printf("backup: %s\n", resp.c_str());
     return ok ? 0 : 1;
   }
   /* (v1.34) `integraciones superposicion`: turns it on now, with Steam closed */
@@ -4489,11 +4518,11 @@ static int cmdIntegraciones(int argc, char **argv) {
     std::string resp, errS;
     const std::vector<std::string> ap = integ::superposicionApagada(idsJuegosSteam());
     const std::vector<std::string> cuales = integ::encenderSuperposicion(idsJuegosSteam(), &resp, &errS);
-    std::printf("con gamescope y la superposicion apagada: %zu · encendidas: %zu%s%s\n", ap.size(), cuales.size(), errS.empty() ? "" : " · ", errS.c_str());
+    std::printf("Gamescope games with the Steam Overlay off: %zu · enabled for: %zu%s%s\n", ap.size(), cuales.size(), errS.empty() ? "" : " · ", errS.c_str());
     return errS.empty() ? 0 : 1;
   }
   if (que != "ver" && que != "list") {
-    std::fprintf(stderr, "Usage: spatialhub integrations [list|write|linea TEXT]\n");
+    std::fprintf(stderr, "Usage: spatialhub integrations [list|write|line TEXT]\n");
     return 2;
   }
   std::map<std::string, std::string> steam;
@@ -4505,27 +4534,27 @@ static int cmdIntegraciones(int argc, char **argv) {
   integ::Estado e = integ::cargar();
   integ::sincronizar(e, ids, steam);   /* only to look: it is not stored */
   const auto pend = integ::porEscribir(e, ids, steam);
-  std::printf("%s · Steam %s · %zu juegos · %zu por escribir\n", integ::rutaLocalconfig().c_str(),
-              integ::steamAbierto() ? "abierto" : "cerrado", ids.size(), pend.size());
+  std::printf("%s · Steam %s · %zu games · %zu pending\n", integ::rutaLocalconfig().c_str(),
+              integ::steamAbierto() ? "open" : "closed", ids.size(), pend.size());
   for (const std::string &id : ids) {
     const auto s = steam.find(id);
     const std::string cur = s == steam.end() ? std::string() : s->second;
     const auto j = e.juegos.find(id);
-    std::printf("%s  %s\n    en Steam:  %s\n", id.c_str(), nombres[id].c_str(), cur.empty() ? "(nada)" : cur.c_str());
+    std::printf("%s  %s\n    In Steam:  %s\n", id.c_str(), nombres[id].c_str(), cur.empty() ? "(none)" : cur.c_str());
     if (j != e.juegos.end() && j->second.propia) {
-      std::printf("    no se sabe leer: se deja como esta\n");
+      std::printf("    Unrecognized launch options. Leaving them as written\n");
       continue;
     }
     if (j != e.juegos.end() && !j->second.propios.empty()) {
       std::string p;
       for (const auto &[k, v] : j->second.propios) p += (p.empty() ? "" : " · ") + k + "=" + v;
-      std::printf("    lo suyo:   %s\n", p.c_str());
+      std::printf("    Custom:   %s\n", p.c_str());
     }
     /* (v1.18) with anticheat, OdysseyVK's layer does not go into the game (integ::efectivo) */
     if (const std::string ac = integ::sinCapa(id); !ac.empty())
-      std::printf("    anticheat: %s → sin la capa de OdysseyVK (la profundidad, de la red)\n", ac.c_str());
+      std::printf("    Anticheat: %s → the layer is disabled (depth comes from the model)\n", ac.c_str());
     const std::string l = integ::linea(integ::paraLinea(e, id), integ::exeDe(e, id), integ::gpuDe(e, id), integ::makoEscalaDe(e, id));
-    std::printf("    OdysseyVK: %s%s\n", l.empty() ? "(nada)" : l.c_str(), pend.count(id) ? "   ← por escribir" : "");
+    std::printf("    SpatialHub: %s%s\n", l.empty() ? "(none)" : l.c_str(), pend.count(id) ? "   ← pending" : "");
   }
   return 0;
 }
@@ -4552,7 +4581,7 @@ static int cmdCapa(int argc, char **argv) {
   else if (uno == "mostrar" || uno == "poner" || uno == "1" || uno == "si" || uno == "on") valor = "mostrar";
   else if (uno == "alternar" || uno == "toggle") valor = "alternar";
   else {
-    std::printf("uso: odysseyvk ctl capa [ocultar|mostrar|alternar|estado]\n");
+    std::printf("usage: spatialhub ctl capa [ocultar|mostrar|alternar|estado]\n");
     return 2;
   }
   std::string err;
@@ -5072,7 +5101,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     /* (2.0) Fondos is seen at once: there it says nothing (Rodolfo: «si los muestra en tiempo real no aplica el mensaje de se aplica en el sig video») */
     hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 || hud.state().gamepadTab ?
         std::string() : std::string(idioma::tr("se aplica desde el siguiente vídeo"));
-    hud.state().version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
+    hud.state().version = std::string(hubidentity::kProductName) + " " + ODYSSEYVK_VERSION;
     if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co);
     /* ODYSSEYVK_HUD_COPIADO=1 (v1.14): the Copiar button of Juegos' footer just clicked («Copiado») */
     if (std::getenv("ODYSSEYVK_HUD_COPIADO")) hud.state().pieCopiado = true;
@@ -5133,7 +5162,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().ask = true;
     hud.state().panel = false;
     hud.state().askActualizacion = av;
-    hud.state().version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
+    hud.state().version = std::string(hubidentity::kProductName) + " " + ODYSSEYVK_VERSION;
   }
   /* ODYSSEYVK_HUD_AVISO=1 (workshop, v1.00): the notice card, with the crash detector's text */
   if (std::getenv("ODYSSEYVK_HUD_AVISO")) {
@@ -5757,7 +5786,7 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
       std::printf("  sincron. adap.: %s\n", st.vrr.empty() ? "(sin dato)" : st.vrr.c_str());
       int idx = Panel::pickMode(st, o.hz);
       std::printf("  modo elegido  : %s\n", idx < 0 ? "(ninguno 3840x2160)" : Panel::modeName(st, idx).c_str());
-      if (st.scale != 1.0 || !Panel::isLandscape(st.rotation)) { std::printf("  ! el panel no esta a pixel a pixel: usa `odysseyvk ctl panel apply`\n"); }
+      if (st.scale != 1.0 || !Panel::isLandscape(st.rotation)) { std::printf("  ! The display is not running pixel-for-pixel. Use `spatialhub ctl panel apply`\n"); }
     }
   }
 
@@ -5771,13 +5800,13 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
   if (camDir.empty() && cams.empty()) {
     std::printf("  camera        : (not found)\n");
   } else if (camDir.empty()) {
-    std::printf("  ! %s\n", idioma::tr("falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»"));
+    std::printf("  ! %s\n", marca::pon(idioma::tr("falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»"), false).c_str());
     problems++;
   } else {
     std::printf("  camera        : %s%s\n", camDir.c_str(),
-                isDefaultCalib(camDir) ? "  (the default one; `odysseyvk ctl calib` reads this monitor's own)" : "");
+                isDefaultCalib(camDir) ? "  (the default one; `spatialhub ctl calib` reads this monitor's calibration)" : "");
     if (calibOfThisBoard(camDir, chip) == 0)
-      std::printf("  ! %s\n", idioma::tr("esa calibración se leyó de otro monitor: léela de este con «odysseyvk ctl calib»"));
+      std::printf("  ! %s\n", marca::pon(idioma::tr("esa calibración se leyó de otro monitor: léela de este con «odysseyvk ctl calib»"), false).c_str());
   }
   std::printf("\n%s\n", problems ? "hay problemas: revisa las lineas con !" : "todo lo esencial esta presente");
   return problems ? 1 : 0;
@@ -6152,10 +6181,8 @@ static void loadServeCfg(ServeCfg &cfg) {
     else line += c;
   }
   eat(true);
-  /* The file's `ignore` list brings the old name (odyssey3d) and since v0.57 the app is called odysseyvk: if only what is
-     written were looked at, our own viewer would not be ignored and the watcher would launch a 3D on top of itself. Both
-     names always go. */
-  for (const char *propia : {"odysseyvk", "odyssey3d"}) {
+  // Keep older app IDs excluded even when the configured ignore list overrides the defaults.
+  for (const char *propia : {hubidentity::kAppId, hubidentity::kLegacyAppId, "odyssey3d"}) {
     bool puesta = false;
     for (const std::string &ig : cfg.ignore)
       if (ig == propia) puesta = true;
@@ -6166,7 +6193,7 @@ static void loadServeCfg(ServeCfg &cfg) {
 static std::string selfPath() {
   char buf[4096];
   ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-  if (n <= 0) return "odysseyvk";
+  if (n <= 0) return hubidentity::kAppId;
   buf[n] = 0;
   return buf;
 }
@@ -6175,7 +6202,8 @@ static bool ignoredApp(const WindowInfo &w, const std::vector<std::string> &list
   std::string app = strLower(w.appId), title = strLower(w.title);
   /* We set our windows' title ourselves: "OdysseyVK" since v0.57 and the long name before. Both are checked so as not to go
      blind with the old name. */
-  if (title.find("odysseyvk") != std::string::npos || title.find("odyssey 3d") != std::string::npos)
+  if (hubidentity::isAppId(app) || title == hubidentity::kAppId ||
+      title.find(hubidentity::kLegacyAppId) != std::string::npos || title.find("odyssey 3d") != std::string::npos)
     return true;
   for (const std::string &ig : list) {
     if (ig.empty()) continue;
@@ -6451,7 +6479,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     ::unsetenv("ODYSSEYVK_SAME_VIEWER_RETURN");
   if (keepPanel) ::setenv("ODYSSEYVK_FULL3D_TAKE_PANEL", "1", 1);
   else ::unsetenv("ODYSSEYVK_FULL3D_TAKE_PANEL");
-  ::setenv("GLFW_APPLICATION_ID", "odysseyvk", 1);
+  ::setenv("GLFW_APPLICATION_ID", hubidentity::kAppId, 1);
   if (pila) {
     /* the measuring numbers go through the environment because the viewer already reads them that way; there is no need to
        rebuild or to launch the viewer by hand to try an A/B on the panel */
@@ -6633,7 +6661,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     const std::string helper = bar == std::string::npos ? std::string() : exe.substr(0, bar) + "/lib/odysseyvk/odysseyvk-priority";
     if (!helper.empty() && ::access(helper.c_str(), X_OK) == 0) ::execv(helper.c_str(), av.data());
   }
-  ::execv(exe.c_str(), av.data());
+  ::execvp(exe.c_str(), av.data());
   ::_exit(127);
 }
 
@@ -6733,7 +6761,7 @@ static int cmdAparece(int, char **) {
   WindowInfo nuestra{};
   bool encontrada = false;
   for (const WindowInfo &w : wm.windows()) {
-    if (w.appId != "odysseyvk" || w.title != NOMBRE_APP) continue;  /* the viewer, not the card */
+    if (!hubidentity::isViewerWindow(w.appId, w.title)) continue;  /* the viewer, not the card */
     nuestra = w;
     encontrada = true;
   }
@@ -6824,7 +6852,7 @@ static int cmdSalidas(int, char **) {
 /* (v1.55) ctl moveto CONNECTOR: the order the settings leave on clicking another monitor (handover.h). The service carries it out */
 static int cmdMoveTo(int argc, char **argv) {
   if (argc < 1 || !argv[0] || argv[0][0] == '-') {
-    std::fprintf(stderr, "%s\n", idioma::tr("uso: odysseyvk ctl moveto PANTALLA   (las pantallas: odysseyvk ctl salidas)"));
+    std::fprintf(stderr, "usage: spatialhub ctl moveto OUTPUT   (list outputs with spatialhub ctl outputs)\n");
     return 2;
   }
   if (!handover::order(argv[0])) {
@@ -7002,7 +7030,10 @@ static int cmdVeloPrueba(int argc, char **argv) {
     return 1;
   }
   glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
-  GLFWwindow *w = glfwCreateWindow(vm->width, vm->height, "OdysseyVK: prueba del velo", mon, nullptr);
+#ifdef GLFW_WAYLAND_APP_ID
+  glfwWindowHintString(GLFW_WAYLAND_APP_ID, hubidentity::kAppId);
+#endif
+  GLFWwindow *w = glfwCreateWindow(vm->width, vm->height, "SpatialHub cursor veil test", mon, nullptr);
   if (!w) {
     std::fprintf(stderr, "sin ventana\n");
     glfwTerminate();
@@ -7397,7 +7428,7 @@ struct PadDesk {
   void applyWindowSize(WindowMonitor &wm, const WindowInfo &window, bool desktopControls) {
     if (!changeWindowSize.exchange(false) || !desktopControls || window.uuid.empty() || window.fullscreen() ||
         (window.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) ||
-        window.appId == "odysseyvk" || window.appId == "org.kde.plasmashell") return;
+        hubidentity::isAppId(window.appId) || window.appId == "org.kde.plasmashell") return;
     wm.setState(window.uuid, WindowInfo::Maximized, !(window.states & WindowInfo::Maximized));
   }
   void start() {
@@ -7812,7 +7843,7 @@ static bool padCanPlaceWindow(const WindowInfo &window) {
   return window.active() && window.mapped && !window.uuid.empty() && (window.states & WindowInfo::Movable) &&
          !(window.states & (WindowInfo::Fullscreen | WindowInfo::Maximized | WindowInfo::Minimized |
                             WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher | WindowInfo::ExcludeFromCapture)) &&
-         window.appId.rfind("odysseyvk", 0) != 0 && window.appId != "org.kde.plasmashell" &&
+         !hubidentity::isAppId(window.appId) && window.appId != "org.kde.plasmashell" &&
          window.appId != "plasmashell" && window.w > 0 && window.h > 0 && std::getenv("XDG_RUNTIME_DIR");
 #else
   (void)window;
@@ -7863,7 +7894,7 @@ public:
     if (!output || window.uuid.empty() || window.fullscreen() ||
         (window.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) ||
         (!typing && (window.states & WindowInfo::Maximized)) ||
-        window.appId == "odysseyvk" || window.appId == "org.kde.plasmashell") {
+        hubidentity::isAppId(window.appId) || window.appId == "org.kde.plasmashell") {
       pad.windowControls(false, false, false);
       overlay_.reset();
       motionEnds_ = {};
@@ -8340,7 +8371,7 @@ static int cmdServe(int argc, char **argv) {
   return 1;
 #else
   ServeCfg cfg;
-  cfg.ignore = {"odysseyvk", "plasmashell", "plasma", "kscreen", "polkit", "xwayland", "krunner", "dolphin"};
+  cfg.ignore = {hubidentity::kAppId, hubidentity::kLegacyAppId, "plasmashell", "plasma", "kscreen", "polkit", "xwayland", "krunner", "dolphin"};
   {
     std::string err;
     const std::string done = lenstuning::retireOnce(ajuste::rutaServeConf(), lenstuning::markPath(), &err);
@@ -8414,7 +8445,7 @@ static int cmdServe(int argc, char **argv) {
     wm.settle(120, 12);
     bool visorVivo = false;
     for (const WindowInfo &w : wm.windows())
-      if (w.mapped && w.appId == "odysseyvk") visorVivo = true;
+      if (w.mapped && hubidentity::isViewerWindow(w.appId, w.title)) visorVivo = true;
     if (!visorVivo) devolverPanelHuerfano("el monitor seguia en modo 3D de una sesion anterior");
   }
   std::vector<pantallas::Pantalla> knownDisplays;
@@ -8848,7 +8879,7 @@ static int cmdServe(int argc, char **argv) {
     int hechas = 0;
     for (const WindowInfo &w : wm.windows()) {
       if (!w.mapped || w.minimized() || w.uuid == hijoUuid) continue;
-      if (w.appId == "odysseyvk") continue;              /* not the viewer or the card */
+      if (hubidentity::isAppId(w.appId)) continue;              /* not the viewer or the card */
       if (w.states & (WindowInfo::KeepBelow | WindowInfo::KeepAbove)) continue;  /* it already has an order of its own */
       if (outputOf(w) != sourceOutput) continue;
       std::string e7;
@@ -8925,7 +8956,7 @@ static int cmdServe(int argc, char **argv) {
     for (const WindowInfo &w : wm.windows()) {
       if (!w.mapped || w.appId.empty()) continue;
       const std::string a = strLower(w.appId);
-      if (a == "steam" || a.rfind("odysseyvk", 0) == 0) continue;
+      if (a == "steam" || hubidentity::isAppId(a)) continue;
       if (!esJuego(a) && !(w.fullscreen() && handover::isNumber(handover::envOf((long)w.pid, "SteamGameId")))) continue;
       if (!onlySteamId.empty() && handover::steamIdOf(a, (long)w.pid, (long)ajenas::juegoDeLaVentana((pid_t)w.pid)) != onlySteamId) continue;
       const double score = 1.0 + (w.uuid == hijoUuid ? 8.0 : 0.0) + (w.fullscreen() ? 4.0 : 0.0) + (w.active() ? 2.0 : 0.0) -
@@ -9184,8 +9215,8 @@ static int cmdServe(int argc, char **argv) {
      be downloaded to have depth data and brings the button that does it (v0.92; since v0.94 each time the service starts
      without a network, not only the first one). */
   if (redActiva.empty()) {
-    std::printf("[serve] no hay ninguna red de profundidad: %s el panel de ajustes para descargar la abierta "
-                "(o `odysseyvk ctl net download`)\n", dry ? "(dry) se abriria" : "se abre");
+    std::printf("[serve] No depth model is installed. %s to download one (`spatialhub ctl net download`)\n",
+                dry ? "(dry run) would open Settings" : "Opening Settings");
     std::fflush(stdout);
     if (!dry) {
       const pid_t p = ::fork();
@@ -9329,7 +9360,7 @@ static int cmdServe(int argc, char **argv) {
             if (std::fscanf(f, "%ld", &open) != 1) open = 0;
             std::fclose(f);
           }
-          if (open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk")) ::kill((pid_t)open, SIGUSR1);
+          if (open > 1 && hubidentity::ownsProcess(open)) ::kill((pid_t)open, SIGUSR1);
           else if (!covered) abrirPanel(false, "shortcut");
         }
     }
@@ -9457,7 +9488,7 @@ static int cmdServe(int argc, char **argv) {
         if (std::fscanf(f, "%ld", &open) != 1) open = 0;
         std::fclose(f);
       }
-      const bool panelOpen = open > 1 && plat::procesoVivo((pid_t)open, "odysseyvk");
+      const bool panelOpen = open > 1 && hubidentity::ownsProcess(open);
       if (panelOpen) panelSeen = now;
       padDesk.start();
       padDesk.listen = listen;
@@ -9963,7 +9994,7 @@ static int cmdServe(int argc, char **argv) {
         deskWaits = false;
       } else if (cfg.full3d && !desk && !deskWaits && (!possible || screen.empty() || ambiguous)) {
         deskWaits = true;
-        std::printf("[full3d] %s\n", !possible ? "this desktop cannot do it (odysseyvk entorno says why)" : "there is no 3D monitor: it waits");
+        std::printf("[full3d] %s\n", !possible ? "this desktop cannot do it (see spatialhub environment)" : "there is no 3D monitor: it waits");
         std::fflush(stdout);
       }
     }
@@ -10043,7 +10074,7 @@ static int cmdServe(int argc, char **argv) {
       WindowInfo visor{};
       bool hayVisor = false;
       for (const WindowInfo &w : wm.windows()) {
-        if (w.appId != "odysseyvk" || w.title != NOMBRE_APP) continue;   /* the viewer, not the card */
+        if (!hubidentity::isViewerWindow(w.appId, w.title)) continue;   /* the viewer, not the card */
         visor = w;
         /* the task bar and Alt+Tab (v1.02): it is set each time it does not match serve.conf, so a change in the panel is
            valid at once, in the session in progress too */
@@ -10105,7 +10136,7 @@ static int cmdServe(int argc, char **argv) {
           /* the notice is only valid while the process that wrote it is still alive: a slammed door halfway cannot leave
              the hub with the window hidden for ever */
           const long pid = std::atol(marca.c_str());
-          nuestra = pid > 0 && ::kill((pid_t)pid, 0) == 0;
+          nuestra = hubidentity::ownsProcess(pid);
         }
         if (visor.minimized() && !nuestra) {
           escribirMarcaVentana("oculta", now);   /* the viewer stops drawing while it is hidden */
@@ -10733,7 +10764,7 @@ static int cmdServe(int argc, char **argv) {
           std::fclose(f);
         }
         ov->hud().state().askActualizacion = a.remota;
-        ov->hud().state().version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
+        ov->hud().state().version = std::string(hubidentity::kProductName) + " " + ODYSSEYVK_VERSION;
         colorDelModo(), ov->showAsk(std::string(), std::string());
         tarjetaActualizacion = true;
         tarjetaActT = now;
@@ -11209,7 +11240,7 @@ static int cmdServe(int argc, char **argv) {
         for (const WindowInfo &w : wm.windows()) {
           if (!w.mapped || w.minimized() || w.appId.empty() || !w.w || !w.h) continue;
           const auto app = strLower(w.appId);
-          if (app == "steam" || app == "odysseyvk") continue;
+          if (app == "steam" || hubidentity::isAppId(app)) continue;
           const long inner = app == "gamescope" ? (long)ajenas::juegoDeLaVentana((pid_t)w.pid) : 0;
           const bool matches = stores::isOther(target.game) ?
               handover::envOf((long)w.pid, "ODYSSEYVK_GAME_ID") == target.game ||
@@ -11592,14 +11623,12 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (cmd == "--version" || cmd == "-v" || cmd == "version") {
-    std::printf("spatialhub %s\n", ODYSSEYVK_VERSION);
+    std::printf("%s %s\n", hubidentity::kAppId, ODYSSEYVK_VERSION);
     return 0;
   }
-  /* Since v0.57 the project is called OdysseyVK: if the user still has their data in the old name's folder, we copy them
-     before touching anything (we do not delete the old ones). */
-  /* (v1.18) `juego` goes before everything: it is the game's wrapper in the Steam line, and it must not touch its
-     environment (ensureWaylandEnv) or do anything but run it */
-  if (argc >= 2 && std::strcmp(argv[1], "juego") == 0) return cmdJuego(argc - 2, argv + 2);
+  // The game wrapper must inherit its launcher's environment, before any Wayland setup.
+  if (cmd == "game" || cmd == "juego") return cmdJuego(argc - 2, argv + 2);
+  ::setenv("GLFW_APPLICATION_ID", hubidentity::kAppId, 1);
   migrarDatosDeViejoNombre();
   /* the interface's language (v1.07): `idioma =` of serve.conf, English if it is not there */
   idioma::cargar();
@@ -11726,7 +11755,7 @@ int main(int argc, char **argv) {
          player's bar detector; `ctl barra` says where. */
       const std::string que = argc > 3 ? strLower(argv[3]) : std::string();
       if (que != "guardar") {
-        std::printf("uso: odysseyvk ctl barra guardar [N]   (las deja en %s)\n", ajuste::rutaBarra().c_str());
+        std::printf("usage: spatialhub ctl barra guardar [N]   (writes captures to %s)\n", ajuste::rutaBarra().c_str());
         return que.empty() ? 0 : 2;
       }
       const int cuantas = argc > 4 ? std::max(1, std::min(60, std::atoi(argv[4]))) : 16;
@@ -11754,21 +11783,21 @@ int main(int argc, char **argv) {
                     hay ? "en su sitio" : "FALTA", rutaRedNuestra().c_str());
         std::printf("se baja de %s\n", prefs::kUrlRedFp32);
         if (!prefs::redFp32Presente())
-          std::printf("  odysseyvk ctl net download   deja ahi la recomendada (fp32, 99 MB)\n");
+          std::printf("  spatialhub ctl net download   Recommended model (FP32, 99 MB)\n");
         if (!prefs::redLigeraPresente())
-          std::printf("  odysseyvk ctl net download fp16   y la ligera (50 MB: mas rapida con su tarjeta despierta)\n");
+          std::printf("  spatialhub ctl net download fp16   Lightweight model (50 MB)\n");
         /* (v1.16) the video one */
         const prefs::Valores vv = prefs::leer();
         std::printf("red para videos: %s\n", vv.modeloVideo.empty() ? (prefs::redVideoPresente() ? "bajada, sin poner" : "ninguna")
                                                                   : vv.modeloVideo.c_str());
         if (!prefs::redVideoPresente())
-          std::printf("  odysseyvk ctl net download video   Video Depth Anything pequena (117 MB, solo para videos, experimental)\n");
+          std::printf("  spatialhub ctl net download video   Video Depth Anything Small (117 MB, experimental, video only)\n");
         return hay ? 0 : 1;
       }
       /* (v1.16) `ctl red descargar fp32`: the full precision one (99 MB); anything else, the usage (from Noa3's PR #2) */
       const std::string precision = argc > 4 ? strLower(argv[4]) : std::string("fp32");   /* (v1.18) the default one, FP32 */
       if (argc > 5 || (precision != "fp16" && precision != "fp32" && precision != "video")) {
-        std::fprintf(stderr, "uso: odysseyvk ctl net download [fp16|fp32|video]\n");
+        std::fprintf(stderr, "usage: spatialhub ctl net download [fp16|fp32|video]\n");
         return 2;
       }
       /* (v1.16) `video`: the videos-only network (small Video Depth Anything, 117 MB); it stays set for videos */
@@ -11891,7 +11920,7 @@ int main(int argc, char **argv) {
   }
   if (cmd == "screensaver") {   /* (1.98) saver.h */
     if (!entorno::desktop(entorno::mira())) {
-      std::fprintf(stderr, "the screen savers cannot be done on this desktop (odysseyvk entorno says why)\n");
+      std::fprintf(stderr, "the screen savers cannot be done on this desktop (see spatialhub environment)\n");
       return 1;
     }
     return cmdSaver(argc - 2, argv + 2);
@@ -11908,7 +11937,7 @@ int main(int argc, char **argv) {
     if (!parseViewerFlags((int)rest.size(), rest.data(), o)) return 2;
     const entorno::Visto seen = entorno::mira();
     if (!entorno::full3d(seen)) {
-      std::fprintf(stderr, "Full 3D mode cannot be done on this desktop (odysseyvk entorno says why)\n");
+      std::fprintf(stderr, "Full 3D mode cannot be done on this desktop (see spatialhub environment)\n");
       return 1;
     }
     std::string why;
@@ -11929,7 +11958,7 @@ int main(int argc, char **argv) {
     if (cmd == "play") {
       if (o.file.empty()) {
         /* without a file (the launcher pinned in the task bar, v1.05): the settings panel */
-        std::fprintf(stderr, "sin archivo: se abre el panel de ajustes (para un video: odysseyvk play ARCHIVO)\n");
+        std::fprintf(stderr, "Opening Settings. To play a video, use `spatialhub play FILE`\n");
         char *args[] = {argv[0], (char *)"ajustes", nullptr};
         return cmdAjustes(0, args + 2);
       }

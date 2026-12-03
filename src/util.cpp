@@ -518,19 +518,60 @@ int runCapture(const std::string &cmd, std::string &out) {
   return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
 }
 
-#include <cstdlib>
-#include <filesystem>
-#include <unistd.h>
+namespace {
+std::string executableOf(const std::string &proc, std::error_code &error) {
+  std::string executable = std::filesystem::read_symlink(proc + "/exe", error).string();
+  constexpr std::string_view deleted = " (deleted)";
+  if (executable.size() >= deleted.size() && executable.compare(executable.size() - deleted.size(), deleted.size(), deleted) == 0)
+    executable.resize(executable.size() - deleted.size());
+  return executable;
+}
+
+bool executableFile(const std::string &path) {
+  std::error_code error;
+  return std::filesystem::is_regular_file(path, error) && ::access(path.c_str(), X_OK) == 0;
+}
+
+std::string programIn(const std::string &directory, const char *primary, const char *legacy) {
+  const auto candidate = (std::filesystem::path(directory) / primary).string();
+  if (executableFile(candidate)) return candidate;
+  const auto alias = (std::filesystem::path(directory) / legacy).string();
+  return executableFile(alias) ? alias : candidate;
+}
+}  // namespace
+
+bool hubidentity::ownsProcess(long pid) {
+  if (pid <= 1) return false;
+  const std::string proc = "/proc/" + std::to_string(pid);
+  std::error_code error;
+  const std::string executable = executableOf(proc, error);
+  if (!executable.empty()) return isProgramName(basename(executable));
+  // A restricted executable can still have a readable comm. An exited process has no executable to identify.
+  if (error != std::errc::permission_denied && error != std::errc::operation_not_permitted) return false;
+  std::string comm;
+  return readSmallFile(proc + "/comm", comm) && isProcessName(strTrim(comm));
+}
+
+std::string hubidentity::mainProgramIn(const std::string &directory) {
+  return programIn(directory, kAppId, kLegacyAppId);
+}
 
 std::string rutaProgramaPrincipal() {
-  char propio[4096] = {0};
-  const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
-  if (n <= 0) return "odysseyvk";
-  const std::string exe(propio, (size_t)n);
-  const size_t barra = exe.rfind('/');
-  if (exe.substr(barra == std::string::npos ? 0 : barra + 1) == "odysseyvk") return exe;
-  const std::string hermano = exe.substr(0, barra == std::string::npos ? 0 : barra + 1) + "odysseyvk";
-  return ::access(hermano.c_str(), X_OK) == 0 ? hermano : std::string("odysseyvk");
+  std::error_code error;
+  const auto directory = std::filesystem::path(executableOf("/proc/self", error)).parent_path();
+  if (!directory.empty()) {
+    const auto adjacent = hubidentity::mainProgramIn(directory.string());
+    if (executableFile(adjacent)) return adjacent;
+  }
+  const char *path = std::getenv("PATH");
+  for (const char *name : {hubidentity::kAppId, hubidentity::kLegacyAppId}) {
+    std::istringstream directories(path ? std::string(path) + ':' : "/usr/bin:/bin");
+    for (std::string dir; std::getline(directories, dir, ':');) {
+      const auto candidate = (std::filesystem::path(dir.empty() ? "." : dir) / name).string();
+      if (executableFile(candidate)) return candidate;
+    }
+  }
+  return hubidentity::kAppId;
 }
 
 bool isNativePackage() {
@@ -542,31 +583,22 @@ bool isNativePackage() {
 }
 
 void execPanelDeAjustes(const std::vector<std::string> &args) {
-  char propio[4096] = {0};
-  const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
-  const std::string exe = n > 0 ? std::string(propio, (size_t)n) : std::string("odysseyvk");
-  const std::string ligero = exe.substr(0, exe.rfind('/') + 1) + "odysseyvk-panel";
-  const char *pesado = std::getenv("ODYSSEYVK_PANEL_PESADO");
-  std::vector<std::string> v;
-  if (!(pesado && pesado[0] == '1') && ::access(ligero.c_str(), X_OK) == 0) {
-    v.push_back(ligero);
-  } else {
-    v.push_back(exe);
-    v.push_back("ajustes");
+  const std::string exe = rutaProgramaPrincipal();
+  const std::string directory = std::filesystem::path(exe).parent_path().string();
+  const auto launch = [&](std::vector<std::string> command) {
+    command.insert(command.end(), args.begin(), args.end());
+    std::vector<char *> argv;
+    for (std::string &arg : command) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    if (command.front().find('/') == std::string::npos) ::execvp(argv[0], argv.data());
+    else ::execv(argv[0], argv.data());
+  };
+  const char *heavy = std::getenv("ODYSSEYVK_PANEL_PESADO");
+  if (!directory.empty() && !(heavy && heavy[0] == '1')) {
+    const auto panel = programIn(directory, hubidentity::kPanel, hubidentity::kLegacyPanel);
+    if (executableFile(panel)) launch({panel});
   }
-  v.insert(v.end(), args.begin(), args.end());
-  std::vector<char *> argv;
-  for (std::string &a : v) argv.push_back(a.data());
-  argv.push_back(nullptr);
-  ::execv(argv[0], argv.data());
-  if (v[0] == ligero) {   /* the light one did not start: the usual one */
-    std::vector<std::string> w = {exe, "ajustes"};
-    w.insert(w.end(), args.begin(), args.end());
-    std::vector<char *> argw;
-    for (std::string &a : w) argw.push_back(a.data());
-    argw.push_back(nullptr);
-    ::execv(argw[0], argw.data());
-  }
+  launch({exe, hubidentity::basename(exe) == hubidentity::kLegacyAppId ? "ajustes" : "settings"});
 }
 
 std::string ensureWaylandEnv() {

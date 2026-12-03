@@ -20,6 +20,8 @@ spatialhub service enable && spatialhub service start
 
 Open **SpatialHub · ShaderHub** from the application menu or run `spatialhub-panel`. Run `spatialhub-workshop` to open the optional Qt 6 workshop. To update, use **Version** in the hub or run `spatialhub update`. Native installs use the matching package and your system package manager. Source installs use the distribution’s prebuilt archive when available. [Build from source and check requirements](docs/MANUAL.md)
 
+On Linux, `spatialhub` is the executable and the name to use in scripts. Existing launchers and profiles can keep their compatibility names. [Public commands and compatibility](CONTRIBUTING.md#public-commands-and-compatibility)
+
 From a source checkout, `./install.sh --native PATH_TO_PACKAGE` also opens a downloaded package with your distribution’s package manager.
 
 ## Games, video and the desktop in one runtime

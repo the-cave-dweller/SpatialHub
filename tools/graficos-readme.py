@@ -7,14 +7,14 @@
 Rodolfo: «reescribe el git, hazlo simple, corto y con muchas explicaciones graficas de todo para resaltar sus ventajas».
 The drawings are SVG written here (they look the same in GitHub's light and dark themes: they carry their background). The
 figures are the measured ones, and they are in CAMBIOS.md: they are not changed here without measuring again. The
-interface captures are painted with `odysseyvk ctl hud` in a separate HOME, as in tools/capturas-readme.py. The two depth
+interface captures are painted with `spatialhub ctl hud` in a separate HOME, as in tools/capturas-readme.py. The two depth
 photos (juego-y-profundidad.png and dlss-y-uso.png) are of real frames and are not remade here, nor is edges-motion.png (v1.48): one
 eye's view (ODYSSEYVK_PRUEBA=1) of the edge bench's post, with the image 4 px ahead of the map, before 1.47 and with it."""
 import os, subprocess, sys, tempfile
 from xml.sax.saxutils import escape as esc
 
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-BIN = os.path.join(RAIZ, "build", "odysseyvk")
+BIN = os.path.join(RAIZ, "build", "spatialhub")
 FONDO, TARJETA, FILO = "#0d1016", "#151a23", "#263042"
 TINTA, TENUE = "#e8ebf0", "#9aa3b2"
 AZUL, ROJO, AMBAR, VERDE, MORADO = "#66B8FF", "#F2666E", "#DEAA7C", "#7ED6A5", "#A85CF6"
@@ -561,7 +561,7 @@ if __name__ == "__main__":
     dibujos()
 
 
-# ---- the interface captures: painted with `odysseyvk ctl hud`, in a separate HOME ----
+# ---- the interface captures: painted with `spatialhub ctl hud`, in a separate HOME ----
 PANTALLAS = "DP-1|SAM|Odyssey G90XF|3840x2160;HDMI-A-1|GSM|LG ULTRAGEAR|2560x1440"
 
 def pinta(casa, lengua, nombre, w=3840, h=2160, **env):

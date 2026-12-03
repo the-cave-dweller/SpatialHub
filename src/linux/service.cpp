@@ -60,17 +60,6 @@ bool writeAll(const std::string &p, const std::string &text, std::string *err) {
 }
 int systemctl(const std::string &what) { return std::system(("systemctl --user " + what + " 2>/dev/null").c_str()); }
 
-std::string ownProgram() {
-  char buf[4096];
-  const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
-  std::string p = n > 0 ? std::string(buf, (size_t)n) : std::string("odysseyvk");
-  const std::string gone = " (deleted)";   /* it was just updated: the new one is at the same place */
-  if (p.size() > gone.size() && p.compare(p.size() - gone.size(), gone.size(), gone) == 0) p.resize(p.size() - gone.size());
-  const size_t slash = p.rfind('/');   /* from the panel, the main program next to it */
-  const std::string main = slash == std::string::npos ? "odysseyvk" : p.substr(0, slash) + "/odysseyvk";
-  return exists(main) ? main : p;
-}
-
 /* the one that keeps the service, if there is one: it holds the lock while it lives and left its number in it */
 pid_t keeper() {
   const int fd = ::open(lockPath().c_str(), O_RDWR | O_CLOEXEC);
@@ -154,7 +143,7 @@ bool apart(const std::vector<std::string> &args, const std::string &unitName, st
 bool start(std::string *err) {
   if (kind() == Kind::Systemd) return systemctl(std::string("start ") + kUnit) == 0;
   if (keeper() > 0) return true;
-  if (!apart({ownProgram(), "service", "run"}, "", err)) return false;
+  if (!apart({rutaProgramaPrincipal(), "service", "run"}, "", err)) return false;
   for (int i = 0; i < 40; i++) {
     if (keeper() > 0) return true;
     ::usleep(50000);
@@ -182,7 +171,7 @@ bool restart(std::string *err) {
 
 bool enable(bool on, std::string *err) {
   if (kind() == Kind::Systemd) return systemctl(std::string(on ? "enable " : "disable ") + kUnit) == 0;
-  std::string text = exists(autostartPath()) ? readAll(autostartPath()) : autostartText(ownProgram());
+  std::string text = exists(autostartPath()) ? readAll(autostartPath()) : autostartText(rutaProgramaPrincipal());
   return writeAll(autostartPath(), autostartHidden(text, !on), err);
 }
 
@@ -201,7 +190,7 @@ bool install(const std::string &bindir, const std::string &unitFile, std::string
   }
   std::filesystem::remove(unitPath(), ec);
   const bool off = exists(autostartPath()) && isHidden(readAll(autostartPath()));   /* turned off by hand: it stays so */
-  return writeAll(autostartPath(), autostartHidden(autostartText(bindir + "/odysseyvk"), off), err);
+  return writeAll(autostartPath(), autostartHidden(autostartText(hubidentity::mainProgramIn(bindir)), off), err);
 }
 
 void removeFiles() {
@@ -279,7 +268,7 @@ int run(const std::string &program) {
     if (g_stop) break;
     if (g_again) {   /* the program may be a new one */
       g_again = 0;
-      ::execl(program.c_str(), program.c_str(), "service", "run", (char *)nullptr);
+      ::execlp(program.c_str(), program.c_str(), "service", "run", (char *)nullptr);
     }
     if (after(WIFSIGNALED(st), WIFEXITED(st) ? WEXITSTATUS(st) : 0) == Next::End) break;
     if (!sessionThere()) break;

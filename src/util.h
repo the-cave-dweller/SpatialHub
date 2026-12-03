@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 std::string strTrim(const std::string &s);
@@ -15,11 +16,52 @@ std::string toHexUpper(const std::vector<uint8_t> &v);
 /* Reads a small file (sysfs, config) into a string. False if it does not exist. */
 bool readSmallFile(const std::string &path, std::string &out);
 
-/* What we call ourselves: the viewer window's title and the app_id by which the hub recognises its own window (GLFW takes
-   the app_id from the executable's name, and the executable has the same name). Both live together here so that they do not
-   go out of tune: the title is compared literally against what the compositor reports, so it goes without accents or
-   spaces. */
-inline constexpr const char *NOMBRE_APP = "OdysseyVK";
+namespace hubidentity {
+inline constexpr char kProductName[] = "SpatialHub";
+inline constexpr char kLegacyProductName[] = "OdysseyVK";
+inline constexpr char kAppId[] = "spatialhub";
+inline constexpr char kLegacyAppId[] = "odysseyvk";
+inline constexpr char kPanel[] = "spatialhub-panel";
+inline constexpr char kLegacyPanel[] = "odysseyvk-panel";
+inline constexpr char kWorkshop[] = "spatialhub-workshop";
+inline constexpr char kLegacyWorkshop[] = "odysseyvk-ajustes";
+
+inline std::string_view basename(std::string_view path) {
+  const auto slash = path.rfind('/');
+  return slash == path.npos ? path : path.substr(slash + 1);
+}
+
+inline bool isMain(std::string_view name) { return name == kAppId || name == kLegacyAppId; }
+inline bool isWorkshop(std::string_view name) { return name == kWorkshop || name == kLegacyWorkshop; }
+inline bool isProgramName(std::string_view name) {
+  return isMain(name) || name == kPanel || name == kLegacyPanel || isWorkshop(name);
+}
+
+inline std::string_view withoutDesktopSuffix(std::string_view appId) {
+  constexpr std::string_view suffix = ".desktop";
+  if (appId.size() >= suffix.size() && appId.substr(appId.size() - suffix.size()) == suffix)
+    appId.remove_suffix(suffix.size());
+  return appId;
+}
+
+inline bool isAppId(std::string_view appId) {
+  return isProgramName(withoutDesktopSuffix(appId));
+}
+
+inline bool isViewerWindow(std::string_view appId, std::string_view title) {
+  return isMain(withoutDesktopSuffix(appId)) && (title == kProductName || title == kLegacyProductName);
+}
+
+inline bool isProcessName(std::string_view name) {
+  // Linux reports at most 15 characters in /proc/PID/comm.
+  return isProgramName(name) ||
+         name == std::string_view(kPanel).substr(0, 15) || name == std::string_view(kWorkshop).substr(0, 15) ||
+         name == std::string_view(kLegacyWorkshop).substr(0, 15);
+}
+
+bool ownsProcess(long pid);
+std::string mainProgramIn(const std::string &directory);
+}  // namespace hubidentity
 
 /* Copies the old name's data folder (odyssey3d) to the new one (odysseyvk) if the new one has nothing yet: the calibration,
    the networks, the profiles and the settings channel stay there after the change of name. It does not delete or touch what
@@ -126,16 +168,10 @@ int runCapture(const std::string &cmd, std::string &out);
 /* Makes sure XDG_RUNTIME_DIR + WAYLAND_DISPLAY are in the process's environment.
    Returns the socket's name ("wayland-1") or empty if there is no Wayland session. */
 std::string ensureWaylandEnv();
-/* (v1.16) opens the settings panel with these arguments («--juegos», «--desde-pastilla»...) in this process, which is
-   replaced: with `odysseyvk-panel` if it is next to this executable (without the viewer's libraries: it starts in ~1 ms
-   instead of ~48), otherwise with `odysseyvk ajustes`. ODYSSEYVK_PANEL_PESADO=1 forces the second. It only returns if it
-   could start neither */
-/* (v1.22) the main program, `odysseyvk`, seen from any of ours: this same one if it is; otherwise (the panel,
-   `odysseyvk-panel`), the one in its folder; and if not there either, the one in the PATH. To launch its commands
-   (`actualizar`, `desinstalar`, `volver`): MEASURED on 29 Nov in Rodolfo's log, the panel's «Actualizar a 1.21» button
-   started «/usr/local/bin/odysseyvk-panel actualizar», which is not a panel command (it opened it again and nothing else) */
+// Find the main command beside this executable or on PATH, with legacy installations supported.
 std::string rutaProgramaPrincipal();
 bool isNativePackage();
+// Replace this process with the lightweight panel, or the main command's settings mode.
 void execPanelDeAjustes(const std::vector<std::string> &args);
 
 #endif

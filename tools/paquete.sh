@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# paquete.sh — (2.0) the prebuilt package of SpatialHub for this distribution, which `odysseyvk update` downloads instead of building.
+# paquete.sh — (2.0) the prebuilt package of SpatialHub for this distribution, which `spatialhub update` downloads instead of building.
 #
 # Rodolfo: «analiza si conviene preparar un paquete precompilado ... y que lo use el updater para bajar de github, que solo use compilado si
 # no halla el paquete», «uno por push», and then «siempre que haga push se va a construir?, en ese caso que el updater busque el archivo
@@ -53,7 +53,7 @@ if [ -z "$build_dir" ]; then
 fi
 DESTDIR="$work/pkg/raiz" cmake --install "$build_dir" > /dev/null
 cp "$build_dir/capa/instalada/"*.json "$work/pkg/capa/"
-prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:INTERNAL=//p' "$build_dir/CMakeCache.txt")
+prefix=$(sed -n 's/^CMAKE_INSTALL_PREFIX:[^=]*=//p' "$build_dir/CMakeCache.txt")
 printf '%s\n' "${prefix:-/usr/local}" > "$work/pkg/prefix"
 # the distribution's package a file belongs to, by its own manager
 owner() {

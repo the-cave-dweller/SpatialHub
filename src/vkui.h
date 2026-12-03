@@ -6,7 +6,7 @@
    Since v0.56 the pill is STRAIGHT: without rounded corners on the panel, the buttons, the face tracking boxes or the
    notice cards. The only curves: the ON/OFF switch itself (Rodolfo asked for it like that, with its knob) and the sliders'
    heads. The row to hide the pill no longer exists as a button: it is hidden and shown with Ctrl+Shift+F1 (or with
-   `odysseyvk ctl capa`, which is the same order by file and serves when another window holds the keyboard).
+   `spatialhub ctl capa`, which sends the same request by file when another window holds the keyboard).
 
    Since v0.78 the pill is ONE row (switch, two sliders and the «do not ask again» checkbox) with the keys in one line, and
    the card at the edge looks like the official application's: round, with two illustrated tiles. The pill is still
@@ -430,7 +430,7 @@ public:
     std::string monitorKey;   /* whose screen it is, for what is kept per monitor */
     std::vector<std::pair<std::string, std::pair<int, int>>> modes;   /* (v1.92) each screen's connector and the mode the system has it in */
     std::string pie;                 /* the footer's sentence: the last thing that changed */
-    std::string version;             /* "OdysseyVK 0.84", at the bottom right */
+    std::string version;             /* "SpatialHub 0.84", at the bottom right */
     /* the update (v0.95): `actualizacion` = new version on GitHub (empty = none); `alDia` = already checked and it is the
        latest. They paint the button next to the cross: yellow with the arrow if one is pending, green arrow if up to date,
        grey if not looked at. */
@@ -552,7 +552,7 @@ public:
     float fgEdgeY = -1.0f;
     struct Fg {
       bool mako = false;          /* MAKO is on the computer */
-      bool generador = false;     /* its own model, MAKO FG (mako-fg-host): MAKO's or the one OdysseyVK installed */
+      bool generador = false;     /* its own model, MAKO FG (mako-fg-host): MAKO's or the one SpatialHub installed */
       bool generadorJuego = true; /* and the running game got it (its MAKO_FG_HOST, or MAKO has its own) */
       /* (v1.18) its installation from the menu (Rodolfo: «offer an install button»): the button comes out without MAKO FG */
       bool instalando = false;

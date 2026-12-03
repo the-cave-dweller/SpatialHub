@@ -47,8 +47,8 @@ int main() {
   check(str(line({"gamescope", "-h", "1080", "-H", "2160", "--"}).own) == "1920x1080" && line({"gamescope", "--scaler=stretch", "--"}).scaler == "stretch", "solo el alto; --scaler=");
   /* a line that says no size goes at the monitor's */
   check(line({"gamescope", "-f", "--force-grab-cursor", "--", "env", "A=1", "/usr/local/bin/odysseyvk", "juego", "x", "-w", "1"}).native &&
-            line({"gamescope", "-F", "linear", "--", "odysseyvk", "juego", "x"}).native,
-        "no size in the line, through our wrapper: the monitor's");
+            line({"gamescope", "-F", "linear", "--", "/usr/bin/spatialhub", "game", "x"}).native,
+        "canonical and legacy game wrappers both use the monitor's resolution without a size");
   check(!line({"gamescope", "-W", "2560", "-H", "1440", "--", "odysseyvk", "juego", "x"}).native && !line({"gamescope", "--nested-width=1", "--", "odysseyvk", "juego"}).native &&
             !line({"gamescope", "-F", "fsr", "--", "odysseyvk", "juego"}).native && !line({"gamescope", "-U", "--", "odysseyvk", "juego"}).native &&
             !line({"gamescope", "-S", "fit", "--", "odysseyvk", "juego"}).native && !line({}).native,

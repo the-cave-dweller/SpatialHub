@@ -151,7 +151,7 @@ std::string coverFile(const std::string &raizSteam, const std::string &id) {
 #if defined(HAVE_JPEG)
 /* `whole`: as it is, and not at half or less */
 bool readJpeg(const std::string &ruta, bool whole, std::vector<uint8_t> &src, int &sw, int &sh) {
-  /* (v1.16) with libjpeg, without OpenCV: that way the light panel (odysseyvk-panel) does not load OpenCV. It is already
+  /* (v1.16) with libjpeg, without OpenCV: that way the light panel (spatialhub-panel) does not load OpenCV. It is already
      decompressed at half or less (Steam's measures 600 x 900: it comes out 300 x 450) and brought down to 280 x 420 with
      each block's average, like the earlier INTER_AREA */
   FILE *f = std::fopen(ruta.c_str(), "rbe");
@@ -1260,8 +1260,7 @@ Actualizacion estadoActualizacion() {
 namespace {
 /* an order of ours apart from the service (service::apart: with systemd, in a transient unit) */
 bool lanzarAparte(const char *orden, std::string *err, const char *arg = nullptr) {   /* (v1.18) `arg`: «volver 1» */
-  /* (v1.22) the main program, not this one: from the light panel, /proc/self/exe is `odysseyvk-panel`, which does not have
-     those commands (the update button did nothing since the panel became a separate program, v1.16) */
+  // Update, uninstall, and rollback are commands of the main program.
   const std::string exe = rutaProgramaPrincipal();
   const std::string unidad = std::string("odysseyvk-") + orden + "-" + std::to_string((long)::time(nullptr));
   std::vector<std::string> todo = {exe, orden};
@@ -2160,14 +2159,14 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     offerRows();
     if (hayJuego && jj->second.propia) {
       Hud::ItemPanel in;
-      in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Su línea de Steam no la sé leer, así que OdysseyVK no la toca");
+      in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Su línea de Steam no la sé leer, así que SpatialHub no la toca");
       in.nota = idioma::tr("Lleva algo que no se puede poner por piezas (un ;, una tubería, una redirección...).");
       pon(in, "");
       Hud::ItemPanel l;
       l.tipo = Hud::ItemPanel::Linea, l.valorTexto = steam.count(jid) ? steam.at(jid) : std::string();
       pon(l, "");
       Hud::ItemPanel u;
-      u.tipo = Hud::ItemPanel::Boton, u.rotulo = idioma::tr("Usar la de OdysseyVK");
+      u.tipo = Hud::ItemPanel::Boton, u.rotulo = idioma::tr("Usar la de SpatialHub");
       u.nota = idioma::tr("Se cambia por la que salga de aquí (antes se guarda una copia de la configuración de Steam)");
       u.valorTexto = idioma::tr("Usar"), u.valor = true;
       pon(u, "integ:usar");
@@ -2176,7 +2175,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     if (!anticheatJuego.empty()) {   /* (v1.18) */
       Hud::ItemPanel in;
       in.tipo = Hud::ItemPanel::Info;
-      in.rotulo = idioma::trf("Este juego lleva anticheat ({}): la capa de OdysseyVK no entra en él", {anticheatJuego == "anticheat" ? std::string(idioma::tr("por sus archivos")) : anticheatJuego});
+      in.rotulo = idioma::trf("Este juego lleva anticheat ({}): la capa de SpatialHub no entra en él", {anticheatJuego == "anticheat" ? std::string(idioma::tr("por sus archivos")) : anticheatJuego});
       in.nota = idioma::tr("La profundidad del 3D y de los efectos sale de la red, por fuera del juego. Las demás capas de esta lista (MangoHud, MAKO…) son de otros programas y sí entran en el juego si las enciendes.");
       pon(in, "");
     }
@@ -2349,7 +2348,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     const char *clave, *nombre, *ayuda;
   };
   /* (v1.16) ODYSSEYVK with its switch again, like the others (Rodolfo: «return it as an option») */
-  const Var vars[] = {{"odysseyvk", "ODYSSEYVK", "La capa de OdysseyVK: el 3D usa la profundidad nativa del juego"},
+  const Var vars[] = {{"odysseyvk", "ODYSSEYVK", "La capa de SpatialHub: el 3D usa la profundidad nativa del juego"},
                       {"mangohud", "MANGOHUD", "El contador de MangoHud encima del juego"},
                       {"vkdaedalus", "ENABLE_VKDAEDALUS", "La capa de vkDaedalus"},
                       {"neural_forge", "NEURAL_FORGE_ENABLE", "La capa de Neural Forge; su ejecutable (NEURAL_FORGE_TARGET_EXE) se toma de Neural Forge"},
@@ -2360,7 +2359,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
      below) */
   /* (v1.18) vkDaedalus's and vkBasalt's, apart and folded (Rodolfo: «esconde los parametros de vksaedalus y vkbasalt en un
      dropdown si estan o no instalados, en el menu de activacion, recordando al usuario junto al boton de dropdown que
-     OdysseyVK tiene su propio sistema de sombreadores y efectos»): they go after the others, with their note in the
+     SpatialHub tiene su propio sistema de sombreadores y efectos»): they go after the others, with their note in the
      header */
   auto esAjena = [](const char *clave) { return std::strcmp(clave, "vkdaedalus") == 0 || std::strcmp(clave, "vkbasalt") == 0; };
   for (const Var &v : vars) {
@@ -2434,7 +2433,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     const bool algunaPuesta = val("vkdaedalus") == "1" || val("vkbasalt") == "1" || val("vkdaedalus_run") == "1";
     Hud::ItemPanel sp;
     sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = "vkDaedalus · vkBasalt", sp.talCual = true, sp.plegable = true;
-    sp.nota = idioma::tr("OdysseyVK ya trae sus sombreadores y efectos: pestaña Efectos");
+    sp.nota = idioma::tr("SpatialHub ya trae sus sombreadores y efectos: pestaña Efectos");
     sp.valor = algunaPuesta || seccionesAbiertas().count("integ-ajenas") > 0;
     pon(sp, "plegar:integ-ajenas");
     if (sp.valor) {
@@ -3638,15 +3637,15 @@ static void filasFg(Hud::State &st, std::vector<std::string> &ids) {
   sp.valor = seccionesAbiertas().count("fg-desinstalar") > 0 || g_confirmarMako > ahora || g_confirmarMakoFg > ahora;
   pon(sp, "plegar:fg-desinstalar");
   if (!sp.valor) return;
-  if (hayPropio) {   /* the MAKO FG OdysseyVK installed: it can be removed alone */
+  if (hayPropio) {   /* the MAKO FG SpatialHub installed: it can be removed alone */
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Quitar MAKO FG");
-    b.nota = idioma::tr("El modelo que instaló OdysseyVK; MAKO se queda.");
+    b.nota = idioma::tr("El modelo que instaló SpatialHub; MAKO se queda.");
     b.valorTexto = idioma::tr(g_confirmarMakoFg > ahora ? "¿Seguro? Pica otra vez" : "Quitar");
     b.valor = true, b.peligro = true;
     pon(b, "fg:quitar_fg");
   }
-  if (hayMako) {   /* (Rodolfo: «tambien añade desinstalador de mako»): two clicks, like OdysseyVK's */
+  if (hayMako) {   /* (Rodolfo: «tambien añade desinstalador de mako»): two clicks, like SpatialHub's */
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Desinstalar MAKO");
     b.nota = idioma::tr("La capa y su MAKO FG; pide tu clave para su paquete. Su configuración se queda.");
@@ -3670,7 +3669,7 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
     n.rotulo = idioma::tr("MAKO no está instalado: la generación de cuadros es su capa de Vulkan (mako-render).");
     pon(n, "");
   }   /* (its uninstaller, at the bottom: filasFg) */
-  /* its own generator: MAKO's, OdysseyVK's, downloading, or its button */
+  /* its own generator: MAKO's, SpatialHub's, downloading, or its button */
   {
     const mako::Instalacion in = mako::leerInstalacion();
     const std::string sis = mako::hostSistema(), propio = mako::hostPropio();
@@ -3685,7 +3684,7 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
       b.rotulo = idioma::tr("MAKO FG: el de MAKO, junto a su biblioteca");
       pon(b, "");
     } else if (!propio.empty()) {
-      /* the one OdysseyVK installed (its remove button, at the bottom: filasFg) */
+      /* the one SpatialHub installed (its remove button, at the bottom: filasFg) */
       b.tipo = Hud::ItemPanel::Nota;
       b.rotulo = idioma::trf("MAKO FG {} instalado: los juegos con MAKO lo reciben con MAKO_FG_HOST (uso no comercial, CC BY-NC 4.0)",
                              {mako::kVersionGenerador});
@@ -4955,8 +4954,8 @@ void elegirPantalla(int cual) {
   }
 }
 std::string notaDePantalla(int clase, bool ahora) {
-  return idioma::tr(clase == 1   ? "Pantalla 3D: todo OdysseyVK"
-                    : clase == 2 ? "Monitor 3D sin gafas que OdysseyVK aún no sabe poner en 3D: va como una pantalla normal"
+  return idioma::tr(clase == 1   ? "Pantalla 3D: todo SpatialHub"
+                    : clase == 2 ? "Monitor 3D sin gafas que SpatialHub aún no sabe poner en 3D: va como una pantalla normal"
                                  : "Pantalla sin 3D: juegos, efectos e integraciones; lo del 3D, apagado") +
          std::string(" · ") + idioma::tr(ahora ? "el panel pasa a esta pantalla, y lo que lances desde aquí se abre en ella" : "el hub se abre en ella desde la próxima vez");
 }
@@ -5083,12 +5082,13 @@ static void hideSaver() {
   if (saverShown()) ::kill(g_saverShown, SIGTERM);
 }
 static void showSaver(const std::string &connector) {
-  std::vector<std::string> a = {"odysseyvk", "screensaver", "--output", connector, "--preview"};
+  const std::string program = rutaProgramaPrincipal();
+  std::vector<std::string> a = {program, "screensaver", "--output", connector, "--preview"};
   std::vector<char *> v;
   for (std::string &s : a) v.push_back(s.data());
   v.push_back(nullptr);
   pid_t p = 0;
-  if (posix_spawn(&p, rutaProgramaPrincipal().c_str(), nullptr, nullptr, v.data(), environ) == 0) g_saverShown = p, g_saverOn = connector;
+  if (posix_spawnp(&p, program.c_str(), nullptr, nullptr, v.data(), environ) == 0) g_saverShown = p, g_saverOn = connector;
 }
 /* what it needs is there: the scene downloaded, the video chosen (or, for «El vídeo del fondo», a video as wallpaper) */
 static bool saverReady(const screensavers::Choice &s, bool wallVideo) {
@@ -5523,7 +5523,7 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
   pon(s, "");
   Hud::ItemPanel b;
   b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Se abre GitHub con el informe ya escrito");
-  b.nota = idioma::tr("Lo lees y lo envías tú con tu cuenta: OdysseyVK no manda nada solo");
+  b.nota = idioma::tr("Lo lees y lo envías tú con tu cuenta: SpatialHub no manda nada solo");
   b.valorTexto = idioma::tr("Atrás"), b.valor = true;
   pon(b, "informe:volver");
   auto campo = [&](const char *clave, const char *rotulo, const char *ejemplo, const std::string &valor) {
@@ -5560,7 +5560,7 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
     }
     for (size_t k = 0; k < gs.size(); k++) {
       Hud::ItemPanel vb;
-      vb.tipo = Hud::ItemPanel::Boton, vb.rotulo = idioma::trf("OdysseyVK {} · guardada el {}", {gs[k].version, gs[k].fecha});
+      vb.tipo = Hud::ItemPanel::Boton, vb.rotulo = idioma::trf("SpatialHub {} · guardada el {}", {gs[k].version, gs[k].fecha});
       vb.nota = idioma::tr(gs[k].funcionaba ? "Funcionaba: hubo un 3D de un minuto con ella. Pide tu clave."
                                             : "No consta que funcionara: no llegó a usarse un minuto en 3D");
       const bool armado = g_volverCual == (int)k + 1 && g_volverHasta > ::time(nullptr);
@@ -5903,7 +5903,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         idioma::trf("Relieve x{}", {conDecimal(v.relieve, 2)}),
         juegos.size() == 1 ? std::string(idioma::tr("1 juego")) : idioma::trf("{} juegos", {std::to_string(juegos.size())}),
         conLoSuyo == 0 ? std::string(idioma::tr("Todos igual")) : idioma::trf("{} con lo suyo", {std::to_string(conLoSuyo)}),
-        st.actualizacion.empty() ? std::string("OdysseyVK ") + ODYSSEYVK_VERSION : idioma::trf("Hay la {}", {st.actualizacion}),
+        st.actualizacion.empty() ? std::string("SpatialHub ") + ODYSSEYVK_VERSION : idioma::trf("Hay la {}", {st.actualizacion}),
         notaFg(),   /* (v1.18) FG's: the running game's multiplier (X2, X3, X4) or Apagada */
         std::string(idioma::tr(efectosTodos ? "Encendidos" : "Apagados")),
         std::string(idioma::tr(wallpaperHere(st).on ? "Encendido" : "Apagado"))};
@@ -6081,7 +6081,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         pr.opciones = {idioma::tr("Normal"), idioma::tr("Alta"), idioma::tr("Tiempo real")};
         pr.elegido = chosen == priority::kHigh ? 1 : chosen == priority::kRealTime ? 2 : 0;
         pr.ayuda = idioma::tr("Con la tarjeta llena, el cuadro 3D pasa por delante y no espera su turno; lo que haya debajo pierde un poco.") +
-                   std::string(" ") + idioma::tr("La primera vez, vuelve a instalar (odysseyvk update): el permiso se da con la clave.");
+                   std::string(" ") + idioma::tr("La primera vez, vuelve a instalar (spatialhub update): el permiso se da con la clave.");
         pon(pr, key);
       };
       priorityRow(idioma::tr("Prioridad del visor en los vídeos"), v.priorityVideo, "prioridad_video");
@@ -6116,7 +6116,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     }
     Hud::ItemPanel s;
     /* PROGRAM (v1.12): the version and GitHub's in ONE row with its button (before, «Instalada», «En GitHub» and the
-       button, three rows), the updates, the language and where OdysseyVK is seen (before OTROS); the explanations, in the
+       button, three rows), the updates, the language and where SpatialHub is seen (before OTROS); the explanations, in the
        help on hovering */
     /* (v1.65) MONITOR: EdgeSync, the lights under the screen following the picture. The monitor does it; here it is only turned on and off, and
        the service sends it over DDC/CI (ddc.h) */
@@ -6126,7 +6126,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     if (con3D) {
       Hud::ItemPanel es;
       es.tipo = Hud::ItemPanel::Interruptor, es.rotulo = idioma::tr("EdgeSync: las luces del monitor siguen la imagen");
-      es.ayuda = idioma::tr("Las luces de debajo de la pantalla toman los colores de lo que se ve. Lo hace el propio monitor: OdysseyVK se lo pide por DDC/CI y lo vuelve a comprobar al arrancar y al salir del 3D. Al apagarlo, las luces vuelven a como estaban.");
+      es.ayuda = idioma::tr("Las luces de debajo de la pantalla toman los colores de lo que se ve. Lo hace el propio monitor: SpatialHub se lo pide por DDC/CI y lo vuelve a comprobar al arrancar y al salir del 3D. Al apagarlo, las luces vuelven a como estaban.");
       es.valor = v.edgeSync;
       pon(es, "edgesync");
       /* (v1.66) with the screen in HDR the desktop mixes the three channels after the weave: see native_out.frag */
@@ -6180,11 +6180,11 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       char cuando[64] = {0};
       const time_t t = (time_t)act.hora;
       std::strftime(cuando, sizeof cuando, "%H:%M", std::localtime(&t));
-      enGitHub = idioma::trf(act.pendiente ? "OdysseyVK {} · hay una versión nueva (visto a las {})" : "OdysseyVK {} · estás al día (visto a las {})", {act.remota, cuando});
+      enGitHub = idioma::trf(act.pendiente ? "SpatialHub {} · hay una versión nueva (visto a las {})" : "SpatialHub {} · estás al día (visto a las {})", {act.remota, cuando});
     }
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton;
-    b.rotulo = act.pendiente ? idioma::trf("Actualizar a OdysseyVK {}", {act.remota}) : std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
+    b.rotulo = act.pendiente ? idioma::trf("Actualizar a SpatialHub {}", {act.remota}) : std::string("SpatialHub ") + ODYSSEYVK_VERSION;
     b.nota = idioma::trf("En GitHub: {}", {enGitHub});
     b.ayuda = act.pendiente ? std::string(idioma::tr("Se baja de GitHub, se compila, se instala (pide tu clave) y el servicio se reinicia; el vídeo o juego en 3D se reabre."))
                             : idioma::trf("Mira el repositorio {}", {std::string(kRepoGitHub).substr(8)});
@@ -6284,12 +6284,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     }
     /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
     Hud::ItemPanel bt;
-    bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::tr("Mostrar OdysseyVK en la barra de tareas");
+    bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::tr("Mostrar SpatialHub en la barra de tareas");
     bt.ayuda = idioma::tr("En el gestor de tareas del panel de abajo: el visor 3D y estos ajustes mientras están abiertos");
     bt.valor = v.enBarraTareas;
     pon(bt, "barra_tareas");
     Hud::ItemPanel sw;
-    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Mostrar OdysseyVK en la bandeja del sistema");
+    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Mostrar SpatialHub en la bandeja del sistema");
     sw.ayuda = idioma::tr("El icono junto al reloj y las notificaciones: clic abre estos ajustes, clic central los juegos");
     sw.valor = v.enBandeja;
     pon(sw, "bandeja");
@@ -6309,7 +6309,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     pon(sp, "plegar:desinstalar");
     if (!sp.valor) return;
     Hud::ItemPanel d;
-    d.tipo = Hud::ItemPanel::Boton, d.rotulo = idioma::tr("Desinstalar OdysseyVK");
+    d.tipo = Hud::ItemPanel::Boton, d.rotulo = idioma::tr("Desinstalar SpatialHub");
     d.nota = idioma::tr("Quita el programa, el servicio y la red de profundidad (pide tu clave); tu configuración se queda.");
     d.valorTexto = idioma::tr(g_confirmarDesinstalar > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar");
     d.valor = true;
@@ -7263,7 +7263,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "barra_tareas" || id == "bandeja") {
     const bool ahora = id == "barra_tareas" ? v.enBarraTareas : v.enBandeja;
     if (!fija(id, ahora ? "no" : "si")) return false;
-    if (aviso) *aviso = id == "barra_tareas" ? idioma::tr(ahora ? "OdysseyVK ya no sale en la barra de tareas" : "OdysseyVK vuelve a salir en la barra de tareas")
+    if (aviso) *aviso = id == "barra_tareas" ? idioma::tr(ahora ? "SpatialHub ya no sale en la barra de tareas" : "SpatialHub vuelve a salir en la barra de tareas")
                                              : idioma::tr(ahora ? "sin icono en la bandeja del sistema" : "con icono en la bandeja del sistema");
     return true;
   }
@@ -7350,7 +7350,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     long &until = all ? g_confirmAll : g_confirmarDesinstalar;
     /* without the program, the games whose line goes through it do not start: they are cleaned first, with Steam closed */
     if (integ::steamAbierto() && !integ::linesWithoutUs(all).empty()) {
-      if (aviso) *aviso = idioma::tr("cierra Steam antes: las opciones de lanzamiento de tus juegos pasan por OdysseyVK y hay que limpiarlas");
+      if (aviso) *aviso = idioma::tr("cierra Steam antes: las opciones de lanzamiento de tus juegos pasan por SpatialHub y hay que limpiarlas");
       return true;
     }
     if (until <= ahora) {
@@ -7363,7 +7363,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       if (aviso) *aviso = e;
       return false;
     }
-    if (aviso) *aviso = idioma::tr("desinstalando OdysseyVK…");
+    if (aviso) *aviso = idioma::tr("desinstalando SpatialHub…");
     if (cerrar) *cerrar = true;
     return true;
   }

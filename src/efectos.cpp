@@ -872,19 +872,11 @@ Bajada leerBajada() {
 }
 
 bool lanzarOrden(const std::vector<std::string> &args, std::string *err) {
-  /* the program: this same one if it is `odysseyvk`; otherwise (the panel), the one in its folder or the one in the PATH */
-  std::string bin;
-  {
-    std::error_code ec;
-    const fs::path yo = fs::read_symlink("/proc/self/exe", ec);
-    if (!ec && yo.filename() == "odysseyvk") bin = yo.string();
-    else if (!ec && fileExists((yo.parent_path() / "odysseyvk").string())) bin = (yo.parent_path() / "odysseyvk").string();
-    else bin = "odysseyvk";
-  }
+  const std::string bin = rutaProgramaPrincipal();
   const std::string registro = rutaEstadoOdyssey("efectos-fuentes.log");
   const pid_t p = ::fork();
   if (p < 0) {
-    if (err) *err = std::string("no se pudo arrancar: ") + std::strerror(errno);
+    if (err) *err = std::string("could not start SpatialHub: ") + std::strerror(errno);
     return false;
   }
   if (p == 0) {

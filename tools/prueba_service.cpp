@@ -22,12 +22,13 @@ int main() {
             initName(false, false, "runit") == "runit" && initName(false, false, "dinit") == "dinit" && initName(false, false, "s6-svscan") == "s6" &&
             initName(false, false, "init") == "init",
         "the init systems by their name");
-  const std::string entry = autostartText("/usr/local/bin/odysseyvk");
-  CHECK(entry.find("Exec=\"/usr/local/bin/odysseyvk\" service run\n") != std::string::npos && entry.find("Type=Application") != std::string::npos, "the autostart entry");
+  const std::string entry = autostartText("/usr/local/bin/spatialhub");
+  CHECK(entry.find("Exec=\"/usr/local/bin/spatialhub\" service run\n") != std::string::npos && entry.find("Type=Application") != std::string::npos, "the autostart entry uses the public executable");
   CHECK(execQuoted("/home/a b/100%/$x") == "\"/home/a b/100%%/\\$x\"", "a path with spaces and signs");
   const std::string off = autostartHidden(entry, true);
   CHECK(isHidden(off) && !isHidden(entry) && autostartHidden(off, false) == entry && autostartHidden(off, true) == off, "off and on again");
-  CHECK(unitText("ExecStart=@BINDIR@/odysseyvk serve # @BINDIR@", "/opt/bin") == "ExecStart=/opt/bin/odysseyvk serve # /opt/bin", "the unit, with where the program is");
+  CHECK(unitText("ExecStart=@BINDIR@/spatialhub serve # @BINDIR@", "/opt/bin") == "ExecStart=/opt/bin/spatialhub serve # /opt/bin", "the unit points to the public executable");
+  CHECK(unitText("ExecStart=@BINDIR@/odysseyvk serve", "/opt/bin") == "ExecStart=/opt/bin/odysseyvk serve", "a legacy unit template keeps its executable name");
   CHECK(after(false, 0) == Next::End && after(false, 3) == Next::End, "it left on purpose, or said that this desktop cannot do it");
   CHECK(after(false, 1) == Next::Again && after(true, 0) == Next::Again && after(false, 127) == Next::Again, "it fell: again");
   const std::string kernel = "[    0.000000] Linux version\n[  100.500000] old\n[ 1000.250000] NVRM: Xid (PCI:0000:01:00): 13, name=Game, x\nno time\n[ab.1] bad\n[ 1001.000000] last";

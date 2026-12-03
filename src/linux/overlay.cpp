@@ -548,7 +548,7 @@ struct Overlay::Impl {
     barraTop = xdg_surface_get_toplevel(barraXdg);
     xdg_toplevel_add_listener(barraTop, &tl, this);
     xdg_toplevel_set_title(barraTop, titulo.c_str());
-    xdg_toplevel_set_app_id(barraTop, "odysseyvk");   /* the menu launcher's icon and name */
+    xdg_toplevel_set_app_id(barraTop, hubidentity::kAppId);
     wl_surface_commit(barraSurf);
     wl_display_flush(dpy);
   }

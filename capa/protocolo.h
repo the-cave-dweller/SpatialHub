@@ -1,5 +1,5 @@
 /* protocolo.h — the game's depth, between the layer (inside the game) and OdysseyVK's viewer (v1.13, phase 2).
-   Both include it: capa/odysseyvk_capa.cpp writes, src/profjuego.cpp reads.
+   Both include it: capa/spatialhub_layer.cpp writes, src/profjuego.cpp reads.
 
    Shared memory `/dev/shm/odysseyvk-profundidad-<uid>` (ODYSSEYVK_PROFUNDIDAD_SHM changes it, for testing): a 4096-byte
    header and three slots. The layer imports the WHOLE region as Vulkan memory (VK_EXT_external_memory_host) and the
