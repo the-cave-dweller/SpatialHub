@@ -249,6 +249,9 @@ int main() {
     const auto clipped = padframe::layout({-400, 200, 500, 600}, output, true);
     check(clipped.window.contains(clipped.close) && clipped.close.x + clipped.close.w <= clipped.canvas.w,
           "the close button remains accessible on the visible part of a clipped window");
+    auto narrow = padframe::layout({-2660, 200, 800, 600}, output, true);
+    narrow.adjustment = padframe::Adjustment::Available;
+    check(narrow.close.w == 44 && !narrow.gripTarget().w, "a partly visible window skips a grip that would fall off the output");
     const padframe::Rect crossing{-410, 67, 800, 600};
     const auto dragging = padframe::layout(crossing, output, true, {}, false, false);
     check(dragging.fullCanvas && dragging.sameContent(frame) && dragging.canvas.y == -35 &&

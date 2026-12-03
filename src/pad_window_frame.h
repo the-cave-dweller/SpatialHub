@@ -38,7 +38,8 @@ struct Layout {
   Rect gripTarget() const {
     if (adjustment != Adjustment::Available || !close.w) return {};
     const Rect grip{close.x - 52, close.y, 44, close.h};
-    return window.contains(grip) && Rect{0, 0, canvas.w, canvas.h}.contains(grip) ? grip : Rect{};
+    // The close button already fits the canvas. Only the left edge can clip the grip next to it.
+    return grip.x >= 0 && window.contains(grip) ? grip : Rect{};
   }
   Rect grip() const { return focus == Control::None ? Rect{} : gripTarget(); }
   Control controlAt(double x, double y) const {

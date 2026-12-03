@@ -2624,7 +2624,7 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
           icoGlowLying_, 0.91f, 0.95f, 1.0f, hover ? 0.21f : 0.13f, 0.0f, 0.5f, 1.0f, 1.0f);
   const float iconSize = std::min({23.0f * scale, close.h * 0.59f, close.w * 0.73f});
   icono({close.x + (close.w - iconSize) * 0.5f, close.y + (close.h - iconSize) * 0.5f, iconSize, iconSize},
-        icoCerrar_, 0.98f, 0.98f, 1.0f);
+        icoCerrar_, 0.98f, 0.98f, 0.98f, 1.0f);
 }
 
 void Hud::begin(int w, int h, float altoLogico) {
