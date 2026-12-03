@@ -6090,7 +6090,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
 #ifdef HAVE_OPENCV
           if (opts.desktop && !vistazoInicial && palabras.count("full3d_recenter") && deskOptions.angularMotion)
-            headRecenterAt = now + 1.0;
+            headRecenterAt = glfwGetTime() + 1.0;
           if (const auto gazeOrder = palabras.find("full3d_mirada"); opts.desktop && gazeOrder != palabras.end() && !vistazoInicial) {
             gaze::Calibration next;
             const bool measuring = gazeOrder->second == "calibrar";
