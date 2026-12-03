@@ -57,6 +57,7 @@ public:
   void stop();
   bool running() const { return running_; }
   void sampleGaze(bool on) { gazeRequested_ = on; }
+  void sampleHeadAngles(bool on) { headAnglesRequested_ = on; }
 
   /* Short copy of the latest state; it can be called every frame. */
   TrackFeedState state() const;
@@ -84,6 +85,7 @@ private:
   TrackFeedState st_;
   std::atomic<bool> stop_{false};
   std::atomic<bool> gazeRequested_{false};
+  std::atomic<bool> headAnglesRequested_{false};
   bool running_ = false;
   double startedAt_ = 0.0, acceptedAt_ = -1.0;
   double sampleAt_ = -1.0, usualLatency_ = -1.0, worstLatency_ = 0.0, worstSince_ = 0.0;

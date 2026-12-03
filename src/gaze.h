@@ -19,6 +19,33 @@ struct Point {
 
 inline double dot(Point a, Point b) { return a.x * b.x + a.y * b.y; }
 
+struct Angles {
+  double yaw = 0.0, pitch = 0.0, roll = 0.0;
+};
+
+// Eight camera samples establish a neutral direction in the user's resting posture.
+// Angles are in degrees. Position is deliberately absent from this calculation.
+struct HeadDirection {
+  Angles center;
+  int samples = 0;
+
+  Point update(Angles measured) {
+    if (samples < 8) {
+      const double weight = 1.0 / ++samples;
+      center.yaw += (measured.yaw - center.yaw) * weight;
+      center.pitch += (measured.pitch - center.pitch) * weight;
+      center.roll += (measured.roll - center.roll) * weight;
+      return {};
+    }
+    const auto soften = [](double angle, double limit) {
+      const double u = std::clamp((std::abs(angle) - 1.0) / limit, 0.0, 1.0);
+      return std::copysign(u * u * (3.0 - 2.0 * u), angle);
+    };
+    return {soften(measured.yaw - center.yaw + 0.7 * (measured.roll - center.roll), 11.0),
+            soften(measured.pitch - center.pitch, 9.0)};
+  }
+};
+
 // A dark, roughly round pupil has contrast in both axes. Subtract each row and
 // column's background so a dark lid, eyebrow, or shadow cannot vote by itself.
 inline bool pupil(const uint8_t *gray, int width, int height, Point eye, double separation, Point &center) {

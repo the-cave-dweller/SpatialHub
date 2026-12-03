@@ -6292,6 +6292,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       hd.elegido = desk3d::headLevel(o.head);
       pon(hd, "full3d_cabeza");
       if (v.rastreo) {
+        Hud::ItemPanel angular;
+        angular.tipo = Hud::ItemPanel::Interruptor, angular.lado = 2;
+        angular.rotulo = idioma::tr("Mirada e inclinación");
+        angular.valor = o.angularMotion;
+        angular.ayuda = idioma::tr("Inclina o gira ligeramente la cabeza para mover las capas. La mirada calibrada también aporta movimiento.");
+        pon(angular, "full3d_inclinacion");
         Hud::ItemPanel lead;
         lead.tipo = Hud::ItemPanel::Deslizador, lead.lado = 2, lead.rotulo = idioma::tr("Anticipar la cabeza");
         lead.ayuda = idioma::tr("La trama apunta a donde estarán los ojos dentro de estos milisegundos · 0 = apagado");
@@ -6971,6 +6977,13 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("full3d_app:", 0) == 0) return toggleDesktop3D(id.substr(11), aviso);
+  if (id == "full3d_inclinacion") {
+    desk3d::Options o = v.full3dOptions;
+    o.angularMotion = !o.angularMotion;
+    if (!fija(id, o.angularMotion ? "si" : "no")) return false;
+    avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});
+    return true;
+  }
   if (id == "full3d_anticipacion") {
     if (!soltado) return false;
     desk3d::Options o = v.full3dOptions;

@@ -1,5 +1,6 @@
 #include "track.h"
 #include "gaze.h"
+#include "head_pose.h"
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
@@ -43,6 +44,26 @@ static bool panelTransform(const TrackerTransform &tr, const double point[3], do
   out[2] = ct * z1 + tr.translationCentimetres[2] + st * x1;
   for (int i = 0; i < 3; i++)
     if (!std::isfinite(out[i])) return false;
+  return true;
+}
+
+static bool headAngles(const CameraCalibration &calib, const TrackerTransform &xform,
+                       const headpose::Landmarks &points, TrackSample &out) {
+  cv::Matx33d rotation;
+  if (!headpose::orientation(points, calib, rotation)) return false;
+  const double forward[3] = {-rotation(0, 2), -rotation(1, 2), -rotation(2, 2)};
+  const double up[3] = {-rotation(0, 1), -rotation(1, 1), -rotation(2, 1)};
+  const double zero[3]{};
+  double origin[3], normal[3], top[3];
+  if (!panelTransform(xform, zero, origin) || !panelTransform(xform, forward, normal) ||
+      !panelTransform(xform, up, top)) return false;
+  // Subtract the camera origin so translations and mounting offset do not become angles.
+  const double forwardZ = origin[2] - normal[2], upY = top[1] - origin[1];
+  if (!(forwardZ > 0.42 && upY > 0.48)) return false;
+  constexpr double degrees = 57.29577951308232;
+  out.yawDegrees = std::atan2(normal[0] - origin[0], forwardZ) * degrees;
+  out.pitchDegrees = std::atan2(origin[1] - normal[1], forwardZ) * degrees;
+  out.rollDegrees = std::atan2(top[0] - origin[0], upY) * degrees;
   return true;
 }
 
@@ -178,7 +199,7 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
    image). */
 static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &set,
                        std::vector<cv::Point2f> &eyes, float &score, int &faces, std::string &why,
-                       cv::Rect *caja = nullptr, bool *realce = nullptr, gaze::Point *nose = nullptr) {
+                       cv::Rect *caja = nullptr, bool *realce = nullptr, headpose::Landmarks *landmarks = nullptr) {
   /* the network is loaded only once: creating it per frame would cost tens of ms */
   static cv::Ptr<cv::FaceDetectorYN> detector;
   static std::string usedModel;
@@ -281,7 +302,10 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
   const float *v = out.ptr<float>(best);
   score = v[14];
   eyes = {cv::Point2f(v[4], v[5]), cv::Point2f(v[6], v[7])};
-  if (nose) *nose = {v[8], v[9]};
+  if (landmarks) {
+    for (size_t i = 0; i < landmarks->size(); ++i)
+      (*landmarks)[i] = {v[4 + i * 2], v[5 + i * 2]};
+  }
   if (caja) *caja = cv::Rect((int)v[0], (int)v[1], (int)v[2], (int)v[3]);
   return true;
 }
@@ -500,9 +524,9 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
-  gaze::Point nose;
+  headpose::Landmarks landmarks;
   const bool okL = detectEyes(left, w, h, set_, eyesL, scoreL, out.facesLeft, whyL, nullptr, &realceL,
-                             set_.sampleGaze ? &nose : nullptr);
+                             set_.sampleGaze || set_.sampleHeadAngles ? &landmarks : nullptr);
   if (out.facesLeft > 0) sinCaraDesde_ = -1.0, sinCaraSalto_ = 0;
   else if (sinCaraDesde_ < 0.0) sinCaraDesde_ = tNow;
   /*   - Without a face in the left view there is no pose: the right one is not looked at.
@@ -627,10 +651,13 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   publish(raw, out);
   if (set_.sampleGaze && out.accepted && !out.predicted) {
     gaze::Point measured;
-    out.gazeValid = gaze::relativePupils(left, w, h, {eyesL[0].x, eyesL[0].y}, {eyesL[1].x, eyesL[1].y}, nose, measured);
+    out.gazeValid = gaze::relativePupils(left, w, h, {eyesL[0].x, eyesL[0].y}, {eyesL[1].x, eyesL[1].y},
+                                       {landmarks[2].x, landmarks[2].y}, measured);
     out.gazeX = measured.x;
     out.gazeY = measured.y;
   }
+  if (set_.sampleHeadAngles && out.accepted && !out.predicted)
+    out.headAnglesValid = headAngles(calib_, xform_, landmarks, out);
   out.latencyMs = (nowSeconds() - t0) * 1000.0;
   return true;
 }

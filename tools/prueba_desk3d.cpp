@@ -249,6 +249,13 @@ int main() {
     CHECK(readOrder(order(o), back) && back.headLeadMs == 0 && readOrder("100,200,1,0", back) &&
           !back.bothSides && back.headLeadMs == 0 && readOrder("100,200,1", back) && back.headLeadMs == 0,
           "older live messages leave the current lead unchanged and the new format carries an explicit zero");
+    CHECK(!options({}).angularMotion && options({{"full3d_inclinacion", "si"}}).angularMotion,
+          "angular motion is a saved opt-in");
+    o.angularMotion = true;
+    CHECK(readOrder(order(o), back) && back.angularMotion &&
+          readOrder("100,200,1,1,16", back) && back.angularMotion &&
+          readOrder("100,200,1,1,16,0", back) && !back.angularMotion,
+          "live angular motion round-trips and survives orders from older panels");
     CHECK(gain(0.0) == 0.0f && std::fabs(gain(1.0) * kPlane * 3840.0 - 9.98) < 0.01, "as it comes, the wallpaper is at the panel's limit");
   }
 

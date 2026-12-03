@@ -3615,7 +3615,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     deskFondos = !conf.count("fondos") || conf.at("fondos") != "no";   /* (2.2) on unless it was turned off */
     deskBackdrop = wallpaperNow();
 #ifdef HAVE_OPENCV
-    desk.gazeTilt(gazeOn);
+    desk.gazeTilt(gazeOn || deskOptions.angularMotion);
 #endif
     if (!desk.start(opts.output, !opts.modelPath.empty() ? opts.modelPath : fileExists(rutaRedNuestra()) ? rutaRedNuestra() : std::string(),
                     opts.convGpu, &capErr, placeWindow))
@@ -4767,6 +4767,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     fo.set.smoothing = opts.trackSmoothing;
 #ifdef HAVE_CAPTURE
     fo.set.sampleGaze = gazeProbe || gazeOn;
+    fo.set.sampleHeadAngles = opts.desktop && deskOptions.angularMotion;
 #endif
     /* ODYSSEYVK_EURO: "0" turns the One-Euro off (`suavizado`'s exponential comes back); "MIN;BETA" with a decimal comma or
        point changes the minimum cut (Hz) and how far it opens per cm/s. */
@@ -4950,8 +4951,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   long long seenRelocks = 0;
   double headRelockAt = -1.0;
 #ifdef HAVE_CAPTURE
-  gaze::Point gazeNow;
-  double gazeAt = -1.0, gazeLoggedAt = -1.0;
+  gaze::HeadDirection headDirection;
+  gaze::Point gazeNow, angularTarget, angularNow, desktopDirection;
+  double gazeAt = -1.0, gazeLoggedAt = -1.0, angleLoggedAt = -1.0;
+  long long angleSample = -1;
 #endif
 #endif
 #ifdef HAVE_CAPTURE
@@ -5996,6 +5999,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* (2.0) Full 3D mode's settings, as they are dragged in the 3D tab */
           if (const auto fv = palabras.find("full3d_vista"); opts.desktop && fv != palabras.end() && !vistazoInicial && desk3d::readOrder(fv->second, deskOptions)) {
             desk.choose(deskOptions, deskBackdrop);
+#ifdef HAVE_OPENCV
+            desk.gazeTilt(gazeOn || deskOptions.angularMotion);
+#endif
             ui.inputChanged = true;
           }
 #ifdef HAVE_OPENCV
@@ -6010,7 +6016,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               gazeNow = {};
               fo.set.sampleGaze = gazeProbe || gazeOn;
               feed.sampleGaze(fo.set.sampleGaze);
-              desk.gazeTilt(gazeOn);
+              desk.gazeTilt(gazeOn || deskOptions.angularMotion);
               wv.setGazeTilt(0.0f, 0.0f);
               ui.inputChanged = true;
             }
@@ -10061,6 +10067,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     bool fresco = false;
 #ifdef HAVE_OPENCV
+#ifdef HAVE_CAPTURE
+    const bool angularMotion = opts.desktop && deskOptions.angularMotion;
+    if (fo.set.sampleHeadAngles != angularMotion) {
+      fo.set.sampleHeadAngles = angularMotion;
+      feed.sampleHeadAngles(angularMotion);
+      headDirection = {};
+      angularTarget = angularNow = desktopDirection = {};
+      angleSample = -1;
+      wv.setGazeTilt(0.0f, 0.0f);
+    }
+#endif
     /* and if the camera was busy when the session started, it is retried. Whoever usually has it is the settings window's
        preview (`ctl vista`), which on seeing that this session wants the camera releases it within half a second: that way
        the tracking joins halfway through the session instead of staying out the whole session. Few attempts and spaced out,
@@ -10094,13 +10111,31 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::printf("[gaze] sample %.6f %.6f\n", fs.sample.gazeX, fs.sample.gazeY);
         std::fflush(stdout);
       }
-      if (gazeOn) {
-        const bool follows = opts.desktop && deskOptions.head > 0 && fresco && fs.sample.gazeValid;
-        const gaze::Point target = follows ? gazeCalibration.direction({fs.sample.gazeX, fs.sample.gazeY}) : gaze::Point{};
+      if (gazeOn || angularMotion) {
+        const bool responding = opts.desktop && deskOptions.head > 0 && fresco;
+        const bool looking = responding && gazeOn && fs.sample.gazeValid;
+        const bool turning = responding && angularMotion && fs.sample.headAnglesValid;
+        if (turning && angleSample != fs.good) {
+          angleSample = fs.good;
+          angularTarget = headDirection.update({fs.sample.yawDegrees, fs.sample.pitchDegrees, fs.sample.rollDegrees});
+        }
+        if (angularMotion && now - angleLoggedAt >= 1.0) {
+          angleLoggedAt = now;
+          std::printf("[head angle] valid %d · yaw %.1f · pitch %.1f · roll %.1f · direction %.3f %.3f\n",
+                      turning, fs.sample.yawDegrees, fs.sample.pitchDegrees, fs.sample.rollDegrees,
+                      desktopDirection.x, desktopDirection.y);
+        }
+        const gaze::Point gazeTarget = looking ? gazeCalibration.direction({fs.sample.gazeX, fs.sample.gazeY}) : gaze::Point{};
         const double dt = gazeAt < 0.0 ? 0.0 : std::clamp(now - gazeAt, 0.0, 0.1);
         gazeAt = now;
-        gazeNow = gazeNow + (target - gazeNow) * (1.0 - std::exp(-dt / (follows ? 0.14 : 0.35)));
-        wv.setGazeTilt(opts.desktop ? (float)gazeNow.x : 0.0f, opts.desktop ? (float)gazeNow.y : 0.0f);
+        gazeNow = gazeNow + (gazeTarget - gazeNow) * (1.0 - std::exp(-dt / (looking ? 0.14 : 0.35)));
+        angularNow = angularNow + ((turning ? angularTarget : gaze::Point{}) - angularNow) *
+                                   (1.0 - std::exp(-dt / (turning ? 0.11 : 0.30)));
+        const double strength = std::min(1.25, deskOptions.head / 200.0);
+        desktopDirection = angularMotion ? (angularNow + gazeNow * 0.55) * strength : gazeNow;
+        desktopDirection.x = std::clamp(desktopDirection.x, -1.0, 1.0);
+        desktopDirection.y = std::clamp(desktopDirection.y, -1.0, 1.0);
+        wv.setGazeTilt(opts.desktop ? (float)desktopDirection.x : 0.0f, opts.desktop ? (float)desktopDirection.y : 0.0f);
       }
 #endif
       if (opts.legado) {
@@ -10251,7 +10286,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const double zona = overGame ? 0.25 : 0.6;
         // The desktop slider raises the soft limit only above the original 200% range.
         const double most = opts.desktop ? desk3d::headLimit(headOfDesktop) : overGame ? oem::headLimit(paralaje * (sinRed ? exParalaje : 1.0)) : 1.0;
-        if (paralaje != 0.0 || hSuave != 0.0 || upDown.now != 0.0) {   /* (v1.50) turned off, it goes back to zero instead of staying where it was */
+        if (opts.desktop || paralaje != 0.0 || hSuave != 0.0 || upDown.now != 0.0) {
           double dtp = paralajeListo ? now - tParalaje : 0.0;
           dtp = dtp < 0.0 ? 0.0 : (dtp > 0.25 ? 0.25 : dtp);
           tParalaje = now;
@@ -10294,15 +10329,20 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const bool gazeMovesDepth = opts.desktop && gazeOn && deskOptions.head > 0;
           const double gazeX = gazeMovesDepth ? gazeNow.x * 0.35 : 0.0;
           const double gazeY = gazeMovesDepth ? gazeNow.y * 0.28 : 0.0;
+          const double headX = angularMotion ? desktopDirection.x * 0.90 : hSuave + gazeX;
+          const double headY = angularMotion ? desktopDirection.y * 0.72 : vSuave + gazeY;
 #else
-          constexpr double gazeX = 0.0, gazeY = 0.0;
+          const double headX = hSuave, headY = vSuave;
 #endif
-          wv.setParalaje((float)(hSuave + gazeX), (float)most);
+          wv.setParalaje((float)headX, (float)most);
           const float maxVertical = (float)std::max(mostV, std::fabs(vSuave));
-          wv.setParalajeV((float)(vSuave + gazeY), maxVertical);
+          wv.setParalajeV((float)headY, maxVertical);
 #ifdef HAVE_CAPTURE
           /* (2.0) where the head is, to KDE's special views in Full 3D mode: they turn towards it (desk3d::turnTowards) */
-          if (opts.desktop) desk.head((float)((gain < 0.0 ? -1.0 : 1.0) * hSuave / std::max(1e-6, most)));
+          if (opts.desktop) {
+            const double side = angularMotion ? desktopDirection.x : hSuave / std::max(1e-6, most);
+            desk.head((float)((gain < 0.0 ? -1.0 : 1.0) * side));
+          }
 #endif
         }
       }

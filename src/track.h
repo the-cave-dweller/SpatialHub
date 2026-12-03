@@ -82,6 +82,7 @@ struct TrackSettings {
      `rastreo_fino = no` in serve.conf (ODYSSEYVK_RASTREO_FINO=0) turns it off. */
   bool fino = true;
   bool sampleGaze = false;
+  bool sampleHeadAngles = false;
   /* The pose filter when it comes from the fine tracking. With the clean measurement there is no need to cut at 0.6 Hz any
      more: measured on the same recording, at 2 Hz the still pose wanders 0.37 cm of x instead of 0.29 (the rest is the
      head, which is not nailed down) and the lag in motion drops from 0.64 to 0.34 cm rms (from 1.18 to 0.68 peak, at
@@ -102,6 +103,8 @@ struct TrackSample {
   bool accepted = false;    /* reliable pose, delivered */
   bool gazeValid = false;
   double gazeX = 0.0, gazeY = 0.0;
+  bool headAnglesValid = false;
+  double yawDegrees = 0.0, pitchDegrees = 0.0, rollDegrees = 0.0;
   bool predicted = false;   /* the last pose is kept, it is not measured */
   bool relocked = false;    /* a new measurement replaced the held pose after consecutive large changes */
   double eyeMillimetres[3] = {0, 0, 0};  /* midpoint of the eyes, left camera */
@@ -135,6 +138,7 @@ public:
   bool init(const CameraCalibration &calib, const TrackerTransform &xform, const TrackSettings &set,
             std::string *err = nullptr);
   void sampleGaze(bool on) { set_.sampleGaze = on; }
+  void sampleHeadAngles(bool on) { set_.sampleHeadAngles = on; }
 
   /* Passes the luminance of each view (w x h, no row padding). */
   bool process(const uint8_t *left, const uint8_t *right, int w, int h, TrackSample &out,
