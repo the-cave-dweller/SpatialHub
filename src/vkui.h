@@ -1114,6 +1114,7 @@ private:
   void drawPadLauncher(int vw, int vh);
   Rect padLauncherDisc_;
   void drawFpsToggle(Rect box, const float accent[3]);
+  void drawPillTool(Rect box, const Rect &icon, const char *label, const float color[3], bool active = false);
   std::string padGuideButton(pad::Button button) const;
   std::string padGuideDirections() const;
   Rect btnPre_[3];   /* the presets of the bolt's menu */

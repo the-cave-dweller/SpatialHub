@@ -1411,16 +1411,12 @@ void Hud::drawCrtRefresh(const float ink[4]) {
 /* (v1.13) the game's FPS box, with its right edge at `xDer`. (v1.17) With the pill hidden too, in the top right corner and
    against both edges (`orilla`), until it is turned off in the settings (Rodolfo: «no quiero que se esconda, sino que se
    quede al frente y se mueva a la orilla de la pantalla») */
-/* (v1.18) The pill of a screen without 3D (see State::pastilla2D): of the height and colour of the panel's bar, at the top
-   right like the 3D's. From left to right: the cross (closes the pill and the viewer: the game stays as it was), the
-   Efectos switch (in the accent, when on), MAKO's frame generation (‹ fewer · «FG x2» or «FG» off, which on clicking turns
-   it on or off · more ›; grey without MAKO or without a game) and the gear */
+// The 2D pill uses the same labelled icons as the 3D viewer beside its effects and performance switches.
 void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], const float dim[4]) {
   const Rect fuera{-10.0f, -10.0f, 0.0f, 0.0f};
   sw3D_ = swKnob_ = pillModo_ = depTrack_ = popTrack_ = depKnob_ = popKnob_ = fuera;
   fuente_ = hayBarlow_ ? 1 : 0;
-  /* (1.98) Rodolfo: «mejora este pill, esta horrible». All of the same height and the same calm ground; what is on, in its colour as an
-     outline, a light tint and its icon and name, instead of a block of colour; the cross and the gear, only their icon */
+  // Active switches are tinted in their own accent.
   (void)dim;
   const float aire = 14.0f, ph = 56.0f, alto = 36.0f, tam = 13.0f, gap = 8.0f, rad = 10.0f;
   const std::string tEfx = idioma::tr("Efectos");
@@ -1432,8 +1428,13 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   const float tam2 = 9.5f;
   const float wRend = std::round(12.0f + 18.0f + 8.0f + std::max(textWidth(tRend, tam), textWidth(tRend2, tam2)) + 14.0f);
   const bool effectsEditor = st_.engranaje && st_.effectsButton;
-  const float pw = aire + alto + 4.0f + 1.0f + 4.0f + gap + wEfx + gap + wRend + (st_.engranaje ? gap + alto : 0.0f) +
-                   (effectsEditor ? gap + alto : 0.0f) + (st_.effectsButton ? gap + alto : 0.0f) + aire;
+  const char *closeLabel = idioma::tr("Cerrar"), *settingsLabel = idioma::tr("Ajustes"), *editorLabel = idioma::tr("Editar efectos");
+  const float closeWidth = std::max(alto, textWidth(closeLabel, 10.5f) + 12.0f);
+  const float settingsWidth = std::max(alto, textWidth(settingsLabel, 10.5f) + 12.0f);
+  const float editorWidth = std::max(alto, textWidth(editorLabel, 10.5f) + 12.0f);
+  const float fpsWidth = st_.effectsButton ? alto + gap : 0.0f;
+  const float pw = aire + closeWidth + 9.0f + gap + fpsWidth + wEfx + gap + wRend +
+                   (st_.engranaje ? gap + settingsWidth : 0.0f) + (effectsEditor ? gap + editorWidth : 0.0f) + aire;
   const float x0 = (float)vw - pw, y0 = 0.0f, y = y0 + (ph - alto) * 0.5f;
   panelW_ = pw, panelH_ = ph;
   pillPanel_ = {x0, y0, pw, ph};
@@ -1452,19 +1453,12 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
           mezcla(base + 0.025f, 0.11f + color[2] * 0.30f, en), 0.96f);
     return en;
   };
-  /* an icon alone, round: the cross and the gear */
-  auto soloIcono = [&](const Rect &r, int cual, const Rect &ico, bool h) {
-    const float rh = realce(clv(72, (uint64_t)cual), h);
-    if (rh > 0.01f) mask9(r, 0, r.h * 0.5f, 1.0f, 1.0f, 1.0f, 0.10f * rh);
-    const float s = 18.0f;
-    icono({r.x + (r.w - s) * 0.5f, r.y + (r.h - s) * 0.5f, s, s}, ico, ink[0], ink[1], ink[2], 0.72f + 0.28f * rh);
-  };
-  /* the cross, and a thin line after it */
-  p2dCerrar_ = {x0 + aire, y, alto, alto};
-  soloIcono(p2dCerrar_, 0, icoCerrar_, p2dCerrar_.inside(mx_, my_));
-  mask9({p2dCerrar_.x + alto + 4.0f, y + 9.0f, 1.0f, alto - 18.0f}, 0, 0.5f, 1.0f, 1.0f, 1.0f, 0.12f);
-  /* the effects */
-  p2dEfectos_ = {p2dCerrar_.x + alto + 4.0f + 1.0f + 4.0f + gap, y, wEfx, alto};
+  p2dCerrar_ = {x0 + aire, 6.0f, closeWidth, 44.0f};
+  drawPillTool(p2dCerrar_, icoCerrar_, closeLabel, ink);
+  mask9({p2dCerrar_.x + closeWidth + 4.0f, y + 9.0f, 1.0f, alto - 18.0f}, 0, 0.5f, 1.0f, 1.0f, 1.0f, 0.12f);
+  const float effectsX = p2dCerrar_.x + closeWidth + 9.0f + gap;
+  if (st_.effectsButton) drawFpsToggle({effectsX, 6.0f, alto, 44.0f}, accent);
+  p2dEfectos_ = {effectsX + fpsWidth, y, wEfx, alto};
   {
     const bool h = p2dEfectos_.inside(mx_, my_), on = st_.efectosPuestos;
     const float en = boton(p2dEfectos_, 1, on, h, accent, rad);
@@ -1493,25 +1487,30 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   p2dFgMenos_ = p2dFgMas_ = p2dFg_ = fuera;
   /* the gear */
   if (st_.engranaje) {
-    btnEngranaje_ = {p2dRend_.x + wRend + gap, y, alto, alto};
+    float x = p2dRend_.x + wRend + gap;
     if (effectsEditor) {
-      btnEffectsEditor_ = btnEngranaje_;
-      btnEngranaje_.x += alto + gap;
-      soloIcono(btnEffectsEditor_, 5, icoEfectos_, btnEffectsEditor_.inside(mx_, my_));
+      btnEffectsEditor_ = {x, 6.0f, editorWidth, 44.0f};
+      drawPillTool(btnEffectsEditor_, icoEfectos_, editorLabel, ink);
+      x += editorWidth + gap;
     }
-    soloIcono(btnEngranaje_, 4, icoEngranaje_, btnEngranaje_.inside(mx_, my_));
+    btnEngranaje_ = {x, 6.0f, settingsWidth, 44.0f};
+    drawPillTool(btnEngranaje_, icoEngranaje_, settingsLabel, ink);
   }
-  if (st_.effectsButton) drawFpsToggle({x0 + pw - aire - alto, y, alto, alto}, accent);
 }
 
 void Hud::drawFpsToggle(Rect box, const float accent[3]) {
   btnFpsToggle_ = box;
+  const float normal[3] = {0.88f, 0.90f, 0.94f};
+  drawPillTool(box, icoBarras_, "FPS", st_.fpsToggleOn ? accent : normal, st_.fpsToggleOn);
+}
+
+void Hud::drawPillTool(Rect box, const Rect &icon, const char *label, const float color[3], bool active) {
   const bool hover = box.inside(mx_, my_);
-  if (hover || st_.fpsToggleOn)
-    mask9(box, 0, 5.0f, accent[0], accent[1], accent[2], hover ? 0.26f : 0.16f);
-  const float d = (box.w - 18.0f) * 0.5f;
-  icono({box.x + d, box.y + d, 18.0f, 18.0f}, icoBarras_, st_.fpsToggleOn ? accent[0] : 0.88f,
-        st_.fpsToggleOn ? accent[1] : 0.90f, st_.fpsToggleOn ? accent[2] : 0.94f, st_.fpsToggleOn || hover ? 1.0f : 0.58f);
+  if (hover || active)
+    mask9(box, 0, 6.0f, color[0], color[1], color[2], hover ? 0.19f : 0.13f);
+  const float center = box.x + box.w * 0.5f;
+  icono({center - 9.0f, box.y + 5.0f, 18.0f, 18.0f}, icon, color[0], color[1], color[2], active || hover ? 1.0f : 0.8f);
+  textoCabe(label, center, box.y + 27.0f, 10.5f, box.w - 6.0f, color[0], color[1], color[2], 0.95f, true);
 }
 
 /* (v1.39) under the FPS box. (v1.45) while the depth is DLSS's, «DLSS», in NVIDIA's green and bold (Rodolfo: «que la solapita de
@@ -2711,13 +2710,19 @@ void Hud::begin(int w, int h, float altoLogico) {
                                               : aire + anchoSw + 26.0f + anchoDes + 24.0f + anchoDes + aire;
     if (anchoBloque > 0.0f) pw += 26.0f + anchoBloque;
     const bool effectsEditor = st_.engranaje && st_.effectsButton;
-    const float fpsWidth = st_.effectsButton ? 36.0f : 0.0f;
-    const float toolsWidth = (st_.engranaje ? 44.0f : 0.0f) + (effectsEditor ? 36.0f : 0.0f) + fpsWidth;
+    const char *settingsLabel = idioma::tr("Ajustes"), *effectsLabel = idioma::tr("Efectos");
+    const float settingsWidth = std::max(36.0f, textWidth(settingsLabel, 10.5f) + 12.0f);
+    const float effectsWidth = std::max(36.0f, textWidth(effectsLabel, 10.5f) + 12.0f);
+    const float fpsWidth = 36.0f, toolGap = 6.0f;
+    const float toolsWidth = (st_.engranaje ? settingsWidth + toolGap : 0.0f) +
+                             (effectsEditor ? effectsWidth + toolGap : 0.0f) + (st_.effectsButton ? fpsWidth + toolGap : 0.0f);
     pw += toolsWidth;
     /* (v1.16) the two video kind buttons, next to the gear (Rodolfo: «pon los dos botones junto a la
        herramienta»), in the pill with the network and in the performance one; before, they went in the Relieve menu */
     const bool modosEnPastilla = (hubNormal || st_.rendimiento) && !leg && st_.modoVisible;
-    if (modosEnPastilla) pw += 2.0f * 44.0f + 6.0f + 12.0f;
+    const char *conversionLabel = modosEnPastilla ? idioma::tr("Conversión") : "";
+    const float modeWidth = std::max(44.0f, textWidth(conversionLabel, 10.5f) + 8.0f);
+    if (modosEnPastilla) pw += 2.0f * modeWidth + 6.0f + 12.0f;
     /* (v1.18) «Movie Mode», to the left of those buttons (or of the gear): only with a video at film pace */
     const std::string nPeliTexto = st_.peliHz > 0 ? "Movie Mode · " + std::to_string(st_.peliHz) + " Hz" : std::string("Movie Mode");
     const char *nPeli = nPeliTexto.c_str();
@@ -2773,6 +2778,8 @@ void Hud::begin(int w, int h, float altoLogico) {
       mask9(sw3D_, 0, 4.0f, mezcla(g, std::min(1.0f, accent[0] * t), en), mezcla(g + 0.02f, std::min(1.0f, accent[1] * t), en),
             mezcla(g + 0.05f, std::min(1.0f, accent[2] * t), en), 0.95f);
       icono(ico, icoEncender_, mezcla(0.80f, 1.0f, en), mezcla(0.82f, 1.0f, en), mezcla(0.86f, 1.0f, en), mezcla(0.85f + 0.15f * r3, 1.0f, en));
+      if (compacta) text("3D", sw3D_.x + sw3D_.w * 0.5f, sw3D_.y + sw3D_.h,
+                         10.5f, ink[0], ink[1], ink[2], 0.95f, true);
     }
     /* ---- the Neural | Rendimiento switch (v1.12), the panel's own ---- Blue with the chip on the left (with the network)
        or amber with the bolt on the right (without it); a click anywhere moves it to the other end, live (HitModoRed). */
@@ -2828,22 +2835,23 @@ void Hud::begin(int w, int h, float altoLogico) {
 
     const float bloqueX = (st_.rendimiento || hubNormal) ? sw3D_.x + anchoSw + 26.0f : popTrack_.x + anchoDes + 26.0f;
     const bool cabeBloque = anchoBloque > 0.0f && bloqueX + anchoBloque + toolsWidth + aire <= x0 + pw + 0.5f;
-    /* ---- the gear: opens the settings panel on top of the video (v0.84) ---- */
+    // Lay out the last three actions from the right edge, with room for their translated captions.
+    float toolsLeft = x0 + pw - aire;
+    const auto toolBox = [&](float width) {
+      toolsLeft -= width;
+      const Rect box{toolsLeft, y0 + (ph - 44.0f) * 0.5f, width, 44.0f};
+      toolsLeft -= toolGap;
+      return box;
+    };
     if (st_.engranaje) {
-      btnEngranaje_ = {x0 + pw - aire - 30.0f - fpsWidth, y0 + (ph - 30.0f) * 0.5f, 30.0f, 30.0f};
-      const bool hov = btnEngranaje_.inside(mx_, my_);
-      const float re = realce(clv(64), hov);   /* (v1.18) */
-      if (re > 0.004f) mask9(btnEngranaje_, 0, 4.0f, 1.0f, 1.0f, 1.0f, 0.14f * re);
-      icono({btnEngranaje_.x + 4.0f, btnEngranaje_.y + 4.0f, 22.0f, 22.0f}, icoEngranaje_, ink[0], ink[1], ink[2], 0.78f + 0.22f * re);
+      btnEngranaje_ = toolBox(settingsWidth);
+      drawPillTool(btnEngranaje_, icoEngranaje_, settingsLabel, ink);
       if (effectsEditor) {
-        btnEffectsEditor_ = btnEngranaje_;
-        btnEffectsEditor_.x -= 36.0f;
-        const float hover = realce(clv(164), btnEffectsEditor_.inside(mx_, my_));
-        if (hover > 0.004f) mask9(btnEffectsEditor_, 0, 4.0f, 1.0f, 1.0f, 1.0f, 0.14f * hover);
-        icono({btnEffectsEditor_.x + 4.0f, btnEffectsEditor_.y + 4.0f, 22.0f, 22.0f}, icoEfectos_, ink[0], ink[1], ink[2], 0.78f + 0.22f * hover);
+        btnEffectsEditor_ = toolBox(effectsWidth);
+        drawPillTool(btnEffectsEditor_, icoEfectos_, effectsLabel, ink);
       }
     }
-    if (st_.effectsButton) drawFpsToggle({x0 + pw - aire - 30.0f, y0 + (ph - 30.0f) * 0.5f, 30.0f, 30.0f}, accent);
+    if (st_.effectsButton) drawFpsToggle(toolBox(fpsWidth), accent);
 
     /* ---- the two icon buttons: normal video and split video ---- Without letters, with the drawing of the card's tiles.
        The one that is set comes out lit and with an edge; the other, off. The other one is clicked and the viewer changes
@@ -2882,8 +2890,8 @@ void Hud::begin(int w, int h, float altoLogico) {
     };
     /* ---- «Movie Mode» (v1.18): set, filled with the accent; removed, a capsule like the others ---- */
     if (anchoPeli > 0.0f) {
-      float derP = st_.engranaje ? btnEngranaje_.x - (effectsEditor ? 48.0f : 12.0f) : x0 + pw - aire - fpsWidth;
-      if (modosEnPastilla) derP -= 2.0f * 44.0f + 6.0f + 12.0f;
+      float derP = toolsLeft - 6.0f;
+      if (modosEnPastilla) derP -= 2.0f * modeWidth + 6.0f + 12.0f;
       btnPeli_ = {derP - anchoPeli, y0 + (ph - 30.0f) * 0.5f, anchoPeli, 30.0f};
       const bool hovP = btnPeli_.inside(mx_, my_);
       const float rp = realce(clv(67), hovP), en = anima(clv(68), st_.peli ? 1.0f : 0.0f, 0.070f);
@@ -2894,10 +2902,14 @@ void Hud::begin(int w, int h, float altoLogico) {
            st_.peli || hovP ? 1.0f : 0.90f);
     }
     if (modosEnPastilla) {
-      const float bw = 44.0f, bh = 32.0f, by = y0 + (ph - bh) * 0.5f;   /* of the power button's height */
-      const float derM = st_.engranaje ? btnEngranaje_.x - (effectsEditor ? 48.0f : 12.0f) : x0 + pw - aire - fpsWidth;
+      const float bw = modeWidth, bh = 28.0f, by = y0 + 7.0f;
+      const float derM = toolsLeft - 6.0f;
       const float barra[3] = {Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2)};
       dibujaModos({derM - 2.0f * bw - 6.0f, by, bw, bh}, {derM - bw, by, bw, bh}, barra);
+      text(conversionLabel, btnNormal_.x + bw * 0.5f, by + bh + 3.0f, 10.5f, ink[0], ink[1], ink[2], 0.95f, true);
+      text("SBS", btnDividido_.x + bw * 0.5f, by + bh + 3.0f, 10.5f, ink[0], ink[1], ink[2], 0.95f, true);
+      btnNormal_.h += 14.0f;
+      btnDividido_.h += 14.0f;
     }
     if (cabeBloque && hayModo) {
       const float bw = (anchoBloque - 8.0f) * 0.5f, bh = 30.0f;
@@ -6542,11 +6554,11 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
   }
   add(btnNormal_, HitModoNormal, 0), add(btnDividido_, HitModoDividido, 0), add(chkRecordar_, HitRecordar, 0);
   if (st_.pastilla2D) {
-    add(p2dCerrar_, HitP2dCerrar, 0), add(p2dEfectos_, HitP2dEfectos, 0), add(p2dRend_, HitP2dRend, 0);
+    add(p2dCerrar_, HitP2dCerrar, 0), add(btnFpsToggle_, HitFpsToggle, 0);
+    add(p2dEfectos_, HitP2dEfectos, 0), add(p2dRend_, HitP2dRend, 0);
     add(p2dFgMenos_, HitP2dFgMenos, 0), add(p2dFg_, HitP2dFg, 0), add(p2dFgMas_, HitP2dFgMas, 0);
-  }
+  } else add(btnFpsToggle_, HitFpsToggle, 0);
   add(btnEffectsEditor_, HitEffectsEditor, 0);
-  add(btnFpsToggle_, HitFpsToggle, 0);
   add(btnEngranaje_, HitEngranaje, 0);
   return v;
 }

@@ -1671,6 +1671,8 @@ T = {
 "Retroceder / avanzar": ("Seek back / forward", "Reculer / avancer", "Zurück- / vorspulen", "快退 / 快进", "巻き戻し / 早送り"),
 "Pista anterior / siguiente": ("Previous / next track", "Piste préc. / suivante", "Voriger / nächster Titel", "上一首 / 下一首", "前 / 次のトラック"),
 "Maximizar / restaurar": ("Maximize / restore", "Agrandir / restaurer", "Maximieren / wiederherstellen", "最大化 / 还原", "最大化 / 元に戻す"),
+"Editar efectos": ("Edit effects", "Modifier les effets", "Effekte bearbeiten", "编辑效果", "エフェクト編集"),
+"Conversión": ("Conversion", "Conversion", "Umwandlung", "转换", "変換"),
 }
 
 from traducciones_ru import RU
