@@ -14,15 +14,16 @@ public:
   WallVideo(const WallVideo &) = delete;
   WallVideo &operator=(const WallVideo &) = delete;
 
-  /* the file, over and over or once (its last picture stays). Empty: none */
+  /* Queue a file, looping or holding its last frame. A successful open means
+     mpv accepted the request; the first successful take delivers the pixels. */
   bool open(const std::string &path, bool loop, std::string *err);
   void close();
   bool playing() const;   /* there is one open */
   const std::string &path() const;
   /* nobody sees it: it waits */
   void pause(bool on);
-  /* the newest picture, RGBA, if there is one that has not been taken yet */
-  bool take(std::vector<uint8_t> &rgba, int &w, int &h);
+  /* The newest unread picture as tightly packed RGBX. The fourth byte is padding. */
+  bool take(std::vector<uint8_t> &rgbx, int &w, int &h);
 
 private:
   struct Impl;
