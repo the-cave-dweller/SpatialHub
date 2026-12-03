@@ -3969,7 +3969,6 @@ float fabricaDe(const std::string &efecto, const efectos::Control &c, int comp) 
 }
 std::string nombreDeJuego(const std::vector<Juego> &juegos, const std::string &app) {
   if (app == efectos::kVideos) return idioma::tr("Vídeos");   /* (v1.18) the videos' effects, apart */
-  if (app == efectos::kDesktop) return idioma::tr("Escritorio");
   for (const Juego &j : juegos)
     if (j.id == app) return j.nombre;
   return app;
@@ -4174,7 +4173,41 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
-  if (g_efectosDe == efectos::kDesktop) {
+  const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;   /* empty: everybody's */
+  const bool specificGame = isGameEffectTarget(app);
+  /* Each context has its own named library. A game's editor can also load shared game profiles. */
+  auto profileRows = [&](const std::string &owner, bool own) {
+    const std::vector<std::string> nombres = efectos::perfiles(owner);
+    const std::string field = own ? "integ:perfil_juego:" + owner : "integ:perfil";
+    Hud::ItemPanel sp;
+    sp.tipo = Hud::ItemPanel::Seccion;
+    sp.rotulo = idioma::tr(own ? "Perfiles de este juego" : app == efectos::kVideos ? "PERFILES DE VÍDEOS" :
+          app == efectos::kDesktop ? "PERFILES DEL ESCRITORIO" :
+          specificGame ? "Perfiles generales" : "PERFILES DE JUEGOS");
+    sp.plegable = !own;
+    sp.talCual = own || specificGame;
+    sp.nota = nombres.empty() ? std::string(idioma::tr("ninguno guardado")) : std::to_string(nombres.size());
+    sp.valor = own || seccionesAbiertas().count("efx-perfiles") > 0 || g_edit.id == field;
+    pon(sp, own ? "" : "plegar:efx-perfiles");
+    if (sp.valor) {
+      for (const std::string &n : nombres) {
+        Hud::ItemPanel b;
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = n;
+        b.nota = idioma::tr("Pone aquí sus efectos, con sus valores");
+        b.valorTexto = idioma::tr("Cargar"), b.valor = true;
+        b.borrable = own || !specificGame;
+        if (g_perfilBorrar == owner + ":" + n && (long)std::time(nullptr) < g_perfilBorrarHasta) b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
+        pon(b, std::string(own ? "efx:perfil_juego:" : "efx:perfil:") + n);
+      }
+      if (specificGame && !own) return;
+      Hud::ItemPanel tx;
+      tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar lo de ahora como perfil"), tx.nota = idioma::tr("Nombre del perfil");
+      tx.ayuda = idioma::tr("Escribe un nombre y pulsa Intro: guarda la lista de efectos y sus valores tal como están");
+      if (g_edit.id == field) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
+      pon(tx, field);
+    }
+  };
+  if (app == efectos::kDesktop) {
     callar = false;
     lado = 1;
     updateBeamDisplay(st);
@@ -4188,6 +4221,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     back.valorTexto = idioma::tr("Volver"), back.valor = true;
     pon(back, "efx:volver");
     filasHaz(beam, false, pon);
+    profileRows(efectos::kDesktop, false);
     return;
   }
   /* (2.2) no «Vista previa» checkbox (before v2.2 it took the panel to its column): with the panel over a game's or a video's 3D, the
@@ -4226,8 +4260,6 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       pon(dp, "vista_profundidad");
     }
   }
-  const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;   /* empty: everybody's */
-  const bool specificGame = isGameEffectTarget(app);
   const std::string nombre = app.empty() ? std::string() : nombreDeJuego(juegos, app);
   efectos::Ajustes a = efectos::cargar(app);
   if (g_efectosPagina == 1) {
@@ -4307,38 +4339,6 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
           }
       }
     }
-    /* Each context has its own named library. A game's editor can also load shared game profiles. */
-    auto profileRows = [&](const std::string &owner, bool own) {
-      const std::vector<std::string> nombres = efectos::perfiles(owner);
-      const std::string field = own ? "integ:perfil_juego:" + owner : "integ:perfil";
-      Hud::ItemPanel sp;
-      sp.tipo = Hud::ItemPanel::Seccion;
-      sp.rotulo = idioma::tr(own ? "Perfiles de este juego" : app == efectos::kVideos ? "PERFILES DE VÍDEOS" :
-            app == efectos::kDesktop ? "PERFILES DEL ESCRITORIO" :
-            specificGame ? "Perfiles generales" : "PERFILES DE JUEGOS");
-      sp.plegable = !own;
-      sp.talCual = own || specificGame;
-      sp.nota = nombres.empty() ? std::string(idioma::tr("ninguno guardado")) : std::to_string(nombres.size());
-      sp.valor = own || seccionesAbiertas().count("efx-perfiles") > 0 || g_edit.id == field;
-      pon(sp, own ? "" : "plegar:efx-perfiles");
-      if (sp.valor) {
-        for (const std::string &n : nombres) {
-          Hud::ItemPanel b;
-          b.tipo = Hud::ItemPanel::Boton, b.rotulo = n;
-          b.nota = idioma::tr("Pone aquí sus efectos, con sus valores");
-          b.valorTexto = idioma::tr("Cargar"), b.valor = true;
-          b.borrable = own || !specificGame;
-          if (g_perfilBorrar == owner + ":" + n && (long)std::time(nullptr) < g_perfilBorrarHasta) b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
-          pon(b, std::string(own ? "efx:perfil_juego:" : "efx:perfil:") + n);
-        }
-        if (specificGame && !own) return;
-        Hud::ItemPanel tx;
-        tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar lo de ahora como perfil"), tx.nota = idioma::tr("Nombre del perfil");
-        tx.ayuda = idioma::tr("Escribe un nombre y pulsa Intro: guarda la lista de efectos y sus valores tal como están");
-        if (g_edit.id == field) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
-        pon(tx, field);
-      }
-    };
     if (specificGame) profileRows(app, true);
     profileRows(sharedEffectProfiles(app), false);
   };
