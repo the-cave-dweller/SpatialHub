@@ -265,7 +265,7 @@ struct Gamepads::Impl {
   }
 
   /* what came from one; each report (SYN_REPORT) is a step of the presses: a press and its release read together are both seen */
-  void read(Device &v, bool &gone, double now, std::vector<pad::Event> &out) {
+  void read(Device &v, bool &gone, bool &input, double now, std::vector<pad::Event> &out) {
     input_event evs[64];
     for (;;) {
       const ssize_t n = ::read(v.fd, evs, sizeof evs);
@@ -284,6 +284,7 @@ struct Gamepads::Impl {
         } else if (e.type == EV_KEY) {
           const int b = buttonOf(e.code, v);
           if (b >= 0 && e.value != 2 && v.key[b] != (e.value != 0)) {
+            input = true;
             v.key[b] = e.value != 0;
             v.activity = now;
           }
@@ -292,6 +293,7 @@ struct Gamepads::Impl {
                     : e.code == ABS_Z && v.triggersAnalog ? &v.z : e.code == ABS_RZ && v.triggersAnalog ? &v.rz
                     : e.code == ABS_RX ? &v.rx : e.code == ABS_RY ? &v.ry : nullptr;
           if (a) {
+            if (e.value != a->value) input = true;
             if (std::abs(e.value - a->value) > (a->max - a->min) / 32) v.activity = now;
             a->value = e.value;
           }
@@ -323,7 +325,7 @@ Gamepads::~Gamepads() {
   }
 }
 
-void Gamepads::poll(double now, std::vector<pad::Event> &out) {
+bool Gamepads::poll(double now, std::vector<pad::Event> &out) {
   /* ODYSSEYVK_MANDO_REGISTRO=1: each press in the log, to see what a controller really sends */
   static const bool logAll = [] {
     const char *e = std::getenv("ODYSSEYVK_MANDO_REGISTRO");
@@ -350,10 +352,11 @@ void Gamepads::poll(double now, std::vector<pad::Event> &out) {
     d->unite(down);
     d->edges.prime(down);
   }
+  bool input = false;
   for (size_t i = 0; i < d->devs.size();) {
     if (d->grabbed && !d->devs[i].taken) d->take(d->devs[i], true);
     bool gone = false;
-    d->read(d->devs[i], gone, now, out);
+    d->read(d->devs[i], gone, input, now, out);
     if (gone) {
       d->drop(i, "unplugged");
       d->edges.reset();   /* its releases will not come */
@@ -363,6 +366,7 @@ void Gamepads::poll(double now, std::vector<pad::Event> &out) {
   }
   d->unite(down);
   d->edges.step(down, now, out);   /* the repeats */
+  return input;
 }
 
 void Gamepads::settle() {

@@ -37,7 +37,8 @@ public:
      flat and no. */
   void showAsk(const std::string &titulo, const std::string &cuerpo);
   /* (2.0) the controller's buttons on the desktop (Hud padDeskHints) in the card's place, but above the panels (exclusive zone 0, not -1) */
-  void showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed, bool game = false);
+  void showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed);
+  void showGameGuide(pad::GameGuideView view);
   void hideAsk();
   bool askVisible() const;
 
@@ -198,6 +199,18 @@ private:
   struct Impl;
   std::unique_ptr<Impl> d;
   std::string err_;
+};
+
+// Managed and standalone games use the same passive layer. Wayland round trips stay off the viewer's render loop.
+class GameGuideOverlay {
+public:
+  GameGuideOverlay();
+  ~GameGuideOverlay();
+  void show(pad::GameGuideView view, const std::string &output = {});
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> d;
 };
 
 #endif

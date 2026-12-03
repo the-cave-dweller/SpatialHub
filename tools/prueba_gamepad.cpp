@@ -152,6 +152,23 @@ int main() {
     view.step({pad::View, pad::Event::Press}, 2.3);
     check(!view.step({pad::View, pad::Event::Release}, 3.0), "holding View does not count as a tap");
   }
+  {
+    pad::GameGuide guide;
+    using View = pad::GameGuideView;
+    auto tap = [&](double time) {
+      guide.step({pad::View, pad::Event::Press}, time);
+      return guide.step({pad::View, pad::Event::Release}, time + 0.04);
+    };
+    check(!tap(1.0) && guide.view() == View::Hidden, "the game keeps the first Back tap");
+    check(tap(1.2) && guide.view() == View::Expanded, "the second tap opens the whole game guide");
+    check(!guide.step({pad::View, pad::Event::Release}, 1.25), "a release duplicated at handoff cannot fold the guide");
+    guide.step({pad::View, pad::Event::Press}, 1.6);
+    check(!guide.step({pad::View, pad::Event::Repeat}, 1.8) && guide.view() == View::Expanded, "a held button changes nothing until release");
+    check(guide.step({pad::View, pad::Event::Release}, 2.3) && guide.view() == View::Folded, "one tap folds an expanded guide");
+    check(!tap(2.5) && tap(2.7) && guide.view() == View::Expanded, "a fresh double tap reopens the folded guide");
+    guide.reset();
+    check(guide.view() == View::Hidden && !tap(3.0), "leaving the game clears the guide and any pending tap");
+  }
   /* ---- the stick ---- */
   {
     check(pad::stickDirection(0.3f, 0.0f, -1) == -1, "stick at 30 %: nothing");

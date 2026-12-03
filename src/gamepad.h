@@ -194,6 +194,34 @@ private:
   double pressedAt_ = -1.0, lastTapAt_ = -1.0;
 };
 
+enum class GameGuideView { Hidden, Expanded, Folded };
+
+class GameGuide {
+public:
+  GameGuideView view() const { return view_; }
+
+  bool step(const Event &event, double now) {
+    if (view_ == GameGuideView::Expanded) {
+      if (event.button != View) return false;
+      if (event.kind == Event::Press) closePressed_ = true;
+      if (event.kind != Event::Release || !closePressed_) return false;
+      view_ = GameGuideView::Folded;
+      closePressed_ = false;
+      return true;
+    }
+    if (!doubleTap_.step(event, now)) return false;
+    view_ = GameGuideView::Expanded;
+    return true;
+  }
+
+  void reset() { *this = {}; }
+
+private:
+  GameGuideView view_ = GameGuideView::Hidden;
+  ViewDoubleTap doubleTap_;
+  bool closePressed_ = false;
+};
+
 /* A name for the log: "A", "Guide", "Up"... */
 inline const char *name(int b) {
   static const char *const k[kButtons] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "Guide", "L3", "R3", "Up", "Down", "Left", "Right", "Effects"};
@@ -223,7 +251,8 @@ public:
   Gamepads(const Gamepads &) = delete;
   Gamepads &operator=(const Gamepads &) = delete;
   /* what came since the last call; `now` is the caller's clock in seconds (it only has to go forward) */
-  void poll(double now, std::vector<pad::Event> &out);
+  // True when a controller sent a new button or axis value, even when it did not produce a mapped button event.
+  bool poll(double now, std::vector<pad::Event> &out);
   /* exclusive: nobody else gets the controllers' events. Before taking them, what is held is let go and the sticks are centred
      for the others, so that the game is not left walking or accelerating */
   void grab(bool on);

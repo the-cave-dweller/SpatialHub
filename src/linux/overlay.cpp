@@ -16,6 +16,8 @@
 #include <deque>
 
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 
 #include "glutil.h"
@@ -1044,7 +1046,7 @@ struct Overlay::Impl {
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     const double e = escala > 0.25 ? escala : 1.0;
     const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || hud.state().desktopDepthView ||
-                         hud.state().padGameHints;
+                         hud.state().padGameGuide != pad::GameGuideView::Hidden;
     int caja[4] = {0, 0, 0, 0};
     if (!passive && tarjetaPuesta && hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
       caja[0] = (int)std::floor((ax - (float)ox) / e);
@@ -1385,9 +1387,9 @@ struct Overlay::Impl {
     /* The settings panel goes in the centre and its canvas is exactly its box; the card goes in the corner and its canvas
        reaches the screen's edge (what follows). */
     const bool esPanel = hud.state().panel;
-    const bool cropped = esPanel;
-    const int nAncho = (int)std::lround(cropped ? aw : (float)anchoE - ax);
-    const int nAlto = (int)std::lround(cropped ? ah : (float)altoE - ay);
+    const bool gameGuide = hud.state().padGameGuide != pad::GameGuideView::Hidden;
+    const int nAncho = (int)std::lround(esPanel ? aw : (float)anchoE - ax);
+    const int nAlto = (int)std::lround(esPanel || gameGuide ? ah : (float)altoE - ay);
     if (nAncho < 16 || nAlto < 16) return false;
     /* (v1.18) with the appearance by the compositor, the full-screen panel's canvas carries below the rows the interface
        rises on appearing (plus one of slack); they stay while that panel lasts */
@@ -1397,7 +1399,7 @@ struct Overlay::Impl {
     filasDeMas = nDeMas;
     if (nDeMas == 0) filaFuente = 0.0;
     ox = ax;
-    oy = ay;
+    oy = gameGuide ? (float)(altoE - nAlto) * 0.5f : ay;
     bufAncho = nAncho;
     bufAlto = nAlto;
     escalaGeom = hud.scale();
@@ -1711,7 +1713,9 @@ struct Overlay::Impl {
     Impl *s = static_cast<Impl *>(data);
     /* the protocol sends it in 120ths (150 % = 180), not in hundredths: with /100 it came out 1.80 on a monitor at 150 %
        and the panel's mouse fell off, more the further down to the right (Rodolfo: «mouse desfasado en el escritorio») */
-    s->escala = (double)nueva / 120.0;
+    const double scale = (double)nueva / 120.0;
+    if (scale != s->escala && s->hud.state().padGameGuide != pad::GameGuideView::Hidden) s->sucio = true;
+    s->escala = scale;
   }
   static const struct wp_fractional_scale_v1_listener escalaListener;
 #endif
@@ -2420,7 +2424,8 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   Impl &s = *d;
   const bool launcher = s.hud.state().padLauncher.visible;
   const bool fullDepth = s.hud.state().desktopDepthView;
-  const bool passive = !s.hud.state().passiveNotice.empty() || launcher || fullDepth || s.hud.state().padGameHints;
+  const bool gameGuide = s.hud.state().padGameGuide != pad::GameGuideView::Hidden;
+  const bool passive = !s.hud.state().passiveNotice.empty() || launcher || fullDepth || gameGuide;
   s.titulo = titulo;
   s.cuerpo = cuerpo;
   s.hud.state().ask = !passive;
@@ -2464,10 +2469,12 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
     zwlr_layer_surface_v1_add_listener(s.layer, &Impl::layerListener, d.get());
     s.capaEn = s.elegido ? s.elegido->obj : nullptr;
   }
-  zwlr_layer_surface_v1_set_anchor(s.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+  uint32_t anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+  if (!gameGuide) anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+  zwlr_layer_surface_v1_set_anchor(s.layer, anchor);
   zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
   /* Let KWin place the launcher above any reserved space, like the controller hints. */
-  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !fullDepth &&
+  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !fullDepth && !gameGuide &&
       (passive || s.hud.state().padDeskHints || s.hud.state().compactDepthCard) ? 0 : -1);
   if (passive) zwlr_layer_surface_v1_set_keyboard_interactivity(s.layer, 0);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
@@ -2490,22 +2497,100 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 
 Hud &Overlay::hud() { return d->hud; }
 
-void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed, bool game) {
+void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed) {
   if (!d) return;
-  const bool sameGameGuide = game && askVisible() && d->hud.state().padGameHints;
-  d->hud.state().padGameHints = game;
-  d->hud.state().padDeskHints = !game;
+  d->hud.state().padDeskHints = true;
   d->hud.state().padDeskKeyboard = keyboard;
   d->hud.state().padDeskKeyboardUp = keyboardUp;
   d->hud.state().padDeskVideo = video;
   d->hud.state().padGuideCollapsed = collapsed;
-  if (sameGameGuide) {
-    d->pintar();
-    return;
-  }
   showAsk(std::string(), std::string());
   d->hud.state().ask = false;   /* the card's buttons are not there: nothing is clicked in it */
   d->pintar();
+}
+
+void Overlay::showGameGuide(pad::GameGuideView view) {
+  d->hud.state().padGameGuide = view;
+  if (askVisible()) dirty();
+  else showAsk({}, {});
+}
+
+struct GameGuideOverlay::Impl {
+  std::mutex mutex;
+  std::condition_variable changed;
+  std::thread worker;
+  pad::GameGuideView view = pad::GameGuideView::Hidden;
+  std::string output;
+  bool stop = false;
+
+  ~Impl() {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      stop = true;
+    }
+    changed.notify_one();
+    if (worker.joinable()) worker.join();
+  }
+
+  void run() {
+    using View = pad::GameGuideView;
+    using namespace std::chrono_literals;
+    std::unique_ptr<Overlay> overlay;
+    std::string shownOutput;
+    auto shownView = View::Hidden;
+    for (;;) {
+      View requested;
+      std::string screen;
+      {
+        std::unique_lock<std::mutex> lock(mutex);
+        if (view == View::Hidden) {
+          lock.unlock();
+          overlay.reset();
+          shownView = View::Hidden;
+          lock.lock();
+          changed.wait(lock, [&] { return stop || view != View::Hidden; });
+        }
+        if (stop) return;
+        requested = view;
+        screen = output;
+      }
+      if (screen != shownOutput) overlay.reset();
+      if (!overlay) {
+        overlay = std::make_unique<Overlay>();
+        overlay->setPantalla(screen);
+        shownOutput = screen;
+        shownView = View::Hidden;
+        if (!overlay->open()) overlay.reset();
+      }
+      if (overlay && shownView != requested) {
+        overlay->showGameGuide(requested);
+        if (overlay->askVisible()) shownView = requested;
+        else overlay.reset();
+      }
+      if (overlay && overlay->waitAndDispatch(16) >= 0 && overlay->askVisible()) continue;
+      overlay.reset();
+      std::unique_lock<std::mutex> lock(mutex);
+      changed.wait_for(lock, 400ms, [&] { return stop || requested != view || screen != output; });
+    }
+  }
+};
+
+GameGuideOverlay::GameGuideOverlay() = default;
+GameGuideOverlay::~GameGuideOverlay() = default;
+
+void GameGuideOverlay::show(pad::GameGuideView view, const std::string &output) {
+  if (!d) {
+    if (view == pad::GameGuideView::Hidden) return;
+    d = std::make_unique<Impl>();
+  }
+  {
+    std::lock_guard<std::mutex> lock(d->mutex);
+    if (d->view == view && d->output == output) return;
+    d->view = view;
+    d->output = output;
+  }
+  if (!d->worker.joinable()) d->worker = std::thread([impl = d.get()] { impl->run(); });
+  d->changed.notify_one();
 }
 
 /* (v1.72) */

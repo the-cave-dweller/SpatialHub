@@ -4742,9 +4742,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().padGuideBindings = padprofiles::load()[hud.state().padDeskVideo ? padprofiles::Video : padprofiles::Desktop];
   }
   if (const char *guide = std::getenv("ODYSSEYVK_HUD_PAD_GAME_GUIDE")) {
-    hud.state().padGameHints = true;
-    hud.state().padGuideCollapsed = guide[0] == '2';
-    hud.state().ask = false;
+    hud.state().padGameGuide = guide[0] == '2' ? pad::GameGuideView::Folded : pad::GameGuideView::Expanded;
   }
   if (const char *depth = std::getenv("ODYSSEYVK_HUD_DEPTH_COMPACT")) {
     hud.state().compactDepthCard = true;
@@ -5169,7 +5167,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     /* ODYSSEYVK_HUD_PUNTERO=x,y: the left stick's pointer there (virtual points), with the ring stepped aside */
     if (const char *hp = std::getenv("ODYSSEYVK_HUD_PUNTERO"))
       if (std::sscanf(hp, "%f,%f", &hud.state().padPointerX, &hud.state().padPointerY) == 2)
-        hud.state().padPointer = true, hud.state().padPointerStyle = Overlay::cursorStyle();   /* (2.0) as cursor_3d says */
+        hud.state().padPointer = true;
     /* ODYSSEYVK_HUD_CARRUSEL=J: Juegos' carousel up with that letter in front (the strip marks it; the covers are the panel's GL, not drawn here) */
     if (const char *hk = std::getenv("ODYSSEYVK_HUD_CARRUSEL")) hud.state().padCarousel = true, hud.state().padCarouselOk = true, hud.state().padCarouselLetter = hk;
     const char *hc = std::getenv("ODYSSEYVK_HUD_CABEZA");
@@ -5456,11 +5454,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
     saved = glPngSave(png, W, H, rgba.data());
     std::printf("  volcado a %s: %s\n", png, saved ? "hecho" : "NO SE PUDO");
   }
-  if (!hud.state().passiveNotice.empty() || hud.state().padLauncher.visible) {
+  if (!hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || hud.state().padGameGuide != pad::GameGuideView::Hidden) {
     float x = 0, y = 0, w = 0, h = 0;
     const bool bounds = hud.askBounds(&x, &y, &w, &h) && x >= 0.0f && y >= 0.0f && x + w <= W && y + h <= H;
     const bool passive = hud.hitDetalle(x + w * 0.5f, y + h * 0.5f, nullptr, nullptr, nullptr) == Hud::HitNone;
-    std::printf("  %s %.0f x %.0f at %.0f,%.0f · %s\n", hud.state().padLauncher.visible ? "circular launcher" : "game destination notice",
+    const char *name = hud.state().padLauncher.visible ? "circular launcher" :
+                       hud.state().padGameGuide != pad::GameGuideView::Hidden ? "game guide" : "game destination notice";
+    std::printf("  %s %.0f x %.0f at %.0f,%.0f · %s\n", name,
                 (double)w, (double)h, (double)x, (double)y, passive ? "click-through" : "accepts clicks");
     return bounds && passive && saved && hud.hasText() && hud.vertexCount() > 0 ? 0 : 1;
   }
@@ -7265,7 +7265,7 @@ struct PadDesk {
   std::atomic<bool> listen{false}, mouse{false}, stop{false};
   std::atomic<bool> video{false}, gameInput{false};
   std::atomic<int> guide{0}, effects{0};
-  std::atomic<int> gameGuide{0};   // 0 absent, 1 open with the controller, 2 collapsed
+  std::atomic<pad::GameGuideView> gameGuide{pad::GameGuideView::Hidden};
   std::atomic<int> recall{0};
   std::atomic<int> toggleGuide{0};
   std::atomic<bool> controlsActive{false};
@@ -7305,7 +7305,7 @@ struct PadDesk {
     VirtualInput vin;
     deskmouse::Driver drive;
     pad::GuideTap tap;
-    pad::ViewDoubleTap gameTap;
+    pad::GameGuide gameHelp;
     KeyboardLink kb;
     bool mouseWas = false, noDevice = false, guideDown = false;
     /* another program has the controller (the hub's panel, the viewer's hub): nothing comes here, and the mouse must not go on with the
@@ -7325,11 +7325,12 @@ struct PadDesk {
     while (!stop) {
       if (!listen) {
         if (pads) pads.reset(), vin.close(), mouseWas = false, kbGame = false;
-        gameGuide = 0;
+        gameGuide = pad::GameGuideView::Hidden;
+        elsewhere = false;
         guideGrab = false;
         nextVolume = -1.0;
         controlsActive = false;
-        gameTap.reset();
+        gameHelp.reset();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         last = clock();
         continue;
@@ -7349,13 +7350,13 @@ struct PadDesk {
       pads->setBindings(mouse && !gameInput && !kb.shown() && !kbGame ?
           gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop] : pad::Bindings());
       std::vector<pad::Event> evs;
-      pads->poll(now, evs);
-      if (!evs.empty() && elsewhere) {
+      const bool input = pads->poll(now, evs);
+      if (input && elsewhere) {
         pads->settle();
         elsewhere = false;
         std::printf("[mando] the controller is back: the desktop's mouse again\n");
         std::fflush(stdout);
-      } else if (evs.empty() && !elsewhere && !kbGame && now - lookedElsewhere >= 0.05) {
+      } else if (!input && !elsewhere && !kbGame && now - lookedElsewhere >= 0.05) {
         lookedElsewhere = now;
         if (pads->takenElsewhere()) {
           elsewhere = true;
@@ -7379,11 +7380,11 @@ struct PadDesk {
       const bool keyboardOwnsInput = kb.shown() || kbGame;
       const bool videoOn = mouseOn && video && !keyboardOwnsInput;
       const bool canOpenGameHub = gameInput && !keyboardOwnsInput && !elsewhere;
-      if (!canOpenGameHub) {
-        gameTap.reset();
-        gameGuide = 0;
+      if (!canOpenGameHub || pads->count() == 0) {
+        gameHelp.reset();
+        gameGuide = pad::GameGuideView::Hidden;
       }
-      if (guideGrab && gameGuide != 1 && pads->idle()) {
+      if (guideGrab && gameHelp.view() != pad::GameGuideView::Expanded && pads->idle()) {
         guideGrab = false;
         if (!kbGame) pads->grab(false);
       }
@@ -7397,7 +7398,8 @@ struct PadDesk {
       for (const pad::Event &e : evs) {
         if (e.button == pad::Guide) guideDown = e.kind != pad::Event::Release;
         if (tap.step(e)) {
-          gameGuide = 0;
+          gameHelp.reset();
+          gameGuide = pad::GameGuideView::Hidden;
           guide++;
           if (kb.shown()) kb.hide();   /* the hub comes: the keyboard goes */
           continue;
@@ -7431,14 +7433,15 @@ struct PadDesk {
           lastPad = now, lastEmit = now;
           continue;
         }
-        if (canOpenGameHub && gameGuide == 1) {
-          if (e.button == pad::View && e.kind == pad::Event::Release) gameGuide = 2;
+        if (canOpenGameHub) {
+          if (gameHelp.step(e, now)) {
+            gameGuide = gameHelp.view();
+            if (gameHelp.view() == pad::GameGuideView::Expanded) {
+              guideGrab = true;
+              pads->grab(true);
+            }
+          }
           continue;
-        }
-        if (canOpenGameHub && gameTap.step(e, now)) {
-          gameGuide = 1;
-          guideGrab = true;
-          pads->grab(true);
         }
         if (!mouseOn) continue;
         lastPad = now, lastEmit = now;
@@ -7522,7 +7525,7 @@ static bool padVideoInFront(const WindowMonitor &wm) {
   return false;
 }
 
-/* (2.0) the cursor chosen in Ajustes on the desktop while the controller is its mouse (cursor_theme.h; `mando_cursor = si`): KDE's cursor
+/* The controller's round pointer on the desktop while its stick is the mouse: KDE's cursor
    theme, put by plasma-apply-cursortheme in a thread of its own (it takes a moment) and taken back when a real mouse is used. The one there
    was is kept in the state's `cursor-anterior`: if the service ended with ours on, it is put back on starting */
 struct DeskCursor {
@@ -7608,11 +7611,9 @@ struct DeskCursor {
       put = t;
     }
   }
-  /* each turn: on with the controller in use (half a second after it took over), off when not; in the colour the hub has now */
-  void step(bool on, int style, bool lead, double leadFor, const float rgb[3]) {
+  void step(bool controllerPointing, const float rgb[3]) {
     if (!checked) checked = true, learn();
-    const bool ours = on && style != 0 && lead && leadFor >= 0.5;
-    if (ours) want(cursortheme::nameOf(style, rgb));
+    if (controllerPointing) want(cursortheme::nameOf(2, rgb));
     else if (!previous.empty() && (cursortheme::isOurs(wanted) || cursortheme::isOurs(put))) want(previous);
   }
 };
@@ -7625,10 +7626,8 @@ struct PadDeskHints {
   std::string guideOutput;
   IdleWatch idleW;
   bool idleTried = false, idleOk = false, withKeyboard = false, keyboardWasUp = false, wasIdle = true, column = true, leadWas = false;
-  bool withVideo = false, withGame = false, collapsed = false;
-  bool cursorOn = false;     /* `mando_cursor`: the chosen cursor on the desktop with the controller */
-  int cursorStyle = 1;       /* `cursor_3d`: 0 the system's, 1 the hub's, 2 the controller's */
-  double leadAt = -100.0, toneAt = -100.0;
+  bool withVideo = false, collapsed = false;
+  double toneAt = -100.0;
   float tone[3] = {0.40f, 0.72f, 1.0f};
   DeskCursor cursor;
   /* the hub's colour now (Rodolfo: «recuerda considerar los cambios de tono de todos los modos»): with a session, the one its viewer has
@@ -7674,10 +7673,6 @@ struct PadDeskHints {
       gamepadProfiles = padprofiles::fromSettings(conf);
       const auto it = conf.find("mando_columna");
       column = it == conf.end() || (it->second != "no" && it->second != "0");
-      const auto mc = conf.find("mando_cursor"), c3 = conf.find("cursor_3d");
-      cursorOn = mc != conf.end() && (mc->second == "si" || mc->second == "1");
-      const std::string cs = c3 == conf.end() ? std::string() : strLower(c3->second);
-      cursorStyle = cs == "no" || cs == "0" ? 0 : cs == "mando" ? 2 : 1;
     }
     if (!idleTried) {
       idleTried = true;
@@ -7698,19 +7693,17 @@ struct PadDeskHints {
     const bool lead = pd.controlsActive && used > 0.0 && now - used < 45.0 && otherAt < used;
     pd.lead = lead;   /* (2.0) and A on a text field brings the on-screen keyboard */
     const bool wasOpen = leadWas && now < showUntil;
-    if (lead && !leadWas) showUntil = now + kShownFor, leadAt = now;
+    if (lead && !leadWas) showUntil = now + kShownFor;
     leadWas = lead;
-    if (cursorOn && lead && now - toneAt >= 1.0) toneAt = now, lookTone();
-    cursor.step(cursorOn, cursorStyle, lead, lead ? now - leadAt : 0.0, tone);
+    if (lead && now - toneAt >= 1.0) toneAt = now, lookTone();
+    cursor.step(lead, tone);
     if (pd.recall.exchange(0) > 0) showUntil = now + kShownFor;
     if (pd.toggleGuide.exchange(0) % 2 != 0)
       showUntil = wasOpen ? now : std::numeric_limits<double>::infinity();
-    const int gameGuide = pd.gameInput ? pd.gameGuide.load() : 0;
-    const bool game = gameGuide != 0;
-    const bool show = game || (lead && column);
+    const bool show = lead && column;
     const bool keyboard = pd.kbLinked, keyboardUp = pd.kbShown, video = pd.video;
     const pad::Bindings &bindings = gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop];
-    const bool hideRows = game ? gameGuide == 2 : now >= showUntil;
+    const bool hideRows = now >= showUntil;
     if (hints && guideOutput != screen) hints.reset();
     if (show && !hints) {
       hints = std::make_unique<Overlay>();
@@ -7723,20 +7716,20 @@ struct PadDeskHints {
         return;
       }
       hints->hud().state().padGuideBindings = bindings;
-      hints->showPadHints(keyboard, keyboardUp, video, hideRows, game);
+      hints->showPadHints(keyboard, keyboardUp, video, hideRows);
       guideOutput = screen;
     } else if (!show) {
       hints.reset();
-    } else if (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || game != withGame || hideRows != collapsed ||
+    } else if (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || hideRows != collapsed ||
                hints->hud().state().padGuideBindings.input != bindings.input) {
       hints->hud().state().padGuideBindings = bindings;
-      hints->showPadHints(keyboard, keyboardUp, video, hideRows, game);
+      hints->showPadHints(keyboard, keyboardUp, video, hideRows);
     }
     withKeyboard = keyboard;
     keyboardWasUp = keyboardUp;
     withVideo = video;
-    withGame = game;
     collapsed = hideRows;
+    if (hints && hints->waitAndDispatch(0) < 0) hints.reset();
   }
 };
 
@@ -8770,7 +8763,10 @@ static int cmdServe(int argc, char **argv) {
       padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;
       const std::string &guideScreen = flatPlayback && !sesionSalida.empty() ? sesionSalida : cfg.pantalla;
       static PadDeskHints padHints;
-      padHints.step(padDesk, now, gameInFront && !activeOutput.empty() ? activeOutput : guideScreen);
+      static GameGuideOverlay gameGuide;
+      padHints.step(padDesk, now, guideScreen);
+      gameGuide.show(gameInFront ? padDesk.gameGuide.load() : pad::GameGuideView::Hidden,
+                     gameInFront && !activeOutput.empty() ? activeOutput : guideScreen);
       reapPanels();
       const bool guideTapped = padDesk.guide.exchange(0) > 0;
       const bool effectsTapped = padDesk.effects.exchange(0) > 0;

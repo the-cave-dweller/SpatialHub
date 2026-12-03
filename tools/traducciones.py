@@ -1665,6 +1665,7 @@ T = {
 "Centrar": ("Recenter", "Recentrer", "Zentrieren", "居中", "中央に戻す"),
 "Mira al centro del monitor durante un momento": ("Look at the center of the display for a moment", "Regardez un instant le centre de l’écran", "Schau einen Moment in die Mitte des Bildschirms", "请短暂注视显示器中央", "画面の中央を少しの間見てください"),
 "Vista de profundidad del escritorio": ("Desktop depth view", "Vue de profondeur du bureau", "Tiefenansicht des Desktops", "桌面深度视图", "デスクトップの奥行き表示"),
+"Lanzador": ("Launcher", "Lanceur", "Schnellmenü", "快捷菜单", "ランチャー"),
 }
 
 from traducciones_ru import RU

@@ -403,6 +403,7 @@ int cmdAjustes(int argc, char **argv) {
     }
   }
   const bool effectsPage = videoEffectsPage || gameEffectsPage;
+  bool controllerEffects = fromPad && (effectsPage || desktopEffectsAsked || pestanaPedida == 5);
   /* with a 3D video underneath the panel is seen through the lens: at double size, like the pill */
   const auto hub = ajuste::leerEstadoHub();
   const auto ses = hub.find("sesion");
@@ -822,10 +823,9 @@ int cmdAjustes(int argc, char **argv) {
     }
     previewMoved = false;
   };
+  bool backToContent = false;
   auto backToPlayback = [&] {
-    std::string error;
-    if (!ajuste::escribir({}, {}, {{"capa", "ocultar"}}, &error))
-      std::fprintf(stderr, "[effects] could not hide the viewer controls: %s\n", error.c_str());
+    backToContent = true;
     g_cierraPanel = 1;
   };
   attract::Head padFace;   /* (1.98) on the 3D monitor, the cover with the focus tilts towards the face */
@@ -1486,7 +1486,6 @@ int cmdAjustes(int argc, char **argv) {
           st.padPointerX = std::max(0.0f, std::min(vw - 1.0f, st.padPointerX + (float)(rx / m * speed * dt)));
           st.padPointerY = std::max(0.0f, std::min(vh - 1.0f, st.padPointerY + (float)(ry / m * speed * dt)));
           st.padPointer = true, st.pad = false, st.padHead = false, padPointer = true;
-          st.padPointerStyle = Overlay::cursorStyle();   /* (2.0) the cursor chosen for the hub */
           ov.cursorHidden(true);   /* only the panel's own pointer: not the system's next to it */
           ov.ratonPrueba(0, st.padPointerX, st.padPointerY);   /* what is under it lights up, as under the mouse */
           padTouched = ov.lastTouch();
@@ -1514,6 +1513,7 @@ int cmdAjustes(int argc, char **argv) {
         if (e.button == pad::Effects && e.kind == pad::Event::Release && !padGiveIdle) {
           if (st.pestana != 5 && ((size_t)5 >= st.pestanaGris.size() || !st.pestanaGris[5])) {
             if (!padHere) padEngage(true, "Effects button");
+            controllerEffects = true;
             prefs::efectosDe(sobreVideoPanel ? efectos::kVideos : juegoActual.empty() ? "*" : juegoActual);
             st.pageFrom = st.pestana;
             openTab(5);
@@ -1529,6 +1529,11 @@ int cmdAjustes(int argc, char **argv) {
         }
         if (!padHere && effectsPage && e.kind == pad::Event::Press)
           padEngage(true, "effects editor input");
+        if (!padGiveIdle && st.pestana == 5 && e.button == pad::B && e.kind == pad::Event::Press &&
+            (controllerEffects || padHere || effectsPage)) {
+          backToPlayback();
+          break;
+        }
         if (!padHere || padGiveIdle || e.kind == pad::Event::Release) continue;
         ov.touch(), padTouched = ov.lastTouch();
         if (ov.restShown() && !ov.carouselShown()) {   /* the covers at rest go back to their place, like with the mouse */
@@ -1643,7 +1648,6 @@ int cmdAjustes(int argc, char **argv) {
             break;
           case pad::B: {
             if (again) break;
-            if ((effectsPage || sobreVideoPanel) && st.pestana == 5) { backToPlayback(); break; }
             if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0) {   /* an open list closes */
               st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
               break;
@@ -2684,16 +2688,20 @@ int cmdAjustes(int argc, char **argv) {
                                                      : ("no se pudo devolver el control al juego: " + e).c_str());
     std::fflush(stdout);
   }
-  ::unlink(rutaPid.c_str());
 #ifdef HAVE_WAYLAND_WM
   kdecorners::release();   /* (2.2) KDE's screen corners, back as they were */
 #endif
   /* (v1.16) what it takes to close, like the opening one */
   efectos::soltarVista();   /* (v1.18) the viewer stops painting the effects view */
-  if (st.vistaProfundidad) {   /* and the depth one does not stay on when the panel closes */
-    std::string e2;
-    ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_profundidad", "0"}}, &e2);
+  if (backToContent || st.vistaProfundidad) {
+    std::map<std::string, std::string> orders;
+    if (backToContent) orders["capa"] = "ocultar";
+    if (st.vistaProfundidad) orders["ver_profundidad"] = "0";
+    std::string error;
+    if (!ajuste::escribir({}, {}, orders, &error))
+      std::fprintf(stderr, "[effects] could not restore the content view: %s\n", error.c_str());
   }
+  ::unlink(rutaPid.c_str());
   std::printf("[ajustes] cerrado en %.0f ms: animacion %.0f ms (%d cuadros), lo demas %.0f ms\n", (reloj() - t0Cierre) * 1000.0,
               (tFinAnim - t0Cierre) * 1000.0, cuadrosCierre, (reloj() - tFinAnim) * 1000.0);
   std::fflush(stdout);
