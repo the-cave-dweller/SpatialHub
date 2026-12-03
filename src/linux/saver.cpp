@@ -1,10 +1,12 @@
 /* saver.cpp — see saver.h */
 #include "saver.h"
 
+#include "bususuario.h"
 #include "idle.h"
 #include "pantallas.h"
 #include "pipes.h"
 #include "saver_windows.h"
+#include "screen_lock.h"
 #include "scene_pass.h"
 #include "solids.h"
 #include "window_shots.h"
@@ -47,6 +49,43 @@ double clockNow() {
 }
 std::atomic<bool> g_end{false};
 void onTerm(int) { g_end = true; }
+
+// Manual previews remain open when a game suppresses automatic screensavers.
+struct GameWatch {
+  bool active = false;
+  int fd = -1;
+#ifdef HAVE_SDBUS
+  sd_bus *bus = nullptr;
+  GameWatch() {
+    if (abrirBusUsuario(&bus) < 0) return;
+    const auto changed = [](sd_bus_message *m, void *data, sd_bus_error *) -> int {
+      const char *name, *before, *after;
+      if (sd_bus_message_read(m, "sss", &name, &before, &after) > 0)
+        static_cast<GameWatch *>(data)->active = *after != '\0';
+      return 0;
+    };
+    const std::string match = std::string("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='") +
+                              wallpaper::kGameActivity + "'";
+    if (sd_bus_add_match(bus, nullptr, match.c_str(), changed, this) < 0) return;
+    sd_bus_message *reply = nullptr;
+    int owned = 0;
+    if (sd_bus_call_method(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                           "NameHasOwner", nullptr, &reply, "s", wallpaper::kGameActivity) >= 0 &&
+        sd_bus_message_read(reply, "b", &owned) > 0) active = owned;
+    sd_bus_message_unref(reply);
+    fd = sd_bus_get_fd(bus);
+    dispatch();
+  }
+  ~GameWatch() { sd_bus_flush_close_unref(bus); }
+  void dispatch() {
+    int result;
+    do { result = sd_bus_process(bus, nullptr); } while (result > 0);
+    if (result < 0) fd = -1;
+  }
+#else
+  void dispatch() {}
+#endif
+};
 
 /* ---- the window ---- */
 struct Window {
@@ -157,12 +196,13 @@ struct Window {
     for (const auto &o : outputs)
       if (o->name == connector) pw = o->transform & 1 ? o->h : o->w, ph = o->transform & 1 ? o->w : o->h;
   }
-  void step(int wait) {
+  void step(int wait, GameWatch *game = nullptr) {
     while (wl_display_prepare_read(display) != 0) wl_display_dispatch_pending(display);
     wl_display_flush(display);
-    pollfd p{wl_display_get_fd(display), POLLIN, 0};
-    if (::poll(&p, 1, wait) > 0 && (p.revents & POLLIN)) wl_display_read_events(display);
+    pollfd p[] = {{wl_display_get_fd(display), POLLIN, 0}, {game ? game->fd : -1, POLLIN, 0}};
+    if (::poll(p, 2, wait) > 0 && (p[0].revents & POLLIN)) wl_display_read_events(display);
     else wl_display_cancel_read(display);
+    if (p[1].revents) game->dispatch();
     if (wl_display_dispatch_pending(display) < 0) closed = true;
   }
   void askFrame() {
@@ -357,9 +397,9 @@ struct Painter {
   }
 };
 
-time_t changed(const std::string &path) {
+int64_t changed(const std::string &path) {
   struct stat s;
-  return ::stat(path.c_str(), &s) == 0 ? s.st_mtime : 0;
+  return ::stat(path.c_str(), &s) == 0 ? int64_t(s.st_mtim.tv_sec) * 1000000000 + s.st_mtim.tv_nsec : 0;
 }
 }  // namespace
 
@@ -405,21 +445,31 @@ int cmdSaver(int argc, char **argv) {
     else if (away) return true;
     return false;
   };
+  screenlock::Watch sessionLock;
+  const auto finished = [&] { return g_end || (longest > 0.0 && clockNow() - began > longest) || back(); };
+  const auto waitForUnlock = [&] {
+    while (sessionLock.blocksPlayback() && !finished()) ::usleep(50000);
+    return !finished();
+  };
   if (full3dOn(output)) {   /* it is told to come out while this goes on (screensaver-show) */
-    while (!g_end && !back() && !(longest > 0.0 && clockNow() - began > longest)) {
-      std::ofstream(rutaEstadoOdyssey("screensaver-show"), std::ios::trunc) << output << "\n";
-      for (int i = 0; i < 10 && !g_end && !back(); i++) ::usleep(50000);
+    const std::string request = rutaEstadoOdyssey("screensaver-show");
+    while (waitForUnlock()) {
+      std::ofstream(request, std::ios::trunc) << output << "\n";
+      for (int i = 0; i < 10 && !sessionLock.blocksPlayback() && !finished(); i++) ::usleep(50000);
+      if (sessionLock.blocksPlayback()) ::unlink(request.c_str());
     }
-    ::unlink(rutaEstadoOdyssey("screensaver-show").c_str());
+    ::unlink(request.c_str());
     return 0;
   }
   wallpaper::DisplayWatch wallpaperDisplays(output);
   wallpaper::DisplayKeys wallpaperKeys;
   wallpaperDisplays.update(wallpaperKeys);
-  const std::string key = wallpaperKeys.exact;
   /* what is chosen; with --preview it may change, and the window is made again when it starts covering the rest, or stops */
-  while (!g_end) {
+  while (waitForUnlock()) {
     wallpaperDisplays.update(wallpaperKeys);
+    const std::string key = wallpaperKeys.exact;
+    auto seen = changed(screensavers::keptFile());
+    auto wallpaperSeen = changed(wallpaper::keptFile());
     const screensavers::Choice c = screensavers::of(key);
     const wallpaper::Choice w = c.mode == screensavers::kWallpaper ? wallpaper::of(wallpaperKeys) : wallpaper::Choice{};
     const std::string video = c.mode == screensavers::kVideo ? c.file : c.mode == screensavers::kWallpaper ? (w.on && w.mode == wallpaper::kVideo ? w.file : std::string()) : std::string();
@@ -470,9 +520,17 @@ int cmdSaver(int argc, char **argv) {
     const bool watching = !covers || dodging || (screensavers::folkOf(id) && !isPipes && !isToasters);
     if (watching && !desk.start(output, &err)) std::fprintf(stderr, "[screensaver] without the windows: %s\n", err.c_str());
     desk.saver(screensavers::find(c.mode) ? id : std::string(), c.many, c.speed, covers);
+    wallpaper::Activity activity(wallpaper::saverActivityName(output));
+    GameWatch game;
     WallVideo vid;
+    bool presented = false, sound = c.sound;
+    int volume = c.volume;
+    auto syncAudio = [&] {
+      vid.audio(presented && !sessionLock.blocksPlayback() && !game.active && !video.empty() && sound, volume);
+    };
     std::vector<uint8_t> px;
     const std::string shown = !video.empty() ? video : behind == screensavers::kSystem ? wallpaper::systemPicture(output, wallpaperKeys) : std::string();
+    if (sessionLock.blocksPlayback()) continue;
     if (!shown.empty() && !vid.open(shown, c.loop || video.empty(), &err)) std::fprintf(stderr, "[screensaver] %s: %s\n", shown.c_str(), err.c_str());
     wallpaper::Choice asVideo;
     asVideo.mode = wallpaper::kVideo, asVideo.file = video;
@@ -511,9 +569,16 @@ int cmdSaver(int argc, char **argv) {
     float amount = 0.0f;
     int many = c.many, speed = c.speed;
     double seconds = 0.0, at = clockNow(), lookedAt = at, shownAt = 0.0;
-    time_t seen = changed(screensavers::keptFile()) + changed(wallpaper::keptFile());
     bool again = false;
     for (;;) {
+      if (sessionLock.blocksPlayback()) {
+        presented = false;
+        syncAudio();
+        vid.pause(true);
+        activity.set(false);
+        // Drop the saver window and decoder. The preview can reopen after unlock.
+        break;
+      }
       const double now = clockNow(), dt = std::min(0.1, now - at);
       if (longest > 0.0 && now - began > longest) g_end = true;
       const bool leaving = g_end || again;
@@ -524,23 +589,32 @@ int cmdSaver(int argc, char **argv) {
       const bool backHome = cards.empty() || dodge::home(cards, 2.0) || now - backAt > 0.9;
       if (win.closed) return 0;
       if (back()) g_end = true;
-      if ((preview || usesWallpaper) && now - lookedAt > 0.3) {
+      if (now - lookedAt > 0.3) {
         lookedAt = now;
         // Reopen with the new keys and discard the old texture as soon as the current wallpaper may belong to another screen.
         if (usesWallpaper && wallpaperDisplays.update(wallpaperKeys)) break;
-        if (preview) {
-          const time_t t = changed(screensavers::keptFile()) + changed(wallpaper::keptFile());
-          if (t != seen || now - began < 1.0) {
-            seen = t;
-            const screensavers::Choice n = screensavers::of(key);
-            if (n.mode != c.mode || n.file != c.file || n.behind != c.behind || n.loop != c.loop || n.around != c.around) again = true;
-            many = n.many, speed = n.speed;
-            desk.saver(screensavers::find(c.mode) ? id : std::string(), many, speed, covers);
+        const auto t = changed(screensavers::keptFile());
+        const auto wt = usesWallpaper ? changed(wallpaper::keptFile()) : wallpaperSeen;
+        if (t != seen || wt != wallpaperSeen) {
+          seen = t;
+          wallpaperSeen = wt;
+          const screensavers::Choice n = screensavers::of(key);
+          sound = n.sound;
+          volume = n.volume;
+          syncAudio();
+          if (c.mode == screensavers::kWallpaper) {
+            const auto next = wallpaper::of(wallpaperKeys);
+            if (next.on != w.on || next.file != w.file || next.mode != w.mode || next.stereo != w.stereo) again = true;
           }
+          if (n.mode != c.mode || n.file != c.file || n.behind != c.behind || n.loop != c.loop || n.around != c.around) again = true;
+          many = n.many, speed = n.speed;
+          desk.saver(screensavers::find(c.mode) ? id : std::string(), many, speed, covers);
         }
       }
       if (!win.due || now - shownAt < 1.0 / 62.0) {
-        win.step(win.due ? 4 : 30);
+        const bool wasPlayingGame = game.active;
+        win.step(win.due ? 4 : 30, &game);
+        if (game.active != wasPlayingGame) syncAudio();
         if (!win.due && now - shownAt > 1.0 && leaving) break;   /* nobody is looking at it */
         continue;
       }
@@ -582,7 +656,10 @@ int cmdSaver(int argc, char **argv) {
         p.setVideo(px, pipes::kW, pipes::kH * pipes::kPlanes);
       }
       const bool ready = video.empty() || p.video.valid();
-      amount = leaving ? (backHome ? std::max(0.0f, amount - (float)dt / 0.18f) : amount) : ready ? std::min(1.0f, amount + (float)dt / 0.8f) : 0.0f;
+      // The first mapped buffer must contain the video. A compositor may
+      // withhold frame callbacks for a fully transparent initial surface.
+      if (!ready) continue;
+      amount = leaving ? (backHome ? std::max(0.0f, amount - (float)dt / 0.18f) : amount) : std::min(1.0f, amount + (float)dt / 0.8f);
       b.res[3] = (float)seconds;
       b.how[0] = id == screensavers::kX ? (two ? 2.0f : 1.0f) : (float)many / 100.0f, b.how[1] = amount;
       b.how[2] = desk.fullScreen() ? 0.0f : 1.0f;
@@ -599,6 +676,11 @@ int cmdSaver(int argc, char **argv) {
       if (!p.paint(win, b, parts, drawn)) {
         std::fprintf(stderr, "[screensaver] the card lost the window\n");
         return 1;
+      }
+      if (!presented && p.turn != 0) {
+        presented = true;
+        activity.set(true);
+        syncAudio();
       }
       wl_display_flush(win.display);
     }
@@ -623,6 +705,7 @@ struct SaverKeeper::Impl {
   void run();
 };
 void SaverKeeper::Impl::run() {
+  screenlock::Watch sessionLock;
   std::map<std::string, double> tried;
   double lookedAt = -10.0, kdeAt = -100.0;
   int kdeFirst = -1;
@@ -658,8 +741,9 @@ void SaverKeeper::Impl::run() {
         screensavers::syncKdeIdle(last, nullptr);
       }
     }
+    const bool locked = sessionLock.blocksPlayback();
     for (const auto &[connector, c] : chosen) {
-      const bool wanted = idle.idle(wait(c)) && !busy(connector);
+      const bool wanted = !locked && idle.idle(wait(c)) && !busy(connector);
       pid_t &p = out[connector];
       if (p > 0 && !alive(p)) p = 0;
       if (!wanted) tried[connector] = 0.0;

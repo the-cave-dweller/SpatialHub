@@ -1,8 +1,8 @@
-/* wallvideo.h — (2.0) a wallpaper's video, decoded for Full 3D mode's viewer, which draws it itself when it has an image per eye (SBS). mpv decodes
-   it, in a thread, without sound, into pictures of the CPU: the viewer uploads the newest one. Without mpv there is none */
+/* mpv plays wallpaper and screensaver media. The viewer uploads the latest CPU frame. */
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -10,6 +10,9 @@
 class WallVideo {
 public:
   WallVideo();
+  // The optional guard reads cached activity on the decoder thread, even if
+  // the compositor stops scheduling the viewer. Its captured state must outlive the player.
+  explicit WallVideo(std::function<bool()> audioAllowed);
   ~WallVideo();
   WallVideo(const WallVideo &) = delete;
   WallVideo &operator=(const WallVideo &) = delete;
@@ -22,6 +25,8 @@ public:
   const std::string &path() const;
   /* nobody sees it: it waits */
   void pause(bool on);
+  // Applies to the current and next file. New players start silent.
+  void audio(bool enabled, int volume);
   /* The newest unread picture as tightly packed RGBX. The fourth byte is padding. */
   bool take(std::vector<uint8_t> &rgbx, int &w, int &h);
 
