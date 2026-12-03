@@ -7905,7 +7905,7 @@ public:
   }
 
   void step(WindowMonitor &wm, PadDesk &pad, const WindowInfo &window, const WindowMonitor::Salida *output,
-            bool flat, bool typing, bool allowPlacement, bool requestedPlacement, double now, const marca::Accent &accent) {
+            bool flat, uint32_t desktopPid, bool typing, bool allowPlacement, bool requestedPlacement, double now, const marca::Accent &accent) {
     waitingRedraw_ = false;
     const auto tick = Clock::now();
     if (tick >= motionEnds_) motionEnds_ = {};
@@ -7954,6 +7954,12 @@ public:
     }
     if (requestedPlacement && canPlace && original_.uuid.empty()) beginPlacement(pad, window, screen, now);
     const bool preview = !original_.uuid.empty();
+    const auto &viewer = wm.desktopViewerAt(preview || typing ? 0 : desktopPid, *output);
+    if (viewer != captureViewer_) {
+      overlay_.reset();
+      motionEnds_ = {};
+      captureViewer_ = viewer;
+    }
     const bool closeable = !preview && (window.states & WindowInfo::Closeable);
     // Keep the buffer steady during a drag and bring the controls back into view once it stops.
     const bool translating = motionEnds_ != Clock::time_point{} && overlay_ && overlay_->padWindowHasAnchor();
@@ -7997,7 +8003,7 @@ public:
     // Only content changes share the redraw budget.
     waitingRedraw_ = redraw && now < nextRedrawAt_;
     if (!waitingRedraw_) {
-      if (!overlay_->showPadWindowFrame(frame, flat, accent)) {
+      if (!overlay_->showPadWindowFrame(frame, flat, accent, captureViewer_)) {
         pad.windowControls(false, false, false);
         overlay_.reset();
         endPlacement(pad, "could not show the preview layer");
@@ -8079,7 +8085,7 @@ private:
 
   using Clock = std::chrono::steady_clock;
   std::unique_ptr<Overlay> overlay_;
-  std::string target_, output_;
+  std::string target_, output_, captureViewer_;
   padframe::Layout painted_;
   padframe::Rect lastWindow_, outputBounds_;
   double retryAt_ = 0.0, nextRedrawAt_ = 0.0;
@@ -9579,6 +9585,7 @@ static int cmdServe(int argc, char **argv) {
                               ? windowAccent.step(now, windowOutput->name, main3d, hijo, performance) : padHints.color.tone;
       padWindow.step(wm, padDesk, activeWindow, frameVisible || typingShade ? &*windowOutput : nullptr,
                      windowOutput != outputs.end() && windowOutput->name != main3d,
+                     desk && hijo > 0 && windowOutput != outputs.end() && windowOutput->name == deskScreen ? (uint32_t)hijo : 0,
                      typingShade, placementAllowed, requestPlacement, now, accent);
       if (requestPlacement && padDesk.placingWindow) placementUntil = 0.0;
       gameGuide.show(gameGuideView, controllerScreen, padHints.color.tone);

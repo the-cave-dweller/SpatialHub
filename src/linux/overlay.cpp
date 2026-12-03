@@ -12,6 +12,7 @@
 #include "attract.h"
 #include "attract_gl.h"
 #include "supported_monitors.h"
+#include "wm.h"
 
 #include <deque>
 
@@ -255,6 +256,8 @@ struct Overlay::Impl {
   /* the card's surface */
   wl_surface *surf = nullptr;
   zwlr_layer_surface_v1 *layer = nullptr;
+  std::string pendingPadFrameViewer;
+  wl_callback *padFrameMapped = nullptr;
   wl_surface *padWindowAnchor = nullptr;
   wl_subsurface *padWindowSubsurface = nullptr;
 #ifdef HAVE_FRACTIONAL_SCALE
@@ -466,6 +469,7 @@ struct Overlay::Impl {
     quitaBarra();
     if (wmBase) xdg_wm_base_destroy(wmBase);
     limpiaTarjeta();
+    if (padFrameMapped) wl_callback_destroy(padFrameMapped);
     if (padWindowSubsurface) wl_subsurface_destroy(padWindowSubsurface);
 #ifdef HAVE_FRACTIONAL_SCALE
     if (padWindowAnchorViewport) wp_viewport_destroy(padWindowAnchorViewport);
@@ -1086,6 +1090,17 @@ struct Overlay::Impl {
     }
     wl_surface_commit(surf);
     if (padWindowAnchor) wl_surface_commit(padWindowAnchor);
+    if (!pendingPadFrameViewer.empty() && !padFrameMapped) {
+      // KWin can identify the layer window after it processes the first mapped buffer.
+      static const wl_callback_listener mapped = {[](void *data, wl_callback *callback, uint32_t) {
+        auto &s = *static_cast<Impl *>(data);
+        wl_callback_destroy(callback);
+        s.padFrameMapped = nullptr;
+        std::thread(WindowMonitor::stackCapturedPadFrame, std::exchange(s.pendingPadFrameViewer, {})).detach();
+      }};
+      padFrameMapped = wl_display_sync(dpy);
+      if (padFrameMapped) wl_callback_add_listener(padFrameMapped, &mapped, this);
+    }
   }
 
   void updatePadWindowHover() {
@@ -2666,17 +2681,22 @@ void Overlay::movePadWindowFrame(int x, int y) {
   wl_display_flush(s.dpy);
 }
 
-bool Overlay::showPadWindowFrame(const padframe::Layout &frame, bool flat, const std::array<float, 3> &accent) {
+bool Overlay::showPadWindowFrame(const padframe::Layout &frame, bool flat, const std::array<float, 3> &accent,
+                                 const std::string &captureViewer) {
   if (!available() || frame.canvas.w <= 0 || frame.canvas.h <= 0 || d->cerrada) return false;
   Impl &s = *d;
-  const uint32_t layerType = frame.shade.w > 0 ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+  const bool captured = !captureViewer.empty();
+  const uint32_t layerType = captured || frame.shade.w > 0 ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
   const bool first = !s.layer;
   if (!s.layer) {
     s.eligeMonitor();
     if (!s.elegido || s.elegido->nombre != s.pistaMonitor) return false;
     if (!s.createPadWindowAnchor()) return false;
+    s.pendingPadFrameViewer = captureViewer;
     wl_surface *anchor = s.padWindowAnchor ? s.padWindowAnchor : s.surf;
-    s.layer = zwlr_layer_shell_v1_get_layer_surface(s.shell, anchor, s.elegido->obj, layerType, "odysseyvk");
+    // Only this service's captured controller frame uses KWin's utility window type.
+    s.layer = zwlr_layer_shell_v1_get_layer_surface(s.shell, anchor, s.elegido->obj, layerType,
+                                                    captured ? "utility" : "odysseyvk");
     if (!s.layer) return false;
     zwlr_layer_surface_v1_add_listener(s.layer, &Impl::layerListener, d.get());
     s.capaEn = s.elegido->obj;

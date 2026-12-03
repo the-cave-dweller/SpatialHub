@@ -106,8 +106,17 @@ public:
     int x = 0, y = 0;
     int w = 0, h = 0;
     int pw = 0, ph = 0;   /* in its own pixels, as it is turned; 0 = not said */
+    bool coveredByDesktopViewer(const WindowInfo &window, uint32_t viewerPid) const {
+      constexpr auto required = WindowInfo::ExcludeFromCapture | WindowInfo::KeepAbove;
+      return viewerPid && window.pid == viewerPid && window.mapped && !window.minimized() &&
+             (window.states & required) == required && window.x == x && window.y == y &&
+             w > 0 && h > 0 && window.w == (uint32_t)w && window.h == (uint32_t)h;
+    }
   };
   std::vector<Salida> outputs() const;
+  // The mapped desktop viewer covering this output, or an empty ID. Valid until the next window event.
+  const std::string &desktopViewerAt(uint32_t pid, const Salida &output) const;
+  static void stackCapturedPadFrame(const std::string &viewer);
   double refreshHz(const std::string &outputName) const;
 
   /* The compositor's stacking order: asks for the list and waits for the `done`. Used to really check whether the viewer
