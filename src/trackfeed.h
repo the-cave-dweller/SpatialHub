@@ -13,12 +13,11 @@
 #include <vector>
 
 struct TrackFeedOptions {
-  std::string device;    /* empty = find the camera by itself */
+  std::string device;    // Preferred camera within the detected kind.
   std::string model;     /* YuNet's .onnx */
   std::string calibDir;  /* empty = look for the factory calibration */
-  /* -1 = look at the device and decide; 0 = force the two views of the monitor's camera; 1 = force the single-view path
-     (any webcam). */
-  int fuerzaMono = -1;
+  bool monitorOnly = false;  // The legacy mode needs calibrated stereo.
+  bool webcamOnly = false;   // Explicit single-view diagnostic.
   TrackSettings set;
 };
 
@@ -67,7 +66,11 @@ public:
   bool ultimoCuadro(std::vector<uint8_t> *out);
 
 private:
+  enum class Startup { Ready, Busy, Failed };
+  Startup openDevice(const std::string &device, bool mono, std::string *err);
+  Startup openWebcam(std::string *err);
   void run();
+  bool readCamera();
   void note(const std::string &text);
   /* Reopens the device with the last mode that worked. The only decent way to revive a camera that stops sending frames:
      a USB reset is NEVER sent, as it leaves the monitor's 04e8:20d7 dead until the monitor is power cycled. */

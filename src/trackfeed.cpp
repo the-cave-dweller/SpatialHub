@@ -5,7 +5,9 @@
 #include "camera.h"
 #include "util.h"
 
+#include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 
 static double reloj() {
@@ -25,40 +27,48 @@ bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
     if (err) *err = "no se encontro el modelo de cara (" + opts_.model + "): bajaolo con tools/descargar-modelo.sh";
     return false;
   }
-  std::string local;
-  if (!Camera::pickDevice(opts_.device, &local)) {
-    if (err) *err = local;
-    return false;
-  }
-  st_.camera = opts_.device;
-  /* Which camera it is gets noted for the pill and for the settings window: the monitor's built-in one is "3D Studio", any
-     other is the fallback. */
-  {
-    Camera::Info info;
-    if (Camera::describe(opts_.device, &info)) {
-      st_.nombre = info.nombre;
-      st_.esMonitor = info.esMonitor;
+  const std::string monitor = opts.webcamOnly ? std::string() : Camera::monitorDevice(opts.device);
+  std::string monitorError, webcamError;
+  const Startup stereo = monitor.empty() ? Startup::Failed : openDevice(monitor, false, &monitorError);
+  if (stereo != Startup::Ready) {
+    if (stereo == Startup::Busy || opts.monitorOnly) {
+      if (err) *err = monitor.empty() ? "no stereo monitor camera was found" : monitorError;
+      return false;
     }
+    if (openWebcam(&webcamError) != Startup::Ready) {
+      if (err) *err = monitorError.empty() ? webcamError : monitorError + "; webcam: " + webcamError;
+      return false;
+    }
+    if (!monitorError.empty())
+      std::fprintf(stderr, "[rastreo] using the webcam after stereo startup failed: %s\n", monitorError.c_str());
   }
-  /* The kind of camera decides everything else. The monitor's (04e8:20d7) delivers a 1280x480 frame with the two views side
-     by side and is factory calibrated: there both eyes are triangulated. Any other webcam plugged in is a single
-     uncalibrated view, and there the tracking goes by the width of the face; it is less fine in distance, but still moves
-     the weave. */
-  mono_ = opts_.fuerzaMono >= 0 ? opts_.fuerzaMono == 1 : !Camera::esEstereoDelMonitor(opts_.device);
-  opts_.set.mono = mono_;
-  st_.mono = mono_;
-  /* Without its calibration the two views are of no use. The camera is not opened for nothing: the 04e8:20d7 does not take
-     well a stream set up with nobody reading it (it stops answering S_FMT and the monitor has to be turned off to revive
-     it). */
-  if (!mono_ && !loadFactoryCalib(opts_.calibDir, &calib_, &xform_, &local)) {
-    note(local);
+  th_ = std::thread(&TrackFeed::run, this);
+  running_ = true;
+  return true;
+}
+
+TrackFeed::Startup TrackFeed::openWebcam(std::string *err) {
+  const std::string webcam = Camera::webcamDevice(opts_.device);
+  if (!webcam.empty()) return openDevice(webcam, true, err);
+  if (err) *err = "no usable webcam was found";
+  return Startup::Failed;
+}
+
+TrackFeed::Startup TrackFeed::openDevice(const std::string &device, bool mono, std::string *err) {
+  std::string local;
+  // Load calibration before opening the stereo stream so it always has a reader.
+  if (!mono && !loadFactoryCalib(opts_.calibDir, &calib_, &xform_, &local)) {
+    std::lock_guard<std::mutex> guard(mu_);
+    st_.camera = device;
+    st_.esMonitor = true;
+    st_.note = local;
     st_.uncalibrated = true;
     if (err) *err = local;
-    return false;
+    return Startup::Failed;
   }
-  if (!cam_.open(opts_.device, &local)) {
-    if (err) *err = "abrir " + opts_.device + ": " + local;
-    return false;
+  if (!cam_.open(device, &local)) {
+    if (err) *err = local;
+    return cam_.lastErrorCode() == EBUSY ? Startup::Busy : Startup::Failed;
   }
   /* like StereoCamera.swift: 1280x480 MJPG at the highest rate possible */
   struct Intento {
@@ -72,44 +82,53 @@ bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
      USB; 640x480 YUYV is the safe floor. More pixels = the face box is measured better = finer distances. */
   Intento listaMono[] = {{1280, 720, 30, "MJPG"}, {640, 480, 30, "MJPG"}, {640, 480, 60, "MJPG"},
                          {1280, 720, 15, "MJPG"}, {640, 480, 30, "YUYV"}, {320, 240, 30, "YUYV"}};
-  const Intento *intentos = mono_ ? listaMono : listaEstereo;
-  const size_t cuentaIntentos = mono_ ? sizeof listaMono / sizeof listaMono[0]
+  const Intento *intentos = mono ? listaMono : listaEstereo;
+  const size_t cuentaIntentos = mono ? sizeof listaMono / sizeof listaMono[0]
                                       : sizeof listaEstereo / sizeof listaEstereo[0];
-  bool abierto = false;
-  for (size_t numero = 0; numero < cuentaIntentos && !abierto; numero++) {
+  for (size_t numero = 0; numero < cuentaIntentos; numero++) {
     const Intento &intento = intentos[numero];
-    if (!cam_.setFormat(intento.w, intento.h, intento.fourcc, intento.fps, &local)) continue;
-    if (!cam_.start(&local)) continue;
+    if (!cam_.setFormat(intento.w, intento.h, intento.fourcc, intento.fps, &local) || !cam_.start(&local)) {
+      if (cam_.lastErrorCode() == EBUSY) break;
+      continue;
+    }
     char texto[80];
     std::snprintf(texto, sizeof texto, "%s %dx%d @ %d%s", intento.fourcc, cam_.width(), cam_.height(),
-                  intento.fps, mono_ ? " (una vista, por la cara)" : " (dos vistas, calibrada)");
-    st_.mode = texto;
-    st_.jpeg = cam_.mjpeg();
-    abierto = true;
+                  intento.fps, mono ? " (una vista, por la cara)" : " (dos vistas, calibrada)");
+    mono_ = opts_.set.mono = mono;
     modoW_ = cam_.width();
     modoH_ = cam_.height();
     modoFps_ = intento.fps;
     modoCuatro_ = intento.fourcc;
-    break;
+    TrackFeedState source;
+    source.camera = device;
+    source.nombre = Camera::deviceName(device);
+    source.esMonitor = !mono;
+    source.mode = texto;
+    source.jpeg = cam_.mjpeg();
+    source.mono = mono;
+    std::lock_guard<std::mutex> guard(mu_);
+    source.restarts = st_.restarts;
+    st_ = std::move(source);
+    startedAt_ = reloj();
+    acceptedAt_ = sampleAt_ = usualLatency_ = -1.0;
+    worstLatency_ = worstSince_ = 0.0;
+    ultimo_.clear();
+    ultimoNuevo_ = false;
+    return Startup::Ready;
   }
-  if (!abierto) {
-    cam_.close();
-    if (err) *err = "la camara " + opts_.device + " no acepto ningun modo (ultimo fallo: " + local + ")";
-    return false;
-  }
-  startedAt_ = reloj();
-  th_ = std::thread(&TrackFeed::run, this);
-  running_ = true;
-  return true;
+  cam_.close();
+  if (err) *err = "could not start " + device + " (" + local + ")";
+  return cam_.lastErrorCode() == EBUSY ? Startup::Busy : Startup::Failed;
 }
 
 bool TrackFeed::reabrirCamara(std::string *err) {
   if (modoCuatro_.empty()) return false;
+  const std::string device = cam_.path().empty() ? state().camera : cam_.path();
   cam_.stop();
   cam_.close();
   std::this_thread::sleep_for(std::chrono::milliseconds(400));
   std::string local;
-  if (!cam_.open(opts_.device, &local)) {
+  if (!cam_.open(device, &local)) {
     if (err) *err = "abrir: " + local;
     return false;
   }
@@ -128,6 +147,25 @@ bool TrackFeed::reabrirCamara(std::string *err) {
 }
 
 void TrackFeed::run() {
+  if (!readCamera() && !stop_ && !opts_.monitorOnly) {
+    cam_.close();
+    std::string err;
+    if (openWebcam(&err) == Startup::Ready) {
+      {
+        std::lock_guard<std::mutex> guard(mu_);
+        st_.restarts++;
+        st_.restartWhy = "the stereo camera stopped delivering frames; using the webcam";
+      }
+      std::fprintf(stderr, "[rastreo] %s\n", state().restartWhy.c_str());
+      readCamera();
+    } else {
+      note("the stereo camera could not recover; " + err);
+    }
+  }
+  cam_.close();
+}
+
+bool TrackFeed::readCamera() {
   std::string err;
   if (mono_)
     note("webcam normal: la distancia sale del ancho de la cara (aproximada)");
@@ -135,13 +173,12 @@ void TrackFeed::run() {
   if (!tracker.init(calib_, xform_, opts_.set, &err)) {
     note("rastreador: " + err);
     /* if we leave without reading, the stream is released first (see start) */
-    cam_.stop();
-    cam_.close();
-    return;
+    return true;
   }
   std::vector<uint8_t> izquierda, derecha;
   int vw = 0, vh = 0;
-  int sinCuadro = 0, malDecodificados = 0, contados = 0;
+  int sinCuadro = 0, malDecodificados = 0, contados = 0, recoveryAttempts = 0;
+  const bool canFallBack = !mono_ && !opts_.monitorOnly;
   /* (v1.49) it starts over by itself when it gets stuck (Rodolfo: «se estanco el trackeo de ojos, cuando pase puedes
      reiniciarlo solito?»): a camera that repeats the same picture to the byte (a live sensor never does) is opened again, and
      a face with no pose of its own for 3 s (each frame held: a template that clung to something else) forgets what it had */
@@ -161,6 +198,7 @@ void TrackFeed::run() {
          and set it up again; do not touch the USB bus (a control reset leaves the monitor's camera dead until the monitor
          is power cycled). After the first attempt, it is retried every 40 waiting frames. */
       if (sinCuadro == 12 || (sinCuadro > 12 && sinCuadro % 40 == 0)) {
+        if (canFallBack && recoveryAttempts++ >= 2) return false;
         std::string rerr;
         if (reabrirCamara(&rerr)) {
           sinCuadro = 0;
@@ -174,6 +212,7 @@ void TrackFeed::run() {
     }
     sinCuadro = 0;
     const double taken = cam_.capturedAt();
+    bool freshPicture = false;
     {
       uint64_t h = 1469598103934665603ull ^ (uint64_t)bytes;
       for (size_t i = 0; i + 8 <= bytes; i += 8) {
@@ -182,10 +221,12 @@ void TrackFeed::run() {
         h = (h ^ w) * 1099511628211ull;
       }
       const double tp = reloj();
-      if (h != lastPicture || pictureAt < 0.0) lastPicture = h, pictureAt = tp;
+      freshPicture = h != lastPicture || pictureAt < 0.0;
+      if (freshPicture) lastPicture = h, pictureAt = tp;
       else if (tp - pictureAt > 3.0) {
         pictureAt = tp;
         cam_.release();
+        if (canFallBack && recoveryAttempts++ >= 2) return false;
         std::string rerr;
         if (reabrirCamara(&rerr)) {
           restarted("the camera was repeating the same picture: its stream was opened again");
@@ -221,8 +262,16 @@ void TrackFeed::run() {
     }
     if (!decodificado) {
       if (++malDecodificados % 30 == 1) note("cuadro: " + err);
+      if (canFallBack && malDecodificados % 30 == 0) {
+        if (recoveryAttempts++ >= 2) return false;
+        std::string error;
+        if (reabrirCamara(&error)) restarted("the camera was producing unreadable frames: its stream was opened again");
+        else note("the camera could not restart after unreadable frames: " + error);
+      }
       continue;
     }
+    malDecodificados = 0;
+    if (freshPicture) recoveryAttempts = 0;
     TrackSample muestra;
     if (mono_)
       tracker.processMono(izquierda.data(), vw, vh, muestra, &err);
@@ -267,12 +316,12 @@ void TrackFeed::run() {
     st_.age = acceptedAt_ < 0.0 ? -1.0 : t - acceptedAt_;
     if (t > startedAt_) st_.cameraFps = (double)st_.frames / (t - startedAt_);
   }
+  return true;
 }
 
 void TrackFeed::stop() {
   if (!running_) return;
   stop_ = true;
-  cam_.stop();
   if (th_.joinable()) th_.join();
   cam_.close();
   running_ = false;

@@ -32,6 +32,7 @@ public:
   bool streaming() const { return running_; }
   const std::string &path() const { return path_; }
   const std::string &lastError() const { return err_; }
+  int lastErrorCode() const { return errorCode_; }
   const std::string &lastNote() const { return note_; }
 
   /* four characters -> integer fourcc ("MJPG" -> 0x474A4D4D) */
@@ -49,9 +50,10 @@ public:
   /* "control=auto estado=suspended" for diagnostics. */
   static std::string powerState(const std::string &device);
 
-  /* Chooses the capture device: it prefers the monitor camera's name "3D Stereo WebCam", then the camera of a candidate on
-     trial (supported_monitors.h) and otherwise the first /dev/videoN that announces modes. */
-  static bool pickDevice(std::string &dev, std::string *err = nullptr);
+  // The preferred path only wins among cameras of the requested kind.
+  static std::string monitorDevice(const std::string &preferred);
+  static std::string webcamDevice(const std::string &preferred);
+  static std::string deviceName(const std::string &device);
 
   /* True if the node is the monitor's stereo camera (04e8:20d7 in the Odyssey): it delivers a single frame with the two views side by
      side and is factory calibrated. Any other webcam is ONE single view, and there the tracking cannot triangulate: it has
@@ -86,7 +88,7 @@ public:
 private:
   void freeBuffers();
 
-  int fd_ = -1, w_ = 0, h_ = 0, held_ = -1;
+  int fd_ = -1, w_ = 0, h_ = 0, held_ = -1, errorCode_ = 0;
   bool mjpeg_ = false, running_ = false;
   double captured_ = -1.0;
   std::string err_, note_, path_;

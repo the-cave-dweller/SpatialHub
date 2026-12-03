@@ -4772,15 +4772,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     std::printf("[rastreo] %s\n", fo.set.fino
                     ? "fino: la distancia sale de comparar la imagen de los ojos entre las dos vistas"
                     : "de antes (rastreo_fino = no): los ojos de YuNet en cada vista, restados");
-    fo.fuerzaMono = opts.trackMono;
     fo.set.hFovDegrees = opts.trackCampo;
     fo.set.faceWidthMillimetres = opts.trackCara;
+    fo.webcamOnly = opts.trackMono == 1;
+    fo.monitorOnly = opts.trackMono == 0;
     if (opts.legado) {
       /* in legacy mode the face is always measured with the two views of the monitor's camera and with the wide margin of
          reprojection error (40 px instead of 10): that way the pose is still of use even if the face comes out moved or
          crooked, which is what one expects of this mode. With the two views neither the calibration nor a measured face
          size is needed, so the hub does not pass them. */
-      fo.fuerzaMono = 0;   /* 0 = the two views of the monitor's camera, always */
+      fo.monitorOnly = true;
+      fo.webcamOnly = false;
       fo.set.maxReprojectionPx = 40.0;
     }
     std::string trk;

@@ -953,16 +953,6 @@ int main(int argc, char **argv) {
   filaVista->addWidget(estadoCamara, 2);
   cajaCamara->addLayout(filaVista);
 
-  auto *filaVia = new QHBoxLayout();
-  filaVia->addWidget(new QLabel(QString::fromUtf8("Como la lee el rastreo:"), hojaCamara));
-  auto *comboVia = new QComboBox(hojaCamara);
-  comboVia->addItem(QString::fromUtf8("auto (mirar que camara es)"), QString::fromUtf8("auto"));
-  comboVia->addItem(QString::fromUtf8("por las dos vistas (estereo del monitor)"), QString::fromUtf8("no"));
-  comboVia->addItem(QString::fromUtf8("por el ancho de la cara (mono)"), QString::fromUtf8("si"));
-  filaVia->addWidget(comboVia);
-  filaVia->addStretch(1);
-  cajaCamara->addLayout(filaVia);
-
   auto *filaUsar = new QHBoxLayout();
   auto *usarCamara = new QPushButton(QString::fromUtf8("Usar esta camara en el rastreo"), hojaCamara);
   filaUsar->addWidget(usarCamara);
@@ -1240,8 +1230,7 @@ int main(int argc, char **argv) {
         QString::fromStdString(ajuste::rutaServeConf()).toHtmlEscaped());
     detalle += QString::fromUtf8("&nbsp;&nbsp;camara = %1<br>").arg(
         pedida.isEmpty() ? QString::fromUtf8("(sin poner: el visor elige la mejor)") : pedida.toHtmlEscaped());
-    detalle += QString::fromUtf8("&nbsp;&nbsp;mono = %1 · rastreo = %2<br>").arg(
-        dame("mono").isEmpty() ? QString::fromUtf8("auto") : dame("mono"),
+    detalle += QString::fromUtf8("&nbsp;&nbsp;rastreo = %1<br>").arg(
         rastreoPuesto.isEmpty() ? QString::fromUtf8("(sin poner)") : rastreoPuesto);
     const auto itSesion = hub.find("sesion");
     if (itSesion != hub.end() && itSesion->second != "ninguna")
@@ -1266,13 +1255,6 @@ int main(int argc, char **argv) {
     fuenteVista->setText("<i>" + fuente + "</i>");
     detalle += QString::fromUtf8("<br><b>la vista</b>: %1<br>").arg(fuente);
     estadoCamara->setText(detalle);
-    /* the way's combo follows what serve.conf says, unless the user is touching it */
-    const QString viaConf = dame("mono");
-    if (!comboVia->hasFocus()) {
-      const QString wanting = viaConf.isEmpty() ? QString::fromUtf8("auto") : viaConf;
-      for (int i = 0; i < comboVia->count(); ++i)
-        if (comboVia->itemData(i).toString() == wanting) { comboVia->setCurrentIndex(i); break; }
-    }
   };
 
   QObject::connect(refrescarCamaras, &QPushButton::clicked, &ventana, [&]() {
@@ -1293,16 +1275,10 @@ int main(int argc, char **argv) {
       notaCamara->setText(QString::fromUtf8(("no se pudo escribir serve.conf: " + err).c_str()));
       return;
     }
-    const QString via = comboVia->currentData().toString();
-    if (!via.isEmpty() && via != "auto" && !ajuste::fijarEnServeConf("mono", via.toStdString(), &err)) {
-      notaCamara->setText(QString::fromUtf8(("serve.conf escrito a medias (mono): " + err).c_str()));
-      return;
-    }
     /* 2) and it is sent live through the usual channel, so that the watcher takes it without restarting.
           The session in progress goes on with the camera it already has open: it is not closed. */
     std::map<std::string, std::string> ordenes;
     ordenes["camara"] = ruta.toStdString();
-    ordenes["mono"] = via.toStdString();
     if (!ajuste::escribir(std::map<std::string, double>(), std::string(), ordenes, &err)) {
       notaCamara->setText(QString::fromUtf8(("guardado en serve.conf pero no mandada la orden viva: " + err).c_str()));
       return;
