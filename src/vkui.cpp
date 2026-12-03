@@ -1038,6 +1038,7 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
      Redemption 2's cover over the help of the Copiar button of Juegos' footer) */
   auto pintaCuadros = [&](size_t desde, size_t hasta, int banda0, int banda1) {
   for (size_t i = desde; i + 5 < hasta; i += 6) {
+    const bool poseStroke = i >= poseStrokeBegin_ && i < poseStrokeEnd_;
     float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
     float u0 = 1e30f, v0 = 1e30f, u1 = -1e30f, v1 = -1e30f;
     for (int k = 0; k < 6; k++) {
@@ -1064,6 +1065,29 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     const int px0 = std::max(0, (int)std::ceil(ax0 - 0.5f)), py0 = std::max(0, (int)std::ceil(ay0 - 0.5f));
     const int px1 = std::min(ancho, (int)std::ceil(ax1 - 0.5f)), py1 = std::min(alto, (int)std::ceil(ay1 - 0.5f));
     if (std::max(py0, banda0) >= std::min(py1, banda1)) continue;   /* outside this strip */
+    if (poseStroke) {
+      // Diagnostic strokes are rotated quads with a feather in their short dimension.
+      const auto &origin = v_[i], &along = v_[i + 1], &across = v_[i + 2];
+      const float ux = along.x - origin.x, uy = along.y - origin.y;
+      const float vx = across.x - origin.x, vy = across.y - origin.y;
+      const float u2 = ux * ux + uy * uy, v2 = vx * vx + vy * vy;
+      if (u2 < 1e-4f || v2 < 1e-4f) continue;
+      for (int py = std::max(py0, banda0); py < std::min(py1, banda1); ++py) {
+        const float y = py + 0.5f + oy - origin.y;
+        for (int px = px0; px < px1; ++px) {
+          const float x = px + 0.5f + ox - origin.x;
+          const float u = (x * ux + y * uy) / u2, t = (x * vx + y * vy) / v2;
+          if (u < 0.0f || u >= 1.0f || t < 0.0f || t >= 1.0f) continue;
+          const float a = al + t * (across.a - al);
+          float *pixel = acum.data() + ((size_t)py * ancho + px) * 4u;
+          pixel[0] = r * a + pixel[0] * (1.0f - a);
+          pixel[1] = g * a + pixel[1] * (1.0f - a);
+          pixel[2] = b * a + pixel[2] * (1.0f - a);
+          pixel[3] = a + pixel[3] * (1.0f - a);
+        }
+      }
+      continue;
+    }
     /* plain square (the white pixel, or a mask's centre: its four corners fully opaque): a single sample for the whole
        square. The settings panel's background is two million pixels and sampling them one by one cost half of the
        painting. */
@@ -2456,6 +2480,7 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
 }
 
 void Hud::begin(int w, int h, float altoLogico) {
+  poseStrokeBegin_ = poseStrokeEnd_ = 0;
   v_.clear();
   imagenes_.clear();
   coverBoxes_.clear();
@@ -6791,35 +6816,73 @@ void Hud::drawHeadPosePreview(int vw, int vh) {
   const float cy = std::cos(yaw), sy = std::sin(yaw);
   const float cp = std::cos(pitch), sp = std::sin(pitch);
   const float cr = std::cos(roll), sr = std::sin(roll);
-  constexpr float face[][3] = {
-      {-13, -18, 0}, {0, -22, 0}, {13, -18, 0}, {18, -8, 0}, {16, 8, 0},
-      {10, 17, 1}, {0, 21, 3}, {-10, 17, 1}, {-16, 8, 0}, {-18, -8, 0},
-      {-12, -7, 5}, {-6, -9, 8}, {-3, -7, 8}, {3, -7, 8}, {6, -9, 8}, {12, -7, 5},
-      {0, -6, 10}, {0, 3, 17}, {-4, 6, 10}, {4, 6, 10},
-      {-8, 11, 6}, {0, 13, 10}, {8, 11, 6}};
-  constexpr unsigned edges[][2] = {
-      {0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6}, {6, 7}, {7, 8}, {8, 9}, {9, 0},
-      {10, 11}, {11, 12}, {13, 14}, {14, 15}, {16, 17}, {17, 18}, {17, 19}, {20, 21}, {21, 22}};
-  std::array<std::array<float, 2>, std::size(face)> points{};
-  for (size_t i = 0; i < points.size(); ++i) {
-    const auto &[x, y, z] = face[i];
+  using Point = std::array<float, 3>;
+  constexpr Point outline[]{
+      {0, -22, 1}, {10, -19, 0}, {16, -12, -1}, {17, 0, -1}, {13, 11, 1},
+      {7, 18, 4}, {0, 20, 6}, {-7, 18, 4}, {-13, 11, 1}, {-17, 0, -1},
+      {-16, -12, -1}, {-10, -19, 0}};
+  constexpr Point leftEye[]{{-12, -5, 6}, {-8, -7, 9}, {-4, -6, 11}};
+  constexpr Point rightEye[]{{4, -6, 11}, {8, -7, 9}, {12, -5, 6}};
+  constexpr Point nose[]{{0, -7, 10}, {1, -2, 13}, {2, 3, 17}, {-2, 5, 12}};
+  constexpr Point mouth[]{{-6, 10, 8}, {0, 11, 11}, {6, 10, 8}};
+  const auto project = [&](const Point &point) {
+    const auto &[x, y, z] = point;
     const float side = cy * x + sy * z, forward = -sy * x + cy * z;
     const float vertical = cp * y + sp * forward;
-    points[i] = {box.x + size * 0.5f + cr * side - sr * vertical,
-                 box.y + size * 0.5f + sr * side + cr * vertical};
-  }
+    return std::array<float, 2>{box.x + size * 0.5f + cr * side - sr * vertical,
+                                box.y + size * 0.5f + sr * side + cr * vertical};
+  };
   const float u = (white_.x + 2.0f) / aw_, v = (white_.y + 2.0f) / ah_;
-  for (const auto &[from, to] : edges) {
-    const auto &[ax, ay] = points[from];
-    const auto &[bx, by] = points[to];
-    const float dx = bx - ax, dy = by - ay;
-    const float halfWidth = 0.75f / std::max(0.1f, std::hypot(dx, dy));
-    const float nx = -dy * halfWidth, ny = dx * halfWidth;
-    const float xs[] = {ax + nx, bx + nx, ax - nx, bx - nx, ax - nx, bx + nx};
-    const float ys[] = {ay + ny, by + ny, ay - ny, by - ny, ay - ny, by + ny};
-    for (int i = 0; i < 6; ++i)
-      v_.push_back({xs[i] * sc_, ys[i] * sc_, u, v, 0.66f, 0.90f, 0.98f, pose.valid ? 0.96f : 0.36f});
-  }
+  const float visible = pose.valid ? 1.0f : 0.38f;
+  const auto stroke = [&](const auto &from, const auto &to, float ink, bool accent) {
+    const auto &[ax, ay] = from;
+    const auto &[bx, by] = to;
+    const float dx = bx - ax, dy = by - ay, length = std::hypot(dx, dy);
+    if (length < 0.05f) return;
+    const float nx = -dy / length, ny = dx / length;
+    const float feather = 0.85f / sc_;
+    const float opacity = ink * visible;
+    const auto strip = [&](float lo, float hi, float a0, float a1) {
+      const auto vertex = [&](float x, float y, float width, float alpha) {
+        return HudVertex{(x + nx * width) * sc_, (y + ny * width) * sc_, u, v,
+                         accent ? 0.50f : 0.80f, accent ? 0.85f : 0.87f, 0.95f, alpha};
+      };
+      const auto a = vertex(ax, ay, lo, a0), b = vertex(bx, by, lo, a0);
+      const auto c = vertex(ax, ay, hi, a1), d = vertex(bx, by, hi, a1);
+      v_.insert(v_.end(), {a, b, c, d, c, b});
+    };
+    constexpr float half = 0.42f;
+    strip(-half - feather, -half, 0.0f, opacity);
+    strip(-half, half, opacity, opacity);
+    strip(half, half + feather, opacity, 0.0f);
+  };
+  const auto curve = [&](const auto &path, bool closed, float opacity, bool accent = false) {
+    const int count = static_cast<int>(std::size(path));
+    const auto knot = [&](int index) -> const Point & {
+      return path[closed ? (index + count) % count : std::clamp(index, 0, count - 1)];
+    };
+    auto previous = project(knot(0));
+    for (int i = 0; i < (closed ? count : count - 1); ++i) {
+      const auto &a = knot(i - 1), &b = knot(i), &c = knot(i + 1), &d = knot(i + 2);
+      for (const float t : {0.5f, 1.0f}) {
+        const float t2 = t * t, t3 = t2 * t;
+        Point point{};
+        for (size_t axis = 0; axis < point.size(); ++axis)
+          point[axis] = 0.5f * ((-t3 + 2 * t2 - t) * a[axis] + (3 * t3 - 5 * t2 + 2) * b[axis] +
+                               (-3 * t3 + 4 * t2 + t) * c[axis] + (t3 - t2) * d[axis]);
+        const auto next = project(point);
+        stroke(previous, next, opacity, accent);
+        previous = next;
+      }
+    }
+  };
+  poseStrokeBegin_ = v_.size();
+  curve(outline, true, 0.92f);
+  curve(leftEye, false, 0.78f);
+  curve(rightEye, false, 0.78f);
+  curve(nose, false, 0.94f, true);
+  curve(mouth, false, 0.60f);
+  poseStrokeEnd_ = v_.size();
 }
 
 std::string Hud::padGuideButton(pad::Button button) const {

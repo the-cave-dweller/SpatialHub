@@ -1123,6 +1123,7 @@ private:
   void drawDeskHints(int vw, int vh);
   void drawDepthThumbnail(int vw, int vh);
   void drawHeadPosePreview(int vw, int vh);
+  size_t poseStrokeBegin_ = 0, poseStrokeEnd_ = 0;
   std::vector<uint8_t> depthThumbnail_;
   int depthThumbW_ = 0, depthThumbH_ = 0;
   std::string depthStatus_;
