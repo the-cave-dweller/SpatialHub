@@ -3746,7 +3746,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   };
   desk3d::Options deskOptions;
   int deskBackdrop = desk3d::kPlain;   /* the wallpaper of its monitor, in 3D */
-  std::string deskKey;
+  wallpaper::DisplayKeys deskWallpaperKeys;
+  wallpaper::Choice deskWallpaper;
   std::string deskVideo;               /* and the video of two images, if that is what it is */
   bool deskLoop = true;
   WallVideo wallVideo;
@@ -3756,11 +3757,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   IdleWatch deskIdle;
   bool deskFondos = false;   /* (1.98) «Fondos y salvapantallas», in Ajustes: without it, nothing of this */
   auto wallpaperNow = [&] {
+    deskWallpaper = wallpaper::of(deskWallpaperKeys);
     if (!deskFondos) {
       deskVideo.clear();
       return (int)desk3d::kPlain;
     }
-    const wallpaper::Choice c = wallpaper::of(deskKey);
+    const wallpaper::Choice &c = deskWallpaper;
     deskVideo = c.on && c.mode == wallpaper::kVideo && wallpaper::isStereo(c) ? c.file : std::string();
     deskLoop = c.loop;
     const int b = desk3d::backdropOf(c.on, c.mode);
@@ -3768,7 +3770,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   };
   desk3d::Session desk;
   auto startDesktop = [&](bool placeWindow = true) {
-    deskKey = pantallas::keyOf(opts.output);
+    deskWallpaperKeys = wallpaper::keysFor(opts.output, pantallas::lista());
     const auto conf = ajuste::leerServeConf();
     deskOptions = desk3d::options(conf);
     deskFondos = !conf.count("fondos") || conf.at("fondos") != "no";   /* (2.2) on unless it was turned off */
@@ -5396,44 +5398,57 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       ui.inputChanged = true;
     }
   };
-  std::future<std::pair<std::string, bool>> playbackProbe;
-  std::string browserTitle;
-  bool browserPlayingVideo = false;
+  using videoprofile::BrowserPlayback;
+  std::future<BrowserPlayback> playbackProbe;
+  videoprofile::BrowserPlaybackWatch playback;
+  uint64_t playbackProbeGeneration = 0;
+  double playbackProbeStarted = 0.0;
   double nextPlaybackProbe = 0.0;
   auto secondaryMediaVisible = [&](double now) {
     WindowInfo source;
     if (!haveCap || !monitorVentanas(ui) || !ui.wm.find(opts.captureUuid, source) || !source.usable()) {
-      browserTitle.clear();
-      browserPlayingVideo = false;
+      playback.follow({});
       return false;
     }
-    if (ui.esJuego == 1) return true;
     const std::string appId = strLower(source.appId);
-    if (pareceReproductor(appId)) return true;
-    if (!pareceNavegador(appId) || source.title.empty()) return false;
-
-    if (source.title != browserTitle) {
-      browserTitle = source.title;
-      browserPlayingVideo = false;
-      nextPlaybackProbe = now;
+    const bool gameOrPlayer = ui.esJuego == 1 || pareceReproductor(appId);
+    if (gameOrPlayer || !pareceNavegador(appId) || source.title.empty()) {
+      playback.follow({});
+      return gameOrPlayer;
     }
+    std::string sourceOutput;
+    if (source.w && source.h) {
+      const int centerX = source.x + static_cast<int>(source.w / 2);
+      const int centerY = source.y + static_cast<int>(source.h / 2);
+      for (const auto &output : ui.wm.outputs()) {
+        if (centerX >= output.x && centerX < output.x + output.w && centerY >= output.y && centerY < output.y + output.h) {
+          sourceOutput = output.name;
+          break;
+        }
+      }
+    }
+    if (playback.follow({source.uuid, appId, source.title, std::move(sourceOutput), g_pantallaVisor, source.pid}))
+      nextPlaybackProbe = now;
     if (playbackProbe.valid() && playbackProbe.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-      const auto [title, playing] = playbackProbe.get();
-      if (title == browserTitle) browserPlayingVideo = playing;
+      playback.observe(playbackProbeGeneration, playbackProbe.get(), playbackProbeStarted);
     }
     if (!playbackProbe.valid() && now >= nextPlaybackProbe) {
       nextPlaybackProbe = now + 1.0;
+      playbackProbeGeneration = playback.generation();
+      playbackProbeStarted = now;
       playbackProbe = std::async(std::launch::async, [appId, title = source.title] {
         Mpris player;
         player.pista(appId);
+        if (!player.open(nullptr, 100000)) return BrowserPlayback::Unavailable;
+        if (!pareceNavegador(strLower(player.playerName()))) return BrowserPlayback::Hidden;
         std::string status, mediaTitle;
-        const bool playing = player.open(nullptr, 100000) && pareceNavegador(strLower(player.playerName())) &&
-                             player.status(&status) && player.titulo(&mediaTitle) &&
-                             videoprofile::matchesBrowserPlayback(title, mediaTitle, status);
-        return std::make_pair(title, playing);
+        if (!player.status(&status)) return BrowserPlayback::Unavailable;
+        std::optional<std::string_view> titleRead;
+        if (status != "Stopped" && player.titulo(&mediaTitle)) titleRead = mediaTitle;
+        return videoprofile::browserPlayback(title, status, titleRead);
       });
     }
-    return browserPlayingVideo;
+    return playback.visible(now);
   };
 #endif
   while (!glfwWindowShouldClose(win) && !ui.quit) {
@@ -5770,6 +5785,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         bool allowCaptureEffects = effectDisplay.primary;
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
         if (!opts.desktop && !forzado && !allowCaptureEffects) allowCaptureEffects = secondaryMediaVisible(tAhora);
+        else playback.follow({});
 #endif
         mediaEffectsAllowed = !opts.desktop && (forzado || (allowCaptureEffects && ui.esJuego >= 0));
         const bool esVideoEf = mediaEffectsAllowed && !forzado && ui.esJuego == 0;
@@ -7785,12 +7801,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             struct stat s;
             return ::stat(f.c_str(), &s) == 0 ? s.st_mtime : 0;
           };
-          const time_t t = at(wallpaper::keptFile()) + at(screensavers::keptFile());
+          const time_t t = at(screensavers::keptFile());
           const auto conf = ajuste::leerServeConf();
           const bool fondos = !conf.count("fondos") || conf.at("fondos") != "no";
-          if (t != seen || fondos != deskFondos || now - t0 < 5.0) {
-            deskFondos = fondos;
-            deskBackdrop = wallpaperNow(), desk.choose(deskOptions, deskBackdrop), deskSaver = screensavers::of(deskKey);
+          const bool changed = fondos != deskFondos;
+          deskFondos = fondos;
+          if (const int backdrop = wallpaperNow(); backdrop != deskBackdrop) {
+            deskBackdrop = backdrop;
+            desk.choose(deskOptions, deskBackdrop);
+          }
+          if (t != seen || changed || now - t0 < 5.0) {
+            deskSaver = screensavers::of(deskWallpaperKeys.exact);
             if (!deskFondos) deskSaver.on = false;
           }
           seen = t;
@@ -7807,8 +7828,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (out != saverOut) std::printf("[full3d] the screen saver %s\n", out ? "comes out" : "goes in"), std::fflush(stdout);
           saverOut = out;
         }
-        const wallpaper::Choice wallNow = saverOut && deskSaver.mode == screensavers::kWallpaper ? wallpaper::of(deskKey) : wallpaper::Choice{};
-        const std::string own = !saverOut ? std::string() : deskSaver.mode == screensavers::kVideo ? deskSaver.file : wallNow.on ? wallNow.file : std::string();
+        const std::string own = !saverOut ? std::string() : deskSaver.mode == screensavers::kVideo ? deskSaver.file :
+            deskSaver.mode == screensavers::kWallpaper && deskWallpaper.on ? deskWallpaper.file : std::string();
         const bool isScene = screensavers::find(deskSaver.mode) != nullptr;
         int behind = screensavers::isVideo(deskSaver) ? (int)screensavers::kBlack : screensavers::behindOf(deskSaver);
         /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h) */
@@ -7839,7 +7860,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             const bool solid = shown == 13 && screensavers::isSolid(screensavers::folkOf(id));
             if (solid && !meshes::read(screensavers::solids(id), deskSolids)) shown = 0, std::fprintf(stderr, "[full3d] the screen saver: %s is not downloaded\n", id.c_str());
             if (shown == 13 && (!screensavers::drawing(id, words, &e3) || !wv.setSaver(words, &e3, solid ? &deskSolids : nullptr))) std::fprintf(stderr, "[full3d] the screen saver: %s\n", e3.c_str());
-            if (shown == 13 && isScene && behind == screensavers::kSystem) picture = wallpaper::systemPicture(opts.output, deskKey);
+            if (shown == 13 && isScene && behind == screensavers::kSystem) picture = wallpaper::systemPicture(opts.output, deskWallpaperKeys);
             cards.clear(), drawn.clear();
             std::vector<ScenePass::Picture> pics;
             std::vector<WindowShot> shots;
@@ -7928,7 +7949,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           SceneBlock &b = wv.saverBlock();
           wallpaper::Choice asVideo;
           asVideo.mode = wallpaper::kVideo, asVideo.file = own;
-          const bool two = screensavers::isVideo(deskSaver) && wallpaper::isStereo(deskSaver.mode == screensavers::kWallpaper ? wallNow : asVideo);
+          const bool two = screensavers::isVideo(deskSaver) && wallpaper::isStereo(deskSaver.mode == screensavers::kWallpaper ? deskWallpaper : asVideo);
           b.res[3] = (float)sceneTime;
           b.how[0] = isScene ? (float)deskSaver.many / 100.0f : two ? 2.0f : 1.0f;
           b.how[2] = desk.fullScreen() ? 0.0f : 1.0f;   /* solid things on their own */

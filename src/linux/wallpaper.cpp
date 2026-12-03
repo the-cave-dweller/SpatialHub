@@ -14,9 +14,11 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <tuple>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -36,6 +38,16 @@ std::string readAll(const std::string &p) {
   std::stringstream s;
   s << f.rdbuf();
   return s.str();
+}
+auto fileVersion(const struct stat &s) {
+  return std::tie(s.st_dev, s.st_ino, s.st_size, s.st_mtim.tv_sec, s.st_mtim.tv_nsec, s.st_ctim.tv_sec, s.st_ctim.tv_nsec);
+}
+auto findChoice(const std::map<std::string, Choice> &all, const DisplayKeys &keys) {
+  const auto exact = all.find(keys.exact);
+  if (keys.alias.empty() || (exact != all.end() && !exact->second.on)) return exact;
+  const auto alias = all.find(keys.alias);
+  if (alias != all.end() && (exact == all.end() || !alias->second.on)) return alias;
+  return exact;
 }
 bool inPath(const char *program) {
   std::stringstream dirs(env("PATH"));
@@ -161,18 +173,46 @@ bool canPlay() {
 
 bool canDownload() { return inPath("yt-dlp"); }
 
-Choice of(const std::string &key) {
-  const auto all = parse(readAll(keptPath()));
-  const auto it = all.find(key);
-  return it == all.end() ? Choice{} : it->second;
+DisplayKeys keysFor(const std::string &connector, const std::vector<pantallas::Pantalla> &displays) {
+  const std::string key = pantallas::keyOf(connector, displays);
+  return {key, pantallas::wallpaperAliasOf(connector, key, displays)};
+}
+
+Choice of(const std::string &key) { return of(DisplayKeys{key, {}}); }
+
+Choice of(const DisplayKeys &keys) {
+  static std::mutex mutex;
+  static std::string cachedPath;
+  static struct stat cachedFile {};
+  static std::map<std::string, Choice> choices;
+  const std::string path = keptPath();
+  std::lock_guard<std::mutex> lock(mutex);
+  struct stat file {};
+  if (::stat(path.c_str(), &file) != 0) {
+    cachedPath.clear();
+    return {};
+  }
+  // Reuse the parsed choices until an edit or an atomic replacement.
+  if (path != cachedPath || fileVersion(file) != fileVersion(cachedFile)) {
+    std::string text;
+    if (!readSmallFile(path, text)) {
+      cachedPath.clear();
+      return {};
+    }
+    choices = parse(text);
+    cachedFile = file;
+    cachedPath = S_ISREG(file.st_mode) ? path : std::string();
+  }
+  const auto it = findChoice(choices, keys);
+  return it == choices.end() ? Choice{} : it->second;
 }
 
 std::string keptFile() { return keptPath(); }
 
-std::string systemPicture(const std::string &connector, const std::string &key) {
+std::string systemPicture(const std::string &connector, const DisplayKeys &keys) {
   int x = 0, y = 0;
   std::string said;
-  if (!placeOf(connector, x, y) || !evaluate(lookScript(x, y, of(key).before), &said)) return {};
+  if (!placeOf(connector, x, y) || !evaluate(lookScript(x, y, of(keys).before), &said)) return {};
   const size_t a = said.find(';'), b = a == std::string::npos ? a : said.find(';', a + 1);
   return pictureOf(a == std::string::npos ? std::string() : said.substr(a + 1, b == std::string::npos ? b : b - a - 1));
 }
@@ -182,9 +222,10 @@ void depth(const std::string &connector, bool on) {
   if (placeOf(connector, x, y)) evaluate(depthScript(x, y, on), nullptr);
 }
 
-bool choose(const std::string &connector, const std::string &key, Choice c, std::string *err, bool depth) {
+bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std::string *err, bool depth) {
   auto all = parse(readAll(keptPath()));
-  const Choice was = all.count(key) ? all[key] : Choice{};
+  const auto previous = findChoice(all, keys);
+  const Choice was = previous == all.end() ? Choice{} : previous->second;
   c.before = was.before;
   int x = 0, y = 0;
   if (c.on || was.on) {
@@ -209,7 +250,9 @@ bool choose(const std::string &connector, const std::string &key, Choice c, std:
       return false;
     }
   }
-  all[key] = c;
+  // A successful edit supersedes both legacy choices for an unambiguous display.
+  all[keys.exact] = c;
+  if (!keys.alias.empty()) all.erase(keys.alias);
   if (keep(all)) return true;
   if (err) *err = "could not write " + keptPath();
   return false;
@@ -322,8 +365,9 @@ Progress downloading() {
 
 void showAll(bool on) {
   const auto all = parse(readAll(keptPath()));
-  for (const pantallas::Pantalla &p : pantallas::lista()) {
-    const auto it = all.find(pantallas::keyOf(p.conector));
+  const auto displays = pantallas::lista();
+  for (const pantallas::Pantalla &p : displays) {
+    const auto it = findChoice(all, keysFor(p.conector, displays));
     int x = 0, y = 0;
     if (it == all.end() || !it->second.on || !placeOf(p.conector, x, y)) continue;
     if (!on) evaluate(restoreScript(x, y, it->second.before), nullptr);

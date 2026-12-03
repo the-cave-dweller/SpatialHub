@@ -14,26 +14,53 @@
 */
 #include "haz.h"
 #include "panel.h"
+#include "panel_colour.h"
 #include "pantallas.h"
 #include "video_profile.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
-static double aLineal(double c, double g) { return c > 0.04045 ? std::pow(c / 1.055 + 0.055 / 1.055, g) : c / 12.92; }
-static double aSrgb(double c, double g) { return std::min(std::max(0.0031308 * 12.92, c * 12.92), std::pow(c, 1.0 / g) * 1.055 - 0.055); }
-/* haz() of weave.frag, one channel */
-static double haz1(double c, double tubo, double N, double raster, double ganancia, double g) {
-  const double L = aLineal(c, g) * N * ganancia;
-  if (L <= 0.0) return 0.0;
-  const double tc = tubo * N, fIni = raster * N, fFin = fIni + 1.0;
-  double r = 0.0;
+// The old overlap subtracts nearby floats in the shadows. Allow half of a 16-bit channel step.
+constexpr float kChannelErrorLimit = 0.5f / 65535.0f;
+
+template <typename T> static T aLineal(T c, T g) {
+  return c > T(0.04045) ? std::pow(c * (T(1) / T(1.055)) + T(0.055) / T(1.055), g) : c * (T(1) / T(12.92));
+}
+template <typename T> static T aSrgb(T c, T g) {
+  return std::min(std::max(T(0.0031308) * T(12.92), c * T(12.92)), std::pow(c, T(1) / g) * T(1.055) - T(0.055));
+}
+/* The original haz() overlap formula, one channel. */
+template <typename T> static T haz1(T c, T tube, T n, T raster, T gain, T gamma) {
+  const T light = aLineal(std::clamp(c, T(0), T(1)), gamma) * (n * gain);
+  if (light <= T(0)) return T(0);
+  const T start = raster * n, end = start + T(1);
+  T total = 0;
   for (int k = -1; k <= 1; k++) {
-    const double ini = tc + k * N;
-    r += std::max(0.0, std::min(ini + L, fFin) - std::max(ini, fIni));
+    const T pulse = tube * n + T(k) * n;
+    total += std::max(T(0), std::min(pulse + light, end) - std::max(pulse, start));
   }
-  return std::clamp(aSrgb(r, g), 0.0, 1.0);
+  return std::clamp(aSrgb(total, gamma), T(0), T(1));
+}
+
+static float outputGain1(float c, float gain, float gamma) {
+  return std::clamp(aSrgb(aLineal(std::clamp(c, 0.0f, 1.0f), gamma) * gain, gamma), 0.0f, 1.0f);
+}
+
+using Rgb = std::array<float, 3>;
+
+// The HDR color conversion in weave.frag's toPanel(), applied to one eye before weaving.
+static Rgb hdrEyeToPanel(const Rgb &color, const float matrix[9], float amount) {
+  Rgb linear, encoded;
+  for (int c = 0; c < 3; ++c) linear[c] = std::pow(std::max(color[c], 0.0f), 2.2f);
+  for (int c = 0; c < 3; ++c) {
+    const float *row = matrix + 3 * c;
+    const float mapped = row[0] * linear[0] + row[1] * linear[1] + row[2] * linear[2];
+    encoded[c] = std::pow(std::max(linear[c] * (1.0f - amount) + mapped * amount, 0.0f), 1.0f / 2.2f);
+  }
+  return encoded;
 }
 
 int main() {
@@ -87,8 +114,70 @@ int main() {
   check(pantallas::digitalFlatPanelForBeam(display), "digital Odyssey is eligible");
   display.nombre = "X7149A";
   check(!pantallas::digitalFlatPanelForBeam(display), "Sun CRT is ineligible with a digital adapter");
-  check(haz::fase(1, 1.0f).cicloNuevo && haz::fase(2, 1.0f).cicloNuevo && haz::hzReales(164.98, 1.0f) == 164.98,
-        "automatic CRT takes every frame at the fractional output refresh");
+  {
+    constexpr float n = 1.0f;
+    bool everyRefresh = true;
+    float maxError = 0.0f;
+    for (uint64_t refresh = 0; refresh < 11; ++refresh) {
+      const haz::Fase phase = haz::fase(refresh, n);
+      everyRefresh &= phase.cicloNuevo && phase.raster == 0.0f;
+      for (float gain : {haz::kGananciaMin, 0.3f, factory.ganancia, 0.75f, haz::kGananciaMax})
+        for (float gamma : {haz::kGammaMin, 1.8f, factory.gamma, 2.4f, haz::kGammaMax})
+          for (int level = -1; level <= 1024; ++level) {
+            const float c = level / 1023.0f;
+            const float direct = outputGain1(c, gain, gamma);
+            // Include the scan endpoints and all 64 row centers. A reversed or horizontal scan still lies in [0, 1].
+            for (int row = -1; row <= 64; ++row) {
+              const float tube = std::clamp((row + 0.5f) / 64.0f, 0.0f, 1.0f);
+              const float original = haz1(c, tube, n, phase.raster, gain, gamma);
+              maxError = std::max(maxError, std::abs(original - direct));
+            }
+          }
+    }
+    check(everyRefresh && haz::hzReales(164.98, n) == 164.98, "automatic CRT takes every frame at the fractional output refresh");
+    const float white = outputGain1(1.0f, factory.ganancia, factory.gamma);
+    std::printf("Automatic CRT: maximum single-precision channel error %.3g, default white %.6f\n", (double)maxError, (double)white);
+    check(maxError <= kChannelErrorLimit, "automatic CRT gain matches the original overlap formula");
+    check(std::abs(white - 0.714876f) <= 1e-6f, "automatic CRT keeps the default white level");
+  }
+  {
+    // Use the fallback matrix and the production EDID math with synthetic Display P3 primaries.
+    std::string edid(128, '\0');
+    const unsigned char chromaticity[] = {15, 145, 174, 82, 67, 176, 38, 15, 80, 84};
+    std::copy(std::begin(chromaticity), std::end(chromaticity), edid.begin() + 25);
+    float panelMatrix[9]{};
+    check(panelcolour::fromEdid(edid, panelMatrix), "synthetic HDR panel primaries provide a matrix");
+    const Rgb eyes[][2] = {{{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+                           {{1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f}},
+                           {{1.9f, 0.65f, -0.125f}, {0.04f, 1.65f, 0.025f}}};
+    const Rgb leftWeights[] = {{1.0f, 0.35f, 0.0f}, {0.0f, 0.65f, 1.0f}};
+    bool sawHighlight = false, sawNegative = false;
+    float maxError = 0.0f;
+    for (const float *matrix : std::array<const float *, 2>{panelMatrix, panelcolour::kToBt2020})
+      for (float amount : {0.5f, 1.0f})
+        for (const auto &pair : eyes) {
+          const Rgb left = hdrEyeToPanel(pair[0], matrix, amount);
+          const Rgb right = hdrEyeToPanel(pair[1], matrix, amount);
+          for (const Rgb &weight : leftWeights)
+            for (float xt : {0.0f, 0.013f, 0.15f})
+              for (int c = 0; c < 3; ++c) {
+                const float delta = right[c] - left[c];
+                const float correctedLeft = left[c] - xt * delta, correctedRight = right[c] + xt * delta;
+                // Match the weave: convert each eye first, then compensate crosstalk and select subpixels.
+                const float woven = correctedRight * (1.0f - weight[c]) + correctedLeft * weight[c];
+                sawHighlight |= woven > 1.0f;
+                sawNegative |= woven < 0.0f;
+                for (float gain : {factory.ganancia, haz::kGananciaMax})
+                  for (float tube : {0.0f, 0.127f, 0.5f, 0.991f, 1.0f}) {
+                    const float original = haz1(woven, tube, 1.0f, 0.0f, gain, factory.gamma);
+                    maxError = std::max(maxError, std::abs(original - outputGain1(woven, gain, factory.gamma)));
+                  }
+              }
+        }
+    check(sawHighlight && sawNegative, "HDR weave supplies highlights above one and negative channels to CRT Beam");
+    std::printf("HDR automatic CRT: maximum single-precision channel error %.3g\n", (double)maxError);
+    check(maxError <= kChannelErrorLimit, "automatic CRT matches the original after HDR eye conversion and weaving");
+  }
   std::printf("refrescos por cuadro · la luz media de un ciclo / la de siempre (tiene que dar %.2f) · lo que mas se aparta · pico\n", ganancia);
   for (double hzCrt : {55.0, 60.0, 72.0, 82.5, 100.0}) {
     const float N = haz::refrescosPorCrt(165.0, hzCrt);
@@ -107,7 +196,7 @@ int main() {
         const double c = std::min(gris, 255) / 255.0, tubo = (fila + 0.5) / 64.0;
         double suma = 0.0;
         for (int k = 0; k < K; k++) {
-          const double v = aLineal(haz1(c, tubo, N, haz::fase((uint64_t)k, N).raster, ganancia, g), g);
+          const double v = aLineal(haz1<double>(c, tubo, N, haz::fase((uint64_t)k, N).raster, ganancia, g), g);
           suma += v;
           pico = std::max(pico, v / std::max(1e-9, aLineal(c, g)));
         }
@@ -132,7 +221,7 @@ int main() {
       for (int fila = 0; fila < 64; fila++) {
         const double c = gris / 255.0, tubo = (fila + 0.5) / 64.0;
         double suma = 0.0;
-        for (int k = 0; k < 11; k++) suma += aLineal(haz1(c, tubo, N, haz::fase((uint64_t)k, N).raster, ganancia, g), g);
+        for (int k = 0; k < 11; k++) suma += aLineal(haz1<double>(c, tubo, N, haz::fase((uint64_t)k, N).raster, ganancia, g), g);
         peor = std::max(peor, std::fabs(suma / 11 / aLineal(c, g) - ganancia));
       }
       std::printf("  %d/255: %.3f", gris, peor);
@@ -143,7 +232,7 @@ int main() {
   {
     const float N = haz::refrescosPorCrt(165.0, 60.0);
     int encendidos = 0;
-    for (int k = 0; k < 11; k++) encendidos += haz1(1.0, 0.5, N, haz::fase((uint64_t)k, N).raster, ganancia, g) > 0.0 ? 1 : 0;
+    for (int k = 0; k < 11; k++) encendidos += haz1<double>(1.0, 0.5, N, haz::fase((uint64_t)k, N).raster, ganancia, g) > 0.0 ? 1 : 0;
     std::printf("un blanco a media altura, a 60 Hz: encendido en %d de 11 refrescos (4 ciclos)\n", encendidos);
   }
   /* (v1.70) by itself, with a plain power (haz::kExactGamma): the light of a cycle is the usual one times the gain at every grey, the

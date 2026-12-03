@@ -678,7 +678,8 @@ void Session::Impl::bus() {
     }
     if (screen.w > 0 && staticRelief && now - wallpaperAt > 15.0) {
       wallpaperAt = now;
-      const std::string path = wallpaper::systemPicture(connector, pantallas::keyOf(connector));
+      const auto keys = wallpaper::keysFor(connector, pantallas::lista());
+      const std::string path = wallpaper::systemPicture(connector, keys);
       if (path != referencePath) {
         auto reference = std::make_shared<WallpaperReference>();
         if (path.empty() || !prefs::readWallpaperImage(path, reference->rgba, reference->width, reference->height)) reference.reset();

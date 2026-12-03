@@ -372,6 +372,7 @@ inline std::vector<int> idleSteps(double kde, int first) {
 }
 
 /* ---- what touches the system (src/linux/screensavers.cpp) ---- */
+std::map<std::string, Choice> savedChoices();
 Choice of(const std::string &key);
 bool choose(const std::string &key, const Choice &c, std::string *err);
 /* (2.0) KDE's lock and screen (above): as KDE has them now */

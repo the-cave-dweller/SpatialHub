@@ -5039,8 +5039,8 @@ static std::string g_wallConnector;   /* what the rows on sight are of */
 static std::string g_wallRecorded;    /* the screen saver that has already been put after being recorded */
 static bool g_wallDepth = false;      /* (2.0) and Full 3D mode is on there */
 static wallpaper::Choice wallpaperHere(const Hud::State &st) {
-  const std::string on = connectorChosen(st);
-  return on.empty() ? wallpaper::Choice{} : wallpaper::of(pantallas::keyOf(on));
+  const std::string connector = connectorChosen(st);
+  return connector.empty() ? wallpaper::Choice{} : wallpaper::of(wallpaper::keysFor(connector, seenScreens()));
 }
 /* (1.98) out of KDE nothing of this is shown: «exclude the full wallpaper and view part from unsupported desktop environments» */
 static bool desktopCan() {
@@ -5100,9 +5100,9 @@ static bool saverReady(const screensavers::Choice &s, bool wallVideo) {
 }
 static bool saverReadyOn(const std::string &connector) {
   if (connector.empty()) return false;
-  const std::string key = pantallas::keyOf(connector);
-  const wallpaper::Choice w = wallpaper::of(key);
-  return saverReady(screensavers::of(key), w.on && w.mode == wallpaper::kVideo);
+  const auto keys = wallpaper::keysFor(connector, seenScreens());
+  const wallpaper::Choice w = wallpaper::of(keys);
+  return saverReady(screensavers::of(keys.exact), w.on && w.mode == wallpaper::kVideo);
 }
 void saverPreview(bool on) {
   const bool shown = saverShown();
@@ -5389,7 +5389,8 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
 }
 static bool applySaver(const std::string &id, int sub, float frac, bool released, std::string *notice) {
   if (g_wallConnector.empty()) return false;
-  const std::string key = pantallas::keyOf(g_wallConnector);
+  const auto displays = pantallas::lista();
+  const std::string key = pantallas::keyOf(g_wallConnector, displays);
   screensavers::Choice c = screensavers::of(key);
   std::string err;
   const auto &all = screensavers::all();
@@ -5421,7 +5422,7 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
     if (m <= 0 || (sub == 2 && limit > 0 && m >= limit)) return false;   /* not up to KDE's lock or screen off */
     c.after = m;
   } else if (id == "saver_kind") {
-    const wallpaper::Choice w = wallpaper::of(key);
+    const wallpaper::Choice w = wallpaper::of(wallpaper::keysFor(g_wallConnector, displays));
     if (sub == 1 && !(w.on && w.mode == wallpaper::kVideo)) return false;   /* (2.0) in grey: in the column's list it can be picked */
     if (sub == 1) c.mode = screensavers::kWallpaper;
     else if (sub == 2) {
@@ -5475,8 +5476,8 @@ static bool applyWallpaper(const std::string &id, int sub, float frac, bool rele
     return true;
   }
   if (g_wallConnector.empty()) return false;
-  const std::string key = pantallas::keyOf(g_wallConnector);
-  wallpaper::Choice c = wallpaper::of(key);
+  const auto keys = wallpaper::keysFor(g_wallConnector, pantallas::lista());
+  wallpaper::Choice c = wallpaper::of(keys);
   if (id == "what") {
     c.on = sub != 0;
     if (sub == 1) {
@@ -5498,7 +5499,7 @@ static bool applyWallpaper(const std::string &id, int sub, float frac, bool rele
   } else {
     return false;
   }
-  const bool ok = wallpaper::choose(g_wallConnector, key, c, &err, g_wallDepth);
+  const bool ok = wallpaper::choose(g_wallConnector, keys, c, &err, g_wallDepth);
   if (notice) *notice = !ok ? idioma::trf("No se pudo poner el fondo: {}", {err}) : id == "what" && !c.on ? std::string(idioma::tr("De vuelta el fondo de Plasma que tenías")) : std::string();
   return ok;
 }
@@ -6335,7 +6336,9 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = "Full 3D", sf.talCual = true, sf.lado = 1;
       pon(sf, "");
       Hud::ItemPanel picture;
-      picture.tipo = Hud::ItemPanel::Escena, picture.lado = 1, picture.frac = (float)o.depth / 100.0f, picture.elegido = o.head, picture.valor = true, picture.fondo = desk3d::backdropOf(wallpaperHere(st).on, wallpaperHere(st).mode) == desk3d::kRelief3d ? 1 : 0;
+      const auto wallChoice = wallpaperHere(st);
+      picture.tipo = Hud::ItemPanel::Escena, picture.lado = 1, picture.frac = (float)o.depth / 100.0f, picture.elegido = o.head, picture.valor = true,
+      picture.fondo = desk3d::backdropOf(wallChoice.on, wallChoice.mode) == desk3d::kRelief3d ? 1 : 0;
       pon(picture, "");
       Hud::ItemPanel gap;
       gap.tipo = Hud::ItemPanel::Seccion, gap.lado = 2;

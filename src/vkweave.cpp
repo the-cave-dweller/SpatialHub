@@ -43,6 +43,8 @@ constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 
 static_assert(kOffRevealSample + 16 * desk3d::kRevealStrips == kOffGazeFront && kOffGazeTilt + 16 == kUboBytes,
               "the last members must fit in the weave UBO");
 
+constexpr float kBeamOutputGain = -1.0f;  // tun12.x in weave.frag: gain only at the output refresh rate.
+
 /* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
 const double kNdc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
 
@@ -2155,7 +2157,7 @@ void VkWeave::hazAlUbo(uint8_t *dst) const {
   const float n = hazFijo_ >= 0 ? hazRefrescos() : hazN_;   /* (v1.71) the measurement goes with the nominal one, without nudges */
   haz::Fase f = haz::fase(k, n);
   if (haz_.porSiSolo() && hazFijo_ < 0) f.raster = (float)hazBeam_.phase, f.ciclo = (double)hazBeam_.cycle, f.cicloNuevo = hazBeam_.fresh;   /* (v1.70) */
-  t12[0] = (float)haz_.modo;
+  t12[0] = haz_.followsOutput() ? kBeamOutputGain : (float)haz_.modo;
   t12[1] = n;
   t12[2] = f.raster;
   t12[3] = haz_.porSiSolo() && hazFijo_ < 0 ? hazLuz_ : haz_.ganancia;

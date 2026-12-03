@@ -129,6 +129,39 @@ static void gameDisplaySelection() {
        "a connector without EDID cannot match a saved identity");
 }
 
+static void wallpaperAliases() {
+  using namespace pantallas;
+  auto display = [](const char *connector, unsigned product, unsigned serial, const char *model = "Odyssey G90XF") {
+    std::string bytes = edid("SAM", model, 3840, 2160);
+    bytes[10] = char(product & 0xff);
+    bytes[11] = char(product >> 8);
+    for (int i = 0; i < 4; ++i) bytes[12 + i] = char((serial >> (8 * i)) & 0xff);
+    return deEdid(connector, bytes);
+  };
+  auto aliasFor = [](const std::string &connector, const std::vector<Pantalla> &displays) {
+    return wallpaperAliasOf(connector, keyOf(connector, displays), displays);
+  };
+  const auto first = display("DP-4", 0x7860, 5);
+  const auto second = display("DP-9", 0x7861, 5);
+  MIRA(aliasFor("DP-4", {first}) == "SAM-7861-00000005" && aliasFor("DP-9", {second}) == "SAM-7860-00000005" &&
+           keyOf("DP-4", {first}) == "SAM-7860-00000005",
+       "wallpaper recognizes the two G90XF IDs in either direction without changing its exact key");
+  MIRA(aliasFor("DP-4", {first, second}).empty() && aliasFor("DP-9", {first, second}).empty() &&
+           aliasFor("DP-4", {first, deEdid("DP-8", first.edid)}).empty() &&
+           aliasFor("DP-4", {first, deEdid("DP-4", second.edid)}).empty(),
+       "simultaneous aliases, duplicated EDIDs and duplicated connector names stay out of alias lookup");
+  const auto other = display("DP-9", 0x7861, 5, "Odyssey G7");
+  MIRA(aliasFor("DP-9", {other}).empty() && aliasFor("DP-4", {first, other}).empty() &&
+           aliasFor("DP-4", {display("DP-4", 0x7060, 5)}).empty() &&
+           aliasFor("DP-4", {first, display("DP-9", 0x7861, 6)}) == "SAM-7861-00000005",
+       "matching a serial alone cannot alias a different model, product or physical unit");
+  for (const unsigned serial : {0u, 0x01010101u}) {
+    MIRA(aliasFor("DP-4", {display("DP-4", 0x7860, serial)}).empty(), "an absent or placeholder serial cannot be aliased");
+  }
+  const std::vector<Pantalla> noEdid{deEdid("DP-4", "")};
+  MIRA(keyOf("DP-4", noEdid) == "DP-4" && aliasFor("DP-4", noEdid).empty(), "an output without EDID keeps its connector key");
+}
+
 /* ---- as 1.63 did it, without a table: the reference the Odyssey is compared with ---- */
 namespace before163 {
 namespace fs = std::filesystem;
@@ -479,6 +512,7 @@ int main(int argc, char **argv) {
   for (const char *v : {"ODYSSEYVK_PANTALLAS_PRUEBA", "ODYSSEYVK_SIN_3D", "ODYSSEYVK_PROBAR_3D", "ODYSSEYVK_LENTE"}) ::unsetenv(v);
   if (argc > 1 && std::string(argv[1]) == "--here") return here();
   gameDisplaySelection();
+  wallpaperAliases();
   odysseyAsBefore();
   theCandidate();
   theRules();

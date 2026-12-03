@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+namespace pantallas { struct Pantalla; }
+
 namespace wallpaper {
 
 constexpr const char *kPackage = "org.spatialhub.wallpaper";
@@ -186,9 +188,17 @@ inline std::string restoreScript(int x, int y, const std::string &before) {
 bool possible();        /* Plasma is there to take it */
 bool canPlay();         /* and what its videos need (QtMultimedia) */
 bool canDownload();     /* yt-dlp is there */
+struct DisplayKeys {
+  std::string exact;
+  std::string alias;
+};
+/* Resolve the keys from the caller's display inventory. */
+DisplayKeys keysFor(const std::string &connector, const std::vector<pantallas::Pantalla> &displays);
 Choice of(const std::string &key);
+/* An explicit off choice wins across the two IDs. Otherwise prefer the current ID. */
+Choice of(const DisplayKeys &keys);
 /* keeps it and, if it is on (or it was), puts it on the screen of that connector; false with why */
-bool choose(const std::string &connector, const std::string &key, Choice c, std::string *err, bool depth = false);
+bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std::string *err, bool depth = false);
 /* (2.0) Full 3D mode came in on that screen, or left it */
 void depth(const std::string &connector, bool on);
 /* where the choices are kept, to notice a change */
@@ -200,7 +210,7 @@ std::string copied();   /* what there is in the clipboard */
 bool download(const std::string &link, std::string *err);
 Progress downloading();
 /* the picture of the system's wallpaper there, for the screen savers that go over it; empty if it has none */
-std::string systemPicture(const std::string &connector, const std::string &key);
+std::string systemPicture(const std::string &connector, const DisplayKeys &keys);
 /* (2.2) Rodolfo: «remove xscreensavers downloader». What 2.0 and 2.1 left of it for this user, taken away once: its recordings and its
    entries hidden in the menu and at login. The packages it put stay: they are the system's (pacman -R xscreensaver, or the distribution's) */
 void forgetXScreenSaver();
