@@ -33,12 +33,19 @@ inline bool pupil(const uint8_t *gray, int width, int height, Point eye, double 
     rowBackground[y] = (at(0, y) + at(columns - 1, y)) * 0.5;
   for (int x = 0; x < columns; ++x)
     columnBackground[x] = (at(x, 0) + at(x, rows - 1)) * 0.5;
-  double peak = 0.0;
-  for (int y = 1; y < rows - 1; ++y)
-    for (int x = 1; x < columns - 1; ++x)
-      peak = std::max(peak, std::min(rowBackground[y], columnBackground[x]) - at(x, y));
-  if (peak < 14.0) return false;
-  const double threshold = std::max(9.0, peak * 0.55);
+  double peak = 0.0, darkest = 255.0, lightest = 0.0;
+  for (int y = 1; y < rows - 1; ++y) {
+    for (int x = 1; x < columns - 1; ++x) {
+      const double intensity = at(x, y);
+      darkest = std::min(darkest, intensity);
+      lightest = std::max(lightest, intensity);
+      peak = std::max(peak, std::min(rowBackground[y], columnBackground[x]) - intensity);
+    }
+  }
+  // Monitor IR exposures can have much less local contrast in one eye.
+  // Measure prominence against that eye's own range, with a noise floor.
+  if (peak < std::max(7.5, (lightest - darkest) * 0.17)) return false;
+  const double threshold = std::max(3.5, peak * 0.53);
   double weight = 0.0, weightX = 0.0, weightY = 0.0, squareX = 0.0, squareY = 0.0;
   int pixels = 0;
   for (int y = 1; y < rows - 1; ++y) {
@@ -52,10 +59,11 @@ inline bool pupil(const uint8_t *gray, int width, int height, Point eye, double 
       squareY += w * y * y;
     }
   }
-  if (pixels < 5 || weight < 50.0) return false;
+  if (pixels < 5 || weight < peak) return false;
   const double x = weightX / weight, y = weightY / weight;
   const double varianceX = squareX / weight - x * x, varianceY = squareY / weight - y * y;
-  if (std::min(varianceX, varianceY) < 0.3 || std::max(varianceX, varianceY) > 4.0 * std::min(varianceX, varianceY))
+  // A narrow lid cannot be distinguished from the top of an iris in one frame.
+  if (std::min(varianceX, varianceY) < 0.30 || std::max(varianceX, varianceY) > 6.0 * std::min(varianceX, varianceY))
     return false;
   center = {cx - rx + x, cy - ry + y};
   return true;

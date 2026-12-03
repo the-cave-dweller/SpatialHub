@@ -25,22 +25,22 @@ bool near(Point actual, Point expected) {
   return std::abs(actual.x - expected.x) < 1e-8 && std::abs(actual.y - expected.y) < 1e-8;
 }
 
-void darken(std::vector<uint8_t> &gray, Point at, int rx, int ry, bool round) {
+void darken(std::vector<uint8_t> &gray, Point at, int rx, int ry, bool round, uint8_t shade) {
   const int cx = static_cast<int>(at.x), cy = static_cast<int>(at.y);
   for (int y = -ry; y <= ry; ++y)
     for (int x = -rx; x <= rx; ++x)
       if (!round || x * x + y * y <= rx * rx)
-        gray[(cy + y) * kWidth + (cx + x)] = 25;
+        gray[(cy + y) * kWidth + (cx + x)] = shade;
 }
 
 enum class Eye { Pupil, Closed, Flat };
 
-bool measure(Point shift, Point translation, Point &relative, Eye rightEye = Eye::Pupil) {
+bool measure(Point shift, Point translation, Point &relative, Eye rightEye = Eye::Pupil, uint8_t shade = 25) {
   std::vector<uint8_t> gray(kWidth * kHeight, 195);
   const Point left = kLeft + translation, right = kRight + translation;
-  darken(gray, left + shift, 3, 3, true);
-  if (rightEye == Eye::Pupil) darken(gray, right + shift, 3, 3, true);
-  if (rightEye == Eye::Closed) darken(gray, right, 7, 0, false);
+  darken(gray, left + shift, 3, 3, true, shade);
+  if (rightEye == Eye::Pupil) darken(gray, right + shift, 3, 3, true, shade);
+  if (rightEye == Eye::Closed) darken(gray, right, 7, 0, false, shade);
   return gaze::relativePupils(gray.data(), kWidth, kHeight, left, right, kNose + translation, relative);
 }
 }
@@ -71,6 +71,10 @@ int main() {
   Point rejected;
   check(!measure({}, {}, rejected, Eye::Closed), "a closed eye with a dark horizontal lid rejects the gaze");
   check(!measure({}, {}, rejected, Eye::Flat), "a flat eye crop rejects the gaze");
+  Point lowContrast;
+  check(measure(diagonal, {}, lowContrast, Eye::Pupil, 185) && near(atOrigin, lowContrast),
+        "low-contrast pupils retain the same direction");
+  check(!measure({}, {}, rejected, Eye::Pupil, 190), "contrast below the noise floor rejects the gaze");
 
   const Point center{0.04, -0.30}, horizontal{0.08, 0.02}, vertical{-0.03, 0.07};
   const std::string valid = " 0.04 -0.30 -0.04 -0.32 0.12 -0.28 0.07 -0.37 0.01 -0.23 \n";
