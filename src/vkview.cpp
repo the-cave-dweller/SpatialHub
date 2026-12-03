@@ -7953,6 +7953,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       int dw = 0, dh = 0;
       std::string e2;
       if (desk.take(deskMap, dw, dh, gazeBounds)) {
+        // Desktop geometry and SBS compositing use the exact-map shader even without a neural model.
+        wv.setCantosFinos(true);
         wv.setExactDepth(5.0f);
         if (wv.setDepthMapRG(deskMap.data(), dw, dh, &e2)) {
           desktopMapReady = algoNuevo = true;
@@ -7988,7 +7990,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static double steppedAt = now, drawnAt = 0.0, lookedAt = 0.0, sceneTime = 0.0;
         static time_t seen = 0;
         static std::string picture;   /* the system's wallpaper, when it goes behind */
-        static std::string failedWallVideo;
+        static std::string requestedWallFile;
+        static bool requestedWallLoop = true;
         static bool shownUsesWallpaper = false, wallFrameReady = false;
         static meshes::File deskSolids;
         std::string e3;
@@ -8010,7 +8013,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             amount = 0.0f;
             shownId.clear();
             picture.clear();
-            failedWallVideo.clear();
+            requestedWallFile.clear();
             shownUsesWallpaper = wallFrameReady = false;
             wallVideo.close();
             algoNuevo = true;
@@ -8109,14 +8112,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           static std::vector<uint8_t> px;
           int vw = 0, vh = 0;
           const std::string file = shown == 13 ? (!own.empty() ? own : picture) : shown == 9 ? deskVideo : std::string();
-          if (wallVideo.path() != file) {
+          const bool loop = shown == 9 ? deskLoop : deskSaver.loop || !screensavers::isVideo(deskSaver);
+          if (file != requestedWallFile || (!file.empty() && loop != requestedWallLoop)) {
+            requestedWallFile = file;
+            requestedWallLoop = loop;
             wallFrameReady = false;
-            if (file.empty() || failedWallVideo == file) {
-              if (wallVideo.playing()) wallVideo.close();
-            } else if (!wallVideo.open(file, shown == 9 ? deskLoop : deskSaver.loop || !screensavers::isVideo(deskSaver), &e3)) {
-              failedWallVideo = file;
+            if (file.empty()) wallVideo.close();
+            else if (!wallVideo.open(file, loop, &e3))
               std::fprintf(stderr, "[full3d] its video: %s\n", e3.c_str());
-            }
           }
           if (shown == 13 && screensavers::folkOf(deskSaver.mode) == 5) {   /* what there is in each cell of the pipes */
             static pipes::Field tubes;
@@ -9352,9 +9355,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        one; the converter, 18.52 %). */
     if (!convActivo && wv.converterOn() && opts.mapaFijo.empty() && !opts.desktop)
       wv.setConverter(wv.converterGain(), wv.converterRef(), false);
-    /* With the map come from a file (--mapa-fijo) there is no network to command the relief, and without relief the map
-       moves nothing: it is sent through the usual path, with the support --apoyo says (that is why that flag asks for the
-       written support: there is no network to get it from the scene). */
+#endif  // HAVE_ORT
 #ifdef HAVE_CAPTURE
     if (opts.desktop) {   /* workshop: the head that much to one side, in half eye distances, to see the parallax without a camera */
       static const char *head = entornoOdyssey("ODYSSEYVK_FULL3D_HEAD");
@@ -9363,6 +9364,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (opts.desktop && wv.hasDepthMap())   /* (2.0) what has the focus, on the plane of the screen */
       wv.setConverter(desk3d::gain(deskOptions.depth / 100.0), (float)desk3d::kPlane, true);
 #endif
+#ifdef HAVE_ORT
+    /* With the map come from a file (--mapa-fijo) there is no network to command the relief, and without relief the map
+       moves nothing: it is sent through the usual path, with the support --apoyo says (that is why that flag asks for the
+       written support: there is no network to get it from the scene). */
     if (!opts.mapaFijo.empty() && wv.hasDepthMap())
       wv.setConverter(gananciaRelieve(st.popout), (float)(opts.apoyo >= 0.0 ? opts.apoyo : 0.5), true);
     /* (v1.15) the other layers, four times per second over a game (Rodolfo: «que no choquen los overlay, que solo uno esté
