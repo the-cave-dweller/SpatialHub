@@ -1664,6 +1664,8 @@ T = {
 "Centrar postura": ("Recenter head position", "Recentrer la posture", "Kopfhaltung neu zentrieren", "重新居中头部姿态", "頭の姿勢を再調整"),
 "Centrar": ("Recenter", "Recentrer", "Zentrieren", "居中", "中央に戻す"),
 "Mira al centro del monitor durante un momento": ("Look at the center of the display for a moment", "Regardez un instant le centre de l’écran", "Schau einen Moment in die Mitte des Bildschirms", "请短暂注视显示器中央", "画面の中央を少しの間見てください"),
+"Postura centrada": ("Head position recentered", "Posture recentrée", "Kopfhaltung neu zentriert", "头部姿态已重新居中", "頭の位置を再調整しました"),
+"El visor no confirmó el centrado. Mira al centro y vuelve a intentarlo.": ("The viewer did not confirm recentering. Look at the center and try again.", "Le visualiseur n’a pas confirmé le recentrage. Regardez le centre et réessayez.", "Der Viewer hat die Zentrierung nicht bestätigt. Schau in die Mitte und versuche es erneut.", "查看器未确认重新居中。请看向中央并重试。", "ビューアから再調整の確認がありません。画面の中央を見て、もう一度お試しください。"),
 "Vista de profundidad del escritorio": ("Desktop depth view", "Vue de profondeur du bureau", "Tiefenansicht des Desktops", "桌面深度视图", "デスクトップの奥行き表示"),
 "Lanzador": ("Launcher", "Lanceur", "Schnellmenü", "快捷菜单", "ランチャー"),
 "Mostrar FPS": ("Show FPS", "Afficher les FPS", "FPS anzeigen", "显示帧率", "FPS を表示"),

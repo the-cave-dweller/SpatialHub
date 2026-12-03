@@ -1667,6 +1667,10 @@ int g_pestanaPedida = -1;
 bool g_browser = false;   /* (v1.88) see takeBrowser() */
 std::string g_monitorKey; /* (v1.89) the monitor the panel is on, for what is kept for each one */
 double g_copiadoHasta = 0.0;  /* the line just copied: its button says «Copiado» */
+struct {
+  std::string ticket, notice;
+  double nextCheck = 0.0, until = 0.0;
+} recenterFeedback;
 struct Edicion {
   std::string id, texto;      /* id = "integ:<key>" */
   size_t cursor = 0;
@@ -6378,7 +6382,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
           Hud::ItemPanel center;
           center.tipo = Hud::ItemPanel::Boton, center.lado = 2;
           center.rotulo = idioma::tr("Centrar postura"), center.valorTexto = idioma::tr("Centrar"), center.valor = true;
-          center.ayuda = idioma::tr("Mira al centro del monitor durante un momento");
+          center.rowAction = true;
           pon(center, "full3d_recenter");
         }
         Hud::ItemPanel lead;
@@ -6800,6 +6804,30 @@ bool teclaCapturada(const std::string &combo0, std::string *aviso) {
   return true;
 }
 
+bool updateRecenterNotice(std::string &footer, double now) {
+  auto &r = recenterFeedback;
+  if (r.notice.empty()) return false;
+  if (footer != r.notice) { r = {}; return false; }  // A newer panel action owns the footer.
+  if (now < r.nextCheck) return false;
+  if (r.ticket.empty()) {
+    footer.clear();
+    r = {};
+    return true;
+  }
+  r.nextCheck = now + 0.25;
+  const auto state = ajuste::leerEstado();
+  const auto done = state.find("full3d_recenter_done");
+  if (done != state.end() && done->second == r.ticket)
+    footer = idioma::tr("Postura centrada");
+  else if (now >= r.until)
+    footer = idioma::tr("El visor no confirmó el centrado. Mira al centro y vuelve a intentarlo.");
+  else return false;
+  r.ticket.clear();
+  r.notice = footer;
+  r.nextCheck = now + 4.0;
+  return true;
+}
+
 bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std::vector<Juego> &juegos,
              std::string *aviso, bool *cerrar) {
   std::string e;
@@ -7076,10 +7104,17 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   }
   if (id == "full3d_recenter") {
     if (!soltado) return false;
-    const bool sent = ajuste::escribir({}, {}, {{id, "start"}}, &e);
-    if (aviso) *aviso = sent ? idioma::tr("Mira al centro del monitor durante un momento")
-                            : idioma::trf("no se pudo guardar: {}", {e});
-    return sent;
+    const std::string ticket = std::to_string(::getpid()) + "-" +
+                               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    if (!ajuste::escribir({}, {}, {{id, "start"}, {"full3d_recenter_id", ticket}}, &e)) {
+      recenterFeedback = {};
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
+      return false;
+    }
+    const double now = ahoraSeg();
+    recenterFeedback = {ticket, idioma::tr("Mira al centro del monitor durante un momento"), now + 0.25, now + 8.0};
+    if (aviso) *aviso = recenterFeedback.notice;
+    return true;
   }
   if (id == "full3d_anticipacion") {
     if (!soltado) return false;

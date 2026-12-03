@@ -218,6 +218,7 @@ bool teclaCapturada(const std::string &combo, std::string *aviso);
 void cancelarCaptura();
 bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std::vector<Juego> &juegos,
              std::string *aviso, bool *cerrar);
+bool updateRecenterNotice(std::string &footer, double monotonicSeconds);
 
 /* ---- the Integraciones tab (v1.15, number 2): Steam's launch options (see integraciones.h) ---- The text field being
    typed in (`idEditando`, empty = none) and what reaches it from the keyboard: `teclaTexto` returns true if it has to be
