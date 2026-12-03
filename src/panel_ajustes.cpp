@@ -306,7 +306,7 @@ int cmdAjustes(int argc, char **argv) {
   bool videoGuide = false;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
-    if (a == "--juegos") enJuegos = true;
+    if (a == "--games" || a == "--juegos") enJuegos = true;
     else if (a == "--grande") forzarGrande = true;   /* to try the 3D's size without a video */
     else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
     else if (a == "--mando") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */

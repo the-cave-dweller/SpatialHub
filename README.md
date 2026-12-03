@@ -15,10 +15,10 @@
 On your first native installation, run this to start the service in your KDE Plasma Wayland session.
 
 ```bash
-odysseyvk service enable && odysseyvk service start
+spatialhub service enable && spatialhub service start
 ```
 
-Open **SpatialHub · ShaderHub** from the application menu. To update, use **Version** in the hub or run `odysseyvk update`. Native installs use the matching package and your system package manager. Source installs use the distribution’s prebuilt archive when available. [Build from source and check requirements](docs/MANUAL.md)
+Open **SpatialHub · ShaderHub** from the application menu or run `spatialhub-panel`. Run `spatialhub-workshop` to open the optional Qt 6 workshop. To update, use **Version** in the hub or run `spatialhub update`. Native installs use the matching package and your system package manager. Source installs use the distribution’s prebuilt archive when available. [Build from source and check requirements](docs/MANUAL.md)
 
 From a source checkout, `./install.sh --native PATH_TO_PACKAGE` also opens a downloaded package with your distribution’s package manager.
 
@@ -35,7 +35,7 @@ SpatialHub turns games, videos and the Plasma desktop into glasses-free 3D on th
 
 <p align="center"><img src="docs/img/readme/game-and-depth.png" width="900" alt="Cyberpunk 2077 next to the game’s own depth map, with the nearby cabin brighter than the street"></p>
 
-Full integration targets KDE Plasma on Wayland. Game-depth extraction has been tested on NVIDIA and with an AMD test scene. Run `odysseyvk environment` to check what is available on your setup. [Desktop compatibility](docs/ESCRITORIOS.md)
+Full integration targets KDE Plasma on Wayland. Game-depth extraction has been tested on NVIDIA and with an AMD test scene. Run `spatialhub environment` to check what is available on your setup. [Desktop compatibility](docs/ESCRITORIOS.md)
 
 ## Guides and credits
 

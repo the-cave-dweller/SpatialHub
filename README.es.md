@@ -15,10 +15,10 @@
 La primera vez que instales un paquete nativo, ejecuta esto para arrancar el servicio desde tu sesión de KDE Plasma con Wayland.
 
 ```bash
-odysseyvk service enable && odysseyvk service start
+spatialhub service enable && spatialhub service start
 ```
 
-Abre **SpatialHub · ShaderHub** desde el menú de aplicaciones. Para actualizar, usa **Versión** en el hub o `odysseyvk update`. Las instalaciones nativas se actualizan con el paquete de tu distribución y su gestor. Si instalaste desde el código, el actualizador usa el archivo precompilado de tu distribución cuando está disponible. [Compilar desde el código y consultar los requisitos](docs/GUIA.md#compilar-e-instalar)
+Abre **SpatialHub · ShaderHub** desde el menú de aplicaciones o ejecuta `spatialhub-panel`. Usa `spatialhub-workshop` para abrir el taller opcional de Qt 6. Para actualizar, usa **Versión** en el hub o `spatialhub update`. Las instalaciones nativas se actualizan con el paquete de tu distribución y su gestor. Si instalaste desde el código, el actualizador usa el archivo precompilado de tu distribución cuando está disponible. [Compilar desde el código y consultar los requisitos](docs/GUIA.md#compilar-e-instalar)
 
 Desde una copia del repositorio también puedes ejecutar `./install.sh --native RUTA_DEL_PAQUETE` para abrir el paquete descargado con el gestor de tu distribución.
 
@@ -35,7 +35,7 @@ SpatialHub lleva tus juegos, tus vídeos y el escritorio de Plasma al 3D sin gaf
 
 <p align="center"><img src="docs/img/readme/game-and-depth.png" width="900" alt="Cyberpunk 2077 junto a su mapa de profundidad, con el interior del coche más claro que la calle"></p>
 
-La integración completa está pensada para KDE Plasma con Wayland. La lectura de profundidad de juegos se ha probado en NVIDIA y en una escena de prueba con AMD. `odysseyvk environment` muestra qué funciona en tu equipo. [Compatibilidad de escritorios](docs/ESCRITORIOS.md)
+La integración completa está pensada para KDE Plasma con Wayland. La lectura de profundidad de juegos se ha probado en NVIDIA y en una escena de prueba con AMD. `spatialhub environment` muestra qué funciona en tu equipo. [Compatibilidad de escritorios](docs/ESCRITORIOS.md)
 
 ## Guías y créditos
 
