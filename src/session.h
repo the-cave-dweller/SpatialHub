@@ -52,7 +52,7 @@ struct Rig {
      weave on a 2D panel) and on leaving it is ordered off anyway, in case the monitor did get it. It is checked without
      waiting */
   bool fallo() const { return blocked() || scalerIncierto_.load(); }
-  bool blocked() const { return ambiguousDevices_; }
+  bool blocked() const { return ambiguousDevices_ || panelSetupFailed_; }
   Rig() = default;
   Rig(const Rig &) = delete;
   Rig &operator=(const Rig &) = delete;
@@ -65,6 +65,7 @@ private:
   std::atomic<bool> scalerIncierto_{false};
   bool opticsPending_ = false;
   bool ambiguousDevices_ = false;
+  bool panelSetupFailed_ = false;
 };
 
 /* Chooses the panel's output by name (DP-4) or by looking for the 4K mode. */
