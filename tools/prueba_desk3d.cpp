@@ -27,6 +27,8 @@ int main() {
     const auto target = revealTarget({third, rear, front, panel}, screen, depths, 1.5);
     CHECK(target && target->rear.uuid == "rear" && target->front.uuid == "front",
           "one rear stream follows the top pair and skips panels");
+    CHECK(target && revealTargetForBackdrop({third, rear, front, panel}, screen, depths, 1.5, kMoving) == target,
+          "ordinary video keeps a usable top pair");
     if (target) {
       CHECK(target->strips[0] == (std::array<int, 4>{}) && target->strips[1] == (std::array<int, 4>{182, 96, 242, 294}),
             "the right edge includes a small visible reference and the left edge does not cross");
@@ -66,12 +68,14 @@ int main() {
     const Window separate{"separate", 410, 58, 68, 100, true};
     const std::vector<Window> separated{rear, front, separate};
     depths.now = {{"rear", 0.30}, {"front", 0.62}, {"separate", 0.86}};
-    const auto deeper = revealTarget(separated, screen, depths, 1.5, !videoBackdrop(kRelief3d));
+    const auto deeper = revealTargetForBackdrop(separated, screen, depths, 1.5, kRelief3d);
     CHECK(deeper && deeper->rear.uuid == "rear" && deeper->front.uuid == "front",
           "an unrelated window on top does not stop recovery farther down the stack");
-    CHECK(!revealTarget(separated, screen, depths, 1.5, !videoBackdrop(kMoving)) &&
-          !revealTarget(separated, screen, depths, 1.5, !videoBackdrop(kStereo)),
-          "both video wallpaper modes keep the original top-pair policy");
+    CHECK(deeper && revealTargetForBackdrop(separated, screen, depths, 1.5, kMoving) == deeper,
+          "ordinary video recovers an overlap below an unrelated front window");
+    CHECK(!revealTargetForBackdrop({rear, separate}, screen, depths, 1.5, kMoving) &&
+              !revealTargetForBackdrop(separated, screen, depths, 1.5, kStereo),
+          "disjoint windows need no stream and SBS keeps the top-pair policy");
   }
   {
     desk3d::Wallpaper wall;

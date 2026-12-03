@@ -76,8 +76,8 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 tun17;    /* w = 1 the workshop's three parts (ODYSSEYVK_HDR10=3); over 1, the test's two sides (=4): not converted up to w - 1 */
     vec4 tun18;    /* xyz: the colour matrix's third row (see tun16) · w (2.4.1) up-and-down motion parallax, Full 3D mode only: how much the head has
                       moved DOWN from where it rests, in half eye distances (0 = still); both eyes the same, see vistaV */
-    vec4 tun19;    /* (2.0) Full 3D mode: what there is on the desktop besides its windows (see scene): x 0 = nothing of ours, 9 = a video of two images, 13 = a
-                      screen saver · w how much of it there is, from 0 to 1 */
+    vec4 tun19;    /* Full 3D desktop composition: x = scene (0 none, 9 SBS wallpaper, 13 screen saver),
+                      y = ordinary video wallpaper, w = scene opacity */
     vec4 rearRect[4];   /* desktop rectangles for the left, right, top and bottom strips */
     vec4 rearFront;  /* the window that occludes it: left, top, right, bottom */
     vec4 rearSample[4]; /* strip width, height and row offset in texture UV, plus the rear window's depth */
@@ -608,6 +608,19 @@ vec3 colorVisto(vec2 uvPantalla, float s, bool izq) {
         q.y = 1.0 - q.y;
     return fuente(q + vec2((izq ? vistaIzq() : vistaDer()) * s + P.tun1.w, (P.tun3.z == 1.0 ? -1.0 : 1.0) * vistaV(P.tun18.w) * s));
 }
+bool videoWallpaperBorder(vec2 uv, vec4 hit) {
+    if (hit.z > 0.0 || hit.y <= 0.030) return false;
+    vec2 q = uv + hit.xw;
+    // At 4K the desktop map is coarser than the captured color. Include its outward-rounded edge.
+    vec2 t = 1.5 / vec2(min(textureSize(uSrc, 0), textureSize(uDepth, 0)));
+    vec4 nearby = vec4(textureLod(uDepth, q - t, 0.0).r,
+                       textureLod(uDepth, q + vec2(t.x, -t.y), 0.0).r,
+                       textureLod(uDepth, q + vec2(-t.x, t.y), 0.0).r,
+                       textureLod(uDepth, q + t, 0.0).r);
+    // A gradual depth change inside a window, including gaze tilt, can retain its detail.
+    return any(greaterThan(abs(nearby - hit.y), vec4(0.06)));
+}
+
 /* --- detail enhancement on the subject (v0.68, the Hub's inpaint.unsharp_mask) ----------------- Read from its NV
    assembly: detail = image - blurred image (mip level 2, 4 x 4 points); a noise gate smoothstep(t/2, t, |detail|) with t =
    0.05 (1 + luminance/2); it is added with strength 0.4; and all that only near the subject: it fades with smoothstep(0.2,
@@ -1121,10 +1134,15 @@ void tramar()
             o = vec4(0.5 + bI.x * P.res.x / 80.0, 0.5 + bD.x * P.res.x / 80.0, 0.25 * step(1e-7, bI.z) + 0.5 * step(1e-7, bD.z) + 0.2 * profFuente(fuv, gFn, gNn), 1.0);
             return;
         }
+        // Sharpness and jitter can pull moving wallpaper color into a stationary border.
+        bool guardBorder = kScenes && P.tun19.y > 0.0 && P.tun10.w == 5.0 &&
+                           (P.tun5.x != 0.0 || P.tun9.z > 0.0);
+        bool leftBorder = guardBorder && videoWallpaperBorder(fuv, bI);
+        bool rightBorder = guardBorder && videoWallpaperBorder(fuv, bD);
         if (P.tun5.x != 0.0) {
             float r = (fract(sin(dot(floor(px), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * P.tun5.x / P.res.x;
-            bI.x += leftView.x * r * (bI.z > 0.0 ? 0.0 : 1.0);
-            bD.x += rightView.x * r * (bD.z > 0.0 ? 0.0 : 1.0);
+            bI.x += leftView.x * r * (bI.z > 0.0 || leftBorder ? 0.0 : 1.0);
+            bD.x += rightView.x * r * (bD.z > 0.0 || rightBorder ? 0.0 : 1.0);
         }
         vec2 q6 = fuv;
         if (P.tun3.z == 1.0)
@@ -1138,9 +1156,9 @@ void tramar()
         vec2 qI = q6 + vec2(bI.x, sentidoY * bI.w);
         vec2 qD = q6 + vec2(bD.x, sentidoY * bD.w);
         L = bI.z > 0.0 ? holeColour(fuv, bI, leftView, gFn, gNn)
-                       : realceSujeto(fuente(qI), qI, bI.y);
+                       : leftBorder ? fuente(qI) : realceSujeto(fuente(qI), qI, bI.y);
         R = bD.z > 0.0 ? holeColour(fuv, bD, rightView, gFn, gNn)
-                       : realceSujeto(fuente(qD), qD, bD.y);
+                       : rightBorder ? fuente(qD) : realceSujeto(fuente(qD), qD, bD.y);
         if (kScenes && P.tun19.x > 0.0) {
             /* what each eye sees there; in an uncovered hole, the depth of what is behind, out of its shift */
             float dI = bI.z > 0.0 && P.tun4.y > 1e-6 ? bI.y / P.tun4.y + P.tun4.z : bI.y, dD = bD.z > 0.0 && P.tun4.y > 1e-6 ? bD.y / P.tun4.y + P.tun4.z : bD.y;

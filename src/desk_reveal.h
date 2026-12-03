@@ -103,6 +103,14 @@ inline std::optional<RevealTarget> revealTarget(const std::vector<Window> &stack
   return best;
 }
 
+inline std::optional<RevealTarget> revealTargetForBackdrop(const std::vector<Window> &stack, const Display &screen,
+                                                           const Depths &depths, double scale, int backdrop) {
+  auto target = revealTarget(stack, screen, depths, scale, !videoBackdrop(backdrop));
+  // Keep the inexpensive top pair when usable. Search the rest only when a conventional video would lose the repair.
+  if (!target && backdrop == kMoving) return revealTarget(stack, screen, depths, scale, true);
+  return target;
+}
+
 struct RevealFrame {
   struct Strip {
     std::array<float, 4> rect{};

@@ -195,7 +195,11 @@ public:
   void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries what follows */
   /* (2.0) what there is on the desktop besides its windows (scene, in weave.frag): 0 nothing of ours, 9 the video of two images, 13 the screen saver;
      and how much of it there is */
-  void setScene(int which, float amount) { scene_[0] = (float)which, scene_[1] = amount; }
+  void setScene(int which, float amount, bool ordinaryVideoWallpaper = false) {
+    scene_[0] = (float)which;
+    scene_[1] = amount;
+    ordinaryVideoWallpaper_ = ordinaryVideoWallpaper;
+  }
   bool setDesktopReveal(std::shared_ptr<const desk3d::RevealFrame> frame);
   /* the screen saver's drawing (SPIR-V), and what it takes: the weave puts the size, the eye and the shifts */
   bool setSaver(const std::vector<uint32_t> &spirv, std::string *err, const meshes::File *solids = nullptr);
@@ -459,6 +463,7 @@ private:
   float smallPart_[4] = {0, 0, 0, 0};   /* (2.0) the part of the image the requested copy is of; width 0 = all of it */
   game_depth::GuideCapture smallGuide_;
   float scene_[2] = {0.0f, 0.0f};
+  bool ordinaryVideoWallpaper_ = false;
   bool scenes_ = false;
   VkImg revealImage_{};
   std::shared_ptr<const desk3d::RevealFrame> revealFrame_;
