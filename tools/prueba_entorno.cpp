@@ -37,6 +37,15 @@ int main() {
   for (const Funcion &x : fk) todo = todo && x.estado == Si && x.detalle.empty();
   MIRA(servicioPuede(kde) && todo && resumen(fk) == "todo", "en KDE Plasma funciona todo y no hay nada que explicar");
 
+  const Visto oldWindowApi = deTexto("LXQt:kwin_wayland|org_kde_plasma_window_management@12,zkde_screencast_unstable_v1||");
+  const auto oldCapabilities = evalua(oldWindowApi);
+  MIRA(!servicioPuede(oldWindowApi) && de(oldCapabilities, "servicio") == No &&
+       dice(detalle(oldCapabilities, "servicio"), "version 13") && de(oldCapabilities, "captura") == Si,
+       "KWin capture remains visible when the window management version is too old for the service");
+  const Visto firstWindowApi = deTexto("LXQt:kwin_wayland|org_kde_plasma_window_management@13||");
+  MIRA(servicioPuede(firstWindowApi) && !full3d(firstWindowApi),
+       "the KWin service needs protocol version 13 independently of the shell name");
+
   const Visto gnome = deTexto("GNOME|wl_compositor,xdg_wm_base,zwp_pointer_constraints_v1|org.freedesktop.portal.Desktop,"
                               "org.freedesktop.Notifications,org.gnome.Shell|notify-send");
   const std::vector<Funcion> fg = evalua(gnome);

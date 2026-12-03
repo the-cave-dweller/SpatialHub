@@ -416,8 +416,9 @@ void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t n
     return;
   }
   if (s->mgr || std::strcmp(iface, "org_kde_plasma_window_management") != 0) return;
-  if (version < 13) {
-    s->err = "el compositor ofrece org_kde_plasma_window_management pero es viejo (hace falta 13 o mas)";
+  if (version < WindowMonitor::kMinimumKwinProtocolVersion) {
+    s->err = "KWin window management requires protocol version " +
+             std::to_string(WindowMonitor::kMinimumKwinProtocolVersion) + " or later";
     return;
   }
   s->mgr = static_cast<org_kde_plasma_window_management *>(
