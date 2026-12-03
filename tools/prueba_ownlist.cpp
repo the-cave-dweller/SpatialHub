@@ -95,6 +95,17 @@ int main() {
   CHECK(all(added(kOptions, "", "-dx12 -w 2560")) == "-dx12 | -w 2560" && all(added(kOptions, "-w 2560", "-w 1920")) == "-w 1920", "options: from nothing, and another value");
   CHECK(all(added(kVariables, "A=1", "B=2 A=1")) == "B=2" && added(kVariables, "A=1 B=2", "B=2 A=1").empty() && added(kVariables, "A=1", "").empty(), "variables: only what is new; another order or taking one away is nothing to add");
   CHECK(added(kVariables, "", "MANGOHUD=0").empty() && added(kGamescope, "", "-f").empty() && added(kOptions, "", "a | b").empty(), "not what has its own setting, nor what cannot be carried");
+  CHECK(previousSteamPiece(kVariables, "A=\"before edit\" B=2", "A=new B=2", "A=new") == "A=\"before edit\"" &&
+        restoreSteamPiece(kVariables, "A=new B=3", "A=new", "A=\"before edit\"") == "A=\"before edit\" B=3",
+        "undo restores just the previous variable, preserving a later unrelated edit");
+  CHECK(previousSteamPiece(kOptions, "-dx12", "-dx12 --launcher-skip", "--launcher-skip") == "" &&
+        restoreSteamPiece(kOptions, "-dx12 --launcher-skip", "--launcher-skip", "") == "-dx12",
+        "undo removes an addition without changing the other options");
+  CHECK(restoreSteamPiece(kCommands, "taskset -c 8-15 gamemoderun", "taskset -c 8-15", "taskset -c 0-7") ==
+        "taskset -c 0-7 gamemoderun", "undo preserves the order of wrappers");
+  CHECK(!restoreSteamPiece(kVariables, "A=new A=another", "A=new", "A=old") &&
+        !restoreSteamPiece(kVariables, "A=changed-again", "A=new", "A=old") &&
+        !previousSteamPiece(kVariables, "A=1 A=2", "A=3", "A=3"), "ambiguous or stale changes cannot overwrite Steam");
 
   /* the lists */
   const std::vector<std::string> l = fromText(kCommands, "# note\ngamemoderun\n\n  taskset   -c 0-7  \nbad | one\ngamemoderun\n");

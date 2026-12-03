@@ -15,6 +15,7 @@
 #define ODYSSEY_INTEGRACIONES_H
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,11 @@ bool instalado(const std::string &clave);
 const char *excluyente(const std::string &clave);
 
 /* ---- the state: integraciones.conf ---- */
+struct SteamChange {
+  ownlist::Kind kind;
+  std::string piece;
+  std::optional<std::string> previous;   // Empty string for an addition, absent if the earlier value was not saved.
+};
 struct Juego {
   Ajustes propios;          /* what this game has different from everybody's */
   bool visto = false;       /* its Steam line has been read at some time */
@@ -71,7 +77,7 @@ struct Juego {
   bool propia = false;      /* its line cannot be read: it is left as it is */
   std::string nfExe;        /* the NEURAL_FORGE_TARGET_EXE its line brought (if Neural Forge does not give it) */
   std::string nfGpu;        /* (v1.18) the NEURAL_FORGE_OFFLOAD_GPU its line brought, if it is not secundariaNf's */
-  std::vector<std::pair<int, std::string>> offers;   /* (v1.90) what was added to its line from Steam and is offered for the lists: ownlist::Kind and the piece */
+  std::vector<SteamChange> offers;   /* (v1.90) launch options added from Steam and offered for the lists */
   std::string written;      /* (1.98) a game of another store: what OdysseyVK put in its file the last time (stores::write) */
 };
 struct Estado {
@@ -103,8 +109,10 @@ struct Offer {
   std::string appid;
   ownlist::Kind kind;
   std::string piece;
+  std::optional<std::string> previous;
 };
 std::vector<Offer> offers(const Estado &e);
+bool restoreOffer(Estado &e, const std::string &appid, ownlist::Kind kind, const std::string &piece);
 size_t offersNow(const std::vector<std::string> &appids);
 /* the game takes everything from everybody's again (and if its line could not be read, OdysseyVK starts carrying it) */
 void comoTodos(Estado &e, const std::string &appid);

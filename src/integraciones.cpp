@@ -16,6 +16,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <filesystem>
+#include <iomanip>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -445,7 +446,18 @@ Estado cargar() {
       else if (k == ".nuevo") {   /* (v1.90) «1 gamemoderun» */
         const int kind = std::atoi(v.c_str());
         const size_t sp = v.find(' ');
-        if (sp != std::string::npos && kind >= 0 && kind < ownlist::kKinds) j.offers.emplace_back(kind, strTrim(v.substr(sp + 1)));
+        if (sp != std::string::npos && kind >= 0 && kind < ownlist::kKinds)
+          j.offers.push_back({(ownlist::Kind)kind, strTrim(v.substr(sp + 1)), std::nullopt});
+      } else if (k == ".steam_change") {
+        std::istringstream in(v);
+        int kind = -1;
+        std::string piece, previous;
+        if (in >> kind >> std::quoted(piece) >> std::quoted(previous) && kind >= 0 && kind < ownlist::kKinds) {
+          const auto category = (ownlist::Kind)kind;
+          if (ownlist::check(category, piece) == ownlist::kOk &&
+              (previous.empty() || ownlist::check(category, previous) == ownlist::kOk))
+            j.offers.push_back({category, std::move(piece), std::move(previous)});
+        }
       }
       else if (deFabrica().count(k)) j.propios[k] = v;
     }
@@ -471,7 +483,15 @@ bool guardar(const Estado &e, std::string *err) {
     if (j.propia) t += ".propia = 1\n";
     if (!j.nfExe.empty()) t += ".nf_exe = " + j.nfExe + "\n";
     if (!j.nfGpu.empty()) t += ".nf_gpu = " + j.nfGpu + "\n";
-    for (const auto &o : j.offers) t += ".nuevo = " + std::to_string(o.first) + " " + o.second + "\n";
+    for (const SteamChange &o : j.offers) {
+      if (o.previous && o.previous->find_first_of("\r\n") == std::string::npos && o.piece.find_first_of("\r\n") == std::string::npos) {
+        std::ostringstream change;
+        change << ".steam_change = " << o.kind << ' ' << std::quoted(o.piece) << ' ' << std::quoted(*o.previous) << '\n';
+        t += change.str();
+      } else {
+        t += ".nuevo = " + std::to_string(o.kind) + " " + o.piece + "\n";
+      }
+    }
     if (!j.written.empty()) t += ".written = " + j.written + "\n";   /* (1.98) what was put in another store's file */
   }
   std::error_code ec;
@@ -1584,11 +1604,38 @@ std::vector<Offer> offers(const Estado &e) {
     readSmallFile(rutaConfigOdyssey(ownlist::about((ownlist::Kind)k).file), t);
     lists[k] = ownlist::fromText((ownlist::Kind)k, t);
   }
-  for (const auto &[id, j] : e.juegos)
-    for (const auto &o : j.offers)
-      if (std::find(lists[o.first].begin(), lists[o.first].end(), o.second) == lists[o.first].end()) v.push_back({id, (ownlist::Kind)o.first, o.second});
+  for (const auto &[id, j] : e.juegos) {
+    for (const SteamChange &o : j.offers) {
+      const auto &list = lists[o.kind];
+      if (std::find(list.begin(), list.end(), o.piece) != list.end()) continue;
+      bool restorable = false;
+      if (!j.propia && o.previous) {
+        const char *key = ownlist::about(o.kind).key;
+        const auto own = j.propios.find(key), shared = e.todos.find(key);
+        const std::string *value = own != j.propios.end() ? &own->second : nullptr;
+        if (!value && shared != e.todos.end()) value = &shared->second;
+        restorable = value && ownlist::restoreSteamPiece(o.kind, *value, o.piece, *o.previous).has_value();
+      }
+      v.push_back({id, o.kind, o.piece, restorable ? o.previous : std::nullopt});
+    }
+  }
   return v;
 }
+
+bool restoreOffer(Estado &e, const std::string &appid, ownlist::Kind kind, const std::string &piece) {
+  const auto game = e.juegos.find(appid);
+  if (game == e.juegos.end() || game->second.propia) return false;
+  auto &list = game->second.offers;
+  const auto offer = std::find_if(list.begin(), list.end(), [&](const SteamChange &o) { return o.kind == kind && o.piece == piece; });
+  if (offer == list.end() || !offer->previous) return false;
+  const char *key = ownlist::about(kind).key;
+  const auto restored = ownlist::restoreSteamPiece(kind, efectivo(e, appid).at(key), piece, *offer->previous);
+  if (!restored) return false;
+  fijar(e, appid, key, *restored);
+  list.erase(offer);
+  return true;
+}
+
 size_t offersNow(const std::vector<std::string> &appids) {
   static std::string seen;
   static size_t n = 0;
@@ -1635,14 +1682,20 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
     if (said(nueva, "native") == "1" && (!hayVieja || said(vieja, "native") != "1") && (j.propios.count("render") || j.propios.count("salida"))) j.propios["native"] = "1";
     /* (v1.90) what was added there is offered for the lists; what is no longer in the line, not any more */
     for (int k = 0; k < ownlist::kKinds; k++) {
-      const char *key = ownlist::about((ownlist::Kind)k).key;
+      const auto kind = (ownlist::Kind)k;
+      const char *key = ownlist::about(kind).key;
       const auto now = nueva.ajustes.find(key);
       const std::string text = now == nueva.ajustes.end() ? std::string() : now->second;
-      j.offers.erase(std::remove_if(j.offers.begin(), j.offers.end(), [&](const auto &o) { return o.first == k && !ownlist::isSet((ownlist::Kind)k, text, {}, o.second); }), j.offers.end());
+      j.offers.erase(std::remove_if(j.offers.begin(), j.offers.end(), [&](const SteamChange &o) {
+        return o.kind == kind && !ownlist::isSet(kind, text, {}, o.piece);
+      }), j.offers.end());
       if (!hayVieja) continue;
       const auto old = vieja.ajustes.find(key);
-      for (const std::string &p : ownlist::added((ownlist::Kind)k, old == vieja.ajustes.end() ? std::string() : old->second, text))
-        if (std::find(j.offers.begin(), j.offers.end(), std::make_pair(k, p)) == j.offers.end()) j.offers.emplace_back(k, p);
+      const std::string before = old == vieja.ajustes.end() ? std::string() : old->second;
+      for (const std::string &piece : ownlist::added(kind, before, text)) {
+        if (std::none_of(j.offers.begin(), j.offers.end(), [&](const SteamChange &o) { return o.kind == kind && o.piece == piece; }))
+          j.offers.push_back({kind, piece, ownlist::previousSteamPiece(kind, before, text, piece)});
+      }
     }
     if (!nueva.nfExe.empty()) j.nfExe = nueva.nfExe;
     if (nueva.ajustes.count("nf_offload") && nueva.ajustes.at("nf_offload") == "1") j.nfGpu = nueva.nfGpu;   /* (v1.18) */

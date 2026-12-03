@@ -1654,6 +1654,9 @@ T = {
 "Fuerte": ("Strong", "Fort", "Stark", "强烈", "強"),
 "Al mover la cabeza, las capas se deslizan y puedes asomarte entre ventanas. El ajuste se aplica al momento.": ("Move your head to slide the layers and see between windows. The change takes effect immediately.", "Bougez la tête pour faire glisser les couches et voir entre les fenêtres. Le changement est immédiat.", "Bewege den Kopf, damit sich die Ebenen verschieben und du zwischen die Fenster sehen kannst. Die Änderung gilt sofort.", "移动头部可让各层滑动，并从窗口之间窥视。更改立即生效。", "頭を動かすとレイヤーがずれ、ウィンドウの間をのぞけます。変更はすぐに反映されます。"),
 "Anticipar la cabeza en vídeos y juegos": ("Head anticipation in videos and games", "Anticipation de la tête dans les vidéos et les jeux", "Kopfbewegung in Videos und Spielen vorausberechnen", "视频和游戏中的头部位置预测", "動画とゲームでの頭の動きの先読み"),
+"Quitar este cambio del juego": ("Remove this change from the game", "Retirer cette modification du jeu", "Diese Änderung für das Spiel entfernen", "移除这项游戏更改", "このゲームからこの変更を取り除く"),
+"Volver al valor anterior": ("Restore previous value", "Rétablir la valeur précédente", "Vorherigen Wert wiederherstellen", "恢复上一个值", "以前の値に戻す"),
+"Ya no se puede restaurar este cambio de Steam": ("This Steam change can no longer be reverted", "Cette modification Steam ne peut plus être annulée", "Diese Steam-Änderung kann nicht mehr rückgängig gemacht werden", "这项 Steam 更改已无法撤销", "この Steam の変更はすでに元に戻せません"),
 }
 
 from traducciones_ru import RU

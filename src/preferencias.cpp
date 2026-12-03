@@ -2130,7 +2130,16 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       b.tipo = Hud::ItemPanel::Boton, b.rotulo = o.piece, b.nota = what[o.kind] + " · " + nombreDeJuego(juegos, o.appid);
       b.valorTexto = idioma::tr("Añadir a mi lista"), b.valor = true, b.borrable = true;
       b.ayuda = idioma::tr("Lo pusiste en las opciones de lanzamiento de Steam y ya va en ese juego. Añadirlo lo deja en tu lista, para encenderlo en otros; el aspa deja de ofrecerlo.");
-      pon(b, "integ:offer:" + std::to_string((int)o.kind) + ":" + o.appid + ":" + o.piece);
+      const std::string target = std::to_string((int)o.kind) + ":" + o.appid + ":" + o.piece;
+      pon(b, "integ:offer:" + target);
+      if (o.previous) {
+        Hud::ItemPanel undo;
+        undo.tipo = Hud::ItemPanel::Boton;
+        undo.rotulo = o.previous->empty() ? idioma::tr("Quitar este cambio del juego") : *o.previous;
+        undo.valorTexto = idioma::tr("Volver al valor anterior");
+        undo.valor = true;
+        pon(undo, "integ:offer-undo:" + target);
+      }
     }
   };
   if (jid.empty()) offerRows();
@@ -2816,7 +2825,8 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
   }
   integ::Estado e = integ::cargar();
   std::map<std::string, std::string> steam;
-  if (integ::leerSteam(steam, nullptr)) integ::sincronizar(e, ids, steam);
+  const bool steamRead = integ::leerSteam(steam, nullptr);
+  if (steamRead) integ::sincronizar(e, ids, steam);
   const integ::Ajustes ef = integ::efectivo(e, g_integJuego);
   if (que == "copiar") {
     const std::string l = integ::linea(integ::paraLinea(e, g_integJuego), g_integJuego.empty() ? std::string() : integ::exeDe(e, g_integJuego),
@@ -2877,28 +2887,45 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     if (aviso) *aviso = idioma::tr("escribe y pulsa Intro para guardarlo (Esc lo deja como estaba)");
     return true;
   }
-  if (que.rfind("offer:", 0) == 0) {   /* (v1.90) something added from Steam: to the list, or not to be offered any more */
-    const size_t a = que.find(':', 6), b = a == std::string::npos ? a : que.find(':', a + 1);
-    const int n = std::atoi(que.c_str() + 6);
+  const bool undoOffer = que.rfind("offer-undo:", 0) == 0;
+  if (undoOffer || que.rfind("offer:", 0) == 0) {
+    const size_t offset = undoOffer ? 11 : 6;
+    const size_t a = que.find(':', offset), b = a == std::string::npos ? a : que.find(':', a + 1);
+    const int n = std::atoi(que.c_str() + offset);
     if (b == std::string::npos || n < 0 || n >= ownlist::kKinds) return false;
+    const auto kind = (ownlist::Kind)n;
     const std::string id = que.substr(a + 1, b - a - 1), piece = que.substr(b + 1);
-    const auto j = e.juegos.find(id);
-    if (j == e.juegos.end()) return false;
-    if (sub != 3) {
-      std::vector<std::string> list = readOwn((ownlist::Kind)n);
-      if (std::find(list.begin(), list.end(), piece) == list.end()) list.push_back(piece);
-      if (!saveOwn((ownlist::Kind)n, list)) return false;
+    if (undoOffer) {
+      if (!steamRead || !integ::restoreOffer(e, id, kind, piece)) {
+        if (aviso) *aviso = idioma::tr("Ya no se puede restaurar este cambio de Steam");
+        return true;
+      }
+    } else {
+      if (!e.juegos.count(id)) return false;
+      if (sub != 3) {
+        std::vector<std::string> list = readOwn(kind);
+        if (std::find(list.begin(), list.end(), piece) == list.end()) list.push_back(piece);
+        if (!saveOwn(kind, list)) return false;
+      }
+      // Adding it to the list dismisses the offer for every game. Dismissing it alone affects this game.
+      for (auto &[appid, game] : e.juegos) {
+        if (sub == 3 && appid != id) continue;
+        game.offers.erase(std::remove_if(game.offers.begin(), game.offers.end(), [&](const integ::SteamChange &o) {
+          return o.kind == kind && o.piece == piece;
+        }), game.offers.end());
+      }
     }
-    /* in the list it is in it for all the games that had it; not offered, only for this one */
-    for (auto &one : e.juegos)
-      if (sub != 3 || one.first == id)
-        one.second.offers.erase(std::remove(one.second.offers.begin(), one.second.offers.end(), std::make_pair(n, piece)), one.second.offers.end());
     std::string err;
     if (!integ::guardar(e, &err)) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
       return true;
     }
-    if (aviso) *aviso = sub == 3 ? idioma::trf("{} no se vuelve a ofrecer", {piece}) : idioma::trf("{} está en tu lista: enciéndelo donde quieras", {piece});
+    if (undoOffer) {
+      const integ::Resultado result = integ::aplicar(ids, true);
+      if (aviso) *aviso = dichoDe(result);
+    } else if (aviso) {
+      *aviso = sub == 3 ? idioma::trf("{} no se vuelve a ofrecer", {piece}) : idioma::trf("{} está en tu lista: enciéndelo donde quieras", {piece});
+    }
     return true;
   }
   if (que.rfind("ownnew:", 0) == 0) {

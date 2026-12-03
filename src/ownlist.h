@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -261,6 +262,32 @@ inline std::vector<std::string> added(Kind k, const std::string &before, const s
   for (const Piece &p : pieces(k, now, {}))
     if (check(k, p.text) == kOk && std::none_of(old.begin(), old.end(), [&](const Piece &o) { return o.text == p.text; }) && std::find(v.begin(), v.end(), p.text) == v.end()) v.push_back(p.text);
   return v;
+}
+
+inline std::optional<std::string> previousSteamPiece(Kind kind, const std::string &before, const std::string &current,
+                                                    const std::string &piece) {
+  const auto currentPieces = pieces(kind, current, {});
+  std::string previous;
+  for (const Piece &candidate : pieces(kind, before, {})) {
+    if (!clash(kind, candidate.text, piece) ||
+        std::any_of(currentPieces.begin(), currentPieces.end(), [&](const Piece &p) { return p.text == candidate.text; })) continue;
+    if (!previous.empty() || check(kind, candidate.text) != kOk) return std::nullopt;
+    previous = candidate.text;
+  }
+  return previous;
+}
+
+inline std::optional<std::string> restoreSteamPiece(Kind kind, const std::string &value, const std::string &piece,
+                                                   const std::string &previous) {
+  const auto set = pieces(kind, value, {});
+  if (std::count_if(set.begin(), set.end(), [&](const Piece &p) { return p.text == piece; }) != 1) return std::nullopt;
+  std::string restored;
+  for (const Piece &p : set) {
+    if (p.text != piece && !previous.empty() && clash(kind, p.text, previous)) return std::nullopt;
+    const std::string &text = p.text == piece ? previous : p.text;
+    if (!text.empty()) restored += (restored.empty() ? "" : " ") + text;
+  }
+  return restored;
 }
 
 /* ---- the list ---- */
